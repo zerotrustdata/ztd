@@ -8,6 +8,13 @@ export const ZTD_REPO_URL = 'https://github.com/zerotrustdata/ztd';
 
 export const SPONSOR_URL = 'https://buy.stripe.com/5kQ14p0iA7NZ7fK1wg7EQ07';
 
+export const RUNPOD_AFFILIATE_URL = 'https://runpod.io?ref=ahsyg0np';
+
+export const RUNPOD_AFFILIATE_PERK = '$5–500 GPU credit';
+
+export const RUNPOD_AFFILIATE_DETAIL =
+  'RunPod affiliate link: sign up and add $10 for the first time to get a one-time $5–500 credit';
+
 export const PLATFORM_SITE_URL = 'https://opendevops.ai';
 
 export const PLATFORM_CONTACT_EMAIL = 'danny@lateraluslabs.com';
