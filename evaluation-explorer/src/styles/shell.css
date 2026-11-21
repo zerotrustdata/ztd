@@ -419,6 +419,8 @@
   font-size: inherit;
 }
 .app-footer-unavailable { color: var(--fg-dim); }
+/* A product name reads as written, not in the bar's uppercase. */
+.app-footer-affiliate a { text-transform: none; letter-spacing: normal; }
 
 @media (max-width: 1000px) {
   .header-primary {

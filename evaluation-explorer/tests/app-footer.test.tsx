@@ -36,7 +36,14 @@ describe('AppFooter', () => {
     expect(screen.queryByRole('link', { name: /Proof segments/ })).not.toBeInTheDocument();
   });
 
-
+  it('links the eval GPU as a sponsored Amazon affiliate link with its disclosure', () => {
+    render(<MemoryRouter><AppFooter /></MemoryRouter>);
+    const link = screen.getByRole('link', { name: 'NVIDIA GeForce RTX 4070 Ti SUPER (16 GB)' });
+    expect(link).toHaveAttribute('href', 'https://link.amazon/B09GW9aoP');
+    expect(link).toHaveAttribute('rel', 'sponsored noopener noreferrer');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('title', expect.stringMatching(/As an Amazon Associate I earn from qualifying purchases/i));
+  });
 });
 
 describe('AppFooter feed telemetry', () => {
