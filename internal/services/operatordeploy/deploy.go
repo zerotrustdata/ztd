@@ -308,7 +308,7 @@ func (c *sshRemoteDeployClient) UploadBinary(ctx context.Context, sourceBinary, 
 		resp, err := c.runAgentCommand(ctx, bootstrapCmd, bootstrapReq)
 		_ = c.sftpClient.Remove(stagingFile)
 		if err != nil {
-			return "", fmt.Errorf("%w: WSL bootstrap failed on %s: %v", constants.ErrWSLUnavailable, c.host, err)
+			return "", fmt.Errorf("%w: WSL bootstrap failed on %s: %w", constants.ErrWSLUnavailable, c.host, err)
 		}
 		if !resp.Success {
 			return "", fmt.Errorf("%w: WSL bootstrap on %s: %s", constants.ErrWSLUnavailable, c.host, resp.Error)
@@ -368,7 +368,7 @@ func (c *sshRemoteDeployClient) ExecuteAgent(ctx context.Context, req models.Dep
 	resp, err := c.runAgentCommand(ctx, cmdStr, req)
 	if err != nil {
 		if c.isWSL {
-			return resp, fmt.Errorf("%w: %v", constants.ErrWSLUnavailable, err)
+			return resp, fmt.Errorf("%w: %w", constants.ErrWSLUnavailable, err)
 		}
 		return resp, err
 	}

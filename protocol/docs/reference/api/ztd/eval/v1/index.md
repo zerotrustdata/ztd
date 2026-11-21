@@ -3455,6 +3455,7 @@ The release measured by a campaign is independent of verifier provenance.
 | PUBLIC_UNAVAILABLE_REASON_SCENARIO_NOT_APPLICABLE | 4 |  |
 | PUBLIC_UNAVAILABLE_REASON_INCOMPLETE_CONTRIBUTOR_EVIDENCE | 5 |  |
 | PUBLIC_UNAVAILABLE_REASON_NO_SCORED_CALLS | 6 |  |
+| PUBLIC_UNAVAILABLE_REASON_RECORD_BOUND_EXCEEDED | 7 | The family&#39;s records were omitted whole because they would push the public record past its byte bound. The sealed agent trace, bound by digest in the assignment_agent_trace evidence binding, holds every record. |
 
 
 

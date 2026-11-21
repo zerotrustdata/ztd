@@ -77,14 +77,27 @@ func BuildPublicAssignmentProjection(ctx context.Context, input PublicAssignment
 
 // MarshalPublicAssignmentRecord returns the canonical public assignment record
 // body, combining canonical protobuf JSON with its named public extensions.
-// When the embedded role transcripts push the record past its byte bound they
-// are omitted; the agent trace proof artifact carries them in full.
+// A record over its byte bound omits carriers whole, in a fixed order, until it
+// fits: first the embedded role transcripts, then the per-tool-call activity
+// families, which become unavailable under record_bound_exceeded. The sealed
+// agent trace, bound by digest in the result's assignment_agent_trace evidence
+// binding, holds both in full. The caller's record is not modified.
 func MarshalPublicAssignmentRecord(record *PublicAssignmentRecord) ([]byte, error) {
 	body, err := marshalPublicAssignmentRecord(record)
-	if errors.Is(err, constants.ErrEvidenceArtifactTooLarge) && len(record.Extensions.RoleTranscripts) > 0 {
-		withoutTranscripts := *record
-		withoutTranscripts.Extensions.RoleTranscripts = nil
-		return marshalPublicAssignmentRecord(&withoutTranscripts)
+	if !errors.Is(err, constants.ErrEvidenceArtifactTooLarge) {
+		return body, err
+	}
+	bounded := *record
+	if len(bounded.Extensions.RoleTranscripts) > 0 {
+		bounded.Extensions.RoleTranscripts = nil
+		body, err = marshalPublicAssignmentRecord(&bounded)
+		if !errors.Is(err, constants.ErrEvidenceArtifactTooLarge) {
+			return body, err
+		}
+	}
+	if projection, omitted := withPerCallActivityOverRecordBound(bounded.Projection); omitted {
+		bounded.Projection = projection
+		return marshalPublicAssignmentRecord(&bounded)
 	}
 	return body, err
 }
@@ -140,7 +153,7 @@ func marshalPublicAssignmentRecord(record *PublicAssignmentRecord) ([]byte, erro
 		return nil, fmt.Errorf("evaluation: marshal public assignment record validation envelope: %w", err)
 	}
 	if err := ValidatePublicAssignmentRecord(campaignProjectionEnvelopeEnrichedVersion, validationEnvelope); err != nil {
-		return nil, fmt.Errorf("evaluation: validate public assignment record: %w", err)
+		return nil, fmt.Errorf("evaluation: validate public assignment record %s: %w", record.Projection.GetAssignmentId(), err)
 	}
 	return body, nil
 }

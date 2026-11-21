@@ -78,7 +78,7 @@ func (m *mockRemoteDeployClient) UploadBinary(ctx context.Context, sourceBinary,
 		return "", m.uploadErr
 	}
 	if m.isWSL && m.wslError != nil {
-		return "", fmt.Errorf("%w: WSL bootstrap failed on %s: %v", constants.ErrWSLUnavailable, m.host, m.wslError)
+		return "", fmt.Errorf("%w: WSL bootstrap failed on %s: %w", constants.ErrWSLUnavailable, m.host, m.wslError)
 	}
 	m.remoteDir = remoteDir
 	_ = os.MkdirAll(remoteDir, 0o755)
@@ -92,7 +92,7 @@ func (m *mockRemoteDeployClient) ExecuteAgent(ctx context.Context, req models.De
 
 	m.requests = append(m.requests, req)
 	if m.isWSL && m.wslError != nil {
-		return models.DeployHostResponse{}, fmt.Errorf("%w: %v", constants.ErrWSLUnavailable, m.wslError)
+		return models.DeployHostResponse{}, fmt.Errorf("%w: %w", constants.ErrWSLUnavailable, m.wslError)
 	}
 
 	switch req.Action {
@@ -961,29 +961,9 @@ func TestValidateOperatorDeployFlags_RemoteOperatorEndpoint(t *testing.T) {
 	})
 }
 
+// The SSH client itself is covered by
+// TestSSHRemoteDeployClient_WSLAgentFailureKeepsTheSSHCause (operatordeploy, Tier 2).
 func TestRemoteDeployClient_WSLUnavailable(t *testing.T) {
-	t.Run("upload binary wraps ErrWSLUnavailable when WSL fails", func(t *testing.T) {
-		mock := &mockRemoteDeployClient{
-			host:     "wsl-host",
-			isWSL:    true,
-			wslError: errors.New("wsl.exe: distribution not found"),
-		}
-		_, err := mock.UploadBinary(context.Background(), "/fake/source", "/dest")
-		require.Error(t, err)
-		assert.ErrorIs(t, err, constants.ErrWSLUnavailable)
-	})
-
-	t.Run("execute agent wraps ErrWSLUnavailable when WSL fails", func(t *testing.T) {
-		mock := &mockRemoteDeployClient{
-			host:     "wsl-host",
-			isWSL:    true,
-			wslError: errors.New("wsl.exe exec failed"),
-		}
-		_, err := mock.ExecuteAgent(context.Background(), models.DeployHostRequest{Action: models.DeployHostActionPrepare})
-		require.Error(t, err)
-		assert.ErrorIs(t, err, constants.ErrWSLUnavailable)
-	})
-
 	t.Run("operator deploy command surfaces ErrWSLUnavailable on WSL bootstrap failure", func(t *testing.T) {
 		root := deployTestRoot(t)
 		mock := &mockRemoteDeployClient{

@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { decodeCampaignProjectionEnvelope } from '../src/contract/campaign-wire';
-import { normalizeActivityFamily, parseWireActivityFamily } from '../src/contract/activity-family';
+import { activityFamilySummaryText, normalizeActivityFamily, parseWireActivityFamily } from '../src/contract/activity-family';
 import { fixtureCampaignResultEnvelope, fixtureEnrichedAssignmentResult } from '../src/fixtures/fixtures';
 import { MAX_ACTIVITY_RECORDS, MAX_TOOL_LOOP_RECORDS, ValidationError, decodeViewRecord } from '../src/contract/validators';
 
@@ -26,6 +26,20 @@ describe('activity-family wire parsing', () => {
 
   it('decodes campaign envelopes with omitted activity records', () => {
     expect(() => decodeCampaignProjectionEnvelope(fixtureCampaignResultEnvelope)).not.toThrow();
+  });
+
+  it('names per-call families omitted for the record bound', () => {
+    const record = fixtureCampaignResultEnvelope.record as unknown as { activity_summary: object };
+    const omitted = { availability: 'PUBLIC_ACTIVITY_AVAILABILITY_UNAVAILABLE', unavailable_reason: 'PUBLIC_UNAVAILABLE_REASON_RECORD_BOUND_EXCEEDED' };
+    const envelope = {
+      ...fixtureCampaignResultEnvelope,
+      record: { ...record, activity_summary: { ...record.activity_summary, tool_calls: omitted, policy_decisions: omitted, governed_actions: omitted } },
+    };
+    expect(() => decodeCampaignProjectionEnvelope(envelope)).not.toThrow();
+    const family = parseWireActivityFamily(omitted, 'activity.tool_calls', () => ({}));
+    const view = normalizeActivityFamily(family);
+    expect(view).toEqual({ availability: 'unavailable', unavailable_reason: 'record_bound_exceeded' });
+    expect(activityFamilySummaryText(view)).toBe('Unavailable: record bound exceeded');
   });
 });
 
