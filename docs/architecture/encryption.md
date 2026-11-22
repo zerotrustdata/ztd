@@ -4,7 +4,7 @@ title: Encryption Architecture
 audience: maintainers and coding agents
 status: current
 version: v1.11.0
-last_updated: 2026-11-20
+last_updated: 2026-11-22
 owners:
   - internal/services/vault/
   - internal/services/keystore/
@@ -225,7 +225,7 @@ The platform keystore protects:
 
 The CLI private key is not in this list: it is sealed at `.ztd/cli.key` (INV-ENC-STORE-06).
 
-Public-feed secrets are not files under `.ztd/secrets/`. `WritePublicSecret` seals each one with `Keystore.Encrypt` bound to its runtime-relative path: the signing key (`public-feed/signing-key.ed25519`) and ingest token (`public-feed/ingest-token`). A pending signing-key rotation stores its sealed new private key as `sealed_new_private_key` in `public-feed/key-rotation.json`.
+Public-feed secrets are not files under `.ztd/secrets/`. `WritePublicSecret` seals each one with `Keystore.Encrypt` bound to its runtime-relative path: the signing key (`public-feed/signing-key.ed25519`), ingest token (`public-feed/ingest-token`), and bucket credentials (`public-feed/bucket-credentials`). A pending signing-key rotation stores its sealed new private key as `sealed_new_private_key` in `public-feed/key-rotation.json`.
 
 Startup enforces directory permissions (`0700`) and secret file permissions (`0600`) via `Keystore.EnforcePermissions()`.
 

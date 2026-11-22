@@ -3,8 +3,8 @@ doc_id: devs
 title: Developer Guidelines
 audience: maintainers and coding agents
 status: current
-version: v1.7.0
-last_updated: 2026-10-31
+version: v1.11.0
+last_updated: 2026-11-22
 owners:
   - go.mod
   - Makefile
@@ -22,6 +22,7 @@ owners:
   - internal/services/governance/l1_doctrine.go
   - internal/services/mcp/registry.go
   - internal/services/mcp/native_tool_registry.go
+  - internal/services/modelanswer/modelanswer.go
 related:
   - docs/devs/codemap.md
   - docs/devs/tests.md
@@ -191,7 +192,7 @@ Store invariants are owned by [Storage Architecture](../architecture/storage.md#
 | INV-DEP-04 | `OperatorPubSubService.BindMCPGateway` MUST run once, before either service starts. It MUST reject nil (`constants.ErrPubSubMCPGatewayNil`), duplicate (`constants.ErrPubSubMCPGatewayAlreadyBound`), and post-start (`constants.ErrPubSubMCPGatewayBindAfterStart`) binding. MUST NOT reintroduce a construction-time setter for audit, consensus, or session validation. |
 | INV-DEP-05 | Posture-dependent L2 MUST stay optional only where posture does not require it. A required posture dependency MUST fail closed. |
 | INV-DEP-06 | Gateway governance wiring MUST follow the order in the Procedures section `Gateway governance construction`. |
-| INV-DEP-07 | `CommandService`, `FileOpsService`, `PortService`, `HistoryService`, and `OllamaMaintenanceService` MUST take their collaborators (results publisher, Local-First Events Store, active scrubber, ledger, history handler) as required constructor arguments and fail closed on nil or disabled input (`ErrPubSubResultsPublisher`, `ErrLocalFirstEventsStoreRequired`, `ErrEgressScrubberUnavailable`, `ErrLedgerRequired`, `ErrHistoryHandlerRequired`). MUST NOT add a setter or assign their fields after construction. |
+| INV-DEP-07 | `CommandService`, `FileOpsService`, `PortService`, `HistoryService`, `OllamaMaintenanceService`, and `OperatorDeployService` MUST take their collaborators (results publisher, Local-First Events Store, active scrubber, ledger, history handler) as required constructor arguments and fail closed on nil or disabled input (`ErrPubSubResultsPublisher`, `ErrLocalFirstEventsStoreRequired`, `ErrEgressScrubberUnavailable`, `ErrLedgerRequired`, `ErrHistoryHandlerRequired`). MUST NOT add a setter or assign their fields after construction. |
 
 ### Testing (`INV-TEST`)
 
@@ -274,6 +275,7 @@ The network and Kubernetes tools encode their typed JSON text results through `m
 | L1 doctrine loader | `internal/services/governance/l1_doctrine.go` | `NewL1DoctrineFromDir` |
 | Doctrine flag | `internal/cli/cmd/gw/gateway.go` | `--doctrine-dir` is the only source |
 | Native tool contract and registry | `internal/services/mcp/registry.go`, `internal/services/mcp/native_tool_registry.go`, `protocol/docs/mcp_tool_template.go` | `NativeTool`, `RegisterNativeTools` |
+| Model answer parser | `internal/services/modelanswer/modelanswer.go` | `Contract.Parse`, `Truncated` (`INV-TYPE-07`) |
 
 ## Procedures
 
@@ -304,6 +306,10 @@ make lint
 ./ztd test chaos
 ./ztd test summary
 ./ztd test public-loop --candidate candidate.json --output evidence.json
+./ztd test eval-loop
+./ztd test conformance-loop
+./ztd test release-smoke
+./ztd test scale
 ```
 
 2. `./ztd test unit` delegates to `make test-unit` by default, or accepts `--pkg` and `--run` for targeted unit testing. Other suites define their selection and time-limit flags in the CLI; read them from `./ztd test <suite> --help`.

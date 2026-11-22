@@ -3,8 +3,8 @@ doc_id: governance
 title: Governance Architecture
 audience: maintainers and coding agents
 status: current
-version: v1.7.0
-last_updated: 2026-10-30
+version: v1.11.0
+last_updated: 2026-11-22
 owners:
   - internal/constants/posture.go
   - internal/services/governance/
@@ -252,7 +252,7 @@ Governed `FILE_EDIT` and `RESTORE_FILE` actions cannot write runtime control or 
 ### Layer 2 (L2) Consensus: Bound Member Deliberation
 
 L2 Consensus authenticates machine review through a K-of-N set of ordinary enrolled applications (`PLATFORM_COMPONENT_KIND_APPLICATION`) bound on the Gateway via `PLATFORM_ENROLLMENT_BIND_CONSENSUS` (`constants.DocIDConsensusBinding` in `constants.CollectionConsensus`). The canonical description is [Consensus Architecture](consensus.md).
-1. **Provider-Selected Deliberation**: Under `consensus` and `notary` postures (`posture.RequiresL2()`), for each envelope that `governance.L2Enforced` selects, the Gateway obtains votes from the vote producer that the bound provider selects (`consensusDeliberatorRouter`). The `application` provider sends the full `GovernanceEnvelope` (`application/x-protobuf`) to the bound policy's HTTPS deliberation endpoint (hosted by the primary member application) and receives back the envelope with its `L2Metadata` votes (`L2Vote` entries). The `tribunal` provider runs the Gateway-hosted Tribunal panel (`TribunalConsensusDeliberator`) instead of an HTTPS endpoint and attaches the same kind of votes. Each vote is signed by a member application's Ed25519 key in both cases. See [Consensus Architecture](consensus.md) for the provider table and enrollment commands.
+1. **Provider-Selected Deliberation**: Under `consensus` and `notary` postures (`posture.RequiresL2()`), for each envelope that `governance.L2Enforced` selects, the Gateway obtains votes from the vote producer that the bound provider selects (`consensusDeliberatorRouter`). The `application` provider sends the full `GovernanceEnvelope` (`application/x-protobuf`) to the bound policy's HTTPS deliberation endpoint (hosted by the primary member application) and receives back the envelope with its `L2Metadata` votes (`L2Vote` entries). The `tribunal` provider runs the Gateway-hosted Tribunal panel (`TribunalConsensusDeliberator`) instead of an HTTPS endpoint and attaches the same kind of votes; its generative member calls use the labeled markdown `modelanswer` vote contract (`Decision: approve|deny`, `Reason: <reason>`) and retry transient provider failures under `TransientRetry` (`5 s`, `20 s`, `40 s`, up to three retries). Each vote is signed by a member application's Ed25519 key in both cases. Typed System One decision requests use the existing `INFERENCE` envelope and L1–L5 execution path, with their signed result digest covering typed answers and any hosted egress attestation and leaving L2 signature bytes and quorum checks unchanged; see [Consensus Architecture](consensus.md) and [Decision Model Votes](consensus.md#decision-model-votes-opt-in) for the provider table, enrollment commands, and qualification limits.
 2. **Signature Format**: Ed25519 signature over the UTF-8 payload `<transaction_hash>|<decision>` (`true` or `false`).
 3. **Warden and Operator Verification**: `L4Warden.verifyL2Posture` and outbound Operators (`OperatorL2Trust`) verify each vote against the signing member's Ed25519 public key in `trusted_signers`. Votes from signers outside the bound member set are ignored. When `governance.L2Enforced` selects the envelope, an unbound, unknown, or disabled consensus set rejects with `ErrTxL2ConsensusSetUnknown`; `ErrTxL2ConsensusNotConfigured` means only that the consensus store is absent.
 4. **Quorum Evaluation**: Only affirmative (`decision=true`) votes from bound members count toward the quorum K, at most once per member. Votes from non-members are skipped. A repeated member vote is skipped, or fails with `ErrTxL2DuplicateSigner` when the policy sets `RequireDistinct`. When `governance.L2Enforced` selects the envelope, a bound member's vote with an untrusted or invalid signature fails the proof with `ErrTxL2SignatureInvalid`, and the L4 Warden rejects with `ErrTxL2QuorumNotMet` when the affirmative count is below K. Otherwise none of these results reject. A negative decision records authenticated dissent and does not count toward quorum.
@@ -341,8 +341,6 @@ Every completed or failed transaction that reaches the Actuator generates a dete
 - **Treating Gateway Mirrors as Sovereign Truth**: Relying on Gateway receipt mirrors rather than the executing Operator's local SQLite database under LFEA (INV-GOV-ACT-06).
 - **Substituting a Gateway Assertion for Human Proof**: Having the Gateway sign an L3 attestation, forward only an "approved" flag, or let an Operator read a locally stored approval row instead of re-verifying the original CLI signature or WebAuthn assertion (INV-GOV-LAY-05).
 - **Blocking Bootstrap Actions on Consensus**: Requiring L2 consensus for platform bootstrap actions. Bootstrap actions MUST succeed to bind the consensus application (INV-GOV-LAY-03).
-
-Typed System One decision requests use the existing `INFERENCE` envelope and L1–L5 execution path. Their signed result digest covers typed answers and any hosted egress attestation. Existing L2 signature bytes and quorum checks remain unchanged. See [Decision Model Votes](consensus.md#decision-model-votes-opt-in) for the opt-in Tribunal binding and qualification limits.
 
 ## Links out
 

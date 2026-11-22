@@ -3,8 +3,8 @@ doc_id: diagram-gateway-fleet-topology
 title: "Diagram: Gateway Fleet Host Topology"
 audience: maintainers, architects, and coding agents
 status: current
-version: v1.7.0
-last_updated: 2026-10-30
+version: v1.11.0
+last_updated: 2026-11-22
 owners:
   - internal/services/gateway/
   - internal/services/network/
@@ -56,9 +56,9 @@ graph TD
 
 | Path | Primary Client | Gateway Surface | Policy Execution Point (PEP) |
 | :--- | :--- | :--- | :--- |
-| **Gateway MCP / A2A** | AI Agents, MCP Tools | `/mcp`, `/api/v1/a2a/call` | Embedded Operator substrate or outbound Operator, per operator type |
-| **Governed HTTP Dispatch** | Enrolled Applications | `POST /api/v1/operators/commands` | Embedded Operator substrate or outbound Operator (cmd channel), per operator type |
-| **Direct Envelope Ingress** | CLI, agent harness clients | `POST /api/v1/governance/envelopes` | Target operator resolved by the Gateway (embedded or outbound) |
+| **Gateway MCP / A2A** | AI Agents, MCP Tools | `/mcp`, `/api/v1/a2a/call` | Embedded Operator substrate |
+| **Governed HTTP Dispatch** | Enrolled Applications, CLI | `POST /api/v1/operators/commands` | Embedded Operator substrate or outbound Operator (`cmd:` channel), per operator type |
+| **Direct Envelope Ingress** | CLI, agent harness clients | `POST /api/v1/governance/envelopes` | Embedded Operator substrate (in-process) |
 | **SSE Telemetry** | Browsers, CLI | `GET /api/v1/sse/stream` | Telemetry stream only; not an execution path |
 
 ## Key Architectural Boundaries

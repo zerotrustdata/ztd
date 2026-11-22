@@ -4,7 +4,7 @@ title: Operator Architecture
 audience: maintainers and coding agents
 status: current
 version: v1.11.0
-last_updated: 2026-11-20
+last_updated: 2026-11-22
 owners:
   - internal/services/ztdo.go
   - internal/services/operatorcapability/
@@ -79,7 +79,7 @@ Ids are stable. Append the next free number within each group; do not renumber.
 
 | ID | Rule |
 | :--- | :--- |
-| INV-OP-CAP-01 | Operator capabilities (`data`, `inference`, `provenance`, `observer`) MUST be declared at startup and enforced by membership. Witness-only Operators (`provenance`, `observer` without `data` or `inference`) MUST reject arbitrary command execution via `ValidateWitnessCommand` and governed native MCP tools via `ValidateWitnessNativeTool`, except `event_receipt_list` and `event_receipt_get` over their own Local-First Events Store. The executing Operator enforces both at its boundary; the Gateway refuses the same dispatch up front against `GetOperatorCapabilities` with `ErrWitnessCommandNotCapable` (HTTP 422, `INGRESS_REFUSAL_CODE_WITNESS_NOT_CAPABLE`). Adding `data` permits governed commands in the same process. |
+| INV-OP-CAP-01 | Operator capabilities (`data`, `inference`, `provenance`, `observer`) MUST be declared at startup and enforced by membership. Witness-only Operators (`provenance`, `observer` without `data` or `inference`) MUST reject arbitrary command execution via `ValidateWitnessCommand` and governed native MCP tools via `ValidateWitnessNativeTool`, except `event_receipt_list` and `event_receipt_get` over their own Local-First Events Store. The executing Operator enforces both at its boundary; the Gateway refuses the same dispatch up front against `GetOperatorCapabilities` with `ErrWitnessCommandNotCapable` (HTTP 422, `INGRESS_REFUSAL_CODE_WITNESS_NOT_CAPABLE`). Adding `data` or `inference` permits governed commands in the same process. |
 | INV-OP-CAP-02 | The Provenance capability MUST require `--model-storage-root` at configuration time and fails closed if missing. The Inference capability MUST run exactly one local model provider, which hosted providers join under `INV-OP-CAP-05` but do not replace. Setting `--inference-llamacpp-endpoint` selects llama.cpp and requires `--inference-llamacpp-model-root`; an explicit `--inference-ollama-endpoint` beside it fails with `ErrInferenceProviderConflict`. Without a llama.cpp endpoint, the Inference capability MUST resolve its Ollama provider endpoint from `--inference-ollama-endpoint`, else `ZTD_OLLAMA_ENDPOINT`, else `http://127.0.0.1:11434`. `ZTD_OLLAMA_ENDPOINT` does not apply when llama.cpp is selected. llama.cpp accepts keep-alive `-1` or `0`. |
 | INV-OP-CAP-03 | Operator capabilities MUST default to `data` when unspecified. Operators MAY be configured with any valid capability combination (`data`, `inference`, `provenance`, `observer`), and any number of Operators across a Gateway MAY hold any combination of capabilities simultaneously. Capability membership MUST be validated during enrollment (`RegisterOperator`) and runtime-config updates (`SetOperatorRuntimeConfig`). |
 | INV-OP-CAP-04 | An Operator runtime lock (`operator.lock`) MUST prevent two processes from sharing one working directory (`--working-dir`). Startup MUST fail closed with `constants.ExitConfigError` if the lock cannot be acquired. Each runtime MUST map to a unique anchor (actuator key and local root); duplicate actuator key registrations from distinct runtimes MUST be rejected with `constants.ErrOperatorActuatorKeyInUse`, identifying both conflicting Operator IDs. |
@@ -238,6 +238,8 @@ A second, separate stop ends a generation whose output degenerates into a loop. 
 
 Bootstrap sends the active startup settings in `OperatorRuntimeConfig`, persisted on `OperatorDocument.runtime_config`. Along with endpoint, storage root, platform, and heartbeat settings, this contract records the inference keep-alive duration, the llama.cpp endpoint and model root when that provider is selected, the hosted provider classes the Operator serves (`inference_hosted_providers`), the provenance model storage format, and stable provenance and provider-boundary observer pseudonyms. `operator list` JSON, `operator show`, `gw status`, and the TUI operator details report these reported runtime settings. See the [generated Operator API reference](../../protocol/docs/reference/api/ztd/operator/v1/index.md#ztd-operator-v1-OperatorRuntimeConfig) for the canonical wire fields.
 
+Decision inference is an opt-in Inference capability. Outbound Operators advertise explicit decision models (`--decision-model`); `--decision-only` excludes them from ordinary campaign chat selection. Hosted Jev remains disabled by default (`--allow-hosted-decision`). See [Decision Model Votes](consensus.md#decision-model-votes-opt-in) for backend configuration, vault credentials, and qualification limits.
+
 ### Multi-Operator Coexistence and Composite Fingerprinting
 
 Multiple Operator instances can execute concurrently on a single host. Operators are disambiguated by three factors:
@@ -352,8 +354,6 @@ A rejected transaction produces a rejection receipt instead of executing. The re
 - **Dangling Replay Nonce Reservations**: Failing to release a nonce after an ordinary L4 validation failure; explicit human L3 denial is the exception because its nonce remains spent (INV-OP-WARD-01).
 - **Executing Actions Before Initial Receipt Persistence**: Invoking execution handlers before the initial `EXECUTING` receipt and commitment attestation are persisted (INV-OP-ACT-01).
 - **Relying on Gateway Receipt Mirrors as Sovereign Truth**: Treating Gateway-replicated receipts as primary evidence instead of querying the Operator's local SQLite database (INV-OP-STOR-01).
-
-Decision inference is an opt-in Inference capability. Outbound Operators advertise explicit decision models; decision-only Operators are excluded from ordinary campaign chat selection. Hosted Jev remains disabled by default. See [Decision Model Votes](consensus.md#decision-model-votes-opt-in) for backend configuration, vault credentials and qualification limits.
 
 ## Links out
 

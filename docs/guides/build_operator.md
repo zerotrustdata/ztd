@@ -3,8 +3,8 @@ doc_id: build_operator
 title: Build and Run an Operator
 audience: developers, deployers, independent implementations
 status: current
-version: v1.5.0
-last_updated: 2026-10-29
+version: v1.11.0
+last_updated: 2026-11-22
 owners:
   - docs/guides/
   - cmd/ztd
@@ -42,7 +42,7 @@ The reference Gateway and Operator compile into the same static `ztd` binary. `.
 
 | ID | Rule |
 | :--- | :--- |
-| INV-BUILD-OP-01 | `make build` compiles the host platform into `bin/ztd-<os>-<arch>` and copies the binary to `./ztd`. Cross-platform builds use `make build-target GOOS=<os> GOARCH=<arch>`, `make build-linux`, `make build-darwin`, `make build-windows`, or `make build-all`. Builds embed the committed evaluation explorer SPA assets and carry provenance stamps (version, build ID, build time, source revision, source tree hash, platform). |
+| INV-BUILD-OP-01 | `make build` compiles the host platform into `bin/ztd-<os>-<arch>` and copies the binary to `./ztd`. Cross-platform builds use `make build-target GOOS=<os> GOARCH=<arch>`, `make build-linux`, `make build-darwin`, `make build-windows`, or `make build-all`. Standard `make build` refreshes and embeds the Console and Evaluation Explorer SPA assets (while `make build-go` builds from the committed embeds without Node), and binaries carry provenance stamps (version, build ID, build time, source revision, source tree hash, platform). |
 | INV-BUILD-OP-02 | The `operator start` command accepts connection parameters (`--endpoint`, `--trust-bundle`) and capability flags (`--capabilities`). Unknown flags are rejected before startup. |
 | INV-BUILD-OP-03 | Multiple Operators on the same host MUST use distinct working directories to prevent fingerprint collisions. They share a Gateway endpoint and expose no inbound ports. The Gateway differentiates instances by SHA-256 composite fingerprint. |
 | INV-BUILD-OP-04 | The `.ztd/` runtime state tree is created by `CreateRuntimeTree` (`internal/services/fs/bootstrap.go`) and contains `pki/` (with its `root/`, `authorities/`, `issued/`, `trust/`, `revocation/`, `binaries/`, and `client/` subdirectories), `data/` (with `data/ledger/` and `data/ledger/files/`), `vault/`, `secrets/`, `logs/`, `pids/`, `bin/`, `public-feed/`, and `public-mirror/`. It never stores the Operator's enrollment identity on disk; credentials live only in process memory. Auto-initialization occurs on first `operator start`. |
@@ -57,7 +57,7 @@ The reference Gateway and Operator compile into the same static `ztd` binary. `.
 | Gateway start command and flags | `internal/cli/cmd/gw/gateway.go` | `./ztd gw start --help` |
 | Operator list/show/bind/run/stop commands | `internal/cli/cmd/operator/` | `./ztd operator --help` |
 | Vault administration | `internal/cli/cmd/vault/` | `./ztd vault --help` |
-| Go module (root module, includes `protocol/`) | `go.mod` | `go get github.com/zerotrustdata/ztd@v1.3.0` |
+| Go module (root module, includes `protocol/`) | `go.mod` | `go get github.com/zerotrustdata/ztd@v1.11.0` |
 
 ## Procedures
 
@@ -84,11 +84,11 @@ The build sets `CGO_ENABLED=0`, uses `netgo` and `osusergo` build tags, strips s
 | :--- | :--- |
 | `make build` | Builds for current OS/architecture into `bin/ztd-<os>-<arch>` and copies to `./ztd`. |
 | `make build-target GOOS=<os> GOARCH=<arch>` | Builds one target named by `GOOS` and `GOARCH`. |
-| `make build-all` | Builds Linux amd64/arm64/386, Windows amd64/arm64, Darwin amd64/arm64 binaries with SHA-256 sidecars. |
+| `make build-all` | Builds Linux amd64/arm64/386, Windows amd64/arm64, and Darwin amd64/arm64 binaries with SHA-256 sidecars, checksums, and a `bin/ztd-binaries.json` manifest. |
 | `make build-linux` | Builds Linux binaries and checksums. |
 | `make build-windows` | Builds Windows binaries and checksums. |
 | `make build-darwin` | Builds macOS binaries and checksums. |
-| `make fips-build` | Builds `bin/ztd-fips-linux-amd64` with `GOFIPS140=v1.0.0`. |
+| `make fips-build` | Builds `bin/ztd-fips-linux-amd64` with `GOFIPS140=v1.0.0` and copies it to `./ztd-fips`. |
 | `make fips-verify` | Builds the FIPS variant and runs `ztd-fips version --fips` under `GODEBUG=fips140=only`. |
 
 ### Start the Reference Operator
@@ -110,7 +110,7 @@ GATEWAY_HOST=gateway.example.com
 ./ztd operator start --endpoint "$GATEWAY_HOST"
 ```
 
-Every start runs the owner-approved platform enrollment protocol over one bootstrap websocket to the Gateway. The Operator creates keys and certificate requests in memory, holds the socket, proves possession of both keys, and receives its certificate, trust bundle, session, posture, runtime limits, and L2 signer trust. The enrollment identity is held in process memory only and is never written to disk; `operator deploy` records only the launch phase and key fingerprints. The L2 signer trust comes from the Gateway's bound consensus and reaches an Operator at enrollment or certificate renewal, so restart running Operators after `./ztd consensus enroll` to pick up a new binding.
+Every start runs the owner-approved platform enrollment protocol over one bootstrap websocket to the Gateway. The Operator creates keys and certificate requests in memory, holds the socket, proves possession of both keys, and receives its certificate, trust bundle, session, posture, runtime limits, and L2 signer trust. The enrollment identity is held in process memory only and is never written to disk; `operator deploy` records only non-secret deployment progress (launch ID, phase, request ID, key fingerprints, and session ID). The L2 signer trust comes from the Gateway's bound consensus and reaches an Operator at enrollment or certificate renewal, so restart running Operators after `./ztd consensus enroll` to pick up a new binding.
 
 The enrolled owner lists pending requests, sets `REQUEST_ID` to the request to approve, and approves it:
 
@@ -127,12 +127,12 @@ Run `./ztd operator start --help` for the complete flag set. The options below g
 | :--- | :--- |
 | `-e, --endpoint <host[:port]>` | Gateway host for bootstrap websocket and pub/sub. A port names the Gateway HTTP discovery port and must match `--gateway-http-port` when both are set; the pub/sub port comes from `--gateway-https-port`. URL schemes are rejected. Default: `localhost`. |
 | `--trust-bundle <path>` | Explicit CA trust bundle, read-only. It overrides the bundle delivered at enrollment and pins Gateway identity. |
-| `--working-dir <path>` | Sets command execution directory and `.ztd/` runtime root. Defaults to current directory. Start refuses a directory that holds a Gateway runtime or places the runtime tree inside `--model-storage-root`. |
+| `--working-dir <path>` | Sets command execution directory and `.ztd/` runtime root. Defaults to current directory. Start refuses a directory that holds a Gateway runtime or places the runtime tree inside `--model-storage-root` or `--inference-llamacpp-model-root`. |
 | `--capabilities <list>` | Enables comma-separated set of `data`, `inference`, `provenance`, `observer`. Default: `data`. |
 
 #### Running Multiple Operators on the Same System
 
-1. **Distinct Directories**: Launch each operator from its own directory (via `--working-dir`). Each instance maintains its own isolated `.ztd/` runtime tree.
+1. **Distinct Directories**: Launch each Operator from its own directory (via `--working-dir`). Each instance maintains its own isolated `.ztd/` runtime tree.
 2. **Connectivity**: Operators share the same Gateway endpoint and connect outbound. They bind no inbound ports.
 3. **Capabilities**: Enable capabilities via `--capabilities`:
    - Inference Operator: `--capabilities inference --inference-ollama-endpoint <url>`
@@ -144,7 +144,7 @@ Run `./ztd operator start --help` for the complete flag set. The options below g
 
 ### Operate Remote Operators from the CLI
 
-#### Discover operators
+#### Discover Operators
 
 List Operators, then set `OPERATOR_ID` to the ID or session ID of the Operator to inspect:
 
@@ -153,7 +153,7 @@ List Operators, then set `OPERATOR_ID` to the ID or session ID of the Operator t
 ./ztd operator show "$OPERATOR_ID"
 ```
 
-#### Bind the CLI session to operators
+#### Bind the CLI session to Operators
 
 Set `OPERATOR_SESSION_ID` to the Operator session to bind. Pass additional session IDs after the first to bind several at once (`./ztd operator bind <operator-session-id> [<operator-session-id>...]`):
 
@@ -163,7 +163,7 @@ Set `OPERATOR_SESSION_ID` to the Operator session to bind. Pass additional sessi
 ./ztd operator bind unbind
 ```
 
-#### Run a governed shell command on operators
+#### Run a governed shell command on Operators
 
 With `OPERATOR_SESSION_ID` set as above, run on one Operator, or on every active Operator:
 
@@ -183,9 +183,9 @@ Set `OPERATOR_SESSION_ID` to the Operator session to stop and `REQUEST_ID` to th
 
 ### Deployment Commands
 
-`ztd operator cp <target>` copies the running ztd binary to a local file or directory. `ztd operator scp <user@host:path>` copies it to a remote host via scp.
+`ztd operator cp <target>` copies the running `ztd` binary to a local file or directory. `ztd operator scp <user@host:path>` copies it to a remote host via `scp`.
 
-`ztd operator deploy --local --count N --capabilities data --background --approve --trust-bundle <gateway-ca.pem> --endpoint <gateway-host>` deploys isolated Operators on this system under `.ztd/operators/` (pass `--dest-dir <dir>` to place them elsewhere). Replace `--local` with `--hosts <host[,host...]> --dest-dir <dir>` for SSH deployment; `--dest-dir` is required with `--hosts`. `--approve` requires `--background` and `--trust-bundle`.
+`ztd operator deploy --local --count N --capabilities data --background --approve --trust-bundle <gateway-ca.pem> --endpoint <gateway-host>` deploys isolated Operators on this system under `.ztd/operators/` (pass `--dest-dir <dir>` to place them elsewhere). Replace `--local` with `--hosts <host[,host...]>` (optionally with `--dest-dir <dir>`, defaulting to `~`) and a non-loopback `--operator-endpoint <gateway-host>` for SSH deployment with `--background`; combining `--local` with `--hosts` requires `--dest-dir`. `--approve` requires `--background` and `--trust-bundle`.
 
 ## Anti-patterns
 

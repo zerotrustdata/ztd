@@ -3,8 +3,8 @@ doc_id: diagram-operator-pipeline-l1-l5
 title: "Diagram: Operator L1–L5 Governance Pipeline"
 audience: maintainers, architects, and coding agents
 status: current
-version: v1.7.0
-last_updated: 2026-10-30
+version: v1.11.0
+last_updated: 2026-11-22
 owners:
   - internal/services/governance/
   - internal/services/governance/l4_warden.go
@@ -26,7 +26,7 @@ Depicts the Policy Execution Point (PEP) pipeline executed by the host-side Oper
 
 ```mermaid
 graph TD
-    Start["Signed GovernanceEnvelope<br/>(Incoming Transaction)"]
+    Start["GovernanceEnvelope<br/>(Incoming Transaction)"]
 
     Warden["L4 Warden<br/>Pre-Dispatch Verification<br/>Expiry · Nonce Reservation (Replay) · Action Type and Payload<br/>L1 Doctrine · Transaction Hash · State Root · L2 Consensus · L3 Notary"]
 

@@ -3,8 +3,8 @@ doc_id: public_spectator
 title: Public Spectator Operations Guide
 audience: platform operators, release managers, publication reviewers
 status: current
-version: v1.10.0
-last_updated: 2026-11-05
+version: v1.11.0
+last_updated: 2026-11-22
 owners:
   - docs/guides/public_spectator.md
   - internal/cli/cmd/public/
@@ -33,8 +33,9 @@ The Gateway-owned public spectator runs inside the Gateway process when started 
 - **Private ingest** (`--public-spectator-private-listen`, default `127.0.0.1:8081`): authenticated publisher ingest, proof ingest, replacement-key registration.
 - **Public read** (`--public-spectator-public-listen`, default `127.0.0.1:8082`): anonymous bootstrap, snapshot, history, and the public layout (`pointer.json`, read models, run bundles, scenario fixtures, history pages, live objects). The mirror mounts no SSE route.
 - **Evaluation explorer** (`--eval-explorer-listen`, default `127.0.0.1:5173`): dedicated explorer listener that reads the local public listener API. The public listener also serves the explorer assets (`GET` and `HEAD`), so the public origin hosts the explorer.
+- **Detail window** (`--public-spectator-detail-release-series`, default `2`): controls how many of the newest release series (`vMAJOR.MINOR.x`) the read model (schema `2.1.0`) publishes in full (`detail_release_series`). Runs outside those series or with an unknown release stay summary-only (`catalog_snapshot`, `evaluation_summary`, `model_summary`, and `suite_summary`) so the Leaderboard, Models, and Runs views still include them, while their results leave `task_index` and the layout omits their run bundles (`runs/`). The mirror store and signed proof log retain every accepted row and artifact; see [Public Spectator Architecture](../architecture/public_spectator.md#data-classification-and-projection-inv-spec-data). Run `./ztd gw start --help` for the full Gateway spectator flag set.
 
-Publisher configuration, signing key, ingest token, and outbox state live under `.ztd/public-feed/`. The publisher's signed proof log and artifacts live under `.ztd/public-proofs/`, with its delivery checkpoint in `.ztd/proof-mirror-sync.json`. Together these form one feed generation. If generation state exists without publisher configuration, startup fails closed with `ErrPublicFeedOrphanedGeneration` instead of adopting that state. The mirror database and content-addressed proof artifacts live under `.ztd/public-mirror/`. Listeners bind loopback by default. Only CIDRs passed to `--public-spectator-trusted-proxy-cidr` are trusted to supply `CF-Connecting-IP`.
+Publisher configuration, signing key, ingest token, outbox state, and bucket journal/credentials live under `.ztd/public-feed/`. The publisher's signed proof log and artifacts live under `.ztd/public-proofs/`, with its delivery checkpoint in `.ztd/proof-mirror-sync.json`. Together these form one feed generation. If generation state exists without publisher configuration, startup fails closed with `ErrPublicFeedOrphanedGeneration` instead of adopting that state. The mirror database and content-addressed proof artifacts live under `.ztd/public-mirror/`. Listeners bind loopback by default. Only CIDRs passed to `--public-spectator-trusted-proxy-cidr` are trusted to supply `CF-Connecting-IP`.
 
 Restarting the Gateway preserves mirror state and publisher outbox state.
 
@@ -87,7 +88,7 @@ curl -fsS "${PUBLIC_ORIGIN}/pointer.json" | jq '{schema_version, revision, read_
 curl -fsS "${PUBLIC_ORIGIN}/live/status.json" | jq '{active_runs, tail: (.tail | length)}'
 ```
 
-Read the immutable model named by one captured pointer. Its digest covers decoded JSON; run-bundle digests cover the stored gzip bytes. Set `RUN_ID` to the settled run to verify and obtain `trusted-keys.json` through a trusted channel before verification:
+Read the immutable read model (schema `2.1.0`) named by one captured pointer. Its digest covers decoded JSON; run-bundle digests cover the stored gzip bytes. `runs/${BUNDLE}.jsonl.gz` is served for runs whose release series appears in `detail_release_series`; a summary-only run still carries `assignment_bundle_sha256` in its `evaluation_summary`, so a bundle captured while it was in the detail window remains verifiable. Set `RUN_ID` to the settled run to verify and obtain `trusted-keys.json` through a trusted channel before verification:
 
 ```bash
 curl -fsS "${PUBLIC_ORIGIN}/pointer.json" > pointer.json
@@ -98,7 +99,7 @@ curl -fsS "${PUBLIC_ORIGIN}/runs/${BUNDLE}.jsonl.gz" > run.jsonl.gz
 ./ztd public verify-proof --pointer pointer.json --read-model read-model.json --bundle run.jsonl.gz --run "$RUN_ID" --key-registry trusted-keys.json
 ```
 
-Run bundles and frozen scenario fixtures are the only public artifact bodies. Delivered private traces and audit databases are verified under the [canonical offline verification procedure](../architecture/public_spectator.md#offline-proof-verification), which covers `--artifacts` and `verify-assignment`.
+Run bundles and frozen scenario fixtures are the only public artifact bodies. Delivered private traces and audit databases are verified offline with `./ztd public verify-agent-trace --trace <file>` and under the [canonical offline verification procedure](../architecture/public_spectator.md#offline-proof-verification), which covers `--artifacts` and `verify-assignment`. Run `./ztd public --help` for the full set of `ztd public` commands.
 
 The listener retains `/bootstrap`, `/snapshot`, and `/history` for CLI and cloud consumers. The removed anonymous proof routes return 404; [External acceptance](#external-acceptance) lists them. The authenticated private proof transport remains unchanged. Public clients omit credentials.
 
@@ -114,7 +115,7 @@ Set up the bucket in the Cloudflare account that owns the zone:
 4. Create an API token limited to object read and write on this bucket. The publisher uses it for uploads, deletes, and listings.
 5. Create a second API token limited to cache purge for this zone. The publisher uses it for purges.
 
-The bucket holds one feed source. The first sync deletes the run bundles and scenario fixtures that the mirror's selected active set does not list, as described in [First Sync](../architecture/public_spectator.md#first-sync).
+The bucket holds one feed source. The first sync—and any sync after a new release series enters the detail window—deletes the run bundles and scenario fixtures that the mirror's selected active set does not list (including bundles of summary-only runs outside `detail_release_series`), as described in [First Sync](../architecture/public_spectator.md#first-sync) and [Retention](../architecture/public_spectator.md#retention).
 
 Write the credentials to a JSON file with `access_key_id`, `secret_access_key` (from step 4), and `purge_token` (from step 5). Set the shell variable `ACCOUNT_ID` to the Cloudflare account ID and `ZONE_ID` to the zone ID. Then set the bucket on the publisher configuration:
 
@@ -165,7 +166,7 @@ When the Gateway runs on a cloud VM with direct mirror ingress (`--public-specta
 
 ```bash
 ./ztd -e "$GATEWAY_IP" public restore --queue
-./ztd -e "$GATEWAY_IP" eval runs publish --mirror-origin https://opendevops.ai
+./ztd -e "$GATEWAY_IP" eval runs publish --all --mirror-origin https://opendevops.ai
 ./ztd -e "$GATEWAY_IP" public status --mirror-origin "http://${GATEWAY_IP}:8082"
 ```
 
@@ -189,7 +190,7 @@ Scan public responses and proof bytes for credentials, private endpoints, machin
 
 ## Manual record publish (advanced)
 
-`ztd public publish`, `ztd public push`, `ztd public status`, `ztd public repair-outbox`, and `ztd public restore` manage host publisher state and Gateway mirror reconciliation. Set the shell variable `RECORDS_FILE` to the JSONL file of records to publish:
+`ztd public publish`, `ztd public push`, `ztd public status`, `ztd public repair-outbox`, and `ztd public restore` manage host publisher state and Gateway mirror reconciliation (run `./ztd public --help` for all subcommands, including `init`, `rotate-key`, `verify-proof`, `verify-assignment`, and `verify-agent-trace`). Set the shell variable `RECORDS_FILE` to the JSONL file of records to publish:
 
 ```bash
 ./ztd public publish "$RECORDS_FILE"

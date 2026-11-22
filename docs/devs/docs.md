@@ -3,8 +3,8 @@ doc_id: docs
 title: Documentation Guide
 audience: maintainers and coding agents
 status: current
-version: v1.10.0
-last_updated: 2026-11-06
+version: v1.11.0
+last_updated: 2026-11-22
 owners:
   - docs/
   - protocol/docs/
@@ -145,7 +145,7 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 | Observe frontend contract pack | `ztd-adapter/contract-pack/`, `ztd-adapter/generator/gen-contract-pack.mjs` | `npm run gen:contract-pack` and `npm run gen:contract-pack:check` from `ztd-adapter/` |
 | Third-party license notices | `THIRD_PARTY_NOTICES.md` | `make third-party-notices-check` |
 | Claude Code plugin | `claude-plugin/` | `make claude-plugin-test` |
-| FedRAMP KSI catalog and COSAiS overlays | `docs/reference/ksi-catalog.json`, `docs/reference/cosais-overlays.json` | `./ztd compliance overlay` loads both catalogs and reports dangling references |
+| FedRAMP KSI catalog and COSAiS overlays | `docs/reference/ksi-catalog.json`, `docs/reference/cosais-overlays.json` | `./ztd compliance overlay --catalog docs/reference/ksi-catalog.json --overlay-dir <overlays-dir>` loads an overlay-only directory and reports dangling references (running with the default `--overlay-dir docs/reference` fails because `LoadOverlaysFromDir` parses `ksi-catalog.json` as an overlay catalog) |
 | Static website | `README.md`, `website/` | `make website-build`, `make website-test` |
 | Compliance evidence projections | `docs/release_notes/vX.Y.x/` | `./ztd compliance release-prepare`, `./ztd compliance release-evidence <bundle> --out <dir> --trust-policy <path>` |
 
@@ -197,7 +197,7 @@ This catalog provides the authoritative inventory of all first-party documentati
 - [Authentication Architecture](../architecture/auth.md): Authentication, passkeys/WebAuthn, session management, and workload identity.
 - [Network Architecture](../architecture/network.md): Network topologies, port management, listener isolation, and mTLS.
 - [Protocol Architecture](../architecture/protocol.md): Protocol wire formats, serialization, envelope hashing, and schema compatibility.
-- [Public Spectator Architecture](../architecture/public_spectator.md): Read-only public feed spectator service and event broadcasting.
+- [Public Spectator Architecture](../architecture/public_spectator.md): Read-only public feed spectator service, S3 mirror sync, and polled live status.
 - [Server-Sent Events Architecture](../architecture/sse.md): Server-Sent Events architecture for streaming LLM tokens and live platform updates.
 - [Console Architecture & Development](../architecture/console.md): Embedded browser console architecture, state management, and API integration.
 - [Model Provenance](../architecture/model-provenance.md): Model attribution, weights tracking, and supply-chain provenance.
@@ -230,6 +230,8 @@ This catalog provides the authoritative inventory of all first-party documentati
 - [Compliance Alignment](../reference/compliance-alignment.md): Mapping of ztd assertions to FedRAMP 20x KSIs, NIST SP 800-53 controls, and COSAiS overlays.
 - [Compliance Evidence](../reference/compliance-evidence.md): Evidence collection requirements, schema definitions, and audit verification.
 - [FIPS 140-3 Module Linkage and Scope](../reference/fips140-3.md): FIPS 140-3 cryptographic module boundary, build flags, and verification instructions.
+- [FedRAMP 20x KSI Catalog](../reference/ksi-catalog.json): Machine-readable FedRAMP 20x Key Security Indicator catalog.
+- [COSAiS Overlays Catalog](../reference/cosais-overlays.json): Machine-readable Control Overlays for Securing AI Systems (COSAiS) mappings to KSI IDs.
 
 #### Architecture diagrams (`docs/diagrams/`)
 
@@ -240,6 +242,8 @@ This catalog provides the authoritative inventory of all first-party documentati
 - [Operator Pipeline L1-L5 Graph](../diagrams/graph-operator-pipeline-l1-l5.md): L1-L5 execution pipeline through the Operator engine.
 - [50k System Graph](../diagrams/graph-system-50k.md): 50,000-foot component graph and protocol interaction boundaries.
 - [ztd System Diagram](../diagrams/ztd-diagram.png): Rendered system overview image (immutable binary asset).
+- [L1 Doctrine Denial Screenshot](../media/denied.png): README screenshot showing L1 Doctrine blocking audit-log truncation.
+- [End-to-End Operator Logs Screenshot](../media/end-to-end-transaction-operator-logs.png): README screenshot showing Operator provenance, ledger commitment, capability, and receipt logs.
 
 #### Protocol specifications and references (`protocol/`)
 
@@ -320,14 +324,19 @@ This catalog provides the authoritative inventory of all first-party documentati
 - [v1.4.0 Compliance Evidence CSV](../release_notes/v1.4.x/v1.4.0-compliance-evidence.csv): Generated compliance evidence CSV projection for v1.4.0.
 - [v1.4.1 Release Notes](../release_notes/v1.4.x/v1.4.1.md): Operator capability defaults and ownership, Tribunal evaluation fixes, public mirror improvements, and Evaluation Explorer startup changes.
 - [v1.5.0 Release Notes](../release_notes/v1.5.x/v1.5.0.md): Trust and evidence integrity, removal of ungoverned data API writes, signed audit checkpoints, judge-scored evals, and the llama.cpp inference provider.
-- [v1.7.0 Release Notes](../release_notes/v1.7.x/v1.7.0.md): Signed judge evidence and live activity, evaluation correctness and model residency, enrollment diagnostics, network probe address restrictions, and release reliability.
+- [v1.5.0 Compliance Evidence](../release_notes/v1.5.x/v1.5.0-compliance-evidence.md): Generated compliance evidence projection for v1.5.0.
+- [v1.5.0 Compliance Evidence CSV](../release_notes/v1.5.x/v1.5.0-compliance-evidence.csv): Generated compliance evidence CSV projection for v1.5.0.
 - [v1.6.0 Release Notes](../release_notes/v1.6.x/v1.6.0.md): Typed agent personas, Tribunal stage tiers and Lite L2 votes, Lite Triage and Interrogator, the tool-calling probe, and no-masking evaluation prompts.
+- [v1.7.0 Release Notes](../release_notes/v1.7.x/v1.7.0.md): Signed judge evidence and live activity, evaluation correctness and model residency, enrollment diagnostics, network probe address restrictions, and release reliability.
+- [v1.7.1 Release Notes](../release_notes/v1.7.x/v1.7.1.md): Evaluation judge resilience, Evaluation Explorer live stream and run display updates, and investigation scenario refinements.
+- [v1.7.2 Release Notes](../release_notes/v1.7.x/v1.7.2.md): Process management and signal safeguards and evaluation test stability fixes.
+- [v1.7.3 Release Notes](../release_notes/v1.7.x/v1.7.3.md): Judge token-truncation diagnostics and limits, Gateway trust caching, and model catalog expansion.
 - [v1.8.0 Release Notes](../release_notes/v1.8.x/v1.8.0.md): Typed governed Ollama model pull and copy, the single-path file ledger, failed observer receipts as evidence, the append-only publisher outbox, and renamed CLI commands and catalog files.
 - [v1.9.0 Release Notes](../release_notes/v1.9.x/v1.9.0.md): Deterministic grades in the Evaluation Explorer Live view, the `deterministic_grading_completed` live event, Explorer view schema 1.12.0, `make vhs` governed agent demo recordings, and file mutation diffs outside the ledger write lock.
 - [v1.9.1 Release Notes](../release_notes/v1.9.x/v1.9.1.md): Published frozen formation results and leaderboard, feed-derived model membership, formation-aware release selection, local persona demo scenarios, and the Explorer view schema 1.13.0 upgrade requirement.
 - [v1.10.0 Release Notes](../release_notes/v1.10.x/v1.10.0.md): Public feed served from an S3-compatible bucket through a signed pointer and polled live status, on-demand content-addressed run bundles, published per-model security pass rates, pointer-rooted `ztd public verify-proof`, digest-bound private traces and audit databases, Nemesis `1.3.0` as the Tribunal's calibrated adversarial seat, and the Explorer view schema 1.14.0 upgrade requirement.
-
 - [v1.10.1 Release Notes](../release_notes/v1.10.x/v1.10.1.md): Loaded context windows, repetition outcomes, evaluation grading and workspace corrections, and session-preserving CLI certificate renewal.
+- [v1.11.0 Release Notes](../release_notes/v1.11.x/v1.11.0.md): Hosted inference provider classes, transient inference retries, fleet harness and `OPERATOR_DEPLOY`, labeled-markdown `modelanswer` parsing, live evaluation observe events, Gateway log rotation, and public mirror detail-window filtering.
 
 ## Procedures
 

@@ -3,8 +3,8 @@ doc_id: release_process
 title: Release Process
 audience: maintainers and coding agents
 status: current
-version: v1.7.0
-last_updated: 2026-10-30
+version: v1.11.0
+last_updated: 2026-11-22
 owners:
   - VERSION
   - Makefile
@@ -75,8 +75,9 @@ IDs are stable and never reused. Gaps are retired IDs.
 | :--- | :--- | :--- |
 | Version | `VERSION`, `internal/tools/versionsync/` | `make version-sync-check` |
 | Release index | `CHANGELOG.md`, `docs/release_notes/` | Row and notes file exist |
-| Explorer embed | `internal/services/gateway/explorer/static/` | `make explorer-embed` |
+| Explorer embed | `internal/services/gateway/explorer/static/` | `make explorer-embed`, `make explorer-embed-check` |
 | Console embed | `internal/services/gateway/console/static/` | `make console-embed-check` |
+| Release smoke | `internal/cli/cmd/test/release_smoke.go` | `make test-release-smoke` (`./ztd test release-smoke`) |
 | Tag and publish | `Makefile` (`make release`), `.github/workflows/release-binary.yml` | Maintainer only, on `main` |
 
 ## Procedures
@@ -134,7 +135,7 @@ Release files go to the `ztd-releases` R2 bucket in a fixed order:
 2. **GitHub publish.** The draft release becomes public.
 3. **Promotion.** `latest.json` (`{"version": "<VERSION>"}`) is written last.
 
-`website/worker.js` serves `/v/<version>/<file>` as immutable. Unversioned routes resolve through `latest.json` and are cached for 5 minutes.
+`website/worker.js` serves `/v/<version>/<file>` as immutable for versions at or above `DOWNLOAD_FLOOR` in `website/src/releases.js` and returns `404` for older versions. Unversioned routes resolve through `latest.json` and are cached for 5 minutes.
 
 **Recovery.** If any job in the tag run fails, fix the cause (for example, a secret) and run `gh run rerun <run-id> --failed`. Reruns pick up where the run stopped: a rerun after `build` reuses the already-signed set, and `publish` resumes partial GitHub and R2 uploads without overwriting anything. Do not move the tag or delete objects. Until promotion succeeds, unversioned downloads keep serving the previous version.
 

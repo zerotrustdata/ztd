@@ -3,8 +3,8 @@ doc_id: build_apps
 title: Build ztd-Compatible Applications
 audience: application developers and agent framework authors
 status: current
-version: v1.10.0
-last_updated: 2026-11-06
+version: v1.11.0
+last_updated: 2026-11-22
 owners:
   - docs/guides/build_apps.md
   - internal/services/mcp/
@@ -32,9 +32,9 @@ The Gateway supports four application integration patterns:
 | Pattern | Client sends | Gateway responsibility | Credential |
 | :--- | :--- | :--- | :--- |
 | **MCP or A2A** | JSON-RPC tool or skill intent | Builds `GovernanceEnvelope`, binds state Merkle root, runs L2 deliberation, manages L3 suspension, dispatches action | Enrolled app or CLI mTLS certificate; JWT when JWKS is enabled (MCP and A2A) |
-| **Gateway HTTP dispatch** | Registered request `event_type` and base64 protobuf payload at `POST /api/v1/operators/commands` | Derives `action_type`, binds state root and posture, constructs envelope, dispatches to Operator | Enrolled app mTLS certificate and `AppPolicy` |
-| **Direct envelope** | Complete canonical protojson `GovernanceEnvelope` | Verifies envelope structure, hash, state root, nonces, and proofs; dispatches synchronously | CLI or Operator mTLS certificate; app mTLS certificate for platform document writes only |
-| **Audit ingest** | Registered audit request `event_type` at `POST /api/v1/audit/records` | Validates session binding, publishes to operator `audit:` channel, waits for append acknowledgement | Enrolled app mTLS certificate |
+| **Gateway HTTP dispatch** | Registered request `event_type` and base64 protobuf payload at `POST /api/v1/operators/commands` | Derives `action_type`, binds state root and posture, constructs envelope, dispatches to Operator | Enrolled CLI mTLS certificate with `X-ZTD-CLI-Session-ID` header |
+| **Direct envelope** | Complete canonical protojson `GovernanceEnvelope` (with `posture` omitted) | Verifies envelope structure, hash, state root, nonces, and proofs; dispatches synchronously | CLI mTLS certificate; enrolled app mTLS certificate for platform document writes or Operator-bound envelopes matching `acting_app_id` |
+| **Audit ingest** | Registered audit request `event_type` at `POST /api/v1/audit/records` | Validates session binding, publishes to operator `audit:` channel, waits for append acknowledgement | Enrolled CLI mTLS certificate with `X-ZTD-CLI-Session-ID` header |
 
 MCP and A2A are the standard application-facing surfaces. Direct envelope submission is a privileged integration for clients that already possess an authorized transport identity and can construct all required proofs.
 
@@ -91,7 +91,7 @@ Use A2A for inter-agent skill invocation. A2A is opt-in: the Gateway must be sta
 
 ### 3. Governed Operator HTTP Dispatch
 
-For enrolled applications targeting an outbound Operator: `POST /api/v1/operators/commands` over mTLS with the application certificate and `Content-Type: application/json`:
+For CLI-authenticated clients targeting an outbound Operator: `POST /api/v1/operators/commands` over mTLS with the enrolled CLI certificate, `X-ZTD-CLI-Session-ID` header, and `Content-Type: application/json` (application and Operator certificates are rejected with HTTP 403 by the mTLS identity route allowlist):
 
 ```json
 {
@@ -163,8 +163,8 @@ Every consensus binding names a provider, `application` or `tribunal`; an empty 
 When constructing a `GovernanceEnvelope` directly:
 
 1. **Fetch State Merkle Root**: `GET /api/v1/state` returns `state_merkle_root`.
-2. **Serialize Typed Payload**: Create the protobuf message (e.g. `ztd.operator.v1.CommandRequested`), serialize to binary, and base64-encode. Set `event_type` to a registered request event type and `protocol_version` to `"2"`. The Warden (L4) rejects any envelope whose `protocol_version` is not `"2"`.
-3. **Compute Transaction Hash**: Compute the lowercase hexadecimal SHA-256 of `ztd-tx-v2|<action_type>|<event_type>|<canonical_v1>`. `<canonical_v1>` appends each populated field, followed by `|`, in this order: `action_type`, `target_resource`, `payload`, `state_merkle_root`, `nonce`, `expires_at`, `intent_data`, `requestor_user_id`, `acting_app_id`, `operator_id`, `operator_session_id`, `case_id`, `investigation_id`, `task_id`, `web_session_id`, `cli_session_id`. Absent optional fields are omitted. The canonical encoding is defined in [Governance Architecture](../architecture/governance.md).
+2. **Serialize Typed Payload**: Create the protobuf message (e.g. `ztd.operator.v1.CommandRequested`), serialize to binary, and base64-encode. Set `event_type` to a registered request event type and `protocol_version` to `"2"`. Omit `posture`; the Gateway rejects caller-supplied `posture` values and stamps the active posture at admission. The Warden (L4) rejects any envelope whose `protocol_version` is not `"2"`.
+3. **Compute Transaction Hash**: Compute the lowercase hexadecimal SHA-256 of `ztd-tx-v2|<action_type>|<event_type>|<canonical_v1>`, and set both `id` and `transaction_hash` to that digest. `<canonical_v1>` appends each populated field, followed by `|`, in this order: `action_type`, `target_resource`, `payload`, `state_merkle_root`, `nonce`, `expires_at`, `intent_data`, `requestor_user_id`, `acting_app_id`, `operator_id`, `operator_session_id`, `case_id`, `investigation_id`, `task_id`, `web_session_id`, `cli_session_id`. Absent optional fields are omitted. The canonical encoding is defined in [Governance Architecture](../architecture/governance.md).
 4. **Attach Posture-Required Proofs**: Under `consensus` and `notary` postures, set `governance.l2.consensus_set_id` and include `votes` from at least K distinct bound members. Each vote carries `signer_key_id`, `decision`, and a hex-encoded Ed25519 `consensus_signature` over `<transaction_hash>|<decision>`. Attach L3 authorization when the posture requires it. Direct submission does not synthesize missing L2 or L3 proofs; the envelope fails closed at L4.
 5. **Submit**: `POST /api/v1/governance/envelopes` returns HTTP 200 with `EventReceipt`.
 
@@ -175,7 +175,7 @@ When constructing a `GovernanceEnvelope` directly:
 An `EventReceipt` contains execution status, state roots, stage evidence, and signatures. Verify both signatures before trusting the outcome, using the Ed25519 Actuator public key bound to the receipt's `signer_key_id`:
 
 1. `signature`: Signs the canonical receipt fields and deterministic stage evidence.
-2. `final_persistence_attestation.signature`: Signs the persistence attestation. Its `signer_key_id` MUST equal the receipt's `signer_key_id`, and its `receipt_signature_digest` MUST match `signature`.
+2. `final_persistence_attestation.signature`: Signs the persistence attestation. Its `signer_key_id` MUST equal the receipt's `signer_key_id`, and its `receipt_signature_digest` MUST match the `SignatureDigest` computed over `signature`.
 
 Use the reference verifiers `VerifyEventReceiptSignature` and `VerifyReceiptPersistenceAttestation` from `internal/services/governance/l5_actuator.go`.
 

@@ -3,8 +3,8 @@ doc_id: build_frontend
 title: Build a ztd-Compatible Frontend
 audience: frontend developers, web application builders
 status: current
-version: v1.3.0
-last_updated: 2026-10-23
+version: v1.11.0
+last_updated: 2026-11-22
 owners:
   - docs/guides/build_frontend.md
   - docs/guides/build_observe_frontend.md
@@ -54,7 +54,7 @@ The Gateway ships with an embedded console at `/console/` (React and TypeScript,
 
 - ztd Gateway running and healthy (`./ztd gw start`).
 - Frontend application served from a known top-level origin (e.g. `https://your-app.example.com`, `http://localhost:3003`).
-- Gateway started with `--cors-origin` and `--passkey-rp-origin` matching the frontend origin.
+- Gateway started with `--cors-origin` and `--passkey-rp-origin` matching the frontend origin (and `--passkey-rp-id` matching the origin hostname or a registrable parent domain for non-localhost origins).
 - Browser with WebAuthn support and trust in the Gateway's HTTPS certificate.
 
 For same-computer local frontends, run `./ztd gw connect <frontend-origin>` to automate origin configuration and trust installation.
@@ -109,7 +109,7 @@ All paths are relative to the Gateway's base URL. Authenticated routes MUST send
 | `GET` | `/api/v1/auth/passkeys` | List user's passkey credentials |
 | `DELETE` | `/api/v1/auth/passkeys/{credentialId}` | Revoke a passkey credential |
 | `GET` | `/api/v1/approvals` | List pending suspended transactions |
-| `POST` | `/api/v1/approvals/respond` | Approve (with an mTLS CLI signature) or deny a suspended transaction |
+| `POST` | `/api/v1/approvals/respond` | Deny a suspended transaction (WebSession or mTLS CLI), or approve with an mTLS CLI signature |
 | `GET` | `/api/v1/approvals/{txHash}/challenge` | Get WebAuthn approval challenge |
 | `POST` | `/api/v1/approvals/{txHash}/verify` | Verify approval assertion |
 | `GET` | `/api/v1/sse/stream` | SSE stream for live audit events |
@@ -125,14 +125,14 @@ The Gateway encodes WebAuthn challenges and credential IDs as unpadded base64url
 2. POST `/api/v1/auth/passkeys/console/register/challenge` with `{ "user_name": "Admin" }`.
 3. Save returned `user_id`. Decode `options.publicKey` and invoke `navigator.credentials.create({ publicKey })`.
 4. POST `/api/v1/auth/passkeys/console/register/verify` with `{ "user_id": <user_id>, "attestation_response": <flat attestation> }`.
-5. On success, Gateway sets `ztd_web_session_cookie`. Load user data from `/api/v1/users/me`.
+5. On `success: true` in the response body, the Gateway sets `ztd_web_session_cookie` (verification failures also return HTTP 200 with `success: false`). Load user data from `/api/v1/users/me`.
 
 ### Authentication Flow (Returning User)
 
 1. POST `/api/v1/auth/passkeys/console/authenticate/challenge` with `{ "user_id": <user_id> }`.
 2. Decode `options.publicKey` and invoke `navigator.credentials.get({ publicKey })`.
 3. POST `/api/v1/auth/passkeys/console/authenticate/verify` with `{ "user_id": <user_id>, "assertion_response": <flat assertion> }`.
-4. On success, Gateway sets `ztd_web_session_cookie`.
+4. On `success: true` in the response body, the Gateway sets `ztd_web_session_cookie` (verification failures also return HTTP 200 with `success: false`).
 
 ### Approval Flow (Suspended Transaction)
 

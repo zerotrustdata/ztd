@@ -3,8 +3,8 @@ doc_id: diagram-operator-lifecycle
 title: "Diagram: Operator Lifecycle State Machine"
 audience: maintainers, architects, and coding agents
 status: current
-version: v1.7.0
-last_updated: 2026-10-30
+version: v1.11.0
+last_updated: 2026-11-22
 owners:
   - internal/services/gateway/registration_service.go
   - internal/services/gateway/operator_controller.go
@@ -54,7 +54,7 @@ Steps:
 2. **CSR Submission**: The Operator submits a CSR. `SignCSR` in `internal/services/gateway/gateway_certs.go` rejects any public key that is not on the P-256 curve.
 3. **Issuance**: The Gateway signs the Operator leaf certificate with a SPIFFE URI SAN in the `ztd.local` trust domain and client and server auth extended key usage. Validity defaults to 7 days and is set by `OperatorLeafCertTTL`. The Gateway issues an `operator_session_id`. The record remains `offline`.
 4. **Activation**: The Operator becomes `active` on its first command subscription (see Phase 2), not at issuance.
-5. **L2 Trust**: Enrollment returns the Gateway's L2 consensus trust. Certificate renewal over the `renewal:` channel returns it again, and the Operator replaces its L2 trust store only on renewal (`internal/cli/serve/operator_cert_renewal.go`).
+5. **L2 Trust**: Enrollment returns the Gateway's L2 consensus trust. Startup session validation (`POST /api/v1/operators/validate` in `internal/services/ztdo.go`) returns the current L2 trust snapshot and replaces the store when newer (`ReplaceIfNewer`), and certificate renewal over the `renewal:` channel returns it again and replaces the L2 trust store (`internal/cli/serve/operator_cert_renewal.go`).
 
 ### 2. Outbound Connection
 

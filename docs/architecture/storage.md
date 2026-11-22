@@ -4,7 +4,7 @@ title: Storage Architecture
 audience: maintainers and coding agents
 status: current
 version: v1.11.0
-last_updated: 2026-11-20
+last_updated: 2026-11-22
 owners:
   - internal/services/storage/
   - internal/constants/paths.go
@@ -136,7 +136,7 @@ Paths are relative to `.ztd/data/` within the runtime directory. The database fi
 | Suspended transactions (`suspended_transactions` in `ztd.db`) | ✓ | ✓ | Transactions awaiting L3 approval. No approval state or proof is stored. `envelope` and `tool_arguments` are encrypted. |
 | File ledger (`.ztd/data/ledger/`) | ✓ (embedded Operator) | ✓ | Required. Per-session repositories of encrypted file snapshots, commit history, and diffs computed on demand. |
 | Inference evidence files (`.ztd/data/inference/`) | ✓ | Inference capability | Canonical protojson files written through RuntimeFileService, not SQLite. The Gateway stores `provider-observer/windows/` and `model-provenance/windows/` attestation windows ingested from Observer and Provenance Operators; an Inference Operator stores one provider-attempt record per attempt under `attempts/` (`<id>.json`), which binds the result by digest and the raw response by digest, or records a fixed failure category. Provider byte streams, provider error bodies, and inference results are content and are never written there; the record binds them by digest, and the encrypted Local-First Events Store owns the result (INV-STOR-ENC-01). The window files hold hardware metrics, digests, and identifiers only. The eval CLI never writes here: the provider-boundary windows and attempt records it fetches for a run are sealed in that run's evaluation evidence (`.ztd/data/eval/runs/<run-id>/evidence/`). See [Model Provenance](./model-provenance.md). |
-| Evaluation artifacts | Evaluation CLI | Evaluation CLI | `.ztd/data/eval/`: run and campaign evidence, every file encrypted with the runtime vault (prompts, model output, tool arguments, and grade detail are content; INV-STOR-ENC-01). The CLI opens the vault from the runtime key store on first use, and a missing or locked vault fails the read or write. Executor and rollout failures persist a fixed failure class. Project-root `.ztd/eval/`: model inventories and the rollout queue, identifiers and statuses only. |
+| Evaluation artifacts | Evaluation CLI | Evaluation CLI | `.ztd/data/eval/`: run and campaign evidence encrypted with the runtime vault (prompts, model output, tool arguments, and grade detail are content; INV-STOR-ENC-01), plus unencrypted authored custom suite definitions under `.ztd/data/eval/suites/<id>.json` (`suite_store.go`, `constants.EvaluationSuitesPath`) written via `RuntimeFileService`. The CLI opens the vault from the runtime key store on first use, and a missing or locked vault fails the read or write. Executor and rollout failures persist a fixed failure class. Project-root `.ztd/eval/`: model inventories and the rollout queue, identifiers and statuses only. See [Evaluation Programs](./evals.md) for campaign binding (`data_roster` and retired field 7 `data_operator_session_id` repair) and suite storage. |
 | Compliance report bundles | Compliance CLI | Compliance CLI | `.ztd/reports/<report-id>/` (outside `data/`): signed bundles written by `compliance report generate`, every file sealed with the runtime vault under its own associated data, so a report ciphertext never authenticates as eval evidence. Writing a bundle into an existing bundle directory fails. `compliance report export` is the only path that writes a bundle in the clear, to a new directory outside the runtime root. |
 | Public mirror database (`public-mirror/mirror.db`) | ✓ | — | Separate SQLite file opened by `OpenPublicMirrorStore` for the public spectator mirror, not part of `ztd.db`. |
 
@@ -163,7 +163,7 @@ SQLite admits one writer at a time. Every `sqliteutil` write path (`ExecWithRetr
 
 ### Platform Documents
 
-The document store persists JSON records by collection and identifier. Gateway services use it for users, sessions, Operators, policies, consensus definitions, signer records, enrollment state, passkeys, revocations, and other platform resources. Document writes touch no key-value rows; each write marks only its own leaf dirty in the incremental state commitment.
+The document store persists JSON records by collection and identifier. Gateway services use it for users, sessions, Operators, policies, consensus definitions, signer records, enrollment state, passkeys, revocations, live observe/evaluation projections, and other platform resources. Live campaign projections (`cycle_states`, `assignment_progress`, `verification_status`, `publication_status`, `source_freshness`, `supervisor_status`) are keyed by `liveProjectionID(userID, docID)` (`<user_id>/<doc_id>`, `internal/services/gateway/observe_producer.go`), so two users can hold the same campaign, cycle, or assignment ID. Document writes touch no key-value rows; each write marks only its own leaf dirty in the incremental state commitment.
 
 ### Key-Value and Blob State
 

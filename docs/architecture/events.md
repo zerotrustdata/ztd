@@ -4,7 +4,7 @@ title: Event and Action Protocol
 audience: maintainers and coding agents
 status: current
 version: v1.11.0
-last_updated: 2026-11-20
+last_updated: 2026-11-22
 owners:
   - protocol/constants/events.json
   - internal/services/gateway/
@@ -142,7 +142,7 @@ Event wire values follow the pattern `ztd.v1.<domain>.<entity>[.<qualifier>...].
 
 | Domain | Scope and Responsibilities |
 | :--- | :--- |
-| **`operator`** | Operator lifecycle, OperatorSession binding, heartbeats, command dispatch, and local execution state. |
+| **`operator`** | Operator lifecycle, deployment, OperatorSession binding, heartbeats, command dispatch, and local execution state. |
 | **`ai`** | AI evaluation lifecycle (`ztd.v1.ai.eval.*`) and LLM chat filter updates (`ztd.v1.ai.llm.chat.filter.updated`). |
 | **`app`** | Application entities: cases, investigations, documents, agent and run status updates, and task completion. |
 | **`platform`** | Core infrastructure: authentication and sessions, platform enrollment, approval changes, notifications, SSE connection lifecycle, console logs, telemetry, and usage. |
@@ -201,7 +201,7 @@ Pruning deletes chained events older than a cutoff, including superseded checkpo
 Event wire values follow `ztd.v1.<domain>.<entity>[.<qualifier>...].<terminal>`.
 - **Closed Terminal Set**: Validated strictly by `constgen`. Permitted terminals include: `requested`, `started`, `received`, `completed`, `failed`, `cancelled`, `timeout`, `recorded`, `created`, `updated`, `deleted`, `granted`, `rejected`, `denied`, `revoked`, `expired`, `acknowledged`, `sent`, `missed`, `bound`, `unbound`, `opened`, `closed`, `established`, `checkpointed`, `exported`, `published`, `rotated`, `available`, `invoked`, `reached`, `detected`, `resolved`, `appended`, `truncated`, `retry`, `heartbeat`, `fanned_out`, `active`, `ai`, `answered`, `append`, `assigned`, `authenticated`, `blocked`, `changed`, `cleared`, `complete`, `configured`, `confirmed`, `disabled`, `end`, `error`, `escalated`, `feedback`, `lettered`, `loaded`, `logged`, `occurred`, `offline`, `open`, `preparing`, `questions`, `queued`, `registered`, `replayed`, `reported`, `running`, `selected`, `skipped`, `stale`, `stopped`, `submitted`, `succeeded`, `switched`, `system`, `terminated`, `tier1`, `tier2`, `tier3`, `unauthenticated`, `unavailable`, `update`, `user`, `verified`.
 - **Exempt Forms**:
-  - `ztd.v1.<domain>.<terminal>` for entity-less facts (e.g. `operator.bound`, `operator.unbound`).
+  - `ztd.v1.<domain>.<terminal>` for entity-less outcomes or facts (e.g. `ztd.v1.operator.bound`, `ztd.v1.operator.unbound`).
   - `*.status.updated.<state>` for operator and investigation status updates.
   - Stream fragments containing `.stream.`, `.chunk.`, `.delta.`, `.keepalive.`, or `.thinking.`.
 - **Prohibited Terminals**: `event`, `execution`, `result`, `info`, and `notification` are outside the closed set, so `constgen` rejects wire values ending in them. Conforming wire values use `updated`, `started`, `completed`, or `sent` instead.

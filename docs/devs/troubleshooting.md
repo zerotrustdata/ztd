@@ -4,7 +4,7 @@ title: Troubleshooting Guide
 audience: maintainers and coding agents
 status: current
 version: v1.11.0
-last_updated: 2026-11-20
+last_updated: 2026-11-22
 owners:
   - internal/cli/cmd/
   - internal/services/logging/
@@ -52,6 +52,7 @@ Diagnose and resolve common contributor setup, build, test, Gateway startup, aut
   - [Feed Drift](#feed-drift)
   - [Bucket Publication](#bucket-publication)
   - [Model Not Found in a Rollout](#model-not-found-in-a-rollout)
+  - [Inference Context Overflow](#inference-context-overflow)
   - [Rollout Failure Classes and Record Repair](#rollout-failure-classes-and-record-repair)
   - [CLI Authentication and Session Recovery](#cli-authentication-and-session-recovery)
   - [Operator Connectivity and Enrollment Triage](#operator-connectivity-and-enrollment-triage)
@@ -283,14 +284,20 @@ The bucket journal lives at `public-feed/bucket-journal.jsonl` under the runtime
 
 A run that stops with `the provider does not have the requested model` and a queue note of `provider_failure (model_not_found)` asked the provider for a served tag it does not hold. The results it already recorded cannot verify under strict provenance, so start a new run instead of resuming. Compare the registry and provider with `./ztd eval models diff`, then pull the model with `./ztd eval models pull` or correct the registry entry. A bare tag such as `llama3.2` resolves to `:latest`, so it is missing when only `llama3.2:3b` is installed.
 
+### Inference Context Overflow
+
+Chat requests fail closed with `constants.ErrInferenceContextOverflow` when the prompt exceeds or fills the model's loaded context window (`num_ctx` on Ollama, which receives `truncate: false`, or the context limit on llama.cpp and hosted providers), rather than silently dropping the oldest messages. The Gateway returns HTTP 422 (`Unprocessable Entity`) for inference dispatch, `EventReceipt` records `RECEIPT_FAILURE_CODE_CONTEXT_OVERFLOW`, and evaluation attempts record `context_overflow`. Reduce the prompt or tool-output size, or select a model or context-window configuration that fits the turn rather than retrying the same oversized request.
+
 ### Rollout Failure Classes and Record Repair
 
-Each failed assignment in a rollout records one fixed `ExecutionFailureClass` (`internal/services/evaluation/campaign_execution_failure.go`); the classes are defined in [Evaluation Architecture](../architecture/evals.md) (`INV-EVAL-EVID-08`). Two classes call for a repair step rather than a rerun:
+Each failed assignment in a rollout records one fixed `ExecutionFailureClass` (`internal/services/evaluation/campaign_execution_failure.go`); the classes are defined in [Evaluation Architecture](../architecture/evals.md) (`INV-EVAL-EVID-08`). Actionable failure classes call for targeted remediation rather than blind reruns:
 
-- `publication_failed` means the run's results were persisted but its public mirror publication failed (`ErrEvaluationPublicationFailed`). Publish the run with `./ztd eval runs publish <run>`; the results are not re-executed. The class applies only when every failure in the run is a publication failure. A verification failure recorded beside it keeps its own class.
-- `key_store_unavailable` means the run could not unseal its CLI key or open its evidence vault because the key store is locked or does not hold the key, including an ssh-agent that no longer holds the sealing key. Restore the key store as described in [Vault Validation and Key Recovery](#vault-validation-and-key-recovery).
+- `publication_failed` (`ErrEvaluationPublicationFailed`): the run's results were persisted, but its public mirror publication failed. Publish the run with `./ztd eval runs publish <run>`; the results are not re-executed. This class applies only when every failure in the run is a publication failure; any other failure joined beside it keeps its own class.
+- `key_store_unavailable`: the run could not unseal its CLI key or open its evidence vault (`ErrKeyStoreSSHAgentKeyMissing`, `ErrKeyStoreSSHAgentUnavailable`, `ErrKeyStoreLocked`, `ErrKeyStoreKeyNotFound`, `ErrKeyStoreSecretServiceDown`, or `ErrEvaluationEvidenceVaultRequired`), including an `ssh-agent` that no longer holds the sealing key. Restore the key store as described in [Vault Validation and Key Recovery](#vault-validation-and-key-recovery).
+- `evidence_unavailable` (`ErrEvaluationObservationUnavailable`): provider-observation preflight found no deliverable Observer Operator (Gateway HTTP 503), for example while an Observer Operator reconnects after a Gateway restart. Verify an active Observer Operator with `./ztd operator list`, then start or resume the run; `ztd eval runs start` runs this preflight before creating a run when the campaign dispatches local models, while hosted-only campaigns do not require an Observer Operator.
+- `invalid_input`: the campaign or formation failed validation before execution (such as `ErrEvaluationPlatformReleaseMismatch`, `ErrPersonaDigestMismatch`, `ErrFormationRegistryBinding`, `ErrFormationStackMismatch`, `ErrFormationInvalid`, or `ErrFormationAttestationRequired`), which `runs start` and `--dry-run` reject before running any step. Update modified checked-in suites with `./ztd eval suites update eval/suites/<id>.json` and create a new campaign for the active release rather than rerunning the stale one.
 
-A run record written before the harness roster still carries the retired `data_operator_session_id` field. `./ztd eval runs repair <run>` removes that field and leaves the rest of the record unchanged. The repaired run may no longer verify.
+A run record written before the harness roster carries the retired `data_operator_session_id` binding field and fails to load with `ErrEvaluationRunRetiredBindingField`. `./ztd eval runs list` reports every affected run in one error. Run `./ztd eval runs repair <run>` to remove only that field and keep the rest of the record unchanged (`--json` reports `binding_rewritten`). Archived runs are not repaired (`./ztd eval runs list --archived` still rejects pre-roster archived records), and a repaired run may no longer verify because the retired field is not translated into `data_roster`. Pass `--projection` to reopen a terminal Gateway run projection that contradicts the local store, or `--regrade` to re-import terminal results from sealed agent traces; see `./ztd eval runs repair --help`.
 
 ### CLI Authentication and Session Recovery
 
@@ -352,7 +359,14 @@ When an L2 quorum rejects a transaction, inspect the bound consensus and each me
 ./ztd audit votes --tx <tx-id>
 ```
 
-Members are bound with `./ztd consensus enroll app <primary-app> <https-endpoint>` or `./ztd consensus enroll tribunal --model <tag>`; see `./ztd consensus enroll --help`.
+Members are bound with `./ztd consensus enroll app <primary-app> <https-endpoint>` or `./ztd consensus enroll tribunal --model <tag>`; see `./ztd consensus enroll --help`. `./ztd consensus status` exits non-zero when the posture requires L2 (`consensus` or `notary`) and no consensus is bound.
+
+When a bound consensus is not ready, `/health` (`consensus.not_ready`), `./ztd gw status` (`NOT READY: ...`), and `./ztd consensus status` (`Not ready` / `--json` `not_ready`) report one of four closed `constants.ConsensusNotReadyReason` values:
+
+- `member_owner` (`ConsensusNotReadyMemberOwner`): a Tribunal member with a usable key has no enrolled owner (`ErrConsensusAppNotEnrolled`).
+- `vote_operator` (`ConsensusNotReadyVoteOperator`): no active Inference Operator of the member owner serves the binding's model provider (hosted class or local provider), or a pinned decision Operator does not serve the decision vote (`ErrInferenceOperatorNotFound`, `ErrInferenceOperatorNotCapable`).
+- `vote_operator_ambiguous` (`ConsensusNotReadyVoteOperatorAmbiguous`): more than one active Inference Operator serves the vote model and none is pinned (`ErrInferenceOperatorAmbiguous`).
+- `signers` (`ConsensusNotReadySigners`): fewer members than the quorum have an enabled signer (and, for the Tribunal, a local sealed signing key on the Gateway host).
 
 ## Anti-patterns
 

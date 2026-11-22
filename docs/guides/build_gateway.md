@@ -4,7 +4,7 @@ title: Build Gateway
 audience: developers and operators
 status: current
 version: v1.11.0
-last_updated: 2026-11-20
+last_updated: 2026-11-22
 owners:
   - docs/guides/build_gateway.md
   - Makefile
@@ -26,7 +26,7 @@ do_not_use_for:
 ## Quick Index
 
 - [Overview](#overview)
-- [Reference Implementation](#reference-implementation) — Prerequisites, build from source, build targets, cross-compilation, running the gateway
+- [Reference Implementation](#reference-implementation) — Prerequisites, build from source, build targets, cross-compilation, running the Gateway
 - [Protocol Library Dependencies](#protocol-library-dependencies) — Go module setup
 - [Custom Gateway Implementation](#custom-gateway-implementation) — Required capabilities, protocol invariants, two-port architecture
 - [Testing](#testing) — Test suite tiers and test commands
@@ -80,7 +80,7 @@ The Makefile provides several build targets:
 - `make build-compressed` — Builds the current-platform binary and compresses the named `bin/` artifact with UPX.
 - `make fips-build` — Builds a FIPS 140-3 approved mode ztd binary for linux/amd64.
 - `make fips-verify` — Builds the FIPS variant and runs its self-check with FIPS enforcement enabled.
-- `make clean` — Removes `bin/`, `.ztd-test-tmp/`, checksum and coverage files, and the Go build cache (`go clean -cache`). It does not remove the repository-root `ztd` binary.
+- `make clean` — Removes `bin/`, `.ztd-test-tmp/`, `.ztd-harness-*/`, checksum and coverage files, and the Go build cache (`go clean -cache`). It does not remove the repository-root `ztd` binary.
 
 To intentionally reset Gateway state, use `./ztd gw clean`. This archives the runtime, removes ztd root CA anchors from the OS trust store, and invalidates CLI credentials. Re-enroll the owner with `./ztd login web` after the next start.
 
@@ -108,7 +108,7 @@ Use `--follow` to run in the foreground:
 ./ztd gw start --follow
 ```
 
-On first start, the Gateway creates the `.ztd/` runtime tree and PKI hierarchy. The Gateway defaults to plain HTTP on port 8080 and HTTPS on port 8443; use `--http-port` and `--https-port` flags to override defaults. When a requested port is busy, the Gateway tries offsets from 0 to 99 and uses the first offset where both the HTTP and HTTPS ports are free, shifting both by the same amount. If no pair is free, it keeps the requested ports and the bind fails. Both listeners bind `127.0.0.1` unless `--listen-host` names another address; pass `--listen-host 0.0.0.0` when Operators or workstations on other hosts must reach the Gateway. Confirm endpoints, then enroll the first owner:
+On first start, the Gateway creates the `.ztd/` runtime tree and PKI hierarchy. The Gateway defaults to plain HTTP on port 8080 and HTTPS on port 8443; use `--http-port` and `--https-port` flags to override defaults. When a requested HTTP port is busy during a background start, the CLI probes offsets from 0 to 99 (skipping Gateway-reserved loopback ports `8081`, `8082`, and `5173`) to find the first free HTTP port, shifts the HTTPS port by that same offset, and checks that the shifted HTTPS port is free; if no HTTP port is free within 100 attempts or the shifted HTTPS port is busy, startup fails before launching the Gateway. Both listeners bind `127.0.0.1` unless `--listen-host` names another address; pass `--listen-host 0.0.0.0` when Operators or workstations on other hosts must reach the Gateway. Confirm endpoints, then enroll the first owner:
 
 ```bash
 ./ztd gw status
@@ -147,6 +147,8 @@ APP_ENDPOINT=https://etl.example.com/deliberate
 A single application needs no `--member-app`; its quorum defaults to 1. For several members, repeat `--member-app` for every member, including the primary application, and pass `--quorum`.
 
 Under `ratify` and `notary`, binding a consensus traverses governance and requires passkey approval. A pending binding prints its approval URL and transaction; check `./ztd consensus status` after approval. See [Consensus](../architecture/consensus.md).
+
+System One decision voting is an opt-in feature for evaluation. It requires `--vote-kind decision` with an explicit `--inference-operator` on the Tribunal binding. Hosted Jev is disabled by default: it requires `--allow-hosted` on the binding and `--allow-hosted-decision` on the Operator, both off by default. See [Decision Model Votes](../architecture/consensus.md#decision-model-votes-opt-in) before considering activation.
 
 Posture, capabilities, ports, listen host, and the other startup settings are fixed while the Gateway runs. Running `./ztd gw start` against a Gateway that is already running compares the startup flags you pass explicitly with the running Gateway's launch profile. If they differ, it reports that the startup configuration differs and returns an error without changing the running Gateway. Run `./ztd gw stop` first to apply different settings.
 
@@ -214,7 +216,7 @@ The Gateway rejects a launch profile whose HTTP and HTTPS ports are equal.
 ./ztd test chaos        # Generate governance events against the local audit stack
 ```
 
-Run all unit and integration tests with `make test`. Run the local CI gate with `make ci`.
+Run unit and integration tests with `make test-unit` and `make test-integration` (or `make test-coverage` for both with coverage). Run all local test and quality gates (including component suites, process loops, 100-Operator smoke, and Docker onboarding) with `make test`, and the full local CI gate with `make ci`.
 
 ---
 
@@ -298,11 +300,11 @@ These commands query the running Gateway over mTLS. Run `./ztd gw data --help` f
 
 ```text
 ./ztd gw data store --collection <name> [--document-id <id>]
-./ztd gw data audit list [--operator-session-id <session-id>]
+./ztd gw data audit list --operator-session-id <session-id> [--limit <n>]
 ./ztd gw data audit summary [--operator-session-id <session-id>]
 ```
 
-`store` lists a collection, or fetches one document when `--document-id` is given. `audit` filters by Operator session ID when `--operator-session-id` is given.
+`store` lists a collection, or fetches one document when `--document-id` is given. `audit list` requires `--operator-session-id`, and `audit summary` filters by Operator session ID when `--operator-session-id` is given.
 
 ### Cloudflare Tunnel
 
@@ -320,9 +322,8 @@ TUNNEL_HOSTNAME=console.example.com
 
 ## Next Steps
 
+- [Gateway Architecture](../architecture/gateway.md) — Gateway service architecture, HTTP routing, PKI, and control-plane dispatch.
 - [Unified Stack Guide](unified_stack.md) — Operate the host-native single-host stack and evaluation campaigns.
 - [Connect Applications to Gateway](connect_apps_to_gateway.md) — Connect applications, SDKs, and agents.
 - [Build Operator](build_operator.md) — Build a custom ztd-compatible Operator.
 - [Protocol Architecture](../architecture/protocol.md) — Go module API reference and constants.
-
-System One decision voting is an opt-in feature for evaluation. It requires `--vote-kind decision` with an explicit `--inference-operator` on the Tribunal binding. Hosted Jev is disabled by default: it requires `--allow-hosted` on the binding and `--allow-hosted-decision` on the Operator, both off by default. See [Decision Model Votes](../architecture/consensus.md#decision-model-votes-opt-in) before considering activation.

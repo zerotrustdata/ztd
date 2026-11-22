@@ -3,8 +3,8 @@ doc_id: connect_frontend_to_gateway
 title: Connect Frontend to Gateway
 audience: frontend developers integrating with ztd
 status: current
-version: v1.3.0
-last_updated: 2026-10-23
+version: v1.11.0
+last_updated: 2026-11-22
 owners:
   - docs/guides/connect_frontend_to_gateway.md
   - internal/services/gateway/
@@ -45,8 +45,8 @@ For single-origin local development, the `./ztd gw connect <frontend-origin>` wo
 
 | ID | Rule |
 | :--- | :--- |
-| INV-FE-AUTH-01 | Browser-accessible routes requiring web sessions MUST use `GET /api/v1/users/me`, `GET /api/v1/auth/sessions/me`, `GET /api/v1/auth/passkeys`, `DELETE /api/v1/auth/passkeys/{credentialId}`, `GET /api/v1/approvals`, `GET /api/v1/approvals/{txHash}/challenge`, `POST /api/v1/approvals/{txHash}/verify`, `GET /api/v1/sse/stream`, and `GET /api/v1/sse/events`. The SSE routes also accept mTLS for CLI and Operator callers (`RouteAuthDual`). |
-| INV-FE-AUTH-02 | Public endpoints (no auth required) MUST include console and enrollment passkey registration and authentication challenges and verifies, bootstrap status, enrollment token validation, logout, and the CLI recovery request, status, and complete routes. The CLI recovery approve route requires a web session. |
+| INV-FE-AUTH-01 | Browser-accessible routes requiring web sessions MUST use `GET /api/v1/users/me`, `GET /api/v1/auth/sessions/me`, `GET /api/v1/auth/passkeys`, `DELETE /api/v1/auth/passkeys/{credentialId}`, `GET /api/v1/approvals`, `GET /api/v1/approvals/{txHash}/challenge`, `POST /api/v1/approvals/{txHash}/verify`, `GET /api/v1/sse/stream`, and `GET /api/v1/sse/events`. The SSE routes also accept CLI mTLS callers (`RouteAuthDual`); Operator and application certificates are rejected at the mTLS identity route allowlist. |
+| INV-FE-AUTH-02 | Public endpoints (no auth required) MUST include console passkey registration and authentication challenges and verifies, enrollment passkey registration challenge and verify, bootstrap status, enrollment token validation, logout, and the CLI recovery request, status, and complete routes. The CLI recovery approve route requires a web session. |
 | INV-FE-AUTH-03 | Every WebSession-authenticated call MUST include `credentials: 'include'` in the fetch options so the Gateway's `ztd_web_session_cookie` is sent. |
 | INV-FE-AUTH-04 | API responses MUST be interpreted through HTTP status codes: 200 (success), 401 (not authenticated, redirect to login), 403 (forbidden by policy), 404 (not found), 409 (conflict), 410 (expired token), 5xx (server error). |
 
@@ -194,7 +194,7 @@ Fetch pending transactions via `GET /api/v1/approvals`. To approve:
 
 - Omitting `credentials: 'include'` on authenticated fetch requests, causing 401 Unauthorized responses.
 - Hard-coding Gateway URLs as relative paths (`/api/`) instead of the absolute HTTPS origin.
-- Retrying enrollment-token registration with a consumed token. The token is consumed when the verify request is accepted, before the WebAuthn assertion is checked, so a failed ceremony needs a new token (`internal/services/gateway/passkey_service_http.go`).
+- Retrying enrollment-token registration with a consumed token. The token is consumed when the verify request is accepted, before the WebAuthn attestation is checked, so a failed ceremony needs a new token (`internal/services/gateway/passkey_service_http.go`).
 - Passing `user_id` or WebSession IDs in SSE stream query parameters instead of relying on the authenticated cookie.
 - Dismissing certificate warnings instead of installing local root CA trust.
 

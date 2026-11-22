@@ -3,8 +3,8 @@ doc_id: diagram-gateway-services
 title: "Diagram: Gateway Service Stack"
 audience: maintainers, architects, and coding agents
 status: current
-version: v1.7.0
-last_updated: 2026-10-30
+version: v1.11.0
+last_updated: 2026-11-22
 owners:
   - internal/services/gateway/
   - internal/cli/serve/gateway.go
@@ -55,13 +55,13 @@ graph TD
                 Consensus["Consensus Service<br/>L2 votes (Gateway Tribunal or bound app)"]
             end
             subgraph Delivery ["Delivery & Observation"]
-                SSE["SSE Event Bridge<br/>Push · Poll · Stream"]
+                SSE["SSE Event Bridge<br/>Cursor Fetch · Live Stream"]
                 Observe["Observe API<br/>Read projections · Producer ingest"]
             end
         end
 
         subgraph Broker ["4 — Pub/Sub Broker"]
-            WSSHandler["WebSocket Handler<br/>cmd:* · results:* · heartbeat:* · receipts:*"]
+            WSSHandler["WebSocket Handler<br/>cmd:* · results:* · heartbeat:* · receipts:* · renewal:*"]
         end
 
         subgraph Data ["5 — Persistence Layer"]
@@ -78,7 +78,6 @@ graph TD
         HTTPS --> Auth
         Reg --> DocStore
 
-        EnvelopeRx --> Warden_Entry
         Dispatch --> Consensus
         MCPEndpoint --> MCPGW
         A2A --> MCPGW
@@ -104,7 +103,7 @@ graph TD
 
     EnvelopeRx -- "ProcessEnvelope (direct)" --> Warden_Entry
     MCPGW -- "Gateway-local (direct)" --> Warden_Entry
-    MCPGW -- "Outbound (dispatch)" --> Dispatch
+    MCPGW -- "Resume outbound suspension" --> Dispatch
     Dispatch -- "Embedded operator (direct)" --> Warden_Entry
     WSSHandler -- "Loopback publish" --> LoopbackBridge
     Actuator -- "EventReceipt" --> AuditDB
@@ -126,6 +125,6 @@ The Gateway coordinates policy decisions through five structured tiers:
    - The Consensus Service routes L2 votes to the bound consensus provider: the Gateway-hosted Tribunal panel (`tribunal`) or an enrolled application (`application`). Only state-change actions receive an L2 vote round.
    - `DispatchApprovalCoordinator` and `mcp.EnvelopeSuspender` hold transactions suspended pending an L3 proof.
 4. **Pub/Sub Brokering**:
-   - Coordinates outbound WebSocket connections from remote Operators across the `cmd:`, `results:`, `heartbeat:`, and `receipts:` channel prefixes.
+   - Coordinates outbound WebSocket connections from remote Operators across the `cmd:`, `results:`, `heartbeat:`, `receipts:`, and `renewal:` channel prefixes.
 5. **Operator Substrate**:
    - The Gateway process embeds an in-process Operator substrate. Gateway-local envelopes call `OperatorPubSubService.ProcessEnvelope` directly, which runs the L4 Warden and L5 Actuator in-process. Broker `cmd:` traffic reaches the embedded Operator through `InProcessPubSubClient` rather than a network socket.
