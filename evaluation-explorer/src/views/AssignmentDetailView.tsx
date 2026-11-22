@@ -47,6 +47,7 @@ import {
   formatThroughput,
   formatTokens,
   formatNumber,
+  SummaryOnlyNote,
 } from '../components/shared';
 import { formatRelativeTime } from '../utils/format';
 import {
@@ -419,6 +420,7 @@ export function AssignmentDetailView() {
   const activeDatasetId = useActiveDatasetId(routeDataset ?? params.get('dataset') ?? undefined, useSelectedRelease());
 
   const runAssignments = useRunAssignments(activeDatasetId, runId);
+  const detailSeries = useStoreState((state) => state.detailReleaseSeries) ?? [];
   const assignment = assignmentId
     ? runAssignments.assignments.find((candidate) => candidate.assignment_id === assignmentId)
     : undefined;
@@ -446,6 +448,7 @@ export function AssignmentDetailView() {
   if (!assignmentId || !runId) return <ErrorState message="No assignment selected." />;
   if (!assignment) {
     if (runAssignments.status === 'loading') return <ReconcilePlaceholder label="Loading assignment results…" />;
+    if (runAssignments.status === 'summary_only') return <SummaryOnlyNote series={detailSeries} />;
     return <EmptyState hasRecords={false} hasFilters={false} connection={connection} />;
   }
 

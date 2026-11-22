@@ -33,6 +33,7 @@ import {
   formatLatency,
   formatThroughput,
   formatNumber,
+  SummaryOnlyNote,
 } from '../components/shared';
 import type { ModelRole, VerifierState } from '../contract/types';
 import {
@@ -54,6 +55,8 @@ const verifierStateLabels: Record<VerifierState, string> = {
 
 /** Assignment rows for one run, or the loading and error notes for its bundle. */
 function RunAssignmentsBody({ load, runId }: { load: RunAssignmentsView; runId: string }) {
+  const detailSeries = useStoreState((state) => state.detailReleaseSeries) ?? [];
+  if (load.status === 'summary_only') return <SummaryOnlyNote series={detailSeries} />;
   if (load.status === 'error') {
     return <ErrorState message={load.error?.message ?? 'Assignment results could not be loaded.'} />;
   }

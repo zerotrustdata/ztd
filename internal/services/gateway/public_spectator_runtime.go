@@ -37,6 +37,9 @@ type PublicSpectatorConfig struct {
 	SourceID              string
 	ExplorerRoot          string
 	TrustedProxyCIDRs     []string
+	// DetailReleaseSeries is how many of the newest release series the mirror
+	// publishes in full. Zero selects constants.PublicDetailReleaseSeriesDefault.
+	DetailReleaseSeries int
 	// AllowContainerBind permits the mirror and explorer listeners to bind
 	// 0.0.0.0 so the container network can reach them. It is set only by the
 	// explicit --public-spectator-allow-container-bind gateway flag.
@@ -204,7 +207,8 @@ func (runtime *PublicSpectatorRuntime) Start(ctx context.Context) error {
 		}
 	}()
 	mirror, err := NewPublicMirrorServer(runtime.logger, store, PublicMirrorConfig{
-		TrustedProxyCIDRs: runtime.cfg.TrustedProxyCIDRs,
+		TrustedProxyCIDRs:   runtime.cfg.TrustedProxyCIDRs,
+		DetailReleaseSeries: runtime.cfg.DetailReleaseSeries,
 	})
 	if err != nil {
 		return err

@@ -215,7 +215,9 @@ describe('isFeedBootstrap', () => {
       },
       source_freshness: 'stale',
       recent_projections: [],
-      schema_version: '2.0.0',
+      task_index: [],
+      detail_release_series: [],
+      schema_version: '2.1.0',
       generated_at: '2026-09-14T08:00:00Z',
     };
     expect(() => isFeedBootstrap(bad)).toThrow(ValidationError);

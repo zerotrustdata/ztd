@@ -233,6 +233,16 @@ export function EmptyState({
   );
 }
 
+/** Notes a run the mirror publishes only as summaries. `series` are the release series it publishes in full. */
+export function SummaryOnlyNote({ series }: { series: readonly string[] }) {
+  const published = series.length > 0 ? `Full results are published for ${series.join(', ')}.` : 'No release series is published in full.';
+  return (
+    <div className="empty-state" data-testid="summary-only">
+      <p>This run is published as summaries only: its run and model summaries count toward the Leaderboard, but its assignment results and traces are not published. {published}</p>
+    </div>
+  );
+}
+
 export function ErrorState({ message }: { message: string }) {
   return (
     <div className="error-state" role="alert" data-testid="error-state">

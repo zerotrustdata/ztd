@@ -988,13 +988,19 @@ export interface FeedTaskIndexEntry {
 
 /** Public feed bootstrap response. */
 export interface FeedBootstrap {
-  schema_version: '2.0.0';
+  schema_version: '2.1.0';
   protocol_version: string;
   snapshot: FeedSnapshot;
   source_freshness: FreshnessState;
   recent_projections: FeedBootstrapRecentProjection[];
   /** Up to ten most recent results per task, newest first. */
   task_index: FeedTaskIndexEntry[];
+  /**
+   * Release series (vMAJOR.MINOR.x), newest first, whose runs the read model carries in full.
+   * A run outside them carries only its catalog, evaluation, model, and suite summaries, and
+   * the mirror serves no run bundle for it.
+   */
+  detail_release_series: string[];
   generated_at: string;
 }
 

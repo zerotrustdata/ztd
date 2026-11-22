@@ -42,6 +42,8 @@ func TestPublicMirrorBootstrap_OmitsAssignmentResultsAndKeepsSnapshotRows(t *tes
 		"kind":           "evaluation_summary",
 		"dataset_id":     datasetID,
 		"run_id":         runID,
+		"release":        "v1.11.0",
+		"release_basis":  constants.ReleaseBasisRecorded,
 		"schema_version": "1.5.0",
 	}))
 	olderResult := taskIndexTestResultRecord(t, 3, "assignment-a", "task-alpha@1.0.0", "2026-09-01T00:00:00Z")

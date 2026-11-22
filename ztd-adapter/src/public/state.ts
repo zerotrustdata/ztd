@@ -41,12 +41,14 @@ export interface PublicTaskIndexEntry {
 }
 
 export interface PublicBootstrap {
-  readonly schema_version: '2.0.0';
+  readonly schema_version: '2.1.0';
   readonly protocol_version: string;
   readonly snapshot: PublicSnapshot;
   readonly source_freshness: string;
   readonly recent_projections: readonly PublicRecentProjection[];
   readonly task_index: readonly PublicTaskIndexEntry[];
+  /** Release series (vMAJOR.MINOR.x, newest first) whose runs are published in full. */
+  readonly detail_release_series: readonly string[];
   readonly generated_at: string;
 }
 

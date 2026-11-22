@@ -190,6 +190,9 @@ func ValidateLaunchProfile(profile GatewayLaunchProfile) error {
 		return fmt.Errorf("%w: a2a_downstream_url: %w", constants.ErrLaunchProfileInvalid, err)
 	}
 
+	if cfg.PublicSpectatorDetailSeries < 0 {
+		return fmt.Errorf("%w: public_spectator_detail_release_series: %w", constants.ErrLaunchProfileInvalid, constants.ErrPublicFeedDetailWindowConfig)
+	}
 	if cfg.PublicSpectatorEnabled {
 		privateAddr := cfg.PublicSpectatorPrivateAddr
 		publicAddr := cfg.PublicSpectatorPublicAddr

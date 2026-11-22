@@ -1362,8 +1362,8 @@ export function isFeedSnapshot(value: unknown): asserts value is FeedSnapshot {
 
 export function isFeedBootstrap(value: unknown): asserts value is FeedBootstrap {
   assertObject(value, 'feed_bootstrap');
-  assert(value.schema_version === '2.0.0', 'feed_bootstrap.schema_version', 'expected 2.0.0');
-  rejectUnknown(value, ['protocol_version', 'snapshot', 'source_freshness', 'recent_projections', 'task_index', 'schema_version', 'generated_at'], 'feed_bootstrap');
+  assert(value.schema_version === '2.1.0', 'feed_bootstrap.schema_version', 'expected 2.1.0');
+  rejectUnknown(value, ['protocol_version', 'snapshot', 'source_freshness', 'recent_projections', 'task_index', 'detail_release_series', 'schema_version', 'generated_at'], 'feed_bootstrap');
   assertString(value.protocol_version, 'feed_bootstrap.protocol_version');
   assert(value.protocol_version === '1.0.0', 'feed_bootstrap.protocol_version', 'expected 1.0.0');
   isFeedSnapshot(value.snapshot);
@@ -1392,6 +1392,10 @@ export function isFeedBootstrap(value: unknown): asserts value is FeedBootstrap 
       for (const key of ['run_id', 'assignment_id', 'lifecycle_status', 'summary_status', 'completed_at'] as const) assertString(result[key], `${resultPath}.${key}`);
       assertOptional(result.verification_status, `${resultPath}.verification_status`, assertString);
     }
+  }
+  assert(Array.isArray(value.detail_release_series), 'feed_bootstrap.detail_release_series', 'expected array');
+  for (let index = 0; index < value.detail_release_series.length; index++) {
+    assertString(value.detail_release_series[index], `feed_bootstrap.detail_release_series[${index}]`);
   }
   assertString(value.generated_at, 'feed_bootstrap.generated_at');
 }

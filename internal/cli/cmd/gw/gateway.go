@@ -96,6 +96,7 @@ type GatewayFlags struct {
 	EvalExplorerAddr                  string
 	EvalExplorerRoot                  string
 	PublicSpectatorTrustedProxyCIDRs  []string
+	PublicSpectatorDetailSeries       int
 	PprofListenAddr                   string
 }
 
@@ -141,6 +142,7 @@ func addGatewayFlags(cmd *cobra.Command, f *GatewayFlags) {
 	cmd.Flags().StringVar(&f.EvalExplorerAddr, "eval-explorer-listen", "", fmt.Sprintf("Loopback address for the evaluation explorer SPA (default: 127.0.0.1:%d)", constants.EvalExplorerDefaultPort))
 	cmd.Flags().StringVar(&f.EvalExplorerRoot, "eval-explorer-root", "", "Directory containing the built evaluation explorer dist assets")
 	cmd.Flags().StringArrayVar(&f.PublicSpectatorTrustedProxyCIDRs, "public-spectator-trusted-proxy-cidr", nil, "Trusted proxy CIDR allowed to provide exactly one CF-Connecting-IP address (repeatable)")
+	cmd.Flags().IntVar(&f.PublicSpectatorDetailSeries, "public-spectator-detail-release-series", constants.PublicDetailReleaseSeriesDefault, "Newest release series (vMAJOR.MINOR.x) whose runs the public mirror publishes in full; older runs keep only their run and model summaries")
 	cmd.Flags().StringVar(&f.PprofListenAddr, "pprof-listen", "", fmt.Sprintf("Loopback address serving Go pprof profiles at /debug/pprof/, e.g. 127.0.0.1:%d (default: disabled)", constants.ProfilingSuggestedPort))
 }
 
@@ -219,6 +221,7 @@ func gatewayFlagsToServeConfig(f GatewayFlags) serve.GatewayConfig {
 		EvalExplorerAddr:                     f.EvalExplorerAddr,
 		EvalExplorerRoot:                     f.EvalExplorerRoot,
 		PublicSpectatorTrustedProxyCIDRs:     f.PublicSpectatorTrustedProxyCIDRs,
+		PublicSpectatorDetailSeries:          f.PublicSpectatorDetailSeries,
 		PprofListenAddr:                      f.PprofListenAddr,
 	}
 }

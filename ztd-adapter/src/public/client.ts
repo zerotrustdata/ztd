@@ -84,7 +84,7 @@ function taskIndexEntry(value: unknown): boolean {
 function bootstrap(value: unknown): value is PublicBootstrap {
   const candidate = object(value);
   return candidate !== null
-    && candidate.schema_version === '2.0.0'
+    && candidate.schema_version === '2.1.0'
     && string(candidate.protocol_version)
     && snapshot(candidate.snapshot)
     && string(candidate.source_freshness)
@@ -92,6 +92,8 @@ function bootstrap(value: unknown): value is PublicBootstrap {
     && candidate.recent_projections.every(recentProjection)
     && Array.isArray(candidate.task_index)
     && candidate.task_index.every(taskIndexEntry)
+    && Array.isArray(candidate.detail_release_series)
+    && candidate.detail_release_series.every(string)
     && string(candidate.generated_at);
 }
 

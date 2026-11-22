@@ -646,6 +646,7 @@ func (b *gatewayServiceBuilder) build() (*GatewayModeService, error) {
 			spectatorCfg.PublicBaseURL = cfg.Gateway.PublicBaseURL
 		}
 		spectatorCfg.TrustedProxyCIDRs = cfg.Gateway.PublicSpectatorTrustedProxyCIDRs
+		spectatorCfg.DetailReleaseSeries = cfg.Gateway.PublicSpectatorDetailSeries
 		spectatorCfg.AllowContainerBind = cfg.Gateway.PublicSpectatorAllowContainerBind
 		spectator, err := NewPublicSpectatorRuntime(spectatorCfg, b.fileSvc, db.GetSecretManager().GetKeystore(), logger)
 		if err != nil {

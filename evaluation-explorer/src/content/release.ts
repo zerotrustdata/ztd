@@ -32,6 +32,15 @@ export function matchesRelease(record: ReleaseProvenance, release: string): bool
   return record.release === release;
 }
 
+// A summary-only run is one the read model carries only as its catalog and
+// summaries, with no published run bundle: its release is unknown or outside
+// the detail series the bootstrap names. Before a read model arrives no series
+// is known and no run is summary-only.
+export function isSummaryOnlyRun(record: ReleaseProvenance, detailSeries: readonly string[] | null): boolean {
+  if (detailSeries === null) return false;
+  return !hasKnownRelease(record) || !detailSeries.includes(toReleaseSeries(record.release));
+}
+
 export function releaseLabel(record: ReleaseProvenance): string {
   return hasKnownRelease(record) ? `${record.release} (${record.release_basis})` : 'Unknown release';
 }

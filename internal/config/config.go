@@ -172,6 +172,9 @@ type GatewayConfig struct {
 	// PublicSpectatorTrustedProxyCIDRs identifies proxies allowed to provide
 	// exactly one validated CF-Connecting-IP visitor address.
 	PublicSpectatorTrustedProxyCIDRs []string
+	// PublicSpectatorDetailSeries is how many of the newest release series the
+	// public mirror publishes in full. Zero selects the default.
+	PublicSpectatorDetailSeries int
 
 	// Distributed lock retry configuration
 	LockMaxRetries int           // Maximum retry attempts for distributed lock acquisition (default: 30)
