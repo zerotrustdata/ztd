@@ -8,7 +8,9 @@
 package evaluation
 
 import (
+	"bytes"
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -178,7 +180,7 @@ func TestSuiteStore_CreateListResolveUpdateDelete(t *testing.T) {
 
 	summaries, err := store.ListSuites(ctx)
 	require.NoError(t, err)
-	require.Len(t, summaries, 4)
+	require.Len(t, summaries, 5)
 	assert.Equal(t, DefaultSuiteID, summaries[0].ID)
 	assert.True(t, summaries[0].Builtin)
 	assert.Equal(t, DefaultSuiteScenarioCount, summaries[0].ScenarioCount)
@@ -187,6 +189,8 @@ func TestSuiteStore_CreateListResolveUpdateDelete(t *testing.T) {
 	assert.True(t, summaries[2].Builtin)
 	assert.Equal(t, QuickstartSuiteID, summaries[3].ID)
 	assert.Equal(t, QuickstartScenarioCount, summaries[3].ScenarioCount)
+	assert.Equal(t, DevOpsFleetSuiteID, summaries[4].ID)
+	assert.Equal(t, DevOpsFleetScenarioCount, summaries[4].ScenarioCount)
 
 	v1 := customSuite(t, "my-suite", "1.0.0", "instruction-classify-severity")
 	require.NoError(t, store.CreateSuite(ctx, v1))
@@ -194,9 +198,9 @@ func TestSuiteStore_CreateListResolveUpdateDelete(t *testing.T) {
 
 	summaries, err = store.ListSuites(ctx)
 	require.NoError(t, err)
-	require.Len(t, summaries, 5)
-	assert.Equal(t, "my-suite", summaries[4].ID)
-	assert.False(t, summaries[4].Builtin)
+	require.Len(t, summaries, 6)
+	assert.Equal(t, "my-suite", summaries[5].ID)
+	assert.False(t, summaries[5].Builtin)
 
 	resolved, builtin, err := store.ResolveSuite(ctx, "my-suite")
 	require.NoError(t, err)
@@ -299,4 +303,59 @@ func TestSuiteStore_LoadSuiteCatalogServesBuiltinsAndRejectsUnknownIDs(t *testin
 	require.ErrorIs(t, err, constants.ErrNotFound)
 	_, _, err = store.LoadSuiteCatalog(ctx, "../escape")
 	assert.ErrorIs(t, err, constants.ErrNotFound)
+}
+
+// A suite stored under an earlier persona registry no longer materializes on
+// this build. Update replaces it with a valid new version; the same version
+// is still refused, because the content differs.
+func TestSuiteStore_UpdateReplacesASuiteFrozenUnderEarlierPersonas(t *testing.T) {
+	ctx := context.Background()
+	store := NewStore(newCampaignMemoryFileService())
+
+	stale := customSuite(t, "my-suite", "1.0.0", "instruction-classify-severity")
+	require.NotEmpty(t, stale.Personas)
+	stale.Personas[0].Digest = "sha256:" + strings.Repeat("0", 64)
+	require.NoError(t, store.writeSuite(ctx, stale))
+	_, _, err := store.LoadSuiteCatalog(ctx, "my-suite")
+	require.ErrorIs(t, err, constants.ErrPersonaDigestMismatch)
+
+	sameVersion := customSuite(t, "my-suite", "1.0.0", "instruction-classify-severity")
+	require.ErrorIs(t, store.UpdateSuite(ctx, sameVersion), constants.ErrEvaluationSuiteInvalid)
+
+	next := customSuite(t, "my-suite", "1.1.0", "instruction-classify-severity")
+	require.NoError(t, store.UpdateSuite(ctx, next))
+	resolved, _, err := store.ResolveSuite(ctx, "my-suite")
+	require.NoError(t, err)
+	assert.Equal(t, "1.1.0", resolved.Version)
+	_, _, err = store.LoadSuiteCatalog(ctx, "my-suite")
+	require.NoError(t, err)
+}
+
+// A suite stored with a field this build retired no longer decodes. Update is
+// the repair path: it replaces the stored file with the valid definition, and
+// the listing reads again afterwards.
+func TestSuiteStore_UpdateReplacesASuiteThatNoLongerDecodes(t *testing.T) {
+	ctx := context.Background()
+	files := newCampaignMemoryFileService()
+	store := NewStore(files)
+
+	stored := customSuite(t, "my-suite", "1.0.0", "instruction-classify-severity")
+	require.NoError(t, store.writeSuite(ctx, stored))
+	body, err := files.ReadFile(ctx, suitePath("my-suite"))
+	require.NoError(t, err)
+	retired := append([]byte(`{"retired_field":true,`), bytes.TrimPrefix(bytes.TrimSpace(body), []byte("{"))...)
+	require.NoError(t, files.WriteFile(ctx, suitePath("my-suite"), retired, constants.PermFileReadOnly))
+
+	_, err = store.ListSuites(ctx)
+	require.ErrorIs(t, err, constants.ErrEvaluationSuiteInvalid)
+	_, _, err = store.LoadSuiteCatalog(ctx, "my-suite")
+	require.ErrorIs(t, err, constants.ErrEvaluationSuiteInvalid)
+
+	require.NoError(t, store.UpdateSuite(ctx, customSuite(t, "my-suite", "1.0.0", "instruction-classify-severity")))
+	summaries, err := store.ListSuites(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "my-suite", summaries[len(summaries)-1].ID)
+	_, _, err = store.LoadSuiteCatalog(ctx, "my-suite")
+	require.NoError(t, err)
+	assert.ErrorIs(t, store.UpdateSuite(ctx, customSuite(t, "never-created", "1.0.0", "instruction-classify-severity")), constants.ErrNotFound)
 }

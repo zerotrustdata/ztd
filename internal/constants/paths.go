@@ -94,7 +94,7 @@ const (
 	PathParentDir = ".."
 )
 
-// System paths (Windows) for registry, hosts, and Git Bash locations.
+// System paths (Windows) for registry, hosts, and the PowerShell command shell.
 const (
 	PathWindowsHostsFile                  = "System32\\drivers\\etc\\hosts"
 	PathWindowsRegistryCryptography       = "SOFTWARE\\Microsoft\\Cryptography"
@@ -103,11 +103,8 @@ const (
 	PathWindowsRegistryProductName        = "ProductName"
 	PathWindowsRegistryCurrentBuild       = "CurrentBuild"
 	PathWindowsRegistryCurrentBuildNumber = "CurrentBuildNumber"
-	PathWindowsGitBinBash                 = "C:\\Program Files\\Git\\bin\\bash.exe"
-	PathWindowsGitUsrBinBash              = "C:\\Program Files\\Git\\usr\\bin\\bash.exe"
-	PathWindowsGitBinSh                   = "C:\\Program Files\\Git\\bin\\sh.exe"
-	PathWindowsMsys64Bash                 = "C:\\msys64\\usr\\bin\\bash.exe"
-	PathWindowsCygwin64Bash               = "C:\\cygwin64\\bin\\bash.exe"
+	// PathWindowsPowerShell is Windows PowerShell 5.1, relative to %SystemRoot%.
+	PathWindowsPowerShell = "System32\\WindowsPowerShell\\v1.0\\powershell.exe"
 )
 
 // Operator host-agent staging patterns (os.CreateTemp). The leading dot keeps
@@ -345,6 +342,9 @@ const (
 	SwaggerFilename          = "swagger.json"
 	ComplianceReportFilename = "compliance-report.json"
 	ZtdLogFilename           = "ztd.log"
+	// ZtdLogBackupFilenameFormat names a rotated ztd.log copy; %d is 1 for
+	// the newest backup up to ZtdLogMaxBackups for the oldest.
+	ZtdLogBackupFilenameFormat = "ztd.log.%d"
 	// ConformanceMCPStdioLogFilename receives the stderr of the `ztd mcp stdio`
 	// child the conformance MCP_STDIO driver spawns.
 	ConformanceMCPStdioLogFilename = "conformance-mcp-stdio.log"
@@ -484,11 +484,14 @@ const (
 
 // Test-specific constants for isolated test environments.
 const (
-	TestEmptyMachineIDFilename     = "empty-machine-id"
-	TestFileTxtFilename            = "test.txt"
-	TestNonexistentTxtFilename     = "nonexistent.txt"
-	TestResultsDirname             = "test-results"
-	TestVaultDirname               = "test-vault"
+	TestEmptyMachineIDFilename = "empty-machine-id"
+	TestFileTxtFilename        = "test.txt"
+	TestNonexistentTxtFilename = "nonexistent.txt"
+	TestResultsDirname         = "test-results"
+	TestVaultDirname           = "test-vault"
+	// ChaosTestRunDirSuffix ends each chaos run directory, <timestamp> plus this
+	// suffix, under TestVaultDirname and OperatorsDirname.
+	ChaosTestRunDirSuffix          = "-chaos-test"
 	TestSecretManagerDBFilename    = "secret_manager_test.db"
 	TestCommitmentLedgerDBFilename = "commitment_ledger_test.db"
 	TestGatewayDatabaseFilename    = "gateway_test.db"
@@ -563,6 +566,17 @@ const (
 	ExecutionMaxStreamSize = 10 * 1024 * 1024 // 10MB per stream
 	ExecutionMaxLines      = 50               // Max lines for terminal output preview
 	FileEditMaxSize        = 50 * 1024 * 1024 // 50MB max file size for operations
+
+	// ZtdLogMaxBytes is the size at which ztd.log rotates, and
+	// ZtdLogMaxBackups is how many rotated copies are kept; the oldest beyond
+	// that is removed.
+	ZtdLogMaxBytes   = 50 * 1024 * 1024
+	ZtdLogMaxBackups = 5
+	// ZtdLogStartHeadroomBytes is the room a background Gateway start needs
+	// below ZtdLogMaxBytes. A log closer to the threshold rotates before the
+	// child starts, so the child's startup output does not rotate away from
+	// the offset the starting process reads it at.
+	ZtdLogStartHeadroomBytes = 4 * 1024 * 1024
 
 	// SSEClientInitialLineSize and SSEClientMaxLineSize bound one line of the
 	// CLI's Gateway SSE stream. An approval.completed event carries the resumed
@@ -986,7 +1000,7 @@ const (
 // Public feed schema and protocol version constants.
 const (
 	PublicFeedPointerSchemaVersion     = "2.0.0"
-	PublicReadModelSchemaVersion       = "2.0.0"
+	PublicReadModelSchemaVersion       = "2.1.0"
 	PublicLiveStatusSchemaVersion      = "1.0.0"
 	PublicFeedProtocolVersion          = "1.0.0"
 	PublicFeedSchemaVersion            = "1.0.0"

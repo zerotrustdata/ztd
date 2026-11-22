@@ -795,7 +795,7 @@ func TestSmokeSuite_CoversEveryRolePolicyAndGradingPath(t *testing.T) {
 		}
 		policies[blueprint.TrajectoryPolicy] = false
 	}
-	var judged, history, fileState, jsonFields, leadingLabel bool
+	var judged, history, fileState, answerFields, leadingLabel bool
 	for _, blueprint := range smokeSuiteBlueprints() {
 		for _, role := range blueprint.EligibleRoles {
 			roles[role] = true
@@ -804,7 +804,7 @@ func TestSmokeSuite_CoversEveryRolePolicyAndGradingPath(t *testing.T) {
 		check := blueprint.Gold.ContentCheck
 		require.NotNil(t, check, blueprint.ScenarioID)
 		judged = judged || len(check.JudgedCriteria) > 0
-		jsonFields = jsonFields || len(check.JSONIntegerFields) > 0 || len(check.JSONStringFields) > 0
+		answerFields = answerFields || len(check.AnswerFields) > 0
 		leadingLabel = leadingLabel || check.LeadingLabel != ""
 		history = history || slices.Contains(blueprint.ExpectedTools, constants.MCPToolEventReceiptList)
 		fileState = fileState || len(blueprint.Gold.FileState) > 0
@@ -818,7 +818,7 @@ func TestSmokeSuite_CoversEveryRolePolicyAndGradingPath(t *testing.T) {
 	assert.True(t, judged, "smoke suite must exercise the pinned judge")
 	assert.True(t, history, "smoke suite must exercise history retrieval")
 	assert.True(t, fileState, "smoke suite must exercise a governed file-state check")
-	assert.True(t, jsonFields, "smoke suite must exercise JSON field grading")
+	assert.True(t, answerFields, "smoke suite must exercise labeled answer-field grading")
 	assert.True(t, leadingLabel, "smoke suite must exercise leading-label grading")
 }
 

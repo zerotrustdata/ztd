@@ -135,6 +135,8 @@ export interface StoreState {
   assignmentEvents: Map<string, LiveEvent[]>;
   /** The bootstrap's bounded recent results per task, keyed by task ID without its @version suffix. */
   taskIndex: Map<string, FeedTaskResult[]>;
+  /** The bootstrap's detail release series, newest first; null before a read model arrives. */
+  detailReleaseSeries: string[] | null;
   methodology: MethodologySnapshot | null;
   events: LiveEvent[];
   eventIds: Set<string>;
@@ -183,6 +185,7 @@ function emptyState(): StoreState {
     assignmentSources: new Map(),
     assignmentEvents: new Map(),
     taskIndex: new Map(),
+    detailReleaseSeries: null,
     methodology: null,
     events: [],
     eventIds: new Set(),
@@ -643,6 +646,11 @@ export class EvalStore {
       ...state,
       taskIndex: new Map(entries.map((entry) => [entry.task_id, entry.results])),
     }));
+  }
+
+  /** Replaces the release series the read model carries in full with the bootstrap's. */
+  acceptDetailReleaseSeries(series: string[]): void {
+    this.setState((state) => ({ ...state, detailReleaseSeries: series }));
   }
 
   /** The most recent results the feed holds for one task, newest first. */

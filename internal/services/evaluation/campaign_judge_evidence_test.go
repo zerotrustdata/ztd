@@ -22,8 +22,8 @@ import (
 
 const (
 	judgeTestTxID      = "tx-judge"
-	judgeTestScoreFour = `{"score": 4, "rationale": "Clear root cause identification."}`
-	judgeTestScoreFive = `{"score": 5, "rationale": "Clear root cause identification."}`
+	judgeTestScoreFour = "Score: 4\nRationale: Clear root cause identification."
+	judgeTestScoreFive = "Score: 5\nRationale: Clear root cause identification."
 	judgeTestModel     = "judge-model"
 )
 

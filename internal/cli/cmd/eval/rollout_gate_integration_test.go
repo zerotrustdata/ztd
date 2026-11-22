@@ -47,7 +47,7 @@ func withScriptedJudgeVerdicts(replies []fixtures.OllamaReply) []fixtures.Ollama
 	for i := range out {
 		out[i].Respond = func(request fixtures.OllamaChatRequest) fixtures.OllamaReply {
 			if request.Model == evaluation.DefaultJudgeServedModelTag {
-				return fixtures.OllamaReply{Content: `{"met": true, "rationale": "scripted verdict"}`}
+				return fixtures.OllamaReply{Content: "Met: yes\nRationale: scripted verdict"}
 			}
 			for _, message := range request.Messages {
 				if strings.HasPrefix(message.Content, "Call probe_echo with message capability-probe-tool.") {

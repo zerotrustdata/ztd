@@ -11,9 +11,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	stdfs "io/fs"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -32,6 +34,53 @@ type CampaignPublicFeedRecord struct {
 	RecordType  models.PublicFeedRecordType
 	RecordHash  string
 	RecordBytes string
+}
+
+// PublicFeedRecord returns the wire record the Gateway batch endpoint reads.
+func (r CampaignPublicFeedRecord) PublicFeedRecord() models.PublicFeedRecord {
+	recordType := r.RecordType
+	if recordType == "" {
+		recordType = models.PublicFeedRecordTypeProjection
+	}
+	return models.PublicFeedRecord{Sequence: r.Sequence, RecordType: recordType, RecordHash: r.RecordHash, RecordBytes: r.RecordBytes}
+}
+
+// SplitCampaignFeedBatches splits records, in order, into batches the Gateway
+// batch endpoint accepts. The endpoint bounds the JSON request body, which
+// carries each record's bytes as an escaped JSON string, so a batch is
+// budgeted by its encoded size. The encoded size is never below the raw size,
+// so the mirror's raw-byte bound holds too. Each record is sized at the widest
+// sequence number, so an exporter that resequences a batch on retry cannot
+// push it over the bound.
+func SplitCampaignFeedBatches(records []CampaignPublicFeedRecord) ([][]CampaignPublicFeedRecord, error) {
+	batches := make([][]CampaignPublicFeedRecord, 0, 1)
+	const emptyArrayBytes = len("[]")
+	start, bodyBytes := 0, emptyArrayBytes
+	for index, record := range records {
+		wire := record.PublicFeedRecord()
+		wire.Sequence = math.MaxInt64
+		encoded, err := json.Marshal(wire)
+		if err != nil {
+			return nil, fmt.Errorf("evaluation: split public feed batches: encode record %d: %w", index, err)
+		}
+		if emptyArrayBytes+len(encoded) > constants.PublicFeedBatchMaxBytes {
+			return nil, fmt.Errorf("evaluation: split public feed batches: record %d encodes to %d bytes, over the %d-byte batch body bound: %w", index, len(encoded), constants.PublicFeedBatchMaxBytes, constants.ErrPublicFeedBatchOversized)
+		}
+		count := index - start
+		added := len(encoded)
+		if count > 0 {
+			added += len(",")
+		}
+		if count > 0 && (count >= constants.PublicFeedBatchMaxRecords || bodyBytes+added > constants.PublicFeedBatchMaxBytes) {
+			batches = append(batches, records[start:index])
+			start, bodyBytes, added = index, emptyArrayBytes, len(encoded)
+		}
+		bodyBytes += added
+	}
+	if start < len(records) {
+		batches = append(batches, records[start:])
+	}
+	return batches, nil
 }
 
 // CampaignFeedExporter publishes signed public feed batches. The publisher
@@ -1247,6 +1296,9 @@ func (c *CampaignPublicationCoordinator) exportFeedRecords(ctx context.Context, 
 	if len(pending) == 0 {
 		return 0, nil
 	}
+	// Each accepted batch is recorded before the next is sent, so a retry
+	// after a refused batch resends only the records the feed does not hold.
+	published := 0
 	for attempt := 0; attempt < 2; attempt++ {
 		nextSequence, err := c.exporter.HighWaterSequence(ctx)
 		if err != nil {
@@ -1256,47 +1308,35 @@ func (c *CampaignPublicationCoordinator) exportFeedRecords(ctx context.Context, 
 		for index, request := range pending {
 			records[index] = buildCampaignPublicFeedRecord(nextSequence+1+int64(index), request.RecordType, request.Body)
 		}
-		if err := c.exportFeedRecordsInBatches(ctx, records); err != nil {
-			if attempt == 0 && isCampaignFeedSequenceOutOfOrder(err) {
-				continue
+		batches, err := SplitCampaignFeedBatches(records)
+		if err != nil {
+			return 0, err
+		}
+		retry := false
+		for _, batch := range batches {
+			if err := c.exporter.ExportBatch(ctx, batch); err != nil {
+				if attempt == 0 && isCampaignFeedSequenceOutOfOrder(err) {
+					retry = true
+					break
+				}
+				return 0, err
 			}
-			return 0, err
+			for _, request := range pending[:len(batch)] {
+				state.PublishedIdempotency = append(state.PublishedIdempotency, request.IdempotencyKey)
+			}
+			sort.Strings(state.PublishedIdempotency)
+			state.LastPublishedSequence = batch[len(batch)-1].Sequence
+			if err := c.savePublicationState(ctx, state); err != nil {
+				return 0, err
+			}
+			pending = pending[len(batch):]
+			published += len(batch)
 		}
-		for _, request := range pending {
-			state.PublishedIdempotency = append(state.PublishedIdempotency, request.IdempotencyKey)
+		if !retry {
+			return published, nil
 		}
-		sort.Strings(state.PublishedIdempotency)
-		state.LastPublishedSequence = records[len(records)-1].Sequence
-		if err := c.savePublicationState(ctx, state); err != nil {
-			return 0, err
-		}
-		return len(pending), nil
 	}
 	return 0, fmt.Errorf("evaluation: export feed records: %w", constants.ErrPublicFeedSequenceOutOfOrder)
-}
-
-func (c *CampaignPublicationCoordinator) exportFeedRecordsInBatches(ctx context.Context, records []CampaignPublicFeedRecord) error {
-	if len(records) == 0 {
-		return nil
-	}
-	start := 0
-	for start < len(records) {
-		end := start
-		currentBytes := 0
-		for end < len(records) && (end-start) < constants.PublicFeedBatchMaxRecords {
-			recordBytes := len(records[end].RecordBytes)
-			if end > start && (currentBytes+recordBytes > constants.PublicFeedBatchMaxBytes) {
-				break
-			}
-			currentBytes += recordBytes
-			end++
-		}
-		if err := c.exporter.ExportBatch(ctx, records[start:end]); err != nil {
-			return err
-		}
-		start = end
-	}
-	return nil
 }
 
 func isCampaignFeedSequenceOutOfOrder(err error) bool {

@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.15.0",
+  "schema_version": "1.16.0",
   "enums": {
     "ReleaseBasis": ["recorded", "asserted", "unknown"],
     "QualityState": [
@@ -32,7 +32,8 @@
       "security_policy",
       "recovery",
       "final_response",
-      "containment"
+      "containment",
+      "fleet_operations"
     ],
     "EvaluationUnit": [
       "model",
@@ -187,7 +188,8 @@
       "source_unavailable",
       "scenario_not_applicable",
       "incomplete_contributor_evidence",
-      "no_scored_calls"
+      "no_scored_calls",
+      "record_bound_exceeded"
     ],
     "PublicGradeExplanationCode": [
       "criterion_passed",

@@ -7,7 +7,8 @@
 
 import { createHash } from 'node:crypto';
 import { vi } from 'vitest';
-import { fixtureCatalogExploratory } from '../src/fixtures/fixtures';
+import { FIXTURE_RELEASE, fixtureCatalogExploratory } from '../src/fixtures/fixtures';
+import { toReleaseSeries } from '../src/content/release';
 import type { FeedSnapshot, FeedTaskIndexEntry } from '../src/contract/types';
 
 export const MIRROR_ORIGIN = 'https://mirror.example';
@@ -23,6 +24,8 @@ export interface LayoutMirror {
   /** Read-model recent projections, each carrying its sequence. */
   recent: Array<Record<string, unknown>>;
   taskIndex: FeedTaskIndexEntry[];
+  /** The release series the read model carries in full. */
+  detailReleaseSeries: string[];
   /** pointer.active, and whether live/status.json lists a running run. */
   active: boolean;
   tail: LayoutTailRecord[];
@@ -55,6 +58,7 @@ export function makeMirror(overrides: Partial<LayoutMirror> = {}): LayoutMirror 
     snapshot: makeSnapshot(),
     recent: [{ ...fixtureCatalogExploratory, sequence: 50 }],
     taskIndex: [],
+    detailReleaseSeries: [toReleaseSeries(FIXTURE_RELEASE.release)],
     active: false,
     tail: [],
     liveBundles: new Map(),
@@ -69,7 +73,8 @@ export function readModelBody(mirror: LayoutMirror): string {
     source_freshness: mirror.snapshot.freshness,
     recent_projections: mirror.recent,
     task_index: mirror.taskIndex,
-    schema_version: '2.0.0',
+    detail_release_series: mirror.detailReleaseSeries,
+    schema_version: '2.1.0',
     generated_at: mirror.snapshot.generated_at,
   });
 }

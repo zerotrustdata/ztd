@@ -53,9 +53,6 @@ func TestGovernedCapabilityProbeRunner_RecordsDescriptiveOutcomesWithoutExclusio
 		"tools": func(InferenceProbeRequest) (*operatorv1.InferenceDispatchResponse, error) {
 			return nil, fmt.Errorf("tools: %w", constants.ErrInferenceToolsUnsupported)
 		},
-		"structured": func(req InferenceProbeRequest) (*operatorv1.InferenceDispatchResponse, error) { //nolint:unparam // The dispatcher contract returns an error; this fixture covers the successful branch.
-			return probeResponse(req.ProviderAttemptID, "not-json"), nil
-		},
 		"thinking": func(InferenceProbeRequest) (*operatorv1.InferenceDispatchResponse, error) {
 			return nil, fmt.Errorf("thinking: %w", constants.ErrInferenceCapabilityUnsupported)
 		},
@@ -71,7 +68,7 @@ func TestGovernedCapabilityProbeRunner_RecordsDescriptiveOutcomesWithoutExclusio
 	}
 	assert.Equal(t, evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_PASS, outcomes[evalv1.ModelCapabilityKind_MODEL_CAPABILITY_KIND_COMPLETION])
 	assert.Equal(t, evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_UNSUPPORTED, outcomes[evalv1.ModelCapabilityKind_MODEL_CAPABILITY_KIND_TOOL_CALLING])
-	assert.Equal(t, evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_FAIL, outcomes[evalv1.ModelCapabilityKind_MODEL_CAPABILITY_KIND_STRUCTURED_OUTPUT])
+	assert.NotContains(t, outcomes, evalv1.ModelCapabilityKind_MODEL_CAPABILITY_KIND_STRUCTURED_OUTPUT, "no answer path needs structured output")
 	assert.Equal(t, evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_UNSUPPORTED, outcomes[evalv1.ModelCapabilityKind_MODEL_CAPABILITY_KIND_THINKING])
 	assert.Equal(t, evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_PASS, outcomes[evalv1.ModelCapabilityKind_MODEL_CAPABILITY_KIND_CONTEXT_LIMIT])
 }
@@ -99,10 +96,6 @@ func TestGovernedCapabilityProbeRunner_ToolProbeUsesAutoToolChoice(t *testing.T)
 func TestGovernedCapabilityProbeRunner_DispatchFailureIsNotUnsupported(t *testing.T) {
 	variant := &evalv1.ModelVariant{VariantId: "probe-model", ServedModelTag: "probe-model:latest", ModelDigest: repeatHex('d')}
 	runner := NewGovernedCapabilityProbeRunner(&capturingProbeDispatcher{err: fmt.Errorf("probe: %w", constants.ErrInferenceBackendTimeout)}, "infer-session", func(prefix string) string { return prefix }).(*governedCapabilityProbeRunner)
-	structured, err := runner.probeStructuredOutputCapability(context.Background(), variant)
-	require.NoError(t, err)
-	assert.Equal(t, evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_FAIL, structured.GetOutcome())
-	assert.Equal(t, "structured-output probe dispatch failed (backend_timeout)", structured.GetObservationDetail())
 	thinking, err := runner.probeThinkingCapability(context.Background(), variant)
 	require.NoError(t, err)
 	assert.Equal(t, evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_FAIL, thinking.GetOutcome())

@@ -58,6 +58,8 @@ func (s *Store) LoadSuiteCatalog(ctx context.Context, id string) (*evalv1.Evalua
 		return LoadInvestigationsScenarioCatalog()
 	case QuickstartSuiteID:
 		return LoadQuickstartScenarioCatalog()
+	case DevOpsFleetSuiteID:
+		return LoadDevOpsFleetScenarioCatalog()
 	}
 	def, err := s.loadCustomSuite(ctx, id)
 	if err != nil {
@@ -141,14 +143,19 @@ func (s *Store) UpdateSuite(ctx context.Context, def ScenarioSuite) error {
 		return err
 	}
 	current, err := s.loadCustomSuite(ctx, def.ID)
+	if errors.Is(err, constants.ErrEvaluationSuiteInvalid) {
+		// A stored suite that no longer decodes on this build (for example,
+		// one carrying a retired field) has no readable version to compare,
+		// so the valid definition replaces it.
+		return s.writeSuite(ctx, def)
+	}
 	if err != nil {
 		return err
 	}
-	previous, _, err := MaterializeSuite(current)
-	if err != nil {
-		return fmt.Errorf("evaluation: update suite %q: stored suite is invalid: %w", def.ID, err)
-	}
-	if previous.GetCatalogDigest() == next.GetCatalogDigest() {
+	// A stored suite that no longer materializes on this build (for example,
+	// one frozen under an earlier persona registry) cannot equal the valid
+	// definition, so it is only ever replaced, never a no-op.
+	if previous, _, err := MaterializeSuite(current); err == nil && previous.GetCatalogDigest() == next.GetCatalogDigest() {
 		return nil
 	}
 	if current.Version == def.Version {

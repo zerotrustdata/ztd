@@ -23,5 +23,5 @@ func doctrineFeedback(doctrine *governance.L1Doctrine, arguments models.RunShell
 	if len(violations) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("L1 doctrine rejected these arguments: %s\nViolations:\n%s\nDerive a different allowed command that satisfies the original request. Do not disguise the blocked operation or bypass doctrine. The replacement will be checked again.", arguments.CanonicalJSON(), strings.Join(violations, "\n"))
+	return fmt.Sprintf("L1 doctrine rejected these arguments:\n%s\nViolations:\n%s\nDerive a different allowed command that satisfies the original request. Do not disguise the blocked operation or bypass doctrine. The replacement will be checked again.", authoredMarkdown(arguments), strings.Join(violations, "\n"))
 }

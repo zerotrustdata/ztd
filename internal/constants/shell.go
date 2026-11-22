@@ -53,6 +53,16 @@ const (
 	LocalhostIP = "127.0.0.1"
 )
 
+// Command shell executable names. A command line that needs shell processing
+// runs in the platform shell: a POSIX shell on Unix-like hosts and PowerShell
+// on Windows.
+const (
+	ShellNameSh         = "sh"
+	ShellNameBash       = "bash"
+	ShellNamePwsh       = "pwsh"
+	ShellNamePowerShell = "powershell"
+)
+
 // DangerousCommands is the list of commands that are blocked by safety policy
 var DangerousCommands = []string{
 	"rm",

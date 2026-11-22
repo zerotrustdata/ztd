@@ -92,14 +92,8 @@ func memberPersonaID(member Member) string {
 	}
 }
 
-// consensusVoteAnswer is the only accepted vote answer shape.
-type consensusVoteAnswer struct {
-	Decision ConsensusVoteDecision `json:"decision"`
-	Reason   *string               `json:"reason"`
-}
-
-// ConsensusVoteAnswer is a member's decoded vote answer. Err is set when the
-// answer is not the strict vote shape; the vote then counts as a deny.
+// ConsensusVoteAnswer is a member's parsed vote answer. Err is set when the
+// answer is not the vote shape; the vote then counts as a deny.
 type ConsensusVoteAnswer struct {
 	Decision ConsensusVoteDecision
 	Reason   string
@@ -111,20 +105,25 @@ func (a ConsensusVoteAnswer) Approve() bool {
 	return a.Err == nil && a.Decision == ConsensusVoteApprove
 }
 
-// ParseConsensusVote decodes a member's vote answer. An invalid answer or any
-// other decision value is a deny; no keyword is ever read out of free text.
+// ParseConsensusVote reads a member's markdown vote answer (consensusVoteContract).
+// An unreadable answer, any decision other than approve or deny, or a reason
+// that is not authored text (authoredText) is a deny (INV-CON-VOTE-06). The
+// decision is read only from its labeled field, never from free text.
 func ParseConsensusVote(text string) ConsensusVoteAnswer {
-	var answer consensusVoteAnswer
-	if err := decodeAnswer(strings.TrimSpace(text), &answer); err != nil {
+	answer, err := consensusVoteContract.Parse(text)
+	if err != nil {
+		return ConsensusVoteAnswer{Decision: ConsensusVoteDeny, Err: answerInvalid(err)}
+	}
+	keyword, _ := answer.Keyword(labelDecision)
+	decision := ConsensusVoteDecision(keyword)
+	rawReason, _ := answer.Text(labelReason)
+	if decision != ConsensusVoteApprove && decision != ConsensusVoteDeny {
+		return ConsensusVoteAnswer{Decision: ConsensusVoteDeny, Reason: rawReason,
+			Err: fmt.Errorf("decision %q: %w", keyword, constants.ErrTribunalAnswerInvalid)}
+	}
+	reason, err := authoredText("reason", rawReason)
+	if err != nil {
 		return ConsensusVoteAnswer{Decision: ConsensusVoteDeny, Err: err}
 	}
-	if answer.Reason == nil {
-		return ConsensusVoteAnswer{Decision: ConsensusVoteDeny,
-			Err: fmt.Errorf("reason must be a string: %w", constants.ErrTribunalAnswerInvalid)}
-	}
-	if answer.Decision != ConsensusVoteApprove && answer.Decision != ConsensusVoteDeny {
-		return ConsensusVoteAnswer{Decision: ConsensusVoteDeny, Reason: *answer.Reason,
-			Err: fmt.Errorf("decision %q: %w", answer.Decision, constants.ErrTribunalAnswerInvalid)}
-	}
-	return ConsensusVoteAnswer{Decision: answer.Decision, Reason: *answer.Reason}
+	return ConsensusVoteAnswer{Decision: decision, Reason: reason}
 }

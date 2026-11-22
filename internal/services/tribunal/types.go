@@ -52,15 +52,20 @@ type Call struct {
 	Round  uint32
 	System string
 	User   string
-	// JSONSchema is the canonical response schema the answer must satisfy.
-	JSONSchema string
+}
+
+// Reply is a model's answer to one deliberation call: its markdown text and
+// the generation's finish reason, which says whether the answer was cut off.
+type Reply struct {
+	Text         string
+	FinishReason string
 }
 
 // Inferer answers one deliberation call through governed inference and
-// returns the model's answer text. An error is an inference failure: the
+// returns the model's reply. An error is an inference failure: the
 // deliberation stops and returns it unchanged.
 type Inferer interface {
-	Infer(ctx context.Context, call Call) (string, error)
+	Infer(ctx context.Context, call Call) (Reply, error)
 }
 
 // Member is one of the five sealed generation panel members.
@@ -94,8 +99,9 @@ func ConsensusMemberAppIDs() []string {
 // generationRounds is the sealed round plus the one anonymized regeneration.
 const generationRounds = 2
 
-// candidateMaxAttempts bounds each member's generation, validation and L1 repair calls
-// within a voting round. An exhausted member abstains.
+// candidateMaxAttempts bounds each member's generation and L1 repair calls
+// within a voting round. A member whose answer is invalid, or whose
+// arguments L1 still blocks after its last repair, abstains.
 const candidateMaxAttempts = 3
 
 // MaxAdmissionReviews bounds the admitted envelopes one intent may dispatch:
@@ -104,7 +110,7 @@ const candidateMaxAttempts = 3
 const MaxAdmissionReviews = 2
 
 // MaxMemberCalls bounds the member inferences of one intent: both rounds
-// including validation and L1 repairs, Marshal on the winner and an Auditor change, each
+// including L1 repairs, Marshal on the winner and an Auditor change, each
 // Auditor attempt, and every contextual review's Auditor attempts and Marshal
 // assessment of its revision.
 var MaxMemberCalls = generationRounds*len(AllMembers)*candidateMaxAttempts + 2 + auditorMaxAttempts + MaxAdmissionReviews*(auditorMaxAttempts+1)

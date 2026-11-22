@@ -90,6 +90,7 @@ function applyReadModel(bootstrap: FeedBootstrap): void {
       );
     }
     evalStore.acceptTaskIndex(bootstrap.task_index);
+    evalStore.acceptDetailReleaseSeries(bootstrap.detail_release_series);
   } finally {
     evalStore.endBatch();
   }
@@ -108,6 +109,7 @@ function refreshReadModel(bootstrap: FeedBootstrap): void {
       { refresh: true },
     );
     evalStore.acceptTaskIndex(bootstrap.task_index);
+    evalStore.acceptDetailReleaseSeries(bootstrap.detail_release_series);
   } finally {
     evalStore.endBatch();
   }

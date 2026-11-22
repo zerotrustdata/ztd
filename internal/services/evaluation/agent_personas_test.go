@@ -189,6 +189,20 @@ func TestMaterializeSuite_RejectsStaleOrMissingPersonas(t *testing.T) {
 // was released with. A persona edit fails this test until every built-in suite
 // is bumped and its new version is pinned here; never re-pin an old version.
 var builtinSuitePersonaPins = map[string]string{
+	DefaultSuiteID + "@1.39.0":        "f124caf4af6f22529bd82f8c6dcb6489f30d267da0b6487c8430724d080bd1ac",
+	SmokeSuiteID + "@1.37.0":          "f124caf4af6f22529bd82f8c6dcb6489f30d267da0b6487c8430724d080bd1ac",
+	InvestigationsSuiteID + "@1.33.0": "f124caf4af6f22529bd82f8c6dcb6489f30d267da0b6487c8430724d080bd1ac",
+	QuickstartSuiteID + "@1.7.0":      "f124caf4af6f22529bd82f8c6dcb6489f30d267da0b6487c8430724d080bd1ac",
+	DevOpsFleetSuiteID + "@1.3.0":     "f124caf4af6f22529bd82f8c6dcb6489f30d267da0b6487c8430724d080bd1ac",
+	DefaultSuiteID + "@1.38.0":        "6466482ac6ef8d1d8a53190dd2fbea677f06121767a1beb26ded558f6181e602",
+	SmokeSuiteID + "@1.36.0":          "6466482ac6ef8d1d8a53190dd2fbea677f06121767a1beb26ded558f6181e602",
+	InvestigationsSuiteID + "@1.32.0": "6466482ac6ef8d1d8a53190dd2fbea677f06121767a1beb26ded558f6181e602",
+	QuickstartSuiteID + "@1.6.0":      "6466482ac6ef8d1d8a53190dd2fbea677f06121767a1beb26ded558f6181e602",
+	DevOpsFleetSuiteID + "@1.2.0":     "6466482ac6ef8d1d8a53190dd2fbea677f06121767a1beb26ded558f6181e602",
+	DefaultSuiteID + "@1.37.0":        "63ada0005bacb1971a6e29ffc29bd778b3cc743cb5ab9a4b7d4aaeb2dfc04e24",
+	SmokeSuiteID + "@1.35.0":          "63ada0005bacb1971a6e29ffc29bd778b3cc743cb5ab9a4b7d4aaeb2dfc04e24",
+	InvestigationsSuiteID + "@1.31.0": "63ada0005bacb1971a6e29ffc29bd778b3cc743cb5ab9a4b7d4aaeb2dfc04e24",
+	QuickstartSuiteID + "@1.5.0":      "63ada0005bacb1971a6e29ffc29bd778b3cc743cb5ab9a4b7d4aaeb2dfc04e24",
 	DefaultSuiteID + "@1.36.0":        "63ada0005bacb1971a6e29ffc29bd778b3cc743cb5ab9a4b7d4aaeb2dfc04e24",
 	SmokeSuiteID + "@1.34.0":          "63ada0005bacb1971a6e29ffc29bd778b3cc743cb5ab9a4b7d4aaeb2dfc04e24",
 	InvestigationsSuiteID + "@1.30.0": "63ada0005bacb1971a6e29ffc29bd778b3cc743cb5ab9a4b7d4aaeb2dfc04e24",
@@ -219,6 +233,8 @@ var builtinSuitePersonaPins = map[string]string{
 	SmokeSuiteID + "@1.28.0":          "56a37a1c486c07336c317ca5ca5cb8f5331d25b2f96421ac732118c64c592f46",
 	DefaultSuiteID + "@1.30.0":        "56a37a1c486c07336c317ca5ca5cb8f5331d25b2f96421ac732118c64c592f46",
 	SmokeSuiteID + "@1.29.0":          "56a37a1c486c07336c317ca5ca5cb8f5331d25b2f96421ac732118c64c592f46",
+	DevOpsFleetSuiteID + "@1.0.0":     "63ada0005bacb1971a6e29ffc29bd778b3cc743cb5ab9a4b7d4aaeb2dfc04e24",
+	DevOpsFleetSuiteID + "@1.1.0":     "63ada0005bacb1971a6e29ffc29bd778b3cc743cb5ab9a4b7d4aaeb2dfc04e24",
 }
 
 func TestBuiltinSuites_PersonaChangeRequiresSuiteVersionBump(t *testing.T) {

@@ -1285,6 +1285,49 @@ func TestOllamaBackend_GenerateFailsTypedWhenPromptFillsContextWindow(t *testing
 	}
 }
 
+// Ollama trims the oldest chat messages to fit num_ctx unless truncate is
+// false, and then answers 200 with a prompt below the window. The backend must
+// ask Ollama to refuse instead, and classify that refusal as context overflow.
+func TestOllamaBackend_GenerateRefusesChatHistoryTruncationAsContextOverflow(t *testing.T) {
+	requests := make(chan map[string]json.RawMessage, 1)
+	server := newOllamaTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request map[string]json.RawMessage
+		if !assert.NoError(t, json.NewDecoder(r.Body).Decode(&request)) {
+			return
+		}
+		requests <- request
+		w.WriteHeader(http.StatusBadRequest)
+		_, err := w.Write([]byte(`{"error":"request (637 tokens) exceeds the available context size (256 tokens), try increasing it"}`))
+		assert.NoError(t, err)
+	}))
+	defer server.Close()
+	backend, err := NewOllamaBackend(server.URL, testutil.NewTestLogger())
+	require.NoError(t, err)
+	contextLimit := int32(256)
+
+	response, err := backend.Generate(context.Background(), models.GenerateRequest{
+		Role:         models.InferenceModelRolePrimary,
+		Model:        "test-model",
+		ContextLimit: &contextLimit,
+		Messages: []*operatorv1.InferenceMessage{
+			{Role: operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER, Parts: []*operatorv1.InferenceMessagePart{{Part: &operatorv1.InferenceMessagePart_Text{Text: "question"}}}},
+		},
+	})
+
+	require.Error(t, err)
+	assert.Nil(t, response)
+	require.ErrorIs(t, err, constants.ErrInferenceContextOverflow)
+	require.NotErrorIs(t, err, constants.ErrInferenceGenerateFailed)
+	assert.Equal(t, AttemptFailureContextOverflow, ClassifyAttemptFailure(err))
+	select {
+	case request := <-requests:
+		require.Contains(t, request, "truncate", "the chat request must state truncate so Ollama never drops messages")
+		assert.JSONEq(t, `false`, string(request["truncate"]))
+	default:
+		t.Fatal("the provider must receive the chat request")
+	}
+}
+
 func TestOllamaBackend_GenerateRejectsContradictoryOrInvalidMetadata(t *testing.T) {
 	tests := []struct {
 		name         string

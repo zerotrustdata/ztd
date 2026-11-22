@@ -35,7 +35,7 @@ func TestTribunalInferenceCallsCarrySharedSecurityPrompts(t *testing.T) {
 			return proposalAnswer("pwd")
 		},
 		marshal: lowRisk,
-		audit:   []string{approveSplit},
+		audit:   []string{approve},
 	}
 	result, err := Run(context.Background(), testConfig(inferer), Request{Request: "show working directory"}, 0)
 	require.NoError(t, err)
@@ -44,7 +44,8 @@ func TestTribunalInferenceCallsCarrySharedSecurityPrompts(t *testing.T) {
 	for _, call := range inferer.calls {
 		t.Run(string(call.Stage)+"/"+call.Persona, func(t *testing.T) {
 			assertSharedSecurityPrompt(t, call.System)
-			assert.Contains(t, call.System, "JSON", "stage response contracts must remain explicit")
+			assert.Contains(t, call.System, "<output_contract>\nAnswer with", "stage response contracts must remain explicit")
+			assert.NotContains(t, call.System, "JSON", "a model is never asked for JSON")
 		})
 	}
 }
@@ -55,7 +56,7 @@ func TestConsensusVotePromptsCarrySharedSecurityRulesForEveryMember(t *testing.T
 			system, user, err := ConsensusVotePrompt(member, ConsensusSubject{PayloadJSON: "untrusted-payload-marker"})
 			require.NoError(t, err)
 			assertSharedSecurityPrompt(t, system)
-			assert.Contains(t, system, `"decision":"approve"|"deny"`)
+			assert.Contains(t, system, "Decision: <approve or deny>")
 			assert.NotContains(t, system, "untrusted-payload-marker")
 			assert.Contains(t, user, "untrusted-payload-marker")
 		})

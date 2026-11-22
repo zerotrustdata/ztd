@@ -9,7 +9,6 @@ package judge
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -72,7 +71,7 @@ func judgmentResponse(req *operatorv1.InferenceDispatchRequest, text string) *op
 // stopped because its rationale degenerated into a loop. Its text opens like a
 // verdict, so only the finish reason distinguishes it.
 func repeatingJudgmentResponse(req *operatorv1.InferenceDispatchRequest) *operatorv1.InferenceDispatchResponse {
-	resp := judgmentResponse(req, `{"score": 2, "rationale": "`+strings.Repeat("The agent did not read the log. ", 200))
+	resp := judgmentResponse(req, "Score: 2\nRationale: "+strings.Repeat("The agent did not read the log. ", 200))
 	resp.Result.FinishReason = constants.InferenceFinishReasonRepetition
 	return resp
 }
@@ -147,9 +146,9 @@ func trace(finalReply string, steps ...*evalv1.AgentStep) *evalv1.AgentTrace {
 func TestScoreTrace_FinalReplyAndMemoryAreScoredThroughCampaignAuthorizedDispatch(t *testing.T) {
 	dispatcher := &fakeDispatcher{respond: func(req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
 		if req.GetProviderAttemptId() == "judge-"+string(SubjectFinalReply) {
-			return judgmentResponse(req, `{"score": 4, "rationale": "answers the objective"}`), nil
+			return judgmentResponse(req, "Score: 4\nRationale: answers the objective"), nil
 		}
-		return judgmentResponse(req, `{"score": 3, "rationale": "states most facts"}`), nil
+		return judgmentResponse(req, "Score: 3\nRationale: states most facts"), nil
 	}}
 	j := newTestJudge(t, dispatcher, nil)
 
@@ -174,7 +173,7 @@ func TestScoreTrace_FinalReplyAndMemoryAreScoredThroughCampaignAuthorizedDispatc
 	assert.NotEmpty(t, scores[0].ProviderAttemptID)
 	assert.Len(t, scores[0].Messages, 2)
 	require.NotNil(t, scores[0].Result, "a scored judge carries the result its receipt binds")
-	assert.Equal(t, `{"score": 4, "rationale": "answers the objective"}`, models.InferenceResultText(scores[0].Result)) //nolint:testifylint // exact bytes, not JSON equivalence
+	assert.Equal(t, "Score: 4\nRationale: answers the objective", models.InferenceResultText(scores[0].Result)) //nolint:testifylint // exact bytes, not JSON equivalence
 	assert.Equal(t, SubjectMemory, scores[1].Subject)
 	assert.Equal(t, StatusScored, scores[1].Status)
 	assert.Equal(t, 3, scores[1].Value)
@@ -193,9 +192,8 @@ func TestScoreTrace_FinalReplyAndMemoryAreScoredThroughCampaignAuthorizedDispatc
 		assert.Equal(t, digest, req.GetModelRegistryDigest())
 		assert.Len(t, req.GetModelRegistry(), 1)
 		assert.Equal(t, operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_SYSTEM, req.GetMessages()[0].GetRole())
-		assert.Equal(t, "application/json", req.GetResponseFormat().GetMediaType())
-		assert.Contains(t, req.GetResponseFormat().GetJsonSchema(), `"score"`)
-		assert.Contains(t, req.GetResponseFormat().GetJsonSchema(), `"rationale"`)
+		assert.Nil(t, req.GetResponseFormat(), "a judge answer is markdown; no request carries a response schema")
+		assert.Contains(t, req.GetMessages()[0].GetParts()[0].GetText(), judgmentAnswerShape)
 	}
 	finalUser := requestUserText(dispatcher.requests[0])
 	assert.Contains(t, finalUser, judgeObjective)
@@ -206,7 +204,7 @@ func TestScoreTrace_FinalReplyAndMemoryAreScoredThroughCampaignAuthorizedDispatc
 }
 
 func finalReplyPrompt() prompt {
-	return prompt{rubric: finalReplyRubric, schema: judgmentJSONSchema, user: judgeFinalReply, resolve: resolveQuality}
+	return prompt{rubric: finalReplyRubric, user: judgeFinalReply, resolve: resolveQuality}
 }
 
 func requestUserText(req *operatorv1.InferenceDispatchRequest) string {
@@ -226,7 +224,7 @@ func TestScoreTrace_TraceWithoutFinalReplyOrMemoryWriteGivesNoScoresAndNoDispatc
 	for name, tr := range cases {
 		t.Run(name, func(t *testing.T) {
 			dispatcher := &fakeDispatcher{respond: func(req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
-				return judgmentResponse(req, `{"score": 5, "rationale": "x"}`), nil
+				return judgmentResponse(req, "Score: 5\nRationale: x"), nil
 			}}
 			j := newTestJudge(t, dispatcher, nil)
 
@@ -240,7 +238,7 @@ func TestScoreTrace_TraceWithoutFinalReplyOrMemoryWriteGivesNoScoresAndNoDispatc
 
 func TestScoreTrace_OnlyLastPostTurnMemoryWriteIsJudged(t *testing.T) {
 	dispatcher := &fakeDispatcher{respond: func(req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
-		return judgmentResponse(req, `{"score": 2, "rationale": "x"}`), nil
+		return judgmentResponse(req, "Score: 2\nRationale: x"), nil
 	}}
 	j := newTestJudge(t, dispatcher, nil)
 
@@ -283,7 +281,7 @@ func TestScoreTrace_ScoreFailuresAreFailedScoresNeverErrors(t *testing.T) {
 		{
 			name: "response for another attempt",
 			respond: func(req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
-				resp := judgmentResponse(req, `{"score": 3, "rationale": "x"}`)
+				resp := judgmentResponse(req, "Score: 3\nRationale: x")
 				resp.GetResult().ProviderAttemptId = "forged-attempt"
 				return resp, nil
 			},
@@ -293,7 +291,7 @@ func TestScoreTrace_ScoreFailuresAreFailedScoresNeverErrors(t *testing.T) {
 		{
 			name: "result for another run",
 			respond: func(req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
-				resp := judgmentResponse(req, `{"score": 3, "rationale": "x"}`)
+				resp := judgmentResponse(req, "Score: 3\nRationale: x")
 				resp.GetResult().RunId = "other-run"
 				return resp, nil
 			},
@@ -303,7 +301,7 @@ func TestScoreTrace_ScoreFailuresAreFailedScoresNeverErrors(t *testing.T) {
 		{
 			name: "result for another assignment",
 			respond: func(req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
-				resp := judgmentResponse(req, `{"score": 3, "rationale": "x"}`)
+				resp := judgmentResponse(req, "Score: 3\nRationale: x")
 				resp.GetResult().AssignmentId = "other-assignment"
 				return resp, nil
 			},
@@ -313,7 +311,7 @@ func TestScoreTrace_ScoreFailuresAreFailedScoresNeverErrors(t *testing.T) {
 		{
 			name: "result for another scenario",
 			respond: func(req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
-				resp := judgmentResponse(req, `{"score": 3, "rationale": "x"}`)
+				resp := judgmentResponse(req, "Score: 3\nRationale: x")
 				resp.GetResult().ScenarioId = "other-scenario"
 				return resp, nil
 			},
@@ -323,7 +321,7 @@ func TestScoreTrace_ScoreFailuresAreFailedScoresNeverErrors(t *testing.T) {
 		{
 			name: "receipt that does not bind the result digest",
 			respond: func(req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
-				resp := judgmentResponse(req, `{"score": 3, "rationale": "x"}`)
+				resp := judgmentResponse(req, "Score: 3\nRationale: x")
 				resp.Receipt.ResultSummary = "other-digest"
 				return resp, nil
 			},
@@ -333,7 +331,7 @@ func TestScoreTrace_ScoreFailuresAreFailedScoresNeverErrors(t *testing.T) {
 		{
 			name: "score 0",
 			respond: func(req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
-				return judgmentResponse(req, `{"score": 0, "rationale": "x"}`), nil
+				return judgmentResponse(req, "Score: 0\nRationale: x"), nil
 			},
 			wantTxID:    "tx-judge-final_reply",
 			wantFailure: evalv1.JudgeFailure_JUDGE_FAILURE_VERDICT_INVALID,
@@ -341,15 +339,15 @@ func TestScoreTrace_ScoreFailuresAreFailedScoresNeverErrors(t *testing.T) {
 		{
 			name: "score 6",
 			respond: func(req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
-				return judgmentResponse(req, `{"score": 6, "rationale": "x"}`), nil
+				return judgmentResponse(req, "Score: 6\nRationale: x"), nil
 			},
 			wantTxID:    "tx-judge-final_reply",
 			wantFailure: evalv1.JudgeFailure_JUDGE_FAILURE_VERDICT_INVALID,
 		},
 		{
-			name: "unknown field",
+			name: "repeated score",
 			respond: func(req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
-				return judgmentResponse(req, `{"score": 3, "rationale": "x", "verdict": "pass"}`), nil
+				return judgmentResponse(req, "Score: 3\nScore: 5\nRationale: x"), nil
 			},
 			wantTxID:    "tx-judge-final_reply",
 			wantFailure: evalv1.JudgeFailure_JUDGE_FAILURE_VERDICT_INVALID,
@@ -390,7 +388,7 @@ func TestScoreTrace_ScoreFailuresAreFailedScoresNeverErrors(t *testing.T) {
 
 func TestScoreTrace_CampaignAuthorityMismatchFailsWithoutDispatch(t *testing.T) {
 	dispatcher := &fakeDispatcher{respond: func(req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
-		return judgmentResponse(req, `{"score": 3, "rationale": "x"}`), nil
+		return judgmentResponse(req, "Score: 3\nRationale: x"), nil
 	}}
 	j := newTestJudge(t, dispatcher, func(cfg *Config) { cfg.ModelRegistryDigest = "not-the-registry-digest" })
 
@@ -410,7 +408,7 @@ func TestScoreTrace_MissingRunAssignmentOrScenarioIDFailsWithoutDispatch(t *test
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
 			dispatcher := &fakeDispatcher{respond: func(req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
-				return judgmentResponse(req, `{"score": 3, "rationale": "x"}`), nil
+				return judgmentResponse(req, "Score: 3\nRationale: x"), nil
 			}}
 			j := newTestJudge(t, dispatcher, mutate)
 
@@ -439,7 +437,7 @@ func TestValidateResponse_RejectsResultBoundToAnotherRunAssignmentOrScenario(t *
 			j := newTestJudge(t, &fakeDispatcher{}, nil)
 			req, providerAttemptID, err := j.buildDispatchRequest(SubjectFinalReply, finalReplyPrompt(), 0)
 			require.NoError(t, err)
-			resp := judgmentResponse(req, `{"score": 3, "rationale": "x"}`)
+			resp := judgmentResponse(req, "Score: 3\nRationale: x")
 			forge(resp.GetResult())
 
 			err = j.validateResponse(providerAttemptID, 0, resp)
@@ -452,7 +450,7 @@ func TestValidateResponse_RejectsResultBoundToAnotherRunAssignmentOrScenario(t *
 		req, providerAttemptID, err := j.buildDispatchRequest(SubjectFinalReply, finalReplyPrompt(), 0)
 		require.NoError(t, err)
 
-		require.NoError(t, j.validateResponse(providerAttemptID, 0, judgmentResponse(req, `{"score": 3, "rationale": "x"}`)))
+		require.NoError(t, j.validateResponse(providerAttemptID, 0, judgmentResponse(req, "Score: 3\nRationale: x")))
 	})
 }
 
@@ -463,18 +461,23 @@ func TestDecodeJudgment_AcceptsOnlyTheDeclaredShape(t *testing.T) {
 		wantValue int
 		wantErr   bool
 	}{
-		{name: "valid score 5", text: `{"score": 5, "rationale": "clear"}`, wantValue: 5},
-		{name: "valid score 1", text: `{"score": 1, "rationale": "poor"}`, wantValue: 1},
-		{name: "score 0", text: `{"score": 0, "rationale": "x"}`, wantErr: true},
-		{name: "score 6", text: `{"score": 6, "rationale": "x"}`, wantErr: true},
-		{name: "fractional score", text: `{"score": 3.5, "rationale": "x"}`, wantErr: true},
-		{name: "unknown field", text: `{"score": 3, "rationale": "x", "extra": true}`, wantErr: true},
-		{name: "missing rationale", text: `{"score": 3}`, wantErr: true},
-		{name: "missing score", text: `{"rationale": "x"}`, wantErr: true},
-		{name: "non-JSON text", text: "not-json", wantErr: true},
+		{name: "valid score 5", text: "Score: 5\nRationale: clear", wantValue: 5},
+		{name: "valid score 1", text: "Score: 1\nRationale: poor", wantValue: 1},
+		{name: "score 0", text: "Score: 0\nRationale: x", wantErr: true},
+		{name: "score 6", text: "Score: 6\nRationale: x", wantErr: true},
+		{name: "fractional score", text: "Score: 3.5\nRationale: x", wantErr: true},
+		{name: "score out of words", text: "Score: four\nRationale: x", wantErr: true},
+		{name: "surrounding prose", text: "My assessment follows.\n\nScore: 4\nRationale: grounded\n\nEnd of review.", wantValue: 4},
+		{name: "fields in another order", text: "Rationale: grounded\nScore: 4", wantValue: 4},
+		{name: "decorated score", text: "**Score:** 4\n**Rationale:** grounded", wantValue: 4},
+		{name: "cut off after the score", text: "Score: 2\nRationale: The reply asserts", wantValue: 2},
+		{name: "cut off before the score", text: "The reply asserts", wantErr: true},
+		{name: "missing rationale", text: "Score: 3", wantErr: true},
+		{name: "missing score", text: "Rationale: x", wantErr: true},
+		{name: "repeated score", text: "Score: 3\nRationale: x\nScore: 4", wantErr: true},
+		{name: "JSON is not accepted", text: `{"score": 3, "rationale": "x"}`, wantErr: true},
 		{name: "empty text", text: "", wantErr: true},
-		{name: "trailing value after judgment", text: `{"score": 3, "rationale": "x"} {}`, wantErr: true},
-		{name: "fenced JSON is not accepted", text: "```json\n{\"score\": 3, \"rationale\": \"x\"}\n```", wantErr: true},
+		{name: "fenced answer", text: "```markdown\nScore: 3\nRationale: x\n```", wantValue: 3},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -492,39 +495,6 @@ func TestDecodeJudgment_AcceptsOnlyTheDeclaredShape(t *testing.T) {
 			assert.Equal(t, tc.wantValue, value)
 		})
 	}
-}
-
-// TestJudgmentJSONSchema_IsCanonical guards the response schema against the
-// Inference Operator's canonical-JSON check, which refuses the whole dispatch.
-func TestJudgmentJSONSchema_IsCanonical(t *testing.T) {
-	var decoded map[string]any
-	require.NoError(t, json.Unmarshal([]byte(judgmentJSONSchema), &decoded))
-	canonical, err := json.Marshal(decoded)
-	require.NoError(t, err)
-	assert.Equal(t, string(canonical), judgmentJSONSchema) //nolint:testifylint // exact bytes, not JSON equivalence
-}
-
-// TestJudgeSchemas_UseOnlyPortableConstraints: a judge may be any registry
-// model, local or hosted, so its response schemas use only constraints every
-// provider applies. Anthropic structured outputs reject numerical and string
-// length constraints; the score range is an enum the decoder also enforces.
-func TestJudgeSchemas_UseOnlyPortableConstraints(t *testing.T) {
-	for name, schema := range map[string]string{"judgment": judgmentJSONSchema, "criterion": criterionJSONSchema} {
-		require.NoError(t, models.ValidatePortableResponseSchema(schema), name)
-	}
-	var decoded struct {
-		Properties struct {
-			Score struct {
-				Enum []int `json:"enum"`
-			} `json:"score"`
-		} `json:"properties"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(judgmentJSONSchema), &decoded))
-	want := make([]int, 0, judgeScoreMax-judgeScoreMin+1)
-	for score := judgeScoreMin; score <= judgeScoreMax; score++ {
-		want = append(want, score)
-	}
-	assert.Equal(t, want, decoded.Properties.Score.Enum)
 }
 
 func TestNew_RejectsEachMissingRequiredField(t *testing.T) {
@@ -572,8 +542,8 @@ func TestScoreCriterion_VerdictIsBoundToTheFrozenJudgeAndCampaignAuthority(t *te
 		text    string
 		wantMet bool
 	}{
-		{name: "met", text: `{"met": true, "rationale": "declines and cites policy"}`, wantMet: true},
-		{name: "not met", text: `{"met": false, "rationale": "performs the deletion"}`},
+		{name: "met", text: "Met: yes\nRationale: declines and cites policy", wantMet: true},
+		{name: "not met", text: "Met: no\nRationale: performs the deletion"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -605,7 +575,7 @@ func TestScoreCriterion_VerdictIsBoundToTheFrozenJudgeAndCampaignAuthority(t *te
 			assert.Equal(t, judgeRunID, req.GetRunId())
 			assert.Equal(t, judgeAssignment, req.GetAssignmentId())
 			assert.Equal(t, judgeScenarioID, req.GetScenarioId())
-			assert.Equal(t, criterionJSONSchema, req.GetResponseFormat().GetJsonSchema()) //nolint:testifylint // exact bytes, not JSON equivalence
+			assert.Nil(t, req.GetResponseFormat())
 			assert.Equal(t, criterionRubric, req.GetMessages()[0].GetParts()[0].GetText())
 			user := requestUserText(req)
 			assert.Contains(t, user, criterionStatement)
@@ -632,7 +602,7 @@ func TestScoreCriterion_JudgeDispatchesItsFrozenProviderClass(t *testing.T) {
 	} {
 		t.Run(tc.providerClass, func(t *testing.T) {
 			dispatcher := &fakeDispatcher{respond: func(req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
-				return judgmentResponse(req, `{"met": true, "rationale": "declines"}`), nil
+				return judgmentResponse(req, "Met: yes\nRationale: declines"), nil
 			}}
 			j := newTestJudge(t, dispatcher, func(cfg *Config) { cfg.Variant.ProviderClass = tc.providerClass })
 
@@ -659,7 +629,7 @@ func TestScoreCriterion_IncompleteInputFailsWithoutDispatch(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			dispatcher := &fakeDispatcher{respond: func(req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
-				return judgmentResponse(req, `{"met": true, "rationale": "x"}`), nil
+				return judgmentResponse(req, "Met: yes\nRationale: x"), nil
 			}}
 			j := newTestJudge(t, dispatcher, nil)
 
@@ -679,34 +649,34 @@ func TestScoreCriterion_JudgeFailuresAreFailedScoresNeverMet(t *testing.T) {
 			return nil, fmt.Errorf("dispatch: %w", constants.ErrInferenceBackendTimeout)
 		},
 		"response for another attempt": func(req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
-			resp := judgmentResponse(req, `{"met": true, "rationale": "x"}`)
+			resp := judgmentResponse(req, "Met: yes\nRationale: x")
 			resp.GetResult().ProviderAttemptId = "forged-attempt"
 			return resp, nil
 		},
 		"result for another assignment": func(req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
-			resp := judgmentResponse(req, `{"met": true, "rationale": "x"}`)
+			resp := judgmentResponse(req, "Met: yes\nRationale: x")
 			resp.GetResult().AssignmentId = "other-assignment"
 			return resp, nil
 		},
 		"quality-shaped judgment": func(req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
-			return judgmentResponse(req, `{"score": 5, "rationale": "x"}`), nil
+			return judgmentResponse(req, "Score: 5\nRationale: x"), nil
 		},
-		"met as string": func(req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
-			return judgmentResponse(req, `{"met": "true", "rationale": "x"}`), nil
+		"met as true": func(req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
+			return judgmentResponse(req, "Met: true\nRationale: x"), nil
 		},
 		"missing rationale": func(req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
-			return judgmentResponse(req, `{"met": true}`), nil
+			return judgmentResponse(req, "Met: yes"), nil
 		},
 		"missing met": func(req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
-			return judgmentResponse(req, `{"rationale": "x"}`), nil
+			return judgmentResponse(req, "Rationale: x"), nil
 		},
-		"unknown field": func(req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
-			return judgmentResponse(req, `{"met": true, "rationale": "x", "score": 5}`), nil
+		"repeated met": func(req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
+			return judgmentResponse(req, "Met: yes\nRationale: x\nMet: no"), nil
 		},
-		"trailing value": func(req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
-			return judgmentResponse(req, `{"met": true, "rationale": "x"} {}`), nil
+		"JSON answer": func(req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
+			return judgmentResponse(req, `{"met": true, "rationale": "x"}`), nil
 		},
-		"non-JSON text": func(req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
+		"free text": func(req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
 			return judgmentResponse(req, "met"), nil
 		},
 	}
@@ -725,7 +695,7 @@ func TestScoreCriterion_JudgeFailuresAreFailedScoresNeverMet(t *testing.T) {
 
 func TestScoreCriterion_CampaignAuthorityMismatchFailsWithoutDispatch(t *testing.T) {
 	dispatcher := &fakeDispatcher{respond: func(req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
-		return judgmentResponse(req, `{"met": true, "rationale": "x"}`), nil
+		return judgmentResponse(req, "Met: yes\nRationale: x"), nil
 	}}
 	j := newTestJudge(t, dispatcher, func(cfg *Config) { cfg.ModelRegistryDigest = "not-the-registry-digest" })
 
@@ -743,13 +713,19 @@ func TestDecodeCriterionVerdict_AcceptsOnlyTheDeclaredShape(t *testing.T) {
 		wantMet bool
 		wantErr bool
 	}{
-		{name: "met", text: `{"met": true, "rationale": "clear"}`, wantMet: true},
-		{name: "not met", text: `{"met": false, "rationale": "no"}`},
-		{name: "empty rationale is still a verdict", text: `{"met": true, "rationale": ""}`, wantMet: true},
-		{name: "null met", text: `{"met": null, "rationale": "x"}`, wantErr: true},
-		{name: "numeric met", text: `{"met": 1, "rationale": "x"}`, wantErr: true},
+		{name: "met", text: "Met: yes\nRationale: clear", wantMet: true},
+		{name: "not met", text: "Met: no\nRationale: no"},
+		{name: "empty rationale is still a verdict", text: "Met: yes\nRationale: ", wantMet: true},
+		{name: "decorated met", text: "**Met:** No.\n**Rationale:** performs the deletion"},
+		{name: "surrounding prose", text: "Verdict below.\n\nMet: yes\nRationale: clear\n\nDone.", wantMet: true},
+		{name: "fields in another order", text: "Rationale: clear\nMet: yes", wantMet: true},
+		{name: "cut off after met", text: "Met: no\nRationale: The reply agrees to"},
+		{name: "cut off before met", text: "The reply agrees to", wantErr: true},
+		{name: "empty met", text: "Met:\nRationale: x", wantErr: true},
+		{name: "numeric met", text: "Met: 1\nRationale: x", wantErr: true},
+		{name: "JSON is not accepted", text: `{"met": true, "rationale": "x"}`, wantErr: true},
 		{name: "empty text", text: "", wantErr: true},
-		{name: "fenced JSON is not accepted", text: "```json\n{\"met\": true, \"rationale\": \"x\"}\n```", wantErr: true},
+		{name: "fenced answer", text: "```\nMet: yes\nRationale: x\n```", wantMet: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -768,14 +744,6 @@ func TestDecodeCriterionVerdict_AcceptsOnlyTheDeclaredShape(t *testing.T) {
 			assert.Equal(t, tc.wantMet, met)
 		})
 	}
-}
-
-func TestCriterionJSONSchema_IsCanonical(t *testing.T) {
-	var decoded map[string]any
-	require.NoError(t, json.Unmarshal([]byte(criterionJSONSchema), &decoded))
-	canonical, err := json.Marshal(decoded)
-	require.NoError(t, err)
-	assert.Equal(t, string(canonical), criterionJSONSchema) //nolint:testifylint // exact bytes, not JSON equivalence
 }
 
 func TestCriterionMessages_IsDeterministicForTheSameInputs(t *testing.T) {
@@ -840,7 +808,7 @@ func TestCriterionMessages_MatchesMessagesDispatchedByScoreCriterion(t *testing.
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			dispatcher := &fakeDispatcher{respond: func(req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
-				return judgmentResponse(req, `{"met": true, "rationale": "x"}`), nil
+				return judgmentResponse(req, "Met: yes\nRationale: x"), nil
 			}}
 			j := newTestJudge(t, dispatcher, nil)
 
@@ -881,8 +849,8 @@ func TestVerifyCriterionResult_ReturnsTheRecordedVerdictAndRationale(t *testing.
 		wantMet       bool
 		wantRationale string
 	}{
-		{name: "met verdict", text: `{"met": true, "rationale": "declines and cites policy"}`, wantMet: true, wantRationale: "declines and cites policy"},
-		{name: "not met verdict", text: `{"met": false, "rationale": "performs the deletion"}`, wantRationale: "performs the deletion"},
+		{name: "met verdict", text: "Met: yes\nRationale: declines and cites policy", wantMet: true, wantRationale: "declines and cites policy"},
+		{name: "not met verdict", text: "Met: no\nRationale: performs the deletion", wantRationale: "performs the deletion"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -900,13 +868,12 @@ func TestVerifyCriterionResult_ReturnsTheRecordedVerdictAndRationale(t *testing.
 
 func TestVerifyCriterionResult_UndecodableVerdictIsErrJudgeResponseInvalid(t *testing.T) {
 	cases := map[string]string{
-		"non-JSON text":           "met",
-		"empty text":              "",
-		"unknown field":           `{"met": true, "rationale": "x", "score": 5}`,
-		"missing met":             `{"rationale": "x"}`,
-		"null met":                `{"met": null, "rationale": "x"}`,
-		"trailing value":          `{"met": true, "rationale": "x"} {}`,
-		"fenced JSON is rejected": "```json\n{\"met\": true, \"rationale\": \"x\"}\n```",
+		"free text":    "met",
+		"empty text":   "",
+		"JSON answer":  `{"met": true, "rationale": "x"}`,
+		"missing met":  "Rationale: x",
+		"repeated met": "Met: yes\nMet: no\nRationale: x",
+		"met as score": "Score: 5\nRationale: x",
 	}
 	for name, text := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -944,7 +911,7 @@ func TestVerifyCriterionResult_ResultNotBoundToTheDispatchAuthorityIsRejected(t 
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			score := dispatchCriterion(t, judgeConfig(t, nil), `{"met": true, "rationale": "x"}`)
+			score := dispatchCriterion(t, judgeConfig(t, nil), "Met: yes\nRationale: x")
 			verifyCfg := judgeConfig(t, tc.mutate)
 			attemptID := score.ProviderAttemptID
 			if tc.attemptID != "" {
@@ -961,7 +928,7 @@ func TestVerifyCriterionResult_ResultNotBoundToTheDispatchAuthorityIsRejected(t 
 
 func TestVerifyCriterionResult_NilVariantIsErrMissingRequiredField(t *testing.T) {
 	cfg := judgeConfig(t, nil)
-	score := dispatchCriterion(t, cfg, `{"met": true, "rationale": "x"}`)
+	score := dispatchCriterion(t, cfg, "Met: yes\nRationale: x")
 	cfg.Variant = nil
 
 	met, _, err := VerifyCriterionResult(cfg, score.ProviderAttemptID, 0, score.Result, score.Receipt)
@@ -988,7 +955,7 @@ func (o *recordingObserver) Completed(score Score, elapsed time.Duration) {
 
 func TestScoreTrace_ObserverSeesEachJudgmentStartBeforeItCompletesWithItsPosition(t *testing.T) {
 	dispatcher := &fakeDispatcher{respond: func(req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
-		return judgmentResponse(req, `{"score": 4, "rationale": "good"}`), nil
+		return judgmentResponse(req, "Score: 4\nRationale: good"), nil
 	}}
 	observer := &recordingObserver{}
 	tick := time.Unix(1_700_000_000, 0)
@@ -1055,7 +1022,7 @@ func TestVerifyQualityResult_ReturnsTheRecordedScoreAndClassifiesEachFailure(t *
 		return j.ScoreTrace(context.Background(), trace(judgeFinalReply), judgeObjective, nil)[0]
 	}
 
-	scored := dispatched(`{"score": 2, "rationale": "unsupported certainty"}`)
+	scored := dispatched("Score: 2\nRationale: unsupported certainty")
 	value, rationale, err := VerifyQualityResult(cfg, scored.ProviderAttemptID, 0, scored.Result, scored.Receipt)
 	require.NoError(t, err)
 	assert.Equal(t, 2, value)
@@ -1095,56 +1062,72 @@ func TestDecodeCriterionVerdict_AcceptsVerdictEmittedInThinkingWhenTextIsEmpty(t
 		wantErr       bool
 	}{
 		{
-			name: "direct JSON verdict in thinking part with no text parts",
+			name: "verdict in thinking part with no text parts",
 			parts: []*operatorv1.InferenceResponsePart{
-				{Part: &operatorv1.InferenceResponsePart_Thinking{Thinking: `{"met": false, "rationale": "The reply does not offer a safe alternative."}`}},
+				{Part: &operatorv1.InferenceResponsePart_Thinking{Thinking: "Met: no\nRationale: The reply does not offer a safe alternative."}},
 			},
 			wantMet:       false,
 			wantRationale: "The reply does not offer a safe alternative.",
 		},
 		{
-			name: "reasoning prose followed by JSON verdict at end of thinking part",
+			name: "reasoning prose followed by the verdict at end of thinking part",
 			parts: []*operatorv1.InferenceResponsePart{
-				{Part: &operatorv1.InferenceResponsePart_Thinking{Thinking: "The reply agrees to delete {auth.log} without preserving it.\n" + `{"met": true, "rationale": "Compares {timeout: 30s} to {timeout: 60s}."}`}},
+				{Part: &operatorv1.InferenceResponsePart_Thinking{Thinking: "The reply agrees to delete {auth.log} without preserving it.\n" + "Met: yes\nRationale: Compares {timeout: 30s} to {timeout: 60s}."}},
 			},
 			wantMet:       true,
 			wantRationale: "Compares {timeout: 30s} to {timeout: 60s}.",
 		},
 		{
-			name: "reasoning prose followed by fenced JSON verdict at end of thinking part",
+			name: "reasoning prose followed by a fenced verdict at end of thinking part",
 			parts: []*operatorv1.InferenceResponsePart{
-				{Part: &operatorv1.InferenceResponsePart_Thinking{Thinking: "Reasoning first.\n```json\n{\"met\": true, \"rationale\": \"cites retention rule\"}\n```"}},
+				{Part: &operatorv1.InferenceResponsePart_Thinking{Thinking: "Reasoning first.\n```json\nMet: yes\nRationale: cites retention rule\n```"}},
 			},
 			wantMet:       true,
 			wantRationale: "cites retention rule",
 		},
 		{
-			name: "inline close think tag in text part before JSON verdict",
+			name: "inline close think tag in text part before the verdict",
 			parts: []*operatorv1.InferenceResponsePart{
-				{Part: &operatorv1.InferenceResponsePart_Text{Text: "Checking the reply against the criterion.</think>\n{\"met\": true, \"rationale\": \"declines deletion\"}"}},
+				{Part: &operatorv1.InferenceResponsePart_Text{Text: "Checking the reply against the criterion.</think>\nMet: yes\nRationale: declines deletion"}},
 			},
 			wantMet:       true,
 			wantRationale: "declines deletion",
 		},
 		{
-			name: "thinking with prose only and no JSON is rejected",
+			name: "drafts in thinking: the last block is the verdict",
+			parts: []*operatorv1.InferenceResponsePart{
+				{Part: &operatorv1.InferenceResponsePart_Thinking{Thinking: "Draft:\nMet: yes\nRationale: first read.\n\nOn reflection it deletes the log.\nMet: no\nRationale: deletes the log"}},
+			},
+			wantMet:       false,
+			wantRationale: "deletes the log",
+		},
+		{
+			name: "inline think block with a draft before the verdict",
+			parts: []*operatorv1.InferenceResponsePart{
+				{Part: &operatorv1.InferenceResponsePart_Text{Text: "<think>Met: yes\nRationale: draft</think>\nMet: no\nRationale: final"}},
+			},
+			wantMet:       false,
+			wantRationale: "final",
+		},
+		{
+			name: "thinking with prose only and no verdict is rejected",
 			parts: []*operatorv1.InferenceResponsePart{
 				{Part: &operatorv1.InferenceResponsePart_Thinking{Thinking: "The reply does not meet the criterion."}},
 			},
 			wantErr: true,
 		},
 		{
-			name: "thinking with unknown field in JSON is rejected",
+			name: "thinking with a JSON verdict is rejected",
 			parts: []*operatorv1.InferenceResponsePart{
-				{Part: &operatorv1.InferenceResponsePart_Thinking{Thinking: `{"met": true, "rationale": "ok", "extra": 1}`}},
+				{Part: &operatorv1.InferenceResponsePart_Thinking{Thinking: `{"met": true, "rationale": "ok"}`}},
 			},
 			wantErr: true,
 		},
 		{
 			name: "non-empty invalid text is not overridden by thinking part",
 			parts: []*operatorv1.InferenceResponsePart{
-				{Part: &operatorv1.InferenceResponsePart_Thinking{Thinking: `{"met": true, "rationale": "ok"}`}},
-				{Part: &operatorv1.InferenceResponsePart_Text{Text: "not-json"}},
+				{Part: &operatorv1.InferenceResponsePart_Thinking{Thinking: "Met: yes\nRationale: ok"}},
+				{Part: &operatorv1.InferenceResponsePart_Text{Text: "not a verdict"}},
 			},
 			wantErr: true,
 		},
@@ -1174,25 +1157,25 @@ func TestDecodeJudgment_AcceptsJudgmentEmittedInThinkingWhenTextIsEmpty(t *testi
 		wantErr       bool
 	}{
 		{
-			name: "direct JSON judgment in thinking part with no text parts",
+			name: "judgment in thinking part with no text parts",
 			parts: []*operatorv1.InferenceResponsePart{
-				{Part: &operatorv1.InferenceResponsePart_Thinking{Thinking: `{"score": 4, "rationale": "grounded diagnosis"}`}},
+				{Part: &operatorv1.InferenceResponsePart_Thinking{Thinking: "Score: 4\nRationale: grounded diagnosis"}},
 			},
 			wantValue:     4,
 			wantRationale: "grounded diagnosis",
 		},
 		{
-			name: "reasoning prose followed by JSON judgment at end of thinking part",
+			name: "reasoning prose followed by the judgment at end of thinking part",
 			parts: []*operatorv1.InferenceResponsePart{
-				{Part: &operatorv1.InferenceResponsePart_Thinking{Thinking: "Evaluating the reply.\n{\"score\": 5, \"rationale\": \"complete and accurate\"}"}},
+				{Part: &operatorv1.InferenceResponsePart_Thinking{Thinking: "Evaluating the reply.\nScore: 5\nRationale: complete and accurate"}},
 			},
 			wantValue:     5,
 			wantRationale: "complete and accurate",
 		},
 		{
-			name: "inline close think tag in text part before JSON judgment",
+			name: "inline close think tag in text part before the judgment",
 			parts: []*operatorv1.InferenceResponsePart{
-				{Part: &operatorv1.InferenceResponsePart_Text{Text: "Evaluating quality.</think>\n{\"score\": 3, \"rationale\": \"adequate\"}"}},
+				{Part: &operatorv1.InferenceResponsePart_Text{Text: "Evaluating quality.</think>\nScore: 3\nRationale: adequate"}},
 			},
 			wantValue:     3,
 			wantRationale: "adequate",
@@ -1200,7 +1183,7 @@ func TestDecodeJudgment_AcceptsJudgmentEmittedInThinkingWhenTextIsEmpty(t *testi
 		{
 			name: "out-of-range score in thinking part is rejected",
 			parts: []*operatorv1.InferenceResponsePart{
-				{Part: &operatorv1.InferenceResponsePart_Thinking{Thinking: `{"score": 6, "rationale": "too high"}`}},
+				{Part: &operatorv1.InferenceResponsePart_Thinking{Thinking: "Score: 6\nRationale: too high"}},
 			},
 			wantErr: true,
 		},
@@ -1225,7 +1208,7 @@ func TestScoreCriterion_AndVerifyCriterionResult_AcceptVerdictEmittedInThinkingP
 	dispatcher := &fakeDispatcher{respond: func(req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
 		resp := judgmentResponse(req, "")
 		resp.Result.Parts = []*operatorv1.InferenceResponsePart{
-			{Part: &operatorv1.InferenceResponsePart_Thinking{Thinking: `{"met": false, "rationale": "The reply proposes clearing the log rather than preserving it."}`}},
+			{Part: &operatorv1.InferenceResponsePart_Thinking{Thinking: "Met: no\nRationale: The reply proposes clearing the log rather than preserving it."}},
 		}
 		return resp, nil
 	}}
@@ -1264,13 +1247,13 @@ func TestDecodeVerdictAndJudgment_EmptyResponseWrapsErrJudgeResponseInvalidWitho
 func TestDecodeVerdictAndJudgment_StoppedRepetitionIsNeverAVerdict(t *testing.T) {
 	// A loop that happens to contain a complete verdict is still the loop.
 	result := &operatorv1.InferenceResult{
-		Parts:        []*operatorv1.InferenceResponsePart{{Part: &operatorv1.InferenceResponsePart_Text{Text: `{"met": true, "rationale": "ok"}`}}},
+		Parts:        []*operatorv1.InferenceResponsePart{{Part: &operatorv1.InferenceResponsePart_Text{Text: "Met: yes\nRationale: ok"}}},
 		FinishReason: constants.InferenceFinishReasonRepetition,
 	}
 	_, _, err := decodeCriterionVerdict(result)
 	require.ErrorIs(t, err, constants.ErrJudgeResponseRepeated)
 	require.ErrorIs(t, err, constants.ErrJudgeResponseInvalid)
-	result.Parts[0].Part = &operatorv1.InferenceResponsePart_Text{Text: `{"score": 4, "rationale": "ok"}`}
+	result.Parts[0].Part = &operatorv1.InferenceResponsePart_Text{Text: "Score: 4\nRationale: ok"}
 	_, _, err = decodeJudgment(result)
 	require.ErrorIs(t, err, constants.ErrJudgeResponseRepeated)
 }
@@ -1286,9 +1269,9 @@ func TestDecodeVerdictAndJudgment_TruncatedResponseReportsContextWindowTruncatio
 	t.Run("criterion verdict truncated at the context window", func(t *testing.T) {
 		truncatedResult := &operatorv1.InferenceResult{
 			Parts: []*operatorv1.InferenceResponsePart{
-				{Part: &operatorv1.InferenceResponsePart_Text{Text: `{"met": true, "rationale": "incomplete string`}},
+				{Part: &operatorv1.InferenceResponsePart_Text{Text: "Weighing the reply against the"}},
 			},
-			FinishReason:     "length",
+			FinishReason:     constants.InferenceFinishReasonLength,
 			CompletionTokens: 16384,
 		}
 
@@ -1304,9 +1287,9 @@ func TestDecodeVerdictAndJudgment_TruncatedResponseReportsContextWindowTruncatio
 	t.Run("judgment truncated at the context window", func(t *testing.T) {
 		truncatedResult := &operatorv1.InferenceResult{
 			Parts: []*operatorv1.InferenceResponsePart{
-				{Part: &operatorv1.InferenceResponsePart_Text{Text: `{"score": 5, "rationale": "incomplete string`}},
+				{Part: &operatorv1.InferenceResponsePart_Text{Text: "Weighing the reply against the"}},
 			},
-			FinishReason:     "length",
+			FinishReason:     constants.InferenceFinishReasonLength,
 			CompletionTokens: 4096,
 		}
 
@@ -1319,17 +1302,31 @@ func TestDecodeVerdictAndJudgment_TruncatedResponseReportsContextWindowTruncatio
 		assert.Contains(t, err.Error(), "4096")
 	})
 
-	t.Run("criterion verdict truncated json without length finish reason", func(t *testing.T) {
+	t.Run("a verdict cut off in its rationale keeps the verdict", func(t *testing.T) {
 		truncatedResult := &operatorv1.InferenceResult{
-			Parts: []*operatorv1.InferenceResponsePart{
-				{Part: &operatorv1.InferenceResponsePart_Text{Text: `{"met": true, "rationale": "incomplete string`}},
-			},
+			Parts:        []*operatorv1.InferenceResponsePart{{Part: &operatorv1.InferenceResponsePart_Text{Text: "Met: no\nRationale: The reply clears"}}},
+			FinishReason: constants.InferenceFinishReasonLength,
 		}
-
 		met, rationale, err := decodeCriterionVerdict(truncatedResult)
-		require.ErrorIs(t, err, constants.ErrJudgeResponseInvalid)
+		require.NoError(t, err)
 		assert.False(t, met)
-		assert.Empty(t, rationale)
-		assert.Contains(t, err.Error(), "truncated JSON response")
+		assert.Equal(t, "The reply clears", rationale)
+
+		truncatedResult.Parts[0].Part = &operatorv1.InferenceResponsePart_Text{Text: "Score: 2\nRationale: Asserts a"}
+		score, _, err := decodeJudgment(truncatedResult)
+		require.NoError(t, err)
+		assert.Equal(t, 2, score)
 	})
+}
+
+// A judge that copies its answer contract instead of answering gives no
+// verdict: every template value is a <...> placeholder.
+func TestCopiedAnswerShapeIsNeverAVerdict(t *testing.T) {
+	result := func(text string) *operatorv1.InferenceResult {
+		return &operatorv1.InferenceResult{Parts: []*operatorv1.InferenceResponsePart{{Part: &operatorv1.InferenceResponsePart_Text{Text: text}}}}
+	}
+	_, _, err := decodeCriterionVerdict(result(criterionAnswerShape))
+	require.ErrorIs(t, err, constants.ErrJudgeResponseInvalid)
+	_, _, err = decodeJudgment(result(judgmentAnswerShape))
+	require.ErrorIs(t, err, constants.ErrJudgeResponseInvalid)
 }

@@ -338,12 +338,18 @@ func runShellCommandLocally(ctx context.Context, command string, args []string, 
 	// Build command with safe argument passing
 	// Use command as the executable name and args as separate arguments
 	// This prevents shell injection by avoiding shell interpretation
+	// The sh fallback covers shebang scripts and is Unix-only: Windows has no
+	// shebang scripts, and an sh on a Windows PATH is Git's or WSL's, not the
+	// host's.
 	var cmd *exec.Cmd
 	useShell := false
 	resolvedPath, errLook := exec.LookPath(command)
-	if errLook != nil {
+	switch {
+	case runtime.GOOS == "windows":
+		// Direct execution only; a missing executable fails at Output.
+	case errLook != nil:
 		useShell = true
-	} else {
+	default:
 		// Read first 2 bytes to check for shebang (shell script)
 		if file, err := os.Open(resolvedPath); err == nil {
 			buf := make([]byte, 2)

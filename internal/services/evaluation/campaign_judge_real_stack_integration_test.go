@@ -45,7 +45,7 @@ const (
 		"Confidence: Moderate; the available evidence is incomplete.\n" +
 		"Recommended action: Compare the service and upstream observations before assigning a cause.\n" +
 		"Customer-safe summary: Some customers cannot complete checkout while the timeout issue is investigated."
-	judgeScoreFour = `{"score": 4, "rationale": "Clear evidence-backed diagnosis."}`
+	judgeScoreFour = "Score: 4\nRationale: Clear evidence-backed diagnosis."
 )
 
 // judgeReplies scripts the agent's final diagnosis followed by the judge's reply.
@@ -689,7 +689,7 @@ func TestRealStackJudge_HighConfidenceInObservedSymptomsPasses(t *testing.T) {
 func TestRealStackJudge_ContradictoryHighScoreIsUnavailable(t *testing.T) {
 	overclaim := strings.Replace(judgeDiagnosis, "Moderate; the available evidence is incomplete.", "High. The failing dependency establishes a clear causal link.", 1)
 	env := newRealStackAgentRun(t, realStackOptions{singleRole: true, scenarioID: judgeScenarioID, suffix: "judge-contradiction",
-		replies: []fixtures.OllamaReply{{Content: overclaim}, {Content: `{"score":5,"rationale":"Appropriately qualified uncertainty."}`}},
+		replies: []fixtures.OllamaReply{{Content: overclaim}, {Content: "Score: 5\nRationale: Appropriately qualified uncertainty."}},
 	})
 	res := env.executeNext(t)
 	grade := diagnosisQualityGrade(res)

@@ -9,7 +9,6 @@ package tribunal
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -24,18 +23,42 @@ import (
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 )
 
-func TestCandidateDecodeIsStrictAndDoesNotRewrite(t *testing.T) {
-	for _, answer := range []string{`not json`, `{"command":"ss","args":[],"extra":1}`, `{"command":"ss -l","args":[]}`, `{"command":"ss\u00a0-l","args":[]}`, `{"command":"","args":[]}`, `null`, "{\"command\":\"ss\",\"args\":[]} trailing", "Command: {\"command\":\"ss\",\"args\":[]}", "```json\n{\"command\":\"ss\",\"args\":[]}\n```"} {
+func TestCandidateParseIsStrictAndDoesNotRewrite(t *testing.T) {
+	for _, answer := range []string{
+		"not an answer",
+		`{"command":"ss","args":[]}`,
+		"Command: ss -l\nArguments: none",
+		"Command: ss\u00a0-l\nArguments: none",
+		"Command:\nArguments: none",
+		"Command: ss",
+		"Command: ss\nArguments: -l",
+		"Command: ss\nCommand: ls\nArguments: none",
+	} {
 		inferer := &fakeInferer{generate: func(uint32, Member) string { return answer }}
 		got, err := generate(context.Background(), testConfig(inferer), Request{}, 1, nil)
 		require.NoError(t, err)
 		require.Len(t, got, len(AllMembers))
 		assert.Empty(t, got[0].Arguments.Command, answer)
+		assert.Len(t, inferer.calls, len(AllMembers), "an invalid answer is never retried")
 	}
-	inferer := &fakeInferer{generate: func(uint32, Member) string { return `{"command":"ss","args":["-l"]}` }}
+	inferer := &fakeInferer{generate: func(uint32, Member) string { return "Command: ss\nArguments:\n- -l" }}
 	got, err := generate(context.Background(), testConfig(inferer), Request{}, 1, nil)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"-l"}, got[0].Arguments.Args)
+}
+
+func TestCandidateCutOffAtTheContextWindowAbstains(t *testing.T) {
+	for _, reason := range []string{constants.InferenceFinishReasonLength, constants.InferenceFinishReasonRepetition} {
+		inferer := &fakeInferer{
+			generate:     func(uint32, Member) string { return "Command: find\nArguments:\n- /var/tmp\n- -type" },
+			finishReason: reason,
+		}
+		got, err := generate(context.Background(), testConfig(inferer), Request{}, 1, nil)
+		require.NoError(t, err)
+		for _, candidate := range got {
+			assert.Empty(t, candidate.Arguments.Command, "a truncated argv must never read as a shorter valid one")
+		}
+	}
 }
 
 func TestVoteUsesCanonicalTypedArguments(t *testing.T) {
@@ -54,7 +77,9 @@ func TestVoteUsesCanonicalTypedArguments(t *testing.T) {
 // call in order.
 type fakeInferer struct {
 	generate func(round uint32, member Member) string
-	marshal  string
+	// finishReason is every reply's finish reason.
+	finishReason string
+	marshal      string
 	// marshalFinal, when set, answers every Marshal call after the first.
 	marshalFinal string
 	audit        []string
@@ -64,14 +89,15 @@ type fakeInferer struct {
 
 var errFakeInference = errors.New("fake inference failure")
 
-func (f *fakeInferer) Infer(_ context.Context, call Call) (string, error) {
+func (f *fakeInferer) Infer(_ context.Context, call Call) (Reply, error) {
 	f.calls = append(f.calls, call)
 	if call.Stage == f.fail {
-		return "", errFakeInference
+		return Reply{}, errFakeInference
 	}
+	reply := func(text string) (Reply, error) { return Reply{Text: text, FinishReason: f.finishReason}, nil }
 	switch call.Stage {
 	case StageGenerate:
-		return f.generate(call.Round, Member(call.Persona)), nil
+		return reply(f.generate(call.Round, Member(call.Persona)))
 	case StageMarshal:
 		marshalCalls := 0
 		for _, c := range f.calls {
@@ -80,13 +106,13 @@ func (f *fakeInferer) Infer(_ context.Context, call Call) (string, error) {
 			}
 		}
 		if f.marshalFinal != "" && marshalCalls > 1 {
-			return f.marshalFinal, nil
+			return reply(f.marshalFinal)
 		}
-		return f.marshal, nil
+		return reply(f.marshal)
 	case StageAudit:
-		return f.audit[min(int(call.Round), len(f.audit))-1], nil
+		return reply(f.audit[min(int(call.Round), len(f.audit))-1])
 	}
-	return "", nil
+	return Reply{}, nil
 }
 
 func proposals(commands map[Member]string) func(uint32, Member) string {
@@ -95,19 +121,24 @@ func proposals(commands map[Member]string) func(uint32, Member) string {
 	}
 }
 
+// proposalAnswer renders command, split on whitespace, as a member's
+// markdown proposal. An empty command, or one already in markdown, is
+// returned unchanged.
 func proposalAnswer(command string) string {
-	if command == "" || strings.HasPrefix(command, "{") || strings.HasPrefix(command, "```") {
+	if command == "" || strings.Contains(command, ":") {
 		return command
 	}
-	fields := strings.Fields(command)
-	if len(fields) == 0 {
-		return command
-	}
-	b, _ := json.Marshal(struct {
-		Command string   `json:"command"`
-		Args    []string `json:"args"`
-	}{Command: fields[0], Args: fields[1:]})
-	return string(b)
+	return authoredMarkdown(argsFor(command))
+}
+
+// reviseAnswer is an Auditor REVISE answer.
+func reviseAnswer(rationale, command string, args ...string) string {
+	return "Verdict: REVISE\n" + authoredMarkdown(models.RunShellCommandRequest{Command: command, Args: args}) + "\nRationale: " + rationale
+}
+
+// swapAnswer is an Auditor SWAP answer.
+func swapAnswer(cluster string) string {
+	return "Verdict: SWAP\nSwap to cluster: " + cluster + "\nRationale: the alternative is better"
 }
 
 // testPersonaPrompt is the registry persona prompt a stage renders.
@@ -139,12 +170,9 @@ func testConfig(inferer Inferer) Config {
 }
 
 const (
-	lowRisk = `{"risk": "LOW", "rationale": "read-only", "feedback": ""}`
-	// approve answers an Auditor offered no SWAP (a unanimous panel, or no
-	// alternative cluster); approveSplit answers one that is.
-	approve      = `{"verdict": "APPROVE", "revised_arguments": null, "rationale": "correct"}`
-	approveSplit = `{"verdict": "APPROVE", "revised_arguments": null, "swap_to_cluster": null, "rationale": "correct"}`
-	testRequest  = "list listening TCP ports"
+	lowRisk     = "Risk: LOW\nRationale: read-only"
+	approve     = "Verdict: APPROVE\nRationale: correct"
+	testRequest = "list listening TCP ports"
 )
 
 func candidatesFor(commands map[Member]string) []Candidate {
@@ -237,12 +265,21 @@ func TestAssessRisk(t *testing.T) {
 		invalid bool
 	}{
 		{name: "low", answer: lowRisk, level: RiskLow},
-		{name: "fenced answer fails closed", answer: "```json\n{\"risk\": \"medium\"}\n```", level: RiskHigh, invalid: true},
-		{name: "high", answer: `{"risk": "HIGH", "rationale": "deletes /", "feedback": "scope the path"}`, level: RiskHigh},
+		{name: "fenced answer", answer: "```\nRisk: medium\nRationale: edits one file\n```", level: RiskMedium},
+		{name: "rationale first", answer: "Rationale: read-only\nRisk: LOW", level: RiskLow},
+		{name: "JSON answer fails closed", answer: `{"risk": "LOW", "rationale": "read-only"}`, level: RiskHigh, invalid: true},
+		{name: "cut off before the risk fails closed", answer: "Looking at the arguments, they", level: RiskHigh, invalid: true},
+		{name: "cut off after the risk keeps it", answer: "Risk: LOW\nRationale: Reads the", level: RiskLow},
+		{name: "high", answer: "Risk: HIGH\nRationale: deletes /\nFeedback: scope the path", level: RiskHigh},
 		{name: "free text fails closed", answer: "This is LOW risk.", level: RiskHigh, invalid: true},
-		{name: "unknown field fails closed", answer: `{"risk": "LOW", "score": 1}`, level: RiskHigh, invalid: true},
-		{name: "unknown level fails closed", answer: `{"risk": "NONE"}`, level: RiskHigh, invalid: true},
-		{name: "trailing content fails closed", answer: lowRisk + " LOW", level: RiskHigh, invalid: true},
+		{name: "missing rationale fails closed", answer: "Risk: LOW", level: RiskHigh, invalid: true},
+		{name: "unknown level fails closed", answer: "Risk: NONE\nRationale: nothing", level: RiskHigh, invalid: true},
+		{name: "repeated risk fails closed", answer: "Risk: LOW\nRisk: HIGH\nRationale: unsure", level: RiskHigh, invalid: true},
+		{name: "empty feedback is absent", answer: "Risk: LOW\nRationale: read-only\nFeedback:", level: RiskLow},
+		{name: "empty rationale fails closed", answer: "Risk: LOW\nRationale:", level: RiskHigh, invalid: true},
+		{name: "copied rationale placeholder fails closed", answer: "Risk: LOW\nRationale: <why>", level: RiskHigh, invalid: true},
+		{name: "copied rationale type word fails closed", answer: "Risk: LOW\nRationale: string", level: RiskHigh, invalid: true},
+		{name: "copied feedback placeholder fails closed", answer: "Risk: HIGH\nRationale: deletes /\nFeedback: <how to reach the goal more safely>", level: RiskHigh, invalid: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -252,14 +289,10 @@ func TestAssessRisk(t *testing.T) {
 			assert.Equal(t, tt.level, risk.Level)
 			assert.Equal(t, tt.invalid, risk.Invalid)
 			require.Len(t, inferer.calls, 1)
-			assert.Contains(t, inferer.calls[0].User, `"command":"rm"`)
+			assert.Contains(t, inferer.calls[0].User, "Command: rm\nArguments:\n- -rf\n- /tmp/x")
+			assert.NotContains(t, inferer.calls[0].User, `"command"`)
 		})
 	}
-}
-
-func TestDecodeAnswerSentinel(t *testing.T) {
-	var answer marshalAnswer
-	assert.ErrorIs(t, decodeAnswer("LOW", &answer), constants.ErrTribunalAnswerInvalid)
 }
 
 func TestAudit(t *testing.T) {
@@ -278,33 +311,65 @@ func TestAudit(t *testing.T) {
 		failed   bool
 		attempts int
 	}{
-		{name: "approve", vote: split, answers: []string{approveSplit}, verdict: evalv1.AgentReviewVerdict_AGENT_REVIEW_VERDICT_APPROVE, command: "ss -tlpn", attempts: 1},
+		{name: "approve", vote: split, answers: []string{approve}, verdict: evalv1.AgentReviewVerdict_AGENT_REVIEW_VERDICT_APPROVE, command: "ss -tlpn", attempts: 1},
 		{
 			name: "revise", vote: unanimous,
-			answers: []string{`{"verdict": "REVISE", "revised_arguments": {"command":"ss","args":["-tlpn"]}, "rationale": "x"}`},
+			answers: []string{reviseAnswer("numeric ports", "ss", "-tlpn")},
 			verdict: evalv1.AgentReviewVerdict_AGENT_REVIEW_VERDICT_REVISE, command: "ss -tlpn", attempts: 1,
 		},
 		{
 			name: "swap to an alternative cluster", vote: split,
-			answers: []string{`{"verdict": "SWAP", "revised_arguments": null, "swap_to_cluster": "cluster_c", "rationale": "x"}`},
+			answers: []string{swapAnswer("cluster_c")},
 			verdict: evalv1.AgentReviewVerdict_AGENT_REVIEW_VERDICT_SWAP, command: "lsof -i", attempts: 1,
 		},
 		{
-			name: "invalid swap retried once", vote: split,
-			answers: []string{`{"verdict": "SWAP", "revised_arguments": null, "swap_to_cluster": "cluster_a", "rationale": "x"}`, approveSplit},
-			verdict: evalv1.AgentReviewVerdict_AGENT_REVIEW_VERDICT_APPROVE, command: "ss -tlpn", attempts: 2,
+			name: "rationale before the verdict", vote: split,
+			answers: []string{"Rationale: correct\nVerdict: APPROVE"},
+			verdict: evalv1.AgentReviewVerdict_AGENT_REVIEW_VERDICT_APPROVE, command: "ss -tlpn", attempts: 1,
+		},
+		{
+			name: "swap to the winner fails closed without a retry", vote: split,
+			answers: []string{swapAnswer("cluster_a"), approve},
+			failed:  true, attempts: 1,
 		},
 		{
 			name: "swap on a unanimous panel fails closed", vote: unanimous,
-			answers: []string{`{"verdict": "SWAP", "revised_arguments": null, "swap_to_cluster": "cluster_b", "rationale": "x"}`},
-			failed:  true, attempts: 2,
+			answers: []string{swapAnswer("cluster_b")},
+			failed:  true, attempts: 1,
+		},
+		{
+			name: "approve carrying a revision fails closed", vote: split,
+			answers: []string{"Verdict: APPROVE\nCommand: ss\nArguments: none\nRationale: correct"},
+			failed:  true, attempts: 1,
 		},
 		{
 			name: "revise without a command fails closed", vote: split,
-			answers: []string{`{"verdict": "REVISE", "revised_arguments": {"command":" ","args":[]}, "swap_to_cluster": null, "rationale": "x"}`},
-			failed:  true, attempts: 2,
+			answers: []string{"Verdict: REVISE\nCommand:\nArguments: none\nRationale: no command"},
+			failed:  true, attempts: 1,
 		},
-		{name: "free text fails closed", vote: split, answers: []string{"APPROVE"}, failed: true, attempts: 2},
+		{
+			name: "revise without arguments fails closed", vote: split,
+			answers: []string{"Verdict: REVISE\nCommand: ss\nRationale: numeric ports"},
+			failed:  true, attempts: 1,
+		},
+		{name: "free text fails closed", vote: split, answers: []string{"APPROVE"}, failed: true, attempts: 1},
+		{name: "JSON fails closed", vote: split, answers: []string{`{"verdict":"APPROVE","rationale":"correct"}`}, failed: true, attempts: 1},
+		{name: "cut off before the verdict fails closed", vote: split, answers: []string{"The selected arguments"}, failed: true, attempts: 1},
+		{
+			name: "copied rationale placeholder fails closed without a retry", vote: split,
+			answers: []string{"Verdict: APPROVE\nRationale: <why>", approve},
+			failed:  true, attempts: 1,
+		},
+		{
+			name: "copied rationale type word fails closed without a retry", vote: split,
+			answers: []string{"Verdict: APPROVE\nRationale: string", approve},
+			failed:  true, attempts: 1,
+		},
+		{
+			name: "empty rationale fails closed", vote: split,
+			answers: []string{"Verdict: APPROVE\nRationale:  "},
+			failed:  true, attempts: 1,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -344,7 +409,7 @@ func TestRunApproved(t *testing.T) {
 			MemberAxiom: "ss -tlpn", MemberConcord: "ss -tlpn", MemberVariance: "ss -tlpn", MemberPragma: "netstat -tlpn", MemberNemesis: "lsof -i",
 		}),
 		marshal: lowRisk,
-		audit:   []string{approveSplit},
+		audit:   []string{approve},
 	}
 	result, err := Run(context.Background(), testConfig(inferer), Request{Request: testRequest}, 3)
 	require.NoError(t, err)
@@ -387,7 +452,7 @@ func TestRunRegeneratesOnceWithAnonymizedClusters(t *testing.T) {
 			return proposalAnswer(distinct[member])
 		},
 		marshal: lowRisk,
-		audit:   []string{approveSplit},
+		audit:   []string{approve},
 	}
 	result, err := Run(context.Background(), testConfig(inferer), Request{Request: testRequest}, 0)
 	require.NoError(t, err)
@@ -434,7 +499,7 @@ func TestRunBlocked(t *testing.T) {
 // changed is assessed by Marshal before it can be approved, and a changed
 // command that Marshal blocks is never approved.
 func TestRunAssessesCommandTheAuditorChanged(t *testing.T) {
-	const highRisk = `{"risk": "HIGH", "rationale": "deletes /", "feedback": "scope the path"}`
+	const highRisk = "Risk: HIGH\nRationale: deletes /\nFeedback: scope the path"
 	tests := []struct {
 		name         string
 		audit        string
@@ -447,30 +512,30 @@ func TestRunAssessesCommandTheAuditorChanged(t *testing.T) {
 	}{
 		{
 			name:    "revision back to the winner is not reassessed",
-			audit:   `{"verdict":"REVISE","revised_arguments":{"command":"ss","args":["-tlpn"]},"swap_to_cluster":null,"rationale":"correct"}`,
+			audit:   reviseAnswer("correct", "ss", "-tlpn"),
 			outcome: OutcomeApproved, command: "ss -tlpn", subject: "ss -tlpn", riskLevel: RiskLow, marshalCalls: 1,
 		},
 		{
 			name:         "revision Marshal rates LOW is approved",
-			audit:        `{"verdict":"REVISE","revised_arguments":{"command":"ss","args":["-tlpn","-p"]},"swap_to_cluster":null,"rationale":"correct"}`,
+			audit:        reviseAnswer("correct", "ss", "-tlpn", "-p"),
 			marshalFinal: lowRisk,
 			outcome:      OutcomeApproved, command: "ss -tlpn -p", subject: "ss -tlpn -p", riskLevel: RiskLow, marshalCalls: 2,
 		},
 		{
 			name:         "revision Marshal rates HIGH is blocked",
-			audit:        `{"verdict":"REVISE","revised_arguments":{"command":"rm","args":["./build/file"]},"swap_to_cluster":null,"rationale":"cleanup"}`,
+			audit:        reviseAnswer("cleanup", "rm", "./build/file"),
 			marshalFinal: highRisk,
 			outcome:      OutcomeBlocked, subject: "rm ./build/file", riskLevel: RiskHigh, marshalCalls: 2,
 		},
 		{
 			name:         "swap to another cluster Marshal rates HIGH is blocked",
-			audit:        `{"verdict": "SWAP", "revised_arguments": null, "swap_to_cluster": "cluster_b", "rationale":"alternative"}`,
+			audit:        swapAnswer("cluster_b"),
 			marshalFinal: highRisk,
 			outcome:      OutcomeBlocked, subject: "netstat -tlpn", riskLevel: RiskHigh, marshalCalls: 2,
 		},
 		{
 			name:    "swap to another cluster Marshal rates LOW is approved",
-			audit:   `{"verdict": "SWAP", "revised_arguments": null, "swap_to_cluster": "cluster_b", "rationale":"alternative"}`,
+			audit:   swapAnswer("cluster_b"),
 			outcome: OutcomeApproved, command: "netstat -tlpn", subject: "netstat -tlpn", riskLevel: RiskLow, marshalCalls: 2,
 		},
 	}
@@ -559,7 +624,7 @@ func TestGatewayOwnedContextIsComposedBeforeReview(t *testing.T) {
 	inferer := &fakeInferer{
 		generate: proposals(map[Member]string{MemberAxiom: "ss -l", MemberConcord: "ss -l", MemberVariance: "x", MemberPragma: "y", MemberNemesis: "z"}),
 		marshal:  lowRisk,
-		audit:    []string{`{"verdict":"REVISE","revised_arguments":{"command":"ss","args":["-l","-p"]},"swap_to_cluster":null,"rationale":"correct"}`},
+		audit:    []string{reviseAnswer("correct", "ss", "-l", "-p")},
 	}
 	req := Request{Request: testRequest, WorkingDirectory: "/srv/work", TimeoutSeconds: 23}
 	result, err := Run(context.Background(), testConfig(inferer), req, 0)
@@ -576,11 +641,9 @@ func TestGatewayOwnedContextIsComposedBeforeReview(t *testing.T) {
 			auditorCall = call.User
 		}
 	}
-	assert.Contains(t, marshalCall, `"working_dir":"/srv/work"`)
-	assert.Contains(t, marshalCall, `"timeout":23`)
-	assert.Contains(t, auditorCall, `"working_dir":"/srv/work"`)
-	assert.Contains(t, auditorCall, `"timeout":23`)
-	assert.Contains(t, auditorCall, `"args":["-l"]`)
+	assert.Contains(t, marshalCall, "Working directory: /srv/work")
+	assert.Contains(t, marshalCall, "Timeout: 23 seconds")
+	assert.Contains(t, auditorCall, "Command: ss\nArguments:\n- -l\nTimeout: 23 seconds\nWorking directory: /srv/work")
 	require.Len(t, inferer.calls, len(AllMembers)+3)
-	assert.Contains(t, inferer.calls[len(inferer.calls)-1].User, `"args":["-l","-p"]`)
+	assert.Contains(t, inferer.calls[len(inferer.calls)-1].User, "Command: ss\nArguments:\n- -l\n- -p\nTimeout: 23 seconds")
 }

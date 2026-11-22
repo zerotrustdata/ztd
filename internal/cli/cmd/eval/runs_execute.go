@@ -19,11 +19,9 @@ import (
 	"github.com/zerotrustdata/ztd/internal/cli/auth"
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/gwremote"
 	"github.com/zerotrustdata/ztd/internal/cli/config"
-	cliop "github.com/zerotrustdata/ztd/internal/cli/operator"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation"
-	"github.com/zerotrustdata/ztd/internal/services/evaluation/conformance/cases"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/conformance/drive"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/inference"
@@ -240,10 +238,10 @@ func executeRun(cmd *cobra.Command, deps nativeEvalDeps, opts runExecuteOptions)
 		}
 	}
 
-	return executeAssignments(cmd, deps, opts, watcher, publication)
+	return executeAssignments(cmd, deps, opts, watcher, publication, liveEventSession{client: appClient, cliSessionID: authContext.CLISessionID})
 }
 
-func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecuteOptions, watcher *runStopWatcher, publication *evaluation.CampaignPublicationCoordinator) (executed int, runErr error) {
+func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecuteOptions, watcher *runStopWatcher, publication *evaluation.CampaignPublicationCoordinator, live evaluation.LiveEventReporter) (executed int, runErr error) {
 	if opts.Daemon {
 		opts.Limit = ^uint32(0)
 	} else if opts.Limit == 0 {
@@ -298,7 +296,11 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 	if err != nil {
 		return 0, err
 	}
-	topology, err := evaluation.ResolveCampaignOperatorTopologyForDataOperator(operators, "", investigation.GetDataOperatorId(), evaluation.HostedProviderClasses(spec.GetModelRegistry(), spec.GetJudgeVariant()))
+	fleet, err := evaluation.FrozenRosterSelection(binding)
+	if err != nil {
+		return 0, fmt.Errorf("evaluation: run execute: %w", err)
+	}
+	topology, err := evaluation.ResolveCampaignOperatorTopology(operators, "", fleet, evaluation.HostedProviderClasses(spec.GetModelRegistry(), spec.GetJudgeVariant()))
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
@@ -308,14 +310,16 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 	// The workspace is checked first because its refusal is the actionable
 	// error. A platform run reads no receipts, so it needs no anchors.
 	if summary.Run.GetLane() != evalv1.EvaluationLane_EVALUATION_LANE_PLATFORM {
-		if err := evaluation.ValidateAgentDataOperator(topology.DataWorkingDirectory, cfg.ProjectRoot); err != nil {
-			return 0, fmt.Errorf("evaluation: run execute: %w", err)
+		for _, member := range topology.Fleet {
+			if err := evaluation.ValidateAgentDataOperator(member.WorkingDirectory, cfg.ProjectRoot); err != nil {
+				return 0, fmt.Errorf("evaluation: run execute: Data Operator %s: %w", member.OperatorID, err)
+			}
 		}
 		if topology, err = topology.WithAnchors(operators); err != nil {
 			return 0, fmt.Errorf("evaluation: run execute: %w", err)
 		}
 	}
-	authContext, err = evalBindDataOperator(cmd, gatewayDeps, cfg, fileSvc, authContext, operators, topology.Data.OperatorSessionID, !opts.NoAutoBind)
+	authContext, err = evalBindDataOperator(cmd, gatewayDeps, cfg, fileSvc, authContext, operators, rosterSessions(topology), !opts.NoAutoBind)
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
@@ -340,11 +344,12 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 		Topology:    topology,
 		Store:       store,
 		Residency:   residency,
+		LiveEvents:  live,
 	})
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
-	controller := controllerFactory(executor)
+	controller := controllerFactory(executor).WithLiveEvents(live)
 	if publication != nil {
 		controller = controller.WithPublication(publication)
 	}
@@ -585,6 +590,8 @@ type campaignAgentExecutorInputs struct {
 	Store       *evaluation.Store
 	// Residency releases provider models between the phases of an assignment.
 	Residency evaluation.ModelResidencyReleaser
+	// LiveEvents receives the executor's live fan-out events, best effort.
+	LiveEvents evaluation.LiveEventReporter
 }
 
 // campaignAgentExecutorFactory builds the executor campaign execution runs
@@ -605,13 +612,43 @@ func newProductionCampaignAgentExecutor(in campaignAgentExecutorInputs) (evaluat
 		return nil, fmt.Errorf("evaluation: initialize gateway client: %w", err)
 	}
 	persona := harnessclient.Persona{ID: campaignAgentPersonaID, CLISessionID: in.AuthContext.CLISessionID, UserID: in.AuthContext.UserID}
-	sentinel, err := drive.NewSentinel(gatewayClient, persona, map[cases.Executor]cliop.Target{
-		cases.ExecutorOutbound: {OperatorID: in.Topology.Data.OperatorID, OperatorSessionID: in.Topology.Data.OperatorSessionID},
-	})
+	sentinel, err := drive.NewTargetSentinel(gatewayClient, persona)
 	if err != nil {
 		return nil, fmt.Errorf("evaluation: initialize ledger sentinel: %w", err)
 	}
-	return evaluation.NewCampaignAgentExecutor(&governedInferenceDispatcher{client: appClient, cliSessionID: persona.CLISessionID}, in.Residency, evaluation.NewCommandLane(gatewayClient, persona), sentinel, in.Store, in.Deps.now, adaptNewID(in.Deps.newID))
+	executor, err := evaluation.NewCampaignAgentExecutor(&governedInferenceDispatcher{client: appClient, cliSessionID: persona.CLISessionID}, in.Residency, evaluation.NewCommandLane(gatewayClient, persona), sentinel, in.Store, in.Deps.now, adaptNewID(in.Deps.newID))
+	if err != nil {
+		return nil, err
+	}
+	executor.WithDeployJoinerFactory(func(ctx context.Context) (evaluation.RosterDeployJoiner, error) {
+		return newProductionDeployJoiner(ctx, in, gatewayClient)
+	})
+	executor.WithLiveEvents(in.LiveEvents)
+	return executor, nil
+}
+
+func newProductionDeployJoiner(ctx context.Context, in campaignAgentExecutorInputs, gatewayClient *harnessclient.Client) (evaluation.RosterDeployJoiner, error) {
+	httpClient, err := auth.BuildMTLSClient(in.FileSvc, in.Config, 0)
+	if err != nil {
+		return nil, fmt.Errorf("evaluation: build deploy events mTLS client: %w", err)
+	}
+	bindClient := defaultEvalBindClient(in.Config)
+	if in.Deps.bindClientFactory != nil {
+		bindClient = in.Deps.bindClientFactory(in.Config)
+	}
+	return evaluation.NewGatewayDeployJoiner(ctx, evaluation.GatewayDeployJoinerConfig{
+		HTTPClient:    httpClient,
+		BaseURL:       in.Config.OperatorPublicURL(),
+		CLISessionID:  in.AuthContext.CLISessionID,
+		GatewayClient: gatewayClient,
+		BoundSessions: func(ctx context.Context) ([]string, error) {
+			return evalBoundSessionIDs(ctx, bindClient, in.FileSvc)
+		},
+		BindSessions: func(ctx context.Context, sessionIDs []string) error {
+			_, err := bindClient.Bind(ctx, in.FileSvc, sessionIDs)
+			return err
+		},
+	})
 }
 
 // reconcileStopRequest reads the run's lease and marks the watcher requested when
@@ -636,6 +673,36 @@ func reconcileStopRequest(ctx context.Context, store *evaluation.Store, runID st
 // The harness client is the production reporter.
 type runStateReporter interface {
 	UpdateRunState(ctx context.Context, req models.ObserveProducerRunStateRequest) error
+}
+
+// liveEventReporter is the Gateway observe producer a run pushes its live
+// assignment and fan-out events to. The harness client is the production one.
+type liveEventReporter interface {
+	StartAssignment(ctx context.Context, req models.ObserveProducerAssignmentRequest) error
+	CompleteAssignment(ctx context.Context, req models.ObserveProducerAssignmentRequest) error
+	RecordToolCallFannedOut(ctx context.Context, req models.ObserveProducerToolCallFannedOutRequest) error
+}
+
+// liveEventSession routes a run's live events to the owner's CLI session
+// under the ztd-eval identity, as runLifecycle routes its run state.
+type liveEventSession struct {
+	client       liveEventReporter
+	cliSessionID string
+}
+
+func (l liveEventSession) StartAssignment(ctx context.Context, req models.ObserveProducerAssignmentRequest) error {
+	req.CLISessionID = l.cliSessionID
+	return l.client.StartAssignment(ctx, req)
+}
+
+func (l liveEventSession) CompleteAssignment(ctx context.Context, req models.ObserveProducerAssignmentRequest) error {
+	req.CLISessionID = l.cliSessionID
+	return l.client.CompleteAssignment(ctx, req)
+}
+
+func (l liveEventSession) RecordToolCallFannedOut(ctx context.Context, req models.ObserveProducerToolCallFannedOutRequest) error {
+	req.CLISessionID = l.cliSessionID
+	return l.client.RecordToolCallFannedOut(ctx, req)
 }
 
 // runLifecycle reports one execution's lifecycle to the Gateway run projection

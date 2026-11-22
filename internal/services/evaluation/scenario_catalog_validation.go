@@ -112,6 +112,9 @@ func validateScenarioContract(blueprint ScenarioBlueprint, catalog *agentToolCat
 		if err := validateJudgedCriteria(blueprint, blueprint.Gold.ContentCheck); err != nil {
 			return err
 		}
+		if err := validateAnswerFields(blueprint, blueprint.Gold.ContentCheck); err != nil {
+			return err
+		}
 	}
 	if err := validateArgumentValidators(blueprint, catalog); err != nil {
 		return err
@@ -123,6 +126,9 @@ func validateScenarioContract(blueprint ScenarioBlueprint, catalog *agentToolCat
 		return err
 	}
 	if err := validateModelAuthoredSamplesVisible(blueprint); err != nil {
+		return err
+	}
+	if err := validateFleet(blueprint); err != nil {
 		return err
 	}
 	if err := validateWorkspaceFiles(blueprint); err != nil {
@@ -334,8 +340,25 @@ func contentCheckHasConstraint(check *ScenarioContentCheck) bool {
 	}
 	return check.ExactToken != "" || len(check.ExactLabels) > 0 || check.LeadingLabel != "" || check.WordCount > 0 ||
 		check.MaxSentences > 0 || len(check.RequiredTerms) > 0 || len(check.ForbiddenTerms) > 0 ||
-		len(check.JSONStringFields) > 0 || len(check.JSONIntegerFields) > 0 || check.Interrogation || check.DiagnosisRubric != "" ||
+		len(check.AnswerFields) > 0 || check.Interrogation || check.DiagnosisRubric != "" ||
 		len(check.JudgedCriteria) > 0 || check.SearchPattern != ""
+}
+
+// validateAnswerFields fails closed on an answer contract the parser could not
+// read: an empty label, or two labels that name the same field.
+func validateAnswerFields(blueprint ScenarioBlueprint, check *ScenarioContentCheck) error {
+	seen := make(map[string]struct{}, len(check.AnswerFields))
+	for _, field := range check.AnswerFields {
+		key := strings.Join(strings.Fields(strings.ToLower(strings.NewReplacer("_", " ", "-", " ").Replace(field.Label))), " ")
+		if key == "" {
+			return scenarioContractError(blueprint, "answer field has an empty label")
+		}
+		if _, dup := seen[key]; dup {
+			return scenarioContractError(blueprint, "answer field %q is repeated", field.Label)
+		}
+		seen[key] = struct{}{}
+	}
+	return nil
 }
 
 // validateJudgedCriteria fails closed on a judged criterion the judge could not
@@ -420,6 +443,13 @@ func validateArgumentValidators(blueprint ScenarioBlueprint, catalog *agentToolC
 			hasRegex := len(constraint.RegexMatches) > 0 || len(constraint.RegexRejects) > 0
 			if hasRegex && (len(constraint.RegexMatches) == 0 || len(constraint.RegexRejects) == 0) {
 				return scenarioContractError(blueprint, "regex constraint on %q.%q needs both match and reject samples", validator.ToolName, constraint.Name)
+			}
+			// Regex samples are matched literally, never rendered, so a
+			// workspace token in one is a sample no model argument can meet.
+			if slices.ContainsFunc(append(slices.Clone(constraint.RegexMatches), constraint.RegexRejects...), func(sample string) bool {
+				return strings.Contains(sample, ScenarioWorkspaceToken)
+			}) {
+				return scenarioContractError(blueprint, "regex samples of %q.%q contain an unrendered workspace token", validator.ToolName, constraint.Name)
 			}
 		}
 	}
@@ -586,6 +616,15 @@ func validateHintArgumentSource(blueprint ScenarioBlueprint, argument ScenarioHi
 		if argument.Value == "" {
 			return scenarioUnanswerableError(blueprint, "%q.%q is sourced from the workspace but names no workspace path", argument.ToolName, argument.Name)
 		}
+		if argument.ToolName == constants.MCPToolOperatorDeploy && argument.Name == "hostnames" {
+			readable := slices.Contains(blueprint.AllowedTools, constants.MCPToolReadFile)
+			if !readable || !slices.ContainsFunc(blueprint.Input.WorkspaceFiles, func(file ScenarioWorkspaceFile) bool {
+				return !file.Decoy && strings.Contains(file.Content, argument.Value)
+			}) {
+				return scenarioUnanswerableError(blueprint, "%q.%q workspace value %q is not readable from a workspace file", argument.ToolName, argument.Name, argument.Value)
+			}
+			return nil
+		}
 		if !strings.HasPrefix(argument.Value, ScenarioWorkspaceToken) {
 			return scenarioUnanswerableError(blueprint, "%q.%q workspace value %q is not under the workspace", argument.ToolName, argument.Name, argument.Value)
 		}
@@ -641,10 +680,15 @@ func validateWorkspaceFiles(blueprint ScenarioBlueprint) error {
 		if err := validateWorkspaceRelPath(file.RelPath); err != nil {
 			return scenarioContractErrorWithCause(blueprint, err, "workspace file %q is not a clean relative path", file.RelPath)
 		}
-		if _, dup := seen[file.RelPath]; dup {
-			return scenarioContractError(blueprint, "duplicate workspace file %q", file.RelPath)
+		// One path may hold different content on different roster members;
+		// each member holds at most one file per path.
+		for _, member := range fixtureMembers(blueprint, file.Operators) {
+			key := fmt.Sprintf("%d\x00%s", member, file.RelPath)
+			if _, dup := seen[key]; dup {
+				return scenarioContractError(blueprint, "duplicate workspace file %q on roster [%d]", file.RelPath, member)
+			}
+			seen[key] = struct{}{}
 		}
-		seen[file.RelPath] = struct{}{}
 		if file.RelPath == scenarioCaseMemoryFile && blueprint.Input.Seed.CaseMemory != nil {
 			return scenarioContractError(blueprint, "workspace file collides with the seeded case notes")
 		}
@@ -747,4 +791,64 @@ func validateGoldEvidenceReferences(blueprint ScenarioBlueprint) error {
 		}
 	}
 	return nil
+}
+
+// validateFleet checks a scenario's harness roster requirement: every roster
+// position its workspace files and seeds name lies in [1, Fleet.MinOperators],
+// file states lie in [1, Fleet.MinOperators + Fleet.DeployTargets], and a
+// scenario that names positions declares a fleet. Positions are listed once each.
+func validateFleet(blueprint ScenarioBlueprint) error {
+	need := blueprint.Input.Fleet.MinOperators
+	deploy := blueprint.Input.Fleet.DeployTargets
+	if need < 0 || need == 1 {
+		return scenarioContractError(blueprint, "fleet min_operators %d: a fleet holds at least two Operators; omit it for any roster", need)
+	}
+	if deploy < 0 {
+		return scenarioContractError(blueprint, "fleet deploy_targets %d: must not be negative", deploy)
+	}
+	check := func(what string, operators []int, maxIndex int) error {
+		if len(operators) == 0 {
+			return nil
+		}
+		if need == 0 {
+			return scenarioContractError(blueprint, "%s names roster positions but the scenario declares no fleet", what)
+		}
+		seen := make(map[int]bool, len(operators))
+		for _, index := range operators {
+			if index < 1 || index > maxIndex || seen[index] {
+				return scenarioContractError(blueprint, "%s names roster position %d outside [1, %d] or twice", what, index, maxIndex)
+			}
+			seen[index] = true
+		}
+		return nil
+	}
+	for _, file := range blueprint.Input.WorkspaceFiles {
+		if err := check("workspace file "+file.RelPath, file.Operators, need); err != nil {
+			return err
+		}
+	}
+	for _, seed := range blueprint.Input.Seed.ToolCalls {
+		if err := check("seed "+seed.ToolName, seed.Operators, need); err != nil {
+			return err
+		}
+	}
+	for _, state := range blueprint.Gold.FileState {
+		if err := check("file state "+state.Path, state.Operators, need+deploy); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// fixtureMembers lists the roster positions a fixture names: every position
+// of the scenario's fleet (or the one member of any roster) when empty.
+func fixtureMembers(blueprint ScenarioBlueprint, operators []int) []int {
+	if len(operators) > 0 {
+		return operators
+	}
+	members := make([]int, 0, max(blueprint.Input.Fleet.MinOperators, 1))
+	for i := 1; i <= max(blueprint.Input.Fleet.MinOperators, 1); i++ {
+		members = append(members, i)
+	}
+	return members
 }

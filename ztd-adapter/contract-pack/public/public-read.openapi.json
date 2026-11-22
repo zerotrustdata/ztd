@@ -403,6 +403,12 @@
       }
     },
     "public_feed_bootstrap": {
+      "detail_release_series": {
+        "description": "Release series (vMAJOR.MINOR.x, newest first) whose runs are published in full. A run whose evaluation summary names another series, or no recorded or asserted release, is summary-only: its catalog, evaluation, and model summaries stay, and its assignment lifecycle records, methodology snapshot, activity, task index results, and run bundle are not published.",
+        "items": "string",
+        "required": true,
+        "type": "array"
+      },
       "generated_at": {
         "description": "UTC timestamp when the bootstrap was produced",
         "format": "iso8601",
@@ -420,7 +426,7 @@
         "type": "array"
       },
       "schema_version": {
-        "const": "2.0.0",
+        "const": "2.1.0",
         "description": "Read model schema version, independent of the signed feed batch protocol",
         "required": true,
         "type": "string"

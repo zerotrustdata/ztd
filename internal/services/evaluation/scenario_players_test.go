@@ -8,58 +8,32 @@
 package evaluation
 
 import (
-	"encoding/json"
-	"reflect"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/zerotrustdata/ztd/internal/constants"
-	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/services/agentpersona"
 )
 
-// The Triage response schema must be canonical (the Inference Operator refuses
-// anything else) and must admit exactly the labels the strict parser accepts.
-func TestTriageResultJSONSchemaIsCanonicalAndMatchesParser(t *testing.T) {
-	var decoded map[string]any
-	require.NoError(t, json.Unmarshal([]byte(triageResultJSONSchema), &decoded))
-	canonical, err := json.Marshal(decoded)
-	require.NoError(t, err)
-	if triageResultJSONSchema != string(canonical) {
-		t.Fatal("TriageResult JSON schema is not canonically encoded")
-	}
-
-	properties := decoded["properties"].(map[string]any)
-	enum := func(field string) []string {
-		var values []string
-		for _, value := range properties[field].(map[string]any)["enum"].([]any) {
-			values = append(values, value.(string))
-		}
-		return values
-	}
-	for _, value := range enum("complexity") {
-		assert.True(t, triageComplexityValid(constants.TriageComplexity(value)), value)
-	}
-	for _, value := range enum("intent") {
-		assert.True(t, triageIntentValid(constants.TriageIntent(value)), value)
-	}
-	for _, value := range enum("request_posture") {
-		assert.True(t, triagePostureValid(constants.TriagePosture(value)), value)
-	}
-	required := decoded["required"].([]any)
-	assert.Len(t, required, reflect.TypeOf(TriageResult{}).NumField(), "every TriageResult field is required")
+// triageAnswer is a well-formed Triage markdown answer with high confidence
+// on every label.
+func triageAnswer(complexity, intent, posture, summary string) string {
+	return "Complexity: " + complexity + "\nComplexity confidence: high\nIntent: " + intent + "\nIntent confidence: high\n" +
+		"Request posture: " + posture + "\nPosture confidence: high\nIntent summary: " + summary
 }
 
-// TestEvaluationResponseSchemas_UseOnlyThePortableSubset: a Lite cell or an
-// acceptance probe may run on any registry model, local or hosted, so its
-// response schema is one every provider applies. The Triage parser, not the
-// schema, rejects a blank intent_summary.
-func TestEvaluationResponseSchemas_UseOnlyThePortableSubset(t *testing.T) {
-	for name, schema := range map[string]string{
-		"triage":           triageResultJSONSchema,
-		"probe structured": ProbeStructuredResponseFormat().GetJsonSchema(),
-	} {
-		require.NoError(t, models.ValidatePortableResponseSchema(schema), name)
+// The Triage persona's output contract names exactly the fields the parser
+// reads, so a model following the prompt is never graded malformed.
+func TestTriagePersonaContractNamesEveryParsedField(t *testing.T) {
+	registry, err := agentpersona.NewRegistry()
+	require.NoError(t, err)
+	triage, err := registry.Get(agentpersona.IDTriage)
+	require.NoError(t, err)
+	for _, field := range triageResultContract.Fields {
+		assert.Contains(t, triage.OutputContract, field.Label+":", field.Label)
 	}
+	assert.NotContains(t, triage.OutputContract, "JSON")
+	_, err = parseTriageResult(triage.OutputContract)
+	assert.Error(t, err, "a copied contract is never a TriageResult")
 }

@@ -4,7 +4,7 @@
 import { Link } from 'react-router-dom';
 import { useFeedStatus } from '../state/store';
 import { useMirrorOrigin } from '../state/mirror';
-import { ZTD_REPO_URL } from '../content/platform';
+import { AMAZON_AFFILIATE_DISCLOSURE, AMAZON_GPU_AFFILIATE_LABEL, AMAZON_GPU_AFFILIATE_URL, ZTD_REPO_URL } from '../content/platform';
 import descriptorUrl from '../contract/descriptor.json?url';
 import { formatNumber, formatTimestamp } from '../utils/format';
 
@@ -16,7 +16,7 @@ function acceptedLabel(iso: string, now: Date = new Date()): string {
   return `${date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} ${time}`;
 }
 
-/** Single-row footer: feed position, mirror transport endpoints, schema, and site links. */
+/** Single-row footer: feed position, mirror transport endpoints, schema, the eval GPU affiliate link, and site links. */
 export function AppFooter() {
   const origin = useMirrorOrigin();
   const feedStatus = useFeedStatus();
@@ -50,6 +50,16 @@ export function AppFooter() {
           <span className="app-footer-unavailable">Mirror origin unavailable</span>
         )}
         <a href={descriptorUrl} {...external}>Schema <code>v1.5</code></a>
+      </nav>
+      <nav className="app-footer-links app-footer-affiliate" aria-label="Eval hardware">
+        <a
+          href={AMAZON_GPU_AFFILIATE_URL}
+          target="_blank"
+          rel="sponsored noopener noreferrer"
+          title={AMAZON_AFFILIATE_DISCLOSURE}
+        >
+          {AMAZON_GPU_AFFILIATE_LABEL}
+        </a>
       </nav>
       <nav className="app-footer-links app-footer-site" aria-label="Site">
         <Link to="/methodology">Methodology</Link>

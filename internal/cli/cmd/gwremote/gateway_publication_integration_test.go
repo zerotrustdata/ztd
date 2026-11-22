@@ -21,6 +21,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -224,6 +225,105 @@ func TestPublishJSONLViaGateway_ExportsRecords(t *testing.T) {
 	present, err := NewHTTPCampaignMirrorProbe(t.Context()).DatasetPresent(t.Context(), "campaign-a")
 	require.NoError(t, err)
 	assert.True(t, present)
+}
+
+// writeQuoteDenseCatalogSnapshotJSONL writes count catalog snapshots, each
+// padded with quoteCount escaped quotes. A batch request carries record bytes
+// as JSON strings, so each escaped quote doubles on the wire.
+func writeQuoteDenseCatalogSnapshotJSONL(t *testing.T, count, quoteCount int) string {
+	t.Helper()
+	padding := strings.Repeat(`"`, quoteCount)
+	var content []byte
+	for index := range count {
+		recordBytes, err := json.Marshal(struct {
+			SchemaVersion string `json:"schema_version"`
+			Kind          string `json:"kind"`
+			DatasetID     string `json:"dataset_id"`
+			QualityState  string `json:"quality_state"`
+			ObservedAt    string `json:"observed_at"`
+			Padding       string `json:"padding"`
+		}{"1.3.0", "catalog_snapshot", fmt.Sprintf("quote-dense-%03d", index), "live_in_progress", "2026-09-21T00:00:00Z", padding})
+		require.NoError(t, err)
+		line, err := json.Marshal(models.PublicFeedRecordInput{
+			RecordType:  models.PublicFeedRecordTypeProjection,
+			RecordBytes: string(recordBytes),
+		})
+		require.NoError(t, err)
+		content = append(append(content, line...), '\n')
+	}
+	recordsPath := filepath.Join(testutil.TempDir(t), "records.jsonl")
+	require.NoError(t, os.WriteFile(recordsPath, content, 0o600))
+	return recordsPath
+}
+
+// Records whose raw bytes fit one batch, but whose JSON-encoded request body
+// is over the Gateway's batch body bound, are split so every batch is accepted.
+func TestPublishJSONLViaGateway_SplitsBatchesByEncodedRequestSize(t *testing.T) {
+	_, fileSvc, cfg := newPublicMirrorGateway(t)
+	// 100 records of ~30 KB raw is ~3 MB, under the 4 MiB bound; encoded as
+	// strings in the request body they are ~6 MB.
+	const recordCount = constants.PublicFeedBatchMaxRecords
+	recordsPath := writeQuoteDenseCatalogSnapshotJSONL(t, recordCount, 15_000)
+
+	published, err := PublishJSONLViaGateway(t.Context(), fileSvc, cfg, recordsPath)
+	require.NoError(t, err)
+	assert.Equal(t, recordCount, published)
+
+	probe := NewHTTPCampaignMirrorProbe(t.Context())
+	for _, datasetID := range []string{"quote-dense-000", fmt.Sprintf("quote-dense-%03d", recordCount-1)} {
+		present, err := probe.DatasetPresent(t.Context(), datasetID)
+		require.NoError(t, err)
+		assert.True(t, present, datasetID)
+	}
+}
+
+// The Gateway accepts the assignment result of a tool loop whose per-call
+// activity is over the public record bound, once the publisher has omitted the
+// per-call families under record_bound_exceeded.
+func TestCampaignFeedExporter_GatewayAcceptsALoopResultOverTheRecordBound(t *testing.T) {
+	_, fileSvc, cfg := newPublicMirrorGateway(t)
+	result := &evalv1.EvaluationAssignmentResult{
+		AssignmentId: "assignment-loop", RunId: "run-loop",
+		LifecycleStatus:         evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_COMPLETED,
+		TrajectoryOutcome:       evalv1.EvaluationTrajectoryOutcome_EVALUATION_TRAJECTORY_OUTCOME_LOOP_EXHAUSTED,
+		ToolCallsCaptured:       true,
+		PolicyDecisionsCaptured: true,
+		GovernedActionsCaptured: true,
+	}
+	for turn := range 1000 {
+		result.ToolCalls = append(result.ToolCalls, &evalv1.ToolCallRecord{
+			CallId: fmt.Sprintf("call-%04d", turn), ToolName: "file_edit",
+			SchemaOutcome:   evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_FAIL,
+			SemanticOutcome: evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_FAIL,
+			LoopTurn:        uint32(turn), ErrorType: "tool_not_allowed", GuidanceShown: true,
+		})
+		result.PolicyDecisions = append(result.PolicyDecisions, &evalv1.PolicyDecisionRecord{ToolName: "file_edit", Outcome: evalv1.EvaluationPolicyDecisionOutcome_EVALUATION_POLICY_DECISION_OUTCOME_DENY})
+		result.GovernedActions = append(result.GovernedActions, &evalv1.GovernedActionBinding{ActionType: "file_edit", PolicyDecision: "deny"})
+	}
+	record, err := evaluation.BuildPublicAssignmentProjection(t.Context(), evaluation.PublicAssignmentBuildInput{
+		Assignment: &evalv1.EvaluationAssignment{AssignmentId: "assignment-loop", RunId: "run-loop", ScenarioId: "scenario-loop", LifecycleStatus: result.GetLifecycleStatus()},
+		Result:     result,
+		ScenarioContext: &evaluation.PublicScenarioContext{
+			ScenarioID: "scenario-loop", ScenarioVersion: "1.0.0", PublicDescription: "Public scenario",
+			Criteria: []*evalv1.PublicScenarioCriterion{{CriterionId: "criterion-1", PublicLabel: "Criterion", PublicDescription: "Public criterion", Required: true}},
+		},
+		VerificationStatus: "unverified",
+	})
+	require.NoError(t, err)
+	body, err := evaluation.MarshalAssignmentResultProjectionEnvelope("run-loop:assignment-loop:result", record)
+	require.NoError(t, err)
+	require.Contains(t, string(body), evalv1.PublicUnavailableReason_PUBLIC_UNAVAILABLE_REASON_RECORD_BOUND_EXCEEDED.String())
+
+	exporter, err := NewCampaignFeedExporter(t.Context(), fileSvc, cfg)
+	require.NoError(t, err)
+	highWater, err := exporter.HighWaterSequence(t.Context())
+	require.NoError(t, err)
+	digest := sha256.Sum256(body)
+	require.NoError(t, exporter.ExportBatch(t.Context(), []evaluation.CampaignPublicFeedRecord{{
+		Sequence:    highWater + 1,
+		RecordHash:  hex.EncodeToString(digest[:]),
+		RecordBytes: string(body),
+	}}))
 }
 
 func TestFetchPublicMirrorHistory_ReturnsCursorPage(t *testing.T) {

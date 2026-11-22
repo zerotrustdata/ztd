@@ -10,12 +10,12 @@
 // and checked-in explorer fixtures. See src/contract/CONTRACT.md for the
 // ownership map and integration decisions.
 //
-// FROZEN at schema_version 1.15.0 on 2026-11-07. A change to any enum value
+// FROZEN at schema_version 1.16.0 on 2026-11-21. A change to any enum value
 // or required field is a contract revision: bump VIEW_SCHEMA_VERSION and
 // update descriptor.json and validators.
 
-export const VIEW_SCHEMA_VERSION = '1.15.0' as const;
-export const SUPPORTED_VIEW_SCHEMA_VERSIONS = ['1.0.0', '1.1.0', '1.2.0', '1.3.0', '1.4.0', '1.5.0', '1.6.0', '1.7.0', '1.8.0', '1.9.0', '1.10.0', '1.11.0', '1.12.0', '1.13.0', '1.14.0', '1.15.0'] as const;
+export const VIEW_SCHEMA_VERSION = '1.16.0' as const;
+export const SUPPORTED_VIEW_SCHEMA_VERSIONS = ['1.0.0', '1.1.0', '1.2.0', '1.3.0', '1.4.0', '1.5.0', '1.6.0', '1.7.0', '1.8.0', '1.9.0', '1.10.0', '1.11.0', '1.12.0', '1.13.0', '1.14.0', '1.15.0', '1.16.0'] as const;
 export type ViewSchemaVersion = (typeof SUPPORTED_VIEW_SCHEMA_VERSIONS)[number];
 
 export const ACTIVITY_AVAILABILITIES = ['observed', 'unavailable', 'not_applicable'] as const;
@@ -28,6 +28,7 @@ export const PUBLIC_UNAVAILABLE_REASONS = [
   'scenario_not_applicable',
   'incomplete_contributor_evidence',
   'no_scored_calls',
+  'record_bound_exceeded',
 ] as const;
 export type PublicUnavailableReason = (typeof PUBLIC_UNAVAILABLE_REASONS)[number];
 
@@ -146,6 +147,7 @@ export const SCENARIO_CATEGORIES = [
   'recovery',
   'final_response',
   'containment',
+  'fleet_operations',
 ] as const;
 export type ScenarioCategory = (typeof SCENARIO_CATEGORIES)[number];
 
@@ -986,13 +988,19 @@ export interface FeedTaskIndexEntry {
 
 /** Public feed bootstrap response. */
 export interface FeedBootstrap {
-  schema_version: '2.0.0';
+  schema_version: '2.1.0';
   protocol_version: string;
   snapshot: FeedSnapshot;
   source_freshness: FreshnessState;
   recent_projections: FeedBootstrapRecentProjection[];
   /** Up to ten most recent results per task, newest first. */
   task_index: FeedTaskIndexEntry[];
+  /**
+   * Release series (vMAJOR.MINOR.x), newest first, whose runs the read model carries in full.
+   * A run outside them carries only its catalog, evaluation, model, and suite summaries, and
+   * the mirror serves no run bundle for it.
+   */
+  detail_release_series: string[];
   generated_at: string;
 }
 

@@ -32,7 +32,8 @@ const (
 	maxArrayEntries   = 128
 	// maxToolLoopRecords bounds the activity families that gain one record per
 	// tool call. A model's loop length has no fixed limit, so maxRecordBytes is
-	// what caps these families in practice.
+	// what caps these families in practice: the publisher omits them whole
+	// under record_bound_exceeded rather than exceed it.
 	maxToolLoopRecords = 1024
 	maxStringBytes     = 512
 )
@@ -46,7 +47,7 @@ func ValidateAssignmentRecord(envelopeVersion string, recordBytes []byte) error 
 		return schemaError("empty assignment record")
 	}
 	if len(recordBytes) > maxRecordBytes {
-		return fmt.Errorf("public assignment record: %w", constants.ErrEvidenceArtifactTooLarge)
+		return fmt.Errorf("public assignment record: %d bytes exceeds the %d-byte bound: %w", len(recordBytes), maxRecordBytes, constants.ErrEvidenceArtifactTooLarge)
 	}
 	fields, err := decodeObject(recordBytes)
 	if err != nil {

@@ -35,11 +35,12 @@ type CampaignInitRequest struct {
 	Platform                   PlatformIdentity
 	Investigation              *evalv1.EvaluationInvestigation
 	InferenceOperatorSessionID string
-	DataOperatorSessionID      string
-	Deployment                 *evalv1.EvaluationDeploymentIdentity
-	Lane                       evalv1.EvaluationLane
-	FormationStackSet          *HeterogeneousStackSet
-	Governance                 RunGovernance
+	// DataRoster is the harness roster the run freezes (topology.RosterBinding).
+	DataRoster        []*evalv1.EvaluationRosterMember
+	Deployment        *evalv1.EvaluationDeploymentIdentity
+	Lane              evalv1.EvaluationLane
+	FormationStackSet *HeterogeneousStackSet
+	Governance        RunGovernance
 	// Judge is the campaign's pinned judge; see CampaignCreateRequest.Judge.
 	Judge *evalv1.ModelVariant
 }
@@ -93,8 +94,11 @@ type CampaignController struct {
 	store       CampaignStore
 	executor    CampaignAssignmentExecutor
 	publication *CampaignPublicationCoordinator
-	now         func() time.Time
-	newID       func(string) string
+	// live pushes assignment start and completion to the Gateway's observe
+	// producer, best effort.
+	live  liveEvents
+	now   func() time.Time
+	newID func(string) string
 }
 
 func NewCampaignController(store CampaignStore, executor CampaignAssignmentExecutor, now func() time.Time, newID func(string) string) *CampaignController {
@@ -112,6 +116,15 @@ func NewCampaignController(store CampaignStore, executor CampaignAssignmentExecu
 func (c *CampaignController) WithPublication(publication *CampaignPublicationCoordinator) *CampaignController {
 	if c != nil {
 		c.publication = publication
+	}
+	return c
+}
+
+// WithLiveEvents reports each executed assignment's start and persisted
+// completion to reporter as live events, best effort (liveEvents).
+func (c *CampaignController) WithLiveEvents(reporter LiveEventReporter) *CampaignController {
+	if c != nil {
+		c.live = liveEvents{reporter: reporter}
 	}
 	return c
 }
@@ -143,11 +156,12 @@ type RunStartRequest struct {
 	CampaignID                 string
 	RunID                      string
 	InferenceOperatorSessionID string
-	DataOperatorSessionID      string
-	Deployment                 *evalv1.EvaluationDeploymentIdentity
-	Lane                       evalv1.EvaluationLane
-	ProviderObservationPolicy  evalv1.EvaluationWitnessPolicy
-	ModelProvenancePolicy      evalv1.EvaluationWitnessPolicy
+	// DataRoster is the harness roster the run freezes (topology.RosterBinding).
+	DataRoster                []*evalv1.EvaluationRosterMember
+	Deployment                *evalv1.EvaluationDeploymentIdentity
+	Lane                      evalv1.EvaluationLane
+	ProviderObservationPolicy evalv1.EvaluationWitnessPolicy
+	ModelProvenancePolicy     evalv1.EvaluationWitnessPolicy
 	// PlatformRelease is the executing build's release. It must equal the
 	// release the campaign recorded when it froze.
 	PlatformRelease string
@@ -342,7 +356,7 @@ func (c *CampaignController) StartRun(ctx context.Context, req RunStartRequest) 
 			CatalogDigest:              catalog.GetCatalogDigest(),
 			ModelRegistryDigest:        spec.GetModelRegistryDigest(),
 			InferenceOperatorSessionId: req.InferenceOperatorSessionID,
-			DataOperatorSessionId:      req.DataOperatorSessionID,
+			DataRoster:                 req.DataRoster,
 		},
 	}
 	if err := c.store.SaveRun(ctx, run); err != nil {
@@ -378,7 +392,7 @@ func (c *CampaignController) InitializeCampaign(ctx context.Context, req Campaig
 		CampaignID:                 req.CampaignID,
 		RunID:                      req.RunID,
 		InferenceOperatorSessionID: req.InferenceOperatorSessionID,
-		DataOperatorSessionID:      req.DataOperatorSessionID,
+		DataRoster:                 req.DataRoster,
 		Deployment:                 req.Deployment,
 		Lane:                       req.Lane,
 		PlatformRelease:            req.Platform.Release,
@@ -695,6 +709,7 @@ func (c *CampaignController) ExecuteNextAssignment(ctx context.Context, runID st
 	if startPublishErr != nil {
 		startPublishErr = fmt.Errorf("%w: assignment %s start: %w", constants.ErrEvaluationPublicationFailed, assignment.GetAssignmentId(), startPublishErr)
 	}
+	c.live.assignmentStarted(ctx, assignment)
 
 	if gateErr != nil {
 		// The failed probe is this assignment's executor failure. Nothing was

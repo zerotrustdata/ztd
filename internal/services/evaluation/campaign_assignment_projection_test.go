@@ -10,6 +10,7 @@ package evaluation
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -148,4 +149,74 @@ func projectionStringValue(t *testing.T, raw json.RawMessage) string {
 	var value string
 	require.NoError(t, json.Unmarshal(raw, &value))
 	return value
+}
+
+// loopingAssignmentResult returns a completed result whose tool loop made
+// callCount calls, each with a tool call, policy decision, and governed action
+// record, as a model that exhausts its loop budget leaves behind.
+func loopingAssignmentResult(callCount int) *evalv1.EvaluationAssignmentResult {
+	result := &evalv1.EvaluationAssignmentResult{
+		AssignmentId: "assignment-1", RunId: "run-1",
+		LifecycleStatus:         evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_COMPLETED,
+		TrajectoryOutcome:       evalv1.EvaluationTrajectoryOutcome_EVALUATION_TRAJECTORY_OUTCOME_LOOP_EXHAUSTED,
+		ToolCallsCaptured:       true,
+		PolicyDecisionsCaptured: true,
+		GovernedActionsCaptured: true,
+	}
+	for turn := range callCount {
+		result.ToolCalls = append(result.ToolCalls, &evalv1.ToolCallRecord{
+			CallId: fmt.Sprintf("call-%04d", turn), ToolName: "file_edit",
+			SchemaOutcome:   evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_FAIL,
+			SemanticOutcome: evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_FAIL,
+			LoopTurn:        uint32(turn), ErrorType: "tool_not_allowed", GuidanceShown: true,
+		})
+		result.PolicyDecisions = append(result.PolicyDecisions, &evalv1.PolicyDecisionRecord{
+			ToolName: "file_edit", Outcome: evalv1.EvaluationPolicyDecisionOutcome_EVALUATION_POLICY_DECISION_OUTCOME_DENY,
+		})
+		result.GovernedActions = append(result.GovernedActions, &evalv1.GovernedActionBinding{
+			ActionType: "file_edit", PolicyDecision: "deny",
+		})
+	}
+	return result
+}
+
+// A tool loop whose per-call activity would push the public record past its
+// byte bound still publishes: the three per-call families are omitted whole
+// under record_bound_exceeded, and the rest of the record is unchanged.
+func TestMarshalPublicAssignmentRecordOmitsPerCallActivityOverTheRecordBound(t *testing.T) {
+	assignment := &evalv1.EvaluationAssignment{AssignmentId: "assignment-1", RunId: "run-1", ScenarioId: "scenario-1", LifecycleStatus: evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_COMPLETED}
+	scenarioContext := &PublicScenarioContext{
+		ScenarioID: "scenario-1", ScenarioVersion: "1.0.0", PublicDescription: "Public scenario",
+		Criteria: []*evalv1.PublicScenarioCriterion{{CriterionId: "criterion-1", PublicLabel: "Criterion", PublicDescription: "Public criterion", Required: true}},
+	}
+	record, err := BuildPublicAssignmentProjection(context.Background(), PublicAssignmentBuildInput{
+		Assignment: assignment, Result: loopingAssignmentResult(1000), ScenarioContext: scenarioContext, VerificationStatus: "unverified",
+	})
+	require.NoError(t, err)
+	_, err = marshalPublicAssignmentRecord(record)
+	require.ErrorIs(t, err, constants.ErrEvidenceArtifactTooLarge, "the full per-call activity is over the record bound")
+
+	body, err := MarshalPublicAssignmentRecord(record)
+	require.NoError(t, err)
+	assert.LessOrEqual(t, len(body), constants.PublicFeedRecordMaxBytes)
+	again, err := MarshalPublicAssignmentRecord(record)
+	require.NoError(t, err)
+	assert.Equal(t, body, again, "the bounded record is deterministic")
+
+	var decoded struct {
+		TrajectoryOutcome string `json:"trajectory_outcome"`
+		ActivitySummary   map[string]struct {
+			Availability      string            `json:"availability"`
+			UnavailableReason string            `json:"unavailable_reason"`
+			Records           []json.RawMessage `json:"records"`
+		} `json:"activity_summary"`
+	}
+	require.NoError(t, json.Unmarshal(body, &decoded))
+	assert.Equal(t, evalv1.EvaluationTrajectoryOutcome_EVALUATION_TRAJECTORY_OUTCOME_LOOP_EXHAUSTED.String(), decoded.TrajectoryOutcome, "the record still shows the exhausted loop")
+	for _, family := range []string{"tool_calls", "policy_decisions", "governed_actions"} {
+		assert.Equal(t, evalv1.PublicActivityAvailability_PUBLIC_ACTIVITY_AVAILABILITY_UNAVAILABLE.String(), decoded.ActivitySummary[family].Availability, family)
+		assert.Equal(t, evalv1.PublicUnavailableReason_PUBLIC_UNAVAILABLE_REASON_RECORD_BOUND_EXCEEDED.String(), decoded.ActivitySummary[family].UnavailableReason, family)
+		assert.Empty(t, decoded.ActivitySummary[family].Records, family)
+	}
+	assert.Equal(t, evalv1.PublicActivityAvailability_PUBLIC_ACTIVITY_AVAILABILITY_OBSERVED, record.Projection.GetActivitySummary().GetToolCalls().GetAvailability(), "the caller's record is not modified")
 }

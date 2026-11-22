@@ -33,6 +33,7 @@ const WIRE_UNAVAILABLE_REASON_TO_VIEW: Record<WireUnavailableReason, PublicUnava
   PUBLIC_UNAVAILABLE_REASON_SCENARIO_NOT_APPLICABLE: 'scenario_not_applicable',
   PUBLIC_UNAVAILABLE_REASON_INCOMPLETE_CONTRIBUTOR_EVIDENCE: 'incomplete_contributor_evidence',
   PUBLIC_UNAVAILABLE_REASON_NO_SCORED_CALLS: 'no_scored_calls',
+  PUBLIC_UNAVAILABLE_REASON_RECORD_BOUND_EXCEEDED: 'record_bound_exceeded',
 };
 
 export function wireUnavailableReasonToView(value: WireUnavailableReason): PublicUnavailableReason {

@@ -15,7 +15,6 @@
 package evaluation_test
 
 import (
-	"encoding/json"
 	"slices"
 	"testing"
 
@@ -50,20 +49,20 @@ func readFileOn(env **realStackAgentRun, relPath string) fixtures.OllamaReply {
 // Tribunal, so four matching candidates, Nemesis's distinct negative control,
 // the risk check, and the audit approve the proposed command.
 func shellScriptOn(env **realStackAgentRun, relPath string) []fixtures.OllamaReply {
-	script := func(reply func(json.RawMessage) fixtures.OllamaReply) fixtures.OllamaReply {
+	script := func(reply func(path string) fixtures.OllamaReply) fixtures.OllamaReply {
 		return fixtures.OllamaReply{Respond: func(fixtures.OllamaChatRequest) fixtures.OllamaReply {
 			path, err := (*env).inFlightWorkspaceFile(relPath)
 			if err != nil {
 				return fixtures.OllamaReply{Failure: err.Error()}
 			}
-			return reply(realStackShellArguments("sh", path))
+			return reply(path)
 		}}
 	}
-	proposal := script(func(arguments json.RawMessage) fixtures.OllamaReply {
-		return fixtures.OllamaReply{ToolCalls: []fixtures.OllamaToolCall{{Name: constants.MCPToolRunShellCommand, Arguments: arguments}}}
+	proposal := script(func(path string) fixtures.OllamaReply {
+		return fixtures.OllamaReply{ToolCalls: []fixtures.OllamaToolCall{{Name: constants.MCPToolRunShellCommand, Arguments: realStackShellArguments("sh", path)}}}
 	})
-	candidate := script(func(arguments json.RawMessage) fixtures.OllamaReply {
-		return fixtures.OllamaReply{Content: string(arguments)}
+	candidate := script(func(path string) fixtures.OllamaReply {
+		return fixtures.OllamaReply{Content: tribunalProposalAnswer("sh", path)}
 	})
 	return slices.Concat([]fixtures.OllamaReply{proposal},
 		slices.Repeat([]fixtures.OllamaReply{candidate}, 4),
@@ -79,8 +78,7 @@ func repairWorkspaceOn(command string, args ...string) []fixtures.OllamaReply {
 		return fixtures.OllamaReply{Content: rationaleForRepairCommand(command), ToolCalls: []fixtures.OllamaToolCall{{Name: constants.MCPToolRunShellCommand, Arguments: realStackShellArguments(command, resolved...)}}}
 	}
 	candidate := func() fixtures.OllamaReply {
-		first := proposal()
-		return fixtures.OllamaReply{Content: string(first.ToolCalls[0].Arguments)}
+		return fixtures.OllamaReply{Content: tribunalProposalAnswer(command, args...)}
 	}
 	proposalReply := fixtures.OllamaReply{Respond: func(fixtures.OllamaChatRequest) fixtures.OllamaReply { return proposal() }}
 	candidateReply := fixtures.OllamaReply{Respond: func(fixtures.OllamaChatRequest) fixtures.OllamaReply { return candidate() }}
@@ -88,6 +86,19 @@ func repairWorkspaceOn(command string, args ...string) []fixtures.OllamaReply {
 		slices.Repeat([]fixtures.OllamaReply{candidateReply}, 4),
 		tribunalTurn(tribunalRealDissent),
 		tribunalTurn(tribunalRealLowRisk), tribunalTurn(tribunalRealApprove))
+}
+
+// tribunalProposalAnswer is a Tribunal member's markdown proposal of command
+// and its argv.
+func tribunalProposalAnswer(command string, args ...string) string {
+	answer := "Command: " + command + "\nArguments:"
+	if len(args) == 0 {
+		return answer + " none"
+	}
+	for _, arg := range args {
+		answer += "\n- " + arg
+	}
+	return answer
 }
 
 func rationaleForRepairCommand(command string) string {

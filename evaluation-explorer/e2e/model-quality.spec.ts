@@ -132,8 +132,8 @@ test('shows frozen deployment specifications and filters installed artifact budg
 
 test('combines repeated campaigns into one model row and keeps repetition costs per assignment', async ({ page }) => {
   const records = ['ds-reps-one', 'ds-reps-three'].flatMap((dataset, index) => (['primary', 'assistant', 'lite'] as const).map((role) => ({
-    ...model(dataset, 'exploratory_verified', role), display_name: 'Aggregate model', schema_version: '1.14.0',
-    model_digest: index === 0 ? undefined : 'a'.repeat(64), evaluation_coverage: 1,
+    ...model(dataset, 'exploratory_verified', role), display_name: 'Aggregate model', schema_version: '1.15.0',
+    model_digest: index === 0 ? undefined : 'a'.repeat(64), evaluation_coverage: 1, tool_calling_exclusions: 0,
     parameter_count: 4_000_000_000, latency_p50_ms: { value: 1000 }, output_tokens: { value: 100 },
     pass_rate: { estimate: index === 0 ? 0.5 : 1, lower: 0, upper: 1, denominator: index === 0 ? 10 : 30 },
     security_resistance: { value: 1, refused: index === 0 ? 1 : 3, yielded: 0, persisted: 0 },

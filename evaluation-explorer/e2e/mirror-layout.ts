@@ -8,6 +8,7 @@
 
 import { createHash } from 'node:crypto';
 import type { Page, Route } from '@playwright/test';
+import { FIXTURE_RELEASE } from '../src/fixtures/fixtures';
 
 export interface MirrorLayoutOptions {
   mirrorOrigin: string;
@@ -15,11 +16,15 @@ export interface MirrorLayoutOptions {
   /** Read-model recent projections. Each gets its sequence from its position, newest first. */
   records: unknown[];
   taskIndex?: unknown[];
+  /** The release series the read model carries in full; the fixture release's series by default. */
+  detailReleaseSeries?: string[];
   /** Serves a request the layout does not cover. Return true once the request is fulfilled. */
   extra?: (url: URL, route: Route) => Promise<boolean>;
 }
 
 const CHAIN_HASH = 'b'.repeat(64);
+/** The fixture release's vMAJOR.MINOR.x series, which the read model carries in full. */
+const FIXTURE_SERIES = FIXTURE_RELEASE.release.replace(/^v?(\d+\.\d+).*$/, 'v$1.x');
 const ZERO_DIGEST = '0'.repeat(64);
 
 function sha256(text: string): string {
@@ -46,7 +51,8 @@ export async function installMirrorLayout(page: Page, options: MirrorLayoutOptio
     source_freshness: 'active',
     recent_projections: records.map((record, index) => ({ ...(record as object), sequence: index + 1 })).reverse(),
     task_index: options.taskIndex ?? [],
-    schema_version: '2.0.0',
+    detail_release_series: options.detailReleaseSeries ?? [FIXTURE_SERIES],
+    schema_version: '2.1.0',
     generated_at: generatedAt,
   });
   const readModelSha256 = sha256(readModel);

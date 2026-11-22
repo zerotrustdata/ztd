@@ -5,8 +5,9 @@ import { useEffect, useState } from 'react';
 import type { AssignmentResult } from '../contract/types';
 import { isLiveBundleRun, loadRunAssignments, retainRuns, RunBundleError, startLiveBundleReload } from './run-bundles';
 import { evalStore, useStoreState } from './store';
+import { isSummaryOnlyRun } from '../content/release';
 
-export type RunAssignmentsStatus = 'idle' | 'loading' | 'ready' | 'no_bundle' | 'error';
+export type RunAssignmentsStatus = 'idle' | 'loading' | 'ready' | 'no_bundle' | 'summary_only' | 'error';
 
 export interface RunAssignmentsView {
   status: RunAssignmentsStatus;
@@ -35,9 +36,13 @@ export function useRunAssignments(datasetId: string | undefined, runId: string |
   const lifecycleState = useStoreState(
     () => (datasetId !== undefined && runId !== undefined ? evalStore.getEvaluation(datasetId, runId)?.lifecycle_state : undefined),
   );
-  const isLive = lifecycleState !== undefined && isLiveBundleRun({ assignment_bundle_sha256: bundleSha256, lifecycle_state: lifecycleState });
+  const summaryOnly = useStoreState(() => {
+    const summary = datasetId !== undefined && runId !== undefined ? evalStore.getEvaluation(datasetId, runId) : undefined;
+    return summary !== undefined && isSummaryOnlyRun(summary, evalStore.getState().detailReleaseSeries);
+  });
+  const isLive = !summaryOnly && lifecycleState !== undefined && isLiveBundleRun({ assignment_bundle_sha256: bundleSha256, lifecycle_state: lifecycleState });
   const key = datasetId !== undefined && runId !== undefined
-    ? JSON.stringify([datasetId, runId, bundleSha256 ?? null, lifecycleState ?? null])
+    ? JSON.stringify([datasetId, runId, bundleSha256 ?? null, lifecycleState ?? null, summaryOnly])
     : undefined;
   const [loadState, setLoadState] = useState<LoadState | null>(null);
 
@@ -53,7 +58,7 @@ export function useRunAssignments(datasetId: string | undefined, runId: string |
     const load = () => {
       loadRunAssignments(datasetId, runId).then(
         (result) => {
-          if (active) setLoadState({ key, status: result.status === 'ready' ? 'ready' : 'no_bundle' });
+          if (active) setLoadState({ key, status: result.status });
         },
         (error: unknown) => {
           if (!active) return;

@@ -6,6 +6,7 @@ import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router-dom';
 import { useFeedStatus, useConnection, useStoreState, evalStore } from './state/store';
 import { startFeed, stopFeed } from './state/startup';
 import { ActiveCampaignBar } from './components/ActiveCampaignBar';
+import { RunPodAffiliateLink } from './components/RunPodAffiliateLink';
 import { ErrorBanner, FreshnessBadge } from './components/shared';
 import { AboutView } from './views/AboutView';
 import { SponsorsView } from './views/SponsorsView';
@@ -90,6 +91,7 @@ function Shell() {
           </div>
           <div className="header-campaign-slot">
             <ActiveCampaignBar />
+            <RunPodAffiliateLink />
           </div>
           <div className="header-utilities">
             <ThemeToggle />

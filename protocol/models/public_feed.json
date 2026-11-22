@@ -45,12 +45,13 @@
   },
 
   "public_feed_bootstrap": {
-    "schema_version": {"type":"string", "required":true, "const":"2.0.0", "description":"Read model schema version, independent of the signed feed batch protocol"},
-    "_description": "Schema 2.0.0 current read model: feed snapshot, source freshness, summary projections, and the bounded task index. Assignment results are loaded from per-run bundles; live/status.json supplies updates between pointer revisions.",
+    "schema_version": {"type":"string", "required":true, "const":"2.1.0", "description":"Read model schema version, independent of the signed feed batch protocol"},
+    "_description": "Schema 2.1.0 current read model: feed snapshot, source freshness, summary projections, the bounded task index, and the release series published in full. Assignment results are loaded from per-run bundles; live/status.json supplies updates between pointer revisions.",
     "protocol_version": {"type": "string", "required": true, "description": "Public feed protocol version"},
     "snapshot": {"type": "object", "required": true, "model": "public_feed_snapshot", "description": "Current feed snapshot with high-water sequence and feed-chain hash"},
     "source_freshness": {"type": "string", "required": true, "description": "Source freshness label", "enum": ["active", "delayed", "stale", "intentionally_stopped", "safety_stopped", "source_offline"]},
     "task_index": {"type":"array", "items":"public_task_index_entry", "required":true, "description":"Up to ten newest result identities per task"},
+    "detail_release_series": {"type":"array", "items":"string", "required":true, "description":"Release series (vMAJOR.MINOR.x, newest first) whose runs are published in full. A run whose evaluation summary names another series, or no recorded or asserted release, is summary-only: its catalog, evaluation, and model summaries stay, and its assignment lifecycle records, methodology snapshot, activity, task index results, and run bundle are not published."},
     "recent_projections": {"type": "array", "required": true, "description": "Bounded list of recent public projections (JSON objects). Each carries only allowlisted fields."},
     "generated_at": {"type": "string", "format": "iso8601", "required": true, "description": "UTC timestamp when the bootstrap was produced"}
   },

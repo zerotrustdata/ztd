@@ -10,6 +10,7 @@ export const RELEASES_PATH = '/releases/';
 export const TERMS_PATH = '/terms/';
 export const OEM_TERMS_PATH = '/terms/oem/';
 export const REPOSITORY_URL = 'https://github.com/zerotrustdata/ztd';
+export const RUNPOD_AFFILIATE_URL = 'https://runpod.io?ref=ahsyg0np';
 
 export const escape = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 
@@ -51,7 +52,7 @@ ${article ? `<meta name="author" content="${escape(article.author)}"><meta prope
 <a class="skip" href="#main">Skip to content</a>
 <header class="site-header"><div class="shell header-inner">
 <a class="brand" href="/" aria-label="Zero Trust Data home"><img src="/logo.png" width="74" height="32" alt=""><span>ZERO TRUST DATA</span></a>
-<nav aria-label="Primary"><a href="/#how">Platform</a><a href="/#proofs">Proofs</a>${nav}<a class="github-link" href="${REPOSITORY_URL}">GitHub <span aria-hidden="true">↗</span></a></nav>
+<nav aria-label="Primary"><a href="/#how">Platform</a><a href="/#proofs">Proofs</a>${nav}<a class="runpod-link" href="${RUNPOD_AFFILIATE_URL}" rel="sponsored noopener" title="RunPod affiliate link: sign up and add $10 for the first time to get a one-time $5–500 credit"><img src="/runpod-logo.svg" width="70" height="16" alt="RunPod"><span>$5–500 GPU credit</span></a><a class="github-link" href="${REPOSITORY_URL}">GitHub <span aria-hidden="true">↗</span></a></nav>
 </div></header>
 ${article ? '<progress class="reading-progress" max="100" value="0" aria-label="Reading progress" hidden></progress>' : ''}
 <main id="main" class="shell">${content}</main>

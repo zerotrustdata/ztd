@@ -8,9 +8,7 @@
 package evaluation
 
 import (
-	"encoding/json"
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
@@ -28,7 +26,6 @@ const (
 	InferenceAcceptanceCaseRoleLite          InferenceAcceptanceCaseID = "role-lite"
 	InferenceAcceptanceCaseDeterministicSeed InferenceAcceptanceCaseID = "deterministic-seed"
 	InferenceAcceptanceCaseStreamingProgress InferenceAcceptanceCaseID = "streaming-progress"
-	InferenceAcceptanceCaseStructuredJSON    InferenceAcceptanceCaseID = "structured-json"
 	InferenceAcceptanceCaseToolSelection     InferenceAcceptanceCaseID = "tool-selection"
 	InferenceAcceptanceCaseToolContinuation  InferenceAcceptanceCaseID = "tool-continuation"
 )
@@ -91,31 +88,6 @@ func DefaultInferenceAcceptanceCases() []InferenceAcceptanceCase {
 			Apply: func(base InferenceProbeRequest) InferenceProbeRequest {
 				base.Stream = true
 				base.Prompt = "Reply with exactly: stream-ok"
-				return base
-			},
-		},
-		{
-			ID: InferenceAcceptanceCaseStructuredJSON,
-			Apply: func(base InferenceProbeRequest) InferenceProbeRequest {
-				base.Messages = []*operatorv1.InferenceMessage{
-					{
-						Role: operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_SYSTEM,
-						Parts: []*operatorv1.InferenceMessagePart{{
-							Part: &operatorv1.InferenceMessagePart_Text{
-								Text: "Respond with JSON only. The answer field must be exactly the string structured-ok.",
-							},
-						}},
-					},
-					{
-						Role: operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER,
-						Parts: []*operatorv1.InferenceMessagePart{{
-							Part: &operatorv1.InferenceMessagePart_Text{
-								Text: "Return JSON matching the schema with {\"answer\":\"structured-ok\"}. No markdown and no explanation.",
-							},
-						}},
-					},
-				}
-				base.ResponseFormat = ProbeStructuredResponseFormat()
 				return base
 			},
 		},
@@ -219,8 +191,6 @@ func ValidateInferenceAcceptanceCase(caseID InferenceAcceptanceCaseID, resp *ope
 		return requireResponseTextContains(result, "seed-ok")
 	case InferenceAcceptanceCaseStreamingProgress:
 		return requireResponseTextContains(result, "stream-ok")
-	case InferenceAcceptanceCaseStructuredJSON:
-		return validateStructuredAnswer(result, "structured-ok")
 	case InferenceAcceptanceCaseToolSelection:
 		return requireToolCallNamed(result, "probe_echo")
 	case InferenceAcceptanceCaseToolContinuation:
@@ -236,48 +206,6 @@ func requireResponseTextContains(result *operatorv1.InferenceResult, want string
 		return fmt.Errorf("evaluation: acceptance response missing %q: %w", want, constants.ErrInferenceProviderResponseInvalid)
 	}
 	return nil
-}
-
-var structuredJSONFencePattern = regexp.MustCompile("(?s)```(?:json)?\\s*(\\{.*\\})\\s*```")
-
-func validateStructuredAnswer(result *operatorv1.InferenceResult, want string) error {
-	text := extractStructuredJSONPayload(structuredResultText(result))
-	if text == "" {
-		return fmt.Errorf("evaluation: structured acceptance missing JSON text: %w", constants.ErrInferenceProviderResponseInvalid)
-	}
-	var payload struct {
-		Answer string `json:"answer"`
-	}
-	if err := json.Unmarshal([]byte(text), &payload); err != nil {
-		return fmt.Errorf("evaluation: structured acceptance invalid JSON: %w", constants.ErrInferenceProviderResponseInvalid)
-	}
-	if payload.Answer != want {
-		return fmt.Errorf("evaluation: structured acceptance answer %q, want %q: %w", payload.Answer, want, constants.ErrInferenceProviderResponseInvalid)
-	}
-	return nil
-}
-
-func structuredResultText(result *operatorv1.InferenceResult) string {
-	if text := strings.TrimSpace(models.InferenceResultText(result)); text != "" {
-		return text
-	}
-	return strings.TrimSpace(models.InferenceResultThinking(result))
-}
-
-func extractStructuredJSONPayload(text string) string {
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return ""
-	}
-	if match := structuredJSONFencePattern.FindStringSubmatch(text); len(match) == 2 {
-		return strings.TrimSpace(match[1])
-	}
-	start := strings.Index(text, "{")
-	end := strings.LastIndex(text, "}")
-	if start >= 0 && end > start {
-		return strings.TrimSpace(text[start : end+1])
-	}
-	return text
 }
 
 func requireToolCallNamed(result *operatorv1.InferenceResult, name string) error {

@@ -83,7 +83,8 @@
 }
 @media (forced-colors: active) {
   .header-brand-wordmark,
-  .header-brand-logo { background: CanvasText; forced-color-adjust: none; }
+  .header-brand-logo,
+  .header-affiliate-logo { background: CanvasText; forced-color-adjust: none; }
 }
 .header-campaign-slot {
   display: flex;
@@ -91,7 +92,6 @@
   width: 100%;
   border-left: 1px solid var(--border);
 }
-.header-campaign-slot:empty { border-left: 0; }
 .header-utilities {
   display: flex;
   align-items: stretch;
@@ -238,46 +238,39 @@
   background: var(--accent);
   transition: width 160ms ease;
 }
-.header-campaign-tail {
+/* RunPod affiliate: the last cell of the campaign slot, present with or without a live run. */
+.header-affiliate {
   display: flex;
-  align-items: stretch;
-  flex: 0 0 240px;
-  min-width: 0;
-}
-.header-campaign-task {
-  display: flex;
+  flex: none;
   align-items: center;
-  gap: 8px;
-  width: 100%;
+  gap: 10px;
+  margin-left: auto;
   padding: 0 12px;
-}
-.header-campaign-task-label {
-  flex: 0 0 auto;
-  color: var(--fg-dim);
-  font-family: var(--mono);
-  font-size: var(--fs-label);
-  letter-spacing: var(--tracking-label);
-  text-transform: uppercase;
+  border-left: 1px solid var(--border);
+  color: var(--fg);
   white-space: nowrap;
+  transition: background-color 100ms;
 }
-.header-campaign-task-id {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-family: var(--mono);
-  font-size: var(--text-sm);
-  line-height: 1.2;
+.header-campaign-slot > .header-affiliate:first-child { border-left: 0; }
+.header-affiliate:hover {
+  background: var(--bg-elev);
+  text-decoration: none;
 }
-.header-campaign-state {
-  flex: 0 0 auto;
+.header-affiliate:focus-visible { outline-offset: -2px; }
+.header-affiliate-logo {
+  flex: none;
+  width: 62px;
+  height: 14px;
+  background: currentColor;
+  mask: url('../assets/brand/runpod-logo-mask.png') center / contain no-repeat;
+  -webkit-mask: url('../assets/brand/runpod-logo-mask.png') center / contain no-repeat;
+}
+.header-affiliate-perk {
   color: var(--fg-muted);
   font-family: var(--mono);
   font-size: var(--fs-label);
   letter-spacing: var(--tracking-label);
   text-transform: uppercase;
-  white-space: nowrap;
 }
 
 /* Navigation drawer */
@@ -426,11 +419,9 @@
   font-size: inherit;
 }
 .app-footer-unavailable { color: var(--fg-dim); }
+/* A product name reads as written, not in the bar's uppercase. */
+.app-footer-affiliate a { text-transform: none; letter-spacing: normal; }
 
-@media (max-width: 1200px) {
-  .header-campaign-tail { flex: 0 0 170px; }
-  .header-campaign-task-label { display: none; }
-}
 @media (max-width: 1000px) {
   .header-primary {
     grid-template-columns: auto 1fr;
@@ -445,9 +436,7 @@
     border-top: 1px solid var(--border);
     min-height: 36px;
   }
-  .header-campaign-slot:empty { display: none; }
   .header-utilities { grid-area: utilities; }
-  .header-campaign-tail { flex: 0 0 130px; }
 }
 @media (max-width: 768px) {
   .header-brand-wordmark { display: none; }
@@ -461,11 +450,8 @@
     z-index: 20;
     width: min(var(--drawer-width), calc(100% - 44px));
   }
-  .header-campaign-tail { flex: 0 0 100px; }
+  .header-affiliate-perk { display: none; }
   .header-campaign-role-model { font-size: var(--text-xs); }
-}
-@media (max-width: 600px) {
-  .header-campaign-tail { display: none; }
 }
 @media (max-width: 320px) {
   .app-main { padding: 10px; }

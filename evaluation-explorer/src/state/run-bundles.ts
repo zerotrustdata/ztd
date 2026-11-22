@@ -12,6 +12,7 @@
 import { LIVE_RUN_BUNDLE_RELOAD_MS, RUN_BUNDLE_LRU_LIMIT } from '../constants';
 import type { AssignmentResult, EvaluationSummary, ProjectionRecord } from '../contract/types';
 import { sha256Hex } from '../contract/digest';
+import { isSummaryOnlyRun } from '../content/release';
 import { evalStore } from './store';
 import { normalizeStreamRecord } from './feed';
 
@@ -40,7 +41,11 @@ export class RunBundleError extends Error {
   }
 }
 
-export type RunAssignmentsLoad = { status: 'ready'; assignments: AssignmentResult[] } | { status: 'no_bundle' };
+export type RunAssignmentsLoad =
+  | { status: 'ready'; assignments: AssignmentResult[] }
+  | { status: 'no_bundle' }
+  /** The run is outside the read model's detail series: the mirror publishes only its summaries. */
+  | { status: 'summary_only' };
 
 export interface RunAssignmentsOptions {
   fetchImpl?: typeof fetch;
@@ -317,6 +322,7 @@ export async function loadRunAssignments(
   syncWithSource();
   const key = runKey(datasetId, runId);
   const summary = evalStore.getEvaluation(datasetId, runId);
+  if (summary !== undefined && isSummaryOnlyRun(summary, evalStore.getState().detailReleaseSeries)) return { status: 'summary_only' };
   const sha256 = summary?.assignment_bundle_sha256;
   const live = isLiveBundleRun(summary);
   if (sha256 === undefined && !live) return { status: 'no_bundle' };

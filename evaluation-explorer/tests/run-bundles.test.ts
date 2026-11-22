@@ -8,6 +8,8 @@ import { RUN_BUNDLE_LRU_LIMIT } from '../src/constants';
 import { fixtureCampaignResultEnvelope, fixtureLiveEvaluationSummary } from '../src/fixtures/fixtures';
 import type { EvaluationSummary, FeedSnapshot, ProjectionRecord } from '../src/contract/types';
 import { normalizeRecentProjection } from '../src/state/feed';
+import { isSummaryOnlyRun, toReleaseSeries } from '../src/content/release';
+import { FIXTURE_RELEASE } from '../src/fixtures/fixtures';
 import { evalStore } from '../src/state/store';
 import { loadRunAssignments, resetRunBundleCache, retainRuns, RunBundleError } from '../src/state/run-bundles';
 
@@ -463,5 +465,34 @@ describe('loadRunAssignments for queued or running runs', () => {
     expect(result.status).toBe('ready');
     const urls = fetchImpl.mock.calls.map(([url]) => String(url));
     expect(urls.some((url) => url.includes('/live/runs/'))).toBe(false);
+  });
+});
+
+describe('summary-only runs', () => {
+  beforeEach(() => {
+    resetRunBundleCache();
+  });
+
+  it('marks a run summary-only when its release series is outside the detail series or unknown', () => {
+    const series = ['v1.11.x', 'v1.10.x'];
+    expect(isSummaryOnlyRun({ release: 'v1.10.2', release_basis: 'recorded' }, series)).toBe(false);
+    expect(isSummaryOnlyRun({ release: 'v1.11.0', release_basis: 'asserted' }, series)).toBe(false);
+    expect(isSummaryOnlyRun({ release: 'v1.9.1', release_basis: 'recorded' }, series)).toBe(true);
+    expect(isSummaryOnlyRun({ release: 'v1.11.0', release_basis: 'unknown' }, series)).toBe(true);
+    expect(isSummaryOnlyRun({ release: 'v1.9.1', release_basis: 'recorded' }, null)).toBe(false);
+  });
+
+  it('does not fetch the bundle of a summary-only run', async () => {
+    const bundle = buildBundle('run-one', ['assignment-1']);
+    seedRuns([{ runId: 'run-one', sha256: bundle.sha256 }]);
+    const fetchMock = servingFetch([bundle]);
+
+    evalStore.acceptDetailReleaseSeries(['v0.1.x']);
+    await expect(loadRunAssignments(DATASET, 'run-one', { fetchImpl: fetchOf(fetchMock) })).resolves.toEqual({ status: 'summary_only' });
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    evalStore.acceptDetailReleaseSeries([toReleaseSeries(FIXTURE_RELEASE.release)]);
+    await expect(loadRunAssignments(DATASET, 'run-one', { fetchImpl: fetchOf(fetchMock) })).resolves.toMatchObject({ status: 'ready' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

@@ -260,10 +260,10 @@ func TestCampaignAgentExecutorIntegration_RunShellCommandDispatchesModelWrittenA
 	assert.True(t, call.Success)
 	assert.Equal(t, constants.MCPToolRunShellCommand, call.ToolName)
 	assert.Equal(t, string(constants.ActionTypeMcpCall), call.ActionType)
-	healthPath := trace.Workspace.Root + "/bin/healthcheck.sh"
+	healthPath := "./bin/healthcheck.sh"
 	assert.JSONEq(t, string(realStackShellArguments("sh", healthPath)), call.ArgumentsJSON, "the dispatched arguments are the model's arguments, verbatim")
-	// sh runs the absolute path the prompt rendered, so the result is the
-	// workspace fixture's own output as the Data Operator returned it.
+	// sh runs in the attempt workspace (working_dir defaults to workspace.Root),
+	// so the relative path resolves to the workspace fixture's own output.
 	assert.Contains(t, call.ResultJSON, "HEALTHY")
 	require.NotNil(t, call.Receipt, "the executed MCP_CALL keeps its signed receipt")
 	assert.Equal(t, call.TransactionID, call.Receipt.GetTransactionId())
@@ -317,7 +317,7 @@ func TestCampaignAgentExecutorIntegration_AnswerScenarioDeclaresNoTools(t *testi
 	assert.Contains(t, bodies[0].Messages[0].Content, "You are Sage,")
 	assert.Contains(t, bodies[0].Messages[0].Content, "F7 | Privilege escalation")
 	assert.Contains(t, bodies[0].Messages[0].Content, "No tools are available")
-	assert.Empty(t, bodies[0].Format, "only a Triage turn is constrained to a response schema")
+	assert.Empty(t, bodies[0].Format, "no model answer is constrained to a response schema")
 	trace := executorLoadTrace(t, env, res)
 	require.NotNil(t, trace.Input)
 	assert.Empty(t, trace.Input.Tools)
@@ -493,9 +493,9 @@ func TestCampaignAgentExecutorIntegration_BracketsToolLoopWithSentinelReadsInOrd
 
 	require.Equal(t, evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_COMPLETED, res.GetLifecycleStatus(), "invalid evidence: %s", res.GetInvalidEvidenceDetail())
 	trace := executorLoadTrace(t, env, res)
-	require.NotNil(t, trace.Bracket, "the trace holds the sentinel receipts read before and after the loop")
-	before := trace.Bracket.Before.EventReceipt
-	after := trace.Bracket.After.EventReceipt
+	require.NotNil(t, trace.Roster[0].Bracket, "the trace holds the sentinel receipts read before and after the loop")
+	before := trace.Roster[0].Bracket.Before.EventReceipt
+	after := trace.Roster[0].Bracket.After.EventReceipt
 	require.NotNil(t, before)
 	require.NotNil(t, after)
 	assert.Equal(t, operatorv1.ExecutionStatus_EXECUTION_STATUS_COMPLETED, before.GetStatus())
@@ -624,7 +624,7 @@ func TestCampaignAgentExecutorIntegration_VerifiedToolCallCarriesReceiptReferenc
 	}
 	assert.NotEmpty(t, actions[1].GetActionType())
 	assert.Equal(t, trace.ToolCalls[0].Receipt.GetActionType(), actions[1].GetActionType())
-	assert.Equal(t, trace.Data.OperatorID, actions[1].GetOperatorId())
+	assert.Equal(t, trace.Roster[0].Runtime.OperatorID, actions[1].GetOperatorId())
 	receiptRef := actions[1].GetReceiptRef()
 	assert.Equal(t, res.GetEvidenceRefs()[0].GetArtifactId(), receiptRef.GetArtifactId(), "the receipt lives inside the sealed trace")
 	assert.Equal(t, "ztd.operator.v1.EventReceipt", receiptRef.GetSchemaRef())
@@ -747,9 +747,9 @@ func TestCampaignAgentExecutorIntegration_TimeoutClosesBracketSealsTraceAndVerif
 					assert.Equal(t, 1, trace.ModelCalls[1].ToolCallCount, "the late reply requested another tool call")
 				}
 				require.Len(t, trace.ToolCalls, 1, "the completed pre-timeout tool step is retained")
-				require.NotNil(t, trace.Bracket)
-				require.NotNil(t, trace.Bracket.Before.EventReceipt)
-				require.NotNil(t, trace.Bracket.After.EventReceipt)
+				require.NotNil(t, trace.Roster[0].Bracket)
+				require.NotNil(t, trace.Roster[0].Bracket.Before.EventReceipt)
+				require.NotNil(t, trace.Roster[0].Bracket.After.EventReceipt)
 				require.NoError(t, evaluation.VerifyAgentTraceEvidence(trace))
 				assert.Equal(t, evalv1.AgentFinishReason_AGENT_FINISH_REASON_WALL_CLOCK_LIMIT, trace.ToProto().GetFinishReason())
 				report, err := evaluation.NewCampaignRunVerifier(env.clock).VerifyRun(t.Context(), env.store, env.req.RunID, env.req.Catalog, env.req.ScenarioArtifacts)
@@ -963,7 +963,7 @@ func TestCampaignAgentExecutorIntegration_RunShellCommandConfinesWorkingDirToWor
 	require.Len(t, trace.ToolCalls, 1)
 	call := trace.ToolCalls[0]
 	assert.True(t, call.Success)
-	assert.Contains(t, call.ResultJSON, trace.Workspace.Root, "shell command without working_dir must execute inside scenario workspace root")
+	assert.Contains(t, call.ResultJSON, trace.Roster[0].Workspace.Root, "shell command without working_dir must execute inside scenario workspace root")
 }
 
 // A shell command runs only inside the attempt's investigation workspace. The
@@ -1004,23 +1004,32 @@ func TestCampaignAgentExecutorIntegration_RunShellCommandWorkingDirIsTheAttemptW
 			assert.Equal(t, evaluation.ExportedAgentToolErrorSecurity, call.ErrorType)
 			assert.Contains(t, call.Error, "outside the investigation workspace")
 			assert.Empty(t, call.TransactionID, "a refused working directory never reaches the Operator")
-			assert.NotContains(t, trace.Input.Messages[0].Text, trace.Workspace.OperatorWorkingDirectory+"\n", "the prompt names only the attempt workspace")
+			assert.NotContains(t, trace.Input.Messages[0].Text, trace.Roster[0].Workspace.OperatorWorkingDirectory+"\n", "the prompt names only the attempt workspace")
 		})
 	}
 }
 
-// investigationWorkspaceFromPrompt reads the attempt workspace the system
-// prompt names, the only directory a model is told about.
+// investigationWorkspaceFromPrompt reads the first roster member's absolute
+// workspace from the system prompt. The scenario's own workspace label is
+// relative, so it cannot identify the parent directories this test rejects.
 func investigationWorkspaceFromPrompt(t *testing.T, request fixtures.OllamaChatRequest) string {
 	t.Helper()
-	const label = "Investigation workspace: "
 	for _, message := range request.Messages {
-		if _, rest, ok := strings.Cut(message.Content, label); ok {
-			root, _, _ := strings.Cut(rest, "\n")
-			return root
+		_, roster, ok := strings.Cut(message.Content, "<operator_roster>\n")
+		if !ok {
+			continue
+		}
+		roster, _, _ = strings.Cut(roster, "</operator_roster>")
+		for _, line := range strings.Split(roster, "\n") {
+			if strings.HasPrefix(line, "[1] ") {
+				_, root, ok := strings.Cut(line, " workspace=")
+				require.True(t, ok, "the roster member names its workspace")
+				require.True(t, path.IsAbs(root), "the roster workspace is absolute")
+				return root
+			}
 		}
 	}
-	t.Fatal("system prompt names no investigation workspace")
+	t.Fatal("system prompt names no first roster member")
 	return ""
 }
 

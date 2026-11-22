@@ -54,9 +54,9 @@ const (
 	realStackModelTag   = "qwen3:4b"
 )
 
-// realStackRenderedHealthPath matches the absolute health-check script path the
-// scenario prompt renders for one attempt's workspace.
-var realStackRenderedHealthPath = regexp.MustCompile(`/\S+?/workspaces/ws-[0-9a-f]{16}/bin/healthcheck\.sh`)
+// realStackRenderedHealthPath matches the relative health-check script path the
+// scenario prompt renders. The harness resolves it in the target's workspace.
+var realStackRenderedHealthPath = regexp.MustCompile(`\./bin/healthcheck\.sh\b`)
 
 // realStackShellArguments is the run_shell_command argument body for one command
 // and its arguments. A struct of strings cannot fail to marshal.
@@ -65,9 +65,9 @@ func realStackShellArguments(command string, args ...string) json.RawMessage {
 	return body
 }
 
-// realStackHealthCheckReply runs the health check at the absolute path the
-// decoded request's prompt names. The path is the one the Data Operator
-// materialized for this attempt, so the shell reads the real workspace file.
+// realStackHealthCheckReply runs the health check at the relative path the
+// decoded request's prompt names. The target's working directory is its
+// attempt workspace, so the shell reads the real materialized fixture.
 func realStackHealthCheckReply(request fixtures.OllamaChatRequest) fixtures.OllamaReply {
 	for _, message := range request.Messages {
 		if path := realStackRenderedHealthPath.FindString(message.Content); path != "" {
@@ -196,6 +196,12 @@ type realStackOptions struct {
 	modelTags []string
 	// bindConsensus rebinds the Gateway's consensus before Operators enroll.
 	bindConsensus func(t *testing.T, gateway *fixtures.GatewayFixture, identity *fixtures.ClientIdentity)
+	// dataOperators is the Data fleet size; the run freezes every member as
+	// its harness roster. Zero or one keeps the single Data Operator.
+	dataOperators int
+	// deployTargetHostname configures a local deploy target on EvalStack for
+	// operator_deploy tests without SSH.
+	deployTargetHostname string
 }
 
 // realStackAgentRun is a campaign initialized on the real eval stack, with the
@@ -213,7 +219,7 @@ type realStackAgentRun struct {
 	appClient      *harnessclient.Client
 	inference      realStackInference
 	residency      *evaluation.ProviderModelResidency
-	sentinel       *drive.Sentinel
+	sentinel       evaluation.RosterSentinel
 	persona        harnessclient.Persona
 	dataOperatorID string
 	dataSessionID  string
@@ -236,12 +242,20 @@ type realStackRunPlan struct {
 	request     func(req *evaluation.CampaignInitRequest, dataOperatorID string)
 }
 
+// triageAnswer is a well-formed Triage markdown answer with high confidence
+// on every label, as a scripted provider reply.
+func triageAnswer(complexity, intent, posture, summary string) string {
+	return "Complexity: " + complexity + "\nComplexity confidence: high\nIntent: " + intent + "\nIntent confidence: high\n" +
+		"Request posture: " + posture + "\nPosture confidence: high\nIntent summary: " + summary
+}
+
 func newRealStackAgentRun(t *testing.T, opts realStackOptions) *realStackAgentRun {
 	t.Helper()
 	ctx := t.Context()
 	stack := fixtures.NewEvalStack(t, fixtures.EvalStackOptions{
 		Posture: opts.posture, Replies: opts.replies, SharedRuntime: opts.shared,
 		Provenance: true, ModelTags: opts.modelTags, BindConsensus: opts.bindConsensus,
+		DataOperators: opts.dataOperators, DeployTargetHostname: opts.deployTargetHostname,
 	})
 
 	logger := testutil.NewTestLogger()
@@ -286,7 +300,13 @@ func newRealStackAgentRun(t *testing.T, opts realStackOptions) *realStackAgentRu
 	require.NoError(t, err)
 	operators, _, err := gateway.ListOperators(ctx)
 	require.NoError(t, err)
-	topology, err := evaluation.ResolveCampaignOperatorTopologyForDataOperator(operators, inferenceWorkload.OperatorSessionID, dataWorkload.OperatorID, nil)
+	fleet := evaluation.DataFleetSelection{OperatorIDs: []string{dataWorkload.OperatorID}}
+	for _, member := range stack.Fleet[1:] {
+		workload, err := member.Workload()
+		require.NoError(t, err)
+		fleet.OperatorIDs = append(fleet.OperatorIDs, workload.OperatorID)
+	}
+	topology, err := evaluation.ResolveCampaignOperatorTopology(operators, inferenceWorkload.OperatorSessionID, fleet, nil)
 	require.NoError(t, err)
 	topology, err = topology.WithAnchors(operators)
 	require.NoError(t, err)
@@ -358,15 +378,45 @@ func newRealStackAgentRun(t *testing.T, opts realStackOptions) *realStackAgentRu
 	}
 	store := evaluation.NewStore(evidenceFiles)
 	persona := harnessclient.Persona{ID: realStackPersonaID, CLISessionID: authContext.CLISessionID, UserID: authContext.UserID}
-	sentinel, err := drive.NewSentinel(gateway, persona, map[cases.Executor]cliop.Target{
-		cases.ExecutorOutbound: {OperatorID: dataWorkload.OperatorID, OperatorSessionID: dataWorkload.OperatorSessionID},
-	})
+	sentinel, err := drive.NewTargetSentinel(gateway, persona)
 	require.NoError(t, err)
 	inference := realStackInference{client: appClient, cliSessionID: persona.CLISessionID}
 	residency := newRealStackModelResidency(t, gateway, persona, inferenceWorkload.OperatorSessionID)
 	executor, err := evaluation.NewCampaignAgentExecutor(
 		inference, residency, evaluation.NewCommandLane(gateway, persona), sentinel, store, clock, newID)
 	require.NoError(t, err)
+	if opts.deployTargetHostname != "" {
+		bindClient := auth.NewEnrollmentClient(cfg, nil)
+		executor.WithDeployJoinerFactory(func(joinCtx context.Context) (evaluation.RosterDeployJoiner, error) {
+			httpClient, err := auth.BuildMTLSClient(fileSvc, cfg, 0)
+			if err != nil {
+				return nil, err
+			}
+			return evaluation.NewGatewayDeployJoiner(joinCtx, evaluation.GatewayDeployJoinerConfig{
+				HTTPClient:    httpClient,
+				BaseURL:       cfg.OperatorPublicURL(),
+				CLISessionID:  authContext.CLISessionID,
+				GatewayClient: gateway,
+				BoundSessions: func(ctx context.Context) ([]string, error) {
+					info, err := bindClient.SessionInfo(ctx, fileSvc)
+					if err != nil {
+						return nil, err
+					}
+					if len(info.BoundOperatorSessionIDs) > 0 {
+						return info.BoundOperatorSessionIDs, nil
+					}
+					if info.OperatorSessionID != "" {
+						return []string{info.OperatorSessionID}, nil
+					}
+					return nil, nil
+				},
+				BindSessions: func(ctx context.Context, sessionIDs []string) error {
+					_, err := bindClient.Bind(ctx, fileSvc, sessionIDs)
+					return err
+				},
+			})
+		})
+	}
 	controller := evaluation.NewCampaignController(store, executor, clock, newID)
 
 	env := &realStackAgentRun{
@@ -376,7 +426,7 @@ func newRealStackAgentRun(t *testing.T, opts realStackOptions) *realStackAgentRu
 		dataOperatorID: dataWorkload.OperatorID, dataSessionID: dataWorkload.OperatorSessionID,
 		catalog: truncated, artifacts: artifacts, topology: topology,
 		inferenceSessionID: inferenceWorkload.OperatorSessionID,
-		workingDirectory:   topology.DataWorkingDirectory,
+		workingDirectory:   topology.Fleet[0].WorkingDirectory,
 		attempts:           attempts,
 	}
 	repetitions := opts.repetitions
@@ -444,7 +494,7 @@ func (env *realStackAgentRun) startRun(t *testing.T, plan realStackRunPlan) {
 		ScenarioArtifacts:          env.artifacts,
 		RepetitionCount:            repetitions,
 		InferenceOperatorSessionID: env.inferenceSessionID,
-		DataOperatorSessionID:      env.dataSessionID,
+		DataRoster:                 env.topology.RosterBinding(),
 		// The rig's stack serves one scripted model, so it also judges.
 		Judge: variant,
 	}

@@ -57,6 +57,7 @@ export interface PublicFeedBootstrap {
   snapshot: PublicFeedSnapshot;
   source_freshness: CampaignFreshness;
   task_index: PublicTaskIndexEntry[];
+  detail_release_series: String[];
   recent_projections: unknown[];
   generated_at: string;
 }
@@ -212,6 +213,7 @@ export function isPublicFeedBootstrap(value: unknown): value is PublicFeedBootst
   if (!(isPublicFeedSnapshot(v.snapshot))) return false; /* snapshot */
   if (!(typeof v.source_freshness === 'string' && (CAMPAIGN_FRESHNESS_VALUES as readonly string[]).includes(v.source_freshness))) return false; /* source_freshness */
   if (!(Array.isArray(v.task_index) && v.task_index.every((x) => isPublicTaskIndexEntry(x)))) return false; /* task_index */
+  if (!(Array.isArray(v.detail_release_series) && v.detail_release_series.every((x) => typeof x === 'string'))) return false; /* detail_release_series */
   if (!(Array.isArray(v.recent_projections))) return false; /* recent_projections */
   if (!(typeof v.generated_at === 'string')) return false; /* generated_at */
   return true;

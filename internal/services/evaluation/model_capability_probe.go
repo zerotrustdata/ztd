@@ -28,7 +28,6 @@ func RequiredModelCapabilityKinds() []evalv1.ModelCapabilityKind {
 	return []evalv1.ModelCapabilityKind{
 		evalv1.ModelCapabilityKind_MODEL_CAPABILITY_KIND_COMPLETION,
 		evalv1.ModelCapabilityKind_MODEL_CAPABILITY_KIND_TOOL_CALLING,
-		evalv1.ModelCapabilityKind_MODEL_CAPABILITY_KIND_STRUCTURED_OUTPUT,
 		evalv1.ModelCapabilityKind_MODEL_CAPABILITY_KIND_THINKING,
 		evalv1.ModelCapabilityKind_MODEL_CAPABILITY_KIND_CONTEXT_LIMIT,
 	}
@@ -71,8 +70,6 @@ func (r *governedCapabilityProbeRunner) probeModelCapability(ctx context.Context
 		return r.probeCompletionCapability(ctx, variant)
 	case evalv1.ModelCapabilityKind_MODEL_CAPABILITY_KIND_TOOL_CALLING:
 		return r.probeToolCallingCapability(ctx, variant)
-	case evalv1.ModelCapabilityKind_MODEL_CAPABILITY_KIND_STRUCTURED_OUTPUT:
-		return r.probeStructuredOutputCapability(ctx, variant)
 	case evalv1.ModelCapabilityKind_MODEL_CAPABILITY_KIND_THINKING:
 		return r.probeThinkingCapability(ctx, variant)
 	case evalv1.ModelCapabilityKind_MODEL_CAPABILITY_KIND_CONTEXT_LIMIT:
@@ -134,29 +131,6 @@ func (r *governedCapabilityProbeRunner) probeToolCallingCapability(ctx context.C
 		return probeDispatchFailure(evalv1.ModelCapabilityKind_MODEL_CAPABILITY_KIND_TOOL_CALLING, "tool-call", err), nil
 	}
 	return toolCallingObservation(resp.GetResult()), nil
-}
-
-func (r *governedCapabilityProbeRunner) probeStructuredOutputCapability(ctx context.Context, variant *evalv1.ModelVariant) (*evalv1.ModelCapabilityObservation, error) {
-	req := r.baseProbeRequest(variant, "structured")
-	req.Prompt = `Return JSON with answer set to "capability-probe-json".`
-	req.ResponseFormat = ProbeStructuredResponseFormat()
-	resp, err := r.dispatchCapabilityProbe(ctx, req)
-	if err != nil {
-		//nolint:nilerr // intentional fallback: probe dispatch failure recorded as observation verdict
-		return probeDispatchFailure(evalv1.ModelCapabilityKind_MODEL_CAPABILITY_KIND_STRUCTURED_OUTPUT, "structured-output", err), nil
-	}
-	payload, ok := inferenceResultStructuredJSON(resp.GetResult())
-	if !ok {
-		return capabilityObservation(evalv1.ModelCapabilityKind_MODEL_CAPABILITY_KIND_STRUCTURED_OUTPUT, evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_FAIL, "structured-output probe returned non-JSON text"), nil
-	}
-	var decoded struct {
-		Answer string `json:"answer"`
-	}
-	if err := json.Unmarshal([]byte(payload), &decoded); err != nil || decoded.Answer != "capability-probe-json" {
-		//nolint:nilerr // intentional fallback: JSON decode failure recorded as observation verdict
-		return capabilityObservation(evalv1.ModelCapabilityKind_MODEL_CAPABILITY_KIND_STRUCTURED_OUTPUT, evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_FAIL, "structured-output probe returned invalid schema payload"), nil
-	}
-	return capabilityObservation(evalv1.ModelCapabilityKind_MODEL_CAPABILITY_KIND_STRUCTURED_OUTPUT, evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_PASS, "structured-output probe returned valid JSON"), nil
 }
 
 func (r *governedCapabilityProbeRunner) probeThinkingCapability(ctx context.Context, variant *evalv1.ModelVariant) (*evalv1.ModelCapabilityObservation, error) {
@@ -278,18 +252,4 @@ func inferenceResultHasThinking(result *operatorv1.InferenceResult) bool {
 		}
 	}
 	return false
-}
-
-func inferenceResultStructuredJSON(result *operatorv1.InferenceResult) (string, bool) {
-	if result == nil {
-		return "", false
-	}
-	text := extractStructuredJSONPayload(structuredResultText(result))
-	if text == "" {
-		return "", false
-	}
-	if json.Valid([]byte(text)) {
-		return text, true
-	}
-	return "", false
 }

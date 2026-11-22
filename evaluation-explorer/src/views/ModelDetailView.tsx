@@ -12,6 +12,7 @@ import { formationGroups } from './formations';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useActiveDatasetId, useSelectedRelease } from '../state/dataset';
 import { modelRecordKey, useStoreState } from '../state/store';
+import { isSummaryOnlyRun } from '../content/release';
 import { useRunBundles } from '../state/use-run-bundles';
 import type { RunRef } from '../state/load-runs-bounded';
 import { RUN_BUNDLE_CONCURRENCY } from '../constants';
@@ -146,10 +147,14 @@ export function ModelDetailView() {
     const datasetIds = new Set(versionSources.map((source) => source.dataset_id));
     return allEvaluations.filter((run) => datasetIds.has(run.dataset_id) && runUsesVariant(run, variantId));
   }, [allEvaluations, versionSources, variantId]);
+  // Summary-only runs publish no bundle, so only detail runs are loaded.
+  const detailSeries = useStoreState((state) => state.detailReleaseSeries);
+  const detailRuns = useMemo(() => variantRuns.filter((run) => !isSummaryOnlyRun(run, detailSeries)), [variantRuns, detailSeries]);
   const variantRunRefs = useMemo(
-    () => variantRuns.map((run) => ({ datasetId: run.dataset_id, runId: run.run_id })),
-    [variantRuns],
+    () => detailRuns.map((run) => ({ datasetId: run.dataset_id, runId: run.run_id })),
+    [detailRuns],
   );
+  const summaryOnlyRunCount = variantRuns.length - detailRuns.length;
   const recordedVersions = useMemo(() => {
     const versions = new Map<string, { digest?: string; dataset: string; role: ModelRole; datasets: Set<string> }>();
     for (const source of [...versionSources].sort((a, b) => b.observed_at.localeCompare(a.observed_at) || a.dataset_id.localeCompare(b.dataset_id))) {
@@ -460,6 +465,11 @@ export function ModelDetailView() {
             Rows include only assignments produced by this model. Failures and missing measurements remain visible beside the eligible pass-rate denominator.
           </p>
           <RunBundleProgress runs={variantRunRefs} />
+          {summaryOnlyRunCount > 0 ? (
+            <p className="panel-note" data-testid="summary-only-runs">
+              {summaryOnlyRunCount} older {summaryOnlyRunCount === 1 ? 'run is' : 'runs are'} published as summaries only; their assignment results are not loaded. Full results are published for {(detailSeries ?? []).join(', ') || 'no release series'}.
+            </p>
+          ) : null}
           {suiteRows.length === 0 ? (
             <p>No suite results for this model in the selected dataset.</p>
           ) : (

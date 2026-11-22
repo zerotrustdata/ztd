@@ -93,16 +93,7 @@ func isPublicFeedOutboxPublicationError(err error) bool {
 func (e *remoteGatewayCampaignFeedExporter) exportBatchOnce(records []evaluation.CampaignPublicFeedRecord) error {
 	batch := make([]models.PublicFeedRecord, len(records))
 	for index, record := range records {
-		recordType := record.RecordType
-		if recordType == "" {
-			recordType = models.PublicFeedRecordTypeProjection
-		}
-		batch[index] = models.PublicFeedRecord{
-			Sequence:    record.Sequence,
-			RecordType:  recordType,
-			RecordHash:  record.RecordHash,
-			RecordBytes: record.RecordBytes,
-		}
+		batch[index] = record.PublicFeedRecord()
 	}
 	body, err := e.client.Post(constants.APIPaths.PublicFeedBatches, batch)
 	if err != nil {
@@ -693,27 +684,28 @@ func PublishJSONLViaGateway(ctx context.Context, fileSvc fs.RuntimeFileService, 
 	}
 	nextSequence++
 
+	records := make([]evaluation.CampaignPublicFeedRecord, len(inputs))
+	for index, input := range inputs {
+		digest := sha256.Sum256([]byte(input.RecordBytes))
+		records[index] = evaluation.CampaignPublicFeedRecord{
+			RecordHash:  hex.EncodeToString(digest[:]),
+			RecordBytes: input.RecordBytes,
+		}
+	}
+	batches, err := evaluation.SplitCampaignFeedBatches(records)
+	if err != nil {
+		return 0, err
+	}
 	published := 0
-	for start := 0; start < len(inputs); start += constants.PublicFeedBatchMaxRecords {
-		end := start + constants.PublicFeedBatchMaxRecords
-		if end > len(inputs) {
-			end = len(inputs)
+	for _, batch := range batches {
+		for index := range batch {
+			batch[index].Sequence = nextSequence + int64(index)
 		}
-		chunk := inputs[start:end]
-		records := make([]evaluation.CampaignPublicFeedRecord, len(chunk))
-		for index, input := range chunk {
-			digest := sha256.Sum256([]byte(input.RecordBytes))
-			records[index] = evaluation.CampaignPublicFeedRecord{
-				Sequence:    nextSequence + int64(index),
-				RecordHash:  hex.EncodeToString(digest[:]),
-				RecordBytes: input.RecordBytes,
-			}
-		}
-		if err := exporter.ExportBatch(ctx, records); err != nil {
+		if err := exporter.ExportBatch(ctx, batch); err != nil {
 			return published, err
 		}
-		published += len(records)
-		nextSequence = records[len(records)-1].Sequence + 1
+		published += len(batch)
+		nextSequence = batch[len(batch)-1].Sequence + 1
 	}
 	return published, nil
 }

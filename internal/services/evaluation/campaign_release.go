@@ -23,12 +23,12 @@ type ReleaseBasis string
 
 const (
 	// ReleaseBasisRecorded is the release bound into campaign_digest at freeze time.
-	ReleaseBasisRecorded ReleaseBasis = "recorded"
+	ReleaseBasisRecorded ReleaseBasis = constants.ReleaseBasisRecorded
 	// ReleaseBasisAsserted is an operator tag on a campaign frozen before
 	// releases were recorded. It is not covered by the digest.
-	ReleaseBasisAsserted ReleaseBasis = "asserted"
+	ReleaseBasisAsserted ReleaseBasis = constants.ReleaseBasisAsserted
 	// ReleaseBasisUnknown means neither a recorded release nor a tag exists.
-	ReleaseBasisUnknown ReleaseBasis = "unknown"
+	ReleaseBasisUnknown ReleaseBasis = constants.ReleaseBasisUnknown
 )
 
 // CampaignReleaseTag is the operator-asserted release of one campaign frozen

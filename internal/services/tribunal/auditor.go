@@ -20,15 +20,8 @@ import (
 )
 
 // auditorMaxAttempts bounds the Auditor's answers before the deliberation
-// fails closed.
+// fails closed: one revision L1 blocks is answered with its violations once.
 const auditorMaxAttempts = 2
-
-type auditorAnswer struct {
-	Verdict          string             `json:"verdict"`
-	SwapToCluster    string             `json:"swap_to_cluster"`
-	RevisedArguments *authoredArguments `json:"revised_arguments"`
-	Rationale        string             `json:"rationale"`
-}
 
 // auditClusters labels the winner cluster_a and every other cluster after it
 // in vote order, as the Auditor sees them.
@@ -80,12 +73,12 @@ func auditorPrompt(req Request, v Vote, clusters []Cluster) (string, error) {
 	fmt.Fprintf(&b, "\nVoting mode: %s\n\n<clusters>\n", mode)
 	for _, cluster := range clusters {
 		if req.Governance != nil {
-			fmt.Fprintf(&b, "[%s]\n%s\n", cluster.ID, cluster.Arguments.CanonicalJSON())
+			fmt.Fprintf(&b, "[%s]\n%s\n", cluster.ID, proposedArguments(cluster.Arguments))
 		} else {
-			fmt.Fprintf(&b, "[%s] (support: %d)\n%s\n", cluster.ID, len(cluster.Members), cluster.Arguments.CanonicalJSON())
+			fmt.Fprintf(&b, "[%s] (support: %d)\n%s\n", cluster.ID, len(cluster.Members), proposedArguments(cluster.Arguments))
 		}
 	}
-	b.WriteString("</clusters>\n\nOrchestration sets timeout and working_dir; they are never part of revised_arguments.\nGive your verdict on cluster_a.")
+	b.WriteString("</clusters>\n\nOrchestration sets timeout and working_dir; they are never part of a revised Command or Arguments.\nGive your verdict on cluster_a.")
 	if req.Governance != nil {
 		g := req.Governance
 		fmt.Fprintf(&b, "\n\n<governance_context>\nActive L1 doctrine bundle: %s (version: %s).\n", g.DoctrineBundleHash, g.DoctrineBundleVersion)
@@ -127,18 +120,17 @@ func auditorPrompt(req Request, v Vote, clusters []Cluster) (string, error) {
 
 // audit asks the Auditor for a verdict on the vote winner. The verdict must
 // fit the voting mode: SWAP names a known cluster other than the winner and
-// is not allowed for a unanimous panel, and REVISE carries a non-empty
-// command. Every verdict's arguments must pass the active L1 doctrine; a
-// blocked revision receives feedback for another attempt.
-// After auditorMaxAttempts invalid or blocked answers the audit fails closed
-// with Failure set; only an inference failure returns an error.
+// is not allowed for a unanimous panel, and REVISE carries a complete command
+// and argument list. An invalid answer fails the audit closed at once, with
+// Failure set and no retry. Every verdict's arguments must pass the active L1
+// doctrine; a blocked revision receives feedback for another attempt, up to
+// auditorMaxAttempts. Only an inference failure returns an error.
 func audit(ctx context.Context, cfg Config, req Request, v Vote) (*Audit, error) {
 	clusters := auditClusters(v)
 	prompt, err := auditorPrompt(req, v, clusters)
 	if err != nil {
 		return nil, err
 	}
-	schema := auditorJSONSchema(swapAlternatives(v, clusters))
 	system, err := personaSystemPrompt(cfg.Personas, PersonaAuditor)
 	if err != nil {
 		return nil, err
@@ -148,67 +140,72 @@ func audit(ctx context.Context, cfg Config, req Request, v Vote) (*Audit, error)
 		if err := ctx.Err(); err != nil {
 			return nil, fmt.Errorf("tribunal: auditor attempt %d: %w", attempt, err)
 		}
-		text, err := cfg.Inferer.Infer(ctx, Call{Stage: StageAudit, Persona: PersonaAuditor, Round: attempt, System: system, User: prompt, JSONSchema: schema})
+		reply, err := cfg.Inferer.Infer(ctx, Call{Stage: StageAudit, Persona: PersonaAuditor, Round: attempt, System: system, User: prompt})
 		if err != nil {
 			return nil, fmt.Errorf("tribunal: auditor attempt %d: %w", attempt, err)
 		}
-		result, reason := auditVerdict(text, v, clusters, req)
-		if result != nil {
-			reason = doctrineFeedback(cfg.Doctrine, result.Arguments)
-			if reason == "" {
-				return result, nil
-			}
+		result, reason := auditVerdict(reply, v, clusters, req)
+		if result == nil {
+			failure = reason
+			break
 		}
-		prompt += "\n\nYour previous Auditor answer was rejected: " + reason + "\nReturn a valid Auditor verdict with allowed arguments that satisfies the response schema."
-		failure = reason
+		failure = doctrineFeedback(cfg.Doctrine, result.Arguments)
+		if failure == "" {
+			return result, nil
+		}
+		prompt += "\n\nYour previous Auditor verdict was rejected: " + failure + "\nReturn a valid Auditor verdict with allowed arguments."
 	}
 	return &Audit{Verdict: evalv1.AgentReviewVerdict_AGENT_REVIEW_VERDICT_UNSPECIFIED, Failure: failure}, nil
 }
 
-// auditVerdict validates one Auditor answer, returning the reason it is
-// invalid when it does not fit the vote.
-func auditVerdict(text string, v Vote, clusters []Cluster, req Request) (*Audit, string) {
-	var answer auditorAnswer
-	if err := decodeAuthoringAnswer(text, auditorJSONSchema(swapAlternatives(v, clusters)), &answer); err != nil {
+// auditVerdict validates one Auditor answer (auditorContract), returning the
+// reason it is invalid when it does not fit the vote.
+func auditVerdict(reply Reply, v Vote, clusters []Cluster, req Request) (*Audit, string) {
+	answer, err := auditorContract.Parse(reply.Text)
+	if err != nil {
+		return nil, answerInvalid(err).Error()
+	}
+	rawRationale, _ := answer.Text(labelRationale)
+	rationale, err := authoredText("rationale", rawRationale)
+	if err != nil {
 		return nil, err.Error()
 	}
-	rationale := strings.TrimSpace(answer.Rationale)
-	swap := strings.ToLower(strings.TrimSpace(answer.SwapToCluster))
-	var revised models.RunShellCommandRequest
-	if answer.RevisedArguments != nil && models.ValidExecutableName(answer.RevisedArguments.Command) {
-		revised = models.RunShellCommandRequest{Command: answer.RevisedArguments.Command, Args: answer.RevisedArguments.Args, Timeout: req.TimeoutSeconds, WorkingDir: req.WorkingDirectory}
-	}
-	hasRevision := answer.RevisedArguments != nil
-	switch strings.ToUpper(strings.TrimSpace(answer.Verdict)) {
+	swap, _ := answer.Keyword(labelSwapToCluster)
+	hasSwap := answer.Has(labelSwapToCluster)
+	hasRevision := answer.Has(labelCommand) || answer.Has(labelArguments)
+	verdict, _ := answer.Keyword(labelVerdict)
+	switch strings.ToUpper(verdict) {
 	case "APPROVE":
-		if swap != "" || hasRevision {
+		if hasSwap || hasRevision {
 			return nil, "APPROVE carries a swap or revision"
 		}
 		return &Audit{Verdict: evalv1.AgentReviewVerdict_AGENT_REVIEW_VERDICT_APPROVE, Arguments: v.Winner, Rationale: rationale}, ""
 	case "REVISE":
-		if !hasRevision || revised.Command == "" {
-			return nil, "REVISE carries no valid revised_arguments"
+		if hasSwap {
+			return nil, "REVISE carries a Swap to cluster"
 		}
-		if swap != "" {
-			return nil, "REVISE carries a swap_to_cluster"
+		revised, err := authoredArgumentsFrom(answer, reply.FinishReason)
+		if err != nil {
+			return nil, "REVISE carries no valid Command and Arguments: " + err.Error()
 		}
-		return &Audit{Verdict: evalv1.AgentReviewVerdict_AGENT_REVIEW_VERDICT_REVISE, Arguments: revised, Rationale: rationale}, ""
+		return &Audit{Verdict: evalv1.AgentReviewVerdict_AGENT_REVIEW_VERDICT_REVISE, Rationale: rationale,
+			Arguments: models.RunShellCommandRequest{Command: revised.Command, Args: revised.Args, Timeout: req.TimeoutSeconds, WorkingDir: req.WorkingDirectory}}, ""
 	case "SWAP":
 		if v.Unanimous() {
 			return nil, "SWAP is not allowed for a unanimous panel"
 		}
 		if hasRevision {
-			return nil, "SWAP carries revised_arguments"
+			return nil, "SWAP carries a revision"
 		}
-		if len(clusters) > 1 {
+		if len(swapAlternatives(v, clusters)) > 0 {
 			for _, cluster := range clusters[1:] {
 				if cluster.ID == swap {
 					return &Audit{Verdict: evalv1.AgentReviewVerdict_AGENT_REVIEW_VERDICT_SWAP, Arguments: cluster.Arguments, Rationale: rationale}, ""
 				}
 			}
 		}
-		return nil, fmt.Sprintf("SWAP names no alternative cluster %q", answer.SwapToCluster)
+		return nil, fmt.Sprintf("SWAP names no alternative cluster %q", swap)
 	default:
-		return nil, fmt.Sprintf("unknown verdict %q", answer.Verdict)
+		return nil, fmt.Sprintf("unknown verdict %q", verdict)
 	}
 }

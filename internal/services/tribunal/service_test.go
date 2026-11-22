@@ -138,9 +138,9 @@ func TestDeliberateApproved(t *testing.T) {
 			MemberAxiom: "ss -tlpn", MemberConcord: "ss -tlpn", MemberVariance: "ss -tlpn", MemberPragma: "netstat -tlpn", MemberNemesis: "netstat -tlpn",
 		}),
 		marshal: lowRisk,
-		audit:   []string{approveSplit},
+		audit:   []string{approve},
 	}
-	service, err := NewService(dispatcher, governance.NewL1Doctrine())
+	service, err := NewService(dispatcher, governance.NewL1Doctrine(), admittedPublishMargin)
 	require.NoError(t, err)
 	result, err := service.Deliberate(context.Background(), intentRequest(template))
 	require.NoError(t, err)
@@ -167,21 +167,20 @@ func TestDeliberateApproved(t *testing.T) {
 		assert.Contains(t, messageText(request, operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER), testRequest)
 
 		var stage tribunalv1.TribunalStage
-		var persona, schema string
+		var persona string
 		system := messageText(request, operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_SYSTEM)
 		switch {
 		case i < len(AllMembers):
-			stage, persona, schema = tribunalv1.TribunalStage_TRIBUNAL_STAGE_GENERATE, string(AllMembers[i]), generationJSONSchema
+			stage, persona = tribunalv1.TribunalStage_TRIBUNAL_STAGE_GENERATE, string(AllMembers[i])
 			assert.Equal(t, testPersonaPrompt(string(AllMembers[i])), system)
 		case i == len(AllMembers):
-			stage, persona, schema = tribunalv1.TribunalStage_TRIBUNAL_STAGE_MARSHAL, PersonaMarshal, marshalJSONSchema
+			stage, persona = tribunalv1.TribunalStage_TRIBUNAL_STAGE_MARSHAL, PersonaMarshal
 			assert.Equal(t, testPersonaPrompt(PersonaMarshal), system)
 		default:
-			stage, persona, schema = tribunalv1.TribunalStage_TRIBUNAL_STAGE_AUDIT, PersonaAuditor, auditorJSONSchema([]string{"cluster_b"})
+			stage, persona = tribunalv1.TribunalStage_TRIBUNAL_STAGE_AUDIT, PersonaAuditor
 			assert.Equal(t, testPersonaPrompt(PersonaAuditor), system)
 		}
-		assert.Equal(t, constants.MediaTypeJSON, request.GetResponseFormat().GetMediaType())
-		assert.Equal(t, schema, request.GetResponseFormat().GetJsonSchema())
+		assert.Nil(t, request.GetResponseFormat(), "a model answer is markdown; no request carries a response schema")
 		assert.Equal(t, stage, calls[i].GetStage())
 		assert.Equal(t, persona, calls[i].GetPersona())
 		assert.Equal(t, uint32(1), calls[i].GetRound())
@@ -203,7 +202,7 @@ func TestDeliberateDispatchesEachPersonaOnItsStageTemplate(t *testing.T) {
 		generate: proposals(map[Member]string{MemberAxiom: "ss -l", MemberConcord: "ss -l", MemberVariance: "ss -l", MemberPragma: "ss -l", MemberNemesis: "ss -l"}),
 		marshal:  lowRisk, audit: []string{approve},
 	}
-	service, err := NewService(dispatcher, governance.NewL1Doctrine())
+	service, err := NewService(dispatcher, governance.NewL1Doctrine(), admittedPublishMargin)
 	require.NoError(t, err)
 	_, err = service.Deliberate(context.Background(), request)
 	require.NoError(t, err)
@@ -229,7 +228,7 @@ func TestDeliberateMemberFailure(t *testing.T) {
 				audit:    []string{approve},
 				fail:     stage,
 			}
-			service, err := NewService(dispatcher, governance.NewL1Doctrine())
+			service, err := NewService(dispatcher, governance.NewL1Doctrine(), admittedPublishMargin)
 			require.NoError(t, err)
 			result, err := service.Deliberate(context.Background(), intentRequest(memberTemplate()))
 			require.NoError(t, err)
@@ -252,10 +251,10 @@ func TestDeliberateMemberFailure(t *testing.T) {
 func TestDeliberateBlocked(t *testing.T) {
 	dispatcher := &fakeMemberDispatcher{
 		generate: proposals(map[Member]string{MemberAxiom: "rm ./build/file", MemberConcord: "rm ./build/file", MemberVariance: "x", MemberPragma: "y", MemberNemesis: "z"}),
-		marshal:  `{"risk": "HIGH", "rationale": "deletes /", "feedback": "scope the path"}`,
+		marshal:  "Risk: HIGH\nRationale: deletes /\nFeedback: scope the path",
 		audit:    []string{approve},
 	}
-	service, err := NewService(dispatcher, governance.NewL1Doctrine())
+	service, err := NewService(dispatcher, governance.NewL1Doctrine(), admittedPublishMargin)
 	require.NoError(t, err)
 	result, err := service.Deliberate(context.Background(), intentRequest(memberTemplate()))
 	require.NoError(t, err)
@@ -274,7 +273,7 @@ func TestDeliberateAuditFailed(t *testing.T) {
 		marshal:  lowRisk,
 		audit:    []string{"looks fine"},
 	}
-	service, err := NewService(dispatcher, governance.NewL1Doctrine())
+	service, err := NewService(dispatcher, governance.NewL1Doctrine(), admittedPublishMargin)
 	require.NoError(t, err)
 	result, err := service.Deliberate(context.Background(), intentRequest(memberTemplate()))
 	require.NoError(t, err)
@@ -282,8 +281,8 @@ func TestDeliberateAuditFailed(t *testing.T) {
 	assert.Empty(t, result.GetArguments().GetCommand())
 	assert.NotEmpty(t, result.GetAuditFailure())
 	assert.Empty(t, result.GetRiskRationale())
-	// The Auditor gets auditorMaxAttempts answers before the audit fails closed.
-	assert.Len(t, result.GetMemberCalls(), len(AllMembers)+1+auditorMaxAttempts)
+	// An invalid Auditor answer fails the audit closed with no retry.
+	assert.Len(t, result.GetMemberCalls(), len(AllMembers)+2)
 }
 
 func TestValidateIntentRequest(t *testing.T) {

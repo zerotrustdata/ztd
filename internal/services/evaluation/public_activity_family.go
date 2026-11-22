@@ -122,6 +122,33 @@ func publicGovernedActionActivityObserved(records []*evalv1.PublicGovernedAction
 	}
 }
 
+// withPerCallActivityOverRecordBound returns a copy of projection whose
+// per-tool-call activity families (tool calls, policy decisions, and governed
+// actions) that hold records are unavailable under record_bound_exceeded, and
+// whether any family changed. Each family is omitted whole, never truncated.
+func withPerCallActivityOverRecordBound(projection *evalv1.PublicAssignmentResultProjection) (*evalv1.PublicAssignmentResultProjection, bool) {
+	summary := projection.GetActivitySummary()
+	if len(summary.GetToolCalls().GetRecords()) == 0 && len(summary.GetPolicyDecisions().GetRecords()) == 0 && len(summary.GetGovernedActions().GetRecords()) == 0 {
+		return projection, false
+	}
+	reason := evalv1.PublicUnavailableReason_PUBLIC_UNAVAILABLE_REASON_RECORD_BOUND_EXCEEDED
+	bounded, ok := proto.Clone(projection).(*evalv1.PublicAssignmentResultProjection)
+	if !ok {
+		return projection, false
+	}
+	activity := bounded.GetActivitySummary()
+	if len(activity.GetToolCalls().GetRecords()) > 0 {
+		activity.ToolCalls = publicToolCallActivityUnavailable(reason)
+	}
+	if len(activity.GetPolicyDecisions().GetRecords()) > 0 {
+		activity.PolicyDecisions = publicPolicyActivityUnavailable(reason)
+	}
+	if len(activity.GetGovernedActions().GetRecords()) > 0 {
+		activity.GovernedActions = publicGovernedActionActivityUnavailable(reason)
+	}
+	return bounded, true
+}
+
 func marshalPublicActivityFamilyWire(family proto.Message) (json.RawMessage, error) {
 	if family == nil {
 		return nil, fmt.Errorf("evaluation: marshal public activity family wire: %w", constants.ErrMissingRequiredField)

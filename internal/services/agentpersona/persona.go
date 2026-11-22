@@ -83,7 +83,10 @@ func (p Persona) VoteSystemPrompt() string {
 	var b strings.Builder
 	b.WriteString(constants.AgentSecurityPrompt)
 	writeSection(&b, "role", p.Role)
-	writeSection(&b, "output_contract", `Answer with exactly one JSON object {"decision":"approve"|"deny","reason":"<one sentence>"}, with no explanation or markdown.`)
+	writeSection(&b, "output_contract", `Answer with two labeled lines, Decision first:
+Decision: <approve or deny>
+Reason: <reason>
+Decision is approve or deny. Reason is one sentence, in your own words, that explains the decision for this specific action.`)
 	writeSection(&b, "identity", p.Identity)
 	writeSection(&b, "purpose", p.VotePurpose)
 	return b.String()

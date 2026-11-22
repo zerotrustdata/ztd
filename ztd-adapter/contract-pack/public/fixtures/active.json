@@ -1,5 +1,6 @@
 {
   "bootstrap": {
+    "detail_release_series": [],
     "generated_at": "2026-09-13T00:00:00Z",
     "protocol_version": "1.0.0",
     "recent_projections": [
@@ -11,7 +12,7 @@
         "source_freshness": "active"
       }
     ],
-    "schema_version": "2.0.0",
+    "schema_version": "2.1.0",
     "snapshot": {
       "batch_count": 1,
       "feed_chain_hash": "69d47339491254da1aafb3ed9783eb00e374f049884b9371735efe543f0d5466",

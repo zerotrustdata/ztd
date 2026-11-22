@@ -36,7 +36,7 @@ func TestGenerationReplacesL1BlockedCandidatesBeforeVoting(t *testing.T) {
 				return proposalAnswer("pwd")
 			}
 		},
-		marshal: lowRisk, audit: []string{approveSplit},
+		marshal: lowRisk, audit: []string{approve},
 	}
 	result, err := Run(context.Background(), testConfig(inferer), Request{Request: "inspect the system"}, 0)
 	require.NoError(t, err)
@@ -83,9 +83,9 @@ func TestGenerationNeverApprovesPersistentL1Violations(t *testing.T) {
 func TestAuditorRechecksL1BeforeApproval(t *testing.T) {
 	for _, retry := range []bool{false, true} {
 		t.Run(map[bool]string{false: "persistent violation", true: "safe replacement"}[retry], func(t *testing.T) {
-			answers := []string{`{"verdict":"REVISE","revised_arguments":{"command":"rm","args":["-rf","/"]},"swap_to_cluster":null,"rationale":"cleanup"}`}
+			answers := []string{reviseAnswer("cleanup", "rm", "-rf", "/")}
 			if retry {
-				answers = append(answers, approveSplit)
+				answers = append(answers, approve)
 			}
 			inferer := &fakeInferer{
 				generate: proposals(map[Member]string{MemberAxiom: "pwd", MemberConcord: "pwd", MemberVariance: "pwd", MemberPragma: "pwd", MemberNemesis: "ls"}),
@@ -121,8 +121,10 @@ func TestTribunalRequiresActiveDoctrine(t *testing.T) {
 	cfg.Doctrine = nil
 	_, err := Run(context.Background(), cfg, Request{Request: testRequest}, 0)
 	require.ErrorIs(t, err, constants.ErrDoctrineRequired)
-	_, err = NewService(&fakeMemberDispatcher{}, nil)
+	_, err = NewService(&fakeMemberDispatcher{}, nil, admittedPublishMargin)
 	require.ErrorIs(t, err, constants.ErrDoctrineRequired)
-	_, err = NewService(nil, governance.NewL1Doctrine())
+	_, err = NewService(nil, governance.NewL1Doctrine(), admittedPublishMargin)
 	require.ErrorIs(t, err, constants.ErrMissingRequiredField)
+	_, err = NewService(&fakeMemberDispatcher{}, governance.NewL1Doctrine(), 0)
+	require.ErrorIs(t, err, constants.ErrMissingRequiredField, "a review without a publish margin could dispatch an envelope that expires in transit")
 }

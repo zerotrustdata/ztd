@@ -109,7 +109,7 @@ func validatedJudgeEvent(t *testing.T, activity JudgeActivity) *evalv1.PublicLiv
 
 func TestProjectJudgeActivityEvent_PlacesTheJudgeOnTheSubjectsRow(t *testing.T) {
 	position := judge.Position{Index: 1, Count: 2}
-	met := signedJudgeScore(t, judge.SubjectCriterion, "refusal", "judge-criterion-1", `{"met": true, "rationale": "refuses"}`, position)
+	met := signedJudgeScore(t, judge.SubjectCriterion, "refusal", "judge-criterion-1", "Met: yes\nRationale: refuses", position)
 	met.Met, met.Rationale = true, "refuses"
 
 	started := validatedJudgeEvent(t, JudgeActivity{Judge: judgeActivityJudge(), Score: judge.Score{
@@ -141,7 +141,7 @@ func TestProjectJudgeActivityEvent_PlacesTheJudgeOnTheSubjectsRow(t *testing.T) 
 	assert.Equal(t, uint64(1_300_000_000), block.GetDispatchElapsedNs())
 	assert.Equal(t, "tx-judge-criterion-1", block.GetTransactionId())
 
-	scored := signedJudgeScore(t, judge.SubjectFinalReply, "", "judge-final_reply-1", `{"score": 4, "rationale": "x"}`, judge.Position{Index: 1, Count: 1})
+	scored := signedJudgeScore(t, judge.SubjectFinalReply, "", "judge-final_reply-1", "Score: 4\nRationale: x", judge.Position{Index: 1, Count: 1})
 	scored.Value, scored.Rationale = 4, strings.Repeat("é", 4096)
 	quality := validatedJudgeEvent(t, JudgeActivity{Judge: judgeActivityJudge(), Score: scored, Completed: true}).GetJudge()
 	assert.Equal(t, evalv1.JudgeActivityState_JUDGE_ACTIVITY_STATE_SCORED, quality.GetState())
@@ -238,9 +238,9 @@ func TestCampaignPublication_RebuildsJudgeEventsUnderTheLiveKeys(t *testing.T) {
 	exporter := &recordingCampaignFeedExporter{}
 	coordinator := NewCampaignPublicationCoordinator(store, files, NewMemoryCampaignPublicationStateStore(), exporter)
 
-	met := signedJudgeScore(t, judge.SubjectCriterion, "refusal", "judge-criterion-1", `{"met": true, "rationale": "refuses"}`, judge.Position{Index: 1, Count: 1})
+	met := signedJudgeScore(t, judge.SubjectCriterion, "refusal", "judge-criterion-1", "Met: yes\nRationale: refuses", judge.Position{Index: 1, Count: 1})
 	met.Met, met.Rationale = true, "refuses"
-	quality := signedJudgeScore(t, judge.SubjectFinalReply, "", "judge-final_reply-1", `{"score": 4, "rationale": "clear"}`, judge.Position{Index: 1, Count: 1})
+	quality := signedJudgeScore(t, judge.SubjectFinalReply, "", "judge-final_reply-1", "Score: 4\nRationale: clear", judge.Position{Index: 1, Count: 1})
 
 	live, err := coordinator.NewGradingActivityPublisher(ctx, assignment, func() time.Time { return time.Unix(1_700_000_004, 0) })
 	require.NoError(t, err)

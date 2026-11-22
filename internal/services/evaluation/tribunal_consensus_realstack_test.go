@@ -43,7 +43,7 @@ import (
 )
 
 // tribunalConsensusVoteAnswer is the only vote answer shape the decoder accepts as approve.
-const tribunalConsensusVoteAnswer = `{"decision":"approve","reason":"ok"}`
+const tribunalConsensusVoteAnswer = "Decision: approve\nReason: ok"
 
 // tribunalConsensusQuorum is the approval count the Tribunal binding requires.
 const tribunalConsensusQuorum = 3
@@ -243,7 +243,7 @@ func TestTribunalConsensusRealStack_SharedRuntimeTraceClaimsVoteReceipts(t *test
 			votes := tribunalConsensusVotes(len(tribunal.AllMembers))
 			if !approved {
 				for i := range votes {
-					votes[i].Content = `{"decision":"deny","reason":"not approved"}`
+					votes[i].Content = "Decision: deny\nReason: not approved"
 				}
 			}
 			replies = append(replies, votes...)
@@ -270,7 +270,7 @@ func TestTribunalConsensusRealStack_SharedRuntimeTraceClaimsVoteReceipts(t *test
 			require.Len(t, inferences, len(tribunal.AllMembers))
 			for _, vote := range inferences {
 				require.NotNil(t, vote.GetReceipt())
-				assert.Equal(t, trace.Data.Anchor.GetKeyId(), vote.GetReceipt().GetSignerKeyId())
+				assert.Equal(t, trace.Roster[0].Runtime.Anchor.GetKeyId(), vote.GetReceipt().GetSignerKeyId())
 				assert.Equal(t, trace.ToolCalls[0].TransactionID, vote.GetSubjectTransactionId())
 				local := tribunalVerifyLocalReceipt(t, env, vote.GetReceipt())
 				assert.True(t, proto.Equal(local.EventReceipt, vote.GetReceipt()), "vote receipt must match the authoritative local record")

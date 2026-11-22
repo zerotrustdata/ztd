@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { isLiveBundleRun, loadRunAssignments, retainRuns, RunBundleError, startLiveBundleReload } from './run-bundles';
 import { loadRunsBounded, type RunLoader, type RunRef } from './load-runs-bounded';
 import { evalStore, useStoreState } from './store';
+import { isSummaryOnlyRun } from '../content/release';
 
 export interface RunBundlesProgress {
   /** Runs whose bundle loaded or needed no bundle. */
@@ -33,12 +34,13 @@ function runsFromKey(key: string): RunRef[] {
   });
 }
 
-/** What each run's load depends on, so the load runs again when a summary arrives, names a bundle, or settles. */
+/** What each run's load depends on, so the load runs again when a summary arrives, names a bundle, settles, or leaves the detail series. */
 function runSummariesKey(runs: RunRef[]): string {
   return JSON.stringify(
     runs.map((run) => {
       const summary = evalStore.getEvaluation(run.datasetId, run.runId);
-      return [summary?.assignment_bundle_sha256 ?? null, summary?.lifecycle_state ?? null];
+      const summaryOnly = summary !== undefined && isSummaryOnlyRun(summary, evalStore.getState().detailReleaseSeries);
+      return [summary?.assignment_bundle_sha256 ?? null, summary?.lifecycle_state ?? null, summaryOnly];
     }),
   );
 }
@@ -82,7 +84,10 @@ export function useRunBundles(runs: RunRef[], concurrency: number): RunBundlesPr
       );
       setProgress({ key, loaded: stableRuns.length - failures.length, failures });
     });
-    const liveRuns = stableRuns.filter((run) => isLiveBundleRun(evalStore.getEvaluation(run.datasetId, run.runId)));
+    const liveRuns = stableRuns.filter((run) => {
+      const summary = evalStore.getEvaluation(run.datasetId, run.runId);
+      return summary !== undefined && isLiveBundleRun(summary) && !isSummaryOnlyRun(summary, evalStore.getState().detailReleaseSeries);
+    });
     const stopReload = liveRuns.length > 0 ? startLiveBundleReload(() => void loadRunsBounded(liveRuns, concurrency)) : undefined;
     return () => {
       active = false;
