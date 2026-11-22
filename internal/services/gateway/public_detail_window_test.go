@@ -18,7 +18,7 @@ import (
 func detailWindowTestSummary(t *testing.T, sequence int64, runID, release, basis string) models.PublicFeedRecord {
 	t.Helper()
 	body, err := json.Marshal(map[string]string{
-		"kind":           publicEvaluationSummaryKind,
+		"kind":           constants.ExplorerKindEvaluationSummary,
 		"dataset_id":     campaignMirrorDatasetID(runID),
 		"run_id":         runID,
 		"release":        release,
@@ -68,7 +68,7 @@ func TestBuildPublicDetailWindowUnknownReleaseIsSummaryOnly(t *testing.T) {
 func TestPublicDetailWindowCarriesOnlySummariesOfSummaryOnlyRuns(t *testing.T) {
 	old := campaignMirrorDatasetID("run-old")
 	window := publicDetailWindow{series: []string{"v1.11.x"}, summaryOnlyDatasets: map[string]bool{old: true}, summaryOnlyRuns: map[string]bool{"run-old": true}}
-	for _, kind := range []string{publicSnapshotCatalogKind, publicEvaluationSummaryKind, publicSnapshotModelSummaryKind, publicSnapshotSuiteSummaryKind} {
+	for _, kind := range []string{constants.ExplorerKindCatalogSnapshot, constants.ExplorerKindEvaluationSummary, constants.ExplorerKindModelSummary, constants.ExplorerKindSuiteSummary} {
 		assert.True(t, window.carries(publicSnapshotIdentity{Kind: kind, DatasetID: old}, false), kind)
 	}
 	for _, kind := range []string{"PublicAssignmentLifecycleRecord", publicSnapshotAssignmentResultKind, "methodology_snapshot"} {

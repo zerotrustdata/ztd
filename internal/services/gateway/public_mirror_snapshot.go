@@ -34,10 +34,6 @@ type publicSnapshotIdentity struct {
 	Record       json.RawMessage `json:"record"`
 }
 
-// publicSnapshotCatalogKind is the kind of the record that marks a dataset as
-// published in the current read model.
-const publicSnapshotCatalogKind = "catalog_snapshot"
-
 // publicSnapshotAssignmentResultKind is the identity kind of a versioned
 // assignment result projection. Those rows are served per run, not in bootstrap.
 const publicSnapshotAssignmentResultKind = "PublicAssignmentResultProjection"
@@ -215,7 +211,7 @@ func updatePublicSnapshot(ctx context.Context, tx *sql.Tx, batch models.PublicFe
 // snapshot of datasetID. It seeks the record key prefix that
 // parseSnapshotRecordIdentity writes, so it costs one index lookup.
 func (s *PublicMirrorStore) snapshotDatasetPresent(ctx context.Context, sourceID, datasetID string) (bool, error) {
-	encoded, err := json.Marshal([]string{publicSnapshotCatalogKind, datasetID})
+	encoded, err := json.Marshal([]string{constants.ExplorerKindCatalogSnapshot, datasetID})
 	if err != nil {
 		return false, fmt.Errorf("mirror snapshot: encode dataset key: %w", err)
 	}

@@ -20,10 +20,8 @@ import (
 	"github.com/zerotrustdata/ztd/internal/models"
 )
 
-const campaignMirrorDatasetPrefix = "ds-live-"
-
 func campaignMirrorDatasetID(runID string) string {
-	return campaignMirrorDatasetPrefix + runID
+	return constants.PublicLiveDatasetPrefix + runID
 }
 
 func mirrorProjectionMatchesCampaignRun(item models.PublicFeedObject, runID string) bool {
@@ -65,10 +63,10 @@ func mirrorProjectionWithdrawn(withdrawn map[string]bool, item models.PublicFeed
 		return true
 	}
 	for withdrawnDatasetID := range withdrawn {
-		if !strings.HasPrefix(withdrawnDatasetID, campaignMirrorDatasetPrefix) {
+		if !strings.HasPrefix(withdrawnDatasetID, constants.PublicLiveDatasetPrefix) {
 			continue
 		}
-		runID := strings.TrimPrefix(withdrawnDatasetID, campaignMirrorDatasetPrefix)
+		runID := strings.TrimPrefix(withdrawnDatasetID, constants.PublicLiveDatasetPrefix)
 		if mirrorProjectionMatchesCampaignRun(item, runID) {
 			return true
 		}

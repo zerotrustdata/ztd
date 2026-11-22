@@ -303,3 +303,52 @@ func TestPublicSpectatorRuntime_MissingBucketCredentialsStillStarts(t *testing.T
 func ptrTo[T any](value T) *T {
 	return &value
 }
+
+// A newer release series moves the detail window without changing the proof
+// root, and the next sync still deletes the bundles of the series that left it.
+func TestBucketPublisher_DetailWindowMoveDeletesLeavingBundles(t *testing.T) {
+	ctx := t.Context()
+	env := newMirrorTestEnv(t)
+	var records []models.PublicFeedRecord
+	for index, run := range []struct{ runID, release string }{{"run-v110", "v1.10.2"}, {"run-v111", "v1.11.0"}} {
+		records = append(records, detailWindowRunRecords(t, env, int64(index*6+1), run.runID, run.release)...)
+	}
+	first := env.buildBatch(records, constants.PublicFeedZeroHashHex)
+	_, accepted := env.sendIngest(first)
+	require.True(t, accepted.Accepted)
+
+	oldBody, newBody := []byte("v1.10 run bundle"), []byte("v1.11 run bundle")
+	oldBundle := makeTestCatalogEntry("run-v110"+constants.PublicRunBundleFilenameSuffix, oldBody)
+	oldBundle.SourceRunID = "run-v110"
+	newBundle := makeTestCatalogEntry("run-v111"+constants.PublicRunBundleFilenameSuffix, newBody)
+	newBundle.SourceRunID = "run-v111"
+	segment := makeTestSegment(env, 1, constants.PublicFeedZeroHashHex, []models.PublicProofCatalogEntry{oldBundle, newBundle}, nil)
+	require.NoError(t, env.mirror.storeProofPackage(ctx, models.PublicProofIngestRequest{
+		SourceID: env.sourceID, Segment: &segment,
+		Artifacts: []models.PublicProofIngestArtifact{{ArtifactID: oldBundle.ArtifactID, Content: oldBody}, {ArtifactID: newBundle.ArtifactID, Content: newBody}},
+	}))
+
+	b := &bucketIntegrationEnv{env: env, fixture: newBucketS3Fixture(t), clock: newBucketFakeClock()}
+	publisher := b.publisher(t, b.fixture.credentials())
+	require.NoError(t, publisher.tick(ctx))
+	requireBucketObject(t, b.fixture, bucketArtifactKey(oldBundle))
+	requireBucketObject(t, b.fixture, bucketArtifactKey(newBundle))
+
+	// A queued v1.12.0 run starts a newer series. No proof arrives, so the proof
+	// root stays where it was.
+	queued := env.makeRecord(int64(len(records)+1), models.NewPublicFeedObject(map[string]string{
+		"kind": constants.ExplorerKindEvaluationSummary, "dataset_id": campaignMirrorDatasetID("run-v112"), "run_id": "run-v112",
+		"release": "v1.12.0", "release_basis": constants.ReleaseBasisRecorded, "lifecycle_state": string(models.RunLifecycleStatusQueued),
+		"schema_version": constants.ExplorerViewSchemaVersion,
+	}))
+	_, accepted = env.sendIngest(env.buildBatch([]models.PublicFeedRecord{queued}, first.ContentHash))
+	require.True(t, accepted.Accepted)
+	b.clock.Advance(time.Minute)
+	require.NoError(t, publisher.tick(ctx))
+
+	assert.Empty(t, b.fixture.keys(bucketArtifactKey(oldBundle)), "the bundle of a series that left the window is deleted")
+	requireBucketObject(t, b.fixture, bucketArtifactKey(newBundle))
+	purged := b.fixture.purged()
+	assert.Contains(t, purged, bucketS3TestPublicHost+"/"+bucketArtifactKey(oldBundle))
+	assert.Contains(t, purged, bucketS3TestPublicHost+"/"+constants.PublicLayoutPointerKey)
+}

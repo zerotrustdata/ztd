@@ -105,9 +105,13 @@ type PublicBucketPublisher struct {
 	// present holds UI artifact keys known to be in the bucket.
 	present map[string]bool
 	// active holds layout keys, including artifacts uploaded during a pointer hold.
-	active      map[string]bool
-	proofsRoot  string
-	historyHigh int64
+	active     map[string]bool
+	proofsRoot string
+	// detailSeries are the read model's detail release series when active was
+	// last read from the catalog. The window moving changes which run bundles the
+	// catalog lists while the proof root stays put.
+	detailSeries []string
+	historyHigh  int64
 
 	// withdrawalSweep is set while objects a withdrawal left behind are still owed
 	// removal: read models that may name the withdrawn data.
@@ -340,7 +344,8 @@ func (p *PublicBucketPublisher) syncLayout(ctx context.Context, state PublicLayo
 
 	nextActive := p.active
 	var withdrawn []string
-	if root != "" && (first || root != p.proofsRoot || root != p.activeRoot) {
+	windowMoved := !slices.Equal(state.DetailReleaseSeries, p.detailSeries)
+	if root != "" && (first || root != p.proofsRoot || root != p.activeRoot || windowMoved) {
 		catalog, err := p.source.LayoutArtifacts(ctx, p.sourceID)
 		if err != nil {
 			return fmt.Errorf("public-feed: bucket: read catalog: %w", err)
@@ -410,6 +415,7 @@ func (p *PublicBucketPublisher) syncLayout(ctx context.Context, state PublicLayo
 	if root != "" {
 		p.proofsRoot, p.activeRoot = root, root
 	}
+	p.detailSeries = state.DetailReleaseSeries
 	if historyPages.high > 0 {
 		p.historyHigh = historyPages.high
 	}

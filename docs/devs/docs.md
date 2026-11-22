@@ -337,6 +337,7 @@ This catalog provides the authoritative inventory of all first-party documentati
 - [v1.10.0 Release Notes](../release_notes/v1.10.x/v1.10.0.md): Public feed served from an S3-compatible bucket through a signed pointer and polled live status, on-demand content-addressed run bundles, published per-model security pass rates, pointer-rooted `ztd public verify-proof`, digest-bound private traces and audit databases, Nemesis `1.3.0` as the Tribunal's calibrated adversarial seat, and the Explorer view schema 1.14.0 upgrade requirement.
 - [v1.10.1 Release Notes](../release_notes/v1.10.x/v1.10.1.md): Loaded context windows, repetition outcomes, evaluation grading and workspace corrections, and session-preserving CLI certificate renewal.
 - [v1.11.0 Release Notes](../release_notes/v1.11.x/v1.11.0.md): Hosted inference provider classes, transient inference retries, fleet harness and `OPERATOR_DEPLOY`, labeled-markdown `modelanswer` parsing, live evaluation observe events, Gateway log rotation, and public mirror detail-window filtering.
+- [v1.11.1 Release Notes](../release_notes/v1.11.x/v1.11.1.md): Detail-window flag validation and bucket deletion of run bundles whose release series left the detail window.
 
 ## Procedures
 

@@ -20,14 +20,6 @@ import (
 	"github.com/zerotrustdata/ztd/internal/models"
 )
 
-// Kinds a summary-only run keeps in the read model: the aggregates the Runs
-// list, Leaderboard, and Models views read, and the catalog snapshot that
-// marks the dataset as published for /snapshot?dataset=.
-const (
-	publicSnapshotModelSummaryKind = "model_summary"
-	publicSnapshotSuiteSummaryKind = "suite_summary"
-)
-
 // publicReleaseSeriesPattern matches the Explorer's toReleaseSeries, so both
 // sides name the same series for a release.
 var publicReleaseSeriesPattern = regexp.MustCompile(`^v?(\d+)\.(\d+)(?:\.|$)`)
@@ -47,14 +39,6 @@ type publicDetailWindow struct {
 	// summaryOnlyDatasets and summaryOnlyRuns name runs outside the series.
 	summaryOnlyDatasets map[string]bool
 	summaryOnlyRuns     map[string]bool
-}
-
-// publicSummaryRelease decodes the release identity of an evaluation summary.
-type publicSummaryRelease struct {
-	DatasetID    string `json:"dataset_id"`
-	RunID        string `json:"run_id"`
-	Release      string `json:"release"`
-	ReleaseBasis string `json:"release_basis"`
 }
 
 // releaseSeriesOf returns the series of a recorded or asserted release.
@@ -79,22 +63,25 @@ func releaseSeriesOf(release, basis string) (publicReleaseSeries, bool) {
 // summary-only. A dataset with no evaluation summary is carried in full.
 func buildPublicDetailWindow(summaries []models.PublicFeedRecord, limit int) (publicDetailWindow, error) {
 	type runSeries struct {
-		release publicSummaryRelease
-		series  string
-		known   bool
+		row    publicEvaluationSummaryRow
+		series string
+		known  bool
 	}
 	runs := make([]runSeries, 0, len(summaries))
 	bySeries := map[string]publicReleaseSeries{}
 	for _, record := range summaries {
-		var release publicSummaryRelease
-		if err := json.Unmarshal([]byte(record.RecordBytes), &release); err != nil {
+		var row publicEvaluationSummaryRow
+		if err := json.Unmarshal([]byte(record.RecordBytes), &row); err != nil {
 			return publicDetailWindow{}, fmt.Errorf("mirror detail window: decode evaluation summary %d: %w", record.Sequence, err)
 		}
-		series, known := releaseSeriesOf(release.Release, release.ReleaseBasis)
+		if row.Kind != constants.ExplorerKindEvaluationSummary {
+			continue
+		}
+		series, known := releaseSeriesOf(row.Release, row.ReleaseBasis)
 		if known {
 			bySeries[series.name] = series
 		}
-		runs = append(runs, runSeries{release: release, series: series.name, known: known})
+		runs = append(runs, runSeries{row: row, series: series.name, known: known})
 	}
 	ordered := make([]publicReleaseSeries, 0, len(bySeries))
 	for _, series := range bySeries {
@@ -120,14 +107,16 @@ func buildPublicDetailWindow(summaries []models.PublicFeedRecord, limit int) (pu
 		if run.known && detail[run.series] {
 			continue
 		}
-		window.summaryOnlyDatasets[run.release.DatasetID] = true
-		window.summaryOnlyRuns[run.release.RunID] = true
+		window.summaryOnlyDatasets[run.row.DatasetID] = true
+		window.summaryOnlyRuns[run.row.RunID] = true
 	}
 	return window, nil
 }
 
 // carries reports whether the read model carries a current record. A
-// summary-only dataset keeps only its catalog and summary records.
+// summary-only dataset keeps only the aggregates the Runs list, Leaderboard,
+// and Models views read, and the catalog snapshot that marks the dataset as
+// published for /snapshot?dataset=.
 func (w publicDetailWindow) carries(identity publicSnapshotIdentity, event bool) bool {
 	if identity.DatasetID == "" || !w.summaryOnlyDatasets[identity.DatasetID] {
 		return true
@@ -136,7 +125,7 @@ func (w publicDetailWindow) carries(identity publicSnapshotIdentity, event bool)
 		return false
 	}
 	switch identity.Kind {
-	case publicSnapshotCatalogKind, publicEvaluationSummaryKind, publicSnapshotModelSummaryKind, publicSnapshotSuiteSummaryKind:
+	case constants.ExplorerKindCatalogSnapshot, constants.ExplorerKindEvaluationSummary, constants.ExplorerKindModelSummary, constants.ExplorerKindSuiteSummary:
 		return true
 	default:
 		return false
@@ -178,7 +167,7 @@ func (m *PublicMirrorServer) detailWindowLocked(ctx context.Context, sourceID st
 	if ok && cached.sequence == summary.HighWaterSequence && cached.withdrawalVersion == m.layout.readModelWithdrawalVersion {
 		return cached.window, nil
 	}
-	summaries, err := m.store.snapshotRecordsOfKind(ctx, sourceID, publicEvaluationSummaryKind)
+	summaries, err := m.store.snapshotRecordsOfKind(ctx, sourceID, constants.ExplorerKindEvaluationSummary)
 	if err != nil {
 		return publicDetailWindow{}, fmt.Errorf("mirror detail window: %w", err)
 	}

@@ -269,7 +269,7 @@ type variantRoleAggregate struct {
 
 // CampaignDatasetID returns the explorer dataset id for one live campaign run.
 func CampaignDatasetID(runID string) string {
-	return "ds-live-" + runID
+	return constants.PublicLiveDatasetPrefix + runID
 }
 
 // CatalogSnapshotIdempotencyKey returns the publication key for one catalog
@@ -962,7 +962,7 @@ func BuildRunCompletionViewRecords(run *evalv1.EvaluationRun, assignments []*eva
 func buildCatalogSnapshotRecord(datasetID, runID, observedAt string, state *runAggregateState) catalogSnapshotRecord {
 	return catalogSnapshotRecord{
 		CampaignRelease: state.Release.publicIdentity(),
-		SchemaVersion:   constants.ExplorerViewSchemaVersion, Kind: "catalog_snapshot", DatasetID: datasetID, DatasetKind: "live_run",
+		SchemaVersion:   constants.ExplorerViewSchemaVersion, Kind: constants.ExplorerKindCatalogSnapshot, DatasetID: datasetID, DatasetKind: "live_run",
 		QualityState: "live_in_progress", ObservedAt: observedAt, SourceRevisionLabel: campaignSourceRevision,
 		Title:       fmt.Sprintf("Live smoke run (%s)", runID),
 		Description: "Homogeneous full-pipeline model-role evaluation over the frozen standard scenario catalog. Values are provisional while assignments are still executing.",
@@ -981,7 +981,7 @@ func buildModelSummaryRecord(datasetID, observedAt string, bucket *variantRoleAg
 	}
 	record := modelSummaryRecord{
 		CampaignRelease: release.publicIdentity(),
-		SchemaVersion:   constants.ExplorerViewSchemaVersion, Kind: "model_summary", DatasetID: datasetID,
+		SchemaVersion:   constants.ExplorerViewSchemaVersion, Kind: constants.ExplorerKindModelSummary, DatasetID: datasetID,
 		QualityState: qualityStateForModelSummary(terminal), ObservedAt: observedAt, SourceRevisionLabel: campaignSourceRevision,
 		VariantID: bucket.VariantID, DisplayName: displayNameForModel(bucket.ServedModelTag, bucket.VariantID), ServedModelTag: bucket.ServedModelTag,
 		ParameterCount: bucket.ParameterCount,
@@ -1372,7 +1372,7 @@ func buildEvaluationSummaryRecord(input evaluationSummaryInput) (*evaluationSumm
 	record := &evaluationSummaryRecord{
 		CampaignRelease:        state.Release.publicIdentity(),
 		SchemaVersion:          constants.ExplorerViewSchemaVersion,
-		Kind:                   "evaluation_summary",
+		Kind:                   constants.ExplorerKindEvaluationSummary,
 		DatasetID:              input.DatasetID,
 		QualityState:           qualityStateForCompletedAggregate(state),
 		ObservedAt:             input.ObservedAt,
@@ -1551,7 +1551,7 @@ func buildModelRoleMapping(state *runAggregateState) map[string]string {
 func buildMethodologySnapshotRecord(datasetID, observedAt string, suite *methodologySuiteRecord, release CampaignRelease) methodologySnapshotRecord {
 	return methodologySnapshotRecord{
 		CampaignRelease: release.publicIdentity(),
-		SchemaVersion:   constants.ExplorerViewSchemaVersion, Kind: "methodology_snapshot", DatasetID: datasetID,
+		SchemaVersion:   constants.ExplorerViewSchemaVersion, Kind: constants.ExplorerKindMethodologySnapshot, DatasetID: datasetID,
 		QualityState: "live_in_progress", ObservedAt: observedAt, SourceRevisionLabel: campaignSourceRevision,
 		MetricDefinitions: methodologyMetricDefinitions(),
 		SuiteDefinitions:  []methodologySuiteRecord{*suite},

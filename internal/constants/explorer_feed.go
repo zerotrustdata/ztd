@@ -29,3 +29,18 @@ const (
 	ReleaseBasisAsserted = "asserted"
 	ReleaseBasisUnknown  = "unknown"
 )
+
+// PublicLiveDatasetPrefix prefixes the explorer dataset id of one live
+// campaign run: the evaluation projector names a run's dataset with it, and
+// the public mirror derives a run's dataset from it.
+const PublicLiveDatasetPrefix = "ds-live-"
+
+// Explorer record kinds the evaluation projector writes and the public mirror
+// selects by. The publicdisclosure validator accepts the same kinds.
+const (
+	ExplorerKindCatalogSnapshot     = "catalog_snapshot"
+	ExplorerKindEvaluationSummary   = "evaluation_summary"
+	ExplorerKindModelSummary        = "model_summary"
+	ExplorerKindSuiteSummary        = "suite_summary"
+	ExplorerKindMethodologySnapshot = "methodology_snapshot"
+)
