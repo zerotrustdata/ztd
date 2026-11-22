@@ -158,3 +158,13 @@ func TestPublicDetailWindow_ConfiguredWindowWidens(t *testing.T) {
 	assert.Equal(t, []string{"v1.11.x", "v1.10.x", "v1.9.x"}, bootstrap.DetailReleaseSeries)
 	assert.Contains(t, detailWindowKinds(bootstrap)[campaignMirrorDatasetID("run-v19")], "methodology_snapshot")
 }
+
+// A negative window is a configuration error; zero selects the default.
+func TestNewPublicMirrorServerValidatesDetailWindow(t *testing.T) {
+	store := openTestPublicMirrorStore(t, newProducerFileSvc(t))
+	_, err := NewPublicMirrorServer(nil, store, PublicMirrorConfig{DetailReleaseSeries: -1})
+	require.ErrorIs(t, err, constants.ErrPublicFeedDetailWindowConfig)
+	mirror, err := NewPublicMirrorServer(nil, store, PublicMirrorConfig{})
+	require.NoError(t, err)
+	assert.Equal(t, constants.PublicDetailReleaseSeriesDefault, mirror.detailReleaseSeries)
+}

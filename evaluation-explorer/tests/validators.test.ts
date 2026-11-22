@@ -200,6 +200,38 @@ describe('isFeedSnapshot', () => {
 });
 
 describe('isFeedBootstrap', () => {
+  const bootstrap = {
+    protocol_version: '1.0.0',
+    snapshot: {
+      protocol_version: '1.0.0',
+      source_id: 'opendevops-local',
+      high_water_sequence: 0,
+      feed_chain_hash: 'a'.repeat(64),
+      withdrawal_digest: '0'.repeat(64),
+      batch_count: 0,
+      generated_at: '2026-09-14T08:00:00Z',
+      freshness: 'active',
+    },
+    source_freshness: 'active',
+    recent_projections: [],
+    task_index: [],
+    detail_release_series: ['v1.11.x', 'v1.10.x'],
+    schema_version: '2.1.0',
+    generated_at: '2026-09-14T08:00:00Z',
+  };
+
+  it('accepts a bootstrap naming its detail release series', () => {
+    expect(() => isFeedBootstrap(bootstrap)).not.toThrow();
+  });
+
+  it('rejects a bootstrap without string detail release series', () => {
+    const { detail_release_series: _series, ...missing } = bootstrap;
+    void _series;
+    expect(() => isFeedBootstrap(missing)).toThrow(ValidationError);
+    expect(() => isFeedBootstrap({ ...bootstrap, detail_release_series: [11] })).toThrow(ValidationError);
+    expect(() => isFeedBootstrap({ ...bootstrap, schema_version: '2.0.0' })).toThrow(ValidationError);
+  });
+
   it('rejects when source_freshness does not match snapshot freshness', () => {
     const bad = {
       protocol_version: '1.0.0',

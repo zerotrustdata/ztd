@@ -4,7 +4,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { fixtureEvaluationSummaries, fixtureModelSummaries } from '../src/fixtures/fixtures';
+import { FIXTURE_RELEASE, fixtureEvaluationSummaries, fixtureModelSummaries } from '../src/fixtures/fixtures';
+import { toReleaseSeries } from '../src/content/release';
 import type { SnapshotRecord } from '../src/contract/types';
 import { RUN_BUNDLE_LRU_LIMIT } from '../src/constants';
 import { evalStore } from '../src/state/store';
@@ -94,5 +95,31 @@ describe('ModelDetailView run bundles', () => {
     for (const runId of runIds) {
       expect(evalStore.getAssignments(runId, `ds-live-${runId}`)).toHaveLength(1);
     }
+  });
+
+  it('loads only the bundles of runs in the detail series and notes the summary-only runs', async () => {
+    const newRun = buildRunBundle('run-new', ['assign-new']);
+    const oldRun = buildRunBundle('run-old', ['assign-old']);
+    loadBundleFixtures([
+      modelRecord(VARIANT, 'run-new'),
+      modelRecord(VARIANT, 'run-old'),
+      runRecord('run-new', VARIANT, newRun.sha256),
+      { ...runRecord('run-old', VARIANT, oldRun.sha256), release: 'v1.4.0' } as SnapshotRecord,
+    ]);
+    evalStore.acceptDetailReleaseSeries([toReleaseSeries(FIXTURE_RELEASE.release)]);
+    const fetchMock = stubBundleFetch([newRun, oldRun]);
+
+    render(
+      <MemoryRouter initialEntries={[`/models/ds-live-run-new/${VARIANT}?role=primary`]}>
+        <Routes>
+          <Route path="/models/:datasetId/:variantId" element={<ModelDetailView />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => expect(screen.getByText('1 of 1 runs loaded')).toBeInTheDocument());
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(`${BUNDLE_ORIGIN}/runs/${newRun.sha256}.jsonl.gz`);
+    expect(screen.getByTestId('summary-only-runs')).toHaveTextContent('1 older run is published as summaries only');
   });
 });

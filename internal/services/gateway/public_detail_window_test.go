@@ -86,13 +86,3 @@ func TestPublicDetailWindowCarriesOnlySummariesOfSummaryOnlyRuns(t *testing.T) {
 	assert.True(t, window.carriesArtifact(fixture), "fixtures are shared by scenario and stay")
 	assert.True(t, publicDetailWindow{}.carriesArtifact(oldBundle), "the zero window carries everything")
 }
-
-// A negative window is a configuration error; zero selects the default.
-func TestNewPublicMirrorServerValidatesDetailWindow(t *testing.T) {
-	store := openTestPublicMirrorStore(t, newProducerFileSvc(t))
-	_, err := NewPublicMirrorServer(nil, store, PublicMirrorConfig{DetailReleaseSeries: -1})
-	require.ErrorIs(t, err, constants.ErrPublicFeedDetailWindowConfig)
-	mirror, err := NewPublicMirrorServer(nil, store, PublicMirrorConfig{})
-	require.NoError(t, err)
-	assert.Equal(t, constants.PublicDetailReleaseSeriesDefault, mirror.detailReleaseSeries)
-}
