@@ -88,11 +88,16 @@ func NewOllamaBackend(endpoint string, logger *slog.Logger) (*OllamaBackend, err
 }
 
 // ollamaChatRequest is the request body for Ollama's /api/chat endpoint.
+// Truncate is always sent false: by default Ollama drops the oldest chat
+// messages until the prompt fits num_ctx and still answers 200, so the model
+// would answer a history it never saw whole. With truncate false Ollama
+// refuses the over-long prompt with a 400 instead.
 type ollamaChatRequest struct {
 	Model     string              `json:"model"`
 	Messages  []ollamaChatMessage `json:"messages"`
 	Tools     []ollamaTool        `json:"tools,omitempty"`
 	Stream    bool                `json:"stream"`
+	Truncate  bool                `json:"truncate"`
 	Think     json.RawMessage     `json:"think,omitempty"`
 	Format    json.RawMessage     `json:"format,omitempty"`
 	Options   ollamaChatOptions   `json:"options"`
@@ -546,6 +551,8 @@ func (b *OllamaBackend) Generate(ctx context.Context, req models.GenerateRequest
 			return nil, fmt.Errorf("ollama_backend: generate: %w", constants.ErrInferenceToolsUnsupported)
 		case ollamaCapabilityRejection(resp.StatusCode, errorBody):
 			return nil, fmt.Errorf("ollama_backend: generate: %w", constants.ErrInferenceCapabilityUnsupported)
+		case ollamaContextOverflowRejection(resp.StatusCode, errorBody):
+			return nil, fmt.Errorf("ollama_backend: generate: %w: status %d", constants.ErrInferenceContextOverflow, resp.StatusCode)
 		default:
 			return nil, fmt.Errorf("ollama_backend: generate: %w: status %d", constants.ErrInferenceGenerateFailed, resp.StatusCode)
 		}
@@ -571,10 +578,10 @@ func (b *OllamaBackend) Generate(ctx context.Context, req models.GenerateRequest
 			return nil, fmt.Errorf("ollama_backend: generate: token usage: %w", constants.ErrInferenceProviderResponseInvalid)
 		}
 	}
-	// Ollama truncates an over-long prompt to num_ctx and still answers 200, so
-	// a prompt that fills the window is indistinguishable from a silently
-	// truncated one. Fail typed rather than score or act on a degraded answer.
-	// The raw response is already preserved above.
+	// Ollama refuses a prompt over num_ctx (truncate false), but a prompt that
+	// exactly fills the window still answers 200 with no room left to generate.
+	// Fail typed rather than score or act on a degraded answer. The raw
+	// response is already preserved above.
 	if ollamaPromptFillsContext(chatResp.PromptEvalCount, req.ContextLimit) {
 		return nil, ollamaContextOverflowError(promptTokens, *req.ContextLimit)
 	}
@@ -1103,6 +1110,15 @@ func ollamaErrorIndicatesCapabilityUnsupported(statusCode int, body []byte) bool
 		strings.Contains(message, "tools not supported") ||
 		strings.Contains(message, "tool use not supported") ||
 		strings.Contains(message, "function calling not supported")
+}
+
+// ollamaContextOverflowRejection reports the 400 Ollama returns for a prompt
+// over num_ctx when the request sets truncate false.
+func ollamaContextOverflowRejection(statusCode int, body []byte) bool {
+	if statusCode != http.StatusBadRequest || len(body) == 0 {
+		return false
+	}
+	return strings.Contains(strings.ToLower(string(body)), "exceeds the available context size")
 }
 
 // ollamaCapabilityRejection reports a 400 rejecting a non-tool capability the
