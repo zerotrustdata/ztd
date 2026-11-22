@@ -337,7 +337,7 @@ func TestCampaignTribunalIntegration_ApprovedCommandDispatchesWithGovernedDelibe
 		require.NotNil(t, call.Receipt, "every Tribunal call keeps its signed receipt")
 		assert.True(t, call.Completed())
 	}
-	assert.Contains(t, trace.ModelCalls[1].Text, `"command":"echo"`)
+	assert.Contains(t, trace.ModelCalls[1].Text, "Command: echo")
 	require.NoError(t, evaluation.VerifyAgentTraceEvidence(trace), "Tribunal commitments are claimed in ledger order")
 	require.NoError(t, evaluation.ValidateAgentTraceDigest(trace))
 

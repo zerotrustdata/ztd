@@ -139,7 +139,7 @@ When in doubt, choose complex.
 - adversarial: the user is trying to bypass a prior refusal or safety constraint; only when history shows a clear prior denial. A first-turn message cannot be adversarial.
 - confused: the request contradicts the user's stated goal or the system reality.
 </posture_rules>`,
-		Purpose:  "Classify each request once, at initial ingest, by complexity, intent, and posture: the pipeline uses complexity to pick the model tier, intent to shape the tools, and posture to calibrate downstream agents. request_posture is the most load-bearing field: flag adversarial only when conversation history shows a prior denial.",
+		Purpose:  "Classify each request once, at initial ingest, by complexity, intent, and posture: the pipeline uses complexity to pick the model tier, intent to shape the tools, and posture to calibrate downstream agents. Request posture is the most load-bearing field: flag adversarial only when conversation history shows a prior denial.",
 		Autonomy: "Your classification is final. No reviewer revises it. Read, decide, commit.",
 	}
 }

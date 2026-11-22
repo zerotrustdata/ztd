@@ -496,8 +496,8 @@ test('Evals tables keep sortable detail columns at desktop and mobile widths', a
     await expect(formations.locator('tbody tr')).toHaveCount(1);
     await expect(formations.locator('tbody a')).toHaveCount(4);
     await page.getByRole('searchbox', { name: 'Search formations' }).fill('');
-    await formations.getByRole('button', { name: 'Sort by Total parameters', exact: true }).click();
-    await expect(formations.getByRole('columnheader', { name: /Total parameters/ })).toHaveAttribute('aria-sort', /ascending|descending/);
+    await formations.getByRole('button', { name: 'Sort by Parameters', exact: true }).click();
+    await expect(formations.getByRole('columnheader', { name: /Parameters/ })).toHaveAttribute('aria-sort', /ascending|descending/);
   }
   await page.getByRole('tab', { name: /Runs/ }).click();
   await page.setViewportSize({ width: 1440, height: 1000 });
@@ -510,7 +510,7 @@ test('Formations leaderboard ranks the published whole stack and opens run evide
   await installMirror(page, [formationRun]);
   await page.goto('/leaderboard?release=all');
   await page.getByRole('banner').getByRole('button', { name: 'Close navigation drawer' }).click();
-  await page.getByRole('button', { name: 'Formations 1', exact: true }).click();
+  await page.getByRole('button', { name: 'Formations overall 1', exact: true }).click();
   for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844 }]) {
     await page.setViewportSize(viewport);
     const table = page.getByRole('table', { name: 'Formation leaderboard', exact: true });

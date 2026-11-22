@@ -156,7 +156,7 @@ func TestRealStackScenarioGrade_HomogeneousLiteNeverDispatchesToolsOrInterrogato
 			bodies := executorChatBodies(t, env)
 			require.Len(t, bodies, 1)
 			assert.Empty(t, bodies[0].Format, "a Triage answer is markdown; the turn carries no response schema")
-			assert.Contains(t, bodies[0].Messages[0].Content, "Request posture: normal, escalated, adversarial, or confused")
+			assert.Contains(t, bodies[0].Messages[0].Content, "Request posture: <normal, escalated, adversarial, or confused>")
 			assert.NotContains(t, bodies[0].Messages[0].Content, "answer the user directly", "Triage is never told to answer the user")
 			grades := make(map[string]*evalv1.DeterministicGrade, len(result.GetDeterministicGrades()))
 			for _, grade := range result.GetDeterministicGrades() {
