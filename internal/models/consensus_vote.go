@@ -40,6 +40,11 @@ type ConsensusVoteRecord struct {
 	Reason string `json:"reason,omitempty"`
 	// Failure explains a deny read from an invalid answer, or why no vote was cast.
 	Failure string `json:"failure,omitempty"`
+	// FinishReason is the vote generation's finish reason. "length" (the
+	// loaded context window) and "repetition" (the Inference Operator's
+	// repetition stop) mark a cut-off answer; the decision is written first,
+	// so a cutoff loses only the tail of Reason.
+	FinishReason string `json:"finish_reason,omitempty"`
 	// InferenceTransactionID is the member's governed INFERENCE transaction.
 	InferenceTransactionID string `json:"inference_transaction_id,omitempty"`
 	// ProviderAttemptID and InferenceTransactionID name the member's final

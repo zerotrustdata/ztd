@@ -381,10 +381,10 @@ type memberInferer struct {
 	calls     []*tribunalv1.TribunalMemberCall
 }
 
-func (m *memberInferer) Infer(ctx context.Context, call Call) (string, error) {
+func (m *memberInferer) Infer(ctx context.Context, call Call) (Reply, error) {
 	template := m.templates[call.Stage]
 	if template == nil {
-		return "", fmt.Errorf("tribunal: no inference template for %s: %w", call.Stage, constants.ErrMissingRequiredField)
+		return Reply{}, fmt.Errorf("tribunal: no inference template for %s: %w", call.Stage, constants.ErrMissingRequiredField)
 	}
 	var retryOf string
 	for retryCount := uint32(0); ; retryCount++ {
@@ -394,9 +394,6 @@ func (m *memberInferer) Infer(ctx context.Context, call Call) (string, error) {
 		req.Messages = []*operatorv1.InferenceMessage{
 			textMessage(operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_SYSTEM, call.System),
 			textMessage(operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER, call.User),
-		}
-		if call.JSONSchema != "" {
-			req.ResponseFormat = &operatorv1.InferenceResponseFormat{MediaType: constants.MediaTypeJSON, JsonSchema: call.JSONSchema}
 		}
 		record := &tribunalv1.TribunalMemberCall{
 			Stage:             call.Stage.Proto(),
@@ -413,14 +410,14 @@ func (m *memberInferer) Infer(ctx context.Context, call Call) (string, error) {
 			record.Result = response.GetResult()
 			record.Receipt = response.GetReceipt()
 			record.ObservationReceipts = response.GetObservationReceipts()
-			return models.InferenceResultText(response.GetResult()), nil
+			return Reply{Text: models.InferenceResultText(response.GetResult()), FinishReason: response.GetResult().GetFinishReason()}, nil
 		}
 		record.Failure = failure
 		record.Receipt = failure.GetReceipt()
 		record.TransactionId = failure.GetReceipt().GetTransactionId()
 		record.ObservationReceipts = failure.GetObservationReceipts()
 		if !m.awaitRetry(ctx, failure.GetReceipt(), retryCount+1) {
-			return "", fmt.Errorf("%w: %s %s: %s", constants.ErrTribunalInferenceFailed, call.Stage, call.Persona, failure.GetError())
+			return Reply{}, fmt.Errorf("%w: %s %s: %s", constants.ErrTribunalInferenceFailed, call.Stage, call.Persona, failure.GetError())
 		}
 		retryOf = record.GetProviderAttemptId()
 	}

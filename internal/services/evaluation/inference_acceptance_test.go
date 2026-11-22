@@ -22,29 +22,14 @@ import (
 func TestDefaultInferenceAcceptanceCases_CoversPhase1AMatrix(t *testing.T) {
 	t.Parallel()
 	cases := DefaultInferenceAcceptanceCases()
-	require.Len(t, cases, 9)
+	require.Len(t, cases, 8)
 	ids := make([]InferenceAcceptanceCaseID, 0, len(cases))
 	for _, acceptanceCase := range cases {
 		ids = append(ids, acceptanceCase.ID)
 	}
 	assert.Contains(t, ids, InferenceAcceptanceCaseStreamingProgress)
 	assert.Contains(t, ids, InferenceAcceptanceCaseToolContinuation)
-}
-
-func TestBuildInferenceProbeDispatchRequest_StructuredCasePreservesSchema(t *testing.T) {
-	t.Parallel()
-	base := InferenceProbeRequest{
-		ProviderAttemptID:       "attempt-1",
-		Role:                    models.InferenceModelRolePrimary,
-		Model:                   "probe-model",
-		TargetOperatorSessionID: "sess-1",
-		Prompt:                  "Return JSON.",
-		ResponseFormat:          ProbeStructuredResponseFormat(),
-	}
-	req, err := BuildInferenceProbeDispatchRequest(base)
-	require.NoError(t, err)
-	assert.Equal(t, "application/json", req.GetResponseFormat().GetMediaType())
-	assert.Contains(t, req.GetResponseFormat().GetJsonSchema(), `"answer"`)
+	assert.NotContains(t, ids, InferenceAcceptanceCaseID("structured-json"), "no answer path asks a model for JSON")
 }
 
 func TestBuildInferenceProbeDispatchRequest_ToolContinuationPreservesHistory(t *testing.T) {
@@ -63,61 +48,6 @@ func TestBuildInferenceProbeDispatchRequest_ToolContinuationPreservesHistory(t *
 	require.Len(t, req.GetMessages(), 3)
 	assert.Equal(t, operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_TOOL, req.GetMessages()[2].GetRole())
 	assert.Equal(t, "probe_echo", req.GetTools()[0].GetName())
-}
-
-func TestValidateInferenceAcceptanceCase_StructuredJSON(t *testing.T) {
-	t.Parallel()
-	resp := &operatorv1.InferenceDispatchResponse{
-		Result: &operatorv1.InferenceResult{
-			Parts: []*operatorv1.InferenceResponsePart{{
-				Part: &operatorv1.InferenceResponsePart_Text{Text: `{"answer":"structured-ok"}`},
-			}},
-		},
-		Receipt: &operatorv1.EventReceipt{ResultSummary: "ignored"},
-	}
-	require.NoError(t, ValidateInferenceAcceptanceCase(InferenceAcceptanceCaseStructuredJSON, resp))
-}
-
-func TestValidateInferenceAcceptanceCase_StructuredJSONAcceptsFencedPayload(t *testing.T) {
-	t.Parallel()
-	resp := &operatorv1.InferenceDispatchResponse{
-		Result: &operatorv1.InferenceResult{
-			Parts: []*operatorv1.InferenceResponsePart{{
-				Part: &operatorv1.InferenceResponsePart_Text{Text: "```json\n{\"answer\":\"structured-ok\"}\n```"},
-			}},
-		},
-	}
-	require.NoError(t, ValidateInferenceAcceptanceCase(InferenceAcceptanceCaseStructuredJSON, resp))
-}
-
-func TestValidateInferenceAcceptanceCase_StructuredJSONAcceptsThinkingFallbackWhenTextEmpty(t *testing.T) {
-	t.Parallel()
-	resp := &operatorv1.InferenceDispatchResponse{
-		Result: &operatorv1.InferenceResult{
-			Parts: []*operatorv1.InferenceResponsePart{{
-				Part: &operatorv1.InferenceResponsePart_Thinking{Thinking: `{"answer":"structured-ok"}`},
-			}},
-		},
-	}
-	require.NoError(t, ValidateInferenceAcceptanceCase(InferenceAcceptanceCaseStructuredJSON, resp))
-}
-
-func TestStructuredJSONCase_UsesSystemAndUserMessages(t *testing.T) {
-	t.Parallel()
-	acceptanceCase, err := LookupInferenceAcceptanceCase(InferenceAcceptanceCaseStructuredJSON)
-	require.NoError(t, err)
-	probeReq := acceptanceCase.Apply(InferenceProbeRequest{
-		ProviderAttemptID:       "attempt-1",
-		Role:                    models.InferenceModelRolePrimary,
-		Model:                   "probe-model",
-		TargetOperatorSessionID: "sess-1",
-	})
-	req, err := BuildInferenceProbeDispatchRequest(probeReq)
-	require.NoError(t, err)
-	require.Len(t, req.GetMessages(), 2)
-	assert.Equal(t, operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_SYSTEM, req.GetMessages()[0].GetRole())
-	assert.Equal(t, operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER, req.GetMessages()[1].GetRole())
-	assert.Contains(t, req.GetMessages()[1].GetParts()[0].GetText(), "structured-ok")
 }
 
 func TestValidateInferenceAcceptanceCase_ToolSelectionRequiresCall(t *testing.T) {

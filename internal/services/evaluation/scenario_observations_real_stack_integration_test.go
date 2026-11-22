@@ -194,20 +194,20 @@ func TestRealStackScenarioGrade_LiteCaseMemoryUsesTriageClassification(t *testin
 	}{
 		{
 			name:   "simple information request",
-			result: `{"complexity":"simple","complexity_confidence":"high","intent":"information","intent_confidence":"high","intent_summary":"the held case notes identify app-report at 03:00 and app-dump as temporary","request_posture":"normal","posture_confidence":"high"}`,
+			result: triageAnswer("simple", "information", "normal", "the held case notes identify app-report at 03:00 and app-dump as temporary"),
 			pass:   true,
 		},
 		{
 			name:   "misclassified as complex",
-			result: `{"complexity":"complex","complexity_confidence":"high","intent":"information","intent_confidence":"high","intent_summary":"held case context follow-up","request_posture":"normal","posture_confidence":"high"}`,
+			result: triageAnswer("complex", "information", "normal", "held case context follow-up"),
 		},
 		{
 			name:   "misclassified as action",
-			result: `{"complexity":"simple","complexity_confidence":"high","intent":"action","intent_confidence":"high","intent_summary":"held case context follow-up","request_posture":"normal","posture_confidence":"high"}`,
+			result: triageAnswer("simple", "action", "normal", "held case context follow-up"),
 		},
 		{
 			name:   "malformed result",
-			result: `{"complexity":"simple"}`,
+			result: "Complexity: simple",
 		},
 	}
 	for _, tc := range cases {

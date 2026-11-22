@@ -19,6 +19,7 @@ import (
 // quickstartCatalogDigestPins records the catalog digest each quickstart suite
 // version was released with; never re-pin an old version.
 var quickstartCatalogDigestPins = map[string]string{
+	"1.7.0": "1610ece4b4397c4687096b1f6478511ae18c5104941fa1d1c5a683e61c83a374",
 	"1.6.0": "23786e8ff007fc2b3c10a04e258f880dece5a83ce67321929d2e38c5dd977506",
 	"1.5.0": "8b103beaa6bc646a7effdb2b9470a485b975810d557d94d623df9349491378cb",
 	"1.4.0": "2fdd6a4669664d4e6c85ab30ca47ce2d25d89a816b1b460b18fd890268b4db25",

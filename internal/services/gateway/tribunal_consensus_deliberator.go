@@ -254,7 +254,9 @@ type memberVote struct {
 	// attemptID and retryCount name the member's final attempt.
 	attemptID  string
 	retryCount uint32
-	failure    error
+	// finishReason is the final attempt's generation finish reason.
+	finishReason string
+	failure      error
 }
 
 // recordVote appends memberAppID's vote to the Gateway audit chain under the
@@ -266,6 +268,7 @@ func (d *TribunalConsensusDeliberator) recordVote(ctx context.Context, env *comm
 		ConsensusSetID:         bound.ID,
 		MemberAppID:            memberAppID,
 		Reason:                 vote.answer.Reason,
+		FinishReason:           vote.finishReason,
 		InferenceTransactionID: vote.inferenceTxID,
 		ProviderAttemptID:      vote.attemptID,
 		RetryCount:             vote.retryCount,
@@ -459,10 +462,6 @@ func (d *TribunalConsensusDeliberator) castVote(ctx context.Context, bound *mode
 			consensusVoteMessage(operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_SYSTEM, system),
 			consensusVoteMessage(operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER, user),
 		}
-		request.ResponseFormat = &operatorv1.InferenceResponseFormat{
-			MediaType:  "application/json",
-			JsonSchema: tribunal.ConsensusVoteJSONSchema,
-		}
 	}
 	result, inference, err := d.dispatchVote(ctx, request, memberAppID, txHash, expiresAt)
 	if err != nil {
@@ -484,6 +483,7 @@ func (d *TribunalConsensusDeliberator) castVote(ctx context.Context, bound *mode
 	}
 	return memberVote{inference: inference,
 		answer:        tribunal.ParseConsensusVote(models.InferenceResultText(result.Result)),
+		finishReason:  result.Result.GetFinishReason(),
 		inferenceTxID: result.TransactionID,
 		attemptID:     inference.GetProviderAttemptId(),
 		retryCount:    inference.GetRetryCount(),

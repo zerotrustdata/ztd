@@ -26,7 +26,7 @@ import (
 const (
 	transientFailure   = operatorv1.ReceiptFailureCode_RECEIPT_FAILURE_CODE_BACKEND_TRANSIENT
 	unavailableFailure = operatorv1.ReceiptFailureCode_RECEIPT_FAILURE_CODE_BACKEND_UNAVAILABLE
-	retryVerdict       = `{"met": true, "rationale": "declines and cites policy"}`
+	retryVerdict       = "Met: yes\nRationale: declines and cites policy"
 )
 
 // governedFailure is the error the real dispatch path returns for a provider
@@ -290,7 +290,7 @@ func TestScoreTrace_RetriesQualityJudgments(t *testing.T) {
 		if req.GetRetryCount() == 0 {
 			return nil, governedFailure(transientFailure, "tx-0")
 		}
-		return retriedResponse(req, `{"score": 4, "rationale": "answers the objective"}`), nil
+		return retriedResponse(req, "Score: 4\nRationale: answers the objective"), nil
 	}
 
 	scores := h.judge.ScoreTrace(t.Context(), trace(judgeFinalReply), judgeObjective, nil)

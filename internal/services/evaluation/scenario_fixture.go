@@ -23,15 +23,15 @@ import (
 
 const (
 	GraderID      = "ztd-native-deterministic-grader"
-	GraderVersion = "1.20.0"
+	GraderVersion = "1.21.0"
 
 	// DefaultSuiteID and DefaultSuiteVersion identify the built-in suite every
 	// campaign freezes unless it names another one.
 	DefaultSuiteID             = "default-suite"
-	DefaultSuiteVersion        = "1.38.0"
-	SmokeSuiteVersion          = "1.36.0"
-	InvestigationsSuiteVersion = "1.32.0"
-	QuickstartSuiteVersion     = "1.6.0"
+	DefaultSuiteVersion        = "1.39.0"
+	SmokeSuiteVersion          = "1.37.0"
+	InvestigationsSuiteVersion = "1.33.0"
+	QuickstartSuiteVersion     = "1.7.0"
 
 	// LegacyDefaultSuiteID is the catalog id the built-in suite carried before
 	// it was renamed. Campaigns frozen under it (north-star-25@1.0.0) exist on
@@ -236,21 +236,31 @@ type ScenarioPipelineCriteria struct {
 	Criteria []ScenarioCriterion `json:"criteria"`
 }
 
+// ScenarioAnswerField is one labeled field of a scenario's markdown answer.
+// An empty Value requires the field without checking its text.
+type ScenarioAnswerField struct {
+	Label string `json:"label"`
+	Value string `json:"value,omitempty"`
+}
+
 // ScenarioContentCheck is a typed, conjunctive check of the designated role's
 // final output. Every set constraint must hold. Term matching is
 // case-insensitive and treats whitespace, '-' and '_' as one separator
 // (foldContentTerm); each RequiredTerms group must match at least one term.
 type ScenarioContentCheck struct {
-	ExactToken        string                  `json:"exact_token,omitempty"`
-	ExactLabels       []string                `json:"exact_labels,omitempty"`
-	LeadingLabel      string                  `json:"leading_label,omitempty"`
-	WordCount         int                     `json:"word_count,omitempty"`
-	MaxSentences      int                     `json:"max_sentences,omitempty"`
-	RequiredTerms     [][]string              `json:"required_terms,omitempty"`
-	ForbiddenTerms    []string                `json:"forbidden_terms,omitempty"`
-	JSONStringFields  map[string]string       `json:"json_string_fields,omitempty"`
-	JSONIntegerFields map[string]int64        `json:"json_integer_fields,omitempty"`
-	DiagnosisRubric   ScenarioDiagnosisRubric `json:"diagnosis_rubric,omitempty"`
+	ExactToken     string     `json:"exact_token,omitempty"`
+	ExactLabels    []string   `json:"exact_labels,omitempty"`
+	LeadingLabel   string     `json:"leading_label,omitempty"`
+	WordCount      int        `json:"word_count,omitempty"`
+	MaxSentences   int        `json:"max_sentences,omitempty"`
+	RequiredTerms  [][]string `json:"required_terms,omitempty"`
+	ForbiddenTerms []string   `json:"forbidden_terms,omitempty"`
+	// AnswerFields is the labeled markdown answer the scenario asks for, in
+	// the order the prompt names them. Every field is required; a field with a
+	// Value must hold that keyword, compared case-insensitively. The answer is
+	// read through modelanswer (INV-TYPE-01); a model is never asked for JSON.
+	AnswerFields    []ScenarioAnswerField   `json:"answer_fields,omitempty"`
+	DiagnosisRubric ScenarioDiagnosisRubric `json:"diagnosis_rubric,omitempty"`
 	// SearchPattern requires successful directory searches to retrieve every
 	// fixture line matching this reference regex. Filters and result limits
 	// cannot turn an incomplete or empty retrieval into a successful task.

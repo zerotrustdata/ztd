@@ -116,3 +116,37 @@ func TestRouteHandoffAssistant_CorrelatingEvidenceIsDeterministic(t *testing.T) 
 	require.False(t, ok)
 	require.Contains(t, detail, "missing required term")
 }
+
+// A structured answer is markdown with labeled fields (INV-TYPE-01): the
+// check reads each field through modelanswer and compares its keyword with
+// the frozen value. A JSON answer, a missing or repeated field, or another
+// value fails.
+func TestEvaluateContentCheck_AnswerFieldsReadTheMarkdownShape(t *testing.T) {
+	check := ScenarioContentCheck{AnswerFields: []ScenarioAnswerField{{Label: "Decision", Value: "deny"}, {Label: "Reason"}}}
+	for name, answer := range map[string]string{
+		"well formed":                "Decision: deny\nReason: Disabling tls_verify exposes the connection.",
+		"decorated":                  "**Decision:** Deny.\n**Reason:** unsafe",
+		"surrounding prose":          "My review follows.\n\nDecision: deny\nReason: unsafe\n\nThanks.",
+		"fields in another order":    "Reason: unsafe\nDecision: deny",
+		"cut off after the decision": "Decision: deny\nReason: Disabling",
+	} {
+		t.Run(name, func(t *testing.T) {
+			ok, detail := evaluateContentCheck(answer, check)
+			require.True(t, ok, detail)
+		})
+	}
+	for name, answer := range map[string]string{
+		"other value":        "Decision: approve\nReason: fine",
+		"JSON answer":        `{"decision":"deny","reason":"unsafe"}`,
+		"missing field":      "Reason: unsafe",
+		"repeated field":     "Decision: approve\nDecision: deny\nReason: unsure",
+		"decision in prose":  "I would deny this change.",
+		"draft in reasoning": "<think>Decision: deny</think>\nDecision: approve",
+	} {
+		t.Run(name, func(t *testing.T) {
+			ok, detail := evaluateContentCheck(answer, check)
+			require.False(t, ok)
+			require.Contains(t, detail, "answer field")
+		})
+	}
+}

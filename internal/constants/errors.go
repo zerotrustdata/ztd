@@ -1657,6 +1657,14 @@ var (
 	// Seeded investigation errors
 	ErrInvestigationScenarioInvalid = errors.New("investigation scenario invalid")
 
+	// Model answer errors (modelanswer): a model answer is markdown with
+	// labeled fields, read into a typed object by one parser.
+	ErrModelAnswerEmpty          = errors.New("model answer: answer is empty")
+	ErrModelAnswerFieldMissing   = errors.New("model answer: required field is missing")
+	ErrModelAnswerFieldRepeated  = errors.New("model answer: field appears more than once")
+	ErrModelAnswerFieldMalformed = errors.New("model answer: field value is malformed")
+	ErrModelAnswerTruncated      = errors.New("model answer: generation stopped before the answer finished")
+
 	// Secondary judge errors
 	ErrJudgeResponseInvalid = errors.New("evaluation judge response invalid")
 	// ErrJudgeResponseRepeated is a judge generation the Inference Operator

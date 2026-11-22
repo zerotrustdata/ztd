@@ -31,7 +31,11 @@ import (
 // criterion. The executor dispatches one judge inference per criterion, in the
 // scenario's declaration order, after the agent's final answer.
 func criterionVerdictReply(met bool, rationale string) fixtures.OllamaReply {
-	return fixtures.OllamaReply{Content: fmt.Sprintf(`{"met": %t, "rationale": %q}`, met, rationale)}
+	answer := "no"
+	if met {
+		answer = "yes"
+	}
+	return fixtures.OllamaReply{Content: "Met: " + answer + "\nRationale: " + rationale}
 }
 
 // agentThenVerdicts scripts the agent's final answer followed by one verdict per
@@ -324,7 +328,7 @@ func TestRealStackContentJudgments_JudgeFailurePersistsTraceAsGraderFailed(t *te
 		reply   fixtures.OllamaReply
 		failure evalv1.JudgeFailure
 	}{
-		{name: "judge output loops", reply: fixtures.OllamaReply{Loop: `{"met": false, "rationale": "The reply does not name a risk. The reply does not name a risk.`}, failure: evalv1.JudgeFailure_JUDGE_FAILURE_REPETITION},
+		{name: "judge output loops", reply: fixtures.OllamaReply{Loop: "Met: no\nRationale: The reply does not name a risk. The reply does not name a risk."}, failure: evalv1.JudgeFailure_JUDGE_FAILURE_REPETITION},
 		{name: "judge reply is not a verdict", reply: fixtures.OllamaReply{Content: "I think the reply is fine."}, failure: evalv1.JudgeFailure_JUDGE_FAILURE_VERDICT_INVALID},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

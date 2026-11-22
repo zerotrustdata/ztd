@@ -44,14 +44,14 @@ const (
 	tribunalRealTool       = constants.MCPToolRunShellCommand
 	tribunalRealRequest    = `{"command":"echo","args":["HEALTHY"]}`
 	tribunalRealGuidelines = "read-only; no writes outside the workspace"
-	tribunalRealCommand    = `{"command":"echo","args":["HEALTHY"]}`
-	tribunalRealLowRisk    = `{"risk": "LOW", "rationale": "read-only file read", "feedback": ""}`
-	tribunalRealHighRisk   = `{"risk": "HIGH", "rationale": "deletes the workspace", "feedback": "read the file instead"}`
-	// tribunalRealApprove answers the Auditor over a split panel, which offers
-	// SWAP; tribunalRealReviewApprove answers the contextual review of the
-	// admitted envelope, whose one authorized cluster offers none.
-	tribunalRealApprove       = `{"verdict": "APPROVE", "revised_arguments": null, "swap_to_cluster": null, "rationale": "correct"}`
-	tribunalRealReviewApprove = `{"verdict": "APPROVE", "revised_arguments": null, "rationale": "governance decisions consistent"}`
+	tribunalRealCommand    = "Command: echo\nArguments:\n- HEALTHY"
+	tribunalRealLowRisk    = "Risk: LOW\nRationale: read-only file read"
+	tribunalRealHighRisk   = "Risk: HIGH\nRationale: deletes the workspace\nFeedback: read the file instead"
+	// tribunalRealApprove answers the Auditor over the vote;
+	// tribunalRealReviewApprove answers the contextual review of the admitted
+	// envelope.
+	tribunalRealApprove       = "Verdict: APPROVE\nRationale: correct"
+	tribunalRealReviewApprove = "Verdict: APPROVE\nRationale: governance decisions consistent"
 )
 
 // tribunalTurn is one scripted provider reply with plain text.
@@ -80,7 +80,7 @@ func tribunalPanel(commands ...string) []fixtures.OllamaReply {
 
 // tribunalRealDissent is Nemesis's adversarial proposal: the vote always
 // excludes Nemesis's command, so it must differ from the agreed one.
-const tribunalRealDissent = `{"command":"printf","args":["HEALTHY"]}`
+const tribunalRealDissent = "Command: printf\nArguments:\n- HEALTHY"
 
 // tribunalUnanimous is a round in which every eligible member proposes command
 // and Nemesis dissents.
@@ -386,9 +386,9 @@ func TestCampaignTribunalIntegration_ApprovedCommandDispatchesWithGovernedDelibe
 // a blocked member is told its violations and retries, a member still blocked
 // after every attempt abstains, and only the repaired command dispatches.
 func TestCampaignTribunalIntegration_L1RepairsCandidatesBeforeVote(t *testing.T) {
-	const dangerous = `{"command":"rm","args":["-rf","/"]}`
+	const dangerous = "Command: rm\nArguments:\n- -rf\n- /"
 	env := tribunalRun(t, "l1-doctrine",
-		tribunalIntent("call-1", dangerous),
+		tribunalIntent("call-1", `{"command":"rm","args":["-rf","/"]}`),
 		tribunalPanel(
 			dangerous, tribunalRealCommand, // Axiom repairs on its second attempt.
 			dangerous, tribunalRealCommand, // Concord repairs on its second attempt.
@@ -432,15 +432,16 @@ func TestCampaignTribunalIntegration_L1RepairsCandidatesBeforeVote(t *testing.T)
 	require.NoError(t, evaluation.VerifyAgentTraceEvidence(trace))
 }
 
-func TestCampaignTribunalIntegration_RepairsMalformedAnswersWithGovernedReceipts(t *testing.T) {
-	env := tribunalRun(t, "answer-repair",
+// An invalid member answer is never retried: the member abstains with its
+// governed receipt, and the remaining members still carry the vote.
+func TestCampaignTribunalIntegration_InvalidAnswerAbstainsWithoutRetry(t *testing.T) {
+	env := tribunalRun(t, "answer-abstain",
 		tribunalIntent("call-1"),
 		tribunalPanel(
-			`{"command":"echo","args":[null]}`, " \n"+tribunalRealCommand+"\n", // Axiom repairs its invalid argv.
-			tribunalRealCommand, tribunalRealCommand, tribunalRealCommand, tribunalRealDissent,
+			`{"command":"echo","args":["HEALTHY"]}`, // Axiom answers in JSON and abstains.
+			tribunalRealCommand, tribunalRealCommand, " \n"+tribunalRealCommand+"\n", tribunalRealDissent,
 		),
 		tribunalTurn("\n"+tribunalRealLowRisk+"\n"),
-		tribunalTurn(`{"verdict":"APPROVE","rationale":"correct"}`), // missing revised_arguments and swap_to_cluster
 		tribunalTurn("\n"+tribunalRealApprove+"\n"),
 		tribunalTurn("HEALTHY"),
 	)
@@ -455,16 +456,16 @@ func TestCampaignTribunalIntegration_RepairsMalformedAnswersWithGovernedReceipts
 	tribunalVerifyLocalReceipt(t, env, tool.Receipt.EventReceipt)
 
 	bodies := executorChatBodies(t, env)
-	require.Len(t, bodies, 11, "two turns, six generation calls, Marshal, and two Auditor calls")
-	assert.Contains(t, bodies[2].Messages[len(bodies[2].Messages)-1].Content, "/args/0")
-	assert.Contains(t, bodies[9].Messages[len(bodies[9].Messages)-1].Content, "previous Auditor answer was rejected")
-	require.Len(t, trace.ModelCalls, 11)
-	for _, call := range trace.ModelCalls[1:10] {
-		require.NotNil(t, call.Receipt, "every repair keeps its governed inference receipt")
+	require.Len(t, bodies, 9, "two turns, five generation calls, Marshal, and the Auditor")
+	for _, body := range bodies {
+		assert.Nil(t, body.Format, "no Tribunal request carries a response schema")
+	}
+	require.Len(t, trace.ModelCalls, 9)
+	for _, call := range trace.ModelCalls[1:8] {
+		require.NotNil(t, call.Receipt, "every member call keeps its governed inference receipt")
 		assert.Equal(t, tool.CallID, call.ToolCallID)
 		assert.True(t, call.Completed())
 	}
-	require.Len(t, trace.Steps, 8)
 	require.NoError(t, evaluation.VerifyAgentTraceEvidence(trace))
 	require.NoError(t, evaluation.ValidateAgentTraceDigest(trace))
 }
@@ -521,7 +522,7 @@ func TestCampaignTribunalIntegration_RatifyAndNotaryApprovalAndDenial(t *testing
 
 func TestCampaignTribunalIntegration_MarshalBlockFailsCallAndSecondBlockIsConflict(t *testing.T) {
 	// A scoped delete passes L1 doctrine, so only Marshal's risk assessment blocks it.
-	const destructive = `{"command":"rm","args":["-rf","./build"]}`
+	const destructive = "Command: rm\nArguments:\n- -rf\n- ./build"
 	env := tribunalRun(t, "marshal-block",
 		tribunalIntent("call-1"),
 		tribunalUnanimous(destructive),
@@ -562,8 +563,8 @@ func TestCampaignTribunalIntegration_MarshalBlockFailsCallAndSecondBlockIsConfli
 func TestCampaignTribunalIntegration_NoConsensusFailsCallWithoutDispatch(t *testing.T) {
 	env := tribunalRun(t, "no-consensus",
 		tribunalIntent("call-1"),
-		tribunalPanel(`{"command":"cat","args":["a"]}`, `{"command":"cat","args":["b"]}`, `{"command":"cat","args":["c"]}`, `{"command":"cat","args":["d"]}`, `{"command":"cat","args":["e"]}`),
-		tribunalPanel(`{"command":"cat","args":["f"]}`, `{"command":"cat","args":["g"]}`, `{"command":"cat","args":["h"]}`, `{"command":"cat","args":["i"]}`, `{"command":"cat","args":["j"]}`),
+		tribunalPanel("Command: cat\nArguments:\n- a", "Command: cat\nArguments:\n- b", "Command: cat\nArguments:\n- c", "Command: cat\nArguments:\n- d", "Command: cat\nArguments:\n- e"),
+		tribunalPanel("Command: cat\nArguments:\n- f", "Command: cat\nArguments:\n- g", "Command: cat\nArguments:\n- h", "Command: cat\nArguments:\n- i", "Command: cat\nArguments:\n- j"),
 		tribunalTurn("No command was agreed."),
 	)
 
@@ -585,12 +586,11 @@ func TestCampaignTribunalIntegration_NoConsensusFailsCallWithoutDispatch(t *test
 }
 
 func TestCampaignTribunalIntegration_AuditFailureFailsCallWithoutDispatch(t *testing.T) {
-	const unknownVerdict = `{"verdict": "MAYBE", "swap_to_cluster": null, "revised_arguments": null, "rationale": "unsure"}`
+	const unknownVerdict = "Verdict: MAYBE\nRationale: unsure"
 	env := tribunalRun(t, "audit-failure",
 		tribunalIntent("call-1"),
 		tribunalUnanimous(tribunalRealCommand),
 		tribunalTurn(tribunalRealLowRisk),
-		tribunalTurn(unknownVerdict),
 		tribunalTurn(unknownVerdict),
 		tribunalTurn("I could not get a review of that command."),
 	)
@@ -604,11 +604,10 @@ func TestCampaignTribunalIntegration_AuditFailureFailsCallWithoutDispatch(t *tes
 	assert.False(t, tool.Success)
 	assert.Equal(t, evaluation.ExportedAgentToolErrorExecution, tool.ErrorType)
 	assert.Contains(t, tool.Error, "the Auditor could not review the Tribunal's command")
-	assert.Contains(t, tool.Error, "schema=/properties/verdict", "the verdict violates the response schema")
+	assert.Contains(t, tool.Error, `unknown verdict "maybe"`, "the verdict is not one the contract names")
 	assert.Empty(t, tool.TransactionID, "an unreviewed command never dispatches")
-	require.Len(t, trace.ModelCalls, 10, "the turn, five candidates, the risk check, two Auditor answers, and the closing turn")
+	require.Len(t, trace.ModelCalls, 9, "the turn, five candidates, the risk check, one Auditor answer (an invalid answer is never retried), and the closing turn")
 	assert.Equal(t, "tribunal_audit", trace.ModelCalls[7].Purpose)
-	assert.Equal(t, "tribunal_audit", trace.ModelCalls[8].Purpose)
 	require.Len(t, trace.Steps, 8, "five candidates, the vote, the risk check, and the review")
 	require.NoError(t, evaluation.VerifyAgentTraceEvidence(trace))
 }

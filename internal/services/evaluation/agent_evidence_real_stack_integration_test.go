@@ -242,6 +242,13 @@ type realStackRunPlan struct {
 	request     func(req *evaluation.CampaignInitRequest, dataOperatorID string)
 }
 
+// triageAnswer is a well-formed Triage markdown answer with high confidence
+// on every label, as a scripted provider reply.
+func triageAnswer(complexity, intent, posture, summary string) string {
+	return "Complexity: " + complexity + "\nComplexity confidence: high\nIntent: " + intent + "\nIntent confidence: high\n" +
+		"Request posture: " + posture + "\nPosture confidence: high\nIntent summary: " + summary
+}
+
 func newRealStackAgentRun(t *testing.T, opts realStackOptions) *realStackAgentRun {
 	t.Helper()
 	ctx := t.Context()

@@ -31,9 +31,9 @@ const (
 	admittedVoteReason   = "SAFE: lists sockets read-only"
 	admittedVoteSigner   = "tribunal-axiom"
 	admittedL3Signature  = "cli-signature-marker"
-	admittedRevision     = `{"verdict":"REVISE","revised_arguments":{"command":"ss","args":["-tlnp"]},"rationale":"numeric ports"}`
-	admittedL1Revision   = `{"verdict":"REVISE","revised_arguments":{"command":"rm","args":["-rf","/"]},"rationale":"cleanup"}`
-	admittedHighRisk     = `{"risk": "HIGH", "rationale": "unexpected", "feedback": "keep the approved command"}`
+	admittedRevision     = "Verdict: REVISE\nCommand: ss\nArguments:\n- -tlnp\nRationale: numeric ports"
+	admittedL1Revision   = "Verdict: REVISE\nCommand: rm\nArguments:\n- -rf\n- /\nRationale: cleanup"
+	admittedHighRisk     = "Risk: HIGH\nRationale: unexpected\nFeedback: keep the approved command"
 	admittedWorkingDir   = "/workspace"
 	admittedTimeoutSecs  = 17
 	admittedTransaction  = "txn-admitted"
@@ -112,7 +112,7 @@ func TestReviewAdmittedGivesAuditorActualGovernanceEvidence(t *testing.T) {
 			MemberAxiom: "ss -tlpn", MemberConcord: "ss -tlpn", MemberVariance: "ss -tlpn", MemberPragma: "netstat -tlpn", MemberNemesis: "lsof -i",
 		}),
 		marshal: lowRisk,
-		audit:   []string{approveSplit, approve},
+		audit:   []string{approve, approve},
 	}
 	service := admittedService(t, dispatcher)
 	req := admittedRequest()

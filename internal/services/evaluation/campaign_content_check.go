@@ -8,16 +8,12 @@
 package evaluation
 
 import (
-	"encoding/json"
 	"fmt"
-	"io"
-	"math"
-	"math/big"
-	"strconv"
 	"strings"
 	"unicode"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/services/modelanswer"
 )
 
 // foldContentTerm lowercases s and collapses every run of whitespace, dashes
@@ -153,24 +149,8 @@ func evaluateContentCheckForGold(output string, check ScenarioContentCheck, ws S
 		return false, detail
 	}
 
-	// JSON fields check
-	if len(check.JSONStringFields) > 0 || len(check.JSONIntegerFields) > 0 {
-		payload := extractJSONObject(trimmed)
-		if payload == nil {
-			return false, "output is not valid JSON"
-		}
-		for k, expectedStr := range check.JSONStringFields {
-			gotVal, ok := payload[k].(string)
-			if !ok || !strings.EqualFold(gotVal, ws.Render(expectedStr)) {
-				return false, fmt.Sprintf("json field %q mismatch: want %q, got %v", k, expectedStr, payload[k])
-			}
-		}
-		for k, expectedInt := range check.JSONIntegerFields {
-			gotVal, ok := numericValue(payload[k])
-			if !ok || gotVal != expectedInt {
-				return false, fmt.Sprintf("json integer field %q mismatch: want %d, got %v", k, expectedInt, payload[k])
-			}
-		}
+	if passed, detail := evaluateAnswerFields(trimmed, check.AnswerFields, ws); !passed {
+		return false, detail
 	}
 
 	return true, ""
@@ -267,56 +247,29 @@ func countWords(value string) int {
 	return len(strings.Fields(value))
 }
 
-// extractJSONObject parses the outermost JSON object in a model's free-form
-// answer. The answer is untrusted model output of unknown shape, so it decodes
-// into a generic object that the content check then reads field by field.
-func extractJSONObject(value string) map[string]any {
-	trimmed := strings.TrimSpace(value)
-	start := strings.Index(trimmed, "{")
-	end := strings.LastIndex(trimmed, "}")
-	if start < 0 || end <= start {
-		return nil
+// evaluateAnswerFields reads the answer's labeled markdown fields through one
+// modelanswer contract, every field required, and requires each field with a
+// frozen Value to hold that keyword.
+func evaluateAnswerFields(output string, fields []ScenarioAnswerField, ws ScenarioWorkspace) (bool, string) {
+	if len(fields) == 0 {
+		return true, ""
 	}
-	payload := map[string]any{}
-	decoder := json.NewDecoder(strings.NewReader(trimmed[start : end+1]))
-	decoder.UseNumber()
-	if err := decoder.Decode(&payload); err != nil {
-		return nil
+	contract := modelanswer.Contract{Name: "scenario answer"}
+	for _, field := range fields {
+		contract.Fields = append(contract.Fields, modelanswer.Field{Label: field.Label, Required: true})
 	}
-	var trailing any
-	if err := decoder.Decode(&trailing); err != io.EOF {
-		return nil
+	answer, err := contract.Parse(output)
+	if err != nil {
+		return false, fmt.Sprintf("answer fields unreadable: %v", err)
 	}
-	return payload
-}
-
-func numericValue(raw any) (int64, bool) {
-	switch typed := raw.(type) {
-	case float64:
-		if math.IsNaN(typed) || math.IsInf(typed, 0) || math.Trunc(typed) != typed || typed < -0x1p63 || typed >= 0x1p63 {
-			return 0, false
+	for _, field := range fields {
+		if field.Value == "" {
+			continue
 		}
-		return int64(typed), true
-	case json.Number:
-		if parsed, err := typed.Int64(); err == nil {
-			return parsed, true
+		got, _ := answer.Keyword(field.Label)
+		if want := ws.Render(field.Value); !strings.EqualFold(got, want) {
+			return false, fmt.Sprintf("answer field %q mismatch: want %q, got %q", field.Label, want, got)
 		}
-		literal := string(typed)
-		if len(literal) > 128 {
-			return 0, false
-		}
-		if exponentIndex := strings.IndexAny(literal, "eE"); exponentIndex >= 0 {
-			exponent, err := strconv.Atoi(literal[exponentIndex+1:])
-			if err != nil || exponent < -19 || exponent > 19 {
-				return 0, false
-			}
-		}
-		rational, ok := new(big.Rat).SetString(literal)
-		if !ok || !rational.IsInt() || !rational.Num().IsInt64() {
-			return 0, false
-		}
-		return rational.Num().Int64(), true
-	default:
-		return 0, false
 	}
+	return true, ""
 }

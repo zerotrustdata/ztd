@@ -9,7 +9,6 @@ package tribunal
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -56,20 +55,8 @@ func contextBlock(req Request) string {
 // authoredArguments is the part of a run_shell_command argument set a model
 // authors; orchestration composes timeout and working_dir.
 type authoredArguments struct {
-	Command string   `json:"command"`
-	Args    []string `json:"args"`
-}
-
-// authoredJSON renders the authored part of arguments in the shape a model
-// answers with.
-func authoredJSON(arguments models.RunShellCommandRequest) string {
-	args := arguments.Args
-	if args == nil {
-		args = []string{}
-	}
-	// A fixed struct of strings always marshals.
-	encoded, _ := json.Marshal(authoredArguments{Command: arguments.Command, Args: args})
-	return string(encoded)
+	Command string
+	Args    []string
 }
 
 // nemesisRoundTwo is Nemesis's round 2 lens: the adversarial seat reads the
@@ -85,21 +72,22 @@ func generationPrompt(req Request, member Member, prior []Cluster) string {
 	if len(prior) > 0 {
 		b.WriteString("\nThe panel did not agree in round 1. Its anonymized proposals were:\n")
 		for _, cluster := range prior {
-			fmt.Fprintf(&b, "[%s] (support: %d)\n%s\n", cluster.ID, len(cluster.Members), authoredJSON(cluster.Arguments))
+			fmt.Fprintf(&b, "[%s] (support: %d)\n%s\n", cluster.ID, len(cluster.Members), authoredMarkdown(cluster.Arguments))
 		}
 		if member == MemberNemesis {
 			b.WriteString(nemesisRoundTwo)
 		} else {
-			b.WriteString("\nWrite the single best run_shell_command argument object for the request; you may adopt a proposal or improve it.\n")
+			b.WriteString("\nWrite the single best run_shell_command argument set for the request; you may adopt a proposal or improve it.\n")
 		}
 	}
-	b.WriteString("\nRespond now as exactly {\"command\": \"...\", \"args\": [...]}. The command executes directly without a shell.")
+	b.WriteString("\nRespond now with the Command line and the Arguments list. The command executes directly without a shell.")
 	return b.String()
 }
 
 // generate runs one sealed generation round. Each member sees only its own
-// validation and L1 failures and retries until allowed or exhausted. Only allowed arguments
-// enter the vote; invalid answers and exhausted members abstain.
+// L1 failures and retries until allowed or exhausted. Only allowed arguments
+// enter the vote; a member whose answer is invalid abstains at once, with no
+// retry, and an exhausted member abstains.
 func generate(ctx context.Context, cfg Config, req Request, round uint32, prior []Cluster) ([]Candidate, error) {
 	candidates := make([]Candidate, 0, len(AllMembers))
 	for _, member := range AllMembers {
@@ -113,21 +101,16 @@ func generate(ctx context.Context, cfg Config, req Request, round uint32, prior 
 			if err := ctx.Err(); err != nil {
 				return nil, fmt.Errorf("tribunal: generate round %d %s: %w", round, member, err)
 			}
-			text, err := cfg.Inferer.Infer(ctx, Call{
+			reply, err := cfg.Inferer.Infer(ctx, Call{
 				Stage: StageGenerate, Persona: string(member), Round: round,
-				System: system, User: memberPrompt, JSONSchema: generationJSONSchema,
+				System: system, User: memberPrompt,
 			})
 			if err != nil {
 				return nil, fmt.Errorf("tribunal: generate round %d %s: %w", round, member, err)
 			}
-			var answer authoredArguments
-			err = decodeAuthoringAnswer(text, generationJSONSchema, &answer)
-			if err == nil && !models.ValidExecutableName(answer.Command) {
-				err = fmt.Errorf("command must be one executable name without whitespace: %w", constants.ErrTribunalAnswerInvalid)
-			}
+			answer, err := readProposal(reply)
 			if err != nil {
-				memberPrompt += fmt.Sprintf("\n\nYour previous answer was invalid: %s\nReturn a fresh command and args object for the original request that satisfies the response schema.", err)
-				continue
+				break
 			}
 			arguments := models.RunShellCommandRequest{
 				Command: answer.Command, Args: answer.Args,
@@ -143,4 +126,13 @@ func generate(ctx context.Context, cfg Config, req Request, round uint32, prior 
 		candidates = append(candidates, candidate)
 	}
 	return candidates, nil
+}
+
+// readProposal reads a member's markdown proposal (generationContract).
+func readProposal(reply Reply) (authoredArguments, error) {
+	answer, err := generationContract.Parse(reply.Text)
+	if err != nil {
+		return authoredArguments{}, answerInvalid(err)
+	}
+	return authoredArgumentsFrom(answer, reply.FinishReason)
 }

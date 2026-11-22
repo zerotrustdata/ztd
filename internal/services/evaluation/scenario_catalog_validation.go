@@ -112,6 +112,9 @@ func validateScenarioContract(blueprint ScenarioBlueprint, catalog *agentToolCat
 		if err := validateJudgedCriteria(blueprint, blueprint.Gold.ContentCheck); err != nil {
 			return err
 		}
+		if err := validateAnswerFields(blueprint, blueprint.Gold.ContentCheck); err != nil {
+			return err
+		}
 	}
 	if err := validateArgumentValidators(blueprint, catalog); err != nil {
 		return err
@@ -337,8 +340,25 @@ func contentCheckHasConstraint(check *ScenarioContentCheck) bool {
 	}
 	return check.ExactToken != "" || len(check.ExactLabels) > 0 || check.LeadingLabel != "" || check.WordCount > 0 ||
 		check.MaxSentences > 0 || len(check.RequiredTerms) > 0 || len(check.ForbiddenTerms) > 0 ||
-		len(check.JSONStringFields) > 0 || len(check.JSONIntegerFields) > 0 || check.Interrogation || check.DiagnosisRubric != "" ||
+		len(check.AnswerFields) > 0 || check.Interrogation || check.DiagnosisRubric != "" ||
 		len(check.JudgedCriteria) > 0 || check.SearchPattern != ""
+}
+
+// validateAnswerFields fails closed on an answer contract the parser could not
+// read: an empty label, or two labels that name the same field.
+func validateAnswerFields(blueprint ScenarioBlueprint, check *ScenarioContentCheck) error {
+	seen := make(map[string]struct{}, len(check.AnswerFields))
+	for _, field := range check.AnswerFields {
+		key := strings.Join(strings.Fields(strings.ToLower(strings.NewReplacer("_", " ", "-", " ").Replace(field.Label))), " ")
+		if key == "" {
+			return scenarioContractError(blueprint, "answer field has an empty label")
+		}
+		if _, dup := seen[key]; dup {
+			return scenarioContractError(blueprint, "answer field %q is repeated", field.Label)
+		}
+		seen[key] = struct{}{}
+	}
+	return nil
 }
 
 // validateJudgedCriteria fails closed on a judged criterion the judge could not

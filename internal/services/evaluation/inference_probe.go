@@ -31,7 +31,6 @@ type InferenceProbeRequest struct {
 	Messages                []*operatorv1.InferenceMessage
 	Tools                   []*operatorv1.InferenceToolDeclaration
 	ToolChoice              *operatorv1.InferenceToolChoice
-	ResponseFormat          *operatorv1.InferenceResponseFormat
 	CampaignID              string
 	ModelRegistryDigest     string
 	ModelRegistry           []*operatorv1.InferenceModelVariant
@@ -71,7 +70,6 @@ func BuildInferenceProbeDispatchRequest(req InferenceProbeRequest) (*operatorv1.
 		Messages:                messages,
 		Tools:                   req.Tools,
 		ToolChoice:              req.ToolChoice,
-		ResponseFormat:          req.ResponseFormat,
 		ProviderAttemptId:       req.ProviderAttemptID,
 		TargetOperatorSessionId: req.TargetOperatorSessionID,
 		ActingAppId:             protocol.NewWorkloadIdentity().AppSPIFFEID(constants.EvaluationAppName),
@@ -153,13 +151,5 @@ func ProbeEchoToolDeclaration() *operatorv1.InferenceToolDeclaration {
 		Name:        "probe_echo",
 		Description: "Echo a short message for governed tool-call acceptance probes.",
 		JsonSchema:  `{"additionalProperties":false,"properties":{"message":{"type":"string"}},"required":["message"],"type":"object"}`,
-	}
-}
-
-// ProbeStructuredResponseFormat is the canonical structured-output schema for Phase 1A acceptance.
-func ProbeStructuredResponseFormat() *operatorv1.InferenceResponseFormat {
-	return &operatorv1.InferenceResponseFormat{
-		MediaType:  "application/json",
-		JsonSchema: `{"additionalProperties":false,"properties":{"answer":{"type":"string"}},"required":["answer"],"type":"object"}`,
 	}
 }

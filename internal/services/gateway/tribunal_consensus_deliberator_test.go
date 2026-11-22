@@ -46,8 +46,8 @@ const (
 	tribunalTestModel     = "gemma4:e2b"
 	tribunalTestDigest    = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
 
-	tribunalApproveAnswer = `{"decision":"approve","reason":"matches target"}`
-	tribunalDenyAnswer    = `{"decision":"deny","reason":"unsafe"}`
+	tribunalApproveAnswer = "Decision: approve\nReason: matches target"
+	tribunalDenyAnswer    = "Decision: deny\nReason: unsafe"
 )
 
 // fakeBinding returns a fixed consensus binding.
@@ -73,9 +73,10 @@ func (fakePolicies) GetAppPolicy(_ context.Context, appID string) (*models.AppPo
 
 // inferReply is one member's scripted inference outcome.
 type inferReply struct {
-	result *dispatch.DispatchInferenceResult
-	text   string
-	err    error
+	result       *dispatch.DispatchInferenceResult
+	text         string
+	finishReason string
+	err          error
 }
 
 // inferCall records one DispatchInference call as the deliberator issued it.
@@ -172,7 +173,8 @@ func (f *fakeInferer) DispatchInference(ctx context.Context, req dispatch.Dispat
 	}
 	return &dispatch.DispatchInferenceResult{
 		Result: &operatorv1.InferenceResult{
-			Parts: []*operatorv1.InferenceResponsePart{{Part: &operatorv1.InferenceResponsePart_Text{Text: reply.text}}},
+			Parts:        []*operatorv1.InferenceResponsePart{{Part: &operatorv1.InferenceResponsePart_Text{Text: reply.text}}},
+			FinishReason: reply.finishReason,
 		},
 	}, nil
 }
@@ -542,6 +544,28 @@ func TestTribunalConsensusAllDenyCollectsAllMembers(t *testing.T) {
 	}
 }
 
+// TestTribunalConsensusRecordsACutOffVote: a vote whose generation filled
+// the loaded context window keeps the decision it wrote first, and its record
+// names the finish reason so the cutoff is visible.
+func TestTribunalConsensusRecordsACutOffVote(t *testing.T) {
+	env, _ := tribunalTestEnvelope(t)
+	binding := tribunalTestBinding()
+	inferer := &fakeInferer{replies: repliesForAll(inferReply{text: "Decision: approve\nReason: Reads the target's", finishReason: constants.InferenceFinishReasonLength})}
+	signer := newFakeSigner(t, binding.MemberAppIDs...)
+	recorder := &fakeVoteRecorder{}
+	d := newRecordingTribunalTestDeliberator(t, binding, inferer, signer, recorder)
+
+	_, err := d.Deliberate(context.Background(), marshalTestEnvelope(t, env))
+	require.NoError(t, err)
+	records := recorder.records(t)
+	require.NotEmpty(t, records)
+	for _, record := range records {
+		require.Equal(t, models.ConsensusVoteOutcomeApprove, record.Outcome, record.MemberAppID)
+		require.Equal(t, "Reads the target's", record.Reason, record.MemberAppID)
+		require.Equal(t, constants.InferenceFinishReasonLength, record.FinishReason, record.MemberAppID)
+	}
+}
+
 func TestTribunalConsensusInvalidAnswerIsSignedDeny(t *testing.T) {
 	env, hash := tribunalTestEnvelope(t)
 	binding := tribunalTestBinding()
@@ -801,8 +825,8 @@ func TestTribunalConsensusCallsCarryMemberIdentityAndPinnedModel(t *testing.T) {
 		if call.schema != constants.InferenceRequestSchemaVersion {
 			t.Fatalf("call %d request schema = %q, want %q", i, call.schema, constants.InferenceRequestSchemaVersion)
 		}
-		if call.format.GetJsonSchema() != tribunal.ConsensusVoteJSONSchema {
-			t.Fatalf("call %d response format = %v, want the consensus vote JSON schema", i, call.format)
+		if call.format != nil {
+			t.Fatalf("call %d response format = %v, want none: a vote answer is markdown", i, call.format)
 		}
 	}
 }

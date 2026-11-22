@@ -43,7 +43,7 @@ import (
 )
 
 // tribunalConsensusVoteAnswer is the only vote answer shape the decoder accepts as approve.
-const tribunalConsensusVoteAnswer = `{"decision":"approve","reason":"ok"}`
+const tribunalConsensusVoteAnswer = "Decision: approve\nReason: ok"
 
 // tribunalConsensusQuorum is the approval count the Tribunal binding requires.
 const tribunalConsensusQuorum = 3
@@ -243,7 +243,7 @@ func TestTribunalConsensusRealStack_SharedRuntimeTraceClaimsVoteReceipts(t *test
 			votes := tribunalConsensusVotes(len(tribunal.AllMembers))
 			if !approved {
 				for i := range votes {
-					votes[i].Content = `{"decision":"deny","reason":"not approved"}`
+					votes[i].Content = "Decision: deny\nReason: not approved"
 				}
 			}
 			replies = append(replies, votes...)

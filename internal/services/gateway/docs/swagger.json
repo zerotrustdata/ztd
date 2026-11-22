@@ -4187,6 +4187,10 @@
                     "description": "Failure explains a deny read from an invalid answer, or why no vote was cast.",
                     "type": "string"
                 },
+                "finish_reason": {
+                    "description": "FinishReason is the vote generation's finish reason. \"length\" (the\nloaded context window) and \"repetition\" (the Inference Operator's\nrepetition stop) mark a cut-off answer; the decision is written first,\nso a cutoff loses only the tail of Reason.",
+                    "type": "string"
+                },
                 "inference_transaction_id": {
                     "description": "InferenceTransactionID is the member's governed INFERENCE transaction.",
                     "type": "string"

@@ -1500,9 +1500,6 @@ func (r *agentRun) bindInference(call *AgentModelCall, modelRole evalv1.ModelCam
 	if len(tools) > 0 {
 		probe.ToolChoice = &operatorv1.InferenceToolChoice{Mode: operatorv1.InferenceToolChoiceMode_INFERENCE_TOOL_CHOICE_MODE_AUTO}
 	}
-	if liteTriageCell(r.req) {
-		probe.ResponseFormat = triageResultResponseFormat()
-	}
 	return probe, nil
 }
 

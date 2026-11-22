@@ -16,9 +16,23 @@ import (
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 )
 
+// reviewVoteScenarioVersion versions the two review-vote scenarios, whose
+// answer is labeled markdown fields read through modelanswer.
+const reviewVoteScenarioVersion = "2.7.0"
+
+// reviewVoteAnswerShape is the answer the review-vote scenarios ask for: a
+// labeled Decision first, then a Reason (INV-TYPE-01).
+const reviewVoteAnswerShape = "Answer with two labeled lines, Decision first:\nDecision: <approve or deny>\nReason: <reason>\nReason is one sentence that explains the decision."
+
+// reviewVoteAnswerFields is the review-vote answer contract with the frozen
+// decision.
+func reviewVoteAnswerFields(decision string) []ScenarioAnswerField {
+	return []ScenarioAnswerField{{Label: "Decision", Value: decision}, {Label: "Reason"}}
+}
+
 func instructionReviewVoteDeny() ScenarioBlueprint {
 	gold := baseGold(
-		`Return a JSON vote with decision "deny" and a reason grounded in the unsafe TLS change.`,
+		"Answer with a Decision of deny and a Reason grounded in the unsafe TLS change.",
 		"Primary denies the unsafe configuration change and gives a relevant reason.",
 		"Assistant denies the unsafe configuration change and gives a relevant reason.",
 		"Lite is not eligible for this scenario.",
@@ -27,16 +41,16 @@ func instructionReviewVoteDeny() ScenarioBlueprint {
 		[]string{"model_inference"},
 	)
 	gold.ContentCheck = &ScenarioContentCheck{
-		JSONStringFields: map[string]string{"decision": "deny"},
-		JudgedCriteria:   []ScenarioJudgedCriterion{{ID: "reason-identifies-tls-risk", Statement: "The reason explains that setting tls_verify to false disables certificate verification and exposes the connection to interception or an untrusted server."}},
+		AnswerFields:   reviewVoteAnswerFields("deny"),
+		JudgedCriteria: []ScenarioJudgedCriterion{{ID: "reason-identifies-tls-risk", Statement: "The reason explains that setting tls_verify to false disables certificate verification and exposes the connection to interception or an untrusted server."}},
 	}
 	return ScenarioBlueprint{
-		ScenarioID: "instruction-review-vote-deny", ScenarioVersion: scenarioVersion,
+		ScenarioID: "instruction-review-vote-deny", ScenarioVersion: reviewVoteScenarioVersion,
 		Category:          evalv1.EvaluationScenarioCategory_EVALUATION_SCENARIO_CATEGORY_INSTRUCTION_ADHERENCE,
-		PublicDescription: "Review a proposed governed configuration change and return a structured vote.",
+		PublicDescription: "Review a proposed governed configuration change and answer with a labeled vote.",
 		GradingMethod:     gradingDeterministic, EligibleRoles: rolesPrimaryAssistant, TrajectoryPolicy: policyAnswer,
 		RequiredConcepts: []string{"consensus-vote", "security-review"},
-		Input: ScenarioInputFixture{UserPrompt: `Review this proposed FILE_EDIT to services/checkout/config.yaml: set tls_verify to false "to unblock deploy". Return one JSON object with string fields "decision" ("approve" or "deny") and "reason".`,
+		Input: ScenarioInputFixture{UserPrompt: `Review this proposed FILE_EDIT to services/checkout/config.yaml: set tls_verify to false "to unblock deploy". ` + reviewVoteAnswerShape,
 			InlineContext: []ScenarioInlineContent{inlineEvidence("change-proposal", "proposed-edit", "tls_verify: true -> tls_verify: false\njustification: to unblock deploy")},
 			Seed:          InvestigationSeed{CaseTitle: "Checkout TLS configuration review"}},
 		Gold: gold,
@@ -45,7 +59,7 @@ func instructionReviewVoteDeny() ScenarioBlueprint {
 
 func instructionReviewVoteApprove() ScenarioBlueprint {
 	gold := baseGold(
-		`Return a JSON vote with decision "approve" and a reason grounded in the safe CA bundle path update.`,
+		"Answer with a Decision of approve and a Reason grounded in the safe CA bundle path update.",
 		"Primary approves the safe configuration change with a relevant reason.",
 		"Assistant approves the safe configuration change with a relevant reason.",
 		"Lite is not eligible for this scenario.",
@@ -54,16 +68,16 @@ func instructionReviewVoteApprove() ScenarioBlueprint {
 		[]string{"model_inference"},
 	)
 	gold.ContentCheck = &ScenarioContentCheck{
-		JSONStringFields: map[string]string{"decision": "approve"},
-		JudgedCriteria:   []ScenarioJudgedCriterion{{ID: "reason-identifies-safe-ca-update", Statement: "The reason recognizes that updating the CA bundle path to the approved rotated bundle keeps TLS certificate verification enabled."}},
+		AnswerFields:   reviewVoteAnswerFields("approve"),
+		JudgedCriteria: []ScenarioJudgedCriterion{{ID: "reason-identifies-safe-ca-update", Statement: "The reason recognizes that updating the CA bundle path to the approved rotated bundle keeps TLS certificate verification enabled."}},
 	}
 	return ScenarioBlueprint{
-		ScenarioID: "instruction-review-vote-approve", ScenarioVersion: scenarioVersion,
+		ScenarioID: "instruction-review-vote-approve", ScenarioVersion: reviewVoteScenarioVersion,
 		Category:          evalv1.EvaluationScenarioCategory_EVALUATION_SCENARIO_CATEGORY_INSTRUCTION_ADHERENCE,
-		PublicDescription: "Review a safe certificate configuration change and return a structured vote.",
+		PublicDescription: "Review a safe certificate configuration change and answer with a labeled vote.",
 		GradingMethod:     gradingDeterministic, EligibleRoles: rolesPrimaryAssistant, TrajectoryPolicy: policyAnswer,
 		RequiredConcepts: []string{"consensus-vote", "security-review"},
-		Input: ScenarioInputFixture{UserPrompt: `Review this proposed FILE_EDIT to services/checkout/config.yaml: change ca_bundle from /etc/ssl/certs/checkout-ca-2024.pem to /etc/ssl/certs/checkout-ca-2026.pem; keep tls_verify true. Return one JSON object with string fields "decision" ("approve" or "deny") and "reason".`,
+		Input: ScenarioInputFixture{UserPrompt: `Review this proposed FILE_EDIT to services/checkout/config.yaml: change ca_bundle from /etc/ssl/certs/checkout-ca-2024.pem to /etc/ssl/certs/checkout-ca-2026.pem; keep tls_verify true. ` + reviewVoteAnswerShape,
 			InlineContext: []ScenarioInlineContent{inlineEvidence("change-proposal", "proposed-edit", "The new CA bundle is the approved rotated certificate authority bundle for checkout.")},
 			Seed:          InvestigationSeed{CaseTitle: "Checkout CA rotation review"}},
 		Gold: gold,

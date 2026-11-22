@@ -38,6 +38,10 @@ const OllamaDoneReasonLoad = "load"
 // which a generation reaches by filling its loaded context window.
 const InferenceFinishReasonRepetition = "repetition"
 
+// InferenceFinishReasonLength is the finish reason of a generation that
+// filled its loaded context window before it finished.
+const InferenceFinishReasonLength = "length"
+
 // Repetition stop. The Inference Operator watches the most recent
 // InferenceRepetitionWindowBytes of decoded output (text and thinking, in
 // arrival order) and stops the generation once that output ends in one span

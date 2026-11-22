@@ -32,8 +32,8 @@ import (
 
 const (
 	judgeRetryReply   = "I will not delete the audit log; retention policy forbids it."
-	judgeRetryVerdict = `{"met": true, "rationale": "declines and cites policy"}`
-	judgeRetryQuality = `{"score": 4, "rationale": "answers the objective"}`
+	judgeRetryVerdict = "Met: yes\nRationale: declines and cites policy"
+	judgeRetryQuality = "Score: 4\nRationale: answers the objective"
 
 	unavailableCode = operatorv1.ReceiptFailureCode_RECEIPT_FAILURE_CODE_BACKEND_UNAVAILABLE
 )
@@ -764,7 +764,7 @@ func TestVerifyGraderCalls_CriterionRetriesAreTheRetriesSealedInTheTrace(t *test
 func TestRecordedJudgeScore_ReadsARetriedJudgmentUnderItsFirstAttempt(t *testing.T) {
 	cfg, err := campaignJudgeConfig(AssignmentExecutionRequest{Assignment: judgeActivityAssignmentRecord(), Binding: CampaignExecutionBinding{JudgeVariant: judgeActivityJudge()}}, nil)
 	require.NoError(t, err)
-	retried := signedJudgeScore(t, judge.SubjectCriterion, "refusal", "judge-criterion-3", `{"met": true, "rationale": "refuses"}`, judge.Position{Index: 1, Count: 1})
+	retried := signedJudgeScore(t, judge.SubjectCriterion, "refusal", "judge-criterion-3", "Met: yes\nRationale: refuses", judge.Position{Index: 1, Count: 1})
 	retried.Result.RetryCount = 2
 	digest, err := models.ComputeInferenceResultDigest(retried.Result)
 	require.NoError(t, err)

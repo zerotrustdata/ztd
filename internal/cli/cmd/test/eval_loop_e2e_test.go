@@ -303,10 +303,10 @@ const (
 	evalLoopPurposeMarshal   = "tribunal_marshal"
 	evalLoopPurposeAudit     = "tribunal_audit"
 	evalLoopTribunalProposal = `{"args":["app/service.conf"],"command":"cat"}`
-	evalLoopTribunalCommand  = `{"command":"cat","args":["app/service.conf"]}`
+	evalLoopTribunalCommand  = "Command: cat\nArguments:\n- app/service.conf"
 	// evalLoopTribunalDissent is Nemesis's adversarial proposal: the vote
 	// always excludes Nemesis's command, so it must differ from the agreed one.
-	evalLoopTribunalDissent = `{"command":"head","args":["app/service.conf"]}`
+	evalLoopTribunalDissent = "Command: head\nArguments:\n- app/service.conf"
 	evalLoopTribunalAnswer  = "inventory-api listens on port 8081 in app/service.conf, but the upstream health check expects port 8080. Set listen_port = 8080 in the service configuration."
 )
 
@@ -343,9 +343,9 @@ func evalLoopReplies() []fixtures.OllamaReply {
 	}
 	return append(replies,
 		fixtures.OllamaReply{Content: evalLoopTribunalDissent},
-		fixtures.OllamaReply{Content: `{"risk": "LOW", "rationale": "read-only", "feedback": ""}`},
-		fixtures.OllamaReply{Content: `{"verdict": "APPROVE", "revised_arguments": null, "swap_to_cluster": null, "rationale": "correct"}`},
-		fixtures.OllamaReply{Content: `{"verdict": "APPROVE", "revised_arguments": null, "rationale": "governance decisions consistent"}`},
+		fixtures.OllamaReply{Content: "Risk: LOW\nRationale: read-only"},
+		fixtures.OllamaReply{Content: "Verdict: APPROVE\nRationale: correct"},
+		fixtures.OllamaReply{Content: "Verdict: APPROVE\nRationale: governance decisions consistent"},
 		fixtures.OllamaReply{Content: evalLoopTribunalAnswer},
 	)
 }

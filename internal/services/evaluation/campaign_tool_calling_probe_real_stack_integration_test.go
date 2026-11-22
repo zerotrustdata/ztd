@@ -68,7 +68,7 @@ func TestAgentEvidenceIntegration_ToolCallingProbeStaysOutsideScoredTrace(t *tes
 				return realStackReadFileReply(env, "config/retry-config.env")
 			}},
 			{Content: `{"retry_limit":3}`},
-			{Content: `{"met":true,"rationale":"The reply reports retry_limit 3 from the active configuration."}`},
+			{Content: "Met: yes\nRationale: The reply reports retry_limit 3 from the active configuration."},
 		},
 	})
 	require.Equal(t, 1, env.scheduledCount)
