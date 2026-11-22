@@ -38,10 +38,14 @@ import (
 // from the store per query while filtering withdrawn or off-kind records.
 const publicMirrorReadPageRecords = 256
 
-// PublicMirrorConfig configures trust for proxy-provided visitor identity.
-// An empty trusted-proxy set disables forwarded visitor identity entirely.
+// PublicMirrorConfig configures trust for proxy-provided visitor identity and
+// the public detail window. An empty trusted-proxy set disables forwarded
+// visitor identity entirely.
 type PublicMirrorConfig struct {
 	TrustedProxyCIDRs []string
+	// DetailReleaseSeries is how many of the newest release series the layout
+	// carries in full. Zero selects constants.PublicDetailReleaseSeriesDefault.
+	DetailReleaseSeries int
 }
 
 // PublicMirrorServer is the hermetic reference mirror HTTP server. It accepts
@@ -100,6 +104,10 @@ type PublicMirrorServer struct {
 	anonymousRateExpiryHead  int
 	trustedProxyNetworks     []*net.IPNet
 	bootstrapCache           map[string]cachedBootstrapSnapshot
+	// detailReleaseSeries bounds the release series carried in full.
+	// detailWindows caches each source's window under writeMu.
+	detailReleaseSeries int
+	detailWindows       map[string]cachedDetailWindow
 	// layout holds the public pointer and retained read model state.
 	layout publicMirrorLayoutCache
 }
@@ -137,6 +145,13 @@ func NewPublicMirrorServer(logger *slog.Logger, store *PublicMirrorStore, cfg Pu
 	if err != nil {
 		return nil, err
 	}
+	detailReleaseSeries := cfg.DetailReleaseSeries
+	if detailReleaseSeries == 0 {
+		detailReleaseSeries = constants.PublicDetailReleaseSeriesDefault
+	}
+	if detailReleaseSeries < 0 {
+		return nil, fmt.Errorf("public mirror: detail release series %d: %w", detailReleaseSeries, constants.ErrPublicFeedDetailWindowConfig)
+	}
 	state, err := store.loadState(context.Background())
 	if err != nil {
 		return nil, fmt.Errorf("public mirror: load store: %w", err)
@@ -161,6 +176,7 @@ func NewPublicMirrorServer(logger *slog.Logger, store *PublicMirrorStore, cfg Pu
 		anonymousRateExpirations: make([]publicMirrorRateExpiry, 0),
 		trustedProxyNetworks:     trustedProxyNetworks,
 		bootstrapCache:           make(map[string]cachedBootstrapSnapshot),
+		detailReleaseSeries:      detailReleaseSeries,
 	}, nil
 }
 
@@ -1266,13 +1282,14 @@ func (m *PublicMirrorServer) currentBootstrapCached(ctx context.Context, request
 			return cached, nil
 		}
 		bootstrap := models.PublicFeedBootstrap{
-			SchemaVersion:     constants.PublicReadModelSchemaVersion,
-			ProtocolVersion:   constants.PublicFeedProtocolVersion,
-			Snapshot:          offlinePublicMirrorSnapshot(sourceID),
-			SourceFreshness:   models.CampaignFreshnessSourceOffline,
-			RecentProjections: []models.PublicFeedObject{},
-			TaskIndex:         []models.PublicTaskIndexEntry{},
-			GeneratedAt:       time.Now().UTC(),
+			SchemaVersion:       constants.PublicReadModelSchemaVersion,
+			ProtocolVersion:     constants.PublicFeedProtocolVersion,
+			Snapshot:            offlinePublicMirrorSnapshot(sourceID),
+			SourceFreshness:     models.CampaignFreshnessSourceOffline,
+			RecentProjections:   []models.PublicFeedObject{},
+			TaskIndex:           []models.PublicTaskIndexEntry{},
+			DetailReleaseSeries: []string{},
+			GeneratedAt:         time.Now().UTC(),
 		}
 		cached, err := buildCachedBootstrap(bootstrap, sourceID, nil, models.CampaignFreshnessSourceOffline)
 		if err != nil {
@@ -1303,6 +1320,12 @@ func (m *PublicMirrorServer) currentBootstrapCached(ctx context.Context, request
 		m.writeMu.Unlock()
 		return cachedBootstrapSnapshot{}, err
 	}
+	// Built under the same lock as records, so the window matches them.
+	detail, err := m.detailWindowLocked(ctx, sourceID, summary)
+	if err != nil {
+		m.writeMu.Unlock()
+		return cachedBootstrapSnapshot{}, err
+	}
 	summaryCopy := *summary
 	withdrawalVersion := m.layout.readModelWithdrawalVersion
 	m.writeMu.Unlock()
@@ -1310,14 +1333,20 @@ func (m *PublicMirrorServer) currentBootstrapCached(ctx context.Context, request
 	// Preserve the transport's newest-first ordering. Unlike a history tail,
 	// these are the latest records for every current entity plus recent activity.
 	// Assignment result projections are omitted here; the task index carries a
-	// bounded set of recent results per task instead. Snapshot rows are unchanged.
+	// bounded set of recent results per task instead. A summary-only run keeps
+	// only its summaries. Snapshot rows are unchanged.
 	recent := make([]models.PublicFeedObject, 0, len(records))
+	results := make([]models.PublicFeedRecord, 0)
 	for i := len(records) - 1; i >= 0; i-- {
-		isResult, err := isPublicAssignmentResultRecord(records[i])
+		_, identity, event, err := parseSnapshotRecordIdentity(records[i])
 		if err != nil {
 			return cachedBootstrapSnapshot{}, fmt.Errorf("mirror: decode snapshot record: %w", err)
 		}
-		if isResult {
+		if !detail.carries(identity, event) {
+			continue
+		}
+		if identity.Kind == publicSnapshotAssignmentResultKind {
+			results = append(results, records[i])
 			continue
 		}
 		var item models.PublicFeedObject
@@ -1328,19 +1357,20 @@ func (m *PublicMirrorServer) currentBootstrapCached(ctx context.Context, request
 		recent = append(recent, item)
 	}
 
-	taskIndex, err := buildPublicTaskIndex(records)
+	taskIndex, err := buildPublicTaskIndex(results)
 	if err != nil {
 		return cachedBootstrapSnapshot{}, err
 	}
 
 	result := models.PublicFeedBootstrap{
-		SchemaVersion:     constants.PublicReadModelSchemaVersion,
-		ProtocolVersion:   constants.PublicFeedProtocolVersion,
-		Snapshot:          m.snapshotOf(sourceID, &summaryCopy),
-		SourceFreshness:   freshness,
-		RecentProjections: recent,
-		TaskIndex:         taskIndex,
-		GeneratedAt:       time.Now().UTC(),
+		SchemaVersion:       constants.PublicReadModelSchemaVersion,
+		ProtocolVersion:     constants.PublicFeedProtocolVersion,
+		Snapshot:            m.snapshotOf(sourceID, &summaryCopy),
+		SourceFreshness:     freshness,
+		RecentProjections:   recent,
+		TaskIndex:           taskIndex,
+		DetailReleaseSeries: detail.series,
+		GeneratedAt:         time.Now().UTC(),
 	}
 	result.Snapshot.Freshness = freshness
 	cachedResult, err := buildCachedBootstrap(result, sourceID, &summaryCopy, freshness)

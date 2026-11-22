@@ -137,63 +137,6 @@ func NewExecutionService(cfg *config.Config, logger *slog.Logger) *ExecutionServ
 	return es
 }
 
-// getCloudCLICommands returns the set of commands that require --cloud flag to execute
-// This is a function to avoid package-level mutable state
-func getCloudCLICommands() map[string]bool {
-	return map[string]bool{
-		// Cloud provider CLIs
-		"aws":    true,
-		"gcloud": true,
-		"az":     true,
-		"gsutil": true,
-		"bq":     true, // BigQuery CLI (part of gcloud)
-		"cbt":    true, // Cloud Bigtable CLI
-		"azcopy": true, // Azure storage copy tool
-		// Infrastructure as Code tools
-		"terraform": true,
-		"kubectl":   true,
-		"helm":      true,
-		"pulumi":    true,
-		"ansible":   true,
-		"eksctl":    true, // EKS CLI
-		"sam":       true, // AWS SAM CLI
-		"cdk":       true, // AWS CDK CLI
-	}
-}
-
-// isCloudCLICommand checks if a command or its arguments invoke cloud CLI tools
-func isCloudCLICommand(command string, args []string) (bool, string) {
-	cloudCLICommands := getCloudCLICommands()
-
-	// Check base command
-	baseCmd := command
-	if idx := strings.LastIndex(command, "/"); idx >= 0 {
-		baseCmd = command[idx+1:]
-	}
-	if cloudCLICommands[baseCmd] {
-		return true, baseCmd
-	}
-
-	// Check if cloud CLI is invoked via shell (e.g., sh -c "aws s3 ls")
-	if (command == "sh" || command == constants.PathBinSh || command == "bash" || command == constants.PathBinBash) && len(args) >= 2 && args[0] == "-c" {
-		shellCmd := strings.Join(args[1:], " ")
-		for cloudCmd := range cloudCLICommands {
-			// Check if cloud command appears at start or after common prefixes
-			if strings.HasPrefix(shellCmd, cloudCmd+" ") ||
-				strings.HasPrefix(shellCmd, cloudCmd+"\t") ||
-				strings.Contains(shellCmd, " "+cloudCmd+" ") ||
-				strings.Contains(shellCmd, ";"+cloudCmd+" ") ||
-				strings.Contains(shellCmd, "|"+cloudCmd+" ") ||
-				strings.Contains(shellCmd, "&&"+cloudCmd+" ") ||
-				strings.Contains(shellCmd, "|| "+cloudCmd+" ") {
-				return true, cloudCmd
-			}
-		}
-	}
-
-	return false, ""
-}
-
 // ExecuteCommand executes a command with security controls and resource limits
 // Returns a domain ExecutionResult with value types.
 func (es *ExecutionService) ExecuteCommand(ctx context.Context, request *models.ExecutionRequestPayload) (*models.ExecutionResult, error) {
@@ -201,39 +144,6 @@ func (es *ExecutionService) ExecuteCommand(ctx context.Context, request *models.
 		"execution_id", request.ExecutionID,
 		"case_id", request.CaseID,
 		"arg_count", len(request.Args))
-
-	// SECURITY: Block cloud CLI commands unless --cloud flag is set
-	if !es.config.CloudMode {
-		if isCloud, cloudCmd := isCloudCLICommand(request.Command, request.Args); isCloud {
-			es.logger.Warn("Cloud CLI command blocked - Operator not started with --cloud flag",
-				"execution_id", request.ExecutionID,
-				"blocked_tool", cloudCmd,
-				"cloud_mode", es.config.CloudMode)
-
-			now := time.Now().UTC()
-			return &models.ExecutionResult{
-				ExecutionID: request.ExecutionID,
-				CaseID:      request.CaseID,
-				TaskID: func() string {
-					if request.TaskID != nil {
-						return *request.TaskID
-					}
-					return ""
-				}(),
-				InvestigationID: request.InvestigationID,
-				Command:         request.Command,
-				Args:            request.Args,
-				Status:          operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED,
-				StartTime:       now,
-				ReturnCode:      constants.ExitCodeCannotExecute, // Command invoked cannot execute
-				Stdout:          "",
-				Stderr:          fmt.Sprintf("Cloud CLI command '%s' is not available. This Operator was not started with --cloud flag.", cloudCmd),
-				ErrorMessage:    fmt.Sprintf("cloud CLI '%s' blocked: Operator requires --cloud flag", cloudCmd),
-				ErrorType:       "cloud_cli_blocked",
-				DurationSeconds: 0,
-			}, nil
-		}
-	}
 
 	// Log execution context
 	es.logger.Debug("Execution context details",
@@ -341,22 +251,34 @@ func (es *ExecutionService) executeCommandInternal(ctx context.Context, execCtx 
 	request := execCtx.Request
 	result := execCtx.Result
 
-	// Build the full command string for shell execution
+	// Build the full command line. A request whose Command is a whole command
+	// line (no Args) is taken as written. In the argv form, a request that
+	// names the platform shell with an inline script (sh -c on Unix,
+	// powershell -Command on Windows) runs that script directly, not wrapped
+	// in a second shell, and a request that names a shell from another family
+	// (bash on Windows, pwsh on Unix) runs that executable as named, with its
+	// arguments untouched.
+	platformFamily := platformShellFamily(runtime.GOOS)
+	namedFamily := shellFamilyNone
+	if len(request.Args) > 0 {
+		namedFamily = shellFamilyOf(request.Command)
+	}
+	inlineFamily, inlineScript, isInline := inlineShellScript(request.Command, request.Args)
+
 	var fullCommand string
-
-	// Check if command is already a shell with -c flag to avoid double-wrapping
-	// e.g., Command="sh", Args=["-c", "echo $VAR"] should become just "echo $VAR"
-	// not "sh -c echo $VAR" which would then be wrapped again as /bin/sh -c "sh -c echo $VAR"
-	isShellCommand := request.Command == "sh" || request.Command == constants.PathBinSh ||
-		request.Command == "bash" || request.Command == constants.PathBinBash
-
+	var argv []string
+	useShell := false
 	switch {
-	case isShellCommand && len(request.Args) >= 2 && request.Args[0] == "-c":
-		// Extract the script directly - it's already meant for shell execution
-		// Join remaining args in case the script was split across multiple args
-		fullCommand = strings.Join(request.Args[1:], " ")
+	case namedFamily != shellFamilyNone && namedFamily != platformFamily:
+		argv = append([]string{request.Command}, request.Args...)
+		fullCommand = strings.Join(argv, " ")
+	case isInline && inlineFamily == platformFamily:
+		fullCommand = inlineScript
+		useShell = true
+	case namedFamily == platformFamily:
+		fullCommand = strings.TrimSpace(request.Command + " " + strings.Join(request.Args, " "))
+		useShell = true
 	case len(request.Args) > 0:
-		// Command and args provided separately - combine them
 		fullCommand = request.Command + " " + strings.Join(request.Args, " ")
 	default:
 		fullCommand = request.Command
@@ -366,16 +288,22 @@ func (es *ExecutionService) executeCommandInternal(ctx context.Context, execCtx 
 		return fmt.Errorf("execution: command validation: %w", constants.ErrEmptyCommand)
 	}
 
-	// ALWAYS use direct execution for safety unless shell features are specifically required.
-	// This reduces the risk of command injection and satisfies security scanners.
+	// Direct execution is the default; the platform shell runs only command
+	// lines that need shell processing. On Windows a first word that is not
+	// an executable on PATH (a cmdlet, alias, or function) also runs in
+	// PowerShell.
+	if argv == nil && !useShell {
+		useShell = security.IsShellRequired(fullCommand)
+		if !useShell && platformFamily == shellFamilyPowerShell {
+			if _, err := exec.LookPath(strings.Fields(fullCommand)[0]); err != nil {
+				useShell = true
+			}
+		}
+	}
 
 	var cmd *exec.Cmd
-
-	// Check for shell-specific characters that might require a shell
-	// Or if the original command explicitly requested a shell (e.g. for builtins like 'exit')
-	useShell := isShellCommand || security.IsShellRequired(fullCommand)
-
-	if useShell {
+	switch {
+	case useShell:
 		// Apply memory limit via ulimit if configured - only on Linux
 		shellScript := fullCommand
 		if es.maxMemoryMB > 0 && runtime.GOOS == "linux" {
@@ -384,42 +312,32 @@ func (es *ExecutionService) executeCommandInternal(ctx context.Context, execCtx 
 			shellScript = fmt.Sprintf("ulimit -v %d; %s", limitKB, fullCommand)
 		}
 
+		shell, err := resolvePlatformShell(runtime.GOOS, exec.LookPath, fileExists, os.Getenv(string(constants.EnvVar.SystemRoot)))
+		if err != nil {
+			return err
+		}
+
 		es.logger.Debug("Executing command via shell",
 			"execution_id", request.ExecutionID,
-			"execution_type", "shell")
+			"execution_type", "shell",
+			"shell", shell.path)
 
-		// Use bash for shell execution if available, otherwise sh.
-		// On Windows, we search for bash.exe or sh.exe in PATH.
-		// On Unix, we prefer /bin/bash then /bin/sh.
-		shell := es.getShellPath()
-
-		if shell == "" {
-			return fmt.Errorf("execution: shell required: %w", constants.ErrShellRequired)
+		cmd = exec.CommandContext(ctx, shell.path, shell.args(shellScript)...)
+	default:
+		if argv == nil {
+			argv = strings.Fields(fullCommand)
 		}
-
-		// Execute the shell script. We don't use "--" because:
-		// 1. On Windows Git Bash, "--" is misinterpreted and breaks execution
-		// 2. The script is already properly quoted and safe from injection
-		// 3. Shell options are handled by the shell itself
-		cmd = exec.CommandContext(ctx, shell, "-c", shellScript)
-	} else {
-		// Direct execution: split into command and args
-		parts := strings.Fields(fullCommand)
-		if len(parts) == 0 {
-			return fmt.Errorf("execution: command validation: %w", constants.ErrEmptyCommand)
-		}
-
-		bin, err := exec.LookPath(parts[0])
+		bin, err := exec.LookPath(argv[0])
 		if err != nil {
 			return fmt.Errorf("execution: command lookup: %w", constants.ErrCommandLookup)
 		}
 
 		es.logger.Debug("Executing command directly",
 			"execution_id", request.ExecutionID,
-			"arg_count", len(parts)-1,
+			"arg_count", len(argv)-1,
 			"execution_type", "direct")
 
-		cmd = exec.CommandContext(ctx, bin, parts[1:]...)
+		cmd = exec.CommandContext(ctx, bin, argv[1:]...)
 	}
 
 	// Update result with the full command
@@ -627,48 +545,10 @@ func (es *ExecutionService) executeCommandInternal(ctx context.Context, execCtx 
 	return nil
 }
 
-// getShellPath returns the path to a Posix-compatible shell
-func (es *ExecutionService) getShellPath() string {
-	// Priority: bash, then sh
-	shells := []string{"bash", "sh"}
-
-	if runtime.GOOS != "windows" {
-		// On Unix-like systems, try absolute paths first
-		for _, s := range []string{constants.PathBinBash, constants.PathUsrBinBash, constants.PathBinSh, constants.PathUsrBinSh} {
-			if _, err := os.Stat(s); err == nil {
-				return s
-			}
-		}
-	}
-
-	// Search PATH for bash.exe or sh.exe on Windows, bash/sh on Unix
-	for _, s := range shells {
-		if path, err := exec.LookPath(s); err == nil {
-			return path
-		}
-	}
-
-	// On Windows, also try common Git Bash installation paths
-	if runtime.GOOS == "windows" {
-		commonPaths := []string{
-			constants.PathWindowsGitBinBash,
-			constants.PathWindowsGitUsrBinBash,
-			constants.PathWindowsGitBinSh,
-			constants.PathWindowsMsys64Bash,
-			constants.PathWindowsCygwin64Bash,
-		}
-		for _, path := range commonPaths {
-			if _, err := os.Stat(path); err == nil {
-				return path
-			}
-		}
-		// If no POSIX shell found, return empty string to indicate failure
-		// The caller should handle this case appropriately
-		return ""
-	}
-
-	// Unix fallback
-	return constants.PathBinSh
+// fileExists reports whether path names an existing file.
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 // createTerminalOutput creates terminal-formatted output for UI interfaces

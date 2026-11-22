@@ -16,3 +16,16 @@ const ExplorerViewSchemaVersion = "1.16.0"
 // task index keeps per task. The Explorer's TASK_INDEX_RESULT_LIMIT names the
 // same bound.
 const PublicTaskIndexResultLimit = 10
+
+// PublicDetailReleaseSeriesDefault is how many of the newest release series
+// (vMAJOR.MINOR.x) the public layout carries in full by default. Runs of older
+// series keep only their catalog, evaluation, and model summaries.
+const PublicDetailReleaseSeriesDefault = 2
+
+// Release basis values of a public record's release_basis field. Only a
+// recorded or asserted release names a release series.
+const (
+	ReleaseBasisRecorded = "recorded"
+	ReleaseBasisAsserted = "asserted"
+	ReleaseBasisUnknown  = "unknown"
+)

@@ -1356,6 +1356,7 @@ var (
 	ErrPublicFeedTrustedProxyConfig           = errors.New("public-feed: trusted proxy configuration is invalid")
 	ErrPublicFeedRetentionConfig              = errors.New("public-feed: retention configuration is invalid")
 	ErrPublicFeedFreshnessConfig              = errors.New("public-feed: freshness window configuration is invalid")
+	ErrPublicFeedDetailWindowConfig           = errors.New("public-feed: detail release series must be positive")
 	ErrPublicFeedListenAddress                = errors.New("public-feed: mirror listen address must be unique and loopback-only")
 	ErrPublicFeedMaxRetriesExceeded           = errors.New("public-feed: max retry attempts exceeded")
 	ErrPublicFeedSnapshotNotFound             = errors.New("public-feed: snapshot not found")

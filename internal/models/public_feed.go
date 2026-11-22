@@ -181,14 +181,22 @@ func (o PublicFeedObject) SetInt64Field(name string, value int64) {
 // PublicFeedBootstrap is the complete current read model at Snapshot's cursor.
 // RecentProjections carries the latest record per entity plus bounded activity,
 // newest first. It is independent of replay-history retention.
+//
+// DetailReleaseSeries names the release series (vMAJOR.MINOR.x, newest first)
+// whose runs the layout carries in full. A run whose evaluation summary names
+// another series, or no recorded or asserted release, is summary-only: the read
+// model keeps its catalog, evaluation, and model summaries, and omits its
+// assignment lifecycle records, methodology snapshot, activity, and task index
+// results, and the layout serves no run bundle for it.
 type PublicFeedBootstrap struct {
-	SchemaVersion     string                 `json:"schema_version"`
-	ProtocolVersion   string                 `json:"protocol_version"`
-	Snapshot          PublicFeedSnapshot     `json:"snapshot"`
-	SourceFreshness   CampaignFreshness      `json:"source_freshness"`
-	RecentProjections []PublicFeedObject     `json:"recent_projections"`
-	TaskIndex         []PublicTaskIndexEntry `json:"task_index"`
-	GeneratedAt       time.Time              `json:"generated_at"`
+	SchemaVersion       string                 `json:"schema_version"`
+	ProtocolVersion     string                 `json:"protocol_version"`
+	Snapshot            PublicFeedSnapshot     `json:"snapshot"`
+	SourceFreshness     CampaignFreshness      `json:"source_freshness"`
+	RecentProjections   []PublicFeedObject     `json:"recent_projections"`
+	TaskIndex           []PublicTaskIndexEntry `json:"task_index"`
+	DetailReleaseSeries []string               `json:"detail_release_series"`
+	GeneratedAt         time.Time              `json:"generated_at"`
 }
 
 // PublicTaskIndexEntry lists the most recent assignment results of one task,

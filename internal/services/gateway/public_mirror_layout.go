@@ -173,17 +173,23 @@ func (m *PublicMirrorServer) LayoutDatasetsSince(ctx context.Context, sourceID s
 
 // LayoutArtifacts selects UI artifacts from the source's internal active catalog.
 // Historical private artifact metadata is never encoded for the public layout.
+// Run bundles of summary-only runs are left out, so the bucket deletes them.
 func (m *PublicMirrorServer) LayoutArtifacts(ctx context.Context, sourceID string) ([]models.PublicProofCatalogEntry, error) {
 	catalog, found, err := m.store.ProofManifest(ctx, sourceID)
 	if err != nil {
 		return nil, fmt.Errorf("mirror layout: read internal artifacts: %w", err)
 	}
 	entries := []models.PublicProofCatalogEntry{}
-	if found {
-		for _, entry := range catalog.Artifacts {
-			if _, allowed := publicLayoutArtifactKey(entry); allowed {
-				entries = append(entries, entry)
-			}
+	if !found {
+		return entries, nil
+	}
+	detail, err := m.detailWindow(ctx, sourceID)
+	if err != nil {
+		return nil, fmt.Errorf("mirror layout: %w", err)
+	}
+	for _, entry := range catalog.Artifacts {
+		if _, allowed := publicLayoutArtifactKey(entry); allowed && detail.carriesArtifact(entry) {
+			entries = append(entries, entry)
 		}
 	}
 	return entries, nil
@@ -663,6 +669,7 @@ func (m *PublicMirrorServer) handleLayoutLiveRun(w http.ResponseWriter, r *http.
 // handleLayoutArtifact serves only active run bundles and scenario fixtures.
 // The source catalog determines both eligibility and the exact path, so a
 // historical private artifact cannot be fetched by placing its digest here.
+// A summary-only run's bundle is not served, matching the bucket.
 func (m *PublicMirrorServer) handleLayoutArtifact(w http.ResponseWriter, r *http.Request) {
 	if !publicLayoutGET(w, r) {
 		return
@@ -689,6 +696,15 @@ func (m *PublicMirrorServer) handleLayoutArtifact(w http.ResponseWriter, r *http
 	}
 	allowedKey, allowed := publicLayoutArtifactKey(entry)
 	if !found || !allowed || key != allowedKey {
+		http.NotFound(w, r)
+		return
+	}
+	detail, err := m.detailWindow(r.Context(), sourceID)
+	if err != nil {
+		m.writeStoreUnavailable(w, r, "mirror: read layout detail window", err)
+		return
+	}
+	if !detail.carriesArtifact(entry) {
 		http.NotFound(w, r)
 		return
 	}

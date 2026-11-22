@@ -94,7 +94,7 @@ const (
 	PathParentDir = ".."
 )
 
-// System paths (Windows) for registry, hosts, and Git Bash locations.
+// System paths (Windows) for registry, hosts, and the PowerShell command shell.
 const (
 	PathWindowsHostsFile                  = "System32\\drivers\\etc\\hosts"
 	PathWindowsRegistryCryptography       = "SOFTWARE\\Microsoft\\Cryptography"
@@ -103,11 +103,8 @@ const (
 	PathWindowsRegistryProductName        = "ProductName"
 	PathWindowsRegistryCurrentBuild       = "CurrentBuild"
 	PathWindowsRegistryCurrentBuildNumber = "CurrentBuildNumber"
-	PathWindowsGitBinBash                 = "C:\\Program Files\\Git\\bin\\bash.exe"
-	PathWindowsGitUsrBinBash              = "C:\\Program Files\\Git\\usr\\bin\\bash.exe"
-	PathWindowsGitBinSh                   = "C:\\Program Files\\Git\\bin\\sh.exe"
-	PathWindowsMsys64Bash                 = "C:\\msys64\\usr\\bin\\bash.exe"
-	PathWindowsCygwin64Bash               = "C:\\cygwin64\\bin\\bash.exe"
+	// PathWindowsPowerShell is Windows PowerShell 5.1, relative to %SystemRoot%.
+	PathWindowsPowerShell = "System32\\WindowsPowerShell\\v1.0\\powershell.exe"
 )
 
 // Operator host-agent staging patterns (os.CreateTemp). The leading dot keeps
@@ -1003,7 +1000,7 @@ const (
 // Public feed schema and protocol version constants.
 const (
 	PublicFeedPointerSchemaVersion     = "2.0.0"
-	PublicReadModelSchemaVersion       = "2.0.0"
+	PublicReadModelSchemaVersion       = "2.1.0"
 	PublicLiveStatusSchemaVersion      = "1.0.0"
 	PublicFeedProtocolVersion          = "1.0.0"
 	PublicFeedSchemaVersion            = "1.0.0"
