@@ -143,6 +143,12 @@ func (s *Store) UpdateSuite(ctx context.Context, def ScenarioSuite) error {
 		return err
 	}
 	current, err := s.loadCustomSuite(ctx, def.ID)
+	if errors.Is(err, constants.ErrEvaluationSuiteInvalid) {
+		// A stored suite that no longer decodes on this build (for example,
+		// one carrying a retired field) has no readable version to compare,
+		// so the valid definition replaces it.
+		return s.writeSuite(ctx, def)
+	}
 	if err != nil {
 		return err
 	}

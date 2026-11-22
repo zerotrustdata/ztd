@@ -8,6 +8,7 @@
 package evaluation
 
 import (
+	"bytes"
 	"context"
 	"strings"
 	"testing"
@@ -328,4 +329,33 @@ func TestSuiteStore_UpdateReplacesASuiteFrozenUnderEarlierPersonas(t *testing.T)
 	assert.Equal(t, "1.1.0", resolved.Version)
 	_, _, err = store.LoadSuiteCatalog(ctx, "my-suite")
 	require.NoError(t, err)
+}
+
+// A suite stored with a field this build retired no longer decodes. Update is
+// the repair path: it replaces the stored file with the valid definition, and
+// the listing reads again afterwards.
+func TestSuiteStore_UpdateReplacesASuiteThatNoLongerDecodes(t *testing.T) {
+	ctx := context.Background()
+	files := newCampaignMemoryFileService()
+	store := NewStore(files)
+
+	stored := customSuite(t, "my-suite", "1.0.0", "instruction-classify-severity")
+	require.NoError(t, store.writeSuite(ctx, stored))
+	body, err := files.ReadFile(ctx, suitePath("my-suite"))
+	require.NoError(t, err)
+	retired := append([]byte(`{"retired_field":true,`), bytes.TrimPrefix(bytes.TrimSpace(body), []byte("{"))...)
+	require.NoError(t, files.WriteFile(ctx, suitePath("my-suite"), retired, constants.PermFileReadOnly))
+
+	_, err = store.ListSuites(ctx)
+	require.ErrorIs(t, err, constants.ErrEvaluationSuiteInvalid)
+	_, _, err = store.LoadSuiteCatalog(ctx, "my-suite")
+	require.ErrorIs(t, err, constants.ErrEvaluationSuiteInvalid)
+
+	require.NoError(t, store.UpdateSuite(ctx, customSuite(t, "my-suite", "1.0.0", "instruction-classify-severity")))
+	summaries, err := store.ListSuites(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "my-suite", summaries[len(summaries)-1].ID)
+	_, _, err = store.LoadSuiteCatalog(ctx, "my-suite")
+	require.NoError(t, err)
+	assert.ErrorIs(t, store.UpdateSuite(ctx, customSuite(t, "never-created", "1.0.0", "instruction-classify-severity")), constants.ErrNotFound)
 }
