@@ -160,7 +160,7 @@ func NewCampaignAgentExecutor(deps CampaignAgentExecutorDeps) (*CampaignAgentExe
 	return &CampaignAgentExecutor{
 		inference: deps.Inference, residency: deps.Residency, tools: deps.Tools, sentinel: deps.Sentinel, traceStore: deps.TraceStore,
 		catalog: catalog, now: now, newID: deps.NewID, deployJoinerFactory: deps.DeployJoiners,
-		retry: inferencedispatch.DefaultTransientRetry(), logger: deps.Logger, live: liveEvents{reporter: deps.LiveEvents},
+		retry: inferencedispatch.DefaultTransientRetry(), logger: deps.Logger, live: liveEvents{reporter: deps.LiveEvents, logger: deps.Logger},
 	}, nil
 }
 

@@ -8,8 +8,10 @@
 package evaluation
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"sync"
 	"testing"
 	"time"
@@ -116,6 +118,16 @@ func TestFanOut_AFailedLiveEventLeavesTheGroupUnchanged(t *testing.T) {
 	assert.Len(t, refusing.fanOuts, 1)
 }
 
+// TestLiveEvents_AFailedPushLogsThroughTheInjectedLogger records a refused
+// push on the logger the owner passed in, never on the process default.
+func TestLiveEvents_AFailedPushLogsThroughTheInjectedLogger(t *testing.T) {
+	var buf bytes.Buffer
+	live := liveEvents{reporter: &recordingLiveReporter{err: errors.New("gateway unreachable")}, logger: slog.New(slog.NewTextHandler(&buf, nil))}
+	live.assignmentStarted(t.Context(), &evalv1.EvaluationAssignment{RunId: "run-1", AssignmentId: "assignment-1"})
+	assert.Contains(t, buf.String(), "live event push failed")
+	assert.Contains(t, buf.String(), string(constants.EventAiEvalAssignmentStarted))
+}
+
 // TestLiveEvents_PushIsDetachedFromTheCallersCancellation runs a push under
 // its own deadline even when the caller's context has already ended, so an
 // assignment that ran out of time still reports its end.
@@ -124,7 +136,7 @@ func TestLiveEvents_PushIsDetachedFromTheCallersCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	assignment := &evalv1.EvaluationAssignment{RunId: "run-1", CampaignId: "campaign-1", AssignmentId: "assignment-1", ScenarioId: "scenario-1", Repetition: 2}
-	live := liveEvents{reporter: reporter}
+	live := liveEvents{reporter: reporter, logger: slog.New(slog.DiscardHandler)}
 	live.assignmentCompleted(ctx, assignment, &evalv1.EvaluationAssignmentResult{LifecycleStatus: evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_PROVIDER_FAILED})
 	require.Len(t, reporter.completes, 1)
 	require.NoError(t, reporter.ctxErr)
@@ -160,7 +172,7 @@ func TestCampaignControllerReportsAssignmentStartAndCompletion(t *testing.T) {
 	ctx := t.Context()
 	store := NewStore(newCampaignMemoryFileService())
 	reporter := &recordingLiveReporter{err: errors.New("gateway unreachable")}
-	controller := NewCampaignController(store, &stubCampaignExecutor{}, func() time.Time { return time.Unix(1_700_000_000, 0).UTC() }, func(prefix string) string { return prefix + "-1" }).WithLiveEvents(reporter)
+	controller := NewCampaignController(store, &stubCampaignExecutor{}, func() time.Time { return time.Unix(1_700_000_000, 0).UTC() }, func(prefix string) string { return prefix + "-1" }).WithLiveEvents(reporter, slog.New(slog.DiscardHandler))
 	req := testCampaignInitRequest(t)
 	_, err := controller.InitializeCampaign(ctx, req)
 	require.NoError(t, err)

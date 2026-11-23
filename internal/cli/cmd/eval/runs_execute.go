@@ -349,7 +349,7 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
-	controller := controllerFactory(executor).WithLiveEvents(live)
+	controller := controllerFactory(executor).WithLiveEvents(live, slog.Default())
 	if publication != nil {
 		controller = controller.WithPublication(publication)
 	}

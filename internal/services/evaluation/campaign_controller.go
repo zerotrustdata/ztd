@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -121,10 +122,11 @@ func (c *CampaignController) WithPublication(publication *CampaignPublicationCoo
 }
 
 // WithLiveEvents reports each executed assignment's start and persisted
-// completion to reporter as live events, best effort (liveEvents).
-func (c *CampaignController) WithLiveEvents(reporter LiveEventReporter) *CampaignController {
+// completion to reporter as live events, best effort (liveEvents). A refused
+// push is logged on logger.
+func (c *CampaignController) WithLiveEvents(reporter LiveEventReporter, logger *slog.Logger) *CampaignController {
 	if c != nil {
-		c.live = liveEvents{reporter: reporter}
+		c.live = liveEvents{reporter: reporter, logger: logger}
 	}
 	return c
 }
