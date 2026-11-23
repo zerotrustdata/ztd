@@ -231,6 +231,11 @@ func runOperatorDeployWith(t *testing.T, client authcmd.APIClient, connect deplo
 
 func runOperatorDeployWithFactory(t *testing.T, client authcmd.APIClient, connect deploymentEventsConnector, remoteFactory operatordeploy.RemoteDeployClientFactory, args ...string) (string, error) {
 	t.Helper()
+	return runOperatorDeployWithEnrollTimeout(t, client, connect, remoteFactory, constants.OperatorDeployEnrollTimeout, args...)
+}
+
+func runOperatorDeployWithEnrollTimeout(t *testing.T, client authcmd.APIClient, connect deploymentEventsConnector, remoteFactory operatordeploy.RemoteDeployClientFactory, enrollTimeout time.Duration, args ...string) (string, error) {
+	t.Helper()
 	fileSvc, cfg := cmdtest.NewCmdTestEnv(t)
 	saveTestCredentials(t, fileSvc, cfg, "user-001")
 
@@ -239,6 +244,7 @@ func runOperatorDeployWithFactory(t *testing.T, client authcmd.APIClient, connec
 		func(fs.RuntimeFileService, *config.Config) (authcmd.APIClient, error) { return client, nil },
 		cmdtest.FileSvcFactoryFor(fileSvc),
 		connect,
+		enrollTimeout,
 		remoteFactory,
 	)
 	cmd.Flags().StringP("endpoint", "e", "", "")
@@ -354,7 +360,7 @@ func TestOperatorDeployFailsClosedWhenAWorkerIsReadyWithoutARequest(t *testing.T
 		"--hosts", "host", "--dest-dir", remoteDir, "--background", "--endpoint", "localhost", "--operator-endpoint", "192.168.1.50", "--approve", "--trust-bundle", testTrustBundle)
 	require.ErrorIs(t, err, constants.ErrOperatorDeployFailed, out)
 
-	assert.Less(t, time.Since(start), operatordeploy.DefaultEnrollTimeout, "must not wait out the enrollment timeout")
+	assert.Less(t, time.Since(start), constants.OperatorDeployEnrollTimeout, "must not wait out the enrollment timeout")
 	assert.Contains(t, err.Error()+out, "without an enrollment request")
 	assert.Empty(t, client.PostCalls, "nothing is approved without a request")
 }
@@ -362,9 +368,6 @@ func TestOperatorDeployFailsClosedWhenAWorkerIsReadyWithoutARequest(t *testing.T
 func TestOperatorDeployFailsWhenAWorkerIsNeverAnnouncedAndNamesItsOwnFailure(t *testing.T) {
 	remoteDir := deployTestRoot(t)
 	client := &cmdtest.MockAPIClient{}
-	previous := operatordeploy.DefaultEnrollTimeout
-	operatordeploy.DefaultEnrollTimeout = 200 * time.Millisecond
-	t.Cleanup(func() { operatordeploy.DefaultEnrollTimeout = previous })
 
 	mock := &mockRemoteDeployClient{
 		state: &models.OperatorDeploymentState{
@@ -373,8 +376,8 @@ func TestOperatorDeployFailsWhenAWorkerIsNeverAnnouncedAndNamesItsOwnFailure(t *
 		},
 	}
 
-	out, err := runOperatorDeployWithFactory(t, client, scriptedConnector(false, ""),
-		defaultTestRemoteFactory(t, mock),
+	out, err := runOperatorDeployWithEnrollTimeout(t, client, scriptedConnector(false, ""),
+		defaultTestRemoteFactory(t, mock), 200*time.Millisecond,
 		"--hosts", "host", "--dest-dir", remoteDir, "--background", "--endpoint", "localhost", "--operator-endpoint", "192.168.1.50", "--approve", "--trust-bundle", testTrustBundle)
 	require.Error(t, err, out)
 	require.ErrorIs(t, err, constants.ErrOperatorDeployFailed)
@@ -510,13 +513,19 @@ func TestOperatorDeployRoleFlagsReachWorkerWithoutShellExpansion(t *testing.T) {
 
 func TestOperatorDeployRoleIdentities(t *testing.T) {
 	args := []string{"--capabilities=provenance", "--model-storage-root={dir}/models"}
-	first := operatordeploy.OperatorDeployArgsForDir(args, "host", "/fleet/op-00001")
-	again := operatordeploy.OperatorDeployArgsForDir(args, "host", "/fleet/op-00001")
-	other := operatordeploy.OperatorDeployArgsForDir(args, "host", "/fleet/op-00002")
+	argsFor := func(args []string, dir string) []string {
+		t.Helper()
+		expanded, err := operatordeploy.OperatorDeployArgsForDir(args, "host", dir)
+		require.NoError(t, err)
+		return expanded
+	}
+	first := argsFor(args, "/fleet/op-00001")
+	again := argsFor(args, "/fleet/op-00001")
+	other := argsFor(args, "/fleet/op-00002")
 	assert.Equal(t, first, again)
 	assert.NotEqual(t, first[len(first)-1], other[len(other)-1])
 	assert.Contains(t, first, "--model-storage-root=/fleet/op-00001/models")
-	explicit := operatordeploy.OperatorDeployArgsForDir(append(args, "--provenance-operator-id={host}-{name}"), "host", "/fleet/op-00001")
+	explicit := argsFor(append(args, "--provenance-operator-id={host}-{name}"), "/fleet/op-00001")
 	assert.Contains(t, explicit, "--provenance-operator-id=host-op-00001")
 	assert.Len(t, explicit, 3)
 }
@@ -534,6 +543,7 @@ func TestOperatorDeploySeparatesOwnerAndWorkerEndpoints(t *testing.T) {
 		},
 		cmdtest.FileSvcFactoryFor(fileSvc),
 		scriptedConnector(true, constants.OperatorStatusActive),
+		constants.OperatorDeployEnrollTimeout,
 		defaultTestRemoteFactory(t),
 	)
 	cmd.Flags().StringP("endpoint", "e", "", "")
@@ -565,6 +575,7 @@ func TestOperatorDeployForwardsGatewayPortsToTheWorker(t *testing.T) {
 		},
 		cmdtest.FileSvcFactoryFor(fileSvc),
 		scriptedConnector(true, constants.OperatorStatusActive),
+		constants.OperatorDeployEnrollTimeout,
 		defaultTestRemoteFactory(t),
 	)
 	cmd.Flags().StringP("endpoint", "e", "", "")
@@ -599,7 +610,7 @@ func TestOperatorDeployApprovalClientDialsTheWorkerGatewayPorts(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			config.SetEndpointOverride("")
-			cmd := operatorDeployCmdWithConfig(nil, nil, nil, nil)
+			cmd := operatorDeployCmdWithConfig(nil, nil, nil, nil, constants.OperatorDeployEnrollTimeout)
 			cmd.Flags().StringP("endpoint", "e", "", "")
 			require.NoError(t, cmd.ParseFlags(tt.args))
 			if endpoint, _ := cmd.Flags().GetString("endpoint"); endpoint != "" {
@@ -904,7 +915,24 @@ func TestValidateOperatorDeployFlags_TargetResolution(t *testing.T) {
 		require.NoError(t, cmd.ParseFlags([]string{"--local", "--hosts", "remote1,local", "--dest-dir", "/tmp/fleet"}))
 		_, _, err := validateOperatorDeployFlags(cmd, true, "remote1,local", "/tmp/fleet", 1, 1, 1, false, "", false)
 		require.Error(t, err)
-		assert.ErrorIs(t, err, constants.ErrMissingRequiredField)
+		assert.ErrorIs(t, err, constants.ErrOperatorDeployHostnameDuplicate)
+	})
+
+	t.Run("host validation is the shared deploy hostname rules", func(t *testing.T) {
+		for hosts, want := range map[string]error{
+			"remote1,,remote2": constants.ErrMCPValidateHostnameEmpty,
+			"-oProxyCommand=x": constants.ErrMCPValidateHostnameDangerousChar,
+			"remote1;id":       constants.ErrMCPValidateHostnameDangerousChar,
+			"remote 1":         constants.ErrMCPValidateHostnameWhitespace,
+		} {
+			cmd := operatorDeployCmd()
+			_, _, err := validateOperatorDeployFlags(cmd, false, hosts, "/tmp/fleet", 1, 1, 1, false, "", false)
+			require.ErrorIs(t, err, want, hosts)
+		}
+		cmd := operatorDeployCmd()
+		hosts, _, err := validateOperatorDeployFlags(cmd, false, "deploy@remote1, remote2:2222,[2001:db8::1]", "/tmp/fleet", 1, 1, 1, false, "", false)
+		require.NoError(t, err)
+		assert.Equal(t, "deploy@remote1,remote2:2222,[2001:db8::1]", hosts, "SSH target forms are accepted and entries are trimmed")
 	})
 
 	t.Run("localhost and 127.0.0.1 recognized as local targets", func(t *testing.T) {

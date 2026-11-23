@@ -32,10 +32,10 @@ func TestCampaignLiveContext_RequiresCompletedQueryEvidence(t *testing.T) {
 // ID across Data Operator session rotation, and a different Data Operator fails.
 func TestCampaignInvestigationIdentity_FreshAssignmentsAndPersistentSessionRotation(t *testing.T) {
 	issued := 0
-	executor := &CampaignAgentExecutor{newID: func(prefix string) string {
+	executor := newTestExecutor(t, CampaignAgentExecutorDeps{NewID: func(prefix string) string {
 		issued++
 		return fmt.Sprintf("%s-%d", prefix, issued)
-	}}
+	}})
 	req := AssignmentExecutionRequest{
 		Binding: CampaignExecutionBinding{Topology: CampaignOperatorTopology{
 			Fleet: []CampaignDataOperator{testDataMember("data-operator", "data-session", "")},

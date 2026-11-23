@@ -20,9 +20,10 @@ import (
 	"github.com/zerotrustdata/ztd/internal/services/vault"
 )
 
+// FlagAcceptUnrecoverable creates a master key without a recovery key.
+var FlagAcceptUnrecoverable = constants.Flag.AcceptUnrecoverable
+
 const (
-	// FlagAcceptUnrecoverable creates a master key without a recovery key.
-	FlagAcceptUnrecoverable = "accept-unrecoverable"
 	// AcceptUnrecoverableHelp is the flag text for gateway and operator start.
 	AcceptUnrecoverableHelp = "Create the master key without showing a recovery key. If the OS key store is lost, this runtime cannot be restored"
 )

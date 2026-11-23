@@ -120,19 +120,19 @@ func newJudgeRetryFixture(t *testing.T, criteria int, failures ...operatorv1.Rec
 	f := &judgeRetryFixture{t: t, req: req, trace: trace}
 	f.dispatcher = &signedJudgeInference{t: t, ledger: inference, failures: failures, text: judgeRetryVerdict}
 	ids := 0
-	f.executor = &CampaignAgentExecutor{
-		inference: f.dispatcher,
-		now:       func() time.Time { return time.Unix(1_700_000_000, 0) },
-		newID: func(prefix string) string {
+	f.executor = newTestExecutor(t, CampaignAgentExecutorDeps{
+		Inference: f.dispatcher,
+		Now:       func() time.Time { return time.Unix(1_700_000_000, 0) },
+		NewID: func(prefix string) string {
 			ids++
 			return fmt.Sprintf("%s-%d", prefix, ids)
 		},
-		retry: inferencedispatch.TransientRetry{
-			Delays: inferencedispatch.DefaultTransientRetry().Delays,
-			Wait: func(_ context.Context, delay time.Duration) error {
-				f.waits = append(f.waits, delay)
-				return nil
-			},
+	})
+	f.executor.retry = inferencedispatch.TransientRetry{
+		Delays: inferencedispatch.DefaultTransientRetry().Delays,
+		Wait: func(_ context.Context, delay time.Duration) error {
+			f.waits = append(f.waits, delay)
+			return nil
 		},
 	}
 	return f

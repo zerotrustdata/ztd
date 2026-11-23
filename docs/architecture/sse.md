@@ -4,7 +4,7 @@ title: SSE Streaming
 audience: maintainers and coding agents
 status: current
 version: v1.11.0
-last_updated: 2026-11-20
+last_updated: 2026-11-22
 owners:
   - internal/services/gateway/sse_controller.go
   - internal/services/gateway/sse_event_publisher.go
@@ -36,7 +36,7 @@ do_not_use_for:
 
 ## Purpose
 
-Defines the Gateway's Server-Sent Events (SSE) delivery channel for session-targeted events. The Gateway publishes session-targeted events to browsers and CLIs from its internal services (approvals, Operator status, heartbeats, model provenance evidence, approval and passkey completion notifications) and from the observe producer endpoints that application workloads call over mTLS. Other Gateway routes also write `text/event-stream` responses (the MCP endpoint and the public mirror relay); they use their own routing and are outside this document's session model.
+Defines the Gateway's Server-Sent Events (SSE) delivery channel for session-targeted events. The Gateway publishes session-targeted events to browsers and CLIs from its internal services (approvals, Operator status, heartbeats, model provenance evidence, approval and passkey completion notifications) and from the observe producer endpoints that application workloads call over mTLS. The MCP endpoint (`GET /mcp`) also writes `text/event-stream` responses using its own routing outside this document's session model. The public mirror does not serve SSE; public clients poll the public layout (`pointer.json` and `live/status.json`).
 
 SSE is a session-scoped delivery channel for asynchronous notifications and telemetry. Publishing an event neither mutates governed state nor alters the five-layer governance interlock; authoritative outcomes reside in signed receipts and platform records.
 
@@ -239,4 +239,4 @@ curl -k -H "Cookie: ztd_web_session_cookie=${ZTD_WEB_SESSION_COOKIE}" \
 - [Network Architecture](network.md): TLS listeners, PKI, and cross-component transport.
 - [Event and Action Protocol](events.md): Event registry, persistence values, and transport ownership.
 - [Console Architecture](console.md): Browser connection lifecycle, reconnect, and event routing.
-- [Public Spectator Architecture](public_spectator.md): Read-only public mirror SSE relay and export architecture.
+- [Public Spectator Architecture](public_spectator.md): Read-only public mirror layout, polling, and export architecture.

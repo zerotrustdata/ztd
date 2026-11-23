@@ -42,6 +42,15 @@ func TestOperatorDeployTool_InputSchema(t *testing.T) {
 	require.Len(t, schema.Properties, 1)
 	require.Contains(t, schema.Properties, "hostnames")
 	require.Equal(t, "array", schema.Properties["hostnames"].Type)
+	require.NotNil(t, schema.Properties["hostnames"].Items, "an array declares its item type")
+	require.Equal(t, "string", schema.Properties["hostnames"].Items.Type)
+}
+
+func TestOperatorDeployTool_GovernedAction_AcceptsSSHTargetForms(t *testing.T) {
+	tool := governedTool(t, constants.MCPToolOperatorDeploy)
+	binding := GovernedActionBinding{OperatorSessionID: "session-1", ExecutionID: "exec-deploy-1"}
+	_, err := tool.GovernedAction(json.RawMessage(`{"hostnames":["deploy@app-03","app-04:2222","[2001:db8::1]"]}`), binding)
+	require.NoError(t, err)
 }
 
 func TestOperatorDeployTool_ActionType(t *testing.T) {
@@ -111,18 +120,28 @@ func TestOperatorDeployTool_GovernedAction_Validation(t *testing.T) {
 		},
 		{
 			name:    "shell injection hostname",
-			args:    `{"hostnames":["host; rm -rf /"]}`,
+			args:    `{"hostnames":["host;rm"]}`,
 			wantErr: constants.ErrMCPValidateHostnameDangerousChar,
 		},
 		{
 			name:    "leading dash hostname",
 			args:    `{"hostnames":["-oProxyCommand=evil"]}`,
-			wantErr: constants.ErrGatewayInvalidToolArguments,
+			wantErr: constants.ErrMCPValidateHostnameDangerousChar,
+		},
+		{
+			name:    "parent traversal hostname",
+			args:    `{"hostnames":["host/../etc"]}`,
+			wantErr: constants.ErrMCPValidateHostnameDangerousChar,
+		},
+		{
+			name:    "inner whitespace hostname",
+			args:    `{"hostnames":["host name"]}`,
+			wantErr: constants.ErrMCPValidateHostnameWhitespace,
 		},
 		{
 			name:    "duplicate hostnames",
 			args:    `{"hostnames":["host1","host1"]}`,
-			wantErr: constants.ErrGatewayInvalidToolArguments,
+			wantErr: constants.ErrOperatorDeployHostnameDuplicate,
 		},
 		{
 			name:    "unknown field operator_binary rejected",

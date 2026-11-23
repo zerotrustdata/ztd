@@ -3,8 +3,8 @@ doc_id: overview
 title: Platform Architecture Overview
 audience: maintainers and coding agents
 status: current
-version: v1.7.0
-last_updated: 2026-10-30
+version: v1.11.0
+last_updated: 2026-11-22
 owners:
   - cmd/ztd/
   - internal/cli/
@@ -83,7 +83,7 @@ Ids are stable. Append the next free number within each group; do not renumber.
 | :--- | :--- |
 | INV-ARCH-PIPE-01 | Every operation entering a governed platform path MUST pass through the five-layer verification pipeline (L1 Doctrine, L2 Consensus, L3 Notary, L4 Warden, L5 Actuator). Universal checks (hash integrity, replay nonce reservation, expiration, state Merkle root, payload decode) and posture-required proofs fail closed. Optional L2/L3 proofs are verified and recorded as audit evidence without gating execution. |
 | INV-ARCH-PIPE-02 | The Gateway selects one of four immutable governance postures (`doctrine`, `consensus`, `ratify`, `notary`) at startup via `--posture` and stamps it into its constructed `GovernanceEnvelope`. The executing Operator's L4 Warden applies the posture carried in that Gateway-built envelope; client-supplied posture is not authoritative. |
-| INV-ARCH-PIPE-03 | The L5 Actuator is the sole execution boundary. It MUST sign an `EXECUTING` receipt, append to the commitment chain when SQL audit is active, rehydrate scrubbed secrets at the execution site, mint a short-lived capability bound to the transaction hash, dispatch the action, dissolve the capability, and persist a final `COMPLETED` or `FAILED` receipt. |
+| INV-ARCH-PIPE-03 | The L5 Actuator is the sole execution boundary. It MUST sign an `EXECUTING` receipt, append a `CommitmentAttestation` to the SQLite commitment ledger in the same write transaction, rehydrate scrubbed secrets at the execution site, mint a short-lived capability bound to the transaction hash, dispatch the action, dissolve the capability, and persist a final `COMPLETED` or `FAILED` receipt. |
 
 ### Node Topology and Operating Modes (`INV-ARCH-NODE`)
 
@@ -93,13 +93,13 @@ Ids are stable. Append the next free number within each group; do not renumber.
 | INV-ARCH-NODE-02 | Outbound Operators MUST establish outbound-only mTLS connections to the Gateway and subscribe to exact session-specific command channels (`cmd:<operator_id>:<operator_session_id>`). The Gateway MUST NOT expose or require inbound management listeners into remote Operator environments. |
 | INV-ARCH-NODE-03 | Multiple Operator instances running on the same host MUST be disambiguated by a composite SHA-256 system fingerprint combining host properties with `local_dir`, `account`, and `port`. Capabilities (`data`, `inference`, `provenance`, `observer`) are not identity; one Operator MAY combine any of them. Witness-only operators (`provenance`, `observer`) MUST reject arbitrary command execution; adding `data` or `inference` enables generic command execution in the same process. |
 | INV-ARCH-NODE-04 | Every read of an Operator document MUST move an active remote Operator without a heartbeat for longer than `constants.OperatorStaleAfter` (twice its declared heartbeat interval, floor 60 seconds, ceiling 10 minutes) to `stale` on read. The embedded Operator is exempt. Heartbeats restore `stale` to `active`; heartbeats MUST NOT revive `stopped` or `terminated` Operators. |
-| INV-ARCH-NODE-05 | Enrolling an Operator whose `system_fingerprint` matches an existing non-terminated remote Operator held by the same owner MUST terminate the earlier Operator document and deactivate its session in the same governed issuance step. One Operator identity MUST NOT hold multiple active leases. |
+| INV-ARCH-NODE-05 | Enrolling an Operator whose `system_fingerprint` or Actuator key matches an existing non-terminated remote Operator held by the same owner MUST supersede the earlier Operator document (persisting the replacement first, then terminating prior matching documents and deactivating their sessions). One Operator identity MUST NOT hold multiple active leases. |
 
 ### Ingress and Client Boundary (`INV-ARCH-INGR`)
 
 | ID | Rule |
 | :--- | :--- |
-| INV-ARCH-INGR-01 | Client-native tools, direct shell execution, MCP servers reached directly by clients, and unmonitored side channels remain outside the governance boundary. Tools are governed ONLY when invoked through a ztd ingress (Gateway MCP, A2A, Governed HTTP dispatch, CLI `operator run`, or direct envelope) and executed via the L5 Actuator. |
+| INV-ARCH-INGR-01 | Client-native tools, direct shell execution, MCP servers reached directly by clients, and unmonitored side channels remain outside the governance boundary. Tools and inference are governed ONLY when invoked through a ztd ingress (Gateway MCP, A2A, Governed HTTP command/inference/intent dispatch, CLI `operator run`, or direct envelope) and executed via the L5 Actuator. |
 | INV-ARCH-INGR-02 | Direct envelope submission (`POST /api/v1/governance/envelopes`) and governed HTTP dispatch (`POST /api/v1/operators/commands`) MUST NOT synthesize missing L2 votes or L3 proofs; transactions missing posture-required evidence MUST fail closed at L4 verification. Governed HTTP dispatch under `ratify` or `notary` does not execute without proof: it suspends and holds the request until a human supplies the proof ([Layer 3 (L3) Notary: Human Authorization](governance.md#layer-3-l3-notary-human-authorization)). |
 
 ### Identity and Trust Boundaries (`INV-ARCH-TRUST`)
@@ -147,7 +147,7 @@ The platform ships as a single static Go binary (`ztd`) serving multiple operati
 4. **CLI Client (`ztd`)**: Unified command-line interface encompassing command groups: `gw`, `auth`, `consensus`, `mcp`, `operator`, `vault`, `test`, `audit`, `report`, `public`, `swagger`, `tui`, `version`, `compliance`, `eval`, and `autochthon`, plus the top-level `login` and `logout` commands. Flags and defaults resolve via `./ztd <command> --help`.
 5. **Terminal UI (`ztd tui`)**: Interactive terminal interface monitoring Gateway state, connected Operators, session leases, and recent transactions.
 6. **Console**: React and TypeScript Single Page Application embedded into the Gateway binary and served at `/console/` on the Gateway HTTPS origin. It calls Gateway APIs for WebAuthn authentication, human approvals, Operator inventory, and audit telemetry; it does not communicate directly with Operators.
-7. **Evaluation Explorer**: Optional evaluation campaign interface served by the Gateway's loopback Explorer listener when enabled and configured. It is an auxiliary surface, not a separate always-running platform service.
+7. **Evaluation Explorer**: Evaluation campaign interface served by the Gateway's loopback Explorer listener (`127.0.0.1:5173` by default when `--public-spectator` is enabled, which is the default). It is an auxiliary surface, not a separate standalone platform service. `ztd autochthon` is a separate Gateway-less foreground observer subsystem rather than an Operator mode (see [Autochthon Subsystem](operator.md#autochthon-subsystem)).
 
 ### The Five-Layer Governance Pipeline
 
@@ -156,7 +156,7 @@ Every transaction entering a governed platform path traverses five distinct veri
 | Layer | Owner | Responsibilities | Failure Mode |
 | :--- | :--- | :--- | :--- |
 | **L1 Doctrine** | Gateway (PDP) & Operator (PEP) | Static forbidden-pattern matching, MITRE ATT&CK heuristics, and command safety analysis. Detects privilege escalation, destructive disk operations, reverse shells, and credential access. | Fails closed with `ErrTxL1ValidationFailed` across all postures. |
-| **L2 Consensus** | Gateway (Coord.) & Operator (Verify) | $K$-of-$N$ Ed25519 multi-agent machine quorum over `<transaction_hash>\|<decision>`. Members independently deliberate and sign affirmative or negative votes. | Votes gate only actions the registry classifies as state-changing (`governance.L2Enforced`); inference, observations, typed provider reads, and read-only tools get no vote round. Fails closed with `ErrTxL2QuorumNotMet`, or `ErrTxL2SignatureInvalid` for a forged member vote, under `consensus` and `notary`. Audited under `doctrine` and `ratify`. The bound consensus is an application set or the Gateway-hosted Tribunal, see [Consensus Architecture](consensus.md). |
+| **L2 Consensus** | Gateway (Coord.) & Operator (Verify) | $K$-of-$N$ Ed25519 multi-agent machine quorum over `<transaction_hash>\|<decision>`. Members independently deliberate and sign affirmative or negative votes. | Votes gate only actions the registry classifies as state-changing (`governance.L2Enforced`); inference, observations, typed provider reads, and read-only tools get no vote round. Fails closed with `ErrTxL2QuorumNotMet`, `ErrTxL2SignatureMissing`, `ErrTxL2SignatureInvalid`, `ErrTxL2DuplicateSigner`, or `ErrTxL2ConsensusSetUnknown` under `consensus` and `notary`. Audited under `doctrine` and `ratify`. The bound consensus is an application set or the Gateway-hosted Tribunal; see [Consensus Architecture](consensus.md). |
 | **L3 Notary** | Gateway (Coord.) & Operator (Verify) | Human authorization for mutating operations. Gateway challenges require WebAuthn passkey assertions. Operator verification checks approved suspended transactions with authorized cryptographic proofs. | Fails closed with `ErrTxL3ProofMissing` for mutations under `ratify` and `notary`. Audited under `doctrine` and `consensus`. |
 | **L4 Warden** | Executing Operator (PEP) | Pre-dispatch verification gate: reserves nonce in durable SQLite replay store, verifies TTL expiry, decodes typed payload, validates target ownership, re-runs L1 Doctrine, recalculates transaction hash, checks state Merkle root, and enforces posture-required L2/L3 proofs. | Fails closed; releases reserved nonce and records a signed failed receipt. |
 | **L5 Actuator** | Executing Operator (PEP) | Sole execution boundary: signs and persists an initial `EXECUTING` receipt, appends signed commitment to SQL ledger, rehydrates its own `{{UEI_<owner>_N}}` tokens through `ScrubbingService` (foreign tokens stay opaque in `INFERENCE` and fail closed elsewhere), mints a short-lived JIT capability, dispatches typed action handler, dissolves capability, and persists signed `COMPLETED` or `FAILED` receipt. | Fails closed; execution aborts if receipt signing, commitment append, or capability minting fails. A token that cannot be rehydrated, including any token when no `ScrubbingService` is configured, is never dispatched: the receipt finalizes as a signed `FAILED` receipt. |
@@ -214,8 +214,8 @@ A caller can instead deny a suspended transaction through `POST /api/v1/approval
 ztd provides five distinct ingress channels:
 
 1. **Model Context Protocol (MCP)**: JSON-RPC 2.0 endpoint at `POST /mcp` and stdio bridge via `ztd mcp stdio`. Translates `tools/call`, `resources/read`, and `prompts/get` into canonical `GovernanceEnvelope` transactions.
-2. **Agent-to-Agent (A2A)**: JSON-RPC endpoint at `POST /api/v1/a2a/call` for cross-agent skill invocation wrapped in `A2A_CALL` envelopes.
-3. **Governed HTTP Dispatch**: Authenticated applications post registered request event types and serialized protobuf payloads to `POST /api/v1/operators/commands`. The Gateway validates session identity, derives `action_type`, attaches posture, and publishes to the Operator command channel. When L3 proof is required, the Gateway suspends the envelope and holds the request until a human approves or denies it, or the approval expires.
+2. **Agent-to-Agent (A2A)**: Opt-in JSON-RPC endpoint at `POST /api/v1/a2a/call` (enabled when `--a2a-downstream-url` is configured) for cross-agent skill invocation wrapped in `A2A_CALL` envelopes.
+3. **Governed HTTP Dispatch**: Authenticated applications post registered request event types and serialized protobuf payloads to `POST /api/v1/operators/commands`, governed inference requests to `POST /api/v1/inference/dispatch`, or command intents for Gateway-hosted Tribunal deliberation to `POST /api/v1/operators/intents`. The Gateway validates session identity, derives `action_type`, attaches posture, and publishes to the Operator command channel. When L3 proof is required, the Gateway suspends the envelope and holds the request until a human approves or denies it, or the approval expires.
 4. **Direct Envelope Submission**: Pre-constructed envelopes submitted via `POST /api/v1/governance/envelopes` with pre-gathered L2/L3 proofs. The Gateway does not synthesize missing proofs; unproved transactions fail closed at L4.
 5. **CLI-Directed Execution**: Operator sessions bound to the CLI session via `ztd operator bind` receive parallel commands dispatched through `ztd operator run`.
 
@@ -228,9 +228,9 @@ A single host can run multiple Operator processes concurrently. Each Operator is
 | Capability | Startup Flag | Core Responsibility | Boundary Constraints |
 | :--- | :--- | :--- | :--- |
 | **`data`** | Default, `--capabilities data` | Governed tool execution, local shell commands, filesystem operations | Primary PEP for tool execution. Discovered for general command dispatch. |
-| **`inference`** | `--capabilities inference` | Governed LLM inference backend, model registry sync, Ollama provider dispatch | Serves model queries; executes model pull/residency. Excluded from general tool dispatch. |
-| **`provenance`** | `--capabilities provenance --model-storage-root <path>` | Storage-side model weight attestation and SHA-256 manifest hashing | Read-only witness. Arbitrary command execution is rejected by `ValidateWitnessCommand`. |
-| **`observer`** | `--capabilities observer` | Hardware, temperature, power, and residency telemetry sampling | Read-only witness. Arbitrary command execution is rejected by `ValidateWitnessCommand`. |
+| **`inference`** | `--capabilities inference` | Governed LLM inference across one local provider (`ollama` or `llamacpp`) and configured hosted classes (`gemini`, `anthropic`, `openai`), model registry sync, and Ollama model maintenance (`OLLAMA_MODEL_PULL`, `OLLAMA_MODEL_COPY`) | Serves model queries and caller-retried transient failures; untargeted Data Operator discovery excludes inference-only Operators, while direct targeting permits generic command execution (`INV-OP-CAP-01`). |
+| **`provenance`** | `--capabilities provenance --model-storage-root <path>` (`--model-storage-format ollama\|llamacpp`) | Storage-side model weight attestation and SHA-256 manifest hashing | Read-only witness. Arbitrary command execution is rejected by `ValidateWitnessCommand`. Hosted inference records `HOSTED_PROVIDER_REPORTED` without requiring a local Provenance Operator. |
+| **`observer`** | `--capabilities observer` (optional `--provider-boundary-observer-id <id>`) | Hardware, temperature, power, and residency telemetry sampling | Read-only witness. Arbitrary command execution is rejected by `ValidateWitnessCommand`. Hosted-only campaigns do not require an Observer Operator. |
 
 ### Network Topology, Ports, and SPIFFE Identity
 
@@ -241,9 +241,9 @@ The network topology strictly isolates management, application, observation, and
 | **8080 default** | HTTP | Gateway | Public / Token Bootstrap | Plaintext discovery (`/.well-known/ztd/pki/*`), health, bootstrap WebSocket, and redirects to the resolved HTTPS listener |
 | **8443 default** | HTTPS | Gateway | Route-Gated (`RouteAuthNone`, `RouteAuthMTLS`, `RouteAuthWebSession`, `RouteAuthDual`) | Authenticated API, Console SPA, MCP, A2A, WebSocket pub/sub command channels, and governance routes |
 | **8081** | HTTP | Gateway | Loopback Only | Private ingest listener for exporting public spectator mirror feeds |
-| **8082** | HTTP | Public Mirror | Anonymous / Public | Public spectator mirror serving sanitized feeds, SSE, and content-addressed proofs |
-| **5173 default** | HTTP | Gateway Explorer | Loopback Only | Optional evaluation Explorer SPA when enabled/configured |
-| **11434**| HTTP | Ollama Provider | Localhost / Private LAN | Model provider. The Gateway uses it for embedded inference (`gw start --inference-ollama-endpoint`), and Operators use it for model maintenance (`--inference-ollama-endpoint`). Default is the `ZTD_OLLAMA_ENDPOINT` value when set, otherwise `http://127.0.0.1:11434` (`constants.InferenceOllamaDefaultPort`). |
+| **8082** | HTTP | Public Mirror | Anonymous / Public (loopback by default; `0.0.0.0` with `--public-spectator-allow-container-bind`) | Public spectator mirror serving sanitized feeds, SSE, and content-addressed proofs |
+| **5173 default** | HTTP | Gateway Explorer | Loopback Only (or `0.0.0.0` with `--public-spectator-allow-container-bind`) | Evaluation Explorer SPA when `--public-spectator` is enabled (default `true`) |
+| **11434** | HTTP | Local / Hosted Model Providers | Localhost / Private LAN (local) or Fixed Vendor HTTPS Origins (hosted) | Local model providers (`ollama` via `--inference-ollama-endpoint`, default `ZTD_OLLAMA_ENDPOINT` or `http://127.0.0.1:11434` (`constants.InferenceOllamaDefaultPort`); or `llamacpp` via `--inference-llamacpp-endpoint`) and fixed-origin hosted HTTPS endpoints (`gemini`, `anthropic`, `openai`) when API keys are set |
 
 The Gateway's HTTP and HTTPS values are defaults. After configuration validation, startup checks availability and may bind both listeners at the same higher offset; the selected values are persisted in the launch profile. Auxiliary mirror and Explorer listeners have separate loopback defaults and may be configured independently.
 
@@ -266,7 +266,7 @@ Authentication enforces strong cryptographic identity:
 ### Cryptographic Key Custody and Vault Hierarchy
 
 ztd protects sensitive data using a three-tier encryption hierarchy:
-- **Platform Master Key**: 32-byte key sealed by the OS key store, or by an ssh-agent key on hosts without one. Never stored in plaintext, and a host with neither fails closed.
+- **Platform Master Key**: 32-byte key sealed by the OS key store, or on Linux by an `ssh-agent` key. Never stored in plaintext, and a host with neither fails closed.
 - **Vault Key**: 32-byte key sealed under the master key and stored in `.ztd/secrets/vault_key`.
 - **Key Encryption Key (KEK)**: Derived from the vault key using HKDF-SHA256 with a domain-specific info string.
 - **Data Encryption Key (DEK)**: 256-bit AES key wrapped by the KEK using AES Key Wrap and stored in `.ztd/vault/vault.header`. Encrypts sensitive audit logs, file diffs, and scrubber tokens using AES-256-GCM.
@@ -290,8 +290,8 @@ The Gateway operates an SSE streaming infrastructure for live observation:
 
 Observation operates across strict trust tiers:
 1. **Private Observe API**: Authenticated Gateway endpoints serving raw operational telemetry to authorized operators and CLI clients.
-2. **Evaluation Explorer**: Optional Gateway auxiliary listener, loopback port 5173 by default, providing evaluation campaign views when enabled/configured.
-3. **Public Spectator Mirror**: Operates on port 8082 (loopback by default) as a read-only, sanitized mirror. The Gateway exports public-safe event projections over internal port 8081. All credentials, paths, identities, and private payloads are scrubbed prior to export.
+2. **Evaluation Explorer**: Served by the Gateway auxiliary listener, loopback port 5173 by default, providing evaluation campaign views when `--public-spectator` is enabled (default `true`).
+3. **Public Spectator Mirror**: Operates on port 8082 (loopback by default) as a read-only, sanitized mirror. The Gateway exports public-safe event projections over internal port 8081. All credentials, paths, identities, and private payloads are scrubbed prior to export. Full run details are published for the newest `vMAJOR.MINOR.x` release series configured by `--public-spectator-detail-release-series` (default `2`), while older series retain run and model summaries; see [Public Spectator Architecture](public_spectator.md).
 
 ### Protocol Contracts and Code Generation
 
@@ -311,7 +311,7 @@ The platform provides a built-in compliance evidence engine:
 
 The primary deployment model is host-native execution using the single static binary:
 - `make up`: Compiles the binary and starts the Gateway on localhost.
-- `make gw`: Starts the Gateway with its embedded Operator configured with specified capabilities.
+- `make gw`: Starts the Gateway with its embedded Operator configured via `GW_CAPABILITIES` (default `data`, adding `provenance` when `MODEL_STORAGE_ROOT` is set).
 - `make operator`: Launches an outbound Operator connecting to the Gateway over mTLS.
 - `make status`: Reports health and active Operator sessions.
 - `make down`: Gracefully stops running Gateway and Operator daemons.

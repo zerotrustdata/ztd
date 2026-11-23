@@ -4,7 +4,7 @@ title: ztd Code Map
 audience: maintainers and coding agents
 status: current
 version: v1.11.0
-last_updated: 2026-11-20
+last_updated: 2026-11-22
 owners:
   - cmd/ztd/main.go
   - internal/cli/cmd/main.go
@@ -149,6 +149,7 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 | `internal/ollama/` | Minimal HTTP client for Ollama model-maintenance endpoints. |
 | `internal/infra/cloudflaredns/` | Cloudflare DNS client. |
 | `internal/pkg/certutil/`, `internal/pkg/ssh/` | Certificate and SSH helpers. |
+| `internal/pkg/fanout/` | `Run(n, concurrency, dispatch)`, the one bounded worker pool shared by `operator run`, `operator stop`, evaluation harness fan-out, and `operatordeploy.DeployOperatorBatch`. Results return in job order, and concurrency is clamped to `[1, n]`. Callers cap concurrency themselves (`constants.OperatorFanOutMaxConcurrency` for operator commands). |
 | `internal/pkg/processwatch/` | OS process-exit observation without polling (`WatchProcessExit`, `WaitForProcessExit`), with one file per platform. Consumed by `internal/services/operatordeploy/` local stop. |
 | `internal/fileidentity/`, `internal/llamacpp/` | Binary and file identity hashing and local llama.cpp GGUF resolution. |
 | `internal/buildinfo/`, `internal/exitcode/`, `internal/httpclient/`, `internal/jsonschema/`, `internal/marshaler/`, `internal/pathutil/`, `internal/response/`, `internal/security/`, `internal/testutil/`, `internal/timesvc/`, `internal/uuid/`, `internal/certs/` | Shared build metadata, exit handling, HTTP, schema validation, serialization, path utilities, responses, security helpers, test infrastructure, time, UUIDs, and certificates. |
@@ -241,7 +242,7 @@ Files at `internal/cli/cmd/` root own the root command, CLI renewal lifecycle wi
 | `internal/cli/gateway/` | | Shared Gateway inventory helpers, including completed platform-enrollment filtering used by `gw status` and TUI status view. |
 | `internal/cli/identityreset/` | `identityreset` | Removal of Operator runtime CLI credentials, CLI mTLS pair, and cached Gateway trust (`Reset`); refuses a runtime holding `constants.GatewayRuntimeMarker`. Consumed by `operator reset-identity`. |
 | `internal/cli/mcptransport/` | `mcptransport` | Standard JSON-RPC 2.0 stdio framing, dispatch handler, and transport for CLI MCP serving (`mcp stdio`). |
-| `internal/cli/operator/` | | Operator discovery and management helpers: governed command dispatch types, inventory helper `IsConnected`, stop helpers (`CheckStoppable`, `NewStopRequest`, `DecodeStopResponse`) shared by `operator stop` and TUI, and normalized heartbeat parser shared by `operator show` and TUI. `fanout.go` owns `FanOut`, the bounded dispatch pool shared by `operator run` and evaluation harness fan-out. |
+| `internal/cli/operator/` | | Operator discovery and management helpers: governed command dispatch types, inventory helper `IsConnected`, stop helpers (`CheckStoppable`, `NewStopRequest`, `DecodeStopResponse`) shared by `operator stop` and TUI, and normalized heartbeat parser shared by `operator show` and TUI. |
 | `internal/cli/output/` | | Human-readable and JSON command output. |
 | `internal/cli/platform/` | | Cross-platform process, browser, and system trust operations. |
 | `internal/cli/serve/` | | Foreground Gateway and Operator runtimes. See [Process entry](#process-entry). |
@@ -346,26 +347,28 @@ Controller domains registered on HTTPS router (`HTTPHandlerDependencies`):
 
 | Path | Owns |
 | :--- | :--- |
+| `internal/services/assignmentaudit/` | Plaintext per-assignment audit SQLite database builder and verifier (`BuildDatabase`, `schema.sql`). |
 | `internal/services/auth/` | Host and system fingerprinting, CSR and certificate fingerprints, and current-account resolution. |
 | `internal/services/autochthon/` | Gateway-less `ztd autochthon` command (CLI: `internal/cli/cmd/autochthon/`): host sampling, local predictor population, `.ztd/autochthon/` hash-chained tally, and read-only status report. No governance path. |
 | `internal/services/compliance/` | KSI evaluation and history, OSCAL support, catalog validation, evidence import and graph verification, and signed report bundles. |
 | `internal/services/evaluation/` | Model campaign controller, campaign Operator role resolution (`campaign_operator_topology.go`), governed command lane, deploy joiner (`deploy_joiner.go`), grading, evidence storage, conformance record storage and compliance admission (`conformance_store.go`, `conformance_compliance.go`), and campaign verification. `model_inventory.go` owns `HostedModelVariant` and hosted-model retention on freeze. `harness_roster.go` owns the harness roster: `target_operators` resolution, the roster prompt and `<operator_roster_update>`, fan-out grouping, and per-target workspace dispatch arguments. `devops_fleet_suite.go` holds the built-in `devops-fleet` suite. `campaign_live_events.go` owns `LiveEventReporter`, the best-effort observe producer push for assignment and fan-out progress. `campaign_scenario_budget.go` owns the per-scenario wall-clock budget, which credits provider retry waits. |
 | `internal/services/evaluation/conformance/` | Governance conformance suite (`governance-conformance@1.1.0`). `cases` holds the catalogue and its validation, `drive` the ingress drivers, fault mutators, sentinel, and attended wrapper, `canary` the effect snapshots, and `oracle` (with `oracle/oracletest`) the anchors, receipt verification, and ledger bracket. `run` captures evidence and writes the record, `verify` recomputes verdicts offline, and `report` builds coverage and recall. |
-| `internal/services/execution/` | Command execution and governed file edits. |
+| `internal/services/execution/` | Command execution, governed file edits, and bounded filesystem search/listing (`fs_grep`, `fs_list`). |
 | `internal/services/fs/` | Scoped `.ztd/` runtime file operations. |
 | `internal/services/ztdbinaries/` | Deployment-binary catalog, reader, and publisher. CLI wrapper: `internal/tools/ztdbinaries/`. |
 | `internal/services/gateway/` | Gateway HTTP and control plane, including child packages in HTTP boundary table. |
 | `internal/services/gateway/embedded/` | In-process Operator substrate (`INV-MODE-02`). |
 | `internal/services/governance/` | L1, L2, L3, L4, L5, governance interfaces, state-root providers, signer stores, and public-key export. |
-| `internal/services/inference/` | Inference dispatch (`internal/services/inference/dispatch/`), provider backends, and attempt storage. `hosted_backend.go` owns `HostedBackend`, `NewHostedBackends`, and `NewHostedBackend`; `hosted_response.go` owns shared SSE framing, bounded capture, reroute checks, and egress attestation assembly (`provider_http.go` provides raw HTTP transport without redirects); `gemini_backend.go`, `anthropic_backend.go` (`anthropic_messages.go`, `anthropic_stream.go`), and `openai_backend.go` (`openai_responses.go`, `openai_stream.go`) implement the hosted clients. `dispatch/dispatch.go` owns hosted routing and `recordHostedProvenance`. `dispatch/retry.go` owns `TransientRetry`, the 5 s, 20 s, and 40 s policy for provider-requested retries. |
+| `internal/services/inference/` | Inference dispatch (`internal/services/inference/dispatch/`), provider backends, and attempt storage. `hosted_backend.go` owns `HostedBackend`, `NewHostedBackends`, and `NewHostedBackend`; `hosted_response.go` owns shared SSE framing, bounded capture, reroute checks, and egress attestation assembly (`provider_http.go` provides raw HTTP transport without redirects); `gemini_backend.go`, `anthropic_backend.go` (`anthropic_messages.go`, `anthropic_stream.go`), and `openai_backend.go` (`openai_responses.go`, `openai_stream.go`) implement the hosted clients. `systemone.go` (local Ollama) and `typesafe_backend.go` (explicitly opted-in hosted Jev) implement typed decision backends. `dispatch/dispatch.go` owns hosted routing and `recordHostedProvenance`. `dispatch/retry.go` owns `TransientRetry`, the 5 s, 20 s, and 40 s policy for provider-requested retries. |
 | `internal/services/inference/provider_observer/` | Provider-boundary GPU and RAM sampling. |
 | `internal/services/inference/model_provenance/` | Storage-side model weight attestation. `hosted.go` derives the hosted attestation window (`HOSTED_PROVIDER_REPORTED`) from the Inference Operator's signed hosted egress attestation. |
 | `internal/services/keystore/` | Encrypted key storage for Gateway secrets and PKI. |
 | `internal/services/logging/` | Runtime log file and `slog` configuration. `log_rotation.go` owns size-based rotation of `ztd.log` (`ZtdLogMaxBytes` and `ZtdLogMaxBackups` in `internal/constants/paths.go`). |
 | `internal/services/mcp/` | MCP and A2A gateway, native tools, field-path governance, suspension, and downstream clients. |
+| `internal/services/modelanswer/` | Labeled markdown model answer parser (`Contract.Parse`, `Truncated`, `INV-TYPE-07`). |
 | `internal/services/network/` | Network identity detection and endpoint construction. |
 | `internal/services/operatorcapability/` | Capability resolution and selection for provider-boundary observer, provenance operator, inference, and governed data operators, plus Ollama command construction. |
-| `internal/services/operatordeploy/` | Operator staging, process startup, readiness/enrollment watch, host-agent SSH helpers, and local stop logic shared by `ztd operator deploy` and governed L5 `OPERATOR_DEPLOY` handlers (`pubsub.OperatorDeployService`). |
+| `internal/services/operatordeploy/` | Operator staging, process startup, readiness/enrollment watch, host-agent SSH helpers, and local stop logic shared by `ztd operator deploy` and governed L5 `OPERATOR_DEPLOY` handlers (`pubsub.OperatorDeployService`). Owns `ValidateHostnames` (the one hostname validator), `LocalOperatorsDir` (the runtime's `.ztd/operators/` directory), `DeployDeadline` (hosts times `constants.OperatorDeployHostTimeout`), and `LocalTargets` (the test-only local target seam). |
 | `internal/services/profiling/` | Opt-in loopback-only `net/http/pprof` listener behind `gw start --pprof-listen`. |
 | `internal/services/publicdisclosure/` | Validation of public-disclosure records. Gateway publisher and mirror orchestration stay in `internal/services/gateway/`. |
 | `internal/services/pubsub/` | Gateway and Operator pub/sub clients, command dispatch, results, heartbeats, mode dependency types, and capability handlers (`NewCapabilityHandlers`) shared by Gateway-local executor and outbound Operator. `operator_deploy_service.go` owns `OperatorDeployService`, the governed L5 `OPERATOR_DEPLOY` handler. |
@@ -374,7 +377,7 @@ Controller domains registered on HTTPS router (`HTTPHandlerDependencies`):
 | `internal/services/sqliteutil/` | Shared SQLite configuration and connection helpers. |
 | `internal/services/storage/` | Audit, execution, replay, suspension, commitment, and Git ledger persistence. |
 | `internal/services/agentpersona/` | Typed agent personas (Sage, Dash, Triage, the Tribunal members, Marshal, Auditor): one renderer (security prefix first), per-persona version and digest, and an explicitly constructed `Registry`. Imports only `constants` and `models`, so evaluation and the Tribunal share it. |
-| `internal/services/tribunal/` | Tribunal consensus: member dispatch, vote parsing and schema, decision and generative vote handling, and the Tribunal pipeline and auditor. Gateway-side wiring is in `internal/services/gateway/tribunal_intent.go`. |
+| `internal/services/tribunal/` | Tribunal consensus: member dispatch, vote parsing, decision and generative vote handling, and the Tribunal pipeline and auditor (`consensus_decision.go` owns typed decision member questions; see [Decision Model Votes](../architecture/consensus.md#decision-model-votes-opt-in) for binding and isolation rules). Gateway-side wiring is in `internal/services/gateway/tribunal_intent.go`. |
 | `internal/services/system/` | Host metrics, OS details, and network interface sampling. |
 | `internal/services/vault/` | Encryption vault lifecycle. |
 
@@ -539,8 +542,6 @@ make swagger-generate
 - Moving `ztd test public-loop` into `internal/cli/cmd/public/`, or constructing `public restore` anywhere except `eval.PublicRestoreCmdWithConfig` (`INV-PKG-02`).
 - Attributing TypeScript protobuf generation to root `buf.gen.yaml` (`INV-PROTO-01`).
 - Maintaining a duplicate flag dump in place of directing readers to `./ztd <command> --help` (`INV-ENV-03`).
-
-Typed decision backends live in `internal/services/inference/systemone.go` (local Ollama) and `typesafe_backend.go` (explicitly opted-in hosted Jev); member questions belong to `internal/services/tribunal/consensus_decision.go`. See [Decision Model Votes](../architecture/consensus.md#decision-model-votes-opt-in) for binding and isolation rules.
 
 ## Links out
 

@@ -146,6 +146,16 @@ func addGatewayFlags(cmd *cobra.Command, f *GatewayFlags) {
 	cmd.Flags().StringVar(&f.PprofListenAddr, "pprof-listen", "", fmt.Sprintf("Loopback address serving Go pprof profiles at /debug/pprof/, e.g. 127.0.0.1:%d (default: disabled)", constants.ProfilingSuggestedPort))
 }
 
+// validateDetailReleaseSeries rejects a public mirror detail window below one
+// series. The flag defaults to constants.PublicDetailReleaseSeriesDefault, so a
+// smaller value arrives only when typed.
+func validateDetailReleaseSeries(series int) error {
+	if series < 1 {
+		return fmt.Errorf("gateway: --public-spectator-detail-release-series %d: %w", series, constants.ErrPublicFeedDetailWindowConfig)
+	}
+	return nil
+}
+
 // postureFlagHelp describes every posture for the --posture flag, generated
 // from the constants.Posture owner so the help cannot drift from enforcement.
 func postureFlagHelp() string {
@@ -368,6 +378,9 @@ The wizard guides you through each setting and produces a resolved configuration
 
 Any flags provided on the command line are used as initial values in the wizard.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := validateDetailReleaseSeries(flags.PublicSpectatorDetailSeries); err != nil {
+				return err
+			}
 			resolved := resolveGatewayFlags(flags)
 
 			result, err := runWizard(wizard.Options{
@@ -499,6 +512,9 @@ Valid posture values are 'doctrine', 'consensus', 'ratify', and 'notary'.`,
 			// network detection to fail fast on invalid input)
 			posture, err := constants.ParsePosture(resolved.Posture)
 			if err != nil {
+				return err
+			}
+			if err := validateDetailReleaseSeries(resolved.PublicSpectatorDetailSeries); err != nil {
 				return err
 			}
 			if resolved.PprofListenAddr != "" {

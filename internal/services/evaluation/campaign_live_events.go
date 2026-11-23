@@ -37,9 +37,11 @@ const liveEventPushTimeout = 5 * time.Second
 // unreachable push is logged and never fails the assignment, credits the
 // scenario budget, or changes the trace. Each push runs detached from the
 // caller's cancellation (and so from a scenario budget's call context) under
-// its own short deadline. A nil reporter pushes nothing.
+// its own short deadline, and a refusal is logged on logger. A nil reporter
+// pushes nothing.
 type liveEvents struct {
 	reporter LiveEventReporter
+	logger   *slog.Logger
 }
 
 func (l liveEvents) push(ctx context.Context, event string, send func(context.Context) error) {
@@ -49,7 +51,7 @@ func (l liveEvents) push(ctx context.Context, event string, send func(context.Co
 	pushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), liveEventPushTimeout)
 	defer cancel()
 	if err := send(pushCtx); err != nil {
-		slog.Default().Warn("evaluation: live event push failed; the run continues", "event", event, logging.ErrorKindKey, logging.ErrorKindValue(err), "error", err)
+		l.logger.Warn("evaluation: live event push failed; the run continues", "event", event, logging.ErrorKindKey, logging.ErrorKindValue(err), "error", err)
 	}
 }
 

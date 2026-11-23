@@ -3,8 +3,8 @@ doc_id: sovereignty_gauntlet
 title: Sovereignty and Compliance Verification Guide
 audience: platform operators, compliance auditors, evaluators
 status: current
-version: v1.3.0
-last_updated: 2026-10-23
+version: v1.11.0
+last_updated: 2026-11-22
 owners:
   - docs/guides/sovereignty_gauntlet.md
   - internal/cli/cmd/compliance/
@@ -25,7 +25,7 @@ do_not_use_for:
 
 ## Purpose
 
-This guide provides operational routing for executing sovereignty, compliance, and evaluation evidence verification across the maintained `ztd compliance` and `ztd eval` pipelines in ztd v1.10.0.
+This guide provides operational routing for executing sovereignty, compliance, and evaluation evidence verification across the maintained `ztd compliance` and `ztd eval` pipelines.
 
 In ztd, sovereignty is established through cryptographic verification at the local host execution boundary:
 - A model can request an action, but cannot directly execute mutations.
@@ -55,7 +55,7 @@ In ztd, sovereignty is established through cryptographic verification at the loc
 
 ### 1. Compliance Pipeline (`ztd compliance`)
 
-The `ztd compliance` command suite audits the live platform state against FedRAMP Key Security Indicators (KSIs) and COSAiS control overlays, builds cross-source evidence graphs, and validates signed compliance bundles.
+The `ztd compliance` command suite audits the live platform state against FedRAMP Key Security Indicators (KSIs) and COSAiS control overlays, builds cross-source evidence graphs, and validates signed compliance bundles. Run `./ztd compliance --help` for authoritative command usage and flags.
 
 | Subcommand | Function |
 | :--- | :--- |
@@ -70,7 +70,7 @@ The `ztd compliance` command suite audits the live platform state against FedRAM
 
 ### 2. Evaluation Pipeline (`ztd eval`)
 
-The `ztd eval` command suite executes governance conformance verification, manages model registries, qualifies models, and enforces witness attestation during evaluation campaigns.
+The `ztd eval` command suite executes governance conformance verification, manages model registries, qualifies models, and enforces witness attestation during evaluation campaigns. Run `./ztd eval --help` for authoritative command usage and flags.
 
 | Subcommand | Function |
 | :--- | :--- |
@@ -79,7 +79,7 @@ The `ztd eval` command suite executes governance conformance verification, manag
 | `ztd eval formations` | Manages the checked-in formation catalog (Primary, Assistant, and Lite model slots); system-lane campaigns freeze formations from it |
 | `ztd eval campaigns` | Defines, inspects, and archives evaluation campaigns, including system-lane formation campaigns created with `--formations` |
 | `ztd eval suites` | Lists, shows, exports, creates, updates, and deletes the scenario suites that campaigns freeze |
-| `ztd eval runs` | Starts, follows, verifies, and publishes campaign runs |
+| `ztd eval runs` | Starts, resumes, cancels, verifies, repairs, and publishes campaign runs |
 | `ztd eval rollout` | Automates sequential model qualification across the rollout queue |
 | `ztd eval quickstart` | Runs one governed evaluation cell of a light model or formation |
 | `ztd eval gates` | Runs pre-campaign acceptance gates: the `inference` matrix and the single `probe` |
@@ -139,7 +139,9 @@ Export the plaintext bundle outside the runtime root, then verify it offline to 
 ./ztd compliance report verify "$EXPORT_DIR/manifest.json" --trust-policy "$REPORT_TRUST_POLICY_FILE"
 ```
 
-For release preparation, run the release-prepare workflow with no flags from the repository root. Its prerequisites are listed in `./ztd compliance release-prepare --help`:
+Bundles that carry commitments or customer/assessor attestations also require `--evidence-trust <path>` on `report verify` (see `./ztd compliance report verify --help`).
+
+For release preparation, run the release-prepare workflow with no flags from the repository root (the first run needs `--new-key` to create the report-signing key). Its prerequisites and flags are listed in `./ztd compliance release-prepare --help`:
 
 ```bash
 ./ztd compliance release-prepare
@@ -149,7 +151,7 @@ For release preparation, run the release-prepare workflow with no flags from the
 
 When validating sovereignty across model inference, run a model campaign with witness Operators enrolled. A model-role campaign takes a model selector and scores the selected registry models. A system-lane campaign (`--formations`) freezes catalog formations and scores them through the investigation loop. The lane definitions are in [Model Campaign Architecture](../architecture/evals.md#model-campaign-architecture-system-lane-and-model-role-lane).
 
-The commands below run a model-role campaign. Set the shell variable `MODEL_TAG` to the registry tag of the model to score before running the `campaigns create` command:
+The commands below run a model-role campaign. Register any hosted models first with `./ztd eval models add <model> --provider <class>`, then freeze the registry (`eval models freeze` updates local provider models and rebinds already-added hosted models). Pass `--judge <judge-tag>` on `campaigns create` if not using the default `gemma4:e4b` judge, and pass `--data-operators <id>...` or `--data-operators all` on `runs start` when targeting a fleet roster. Set the shell variable `MODEL_TAG` to the registry tag of the model to score before running `campaigns create`:
 
 ```bash
 ./ztd eval models freeze
@@ -168,8 +170,8 @@ Run a strict-witness verification on the resulting campaign run. Set the shell v
 
 Verification requires:
 - `--coverage`: the assignment matrix is fully populated and accounted for, with every expected cell holding a terminal assignment, no missing, duplicate, or extra assignments, and no population accounting failures.
-- `--require-observation`: provider-boundary observation windows are present and complete. The command fails when they are missing or incomplete.
-- `--require-provenance`: model provenance attestation windows are present, and `digest_match` is true. The command fails otherwise.
+- `--require-observation`: provider-boundary observation windows are present and complete for locally served models (hosted provider calls run off-host and require no Observer Operator). The command fails when required windows are missing or incomplete.
+- `--require-provenance`: model provenance attestation windows are present (hosted calls record a signed hosted attestation window with `MODEL_MANIFEST_VERIFICATION_STATUS_HOSTED_PROVIDER_REPORTED`), and `digest_match` is true. The command fails otherwise.
 - Zero verification failures: the report's `failure_count` is `0`, and the command exits non-zero otherwise.
 
 ---

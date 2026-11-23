@@ -27,6 +27,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/services/evaluation"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/conformance/oracle/oracletest"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/judge"
+	"github.com/zerotrustdata/ztd/internal/testutil"
 	"github.com/zerotrustdata/ztd/internal/uuid"
 	compliancev1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/compliance/v1"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
@@ -97,8 +98,10 @@ func executeNextWithInference(t *testing.T, env *realStackAgentRun, inference ev
 		require.NoError(t, err)
 		return prefix + "-" + id
 	}
-	executor, err := evaluation.NewCampaignAgentExecutor(
-		inference, env.residency, evaluation.NewCommandLane(env.gateway, env.persona), env.sentinel, env.store, env.clock, newID)
+	executor, err := evaluation.NewCampaignAgentExecutor(evaluation.CampaignAgentExecutorDeps{
+		Inference: inference, Residency: env.residency, Tools: evaluation.NewCommandLane(env.gateway, env.persona), Sentinel: env.sentinel,
+		TraceStore: env.store, Now: env.clock, NewID: newID, Logger: testutil.NewTestLogger(),
+	})
 	require.NoError(t, err)
 	controller := evaluation.NewCampaignController(env.store, executor, env.clock, newID)
 	res, ok, err := controller.ExecuteNextAssignment(t.Context(), env.req.RunID, env.binding, env.req.ScenarioArtifacts)

@@ -120,6 +120,26 @@ Host multi
 		require.Contains(t, blocks, "multi")
 		assert.Len(t, blocks["multi"].IdentityFiles, 2)
 	})
+
+	t.Run("proxy command containing equals", func(t *testing.T) {
+		dir := testutil.TempDir(t)
+		cfg := filepath.Join(dir, "config")
+		content := `
+Host bastion-target
+    ProxyCommand ssh -o StrictHostKeyChecking=no -W %h:%p bastion
+
+Host equals-proxy
+    ProxyCommand=ssh -o StrictHostKeyChecking=no -W %h:%p bastion
+`
+		require.NoError(t, os.WriteFile(cfg, []byte(content), 0600))
+
+		blocks, err := ParseConfig(cfg)
+		require.NoError(t, err)
+		require.Contains(t, blocks, "bastion-target")
+		assert.Equal(t, "ssh -o StrictHostKeyChecking=no -W %h:%p bastion", blocks["bastion-target"].ProxyCommand)
+		require.Contains(t, blocks, "equals-proxy")
+		assert.Equal(t, "ssh -o StrictHostKeyChecking=no -W %h:%p bastion", blocks["equals-proxy"].ProxyCommand)
+	})
 }
 
 func TestMatchBlock(t *testing.T) {
@@ -359,9 +379,100 @@ Host jump
 		assert.Equal(t, "ssh -W %h:%p jump.example.com", r.ProxyCommand)
 	})
 
+	t.Run("proxy command with equals preserved", func(t *testing.T) {
+		dir := testutil.TempDir(t)
+		cfg := filepath.Join(dir, "config")
+		content := `
+Host jump-eq
+    ProxyCommand ssh -o StrictHostKeyChecking=no -W %h:%p bastion
+`
+		require.NoError(t, os.WriteFile(cfg, []byte(content), 0600))
+
+		r, err := ResolveHost("jump-eq", cfg, "", "", "")
+		require.NoError(t, err)
+		assert.Equal(t, "ssh -o StrictHostKeyChecking=no -W %h:%p bastion", r.ProxyCommand)
+	})
+
+	t.Run("merges specific host and wildcard host in config order", func(t *testing.T) {
+		dir := testutil.TempDir(t)
+		t.Setenv("HOME", dir)
+		t.Setenv("USERPROFILE", dir)
+		cfg := filepath.Join(dir, "config")
+		content := `
+Host app-03
+    HostName 10.0.1.3
+    Port 2200
+    IdentityFile ~/.ssh/app_key
+
+Host app-*
+    User appuser
+    Port 2222
+    ProxyCommand ssh -o StrictHostKeyChecking=no -W %h:%p bastion
+    IdentityFile ~/.ssh/team_key
+
+Host *
+    HostName fallback.example.com
+    User defaultuser
+    Port 2299
+    ProxyCommand nc %h %p
+    IdentityFile ~/.ssh/default_key
+`
+		require.NoError(t, os.WriteFile(cfg, []byte(content), 0600))
+
+		r, err := ResolveHost("app-03", cfg, "", "", "")
+		require.NoError(t, err)
+		assert.Equal(t, "10.0.1.3", r.Hostname)
+		assert.Equal(t, "appuser", r.User)
+		assert.Equal(t, "2200", r.Port)
+		assert.Equal(t, "ssh -o StrictHostKeyChecking=no -W %h:%p bastion", r.ProxyCommand)
+		assert.Equal(t, []string{
+			filepath.Join(dir, ".ssh/app_key"),
+			filepath.Join(dir, ".ssh/team_key"),
+			filepath.Join(dir, ".ssh/default_key"),
+		}, r.KeyFiles)
+	})
+
+	t.Run("merges wildcard before specific host in config order", func(t *testing.T) {
+		dir := testutil.TempDir(t)
+		t.Setenv("HOME", dir)
+		t.Setenv("USERPROFILE", dir)
+		cfg := filepath.Join(dir, "config")
+		content := `
+Host *
+    User globaluser
+    IdentityFile ~/.ssh/global_key
+
+Host app-03
+    HostName 10.0.1.3
+    User appuser
+    IdentityFile ~/.ssh/app_key
+`
+		require.NoError(t, os.WriteFile(cfg, []byte(content), 0600))
+
+		r, err := ResolveHost("app-03", cfg, "", "", "")
+		require.NoError(t, err)
+		assert.Equal(t, "10.0.1.3", r.Hostname)
+		assert.Equal(t, "globaluser", r.User)
+		assert.Equal(t, []string{
+			filepath.Join(dir, ".ssh/global_key"),
+			filepath.Join(dir, ".ssh/app_key"),
+		}, r.KeyFiles)
+	})
+
 	t.Run("missing SSH config file", func(t *testing.T) {
 		_, err := ResolveHost("myserver", "/nonexistent/config", "defaultuser", "", "")
 		require.NoError(t, err)
+	})
+
+	t.Run("explicit port 22 on specific host beats later wildcard port", func(t *testing.T) {
+		dir := testutil.TempDir(t)
+		cfg := filepath.Join(dir, "config")
+		content := "Host app-03\n    Port 22\n\nHost *\n    Port 2222\n"
+		require.NoError(t, os.WriteFile(cfg, []byte(content), 0600))
+
+		r, err := ResolveHost("app-03", cfg, "", "", "")
+		require.NoError(t, err)
+		assert.Equal(t, "22", r.Port)
 	})
 
 	t.Run("port 22 from config is ignored", func(t *testing.T) {

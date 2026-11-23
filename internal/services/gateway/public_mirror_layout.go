@@ -34,10 +34,6 @@ import (
 // bucket publisher and browsers read.
 var _ PublicLayoutSource = (*PublicMirrorServer)(nil)
 
-// publicEvaluationSummaryKind is the top-level kind of the explorer summary
-// record that names a run's lifecycle.
-const publicEvaluationSummaryKind = "evaluation_summary"
-
 const (
 	// Keep advertised objects beyond the pointer's 30-second HTTP cache. The
 	// count and compressed byte limits bound memory during a busy republish.
@@ -75,13 +71,17 @@ type publicLayoutReadModel struct {
 	expiresAt time.Time
 }
 
-// publicEvaluationSummaryRow decodes the fields of an explorer summary that
-// select the active runs. Unknown fields are ignored.
+// publicEvaluationSummaryRow decodes the fields of an explorer evaluation
+// summary that select the active runs and the detail window. The record is
+// signed JSON the evaluation projector owns, so the mirror decodes only the
+// fields it selects by and ignores the rest.
 type publicEvaluationSummaryRow struct {
 	Kind           string `json:"kind"`
 	DatasetID      string `json:"dataset_id"`
 	RunID          string `json:"run_id"`
 	LifecycleState string `json:"lifecycle_state"`
+	Release        string `json:"release"`
+	ReleaseBasis   string `json:"release_basis"`
 }
 
 // SetPointerSigner sets the function that signs each new pointer. A mirror
@@ -163,7 +163,7 @@ func (m *PublicMirrorServer) LayoutState(ctx context.Context, requestedSource st
 	if found {
 		root = head.ProofRootSHA256
 	}
-	return PublicLayoutState{Pointer: pointer, ProofRootSHA256: root, ReadModelGzip: readModel.gzipBytes, ActiveRuns: runs}, nil
+	return PublicLayoutState{Pointer: pointer, ProofRootSHA256: root, ReadModelGzip: readModel.gzipBytes, ActiveRuns: runs, DetailReleaseSeries: readModel.detailSeries}, nil
 }
 
 // LayoutDatasetsSince returns the datasets of current records accepted after sequence.
@@ -356,7 +356,7 @@ func (m *PublicMirrorServer) activePublicRuns(ctx context.Context, sourceID stri
 	case models.CampaignFreshnessSourceOffline, models.CampaignFreshnessIntentionallyStopped, models.CampaignFreshnessSafetyStopped:
 		return []models.PublicLiveRun{}, nil
 	}
-	records, err := m.store.snapshotRecordsOfKind(ctx, sourceID, publicEvaluationSummaryKind)
+	records, err := m.store.snapshotRecordsOfKind(ctx, sourceID, constants.ExplorerKindEvaluationSummary)
 	if err != nil {
 		return nil, fmt.Errorf("mirror layout: read summary records: %w", err)
 	}
@@ -368,7 +368,7 @@ func (m *PublicMirrorServer) activePublicRuns(ctx context.Context, sourceID stri
 		if err := json.Unmarshal([]byte(record.RecordBytes), &row); err != nil {
 			return nil, fmt.Errorf("mirror layout: decode snapshot record %d: %w", record.Sequence, err)
 		}
-		if row.Kind != publicEvaluationSummaryKind {
+		if row.Kind != constants.ExplorerKindEvaluationSummary {
 			continue
 		}
 		state := models.RunLifecycleStatus(row.LifecycleState)

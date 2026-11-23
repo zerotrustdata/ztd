@@ -9,11 +9,15 @@ package ssh
 
 import (
 	"bufio"
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
@@ -41,6 +45,11 @@ type HostConfig struct {
 	ProxyCommand string
 }
 
+type orderedConfigBlock struct {
+	pattern string
+	block   *ConfigBlock
+}
+
 // ParseConfig reads an OpenSSH-format config file and returns a map of
 // pattern → block for the fields relevant to SSH connections:
 // HostName, User, Port, IdentityFile, ProxyCommand.
@@ -48,20 +57,27 @@ type HostConfig struct {
 // This is a minimal parser that handles the subset of directives we need.
 // It does not handle Match blocks, Include, or multi-value canonicalisation.
 func ParseConfig(path string) (map[string]*ConfigBlock, error) {
-	blocks := make(map[string]*ConfigBlock)
+	ordered, err := parseConfigOrdered(path)
+	blocks := make(map[string]*ConfigBlock, len(ordered))
+	for _, ob := range ordered {
+		blocks[ob.pattern] = ob.block
+	}
+	return blocks, err
+}
 
+func parseConfigOrdered(path string) ([]orderedConfigBlock, error) {
 	// path is validated by caller (validateSSHConfigPath) to satisfy CodeQL uncontrolled-data-in-path-expression rule.
 	f, err := os.Open(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return blocks, nil
+			return nil, nil
 		}
-		return blocks, fmt.Errorf("ssh: open config file %s: %w", path, err)
+		return nil, fmt.Errorf("ssh: open config file %s: %w", path, err)
 	}
 	defer f.Close()
 
+	var ordered []orderedConfigBlock
 	var current *ConfigBlock
-	var currentPattern string
 
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {
@@ -70,21 +86,16 @@ func ParseConfig(path string) (map[string]*ConfigBlock, error) {
 			continue
 		}
 
-		// Split key and value (supports both "Key Value" and "Key=Value")
-		line = strings.ReplaceAll(line, "=", " ")
-		parts := strings.Fields(line)
-		if len(parts) < 2 {
+		key, val, ok := splitConfigDirective(line)
+		if !ok {
 			continue
 		}
-		key := strings.ToLower(parts[0])
-		val := strings.Join(parts[1:], " ")
 
 		switch key {
 		case "host":
-			// New Host block - save previous, start fresh
-			currentPattern = val
+			pattern := strings.Join(strings.Fields(val), " ")
 			b := &ConfigBlock{}
-			blocks[currentPattern] = b
+			ordered = append(ordered, orderedConfigBlock{pattern: pattern, block: b})
 			current = b
 		case "hostname":
 			if current != nil {
@@ -102,7 +113,7 @@ func ParseConfig(path string) (map[string]*ConfigBlock, error) {
 			if current != nil {
 				expanded, err := ExpandTilde(val)
 				if err != nil {
-					return blocks, fmt.Errorf("ssh: expand tilde for %s: %w", val, err)
+					return ordered, fmt.Errorf("ssh: expand tilde for %s: %w", val, err)
 				}
 				current.IdentityFiles = append(current.IdentityFiles, expanded)
 			}
@@ -113,9 +124,30 @@ func ParseConfig(path string) (map[string]*ConfigBlock, error) {
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return blocks, fmt.Errorf("ssh: scan config file %s: %w", path, err)
+		return ordered, fmt.Errorf("ssh: scan config file %s: %w", path, err)
 	}
-	return blocks, nil
+	return ordered, nil
+}
+
+// splitConfigDirective splits an OpenSSH config line into lowercase key and value,
+// supporting whitespace or a single '=' delimiter between key and value without
+// altering '=' characters inside the value.
+func splitConfigDirective(line string) (string, string, bool) {
+	idx := strings.IndexFunc(line, func(r rune) bool {
+		return unicode.IsSpace(r) || r == '='
+	})
+	if idx <= 0 {
+		return "", "", false
+	}
+	key := strings.ToLower(line[:idx])
+	rest := strings.TrimSpace(line[idx:])
+	if strings.HasPrefix(rest, "=") {
+		rest = strings.TrimSpace(rest[1:])
+	}
+	if rest == "" {
+		return "", "", false
+	}
+	return key, rest, true
 }
 
 // MatchBlock finds the first Host block in blocks whose pattern matches
@@ -210,22 +242,31 @@ func ResolveHost(target, sshConfigPath, username, sshIdentityFile, sshUser strin
 		configPath = sshPaths.ConfigPath
 	}
 
-	blocks, err := ParseConfig(configPath)
+	blocks, err := parseConfigOrdered(configPath)
 	if err != nil {
 		return r, fmt.Errorf("ssh: parse config: %w", err)
 	}
-	if block := MatchBlock(blocks, r.Hostname); block != nil {
+	alias := r.Hostname
+	hostnameSet := false
+	portSet := r.Port != ""
+	for _, ob := range blocks {
+		if !PatternMatch(ob.pattern, alias) {
+			continue
+		}
+		block := ob.block
 		if r.User == "" && block.User != "" {
 			r.User = block.User
 		}
-		if r.Port == "" && block.Port != "" && block.Port != "22" {
+		if !portSet && block.Port != "" {
 			r.Port = block.Port
+			portSet = true
 		}
-		if block.Hostname != "" {
+		if !hostnameSet && block.Hostname != "" {
 			r.Hostname = block.Hostname
+			hostnameSet = true
 		}
 		r.KeyFiles = append(r.KeyFiles, block.IdentityFiles...)
-		if block.ProxyCommand != "" {
+		if r.ProxyCommand == "" && block.ProxyCommand != "" {
 			r.ProxyCommand = block.ProxyCommand
 		}
 	}
@@ -271,27 +312,29 @@ func ResolveHost(target, sshConfigPath, username, sshIdentityFile, sshUser strin
 }
 
 // BuildAuthMethods returns the SSH auth methods for a resolved host.
-// Priority: explicit identity files → SSH agent → default key paths.
+// Priority: SSH agent (when signers are loaded) → identity files.
 // If passphrase is provided, it will be used to decrypt encrypted keys.
+// When passphrase is empty and another auth method (such as a loaded SSH agent
+// or another key file) is available, passphrase-protected key files are skipped
+// rather than aborting auth construction.
 func BuildAuthMethods(r HostConfig, sshAuthSock, passphrase string) ([]ssh.AuthMethod, error) {
 	var methods []ssh.AuthMethod
 
 	// SSH agent
 	if sshAuthSock != "" {
-		conn, err := net.Dial("unix", sshAuthSock)
+		signers, err := listAgentSigners(sshAuthSock)
 		if err != nil {
-			return nil, fmt.Errorf("ssh: dial agent socket %s: %w", sshAuthSock, err)
+			return nil, err
 		}
-		defer conn.Close()
-		agentClient := agent.NewClient(conn)
-		_, err = agentClient.Signers()
-		if err != nil {
-			return nil, fmt.Errorf("ssh: get agent signers: %w", err)
+		if len(signers) > 0 {
+			methods = append(methods, ssh.PublicKeysCallback(func() ([]ssh.Signer, error) {
+				return listAgentSigners(sshAuthSock)
+			}))
 		}
-		methods = append(methods, ssh.PublicKeysCallback(agentClient.Signers))
 	}
 
 	// Identity files
+	var firstPassphraseErr error
 	for _, keyPath := range r.KeyFiles {
 		data, err := os.ReadFile(keyPath)
 		if err != nil {
@@ -312,14 +355,93 @@ func BuildAuthMethods(r HostConfig, sshAuthSock, passphrase string) ([]ssh.AuthM
 			// No passphrase provided, try without
 			signer, err = ssh.ParsePrivateKey(data)
 			if err != nil {
+				var passErr *ssh.PassphraseMissingError
+				if errors.As(err, &passErr) {
+					if firstPassphraseErr == nil {
+						firstPassphraseErr = fmt.Errorf("ssh: parse private key %s: %w", keyPath, err)
+					}
+					continue
+				}
 				return nil, fmt.Errorf("ssh: parse private key %s: %w", keyPath, err)
 			}
 		}
 		methods = append(methods, ssh.PublicKeys(signer))
 	}
 
+	if len(methods) == 0 && firstPassphraseErr != nil {
+		return nil, firstPassphraseErr
+	}
+
 	return methods, nil
 }
+
+func listAgentSigners(sshAuthSock string) ([]ssh.Signer, error) {
+	conn, err := net.Dial("unix", sshAuthSock)
+	if err != nil {
+		return nil, fmt.Errorf("ssh: dial agent socket %s: %w", sshAuthSock, err)
+	}
+	defer conn.Close()
+
+	signers, err := agent.NewClient(conn).Signers()
+	if err != nil {
+		return nil, fmt.Errorf("ssh: get agent signers: %w", err)
+	}
+
+	wrapped := make([]ssh.Signer, 0, len(signers))
+	for _, s := range signers {
+		wrapped = append(wrapped, &agentSocketSigner{
+			sock: sshAuthSock,
+			pub:  s.PublicKey(),
+		})
+	}
+	return wrapped, nil
+}
+
+// agentSocketSigner dials the agent socket per signature operation so no Unix
+// socket stays open across BuildAuthMethods and DialSSH.
+type agentSocketSigner struct {
+	sock string
+	pub  ssh.PublicKey
+}
+
+func (s *agentSocketSigner) PublicKey() ssh.PublicKey {
+	return s.pub
+}
+
+func (s *agentSocketSigner) Sign(_ io.Reader, data []byte) (*ssh.Signature, error) {
+	conn, err := net.Dial("unix", s.sock)
+	if err != nil {
+		return nil, fmt.Errorf("ssh: dial agent socket %s: %w", s.sock, err)
+	}
+	defer conn.Close()
+
+	return agent.NewClient(conn).Sign(s.pub, data)
+}
+
+func (s *agentSocketSigner) SignWithAlgorithm(rand io.Reader, data []byte, algorithm string) (*ssh.Signature, error) {
+	conn, err := net.Dial("unix", s.sock)
+	if err != nil {
+		return nil, fmt.Errorf("ssh: dial agent socket %s: %w", s.sock, err)
+	}
+	defer conn.Close()
+
+	signers, err := agent.NewClient(conn).Signers()
+	if err != nil {
+		return nil, fmt.Errorf("ssh: get agent signers: %w", err)
+	}
+	want := s.pub.Marshal()
+	for _, candidate := range signers {
+		if bytes.Equal(candidate.PublicKey().Marshal(), want) {
+			if algSigner, ok := candidate.(ssh.AlgorithmSigner); ok {
+				return algSigner.SignWithAlgorithm(rand, data, algorithm)
+			}
+			return candidate.Sign(rand, data)
+		}
+	}
+	return nil, fmt.Errorf("ssh: agent signer for %s unavailable", s.pub.Type())
+}
+
+var _ ssh.AlgorithmSigner = (*agentSocketSigner)(nil)
 
 // BuildHostKeyCallback returns a strict known_hosts-backed host-key callback.
 //

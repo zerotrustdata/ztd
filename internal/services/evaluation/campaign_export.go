@@ -631,12 +631,12 @@ func classifyAggregateExportRecords(records []CampaignViewRecord) ([]byte, [][]b
 			return nil, nil, fmt.Errorf("evaluation: classify aggregate export record: %w", err)
 		}
 		switch header.Kind {
-		case "evaluation_summary":
+		case constants.ExplorerKindEvaluationSummary:
 			if evaluationSummary != nil {
 				return nil, nil, fmt.Errorf("evaluation: classify aggregate export record: duplicate evaluation summary: %w", constants.ErrEvidenceArtifactMalformed)
 			}
 			evaluationSummary = record.Body
-		case "model_summary":
+		case constants.ExplorerKindModelSummary:
 			modelSummaries = append(modelSummaries, record.Body)
 		}
 	}
@@ -652,7 +652,7 @@ func replaceModelSummaryRecords(base, verified []CampaignViewRecord) []CampaignV
 		var envelope struct {
 			Kind string `json:"kind"`
 		}
-		if err := json.Unmarshal(record.Body, &envelope); err == nil && envelope.Kind == "model_summary" {
+		if err := json.Unmarshal(record.Body, &envelope); err == nil && envelope.Kind == constants.ExplorerKindModelSummary {
 			continue
 		}
 		result = append(result, record)

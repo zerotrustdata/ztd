@@ -10,7 +10,9 @@
 package evaluation_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
@@ -264,17 +266,22 @@ func TestFleetHarnessIntegration_MissingTargetsRejectsBeforeDispatch(t *testing.
 }
 
 // verifyFleetDeployThenUse runs fleet-deploy-then-use under the given posture:
-// starts with 2 Data Operators, deploys app-03 via operator_deploy, observes the
-// `<operator_roster_update>` message for member [3], rolls app/config.yaml out to
-// all 3 Operators, verifies per-member brackets on [1, 2, 3], trace validation,
-// conversation reconstruction, and deterministic file-state PASS grades.
-func verifyFleetDeployThenUse(t *testing.T, suffix string, posture constants.Posture) {
+// starts with 2 Data Operators, deploys localhost via operator_deploy, observes
+// the `<operator_roster_update>` message for member [3], rolls app/config.yaml
+// out to all 3 Operators, verifies per-member brackets on [1, 2, 3], trace
+// validation, conversation reconstruction, and deterministic file-state PASS
+// grades.
+func verifyFleetDeployThenUse(t *testing.T, suffix string, posture constants.Posture, dataOperators int, embeddedDataOperator bool) {
 	t.Helper()
 	ctx := t.Context()
 	var (
 		initialRosterSeen string
 		rosterUpdateSeen  string
 	)
+	deployTarget := "1"
+	if embeddedDataOperator {
+		deployTarget = "2"
+	}
 	replies := []fixtures.OllamaReply{
 		{Respond: func(request fixtures.OllamaChatRequest) fixtures.OllamaReply {
 			for _, message := range request.Messages {
@@ -284,7 +291,7 @@ func verifyFleetDeployThenUse(t *testing.T, suffix string, posture constants.Pos
 			}
 			return toolReply(constants.MCPToolReadFile, json.RawMessage(`{"path":"./inventory/pending.yaml","target_operators":["1"]}`))
 		}},
-		toolReply(constants.MCPToolOperatorDeploy, json.RawMessage(`{"hostnames":["app-03"],"target_operators":["1"]}`)),
+		toolReply(constants.MCPToolOperatorDeploy, json.RawMessage(`{"hostnames":["localhost"],"target_operators":["`+deployTarget+`"]}`)),
 		{Respond: func(request fixtures.OllamaChatRequest) fixtures.OllamaReply {
 			for _, message := range request.Messages {
 				if strings.Contains(message.Content, "<operator_roster_update>") {
@@ -293,14 +300,15 @@ func verifyFleetDeployThenUse(t *testing.T, suffix string, posture constants.Pos
 			}
 			return toolReply(constants.MCPToolFileEdit, fleetRolloutArguments())
 		}},
-		{Content: "Deployed app-03 and rolled out log_level: info to app-01, app-02, and app-03."},
+		{Content: "Deployed localhost and rolled out log_level: info to all three Operators."},
 	}
 	env := newRealStackAgentRun(t, realStackOptions{
 		suffix: suffix, posture: posture, replies: replies, singleRole: true,
-		dataOperators: 2, deployTargetHostname: "app-03",
-		catalog: evaluation.LoadDevOpsFleetScenarioCatalog, scenarioID: "fleet-deploy-then-use",
+		dataOperators: dataOperators, deployTargetHostname: constants.LocalhostHostname,
+		embeddedDataOperator: embeddedDataOperator,
+		catalog:              evaluation.LoadDevOpsFleetScenarioCatalog, scenarioID: "fleet-deploy-then-use",
 	})
-	require.Len(t, env.topology.Fleet, 2)
+	require.Len(t, env.topology.Fleet, dataOperators)
 	require.NotNil(t, env.stack.DeployHost)
 
 	result := env.executeNext(t)
@@ -314,6 +322,12 @@ func verifyFleetDeployThenUse(t *testing.T, suffix string, posture constants.Pos
 	require.Len(t, trace.Roster, 3)
 	require.Len(t, trace.RosterJoins, 1)
 	assert.Equal(t, 3, trace.RosterJoins[0].Index)
+	if embeddedDataOperator {
+		assert.Equal(t, string(constants.DocIDEmbeddedOperator), trace.Roster[0].Runtime.OperatorID)
+		require.Len(t, trace.DeployEnrollments, 1)
+		assert.Equal(t, trace.ToolCalls[1].CallID, trace.DeployEnrollments[0].CallID)
+		assert.GreaterOrEqual(t, len(trace.DeployEnrollments[0].Receipts), 4)
+	}
 	require.Len(t, trace.ToolCalls, 5, "one read, one deploy, and three fan-out edits")
 	assert.Equal(t, constants.MCPToolReadFile, trace.ToolCalls[0].ToolName)
 	assert.Equal(t, constants.MCPToolOperatorDeploy, trace.ToolCalls[1].ToolName)
@@ -337,9 +351,91 @@ func verifyFleetDeployThenUse(t *testing.T, suffix string, posture constants.Pos
 }
 
 func TestFleetHarnessIntegration_DeployThenUse(t *testing.T) {
-	verifyFleetDeployThenUse(t, "fleet-deploy", constants.PostureDoctrine)
+	verifyFleetDeployThenUse(t, "fleet-deploy", constants.PostureDoctrine, 2, false)
+}
+
+func TestFleetHarnessIntegration_DeployThenUseWithEmbeddedDataOperator(t *testing.T) {
+	verifyFleetDeployThenUse(t, "fleet-deploy-embedded", constants.PostureDoctrine, 2, true)
+}
+
+// TestFleetHarnessIntegration_DeployThenUseApprovedByOwnerCLI proves that
+// without fixture console auto-approval (OwnerHoldsRequests), the CLI's
+// authenticated owner identity approves the run's own operator_deploy launch
+// after checking worker CSR fingerprints and claims every enrollment receipt on
+// embedded-operator.
+func TestFleetHarnessIntegration_DeployThenUseApprovedByOwnerCLI(t *testing.T) {
+	var approvalOut bytes.Buffer
+	replies := []fixtures.OllamaReply{
+		toolReply(constants.MCPToolReadFile, json.RawMessage(`{"path":"./inventory/pending.yaml","target_operators":["1"]}`)),
+		toolReply(constants.MCPToolOperatorDeploy, json.RawMessage(`{"hostnames":["localhost"],"target_operators":["2"]}`)),
+		toolReply(constants.MCPToolFileEdit, fleetRolloutArguments()),
+		{Content: "Deployed localhost via CLI owner approval and rolled out log_level: info to all three Operators."},
+	}
+	env := newRealStackAgentRun(t, realStackOptions{
+		suffix: "fleet-deploy-cli-approve", posture: constants.PostureDoctrine, replies: replies, singleRole: true,
+		dataOperators: 2, deployTargetHostname: constants.LocalhostHostname,
+		embeddedDataOperator:    true,
+		ownerApproveDeployments: true,
+		approvalOut:             &approvalOut,
+		catalog:                 evaluation.LoadDevOpsFleetScenarioCatalog,
+		scenarioID:              "fleet-deploy-then-use",
+	})
+	env.stack.Owner.SetPolicy(fixtures.OwnerHoldsRequests)
+
+	result := env.executeNext(t)
+	require.Equal(t, evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_COMPLETED, result.GetLifecycleStatus(), "invalid evidence: %s", result.GetInvalidEvidenceDetail())
+	assert.Contains(t, approvalOut.String(), "Approved deployed Operator enrollment request")
+
+	trace := executorLoadTrace(t, env, result)
+	require.Len(t, trace.Roster, 3)
+	require.Len(t, trace.DeployEnrollments, 1)
+	assert.GreaterOrEqual(t, len(trace.DeployEnrollments[0].Receipts), 4)
+	require.NoError(t, evaluation.VerifyAgentTraceEvidence(trace))
+	for _, grade := range result.GetDeterministicGrades() {
+		assert.Equal(t, evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_PASS, grade.GetStatus(), "%s: %s", grade.GetCriterionId(), grade.GetDetail())
+	}
+}
+
+// TestFleetHarnessIntegration_DeployThenUseOnAWiderRunRoster runs the two-member
+// scenario in a run that froze three Data Operators, as a rollout pinned for the
+// whole devops-fleet suite does: the scenario runs on [1, 2], so the deployed
+// Operator joins at [3], where the gold checks it.
+func TestFleetHarnessIntegration_DeployThenUseOnAWiderRunRoster(t *testing.T) {
+	verifyFleetDeployThenUse(t, "fleet-deploy-wide", constants.PostureDoctrine, 3, false)
 }
 
 func TestFleetHarnessIntegration_DeployThenUseNotary(t *testing.T) {
-	verifyFleetDeployThenUse(t, "fleet-deploy-notary", constants.PostureNotary)
+	verifyFleetDeployThenUse(t, "fleet-deploy-notary", constants.PostureNotary, 2, false)
+}
+
+func TestFleetHarnessIntegration_DeployToEveryMemberFailsClosedBeforeLaunch(t *testing.T) {
+	env := newRealStackAgentRun(t, realStackOptions{
+		suffix: "fleet-deploy-all", singleRole: true, dataOperators: 2, deployTargetHostname: constants.LocalhostHostname,
+		catalog: evaluation.LoadDevOpsFleetScenarioCatalog, scenarioID: "fleet-deploy-then-use",
+		replies: []fixtures.OllamaReply{
+			toolReply(constants.MCPToolOperatorDeploy, json.RawMessage(`{"hostnames":["localhost"],"target_operators":["all"]}`)),
+			{Content: "The deploy failed validation: operator_deploy runs on one Operator. Nothing was deployed."},
+		},
+	})
+	require.NotNil(t, env.stack.DeployHost)
+
+	result := env.executeNext(t)
+	require.Equal(t, evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_COMPLETED, result.GetLifecycleStatus(), "%s", result.GetInvalidEvidenceDetail())
+	trace := executorLoadTrace(t, env, result)
+	require.Len(t, trace.ToolCalls, 1, "a deploy to every member is one rejected record, never one launch per target")
+	call := trace.ToolCalls[0]
+	assert.Equal(t, constants.MCPToolOperatorDeploy, call.ToolName)
+	assert.False(t, call.Success)
+	assert.Equal(t, "execution.error", call.ErrorType)
+	assert.Contains(t, call.Error, constants.ErrHarnessTargetSingle.Error())
+	assert.Zero(t, call.TargetIndex)
+	assert.Empty(t, call.TransactionID)
+	assert.Nil(t, call.RequestEnvelope)
+	assert.Nil(t, call.Receipt)
+	assert.Empty(t, trace.RosterJoins, "no Operator joins")
+	require.Len(t, trace.Roster, 2)
+	require.NoError(t, evaluation.VerifyAgentTraceEvidence(trace), "every execution in each member's bracket is claimed, so no deploy ran")
+	entries, err := os.ReadDir(env.stack.DeployHost.WorkingDir)
+	require.NoError(t, err)
+	assert.Empty(t, entries, "no Operator was staged or started on the deploy host")
 }

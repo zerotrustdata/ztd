@@ -192,12 +192,12 @@ func TestMirror_SnapshotDatasetLookupOutlivesHistoryRetention(t *testing.T) {
 	require.NoError(t, env.mirror.SetMaxRetainedBatches(1))
 	previous := constants.PublicFeedZeroHashHex
 	for i, dataset := range []string{"dataset-old", "dataset-new", "dataset-withdrawn"} {
-		record := env.makeRecord(int64(i+1), models.NewPublicFeedObject(map[string]string{"kind": publicSnapshotCatalogKind, "dataset_id": dataset}))
+		record := env.makeRecord(int64(i+1), models.NewPublicFeedObject(map[string]string{"kind": constants.ExplorerKindCatalogSnapshot, "dataset_id": dataset}))
 		batch := env.buildBatch([]models.PublicFeedRecord{record}, previous)
 		require.NoError(t, env.mirror.acceptBatch(ctx, batch))
 		previous = batch.ContentHash
 	}
-	retained, err := env.store.filteredRecordsAfter(ctx, env.sourceID, 0, 3, publicSnapshotCatalogKind, "dataset-old", 10)
+	retained, err := env.store.filteredRecordsAfter(ctx, env.sourceID, 0, 3, constants.ExplorerKindCatalogSnapshot, "dataset-old", 10)
 	require.NoError(t, err)
 	require.Empty(t, retained, "retention must have pruned the old dataset's history")
 	summary := env.mirror.currentSourceSummary(env.sourceID)

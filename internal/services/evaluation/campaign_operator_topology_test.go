@@ -276,3 +276,26 @@ func TestCampaignOperatorTopology_ValidateAnchoredRejectsAnchorForAnotherRuntime
 
 	require.ErrorIs(t, topology.ValidateAnchored(), constants.ErrConformanceAnchorMissing)
 }
+
+func TestCampaignOperatorTopology_ForScenarioRunsAFleetScenarioOnItsOwnPositions(t *testing.T) {
+	run := fleetOf(
+		CampaignOperatorRuntime{OperatorID: "inf-op", OperatorSessionID: "inf-session"},
+		testDataMember("op-a", "op-a-session", "/srv/a"),
+		testDataMember("op-b", "op-b-session", "/srv/b"),
+		testDataMember("op-c", "op-c-session", "/srv/c"),
+	)
+
+	scoped, err := run.ForScenario(ScenarioFleet{MinOperators: 2, DeployTargets: 1})
+	require.NoError(t, err)
+	require.Len(t, scoped.Fleet, 2, "a deploy joins at [3], the position the gold names")
+	assert.Equal(t, "op-a", scoped.Fleet[0].OperatorID)
+	assert.Equal(t, "op-b", scoped.Fleet[1].OperatorID)
+	assert.Len(t, run.Fleet, 3, "the run's frozen roster is not narrowed")
+
+	whole, err := run.ForScenario(ScenarioFleet{})
+	require.NoError(t, err)
+	assert.Len(t, whole.Fleet, 3, "a scenario that declares no fleet runs on any roster")
+
+	_, err = run.ForScenario(ScenarioFleet{MinOperators: 4})
+	require.ErrorIs(t, err, constants.ErrHarnessRosterTooSmall)
+}

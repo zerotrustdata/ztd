@@ -602,6 +602,10 @@ func TestEventQueriesUseIndexes(t *testing.T) {
 		{"events_by_app", "SELECT id FROM events WHERE " + eventActingAppPredicate + " ORDER BY timestamp DESC LIMIT 10", []any{"app"},
 			[]string{"idx_events_event_receipt_acting_app", "idx_events_transaction_id_type"}},
 		{"event_receipts_by_app", receiptsByApp + " ORDER BY timestamp DESC LIMIT 10", []any{"app"}, []string{"idx_events_event_receipt_acting_app"}},
+		// The time window is the selective predicate: one Operator (the
+		// embedded Operator) can hold millions of receipts.
+		{"operator_receipts_by_action_since", operatorReceiptsByActionSinceQuery(2), []any{"embedded-operator", "a", "b", "2026-01-01T00:00:00Z", 10},
+			[]string{"idx_events_event_receipt_timestamp"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rows, err := ass.db.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+tc.query, tc.args...)

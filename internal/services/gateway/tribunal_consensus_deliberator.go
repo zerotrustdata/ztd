@@ -360,7 +360,7 @@ func (d *TribunalConsensusDeliberator) publishVote(ctx context.Context, env *com
 	body, err := evalv1.MarshalCanonical(&evalv1.PublicLiveEvent{
 		SchemaVersion:   constants.ExplorerViewSchemaVersion,
 		Kind:            "stage_updated",
-		DatasetId:       "ds-live-" + runID,
+		DatasetId:       constants.PublicLiveDatasetPrefix + runID,
 		QualityState:    "live_in_progress",
 		ObservedAt:      recordedAt.UTC().Format(time.RFC3339Nano),
 		EventId:         env.GetId() + ":" + memberAppID,

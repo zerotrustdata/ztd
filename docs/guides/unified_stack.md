@@ -3,8 +3,8 @@ doc_id: unified_stack
 title: Unified Stack Guide
 audience: platform operators and evaluators
 status: current
-version: v1.5.0
-last_updated: 2026-10-28
+version: v1.11.0
+last_updated: 2026-11-22
 owners:
   - Makefile
   - docs/guides/
@@ -68,7 +68,7 @@ This guide covers the unified evaluation stack on one host: how to start it, enr
 ### Prerequisites
 
 - A built `./ztd` binary (`make build`). See [Getting Started](getting_started.md).
-- An approved Ollama provider reachable from the Inference Operator host, for example: `curl -fsS http://192.168.1.2:11434/api/version`. The Inference Operator default endpoint is `http://127.0.0.1:11434`; set `ZTD_OLLAMA_ENDPOINT` in `.env` (or `--inference-ollama-endpoint`) when the approved provider is remote.
+- An approved inference backend reachable from the Inference Operator host: Ollama (default `http://127.0.0.1:11434`, for example `curl -fsS http://192.168.1.2:11434/api/version`; set `ZTD_OLLAMA_ENDPOINT` in `.env` or `--inference-ollama-endpoint` when remote), llama.cpp (`--inference-llamacpp-endpoint` and `--inference-llamacpp-model-root`), or hosted provider API keys (`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, or `OPENAI_API_KEY` in `.env` or process environment). A hosted-only campaign does not need a local provider or an Observer Operator.
 - Host ports available: **8080** (HTTP discovery) and **8443** (HTTPS/mTLS API and console). The public spectator listens on loopback **8081** (private ingest) and **8082** (public read) by default, and the evaluation explorer uses **5173**.
 - A browser with WebAuthn support for the owner passkey, or headless enrollment.
 
@@ -120,7 +120,7 @@ make gw GW_CAPABILITIES=data,inference MODEL_STORAGE_ROOT=~/models GW_ARGS='--in
 
 Capabilities are fixed when the Gateway starts. Run `make down` first to change them.
 
-With the embedded Operator serving both Data and Inference, a campaign under `consensus` or `notary` with a bound Tribunal is refused at preflight, before any run is created. The refusal names the fix: enroll and select a dedicated Inference Operator, then create a new run. Keep the Data Operator as the campaign's Data runtime.
+A shared runtime (such as the embedded Operator serving both Data and Inference) is allowed under generative Tribunal consensus. Under `consensus` or `notary` with a **decision-vote** Tribunal binding (`--vote-kind decision`), preflight requires provider isolation: if the campaign selects the same Inference Operator ID or provider endpoint as the consensus binding's `--inference-operator` (or shares the Operator with `--allow-hosted`), `runs start` refuses before creating a run. Enroll and select a dedicated Inference Operator on a separate endpoint, or keep separate Data and Inference Operators.
 
 The Gateway listens on loopback by default. To enroll Operators from other hosts, start it with `make up-public` or `make gw-public` and point those Operators at the Gateway host name or LAN address with `--endpoint`.
 
@@ -241,18 +241,18 @@ The formation catalog (`./ztd eval formations list`) holds Lite, Assistant, and 
 
 A formation campaign (`./ztd eval campaigns create <campaign> --formations <formation-id>`) freezes the registered models that the formation requires and runs on the system lane. Formation campaigns support one repetition without held context. A model-role campaign scores one registry model. Validate the witness path with the [mini smoke campaign workflow](#mini-smoke-campaign-workflow) after the Inference Operator and both witness Operators (Observer + Provenance) are enrolled.
 
-Under `consensus` or `notary`, a campaign starts only when the Gateway reports `governance_ready`: a consensus is bound and has quorum-many usable signers. Check it with `./ztd consensus status`. A campaign does not freeze a posture. Each run freezes the live posture and consensus binding when it starts, and `runs start` prints that governance line. `runs resume` refuses a run whose posture or binding has since changed, so a rebind never mixes two vote models in one run.
+Under `consensus` or `notary`, a campaign run starts only when the Gateway reports `governance_ready`: a consensus is bound and has quorum-many usable signers. Check it with `./ztd consensus status`. A campaign does not freeze a posture. Each run freezes the live posture and consensus binding when it starts, and `runs start` prints that governance line. `runs resume` refuses a run whose posture or binding has since changed, so a rebind never mixes two vote models in one run. Pass `--data-operators` to `ztd eval runs start` to select a specific ordered harness roster (or `all` for every active Data Operator, as required by `devops-fleet` scenarios; see [Harness Roster and Fan-Out](../architecture/evals.md#harness-roster-and-fan-out)).
 
 ### Campaign and run naming
 
-The operator chooses campaign IDs in `campaigns create`. The code assigns a fixed ID in two cases: `eval rollout` names each model campaign `eval-init-<variant_id>` (`init-campaign` for `gemma4:e4b`), and `eval-genesis-homogeneous` is the default homogeneous campaign ID. `eval-smoke-mini` is only an example name in this guide. When a campaign ID was already frozen on a different catalog, `campaigns create` appends a prefix of the current catalog digest. A run ID defaults to `<campaign-id>-<unix>`.
+The user chooses campaign IDs in `campaigns create`. The code assigns a fixed ID in two cases: `eval rollout` names each model campaign `eval-init-<variant_id>` (`init-campaign` for `gemma4:e4b`), and `eval-genesis-homogeneous` is the default homogeneous campaign ID. `eval-smoke-mini` is only an example name in this guide. When a campaign ID was already frozen on a different catalog, `campaigns create` fails with a conflict, whereas `eval rollout` and `eval quickstart` append an 8-character prefix of the current catalog digest (`-<digest>`). A run ID defaults to `<campaign-id>-<unix>`.
 
 Inventory files:
 
 - `campaigns create` writes the campaign's model inventory to `.ztd/eval/inventories/<campaign-id>.json`.
 - `eval models freeze` writes the registry model inventory to `.ztd/eval/model-inventory.json`.
 
-Single-model init campaign example:
+Single-model init campaign example (`campaigns create` defaults `--judge` to `gemma4:e4b`; pass `--judge <tag>` when another frozen model serves as judge):
 
 ```bash
 ./ztd eval models freeze

@@ -118,9 +118,11 @@ type cachedBootstrapSnapshot struct {
 	feedChainHash     string
 	withdrawalDigest  string
 	freshness         models.CampaignFreshness
-	etag              string
-	jsonBytes         []byte
-	gzipBytes         []byte
+	// detailSeries is the read model's detail_release_series.
+	detailSeries []string
+	etag         string
+	jsonBytes    []byte
+	gzipBytes    []byte
 }
 
 type publicMirrorRateWindow struct {
@@ -1410,9 +1412,10 @@ func buildCachedBootstrap(bootstrap models.PublicFeedBootstrap, sourceID string,
 		return cachedBootstrapSnapshot{}, fmt.Errorf("mirror: finish compressed bootstrap snapshot: %w", err)
 	}
 	cached := cachedBootstrapSnapshot{
-		freshness: freshness,
-		jsonBytes: jsonBytes,
-		gzipBytes: gzipBuffer.Bytes(),
+		freshness:    freshness,
+		detailSeries: bootstrap.DetailReleaseSeries,
+		jsonBytes:    jsonBytes,
+		gzipBytes:    gzipBuffer.Bytes(),
 	}
 	if summary != nil {
 		cached.sequence = summary.HighWaterSequence

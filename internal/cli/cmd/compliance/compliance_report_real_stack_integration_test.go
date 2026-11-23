@@ -218,9 +218,11 @@ func newComplianceRealRun(t *testing.T) *complianceRealRun {
 		return fmt.Sprintf("%s-residency-%d", prefix, residencySeq)
 	})
 	require.NoError(t, err)
-	executor, err := evaluation.NewCampaignAgentExecutor(
-		complianceRealInference{client: appClient, cliSessionID: persona.CLISessionID}, residency,
-		evaluation.NewCommandLane(gateway, persona), sentinel, store, clock, newID)
+	executor, err := evaluation.NewCampaignAgentExecutor(evaluation.CampaignAgentExecutorDeps{
+		Inference: complianceRealInference{client: appClient, cliSessionID: persona.CLISessionID}, Residency: residency,
+		Tools: evaluation.NewCommandLane(gateway, persona), Sentinel: sentinel, TraceStore: store, Now: clock, NewID: newID,
+		Logger: testutil.NewTestLogger(),
+	})
 	require.NoError(t, err)
 	controller := evaluation.NewCampaignController(store, executor, clock, newID)
 

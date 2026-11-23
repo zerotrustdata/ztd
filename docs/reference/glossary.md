@@ -4,7 +4,7 @@ title: ztd Glossary
 audience: developers, maintainers, and coding agents
 status: current
 version: v1.11.0
-last_updated: 2026-11-20
+last_updated: 2026-11-22
 owners:
   - protocol/
   - internal/services/
@@ -356,6 +356,12 @@ The JSON-RPC tool protocol exposed by ztd for AI clients (`internal/services/mcp
 
 ---
 
+## Model Answer
+
+The single deterministic parser (`modelanswer.Contract.Parse`, `internal/services/modelanswer/`) that reads labeled markdown answers from model calls into typed platform structs (`INV-TYPE-07`). Platform answer paths (L2 votes, Tribunal proposals, Marshal assessments, Auditor verdicts, Triage grades, and campaign judge verdicts) request labeled markdown fields with decision fields first, send no JSON response schema, never decode model text as JSON, and fail closed on missing, duplicate, or truncated (`length` or `repetition`) answers without retrying.
+
+---
+
 ## Model Roles (Primary, Assistant, Lite)
 
 The three typed model tiers used by governed inference requests (`internal/models/inference.go`, `InferenceModelRole`) and eval-campaign assignments (`internal/models/observe.go`, `ModelRole`). Governed inference carries the tier as the protobuf enum `ModelRole` (`MODEL_ROLE_PRIMARY`, `MODEL_ROLE_ASSISTANT`, `MODEL_ROLE_LITE`) and eval protobufs as `ModelCampaignRole`. Eval-campaign records, the eval CLI and public evaluation views use the lowercase wire values below, and user-facing copy uses the title-case display labels (`evaluation-explorer/src/content/roles.ts`):
@@ -377,6 +383,12 @@ Bidirectional TLS authentication enforced across all protected transport surface
 ## Observed-State Root
 
 The root of the observed tree of the incremental state commitment, read through `StateRootService.GetObservedStateRoot(ctx)`. It covers observed-tier `kv_store` and `blobs` rows (`state_tier = 'observed'`); expired rows stay committed until maintenance deletes them. It does not gate transaction admission freshness, allowing high-frequency telemetry and environmental observations to remain tamper-evident in audit records without invalidating in-flight envelopes.
+
+---
+
+## Operator Deploy
+
+The governed action (`ActionTypeOperatorDeploy`, `OPERATOR_DEPLOY`) and shared staging, launch, and watch service (`internal/services/operatordeploy/`, L5 execution via `OperatorDeployService` in `internal/services/pubsub/operator_deploy_service.go`) that deploys a new **Governed Operator** locally or over SSH. Both `ztd operator deploy` and the native `operator_deploy` MCP tool (`MCPToolOperatorDeploy`) use it; human enrollment approval remains required, and a deployed Data Operator can join an active evaluation **Harness Roster** mid-run.
 
 ---
 
@@ -460,7 +472,7 @@ The `requestor_user_id` field in a **Governance Envelope**. It identifies the hu
 
 ## Sealed Identity Key
 
-A client private key stored under the keystore master key instead of as PEM: the CLI key (`.ztd/cli.key`), an app key (`.ztd/apps/<name>.key`), or the pending app enrollment state that carries a key and token. It is bound to its runtime-relative path, unsealed in memory only, and refused if a plaintext file occupies its place (`ErrIdentityFilePlaintext`). See `docs/architecture/encryption.md` (`INV-ENC-STORE-06`).
+A client private key stored under the keystore master key instead of as PEM: the CLI key (`.ztd/cli.key`), an app key (`.ztd/apps/<name>.key`), or the pending app enrollment state that carries a key and token. It is bound to its runtime-relative path, unsealed in memory only, and refused if a plaintext file occupies its place (`ErrIdentityFilePlaintext`). See [Encryption Architecture](../architecture/encryption.md) (`INV-ENC-STORE-06`).
 
 ---
 

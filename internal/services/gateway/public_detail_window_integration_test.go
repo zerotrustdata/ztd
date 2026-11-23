@@ -26,7 +26,7 @@ func detailWindowRunRecords(t *testing.T, env *mirrorTestEnv, first int64, runID
 	identity := func(kind string) map[string]string {
 		return map[string]string{"kind": kind, "dataset_id": datasetID, "run_id": runID, "release": release, "release_basis": constants.ReleaseBasisRecorded, "schema_version": constants.ExplorerViewSchemaVersion}
 	}
-	model := identity(publicSnapshotModelSummaryKind)
+	model := identity(constants.ExplorerKindModelSummary)
 	model["variant_id"], model["role"] = "variant-"+runID, "primary"
 	lifecycleBody, err := json.Marshal(map[string]any{
 		"schema_version":  "1.0.0",
@@ -47,10 +47,10 @@ func detailWindowRunRecords(t *testing.T, env *mirrorTestEnv, first int64, runID
 	})
 	require.NoError(t, err)
 	return []models.PublicFeedRecord{
-		env.makeRecord(first, models.NewPublicFeedObject(identity(publicSnapshotCatalogKind))),
-		env.makeRecord(first+1, models.NewPublicFeedObject(identity(publicEvaluationSummaryKind))),
+		env.makeRecord(first, models.NewPublicFeedObject(identity(constants.ExplorerKindCatalogSnapshot))),
+		env.makeRecord(first+1, models.NewPublicFeedObject(identity(constants.ExplorerKindEvaluationSummary))),
 		env.makeRecord(first+2, models.NewPublicFeedObject(model)),
-		env.makeRecord(first+3, models.NewPublicFeedObject(identity("methodology_snapshot"))),
+		env.makeRecord(first+3, models.NewPublicFeedObject(identity(constants.ExplorerKindMethodologySnapshot))),
 		taskIndexTestRawRecord(first+4, lifecycleBody),
 		taskIndexTestRawRecord(first+5, resultBody),
 	}

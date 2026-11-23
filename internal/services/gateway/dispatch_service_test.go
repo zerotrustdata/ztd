@@ -1173,10 +1173,19 @@ func TestResultDeadline(t *testing.T) {
 		assert.Equal(t, constants.ModelPullDefaultTimeout+DispatchTimeout, got)
 	})
 
-	t.Run("operator deploy waits for enroll timeout plus dispatch margin", func(t *testing.T) {
-		payload, err := proto.Marshal(&operatorv1.OperatorDeployRequested{ExecutionId: "exec-deploy", Hostnames: []string{"localhost"}})
+	deployPayload := func(t *testing.T, hostnames ...string) []byte {
+		t.Helper()
+		payload, err := proto.Marshal(&operatorv1.OperatorDeployRequested{ExecutionId: "exec-deploy", Hostnames: hostnames})
 		require.NoError(t, err)
-		got := resultDeadline(constants.ActionTypeOperatorDeploy, payload)
-		assert.Equal(t, operatordeploy.DefaultEnrollTimeout+DispatchTimeout, got)
+		return payload
+	}
+
+	t.Run("operator deploy waits for every host's deploy deadline plus dispatch margin", func(t *testing.T) {
+		assert.Equal(t, operatordeploy.DeployDeadline(1)+DispatchTimeout, resultDeadline(constants.ActionTypeOperatorDeploy, deployPayload(t, "localhost")))
+		assert.Equal(t, operatordeploy.DeployDeadline(3)+DispatchTimeout, resultDeadline(constants.ActionTypeOperatorDeploy, deployPayload(t, "app-01", "app-02", "app-03")))
+	})
+
+	t.Run("an undecodable operator deploy waits the dispatch margin", func(t *testing.T) {
+		assert.Equal(t, DispatchTimeout, resultDeadline(constants.ActionTypeOperatorDeploy, []byte{0xff, 0xff}))
 	})
 }

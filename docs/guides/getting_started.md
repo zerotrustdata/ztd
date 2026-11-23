@@ -4,7 +4,7 @@ title: Getting Started
 audience: new users and platform evaluators
 status: current
 version: v1.11.0
-last_updated: 2026-11-20
+last_updated: 2026-11-22
 owners:
   - docs/guides/getting_started.md
   - Makefile
@@ -268,7 +268,7 @@ The bootstrap endpoint does not verify signatures. For production use, verify a 
 
 ### Verify a release binary
 
-Each published release binary ships with two companion files: `<binary>.sha256` (checksum) and `<binary>.sigstore.json` (Sigstore bundle with the signature and signing certificate). Download the binary and its `.sha256` and `.sigstore.json` files into an empty directory from the GitHub release for the tag you are installing. The examples below use `v1.5.0`; substitute that tag everywhere, including the certificate identity. A checksum match against a file from the same host is not a signature check.
+Each published release binary ships with two companion files: `<binary>.sha256` (checksum) and `<binary>.sigstore.json` (Sigstore bundle with the signature and signing certificate). Download the binary and its `.sha256` and `.sigstore.json` files into an empty directory from the GitHub release for the tag you are installing. The examples below use `v1.11.0`; substitute that tag everywhere, including the certificate identity. A checksum match against a file from the same host is not a signature check.
 
 Run the checksum check on Linux:
 
@@ -295,7 +295,7 @@ Then verify the signer identity with `cosign`. On macOS the binary name is `ztd-
 ```bash
 cosign verify-blob \
   --bundle ztd-linux-amd64.sigstore.json \
-  --certificate-identity 'https://github.com/zerotrustdata/ztd/.github/workflows/release-binary.yml@refs/tags/v1.5.0' \
+  --certificate-identity 'https://github.com/zerotrustdata/ztd/.github/workflows/release-binary.yml@refs/tags/v1.11.0' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   ztd-linux-amd64
 ```
@@ -340,8 +340,11 @@ Operators
 Operator flags
   OPERATOR ID        CAPABILITY  FLAG                             VALUE
   embedded-operator  inference   --inference-ollama-endpoint      http://192.168.1.2:11434
+  embedded-operator  inference   --inference-llamacpp-endpoint    (default)
+  embedded-operator  inference   --inference-llamacpp-model-root  (default)
   embedded-operator  inference   --inference-keep-alive           (default)
   embedded-operator  provenance  --model-storage-root             /srv/ollama/models
+  embedded-operator  provenance  --model-storage-format           (default)
   embedded-operator  provenance  --provenance-operator-id         (default)
   embedded-operator  observer    --provider-boundary-observer-id  (default)
 
@@ -424,7 +427,7 @@ make down
 To import the ztd wire protocol, constants, or protobuf definitions into custom clients or services, add the module from inside your own Go module (`go mod init` first if you have none):
 
 ```bash
-go get github.com/zerotrustdata/ztd@v1.3.0
+go get github.com/zerotrustdata/ztd@v1.11.0
 ```
 
 Import in Go code, then run `go mod tidy` to record the protobuf runtime dependencies:
@@ -504,7 +507,7 @@ List the audit events for one Operator session with `./ztd gw data audit list --
 | Ratify | Enforced | Audited | Enforced | `--posture ratify` |
 | Notary | Enforced | Enforced | Enforced | `--posture notary` |
 
-Under `consensus` and `notary`, L2 requires a bound consensus. Until one is bound, `gw status` reports `NOT BOUND` and `/health` reports `governance_ready: false`, and eval campaigns refuse to start. Bind it with `./ztd consensus enroll tribunal --model <tag>` as described in [Build a Gateway](build_gateway.md). Under an L2 posture, L2 votes only on state-changing actions; inference, observation, and read-only targets get no vote round.
+Under `consensus` and `notary`, L2 requires a bound consensus. Until one is bound, `gw status` reports `NOT BOUND`, `/health` reports `governance_ready: false`, and eval campaign runs refuse to start. Bind it with `./ztd consensus enroll tribunal --model <tag>` as described in [Build a Gateway](build_gateway.md). Under an L2 posture, L2 votes only on state-changing actions; inference, observation, and read-only targets get no vote round.
 
 Universal checks (transaction hash integrity, nonce reservation, expiry, state-root Merkle verification, and payload decoding) fail closed across all postures. Admitted actions continue through L4 Warden verification and L5 Actuator dispatch. See [Gateway Architecture](../architecture/gateway.md) for details.
 

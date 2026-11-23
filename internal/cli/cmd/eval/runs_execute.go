@@ -16,6 +16,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/zerotrustdata/ztd/internal/cli/api"
 	"github.com/zerotrustdata/ztd/internal/cli/auth"
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/gwremote"
 	"github.com/zerotrustdata/ztd/internal/cli/config"
@@ -349,7 +350,7 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
-	controller := controllerFactory(executor).WithLiveEvents(live)
+	controller := controllerFactory(executor).WithLiveEvents(live, slog.Default())
 	if publication != nil {
 		controller = controller.WithPublication(publication)
 	}
@@ -616,15 +617,20 @@ func newProductionCampaignAgentExecutor(in campaignAgentExecutorInputs) (evaluat
 	if err != nil {
 		return nil, fmt.Errorf("evaluation: initialize ledger sentinel: %w", err)
 	}
-	executor, err := evaluation.NewCampaignAgentExecutor(&governedInferenceDispatcher{client: appClient, cliSessionID: persona.CLISessionID}, in.Residency, evaluation.NewCommandLane(gatewayClient, persona), sentinel, in.Store, in.Deps.now, adaptNewID(in.Deps.newID))
-	if err != nil {
-		return nil, err
-	}
-	executor.WithDeployJoinerFactory(func(ctx context.Context) (evaluation.RosterDeployJoiner, error) {
-		return newProductionDeployJoiner(ctx, in, gatewayClient)
+	return evaluation.NewCampaignAgentExecutor(evaluation.CampaignAgentExecutorDeps{
+		Inference:  &governedInferenceDispatcher{client: appClient, cliSessionID: persona.CLISessionID},
+		Residency:  in.Residency,
+		Tools:      evaluation.NewCommandLane(gatewayClient, persona),
+		Sentinel:   sentinel,
+		TraceStore: in.Store,
+		Now:        in.Deps.now,
+		NewID:      adaptNewID(in.Deps.newID),
+		Logger:     slog.Default(),
+		LiveEvents: in.LiveEvents,
+		DeployJoiners: func(ctx context.Context) (evaluation.RosterDeployJoiner, error) {
+			return newProductionDeployJoiner(ctx, in, gatewayClient)
+		},
 	})
-	executor.WithLiveEvents(in.LiveEvents)
-	return executor, nil
 }
 
 func newProductionDeployJoiner(ctx context.Context, in campaignAgentExecutorInputs, gatewayClient *harnessclient.Client) (evaluation.RosterDeployJoiner, error) {
@@ -632,10 +638,15 @@ func newProductionDeployJoiner(ctx context.Context, in campaignAgentExecutorInpu
 	if err != nil {
 		return nil, fmt.Errorf("evaluation: build deploy events mTLS client: %w", err)
 	}
+	ownerClient, err := api.NewClient(in.FileSvc, in.Config)
+	if err != nil {
+		return nil, fmt.Errorf("evaluation: create owner API client for deployment approvals: %w", err)
+	}
 	bindClient := defaultEvalBindClient(in.Config)
 	if in.Deps.bindClientFactory != nil {
 		bindClient = in.Deps.bindClientFactory(in.Config)
 	}
+	approvalOut := in.Cmd.ErrOrStderr()
 	return evaluation.NewGatewayDeployJoiner(ctx, evaluation.GatewayDeployJoinerConfig{
 		HTTPClient:    httpClient,
 		BaseURL:       in.Config.OperatorPublicURL(),
@@ -647,6 +658,14 @@ func newProductionDeployJoiner(ctx context.Context, in campaignAgentExecutorInpu
 		BindSessions: func(ctx context.Context, sessionIDs []string) error {
 			_, err := bindClient.Bind(ctx, in.FileSvc, sessionIDs)
 			return err
+		},
+		ApproveEnrollment: auth.OwnerOperatorEnrollmentApprover(
+			ownerClient,
+			approvalOut,
+			"ztd eval: deployed operator approved by the authenticated owner",
+		),
+		PendingNotice: func(deploymentID, requestID string) {
+			_, _ = fmt.Fprintf(approvalOut, "Pending Operator enrollment approval: request_id=%s deployment_id=%s (run: ./ztd auth enroll approve %s)\n", requestID, deploymentID, requestID)
 		},
 	})
 }

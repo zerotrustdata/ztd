@@ -285,7 +285,7 @@ var (
 	ErrMCPValidateCloudMetadataInvalidOperation    = errors.New("invalid operation")
 	ErrMCPValidateCloudMetadataUnsupportedProvider = errors.New("unsupported provider")
 	ErrMCPValidateHostnameEmpty                    = errors.New("hostname cannot be empty")
-	ErrMCPValidateHostnameWhitespace               = errors.New("hostname must not contain leading/trailing whitespace")
+	ErrMCPValidateHostnameWhitespace               = errors.New("hostname must not contain whitespace or control characters")
 	ErrMCPValidateHostnameNullBytes                = errors.New("hostname must not contain null bytes")
 	ErrMCPValidateHostnameDangerousChar            = errors.New("hostname contains dangerous character")
 	ErrMCPValidateHostnamesEmpty                   = errors.New("hostnames list cannot be empty")
@@ -727,10 +727,11 @@ var (
 	ErrEnvFileMalformed          = errors.New(".env line is not KEY=VALUE")
 	ErrEnvFileUnknownKey         = errors.New(".env key is not a secret or user_endpoint key in protocol/constants/env_vars.json")
 
-	ErrLoadCertKeyPair         = errors.New("failed to load client certificate/key pair")
-	ErrOperatorDeployFailed    = errors.New("operator deploy failed")
-	ErrOperatorEndpointInvalid = errors.New("operator deploy: invalid worker gateway endpoint")
-	ErrWSLUnavailable          = errors.New("wsl: not available on target host")
+	ErrLoadCertKeyPair                 = errors.New("failed to load client certificate/key pair")
+	ErrOperatorDeployFailed            = errors.New("operator deploy failed")
+	ErrOperatorDeployHostnameDuplicate = errors.New("operator deploy hostname is repeated")
+	ErrOperatorEndpointInvalid         = errors.New("operator deploy: invalid worker gateway endpoint")
+	ErrWSLUnavailable                  = errors.New("wsl: not available on target host")
 
 	// JWKS errors
 	ErrJWKSRequestCreate    = errors.New("jwks: failed to create request")
@@ -1554,6 +1555,7 @@ var (
 	ErrHarnessTargetRequired                 = errors.New("harness: target_operators is required when the roster holds more than one Operator")
 	ErrHarnessTargetUnknown                  = errors.New("harness: target operator is not in the roster")
 	ErrHarnessTargetAmbiguous                = errors.New("harness: target operator matches more than one roster member")
+	ErrHarnessTargetSingle                   = errors.New("harness: this tool runs on exactly one roster Operator")
 	ErrHarnessFanOutMismatch                 = errors.New("harness: fan-out dispatches differ from the targets the signed request resolves to")
 	ErrHarnessFanOutTargetUnclaimed          = errors.New("harness: receipt was signed by an Operator outside the roster")
 	ErrEvaluationScenarioRolesUnassigned     = errors.New("evaluation: scenario has no valid eligible roles")

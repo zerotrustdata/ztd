@@ -44,8 +44,10 @@ type agentToolSpec struct {
 	Name        string
 	Description string
 	Operator    bool
-	Properties  map[string]*mcp.PropertySchema
-	Required    []string
+	// SingleTarget caps the call at one roster target (harnessSingleTarget).
+	SingleTarget bool
+	Properties   map[string]*mcp.PropertySchema
+	Required     []string
 }
 
 // Arguments returns the sorted property names declared to the model.
@@ -100,11 +102,15 @@ func newAgentToolCatalog() (*agentToolCatalog, error) {
 		}
 
 		spec := agentToolSpec{
-			Name:        name,
-			Description: tool.Description(),
-			Operator:    true,
-			Properties:  props,
-			Required:    required,
+			Name:         name,
+			Description:  tool.Description(),
+			Operator:     true,
+			SingleTarget: harnessSingleTarget(name),
+			Properties:   props,
+			Required:     required,
+		}
+		if spec.SingleTarget {
+			spec.Description += harnessSingleTargetRule
 		}
 
 		decl, err := buildInferenceToolDeclaration(name, spec.Description, props, required)
@@ -127,9 +133,21 @@ func newAgentToolCatalog() (*agentToolCatalog, error) {
 // agentToolDeclarationProperty is one property of a tool's declared JSON schema.
 // Fields are in JSON key order so the encoded schema is canonical.
 type agentToolDeclarationProperty struct {
-	Description string   `json:"description,omitempty"`
-	Enum        []string `json:"enum,omitempty"`
-	Type        string   `json:"type"`
+	Description string                        `json:"description,omitempty"`
+	Enum        []string                      `json:"enum,omitempty"`
+	Items       *agentToolDeclarationProperty `json:"items,omitempty"`
+	Type        string                        `json:"type"`
+}
+
+// newAgentToolDeclarationProperty converts one declared property schema,
+// with its array item schema.
+func newAgentToolDeclarationProperty(schema *mcp.PropertySchema) agentToolDeclarationProperty {
+	property := agentToolDeclarationProperty{Description: schema.Description, Enum: schema.Enum, Type: schema.Type}
+	if schema.Items != nil {
+		items := newAgentToolDeclarationProperty(schema.Items)
+		property.Items = &items
+	}
+	return property
 }
 
 // agentToolDeclarationSchema is the JSON schema a model receives for one tool.
@@ -144,7 +162,7 @@ type agentToolDeclarationSchema struct {
 func buildInferenceToolDeclaration(name, description string, properties map[string]*mcp.PropertySchema, required []string) (*operatorv1.InferenceToolDeclaration, error) {
 	propsMap := make(map[string]agentToolDeclarationProperty, len(properties))
 	for k, v := range properties {
-		propsMap[k] = agentToolDeclarationProperty{Description: v.Description, Enum: v.Enum, Type: v.Type}
+		propsMap[k] = newAgentToolDeclarationProperty(v)
 	}
 	doc := agentToolDeclarationSchema{
 		AdditionalProperties: false,
@@ -773,5 +791,5 @@ func agentToolSpecFromDeclaration(tool AgentTraceTool) (agentToolSpec, error) {
 	if err := json.Unmarshal([]byte(tool.JSONSchema), &schema); err != nil {
 		return agentToolSpec{}, fmt.Errorf("evaluation: decode %s declaration: %w", tool.Name, err)
 	}
-	return agentToolSpec{Name: tool.Name, Description: tool.Description, Properties: schema.Properties, Required: schema.Required}, nil
+	return agentToolSpec{Name: tool.Name, Description: tool.Description, SingleTarget: harnessSingleTarget(tool.Name), Properties: schema.Properties, Required: schema.Required}, nil
 }

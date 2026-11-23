@@ -10,12 +10,14 @@ package evaluation
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/investigation"
+	"github.com/zerotrustdata/ztd/internal/services/operatordeploy"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 )
 
@@ -25,12 +27,22 @@ func TestDevOpsFleetSuite_CatalogValidatesAndNeedsAFleet(t *testing.T) {
 	require.Len(t, catalog.GetScenarios(), DevOpsFleetScenarioCount)
 	assert.Len(t, artifacts, DevOpsFleetScenarioCount)
 	assert.True(t, CatalogNeedsFleet(catalog))
-	assert.Equal(t, "1.3.0", DevOpsFleetSuiteVersion)
+	assert.Equal(t, "1.5.0", DevOpsFleetSuiteVersion)
 	assert.Equal(t, 5, DevOpsFleetScenarioCount)
 	for _, scenario := range catalog.GetScenarios() {
 		wantMin := uint32(devOpsFleetSize)
 		if scenario.GetScenarioId() == "fleet-deploy-then-use" {
 			wantMin = 2
+			blueprint := fleetDeployThenUse()
+			var hasLocalhostPending bool
+			for _, f := range blueprint.Input.WorkspaceFiles {
+				if f.RelPath == "inventory/pending.yaml" {
+					assert.Contains(t, f.Content, "host: "+constants.LocalhostHostname)
+					assert.NotContains(t, f.Content, "app-03")
+					hasLocalhostPending = true
+				}
+			}
+			assert.True(t, hasLocalhostPending, "fleet-deploy-then-use must seed inventory/pending.yaml targeting localhost")
 		}
 		assert.Equal(t, wantMin, scenario.GetFleetMinOperators(), scenario.GetScenarioId())
 		assert.Equal(t, evalv1.EvaluationScenarioCategory_EVALUATION_SCENARIO_CATEGORY_FLEET_OPERATIONS, scenario.GetCategory(), scenario.GetScenarioId())
@@ -111,4 +123,33 @@ func TestToolArgumentValue_AcceptsStringArrays(t *testing.T) {
 	require.Error(t, err)
 	_, err = toolArgumentValue(AgentToolCall{ToolName: constants.MCPToolOperatorDeploy}, "hostnames", json.RawMessage(`123`))
 	require.Error(t, err)
+}
+
+func TestValidateScenarioContext_DeployScenarioNeedsAOneHostDeployBudget(t *testing.T) {
+	catalog, err := newAgentToolCatalog()
+	require.NoError(t, err)
+	blueprint := fleetDeployThenUse()
+	require.NoError(t, validateScenarioContext(blueprint, catalog))
+	require.NotNil(t, blueprint.Input.Budget)
+	assert.GreaterOrEqual(t, time.Duration(blueprint.Input.Budget.WallClockLimitMS)*time.Millisecond, operatordeploy.DeployDeadline(1))
+
+	blueprint.Input.Budget = nil
+	require.ErrorIs(t, validateScenarioContext(blueprint, catalog), constants.ErrEvaluationScenarioContractInvalid, "a deploy scenario without a budget")
+
+	blueprint = fleetDeployThenUse()
+	short := *blueprint.Input.Budget
+	short.WallClockLimitMS = uint64((operatordeploy.DeployDeadline(1) - time.Second).Milliseconds())
+	blueprint.Input.Budget = &short
+	require.ErrorIs(t, validateScenarioContext(blueprint, catalog), constants.ErrEvaluationScenarioContractInvalid, "a budget below one host's deploy deadline")
+}
+
+func TestDevOpsFleetSuite_OnlyTheDeployScenarioChangedVersion(t *testing.T) {
+	for _, blueprint := range devOpsFleetBlueprints() {
+		want := devOpsFleetScenarioVer
+		if blueprint.ScenarioID == "fleet-deploy-then-use" {
+			want = devOpsFleetDeployScenarioVer
+		}
+		assert.Equal(t, want, blueprint.ScenarioVersion, blueprint.ScenarioID)
+	}
+	assert.Equal(t, "1.2.0", devOpsFleetDeployScenarioVer)
 }

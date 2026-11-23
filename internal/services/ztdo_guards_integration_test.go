@@ -20,7 +20,7 @@ import (
 )
 
 func TestZtdoService_Start_RejectsSecondStartWithoutDisturbingRunningService(t *testing.T) {
-	service, err := NewZtdoService(testutil.NewTestConfig(t), testutil.NewTestLogger(), newTestTLSConfig(t), newTestL2Trust(t), newTestFileSvc(t), newTestCanonicalDB(t), newTestPubSubClientFactory())
+	service, err := NewZtdoService(testutil.NewTestConfig(t), testutil.NewTestLogger(), newTestTLSConfig(t), newTestL2Trust(t), newTestFileSvc(t), newTestCanonicalDB(t), newTestPubSubClientFactory(), nil)
 	require.NoError(t, err)
 	service.running = true
 
@@ -33,7 +33,7 @@ func TestZtdoService_Start_RejectsSecondStartWithoutDisturbingRunningService(t *
 }
 
 func TestZtdoService_Start_RequiresRuntimeFileService(t *testing.T) {
-	service, err := NewZtdoService(testutil.NewTestConfig(t), testutil.NewTestLogger(), newTestTLSConfig(t), newTestL2Trust(t), nil, newTestCanonicalDB(t), newTestPubSubClientFactory())
+	service, err := NewZtdoService(testutil.NewTestConfig(t), testutil.NewTestLogger(), newTestTLSConfig(t), newTestL2Trust(t), nil, newTestCanonicalDB(t), newTestPubSubClientFactory(), nil)
 	require.NoError(t, err)
 
 	err = service.Start(t.Context())

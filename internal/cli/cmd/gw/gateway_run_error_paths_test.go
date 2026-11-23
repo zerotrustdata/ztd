@@ -27,6 +27,7 @@ import (
 	authcmd "github.com/zerotrustdata/ztd/internal/cli/cmd/auth"
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/cmdtest"
 	"github.com/zerotrustdata/ztd/internal/cli/config"
+	"github.com/zerotrustdata/ztd/internal/cli/wizard"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
@@ -567,4 +568,32 @@ func TestGatewayStatusCmd_StoppedOutputIsOneLine(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, buf.String(), "Gateway  ")
 	assert.Equal(t, "Gateway  stopped\n", buf.String())
+}
+
+func TestGatewayStartCmd_ZeroDetailReleaseSeriesReturnsError(t *testing.T) {
+	setupGatewayTestEnv(t)
+
+	cmd := gatewayStartCmd()
+	require.NoError(t, cmd.Flags().Set("public-spectator-detail-release-series", "0"))
+	var buf bytes.Buffer
+	cmd.SetOut(&buf)
+	cmd.SetErr(&buf)
+
+	err := cmd.RunE(cmd, nil)
+	require.ErrorIs(t, err, constants.ErrPublicFeedDetailWindowConfig)
+	assert.NotContains(t, buf.String(), "Starting ztd Gateway")
+}
+
+func TestGatewaySetupCmd_ZeroDetailReleaseSeriesReturnsError(t *testing.T) {
+	cmd := gatewaySetupCmdWithConfig(func(wizard.Options) (wizard.Result, error) {
+		t.Fatal("setup ran the wizard with an invalid detail release series")
+		return wizard.Result{}, nil
+	})
+	require.NoError(t, cmd.Flags().Set("public-spectator-detail-release-series", "0"))
+	var buf bytes.Buffer
+	cmd.SetOut(&buf)
+	cmd.SetErr(&buf)
+
+	err := cmd.RunE(cmd, nil)
+	require.ErrorIs(t, err, constants.ErrPublicFeedDetailWindowConfig)
 }

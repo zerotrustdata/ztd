@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/services/operatordeploy"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
@@ -40,6 +41,7 @@ func (t *OperatorDeployTool) InputSchema() *InputSchema {
 			"hostnames": {
 				Type:        "array",
 				Description: "List of target hostnames to deploy the ztd operator to",
+				Items:       &PropertySchema{Type: "string"},
 			},
 		},
 		Required: []string{"hostnames"},
@@ -64,18 +66,8 @@ func (t *OperatorDeployTool) GovernedAction(args json.RawMessage, binding Govern
 	if err != nil {
 		return GovernedActionRequest{}, err
 	}
-	if err := validateHostnames(req.Hostnames); err != nil {
+	if err := operatordeploy.ValidateHostnames(req.Hostnames); err != nil {
 		return GovernedActionRequest{}, fmt.Errorf("%s: %w", t.Name(), err)
-	}
-	seen := make(map[string]struct{}, len(req.Hostnames))
-	for _, h := range req.Hostnames {
-		if strings.HasPrefix(h, "-") {
-			return GovernedActionRequest{}, fmt.Errorf("%s: hostname %q must not start with '-': %w", t.Name(), h, constants.ErrGatewayInvalidToolArguments)
-		}
-		if _, dup := seen[h]; dup {
-			return GovernedActionRequest{}, fmt.Errorf("%s: duplicate hostname %q: %w", t.Name(), h, constants.ErrGatewayInvalidToolArguments)
-		}
-		seen[h] = struct{}{}
 	}
 	return governedActionRequest(t.ActionType(), strings.Join(req.Hostnames, ","), &operatorv1.OperatorDeployRequested{
 		ExecutionId: binding.ExecutionID,

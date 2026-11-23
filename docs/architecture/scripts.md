@@ -3,8 +3,8 @@ doc_id: scripts
 title: Automation Scripts
 audience: maintainers and coding agents
 status: current
-version: v1.7.0
-last_updated: 2026-10-30
+version: v1.11.0
+last_updated: 2026-11-22
 owners:
   - scripts/
   - internal/services/gateway/scripts/
@@ -139,11 +139,12 @@ make dev-check    # Preflight verification; prerequisite of make ci and most ci-
 
 ## Host Lifecycle Targets
 
-The root `Makefile` provides targets to manage platform processes on the development host without requiring Docker. The targets call `./ztd`, which loads only registry `secret` and `user_endpoint` keys from `.env` (`INV-ENV-04`); pass global CLI flags through `ZTD_ARGS`, and every other flag through `GW_ARGS`, `OPERATOR_ARGS`, or `QUICKSTART_ARGS`:
+The root `Makefile` provides targets to manage platform processes on the development host without requiring Docker. The targets call `./ztd`, which loads only registry `secret` and `user_endpoint` keys from `.env` (`INV-ENV-04`); pass global CLI flags through `ZTD_ARGS`, and every other flag through `GW_ARGS`, `OPERATOR_ARGS`, `QUICKSTART_ARGS`, or `EVAL_ARGS`:
 
 | Target | Description |
 | :--- | :--- |
 | `make quickstart` | Builds `./ztd` when absent, reuses or starts a Gateway with the data capability, signs in if needed, and runs a first governed command (`operator run --all-active`) |
+| `make eval-quickstart` | Runs a one-cell governed evaluation of a light model against the running Gateway (`./ztd eval quickstart $(ZTD_ARGS) $(EVAL_ARGS)`) |
 | `make up` | Builds `./ztd` and starts Gateway in background (`./ztd gw start`) |
 | `make up-public` | Same as `make up` with `--listen-host 0.0.0.0` so Operators on other hosts can enroll |
 | `make gw` | Builds `./ztd`, starts Gateway with `GW_CAPABILITIES` (default `data`; `MODEL_STORAGE_ROOT` adds `provenance`), then runs `./ztd gw status` |
@@ -163,6 +164,7 @@ The `internal/tools/` package implements Go-based generators and verification to
 - `explorercatalog`: Generates scenario catalogs for the Evaluation Explorer (`make explorer-catalog-generate`, `make explorer-catalog-check`).
 - `jsoncheck`: Verifies that each named doctrine file is well-formed JSON (`make doctrines-validate`).
 - `sourcefiles`: Lists frontend source files as portable `Makefile` dependencies for the incremental console and explorer builds.
+- `terminalmedia`: Container and VHS assets (`Dockerfile`, `vhs-frames.patch`, `static.tape`) for terminal demo recording.
 - `thirdpartynotices`: Generates `THIRD_PARTY_NOTICES.md` (`make third-party-notices`, `make third-party-notices-check`).
 - `treehash`: Computes the source-tree digest that the root `Makefile` passes to `ztdbinaries` as `--source-tree-hash` (`SOURCE_TREE_HASH`).
 - `versionsync`: Writes or checks version declarations against `VERSION` (`make version-sync`, `make version-sync-check`).
@@ -184,7 +186,9 @@ The Gateway embeds `ztd-deploy.sh` and `ztd-deploy.ps1` (`internal/services/gate
 ```bash
 # Linux / macOS
 curl -fsSL "http://<gateway-host>:8080/ztd-deploy.sh" | bash
+```
 
+```powershell
 # Windows PowerShell
 iwr "http://<gateway-host>:8080/ztd-deploy.ps1" -UseBasicParsing | iex
 ```

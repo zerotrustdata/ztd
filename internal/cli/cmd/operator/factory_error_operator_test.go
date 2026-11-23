@@ -137,7 +137,7 @@ func TestOperatorListCmdWithConfig_FileSvcFactoryError(t *testing.T) {
 
 func TestOperatorDeployCmdWithConfig_FileSvcFactoryError(t *testing.T) {
 	_, cfg := cmdtest.NewCmdTestEnv(t)
-	cmd := operatorDeployCmdWithConfig(cmdtest.ConfigLoaderFor(cfg), authcmd.PanickingClientFactory(), cmdtest.FailingFileSvcFactory(errFactory), scriptedConnector(false, ""))
+	cmd := operatorDeployCmdWithConfig(cmdtest.ConfigLoaderFor(cfg), authcmd.PanickingClientFactory(), cmdtest.FailingFileSvcFactory(errFactory), scriptedConnector(false, ""), constants.OperatorDeployEnrollTimeout)
 	var buf bytes.Buffer
 	cmd.SetOut(&buf)
 	cmd.SetErr(&buf)

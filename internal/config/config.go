@@ -19,24 +19,10 @@ import (
 	"time"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
-	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/netutil"
 	"github.com/zerotrustdata/ztd/internal/paths"
 	"github.com/zerotrustdata/ztd/internal/services/keystore/keyring"
 )
-
-// OperatorDeployConfig configures target execution for governed OPERATOR_DEPLOY
-// commands handled by an Operator.
-type OperatorDeployConfig struct {
-	Endpoint        string
-	HTTPPort        int
-	HTTPSPort       int
-	TrustBundlePath string
-	Capabilities    constants.OperatorCapabilities
-	RemoteDir       string
-	SourceBinary    string
-	LocalOverrides  map[string]models.OperatorDeployLocalOverride
-}
 
 // LoadOptions contains all configuration values passed explicitly from main
 type LoadOptions struct {
@@ -47,7 +33,6 @@ type LoadOptions struct {
 	HTTPPort         int // HTTP port to dial on Operator for bootstrap and trust bundle fetch (default: from paths.json)
 	HTTPSPort        int // HTTPS port to dial on Operator for auth proxy (default: from paths.json)
 	TrustBundlePath  string
-	OperatorDeploy   OperatorDeployConfig
 
 	// Cloud Operator mode
 	CloudMode     bool
@@ -293,7 +278,6 @@ type Config struct {
 	HTTPPort        int    // HTTP port for bootstrap and trust bundle fetch (default: from paths.json)
 	HTTPSPort       int    // HTTPS port for auth/bootstrap requests via Operator proxy (default: from paths.json)
 	TrustBundlePath string
-	OperatorDeploy  OperatorDeployConfig
 
 	// Logging
 	LogLevel string // Active log level (info, debug, error)
@@ -706,7 +690,6 @@ func Load(opts LoadOptions) (*Config, error) {
 		HTTPPort:        httpPortOrDefault(opts.HTTPPort),
 		HTTPSPort:       httpsPortOrDefault(opts.HTTPSPort),
 		TrustBundlePath: opts.TrustBundlePath,
-		OperatorDeploy:  opts.OperatorDeploy,
 		LogLevel:        opts.LogLevel,
 		TLSServerName:   tlsServerName,
 		ProjectID:       "ztd",

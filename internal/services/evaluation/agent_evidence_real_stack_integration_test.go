@@ -16,6 +16,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"regexp"
 	"strings"
 	"sync"
@@ -25,6 +26,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/zerotrustdata/ztd/internal/cli/api"
 	"github.com/zerotrustdata/ztd/internal/cli/auth"
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/shared"
 	cliconfig "github.com/zerotrustdata/ztd/internal/cli/config"
@@ -202,6 +204,14 @@ type realStackOptions struct {
 	// deployTargetHostname configures a local deploy target on EvalStack for
 	// operator_deploy tests without SSH.
 	deployTargetHostname string
+	// embeddedDataOperator includes the Gateway's embedded-operator as roster [1]
+	// alongside outbound Data Operators.
+	embeddedDataOperator bool
+	// ownerApproveDeployments wires the CLI owner Operator-enrollment approver on
+	// GatewayDeployJoiner just like runs_execute.go does in production.
+	ownerApproveDeployments bool
+	// approvalOut captures approval notices when ownerApproveDeployments is set.
+	approvalOut io.Writer
 }
 
 // realStackAgentRun is a campaign initialized on the real eval stack, with the
@@ -252,10 +262,14 @@ func triageAnswer(complexity, intent, posture, summary string) string {
 func newRealStackAgentRun(t *testing.T, opts realStackOptions) *realStackAgentRun {
 	t.Helper()
 	ctx := t.Context()
+	stackDataOperators := opts.dataOperators
+	if opts.embeddedDataOperator && stackDataOperators > 1 {
+		stackDataOperators--
+	}
 	stack := fixtures.NewEvalStack(t, fixtures.EvalStackOptions{
 		Posture: opts.posture, Replies: opts.replies, SharedRuntime: opts.shared,
 		Provenance: true, ModelTags: opts.modelTags, BindConsensus: opts.bindConsensus,
-		DataOperators: opts.dataOperators, DeployTargetHostname: opts.deployTargetHostname,
+		DataOperators: stackDataOperators, DeployTargetHostname: opts.deployTargetHostname,
 	})
 
 	logger := testutil.NewTestLogger()
@@ -301,6 +315,9 @@ func newRealStackAgentRun(t *testing.T, opts realStackOptions) *realStackAgentRu
 	operators, _, err := gateway.ListOperators(ctx)
 	require.NoError(t, err)
 	fleet := evaluation.DataFleetSelection{OperatorIDs: []string{dataWorkload.OperatorID}}
+	if opts.embeddedDataOperator {
+		fleet.OperatorIDs = []string{string(constants.DocIDEmbeddedOperator), dataWorkload.OperatorID}
+	}
 	for _, member := range stack.Fleet[1:] {
 		workload, err := member.Workload()
 		require.NoError(t, err)
@@ -382,15 +399,28 @@ func newRealStackAgentRun(t *testing.T, opts realStackOptions) *realStackAgentRu
 	require.NoError(t, err)
 	inference := realStackInference{client: appClient, cliSessionID: persona.CLISessionID}
 	residency := newRealStackModelResidency(t, gateway, persona, inferenceWorkload.OperatorSessionID)
-	executor, err := evaluation.NewCampaignAgentExecutor(
-		inference, residency, evaluation.NewCommandLane(gateway, persona), sentinel, store, clock, newID)
-	require.NoError(t, err)
+	deps := evaluation.CampaignAgentExecutorDeps{
+		Inference: inference, Residency: residency, Tools: evaluation.NewCommandLane(gateway, persona), Sentinel: sentinel,
+		TraceStore: store, Now: clock, NewID: newID, Logger: testutil.NewTestLogger(),
+	}
 	if opts.deployTargetHostname != "" {
 		bindClient := auth.NewEnrollmentClient(cfg, nil)
-		executor.WithDeployJoinerFactory(func(joinCtx context.Context) (evaluation.RosterDeployJoiner, error) {
+		deps.DeployJoiners = func(joinCtx context.Context) (evaluation.RosterDeployJoiner, error) {
 			httpClient, err := auth.BuildMTLSClient(fileSvc, cfg, 0)
 			if err != nil {
 				return nil, err
+			}
+			var approveEnrollment func(context.Context, models.PlatformEnrollmentDecisionTarget) error
+			if opts.ownerApproveDeployments {
+				ownerClient, err := api.NewClient(fileSvc, cfg)
+				if err != nil {
+					return nil, err
+				}
+				approveEnrollment = auth.OwnerOperatorEnrollmentApprover(
+					ownerClient,
+					opts.approvalOut,
+					"integration test: deployed operator approved by authenticated owner",
+				)
 			}
 			return evaluation.NewGatewayDeployJoiner(joinCtx, evaluation.GatewayDeployJoinerConfig{
 				HTTPClient:    httpClient,
@@ -414,9 +444,12 @@ func newRealStackAgentRun(t *testing.T, opts realStackOptions) *realStackAgentRu
 					_, err := bindClient.Bind(ctx, fileSvc, sessionIDs)
 					return err
 				},
+				ApproveEnrollment: approveEnrollment,
 			})
-		})
+		}
 	}
+	executor, err := evaluation.NewCampaignAgentExecutor(deps)
+	require.NoError(t, err)
 	controller := evaluation.NewCampaignController(store, executor, clock, newID)
 
 	env := &realStackAgentRun{

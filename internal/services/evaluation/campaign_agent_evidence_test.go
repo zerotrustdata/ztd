@@ -969,3 +969,180 @@ func TestVerifyV7EpisodeOutputs_RosterJoinsAndPreJoinTargeting(t *testing.T) {
 		require.ErrorIs(t, verifyRosterPrompt(trace), constants.ErrHarnessRosterMismatch)
 	})
 }
+
+func TestVerifyAgentTraceEvidence_ClaimsEmbeddedDeployEnrollments(t *testing.T) {
+	const (
+		servedModelTag = "model-a:latest"
+		modelDigest    = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		registryDigest = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	)
+
+	embeddedLedger := newRuntimeLedger(t, oracletest.NewSigner(t), string(constants.DocIDEmbeddedOperator), "sess-embedded")
+	outboundLedger := newRuntimeLedger(t, oracletest.NewSigner(t), "outbound-2", "sess-outbound-2")
+	joinedLedger := newRuntimeLedger(t, oracletest.NewSigner(t), "joined-3", "sess-joined-3")
+	inferenceLedger := newRuntimeLedger(t, oracletest.NewSigner(t), evidenceInferenceOperatorID, evidenceInferenceSessionID)
+
+	before1 := embeddedLedger.executed("tx-before-1", string(constants.ActionTypeFsRead))
+	before2 := outboundLedger.executed("tx-before-2", string(constants.ActionTypeFsRead))
+	deployActionType, governedTool, err := agentToolActionType(constants.MCPToolOperatorDeploy)
+	require.NoError(t, err)
+	require.NotNil(t, governedTool)
+	deployResult := `{"deployments":[{"hostname":"localhost","deployment_id":"dep-1","success":true}]}`
+	deployReceipt := outboundLedger.executed("tx-deploy", string(deployActionType))
+
+	createReceipt := embeddedLedger.executed("tx-enroll-create", string(constants.ActionTypePlatformEnrollmentCreate))
+	createReceipt.ResultSummary = "platform enrollment create request_id=req-1 component=operator instance=op-3 fingerprints=fp"
+	embeddedLedger.signer.Resign(t, createReceipt)
+	decideReceipt := embeddedLedger.executed("tx-enroll-decide", string(constants.ActionTypePlatformEnrollmentDecide))
+	decideReceipt.ResultSummary = "platform enrollment decide count=1 decision=approve actor=owner"
+	embeddedLedger.signer.Resign(t, decideReceipt)
+	issueReceipt := embeddedLedger.executed("tx-enroll-issue", string(constants.ActionTypePlatformEnrollmentIssue))
+	issueReceipt.ResultSummary = "platform enrollment issue request_id=req-1 component=operator cert_fingerprint=cf operator_id=joined-3"
+	embeddedLedger.signer.Resign(t, issueReceipt)
+	sessionReceipt := embeddedLedger.executed("tx-enroll-session", string(constants.ActionTypePlatformEnrollmentCreateSession))
+	sessionReceipt.ResultSummary = "platform enrollment create_session request_id=req-1 operator_id=joined-3 operator_session=sess-joined-3 cli_session=cli-1 actor=owner"
+	embeddedLedger.signer.Resign(t, sessionReceipt)
+
+	before3 := joinedLedger.executed("tx-before-3", string(constants.ActionTypeFsRead))
+	after1 := embeddedLedger.executed("tx-after-1", string(constants.ActionTypeFsRead))
+	after2 := outboundLedger.executed("tx-after-2", string(constants.ActionTypeFsRead))
+	after3 := joinedLedger.executed("tx-after-3", string(constants.ActionTypeFsRead))
+
+	initialRoster := []AgentTraceRosterMember{
+		{Index: 1, Runtime: embeddedLedger.runtime(), Workspace: AgentTraceWorkspace{Root: "/work/1/workspaces/ws-1", OperatorWorkingDirectory: "/work/1"}, Bracket: bracketOf(before1, after1)},
+		{Index: 2, Runtime: outboundLedger.runtime(), Workspace: AgentTraceWorkspace{Root: "/work/2/workspaces/ws-1", OperatorWorkingDirectory: "/work/2"}, Bracket: bracketOf(before2, after2)},
+	}
+	fullRoster := append(append([]AgentTraceRosterMember{}, initialRoster...), AgentTraceRosterMember{
+		Index: 3, Runtime: joinedLedger.runtime(), Workspace: AgentTraceWorkspace{Root: "/work/3/workspaces/ws-1", OperatorWorkingDirectory: "/work/3"}, Bracket: bracketOf(before3, after3),
+	})
+
+	catalog, err := newAgentToolCatalog()
+	require.NoError(t, err)
+	scope, err := catalog.Scope(ScenarioToolExpectations{AllowedTools: []string{constants.MCPToolOperatorDeploy}})
+	require.NoError(t, err)
+	input, err := newAgentTraceInput([]*operatorv1.InferenceMessage{
+		agentTextMessage(operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_SYSTEM, "System.\n"+renderRosterPrompt(initialRoster)),
+		agentTextMessage(operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER, "Deploy localhost."),
+	}, scope.Declarations())
+	require.NoError(t, err)
+
+	baseTrace := func() *AgentTrace {
+		trace := &AgentTrace{
+			SchemaVersion:       agentTraceSchemaVersion,
+			RunID:               "run-1",
+			AssignmentID:        "assign-1",
+			EvaluationAttemptID: "attempt-1",
+			CampaignID:          "camp-1",
+			ScenarioID:          "fleet-deploy-then-use",
+			DesignatedRole:      "primary",
+			ServedModelTag:      servedModelTag,
+			ModelDigest:         modelDigest,
+			ModelRegistryDigest: registryDigest,
+			Inference:           inferenceLedger.runtime(),
+			Roster:              append([]AgentTraceRosterMember(nil), fullRoster...),
+			RosterJoins:         []AgentTraceRosterJoin{{Index: 3, Runtime: joinedLedger.runtime(), JoinedAfterCall: "tc-1"}},
+			Input:               input,
+		}
+
+		deployArgs := `{"hostnames":["localhost"]}`
+		spec, err := catalogToolSpec(constants.MCPToolOperatorDeploy)
+		require.NoError(t, err)
+		dispatchArgs, failure, err := harnessDispatchArguments(spec, deployArgs, fullRoster[1], trace.InvestigationID)
+		require.NoError(t, err)
+		require.Nil(t, failure)
+		request, _, err := governedToolAction(governedTool, dispatchArgs, fullRoster[1].Runtime.SessionID, "tc-1")
+		require.NoError(t, err)
+		payload, err := proto.Marshal(request.Payload)
+		require.NoError(t, err)
+		envelope := &commonv1.GovernanceEnvelope{
+			Id:                "tx-deploy",
+			ActionType:        string(request.ActionType),
+			TargetResource:    request.TargetResource,
+			Payload:           payload,
+			OperatorId:        fullRoster[1].Runtime.OperatorID,
+			OperatorSessionId: fullRoster[1].Runtime.SessionID,
+			InvestigationId:   trace.InvestigationID,
+			TaskId:            trace.EvaluationAttemptID,
+		}
+		hash, err := govhash.GenerateMessageID(envelope)
+		require.NoError(t, err)
+		envelope.TransactionHash = hash
+
+		receiptClone := proto.Clone(deployReceipt).(*operatorv1.EventReceipt)
+		receiptClone.TransactionHash = hash
+		receiptClone.ResultSummary = deployResult
+		for _, stage := range receiptClone.DeterministicStageEvidence {
+			stage.TransactionHash = hash
+		}
+		outboundLedger.signer.Resign(t, receiptClone)
+
+		requested := &operatorv1.InferenceToolCall{
+			CallId:        "c1",
+			Name:          constants.MCPToolOperatorDeploy,
+			ArgumentsJson: `{"hostnames":["localhost"],"target_operators":["2"]}`,
+		}
+		m1 := sealModelTurn(t, inferenceLedger, trace, "tx-m1", 1, requested)
+
+		toolCall, err := (&agentRun{}).completeNativeToolCall(AgentToolCall{
+			CallID:          "tc-1",
+			GroupID:         "tc-1",
+			TargetIndex:     2,
+			TargetOperators: []string{"2"},
+			ModelCallID:     m1.ProviderAttemptID,
+			ProviderCallID:  "c1",
+			ToolName:        constants.MCPToolOperatorDeploy,
+			ArgumentsJSON:   deployArgs,
+			ResultJSON:      deployResult,
+			PolicyDecision:  agentPolicyDecisionAllow,
+			LoopTurn:        1,
+			ActionType:      string(request.ActionType),
+			TransactionID:   "tx-deploy",
+			RequestEnvelope: &AgentTraceEnvelope{GovernanceEnvelope: envelope},
+			Receipt:         &AgentTraceReceipt{EventReceipt: receiptClone},
+		})
+		require.NoError(t, err)
+
+		trace.ModelCalls = []AgentModelCall{m1}
+		trace.ToolCalls = []AgentToolCall{toolCall}
+		trace.DeployEnrollments = []AgentTraceDeployEnrollment{{
+			CallID:       "tc-1",
+			DeploymentID: "dep-1",
+			RequestID:    "req-1",
+			OperatorID:   "joined-3",
+			Receipts: []AgentTraceReceipt{
+				{EventReceipt: createReceipt},
+				{EventReceipt: decideReceipt},
+				{EventReceipt: issueReceipt},
+				{EventReceipt: sessionReceipt},
+			},
+		}}
+		return trace
+	}
+
+	require.NoError(t, VerifyAgentTraceEvidence(baseTrace()))
+
+	t.Run("missing enrollment receipt trips unclaimed execution", func(t *testing.T) {
+		trace := baseTrace()
+		trace.DeployEnrollments[0].Receipts = trace.DeployEnrollments[0].Receipts[:3]
+		requireEvidenceError(t, trace, constants.ErrConformanceUnclaimedExecution)
+	})
+
+	t.Run("non-enrollment action in deploy enrollments is rejected", func(t *testing.T) {
+		trace := baseTrace()
+		forged := embeddedLedger.executed("tx-forged", string(constants.ActionTypeFileEdit))
+		trace.DeployEnrollments[0].Receipts[0] = AgentTraceReceipt{EventReceipt: forged}
+		requireEvidenceError(t, trace, constants.ErrEvaluationEvidenceTraceMismatch)
+	})
+
+	t.Run("mismatched request binding is rejected", func(t *testing.T) {
+		trace := baseTrace()
+		trace.DeployEnrollments[0].RequestID = "req-other"
+		requireEvidenceError(t, trace, constants.ErrEvaluationEvidenceTraceMismatch)
+	})
+
+	t.Run("deploy enrollments without embedded operator in roster fail", func(t *testing.T) {
+		trace := baseTrace()
+		trace.Roster[0].Runtime.OperatorID = "outbound-1"
+		requireEvidenceError(t, trace, constants.ErrHarnessRosterMismatch)
+	})
+}

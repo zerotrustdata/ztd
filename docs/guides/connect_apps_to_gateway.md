@@ -3,8 +3,8 @@ doc_id: connect_apps_to_gateway
 title: Connect Apps to Gateway
 audience: application developers and system integrators
 status: current
-version: v1.5.0
-last_updated: 2026-10-28
+version: v1.11.0
+last_updated: 2026-11-22
 owners:
   - docs/guides/connect_apps_to_gateway.md
   - internal/services/gateway/
@@ -24,7 +24,7 @@ do_not_use_for:
 
 ## Overview
 
-The ztd Gateway serves as the central Policy Decision Point (PDP) for governed AI-agent mutations, while the executing Operator independently re-verifies envelopes and enforces L4/L5 execution boundaries. Applications connect via multiple protocol surfaces: MCP (Model Context Protocol), A2A (Agent-to-Agent), governed HTTP dispatch (`POST /api/v1/operators/commands`), audit ingest (`POST /api/v1/audit/records`), direct governance envelopes, WebSocket pub/sub for operator telemetry, and the document store API.
+The ztd Gateway serves as the central Policy Decision Point (PDP) for governed AI-agent mutations, while the executing Operator independently re-verifies envelopes and enforces L4/L5 execution boundaries. Clients connect via multiple protocol surfaces: MCP (Model Context Protocol), A2A (Agent-to-Agent), direct governance envelopes, the read-only document store API, governed HTTP dispatch (`POST /api/v1/operators/commands` for CLI mTLS sessions), audit ingest (`POST /api/v1/audit/records` for CLI mTLS sessions), and WebSocket pub/sub (`wss://<gateway>:8443/api/v1/pubsub/stream` for Operator and CLI mTLS sessions).
 
 For architectural patterns and state models, see [Build Applications](./build_apps.md). For trust boundaries and ingress analysis, see [AI Agents and the ztd Governance Boundary](../architecture/agents.md).
 
@@ -133,7 +133,7 @@ The Gateway accepts JSON-RPC 2.0 skill invocations as `POST /api/v1/a2a/call` ov
 
 ### 3. Governed Operator HTTP Dispatch
 
-Enrolled applications dispatch host operations through `POST /api/v1/operators/commands` over mTLS, authenticating with the application certificate (for example `etl-service`) and `Content-Type: application/json`:
+CLI-authenticated clients dispatch host operations through `POST /api/v1/operators/commands` over mTLS, authenticating with the enrolled CLI certificate, `X-ZTD-CLI-Session-ID` header, and `Content-Type: application/json` (application and Operator certificates are rejected with HTTP 403 by the mTLS identity route allowlist):
 
 ```json
 {
@@ -149,13 +149,13 @@ For an interactive equivalent from the CLI, run a governed command with `./ztd o
 
 ### 4. Direct Governance Envelope
 
-Privileged clients with CLI or Operator identities submit canonical protojson `GovernanceEnvelope` transactions directly as `POST /api/v1/governance/envelopes` over mTLS with `Content-Type: application/json`. The request body is the complete envelope JSON (see [Build Applications](build_apps.md) for construction).
+Clients with enrolled CLI or application mTLS identities submit canonical protojson `GovernanceEnvelope` transactions directly as `POST /api/v1/governance/envelopes` over mTLS with `Content-Type: application/json` (Operator certificates are rejected by the mTLS identity route allowlist, and caller-supplied `posture` values are rejected). Application certificates may submit platform document writes (`DOCUMENT_UPDATE` or `DOCUMENT_DELETE`) or Operator-bound envelopes whose `acting_app_id` and `requestor_user_id` match the certificate SANs. The request body is the complete envelope JSON (see [Build Applications](build_apps.md) for construction).
 
 ---
 
 ### 5. WebSocket Pub/Sub
 
-The Gateway provides mTLS-authenticated real-time pub/sub at `wss://<gateway>:8443/api/v1/pubsub/stream`. The wire format is binary protobuf messages of type `ztd.pubsub.v1.PubSubMessage`.
+The Gateway provides mTLS-authenticated real-time pub/sub at `wss://<gateway>:8443/api/v1/pubsub/stream` for Operator and CLI mTLS identities (application certificates are rejected by the mTLS identity route allowlist). The wire format is binary protobuf messages of type `ztd.pubsub.v1.PubSubMessage`.
 
 Canonical channels include:
 - `cmd:<operator_id>:<operator_session_id>`: Gateway-to-Operator governed envelope delivery.
@@ -235,7 +235,7 @@ List audit events for an operator session with `./ztd gw data audit list --opera
 ./ztd audit summary --app spiffe://ztd.local/app/etl-service
 ```
 
-Over HTTP, event receipts are served by `GET /api/v1/audit/event-receipts` with an `operator_session_id` or `acting_app_id` query parameter, and exported as JSON by `GET /api/v1/audit/event-receipts/export`, which accepts a `limit` parameter, both over mTLS. The list response uses the `event_receipts` key. Every recorded L2 member vote on one transaction is served by `GET /api/v1/audit/consensus-votes?tx_id=<id>`, oldest first. From the CLI, `./ztd audit votes --tx <transaction-id>` shows the same votes. To write the event receipts to CSV, run `./ztd report all`, which writes `event_receipts.csv` under a timestamped reports directory.
+Over HTTP, event receipts are served by `GET /api/v1/audit/event-receipts` (CLI or application mTLS) with an `operator_session_id` or `acting_app_id` query parameter, and exported as JSON by `GET /api/v1/audit/event-receipts/export` (CLI mTLS), which accepts `since`, `acting_app_id`, `operator_session_id`, and `limit` parameters. The list response uses the `event_receipts` key. Every recorded L2 member vote on one transaction is served by `GET /api/v1/audit/consensus-votes?tx_id=<id>` (WebSession or CLI mTLS), oldest first. From the CLI, `./ztd audit votes --tx <transaction-id>` shows the same votes. To write the event receipts to CSV, run `./ztd report all`, which writes `event_receipts.csv` under a timestamped reports directory.
 
 ---
 

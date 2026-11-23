@@ -3,8 +3,8 @@ doc_id: cloud_deployment
 title: Cloud VM Deployment Guide
 audience: maintainers and coding agents
 status: current
-version: v1.7.0
-last_updated: 2026-10-30
+version: v1.11.0
+last_updated: 2026-11-22
 owners:
   - deploy/cloud_gateway/
   - internal/cli/cmd/gw/
@@ -79,10 +79,10 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 | :--- | :--- | :--- |
 | Automated Cloud Deployment | `deploy/cloud_gateway/` | `terraform -chdir=deploy/cloud_gateway validate` |
 | Gateway startup and flags | `internal/cli/cmd/gw/gateway.go` | `./ztd gw start --help` |
-| Network identity detection | `internal/services/network/identity.go` | `./ztd test unit --run TestNetworkDetector` |
-| Route authentication policy | `internal/services/gateway/gateway_auth.go` | `./ztd test integration --run TestGatewayAuth` |
+| Network identity detection | `internal/services/network/identity.go` | `./ztd test unit --pkg ./internal/services/network` |
+| Route authentication policy | `internal/services/gateway/gateway_auth.go` | `./ztd test unit --pkg ./internal/services/gateway --run 'TestRouteAuthRegistry\|TestAuthService\|TestAuthMiddleware'` |
 | Public spectator runtime | `internal/services/gateway/public_spectator_runtime.go` | `./ztd test integration --pkg ./internal/services/gateway --run TestPublicSpectator` |
-| Systemd service specification | `docs/devs/cloud_deployment.md` | Verification via unit tests and integration suites |
+| Systemd service specification | `deploy/cloud_gateway/startup.sh`, `docs/devs/cloud_deployment.md` | Verification via unit tests and integration suites |
 
 ## Procedures
 
@@ -111,7 +111,7 @@ The recommended production approach defines infrastructure declaratively in `dep
    ```bash
    make deploy
    ```
-   The `deploy` target in `deploy/cloud_gateway/Makefile` builds the static Linux binary from source, transfers it to `/usr/local/bin/ztd`, restarts `ztd-gateway`, and verifies the `/healthz` probe.
+   The `deploy` target in `deploy/cloud_gateway/Makefile` builds the binary from source (`make -C ../.. build`), transfers `bin/ztd-linux-amd64` to `/usr/local/bin/ztd`, restarts `ztd-gateway`, and sends an HTTP probe to port `8080` (the Makefile probes `/healthz`, which redirects to HTTPS; the Gateway health route is `/api/v1/health`).
 
 ### Manual Cloud VM Provisioning (GCP CLI Example)
 
@@ -136,7 +136,7 @@ gcloud compute instances create "${INSTANCE_NAME}" \
 
 ### Firewall and Ingress Port Configuration
 
-The Gateway exposes a consolidated two-port topology: HTTP port 8080 and HTTPS port 8443. Configure network firewall rules to permit inbound traffic:
+The Gateway exposes HTTP port `8080` and HTTPS port `8443`, plus public mirror read port `8082` when direct public spectator ingress is enabled. Configure network firewall rules to permit inbound traffic:
 
 ```bash
 gcloud compute firewall-rules create allow-ztd-gateway \
@@ -173,10 +173,9 @@ Per `INV-ENC-STORE-01`, ztd seals platform secrets (CA keys, vault key, spectato
 
 ### Binary Build and Deployment
 
-1. On the local development machine, compile the static Linux binary:
+1. On the local development machine, compile the static `linux/amd64` binary at `bin/ztd-linux-amd64` (on a `linux/amd64` host, `make build` produces the same file):
    ```bash
-   make build
-   # Produces bin/ztd-linux-amd64
+   make build-target GOOS=linux GOARCH=amd64
    ```
 
 2. Transfer the executable to the cloud VM:
@@ -254,11 +253,11 @@ sudo journalctl -u ztd-gateway -f
 Verify service responsiveness:
 
 ```bash
-# HTTP discovery probe
-curl -I http://<GATEWAY_DOMAIN_OR_PUBLIC_IP>:8080/healthz
+# HTTP bootstrap health probe
+curl -fsS http://<GATEWAY_DOMAIN_OR_PUBLIC_IP>:8080/api/v1/health
 
 # HTTPS health probe
-curl -k https://<GATEWAY_DOMAIN_OR_PUBLIC_IP>:8443/healthz
+curl -kfsS https://<GATEWAY_DOMAIN_OR_PUBLIC_IP>:8443/api/v1/health
 ```
 
 ### Public Mirror and Spectator Ingress

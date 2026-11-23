@@ -120,5 +120,8 @@ func withTestDeps(t *testing.T, c CommandServiceConfig) CommandServiceConfig {
 	if c.RuntimeVault == nil {
 		c.RuntimeVault = governancetest.UnlockedVault{}
 	}
+	if c.FileService == nil {
+		c.FileService = deployTestFiles(t)
+	}
 	return c
 }

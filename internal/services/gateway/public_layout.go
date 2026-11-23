@@ -29,6 +29,10 @@ type PublicLayoutState struct {
 	ReadModelGzip []byte
 	// ActiveRuns are the runs still executing.
 	ActiveRuns []models.PublicLiveRun
+	// DetailReleaseSeries are the release series the read model carries in full.
+	// A change moves run bundles in or out of the layout without moving the
+	// proof root.
+	DetailReleaseSeries []string
 }
 
 // PublicLayoutHead is the mirror's current head, read without touching the full

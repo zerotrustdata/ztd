@@ -66,10 +66,10 @@ func TestCheckSSHAgentPeer_AcceptsOwnUser(t *testing.T) {
 	require.NoError(t, checkSSHAgentPeer(conn))
 }
 
-func TestDialSSHAgent_UnsetAuthSockUsesUserAgentSocket(t *testing.T) {
-	runtimeDir := testutil.TempDir(t)
-	require.NoError(t, os.MkdirAll(filepath.Join(runtimeDir, "gcr"), 0o700))
-	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(runtimeDir, constants.GcrSSHAgentSocketRelPath), Net: "unix"})
+func serveTestSSHAgent(t *testing.T, sock string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Dir(sock), 0o700))
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: sock, Net: "unix"})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = ln.Close() })
 	served := agent.NewKeyring()
@@ -82,6 +82,11 @@ func TestDialSSHAgent_UnsetAuthSockUsesUserAgentSocket(t *testing.T) {
 		defer conn.Close()
 		_ = agent.ServeAgent(served, conn)
 	}()
+}
+
+func TestDialSSHAgent_UnsetAuthSockUsesUserAgentSocket(t *testing.T) {
+	runtimeDir := testutil.TempDir(t)
+	serveTestSSHAgent(t, filepath.Join(runtimeDir, constants.GcrSSHAgentSocketRelPath))
 	t.Setenv(string(constants.EnvVar.SSHAuthSock), "")
 	t.Setenv(string(constants.EnvVar.XDGRuntimeDir), runtimeDir)
 
@@ -90,6 +95,51 @@ func TestDialSSHAgent_UnsetAuthSockUsesUserAgentSocket(t *testing.T) {
 	t.Cleanup(func() { _ = closeAgent() })
 	_, err = sealingKey(ag)
 	require.NoError(t, err)
+}
+
+func TestDialSSHAgent_UnsetAuthSockUsesZtdAgentSocket(t *testing.T) {
+	require.Equal(t, "ztd-ssh-agent.sock", constants.ZtdSSHAgentSocketRelPath)
+
+	t.Run("under XDG_RUNTIME_DIR", func(t *testing.T) {
+		runtimeDir := testutil.TempDir(t)
+		homeDir := testutil.TempDir(t)
+		serveTestSSHAgent(t, filepath.Join(runtimeDir, constants.ZtdSSHAgentSocketRelPath))
+		t.Setenv(string(constants.EnvVar.SSHAuthSock), "")
+		t.Setenv(string(constants.EnvVar.XDGRuntimeDir), runtimeDir)
+		t.Setenv(string(constants.EnvVar.Home), homeDir)
+
+		ag, closeAgent, err := dialSSHAgent()
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = closeAgent() })
+		_, err = sealingKey(ag)
+		require.NoError(t, err)
+	})
+
+	t.Run("fallback under HOME/.ssh when XDG_RUNTIME_DIR is unset", func(t *testing.T) {
+		homeDir := testutil.TempDir(t)
+		serveTestSSHAgent(t, filepath.Join(homeDir, constants.SshDirname, constants.ZtdSSHAgentSocketRelPath))
+		t.Setenv(string(constants.EnvVar.SSHAuthSock), "")
+		t.Setenv(string(constants.EnvVar.XDGRuntimeDir), "")
+		t.Setenv(string(constants.EnvVar.Home), homeDir)
+
+		ag, closeAgent, err := dialSSHAgent()
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = closeAgent() })
+		_, err = sealingKey(ag)
+		require.NoError(t, err)
+	})
+
+	t.Run("skips HOME/.ssh fallback when XDG_RUNTIME_DIR is set", func(t *testing.T) {
+		runtimeDir := testutil.TempDir(t)
+		homeDir := testutil.TempDir(t)
+		serveTestSSHAgent(t, filepath.Join(homeDir, constants.SshDirname, constants.ZtdSSHAgentSocketRelPath))
+		t.Setenv(string(constants.EnvVar.SSHAuthSock), "")
+		t.Setenv(string(constants.EnvVar.XDGRuntimeDir), runtimeDir)
+		t.Setenv(string(constants.EnvVar.Home), homeDir)
+
+		_, _, err := dialSSHAgent()
+		require.ErrorIs(t, err, constants.ErrKeyStoreSSHAgentUnavailable)
+	})
 }
 
 func TestDialSSHAgent_NoUserAgentFailsUnavailable(t *testing.T) {

@@ -3,8 +3,8 @@ doc_id: connect_operator_to_gateway
 title: Connect Operator to Gateway
 audience: platform operators and deployment engineers
 status: current
-version: v1.7.0
-last_updated: 2026-10-31
+version: v1.11.0
+last_updated: 2026-11-22
 owners:
   - docs/guides/connect_operator_to_gateway.md
   - internal/cli/cmd/operator
@@ -51,7 +51,7 @@ The reference Gateway and Operator are subcommands in the same static `ztd` bina
 
 **Operator host requirements:**
 
-- The `ztd` binary and a writable working directory. The Operator creates its `.ztd/` runtime tree (`vault/`, `secrets/`, `data/ztd.db`, and `ledger/`) under `--working-dir`, or under the launch directory when the flag is omitted. Enrollment keys, certificates, and session credentials are held only in process memory.
+- The `ztd` binary and a writable working directory. The Operator creates its `.ztd/` runtime tree (`vault/`, `secrets/`, `data/ztd.db`, and `data/ledger/`) under `--working-dir`, or under the launch directory when the flag is omitted. Enrollment keys, certificates, and session credentials are held only in process memory.
 - Outbound access to the Gateway on ports 8080 (bootstrap websocket) and 8443 (mTLS pub/sub).
 - A working directory of its own. `--working-dir` selects both where commands run and where the runtime tree lives. Operator start refuses a directory that already holds a Gateway runtime.
 
@@ -61,7 +61,7 @@ No inbound port is required on the Operator host.
 
 Use a hostname with `ztd operator start --endpoint`, without an `http://` or `https://` scheme. The Operator uses Gateway port 8080 for enrollment and port 8443 for mTLS WebSocket pub/sub channels carrying commands, heartbeats, results, and receipts. A `host:port` endpoint sets the enrollment port; set the pub/sub port with `--gateway-https-port`. The Operator uses WebSocket connections for bootstrap and active pub/sub; it does not call the Gateway's ordinary HTTP APIs. Command verification uses the admission snapshot already bound into the envelope; receipt state roots come from the Operator's local store.
 
-The Gateway HTTP and HTTPS listeners bind `127.0.0.1` by default. Start the Gateway with `make up-public` or `make gw-public` (or `./ztd gw start --listen-host 0.0.0.0`) before connecting Operators from other hosts. If a default port is busy, background `./ztd gw start` moves both listeners to the next free pair and prints the bound ports; give the Operator `--endpoint <gateway-host>:<http-port> --port <https-port>` with those ports.
+The Gateway HTTP and HTTPS listeners bind `127.0.0.1` by default. Start the Gateway with `make up-public` or `make gw-public` (or `./ztd gw start --listen-host 0.0.0.0`) before connecting Operators from other hosts. If a default HTTP port is busy, background `./ztd gw start` probes offsets 0 to 99 (skipping Gateway-reserved loopback ports `8081`, `8082`, and `5173`) for the first free HTTP port, shifts the HTTPS port by that same offset, and prints the bound ports; give the Operator `--endpoint <gateway-host>:<http-port> --gateway-https-port <https-port>` with those ports.
 
 ---
 
@@ -107,7 +107,7 @@ For a same-host deployment, give the Operator its own working directory so it do
 ./ztd operator start --endpoint localhost --working-dir ~/.ztd-operator
 ```
 
-The first start of a new Operator runtime prints a recovery key once and waits for you to type it back. That key is the only offline copy of this operator's master key. Lose it and the OS key store, and this operator cannot be restored. `operator deploy` from a terminal on this machine shows the key before it starts a local worker. A remote deploy has no terminal on the far host, so pass `--accept-unrecoverable` or run `operator start` in a terminal on that host first. Install a saved key with `./ztd operator recover`. See [Recovery key](../architecture/encryption.md#recovery-key).
+The first start of a new Operator runtime prints a recovery key once and waits for you to type it back. That key is the only offline copy of this Operator's master key. Lose it and the OS key store, and this Operator cannot be restored. `operator deploy` from a terminal on this machine shows the key before it starts a local worker. A remote deploy has no terminal on the far host, so pass `--accept-unrecoverable` or run `operator start` in a terminal on that host first. Install a saved key with `./ztd operator recover`. See [Recovery key](../architecture/encryption.md#recovery-key).
 
 The Operator executes:
 1. Generates Operator and CLI ECDSA P-256 keys, certificate signing requests (CSRs), and a request token in memory.
@@ -174,10 +174,10 @@ Copy the binary via SCP:
 ./ztd operator scp user@192.0.2.10:/opt/ztd
 ```
 
-Deploy and start Operators over SSH, with `GATEWAY_HOST` set as in step 2:
+Deploy and start Operators over SSH, with `GATEWAY_HOST` set as in step 2. Remote deployments with `--background` require a non-loopback `--operator-endpoint` naming the Gateway address the remote Operators dial:
 
 ```bash
-./ztd operator deploy --hosts user@192.0.2.10 --dest-dir /opt/ztd-operator --background --endpoint "$GATEWAY_HOST"
+./ztd operator deploy --hosts user@192.0.2.10 --dest-dir /opt/ztd-operator --background --endpoint "$GATEWAY_HOST" --operator-endpoint "$GATEWAY_HOST"
 ```
 
 ### Connect Many Operators
@@ -214,7 +214,7 @@ With `GATEWAY_HOST` set as in step 2:
 ./ztd operator list --endpoint "$GATEWAY_HOST"
 ```
 
-Displays operator ID, type, capabilities, hostname, session ID, and status.
+Displays Operator ID, type, capabilities, hostname, session ID, and status.
 
 ### Bind the CLI to Operators and Run Commands
 
@@ -257,7 +257,7 @@ To permanently retire an abandoned remote Operator record in the Gateway registr
 ./ztd operator terminate <operator-id> --reason "retired runtime"
 ```
 
-`terminate` takes the operator ID from `ztd gw status` or `ztd operator list`, not a session ID. It marks one of your remote Operator records terminated so it can no longer authenticate. It does not stop a process, and the embedded Operator cannot be terminated.
+`terminate` takes the Operator ID from `ztd gw status` or `ztd operator list`, not a session ID. It marks one of your remote Operator records terminated so it can no longer authenticate. It does not stop a process, and the embedded Operator cannot be terminated.
 
 ---
 
@@ -277,7 +277,7 @@ Verify port 8443 is reachable, the endpoint contains no URL scheme, and the host
 
 ### Operator Cannot Start from Its Model Store
 
-Keep `--working-dir` outside `--model-storage-root`. Startup refuses a runtime `.ztd/` tree that is equal to or nested under the model storage root, so the provenance model store remains isolated from runtime state.
+Keep `--working-dir` outside `--model-storage-root` and `--inference-llamacpp-model-root`. Startup refuses a runtime `.ztd/` tree that is equal to or nested under either model storage root, so the model store remains isolated from runtime state.
 
 ---
 

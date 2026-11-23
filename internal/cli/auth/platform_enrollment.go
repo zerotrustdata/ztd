@@ -10,6 +10,7 @@ package auth
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -58,6 +59,18 @@ func PostPlatformEnrollmentBatchDecision(client PlatformEnrollmentDecisionClient
 	return &resp, nil
 }
 
+func fetchPendingPlatformEnrollments(client PlatformEnrollmentDecisionClient) ([]models.PlatformEnrollmentPendingRequest, error) {
+	body, err := client.Get(constants.APIPaths.AuthPlatformEnrollmentPending)
+	if err != nil {
+		return nil, fmt.Errorf("fetch pending list: %w", err)
+	}
+	var pending models.PlatformEnrollmentPendingResponse
+	if err := json.Unmarshal(body, &pending); err != nil {
+		return nil, fmt.Errorf("parse pending list: %w", err)
+	}
+	return pending.Requests, nil
+}
+
 // OwnerAppEnrollmentApprover approves an application's own pending platform
 // enrollment request with the authenticated owner CLI identity behind client.
 // It decides only the named request, and only when the pending snapshot is an
@@ -66,15 +79,11 @@ func PostPlatformEnrollmentBatchDecision(client PlatformEnrollmentDecisionClient
 // requester's status check reports its outcome.
 func OwnerAppEnrollmentApprover(client PlatformEnrollmentDecisionClient, reason string) AppEnrollmentApprover {
 	return func(_ context.Context, target models.PlatformEnrollmentDecisionTarget) error {
-		body, err := client.Get(constants.APIPaths.AuthPlatformEnrollmentPending)
+		requests, err := fetchPendingPlatformEnrollments(client)
 		if err != nil {
-			return fmt.Errorf("fetch pending list: %w", err)
+			return err
 		}
-		var pending models.PlatformEnrollmentPendingResponse
-		if err := json.Unmarshal(body, &pending); err != nil {
-			return fmt.Errorf("parse pending list: %w", err)
-		}
-		for _, req := range pending.Requests {
+		for _, req := range requests {
 			if req.RequestID != target.RequestID {
 				continue
 			}
@@ -89,6 +98,76 @@ func OwnerAppEnrollmentApprover(client PlatformEnrollmentDecisionClient, reason 
 			return err
 		}
 		return nil
+	}
+}
+
+// OwnerOperatorEnrollmentApprover approves a deployed Operator's pending
+// platform enrollment request with the authenticated owner CLI identity behind
+// client. It decides only target.RequestID when its pending record is an
+// Operator request matching target.Fingerprints (Operator and CLI keys). Under
+// ratify/notary posture where L3 is required, it writes approval instructions
+// to out and returns nil so the caller waits for human L3 approval. If another
+// owner session already approved the request before this call ran, it returns
+// nil cleanly.
+func OwnerOperatorEnrollmentApprover(client PlatformEnrollmentDecisionClient, out io.Writer, reason string) func(context.Context, models.PlatformEnrollmentDecisionTarget) error {
+	return func(ctx context.Context, target models.PlatformEnrollmentDecisionTarget) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if target.RequestID == "" || target.Fingerprints.Operator == "" || target.Fingerprints.CLI == "" {
+			return fmt.Errorf("%w: missing operator enrollment CSR fingerprints for request %s", constants.ErrPlatformEnrollmentCSRMismatch, target.RequestID)
+		}
+		requests, err := fetchPendingPlatformEnrollments(client)
+		if err != nil {
+			return err
+		}
+		for _, req := range requests {
+			if req.RequestID != target.RequestID {
+				continue
+			}
+			if req.ComponentKind != models.PlatformComponentOperator || req.Fingerprints != target.Fingerprints {
+				return fmt.Errorf("%w: request %s", constants.ErrPlatformEnrollmentCSRMismatch, req.RequestID)
+			}
+			_, err := PostPlatformEnrollmentBatchDecision(client, models.PlatformEnrollmentBatchDecisionRequest{
+				Requests: []models.PlatformEnrollmentDecisionTarget{target},
+				Decision: models.PlatformEnrollmentDecisionApprove,
+				Reason:   reason,
+			})
+			if err != nil {
+				var l3Err *models.PlatformEnrollmentL3RequiredError
+				if errors.As(err, &l3Err) {
+					if out != nil {
+						_, _ = fmt.Fprintf(out, "Pending Operator enrollment request: %s\n", target.RequestID)
+						_ = WritePlatformEnrollmentSuspension(out, l3Err.Suspension)
+					}
+					return nil
+				}
+				return err
+			}
+			if out != nil {
+				_, _ = fmt.Fprintf(out, "Approved deployed Operator enrollment request %s\n", target.RequestID)
+			}
+			return nil
+		}
+
+		body, err := client.Get(constants.APIPaths.AuthPlatformEnrollmentEnrolled)
+		if err != nil {
+			return fmt.Errorf("fetch enrolled list: %w", err)
+		}
+		var enrolled models.PlatformEnrollmentEnrolledResponse
+		if err := json.Unmarshal(body, &enrolled); err != nil {
+			return fmt.Errorf("parse enrolled list: %w", err)
+		}
+		for _, entry := range enrolled.Enrollments {
+			if entry.RequestID != target.RequestID {
+				continue
+			}
+			if entry.State == models.PlatformEnrollmentStateCompleted || entry.State == models.PlatformEnrollmentStateApproved {
+				return nil
+			}
+			return fmt.Errorf("%w: enrollment request %s is %s", constants.ErrOperatorDeployFailed, target.RequestID, entry.State)
+		}
+		return fmt.Errorf("%w: request %s", constants.ErrPlatformEnrollmentRequestNotFound, target.RequestID)
 	}
 }
 

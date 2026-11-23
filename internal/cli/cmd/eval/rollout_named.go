@@ -310,6 +310,9 @@ type namedRolloutOptions struct {
 	DryRun bool
 	Until  int
 	Repeat int
+	// DataOperators pins every step's harness roster (runStartFlowOptions
+	// DataOperators). Empty keeps each campaign's default roster.
+	DataOperators []string
 }
 
 // namedRolloutRunner is the governed campaign execution boundary. A reserved
@@ -475,7 +478,19 @@ type namedRolloutPlan struct {
 	Campaigns []string `json:"campaigns"`
 }
 
-func productionNamedRolloutRunner(deps nativeEvalDeps, files fs.RuntimeFileService) namedRolloutRunner {
+// rolloutRunStartOptions is the strict-witness run start every rollout step
+// uses: published, daemonized, verified with provider observation and model
+// provenance required, and bounded by the rollout provider failure limit.
+// dataOperators pins the harness roster; nil keeps the campaign's default.
+func rolloutRunStartOptions(campaignID, runID string, dataOperators []string) runStartFlowOptions {
+	return runStartFlowOptions{
+		CampaignID: campaignID, RunID: runID, Publish: true, Daemon: true, Verify: true,
+		RequireObservation: true, RequireProvenance: true, ProviderFailureLimit: rolloutProviderFailureLimit,
+		DataOperators: dataOperators,
+	}
+}
+
+func productionNamedRolloutRunner(deps nativeEvalDeps, files fs.RuntimeFileService, dataOperators []string) namedRolloutRunner {
 	return func(cmd *cobra.Command, campaignID, runID string, resume bool) error {
 		store := evaluation.NewStore(files)
 		if resume {
@@ -498,10 +513,7 @@ func productionNamedRolloutRunner(deps nativeEvalDeps, files fs.RuntimeFileServi
 				return errors.Join(execErr, verifyErr, requireNamedRolloutCoverage(cmd, deps, store, runID), requireRunServed(cmd.Context(), files, "campaign", runID))
 			}
 		}
-		_, err := runStartFlow(cmd, deps, runStartFlowOptions{
-			CampaignID: campaignID, RunID: runID, Publish: true, Daemon: true, Verify: true,
-			RequireObservation: true, RequireProvenance: true, ProviderFailureLimit: rolloutProviderFailureLimit,
-		})
+		_, err := runStartFlow(cmd, deps, rolloutRunStartOptions(campaignID, runID, dataOperators))
 		if err != nil {
 			return err
 		}

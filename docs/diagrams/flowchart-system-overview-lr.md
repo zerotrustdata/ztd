@@ -3,8 +3,8 @@ doc_id: diagram-system-overview-lr
 title: "Diagram: System Overview Flowchart"
 audience: maintainers, architects, and coding agents
 status: current
-version: v1.7.0
-last_updated: 2026-10-30
+version: v1.11.0
+last_updated: 2026-11-22
 owners:
   - internal/services/governance/
   - internal/services/gateway/
@@ -51,7 +51,7 @@ flowchart LR
 The Gateway receives governed work through distinct authenticated ingress paths:
 
 - **MCP and A2A**: Ingress requests (`tools/call`, `resources/read`, `prompts/get`, `a2a/call`) are normalized into canonical `GovernanceEnvelope` messages by the MCP gateway layer (`internal/services/mcp/gateway.go`). Under `consensus` and `notary`, the Gateway coordinates L2 consensus votes on state-change actions. Under `ratify` and `notary`, it suspends mutations for L3 human approval. Read-only and observation actions get no L2 vote round.
-- **Governed HTTP Dispatch**: Authenticated callers submit an `event_type` and serialized payload to `POST /api/v1/operators/commands` (`internal/services/gateway/dispatch_service.go`). The Gateway wraps the command into a `GovernanceEnvelope` and dispatches it to the bound Operator session.
+- **Governed HTTP Dispatch**: Authenticated callers submit an `event_type` and serialized payload to `POST /api/v1/operators/commands` (`internal/services/gateway/dispatch_service.go`). The Gateway wraps the command into a `GovernanceEnvelope` and dispatches it to the target Operator session.
 - **Direct Envelope Ingress**: Authorized CLI or application workload identities submit pre-formed protojson envelopes to `POST /api/v1/governance/envelopes`.
 
 ## Verification and Execution
@@ -60,9 +60,9 @@ The Gateway receives governed work through distinct authenticated ingress paths:
    - Durably reserves transaction nonces in SQLite (replay protection).
    - Validates envelope TTL expiry and decodes typed action payloads.
    - Re-runs L1 Doctrine heuristics locally at the execution site.
-   - Recomputes and verifies the deterministic transaction hash (`Envelope.Id`).
+   - Recomputes and verifies the deterministic transaction hash (`Envelope.TransactionHash` and `Envelope.Id`).
    - Verifies the state Merkle root against the local current state root, or against a state root carried in the verification context when one is present.
-   - Validates required L2 Consensus quorum signatures (state-change actions only, `governance.L2Enforced`) and L3 Notary WebAuthn assertions according to the active posture.
+   - Validates required L2 Consensus quorum signatures (state-change actions only, `governance.L2Enforced`) and L3 Notary human proofs (WebAuthn passkey assertions or enrolled CLI certificate signatures, `governance.L3Required`) according to the active posture.
 2. **L5 Actuator Execution Boundary**:
    - Signs and persists the initial `EXECUTING` `EventReceipt`.
    - Appends a signed `CommitmentAttestation` to the local SQLite commitment ledger.

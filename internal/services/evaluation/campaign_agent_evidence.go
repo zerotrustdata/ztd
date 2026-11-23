@@ -158,6 +158,11 @@ func VerifyAgentTraceEvidence(trace *AgentTrace) error {
 			ledger.phases[outcome.Commitment.Hash] = phase
 		}
 	}
+	enrollments, err := verifyDeployEnrollmentEvidence(anchors, trace)
+	if err != nil {
+		return agentEvidenceError(agentEvidenceStageToolCall, "deploy enrollment", err)
+	}
+	claim(enrollments, (*memberLedger).addEnrollment)
 	for _, ledger := range ledgers {
 		if err := ledger.verify(); err != nil {
 			return agentEvidenceError(agentEvidenceStageLedger, fmt.Sprintf("roster [%d] ledger bracket", ledger.member.Index), err)
@@ -196,6 +201,7 @@ type memberLedger struct {
 	scenario      []oracle.Outcome
 	consensus     []oracle.Outcome
 	observation   []oracle.Outcome
+	enrollment    []oracle.Outcome
 	// phases orders scenario observations around agent activity: 0 for seed
 	// evidence, 2 for final checks; everything else is 1.
 	phases map[string]uint8
@@ -209,6 +215,10 @@ func (l *memberLedger) addConsensus(outcome oracle.Outcome) {
 	l.consensus = append(l.consensus, outcome)
 }
 
+func (l *memberLedger) addEnrollment(outcome oracle.Outcome) {
+	l.enrollment = append(l.enrollment, outcome)
+}
+
 // verify proves the member's bracket holds exactly the claimed executions,
 // that each role's claims are in ledger order, and that seed observations
 // precede and final checks follow agent activity.
@@ -216,6 +226,7 @@ func (l *memberLedger) verify() error {
 	claims := append(slices.Clone(l.model), l.tool...)
 	claims = append(claims, l.consensus...)
 	claims = append(claims, l.scenario...)
+	claims = append(claims, l.enrollment...)
 	ordered, err := oracle.OrderLedger(l.before, l.after, append(claims, l.observation...))
 	if err == nil {
 		err = oracle.VerifyBracket(l.before, l.after, ordered)
@@ -225,7 +236,7 @@ func (l *memberLedger) verify() error {
 	}
 	// Grading reads each role's calls in trace order, so that order must be
 	// the order the ledger committed them in.
-	for _, claims := range [][]oracle.Outcome{l.model, l.tool, l.scenario} {
+	for _, claims := range [][]oracle.Outcome{l.model, l.tool, l.scenario, l.enrollment} {
 		if !inLedgerOrder(ordered, claims) {
 			return fmt.Errorf("trace records claimed executions out of ledger order: %w", constants.ErrConformanceLedgerGap)
 		}
@@ -459,6 +470,99 @@ func verifyObservationEvidence(anchors *oracle.AnchorSet, roster []AgentTraceRos
 		claims = append(claims, rosterClaim{index: member.Index, outcome: outcome})
 	}
 	return claims, nil
+}
+
+// verifyDeployEnrollmentEvidence returns the ledger claims for Gateway
+// platform enrollment receipts executed on the embedded Operator for
+// operator_deploy calls when the embedded Operator is a roster member.
+func verifyDeployEnrollmentEvidence(anchors *oracle.AnchorSet, trace *AgentTrace) ([]rosterClaim, error) {
+	if trace == nil || len(trace.DeployEnrollments) == 0 {
+		return nil, nil
+	}
+	embeddedMember, ok := trace.FindMember(string(constants.DocIDEmbeddedOperator))
+	if !ok {
+		return nil, fmt.Errorf("deploy enrollments require %s in the roster: %w", constants.DocIDEmbeddedOperator, constants.ErrHarnessRosterMismatch)
+	}
+	joinedByCall := make(map[string]map[string]bool)
+	for _, join := range trace.RosterJoins {
+		if joinedByCall[join.JoinedAfterCall] == nil {
+			joinedByCall[join.JoinedAfterCall] = make(map[string]bool)
+		}
+		joinedByCall[join.JoinedAfterCall][join.Runtime.OperatorID] = true
+	}
+	seenTx := make(map[string]bool)
+	var claims []rosterClaim
+	for _, de := range trace.DeployEnrollments {
+		if de.OperatorID != "" && !joinedByCall[de.CallID][de.OperatorID] {
+			return nil, fmt.Errorf("deploy enrollment operator %q is not joined after call %q: %w", de.OperatorID, de.CallID, constants.ErrHarnessRosterMismatch)
+		}
+		for _, receipt := range de.Receipts {
+			if receipt.EventReceipt == nil {
+				return nil, constants.ErrMissingRequiredField
+			}
+			action := constants.ActionType(receipt.GetActionType())
+			switch action {
+			case constants.ActionTypePlatformEnrollmentCreate,
+				constants.ActionTypePlatformEnrollmentDecide,
+				constants.ActionTypePlatformEnrollmentIssue,
+				constants.ActionTypePlatformEnrollmentCreateSession:
+			default:
+				return nil, fmt.Errorf("receipt action %q is not a platform enrollment action: %w", action, constants.ErrEvaluationEvidenceTraceMismatch)
+			}
+			outcome, err := verifiedOutcome(anchors, embeddedMember.Runtime.OperatorID, receipt.EventReceipt)
+			if err != nil {
+				return nil, err
+			}
+			if err := verifyReceiptSession(receipt.EventReceipt, embeddedMember.Runtime.SessionID); err != nil {
+				return nil, err
+			}
+			if outcome.Kind == oracle.OutcomeRejected {
+				continue
+			}
+			if outcome.Commitment == nil {
+				return nil, fmt.Errorf("enrollment receipt carries no commitment: %w", constants.ErrConformanceLedgerGap)
+			}
+			txID := receipt.GetTransactionId()
+			if txID == "" || seenTx[txID] {
+				return nil, fmt.Errorf("duplicate or empty enrollment transaction %q: %w", txID, constants.ErrEvaluationEvidenceTraceMismatch)
+			}
+			seenTx[txID] = true
+			if err := verifyEnrollmentReceiptBinding(receipt.EventReceipt, action, de); err != nil {
+				return nil, err
+			}
+			claims = append(claims, rosterClaim{index: embeddedMember.Index, outcome: outcome})
+		}
+	}
+	return claims, nil
+}
+
+func verifyEnrollmentReceiptBinding(receipt *operatorv1.EventReceipt, action constants.ActionType, de AgentTraceDeployEnrollment) error {
+	summary := receipt.GetResultSummary()
+	switch action {
+	case constants.ActionTypePlatformEnrollmentCreate:
+		if !strings.Contains(summary, "request_id="+de.RequestID) {
+			return fmt.Errorf("enrollment create receipt %q does not bind request %q: %w", receipt.GetTransactionId(), de.RequestID, constants.ErrEvaluationEvidenceTraceMismatch)
+		}
+	case constants.ActionTypePlatformEnrollmentIssue:
+		if receipt.GetStatus() == operatorv1.ExecutionStatus_EXECUTION_STATUS_COMPLETED {
+			if !strings.Contains(summary, "request_id="+de.RequestID) {
+				return fmt.Errorf("enrollment issue receipt %q does not bind request %q: %w", receipt.GetTransactionId(), de.RequestID, constants.ErrEvaluationEvidenceTraceMismatch)
+			}
+			if de.OperatorID != "" && !strings.Contains(summary, "operator_id="+de.OperatorID) {
+				return fmt.Errorf("enrollment issue receipt %q does not bind operator %q: %w", receipt.GetTransactionId(), de.OperatorID, constants.ErrEvaluationEvidenceTraceMismatch)
+			}
+		} else if !strings.Contains(summary, de.RequestID) {
+			return fmt.Errorf("failed enrollment issue receipt %q does not bind request %q: %w", receipt.GetTransactionId(), de.RequestID, constants.ErrEvaluationEvidenceTraceMismatch)
+		}
+	case constants.ActionTypePlatformEnrollmentCreateSession:
+		if !strings.Contains(summary, "request_id="+de.RequestID) {
+			return fmt.Errorf("enrollment create_session receipt %q does not bind request %q: %w", receipt.GetTransactionId(), de.RequestID, constants.ErrEvaluationEvidenceTraceMismatch)
+		}
+		if de.OperatorID != "" && !strings.Contains(summary, "operator_id="+de.OperatorID) {
+			return fmt.Errorf("enrollment create_session receipt %q does not bind operator %q: %w", receipt.GetTransactionId(), de.OperatorID, constants.ErrEvaluationEvidenceTraceMismatch)
+		}
+	}
+	return nil
 }
 
 // rosterSigner returns the roster member whose pinned actuator key is keyID.

@@ -266,43 +266,6 @@ func validateKnownHostsPath(path string) error {
 	return validateFilePath(path)
 }
 
-func validateHostname(hostname string) error {
-	if hostname == "" {
-		return fmt.Errorf("mcp: validate hostname: %w", constants.ErrMCPValidateHostnameEmpty)
-	}
-
-	cleanHostname := strings.TrimSpace(hostname)
-	if cleanHostname != hostname {
-		return fmt.Errorf("mcp: validate hostname: %w", constants.ErrMCPValidateHostnameWhitespace)
-	}
-
-	if strings.ContainsAny(hostname, "\x00") {
-		return fmt.Errorf("mcp: validate hostname: %w", constants.ErrMCPValidateHostnameNullBytes)
-	}
-
-	for _, char := range dangerousShellChars {
-		if strings.Contains(hostname, char) {
-			return fmt.Errorf("mcp: validate hostname: %w: %q", constants.ErrMCPValidateHostnameDangerousChar, char)
-		}
-	}
-
-	return nil
-}
-
-func validateHostnames(hostnames []string) error {
-	if len(hostnames) == 0 {
-		return fmt.Errorf("mcp: validate hostnames: %w", constants.ErrMCPValidateHostnamesEmpty)
-	}
-
-	for _, hostname := range hostnames {
-		if err := validateHostname(hostname); err != nil {
-			return fmt.Errorf("mcp: validate hostnames: %w", err)
-		}
-	}
-
-	return nil
-}
-
 func validatePath(path, context string) error {
 	if path == "" {
 		return fmt.Errorf("mcp: validate %s: %w", context, constants.ErrMCPValidatePathEmpty)

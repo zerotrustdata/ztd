@@ -2714,6 +2714,7 @@ OperatorDeployRequested stages and starts an Operator on one or more target host
 | success | [bool](#bool) |  |  |
 | message | [string](#string) |  |  |
 | error | [string](#string) |  |  |
+| fingerprints | [ztd.common.v1.PlatformEnrollmentFingerprints](#ztd-common-v1-PlatformEnrollmentFingerprints) |  |  |
 
 
 

@@ -81,6 +81,7 @@ func TestZtdoService_SubServices_Initialization(t *testing.T) {
 			Logger:         logger,
 			Execution:      execSvc,
 			FileEdit:       fileEditSvc,
+			FileService:    newTestFileSvc(t),
 			PubSubClient:   pubsubClient,
 			ResultsService: resultsSvc,
 			EventsStore:    eventsStore,

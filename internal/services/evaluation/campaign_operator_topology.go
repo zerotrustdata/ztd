@@ -186,6 +186,23 @@ func (t CampaignOperatorTopology) WithAnchors(operators []*operatorv1.OperatorDo
 	return t, nil
 }
 
+// ForScenario returns the topology one scenario runs on. A fleet scenario runs
+// on the first Fleet.MinOperators members of the run roster, the positions its
+// workspace files, seeds, and gold name, so an Operator it deploys joins at the
+// position after them; a roster smaller than that fails closed. A scenario that
+// declares no fleet runs on the whole roster.
+func (t CampaignOperatorTopology) ForScenario(fleet ScenarioFleet) (CampaignOperatorTopology, error) {
+	need := fleet.MinOperators
+	if need == 0 {
+		return t, nil
+	}
+	if len(t.Fleet) < need {
+		return CampaignOperatorTopology{}, fmt.Errorf("evaluation: scenario needs %d Operators, the roster holds %d: %w", need, len(t.Fleet), constants.ErrHarnessRosterTooSmall)
+	}
+	t.Fleet = slices.Clone(t.Fleet[:need])
+	return t, nil
+}
+
 // SharedMember returns the roster index (0-based) of the fleet member whose
 // runtime also serves the Inference role, and whether one does.
 func (t CampaignOperatorTopology) SharedMember() (int, bool) {

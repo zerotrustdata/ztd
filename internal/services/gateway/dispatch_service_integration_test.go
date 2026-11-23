@@ -1729,5 +1729,10 @@ func withRequiredOperatorDeps(t *testing.T, c pubsub.CommandServiceConfig) pubsu
 		c.HistoryHandler, err = storage.NewHistoryHandler(c.EventsStore, c.Ledger, c.Logger, nil, "")
 		require.NoError(t, err)
 	}
+	if c.FileService == nil {
+		fileSvc, err := fs.NewRuntimeFileService(c.Config.WorkDir, c.Logger)
+		require.NoError(t, err)
+		c.FileService = fileSvc
+	}
 	return c
 }

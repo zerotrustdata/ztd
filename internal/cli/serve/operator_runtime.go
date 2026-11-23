@@ -272,7 +272,7 @@ func StartOperator(ctx context.Context, opts ServeOperatorOptions, vi VersionInf
 		}
 		client.SetDeploymentID(opts.DeploymentID)
 		return client, nil
-	})
+	}, opts.OperatorDeployLocalTargets)
 	if err != nil {
 		logger.Error("Failed to create Operator service", string(constants.ConnectionStateError), err)
 		return nil, startFailure(exitcode.FromError(err), err)

@@ -30,6 +30,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/services/gateway"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
 	"github.com/zerotrustdata/ztd/internal/services/inference"
+	"github.com/zerotrustdata/ztd/internal/services/operatordeploy"
 	"github.com/zerotrustdata/ztd/internal/services/pubsub"
 	"github.com/zerotrustdata/ztd/internal/services/scrubbing"
 	"github.com/zerotrustdata/ztd/internal/services/storage"
@@ -68,6 +69,7 @@ type ZtdoService struct {
 	gatewayDB      *gateway.CanonicalDBService
 
 	pubSubClientFactory         PubSubClientFactory
+	deployTargets               operatordeploy.LocalTargets
 	pubSubClient                pubsub.PubSubClient
 	onCommandSubscription       func(context.Context, string, bool) error
 	tlsConfig                   *certs.TLSConfig
@@ -93,11 +95,13 @@ type ZtdoService struct {
 type PubSubClientFactory func(baseURL, serverName string, logger *slog.Logger, tlsConfig *certs.TLSConfig) (pubsub.PubSubClient, error)
 
 // NewZtdoService creates a new Operator service in Outbound Mode.
+// deployTargets stages named OPERATOR_DEPLOY hosts on this machine; it is nil
+// outside test fixtures.
 // In this mode, the Operator initiates all connections to the platform
 // on port 443 and performs command execution on the local host. The canonical
 // database is opened by the caller before enrollment and handed in here; the
 // service takes ownership and closes it in Stop.
-func NewZtdoService(cfg *config.Config, logger *slog.Logger, tlsConfig *certs.TLSConfig, l2Trust *governance.L2TrustStore, fileSvc fs.RuntimeFileService, gatewayDB *gateway.CanonicalDBService, pubSubClientFactory PubSubClientFactory) (*ZtdoService, error) {
+func NewZtdoService(cfg *config.Config, logger *slog.Logger, tlsConfig *certs.TLSConfig, l2Trust *governance.L2TrustStore, fileSvc fs.RuntimeFileService, gatewayDB *gateway.CanonicalDBService, pubSubClientFactory PubSubClientFactory, deployTargets operatordeploy.LocalTargets) (*ZtdoService, error) {
 	if pubSubClientFactory == nil {
 		return nil, fmt.Errorf("%w: pub/sub client factory is required", constants.ErrInternal)
 	}
@@ -126,6 +130,7 @@ func NewZtdoService(cfg *config.Config, logger *slog.Logger, tlsConfig *certs.TL
 		fileSvc:             fileSvc,
 		gatewayDB:           gatewayDB,
 		pubSubClientFactory: pubSubClientFactory,
+		deployTargets:       deployTargets,
 		done:                make(chan struct{}),
 	}
 
@@ -387,30 +392,31 @@ func (vs *ZtdoService) Start(ctx context.Context) error {
 
 	// OperatorPubSubService Construction
 	psConfig := pubsub.CommandServiceConfig{
-		Config:                    vs.config,
-		OnCommandSubscription:     vs.onCommandSubscription,
-		BeforeCommandSubscription: vs.sessionValidator,
-		Logger:                    vs.logger,
-		Execution:                 vs.execution,
-		FileEdit:                  vs.fileEdit,
-		PubSubClient:              vs.pubSubClient,
-		ResultsService:            vs.pubSubResults,
-		EventsStore:               eventsStore,
-		RuntimeVault:              encryptionVault,
-		Ledger:                    vs.evidence.Ledger,
-		HistoryHandler:            vs.evidence.HistoryHandler,
-		Scrubbing:                 scrubbingService,
-		Inference:                 handlers.Inference,
-		InferenceAttemptStore:     handlers.InferenceAttemptStore,
-		InferenceProvider:         handlers.InferenceProvider,
-		InferenceHosted:           handlers.InferenceHosted,
-		ProviderBoundaryObserver:  handlers.ProviderBoundaryObserver,
-		ModelProvenanceOperator:   handlers.ModelProvenanceOperator,
-		OperatorDeploy:            vs.config.OperatorDeploy,
-		ActuatorSigningKey:        actuatorPriv,
-		ActuatorKeyID:             actuatorKeyID,
-		AuditorSigningKey:         auditorPriv,
-		AuditorKeyID:              auditorKeyID,
+		Config:                     vs.config,
+		OnCommandSubscription:      vs.onCommandSubscription,
+		BeforeCommandSubscription:  vs.sessionValidator,
+		Logger:                     vs.logger,
+		Execution:                  vs.execution,
+		FileEdit:                   vs.fileEdit,
+		FileService:                vs.fileSvc,
+		PubSubClient:               vs.pubSubClient,
+		ResultsService:             vs.pubSubResults,
+		EventsStore:                eventsStore,
+		RuntimeVault:               encryptionVault,
+		Ledger:                     vs.evidence.Ledger,
+		HistoryHandler:             vs.evidence.HistoryHandler,
+		Scrubbing:                  scrubbingService,
+		Inference:                  handlers.Inference,
+		InferenceAttemptStore:      handlers.InferenceAttemptStore,
+		InferenceProvider:          handlers.InferenceProvider,
+		InferenceHosted:            handlers.InferenceHosted,
+		ProviderBoundaryObserver:   handlers.ProviderBoundaryObserver,
+		ModelProvenanceOperator:    handlers.ModelProvenanceOperator,
+		OperatorDeployLocalTargets: vs.deployTargets,
+		ActuatorSigningKey:         actuatorPriv,
+		ActuatorKeyID:              actuatorKeyID,
+		AuditorSigningKey:          auditorPriv,
+		AuditorKeyID:               auditorKeyID,
 	}
 
 	outboundDeps, err := pubsub.NewOutboundModeDeps(pubsub.OutboundModeDeps{

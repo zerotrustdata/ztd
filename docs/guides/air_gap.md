@@ -4,7 +4,7 @@ title: Air-Gapped Deployment
 audience: platform operators and infrastructure teams
 status: current
 version: v1.11.0
-last_updated: 2026-11-20
+last_updated: 2026-11-22
 owners:
   - docs/guides/air_gap.md
   - Makefile
@@ -57,7 +57,7 @@ Documents how to stage ztd for deployment in network-isolated environments using
 | ID | Rule |
 | :--- | :--- |
 | INV-AIR-BUILD-01 | Native binary builds MUST use `GOTOOLCHAIN=local GOFLAGS=-mod=vendor` to ensure the checked-in vendor tree provides all dependencies. Go 1.27.4 MUST already be installed; automatic toolchain downloading is prohibited. |
-| INV-AIR-BUILD-02 | A source archive MUST include the committed Gateway frontend embeds under `internal/services/gateway/console/static/` and `internal/services/gateway/explorer/static/`. `make build` compiles those embeds and does not rebuild frontend `dist/` trees. |
+| INV-AIR-BUILD-02 | A source archive MUST include the committed Gateway frontend embeds under `internal/services/gateway/console/static/` and `internal/services/gateway/explorer/static/`. `make build-go` compiles those embeds into `./ztd` without Node.js or rebuilding frontend `dist/` trees (`make build` refreshes them with `npm`). |
 | INV-AIR-BUILD-03 | `make test-airgap` verifies vendor tree presence and a vendored Go build, but does NOT verify runtime egress blocking or endpoint configuration. |
 
 ### Runtime Behavior (`INV-AIR-RUNTIME`)
@@ -92,7 +92,7 @@ The Gateway exposes two network-facing ports. Both bind to `127.0.0.1` by defaul
 - **HTTP port 8080**: Health checks, initial bootstrap, CA bundle discovery, token-scoped CLI recovery, enrollment, and binary downloads.
 - **HTTPS port 8443**: Authenticated APIs, embedded browser console, WebAuthn ceremonies, governance envelopes, MCP/A2A ingress, WebSocket pub/sub, SSE, and audit services.
 
-The `--public-spectator` flag (default on) also starts loopback listeners for the public mirror and evaluation explorer: `127.0.0.1:8081` (authenticated ingest), `127.0.0.1:8082` (anonymous reads), and `127.0.0.1:5173` (explorer). These bind to loopback unless `--public-spectator-allow-container-bind` is set inside a container deployment.
+The `--public-spectator` flag (default `true`) also starts loopback listeners for the public mirror and evaluation explorer: `127.0.0.1:8081` (authenticated ingest), `127.0.0.1:8082` (anonymous reads), and `127.0.0.1:5173` (explorer); pass `--public-spectator=false` to disable them. Private ingest stays loopback-only; `--public-spectator-allow-container-bind` lets the public read and explorer listeners bind `0.0.0.0` in a container or direct VM deployment.
 
 The Operator connects outbound to ports 8080 and 8443 and exposes no inbound ports. All communication between Gateway, Operator, and CLI stays within the air-gapped network perimeter.
 
@@ -111,16 +111,19 @@ The Gateway schema (`internal/services/gateway/db/schema.sql`) contains only `CR
 
 ### Prepare a native binary
 
-Run on a connected build host from the repository root:
+Run on a connected build host from the repository root (or run `make build-go` on an offline build host without Node.js using the committed embeds):
 
 ```bash
 # Verify the checked-in vendor tree
 GOTOOLCHAIN=local GOFLAGS=-mod=vendor make test-airgap
 
-# Build for the connected host
+# Build for the host from committed embeds without Node.js
+GOTOOLCHAIN=local GOFLAGS=-mod=vendor make build-go
+
+# Build for the connected host (refreshes frontend embeds via npm)
 GOTOOLCHAIN=local GOFLAGS=-mod=vendor make build
 
-# Or build for all supported platforms
+# Or build for all supported platforms (refreshes frontend embeds via npm)
 GOTOOLCHAIN=local GOFLAGS=-mod=vendor make build-all
 ```
 
