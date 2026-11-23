@@ -234,6 +234,8 @@ const (
 	GcrSSHAgentSocketRelPath = "gcr/ssh"
 	// OpenSSHAgentSocketRelPath is the conventional OpenSSH ssh-agent.socket user unit.
 	OpenSSHAgentSocketRelPath = "ssh-agent.socket"
+	// ZtdSSHAgentSocketRelPath is the per-user ssh-agent socket configured by scripts/linux-setup.sh.
+	ZtdSSHAgentSocketRelPath = "ztd-ssh-agent.sock"
 	// UserRuntimeDirPrefix is systemd's per-user runtime directory, used when
 	// XDG_RUNTIME_DIR is unset.
 	UserRuntimeDirPrefix = "/run/user/"

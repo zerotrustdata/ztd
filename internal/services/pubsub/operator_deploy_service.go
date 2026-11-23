@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"path/filepath"
 	"strings"
 
@@ -21,8 +22,10 @@ import (
 	"github.com/zerotrustdata/ztd/internal/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/netutil"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/logging"
+	"github.com/zerotrustdata/ztd/internal/services/network"
 	"github.com/zerotrustdata/ztd/internal/services/operatordeploy"
 	storage "github.com/zerotrustdata/ztd/internal/services/storage"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
@@ -39,6 +42,7 @@ type OperatorDeployService struct {
 	localTargets  operatordeploy.LocalTargets
 	remoteFactory operatordeploy.RemoteDeployClientFactory
 	eventsStore   *storage.LocalFirstEventsStore
+	externalIP    func() string
 }
 
 // NewOperatorDeployService creates a new OperatorDeployService. files is the
@@ -74,23 +78,75 @@ func NewOperatorDeployService(
 		localTargets:  localTargets,
 		remoteFactory: remoteFactory,
 		eventsStore:   eventsStore,
+		externalIP:    network.GetExternalInterfaceIP,
 	}, nil
 }
 
-// deployEndpoint is the Gateway host a deployed Operator dials: the runtime's
-// own endpoint, else its non-wildcard listen host, else the default.
-func (s *OperatorDeployService) deployEndpoint() string {
-	if endpoint := strings.TrimSpace(s.config.Endpoint); endpoint != "" {
-		return endpoint
+func (s *OperatorDeployService) hasRemoteTarget(hostnames []string) bool {
+	for _, rawHost := range hostnames {
+		host := strings.TrimSpace(rawHost)
+		if operatordeploy.IsLocalTarget(host) {
+			continue
+		}
+		if _, isLocalOverride := s.localTargets[host]; isLocalOverride {
+			continue
+		}
+		return true
 	}
-	if host := s.config.Gateway.ListenHost; host != "" && host != "0.0.0.0" {
-		return host
+	return false
+}
+
+// deployEndpointForHosts is the Gateway host a deployed Operator dials: the
+// runtime's own endpoint, else its non-wildcard listen host, else the default.
+// Remote targets fail closed when only a loopback endpoint or listen host is
+// available and neither PublicBaseURL nor an external interface IP provides a
+// non-loopback host.
+func (s *OperatorDeployService) deployEndpointForHosts(hostnames []string) (string, error) {
+	configuredEndpoint := strings.TrimSpace(s.config.Endpoint)
+	listenHost := strings.TrimSpace(s.config.Gateway.ListenHost)
+	isWildcardListen := listenHost == "0.0.0.0" || listenHost == "::"
+
+	endpoint := configuredEndpoint
+	if endpoint == "" {
+		if listenHost != "" && !isWildcardListen {
+			endpoint = listenHost
+		} else {
+			endpoint = constants.DefaultEndpoint
+		}
 	}
-	return constants.DefaultEndpoint
+
+	if !s.hasRemoteTarget(hostnames) {
+		return endpoint, nil
+	}
+
+	if configuredEndpoint == "" && !isWildcardListen && netutil.IsLoopbackEndpoint(listenHost) {
+		return "", fmt.Errorf("%w: gateway listen host %q is loopback", constants.ErrOperatorEndpointInvalid, s.config.Gateway.ListenHost)
+	}
+
+	if !netutil.IsLoopbackEndpoint(endpoint) {
+		return endpoint, nil
+	}
+
+	if publicBaseURL := strings.TrimSpace(s.config.Gateway.PublicBaseURL); publicBaseURL != "" {
+		if u, err := url.Parse(publicBaseURL); err == nil {
+			if host := strings.TrimSpace(u.Hostname()); host != "" && !netutil.IsLoopbackEndpoint(host) {
+				return host, nil
+			}
+		}
+	}
+
+	if s.externalIP != nil {
+		if ip := strings.TrimSpace(s.externalIP()); ip != "" && !netutil.IsLoopbackEndpoint(ip) {
+			return ip, nil
+		}
+	}
+
+	return "", fmt.Errorf("%w: remote deploy requires a non-loopback Gateway endpoint (got %q)", constants.ErrOperatorEndpointInvalid, endpoint)
 }
 
 // deployStartArgs are the arguments every deployed Operator starts with: the
-// runtime's reported Gateway ports and trust bundle, and the data capability.
+// runtime's reported Gateway ports and trust bundle, non-interactive recovery
+// acceptance, and the data capability.
 func (s *OperatorDeployService) deployStartArgs() []string {
 	var args []string
 	if port := s.config.ReportedHTTPPort(); port > 0 {
@@ -102,7 +158,10 @@ func (s *OperatorDeployService) deployStartArgs() []string {
 	if s.config.TrustBundlePath != "" {
 		args = append(args, "--trust-bundle="+s.config.TrustBundlePath)
 	}
-	return append(args, "--capabilities="+constants.OperatorCapabilities{constants.OperatorCapabilityData}.Canonical().String())
+	return append(args,
+		"--"+constants.Flag.AcceptUnrecoverable,
+		"--capabilities="+constants.OperatorCapabilities{constants.OperatorCapabilityData}.Canonical().String(),
+	)
 }
 
 // hostLaunches names each host's one Operator by its deployment ID. A
@@ -152,7 +211,11 @@ func (s *OperatorDeployService) HandleDeployRequest(ctx context.Context, msg *Pu
 		return "", errors.Join(err, pubErr)
 	}
 
-	endpoint := s.deployEndpoint()
+	endpoint, err := s.deployEndpointForHosts(hostnames)
+	if err != nil {
+		pubErr := s.publishFailureResult(ctx, msg, executionID, err)
+		return "", errors.Join(err, pubErr)
+	}
 	if !operatordeploy.EndpointPattern.MatchString(endpoint) {
 		err := fmt.Errorf("%w: %q", constants.ErrOperatorEndpointInvalid, endpoint)
 		pubErr := s.publishFailureResult(ctx, msg, executionID, err)

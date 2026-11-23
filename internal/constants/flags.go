@@ -11,17 +11,19 @@ package constants
 // subcommand, not as root persistent flags — see plan:
 // replace-env-vars-with-global-flags.
 var Flag = struct {
-	ClientCert string
-	ClientKey  string
-	CABundle   string
-	GatewayURL string
-	App        string
-	Check      string
+	ClientCert          string
+	ClientKey           string
+	CABundle            string
+	GatewayURL          string
+	App                 string
+	Check               string
+	AcceptUnrecoverable string
 }{
-	ClientCert: "client-cert",
-	ClientKey:  "client-key",
-	CABundle:   "ca-bundle",
-	GatewayURL: "gateway-url",
-	App:        "app",
-	Check:      "check",
+	ClientCert:          "client-cert",
+	ClientKey:           "client-key",
+	CABundle:            "ca-bundle",
+	GatewayURL:          "gateway-url",
+	App:                 "app",
+	Check:               "check",
+	AcceptUnrecoverable: "accept-unrecoverable",
 }

@@ -103,20 +103,32 @@ func newSSHAgentKeyring(fileSvc fs.RuntimeFileService, dial sshAgentDialer) *ssh
 }
 
 // dialSSHAgent connects to the agent named by SSH_AUTH_SOCK. When it is unset,
-// as in SSH logins without -A, it dials the user's systemd agent sockets under
-// XDG_RUNTIME_DIR in order. Either way the process serving the socket must run
+// as in SSH logins without -A or non-login SSH exec sessions, it dials the
+// user's systemd agent sockets and ztd-ssh-agent.sock under XDG_RUNTIME_DIR
+// (or /run/user/<euid>), falling back to ~/.ssh/ztd-ssh-agent.sock when
+// XDG_RUNTIME_DIR is unset. Either way the process serving the socket must run
 // as this user or root.
 func dialSSHAgent() (agent.ExtendedAgent, func() error, error) {
 	if sock := os.Getenv(string(constants.EnvVar.SSHAuthSock)); sock != "" {
 		return dialSSHAgentSocket(sock)
 	}
-	runtimeDir := os.Getenv(string(constants.EnvVar.XDGRuntimeDir))
+	xdgRuntimeDir := os.Getenv(string(constants.EnvVar.XDGRuntimeDir))
+	runtimeDir := xdgRuntimeDir
 	if runtimeDir == "" {
 		runtimeDir = constants.UserRuntimeDirPrefix + strconv.Itoa(os.Geteuid())
 	}
+	candidates := []string{
+		filepath.Join(runtimeDir, constants.GcrSSHAgentSocketRelPath),
+		filepath.Join(runtimeDir, constants.OpenSSHAgentSocketRelPath),
+		filepath.Join(runtimeDir, constants.ZtdSSHAgentSocketRelPath),
+	}
+	if xdgRuntimeDir == "" {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			candidates = append(candidates, filepath.Join(home, constants.SshDirname, constants.ZtdSSHAgentSocketRelPath))
+		}
+	}
 	var tried []string
-	for _, rel := range []string{constants.GcrSSHAgentSocketRelPath, constants.OpenSSHAgentSocketRelPath} {
-		sock := filepath.Join(runtimeDir, rel)
+	for _, sock := range candidates {
 		ag, closeAgent, err := dialSSHAgentSocket(sock)
 		if err == nil {
 			return ag, closeAgent, nil

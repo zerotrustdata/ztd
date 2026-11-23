@@ -405,3 +405,174 @@ func TestOperatorDeployService_LocalhostStagesUnderTheRuntimeOperatorsDir(t *tes
 	assert.Equal(t, want, deployments[0].GetWorkingDir(), "a governed localhost deploy runs in .ztd/operators/<deployment ID>")
 	assert.Equal(t, want, startedIn)
 }
+
+func TestOperatorDeployService_DeployStartArgs_IncludesAcceptUnrecoverable(t *testing.T) {
+	cfg := testutil.NewTestConfig(t)
+	cfg.Endpoint = "127.0.0.1"
+	svc, err := NewOperatorDeployService(cfg, testutil.NewTestLogger(), &mockResultsPublisher{}, deployTestFiles(t), nil, nil, storagetest.NewTestEventsStore(t))
+	require.NoError(t, err)
+
+	assert.Contains(t, svc.deployStartArgs(), "--"+constants.Flag.AcceptUnrecoverable)
+}
+
+func TestOperatorDeployService_RemoteEndpointResolution(t *testing.T) {
+	t.Run("remote target with localhost endpoint resolves via PublicBaseURL", func(t *testing.T) {
+		cfg := testutil.NewTestConfig(t)
+		cfg.Endpoint = constants.DefaultEndpoint
+		cfg.Gateway.PublicBaseURL = "https://gw.public.example:8443"
+		client := &fakeRemoteDeployClient{host: "worker-1"}
+		results := &mockResultsPublisher{}
+		svc, err := NewOperatorDeployService(
+			cfg,
+			testutil.NewTestLogger(),
+			results,
+			deployTestFiles(t),
+			nil,
+			func(_ context.Context, _ string, _ int, _ string) (operatordeploy.RemoteDeployClient, error) {
+				return client, nil
+			},
+			storagetest.NewTestEventsStore(t),
+		)
+		require.NoError(t, err)
+		svc.externalIP = func() string { return "10.20.30.40" }
+
+		_, err = svc.HandleDeployRequest(t.Context(), deployRequestMessage(t, "exec-puburl", "worker-1"))
+		require.NoError(t, err)
+		assert.Contains(t, client.startArgs, "--endpoint")
+		assert.Contains(t, client.startArgs, "gw.public.example")
+		assert.Contains(t, client.startArgs, "--"+constants.Flag.AcceptUnrecoverable)
+	})
+
+	t.Run("remote target with localhost endpoint resolves via externalIP", func(t *testing.T) {
+		cfg := testutil.NewTestConfig(t)
+		cfg.Endpoint = constants.DefaultEndpoint
+		cfg.Gateway.PublicBaseURL = ""
+		client := &fakeRemoteDeployClient{host: "worker-1"}
+		results := &mockResultsPublisher{}
+		svc, err := NewOperatorDeployService(
+			cfg,
+			testutil.NewTestLogger(),
+			results,
+			deployTestFiles(t),
+			nil,
+			func(_ context.Context, _ string, _ int, _ string) (operatordeploy.RemoteDeployClient, error) {
+				return client, nil
+			},
+			storagetest.NewTestEventsStore(t),
+		)
+		require.NoError(t, err)
+		svc.externalIP = func() string { return "10.20.30.40" }
+
+		_, err = svc.HandleDeployRequest(t.Context(), deployRequestMessage(t, "exec-extip", "worker-1"))
+		require.NoError(t, err)
+		assert.Contains(t, client.startArgs, "--endpoint")
+		assert.Contains(t, client.startArgs, "10.20.30.40")
+	})
+
+	t.Run("remote target with empty endpoint and wildcard listen host resolves via externalIP", func(t *testing.T) {
+		cfg := testutil.NewTestConfig(t)
+		cfg.Endpoint = ""
+		cfg.Gateway.ListenHost = "0.0.0.0"
+		client := &fakeRemoteDeployClient{host: "worker-1"}
+		results := &mockResultsPublisher{}
+		svc, err := NewOperatorDeployService(
+			cfg,
+			testutil.NewTestLogger(),
+			results,
+			deployTestFiles(t),
+			nil,
+			func(_ context.Context, _ string, _ int, _ string) (operatordeploy.RemoteDeployClient, error) {
+				return client, nil
+			},
+			storagetest.NewTestEventsStore(t),
+		)
+		require.NoError(t, err)
+		svc.externalIP = func() string { return "10.20.30.40" }
+
+		_, err = svc.HandleDeployRequest(t.Context(), deployRequestMessage(t, "exec-wildcard", "worker-1"))
+		require.NoError(t, err)
+		assert.Contains(t, client.startArgs, "--endpoint")
+		assert.Contains(t, client.startArgs, "10.20.30.40")
+		assert.NotContains(t, client.startArgs, constants.DefaultEndpoint)
+	})
+
+	t.Run("remote target with empty endpoint and loopback listen host fails closed", func(t *testing.T) {
+		cfg := testutil.NewTestConfig(t)
+		cfg.Endpoint = ""
+		cfg.Gateway.ListenHost = "127.0.0.1"
+		results := &mockResultsPublisher{}
+		svc, err := NewOperatorDeployService(
+			cfg,
+			testutil.NewTestLogger(),
+			results,
+			deployTestFiles(t),
+			nil,
+			func(_ context.Context, _ string, _ int, _ string) (operatordeploy.RemoteDeployClient, error) {
+				t.Fatal("remote client must not be dialed when gateway listen host is loopback")
+				return nil, nil
+			},
+			storagetest.NewTestEventsStore(t),
+		)
+		require.NoError(t, err)
+		svc.externalIP = func() string { return "10.20.30.40" }
+
+		_, err = svc.HandleDeployRequest(t.Context(), deployRequestMessage(t, "exec-loopback-listen", "worker-1"))
+		require.ErrorIs(t, err, constants.ErrOperatorEndpointInvalid)
+		require.Len(t, results.operatorDeployResults, 1)
+		assert.Equal(t, operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED, results.operatorDeployResults[0].GetStatus())
+	})
+
+	t.Run("remote target with localhost endpoint and loopback-only externalIP fails closed", func(t *testing.T) {
+		cfg := testutil.NewTestConfig(t)
+		cfg.Endpoint = constants.DefaultEndpoint
+		cfg.Gateway.PublicBaseURL = ""
+		results := &mockResultsPublisher{}
+		svc, err := NewOperatorDeployService(
+			cfg,
+			testutil.NewTestLogger(),
+			results,
+			deployTestFiles(t),
+			nil,
+			func(_ context.Context, _ string, _ int, _ string) (operatordeploy.RemoteDeployClient, error) {
+				t.Fatal("remote client must not be dialed when only loopback endpoint is available")
+				return nil, nil
+			},
+			storagetest.NewTestEventsStore(t),
+		)
+		require.NoError(t, err)
+		svc.externalIP = func() string { return constants.DefaultEndpoint }
+
+		_, err = svc.HandleDeployRequest(t.Context(), deployRequestMessage(t, "exec-loopback-extip", "worker-1"))
+		require.ErrorIs(t, err, constants.ErrOperatorEndpointInvalid)
+		require.Len(t, results.operatorDeployResults, 1)
+		assert.Equal(t, operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED, results.operatorDeployResults[0].GetStatus())
+	})
+
+	t.Run("local target preserves 127.0.0.1", func(t *testing.T) {
+		cfg := testutil.NewTestConfig(t)
+		cfg.Endpoint = "127.0.0.1"
+		var startArgs []string
+		svc, err := NewOperatorDeployService(
+			cfg,
+			testutil.NewTestLogger(),
+			&mockResultsPublisher{},
+			deployTestFiles(t),
+			operatordeploy.LocalTargets{
+				constants.LocalhostHostname: {StartFunc: func(_ context.Context, _, _ string, args []string) (int, error) {
+					startArgs = append([]string(nil), args...)
+					return 101, nil
+				}},
+			},
+			nil,
+			storagetest.NewTestEventsStore(t),
+		)
+		require.NoError(t, err)
+		svc.externalIP = func() string { return "10.20.30.40" }
+
+		_, err = svc.HandleDeployRequest(t.Context(), deployRequestMessage(t, "exec-local-preserve", constants.LocalhostHostname))
+		require.NoError(t, err)
+		assert.Contains(t, startArgs, "--endpoint")
+		assert.Contains(t, startArgs, "127.0.0.1")
+		assert.Contains(t, startArgs, "--"+constants.Flag.AcceptUnrecoverable)
+	})
+}

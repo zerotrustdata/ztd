@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"os/user"
 	"path"
 	"path/filepath"
 	"runtime"
@@ -127,18 +128,29 @@ type sshRemoteDeployClient struct {
 	stopKeepalive func()
 }
 
+func currentSSHUsername() string {
+	if u, err := user.Current(); err == nil && u != nil && u.Username != "" {
+		return u.Username
+	}
+	return os.Getenv(string(constants.EnvVar.User))
+}
+
+func resolveRemoteHostConfig(host string, port int, identityFile string) (sshpkg.HostConfig, error) {
+	r, err := sshpkg.ResolveHost(host, "", currentSSHUsername(), identityFile, "")
+	if err != nil {
+		return sshpkg.HostConfig{}, err
+	}
+	if port > 0 {
+		r.Port = strconv.Itoa(port)
+	}
+	return r, nil
+}
+
 // DefaultRemoteDeployClientFactory dials a host over SSH and opens SFTP for remote staging.
 func DefaultRemoteDeployClientFactory(ctx context.Context, host string, port int, identityFile string) (RemoteDeployClient, error) {
-	var portStr string
-	if port > 0 {
-		portStr = strconv.Itoa(port)
-	}
-	r, err := sshpkg.ResolveHost(host, "", "", identityFile, "")
+	r, err := resolveRemoteHostConfig(host, port, identityFile)
 	if err != nil {
 		return nil, fmt.Errorf("resolve host %s: %w", host, err)
-	}
-	if portStr != "" {
-		r.Port = portStr
 	}
 
 	authSock := os.Getenv(string(constants.EnvVar.SSHAuthSock))

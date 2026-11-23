@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
@@ -44,6 +45,11 @@ type HostConfig struct {
 	ProxyCommand string
 }
 
+type orderedConfigBlock struct {
+	pattern string
+	block   *ConfigBlock
+}
+
 // ParseConfig reads an OpenSSH-format config file and returns a map of
 // pattern → block for the fields relevant to SSH connections:
 // HostName, User, Port, IdentityFile, ProxyCommand.
@@ -51,20 +57,27 @@ type HostConfig struct {
 // This is a minimal parser that handles the subset of directives we need.
 // It does not handle Match blocks, Include, or multi-value canonicalisation.
 func ParseConfig(path string) (map[string]*ConfigBlock, error) {
-	blocks := make(map[string]*ConfigBlock)
+	ordered, err := parseConfigOrdered(path)
+	blocks := make(map[string]*ConfigBlock, len(ordered))
+	for _, ob := range ordered {
+		blocks[ob.pattern] = ob.block
+	}
+	return blocks, err
+}
 
+func parseConfigOrdered(path string) ([]orderedConfigBlock, error) {
 	// path is validated by caller (validateSSHConfigPath) to satisfy CodeQL uncontrolled-data-in-path-expression rule.
 	f, err := os.Open(path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return blocks, nil
+			return nil, nil
 		}
-		return blocks, fmt.Errorf("ssh: open config file %s: %w", path, err)
+		return nil, fmt.Errorf("ssh: open config file %s: %w", path, err)
 	}
 	defer f.Close()
 
+	var ordered []orderedConfigBlock
 	var current *ConfigBlock
-	var currentPattern string
 
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {
@@ -73,21 +86,16 @@ func ParseConfig(path string) (map[string]*ConfigBlock, error) {
 			continue
 		}
 
-		// Split key and value (supports both "Key Value" and "Key=Value")
-		line = strings.ReplaceAll(line, "=", " ")
-		parts := strings.Fields(line)
-		if len(parts) < 2 {
+		key, val, ok := splitConfigDirective(line)
+		if !ok {
 			continue
 		}
-		key := strings.ToLower(parts[0])
-		val := strings.Join(parts[1:], " ")
 
 		switch key {
 		case "host":
-			// New Host block - save previous, start fresh
-			currentPattern = val
+			pattern := strings.Join(strings.Fields(val), " ")
 			b := &ConfigBlock{}
-			blocks[currentPattern] = b
+			ordered = append(ordered, orderedConfigBlock{pattern: pattern, block: b})
 			current = b
 		case "hostname":
 			if current != nil {
@@ -105,7 +113,7 @@ func ParseConfig(path string) (map[string]*ConfigBlock, error) {
 			if current != nil {
 				expanded, err := ExpandTilde(val)
 				if err != nil {
-					return blocks, fmt.Errorf("ssh: expand tilde for %s: %w", val, err)
+					return ordered, fmt.Errorf("ssh: expand tilde for %s: %w", val, err)
 				}
 				current.IdentityFiles = append(current.IdentityFiles, expanded)
 			}
@@ -116,9 +124,30 @@ func ParseConfig(path string) (map[string]*ConfigBlock, error) {
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return blocks, fmt.Errorf("ssh: scan config file %s: %w", path, err)
+		return ordered, fmt.Errorf("ssh: scan config file %s: %w", path, err)
 	}
-	return blocks, nil
+	return ordered, nil
+}
+
+// splitConfigDirective splits an OpenSSH config line into lowercase key and value,
+// supporting whitespace or a single '=' delimiter between key and value without
+// altering '=' characters inside the value.
+func splitConfigDirective(line string) (string, string, bool) {
+	idx := strings.IndexFunc(line, func(r rune) bool {
+		return unicode.IsSpace(r) || r == '='
+	})
+	if idx <= 0 {
+		return "", "", false
+	}
+	key := strings.ToLower(line[:idx])
+	rest := strings.TrimSpace(line[idx:])
+	if strings.HasPrefix(rest, "=") {
+		rest = strings.TrimSpace(rest[1:])
+	}
+	if rest == "" {
+		return "", "", false
+	}
+	return key, rest, true
 }
 
 // MatchBlock finds the first Host block in blocks whose pattern matches
@@ -213,22 +242,31 @@ func ResolveHost(target, sshConfigPath, username, sshIdentityFile, sshUser strin
 		configPath = sshPaths.ConfigPath
 	}
 
-	blocks, err := ParseConfig(configPath)
+	blocks, err := parseConfigOrdered(configPath)
 	if err != nil {
 		return r, fmt.Errorf("ssh: parse config: %w", err)
 	}
-	if block := MatchBlock(blocks, r.Hostname); block != nil {
+	alias := r.Hostname
+	hostnameSet := false
+	portSet := r.Port != ""
+	for _, ob := range blocks {
+		if !PatternMatch(ob.pattern, alias) {
+			continue
+		}
+		block := ob.block
 		if r.User == "" && block.User != "" {
 			r.User = block.User
 		}
-		if r.Port == "" && block.Port != "" && block.Port != "22" {
+		if !portSet && block.Port != "" {
 			r.Port = block.Port
+			portSet = true
 		}
-		if block.Hostname != "" {
+		if !hostnameSet && block.Hostname != "" {
 			r.Hostname = block.Hostname
+			hostnameSet = true
 		}
 		r.KeyFiles = append(r.KeyFiles, block.IdentityFiles...)
-		if block.ProxyCommand != "" {
+		if r.ProxyCommand == "" && block.ProxyCommand != "" {
 			r.ProxyCommand = block.ProxyCommand
 		}
 	}
