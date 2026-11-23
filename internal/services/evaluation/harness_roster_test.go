@@ -444,6 +444,10 @@ func (f *fakeDeployJoiner) AwaitJoinedOperator(_ context.Context, deploymentID s
 	return f.operator, nil
 }
 
+func (f *fakeDeployJoiner) DeploymentEnrollmentReceipts(_ context.Context, _ string) (string, []*operatorv1.EventReceipt, error) {
+	return "", nil, nil
+}
+
 func (f *fakeDeployJoiner) Close() {
 	f.mu.Lock()
 	defer f.mu.Unlock()

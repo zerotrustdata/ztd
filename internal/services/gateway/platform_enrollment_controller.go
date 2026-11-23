@@ -16,12 +16,15 @@ import (
 	"strings"
 	"time"
 
+	"google.golang.org/protobuf/encoding/protojson"
+
 	"github.com/zerotrustdata/ztd/internal/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/response"
 	"github.com/zerotrustdata/ztd/internal/services/network"
 	"github.com/zerotrustdata/ztd/internal/services/sqliteutil"
+	storage "github.com/zerotrustdata/ztd/internal/services/storage"
 )
 
 // PlatformEnrollmentController handles the owner-approved platform
@@ -49,38 +52,41 @@ import (
 // and the plain HTTP discovery router (an unenrolled workload has no
 // client certificate). pending and decision are registered on HTTPS only.
 type PlatformEnrollmentController struct {
-	cfg       *config.Config
-	logger    *slog.Logger
-	enrollSvc *PlatformEnrollmentService
-	userSvc   *UserService
-	reg       *RegistrationService
-	responder *response.Writer
-	consensus *ConsensusStoreService
+	cfg         *config.Config
+	logger      *slog.Logger
+	enrollSvc   *PlatformEnrollmentService
+	userSvc     *UserService
+	reg         *RegistrationService
+	responder   *response.Writer
+	consensus   *ConsensusStoreService
+	eventsStore *storage.LocalFirstEventsStore
 }
 
 // PlatformEnrollmentControllerDeps groups all dependencies for
 // PlatformEnrollmentController. Reg records the runtime config an Operator
 // declares on the bootstrap websocket.
 type PlatformEnrollmentControllerDeps struct {
-	Cfg       *config.Config
-	Logger    *slog.Logger
-	EnrollSvc *PlatformEnrollmentService
-	UserSvc   *UserService
-	Reg       *RegistrationService
-	Responder *response.Writer
+	Cfg         *config.Config
+	Logger      *slog.Logger
+	EnrollSvc   *PlatformEnrollmentService
+	UserSvc     *UserService
+	Reg         *RegistrationService
+	Responder   *response.Writer
+	EventsStore *storage.LocalFirstEventsStore
 	// Consensus supplies the L2 trust delivered in Operator bootstrap bundles.
 	Consensus *ConsensusStoreService
 }
 
 func newPlatformEnrollmentController(deps PlatformEnrollmentControllerDeps) *PlatformEnrollmentController {
 	return &PlatformEnrollmentController{
-		cfg:       deps.Cfg,
-		logger:    deps.Logger,
-		enrollSvc: deps.EnrollSvc,
-		userSvc:   deps.UserSvc,
-		reg:       deps.Reg,
-		responder: deps.Responder,
-		consensus: deps.Consensus,
+		cfg:         deps.Cfg,
+		logger:      deps.Logger,
+		enrollSvc:   deps.EnrollSvc,
+		userSvc:     deps.UserSvc,
+		reg:         deps.Reg,
+		responder:   deps.Responder,
+		consensus:   deps.Consensus,
+		eventsStore: deps.EventsStore,
 	}
 }
 
@@ -315,6 +321,107 @@ func (c *PlatformEnrollmentController) handlePlatformEnrollmentEnrolled(w http.R
 
 	w.Header().Set("Cache-Control", "no-store")
 	c.responder.JSON(w, http.StatusOK, resp)
+}
+
+var platformEnrollmentReceiptActions = []constants.ActionType{
+	constants.ActionTypePlatformEnrollmentCreate,
+	constants.ActionTypePlatformEnrollmentDecide,
+	constants.ActionTypePlatformEnrollmentIssue,
+	constants.ActionTypePlatformEnrollmentCreateSession,
+}
+
+// handlePlatformEnrollmentReceipts returns the canonical signed EventReceipts
+// committed on the embedded Operator for one platform enrollment request.
+//
+// @Summary		List platform enrollment receipts
+// @Description	Returns the signed embedded-Operator EventReceipts associated with one platform enrollment request.
+// @Tags			Platform enrollment
+// @Produce		json
+// @Param			request_id	query		string	true	"Platform enrollment request ID"
+// @Success		200			{object}	models.PlatformEnrollmentReceiptsResponse
+// @Failure		400			{string}	string	"Bad Request"
+// @Failure		401			{string}	string	"Unauthorized"
+// @Failure		403			{string}	string	"Forbidden"
+// @Failure		404			{string}	string	"Not Found"
+// @Failure		405			{string}	string	"Method Not Allowed"
+// @Failure		500			{string}	string	"Internal Server Error"
+// @Router			/api/v1/auth/platform-enrollments/receipts [get]
+//
+// GET /api/v1/auth/platform-enrollments/receipts?request_id=...  (RouteAuthDual)
+func (c *PlatformEnrollmentController) handlePlatformEnrollmentReceipts(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		c.responder.Error(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+
+	userID, ok := r.Context().Value(constants.ContextKeyUserID).(string)
+	if !ok || userID == "" {
+		c.responder.Error(w, http.StatusUnauthorized, constants.ErrWebSessionAuthRequired.Error())
+		return
+	}
+
+	if err := c.requireActiveFirstUser(r.Context(), userID); err != nil {
+		c.writeEnrollmentError(w, err)
+		return
+	}
+
+	requestID := strings.TrimSpace(r.URL.Query().Get("request_id"))
+	if requestID == "" {
+		c.writeEnrollmentError(w, constants.ErrPlatformEnrollmentRequestIDRequired)
+		return
+	}
+
+	req, err := c.enrollSvc.GetRequest(r.Context(), requestID)
+	if err != nil {
+		c.writeEnrollmentError(w, err)
+		return
+	}
+	if c.eventsStore == nil {
+		c.responder.Error(w, http.StatusInternalServerError, constants.ErrLocalFirstEventsStoreDisabled.Error())
+		return
+	}
+
+	records, err := c.eventsStore.ListOperatorEventReceiptsByActionTypesSince(
+		string(constants.DocIDEmbeddedOperator),
+		platformEnrollmentReceiptActions,
+		req.CreatedAt.Add(-time.Minute),
+		200,
+	)
+	if err != nil {
+		c.logger.Error("platform enrollment: list receipts failed", "request_id", requestID, "error", err)
+		c.responder.Error(w, http.StatusInternalServerError, "failed to load enrollment receipts")
+		return
+	}
+
+	receipts := make([]json.RawMessage, 0, len(platformEnrollmentReceiptActions))
+	for _, rec := range records {
+		if rec == nil || rec.EventReceipt == nil || !enrollmentRecordMatchesRequest(rec, req) {
+			continue
+		}
+		encoded, err := protojson.Marshal(rec.EventReceipt)
+		if err != nil {
+			c.logger.Error("platform enrollment: marshal receipt failed", "request_id", requestID, "tx_id", rec.TransactionID, "error", err)
+			c.responder.Error(w, http.StatusInternalServerError, "failed to encode enrollment receipts")
+			return
+		}
+		receipts = append(receipts, encoded)
+	}
+
+	w.Header().Set("Cache-Control", "no-store")
+	c.responder.JSON(w, http.StatusOK, models.PlatformEnrollmentReceiptsResponse{
+		RequestID: requestID,
+		Receipts:  receipts,
+	})
+}
+
+func enrollmentRecordMatchesRequest(rec *models.EventReceiptRecord, req *models.PlatformEnrollmentRequest) bool {
+	if rec.TransactionID != "" && (rec.TransactionID == req.DecisionReceiptID || rec.TransactionID == req.IssuanceReceiptID) {
+		return true
+	}
+	if strings.Contains(rec.ResultSummary, "request_id="+req.ID) {
+		return true
+	}
+	return rec.ActionType == constants.ActionTypePlatformEnrollmentIssue && strings.Contains(rec.ResultSummary, req.ID)
 }
 
 // handlePlatformEnrollmentDecision records an owner decision (approve or

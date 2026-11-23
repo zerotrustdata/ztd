@@ -299,9 +299,10 @@ type AgentTrace struct {
 	// its ledger bracket. When one Operator holds both capabilities, Inference
 	// names a roster member's runtime, whose bracket must then account for
 	// both roles' executions.
-	Inference   AgentTraceRuntime        `json:"inference"`
-	Roster      []AgentTraceRosterMember `json:"roster"`
-	RosterJoins []AgentTraceRosterJoin   `json:"roster_joins,omitempty"`
+	Inference         AgentTraceRuntime            `json:"inference"`
+	Roster            []AgentTraceRosterMember     `json:"roster"`
+	RosterJoins       []AgentTraceRosterJoin       `json:"roster_joins,omitempty"`
+	DeployEnrollments []AgentTraceDeployEnrollment `json:"deploy_enrollments,omitempty"`
 	// HeldContext is the previous repetition's conversation this repetition
 	// continued, when its campaign holds context. The model received these
 	// messages ahead of Input on every turn.
@@ -673,12 +674,26 @@ func (t *AgentTrace) SharedMember() (AgentTraceRosterMember, bool) {
 	if t == nil {
 		return AgentTraceRosterMember{}, false
 	}
+	return t.FindMember(t.Inference.OperatorID)
+}
+
+// FindMember returns the roster member with operatorID, if any.
+func (t *AgentTrace) FindMember(operatorID string) (AgentTraceRosterMember, bool) {
+	if t == nil || operatorID == "" {
+		return AgentTraceRosterMember{}, false
+	}
 	for _, member := range t.Roster {
-		if member.Runtime.OperatorID == t.Inference.OperatorID {
+		if member.Runtime.OperatorID == operatorID {
 			return member, true
 		}
 	}
 	return AgentTraceRosterMember{}, false
+}
+
+// HasMember reports whether operatorID is in the trace roster.
+func (t *AgentTrace) HasMember(operatorID string) bool {
+	_, ok := t.FindMember(operatorID)
+	return ok
 }
 
 // Member returns the roster member at the 1-based index.
@@ -842,6 +857,17 @@ type AgentTraceRosterJoin struct {
 	JoinedAfterCall string            `json:"joined_after_call"`
 }
 
+// AgentTraceDeployEnrollment records the Gateway platform enrollment receipts
+// executed on the embedded Operator for one operator_deploy launch when the
+// embedded Operator is a roster member.
+type AgentTraceDeployEnrollment struct {
+	CallID       string              `json:"call_id"`
+	DeploymentID string              `json:"deployment_id"`
+	RequestID    string              `json:"request_id"`
+	OperatorID   string              `json:"operator_id,omitempty"`
+	Receipts     []AgentTraceReceipt `json:"receipts"`
+}
+
 // InitialRoster returns the prefix of the trace roster present before any
 // RosterJoins occurred.
 func (t *AgentTrace) InitialRoster() []AgentTraceRosterMember {
@@ -915,6 +941,49 @@ func validateAgentTraceRosterJoins(trace *AgentTrace) error {
 		call, ok := calls[join.JoinedAfterCall]
 		if !ok || call.ToolName != constants.MCPToolOperatorDeploy || !call.Success {
 			return fmt.Errorf("roster join [%d] joined_after_call %q does not name an executed %s call: %w", join.Index, join.JoinedAfterCall, constants.MCPToolOperatorDeploy, constants.ErrHarnessRosterMismatch)
+		}
+	}
+	return nil
+}
+
+func validateAgentTraceDeployEnrollments(trace *AgentTrace) error {
+	if trace == nil || len(trace.DeployEnrollments) == 0 {
+		return nil
+	}
+	if !trace.HasMember(string(constants.DocIDEmbeddedOperator)) {
+		return fmt.Errorf("deploy enrollments require %s in the roster: %w", constants.DocIDEmbeddedOperator, constants.ErrHarnessRosterMismatch)
+	}
+	deployResults := make(map[string]map[string]bool)
+	for _, call := range trace.ToolCalls {
+		if call.CallID == "" || call.ToolName != constants.MCPToolOperatorDeploy || !call.Success {
+			continue
+		}
+		var result operatorv1.OperatorDeployResult
+		if err := protojson.Unmarshal([]byte(call.ResultJSON), &result); err != nil {
+			return fmt.Errorf("decode %s result for call %q: %w", constants.MCPToolOperatorDeploy, call.CallID, constants.ErrEvidenceArtifactMalformed)
+		}
+		ids := make(map[string]bool, len(result.GetDeployments()))
+		for _, d := range result.GetDeployments() {
+			if d.GetSuccess() && d.GetDeploymentId() != "" {
+				ids[d.GetDeploymentId()] = true
+			}
+		}
+		deployResults[call.CallID] = ids
+	}
+	seenDeployments := make(map[string]bool, len(trace.DeployEnrollments))
+	seenRequests := make(map[string]bool, len(trace.DeployEnrollments))
+	for i, de := range trace.DeployEnrollments {
+		if de.CallID == "" || de.DeploymentID == "" || de.RequestID == "" || len(de.Receipts) == 0 {
+			return fmt.Errorf("deploy enrollment %d: %w", i, constants.ErrMissingRequiredField)
+		}
+		key := de.CallID + "|" + de.DeploymentID
+		if seenDeployments[key] || seenRequests[de.RequestID] {
+			return fmt.Errorf("deploy enrollment %d duplicates deployment or request: %w", i, constants.ErrEvaluationEvidenceTraceMismatch)
+		}
+		seenDeployments[key] = true
+		seenRequests[de.RequestID] = true
+		if !deployResults[de.CallID][de.DeploymentID] {
+			return fmt.Errorf("deploy enrollment %d references unknown deployment %q on call %q: %w", i, de.DeploymentID, de.CallID, constants.ErrHarnessRosterMismatch)
 		}
 	}
 	return nil
@@ -1105,6 +1174,9 @@ func validateAgentTraceRules(trace *AgentTrace) error {
 		return fmt.Errorf("evaluation: validate agent trace: %w", err)
 	}
 	if err := validateAgentTraceRosterJoins(trace); err != nil {
+		return fmt.Errorf("evaluation: validate agent trace: %w", err)
+	}
+	if err := validateAgentTraceDeployEnrollments(trace); err != nil {
 		return fmt.Errorf("evaluation: validate agent trace: %w", err)
 	}
 	for _, call := range trace.ModelCalls {

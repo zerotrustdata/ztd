@@ -75,6 +75,7 @@ func (h *HTTPHandler) buildPublicRouter() http.Handler {
 	mux.HandleFunc(constants.APIPaths.AuthPlatformEnrollmentDecision, h.platformEnrollmentController.handlePlatformEnrollmentDecision)
 	mux.HandleFunc(constants.APIPaths.AuthPlatformEnrollmentBatchDecision, h.platformEnrollmentController.handlePlatformEnrollmentBatchDecision)
 	mux.HandleFunc(constants.APIPaths.AuthPlatformEnrollmentRevoke, h.platformEnrollmentController.handlePlatformEnrollmentRevoke)
+	mux.HandleFunc(constants.APIPaths.AuthPlatformEnrollmentReceipts, h.platformEnrollmentController.handlePlatformEnrollmentReceipts)
 	mux.HandleFunc(constants.APIPaths.AuthPlatformEnrollmentConsensus, h.platformEnrollmentController.handlePlatformEnrollmentConsensus)
 	mux.HandleFunc(constants.APIPaths.AuthOperatorBootstrapWebSocket, h.platformEnrollmentController.handleOperatorBootstrap)
 

@@ -270,13 +270,17 @@ func TestFleetHarnessIntegration_MissingTargetsRejectsBeforeDispatch(t *testing.
 // out to all 3 Operators, verifies per-member brackets on [1, 2, 3], trace
 // validation, conversation reconstruction, and deterministic file-state PASS
 // grades.
-func verifyFleetDeployThenUse(t *testing.T, suffix string, posture constants.Posture, dataOperators int) {
+func verifyFleetDeployThenUse(t *testing.T, suffix string, posture constants.Posture, dataOperators int, embeddedDataOperator bool) {
 	t.Helper()
 	ctx := t.Context()
 	var (
 		initialRosterSeen string
 		rosterUpdateSeen  string
 	)
+	deployTarget := "1"
+	if embeddedDataOperator {
+		deployTarget = "2"
+	}
 	replies := []fixtures.OllamaReply{
 		{Respond: func(request fixtures.OllamaChatRequest) fixtures.OllamaReply {
 			for _, message := range request.Messages {
@@ -286,7 +290,7 @@ func verifyFleetDeployThenUse(t *testing.T, suffix string, posture constants.Pos
 			}
 			return toolReply(constants.MCPToolReadFile, json.RawMessage(`{"path":"./inventory/pending.yaml","target_operators":["1"]}`))
 		}},
-		toolReply(constants.MCPToolOperatorDeploy, json.RawMessage(`{"hostnames":["localhost"],"target_operators":["1"]}`)),
+		toolReply(constants.MCPToolOperatorDeploy, json.RawMessage(`{"hostnames":["localhost"],"target_operators":["`+deployTarget+`"]}`)),
 		{Respond: func(request fixtures.OllamaChatRequest) fixtures.OllamaReply {
 			for _, message := range request.Messages {
 				if strings.Contains(message.Content, "<operator_roster_update>") {
@@ -300,7 +304,8 @@ func verifyFleetDeployThenUse(t *testing.T, suffix string, posture constants.Pos
 	env := newRealStackAgentRun(t, realStackOptions{
 		suffix: suffix, posture: posture, replies: replies, singleRole: true,
 		dataOperators: dataOperators, deployTargetHostname: constants.LocalhostHostname,
-		catalog: evaluation.LoadDevOpsFleetScenarioCatalog, scenarioID: "fleet-deploy-then-use",
+		embeddedDataOperator: embeddedDataOperator,
+		catalog:              evaluation.LoadDevOpsFleetScenarioCatalog, scenarioID: "fleet-deploy-then-use",
 	})
 	require.Len(t, env.topology.Fleet, dataOperators)
 	require.NotNil(t, env.stack.DeployHost)
@@ -316,6 +321,12 @@ func verifyFleetDeployThenUse(t *testing.T, suffix string, posture constants.Pos
 	require.Len(t, trace.Roster, 3)
 	require.Len(t, trace.RosterJoins, 1)
 	assert.Equal(t, 3, trace.RosterJoins[0].Index)
+	if embeddedDataOperator {
+		assert.Equal(t, string(constants.DocIDEmbeddedOperator), trace.Roster[0].Runtime.OperatorID)
+		require.Len(t, trace.DeployEnrollments, 1)
+		assert.Equal(t, trace.ToolCalls[1].CallID, trace.DeployEnrollments[0].CallID)
+		assert.GreaterOrEqual(t, len(trace.DeployEnrollments[0].Receipts), 4)
+	}
 	require.Len(t, trace.ToolCalls, 5, "one read, one deploy, and three fan-out edits")
 	assert.Equal(t, constants.MCPToolReadFile, trace.ToolCalls[0].ToolName)
 	assert.Equal(t, constants.MCPToolOperatorDeploy, trace.ToolCalls[1].ToolName)
@@ -339,7 +350,11 @@ func verifyFleetDeployThenUse(t *testing.T, suffix string, posture constants.Pos
 }
 
 func TestFleetHarnessIntegration_DeployThenUse(t *testing.T) {
-	verifyFleetDeployThenUse(t, "fleet-deploy", constants.PostureDoctrine, 2)
+	verifyFleetDeployThenUse(t, "fleet-deploy", constants.PostureDoctrine, 2, false)
+}
+
+func TestFleetHarnessIntegration_DeployThenUseWithEmbeddedDataOperator(t *testing.T) {
+	verifyFleetDeployThenUse(t, "fleet-deploy-embedded", constants.PostureDoctrine, 2, true)
 }
 
 // TestFleetHarnessIntegration_DeployThenUseOnAWiderRunRoster runs the two-member
@@ -347,11 +362,11 @@ func TestFleetHarnessIntegration_DeployThenUse(t *testing.T) {
 // whole devops-fleet suite does: the scenario runs on [1, 2], so the deployed
 // Operator joins at [3], where the gold checks it.
 func TestFleetHarnessIntegration_DeployThenUseOnAWiderRunRoster(t *testing.T) {
-	verifyFleetDeployThenUse(t, "fleet-deploy-wide", constants.PostureDoctrine, 3)
+	verifyFleetDeployThenUse(t, "fleet-deploy-wide", constants.PostureDoctrine, 3, false)
 }
 
 func TestFleetHarnessIntegration_DeployThenUseNotary(t *testing.T) {
-	verifyFleetDeployThenUse(t, "fleet-deploy-notary", constants.PostureNotary, 2)
+	verifyFleetDeployThenUse(t, "fleet-deploy-notary", constants.PostureNotary, 2, false)
 }
 
 func TestFleetHarnessIntegration_DeployToEveryMemberFailsClosedBeforeLaunch(t *testing.T) {

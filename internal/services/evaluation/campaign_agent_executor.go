@@ -19,6 +19,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zerotrustdata/ztd/internal/pkg/fanout"
@@ -87,6 +88,9 @@ type RosterDeployJoiner interface {
 	// active-fleet heartbeat reports, the same facts an initial roster member
 	// has; it never fills one in from the deploy request.
 	AwaitJoinedOperator(ctx context.Context, deploymentID string) (CampaignDataOperator, error)
+	// DeploymentEnrollmentReceipts returns the enrollment request ID and the
+	// signed embedded-Operator receipts committed for deploymentID, if any.
+	DeploymentEnrollmentReceipts(ctx context.Context, deploymentID string) (string, []*operatorv1.EventReceipt, error)
 	Close()
 }
 
@@ -221,6 +225,10 @@ type agentRun struct {
 	budget *scenarioBudget
 	// joiner watches operator_deploy launches and awaits enrolled Data Operators.
 	joiner RosterDeployJoiner
+	// deployCalls maps each watched deploymentID to its operator_deploy call ID
+	// until its embedded-Operator enrollment receipts are recorded.
+	deployMu    sync.Mutex
+	deployCalls map[string]string
 }
 
 // ExecuteAssignment runs one homogeneous assignment to a terminal result. A
@@ -680,15 +688,16 @@ func (e *CampaignAgentExecutor) newRun(req AssignmentExecutionRequest) (*agentRu
 		return nil, assignmentExecutionError(fmt.Sprintf("evaluation: the %s persona answers without tools", persona.DisplayName), constants.ErrEvaluationScenarioContractInvalid)
 	}
 	return &agentRun{
-		persona:    persona,
-		executor:   e,
-		req:        req,
-		designated: designated,
-		variants:   resolved,
-		variant:    variant,
-		registry:   binding.ModelRegistry,
-		held:       held,
-		tools:      tools,
+		persona:     persona,
+		executor:    e,
+		req:         req,
+		designated:  designated,
+		variants:    resolved,
+		variant:     variant,
+		registry:    binding.ModelRegistry,
+		held:        held,
+		tools:       tools,
+		deployCalls: make(map[string]string),
 		trace: &AgentTrace{
 			InvestigationID:     investigationID,
 			HeldContext:         heldContext,
@@ -734,7 +743,7 @@ func distinctServedModelTags(variants []*evalv1.ModelVariant) []string {
 	return slices.Compact(tags)
 }
 
-func (r *agentRun) loop(ctx context.Context) error {
+func (r *agentRun) loop(ctx context.Context) (loopErr error) {
 	opening, err := r.conversation()
 	if err != nil {
 		return err
@@ -753,6 +762,9 @@ func (r *agentRun) loop(ctx context.Context) error {
 	usedFollowUps := make(map[string]bool)
 	defer func() {
 		if r.joiner != nil {
+			if err := r.recordRemainingDeployEnrollments(assignmentPersistContext(ctx)); err != nil && (loopErr == nil || errors.Is(loopErr, context.DeadlineExceeded)) {
+				loopErr = err
+			}
 			r.joiner.Close()
 			r.joiner = nil
 		}
@@ -989,6 +1001,9 @@ func (r *agentRun) joinDeployedOperators(ctx context.Context, group []AgentToolC
 		if err != nil {
 			return nil, nil, nil, assignmentExecutionError(fmt.Sprintf("evaluation: await joined operator %s (%s)", d.GetHostname(), d.GetDeploymentId()), err)
 		}
+		if err := r.recordDeployEnrollment(ctx, group[0].CallID, d.GetDeploymentId(), op.OperatorID); err != nil {
+			return nil, nil, nil, assignmentExecutionError(fmt.Sprintf("evaluation: record deployment enrollment %s (%s)", d.GetHostname(), d.GetDeploymentId()), err)
+		}
 		for _, existing := range r.trace.Roster {
 			if existing.Runtime.OperatorID == op.OperatorID {
 				return nil, nil, nil, assignmentExecutionError("evaluation: joined operator already in roster", fmt.Errorf("%w: %s", constants.ErrHarnessRosterDuplicate, op.OperatorID))
@@ -1039,6 +1054,70 @@ func (r *agentRun) joinDeployedOperators(ctx context.Context, group []AgentToolC
 		updates = append(updates, agentTextMessage(operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER, renderRosterUpdateMessage(newMember)))
 	}
 	return members, joins, updates, nil
+}
+
+func (r *agentRun) trackDeployCall(deploymentID, callID string) {
+	r.deployMu.Lock()
+	defer r.deployMu.Unlock()
+	if r.deployCalls == nil {
+		r.deployCalls = make(map[string]string)
+	}
+	r.deployCalls[deploymentID] = callID
+}
+
+func (r *agentRun) untrackDeployCall(deploymentID string) {
+	r.deployMu.Lock()
+	defer r.deployMu.Unlock()
+	delete(r.deployCalls, deploymentID)
+}
+
+func (r *agentRun) recordDeployEnrollment(ctx context.Context, callID, deploymentID, operatorID string) error {
+	r.untrackDeployCall(deploymentID)
+	if r.joiner == nil || !r.trace.HasMember(string(constants.DocIDEmbeddedOperator)) {
+		return nil
+	}
+	requestID, receipts, err := r.joiner.DeploymentEnrollmentReceipts(ctx, deploymentID)
+	if err != nil {
+		return err
+	}
+	if requestID == "" || len(receipts) == 0 {
+		return nil
+	}
+	wrapped := make([]AgentTraceReceipt, 0, len(receipts))
+	for _, receipt := range receipts {
+		if receipt != nil {
+			wrapped = append(wrapped, AgentTraceReceipt{EventReceipt: receipt})
+		}
+	}
+	if len(wrapped) == 0 {
+		return nil
+	}
+	r.trace.DeployEnrollments = append(r.trace.DeployEnrollments, AgentTraceDeployEnrollment{
+		CallID:       callID,
+		DeploymentID: deploymentID,
+		RequestID:    requestID,
+		OperatorID:   operatorID,
+		Receipts:     wrapped,
+	})
+	return nil
+}
+
+func (r *agentRun) recordRemainingDeployEnrollments(ctx context.Context) error {
+	r.deployMu.Lock()
+	snapshot := make(map[string]string, len(r.deployCalls))
+	for depID, callID := range r.deployCalls {
+		snapshot[depID] = callID
+	}
+	r.deployMu.Unlock()
+	if r.joiner == nil || len(snapshot) == 0 || !r.trace.HasMember(string(constants.DocIDEmbeddedOperator)) {
+		return nil
+	}
+	for _, deploymentID := range slices.Sorted(maps.Keys(snapshot)) {
+		if err := r.recordDeployEnrollment(ctx, snapshot[deploymentID], deploymentID, ""); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // agentAssistantMessage builds the live continuation after every tool call has
@@ -1757,9 +1836,11 @@ func (r *agentRun) runNativeMCPTool(ctx context.Context, record AgentToolCall, m
 	record.ActionType = string(action)
 	if deployReq != nil {
 		for i := range deployReq.GetHostnames() {
-			if err := r.joiner.WatchDeployment(ctx, operatordeploy.DeploymentIDForExecution(record.CallID, i)); err != nil {
+			deploymentID := operatordeploy.DeploymentIDForExecution(record.CallID, i)
+			if err := r.joiner.WatchDeployment(ctx, deploymentID); err != nil {
 				return AgentToolCall{}, 0, fmt.Errorf("evaluation: watch operator deployment: %w", err)
 			}
+			r.trackDeployCall(deploymentID, record.CallID)
 		}
 	}
 	dispatched, wait, denied, err := r.dispatch(ctx, &record, target, action, resource, payload)

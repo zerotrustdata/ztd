@@ -19,6 +19,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/operatorcapability"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
@@ -44,6 +45,39 @@ func (c *Client) GetEventReceipt(ctx context.Context, transactionID string, pers
 		return nil, body, fmt.Errorf("decode canonical event receipt: %w", err)
 	}
 	return receipt, body, nil
+}
+
+// GetPlatformEnrollmentReceipts fetches the signed embedded-Operator receipts
+// committed for one platform enrollment request.
+func (c *Client) GetPlatformEnrollmentReceipts(ctx context.Context, requestID string, persona ...Persona) ([]*operatorv1.EventReceipt, error) {
+	p := c.auditorPersona()
+	if len(persona) > 0 {
+		p = persona[0]
+	}
+	u := c.cfg.MTLSBaseURL + constants.APIPaths.AuthPlatformEnrollmentReceipts + "?request_id=" + url.QueryEscape(requestID)
+	status, body, err := c.do(ctx, p, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	if status == http.StatusNotFound {
+		return nil, nil
+	}
+	if status >= 400 {
+		return nil, fmt.Errorf("gateway returned status %d for enrollment request %s: %s", status, requestID, string(body))
+	}
+	var payload models.PlatformEnrollmentReceiptsResponse
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, fmt.Errorf("decode platform enrollment receipts response: %w", err)
+	}
+	out := make([]*operatorv1.EventReceipt, 0, len(payload.Receipts))
+	for _, raw := range payload.Receipts {
+		receipt := &operatorv1.EventReceipt{}
+		if err := (protojson.UnmarshalOptions{DiscardUnknown: false}).Unmarshal(raw, receipt); err != nil {
+			return nil, fmt.Errorf("decode canonical enrollment event receipt: %w", err)
+		}
+		out = append(out, receipt)
+	}
+	return out, nil
 }
 
 // GetTrustedSignerPublicKey fetches the Ed25519 public key for a governance

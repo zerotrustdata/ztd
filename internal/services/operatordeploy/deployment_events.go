@@ -158,6 +158,14 @@ func (w *DeploymentWatch) SetRequest(requestID string) {
 	}
 }
 
+// RequestID returns the pending enrollment request ID announced for this launch,
+// or "" if none has been announced yet.
+func (w *DeploymentWatch) RequestID() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.requestID
+}
+
 // SetReadiness records the Operator session ID and status announced for this launch.
 func (w *DeploymentWatch) SetReadiness(sessionID string, status constants.OperatorStatus) {
 	w.mu.Lock()

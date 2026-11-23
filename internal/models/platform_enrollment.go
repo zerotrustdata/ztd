@@ -637,3 +637,10 @@ func (r PlatformEnrollmentRequest) ValidateStoredIdentity() error {
 	}
 	return nil
 }
+
+// PlatformEnrollmentReceiptsResponse returns the canonical signed EventReceipts
+// recorded on the embedded Operator for one platform enrollment request.
+type PlatformEnrollmentReceiptsResponse struct {
+	RequestID string            `json:"request_id"`
+	Receipts  []json.RawMessage `json:"receipts"`
+}

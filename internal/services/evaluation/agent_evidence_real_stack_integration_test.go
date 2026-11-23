@@ -202,6 +202,9 @@ type realStackOptions struct {
 	// deployTargetHostname configures a local deploy target on EvalStack for
 	// operator_deploy tests without SSH.
 	deployTargetHostname string
+	// embeddedDataOperator includes the Gateway's embedded-operator as roster [1]
+	// alongside outbound Data Operators.
+	embeddedDataOperator bool
 }
 
 // realStackAgentRun is a campaign initialized on the real eval stack, with the
@@ -252,10 +255,14 @@ func triageAnswer(complexity, intent, posture, summary string) string {
 func newRealStackAgentRun(t *testing.T, opts realStackOptions) *realStackAgentRun {
 	t.Helper()
 	ctx := t.Context()
+	stackDataOperators := opts.dataOperators
+	if opts.embeddedDataOperator && stackDataOperators > 1 {
+		stackDataOperators--
+	}
 	stack := fixtures.NewEvalStack(t, fixtures.EvalStackOptions{
 		Posture: opts.posture, Replies: opts.replies, SharedRuntime: opts.shared,
 		Provenance: true, ModelTags: opts.modelTags, BindConsensus: opts.bindConsensus,
-		DataOperators: opts.dataOperators, DeployTargetHostname: opts.deployTargetHostname,
+		DataOperators: stackDataOperators, DeployTargetHostname: opts.deployTargetHostname,
 	})
 
 	logger := testutil.NewTestLogger()
@@ -301,6 +308,9 @@ func newRealStackAgentRun(t *testing.T, opts realStackOptions) *realStackAgentRu
 	operators, _, err := gateway.ListOperators(ctx)
 	require.NoError(t, err)
 	fleet := evaluation.DataFleetSelection{OperatorIDs: []string{dataWorkload.OperatorID}}
+	if opts.embeddedDataOperator {
+		fleet.OperatorIDs = []string{string(constants.DocIDEmbeddedOperator), dataWorkload.OperatorID}
+	}
 	for _, member := range stack.Fleet[1:] {
 		workload, err := member.Workload()
 		require.NoError(t, err)

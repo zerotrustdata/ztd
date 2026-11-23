@@ -47,9 +47,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
 // platformEnrollmentRouterEnv bundles the services needed by the
@@ -774,6 +776,7 @@ func TestPlatformEnrollmentRouter_MethodEnforcement(t *testing.T) {
 		{"enrolled rejects POST", constants.APIPaths.AuthPlatformEnrollmentEnrolled, http.MethodPost},
 		{"decision rejects GET", constants.APIPaths.AuthPlatformEnrollmentDecision, http.MethodGet},
 		{"revoke rejects GET", constants.APIPaths.AuthPlatformEnrollmentRevoke, http.MethodGet},
+		{"receipts rejects POST", constants.APIPaths.AuthPlatformEnrollmentReceipts, http.MethodPost},
 	}
 
 	for _, tc := range cases {
@@ -916,4 +919,41 @@ func TestPlatformEnrollmentRouter_BatchDecisionAuthorizationAndAtomicResult(t *t
 			}
 		})
 	}
+}
+
+func TestPlatformEnrollmentRouter_ReceiptsEndpointReturnsAllEnrollmentReceiptsForOwner(t *testing.T) {
+	env := setupPlatformEnrollmentRouterEnv(t)
+	operatorCSR, operatorKey, cliCSR, cliKey := generateOperatorCSRsAndKeys(t)
+	requestID, token, approved := createAndApproveRequest(t, env.testEnv,
+		models.PlatformComponentOperator, "operator-receipts", "operator-receipts.local",
+		"", operatorCSR, cliCSR)
+	_, err := env.enrollSvc.Complete(t.Context(), token, models.PlatformEnrollmentProofs{
+		Operator: signCompletionTranscript(t, approved, operatorKey),
+		CLI:      signCompletionTranscript(t, approved, cliKey),
+	})
+	require.NoError(t, err)
+
+	req := httptest.NewRequest(http.MethodGet, constants.APIPaths.AuthPlatformEnrollmentReceipts+"?request_id="+url.QueryEscape(requestID), nil)
+	req.AddCookie(createWebSessionCookie(t, env, env.ownerID))
+	rr := httptest.NewRecorder()
+	env.httpsRouter.ServeHTTP(rr, req)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+
+	var resp models.PlatformEnrollmentReceiptsResponse
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &resp))
+	assert.Equal(t, requestID, resp.RequestID)
+	require.Len(t, resp.Receipts, 4)
+	actions := make([]string, len(resp.Receipts))
+	for i, raw := range resp.Receipts {
+		receipt := &operatorv1.EventReceipt{}
+		require.NoError(t, (protojson.UnmarshalOptions{DiscardUnknown: false}).Unmarshal(raw, receipt))
+		actions[i] = receipt.GetActionType()
+		assert.Equal(t, string(constants.DocIDEmbeddedOperator), receipt.GetDeterministicStageEvidence()[0].GetOperatorId())
+	}
+	assert.Equal(t, []string{
+		string(constants.ActionTypePlatformEnrollmentCreate),
+		string(constants.ActionTypePlatformEnrollmentDecide),
+		string(constants.ActionTypePlatformEnrollmentIssue),
+		string(constants.ActionTypePlatformEnrollmentCreateSession),
+	}, actions)
 }

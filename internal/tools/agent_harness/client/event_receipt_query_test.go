@@ -13,6 +13,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -23,6 +24,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/tools/agent_harness/config"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
@@ -80,6 +82,35 @@ func TestGetEventReceiptReturnsNilForMissingTransaction(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Nil(t, receipt)
+}
+
+func TestGetPlatformEnrollmentReceiptsDecodesCanonicalReceipts(t *testing.T) {
+	expected := &operatorv1.EventReceipt{
+		TransactionId: "tx-create", TransactionHash: "hash-create", ActionType: string(constants.ActionTypePlatformEnrollmentCreate),
+		SignerKeyId: "signer-1", Signature: "sig-1",
+	}
+	rawReceipt, err := protojson.Marshal(expected)
+	require.NoError(t, err)
+	body, err := json.Marshal(models.PlatformEnrollmentReceiptsResponse{
+		RequestID: "req-1",
+		Receipts:  []json.RawMessage{rawReceipt},
+	})
+	require.NoError(t, err)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, constants.APIPaths.AuthPlatformEnrollmentReceipts, r.URL.Path)
+		assert.Equal(t, "req-1", r.URL.Query().Get("request_id"))
+		_, writeErr := w.Write(body)
+		assert.NoError(t, writeErr)
+	}))
+	defer server.Close()
+	client, err := New(config.Config{MTLSBaseURL: server.URL})
+	require.NoError(t, err)
+
+	receipts, err := client.GetPlatformEnrollmentReceipts(context.Background(), "req-1")
+	require.NoError(t, err)
+	require.Len(t, receipts, 1)
+	assert.Equal(t, "tx-create", receipts[0].GetTransactionId())
 }
 
 func TestGetTrustedSignerPublicKeyValidatesGatewayResponse(t *testing.T) {

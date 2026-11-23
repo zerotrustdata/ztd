@@ -1285,6 +1285,21 @@ func (s *PlatformEnrollmentService) loadByTokenHash(ctx context.Context, tokenHa
 	return &req, nil
 }
 
+// GetRequest returns the stored platform enrollment request for requestID.
+func (s *PlatformEnrollmentService) GetRequest(ctx context.Context, requestID string) (*models.PlatformEnrollmentRequest, error) {
+	if strings.TrimSpace(requestID) == "" {
+		return nil, constants.ErrPlatformEnrollmentRequestIDRequired
+	}
+	req, err := s.loadByID(ctx, requestID)
+	if err != nil {
+		return nil, err
+	}
+	if req == nil {
+		return nil, constants.ErrPlatformEnrollmentRequestNotFound
+	}
+	return req, nil
+}
+
 // loadByID loads a request by its request ID (the document ID).
 func (s *PlatformEnrollmentService) loadByID(ctx context.Context, requestID string) (*models.PlatformEnrollmentRequest, error) {
 	doc, err := s.db.DocGet(ctx, platformEnrollmentCollectionName(), requestID)

@@ -45,9 +45,10 @@ type GatewayDeployJoiner struct {
 	boundSessions func(ctx context.Context) ([]string, error)
 	bindSessions  func(ctx context.Context, operatorSessionIDs []string) error
 
-	mu      sync.Mutex
-	watches map[string]*operatordeploy.DeploymentWatch
-	bindMu  sync.Mutex
+	mu         sync.Mutex
+	watches    map[string]*operatordeploy.DeploymentWatch
+	requestIDs map[string]string
+	bindMu     sync.Mutex
 }
 
 // NewGatewayDeployJoiner connects to the Gateway CLI SSE stream and returns a
@@ -67,6 +68,7 @@ func NewGatewayDeployJoiner(ctx context.Context, cfg GatewayDeployJoinerConfig) 
 		boundSessions: cfg.BoundSessions,
 		bindSessions:  cfg.BindSessions,
 		watches:       make(map[string]*operatordeploy.DeploymentWatch),
+		requestIDs:    make(map[string]string),
 	}, nil
 }
 
@@ -82,12 +84,41 @@ func (j *GatewayDeployJoiner) WatchDeployment(_ context.Context, deploymentID st
 	return nil
 }
 
-// forget releases deploymentID's watch.
+// forget releases deploymentID's watch after preserving any announced
+// enrollment request ID.
 func (j *GatewayDeployJoiner) forget(deploymentID string) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	if w := j.watches[deploymentID]; w != nil {
+		if reqID := w.RequestID(); reqID != "" {
+			j.requestIDs[deploymentID] = reqID
+		}
+	}
 	delete(j.watches, deploymentID)
 	j.events.Unwatch(deploymentID)
+}
+
+// DeploymentEnrollmentReceipts returns the enrollment request ID and the signed
+// embedded-Operator receipts committed for deploymentID, if an enrollment
+// request was announced for it.
+func (j *GatewayDeployJoiner) DeploymentEnrollmentReceipts(ctx context.Context, deploymentID string) (string, []*operatorv1.EventReceipt, error) {
+	j.mu.Lock()
+	var requestID string
+	if w := j.watches[deploymentID]; w != nil {
+		requestID = w.RequestID()
+	}
+	if requestID == "" {
+		requestID = j.requestIDs[deploymentID]
+	}
+	j.mu.Unlock()
+	if requestID == "" {
+		return "", nil, nil
+	}
+	receipts, err := j.gatewayClient.GetPlatformEnrollmentReceipts(ctx, requestID)
+	if err != nil {
+		return requestID, nil, fmt.Errorf("evaluation: fetch enrollment receipts for deployment %s (%s): %w", deploymentID, requestID, err)
+	}
+	return requestID, receipts, nil
 }
 
 // AwaitJoinedOperator waits for the launched Operator to become active, resolves

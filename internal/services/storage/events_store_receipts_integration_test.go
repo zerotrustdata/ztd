@@ -277,3 +277,33 @@ func TestReceiptReads_LockedVaultFailsRead(t *testing.T) {
 	require.ErrorIs(t, err, constants.ErrLocalFirstEventsStoreVaultLocked)
 	assert.Nil(t, since)
 }
+
+func TestListOperatorEventReceiptsByActionTypesSince(t *testing.T) {
+	ass := newIntegrationEventsStore(t)
+	require.NoError(t, ass.CreateSession("enroll-sess", constants.SessionTypeOperator, "Enroll", "user-enroll"))
+
+	now := time.Now().UTC()
+	makeRec := func(txID, opID string, action constants.ActionType, ts time.Time) *models.EventReceiptRecord {
+		r := receiptFor(t, txID, "enroll-sess", "", ts)
+		r.OperatorID = opID
+		r.ActionType = action
+		r.EventReceipt.ActionType = string(action)
+		return r
+	}
+	require.NoError(t, ass.RecordEventReceipt(makeRec("tx-old", string(constants.DocIDEmbeddedOperator), constants.ActionTypePlatformEnrollmentCreate, now.Add(-10*time.Minute))))
+	require.NoError(t, ass.RecordEventReceipt(makeRec("tx-other-op", "outbound-1", constants.ActionTypePlatformEnrollmentCreate, now.Add(-1*time.Minute))))
+	require.NoError(t, ass.RecordEventReceipt(makeRec("tx-other-action", string(constants.DocIDEmbeddedOperator), constants.ActionTypeFsRead, now.Add(-1*time.Minute))))
+	require.NoError(t, ass.RecordEventReceipt(makeRec("tx-create", string(constants.DocIDEmbeddedOperator), constants.ActionTypePlatformEnrollmentCreate, now.Add(-30*time.Second))))
+	require.NoError(t, ass.RecordEventReceipt(makeRec("tx-decide", string(constants.DocIDEmbeddedOperator), constants.ActionTypePlatformEnrollmentDecide, now.Add(-10*time.Second))))
+
+	got, err := ass.ListOperatorEventReceiptsByActionTypesSince(
+		string(constants.DocIDEmbeddedOperator),
+		[]constants.ActionType{constants.ActionTypePlatformEnrollmentCreate, constants.ActionTypePlatformEnrollmentDecide},
+		now.Add(-2*time.Minute),
+		10,
+	)
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	assert.Equal(t, "tx-create", got[0].TransactionID)
+	assert.Equal(t, "tx-decide", got[1].TransactionID)
+}

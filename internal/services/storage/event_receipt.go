@@ -546,3 +546,40 @@ func (ass *LocalFirstEventsStore) ListEventReceiptsSince(since time.Time, limit 
 	}
 	return records, nil
 }
+
+// ListOperatorEventReceiptsByActionTypesSince returns receipts recorded by
+// operatorID for the given actionTypes at or after since, ordered oldest first.
+func (ass *LocalFirstEventsStore) ListOperatorEventReceiptsByActionTypesSince(operatorID string, actionTypes []constants.ActionType, since time.Time, limit int) ([]*models.EventReceiptRecord, error) {
+	if ass == nil || ass.db == nil {
+		return nil, constants.ErrLocalFirstEventsStoreDisabled
+	}
+	if operatorID == "" || len(actionTypes) == 0 {
+		return nil, nil
+	}
+	if limit <= 0 {
+		limit = 100
+	}
+	placeholders := make([]string, len(actionTypes))
+	args := make([]any, 0, len(actionTypes)+3)
+	args = append(args, operatorID)
+	for i, action := range actionTypes {
+		placeholders[i] = "?"
+		args = append(args, string(action))
+	}
+	args = append(args, timesvc.FormatTimestamp(since), limit)
+	query := fmt.Sprintf(`
+		SELECT %s
+		FROM events
+		WHERE event_receipt_status IS NOT NULL
+		  AND event_receipt_operator_id = ?
+		  AND event_receipt_action_type IN (%s)
+		  AND timestamp >= ?
+		ORDER BY timestamp ASC
+		LIMIT ?
+	`, eventReceiptSelectColumns, strings.Join(placeholders, ","))
+	records, err := ass.queryEventReceiptRows(query, args)
+	if err != nil {
+		return nil, fmt.Errorf("%w %v: %w", constants.ErrLocalFirstEventsStoreQueryReceiptsSinceFailed, since, err)
+	}
+	return records, nil
+}
