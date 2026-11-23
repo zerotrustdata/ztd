@@ -71,7 +71,7 @@ func TestZtdoService_Start_SuccessFlow(t *testing.T) {
 		assert.Same(t, tlsConfig, receivedTLSConfig)
 		return pubsubtest.NewMockOperatorPubSubClient(), nil
 	}
-	service, err := NewZtdoService(cfg, testutil.NewVerboseTestLogger(t), tlsConfig, newTestL2Trust(t), fileSvc, canonicalDB, factory)
+	service, err := NewZtdoService(cfg, testutil.NewVerboseTestLogger(t), tlsConfig, newTestL2Trust(t), fileSvc, canonicalDB, factory, nil)
 	require.NoError(t, err)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -113,7 +113,7 @@ func TestZtdoService_Start_RejectsInvalidInferenceEndpointBeforeConnecting(t *te
 	service, err := NewZtdoService(cfg, testutil.NewTestLogger(), newTestTLSConfig(t), newTestL2Trust(t), newTestFileSvc(t), newTestCanonicalDB(t), func(string, string, *slog.Logger, *certs.TLSConfig) (pubsub.PubSubClient, error) {
 		calls++
 		return pubsubtest.NewMockOperatorPubSubClient(), nil
-	})
+	}, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		if service.cancel != nil {
@@ -133,7 +133,7 @@ func TestZtdoService_Start_FactoryFailureStopsBeforeDependents(t *testing.T) {
 	service, err := NewZtdoService(testutil.NewTestConfig(t), testutil.NewTestLogger(), newTestTLSConfig(t), newTestL2Trust(t), newTestFileSvc(t), newTestCanonicalDB(t), func(string, string, *slog.Logger, *certs.TLSConfig) (pubsub.PubSubClient, error) {
 		calls++
 		return nil, factoryErr
-	})
+	}, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		if service.cancel != nil {

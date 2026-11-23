@@ -616,15 +616,20 @@ func newProductionCampaignAgentExecutor(in campaignAgentExecutorInputs) (evaluat
 	if err != nil {
 		return nil, fmt.Errorf("evaluation: initialize ledger sentinel: %w", err)
 	}
-	executor, err := evaluation.NewCampaignAgentExecutor(&governedInferenceDispatcher{client: appClient, cliSessionID: persona.CLISessionID}, in.Residency, evaluation.NewCommandLane(gatewayClient, persona), sentinel, in.Store, in.Deps.now, adaptNewID(in.Deps.newID))
-	if err != nil {
-		return nil, err
-	}
-	executor.WithDeployJoinerFactory(func(ctx context.Context) (evaluation.RosterDeployJoiner, error) {
-		return newProductionDeployJoiner(ctx, in, gatewayClient)
+	return evaluation.NewCampaignAgentExecutor(evaluation.CampaignAgentExecutorDeps{
+		Inference:  &governedInferenceDispatcher{client: appClient, cliSessionID: persona.CLISessionID},
+		Residency:  in.Residency,
+		Tools:      evaluation.NewCommandLane(gatewayClient, persona),
+		Sentinel:   sentinel,
+		TraceStore: in.Store,
+		Now:        in.Deps.now,
+		NewID:      adaptNewID(in.Deps.newID),
+		Logger:     slog.Default(),
+		LiveEvents: in.LiveEvents,
+		DeployJoiners: func(ctx context.Context) (evaluation.RosterDeployJoiner, error) {
+			return newProductionDeployJoiner(ctx, in, gatewayClient)
+		},
 	})
-	executor.WithLiveEvents(in.LiveEvents)
-	return executor, nil
 }
 
 func newProductionDeployJoiner(ctx context.Context, in campaignAgentExecutorInputs, gatewayClient *harnessclient.Client) (evaluation.RosterDeployJoiner, error) {

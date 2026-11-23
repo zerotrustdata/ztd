@@ -167,7 +167,7 @@ func TestExplainDeployWaitNamesTheWorkersOwnFailure(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, fileSvc.WriteFile(context.Background(), filepath.Join(constants.DeploymentDirname, constants.DeploymentStateFileOperator), data, constants.PermFilePrivate))
 
-	err = operatordeploy.ExplainDeployWait(operatordeploy.HostTransport{Local: true, LaunchID: "launch-1"}, dir, fmt.Errorf("%w: wait ended", constants.ErrOperatorDeployFailed))
+	err = operatordeploy.ExplainDeployWait(t.Context(), operatordeploy.HostTransport{Local: true, LaunchID: "launch-1"}, dir, fmt.Errorf("%w: wait ended", constants.ErrOperatorDeployFailed))
 	require.ErrorIs(t, err, constants.ErrOperatorDeployFailed)
 	assert.Contains(t, err.Error(), "HTTP 429")
 }
@@ -176,6 +176,37 @@ func TestExplainDeployWaitKeepsTheWaitErrorWhenTheWorkerRecordedNothing(t *testi
 	dir := testutil.TempDir(t)
 	waitErr := fmt.Errorf("%w: wait ended", constants.ErrOperatorDeployFailed)
 
-	err := operatordeploy.ExplainDeployWait(operatordeploy.HostTransport{Local: true, LaunchID: "launch-1"}, dir, waitErr)
+	err := operatordeploy.ExplainDeployWait(t.Context(), operatordeploy.HostTransport{Local: true, LaunchID: "launch-1"}, dir, waitErr)
 	assert.Equal(t, waitErr, err)
+}
+
+func TestDeploymentEventsSignalTheNextHeartbeatOfAnOperator(t *testing.T) {
+	events := operatordeploy.NewDeploymentEvents()
+	next, release := events.NextHeartbeat("operator-1")
+	defer release()
+	other, releaseOther := events.NextHeartbeat("operator-2")
+	defer releaseOther()
+
+	events.Handle("", pushFrame(t, string(constants.EventOperatorHeartbeatReceived),
+		models.OperatorHeartbeatReceivedPayload{OperatorID: "operator-1", LastHeartbeatAt: time.Now().UTC()}))
+	select {
+	case <-next:
+	default:
+		t.Fatal("the named Operator's heartbeat signals its waiter")
+	}
+	select {
+	case <-other:
+		t.Fatal("another Operator's heartbeat does not signal")
+	default:
+	}
+
+	again, releaseAgain := events.NextHeartbeat("operator-1")
+	releaseAgain()
+	events.Handle("", pushFrame(t, string(constants.EventOperatorHeartbeatReceived),
+		models.OperatorHeartbeatReceivedPayload{OperatorID: "operator-1", LastHeartbeatAt: time.Now().UTC()}))
+	select {
+	case <-again:
+		t.Fatal("a released waiter is never signalled")
+	default:
+	}
 }

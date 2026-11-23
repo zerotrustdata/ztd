@@ -31,6 +31,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pkg/fanout"
 	sshpkg "github.com/zerotrustdata/ztd/internal/pkg/ssh"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/uuid"
@@ -51,10 +52,6 @@ const (
 	// and an announced command subscription at once.
 	ApprovalWindow = 256
 )
-
-// DefaultEnrollTimeout bounds how long deploy waits for the Gateway to announce
-// one worker's pending request. Exposed as a var so tests can shorten it.
-var DefaultEnrollTimeout = 30 * time.Second
 
 // DeploymentIDForExecution returns the deterministic RFC 4122 v5 UUID used
 // as --deployment-id for the hostIndex-th target of one governed deploy call.
@@ -548,8 +545,10 @@ type StageOptions struct {
 	PreflightFunc    func(ctx context.Context, args []string) error
 	ReadFingerprints bool
 	Events           DeploymentWatcher
-	EnrollTimeout    time.Duration
-	LaunchIDFunc     func() (string, error)
+	// EnrollTimeout bounds the wait for each worker's pending request when
+	// Events is set; it is required then (constants.OperatorDeployEnrollTimeout
+	// is the CLI's).
+	EnrollTimeout time.Duration
 }
 
 // DeployOperatorResult is one buffered worker deployment outcome.
@@ -560,9 +559,10 @@ type DeployOperatorResult struct {
 	Err    error
 }
 
-// ExplainDeployWait adds what the worker itself recorded to a failed wait.
-func ExplainDeployWait(target DeployTarget, dir string, waitErr error) error {
-	ctx, cancel := context.WithTimeout(context.Background(), DiagnoseTimeout)
+// ExplainDeployWait adds what the worker itself recorded to a failed wait. The
+// read is bounded by DiagnoseTimeout within the caller's context.
+func ExplainDeployWait(ctx context.Context, target DeployTarget, dir string, waitErr error) error {
+	ctx, cancel := context.WithTimeout(ctx, DiagnoseTimeout)
 	defer cancel()
 	state, err := target.ReadDeploymentState(ctx, dir)
 	switch {
@@ -574,16 +574,17 @@ func ExplainDeployWait(target DeployTarget, dir string, waitErr error) error {
 	return waitErr
 }
 
-// AwaitStaged waits for the Gateway to announce the worker's pending request.
+// AwaitStaged waits up to timeout for the Gateway to announce the worker's
+// pending request. A wait with no timeout fails closed.
 func AwaitStaged(ctx context.Context, watch *DeploymentWatch, target DeployTarget, dir string, timeout time.Duration) (string, error) {
 	if timeout <= 0 {
-		timeout = DefaultEnrollTimeout
+		return "", fmt.Errorf("await staged request in %s: enroll timeout: %w", dir, constants.ErrMissingRequiredField)
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	requestID, err := watch.AwaitStaged(ctx)
+	requestID, err := watch.AwaitStaged(waitCtx)
 	if err != nil {
-		return "", fmt.Errorf("await staged request in %s: %w", dir, ExplainDeployWait(target, dir, err))
+		return "", fmt.Errorf("await staged request in %s: %w", dir, ExplainDeployWait(ctx, target, dir, err))
 	}
 	return requestID, nil
 }
@@ -619,8 +620,9 @@ func OperatorDeployDirs(remoteDir string, count int) []string {
 }
 
 // OperatorDeployArgsForDir expands {host}, {dir}, and {name} and assigns
-// deterministic capability IDs when omitted.
-func OperatorDeployArgsForDir(args []string, host, dir string) []string {
+// deterministic capability IDs when omitted. An invalid --capabilities value
+// is an error.
+func OperatorDeployArgsForDir(args []string, host, dir string) ([]string, error) {
 	replace := strings.NewReplacer("{host}", host, "{dir}", dir, "{name}", filepath.Base(dir))
 	result := make([]string, 0, len(args)+2)
 	flags := make(map[string]string)
@@ -633,7 +635,9 @@ func OperatorDeployArgsForDir(args []string, host, dir string) []string {
 	digest := sha256.Sum256([]byte(host + "\x00" + dir))
 	var capabilities constants.OperatorCapabilities
 	if value := flags["--capabilities"]; value != "" {
-		_ = capabilities.Set(value)
+		if err := capabilities.Set(value); err != nil {
+			return nil, fmt.Errorf("operator deploy: --capabilities %q: %w", value, err)
+		}
 	}
 	for capability, id := range map[constants.OperatorCapability]string{
 		constants.OperatorCapabilityProvenance: "--provenance-operator-id",
@@ -643,16 +647,20 @@ func OperatorDeployArgsForDir(args []string, host, dir string) []string {
 			result = append(result, fmt.Sprintf("%s=operator-%x", id, digest[:16]))
 		}
 	}
-	return result
+	return result, nil
 }
 
-// DeployOperator installs the binary into dir on one host and, with Background,
-// starts the worker there and awaits staging if an event watcher is set.
-func DeployOperator(ctx context.Context, out io.Writer, s HostTransport, sourceBinary, dir string, opts StageOptions) (DeployedOperator, error) {
+// DeployOperator installs the binary into launch.Dir on one host and, with
+// Background, starts the worker there under launch.LaunchID and awaits staging
+// if an event watcher is set. A launch without an ID fails closed.
+func DeployOperator(ctx context.Context, out io.Writer, s HostTransport, sourceBinary string, launch OperatorLaunch, opts StageOptions) (DeployedOperator, error) {
 	if out == nil {
 		out = io.Discard
 	}
-	absDir, err := s.PrepareDir(ctx, dir)
+	if launch.LaunchID == "" {
+		return DeployedOperator{}, fmt.Errorf("%w: %s:%s has no deployment launch ID", constants.ErrOperatorDeployFailed, s.Host, launch.Dir)
+	}
+	absDir, err := s.PrepareDir(ctx, launch.Dir)
 	if err != nil {
 		return DeployedOperator{}, err
 	}
@@ -661,15 +669,11 @@ func DeployOperator(ctx context.Context, out io.Writer, s HostTransport, sourceB
 			return DeployedOperator{}, err
 		}
 	}
-	startArgs := OperatorDeployArgsForDir(opts.StartArgs, s.Host, absDir)
-	if opts.LaunchIDFunc != nil {
-		s.LaunchID, err = opts.LaunchIDFunc()
-	} else {
-		s.LaunchID, err = uuid.NewString()
-	}
+	startArgs, err := OperatorDeployArgsForDir(opts.StartArgs, s.Host, absDir)
 	if err != nil {
-		return DeployedOperator{}, fmt.Errorf("deployment launch identity: %w", err)
+		return DeployedOperator{}, err
 	}
+	s.LaunchID = launch.LaunchID
 	startArgs = append(startArgs, "--deployment-id="+s.LaunchID)
 	op := DeployedOperator{Target: s, Dir: absDir, LaunchID: s.LaunchID}
 	if !opts.Background {
@@ -698,32 +702,33 @@ func DeployOperator(ctx context.Context, out io.Writer, s HostTransport, sourceB
 	return op, nil
 }
 
-// DeployOperatorBatch stages and starts dirs concurrently up to parallel workers.
-func DeployOperatorBatch(ctx context.Context, host HostTransport, source string, dirs []string, opts StageOptions, parallel int) <-chan DeployOperatorResult {
-	jobs := make(chan string)
-	results := make(chan DeployOperatorResult)
-	var workers sync.WaitGroup
-	for i := 0; i < min(parallel, len(dirs)); i++ {
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
-			for dir := range jobs {
-				var output bytes.Buffer
-				op, err := DeployOperator(ctx, &output, host, source, dir, opts)
-				results <- DeployOperatorResult{Op: op, Dir: dir, Output: output.String(), Err: err}
-			}
-		}()
-	}
-	go func() {
-		defer close(jobs)
-		for _, dir := range dirs {
-			select {
-			case jobs <- dir:
-			case <-ctx.Done():
-				return
-			}
+// OperatorLaunch is one Operator to stage on a host: its working directory
+// and the deployment launch ID it starts under.
+type OperatorLaunch struct {
+	Dir      string
+	LaunchID string
+}
+
+// DeployOperatorBatch stages and starts launches on one host with at most
+// parallel in flight, through the shared bounded pool (fanout.Run). report
+// receives each launch's result as it completes, one at a time, so output
+// streams per directory. The results are returned in launch order. A launch
+// not yet started when ctx ends fails with ctx's error.
+func DeployOperatorBatch(ctx context.Context, host HostTransport, source string, launches []OperatorLaunch, opts StageOptions, parallel int, report func(DeployOperatorResult)) []DeployOperatorResult {
+	var reportMu sync.Mutex
+	return fanout.Run(len(launches), parallel, func(i int) DeployOperatorResult {
+		launch := launches[i]
+		result := DeployOperatorResult{Dir: launch.Dir}
+		if err := ctx.Err(); err != nil {
+			result.Err = err
+		} else {
+			var output bytes.Buffer
+			result.Op, result.Err = DeployOperator(ctx, &output, host, source, launch, opts)
+			result.Output = output.String()
 		}
-	}()
-	go func() { workers.Wait(); close(results) }()
-	return results
+		reportMu.Lock()
+		defer reportMu.Unlock()
+		report(result)
+		return result
+	})
 }

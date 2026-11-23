@@ -15,14 +15,15 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/zerotrustdata/ztd/internal/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/operatordeploy"
 	"github.com/zerotrustdata/ztd/internal/services/storage/storagetest"
 	"github.com/zerotrustdata/ztd/internal/testutil"
@@ -36,16 +37,21 @@ func TestNewOperatorDeployService_Validation(t *testing.T) {
 	results := &mockResultsPublisher{}
 	eventsStore := storagetest.NewTestEventsStore(t)
 
-	_, err := NewOperatorDeployService(nil, logger, results, config.OperatorDeployConfig{}, nil, eventsStore)
+	files := deployTestFiles(t)
+
+	_, err := NewOperatorDeployService(nil, logger, results, files, nil, nil, eventsStore)
 	require.ErrorIs(t, err, constants.ErrMissingRequiredField)
 
-	_, err = NewOperatorDeployService(cfg, nil, results, config.OperatorDeployConfig{}, nil, eventsStore)
+	_, err = NewOperatorDeployService(cfg, nil, results, files, nil, nil, eventsStore)
 	require.ErrorIs(t, err, constants.ErrMissingRequiredField)
 
-	_, err = NewOperatorDeployService(cfg, logger, nil, config.OperatorDeployConfig{}, nil, eventsStore)
+	_, err = NewOperatorDeployService(cfg, logger, nil, files, nil, nil, eventsStore)
 	require.ErrorIs(t, err, constants.ErrPubSubResultsPublisher)
 
-	_, err = NewOperatorDeployService(cfg, logger, results, config.OperatorDeployConfig{}, nil, nil)
+	_, err = NewOperatorDeployService(cfg, logger, results, nil, nil, nil, eventsStore)
+	require.ErrorIs(t, err, constants.ErrFileServiceInit)
+
+	_, err = NewOperatorDeployService(cfg, logger, results, files, nil, nil, nil)
 	require.ErrorIs(t, err, constants.ErrLocalFirstEventsStoreRequired)
 }
 
@@ -66,7 +72,7 @@ func TestOperatorDeployService_HandleDeployRequest_LocalOverridesAndDeterministi
 
 	hostADir := testutil.TempDir(t)
 	hostBDir := testutil.TempDir(t)
-	overrides := map[string]operatordeploy.LocalTargetOverride{
+	overrides := operatordeploy.LocalTargets{
 		"host-a": {
 			DestDir: hostADir,
 			StartFunc: func(_ context.Context, dir, binary string, args []string) (int, error) {
@@ -92,7 +98,8 @@ func TestOperatorDeployService_HandleDeployRequest_LocalOverridesAndDeterministi
 		cfg,
 		testutil.NewTestLogger(),
 		results,
-		config.OperatorDeployConfig{LocalOverrides: overrides},
+		deployTestFiles(t),
+		overrides,
 		nil,
 		storagetest.NewTestEventsStore(t),
 	)
@@ -153,12 +160,13 @@ func TestOperatorDeployService_HandleDeployRequest_LocalOverridesAndDeterministi
 }
 
 type fakeRemoteDeployClient struct {
-	host      string
-	dialErr   error
-	startErr  error
-	closed    bool
-	mu        sync.Mutex
-	startArgs []string
+	host       string
+	dialErr    error
+	startErr   error
+	prepareErr error
+	closed     bool
+	mu         sync.Mutex
+	startArgs  []string
 }
 
 func (f *fakeRemoteDeployClient) IsWSL() bool { return false }
@@ -170,6 +178,9 @@ func (f *fakeRemoteDeployClient) UploadBinary(_ context.Context, _, remoteDir st
 func (f *fakeRemoteDeployClient) ExecuteAgent(_ context.Context, req models.DeployHostRequest) (models.DeployHostResponse, error) {
 	switch req.Action {
 	case models.DeployHostActionPrepare:
+		if f.prepareErr != nil {
+			return models.DeployHostResponse{Success: false, Error: f.prepareErr.Error()}, f.prepareErr
+		}
 		return models.DeployHostResponse{Success: true, ResolvedDirs: []string{"/opt/ztd/op"}}, nil
 	case models.DeployHostActionLink:
 		return models.DeployHostResponse{Success: true}, nil
@@ -197,9 +208,6 @@ func TestOperatorDeployService_HandleDeployRequest_RemoteAndFailure(t *testing.T
 	cfg.HTTPPort = 8080
 	cfg.HTTPSPort = 8443
 
-	sourceBin := filepath.Join(testutil.TempDir(t), "ztd")
-	// Use a small dummy file as sourceBinary so UploadBinary's os.Executable isn't required.
-
 	t.Run("remote success", func(t *testing.T) {
 		client := &fakeRemoteDeployClient{host: "worker-1"}
 		results := &mockResultsPublisher{}
@@ -207,10 +215,8 @@ func TestOperatorDeployService_HandleDeployRequest_RemoteAndFailure(t *testing.T
 			cfg,
 			testutil.NewTestLogger(),
 			results,
-			config.OperatorDeployConfig{
-				SourceBinary: sourceBin,
-				Capabilities: constants.OperatorCapabilities{constants.OperatorCapabilityData, constants.OperatorCapabilityObserver},
-			},
+			deployTestFiles(t),
+			nil,
 			func(_ context.Context, host string, _ int, _ string) (operatordeploy.RemoteDeployClient, error) {
 				assert.Equal(t, "worker-1", host)
 				return client, nil
@@ -233,7 +239,7 @@ func TestOperatorDeployService_HandleDeployRequest_RemoteAndFailure(t *testing.T
 		assert.Equal(t, operatorv1.ExecutionStatus_EXECUTION_STATUS_COMPLETED, res.GetStatus())
 		require.Len(t, res.GetDeployments(), 1)
 		assert.Equal(t, "/opt/ztd/op", res.Deployments[0].WorkingDir)
-		assert.Contains(t, client.startArgs, "--capabilities=data,observer")
+		assert.Contains(t, client.startArgs, "--capabilities=data")
 	})
 
 	t.Run("remote partial failure publishes failed result and returns error", func(t *testing.T) {
@@ -243,7 +249,8 @@ func TestOperatorDeployService_HandleDeployRequest_RemoteAndFailure(t *testing.T
 			cfg,
 			testutil.NewTestLogger(),
 			results,
-			config.OperatorDeployConfig{SourceBinary: sourceBin},
+			deployTestFiles(t),
+			nil,
 			func(_ context.Context, host string, _ int, _ string) (operatordeploy.RemoteDeployClient, error) {
 				if host == "worker-bad" {
 					return nil, errors.New("ssh dial refused")
@@ -280,7 +287,8 @@ func TestOperatorDeployService_HandleDeployRequest_RemoteAndFailure(t *testing.T
 			cfg,
 			testutil.NewTestLogger(),
 			results,
-			config.OperatorDeployConfig{},
+			deployTestFiles(t),
+			nil,
 			nil,
 			storagetest.NewTestEventsStore(t),
 		)
@@ -298,4 +306,102 @@ func TestOperatorDeployService_HandleDeployRequest_RemoteAndFailure(t *testing.T
 		assert.Equal(t, operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED, results.operatorDeployResults[0].GetStatus())
 		assert.Equal(t, operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED, results.operatorDeployResults[1].GetStatus())
 	})
+}
+
+// deployTestFiles is the executing runtime's file service for one test.
+func deployTestFiles(t *testing.T) fs.RuntimeFileService {
+	t.Helper()
+	files, err := fs.NewRuntimeFileService(testutil.TempDir(t), testutil.NewTestLogger())
+	require.NoError(t, err)
+	return files
+}
+
+func deployRequestMessage(t *testing.T, executionID string, hostnames ...string) *PubSubCommandMessage {
+	t.Helper()
+	return &PubSubCommandMessage{
+		ID:                "tx-" + executionID,
+		EventType:         constants.EventOperatorDeployRequested,
+		OperatorSessionID: "sess-1",
+		Payload:           mustMarshalProto(t, &operatorv1.OperatorDeployRequested{ExecutionId: executionID, Hostnames: hostnames}),
+	}
+}
+
+func TestOperatorDeployService_LaunchIDsFollowHostPosition(t *testing.T) {
+	cfg := testutil.NewTestConfig(t)
+	cfg.Endpoint = "gw.example.internal"
+	clients := map[string]*fakeRemoteDeployClient{
+		"worker-0": {host: "worker-0", prepareErr: errors.New("disk full")},
+		"worker-1": {host: "worker-1"},
+		"worker-2": {host: "worker-2"},
+	}
+	results := &mockResultsPublisher{}
+	svc, err := NewOperatorDeployService(cfg, testutil.NewTestLogger(), results, deployTestFiles(t), nil,
+		func(_ context.Context, host string, _ int, _ string) (operatordeploy.RemoteDeployClient, error) {
+			return clients[host], nil
+		}, storagetest.NewTestEventsStore(t))
+	require.NoError(t, err)
+
+	_, err = svc.HandleDeployRequest(t.Context(), deployRequestMessage(t, "exec-ids", "worker-0", "worker-1", "worker-2"))
+	require.ErrorIs(t, err, constants.ErrOperatorDeployFailed)
+	require.Len(t, results.operatorDeployResults, 1)
+	deployments := results.operatorDeployResults[0].GetDeployments()
+	require.Len(t, deployments, 3)
+	assert.False(t, deployments[0].GetSuccess())
+	seen := map[string]bool{}
+	for i, deployment := range deployments {
+		want := operatordeploy.DeploymentIDForExecution("exec-ids", i)
+		assert.Equal(t, want, deployment.GetDeploymentId(), "host %d reports its own position's ID", i)
+		assert.False(t, seen[deployment.GetDeploymentId()], "no two hosts share a deployment ID")
+		seen[deployment.GetDeploymentId()] = true
+	}
+	assert.Contains(t, clients["worker-1"].startArgs, "--deployment-id="+operatordeploy.DeploymentIDForExecution("exec-ids", 1))
+	assert.Contains(t, clients["worker-2"].startArgs, "--deployment-id="+operatordeploy.DeploymentIDForExecution("exec-ids", 2))
+}
+
+func TestOperatorDeployService_BoundsTheRunByHostCount(t *testing.T) {
+	cfg := testutil.NewTestConfig(t)
+	cfg.Endpoint = "gw.example.internal"
+	var deadlines []time.Time
+	svc, err := NewOperatorDeployService(cfg, testutil.NewTestLogger(), &mockResultsPublisher{}, deployTestFiles(t), nil,
+		func(ctx context.Context, host string, _ int, _ string) (operatordeploy.RemoteDeployClient, error) {
+			deadline, ok := ctx.Deadline()
+			require.True(t, ok, "the deploy run has a deadline")
+			deadlines = append(deadlines, deadline)
+			return &fakeRemoteDeployClient{host: host}, nil
+		}, storagetest.NewTestEventsStore(t))
+	require.NoError(t, err)
+
+	start := time.Now()
+	_, err = svc.HandleDeployRequest(t.Context(), deployRequestMessage(t, "exec-deadline", "worker-a", "worker-b"))
+	require.NoError(t, err)
+	require.Len(t, deadlines, 2)
+	want := start.Add(2 * constants.OperatorDeployHostTimeout)
+	assert.WithinDuration(t, want, deadlines[0], 5*time.Second)
+	assert.Equal(t, deadlines[0], deadlines[1], "one deadline bounds the whole run")
+}
+
+func TestOperatorDeployService_LocalhostStagesUnderTheRuntimeOperatorsDir(t *testing.T) {
+	cfg := testutil.NewTestConfig(t)
+	cfg.Endpoint = "127.0.0.1"
+	files := deployTestFiles(t)
+	var startedIn string
+	results := &mockResultsPublisher{}
+	svc, err := NewOperatorDeployService(cfg, testutil.NewTestLogger(), results, files, operatordeploy.LocalTargets{
+		constants.LocalhostHostname: {StartFunc: func(_ context.Context, dir, _ string, _ []string) (int, error) {
+			startedIn = dir
+			return 101, nil
+		}},
+	}, nil, storagetest.NewTestEventsStore(t))
+	require.NoError(t, err)
+
+	_, err = svc.HandleDeployRequest(t.Context(), deployRequestMessage(t, "exec-local", constants.LocalhostHostname))
+	require.NoError(t, err)
+	require.Len(t, results.operatorDeployResults, 1)
+	deployments := results.operatorDeployResults[0].GetDeployments()
+	require.Len(t, deployments, 1)
+	id := operatordeploy.DeploymentIDForExecution("exec-local", 0)
+	want, err := filepath.EvalSymlinks(files.Resolve(filepath.Join(constants.OperatorsDirname, id)))
+	require.NoError(t, err)
+	assert.Equal(t, want, deployments[0].GetWorkingDir(), "a governed localhost deploy runs in .ztd/operators/<deployment ID>")
+	assert.Equal(t, want, startedIn)
 }

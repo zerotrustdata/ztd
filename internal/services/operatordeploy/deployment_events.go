@@ -32,6 +32,8 @@ type DeploymentWatcher interface {
 type DeploymentEvents struct {
 	mu      sync.Mutex
 	watches map[string]*DeploymentWatch
+	// heartbeats holds the waiters for each Operator's next heartbeat.
+	heartbeats map[string][]chan struct{}
 }
 
 // DeploymentWatch holds what the Gateway has announced for one launch.
@@ -46,7 +48,7 @@ type DeploymentWatch struct {
 
 // NewDeploymentEvents constructs an empty deployment event router.
 func NewDeploymentEvents() *DeploymentEvents {
-	return &DeploymentEvents{watches: make(map[string]*DeploymentWatch)}
+	return &DeploymentEvents{watches: make(map[string]*DeploymentWatch), heartbeats: make(map[string][]chan struct{})}
 }
 
 // Watch registers launchID. It must run before the worker starts, because the
@@ -86,7 +88,58 @@ func (e *DeploymentEvents) Handle(eventType, data string) {
 		if w := e.lookup(payload.DeploymentID); w != nil {
 			w.SetReadiness(payload.OperatorSessionID, payload.Status)
 		}
+	case string(constants.EventOperatorHeartbeatReceived):
+		var payload models.OperatorHeartbeatReceivedPayload
+		if json.Unmarshal(event.Data, &payload) != nil || payload.OperatorID == "" {
+			return
+		}
+		e.mu.Lock()
+		waiters := e.heartbeats[payload.OperatorID]
+		delete(e.heartbeats, payload.OperatorID)
+		e.mu.Unlock()
+		for _, waiter := range waiters {
+			close(waiter)
+		}
 	}
+}
+
+// NextHeartbeat returns a channel closed when the Gateway next announces a
+// heartbeat recorded for operatorID, and a release that drops the waiter.
+// Register before reading the Operator's state, so a heartbeat recorded
+// between the read and the wait is not missed.
+func (e *DeploymentEvents) NextHeartbeat(operatorID string) (<-chan struct{}, func()) {
+	waiter := make(chan struct{})
+	e.mu.Lock()
+	e.heartbeats[operatorID] = append(e.heartbeats[operatorID], waiter)
+	e.mu.Unlock()
+	return waiter, func() {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		waiters := e.heartbeats[operatorID]
+		for i, w := range waiters {
+			if w == waiter {
+				e.heartbeats[operatorID] = append(waiters[:i], waiters[i+1:]...)
+				break
+			}
+		}
+		if len(e.heartbeats[operatorID]) == 0 {
+			delete(e.heartbeats, operatorID)
+		}
+	}
+}
+
+// Unwatch stops recording announcements for launchID.
+func (e *DeploymentEvents) Unwatch(launchID string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	delete(e.watches, launchID)
+}
+
+// Watching returns how many launches are watched.
+func (e *DeploymentEvents) Watching() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return len(e.watches)
 }
 
 func (e *DeploymentEvents) lookup(launchID string) *DeploymentWatch {

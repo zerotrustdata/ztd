@@ -75,8 +75,7 @@ func fanOutShellCall() *operatorv1.InferenceToolCall {
 func TestFanOut_ReportsTheGroupAsALiveEvent(t *testing.T) {
 	reporter := &recordingLiveReporter{}
 	run := newTribunalAuthoringRun(t, false, &tribunalAuthoringInference{}, &tribunalAuthoringTools{})
-	run.executor.tools = &fleetTools{}
-	run.executor.WithLiveEvents(reporter)
+	run.executor = newTestExecutor(t, CampaignAgentExecutorDeps{Tools: &fleetTools{}, LiveEvents: reporter, NewID: run.executor.newID})
 	run.trace.Roster = fleetRoster()
 
 	group, err := run.runTool(t.Context(), 1, "model-call-1", fanOutShellCall())
@@ -102,10 +101,11 @@ func TestFanOut_ReportsTheGroupAsALiveEvent(t *testing.T) {
 func TestFanOut_AFailedLiveEventLeavesTheGroupUnchanged(t *testing.T) {
 	runGroup := func(reporter LiveEventReporter) []AgentToolCall {
 		run := newTribunalAuthoringRun(t, false, &tribunalAuthoringInference{}, &tribunalAuthoringTools{})
-		run.executor.tools = &fleetTools{}
 		ids := 0
-		run.executor.newID = func(prefix string) string { ids++; return prefix + "-" + string(rune('0'+ids)) }
-		run.executor.WithLiveEvents(reporter)
+		run.executor = newTestExecutor(t, CampaignAgentExecutorDeps{
+			Tools: &fleetTools{}, LiveEvents: reporter,
+			NewID: func(prefix string) string { ids++; return prefix + "-" + string(rune('0'+ids)) },
+		})
 		run.trace.Roster = fleetRoster()
 		group, err := run.runTool(t.Context(), 1, "model-call-1", fanOutShellCall())
 		require.NoError(t, err)

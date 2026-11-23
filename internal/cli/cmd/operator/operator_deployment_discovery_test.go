@@ -71,7 +71,7 @@ func TestDeploymentReadsSessionAndFailureWithoutLogs(t *testing.T) {
 			state, err := target.ReadDeploymentState(context.Background(), dir)
 			require.NoError(t, err)
 			require.Equal(t, phase, state.Phase)
-			waitErr := operatordeploy.ExplainDeployWait(target, dir, fmt.Errorf("%w: wait ended", constants.ErrOperatorDeployFailed))
+			waitErr := operatordeploy.ExplainDeployWait(t.Context(), target, dir, fmt.Errorf("%w: wait ended", constants.ErrOperatorDeployFailed))
 			require.ErrorIs(t, waitErr, constants.ErrOperatorDeployFailed)
 			if phase == models.OperatorDeploymentPhaseFailed {
 				require.ErrorContains(t, waitErr, "startup failed")

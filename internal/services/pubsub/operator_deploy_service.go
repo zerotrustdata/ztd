@@ -13,19 +13,18 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"strings"
-	"sync"
-	"unicode"
 
 	"google.golang.org/protobuf/proto"
 
 	"github.com/zerotrustdata/ztd/internal/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/logging"
 	"github.com/zerotrustdata/ztd/internal/services/operatordeploy"
 	storage "github.com/zerotrustdata/ztd/internal/services/storage"
-	"github.com/zerotrustdata/ztd/internal/uuid"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
@@ -36,18 +35,22 @@ type OperatorDeployService struct {
 	config        *config.Config
 	logger        *slog.Logger
 	results       ResultsPublisher
-	deployConfig  config.OperatorDeployConfig
+	files         fs.RuntimeFileService
+	localTargets  operatordeploy.LocalTargets
 	remoteFactory operatordeploy.RemoteDeployClientFactory
 	eventsStore   *storage.LocalFirstEventsStore
 }
 
-// NewOperatorDeployService creates a new OperatorDeployService. Every required
-// dependency fails closed at construction.
+// NewOperatorDeployService creates a new OperatorDeployService. files is the
+// executing runtime's file service: a localhost deploy stages under its
+// Operators directory. localTargets is nil outside test fixtures. Every
+// required dependency fails closed at construction.
 func NewOperatorDeployService(
 	cfg *config.Config,
 	logger *slog.Logger,
 	results ResultsPublisher,
-	deployCfg config.OperatorDeployConfig,
+	files fs.RuntimeFileService,
+	localTargets operatordeploy.LocalTargets,
 	remoteFactory operatordeploy.RemoteDeployClientFactory,
 	eventsStore *storage.LocalFirstEventsStore,
 ) (*OperatorDeployService, error) {
@@ -57,6 +60,9 @@ func NewOperatorDeployService(
 	if results == nil {
 		return nil, fmt.Errorf("operator deploy service: %w", constants.ErrPubSubResultsPublisher)
 	}
+	if files == nil {
+		return nil, fmt.Errorf("operator deploy service: %w", constants.ErrFileServiceInit)
+	}
 	if err := requireEventsStore("operator deploy service", eventsStore); err != nil {
 		return nil, err
 	}
@@ -64,111 +70,64 @@ func NewOperatorDeployService(
 		config:        cfg,
 		logger:        logger,
 		results:       results,
-		deployConfig:  deployCfg,
+		files:         files,
+		localTargets:  localTargets,
 		remoteFactory: remoteFactory,
 		eventsStore:   eventsStore,
 	}, nil
 }
 
-type resolvedDeploySettings struct {
-	endpoint        string
-	httpPort        int
-	httpsPort       int
-	trustBundlePath string
-	capabilities    constants.OperatorCapabilities
-	remoteDir       string
-	sourceBinary    string
-	localOverrides  map[string]operatordeploy.LocalTargetOverride
+// deployEndpoint is the Gateway host a deployed Operator dials: the runtime's
+// own endpoint, else its non-wildcard listen host, else the default.
+func (s *OperatorDeployService) deployEndpoint() string {
+	if endpoint := strings.TrimSpace(s.config.Endpoint); endpoint != "" {
+		return endpoint
+	}
+	if host := s.config.Gateway.ListenHost; host != "" && host != "0.0.0.0" {
+		return host
+	}
+	return constants.DefaultEndpoint
 }
 
-func (s *OperatorDeployService) resolveDeploySettings() resolvedDeploySettings {
-	cfgDeploy := s.config.OperatorDeploy
-
-	endpoint := firstNonEmpty(s.deployConfig.Endpoint, cfgDeploy.Endpoint, s.config.Endpoint)
-	if endpoint == "" {
-		if host := s.config.Gateway.ListenHost; host != "" && host != "0.0.0.0" {
-			endpoint = host
-		} else {
-			endpoint = constants.DefaultEndpoint
-		}
+// deployStartArgs are the arguments every deployed Operator starts with: the
+// runtime's reported Gateway ports and trust bundle, and the data capability.
+func (s *OperatorDeployService) deployStartArgs() []string {
+	var args []string
+	if port := s.config.ReportedHTTPPort(); port > 0 {
+		args = append(args, fmt.Sprintf("--gateway-http-port=%d", port))
 	}
-
-	httpPort := firstPositive(s.deployConfig.HTTPPort, cfgDeploy.HTTPPort, s.config.ReportedHTTPPort())
-	httpsPort := firstPositive(s.deployConfig.HTTPSPort, cfgDeploy.HTTPSPort, s.config.ReportedHTTPSPort())
-	trustBundlePath := firstNonEmpty(s.deployConfig.TrustBundlePath, cfgDeploy.TrustBundlePath, s.config.TrustBundlePath)
-
-	capabilities := s.deployConfig.Capabilities
-	if len(capabilities) == 0 {
-		capabilities = cfgDeploy.Capabilities
+	if port := s.config.ReportedHTTPSPort(); port > 0 {
+		args = append(args, fmt.Sprintf("--gateway-https-port=%d", port))
 	}
-	if len(capabilities) == 0 {
-		capabilities = constants.OperatorCapabilities{constants.OperatorCapabilityData}
+	if s.config.TrustBundlePath != "" {
+		args = append(args, "--trust-bundle="+s.config.TrustBundlePath)
 	}
-
-	remoteDir := firstNonEmpty(s.deployConfig.RemoteDir, cfgDeploy.RemoteDir)
-	sourceBinary := firstNonEmpty(s.deployConfig.SourceBinary, cfgDeploy.SourceBinary)
-	localOverrides := s.deployConfig.LocalOverrides
-	if len(localOverrides) == 0 {
-		localOverrides = cfgDeploy.LocalOverrides
-	}
-
-	return resolvedDeploySettings{
-		endpoint:        endpoint,
-		httpPort:        httpPort,
-		httpsPort:       httpsPort,
-		trustBundlePath: trustBundlePath,
-		capabilities:    capabilities,
-		remoteDir:       remoteDir,
-		sourceBinary:    sourceBinary,
-		localOverrides:  localOverrides,
-	}
+	return append(args, "--capabilities="+constants.OperatorCapabilities{constants.OperatorCapabilityData}.Canonical().String())
 }
 
-func firstNonEmpty(values ...string) string {
-	for _, v := range values {
-		if strings.TrimSpace(v) != "" {
-			return strings.TrimSpace(v)
+// hostLaunches names each host's one Operator by its deployment ID. A
+// localhost Operator runs in the runtime's .ztd/operators/<deployment ID>,
+// which no CLI-numbered op-NNNNN directory can collide with; a remote one runs
+// in the SSH user's home directory, as `ztd operator deploy --hosts` does.
+func (s *OperatorDeployService) hostLaunches(ctx context.Context, executionID string, hostnames []string) ([]operatordeploy.HostLaunch, error) {
+	launches := make([]operatordeploy.HostLaunch, len(hostnames))
+	localBase := ""
+	for i, host := range hostnames {
+		id := operatordeploy.DeploymentIDForExecution(executionID, i)
+		if !operatordeploy.IsLocalTarget(host) {
+			launches[i] = operatordeploy.HostLaunch{BaseDir: "~", Dir: "~", LaunchID: id}
+			continue
 		}
+		if localBase == "" {
+			base, err := operatordeploy.LocalOperatorsDir(ctx, s.files)
+			if err != nil {
+				return nil, err
+			}
+			localBase = base
+		}
+		launches[i] = operatordeploy.HostLaunch{BaseDir: localBase, Dir: filepath.Join(localBase, id), LaunchID: id}
 	}
-	return ""
-}
-
-func firstPositive(values ...int) int {
-	for _, v := range values {
-		if v > 0 {
-			return v
-		}
-	}
-	return 0
-}
-
-func validateDeployHostnames(hostnames []string) error {
-	if len(hostnames) == 0 {
-		return fmt.Errorf("%w: hostnames list cannot be empty", constants.ErrMCPValidateHostnamesEmpty)
-	}
-	seen := make(map[string]struct{}, len(hostnames))
-	for _, h := range hostnames {
-		if h == "" {
-			return fmt.Errorf("%w: empty hostname", constants.ErrMCPValidateHostnameEmpty)
-		}
-		if strings.ContainsFunc(h, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
-			return fmt.Errorf("%w: hostname contains whitespace or control characters", constants.ErrMCPValidateHostnameWhitespace)
-		}
-		if strings.HasPrefix(h, "-") {
-			return fmt.Errorf("%w: hostname must not start with '-'", constants.ErrValidationFailed)
-		}
-		if strings.Contains(h, "..") {
-			return fmt.Errorf("%w: hostname contains parent directory traversal", constants.ErrValidationFailed)
-		}
-		if strings.ContainsAny(h, ";&|$`()<>\\{}'\"*?!") {
-			return fmt.Errorf("%w: hostname contains dangerous character", constants.ErrMCPValidateHostnameDangerousChar)
-		}
-		if _, dup := seen[h]; dup {
-			return fmt.Errorf("%w: duplicate hostname", constants.ErrValidationFailed)
-		}
-		seen[h] = struct{}{}
-	}
-	return nil
+	return launches, nil
 }
 
 // HandleDeployRequest unmarshals an OperatorDeployRequested payload, stages and
@@ -188,85 +147,65 @@ func (s *OperatorDeployService) HandleDeployRequest(ctx context.Context, msg *Pu
 	}
 	hostnames := req.GetHostnames()
 
-	if err := validateDeployHostnames(hostnames); err != nil {
-		pubErr := s.publishFailureResult(ctx, msg, executionID, err)
-		return "", errors.Join(fmt.Errorf("operator deploy: %w", err), pubErr)
-	}
-
-	settings := s.resolveDeploySettings()
-	if !operatordeploy.EndpointPattern.MatchString(settings.endpoint) {
-		err := fmt.Errorf("%w: %q", constants.ErrOperatorEndpointInvalid, settings.endpoint)
-		pubErr := s.publishFailureResult(ctx, msg, executionID, err)
-		return "", errors.Join(err, pubErr)
-	}
-	if err := operatordeploy.ValidateGatewayPort("gateway-http-port", settings.httpPort); err != nil {
-		pubErr := s.publishFailureResult(ctx, msg, executionID, err)
-		return "", errors.Join(err, pubErr)
-	}
-	if err := operatordeploy.ValidateGatewayPort("gateway-https-port", settings.httpsPort); err != nil {
+	if err := operatordeploy.ValidateHostnames(hostnames); err != nil {
 		pubErr := s.publishFailureResult(ctx, msg, executionID, err)
 		return "", errors.Join(err, pubErr)
 	}
 
-	launchIDs := make([]string, len(hostnames))
-	for i := range hostnames {
-		launchIDs[i] = operatordeploy.DeploymentIDForExecution(executionID, i)
+	endpoint := s.deployEndpoint()
+	if !operatordeploy.EndpointPattern.MatchString(endpoint) {
+		err := fmt.Errorf("%w: %q", constants.ErrOperatorEndpointInvalid, endpoint)
+		pubErr := s.publishFailureResult(ctx, msg, executionID, err)
+		return "", errors.Join(err, pubErr)
+	}
+	if err := operatordeploy.ValidateGatewayPort("gateway-http-port", s.config.ReportedHTTPPort()); err != nil {
+		pubErr := s.publishFailureResult(ctx, msg, executionID, err)
+		return "", errors.Join(err, pubErr)
+	}
+	if err := operatordeploy.ValidateGatewayPort("gateway-https-port", s.config.ReportedHTTPSPort()); err != nil {
+		pubErr := s.publishFailureResult(ctx, msg, executionID, err)
+		return "", errors.Join(err, pubErr)
 	}
 
-	var startArgs []string
-	if settings.httpPort > 0 {
-		startArgs = append(startArgs, fmt.Sprintf("--gateway-http-port=%d", settings.httpPort))
-	}
-	if settings.httpsPort > 0 {
-		startArgs = append(startArgs, fmt.Sprintf("--gateway-https-port=%d", settings.httpsPort))
-	}
-	if settings.trustBundlePath != "" {
-		startArgs = append(startArgs, "--trust-bundle="+settings.trustBundlePath)
-	}
-	if len(settings.capabilities) > 0 {
-		startArgs = append(startArgs, "--capabilities="+settings.capabilities.Canonical().String())
+	// The Gateway waits DeployDeadline plus its dispatch margin for this
+	// result, so the run ends, and its result is still published, before the
+	// Gateway stops waiting.
+	runCtx, cancel := context.WithTimeout(ctx, operatordeploy.DeployDeadline(len(hostnames)))
+	defer cancel()
+
+	launches, err := s.hostLaunches(runCtx, executionID, hostnames)
+	if err != nil {
+		pubErr := s.publishFailureResult(ctx, msg, executionID, err)
+		return "", errors.Join(err, pubErr)
 	}
 
 	s.logger.Info("Operator deploy requested", "execution_id", executionID, "host_count", len(hostnames))
 
 	var deployOut bytes.Buffer
-	var launchMu sync.Mutex
-	launchIdx := 0
-	outcome, cleanup, deployErr := operatordeploy.ExecuteDeploy(ctx, operatordeploy.DeployRequest{
-		HostList:       hostnames,
-		RemoteDir:      settings.remoteDir,
-		SourceBinary:   settings.sourceBinary,
-		LocalOverrides: settings.localOverrides,
-		RemoteFactory:  s.remoteFactory,
-		Output:         &deployOut,
+	outcome, cleanup, deployErr := operatordeploy.ExecuteDeploy(runCtx, operatordeploy.DeployRequest{
+		HostList:      hostnames,
+		Launches:      launches,
+		LocalTargets:  s.localTargets,
+		RemoteFactory: s.remoteFactory,
+		Output:        &deployOut,
 		Stage: operatordeploy.StageOptions{
 			Background: true,
-			Endpoint:   settings.endpoint,
-			StartArgs:  startArgs,
-			LaunchIDFunc: func() (string, error) {
-				launchMu.Lock()
-				defer launchMu.Unlock()
-				if launchIdx >= len(launchIDs) {
-					return uuid.NewString()
-				}
-				id := launchIDs[launchIdx]
-				launchIdx++
-				return id, nil
-			},
+			Endpoint:   endpoint,
+			StartArgs:  s.deployStartArgs(),
 		},
 	})
 	if cleanup != nil {
 		defer cleanup()
 	}
 
-	deployedByHost := make(map[string]operatordeploy.DeployedOperator, len(outcome.Deployed))
+	deployedByLaunch := make(map[string]operatordeploy.DeployedOperator, len(outcome.Deployed))
 	for _, op := range outcome.Deployed {
-		deployedByHost[op.Target.Name()] = op
+		deployedByLaunch[op.LaunchID] = op
 	}
 
 	deployments := make([]*operatorv1.OperatorDeployedHost, 0, len(hostnames))
 	for i, host := range hostnames {
-		if op, ok := deployedByHost[host]; ok {
+		if op, ok := deployedByLaunch[launches[i].LaunchID]; ok {
 			deployments = append(deployments, &operatorv1.OperatorDeployedHost{
 				Hostname:     host,
 				DeploymentId: op.LaunchID,
@@ -284,7 +223,7 @@ func (s *OperatorDeployService) HandleDeployRequest(ctx context.Context, msg *Pu
 		}
 		deployments = append(deployments, &operatorv1.OperatorDeployedHost{
 			Hostname:     host,
-			DeploymentId: launchIDs[i],
+			DeploymentId: launches[i].LaunchID,
 			Phase:        string(models.OperatorDeploymentPhaseFailed),
 			Success:      false,
 			Message:      fmt.Sprintf("Operator deploy failed on %s", host),

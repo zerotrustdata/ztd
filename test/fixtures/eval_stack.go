@@ -24,7 +24,6 @@ import (
 	"github.com/zerotrustdata/ztd/internal/cli/auth"
 	"github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
-	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/operatordeploy"
 )
@@ -124,12 +123,12 @@ func NewEvalStack(t *testing.T, opts EvalStackOptions) *EvalStack {
 	provider := NewScriptedOllama(t, opts.Replies)
 
 	var deployHost *OperatorHost
-	var deployOverrides map[string]models.OperatorDeployLocalOverride
+	var deployTargets operatordeploy.LocalTargets
 	if opts.DeployTargetHostname != "" {
 		deployHost = NewOperatorHost(t)
 		var deployMu sync.Mutex
 		var deployLaunched bool
-		deployOverrides = map[string]models.OperatorDeployLocalOverride{
+		deployTargets = operatordeploy.LocalTargets{
 			opts.DeployTargetHostname: {
 				DestDir: deployHost.WorkingDir,
 				StartFunc: func(_ context.Context, _, _ string, args []string) (int, error) {
@@ -159,16 +158,16 @@ func NewEvalStack(t *testing.T, opts EvalStackOptions) *EvalStack {
 			Capabilities: constants.OperatorCapabilities{
 				constants.OperatorCapabilityData, constants.OperatorCapabilityInference, constants.OperatorCapabilityObserver,
 			},
-			InferenceOllamaEndpoint: provider.Endpoint(),
-			OperatorDeployOverrides: deployOverrides,
+			InferenceOllamaEndpoint:    provider.Endpoint(),
+			OperatorDeployLocalTargets: deployTargets,
 		})
 		inference = data
 	} else {
 		dataHost = NewOperatorHost(t)
 		inferenceHost = NewOperatorHost(t)
 		data = witness.LaunchOperator(t, dataHost, OperatorProcessOptions{
-			Capabilities:            constants.OperatorCapabilities{constants.OperatorCapabilityData},
-			OperatorDeployOverrides: deployOverrides,
+			Capabilities:               constants.OperatorCapabilities{constants.OperatorCapabilityData},
+			OperatorDeployLocalTargets: deployTargets,
 		})
 		inference = witness.LaunchOperator(t, inferenceHost, OperatorProcessOptions{
 			Capabilities:            constants.OperatorCapabilities{constants.OperatorCapabilityInference, constants.OperatorCapabilityObserver},
@@ -179,8 +178,8 @@ func NewEvalStack(t *testing.T, opts EvalStackOptions) *EvalStack {
 	for len(fleet) < opts.DataOperators {
 		host := NewOperatorHost(t)
 		fleet = append(fleet, witness.LaunchOperator(t, host, OperatorProcessOptions{
-			Capabilities:            constants.OperatorCapabilities{constants.OperatorCapabilityData},
-			OperatorDeployOverrides: deployOverrides,
+			Capabilities:               constants.OperatorCapabilities{constants.OperatorCapabilityData},
+			OperatorDeployLocalTargets: deployTargets,
 		}))
 		fleetHosts = append(fleetHosts, host)
 	}

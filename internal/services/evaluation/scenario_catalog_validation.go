@@ -13,10 +13,12 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/investigation"
+	"github.com/zerotrustdata/ztd/internal/services/operatordeploy"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 )
 
@@ -238,6 +240,15 @@ func validateScenarioContext(blueprint ScenarioBlueprint, catalog *agentToolCata
 	if budget := blueprint.Input.Budget; budget != nil {
 		if budget.ToolTurnLimit < 1 || budget.ToolTurnLimit > investigation.MaxToolTurns || budget.WallClockLimitMS < 1 || budget.WallClockLimitMS > investigation.MaxWallClockMS {
 			return scenarioContractError(blueprint, "invalid investigation budget")
+		}
+	}
+	// A deploy runs at L5 for up to one host's deploy deadline. A scenario
+	// that declares operator_deploy needs a budget that holds it, or the
+	// harness call ends before the Gateway stops waiting for the deploy.
+	if slices.Contains(blueprint.AllowedTools, constants.MCPToolOperatorDeploy) {
+		budget := blueprint.Input.Budget
+		if budget == nil || time.Duration(budget.WallClockLimitMS)*time.Millisecond < operatordeploy.DeployDeadline(1) {
+			return scenarioContractError(blueprint, "%s needs a wall-clock budget of at least one host's deploy deadline (%s)", constants.MCPToolOperatorDeploy, operatordeploy.DeployDeadline(1))
 		}
 	}
 	for _, call := range blueprint.Input.Seed.ToolCalls {

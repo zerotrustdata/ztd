@@ -71,7 +71,9 @@ type ServeOperatorOptions struct {
 	ProvenanceOperatorModelStorageRoot   string
 	ProvenanceOperatorModelStorageFormat string
 
-	OperatorDeployOverrides map[string]operatordeploy.LocalTargetOverride
+	// OperatorDeployLocalTargets stages named OPERATOR_DEPLOY hosts on this
+	// machine without SSH. Only test fixtures set it.
+	OperatorDeployLocalTargets operatordeploy.LocalTargets
 }
 
 // resolveOperatorGateway splits the --endpoint value (host or host:port,
@@ -127,21 +129,18 @@ func buildOperatorLoadOptions(opts ServeOperatorOptions, operatorEndpoint, effec
 		HTTPPort:             opts.HTTPPort,
 		HTTPSPort:            opts.HTTPSPort,
 		TrustBundlePath:      opts.TrustBundlePath,
-		OperatorDeploy: config.OperatorDeployConfig{
-			LocalOverrides: opts.OperatorDeployOverrides,
-		},
-		CloudMode:         opts.CloudMode,
-		CloudProvider:     opts.CloudProvider,
-		LogLevel:          opts.LogLevel,
-		WorkDir:           effectiveWorkDir,
-		PKIDir:            "",
-		SecretsDir:        "",
-		HeartbeatInterval: opts.HeartbeatInterval,
-		Keyring:           opts.Keyring,
-		Shell:             os.Getenv(string(constants.EnvVar.Shell)),
-		Lang:              os.Getenv(string(constants.EnvVar.Lang)),
-		Term:              os.Getenv(string(constants.EnvVar.Term)),
-		TZ:                os.Getenv(string(constants.EnvVar.TZ)),
+		CloudMode:            opts.CloudMode,
+		CloudProvider:        opts.CloudProvider,
+		LogLevel:             opts.LogLevel,
+		WorkDir:              effectiveWorkDir,
+		PKIDir:               "",
+		SecretsDir:           "",
+		HeartbeatInterval:    opts.HeartbeatInterval,
+		Keyring:              opts.Keyring,
+		Shell:                os.Getenv(string(constants.EnvVar.Shell)),
+		Lang:                 os.Getenv(string(constants.EnvVar.Lang)),
+		Term:                 os.Getenv(string(constants.EnvVar.Term)),
+		TZ:                   os.Getenv(string(constants.EnvVar.TZ)),
 
 		InferenceOllamaEndpoint:      opts.InferenceOllamaEndpoint,
 		InferenceLlamaCppEndpoint:    opts.InferenceLlamaCppEndpoint,

@@ -21,6 +21,8 @@ type PropertySchema struct {
 	Type        string   `json:"type"`
 	Description string   `json:"description,omitempty"`
 	Enum        []string `json:"enum,omitempty"`
+	// Items is the element schema of an array property.
+	Items *PropertySchema `json:"items,omitempty"`
 }
 
 // InputSchema represents a JSON Schema for tool input validation.

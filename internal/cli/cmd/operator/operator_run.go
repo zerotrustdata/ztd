@@ -13,10 +13,10 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/shared"
+	"github.com/zerotrustdata/ztd/internal/pkg/fanout"
 
 	"github.com/spf13/cobra"
 
@@ -36,7 +36,7 @@ import (
 )
 
 // defaultOperatorCommandConcurrency bounds bulk run dispatches and local stops.
-const defaultOperatorCommandConcurrency = operator.MaxFanOutConcurrency
+const defaultOperatorCommandConcurrency = constants.OperatorFanOutMaxConcurrency
 
 type operatorRunJSON struct {
 	Results []operator.RunResult `json:"results"`
@@ -308,43 +308,28 @@ missing from the gateway registry. Remote-only targets receive governed shutdown
 				cmd.Printf("Stopped local operator PID %d (%s).\n", result.PID, result.Method)
 				return nil
 			}
-			results := make([]operatorStopResult, len(locals))
-			jobs := make(chan int)
-			var wg sync.WaitGroup
-			for range min(defaultOperatorCommandConcurrency, len(locals)) {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					for i := range jobs {
-						p := locals[i]
-						if err := cmd.Context().Err(); err != nil {
-							results[i] = operatorStopResult{PID: p.PID, Method: "failed", Error: err.Error()}
-							continue
+			results := fanout.Run(len(locals), defaultOperatorCommandConcurrency, func(i int) operatorStopResult {
+				p := locals[i]
+				if err := cmd.Context().Err(); err != nil {
+					return operatorStopResult{PID: p.PID, Method: "failed", Error: err.Error()}
+				}
+				response := models.StopOperatorResponse{}
+				err := governedErr
+				if err == nil {
+					var targets []*operatorv1.OperatorDocument
+					for _, op := range operators {
+						if constants.OperatorType(op.OperatorType) == constants.OperatorTypeRemote && localOperatorMatches(p, op) {
+							targets = append(targets, op)
 						}
-						response := models.StopOperatorResponse{}
-						err := governedErr
-						if err == nil {
-							var targets []*operatorv1.OperatorDocument
-							for _, op := range operators {
-								if constants.OperatorType(op.OperatorType) == constants.OperatorTypeRemote && localOperatorMatches(p, op) {
-									targets = append(targets, op)
-								}
-							}
-							if len(targets) == 1 {
-								response, err = requestOperatorStop(client, targets[0].OperatorSessionId, reason)
-							} else {
-								err = fmt.Errorf("no unique gateway session for local PID %d", p.PID)
-							}
-						}
-						results[i] = stopLocalOperator(cmd, p, response, err, grace)
 					}
-				}()
-			}
-			for i := range locals {
-				jobs <- i
-			}
-			close(jobs)
-			wg.Wait()
+					if len(targets) == 1 {
+						response, err = requestOperatorStop(client, targets[0].OperatorSessionId, reason)
+					} else {
+						err = fmt.Errorf("no unique gateway session for local PID %d", p.PID)
+					}
+				}
+				return stopLocalOperator(cmd, p, response, err, grace)
+			})
 			var failures []error
 			for _, result := range results {
 				if result.GovernedError != "" {
@@ -450,7 +435,7 @@ func activeOperatorRunTargets(operators []*operatorv1.OperatorDocument) ([]opera
 // dispatchOperatorRun dispatches to every target with at most concurrency
 // requests in flight. Results keep target order.
 func dispatchOperatorRun(client authcmd.APIClient, targets []operator.Target, command, cliSessionID string, concurrency int) []operator.RunResult {
-	return operator.FanOut(len(targets), concurrency, func(i int) operator.RunResult {
+	return fanout.Run(len(targets), min(max(concurrency, 1), defaultOperatorCommandConcurrency), func(i int) operator.RunResult {
 		return dispatchOperatorRunOnce(client, targets[i], command, cliSessionID)
 	})
 }

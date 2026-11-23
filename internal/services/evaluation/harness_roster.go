@@ -36,6 +36,19 @@ const (
 	harnessTargetAll = "all"
 )
 
+// harnessSingleTargetRule is appended to the description of a single-target
+// tool, so the cap is stated in that tool's own model input and no other
+// tool's declaration changes.
+const harnessSingleTargetRule = ` Runs on exactly one roster Operator: name a single Operator in target_operators, never ["all"] or a list. That Operator brings up every host in the call.`
+
+// harnessSingleTarget reports whether a tool runs on exactly one roster
+// target. operator_deploy is single-target: each target would deploy the same
+// hosts, and the run can join only one launch per host. The executor's catalog
+// and the verifier's recorded declarations both read the cap from here.
+func harnessSingleTarget(name string) bool {
+	return name == constants.MCPToolOperatorDeploy
+}
+
 // harnessTargetOperatorsProperty is the declared schema of target_operators.
 var harnessTargetOperatorsProperty = &mcp.PropertySchema{
 	Type: "array",
@@ -148,10 +161,11 @@ func splitTargetOperators(raw string) (rest string, selectors []string, present 
 
 // resolveRosterTargets resolves model selectors to 1-based roster indexes in
 // roster order, without duplicates. Absent selectors resolve to the only member
-// of a roster of one. An unknown selector, a hostname two members share, or a
-// missing selector on a larger roster fails closed: the harness never falls
-// back to a default Operator.
-func resolveRosterTargets(roster []AgentTraceRosterMember, selectors []string, present bool) ([]int, error) {
+// of a roster of one. An unknown selector, a hostname two members share, a
+// missing selector on a larger roster, or more than one target for a
+// single-target tool fails closed: the harness never falls back to a default
+// Operator.
+func resolveRosterTargets(spec agentToolSpec, roster []AgentTraceRosterMember, selectors []string, present bool) ([]int, error) {
 	if len(roster) == 0 {
 		return nil, constants.ErrHarnessRosterEmpty
 	}
@@ -180,6 +194,9 @@ func resolveRosterTargets(roster []AgentTraceRosterMember, selectors []string, p
 		if chosen[member.Index] {
 			targets = append(targets, member.Index)
 		}
+	}
+	if spec.SingleTarget && len(targets) > 1 {
+		return nil, fmt.Errorf("%w: %s resolves to %d Operators; name one roster index, Operator ID, or hostname", constants.ErrHarnessTargetSingle, spec.Name, len(targets))
 	}
 	return targets, nil
 }
@@ -420,7 +437,9 @@ func catalogToolSpec(name string) (agentToolSpec, error) {
 // call exactly; every record must share its identity and arguments; and the
 // records' targets must be exactly the targets the signed request resolves
 // to against the active roster at that turn, in roster order. A request that
-// fails its contract or its target resolution is one record with no target.
+// fails its contract is one record with no target; a request whose targets do
+// not resolve is one failed record with no target that carries exactly the
+// recomputed rejection.
 func verifyFanOutGroup(activeRoster []AgentTraceRosterMember, turns map[string]*AgentModelCall, specs map[string]agentToolSpec, group []AgentToolCall) error {
 	mismatch := func(reason string) error {
 		return fmt.Errorf("tool call group %s %s: %w", group[0].GroupID, reason, constants.ErrHarnessFanOutMismatch)
@@ -450,13 +469,23 @@ func verifyFanOutGroup(activeRoster []AgentTraceRosterMember, turns map[string]*
 	if !slices.Equal(lead.TargetOperators, request.TargetSelectors) {
 		return mismatch("records other target selectors than the signed request")
 	}
-	var targets []int
-	if declared && request.Failure == nil {
-		targets, _ = resolveRosterTargets(activeRoster, request.TargetSelectors, request.TargetsPresent)
-	}
-	if len(targets) == 0 {
+	if !declared || request.Failure != nil {
 		if len(group) != 1 || lead.TargetIndex != 0 {
 			return mismatch("dispatched a request that resolves to no target")
+		}
+		return nil
+	}
+	targets, err := resolveRosterTargets(specs[lead.ToolName], activeRoster, request.TargetSelectors, request.TargetsPresent)
+	if err != nil {
+		if len(group) != 1 || lead.TargetIndex != 0 || lead.Success {
+			return mismatch("dispatched a request whose targets do not resolve")
+		}
+		rejection, encodeErr := agentToolFailureJSON(*targetResolutionFailure(lead.ToolName, err))
+		if encodeErr != nil {
+			return encodeErr
+		}
+		if lead.ResultJSON != rejection {
+			return mismatch("records another result than the recomputed target rejection")
 		}
 		return nil
 	}

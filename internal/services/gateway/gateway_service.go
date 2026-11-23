@@ -441,6 +441,7 @@ func (b *gatewayServiceBuilder) build() (*GatewayModeService, error) {
 				Logger:                   embeddedOperatorLogger,
 				Execution:                execSvc,
 				FileEdit:                 fileEditSvc,
+				FileService:              b.fileSvc,
 				PubSubClient:             loopbackClient,
 				EventsStore:              eventsStore,
 				RuntimeVault:             db.GetVault(),

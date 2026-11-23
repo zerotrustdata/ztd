@@ -21,9 +21,9 @@ import (
 	"github.com/zerotrustdata/ztd/internal/certs"
 	"github.com/zerotrustdata/ztd/internal/cli/serve"
 	"github.com/zerotrustdata/ztd/internal/constants"
-	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/keystore"
 	"github.com/zerotrustdata/ztd/internal/services/keystore/keystoretest"
+	"github.com/zerotrustdata/ztd/internal/services/operatordeploy"
 	"github.com/zerotrustdata/ztd/internal/services/pubsub"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 	"github.com/zerotrustdata/ztd/protocol"
@@ -62,9 +62,9 @@ type OperatorProcessOptions struct {
 	ProvenanceModelStorageRoot string
 	// DeploymentID records the deployment launch ID for staged Operators.
 	DeploymentID string
-	// OperatorDeployOverrides redirects named deploy target hosts to local
+	// OperatorDeployLocalTargets redirects named deploy target hosts to local
 	// directories and in-process starters for test fixtures without SSH.
-	OperatorDeployOverrides map[string]models.OperatorDeployLocalOverride
+	OperatorDeployLocalTargets operatordeploy.LocalTargets
 }
 
 // OperatorHeartbeat is one heartbeat the Gateway received from an Operator.
@@ -140,7 +140,7 @@ func (w *OperatorWireWitness) LaunchOperator(t *testing.T, host *OperatorHost, o
 		Keyring:                            host.Keyring,
 		InferenceOllamaEndpoint:            opts.InferenceOllamaEndpoint,
 		ProvenanceOperatorModelStorageRoot: opts.ProvenanceModelStorageRoot,
-		OperatorDeployOverrides:            opts.OperatorDeployOverrides,
+		OperatorDeployLocalTargets:         opts.OperatorDeployLocalTargets,
 	}
 	deps := serve.OperatorRuntimeDeps{Logger: testutil.NewTestLogger(), ClientIdentity: identity}
 

@@ -23,6 +23,7 @@ import (
 	govpkg "github.com/zerotrustdata/ztd/internal/governance"
 	"github.com/zerotrustdata/ztd/internal/models"
 	execution "github.com/zerotrustdata/ztd/internal/services/execution"
+	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
 	"github.com/zerotrustdata/ztd/internal/services/inference"
 	"github.com/zerotrustdata/ztd/internal/services/inference/model_provenance"
@@ -187,8 +188,12 @@ type CommandServiceConfig struct {
 	// storage-side model file site. Nil when provenance attestation is disabled.
 	ModelProvenanceOperator *model_provenance.Handler
 
-	// OperatorDeploy configures target execution for OPERATOR_DEPLOY actions.
-	OperatorDeploy              config.OperatorDeployConfig
+	// FileService is the executing runtime's file service. OPERATOR_DEPLOY
+	// stages localhost Operators under its Operators directory.
+	FileService fs.RuntimeFileService
+	// OperatorDeployLocalTargets stages named deploy hosts on this machine;
+	// only test fixtures set it.
+	OperatorDeployLocalTargets  operatordeploy.LocalTargets
 	OperatorDeployRemoteFactory operatordeploy.RemoteDeployClientFactory
 
 	// Actuator configuration
@@ -261,7 +266,7 @@ func newOperatorPubSubServiceInternal(c CommandServiceConfig, core GovernanceCor
 	}
 	rs.ollama = ollama
 
-	operatorDeploy, err := NewOperatorDeployService(c.Config, c.Logger, c.ResultsService, c.OperatorDeploy, c.OperatorDeployRemoteFactory, c.EventsStore)
+	operatorDeploy, err := NewOperatorDeployService(c.Config, c.Logger, c.ResultsService, c.FileService, c.OperatorDeployLocalTargets, c.OperatorDeployRemoteFactory, c.EventsStore)
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("pubsub: operator deploy: %w", err)

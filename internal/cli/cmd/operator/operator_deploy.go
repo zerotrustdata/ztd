@@ -35,14 +35,17 @@ import (
 )
 
 func operatorDeployCmd() *cobra.Command {
-	return operatorDeployCmdWithConfig(shared.LoadConfig, authcmd.DefaultAPIClientFactory, shared.NewFileSvc, connectGatewayDeploymentEvents)
+	return operatorDeployCmdWithConfig(shared.LoadConfig, authcmd.DefaultAPIClientFactory, shared.NewFileSvc, connectGatewayDeploymentEvents, constants.OperatorDeployEnrollTimeout)
 }
 
+// operatorDeployCmdWithConfig builds the deploy command. enrollTimeout bounds
+// the wait for each started worker's pending enrollment request.
 func operatorDeployCmdWithConfig(
 	configLoader func(string) (*config.Config, error),
 	clientFactory authcmd.APIClientFactory,
 	fileSvcFactory func(string, *slog.Logger) (fs.RuntimeFileService, error),
 	connectEvents deploymentEventsConnector,
+	enrollTimeout time.Duration,
 	remoteFactory ...operatordeploy.RemoteDeployClientFactory,
 ) *cobra.Command {
 	rFactory := operatordeploy.DefaultRemoteDeployClientFactory
@@ -108,10 +111,10 @@ Gateway HTTPS port, and deploy approves only requests carrying the keys each Ope
 			numberedDirs := cmd.Flags().Changed("start-index") || startIndex != 1
 			destDirSet := cmd.Flags().Changed("dest-dir") || cmd.Flags().Changed("remote-dir")
 			if local && strings.TrimSpace(hosts) == "" && !destDirSet {
-				if err := fileSvc.MkdirAll(cmd.Context(), constants.OperatorsDirname, constants.PermDirPrivate); err != nil {
-					return fmt.Errorf("operator deploy: create %s: %w", constants.OperatorsDirname, err)
+				remoteDir, err = operatordeploy.LocalOperatorsDir(cmd.Context(), fileSvc)
+				if err != nil {
+					return err
 				}
-				remoteDir = fileSvc.Resolve(constants.OperatorsDirname)
 				numberedDirs = true
 			}
 
@@ -151,15 +154,6 @@ Gateway HTTPS port, and deploy approves only requests carrying the keys each Ope
 					dirs[i] = fmt.Sprintf("%s/op-%05d", strings.TrimSuffix(remoteDir, "/"), startIndex+i)
 				}
 			}
-			seen := make(map[string]bool)
-			for i, host := range hostList {
-				host = strings.TrimSpace(host)
-				if host == "" || strings.HasPrefix(host, "-") || strings.ContainsAny(host, " \t\r\n") || seen[host] {
-					return fmt.Errorf("%w: invalid or duplicate host %q", constants.ErrMissingRequiredField, host)
-				}
-				seen[host] = true
-				hostList[i] = host
-			}
 			cmd.Printf("Deploying %d operator(s) to %d target(s): %s\n", len(dirs), len(hostList), strings.Join(hostList, ","))
 
 			ctx := cmd.Context()
@@ -168,6 +162,7 @@ Gateway HTTPS port, and deploy approves only requests carrying the keys each Ope
 				Background:       background,
 				StartArgs:        startArgs,
 				ReadFingerprints: approve,
+				EnrollTimeout:    enrollTimeout,
 			}
 			if background {
 				stageOpts.Preflight = operatorDeployPreflightArgs(cmd, workerEndpoint)
@@ -355,7 +350,7 @@ func enrollDeployedOperators(ctx context.Context, client authcmd.APIClient, ops 
 		r := <-ready
 		op := &ops[r.index]
 		if r.err != nil {
-			return fmt.Errorf("%w: %s:%s: %w", constants.ErrOperatorDeployFailed, op.Target.Name(), op.Dir, operatordeploy.ExplainDeployWait(op.Target, op.Dir, r.err))
+			return fmt.Errorf("%w: %s:%s: %w", constants.ErrOperatorDeployFailed, op.Target.Name(), op.Dir, operatordeploy.ExplainDeployWait(ctx, op.Target, op.Dir, r.err))
 		}
 		inFlight--
 		op.SessionID = r.sessionID
@@ -454,24 +449,17 @@ func validateOperatorDeployFlags(
 		return "", "", fmt.Errorf("%w: --local with --hosts requires --dest-dir", constants.ErrMissingRequiredField)
 	}
 
-	seen := make(map[string]bool)
 	var targets []string
 	if local {
 		targets = append(targets, "local")
-		seen["local"] = true
 	}
 	if hosts != "" {
 		for _, raw := range strings.Split(hosts, ",") {
-			h := strings.TrimSpace(raw)
-			if h == "" || strings.HasPrefix(h, "-") || strings.ContainsAny(h, " \t\r\n") || seen[h] {
-				return "", "", fmt.Errorf("%w: invalid or duplicate host %q", constants.ErrMissingRequiredField, raw)
-			}
-			seen[h] = true
-			targets = append(targets, h)
+			targets = append(targets, strings.TrimSpace(raw))
 		}
 	}
-	if len(targets) == 0 {
-		return "", "", fmt.Errorf("%w: --hosts or --local is required", constants.ErrMissingRequiredField)
+	if err := operatordeploy.ValidateHostnames(targets); err != nil {
+		return "", "", fmt.Errorf("operator deploy: --hosts: %w", err)
 	}
 	effectiveHosts = strings.Join(targets, ",")
 

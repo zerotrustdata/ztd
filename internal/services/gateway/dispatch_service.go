@@ -50,12 +50,10 @@ const DispatchTimeout = 30 * time.Second
 // timeout (EXECUTE_BASH, OLLAMA_MODEL_PULL, OPERATOR_DEPLOY) waits that long
 // plus DispatchTimeout as the governed round-trip margin, so a long command,
 // download, or deployment is not reported as a 504 while it is still running
-// on the Operator.
+// on the Operator. A deploy's own timeout is the deadline L5 bounds its run
+// with: one OperatorDeployHostTimeout per hostname (operatordeploy.DeployDeadline).
 func resultDeadline(actionType constants.ActionType, payload []byte) time.Duration {
-	if actionType == constants.ActionTypeOperatorDeploy {
-		return operatordeploy.DefaultEnrollTimeout + DispatchTimeout
-	}
-	if actionType != constants.ActionTypeExecuteBash && actionType != constants.ActionTypeOllamaModelPull {
+	if actionType != constants.ActionTypeExecuteBash && actionType != constants.ActionTypeOllamaModelPull && actionType != constants.ActionTypeOperatorDeploy {
 		return DispatchTimeout
 	}
 	decoded, err := governance.DecodePayloadForAction(actionType, payload)
@@ -74,6 +72,8 @@ func resultDeadline(actionType constants.ActionType, payload []byte) time.Durati
 			return time.Duration(seconds)*time.Second + DispatchTimeout
 		}
 		return constants.ModelPullDefaultTimeout + DispatchTimeout
+	case *operatorv1.OperatorDeployRequested:
+		return operatordeploy.DeployDeadline(len(request.GetHostnames())) + DispatchTimeout
 	default:
 		return DispatchTimeout
 	}

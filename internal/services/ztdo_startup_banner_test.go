@@ -52,7 +52,7 @@ func TestNewZtdoService_NilTLSConfig(t *testing.T) {
 	cfg := testutil.NewTestConfig(t)
 	logger := testutil.NewTestLogger()
 
-	_, err := NewZtdoService(cfg, logger, nil, newTestL2Trust(t), nil, nil, newTestPubSubClientFactory())
+	_, err := NewZtdoService(cfg, logger, nil, newTestL2Trust(t), nil, nil, newTestPubSubClientFactory(), nil)
 	assert.ErrorIs(t, err, constants.ErrInternal)
 }
 
@@ -60,6 +60,6 @@ func TestNewZtdoService_NilL2Trust(t *testing.T) {
 	t.Parallel()
 	cfg := testutil.NewTestConfig(t)
 
-	_, err := NewZtdoService(cfg, testutil.NewTestLogger(), newTestTLSConfig(t), nil, newTestFileSvc(t), nil, newTestPubSubClientFactory())
+	_, err := NewZtdoService(cfg, testutil.NewTestLogger(), newTestTLSConfig(t), nil, newTestFileSvc(t), nil, newTestPubSubClientFactory(), nil)
 	assert.ErrorIs(t, err, constants.ErrInternal)
 }

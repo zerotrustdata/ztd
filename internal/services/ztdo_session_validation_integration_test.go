@@ -90,7 +90,7 @@ func TestZtdoValidateOperatorSessionUsesMutualTLSGateway(t *testing.T) {
 	l2Trust, err := governance.NewL2TrustStore(oldTrust)
 	require.NoError(t, err)
 	tlsConfig := certs.NewTLSConfig(certs.NewTrustStore(caPEM), certs.NewClientIdentity(clientCert))
-	service, err := NewZtdoService(cfg, testutil.NewTestLogger(), tlsConfig, l2Trust, newTestFileSvc(t), newTestCanonicalDB(t), newTestPubSubClientFactory())
+	service, err := NewZtdoService(cfg, testutil.NewTestLogger(), tlsConfig, l2Trust, newTestFileSvc(t), newTestCanonicalDB(t), newTestPubSubClientFactory(), nil)
 	require.NoError(t, err)
 	require.NoError(t, service.configureSessionValidationClient())
 	t.Cleanup(func() { service.sessionValidationHTTPClient.CloseIdleConnections() })

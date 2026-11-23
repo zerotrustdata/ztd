@@ -82,10 +82,10 @@ func newTribunalAuthoringRun(t *testing.T, useTribunal bool, inference *tribunal
 		}},
 	}
 	return &agentRun{
-		executor: &CampaignAgentExecutor{
-			inference: inference, tools: tools,
-			newID: func(prefix string) string { return "id-" + prefix },
-		},
+		executor: newTestExecutor(t, CampaignAgentExecutorDeps{
+			Inference: inference, Tools: tools,
+			NewID: func(prefix string) string { return "id-" + prefix },
+		}),
 		req: AssignmentExecutionRequest{
 			Assignment: assignment, AttemptID: "attempt-1",
 			Binding: CampaignExecutionBinding{

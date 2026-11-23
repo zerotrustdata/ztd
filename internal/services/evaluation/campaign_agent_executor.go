@@ -21,7 +21,7 @@ import (
 	"strings"
 	"time"
 
-	cliop "github.com/zerotrustdata/ztd/internal/cli/operator"
+	"github.com/zerotrustdata/ztd/internal/pkg/fanout"
 	"github.com/zerotrustdata/ztd/internal/services/logging"
 
 	"google.golang.org/protobuf/encoding/protojson"
@@ -83,7 +83,10 @@ type AgentToolDispatcher interface {
 // Data Operators joining the active roster mid-run.
 type RosterDeployJoiner interface {
 	WatchDeployment(ctx context.Context, deploymentID string) error
-	AwaitJoinedOperator(ctx context.Context, deploymentID, hostname string) (CampaignDataOperator, error)
+	// AwaitJoinedOperator returns the joined Operator with the facts its
+	// active-fleet heartbeat reports, the same facts an initial roster member
+	// has; it never fills one in from the deploy request.
+	AwaitJoinedOperator(ctx context.Context, deploymentID string) (CampaignDataOperator, error)
 	Close()
 }
 
@@ -115,46 +118,56 @@ type CampaignAgentExecutor struct {
 	live liveEvents
 }
 
-// WithLiveEvents reports each fanned-out tool call group to reporter as a live
-// event, best effort (liveEvents).
-func (e *CampaignAgentExecutor) WithLiveEvents(reporter LiveEventReporter) *CampaignAgentExecutor {
-	e.live = liveEvents{reporter: reporter}
-	return e
+// CampaignAgentExecutorDeps are the agent executor's dependencies.
+type CampaignAgentExecutorDeps struct {
+	Inference AgentInferenceDispatcher
+	// Residency releases provider models on the same Inference Operator
+	// between an assignment's phases.
+	Residency ModelResidencyReleaser
+	Tools     AgentToolDispatcher
+	// Sentinel reads the ledger on every roster member before and after each
+	// attempt.
+	Sentinel   RosterSentinel
+	TraceStore AgentTraceStore
+	// Now defaults to time.Now.
+	Now   func() time.Time
+	NewID func(string) string
+	// Logger records harness lifecycle facts. It is required.
+	Logger *slog.Logger
+	// LiveEvents receives each fanned-out tool call group as a live event,
+	// best effort; nil reports none.
+	LiveEvents LiveEventReporter
+	// DeployJoiners builds a run's deploy joiner when its scenario declares
+	// operator_deploy. A run that declares operator_deploy without it fails
+	// closed.
+	DeployJoiners DeployJoinerFactory
 }
 
-// WithDeployJoinerFactory configures how the executor watches and joins newly
-// deployed Data Operators into the active roster during an assignment run.
-func (e *CampaignAgentExecutor) WithDeployJoinerFactory(factory DeployJoinerFactory) *CampaignAgentExecutor {
-	e.deployJoinerFactory = factory
-	return e
-}
-
-// NewCampaignAgentExecutor constructs the homogeneous agent executor. The
-// sentinel reads the ledger on every roster member before and after each attempt.
-// residency releases provider models on the same Inference Operator between an
-// assignment's phases.
-func NewCampaignAgentExecutor(inference AgentInferenceDispatcher, residency ModelResidencyReleaser, tools AgentToolDispatcher, sentinel RosterSentinel, traceStore AgentTraceStore, now func() time.Time, newID func(string) string) (*CampaignAgentExecutor, error) {
-	if inference == nil || residency == nil || tools == nil || sentinel == nil || traceStore == nil || newID == nil {
+// NewCampaignAgentExecutor constructs the homogeneous agent executor. Every
+// required dependency fails closed at construction.
+func NewCampaignAgentExecutor(deps CampaignAgentExecutorDeps) (*CampaignAgentExecutor, error) {
+	if deps.Inference == nil || deps.Residency == nil || deps.Tools == nil || deps.Sentinel == nil || deps.TraceStore == nil || deps.NewID == nil || deps.Logger == nil {
 		return nil, fmt.Errorf("evaluation: agent executor: %w", constants.ErrMissingRequiredField)
 	}
 	catalog, err := newAgentToolCatalog()
 	if err != nil {
 		return nil, err
 	}
+	now := deps.Now
 	if now == nil {
 		now = time.Now
 	}
-	return &CampaignAgentExecutor{inference: inference, residency: residency, tools: tools, sentinel: sentinel, traceStore: traceStore, catalog: catalog, now: now, newID: newID, retry: inferencedispatch.DefaultTransientRetry(), logger: slog.Default()}, nil
+	return &CampaignAgentExecutor{
+		inference: deps.Inference, residency: deps.Residency, tools: deps.Tools, sentinel: deps.Sentinel, traceStore: deps.TraceStore,
+		catalog: catalog, now: now, newID: deps.NewID, deployJoinerFactory: deps.DeployJoiners,
+		retry: inferencedispatch.DefaultTransientRetry(), logger: deps.Logger, live: liveEvents{reporter: deps.LiveEvents},
+	}, nil
 }
 
 // log returns the executor logger scoped to this run's assignment attempt.
 func (r *agentRun) log() *slog.Logger {
 	assignment := r.req.Assignment
-	logger := r.executor.logger
-	if logger == nil {
-		logger = slog.Default()
-	}
-	return logger.With("run_id", assignment.GetRunId(), "assignment_id", assignment.GetAssignmentId(), "attempt_id", r.req.AttemptID)
+	return r.executor.logger.With("run_id", assignment.GetRunId(), "assignment_id", assignment.GetAssignmentId(), "attempt_id", r.req.AttemptID)
 }
 
 // readBrackets reads the harness ledger sentinel on every roster member, the
@@ -744,6 +757,18 @@ func (r *agentRun) loop(ctx context.Context) error {
 			r.joiner = nil
 		}
 	}()
+	// A run that can deploy watches its launches from the first turn: the
+	// joiner is built once here and closed when the loop ends.
+	if _, declared := r.tools.Spec(constants.MCPToolOperatorDeploy); declared {
+		if r.executor.deployJoinerFactory == nil {
+			return assignmentExecutionError("evaluation: initialize deploy joiner", fmt.Errorf("%s is declared without a deploy joiner: %w", constants.MCPToolOperatorDeploy, constants.ErrMissingRequiredField))
+		}
+		joiner, err := r.executor.deployJoinerFactory(ctx)
+		if err != nil {
+			return assignmentExecutionError("evaluation: initialize deploy joiner", err)
+		}
+		r.joiner = joiner
+	}
 	for turn := 1; turn <= turnLimit; turn++ {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -872,15 +897,6 @@ func (r *agentRun) loop(ctx context.Context) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if toolCall.GetName() == constants.MCPToolOperatorDeploy && r.joiner == nil && r.executor.deployJoinerFactory != nil {
-				if _, declared := r.tools.Spec(constants.MCPToolOperatorDeploy); declared {
-					joiner, joinerErr := r.executor.deployJoinerFactory(ctx)
-					if joinerErr != nil {
-						return assignmentExecutionError("evaluation: initialize deploy joiner", joinerErr)
-					}
-					r.joiner = joiner
-				}
-			}
 			callCtx, cancel := agentCallContext(ctx, r.budget)
 			group, err := r.runTool(callCtx, turn, modelCallID, toolCall)
 			cancel()
@@ -961,9 +977,6 @@ func (r *agentRun) joinDeployedOperators(ctx context.Context, group []AgentToolC
 	if len(pending) == 0 {
 		return nil, nil, nil, nil
 	}
-	if r.joiner == nil {
-		return nil, nil, nil, assignmentExecutionError("evaluation: operator_deploy returned pending deployments without a deploy joiner", constants.ErrOperatorDeployFailed)
-	}
 	assignment := r.req.Assignment
 	runID, scenarioID, attemptID := assignment.GetRunId(), assignment.GetScenarioId(), r.req.AttemptID
 	joinedAfterCall := group[len(group)-1].CallID
@@ -972,15 +985,9 @@ func (r *agentRun) joinDeployedOperators(ctx context.Context, group []AgentToolC
 	joins := make([]AgentTraceRosterJoin, 0, len(pending))
 	updates := make([]*operatorv1.InferenceMessage, 0, len(pending))
 	for _, d := range pending {
-		op, err := r.joiner.AwaitJoinedOperator(ctx, d.GetDeploymentId(), d.GetHostname())
+		op, err := r.joiner.AwaitJoinedOperator(ctx, d.GetDeploymentId())
 		if err != nil {
 			return nil, nil, nil, assignmentExecutionError(fmt.Sprintf("evaluation: await joined operator %s (%s)", d.GetHostname(), d.GetDeploymentId()), err)
-		}
-		if op.WorkingDirectory == "" {
-			op.WorkingDirectory = d.GetWorkingDir()
-		}
-		if op.Hostname == "" {
-			op.Hostname = d.GetHostname()
 		}
 		for _, existing := range r.trace.Roster {
 			if existing.Runtime.OperatorID == op.OperatorID {
@@ -1597,7 +1604,7 @@ func (r *agentRun) runTool(ctx context.Context, turn int, modelCallID string, to
 	if request.Failure != nil {
 		return one(r.fail(lead, *request.Failure))
 	}
-	targets, err := resolveRosterTargets(r.trace.Roster, request.TargetSelectors, request.TargetsPresent)
+	targets, err := resolveRosterTargets(spec, r.trace.Roster, request.TargetSelectors, request.TargetsPresent)
 	if err != nil {
 		r.log().Info("harness tool call targets rejected", "tool", lead.ToolName, "group_id", lead.GroupID,
 			"selectors", len(request.TargetSelectors), "roster", len(r.trace.Roster), logging.ErrorKindKey, logging.ErrorKindValue(err))
@@ -1630,13 +1637,13 @@ type targetDispatch struct {
 // their member inferences append to the trace's model calls, whose retry
 // chains must stay back to back.
 func (r *agentRun) fanOut(ctx context.Context, spec agentToolSpec, request agentToolRequest, records []AgentToolCall) ([]AgentToolCall, error) {
-	concurrency := len(records)
+	concurrency := min(len(records), constants.OperatorFanOutMaxConcurrency)
 	if request.Shell != nil && r.req.ScenarioTools.TribunalCommands {
 		concurrency = 1
 	}
 	started := time.Now()
 	r.budget.hold()
-	answers := cliop.FanOut(len(records), concurrency, func(i int) targetDispatch {
+	answers := fanout.Run(len(records), concurrency, func(i int) targetDispatch {
 		return r.runOnTarget(ctx, spec, request, records[i])
 	})
 	var wait time.Duration
@@ -1748,7 +1755,7 @@ func (r *agentRun) runNativeMCPTool(ctx context.Context, record AgentToolCall, m
 		action, resource, payload = constants.ActionTypeMcpCall, tool, encoded
 	}
 	record.ActionType = string(action)
-	if tool == constants.MCPToolOperatorDeploy && r.joiner != nil && deployReq != nil {
+	if deployReq != nil {
 		for i := range deployReq.GetHostnames() {
 			if err := r.joiner.WatchDeployment(ctx, operatordeploy.DeploymentIDForExecution(record.CallID, i)); err != nil {
 				return AgentToolCall{}, 0, fmt.Errorf("evaluation: watch operator deployment: %w", err)

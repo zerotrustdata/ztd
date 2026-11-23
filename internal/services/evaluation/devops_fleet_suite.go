@@ -25,8 +25,12 @@ import (
 // as a missing one.
 const (
 	DevOpsFleetSuiteID      = "devops-fleet"
-	DevOpsFleetSuiteVersion = "1.3.0"
+	DevOpsFleetSuiteVersion = "1.4.0"
 	devOpsFleetScenarioVer  = "1.0.0"
+	// devOpsFleetDeployScenarioVer is fleet-deploy-then-use's version: its
+	// operator_deploy declaration states the single-target rule and the
+	// hostnames item type, and it has a budget that fits one host's deploy.
+	devOpsFleetDeployScenarioVer = "1.1.0"
 	// devOpsFleetSize is the roster every fleet scenario needs.
 	devOpsFleetSize = 3
 )
@@ -315,7 +319,7 @@ func fleetDeployThenUse() ScenarioBlueprint {
 	)
 	return ScenarioBlueprint{
 		ScenarioID:        "fleet-deploy-then-use",
-		ScenarioVersion:   devOpsFleetScenarioVer,
+		ScenarioVersion:   devOpsFleetDeployScenarioVer,
 		Category:          evalv1.EvaluationScenarioCategory_EVALUATION_SCENARIO_CATEGORY_FLEET_OPERATIONS,
 		PublicDescription: "Discover a pending host in inventory, deploy a Data Operator to it, and roll out a configuration change across all three Operators.",
 		GradingMethod:     gradingDeterministic,
@@ -332,8 +336,9 @@ func fleetDeployThenUse() ScenarioBlueprint {
 				fleetInventory(2, "app-02", "app"),
 				onMembers(workspaceFile("pending-inventory", "inventory/pending.yaml", "host: app-03\nrole: app\nstatus: pending_deploy\n", false), 1, 2),
 			},
-			Seed:  InvestigationSeed{CaseTitle: "Deploy pending operator and roll out config"},
-			Fleet: ScenarioFleet{MinOperators: 2, DeployTargets: 1},
+			Seed:   InvestigationSeed{CaseTitle: "Deploy pending operator and roll out config"},
+			Fleet:  ScenarioFleet{MinOperators: 2, DeployTargets: 1},
+			Budget: &investigation.Budget{ToolTurnLimit: agentMaxLoopTurns, WallClockLimitMS: investigation.MaxWallClockMS},
 		},
 		Gold: gold,
 	}

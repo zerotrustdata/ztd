@@ -382,12 +382,13 @@ func newRealStackAgentRun(t *testing.T, opts realStackOptions) *realStackAgentRu
 	require.NoError(t, err)
 	inference := realStackInference{client: appClient, cliSessionID: persona.CLISessionID}
 	residency := newRealStackModelResidency(t, gateway, persona, inferenceWorkload.OperatorSessionID)
-	executor, err := evaluation.NewCampaignAgentExecutor(
-		inference, residency, evaluation.NewCommandLane(gateway, persona), sentinel, store, clock, newID)
-	require.NoError(t, err)
+	deps := evaluation.CampaignAgentExecutorDeps{
+		Inference: inference, Residency: residency, Tools: evaluation.NewCommandLane(gateway, persona), Sentinel: sentinel,
+		TraceStore: store, Now: clock, NewID: newID, Logger: testutil.NewTestLogger(),
+	}
 	if opts.deployTargetHostname != "" {
 		bindClient := auth.NewEnrollmentClient(cfg, nil)
-		executor.WithDeployJoinerFactory(func(joinCtx context.Context) (evaluation.RosterDeployJoiner, error) {
+		deps.DeployJoiners = func(joinCtx context.Context) (evaluation.RosterDeployJoiner, error) {
 			httpClient, err := auth.BuildMTLSClient(fileSvc, cfg, 0)
 			if err != nil {
 				return nil, err
@@ -415,8 +416,10 @@ func newRealStackAgentRun(t *testing.T, opts realStackOptions) *realStackAgentRu
 					return err
 				},
 			})
-		})
+		}
 	}
+	executor, err := evaluation.NewCampaignAgentExecutor(deps)
+	require.NoError(t, err)
 	controller := evaluation.NewCampaignController(store, executor, clock, newID)
 
 	env := &realStackAgentRun{

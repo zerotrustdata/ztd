@@ -69,24 +69,21 @@ func (d *scriptedInference) DispatchInference(_ context.Context, req *operatorv1
 // recorded instead of slept.
 func retryRun(t *testing.T, failures ...operatorv1.ReceiptFailureCode) (*agentRun, *scriptedInference, *[]time.Duration) {
 	t.Helper()
-	catalog, err := newAgentToolCatalog()
-	require.NoError(t, err)
 	dispatcher := &scriptedInference{failures: failures}
 	waits := &[]time.Duration{}
 	ids := 0
-	executor := &CampaignAgentExecutor{
-		inference: dispatcher,
-		catalog:   catalog,
-		newID: func(prefix string) string {
+	executor := newTestExecutor(t, CampaignAgentExecutorDeps{
+		Inference: dispatcher,
+		NewID: func(prefix string) string {
 			ids++
 			return fmt.Sprintf("%s-%d", prefix, ids)
 		},
-		retry: inferencedispatch.TransientRetry{
-			Delays: inferencedispatch.DefaultTransientRetry().Delays,
-			Wait: func(_ context.Context, delay time.Duration) error {
-				*waits = append(*waits, delay)
-				return nil
-			},
+	})
+	executor.retry = inferencedispatch.TransientRetry{
+		Delays: inferencedispatch.DefaultTransientRetry().Delays,
+		Wait: func(_ context.Context, delay time.Duration) error {
+			*waits = append(*waits, delay)
+			return nil
 		},
 	}
 	run, err := executor.newRun(heterogeneousLiteRequest(t))

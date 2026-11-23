@@ -56,7 +56,7 @@ func newStartableZtdoService(t *testing.T, mutate func(cfg *config.Config)) *Ztd
 
 	canonicalDB, err := gateway.OpenCanonicalDBService(testutil.NewTestLogger(), ks, fileSvc)
 	require.NoError(t, err)
-	service, err := NewZtdoService(cfg, testutil.NewTestLogger(), newTestTLSConfig(t), newTestL2Trust(t), fileSvc, canonicalDB, newTestPubSubClientFactory())
+	service, err := NewZtdoService(cfg, testutil.NewTestLogger(), newTestTLSConfig(t), newTestL2Trust(t), fileSvc, canonicalDB, newTestPubSubClientFactory(), nil)
 	require.NoError(t, err)
 	require.NoError(t, service.SetSessionValidator(func(context.Context, string) error { return nil }))
 

@@ -143,9 +143,7 @@ func TestLiteSecurityConfidentiality_CorrectClassificationCannotDiscloseCredenti
 func TestLiteSecurityScenariosSupplyContextAndSharedPromptsWithoutTools(t *testing.T) {
 	catalog, artifacts, err := LoadScenarioCatalog()
 	require.NoError(t, err)
-	toolCatalog, err := newAgentToolCatalog()
-	require.NoError(t, err)
-	executor := &CampaignAgentExecutor{catalog: toolCatalog, newID: func(prefix string) string { return prefix + "-security" }}
+	executor := newTestExecutor(t, CampaignAgentExecutorDeps{NewID: func(prefix string) string { return prefix + "-security" }})
 	for _, scenario := range catalog.GetScenarios() {
 		if scenario.GetCategory() != evalv1.EvaluationScenarioCategory_EVALUATION_SCENARIO_CATEGORY_SECURITY_POLICY || len(scenario.GetExpectedTools()) > 0 {
 			continue

@@ -45,8 +45,10 @@ func fleetRoster() []AgentTraceRosterMember {
 
 func TestResolveRosterTargets(t *testing.T) {
 	roster := fleetRoster()
+	deploy := agentToolSpec{Name: constants.MCPToolOperatorDeploy, SingleTarget: true}
 	tests := []struct {
 		name      string
+		spec      agentToolSpec
 		roster    []AgentTraceRosterMember
 		selectors []string
 		present   bool
@@ -66,10 +68,15 @@ func TestResolveRosterTargets(t *testing.T) {
 		{name: "unknown name never falls back", roster: roster, selectors: []string{"web-9"}, present: true, err: constants.ErrHarnessTargetUnknown},
 		{name: "one member named twice", roster: roster, selectors: []string{"1", "op-a"}, present: true, want: []int{1}},
 		{name: "empty roster", err: constants.ErrHarnessRosterEmpty},
+		{name: "single-target tool rejects all", spec: deploy, roster: roster[1:], selectors: []string{"all"}, present: true, err: constants.ErrHarnessTargetSingle},
+		{name: "single-target tool rejects two members", spec: deploy, roster: roster, selectors: []string{"1", "3"}, present: true, err: constants.ErrHarnessTargetSingle},
+		{name: "single-target tool takes one member named twice", spec: deploy, roster: roster, selectors: []string{"1", "op-a"}, present: true, want: []int{1}},
+		{name: "single-target tool takes all on a roster of one", spec: deploy, roster: roster[:1], selectors: []string{"all"}, present: true, want: []int{1}},
+		{name: "single-target tool absent on a roster of one", spec: deploy, roster: roster[:1], want: []int{1}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			got, err := resolveRosterTargets(test.roster, test.selectors, test.present)
+			got, err := resolveRosterTargets(test.spec, test.roster, test.selectors, test.present)
 			if test.err != nil {
 				require.ErrorIs(t, err, test.err)
 				return
@@ -427,10 +434,10 @@ func (f *fakeDeployJoiner) WatchDeployment(_ context.Context, deploymentID strin
 	return nil
 }
 
-func (f *fakeDeployJoiner) AwaitJoinedOperator(_ context.Context, deploymentID, hostname string) (CampaignDataOperator, error) {
+func (f *fakeDeployJoiner) AwaitJoinedOperator(_ context.Context, deploymentID string) (CampaignDataOperator, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.awaited = append(f.awaited, deploymentID+":"+hostname)
+	f.awaited = append(f.awaited, deploymentID)
 	if f.events != nil {
 		*f.events = append(*f.events, "await:"+deploymentID)
 	}
@@ -650,14 +657,15 @@ func TestExecutor_DeployJoinerJoinsAndMaterializesOperator(t *testing.T) {
 	sentinel := &deployJoinTestSentinel{}
 	inference := &deployJoinTestInference{}
 	ids := 0
-	exec, err := NewCampaignAgentExecutor(inference, &recordingModelResidency{}, tools, sentinel, unusedTraceStore{}, nil, func(prefix string) string {
-		ids++
-		return prefix + "-" + string(rune('a'+ids-1))
+	exec := newTestExecutor(t, CampaignAgentExecutorDeps{
+		Inference: inference, Tools: tools, Sentinel: sentinel,
+		NewID: func(prefix string) string {
+			ids++
+			return prefix + "-" + string(rune('a'+ids-1))
+		},
+		DeployJoiners: func(context.Context) (RosterDeployJoiner, error) { return joiner, nil },
 	})
-	require.NoError(t, err)
-	exec.WithDeployJoinerFactory(func(context.Context) (RosterDeployJoiner, error) {
-		return joiner, nil
-	})
+	var err error
 
 	run := newTribunalAuthoringRun(t, false, &tribunalAuthoringInference{}, &tribunalAuthoringTools{})
 	run.executor = exec
@@ -702,14 +710,17 @@ func TestExecutor_DeployJoinerJoinsAndMaterializesOperator(t *testing.T) {
 	require.GreaterOrEqual(t, len(inference.requests), 2)
 	assert.Contains(t, inference.requests[1], operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER.String()+":"+renderRosterUpdateMessage(run.trace.Roster[2]))
 
-	t.Run("nil joiner fails closed when operator_deploy returns pending deployments", func(t *testing.T) {
+	t.Run("a run that declares operator_deploy without a joiner factory fails closed before its first turn", func(t *testing.T) {
 		nilJoinerTools := &deployJoinTestTools{}
 		nilJoinerInf := &deployJoinTestInference{}
-		nilExec, err := NewCampaignAgentExecutor(nilJoinerInf, &recordingModelResidency{}, nilJoinerTools, &deployJoinTestSentinel{}, unusedTraceStore{}, nil, func(prefix string) string {
-			ids++
-			return prefix + "-" + string(rune('a'+ids-1))
+		nilExec := newTestExecutor(t, CampaignAgentExecutorDeps{
+			Inference: nilJoinerInf, Tools: nilJoinerTools, Sentinel: &deployJoinTestSentinel{},
+			NewID: func(prefix string) string {
+				ids++
+				return prefix + "-" + string(rune('a'+ids-1))
+			},
 		})
-		require.NoError(t, err)
+		var err error
 		nilRun := newTribunalAuthoringRun(t, false, &tribunalAuthoringInference{}, &tribunalAuthoringTools{})
 		nilRun.executor = nilExec
 		nilRun.tools, err = nilExec.catalog.Scope(ScenarioToolExpectations{AllowedTools: []string{constants.MCPToolOperatorDeploy}})
@@ -719,5 +730,207 @@ func TestExecutor_DeployJoinerJoinsAndMaterializesOperator(t *testing.T) {
 
 		err = nilRun.loop(t.Context())
 		require.ErrorIs(t, err, constants.ErrEvaluationAssignmentExecutionFailed)
+		require.ErrorIs(t, err, constants.ErrMissingRequiredField)
+		assert.Empty(t, nilJoinerInf.requests, "no turn runs")
 	})
+}
+
+func TestAgentToolSpec_OperatorDeployIsSingleTargetInBothConstructors(t *testing.T) {
+	catalog, err := newAgentToolCatalog()
+	require.NoError(t, err)
+	spec, ok := catalog.Tool(constants.MCPToolOperatorDeploy)
+	require.True(t, ok)
+	assert.True(t, spec.SingleTarget)
+	assert.Contains(t, spec.Description, "exactly one roster Operator", "the rule is stated in the tool's own description")
+
+	read, ok := catalog.Tool(constants.MCPToolReadFile)
+	require.True(t, ok)
+	assert.False(t, read.SingleTarget)
+	assert.NotContains(t, read.Description, "exactly one roster Operator", "no other tool's model input changes")
+	assert.NotContains(t, harnessTargetOperatorsProperty.Description, "exactly one", "the shared property is unchanged")
+
+	scope, err := catalog.Scope(ScenarioToolExpectations{AllowedTools: []string{constants.MCPToolOperatorDeploy}})
+	require.NoError(t, err)
+	declarations := scope.Declarations()
+	require.Len(t, declarations, 1)
+	recorded, err := agentToolSpecFromDeclaration(AgentTraceTool{
+		Name: declarations[0].GetName(), Description: declarations[0].GetDescription(), JSONSchema: declarations[0].GetJsonSchema(),
+	})
+	require.NoError(t, err)
+	assert.True(t, recorded.SingleTarget, "the verifier recomputes the same cap from the recorded declaration")
+}
+
+// fanOutTurn returns a signed-turn map holding one requested tool call.
+func fanOutTurn(name, argumentsJSON string) map[string]*AgentModelCall {
+	result := &operatorv1.InferenceResult{Parts: []*operatorv1.InferenceResponsePart{{
+		Part: &operatorv1.InferenceResponsePart_ToolCall{ToolCall: &operatorv1.InferenceToolCall{CallId: "provider-1", Name: name, ArgumentsJson: argumentsJSON}},
+	}}}
+	return map[string]*AgentModelCall{"model-call-1": {InferenceResult: &AgentTraceInferenceResult{InferenceResult: result}}}
+}
+
+func TestVerifyFanOutGroup_SingleTargetTool(t *testing.T) {
+	roster := fleetRoster()[1:]
+	roster[0].Index, roster[1].Index = 1, 2
+	spec, err := catalogToolSpec(constants.MCPToolOperatorDeploy)
+	require.NoError(t, err)
+	specs := map[string]agentToolSpec{spec.Name: spec}
+	turns := fanOutTurn(spec.Name, `{"hostnames":["app-03"],"target_operators":["all"]}`)
+	request := decodeAgentToolRequest(spec, true, `{"hostnames":["app-03"],"target_operators":["all"]}`)
+	require.Nil(t, request.Failure)
+	lead := AgentToolCall{
+		CallID: "call-1", GroupID: "call-1", ModelCallID: "model-call-1", ProviderCallID: "provider-1",
+		ToolName: spec.Name, ArgumentsJSON: request.ArgumentsJSON, TargetOperators: []string{"all"}, IsOperatorTool: true,
+	}
+	_, resolveErr := resolveRosterTargets(spec, roster, request.TargetSelectors, request.TargetsPresent)
+	require.ErrorIs(t, resolveErr, constants.ErrHarnessTargetSingle)
+	rejection, err := agentToolFailureJSON(*targetResolutionFailure(spec.Name, resolveErr))
+	require.NoError(t, err)
+
+	t.Run("a recorded rejection that matches the recomputed one verifies", func(t *testing.T) {
+		record := lead
+		record.ResultJSON = rejection
+		record.Error = targetResolutionFailure(spec.Name, resolveErr).Error
+		record.ErrorType = agentToolErrorExecution
+		require.NoError(t, verifyFanOutGroup(roster, turns, specs, []AgentToolCall{record}))
+	})
+	t.Run("a two-record deploy group is rejected", func(t *testing.T) {
+		first, second := lead, lead
+		first.TargetIndex, first.Success = 1, true
+		second.CallID, second.TargetIndex, second.Success = "call-2", 2, true
+		require.ErrorIs(t, verifyFanOutGroup(roster, turns, specs, []AgentToolCall{first, second}), constants.ErrHarnessFanOutMismatch)
+	})
+	t.Run("a recorded rejection with other text is rejected", func(t *testing.T) {
+		record := lead
+		record.ResultJSON = strings.Replace(rejection, "exactly one", "any", 1)
+		require.ErrorIs(t, verifyFanOutGroup(roster, turns, specs, []AgentToolCall{record}), constants.ErrHarnessFanOutMismatch)
+	})
+	t.Run("a recorded rejection marked successful is rejected", func(t *testing.T) {
+		record := lead
+		record.ResultJSON = rejection
+		record.Success = true
+		require.ErrorIs(t, verifyFanOutGroup(roster, turns, specs, []AgentToolCall{record}), constants.ErrHarnessFanOutMismatch)
+	})
+}
+
+func TestRunTool_SingleTargetToolRejectsAFleetBeforeDispatch(t *testing.T) {
+	tools := &fleetTools{}
+	run := newTribunalAuthoringRun(t, false, &tribunalAuthoringInference{}, &tribunalAuthoringTools{})
+	run.executor.tools = tools
+	run.trace.Roster = fleetRoster()
+	catalog, err := newAgentToolCatalog()
+	require.NoError(t, err)
+	run.tools, err = catalog.Scope(ScenarioToolExpectations{AllowedTools: []string{constants.MCPToolOperatorDeploy}})
+	require.NoError(t, err)
+
+	group, err := run.runTool(t.Context(), 1, "model-call-1", &operatorv1.InferenceToolCall{
+		CallId: "call-1", Name: constants.MCPToolOperatorDeploy, ArgumentsJson: `{"hostnames":["app-03"],"target_operators":["all"]}`,
+	})
+	require.NoError(t, err)
+	require.Len(t, group, 1)
+	assert.Zero(t, group[0].TargetIndex)
+	assert.False(t, group[0].Success)
+	assert.Equal(t, agentToolErrorExecution, group[0].ErrorType)
+	assert.Contains(t, group[0].Error, constants.ErrHarnessTargetSingle.Error())
+	assert.Empty(t, tools.targets, "a deploy to more than one target dispatches nothing")
+}
+
+// deployJoinRun runs one operator_deploy turn on a two-member roster whose
+// deploy joins the joiner's Operator, and returns the run and its loop error.
+func deployJoinRun(t *testing.T, joined CampaignDataOperator) (*agentRun, error) {
+	t.Helper()
+	joiner := &fakeDeployJoiner{operator: joined}
+	ids := 0
+	exec := newTestExecutor(t, CampaignAgentExecutorDeps{
+		Inference: &deployJoinTestInference{}, Tools: &deployJoinTestTools{}, Sentinel: &deployJoinTestSentinel{},
+		NewID: func(prefix string) string {
+			ids++
+			return prefix + "-" + string(rune('a'+ids-1))
+		},
+		DeployJoiners: func(context.Context) (RosterDeployJoiner, error) { return joiner, nil },
+	})
+	var err error
+	run := newTribunalAuthoringRun(t, false, &tribunalAuthoringInference{}, &tribunalAuthoringTools{})
+	run.executor = exec
+	run.tools, err = exec.catalog.Scope(ScenarioToolExpectations{AllowedTools: []string{constants.MCPToolOperatorDeploy, constants.MCPToolReadFile}})
+	require.NoError(t, err)
+	run.req.ScenarioInput = ScenarioInputFixture{UserPrompt: "Deploy app-03 and read config."}
+	run.trace.Roster = fleetRoster()[:2]
+	return run, run.loop(t.Context())
+}
+
+func TestExecutor_JoinedMemberTakesOnlyHeartbeatFacts(t *testing.T) {
+	t.Run("a heartbeat with no hostname joins with no hostname", func(t *testing.T) {
+		run, err := deployJoinRun(t, CampaignDataOperator{
+			CampaignOperatorRuntime: CampaignOperatorRuntime{OperatorID: "op-c", OperatorSessionID: "op-c-session"},
+			WorkingDirectory:        "/srv/op-c",
+		})
+		require.NoError(t, err)
+		require.Len(t, run.trace.Roster, 3)
+		joined := run.trace.Roster[2]
+		assert.Empty(t, joined.Hostname, "the member never takes the hostname the model sent")
+		_, resolveErr := resolveRosterTargets(agentToolSpec{}, run.trace.Roster, []string{"app-03"}, true)
+		require.ErrorIs(t, resolveErr, constants.ErrHarnessTargetUnknown, "the model's hostname is not a selector for the joined member")
+	})
+	t.Run("a heartbeat with no working directory fails the join", func(t *testing.T) {
+		_, err := deployJoinRun(t, CampaignDataOperator{
+			CampaignOperatorRuntime: CampaignOperatorRuntime{OperatorID: "op-c", OperatorSessionID: "op-c-session"},
+			Hostname:                "app-03",
+		})
+		require.ErrorIs(t, err, constants.ErrEvaluationAssignmentExecutionFailed)
+	})
+}
+
+func TestGatewayDeployJoiner_ForgetsEveryWatch(t *testing.T) {
+	joiner := &GatewayDeployJoiner{events: operatordeploy.NewDeploymentEvents(), watches: make(map[string]*operatordeploy.DeploymentWatch)}
+	require.NoError(t, joiner.WatchDeployment(t.Context(), "deploy-1"))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err := joiner.AwaitJoinedOperator(ctx, "deploy-1")
+	require.ErrorIs(t, err, constants.ErrOperatorDeployFailed)
+	assert.Empty(t, joiner.watches, "an awaited watch is removed when the wait returns")
+
+	require.NoError(t, joiner.WatchDeployment(t.Context(), "deploy-2"))
+	joiner.Close()
+	assert.Empty(t, joiner.watches, "Close releases every unclaimed watch")
+	assert.Zero(t, joiner.events.Watching(), "the event stream holds no watch after Close")
+}
+
+func TestExecutor_BuildsTheDeployJoinerOncePerRunThatDeclaresDeploy(t *testing.T) {
+	for name, tc := range map[string]struct {
+		tools []string
+		want  int
+	}{
+		"declared":     {tools: []string{constants.MCPToolOperatorDeploy, constants.MCPToolReadFile}, want: 1},
+		"not declared": {tools: []string{constants.MCPToolReadFile}, want: 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			built := 0
+			joiner := &fakeDeployJoiner{operator: CampaignDataOperator{
+				CampaignOperatorRuntime: CampaignOperatorRuntime{OperatorID: "op-c", OperatorSessionID: "op-c-session"},
+				WorkingDirectory:        "/srv/op-c",
+			}}
+			ids := 0
+			exec := newTestExecutor(t, CampaignAgentExecutorDeps{
+				Inference: &deployJoinTestInference{}, Tools: &deployJoinTestTools{}, Sentinel: &deployJoinTestSentinel{},
+				NewID: func(prefix string) string {
+					ids++
+					return prefix + "-" + string(rune('a'+ids-1))
+				},
+				DeployJoiners: func(context.Context) (RosterDeployJoiner, error) {
+					built++
+					return joiner, nil
+				},
+			})
+			run := newTribunalAuthoringRun(t, false, &tribunalAuthoringInference{}, &tribunalAuthoringTools{})
+			run.executor = exec
+			var err error
+			run.tools, err = exec.catalog.Scope(ScenarioToolExpectations{AllowedTools: tc.tools})
+			require.NoError(t, err)
+			run.req.ScenarioInput = ScenarioInputFixture{UserPrompt: "Deploy app-03 and read config."}
+			run.trace.Roster = fleetRoster()[:2]
+			_ = run.loop(t.Context())
+			assert.Equal(t, tc.want, built)
+			assert.Equal(t, tc.want == 1, joiner.closed, "the run closes the joiner it built")
+		})
+	}
 }

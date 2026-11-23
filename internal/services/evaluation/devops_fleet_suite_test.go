@@ -10,12 +10,14 @@ package evaluation
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/investigation"
+	"github.com/zerotrustdata/ztd/internal/services/operatordeploy"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 )
 
@@ -25,7 +27,7 @@ func TestDevOpsFleetSuite_CatalogValidatesAndNeedsAFleet(t *testing.T) {
 	require.Len(t, catalog.GetScenarios(), DevOpsFleetScenarioCount)
 	assert.Len(t, artifacts, DevOpsFleetScenarioCount)
 	assert.True(t, CatalogNeedsFleet(catalog))
-	assert.Equal(t, "1.3.0", DevOpsFleetSuiteVersion)
+	assert.Equal(t, "1.4.0", DevOpsFleetSuiteVersion)
 	assert.Equal(t, 5, DevOpsFleetScenarioCount)
 	for _, scenario := range catalog.GetScenarios() {
 		wantMin := uint32(devOpsFleetSize)
@@ -111,4 +113,33 @@ func TestToolArgumentValue_AcceptsStringArrays(t *testing.T) {
 	require.Error(t, err)
 	_, err = toolArgumentValue(AgentToolCall{ToolName: constants.MCPToolOperatorDeploy}, "hostnames", json.RawMessage(`123`))
 	require.Error(t, err)
+}
+
+func TestValidateScenarioContext_DeployScenarioNeedsAOneHostDeployBudget(t *testing.T) {
+	catalog, err := newAgentToolCatalog()
+	require.NoError(t, err)
+	blueprint := fleetDeployThenUse()
+	require.NoError(t, validateScenarioContext(blueprint, catalog))
+	require.NotNil(t, blueprint.Input.Budget)
+	assert.GreaterOrEqual(t, time.Duration(blueprint.Input.Budget.WallClockLimitMS)*time.Millisecond, operatordeploy.DeployDeadline(1))
+
+	blueprint.Input.Budget = nil
+	require.ErrorIs(t, validateScenarioContext(blueprint, catalog), constants.ErrEvaluationScenarioContractInvalid, "a deploy scenario without a budget")
+
+	blueprint = fleetDeployThenUse()
+	short := *blueprint.Input.Budget
+	short.WallClockLimitMS = uint64((operatordeploy.DeployDeadline(1) - time.Second).Milliseconds())
+	blueprint.Input.Budget = &short
+	require.ErrorIs(t, validateScenarioContext(blueprint, catalog), constants.ErrEvaluationScenarioContractInvalid, "a budget below one host's deploy deadline")
+}
+
+func TestDevOpsFleetSuite_OnlyTheDeployScenarioChangedVersion(t *testing.T) {
+	for _, blueprint := range devOpsFleetBlueprints() {
+		want := devOpsFleetScenarioVer
+		if blueprint.ScenarioID == "fleet-deploy-then-use" {
+			want = devOpsFleetDeployScenarioVer
+		}
+		assert.Equal(t, want, blueprint.ScenarioVersion, blueprint.ScenarioID)
+	}
+	assert.Equal(t, "1.1.0", devOpsFleetDeployScenarioVer)
 }

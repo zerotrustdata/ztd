@@ -82,7 +82,7 @@ func TestNewZtdoService_InitialState(t *testing.T) {
 	logger := testutil.NewTestLogger()
 
 	before := time.Now().UTC()
-	service, err := NewZtdoService(cfg, logger, newTestTLSConfig(t), newTestL2Trust(t), newTestFileSvc(t), newTestCanonicalDB(t), newTestPubSubClientFactory())
+	service, err := NewZtdoService(cfg, logger, newTestTLSConfig(t), newTestL2Trust(t), newTestFileSvc(t), newTestCanonicalDB(t), newTestPubSubClientFactory(), nil)
 	after := time.Now().UTC()
 
 	require.NoError(t, err)
@@ -109,7 +109,7 @@ func TestNewZtdoService_RequiresCanonicalDB(t *testing.T) {
 	t.Parallel()
 	cfg := testutil.NewTestConfig(t)
 
-	service, err := NewZtdoService(cfg, testutil.NewTestLogger(), newTestTLSConfig(t), newTestL2Trust(t), newTestFileSvc(t), nil, newTestPubSubClientFactory())
+	service, err := NewZtdoService(cfg, testutil.NewTestLogger(), newTestTLSConfig(t), newTestL2Trust(t), newTestFileSvc(t), nil, newTestPubSubClientFactory(), nil)
 
 	assert.Nil(t, service)
 	assert.ErrorIs(t, err, constants.ErrGatewayDatabaseServiceNotConfigured)
@@ -119,7 +119,7 @@ func TestNewZtdoService_RequiresPubSubClientFactory(t *testing.T) {
 	t.Parallel()
 	cfg := testutil.NewTestConfig(t)
 
-	service, err := NewZtdoService(cfg, testutil.NewTestLogger(), newTestTLSConfig(t), newTestL2Trust(t), newTestFileSvc(t), newTestCanonicalDB(t), nil)
+	service, err := NewZtdoService(cfg, testutil.NewTestLogger(), newTestTLSConfig(t), newTestL2Trust(t), newTestFileSvc(t), newTestCanonicalDB(t), nil, nil)
 
 	assert.Nil(t, service)
 	assert.ErrorIs(t, err, constants.ErrInternal)
@@ -132,7 +132,7 @@ func TestNewZtdoService_PreservesConfig(t *testing.T) {
 	logger := testutil.NewTestLogger()
 	fileSvc := newTestFileSvc(t)
 
-	service, err := NewZtdoService(cfg, logger, newTestTLSConfig(t), newTestL2Trust(t), fileSvc, newTestCanonicalDB(t), newTestPubSubClientFactory())
+	service, err := NewZtdoService(cfg, logger, newTestTLSConfig(t), newTestL2Trust(t), fileSvc, newTestCanonicalDB(t), newTestPubSubClientFactory(), nil)
 	require.NoError(t, err)
 
 	assert.Equal(t, 42, service.config.MaxConcurrentTasks)
@@ -146,10 +146,10 @@ func TestNewZtdoService_IndependentInstances(t *testing.T) {
 	cfg2 := testutil.NewTestConfig(t)
 	logger := testutil.NewTestLogger()
 
-	svc1, err := NewZtdoService(cfg1, logger, newTestTLSConfig(t), newTestL2Trust(t), newTestFileSvc(t), newTestCanonicalDB(t), newTestPubSubClientFactory())
+	svc1, err := NewZtdoService(cfg1, logger, newTestTLSConfig(t), newTestL2Trust(t), newTestFileSvc(t), newTestCanonicalDB(t), newTestPubSubClientFactory(), nil)
 	require.NoError(t, err)
 
-	svc2, err := NewZtdoService(cfg2, logger, newTestTLSConfig(t), newTestL2Trust(t), newTestFileSvc(t), newTestCanonicalDB(t), newTestPubSubClientFactory())
+	svc2, err := NewZtdoService(cfg2, logger, newTestTLSConfig(t), newTestL2Trust(t), newTestFileSvc(t), newTestCanonicalDB(t), newTestPubSubClientFactory(), nil)
 	require.NoError(t, err)
 
 	assert.NotEqual(t, svc1.config.OperatorID, svc2.config.OperatorID)
@@ -161,7 +161,7 @@ func TestZtdoService_Stop(t *testing.T) {
 	cfg := testutil.NewTestConfig(t)
 	logger := testutil.NewTestLogger()
 
-	service, err := NewZtdoService(cfg, logger, newTestTLSConfig(t), newTestL2Trust(t), newTestFileSvc(t), newTestCanonicalDB(t), newTestPubSubClientFactory())
+	service, err := NewZtdoService(cfg, logger, newTestTLSConfig(t), newTestL2Trust(t), newTestFileSvc(t), newTestCanonicalDB(t), newTestPubSubClientFactory(), nil)
 	require.NoError(t, err)
 
 	// Manually set running to true to test Stop()
@@ -183,7 +183,7 @@ func TestZtdoService_ConcurrentStateAccess(t *testing.T) {
 	cfg := testutil.NewTestConfig(t)
 	logger := testutil.NewTestLogger()
 
-	service, err := NewZtdoService(cfg, logger, newTestTLSConfig(t), newTestL2Trust(t), newTestFileSvc(t), newTestCanonicalDB(t), newTestPubSubClientFactory())
+	service, err := NewZtdoService(cfg, logger, newTestTLSConfig(t), newTestL2Trust(t), newTestFileSvc(t), newTestCanonicalDB(t), newTestPubSubClientFactory(), nil)
 	require.NoError(t, err)
 
 	done := make(chan struct{}, 20)

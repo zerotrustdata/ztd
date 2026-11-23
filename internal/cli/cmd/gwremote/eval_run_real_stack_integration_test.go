@@ -230,8 +230,10 @@ func newEvalRunStack(t *testing.T, opts evalRunOptions) *evalRunStack {
 		return fmt.Sprintf("%s-residency-%d", prefix, residencySeq)
 	})
 	require.NoError(t, err)
-	executor, err := evaluation.NewCampaignAgentExecutor(
-		inference, residency, evaluation.NewCommandLane(gatewayClient, persona), sentinel, store, clock, newID)
+	executor, err := evaluation.NewCampaignAgentExecutor(evaluation.CampaignAgentExecutorDeps{
+		Inference: inference, Residency: residency, Tools: evaluation.NewCommandLane(gatewayClient, persona), Sentinel: sentinel,
+		TraceStore: store, Now: clock, NewID: newID, Logger: testutil.NewTestLogger(),
+	})
 	require.NoError(t, err)
 
 	return &evalRunStack{

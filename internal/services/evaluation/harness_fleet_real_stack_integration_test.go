@@ -11,6 +11,7 @@ package evaluation_test
 
 import (
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
@@ -342,4 +343,36 @@ func TestFleetHarnessIntegration_DeployThenUse(t *testing.T) {
 
 func TestFleetHarnessIntegration_DeployThenUseNotary(t *testing.T) {
 	verifyFleetDeployThenUse(t, "fleet-deploy-notary", constants.PostureNotary)
+}
+
+func TestFleetHarnessIntegration_DeployToEveryMemberFailsClosedBeforeLaunch(t *testing.T) {
+	env := newRealStackAgentRun(t, realStackOptions{
+		suffix: "fleet-deploy-all", singleRole: true, dataOperators: 2, deployTargetHostname: "app-03",
+		catalog: evaluation.LoadDevOpsFleetScenarioCatalog, scenarioID: "fleet-deploy-then-use",
+		replies: []fixtures.OllamaReply{
+			toolReply(constants.MCPToolOperatorDeploy, json.RawMessage(`{"hostnames":["app-03"],"target_operators":["all"]}`)),
+			{Content: "The deploy failed validation: operator_deploy runs on one Operator. Nothing was deployed."},
+		},
+	})
+	require.NotNil(t, env.stack.DeployHost)
+
+	result := env.executeNext(t)
+	require.Equal(t, evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_COMPLETED, result.GetLifecycleStatus(), "%s", result.GetInvalidEvidenceDetail())
+	trace := executorLoadTrace(t, env, result)
+	require.Len(t, trace.ToolCalls, 1, "a deploy to every member is one rejected record, never one launch per target")
+	call := trace.ToolCalls[0]
+	assert.Equal(t, constants.MCPToolOperatorDeploy, call.ToolName)
+	assert.False(t, call.Success)
+	assert.Equal(t, "execution.error", call.ErrorType)
+	assert.Contains(t, call.Error, constants.ErrHarnessTargetSingle.Error())
+	assert.Zero(t, call.TargetIndex)
+	assert.Empty(t, call.TransactionID)
+	assert.Nil(t, call.RequestEnvelope)
+	assert.Nil(t, call.Receipt)
+	assert.Empty(t, trace.RosterJoins, "no Operator joins")
+	require.Len(t, trace.Roster, 2)
+	require.NoError(t, evaluation.VerifyAgentTraceEvidence(trace), "every execution in each member's bracket is claimed, so no deploy ran")
+	entries, err := os.ReadDir(env.stack.DeployHost.WorkingDir)
+	require.NoError(t, err)
+	assert.Empty(t, entries, "no Operator was staged or started on the deploy host")
 }

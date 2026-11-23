@@ -19,6 +19,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/services/agentpersona"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/conformance/oracle/oracletest"
+	"github.com/zerotrustdata/ztd/internal/testutil"
 	"github.com/zerotrustdata/ztd/internal/tools/agent_harness/client"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
@@ -119,7 +120,10 @@ const (
 // the constructor's nil check rejects every missing dependency with the typed
 // sentinel before any of them is used.
 func TestCampaignAgentExecutor_RequiresLedgerSentinelToConstruct(t *testing.T) {
-	_, err := NewCampaignAgentExecutor(nil, &recordingModelResidency{}, NewCommandLane(nil, client.Persona{}), nil, nil, time.Now, func(prefix string) string { return prefix })
+	_, err := NewCampaignAgentExecutor(CampaignAgentExecutorDeps{
+		Residency: &recordingModelResidency{}, Tools: NewCommandLane(nil, client.Persona{}), Now: time.Now,
+		NewID: func(prefix string) string { return prefix }, Logger: testutil.NewTestLogger(),
+	})
 
 	assert.ErrorIs(t, err, constants.ErrMissingRequiredField)
 }
@@ -156,7 +160,7 @@ func TestAgentCallContext_DrainsDeadlineButHonorsCancellation(t *testing.T) {
 type unjudgedCampaignInference struct{ AgentInferenceDispatcher }
 
 func TestCampaignAgentExecutor_JudgeFailsClosedWithoutAFrozenJudge(t *testing.T) {
-	executor := &CampaignAgentExecutor{inference: unjudgedCampaignInference{}}
+	executor := newTestExecutor(t, CampaignAgentExecutorDeps{Inference: unjudgedCampaignInference{}})
 	req := AssignmentExecutionRequest{
 		GradingMethod: evalv1.EvaluationGradingMethod_EVALUATION_GRADING_METHOD_SEMANTIC_JUDGE,
 		Assignment:    &evalv1.EvaluationAssignment{},
@@ -184,9 +188,7 @@ func heterogeneousLiteRequest(t *testing.T) AssignmentExecutionRequest {
 }
 
 func TestCampaignAgentExecutor_HeterogeneousLiteRunsUnderLiteRole(t *testing.T) {
-	catalog, err := newAgentToolCatalog()
-	require.NoError(t, err)
-	executor := &CampaignAgentExecutor{catalog: catalog, newID: func(prefix string) string { return prefix + "-test" }}
+	executor := newTestExecutor(t, CampaignAgentExecutorDeps{})
 	req := heterogeneousLiteRequest(t)
 	lite := req.Assignment.GetHeterogeneous().GetStack().GetLiteSlot()
 
@@ -205,9 +207,7 @@ func TestCampaignAgentExecutor_HeterogeneousLiteRunsUnderLiteRole(t *testing.T) 
 }
 
 func TestCampaignAgentExecutor_HeterogeneousLiteRejectsTools(t *testing.T) {
-	catalog, err := newAgentToolCatalog()
-	require.NoError(t, err)
-	executor := &CampaignAgentExecutor{catalog: catalog, newID: func(prefix string) string { return prefix + "-test" }}
+	executor := newTestExecutor(t, CampaignAgentExecutorDeps{})
 	req := heterogeneousLiteRequest(t)
 	req.ScenarioTools = ScenarioToolExpectations{AllowedTools: []string{constants.MCPToolRunShellCommand}}
 
@@ -229,10 +229,8 @@ func (d *inferenceUnavailable) DispatchInference(context.Context, *operatorv1.In
 }
 
 func TestCampaignAgentExecutor_HeterogeneousLiteDispatchesLiteVariant(t *testing.T) {
-	catalog, err := newAgentToolCatalog()
-	require.NoError(t, err)
 	inference := &inferenceUnavailable{}
-	executor := &CampaignAgentExecutor{inference: inference, catalog: catalog, newID: func(prefix string) string { return prefix + "-test" }}
+	executor := newTestExecutor(t, CampaignAgentExecutorDeps{Inference: inference})
 	req := heterogeneousLiteRequest(t)
 	lite := req.Assignment.GetHeterogeneous().GetStack().GetLiteSlot()
 
@@ -324,21 +322,12 @@ func (s *stubMemoryTraceStore) SaveAssignmentAgentTrace(_ context.Context, runID
 // failure (INV-EVAL-CAMP-54). The lifecycle it grades to needs signed
 // evidence and is proven against the real stack.
 func TestCampaignAgentExecutor_ExecuteAssignment_JudgeFailurePersistsTraceAsGraderFailed(t *testing.T) {
-	catalog, err := newAgentToolCatalog()
-	require.NoError(t, err)
 	inference := &stubInferenceWithJudgeFailure{t: t, judgeErr: constants.ErrInferenceGenerateFailed}
 	residency := &recordingModelResidency{}
 	traceStore := &stubMemoryTraceStore{}
-	executor := &CampaignAgentExecutor{
-		inference:  inference,
-		residency:  residency,
-		tools:      stubToolDispatcher{},
-		sentinel:   stubReceiptSentinel{},
-		traceStore: traceStore,
-		catalog:    catalog,
-		now:        time.Now,
-		newID:      func(prefix string) string { return prefix + "-test" },
-	}
+	executor := newTestExecutor(t, CampaignAgentExecutorDeps{
+		Inference: inference, Residency: residency, Tools: stubToolDispatcher{}, Sentinel: stubReceiptSentinel{}, TraceStore: traceStore,
+	})
 	req := heterogeneousLiteRequest(t)
 	req.Assignment.GetHeterogeneous().DesignatedRole = evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY
 	req.Binding.JudgeVariant = residencyTestJudge()
@@ -346,7 +335,7 @@ func TestCampaignAgentExecutor_ExecuteAssignment_JudgeFailurePersistsTraceAsGrad
 		JudgedCriteria: []ScenarioJudgedCriterion{{ID: "crit-1", Statement: "must verify fact"}},
 	}
 
-	_, err = executor.ExecuteAssignment(t.Context(), req)
+	_, err := executor.ExecuteAssignment(t.Context(), req)
 	require.NoError(t, err, "a judge failure is a grading outcome, not an execution failure")
 	require.Len(t, traceStore.saved, 1, "the model's trace is persisted")
 	var persisted []byte

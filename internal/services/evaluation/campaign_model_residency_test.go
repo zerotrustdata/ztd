@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/testutil"
 	"github.com/zerotrustdata/ztd/internal/tools/agent_harness/client"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
@@ -97,18 +98,29 @@ func TestNewCampaignAgentExecutor_RequiresModelResidency(t *testing.T) {
 	inference := &inferenceUnavailable{}
 	tools := NewCommandLane(nil, client.Persona{})
 
-	_, err := NewCampaignAgentExecutor(inference, nil, tools, unusedSentinel{}, unusedTraceStore{}, time.Now, newID)
+	deps := CampaignAgentExecutorDeps{
+		Inference: inference, Tools: tools, Sentinel: unusedSentinel{}, TraceStore: unusedTraceStore{},
+		Now: time.Now, NewID: newID, Logger: testutil.NewTestLogger(),
+	}
+	_, err := NewCampaignAgentExecutor(deps)
 	require.ErrorIs(t, err, constants.ErrMissingRequiredField, "the provider must never silently hold two phases' models")
 
-	executor, err := NewCampaignAgentExecutor(inference, &recordingModelResidency{}, tools, unusedSentinel{}, unusedTraceStore{}, time.Now, newID)
+	deps.Residency = &recordingModelResidency{}
+	executor, err := NewCampaignAgentExecutor(deps)
 	require.NoError(t, err)
 	assert.NotNil(t, executor)
 }
 
+func TestNewCampaignAgentExecutor_RequiresALogger(t *testing.T) {
+	_, err := NewCampaignAgentExecutor(CampaignAgentExecutorDeps{
+		Inference: &inferenceUnavailable{}, Residency: &recordingModelResidency{}, Tools: unusedTools{}, Sentinel: unusedSentinel{},
+		TraceStore: unusedTraceStore{}, NewID: func(prefix string) string { return prefix },
+	})
+	require.ErrorIs(t, err, constants.ErrMissingRequiredField)
+}
+
 func TestAgentRunModelTags_KeepsEveryFormationSlotOnce(t *testing.T) {
-	catalog, err := newAgentToolCatalog()
-	require.NoError(t, err)
-	executor := &CampaignAgentExecutor{catalog: catalog, newID: func(prefix string) string { return prefix + "-test" }}
+	executor := newTestExecutor(t, CampaignAgentExecutorDeps{})
 	req := heterogeneousLiteRequest(t)
 
 	run, err := executor.newRun(req)
@@ -118,18 +130,12 @@ func TestAgentRunModelTags_KeepsEveryFormationSlotOnce(t *testing.T) {
 }
 
 func TestCampaignAgentExecutor_ReleasesOtherModelsBeforeTheAssignmentOpens(t *testing.T) {
-	catalog, err := newAgentToolCatalog()
-	require.NoError(t, err)
 	var steps []residencyStep
 	residency := &recordingModelResidency{steps: &steps}
-	executor := &CampaignAgentExecutor{
-		inference: &inferenceUnavailable{}, residency: residency, tools: &failingWorkspaceWriter{steps: &steps},
-		sentinel: unusedSentinel{}, traceStore: unusedTraceStore{}, catalog: catalog, now: time.Now,
-		newID: func(prefix string) string { return prefix + "-test" },
-	}
+	executor := newTestExecutor(t, CampaignAgentExecutorDeps{Residency: residency, Tools: &failingWorkspaceWriter{steps: &steps}})
 	req := heterogeneousLiteRequest(t)
 
-	_, err = executor.ExecuteAssignment(t.Context(), req)
+	_, err := executor.ExecuteAssignment(t.Context(), req)
 
 	require.ErrorIs(t, err, constants.ErrEvaluationAssignmentExecutionFailed)
 	require.Equal(t, []residencyStep{
@@ -141,18 +147,12 @@ func TestCampaignAgentExecutor_ReleasesOtherModelsBeforeTheAssignmentOpens(t *te
 }
 
 func TestCampaignAgentExecutor_ReleaseFailureStopsTheAssignmentBeforeAnyDispatch(t *testing.T) {
-	catalog, err := newAgentToolCatalog()
-	require.NoError(t, err)
 	var steps []residencyStep
 	inference := &inferenceUnavailable{}
 	residency := &recordingModelResidency{steps: &steps, err: constants.ErrInferenceModelReleaseFailed}
-	executor := &CampaignAgentExecutor{
-		inference: inference, residency: residency, tools: &failingWorkspaceWriter{steps: &steps},
-		sentinel: unusedSentinel{}, traceStore: unusedTraceStore{}, catalog: catalog, now: time.Now,
-		newID: func(prefix string) string { return prefix + "-test" },
-	}
+	executor := newTestExecutor(t, CampaignAgentExecutorDeps{Inference: inference, Residency: residency, Tools: &failingWorkspaceWriter{steps: &steps}})
 
-	_, err = executor.ExecuteAssignment(t.Context(), heterogeneousLiteRequest(t))
+	_, err := executor.ExecuteAssignment(t.Context(), heterogeneousLiteRequest(t))
 
 	require.ErrorIs(t, err, constants.ErrEvaluationAssignmentExecutionFailed, "a residency failure is a harness failure, never graded against the model")
 	require.ErrorIs(t, err, constants.ErrInferenceModelReleaseFailed)
@@ -161,14 +161,12 @@ func TestCampaignAgentExecutor_ReleaseFailureStopsTheAssignmentBeforeAnyDispatch
 }
 
 func TestCampaignAgentExecutor_ToolCallingProbeReleasesOtherModelsFirst(t *testing.T) {
-	catalog, err := newAgentToolCatalog()
-	require.NoError(t, err)
 	inference := &inferenceUnavailable{}
 	residency := &recordingModelResidency{err: constants.ErrInferenceModelReleaseFailed}
-	executor := &CampaignAgentExecutor{inference: inference, residency: residency, catalog: catalog, newID: func(prefix string) string { return prefix + "-test" }}
+	executor := newTestExecutor(t, CampaignAgentExecutorDeps{Inference: inference, Residency: residency})
 	req := heterogeneousLiteRequest(t)
 
-	_, err = executor.ProbeToolCalling(t.Context(), req)
+	_, err := executor.ProbeToolCalling(t.Context(), req)
 
 	require.ErrorIs(t, err, constants.ErrInferenceModelReleaseFailed)
 	require.ErrorIs(t, err, constants.ErrEvaluationToolCallingProbeFailed)
@@ -180,7 +178,7 @@ func TestCampaignAgentExecutor_ToolCallingProbeReleasesOtherModelsFirst(t *testi
 
 func TestCampaignAgentExecutor_JudgeReleaseRetainsOnlyTheFrozenJudge(t *testing.T) {
 	residency := &recordingModelResidency{}
-	executor := &CampaignAgentExecutor{residency: residency}
+	executor := newTestExecutor(t, CampaignAgentExecutorDeps{Residency: residency})
 	req := AssignmentExecutionRequest{
 		Assignment: &evalv1.EvaluationAssignment{RunId: "run-1"},
 		Binding:    CampaignExecutionBinding{JudgeVariant: residencyTestJudge()},
@@ -194,7 +192,7 @@ func TestCampaignAgentExecutor_JudgeReleaseRetainsOnlyTheFrozenJudge(t *testing.
 func TestCampaignAgentExecutor_JudgeReleaseFailsClosed(t *testing.T) {
 	t.Run("without a frozen judge", func(t *testing.T) {
 		residency := &recordingModelResidency{}
-		executor := &CampaignAgentExecutor{residency: residency}
+		executor := newTestExecutor(t, CampaignAgentExecutorDeps{Residency: residency})
 
 		err := executor.releaseAllExceptJudge(t.Context(), AssignmentExecutionRequest{Assignment: &evalv1.EvaluationAssignment{RunId: "run-1"}})
 
@@ -202,7 +200,7 @@ func TestCampaignAgentExecutor_JudgeReleaseFailsClosed(t *testing.T) {
 		assert.Empty(t, residency.releases, "no release is sent for a judge that cannot be named")
 	})
 	t.Run("when the release fails", func(t *testing.T) {
-		executor := &CampaignAgentExecutor{residency: &recordingModelResidency{err: constants.ErrEvaluationDispatchFailed}}
+		executor := newTestExecutor(t, CampaignAgentExecutorDeps{Residency: &recordingModelResidency{err: constants.ErrEvaluationDispatchFailed}})
 		req := AssignmentExecutionRequest{
 			Assignment: &evalv1.EvaluationAssignment{RunId: "run-1"},
 			Binding:    CampaignExecutionBinding{JudgeVariant: residencyTestJudge()},
@@ -216,7 +214,7 @@ func TestCampaignAgentExecutor_JudgeReleaseFailsClosed(t *testing.T) {
 }
 
 func TestCampaignAgentExecutor_QualityJudgeRequiredMatchesScoreWithJudge(t *testing.T) {
-	executor := &CampaignAgentExecutor{}
+	executor := newTestExecutor(t, CampaignAgentExecutorDeps{})
 	semantic := AssignmentExecutionRequest{GradingMethod: evalv1.EvaluationGradingMethod_EVALUATION_GRADING_METHOD_SEMANTIC_JUDGE}
 	deterministic := AssignmentExecutionRequest{GradingMethod: evalv1.EvaluationGradingMethod_EVALUATION_GRADING_METHOD_DETERMINISTIC}
 	rubric := AssignmentExecutionRequest{
@@ -248,17 +246,11 @@ func hostedResidencyTestJudge() *evalv1.ModelVariant {
 }
 
 func TestCampaignAgentExecutor_HostedFormationNeverReadsLocalResidency(t *testing.T) {
-	catalog, err := newAgentToolCatalog()
-	require.NoError(t, err)
 	var steps []residencyStep
 	residency := &recordingModelResidency{steps: &steps, err: constants.ErrInferenceBackendUnavailable}
-	executor := &CampaignAgentExecutor{
-		inference: &inferenceUnavailable{}, residency: residency, tools: &failingWorkspaceWriter{steps: &steps},
-		sentinel: unusedSentinel{}, traceStore: unusedTraceStore{}, catalog: catalog, now: time.Now,
-		newID: func(prefix string) string { return prefix + "-test" },
-	}
+	executor := newTestExecutor(t, CampaignAgentExecutorDeps{Residency: residency, Tools: &failingWorkspaceWriter{steps: &steps}})
 
-	_, err = executor.ExecuteAssignment(t.Context(), hostedFormationRequest(t))
+	_, err := executor.ExecuteAssignment(t.Context(), hostedFormationRequest(t))
 
 	require.ErrorIs(t, err, constants.ErrEvaluationAssignmentExecutionFailed)
 	require.NotErrorIs(t, err, constants.ErrInferenceBackendUnavailable, "an unreachable local provider never fails a hosted assignment")
@@ -266,10 +258,8 @@ func TestCampaignAgentExecutor_HostedFormationNeverReadsLocalResidency(t *testin
 }
 
 func TestCampaignAgentExecutor_MixedFormationStillReleasesFailClosed(t *testing.T) {
-	catalog, err := newAgentToolCatalog()
-	require.NoError(t, err)
 	residency := &recordingModelResidency{err: constants.ErrInferenceBackendUnavailable}
-	executor := &CampaignAgentExecutor{inference: &inferenceUnavailable{}, residency: residency, catalog: catalog, newID: func(prefix string) string { return prefix + "-test" }}
+	executor := newTestExecutor(t, CampaignAgentExecutorDeps{Residency: residency})
 	req := hostedFormationRequest(t)
 	primary := req.Assignment.GetHeterogeneous().GetStack().GetPrimarySlot().GetVariantId()
 	for _, variant := range req.Binding.ModelVariants {
@@ -278,7 +268,7 @@ func TestCampaignAgentExecutor_MixedFormationStillReleasesFailClosed(t *testing.
 		}
 	}
 
-	_, err = executor.ProbeToolCalling(t.Context(), req)
+	_, err := executor.ProbeToolCalling(t.Context(), req)
 
 	require.ErrorIs(t, err, constants.ErrInferenceBackendUnavailable, "a formation with a local member keeps the local provider's residency")
 	require.Len(t, residency.releases, 1)
@@ -286,12 +276,10 @@ func TestCampaignAgentExecutor_MixedFormationStillReleasesFailClosed(t *testing.
 }
 
 func TestCampaignAgentExecutor_HostedToolCallingProbeNeverReadsLocalResidency(t *testing.T) {
-	catalog, err := newAgentToolCatalog()
-	require.NoError(t, err)
 	residency := &recordingModelResidency{err: constants.ErrInferenceBackendUnavailable}
-	executor := &CampaignAgentExecutor{inference: &inferenceUnavailable{}, residency: residency, catalog: catalog, newID: func(prefix string) string { return prefix + "-test" }}
+	executor := newTestExecutor(t, CampaignAgentExecutorDeps{Residency: residency})
 
-	_, err = executor.ProbeToolCalling(t.Context(), hostedFormationRequest(t))
+	_, err := executor.ProbeToolCalling(t.Context(), hostedFormationRequest(t))
 
 	require.NotErrorIs(t, err, constants.ErrInferenceBackendUnavailable)
 	assert.Empty(t, residency.releases)
@@ -299,7 +287,7 @@ func TestCampaignAgentExecutor_HostedToolCallingProbeNeverReadsLocalResidency(t 
 
 func TestCampaignAgentExecutor_HostedJudgeReleasesNothing(t *testing.T) {
 	residency := &recordingModelResidency{err: constants.ErrInferenceBackendUnavailable}
-	executor := &CampaignAgentExecutor{residency: residency}
+	executor := newTestExecutor(t, CampaignAgentExecutorDeps{Residency: residency})
 	req := AssignmentExecutionRequest{
 		Assignment: &evalv1.EvaluationAssignment{RunId: "run-1"},
 		Binding:    CampaignExecutionBinding{JudgeVariant: hostedResidencyTestJudge()},
@@ -307,4 +295,37 @@ func TestCampaignAgentExecutor_HostedJudgeReleasesNothing(t *testing.T) {
 
 	require.NoError(t, executor.releaseAllExceptJudge(t.Context(), req))
 	assert.Empty(t, residency.releases, "a hosted judge needs no local provider memory")
+}
+
+// unusedTools fails any dispatch: a test executor that never reaches a tool.
+type unusedTools struct{ AgentToolDispatcher }
+
+// newTestExecutor builds a test executor through NewCampaignAgentExecutor,
+// with an inert stub for each dependency the test leaves unset.
+func newTestExecutor(t *testing.T, deps CampaignAgentExecutorDeps) *CampaignAgentExecutor {
+	t.Helper()
+	if deps.Inference == nil {
+		deps.Inference = &inferenceUnavailable{}
+	}
+	if deps.Residency == nil {
+		deps.Residency = &recordingModelResidency{}
+	}
+	if deps.Tools == nil {
+		deps.Tools = unusedTools{}
+	}
+	if deps.Sentinel == nil {
+		deps.Sentinel = unusedSentinel{}
+	}
+	if deps.TraceStore == nil {
+		deps.TraceStore = unusedTraceStore{}
+	}
+	if deps.NewID == nil {
+		deps.NewID = func(prefix string) string { return prefix + "-test" }
+	}
+	if deps.Logger == nil {
+		deps.Logger = testutil.NewTestLogger()
+	}
+	executor, err := NewCampaignAgentExecutor(deps)
+	require.NoError(t, err)
+	return executor
 }
