@@ -16,6 +16,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"regexp"
 	"strings"
 	"sync"
@@ -25,6 +26,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/zerotrustdata/ztd/internal/cli/api"
 	"github.com/zerotrustdata/ztd/internal/cli/auth"
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/shared"
 	cliconfig "github.com/zerotrustdata/ztd/internal/cli/config"
@@ -205,6 +207,11 @@ type realStackOptions struct {
 	// embeddedDataOperator includes the Gateway's embedded-operator as roster [1]
 	// alongside outbound Data Operators.
 	embeddedDataOperator bool
+	// ownerApproveDeployments wires the CLI owner Operator-enrollment approver on
+	// GatewayDeployJoiner just like runs_execute.go does in production.
+	ownerApproveDeployments bool
+	// approvalOut captures approval notices when ownerApproveDeployments is set.
+	approvalOut io.Writer
 }
 
 // realStackAgentRun is a campaign initialized on the real eval stack, with the
@@ -403,6 +410,18 @@ func newRealStackAgentRun(t *testing.T, opts realStackOptions) *realStackAgentRu
 			if err != nil {
 				return nil, err
 			}
+			var approveEnrollment func(context.Context, models.PlatformEnrollmentDecisionTarget) error
+			if opts.ownerApproveDeployments {
+				ownerClient, err := api.NewClient(fileSvc, cfg)
+				if err != nil {
+					return nil, err
+				}
+				approveEnrollment = auth.OwnerOperatorEnrollmentApprover(
+					ownerClient,
+					opts.approvalOut,
+					"integration test: deployed operator approved by authenticated owner",
+				)
+			}
 			return evaluation.NewGatewayDeployJoiner(joinCtx, evaluation.GatewayDeployJoinerConfig{
 				HTTPClient:    httpClient,
 				BaseURL:       cfg.OperatorPublicURL(),
@@ -425,6 +444,7 @@ func newRealStackAgentRun(t *testing.T, opts realStackOptions) *realStackAgentRu
 					_, err := bindClient.Bind(ctx, fileSvc, sessionIDs)
 					return err
 				},
+				ApproveEnrollment: approveEnrollment,
 			})
 		}
 	}

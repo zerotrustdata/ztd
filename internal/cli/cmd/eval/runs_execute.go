@@ -16,6 +16,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/zerotrustdata/ztd/internal/cli/api"
 	"github.com/zerotrustdata/ztd/internal/cli/auth"
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/gwremote"
 	"github.com/zerotrustdata/ztd/internal/cli/config"
@@ -637,10 +638,15 @@ func newProductionDeployJoiner(ctx context.Context, in campaignAgentExecutorInpu
 	if err != nil {
 		return nil, fmt.Errorf("evaluation: build deploy events mTLS client: %w", err)
 	}
+	ownerClient, err := api.NewClient(in.FileSvc, in.Config)
+	if err != nil {
+		return nil, fmt.Errorf("evaluation: create owner API client for deployment approvals: %w", err)
+	}
 	bindClient := defaultEvalBindClient(in.Config)
 	if in.Deps.bindClientFactory != nil {
 		bindClient = in.Deps.bindClientFactory(in.Config)
 	}
+	approvalOut := in.Cmd.ErrOrStderr()
 	return evaluation.NewGatewayDeployJoiner(ctx, evaluation.GatewayDeployJoinerConfig{
 		HTTPClient:    httpClient,
 		BaseURL:       in.Config.OperatorPublicURL(),
@@ -652,6 +658,14 @@ func newProductionDeployJoiner(ctx context.Context, in campaignAgentExecutorInpu
 		BindSessions: func(ctx context.Context, sessionIDs []string) error {
 			_, err := bindClient.Bind(ctx, in.FileSvc, sessionIDs)
 			return err
+		},
+		ApproveEnrollment: auth.OwnerOperatorEnrollmentApprover(
+			ownerClient,
+			approvalOut,
+			"ztd eval: deployed operator approved by the authenticated owner",
+		),
+		PendingNotice: func(deploymentID, requestID string) {
+			_, _ = fmt.Fprintf(approvalOut, "Pending Operator enrollment approval: request_id=%s deployment_id=%s (run: ./ztd auth enroll approve %s)\n", requestID, deploymentID, requestID)
 		},
 	})
 }

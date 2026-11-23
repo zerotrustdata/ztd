@@ -28,6 +28,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/services/network"
 	"github.com/zerotrustdata/ztd/internal/services/operatordeploy"
 	storage "github.com/zerotrustdata/ztd/internal/services/storage"
+	commonv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/common/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
@@ -252,9 +253,10 @@ func (s *OperatorDeployService) HandleDeployRequest(ctx context.Context, msg *Pu
 		RemoteFactory: s.remoteFactory,
 		Output:        &deployOut,
 		Stage: operatordeploy.StageOptions{
-			Background: true,
-			Endpoint:   endpoint,
-			StartArgs:  s.deployStartArgs(),
+			Background:       true,
+			Endpoint:         endpoint,
+			StartArgs:        s.deployStartArgs(),
+			ReadFingerprints: true,
 		},
 	})
 	if cleanup != nil {
@@ -269,6 +271,14 @@ func (s *OperatorDeployService) HandleDeployRequest(ctx context.Context, msg *Pu
 	deployments := make([]*operatorv1.OperatorDeployedHost, 0, len(hostnames))
 	for i, host := range hostnames {
 		if op, ok := deployedByLaunch[launches[i].LaunchID]; ok {
+			var fingerprints *commonv1.PlatformEnrollmentFingerprints
+			if op.Fingerprints.Operator != "" || op.Fingerprints.CLI != "" || op.Fingerprints.AuditorKey != "" {
+				fingerprints = &commonv1.PlatformEnrollmentFingerprints{
+					Operator:   op.Fingerprints.Operator,
+					Cli:        op.Fingerprints.CLI,
+					AuditorKey: op.Fingerprints.AuditorKey,
+				}
+			}
 			deployments = append(deployments, &operatorv1.OperatorDeployedHost{
 				Hostname:     host,
 				DeploymentId: op.LaunchID,
@@ -277,6 +287,7 @@ func (s *OperatorDeployService) HandleDeployRequest(ctx context.Context, msg *Pu
 				WorkingDir:   op.Dir,
 				Success:      true,
 				Message:      fmt.Sprintf("Operator staged and started on %s (awaiting human enrollment approval)", host),
+				Fingerprints: fingerprints,
 			})
 			continue
 		}

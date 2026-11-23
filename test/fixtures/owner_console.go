@@ -139,6 +139,13 @@ func AttachOwnerConsole(t *testing.T, f *GatewayFixture, ownerID, cliSessionID s
 	return c
 }
 
+// SetPolicy updates the owner console's automatic enrollment decision policy.
+func (c *OwnerConsole) SetPolicy(policy OwnerPolicy) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.policy = policy
+}
+
 // receive runs on the publisher's goroutine under the broker's handler lock:
 // it records the event and hands any decision to its own goroutine.
 func (c *OwnerConsole) receive(_ string, data []byte) {

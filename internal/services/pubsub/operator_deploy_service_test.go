@@ -79,6 +79,7 @@ func TestOperatorDeployService_HandleDeployRequest_LocalOverridesAndDeterministi
 				mu.Lock()
 				defer mu.Unlock()
 				starts["host-a"] = startCall{dir: dir, binary: binary, args: append([]string(nil), args...)}
+				writeTestDeploymentFingerprints(t, dir, operatordeploy.OperatorArgValue(args, "--deployment-id"))
 				return 101, nil
 			},
 		},
@@ -88,6 +89,7 @@ func TestOperatorDeployService_HandleDeployRequest_LocalOverridesAndDeterministi
 				mu.Lock()
 				defer mu.Unlock()
 				starts["host-b"] = startCall{dir: dir, binary: binary, args: append([]string(nil), args...)}
+				writeTestDeploymentFingerprints(t, dir, operatordeploy.OperatorArgValue(args, "--deployment-id"))
 				return 102, nil
 			},
 		},
@@ -167,6 +169,22 @@ type fakeRemoteDeployClient struct {
 	closed     bool
 	mu         sync.Mutex
 	startArgs  []string
+	launchID   string
+}
+
+func writeTestDeploymentFingerprints(t *testing.T, dir, launchID string) {
+	t.Helper()
+	fileSvc, err := fs.NewRuntimeFileService(dir, testutil.NewTestLogger())
+	require.NoError(t, err)
+	require.NoError(t, fileSvc.CreateRuntimeTree(context.Background()))
+	data, err := json.Marshal(models.OperatorDeploymentState{
+		LaunchID:     launchID,
+		Phase:        models.OperatorDeploymentPhaseRequesting,
+		Fingerprints: models.PlatformEnrollmentCSRFingerprints{Operator: "op-fp-" + launchID, CLI: "cli-fp-" + launchID},
+		UpdatedAt:    time.Now().UTC(),
+	})
+	require.NoError(t, err)
+	require.NoError(t, fileSvc.WriteFile(context.Background(), filepath.Join(constants.DeploymentDirname, constants.DeploymentStateFileOperator), data, constants.PermFilePrivate))
 }
 
 func (f *fakeRemoteDeployClient) IsWSL() bool { return false }
@@ -187,11 +205,25 @@ func (f *fakeRemoteDeployClient) ExecuteAgent(_ context.Context, req models.Depl
 	case models.DeployHostActionStart:
 		f.mu.Lock()
 		f.startArgs = append([]string(nil), req.Args...)
+		f.launchID = operatordeploy.OperatorArgValue(req.Args, "--deployment-id")
 		f.mu.Unlock()
 		if f.startErr != nil {
 			return models.DeployHostResponse{Success: false, Error: f.startErr.Error()}, f.startErr
 		}
 		return models.DeployHostResponse{Success: true, PID: 4242}, nil
+	case models.DeployHostActionState:
+		f.mu.Lock()
+		launchID := f.launchID
+		f.mu.Unlock()
+		return models.DeployHostResponse{
+			Success: true,
+			State: &models.OperatorDeploymentState{
+				LaunchID:     launchID,
+				Phase:        models.OperatorDeploymentPhaseRequesting,
+				Fingerprints: models.PlatformEnrollmentCSRFingerprints{Operator: "remote-op-fp", CLI: "remote-cli-fp"},
+				UpdatedAt:    time.Now().UTC(),
+			},
+		}, nil
 	default:
 		return models.DeployHostResponse{}, fmt.Errorf("unexpected action %s", req.Action)
 	}
@@ -387,8 +419,9 @@ func TestOperatorDeployService_LocalhostStagesUnderTheRuntimeOperatorsDir(t *tes
 	var startedIn string
 	results := &mockResultsPublisher{}
 	svc, err := NewOperatorDeployService(cfg, testutil.NewTestLogger(), results, files, operatordeploy.LocalTargets{
-		constants.LocalhostHostname: {StartFunc: func(_ context.Context, dir, _ string, _ []string) (int, error) {
+		constants.LocalhostHostname: {StartFunc: func(_ context.Context, dir, _ string, args []string) (int, error) {
 			startedIn = dir
+			writeTestDeploymentFingerprints(t, dir, operatordeploy.OperatorArgValue(args, "--deployment-id"))
 			return 101, nil
 		}},
 	}, nil, storagetest.NewTestEventsStore(t))
@@ -404,6 +437,9 @@ func TestOperatorDeployService_LocalhostStagesUnderTheRuntimeOperatorsDir(t *tes
 	require.NoError(t, err)
 	assert.Equal(t, want, deployments[0].GetWorkingDir(), "a governed localhost deploy runs in .ztd/operators/<deployment ID>")
 	assert.Equal(t, want, startedIn)
+	require.NotNil(t, deployments[0].GetFingerprints())
+	assert.Equal(t, "op-fp-"+id, deployments[0].GetFingerprints().GetOperator())
+	assert.Equal(t, "cli-fp-"+id, deployments[0].GetFingerprints().GetCli())
 }
 
 func TestOperatorDeployService_DeployStartArgs_IncludesAcceptUnrecoverable(t *testing.T) {
@@ -558,8 +594,9 @@ func TestOperatorDeployService_RemoteEndpointResolution(t *testing.T) {
 			&mockResultsPublisher{},
 			deployTestFiles(t),
 			operatordeploy.LocalTargets{
-				constants.LocalhostHostname: {StartFunc: func(_ context.Context, _, _ string, args []string) (int, error) {
+				constants.LocalhostHostname: {StartFunc: func(_ context.Context, dir, _ string, args []string) (int, error) {
 					startArgs = append([]string(nil), args...)
+					writeTestDeploymentFingerprints(t, dir, operatordeploy.OperatorArgValue(args, "--deployment-id"))
 					return 101, nil
 				}},
 			},

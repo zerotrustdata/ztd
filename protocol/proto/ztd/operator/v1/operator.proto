@@ -1072,6 +1072,7 @@ message OperatorDeployedHost {
   bool success = 6;
   string message = 7;
   string error = 8;
+  ztd.common.v1.PlatformEnrollmentFingerprints fingerprints = 9;
 }
 
 message OperatorDeployResult {

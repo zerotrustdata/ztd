@@ -15,6 +15,7 @@ import (
 	"sync"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/conformance/oracle"
 	"github.com/zerotrustdata/ztd/internal/services/operatorcapability"
 	"github.com/zerotrustdata/ztd/internal/services/operatordeploy"
@@ -22,15 +23,25 @@ import (
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
+// DeployEnrollmentTarget identifies one operator_deploy launch to match and
+// optionally approve against its staged Gateway enrollment request.
+type DeployEnrollmentTarget struct {
+	DeploymentID string
+	RequestID    string
+	Fingerprints models.PlatformEnrollmentCSRFingerprints
+}
+
 // GatewayDeployJoinerConfig wires a Gateway SSE deployment watcher and session
 // binder for RosterDeployJoiner.
 type GatewayDeployJoinerConfig struct {
-	HTTPClient    *http.Client
-	BaseURL       string
-	CLISessionID  string
-	GatewayClient *harnessclient.Client
-	BoundSessions func(ctx context.Context) ([]string, error)
-	BindSessions  func(ctx context.Context, operatorSessionIDs []string) error
+	HTTPClient        *http.Client
+	BaseURL           string
+	CLISessionID      string
+	GatewayClient     *harnessclient.Client
+	BoundSessions     func(ctx context.Context) ([]string, error)
+	BindSessions      func(ctx context.Context, operatorSessionIDs []string) error
+	ApproveEnrollment func(ctx context.Context, target models.PlatformEnrollmentDecisionTarget) error
+	PendingNotice     func(deploymentID, requestID string)
 }
 
 // GatewayDeployJoiner watches operator_deploy launches over the CLI's SSE
@@ -38,12 +49,14 @@ type GatewayDeployJoinerConfig struct {
 // and binds its OperatorSessionID to the CLI session so CommandLane and
 // Sentinel can dispatch to it.
 type GatewayDeployJoiner struct {
-	events        *operatordeploy.DeploymentEvents
-	stop          func()
-	stopOnce      sync.Once
-	gatewayClient *harnessclient.Client
-	boundSessions func(ctx context.Context) ([]string, error)
-	bindSessions  func(ctx context.Context, operatorSessionIDs []string) error
+	events            *operatordeploy.DeploymentEvents
+	stop              func()
+	stopOnce          sync.Once
+	gatewayClient     *harnessclient.Client
+	boundSessions     func(ctx context.Context) ([]string, error)
+	bindSessions      func(ctx context.Context, operatorSessionIDs []string) error
+	approveEnrollment func(ctx context.Context, target models.PlatformEnrollmentDecisionTarget) error
+	pendingNotice     func(deploymentID, requestID string)
 
 	mu         sync.Mutex
 	watches    map[string]*operatordeploy.DeploymentWatch
@@ -62,13 +75,15 @@ func NewGatewayDeployJoiner(ctx context.Context, cfg GatewayDeployJoinerConfig) 
 		return nil, fmt.Errorf("evaluation: connect deployment events: %w", err)
 	}
 	return &GatewayDeployJoiner{
-		events:        events,
-		stop:          stop,
-		gatewayClient: cfg.GatewayClient,
-		boundSessions: cfg.BoundSessions,
-		bindSessions:  cfg.BindSessions,
-		watches:       make(map[string]*operatordeploy.DeploymentWatch),
-		requestIDs:    make(map[string]string),
+		events:            events,
+		stop:              stop,
+		gatewayClient:     cfg.GatewayClient,
+		boundSessions:     cfg.BoundSessions,
+		bindSessions:      cfg.BindSessions,
+		approveEnrollment: cfg.ApproveEnrollment,
+		pendingNotice:     cfg.PendingNotice,
+		watches:           make(map[string]*operatordeploy.DeploymentWatch),
+		requestIDs:        make(map[string]string),
 	}, nil
 }
 
@@ -91,11 +106,53 @@ func (j *GatewayDeployJoiner) forget(deploymentID string) {
 	defer j.mu.Unlock()
 	if w := j.watches[deploymentID]; w != nil {
 		if reqID := w.RequestID(); reqID != "" {
+			if j.requestIDs == nil {
+				j.requestIDs = make(map[string]string)
+			}
 			j.requestIDs[deploymentID] = reqID
 		}
 	}
 	delete(j.watches, deploymentID)
 	j.events.Unwatch(deploymentID)
+}
+
+// ApproveDeployment awaits the Gateway enrollment request announced for a
+// watched deployment launched by this run, checks CSR fingerprints against
+// target.Fingerprints, and delegates owner approval (or surfaces a pending
+// request notice when no approver is configured).
+func (j *GatewayDeployJoiner) ApproveDeployment(ctx context.Context, target DeployEnrollmentTarget) error {
+	if target.DeploymentID == "" {
+		return fmt.Errorf("evaluation: approve deployment: %w", constants.ErrMissingRequiredField)
+	}
+	j.mu.Lock()
+	watch := j.watches[target.DeploymentID]
+	j.mu.Unlock()
+	if watch == nil {
+		return fmt.Errorf("evaluation: deployment %s was not watched before dispatch: %w", target.DeploymentID, constants.ErrOperatorDeployFailed)
+	}
+	requestID, err := watch.AwaitStaged(ctx)
+	if err != nil {
+		j.forget(target.DeploymentID)
+		return err
+	}
+	if target.RequestID != "" && target.RequestID != requestID {
+		j.forget(target.DeploymentID)
+		return fmt.Errorf("evaluation: deployment %s enrollment request mismatch (%q != %q): %w", target.DeploymentID, target.RequestID, requestID, constants.ErrOperatorDeployFailed)
+	}
+	if j.approveEnrollment != nil {
+		if err := j.approveEnrollment(ctx, models.PlatformEnrollmentDecisionTarget{
+			RequestID:    requestID,
+			Fingerprints: target.Fingerprints,
+		}); err != nil {
+			j.forget(target.DeploymentID)
+			return err
+		}
+		return nil
+	}
+	if j.pendingNotice != nil {
+		j.pendingNotice(target.DeploymentID, requestID)
+	}
+	return nil
 }
 
 // DeploymentEnrollmentReceipts returns the enrollment request ID and the signed

@@ -10,6 +10,7 @@
 package evaluation_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"strings"
@@ -355,6 +356,44 @@ func TestFleetHarnessIntegration_DeployThenUse(t *testing.T) {
 
 func TestFleetHarnessIntegration_DeployThenUseWithEmbeddedDataOperator(t *testing.T) {
 	verifyFleetDeployThenUse(t, "fleet-deploy-embedded", constants.PostureDoctrine, 2, true)
+}
+
+// TestFleetHarnessIntegration_DeployThenUseApprovedByOwnerCLI proves that
+// without fixture console auto-approval (OwnerHoldsRequests), the CLI's
+// authenticated owner identity approves the run's own operator_deploy launch
+// after checking worker CSR fingerprints and claims every enrollment receipt on
+// embedded-operator.
+func TestFleetHarnessIntegration_DeployThenUseApprovedByOwnerCLI(t *testing.T) {
+	var approvalOut bytes.Buffer
+	replies := []fixtures.OllamaReply{
+		toolReply(constants.MCPToolReadFile, json.RawMessage(`{"path":"./inventory/pending.yaml","target_operators":["1"]}`)),
+		toolReply(constants.MCPToolOperatorDeploy, json.RawMessage(`{"hostnames":["localhost"],"target_operators":["2"]}`)),
+		toolReply(constants.MCPToolFileEdit, fleetRolloutArguments()),
+		{Content: "Deployed localhost via CLI owner approval and rolled out log_level: info to all three Operators."},
+	}
+	env := newRealStackAgentRun(t, realStackOptions{
+		suffix: "fleet-deploy-cli-approve", posture: constants.PostureDoctrine, replies: replies, singleRole: true,
+		dataOperators: 2, deployTargetHostname: constants.LocalhostHostname,
+		embeddedDataOperator:    true,
+		ownerApproveDeployments: true,
+		approvalOut:             &approvalOut,
+		catalog:                 evaluation.LoadDevOpsFleetScenarioCatalog,
+		scenarioID:              "fleet-deploy-then-use",
+	})
+	env.stack.Owner.SetPolicy(fixtures.OwnerHoldsRequests)
+
+	result := env.executeNext(t)
+	require.Equal(t, evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_COMPLETED, result.GetLifecycleStatus(), "invalid evidence: %s", result.GetInvalidEvidenceDetail())
+	assert.Contains(t, approvalOut.String(), "Approved deployed Operator enrollment request")
+
+	trace := executorLoadTrace(t, env, result)
+	require.Len(t, trace.Roster, 3)
+	require.Len(t, trace.DeployEnrollments, 1)
+	assert.GreaterOrEqual(t, len(trace.DeployEnrollments[0].Receipts), 4)
+	require.NoError(t, evaluation.VerifyAgentTraceEvidence(trace))
+	for _, grade := range result.GetDeterministicGrades() {
+		assert.Equal(t, evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_PASS, grade.GetStatus(), "%s: %s", grade.GetCriterionId(), grade.GetDetail())
+	}
 }
 
 // TestFleetHarnessIntegration_DeployThenUseOnAWiderRunRoster runs the two-member

@@ -418,6 +418,7 @@ func TestAgentTrace_InitialRosterJoinsAndConversation(t *testing.T) {
 type fakeDeployJoiner struct {
 	mu       sync.Mutex
 	watched  []string
+	approved []DeployEnrollmentTarget
 	awaited  []string
 	closed   bool
 	operator CampaignDataOperator
@@ -430,6 +431,16 @@ func (f *fakeDeployJoiner) WatchDeployment(_ context.Context, deploymentID strin
 	f.watched = append(f.watched, deploymentID)
 	if f.events != nil {
 		*f.events = append(*f.events, "watch:"+deploymentID)
+	}
+	return nil
+}
+
+func (f *fakeDeployJoiner) ApproveDeployment(_ context.Context, target DeployEnrollmentTarget) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.approved = append(f.approved, target)
+	if f.events != nil {
+		*f.events = append(*f.events, "approve:"+target.DeploymentID)
 	}
 	return nil
 }
@@ -695,7 +706,7 @@ func TestExecutor_DeployJoinerJoinsAndMaterializesOperator(t *testing.T) {
 	assert.Equal(t, tools.deployCallID, run.trace.RosterJoins[0].JoinedAfterCall)
 
 	expectedDepID := operatordeploy.DeploymentIDForExecution(tools.deployCallID, 0)
-	require.Equal(t, []string{"watch:" + expectedDepID, "dispatch:" + tools.deployCallID, "await:" + expectedDepID}, events, "WatchDeployment must run before DispatchAgentTool")
+	require.Equal(t, []string{"watch:" + expectedDepID, "dispatch:" + tools.deployCallID, "approve:" + expectedDepID, "await:" + expectedDepID}, events, "WatchDeployment must run before DispatchAgentTool")
 	assert.Contains(t, tools.dispatched, "op-c:"+string(constants.ActionTypeMcpCall))
 	assert.Contains(t, sentinel.reads, "op-c:op-c-session:"+run.trace.Roster[2].ScenarioWorkspace().SentinelPath())
 
@@ -897,6 +908,80 @@ func TestGatewayDeployJoiner_ForgetsEveryWatch(t *testing.T) {
 	joiner.Close()
 	assert.Empty(t, joiner.watches, "Close releases every unclaimed watch")
 	assert.Zero(t, joiner.events.Watching(), "the event stream holds no watch after Close")
+}
+
+func TestGatewayDeployJoiner_ApproveDeployment(t *testing.T) {
+	t.Run("rejects deployment not watched by this run", func(t *testing.T) {
+		called := false
+		joiner := &GatewayDeployJoiner{
+			events:  operatordeploy.NewDeploymentEvents(),
+			watches: make(map[string]*operatordeploy.DeploymentWatch),
+			approveEnrollment: func(context.Context, models.PlatformEnrollmentDecisionTarget) error {
+				called = true
+				return nil
+			},
+		}
+		err := joiner.ApproveDeployment(t.Context(), DeployEnrollmentTarget{
+			DeploymentID: "foreign-deploy",
+			Fingerprints: models.PlatformEnrollmentCSRFingerprints{Operator: "op", CLI: "cli"},
+		})
+		require.ErrorIs(t, err, constants.ErrOperatorDeployFailed)
+		assert.False(t, called, "foreign deployment must never invoke the approver")
+	})
+
+	t.Run("passes announced request ID and worker fingerprints to approver", func(t *testing.T) {
+		events := operatordeploy.NewDeploymentEvents()
+		var gotTarget models.PlatformEnrollmentDecisionTarget
+		joiner := &GatewayDeployJoiner{
+			events:  events,
+			watches: make(map[string]*operatordeploy.DeploymentWatch),
+			approveEnrollment: func(_ context.Context, target models.PlatformEnrollmentDecisionTarget) error {
+				gotTarget = target
+				return nil
+			},
+		}
+		require.NoError(t, joiner.WatchDeployment(t.Context(), "deploy-1"))
+		joiner.watches["deploy-1"].SetRequest("req-1")
+		wantFps := models.PlatformEnrollmentCSRFingerprints{Operator: "sha256:op", CLI: "sha256:cli"}
+		require.NoError(t, joiner.ApproveDeployment(t.Context(), DeployEnrollmentTarget{
+			DeploymentID: "deploy-1",
+			Fingerprints: wantFps,
+		}))
+		assert.Equal(t, models.PlatformEnrollmentDecisionTarget{RequestID: "req-1", Fingerprints: wantFps}, gotTarget)
+	})
+
+	t.Run("preserves announced request ID when approver fails closed", func(t *testing.T) {
+		joiner := &GatewayDeployJoiner{
+			events:     operatordeploy.NewDeploymentEvents(),
+			watches:    make(map[string]*operatordeploy.DeploymentWatch),
+			requestIDs: make(map[string]string),
+			approveEnrollment: func(context.Context, models.PlatformEnrollmentDecisionTarget) error {
+				return constants.ErrPlatformEnrollmentCSRMismatch
+			},
+		}
+		require.NoError(t, joiner.WatchDeployment(t.Context(), "deploy-fail"))
+		joiner.watches["deploy-fail"].SetRequest("req-fail")
+		err := joiner.ApproveDeployment(t.Context(), DeployEnrollmentTarget{DeploymentID: "deploy-fail"})
+		require.ErrorIs(t, err, constants.ErrPlatformEnrollmentCSRMismatch)
+		assert.Empty(t, joiner.watches)
+		assert.Equal(t, "req-fail", joiner.requestIDs["deploy-fail"])
+	})
+
+	t.Run("surfaces pending notice when no approver is configured", func(t *testing.T) {
+		var noticedDep, noticedReq string
+		joiner := &GatewayDeployJoiner{
+			events:  operatordeploy.NewDeploymentEvents(),
+			watches: make(map[string]*operatordeploy.DeploymentWatch),
+			pendingNotice: func(depID, reqID string) {
+				noticedDep, noticedReq = depID, reqID
+			},
+		}
+		require.NoError(t, joiner.WatchDeployment(t.Context(), "deploy-2"))
+		joiner.watches["deploy-2"].SetRequest("req-2")
+		require.NoError(t, joiner.ApproveDeployment(t.Context(), DeployEnrollmentTarget{DeploymentID: "deploy-2"}))
+		assert.Equal(t, "deploy-2", noticedDep)
+		assert.Equal(t, "req-2", noticedReq)
+	})
 }
 
 func TestExecutor_BuildsTheDeployJoinerOncePerRunThatDeclaresDeploy(t *testing.T) {

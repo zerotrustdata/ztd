@@ -84,6 +84,9 @@ type AgentToolDispatcher interface {
 // Data Operators joining the active roster mid-run.
 type RosterDeployJoiner interface {
 	WatchDeployment(ctx context.Context, deploymentID string) error
+	// ApproveDeployment verifies a staged deployment was launched by this run
+	// and carries matching CSR fingerprints, then submits or surfaces approval.
+	ApproveDeployment(ctx context.Context, target DeployEnrollmentTarget) error
 	// AwaitJoinedOperator returns the joined Operator with the facts its
 	// active-fleet heartbeat reports, the same facts an initial roster member
 	// has; it never fills one in from the deploy request.
@@ -997,6 +1000,21 @@ func (r *agentRun) joinDeployedOperators(ctx context.Context, group []AgentToolC
 	joins := make([]AgentTraceRosterJoin, 0, len(pending))
 	updates := make([]*operatorv1.InferenceMessage, 0, len(pending))
 	for _, d := range pending {
+		var fps models.PlatformEnrollmentCSRFingerprints
+		if protoFps := d.GetFingerprints(); protoFps != nil {
+			fps = models.PlatformEnrollmentCSRFingerprints{
+				Operator:   protoFps.GetOperator(),
+				CLI:        protoFps.GetCli(),
+				AuditorKey: protoFps.GetAuditorKey(),
+			}
+		}
+		if err := r.joiner.ApproveDeployment(ctx, DeployEnrollmentTarget{
+			DeploymentID: d.GetDeploymentId(),
+			RequestID:    d.GetRequestId(),
+			Fingerprints: fps,
+		}); err != nil {
+			return nil, nil, nil, assignmentExecutionError(fmt.Sprintf("evaluation: approve operator deployment %s (%s)", d.GetHostname(), d.GetDeploymentId()), err)
+		}
 		op, err := r.joiner.AwaitJoinedOperator(ctx, d.GetDeploymentId())
 		if err != nil {
 			return nil, nil, nil, assignmentExecutionError(fmt.Sprintf("evaluation: await joined operator %s (%s)", d.GetHostname(), d.GetDeploymentId()), err)

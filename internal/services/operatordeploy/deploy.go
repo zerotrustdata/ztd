@@ -603,14 +603,50 @@ func AwaitStaged(ctx context.Context, watch *DeploymentWatch, target DeployTarge
 
 // WorkerFingerprints reads the CSR fingerprints the worker recorded for this launch.
 func WorkerFingerprints(ctx context.Context, target DeployTarget, dir string) (models.PlatformEnrollmentCSRFingerprints, error) {
+	fingerprints, err, _ := readWorkerFingerprints(ctx, target, dir)
+	return fingerprints, err
+}
+
+// AwaitWorkerFingerprints waits up to DiagnoseTimeout (bounded by ctx) for a
+// newly launched background worker to record its CSR fingerprints or a fatal
+// startup failure. Used when no Gateway SSE watcher already confirmed staging.
+func AwaitWorkerFingerprints(ctx context.Context, target DeployTarget, dir string) (models.PlatformEnrollmentCSRFingerprints, error) {
+	fingerprints, err, done := readWorkerFingerprints(ctx, target, dir)
+	if done {
+		return fingerprints, err
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, DiagnoseTimeout)
+	defer cancel()
+	ticker := time.NewTicker(25 * time.Millisecond)
+	defer ticker.Stop()
+	lastErr := err
+	for {
+		select {
+		case <-waitCtx.Done():
+			return models.PlatformEnrollmentCSRFingerprints{}, fmt.Errorf("%w (%v)", lastErr, waitCtx.Err())
+		case <-ticker.C:
+			fingerprints, err, done := readWorkerFingerprints(waitCtx, target, dir)
+			if done {
+				return fingerprints, err
+			}
+			lastErr = err
+		}
+	}
+}
+
+func readWorkerFingerprints(ctx context.Context, target DeployTarget, dir string) (models.PlatformEnrollmentCSRFingerprints, error, bool) {
 	state, err := target.ReadDeploymentState(ctx, dir)
 	if err != nil {
-		return models.PlatformEnrollmentCSRFingerprints{}, fmt.Errorf("read Operator keys in %s: %w", dir, err)
+		fatal := errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+		return models.PlatformEnrollmentCSRFingerprints{}, fmt.Errorf("read Operator keys in %s: %w", dir, err), fatal
+	}
+	if state != nil && state.Phase == models.OperatorDeploymentPhaseFailed {
+		return models.PlatformEnrollmentCSRFingerprints{}, fmt.Errorf("%w: Operator in %s failed before recording keys: %s", constants.ErrOperatorDeployFailed, dir, state.Error), true
 	}
 	if state == nil || state.Fingerprints.Operator == "" || state.Fingerprints.CLI == "" {
-		return models.PlatformEnrollmentCSRFingerprints{}, fmt.Errorf("%w: Operator in %s recorded no enrollment keys for this launch", constants.ErrOperatorDeployFailed, dir)
+		return models.PlatformEnrollmentCSRFingerprints{}, fmt.Errorf("%w: Operator in %s recorded no enrollment keys for this launch", constants.ErrOperatorDeployFailed, dir), false
 	}
-	return state.Fingerprints, nil
+	return state.Fingerprints, nil, true
 }
 
 // GatewayPreflightError formats a reachable/loopback error for a failed preflight.
@@ -706,7 +742,12 @@ func DeployOperator(ctx context.Context, out io.Writer, s HostTransport, sourceB
 		}
 	}
 	if opts.ReadFingerprints {
-		if op.Fingerprints, err = WorkerFingerprints(ctx, s, absDir); err != nil {
+		if opts.Events != nil {
+			op.Fingerprints, err = WorkerFingerprints(ctx, s, absDir)
+		} else {
+			op.Fingerprints, err = AwaitWorkerFingerprints(ctx, s, absDir)
+		}
+		if err != nil {
 			return DeployedOperator{}, err
 		}
 	}
