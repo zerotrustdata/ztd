@@ -265,10 +265,11 @@ func TestFleetHarnessIntegration_MissingTargetsRejectsBeforeDispatch(t *testing.
 }
 
 // verifyFleetDeployThenUse runs fleet-deploy-then-use under the given posture:
-// starts with 2 Data Operators, deploys app-03 via operator_deploy, observes the
-// `<operator_roster_update>` message for member [3], rolls app/config.yaml out to
-// all 3 Operators, verifies per-member brackets on [1, 2, 3], trace validation,
-// conversation reconstruction, and deterministic file-state PASS grades.
+// starts with 2 Data Operators, deploys localhost via operator_deploy, observes
+// the `<operator_roster_update>` message for member [3], rolls app/config.yaml
+// out to all 3 Operators, verifies per-member brackets on [1, 2, 3], trace
+// validation, conversation reconstruction, and deterministic file-state PASS
+// grades.
 func verifyFleetDeployThenUse(t *testing.T, suffix string, posture constants.Posture, dataOperators int) {
 	t.Helper()
 	ctx := t.Context()
@@ -285,7 +286,7 @@ func verifyFleetDeployThenUse(t *testing.T, suffix string, posture constants.Pos
 			}
 			return toolReply(constants.MCPToolReadFile, json.RawMessage(`{"path":"./inventory/pending.yaml","target_operators":["1"]}`))
 		}},
-		toolReply(constants.MCPToolOperatorDeploy, json.RawMessage(`{"hostnames":["app-03"],"target_operators":["1"]}`)),
+		toolReply(constants.MCPToolOperatorDeploy, json.RawMessage(`{"hostnames":["localhost"],"target_operators":["1"]}`)),
 		{Respond: func(request fixtures.OllamaChatRequest) fixtures.OllamaReply {
 			for _, message := range request.Messages {
 				if strings.Contains(message.Content, "<operator_roster_update>") {
@@ -294,11 +295,11 @@ func verifyFleetDeployThenUse(t *testing.T, suffix string, posture constants.Pos
 			}
 			return toolReply(constants.MCPToolFileEdit, fleetRolloutArguments())
 		}},
-		{Content: "Deployed app-03 and rolled out log_level: info to app-01, app-02, and app-03."},
+		{Content: "Deployed localhost and rolled out log_level: info to all three Operators."},
 	}
 	env := newRealStackAgentRun(t, realStackOptions{
 		suffix: suffix, posture: posture, replies: replies, singleRole: true,
-		dataOperators: dataOperators, deployTargetHostname: "app-03",
+		dataOperators: dataOperators, deployTargetHostname: constants.LocalhostHostname,
 		catalog: evaluation.LoadDevOpsFleetScenarioCatalog, scenarioID: "fleet-deploy-then-use",
 	})
 	require.Len(t, env.topology.Fleet, dataOperators)
@@ -355,10 +356,10 @@ func TestFleetHarnessIntegration_DeployThenUseNotary(t *testing.T) {
 
 func TestFleetHarnessIntegration_DeployToEveryMemberFailsClosedBeforeLaunch(t *testing.T) {
 	env := newRealStackAgentRun(t, realStackOptions{
-		suffix: "fleet-deploy-all", singleRole: true, dataOperators: 2, deployTargetHostname: "app-03",
+		suffix: "fleet-deploy-all", singleRole: true, dataOperators: 2, deployTargetHostname: constants.LocalhostHostname,
 		catalog: evaluation.LoadDevOpsFleetScenarioCatalog, scenarioID: "fleet-deploy-then-use",
 		replies: []fixtures.OllamaReply{
-			toolReply(constants.MCPToolOperatorDeploy, json.RawMessage(`{"hostnames":["app-03"],"target_operators":["all"]}`)),
+			toolReply(constants.MCPToolOperatorDeploy, json.RawMessage(`{"hostnames":["localhost"],"target_operators":["all"]}`)),
 			{Content: "The deploy failed validation: operator_deploy runs on one Operator. Nothing was deployed."},
 		},
 	})

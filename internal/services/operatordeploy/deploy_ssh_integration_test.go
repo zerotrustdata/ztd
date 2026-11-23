@@ -414,7 +414,7 @@ func TestSSHRemoteDeployClient_NonWSLUploadAndAgentLifecycle(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.True(t, startResp.Success)
-	assert.Greater(t, startResp.PID, 0)
+	assert.Positive(t, startResp.PID)
 
 	pidBytes, err := os.ReadFile(filepath.Join(resolvedOpDir, constants.OperatorPIDFilename))
 	require.NoError(t, err)

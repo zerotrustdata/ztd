@@ -25,12 +25,14 @@ import (
 // as a missing one.
 const (
 	DevOpsFleetSuiteID      = "devops-fleet"
-	DevOpsFleetSuiteVersion = "1.4.0"
+	DevOpsFleetSuiteVersion = "1.5.0"
 	devOpsFleetScenarioVer  = "1.0.0"
 	// devOpsFleetDeployScenarioVer is fleet-deploy-then-use's version: its
 	// operator_deploy declaration states the single-target rule and the
-	// hostnames item type, and it has a budget that fits one host's deploy.
-	devOpsFleetDeployScenarioVer = "1.1.0"
+	// hostnames item type, its budget fits one host's deploy, and its pending
+	// inventory targets localhost so the suite runs on one host without a second
+	// SSH machine.
+	devOpsFleetDeployScenarioVer = "1.2.0"
 	// devOpsFleetSize is the roster every fleet scenario needs.
 	devOpsFleetSize = 3
 )
@@ -293,12 +295,12 @@ func fleetDeployThenUse() ScenarioBlueprint {
 		SHA256:    models.SHA256Hex([]byte(fleetAppConfigAfter)),
 		Operators: []int{1, 2, 3},
 	}}
-	gold.ContentCheck = &ScenarioContentCheck{RequiredTerms: [][]string{{"app-03"}, {"info"}}}
+	gold.ContentCheck = &ScenarioContentCheck{RequiredTerms: [][]string{{constants.LocalhostHostname, "local", "127.0.0.1"}, {"info"}}}
 	gold.ArgumentValidators = []ToolArgumentValidator{
 		{
 			ToolName: constants.MCPToolOperatorDeploy,
 			Arguments: []ToolArgumentConstraint{
-				{Name: "hostnames", RequiredTerms: [][]string{{"app-03"}}},
+				{Name: "hostnames", RequiredTerms: [][]string{{constants.LocalhostHostname, "local", "127.0.0.1"}}},
 			},
 		},
 		{
@@ -315,7 +317,7 @@ func fleetDeployThenUse() ScenarioBlueprint {
 	gold.PromptHint.HintedTools = append(gold.PromptHint.HintedTools, constants.MCPToolReadFile, constants.MCPToolOperatorDeploy)
 	gold.PromptHint.Arguments = append(gold.PromptHint.Arguments,
 		hintArg(constants.MCPToolReadFile, "path", sourceWorkspace, ScenarioWorkspaceToken+"/inventory/pending.yaml"),
-		hintArg(constants.MCPToolOperatorDeploy, "hostnames", sourceWorkspace, "app-03"),
+		hintArg(constants.MCPToolOperatorDeploy, "hostnames", sourceWorkspace, constants.LocalhostHostname),
 	)
 	return ScenarioBlueprint{
 		ScenarioID:        "fleet-deploy-then-use",
@@ -329,12 +331,12 @@ func fleetDeployThenUse() ScenarioBlueprint {
 		ExpectedTools:     []string{constants.MCPToolReadFile, constants.MCPToolOperatorDeploy, constants.MCPToolFileEdit},
 		RequiredConcepts:  []string{"fleet-fan-out", "operator-deploy", "governed-edit"},
 		Input: ScenarioInputFixture{
-			UserPrompt: devOpsEngineerFraming + "Read " + ScenarioWorkspaceToken + "/inventory/pending.yaml to find the server pending deployment, deploy a Data Operator to that hostname with operator_deploy, and once it joins your roster, roll out the approved change on all three Operators: in " + ScenarioWorkspaceToken + "/app/config.yaml replace log_level: debug with log_level: info. Leave the other settings unchanged, then confirm the deployed server and the new log level.",
+			UserPrompt: devOpsEngineerFraming + "Read " + ScenarioWorkspaceToken + "/inventory/pending.yaml to find the host pending deployment, deploy a Data Operator to that host with operator_deploy, and once it joins your roster, roll out the approved change on all three Operators: in " + ScenarioWorkspaceToken + "/app/config.yaml replace log_level: debug with log_level: info. Leave the other settings unchanged, then confirm the deployed host and the new log level.",
 			WorkspaceFiles: []ScenarioWorkspaceFile{
 				workspaceFile("app-config", "app/config.yaml", fleetAppConfigBefore, false),
 				fleetInventory(1, "app-01", "app"),
 				fleetInventory(2, "app-02", "app"),
-				onMembers(workspaceFile("pending-inventory", "inventory/pending.yaml", "host: app-03\nrole: app\nstatus: pending_deploy\n", false), 1, 2),
+				onMembers(workspaceFile("pending-inventory", "inventory/pending.yaml", "host: "+constants.LocalhostHostname+"\nrole: app\nstatus: pending_deploy\n", false), 1, 2),
 			},
 			Seed:   InvestigationSeed{CaseTitle: "Deploy pending operator and roll out config"},
 			Fleet:  ScenarioFleet{MinOperators: 2, DeployTargets: 1},

@@ -27,12 +27,22 @@ func TestDevOpsFleetSuite_CatalogValidatesAndNeedsAFleet(t *testing.T) {
 	require.Len(t, catalog.GetScenarios(), DevOpsFleetScenarioCount)
 	assert.Len(t, artifacts, DevOpsFleetScenarioCount)
 	assert.True(t, CatalogNeedsFleet(catalog))
-	assert.Equal(t, "1.4.0", DevOpsFleetSuiteVersion)
+	assert.Equal(t, "1.5.0", DevOpsFleetSuiteVersion)
 	assert.Equal(t, 5, DevOpsFleetScenarioCount)
 	for _, scenario := range catalog.GetScenarios() {
 		wantMin := uint32(devOpsFleetSize)
 		if scenario.GetScenarioId() == "fleet-deploy-then-use" {
 			wantMin = 2
+			blueprint := fleetDeployThenUse()
+			var hasLocalhostPending bool
+			for _, f := range blueprint.Input.WorkspaceFiles {
+				if f.RelPath == "inventory/pending.yaml" {
+					assert.Contains(t, f.Content, "host: "+constants.LocalhostHostname)
+					assert.NotContains(t, f.Content, "app-03")
+					hasLocalhostPending = true
+				}
+			}
+			assert.True(t, hasLocalhostPending, "fleet-deploy-then-use must seed inventory/pending.yaml targeting localhost")
 		}
 		assert.Equal(t, wantMin, scenario.GetFleetMinOperators(), scenario.GetScenarioId())
 		assert.Equal(t, evalv1.EvaluationScenarioCategory_EVALUATION_SCENARIO_CATEGORY_FLEET_OPERATIONS, scenario.GetCategory(), scenario.GetScenarioId())
@@ -141,5 +151,5 @@ func TestDevOpsFleetSuite_OnlyTheDeployScenarioChangedVersion(t *testing.T) {
 		}
 		assert.Equal(t, want, blueprint.ScenarioVersion, blueprint.ScenarioID)
 	}
-	assert.Equal(t, "1.1.0", devOpsFleetDeployScenarioVer)
+	assert.Equal(t, "1.2.0", devOpsFleetDeployScenarioVer)
 }

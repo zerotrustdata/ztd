@@ -193,6 +193,7 @@ var builtinSuitePersonaPins = map[string]string{
 	SmokeSuiteID + "@1.37.0":          "f124caf4af6f22529bd82f8c6dcb6489f30d267da0b6487c8430724d080bd1ac",
 	InvestigationsSuiteID + "@1.33.0": "f124caf4af6f22529bd82f8c6dcb6489f30d267da0b6487c8430724d080bd1ac",
 	QuickstartSuiteID + "@1.7.0":      "f124caf4af6f22529bd82f8c6dcb6489f30d267da0b6487c8430724d080bd1ac",
+	DevOpsFleetSuiteID + "@1.5.0":     "f124caf4af6f22529bd82f8c6dcb6489f30d267da0b6487c8430724d080bd1ac",
 	DevOpsFleetSuiteID + "@1.4.0":     "f124caf4af6f22529bd82f8c6dcb6489f30d267da0b6487c8430724d080bd1ac",
 	DevOpsFleetSuiteID + "@1.3.0":     "f124caf4af6f22529bd82f8c6dcb6489f30d267da0b6487c8430724d080bd1ac",
 	DefaultSuiteID + "@1.38.0":        "6466482ac6ef8d1d8a53190dd2fbea677f06121767a1beb26ded558f6181e602",
