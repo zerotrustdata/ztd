@@ -10,10 +10,12 @@ package evaluation
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"sort"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -423,6 +425,12 @@ type fakeDeployJoiner struct {
 	closed   bool
 	operator CampaignDataOperator
 	events   *[]string
+	// requestID and receipts answer DeploymentEnrollmentReceipts once each
+	// error in receiptErrs has been returned, one per call.
+	requestID    string
+	receipts     []*operatorv1.EventReceipt
+	receiptErrs  []error
+	receiptCalls int
 }
 
 func (f *fakeDeployJoiner) WatchDeployment(_ context.Context, deploymentID string) error {
@@ -456,7 +464,15 @@ func (f *fakeDeployJoiner) AwaitJoinedOperator(_ context.Context, deploymentID s
 }
 
 func (f *fakeDeployJoiner) DeploymentEnrollmentReceipts(_ context.Context, _ string) (string, []*operatorv1.EventReceipt, error) {
-	return "", nil, nil
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.receiptCalls++
+	if len(f.receiptErrs) > 0 {
+		err := f.receiptErrs[0]
+		f.receiptErrs = f.receiptErrs[1:]
+		return f.requestID, nil, err
+	}
+	return f.requestID, f.receipts, nil
 }
 
 func (f *fakeDeployJoiner) Close() {
@@ -572,6 +588,8 @@ type deployJoinTestTools struct {
 	dispatched   []string
 	events       *[]string
 	deployCallID string
+	// dispatchErr, when set, is every dispatch's harness error.
+	dispatchErr error
 }
 
 func (t *deployJoinTestTools) WriteWorkspaceFile(_ context.Context, target Target, _, _, _, path, _ string) error {
@@ -585,6 +603,9 @@ func (t *deployJoinTestTools) DispatchAgentTool(_ context.Context, target Target
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.dispatched = append(t.dispatched, target.OperatorID+":"+string(action))
+	if t.dispatchErr != nil {
+		return GovernedToolDispatch{}, t.dispatchErr
+	}
 	if action == constants.ActionTypeOperatorDeploy {
 		var req operatorv1.OperatorDeployRequested
 		if err := proto.Unmarshal(payload, &req); err != nil {
@@ -747,6 +768,94 @@ func TestExecutor_DeployJoinerJoinsAndMaterializesOperator(t *testing.T) {
 		require.ErrorIs(t, err, constants.ErrEvaluationAssignmentExecutionFailed)
 		require.ErrorIs(t, err, constants.ErrMissingRequiredField)
 		assert.Empty(t, nilJoinerInf.requests, "no turn runs")
+	})
+}
+
+// A failed enrollment-receipt fetch keeps its deployment tracked, so the
+// loop's end records the embedded Operator's PLATFORM_ENROLLMENT_* receipts
+// on the persist context instead of leaving them unclaimed in its bracket.
+func TestAgentRun_AFailedEnrollmentReceiptFetchIsRecordedAtTheLoopEnd(t *testing.T) {
+	inner := fmt.Errorf("gateway: %w", context.DeadlineExceeded)
+	joiner := &fakeDeployJoiner{
+		requestID:   "req-1",
+		receipts:    []*operatorv1.EventReceipt{{TransactionId: "tx-create"}},
+		receiptErrs: []error{inner},
+	}
+	run := &agentRun{joiner: joiner, trace: &AgentTrace{Roster: []AgentTraceRosterMember{{
+		Index: 1, Runtime: AgentTraceRuntime{OperatorID: string(constants.DocIDEmbeddedOperator)},
+	}}}}
+	run.trackDeployCall("dep-1", "call-1")
+
+	require.ErrorIs(t, run.recordDeployEnrollment(t.Context(), "call-1", "dep-1", "op-new"), context.DeadlineExceeded)
+	assert.Empty(t, run.trace.DeployEnrollments)
+
+	require.NoError(t, run.recordRemainingDeployEnrollments(t.Context()))
+	require.Len(t, run.trace.DeployEnrollments, 1)
+	assert.Equal(t, "call-1", run.trace.DeployEnrollments[0].CallID)
+	assert.Equal(t, "dep-1", run.trace.DeployEnrollments[0].DeploymentID)
+	assert.Equal(t, "req-1", run.trace.DeployEnrollments[0].RequestID)
+
+	require.NoError(t, run.recordRemainingDeployEnrollments(t.Context()))
+	assert.Len(t, run.trace.DeployEnrollments, 1, "a recorded deployment is recorded once")
+	assert.Equal(t, 2, joiner.receiptCalls)
+}
+
+// A deadline error from inside a dispatch (an HTTP client timeout) while the
+// assignment and its budget are live is a harness failure that keeps its
+// real error, never a scenario timeout.
+func TestExecutor_AnInnerDeadlineDuringDispatchIsNotATimeout(t *testing.T) {
+	inner := fmt.Errorf("%w: gateway request: %w", constants.ErrEvaluationDispatchFailed, context.DeadlineExceeded)
+	joiner := &fakeDeployJoiner{}
+	tools := &deployJoinTestTools{dispatchErr: inner}
+	exec := newTestExecutor(t, CampaignAgentExecutorDeps{
+		Inference: &deployJoinTestInference{}, Tools: tools, Sentinel: &deployJoinTestSentinel{},
+		DeployJoiners: func(context.Context) (RosterDeployJoiner, error) { return joiner, nil },
+	})
+	var err error
+	run := newTribunalAuthoringRun(t, false, &tribunalAuthoringInference{}, &tribunalAuthoringTools{})
+	run.executor = exec
+	run.tools, err = exec.catalog.Scope(ScenarioToolExpectations{AllowedTools: []string{constants.MCPToolOperatorDeploy}})
+	require.NoError(t, err)
+	run.req.ScenarioInput = ScenarioInputFixture{UserPrompt: "Deploy app-03."}
+	run.trace.Roster = fleetRoster()[:2]
+
+	err = run.loop(t.Context())
+	require.ErrorIs(t, err, constants.ErrEvaluationDispatchFailed, "the real error survives")
+	assert.NotEqual(t, AgentTerminalClassificationTimeout, run.trace.TerminalClassification)
+}
+
+// Only the scenario budget or the assignment running out ends the loop as a
+// timeout; any other loop error is an execution failure.
+func TestAgentRun_EndLoopTimesOutOnlyWhenTheBudgetOrAssignmentRanOut(t *testing.T) {
+	inner := fmt.Errorf("%w: gateway request: %w", constants.ErrEvaluationDispatchFailed, context.DeadlineExceeded)
+
+	t.Run("an inner deadline while both are live is an execution failure", func(t *testing.T) {
+		run := &agentRun{trace: &AgentTrace{}}
+		err := run.endLoop(t.Context(), t.Context(), inner)
+		require.ErrorIs(t, err, constants.ErrEvaluationAssignmentExecutionFailed)
+		require.ErrorIs(t, err, constants.ErrEvaluationDispatchFailed)
+		assert.Empty(t, run.trace.TerminalClassification)
+	})
+	t.Run("an expired budget is a timeout", func(t *testing.T) {
+		budget, cancel := newScenarioBudget(t.Context(), time.Nanosecond)
+		defer cancel()
+		<-budget.Done()
+		run := &agentRun{trace: &AgentTrace{}}
+		require.NoError(t, run.endLoop(t.Context(), budget, inner))
+		assert.Equal(t, AgentTerminalClassificationTimeout, run.trace.TerminalClassification)
+	})
+	t.Run("an expired assignment is a timeout", func(t *testing.T) {
+		ctx, cancel := context.WithDeadline(t.Context(), time.Now())
+		defer cancel()
+		<-ctx.Done()
+		run := &agentRun{trace: &AgentTrace{TerminalClassification: AgentTerminalClassificationFinalDiagnosis}}
+		require.NoError(t, run.endLoop(ctx, ctx, nil))
+		assert.Equal(t, AgentTerminalClassificationTimeout, run.trace.TerminalClassification)
+	})
+	t.Run("a loop that ended on its own keeps its classification", func(t *testing.T) {
+		run := &agentRun{trace: &AgentTrace{TerminalClassification: AgentTerminalClassificationFinalDiagnosis}}
+		require.NoError(t, run.endLoop(t.Context(), t.Context(), nil))
+		assert.Equal(t, AgentTerminalClassificationFinalDiagnosis, run.trace.TerminalClassification)
 	})
 }
 

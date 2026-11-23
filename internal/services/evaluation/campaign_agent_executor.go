@@ -278,15 +278,8 @@ func (e *CampaignAgentExecutor) ExecuteAssignment(ctx context.Context, req Assig
 		loopCtx = run.budget
 		defer cancel()
 	}
-	loopErr := run.loop(loopCtx)
-	if loopErr != nil {
-		if !errors.Is(loopErr, context.DeadlineExceeded) && !errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return nil, assignmentExecutionError("evaluation: execute homogeneous assignment", loopErr)
-		}
-		run.trace.TerminalClassification = AgentTerminalClassificationTimeout
-	}
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		run.trace.TerminalClassification = AgentTerminalClassificationTimeout
+	if err := run.endLoop(ctx, loopCtx, run.loop(loopCtx)); err != nil {
+		return nil, err
 	}
 	persistCtx := assignmentPersistContext(ctx)
 	if err := run.finalObservations(persistCtx); err != nil {
@@ -916,12 +909,11 @@ func (r *agentRun) loop(ctx context.Context) (loopErr error) {
 			group, err := r.runTool(callCtx, turn, modelCallID, toolCall)
 			cancel()
 			if err != nil {
-				if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				// The call's own deadline runs past the budget's, so only the
+				// budget running out makes this a timeout (endLoop).
+				if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 					r.trace.TerminalClassification = AgentTerminalClassificationTimeout
-					if cErr := ctx.Err(); cErr != nil {
-						return cErr
-					}
-					return context.DeadlineExceeded
+					return ctx.Err()
 				}
 				return err
 			}
@@ -971,6 +963,23 @@ func (r *agentRun) loop(ctx context.Context) (loopErr error) {
 	}
 	r.trace.ToolTurnLimitReached = true
 	r.trace.TerminalClassification = AgentTerminalClassificationBudgetExhaustion
+	return nil
+}
+
+// endLoop classifies how the agent loop ended. Only the scenario budget
+// (loopCtx) or the assignment (ctx) running out is a timeout. A deadline error
+// from inside a call, such as an HTTP client timeout while both are live, is an
+// execution failure that keeps its real error.
+func (r *agentRun) endLoop(ctx, loopCtx context.Context, loopErr error) error {
+	if loopErr != nil {
+		if !errors.Is(loopCtx.Err(), context.DeadlineExceeded) && !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return assignmentExecutionError("evaluation: execute homogeneous assignment", loopErr)
+		}
+		r.trace.TerminalClassification = AgentTerminalClassificationTimeout
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		r.trace.TerminalClassification = AgentTerminalClassificationTimeout
+	}
 	return nil
 }
 
@@ -1089,15 +1098,19 @@ func (r *agentRun) untrackDeployCall(deploymentID string) {
 	delete(r.deployCalls, deploymentID)
 }
 
+// recordDeployEnrollment records deploymentID's enrollment receipts. A failed
+// fetch leaves the deployment tracked, so the loop's end
+// (recordRemainingDeployEnrollments) records it on the persist context.
 func (r *agentRun) recordDeployEnrollment(ctx context.Context, callID, deploymentID, operatorID string) error {
-	r.untrackDeployCall(deploymentID)
 	if r.joiner == nil || !r.trace.HasMember(string(constants.DocIDEmbeddedOperator)) {
+		r.untrackDeployCall(deploymentID)
 		return nil
 	}
 	requestID, receipts, err := r.joiner.DeploymentEnrollmentReceipts(ctx, deploymentID)
 	if err != nil {
 		return err
 	}
+	r.untrackDeployCall(deploymentID)
 	if requestID == "" || len(receipts) == 0 {
 		return nil
 	}

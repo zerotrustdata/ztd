@@ -547,6 +547,24 @@ func (ass *LocalFirstEventsStore) ListEventReceiptsSince(since time.Time, limit 
 	return records, nil
 }
 
+// operatorReceiptsByActionSinceQuery selects one Operator's receipts of
+// actionCount action types at or after a timestamp, oldest first. The time
+// window is the selective predicate: one Operator (the embedded Operator) can
+// hold millions of receipts, so the unary + keeps the planner off the
+// per-Operator index and on idx_events_event_receipt_timestamp.
+func operatorReceiptsByActionSinceQuery(actionCount int) string {
+	return fmt.Sprintf(`
+		SELECT %s
+		FROM events
+		WHERE event_receipt_status IS NOT NULL
+		  AND +event_receipt_operator_id = ?
+		  AND event_receipt_action_type IN (%s)
+		  AND timestamp >= ?
+		ORDER BY timestamp ASC
+		LIMIT ?
+	`, eventReceiptSelectColumns, strings.TrimSuffix(strings.Repeat("?,", actionCount), ","))
+}
+
 // ListOperatorEventReceiptsByActionTypesSince returns receipts recorded by
 // operatorID for the given actionTypes at or after since, ordered oldest first.
 func (ass *LocalFirstEventsStore) ListOperatorEventReceiptsByActionTypesSince(operatorID string, actionTypes []constants.ActionType, since time.Time, limit int) ([]*models.EventReceiptRecord, error) {
@@ -559,25 +577,13 @@ func (ass *LocalFirstEventsStore) ListOperatorEventReceiptsByActionTypesSince(op
 	if limit <= 0 {
 		limit = 100
 	}
-	placeholders := make([]string, len(actionTypes))
 	args := make([]any, 0, len(actionTypes)+3)
 	args = append(args, operatorID)
-	for i, action := range actionTypes {
-		placeholders[i] = "?"
+	for _, action := range actionTypes {
 		args = append(args, string(action))
 	}
 	args = append(args, timesvc.FormatTimestamp(since), limit)
-	query := fmt.Sprintf(`
-		SELECT %s
-		FROM events
-		WHERE event_receipt_status IS NOT NULL
-		  AND event_receipt_operator_id = ?
-		  AND event_receipt_action_type IN (%s)
-		  AND timestamp >= ?
-		ORDER BY timestamp ASC
-		LIMIT ?
-	`, eventReceiptSelectColumns, strings.Join(placeholders, ","))
-	records, err := ass.queryEventReceiptRows(query, args)
+	records, err := ass.queryEventReceiptRows(operatorReceiptsByActionSinceQuery(len(actionTypes)), args)
 	if err != nil {
 		return nil, fmt.Errorf("%w %v: %w", constants.ErrLocalFirstEventsStoreQueryReceiptsSinceFailed, since, err)
 	}
