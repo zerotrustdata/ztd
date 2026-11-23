@@ -96,7 +96,10 @@ func ClassifyExecutionFailure(err error) ExecutionFailureClass {
 		return ExecutionFailureInvalidInput
 	case errors.Is(err, constants.ErrEvaluationDispatchFailed):
 		return ExecutionFailureDispatch
-	case errors.Is(err, constants.ErrEvaluationTargetUnavailable), errors.Is(err, constants.ErrEvaluationTargetAmbiguous):
+	case errors.Is(err, constants.ErrEvaluationTargetUnavailable), errors.Is(err, constants.ErrEvaluationTargetAmbiguous),
+		errors.Is(err, constants.ErrDataOperatorNotFound), errors.Is(err, constants.ErrDataOperatorAmbiguous),
+		errors.Is(err, constants.ErrInferenceOperatorNotFound), errors.Is(err, constants.ErrInferenceOperatorAmbiguous),
+		errors.Is(err, constants.ErrInferenceOperatorNotCapable), errors.Is(err, constants.ErrHarnessRosterTooSmall):
 		return ExecutionFailureTarget
 	case errors.Is(err, constants.ErrEvaluationPostureUnsupported), errors.Is(err, constants.ErrEvaluationRunGovernanceChanged):
 		return ExecutionFailurePosture

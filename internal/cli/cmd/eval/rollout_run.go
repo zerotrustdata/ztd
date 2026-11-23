@@ -92,7 +92,9 @@ func rolloutExecuteCmd(deps nativeEvalDeps, pendingOnly bool) *cobra.Command {
 campaign order. Each campaign runs to completion with strict witness verification
 before the next starts. Existing campaign suites, lanes, and conditions are
 preserved. --repeat repeats the entire sequence; --until limits the number of
-campaigns attempted in this invocation. Use rollout resume <name> to continue
+campaigns attempted in this invocation. --data-operators pins every
+campaign's harness roster, so an Operator deployed during one campaign
+(fleet-deploy-then-use) never joins a later campaign's roster. Use rollout resume <name> to continue
 without repeating successful steps. Every execution retains its own progress and
 run references. --dry-run validates and previews without writing or executing.
 
@@ -117,6 +119,7 @@ Examples:
   ztd eval rollout run nightly
   ztd eval rollout run compare --repeat 3
   ztd eval rollout run nightly --until 2
+  ztd eval rollout run fleet --data-operators op-a,op-b,op-c
   ztd eval rollout run --until 1
   ztd eval rollout run --gate-smoke --promote-on-pass
   ztd eval rollout run --dry-run
@@ -147,11 +150,13 @@ Examples:
 						}
 					}
 					named.DryRun, named.Until = opts.DryRun, opts.Until
-					return runNamedRollout(cmd, deps, files, args[0], named, productionNamedRolloutRunner(deps, files))
+					return runNamedRollout(cmd, deps, files, args[0], named, productionNamedRolloutRunner(deps, files, named.DataOperators))
 				}
 			}
-			if cmd.Flags().Changed("repeat") {
-				return fmt.Errorf("evaluation: --repeat requires a named rollout: %w", constants.ErrEvaluationFlagsInvalid)
+			for _, flag := range []string{"repeat", "data-operators"} {
+				if cmd.Flags().Changed(flag) {
+					return fmt.Errorf("evaluation: --%s requires a named rollout: %w", flag, constants.ErrEvaluationFlagsInvalid)
+				}
 			}
 			opts.CampaignIDs = args
 			return runRollout(cmd, deps, opts)
@@ -190,6 +195,7 @@ Examples:
 	if !pendingOnly {
 		cmd.Flags().IntVar(&named.Repeat, "repeat", 1, "For a named rollout, repeat the entire campaign sequence this many times")
 	}
+	cmd.Flags().StringSliceVar(&named.DataOperators, "data-operators", nil, "For a named rollout, pin every campaign's harness roster: Data Operator IDs in roster order, or 'all' (default: each campaign's own default, see ztd eval runs start)")
 	cmd.Flags().IntVar(&opts.Until, "until", 0, "Attempt at most this many campaigns or queued models in this invocation (0 means all)")
 	cmd.Flags().BoolVar(&opts.DryRun, "dry-run", false, "Print the rollout plan without executing")
 	cmd.Flags().BoolVar(&opts.GateSmoke, "gate-smoke", false, "Screen each model with the fast smoke campaign before any full run")
@@ -444,15 +450,7 @@ func runRolloutGate(cmd *cobra.Command, deps nativeEvalDeps, fileSvc fs.RuntimeF
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Catalog changed since campaign %s was frozen; qualifying under %s\n", campaignID, frozenID)
 		campaignID = frozenID
 	}
-	result, err := runStartFlow(cmd, deps, runStartFlowOptions{
-		CampaignID:           campaignID,
-		Publish:              true,
-		Daemon:               true,
-		Verify:               true,
-		RequireObservation:   true,
-		RequireProvenance:    true,
-		ProviderFailureLimit: rolloutProviderFailureLimit,
-	})
+	result, err := runStartFlow(cmd, deps, rolloutRunStartOptions(campaignID, "", nil))
 	var run *rolloutRunSuccess
 	if result != nil && result.RunID != "" {
 		run = &rolloutRunSuccess{VariantID: entry.VariantID, Tag: entry.ServedModelTag, CampaignID: campaignID, RunID: result.RunID, Gate: gate}

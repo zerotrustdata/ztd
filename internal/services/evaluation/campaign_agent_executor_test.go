@@ -216,6 +216,28 @@ func TestCampaignAgentExecutor_HeterogeneousLiteRejectsTools(t *testing.T) {
 	assert.Nil(t, run)
 }
 
+func TestCampaignAgentExecutor_FleetScenarioRunsOnItsOwnPositionsOfAWiderRoster(t *testing.T) {
+	executor := newTestExecutor(t, CampaignAgentExecutorDeps{})
+	req := heterogeneousLiteRequest(t)
+	signer := oracletest.NewSigner(t)
+	for _, id := range []string{"op-b", "op-c"} {
+		member := testDataMember(id, id+"-session", "/srv/"+id)
+		member.Anchor = signer.Anchor(id)
+		req.Binding.Topology.Fleet = append(req.Binding.Topology.Fleet, member)
+	}
+	req.ScenarioInput.Fleet = ScenarioFleet{MinOperators: 2, DeployTargets: 1}
+
+	run, err := executor.newRun(req)
+	require.NoError(t, err)
+	require.Len(t, run.trace.Roster, 2, "the deployed Operator must join at [3], where the gold checks it")
+	assert.Equal(t, req.Binding.Topology.Fleet[1].OperatorID, run.trace.Roster[1].Runtime.OperatorID)
+	assert.Contains(t, renderRosterPrompt(run.trace.Roster), "Operators: 2 bound.")
+
+	req.ScenarioInput.Fleet = ScenarioFleet{MinOperators: 4}
+	_, err = executor.newRun(req)
+	require.ErrorIs(t, err, constants.ErrHarnessRosterTooSmall)
+}
+
 // inferenceUnavailable records each governed dispatch and fails it, so a test can
 // inspect the variant bound to the dispatch without a live Gateway.
 type inferenceUnavailable struct {

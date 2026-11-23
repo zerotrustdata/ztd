@@ -636,7 +636,10 @@ func (e *CampaignAgentExecutor) newRun(req AssignmentExecutionRequest) (*agentRu
 		binding.ModelRegistryDigest == "" || len(binding.ModelRegistry) == 0 {
 		return nil, fmt.Errorf("evaluation: execute homogeneous assignment: candidate variant, attempt, and execution binding: %w", constants.ErrMissingRequiredField)
 	}
-	topology := binding.Topology
+	topology, err := binding.Topology.ForScenario(req.ScenarioInput.Fleet)
+	if err != nil {
+		return nil, assignmentExecutionError("evaluation: execute homogeneous assignment: roster", err)
+	}
 	if err := topology.ValidateAnchored(); err != nil {
 		return nil, fmt.Errorf("evaluation: execute homogeneous assignment: %w", err)
 	}
@@ -662,9 +665,6 @@ func (e *CampaignAgentExecutor) newRun(req AssignmentExecutionRequest) (*agentRu
 		}
 	} else if roster, err = newAgentTraceRoster(topology, assignment.GetRunId(), req.AttemptID); err != nil {
 		return nil, err
-	}
-	if need := req.ScenarioInput.Fleet.MinOperators; len(roster) < need {
-		return nil, assignmentExecutionError(fmt.Sprintf("evaluation: scenario needs %d Operators, the roster holds %d", need, len(roster)), constants.ErrHarnessRosterTooSmall)
 	}
 	// A rejected scenario contract fails the assignment, not the run: nothing
 	// has acted yet, and later assignments may use other scenarios.

@@ -203,10 +203,33 @@ func TestNamedRollout_DryRunRepeatsSequenceWithoutWriting(t *testing.T) {
 		{"run", "nightly", "--gate-smoke"},
 		{"run", "nightly", "--skip-verified=false"},
 		{"run", "--repeat", "2"},
+		{"run", "--data-operators", "op-1,op-2,op-3"},
+		{"resume", "--data-operators", "op-1,op-2,op-3"},
 	} {
 		_, err := env.run(t, append([]string{"rollout"}, args...)...)
 		require.ErrorIs(t, err, constants.ErrEvaluationFlagsInvalid)
 	}
+}
+
+// TestNamedRollout_DataOperatorsPinsEveryStepsRoster passes the named
+// rollout's --data-operators to every campaign's run start, so Operators that
+// join the fleet during one campaign (fleet-deploy-then-use) never widen a
+// later campaign's roster.
+func TestNamedRollout_DataOperatorsPinsEveryStepsRoster(t *testing.T) {
+	env := newNamedRolloutEnv(t)
+	env.mustRun(t, "rollout", "create", "nightly", "control", "control")
+	var plan namedRolloutPlan
+	require.NoError(t, env.runJSON(t, &plan, "rollout", "run", "nightly", "--data-operators", "op-1,op-2,op-3", "--dry-run"))
+	assert.Equal(t, []string{"control", "control"}, plan.Campaigns)
+
+	roster := []string{"op-1", "op-2", "op-3"}
+	got := rolloutRunStartOptions("control", "run-1", roster)
+	assert.Equal(t, roster, got.DataOperators)
+	assert.Equal(t, "control", got.CampaignID)
+	assert.Equal(t, "run-1", got.RunID)
+	assert.True(t, got.Publish && got.Daemon && got.Verify && got.RequireObservation && got.RequireProvenance, "a rollout run is strict-witness")
+	assert.Equal(t, rolloutProviderFailureLimit, got.ProviderFailureLimit)
+	assert.Empty(t, rolloutRunStartOptions("control", "", nil).DataOperators, "no flag keeps the campaign's default roster")
 }
 
 func TestNamedRollout_MixesSuitesConditionsAndFormationLane(t *testing.T) {

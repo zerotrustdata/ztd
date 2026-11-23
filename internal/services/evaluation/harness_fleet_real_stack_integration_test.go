@@ -269,7 +269,7 @@ func TestFleetHarnessIntegration_MissingTargetsRejectsBeforeDispatch(t *testing.
 // `<operator_roster_update>` message for member [3], rolls app/config.yaml out to
 // all 3 Operators, verifies per-member brackets on [1, 2, 3], trace validation,
 // conversation reconstruction, and deterministic file-state PASS grades.
-func verifyFleetDeployThenUse(t *testing.T, suffix string, posture constants.Posture) {
+func verifyFleetDeployThenUse(t *testing.T, suffix string, posture constants.Posture, dataOperators int) {
 	t.Helper()
 	ctx := t.Context()
 	var (
@@ -298,10 +298,10 @@ func verifyFleetDeployThenUse(t *testing.T, suffix string, posture constants.Pos
 	}
 	env := newRealStackAgentRun(t, realStackOptions{
 		suffix: suffix, posture: posture, replies: replies, singleRole: true,
-		dataOperators: 2, deployTargetHostname: "app-03",
+		dataOperators: dataOperators, deployTargetHostname: "app-03",
 		catalog: evaluation.LoadDevOpsFleetScenarioCatalog, scenarioID: "fleet-deploy-then-use",
 	})
-	require.Len(t, env.topology.Fleet, 2)
+	require.Len(t, env.topology.Fleet, dataOperators)
 	require.NotNil(t, env.stack.DeployHost)
 
 	result := env.executeNext(t)
@@ -338,11 +338,19 @@ func verifyFleetDeployThenUse(t *testing.T, suffix string, posture constants.Pos
 }
 
 func TestFleetHarnessIntegration_DeployThenUse(t *testing.T) {
-	verifyFleetDeployThenUse(t, "fleet-deploy", constants.PostureDoctrine)
+	verifyFleetDeployThenUse(t, "fleet-deploy", constants.PostureDoctrine, 2)
+}
+
+// TestFleetHarnessIntegration_DeployThenUseOnAWiderRunRoster runs the two-member
+// scenario in a run that froze three Data Operators, as a rollout pinned for the
+// whole devops-fleet suite does: the scenario runs on [1, 2], so the deployed
+// Operator joins at [3], where the gold checks it.
+func TestFleetHarnessIntegration_DeployThenUseOnAWiderRunRoster(t *testing.T) {
+	verifyFleetDeployThenUse(t, "fleet-deploy-wide", constants.PostureDoctrine, 3)
 }
 
 func TestFleetHarnessIntegration_DeployThenUseNotary(t *testing.T) {
-	verifyFleetDeployThenUse(t, "fleet-deploy-notary", constants.PostureNotary)
+	verifyFleetDeployThenUse(t, "fleet-deploy-notary", constants.PostureNotary, 2)
 }
 
 func TestFleetHarnessIntegration_DeployToEveryMemberFailsClosedBeforeLaunch(t *testing.T) {
