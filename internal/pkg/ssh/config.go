@@ -9,7 +9,10 @@ package ssh
 
 import (
 	"bufio"
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -271,27 +274,29 @@ func ResolveHost(target, sshConfigPath, username, sshIdentityFile, sshUser strin
 }
 
 // BuildAuthMethods returns the SSH auth methods for a resolved host.
-// Priority: explicit identity files → SSH agent → default key paths.
+// Priority: SSH agent (when signers are loaded) → identity files.
 // If passphrase is provided, it will be used to decrypt encrypted keys.
+// When passphrase is empty and another auth method (such as a loaded SSH agent
+// or another key file) is available, passphrase-protected key files are skipped
+// rather than aborting auth construction.
 func BuildAuthMethods(r HostConfig, sshAuthSock, passphrase string) ([]ssh.AuthMethod, error) {
 	var methods []ssh.AuthMethod
 
 	// SSH agent
 	if sshAuthSock != "" {
-		conn, err := net.Dial("unix", sshAuthSock)
+		signers, err := listAgentSigners(sshAuthSock)
 		if err != nil {
-			return nil, fmt.Errorf("ssh: dial agent socket %s: %w", sshAuthSock, err)
+			return nil, err
 		}
-		defer conn.Close()
-		agentClient := agent.NewClient(conn)
-		_, err = agentClient.Signers()
-		if err != nil {
-			return nil, fmt.Errorf("ssh: get agent signers: %w", err)
+		if len(signers) > 0 {
+			methods = append(methods, ssh.PublicKeysCallback(func() ([]ssh.Signer, error) {
+				return listAgentSigners(sshAuthSock)
+			}))
 		}
-		methods = append(methods, ssh.PublicKeysCallback(agentClient.Signers))
 	}
 
 	// Identity files
+	var firstPassphraseErr error
 	for _, keyPath := range r.KeyFiles {
 		data, err := os.ReadFile(keyPath)
 		if err != nil {
@@ -312,14 +317,93 @@ func BuildAuthMethods(r HostConfig, sshAuthSock, passphrase string) ([]ssh.AuthM
 			// No passphrase provided, try without
 			signer, err = ssh.ParsePrivateKey(data)
 			if err != nil {
+				var passErr *ssh.PassphraseMissingError
+				if errors.As(err, &passErr) {
+					if firstPassphraseErr == nil {
+						firstPassphraseErr = fmt.Errorf("ssh: parse private key %s: %w", keyPath, err)
+					}
+					continue
+				}
 				return nil, fmt.Errorf("ssh: parse private key %s: %w", keyPath, err)
 			}
 		}
 		methods = append(methods, ssh.PublicKeys(signer))
 	}
 
+	if len(methods) == 0 && firstPassphraseErr != nil {
+		return nil, firstPassphraseErr
+	}
+
 	return methods, nil
 }
+
+func listAgentSigners(sshAuthSock string) ([]ssh.Signer, error) {
+	conn, err := net.Dial("unix", sshAuthSock)
+	if err != nil {
+		return nil, fmt.Errorf("ssh: dial agent socket %s: %w", sshAuthSock, err)
+	}
+	defer conn.Close()
+
+	signers, err := agent.NewClient(conn).Signers()
+	if err != nil {
+		return nil, fmt.Errorf("ssh: get agent signers: %w", err)
+	}
+
+	wrapped := make([]ssh.Signer, 0, len(signers))
+	for _, s := range signers {
+		wrapped = append(wrapped, &agentSocketSigner{
+			sock: sshAuthSock,
+			pub:  s.PublicKey(),
+		})
+	}
+	return wrapped, nil
+}
+
+// agentSocketSigner dials the agent socket per signature operation so no Unix
+// socket stays open across BuildAuthMethods and DialSSH.
+type agentSocketSigner struct {
+	sock string
+	pub  ssh.PublicKey
+}
+
+func (s *agentSocketSigner) PublicKey() ssh.PublicKey {
+	return s.pub
+}
+
+func (s *agentSocketSigner) Sign(_ io.Reader, data []byte) (*ssh.Signature, error) {
+	conn, err := net.Dial("unix", s.sock)
+	if err != nil {
+		return nil, fmt.Errorf("ssh: dial agent socket %s: %w", s.sock, err)
+	}
+	defer conn.Close()
+
+	return agent.NewClient(conn).Sign(s.pub, data)
+}
+
+func (s *agentSocketSigner) SignWithAlgorithm(rand io.Reader, data []byte, algorithm string) (*ssh.Signature, error) {
+	conn, err := net.Dial("unix", s.sock)
+	if err != nil {
+		return nil, fmt.Errorf("ssh: dial agent socket %s: %w", s.sock, err)
+	}
+	defer conn.Close()
+
+	signers, err := agent.NewClient(conn).Signers()
+	if err != nil {
+		return nil, fmt.Errorf("ssh: get agent signers: %w", err)
+	}
+	want := s.pub.Marshal()
+	for _, candidate := range signers {
+		if bytes.Equal(candidate.PublicKey().Marshal(), want) {
+			if algSigner, ok := candidate.(ssh.AlgorithmSigner); ok {
+				return algSigner.SignWithAlgorithm(rand, data, algorithm)
+			}
+			return candidate.Sign(rand, data)
+		}
+	}
+	return nil, fmt.Errorf("ssh: agent signer for %s unavailable", s.pub.Type())
+}
+
+var _ ssh.AlgorithmSigner = (*agentSocketSigner)(nil)
 
 // BuildHostKeyCallback returns a strict known_hosts-backed host-key callback.
 //
