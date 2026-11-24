@@ -22,9 +22,9 @@ const processSettleTimeout = 15 * time.Second
 // RequireProcessesGone fails the test unless every pid has exited within a
 // bounded wait. A process that has exited but awaits its parent's reap counts
 // as gone.
-func RequireProcessesGone(t testing.TB, pids ...int) {
-	t.Helper()
-	require.Eventually(t, func() bool {
+func RequireProcessesGone(tb testing.TB, pids ...int) {
+	tb.Helper()
+	require.Eventually(tb, func() bool {
 		for _, pid := range pids {
 			if ProcessAlive(pid) {
 				return false

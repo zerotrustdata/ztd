@@ -60,6 +60,9 @@ type Control struct {
 	SkipKey bool `json:"skip_key"`
 	// RefuseBind exits at once as llama-server does when it cannot bind.
 	RefuseBind bool `json:"refuse_bind"`
+	// SkipListen keeps the process running without binding, so whatever
+	// else holds the port answers the supervisor's probes.
+	SkipListen bool `json:"skip_listen"`
 }
 
 // Record is what one fake llama-server process observed.
@@ -155,6 +158,10 @@ func run(args []string) int {
 	if control.RefuseBind {
 		_, _ = fmt.Fprintf(os.Stderr, "couldn't bind HTTP server socket, hostname: %s, port: %s\n", *host, *port)
 		return 1
+	}
+	if control.SkipListen {
+		time.Sleep(workerLifetime)
+		return 0
 	}
 	listener, err := net.Listen("tcp", net.JoinHostPort(*host, *port))
 	if err != nil {

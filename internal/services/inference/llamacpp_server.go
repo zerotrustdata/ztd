@@ -218,6 +218,7 @@ type llamaCppSpawn struct {
 	keyFile string
 	stderr  *llamaCppStderr
 	drained chan struct{}
+	reaped  sync.Once
 }
 
 // runOnce spawns one router, waits for it to become ready, serves until it
@@ -247,6 +248,7 @@ func (s *LlamaCppServer) runOnce(ctx context.Context, restarts int) (time.Durati
 		return 0, nil
 	}
 	if exited {
+		s.reap(child)
 		s.logExit(child, pid, restarts, exitErr)
 		return 0, nil
 	}
@@ -259,6 +261,7 @@ func (s *LlamaCppServer) runOnce(ctx context.Context, restarts int) (time.Durati
 	select {
 	case err := <-child.waitCh:
 		s.setReady(false)
+		s.reap(child)
 		s.logExit(child, pid, restarts, err)
 	case <-ctx.Done():
 		s.setReady(false)
@@ -375,14 +378,14 @@ func (s *LlamaCppServer) probeIdentity(ctx context.Context) (bool, constants.Lla
 // probeStatus returns the status of one GET to the router port, or 0 when it
 // does not answer.
 func (s *LlamaCppServer) probeStatus(ctx context.Context, path string, withKey bool) int {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+s.addr+path, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+s.addr+path, nil) //nolint:gosec // s.addr is the supervisor's own loopback router port; path is a constant
 	if err != nil {
 		return 0
 	}
 	if withKey {
 		req.Header = s.Headers()
 	}
-	resp, err := s.probe.Do(req)
+	resp, err := s.probe.Do(req) //nolint:gosec // the request targets only the supervisor's own loopback router port
 	if err != nil {
 		return 0
 	}
@@ -410,8 +413,13 @@ func (s *LlamaCppServer) stop(child *llamaCppSpawn, exited bool) {
 
 // reap kills whatever is left of an exited router's tree (model workers hold
 // GPU memory and the stderr pipe), waits until none of it runs, and releases
-// the tree, the stderr drain, and the key file.
+// the tree, the stderr drain, and the key file. It runs once per child: an
+// exit is reaped before it is logged, so the log sees all of stderr.
 func (s *LlamaCppServer) reap(child *llamaCppSpawn) {
+	child.reaped.Do(func() { s.reapOnce(child) })
+}
+
+func (s *LlamaCppServer) reapOnce(child *llamaCppSpawn) {
 	s.setReady(false)
 	_ = child.tree.Kill()
 	deadline := time.Now().Add(constants.InferenceLlamaCppStopGrace)

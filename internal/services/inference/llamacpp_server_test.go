@@ -74,12 +74,12 @@ func TestNewLlamaCppServer_RejectsInvalidInputs(t *testing.T) {
 		fileSvc fs.RuntimeFileService
 		nilLog  bool
 	}{
-		"non-managed config":  {cfg: mutate(func(c *config.InferenceConfig) { c.LlamaCppManaged = false }), fileSvc: fileSvc},
-		"no server binary":    {cfg: mutate(func(c *config.InferenceConfig) { c.LlamaCppServerBin = "" }), fileSvc: fileSvc},
-		"no model root":       {cfg: mutate(func(c *config.InferenceConfig) { c.LlamaCppModelRoot = "" }), fileSvc: fileSvc},
-		"no port":             {cfg: mutate(func(c *config.InferenceConfig) { c.LlamaCppPort = 0 }), fileSvc: fileSvc},
-		"nil file service":    {cfg: managed},
-		"nil logger":          {cfg: managed, fileSvc: fileSvc, nilLog: true},
+		"non-managed config": {cfg: mutate(func(c *config.InferenceConfig) { c.LlamaCppManaged = false }), fileSvc: fileSvc},
+		"no server binary":   {cfg: mutate(func(c *config.InferenceConfig) { c.LlamaCppServerBin = "" }), fileSvc: fileSvc},
+		"no model root":      {cfg: mutate(func(c *config.InferenceConfig) { c.LlamaCppModelRoot = "" }), fileSvc: fileSvc},
+		"no port":            {cfg: mutate(func(c *config.InferenceConfig) { c.LlamaCppPort = 0 }), fileSvc: fileSvc},
+		"nil file service":   {cfg: managed},
+		"nil logger":         {cfg: managed, fileSvc: fileSvc, nilLog: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			logger := testutil.NewTestLogger()
