@@ -37,6 +37,13 @@ import (
 // cleanup, including when Start fails part-way.
 func newStartableZtdoService(t *testing.T, mutate func(cfg *config.Config)) *ZtdoService {
 	t.Helper()
+	return newStartableZtdoServiceWithFactory(t, mutate, newTestPubSubClientFactory())
+}
+
+// newStartableZtdoServiceWithFactory is newStartableZtdoService with the
+// pub/sub client factory Start calls.
+func newStartableZtdoServiceWithFactory(t *testing.T, mutate func(cfg *config.Config), factory PubSubClientFactory) *ZtdoService {
+	t.Helper()
 	cfg := enrolledTestConfig(t)
 	cfg.Endpoint = "127.0.0.1"
 	cfg.PubSubURL = "wss://127.0.0.1:0"
@@ -56,7 +63,7 @@ func newStartableZtdoService(t *testing.T, mutate func(cfg *config.Config)) *Ztd
 
 	canonicalDB, err := gateway.OpenCanonicalDBService(testutil.NewTestLogger(), ks, fileSvc)
 	require.NoError(t, err)
-	service, err := NewZtdoService(cfg, testutil.NewTestLogger(), newTestTLSConfig(t), newTestL2Trust(t), fileSvc, canonicalDB, newTestPubSubClientFactory(), nil)
+	service, err := NewZtdoService(cfg, testutil.NewTestLogger(), newTestTLSConfig(t), newTestL2Trust(t), fileSvc, canonicalDB, factory, nil)
 	require.NoError(t, err)
 	require.NoError(t, service.SetSessionValidator(func(context.Context, string) error { return nil }))
 

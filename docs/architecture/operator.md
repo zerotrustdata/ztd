@@ -32,7 +32,7 @@ do_not_use_for:
 
 ## Purpose
 
-Defines the architecture of the Governed Operator (`ztd operator`). The Operator is the sovereign Policy Execution Point (PEP) for its target host runtime. Started via `ztd operator start`, the Operator establishes an outbound-only mTLS connection to the Governance Gateway (PDP), receives canonical `GovernanceEnvelope` transactions over dedicated session channels, independently evaluates transactions through the Layer 4 (L4) Warden, executes accepted actions through the Layer 5 (L5) Actuator under single-action just-in-time capabilities, and persists authoritative local execution evidence under the Local-First Events Architecture (LFEA). Remote Operators expose no inbound listening ports and trust no incoming message without cryptographic verification.
+Defines the architecture of the Governed Operator (`ztd operator`). The Operator is the sovereign Policy Execution Point (PEP) for its target host runtime. Started via `ztd operator start`, the Operator establishes an outbound-only mTLS connection to the Governance Gateway (PDP), receives canonical `GovernanceEnvelope` transactions over dedicated session channels, independently evaluates transactions through the Layer 4 (L4) Warden, executes accepted actions through the Layer 5 (L5) Actuator under single-action just-in-time capabilities, and persists authoritative local execution evidence under the Local-First Events Architecture (LFEA). Remote Operators expose no inbound listening ports reachable off-host, and they trust no incoming message without cryptographic verification. The only listener in an Operator's process tree is the optional [managed llama.cpp runtime](#managed-llamacpp-runtime) router, which is bound to loopback, gated by a key, and accepts no command, MCP, or A2A traffic.
 
 ## Quick index
 
@@ -52,6 +52,7 @@ Defines the architecture of the Governed Operator (`ztd operator`). The Operator
   - [Operator Types and Operating Modes](#operator-types-and-operating-modes)
   - [Staged Operator Deployment](#staged-operator-deployment-ztd-operator-deploy)
   - [Capabilities Model and Enforcement Boundaries](#capabilities-model-and-enforcement-boundaries)
+    - [Managed llama.cpp runtime](#managed-llamacpp-runtime)
   - [Multi-Operator Coexistence and Composite Fingerprinting](#multi-operator-coexistence-and-composite-fingerprinting)
   - [Liveness, Heartbeats, and Staleness Derivation](#liveness-heartbeats-and-staleness-derivation)
   - [WebSocket Bootstrap Enrollment and In-Memory Lifecycle](#websocket-bootstrap-enrollment-and-in-memory-lifecycle)
@@ -72,7 +73,7 @@ Ids are stable. Append the next free number within each group; do not renumber.
 
 | ID | Rule |
 | :--- | :--- |
-| INV-OP-CONN-01 | Outbound Operators MUST establish outbound-only TLS 1.3 mTLS connections to the Gateway and subscribe to session-specific command channels (`cmd:<operator_id>:<operator_session_id>`). Operators MUST NOT open inbound listening ports for management or execution. |
+| INV-OP-CONN-01 | Outbound Operators MUST establish outbound-only TLS 1.3 mTLS connections to the Gateway and subscribe to session-specific command channels (`cmd:<operator_id>:<operator_session_id>`). Operators MUST NOT open inbound listening ports for management or execution. A managed llama.cpp router (see Managed llama.cpp runtime) is a loopback-only, key-gated inference sidecar and is not a management or execution listener. |
 | INV-OP-CONN-02 | The Operator MUST NOT execute commands received over transport without independent cryptographic verification. Delivery from the Gateway does NOT constitute authorization. |
 
 ### Capabilities and Witness Constraints (`INV-OP-CAP`)
@@ -203,6 +204,12 @@ Capability and runtime rules enforced by the Gateway:
   --inference-llamacpp-model-root /srv/llamacpp/models \
   --inference-keep-alive 0
 
+# Inference Operator (managed llama.cpp runtime; see --help for its flags)
+./ztd operator start --endpoint gateway.example --capabilities inference \
+  --inference-llamacpp-managed \
+  --inference-llamacpp-model-root /srv/llamacpp/models \
+  --inference-keep-alive 0
+
 # Provenance Operator (storage-side model weight attestation witness)
 ./ztd operator start --endpoint gateway.example --capabilities provenance \
   --model-storage-root /srv/ollama/models \
@@ -241,6 +248,16 @@ A second, separate stop ends a generation whose output degenerates into a loop. 
 Bootstrap sends the active startup settings in `OperatorRuntimeConfig`, persisted on `OperatorDocument.runtime_config`. Along with endpoint, storage root, platform, and heartbeat settings, this contract records the inference keep-alive duration, the llama.cpp endpoint and model root when that provider is selected, the hosted provider classes the Operator serves (`inference_hosted_providers`), the provenance model storage format, and stable provenance and provider-boundary observer pseudonyms. `operator list` JSON, `operator show`, `gw status`, and the TUI operator details report these reported runtime settings. See the [generated Operator API reference](../../protocol/docs/reference/api/ztd/operator/v1/index.md#ztd-operator-v1-OperatorRuntimeConfig) for the canonical wire fields.
 
 Decision inference is an opt-in Inference capability. Outbound Operators advertise explicit decision models (`--decision-model`); `--decision-only` excludes them from ordinary campaign chat selection. Hosted Jev remains disabled by default (`--allow-hosted-decision`). See [Decision Model Votes](consensus.md#decision-model-votes-opt-in) for backend configuration, vault credentials, and qualification limits.
+
+#### Managed llama.cpp runtime
+
+With `--inference-llamacpp-managed`, the Operator supervises a `llama-server` router as a child process (`LlamaCppServer`, `internal/services/inference/llamacpp_server.go`). The flags are `--inference-llamacpp-model-root`, `--inference-llamacpp-port` (default 11480), and `--inference-llamacpp-server-bin` (default `llama-server` on `PATH`). Run `./ztd operator start --help` for the full flag inventory. The same flags work for the Gateway's embedded Operator through `ztd gw start`.
+
+- **Listener scope**: The router listens on `127.0.0.1` only, on the configured port. Each lifetime uses a fresh API key, and the Operator proves the router's identity before it sends any request. The router accepts no command, MCP, or A2A traffic, and nothing is reachable off-host. The Operator still opens no listener of its own and still connects to the Gateway outbound-only.
+- **Model workers**: The router starts one model worker `llama-server` per loaded model, on a free loopback port, without a key, because upstream strips the key. ztd dials only the router, never a worker port, so worker ports are not on the governed path. Receipts cover only output from the verified router. A local process that finds a worker port can use a loaded model without the key.
+- **Crash containment**: On Windows, a Job Object takes the whole process tree (router and workers) down if the Operator crashes. On Linux, a parent-death signal kills the router only, so model workers may outlive a crashed Operator and keep holding memory or VRAM. macOS has no parent-death signal, so the same exposure applies there. A clean stop (`Close`) reaps the whole tree on every OS.
+- **Readiness**: Requests fail closed with `ErrInferenceBackendUnavailable` until the router is ready. A crashed router restarts with backoff (1 s, doubling to 1 min) on the same port and key. When the router dies, there is a short gap before the supervisor observes the exit. During that gap, a connection to a foreign server that took the port is possible only if that server also accepts the key.
+- **System One**: The llama.cpp System One decision path sends no key, so under a managed router it fails closed with `ErrInferenceBackendUnavailable`.
 
 ### Multi-Operator Coexistence and Composite Fingerprinting
 
@@ -349,7 +366,7 @@ A rejected transaction produces a rejection receipt instead of executing. The re
 
 ## Anti-patterns
 
-- **Opening Inbound Management Listeners on Operators**: Exposing inbound ports instead of maintaining outbound-only mTLS connections (INV-OP-CONN-01).
+- **Opening Inbound Management Listeners on Operators**: Exposing inbound ports instead of maintaining outbound-only mTLS connections (INV-OP-CONN-01). The managed llama.cpp router is a loopback-only, key-gated inference sidecar, not a management listener.
 - **Executing Unverified Commands**: Treating Gateway delivery as proof of authorization without running the L4 Warden (INV-OP-CONN-02).
 - **Dispatching Commands to Witness Operators**: Sending commands or generic native MCP tools to Provenance or Observer Operators lacking the `data` or `inference` capability (INV-OP-CAP-01).
 - **Persisting Private Keys to Disk**: Writing Operator private keys or enrollment certificates to unencrypted files in `.ztd/` (INV-OP-STOR-02).

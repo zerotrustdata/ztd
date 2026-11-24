@@ -92,7 +92,7 @@ Ids are stable. Append the next free number within each group; do not renumber.
 
 | ID | Rule |
 | --- | --- |
-| INV-NET-COMM-01 | Governed remote Operators MUST establish outbound-only mTLS WebSocket connections to the Gateway pub/sub endpoint (`/api/v1/pubsub/stream`). Operators MUST NOT open inbound listening ports for command, MCP, or A2A traffic. |
+| INV-NET-COMM-01 | Governed remote Operators MUST establish outbound-only mTLS WebSocket connections to the Gateway pub/sub endpoint (`/api/v1/pubsub/stream`). Operators MUST NOT open inbound listening ports for command, MCP, or A2A traffic. A managed llama.cpp router is the only listener an Operator's process tree may open: loopback-only, key-gated, and closed to command, MCP, and A2A traffic ([Operator](operator.md#managed-llamacpp-runtime)). |
 | INV-NET-COMM-02 | On the pub/sub stream, a subscription to an Operator channel (`cmd:`, `results:`, `heartbeat:`, `receipts:`, `renewal:`, `audit:`) MUST name the Operator ID of the caller's verified SPIFFE URI SAN in its second segment (`verifyChannelACL` in `internal/services/gateway/gateway_pubsub.go`). When the caller holds an Operator certificate, the channel MUST have exactly three segments and its third segment MUST equal the Operator session ID that certificate was issued for; otherwise the subscription is rejected with `ErrPubSubSubscribeUnauthorized`. The broker accepts only exact-channel `subscribe`, `unsubscribe`, and `publish` actions; it has no pattern subscriptions. |
 
 ## Owned surfaces
@@ -211,7 +211,7 @@ Before the child is spawned, `checkSpectatorListenersFree` (`internal/cli/platfo
 
 Governed Operators enforce strict listener isolation:
 
-- **Zero Inbound Ports**: Remote Operators open **no listening ports** (no HTTP, SSH, gRPC, or socket listeners).
+- **Zero Inbound Ports**: Remote Operators open **no listening ports** (no HTTP, SSH, gRPC, or socket listeners). The optional managed llama.cpp router is the one exception: it listens on loopback only, is key-gated, and accepts no command, MCP, or A2A traffic.
 - **Outbound mTLS WebSocket**: The Operator initiates an outbound-only connection to `wss://<gateway-host>:8443/api/v1/pubsub/stream` over mTLS.
 - **Channel Partitioning**:
   - `cmd:<operator_id>:<operator_session_id>`: Gateway-to-Operator command dispatch.
@@ -262,7 +262,7 @@ curl -s http://localhost:8080/.well-known/ztd/pki/fingerprint
 
 ## Anti-patterns
 
-- **Opening inbound listening ports on Operators**: Running HTTP or gRPC listeners on remote Operator hosts instead of utilizing outbound-only mTLS WebSockets (`INV-NET-COMM-01`).
+- **Opening inbound listening ports on Operators**: Running HTTP or gRPC listeners on remote Operator hosts instead of utilizing outbound-only mTLS WebSockets (`INV-NET-COMM-01`). The managed loopback llama.cpp router is not such a listener.
 - **Connecting by IP without SNI**: Dialing Gateway IPs directly without specifying `ServerName: ztd.local`, which fails TLS certificate verification (`INV-NET-TLS-03`).
 - **Registering privileged endpoints on plain HTTP**: Exposing CSR signing, session manipulation, or approvals on port 8080 (`INV-NET-PORT-03`).
 - **Relying on transport TLS alone for auth**: Failing to verify SPIFFE URI SANs and session bindings in application-layer middleware (`INV-NET-TLS-02`).

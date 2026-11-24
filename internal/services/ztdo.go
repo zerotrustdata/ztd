@@ -65,6 +65,7 @@ type ZtdoService struct {
 	pubSubCommands *pubsub.OperatorPubSubService
 	pubSubResults  *pubsub.PubSubResultsService
 	inference      inference.Provider
+	llamaCppServer *inference.LlamaCppServer
 	tokenStore     storage.TokenStore
 	gatewayDB      *gateway.CanonicalDBService
 
@@ -230,7 +231,7 @@ func (vs *ZtdoService) configureSessionValidationClient() error {
 	return nil
 }
 
-func (vs *ZtdoService) Start(ctx context.Context) error {
+func (vs *ZtdoService) Start(ctx context.Context) (err error) {
 	vs.mu.Lock()
 	defer vs.mu.Unlock()
 
@@ -239,6 +240,15 @@ func (vs *ZtdoService) Start(ctx context.Context) error {
 	}
 
 	vs.ctx, vs.cancel = context.WithCancel(ctx)
+	// Stop returns early for a service that never started, so a failed Start
+	// undoes what it started itself: the service context, the inference
+	// provider, and the managed llama-server's router.
+	defer func() {
+		if err != nil {
+			vs.cancel()
+			vs.closeInference()
+		}
+	}()
 	vs.logger.Info("ztd Operator initializing (Outbound Mode)",
 		"posture", vs.config.Posture)
 
@@ -250,12 +260,27 @@ func (vs *ZtdoService) Start(ctx context.Context) error {
 	// Provider availability belongs to individual requests, not Operator liveness.
 	var inferenceProvider inference.Provider
 	if vs.config.Inference.Enabled {
-		var err error
-		inferenceProvider, err = inference.NewProvider(vs.config.Inference, nil, vs.logger)
+		var server *inference.LlamaCppServer
+		if vs.config.Inference.LlamaCppManaged {
+			server, err = inference.NewLlamaCppServer(vs.config.Inference, vs.fileSvc, vs.logger)
+			if err != nil {
+				return fmt.Errorf("ztdo: managed llama-server: %w", err)
+			}
+			vs.llamaCppServer = server
+		}
+		inferenceProvider, err = inference.NewProvider(vs.config.Inference, server, vs.logger)
 		if err != nil {
 			return fmt.Errorf("ztdo: inference provider: %w", err)
 		}
 		vs.inference = inferenceProvider
+		// The router starts now so its readiness overlaps the rest of startup.
+		// Stop closes it after the actuator drains, so its lifetime is not
+		// bound to the service context.
+		if server != nil {
+			if err := server.Start(context.WithoutCancel(vs.ctx)); err != nil {
+				return fmt.Errorf("ztdo: start managed llama-server: %w", err)
+			}
+		}
 	}
 
 	vs.logger.Info("Establishing ztd connectivity...")
@@ -265,7 +290,6 @@ func (vs *ZtdoService) Start(ctx context.Context) error {
 		}
 		vs.sessionValidator = vs.validateOperatorSession
 	}
-	var err error
 	vs.pubSubClient, err = vs.pubSubClientFactory(vs.config.PubSubURL, vs.config.TLSServerName, vs.logger, vs.tlsConfig)
 	if err != nil {
 		return fmt.Errorf("%w: %w", constants.ErrInternal, err)
@@ -523,14 +547,8 @@ func (vs *ZtdoService) Stop(ctx context.Context) error {
 	if vs.execution != nil {
 		vs.execution.Stop()
 	}
-	// The drained actuator holds no request on the provider: release the
-	// models and devices an in-process engine holds.
-	if vs.inference != nil {
-		if err := vs.inference.Close(); err != nil {
-			vs.logger.Error("ztdo: failed to close inference provider", "error", err)
-		}
-		vs.inference = nil
-	}
+	// The drained actuator holds no request on the provider.
+	vs.closeInference()
 
 	// Drain local-first events store writes (CanonicalDBService.Close() handles final close)
 	if vs.gatewayDB != nil && vs.gatewayDB.GetLocalFirstEventsStore() != nil {
@@ -569,6 +587,23 @@ func (vs *ZtdoService) Stop(ctx context.Context) error {
 	vs.running = false
 	vs.logger.Info("ztd Operator stopped")
 	return nil
+}
+
+// closeInference closes the inference provider, then the managed
+// llama-server, which waits until no process from the router's tree runs.
+func (vs *ZtdoService) closeInference() {
+	if vs.inference != nil {
+		if err := vs.inference.Close(); err != nil {
+			vs.logger.Error("ztdo: failed to close inference provider", "error", err)
+		}
+		vs.inference = nil
+	}
+	if vs.llamaCppServer != nil {
+		if err := vs.llamaCppServer.Close(); err != nil {
+			vs.logger.Error("ztdo: failed to close managed llama-server", "error", err)
+		}
+		vs.llamaCppServer = nil
+	}
 }
 
 // printOperatorStartupBanner prints the Operator startup banner to stdout

@@ -12,13 +12,11 @@ package inference
 import (
 	"context"
 	"log/slog"
-	"net"
 	"os"
 	"strconv"
 	"testing"
 	"time"
 
-	"github.com/zerotrustdata/ztd/internal/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
@@ -39,20 +37,6 @@ const llamaCppServerOwnerArg = "llamacpp-server-owner"
 // llamaCppServerOwnerLifetime bounds a helper the test never kills.
 const llamaCppServerOwnerLifetime = 2 * time.Minute
 
-// managedLlamaCppConfig is the managed llama.cpp config a supervisor test
-// runs with.
-func managedLlamaCppConfig(bin, modelRoot string, port int) config.InferenceConfig {
-	return config.InferenceConfig{
-		Enabled:           true,
-		Provider:          constants.InferenceProviderLlamaCpp,
-		LlamaCppManaged:   true,
-		LlamaCppEndpoint:  "http://" + net.JoinHostPort(constants.LocalhostIP, strconv.Itoa(port)),
-		LlamaCppModelRoot: modelRoot,
-		LlamaCppServerBin: bin,
-		LlamaCppPort:      port,
-	}
-}
-
 // runLlamaCppServerOwnerIfRequested runs the owner helper and exits when this
 // process was started as one. It starts the supervisor, waits for the router,
 // and generates once so the router starts a model worker.
@@ -69,7 +53,7 @@ func runLlamaCppServerOwnerIfRequested() {
 	if err != nil {
 		os.Exit(2)
 	}
-	cfg := managedLlamaCppConfig(os.Args[2], os.Args[3], port)
+	cfg := llamaserver.InferenceConfig(os.Args[2], os.Args[3], port)
 	server, err := NewLlamaCppServer(cfg, fileSvc, logger)
 	if err != nil {
 		os.Exit(2)

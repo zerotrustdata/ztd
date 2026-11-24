@@ -21,9 +21,11 @@ import (
 	"github.com/zerotrustdata/ztd/internal/certs"
 	"github.com/zerotrustdata/ztd/internal/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/netutil"
 	"github.com/zerotrustdata/ztd/internal/paths"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/gateway"
+	"github.com/zerotrustdata/ztd/internal/services/inference/inferencetest/llamaserver"
 	"github.com/zerotrustdata/ztd/internal/services/keystore"
 	"github.com/zerotrustdata/ztd/internal/services/keystore/keystoretest"
 	"github.com/zerotrustdata/ztd/internal/services/pubsub"
@@ -148,4 +150,48 @@ func TestZtdoService_Start_FactoryFailureStopsBeforeDependents(t *testing.T) {
 	assert.Nil(t, service.pubSubClient)
 	assert.Nil(t, service.execution)
 	assert.False(t, service.running)
+}
+
+// withManagedLlamaCpp configures managed llama.cpp inference served by the
+// fake llama-server.
+func withManagedLlamaCpp(managed llamaserver.Managed) func(cfg *config.Config) {
+	return func(cfg *config.Config) { cfg.Inference = managed.InferenceConfig() }
+}
+
+func TestZtdoService_Start_FailureAfterServerStartLeavesNoServerProcess(t *testing.T) {
+	managed := llamaserver.NewManaged(t, llamaserver.Control{})
+	factoryErr := errors.New("pub/sub client factory unavailable")
+	failed := newStartableZtdoServiceWithFactory(t, withManagedLlamaCpp(managed), func(string, string, *slog.Logger, *certs.TLSConfig) (pubsub.PubSubClient, error) {
+		return nil, factoryErr
+	})
+
+	err := startWithTimeout(t, failed)
+	require.ErrorIs(t, err, constants.ErrInternal)
+	require.ErrorIs(t, err, factoryErr)
+	testutil.RequireProcessesGone(t, managed.RecordedPIDs(t)...)
+
+	// The failed Start released the router and its port: a new runtime on the
+	// same port becomes ready and serves.
+	service := newStartableZtdoService(t, withManagedLlamaCpp(managed))
+	require.NoError(t, startWithTimeout(t, service))
+	llamaserver.AwaitReady(t, service.inference)
+	_, err = service.inference.Generate(testutil.Context(t), llamaserver.GenerateRequest())
+	require.NoError(t, err)
+}
+
+func TestZtdoService_StopLeavesNoServerProcess(t *testing.T) {
+	managed := llamaserver.NewManaged(t, llamaserver.Control{})
+	service := newStartableZtdoService(t, withManagedLlamaCpp(managed))
+	require.NoError(t, startWithTimeout(t, service))
+	llamaserver.AwaitReady(t, service.inference)
+	_, err := service.inference.Generate(testutil.Context(t), llamaserver.GenerateRequest())
+	require.NoError(t, err)
+	records := managed.Records(t)
+	require.Len(t, records, 1)
+	require.Len(t, records[0].Workers, 1, "the generate started a model worker")
+
+	require.NoError(t, service.Stop(context.Background()))
+
+	testutil.RequireProcessesGone(t, managed.RecordedPIDs(t)...)
+	require.NoError(t, netutil.CheckTCPPortAvailable(managed.Port))
 }

@@ -35,10 +35,6 @@ import (
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
 
-// llamaCppServerReadyWait bounds how long a test waits for the supervised
-// fake router to become ready, or to come back after a crash.
-const llamaCppServerReadyWait = 30 * time.Second
-
 // llamaCppServerFixture is one supervised fake llama-server.
 type llamaCppServerFixture struct {
 	server      *LlamaCppServer
@@ -50,50 +46,24 @@ type llamaCppServerFixture struct {
 	logs        *testutil.LogSink
 }
 
-// freeLlamaCppTestPort returns a free loopback port that is never the
-// managed default.
-func freeLlamaCppTestPort(t *testing.T) int {
-	t.Helper()
-	for {
-		port, reservation, err := netutil.ReserveTCPPort()
-		require.NoError(t, err)
-		require.NoError(t, reservation.Close())
-		if port != constants.InferenceLlamaCppManagedDefaultPort {
-			return port
-		}
-	}
-}
-
 // newLlamaCppServerFixture builds, but does not start, a supervisor over a
 // model root holding qwen3.gguf, with the test binary as llama-server.
 func newLlamaCppServerFixture(t *testing.T, control llamaserver.Control) *llamaCppServerFixture {
 	t.Helper()
-	bin, err := os.Executable()
-	require.NoError(t, err)
-	modelRoot := testutil.TempDir(t)
-	writeLlamaCppTestModel(t, modelRoot, llamaserver.Model+".gguf", inferencetest.GGUF(llamaserver.Model))
-	require.NoError(t, llamaserver.WriteControl(modelRoot, control))
+	managed := llamaserver.NewManaged(t, control)
 	logger, logs := testutil.NewBufferLogger(t)
 	runtimeRoot := testutil.TempDir(t)
 	fileSvc, err := fs.NewRuntimeFileService(runtimeRoot, logger)
 	require.NoError(t, err)
-	port := freeLlamaCppTestPort(t)
-	cfg := managedLlamaCppConfig(bin, modelRoot, port)
+	cfg := managed.InferenceConfig()
 	server, err := NewLlamaCppServer(cfg, fileSvc, logger)
 	require.NoError(t, err)
 	provider, err := NewProvider(cfg, server, logger)
 	require.NoError(t, err)
-	t.Cleanup(func() {
-		assert.NoError(t, server.Close())
-		records, _ := llamaserver.ReadRecords(modelRoot)
-		for _, record := range records {
-			testutil.KillPID(record.PID)
-			for _, worker := range record.Workers {
-				testutil.KillPID(worker)
-			}
-		}
-	})
-	return &llamaCppServerFixture{server: server, provider: provider, modelRoot: modelRoot, runtimeRoot: runtimeRoot, fileSvc: fileSvc, port: port, logs: logs}
+	// Registered after NewManaged's cleanup, so it runs first: Close, then
+	// kill whatever a failed test left behind.
+	t.Cleanup(func() { assert.NoError(t, server.Close()) })
+	return &llamaCppServerFixture{server: server, provider: provider, modelRoot: managed.ModelRoot, runtimeRoot: runtimeRoot, fileSvc: fileSvc, port: managed.Port, logs: logs}
 }
 
 func (f *llamaCppServerFixture) start(t *testing.T) {
@@ -104,10 +74,7 @@ func (f *llamaCppServerFixture) start(t *testing.T) {
 // awaitReady waits until a governed request reaches the router.
 func (f *llamaCppServerFixture) awaitReady(t *testing.T) {
 	t.Helper()
-	require.Eventually(t, func() bool {
-		_, err := f.provider.Status(testutil.Context(t))
-		return err == nil
-	}, llamaCppServerReadyWait, constants.InferenceLlamaCppReadyPollInterval, "the managed router never became ready")
+	llamaserver.AwaitReady(t, f.provider)
 }
 
 func (f *llamaCppServerFixture) generate(t *testing.T) (*models.GenerateResponse, error) {
@@ -172,7 +139,7 @@ func TestLlamaCppServer_ServesGovernedRequestsOnceReady(t *testing.T) {
 func TestLlamaCppServer_RequestsBeforeReadyFailClosed(t *testing.T) {
 	f := newLlamaCppServerFixture(t, llamaserver.Control{HealthDelay: time.Hour})
 	f.start(t)
-	require.Eventually(t, func() bool { return len(f.records(t)) == 1 }, llamaCppServerReadyWait, constants.InferenceLlamaCppReadyPollInterval, "the router never started")
+	require.Eventually(t, func() bool { return len(f.records(t)) == 1 }, llamaserver.ReadyWait, constants.InferenceLlamaCppReadyPollInterval, "the router never started")
 
 	response, err := f.generate(t)
 	require.ErrorIs(t, err, constants.ErrInferenceBackendUnavailable)
@@ -204,7 +171,7 @@ func TestLlamaCppServer_NeverTrustsAForeignListenerOnItsPort(t *testing.T) {
 			f.start(t)
 			require.Eventually(t, func() bool {
 				return strings.Contains(firstLogLine(f.logs.String(), "Managed llama-server not ready"), "exit_cause="+string(constants.LlamaCppExitPortInUse))
-			}, llamaCppServerReadyWait, constants.InferenceLlamaCppReadyPollInterval, "the identity probe never reported the port in use")
+			}, llamaserver.ReadyWait, constants.InferenceLlamaCppReadyPollInterval, "the identity probe never reported the port in use")
 
 			_, err = f.generate(t)
 			require.ErrorIs(t, err, constants.ErrInferenceBackendUnavailable)
@@ -227,7 +194,7 @@ func TestLlamaCppServer_LogsPortInUseWhenTheRouterCannotBind(t *testing.T) {
 	require.Eventually(t, func() bool {
 		exited = firstLogLine(f.logs.String(), "Managed llama-server exited")
 		return exited != ""
-	}, llamaCppServerReadyWait, constants.InferenceLlamaCppReadyPollInterval/5, "the supervisor never saw the router exit")
+	}, llamaserver.ReadyWait, constants.InferenceLlamaCppReadyPollInterval/5, "the supervisor never saw the router exit")
 	assert.Contains(t, exited, "exit_cause="+string(constants.LlamaCppExitPortInUse), "the exit is classified from all of the router's stderr")
 	assert.Contains(t, exited, "exit_code=1")
 	_, err := f.generate(t)
@@ -255,7 +222,7 @@ func TestLlamaCppServer_RestartsAfterCrashAndFailsClosedMeanwhile(t *testing.T) 
 	testutil.KillPID(first.PID)
 	require.Eventually(t, func() bool {
 		return strings.Contains(f.logs.String(), "Managed llama-server exited")
-	}, llamaCppServerReadyWait, constants.InferenceLlamaCppReadyPollInterval/5, "the supervisor never saw the crash")
+	}, llamaserver.ReadyWait, constants.InferenceLlamaCppReadyPollInterval/5, "the supervisor never saw the crash")
 	_, err = f.generate(t)
 	require.ErrorIs(t, err, constants.ErrInferenceBackendUnavailable, "requests fail closed until the restarted router is ready")
 
@@ -335,7 +302,7 @@ func TestLlamaCppServer_LogsCarryNoPathsOrOutput(t *testing.T) {
 	testutil.KillPID(record.PID)
 	require.Eventually(t, func() bool {
 		return strings.Contains(f.logs.String(), "Managed llama-server exited")
-	}, llamaCppServerReadyWait, constants.InferenceLlamaCppReadyPollInterval/5)
+	}, llamaserver.ReadyWait, constants.InferenceLlamaCppReadyPollInterval/5)
 	require.NoError(t, f.server.Close())
 
 	logs := f.logs.String()
@@ -352,34 +319,20 @@ func TestLlamaCppServer_LogsCarryNoPathsOrOutput(t *testing.T) {
 // clean up, and returns the router's record.
 func runKilledLlamaCppServerOwner(t *testing.T) llamaserver.Record {
 	t.Helper()
-	bin, err := os.Executable()
-	require.NoError(t, err)
-	modelRoot := testutil.TempDir(t)
-	writeLlamaCppTestModel(t, modelRoot, llamaserver.Model+".gguf", inferencetest.GGUF(llamaserver.Model))
-	require.NoError(t, llamaserver.WriteControl(modelRoot, llamaserver.Control{}))
-	port := freeLlamaCppTestPort(t)
-	owner := exec.Command(bin, llamaCppServerOwnerArg, bin, modelRoot, testutil.TempDir(t), strconv.Itoa(port)) //nolint:gosec // re-executes this test binary
+	managed := llamaserver.NewManaged(t, llamaserver.Control{})
+	owner := exec.Command(managed.Bin, llamaCppServerOwnerArg, managed.Bin, managed.ModelRoot, testutil.TempDir(t), strconv.Itoa(managed.Port)) //nolint:gosec // re-executes this test binary
 	require.NoError(t, owner.Start())
-	t.Cleanup(func() {
-		testutil.KillPID(owner.Process.Pid)
-		records, _ := llamaserver.ReadRecords(modelRoot)
-		for _, record := range records {
-			testutil.KillPID(record.PID)
-			for _, worker := range record.Workers {
-				testutil.KillPID(worker)
-			}
-		}
-	})
+	t.Cleanup(func() { testutil.KillPID(owner.Process.Pid) })
 
 	var record llamaserver.Record
 	require.Eventually(t, func() bool {
-		records, err := llamaserver.ReadRecords(modelRoot)
+		records, err := llamaserver.ReadRecords(managed.ModelRoot)
 		if err != nil || len(records) != 1 || len(records[0].Workers) == 0 {
 			return false
 		}
 		record = records[0]
 		return true
-	}, llamaCppServerReadyWait, constants.InferenceLlamaCppReadyPollInterval, "the owner's router never started a model worker")
+	}, llamaserver.ReadyWait, constants.InferenceLlamaCppReadyPollInterval, "the owner's router never started a model worker")
 	require.True(t, testutil.ProcessAlive(record.PID))
 
 	require.NoError(t, owner.Process.Kill())
