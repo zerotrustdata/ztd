@@ -37,7 +37,16 @@ const (
 	// InferenceOllamaDefaultPort is Ollama's default loopback API port. The
 	// Go inference backend connects to this port over loopback HTTP.
 	InferenceOllamaDefaultPort = 11434
+	// InferenceLlamaCppManagedDefaultPort is the loopback port of the
+	// llama-server router an Operator supervises with
+	// --inference-llamacpp-managed when --inference-llamacpp-port is unset.
+	InferenceLlamaCppManagedDefaultPort = 11480
 )
+
+// LlamaCppServerExecutable is the llama.cpp server executable a managed
+// Inference Operator looks up on PATH when --inference-llamacpp-server-bin is
+// unset (with the host's executable extension on Windows).
+const LlamaCppServerExecutable = "llama-server"
 
 // GatewayReservedLoopbackPorts are ports the gateway process binds for its own
 // auxiliary listeners. HTTP/HTTPS port fallback must skip them, or a busy 8080
@@ -46,4 +55,6 @@ var GatewayReservedLoopbackPorts = map[int]struct{}{
 	PublicSpectatorPrivatePort: {},
 	PublicSpectatorPublicPort:  {},
 	EvalExplorerDefaultPort:    {},
+	// The embedded Operator's managed llama-server router.
+	InferenceLlamaCppManagedDefaultPort: {},
 }

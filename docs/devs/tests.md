@@ -124,6 +124,8 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 | Cross-process evaluation loop qualification | `internal/cli/cmd/test/eval_loop_e2e_test.go` | `./ztd test eval-loop --help` |
 | Cross-process conformance loop qualification | `internal/cli/cmd/test/conformance_loop.go`, `internal/cli/cmd/test/conformance_loop_e2e_test.go` | `./ztd test conformance-loop --help` |
 | Isolated governed release smoke | `internal/cli/cmd/test/release_smoke.go`, `internal/cli/cmd/test/release_smoke_test.go` | `./ztd test release-smoke --help` |
+| Process-tree containment (Tier 2) | `internal/proctree/tree_integration_test.go`, `internal/proctree/tree_unix_integration_test.go`, `internal/proctree/tree_linux_integration_test.go`, `internal/proctree/tree_windows_integration_test.go` | `./ztd test integration --pkg ./internal/proctree`. Covers tree kill reaching grandchildren, `Release` leaving the tree running, `Terminate` signalling the group, Linux parent-death signal, and Windows Job Object containment. |
+| Execution cancel kills the process tree (Windows) | `internal/services/execution/process_windows_integration_test.go` | `./ztd test integration --pkg ./internal/services/execution --run '^TestExecutionService_WindowsCancelKillsProcessTree$'` |
 | Live Tier 4 evaluation loop | `internal/cli/cmd/test/eval_loop_live_e2e_test.go` | `./ztd test eval-loop --live-ollama-endpoint <url> --live-model <name>` |
 | Live E2E suite | `test/e2e/` | `./ztd test e2e` |
 | Completion transcript wire contract | `internal/services/gateway/platform_enrollment_validation_test.go` | `TestPlatformEnrollmentCompletionTranscriptGoldenVector` |
@@ -309,6 +311,8 @@ Hermetic command tests use isolated file fixtures. `testutil.TempDir` returns a 
 Run root Makefile targets from PowerShell with Git for Windows Bash and GNU Make. Windows omits `-race` (`TEST_RACE`). File mode assertions use `testutil.FileMode`. `testutil.Symlink` skips fixtures only when Windows denies symlink privileges.
 
 Isolate `HOME`, `USERPROFILE`, `APPDATA`, and `LOCALAPPDATA` with `t.Setenv` before constructing commands or services. Port probes use `netutil.CheckTCPPortAvailable`, which binds wildcard sockets without listening, avoiding Windows firewall prompts.
+
+The `onboarding-windows` job in `.github/workflows/build-and-test.yml` runs the process-tree suite with `./ztd.exe test integration --pkg ./internal/proctree` and the Windows execution tests with `./ztd.exe test integration --pkg ./internal/services/execution --run '^TestExecutionService_Windows'`, both in the step "Windows DPAPI keystore and process tests".
 
 ### Diagnose Slow Tests
 

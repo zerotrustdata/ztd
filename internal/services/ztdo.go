@@ -251,7 +251,7 @@ func (vs *ZtdoService) Start(ctx context.Context) error {
 	var inferenceProvider inference.Provider
 	if vs.config.Inference.Enabled {
 		var err error
-		inferenceProvider, err = inference.NewProvider(vs.config.Inference, vs.logger)
+		inferenceProvider, err = inference.NewProvider(vs.config.Inference, nil, vs.logger)
 		if err != nil {
 			return fmt.Errorf("ztdo: inference provider: %w", err)
 		}

@@ -453,6 +453,10 @@ message OperatorRuntimeConfig {
   // Hosted inference provider classes this Operator serves, discovered from
   // the provider API keys set when it starts and bound at enrollment.
   repeated string inference_hosted_providers = 27;
+  // The Operator supervises its own loopback llama-server router
+  // (--inference-llamacpp-managed); inference_llamacpp_endpoint is that
+  // router's loopback URL and carries --inference-llamacpp-port.
+  bool inference_llamacpp_managed = 28;
 }
 
 // OperatorDocument is the canonical Operator record. The Gateway owns and

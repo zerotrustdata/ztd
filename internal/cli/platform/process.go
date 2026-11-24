@@ -294,6 +294,15 @@ func (pm *ProcessManager) BuildReExecArgs(opts OperatorStartOptions) ([]string, 
 	if opts.InferenceLlamaCppModelRoot != "" {
 		args = append(args, "--inference-llamacpp-model-root", opts.InferenceLlamaCppModelRoot)
 	}
+	if opts.InferenceLlamaCppManaged {
+		args = append(args, "--inference-llamacpp-managed")
+	}
+	if opts.InferenceLlamaCppServerBin != "" {
+		args = append(args, "--inference-llamacpp-server-bin", opts.InferenceLlamaCppServerBin)
+	}
+	if opts.InferenceLlamaCppPort != 0 {
+		args = append(args, "--inference-llamacpp-port", strconv.Itoa(opts.InferenceLlamaCppPort))
+	}
 	if opts.InferenceKeepAlive != "" {
 		args = append(args, "--inference-keep-alive", opts.InferenceKeepAlive)
 	}

@@ -10,17 +10,13 @@
 package inference
 
 import (
-	"bytes"
 	"context"
-	"encoding/binary"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"sync"
 	"testing"
 	"time"
 
@@ -29,6 +25,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/services/inference/inferencetest"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
 
@@ -46,7 +43,7 @@ func TestLlamaCppBackend_RouterStateFailsClosed(t *testing.T) {
 				_, _ = w.Write([]byte(body))
 			}))
 			t.Cleanup(server.Close)
-			backend, err := NewLlamaCppBackend(server.URL, testutil.TempDir(t), testutil.NewTestLogger())
+			backend, err := NewLlamaCppBackend(server.URL, testutil.TempDir(t), LlamaCppBackendOptions{}, testutil.NewTestLogger())
 			require.NoError(t, err)
 			ctx := testutil.Context(t)
 			_, err = backend.Status(ctx)
@@ -67,8 +64,8 @@ func TestLlamaCppBackend_RejectsDigestDriftDuringProviderCall(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			root := testutil.TempDir(t)
 			digest := writeLlamaCppTestModel(t, root, "qwen3.gguf", []byte("before"))
-			router := newLlamaCppFakeRouter("qwen3")
-			router.provider = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			router := inferencetest.NewFakeLlamaCppRouter("qwen3")
+			router.Provider = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if err := os.WriteFile(filepath.Join(root, "qwen3.gguf"), []byte("after"), constants.PermFilePrivate); err != nil {
 					t.Error(err)
 					w.WriteHeader(http.StatusInternalServerError)
@@ -79,12 +76,12 @@ func TestLlamaCppBackend_RejectsDigestDriftDuringProviderCall(t *testing.T) {
 					_, _ = w.Write([]byte(`{"model":"qwen3","answers":{"safe":{"type":"noul","noul":0.99}},"usage":{"input_tokens":12,"output_tokens":1}}`))
 				} else {
 					assert.Equal(t, "/v1/chat/completions", r.URL.Path)
-					_, _ = w.Write([]byte(llamaCppTestStream))
+					_, _ = w.Write([]byte(inferencetest.FakeLlamaCppStream))
 				}
 			})
 			server := httptest.NewServer(router)
 			t.Cleanup(server.Close)
-			backend, err := NewLlamaCppBackend(server.URL, root, testutil.NewTestLogger())
+			backend, err := NewLlamaCppBackend(server.URL, root, LlamaCppBackendOptions{}, testutil.NewTestLogger())
 			require.NoError(t, err)
 			ctx := testutil.Context(t)
 			if decision {
@@ -143,127 +140,20 @@ func TestLlamaCppModelDigester_CanceledContextDoesNotReturnCachedDigest(t *testi
 }
 
 // llamaCppTestGGUF is a minimal GGUF v3 header naming the model architecture.
-func llamaCppTestGGUF(architecture string) []byte {
-	var out bytes.Buffer
-	writeString := func(value string) {
-		_ = binary.Write(&out, binary.LittleEndian, uint64(len(value)))
-		out.WriteString(value)
-	}
-	out.WriteString("GGUF")
-	_ = binary.Write(&out, binary.LittleEndian, uint32(3))
-	_ = binary.Write(&out, binary.LittleEndian, uint64(0)) // tensors
-	_ = binary.Write(&out, binary.LittleEndian, uint64(2)) // key-value pairs
-	writeString("general.architecture")
-	_ = binary.Write(&out, binary.LittleEndian, uint32(8)) // string
-	writeString(architecture)
-	writeString(architecture + ".context_length")
-	_ = binary.Write(&out, binary.LittleEndian, uint32(4)) // uint32
-	_ = binary.Write(&out, binary.LittleEndian, uint32(32768))
-	return out.Bytes()
+// recordedChatBody decodes the last chat request the router received.
+func recordedChatBody(t *testing.T, router *inferencetest.FakeLlamaCppRouter) llamaCppChatRequest {
+	t.Helper()
+	var body llamaCppChatRequest
+	require.NoError(t, json.Unmarshal(router.ChatBody(), &body))
+	return body
 }
 
-// testLlamaCppContextWindow is the n_ctx llamaCppFakeRouter reports for a
-// loaded model.
-const testLlamaCppContextWindow = 8192
-
-// llamaCppFakeRouter is an in-process llama-server router: a fixed model
-// list with mutable status, the model lifecycle the backend drives (list,
-// load, props, unload), a scripted chat stream, and a record of calls.
-type llamaCppFakeRouter struct {
-	mu       sync.Mutex
-	statuses map[string]string
-	order    []string
-	stream   string
-	calls    []string
-	chatBody llamaCppChatRequest
-	// contextWindow is the n_ctx /props reports for a loaded model; zero
-	// reports none.
-	contextWindow int64
-	// loadFails makes a load fall back to unloaded, as a runner that cannot
-	// start does.
-	loadFails bool
-	// provider, when set, answers every non-lifecycle route in place of the
-	// scripted chat stream.
-	provider http.Handler
-}
-
-func newLlamaCppFakeRouter(models ...string) *llamaCppFakeRouter {
-	router := &llamaCppFakeRouter{statuses: make(map[string]string), contextWindow: testLlamaCppContextWindow}
-	for _, model := range models {
-		router.statuses[model] = "unloaded"
-		router.order = append(router.order, model)
-	}
-	return router
-}
-
-func (f *llamaCppFakeRouter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	f.mu.Lock()
-	f.calls = append(f.calls, r.Method+" "+r.URL.Path)
-	switch r.URL.Path {
-	case "/models", "/models/load", "/models/unload", "/props":
-	default:
-		if f.provider != nil {
-			f.mu.Unlock()
-			f.provider.ServeHTTP(w, r)
-			return
-		}
-	}
-	defer f.mu.Unlock()
-	switch r.URL.Path {
-	case "/models":
-		listed := llamaCppModelsResponse{}
-		for _, id := range f.order {
-			listed.Data = append(listed.Data, llamaCppRouterModel{ID: id, Status: llamaCppModelStatus{Value: f.statuses[id]}})
-		}
-		_ = json.NewEncoder(w).Encode(listed)
-	case "/models/load":
-		var request llamaCppModelRequest
-		_ = json.NewDecoder(r.Body).Decode(&request)
-		if _, ok := f.statuses[request.Model]; !ok {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		f.statuses[request.Model] = "loaded"
-		if f.loadFails {
-			f.statuses[request.Model] = "unloaded"
-		}
-		_, _ = w.Write([]byte(`{"success":true}`))
-	case "/props":
-		if f.statuses[r.URL.Query().Get("model")] != "loaded" {
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		_, _ = fmt.Fprintf(w, `{"default_generation_settings":{"n_ctx":%d}}`, f.contextWindow)
-	case "/models/unload":
-		var request llamaCppModelRequest
-		_ = json.NewDecoder(r.Body).Decode(&request)
-		if _, ok := f.statuses[request.Model]; !ok {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		f.statuses[request.Model] = "unloaded"
-		_, _ = w.Write([]byte(`{"success":true}`))
-	case "/v1/chat/completions":
-		_ = json.NewDecoder(r.Body).Decode(&f.chatBody)
-		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = w.Write([]byte(f.stream))
-	default:
-		w.WriteHeader(http.StatusNotFound)
-	}
-}
-
-func (f *llamaCppFakeRouter) recordedCalls() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]string(nil), f.calls...)
-}
-
-func newLlamaCppTestBackend(t *testing.T, router *llamaCppFakeRouter) (*LlamaCppBackend, string) {
+func newLlamaCppTestBackend(t *testing.T, router *inferencetest.FakeLlamaCppRouter) (*LlamaCppBackend, string) {
 	t.Helper()
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)
 	root := testutil.TempDir(t)
-	backend, err := NewLlamaCppBackend(server.URL, root, testutil.NewTestLogger())
+	backend, err := NewLlamaCppBackend(server.URL, root, LlamaCppBackendOptions{}, testutil.NewTestLogger())
 	require.NoError(t, err)
 	return backend, root
 }
@@ -276,16 +166,11 @@ func writeLlamaCppTestModel(t *testing.T, root, name string, body []byte) string
 	return models.SHA256Hex(body)
 }
 
-const llamaCppTestStream = "data: {\"model\":\"qwen3\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello\"}}]}\n\n" +
-	"data: {\"model\":\"qwen3\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
-	"data: {\"model\":\"qwen3\",\"choices\":[],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":2},\"timings\":{\"cache_n\":3,\"prompt_ms\":4,\"predicted_ms\":8}}\n\n" +
-	"data: [DONE]\n\n"
-
 func TestLlamaCppBackend_GenerateVerifiesDigestAndUnloadsOnKeepAliveZero(t *testing.T) {
-	router := newLlamaCppFakeRouter("qwen3")
-	router.stream = llamaCppTestStream
+	router := inferencetest.NewFakeLlamaCppRouter("qwen3")
+	router.Stream = inferencetest.FakeLlamaCppStream
 	backend, root := newLlamaCppTestBackend(t, router)
-	digest := writeLlamaCppTestModel(t, root, "qwen3.gguf", llamaCppTestGGUF("qwen3"))
+	digest := writeLlamaCppTestModel(t, root, "qwen3.gguf", inferencetest.GGUF("qwen3"))
 
 	resp, err := backend.Generate(testutil.Context(t), models.GenerateRequest{
 		Model:       "qwen3",
@@ -307,18 +192,18 @@ func TestLlamaCppBackend_GenerateVerifiesDigestAndUnloadsOnKeepAliveZero(t *test
 	assert.Equal(t, digest, resp.ServedModelDigest)
 	assert.NotEmpty(t, resp.NormalizedRequestHash)
 	assert.NotEmpty(t, resp.OutputHash)
-	assert.True(t, router.chatBody.Stream)
-	assert.Zero(t, router.chatBody.Temperature)
-	assert.Equal(t, int32(testLlamaCppContextWindow), router.chatBody.MaxTokens, "an unstated limit runs to the loaded window")
-	assert.Equal(t, int32(testLlamaCppContextWindow), resp.ContextWindow)
-	assert.Equal(t, []string{"GET /models", "POST /models/load", "GET /models", "GET /props", "POST /v1/chat/completions", "POST /models/unload"}, router.recordedCalls())
+	assert.True(t, recordedChatBody(t, router).Stream)
+	assert.Zero(t, recordedChatBody(t, router).Temperature)
+	assert.Equal(t, int32(inferencetest.FakeLlamaCppContextWindow), recordedChatBody(t, router).MaxTokens, "an unstated limit runs to the loaded window")
+	assert.Equal(t, int32(inferencetest.FakeLlamaCppContextWindow), resp.ContextWindow)
+	assert.Equal(t, []string{"GET /models", "POST /models/load", "GET /models", "GET /props", "POST /v1/chat/completions", "POST /models/unload"}, router.Calls())
 }
 
 func TestLlamaCppBackend_GenerateFailsClosedBeforeEgress(t *testing.T) {
-	router := newLlamaCppFakeRouter("qwen3")
-	router.stream = llamaCppTestStream
+	router := inferencetest.NewFakeLlamaCppRouter("qwen3")
+	router.Stream = inferencetest.FakeLlamaCppStream
 	backend, root := newLlamaCppTestBackend(t, router)
-	writeLlamaCppTestModel(t, root, "qwen3.gguf", llamaCppTestGGUF("qwen3"))
+	writeLlamaCppTestModel(t, root, "qwen3.gguf", inferencetest.GGUF("qwen3"))
 
 	_, err := backend.Generate(testutil.Context(t), models.GenerateRequest{Model: "qwen3", ModelDigest: models.SHA256Hex([]byte("other")), Messages: textInferenceMessages("hi")})
 	require.ErrorIs(t, err, constants.ErrInferenceModelDigestMismatch)
@@ -326,12 +211,12 @@ func TestLlamaCppBackend_GenerateFailsClosedBeforeEgress(t *testing.T) {
 	require.ErrorIs(t, err, constants.ErrInferenceModelNotFound)
 	_, err = backend.Generate(testutil.Context(t), models.GenerateRequest{Model: "qwen3", KeepAlive: "5m", Messages: textInferenceMessages("hi")})
 	require.ErrorIs(t, err, constants.ErrInferenceCapabilityUnsupported)
-	assert.Empty(t, router.recordedCalls(), "no request leaves before validation and digest verification pass")
+	assert.Empty(t, router.Calls(), "no request leaves before validation and digest verification pass")
 }
 
 func TestLlamaCppBackend_GenerateEnforcesContextLimit(t *testing.T) {
-	router := newLlamaCppFakeRouter("qwen3")
-	router.stream = llamaCppTestStream
+	router := inferencetest.NewFakeLlamaCppRouter("qwen3")
+	router.Stream = inferencetest.FakeLlamaCppStream
 	backend, _ := newLlamaCppTestBackend(t, router)
 	limit := int32(8)
 
@@ -340,8 +225,8 @@ func TestLlamaCppBackend_GenerateEnforcesContextLimit(t *testing.T) {
 }
 
 func TestLlamaCppBackend_GenerateClassifiesProviderErrors(t *testing.T) {
-	router := newLlamaCppFakeRouter("qwen3")
-	router.provider = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	router := inferencetest.NewFakeLlamaCppRouter("qwen3")
+	router.Provider = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = w.Write([]byte(`{"error":{"code":400,"type":"exceed_context_size_error","message":"request exceeds the available context size"}}`))
 	})
@@ -357,20 +242,20 @@ func TestLlamaCppBackend_GenerateOutputIsBoundedByLoadedContextWindow(t *testing
 		requested int32
 		want      int32
 	}{
-		{name: "unset runs to the loaded window", requested: 0, want: testLlamaCppContextWindow},
+		{name: "unset runs to the loaded window", requested: 0, want: inferencetest.FakeLlamaCppContextWindow},
 		{name: "stated value below the window passes through", requested: 512, want: 512},
-		{name: "stated value above the window is the window", requested: testLlamaCppContextWindow * 2, want: testLlamaCppContextWindow},
+		{name: "stated value above the window is the window", requested: inferencetest.FakeLlamaCppContextWindow * 2, want: inferencetest.FakeLlamaCppContextWindow},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			router := newLlamaCppFakeRouter("qwen3")
-			router.stream = llamaCppTestStream
+			router := inferencetest.NewFakeLlamaCppRouter("qwen3")
+			router.Stream = inferencetest.FakeLlamaCppStream
 			backend, _ := newLlamaCppTestBackend(t, router)
 
 			response, err := backend.Generate(testutil.Context(t), models.GenerateRequest{Model: "qwen3", MaxTokens: tt.requested, Messages: textInferenceMessages("hi")})
 
 			require.NoError(t, err)
-			assert.Equal(t, tt.want, router.chatBody.MaxTokens)
-			assert.Equal(t, int32(testLlamaCppContextWindow), response.ContextWindow)
+			assert.Equal(t, tt.want, recordedChatBody(t, router).MaxTokens)
+			assert.Equal(t, int32(inferencetest.FakeLlamaCppContextWindow), response.ContextWindow)
 		})
 	}
 }
@@ -387,15 +272,15 @@ func TestLlamaCppBackend_GenerateLoadsModelBeforeGenerating(t *testing.T) {
 		{name: "loaded model is not reloaded", status: "loaded", wantCalls: []string{"GET /models", "GET /props", "POST /v1/chat/completions"}, wantWarm: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			router := newLlamaCppFakeRouter("qwen3")
-			router.statuses["qwen3"] = tt.status
-			router.stream = llamaCppTestStream
+			router := inferencetest.NewFakeLlamaCppRouter("qwen3")
+			router.SetStatus("qwen3", tt.status)
+			router.Stream = inferencetest.FakeLlamaCppStream
 			backend, _ := newLlamaCppTestBackend(t, router)
 
 			response, err := backend.Generate(testutil.Context(t), models.GenerateRequest{Model: "qwen3", Messages: textInferenceMessages("hi")})
 
 			require.NoError(t, err)
-			assert.Equal(t, tt.wantCalls, router.recordedCalls())
+			assert.Equal(t, tt.wantCalls, router.Calls())
 			require.NotNil(t, response.LoadDurationNS)
 			if tt.wantWarm {
 				assert.Zero(t, *response.LoadDurationNS, "a resident model reports a zero load so the attempt classifies warm")
@@ -407,16 +292,16 @@ func TestLlamaCppBackend_GenerateLoadsModelBeforeGenerating(t *testing.T) {
 func TestLlamaCppBackend_GenerateFailsClosedWithoutALoadedWindow(t *testing.T) {
 	for _, tt := range []struct {
 		name   string
-		mutate func(*llamaCppFakeRouter)
+		mutate func(*inferencetest.FakeLlamaCppRouter)
 		want   []error
 	}{
-		{name: "no window reported", mutate: func(f *llamaCppFakeRouter) { f.contextWindow = 0 }, want: []error{constants.ErrInferenceContextWindowUnavailable, constants.ErrInferenceProviderResponseInvalid}},
-		{name: "load falls back to unloaded", mutate: func(f *llamaCppFakeRouter) { f.loadFails = true }, want: []error{constants.ErrInferenceGenerateFailed}},
-		{name: "router reports a failed model", mutate: func(f *llamaCppFakeRouter) { f.statuses["qwen3"] = "incomplete" }, want: []error{constants.ErrInferenceBackendUnavailable}},
+		{name: "no window reported", mutate: func(f *inferencetest.FakeLlamaCppRouter) { f.ContextWindow = 0 }, want: []error{constants.ErrInferenceContextWindowUnavailable, constants.ErrInferenceProviderResponseInvalid}},
+		{name: "load falls back to unloaded", mutate: func(f *inferencetest.FakeLlamaCppRouter) { f.LoadFails = true }, want: []error{constants.ErrInferenceGenerateFailed}},
+		{name: "router reports a failed model", mutate: func(f *inferencetest.FakeLlamaCppRouter) { f.SetStatus("qwen3", "incomplete") }, want: []error{constants.ErrInferenceBackendUnavailable}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			router := newLlamaCppFakeRouter("qwen3")
-			router.stream = llamaCppTestStream
+			router := inferencetest.NewFakeLlamaCppRouter("qwen3")
+			router.Stream = inferencetest.FakeLlamaCppStream
 			tt.mutate(router)
 			backend, _ := newLlamaCppTestBackend(t, router)
 
@@ -427,15 +312,15 @@ func TestLlamaCppBackend_GenerateFailsClosedWithoutALoadedWindow(t *testing.T) {
 			for _, want := range tt.want {
 				require.ErrorIs(t, err, want)
 			}
-			assert.NotContains(t, router.recordedCalls(), "POST /v1/chat/completions", "no generation runs without a loaded window")
+			assert.NotContains(t, router.Calls(), "POST /v1/chat/completions", "no generation runs without a loaded window")
 		})
 	}
 }
 
 func TestLlamaCppBackend_InventoryDescribesModelsUnderTheModelRoot(t *testing.T) {
-	router := newLlamaCppFakeRouter("qwen3", "preset-only")
+	router := inferencetest.NewFakeLlamaCppRouter("qwen3", "preset-only")
 	backend, root := newLlamaCppTestBackend(t, router)
-	body := llamaCppTestGGUF("qwen3")
+	body := inferencetest.GGUF("qwen3")
 	digest := writeLlamaCppTestModel(t, root, filepath.Join("qwen3", "qwen3-q4.gguf"), body)
 	writeLlamaCppTestModel(t, root, filepath.Join("qwen3", "mmproj-qwen3.gguf"), []byte("projector"))
 
@@ -454,15 +339,15 @@ func TestLlamaCppBackend_InventoryDescribesModelsUnderTheModelRoot(t *testing.T)
 }
 
 func TestLlamaCppBackend_InventoryWithNoResolvableModelFailsClosed(t *testing.T) {
-	backend, _ := newLlamaCppTestBackend(t, newLlamaCppFakeRouter("preset-only"))
+	backend, _ := newLlamaCppTestBackend(t, inferencetest.NewFakeLlamaCppRouter("preset-only"))
 	_, err := backend.ListProviderModelInventory(testutil.Context(t))
 	require.ErrorIs(t, err, constants.ErrInferenceModelNotFound)
 }
 
 func TestLlamaCppBackend_ReleaseModelsUnloadsResidentModels(t *testing.T) {
-	router := newLlamaCppFakeRouter("qwen3", "gemma", "idle")
-	router.statuses["qwen3"] = "loaded"
-	router.statuses["gemma"] = "sleeping"
+	router := inferencetest.NewFakeLlamaCppRouter("qwen3", "gemma", "idle")
+	router.SetStatus("qwen3", "loaded")
+	router.SetStatus("gemma", "sleeping")
 	backend, _ := newLlamaCppTestBackend(t, router)
 
 	residency, err := backend.ReadResidency(testutil.Context(t))
@@ -470,7 +355,7 @@ func TestLlamaCppBackend_ReleaseModelsUnloadsResidentModels(t *testing.T) {
 	assert.Equal(t, []ProviderResidencyModel{{Name: "qwen3"}, {Name: "gemma"}}, residency.Models)
 
 	require.NoError(t, backend.ReleaseModels(testutil.Context(t), []string{"qwen3", "gemma", "idle"}))
-	assert.Equal(t, []string{"GET /models", "GET /models", "POST /models/unload", "POST /models/unload", "GET /models"}, router.recordedCalls())
+	assert.Equal(t, []string{"GET /models", "GET /models", "POST /models/unload", "POST /models/unload", "GET /models"}, router.Calls())
 
 	residency, err = backend.ReadResidency(testutil.Context(t))
 	require.NoError(t, err)
@@ -478,13 +363,13 @@ func TestLlamaCppBackend_ReleaseModelsUnloadsResidentModels(t *testing.T) {
 }
 
 func TestLlamaCppBackend_ReleaseModelsFailsClosed(t *testing.T) {
-	router := newLlamaCppFakeRouter("qwen3")
+	router := inferencetest.NewFakeLlamaCppRouter("qwen3")
 	backend, _ := newLlamaCppTestBackend(t, router)
 
 	require.ErrorIs(t, backend.ReleaseModels(testutil.Context(t), nil), constants.ErrInferenceModelTagInvalid)
 	require.ErrorIs(t, backend.ReleaseModels(testutil.Context(t), []string{"qwen3;whoami"}), constants.ErrInferenceModelTagInvalid)
 	require.ErrorIs(t, backend.ReleaseModels(testutil.Context(t), []string{"absent"}), constants.ErrInferenceModelNotFound)
-	assert.NotContains(t, router.recordedCalls(), "POST /models/unload")
+	assert.NotContains(t, router.Calls(), "POST /models/unload")
 }
 
 func TestLlamaCppModelDigester_CachesSettledFilesAndRehashesChanges(t *testing.T) {
@@ -525,7 +410,7 @@ func TestLlamaCppModelDigester_ComposesSplitModelDigest(t *testing.T) {
 }
 
 func TestLlamaCppBackend_ModelPullAndCopyFailClosed(t *testing.T) {
-	backend, err := NewLlamaCppBackend("http://127.0.0.1:1", testutil.TempDir(t), slog.Default())
+	backend, err := NewLlamaCppBackend("http://127.0.0.1:1", testutil.TempDir(t), LlamaCppBackendOptions{}, slog.Default())
 	require.NoError(t, err)
 
 	require.ErrorIs(t, backend.PullModel(t.Context(), "qwen3:0.6b"), constants.ErrInferenceProviderOllamaRequired)

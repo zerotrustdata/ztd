@@ -398,3 +398,58 @@ func TestGatewayStatusOmitsFlagsTableWhenNoOperatorHasFlags(t *testing.T) {
 	require.Contains(t, buf.String(), "op-data")
 	require.NotContains(t, buf.String(), "Operator flags")
 }
+
+// A managed llama.cpp runtime reports the managed selector, its model root, and
+// the port from its loopback endpoint. Its endpoint is the runtime's own router,
+// so --inference-llamacpp-endpoint is never shown, from the registry or from
+// the embedded Operator's launch profile.
+func TestGatewayStatus_ManagedOperatorReportsManagedFlags(t *testing.T) {
+	fileSvc, cfg := cmdtest.NewCmdTestEnv(t)
+	require.NoError(t, serve.WriteLaunchProfile(fileSvc, serve.GatewayConfig{
+		OperatorCapabilities:       constants.OperatorCapabilities{constants.OperatorCapabilityInference},
+		InferenceLlamaCppManaged:   true,
+		InferenceLlamaCppModelRoot: "/srv/gguf",
+		InferenceKeepAlive:         "-1",
+		Posture:                    "doctrine",
+		LogLevel:                   constants.LogLevelInfo,
+	}))
+	body, err := json.Marshal(models.OperatorSlotResponse{Success: true, Operators: []*operatorv1.OperatorDocument{
+		{
+			Id: "op-managed", OperatorType: string(constants.OperatorTypeRemote), Status: string(constants.OperatorStatusActive), CurrentHostname: "gpu-host",
+			RuntimeConfig: &operatorv1.OperatorRuntimeConfig{
+				Capabilities:             []string{string(constants.OperatorCapabilityInference)},
+				InferenceLlamacppManaged: true, InferenceLlamacppEndpoint: "http://127.0.0.1:18080", InferenceLlamacppModelRoot: "/models",
+				InferenceKeepAlive: "-1", LocalDir: "/srv/ztd/inference", HttpPort: 8080,
+			},
+		},
+		{
+			Id: string(constants.DocIDEmbeddedOperator), OperatorType: string(constants.OperatorTypeEmbedded), Status: string(constants.OperatorStatusActive),
+			RuntimeConfig: &operatorv1.OperatorRuntimeConfig{
+				Capabilities:             []string{string(constants.OperatorCapabilityInference)},
+				InferenceLlamacppManaged: true, InferenceLlamacppEndpoint: "http://127.0.0.1:11480", InferenceLlamacppModelRoot: "/srv/gguf",
+				LocalDir: "/home/me/ztd", HttpPort: 8080,
+			},
+		},
+	}})
+	require.NoError(t, err)
+	mock := &statusMockClient{responses: map[string][]byte{"/api/v1/health": []byte(`{"status":"ok"}`), constants.APIPaths.Operators: body}}
+	factory := func(fs.RuntimeFileService, *config.Config) (authcmd.APIClient, error) { return mock, nil }
+	cmd, buf := newOutputCmd()
+	require.NoError(t, printGatewayStatus(cmd, cfg, factory, cmdtest.FileSvcFactoryFor(fileSvc)))
+	out := buf.String()
+
+	require.Equal(t, [][]string{
+		{"inference", "--inference-llamacpp-managed", "true"},
+		{"inference", "--inference-llamacpp-model-root", "/models"},
+		{"inference", "--inference-llamacpp-port", "18080"},
+		{"inference", "--inference-keep-alive", "-1"},
+	}, flagRowsFor(out, "op-managed"))
+	require.Equal(t, [][]string{
+		{"inference", "--inference-llamacpp-managed", "true"},
+		{"inference", "--inference-llamacpp-model-root", "/srv/gguf"},
+		{"inference", "--inference-llamacpp-port", "11480"},
+		{"inference", "--inference-keep-alive", "-1"},
+	}, flagRowsFor(out, "embedded-operator"))
+	require.NotContains(t, out, "--inference-llamacpp-endpoint")
+	require.NotContains(t, out, "--inference-ollama-endpoint")
+}

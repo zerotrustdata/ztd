@@ -35,6 +35,9 @@ type GatewayConfig struct {
 	InferenceOllamaEndpoint            string                         `json:"inference_ollama_endpoint,omitempty"`
 	InferenceLlamaCppEndpoint          string                         `json:"inference_llamacpp_endpoint,omitempty"`
 	InferenceLlamaCppModelRoot         string                         `json:"inference_llamacpp_model_root,omitempty"`
+	InferenceLlamaCppManaged           bool                           `json:"inference_llamacpp_managed,omitempty"`
+	InferenceLlamaCppServerBin         string                         `json:"inference_llamacpp_server_bin,omitempty"`
+	InferenceLlamaCppPort              int                            `json:"inference_llamacpp_port,omitempty"`
 	InferenceKeepAlive                 string                         `json:"inference_keep_alive,omitempty"`
 	ProviderBoundaryObserverID         string                         `json:"provider_boundary_observer_id,omitempty"`
 	ProvenanceOperatorID               string                         `json:"provenance_operator_id,omitempty"`
@@ -153,6 +156,9 @@ func RunGateway(cfg GatewayConfig, vi VersionInfo) error {
 		InferenceOllamaEndpoint:              cfg.InferenceOllamaEndpoint,
 		InferenceLlamaCppEndpoint:            cfg.InferenceLlamaCppEndpoint,
 		InferenceLlamaCppModelRoot:           cfg.InferenceLlamaCppModelRoot,
+		InferenceLlamaCppManaged:             cfg.InferenceLlamaCppManaged,
+		InferenceLlamaCppServerBin:           cfg.InferenceLlamaCppServerBin,
+		InferenceLlamaCppPort:                cfg.InferenceLlamaCppPort,
 		InferenceKeepAlive:                   cfg.InferenceKeepAlive,
 		ProviderBoundaryObserverID:           cfg.ProviderBoundaryObserverID,
 		ProvenanceOperatorID:                 cfg.ProvenanceOperatorID,

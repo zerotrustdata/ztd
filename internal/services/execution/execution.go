@@ -27,7 +27,9 @@ import (
 	"github.com/zerotrustdata/ztd/internal/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/proctree"
 	"github.com/zerotrustdata/ztd/internal/security"
+	"github.com/zerotrustdata/ztd/internal/services/logging"
 	system "github.com/zerotrustdata/ztd/internal/services/system"
 )
 
@@ -64,7 +66,21 @@ type ExecutionContext struct {
 	Cancel    context.CancelFunc
 	Process   *os.Process
 	Result    *models.ExecutionResult
-	mu        sync.Mutex // Protects Result field from concurrent access
+	// tree contains the command and every process it starts. Nil before the
+	// command is contained and after it is released.
+	tree *proctree.Tree
+	mu   sync.Mutex // Protects Result, Process, and tree from concurrent access
+}
+
+// killTree kills the command's whole process tree, falling back to the root
+// process while it is not yet contained. The caller holds execCtx.mu.
+func (execCtx *ExecutionContext) killTreeLocked() {
+	if execCtx.tree != nil {
+		_ = execCtx.tree.Kill()
+	}
+	if execCtx.Process != nil {
+		_ = execCtx.Process.Kill()
+	}
 }
 
 // streamingWriter captures command output into a bounded buffer. It never logs
@@ -408,13 +424,16 @@ func (es *ExecutionService) executeCommandInternal(ctx context.Context, execCtx 
 	// Commands that attempt to read from stdin will get EOF and fail fast
 	cmd.Stdin = nil
 
-	// Set process group so we can kill entire command tree on timeout/cancel
-	setProcessGroup(cmd)
-
-	// Ensure CommandContext cancels the entire process group, not just the leader process
+	// Cancellation kills the whole command tree. It can fire before the tree
+	// is contained, when only the root process can be killed.
 	cmd.Cancel = func() error {
+		execCtx.mu.Lock()
+		defer execCtx.mu.Unlock()
+		if execCtx.tree != nil {
+			return execCtx.tree.Kill()
+		}
 		if cmd.Process != nil {
-			return killProcessGroup(cmd.Process.Pid)
+			return cmd.Process.Kill()
 		}
 		return nil
 	}
@@ -424,7 +443,8 @@ func (es *ExecutionService) executeCommandInternal(ctx context.Context, execCtx 
 
 	// Start command
 	startTime := time.Now().UTC()
-	if err := cmd.Start(); err != nil {
+	tree, err := proctree.Start(cmd, proctree.Options{HideWindow: true})
+	if err != nil {
 		endTime := time.Now().UTC()
 		duration := endTime.Sub(startTime)
 		execCtx.mu.Lock()
@@ -438,9 +458,10 @@ func (es *ExecutionService) executeCommandInternal(ctx context.Context, execCtx 
 		return err
 	}
 
-	// Store process reference for potential cancellation
+	// Store the process and its tree for cancellation.
 	execCtx.mu.Lock()
 	execCtx.Process = cmd.Process
+	execCtx.tree = tree
 	execCtx.mu.Unlock()
 
 	// Monitor for context cancellation/timeout and kill process group
@@ -449,17 +470,25 @@ func (es *ExecutionService) executeCommandInternal(ctx context.Context, execCtx 
 		done <- cmd.Wait()
 	}()
 
-	var err error
 	select {
 	case <-ctx.Done():
-		// Context cancelled or timed out - kill entire process group
-		if cmd.Process != nil {
-			_ = killProcessGroup(cmd.Process.Pid)
-			_ = cmd.Process.Kill()
-		}
+		// Context cancelled or timed out - kill the whole command tree
+		execCtx.mu.Lock()
+		execCtx.killTreeLocked()
+		execCtx.mu.Unlock()
 		err = <-done // Wait for process to actually exit
 	case err = <-done:
 		// Command completed normally
+	}
+	// A cancelled command's tree is killed; a finished command keeps what it
+	// deliberately left running, on every OS.
+	execCtx.mu.Lock()
+	execCtx.tree = nil
+	execCtx.mu.Unlock()
+	if ctx.Err() != nil {
+		_ = tree.Close()
+	} else if releaseErr := tree.Release(); releaseErr != nil {
+		es.logger.Warn("Command process tree release failed", slog.String("execution_id", request.ExecutionID), logging.ErrorKind(releaseErr))
 	}
 
 	endTime := time.Now().UTC()
@@ -716,10 +745,7 @@ func (es *ExecutionService) Stop() {
 		if execCtx.Cancel != nil {
 			execCtx.Cancel()
 		}
-		if execCtx.Process != nil {
-			_ = killProcessGroup(execCtx.Process.Pid)
-			_ = execCtx.Process.Kill()
-		}
+		execCtx.killTreeLocked()
 		execCtx.mu.Unlock()
 	}
 	es.executionsMutex.Unlock()
@@ -757,10 +783,7 @@ func (es *ExecutionService) CancelExecution(requestID string) error {
 	if execCtx.Cancel != nil {
 		execCtx.Cancel()
 	}
-	if execCtx.Process != nil {
-		_ = killProcessGroup(execCtx.Process.Pid)
-		_ = execCtx.Process.Kill()
-	}
+	execCtx.killTreeLocked()
 	execCtx.mu.Unlock()
 
 	return nil

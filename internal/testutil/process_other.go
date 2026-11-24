@@ -5,17 +5,9 @@
 // As of the Change Date listed in the LICENSE file, this software is
 // released under the Apache License, Version 2.0.
 
-//go:build !windows
+//go:build !unix && !windows
 
-package mcp
+package testutil
 
-import (
-	"os/exec"
-	"syscall"
-)
-
-func setSubprocessSysProcAttr(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		Setpgid: true,
-	}
-}
+// ProcessAlive cannot observe processes on this platform; it reports none.
+func ProcessAlive(int) bool { return false }

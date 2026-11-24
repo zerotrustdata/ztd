@@ -25,6 +25,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/services/inference/inferencetest"
 	"github.com/zerotrustdata/ztd/internal/services/scrubbing"
 	"github.com/zerotrustdata/ztd/internal/services/storage/storagetest"
 	"github.com/zerotrustdata/ztd/internal/testutil"
@@ -48,8 +49,8 @@ func TestLlamaCppBackend_GenerateBindsRawResponseWithoutPersistingProviderConten
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := testutil.Context(t)
-			router := newLlamaCppFakeRouter("m")
-			router.provider = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			router := inferencetest.NewFakeLlamaCppRouter("m")
+			router.Provider = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(tc.status)
 				_, _ = w.Write([]byte(tc.body))
 			})
@@ -86,8 +87,8 @@ func TestLlamaCppBackend_GenerateBindsRawResponseWithoutPersistingProviderConten
 func TestLlamaCppBackend_GeneratePublishesScrubbedProgressBeforeCompletion(t *testing.T) {
 	ctx := testutil.ContextWithTimeout(t, 5*time.Second)
 	progress := make(chan struct{})
-	router := newLlamaCppFakeRouter("m")
-	router.provider = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	router := inferencetest.NewFakeLlamaCppRouter("m")
+	router.Provider = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = w.Write([]byte(llamaCppSSE(
 			`{"choices":[{"index":0,"delta":{"content":"admin@"}}]}`,
@@ -124,8 +125,8 @@ func TestLlamaCppBackend_GeneratePublishesScrubbedProgressBeforeCompletion(t *te
 
 func TestLlamaCppProvider_ExecutionHandlerScrubsRequestAndBindsScrubbedResult(t *testing.T) {
 	ctx := testutil.Context(t)
-	router := newLlamaCppFakeRouter("qwen3")
-	router.stream = strings.ReplaceAll(llamaCppTestStream, "hello", "admin@example.com")
+	router := inferencetest.NewFakeLlamaCppRouter("qwen3")
+	router.Stream = strings.ReplaceAll(inferencetest.FakeLlamaCppStream, "hello", "admin@example.com")
 	backend, _ := newLlamaCppTestBackend(t, router)
 	logger := testutil.NewTestLogger()
 	scrubber, err := scrubbing.NewScrubbingService(ctx, &scrubbing.Config{Enabled: true}, logger, nil)
@@ -141,9 +142,9 @@ func TestLlamaCppProvider_ExecutionHandlerScrubsRequestAndBindsScrubbedResult(t 
 	})
 	response, err := handler.ExecuteInference(ctx, &testCommandMessage{payload: payload})
 	require.NoError(t, err)
-	require.Len(t, router.chatBody.Messages, 1)
-	assert.NotContains(t, router.chatBody.Messages[0].Content, "admin@example.com")
-	assert.NotEmpty(t, router.chatBody.Messages[0].Content)
+	require.Len(t, recordedChatBody(t, router).Messages, 1)
+	assert.NotContains(t, recordedChatBody(t, router).Messages[0].Content, "admin@example.com")
+	assert.NotEmpty(t, recordedChatBody(t, router).Messages[0].Content)
 	require.Len(t, response.Parts, 1)
 	assert.NotContains(t, response.Parts[0].GetText(), "admin@example.com")
 	assert.NotEmpty(t, response.Parts[0].GetText())
@@ -154,7 +155,7 @@ func TestLlamaCppProvider_ExecutionHandlerScrubsRequestAndBindsScrubbedResult(t 
 }
 
 func TestLlamaCppBackend_GenerateRefusesUnscrubbedProgressBeforeEgress(t *testing.T) {
-	router := newLlamaCppFakeRouter("qwen3")
+	router := inferencetest.NewFakeLlamaCppRouter("qwen3")
 	backend, _ := newLlamaCppTestBackend(t, router)
 	ctx := WithProgressReporter(testutil.Context(t), func(*operatorv1.InferenceProgressEvent) error {
 		t.Error("unscrubbed progress must not be delivered")
@@ -163,7 +164,7 @@ func TestLlamaCppBackend_GenerateRefusesUnscrubbedProgressBeforeEgress(t *testin
 	response, err := backend.Generate(ctx, models.GenerateRequest{Model: "qwen3", Messages: textInferenceMessages("hi"), Stream: true})
 	require.ErrorIs(t, err, constants.ErrEgressScrubberUnavailable)
 	assert.Nil(t, response)
-	assert.Empty(t, router.recordedCalls())
+	assert.Empty(t, router.Calls())
 }
 
 func TestLlamaCppProvider_DecideUsesTypedRequestAndRouterResidency(t *testing.T) {
@@ -188,7 +189,7 @@ func TestLlamaCppProvider_DecideUsesTypedRequestAndRouterResidency(t *testing.T)
 		}
 	}))
 	t.Cleanup(server.Close)
-	provider, err := NewProvider(config.InferenceConfig{Provider: constants.InferenceProviderLlamaCpp, LlamaCppEndpoint: server.URL + "/llama", LlamaCppModelRoot: root}, testutil.NewTestLogger())
+	provider, err := NewProvider(config.InferenceConfig{Provider: constants.InferenceProviderLlamaCpp, LlamaCppEndpoint: server.URL + "/llama", LlamaCppModelRoot: root}, nil, testutil.NewTestLogger())
 	require.NoError(t, err)
 	ctx := testutil.Context(t)
 	input := models.DecisionRequest{Model: "qwen3", ModelDigest: digest, Input: decisionInput(), KeepAlive: "0"}
@@ -249,7 +250,7 @@ func TestLlamaCppBackend_ReleaseRequiresValidAcknowledgementAndFinalState(t *tes
 				}
 			}))
 			t.Cleanup(server.Close)
-			backend, err := NewLlamaCppBackend(server.URL, testutil.TempDir(t), testutil.NewTestLogger())
+			backend, err := NewLlamaCppBackend(server.URL, testutil.TempDir(t), LlamaCppBackendOptions{}, testutil.NewTestLogger())
 			require.NoError(t, err)
 			err = backend.ReleaseModels(testutil.Context(t), []string{"m"})
 			if tc.want == nil {
@@ -273,7 +274,7 @@ func TestLlamaCppBackend_StatusAcceptsExplicitEmptyListAndKnownRouterStates(t *t
 		t.Run(name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) }))
 			t.Cleanup(server.Close)
-			backend, err := NewLlamaCppBackend(server.URL, testutil.TempDir(t), testutil.NewTestLogger())
+			backend, err := NewLlamaCppBackend(server.URL, testutil.TempDir(t), LlamaCppBackendOptions{}, testutil.NewTestLogger())
 			require.NoError(t, err)
 			status, err := backend.Status(testutil.Context(t))
 			require.NoError(t, err)
@@ -293,8 +294,8 @@ func TestLlamaCppBackend_StatusAcceptsExplicitEmptyListAndKnownRouterStates(t *t
 func TestLlamaCppBackend_GenerateStopsAGenerationThatRepeats(t *testing.T) {
 	const loopingSentence = "Wait, I should check the file again before I answer.\n"
 	disconnected := make(chan struct{})
-	router := newLlamaCppFakeRouter("m")
-	router.provider = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	router := inferencetest.NewFakeLlamaCppRouter("m")
+	router.Provider = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer close(disconnected)
 		w.Header().Set("Content-Type", "text/event-stream")
 		chunk := llamaCppSSE(`{"choices":[{"index":0,"delta":{"content":` + strconv.Quote(loopingSentence) + `}}]}`)
@@ -323,7 +324,7 @@ func TestLlamaCppBackend_GenerateStopsAGenerationThatRepeats(t *testing.T) {
 		progress = append(progress, event)
 		return nil
 	})
-	limit := int32(testLlamaCppContextWindow)
+	limit := int32(inferencetest.FakeLlamaCppContextWindow)
 
 	response, err := backend.Generate(ctx, models.GenerateRequest{Model: "m", Messages: textInferenceMessages("hi"), Stream: true, Scrubber: scrubber, ProviderAttemptID: "attempt-loop", ContextLimit: &limit, KeepAlive: constants.InferenceUnloadKeepAlive})
 
@@ -336,5 +337,5 @@ func TestLlamaCppBackend_GenerateStopsAGenerationThatRepeats(t *testing.T) {
 	assert.Less(t, len(output), constants.InferenceRepetitionWindowBytes)
 	response.ProviderAttemptID = "attempt-loop"
 	require.NoError(t, models.ReconcileInferenceProgress(progress, response.ToProtoInferenceResult()))
-	assert.Contains(t, router.recordedCalls(), "POST /models/unload", "a keep-alive 0 generation still unloads after the stop")
+	assert.Contains(t, router.Calls(), "POST /models/unload", "a keep-alive 0 generation still unloads after the stop")
 }

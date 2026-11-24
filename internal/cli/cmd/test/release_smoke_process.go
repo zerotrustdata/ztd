@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/zerotrustdata/ztd/internal/cli/config"
+	"github.com/zerotrustdata/ztd/internal/proctree"
 )
 
 // smokeProcessOwner tracks the OS processes the release smoke runner starts
@@ -36,7 +37,7 @@ type smokeProcessOwner struct {
 type smokeOwnedProcess struct {
 	name       string
 	cmd        *exec.Cmd
-	group      smokeProcessGroup
+	tree       *proctree.Tree
 	stdoutPath string
 	exited     chan struct{}
 	waitErr    error
@@ -78,22 +79,14 @@ func (o *smokeProcessOwner) start(name, dir, logPrefix string, argv, env []strin
 	if stderrTee != nil {
 		cmd.Stderr = io.MultiWriter(stderr, stderrTee)
 	}
-	cmd.SysProcAttr = smokeProcessGroupAttr()
-	if err := cmd.Start(); err != nil {
+	tree, err := proctree.Start(cmd, proctree.Options{})
+	if err != nil {
 		_ = stdout.Close()
 		_ = stderr.Close()
 		return nil, fmt.Errorf("release smoke: start %s: %w", name, err)
 	}
-	group, err := newSmokeProcessGroup(cmd)
-	if err != nil {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-		_ = stdout.Close()
-		_ = stderr.Close()
-		return nil, fmt.Errorf("release smoke: contain %s: %w", name, err)
-	}
 	p := &smokeOwnedProcess{
-		name: name, cmd: cmd, group: group, stdoutPath: stdoutPath,
+		name: name, cmd: cmd, tree: tree, stdoutPath: stdoutPath,
 		exited: make(chan struct{}), logs: []*os.File{stdout, stderr},
 	}
 	go func() {
@@ -109,13 +102,14 @@ func (o *smokeProcessOwner) start(name, dir, logPrefix string, argv, env []strin
 // exitedCh is closed once the process has exited and been reaped.
 func (p *smokeOwnedProcess) exitedCh() <-chan struct{} { return p.exited }
 
-// closeLogs releases the runner's log handles. Call it only after the group
-// has exited and the child has been reaped.
+// closeLogs releases the runner's log handles and the process tree. Call it
+// only after the group has exited and the child has been reaped.
 func (p *smokeOwnedProcess) closeLogs() {
 	p.closeOnce.Do(func() {
 		for _, f := range p.logs {
 			_ = f.Close()
 		}
+		_ = p.tree.Close()
 	})
 }
 
@@ -127,7 +121,7 @@ func (p *smokeOwnedProcess) closeLogs() {
 func (o *smokeProcessOwner) wait(ctx context.Context, p *smokeOwnedProcess) error {
 	select {
 	case <-p.exited:
-		if !p.group.exists() {
+		if !p.tree.Exists() {
 			p.closeLogs()
 		}
 		if p.waitErr != nil {
@@ -159,24 +153,24 @@ func (o *smokeProcessOwner) stop(p *smokeOwnedProcess, grace time.Duration) erro
 }
 
 func (o *smokeProcessOwner) stopGroup(p *smokeOwnedProcess, grace time.Duration) error {
-	if err := p.group.terminate(); err != nil {
+	if err := p.tree.Terminate(); err != nil {
 		return fmt.Errorf("release smoke: %s: terminate: %w", p.name, err)
 	}
 	deadline := time.Now().Add(grace)
-	for time.Now().Before(deadline) && p.group.exists() {
+	for time.Now().Before(deadline) && p.tree.Exists() {
 		time.Sleep(25 * time.Millisecond)
 	}
-	if !p.group.exists() {
+	if !p.tree.Exists() {
 		return nil
 	}
-	if err := p.group.kill(); err != nil {
+	if err := p.tree.Kill(); err != nil {
 		return fmt.Errorf("release smoke: %s: kill: %w", p.name, err)
 	}
 	deadline = time.Now().Add(grace)
-	for time.Now().Before(deadline) && p.group.exists() {
+	for time.Now().Before(deadline) && p.tree.Exists() {
 		time.Sleep(25 * time.Millisecond)
 	}
-	if p.group.exists() {
+	if p.tree.Exists() {
 		return fmt.Errorf("release smoke: %s: process group still running after kill", p.name)
 	}
 	return nil

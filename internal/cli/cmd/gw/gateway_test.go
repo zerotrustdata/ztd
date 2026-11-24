@@ -107,6 +107,9 @@ func TestReExecArgsMatchStartCmdFlags(t *testing.T) {
 			ProvenanceOperatorModelStorageRoot:   "/models",
 			InferenceLlamaCppEndpoint:            "http://localhost:8080",
 			InferenceLlamaCppModelRoot:           "/gguf",
+			InferenceLlamaCppManaged:             true,
+			InferenceLlamaCppServerBin:           "/opt/llama/llama-server",
+			InferenceLlamaCppPort:                18080,
 			ProvenanceOperatorModelStorageFormat: "llamacpp",
 
 			Posture:                           constants.Posture("doctrine"),
@@ -187,4 +190,34 @@ func TestReExecArgsMatchStartCmdFlags(t *testing.T) {
 			t.Errorf("gatewayStartCmd() defines --%s but BuildReExecArgs does not emit it", f.Name)
 		}
 	})
+}
+
+// The managed llama.cpp flags reach the detached Gateway with their values;
+// the port is forwarded only when set, so the child applies the same default.
+func TestReExecArgs_ManagedLlamaCppFlagsRoundTrip(t *testing.T) {
+	fileSvc, err := fs.NewRuntimeFileService(testutil.TempDir(t), slog.Default())
+	require.NoError(t, err)
+	pm, err := platform.NewProcessManager(fileSvc)
+	require.NoError(t, err)
+
+	base := serve.GatewayConfig{Posture: constants.Posture("doctrine"), HTTPPort: 8080, HTTPSPort: 8443, LogLevel: "info", InferenceLlamaCppManaged: true, InferenceLlamaCppModelRoot: "/gguf", InferenceLlamaCppServerBin: "/opt/llama/llama-server"}
+	args, err := pm.BuildReExecArgs(platform.OperatorStartOptions{GatewayConfig: base})
+	require.NoError(t, err)
+	joined := strings.Join(args, " ")
+	assert.Contains(t, joined, "--inference-llamacpp-managed")
+	assert.Contains(t, joined, "--inference-llamacpp-server-bin /opt/llama/llama-server")
+	assert.NotContains(t, joined, "--inference-llamacpp-port", "an unset port is not forwarded")
+
+	withPort := base
+	withPort.InferenceLlamaCppPort = 18080
+	args, err = pm.BuildReExecArgs(platform.OperatorStartOptions{GatewayConfig: withPort})
+	require.NoError(t, err)
+	assert.Contains(t, strings.Join(args, " "), "--inference-llamacpp-port 18080")
+
+	unmanaged := base
+	unmanaged.InferenceLlamaCppManaged = false
+	unmanaged.InferenceLlamaCppServerBin = ""
+	args, err = pm.BuildReExecArgs(platform.OperatorStartOptions{GatewayConfig: unmanaged})
+	require.NoError(t, err)
+	assert.NotContains(t, strings.Join(args, " "), "--inference-llamacpp-managed")
 }

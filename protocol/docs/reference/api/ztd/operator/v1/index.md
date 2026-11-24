@@ -2804,6 +2804,7 @@ OperatorDocument.runtime_config.
 | inference_llamacpp_model_root | [string](#string) |  | llama-server --models-dir as seen by this Operator (--inference-llamacpp-model-root). |
 | provenance_operator_model_storage_format | [string](#string) |  | Model store layout under provenance_operator_model_storage_root (--model-storage-format: ollama or llamacpp). |
 | inference_hosted_providers | [string](#string) | repeated | Hosted inference provider classes this Operator serves, discovered from the provider API keys set when it starts and bound at enrollment. |
+| inference_llamacpp_managed | [bool](#bool) |  | The Operator supervises its own loopback llama-server router (--inference-llamacpp-managed); inference_llamacpp_endpoint is that router&#39;s loopback URL and carries --inference-llamacpp-port. |
 
 
 

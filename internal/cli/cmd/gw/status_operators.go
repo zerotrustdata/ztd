@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/url"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -44,6 +45,8 @@ const (
 	flagInferenceEndpoint  = "--inference-ollama-endpoint"
 	flagLlamaCppEndpoint   = "--inference-llamacpp-endpoint"
 	flagLlamaCppModelRoot  = "--inference-llamacpp-model-root"
+	flagLlamaCppManaged    = "--inference-llamacpp-managed"
+	flagLlamaCppPort       = "--inference-llamacpp-port"
 	flagInferenceKeepAlive = "--inference-keep-alive"
 	rowHostedProviders     = "hosted-providers"
 	flagModelStorageRoot   = "--model-storage-root"
@@ -62,7 +65,7 @@ var capabilityFlags = []struct {
 	capability constants.OperatorCapability
 	flags      []string
 }{
-	{constants.OperatorCapabilityInference, []string{flagInferenceEndpoint, flagLlamaCppEndpoint, flagLlamaCppModelRoot, flagInferenceKeepAlive, rowHostedProviders}},
+	{constants.OperatorCapabilityInference, []string{flagInferenceEndpoint, flagLlamaCppEndpoint, flagLlamaCppManaged, flagLlamaCppModelRoot, flagLlamaCppPort, flagInferenceKeepAlive, rowHostedProviders}},
 	{constants.OperatorCapabilityProvenance, []string{flagModelStorageRoot, flagModelStorageFormat, flagProvenanceID}},
 	{constants.OperatorCapabilityObserver, []string{flagObserverID}},
 }
@@ -113,11 +116,16 @@ func operatorStatusFromDocument(op *operatorv1.OperatorDocument) operatorStatus 
 	}
 	row.reportCustom(rc.LogLevel, rc.CloudMode, rc.CloudProvider)
 	// An Inference Operator serves exactly one local provider; list only its
-	// flags. Hosted providers it enrolled with are reported alongside.
-	if rc.InferenceLlamacppEndpoint != "" {
+	// flags. Hosted providers it enrolled with are reported alongside. A
+	// managed runtime's endpoint is its own loopback router, so it shows the
+	// flags it was started with, never a synthesized endpoint flag.
+	switch {
+	case rc.InferenceLlamacppManaged:
+		row.reportManagedLlamaCpp(rc.InferenceLlamacppModelRoot, managedLlamaCppPort(rc.InferenceLlamacppEndpoint))
+	case rc.InferenceLlamacppEndpoint != "":
 		row.reported[flagLlamaCppEndpoint] = rc.InferenceLlamacppEndpoint
 		row.reported[flagLlamaCppModelRoot] = rc.InferenceLlamacppModelRoot
-	} else {
+	default:
 		row.reported[flagInferenceEndpoint] = rc.InferenceOllamaEndpoint
 	}
 	if len(rc.InferenceHostedProviders) > 0 {
@@ -137,6 +145,23 @@ func operatorStatusFromDocument(op *operatorv1.OperatorDocument) operatorStatus 
 		}
 	}
 	return row
+}
+
+// reportManagedLlamaCpp records a managed llama.cpp runtime's start flags.
+func (o *operatorStatus) reportManagedLlamaCpp(modelRoot, port string) {
+	o.reported[flagLlamaCppManaged] = strconv.FormatBool(true)
+	o.reported[flagLlamaCppModelRoot] = modelRoot
+	o.reported[flagLlamaCppPort] = port
+}
+
+// managedLlamaCppPort returns the port of a managed runtime's loopback router
+// endpoint, or "" when the endpoint names none.
+func managedLlamaCppPort(endpoint string) string {
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return ""
+	}
+	return u.Port()
 }
 
 // reportCustom records only the common flags that differ from their defaults.
@@ -159,7 +184,7 @@ func (o *operatorStatus) fillFromProfile(cfg serve.GatewayConfig) {
 	if _, ok := o.reported[flagLog]; !ok {
 		o.reportCustom(cfg.LogLevel, false, "")
 	}
-	for flag, value := range map[string]string{
+	profile := map[string]string{
 		flagInferenceEndpoint:  cfg.InferenceOllamaEndpoint,
 		flagLlamaCppEndpoint:   cfg.InferenceLlamaCppEndpoint,
 		flagLlamaCppModelRoot:  cfg.InferenceLlamaCppModelRoot,
@@ -168,7 +193,16 @@ func (o *operatorStatus) fillFromProfile(cfg serve.GatewayConfig) {
 		flagModelStorageFormat: cfg.ProvenanceOperatorModelStorageFormat,
 		flagProvenanceID:       cfg.ProvenanceOperatorID,
 		flagObserverID:         cfg.ProviderBoundaryObserverID,
-	} {
+	}
+	// A managed runtime has no endpoint flag of either provider; its own
+	// router port and selector replace them.
+	if cfg.InferenceLlamaCppManaged || o.reported[flagLlamaCppManaged] == strconv.FormatBool(true) {
+		delete(profile, flagInferenceEndpoint)
+		delete(profile, flagLlamaCppEndpoint)
+		profile[flagLlamaCppManaged] = strconv.FormatBool(true)
+		profile[flagLlamaCppPort] = portOrDefault(cfg.InferenceLlamaCppPort, constants.InferenceLlamaCppManagedDefaultPort)
+	}
+	for flag, value := range profile {
 		if _, ok := o.reported[flag]; !ok {
 			o.reported[flag] = value
 		}

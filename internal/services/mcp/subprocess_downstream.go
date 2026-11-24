@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/proctree"
 )
 
 // SubprocessDownstream manages an MCP downstream subprocess communicating over stdio pipes.
@@ -29,6 +30,7 @@ type SubprocessDownstream struct {
 
 	mu      sync.Mutex
 	cmd     *exec.Cmd
+	tree    *proctree.Tree
 	stdin   io.WriteCloser
 	scanner *bufio.Scanner
 	started bool
@@ -64,7 +66,6 @@ func (s *SubprocessDownstream) startLocked() error {
 	}
 
 	cmd := exec.Command(s.command, s.args...) //nolint:gosec
-	setSubprocessSysProcAttr(cmd)
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -80,12 +81,14 @@ func (s *SubprocessDownstream) startLocked() error {
 	scanner := bufio.NewScanner(stdout)
 	scanner.Buffer(make([]byte, 1024*1024), 1024*1024)
 
-	if err := cmd.Start(); err != nil {
+	tree, err := proctree.Start(cmd, proctree.Options{})
+	if err != nil {
 		_ = stdin.Close()
 		return fmt.Errorf("%w: %w", constants.ErrProcessStartFailed, err)
 	}
 
 	s.cmd = cmd
+	s.tree = tree
 	s.stdin = stdin
 	s.scanner = scanner
 	s.started = true
@@ -209,9 +212,17 @@ func (s *SubprocessDownstream) cleanupProcessLocked() {
 		s.stdin = nil
 	}
 	if s.cmd != nil && s.cmd.Process != nil {
+		// The downstream's whole tree goes with it.
+		if s.tree != nil {
+			_ = s.tree.Kill()
+		}
 		_ = s.cmd.Process.Kill()
 		_ = s.cmd.Wait()
 		s.cmd = nil
+	}
+	if s.tree != nil {
+		_ = s.tree.Close()
+		s.tree = nil
 	}
 	s.scanner = nil
 	s.started = false

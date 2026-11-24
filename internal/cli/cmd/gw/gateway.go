@@ -60,6 +60,9 @@ type GatewayFlags struct {
 	InferenceOllamaEndpoint              string
 	InferenceLlamaCppEndpoint            string
 	InferenceLlamaCppModelRoot           string
+	InferenceLlamaCppManaged             bool
+	InferenceLlamaCppServerBin           string
+	InferenceLlamaCppPort                int
 	InferenceKeepAlive                   string
 	ProviderBoundaryObserverID           string
 	ProvenanceOperatorID                 string
@@ -106,7 +109,10 @@ func addGatewayFlags(cmd *cobra.Command, f *GatewayFlags) {
 	cmd.Flags().Var(&f.OperatorCapabilities, "capabilities", "Comma-separated embedded Operator capabilities: data,inference,provenance,observer (repeatable; default: data)")
 	cmd.Flags().StringVar(&f.InferenceOllamaEndpoint, "inference-ollama-endpoint", "", "Approved Ollama endpoint for embedded inference (default: ZTD_OLLAMA_ENDPOINT, else http://127.0.0.1:11434)")
 	cmd.Flags().StringVar(&f.InferenceLlamaCppEndpoint, "inference-llamacpp-endpoint", "", "Approved llama.cpp llama-server router endpoint for embedded inference; selects the llama.cpp provider instead of Ollama")
-	cmd.Flags().StringVar(&f.InferenceLlamaCppModelRoot, "inference-llamacpp-model-root", "", "llama-server --models-dir as seen by the Gateway (required with --inference-llamacpp-endpoint)")
+	cmd.Flags().StringVar(&f.InferenceLlamaCppModelRoot, "inference-llamacpp-model-root", "", "llama-server --models-dir as seen by the Gateway (required with --inference-llamacpp-endpoint or --inference-llamacpp-managed)")
+	cmd.Flags().BoolVar(&f.InferenceLlamaCppManaged, "inference-llamacpp-managed", false, "Supervise a loopback llama-server router over --inference-llamacpp-model-root for embedded inference; selects the llama.cpp provider")
+	cmd.Flags().StringVar(&f.InferenceLlamaCppServerBin, "inference-llamacpp-server-bin", "", "llama-server executable for --inference-llamacpp-managed (default: llama-server on PATH)")
+	cmd.Flags().IntVar(&f.InferenceLlamaCppPort, "inference-llamacpp-port", 0, fmt.Sprintf("Loopback port of the managed llama-server router (default: %d with --inference-llamacpp-managed)", constants.InferenceLlamaCppManagedDefaultPort))
 	cmd.Flags().StringVar(&f.InferenceKeepAlive, "inference-keep-alive", "", "Provider keep-alive duration (llama.cpp accepts -1 or 0)")
 	cmd.Flags().StringVar(&f.ProviderBoundaryObserverID, "provider-boundary-observer-id", "", "Stable observer identity")
 	cmd.Flags().StringVar(&f.ProvenanceOperatorID, "provenance-operator-id", "", "Stable provenance identity")
@@ -168,10 +174,11 @@ func postureFlagHelp() string {
 
 // resolveGatewayFlags finalizes gateway flag values. Gateway configuration is
 // flag-only, except that the user_endpoint ZTD_OLLAMA_ENDPOINT supplies
-// --inference-ollama-endpoint when the flag is blank and no
-// --inference-llamacpp-endpoint selects llama.cpp.
+// --inference-ollama-endpoint when the flag is blank and neither
+// --inference-llamacpp-endpoint nor --inference-llamacpp-managed selects
+// llama.cpp.
 func resolveGatewayFlags(f GatewayFlags) GatewayFlags {
-	f.InferenceOllamaEndpoint = config.InferenceOllamaEndpoint(f.InferenceOllamaEndpoint, f.InferenceLlamaCppEndpoint)
+	f.InferenceOllamaEndpoint = config.InferenceOllamaEndpoint(f.InferenceOllamaEndpoint, f.InferenceLlamaCppEndpoint, f.InferenceLlamaCppManaged)
 	return f
 }
 
@@ -197,6 +204,9 @@ func gatewayFlagsToServeConfig(f GatewayFlags) serve.GatewayConfig {
 		InferenceOllamaEndpoint:              f.InferenceOllamaEndpoint,
 		InferenceLlamaCppEndpoint:            f.InferenceLlamaCppEndpoint,
 		InferenceLlamaCppModelRoot:           f.InferenceLlamaCppModelRoot,
+		InferenceLlamaCppManaged:             f.InferenceLlamaCppManaged,
+		InferenceLlamaCppServerBin:           f.InferenceLlamaCppServerBin,
+		InferenceLlamaCppPort:                f.InferenceLlamaCppPort,
 		InferenceKeepAlive:                   f.InferenceKeepAlive,
 		ProviderBoundaryObserverID:           f.ProviderBoundaryObserverID,
 		ProvenanceOperatorID:                 f.ProvenanceOperatorID,

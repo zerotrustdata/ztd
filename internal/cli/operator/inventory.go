@@ -26,3 +26,15 @@ func IsConnected(op *operatorv1.OperatorDocument) bool {
 		return false
 	}
 }
+
+// LlamaCppEndpointDisplay renders an Operator's reported llama.cpp endpoint for
+// 'ztd operator show' and the TUI details view, marking a router the Operator
+// supervises itself (--inference-llamacpp-managed). It is "" when no llama.cpp
+// endpoint was reported.
+func LlamaCppEndpointDisplay(rc *operatorv1.OperatorRuntimeConfig) string {
+	endpoint := rc.GetInferenceLlamacppEndpoint()
+	if endpoint != "" && rc.GetInferenceLlamacppManaged() {
+		return endpoint + " (managed)"
+	}
+	return endpoint
+}

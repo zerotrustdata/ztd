@@ -16,6 +16,7 @@ import (
 	"io"
 	"log/slog"
 	"math"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -42,13 +43,32 @@ type LlamaCppBackend struct {
 	digester *llamaCppModelDigester
 }
 
+// LlamaCppBackendOptions carry the hooks of a router the Operator supervises
+// (--inference-llamacpp-managed). The zero value is an ordinary llama.cpp
+// client.
+type LlamaCppBackendOptions struct {
+	// Headers are set on every request; a managed router's key travels here.
+	Headers http.Header
+	// DialContext, when set, makes every connection go through it, with
+	// proxying disabled, so a managed client reaches only the router its
+	// supervisor verified.
+	DialContext func(ctx context.Context, network, address string) (net.Conn, error)
+}
+
 // NewLlamaCppBackend constructs a LlamaCppBackend for a llama-server router
 // endpoint and the router's --models-dir. A logger is required for progress
 // delivery and residency cleanup failures.
-func NewLlamaCppBackend(endpoint, modelRoot string, logger *slog.Logger) (*LlamaCppBackend, error) {
+func NewLlamaCppBackend(endpoint, modelRoot string, opts LlamaCppBackendOptions, logger *slog.Logger) (*LlamaCppBackend, error) {
 	provider, err := newProviderHTTP("llamacpp_backend", endpoint)
 	if err != nil {
 		return nil, err
+	}
+	provider.headers = opts.Headers.Clone()
+	if opts.DialContext != nil {
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.Proxy = nil
+		transport.DialContext = opts.DialContext
+		provider.client.Transport = transport
 	}
 	if modelRoot == "" {
 		return nil, fmt.Errorf("llamacpp_backend: %w", constants.ErrInferenceLlamaCppModelRootRequired)

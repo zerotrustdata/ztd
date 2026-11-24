@@ -201,3 +201,59 @@ const (
 // windows; FINALIZE only stops sampling and signs, so a window this late is
 // missing.
 const ProviderObservationCompletionTimeout = 30 * time.Second
+
+// Managed llama-server supervision (--inference-llamacpp-managed). The
+// supervisor polls a spawned router for readiness, restarts it after an
+// unexpected exit with bounded exponential backoff, and stops it with a grace
+// period before killing its process tree.
+const (
+	// InferenceLlamaCppReadyPollInterval spaces the readiness probes of a
+	// spawned router.
+	InferenceLlamaCppReadyPollInterval = 250 * time.Millisecond
+	// InferenceLlamaCppReadyTimeout bounds how long a spawned router may take
+	// to become ready before it is killed and restarted.
+	InferenceLlamaCppReadyTimeout = 2 * time.Minute
+	// InferenceLlamaCppProbeTimeout bounds one readiness probe request, so a
+	// listener that accepts but never answers cannot stall the probe loop.
+	InferenceLlamaCppProbeTimeout = 2 * time.Second
+	// InferenceLlamaCppRestartInitialBackoff is the first restart delay.
+	InferenceLlamaCppRestartInitialBackoff = time.Second
+	// InferenceLlamaCppRestartMaxBackoff caps the doubling restart delay.
+	InferenceLlamaCppRestartMaxBackoff = time.Minute
+	// InferenceLlamaCppRestartStableReady is how long a router must stay
+	// ready for the restart delay to reset to the initial backoff.
+	InferenceLlamaCppRestartStableReady = 5 * time.Minute
+	// InferenceLlamaCppStopGrace is how long a stopping router has to exit
+	// after Terminate before its process tree is killed.
+	InferenceLlamaCppStopGrace = 10 * time.Second
+	// InferenceLlamaCppStderrLineLimit bounds one buffered line of router
+	// stderr; longer lines are skipped unclassified.
+	InferenceLlamaCppStderrLineLimit = 4096
+)
+
+// LlamaCppExitCause classifies why a managed llama-server router stopped
+// serving. It is the only router failure detail a lifecycle log carries.
+type LlamaCppExitCause string
+
+const (
+	// LlamaCppExitPortInUse: the port is held by another listener, or the
+	// router could not bind it.
+	LlamaCppExitPortInUse LlamaCppExitCause = "port_in_use"
+	// LlamaCppExitBadModelsDir: the router could not read --models-dir.
+	LlamaCppExitBadModelsDir LlamaCppExitCause = "bad_models_dir"
+	// LlamaCppExitNotReady: the router did not become ready in time.
+	LlamaCppExitNotReady LlamaCppExitCause = "not_ready"
+	// LlamaCppExitExited: the router exited for any other reason.
+	LlamaCppExitExited LlamaCppExitCause = "exited"
+)
+
+// LlamaCppComputeBackend is the compute backend a managed router reported
+// loading, classified from its stderr.
+type LlamaCppComputeBackend string
+
+const (
+	LlamaCppComputeCUDA   LlamaCppComputeBackend = "cuda"
+	LlamaCppComputeVulkan LlamaCppComputeBackend = "vulkan"
+	LlamaCppComputeMetal  LlamaCppComputeBackend = "metal"
+	LlamaCppComputeCPU    LlamaCppComputeBackend = "cpu"
+)

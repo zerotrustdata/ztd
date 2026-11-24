@@ -25,17 +25,17 @@ import (
 func newUnitLlamaCppBackend(t *testing.T) *LlamaCppBackend {
 	t.Helper()
 	// The model root is never read by the request mapping and stream decoding under test.
-	backend, err := NewLlamaCppBackend("http://127.0.0.1:1", "unread-model-root", testutil.NewTestLogger())
+	backend, err := NewLlamaCppBackend("http://127.0.0.1:1", "unread-model-root", LlamaCppBackendOptions{}, testutil.NewTestLogger())
 	require.NoError(t, err)
 	return backend
 }
 
 func TestNewLlamaCppBackend_RequiresEndpointModelRootAndLogger(t *testing.T) {
-	_, err := NewLlamaCppBackend("not-a-url", "/models", testutil.NewTestLogger())
+	_, err := NewLlamaCppBackend("not-a-url", "/models", LlamaCppBackendOptions{}, testutil.NewTestLogger())
 	require.ErrorIs(t, err, constants.ErrInferenceEndpointInvalid)
-	_, err = NewLlamaCppBackend("http://127.0.0.1:8080", "", testutil.NewTestLogger())
+	_, err = NewLlamaCppBackend("http://127.0.0.1:8080", "", LlamaCppBackendOptions{}, testutil.NewTestLogger())
 	require.ErrorIs(t, err, constants.ErrInferenceLlamaCppModelRootRequired)
-	_, err = NewLlamaCppBackend("http://127.0.0.1:8080", "/models", nil)
+	_, err = NewLlamaCppBackend("http://127.0.0.1:8080", "/models", LlamaCppBackendOptions{}, nil)
 	require.ErrorIs(t, err, constants.ErrMissingRequiredField, "stream delivery failures require a logger")
 }
 

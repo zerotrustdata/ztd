@@ -4371,6 +4371,10 @@ type OperatorRuntimeConfig struct {
 	// Hosted inference provider classes this Operator serves, discovered from
 	// the provider API keys set when it starts and bound at enrollment.
 	InferenceHostedProviders []string `protobuf:"bytes,27,rep,name=inference_hosted_providers,json=inferenceHostedProviders,proto3" json:"inference_hosted_providers,omitempty"`
+	// The Operator supervises its own loopback llama-server router
+	// (--inference-llamacpp-managed); inference_llamacpp_endpoint is that
+	// router's loopback URL and carries --inference-llamacpp-port.
+	InferenceLlamacppManaged bool `protobuf:"varint,28,opt,name=inference_llamacpp_managed,json=inferenceLlamacppManaged,proto3" json:"inference_llamacpp_managed,omitempty"`
 	unknownFields            protoimpl.UnknownFields
 	sizeCache                protoimpl.SizeCache
 }
@@ -4557,6 +4561,13 @@ func (x *OperatorRuntimeConfig) GetInferenceHostedProviders() []string {
 		return x.InferenceHostedProviders
 	}
 	return nil
+}
+
+func (x *OperatorRuntimeConfig) GetInferenceLlamacppManaged() bool {
+	if x != nil {
+		return x.InferenceLlamacppManaged
+	}
+	return false
 }
 
 // OperatorDocument is the canonical Operator record. The Gateway owns and
@@ -15333,7 +15344,7 @@ const file_ztd_operator_v1_operator_proto_rawDesc = "" +
 	"\asuccess\x18\x01 \x01(\bR\asuccess\x12\x1f\n" +
 	"\voperator_id\x18\x02 \x01(\tR\n" +
 	"operatorId\x12\x14\n" +
-	"\x05error\x18\x03 \x01(\tR\x05error\"\xa0\n" +
+	"\x05error\x18\x03 \x01(\tR\x05error\"\xde\n" +
 	"\n" +
 	"\x15OperatorRuntimeConfig\x12\x1d\n" +
 	"\n" +
@@ -15358,7 +15369,8 @@ const file_ztd_operator_v1_operator_proto_rawDesc = "" +
 	"\x1binference_llamacpp_endpoint\x18\x18 \x01(\tR\x19inferenceLlamacppEndpoint\x12A\n" +
 	"\x1dinference_llamacpp_model_root\x18\x19 \x01(\tR\x1ainferenceLlamacppModelRoot\x12V\n" +
 	"(provenance_operator_model_storage_format\x18\x1a \x01(\tR$provenanceOperatorModelStorageFormat\x12<\n" +
-	"\x1ainference_hosted_providers\x18\x1b \x03(\tR\x18inferenceHostedProvidersJ\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\n" +
+	"\x1ainference_hosted_providers\x18\x1b \x03(\tR\x18inferenceHostedProviders\x12<\n" +
+	"\x1ainference_llamacpp_managed\x18\x1c \x01(\bR\x18inferenceLlamacppManagedJ\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\n" +
 	"\x10\vJ\x04\b\f\x10\rJ\x04\b\r\x10\x0eR\x15local_storage_enabledR\x11inference_enabledR\"provider_boundary_observer_enabledR\x1bprovenance_operator_enabledR\x06no_git\"\xfd\f\n" +
 	"\x10OperatorDocument\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x17\n" +

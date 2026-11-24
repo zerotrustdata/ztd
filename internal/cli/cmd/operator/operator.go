@@ -49,6 +49,7 @@ type operatorListEntry struct {
 	InferenceOllamaEndpoint      string                         `json:"inference_ollama_endpoint,omitempty"`
 	InferenceLlamaCppEndpoint    string                         `json:"inference_llamacpp_endpoint,omitempty"`
 	InferenceLlamaCppModelRoot   string                         `json:"inference_llamacpp_model_root,omitempty"`
+	InferenceLlamaCppManaged     bool                           `json:"inference_llamacpp_managed,omitempty"`
 	ProvenanceModelStorageRoot   string                         `json:"provenance_operator_model_storage_root,omitempty"`
 	ProvenanceModelStorageFormat string                         `json:"provenance_operator_model_storage_format,omitempty"`
 }
@@ -156,6 +157,7 @@ func operatorListCmdWithConfig(configLoader func(string) (*config.Config, error)
 						entry.InferenceOllamaEndpoint = op.RuntimeConfig.InferenceOllamaEndpoint
 						entry.InferenceLlamaCppEndpoint = op.RuntimeConfig.InferenceLlamacppEndpoint
 						entry.InferenceLlamaCppModelRoot = op.RuntimeConfig.InferenceLlamacppModelRoot
+						entry.InferenceLlamaCppManaged = op.RuntimeConfig.InferenceLlamacppManaged
 						entry.ProvenanceModelStorageRoot = op.RuntimeConfig.ProvenanceOperatorModelStorageRoot
 						entry.ProvenanceModelStorageFormat = op.RuntimeConfig.ProvenanceOperatorModelStorageFormat
 					}
@@ -209,6 +211,9 @@ func operatorStartCmdWithConfig(
 	var inferenceOllamaEndpoint string
 	var inferenceLlamaCppEndpoint string
 	var inferenceLlamaCppModelRoot string
+	var inferenceLlamaCppManaged bool
+	var inferenceLlamaCppServerBin string
+	var inferenceLlamaCppPort int
 	var inferenceKeepAlive string
 	var inferenceAllowHostedDecision bool
 	var inferenceDecisionModels []string
@@ -256,9 +261,12 @@ The first start that creates a master key prints a recovery key once and stores 
 				CloudMode:                    cloud,
 				CloudProvider:                provider,
 				HeartbeatInterval:            time.Duration(heartbeatInterval) * time.Second,
-				InferenceOllamaEndpoint:      config.InferenceOllamaEndpoint(inferenceOllamaEndpoint, inferenceLlamaCppEndpoint),
+				InferenceOllamaEndpoint:      config.InferenceOllamaEndpoint(inferenceOllamaEndpoint, inferenceLlamaCppEndpoint, inferenceLlamaCppManaged),
 				InferenceLlamaCppEndpoint:    inferenceLlamaCppEndpoint,
 				InferenceLlamaCppModelRoot:   inferenceLlamaCppModelRoot,
+				InferenceLlamaCppManaged:     inferenceLlamaCppManaged,
+				InferenceLlamaCppServerBin:   inferenceLlamaCppServerBin,
+				InferenceLlamaCppPort:        inferenceLlamaCppPort,
 				InferenceAllowHostedDecision: inferenceAllowHostedDecision,
 				InferenceDecisionModels:      inferenceDecisionModels, InferenceDecisionOnly: inferenceDecisionOnly,
 				InferenceKeepAlive:         inferenceKeepAlive,
@@ -304,7 +312,10 @@ The first start that creates a master key prints a recovery key once and stores 
 	cmd.Flags().Var(&capabilities, "capabilities", "Comma-separated operator capabilities: data,inference,provenance,observer (repeatable; default: data)")
 	cmd.Flags().StringVar(&inferenceOllamaEndpoint, "inference-ollama-endpoint", "", "Remote Ollama provider endpoint (default: ZTD_OLLAMA_ENDPOINT, else http://127.0.0.1:11434)")
 	cmd.Flags().StringVar(&inferenceLlamaCppEndpoint, "inference-llamacpp-endpoint", "", "llama.cpp llama-server router endpoint; selects the llama.cpp provider instead of Ollama")
-	cmd.Flags().StringVar(&inferenceLlamaCppModelRoot, "inference-llamacpp-model-root", "", "llama-server --models-dir as seen by this Operator; served GGUF files are hashed from it (required with --inference-llamacpp-endpoint)")
+	cmd.Flags().StringVar(&inferenceLlamaCppModelRoot, "inference-llamacpp-model-root", "", "llama-server --models-dir as seen by this Operator; served GGUF files are hashed from it (required with --inference-llamacpp-endpoint or --inference-llamacpp-managed)")
+	cmd.Flags().BoolVar(&inferenceLlamaCppManaged, "inference-llamacpp-managed", false, "Supervise a loopback llama-server router over --inference-llamacpp-model-root; selects the llama.cpp provider")
+	cmd.Flags().StringVar(&inferenceLlamaCppServerBin, "inference-llamacpp-server-bin", "", "llama-server executable for --inference-llamacpp-managed (default: llama-server on PATH)")
+	cmd.Flags().IntVar(&inferenceLlamaCppPort, "inference-llamacpp-port", 0, fmt.Sprintf("Loopback port of the managed llama-server router (default: %d with --inference-llamacpp-managed)", constants.InferenceLlamaCppManagedDefaultPort))
 	cmd.Flags().StringSliceVar(&inferenceDecisionModels, "decision-model", nil, "Decision models this Operator is provisioned to serve (repeat or comma-separate)")
 	cmd.Flags().BoolVar(&inferenceDecisionOnly, "decision-only", false, "Reserve this Inference Operator for decisions and exclude it from campaign/chat routing")
 	cmd.Flags().BoolVar(&inferenceAllowHostedDecision, "allow-hosted-decision", false, "Allow decision requests to use hosted Jev with the runtime vault credential")

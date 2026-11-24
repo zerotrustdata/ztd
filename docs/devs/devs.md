@@ -329,7 +329,7 @@ make lint
 1. Open canonical database and obtain typed stores.
 2. After stores exist, and before `InitializePKI` or `InitializePKIWithNames`, construct in-process substrate with `embedded.New`, invoke `RegisterPending`, and commit its runtime configuration (`UpdateOperatorRuntimeConfig`) before PKI, remote enrollment services, or network listeners exist.
 3. Load L1 doctrine with `NewL1DoctrineFromDir`, then configure posture-required L2 consensus store.
-4. Construct gateway-mode `OperatorPubSubService` with governance and platform-enrollment dependencies. The builder assigns `GatewayModeDeps` directly (`INV-DEP-03`).
+4. Construct gateway-mode `OperatorPubSubService` with governance and platform-enrollment dependencies. The builder assigns `GatewayModeDeps` directly (`INV-DEP-03`). When inference is enabled, the builder constructs the inference provider with `inference.NewProvider` and passes it to `pubsub.NewCapabilityHandlers`, which never builds a provider itself. The builder keeps the provider and `GatewayModeService.Stop` closes it.
 5. Construct `mcp.GatewayService` with the command service as `EnvProc`, `auth` as `SessionValidator`, and the Local-First Events Store and L2 deliberator in its `Dependencies`.
 6. Call `OperatorPubSubService.BindMCPGateway` once before either service starts (`INV-DEP-04`).
 7. Construct `PlatformEnrollmentService` with the command service as envelope processor, the MCP gateway as its L3 suspender, and the embedded Operator as runtime identity.

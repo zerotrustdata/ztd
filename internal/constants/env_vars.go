@@ -40,6 +40,7 @@ var EnvVar = struct {
 	Browser               EnvVarKey
 	UserProfile           EnvVarKey
 	SystemRoot            EnvVarKey
+	Path                  EnvVarKey
 	GOCache               EnvVarKey
 	GOModCache            EnvVarKey
 	GOPath                EnvVarKey
@@ -76,6 +77,7 @@ var EnvVar = struct {
 	Browser:               EnvVarKey("BROWSER"),
 	UserProfile:           EnvVarKey("USERPROFILE"),
 	SystemRoot:            EnvVarKey("SYSTEMROOT"),
+	Path:                  EnvVarKey("PATH"),
 	GOCache:               EnvVarKey("GOCACHE"),
 	GOModCache:            EnvVarKey("GOMODCACHE"),
 	GOPath:                EnvVarKey("GOPATH"),

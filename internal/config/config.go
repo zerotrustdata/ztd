@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -63,6 +64,9 @@ type LoadOptions struct {
 	InferenceOllamaEndpoint      string
 	InferenceLlamaCppEndpoint    string
 	InferenceLlamaCppModelRoot   string
+	InferenceLlamaCppManaged     bool
+	InferenceLlamaCppServerBin   string
+	InferenceLlamaCppPort        int
 	InferenceKeepAlive           string
 	InferenceAllowHostedDecision bool
 	InferenceDecisionModels      []string
@@ -200,6 +204,17 @@ type InferenceConfig struct {
 	// LlamaCppModelRoot is the llama-server --models-dir, read to compute
 	// the served-model digest from the GGUF files it serves.
 	LlamaCppModelRoot string
+
+	// LlamaCppManaged means the Operator supervises its own loopback
+	// llama-server router (--inference-llamacpp-managed). LlamaCppEndpoint is
+	// then that router's loopback URL on LlamaCppPort.
+	LlamaCppManaged bool
+	// LlamaCppServerBin is the absolute path of the llama-server executable,
+	// resolved once at load. Set only when LlamaCppManaged.
+	LlamaCppServerBin string
+	// LlamaCppPort is the managed router's loopback port. Set only when
+	// LlamaCppManaged.
+	LlamaCppPort int
 
 	// KeepAlive is the provider keep-alive passed per request. Default "-1"
 	// keeps each requested model resident on the provider. A llama.cpp
@@ -346,6 +361,9 @@ type GatewayOptions struct {
 	InferenceOllamaEndpoint              string
 	InferenceLlamaCppEndpoint            string
 	InferenceLlamaCppModelRoot           string
+	InferenceLlamaCppManaged             bool
+	InferenceLlamaCppServerBin           string
+	InferenceLlamaCppPort                int
 	InferenceKeepAlive                   string
 	InferenceAllowHostedDecision         bool
 	InferenceDecisionModels              []string
@@ -479,7 +497,7 @@ func LoadGateway(opts GatewayOptions) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	inference, err := newInferenceConfig(capabilities.Has(constants.OperatorCapabilityInference), LoadOptions{InferenceOllamaEndpoint: opts.InferenceOllamaEndpoint, InferenceLlamaCppEndpoint: opts.InferenceLlamaCppEndpoint, InferenceLlamaCppModelRoot: opts.InferenceLlamaCppModelRoot, InferenceKeepAlive: opts.InferenceKeepAlive, InferenceAllowHostedDecision: opts.InferenceAllowHostedDecision, InferenceDecisionModels: opts.InferenceDecisionModels, InferenceDecisionOnly: opts.InferenceDecisionOnly})
+	inference, err := newInferenceConfig(capabilities.Has(constants.OperatorCapabilityInference), LoadOptions{InferenceOllamaEndpoint: opts.InferenceOllamaEndpoint, InferenceLlamaCppEndpoint: opts.InferenceLlamaCppEndpoint, InferenceLlamaCppModelRoot: opts.InferenceLlamaCppModelRoot, InferenceLlamaCppManaged: opts.InferenceLlamaCppManaged, InferenceLlamaCppServerBin: opts.InferenceLlamaCppServerBin, InferenceLlamaCppPort: opts.InferenceLlamaCppPort, InferenceKeepAlive: opts.InferenceKeepAlive, InferenceAllowHostedDecision: opts.InferenceAllowHostedDecision, InferenceDecisionModels: opts.InferenceDecisionModels, InferenceDecisionOnly: opts.InferenceDecisionOnly, HTTPPort: opts.HTTPPort, HTTPSPort: opts.HTTPSPort})
 	if err != nil {
 		return nil, err
 	}
@@ -766,6 +784,16 @@ func newInferenceConfig(enabled bool, opts LoadOptions) (InferenceConfig, error)
 		}
 		cfg.HostedProviders = hosted
 	}
+	// The managed selectors are validated whether or not inference is enabled:
+	// a managed flag on an Operator without the capability is a mistake, not a
+	// no-op.
+	serverBin := strings.TrimSpace(opts.InferenceLlamaCppServerBin)
+	if !opts.InferenceLlamaCppManaged && (serverBin != "" || opts.InferenceLlamaCppPort != 0) {
+		return InferenceConfig{}, constants.ErrInferenceLlamaCppManagedFlagRequired
+	}
+	if opts.InferenceLlamaCppManaged {
+		return newManagedLlamaCppConfig(cfg, enabled, serverBin, opts)
+	}
 	if cfg.LlamaCppEndpoint == "" {
 		if cfg.OllamaEndpoint == "" {
 			cfg.OllamaEndpoint = fmt.Sprintf("http://127.0.0.1:%d", constants.InferenceOllamaDefaultPort)
@@ -786,6 +814,85 @@ func newInferenceConfig(enabled bool, opts LoadOptions) (InferenceConfig, error)
 		return InferenceConfig{}, fmt.Errorf("config: inference keep-alive %q: %w", cfg.KeepAlive, constants.ErrInferenceLlamaCppKeepAliveInvalid)
 	}
 	return cfg, nil
+}
+
+// newManagedLlamaCppConfig completes cfg for --inference-llamacpp-managed: the
+// Operator supervises its own llama-server router on a loopback port, so the
+// provider is llama.cpp at that router's URL. Every downstream reader of the
+// provider and endpoint sees an ordinary llama.cpp config.
+func newManagedLlamaCppConfig(cfg InferenceConfig, enabled bool, serverBin string, opts LoadOptions) (InferenceConfig, error) {
+	if !enabled {
+		return InferenceConfig{}, constants.ErrInferenceLlamaCppManagedRequiresInference
+	}
+	if cfg.LlamaCppEndpoint != "" || cfg.OllamaEndpoint != "" {
+		return InferenceConfig{}, constants.ErrInferenceProviderConflict
+	}
+	if cfg.LlamaCppModelRoot == "" {
+		return InferenceConfig{}, constants.ErrInferenceLlamaCppModelRootRequired
+	}
+	if cfg.KeepAlive != constants.InferenceDefaultKeepAlive && cfg.KeepAlive != constants.InferenceUnloadKeepAlive {
+		return InferenceConfig{}, fmt.Errorf("config: inference keep-alive %q: %w", cfg.KeepAlive, constants.ErrInferenceLlamaCppKeepAliveInvalid)
+	}
+	port := cmp.Or(opts.InferenceLlamaCppPort, constants.InferenceLlamaCppManagedDefaultPort)
+	if err := validateManagedLlamaCppPort(port, httpPortOrDefault(opts.HTTPPort), httpsPortOrDefault(opts.HTTPSPort)); err != nil {
+		return InferenceConfig{}, err
+	}
+	bin, err := resolveLlamaCppServerBin(serverBin)
+	if err != nil {
+		return InferenceConfig{}, err
+	}
+	cfg.Provider = constants.InferenceProviderLlamaCpp
+	cfg.LlamaCppManaged = true
+	cfg.LlamaCppServerBin = bin
+	cfg.LlamaCppPort = port
+	cfg.LlamaCppEndpoint = "http://" + net.JoinHostPort(constants.LocalhostIP, strconv.Itoa(port))
+	return cfg, nil
+}
+
+// validateManagedLlamaCppPort rejects a managed router port outside 1-65535 or
+// on a port the Gateway or its auxiliary listeners own.
+func validateManagedLlamaCppPort(port, httpPort, httpsPort int) error {
+	if port < 1 || port > 65535 {
+		return fmt.Errorf("config: --inference-llamacpp-port %d: %w", port, constants.ErrInferenceLlamaCppPortInvalid)
+	}
+	for _, taken := range []int{httpPort, httpsPort, constants.PublicSpectatorPrivatePort, constants.PublicSpectatorPublicPort, constants.EvalExplorerDefaultPort, constants.ProfilingSuggestedPort} {
+		if port == taken {
+			return fmt.Errorf("config: --inference-llamacpp-port %d is already in use by the Gateway: %w", port, constants.ErrInferenceLlamaCppPortInvalid)
+		}
+	}
+	return nil
+}
+
+// resolveLlamaCppServerBin resolves the llama-server executable once, at load:
+// an explicit value is made absolute and must be an executable regular file;
+// an unset value is looked up on PATH. A lookup that resolves through the
+// current directory (exec.ErrDot) counts as not found. The result is never
+// re-resolved when the server is started or restarted.
+func resolveLlamaCppServerBin(explicit string) (string, error) {
+	name := constants.LlamaCppServerExecutable
+	if explicit != "" {
+		abs, err := filepath.Abs(explicit)
+		if err != nil {
+			return "", fmt.Errorf("config: --inference-llamacpp-server-bin %q: %w: %w", explicit, constants.ErrInferenceLlamaCppServerBinNotFound, err)
+		}
+		name = abs
+	}
+	path, err := exec.LookPath(name)
+	if err != nil {
+		return "", fmt.Errorf("config: llama-server %q: %w: %w", name, constants.ErrInferenceLlamaCppServerBinNotFound, err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", fmt.Errorf("config: llama-server %q: %w: %w", path, constants.ErrInferenceLlamaCppServerBinNotFound, err)
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("config: llama-server %q is not a regular file: %w", path, constants.ErrInferenceLlamaCppServerBinNotFound)
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", fmt.Errorf("config: llama-server %q: %w: %w", path, constants.ErrInferenceLlamaCppServerBinNotFound, err)
+	}
+	return abs, nil
 }
 
 // DiscoverHostedProviders returns the hosted provider classes an Inference

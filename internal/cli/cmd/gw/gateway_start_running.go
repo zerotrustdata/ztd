@@ -58,6 +58,14 @@ var startupSettings = []startupSetting{
 	{flag: "inference-ollama-endpoint", value: func(c serve.GatewayConfig) string { return c.InferenceOllamaEndpoint }, env: constants.EnvVar.OllamaEndpoint},
 	{flag: "inference-llamacpp-endpoint", value: func(c serve.GatewayConfig) string { return c.InferenceLlamaCppEndpoint }},
 	{flag: "inference-llamacpp-model-root", value: func(c serve.GatewayConfig) string { return c.InferenceLlamaCppModelRoot }},
+	{flag: "inference-llamacpp-managed", value: func(c serve.GatewayConfig) string { return strconv.FormatBool(c.InferenceLlamaCppManaged) }},
+	{flag: "inference-llamacpp-server-bin", value: func(c serve.GatewayConfig) string { return c.InferenceLlamaCppServerBin }},
+	{flag: "inference-llamacpp-port", value: func(c serve.GatewayConfig) string {
+		if !c.InferenceLlamaCppManaged && c.InferenceLlamaCppPort == 0 {
+			return ""
+		}
+		return portOrDefault(c.InferenceLlamaCppPort, constants.InferenceLlamaCppManagedDefaultPort)
+	}},
 	{flag: "public-base-url", value: func(c serve.GatewayConfig) string { return c.PublicBaseURL }},
 	{flag: "cors-origin", value: func(c serve.GatewayConfig) string { return joinOrigins(c.AllowedOrigins) }},
 	{flag: "passkey-rp-id", value: func(c serve.GatewayConfig) string { return c.PasskeyRpID }},

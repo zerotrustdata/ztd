@@ -274,7 +274,7 @@ func (b *gatewayServiceBuilder) build() (*GatewayModeService, error) {
 		return nil, fmt.Errorf("gateway: create embedded operator working directory: %w", err)
 	}
 	reg := NewRegistrationService(docStore, kvStore, pki, logger, userSvc, cliSessionSvc, operatorSessionSvc, &cfg.Gateway)
-	if err := reg.UpdateOperatorRuntimeConfig(ctx, string(constants.DocIDEmbeddedOperator), &operatorv1.OperatorRuntimeConfig{Capabilities: models.OperatorCapabilitiesToProto(cfg.EffectiveOperatorCapabilities()), HttpPort: int32(cfg.HTTPPort), LocalDir: cfg.WorkDir, InferenceOllamaEndpoint: cfg.Inference.OllamaEndpoint, InferenceLlamacppEndpoint: cfg.Inference.LlamaCppEndpoint, InferenceLlamacppModelRoot: cfg.Inference.LlamaCppModelRoot, InferenceKeepAlive: cfg.Inference.KeepAlive, InferenceHostedProviders: cfg.Inference.HostedProviders, ProvenanceOperatorId: cfg.ProvenanceOperator.OperatorID, ProvenanceOperatorModelStorageRoot: cfg.ProvenanceOperator.ModelStorageRoot, ProvenanceOperatorModelStorageFormat: cfg.ProvenanceOperator.ModelStorageFormat, ProviderBoundaryObserverId: cfg.ProviderBoundaryObserver.ObserverID}); err != nil {
+	if err := reg.UpdateOperatorRuntimeConfig(ctx, string(constants.DocIDEmbeddedOperator), &operatorv1.OperatorRuntimeConfig{Capabilities: models.OperatorCapabilitiesToProto(cfg.EffectiveOperatorCapabilities()), HttpPort: int32(cfg.HTTPPort), LocalDir: cfg.WorkDir, InferenceOllamaEndpoint: cfg.Inference.OllamaEndpoint, InferenceLlamacppEndpoint: cfg.Inference.LlamaCppEndpoint, InferenceLlamacppModelRoot: cfg.Inference.LlamaCppModelRoot, InferenceLlamacppManaged: cfg.Inference.LlamaCppManaged, InferenceKeepAlive: cfg.Inference.KeepAlive, InferenceHostedProviders: cfg.Inference.HostedProviders, ProvenanceOperatorId: cfg.ProvenanceOperator.OperatorID, ProvenanceOperatorModelStorageRoot: cfg.ProvenanceOperator.ModelStorageRoot, ProvenanceOperatorModelStorageFormat: cfg.ProvenanceOperator.ModelStorageFormat, ProviderBoundaryObserverId: cfg.ProviderBoundaryObserver.ObserverID}); err != nil {
 		return nil, fmt.Errorf("gateway: embedded runtime config: %w", err)
 	}
 
@@ -413,11 +413,16 @@ func (b *gatewayServiceBuilder) build() (*GatewayModeService, error) {
 		if err != nil {
 			return nil, fmt.Errorf("gateway: operator results: %w", err)
 		}
-		handlers, err := pubsub.NewCapabilityHandlers(cfg, embeddedOperatorLogger, b.fileSvc, scrubbingService, results, nil)
+		if cfg.Inference.Enabled {
+			inferenceProvider, err = inference.NewProvider(cfg.Inference, nil, embeddedOperatorLogger)
+			if err != nil {
+				return nil, fmt.Errorf("gateway: embedded inference provider: %w", err)
+			}
+		}
+		handlers, err := pubsub.NewCapabilityHandlers(cfg, embeddedOperatorLogger, b.fileSvc, scrubbingService, results, inferenceProvider)
 		if err != nil {
 			return nil, fmt.Errorf("gateway: embedded capability handlers: %w", err)
 		}
-		inferenceProvider = handlers.InferenceProvider
 
 		govModeDeps := &pubsub.GatewayModeDeps{
 			GovernanceCoreDeps:     govCore,

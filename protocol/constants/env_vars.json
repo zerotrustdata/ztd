@@ -175,6 +175,12 @@
       "category": "host",
       "description": "Windows system root directory reported by the host (Windows environment names are case-insensitive); locates the hosts file"
     },
+    "Path": {
+      "_go_const": "EnvVar.Path",
+      "value": "PATH",
+      "category": "host",
+      "description": "Executable search path reported by the host; resolves llama-server for --inference-llamacpp-managed when --inference-llamacpp-server-bin is unset"
+    },
     "GOCache": {
       "_go_const": "EnvVar.GOCache",
       "value": "GOCACHE",

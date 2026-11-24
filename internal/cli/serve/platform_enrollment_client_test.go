@@ -436,3 +436,22 @@ func TestOperatorBootstrapCreatedRejectsChangedAuditorFingerprint(t *testing.T) 
 		assert.Empty(t, attempt.requestID, "a substituted key is never announced or signed")
 	}
 }
+
+// A managed llama.cpp Operator enrolls as a llama.cpp provider at its loopback
+// router and declares that it supervises that router.
+func TestOperatorRuntimeConfig_ReportsManagedLlamaCpp(t *testing.T) {
+	cfg := &config.Config{Inference: config.InferenceConfig{
+		Enabled:           true,
+		Provider:          constants.InferenceProviderLlamaCpp,
+		LlamaCppManaged:   true,
+		LlamaCppEndpoint:  "http://127.0.0.1:11480",
+		LlamaCppModelRoot: "/models",
+	}}
+	data, err := operatorRuntimeConfig(cfg)
+	require.NoError(t, err)
+	rc, err := models.UnmarshalOperatorRuntimeConfig(data)
+	require.NoError(t, err)
+	assert.True(t, rc.GetInferenceLlamacppManaged())
+	assert.Equal(t, "http://127.0.0.1:11480", rc.GetInferenceLlamacppEndpoint())
+	assert.Equal(t, "/models", rc.GetInferenceLlamacppModelRoot())
+}

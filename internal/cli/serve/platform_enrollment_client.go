@@ -450,6 +450,7 @@ func operatorRuntimeConfig(cfg *config.Config) (json.RawMessage, error) {
 		InferenceOllamaEndpoint:              cfg.Inference.OllamaEndpoint,
 		InferenceLlamacppEndpoint:            cfg.Inference.LlamaCppEndpoint,
 		InferenceLlamacppModelRoot:           cfg.Inference.LlamaCppModelRoot,
+		InferenceLlamacppManaged:             cfg.Inference.LlamaCppManaged,
 		InferenceKeepAlive:                   cfg.Inference.KeepAlive,
 		InferenceAllowHostedDecision:         cfg.Inference.AllowHostedDecision,
 		InferenceDecisionModels:              cfg.Inference.DecisionModels,

@@ -604,3 +604,15 @@ func TestViews_FitTerminalExactly(t *testing.T) {
 		}
 	}
 }
+
+func TestOperatorDetailsView_ManagedLlamaCppRow(t *testing.T) {
+	op := &operatorv1.OperatorDocument{Id: "op-managed", RuntimeConfig: &operatorv1.OperatorRuntimeConfig{
+		InferenceLlamacppManaged: true, InferenceLlamacppEndpoint: "http://127.0.0.1:11480", InferenceLlamacppModelRoot: "/models",
+	}}
+	details := strings.Join(operatorDetailsLines(op, Identity{}), "\n")
+	assert.Contains(t, details, "http://127.0.0.1:11480 (managed)")
+
+	op.RuntimeConfig.InferenceLlamacppManaged = false
+	details = strings.Join(operatorDetailsLines(op, Identity{}), "\n")
+	assert.NotContains(t, details, "(managed)")
+}

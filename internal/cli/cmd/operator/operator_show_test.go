@@ -325,3 +325,24 @@ func TestOperatorHostnameValue_FallbackToCurrentHostname(t *testing.T) {
 	assert.Empty(t, operatorHostnameValue(emptyOp))
 	assert.Equal(t, "-", operatorHostnameDisplay(emptyOp))
 }
+
+func TestOperatorShow_ManagedLlamaCppShowsManagedEndpoint(t *testing.T) {
+	fileSvc, cfg := cmdtest.NewCmdTestEnv(t)
+	saveTestCredentials(t, fileSvc, cfg, "user-001")
+	respJSON, err := json.Marshal(models.OperatorSlotResponse{Success: true, Operators: []*operatorv1.OperatorDocument{{
+		Id: "op-managed", OperatorType: string(constants.OperatorTypeRemote), Status: string(constants.OperatorStatusActive),
+		RuntimeConfig: &operatorv1.OperatorRuntimeConfig{
+			InferenceLlamacppManaged: true, InferenceLlamacppEndpoint: "http://127.0.0.1:11480", InferenceLlamacppModelRoot: "/models",
+		},
+	}}})
+	require.NoError(t, err)
+	loader := func(string) (*config.Config, error) { return cfg, nil }
+	cmd := operatorShowCmdWithConfig(loader, authcmd.MockClientFactory(&cmdtest.MockAPIClient{GetResp: respJSON}), cmdtest.FileSvcFactoryFor(fileSvc))
+	var buf bytes.Buffer
+	cmd.SetOut(&buf)
+	cmd.SetErr(&buf)
+
+	require.NoError(t, cmd.RunE(cmd, []string{"op-managed"}))
+	assert.Contains(t, buf.String(), "http://127.0.0.1:11480 (managed)")
+	assert.Contains(t, buf.String(), "/models")
+}

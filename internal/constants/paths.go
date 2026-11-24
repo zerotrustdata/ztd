@@ -114,6 +114,14 @@ const (
 	OperatorLinkStagingTempPattern    = ".ztd-link-*"
 )
 
+// Managed llama-server key file (--inference-llamacpp-managed). Each spawn
+// writes the key into a RuntimeFileService.MkdirTemp scratch directory named
+// by LlamaCppServerScratchPattern; the router reads it once at startup.
+const (
+	LlamaCppServerScratchPattern = "llama-server-*"
+	LlamaCppServerKeyFilename    = "api-key"
+)
+
 // SSH path constants for known_hosts and config locations.
 const (
 	PathEtcSshKnownHosts      = "/etc/ssh/known_hosts"

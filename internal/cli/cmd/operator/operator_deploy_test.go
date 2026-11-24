@@ -843,6 +843,22 @@ func TestOperatorDeploy_HasNoMasterKeyFileFlag(t *testing.T) {
 	}
 }
 
+// Resolution of --inference-llamacpp-server-bin happens on the target host,
+// so deploy forwards the raw value, relative paths included.
+func TestOperatorDeploy_ForwardsManagedLlamaCppFlagsVerbatim(t *testing.T) {
+	cmd := operatorDeployCmd()
+	require.NoError(t, cmd.ParseFlags([]string{
+		"--inference-llamacpp-managed",
+		"--inference-llamacpp-server-bin", "bin/llama-server",
+		"--inference-llamacpp-port", "18080",
+	}))
+	args, err := operatorDeployStartArgs(cmd)
+	require.NoError(t, err)
+	assert.Contains(t, args, "--inference-llamacpp-managed=true")
+	assert.Contains(t, args, "--inference-llamacpp-server-bin=bin/llama-server")
+	assert.Contains(t, args, "--inference-llamacpp-port=18080")
+}
+
 func TestIsWindowsPath_WSLDetection(t *testing.T) {
 	windowsPaths := []string{
 		`C:\Users\admin`,
