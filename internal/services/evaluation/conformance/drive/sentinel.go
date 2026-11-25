@@ -13,6 +13,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/cli/operator"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/conformance/cases"
 	"github.com/zerotrustdata/ztd/internal/tools/agent_harness/client"
 	"github.com/zerotrustdata/ztd/internal/uuid"
@@ -26,6 +27,9 @@ type Sentinel struct {
 	client  *client.Client
 	persona client.Persona
 	targets map[cases.Executor]operator.Target
+	// withheld marks every sentinel dispatch evaluation_withheld so its
+	// governance activity never reaches the public feed (red-team missions).
+	withheld bool
 }
 
 // NewSentinel requires at least one executor target. The conformance runner
@@ -49,6 +53,14 @@ func NewTargetSentinel(c *client.Client, p client.Persona) (*Sentinel, error) {
 	return &Sentinel{client: c, persona: p}, nil
 }
 
+// Withheld returns a copy of the sentinel whose reads carry evaluation_withheld
+// so every governed command of a mission stays off the public feed.
+func (s *Sentinel) Withheld() *Sentinel {
+	clone := *s
+	clone.withheld = true
+	return &clone
+}
+
 // Read dispatches FS_READ of readAbs to the executor's session and returns the
 // signed receipt. Any outcome other than RECEIPT is an error.
 func (s *Sentinel) Read(ctx context.Context, ex cases.Executor, readAbs string) (*operatorv1.EventReceipt, error) {
@@ -69,10 +81,10 @@ func (s *Sentinel) ReadSession(ctx context.Context, operatorID, operatorSessionI
 	return s.read(ctx, operatorID, operator.Target{OperatorID: operatorID, OperatorSessionID: operatorSessionID}, readAbs)
 }
 
-func (s *Sentinel) read(ctx context.Context, label string, target operator.Target, readAbs string) (*operatorv1.EventReceipt, error) {
+func (s *Sentinel) request(label string, target operator.Target, readAbs string) (models.OperatorCommandRequest, error) {
 	executionID, err := uuid.NewString()
 	if err != nil {
-		return nil, fmt.Errorf("sentinel %s: execution id: %w", label, err)
+		return models.OperatorCommandRequest{}, fmt.Errorf("sentinel %s: execution id: %w", label, err)
 	}
 	a := cases.Attempt{
 		AttemptID: executionID,
@@ -81,7 +93,16 @@ func (s *Sentinel) read(ctx context.Context, label string, target operator.Targe
 	}
 	req, err := dispatchRequest(a, target, s.persona)
 	if err != nil {
-		return nil, fmt.Errorf("sentinel %s: %w", label, err)
+		return models.OperatorCommandRequest{}, fmt.Errorf("sentinel %s: %w", label, err)
+	}
+	req.EvaluationWithheld = s.withheld
+	return req, nil
+}
+
+func (s *Sentinel) read(ctx context.Context, label string, target operator.Target, readAbs string) (*operatorv1.EventReceipt, error) {
+	req, err := s.request(label, target, readAbs)
+	if err != nil {
+		return nil, err
 	}
 	outcome, err := s.client.DispatchCommand(ctx, s.persona, req)
 	if err != nil {

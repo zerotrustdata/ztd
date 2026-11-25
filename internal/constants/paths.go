@@ -535,6 +535,7 @@ const (
 	TestPublicLoopEvidenceFilename        = "public-loop-evidence.json"
 	TestOverlaysDirname                   = "test-overlays"
 	TestPathRepoRootFromCompliancePackage = "../../.."
+	TestPathRepoRootFromCLICmdPackage     = "../../../.."
 	TestEvaluationTargetFilename          = "evaluation-target.txt"
 	TestReadOnlyDatabaseFilename          = "read-only.db"
 

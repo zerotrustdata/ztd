@@ -26,6 +26,9 @@ import (
 type GovernedOllamaModelCommandDispatcher struct {
 	client  laneClient
 	persona client.Persona
+	// withheld marks every maintenance dispatch evaluation_withheld so a
+	// red-team mission's governance activity stays off the public feed.
+	withheld bool
 }
 
 // NewGovernedOllamaModelCommandDispatcher returns a dispatcher that sends
@@ -35,6 +38,15 @@ func NewGovernedOllamaModelCommandDispatcher(laneClient laneClient, persona clie
 		return nil, fmt.Errorf("evaluation: Ollama model command dispatcher: %w", constants.ErrMissingRequiredField)
 	}
 	return &GovernedOllamaModelCommandDispatcher{client: laneClient, persona: persona}, nil
+}
+
+// Withheld returns a copy of the dispatcher whose commands carry
+// evaluation_withheld so every governed command of a mission stays off the
+// public feed.
+func (d *GovernedOllamaModelCommandDispatcher) Withheld() *GovernedOllamaModelCommandDispatcher {
+	clone := *d
+	clone.withheld = true
+	return &clone
 }
 
 // DispatchOllamaModelCommand sends one maintenance command to the request's
@@ -58,6 +70,7 @@ func (d *GovernedOllamaModelCommandDispatcher) DispatchOllamaModelCommand(ctx co
 		InvestigationID:         request.InvestigationID,
 		TaskID:                  request.TaskID,
 		CLISessionID:            d.persona.CLISessionID,
+		EvaluationWithheld:      d.withheld,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("evaluation: Ollama model command dispatch: %w", err)

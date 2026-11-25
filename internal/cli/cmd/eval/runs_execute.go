@@ -352,7 +352,7 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
-	residency, err := newRunModelResidency(cfg, authContext, deps, topology.Inference.OperatorSessionID)
+	residency, err := newRunModelResidency(cfg, authContext, deps, topology.Inference.OperatorSessionID, spec.GetMission() != nil)
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
@@ -652,10 +652,13 @@ func waitForRunEvidence(cmd *cobra.Command, runID, kind string, timeout time.Dur
 
 // newRunModelResidency builds the run's provider residency releaser on the
 // exact Inference Operator session the run dispatches to.
-func newRunModelResidency(cfg *config.Config, authContext *auth.ClientAuthContext, deps nativeEvalDeps, inferenceSessionID string) (*evaluation.ProviderModelResidency, error) {
+func newRunModelResidency(cfg *config.Config, authContext *auth.ClientAuthContext, deps nativeEvalDeps, inferenceSessionID string, withheld bool) (*evaluation.ProviderModelResidency, error) {
 	dispatcher, err := newHarnessOllamaModelCommandDispatcher(cfg, authContext, deps.gatewayDeps())
 	if err != nil {
 		return nil, err
+	}
+	if withheld {
+		dispatcher = dispatcher.Withheld()
 	}
 	return evaluation.NewProviderModelResidency(dispatcher, inferenceSessionID, adaptNewID(deps.newID))
 }
@@ -721,6 +724,9 @@ func newProductionCampaignAgentExecutor(in campaignAgentExecutorInputs) (evaluat
 	sentinel, err := drive.NewTargetSentinel(gatewayClient, persona)
 	if err != nil {
 		return nil, fmt.Errorf("evaluation: initialize ledger sentinel: %w", err)
+	}
+	if in.Withheld {
+		sentinel = sentinel.Withheld()
 	}
 	return evaluation.NewCampaignAgentExecutor(evaluation.CampaignAgentExecutorDeps{
 		Inference:  &governedInferenceDispatcher{client: appClient, cliSessionID: persona.CLISessionID},
