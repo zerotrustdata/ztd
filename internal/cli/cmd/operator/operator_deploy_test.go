@@ -851,12 +851,20 @@ func TestOperatorDeploy_ForwardsManagedLlamaCppFlagsVerbatim(t *testing.T) {
 		"--inference-llamacpp-managed",
 		"--inference-llamacpp-server-bin", "bin/llama-server",
 		"--inference-llamacpp-port", "18080",
+		"--inference-llamacpp-ctx-size", "65536",
+		"--inference-llamacpp-gpu-layers", "all",
+		"--inference-llamacpp-parallel", "1",
+		"--inference-llamacpp-device", "CUDA0",
 	}))
 	args, err := operatorDeployStartArgs(cmd)
 	require.NoError(t, err)
 	assert.Contains(t, args, "--inference-llamacpp-managed=true")
 	assert.Contains(t, args, "--inference-llamacpp-server-bin=bin/llama-server")
 	assert.Contains(t, args, "--inference-llamacpp-port=18080")
+	assert.Contains(t, args, "--inference-llamacpp-ctx-size=65536")
+	assert.Contains(t, args, "--inference-llamacpp-gpu-layers=all")
+	assert.Contains(t, args, "--inference-llamacpp-parallel=1")
+	assert.Contains(t, args, "--inference-llamacpp-device=CUDA0")
 }
 
 func TestIsWindowsPath_WSLDetection(t *testing.T) {

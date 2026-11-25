@@ -33,6 +33,7 @@ func TestActionTypeStateChangeClassification(t *testing.T) {
 		{name: "model release does not change state", action: ActionTypeOllamaModelRelease, target: "anything"},
 		{name: "model pull changes state", action: ActionTypeOllamaModelPull, target: "ollama-model", wantStateChange: true, wantChanges: true},
 		{name: "model copy changes state", action: ActionTypeOllamaModelCopy, target: "ollama-model", wantStateChange: true, wantChanges: true},
+		{name: "llama.cpp model stage changes state", action: ActionTypeLlamaCppModelStage, target: "llamacpp-model", wantStateChange: true, wantChanges: true},
 	}
 
 	for _, tt := range tests {

@@ -34,6 +34,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/cli/platform"
 	"github.com/zerotrustdata/ztd/internal/cli/serve"
 	"github.com/zerotrustdata/ztd/internal/cli/wizard"
+	coreconfig "github.com/zerotrustdata/ztd/internal/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
@@ -63,6 +64,7 @@ type GatewayFlags struct {
 	InferenceLlamaCppManaged             bool
 	InferenceLlamaCppServerBin           string
 	InferenceLlamaCppPort                int
+	InferenceLlamaCppTuning              coreconfig.LlamaCppTuning
 	InferenceKeepAlive                   string
 	ProviderBoundaryObserverID           string
 	ProvenanceOperatorID                 string
@@ -113,6 +115,7 @@ func addGatewayFlags(cmd *cobra.Command, f *GatewayFlags) {
 	cmd.Flags().BoolVar(&f.InferenceLlamaCppManaged, "inference-llamacpp-managed", false, "Supervise a loopback llama-server router over --inference-llamacpp-model-root for embedded inference; selects the llama.cpp provider")
 	cmd.Flags().StringVar(&f.InferenceLlamaCppServerBin, "inference-llamacpp-server-bin", "", "llama-server executable for --inference-llamacpp-managed (default: llama-server on PATH)")
 	cmd.Flags().IntVar(&f.InferenceLlamaCppPort, "inference-llamacpp-port", 0, fmt.Sprintf("Loopback port of the managed llama-server router (default: %d with --inference-llamacpp-managed)", constants.InferenceLlamaCppManagedDefaultPort))
+	config.RegisterLlamaCppTuningFlags(cmd.Flags(), &f.InferenceLlamaCppTuning)
 	cmd.Flags().StringVar(&f.InferenceKeepAlive, "inference-keep-alive", "", "Provider keep-alive duration (llama.cpp accepts -1 or 0)")
 	cmd.Flags().StringVar(&f.ProviderBoundaryObserverID, "provider-boundary-observer-id", "", "Stable observer identity")
 	cmd.Flags().StringVar(&f.ProvenanceOperatorID, "provenance-operator-id", "", "Stable provenance identity")
@@ -207,6 +210,7 @@ func gatewayFlagsToServeConfig(f GatewayFlags) serve.GatewayConfig {
 		InferenceLlamaCppManaged:             f.InferenceLlamaCppManaged,
 		InferenceLlamaCppServerBin:           f.InferenceLlamaCppServerBin,
 		InferenceLlamaCppPort:                f.InferenceLlamaCppPort,
+		InferenceLlamaCppTuning:              f.InferenceLlamaCppTuning,
 		InferenceKeepAlive:                   f.InferenceKeepAlive,
 		ProviderBoundaryObserverID:           f.ProviderBoundaryObserverID,
 		ProvenanceOperatorID:                 f.ProvenanceOperatorID,

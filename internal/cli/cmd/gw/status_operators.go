@@ -27,6 +27,7 @@ import (
 	clioperator "github.com/zerotrustdata/ztd/internal/cli/operator"
 	"github.com/zerotrustdata/ztd/internal/cli/platform"
 	"github.com/zerotrustdata/ztd/internal/cli/serve"
+	coreconfig "github.com/zerotrustdata/ztd/internal/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
@@ -47,6 +48,10 @@ const (
 	flagLlamaCppModelRoot  = "--inference-llamacpp-model-root"
 	flagLlamaCppManaged    = "--inference-llamacpp-managed"
 	flagLlamaCppPort       = "--inference-llamacpp-port"
+	flagLlamaCppCtxSize    = "--" + config.FlagInferenceLlamaCppCtxSize
+	flagLlamaCppGPULayers  = "--" + config.FlagInferenceLlamaCppGPULayers
+	flagLlamaCppParallel   = "--" + config.FlagInferenceLlamaCppParallel
+	flagLlamaCppDevice     = "--" + config.FlagInferenceLlamaCppDevice
 	flagInferenceKeepAlive = "--inference-keep-alive"
 	rowHostedProviders     = "hosted-providers"
 	flagModelStorageRoot   = "--model-storage-root"
@@ -65,7 +70,7 @@ var capabilityFlags = []struct {
 	capability constants.OperatorCapability
 	flags      []string
 }{
-	{constants.OperatorCapabilityInference, []string{flagInferenceEndpoint, flagLlamaCppEndpoint, flagLlamaCppManaged, flagLlamaCppModelRoot, flagLlamaCppPort, flagInferenceKeepAlive, rowHostedProviders}},
+	{constants.OperatorCapabilityInference, []string{flagInferenceEndpoint, flagLlamaCppEndpoint, flagLlamaCppManaged, flagLlamaCppModelRoot, flagLlamaCppPort, flagLlamaCppCtxSize, flagLlamaCppGPULayers, flagLlamaCppParallel, flagLlamaCppDevice, flagInferenceKeepAlive, rowHostedProviders}},
 	{constants.OperatorCapabilityProvenance, []string{flagModelStorageRoot, flagModelStorageFormat, flagProvenanceID}},
 	{constants.OperatorCapabilityObserver, []string{flagObserverID}},
 }
@@ -122,6 +127,7 @@ func operatorStatusFromDocument(op *operatorv1.OperatorDocument) operatorStatus 
 	switch {
 	case rc.InferenceLlamacppManaged:
 		row.reportManagedLlamaCpp(rc.InferenceLlamacppModelRoot, managedLlamaCppPort(rc.InferenceLlamacppEndpoint))
+		row.reportLlamaCppTuning(llamaCppTuningFromProto(rc.InferenceLlamacppTuning))
 	case rc.InferenceLlamacppEndpoint != "":
 		row.reported[flagLlamaCppEndpoint] = rc.InferenceLlamacppEndpoint
 		row.reported[flagLlamaCppModelRoot] = rc.InferenceLlamacppModelRoot
@@ -152,6 +158,29 @@ func (o *operatorStatus) reportManagedLlamaCpp(modelRoot, port string) {
 	o.reported[flagLlamaCppManaged] = strconv.FormatBool(true)
 	o.reported[flagLlamaCppModelRoot] = modelRoot
 	o.reported[flagLlamaCppPort] = port
+}
+
+// reportLlamaCppTuning records each tuning flag a managed runtime set.
+func (o *operatorStatus) reportLlamaCppTuning(tuning coreconfig.LlamaCppTuning) {
+	for flag, value := range map[string]string{
+		flagLlamaCppCtxSize:   optionalInt(tuning.CtxSize),
+		flagLlamaCppGPULayers: tuning.GPULayers,
+		flagLlamaCppParallel:  optionalInt(tuning.Parallel),
+		flagLlamaCppDevice:    tuning.Device,
+	} {
+		if value != "" {
+			o.reported[flag] = value
+		}
+	}
+}
+
+func llamaCppTuningFromProto(tuning *operatorv1.LlamaCppTuning) coreconfig.LlamaCppTuning {
+	return coreconfig.LlamaCppTuning{
+		CtxSize:   int(tuning.GetCtxSize()),
+		GPULayers: tuning.GetGpuLayers(),
+		Parallel:  int(tuning.GetParallel()),
+		Device:    tuning.GetDevice(),
+	}
 }
 
 // managedLlamaCppPort returns the port of a managed runtime's loopback router
@@ -201,6 +230,9 @@ func (o *operatorStatus) fillFromProfile(cfg serve.GatewayConfig) {
 		delete(profile, flagLlamaCppEndpoint)
 		profile[flagLlamaCppManaged] = strconv.FormatBool(true)
 		profile[flagLlamaCppPort] = portOrDefault(cfg.InferenceLlamaCppPort, constants.InferenceLlamaCppManagedDefaultPort)
+		if o.reported[flagLlamaCppCtxSize]+o.reported[flagLlamaCppGPULayers]+o.reported[flagLlamaCppParallel]+o.reported[flagLlamaCppDevice] == "" {
+			o.reportLlamaCppTuning(cfg.InferenceLlamaCppTuning)
+		}
 	}
 	for flag, value := range profile {
 		if _, ok := o.reported[flag]; !ok {

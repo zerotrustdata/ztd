@@ -27,6 +27,7 @@ import (
 	"syscall"
 	"time"
 
+	cliconfig "github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/cli/serve"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/httpclient"
@@ -303,6 +304,7 @@ func (pm *ProcessManager) BuildReExecArgs(opts OperatorStartOptions) ([]string, 
 	if opts.InferenceLlamaCppPort != 0 {
 		args = append(args, "--inference-llamacpp-port", strconv.Itoa(opts.InferenceLlamaCppPort))
 	}
+	args = append(args, cliconfig.LlamaCppTuningArgs(opts.InferenceLlamaCppTuning)...)
 	if opts.InferenceKeepAlive != "" {
 		args = append(args, "--inference-keep-alive", opts.InferenceKeepAlive)
 	}

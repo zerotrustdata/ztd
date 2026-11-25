@@ -144,6 +144,8 @@ func egressContentFields(payload proto.Message) (fields []*string, class egressC
 		return []*string{&p.ErrorMessage, &p.ErrorType}, egressContent, nil
 	case *operatorv1.OllamaModelCopyResult:
 		return []*string{&p.ErrorMessage, &p.ErrorType}, egressContent, nil
+	case *operatorv1.LlamaCppModelStageResult:
+		return []*string{&p.ErrorMessage, &p.ErrorType}, egressContent, nil
 	case *operatorv1.FetchLogsResult:
 		return []*string{&p.Command, &p.Stdout, &p.Stderr, &p.Error}, egressContent, nil
 	case *operatorv1.FetchFileDiffResult:
@@ -254,6 +256,8 @@ func egressFailureEvent(outcome constants.EventType, payload proto.Message) cons
 		return constants.Event.Operator.OllamaModelPull.Failed
 	case *operatorv1.OllamaModelCopyResult:
 		return constants.Event.Operator.OllamaModelCopy.Failed
+	case *operatorv1.LlamaCppModelStageResult:
+		return constants.Event.Operator.LlamaCppModelStage.Failed
 	case *operatorv1.OperatorDeployResult:
 		return constants.EventOperatorDeployFailed
 	default:

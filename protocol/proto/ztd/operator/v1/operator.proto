@@ -457,6 +457,23 @@ message OperatorRuntimeConfig {
   // (--inference-llamacpp-managed); inference_llamacpp_endpoint is that
   // router's loopback URL and carries --inference-llamacpp-port.
   bool inference_llamacpp_managed = 28;
+  // The managed router's llama-server tuning (--inference-llamacpp-ctx-size,
+  // -gpu-layers, -parallel, -device). Unset when no tuning flag is set.
+  LlamaCppTuning inference_llamacpp_tuning = 29;
+}
+
+// LlamaCppTuning is the typed llama-server tuning a managed router passes to
+// every model worker as argv. A zero or empty field leaves llama-server's
+// default in place.
+message LlamaCppTuning {
+  // llama-server --ctx-size: the context window every model loads with.
+  int32 ctx_size = 1;
+  // llama-server --gpu-layers: auto, all, or a non-negative layer count.
+  string gpu_layers = 2;
+  // llama-server --parallel: server slots per model.
+  int32 parallel = 3;
+  // llama-server --device: comma-separated offload devices, or none.
+  string device = 4;
 }
 
 // OperatorDocument is the canonical Operator record. The Gateway owns and
@@ -1214,6 +1231,40 @@ message OllamaModelCopyResult {
   ExecutionStatus status = 2;
   string error_message = 3;
   string error_type = 4;
+}
+
+// LlamaCppModelStageFile is one pinned file of a Hugging Face GGUF model: a
+// shard or a multimodal projector, named by its path in the repository at the
+// pinned revision.
+message LlamaCppModelStageFile {
+  string path = 1;
+  // Lowercase hex SHA-256 of the file content (the Hugging Face LFS oid).
+  string sha256 = 2;
+  int64 size_bytes = 3;
+}
+
+// LlamaCppModelStageRequested stages a pinned GGUF model from Hugging Face
+// into the managed llama.cpp runtime's model root under model_id, the router
+// model ID it is served as. revision is a 40-hex commit SHA; branches and tags
+// are rejected at payload decode. timeout_seconds bounds the whole stage; zero
+// applies the platform default (constants.ModelPullDefaultTimeout).
+message LlamaCppModelStageRequested {
+  string execution_id = 1;
+  string model_id = 2;
+  string hf_repo = 3;
+  string revision = 4;
+  repeated LlamaCppModelStageFile files = 5;
+  int32 timeout_seconds = 6;
+}
+
+// LlamaCppModelStageResult reports a stage. router_restarted is true when the
+// router did not list model_id after promotion and was restarted to load it.
+message LlamaCppModelStageResult {
+  string execution_id = 1;
+  ExecutionStatus status = 2;
+  string error_message = 3;
+  string error_type = 4;
+  bool router_restarted = 5;
 }
 
 message FetchLogsResult {

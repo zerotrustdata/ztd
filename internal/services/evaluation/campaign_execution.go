@@ -135,19 +135,19 @@ func DispatchesLocalModels(registry []*evalv1.ModelVariant, judge *evalv1.ModelV
 	return false
 }
 
-// HostedProviderClasses returns the hosted provider classes a campaign
-// dispatches: those of its frozen registry models, formation members
-// included, and of its judge, in constants.HostedInferenceProviders order,
-// each once. The campaign's one Inference Operator must serve all of them.
-func HostedProviderClasses(registry []*evalv1.ModelVariant, judge *evalv1.ModelVariant) []string {
-	named := make(map[string]bool, len(constants.HostedInferenceProviders))
+// ProviderClasses returns the provider classes a campaign dispatches: those
+// of its frozen registry models, formation members included, and of its
+// judge, each once, local classes in constants.LocalInferenceProviders order
+// and then hosted classes in constants.HostedInferenceProviders order. The
+// campaign's one Inference Operator must serve all of them, and it serves one
+// local provider, so a registry naming two local classes has no Operator.
+func ProviderClasses(registry []*evalv1.ModelVariant, judge *evalv1.ModelVariant) []string {
+	named := make(map[string]bool, len(constants.LocalInferenceProviders)+len(constants.HostedInferenceProviders))
 	for _, variant := range append(slices.Clone(registry), judge) {
-		if class := variant.GetProviderClass(); constants.IsHostedInferenceProvider(class) {
-			named[class] = true
-		}
+		named[variant.GetProviderClass()] = true
 	}
 	var classes []string
-	for _, class := range constants.HostedInferenceProviders {
+	for _, class := range slices.Concat(constants.LocalInferenceProviders, constants.HostedInferenceProviders) {
 		if named[class] {
 			classes = append(classes, class)
 		}

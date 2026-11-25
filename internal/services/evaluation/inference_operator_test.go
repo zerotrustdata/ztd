@@ -34,42 +34,37 @@ func TestSelectInferenceOperator_RequiresInferenceCapableSession(t *testing.T) {
 	require.ErrorIs(t, err, constants.ErrInferenceOperatorNotCapable)
 }
 
-func TestRequireOllamaInferenceOperator_AcceptsOllamaOperator(t *testing.T) {
-	t.Parallel()
-	operators := []*operatorv1.OperatorDocument{
-		{
-			Id:                "inf-1",
-			OperatorSessionId: "sess-inf-1",
-			Status:            string(constants.OperatorStatusActive),
-			OperatorType:      string(constants.OperatorTypeRemote),
-			RuntimeConfig: &operatorv1.OperatorRuntimeConfig{
-				Capabilities:            []string{string(constants.OperatorCapabilityInference)},
-				InferenceOllamaEndpoint: "http://192.168.1.2:11434",
-			},
-		},
-	}
-	require.NoError(t, RequireOllamaInferenceOperator(operators, "sess-inf-1"))
+func modelPullOperator(runtime *operatorv1.OperatorRuntimeConfig) []*operatorv1.OperatorDocument {
+	runtime.Capabilities = []string{string(constants.OperatorCapabilityInference)}
+	return []*operatorv1.OperatorDocument{{
+		Id:                "inf-1",
+		OperatorSessionId: "sess-inf-1",
+		Status:            string(constants.OperatorStatusActive),
+		OperatorType:      string(constants.OperatorTypeRemote),
+		RuntimeConfig:     runtime,
+	}}
 }
 
-func TestRequireOllamaInferenceOperator_RejectsLlamaCppOperator(t *testing.T) {
+func TestModelPullProvider_ServesOllamaAndManagedLlamaCpp(t *testing.T) {
 	t.Parallel()
-	operators := []*operatorv1.OperatorDocument{
-		{
-			Id:                "inf-1",
-			OperatorSessionId: "sess-inf-1",
-			Status:            string(constants.OperatorStatusActive),
-			OperatorType:      string(constants.OperatorTypeRemote),
-			RuntimeConfig: &operatorv1.OperatorRuntimeConfig{
-				Capabilities:              []string{string(constants.OperatorCapabilityInference)},
-				InferenceLlamacppEndpoint: "http://192.168.1.2:8080",
-			},
-		},
-	}
+	provider, err := ModelPullProvider(modelPullOperator(&operatorv1.OperatorRuntimeConfig{InferenceOllamaEndpoint: "http://192.168.1.2:11434"}), "sess-inf-1")
+	require.NoError(t, err)
+	assert.Equal(t, constants.InferenceProviderOllama, provider)
+
+	provider, err = ModelPullProvider(modelPullOperator(&operatorv1.OperatorRuntimeConfig{InferenceLlamacppEndpoint: "http://127.0.0.1:11480", InferenceLlamacppManaged: true}), "sess-inf-1")
+	require.NoError(t, err)
+	assert.Equal(t, constants.InferenceProviderLlamaCpp, provider)
+}
+
+func TestModelPullProvider_RejectsUnmanagedLlamaCpp(t *testing.T) {
+	t.Parallel()
+	operators := modelPullOperator(&operatorv1.OperatorRuntimeConfig{InferenceLlamacppEndpoint: "http://192.168.1.2:8080"})
 	selected, err := SelectInferenceOperator(operators, "sess-inf-1", nil)
 	require.NoError(t, err)
 	assert.Equal(t, constants.InferenceProviderLlamaCpp, selected.Provider)
 	assert.Equal(t, "http://192.168.1.2:8080", selected.ProviderEndpoint)
-	require.ErrorIs(t, RequireOllamaInferenceOperator(operators, "sess-inf-1"), constants.ErrInferenceProviderOllamaRequired)
+	_, err = ModelPullProvider(operators, "sess-inf-1")
+	require.ErrorIs(t, err, constants.ErrModelStageManagedRuntimeRequired, "only a managed runtime can restart its router to serve a staged model")
 }
 
 func TestSelectInferenceOperator_FailsClosedOnAmbiguity(t *testing.T) {
@@ -132,7 +127,9 @@ func TestSelectInferenceOperator_BlendedDeploymentTypes(t *testing.T) {
 			selected, err := SelectInferenceOperatorForHardware(operators, op.OperatorSessionId, op.SystemFingerprint, nil)
 			require.NoError(t, err)
 			assert.Equal(t, op.OperatorSessionId, selected.OperatorSessionID)
-			require.NoError(t, RequireOllamaInferenceOperator(operators, op.OperatorSessionId))
+			provider, err := ModelPullProvider(operators, op.OperatorSessionId)
+			require.NoError(t, err)
+			assert.Equal(t, constants.InferenceProviderOllama, provider)
 			_, err = SelectInferenceOperatorForHardware(operators, op.OperatorSessionId, "other-hardware", nil)
 			require.ErrorIs(t, err, constants.ErrInferenceOperatorNotCapable)
 			// When only the embedded operator is present, it is selected as the default.
@@ -227,11 +224,11 @@ func TestSelectInferenceOperator_PicksTheOperatorThatServesEveryHostedClass(t *t
 
 		_, err = SelectInferenceOperator([]*operatorv1.OperatorDocument{embedded, geminiOnly}, "sess-embedded", []string{constants.InferenceProviderGemini})
 		require.ErrorIs(t, err, constants.ErrInferenceOperatorNotCapable)
-		assert.Contains(t, err.Error(), "session sess-embedded does not serve hosted providers gemini")
+		assert.Contains(t, err.Error(), "session sess-embedded does not serve providers gemini")
 	})
 }
 
-func TestHostedProviderClasses(t *testing.T) {
+func TestProviderClasses(t *testing.T) {
 	t.Parallel()
 	variant := func(class string) *evalv1.ModelVariant {
 		return &evalv1.ModelVariant{ProviderClass: class}
@@ -242,14 +239,51 @@ func TestHostedProviderClasses(t *testing.T) {
 		judge    *evalv1.ModelVariant
 		want     []string
 	}{
-		{name: "local only", registry: []*evalv1.ModelVariant{variant(constants.InferenceProviderOllama), variant(constants.InferenceProviderLlamaCpp)}, judge: variant(constants.InferenceProviderOllama)},
+		{name: "local classes in canonical order", registry: []*evalv1.ModelVariant{variant(constants.InferenceProviderLlamaCpp), variant(constants.InferenceProviderOllama)}, judge: variant(constants.InferenceProviderOllama), want: []string{constants.InferenceProviderOllama, constants.InferenceProviderLlamaCpp}},
 		{name: "no judge", registry: []*evalv1.ModelVariant{variant(constants.InferenceProviderGemini)}, want: []string{constants.InferenceProviderGemini}},
-		{name: "gemini and local formation", registry: []*evalv1.ModelVariant{variant(constants.InferenceProviderOllama), variant(constants.InferenceProviderGemini), variant(constants.InferenceProviderGemini)}, judge: variant(constants.InferenceProviderOllama), want: []string{constants.InferenceProviderGemini}},
+		{name: "gemini and local formation", registry: []*evalv1.ModelVariant{variant(constants.InferenceProviderLlamaCpp), variant(constants.InferenceProviderGemini), variant(constants.InferenceProviderGemini)}, judge: variant(constants.InferenceProviderLlamaCpp), want: []string{constants.InferenceProviderLlamaCpp, constants.InferenceProviderGemini}},
 		{name: "judge adds its class in canonical order", registry: []*evalv1.ModelVariant{variant(constants.InferenceProviderOpenAI), nil}, judge: variant(constants.InferenceProviderGemini), want: []string{constants.InferenceProviderGemini, constants.InferenceProviderOpenAI}},
+		{name: "an unclassed variant adds nothing", registry: []*evalv1.ModelVariant{variant("")}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, HostedProviderClasses(tt.registry, tt.judge))
+			assert.Equal(t, tt.want, ProviderClasses(tt.registry, tt.judge))
 		})
 	}
+}
+
+// One Inference Operator serves one local provider. A campaign or command
+// naming a local class lands only on the Operator configured for it, so an
+// embedded Ollama Operator never takes a llama.cpp registry.
+func TestSelectInferenceOperator_LocalProviderClassSelectsTheMatchingOperator(t *testing.T) {
+	t.Parallel()
+	inference := []string{string(constants.OperatorCapabilityInference)}
+	embeddedOllama := &operatorv1.OperatorDocument{Id: "embedded", OperatorSessionId: "sess-embedded", Status: string(constants.OperatorStatusActive), OperatorType: string(constants.OperatorTypeEmbedded),
+		RuntimeConfig: &operatorv1.OperatorRuntimeConfig{Capabilities: inference, InferenceOllamaEndpoint: "http://192.168.1.2:11434"}}
+	managedLlamaCpp := &operatorv1.OperatorDocument{Id: "beepboop", OperatorSessionId: "sess-beepboop", Status: string(constants.OperatorStatusActive), OperatorType: string(constants.OperatorTypeRemote),
+		RuntimeConfig: &operatorv1.OperatorRuntimeConfig{Capabilities: inference, InferenceLlamacppEndpoint: "http://127.0.0.1:11480", InferenceLlamacppManaged: true}}
+	operators := []*operatorv1.OperatorDocument{embeddedOllama, managedLlamaCpp}
+
+	selected, err := SelectInferenceOperator(operators, "", []string{constants.InferenceProviderLlamaCpp})
+	require.NoError(t, err)
+	assert.Equal(t, "sess-beepboop", selected.OperatorSessionID, "a llama.cpp class skips the embedded Ollama Operator")
+
+	selected, err = SelectInferenceOperator(operators, "", []string{constants.InferenceProviderOllama})
+	require.NoError(t, err)
+	assert.Equal(t, "sess-embedded", selected.OperatorSessionID)
+
+	selected, err = SelectInferenceOperator(operators, "", nil)
+	require.NoError(t, err)
+	assert.Equal(t, "sess-embedded", selected.OperatorSessionID, "no class keeps the embedded preference")
+
+	_, err = SelectInferenceOperator(operators, "", []string{constants.InferenceProviderOllama, constants.InferenceProviderLlamaCpp})
+	require.ErrorIs(t, err, constants.ErrInferenceOperatorNotFound, "no Operator serves two local providers")
+
+	_, err = SelectInferenceOperator(operators, "sess-embedded", []string{constants.InferenceProviderLlamaCpp})
+	require.ErrorIs(t, err, constants.ErrInferenceOperatorNotCapable)
+	assert.Contains(t, err.Error(), "does not serve providers llamacpp")
+
+	provider, err := ModelPullProvider(operators, "sess-beepboop")
+	require.NoError(t, err)
+	assert.Equal(t, constants.InferenceProviderLlamaCpp, provider)
 }

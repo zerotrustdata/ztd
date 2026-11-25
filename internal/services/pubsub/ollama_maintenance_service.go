@@ -311,6 +311,8 @@ func ollamaModelFailedResult(eventType constants.EventType, executionID, message
 		return &operatorv1.OllamaModelPullResult{ExecutionId: executionID, Status: status, ErrorMessage: message, ErrorType: kind}
 	case constants.Event.Operator.OllamaModelCopy.Failed:
 		return &operatorv1.OllamaModelCopyResult{ExecutionId: executionID, Status: status, ErrorMessage: message, ErrorType: kind}
+	case constants.Event.Operator.LlamaCppModelStage.Failed:
+		return &operatorv1.LlamaCppModelStageResult{ExecutionId: executionID, Status: status, ErrorMessage: message, ErrorType: kind}
 	default:
 		return nil
 	}

@@ -10,6 +10,7 @@ package governance
 import (
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -101,7 +102,7 @@ func TestDecodePayloadForAction_MatchesRegistryPayloadDeclaration(t *testing.T) 
 		gov := entry.Governance
 		t.Run(event, func(t *testing.T) {
 			require.NotEmpty(t, gov.Payload, "governed event %s must declare a payload message", event)
-			decoded, err := DecodePayloadForAction(constants.ActionType(gov.ActionType), nil)
+			decoded, err := payloadMessageForAction(constants.ActionType(gov.ActionType))
 			require.NoError(t, err, "action %s must have a payload decoder", gov.ActionType)
 			assert.Equal(t, gov.Payload, string(proto.MessageName(decoded)),
 				"registry payload for %s must match the message DecodePayloadForAction produces", gov.ActionType)
@@ -133,6 +134,69 @@ func TestDecodePayloadForAction_KnownActionsDecode(t *testing.T) {
 			} else {
 				assert.NotNil(t, decoded, "%s must decode to a typed message", at)
 			}
+		})
+	}
+}
+
+// validLlamaCppModelStage is a stage request that pins one shard and a
+// projector at a commit.
+func validLlamaCppModelStage() *operatorv1.LlamaCppModelStageRequested {
+	return &operatorv1.LlamaCppModelStageRequested{
+		ExecutionId: "exec-1",
+		ModelId:     "Qwen3.5-4B-Q4_K_M",
+		HfRepo:      "unsloth/Qwen3.5-4B-GGUF",
+		Revision:    strings.Repeat("a1", 20),
+		Files: []*operatorv1.LlamaCppModelStageFile{
+			{Path: "Qwen3.5-4B-Q4_K_M.gguf", Sha256: strings.Repeat("0f", 32), SizeBytes: 2_700_000_000},
+			{Path: "mmproj/mmproj-F16.gguf", Sha256: strings.Repeat("e3", 32), SizeBytes: 600_000_000},
+		},
+	}
+}
+
+func TestLlamaCppModelStageRequested_RejectsUnpinnedRevisionAndDigests(t *testing.T) {
+	t.Parallel()
+
+	valid, err := proto.Marshal(validLlamaCppModelStage())
+	require.NoError(t, err)
+	decoded, err := DecodePayloadForAction(constants.ActionTypeLlamaCppModelStage, valid)
+	require.NoError(t, err)
+	assert.True(t, proto.Equal(validLlamaCppModelStage(), decoded))
+
+	cases := map[string]func(*operatorv1.LlamaCppModelStageRequested){
+		"branch revision":            func(r *operatorv1.LlamaCppModelStageRequested) { r.Revision = "main" },
+		"tag revision":               func(r *operatorv1.LlamaCppModelStageRequested) { r.Revision = "v1.0" },
+		"short SHA":                  func(r *operatorv1.LlamaCppModelStageRequested) { r.Revision = "a1a1a1a" },
+		"uppercase SHA":              func(r *operatorv1.LlamaCppModelStageRequested) { r.Revision = strings.Repeat("A1", 20) },
+		"no files":                   func(r *operatorv1.LlamaCppModelStageRequested) { r.Files = nil },
+		"missing digest":             func(r *operatorv1.LlamaCppModelStageRequested) { r.Files[0].Sha256 = "" },
+		"short digest":               func(r *operatorv1.LlamaCppModelStageRequested) { r.Files[0].Sha256 = strings.Repeat("0f", 31) },
+		"non-hex digest":             func(r *operatorv1.LlamaCppModelStageRequested) { r.Files[0].Sha256 = strings.Repeat("zz", 32) },
+		"zero size":                  func(r *operatorv1.LlamaCppModelStageRequested) { r.Files[0].SizeBytes = 0 },
+		"non-GGUF file":              func(r *operatorv1.LlamaCppModelStageRequested) { r.Files[0].Path = "README.md" },
+		"absolute path":              func(r *operatorv1.LlamaCppModelStageRequested) { r.Files[0].Path = "/etc/model.gguf" },
+		"parent path":                func(r *operatorv1.LlamaCppModelStageRequested) { r.Files[0].Path = "../model.gguf" },
+		"backslash path":             func(r *operatorv1.LlamaCppModelStageRequested) { r.Files[0].Path = `sub\model.gguf` },
+		"duplicate base name":        func(r *operatorv1.LlamaCppModelStageRequested) { r.Files[1].Path = "other/Qwen3.5-4B-Q4_K_M.gguf" },
+		"model id with colon":        func(r *operatorv1.LlamaCppModelStageRequested) { r.ModelId = "qwen3.5:4b" },
+		"model id with slash":        func(r *operatorv1.LlamaCppModelStageRequested) { r.ModelId = "unsloth/qwen" },
+		"model id dot":               func(r *operatorv1.LlamaCppModelStageRequested) { r.ModelId = ".." },
+		"empty model id":             func(r *operatorv1.LlamaCppModelStageRequested) { r.ModelId = "" },
+		"repo without owner":         func(r *operatorv1.LlamaCppModelStageRequested) { r.HfRepo = "Qwen3.5-4B-GGUF" },
+		"repo with query":            func(r *operatorv1.LlamaCppModelStageRequested) { r.HfRepo = "unsloth/Qwen?x=1" },
+		"negative timeout":           func(r *operatorv1.LlamaCppModelStageRequested) { r.TimeoutSeconds = -1 },
+		"empty execution id":         func(r *operatorv1.LlamaCppModelStageRequested) { r.ExecutionId = "" },
+		"no model GGUF, only mmproj": func(r *operatorv1.LlamaCppModelStageRequested) { r.Files = r.Files[1:] },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			request := validLlamaCppModelStage()
+			mutate(request)
+			payload, err := proto.Marshal(request)
+			require.NoError(t, err)
+			_, err = DecodePayloadForAction(constants.ActionTypeLlamaCppModelStage, payload)
+			require.ErrorIs(t, err, constants.ErrModelStageRequestInvalid)
+			require.ErrorIs(t, err, constants.ErrTxPayloadDecodeFailed, "every decode caller classifies an invalid stage as a decode failure")
 		})
 	}
 }

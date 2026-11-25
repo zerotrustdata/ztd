@@ -63,6 +63,32 @@ const (
 // deadline.
 const ModelPullDefaultTimeout = 24 * time.Hour
 
+// Governed llama.cpp model staging (LLAMACPP_MODEL_STAGE). A stage fetches
+// pinned GGUF files from Hugging Face over https, without credentials, and
+// promotes them into the managed runtime's model root under a router model ID.
+const (
+	// LlamaCppModelIDPattern is a router model ID a stage may create: one
+	// path segment that is a valid file name on every supported OS.
+	LlamaCppModelIDPattern = `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`
+	// HuggingFaceRepoPattern is a Hugging Face "<owner>/<name>" repository.
+	HuggingFaceRepoPattern = `^[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}$`
+	// HuggingFaceRevisionPattern is a pinned commit: 40 lowercase hex.
+	HuggingFaceRevisionPattern = `^[0-9a-f]{40}$`
+	// ModelStageFilePathPattern is a repository-relative file path a stage
+	// may fetch: forward-slash segments that never start with a dot.
+	ModelStageFilePathPattern = `^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$`
+	// HuggingFaceOrigin is the only origin a stage request is sent to;
+	// redirects from it may lead to any https host.
+	HuggingFaceOrigin = "https://huggingface.co"
+	// ModelStageMaxFiles bounds the files one stage may fetch.
+	ModelStageMaxFiles = 64
+	// ModelStageMaxRedirects bounds the redirects one file fetch may follow.
+	ModelStageMaxRedirects = 5
+	// ModelStageStagingDirPrefix names the hidden directory in the model
+	// root that a stage promotes from.
+	ModelStageStagingDirPrefix = ".ztd-staging-"
+)
+
 // Case and investigation IDs that scope the receipts of governed provider
 // model-maintenance commands on the Inference Operator. A command dispatched
 // for a run carries the run ID as its case instead of the maintenance case.
@@ -73,6 +99,7 @@ const (
 	ProviderModelInventoryInvestigationID = "ollama-model-inventory"
 	ProviderModelResidencyInvestigationID = "ollama-model-residency"
 	ProviderModelReleaseInvestigationID   = "ollama-model-release"
+	ProviderModelStageInvestigationID     = "llamacpp-model-stage"
 )
 
 // Inference provider classes. The class names the provider API an Inference
@@ -92,6 +119,10 @@ const (
 // HostedInferenceProviders lists every hosted provider class in canonical
 // order: the order an Inference Operator discovers and declares them in.
 var HostedInferenceProviders = []string{InferenceProviderGemini, InferenceProviderAnthropic, InferenceProviderOpenAI}
+
+// LocalInferenceProviders lists every local provider class in canonical
+// order.
+var LocalInferenceProviders = []string{InferenceProviderOllama, InferenceProviderLlamaCpp}
 
 // IsLocalInferenceProvider reports whether class names a provider serving
 // weights the deployment holds.
@@ -256,4 +287,13 @@ const (
 	LlamaCppComputeVulkan LlamaCppComputeBackend = "vulkan"
 	LlamaCppComputeMetal  LlamaCppComputeBackend = "metal"
 	LlamaCppComputeCPU    LlamaCppComputeBackend = "cpu"
+)
+
+// --inference-llamacpp-gpu-layers keywords, passed through as llama-server
+// --gpu-layers values. Any other value is a non-negative layer count.
+const (
+	// LlamaCppGPULayersAuto lets llama-server fit layers to free device memory.
+	LlamaCppGPULayersAuto = "auto"
+	// LlamaCppGPULayersAll offloads every layer.
+	LlamaCppGPULayersAll = "all"
 )

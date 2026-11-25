@@ -32,6 +32,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zerotrustdata/ztd/internal/llamacpp"
 	"github.com/zerotrustdata/ztd/internal/services/inference/inferencetest"
 )
 
@@ -63,6 +64,10 @@ type Control struct {
 	// SkipListen keeps the process running without binding, so whatever
 	// else holds the port answers the supervisor's probes.
 	SkipListen bool `json:"skip_listen"`
+	// ListModelsDir lists every model --models-dir holds when the fake
+	// starts, as llamacpp.ListModels resolves them, instead of Model alone.
+	// Models added later stay unlisted until the next fake starts.
+	ListModelsDir bool `json:"list_models_dir"`
 }
 
 // Record is what one fake llama-server process observed.
@@ -129,6 +134,10 @@ func run(args []string) int {
 	port := flags.String("port", "", "")
 	keyFile := flags.String("api-key-file", "", "")
 	flags.Bool("jinja", false, "")
+	flags.String("ctx-size", "", "")
+	flags.String("gpu-layers", "", "")
+	flags.String("parallel", "", "")
+	flags.String("device", "", "")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
@@ -168,7 +177,19 @@ func run(args []string) int {
 		_, _ = fmt.Fprintf(os.Stderr, "couldn't bind HTTP server socket, hostname: %s, port: %s\n", *host, *port)
 		return 1
 	}
-	router := inferencetest.NewFakeLlamaCppRouter(Model)
+	served := []string{Model}
+	if control.ListModelsDir {
+		listed, err := llamacpp.ListModels(*modelsDir)
+		if err != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "failed to list models dir: %v\n", err)
+			return 1
+		}
+		served = served[:0]
+		for _, model := range listed {
+			served = append(served, model.ID)
+		}
+	}
+	router := inferencetest.NewFakeLlamaCppRouter(served...)
 	router.Stream = inferencetest.FakeLlamaCppStream
 	if !control.SkipKey {
 		router.APIKey = key

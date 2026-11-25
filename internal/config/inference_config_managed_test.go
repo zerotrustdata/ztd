@@ -218,6 +218,7 @@ func TestLoadGateway_ManagedLlamaCppReachesInferenceConfig(t *testing.T) {
 		InferenceLlamaCppModelRoot: "/models",
 		InferenceLlamaCppServerBin: bin,
 		InferenceLlamaCppPort:      18081,
+		InferenceLlamaCppTuning:    config.LlamaCppTuning{CtxSize: 65536, GPULayers: "all", Parallel: 1, Device: "CUDA0"},
 		AllowTestPortZero:          true,
 	})
 	require.NoError(t, err)
@@ -225,4 +226,54 @@ func TestLoadGateway_ManagedLlamaCppReachesInferenceConfig(t *testing.T) {
 	assert.Equal(t, bin, cfg.Inference.LlamaCppServerBin)
 	assert.Equal(t, 18081, cfg.Inference.LlamaCppPort)
 	assert.Equal(t, "http://127.0.0.1:18081", cfg.Inference.LlamaCppEndpoint)
+	assert.Equal(t, config.LlamaCppTuning{CtxSize: 65536, GPULayers: "all", Parallel: 1, Device: "CUDA0"}, cfg.Inference.LlamaCppTuning)
+}
+
+func TestNewInferenceConfig_TuningFlagsValidateAndRequireManaged(t *testing.T) {
+	fakeLlamaServer(t)
+
+	t.Run("valid tuning reaches the managed config", func(t *testing.T) {
+		for _, tuning := range []config.LlamaCppTuning{
+			{},
+			{CtxSize: 65536, GPULayers: "all", Parallel: 1, Device: "CUDA0"},
+			{GPULayers: "auto"},
+			{GPULayers: "0"},
+			{GPULayers: "99"},
+			{Device: "CUDA0,CUDA1"},
+			{Device: "none"},
+			{Device: "Vulkan0"},
+		} {
+			opts := managedOptions()
+			opts.InferenceLlamaCppTuning = tuning
+			got, err := loadInference(t, inferenceCapability, opts)
+			require.NoError(t, err, "%+v", tuning)
+			assert.Equal(t, tuning, got.LlamaCppTuning)
+		}
+	})
+	t.Run("out-of-range or malformed values are refused", func(t *testing.T) {
+		for _, tuning := range []config.LlamaCppTuning{
+			{CtxSize: -1},
+			{Parallel: -1},
+			{GPULayers: "-1"},
+			{GPULayers: "most"},
+			{GPULayers: "1.5"},
+			{Device: ","},
+			{Device: "CUDA0,"},
+			{Device: "CUDA0 CUDA1"},
+			{Device: "--list-devices"},
+		} {
+			opts := managedOptions()
+			opts.InferenceLlamaCppTuning = tuning
+			_, err := loadInference(t, inferenceCapability, opts)
+			require.ErrorIs(t, err, constants.ErrInferenceLlamaCppTuningInvalid, "%+v", tuning)
+		}
+	})
+	t.Run("tuning without managed is refused", func(t *testing.T) {
+		for _, tuning := range []config.LlamaCppTuning{{CtxSize: 4096}, {GPULayers: "all"}, {Parallel: 1}, {Device: "CUDA0"}} {
+			_, err := loadInference(t, inferenceCapability, config.LoadOptions{InferenceLlamaCppEndpoint: "http://127.0.0.1:8081", InferenceLlamaCppModelRoot: "/models", InferenceLlamaCppTuning: tuning})
+			require.ErrorIs(t, err, constants.ErrInferenceLlamaCppManagedFlagRequired, "%+v", tuning)
+			_, err = loadInference(t, nil, config.LoadOptions{InferenceLlamaCppTuning: tuning})
+			require.ErrorIs(t, err, constants.ErrInferenceLlamaCppManagedFlagRequired, "%+v", tuning)
+		}
+	})
 }

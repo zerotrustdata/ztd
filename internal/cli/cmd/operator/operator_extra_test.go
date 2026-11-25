@@ -85,6 +85,10 @@ func TestOperatorStartCmdFlags(t *testing.T) {
 			"inference-llamacpp-managed":    "false",
 			"inference-llamacpp-server-bin": "",
 			"inference-llamacpp-port":       "0",
+			"inference-llamacpp-ctx-size":   "0",
+			"inference-llamacpp-gpu-layers": "",
+			"inference-llamacpp-parallel":   "0",
+			"inference-llamacpp-device":     "",
 		} {
 			flag := cmd.Flags().Lookup(name)
 			require.NotNil(t, flag, "operator start should have --%s flag", name)

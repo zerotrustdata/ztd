@@ -236,6 +236,12 @@
         "_state_change": true,
         "value": "OLLAMA_MODEL_COPY"
       },
+      "LLAMACPP_MODEL_STAGE": {
+        "_go_const": "ActionTypeLlamaCppModelStage",
+        "_mutation": true,
+        "_state_change": true,
+        "value": "LLAMACPP_MODEL_STAGE"
+      },
       "RESTORE_FILE": {
         "_go_const": "ActionTypeRestoreFile",
         "_mutation": true,

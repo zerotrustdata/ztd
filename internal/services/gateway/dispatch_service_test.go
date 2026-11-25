@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -1170,6 +1171,30 @@ func TestResultDeadline(t *testing.T) {
 
 	t.Run("model pull without timeout waits for the pull default", func(t *testing.T) {
 		got := resultDeadline(constants.ActionTypeOllamaModelPull, pullPayload(t, 0))
+		assert.Equal(t, constants.ModelPullDefaultTimeout+DispatchTimeout, got)
+	})
+
+	stagePayload := func(t *testing.T, timeoutSeconds int32) []byte {
+		t.Helper()
+		payload, err := proto.Marshal(&operatorv1.LlamaCppModelStageRequested{
+			ExecutionId:    "exec-stage",
+			ModelId:        "Qwen3.5-4B-Q4_K_M",
+			HfRepo:         "unsloth/Qwen3.5-4B-GGUF",
+			Revision:       strings.Repeat("a1", 20),
+			Files:          []*operatorv1.LlamaCppModelStageFile{{Path: "Qwen3.5-4B-Q4_K_M.gguf", Sha256: strings.Repeat("0f", 32), SizeBytes: 1}},
+			TimeoutSeconds: timeoutSeconds,
+		})
+		require.NoError(t, err)
+		return payload
+	}
+
+	t.Run("llama.cpp model stage waits for its own timeout", func(t *testing.T) {
+		got := resultDeadline(constants.ActionTypeLlamaCppModelStage, stagePayload(t, 3600))
+		assert.Equal(t, time.Hour+DispatchTimeout, got)
+	})
+
+	t.Run("llama.cpp model stage without timeout waits for the pull default", func(t *testing.T) {
+		got := resultDeadline(constants.ActionTypeLlamaCppModelStage, stagePayload(t, 0))
 		assert.Equal(t, constants.ModelPullDefaultTimeout+DispatchTimeout, got)
 	})
 

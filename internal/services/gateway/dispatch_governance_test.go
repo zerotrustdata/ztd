@@ -13,6 +13,7 @@ import (
 	"crypto/ed25519"
 	"fmt"
 	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -148,6 +149,23 @@ func TestBuildGovernanceEnvelope_DecodeFailureFailsClosed(t *testing.T) {
 	params := baseEnvelopeParams(constants.Event.Operator.FsRead.Requested, []byte{0xFF, 0xFF, 0xFF}, constants.PostureDoctrine, testDoctrine())
 	_, err := BuildGovernanceEnvelope(params)
 	require.Error(t, err)
+	assert.ErrorIs(t, err, constants.ErrTxPayloadDecodeFailed)
+}
+
+// TestBuildGovernanceEnvelope_UnpinnedModelStageFailsClosed proves that a
+// llama.cpp stage naming a branch instead of a commit is refused before an
+// envelope exists, as a typed payload decode failure.
+func TestBuildGovernanceEnvelope_UnpinnedModelStageFailsClosed(t *testing.T) {
+	payload, err := proto.Marshal(&operatorv1.LlamaCppModelStageRequested{
+		ExecutionId: "exec-stage",
+		ModelId:     "Qwen3.5-4B-Q4_K_M",
+		HfRepo:      "unsloth/Qwen3.5-4B-GGUF",
+		Revision:    "main",
+		Files:       []*operatorv1.LlamaCppModelStageFile{{Path: "Qwen3.5-4B-Q4_K_M.gguf", Sha256: strings.Repeat("0f", 32), SizeBytes: 1}},
+	})
+	require.NoError(t, err)
+	params := baseEnvelopeParams(constants.Event.Operator.LlamaCppModelStage.Requested, payload, constants.PostureDoctrine, testDoctrine())
+	_, err = BuildGovernanceEnvelope(params)
 	assert.ErrorIs(t, err, constants.ErrTxPayloadDecodeFailed)
 }
 

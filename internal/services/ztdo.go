@@ -434,6 +434,7 @@ func (vs *ZtdoService) Start(ctx context.Context) (err error) {
 		InferenceAttemptStore:      handlers.InferenceAttemptStore,
 		InferenceProvider:          handlers.InferenceProvider,
 		InferenceHosted:            handlers.InferenceHosted,
+		LlamaCppServer:             vs.llamaCppServer,
 		ProviderBoundaryObserver:   handlers.ProviderBoundaryObserver,
 		ModelProvenanceOperator:    handlers.ModelProvenanceOperator,
 		OperatorDeployLocalTargets: vs.deployTargets,

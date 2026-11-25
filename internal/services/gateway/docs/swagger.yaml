@@ -244,6 +244,7 @@ definitions:
     - FS_READ
     - HEARTBEAT
     - INFERENCE
+    - LLAMACPP_MODEL_STAGE
     - MCP_CALL
     - MCP_PROMPT_GET
     - MCP_PROMPT_LIST
@@ -287,6 +288,7 @@ definitions:
     - ActionTypeFsRead
     - ActionTypeHeartbeat
     - ActionTypeInference
+    - ActionTypeLlamaCppModelStage
     - ActionTypeMcpCall
     - ActionTypeMcpPromptGet
     - ActionTypeMcpPromptList
@@ -459,6 +461,9 @@ definitions:
     - ztd.v1.operator.intent.requested
     - ztd.v1.operator.intent.revoke.requested
     - ztd.v1.operator.intent.revoked
+    - ztd.v1.operator.llamacpp.model.stage.completed
+    - ztd.v1.operator.llamacpp.model.stage.failed
+    - ztd.v1.operator.llamacpp.model.stage.requested
     - ztd.v1.operator.logs.fetch.completed
     - ztd.v1.operator.logs.fetch.failed
     - ztd.v1.operator.logs.fetch.received
@@ -699,6 +704,9 @@ definitions:
     - EventOperatorIntentRequested
     - EventOperatorIntentRevokeRequested
     - EventOperatorIntentRevoked
+    - EventOperatorLlamaCppModelStageCompleted
+    - EventOperatorLlamaCppModelStageFailed
+    - EventOperatorLlamaCppModelStageRequested
     - EventOperatorLogsFetchCompleted
     - EventOperatorLogsFetchFailed
     - EventOperatorLogsFetchReceived

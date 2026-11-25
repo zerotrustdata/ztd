@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/zerotrustdata/ztd/internal/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/netutil"
 	"github.com/zerotrustdata/ztd/internal/services/inference/inferencetest/llamaserver"
@@ -65,7 +66,9 @@ func TestGatewayModeService_StopAfterManagedInferenceLeavesNoServerProcess(t *te
 
 func TestGatewayModeService_ReportsManagedRuntimeConfig(t *testing.T) {
 	managed := llamaserver.NewManaged(t, llamaserver.Control{})
-	ls := newTestGatewayService(t, testGatewayOpts{inference: managed.InferenceConfig()})
+	inference := managed.InferenceConfig()
+	inference.LlamaCppTuning = config.LlamaCppTuning{CtxSize: 65536, Parallel: 1}
+	ls := newTestGatewayService(t, testGatewayOpts{inference: inference})
 
 	doc, err := ls.GetRegistrationService().GetOperator(testutil.Context(t), string(constants.DocIDEmbeddedOperator))
 	require.NoError(t, err)
@@ -76,4 +79,6 @@ func TestGatewayModeService_ReportsManagedRuntimeConfig(t *testing.T) {
 	assert.Equal(t, managed.InferenceConfig().LlamaCppEndpoint, runtimeConfig.GetInferenceLlamacppEndpoint())
 	assert.Equal(t, managed.ModelRoot, runtimeConfig.GetInferenceLlamacppModelRoot())
 	assert.Empty(t, runtimeConfig.GetInferenceOllamaEndpoint())
+	assert.Equal(t, int32(65536), runtimeConfig.GetInferenceLlamacppTuning().GetCtxSize())
+	assert.Equal(t, int32(1), runtimeConfig.GetInferenceLlamacppTuning().GetParallel())
 }

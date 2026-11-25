@@ -47,13 +47,15 @@ const DispatchTimeout = 30 * time.Second
 
 // resultDeadline is how long dispatchEnvelope waits for a terminal result when
 // the request sets no explicit Timeout. An action that carries its own execution
-// timeout (EXECUTE_BASH, OLLAMA_MODEL_PULL, OPERATOR_DEPLOY) waits that long
+// timeout (EXECUTE_BASH, OLLAMA_MODEL_PULL, LLAMACPP_MODEL_STAGE, OPERATOR_DEPLOY) waits that long
 // plus DispatchTimeout as the governed round-trip margin, so a long command,
 // download, or deployment is not reported as a 504 while it is still running
 // on the Operator. A deploy's own timeout is the deadline L5 bounds its run
 // with: one OperatorDeployHostTimeout per hostname (operatordeploy.DeployDeadline).
 func resultDeadline(actionType constants.ActionType, payload []byte) time.Duration {
-	if actionType != constants.ActionTypeExecuteBash && actionType != constants.ActionTypeOllamaModelPull && actionType != constants.ActionTypeOperatorDeploy {
+	switch actionType {
+	case constants.ActionTypeExecuteBash, constants.ActionTypeOllamaModelPull, constants.ActionTypeLlamaCppModelStage, constants.ActionTypeOperatorDeploy:
+	default:
 		return DispatchTimeout
 	}
 	decoded, err := governance.DecodePayloadForAction(actionType, payload)
@@ -68,6 +70,11 @@ func resultDeadline(actionType constants.ActionType, payload []byte) time.Durati
 		}
 		return time.Duration(seconds)*time.Second + DispatchTimeout
 	case *operatorv1.OllamaModelPullRequested:
+		if seconds := request.GetTimeoutSeconds(); seconds > 0 {
+			return time.Duration(seconds)*time.Second + DispatchTimeout
+		}
+		return constants.ModelPullDefaultTimeout + DispatchTimeout
+	case *operatorv1.LlamaCppModelStageRequested:
 		if seconds := request.GetTimeoutSeconds(); seconds > 0 {
 			return time.Duration(seconds)*time.Second + DispatchTimeout
 		}

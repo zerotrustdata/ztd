@@ -30,6 +30,7 @@ const (
 	ActionTypeFsRead                            ActionType = "FS_READ"
 	ActionTypeHeartbeat                         ActionType = "HEARTBEAT"
 	ActionTypeInference                         ActionType = "INFERENCE"
+	ActionTypeLlamaCppModelStage                ActionType = "LLAMACPP_MODEL_STAGE"
 	ActionTypeMcpCall                           ActionType = "MCP_CALL"
 	ActionTypeMcpPromptGet                      ActionType = "MCP_PROMPT_GET"
 	ActionTypeMcpPromptList                     ActionType = "MCP_PROMPT_LIST"
@@ -75,6 +76,7 @@ var AllActionTypes = []ActionType{
 	ActionTypeFsRead,
 	ActionTypeHeartbeat,
 	ActionTypeInference,
+	ActionTypeLlamaCppModelStage,
 	ActionTypeMcpCall,
 	ActionTypeMcpPromptGet,
 	ActionTypeMcpPromptList,
@@ -112,6 +114,7 @@ func (a ActionType) IsMutation() bool {
 		ActionTypeExecuteBash,
 		ActionTypeFileEdit,
 		ActionTypeInference,
+		ActionTypeLlamaCppModelStage,
 		ActionTypeMcpCall,
 		ActionTypeOllamaModelCopy,
 		ActionTypeOllamaModelPull,
@@ -173,6 +176,7 @@ func (a ActionType) IsStateChange() bool {
 		ActionTypeDocumentUpdate,
 		ActionTypeExecuteBash,
 		ActionTypeFileEdit,
+		ActionTypeLlamaCppModelStage,
 		ActionTypeMcpCall,
 		ActionTypeOllamaModelCopy,
 		ActionTypeOllamaModelPull,

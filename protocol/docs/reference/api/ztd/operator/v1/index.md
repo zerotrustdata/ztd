@@ -106,6 +106,10 @@
     - [ListOperatorSlotsResult](#ztd-operator-v1-ListOperatorSlotsResult)
     - [ListPasskeyCredentialsRequested](#ztd-operator-v1-ListPasskeyCredentialsRequested)
     - [ListPasskeyCredentialsResult](#ztd-operator-v1-ListPasskeyCredentialsResult)
+    - [LlamaCppModelStageFile](#ztd-operator-v1-LlamaCppModelStageFile)
+    - [LlamaCppModelStageRequested](#ztd-operator-v1-LlamaCppModelStageRequested)
+    - [LlamaCppModelStageResult](#ztd-operator-v1-LlamaCppModelStageResult)
+    - [LlamaCppTuning](#ztd-operator-v1-LlamaCppTuning)
     - [McpCallRequested](#ztd-operator-v1-McpCallRequested)
     - [McpPromptGetRequested](#ztd-operator-v1-McpPromptGetRequested)
     - [McpPromptListRequested](#ztd-operator-v1-McpPromptListRequested)
@@ -2315,6 +2319,89 @@ direct and dispatch ingresses, and JSON-RPC error.data on MCP and A2A.
 
 
 
+<a name="ztd-operator-v1-LlamaCppModelStageFile"></a>
+
+### LlamaCppModelStageFile
+LlamaCppModelStageFile is one pinned file of a Hugging Face GGUF model: a
+shard or a multimodal projector, named by its path in the repository at the
+pinned revision.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| path | [string](#string) |  |  |
+| sha256 | [string](#string) |  | Lowercase hex SHA-256 of the file content (the Hugging Face LFS oid). |
+| size_bytes | [int64](#int64) |  |  |
+
+
+
+
+
+
+<a name="ztd-operator-v1-LlamaCppModelStageRequested"></a>
+
+### LlamaCppModelStageRequested
+LlamaCppModelStageRequested stages a pinned GGUF model from Hugging Face
+into the managed llama.cpp runtime&#39;s model root under model_id, the router
+model ID it is served as. revision is a 40-hex commit SHA; branches and tags
+are rejected at payload decode. timeout_seconds bounds the whole stage; zero
+applies the platform default (constants.ModelPullDefaultTimeout).
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| execution_id | [string](#string) |  |  |
+| model_id | [string](#string) |  |  |
+| hf_repo | [string](#string) |  |  |
+| revision | [string](#string) |  |  |
+| files | [LlamaCppModelStageFile](#ztd-operator-v1-LlamaCppModelStageFile) | repeated |  |
+| timeout_seconds | [int32](#int32) |  |  |
+
+
+
+
+
+
+<a name="ztd-operator-v1-LlamaCppModelStageResult"></a>
+
+### LlamaCppModelStageResult
+LlamaCppModelStageResult reports a stage. router_restarted is true when the
+router did not list model_id after promotion and was restarted to load it.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| execution_id | [string](#string) |  |  |
+| status | [ExecutionStatus](#ztd-operator-v1-ExecutionStatus) |  |  |
+| error_message | [string](#string) |  |  |
+| error_type | [string](#string) |  |  |
+| router_restarted | [bool](#bool) |  |  |
+
+
+
+
+
+
+<a name="ztd-operator-v1-LlamaCppTuning"></a>
+
+### LlamaCppTuning
+LlamaCppTuning is the typed llama-server tuning a managed router passes to
+every model worker as argv. A zero or empty field leaves llama-server&#39;s
+default in place.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| ctx_size | [int32](#int32) |  | llama-server --ctx-size: the context window every model loads with. |
+| gpu_layers | [string](#string) |  | llama-server --gpu-layers: auto, all, or a non-negative layer count. |
+| parallel | [int32](#int32) |  | llama-server --parallel: server slots per model. |
+| device | [string](#string) |  | llama-server --device: comma-separated offload devices, or none. |
+
+
+
+
+
+
 <a name="ztd-operator-v1-McpCallRequested"></a>
 
 ### McpCallRequested
@@ -2805,6 +2892,7 @@ OperatorDocument.runtime_config.
 | provenance_operator_model_storage_format | [string](#string) |  | Model store layout under provenance_operator_model_storage_root (--model-storage-format: ollama or llamacpp). |
 | inference_hosted_providers | [string](#string) | repeated | Hosted inference provider classes this Operator serves, discovered from the provider API keys set when it starts and bound at enrollment. |
 | inference_llamacpp_managed | [bool](#bool) |  | The Operator supervises its own loopback llama-server router (--inference-llamacpp-managed); inference_llamacpp_endpoint is that router&#39;s loopback URL and carries --inference-llamacpp-port. |
+| inference_llamacpp_tuning | [LlamaCppTuning](#ztd-operator-v1-LlamaCppTuning) |  | The managed router&#39;s llama-server tuning (--inference-llamacpp-ctx-size, -gpu-layers, -parallel, -device). Unset when no tuning flag is set. |
 
 
 

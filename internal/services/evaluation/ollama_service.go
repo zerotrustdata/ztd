@@ -49,6 +49,7 @@ type OllamaModelCommandDispatchResult struct {
 	ReleaseResult   *operatorv1.OllamaModelReleaseResult
 	PullResult      *operatorv1.OllamaModelPullResult
 	CopyResult      *operatorv1.OllamaModelCopyResult
+	StageResult     *operatorv1.LlamaCppModelStageResult
 	ResponseBody    []byte
 }
 
@@ -150,6 +151,15 @@ func ValidateOllamaModelCopyResult(result *OllamaModelCommandDispatchResult) err
 	}
 	modelCopy := result.CopyResult
 	return validateOllamaModelMutation("copy", result, modelCopy != nil, modelCopy.GetStatus(), modelCopy.GetErrorMessage(), modelCopy.GetErrorType())
+}
+
+// ValidateLlamaCppModelStageResult validates one typed llama.cpp stage result.
+func ValidateLlamaCppModelStageResult(result *OllamaModelCommandDispatchResult) error {
+	if result == nil {
+		return validateOllamaModelMutation("stage", nil, false, 0, "", "")
+	}
+	stage := result.StageResult
+	return validateOllamaModelMutation("stage", result, stage != nil, stage.GetStatus(), stage.GetErrorMessage(), stage.GetErrorType())
 }
 
 // MarshalOllamaModelPullPayload builds the typed pull payload.
@@ -308,6 +318,32 @@ func PullOllamaModel(ctx context.Context, dispatcher OllamaModelCommandDispatche
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(seconds)*time.Second+mcp.ApprovalRequestTTL+dispatch.RequestDeadline)
 	defer cancel()
 	_, err = dispatchOllamaTypedQuery(ctx, dispatcher, maintenance, constants.ActionTypeOllamaModelPull, payload, constants.ProviderModelPullInvestigationID, executionID, ValidateOllamaModelPullResult)
+	return err
+}
+
+// StageLlamaCppModel stages one pinned catalog entry onto the exact Inference
+// Operator's managed llama.cpp runtime. The maintenance timeout bounds the
+// stage on the Operator, and this dispatch waits as long as a pull does.
+func StageLlamaCppModel(ctx context.Context, dispatcher OllamaModelCommandDispatcher, maintenance OllamaModelMaintenanceContext, entry ModelPullEntry) error {
+	if err := maintenance.validate(); err != nil {
+		return fmt.Errorf("evaluation: stage llama.cpp model: %w", err)
+	}
+	seconds, err := pullTimeoutSeconds(maintenance.Timeout)
+	if err != nil {
+		return fmt.Errorf("evaluation: stage llama.cpp model: %w", err)
+	}
+	executionID := maintenance.NewID("llamacpp-stage")
+	request, err := entry.LlamaCppStageRequest(executionID, seconds)
+	if err != nil {
+		return fmt.Errorf("evaluation: stage llama.cpp model: %w", err)
+	}
+	payload, err := proto.Marshal(request)
+	if err != nil {
+		return fmt.Errorf("%w: marshal llama.cpp model stage: %w", constants.ErrEvaluationDispatchFailed, err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(seconds)*time.Second+mcp.ApprovalRequestTTL+dispatch.RequestDeadline)
+	defer cancel()
+	_, err = dispatchOllamaTypedQuery(ctx, dispatcher, maintenance, constants.ActionTypeLlamaCppModelStage, payload, constants.ProviderModelStageInvestigationID, executionID, ValidateLlamaCppModelStageResult)
 	return err
 }
 

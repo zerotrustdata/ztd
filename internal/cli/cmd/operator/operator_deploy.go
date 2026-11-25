@@ -362,7 +362,7 @@ func enrollDeployedOperators(ctx context.Context, client authcmd.APIClient, ops 
 }
 
 // Reuse start's flag definitions so deploy and start cannot drift in types/defaults.
-var operatorDeployForwardFlags = []string{
+var operatorDeployForwardFlags = append([]string{
 	"capabilities", "inference-ollama-endpoint", "inference-llamacpp-endpoint", "inference-llamacpp-model-root",
 	"inference-llamacpp-managed", "inference-llamacpp-server-bin", "inference-llamacpp-port",
 	"inference-keep-alive", "allow-hosted-decision", "decision-model", "decision-only",
@@ -370,7 +370,7 @@ var operatorDeployForwardFlags = []string{
 	"gateway-http-port", "gateway-https-port",
 	"heartbeat-interval", "log", "trust-bundle",
 	shared.FlagAcceptUnrecoverable,
-}
+}, config.LlamaCppTuningFlags...)
 
 // operatorDeployPreflightArgs returns the gateway-preflight arguments that probe
 // the same host and ports the workers will dial.

@@ -161,7 +161,7 @@ Gateway-owned public mirror state (SSE feed, explorer datasets) lives under the 
 | `ztd eval models add` | Add or update one variant in the registry (or `--catalog`) |
 | `ztd eval models remove` | Remove one variant by selector from the registry (or `--catalog`) |
 | `ztd eval models import` | Copy variants from the catalog into the runtime registry |
-| `ztd eval models pull` | Dispatch governed pull/copy maintenance to the exact Inference Operator session |
+| `ztd eval models pull` | Dispatch governed pull/copy (Ollama) or pinned GGUF stage (managed llama.cpp) maintenance to the exact Inference Operator session |
 | `ztd eval campaigns create` | Create a frozen campaign definition over one registry model |
 | `ztd eval runs start` | Start a campaign run with witness, verify, and publish flags. Each run freezes the live Gateway posture and consensus binding when it starts and prints them |
 | `ztd eval runs export` | Export one run's disclosure-safe bundle under the runtime root (`--output-dir`, runtime-relative) |

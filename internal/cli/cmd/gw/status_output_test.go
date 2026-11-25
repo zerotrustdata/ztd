@@ -24,6 +24,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/cmdtest"
 	"github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/cli/serve"
+	coreconfig "github.com/zerotrustdata/ztd/internal/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
@@ -409,6 +410,7 @@ func TestGatewayStatus_ManagedOperatorReportsManagedFlags(t *testing.T) {
 		OperatorCapabilities:       constants.OperatorCapabilities{constants.OperatorCapabilityInference},
 		InferenceLlamaCppManaged:   true,
 		InferenceLlamaCppModelRoot: "/srv/gguf",
+		InferenceLlamaCppTuning:    coreconfig.LlamaCppTuning{GPULayers: "all"},
 		InferenceKeepAlive:         "-1",
 		Posture:                    "doctrine",
 		LogLevel:                   constants.LogLevelInfo,
@@ -419,7 +421,8 @@ func TestGatewayStatus_ManagedOperatorReportsManagedFlags(t *testing.T) {
 			RuntimeConfig: &operatorv1.OperatorRuntimeConfig{
 				Capabilities:             []string{string(constants.OperatorCapabilityInference)},
 				InferenceLlamacppManaged: true, InferenceLlamacppEndpoint: "http://127.0.0.1:18080", InferenceLlamacppModelRoot: "/models",
-				InferenceKeepAlive: "-1", LocalDir: "/srv/ztd/inference", HttpPort: 8080,
+				InferenceLlamacppTuning: &operatorv1.LlamaCppTuning{CtxSize: 65536, Parallel: 1},
+				InferenceKeepAlive:      "-1", LocalDir: "/srv/ztd/inference", HttpPort: 8080,
 			},
 		},
 		{
@@ -442,12 +445,15 @@ func TestGatewayStatus_ManagedOperatorReportsManagedFlags(t *testing.T) {
 		{"inference", "--inference-llamacpp-managed", "true"},
 		{"inference", "--inference-llamacpp-model-root", "/models"},
 		{"inference", "--inference-llamacpp-port", "18080"},
+		{"inference", "--inference-llamacpp-ctx-size", "65536"},
+		{"inference", "--inference-llamacpp-parallel", "1"},
 		{"inference", "--inference-keep-alive", "-1"},
 	}, flagRowsFor(out, "op-managed"))
 	require.Equal(t, [][]string{
 		{"inference", "--inference-llamacpp-managed", "true"},
 		{"inference", "--inference-llamacpp-model-root", "/srv/gguf"},
 		{"inference", "--inference-llamacpp-port", "11480"},
+		{"inference", "--inference-llamacpp-gpu-layers", "all"},
 		{"inference", "--inference-keep-alive", "-1"},
 	}, flagRowsFor(out, "embedded-operator"))
 	require.NotContains(t, out, "--inference-llamacpp-endpoint")

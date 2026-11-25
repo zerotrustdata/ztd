@@ -446,6 +446,7 @@ func TestOperatorRuntimeConfig_ReportsManagedLlamaCpp(t *testing.T) {
 		LlamaCppManaged:   true,
 		LlamaCppEndpoint:  "http://127.0.0.1:11480",
 		LlamaCppModelRoot: "/models",
+		LlamaCppTuning:    config.LlamaCppTuning{CtxSize: 65536, GPULayers: "all", Parallel: 1, Device: "CUDA0"},
 	}}
 	data, err := operatorRuntimeConfig(cfg)
 	require.NoError(t, err)
@@ -454,4 +455,17 @@ func TestOperatorRuntimeConfig_ReportsManagedLlamaCpp(t *testing.T) {
 	assert.True(t, rc.GetInferenceLlamacppManaged())
 	assert.Equal(t, "http://127.0.0.1:11480", rc.GetInferenceLlamacppEndpoint())
 	assert.Equal(t, "/models", rc.GetInferenceLlamacppModelRoot())
+	tuning := rc.GetInferenceLlamacppTuning()
+	require.NotNil(t, tuning)
+	assert.Equal(t, int32(65536), tuning.GetCtxSize())
+	assert.Equal(t, "all", tuning.GetGpuLayers())
+	assert.Equal(t, int32(1), tuning.GetParallel())
+	assert.Equal(t, "CUDA0", tuning.GetDevice())
+
+	cfg.Inference.LlamaCppTuning = config.LlamaCppTuning{}
+	data, err = operatorRuntimeConfig(cfg)
+	require.NoError(t, err)
+	rc, err = models.UnmarshalOperatorRuntimeConfig(data)
+	require.NoError(t, err)
+	assert.Nil(t, rc.GetInferenceLlamacppTuning(), "no tuning flag reports no tuning")
 }

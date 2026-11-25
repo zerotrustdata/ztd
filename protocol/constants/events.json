@@ -1812,6 +1812,53 @@
       ],
       "persistence": "ephemeral"
     },
+    "OperatorLlamaCppModelStageCompleted": {
+      "_go_const": "EventOperatorLlamaCppModelStageCompleted",
+      "value": "ztd.v1.operator.llamacpp.model.stage.completed",
+      "kind": "outcome",
+      "transport": [
+        "pubsub"
+      ],
+      "producers": [
+        "operator"
+      ],
+      "persistence": "ephemeral",
+      "reserved": true
+    },
+    "OperatorLlamaCppModelStageFailed": {
+      "_go_const": "EventOperatorLlamaCppModelStageFailed",
+      "value": "ztd.v1.operator.llamacpp.model.stage.failed",
+      "kind": "outcome",
+      "transport": [
+        "pubsub"
+      ],
+      "producers": [
+        "operator"
+      ],
+      "persistence": "ephemeral",
+      "reserved": true
+    },
+    "OperatorLlamaCppModelStageRequested": {
+      "_go_const": "EventOperatorLlamaCppModelStageRequested",
+      "value": "ztd.v1.operator.llamacpp.model.stage.requested",
+      "kind": "request",
+      "transport": [
+        "governed"
+      ],
+      "governance": {
+        "action_type": "LLAMACPP_MODEL_STAGE",
+        "payload": "ztd.operator.v1.LlamaCppModelStageRequested"
+      },
+      "producers": [
+        "cli"
+      ],
+      "persistence": "ephemeral",
+      "reserved": true,
+      "outcomes": [
+        "OperatorLlamaCppModelStageCompleted",
+        "OperatorLlamaCppModelStageFailed"
+      ]
+    },
     "OperatorLogsFetchCompleted": {
       "_go_const": "EventOperatorLogsFetchCompleted",
       "value": "ztd.v1.operator.logs.fetch.completed",

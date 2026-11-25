@@ -275,7 +275,7 @@ func (b *gatewayServiceBuilder) build() (*GatewayModeService, error) {
 		return nil, fmt.Errorf("gateway: create embedded operator working directory: %w", err)
 	}
 	reg := NewRegistrationService(docStore, kvStore, pki, logger, userSvc, cliSessionSvc, operatorSessionSvc, &cfg.Gateway)
-	if err := reg.UpdateOperatorRuntimeConfig(ctx, string(constants.DocIDEmbeddedOperator), &operatorv1.OperatorRuntimeConfig{Capabilities: models.OperatorCapabilitiesToProto(cfg.EffectiveOperatorCapabilities()), HttpPort: int32(cfg.HTTPPort), LocalDir: cfg.WorkDir, InferenceOllamaEndpoint: cfg.Inference.OllamaEndpoint, InferenceLlamacppEndpoint: cfg.Inference.LlamaCppEndpoint, InferenceLlamacppModelRoot: cfg.Inference.LlamaCppModelRoot, InferenceLlamacppManaged: cfg.Inference.LlamaCppManaged, InferenceKeepAlive: cfg.Inference.KeepAlive, InferenceHostedProviders: cfg.Inference.HostedProviders, ProvenanceOperatorId: cfg.ProvenanceOperator.OperatorID, ProvenanceOperatorModelStorageRoot: cfg.ProvenanceOperator.ModelStorageRoot, ProvenanceOperatorModelStorageFormat: cfg.ProvenanceOperator.ModelStorageFormat, ProviderBoundaryObserverId: cfg.ProviderBoundaryObserver.ObserverID}); err != nil {
+	if err := reg.UpdateOperatorRuntimeConfig(ctx, string(constants.DocIDEmbeddedOperator), &operatorv1.OperatorRuntimeConfig{Capabilities: models.OperatorCapabilitiesToProto(cfg.EffectiveOperatorCapabilities()), HttpPort: int32(cfg.HTTPPort), LocalDir: cfg.WorkDir, InferenceOllamaEndpoint: cfg.Inference.OllamaEndpoint, InferenceLlamacppEndpoint: cfg.Inference.LlamaCppEndpoint, InferenceLlamacppModelRoot: cfg.Inference.LlamaCppModelRoot, InferenceLlamacppManaged: cfg.Inference.LlamaCppManaged, InferenceLlamacppTuning: models.LlamaCppTuningToProto(cfg.Inference.LlamaCppTuning), InferenceKeepAlive: cfg.Inference.KeepAlive, InferenceHostedProviders: cfg.Inference.HostedProviders, ProvenanceOperatorId: cfg.ProvenanceOperator.OperatorID, ProvenanceOperatorModelStorageRoot: cfg.ProvenanceOperator.ModelStorageRoot, ProvenanceOperatorModelStorageFormat: cfg.ProvenanceOperator.ModelStorageFormat, ProviderBoundaryObserverId: cfg.ProviderBoundaryObserver.ObserverID}); err != nil {
 		return nil, fmt.Errorf("gateway: embedded runtime config: %w", err)
 	}
 
@@ -451,6 +451,7 @@ func (b *gatewayServiceBuilder) build() (*GatewayModeService, error) {
 				InferenceAttemptStore:    handlers.InferenceAttemptStore,
 				InferenceProvider:        handlers.InferenceProvider,
 				InferenceHosted:          handlers.InferenceHosted,
+				LlamaCppServer:           llamaCppServer,
 				ProviderBoundaryObserver: handlers.ProviderBoundaryObserver,
 				ModelProvenanceOperator:  handlers.ModelProvenanceOperator,
 				Logger:                   embeddedOperatorLogger,

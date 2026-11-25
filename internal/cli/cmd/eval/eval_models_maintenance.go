@@ -8,9 +8,13 @@
 package eval
 
 import (
+	"fmt"
+
 	"github.com/spf13/cobra"
 
+	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation"
+	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
@@ -71,4 +75,29 @@ func resolveGovernedModelMaintenance(cmd *cobra.Command, deps nativeEvalDeps, ho
 			return evaluation.NewGovernedCapabilityProbeRunner(&governedInferenceDispatcher{client: appClient}, inferenceSessionID, prefixedNewID), nil
 		},
 	}, nil
+}
+
+// modelProviderFlagUsage documents --provider on the model maintenance
+// commands that read or stage a local provider's inventory.
+const modelProviderFlagUsage = "Local provider class the Inference Operator must serve: ollama or llamacpp (default: the default Inference Operator, embedded first)"
+
+// maintenanceProviderClasses is the class set a model maintenance command's
+// Inference Operator must serve: the local class --provider names, if any,
+// then the hosted classes of variants. The registry's own local class is never
+// required, because the command reads or replaces the local inventory of the
+// provider --provider selects.
+func maintenanceProviderClasses(localProvider string, variants []*evalv1.ModelVariant) ([]string, error) {
+	var classes []string
+	if localProvider != "" {
+		if !constants.IsLocalInferenceProvider(localProvider) {
+			return nil, fmt.Errorf("--provider %q must be ollama or llamacpp: %w", localProvider, constants.ErrInferenceProviderInvalid)
+		}
+		classes = append(classes, localProvider)
+	}
+	for _, class := range evaluation.ProviderClasses(variants, nil) {
+		if constants.IsHostedInferenceProvider(class) {
+			classes = append(classes, class)
+		}
+	}
+	return classes, nil
 }

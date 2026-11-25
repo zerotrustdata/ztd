@@ -50,8 +50,8 @@ type LlamaCppBackendOptions struct {
 	// Headers are set on every request; a managed router's key travels here.
 	Headers http.Header
 	// DialContext, when set, makes every connection go through it, with
-	// proxying disabled, so a managed client reaches only the router its
-	// supervisor verified.
+	// proxying and idle connection reuse disabled, so a managed client
+	// reaches only the router its supervisor verified.
 	DialContext func(ctx context.Context, network, address string) (net.Conn, error)
 }
 
@@ -68,6 +68,9 @@ func NewLlamaCppBackend(endpoint, modelRoot string, opts LlamaCppBackendOptions,
 		transport := http.DefaultTransport.(*http.Transport).Clone()
 		transport.Proxy = nil
 		transport.DialContext = opts.DialContext
+		// No idle pool: a managed connection lives exactly as long as its
+		// request, so LlamaCppServer.Restart drains in-flight requests only.
+		transport.DisableKeepAlives = true
 		provider.client.Transport = transport
 	}
 	if modelRoot == "" {

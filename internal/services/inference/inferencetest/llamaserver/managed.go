@@ -37,10 +37,10 @@ type StatusProvider interface {
 }
 
 // AwaitReady waits until a request through provider reaches the router.
-func AwaitReady(t testing.TB, provider StatusProvider) {
-	t.Helper()
-	require.Eventually(t, func() bool {
-		_, err := provider.Status(testutil.Context(t))
+func AwaitReady(tb testing.TB, provider StatusProvider) {
+	tb.Helper()
+	require.Eventually(tb, func() bool {
+		_, err := provider.Status(testutil.Context(tb))
 		return err == nil
 	}, ReadyWait, constants.InferenceLlamaCppReadyPollInterval, "the managed router never became ready")
 }
@@ -67,15 +67,15 @@ type Managed struct {
 // NewManaged creates a model root holding Model with control written to it,
 // and picks a free port. Its cleanup kills every fake router and model worker
 // the root recorded, so a failed test never leaves one running.
-func NewManaged(t testing.TB, control Control) Managed {
-	t.Helper()
+func NewManaged(tb testing.TB, control Control) Managed {
+	tb.Helper()
 	bin, err := os.Executable()
-	require.NoError(t, err)
-	modelRoot := testutil.TempDir(t)
-	require.NoError(t, os.WriteFile(filepath.Join(modelRoot, Model+".gguf"), inferencetest.GGUF(Model), constants.PermFilePrivate))
-	require.NoError(t, WriteControl(modelRoot, control))
-	m := Managed{Bin: bin, ModelRoot: modelRoot, Port: freePort(t)}
-	t.Cleanup(func() {
+	require.NoError(tb, err)
+	modelRoot := testutil.TempDir(tb)
+	require.NoError(tb, os.WriteFile(filepath.Join(modelRoot, Model+".gguf"), inferencetest.GGUF(Model), constants.PermFilePrivate))
+	require.NoError(tb, WriteControl(modelRoot, control))
+	m := Managed{Bin: bin, ModelRoot: modelRoot, Port: freePort(tb)}
+	tb.Cleanup(func() {
 		records, _ := ReadRecords(modelRoot)
 		for _, pid := range recordedPIDs(records) {
 			testutil.KillPID(pid)
@@ -90,18 +90,18 @@ func (m Managed) InferenceConfig() config.InferenceConfig {
 }
 
 // Records returns the records of every fake router started over m's root.
-func (m Managed) Records(t testing.TB) []Record {
-	t.Helper()
+func (m Managed) Records(tb testing.TB) []Record {
+	tb.Helper()
 	records, err := ReadRecords(m.ModelRoot)
-	require.NoError(t, err)
+	require.NoError(tb, err)
 	return records
 }
 
 // RecordedPIDs returns every router and model worker PID recorded over m's
 // root.
-func (m Managed) RecordedPIDs(t testing.TB) []int {
-	t.Helper()
-	return recordedPIDs(m.Records(t))
+func (m Managed) RecordedPIDs(tb testing.TB) []int {
+	tb.Helper()
+	return recordedPIDs(m.Records(tb))
 }
 
 // InferenceConfig is the managed llama.cpp inference config that serves the
@@ -127,12 +127,12 @@ func recordedPIDs(records []Record) []int {
 	return pids
 }
 
-func freePort(t testing.TB) int {
-	t.Helper()
+func freePort(tb testing.TB) int {
+	tb.Helper()
 	for {
 		port, reservation, err := netutil.ReserveTCPPort()
-		require.NoError(t, err)
-		require.NoError(t, reservation.Close())
+		require.NoError(tb, err)
+		require.NoError(tb, reservation.Close())
 		if port != constants.InferenceLlamaCppManagedDefaultPort {
 			return port
 		}

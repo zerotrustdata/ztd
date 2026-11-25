@@ -10,6 +10,7 @@
 package inference
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net"
@@ -26,6 +27,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/zerotrustdata/ztd/internal/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/netutil"
@@ -50,12 +52,20 @@ type llamaCppServerFixture struct {
 // model root holding qwen3.gguf, with the test binary as llama-server.
 func newLlamaCppServerFixture(t *testing.T, control llamaserver.Control) *llamaCppServerFixture {
 	t.Helper()
+	return newTunedLlamaCppServerFixture(t, control, config.LlamaCppTuning{})
+}
+
+// newTunedLlamaCppServerFixture is newLlamaCppServerFixture with the managed
+// config carrying tuning.
+func newTunedLlamaCppServerFixture(t *testing.T, control llamaserver.Control, tuning config.LlamaCppTuning) *llamaCppServerFixture {
+	t.Helper()
 	managed := llamaserver.NewManaged(t, control)
 	logger, logs := testutil.NewBufferLogger(t)
 	runtimeRoot := testutil.TempDir(t)
 	fileSvc, err := fs.NewRuntimeFileService(runtimeRoot, logger)
 	require.NoError(t, err)
 	cfg := managed.InferenceConfig()
+	cfg.LlamaCppTuning = tuning
 	server, err := NewLlamaCppServer(cfg, fileSvc, logger)
 	require.NoError(t, err)
 	provider, err := NewProvider(cfg, server, logger)
@@ -238,6 +248,70 @@ func TestLlamaCppServer_RestartsAfterCrashAndFailsClosedMeanwhile(t *testing.T) 
 	testutil.RequireProcessesGone(t, append([]int{first.PID}, first.Workers...)...)
 }
 
+// restartWait bounds a Restart in these tests: draining, stopping the router,
+// and the new router becoming ready.
+const restartWait = 2 * llamaserver.ReadyWait
+
+func TestLlamaCppServer_RestartWaitsForInFlightConnectionsAndServesANewRouter(t *testing.T) {
+	f := newLlamaCppServerFixture(t, llamaserver.Control{})
+	f.start(t)
+	f.awaitReady(t)
+	_, err := f.generate(t)
+	require.NoError(t, err)
+	first := f.onlyRecord(t)
+
+	inFlight, err := f.server.DialContext(testutil.Context(t), "tcp", "")
+	require.NoError(t, err)
+	restarted := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(testutil.Context(t), restartWait)
+		defer cancel()
+		restarted <- f.server.Restart(ctx)
+	}()
+
+	require.Eventually(t, func() bool {
+		conn, err := f.server.DialContext(testutil.Context(t), "tcp", "")
+		if err == nil {
+			_ = conn.Close()
+		}
+		return errors.Is(err, constants.ErrInferenceBackendUnavailable)
+	}, llamaserver.ReadyWait, constants.InferenceLlamaCppReadyPollInterval/5, "a restart must refuse new connections at once")
+	select {
+	case err := <-restarted:
+		t.Fatalf("Restart returned while a connection was in flight: %v", err)
+	case <-time.After(10 * constants.InferenceLlamaCppReadyPollInterval):
+	}
+	assert.Len(t, f.records(t), 1, "the router must not stop while a connection is in flight")
+
+	require.NoError(t, inFlight.Close())
+	select {
+	case err := <-restarted:
+		require.NoError(t, err)
+	case <-time.After(restartWait):
+		t.Fatal("Restart never returned after the in-flight connection closed")
+	}
+
+	_, err = f.generate(t)
+	require.NoError(t, err, "Restart returns once the new router is ready")
+	records := f.records(t)
+	require.Len(t, records, 2, "exactly one restart")
+	second := records[slices.IndexFunc(records, func(r llamaserver.Record) bool { return r.PID != first.PID })]
+	assert.Equal(t, first.Args, second.Args, "the restart reuses the port, binary, and key file")
+	requireOnlyKeylessProbesRejected(t, second)
+	testutil.RequireProcessesGone(t, append([]int{first.PID}, first.Workers...)...)
+	assert.Contains(t, f.logs.String(), "Managed llama-server restart requested")
+}
+
+func TestLlamaCppServer_RestartFailsClosedBeforeStartAndAfterClose(t *testing.T) {
+	f := newLlamaCppServerFixture(t, llamaserver.Control{})
+	require.ErrorIs(t, f.server.Restart(testutil.Context(t)), constants.ErrInferenceBackendUnavailable)
+	f.start(t)
+	f.awaitReady(t)
+	require.NoError(t, f.server.Close())
+	require.ErrorIs(t, f.server.Restart(testutil.Context(t)), constants.ErrInferenceBackendUnavailable)
+	assert.Len(t, f.records(t), 1)
+}
+
 func TestLlamaCppServer_ChildNeverSeesHostSecretsOrKeyInArgv(t *testing.T) {
 	secrets := []constants.EnvVarKey{constants.EnvVar.TestReexec}
 	for _, name := range []string{"ANTHROPIC_API_KEY", "ZTD_OLLAMA_ENDPOINT", "LLAMA_ARG_HOST", "LLAMA_API_KEY"} {
@@ -267,6 +341,29 @@ func TestLlamaCppServer_ChildNeverSeesHostSecretsOrKeyInArgv(t *testing.T) {
 	assert.Equal(t, uint32(testutil.FileMode(constants.PermFilePrivate, false)), record.KeyFileMod)
 	_, err := os.Stat(keyFile)
 	require.ErrorIs(t, err, os.ErrNotExist, "the key file is removed once the router is ready")
+}
+
+func TestLlamaCppServer_ArgvCarriesTuningFlags(t *testing.T) {
+	tuningFlags := []string{"--ctx-size", "--gpu-layers", "--parallel", "--device"}
+
+	untuned := newLlamaCppServerFixture(t, llamaserver.Control{})
+	untuned.start(t)
+	untuned.awaitReady(t)
+	for _, flag := range tuningFlags {
+		assert.NotContains(t, untuned.onlyRecord(t).Args, flag, "an unset tuning field leaves the llama-server default")
+	}
+	require.NoError(t, untuned.server.Close())
+
+	tuned := newTunedLlamaCppServerFixture(t, llamaserver.Control{}, config.LlamaCppTuning{CtxSize: 65536, GPULayers: constants.LlamaCppGPULayersAll, Parallel: 1, Device: "CUDA0"})
+	tuned.start(t)
+	tuned.awaitReady(t)
+	args := tuned.onlyRecord(t).Args
+	for flag, value := range map[string]string{"--ctx-size": "65536", "--gpu-layers": "all", "--parallel": "1", "--device": "CUDA0"} {
+		at := slices.Index(args, flag)
+		require.GreaterOrEqual(t, at, 0, "argv carries %s", flag)
+		require.Less(t, at+1, len(args))
+		assert.Equal(t, value, args[at+1], flag)
+	}
 }
 
 func TestLlamaCppServer_CloseLeavesNoProcessTree(t *testing.T) {

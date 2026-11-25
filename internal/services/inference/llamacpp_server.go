@@ -48,6 +48,7 @@ type LlamaCppServer struct {
 	bin       string
 	modelRoot string
 	addr      string
+	tuning    []string
 	key       string
 	fileSvc   fs.RuntimeFileService
 	logger    *slog.Logger
@@ -61,6 +62,22 @@ type LlamaCppServer struct {
 	cancel  context.CancelFunc
 	scratch string
 	wg      sync.WaitGroup
+	// generation counts the routers that became ready; Restart waits for it
+	// to pass the generation it replaced.
+	generation int
+	// conns counts connections DialContext handed out and not yet closed.
+	conns int
+	// idle, when set, is closed once conns reaches zero.
+	idle chan struct{}
+	// restarting closes the dial gate while Restart drains and replaces the
+	// router.
+	restarting bool
+	// restartReq carries a restart to the supervisor while a ready router
+	// serves; done is closed by Close.
+	restartReq chan struct{}
+	done       chan struct{}
+	// restartMu serializes Restart calls.
+	restartMu sync.Mutex
 }
 
 // NewLlamaCppServer validates a managed llama.cpp config and creates the
@@ -80,6 +97,9 @@ func NewLlamaCppServer(cfg config.InferenceConfig, fileSvc fs.RuntimeFileService
 	case logger == nil:
 		return nil, fmt.Errorf("llamacpp_server: logger: %w", constants.ErrMissingRequiredField)
 	}
+	if err := cfg.LlamaCppTuning.Validate(); err != nil {
+		return nil, fmt.Errorf("llamacpp_server: %w", err)
+	}
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
 		return nil, fmt.Errorf("llamacpp_server: generate key: %w", err)
@@ -88,13 +108,16 @@ func NewLlamaCppServer(cfg config.InferenceConfig, fileSvc fs.RuntimeFileService
 	probeTransport.Proxy = nil
 	probeTransport.DisableKeepAlives = true
 	return &LlamaCppServer{
-		bin:       cfg.LlamaCppServerBin,
-		modelRoot: cfg.LlamaCppModelRoot,
-		addr:      net.JoinHostPort(constants.LocalhostIP, strconv.Itoa(cfg.LlamaCppPort)),
-		key:       hex.EncodeToString(key),
-		fileSvc:   fileSvc,
-		logger:    logger,
-		probe:     &http.Client{Timeout: constants.InferenceLlamaCppProbeTimeout, Transport: probeTransport},
+		bin:        cfg.LlamaCppServerBin,
+		modelRoot:  cfg.LlamaCppModelRoot,
+		addr:       net.JoinHostPort(constants.LocalhostIP, strconv.Itoa(cfg.LlamaCppPort)),
+		tuning:     cfg.LlamaCppTuning.ServerArgs(),
+		key:        hex.EncodeToString(key),
+		fileSvc:    fileSvc,
+		logger:     logger,
+		probe:      &http.Client{Timeout: constants.InferenceLlamaCppProbeTimeout, Transport: probeTransport},
+		restartReq: make(chan struct{}),
+		done:       make(chan struct{}),
 	}, nil
 }
 
@@ -107,16 +130,114 @@ func (s *LlamaCppServer) Headers() http.Header {
 }
 
 // DialContext connects to the router, and only while the current child is
-// ready. Otherwise it fails closed with ErrInferenceBackendUnavailable. The
-// requested address is ignored: a managed client reaches only this router.
+// ready and no Restart is under way. Otherwise it fails closed with
+// ErrInferenceBackendUnavailable. The requested address is ignored: a managed
+// client reaches only this router. Every connection it returns is counted
+// until it is closed, so Restart can wait for in-flight requests.
 func (s *LlamaCppServer) DialContext(ctx context.Context, network, _ string) (net.Conn, error) {
 	s.mu.Lock()
-	ready := s.ready
-	s.mu.Unlock()
-	if !ready {
+	if !s.ready || s.restarting {
+		s.mu.Unlock()
 		return nil, fmt.Errorf("llamacpp_server: router not ready: %w", constants.ErrInferenceBackendUnavailable)
 	}
-	return s.dialer.DialContext(ctx, network, s.addr)
+	s.conns++
+	s.mu.Unlock()
+	conn, err := s.dialer.DialContext(ctx, network, s.addr)
+	if err != nil {
+		s.releaseConn()
+		return nil, err
+	}
+	return &llamaCppConn{Conn: conn, release: s.releaseConn}, nil
+}
+
+// releaseConn uncounts one connection and wakes a Restart waiting for none.
+func (s *LlamaCppServer) releaseConn() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.conns--
+	if s.conns == 0 && s.idle != nil {
+		close(s.idle)
+		s.idle = nil
+	}
+}
+
+// llamaCppConn is a router connection counted until its first Close.
+type llamaCppConn struct {
+	net.Conn
+	once    sync.Once
+	release func()
+}
+
+func (c *llamaCppConn) Close() error {
+	err := c.Conn.Close()
+	c.once.Do(c.release)
+	return err
+}
+
+// Restart replaces a serving router with a new one, so it registers models
+// added to the model root since it started. It closes the dial gate at once
+// (new requests fail closed with ErrInferenceBackendUnavailable), waits until
+// every connection DialContext handed out is closed, has the supervisor stop
+// the router and start the next one without backoff, and returns once that
+// router is ready. ctx bounds every wait; on its expiry the gate reopens for
+// whichever router is ready. It fails closed before Start and after Close.
+func (s *LlamaCppServer) Restart(ctx context.Context) error {
+	s.restartMu.Lock()
+	defer s.restartMu.Unlock()
+	s.mu.Lock()
+	if !s.started || s.closed {
+		s.mu.Unlock()
+		return fmt.Errorf("llamacpp_server: restart: not running: %w", constants.ErrInferenceBackendUnavailable)
+	}
+	s.restarting = true
+	replaced := s.generation
+	var idle chan struct{}
+	if s.conns > 0 {
+		idle = make(chan struct{})
+		s.idle = idle
+	}
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.restarting = false
+		s.idle = nil
+		s.mu.Unlock()
+	}()
+	s.logger.Info("Managed llama-server restart requested")
+
+	if idle != nil {
+		select {
+		case <-idle:
+		case <-s.done:
+			return fmt.Errorf("llamacpp_server: restart: drain connections: closed: %w", constants.ErrInferenceBackendUnavailable)
+		case <-ctx.Done():
+			return fmt.Errorf("llamacpp_server: restart: drain connections: %w: %w", constants.ErrInferenceBackendUnavailable, ctx.Err())
+		}
+	}
+	select {
+	case s.restartReq <- struct{}{}:
+	case <-s.done:
+		return fmt.Errorf("llamacpp_server: restart: closed: %w", constants.ErrInferenceBackendUnavailable)
+	case <-ctx.Done():
+		return fmt.Errorf("llamacpp_server: restart: no serving router: %w: %w", constants.ErrInferenceBackendUnavailable, ctx.Err())
+	}
+	ticker := time.NewTicker(constants.InferenceLlamaCppReadyPollInterval)
+	defer ticker.Stop()
+	for {
+		s.mu.Lock()
+		replacedReady := s.ready && s.generation > replaced
+		s.mu.Unlock()
+		if replacedReady {
+			return nil
+		}
+		select {
+		case <-ticker.C:
+		case <-s.done:
+			return fmt.Errorf("llamacpp_server: restart: await new router: closed: %w", constants.ErrInferenceBackendUnavailable)
+		case <-ctx.Done():
+			return fmt.Errorf("llamacpp_server: restart: await new router: %w: %w", constants.ErrInferenceBackendUnavailable, ctx.Err())
+		}
+	}
 }
 
 // backendOptions are the LlamaCppBackend options of a managed provider.
@@ -158,6 +279,7 @@ func (s *LlamaCppServer) Close() error {
 	s.closed = true
 	s.ready = false
 	cancel := s.cancel
+	close(s.done)
 	s.mu.Unlock()
 	if cancel != nil {
 		cancel()
@@ -172,9 +294,10 @@ func (s *LlamaCppServer) Close() error {
 	return nil
 }
 
-func (s *LlamaCppServer) setReady(ready bool) {
+// clearReady closes the dial gate until the next router becomes ready.
+func (s *LlamaCppServer) clearReady() {
 	s.mu.Lock()
-	s.ready = ready
+	s.ready = false
 	s.mu.Unlock()
 }
 
@@ -183,9 +306,14 @@ func (s *LlamaCppServer) setReady(ready bool) {
 func (s *LlamaCppServer) supervise(ctx context.Context) {
 	var backoff time.Duration
 	for restarts := 0; ; restarts++ {
-		readyFor, err := s.runOnce(ctx, restarts)
+		readyFor, requested, err := s.runOnce(ctx, restarts)
 		if ctx.Err() != nil {
 			return
+		}
+		if requested {
+			// A requested restart replaces a healthy router: no backoff.
+			backoff = 0
+			continue
 		}
 		if err != nil {
 			s.logger.Warn("Managed llama-server did not start", slog.Int("restart_count", restarts), logging.ErrorKind(err))
@@ -222,12 +350,13 @@ type llamaCppSpawn struct {
 }
 
 // runOnce spawns one router, waits for it to become ready, serves until it
-// exits or ctx is cancelled, and leaves no process from its tree running. It
-// returns how long the router was ready.
-func (s *LlamaCppServer) runOnce(ctx context.Context, restarts int) (time.Duration, error) {
+// exits, Restart asks for a new one, or ctx is cancelled, and leaves no
+// process from its tree running. It returns how long the router was ready and
+// whether Restart stopped it.
+func (s *LlamaCppServer) runOnce(ctx context.Context, restarts int) (time.Duration, bool, error) {
 	child, err := s.spawn(ctx)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	pid := child.cmd.Process.Pid
 	s.logger.Info("Managed llama-server started", slog.Int("pid", pid), slog.Int("restart_count", restarts))
@@ -237,7 +366,7 @@ func (s *LlamaCppServer) runOnce(ctx context.Context, restarts int) (time.Durati
 	cause, exited, exitErr := s.awaitReady(ctx, child)
 	if ctx.Err() != nil {
 		s.stop(child, exited)
-		return 0, nil
+		return 0, false, nil
 	}
 	if cause != "" {
 		s.logger.Warn("Managed llama-server not ready", slog.Int("pid", pid), slog.String("exit_cause", string(cause)), slog.Int("restart_count", restarts))
@@ -245,29 +374,38 @@ func (s *LlamaCppServer) runOnce(ctx context.Context, restarts int) (time.Durati
 			_ = child.tree.Kill()
 			<-child.waitCh
 		}
-		return 0, nil
+		return 0, false, nil
 	}
 	if exited {
 		s.reap(child)
 		s.logExit(child, pid, restarts, exitErr)
-		return 0, nil
+		return 0, false, nil
 	}
 
 	readyAt := time.Now()
 	s.removeKeyFile(child)
-	s.setReady(true)
+	s.mu.Lock()
+	s.ready = true
+	s.generation++
+	s.mu.Unlock()
 	s.logger.Info("Managed llama-server ready", slog.Int("pid", pid), slog.Int64("ready_ms", readyAt.Sub(spawnedAt).Milliseconds()), slog.String("compute_backend", string(child.stderr.compute())))
 
+	requested := false
 	select {
 	case err := <-child.waitCh:
-		s.setReady(false)
+		s.clearReady()
 		s.reap(child)
 		s.logExit(child, pid, restarts, err)
+	case <-s.restartReq:
+		requested = true
+		s.clearReady()
+		s.stop(child, false)
+		s.logger.Info("Managed llama-server stopped for restart", slog.Int("pid", pid), slog.Int("restart_count", restarts))
 	case <-ctx.Done():
-		s.setReady(false)
+		s.clearReady()
 		s.stop(child, false)
 	}
-	return time.Since(readyAt), nil
+	return time.Since(readyAt), requested, nil
 }
 
 // spawn writes a fresh key file and starts the router in its own tree.
@@ -287,13 +425,16 @@ func (s *LlamaCppServer) spawn(ctx context.Context) (*llamaCppSpawn, error) {
 		return nil, fmt.Errorf("llamacpp_server: write key file: %w", err)
 	}
 	host, port, _ := net.SplitHostPort(s.addr)
-	cmd := exec.Command(s.bin, //nolint:gosec // the binary is resolved once at config load from an operator flag or PATH
+	// The router passes its argv to every model worker, so the tuning applies
+	// to each loaded model.
+	args := append([]string{
 		"--models-dir", s.modelRoot,
 		"--host", host,
 		"--port", port,
 		"--jinja",
 		"--api-key-file", s.fileSvc.Resolve(keyFile),
-	)
+	}, s.tuning...)
+	cmd := exec.Command(s.bin, args...) //nolint:gosec // the binary is resolved once at config load from an operator flag or PATH; the tuning is validated typed config
 	cmd.Env = llamaCppServerChildEnv(os.Environ(), runtime.GOOS)
 	// stderr is a pipe the supervisor owns: model workers inherit it, so an
 	// exec-managed copy would make Wait block until every worker exits.
@@ -420,7 +561,7 @@ func (s *LlamaCppServer) reap(child *llamaCppSpawn) {
 }
 
 func (s *LlamaCppServer) reapOnce(child *llamaCppSpawn) {
-	s.setReady(false)
+	s.clearReady()
 	_ = child.tree.Kill()
 	deadline := time.Now().Add(constants.InferenceLlamaCppStopGrace)
 	for child.tree.Exists() && time.Now().Before(deadline) {

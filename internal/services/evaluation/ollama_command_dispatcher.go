@@ -103,6 +103,12 @@ func (d *GovernedOllamaModelCommandDispatcher) DispatchOllamaModelCommand(ctx co
 			return nil, fmt.Errorf("evaluation: Ollama model command dispatch: decode copy result: %w", err)
 		}
 		result.CopyResult = copyResult
+	case constants.ActionTypeLlamaCppModelStage:
+		stageResult := &operatorv1.LlamaCppModelStageResult{}
+		if err := proto.Unmarshal(resultPayload, stageResult); err != nil {
+			return nil, fmt.Errorf("evaluation: Ollama model command dispatch: decode stage result: %w", err)
+		}
+		result.StageResult = stageResult
 	default:
 		return nil, fmt.Errorf("evaluation: Ollama model command dispatch: %w: %s", constants.ErrTxUnknownActionType, actionType)
 	}

@@ -73,10 +73,10 @@ func (s DataFleetSelection) Empty() bool {
 // ResolveCampaignOperatorTopology resolves the Inference role and the Data
 // fleet from the operator registry. inferenceSessionID pins the Inference
 // session when set; otherwise SelectInferenceOperator's default applies. The
-// Inference Operator must serve every class in hostedClasses
-// (HostedProviderClasses). Anchors are not bound.
-func ResolveCampaignOperatorTopology(operators []*operatorv1.OperatorDocument, inferenceSessionID string, fleet DataFleetSelection, hostedClasses []string) (CampaignOperatorTopology, error) {
-	inference, err := SelectInferenceOperator(operators, inferenceSessionID, hostedClasses)
+// Inference Operator must serve every class in providerClasses
+// (ProviderClasses). Anchors are not bound.
+func ResolveCampaignOperatorTopology(operators []*operatorv1.OperatorDocument, inferenceSessionID string, fleet DataFleetSelection, providerClasses []string) (CampaignOperatorTopology, error) {
+	inference, err := SelectInferenceOperator(operators, inferenceSessionID, providerClasses)
 	if err != nil {
 		return CampaignOperatorTopology{}, fmt.Errorf("evaluation: resolve operator topology: %w", err)
 	}

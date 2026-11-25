@@ -77,24 +77,25 @@ func inferenceOperatorStatus(op *operatorv1.OperatorDocument) InferenceOperatorS
 }
 
 // SelectInferenceOperator resolves an active inference-capable Operator that
-// serves every class in hostedClasses, giving embedded precedence. An explicit
-// session must belong to an eligible Operator that serves them.
-func SelectInferenceOperator(operators []*operatorv1.OperatorDocument, sessionID string, hostedClasses []string) (*InferenceOperatorStatus, error) {
-	return SelectInferenceOperatorForHardware(operators, sessionID, "", hostedClasses)
+// serves every class in providerClasses, giving embedded precedence. An
+// explicit session must belong to an eligible Operator that serves them.
+func SelectInferenceOperator(operators []*operatorv1.OperatorDocument, sessionID string, providerClasses []string) (*InferenceOperatorStatus, error) {
+	return SelectInferenceOperatorForHardware(operators, sessionID, "", providerClasses)
 }
 
 // SelectInferenceOperatorForHardware resolves an inference operator using the
 // exact OperatorDocument system fingerprint when one is available. Only an
-// Operator whose enrolled runtime config lists every class in hostedClasses
-// is selectable: one Inference Operator serves every model a campaign names,
-// local and hosted. A pinned session that lacks a class fails with
-// ErrInferenceOperatorNotCapable, and no serving Operator with
+// Operator that serves every class in providerClasses is selectable: its
+// configured local provider is each local class, and its enrolled hosted
+// providers list each hosted class. One Inference Operator serves every model
+// a campaign names, local and hosted. A pinned session that lacks a class
+// fails with ErrInferenceOperatorNotCapable, and no serving Operator with
 // ErrInferenceOperatorNotFound; both name the missing classes.
 func SelectInferenceOperatorForHardware(
 	operators []*operatorv1.OperatorDocument,
 	sessionID string,
 	systemFingerprint string,
-	hostedClasses []string,
+	providerClasses []string,
 ) (*InferenceOperatorStatus, error) {
 	var eligible []*operatorv1.OperatorDocument
 	for _, op := range operators {
@@ -106,8 +107,8 @@ func SelectInferenceOperatorForHardware(
 	if sessionID != "" {
 		for _, op := range matches {
 			if op.GetOperatorSessionId() == sessionID {
-				if missing := missingHostedProviders(op, hostedClasses); len(missing) > 0 {
-					return nil, fmt.Errorf("%w: session %s does not serve hosted providers %s", constants.ErrInferenceOperatorNotCapable, sessionID, strings.Join(missing, ", "))
+				if missing := missingProviderClasses(op, providerClasses); len(missing) > 0 {
+					return nil, fmt.Errorf("%w: session %s does not serve providers %s", constants.ErrInferenceOperatorNotCapable, sessionID, strings.Join(missing, ", "))
 				}
 				selected := inferenceOperatorStatus(op)
 				return &selected, nil
@@ -118,12 +119,12 @@ func SelectInferenceOperatorForHardware(
 
 	serving := make([]*operatorv1.OperatorDocument, 0, len(matches))
 	for _, op := range matches {
-		if len(missingHostedProviders(op, hostedClasses)) == 0 {
+		if len(missingProviderClasses(op, providerClasses)) == 0 {
 			serving = append(serving, op)
 		}
 	}
 	if len(serving) == 0 && len(matches) > 0 {
-		return nil, fmt.Errorf("%w: no active Inference Operator serves hosted providers %s", constants.ErrInferenceOperatorNotFound, strings.Join(hostedClasses, ", "))
+		return nil, fmt.Errorf("%w: no active Inference Operator serves providers %s", constants.ErrInferenceOperatorNotFound, strings.Join(providerClasses, ", "))
 	}
 	matches = operatorcapability.PreferEmbedded(serving)
 	switch len(matches) {
@@ -141,35 +142,53 @@ func SelectInferenceOperatorForHardware(
 	}
 }
 
-// missingHostedProviders returns the classes in hostedClasses that op's
-// enrolled runtime config does not list, in hostedClasses order.
-func missingHostedProviders(op *operatorv1.OperatorDocument, hostedClasses []string) []string {
+// missingProviderClasses returns the classes in providerClasses that op does
+// not serve, in providerClasses order: a local class other than op's
+// configured local provider, or a hosted class its enrolled runtime config
+// does not list.
+func missingProviderClasses(op *operatorv1.OperatorDocument, providerClasses []string) []string {
+	local, _ := operatorcapability.InferenceProvider(op.GetRuntimeConfig())
 	var missing []string
-	for _, class := range hostedClasses {
-		if !slices.Contains(op.GetRuntimeConfig().GetInferenceHostedProviders(), class) {
+	for _, class := range providerClasses {
+		served := class == local
+		if !constants.IsLocalInferenceProvider(class) {
+			served = slices.Contains(op.GetRuntimeConfig().GetInferenceHostedProviders(), class)
+		}
+		if !served {
 			missing = append(missing, class)
 		}
 	}
 	return missing
 }
 
-// RequireOllamaInferenceOperator fails closed with
-// constants.ErrInferenceProviderOllamaRequired unless the exact Inference Operator
-// session serves Ollama, the only provider with model pull and copy. The Operator
-// pulls through its own configured provider, so no endpoint travels with the
-// command.
-func RequireOllamaInferenceOperator(operators []*operatorv1.OperatorDocument, inferenceSessionID string) error {
+// ModelPullProvider returns the local provider class `eval models pull`
+// stages onto through the exact Inference Operator session: ollama, which
+// pulls by tag, or llamacpp, which stages pinned GGUF files. A llama.cpp
+// Operator must run a managed runtime, whose router it can restart to serve a
+// staged model; otherwise it fails closed with
+// constants.ErrModelStageManagedRuntimeRequired. The Operator stages through
+// its own configured provider, so no endpoint travels with the command.
+func ModelPullProvider(operators []*operatorv1.OperatorDocument, inferenceSessionID string) (string, error) {
 	if inferenceSessionID == "" {
-		return fmt.Errorf("evaluation: require Ollama inference operator: %w", constants.ErrMissingRequiredField)
+		return "", fmt.Errorf("evaluation: model pull provider: %w", constants.ErrMissingRequiredField)
 	}
 	selected, err := SelectInferenceOperator(operators, inferenceSessionID, nil)
 	if err != nil {
-		return fmt.Errorf("evaluation: require Ollama inference operator: %w", err)
+		return "", fmt.Errorf("evaluation: model pull provider: %w", err)
 	}
-	if selected.Provider != constants.InferenceProviderOllama {
-		return fmt.Errorf("evaluation: require Ollama inference operator: session %s serves %s: %w", inferenceSessionID, selected.Provider, constants.ErrInferenceProviderOllamaRequired)
+	switch selected.Provider {
+	case constants.InferenceProviderOllama:
+		return selected.Provider, nil
+	case constants.InferenceProviderLlamaCpp:
+		for _, op := range operators {
+			if op.GetOperatorSessionId() == inferenceSessionID && op.GetRuntimeConfig().GetInferenceLlamacppManaged() {
+				return selected.Provider, nil
+			}
+		}
+		return "", fmt.Errorf("evaluation: model pull provider: session %s: %w", inferenceSessionID, constants.ErrModelStageManagedRuntimeRequired)
+	default:
+		return "", fmt.Errorf("evaluation: model pull provider: session %s serves %q: %w", inferenceSessionID, selected.Provider, constants.ErrInferenceProviderInvalid)
 	}
-	return nil
 }
 
 // GovernedInferenceDispatcher submits governed inference through the exact

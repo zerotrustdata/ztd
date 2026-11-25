@@ -87,6 +87,8 @@ func typedPayload(t *testing.T, actionType constants.ActionType) []byte {
 		msg = &operatorv1.OllamaModelPullRequested{ExecutionId: "exec-1", ModelTag: "qwen3:0.6b"}
 	case constants.ActionTypeOllamaModelCopy:
 		msg = &operatorv1.OllamaModelCopyRequested{ExecutionId: "exec-1", Source: "qwen3:0.6b", Destination: "alias:1b"}
+	case constants.ActionTypeLlamaCppModelStage:
+		msg = validLlamaCppModelStage()
 	case constants.ActionTypeFetchLogs:
 		msg = &operatorv1.FetchLogsRequested{ExecutionId: "exec-1"}
 	case constants.ActionTypeFetchHistory:

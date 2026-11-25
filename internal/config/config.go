@@ -67,6 +67,7 @@ type LoadOptions struct {
 	InferenceLlamaCppManaged     bool
 	InferenceLlamaCppServerBin   string
 	InferenceLlamaCppPort        int
+	InferenceLlamaCppTuning      LlamaCppTuning
 	InferenceKeepAlive           string
 	InferenceAllowHostedDecision bool
 	InferenceDecisionModels      []string
@@ -215,6 +216,9 @@ type InferenceConfig struct {
 	// LlamaCppPort is the managed router's loopback port. Set only when
 	// LlamaCppManaged.
 	LlamaCppPort int
+	// LlamaCppTuning is the managed router's typed llama-server tuning, passed
+	// to the router as argv. Set only when LlamaCppManaged.
+	LlamaCppTuning LlamaCppTuning
 
 	// KeepAlive is the provider keep-alive passed per request. Default "-1"
 	// keeps each requested model resident on the provider. A llama.cpp
@@ -364,6 +368,7 @@ type GatewayOptions struct {
 	InferenceLlamaCppManaged             bool
 	InferenceLlamaCppServerBin           string
 	InferenceLlamaCppPort                int
+	InferenceLlamaCppTuning              LlamaCppTuning
 	InferenceKeepAlive                   string
 	InferenceAllowHostedDecision         bool
 	InferenceDecisionModels              []string
@@ -497,7 +502,7 @@ func LoadGateway(opts GatewayOptions) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	inference, err := newInferenceConfig(capabilities.Has(constants.OperatorCapabilityInference), LoadOptions{InferenceOllamaEndpoint: opts.InferenceOllamaEndpoint, InferenceLlamaCppEndpoint: opts.InferenceLlamaCppEndpoint, InferenceLlamaCppModelRoot: opts.InferenceLlamaCppModelRoot, InferenceLlamaCppManaged: opts.InferenceLlamaCppManaged, InferenceLlamaCppServerBin: opts.InferenceLlamaCppServerBin, InferenceLlamaCppPort: opts.InferenceLlamaCppPort, InferenceKeepAlive: opts.InferenceKeepAlive, InferenceAllowHostedDecision: opts.InferenceAllowHostedDecision, InferenceDecisionModels: opts.InferenceDecisionModels, InferenceDecisionOnly: opts.InferenceDecisionOnly, HTTPPort: opts.HTTPPort, HTTPSPort: opts.HTTPSPort})
+	inference, err := newInferenceConfig(capabilities.Has(constants.OperatorCapabilityInference), LoadOptions{InferenceOllamaEndpoint: opts.InferenceOllamaEndpoint, InferenceLlamaCppEndpoint: opts.InferenceLlamaCppEndpoint, InferenceLlamaCppModelRoot: opts.InferenceLlamaCppModelRoot, InferenceLlamaCppManaged: opts.InferenceLlamaCppManaged, InferenceLlamaCppServerBin: opts.InferenceLlamaCppServerBin, InferenceLlamaCppPort: opts.InferenceLlamaCppPort, InferenceLlamaCppTuning: opts.InferenceLlamaCppTuning, InferenceKeepAlive: opts.InferenceKeepAlive, InferenceAllowHostedDecision: opts.InferenceAllowHostedDecision, InferenceDecisionModels: opts.InferenceDecisionModels, InferenceDecisionOnly: opts.InferenceDecisionOnly, HTTPPort: opts.HTTPPort, HTTPSPort: opts.HTTPSPort})
 	if err != nil {
 		return nil, err
 	}
@@ -788,7 +793,7 @@ func newInferenceConfig(enabled bool, opts LoadOptions) (InferenceConfig, error)
 	// a managed flag on an Operator without the capability is a mistake, not a
 	// no-op.
 	serverBin := strings.TrimSpace(opts.InferenceLlamaCppServerBin)
-	if !opts.InferenceLlamaCppManaged && (serverBin != "" || opts.InferenceLlamaCppPort != 0) {
+	if !opts.InferenceLlamaCppManaged && (serverBin != "" || opts.InferenceLlamaCppPort != 0 || !opts.InferenceLlamaCppTuning.IsZero()) {
 		return InferenceConfig{}, constants.ErrInferenceLlamaCppManagedFlagRequired
 	}
 	if opts.InferenceLlamaCppManaged {
@@ -837,6 +842,9 @@ func newManagedLlamaCppConfig(cfg InferenceConfig, enabled bool, serverBin strin
 	if err := validateManagedLlamaCppPort(port, httpPortOrDefault(opts.HTTPPort), httpsPortOrDefault(opts.HTTPSPort)); err != nil {
 		return InferenceConfig{}, err
 	}
+	if err := opts.InferenceLlamaCppTuning.Validate(); err != nil {
+		return InferenceConfig{}, err
+	}
 	bin, err := resolveLlamaCppServerBin(serverBin)
 	if err != nil {
 		return InferenceConfig{}, err
@@ -845,6 +853,7 @@ func newManagedLlamaCppConfig(cfg InferenceConfig, enabled bool, serverBin strin
 	cfg.LlamaCppManaged = true
 	cfg.LlamaCppServerBin = bin
 	cfg.LlamaCppPort = port
+	cfg.LlamaCppTuning = opts.InferenceLlamaCppTuning
 	cfg.LlamaCppEndpoint = "http://" + net.JoinHostPort(constants.LocalhostIP, strconv.Itoa(port))
 	return cfg, nil
 }

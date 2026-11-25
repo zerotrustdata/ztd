@@ -543,6 +543,7 @@ Examples:
 
 func modelsFreezeCmd(deps nativeEvalDeps) *cobra.Command {
 	var probeCapabilities bool
+	var localProvider string
 	cmd := &cobra.Command{
 		Use:   "freeze",
 		Short: "Freeze the live provider inventory into the registry",
@@ -564,8 +565,13 @@ lists fails the freeze.`,
 				return fmt.Errorf("evaluation: models freeze: %w", err)
 			}
 			// The Inference Operator re-reads every hosted model the registry
-			// keeps, so it must serve each of their classes.
-			env, err := resolveGovernedModelMaintenance(cmd, deps, evaluation.HostedProviderClasses(registry.Variants, nil))
+			// keeps, so it must serve each of their classes, and the local
+			// provider --provider names.
+			classes, err := maintenanceProviderClasses(localProvider, registry.Variants)
+			if err != nil {
+				return fmt.Errorf("evaluation: models freeze: %w", err)
+			}
+			env, err := resolveGovernedModelMaintenance(cmd, deps, classes)
 			if err != nil {
 				return fmt.Errorf("evaluation: models freeze: %w", err)
 			}
@@ -606,6 +612,7 @@ lists fails the freeze.`,
 		},
 	}
 	cmd.Flags().BoolVar(&probeCapabilities, "probe-capabilities", false, "Run bounded non-scored capability probes for each discovered model")
+	cmd.Flags().StringVar(&localProvider, "provider", "", modelProviderFlagUsage)
 	return cmd
 }
 
@@ -711,7 +718,7 @@ func modelsDiffCmd(deps nativeEvalDeps) *cobra.Command {
 			}
 			// The frozen registry's hosted classes must be served; a catalog-only
 			// hosted model with no serving Operator shows as a difference.
-			env, err := resolveGovernedModelMaintenance(cmd, deps, evaluation.HostedProviderClasses(registryVariants, nil))
+			env, err := resolveGovernedModelMaintenance(cmd, deps, evaluation.ProviderClasses(registryVariants, nil))
 			if err != nil {
 				return fmt.Errorf("evaluation: models diff: %w", err)
 			}

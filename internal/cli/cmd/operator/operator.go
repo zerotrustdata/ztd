@@ -28,6 +28,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/cli/output"
 	"github.com/zerotrustdata/ztd/internal/cli/serve"
 	"github.com/zerotrustdata/ztd/internal/cli/stream"
+	coreconfig "github.com/zerotrustdata/ztd/internal/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
@@ -214,6 +215,7 @@ func operatorStartCmdWithConfig(
 	var inferenceLlamaCppManaged bool
 	var inferenceLlamaCppServerBin string
 	var inferenceLlamaCppPort int
+	var inferenceLlamaCppTuning coreconfig.LlamaCppTuning
 	var inferenceKeepAlive string
 	var inferenceAllowHostedDecision bool
 	var inferenceDecisionModels []string
@@ -267,6 +269,7 @@ The first start that creates a master key prints a recovery key once and stores 
 				InferenceLlamaCppManaged:     inferenceLlamaCppManaged,
 				InferenceLlamaCppServerBin:   inferenceLlamaCppServerBin,
 				InferenceLlamaCppPort:        inferenceLlamaCppPort,
+				InferenceLlamaCppTuning:      inferenceLlamaCppTuning,
 				InferenceAllowHostedDecision: inferenceAllowHostedDecision,
 				InferenceDecisionModels:      inferenceDecisionModels, InferenceDecisionOnly: inferenceDecisionOnly,
 				InferenceKeepAlive:         inferenceKeepAlive,
@@ -316,6 +319,7 @@ The first start that creates a master key prints a recovery key once and stores 
 	cmd.Flags().BoolVar(&inferenceLlamaCppManaged, "inference-llamacpp-managed", false, "Supervise a loopback llama-server router over --inference-llamacpp-model-root; selects the llama.cpp provider")
 	cmd.Flags().StringVar(&inferenceLlamaCppServerBin, "inference-llamacpp-server-bin", "", "llama-server executable for --inference-llamacpp-managed (default: llama-server on PATH)")
 	cmd.Flags().IntVar(&inferenceLlamaCppPort, "inference-llamacpp-port", 0, fmt.Sprintf("Loopback port of the managed llama-server router (default: %d with --inference-llamacpp-managed)", constants.InferenceLlamaCppManagedDefaultPort))
+	config.RegisterLlamaCppTuningFlags(cmd.Flags(), &inferenceLlamaCppTuning)
 	cmd.Flags().StringSliceVar(&inferenceDecisionModels, "decision-model", nil, "Decision models this Operator is provisioned to serve (repeat or comma-separate)")
 	cmd.Flags().BoolVar(&inferenceDecisionOnly, "decision-only", false, "Reserve this Inference Operator for decisions and exclude it from campaign/chat routing")
 	cmd.Flags().BoolVar(&inferenceAllowHostedDecision, "allow-hosted-decision", false, "Allow decision requests to use hosted Jev with the runtime vault credential")
