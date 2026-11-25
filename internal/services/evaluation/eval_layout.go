@@ -128,7 +128,7 @@ func (l evalLayout) assignmentResultPath(runID, assignmentID string) string {
 }
 
 func (l evalLayout) assignmentAgentTracePath(runID, assignmentID string) string {
-	return path.Join(l.assignmentsDir(runID), assignmentID+"-agent-trace"+constants.FileExtJSON)
+	return path.Join(l.assignmentsDir(runID), assignmentID+constants.EvaluationAssignmentAgentTraceSuffix)
 }
 
 func (l evalLayout) runStatePath(runID string) string {

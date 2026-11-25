@@ -772,6 +772,11 @@ const (
 	EvaluationModelSummariesJSONLFilename         = "model_summaries.jsonl"
 	EvaluationAssignmentsCSVFilename              = "assignments.csv"
 	EvaluationModelSummariesCSVFilename           = "model_summaries.csv"
+	EvaluationAssignmentAgentTraceSuffix          = "-agent-trace" + FileExtJSON
+	EvaluationQueryConversationsJSONLFilename     = "conversations.jsonl"
+	EvaluationQueryManifestJSONLFilename          = "manifest.jsonl"
+	EvaluationQueryManifestCSVFilename            = "manifest.csv"
+	EvaluationQuerySummaryJSONFilename            = "summary.json"
 	ConformanceRecordFilename                     = "conformance-record.json" // canonical protojson
 	ConformanceRecordDigestFilename               = "conformance-record.sha256"
 	ConformanceVerdictSetFilename                 = "conformance-verdicts.json" // canonical protojson

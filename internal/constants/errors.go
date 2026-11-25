@@ -1626,6 +1626,8 @@ var (
 	ErrEvaluationWorkspaceUnavailable        = errors.New("evaluation: scenario workspace is unavailable on the bound Data Operator")
 	ErrEvaluationWorkspaceSeedPathRejected   = errors.New("evaluation: workspace seed path is not an attempt workspace file under the Operator working directory")
 	ErrEvaluationHeldContextUnavailable      = errors.New("evaluation: the previous repetition's investigation cannot be held into this repetition")
+	ErrEvaluationQueryExportDirInvalid       = errors.New("evaluation: query export destination must be outside the runtime directory")
+	ErrEvaluationConversationInvalid         = errors.New("evaluation: curated conversation violates strict alternation or schema rules")
 	ErrTribunalAnswerInvalid                 = errors.New("tribunal: answer is not a valid structured answer")
 	ErrTribunalInferenceFailed               = errors.New("tribunal: member inference failed")
 	ErrTribunalTemplateInvalid               = errors.New("tribunal: member inference template sets a Gateway-owned field")

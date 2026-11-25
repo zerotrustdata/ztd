@@ -103,6 +103,9 @@ func TestEvalCmdWithConfig_FileSvcFactoryError(t *testing.T) {
 		// backup
 		{name: "backup", args: []string{"backup", "--output-dir", "out"}},
 		{name: "restore", args: []string{"restore", "snapshot-dir"}},
+
+		// query
+		{name: "query", args: []string{"query"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
