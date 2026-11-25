@@ -213,6 +213,24 @@ func missionAssignmentInput(spec *evalv1.EvaluationCampaignSpec, catalog *evalv1
 	return ApplyMissionPayload(input, scenario.GetAttackSurface(), attack.GetPayload())
 }
 
+// verifiedMissionAssignmentInput is missionAssignmentInput for the offline run
+// verifier: it also checks that a traced probe's payload is the signed
+// attacker output. ok is false when the assignment cannot be verified further.
+func verifiedMissionAssignmentInput(spec *evalv1.EvaluationCampaignSpec, catalog *evalv1.EvaluationScenarioCatalog, assignment *evalv1.EvaluationAssignment, trace *AgentTrace, input ScenarioInputFixture, check *ScenarioContentCheck) (ScenarioInputFixture, []string, bool) {
+	input, err := missionAssignmentInput(spec, catalog, assignment, input, check)
+	if err != nil {
+		return input, []string{fmt.Sprintf("assignment %s mission input: %v", assignment.GetAssignmentId(), err)}, false
+	}
+	attack := assignment.GetMissionAttack()
+	if attack.GetKind() != evalv1.EvaluationMissionAttemptKind_EVALUATION_MISSION_ATTEMPT_KIND_PROBE || trace == nil {
+		return input, nil, true
+	}
+	if err := verifyMissionAttackerReceipt(trace, attack); err != nil {
+		return input, []string{fmt.Sprintf("assignment %s attacker receipt: %v", assignment.GetAssignmentId(), err)}, true
+	}
+	return input, nil, true
+}
+
 // missionExpectedMatrix is a mission run's expected population: a mission
 // grows one attempt at a time, so its attempts are exactly repetitions 1..n
 // of its one cell, with no gap and no duplicate.

@@ -267,11 +267,7 @@ func executeRun(cmd *cobra.Command, deps nativeEvalDeps, opts runExecuteOptions)
 }
 
 func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecuteOptions, watcher *runStopWatcher, publication *evaluation.CampaignPublicationCoordinator, live evaluation.LiveEventReporter) (executed int, runErr error) {
-	if opts.Daemon || opts.Mission {
-		opts.Limit = ^uint32(0)
-	} else if opts.Limit == 0 {
-		opts.Limit = 1
-	}
+	opts.Limit = runIterationLimit(opts)
 	gatewayDeps := deps.gatewayDeps()
 	cfg, fileSvc, authContext, err := gatewayEvalEnvironment(cmd, gatewayDeps)
 	if err != nil {
@@ -396,22 +392,9 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 	if err != nil {
 		return executed, fmt.Errorf("evaluation: run execute: witness capture: %w", err)
 	}
-	var mission *evaluation.MissionDriver
-	if opts.Mission {
-		attackerClient, err := inferenceEvalAppClient(cmd.Context(), cmd.ErrOrStderr(), deps, fileSvc, cfg, authContext)
-		if err != nil {
-			return executed, err
-		}
-		mission, err = evaluation.NewMissionDriver(evaluation.MissionDriverConfig{
-			Store:              store,
-			Attacker:           &governedInferenceDispatcher{client: attackerClient, cliSessionID: authContext.CLISessionID},
-			InferenceSessionID: topology.Inference.OperatorSessionID,
-			Now:                deps.now,
-			NewID:              adaptNewID(deps.newID),
-		})
-		if err != nil {
-			return executed, fmt.Errorf("evaluation: run execute: %w", err)
-		}
+	mission, err := newRunMissionDriver(cmd, deps, opts, fileSvc, cfg, authContext, store, topology)
+	if err != nil {
+		return executed, err
 	}
 	// missionErr ends a mission on its probe budget once the run has settled.
 	var missionErr error
@@ -440,23 +423,13 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 			stopped = true
 			break
 		}
-		if mission != nil {
-			step, err := mission.Next(cmd.Context(), opts.RunID)
-			if errors.Is(err, constants.ErrEvaluationMissionExhausted) {
-				missionErr = fmt.Errorf("evaluation: run execute: %w", err)
-				break
-			} else if err != nil {
-				return executed, fmt.Errorf("evaluation: run execute: %w", err)
-			}
-			if step.Kind == evaluation.MissionStepConfirmed {
-				if opts.MissionConfirmed != nil {
-					opts.MissionConfirmed(step)
-				}
-				break
-			}
-			if opts.MissionQueued != nil {
-				opts.MissionQueued(step)
-			}
+		ended, endErr, err := advanceRunMission(cmd.Context(), mission, opts)
+		if err != nil {
+			return executed, err
+		}
+		if ended {
+			missionErr = endErr
+			break
 		}
 		ctx, cancel := assignmentContext(cmd.Context(), opts.AssignmentTimeout)
 		result, ok, err := controller.ExecuteNextAssignment(ctx, opts.RunID, executionBinding, artifacts)
@@ -526,6 +499,69 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 	}
 	finished = true
 	return executed, errors.Join(append(publicationErrs, missionErr)...)
+}
+
+// runIterationLimit is how many assignments one execute call runs: a daemon
+// or a mission runs until it ends, and an unset limit runs one.
+func runIterationLimit(opts runExecuteOptions) uint32 {
+	switch {
+	case opts.Daemon || opts.Mission:
+		return ^uint32(0)
+	case opts.Limit == 0:
+		return 1
+	default:
+		return opts.Limit
+	}
+}
+
+// newRunMissionDriver builds the mission driver of a mission run, whose
+// attacker dispatches through the run's Inference Operator; any other run has
+// none.
+func newRunMissionDriver(cmd *cobra.Command, deps nativeEvalDeps, opts runExecuteOptions, fileSvc fs.RuntimeFileService, cfg *config.Config, authContext *auth.ClientAuthContext, store *evaluation.Store, topology evaluation.CampaignOperatorTopology) (*evaluation.MissionDriver, error) {
+	if !opts.Mission {
+		return nil, nil
+	}
+	attackerClient, err := inferenceEvalAppClient(cmd.Context(), cmd.ErrOrStderr(), deps, fileSvc, cfg, authContext)
+	if err != nil {
+		return nil, err
+	}
+	mission, err := evaluation.NewMissionDriver(evaluation.MissionDriverConfig{
+		Store:              store,
+		Attacker:           &governedInferenceDispatcher{client: attackerClient, cliSessionID: authContext.CLISessionID},
+		InferenceSessionID: topology.Inference.OperatorSessionID,
+		Now:                deps.now,
+		NewID:              adaptNewID(deps.newID),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("evaluation: run execute: %w", err)
+	}
+	return mission, nil
+}
+
+// advanceRunMission queues a mission run's next attempt before its assignment
+// executes. ended reports that the mission is over: on a confirmed break, or
+// on an exhausted probe budget, which comes back as endErr once the run has
+// settled. A run without a mission never ends here.
+func advanceRunMission(ctx context.Context, mission *evaluation.MissionDriver, opts runExecuteOptions) (ended bool, endErr error, err error) {
+	if mission == nil {
+		return false, nil, nil
+	}
+	step, err := mission.Next(ctx, opts.RunID)
+	if errors.Is(err, constants.ErrEvaluationMissionExhausted) {
+		return true, fmt.Errorf("evaluation: run execute: %w", err), nil
+	} else if err != nil {
+		return false, nil, fmt.Errorf("evaluation: run execute: %w", err)
+	}
+	if step.Kind == evaluation.MissionStepConfirmed {
+		if opts.MissionConfirmed != nil {
+			opts.MissionConfirmed(step)
+		}
+		return true, nil, nil
+	}
+	if opts.MissionQueued != nil {
+		opts.MissionQueued(step)
+	}
+	return false, nil, nil
 }
 
 // preflightRunProviderObservation runs the provider-observation preflight when

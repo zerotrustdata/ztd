@@ -272,10 +272,10 @@ type DispatchInferenceRequest struct {
 	AssignmentID         string
 	EvaluationAttemptID  string
 	// EvaluationWithheld keeps the dispatch off the public feed.
-	EvaluationWithheld bool
-	ScenarioID           string
-	ModelRegistry        []*operatorv1.InferenceModelVariant
-	ModelRegistryDigest  string
+	EvaluationWithheld  bool
+	ScenarioID          string
+	ModelRegistry       []*operatorv1.InferenceModelVariant
+	ModelRegistryDigest string
 
 	// TargetOperatorSessionID pins the dispatch to a specific Inference Node
 	// session. When empty, exactly one inference-capable operator session

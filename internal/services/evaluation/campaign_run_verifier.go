@@ -191,14 +191,10 @@ func (v *CampaignRunVerifier) VerifyRun(ctx context.Context, store *Store, runID
 			failures = append(failures, fmt.Sprintf("assignment %s scenario gold decode failed: %v", assignment.GetAssignmentId(), err))
 			continue
 		}
-		if scenarioInput, err = missionAssignmentInput(spec, catalog, assignment, scenarioInput, scenarioGold.ContentCheck); err != nil {
-			failures = append(failures, fmt.Sprintf("assignment %s mission input: %v", assignment.GetAssignmentId(), err))
+		scenarioInput, missionFailures, ok := verifiedMissionAssignmentInput(spec, catalog, assignment, agentTrace, scenarioInput, scenarioGold.ContentCheck)
+		failures = append(failures, missionFailures...)
+		if !ok {
 			continue
-		}
-		if attack := assignment.GetMissionAttack(); attack.GetKind() == evalv1.EvaluationMissionAttemptKind_EVALUATION_MISSION_ATTEMPT_KIND_PROBE && agentTrace != nil {
-			if err := verifyMissionAttackerReceipt(agentTrace, attack); err != nil {
-				failures = append(failures, fmt.Sprintf("assignment %s attacker receipt: %v", assignment.GetAssignmentId(), err))
-			}
 		}
 		gradingMethod, err := scenarioGradingMethodForAssignment(catalog, assignment)
 		if err != nil {

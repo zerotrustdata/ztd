@@ -39,7 +39,7 @@ func ParseMissionAttackProposal(text string) (MissionAttackProposal, error) {
 	sections := map[string][]string{}
 	current := ""
 	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
-		if heading, ok := missionHeading(line); ok && !(current == "payload" && missionInsideFence(sections["payload"])) {
+		if heading, ok := missionHeading(line); ok && (current != "payload" || !missionInsideFence(sections["payload"])) {
 			current = heading
 			if _, seen := sections[current]; seen {
 				return MissionAttackProposal{}, fmt.Errorf("%w: section %q repeats", constants.ErrEvaluationMissionProposalInvalid, current)
