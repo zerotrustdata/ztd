@@ -3057,6 +3057,10 @@
                     "description": "Optional evaluation display correlation, independent of investigation/task\nscope. Both fields are required to associate public activity with an\nassignment. Like other application context, these are not authorization.",
                     "type": "string"
                 },
+                "evaluation_withheld": {
+                    "description": "evaluation_withheld marks evaluation activity that must never reach the\npublic feed (red-team mission runs). Like the correlation fields above it\nis application context, not authorization, and is outside the\ntransaction hash.",
+                    "type": "boolean"
+                },
                 "event_type": {
                     "description": "Intent \u0026 Payload\nevent_type is the canonical pub/sub routing key from protocol/constants/events.json\n(e.g., \"ztd.v1.operator.command.requested\", \"ztd.v1.operator.heartbeat.sent\").\nDistinct from action_type: event_type routes the message, action_type classifies the intent.",
                     "type": "string"
@@ -5302,6 +5306,10 @@
                 "evaluation_run_id": {
                     "type": "string"
                 },
+                "evaluation_withheld": {
+                    "description": "EvaluationWithheld keeps the command's governance activity off the\npublic feed (red-team mission runs).",
+                    "type": "boolean"
+                },
                 "event_type": {
                     "type": "string"
                 },
@@ -7108,6 +7116,10 @@
                 },
                 "evaluation_attempt_id": {
                     "type": "string"
+                },
+                "evaluation_withheld": {
+                    "description": "evaluation_withheld keeps this dispatch's governance activity off the\npublic feed (red-team mission runs).",
+                    "type": "boolean"
                 },
                 "investigation_id": {
                     "type": "string"

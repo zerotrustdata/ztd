@@ -146,6 +146,7 @@ func campaignJudgeConfig(req AssignmentExecutionRequest, newID func(string) stri
 		AssignmentID:        req.Assignment.GetAssignmentId(),
 		ScenarioID:          req.Assignment.GetScenarioId(),
 		NewID:               newID,
+		Withheld:            req.Assignment.GetMissionAttack() != nil,
 	}, nil
 }
 

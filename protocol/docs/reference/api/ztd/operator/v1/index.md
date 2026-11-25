@@ -1727,6 +1727,7 @@ inference request to the Inference Node.
 | seed | [int32](#int32) | optional | Optional deterministic generation seed forwarded to the provider when supported. Absent means use the provider default. |
 | decision | [InferenceDecisionRequest](#ztd-operator-v1-InferenceDecisionRequest) |  | Exclusive with messages, tools, streaming and generation controls. |
 | provider_class | [string](#string) |  | Hosted provider class that serves model; empty selects the local provider. See InferenceRequested.provider_class. |
+| evaluation_withheld | [bool](#bool) |  | evaluation_withheld keeps this dispatch&#39;s governance activity off the public feed (red-team mission runs). |
 
 
 

@@ -69,6 +69,7 @@ type CommandDispatcher interface {
 type CommandDispatchRequest struct {
 	EvaluationRunID         string
 	EvaluationAssignmentID  string
+	EvaluationWithheld      bool
 	TargetOperatorSessionID string
 	EventType               string
 	Payload                 []byte
@@ -270,6 +271,8 @@ type DispatchInferenceRequest struct {
 	RunID                string
 	AssignmentID         string
 	EvaluationAttemptID  string
+	// EvaluationWithheld keeps the dispatch off the public feed.
+	EvaluationWithheld bool
 	ScenarioID           string
 	ModelRegistry        []*operatorv1.InferenceModelVariant
 	ModelRegistryDigest  string
@@ -433,6 +436,7 @@ func (s *DispatchService) DispatchInference(ctx context.Context, req DispatchInf
 	result, err := s.dispatcher.Dispatch(ctx, CommandDispatchRequest{
 		EvaluationRunID:         req.RunID,
 		EvaluationAssignmentID:  req.AssignmentID,
+		EvaluationWithheld:      req.EvaluationWithheld,
 		TargetOperatorSessionID: operatorSessionID,
 		EventType:               string(constants.Event.Operator.Inference.Requested),
 		Payload:                 payload,

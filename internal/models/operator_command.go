@@ -17,6 +17,9 @@ import (
 type OperatorCommandRequest struct {
 	EvaluationRunID         string `json:"evaluation_run_id,omitempty"`
 	EvaluationAssignmentID  string `json:"evaluation_assignment_id,omitempty"`
+	// EvaluationWithheld keeps the command's governance activity off the
+	// public feed (red-team mission runs).
+	EvaluationWithheld bool `json:"evaluation_withheld,omitempty"`
 	TargetOperatorSessionID string `json:"target_operator_session_id"`
 	EventType               string `json:"event_type"`
 	Payload                 []byte `json:"payload"`

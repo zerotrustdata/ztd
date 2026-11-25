@@ -114,6 +114,13 @@ func (a *CampaignPopulationAccountant) AccountRun(
 		if spec.GetFormationStackSetDigest() != "" || len(spec.GetModelRegistry()) != 1 {
 			return nil, fmt.Errorf("evaluation: account campaign population: frozen campaign does not match model-role lane: %w", constants.ErrEvaluationTargetKindMismatch)
 		}
+		if spec.GetMission() != nil {
+			expectedMatrix, err = missionExpectedMatrix(spec, catalog, runID, len(assignments))
+			if err != nil {
+				return nil, fmt.Errorf("evaluation: account campaign population: expected mission attempts: %w", err)
+			}
+			break
+		}
 		repetition := spec.GetRepetitionCount()
 		if repetition == 0 {
 			repetition = 1

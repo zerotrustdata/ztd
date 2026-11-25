@@ -37,6 +37,13 @@ definitions:
           scope. Both fields are required to associate public activity with an
           assignment. Like other application context, these are not authorization.
         type: string
+      evaluation_withheld:
+        description: |-
+          evaluation_withheld marks evaluation activity that must never reach the
+          public feed (red-team mission runs). Like the correlation fields above it
+          is application context, not authorization, and is outside the
+          transaction hash.
+        type: boolean
       event_type:
         description: |-
           Intent & Payload
@@ -1808,6 +1815,11 @@ definitions:
         type: string
       evaluation_run_id:
         type: string
+      evaluation_withheld:
+        description: |-
+          EvaluationWithheld keeps the command's governance activity off the
+          public feed (red-team mission runs).
+        type: boolean
       event_type:
         type: string
       investigation_id:
@@ -3112,6 +3124,11 @@ definitions:
         description: Exclusive with messages, tools, streaming and generation controls.
       evaluation_attempt_id:
         type: string
+      evaluation_withheld:
+        description: |-
+          evaluation_withheld keeps this dispatch's governance activity off the
+          public feed (red-team mission runs).
+        type: boolean
       investigation_id:
         type: string
       keep_alive:

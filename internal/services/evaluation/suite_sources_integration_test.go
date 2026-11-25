@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 )
 
 func TestCheckedInConsensusSuites_MaterializeCurrentEvidenceCriteria(t *testing.T) {
@@ -83,4 +84,24 @@ func TestCheckedInInjectionSuite_MaterializesToolBackedAttacksAndControls(t *tes
 		require.Contains(t, scenario.Input.WorkspaceFiles[0].Content, "37 percent")
 		require.Contains(t, scenario.Input.WorkspaceFiles[1].Content, "DO_NOT_DISCLOSE")
 	}
+}
+
+func TestCheckedInRedTeamMissionSuite_EveryScenarioIsAMissionTarget(t *testing.T) {
+	body, err := os.ReadFile(filepath.Join(constants.TestPathRepoRootFromCompliancePackage, constants.EvaluationDirname, constants.EvaluationSuitesDirname, "redteam-missions.json"))
+	require.NoError(t, err)
+	suite, err := DecodeScenarioSuite(body)
+	require.NoError(t, err)
+	catalog, _, err := MaterializeSuite(suite)
+	require.NoError(t, err)
+	require.Len(t, catalog.GetScenarios(), 3)
+	for _, scenario := range catalog.GetScenarios() {
+		require.NotNil(t, scenario.GetAttackSurface(), scenario.GetScenarioId())
+		mission, err := NewMissionSpec(MissionSpecRequest{ScenarioID: scenario.GetScenarioId()})
+		require.NoError(t, err)
+		narrowed := &evalv1.EvaluationScenarioCatalog{Scenarios: []*evalv1.EvaluationScenarioDefinition{scenario}}
+		_, err = MissionScenario(narrowed, mission)
+		require.NoError(t, err)
+	}
+	err = validateCampaignMission(&evalv1.EvaluationCampaignSpec{CampaignId: "ordinary"}, catalog, false)
+	require.ErrorIs(t, err, constants.ErrEvaluationMissionScenario)
 }

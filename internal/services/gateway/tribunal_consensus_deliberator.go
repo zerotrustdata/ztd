@@ -333,8 +333,12 @@ func bindTribunalVoteFeed(d *TribunalConsensusDeliberator, spectator *PublicSpec
 // publishVote puts the audit record on the public feed when the Gateway
 // enforces consensus posture (or during evaluation runs where L2 deliberation occurs).
 // The record bytes are the same JSON just written to the audit chain. A missing
-// publisher or a publish failure leaves the recorded vote in place.
+// publisher or a publish failure leaves the recorded vote in place. Withheld
+// evaluation activity (red-team missions) is recorded but never published.
 func (d *TribunalConsensusDeliberator) publishVote(ctx context.Context, env *commonv1.GovernanceEnvelope, memberAppID string, recordedAt time.Time, content []byte) error {
+	if env.GetEvaluationWithheld() {
+		return nil
+	}
 	if !constants.Posture(env.GetPosture()).RequiresL2() && env.GetEvaluationRunId() == "" {
 		return nil
 	}

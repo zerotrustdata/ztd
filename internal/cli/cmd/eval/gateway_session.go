@@ -246,7 +246,7 @@ func evalPreflightGatewayGovernance(
 	if err != nil {
 		return evaluation.RunGovernance{}, fmt.Errorf("evaluation: decision provider preflight: %w", err)
 	}
-	inference, err := evaluation.SelectInferenceOperator(operators, "", evaluation.ProviderClasses(spec.GetModelRegistry(), spec.GetJudgeVariant()))
+	inference, err := evaluation.SelectInferenceOperator(operators, "", evaluation.CampaignProviderClasses(spec))
 	if err != nil {
 		return evaluation.RunGovernance{}, fmt.Errorf("evaluation: decision provider preflight: %w", err)
 	}

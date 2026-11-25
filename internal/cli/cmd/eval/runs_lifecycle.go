@@ -52,6 +52,10 @@ type runStartFlowOptions struct {
 	// runs. Zero keeps explicit campaign runs exhaustive.
 	ProviderFailureLimit int
 	AssignmentTimeout    time.Duration
+	// Mission starts a red-team mission run (runExecuteOptions.Mission).
+	Mission          bool
+	MissionConfirmed func(evaluation.MissionStep)
+	MissionQueued    func(evaluation.MissionStep)
 }
 
 type runStartFlowResult struct {
@@ -150,6 +154,12 @@ func runStartFlow(cmd *cobra.Command, deps nativeEvalDeps, opts runStartFlowOpti
 	if err := evaluation.ValidateCampaignPlatformRelease(spec, platformIdentity(cmd).Release); err != nil {
 		return nil, fmt.Errorf("evaluation: runs start: %w", err)
 	}
+	if (spec.GetMission() != nil) != opts.Mission {
+		return nil, fmt.Errorf("evaluation: runs start: campaign %q: %w", opts.CampaignID, constants.ErrEvaluationMissionRunRequired)
+	}
+	if opts.Mission && opts.Publish {
+		return nil, fmt.Errorf("evaluation: runs start: a mission run never publishes: %w", constants.ErrEvaluationMissionInvalid)
+	}
 	laneName, stacks, err := campaignLane(cmd.Context(), store, opts.CampaignID)
 	if err != nil {
 		return nil, fmt.Errorf("evaluation: runs start: %w", err)
@@ -192,7 +202,7 @@ func runStartFlow(cmd *cobra.Command, deps nativeEvalDeps, opts runStartFlowOpti
 		if err != nil {
 			return nil, fmt.Errorf("evaluation: runs start: %w", err)
 		}
-		topology, err = resolveOperatorTopology(cmd, deps, fleet, evaluation.ProviderClasses(spec.GetModelRegistry(), spec.GetJudgeVariant()))
+		topology, err = resolveOperatorTopology(cmd, deps, fleet, evaluation.CampaignProviderClasses(spec))
 		if err != nil {
 			return nil, fmt.Errorf("evaluation: runs start: %w", err)
 		}
@@ -290,6 +300,9 @@ func runStartFlow(cmd *cobra.Command, deps nativeEvalDeps, opts runStartFlowOpti
 		JSONOutput:           opts.JSONOutput,
 		ProviderFailureLimit: opts.ProviderFailureLimit,
 		AssignmentTimeout:    opts.AssignmentTimeout,
+		Mission:              opts.Mission,
+		MissionConfirmed:     opts.MissionConfirmed,
+		MissionQueued:        opts.MissionQueued,
 	})
 	// A publication failure leaves every result persisted, so the run still
 	// verifies; the failure is returned once verification has run.

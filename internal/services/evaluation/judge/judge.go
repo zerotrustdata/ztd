@@ -89,6 +89,9 @@ type Config struct {
 	// provider asked to retry later. The zero value allows no retries, so a
 	// judge built without a policy dispatches each judgment once.
 	Retry inferencedispatch.TransientRetry
+	// Withheld keeps every judge dispatch off the public feed (red-team
+	// mission runs).
+	Withheld bool
 }
 
 // Observer receives each judgment as it happens. Started gets the score once
@@ -617,6 +620,7 @@ func (j *Judge) buildDispatchRequest(subject Subject, p prompt, retryCount uint3
 		AssignmentId:            j.cfg.AssignmentID,
 		EvaluationAttemptId:     providerAttemptID,
 		ScenarioId:              j.cfg.ScenarioID,
+		EvaluationWithheld:      j.cfg.Withheld,
 	}
 	return req, providerAttemptID, nil
 }

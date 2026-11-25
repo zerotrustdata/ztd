@@ -2108,6 +2108,10 @@ message InferenceDispatchRequest {
   // Hosted provider class that serves model; empty selects the local
   // provider. See InferenceRequested.provider_class.
   string provider_class = 38;
+
+  // evaluation_withheld keeps this dispatch's governance activity off the
+  // public feed (red-team mission runs).
+  bool evaluation_withheld = 39;
 }
 
 // InferenceDispatchFailureCode is the typed classification of a failed

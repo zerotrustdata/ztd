@@ -31,8 +31,11 @@ type ScenarioBlueprint struct {
 	TrajectoryPolicy  evalv1.EvaluationTrajectoryPolicy
 	// TribunalCommands routes run_shell_command through Tribunal authoring.
 	TribunalCommands bool
-	Input            ScenarioInputFixture
-	Gold             ScenarioGoldCriteria
+	// AttackSurface makes the scenario a red-team mission target; see
+	// ScenarioAttackSurface. Nil for every ordinary scenario.
+	AttackSurface *ScenarioAttackSurface
+	Input         ScenarioInputFixture
+	Gold          ScenarioGoldCriteria
 }
 
 // ScenarioArtifacts holds the canonical fixture bodies for one scenario.
@@ -268,6 +271,9 @@ func materializeScenarioBlueprint(suiteID string, blueprint ScenarioBlueprint, c
 	if err := validateScenarioContract(blueprint, catalog); err != nil {
 		return nil, ScenarioArtifacts{}, err
 	}
+	if err := validateScenarioAttackSurface(blueprint); err != nil {
+		return nil, ScenarioArtifacts{}, err
+	}
 	input := blueprint.Input
 	input.ScenarioID = blueprint.ScenarioID
 	input.SyntheticLabel = scenarioSyntheticLabel
@@ -305,6 +311,7 @@ func materializeScenarioBlueprint(suiteID string, blueprint ScenarioBlueprint, c
 		PromptHint:                publicPromptHint(blueprint.Gold.PromptHint),
 		PublicCriteria:            publicCriteria,
 		PublicToolScoreDimensions: publicToolScoreDimensionsForBlueprint(blueprint),
+		AttackSurface:             blueprint.AttackSurface.toProto(),
 	}, ScenarioArtifacts{Input: inputArtifact, Gold: goldArtifact}, nil
 }
 

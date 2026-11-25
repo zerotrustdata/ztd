@@ -14256,8 +14256,11 @@ type InferenceDispatchRequest struct {
 	// Hosted provider class that serves model; empty selects the local
 	// provider. See InferenceRequested.provider_class.
 	ProviderClass string `protobuf:"bytes,38,opt,name=provider_class,json=providerClass,proto3" json:"provider_class,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// evaluation_withheld keeps this dispatch's governance activity off the
+	// public feed (red-team mission runs).
+	EvaluationWithheld bool `protobuf:"varint,39,opt,name=evaluation_withheld,json=evaluationWithheld,proto3" json:"evaluation_withheld,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *InferenceDispatchRequest) Reset() {
@@ -14547,6 +14550,13 @@ func (x *InferenceDispatchRequest) GetProviderClass() string {
 		return x.ProviderClass
 	}
 	return ""
+}
+
+func (x *InferenceDispatchRequest) GetEvaluationWithheld() bool {
+	if x != nil {
+		return x.EvaluationWithheld
+	}
+	return false
 }
 
 // InferenceDispatchFailure is the protocol-owned error body for a non-2xx
@@ -16586,7 +16596,7 @@ const file_ztd_operator_v1_operator_proto_rawDesc = "" +
 	"\x17_time_to_first_token_ns\"\x88\x01\n" +
 	"\x13InferenceCompletion\x127\n" +
 	"\areceipt\x18\x01 \x01(\v2\x1d.ztd.operator.v1.EventReceiptR\areceipt\x128\n" +
-	"\x06result\x18\x02 \x01(\v2 .ztd.operator.v1.InferenceResultR\x06result\"\xb8\r\n" +
+	"\x06result\x18\x02 \x01(\v2 .ztd.operator.v1.InferenceResultR\x06result\"\xe9\r\n" +
 	"\x18InferenceDispatchRequest\x12.\n" +
 	"\x04role\x18\x01 \x01(\x0e2\x1a.ztd.operator.v1.ModelRoleR\x04role\x12\x14\n" +
 	"\x05model\x18\x03 \x01(\tR\x05model\x12 \n" +
@@ -16631,7 +16641,8 @@ const file_ztd_operator_v1_operator_proto_rawDesc = "" +
 	"retryCount\x12\x17\n" +
 	"\x04seed\x18$ \x01(\x05H\x04R\x04seed\x88\x01\x01\x12E\n" +
 	"\bdecision\x18% \x01(\v2).ztd.operator.v1.InferenceDecisionRequestR\bdecision\x12%\n" +
-	"\x0eprovider_class\x18& \x01(\tR\rproviderClassB\b\n" +
+	"\x0eprovider_class\x18& \x01(\tR\rproviderClass\x12/\n" +
+	"\x13evaluation_withheld\x18' \x01(\bR\x12evaluationWithheldB\b\n" +
 	"\x06_top_pB\b\n" +
 	"\x06_top_kB\x16\n" +
 	"\x14_parallel_tool_callsB\x10\n" +

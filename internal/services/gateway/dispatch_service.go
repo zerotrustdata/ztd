@@ -130,6 +130,7 @@ func admissionReserve(actionType constants.ActionType, posture constants.Posture
 type BuildEnvelopeParams struct {
 	EvaluationRunID        string
 	EvaluationAssignmentID string
+	EvaluationWithheld     bool
 	OperatorID             string
 	OperatorSessionID      string
 	EventType              string
@@ -244,6 +245,7 @@ func buildGovernanceEnvelope(params BuildEnvelopeParams, awaitingApproval bool) 
 		TaskId:                 params.TaskID,
 		EvaluationRunId:        params.EvaluationRunID,
 		EvaluationAssignmentId: params.EvaluationAssignmentID,
+		EvaluationWithheld:     params.EvaluationWithheld,
 		WebSessionId:           params.WebSessionID,
 		CliSessionId:           params.CliSessionID,
 		Posture:                string(params.Posture),
@@ -266,6 +268,7 @@ func buildGovernanceEnvelope(params BuildEnvelopeParams, awaitingApproval bool) 
 type DispatchRequest struct {
 	EvaluationRunID         string
 	EvaluationAssignmentID  string
+	EvaluationWithheld      bool
 	TargetOperatorSessionID string
 	EventType               string
 	Payload                 []byte
@@ -457,6 +460,7 @@ func (d *DispatchService) Dispatch(ctx context.Context, req DispatchRequest) (re
 		TaskID:                 req.TaskID,
 		EvaluationRunID:        req.EvaluationRunID,
 		EvaluationAssignmentID: req.EvaluationAssignmentID,
+		EvaluationWithheld:     req.EvaluationWithheld,
 		WebSessionID:           req.WebSessionID,
 		CliSessionID:           req.CliSessionID,
 		Posture:                d.posture,
@@ -1323,6 +1327,7 @@ func (c *DispatchController) HandleDispatch(w http.ResponseWriter, r *http.Reque
 		TaskID:                  req.TaskID,
 		EvaluationRunID:         req.EvaluationRunID,
 		EvaluationAssignmentID:  req.EvaluationAssignmentID,
+		EvaluationWithheld:      req.EvaluationWithheld,
 		WebSessionID:            req.WebSessionID,
 		CliSessionID:            req.CLISessionID,
 	})

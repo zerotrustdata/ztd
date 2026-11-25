@@ -148,6 +148,7 @@ func evalCmdWithConfig(deps nativeEvalDeps) *cobra.Command {
 		modelsEvalCmd(deps),
 		campaignsEvalCmd(deps),
 		runsEvalCmd(deps),
+		missionsEvalCmd(deps),
 		shared.DeclareNoCLIRenewal(suitesEvalCmd(deps)),
 		rolloutEvalCmd(deps),
 		shared.DeclareNoCLIRenewal(formationsEvalCmd(deps)),

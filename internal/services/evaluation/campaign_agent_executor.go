@@ -1631,6 +1631,7 @@ func (r *agentRun) inferenceDispatchRequest(probe InferenceProbeRequest) (*opera
 	dispatch.AssignmentId = r.trace.AssignmentID
 	dispatch.EvaluationAttemptId = r.trace.EvaluationAttemptID
 	dispatch.ScenarioId = r.trace.ScenarioID
+	dispatch.EvaluationWithheld = r.req.Assignment.GetMissionAttack() != nil
 	return dispatch, nil
 }
 

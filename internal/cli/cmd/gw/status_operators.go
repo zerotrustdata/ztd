@@ -225,12 +225,15 @@ func (o *operatorStatus) fillFromProfile(cfg serve.GatewayConfig) {
 	}
 	// A managed runtime has no endpoint flag of either provider; its own
 	// router port and selector replace them.
-	if cfg.InferenceLlamaCppManaged || o.reported[flagLlamaCppManaged] == strconv.FormatBool(true) {
+	registryManaged := o.reported[flagLlamaCppManaged] == strconv.FormatBool(true)
+	if cfg.InferenceLlamaCppManaged || registryManaged {
 		delete(profile, flagInferenceEndpoint)
 		delete(profile, flagLlamaCppEndpoint)
 		profile[flagLlamaCppManaged] = strconv.FormatBool(true)
 		profile[flagLlamaCppPort] = portOrDefault(cfg.InferenceLlamaCppPort, constants.InferenceLlamaCppManagedDefaultPort)
-		if o.reported[flagLlamaCppCtxSize]+o.reported[flagLlamaCppGPULayers]+o.reported[flagLlamaCppParallel]+o.reported[flagLlamaCppDevice] == "" {
+		// A registry managed row carries the running router's whole tuning,
+		// unset fields included; the launch profile's tuning never mixes in.
+		if !registryManaged {
 			o.reportLlamaCppTuning(cfg.InferenceLlamaCppTuning)
 		}
 	}

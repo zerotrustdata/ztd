@@ -14,9 +14,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
-
 	"github.com/zerotrustdata/ztd/internal/constants"
+	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 )
 
 // A model maintenance command reads the local provider --provider names, not

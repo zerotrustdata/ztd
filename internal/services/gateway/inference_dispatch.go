@@ -50,6 +50,7 @@ func (a *gatewayDispatcherAdapter) Dispatch(ctx context.Context, req dispatch.Co
 	result, err := a.svc.Dispatch(ctx, DispatchRequest{
 		EvaluationRunID:         req.EvaluationRunID,
 		EvaluationAssignmentID:  req.EvaluationAssignmentID,
+		EvaluationWithheld:      req.EvaluationWithheld,
 		TargetOperatorSessionID: req.TargetOperatorSessionID,
 		EventType:               req.EventType,
 		Payload:                 req.Payload,
@@ -294,6 +295,7 @@ func newDispatchInferenceRequest(req *operatorv1.InferenceDispatchRequest, appID
 		CampaignID:              req.GetCampaignId(),
 		RunID:                   req.GetRunId(),
 		AssignmentID:            req.GetAssignmentId(),
+		EvaluationWithheld:      req.GetEvaluationWithheld(),
 		EvaluationAttemptID:     req.GetEvaluationAttemptId(),
 		ScenarioID:              req.GetScenarioId(),
 		ModelRegistry:           req.GetModelRegistry(),

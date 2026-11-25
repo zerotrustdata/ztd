@@ -403,14 +403,16 @@ func TestGatewayStatusOmitsFlagsTableWhenNoOperatorHasFlags(t *testing.T) {
 // A managed llama.cpp runtime reports the managed selector, its model root, and
 // the port from its loopback endpoint. Its endpoint is the runtime's own router,
 // so --inference-llamacpp-endpoint is never shown, from the registry or from
-// the embedded Operator's launch profile.
+// the embedded Operator's launch profile. The registry's tuning is the running
+// router's whole tuning, so a registry row that reports none shows none even
+// when the launch profile names some.
 func TestGatewayStatus_ManagedOperatorReportsManagedFlags(t *testing.T) {
 	fileSvc, cfg := cmdtest.NewCmdTestEnv(t)
 	require.NoError(t, serve.WriteLaunchProfile(fileSvc, serve.GatewayConfig{
 		OperatorCapabilities:       constants.OperatorCapabilities{constants.OperatorCapabilityInference},
 		InferenceLlamaCppManaged:   true,
 		InferenceLlamaCppModelRoot: "/srv/gguf",
-		InferenceLlamaCppTuning:    coreconfig.LlamaCppTuning{GPULayers: "all"},
+		InferenceLlamaCppTuning:    coreconfig.LlamaCppTuning{CtxSize: 8192},
 		InferenceKeepAlive:         "-1",
 		Posture:                    "doctrine",
 		LogLevel:                   constants.LogLevelInfo,
@@ -453,9 +455,37 @@ func TestGatewayStatus_ManagedOperatorReportsManagedFlags(t *testing.T) {
 		{"inference", "--inference-llamacpp-managed", "true"},
 		{"inference", "--inference-llamacpp-model-root", "/srv/gguf"},
 		{"inference", "--inference-llamacpp-port", "11480"},
-		{"inference", "--inference-llamacpp-gpu-layers", "all"},
 		{"inference", "--inference-keep-alive", "-1"},
 	}, flagRowsFor(out, "embedded-operator"))
 	require.NotContains(t, out, "--inference-llamacpp-endpoint")
 	require.NotContains(t, out, "--inference-ollama-endpoint")
+}
+
+// An embedded Operator whose registry row has no managed runtime yet shows the
+// tuning it was launched with, from the launch profile.
+func TestGatewayStatus_EmbeddedManagedTuningFallsBackToLaunchProfile(t *testing.T) {
+	fileSvc, cfg := cmdtest.NewCmdTestEnv(t)
+	require.NoError(t, serve.WriteLaunchProfile(fileSvc, serve.GatewayConfig{
+		OperatorCapabilities:       constants.OperatorCapabilities{constants.OperatorCapabilityInference},
+		InferenceLlamaCppManaged:   true,
+		InferenceLlamaCppModelRoot: "/srv/gguf",
+		InferenceLlamaCppTuning:    coreconfig.LlamaCppTuning{CtxSize: 8192, Parallel: 1},
+		Posture:                    "doctrine",
+		LogLevel:                   constants.LogLevelInfo,
+	}))
+	body, err := json.Marshal(models.OperatorSlotResponse{Success: true, Operators: []*operatorv1.OperatorDocument{
+		{
+			Id: string(constants.DocIDEmbeddedOperator), OperatorType: string(constants.OperatorTypeEmbedded), Status: string(constants.OperatorStatusActive),
+			RuntimeConfig: &operatorv1.OperatorRuntimeConfig{Capabilities: []string{string(constants.OperatorCapabilityInference)}},
+		},
+	}})
+	require.NoError(t, err)
+	mock := &statusMockClient{responses: map[string][]byte{"/api/v1/health": []byte(`{"status":"ok"}`), constants.APIPaths.Operators: body}}
+	factory := func(fs.RuntimeFileService, *config.Config) (authcmd.APIClient, error) { return mock, nil }
+	cmd, buf := newOutputCmd()
+	require.NoError(t, printGatewayStatus(cmd, cfg, factory, cmdtest.FileSvcFactoryFor(fileSvc)))
+
+	rows := flagRowsFor(buf.String(), "embedded-operator")
+	require.Contains(t, rows, []string{"inference", "--inference-llamacpp-ctx-size", "8192"})
+	require.Contains(t, rows, []string{"inference", "--inference-llamacpp-parallel", "1"})
 }

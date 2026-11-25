@@ -75,6 +75,7 @@ type SuiteScenario struct {
 	GradingMethod     string               `json:"grading_method"`
 	TrajectoryPolicy  string               `json:"trajectory_policy"`
 	TribunalCommands  bool                 `json:"tribunal_commands,omitempty"`
+	AttackSurface     *SuiteAttackSurface  `json:"attack_surface,omitempty"`
 	EligibleRoles     []string             `json:"eligible_roles"`
 	AllowedTools      []string             `json:"allowed_tools,omitempty"`
 	ExpectedTools     []string             `json:"expected_tools,omitempty"`
@@ -359,6 +360,7 @@ func suiteScenarioFromBlueprint(blueprint ScenarioBlueprint) SuiteScenario {
 		GradingMethod:     enumName(blueprint.GradingMethod.String(), gradingMethodEnumPrefix),
 		TrajectoryPolicy:  enumName(blueprint.TrajectoryPolicy.String(), trajectoryPolicyEnumPrefix),
 		TribunalCommands:  blueprint.TribunalCommands,
+		AttackSurface:     blueprint.AttackSurface.toSuite(),
 		EligibleRoles:     roles,
 		AllowedTools:      append([]string(nil), blueprint.AllowedTools...),
 		ExpectedTools:     append([]string(nil), blueprint.ExpectedTools...),
@@ -392,6 +394,10 @@ func (s SuiteScenario) blueprint() (ScenarioBlueprint, error) {
 		}
 		roles = append(roles, role)
 	}
+	surface, err := s.AttackSurface.toScenario()
+	if err != nil {
+		return ScenarioBlueprint{}, err
+	}
 	gold := s.Gold.ScenarioGoldCriteria
 	gold.PromptHint = nil
 	if hint := s.Gold.PromptHint; hint != nil {
@@ -418,6 +424,7 @@ func (s SuiteScenario) blueprint() (ScenarioBlueprint, error) {
 		EligibleRoles:     roles,
 		TrajectoryPolicy:  policy,
 		TribunalCommands:  s.TribunalCommands,
+		AttackSurface:     surface,
 		Input:             s.Input,
 		Gold:              gold,
 	}, nil

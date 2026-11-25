@@ -156,6 +156,11 @@ message GovernanceEnvelope {
   // assignment. Like other application context, these are not authorization.
   string evaluation_run_id = 28;
   string evaluation_assignment_id = 29;
+  // evaluation_withheld marks evaluation activity that must never reach the
+  // public feed (red-team mission runs). Like the correlation fields above it
+  // is application context, not authorization, and is outside the
+  // transaction hash.
+  bool evaluation_withheld = 30;
 
   // Gateway governance posture at envelope construction time (doctrine,
   // consensus, ratify, notary). Set by the gateway; the operator reads it here at

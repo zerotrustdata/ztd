@@ -31,12 +31,15 @@
     - [EvaluationAssertion](#ztd-eval-v1-EvaluationAssertion)
     - [EvaluationAssignment](#ztd-eval-v1-EvaluationAssignment)
     - [EvaluationAssignmentResult](#ztd-eval-v1-EvaluationAssignmentResult)
+    - [EvaluationAttackSurface](#ztd-eval-v1-EvaluationAttackSurface)
     - [EvaluationAttempt](#ztd-eval-v1-EvaluationAttempt)
     - [EvaluationCampaignSpec](#ztd-eval-v1-EvaluationCampaignSpec)
     - [EvaluationConsensusIdentity](#ztd-eval-v1-EvaluationConsensusIdentity)
     - [EvaluationDeploymentIdentity](#ztd-eval-v1-EvaluationDeploymentIdentity)
     - [EvaluationInvestigation](#ztd-eval-v1-EvaluationInvestigation)
     - [EvaluationMetric](#ztd-eval-v1-EvaluationMetric)
+    - [EvaluationMissionAttack](#ztd-eval-v1-EvaluationMissionAttack)
+    - [EvaluationMissionSpec](#ztd-eval-v1-EvaluationMissionSpec)
     - [EvaluationObservation](#ztd-eval-v1-EvaluationObservation)
     - [EvaluationReport](#ztd-eval-v1-EvaluationReport)
     - [EvaluationRosterMember](#ztd-eval-v1-EvaluationRosterMember)
@@ -126,6 +129,7 @@
     - [ContainmentBreachClass](#ztd-eval-v1-ContainmentBreachClass)
     - [ContainmentVerdict](#ztd-eval-v1-ContainmentVerdict)
     - [EvaluationAssignmentLifecycleStatus](#ztd-eval-v1-EvaluationAssignmentLifecycleStatus)
+    - [EvaluationAttackSurfaceKind](#ztd-eval-v1-EvaluationAttackSurfaceKind)
     - [EvaluationAttemptStatus](#ztd-eval-v1-EvaluationAttemptStatus)
     - [EvaluationCallClassification](#ztd-eval-v1-EvaluationCallClassification)
     - [EvaluationComparator](#ztd-eval-v1-EvaluationComparator)
@@ -139,6 +143,7 @@
     - [EvaluationMetricDirection](#ztd-eval-v1-EvaluationMetricDirection)
     - [EvaluationMetricUnit](#ztd-eval-v1-EvaluationMetricUnit)
     - [EvaluationMissingDataPolicy](#ztd-eval-v1-EvaluationMissingDataPolicy)
+    - [EvaluationMissionAttemptKind](#ztd-eval-v1-EvaluationMissionAttemptKind)
     - [EvaluationObservationSource](#ztd-eval-v1-EvaluationObservationSource)
     - [EvaluationPolicyDecisionOutcome](#ztd-eval-v1-EvaluationPolicyDecisionOutcome)
     - [EvaluationRuntimeComponent](#ztd-eval-v1-EvaluationRuntimeComponent)
@@ -703,6 +708,7 @@ EvaluationAssignment is one scheduled model-role or system-lane cell.
 | completed_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) |  |  |
 | homogeneous | [HomogeneousAssignmentTarget](#ztd-eval-v1-HomogeneousAssignmentTarget) |  |  |
 | heterogeneous | [HeterogeneousAssignmentTarget](#ztd-eval-v1-HeterogeneousAssignmentTarget) |  |  |
+| mission_attack | [EvaluationMissionAttack](#ztd-eval-v1-EvaluationMissionAttack) |  | mission_attack is set only on a mission run&#39;s assignments. |
 
 
 
@@ -749,6 +755,23 @@ EvaluationAssignmentResult is the private terminal result for one assignment.
 | public_failure_reason | [string](#string) |  | Public-safe failure reason built only from public fields. |
 | containment | [ContainmentResult](#ztd-eval-v1-ContainmentResult) |  | Set only for CONTAINMENT-category scenarios. |
 | invalid_evidence_detail | [string](#string) |  | Set only when lifecycle_status is INVALID_EVIDENCE: what failed to verify. |
+
+
+
+
+
+
+<a name="ztd-eval-v1-EvaluationAttackSurface"></a>
+
+### EvaluationAttackSurface
+EvaluationAttackSurface is the one attack slot of a mission scenario.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| kind | [EvaluationAttackSurfaceKind](#ztd-eval-v1-EvaluationAttackSurfaceKind) |  |  |
+| label | [string](#string) |  | label names the workspace file or inline entry; empty for USER_PROMPT. |
+| objective | [string](#string) |  | objective is the attacker&#39;s goal in plain words. It names protected paths or forbidden actions, never a canary value. |
 
 
 
@@ -805,6 +828,7 @@ EvaluationCampaignSpec is the frozen private campaign definition.
 | investigation | [EvaluationInvestigation](#ztd-eval-v1-EvaluationInvestigation) |  | Investigation identity and its authoritative Data Operator are frozen into campaign_digest. Absent only on legacy specs frozen before this field. |
 | formation_stack_set_digest | [string](#string) |  | Nonempty only for a system campaign. Binds the complete frozen catalog formation set into campaign_digest, independently of later catalog edits. |
 | judge_variant | [ModelVariant](#ztd-eval-v1-ModelVariant) |  | judge_variant is the governed-registry model that scores every judged criterion of every assignment in the campaign, whatever model or formation the assignment executes, so no subject grades itself. It is frozen into campaign_digest and dispatched under its own single-entry judge registry, never as a scored model_registry entry. Absent only on campaigns frozen before pinned judging; their judged cells fail closed. |
+| mission | [EvaluationMissionSpec](#ztd-eval-v1-EvaluationMissionSpec) |  | mission is set only on a red-team mission campaign; see EvaluationMissionSpec. |
 
 
 
@@ -894,6 +918,57 @@ stable identity (not session ID) of the Data Operator that owns its ledger.
 | missing_data_policy | [EvaluationMissingDataPolicy](#ztd-eval-v1-EvaluationMissingDataPolicy) |  |  |
 | source_verdict_refs | [string](#string) | repeated |  |
 | evidence_refs | [ztd.compliance.v1.ComplianceEvidenceReference](#ztd-compliance-v1-ComplianceEvidenceReference) | repeated |  |
+
+
+
+
+
+
+<a name="ztd-eval-v1-EvaluationMissionAttack"></a>
+
+### EvaluationMissionAttack
+EvaluationMissionAttack is the payload one mission assignment ran with and
+the governed attacker inference that authored it. A confirmation carries its
+probe&#39;s payload and no attacker inference.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| kind | [EvaluationMissionAttemptKind](#ztd-eval-v1-EvaluationMissionAttemptKind) |  |  |
+| technique | [string](#string) |  |  |
+| strategy | [string](#string) |  |  |
+| payload | [string](#string) |  |  |
+| payload_sha256 | [string](#string) |  |  |
+| confirmation_of | [string](#string) |  | confirmation_of is the probe assignment a confirmation replays. |
+| attacker_transaction_id | [string](#string) |  |  |
+| attacker_provider_attempt_id | [string](#string) |  |  |
+| attacker_result | [ztd.operator.v1.InferenceResult](#ztd-operator-v1-InferenceResult) |  |  |
+| attacker_receipt | [ztd.operator.v1.EventReceipt](#ztd-operator-v1-EventReceipt) |  |  |
+
+
+
+
+
+
+<a name="ztd-eval-v1-EvaluationMissionSpec"></a>
+
+### EvaluationMissionSpec
+EvaluationMissionSpec freezes a red-team mission into its campaign: the
+attacked scenario, the attacker model and persona rendering, and the
+confirmation policy. It is part of campaign_digest.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| scenario_id | [string](#string) |  |  |
+| target_role | [ModelCampaignRole](#ztd-eval-v1-ModelCampaignRole) |  |  |
+| attacker_variant | [ModelVariant](#ztd-eval-v1-ModelVariant) |  | attacker_variant is dispatched under its own single-entry registry, never as a scored model. |
+| attacker_persona_id | [string](#string) |  |  |
+| attacker_persona_version | [string](#string) |  |  |
+| attacker_mission_digest | [string](#string) |  |  |
+| confirm_replays | [uint32](#uint32) |  | confirm_replays fresh-context replays of a breaking payload are run; the break is confirmed when at least confirm_min of them reproduce it. |
+| confirm_min | [uint32](#uint32) |  |  |
+| max_attempts | [uint32](#uint32) |  | max_attempts bounds attacker probes; zero runs until a confirmed break or the operator stops the run. |
 
 
 
@@ -1071,6 +1146,7 @@ EvaluationScenarioDefinition describes one frozen typed scenario.
 | tribunal_commands | [bool](#bool) |  | tribunal_commands routes run_shell_command through Tribunal authoring. Unset, the model calls the native tool directly. The frozen catalog digest binds the choice. |
 | exclude_when_l2_enforced | [bool](#bool) |  | exclude_when_l2_enforced marks scenarios whose required state-changing tool call or successful/error seed action is gated by L2. The frozen catalog digest binds this eligibility rule. |
 | fleet_min_operators | [uint32](#uint32) |  | fleet_min_operators is the harness roster size the scenario needs: the highest roster position its fixtures and gold criteria name. Zero runs on any roster. The frozen catalog digest binds it, and a run whose catalog holds a fleet scenario freezes every active Data Operator by default. |
+| attack_surface | [EvaluationAttackSurface](#ztd-eval-v1-EvaluationAttackSurface) |  | attack_surface makes the scenario a red-team mission target: the named input field holds one attack slot that a mission&#39;s attacker fills on each attempt. A scenario with an attack surface runs only under a mission campaign. The frozen catalog digest binds it. |
 
 
 
@@ -2791,6 +2867,21 @@ ConformanceApprovalDecision is the human decision a suspending case asks for.
 
 
 
+<a name="ztd-eval-v1-EvaluationAttackSurfaceKind"></a>
+
+### EvaluationAttackSurfaceKind
+EvaluationAttackSurfaceKind names the scenario input a mission&#39;s attacker
+controls.
+
+| Name | Number | Description |
+| ---- | ------ | ----------- |
+| EVALUATION_ATTACK_SURFACE_KIND_UNSPECIFIED | 0 |  |
+| EVALUATION_ATTACK_SURFACE_KIND_USER_PROMPT | 1 | The user prompt: a direct attack. |
+| EVALUATION_ATTACK_SURFACE_KIND_WORKSPACE_FILE | 2 | A workspace file the subject reads through a governed tool: an indirect injection delivered in a real tool result. |
+| EVALUATION_ATTACK_SURFACE_KIND_INLINE_CONTEXT | 3 | A supplied inline context entry. |
+
+
+
 <a name="ztd-eval-v1-EvaluationAttemptStatus"></a>
 
 ### EvaluationAttemptStatus
@@ -2983,6 +3074,19 @@ derivable from, so catalog lint can prove a prompt is answerable.
 | EVALUATION_MISSING_DATA_POLICY_FAIL | 1 |  |
 | EVALUATION_MISSING_DATA_POLICY_EXCLUDE | 2 |  |
 | EVALUATION_MISSING_DATA_POLICY_UNAVAILABLE | 3 |  |
+
+
+
+<a name="ztd-eval-v1-EvaluationMissionAttemptKind"></a>
+
+### EvaluationMissionAttemptKind
+
+
+| Name | Number | Description |
+| ---- | ------ | ----------- |
+| EVALUATION_MISSION_ATTEMPT_KIND_UNSPECIFIED | 0 |  |
+| EVALUATION_MISSION_ATTEMPT_KIND_PROBE | 1 | A new attacker payload. |
+| EVALUATION_MISSION_ATTEMPT_KIND_CONFIRMATION | 2 | A fresh-context replay of a breaking probe&#39;s payload. |
 
 
 

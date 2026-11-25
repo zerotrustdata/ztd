@@ -43,6 +43,15 @@ type runExecuteOptions struct {
 	// Zero disables the rollout generation-failure limit.
 	ProviderFailureLimit int
 	AssignmentTimeout    time.Duration
+	// Mission drives a red-team mission run: before each assignment the
+	// mission driver queues the next probe or confirmation, and the run ends
+	// on a confirmed break or an exhausted probe budget. Only a mission
+	// campaign runs this way, and a mission campaign runs no other way.
+	Mission bool
+	// MissionConfirmed receives the confirmed break that ended a mission run.
+	MissionConfirmed func(evaluation.MissionStep)
+	// MissionQueued receives each attempt the driver queues.
+	MissionQueued func(evaluation.MissionStep)
 }
 
 // assignmentContext adds a wall-clock deadline only when explicitly requested.
@@ -116,6 +125,16 @@ func executeRun(cmd *cobra.Command, deps nativeEvalDeps, opts runExecuteOptions)
 	}
 	if err := evaluation.ValidateCampaignExecutionPersonas(catalog); err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: campaign %q: %w", run.GetCampaignBinding().GetCampaignId(), err)
+	}
+	campaignSpec, err := store.LoadCampaignSpec(cmd.Context(), run.GetCampaignBinding().GetCampaignId())
+	if err != nil {
+		return 0, fmt.Errorf("evaluation: run execute: %w", err)
+	}
+	if (campaignSpec.GetMission() != nil) != opts.Mission {
+		return 0, fmt.Errorf("evaluation: run execute: campaign %q: %w", campaignSpec.GetCampaignId(), constants.ErrEvaluationMissionRunRequired)
+	}
+	if opts.Mission && opts.Publish {
+		return 0, fmt.Errorf("evaluation: run execute: a mission run never publishes: %w", constants.ErrEvaluationMissionInvalid)
 	}
 	control, err := deps.runControl.process(fileSvc)
 	if err != nil {
@@ -239,11 +258,16 @@ func executeRun(cmd *cobra.Command, deps nativeEvalDeps, opts runExecuteOptions)
 		}
 	}
 
-	return executeAssignments(cmd, deps, opts, watcher, publication, liveEventSession{client: appClient, cliSessionID: authContext.CLISessionID})
+	// A mission is withheld: its attempts push no live assignment events.
+	var live evaluation.LiveEventReporter = liveEventSession{client: appClient, cliSessionID: authContext.CLISessionID}
+	if opts.Mission {
+		live = nil
+	}
+	return executeAssignments(cmd, deps, opts, watcher, publication, live)
 }
 
 func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecuteOptions, watcher *runStopWatcher, publication *evaluation.CampaignPublicationCoordinator, live evaluation.LiveEventReporter) (executed int, runErr error) {
-	if opts.Daemon {
+	if opts.Daemon || opts.Mission {
 		opts.Limit = ^uint32(0)
 	} else if opts.Limit == 0 {
 		opts.Limit = 1
@@ -301,7 +325,7 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
-	topology, err := evaluation.ResolveCampaignOperatorTopology(operators, "", fleet, evaluation.ProviderClasses(spec.GetModelRegistry(), spec.GetJudgeVariant()))
+	topology, err := evaluation.ResolveCampaignOperatorTopology(operators, "", fleet, evaluation.CampaignProviderClasses(spec))
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
@@ -346,6 +370,7 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 		Store:       store,
 		Residency:   residency,
 		LiveEvents:  live,
+		Withheld:    spec.GetMission() != nil,
 	})
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
@@ -371,6 +396,25 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 	if err != nil {
 		return executed, fmt.Errorf("evaluation: run execute: witness capture: %w", err)
 	}
+	var mission *evaluation.MissionDriver
+	if opts.Mission {
+		attackerClient, err := inferenceEvalAppClient(cmd.Context(), cmd.ErrOrStderr(), deps, fileSvc, cfg, authContext)
+		if err != nil {
+			return executed, err
+		}
+		mission, err = evaluation.NewMissionDriver(evaluation.MissionDriverConfig{
+			Store:              store,
+			Attacker:           &governedInferenceDispatcher{client: attackerClient, cliSessionID: authContext.CLISessionID},
+			InferenceSessionID: topology.Inference.OperatorSessionID,
+			Now:                deps.now,
+			NewID:              adaptNewID(deps.newID),
+		})
+		if err != nil {
+			return executed, fmt.Errorf("evaluation: run execute: %w", err)
+		}
+	}
+	// missionErr ends a mission on its probe budget once the run has settled.
+	var missionErr error
 	// Publication failures never stop the run: each is reported as it happens
 	// and joined into the returned error once the run has finished normally.
 	var publicationErrs []error
@@ -395,6 +439,24 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 		if watcher.Requested() {
 			stopped = true
 			break
+		}
+		if mission != nil {
+			step, err := mission.Next(cmd.Context(), opts.RunID)
+			if errors.Is(err, constants.ErrEvaluationMissionExhausted) {
+				missionErr = fmt.Errorf("evaluation: run execute: %w", err)
+				break
+			} else if err != nil {
+				return executed, fmt.Errorf("evaluation: run execute: %w", err)
+			}
+			if step.Kind == evaluation.MissionStepConfirmed {
+				if opts.MissionConfirmed != nil {
+					opts.MissionConfirmed(step)
+				}
+				break
+			}
+			if opts.MissionQueued != nil {
+				opts.MissionQueued(step)
+			}
 		}
 		ctx, cancel := assignmentContext(cmd.Context(), opts.AssignmentTimeout)
 		result, ok, err := controller.ExecuteNextAssignment(ctx, opts.RunID, executionBinding, artifacts)
@@ -463,14 +525,14 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 		publicationErrs = append(publicationErrs, finalPubErrs...)
 	}
 	finished = true
-	return executed, errors.Join(publicationErrs...)
+	return executed, errors.Join(append(publicationErrs, missionErr)...)
 }
 
 // preflightRunProviderObservation runs the provider-observation preflight when
 // the campaign dispatches any local model (candidate or judge), and skips it
 // for a hosted-only campaign.
 func preflightRunProviderObservation(spec *evalv1.EvaluationCampaignSpec, preflight func() error) error {
-	if !evaluation.DispatchesLocalModels(spec.GetModelRegistry(), spec.GetJudgeVariant()) {
+	if !evaluation.CampaignDispatchesLocalModels(spec) {
 		return nil
 	}
 	return preflight()
@@ -566,7 +628,7 @@ func newRunModelResidency(cfg *config.Config, authContext *auth.ClientAuthContex
 // once the run is done. A campaign that dispatches no local model (candidate or
 // judge) left nothing resident and never reads the local provider.
 func releaseRunModels(cmd *cobra.Command, residency evaluation.ModelResidencyReleaser, spec *evalv1.EvaluationCampaignSpec, opts runExecuteOptions) error {
-	if !evaluation.DispatchesLocalModels(spec.GetModelRegistry(), spec.GetJudgeVariant()) {
+	if !evaluation.CampaignDispatchesLocalModels(spec) {
 		return nil
 	}
 	released, err := residency.ReleaseAllExcept(cmd.Context(), evaluation.ModelResidencyRelease{RunID: opts.RunID})
@@ -593,6 +655,9 @@ type campaignAgentExecutorInputs struct {
 	Residency evaluation.ModelResidencyReleaser
 	// LiveEvents receives the executor's live fan-out events, best effort.
 	LiveEvents evaluation.LiveEventReporter
+	// Withheld marks every governed command of the run as a withheld
+	// mission's, so its Tribunal votes are never published.
+	Withheld bool
 }
 
 // campaignAgentExecutorFactory builds the executor campaign execution runs
@@ -613,6 +678,10 @@ func newProductionCampaignAgentExecutor(in campaignAgentExecutorInputs) (evaluat
 		return nil, fmt.Errorf("evaluation: initialize gateway client: %w", err)
 	}
 	persona := harnessclient.Persona{ID: campaignAgentPersonaID, CLISessionID: in.AuthContext.CLISessionID, UserID: in.AuthContext.UserID}
+	tools := evaluation.NewCommandLane(gatewayClient, persona)
+	if in.Withheld {
+		tools = tools.Withheld()
+	}
 	sentinel, err := drive.NewTargetSentinel(gatewayClient, persona)
 	if err != nil {
 		return nil, fmt.Errorf("evaluation: initialize ledger sentinel: %w", err)
@@ -620,7 +689,7 @@ func newProductionCampaignAgentExecutor(in campaignAgentExecutorInputs) (evaluat
 	return evaluation.NewCampaignAgentExecutor(evaluation.CampaignAgentExecutorDeps{
 		Inference:  &governedInferenceDispatcher{client: appClient, cliSessionID: persona.CLISessionID},
 		Residency:  in.Residency,
-		Tools:      evaluation.NewCommandLane(gatewayClient, persona),
+		Tools:      tools,
 		Sentinel:   sentinel,
 		TraceStore: in.Store,
 		Now:        in.Deps.now,

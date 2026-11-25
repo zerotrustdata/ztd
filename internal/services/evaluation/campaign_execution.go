@@ -155,6 +155,28 @@ func ProviderClasses(registry []*evalv1.ModelVariant, judge *evalv1.ModelVariant
 	return classes
 }
 
+// campaignDispatchedRegistry is every frozen model a campaign dispatches
+// besides its judge: the registry models and a mission's attacker.
+func campaignDispatchedRegistry(spec *evalv1.EvaluationCampaignSpec) []*evalv1.ModelVariant {
+	registry := slices.Clone(spec.GetModelRegistry())
+	if attacker := spec.GetMission().GetAttackerVariant(); attacker != nil {
+		registry = append(registry, attacker)
+	}
+	return registry
+}
+
+// CampaignProviderClasses is ProviderClasses over every model a frozen
+// campaign dispatches, a mission's attacker included.
+func CampaignProviderClasses(spec *evalv1.EvaluationCampaignSpec) []string {
+	return ProviderClasses(campaignDispatchedRegistry(spec), spec.GetJudgeVariant())
+}
+
+// CampaignDispatchesLocalModels is DispatchesLocalModels over every model a
+// frozen campaign dispatches, a mission's attacker included.
+func CampaignDispatchesLocalModels(spec *evalv1.EvaluationCampaignSpec) bool {
+	return DispatchesLocalModels(campaignDispatchedRegistry(spec), spec.GetJudgeVariant())
+}
+
 // InferenceVariantsFromEvalRegistry converts frozen eval model variants into the
 // governed inference registry shape bound to campaign execution.
 func InferenceVariantsFromEvalRegistry(variants []*evalv1.ModelVariant) []*operatorv1.InferenceModelVariant {
