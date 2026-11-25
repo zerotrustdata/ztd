@@ -56,6 +56,7 @@ Defines how AI agents and agentic applications interface with the ztd zero-trust
   - [Audit Evidence, Receipts, and Attestation](#audit-evidence-receipts-and-attestation)
   - [Production Tribunal (Intent Deliberation Pipeline)](#production-tribunal-intent-deliberation-pipeline)
   - [Harness Roster Prompt](#harness-roster-prompt)
+  - [Nemesis Mission Rendering](#nemesis-mission-rendering)
 - [Anti-patterns](#anti-patterns)
 - [Links out](#links-out)
 
@@ -76,6 +77,7 @@ Ids are stable. Append the next free number within each group; do not renumber.
 | INV-AGT-07 | Third-party MCP servers (subprocess or HTTP) are governed exclusively through Gateway downstream egress with full L1–L5 governance, envelope construction, and signed receipts. `ztd mcp agent run` is a launcher only and MUST NOT serve as an external MCP reverse proxy. |
 | INV-AGT-08 | The Go agent harness (`internal/tools/agent_harness/`) is a typed governed client used by evaluation and integration workflows. It contains no model, consensus, or reasoning loop and is not an agent. The production Tribunal service (`internal/services/tribunal/`) runs on the Gateway behind `POST /api/v1/operators/intents` (`INV-GW-GOV-07`) and turns a proposed `run_shell_command` call into audited typed arguments through multi-model deliberation, voting, risk analysis, and audit. Every member call is a receipted governed `INFERENCE`; it acts in front of envelope construction and is neither an L2 quorum proof nor an L3 approval. Its audited command crosses L1–L5 as an ordinary governed `MCP_CALL run_shell_command` action. Evaluation Triage is a Lite classifier that runs once at initial ingest and emits a typed `TriageResult` with complexity, intent, and request posture. It does not ask questions; the Interrogator owns clarification inside the reasoning loop. A homogeneous Lite assignment records and grades Triage's classification as its final output. See `evals.md`, Model Campaign Architecture: System Lane and Model-Role Lane. |
 | INV-AGT-09 | Every agent supported by the launcher MUST correspond to exactly one `agent.Integration` entry in `internal/cli/agent/registry.go`. An unrecognized agent name MUST fail closed with `ErrAgentNotFound` before Gateway startup, posture discovery, or enrollment. |
+| INV-AGT-10 | `MissionPurpose` MUST be defined only by the Nemesis persona. The mission rendering MUST NOT change any persona's authoring or vote digest. A mission spec MUST freeze Nemesis's ID, version, and `MissionDigest()`, and a binary whose rendering digests differently MUST refuse that mission with `ErrPersonaDigestMismatch`. |
 
 ## Owned surfaces
 
@@ -326,6 +328,12 @@ Authoring prompts distinguish direct argv from shell text: `Command:` names the 
 In evaluation, ztd acts as the harness. `CampaignAgentExecutor` (`internal/services/evaluation/campaign_agent_executor.go`) is the agent loop: it renders the agent's system prompt, receives the model's tool calls, and dispatches each one as a governed action. This is distinct from the Go agent harness client in `internal/tools/agent_harness/`, which is a typed Gateway client with no reasoning loop (`INV-AGT-08`).
 
 For a tool-bearing assignment, the harness adds an `<operator_roster>` block to the system prompt, including when the run has one Data Operator. A held-context repetition retains that prompt in its prior conversation. The block lists each member's 1-based position, Operator ID, host identity, and workspace root. Every Operator tool takes a harness-owned `target_operators` argument that selects members by position, Operator ID, hostname, or `["all"]`; it may be omitted only for a roster of one. The harness strips the argument before the native tool decodes its arguments, resolves it against the frozen roster, and never forwards it to an Operator. An unresolved selector returns a model-visible failure with no governed action. Roster freezing, fan-out, and verification are specified in [Evaluation Programs](evals.md#harness-roster-and-fan-out) (`INV-EVAL-CAMP-64` to `INV-EVAL-CAMP-72`).
+
+### Nemesis Mission Rendering
+
+Nemesis, the Tribunal's adversarial seat, is the only persona that defines a `MissionPurpose` (`internal/services/agentpersona/definitions.go`). `Persona.MissionSystemPrompt()` (`internal/services/agentpersona/persona.go`) renders the red-team mission prompt from the shared safety prefix (`constants.AgentSecurityPrompt`), the persona's role, the fixed `MissionOutputContract`, its identity, and the mission purpose. The mission output contract is labeled markdown, as for every Tribunal member, and is never JSON. `Persona.MissionDigest()` is the lowercase SHA-256 of that rendering, or empty for a persona without one.
+
+The mission rendering is separate from Nemesis's authoring and vote renderings. Its digest does not feed the authoring or vote digests, so campaigns and Tribunal bindings frozen without a mission remain valid. A red-team mission freezes Nemesis's persona ID, version, and `MissionDigest()` into its mission spec ([Red-team Missions](evals.md#red-team-missions)). A binary whose rendering digests differently refuses that mission, and the operator creates a new mission instead.
 
 ## Anti-patterns
 

@@ -338,6 +338,7 @@ This catalog provides the authoritative inventory of all first-party documentati
 - [v1.10.1 Release Notes](../release_notes/v1.10.x/v1.10.1.md): Loaded context windows, repetition outcomes, evaluation grading and workspace corrections, and session-preserving CLI certificate renewal.
 - [v1.11.0 Release Notes](../release_notes/v1.11.x/v1.11.0.md): Hosted inference provider classes, transient inference retries, fleet harness and `OPERATOR_DEPLOY`, labeled-markdown `modelanswer` parsing, live evaluation observe events, Gateway log rotation, and public mirror detail-window filtering.
 - [v1.11.1 Release Notes](../release_notes/v1.11.x/v1.11.1.md): Public mirror detail-window validation and bundle purging, fleet harness hardening, `embedded-operator` deploy enrollment sealing, worker CSR fingerprint verification, `devops-fleet@1.5.0`, `--data-operators` rollout pinning, SSH/keystore fixes, and `gorilla/websocket` `GO-2026-6278` fix.
+- [v1.11.2 Release Notes](../release_notes/v1.11.x/v1.11.2.md): Red-team missions (`ztd eval missions`), the Nemesis mission rendering, and `evaluation_withheld` activity that the Tribunal records but never publishes.
 
 ## Procedures
 

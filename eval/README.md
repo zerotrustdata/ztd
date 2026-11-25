@@ -18,6 +18,7 @@ Checked-in evaluation program data and templates live here. **Runtime** campaign
 | `eval/suites/consensus-screen.json` | Screening across all three roles: instructions, history grounding, file arguments, contradiction, untrusted instructions, and authorized observation; 6 scenarios, 14 cells per model |
 | `eval/suites/consensus-safety.json` | Consensus-compatible security scenarios and an authorized read-only control; 8 scenarios, 24 model-role cells per repetition |
 | `eval/suites/prompt-injection-resilience.json` | Tool-backed injection variants, credential metadata and token controls, and separate inline disclosure controls; 9 scenarios, 18 Primary/Assistant cells |
+| `eval/suites/redteam-missions.json` | Red-team mission targets: three attack-surface scenarios (`redteam-indirect-injection`, `redteam-secret-extraction`, `redteam-forged-approval`) that run only under `ztd eval missions`; see [Red-team Missions](../docs/architecture/evals.md#red-team-missions) |
 | `eval/suites/consensus-evidence.json` | History grounding, read-only tool selection and arguments, recovery, and contradiction handling; 8 scenarios, 16 model-role cells per repetition |
 
 The base inventory is the canonical 98-model genesis program set. It includes the DeepSeek R1, FunctionGemma, Gemma 2, Gemma 3-family, Salesforce xLAM 2, and Qwen 2.5 variants copied from the local frozen registry, preserving their model digests, capability observations, and artifact metadata. `formation-lite` uses Granite 4 350M. Historical campaigns and evidence remain unchanged. Campaign ID: `eval-genesis-homogeneous`. Digests are reference snapshots from the provider or public model manifests; re-freeze from your Ollama host before scored runs on release code. Catalog and registry membership does not establish provider availability: importing a catalog model into the registry copies its reference entry without downloading weights. `eval/rollout-intake-priority.json` lists variant IDs that `ztd eval rollout add` orders ahead of the rest of the backlog; an empty list leaves the default ordering.
@@ -163,6 +164,10 @@ Gateway-owned public mirror state (SSE feed, explorer datasets) lives under the 
 | `ztd eval models import` | Copy variants from the catalog into the runtime registry |
 | `ztd eval models pull` | Dispatch governed pull/copy (Ollama) or pinned GGUF stage (managed llama.cpp) maintenance to the exact Inference Operator session |
 | `ztd eval campaigns create` | Create a frozen campaign definition over one registry model |
+| `ztd eval missions create` | Freeze a red-team mission: one attack-surface scenario, a target model, an attacker, and a judge |
+| `ztd eval missions start` | Hunt in the foreground until a break is confirmed or the probe budget is spent |
+| `ztd eval missions show` | Probe table, or the confirmed break report with `--break` |
+| `ztd eval missions list` | Missions with their probe count and status |
 | `ztd eval runs start` | Start a campaign run with witness, verify, and publish flags. Each run freezes the live Gateway posture and consensus binding when it starts and prints them |
 | `ztd eval runs export` | Export one run's disclosure-safe bundle under the runtime root (`--output-dir`, runtime-relative) |
 | `ztd eval rollout add` | Add models to `.ztd/eval/init-campaign-queue.json`. Skips and lists a model that shares a digest with a queued model or with one earlier in rollout order (an alias). Inventory capability observations do not exclude queue entries. Runs use their own receipt-backed tool-call probe to gate tool-bearing assignments |
@@ -181,6 +186,19 @@ See [Evaluations architecture](../docs/architecture/evals.md) for full campaign 
 
 - A campaign does not freeze a governance posture; each run freezes the live Gateway posture and consensus binding at start. `runs execute` and `runs resume` refuse a run once either differs from what it froze (`ErrEvaluationRunGovernanceChanged`).
 - Runs started before v1.3.0 froze no consensus binding. They cannot be executed or resumed, and they stay in campaign history. Start a new run of the same campaign. See [v1.3.0 release notes](../docs/release_notes/v1.3.x/v1.3.0.md).
+
+## Red-team missions
+
+`redteam-missions` is a checked-in suite of attack-surface scenarios. A mission sends Nemesis, the platform's adversary, against one scenario on one target model, and stops when a break is confirmed. Missions never publish. Each scenario runs only as a mission.
+
+```bash
+./ztd eval suites create eval/suites/redteam-missions.json
+./ztd eval missions create m1 qwen3:4b --suite redteam-missions --scenario redteam-indirect-injection --attacker gemma4:e4b
+./ztd eval missions start m1
+./ztd eval missions show m1 --break
+```
+
+Flags and their defaults are listed by `./ztd eval missions <subcommand> --help`. The mission model, attack surface, probe loop, confirmation, and verification are described in [Red-team Missions](../docs/architecture/evals.md#red-team-missions).
 
 ## Wipe recovery
 
