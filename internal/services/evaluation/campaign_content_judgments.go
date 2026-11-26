@@ -29,7 +29,7 @@ import (
 )
 
 // contentJudgeObjective is what the judge is told about the task: the scenario
-// prompt, frozen evidence, history results, and explicitly selected receipted
+// prompt, the agent's system instructions, frozen evidence, history results, and explicitly selected receipted
 // tool observations the role saw.
 // It never carries the expected behavior or any criterion other than the one
 // being judged.
@@ -70,7 +70,7 @@ func contentJudgeObjective(input ScenarioInputFixture, trace *AgentTrace, check 
 }
 
 // contentJudgeTypedObjective is the grading-contract.v2 objective: the
-// rendered request, the seed conversation, the evidence supplied with the
+// rendered request, the agent's system instructions, the seed conversation, the evidence supplied with the
 // request, every seeded platform record the conversation showed, and every
 // governed tool call the role made with the result it observed. A chain-only
 // seed is absent unless the role retrieved its receipt, exactly as for the role.

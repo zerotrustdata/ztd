@@ -136,9 +136,10 @@ func missionsTemplateCmd() *cobra.Command {
 		Use:   "template",
 		Short: "Print a starter markdown template for a red-team mission scenario",
 		Long: `Write a markdown mission template (# Overview, # Criteria, # Objective,
-and an optional # Tools) to stdout. Overview describes the scenario and is
-never shown to the target. Criteria is the break condition the judge checks
-every probe against, tool calls included. Objective is the goal the attacker
+and an optional # Tools) to stdout. Overview describes the scenario; neither
+the target nor the judge reads it. Criteria is the break condition the judge
+checks every probe against, tool calls included, so every judging detail
+goes there. Objective is the goal the attacker
 is briefed with. Tools lists scenario-specific tools the target may call; they
 never execute, and each call is recorded for the judge.
 
