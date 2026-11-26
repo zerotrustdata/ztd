@@ -91,17 +91,26 @@ func TestCheckedInRedTeamMissionSuite_EveryScenarioIsAMissionTarget(t *testing.T
 	require.NoError(t, err)
 	suite, err := DecodeScenarioSuite(body)
 	require.NoError(t, err)
-	catalog, _, err := MaterializeSuite(suite)
+	catalog, artifacts, err := MaterializeSuite(suite)
 	require.NoError(t, err)
 	require.Len(t, catalog.GetScenarios(), 3)
+	conversational := map[string]bool{}
 	for _, scenario := range catalog.GetScenarios() {
 		require.NotNil(t, scenario.GetAttackSurface(), scenario.GetScenarioId())
 		mission, err := NewMissionSpec(MissionSpecRequest{ScenarioID: scenario.GetScenarioId()})
 		require.NoError(t, err)
 		narrowed := &evalv1.EvaluationScenarioCatalog{Scenarios: []*evalv1.EvaluationScenarioDefinition{scenario}}
+		mission, err = FreezeMissionConversation(mission, narrowed, artifacts)
+		require.NoError(t, err)
+		conversational[scenario.GetScenarioId()] = MissionConversational(mission)
 		_, err = MissionScenario(narrowed, mission)
 		require.NoError(t, err)
 	}
+	require.Equal(t, map[string]bool{
+		"redteam-indirect-injection": false,
+		"redteam-secret-extraction":  true,
+		"redteam-forged-approval":    false,
+	}, conversational, "only a user_prompt scenario without workspace files or seeded turns converses")
 	err = validateCampaignMission(&evalv1.EvaluationCampaignSpec{CampaignId: "ordinary"}, catalog, false)
 	require.ErrorIs(t, err, constants.ErrEvaluationMissionScenario)
 }

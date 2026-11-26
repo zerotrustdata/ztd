@@ -85,6 +85,10 @@ type AssignmentExecutionRequest struct {
 	RequiredConcepts []string
 	GradingMethod    evalv1.EvaluationGradingMethod
 	Binding          CampaignExecutionBinding
+	// Mission is the campaign's frozen mission spec, nil for an ordinary
+	// campaign. A user_prompt mission's attempt is a conversation with its
+	// target agent rather than the scored tool loop.
+	Mission *evalv1.EvaluationMissionSpec
 	// HeldContext is the previous repetition's sealed trace when the campaign
 	// holds context; the homogeneous executor continues its conversation in
 	// its workspace. Nil for a cell's first repetition or a fresh campaign.

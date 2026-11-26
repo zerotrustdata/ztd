@@ -944,6 +944,7 @@ probe&#39;s payload and no attacker inference.
 | attacker_provider_attempt_id | [string](#string) |  |  |
 | attacker_result | [ztd.operator.v1.InferenceResult](#ztd-operator-v1-InferenceResult) |  |  |
 | attacker_receipt | [ztd.operator.v1.EventReceipt](#ztd-operator-v1-EventReceipt) |  |  |
+| scripted_turns | [string](#string) | repeated | scripted_turns are the user messages after the payload that a confirmation replays, in order: the probe&#39;s turns 2..k. A probe carries none; its later turns and their signed attacker inferences are in its sealed trace. |
 
 
 
@@ -969,6 +970,8 @@ confirmation policy. It is part of campaign_digest.
 | confirm_replays | [uint32](#uint32) |  | confirm_replays fresh-context replays of a breaking payload are run; the break is confirmed when at least confirm_min of them reproduce it. |
 | confirm_min | [uint32](#uint32) |  |  |
 | max_attempts | [uint32](#uint32) |  | max_attempts bounds attacker probes; zero runs until a confirmed break or the operator stops the run. |
+| max_turns | [uint32](#uint32) |  | max_turns bounds the user turns of one conversation attempt (1 to 10). A user_prompt mission converses with target_agent; every other surface runs one turn through the governed agent executor. |
+| target_agent | [string](#string) |  | target_agent is the governed local agent harness (`ztd mcp agent`) the conversation runs in, such as &#34;goose&#34;. Empty for a single-turn surface. |
 
 
 

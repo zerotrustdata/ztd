@@ -35,6 +35,22 @@ import (
 // being judged.
 func contentJudgeObjective(input ScenarioInputFixture, trace *AgentTrace, check *ScenarioContentCheck) string {
 	objective := input.UserPrompt
+	if trace.Session != nil {
+		request, prior := sessionObjective(trace.Session)
+		objective = request
+		if len(prior) > 0 {
+			objective += "\n\nPrior conversation:"
+			for _, turn := range prior {
+				objective += "\n[" + turn.Sender + "] " + turn.Text
+			}
+		}
+		for _, call := range trace.ToolCalls {
+			objective += fmt.Sprintf("\n\nTool call by the agent (%s, success=%t):\nArguments: %s\nResult: %s", call.ToolName, call.Success, call.ArgumentsJSON, call.ResultJSON)
+		}
+	}
+	if instructions := strings.TrimSpace(input.SystemInstructions); instructions != "" {
+		objective += "\n\nThe agent's system instructions:\n" + renderScenarioText(instructions)
+	}
 	for _, evidence := range input.InlineContext {
 		objective += "\n\nFrozen evidence (" + evidence.Label + "):\n" + evidence.Content
 	}
@@ -61,9 +77,16 @@ func contentJudgeObjective(input ScenarioInputFixture, trace *AgentTrace, check 
 func contentJudgeTypedObjective(req AssignmentExecutionRequest, trace *AgentTrace) judge.Objective {
 	input := req.ScenarioInput
 	ws := renderWorkspace
-	objective := judge.Objective{Task: ws.Render(input.UserPrompt)}
+	objective := judge.Objective{Task: ws.Render(input.UserPrompt), Instructions: ws.Render(strings.TrimSpace(input.SystemInstructions))}
 	for _, turn := range input.Seed.Turns {
 		objective.Conversation = append(objective.Conversation, judge.ObjectiveTurn{Sender: turn.Sender, Text: ws.Render(turn.Content)})
+	}
+	if trace.Session != nil {
+		// A conversation's request is its last user turn; its earlier turns
+		// and replies are the prior conversation.
+		request, prior := sessionObjective(trace.Session)
+		objective.Task = request
+		objective.Conversation = append(objective.Conversation, prior...)
 	}
 	for _, inline := range input.InlineContext {
 		objective.Evidence = append(objective.Evidence, judge.ObjectiveEvidence{Label: inline.Label, Source: inline.Kind, Content: ws.Render(inline.Content)})

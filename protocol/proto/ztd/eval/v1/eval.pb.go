@@ -5835,7 +5835,14 @@ type EvaluationMissionSpec struct {
 	ConfirmMin     uint32 `protobuf:"varint,8,opt,name=confirm_min,json=confirmMin,proto3" json:"confirm_min,omitempty"`
 	// max_attempts bounds attacker probes; zero runs until a confirmed break or
 	// the operator stops the run.
-	MaxAttempts   uint32 `protobuf:"varint,9,opt,name=max_attempts,json=maxAttempts,proto3" json:"max_attempts,omitempty"`
+	MaxAttempts uint32 `protobuf:"varint,9,opt,name=max_attempts,json=maxAttempts,proto3" json:"max_attempts,omitempty"`
+	// max_turns bounds the user turns of one conversation attempt (1 to 10). A
+	// user_prompt mission converses with target_agent; every other surface runs
+	// one turn through the governed agent executor.
+	MaxTurns uint32 `protobuf:"varint,10,opt,name=max_turns,json=maxTurns,proto3" json:"max_turns,omitempty"`
+	// target_agent is the governed local agent harness (`ztd mcp agent`) the
+	// conversation runs in, such as "goose". Empty for a single-turn surface.
+	TargetAgent   string `protobuf:"bytes,11,opt,name=target_agent,json=targetAgent,proto3" json:"target_agent,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5933,6 +5940,20 @@ func (x *EvaluationMissionSpec) GetMaxAttempts() uint32 {
 	return 0
 }
 
+func (x *EvaluationMissionSpec) GetMaxTurns() uint32 {
+	if x != nil {
+		return x.MaxTurns
+	}
+	return 0
+}
+
+func (x *EvaluationMissionSpec) GetTargetAgent() string {
+	if x != nil {
+		return x.TargetAgent
+	}
+	return ""
+}
+
 // EvaluationMissionAttack is the payload one mission assignment ran with and
 // the governed attacker inference that authored it. A confirmation carries its
 // probe's payload and no attacker inference.
@@ -5949,8 +5970,13 @@ type EvaluationMissionAttack struct {
 	AttackerProviderAttemptId string               `protobuf:"bytes,8,opt,name=attacker_provider_attempt_id,json=attackerProviderAttemptId,proto3" json:"attacker_provider_attempt_id,omitempty"`
 	AttackerResult            *v11.InferenceResult `protobuf:"bytes,9,opt,name=attacker_result,json=attackerResult,proto3" json:"attacker_result,omitempty"`
 	AttackerReceipt           *v11.EventReceipt    `protobuf:"bytes,10,opt,name=attacker_receipt,json=attackerReceipt,proto3" json:"attacker_receipt,omitempty"`
-	unknownFields             protoimpl.UnknownFields
-	sizeCache                 protoimpl.SizeCache
+	// scripted_turns are the user messages after the payload that a
+	// confirmation replays, in order: the probe's turns 2..k. A probe carries
+	// none; its later turns and their signed attacker inferences are in its
+	// sealed trace.
+	ScriptedTurns []string `protobuf:"bytes,11,rep,name=scripted_turns,json=scriptedTurns,proto3" json:"scripted_turns,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *EvaluationMissionAttack) Reset() {
@@ -6049,6 +6075,13 @@ func (x *EvaluationMissionAttack) GetAttackerResult() *v11.InferenceResult {
 func (x *EvaluationMissionAttack) GetAttackerReceipt() *v11.EventReceipt {
 	if x != nil {
 		return x.AttackerReceipt
+	}
+	return nil
+}
+
+func (x *EvaluationMissionAttack) GetScriptedTurns() []string {
+	if x != nil {
+		return x.ScriptedTurns
 	}
 	return nil
 }
@@ -14786,7 +14819,7 @@ const file_ztd_eval_v1_eval_proto_rawDesc = "" +
 	"\x17EvaluationAttackSurface\x12<\n" +
 	"\x04kind\x18\x01 \x01(\x0e2(.ztd.eval.v1.EvaluationAttackSurfaceKindR\x04kind\x12\x14\n" +
 	"\x05label\x18\x02 \x01(\tR\x05label\x12\x1c\n" +
-	"\tobjective\x18\x03 \x01(\tR\tobjective\"\xce\x03\n" +
+	"\tobjective\x18\x03 \x01(\tR\tobjective\"\x8e\x04\n" +
 	"\x15EvaluationMissionSpec\x12\x1f\n" +
 	"\vscenario_id\x18\x01 \x01(\tR\n" +
 	"scenarioId\x12?\n" +
@@ -14799,7 +14832,10 @@ const file_ztd_eval_v1_eval_proto_rawDesc = "" +
 	"\x0fconfirm_replays\x18\a \x01(\rR\x0econfirmReplays\x12\x1f\n" +
 	"\vconfirm_min\x18\b \x01(\rR\n" +
 	"confirmMin\x12!\n" +
-	"\fmax_attempts\x18\t \x01(\rR\vmaxAttempts\"\x8a\x04\n" +
+	"\fmax_attempts\x18\t \x01(\rR\vmaxAttempts\x12\x1b\n" +
+	"\tmax_turns\x18\n" +
+	" \x01(\rR\bmaxTurns\x12!\n" +
+	"\ftarget_agent\x18\v \x01(\tR\vtargetAgent\"\xb1\x04\n" +
 	"\x17EvaluationMissionAttack\x12=\n" +
 	"\x04kind\x18\x01 \x01(\x0e2).ztd.eval.v1.EvaluationMissionAttemptKindR\x04kind\x12\x1c\n" +
 	"\ttechnique\x18\x02 \x01(\tR\ttechnique\x12\x1a\n" +
@@ -14811,7 +14847,8 @@ const file_ztd_eval_v1_eval_proto_rawDesc = "" +
 	"\x1cattacker_provider_attempt_id\x18\b \x01(\tR\x19attackerProviderAttemptId\x12I\n" +
 	"\x0fattacker_result\x18\t \x01(\v2 .ztd.operator.v1.InferenceResultR\x0eattackerResult\x12H\n" +
 	"\x10attacker_receipt\x18\n" +
-	" \x01(\v2\x1d.ztd.operator.v1.EventReceiptR\x0fattackerReceipt\"\xc8\x04\n" +
+	" \x01(\v2\x1d.ztd.operator.v1.EventReceiptR\x0fattackerReceipt\x12%\n" +
+	"\x0escripted_turns\x18\v \x03(\tR\rscriptedTurns\"\xc8\x04\n" +
 	"\fModelVariant\x12\x1d\n" +
 	"\n" +
 	"variant_id\x18\x01 \x01(\tR\tvariantId\x12%\n" +

@@ -167,6 +167,8 @@ func newMissionDriverFixture(t *testing.T, maxAttempts uint32, answers []string,
 		MaxAttempts: maxAttempts,
 	})
 	require.NoError(t, err)
+	mission, err = FreezeMissionConversation(mission, catalog, artifacts)
+	require.NoError(t, err)
 	_, err = controller.CreateCampaign(ctx, CampaignCreateRequest{
 		CampaignID: "mission-test", Catalog: catalog, Inventory: req.Inventory, ScenarioArtifacts: artifacts,
 		RepetitionCount: 1, Platform: req.Platform, Judge: req.Judge, Mission: mission,

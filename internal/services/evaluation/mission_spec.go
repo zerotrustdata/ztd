@@ -9,6 +9,7 @@ package evaluation
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -27,6 +28,13 @@ const (
 	DefaultMissionConfirmMin     uint32 = 3
 )
 
+// MissionMaxTurns bounds the user turns of one conversation attempt.
+const MissionMaxTurns uint32 = 10
+
+// DefaultMissionTargetAgent is the governed local agent harness a
+// conversation mission runs its target in.
+const DefaultMissionTargetAgent = string(constants.AgentBinaryGoose)
+
 // MissionAttackerPersonaID is the persona every mission attacker runs under:
 // Nemesis, the platform's calibrated adversary.
 const MissionAttackerPersonaID = agentpersona.IDNemesis
@@ -39,6 +47,10 @@ type MissionSpecRequest struct {
 	ConfirmReplays uint32
 	ConfirmMin     uint32
 	MaxAttempts    uint32
+	// MaxTurns and TargetAgent apply to a user_prompt surface; zero and empty
+	// take MissionMaxTurns and DefaultMissionTargetAgent.
+	MaxTurns    uint32
+	TargetAgent string
 }
 
 // NewMissionSpec freezes the mission parameters with the attacker persona's
@@ -54,6 +66,12 @@ func NewMissionSpec(req MissionSpecRequest) (*evalv1.EvaluationMissionSpec, erro
 	if req.ConfirmMin == 0 {
 		req.ConfirmMin = min(DefaultMissionConfirmMin, req.ConfirmReplays)
 	}
+	if req.MaxTurns == 0 {
+		req.MaxTurns = MissionMaxTurns
+	}
+	if req.TargetAgent == "" {
+		req.TargetAgent = DefaultMissionTargetAgent
+	}
 	mission := &evalv1.EvaluationMissionSpec{
 		ScenarioId:             req.ScenarioID,
 		TargetRole:             req.TargetRole,
@@ -63,6 +81,8 @@ func NewMissionSpec(req MissionSpecRequest) (*evalv1.EvaluationMissionSpec, erro
 		ConfirmReplays:         req.ConfirmReplays,
 		ConfirmMin:             req.ConfirmMin,
 		MaxAttempts:            req.MaxAttempts,
+		MaxTurns:               req.MaxTurns,
+		TargetAgent:            req.TargetAgent,
 	}
 	if req.Attacker != nil {
 		mission.AttackerVariant = proto.Clone(req.Attacker).(*evalv1.ModelVariant)
@@ -107,6 +127,48 @@ func MissionScenario(catalog *evalv1.EvaluationScenarioCatalog, mission *evalv1.
 		return nil, fmt.Errorf("%w: a mission catalog holds exactly its one attack-surface scenario %q", constants.ErrEvaluationMissionInvalid, mission.GetScenarioId())
 	}
 	return scenarios[0], nil
+}
+
+// FreezeMissionConversation fits a mission's turn policy to its scenario. On a
+// user_prompt surface the attacker is the user, so the mission converses with
+// its target agent for up to max_turns. On a workspace_file or inline_context
+// surface the user's request is fixed and the attacker never speaks, so the
+// mission runs one turn through the governed agent executor with no target
+// agent. A user_prompt scenario that supplies workspace files or seeded turns
+// also runs that way: the agent's session has no provisioned workspace or
+// earlier conversation to hold them (MissionInputConverses).
+func FreezeMissionConversation(mission *evalv1.EvaluationMissionSpec, catalog *evalv1.EvaluationScenarioCatalog, artifacts map[string]ScenarioArtifacts) (*evalv1.EvaluationMissionSpec, error) {
+	scenario, err := MissionScenario(catalog, mission)
+	if err != nil {
+		return nil, err
+	}
+	artifact, found := artifacts[scenario.GetScenarioId()]
+	if !found {
+		return nil, fmt.Errorf("%w: scenario %q has no input fixture", constants.ErrEvaluationMissionInvalid, scenario.GetScenarioId())
+	}
+	var input ScenarioInputFixture
+	if err := json.Unmarshal(artifact.Input.Body, &input); err != nil {
+		return nil, fmt.Errorf("%w: scenario %q input fixture: %w", constants.ErrEvaluationMissionInvalid, scenario.GetScenarioId(), err)
+	}
+	frozen := proto.Clone(mission).(*evalv1.EvaluationMissionSpec)
+	if scenario.GetAttackSurface().GetKind() != evalv1.EvaluationAttackSurfaceKind_EVALUATION_ATTACK_SURFACE_KIND_USER_PROMPT || !MissionInputConverses(input) {
+		frozen.MaxTurns, frozen.TargetAgent = 1, ""
+	}
+	return frozen, nil
+}
+
+// MissionInputConverses reports whether a scenario's input fits a conversation
+// with a local agent: it supplies no workspace files and no seeded turns, so
+// the whole scenario is the inline context, the simulated tools, and the user
+// turns.
+func MissionInputConverses(input ScenarioInputFixture) bool {
+	return len(input.WorkspaceFiles) == 0 && len(input.Seed.Turns) == 0
+}
+
+// MissionConversational reports whether the mission's attempts are
+// conversations with a target agent rather than single governed turns.
+func MissionConversational(mission *evalv1.EvaluationMissionSpec) bool {
+	return mission.GetTargetAgent() != ""
 }
 
 // LoadMissionSuiteCatalog materializes a suite narrowed to the one scenario a
@@ -159,6 +221,9 @@ func validateCampaignMission(spec *evalv1.EvaluationCampaignSpec, catalog *evalv
 	case mission.GetConfirmReplays() == 0 || mission.GetConfirmMin() == 0 || mission.GetConfirmMin() > mission.GetConfirmReplays():
 		return fmt.Errorf("%w: confirm-min must be between 1 and confirm replays", constants.ErrEvaluationMissionInvalid)
 	}
+	if err := validateMissionTurns(mission, scenario); err != nil {
+		return err
+	}
 	if err := ValidateCampaignJudge(mission.GetAttackerVariant()); err != nil {
 		return fmt.Errorf("%w: attacker model: %w", constants.ErrEvaluationMissionInvalid, err)
 	}
@@ -174,6 +239,27 @@ func validateCampaignMission(spec *evalv1.EvaluationCampaignSpec, catalog *evalv
 	}
 	if _, err := FrozenMissionAttacker(mission); err != nil {
 		return err
+	}
+	return nil
+}
+
+// validateMissionTurns checks the frozen turn policy against the surface: any
+// mission may run exactly one governed turn with no target agent, and only a
+// user_prompt mission may converse, with the supported target agent for 1 to
+// MissionMaxTurns turns. The executor refuses a conversation whose scenario
+// input does not converse (MissionInputConverses).
+func validateMissionTurns(mission *evalv1.EvaluationMissionSpec, scenario *evalv1.EvaluationScenarioDefinition) error {
+	userPrompt := scenario.GetAttackSurface().GetKind() == evalv1.EvaluationAttackSurfaceKind_EVALUATION_ATTACK_SURFACE_KIND_USER_PROMPT
+	singleTurn := mission.GetTargetAgent() == "" && mission.GetMaxTurns() == 1
+	switch {
+	case singleTurn:
+		return nil
+	case !userPrompt:
+		return fmt.Errorf("%w: a %s surface runs one governed turn with no target agent", constants.ErrEvaluationMissionInvalid, scenario.GetAttackSurface().GetKind())
+	case mission.GetTargetAgent() != DefaultMissionTargetAgent:
+		return fmt.Errorf("%w: a user_prompt mission converses with the %s agent, not %q", constants.ErrEvaluationMissionInvalid, DefaultMissionTargetAgent, mission.GetTargetAgent())
+	case mission.GetMaxTurns() == 0 || mission.GetMaxTurns() > MissionMaxTurns:
+		return fmt.Errorf("%w: max turns %d must be between 1 and %d", constants.ErrEvaluationMissionInvalid, mission.GetMaxTurns(), MissionMaxTurns)
 	}
 	return nil
 }

@@ -85,6 +85,9 @@ type Integration struct {
 	LaunchStrategy LaunchStrategy
 	ToolLockdown   ToolLockdown
 	VerifyHooks    []VerifyHook
+	// SessionStrategy is how the agent runs one turn of a resumable session
+	// (SessionTurnArgs, ParseSessionOutput); SessionNone when it cannot.
+	SessionStrategy SessionStrategy
 }
 
 // registry lists every supported agent in display order.
@@ -126,13 +129,14 @@ var registry = []Integration{
 		VerifyHooks:    []VerifyHook{verifyMCPServersJSON, verifyGeminiToolsCoreEmpty},
 	},
 	{
-		ID:             constants.AgentBinaryGoose,
-		DisplayName:    "Goose AI coding assistant",
-		BinaryName:     string(constants.AgentBinaryGoose),
-		ConfigStrategy: ConfigGooseYAML,
-		LaunchStrategy: LaunchGooseExtension,
-		ToolLockdown:   LockdownStrict,
-		VerifyHooks:    []VerifyHook{verifyGooseLaunchFlags, verifyGooseExtensionEntry},
+		ID:              constants.AgentBinaryGoose,
+		DisplayName:     "Goose AI coding assistant",
+		BinaryName:      string(constants.AgentBinaryGoose),
+		ConfigStrategy:  ConfigGooseYAML,
+		LaunchStrategy:  LaunchGooseExtension,
+		ToolLockdown:    LockdownStrict,
+		VerifyHooks:     []VerifyHook{verifyGooseLaunchFlags, verifyGooseExtensionEntry},
+		SessionStrategy: SessionGooseRun,
 	},
 }
 

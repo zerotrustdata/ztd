@@ -145,6 +145,11 @@ func (v *CampaignRunVerifier) VerifyRun(ctx context.Context, store *Store, runID
 	probes, probeFailures := verifiedRunToolCallingProbes(ctx, store, run, spec)
 	failures = append(failures, probeFailures...)
 	failures = append(failures, verifyMissionRunAttacks(spec.GetMission(), assignments)...)
+	conversationFailures, err := verifyMissionRunConversations(ctx, store, spec.GetMission(), assignments)
+	if err != nil {
+		return nil, err
+	}
+	failures = append(failures, conversationFailures...)
 	for _, assignment := range assignments {
 		if assignment == nil {
 			continue
@@ -246,6 +251,7 @@ func (v *CampaignRunVerifier) VerifyRun(ctx context.Context, store *Store, runID
 			CatalogRef:                catalog.GetCatalogRef(),
 			Binding:                   executionBinding,
 			FormationStackSet:         formationSet,
+			Mission:                   spec.GetMission(),
 			ProviderObservationReader: v.providerObservationReader,
 			ProviderObservationPolicy: v.providerObservationPolicy,
 			ModelProvenanceReader:     v.modelProvenanceReader,

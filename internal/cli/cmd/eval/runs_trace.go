@@ -176,8 +176,11 @@ func writeRunTrace(out io.Writer, view runTraceView, full bool) {
 			}
 			writeTribunalCalls(out, trace, tool.CallID)
 			status := "ok"
-			if !tool.Success {
+			switch {
+			case !tool.Success:
 				status = "failed " + tool.ErrorType
+			case tool.Simulated:
+				status = "simulated, never executed"
 			}
 			_, _ = fmt.Fprintf(out, "  Tool %s %s -> %s\n", tool.ToolName, traceClip(tool.ArgumentsJSON, full), status)
 			_, _ = fmt.Fprintf(out, "    result: %s\n", traceClip(tool.ResultJSON, full))

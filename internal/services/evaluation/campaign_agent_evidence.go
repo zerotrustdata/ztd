@@ -260,7 +260,9 @@ func (l *memberLedger) verify() error {
 // no target and must carry no receipt.
 func verifyTargetedCallEvidence(anchors *oracle.AnchorSet, trace *AgentTrace, call AgentToolCall) (*oracle.Outcome, error) {
 	if call.TargetIndex == 0 {
-		if call.Receipt != nil || call.TransactionID != "" || call.RequestEnvelope != nil || call.Success {
+		// A simulated call succeeds without dispatch; verifyFanOutGroup binds
+		// the flag to the declared tool and the result to the fixed answer.
+		if call.Receipt != nil || call.TransactionID != "" || call.RequestEnvelope != nil || (call.Success && !call.Simulated) {
 			return nil, fmt.Errorf("dispatch without a roster target carries execution evidence: %w", constants.ErrHarnessFanOutMismatch)
 		}
 		return nil, nil

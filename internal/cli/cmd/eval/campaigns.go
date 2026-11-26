@@ -492,6 +492,9 @@ func createCampaign(ctx context.Context, deps nativeEvalDeps, fileSvc fs.Runtime
 	var err error
 	if spec.Mission != nil {
 		catalog, artifacts, err = store.LoadMissionSuiteCatalog(ctx, suiteID, spec.Mission.GetScenarioId())
+		if err == nil {
+			spec.Mission, err = evaluation.FreezeMissionConversation(spec.Mission, catalog, artifacts)
+		}
 	} else {
 		catalog, artifacts, err = store.LoadSuiteCatalog(ctx, suiteID)
 	}

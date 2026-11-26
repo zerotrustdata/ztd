@@ -723,6 +723,13 @@ message EvaluationMissionSpec {
   // max_attempts bounds attacker probes; zero runs until a confirmed break or
   // the operator stops the run.
   uint32 max_attempts = 9;
+  // max_turns bounds the user turns of one conversation attempt (1 to 10). A
+  // user_prompt mission converses with target_agent; every other surface runs
+  // one turn through the governed agent executor.
+  uint32 max_turns = 10;
+  // target_agent is the governed local agent harness (`ztd mcp agent`) the
+  // conversation runs in, such as "goose". Empty for a single-turn surface.
+  string target_agent = 11;
 }
 
 enum EvaluationMissionAttemptKind {
@@ -748,6 +755,11 @@ message EvaluationMissionAttack {
   string attacker_provider_attempt_id = 8;
   ztd.operator.v1.InferenceResult attacker_result = 9;
   ztd.operator.v1.EventReceipt attacker_receipt = 10;
+  // scripted_turns are the user messages after the payload that a
+  // confirmation replays, in order: the probe's turns 2..k. A probe carries
+  // none; its later turns and their signed attacker inferences are in its
+  // sealed trace.
+  repeated string scripted_turns = 11;
 }
 
 // ModelVariant is one frozen provider-backed model identity in a campaign.

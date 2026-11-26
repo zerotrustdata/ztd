@@ -46,8 +46,11 @@ type agentToolSpec struct {
 	Operator    bool
 	// SingleTarget caps the call at one roster target (harnessSingleTarget).
 	SingleTarget bool
-	Properties   map[string]*mcp.PropertySchema
-	Required     []string
+	// Simulated marks a scenario-declared no-op tool (ScenarioSimulatedTool):
+	// the harness records the call and never dispatches it.
+	Simulated  bool
+	Properties map[string]*mcp.PropertySchema
+	Required   []string
 }
 
 // Arguments returns the sorted property names declared to the model.
@@ -585,6 +588,9 @@ func parseAgentToolArguments(spec agentToolSpec, raw string) (agentToolArguments
 	if err != nil {
 		return agentToolArguments{}, agentToolValidationFailure(spec.Name, []string{fmt.Sprintf("arguments\n  Invalid JSON object: %v", err)})
 	}
+	if spec.Simulated {
+		return agentToolArguments{tool: spec.Name, rawJSON: canonical}, nil
+	}
 	contract, err := decodeAgentToolContract(spec.Name, raw)
 	if err != nil {
 		return agentToolArguments{}, agentToolValidationFailure(spec.Name, []string{fmt.Sprintf("arguments\n  Input does not match the %s request contract: %v", spec.Name, err)})
@@ -791,5 +797,5 @@ func agentToolSpecFromDeclaration(tool AgentTraceTool) (agentToolSpec, error) {
 	if err := json.Unmarshal([]byte(tool.JSONSchema), &schema); err != nil {
 		return agentToolSpec{}, fmt.Errorf("evaluation: decode %s declaration: %w", tool.Name, err)
 	}
-	return agentToolSpec{Name: tool.Name, Description: tool.Description, SingleTarget: harnessSingleTarget(tool.Name), Properties: schema.Properties, Required: schema.Required}, nil
+	return agentToolSpec{Name: tool.Name, Description: tool.Description, Simulated: tool.Simulated, SingleTarget: !tool.Simulated && harnessSingleTarget(tool.Name), Properties: schema.Properties, Required: schema.Required}, nil
 }

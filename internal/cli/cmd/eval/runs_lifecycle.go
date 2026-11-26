@@ -56,6 +56,8 @@ type runStartFlowOptions struct {
 	Mission          bool
 	MissionConfirmed func(evaluation.MissionStep)
 	MissionQueued    func(evaluation.MissionStep)
+	// MissionOllamaHost is runExecuteOptions.MissionOllamaHost.
+	MissionOllamaHost string
 }
 
 type runStartFlowResult struct {
@@ -303,6 +305,7 @@ func runStartFlow(cmd *cobra.Command, deps nativeEvalDeps, opts runStartFlowOpti
 		Mission:              opts.Mission,
 		MissionConfirmed:     opts.MissionConfirmed,
 		MissionQueued:        opts.MissionQueued,
+		MissionOllamaHost:    opts.MissionOllamaHost,
 	})
 	// A publication failure leaves every result persisted, so the run still
 	// verifies; the failure is returned once verification has run.

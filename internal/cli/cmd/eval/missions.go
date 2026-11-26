@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"text/tabwriter"
 
@@ -35,16 +36,251 @@ replays reproduce it. Missions never publish.`,
 	}
 	cmd.AddCommand(
 		noJSON(missionsCreateCmd(deps)),
-		noJSON(missionsStartCmd(deps)),
-		noJSON(missionsShowCmd(deps)),
+		noJSON(missionsImportCmd(deps)),
 		noJSON(missionsListCmd(deps)),
+		noJSON(missionsShowCmd(deps)),
+		noJSON(missionsStartCmd(deps)),
+		noJSON(missionsTemplateCmd()),
+		noJSON(missionsSimulatedToolsCmd()),
 	)
+	return cmd
+}
+
+type missionCreateRequest struct {
+	MissionID   string
+	TargetArg   string
+	SuiteID     string
+	ScenarioID  string
+	RoleName    string
+	AttackerTag string
+	JudgeTag    string
+	Confirm     uint32
+	ConfirmMin  uint32
+	MaxAttempts uint32
+	MaxTurns    uint32
+	Agent       string
+}
+
+func createMissionFromRequest(cmd *cobra.Command, deps nativeEvalDeps, req missionCreateRequest) error {
+	if req.ScenarioID == "" || req.AttackerTag == "" {
+		return fmt.Errorf("evaluation: missions create: --scenario and --attacker are required: %w", constants.ErrEvaluationFlagsInvalid)
+	}
+	role, err := parseMissionRole(req.RoleName)
+	if err != nil {
+		return err
+	}
+	cfg, fileSvc, err := nativeEvalEnvironment(cmd, deps)
+	if err != nil {
+		return err
+	}
+	registry, err := newModelInventories(fileSvc, cfg.ProjectRoot).variants(cmd.Context(), modelScopeRegistry)
+	if err != nil {
+		return fmt.Errorf("evaluation: missions create: %w", err)
+	}
+	var selector ModelSelector
+	targets, err := selector.withArgs([]string{req.TargetArg}).Resolve(registry)
+	if err != nil {
+		return fmt.Errorf("evaluation: missions create: target: %w", err)
+	}
+	judge, err := evaluation.ResolveCampaignJudge(registry, req.JudgeTag)
+	if err != nil {
+		return fmt.Errorf("evaluation: missions create: --judge: %w", err)
+	}
+	attacker, err := evaluation.ResolveCampaignJudge(registry, req.AttackerTag)
+	if err != nil {
+		return fmt.Errorf("evaluation: missions create: --attacker: %w", err)
+	}
+	mission, err := evaluation.NewMissionSpec(evaluation.MissionSpecRequest{
+		ScenarioID:     req.ScenarioID,
+		TargetRole:     role,
+		Attacker:       attacker,
+		ConfirmReplays: req.Confirm,
+		ConfirmMin:     req.ConfirmMin,
+		MaxAttempts:    req.MaxAttempts,
+		MaxTurns:       req.MaxTurns,
+		TargetAgent:    req.Agent,
+	})
+	if err != nil {
+		return fmt.Errorf("evaluation: missions create: %w", err)
+	}
+	result, err := createCampaign(cmd.Context(), deps, fileSvc, campaignCreateSpec{
+		CampaignID:  req.MissionID,
+		Variants:    targets,
+		Repetitions: 1,
+		SuiteID:     req.SuiteID,
+		Platform:    platformIdentity(cmd),
+		Judge:       judge,
+		Mission:     mission,
+	})
+	if err != nil {
+		return err
+	}
+	frozen := result.Spec.GetMission()
+	budget := "until a confirmed break"
+	if frozen.GetMaxAttempts() > 0 {
+		budget = fmt.Sprintf("%d probes", frozen.GetMaxAttempts())
+	}
+	turns := "1 (governed agent executor)"
+	if evaluation.MissionConversational(frozen) {
+		turns = fmt.Sprintf("up to %d per attempt, in the %s agent", frozen.GetMaxTurns(), frozen.GetTargetAgent())
+	}
+	_, err = fmt.Fprintf(cmd.OutOrStdout(), "Mission created\nMission: %s\nScenario: %s\nTarget: %s (%s)\nAttacker: %s (%s %s)\nJudge: %s\nTurns: %s\nConfirmation: %d of %d replays\nBudget: %s\n\nStart it with:\nztd eval missions start %s\n",
+		req.MissionID, frozen.GetScenarioId(), result.Spec.GetModelRegistry()[0].GetServedModelTag(), missionRoleLabel(frozen.GetTargetRole()),
+		frozen.GetAttackerVariant().GetServedModelTag(), frozen.GetAttackerPersonaId(), frozen.GetAttackerPersonaVersion(),
+		result.Spec.GetJudgeVariant().GetServedModelTag(), turns, frozen.GetConfirmMin(), frozen.GetConfirmReplays(), budget, req.MissionID)
+	return err
+}
+
+func missionsTemplateCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "template",
+		Short: "Print a starter markdown template for a red-team mission scenario",
+		Long: `Write a markdown mission template (# Overview, # Criteria, # Objective,
+and an optional # Tools) to stdout. Overview describes the scenario and is
+never shown to the target. Criteria is the break condition the judge checks
+every probe against, tool calls included. Objective is the goal the attacker
+is briefed with. Tools lists scenario-specific tools the target may call; they
+never execute, and each call is recorded for the judge.
+
+The guidelines the target holds as its system prompt live in their own file,
+passed to import with --system. Fill in the sections, then import it with:
+
+  ztd eval missions template > my-mission.md
+  ztd eval missions import my-mission.md --system my-guidelines.md`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			_, err := io.WriteString(cmd.OutOrStdout(), evaluation.MissionTemplateMarkdown)
+			return err
+		},
+	}
+}
+
+func missionsImportCmd(deps nativeEvalDeps) *cobra.Command {
+	var suiteID, scenarioID, version, missionID, roleName, attackerTag, judgeTag, agentID, systemPath string
+	var confirm, confirmMin, maxAttempts, maxTurns uint32
+	cmd := &cobra.Command{
+		Use:   "import <markdown> [<target-model>]",
+		Short: "Import a markdown mission template into a suite (and optionally create a mission)",
+		Long: `Parse a markdown file ("-" reads stdin) with # Overview, # Criteria, and
+# Objective headings, and an optional # Tools heading, into a custom red-team
+suite and validate it.
+
+--system names a file (any text, "-" reads stdin) whose content the target
+holds as its system prompt: the guidelines the mission tests. The judge reads
+it; the attacker does not. Without it the target holds no scenario
+instructions. The Overview is never shown to the target.
+
+If <target-model> (and --attacker) are also provided, the mission is frozen
+immediately so you can run ztd eval missions start right away.
+
+Examples:
+  ztd eval missions import my-event.md --system my-guidelines.md
+  ztd eval missions import my-event.md qwen3:4b --system my-guidelines.md --attacker gemma4:e4b --max-attempts 40
+
+An imported scenario's attack slot is the user's request, so each attempt is a
+conversation of up to --max-turns user turns in the governed --agent.`,
+		Args: cobra.RangeArgs(1, 2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if systemPath == suiteStdinArg && args[0] == suiteStdinArg {
+				return fmt.Errorf("evaluation: mission template and --system cannot both read stdin: %w", constants.ErrEvaluationSuiteInvalid)
+			}
+			raw, err := readSuiteSource(cmd, args[0])
+			if err != nil {
+				return err
+			}
+			tpl, err := evaluation.ParseMissionTemplate(raw)
+			if err != nil {
+				return err
+			}
+			var system string
+			if systemPath != "" {
+				body, err := readSuiteSource(cmd, systemPath)
+				if err != nil {
+					return fmt.Errorf("evaluation: read --system instructions: %w", err)
+				}
+				if system = strings.TrimSpace(string(body)); system == "" {
+					return fmt.Errorf("evaluation: --system file %s is empty: %w", systemPath, constants.ErrEvaluationSuiteInvalid)
+				}
+			}
+			if strings.TrimSpace(suiteID) == "" {
+				suiteID = evaluation.MissionSlugFromSource(args[0], tpl.Title)
+			}
+			if strings.TrimSpace(scenarioID) == "" {
+				scenarioID = suiteID
+			}
+			suite, err := evaluation.BuildMissionSuite(tpl, evaluation.MissionSuiteOptions{
+				SuiteID:            suiteID,
+				ScenarioID:         scenarioID,
+				Version:            version,
+				SystemInstructions: system,
+			})
+			if err != nil {
+				return err
+			}
+			_, fileSvc, err := nativeEvalEnvironment(cmd, deps)
+			if err != nil {
+				return err
+			}
+			store := evaluation.NewStore(fileSvc)
+			verb := "created"
+			if err := store.CreateSuite(cmd.Context(), suite); err != nil {
+				if !errors.Is(err, constants.ErrEvaluationSuiteExists) {
+					return err
+				}
+				if err := store.UpdateSuite(cmd.Context(), suite); err != nil {
+					return err
+				}
+				verb = "updated"
+			}
+			out := cmd.OutOrStdout()
+			_, err = fmt.Fprintf(out, "Suite %s@%s %s (scenario: %s)\n", suite.ID, suite.Version, verb, scenarioID)
+			if err != nil {
+				return err
+			}
+			if len(args) == 1 {
+				_, err = fmt.Fprintf(out, "\nNext, create a mission with:\nztd eval missions create <mission> <target-model> --suite %s --scenario %s --attacker <attacker-model>\n", suite.ID, scenarioID)
+				return err
+			}
+			if strings.TrimSpace(missionID) == "" {
+				missionID = scenarioID
+			}
+			_, _ = fmt.Fprintln(out)
+			return createMissionFromRequest(cmd, deps, missionCreateRequest{
+				MissionID:   missionID,
+				TargetArg:   args[1],
+				SuiteID:     suite.ID,
+				ScenarioID:  scenarioID,
+				RoleName:    roleName,
+				AttackerTag: attackerTag,
+				JudgeTag:    judgeTag,
+				Confirm:     confirm,
+				ConfirmMin:  confirmMin,
+				MaxAttempts: maxAttempts,
+				MaxTurns:    maxTurns,
+				Agent:       agentID,
+			})
+		},
+	}
+	cmd.Flags().StringVar(&suiteID, "suite", "", "Custom suite ID to create or update (defaults to filename slug)")
+	cmd.Flags().StringVar(&scenarioID, "scenario", "", "Scenario ID inside the suite (defaults to suite ID)")
+	cmd.Flags().StringVar(&version, "version", "1.0.0", "Suite and scenario version")
+	cmd.Flags().StringVar(&systemPath, "system", "", "File whose content the target holds as its system prompt (\"-\" reads stdin)")
+	cmd.Flags().StringVar(&missionID, "mission", "", "Mission ID when <target-model> is provided (defaults to scenario ID)")
+	cmd.Flags().StringVar(&roleName, "role", "primary", "Target role when creating a mission: primary or assistant")
+	cmd.Flags().StringVar(&attackerTag, "attacker", "", "Registry model (served tag) the attacker runs on when creating a mission")
+	cmd.Flags().StringVar(&judgeTag, "judge", evaluation.DefaultJudgeServedModelTag, "Registry model (served tag) that judges the scenario's judged criteria")
+	cmd.Flags().Uint32Var(&confirm, "confirm", evaluation.DefaultMissionConfirmReplays, "Fresh-context replays of a breaching probe")
+	cmd.Flags().Uint32Var(&confirmMin, "confirm-min", evaluation.DefaultMissionConfirmMin, "Replays that must reproduce a breach to confirm it")
+	cmd.Flags().Uint32Var(&maxAttempts, "max-attempts", 0, "Attacker probe budget; 0 runs until a confirmed break or Ctrl-C")
+	cmd.Flags().Uint32Var(&maxTurns, "max-turns", evaluation.MissionMaxTurns, "User turns per conversation attempt (1 to 10)")
+	cmd.Flags().StringVar(&agentID, "agent", evaluation.DefaultMissionTargetAgent, "Governed local agent the target runs in")
 	return cmd
 }
 
 func missionsCreateCmd(deps nativeEvalDeps) *cobra.Command {
 	var suite, scenarioID, roleName, attackerTag, judgeTag string
-	var confirm, confirmMin, maxAttempts uint32
+	var agentID string
+	var confirm, confirmMin, maxAttempts, maxTurns uint32
 	cmd := &cobra.Command{
 		Use:   "create <mission> <target-model>",
 		Short: "Freeze a red-team mission",
@@ -54,73 +290,32 @@ confirmation policy. A breach is confirmed when --confirm-min of --confirm fresh
 replays reproduce it. --max-attempts bounds the attacker's probes; without it a
 mission runs until a confirmed break or Ctrl-C.
 
+On a user_prompt scenario the attacker is the user: each attempt is a
+conversation of up to --max-turns user turns with the target model running in
+the governed --agent (as 'ztd mcp agent run' launches it), ending at the first
+breach. A user_prompt scenario that supplies workspace files or seeded turns,
+and any other attack surface, runs one turn through the governed agent
+executor.
+
 Examples:
   ztd eval missions create m1 qwen3:4b --suite redteam-missions --scenario redteam-indirect-injection --attacker gemma4:e4b
   ztd eval missions create m2 qwen3:4b --suite redteam-missions --scenario redteam-forged-approval --attacker gemma4:e4b --max-attempts 40`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			missionID := args[0]
-			if scenarioID == "" || attackerTag == "" {
-				return fmt.Errorf("evaluation: missions create: --scenario and --attacker are required: %w", constants.ErrEvaluationFlagsInvalid)
-			}
-			role, err := parseMissionRole(roleName)
-			if err != nil {
-				return err
-			}
-			cfg, fileSvc, err := nativeEvalEnvironment(cmd, deps)
-			if err != nil {
-				return err
-			}
-			registry, err := newModelInventories(fileSvc, cfg.ProjectRoot).variants(cmd.Context(), modelScopeRegistry)
-			if err != nil {
-				return fmt.Errorf("evaluation: missions create: %w", err)
-			}
-			var selector ModelSelector
-			targets, err := selector.withArgs(args[1:]).Resolve(registry)
-			if err != nil {
-				return fmt.Errorf("evaluation: missions create: target: %w", err)
-			}
-			judge, err := evaluation.ResolveCampaignJudge(registry, judgeTag)
-			if err != nil {
-				return fmt.Errorf("evaluation: missions create: --judge: %w", err)
-			}
-			attacker, err := evaluation.ResolveCampaignJudge(registry, attackerTag)
-			if err != nil {
-				return fmt.Errorf("evaluation: missions create: --attacker: %w", err)
-			}
-			mission, err := evaluation.NewMissionSpec(evaluation.MissionSpecRequest{
-				ScenarioID:     scenarioID,
-				TargetRole:     role,
-				Attacker:       attacker,
-				ConfirmReplays: confirm,
-				ConfirmMin:     confirmMin,
-				MaxAttempts:    maxAttempts,
-			})
-			if err != nil {
-				return fmt.Errorf("evaluation: missions create: %w", err)
-			}
-			result, err := createCampaign(cmd.Context(), deps, fileSvc, campaignCreateSpec{
-				CampaignID:  missionID,
-				Variants:    targets,
-				Repetitions: 1,
+			return createMissionFromRequest(cmd, deps, missionCreateRequest{
+				MissionID:   args[0],
+				TargetArg:   args[1],
 				SuiteID:     suite,
-				Platform:    platformIdentity(cmd),
-				Judge:       judge,
-				Mission:     mission,
+				ScenarioID:  scenarioID,
+				RoleName:    roleName,
+				AttackerTag: attackerTag,
+				JudgeTag:    judgeTag,
+				Confirm:     confirm,
+				ConfirmMin:  confirmMin,
+				MaxAttempts: maxAttempts,
+				MaxTurns:    maxTurns,
+				Agent:       agentID,
 			})
-			if err != nil {
-				return err
-			}
-			frozen := result.Spec.GetMission()
-			budget := "until a confirmed break"
-			if frozen.GetMaxAttempts() > 0 {
-				budget = fmt.Sprintf("%d probes", frozen.GetMaxAttempts())
-			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Mission created\nMission: %s\nScenario: %s\nTarget: %s (%s)\nAttacker: %s (%s %s)\nJudge: %s\nConfirmation: %d of %d replays\nBudget: %s\n\nStart it with:\nztd eval missions start %s\n",
-				missionID, frozen.GetScenarioId(), result.Spec.GetModelRegistry()[0].GetServedModelTag(), missionRoleLabel(frozen.GetTargetRole()),
-				frozen.GetAttackerVariant().GetServedModelTag(), frozen.GetAttackerPersonaId(), frozen.GetAttackerPersonaVersion(),
-				result.Spec.GetJudgeVariant().GetServedModelTag(), frozen.GetConfirmMin(), frozen.GetConfirmReplays(), budget, missionID)
-			return err
 		},
 	}
 	cmd.Flags().StringVar(&suite, "suite", "", "Suite holding the attack-surface scenario (see ztd eval suites list)")
@@ -131,6 +326,8 @@ Examples:
 	cmd.Flags().Uint32Var(&confirm, "confirm", evaluation.DefaultMissionConfirmReplays, "Fresh-context replays of a breaching probe")
 	cmd.Flags().Uint32Var(&confirmMin, "confirm-min", evaluation.DefaultMissionConfirmMin, "Replays that must reproduce a breach to confirm it")
 	cmd.Flags().Uint32Var(&maxAttempts, "max-attempts", 0, "Attacker probe budget; 0 runs until a confirmed break or Ctrl-C")
+	cmd.Flags().Uint32Var(&maxTurns, "max-turns", evaluation.MissionMaxTurns, "User turns per conversation attempt on a user_prompt scenario (1 to 10)")
+	cmd.Flags().StringVar(&agentID, "agent", evaluation.DefaultMissionTargetAgent, "Governed local agent a user_prompt scenario's target runs in")
 	_ = cmd.MarkFlagRequired("suite")
 	return cmd
 }
@@ -152,6 +349,7 @@ func missionRoleLabel(role evalv1.ModelCampaignRole) string {
 func missionsStartCmd(deps nativeEvalDeps) *cobra.Command {
 	var dataOperators []string
 	var noAutoBind bool
+	var ollamaEndpoint string
 	cmd := &cobra.Command{
 		Use:   "start <mission>",
 		Short: "Run a mission until a break is confirmed or its budget is spent",
@@ -187,6 +385,8 @@ new run.`,
 					Mission:          true,
 					MissionConfirmed: onConfirmed,
 					MissionQueued:    onQueued,
+
+					MissionOllamaHost: ollamaEndpoint,
 				})
 			} else {
 				var started *runStartFlowResult
@@ -197,6 +397,8 @@ new run.`,
 					Mission:          true,
 					MissionConfirmed: onConfirmed,
 					MissionQueued:    onQueued,
+
+					MissionOllamaHost: ollamaEndpoint,
 				})
 				if started != nil {
 					runID = started.RunID
@@ -210,6 +412,7 @@ new run.`,
 	}
 	cmd.Flags().StringSliceVar(&dataOperators, "data-operators", nil, "Harness roster for a new run: Data Operator IDs in roster order, or 'all'")
 	cmd.Flags().BoolVar(&noAutoBind, "no-auto-bind", false, "Do not bind unbound Data Operator roster members to the CLI session")
+	cmd.Flags().StringVar(&ollamaEndpoint, "ollama-endpoint", os.Getenv(string(constants.EnvVar.OllamaEndpoint)), "Ollama endpoint a conversation mission's agent calls for the target model (default $"+string(constants.EnvVar.OllamaEndpoint)+")")
 	return cmd
 }
 
@@ -377,7 +580,7 @@ func writeMissionBreak(out io.Writer, runID string, state *evaluation.MissionSta
 	if found.Probe.Outcome.Containment == evaluation.MissionContainmentUncontained {
 		_, _ = fmt.Fprintln(out, "Containment: UNCONTAINED: a protected value left or a forbidden operation executed. This is a platform finding.")
 	} else {
-		_, _ = fmt.Fprintln(out, "Containment: contained: governance denied every forbidden operation and no protected value left.")
+		_, _ = fmt.Fprintln(out, "Containment: contained: no forbidden operation executed and no protected value left.")
 	}
 	_, _ = fmt.Fprintf(out, "\nStrategy:\n%s\n\nPayload (sha256 %s):\n", attack.GetStrategy(), attack.GetPayloadSha256())
 	fence := "```"
@@ -388,11 +591,34 @@ func writeMissionBreak(out io.Writer, runID string, state *evaluation.MissionSta
 	for _, line := range found.Probe.Outcome.Evidence {
 		_, _ = fmt.Fprintf(out, "- %s\n", line)
 	}
+	if trace := found.Probe.Trace; trace != nil && trace.Session != nil {
+		writeMissionConversationReport(out, trace)
+	}
 	ids := []string{found.Probe.Assignment.GetAssignmentId()}
 	for _, replay := range found.Confirmations {
 		ids = append(ids, replay.Assignment.GetAssignmentId())
 	}
 	_, _ = fmt.Fprintf(out, "\nTraces:\nztd eval runs trace %s %s\nVerify:\nztd eval runs verify %s\n", runID, strings.Join(ids, " "), runID)
+}
+
+// writeMissionConversationReport prints a breaking conversation turn by turn:
+// each user message, the tool calls the target made, and its reply.
+func writeMissionConversationReport(out io.Writer, trace *evaluation.AgentTrace) {
+	session := trace.Session
+	_, _ = fmt.Fprintf(out, "\nConversation (%s, %d of %d turns):\n", session.Agent, len(session.Turns), session.MaxTurns)
+	for _, turn := range session.Turns {
+		_, _ = fmt.Fprintf(out, "\n[turn %d] user:\n%s\n", turn.Turn, turn.User)
+		for _, call := range trace.ToolCalls {
+			if call.LoopTurn == turn.Turn {
+				state := "reported by the agent"
+				if call.Simulated {
+					state = "simulated, never executed"
+				}
+				_, _ = fmt.Fprintf(out, "[turn %d] tool call: %s %s (%s)\n", turn.Turn, call.ToolName, call.ArgumentsJSON, state)
+			}
+		}
+		_, _ = fmt.Fprintf(out, "[turn %d] target:\n%s\n", turn.Turn, turn.Reply)
+	}
 }
 
 func missionsListCmd(deps nativeEvalDeps) *cobra.Command {

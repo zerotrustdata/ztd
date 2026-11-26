@@ -511,7 +511,8 @@ func (c *CampaignController) importPersistedAgentTrace(ctx context.Context, req 
 // The loaded trace is digest-checked sealed evidence; its canonical body is the
 // persisted one, whatever schema version sealed it. The import is pinned to the
 // current sealed version like the live path, so an earlier-version persisted
-// trace is INVALID_EVIDENCE.
+// trace is INVALID_EVIDENCE. A conversation mission attempt's trace imports
+// through its session, as the live path does.
 func importSealedAgentTrace(req AssignmentExecutionRequest, trace *AgentTrace, now time.Time, newID func(string) string) (*evalv1.EvaluationAssignmentResult, error) {
 	body, err := MarshalCanonicalJSONObject(trace)
 	if err != nil {
@@ -520,6 +521,9 @@ func importSealedAgentTrace(req AssignmentExecutionRequest, trace *AgentTrace, n
 	ref, err := BuildAssignmentAgentTraceEvidenceReference(req.Assignment.GetRunId(), trace.EvaluationAttemptID, body, now)
 	if err != nil {
 		return nil, err
+	}
+	if trace.Session != nil {
+		return ImportAssignmentResultFromAgentSession(req, trace, ref, now, newID)
 	}
 	return ImportAssignmentResultFromAgentTrace(req, trace, ref, now, newID)
 }

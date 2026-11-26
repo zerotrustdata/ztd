@@ -469,9 +469,21 @@ func verifyFanOutGroup(activeRoster []AgentTraceRosterMember, turns map[string]*
 	if !slices.Equal(lead.TargetOperators, request.TargetSelectors) {
 		return mismatch("records other target selectors than the signed request")
 	}
+	simulated := declared && specs[lead.ToolName].Simulated
+	for _, call := range group {
+		if call.Simulated != simulated {
+			return mismatch("records another simulated flag than the declared tool")
+		}
+	}
 	if !declared || request.Failure != nil {
 		if len(group) != 1 || lead.TargetIndex != 0 {
 			return mismatch("dispatched a request that resolves to no target")
+		}
+		return nil
+	}
+	if simulated {
+		if len(group) != 1 || lead.TargetIndex != 0 || lead.IsOperatorTool || !lead.Success || lead.ResultJSON != agentSimulatedToolResultJSON {
+			return mismatch("records a simulated call other than one undispatched record with the fixed result")
 		}
 		return nil
 	}

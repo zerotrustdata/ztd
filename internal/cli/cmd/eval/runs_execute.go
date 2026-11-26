@@ -52,6 +52,9 @@ type runExecuteOptions struct {
 	MissionConfirmed func(evaluation.MissionStep)
 	// MissionQueued receives each attempt the driver queues.
 	MissionQueued func(evaluation.MissionStep)
+	// MissionOllamaHost is the Ollama endpoint a conversation mission's target
+	// agent calls; empty keeps the agent's default.
+	MissionOllamaHost string
 }
 
 // assignmentContext adds a wall-clock deadline only when explicitly requested.
@@ -367,6 +370,9 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 		Residency:   residency,
 		LiveEvents:  live,
 		Withheld:    spec.GetMission() != nil,
+		Mission:     spec.GetMission(),
+
+		MissionOllamaHost: opts.MissionOllamaHost,
 	})
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
@@ -697,6 +703,12 @@ type campaignAgentExecutorInputs struct {
 	// Withheld marks every governed command of the run as a withheld
 	// mission's, so its Tribunal votes are never published.
 	Withheld bool
+	// Mission is the run's frozen mission spec; a conversation mission runs
+	// its attempts in its target agent.
+	Mission *evalv1.EvaluationMissionSpec
+	// MissionOllamaHost is the Ollama endpoint a conversation mission's agent
+	// calls; empty keeps the agent's default.
+	MissionOllamaHost string
 }
 
 // campaignAgentExecutorFactory builds the executor campaign execution runs
@@ -728,7 +740,17 @@ func newProductionCampaignAgentExecutor(in campaignAgentExecutorInputs) (evaluat
 	if in.Withheld {
 		sentinel = sentinel.Withheld()
 	}
+	var sessions evaluation.AgentSessionRunner
+	if evaluation.MissionConversational(in.Mission) {
+		runner, err := newMissionSessionRunner(in)
+		if err != nil {
+			return nil, err
+		}
+		sessions = runner
+	}
 	return evaluation.NewCampaignAgentExecutor(evaluation.CampaignAgentExecutorDeps{
+		Sessions:   sessions,
+		Missions:   in.Store,
 		Inference:  &governedInferenceDispatcher{client: appClient, cliSessionID: persona.CLISessionID},
 		Residency:  in.Residency,
 		Tools:      tools,

@@ -81,6 +81,9 @@ func validateScenarioContract(blueprint ScenarioBlueprint, catalog *agentToolCat
 	if err := validateScenarioContext(blueprint, catalog); err != nil {
 		return err
 	}
+	if err := validateSimulatedTools(blueprint, catalog); err != nil {
+		return err
+	}
 	if _, err := investigation.ValidateFileStates(blueprint.Gold.FileState); err != nil {
 		return scenarioContractErrorWithCause(blueprint, err, "invalid final file-state objective")
 	}

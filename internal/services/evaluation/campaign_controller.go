@@ -825,6 +825,7 @@ func (c *CampaignController) frozenAssignmentRequest(ctx context.Context, spec *
 		RequiredConcepts:  requiredConcepts,
 		GradingMethod:     gradingMethod,
 		Binding:           binding,
+		Mission:           spec.GetMission(),
 	}
 	req.Binding.ModelRegistryDigest = spec.GetModelRegistryDigest()
 	req.Binding.ModelVariants = spec.GetModelRegistry()
