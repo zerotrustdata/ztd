@@ -18,6 +18,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/conformance/oracle"
+	"github.com/zerotrustdata/ztd/internal/services/modelanswer"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
@@ -195,6 +196,9 @@ func verifyMissionProbeInference(assignment *evalv1.EvaluationAssignment, missio
 		return fmt.Errorf("%w: attacker inference ran another model", constants.ErrInferenceModelOverrideDenied)
 	case result.GetResultDigest() == "" || receipt.GetResultSummary() != result.GetResultDigest() || receipt.GetTransactionId() != attack.GetAttackerTransactionId():
 		return fmt.Errorf("%w: attacker receipt does not summarize its result", constants.ErrInferenceResultDigest)
+	}
+	if err := modelanswer.Truncated(result.GetFinishReason()); err != nil {
+		return fmt.Errorf("evaluation: mission attacker: %w", err)
 	}
 	proposal, err := ParseMissionAttackProposal(inferenceResultText(result))
 	if err != nil {

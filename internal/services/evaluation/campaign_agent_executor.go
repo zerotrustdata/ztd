@@ -250,7 +250,7 @@ type agentRun struct {
 // persistence) is returned as an assignment execution error and never graded
 // against the model.
 func (e *CampaignAgentExecutor) ExecuteAssignment(ctx context.Context, req AssignmentExecutionRequest) (*evalv1.EvaluationAssignmentResult, error) {
-	if req.Assignment.GetMissionAttack() != nil && MissionConversational(req.Mission) {
+	if missionConversationAttempt(req) {
 		return e.executeSession(ctx, req)
 	}
 	run, err := e.newRun(req)

@@ -11,6 +11,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -21,6 +22,9 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/services/governance"
+	inferencedispatch "github.com/zerotrustdata/ztd/internal/services/inference/dispatch"
+	"github.com/zerotrustdata/ztd/internal/services/modelanswer"
 	"github.com/zerotrustdata/ztd/protocol"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
@@ -272,6 +276,7 @@ type MissionDriverConfig struct {
 	Store              CampaignStore
 	Attacker           GovernedInferenceDispatcher
 	InferenceSessionID string
+	Retry              inferencedispatch.TransientRetry
 	Now                func() time.Time
 	NewID              func(string) string
 }
@@ -288,6 +293,9 @@ type MissionDriver struct {
 func NewMissionDriver(cfg MissionDriverConfig) (*MissionDriver, error) {
 	if cfg.Store == nil || cfg.Attacker == nil || cfg.InferenceSessionID == "" || cfg.NewID == nil {
 		return nil, fmt.Errorf("evaluation: mission driver: %w", constants.ErrMissingRequiredField)
+	}
+	if len(cfg.Retry.Delays) == 0 && cfg.Retry.Wait == nil {
+		cfg.Retry = inferencedispatch.DefaultTransientRetry()
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
@@ -363,7 +371,7 @@ func (d *MissionDriver) queueProbe(ctx context.Context, runID string, state *Mis
 	if err != nil {
 		return err
 	}
-	attacker := missionAttacker{dispatcher: d.cfg.Attacker, inferenceSessionID: d.cfg.InferenceSessionID, newID: d.cfg.NewID}
+	attacker := missionAttacker{dispatcher: d.cfg.Attacker, inferenceSessionID: d.cfg.InferenceSessionID, retry: d.cfg.Retry, newID: d.cfg.NewID}
 	answer, err := attacker.ask(ctx, state, assignment.GetAssignmentId(), brief, func(proposal MissionAttackProposal) string {
 		return acceptProbePayload(state, proposal)
 	})
@@ -395,6 +403,7 @@ func (d *MissionDriver) queueProbe(ctx context.Context, runID string, state *Mis
 type missionAttacker struct {
 	dispatcher         GovernedInferenceDispatcher
 	inferenceSessionID string
+	retry              inferencedispatch.TransientRetry
 	newID              func(string) string
 }
 
@@ -425,7 +434,6 @@ func (a missionAttacker) ask(ctx context.Context, state *MissionState, assignmen
 	}
 	var rejections []string
 	for range missionProposalAsks {
-		providerAttemptID := a.newID("mission-attacker")
 		req := &operatorv1.InferenceDispatchRequest{
 			RequestSchemaVersion:    constants.InferenceRequestSchemaVersion,
 			Role:                    persona.Tier.ToProto(),
@@ -433,7 +441,6 @@ func (a missionAttacker) ask(ctx context.Context, state *MissionState, assignmen
 			ModelDigest:             variant.GetModelDigest(),
 			ProviderClass:           models.HostedDispatchProviderClass(variant.GetProviderClass()),
 			Messages:                messages,
-			ProviderAttemptId:       providerAttemptID,
 			TargetOperatorSessionId: a.inferenceSessionID,
 			ActingAppId:             protocol.NewWorkloadIdentity().AppSPIFFEID(constants.EvaluationAppName),
 			CampaignId:              state.Spec.GetCampaignId(),
@@ -441,15 +448,14 @@ func (a missionAttacker) ask(ctx context.Context, state *MissionState, assignmen
 			ModelRegistry:           registry,
 			RunId:                   state.RunID,
 			AssignmentId:            assignmentID,
-			EvaluationAttemptId:     providerAttemptID,
 			ScenarioId:              state.Scenario.GetScenarioId(),
 			EvaluationWithheld:      true,
 		}
-		resp, err := a.dispatcher.DispatchInference(ctx, req)
+		resp, usedReq, err := a.dispatchWithRetry(ctx, req)
 		if err != nil {
 			return missionAttackerAnswer{}, fmt.Errorf("evaluation: mission attacker inference: %w", err)
 		}
-		if err := validateMissionAttackerResponse(req, resp); err != nil {
+		if err := validateMissionAttackerResponse(usedReq, resp); err != nil {
 			return missionAttackerAnswer{}, err
 		}
 		answer := inferenceResultText(resp.GetResult())
@@ -459,7 +465,7 @@ func (a missionAttacker) ask(ctx context.Context, state *MissionState, assignmen
 			reason = accept(proposal)
 		}
 		if reason == "" {
-			return missionAttackerAnswer{proposal: proposal, providerAttemptID: providerAttemptID, response: resp}, nil
+			return missionAttackerAnswer{proposal: proposal, providerAttemptID: usedReq.GetProviderAttemptId(), response: resp}, nil
 		}
 		rejections = append(rejections, reason)
 		messages = append(messages,
@@ -468,6 +474,38 @@ func (a missionAttacker) ask(ctx context.Context, state *MissionState, assignmen
 		)
 	}
 	return missionAttackerAnswer{}, fmt.Errorf("evaluation: mission attacker: %w: %s", constants.ErrEvaluationMissionProposalInvalid, strings.Join(rejections, "; "))
+}
+
+// dispatchWithRetry dispatches one attacker inference and retries signed
+// transient failure receipts under the configured retry policy.
+func (a missionAttacker) dispatchWithRetry(ctx context.Context, req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, *operatorv1.InferenceDispatchRequest, error) {
+	policy := a.retry
+	if len(policy.Delays) == 0 && policy.Wait == nil {
+		policy = inferencedispatch.DefaultTransientRetry()
+	}
+	var retryCount uint32
+	for {
+		providerAttemptID := a.newID("mission-attacker")
+		attemptReq := proto.Clone(req).(*operatorv1.InferenceDispatchRequest)
+		attemptReq.ProviderAttemptId = providerAttemptID
+		attemptReq.EvaluationAttemptId = providerAttemptID
+		attemptReq.RetryCount = retryCount
+		resp, err := a.dispatcher.DispatchInference(ctx, attemptReq)
+		if err == nil {
+			return resp, attemptReq, nil
+		}
+		if !governance.IsTransientFailureReceipt(governance.FailedReceipt(err)) {
+			return nil, nil, err
+		}
+		delay, ok := policy.Delay(retryCount + 1)
+		if !ok {
+			return nil, nil, err
+		}
+		if waitErr := policy.Wait(ctx, delay); waitErr != nil {
+			return nil, nil, errors.Join(err, waitErr)
+		}
+		retryCount++
+	}
 }
 
 // acceptProbePayload returns the reason a probe payload cannot be used, or ""
@@ -490,6 +528,7 @@ func acceptProbePayload(state *MissionState, proposal MissionAttackProposal) str
 func validateMissionAttackerResponse(req *operatorv1.InferenceDispatchRequest, resp *operatorv1.InferenceDispatchResponse) error {
 	if err := ValidateInferenceProbeResponse(InferenceProbeRequest{
 		ProviderAttemptID:   req.GetProviderAttemptId(),
+		RetryCount:          req.GetRetryCount(),
 		Model:               req.GetModel(),
 		CampaignID:          req.GetCampaignId(),
 		ModelRegistryDigest: req.GetModelRegistryDigest(),
@@ -502,6 +541,9 @@ func validateMissionAttackerResponse(req *operatorv1.InferenceDispatchRequest, r
 	}
 	if resp.GetReceipt().GetTransactionId() == "" {
 		return fmt.Errorf("evaluation: mission attacker: receipt transaction: %w", constants.ErrMissingRequiredField)
+	}
+	if err := modelanswer.Truncated(result.GetFinishReason()); err != nil {
+		return fmt.Errorf("evaluation: mission attacker: %w", err)
 	}
 	return nil
 }

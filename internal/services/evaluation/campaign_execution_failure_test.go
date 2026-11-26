@@ -644,6 +644,7 @@ func TestClassifyExecutionFailure_MapsSentinelsToClosedClasses(t *testing.T) {
 		{name: "missing field", err: fmt.Errorf("build: %w", constants.ErrMissingRequiredField), want: ExecutionFailureInvalidInput},
 		{name: "frozen persona mismatch", err: assignmentExecutionError("persona", constants.ErrPersonaDigestMismatch), want: ExecutionFailureInvalidInput},
 		{name: "platform release mismatch", err: fmt.Errorf("start run: %w", constants.ErrEvaluationPlatformReleaseMismatch), want: ExecutionFailureInvalidInput},
+		{name: "unservable provider classes", err: fmt.Errorf("runs start: %w: target a (ollama), judge b (llamacpp)", constants.ErrInferenceProviderClassesUnservable), want: ExecutionFailureInvalidInput},
 		{name: "dispatch", err: fmt.Errorf("send: %w", constants.ErrEvaluationDispatchFailed), want: ExecutionFailureDispatch},
 		{name: "target", err: fmt.Errorf("resolve: %w", constants.ErrEvaluationTargetUnavailable), want: ExecutionFailureTarget},
 		{name: "pinned data operator not active", err: fmt.Errorf("evaluation: runs start: evaluation: resolve operator topology: %w: op-b", constants.ErrDataOperatorNotFound), want: ExecutionFailureTarget},

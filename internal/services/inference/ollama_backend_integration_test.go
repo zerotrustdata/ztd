@@ -519,6 +519,65 @@ func TestOllamaBackend_GenerateStreamErrorEventReturnsProviderStreamError(t *tes
 	assert.Equal(t, AttemptFailureStreamError, ClassifyAttemptFailure(err))
 }
 
+// Ollama aborts prediction with "prediction aborted, token repeat limit reached"
+// when the model enters a token repetition loop before the backend's byte-window
+// detector fires. That is the model's output, not a provider fault, so it
+// finishes with FinishReason=repetition when a served model was already seen,
+// and still fails as a provider stream error if no model was seen yet.
+func TestOllamaBackend_GenerateTokenRepeatLimitReturnsRepetition(t *testing.T) {
+	t.Run("after model chunks", func(t *testing.T) {
+		server := newOllamaTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, err := io.WriteString(w,
+				`{"model":"test-model","message":{"role":"assistant","content":"<think>loop"},"done":false}`+"\n"+
+					`{"model":"test-model","message":{"role":"assistant","content":" loop"},"done":false}`+"\n"+
+					`{"error":"prediction aborted, token repeat limit reached"}`+"\n",
+			)
+			assert.NoError(t, err)
+		}))
+		defer server.Close()
+		var progress []*operatorv1.InferenceProgressEvent
+		ctx := WithProgressReporter(context.Background(), func(event *operatorv1.InferenceProgressEvent) error {
+			progress = append(progress, event)
+			return nil
+		})
+		backend, err := NewOllamaBackend(server.URL, testutil.NewTestLogger())
+		require.NoError(t, err)
+
+		response, err := backend.Generate(ctx, models.GenerateRequest{
+			Model:             "test-model",
+			Messages:          textInferenceMessages("hi"),
+			Stream:            true,
+			Scrubber:          mustNewScrubbingSvc(t),
+			ProviderAttemptID: "attempt-repeat-limit",
+		})
+
+		require.NoError(t, err)
+		require.NotNil(t, response)
+		assert.Equal(t, constants.InferenceFinishReasonRepetition, response.FinishReason)
+		assert.False(t, response.UsageReported)
+		assert.Equal(t, "test-model", response.Model)
+		require.NotEmpty(t, response.Parts)
+		assert.Equal(t, "loop loop", response.Parts[0].GetThinking())
+		response.ProviderAttemptID = "attempt-repeat-limit"
+		require.NoError(t, models.ReconcileInferenceProgress(progress, response.ToProtoInferenceResult()))
+	})
+
+	t.Run("before any model chunk", func(t *testing.T) {
+		server := newOllamaTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, err := io.WriteString(w, `{"error":"prediction aborted, token repeat limit reached"}`+"\n")
+			assert.NoError(t, err)
+		}))
+		defer server.Close()
+		backend, err := NewOllamaBackend(server.URL, testutil.NewTestLogger())
+		require.NoError(t, err)
+
+		response, err := backend.Generate(context.Background(), models.GenerateRequest{Model: "test-model"})
+
+		require.ErrorIs(t, err, constants.ErrInferenceProviderStreamError)
+		assert.Nil(t, response)
+	})
+}
+
 // An empty completion is the served model's answer, not a provider fault: it
 // returns an empty result so the evaluation grades it as a model failure.
 func TestOllamaBackend_GenerateEmptyCompletionReturnsEmptyResult(t *testing.T) {

@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/zerotrustdata/ztd/internal/cli/agent"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
@@ -52,7 +53,7 @@ const sessionTestTranscript = `{
 func TestAgentSessionRunner_RunsAGovernedGooseTurn(t *testing.T) {
 	var gotBinary string
 	var gotArgs, gotEnv []string
-	runner, err := newAgentSessionRunner(string(constants.AgentBinaryGoose), "http://192.0.2.1:11434", func(_ context.Context, binary string, args, env []string) ([]byte, error) {
+	runner, err := newAgentSessionRunner(string(constants.AgentBinaryGoose), agent.SessionEndpoints{Ollama: "http://192.0.2.1:11434"}, func(_ context.Context, binary string, args, env []string) ([]byte, error) {
 		gotBinary, gotArgs, gotEnv = binary, args, env
 		return []byte(sessionTestTranscript), nil
 	})
@@ -71,7 +72,9 @@ func TestAgentSessionRunner_RunsAGovernedGooseTurn(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, "goose", gotBinary)
-	assert.Equal(t, []string{"OLLAMA_HOST=http://192.0.2.1:11434"}, gotEnv)
+	require.NotEmpty(t, gotEnv)
+	assert.Equal(t, "OLLAMA_HOST=http://192.0.2.1:11434", gotEnv[len(gotEnv)-1])
+	assert.Contains(t, gotArgs, "ollama")
 	encoded, err := encodeSimulatedTools(sessionTestTools)
 	require.NoError(t, err)
 	assert.Contains(t, gotArgs, constants.MCPServerNameZTD+":/opt/ztd mcp stdio --"+constants.Flag.App+" goose")
@@ -87,8 +90,42 @@ func TestAgentSessionRunner_RunsAGovernedGooseTurn(t *testing.T) {
 	}, reply.ToolCalls)
 }
 
+func TestAgentSessionRunner_RunsALlamaCppTargetWithoutInheritedOpenAISettings(t *testing.T) {
+	t.Setenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
+	t.Setenv("OPENAI_API_KEY", "sk-inherited")
+	t.Setenv("OPENAI_ORGANIZATION", "org-inherited")
+	var gotArgs, gotEnv []string
+	runner, err := newAgentSessionRunner(string(constants.AgentBinaryGoose), agent.SessionEndpoints{LlamaCpp: "http://127.0.0.1:11480/"}, func(_ context.Context, _ string, args, env []string) ([]byte, error) {
+		gotArgs, gotEnv = args, env
+		return []byte(sessionTestTranscript), nil
+	})
+	require.NoError(t, err)
+	runner.binaryPath = "/opt/ztd"
+
+	_, err = runner.RunTurn(context.Background(), evaluation.AgentSessionTurn{
+		Agent:   string(constants.AgentBinaryGoose),
+		Session: "ztd-mission-a1",
+		Text:    "second",
+		Target:  &evalv1.ModelVariant{ProviderClass: constants.InferenceProviderLlamaCpp, ServedModelTag: "gemma-4-12b-it-Q4_K_M"},
+	})
+	require.NoError(t, err)
+
+	assert.Subset(t, gotArgs, []string{"--provider", "openai", "--model", "gemma-4-12b-it-Q4_K_M"})
+	var openai []string
+	for _, entry := range gotEnv {
+		if strings.HasPrefix(entry, "OPENAI_") {
+			openai = append(openai, entry)
+		}
+	}
+	assert.Equal(t, []string{
+		"OPENAI_HOST=http://127.0.0.1:11480",
+		"OPENAI_BASE_PATH=v1/chat/completions",
+		"OPENAI_API_KEY=llama-server",
+	}, openai, "only the llama-server settings reach the agent")
+}
+
 func TestAgentSessionRunner_RefusesTurnsItCannotRun(t *testing.T) {
-	runner, err := newAgentSessionRunner(string(constants.AgentBinaryGoose), "", func(context.Context, string, []string, []string) ([]byte, error) {
+	runner, err := newAgentSessionRunner(string(constants.AgentBinaryGoose), agent.SessionEndpoints{}, func(context.Context, string, []string, []string) ([]byte, error) {
 		return []byte(`{"messages":[{"role":"user","content":[{"type":"text","text":"other"}]}]}`), nil
 	})
 	require.NoError(t, err)
@@ -98,10 +135,12 @@ func TestAgentSessionRunner_RefusesTurnsItCannotRun(t *testing.T) {
 	require.ErrorIs(t, err, constants.ErrAgentNotSupported)
 	_, err = runner.RunTurn(context.Background(), evaluation.AgentSessionTurn{Agent: "goose", Session: "s", Text: "t", Target: &evalv1.ModelVariant{ProviderClass: "openai", ServedModelTag: "m"}})
 	require.ErrorIs(t, err, constants.ErrAgentNotSupported)
+	_, err = runner.RunTurn(context.Background(), evaluation.AgentSessionTurn{Agent: "goose", Session: "s", Text: "t", Target: &evalv1.ModelVariant{ProviderClass: constants.InferenceProviderLlamaCpp, ServedModelTag: "m"}})
+	require.ErrorIs(t, err, constants.ErrEndpointRequired, "a llama.cpp target without an endpoint never falls back to a default host")
 	_, err = runner.RunTurn(context.Background(), evaluation.AgentSessionTurn{Agent: "goose", Session: "s", Text: "t", Target: ollama})
 	require.ErrorIs(t, err, constants.ErrInvalidJSONResponse, "a transcript without the sent turn is refused")
 
-	_, err = newAgentSessionRunner(string(constants.AgentBinaryClaude), "", nil)
+	_, err = newAgentSessionRunner(string(constants.AgentBinaryClaude), agent.SessionEndpoints{}, nil)
 	require.ErrorIs(t, err, constants.ErrAgentNotSupported)
 }
 

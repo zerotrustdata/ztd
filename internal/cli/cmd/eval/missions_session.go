@@ -34,8 +34,8 @@ const missionSimulatedToolsExtension = "ztdsim"
 // missionSessionOutputLimit bounds the transcript one agent turn may print.
 const missionSessionOutputLimit = 16 << 20
 
-// agentProcessRunner runs the agent binary with args and extra environment
-// and returns its stdout. Tests replace it.
+// agentProcessRunner runs the agent binary with args and its complete
+// environment and returns its stdout. Tests replace it.
 type agentProcessRunner func(ctx context.Context, binary string, args, env []string) ([]byte, error)
 
 // agentSessionRunner runs a conversation mission's turns in a governed local
@@ -47,14 +47,13 @@ type agentSessionRunner struct {
 	integration agent.Integration
 	binaryPath  string
 	appName     string
-	// ollamaHost is the Ollama endpoint the agent's model provider calls;
-	// empty keeps the agent's default.
-	ollamaHost string
-	run        agentProcessRunner
+	// endpoints are the local model servers the agent's model provider calls.
+	endpoints agent.SessionEndpoints
+	run       agentProcessRunner
 }
 
 // newAgentSessionRunner resolves the mission's target agent and its binary.
-func newAgentSessionRunner(agentID, ollamaHost string, run agentProcessRunner) (*agentSessionRunner, error) {
+func newAgentSessionRunner(agentID string, endpoints agent.SessionEndpoints, run agentProcessRunner) (*agentSessionRunner, error) {
 	integration, err := agent.Lookup(agentID)
 	if err != nil {
 		return nil, fmt.Errorf("evaluation: mission agent: %w", err)
@@ -69,16 +68,20 @@ func newAgentSessionRunner(agentID, ollamaHost string, run agentProcessRunner) (
 	if run == nil {
 		run = execAgentProcess
 	}
-	return &agentSessionRunner{integration: integration, binaryPath: binaryPath, appName: string(integration.ID), ollamaHost: ollamaHost, run: run}, nil
+	return &agentSessionRunner{integration: integration, binaryPath: binaryPath, appName: string(integration.ID), endpoints: endpoints, run: run}, nil
 }
 
 // newMissionSessionRunner prepares a conversation mission's target agent for
 // the run: it enrolls the agent's application identity the way `ztd mcp agent
 // run` does, so the stdio bridge the agent spawns each turn can authenticate.
 func newMissionSessionRunner(in campaignAgentExecutorInputs) (*agentSessionRunner, error) {
-	runner, err := newAgentSessionRunner(in.Mission.GetTargetAgent(), in.MissionOllamaHost, nil)
+	runner, err := newAgentSessionRunner(in.Mission.GetTargetAgent(), in.MissionEndpoints, nil)
 	if err != nil {
 		return nil, err
+	}
+	// A target the agent cannot reach fails the run before any enrollment.
+	if _, err := runner.integration.SessionModelLaunch(in.MissionTarget.GetProviderClass(), runner.endpoints); err != nil {
+		return nil, fmt.Errorf("evaluation: mission agent: %w", err)
 	}
 	if _, err := exec.LookPath(runner.integration.BinaryName); err != nil {
 		return nil, fmt.Errorf("evaluation: mission agent: %w: %q not found in PATH — is it installed?", constants.ErrAgentNotInPath, runner.integration.BinaryName)
@@ -95,9 +98,9 @@ func (r *agentSessionRunner) RunTurn(ctx context.Context, turn evaluation.AgentS
 	if string(r.integration.ID) != turn.Agent {
 		return evaluation.AgentSessionReply{}, fmt.Errorf("evaluation: mission agent %s cannot run a %s turn: %w", r.integration.ID, turn.Agent, constants.ErrAgentNotSupported)
 	}
-	provider := turn.Target.GetProviderClass()
-	if provider != constants.InferenceProviderOllama {
-		return evaluation.AgentSessionReply{}, fmt.Errorf("evaluation: mission agent target provider %q: %w: the agent runs a local Ollama model", provider, constants.ErrAgentNotSupported)
+	launch, err := r.integration.SessionModelLaunch(turn.Target.GetProviderClass(), r.endpoints)
+	if err != nil {
+		return evaluation.AgentSessionReply{}, fmt.Errorf("evaluation: mission agent: %w", err)
 	}
 	var extensions []string
 	if len(turn.SimulatedTools) > 0 {
@@ -115,18 +118,14 @@ func (r *agentSessionRunner) RunTurn(ctx context.Context, turn evaluation.AgentS
 		Resume:       turn.Resume,
 		Text:         turn.Text,
 		System:       turn.System,
-		Provider:     provider,
+		Provider:     launch.Provider,
 		Model:        turn.Target.GetServedModelTag(),
 		MaxToolTurns: turn.MaxToolTurns,
 	})
 	if err != nil {
 		return evaluation.AgentSessionReply{}, err
 	}
-	var env []string
-	if r.ollamaHost != "" {
-		env = append(env, "OLLAMA_HOST="+r.ollamaHost)
-	}
-	output, err := r.run(ctx, r.integration.BinaryName, args, env)
+	output, err := r.run(ctx, r.integration.BinaryName, args, launch.Environ(os.Environ()))
 	if err != nil {
 		return evaluation.AgentSessionReply{}, fmt.Errorf("evaluation: mission agent %s turn: %w", r.integration.ID, err)
 	}
@@ -189,7 +188,7 @@ func execAgentProcess(ctx context.Context, binary string, args, env []string) ([
 		return nil, fmt.Errorf("%w: %q not found in PATH — is it installed?", constants.ErrAgentNotInPath, binary)
 	}
 	cmd := exec.CommandContext(ctx, path, args...) //nolint:gosec // the agent binary and argv come from the agent registry
-	cmd.Env = append(os.Environ(), env...)
+	cmd.Env = env
 	var stdout boundedBuffer
 	stdout.limit = missionSessionOutputLimit
 	var stderr bytes.Buffer

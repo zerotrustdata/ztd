@@ -277,7 +277,12 @@ func TestSelectInferenceOperator_LocalProviderClassSelectsTheMatchingOperator(t 
 	assert.Equal(t, "sess-embedded", selected.OperatorSessionID, "no class keeps the embedded preference")
 
 	_, err = SelectInferenceOperator(operators, "", []string{constants.InferenceProviderOllama, constants.InferenceProviderLlamaCpp})
-	require.ErrorIs(t, err, constants.ErrInferenceOperatorNotFound, "no Operator serves two local providers")
+	require.ErrorIs(t, err, constants.ErrInferenceProviderClassesUnservable, "no Operator serves two local providers")
+	assert.Contains(t, err.Error(), "ollama, llamacpp")
+
+	_, err = SelectInferenceOperator([]*operatorv1.OperatorDocument{managedLlamaCpp}, "", []string{constants.InferenceProviderOllama})
+	require.ErrorIs(t, err, constants.ErrInferenceOperatorNotFound)
+	assert.Contains(t, err.Error(), "(beepboop serves llamacpp)", "the error names what each active candidate serves")
 
 	_, err = SelectInferenceOperator(operators, "sess-embedded", []string{constants.InferenceProviderLlamaCpp})
 	require.ErrorIs(t, err, constants.ErrInferenceOperatorNotCapable)

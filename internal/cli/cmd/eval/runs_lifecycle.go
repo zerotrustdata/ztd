@@ -18,6 +18,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/zerotrustdata/ztd/internal/cli/agent"
 	"github.com/zerotrustdata/ztd/internal/cli/auth"
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/gwremote"
 	"github.com/zerotrustdata/ztd/internal/cli/config"
@@ -56,8 +57,8 @@ type runStartFlowOptions struct {
 	Mission          bool
 	MissionConfirmed func(evaluation.MissionStep)
 	MissionQueued    func(evaluation.MissionStep)
-	// MissionOllamaHost is runExecuteOptions.MissionOllamaHost.
-	MissionOllamaHost string
+	// MissionEndpoints is runExecuteOptions.MissionEndpoints.
+	MissionEndpoints agent.SessionEndpoints
 }
 
 type runStartFlowResult struct {
@@ -155,6 +156,9 @@ func runStartFlow(cmd *cobra.Command, deps nativeEvalDeps, opts runStartFlowOpti
 	// rollout's whole remaining sequence) rejects a campaign StartRun would.
 	if err := evaluation.ValidateCampaignPlatformRelease(spec, platformIdentity(cmd).Release); err != nil {
 		return nil, fmt.Errorf("evaluation: runs start: %w", err)
+	}
+	if err := evaluation.ValidateCampaignProviderClasses(spec); err != nil {
+		return nil, fmt.Errorf("evaluation: runs start: campaign %q: %w", opts.CampaignID, err)
 	}
 	if (spec.GetMission() != nil) != opts.Mission {
 		return nil, fmt.Errorf("evaluation: runs start: campaign %q: %w", opts.CampaignID, constants.ErrEvaluationMissionRunRequired)
@@ -305,7 +309,7 @@ func runStartFlow(cmd *cobra.Command, deps nativeEvalDeps, opts runStartFlowOpti
 		Mission:              opts.Mission,
 		MissionConfirmed:     opts.MissionConfirmed,
 		MissionQueued:        opts.MissionQueued,
-		MissionOllamaHost:    opts.MissionOllamaHost,
+		MissionEndpoints:     opts.MissionEndpoints,
 	})
 	// A publication failure leaves every result persisted, so the run still
 	// verifies; the failure is returned once verification has run.

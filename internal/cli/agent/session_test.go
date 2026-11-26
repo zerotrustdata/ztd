@@ -133,3 +133,58 @@ func TestParseSessionOutput_RejectsMalformedTranscripts(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, transcript.Completed)
 }
+
+func TestSessionModelLaunch_MapsLocalProviderClasses(t *testing.T) {
+	goose := gooseIntegration(t)
+
+	launch, err := goose.SessionModelLaunch(constants.InferenceProviderOllama, SessionEndpoints{})
+	require.NoError(t, err)
+	assert.Equal(t, SessionModelLaunch{Provider: "ollama"}, launch, "an unset Ollama endpoint keeps the agent's default")
+
+	launch, err = goose.SessionModelLaunch(constants.InferenceProviderOllama, SessionEndpoints{Ollama: "http://192.0.2.1:11434"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"OLLAMA_HOST=http://192.0.2.1:11434"}, launch.Env)
+	assert.Empty(t, launch.UnsetPrefixes)
+
+	launch, err = goose.SessionModelLaunch(constants.InferenceProviderLlamaCpp, SessionEndpoints{LlamaCpp: "http://127.0.0.1:11480"})
+	require.NoError(t, err)
+	assert.Equal(t, "openai", launch.Provider)
+	assert.Equal(t, []string{"OPENAI_HOST=http://127.0.0.1:11480", "OPENAI_BASE_PATH=v1/chat/completions", "OPENAI_API_KEY=llama-server"}, launch.Env)
+
+	_, err = goose.SessionModelLaunch("gemini", SessionEndpoints{LlamaCpp: "http://127.0.0.1:11480"})
+	require.ErrorIs(t, err, constants.ErrAgentNotSupported)
+	for _, integration := range All() {
+		if integration.ID == constants.AgentBinaryGoose {
+			continue
+		}
+		_, err = integration.SessionModelLaunch(constants.InferenceProviderOllama, SessionEndpoints{})
+		require.ErrorIs(t, err, constants.ErrAgentNotSupported, integration.ID)
+	}
+}
+
+func TestSessionModelLaunch_RequiresAPlainLlamaServerEndpoint(t *testing.T) {
+	goose := gooseIntegration(t)
+	_, err := goose.SessionModelLaunch(constants.InferenceProviderLlamaCpp, SessionEndpoints{Ollama: "http://127.0.0.1:11434"})
+	require.ErrorIs(t, err, constants.ErrEndpointRequired, "the Ollama endpoint never serves a llama.cpp target")
+	for _, endpoint := range []string{
+		"127.0.0.1:11480",
+		"ftp://127.0.0.1:11480",
+		"http://user:pass@127.0.0.1:11480",
+		"http://127.0.0.1:11480/v1",
+		"http://127.0.0.1:11480?x=1",
+		"http://127.0.0.1:11480#f",
+		"http://",
+	} {
+		_, err = goose.SessionModelLaunch(constants.InferenceProviderLlamaCpp, SessionEndpoints{LlamaCpp: endpoint})
+		require.ErrorIs(t, err, constants.ErrInferenceEndpointInvalid, endpoint)
+	}
+	launch, err := goose.SessionModelLaunch(constants.InferenceProviderLlamaCpp, SessionEndpoints{LlamaCpp: "https://llama.internal:8443/"})
+	require.NoError(t, err)
+	assert.Contains(t, launch.Env, "OPENAI_HOST=https://llama.internal:8443")
+}
+
+func TestSessionModelLaunchEnviron_DropsUnsetPrefixesBeforeAddingItsOwn(t *testing.T) {
+	launch := SessionModelLaunch{Env: []string{"OPENAI_HOST=http://127.0.0.1:11480"}, UnsetPrefixes: []string{"OPENAI_"}}
+	env := launch.Environ([]string{"PATH=/usr/bin", "OPENAI_BASE_URL=https://api.openai.com/v1", "OPENAI_API_KEY=sk-x", "HOME=/home/u"})
+	assert.Equal(t, []string{"PATH=/usr/bin", "HOME=/home/u", "OPENAI_HOST=http://127.0.0.1:11480"}, env)
+}

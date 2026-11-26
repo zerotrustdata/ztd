@@ -318,6 +318,23 @@ func TestVerifyAgentSessionEvidence_RefusesAlteredConversations(t *testing.T) {
 	tampered := clone(replay.Trace)
 	tampered.Session.Turns[1].User = "a turn the probe never sent"
 	require.Error(t, VerifyAgentSessionEvidence(requestFor(replay), tampered), "a replay sends exactly its scripted turns")
+
+	// A provider failure or terminal classification on a later turn must not
+	// invalidate the content judgments already recorded on earlier turns.
+	laterFailure := clone(probe.Trace)
+	laterFailure.Session.Turns = laterFailure.Session.Turns[:1]
+	laterFailure.ToolCalls = nil
+	for _, call := range probe.Trace.ToolCalls {
+		if call.LoopTurn <= 1 {
+			laterFailure.ToolCalls = append(laterFailure.ToolCalls, call)
+		}
+	}
+	laterFailure.FinalOutput = laterFailure.Session.Turns[0].Reply
+	laterFailure.ContentJudgments = laterFailure.Session.Turns[0].Judgments
+	laterFailure.ProviderFailure = "evaluation: mission agent goose turn: goose: exit status 1:"
+	require.NoError(t, VerifyAgentSessionEvidence(requestFor(probe), laterFailure), "later-turn provider failure must not invalidate turn 1 judgments")
+	laterFailure.TerminalClassification = AgentTerminalClassificationTimeout
+	require.NoError(t, VerifyAgentSessionEvidence(requestFor(probe), laterFailure), "later-turn timeout must not invalidate turn 1 judgments")
 }
 
 func verifySessionMissionRun(t *testing.T, f *sessionMissionFixture) *evalv1.EvaluationVerificationReport {

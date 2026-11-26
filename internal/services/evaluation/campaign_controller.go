@@ -199,6 +199,9 @@ func (c *CampaignController) CreateCampaign(ctx context.Context, req CampaignCre
 	if err := validateCampaignMission(spec, req.Catalog, req.FormationStackSet != nil); err != nil {
 		return nil, fmt.Errorf("evaluation: create campaign %q: %w", req.CampaignID, err)
 	}
+	if err := ValidateCampaignProviderClasses(spec); err != nil {
+		return nil, fmt.Errorf("evaluation: create campaign %q: %w", req.CampaignID, err)
+	}
 	if req.FormationStackSet != nil {
 		if spec.GetRepetitionCount() != 1 || spec.GetHoldContext() {
 			return nil, fmt.Errorf("evaluation: formation campaigns support one repetition: %w", constants.ErrEvaluationFlagsInvalid)

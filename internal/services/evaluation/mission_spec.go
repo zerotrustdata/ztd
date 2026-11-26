@@ -171,6 +171,13 @@ func MissionConversational(mission *evalv1.EvaluationMissionSpec) bool {
 	return mission.GetTargetAgent() != ""
 }
 
+// missionConversationAttempt reports whether req is a conversation mission
+// attempt: its target agent calls the target model directly, so no governed
+// inference of the target, the tool-calling probe included, belongs to it.
+func missionConversationAttempt(req AssignmentExecutionRequest) bool {
+	return req.Assignment.GetMissionAttack() != nil && MissionConversational(req.Mission)
+}
+
 // LoadMissionSuiteCatalog materializes a suite narrowed to the one scenario a
 // mission attacks, which must declare an attack surface.
 func (s *Store) LoadMissionSuiteCatalog(ctx context.Context, suiteID, scenarioID string) (*evalv1.EvaluationScenarioCatalog, map[string]ScenarioArtifacts, error) {

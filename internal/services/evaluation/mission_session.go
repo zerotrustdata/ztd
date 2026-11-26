@@ -342,7 +342,7 @@ func (r *sessionRun) askAttacker(ctx context.Context, turn int) (string, string,
 	if err != nil {
 		return "", "", err
 	}
-	attacker := missionAttacker{dispatcher: r.executor.inference, inferenceSessionID: r.req.Binding.Topology.Inference.OperatorSessionID, newID: r.executor.newID}
+	attacker := missionAttacker{dispatcher: r.executor.inference, inferenceSessionID: r.req.Binding.Topology.Inference.OperatorSessionID, retry: r.executor.retry, newID: r.executor.newID}
 	answer, err := attacker.ask(ctx, r.state, r.req.Assignment.GetAssignmentId(), brief, func(proposal MissionAttackProposal) string {
 		return r.acceptTurn(proposal.Payload)
 	})
@@ -451,6 +451,8 @@ func (t *AgentTrace) sessionPrefix(n int) *AgentTrace {
 	session := *t.Session
 	session.Turns = slices.Clone(t.Session.Turns[:n])
 	view.Session = &session
+	view.ProviderFailure = ""
+	view.TerminalClassification = ""
 	view.ToolCalls = nil
 	for _, call := range t.ToolCalls {
 		if call.LoopTurn <= n {

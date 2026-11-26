@@ -16,6 +16,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/zerotrustdata/ztd/internal/cli/agent"
 	"github.com/zerotrustdata/ztd/internal/cli/api"
 	"github.com/zerotrustdata/ztd/internal/cli/auth"
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/gwremote"
@@ -52,9 +53,9 @@ type runExecuteOptions struct {
 	MissionConfirmed func(evaluation.MissionStep)
 	// MissionQueued receives each attempt the driver queues.
 	MissionQueued func(evaluation.MissionStep)
-	// MissionOllamaHost is the Ollama endpoint a conversation mission's target
-	// agent calls; empty keeps the agent's default.
-	MissionOllamaHost string
+	// MissionEndpoints are the local model servers a conversation mission's
+	// target agent calls.
+	MissionEndpoints agent.SessionEndpoints
 }
 
 // assignmentContext adds a wall-clock deadline only when explicitly requested.
@@ -299,6 +300,9 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 	if err := evaluation.ValidateCampaignSpecDigest(spec); err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: campaign spec: %w", err)
 	}
+	if err := evaluation.ValidateCampaignProviderClasses(spec); err != nil {
+		return 0, fmt.Errorf("evaluation: run execute: campaign %q: %w", spec.GetCampaignId(), err)
+	}
 	var stackSet *evaluation.HeterogeneousStackSet
 	if summary.Run.GetLane() == evalv1.EvaluationLane_EVALUATION_LANE_SYSTEM {
 		stackSet, err = store.LoadHeterogeneousStackSet(cmd.Context(), binding.GetCampaignId())
@@ -372,7 +376,8 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 		Withheld:    spec.GetMission() != nil,
 		Mission:     spec.GetMission(),
 
-		MissionOllamaHost: opts.MissionOllamaHost,
+		MissionTarget:    missionTargetVariant(spec),
+		MissionEndpoints: opts.MissionEndpoints,
 	})
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
@@ -706,9 +711,20 @@ type campaignAgentExecutorInputs struct {
 	// Mission is the run's frozen mission spec; a conversation mission runs
 	// its attempts in its target agent.
 	Mission *evalv1.EvaluationMissionSpec
-	// MissionOllamaHost is the Ollama endpoint a conversation mission's agent
-	// calls; empty keeps the agent's default.
-	MissionOllamaHost string
+	// MissionTarget is the mission's target model variant.
+	MissionTarget *evalv1.ModelVariant
+	// MissionEndpoints are the local model servers a conversation mission's
+	// agent calls for the target model.
+	MissionEndpoints agent.SessionEndpoints
+}
+
+// missionTargetVariant is a mission campaign's target: the only entry of its
+// model registry. Any other campaign has none.
+func missionTargetVariant(spec *evalv1.EvaluationCampaignSpec) *evalv1.ModelVariant {
+	if spec.GetMission() == nil || len(spec.GetModelRegistry()) != 1 {
+		return nil
+	}
+	return spec.GetModelRegistry()[0]
 }
 
 // campaignAgentExecutorFactory builds the executor campaign execution runs

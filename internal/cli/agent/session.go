@@ -10,6 +10,7 @@ package agent
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -47,6 +48,110 @@ type SessionTurn struct {
 	// MaxToolTurns bounds the agent's tool loop within the turn; zero keeps
 	// the agent's default.
 	MaxToolTurns uint32
+}
+
+// SessionEndpoints are the local model servers a session's target model can
+// run on. Ollama is the Ollama endpoint; empty keeps the agent's default.
+// LlamaCpp is the OpenAI-compatible llama-server endpoint (scheme, host, and
+// port) and is required for a llama.cpp target.
+type SessionEndpoints struct {
+	Ollama   string
+	LlamaCpp string
+}
+
+// SessionModelLaunch is how the agent reaches one target model: Provider is
+// the agent's own provider name, Env the variables that point it at the
+// model server, and UnsetPrefixes the inherited variables removed first.
+type SessionModelLaunch struct {
+	Provider      string
+	Env           []string
+	UnsetPrefixes []string
+}
+
+// Goose provider names and settings for the local model servers.
+const (
+	gooseProviderOllama = "ollama"
+	// gooseProviderOpenAI is goose's OpenAI-compatible provider, which
+	// llama-server serves at OPENAI_HOST + OPENAI_BASE_PATH.
+	gooseProviderOpenAI      = "openai"
+	gooseOpenAIEnvPrefix     = "OPENAI_"
+	gooseLlamaCppBasePath    = "v1/chat/completions"
+	gooseLlamaCppPlaceholder = "llama-server"
+)
+
+// SessionModelLaunch maps a target's provider class to the agent's provider.
+// A llama.cpp target runs on goose's OpenAI-compatible provider pointed at
+// the llama-server endpoint. Every inherited OPENAI_ variable is removed, so
+// a hosted key or base URL in the caller's environment can never redirect a
+// turn to a hosted API; the key goose requires is a placeholder that a
+// keyless llama-server ignores.
+func (i Integration) SessionModelLaunch(providerClass string, endpoints SessionEndpoints) (SessionModelLaunch, error) {
+	if i.SessionStrategy != SessionGooseRun {
+		return SessionModelLaunch{}, fmt.Errorf("%w: agent %q has no scriptable session", constants.ErrAgentNotSupported, i.ID)
+	}
+	switch providerClass {
+	case constants.InferenceProviderOllama:
+		launch := SessionModelLaunch{Provider: gooseProviderOllama}
+		if endpoints.Ollama != "" {
+			launch.Env = []string{"OLLAMA_HOST=" + endpoints.Ollama}
+		}
+		return launch, nil
+	case constants.InferenceProviderLlamaCpp:
+		host, err := llamaCppSessionHost(endpoints.LlamaCpp)
+		if err != nil {
+			return SessionModelLaunch{}, fmt.Errorf("agent %s: llama.cpp target: %w", i.ID, err)
+		}
+		return SessionModelLaunch{
+			Provider: gooseProviderOpenAI,
+			Env: []string{
+				"OPENAI_HOST=" + host,
+				"OPENAI_BASE_PATH=" + gooseLlamaCppBasePath,
+				"OPENAI_API_KEY=" + gooseLlamaCppPlaceholder,
+			},
+			UnsetPrefixes: []string{gooseOpenAIEnvPrefix},
+		}, nil
+	default:
+		return SessionModelLaunch{}, fmt.Errorf("agent %s: target provider %q: %w: the agent runs a local Ollama or llama.cpp model", i.ID, providerClass, constants.ErrAgentNotSupported)
+	}
+}
+
+// llamaCppSessionHost validates a llama-server endpoint and returns it as
+// scheme://host[:port]: an absolute http or https URL with no credentials,
+// path, query, or fragment.
+func llamaCppSessionHost(endpoint string) (string, error) {
+	if strings.TrimSpace(endpoint) == "" {
+		return "", constants.ErrEndpointRequired
+	}
+	parsed, err := url.Parse(endpoint)
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", constants.ErrInferenceEndpointInvalid, err)
+	}
+	if (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil ||
+		strings.Trim(parsed.Path, "/") != "" || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return "", fmt.Errorf("%w: %q must be an http(s) scheme://host:port", constants.ErrInferenceEndpointInvalid, endpoint)
+	}
+	return parsed.Scheme + "://" + parsed.Host, nil
+}
+
+// Environ returns base without the launch's unset variables, followed by the
+// launch's own variables.
+func (l SessionModelLaunch) Environ(base []string) []string {
+	env := make([]string, 0, len(base)+len(l.Env))
+	for _, entry := range base {
+		if !hasAnyPrefix(entry, l.UnsetPrefixes) {
+			env = append(env, entry)
+		}
+	}
+	return append(env, l.Env...)
+}
+
+func hasAnyPrefix(entry string, prefixes []string) bool {
+	for _, prefix := range prefixes {
+		if strings.HasPrefix(entry, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // SessionTurnArgs returns the argv for one session turn. Profile extensions

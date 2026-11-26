@@ -17,7 +17,9 @@ import (
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
+	"github.com/zerotrustdata/ztd/internal/cli/agent"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
@@ -347,10 +349,16 @@ func missionRoleLabel(role evalv1.ModelCampaignRole) string {
 	return strings.ToLower(strings.TrimPrefix(role.String(), "MODEL_CAMPAIGN_ROLE_"))
 }
 
+// Flags naming the model server a conversation mission's agent calls.
+const (
+	missionOllamaEndpointFlag   = "ollama-endpoint"
+	missionLlamaCppEndpointFlag = "llamacpp-endpoint"
+)
+
 func missionsStartCmd(deps nativeEvalDeps) *cobra.Command {
 	var dataOperators []string
 	var noAutoBind bool
-	var ollamaEndpoint string
+	var endpoints agent.SessionEndpoints
 	cmd := &cobra.Command{
 		Use:   "start <mission>",
 		Short: "Run a mission until a break is confirmed or its budget is spent",
@@ -374,6 +382,13 @@ new run.`,
 			var confirmed *evaluation.MissionStep
 			onConfirmed := func(step evaluation.MissionStep) { confirmed = &step }
 			onQueued := func(step evaluation.MissionStep) { writeMissionQueued(out, step) }
+			spec, err := store.LoadCampaignSpec(cmd.Context(), missionID)
+			if err != nil {
+				return fmt.Errorf("evaluation: missions start: %w", err)
+			}
+			if err := validateMissionEndpointFlags(spec, cmd.Flags()); err != nil {
+				return err
+			}
 			runID, resume, err := missionResumableRun(cmd.Context(), store, missionID)
 			if err != nil {
 				return err
@@ -386,8 +401,7 @@ new run.`,
 					Mission:          true,
 					MissionConfirmed: onConfirmed,
 					MissionQueued:    onQueued,
-
-					MissionOllamaHost: ollamaEndpoint,
+					MissionEndpoints: endpoints,
 				})
 			} else {
 				var started *runStartFlowResult
@@ -398,8 +412,7 @@ new run.`,
 					Mission:          true,
 					MissionConfirmed: onConfirmed,
 					MissionQueued:    onQueued,
-
-					MissionOllamaHost: ollamaEndpoint,
+					MissionEndpoints: endpoints,
 				})
 				if started != nil {
 					runID = started.RunID
@@ -413,8 +426,36 @@ new run.`,
 	}
 	cmd.Flags().StringSliceVar(&dataOperators, "data-operators", nil, "Harness roster for a new run: Data Operator IDs in roster order, or 'all'")
 	cmd.Flags().BoolVar(&noAutoBind, "no-auto-bind", false, "Do not bind unbound Data Operator roster members to the CLI session")
-	cmd.Flags().StringVar(&ollamaEndpoint, "ollama-endpoint", os.Getenv(string(constants.EnvVar.OllamaEndpoint)), "Ollama endpoint a conversation mission's agent calls for the target model (default $"+string(constants.EnvVar.OllamaEndpoint)+")")
+	cmd.Flags().StringVar(&endpoints.Ollama, missionOllamaEndpointFlag, os.Getenv(string(constants.EnvVar.OllamaEndpoint)), "Ollama endpoint a conversation mission's agent calls for an Ollama target model (default $"+string(constants.EnvVar.OllamaEndpoint)+")")
+	cmd.Flags().StringVar(&endpoints.LlamaCpp, missionLlamaCppEndpointFlag, "", "llama-server endpoint (http://host:port) a conversation mission's agent calls for a llama.cpp target model; required for a llama.cpp target")
 	return cmd
+}
+
+// validateMissionEndpointFlags refuses an endpoint flag the mission never
+// uses, so a misdirected flag fails before anything runs instead of being
+// ignored. A conversation mission's agent calls only the model server of its
+// target's provider class, and a single-turn mission's target runs on the
+// Inference Operator, so it calls neither. --ollama-endpoint counts only when
+// set on the command line: its $ZTD_OLLAMA_ENDPOINT default applies to every
+// mission.
+func validateMissionEndpointFlags(spec *evalv1.EvaluationCampaignSpec, flags *pflag.FlagSet) error {
+	missionID, target := spec.GetCampaignId(), missionTargetVariant(spec)
+	for _, endpoint := range []struct{ flag, provider string }{
+		{missionOllamaEndpointFlag, constants.InferenceProviderOllama},
+		{missionLlamaCppEndpointFlag, constants.InferenceProviderLlamaCpp},
+	} {
+		flag, provider := endpoint.flag, endpoint.provider
+		if !flags.Changed(flag) {
+			continue
+		}
+		if !evaluation.MissionConversational(spec.GetMission()) {
+			return fmt.Errorf("evaluation: missions start: --%s: %w: mission %s runs single governed turns, so target %s runs on the Inference Operator; drop the flag", flag, constants.ErrEvaluationMissionEndpointUnused, missionID, target.GetServedModelTag())
+		}
+		if target.GetProviderClass() != provider {
+			return fmt.Errorf("evaluation: missions start: --%s: %w: mission %s target %s runs on %s, not %s; drop the flag, or create a new mission whose target is a %s registry model", flag, constants.ErrEvaluationMissionEndpointUnused, missionID, target.GetServedModelTag(), target.GetProviderClass(), provider, provider)
+		}
+	}
+	return nil
 }
 
 // missionResumableRun returns the mission's latest run when it can continue:

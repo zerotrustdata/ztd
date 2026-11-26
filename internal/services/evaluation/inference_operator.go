@@ -88,15 +88,21 @@ func SelectInferenceOperator(operators []*operatorv1.OperatorDocument, sessionID
 // Operator that serves every class in providerClasses is selectable: its
 // configured local provider is each local class, and its enrolled hosted
 // providers list each hosted class. One Inference Operator serves every model
-// a campaign names, local and hosted. A pinned session that lacks a class
-// fails with ErrInferenceOperatorNotCapable, and no serving Operator with
-// ErrInferenceOperatorNotFound; both name the missing classes.
+// a campaign names, local and hosted. Classes naming more than one local
+// provider fail with ErrInferenceProviderClassesUnservable before any Operator
+// is considered, because an Operator serves one local provider. A pinned
+// session that lacks a class fails with ErrInferenceOperatorNotCapable, and no
+// serving Operator with ErrInferenceOperatorNotFound, which names each active
+// candidate and the classes it does serve.
 func SelectInferenceOperatorForHardware(
 	operators []*operatorv1.OperatorDocument,
 	sessionID string,
 	systemFingerprint string,
 	providerClasses []string,
 ) (*InferenceOperatorStatus, error) {
+	if local := localProviderClasses(providerClasses); len(local) > 1 {
+		return nil, fmt.Errorf("%w: %s", constants.ErrInferenceProviderClassesUnservable, strings.Join(local, ", "))
+	}
 	var eligible []*operatorv1.OperatorDocument
 	for _, op := range operators {
 		if sessionID != "" || !op.GetRuntimeConfig().GetInferenceDecisionOnly() {
@@ -124,7 +130,11 @@ func SelectInferenceOperatorForHardware(
 		}
 	}
 	if len(serving) == 0 && len(matches) > 0 {
-		return nil, fmt.Errorf("%w: no active Inference Operator serves providers %s", constants.ErrInferenceOperatorNotFound, strings.Join(providerClasses, ", "))
+		candidates := make([]string, 0, len(matches))
+		for _, op := range matches {
+			candidates = append(candidates, fmt.Sprintf("%s serves %s", op.GetId(), strings.Join(servedProviderClasses(op), ", ")))
+		}
+		return nil, fmt.Errorf("%w: no active Inference Operator serves providers %s (%s)", constants.ErrInferenceOperatorNotFound, strings.Join(providerClasses, ", "), strings.Join(candidates, "; "))
 	}
 	matches = operatorcapability.PreferEmbedded(serving)
 	switch len(matches) {
@@ -140,6 +150,13 @@ func SelectInferenceOperatorForHardware(
 		}
 		return nil, fmt.Errorf("%w: %s", constants.ErrInferenceOperatorAmbiguous, strings.Join(candidates, ", "))
 	}
+}
+
+// servedProviderClasses returns the classes op serves: its configured local
+// provider, then its enrolled hosted providers.
+func servedProviderClasses(op *operatorv1.OperatorDocument) []string {
+	local, _ := operatorcapability.InferenceProvider(op.GetRuntimeConfig())
+	return append([]string{local}, op.GetRuntimeConfig().GetInferenceHostedProviders()...)
 }
 
 // missingProviderClasses returns the classes in providerClasses that op does

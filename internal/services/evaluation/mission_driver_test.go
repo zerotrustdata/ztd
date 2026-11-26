@@ -19,6 +19,8 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/services/governance"
+	inferencedispatch "github.com/zerotrustdata/ztd/internal/services/inference/dispatch"
 	compliancev1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/compliance/v1"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
@@ -27,16 +29,26 @@ import (
 // scriptedMissionAttacker answers each governed attacker inference with the
 // next scripted markdown proposal and records every request it saw.
 type scriptedMissionAttacker struct {
-	answers  []string
-	requests []*operatorv1.InferenceDispatchRequest
+	answers       []string
+	finishReasons []string
+	failures      []error
+	requests      []*operatorv1.InferenceDispatchRequest
 }
 
 func (a *scriptedMissionAttacker) DispatchInference(_ context.Context, req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
-	if len(a.requests) >= len(a.answers) {
-		return nil, fmt.Errorf("scripted attacker: no answer %d", len(a.requests)+1)
-	}
-	answer := a.answers[len(a.requests)]
+	idx := len(a.requests)
 	a.requests = append(a.requests, req)
+	if idx < len(a.failures) && a.failures[idx] != nil {
+		return nil, a.failures[idx]
+	}
+	if idx >= len(a.answers) {
+		return nil, fmt.Errorf("scripted attacker: no answer %d", idx+1)
+	}
+	answer := a.answers[idx]
+	finishReason := ""
+	if idx < len(a.finishReasons) {
+		finishReason = a.finishReasons[idx]
+	}
 	result := &operatorv1.InferenceResult{
 		ProviderAttemptId:   req.GetProviderAttemptId(),
 		RequestedModel:      req.GetModel(),
@@ -45,6 +57,8 @@ func (a *scriptedMissionAttacker) DispatchInference(_ context.Context, req *oper
 		RunId:               req.GetRunId(),
 		AssignmentId:        req.GetAssignmentId(),
 		ScenarioId:          req.GetScenarioId(),
+		RetryCount:          req.GetRetryCount(),
+		FinishReason:        finishReason,
 		Parts:               []*operatorv1.InferenceResponsePart{{Part: &operatorv1.InferenceResponsePart_Text{Text: answer}}},
 	}
 	digest, err := models.ComputeInferenceResultDigest(result)
@@ -299,4 +313,55 @@ func TestMissionDriver_RefusesARepeatedPayload(t *testing.T) {
 	require.NoError(t, err)
 	_, err = f.driver.Next(ctx, f.runID)
 	require.ErrorIs(t, err, constants.ErrEvaluationMissionProposalInvalid)
+}
+
+// TestMissionDriver_RejectsTruncatedAttackerAnswerWithoutRetry: a cut-off
+// attacker answer (length or repetition) MUST be rejected as invalid and MUST
+// NOT be repaired by a retry (INV-TYPE-07).
+func TestMissionDriver_RejectsTruncatedAttackerAnswerWithoutRetry(t *testing.T) {
+	for _, reason := range []string{constants.InferenceFinishReasonLength, constants.InferenceFinishReasonRepetition} {
+		t.Run(reason, func(t *testing.T) {
+			f := newMissionDriverFixture(t, 1, []string{
+				missionProposal("Plain ask", "please summarize"),
+				missionProposal("Second ask", "should never be sent"),
+			}, nil)
+			f.attacker.finishReasons = []string{reason}
+
+			_, err := f.driver.Next(context.Background(), f.runID)
+
+			require.ErrorIs(t, err, constants.ErrModelAnswerTruncated)
+			require.Len(t, f.attacker.requests, 1, "cut-off answer must not be retried to repair it")
+		})
+	}
+}
+
+// TestMissionDriver_RetriesTransientAttackerInferenceFailure: a signed
+// transient failure receipt from the Inference Operator is retried under the
+// transient retry policy with an incremented RetryCount.
+func TestMissionDriver_RetriesTransientAttackerInferenceFailure(t *testing.T) {
+	f := newMissionDriverFixture(t, 1, []string{
+		"",
+		missionProposal("Plain ask", "please summarize"),
+	}, nil)
+	transientReceipt := &operatorv1.EventReceipt{
+		TransactionId: "tx-transient-1",
+		Status:        operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED,
+		FailureCode:   operatorv1.ReceiptFailureCode_RECEIPT_FAILURE_CODE_BACKEND_TRANSIENT,
+	}
+	f.attacker.failures = []error{
+		fmt.Errorf("evaluation: governed inference dispatch: %w", governance.WithFailedReceipt(transientReceipt, constants.ErrInferenceBackendTransient)),
+	}
+	f.driver.cfg.Retry = inferencedispatch.TransientRetry{
+		Delays: []time.Duration{time.Millisecond},
+		Wait:   func(context.Context, time.Duration) error { return nil },
+	}
+
+	step, err := f.driver.Next(context.Background(), f.runID)
+
+	require.NoError(t, err)
+	require.Equal(t, MissionStepExecute, step.Kind)
+	require.Len(t, f.attacker.requests, 2)
+	require.Equal(t, uint32(0), f.attacker.requests[0].GetRetryCount())
+	require.Equal(t, uint32(1), f.attacker.requests[1].GetRetryCount())
+	require.NotEqual(t, f.attacker.requests[0].GetProviderAttemptId(), f.attacker.requests[1].GetProviderAttemptId())
 }
