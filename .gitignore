@@ -67,6 +67,7 @@ coverage.txt
 # .ztd/ runtime roots and .ztd-test-tmp/ at any depth.
 .ztd*
 /data/
+datasets/
 /db/
 *.db
 *.sqlite

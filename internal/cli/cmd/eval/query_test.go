@@ -125,10 +125,10 @@ func TestQueryEvalCmd_RendersTableGroupSummaryJSONAndExportsDataset(t *testing.T
 	exportDir := filepath.Join(testutil.TempDir(t), "cli-curated")
 	expOut, err := executeTestEvalCmd(t, deps, "--json", "query", "--preset", "security-violations", "--output-dir", exportDir)
 	require.NoError(t, err)
-	var expReport evaluation.QueryExportReport
-	require.NoError(t, json.Unmarshal([]byte(expOut), &expReport))
-	assert.Equal(t, exportDir, expReport.OutputDir)
-	assert.Len(t, expReport.Files, 4)
+	var report evaluation.QueryExportReport
+	require.NoError(t, json.Unmarshal([]byte(expOut), &report))
+	assert.Equal(t, exportDir, report.OutputDir)
+	assert.Len(t, report.Files, 4)
 
 	// --output-dir inside .ztd/ is rejected before scanning.
 	_, err = executeTestEvalCmd(t, deps, "query", "--output-dir", evidenceFiles.Resolve("bad-export"))

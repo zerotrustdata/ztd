@@ -352,9 +352,6 @@ func applySecurityViolationsPreset(opts *QueryOptions, overrides QueryOptionOver
 
 // ValidateQueryOptions checks option invariants before scanning begins.
 func ValidateQueryOptions(opts QueryOptions) error {
-	if opts.Filter.ArchivedOnly && !opts.Filter.IncludeArchived {
-		// ArchivedOnly implicitly scans archived runs only; valid.
-	}
 	if opts.Limit < 0 {
 		return fmt.Errorf("evaluation: query --limit must be non-negative: %w", constants.ErrEvaluationFlagsInvalid)
 	}
