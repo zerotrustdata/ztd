@@ -1,16 +1,22 @@
 #!/usr/bin/env -S uv run --script
 # /// script
-# requires-python = ">=3.10"
+# requires-python = "==3.12.*"
 # dependencies = [
 #   "torch>=2.4",
+#   "torch==2.10.*; sys_platform == 'linux' and platform_machine == 'x86_64'",
 #   "transformers>=5.24",
 #   "accelerate>=1.0",
 #   "bitsandbytes>=0.45",
 #   "tqdm",
 #   "gguf>=0.10",
+#   "flash-linear-attention; sys_platform == 'linux'",
+#   "causal-conv1d; sys_platform == 'linux' and platform_machine == 'x86_64'",
 # ]
+# [tool.uv]
+# python-preference = "only-managed"
 # [tool.uv.sources]
 # torch = { index = "pytorch-cu128", marker = "sys_platform == 'win32'" }
+# causal-conv1d = { url = "https://github.com/Dao-AILab/causal-conv1d/releases/download/v1.7.0/causal_conv1d-1.7.0+cu12torch2.10cxx11abiTRUE-cp312-cp312-linux_x86_64.whl", marker = "sys_platform == 'linux' and platform_machine == 'x86_64'" }
 # [[tool.uv.index]]
 # name = "pytorch-cu128"
 # url = "https://download.pytorch.org/whl/cu128"
