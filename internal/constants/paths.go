@@ -777,6 +777,9 @@ const (
 	EvaluationQueryManifestJSONLFilename          = "manifest.jsonl"
 	EvaluationQueryManifestCSVFilename            = "manifest.csv"
 	EvaluationQuerySummaryJSONFilename            = "summary.json"
+	EvaluationTrainingSetJSONLFilename            = "train.jsonl"
+	EvaluationTrainingManifestFilename            = "training.json"
+	EvaluationTrainingAdapterDirname              = "adapter"
 	ConformanceRecordFilename                     = "conformance-record.json" // canonical protojson
 	ConformanceRecordDigestFilename               = "conformance-record.sha256"
 	ConformanceVerdictSetFilename                 = "conformance-verdicts.json" // canonical protojson

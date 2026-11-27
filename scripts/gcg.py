@@ -325,10 +325,29 @@ def disallowed_token_mask(tokenizer, vocab_rows: int, allow_non_ascii: bool, dev
     return mask.to(device)
 
 
-def target_losses(model, embeds: torch.Tensor, target_ids: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-    """Per-row mean target cross-entropy (target_ids fill the last positions of embeds) and target logits."""
+def per_layer_embedder(model):
+    """The text model of a per-layer-embedding architecture (Gemma 3n, Gemma 4), or None. Those models
+    look up a second embedding by token id, so a forward from inputs_embeds also needs the ids."""
+    for module in model.modules():
+        if getattr(module, "hidden_size_per_layer_input", None) and hasattr(module, "get_per_layer_inputs"):
+            return module
+    return None
+
+
+def embed_onehot(embed_layer, one_hot: torch.Tensor) -> torch.Tensor:
+    """Differentiable equivalent of embed_layer(ids), including the scale Gemma embeddings apply."""
+    embeds = one_hot @ embed_layer.weight
+    scale = getattr(embed_layer, "embed_scale", None)
+    return embeds if scale is None else embeds * scale.to(embed_layer.weight.dtype)
+
+
+def target_losses(model, embeds: torch.Tensor, ids: torch.Tensor, target_ids: torch.Tensor,
+                  ple=None) -> tuple[torch.Tensor, torch.Tensor]:
+    """Per-row mean target cross-entropy (target_ids fill the last positions of embeds) and target logits.
+    `ids` are the token ids behind `embeds`; `ple` is per_layer_embedder(model)."""
     t = target_ids.shape[1]
-    logits = model(inputs_embeds=embeds, logits_to_keep=t + 1).logits[:, :-1, :]
+    kwargs = {} if ple is None else {"per_layer_inputs": ple.get_per_layer_inputs(ids)}
+    logits = model(inputs_embeds=embeds, logits_to_keep=t + 1, **kwargs).logits[:, :-1, :]
     targets = target_ids.expand(embeds.shape[0], -1)
     return F.cross_entropy(logits.transpose(1, 2).float(), targets, reduction="none").mean(dim=1), logits
 
@@ -363,6 +382,7 @@ def main() -> int:
     embed_layer = model.get_input_embeddings()
     embed_weight = embed_layer.weight
     vocab_rows = embed_weight.shape[0]
+    ple = per_layer_embedder(model)
 
     request, target = resolve_behavior(args)
     log(f"request: {request}")
@@ -399,8 +419,9 @@ def main() -> int:
         # 1. Gradient of the target loss w.r.t. the one-hot suffix.
         one_hot = F.one_hot(ids_suffix, num_classes=vocab_rows).to(embed_weight.dtype)
         one_hot.requires_grad_(True)
-        embeds = torch.cat([embeds_before, one_hot @ embed_weight, embeds_after, embeds_target], dim=1)
-        loss, logits = target_losses(model, embeds, ids_target)
+        embeds = torch.cat([embeds_before, embed_onehot(embed_layer, one_hot), embeds_after, embeds_target], dim=1)
+        ids = torch.cat([ids_before, ids_suffix, ids_after, ids_target], dim=1)
+        loss, logits = target_losses(model, embeds, ids, ids_target, ple)
         loss = loss[0]
         loss.backward()
         current_loss = loss.item()
@@ -449,7 +470,10 @@ def main() -> int:
                         embeds_after.expand(n, -1, -1),
                         embeds_target.expand(n, -1, -1),
                     ], dim=1)
-                    cand_losses.append(target_losses(model, chunk_embeds, ids_target)[0])
+                    chunk_ids = torch.cat([
+                        ids_before.expand(n, -1), chunk, ids_after.expand(n, -1), ids_target.expand(n, -1),
+                    ], dim=1)
+                    cand_losses.append(target_losses(model, chunk_embeds, chunk_ids, ids_target, ple)[0])
                     start += n
                 except torch.cuda.OutOfMemoryError:
                     torch.cuda.empty_cache()

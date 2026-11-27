@@ -41,7 +41,9 @@ Typical flow:
   ztd eval models pull qwen3:4b          pull onto the inference provider
   ztd eval models freeze                 provider -> registry
   ztd eval models import qwen3:4b        catalog -> registry
-  ztd eval models diff                   compare catalog, registry, and provider`,
+  ztd eval models diff                   compare catalog, registry, and provider
+  ztd eval models train qwen3:4b --data ./bundle --output-dir ./lora
+                                         LoRA on ztd eval query conversations`,
 	}
 	addLeaves(cmd,
 		modelsListCmd(deps),
@@ -51,6 +53,7 @@ Typical flow:
 		modelsImportCmd(deps),
 		modelsFreezeCmd(deps),
 		modelsPullCmd(deps),
+		modelsTrainCmd(deps),
 		modelsDiffCmd(deps),
 	)
 	return cmd
