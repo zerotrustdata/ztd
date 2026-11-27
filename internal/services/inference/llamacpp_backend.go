@@ -495,12 +495,16 @@ func (b *LlamaCppBackend) generateStatusError(statusCode int, body []byte, model
 }
 
 // llamaCppStreamError classifies an error event delivered inside a 200
-// stream.
+// stream: the provider accepted the request, then ended its response with an
+// error, as llama-server does when its own tool-call parser rejects the
+// model's output (INV-EVAL-CAMP-34). The provider's message can echo model
+// output, so it is never returned, signed, or logged here; llama-server's own
+// log keeps it.
 func llamaCppStreamError(apiError llamaCppError) error {
 	if apiError.Type == llamaCppErrorTypeContextOverflow {
 		return fmt.Errorf("llamacpp_backend: generate: %w", constants.ErrInferenceContextOverflow)
 	}
-	return fmt.Errorf("llamacpp_backend: generate: stream error: %w", constants.ErrInferenceGenerateFailed)
+	return fmt.Errorf("llamacpp_backend: generate: %w", constants.ErrInferenceProviderStreamError)
 }
 
 // llamaCppStreamResult is the terminal state of a decoded completion stream.
@@ -983,7 +987,7 @@ func (b *LlamaCppBackend) requestModelLoad(ctx context.Context, model string) er
 		if resp.StatusCode == http.StatusNotFound {
 			return fmt.Errorf("llamacpp_backend: load model: %w: model %q", constants.ErrInferenceModelNotFound, model)
 		}
-		return fmt.Errorf("llamacpp_backend: load model: %w: status %d", constants.ErrInferenceGenerateFailed, resp.StatusCode)
+		return fmt.Errorf("llamacpp_backend: load model: %w: status %d", constants.ErrInferenceModelLoadFailed, resp.StatusCode)
 	}
 	var loaded llamaCppModelActionResponse
 	if err := b.decodeResponse("load model", resp.Body, &loaded); err != nil {
@@ -996,7 +1000,8 @@ func (b *LlamaCppBackend) requestModelLoad(ctx context.Context, model string) er
 }
 
 // awaitModelLoaded polls the router until model is loaded. A model that falls
-// back to unloaded while it was loading failed to start.
+// back to unloaded while it was loading failed to start: its llama-server
+// instance exited, as it does for a model file its build cannot read.
 func (b *LlamaCppBackend) awaitModelLoaded(ctx context.Context, model string) error {
 	for {
 		status, err := b.routerModelStatus(ctx, model)
@@ -1008,7 +1013,7 @@ func (b *LlamaCppBackend) awaitModelLoaded(ctx context.Context, model string) er
 			return nil
 		case "loading":
 		default:
-			return fmt.Errorf("llamacpp_backend: load model: %w: model %q is %s after load", constants.ErrInferenceGenerateFailed, model, status)
+			return fmt.Errorf("llamacpp_backend: load model: %w: model %q is %s after load", constants.ErrInferenceModelLoadFailed, model, status)
 		}
 		select {
 		case <-ctx.Done():

@@ -287,10 +287,30 @@ func isExecutorFailureResult(result *evalv1.EvaluationAssignmentResult) bool {
 	return len(grades) == 1 && grades[0].GetCriterionId() == executionFailureCriterion
 }
 
+// AssignmentProviderFailureClass returns the inference attempt failure class a
+// PROVIDER_FAILED result records, or "" for any other result. A traced failure
+// carries its class in the sealed trace; a traceless executor failure carries
+// it only as its fixed categorical reason (providerFailureReason), which maps
+// back to exactly one class.
+func AssignmentProviderFailureClass(result *evalv1.EvaluationAssignmentResult, trace *AgentTrace) inference.AttemptFailureClass {
+	if result.GetLifecycleStatus() != evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_PROVIDER_FAILED {
+		return ""
+	}
+	if trace != nil {
+		return inference.AttemptFailureClass(trace.ProviderFailureClass)
+	}
+	for _, class := range inference.AttemptFailureClasses() {
+		if result.GetFailureReason() == providerFailureReason(class) {
+			return class
+		}
+	}
+	return ""
+}
+
 // AssignmentFailedModelNotFound reports a result whose provider did not have the
 // requested model, including one with no trace because nothing was dispatched.
 func AssignmentFailedModelNotFound(result *evalv1.EvaluationAssignmentResult) bool {
-	return result.GetFailureReason() == providerFailureReason(inference.AttemptFailureModelNotFound)
+	return AssignmentProviderFailureClass(result, nil) == inference.AttemptFailureModelNotFound
 }
 
 // isProviderFailureReason reports whether reason is one of the fixed

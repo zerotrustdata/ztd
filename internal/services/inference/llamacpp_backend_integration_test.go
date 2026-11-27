@@ -296,7 +296,7 @@ func TestLlamaCppBackend_GenerateFailsClosedWithoutALoadedWindow(t *testing.T) {
 		want   []error
 	}{
 		{name: "no window reported", mutate: func(f *inferencetest.FakeLlamaCppRouter) { f.ContextWindow = 0 }, want: []error{constants.ErrInferenceContextWindowUnavailable, constants.ErrInferenceProviderResponseInvalid}},
-		{name: "load falls back to unloaded", mutate: func(f *inferencetest.FakeLlamaCppRouter) { f.LoadFails = true }, want: []error{constants.ErrInferenceGenerateFailed}},
+		{name: "load falls back to unloaded", mutate: func(f *inferencetest.FakeLlamaCppRouter) { f.LoadFails = true }, want: []error{constants.ErrInferenceModelLoadFailed}},
 		{name: "router reports a failed model", mutate: func(f *inferencetest.FakeLlamaCppRouter) { f.SetStatus("qwen3", "incomplete") }, want: []error{constants.ErrInferenceBackendUnavailable}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

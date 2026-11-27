@@ -7026,7 +7026,8 @@
                 48,
                 49,
                 50,
-                51
+                51,
+                52
             ],
             "x-enum-varnames": [
                 "InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_UNSPECIFIED",
@@ -7080,7 +7081,8 @@
                 "InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_PROVIDER_STREAM_ERROR",
                 "InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_REHYDRATION_FAILED",
                 "InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_REQUEST_TOO_LARGE",
-                "InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_BACKEND_TRANSIENT"
+                "InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_BACKEND_TRANSIENT",
+                "InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_MODEL_LOAD_FAILED"
             ]
         },
         "operatorv1.InferenceDispatchRequest": {
@@ -7777,7 +7779,8 @@
                 25,
                 26,
                 27,
-                28
+                28,
+                29
             ],
             "x-enum-varnames": [
                 "ReceiptFailureCode_RECEIPT_FAILURE_CODE_UNSPECIFIED",
@@ -7808,7 +7811,8 @@
                 "ReceiptFailureCode_RECEIPT_FAILURE_CODE_HOSTED_NOT_ALLOWED",
                 "ReceiptFailureCode_RECEIPT_FAILURE_CODE_PROVIDER_STREAM_ERROR",
                 "ReceiptFailureCode_RECEIPT_FAILURE_CODE_REQUEST_TOO_LARGE",
-                "ReceiptFailureCode_RECEIPT_FAILURE_CODE_BACKEND_TRANSIENT"
+                "ReceiptFailureCode_RECEIPT_FAILURE_CODE_BACKEND_TRANSIENT",
+                "ReceiptFailureCode_RECEIPT_FAILURE_CODE_MODEL_LOAD_FAILED"
             ]
         },
         "operatorv1.ReceiptPersistenceAttestation": {

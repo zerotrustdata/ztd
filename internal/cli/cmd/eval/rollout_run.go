@@ -103,9 +103,10 @@ built-in suite, run every model-role assignment through the governed Inference
 and Data Operators, and verify the run with provider observation and model
 provenance required. A verified run marks the entry verified; a failed entry is
 marked failed and the batch continues. Failed entries require 'rollout retry'
-before another run selects them. Three consecutive provider generation failures
-stop that model's run, preserving its evidence and leaving remaining assignments
-queued. A run in which the provider failed every
+before another run selects them. Three consecutive provider failures that served
+no model output (generation_failed or model_load_failed) stop that model's run,
+preserving its evidence and leaving remaining assignments queued. A run in which
+the provider failed every
 assignment, as when it rejects tool declarations for the model, fails. Stopping
 a run (Ctrl-C or 'ztd eval runs cancel') ends the batch and leaves its entry
 pending. The batch holds the queue lock, so 'rollout add', 'remove', 'retry',
@@ -480,7 +481,7 @@ func requireRunServed(ctx context.Context, fileSvc fs.RuntimeFileService, gate, 
 			return nil
 		}
 	}
-	class, err := runProviderFailureClass(ctx, store, runID, assignments)
+	class, err := runProviderFailureClass(ctx, store, runID, results)
 	if err != nil {
 		return fmt.Errorf("%s gate: run %s: %w", gate, runID, err)
 	}
@@ -488,7 +489,7 @@ func requireRunServed(ctx context.Context, fileSvc fs.RuntimeFileService, gate, 
 }
 
 // rolloutUnservedError is a gate run the provider served no assignment of.
-// Class is the inference attempt failure class most of its traces record
+// Class is the inference attempt failure class most of its results record
 // (capability_unsupported for a model without tool support), or "" when none
 // does.
 type rolloutUnservedError struct {
@@ -507,21 +508,18 @@ func (e *rolloutUnservedError) Error() string {
 
 func (e *rolloutUnservedError) Unwrap() error { return constants.ErrEvaluationModelUnserved }
 
-// runProviderFailureClass returns the attempt failure class most agent traces
-// of a run record. An assignment whose executor failed before a trace was
-// sealed has none and is skipped.
-func runProviderFailureClass(ctx context.Context, store *evaluation.Store, runID string, assignments []*evalv1.EvaluationAssignment) (string, error) {
+// runProviderFailureClass returns the attempt failure class most results of a
+// run record: from the agent trace, or for an executor that failed before a
+// trace was sealed, from the traceless result (AssignmentProviderFailureClass).
+func runProviderFailureClass(ctx context.Context, store *evaluation.Store, runID string, results map[string]*evalv1.EvaluationAssignmentResult) (string, error) {
 	counts := make(map[string]int)
-	for _, assignment := range assignments {
-		trace, err := store.LoadAssignmentAgentTrace(ctx, runID, assignment.GetAssignmentId())
-		if errors.Is(err, constants.ErrNotFound) {
-			continue
-		}
-		if err != nil {
+	for _, result := range results {
+		trace, err := store.LoadAssignmentAgentTrace(ctx, runID, result.GetAssignmentId())
+		if err != nil && !errors.Is(err, constants.ErrNotFound) {
 			return "", err
 		}
-		if trace.ProviderFailureClass != "" {
-			counts[trace.ProviderFailureClass]++
+		if class := evaluation.AssignmentProviderFailureClass(result, trace); class != "" {
+			counts[string(class)]++
 		}
 	}
 	best := ""

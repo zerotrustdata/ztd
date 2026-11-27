@@ -1140,6 +1140,8 @@ func inferenceReceiptFailureError(receipt *operatorv1.EventReceipt) error {
 		return constants.ErrInferenceGenerateFailed
 	case operatorv1.ReceiptFailureCode_RECEIPT_FAILURE_CODE_MODEL_NOT_FOUND:
 		return constants.ErrInferenceModelNotFound
+	case operatorv1.ReceiptFailureCode_RECEIPT_FAILURE_CODE_MODEL_LOAD_FAILED:
+		return constants.ErrInferenceModelLoadFailed
 	case operatorv1.ReceiptFailureCode_RECEIPT_FAILURE_CODE_PROVIDER_RESPONSE_INVALID:
 		return constants.ErrInferenceProviderResponseInvalid
 	case operatorv1.ReceiptFailureCode_RECEIPT_FAILURE_CODE_PROVIDER_STREAM_ERROR:

@@ -433,6 +433,7 @@ func classifyInferenceDispatchError(err error) (int, error) {
 		{constants.ErrInferenceBackendTimeout, http.StatusBadGateway},
 		{constants.ErrInferenceGenerateFailed, http.StatusBadGateway},
 		{constants.ErrInferenceModelNotFound, http.StatusBadGateway},
+		{constants.ErrInferenceModelLoadFailed, http.StatusBadGateway},
 		{constants.ErrInferenceProviderResponseInvalid, http.StatusBadGateway},
 		{constants.ErrInferenceProviderStreamError, http.StatusBadGateway},
 		{constants.ErrL5ActuatorRehydrate, http.StatusBadGateway},

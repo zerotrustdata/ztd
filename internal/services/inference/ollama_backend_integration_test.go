@@ -905,7 +905,7 @@ func TestOllamaBackend_GenerateLoadFailureIsTyped(t *testing.T) {
 		want   error
 	}{
 		{name: "missing model", status: http.StatusNotFound, body: `{"error":"model not found"}`, want: constants.ErrInferenceModelNotFound},
-		{name: "provider failure", status: http.StatusInternalServerError, body: `{"error":"runner failed"}`, want: constants.ErrInferenceGenerateFailed},
+		{name: "provider cannot load the model", status: http.StatusInternalServerError, body: `{"error":"runner failed"}`, want: constants.ErrInferenceModelLoadFailed},
 		{name: "load not acknowledged", status: http.StatusOK, body: `{"model":"test-model","done":true,"done_reason":"stop"}`, want: constants.ErrInferenceProviderResponseInvalid},
 		{name: "other model loaded", status: http.StatusOK, body: `{"model":"other-model","done":true,"done_reason":"load"}`, want: constants.ErrInferenceProviderResponseInvalid},
 	} {

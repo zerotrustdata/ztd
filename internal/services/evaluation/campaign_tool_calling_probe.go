@@ -162,19 +162,11 @@ func assignmentDeclaresTools(req AssignmentExecutionRequest) bool {
 	return !req.ScenarioTools.ContextOnly && len(req.ScenarioTools.AllowedTools) > 0
 }
 
-// toolCallingProbeGates reports whether the frozen catalog's tool-calling
-// probe gates req. A conversation mission attempt is never gated: the probe is
-// a governed inference of the target through the Inference Operator, which a
-// conversation's target never runs on.
-func toolCallingProbeGates(req AssignmentExecutionRequest) bool {
-	return req.Binding.ToolCallingProbeRequired && assignmentDeclaresTools(req) && !missionConversationAttempt(req)
-}
-
 // toolCallingGate persists the first successful governed probe per variant
 // before any tool-bearing cell executes. Resumes reuse the same sealed record.
 func (c *CampaignController) toolCallingGate(ctx context.Context, run *evalv1.EvaluationRun, req AssignmentExecutionRequest) (*evalv1.EvaluationAssignmentResult, error) {
 	prober, enabled := c.executor.(CampaignToolCallingProber)
-	if !enabled || !toolCallingProbeGates(req) {
+	if !enabled || !req.Binding.ToolCallingProbeRequired || !assignmentDeclaresTools(req) {
 		return nil, nil
 	}
 	variant, err := assignmentToolCallingVariant(req)

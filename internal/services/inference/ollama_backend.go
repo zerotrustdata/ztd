@@ -342,7 +342,7 @@ func (b *OllamaBackend) loadModel(ctx context.Context, model string, numCtx *int
 		if resp.StatusCode == http.StatusNotFound {
 			return loadedModel{}, fmt.Errorf("ollama_backend: load model: %w: model %q", constants.ErrInferenceModelNotFound, model)
 		}
-		return loadedModel{}, fmt.Errorf("ollama_backend: load model: %w: status %d", constants.ErrInferenceGenerateFailed, resp.StatusCode)
+		return loadedModel{}, fmt.Errorf("ollama_backend: load model: %w: status %d", constants.ErrInferenceModelLoadFailed, resp.StatusCode)
 	}
 	var loaded ollamaChatResponse
 	if err := b.decodeResponse("load model", resp.Body, &loaded); err != nil {

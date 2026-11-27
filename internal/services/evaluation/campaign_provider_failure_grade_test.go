@@ -32,6 +32,8 @@ func TestProviderFailureClass_OnlyForClassifiedProviderErrors(t *testing.T) {
 	assert.Equal(t, "backend_timeout", string(ProviderFailureClass(constants.ErrInferenceBackendTimeout)))
 	assert.Equal(t, "backend_transient", string(ProviderFailureClass(constants.ErrInferenceBackendTransient)))
 	assert.Equal(t, "Provider asked to retry later (backend_transient); no final response was produced.", providerFailureReason(inference.AttemptFailureBackendTransient))
+	assert.Equal(t, "model_load_failed", string(ProviderFailureClass(fmt.Errorf("turn 1: %w", constants.ErrInferenceModelLoadFailed))))
+	assert.Equal(t, "Provider could not load the model (model_load_failed); no final response was produced.", providerFailureReason(inference.AttemptFailureModelLoadFailed))
 	assert.Empty(t, ProviderFailureClass(constants.ErrHTTPStatusError))
 }
 

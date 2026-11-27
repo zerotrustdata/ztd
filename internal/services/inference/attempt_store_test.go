@@ -126,11 +126,12 @@ func TestAttemptStore_FailRejectsUnknownClass(t *testing.T) {
 func TestClassifyAttemptFailure_NeverCarriesErrorText(t *testing.T) {
 	t.Parallel()
 	cases := map[error]AttemptFailureClass{
-		fmt.Errorf("x: %w: model %q", constants.ErrInferenceModelNotFound, "secret-model"): AttemptFailureModelNotFound,
-		fmt.Errorf("x: %w", constants.ErrInferenceBackendTimeout):                          AttemptFailureBackendTimeout,
-		fmt.Errorf("x: %w", constants.ErrInferenceBackendTransient):                        AttemptFailureBackendTransient,
-		fmt.Errorf("x: %w", constants.ErrInferenceProviderResponseInvalid):                 AttemptFailureResponseInvalid,
-		fmt.Errorf("x: %w", constants.ErrInferenceProviderStreamError):                     AttemptFailureStreamError,
+		fmt.Errorf("x: %w: model %q", constants.ErrInferenceModelNotFound, "secret-model"):   AttemptFailureModelNotFound,
+		fmt.Errorf("x: %w", constants.ErrInferenceBackendTimeout):                            AttemptFailureBackendTimeout,
+		fmt.Errorf("x: %w", constants.ErrInferenceBackendTransient):                          AttemptFailureBackendTransient,
+		fmt.Errorf("x: %w", constants.ErrInferenceProviderResponseInvalid):                   AttemptFailureResponseInvalid,
+		fmt.Errorf("x: %w", constants.ErrInferenceProviderStreamError):                       AttemptFailureStreamError,
+		fmt.Errorf("x: %w: model %q", constants.ErrInferenceModelLoadFailed, "secret-model"): AttemptFailureModelLoadFailed,
 		context.Canceled: AttemptFailureCanceled,
 		errors.New("provider echoed: SECRET-PROMPT-MATERIAL"): AttemptFailureInternal,
 	}

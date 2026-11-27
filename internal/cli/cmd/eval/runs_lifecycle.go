@@ -315,7 +315,7 @@ func runStartFlow(cmd *cobra.Command, deps nativeEvalDeps, opts runStartFlowOpti
 	// verifies; the failure is returned once verification has run.
 	result.Executed = executed
 	publicationErr := err
-	if err != nil && (errors.Is(err, constants.ErrInferenceGenerateFailed) || !errors.Is(err, constants.ErrEvaluationPublicationFailed)) {
+	if err != nil && (runStoppedByProvider(err) || !errors.Is(err, constants.ErrEvaluationPublicationFailed)) {
 		return result, err
 	}
 	if !opts.JSONOutput {

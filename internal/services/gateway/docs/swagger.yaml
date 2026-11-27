@@ -3047,6 +3047,7 @@ definitions:
     - 49
     - 50
     - 51
+    - 52
     format: int32
     type: integer
     x-enum-varnames:
@@ -3102,6 +3103,7 @@ definitions:
     - InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_REHYDRATION_FAILED
     - InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_REQUEST_TOO_LARGE
     - InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_BACKEND_TRANSIENT
+    - InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_MODEL_LOAD_FAILED
   operatorv1.InferenceDispatchRequest:
     properties:
       acting_app_id:
@@ -3647,6 +3649,7 @@ definitions:
     - 26
     - 27
     - 28
+    - 29
     format: int32
     type: integer
     x-enum-varnames:
@@ -3679,6 +3682,7 @@ definitions:
     - ReceiptFailureCode_RECEIPT_FAILURE_CODE_PROVIDER_STREAM_ERROR
     - ReceiptFailureCode_RECEIPT_FAILURE_CODE_REQUEST_TOO_LARGE
     - ReceiptFailureCode_RECEIPT_FAILURE_CODE_BACKEND_TRANSIENT
+    - ReceiptFailureCode_RECEIPT_FAILURE_CODE_MODEL_LOAD_FAILED
   operatorv1.ReceiptPersistenceAttestation:
     properties:
       audit_record_id:

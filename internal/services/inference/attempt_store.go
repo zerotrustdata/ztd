@@ -51,6 +51,7 @@ const (
 	AttemptFailureBackendTransient   AttemptFailureClass = "backend_transient"
 	AttemptFailureBackendTimeout     AttemptFailureClass = "backend_timeout"
 	AttemptFailureModelNotFound      AttemptFailureClass = "model_not_found"
+	AttemptFailureModelLoadFailed    AttemptFailureClass = "model_load_failed"
 	AttemptFailureCapabilityRejected AttemptFailureClass = "capability_unsupported"
 	AttemptFailureContextOverflow    AttemptFailureClass = "context_overflow"
 	AttemptFailureResponseInvalid    AttemptFailureClass = "provider_response_invalid"
@@ -72,6 +73,8 @@ func ClassifyAttemptFailure(err error) AttemptFailureClass {
 		return AttemptFailureBackendUnavailable
 	case errors.Is(err, constants.ErrInferenceModelNotFound):
 		return AttemptFailureModelNotFound
+	case errors.Is(err, constants.ErrInferenceModelLoadFailed):
+		return AttemptFailureModelLoadFailed
 	case errors.Is(err, constants.ErrInferenceDecisionUnsupported), errors.Is(err, constants.ErrInferenceHostedNotAllowed), errors.Is(err, constants.ErrInferenceDecisionRequestInvalid), errors.Is(err, constants.ErrInferenceToolsUnsupported), errors.Is(err, constants.ErrInferenceCapabilityUnsupported):
 		return AttemptFailureCapabilityRejected
 	case errors.Is(err, constants.ErrInferenceContextOverflow):
@@ -92,7 +95,7 @@ func ClassifyAttemptFailure(err error) AttemptFailureClass {
 // AttemptFailureClasses returns every class ClassifyAttemptFailure can return.
 func AttemptFailureClasses() []AttemptFailureClass {
 	return []AttemptFailureClass{
-		AttemptFailureBackendUnavailable, AttemptFailureBackendTransient, AttemptFailureBackendTimeout, AttemptFailureModelNotFound,
+		AttemptFailureBackendUnavailable, AttemptFailureBackendTransient, AttemptFailureBackendTimeout, AttemptFailureModelNotFound, AttemptFailureModelLoadFailed,
 		AttemptFailureCapabilityRejected, AttemptFailureContextOverflow, AttemptFailureResponseInvalid,
 		AttemptFailureStreamError, AttemptFailureGenerateFailed, AttemptFailureCanceled, AttemptFailureInternal,
 	}

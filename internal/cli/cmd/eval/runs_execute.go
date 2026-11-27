@@ -68,18 +68,45 @@ func assignmentContext(parent context.Context, timeout time.Duration) (context.C
 	return context.WithCancel(parent)
 }
 
-// runProviderFailureError stops repeated provider generation failures without
-// attributing them to model quality or marking unexecuted assignments complete.
+// runProviderFailureError stops repeated provider failures that served no
+// model output without attributing them to model quality or marking
+// unexecuted assignments complete. Cause is the provider sentinel of the
+// failure that reached the limit.
 type runProviderFailureError struct {
 	RunID string
 	Count int
+	Cause error
 }
 
 func (e *runProviderFailureError) Error() string {
-	return fmt.Sprintf("evaluation: run %s stopped after %d consecutive provider generation failures; remaining assignments stay queued: %v", e.RunID, e.Count, constants.ErrInferenceGenerateFailed)
+	return fmt.Sprintf("evaluation: run %s stopped after %d consecutive provider failures; remaining assignments stay queued: %v", e.RunID, e.Count, e.Cause)
 }
 
-func (e *runProviderFailureError) Unwrap() error { return constants.ErrInferenceGenerateFailed }
+func (e *runProviderFailureError) Unwrap() error { return e.Cause }
+
+// providerFailureStreakCause returns the provider sentinel a failure of class
+// counts toward the rollout's consecutive-failure stop under, or nil when the
+// class resets the count. Only a provider that is not serving the model at all
+// counts: a generation the provider could not run, or a model it could not
+// load. Each would fail every remaining assignment the same way.
+func providerFailureStreakCause(class inference.AttemptFailureClass) error {
+	switch class {
+	case inference.AttemptFailureGenerateFailed:
+		return constants.ErrInferenceGenerateFailed
+	case inference.AttemptFailureModelLoadFailed:
+		return constants.ErrInferenceModelLoadFailed
+	default:
+		return nil
+	}
+}
+
+// runStoppedByProvider reports whether err is a rollout stop for a provider
+// that is not serving the model, which no verification can recover.
+func runStoppedByProvider(err error) bool {
+	var providerFailure *runProviderFailureError
+	var modelNotFound *runModelNotFoundError
+	return errors.As(err, &providerFailure) || errors.As(err, &modelNotFound)
+}
 
 // runModelNotFoundError stops a rollout's run at its first result from a provider
 // without the model: no attestation window can exist for that model, so the run
@@ -428,7 +455,7 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 	}()
 	iterations := int64(opts.Limit)
 	stopped := false
-	generationFailures := 0
+	providerFailures := 0
 	for i := int64(0); i < iterations; i++ {
 		if watcher.Requested() {
 			stopped = true
@@ -468,26 +495,28 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 			_, _ = fmt.Fprintln(cmd.OutOrStdout(), executedAssignmentLine(executedAssignment, result))
 		}
 		if opts.ProviderFailureLimit > 0 {
-			class := ""
+			var trace *evaluation.AgentTrace
 			if result.GetLifecycleStatus() == evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_PROVIDER_FAILED {
-				trace, err := store.LoadAssignmentAgentTrace(cmd.Context(), opts.RunID, result.GetAssignmentId())
-				if err != nil && !errors.Is(err, constants.ErrNotFound) {
-					return executed, fmt.Errorf("evaluation: run execute: read provider failure trace: %w", err)
+				// A traceless executor failure has no trace; its class is read
+				// from the result.
+				loaded, loadErr := store.LoadAssignmentAgentTrace(cmd.Context(), opts.RunID, result.GetAssignmentId())
+				if loadErr != nil && !errors.Is(loadErr, constants.ErrNotFound) {
+					return executed, fmt.Errorf("evaluation: run execute: read provider failure trace: %w", loadErr)
 				}
-				if trace != nil {
-					class = trace.ProviderFailureClass
-				}
+				trace = loaded
 			}
-			if class == string(inference.AttemptFailureModelNotFound) || evaluation.AssignmentFailedModelNotFound(result) {
+			class := evaluation.AssignmentProviderFailureClass(result, trace)
+			if class == inference.AttemptFailureModelNotFound {
 				return executed, errors.Join(append(publicationErrs, &runModelNotFoundError{RunID: opts.RunID})...)
 			}
-			if class == string(inference.AttemptFailureGenerateFailed) {
-				generationFailures++
-			} else {
-				generationFailures = 0
+			cause := providerFailureStreakCause(class)
+			if cause == nil {
+				providerFailures = 0
+				continue
 			}
-			if generationFailures >= opts.ProviderFailureLimit {
-				return executed, errors.Join(append(publicationErrs, &runProviderFailureError{RunID: opts.RunID, Count: generationFailures})...)
+			providerFailures++
+			if providerFailures >= opts.ProviderFailureLimit {
+				return executed, errors.Join(append(publicationErrs, &runProviderFailureError{RunID: opts.RunID, Count: providerFailures, Cause: cause})...)
 			}
 		}
 	}

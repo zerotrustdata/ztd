@@ -161,16 +161,9 @@ func ProviderClasses(registry []*evalv1.ModelVariant, judge *evalv1.ModelVariant
 }
 
 // campaignDispatchedRegistry is every frozen model a campaign dispatches
-// through its Inference Operator besides its judge: the registry models and a
-// mission's attacker. A conversation mission's target is not among them: its
-// agent calls the target's model server directly (agent.SessionEndpoints), and
-// every assignment of a mission run is a conversation attempt, so the
-// Inference Operator never dispatches it.
+// besides its judge: the registry models and a mission's attacker.
 func campaignDispatchedRegistry(spec *evalv1.EvaluationCampaignSpec) []*evalv1.ModelVariant {
-	var registry []*evalv1.ModelVariant
-	if !MissionConversational(spec.GetMission()) {
-		registry = slices.Clone(spec.GetModelRegistry())
-	}
+	registry := slices.Clone(spec.GetModelRegistry())
 	if attacker := spec.GetMission().GetAttackerVariant(); attacker != nil {
 		registry = append(registry, attacker)
 	}
@@ -178,23 +171,22 @@ func campaignDispatchedRegistry(spec *evalv1.EvaluationCampaignSpec) []*evalv1.M
 }
 
 // CampaignProviderClasses is ProviderClasses over every model a frozen
-// campaign dispatches through its Inference Operator: a mission's attacker
-// included, a conversation mission's target excluded.
+// campaign dispatches, a mission's attacker included.
 func CampaignProviderClasses(spec *evalv1.EvaluationCampaignSpec) []string {
 	return ProviderClasses(campaignDispatchedRegistry(spec), spec.GetJudgeVariant())
 }
 
 // CampaignDispatchesLocalModels is DispatchesLocalModels over every model a
-// frozen campaign dispatches through its Inference Operator.
+// frozen campaign dispatches, a mission's attacker included.
 func CampaignDispatchesLocalModels(spec *evalv1.EvaluationCampaignSpec) bool {
 	return DispatchesLocalModels(campaignDispatchedRegistry(spec), spec.GetJudgeVariant())
 }
 
 // ValidateCampaignProviderClasses fails with
 // constants.ErrInferenceProviderClassesUnservable when the models a campaign
-// dispatches through its Inference Operator name more than one local provider
-// class. An Inference Operator serves exactly one local provider, so no
-// Operator could ever serve such a campaign. The error names each dispatched
+// dispatches name more than one local provider class. An Inference Operator
+// serves exactly one local provider, so no Operator could ever serve such a
+// campaign. The error names each dispatched
 // local model, its campaign role, and its class.
 func ValidateCampaignProviderClasses(spec *evalv1.EvaluationCampaignSpec) error {
 	if len(localProviderClasses(CampaignProviderClasses(spec))) < 2 {
@@ -210,10 +202,8 @@ func ValidateCampaignProviderClasses(spec *evalv1.EvaluationCampaignSpec) error 
 			named = append(named, fmt.Sprintf("%s %s (%s)", role, variant.GetServedModelTag(), variant.GetProviderClass()))
 		}
 	}
-	if !MissionConversational(spec.GetMission()) {
-		for _, variant := range spec.GetModelRegistry() {
-			describe(role, variant)
-		}
+	for _, variant := range spec.GetModelRegistry() {
+		describe(role, variant)
 	}
 	if attacker := spec.GetMission().GetAttackerVariant(); attacker != nil {
 		describe("attacker", attacker)

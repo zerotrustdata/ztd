@@ -231,7 +231,11 @@ func TestLlamaCppDecodeChatStream_FailsClosed(t *testing.T) {
 		"parallel tool calls":   {body: llamaCppSSE(call(0), call(1), `{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`, `[DONE]`), want: constants.ErrInferenceProviderResponseInvalid},
 		"invalid tool args":     {body: llamaCppSSE(`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"name":"f","arguments":"{"}}]},"finish_reason":"tool_calls"}]}`, `[DONE]`), allowParallel: true, want: constants.ErrInferenceProviderResponseInvalid},
 		"stream overflow":       {body: llamaCppSSE(`{"error":{"code":400,"type":"exceed_context_size_error","message":"x"}}`), want: constants.ErrInferenceContextOverflow},
-		"stream error event":    {body: "error: {\"code\":500,\"type\":\"server_error\",\"message\":\"x\"}\n\n", want: constants.ErrInferenceGenerateFailed},
+		// An error event inside an accepted stream is the provider ending its
+		// response, as llama-server does when its own tool-call parser rejects
+		// the model's output (INV-EVAL-CAMP-34).
+		"stream error event":     {body: "error: {\"code\":500,\"type\":\"server_error\",\"message\":\"x\"}\n\n", want: constants.ErrInferenceProviderStreamError},
+		"parser rejected output": {body: llamaCppSSE(`{"choices":[{"index":0,"delta":{"role":"assistant","content":null}}]}`, `{"error":{"code":500,"type":"server_error","message":"The model produced output that does not match the expected peg-native format"}}`), want: constants.ErrInferenceProviderStreamError},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

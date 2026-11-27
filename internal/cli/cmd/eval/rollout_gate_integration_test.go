@@ -147,7 +147,7 @@ func TestRunRollout_ProviderCrashStopsBadModelAndContinuesWithHealthyModel(t *te
 	})
 	require.Error(t, err, out.String())
 	assert.Contains(t, out.String(), "planned=2 succeeded=1 failed=1")
-	assert.Contains(t, out.String(), "3 consecutive provider generation failures")
+	assert.Contains(t, out.String(), "3 consecutive provider failures")
 	queue, err := evaluation.LoadRolloutQueue(run.ctx, env.fileSvc(t))
 	require.NoError(t, err)
 	require.Len(t, queue.Models, 2)

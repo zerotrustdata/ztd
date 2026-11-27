@@ -734,6 +734,8 @@ enum ReceiptFailureCode {
   // The provider asked to be retried later (a rate limit, an overload, or a transient server failure) before returning a result.
   // A new provider attempt can succeed; authentication, permission and billing failures are BACKEND_UNAVAILABLE instead.
   RECEIPT_FAILURE_CODE_BACKEND_TRANSIENT = 28;
+  // The provider lists the model but could not load it, such as a model file its runtime cannot read. No generation ran.
+  RECEIPT_FAILURE_CODE_MODEL_LOAD_FAILED = 29;
 }
 
 // GovernanceRejectionCode names the verification check that rejected a
@@ -2172,6 +2174,7 @@ enum InferenceDispatchFailureCode {
   INFERENCE_DISPATCH_FAILURE_CODE_REHYDRATION_FAILED = 49;
   INFERENCE_DISPATCH_FAILURE_CODE_REQUEST_TOO_LARGE = 50;
   INFERENCE_DISPATCH_FAILURE_CODE_BACKEND_TRANSIENT = 51;
+  INFERENCE_DISPATCH_FAILURE_CODE_MODEL_LOAD_FAILED = 52;
 }
 
 // InferenceDispatchFailure is the protocol-owned error body for a non-2xx

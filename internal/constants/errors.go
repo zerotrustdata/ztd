@@ -1415,9 +1415,12 @@ var (
 	// a rate limit, an overload, or a transient server failure. Unlike
 	// ErrInferenceBackendUnavailable (authentication, permission, billing,
 	// unreachable), a new attempt can succeed.
-	ErrInferenceBackendTransient          = errors.New("inference: backend asked to retry later")
-	ErrInferenceModelNotFound             = errors.New("inference: model not found in backend store")
-	ErrInferenceGenerateFailed            = errors.New("inference: generation failed")
+	ErrInferenceBackendTransient = errors.New("inference: backend asked to retry later")
+	ErrInferenceModelNotFound    = errors.New("inference: model not found in backend store")
+	ErrInferenceGenerateFailed   = errors.New("inference: generation failed")
+	// ErrInferenceModelLoadFailed is a provider that could not load a model it
+	// lists, such as a model file its runtime cannot read. No generation ran.
+	ErrInferenceModelLoadFailed           = errors.New("inference: provider could not load the model")
 	ErrInferenceModelReleaseFailed        = errors.New("inference: model release failed")
 	ErrInferenceBackendTimeout            = errors.New("inference: backend request timed out")
 	ErrInferenceModelRefInvalid           = errors.New("inference: model reference invalid")
