@@ -1552,7 +1552,6 @@ var (
 	ErrEvaluationNotArchived               = errors.New("evaluation: campaign or run is not archived")
 	ErrEvaluationRunRunning                = errors.New("evaluation: run is running; cancel it first")
 	ErrEvaluationRunLeaseHeld              = errors.New("evaluation: run lease is held by a live process")
-	ErrEvaluationRunRetiredBindingField    = errors.New("evaluation: run record carries the retired campaign binding field data_operator_session_id; rewrite it with 'ztd eval runs repair <run>'")
 	ErrEvaluationSelectionEmpty            = errors.New("evaluation: model selection is empty")
 	ErrEvaluationExportDirNotRelative      = errors.New("evaluation: export output directory must be runtime-relative")
 	ErrEvaluationExportDirSealed           = errors.New("evaluation: export output directory must be outside the encrypted evaluation and report trees")

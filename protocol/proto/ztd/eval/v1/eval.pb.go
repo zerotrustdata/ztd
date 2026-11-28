@@ -4723,6 +4723,11 @@ type ModelCampaignBinding struct {
 	CatalogDigest              string                 `protobuf:"bytes,4,opt,name=catalog_digest,json=catalogDigest,proto3" json:"catalog_digest,omitempty"`
 	ModelRegistryDigest        string                 `protobuf:"bytes,5,opt,name=model_registry_digest,json=modelRegistryDigest,proto3" json:"model_registry_digest,omitempty"`
 	InferenceOperatorSessionId string                 `protobuf:"bytes,6,opt,name=inference_operator_session_id,json=inferenceOperatorSessionId,proto3" json:"inference_operator_session_id,omitempty"`
+	// data_operator_session_id is set only on runs started before the harness
+	// roster: the run's single Data Operator session. New runs leave it empty
+	// and freeze data_roster instead. It stays decodable so historical run
+	// records load unchanged.
+	DataOperatorSessionId string `protobuf:"bytes,7,opt,name=data_operator_session_id,json=dataOperatorSessionId,proto3" json:"data_operator_session_id,omitempty"`
 	// data_roster is the harness roster the run froze at start: every Data
 	// Operator it addresses, in roster order. Execute and resume re-resolve
 	// each member by operator_id; its session may change between them.
@@ -4799,6 +4804,13 @@ func (x *ModelCampaignBinding) GetModelRegistryDigest() string {
 func (x *ModelCampaignBinding) GetInferenceOperatorSessionId() string {
 	if x != nil {
 		return x.InferenceOperatorSessionId
+	}
+	return ""
+}
+
+func (x *ModelCampaignBinding) GetDataOperatorSessionId() string {
+	if x != nil {
+		return x.DataOperatorSessionId
 	}
 	return ""
 }
@@ -14717,7 +14729,7 @@ const file_ztd_eval_v1_eval_proto_rawDesc = "" +
 	"\asummary\x18\r \x01(\tR\asummary\x12V\n" +
 	"\x12assignment_results\x18\x0e \x03(\v2'.ztd.eval.v1.EvaluationAssignmentResultR\x11assignmentResults\x12k\n" +
 	"\x1ccampaign_verification_report\x18\x0f \x01(\v2).ztd.eval.v1.EvaluationVerificationReportR\x1acampaignVerificationReportJ\x04\b\t\x10\n" +
-	"R\x13verification_report\"\xac\x03\n" +
+	"R\x13verification_report\"\xc5\x03\n" +
 	"\x14ModelCampaignBinding\x12\x1f\n" +
 	"\vcampaign_id\x18\x01 \x01(\tR\n" +
 	"campaignId\x12'\n" +
@@ -14726,9 +14738,10 @@ const file_ztd_eval_v1_eval_proto_rawDesc = "" +
 	"catalogRef\x12%\n" +
 	"\x0ecatalog_digest\x18\x04 \x01(\tR\rcatalogDigest\x122\n" +
 	"\x15model_registry_digest\x18\x05 \x01(\tR\x13modelRegistryDigest\x12A\n" +
-	"\x1dinference_operator_session_id\x18\x06 \x01(\tR\x1ainferenceOperatorSessionId\x12D\n" +
+	"\x1dinference_operator_session_id\x18\x06 \x01(\tR\x1ainferenceOperatorSessionId\x127\n" +
+	"\x18data_operator_session_id\x18\a \x01(\tR\x15dataOperatorSessionId\x12D\n" +
 	"\vdata_roster\x18\b \x03(\v2#.ztd.eval.v1.EvaluationRosterMemberR\n" +
-	"dataRosterJ\x04\b\a\x10\bR\x18data_operator_session_id\"\x7f\n" +
+	"dataRoster\"\x7f\n" +
 	"\x16EvaluationRosterMember\x12\x14\n" +
 	"\x05index\x18\x01 \x01(\rR\x05index\x12\x1f\n" +
 	"\voperator_id\x18\x02 \x01(\tR\n" +

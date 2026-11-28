@@ -34,11 +34,26 @@ type EvidenceScope struct {
 type Store struct {
 	files  fs.RuntimeFileService
 	layout evalLayout
+	// admitRetiredAgentTraces lets agent-trace loads return a trace sealed
+	// under a retired schema version after checking its digest over the
+	// sealed bytes. Only forced public mirror restore sets it.
+	admitRetiredAgentTraces bool
 }
 
 // NewStore returns a store over the active evaluation layout.
 func NewStore(files fs.RuntimeFileService) *Store {
 	return &Store{files: files, layout: activeEvalLayout()}
+}
+
+// AdmittingRetiredAgentTraces returns a copy of the store whose agent-trace
+// loads also return traces sealed under a retired agent-trace schema version.
+// Such a trace is digest-checked over its sealed bytes but not validated
+// against the current schema rules, so it never verifies; it can only be
+// republished as it was sealed.
+func (s *Store) AdmittingRetiredAgentTraces() *Store {
+	admitting := *s
+	admitting.admitRetiredAgentTraces = true
+	return &admitting
 }
 
 // NewArchivedStore returns a store over the archive layout for archived

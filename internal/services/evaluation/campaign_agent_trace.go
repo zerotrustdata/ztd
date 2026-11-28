@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -1209,7 +1210,7 @@ func validateAgentTraceRules(trace *AgentTrace) error {
 	if trace.SchemaVersion != agentTraceSchemaVersion {
 		// An earlier agent-trace version is retired evidence: still refused,
 		// but distinguishable from corruption or a version never sealed.
-		if rank := TraceSchemaRank(trace.SchemaVersion); rank > 0 && rank < TraceSchemaRank(agentTraceSchemaVersion) {
+		if retiredAgentTraceSchema(trace.SchemaVersion) {
 			return fmt.Errorf("evaluation: validate agent trace: schema version %q: %w: %w", trace.SchemaVersion, constants.ErrEvidenceSchemaRetired, constants.ErrEvidenceArtifactMalformed)
 		}
 		return fmt.Errorf("evaluation: validate agent trace: schema version %q: %w", trace.SchemaVersion, constants.ErrEvidenceArtifactMalformed)
@@ -1327,10 +1328,10 @@ func (s *Store) LoadAssignmentAgentTraceArtifact(ctx context.Context, runID, ass
 	if s == nil || s.files == nil {
 		return nil, nil, fmt.Errorf("evaluation: load assignment agent trace: %w", constants.ErrMissingRequiredField)
 	}
-	return loadAssignmentAgentTrace(ctx, s.files, s.layout, runID, assignmentID)
+	return loadAssignmentAgentTrace(ctx, s.files, s.layout, runID, assignmentID, s.admitRetiredAgentTraces)
 }
 
-func loadAssignmentAgentTrace(ctx context.Context, reader complianceevidence.ArtifactReader, layout evalLayout, runID, assignmentID string) (*AgentTrace, []byte, error) {
+func loadAssignmentAgentTrace(ctx context.Context, reader complianceevidence.ArtifactReader, layout evalLayout, runID, assignmentID string, admitRetired bool) (*AgentTrace, []byte, error) {
 	if reader == nil {
 		return nil, nil, fmt.Errorf("evaluation: load assignment agent trace: reader: %w", constants.ErrMissingRequiredField)
 	}
@@ -1341,7 +1342,7 @@ func loadAssignmentAgentTrace(ctx context.Context, reader complianceevidence.Art
 	if err != nil {
 		return nil, nil, err
 	}
-	trace, err := DecodeAgentTrace(body)
+	trace, err := decodeAgentTrace(body, admitRetired)
 	if err != nil {
 		return nil, nil, fmt.Errorf("evaluation: load assignment agent trace: %w", err)
 	}
@@ -1355,20 +1356,39 @@ func loadAssignmentAgentTrace(ctx context.Context, reader complianceevidence.Art
 // assignment_agent_trace proof artifact, and checks its canonical encoding
 // and evidence digest.
 func DecodeAgentTrace(body []byte) (*AgentTrace, error) {
+	return decodeAgentTrace(body, false)
+}
+
+// decodeAgentTrace decodes one sealed trace body. When admitRetired is set, a
+// trace sealed under a retired agent-trace version is returned once its digest
+// matches its sealed bytes: the current schema rules are not applied to it, and
+// a field this release reshaped decodes as its zero value while the sealed
+// body stays the exact bytes the digest covers.
+func decodeAgentTrace(body []byte, admitRetired bool) (*AgentTrace, error) {
 	if err := complianceevidence.ValidateCanonicalJSON(body); err != nil {
 		return nil, fmt.Errorf("evaluation: decode agent trace: %w: %w", constants.ErrEvidenceArtifactMalformed, err)
 	}
 	trace := &AgentTrace{}
 	if err := json.Unmarshal(body, trace); err != nil {
-		return nil, fmt.Errorf("evaluation: decode agent trace: %w", err)
+		var typeErr *json.UnmarshalTypeError
+		if !admitRetired || !retiredAgentTraceSchema(trace.SchemaVersion) || !errors.As(err, &typeErr) {
+			return nil, fmt.Errorf("evaluation: decode agent trace: %w", err)
+		}
+	}
+	if admitRetired && retiredAgentTraceSchema(trace.SchemaVersion) {
+		if trace.EvidenceDigest == "" {
+			return nil, fmt.Errorf("evaluation: decode retired agent trace: evidence_digest: %w", constants.ErrMissingRequiredField)
+		}
+		if !agentTraceSealedDigestMatches(body, trace) {
+			return nil, fmt.Errorf("evaluation: decode retired agent trace: evidence digest: %w", constants.ErrChecksumMismatch)
+		}
+		return trace, nil
 	}
 	if err := validateAgentTraceRules(trace); err != nil {
 		return nil, err
 	}
-	prefix := `{"schema_version":"` + trace.SchemaVersion + `","evidence_digest":"` + trace.EvidenceDigest + `",`
-	if strings.HasPrefix(string(body), prefix) {
-		preimage := `{"schema_version":"` + trace.SchemaVersion + `","evidence_digest":"",` + strings.TrimPrefix(string(body), prefix)
-		if models.SHA256Hex([]byte(preimage)) != trace.EvidenceDigest {
+	if agentTraceSealedPrefix(body, trace) {
+		if !agentTraceSealedDigestMatches(body, trace) {
 			return nil, fmt.Errorf("evaluation: validate agent trace: evidence digest: %w", constants.ErrChecksumMismatch)
 		}
 		return trace, nil
@@ -1377,4 +1397,28 @@ func DecodeAgentTrace(body []byte) (*AgentTrace, error) {
 		return nil, err
 	}
 	return trace, nil
+}
+
+// retiredAgentTraceSchema reports whether schemaVersion is an agent-trace
+// version earlier than the one this release seals.
+func retiredAgentTraceSchema(schemaVersion string) bool {
+	rank := TraceSchemaRank(schemaVersion)
+	return rank > 0 && rank < TraceSchemaRank(agentTraceSchemaVersion)
+}
+
+// agentTraceSealedPrefix reports whether body opens with the schema_version
+// and evidence_digest members every sealed trace leads with.
+func agentTraceSealedPrefix(body []byte, trace *AgentTrace) bool {
+	return bytes.HasPrefix(body, []byte(`{"schema_version":"`+trace.SchemaVersion+`","evidence_digest":"`+trace.EvidenceDigest+`",`))
+}
+
+// agentTraceSealedDigestMatches recomputes the evidence digest over the sealed
+// bytes with evidence_digest emptied, independent of the trace's schema version.
+func agentTraceSealedDigestMatches(body []byte, trace *AgentTrace) bool {
+	if !agentTraceSealedPrefix(body, trace) {
+		return false
+	}
+	prefix := `{"schema_version":"` + trace.SchemaVersion + `","evidence_digest":"` + trace.EvidenceDigest + `",`
+	preimage := `{"schema_version":"` + trace.SchemaVersion + `","evidence_digest":"",` + strings.TrimPrefix(string(body), prefix)
+	return models.SHA256Hex([]byte(preimage)) == trace.EvidenceDigest
 }

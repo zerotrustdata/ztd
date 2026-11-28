@@ -263,7 +263,7 @@ The explicit endpoint overrides a remote `ZTD_OLLAMA_ENDPOINT` in `.env`; it doe
 
 A `verify_failed` run holding stored `INVALID_EVIDENCE` results from before v1.9.1 needs `./ztd eval runs repair <run> --regrade` and a new verify before it publishes.
 
-`feed_drift_checked: false` means the comparison did not run. `feed_drift_error` gives the cause: a mirror that is not reachable at the origin in use, for which pass `--mirror-origin`, a locked vault, which the [vault procedure](#vault-validation-and-key-recovery) covers, or a run record that still carries the retired `data_operator_session_id` field, which [record repair](#rollout-failure-classes-and-record-repair) covers.
+`feed_drift_checked: false` means the comparison did not run. `feed_drift_error` gives the cause: a mirror that is not reachable at the origin in use, for which pass `--mirror-origin`, or a locked vault, which the [vault procedure](#vault-validation-and-key-recovery) covers.
 
 ### Bucket Publication
 
@@ -297,7 +297,7 @@ Each failed assignment in a rollout records one fixed `ExecutionFailureClass` (`
 - `evidence_unavailable` (`ErrEvaluationObservationUnavailable`): provider-observation preflight found no deliverable Observer Operator (Gateway HTTP 503), for example while an Observer Operator reconnects after a Gateway restart. Verify an active Observer Operator with `./ztd operator list`, then start or resume the run; `ztd eval runs start` runs this preflight before creating a run when the campaign dispatches local models, while hosted-only campaigns do not require an Observer Operator.
 - `invalid_input`: the campaign or formation failed validation before execution (such as `ErrEvaluationPlatformReleaseMismatch`, `ErrPersonaDigestMismatch`, `ErrFormationRegistryBinding`, `ErrFormationStackMismatch`, `ErrFormationInvalid`, or `ErrFormationAttestationRequired`), which `runs start` and `--dry-run` reject before running any step. Update modified checked-in suites with `./ztd eval suites update eval/suites/<id>.json` and create a new campaign for the active release rather than rerunning the stale one.
 
-A run record written before the harness roster carries the retired `data_operator_session_id` binding field and fails to load with `ErrEvaluationRunRetiredBindingField`. `./ztd eval runs list` reports every affected run in one error. Run `./ztd eval runs repair <run>` to remove only that field and keep the rest of the record unchanged (`--json` reports `binding_rewritten`). Archived runs are not repaired (`./ztd eval runs list --archived` still rejects pre-roster archived records), and a repaired run may no longer verify because the retired field is not translated into `data_roster`. Pass `--projection` to reopen a terminal Gateway run projection that contradicts the local store, or `--regrade` to re-import terminal results from sealed agent traces; see `./ztd eval runs repair --help`.
+Pass `./ztd eval runs repair <run>` the `--projection` flag to reopen a terminal Gateway run projection that contradicts the local store, or `--regrade` to re-import terminal results from sealed agent traces; see `./ztd eval runs repair --help`.
 
 ### CLI Authentication and Session Recovery
 

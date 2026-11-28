@@ -157,6 +157,11 @@ const (
 	AppSigningKeySuffix = ".signing.key"
 	FileExtJSON         = ".json"
 
+	// AtomicWriteTempPrefix names the sibling temp file RuntimeFileService
+	// writes before renaming it into place. A file with this prefix is an
+	// in-flight or interrupted write, never runtime state.
+	AtomicWriteTempPrefix = ".ztd-tmp-"
+
 	// CA and bundle filenames
 	PkiFileRootCA          = "root_ca.crt"
 	PkiFileRootCAKey       = "root_ca.key"

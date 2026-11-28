@@ -1497,6 +1497,7 @@ ModelCampaignBinding pins immutable campaign identity on a run.
 | catalog_digest | [string](#string) |  |  |
 | model_registry_digest | [string](#string) |  |  |
 | inference_operator_session_id | [string](#string) |  |  |
+| data_operator_session_id | [string](#string) |  | data_operator_session_id is set only on runs started before the harness roster: the run&#39;s single Data Operator session. New runs leave it empty and freeze data_roster instead. It stays decodable so historical run records load unchanged. |
 | data_roster | [EvaluationRosterMember](#ztd-eval-v1-EvaluationRosterMember) | repeated | data_roster is the harness roster the run froze at start: every Data Operator it addresses, in roster order. Execute and resume re-resolve each member by operator_id; its session may change between them. |
 
 

@@ -156,11 +156,14 @@ func evalBackupKeyChainRequired() []string {
 // evalBackupTransient reports process-local state that must not be carried
 // across a wipe: a restored lease would make a dead run look held.
 func evalBackupTransient(relPath string) bool {
-	switch path.Base(relPath) {
+	base := path.Base(relPath)
+	switch base {
 	case constants.EvaluationRunLeaseFilename, constants.EvaluationActiveRunFilename, constants.EvaluationBackupLockFilename, constants.EvaluationRolloutQueueLockFilename:
 		return true
 	}
-	return false
+	// An atomic-write temp file is an in-flight or interrupted write, not
+	// evidence; an interrupted one is empty or torn ciphertext.
+	return strings.HasPrefix(base, constants.AtomicWriteTempPrefix)
 }
 
 // Create writes a new timestamped snapshot under outputDir and returns it.

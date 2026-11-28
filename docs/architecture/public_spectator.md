@@ -390,7 +390,7 @@ Startup verifies retained snapshot batch signatures, exact record membership and
 ./ztd public status
 ```
 
-A run record that still carries the retired `data_operator_session_id` binding field stops `ztd public status` from comparing any run's verification report with the feed. The status reports `feed_drift_checked: false`, and `feed_drift_error` names every such run. The command still exits successfully. Rewrite each named run with `./ztd eval runs repair <run>`, then rerun `./ztd public status`. Feed drift causes are in [Feed Drift](../devs/troubleshooting.md#feed-drift), and the repair is in [Rollout Failure Classes and Record Repair](../devs/troubleshooting.md#rollout-failure-classes-and-record-repair).
+When `ztd public status` cannot compare run verification reports with the feed, it reports `feed_drift_checked: false` with the cause in `feed_drift_error`, and still exits successfully. Feed drift causes are in [Feed Drift](../devs/troubleshooting.md#feed-drift).
 
 `./ztd test public-loop --candidate <file> --output <file>` runs the provider-free qualification of this mirror in an isolated runtime. It covers a mirror outage that retains a retryable batch, a restart that reopens the durable mirror store, and a signing-key rotation that revokes the old key. After the final restart it reads the private, token-authenticated proof head and requires it to match the pushed proof segment. It also checks that the public listener serves no proof artifact and no mutation route. Its harness is documented in [Testing](../devs/tests.md).
 
