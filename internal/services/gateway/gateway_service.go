@@ -646,9 +646,9 @@ func (b *gatewayServiceBuilder) build() (*GatewayModeService, error) {
 		return nil, fmt.Errorf("gateway: initialize HTTP handler: %w", err)
 	}
 
-	if cfg.Gateway.PublicSpectatorEnabled {
+	if cfg.Gateway.EvalExplorerEnabled {
 		spectatorCfg := DefaultPublicSpectatorConfig()
-		spectatorCfg.PublicMirrorDisabled = cfg.Gateway.PublicMirrorDisabled
+		spectatorCfg.PublicMirrorDisabled = !cfg.Gateway.PublicSpectatorEnabled
 		if cfg.Gateway.PublicSpectatorPrivateAddr != "" {
 			spectatorCfg.PrivateListenAddress = cfg.Gateway.PublicSpectatorPrivateAddr
 		}

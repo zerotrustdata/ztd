@@ -2,7 +2,7 @@
 //
 // Requires the Gateway's evaluation explorer listener (started by default on
 // `ztd gw start`), which serves the evaluation feed this dev server reads. The
-// public mirror is not required (`--public-mirror=false` works).
+// public mirror is not required (`--public-spectator=false` works).
 //
 // This script optionally seeds fixture data in mock mode, replays scripted live
 // events, and runs Vite. It does not start a feed process. It exits when Vite

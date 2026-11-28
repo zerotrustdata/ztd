@@ -65,9 +65,9 @@ func TestGatewayStart_StoppedGatewayStartsWithoutContactingOllama(t *testing.T) 
 		"--http-port", strconv.Itoa(unusedLoopbackPort(t)),
 		"--https-port", strconv.Itoa(unusedLoopbackPort(t)),
 		"--inference-ollama-endpoint", ollama.URL,
-		// The public mirror listens on fixed loopback ports a developer
+		// The evaluation feed listens on fixed loopback ports a developer
 		// Gateway may hold.
-		"--public-spectator=false",
+		"--eval-explorer=false",
 	})
 	var stdout, stderr bytes.Buffer
 	cmd.SetOut(&stdout)

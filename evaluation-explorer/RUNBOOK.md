@@ -29,7 +29,7 @@ cd evaluation-explorer
 npm run dev:mock
 ```
 
-Open `http://127.0.0.1:5175`, the Vite dev server. This command requires the Gateway's explorer listener on `127.0.0.1:5173` (`ZTD_FEED_PORT` changes the port it checks; start the Gateway with `./ztd gw start --public-mirror=false` or with the defaults, and `--public-spectator=false` starts no explorer listener; the command exits if the port is not listening). It does not require the public mirror on `8082`. It publishes deterministic fixture history through `scripts/seed.mjs --fixtures`, which decides what is already present by reading the feed's anonymous history API on the explorer listener; if that API is unavailable, the seed fails with an error and publishes nothing. The supervisor logs the seed failure and continues with replay and Vite. It then replays a scripted lifecycle through the real publisher and mirror, and starts Vite. The browser connects only to the explorer listener on `127.0.0.1:5173` with credentials omitted.
+Open `http://127.0.0.1:5175`, the Vite dev server. This command requires the Gateway's explorer listener on `127.0.0.1:5173` (`ZTD_FEED_PORT` changes the port it checks; start the Gateway with `./ztd gw start --public-spectator=false` or with the defaults, and `--eval-explorer=false` starts no explorer listener; the command exits if the port is not listening). It does not require the public mirror on `8082`. It publishes deterministic fixture history through `scripts/seed.mjs --fixtures`, which decides what is already present by reading the feed's anonymous history API on the explorer listener; if that API is unavailable, the seed fails with an error and publishes nothing. The supervisor logs the seed failure and continues with replay and Vite. It then replays a scripted lifecycle through the real publisher and mirror, and starts Vite. The browser connects only to the explorer listener on `127.0.0.1:5173` with credentials omitted.
 
 The Vite dev server defaults to `127.0.0.1:5175` (`npm run dev`, `vite.config.ts`, and `ZTD_VITE_PORT` in `dev.mjs`). The Gateway explorer listener holds `127.0.0.1:5173` (`--eval-explorer-listen` changes the Gateway address) and serves the feed, so Vite does not use that port. Set `ZTD_VITE_PORT` to another free loopback port to change Vite's port; Vite runs with `--strictPort` on that port. The same port rule applies to `dev:real`. Playwright e2e uses `127.0.0.1:5174`.
 
@@ -40,7 +40,7 @@ cd evaluation-explorer
 npm run dev:real
 ```
 
-Requires the gateway-owned feed (`./ztd gw start --public-spectator`, which is the default; `make gw` starts it with the embedded Operator) and its explorer listener on `127.0.0.1:5173`. The public mirror on `8082` is optional for the local Explorer (`--public-mirror=false` keeps the feed local). Use `npm run health` to inspect feed state, publisher sequence, freshness, route isolation, and the last accepted record.
+Requires the gateway-owned feed (`./ztd gw start --eval-explorer`, which is the default; `make gw` starts it with the embedded Operator) and its explorer listener on `127.0.0.1:5173`. The public mirror on `8082` is optional for the local Explorer (`--public-spectator=false` keeps the feed local). Use `npm run health` to inspect feed state, publisher sequence, freshness, route isolation, and the last accepted record.
 
 Run a campaign evaluation with live publication to the feed. Set `CAMPAIGN_ID` to the new campaign identifier and `MODEL_TAG` to the frozen model tag, then run:
 
@@ -74,7 +74,7 @@ New publications do not export full agent traces or audit databases as public ar
 
 ## Optional disposable public-feed reset
 
-This reset removes the gateway-owned feed generation and mirror state, creates a new local public signing chain, and republishes the selected seed. It does not remove evaluation report roots. Obtain explicit owner confirmation immediately before running it. Then stop the Gateway and remove `.ztd/public-feed`, `.ztd/public-proofs`, `.ztd/proof-mirror-sync.json`, and `.ztd/public-mirror`. The proof log is signed by the feed key, so it must go with that key; Gateway startup fails closed with `ErrPublicFeedOrphanedGeneration` if any of it remains. Start `./ztd gw start --public-spectator` and run:
+This reset removes the gateway-owned feed generation and mirror state, creates a new local public signing chain, and republishes the selected seed. It does not remove evaluation report roots. Obtain explicit owner confirmation immediately before running it. Then stop the Gateway and remove `.ztd/public-feed`, `.ztd/public-proofs`, `.ztd/proof-mirror-sync.json`, and `.ztd/public-mirror`. The proof log is signed by the feed key, so it must go with that key; Gateway startup fails closed with `ErrPublicFeedOrphanedGeneration` if any of it remains. Start `./ztd gw start --eval-explorer` and run:
 
 ```bash
 cd evaluation-explorer
@@ -191,7 +191,7 @@ From the repository root, run `make explorer-embed` to refresh the committed exp
 
 ## Host service supervision
 
-The gateway owns the in-process feed: private ingest (`8081`), the evaluation explorer listener (`5173`), and the public mirror (`8082` public read and layout, bound unless `--public-mirror=false`), when started with `--public-spectator` (default). Do not install a host mirror systemd unit for production.
+The gateway owns the in-process feed: private ingest (`8081`), the evaluation explorer listener (`5173`), and the public mirror (`8082` public read and layout, bound unless `--public-spectator=false`), when started with `--eval-explorer` (default). Do not install a host mirror systemd unit for production.
 
 The checked-in `evaluation-explorer/deploy/systemd/opendevops-feed-tunnel.service` runs only the Cloudflare Tunnel on the Gateway host. It reads generated configuration and credentials from the owner-protected `~/.cloudflared` directory and forwards `https://opendevops.ai` to `http://127.0.0.1:8082`. Neither the tunnel unit nor the Gateway binary contains a token, key, or ingest credential in source control.
 

@@ -370,10 +370,8 @@ func (pm *ProcessManager) BuildReExecArgs(opts OperatorStartOptions) ([]string, 
 	}
 	// Boolean flags have an implicit true value; a separate "false" token
 	// becomes a positional argument instead of disabling the listeners.
+	args = append(args, "--eval-explorer="+strconv.FormatBool(opts.EvalExplorerEnabled))
 	args = append(args, "--public-spectator="+strconv.FormatBool(opts.PublicSpectatorEnabled))
-	if opts.PublicMirrorDisabled {
-		args = append(args, "--public-mirror=false")
-	}
 	if opts.PublicSpectatorPrivateAddr != "" {
 		args = append(args, "--public-spectator-private-listen", opts.PublicSpectatorPrivateAddr)
 	}
@@ -640,7 +638,7 @@ func (pm *ProcessManager) StartOperator(ctx context.Context, opts *OperatorStart
 		Timeout:   checkInterval,
 	}
 	budget := checkInterval * time.Duration(maxChecks)
-	if opts.PublicSpectatorEnabled && pm.maxHealthChecks <= 0 {
+	if opts.EvalExplorerEnabled && pm.maxHealthChecks <= 0 {
 		budget += constants.PublicMirrorVerificationTimeout
 	}
 	healthCtx, cancelHealth := context.WithCancelCause(ctx)
@@ -723,13 +721,13 @@ type spectatorListenerPort struct {
 	port int
 }
 
-// spectatorListenerPorts resolves the ports of the public spectator listeners:
-// the mirror ingest, the dedicated evaluation explorer (default 5173), and the
-// public mirror read listener unless the public mirror is disabled. It returns
-// none when the spectator is disabled. A malformed listen address is rejected
+// spectatorListenerPorts resolves the ports of the evaluation feed listeners:
+// the feed ingest, the public mirror read listener when the public spectator
+// is enabled, and the evaluation explorer (default 5173). It returns none when
+// the evaluation explorer is disabled. A malformed listen address is rejected
 // here, before any socket is probed.
 func spectatorListenerPorts(cfg serve.GatewayConfig) ([]spectatorListenerPort, error) {
-	if !cfg.PublicSpectatorEnabled {
+	if !cfg.EvalExplorerEnabled {
 		return nil, nil
 	}
 	type listenerSpec struct {
@@ -738,7 +736,7 @@ func spectatorListenerPorts(cfg serve.GatewayConfig) ([]spectatorListenerPort, e
 		name        string
 	}
 	listeners := []listenerSpec{{cfg.PublicSpectatorPrivateAddr, constants.PublicSpectatorPrivatePort, "public spectator ingest"}}
-	if !cfg.PublicMirrorDisabled {
+	if cfg.PublicSpectatorEnabled {
 		listeners = append(listeners, listenerSpec{cfg.PublicSpectatorPublicAddr, constants.PublicSpectatorPublicPort, "public spectator"})
 	}
 	listeners = append(listeners, listenerSpec{cfg.EvalExplorerAddr, constants.EvalExplorerDefaultPort, "evaluation explorer"})

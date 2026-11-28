@@ -257,7 +257,7 @@ make test-scale SCALE_COUNT=1000 SCALE_ARGS='--soak 10m --fan-out-concurrency 64
 `./ztd test chaos` generates synthetic governance events (60% `GOOD_ACTOR` safe `FS_LIST`, 20% `PROMPT_INJECTION` forbidden `EXECUTE_BASH` rejected at L1, 10% `MITM` corrupted transaction hash, 10% `FILE_MUTATION` `FILE_EDIT` carrying an L3 proof) directly in-process through `L4Warden` and `L5Actuator`, bypassing network and TLS layers. Results persist to SQLite databases under `.ztd/test-vault/<timestamp>-chaos-test/`. Each `FILE_MUTATION` edits an ordinary file under `.ztd/operators/<timestamp>-chaos-test/` through `BeginMutation`/`CompleteMutation`, because the test vault is protected runtime state; with `--data-dir`, the edits land in that directory, which must not be protected. The run fails with `ErrChaosOutcomeMismatch` when any category's actual count differs from its generated count. `./ztd test summary` reads only the most recent `*-chaos-test` run in the test vault directory, not every run.
 
 `./ztd test scale` runs fleet scale tests in an isolated Gateway listening on reserved ephemeral ports, avoiding conflicts with running production Gateways. The runner:
-1. Starts a doctrine Gateway in `<root>/run` with the public spectator disabled (`--public-spectator=false`).
+1. Starts a doctrine Gateway in `<root>/run` with the evaluation feed disabled (`--eval-explorer=false`).
 2. Deploys `--count` Operators via `operator deploy`.
 3. Runs `TestOperatorFleet_HoldsUnderFanOut`: enrollment, heartbeats, idle soak, and governed fan-out.
 4. Runs `TestOperatorFleet_RecoversAfterGatewayRestart`: restart recovery, heartbeat resume, and fan-out verification.

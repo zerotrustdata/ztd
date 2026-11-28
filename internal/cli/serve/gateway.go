@@ -68,8 +68,8 @@ type GatewayConfig struct {
 	PublicBaseURL                        string            `json:"public_base_url,omitempty"`
 	AllowedOrigins                       []string          `json:"allowed_origins,omitempty"`
 	DoctrineDir                          string            `json:"doctrine_dir,omitempty"`
+	EvalExplorerEnabled                  bool              `json:"eval_explorer_enabled"`
 	PublicSpectatorEnabled               bool              `json:"public_spectator_enabled"`
-	PublicMirrorDisabled                 bool              `json:"public_mirror_disabled,omitempty"`
 	PublicSpectatorPrivateAddr           string            `json:"public_spectator_private_addr,omitempty"`
 	PublicSpectatorPublicAddr            string            `json:"public_spectator_public_addr,omitempty"`
 	PublicSpectatorAllowContainerBind    bool              `json:"public_spectator_allow_container_bind,omitempty"`
@@ -195,8 +195,8 @@ func RunGateway(cfg GatewayConfig, vi VersionInfo) error {
 		return fmt.Errorf("gateway: load configuration: %w", err)
 	}
 	gatewayCfg.Gateway.HTTPPort, gatewayCfg.Gateway.HTTPSPort = config.ResolveGatewayPorts(gatewayCfg.Gateway.HTTPPort, gatewayCfg.Gateway.HTTPSPort)
+	gatewayCfg.Gateway.EvalExplorerEnabled = cfg.EvalExplorerEnabled
 	gatewayCfg.Gateway.PublicSpectatorEnabled = cfg.PublicSpectatorEnabled
-	gatewayCfg.Gateway.PublicMirrorDisabled = cfg.PublicMirrorDisabled
 	gatewayCfg.Gateway.PublicSpectatorPrivateAddr = cfg.PublicSpectatorPrivateAddr
 	gatewayCfg.Gateway.PublicSpectatorPublicAddr = cfg.PublicSpectatorPublicAddr
 	gatewayCfg.Gateway.PublicSpectatorAllowContainerBind = cfg.PublicSpectatorAllowContainerBind

@@ -407,7 +407,7 @@ func waitForPublicMirrorRetry(ctx context.Context, retryAfter string) error {
 
 func NewCampaignFeedExporter(cmd context.Context, fileSvc fs.RuntimeFileService, cfg *config.Config) (evaluation.CampaignFeedExporter, error) {
 	if !isConfiguredGatewayHealthy(fileSvc, cfg) {
-		return nil, fmt.Errorf("campaign publication: start ztd-gateway with --public-spectator: %w", constants.ErrGatewayUnhealthy)
+		return nil, fmt.Errorf("campaign publication: start ztd-gateway with --eval-explorer: %w", constants.ErrGatewayUnhealthy)
 	}
 	client, err := campaignPublicationAPIClientFactory(fileSvc, cfg)
 	if err != nil {
@@ -565,7 +565,7 @@ func (p *remoteGatewayCampaignProofPublisher) FlushProofCatalog(ctx context.Cont
 
 func NewCampaignProofPublisher(cmd context.Context, fileSvc fs.RuntimeFileService, cfg *config.Config) (evaluation.CampaignProofPublisher, error) {
 	if !isConfiguredGatewayHealthy(fileSvc, cfg) {
-		return nil, fmt.Errorf("campaign publication: start ztd-gateway with --public-spectator: %w", constants.ErrGatewayUnhealthy)
+		return nil, fmt.Errorf("campaign publication: start ztd-gateway with --eval-explorer: %w", constants.ErrGatewayUnhealthy)
 	}
 	client, err := campaignPublicationAPIClientFactory(fileSvc, cfg)
 	if err != nil {

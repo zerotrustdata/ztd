@@ -27,6 +27,7 @@ func TestCheckSpectatorListenersFree_RejectsBoundListener(t *testing.T) {
 
 	pm := &ProcessManager{}
 	cfg := serve.GatewayConfig{
+		EvalExplorerEnabled:        true,
 		PublicSpectatorEnabled:     true,
 		PublicSpectatorPrivateAddr: ln.Addr().String(),
 		PublicSpectatorPublicAddr:  "127.0.0.1:0",
@@ -35,14 +36,14 @@ func TestCheckSpectatorListenersFree_RejectsBoundListener(t *testing.T) {
 	assert.ErrorIs(t, err, constants.ErrPortUnavailable)
 }
 
-func TestCheckSpectatorListenersFree_SkipsWhenSpectatorDisabled(t *testing.T) {
+func TestCheckSpectatorListenersFree_SkipsWhenEvalExplorerDisabled(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = ln.Close() })
 
 	pm := &ProcessManager{}
 	cfg := serve.GatewayConfig{
-		PublicSpectatorEnabled:     false,
+		EvalExplorerEnabled:        false,
 		PublicSpectatorPrivateAddr: ln.Addr().String(),
 	}
 	assert.NoError(t, pm.checkSpectatorListenersFree(cfg))

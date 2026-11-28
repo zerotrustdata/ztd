@@ -69,7 +69,7 @@ This guide covers the unified evaluation stack on one host: how to start it, enr
 
 - A built `./ztd` binary (`make build`). See [Getting Started](getting_started.md).
 - An approved inference backend reachable from the Inference Operator host: Ollama (default `http://127.0.0.1:11434`, for example `curl -fsS http://192.168.1.2:11434/api/version`; set `ZTD_OLLAMA_ENDPOINT` in `.env` or `--inference-ollama-endpoint` when remote), llama.cpp (`--inference-llamacpp-endpoint` and `--inference-llamacpp-model-root`), or hosted provider API keys (`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, or `OPENAI_API_KEY` in `.env` or process environment). A hosted-only campaign does not need a local provider or an Observer Operator.
-- Host ports available: **8080** (HTTP discovery) and **8443** (HTTPS/mTLS API and console). The public spectator listens on loopback **8081** (private ingest) and **8082** (public read, bound unless `--public-mirror=false`) by default, and the evaluation explorer uses **5173**, which also serves the feed.
+- Host ports available: **8080** (HTTP discovery) and **8443** (HTTPS/mTLS API and console). The public spectator listens on loopback **8081** (private ingest) and **8082** (public read, bound unless `--public-spectator=false`) by default, and the evaluation explorer uses **5173**, which also serves the feed.
 - A browser with WebAuthn support for the owner passkey, or headless enrollment.
 
 `./ztd` loads `.env` from the working directory (the repo root; template: `.env.example`; the file must be owned by the user or root with mode `0600` or `0400`) before each command runs; it accepts only the secret and user_endpoint keys in `protocol/constants/env_vars.json`. Pass every other start flag through the `GW_ARGS` and `OPERATOR_ARGS` make variables, or directly to `./ztd`.
@@ -274,7 +274,7 @@ Multi-model rollout queue:
 
 #### Phase A — Public feed preparation
 
-The Gateway owns the public feed, mirror (`8081` private ingest, `8082` public read unless `--public-mirror=false`), and evaluation explorer (`5173`, which serves the feed) when started with `--public-spectator` (default).
+The Gateway owns the public feed, mirror (`8081` private ingest, `8082` public read unless `--public-spectator=false`), and evaluation explorer (`5173`, which serves the feed) when started with `--eval-explorer` (default `true`).
 
 #### Phase B — Create campaign and start run
 

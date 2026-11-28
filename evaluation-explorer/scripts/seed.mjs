@@ -123,7 +123,7 @@ function feedDir() {
 // Resetting the feed would delete the Gateway's signing chain and mirror state,
 // so it is never performed by this script. The reset is a manual step.
 function resetFeedState() {
-  throw new Error('--reset with a gateway-owned mirror requires stopping the Gateway and removing .ztd/public-feed and .ztd/public-mirror first (then ./ztd gw start --public-spectator)');
+  throw new Error('--reset with a gateway-owned mirror requires stopping the Gateway and removing .ztd/public-feed and .ztd/public-mirror first (then ./ztd gw start)');
 }
 
 async function generateFixtureRecords() {

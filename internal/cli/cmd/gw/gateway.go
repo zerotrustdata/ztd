@@ -94,8 +94,8 @@ type GatewayFlags struct {
 	DoctrineDir       string
 
 	ListenHost                        string
+	EvalExplorerEnabled               bool
 	PublicSpectatorEnabled            bool
-	PublicMirrorEnabled               bool
 	PublicSpectatorPrivateAddr        string
 	PublicSpectatorPublicAddr         string
 	PublicSpectatorAllowContainerBind bool
@@ -145,15 +145,15 @@ func addGatewayFlags(cmd *cobra.Command, f *GatewayFlags) {
 	cmd.Flags().StringVar(&f.PublicBaseURL, "public-base-url", "", "Public base URL for approval links and host validation (e.g., https://demo.zerotrustdata.io)")
 	cmd.Flags().StringArrayVar(&f.AllowedOrigins, "cors-origin", nil, "Allowed CORS origin for cross-origin browser access (repeatable, e.g. https://lovable.dev)")
 	cmd.Flags().StringVar(&f.DoctrineDir, "doctrine-dir", "", "Directory containing doctrine JSON files for L1 threat detection (default: hardcoded MITRE patterns only)")
-	cmd.Flags().BoolVar(&f.PublicSpectatorEnabled, "public-spectator", true, "Start the in-process evaluation feed and its evaluation explorer listener (false starts no feed listener)")
-	cmd.Flags().BoolVar(&f.PublicMirrorEnabled, "public-mirror", true, "Mirror the evaluation feed to the anonymous public read listener and the configured bucket; false keeps the feed local to the evaluation explorer listener")
-	cmd.Flags().StringVar(&f.PublicSpectatorPrivateAddr, "public-spectator-private-listen", "", fmt.Sprintf("Loopback address for authenticated public mirror ingest (default: 127.0.0.1:%d)", constants.PublicSpectatorPrivatePort))
+	cmd.Flags().BoolVar(&f.EvalExplorerEnabled, "eval-explorer", true, "Start the in-process evaluation feed (ingest and store) and the evaluation explorer listener that serves it (false starts no feed listener, so --public-spectator has no effect)")
+	cmd.Flags().BoolVar(&f.PublicSpectatorEnabled, "public-spectator", true, "Mirror the evaluation feed to the anonymous public read listener and the configured bucket (false keeps the feed local to the evaluation explorer listener)")
+	cmd.Flags().StringVar(&f.PublicSpectatorPrivateAddr, "public-spectator-private-listen", "", fmt.Sprintf("Loopback address for authenticated evaluation feed ingest (default: 127.0.0.1:%d)", constants.PublicSpectatorPrivatePort))
 	cmd.Flags().StringVar(&f.PublicSpectatorPublicAddr, "public-spectator-public-listen", "", fmt.Sprintf("Loopback address for anonymous public mirror reads (default: 127.0.0.1:%d)", constants.PublicSpectatorPublicPort))
 	cmd.Flags().BoolVar(&f.PublicSpectatorAllowContainerBind, "public-spectator-allow-container-bind", false, "Allow the public mirror read and evaluation explorer listeners to bind 0.0.0.0 for container or direct cloud VM ingress (private ingest always remains loopback-only)")
 	cmd.Flags().StringVar(&f.EvalExplorerAddr, "eval-explorer-listen", "", fmt.Sprintf("Loopback address for the evaluation explorer SPA (default: 127.0.0.1:%d)", constants.EvalExplorerDefaultPort))
 	cmd.Flags().StringVar(&f.EvalExplorerRoot, "eval-explorer-root", "", "Directory containing the built evaluation explorer dist assets")
 	cmd.Flags().StringArrayVar(&f.PublicSpectatorTrustedProxyCIDRs, "public-spectator-trusted-proxy-cidr", nil, "Trusted proxy CIDR allowed to provide exactly one CF-Connecting-IP address (repeatable)")
-	cmd.Flags().IntVar(&f.PublicSpectatorDetailSeries, "public-spectator-detail-release-series", constants.PublicDetailReleaseSeriesDefault, "Newest release series (vMAJOR.MINOR.x) whose runs the public mirror publishes in full; older runs keep only their run and model summaries")
+	cmd.Flags().IntVar(&f.PublicSpectatorDetailSeries, "public-spectator-detail-release-series", constants.PublicDetailReleaseSeriesDefault, "Newest release series (vMAJOR.MINOR.x) whose runs the evaluation feed publishes in full; older runs keep only their run and model summaries")
 	cmd.Flags().StringVar(&f.PprofListenAddr, "pprof-listen", "", fmt.Sprintf("Loopback address serving Go pprof profiles at /debug/pprof/, e.g. 127.0.0.1:%d (default: disabled)", constants.ProfilingSuggestedPort))
 }
 
@@ -240,8 +240,8 @@ func gatewayFlagsToServeConfig(f GatewayFlags) serve.GatewayConfig {
 		PublicBaseURL:                        f.PublicBaseURL,
 		AllowedOrigins:                       f.AllowedOrigins,
 		DoctrineDir:                          f.DoctrineDir,
+		EvalExplorerEnabled:                  f.EvalExplorerEnabled,
 		PublicSpectatorEnabled:               f.PublicSpectatorEnabled,
-		PublicMirrorDisabled:                 !f.PublicMirrorEnabled,
 		PublicSpectatorPrivateAddr:           f.PublicSpectatorPrivateAddr,
 		PublicSpectatorPublicAddr:            f.PublicSpectatorPublicAddr,
 		PublicSpectatorAllowContainerBind:    f.PublicSpectatorAllowContainerBind,

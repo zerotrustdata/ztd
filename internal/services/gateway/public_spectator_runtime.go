@@ -34,7 +34,7 @@ type PublicSpectatorConfig struct {
 	// PublicMirrorDisabled keeps the feed local. The explorer listener still
 	// serves the explorer and the feed's read routes; the anonymous public read
 	// listener and the bucket publisher do not start. Set by
-	// --public-mirror=false.
+	// --public-spectator=false.
 	PublicMirrorDisabled  bool
 	PrivateListenAddress  string
 	PublicListenAddress   string
