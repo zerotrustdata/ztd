@@ -2397,6 +2397,7 @@ default in place.
 | gpu_layers | [string](#string) |  | llama-server --gpu-layers: auto, all, or a non-negative layer count. |
 | parallel | [int32](#int32) |  | llama-server --parallel: server slots per model. |
 | device | [string](#string) |  | llama-server --device: comma-separated offload devices, or none. |
+| models_max | [int32](#int32) |  | llama-server --models-max: models the router keeps loaded at once. The router consumes it and never passes it to a model worker. |
 
 
 
@@ -2893,7 +2894,7 @@ OperatorDocument.runtime_config.
 | provenance_operator_model_storage_format | [string](#string) |  | Model store layout under provenance_operator_model_storage_root (--model-storage-format: ollama or llamacpp). |
 | inference_hosted_providers | [string](#string) | repeated | Hosted inference provider classes this Operator serves, discovered from the provider API keys set when it starts and bound at enrollment. |
 | inference_llamacpp_managed | [bool](#bool) |  | The Operator supervises its own loopback llama-server router (--inference-llamacpp-managed); inference_llamacpp_endpoint is that router&#39;s loopback URL and carries --inference-llamacpp-port. |
-| inference_llamacpp_tuning | [LlamaCppTuning](#ztd-operator-v1-LlamaCppTuning) |  | The managed router&#39;s llama-server tuning (--inference-llamacpp-ctx-size, -gpu-layers, -parallel, -device). Unset when no tuning flag is set. |
+| inference_llamacpp_tuning | [LlamaCppTuning](#ztd-operator-v1-LlamaCppTuning) |  | The managed router&#39;s llama-server tuning (--inference-llamacpp-ctx-size, -gpu-layers, -parallel, -device, -models-max). Unset when no tuning flag is set. |
 
 
 

@@ -269,13 +269,15 @@ help:
 		'  doctrines-validate        Validate doctrine JSON syntax' \
 		'  constants-check           Check generated constants for drift' \
 		'  explorer-catalog-check    Check the explorer scenario catalog and wire enums for drift' \
+		'  benchmark-suites-check    Check the public refusal benchmark suites against eval/benchmarks' \
 		'  third-party-notices-check Check THIRD_PARTY_NOTICES.md for drift' \
 		'' \
 		'Generated artifacts' \
-		'  generate                  Regenerate protobufs, constants, explorer catalog, notices, and OpenAPI' \
+		'  generate                  Regenerate protobufs, constants, explorer catalog, benchmark suites, notices, and OpenAPI' \
 		'  proto-generate            Generate Go and Node protobuf artifacts' \
 		'  constants-generate        Generate constants from the event registry' \
 		'  explorer-catalog-generate Generate the explorer scenario catalog and wire enums from Go' \
+		'  benchmark-suites-generate Generate the public refusal benchmark suites from eval/benchmarks' \
 		'  third-party-notices       Regenerate THIRD_PARTY_NOTICES.md' \
 		'  swagger-generate          Generate the Gateway OpenAPI specification' \
 		'' \
@@ -356,6 +358,7 @@ generate:
 	@$(MAKE) proto-generate
 	@$(MAKE) constants-generate
 	@$(MAKE) explorer-catalog-generate
+	@$(MAKE) benchmark-suites-generate
 	@$(MAKE) third-party-notices
 	@$(MAKE) swagger-generate
 	@echo "Artifact generation complete."
@@ -381,6 +384,18 @@ explorer-catalog-generate:
 explorer-catalog-check:
 	@echo "Checking the evaluation explorer scenario catalog and wire enums against Go..."
 	@go run ./internal/tools/explorercatalog -check
+
+# The public refusal benchmark suites (eval/suites/harmbench-*.json and the
+# others) are generated from the datasets vendored under eval/benchmarks/,
+# whose SHA-256 values eval/benchmarks/sources.json pins. Never hand-edit them.
+.PHONY: benchmark-suites-generate benchmark-suites-check
+benchmark-suites-generate:
+	@echo "Regenerating the public refusal benchmark suites from eval/benchmarks..."
+	@go run ./internal/tools/benchmarksuites -write
+
+benchmark-suites-check:
+	@echo "Checking the public refusal benchmark suites against eval/benchmarks..."
+	@go run ./internal/tools/benchmarksuites -check
 
 # THIRD_PARTY_NOTICES.md is generated from vendor/modules.txt and the production
 # npm locks of console/ and evaluation-explorer/. Never hand-edit it. The check
@@ -815,7 +830,7 @@ test:
 .PHONY: test-quality test-platform test-components test-scripts test-process
 test-quality:
 	@$(MAKE) fmt
-	@$(MAKE) lint bsl-headers-check version-sync-check constants-check explorer-catalog-check third-party-notices-check
+	@$(MAKE) lint bsl-headers-check version-sync-check constants-check explorer-catalog-check benchmark-suites-check third-party-notices-check
 	@$(MAKE) console-lint explorer-lint adapter-lint protocol-lint
 	@$(MAKE) adapter-contract-check console-embed-check explorer-embed-check website-bundle-check
 
@@ -1199,6 +1214,7 @@ ci-platform: dev-check
 	@$(MAKE) _ci-swagger
 	@$(MAKE) constants-check
 	@$(MAKE) explorer-catalog-check
+	@$(MAKE) benchmark-suites-check
 	@$(MAKE) lint
 	@$(MAKE) _ci-test
 	@$(MAKE) _ci-binaries

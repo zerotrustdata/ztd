@@ -201,7 +201,7 @@ Examples:
 	cmd.Flags().BoolVar(&opts.DryRun, "dry-run", false, "Print the rollout plan without executing")
 	cmd.Flags().BoolVar(&opts.GateSmoke, "gate-smoke", false, "Screen each model with the fast smoke campaign before any full run")
 	cmd.Flags().BoolVar(&opts.PromoteOnPass, "promote-on-pass", false, "Run the full campaign for models that pass the smoke gate")
-	cmd.Flags().StringVar(&opts.MirrorBootstrapURL, "mirror-bootstrap-url", "http://127.0.0.1:8082/bootstrap", "Preflight public mirror bootstrap URL")
+	cmd.Flags().StringVar(&opts.MirrorBootstrapURL, "mirror-bootstrap-url", fmt.Sprintf("http://127.0.0.1:%d/bootstrap", constants.EvalExplorerDefaultPort), "Preflight evaluation feed bootstrap URL (the Gateway's evaluation explorer listener)")
 	return cmd
 }
 

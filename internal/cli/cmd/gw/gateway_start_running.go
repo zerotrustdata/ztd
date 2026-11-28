@@ -71,6 +71,7 @@ var startupSettings = []startupSetting{
 	{flag: cliconfig.FlagInferenceLlamaCppGPULayers, value: func(c serve.GatewayConfig) string { return c.InferenceLlamaCppTuning.GPULayers }},
 	{flag: cliconfig.FlagInferenceLlamaCppParallel, value: func(c serve.GatewayConfig) string { return optionalInt(c.InferenceLlamaCppTuning.Parallel) }},
 	{flag: cliconfig.FlagInferenceLlamaCppDevice, value: func(c serve.GatewayConfig) string { return c.InferenceLlamaCppTuning.Device }},
+	{flag: cliconfig.FlagInferenceLlamaCppModelsMax, value: func(c serve.GatewayConfig) string { return optionalInt(c.InferenceLlamaCppTuning.ModelsMax) }},
 	{flag: "public-base-url", value: func(c serve.GatewayConfig) string { return c.PublicBaseURL }},
 	{flag: "cors-origin", value: func(c serve.GatewayConfig) string { return joinOrigins(c.AllowedOrigins) }},
 	{flag: "passkey-rp-id", value: func(c serve.GatewayConfig) string { return c.PasskeyRpID }},

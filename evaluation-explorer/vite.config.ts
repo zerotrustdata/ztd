@@ -10,7 +10,9 @@ export default defineConfig({
   plugins: [react()],
   server: {
     host: '127.0.0.1',
-    port: 5173,
+    // The Gateway's evaluation explorer listener holds 5173 and serves the feed
+    // that public/runtime.json names, so the dev server takes the next free port.
+    port: 5175,
     strictPort: true,
   },
   build: {

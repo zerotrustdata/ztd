@@ -69,6 +69,7 @@ type GatewayConfig struct {
 	AllowedOrigins                       []string          `json:"allowed_origins,omitempty"`
 	DoctrineDir                          string            `json:"doctrine_dir,omitempty"`
 	PublicSpectatorEnabled               bool              `json:"public_spectator_enabled"`
+	PublicMirrorDisabled                 bool              `json:"public_mirror_disabled,omitempty"`
 	PublicSpectatorPrivateAddr           string            `json:"public_spectator_private_addr,omitempty"`
 	PublicSpectatorPublicAddr            string            `json:"public_spectator_public_addr,omitempty"`
 	PublicSpectatorAllowContainerBind    bool              `json:"public_spectator_allow_container_bind,omitempty"`
@@ -195,6 +196,7 @@ func RunGateway(cfg GatewayConfig, vi VersionInfo) error {
 	}
 	gatewayCfg.Gateway.HTTPPort, gatewayCfg.Gateway.HTTPSPort = config.ResolveGatewayPorts(gatewayCfg.Gateway.HTTPPort, gatewayCfg.Gateway.HTTPSPort)
 	gatewayCfg.Gateway.PublicSpectatorEnabled = cfg.PublicSpectatorEnabled
+	gatewayCfg.Gateway.PublicMirrorDisabled = cfg.PublicMirrorDisabled
 	gatewayCfg.Gateway.PublicSpectatorPrivateAddr = cfg.PublicSpectatorPrivateAddr
 	gatewayCfg.Gateway.PublicSpectatorPublicAddr = cfg.PublicSpectatorPublicAddr
 	gatewayCfg.Gateway.PublicSpectatorAllowContainerBind = cfg.PublicSpectatorAllowContainerBind

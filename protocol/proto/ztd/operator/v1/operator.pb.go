@@ -4383,7 +4383,8 @@ type OperatorRuntimeConfig struct {
 	// router's loopback URL and carries --inference-llamacpp-port.
 	InferenceLlamacppManaged bool `protobuf:"varint,28,opt,name=inference_llamacpp_managed,json=inferenceLlamacppManaged,proto3" json:"inference_llamacpp_managed,omitempty"`
 	// The managed router's llama-server tuning (--inference-llamacpp-ctx-size,
-	// -gpu-layers, -parallel, -device). Unset when no tuning flag is set.
+	// -gpu-layers, -parallel, -device, -models-max). Unset when no tuning flag
+	// is set.
 	InferenceLlamacppTuning *LlamaCppTuning `protobuf:"bytes,29,opt,name=inference_llamacpp_tuning,json=inferenceLlamacppTuning,proto3" json:"inference_llamacpp_tuning,omitempty"`
 	unknownFields           protoimpl.UnknownFields
 	sizeCache               protoimpl.SizeCache
@@ -4599,7 +4600,10 @@ type LlamaCppTuning struct {
 	// llama-server --parallel: server slots per model.
 	Parallel int32 `protobuf:"varint,3,opt,name=parallel,proto3" json:"parallel,omitempty"`
 	// llama-server --device: comma-separated offload devices, or none.
-	Device        string `protobuf:"bytes,4,opt,name=device,proto3" json:"device,omitempty"`
+	Device string `protobuf:"bytes,4,opt,name=device,proto3" json:"device,omitempty"`
+	// llama-server --models-max: models the router keeps loaded at once. The
+	// router consumes it and never passes it to a model worker.
+	ModelsMax     int32 `protobuf:"varint,5,opt,name=models_max,json=modelsMax,proto3" json:"models_max,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4660,6 +4664,13 @@ func (x *LlamaCppTuning) GetDevice() string {
 		return x.Device
 	}
 	return ""
+}
+
+func (x *LlamaCppTuning) GetModelsMax() int32 {
+	if x != nil {
+		return x.ModelsMax
+	}
+	return 0
 }
 
 // OperatorDocument is the canonical Operator record. The Gateway owns and
@@ -15704,13 +15715,15 @@ const file_ztd_operator_v1_operator_proto_rawDesc = "" +
 	"\x1ainference_hosted_providers\x18\x1b \x03(\tR\x18inferenceHostedProviders\x12<\n" +
 	"\x1ainference_llamacpp_managed\x18\x1c \x01(\bR\x18inferenceLlamacppManaged\x12[\n" +
 	"\x19inference_llamacpp_tuning\x18\x1d \x01(\v2\x1f.ztd.operator.v1.LlamaCppTuningR\x17inferenceLlamacppTuningJ\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\n" +
-	"\x10\vJ\x04\b\f\x10\rJ\x04\b\r\x10\x0eR\x15local_storage_enabledR\x11inference_enabledR\"provider_boundary_observer_enabledR\x1bprovenance_operator_enabledR\x06no_git\"~\n" +
+	"\x10\vJ\x04\b\f\x10\rJ\x04\b\r\x10\x0eR\x15local_storage_enabledR\x11inference_enabledR\"provider_boundary_observer_enabledR\x1bprovenance_operator_enabledR\x06no_git\"\x9d\x01\n" +
 	"\x0eLlamaCppTuning\x12\x19\n" +
 	"\bctx_size\x18\x01 \x01(\x05R\actxSize\x12\x1d\n" +
 	"\n" +
 	"gpu_layers\x18\x02 \x01(\tR\tgpuLayers\x12\x1a\n" +
 	"\bparallel\x18\x03 \x01(\x05R\bparallel\x12\x16\n" +
-	"\x06device\x18\x04 \x01(\tR\x06device\"\xfd\f\n" +
+	"\x06device\x18\x04 \x01(\tR\x06device\x12\x1d\n" +
+	"\n" +
+	"models_max\x18\x05 \x01(\x05R\tmodelsMax\"\xfd\f\n" +
 	"\x10OperatorDocument\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x17\n" +
 	"\auser_id\x18\x02 \x01(\tR\x06userId\x12'\n" +

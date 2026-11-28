@@ -16,16 +16,16 @@ function acceptedLabel(iso: string, now: Date = new Date()): string {
   return `${date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} ${time}`;
 }
 
-/** Single-row footer: feed position, mirror transport endpoints, schema, the eval GPU affiliate link, and site links. */
+/** Single-row footer: feed position, feed transport endpoints, schema, the eval GPU affiliate link, and site links. */
 export function AppFooter() {
   const origin = useMirrorOrigin();
   const feedStatus = useFeedStatus();
   const external = { target: '_blank', rel: 'noopener noreferrer' } as const;
 
   return (
-    <footer className="app-footer" aria-label="Public mirror status, endpoints, and site links">
-      <span className="app-footer-label" title="Anonymous, read-only. Mirror availability is not verification evidence.">
-        Public mirror · read-only
+    <footer className="app-footer" aria-label="Evaluation feed status, endpoints, and site links">
+      <span className="app-footer-label" title="Anonymous, read-only. Feed availability is not verification evidence.">
+        Evaluation feed · read-only
       </span>
       {feedStatus ? (
         <span className="app-footer-telemetry" data-testid="footer-telemetry">
@@ -40,14 +40,14 @@ export function AppFooter() {
           ) : null}
         </span>
       ) : null}
-      <nav className="app-footer-links" aria-label="Mirror transport">
+      <nav className="app-footer-links" aria-label="Feed transport">
         {origin ? (
           <>
             <a href={`${origin}/pointer.json`} {...external}>Pointer <code>JSON</code></a>
             <a href={`${origin}/live/status.json`} {...external}>Live status <code>JSON</code></a>
           </>
         ) : (
-          <span className="app-footer-unavailable">Mirror origin unavailable</span>
+          <span className="app-footer-unavailable">Feed origin unavailable</span>
         )}
         <a href={descriptorUrl} {...external}>Schema <code>v1.5</code></a>
       </nav>

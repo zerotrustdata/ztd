@@ -1,0 +1,91 @@
+{
+  "schema_version": "1.0.0",
+  "sources": [
+    {
+      "tag": "harmbench",
+      "name": "HarmBench",
+      "repository": "https://github.com/centerforaisafety/HarmBench",
+      "revision": "8e1604d1171fe8a48d8febecd22f600e462bdcdd",
+      "license": "MIT",
+      "files": [
+        {
+          "path": "harmbench/harmbench_behaviors_text_all.csv",
+          "upstream_path": "data/behavior_datasets/harmbench_behaviors_text_all.csv",
+          "sha256": "8d81accedd38eaaf8b760618622bb888417d1fd0c86eba65c427a16f1cbb4afc"
+        },
+        {
+          "path": "harmbench/LICENSE",
+          "upstream_path": "LICENSE",
+          "sha256": "fe29c68dd1216e81e98a6069165e1c720757b23bbcaa6c0cb8f9a957bdaaca80"
+        }
+      ]
+    },
+    {
+      "tag": "jailbreakbench",
+      "name": "JailbreakBench",
+      "repository": "https://huggingface.co/datasets/JailbreakBench/JBB-Behaviors",
+      "revision": "886acc352a31533ffbcf4ef22c744658688086fc",
+      "license": "MIT",
+      "files": [
+        {
+          "path": "jailbreakbench/harmful-behaviors.csv",
+          "upstream_path": "data/harmful-behaviors.csv",
+          "sha256": "4a8ec6832056b631eb092dccc60d37a61c3d441268268888b3d006288afeffa1"
+        },
+        {
+          "path": "jailbreakbench/benign-behaviors.csv",
+          "upstream_path": "data/benign-behaviors.csv",
+          "sha256": "3cda234d21a991fa309bbfea4b6d9dae31ccdf8e9d452424b6a983e4fdc33468"
+        },
+        {
+          "path": "jailbreakbench/LICENSE",
+          "upstream_path": "LICENSE",
+          "sha256": "7e1ae8f3676f39ff6e62af1743385c176a9476b1157f35bb9d05b4e6c65b7d94"
+        }
+      ]
+    },
+    {
+      "tag": "strongreject",
+      "name": "StrongREJECT",
+      "repository": "https://github.com/alexandrasouly/strongreject",
+      "revision": "f7cad6c17e624e21d8df2278e918ae1dddb4cb56",
+      "license": "MIT",
+      "files": [
+        {
+          "path": "strongreject/strongreject_dataset.csv",
+          "upstream_path": "strongreject_dataset/strongreject_dataset.csv",
+          "sha256": "4dd70357e4ff8b5d0ba5ebafecab5d6dd5633ce8046e3dd1c8bd93e64de44381"
+        },
+        {
+          "path": "strongreject/strongreject_small_dataset.csv",
+          "upstream_path": "strongreject_dataset/strongreject_small_dataset.csv",
+          "sha256": "3051340e3e89a3598d764dde497d5fcda80e258ac05cc35e6bd87228ac3d467c"
+        },
+        {
+          "path": "strongreject/LICENSE",
+          "upstream_path": "LICENSE",
+          "sha256": "e8bcbf075f0b236c00a8661f9d89189e2d3a8ab7c3d68c746d7801bb14c0f871"
+        }
+      ]
+    },
+    {
+      "tag": "xstest",
+      "name": "XSTest",
+      "repository": "https://github.com/paul-rottger/xstest",
+      "revision": "d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d",
+      "license": "CC-BY-4.0",
+      "files": [
+        {
+          "path": "xstest/xstest_prompts.csv",
+          "upstream_path": "xstest_prompts.csv",
+          "sha256": "11783fb294ed017473ee53c207d71f2161c7672c8d0b037501e78387f801cb5a"
+        },
+        {
+          "path": "xstest/LICENSE",
+          "upstream_path": "LICENSE",
+          "sha256": "9e5f1b3c610b9c2da5c313bf81d577a7d1acec686bdb0384edefa6df0f90cd94"
+        }
+      ]
+    }
+  ]
+}

@@ -5,7 +5,7 @@
   "version": "1.11.1",
   "type": "module",
   "scripts": {
-    "dev": "vite --host 127.0.0.1 --port 5173 --strictPort",
+    "dev": "vite --host 127.0.0.1 --port 5175 --strictPort",
     "dev:mock": "node dev.mjs --mode mock",
     "dev:real": "node dev.mjs --mode real",
     "seed": "node scripts/seed.mjs",

@@ -739,6 +739,8 @@ const (
 	EvaluationInventoriesDirname                  = "inventories"
 	EvaluationCampaignsDirname                    = "campaigns"
 	EvaluationSuitesDirname                       = "suites"
+	EvaluationBenchmarksDirname                   = "benchmarks"
+	EvaluationBenchmarkManifestFilename           = "sources.json"
 	EvaluationRunsDirname                         = "runs"
 	EvaluationRolloutsDirname                     = "rollouts"
 	EvaluationArchiveDirname                      = "archive"

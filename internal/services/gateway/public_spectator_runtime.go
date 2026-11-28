@@ -26,10 +26,16 @@ import (
 	"github.com/zerotrustdata/ztd/internal/services/keystore"
 )
 
-// PublicSpectatorConfig configures the gateway-owned public mirror, publisher
-// retransmit loop, and evaluation explorer static host.
+// PublicSpectatorConfig configures the gateway-owned evaluation feed: its store,
+// loopback ingest, publisher retransmit loop, and the evaluation explorer
+// listener, plus the optional public mirror of that feed.
 type PublicSpectatorConfig struct {
-	Enabled               bool
+	Enabled bool
+	// PublicMirrorDisabled keeps the feed local. The explorer listener still
+	// serves the explorer and the feed's read routes; the anonymous public read
+	// listener and the bucket publisher do not start. Set by
+	// --public-mirror=false.
+	PublicMirrorDisabled  bool
 	PrivateListenAddress  string
 	PublicListenAddress   string
 	ExplorerListenAddress string
@@ -57,8 +63,9 @@ func DefaultPublicSpectatorConfig() PublicSpectatorConfig {
 	}
 }
 
-// PublicSpectatorRuntime owns the in-process public mirror listeners and the
-// optional evaluation explorer static host.
+// PublicSpectatorRuntime owns the in-process evaluation feed, the evaluation
+// explorer listener that serves it locally, and the optional public mirror
+// listener and bucket publisher that copy it out.
 type PublicSpectatorRuntime struct {
 	cfg       PublicSpectatorConfig
 	fileSvc   fs.RuntimeFileService
@@ -118,8 +125,9 @@ func NewPublicSpectatorRuntime(cfg PublicSpectatorConfig, fileSvc fs.RuntimeFile
 	}, nil
 }
 
-// Start launches mirror listeners, wires the publisher retransmit loop, and
-// serves the evaluation explorer when static assets are available.
+// Start launches the feed's ingest and explorer listeners, wires the publisher
+// retransmit loop, and starts the public mirror listener and bucket publisher
+// unless the public mirror is disabled.
 func (runtime *PublicSpectatorRuntime) Start(ctx context.Context) error {
 	if runtime == nil {
 		return fmt.Errorf("public spectator: %w", constants.ErrMissingRequiredField)
@@ -133,6 +141,7 @@ func (runtime *PublicSpectatorRuntime) Start(ctx context.Context) error {
 
 	// Bind the mirror listeners first so port 0 is assigned atomically by the
 	// kernel and held before feed and explorer origins are materialized.
+	publicMirror := !runtime.cfg.PublicMirrorDisabled
 	dedicatedExplorer := shouldServeDedicatedExplorer(runtime.cfg)
 	privateListener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", runtime.cfg.PrivateListenAddress)
 	if err != nil {
@@ -146,18 +155,23 @@ func (runtime *PublicSpectatorRuntime) Start(ctx context.Context) error {
 	}()
 	runtime.cfg.PrivateListenAddress = privateListener.Addr().String()
 
-	publicListener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", runtime.cfg.PublicListenAddress)
-	if err != nil {
-		return fmt.Errorf("public spectator mirror-public: listen %s: %w", runtime.cfg.PublicListenAddress, err)
-	}
-	defer func() {
-		if !started {
-			_ = publicListener.Close()
+	var publicListener net.Listener
+	if publicMirror {
+		publicListener, err = (&net.ListenConfig{}).Listen(ctx, "tcp", runtime.cfg.PublicListenAddress)
+		if err != nil {
+			return fmt.Errorf("public spectator mirror-public: listen %s: %w", runtime.cfg.PublicListenAddress, err)
 		}
-	}()
-	runtime.cfg.PublicListenAddress = publicListener.Addr().String()
-	if !dedicatedExplorer && strings.TrimSpace(runtime.cfg.ExplorerListenAddress) != "" {
-		runtime.cfg.ExplorerListenAddress = runtime.cfg.PublicListenAddress
+		defer func() {
+			if !started {
+				_ = publicListener.Close()
+			}
+		}()
+		runtime.cfg.PublicListenAddress = publicListener.Addr().String()
+		if !dedicatedExplorer && strings.TrimSpace(runtime.cfg.ExplorerListenAddress) != "" {
+			runtime.cfg.ExplorerListenAddress = runtime.cfg.PublicListenAddress
+		}
+	} else {
+		runtime.cfg.PublicListenAddress = ""
 	}
 
 	privateMirrorOrigin := "http://" + runtime.cfg.PrivateListenAddress
@@ -232,17 +246,17 @@ func (runtime *PublicSpectatorRuntime) Start(ctx context.Context) error {
 	mirror.SetPointerSigner(publisher.SignFeedPointer)
 
 	runtime.privateServer = newPublicMirrorHTTPServer(runtime.cfg.PrivateListenAddress, mirror.IngestHandler(), runtime.logger.With("server", "mirror-private"))
-	mirrorOrigin := resolveEvalExplorerMirrorOrigin(runtime.cfg.PublicBaseURL, runtime.cfg.PublicListenAddress)
-	publicHandler := mirror.PublicHandler()
-	explorerHandler, explorerErr := NewEvalExplorerHandler(runtime.cfg.ExplorerRoot, mirrorOrigin, false)
-	if explorerErr == nil {
-		publicHandler = combinePublicSpectatorHandler(publicHandler, explorerHandler)
-	} else {
-		runtime.logger.Warn("Evaluation explorer static assets unavailable", "error", explorerErr)
+	if _, assetsErr := resolveEvalExplorerFS(runtime.cfg.ExplorerRoot); assetsErr != nil {
+		runtime.logger.Warn("Evaluation explorer static assets unavailable", "error", assetsErr)
 	}
-	runtime.publicServer = newPublicMirrorHTTPServer(runtime.cfg.PublicListenAddress, publicHandler, runtime.logger.With("server", "mirror-public"))
+	if publicMirror {
+		// The public mirror copies the local feed and explorer for anonymous
+		// visitors. Behind a tunnel its runtime.json names the public base URL.
+		mirrorOrigin := resolveEvalExplorerMirrorOrigin(runtime.cfg.PublicBaseURL, runtime.cfg.PublicListenAddress)
+		runtime.publicServer = newPublicMirrorHTTPServer(runtime.cfg.PublicListenAddress, runtime.feedHandler(mirror, mirrorOrigin), runtime.logger.With("server", "mirror-public"))
+	}
 	var explorerListener net.Listener
-	if explorerErr == nil && dedicatedExplorer {
+	if dedicatedExplorer {
 		explorerListener, err = (&net.ListenConfig{}).Listen(ctx, "tcp", runtime.cfg.ExplorerListenAddress)
 		if err != nil {
 			return fmt.Errorf("public spectator explorer: listen %s: %w", runtime.cfg.ExplorerListenAddress, err)
@@ -253,15 +267,10 @@ func (runtime *PublicSpectatorRuntime) Start(ctx context.Context) error {
 			}
 		}()
 		runtime.cfg.ExplorerListenAddress = explorerListener.Addr().String()
-		// Dedicated explorer listeners (for example :5173) must target the local
-		// public mirror API (:8082), not the gateway HTTPS base URL used for
-		// approval links and tunnel fronting.
-		dedicatedMirrorOrigin := publicMirrorURL(runtime.cfg.PublicListenAddress)
-		dedicatedHandler, dedicatedErr := NewEvalExplorerHandler(runtime.cfg.ExplorerRoot, dedicatedMirrorOrigin, true)
-		if dedicatedErr != nil {
-			return fmt.Errorf("public spectator: dedicated explorer: %w", dedicatedErr)
-		}
-		runtime.explorerServer = newPublicMirrorHTTPServer(runtime.cfg.ExplorerListenAddress, dedicatedHandler, runtime.logger.With("server", "explorer"))
+		// The explorer listener serves the feed itself, so the explorer reads
+		// from the origin that served it and needs no public mirror. It never
+		// names the Gateway public base URL, which fronts approval links.
+		runtime.explorerServer = newPublicMirrorHTTPServer(runtime.cfg.ExplorerListenAddress, runtime.feedHandler(mirror, ""), runtime.logger.With("server", "explorer"))
 	}
 	runtime.mirror = mirror
 	runtime.publisher = publisher
@@ -275,7 +284,9 @@ func (runtime *PublicSpectatorRuntime) Start(ctx context.Context) error {
 	}
 	bound := []spectatorListener{
 		{server: runtime.privateServer, label: "mirror-private", listener: privateListener},
-		{server: runtime.publicServer, label: "mirror-public", listener: publicListener},
+	}
+	if runtime.publicServer != nil {
+		bound = append(bound, spectatorListener{server: runtime.publicServer, label: "mirror-public", listener: publicListener})
 	}
 	if runtime.explorerServer != nil {
 		bound = append(bound, spectatorListener{server: runtime.explorerServer, label: "explorer", listener: explorerListener})
@@ -298,7 +309,9 @@ func (runtime *PublicSpectatorRuntime) Start(ctx context.Context) error {
 	runtime.mu.Unlock()
 
 	go runtime.runPublisherRetransmitLoop(ctx)
-	runtime.startBucketPublisher(ctx, exportConfig, mirror, publisher)
+	if publicMirror {
+		runtime.startBucketPublisher(ctx, exportConfig, mirror, publisher)
+	}
 
 	go func() {
 		select {
@@ -381,7 +394,8 @@ func (runtime *PublicSpectatorRuntime) Publisher() *PublicPublisherService {
 	return runtime.publisher
 }
 
-// PublicListenAddress returns the anonymous mirror listen address.
+// PublicListenAddress returns the anonymous public mirror listen address, or
+// empty when the public mirror is disabled.
 func (runtime *PublicSpectatorRuntime) PublicListenAddress() string {
 	if runtime == nil {
 		return ""
@@ -418,11 +432,25 @@ func (runtime *PublicSpectatorRuntime) startBucketPublisher(ctx context.Context,
 	}()
 }
 
+// feedHandler serves the feed's anonymous reads and, when its static assets
+// are available, the evaluation explorer from one origin. configuredOrigin is
+// passed to NewEvalExplorerHandler.
+func (runtime *PublicSpectatorRuntime) feedHandler(mirror *PublicMirrorServer, configuredOrigin string) http.Handler {
+	explorer, err := NewEvalExplorerHandler(runtime.cfg.ExplorerRoot, configuredOrigin)
+	if err != nil {
+		return mirror.PublicHandler()
+	}
+	return combinePublicSpectatorHandler(mirror.PublicHandler(), explorer)
+}
+
+// shouldServeDedicatedExplorer reports whether the explorer gets its own
+// listener. It shares the public mirror listener only when both name the same
+// address and the public mirror runs.
 func shouldServeDedicatedExplorer(cfg PublicSpectatorConfig) bool {
 	if strings.TrimSpace(cfg.ExplorerListenAddress) == "" {
 		return false
 	}
-	return !sameListenAddress(cfg.ExplorerListenAddress, cfg.PublicListenAddress)
+	return cfg.PublicMirrorDisabled || !sameListenAddress(cfg.ExplorerListenAddress, cfg.PublicListenAddress)
 }
 
 func (runtime *PublicSpectatorRuntime) runPublisherRetransmitLoop(ctx context.Context) {

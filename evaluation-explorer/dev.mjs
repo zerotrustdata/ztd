@@ -1,10 +1,11 @@
 // Local Vite supervisor for the evaluation explorer.
 //
-// Requires the gateway-owned public spectator (enabled by default on `ztd gw start`):
-//   ./ztd gw start -f --public-spectator
+// Requires the Gateway's evaluation explorer listener (started by default on
+// `ztd gw start`), which serves the evaluation feed this dev server reads. The
+// public mirror is not required (`--public-mirror=false` works).
 //
 // This script optionally seeds fixture data in mock mode, replays scripted live
-// events, and runs Vite. It does not start a mirror process. It exits when Vite
+// events, and runs Vite. It does not start a feed process. It exits when Vite
 // exits, with Vite's exit code, after stopping any other child it started.
 //
 // Usage:
@@ -14,8 +15,8 @@
 //
 // Environment:
 //   ZTD_BIN          path to the ztd binary (auto-detected if unset)
-//   ZTD_PUBLIC_PORT  public mirror port (default: 8082)
-//   ZTD_VITE_PORT    Vite dev server port (default: 5173)
+//   ZTD_FEED_PORT    Gateway evaluation explorer listener port (default: 5173)
+//   ZTD_VITE_PORT    Vite dev server port (default: 5175)
 
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -25,8 +26,8 @@ import { fileURLToPath } from 'node:url';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const projectRoot = __dirname;
 
-const PUBLIC_PORT = process.env.ZTD_PUBLIC_PORT ?? '8082';
-const VITE_PORT = process.env.ZTD_VITE_PORT ?? '5173';
+const FEED_PORT = process.env.ZTD_FEED_PORT ?? '5173';
+const VITE_PORT = process.env.ZTD_VITE_PORT ?? '5175';
 
 function parseArgs() {
   const argv = process.argv.slice(2);
@@ -120,17 +121,17 @@ async function main() {
 
   if (reset) {
     console.error('\n--reset is no longer supported by dev.mjs.');
-    console.error('Reset gateway spectator state: stop the Gateway, remove .ztd/public-feed and .ztd/public-mirror, then run ./ztd gw start --public-spectator');
+    console.error('Reset gateway feed state: stop the Gateway, remove .ztd/public-feed and .ztd/public-mirror, then start it again.');
     process.exit(1);
   }
 
-  if (!checkPort(PUBLIC_PORT)) {
-    console.error(`\nPublic mirror is not listening on port ${PUBLIC_PORT}.`);
-    console.error('Start the gateway with --public-spectator first:');
-    console.error('  ./ztd gw start -f --public-spectator');
+  if (!checkPort(FEED_PORT)) {
+    console.error(`\nThe Gateway evaluation explorer is not listening on port ${FEED_PORT}.`);
+    console.error('Start the Gateway first (the explorer listener is on by default):');
+    console.error('  ./ztd gw start');
     process.exit(1);
   }
-  console.log(`\nGateway-owned mirror detected on port ${PUBLIC_PORT}.`);
+  console.log(`\nGateway evaluation feed detected on port ${FEED_PORT}.`);
 
   if (mode === 'mock') {
     console.log('\n--- Seeding fixture data ---');
@@ -158,7 +159,7 @@ async function main() {
     }
   }
 
-  console.log('\n--- Mirror health ---');
+  console.log('\n--- Feed health ---');
   spawnSync('node', [resolve(__dirname, 'scripts/mirror-health.mjs')], {
     cwd: projectRoot,
     encoding: 'utf8',
@@ -181,7 +182,7 @@ async function main() {
 
   console.log(`\n=== Dev environment ready ===`);
   console.log(`Frontend:   http://127.0.0.1:${VITE_PORT}`);
-  console.log(`Mirror:     http://127.0.0.1:${PUBLIC_PORT} (gateway-owned, read-only)`);
+  console.log(`Feed:       http://127.0.0.1:${FEED_PORT} (Gateway evaluation explorer, read-only)`);
   console.log(`\nPress Ctrl+C to stop Vite.`);
 
   await new Promise(() => {});

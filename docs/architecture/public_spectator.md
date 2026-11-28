@@ -61,7 +61,7 @@ Ids are stable. Append the next free number within each group; do not renumber.
 | ID | Rule |
 | --- | --- |
 | INV-SPEC-ISO-01 | Owner-local observe mode and anonymous public spectator mode MUST NOT share state, configuration, credentials, or endpoints. Public visitors MUST NOT connect directly to the private Gateway API. |
-| INV-SPEC-ISO-02 | The public mirror listener MUST expose only the anonymous read routes (`GET /bootstrap`, `GET /snapshot`, `GET /history`) and public layout (`GET /pointer.json`, `/read-model/`, `/runs/`, `/fixtures/`, `/history/`, `/live/status.json`, `/live/runs/`). The read-only Explorer static host (`GET` and `HEAD`, embedded or from `--eval-explorer-root`) shares this listener. The listener MUST NOT expose internal proof catalogs, metadata, heads, segments, generic proof downloads, or mutation routes. |
+| INV-SPEC-ISO-02 | The public read listener (`PublicMirrorServer.PublicHandler()`) and the explorer listener MUST expose only the anonymous read routes (`GET /bootstrap`, `GET /snapshot`, `GET /history`) and public layout (`GET /pointer.json`, `/read-model/`, `/runs/`, `/fixtures/`, `/history/`, `/live/status.json`, `/live/runs/`). The read-only Explorer static host (`GET` and `HEAD`, embedded or from `--eval-explorer-root`) is served by both listeners. The explorer listener serves the same public read handler combined with the explorer host, so the Explorer reads its feed from the listener that served it. The public read listener is bound only when `--public-mirror` is true (default). Neither listener MUST expose internal proof catalogs, metadata, heads, segments, generic proof downloads, or mutation routes. |
 | INV-SPEC-ISO-03 | Private ingest operations (`POST /ingest`, `POST /keys/register`, `POST /proof-ingest`, `GET /proof-root`) MUST be served on an isolated loopback listener and MUST require the ingest bearer token. |
 | INV-SPEC-ISO-04 | The private ingest listener (`PublicMirrorServer.IngestHandler()`) MUST NOT mount anonymous read routes, and the public read listener (`PublicMirrorServer.PublicHandler()`) MUST NOT mount ingest routes. |
 
@@ -127,7 +127,7 @@ ztd strictly separates browser observation into two non-interchangeable modes:
 
 ## Network Path and Listener Isolation
 
-The Gateway process hosts the `PublicSpectatorRuntime` (`internal/services/gateway/public_spectator_runtime.go`), which binds the private ingest and public read listeners, and an explorer listener when explorer assets are available:
+The Gateway process hosts the `PublicSpectatorRuntime` (`internal/services/gateway/public_spectator_runtime.go`), which binds the private ingest listener, the public read listener (unless `--public-mirror=false`), and an explorer listener when explorer assets are available:
 
 ```text
 Campaign Host                     Gateway Process                      Public Ingress
@@ -139,24 +139,29 @@ POST /api/v1/public-feed/batches ──► PublicSpectatorRuntime
                                       ├─ Private Ingest Listener (:8081)
                                       │  (authenticated POST /ingest, loopback only)
                                       │
-                                      └─ Public Read Listener (:8082)
-                                         (GET /bootstrap, /snapshot, /history, layout)
-                                                      ▲
-                                                      │ direct TCP :8082 or loopback tunnel
-                                                      │
-                                               Public Browser & Probes
+                                      ├─ Public Read Listener (:8082, unless --public-mirror=false)
+                                      │  (GET /bootstrap, /snapshot, /history, layout)
+                                      │       ▲
+                                      │       │ direct TCP :8082 or loopback tunnel
+                                      │       │
+                                      │  Public Browser & Probes
+                                      │
+                                      └─ Explorer Listener (:5173)
+                                         (Explorer SPA and the same read routes as :8082)
+                                                  ▲
+                                                  │ loopback: local Explorer and CLI feed reads
 
- PublicSpectatorRuntime ──► PublicBucketPublisher (in-process read of PublicLayoutSource)
+ PublicSpectatorRuntime ──► PublicBucketPublisher (in-process read of PublicLayoutSource, public mirror on only)
                                     │ digest objects first, pointer.json last (signed)
                                     ▼
                           S3-compatible bucket ──► custom domain + Cache Rule ──► Public Browser
 ```
 
 1. **Private Ingest Listener**: Serves ingest routes only (`POST /ingest`, `POST /keys/register`, `POST /proof-ingest`, `GET /proof-root`), each of which requires the ingest bearer token. It is built from `PublicMirrorServer.IngestHandler()` and mounts no anonymous read route: a read path such as `GET /snapshot` returns 404 here. It is unconditionally restricted to loopback (`127.0.0.1`, `localhost`, `::1`) per `INV-SPEC-ISO-03`.
-2. **Public Read Listener**: `PublicMirrorServer.PublicHandler()` serves anonymous `GET /bootstrap`, `/snapshot`, `/history`, and the public pointer, read model, bundle, fixture, history, and live layout. It mounts neither ingest/mutation routes nor internal proof metadata/log/download routes. JSON listener routes accept gzip encoding. Read models and history objects have `Content-Encoding: gzip`; settled and live run bundles use `application/gzip` without encoding, preserving their stored bytes. `/history` supports indexed `kind` and `dataset` filters before pagination. The Explorer static host supports `GET` and `HEAD` on this listener. Removed anonymous proof routes return 404.
+2. **Public Read Listener**: `PublicMirrorServer.PublicHandler()` serves anonymous `GET /bootstrap`, `/snapshot`, `/history`, and the public pointer, read model, bundle, fixture, history, and live layout. It mounts neither ingest/mutation routes nor internal proof metadata/log/download routes. JSON listener routes accept gzip encoding. Read models and history objects have `Content-Encoding: gzip`; settled and live run bundles use `application/gzip` without encoding, preserving their stored bytes. `/history` supports indexed `kind` and `dataset` filters before pagination. The Explorer static host supports `GET` and `HEAD` on this listener. Removed anonymous proof routes return 404. The listener is bound only when `--public-mirror` is true (default). With `--public-mirror=false` the bucket publisher does not start either, and the feed store, private ingest listener, publisher, and explorer listener still run.
 
-The two handlers are separate by construction; there is no combined mirror handler. The publisher's mirror origin is the private ingest listener, and Gateway-side read probes (`gwremote` publication status and history/bootstrap reads) resolve against the public read listener.
-3. **Explorer Listener**: When explorer assets are available and `ExplorerListenAddress` differs from the public listener, the runtime binds it as a dedicated listener for the same explorer host. The default address is `127.0.0.1:5173`; `--eval-explorer-listen` overrides it.
+The ingest and public read handlers are separate by construction. The explorer listener combines the public read handler with the explorer host (`combinePublicSpectatorHandler`). The publisher's mirror origin is the private ingest listener. CLI feed reads (`gwremote` publication status and history/bootstrap reads, and the `--mirror-origin` defaults of `ztd public`, `ztd eval`, and `ztd eval rollout run`) resolve against the explorer listener `http://127.0.0.1:5173` on a local Gateway, whether or not the public read listener runs. For a non-loopback Gateway endpoint they resolve against that host's public read listener `http://<host>:8082`. `--mirror-origin` overrides both.
+3. **Explorer Listener**: When explorer assets are available, the runtime binds it at `ExplorerListenAddress`, which defaults to `127.0.0.1:5173`; `--eval-explorer-listen` overrides it. It serves the explorer host and the same anonymous read routes as the public read listener, so the Explorer reads its feed from the listener that served it and never needs the public read listener. On this listener `mirror_origin` in `runtime.json` is the request origin the browser reached (`http://127.0.0.1:5173` locally), and it never names `--public-base-url`. With `--public-mirror=false`, the explorer always gets its own listener, even when `--eval-explorer-listen` names the public listen address.
 
 4. **Loopback Binding**: Listeners bind only to loopback interfaces by default. When `--public-spectator-allow-container-bind` is set, the public read listener and evaluation explorer may bind `0.0.0.0` for direct cloud VM ingress or container routing. The private ingest listener remains strictly loopback-bound across all configurations (`INV-SPEC-ISO-03`). When fronted by a proxy, only CIDRs passed to `--public-spectator-trusted-proxy-cidr` are trusted to supply `CF-Connecting-IP`.
 
@@ -268,7 +273,7 @@ The mirror persists to a SQLite database (`public-mirror/mirror.db`, schema `int
 
 ## Bucket Layout
 
-When the Gateway's export configuration names a bucket, `PublicBucketPublisher` (`internal/services/gateway/public_bucket_publisher.go`) copies the colocated mirror's public layout to an S3-compatible bucket that is served from a custom domain. The publisher reads the layout through `PublicLayoutSource`, which `PublicMirrorServer` implements (`internal/services/gateway/public_layout.go`, `public_mirror_layout.go`). The mirror's public listener serves the same objects with the same names, generated with no bucket credentials and no private key. The colocated publisher signs each pointer, and the mirror does not hold a signing key.
+When the Gateway's export configuration names a bucket and `--public-mirror` is true (default), `PublicBucketPublisher` (`internal/services/gateway/public_bucket_publisher.go`) copies the colocated mirror's public layout to an S3-compatible bucket that is served from a custom domain. The publisher reads the layout through `PublicLayoutSource`, which `PublicMirrorServer` implements (`internal/services/gateway/public_layout.go`, `public_mirror_layout.go`). The mirror's public listener serves the same objects with the same names, generated with no bucket credentials and no private key. The colocated publisher signs each pointer, and the mirror does not hold a signing key.
 
 ### Objects
 
@@ -284,7 +289,7 @@ When the Gateway's export configuration names a bucket, `PublicBucketPublisher` 
 
 Read models and history pages carry `Content-Encoding: gzip`. Selected artifacts are stored as their own bytes. Settled and live run objects are `application/gzip` with no encoding, so a downloaded live run is the gzip file itself.
 
-Layout objects carry `Access-Control-Allow-Origin: *`, because the Explorer reads them cross-origin from its own host. The public read listener sends that header on its anonymous read routes. The bucket's custom domain must send the same header through a response rule, and the bucket has no CORS policy of its own. Setup is in [Publish the layout to a bucket](../guides/public_spectator.md#publish-the-layout-to-a-bucket).
+Layout objects carry `Access-Control-Allow-Origin: *`, because the Explorer reads them cross-origin from its own host. The public read listener and the explorer listener send that header on their anonymous read routes. The bucket's custom domain must send the same header through a response rule, and the bucket has no CORS policy of its own. Setup is in [Publish the layout to a bucket](../guides/public_spectator.md#publish-the-layout-to-a-bucket).
 
 The internal proof log stores bundles and fixtures and controls their withdrawals. Only UI artifact bodies are public. Pointer schema `2.0.0` removes the catalog digest, proof root, and segment head. Read-model schema `2.0.0` adds an explicit `schema_version` and removes `proof_catalog_summary`, and `2.1.0` adds `detail_release_series`; the signed feed protocol and Explorer record schemas (view schema `1.16.0`) remain separate. Old roots retain historical proof directories and metadata; startup never deletes them.
 

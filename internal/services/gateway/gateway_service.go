@@ -648,6 +648,7 @@ func (b *gatewayServiceBuilder) build() (*GatewayModeService, error) {
 
 	if cfg.Gateway.PublicSpectatorEnabled {
 		spectatorCfg := DefaultPublicSpectatorConfig()
+		spectatorCfg.PublicMirrorDisabled = cfg.Gateway.PublicMirrorDisabled
 		if cfg.Gateway.PublicSpectatorPrivateAddr != "" {
 			spectatorCfg.PrivateListenAddress = cfg.Gateway.PublicSpectatorPrivateAddr
 		}
@@ -1367,6 +1368,7 @@ func (ls *GatewayModeService) Start(ctx context.Context) error {
 		ls.cfg.Gateway.EvalExplorerAddr = ls.publicSpectator.cfg.ExplorerListenAddress
 		ls.logger.Info("Public spectator stack started",
 			"mirror_private", ls.publicSpectator.cfg.PrivateListenAddress,
+			"explorer", ls.publicSpectator.cfg.ExplorerListenAddress,
 			"mirror_public", ls.publicSpectator.cfg.PublicListenAddress,
 			"public_base_url", ls.publicSpectator.cfg.PublicBaseURL)
 	}

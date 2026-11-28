@@ -52,6 +52,7 @@ const (
 	flagLlamaCppGPULayers  = "--" + config.FlagInferenceLlamaCppGPULayers
 	flagLlamaCppParallel   = "--" + config.FlagInferenceLlamaCppParallel
 	flagLlamaCppDevice     = "--" + config.FlagInferenceLlamaCppDevice
+	flagLlamaCppModelsMax  = "--" + config.FlagInferenceLlamaCppModelsMax
 	flagInferenceKeepAlive = "--inference-keep-alive"
 	rowHostedProviders     = "hosted-providers"
 	flagModelStorageRoot   = "--model-storage-root"
@@ -70,7 +71,7 @@ var capabilityFlags = []struct {
 	capability constants.OperatorCapability
 	flags      []string
 }{
-	{constants.OperatorCapabilityInference, []string{flagInferenceEndpoint, flagLlamaCppEndpoint, flagLlamaCppManaged, flagLlamaCppModelRoot, flagLlamaCppPort, flagLlamaCppCtxSize, flagLlamaCppGPULayers, flagLlamaCppParallel, flagLlamaCppDevice, flagInferenceKeepAlive, rowHostedProviders}},
+	{constants.OperatorCapabilityInference, []string{flagInferenceEndpoint, flagLlamaCppEndpoint, flagLlamaCppManaged, flagLlamaCppModelRoot, flagLlamaCppPort, flagLlamaCppCtxSize, flagLlamaCppGPULayers, flagLlamaCppParallel, flagLlamaCppDevice, flagLlamaCppModelsMax, flagInferenceKeepAlive, rowHostedProviders}},
 	{constants.OperatorCapabilityProvenance, []string{flagModelStorageRoot, flagModelStorageFormat, flagProvenanceID}},
 	{constants.OperatorCapabilityObserver, []string{flagObserverID}},
 }
@@ -167,6 +168,7 @@ func (o *operatorStatus) reportLlamaCppTuning(tuning coreconfig.LlamaCppTuning) 
 		flagLlamaCppGPULayers: tuning.GPULayers,
 		flagLlamaCppParallel:  optionalInt(tuning.Parallel),
 		flagLlamaCppDevice:    tuning.Device,
+		flagLlamaCppModelsMax: optionalInt(tuning.ModelsMax),
 	} {
 		if value != "" {
 			o.reported[flag] = value
@@ -180,6 +182,7 @@ func llamaCppTuningFromProto(tuning *operatorv1.LlamaCppTuning) coreconfig.Llama
 		GPULayers: tuning.GetGpuLayers(),
 		Parallel:  int(tuning.GetParallel()),
 		Device:    tuning.GetDevice(),
+		ModelsMax: int(tuning.GetModelsMax()),
 	}
 }
 

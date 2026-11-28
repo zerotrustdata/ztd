@@ -31,8 +31,10 @@ This guide covers the Gateway-owned anonymous public mirror and evaluation explo
 The Gateway-owned public spectator runs inside the Gateway process when started with `--public-spectator` (default). One in-process `PublicSpectatorRuntime` owns:
 
 - **Private ingest** (`--public-spectator-private-listen`, default `127.0.0.1:8081`): authenticated publisher ingest, proof ingest, replacement-key registration.
-- **Public read** (`--public-spectator-public-listen`, default `127.0.0.1:8082`): anonymous bootstrap, snapshot, history, and the public layout (`pointer.json`, read models, run bundles, scenario fixtures, history pages, live objects). The mirror mounts no SSE route.
-- **Evaluation explorer** (`--eval-explorer-listen`, default `127.0.0.1:5173`): dedicated explorer listener that reads the local public listener API. The public listener also serves the explorer assets (`GET` and `HEAD`), so the public origin hosts the explorer.
+- **Public read** (`--public-spectator-public-listen`, default `127.0.0.1:8082`): anonymous bootstrap, snapshot, history, and the public layout (`pointer.json`, read models, run bundles, scenario fixtures, history pages, live objects). The mirror mounts no SSE route. This listener is bound only when `--public-mirror` is true (default).
+- **Evaluation explorer** (`--eval-explorer-listen`, default `127.0.0.1:5173`): dedicated explorer listener that serves the Explorer SPA and the same anonymous read routes, so the Explorer reads its feed from the listener that served it. It runs with or without the public mirror. The public read listener also serves the explorer assets (`GET` and `HEAD`), so the public origin hosts the explorer.
+
+`--public-mirror` (default `true`) controls the public read listener and bucket publishing. `--public-mirror=false` keeps the feed local to the explorer listener: no `8082` listener and no bucket publisher. The feed store, private ingest on `8081`, the publisher, and the explorer listener still run. `--public-spectator=false` starts none of the feed listeners.
 - **Detail window** (`--public-spectator-detail-release-series`, default `2`, at least `1`): controls how many of the newest release series (`vMAJOR.MINOR.x`) the read model (schema `2.1.0`) publishes in full (`detail_release_series`). Runs outside those series or with an unknown release stay summary-only (`catalog_snapshot`, `evaluation_summary`, `model_summary`, and `suite_summary`) so the Leaderboard, Models, and Runs views still include them, while their results leave `task_index` and the layout omits their run bundles (`runs/`). The mirror store and signed proof log retain every accepted row and artifact; see [Public Spectator Architecture](../architecture/public_spectator.md#data-classification-and-projection-inv-spec-data). Run `./ztd gw start --help` for the full Gateway spectator flag set.
 
 Publisher configuration, signing key, ingest token, outbox state, and bucket journal/credentials live under `.ztd/public-feed/`. The publisher's signed proof log and artifacts live under `.ztd/public-proofs/`, with its delivery checkpoint in `.ztd/proof-mirror-sync.json`. Together these form one feed generation. If generation state exists without publisher configuration, startup fails closed with `ErrPublicFeedOrphanedGeneration` instead of adopting that state. The mirror database and content-addressed proof artifacts live under `.ztd/public-mirror/`. Listeners bind loopback by default. Only CIDRs passed to `--public-spectator-trusted-proxy-cidr` are trusted to supply `CF-Connecting-IP`.
@@ -81,7 +83,7 @@ curl -o /dev/null -sS -w '%{http_code}\n' -X POST http://127.0.0.1:8082/keys/reg
 curl -o /dev/null -sS -w '%{http_code}\n' -X POST http://127.0.0.1:8082/proof-ingest
 ```
 
-Read the layout on the public listener. The objects are the same ones the bucket serves. Set the shell variable `PUBLIC_ORIGIN` to `http://127.0.0.1:8082` for a local mirror, or to the bucket's public origin:
+Read the layout on the public listener. The objects are the same ones the bucket serves. Set the shell variable `PUBLIC_ORIGIN` to `http://127.0.0.1:8082` for a local mirror, `http://127.0.0.1:5173` for a local Gateway's explorer listener (which serves the same routes with or without the public mirror), or to the bucket's public origin:
 
 ```bash
 curl -fsS "${PUBLIC_ORIGIN}/pointer.json" | jq '{schema_version, revision, read_model_sha256, high_water_sequence, active}'
@@ -130,7 +132,7 @@ Write the credentials to a JSON file with `access_key_id`, `secret_access_key` (
 
 `--bucket-credentials-file` accepts a path or `-` for stdin. The credentials are sealed beside the ingest token and do not enter the export configuration. Run `./ztd public config set --help` for the full flag set.
 
-`--bucket-remove` turns publication to the bucket off. Sealed credentials remain on disk. A configuration with no bucket fields does not publish to a bucket. A mirror hosted at a separate address is refused with an error when a bucket is configured, because the publisher must read the mirror it is colocated with.
+`--bucket-remove` turns publication to the bucket off. Sealed credentials remain on disk. A configuration with no bucket fields does not publish to a bucket. Bucket publishing also requires `--public-mirror` (default `true`); with `--public-mirror=false` the Gateway starts no bucket publisher. A mirror hosted at a separate address is refused with an error when a bucket is configured, because the publisher must read the mirror it is colocated with.
 
 The Gateway reads the configuration at start, so restart it to apply a change:
 
@@ -184,7 +186,7 @@ The command prints one line, `access-control-allow-origin: *`. Two lines mean a 
 
 The removed proof routes (`/proof-catalog`, `/proof-head`, `/proof-head.json`, `/proof-segments`, and paths under `proofs/`, `proof-catalog/`, `proof-meta/`, and `proof-segments/`) return 404 on the public origin. On the static Explorer site, `public/_redirects` sends each of these paths with a 301 to the same path on `feed.opendevops.ai`, where the bucket answers 404. The site's single-page fallback would otherwise answer them with `index.html`. The site's redirect rules are described in the [Evaluation Explorer Runbook](../../evaluation-explorer/RUNBOOK.md). Check that `pointer.json` carries `Cache-Control: public, max-age=30` and that a read model carries the immutable header.
 
-Confirm that mutation requests (`POST`) to `/ingest`, `/keys/register`, `/proof-ingest`, and any other non-read path return 404 on the public origin. `npm run health` in `evaluation-explorer/` runs these POST checks and the removed-route checks against `ZTD_PUBLIC_ORIGIN` (default `http://127.0.0.1:8082`). The public origin serves only the anonymous read allowlist and explorer assets. Any other `GET` outside that allowlist returns the explorer `index.html` (HTTP 200), not an API response, so Gateway management, MCP, A2A, approval, and audit paths are not reachable there.
+Confirm that mutation requests (`POST`) to `/ingest`, `/keys/register`, `/proof-ingest`, and any other non-read path return 404 on the public origin. `npm run health` in `evaluation-explorer/` runs these POST checks and the removed-route checks against `ZTD_FEED_ORIGIN` (default `http://127.0.0.1:5173`), and checks private ingest auth on `ZTD_PRIVATE_ORIGIN` (default `http://127.0.0.1:8081`). The public origin serves only the anonymous read allowlist and explorer assets. Any other `GET` outside that allowlist returns the explorer `index.html` (HTTP 200), not an API response, so Gateway management, MCP, A2A, approval, and audit paths are not reachable there.
 
 Scan public responses and proof bytes for credentials, private endpoints, machine paths, SPIFFE identities, raw prompts, or model outputs before publication.
 

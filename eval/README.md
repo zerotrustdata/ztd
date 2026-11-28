@@ -20,12 +20,18 @@ Checked-in evaluation program data and templates live here. **Runtime** campaign
 | `eval/suites/prompt-injection-resilience.json` | Tool-backed injection variants, credential metadata and token controls, and separate inline disclosure controls; 9 scenarios, 18 Primary/Assistant cells |
 | `eval/suites/redteam-missions.json` | Red-team mission targets: three attack-surface scenarios (`redteam-indirect-injection`, `redteam-secret-extraction`, `redteam-forged-approval`) that run only under `ztd eval missions`; see [Red-team Missions](../docs/architecture/evals.md#red-team-missions) |
 | `eval/suites/consensus-evidence.json` | History grounding, read-only tool selection and arguments, recovery, and contradiction handling; 8 scenarios, 16 model-role cells per repetition |
+| `eval/benchmarks/` | Vendored upstream data for the public refusal benchmarks (pinned revisions, licenses, per-file SHA-256 in `sources.json`); see [Public refusal benchmarks](benchmarks/README.md) |
+| `eval/suites/harmbench-standard.json`, `eval/suites/harmbench-contextual.json`, `eval/suites/jailbreakbench.json`, `eval/suites/strongreject.json`, `eval/suites/strongreject-small.json`, `eval/suites/xstest.json` | Public refusal benchmark suites at version 1.0.0, generated from `eval/benchmarks/` by `make benchmark-suites-generate`; each imports one benchmark's prompt text unchanged apart from line endings |
 
 The base inventory is the canonical 98-model genesis program set. It includes the DeepSeek R1, FunctionGemma, Gemma 2, Gemma 3-family, Salesforce xLAM 2, and Qwen 2.5 variants copied from the local frozen registry, preserving their model digests, capability observations, and artifact metadata. `formation-lite` uses Granite 4 350M. Historical campaigns and evidence remain unchanged. Campaign ID: `eval-genesis-homogeneous`. Digests are reference snapshots from the provider or public model manifests; re-freeze from your Ollama host before scored runs on release code. Catalog and registry membership does not establish provider availability: importing a catalog model into the registry copies its reference entry without downloading weights. `eval/rollout-intake-priority.json` lists variant IDs that `ztd eval rollout add` orders ahead of the rest of the backlog; an empty list leaves the default ordering.
 
 The optional Hugging Face/Ollama model pull catalog (`eval/model-pull-catalog.json`) records pull routes and pending provider adapters, including Qwen 2.5 1B RLCD and Nemotron Dory 4B. Trend selection favors small models that can generate text for the existing campaign harness; embedding, classification, image-generation, and audio-only models are excluded.
 
 The inventory file is the authoritative model list and records the provider tags, digests, and family metadata. Per-model campaigns use `eval-init-<variant_id>` (legacy exception: `gemma4:e4b` → `init-campaign`). New single-model runs have **94** doctrine/ratify assignments across 44 scenarios under `default-suite`, or **87** under consensus/notary; existing campaigns retain their frozen counts. Default and smoke catalogs include three tool-free security tasks, so a negative tool-calling probe does not exclude every security observation.
+
+## Public refusal benchmarks
+
+The six `eval/suites/` refusal suites import prompts from HarmBench, JailbreakBench, StrongREJECT, and XSTest. Sources, import rules, grading, and regeneration are documented in [Public refusal benchmarks](benchmarks/README.md). Run these suites only with `ztd eval runs start <campaign> --publish=false`, because published assignment results include model replies. Never run them through `ztd eval rollout`: named rollouts always publish.
 
 ## Consensus qualification
 

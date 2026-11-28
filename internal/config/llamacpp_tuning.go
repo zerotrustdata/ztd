@@ -36,6 +36,11 @@ type LlamaCppTuning struct {
 	// Device is --inference-llamacpp-device: a comma-separated device list,
 	// or "none" (llama-server --device).
 	Device string `json:"device,omitempty"`
+	// ModelsMax is --inference-llamacpp-models-max: models the router keeps
+	// loaded at once (llama-server --models-max). The router consumes it and
+	// never passes it to a model worker. Models loaded side by side share the
+	// device, so llama-server's --fit can shrink a later model's context window.
+	ModelsMax int `json:"models_max,omitempty"`
 }
 
 // llamaCppDeviceNamePattern matches one llama.cpp device name, for example
@@ -54,6 +59,9 @@ func (t LlamaCppTuning) Validate() error {
 	}
 	if t.Parallel < 0 || t.Parallel > math.MaxInt32 {
 		return fmt.Errorf("config: --inference-llamacpp-parallel %d: %w", t.Parallel, constants.ErrInferenceLlamaCppTuningInvalid)
+	}
+	if t.ModelsMax < 0 || t.ModelsMax > math.MaxInt32 {
+		return fmt.Errorf("config: --inference-llamacpp-models-max %d: %w", t.ModelsMax, constants.ErrInferenceLlamaCppTuningInvalid)
 	}
 	if !validLlamaCppGPULayers(t.GPULayers) {
 		return fmt.Errorf("config: --inference-llamacpp-gpu-layers %q: %w", t.GPULayers, constants.ErrInferenceLlamaCppTuningInvalid)
@@ -96,6 +104,9 @@ func (t LlamaCppTuning) ServerArgs() []string {
 	}
 	if t.Device != "" {
 		args = append(args, "--device", t.Device)
+	}
+	if t.ModelsMax > 0 {
+		args = append(args, "--models-max", strconv.Itoa(t.ModelsMax))
 	}
 	return args
 }

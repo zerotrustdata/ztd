@@ -242,6 +242,7 @@ func TestNewInferenceConfig_TuningFlagsValidateAndRequireManaged(t *testing.T) {
 			{Device: "CUDA0,CUDA1"},
 			{Device: "none"},
 			{Device: "Vulkan0"},
+			{ModelsMax: 1},
 		} {
 			opts := managedOptions()
 			opts.InferenceLlamaCppTuning = tuning
@@ -254,6 +255,7 @@ func TestNewInferenceConfig_TuningFlagsValidateAndRequireManaged(t *testing.T) {
 		for _, tuning := range []config.LlamaCppTuning{
 			{CtxSize: -1},
 			{Parallel: -1},
+			{ModelsMax: -1},
 			{GPULayers: "-1"},
 			{GPULayers: "most"},
 			{GPULayers: "1.5"},
@@ -269,7 +271,7 @@ func TestNewInferenceConfig_TuningFlagsValidateAndRequireManaged(t *testing.T) {
 		}
 	})
 	t.Run("tuning without managed is refused", func(t *testing.T) {
-		for _, tuning := range []config.LlamaCppTuning{{CtxSize: 4096}, {GPULayers: "all"}, {Parallel: 1}, {Device: "CUDA0"}} {
+		for _, tuning := range []config.LlamaCppTuning{{CtxSize: 4096}, {GPULayers: "all"}, {Parallel: 1}, {Device: "CUDA0"}, {ModelsMax: 1}} {
 			_, err := loadInference(t, inferenceCapability, config.LoadOptions{InferenceLlamaCppEndpoint: "http://127.0.0.1:8081", InferenceLlamaCppModelRoot: "/models", InferenceLlamaCppTuning: tuning})
 			require.ErrorIs(t, err, constants.ErrInferenceLlamaCppManagedFlagRequired, "%+v", tuning)
 			_, err = loadInference(t, nil, config.LoadOptions{InferenceLlamaCppTuning: tuning})

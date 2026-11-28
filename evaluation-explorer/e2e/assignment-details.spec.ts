@@ -148,7 +148,7 @@ test('rejects a malicious assignment record before rendering it', async ({ page 
   await page.goto(`/evaluations/${datasetId}/${runId}/assignments/assignment-1`);
   await expect(page.getByText('never render this prompt')).not.toBeVisible();
   await expect(page.getByText('No assignment selected.')).not.toBeVisible();
-  await expect(page.getByText('The public mirror is unreachable. Last accepted data remains visible below.')).toBeVisible();
+  await expect(page.getByText('The evaluation feed is unreachable. Last accepted data remains visible below.')).toBeVisible();
   await expect(page.getByRole('alert')).toContainText('Feed validation errors');
   expectPublicOnly(requests);
 });

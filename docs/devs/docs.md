@@ -15,6 +15,7 @@ owners:
   - internal/services/gateway/docs/
   - internal/tools/constgen/
   - internal/tools/explorercatalog/
+  - internal/tools/benchmarksuites/
   - claude-plugin/
   - evaluation-explorer/src/contract/
   - ztd-adapter/generator/
@@ -142,6 +143,7 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 | Protocol doctrine JSON | `protocol/constants/doctrine/*.json` | `make doctrines-validate` (checks JSON syntax for all doctrine files) |
 | Explorer scenario catalog | `evaluation-explorer/src/content/scenario-catalog.generated.ts`, `internal/tools/explorercatalog/` | `make explorer-catalog-generate`, `make explorer-catalog-check` |
 | Explorer campaign wire enums | `evaluation-explorer/src/contract/proto-enums.generated.ts`, `internal/tools/explorercatalog/` (from the `ztd.eval.v1` enum descriptors) | `make explorer-catalog-generate`, `make explorer-catalog-check` |
+| Public refusal benchmark suites | `eval/suites/{harmbench-standard,harmbench-contextual,jailbreakbench,strongreject,strongreject-small,xstest}.json`, `internal/tools/benchmarksuites/`, `eval/benchmarks/sources.json` | `make benchmark-suites-generate`, `make benchmark-suites-check` |
 | Observe frontend contract pack | `ztd-adapter/contract-pack/`, `ztd-adapter/generator/gen-contract-pack.mjs` | `npm run gen:contract-pack` and `npm run gen:contract-pack:check` from `ztd-adapter/` |
 | Third-party license notices | `THIRD_PARTY_NOTICES.md` | `make third-party-notices-check` |
 | Claude Code plugin | `claude-plugin/` | `make claude-plugin-test` |
@@ -279,6 +281,7 @@ This catalog provides the authoritative inventory of all first-party documentati
 - [Evaluation Explorer Contract](../../evaluation-explorer/src/contract/CONTRACT.md): Browser view contract, canonical schema validators, and release provenance rules.
 - [Criterion Judge Calibration](../../eval/judge-calibration/README.md): Recorded diagnostic cases and controlled judge comparison procedure.
 - [Evaluation Campaign README](../../eval/README.md): Evaluation campaign data layout, fixtures, and directory conventions.
+- [Public Refusal Benchmarks](../../eval/benchmarks/README.md): Vendored pinned sources and licenses for the public refusal benchmark suites, import and grading rules, run-unpublished procedure, and regeneration.
 - [Frontend Adapter Contract Pack](../../ztd-adapter/contract-pack/README.md): Audited frontend adapter contract pack reference and integration guide.
 - [Frontend Contract Pack Builder Prompt](../../ztd-adapter/contract-pack/builder-prompt.md): AI prompt specification for generating conforming observe frontends.
 - [Public Spectator Contract Pack](../../ztd-adapter/contract-pack/public/README.md): Public spectator boundary contract specification for mirror clients.
@@ -443,6 +446,10 @@ make doctrines-validate
 # Evaluation Explorer scenario catalog sync
 make explorer-catalog-generate
 make explorer-catalog-check
+
+# Public refusal benchmark suites
+make benchmark-suites-generate
+make benchmark-suites-check
 
 # Observe frontend contract pack regeneration
 npm run gen:contract-pack --prefix ztd-adapter

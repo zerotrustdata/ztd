@@ -628,7 +628,7 @@ export class EvalStore {
       freshness: 'source_offline',
       highWaterSequence: 0,
       lastAcceptedAt: undefined,
-      message: 'Using explicit design-preview data. The public mirror is not connected.',
+      message: 'Using explicit design-preview data. The evaluation feed is not connected.',
     };
     for (const record of snapshotRecords) {
       this.indexRecord(state, record);

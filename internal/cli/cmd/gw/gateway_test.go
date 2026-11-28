@@ -111,7 +111,7 @@ func TestReExecArgsMatchStartCmdFlags(t *testing.T) {
 			InferenceLlamaCppManaged:             true,
 			InferenceLlamaCppServerBin:           "/opt/llama/llama-server",
 			InferenceLlamaCppPort:                18080,
-			InferenceLlamaCppTuning:              coreconfig.LlamaCppTuning{CtxSize: 65536, GPULayers: "all", Parallel: 1, Device: "CUDA0"},
+			InferenceLlamaCppTuning:              coreconfig.LlamaCppTuning{CtxSize: 65536, GPULayers: "all", Parallel: 1, Device: "CUDA0", ModelsMax: 1},
 			ProvenanceOperatorModelStorageFormat: "llamacpp",
 
 			Posture:                           constants.Posture("doctrine"),
@@ -136,6 +136,7 @@ func TestReExecArgsMatchStartCmdFlags(t *testing.T) {
 			AllowedOrigins:                    []string{"https://lovable.dev"},
 			DoctrineDir:                       "/etc/ztd/doctrine",
 			PublicSpectatorEnabled:            true,
+			PublicMirrorDisabled:              true,
 			PublicSpectatorPrivateAddr:        "127.0.0.1:8081",
 			PublicSpectatorPublicAddr:         "127.0.0.1:8082",
 			PublicSpectatorAllowContainerBind: true,
@@ -215,12 +216,12 @@ func TestReExecArgs_ManagedLlamaCppFlagsRoundTrip(t *testing.T) {
 	args, err = pm.BuildReExecArgs(platform.OperatorStartOptions{GatewayConfig: withPort})
 	require.NoError(t, err)
 	assert.Contains(t, strings.Join(args, " "), "--inference-llamacpp-port 18080")
-	for _, flag := range []string{"--inference-llamacpp-ctx-size", "--inference-llamacpp-gpu-layers", "--inference-llamacpp-parallel", "--inference-llamacpp-device"} {
+	for _, flag := range []string{"--inference-llamacpp-ctx-size", "--inference-llamacpp-gpu-layers", "--inference-llamacpp-parallel", "--inference-llamacpp-device", "--inference-llamacpp-models-max"} {
 		assert.NotContains(t, strings.Join(args, " "), flag, "unset tuning is not forwarded")
 	}
 
 	tuned := base
-	tuned.InferenceLlamaCppTuning = coreconfig.LlamaCppTuning{CtxSize: 65536, GPULayers: "all", Parallel: 1, Device: "CUDA0,CUDA1"}
+	tuned.InferenceLlamaCppTuning = coreconfig.LlamaCppTuning{CtxSize: 65536, GPULayers: "all", Parallel: 1, Device: "CUDA0,CUDA1", ModelsMax: 1}
 	args, err = pm.BuildReExecArgs(platform.OperatorStartOptions{GatewayConfig: tuned})
 	require.NoError(t, err)
 	joined = strings.Join(args, " ")
@@ -228,6 +229,7 @@ func TestReExecArgs_ManagedLlamaCppFlagsRoundTrip(t *testing.T) {
 	assert.Contains(t, joined, "--inference-llamacpp-gpu-layers all")
 	assert.Contains(t, joined, "--inference-llamacpp-parallel 1")
 	assert.Contains(t, joined, "--inference-llamacpp-device CUDA0,CUDA1")
+	assert.Contains(t, joined, "--inference-llamacpp-models-max 1")
 
 	unmanaged := base
 	unmanaged.InferenceLlamaCppManaged = false

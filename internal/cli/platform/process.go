@@ -371,6 +371,9 @@ func (pm *ProcessManager) BuildReExecArgs(opts OperatorStartOptions) ([]string, 
 	// Boolean flags have an implicit true value; a separate "false" token
 	// becomes a positional argument instead of disabling the listeners.
 	args = append(args, "--public-spectator="+strconv.FormatBool(opts.PublicSpectatorEnabled))
+	if opts.PublicMirrorDisabled {
+		args = append(args, "--public-mirror=false")
+	}
 	if opts.PublicSpectatorPrivateAddr != "" {
 		args = append(args, "--public-spectator-private-listen", opts.PublicSpectatorPrivateAddr)
 	}
@@ -721,22 +724,24 @@ type spectatorListenerPort struct {
 }
 
 // spectatorListenerPorts resolves the ports of the public spectator listeners:
-// the mirror ingest, the mirror read, and the dedicated evaluation explorer
-// (default 5173). It returns none when the spectator is disabled. A malformed
-// listen address is rejected here, before any socket is probed.
+// the mirror ingest, the dedicated evaluation explorer (default 5173), and the
+// public mirror read listener unless the public mirror is disabled. It returns
+// none when the spectator is disabled. A malformed listen address is rejected
+// here, before any socket is probed.
 func spectatorListenerPorts(cfg serve.GatewayConfig) ([]spectatorListenerPort, error) {
 	if !cfg.PublicSpectatorEnabled {
 		return nil, nil
 	}
-	listeners := []struct {
+	type listenerSpec struct {
 		addr        string
 		defaultPort int
 		name        string
-	}{
-		{cfg.PublicSpectatorPrivateAddr, constants.PublicSpectatorPrivatePort, "public spectator ingest"},
-		{cfg.PublicSpectatorPublicAddr, constants.PublicSpectatorPublicPort, "public spectator"},
-		{cfg.EvalExplorerAddr, constants.EvalExplorerDefaultPort, "evaluation explorer"},
 	}
+	listeners := []listenerSpec{{cfg.PublicSpectatorPrivateAddr, constants.PublicSpectatorPrivatePort, "public spectator ingest"}}
+	if !cfg.PublicMirrorDisabled {
+		listeners = append(listeners, listenerSpec{cfg.PublicSpectatorPublicAddr, constants.PublicSpectatorPublicPort, "public spectator"})
+	}
+	listeners = append(listeners, listenerSpec{cfg.EvalExplorerAddr, constants.EvalExplorerDefaultPort, "evaluation explorer"})
 	ports := make([]spectatorListenerPort, 0, len(listeners))
 	for _, l := range listeners {
 		port := l.defaultPort

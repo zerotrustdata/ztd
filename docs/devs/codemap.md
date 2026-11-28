@@ -469,6 +469,7 @@ Go module and packaging rules are governed by `INV-ENV-01` and [Developer Guidel
 | `make proto-generate` | Go and TypeScript binding refresh: `proto-go` and `proto-node` (`INV-PROTO-01`). |
 | `make constants-generate`, `make constants-check` | `internal/tools/constgen` write and verify. |
 | `make explorer-catalog-generate`, `make explorer-catalog-check` | `evaluation-explorer/src/content/scenario-catalog.generated.ts` generation and verification via `internal/tools/explorercatalog`. |
+| `make benchmark-suites-generate`, `make benchmark-suites-check` | `eval/suites/` public refusal benchmark suite generation and verification via `internal/tools/benchmarksuites` from `eval/benchmarks/`. |
 | `make lint` | `vulncheck`, `doctrines-validate`, a guard that rejects empty-dir `os.MkdirTemp` and `os.CreateTemp` calls under `cmd`, `internal`, and `test` (`INV-FS-11`), then `golangci-lint run`. |
 | `make test`, `make test-unit`, `make test-integration` | Platform tiers. `make test` runs `test-quality`, `test-platform`, and `test-components`. |
 | `make console-test`, `make website-test` | Console and website checks. |

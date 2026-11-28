@@ -22,10 +22,11 @@ const (
 	FlagInferenceLlamaCppGPULayers = "inference-llamacpp-gpu-layers"
 	FlagInferenceLlamaCppParallel  = "inference-llamacpp-parallel"
 	FlagInferenceLlamaCppDevice    = "inference-llamacpp-device"
+	FlagInferenceLlamaCppModelsMax = "inference-llamacpp-models-max"
 )
 
 // LlamaCppTuningFlags lists the tuning flag names in registration order.
-var LlamaCppTuningFlags = []string{FlagInferenceLlamaCppCtxSize, FlagInferenceLlamaCppGPULayers, FlagInferenceLlamaCppParallel, FlagInferenceLlamaCppDevice}
+var LlamaCppTuningFlags = []string{FlagInferenceLlamaCppCtxSize, FlagInferenceLlamaCppGPULayers, FlagInferenceLlamaCppParallel, FlagInferenceLlamaCppDevice, FlagInferenceLlamaCppModelsMax}
 
 // RegisterLlamaCppTuningFlags registers the managed llama.cpp tuning flags
 // into t. Every flag is unset by default, which keeps llama-server's own
@@ -35,6 +36,7 @@ func RegisterLlamaCppTuningFlags(flags *pflag.FlagSet, t *config.LlamaCppTuning)
 	flags.StringVar(&t.GPULayers, FlagInferenceLlamaCppGPULayers, "", "Layers offloaded to the GPU on the managed router: auto, all, or a count (llama-server --gpu-layers; default: llama-server's)")
 	flags.IntVar(&t.Parallel, FlagInferenceLlamaCppParallel, 0, "Server slots per model on the managed router (llama-server --parallel; default: llama-server's)")
 	flags.StringVar(&t.Device, FlagInferenceLlamaCppDevice, "", "Comma-separated offload devices for the managed router, or none (llama-server --device; default: llama-server's)")
+	flags.IntVar(&t.ModelsMax, FlagInferenceLlamaCppModelsMax, 0, "Models the managed router keeps loaded at once; 1 gives each model the whole device (llama-server --models-max; default: llama-server's)")
 }
 
 // LlamaCppTuningArgs returns the ztd argv that reproduces t: one flag per set
@@ -52,6 +54,9 @@ func LlamaCppTuningArgs(t config.LlamaCppTuning) []string {
 	}
 	if t.Device != "" {
 		args = append(args, "--"+FlagInferenceLlamaCppDevice, t.Device)
+	}
+	if t.ModelsMax != 0 {
+		args = append(args, "--"+FlagInferenceLlamaCppModelsMax, strconv.Itoa(t.ModelsMax))
 	}
 	return args
 }

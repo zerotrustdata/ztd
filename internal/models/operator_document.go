@@ -130,6 +130,7 @@ func LlamaCppTuningToProto(tuning config.LlamaCppTuning) *operatorv1.LlamaCppTun
 		GpuLayers: tuning.GPULayers,
 		Parallel:  int32(tuning.Parallel), //nolint:gosec // config validates the range
 		Device:    tuning.Device,
+		ModelsMax: int32(tuning.ModelsMax), //nolint:gosec // config validates the range
 	}
 }
 

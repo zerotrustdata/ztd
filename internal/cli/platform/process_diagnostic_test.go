@@ -66,6 +66,15 @@ func TestSpectatorListenerPorts_IncludesEvaluationExplorer(t *testing.T) {
 	assert.Equal(t, 5999, ports[2].port, "a custom --eval-explorer-listen port must be the one probed")
 }
 
+func TestSpectatorListenerPorts_PublicMirrorDisabledSkipsPublicListener(t *testing.T) {
+	ports, err := spectatorListenerPorts(serve.GatewayConfig{PublicSpectatorEnabled: true, PublicMirrorDisabled: true})
+	require.NoError(t, err)
+	assert.Equal(t, []spectatorListenerPort{
+		{name: "public spectator ingest", port: constants.PublicSpectatorPrivatePort},
+		{name: "evaluation explorer", port: constants.EvalExplorerDefaultPort},
+	}, ports, "a local-only feed never probes the public mirror port")
+}
+
 func TestSpectatorListenerPorts_DisabledAndMalformed(t *testing.T) {
 	ports, err := spectatorListenerPorts(serve.GatewayConfig{EvalExplorerAddr: "127.0.0.1:5999"})
 	require.NoError(t, err)

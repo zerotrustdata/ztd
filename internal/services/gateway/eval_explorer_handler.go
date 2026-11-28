@@ -24,12 +24,13 @@ import (
 
 const evalExplorerRelativeRoot = "evaluation-explorer/dist"
 
-// NewEvalExplorerHandler serves the evaluation explorer SPA with a runtime.json
-// that points at the public mirror origin exposed to browsers. When
-// dedicatedPort is true the explorer is served from a separate listener
-// (for example :5173) and runtime.json always references the configured
-// mirror origin instead of the explorer request origin.
-func NewEvalExplorerHandler(rootOverride, mirrorOrigin string, dedicatedPort bool) (http.Handler, error) {
+// NewEvalExplorerHandler serves the evaluation explorer SPA. The listener that
+// mounts it also serves the feed's read routes (combinePublicSpectatorHandler),
+// so runtime.json names the origin the browser reached: the explorer reads its
+// feed from the listener that served it. configuredOrigin replaces that origin
+// only for a request whose host and port match it, as a tunnel fronting the
+// listener presents; empty means the request origin always.
+func NewEvalExplorerHandler(rootOverride, configuredOrigin string) (http.Handler, error) {
 	contentFS, err := resolveEvalExplorerFS(rootOverride)
 	if err != nil {
 		return nil, err
@@ -37,12 +38,9 @@ func NewEvalExplorerHandler(rootOverride, mirrorOrigin string, dedicatedPort boo
 	if _, err := fs.Stat(contentFS, "index.html"); err != nil {
 		return nil, fmt.Errorf("evaluation explorer: missing index.html: %w", err)
 	}
-	if strings.TrimSpace(mirrorOrigin) == "" {
-		mirrorOrigin = fmt.Sprintf("http://127.0.0.1:%d", constants.PublicSpectatorPublicPort)
-	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/runtime.json" || strings.HasSuffix(r.URL.Path, "/runtime.json") {
-			writeEvalExplorerRuntime(w, r, mirrorOrigin, dedicatedPort)
+			writeEvalExplorerRuntime(w, r, configuredOrigin)
 			return
 		}
 		path := strings.TrimPrefix(r.URL.Path, "/")
@@ -84,8 +82,9 @@ func setEvalExplorerSecurityHeaders(w http.ResponseWriter, name string) {
 	}
 }
 
-// combinePublicSpectatorHandler serves anonymous mirror reads and the evaluation
-// explorer SPA from one public origin.
+// combinePublicSpectatorHandler serves the feed's anonymous reads and the
+// evaluation explorer SPA from one origin. Both the local explorer listener and
+// the public mirror listener mount it.
 func combinePublicSpectatorHandler(mirrorPublic, explorer http.Handler) http.Handler {
 	if mirrorPublic == nil {
 		return explorer
@@ -185,30 +184,24 @@ func publicMirrorURL(listenAddress string) string {
 	return fmt.Sprintf("http://%s:%s", host, port)
 }
 
-func writeEvalExplorerRuntime(w http.ResponseWriter, r *http.Request, configuredOrigin string, dedicatedPort bool) {
-	var mirrorOrigin string
-	if !dedicatedPort {
-		mirrorOrigin = resolveRequestMirrorOrigin(r, configuredOrigin)
-	} else {
-		mirrorOrigin = fallbackMirrorOrigin(configuredOrigin)
-	}
+func writeEvalExplorerRuntime(w http.ResponseWriter, r *http.Request, configuredOrigin string) {
 	payload := map[string]string{
 		"schema_version": "1.0.0",
-		"mirror_origin":  mirrorOrigin,
+		"mirror_origin":  resolveRequestMirrorOrigin(r, configuredOrigin),
 	}
 	setEvalExplorerSecurityHeaders(w, "runtime.json")
 	w.Header().Set(constants.HeaderContentType, constants.HeaderValueApplicationJSON)
 	_ = json.NewEncoder(w).Encode(payload)
 }
 
-// resolveRequestMirrorOrigin returns the mirror API origin the browser should
-// call. Loopback and same-host requests use the request origin so local
-// http://127.0.0.1:8082 works while https://opendevops.ai still resolves
-// through the tunnel with the configured public base URL.
+// resolveRequestMirrorOrigin returns the feed origin the browser should call:
+// the origin it reached. Loopback requests always use it, so the local explorer
+// on http://127.0.0.1:5173 reads its own listener, while https://opendevops.ai
+// still resolves through the tunnel with the configured public base URL.
 func resolveRequestMirrorOrigin(r *http.Request, configuredOrigin string) string {
 	configuredOrigin = strings.TrimRight(strings.TrimSpace(configuredOrigin), "/")
 	if r == nil {
-		return fallbackMirrorOrigin(configuredOrigin)
+		return configuredOrigin
 	}
 	requestOrigin := requestOriginURL(r)
 	if isLoopbackRequestHost(r.Host) {
@@ -253,13 +246,6 @@ func requestPort(r *http.Request) string {
 		return ""
 	}
 	return port
-}
-
-func fallbackMirrorOrigin(configuredOrigin string) string {
-	if configuredOrigin != "" {
-		return configuredOrigin
-	}
-	return fmt.Sprintf("http://127.0.0.1:%d", constants.PublicSpectatorPublicPort)
 }
 
 func requestOriginURL(r *http.Request) string {

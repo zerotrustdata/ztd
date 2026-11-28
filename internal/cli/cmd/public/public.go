@@ -956,7 +956,7 @@ func publicStatusCmdWithConfig(configLoader publicConfigLoader, fileSvcFactory p
 			return err
 		},
 	}
-	cmd.Flags().StringVar(&mirrorOrigin, "mirror-origin", "", "Override the public mirror read origin (default: derived from --endpoint or http://127.0.0.1:8082)")
+	cmd.Flags().StringVar(&mirrorOrigin, "mirror-origin", "", fmt.Sprintf("Override the feed read origin (default: the public mirror of a remote --endpoint, else the local evaluation explorer http://127.0.0.1:%d)", constants.EvalExplorerDefaultPort))
 	return cmd
 }
 

@@ -1,4 +1,4 @@
-// Publish a deterministic scripted live evaluation through the real mirror
+// Publish a deterministic scripted live evaluation through the real feed
 // at a configurable speed. This is the Checkpoint A scripted live producer:
 // it emits typed live event records generated from
 // the checked-in fixtures, and sends them through `ztd public publish` +
@@ -19,8 +19,9 @@
 //   --once       publish the projections and all events without delays
 //   --run-tag    identity suffix for this run (default: current timestamp)
 //
-// Requires the gateway-owned mirror (`./ztd gw start --public-spectator`);
-// the script exits if its public port is not listening.
+// Requires the Gateway's evaluation explorer listener (`./ztd gw start`), which
+// serves the feed; the script exits if ZTD_FEED_PORT (default 5173) is not
+// listening. The public mirror is not required.
 
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, existsSync, rmSync, writeFileSync } from 'node:fs';
@@ -32,7 +33,7 @@ import { fixturePublishLines } from './fixture-lines.mjs';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const projectRoot = resolve(__dirname, '..');
 
-const PUBLIC_PORT = process.env.ZTD_PUBLIC_PORT ?? '8082';
+const FEED_PORT = process.env.ZTD_FEED_PORT ?? '5173';
 const LIVE_DATASET_PREFIX = 'ds-live-demo-';
 const LIVE_RUN_PREFIX = 'run-live-demo';
 
@@ -68,8 +69,8 @@ function checkPort(port) {
 }
 
 function requireGatewayOwnedMirror() {
-  if (!checkPort(PUBLIC_PORT)) {
-    throw new Error(`gateway-owned public mirror is not listening on port ${PUBLIC_PORT}; start ztd-gateway with --public-spectator`);
+  if (!checkPort(FEED_PORT)) {
+    throw new Error(`Gateway evaluation explorer is not listening on port ${FEED_PORT}; start the Gateway with ./ztd gw start`);
   }
 }
 

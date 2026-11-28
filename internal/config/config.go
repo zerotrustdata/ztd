@@ -145,12 +145,15 @@ type GatewayConfig struct {
 	// Empty means hardcoded MITRE patterns only.
 	DoctrineDir string
 
-	// PublicSpectatorEnabled starts the in-process public mirror and evaluation
-	// explorer static host when the gateway boots.
+	// PublicSpectatorEnabled starts the in-process evaluation feed and its
+	// evaluation explorer listener when the gateway boots.
 	PublicSpectatorEnabled bool
+	// PublicMirrorDisabled keeps the evaluation feed local: no anonymous public
+	// read listener and no bucket publisher start.
+	PublicMirrorDisabled bool
 	// PublicSpectatorPrivateAddr is the authenticated mirror ingest listener.
 	PublicSpectatorPrivateAddr string
-	// PublicSpectatorPublicAddr is the anonymous mirror read/SSE listener.
+	// PublicSpectatorPublicAddr is the anonymous public mirror read listener.
 	PublicSpectatorPublicAddr string
 	// PublicSpectatorAllowContainerBind permits the mirror and explorer listeners
 	// to bind 0.0.0.0 inside a container network.

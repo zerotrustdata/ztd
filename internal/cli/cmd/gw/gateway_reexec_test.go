@@ -26,11 +26,14 @@ func TestGatewayReExecArgs_PreserveSpectatorAndFollowingFlags(t *testing.T) {
 			name = "enabled"
 		}
 		t.Run(name, func(t *testing.T) {
+			// The public mirror is off whenever the spectator is on, so both
+			// booleans are checked in each direction.
 			cfg := serve.GatewayConfig{
 				Posture:                    constants.PostureDoctrine,
 				HTTPPort:                   18080,
 				HTTPSPort:                  18443,
 				PublicSpectatorEnabled:     enabled,
+				PublicMirrorDisabled:       enabled,
 				PublicSpectatorPrivateAddr: "127.0.0.1:18081",
 				EvalExplorerAddr:           "127.0.0.1:15173",
 			}
@@ -47,6 +50,9 @@ func TestGatewayReExecArgs_PreserveSpectatorAndFollowingFlags(t *testing.T) {
 			spectator, err := cmd.Flags().GetBool("public-spectator")
 			require.NoError(t, err)
 			assert.Equal(t, enabled, spectator)
+			publicMirror, err := cmd.Flags().GetBool("public-mirror")
+			require.NoError(t, err)
+			assert.Equal(t, !enabled, publicMirror, "--public-mirror must survive background re-execution")
 			for flag, want := range map[string]string{
 				"public-spectator-private-listen": cfg.PublicSpectatorPrivateAddr,
 				"eval-explorer-listen":            cfg.EvalExplorerAddr,

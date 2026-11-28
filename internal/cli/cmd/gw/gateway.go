@@ -95,6 +95,7 @@ type GatewayFlags struct {
 
 	ListenHost                        string
 	PublicSpectatorEnabled            bool
+	PublicMirrorEnabled               bool
 	PublicSpectatorPrivateAddr        string
 	PublicSpectatorPublicAddr         string
 	PublicSpectatorAllowContainerBind bool
@@ -144,7 +145,8 @@ func addGatewayFlags(cmd *cobra.Command, f *GatewayFlags) {
 	cmd.Flags().StringVar(&f.PublicBaseURL, "public-base-url", "", "Public base URL for approval links and host validation (e.g., https://demo.zerotrustdata.io)")
 	cmd.Flags().StringArrayVar(&f.AllowedOrigins, "cors-origin", nil, "Allowed CORS origin for cross-origin browser access (repeatable, e.g. https://lovable.dev)")
 	cmd.Flags().StringVar(&f.DoctrineDir, "doctrine-dir", "", "Directory containing doctrine JSON files for L1 threat detection (default: hardcoded MITRE patterns only)")
-	cmd.Flags().BoolVar(&f.PublicSpectatorEnabled, "public-spectator", true, "Start the in-process public mirror and evaluation explorer listeners")
+	cmd.Flags().BoolVar(&f.PublicSpectatorEnabled, "public-spectator", true, "Start the in-process evaluation feed and its evaluation explorer listener (false starts no feed listener)")
+	cmd.Flags().BoolVar(&f.PublicMirrorEnabled, "public-mirror", true, "Mirror the evaluation feed to the anonymous public read listener and the configured bucket; false keeps the feed local to the evaluation explorer listener")
 	cmd.Flags().StringVar(&f.PublicSpectatorPrivateAddr, "public-spectator-private-listen", "", fmt.Sprintf("Loopback address for authenticated public mirror ingest (default: 127.0.0.1:%d)", constants.PublicSpectatorPrivatePort))
 	cmd.Flags().StringVar(&f.PublicSpectatorPublicAddr, "public-spectator-public-listen", "", fmt.Sprintf("Loopback address for anonymous public mirror reads (default: 127.0.0.1:%d)", constants.PublicSpectatorPublicPort))
 	cmd.Flags().BoolVar(&f.PublicSpectatorAllowContainerBind, "public-spectator-allow-container-bind", false, "Allow the public mirror read and evaluation explorer listeners to bind 0.0.0.0 for container or direct cloud VM ingress (private ingest always remains loopback-only)")
@@ -239,6 +241,7 @@ func gatewayFlagsToServeConfig(f GatewayFlags) serve.GatewayConfig {
 		AllowedOrigins:                       f.AllowedOrigins,
 		DoctrineDir:                          f.DoctrineDir,
 		PublicSpectatorEnabled:               f.PublicSpectatorEnabled,
+		PublicMirrorDisabled:                 !f.PublicMirrorEnabled,
 		PublicSpectatorPrivateAddr:           f.PublicSpectatorPrivateAddr,
 		PublicSpectatorPublicAddr:            f.PublicSpectatorPublicAddr,
 		PublicSpectatorAllowContainerBind:    f.PublicSpectatorAllowContainerBind,

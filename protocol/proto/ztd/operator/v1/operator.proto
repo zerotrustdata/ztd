@@ -458,7 +458,8 @@ message OperatorRuntimeConfig {
   // router's loopback URL and carries --inference-llamacpp-port.
   bool inference_llamacpp_managed = 28;
   // The managed router's llama-server tuning (--inference-llamacpp-ctx-size,
-  // -gpu-layers, -parallel, -device). Unset when no tuning flag is set.
+  // -gpu-layers, -parallel, -device, -models-max). Unset when no tuning flag
+  // is set.
   LlamaCppTuning inference_llamacpp_tuning = 29;
 }
 
@@ -474,6 +475,9 @@ message LlamaCppTuning {
   int32 parallel = 3;
   // llama-server --device: comma-separated offload devices, or none.
   string device = 4;
+  // llama-server --models-max: models the router keeps loaded at once. The
+  // router consumes it and never passes it to a model worker.
+  int32 models_max = 5;
 }
 
 // OperatorDocument is the canonical Operator record. The Gateway owns and
