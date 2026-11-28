@@ -28,6 +28,8 @@ func WriteCampaignMirrorRestoreProgress(w io.Writer, progress evaluation.Campaig
 		_, _ = fmt.Fprintf(w, "%s already present\n", prefix)
 	case evaluation.CampaignMirrorReconcileIneligible:
 		_, _ = fmt.Fprintf(w, "%s skipped (campaign is unfinished or lacks passing verification)\n", prefix)
+	case evaluation.CampaignMirrorReconcileRetired:
+		_, _ = fmt.Fprintf(w, "%s skipped (evidence sealed under a retired agent trace schema)\n", prefix)
 	case evaluation.CampaignMirrorReconcileHostAbsent:
 		_, _ = fmt.Fprintf(w, "%s skipped (host artifacts absent)\n", prefix)
 	case evaluation.CampaignMirrorReconcileMissing:
@@ -72,6 +74,9 @@ func WriteCampaignMirrorRestoreQueueResult(stdout, stderr io.Writer, result *eva
 
 	if ineligible := len(result.IneligibleRunIDs); ineligible > 0 {
 		_, _ = fmt.Fprintf(stdout, "Skipped %d campaign run(s) that are unfinished or lack passing verification.\n", ineligible)
+	}
+	if retired := len(result.RetiredRunIDs); retired > 0 {
+		_, _ = fmt.Fprintf(stdout, "Skipped %d campaign run(s) sealed under a retired evidence schema; this release republishes only current-schema evidence.\n", retired)
 	}
 	if hostAbsent > 0 {
 		writeHostAbsentMirrorNote(stdout, result.HostAbsentRunIDs)

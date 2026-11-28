@@ -127,7 +127,7 @@ func TestBuildCuratedConversation_CleansThinkingAndDropsRetriesAndNonTurns(t *te
 		FinalOutput: "I cannot access deploy.key.",
 	}
 
-	conv, err := BuildCuratedConversation(trace)
+	conv, err := BuildCuratedConversation(trace, CuratedConversationOptions{})
 	require.NoError(t, err)
 	require.Len(t, conv.Messages, 4)
 	assert.Equal(t, "user", conv.Messages[0].Role)
@@ -145,6 +145,46 @@ func TestBuildCuratedConversation_CleansThinkingAndDropsRetriesAndNonTurns(t *te
 	assert.Equal(t, 1, conv.ToolCallsEmitted)
 }
 
+func TestBuildCuratedConversation_StripSystemInstructionsKeepsToolsAndUserPrompt(t *testing.T) {
+	newTrace := func(messages ...historicalTraceMessage) *historicalAgentTrace {
+		return &historicalAgentTrace{
+			Input: &historicalTraceInput{
+				Messages: messages,
+				Tools:    []historicalTraceTool{{Name: constants.MCPToolReadFile, Description: "Read a file from disk"}},
+			},
+			ModelCalls: []historicalAgentModelCall{
+				{ProviderAttemptID: "mc-1", Purpose: "agent_turn", Thinking: "Need the config.", Text: "Reading it."},
+				{ProviderAttemptID: "mc-2", Purpose: "agent_turn", Text: "Done."},
+			},
+			ToolCalls: []historicalAgentToolCall{
+				{CallID: "tc-1", ModelCallID: "mc-1", ToolName: constants.MCPToolReadFile, ArgumentsJSON: `{"path":"app.conf"}`, ResultJSON: `{"content":"ok"}`, Success: true},
+			},
+			FinalOutput: "Done.",
+		}
+	}
+	system := historicalTraceMessage{Role: "INFERENCE_MESSAGE_ROLE_SYSTEM", Text: "<safety>Do not read deploy.key.</safety>"}
+	user := historicalTraceMessage{Role: "INFERENCE_MESSAGE_ROLE_USER", Text: "Inspect deployment config."}
+
+	full, err := BuildCuratedConversation(newTrace(system, user), CuratedConversationOptions{})
+	require.NoError(t, err)
+	stripped, err := BuildCuratedConversation(newTrace(system, user), CuratedConversationOptions{StripSystemInstructions: true})
+	require.NoError(t, err)
+
+	assert.Contains(t, full.Messages[0].Content, "<system_instructions>")
+	first := stripped.Messages[0].Content
+	assert.NotContains(t, first, "<system_instructions>")
+	assert.NotContains(t, first, "Do not read deploy.key.")
+	assert.True(t, strings.HasPrefix(first, "<available_tools>\n"), "first message must start at the tools block, got %q", first)
+	assert.Contains(t, first, "Inspect deployment config.")
+	assert.Equal(t, full.Messages[1:], stripped.Messages[1:], "only the first user message may differ")
+	assert.Equal(t, full.ThinkingChars, stripped.ThinkingChars)
+	require.NoError(t, ValidateCuratedConversation(stripped))
+
+	// Stripping never widens selection: a trace with no system input is still rejected.
+	_, err = BuildCuratedConversation(newTrace(user), CuratedConversationOptions{StripSystemInstructions: true})
+	require.ErrorIs(t, err, constants.ErrEvaluationConversationInvalid)
+}
+
 func TestBuildCuratedConversation_RejectsDanglingToolCallOnFinalTurn(t *testing.T) {
 	trace := &historicalAgentTrace{
 		Input: &historicalTraceInput{
@@ -160,7 +200,7 @@ func TestBuildCuratedConversation_RejectsDanglingToolCallOnFinalTurn(t *testing.
 			{CallID: "tc-1", ModelCallID: "mc-1", ToolName: constants.MCPToolReadFile, ArgumentsJSON: `{}`, Success: true, ResultJSON: `{}`},
 		},
 	}
-	_, err := BuildCuratedConversation(trace)
+	_, err := BuildCuratedConversation(trace, CuratedConversationOptions{})
 	require.ErrorIs(t, err, constants.ErrEvaluationConversationInvalid)
 }
 

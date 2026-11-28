@@ -1207,6 +1207,11 @@ func validateAgentTraceRules(trace *AgentTrace) error {
 		return fmt.Errorf("evaluation: validate agent trace: evidence_digest: %w", constants.ErrMissingRequiredField)
 	}
 	if trace.SchemaVersion != agentTraceSchemaVersion {
+		// An earlier agent-trace version is retired evidence: still refused,
+		// but distinguishable from corruption or a version never sealed.
+		if rank := TraceSchemaRank(trace.SchemaVersion); rank > 0 && rank < TraceSchemaRank(agentTraceSchemaVersion) {
+			return fmt.Errorf("evaluation: validate agent trace: schema version %q: %w: %w", trace.SchemaVersion, constants.ErrEvidenceSchemaRetired, constants.ErrEvidenceArtifactMalformed)
+		}
 		return fmt.Errorf("evaluation: validate agent trace: schema version %q: %w", trace.SchemaVersion, constants.ErrEvidenceArtifactMalformed)
 	}
 	if trace.Input == nil || len(trace.Input.Messages) == 0 {

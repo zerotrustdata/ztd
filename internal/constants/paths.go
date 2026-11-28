@@ -780,6 +780,9 @@ const (
 	EvaluationTrainingSetJSONLFilename            = "train.jsonl"
 	EvaluationTrainingManifestFilename            = "training.json"
 	EvaluationTrainingAdapterDirname              = "adapter"
+	EvaluationTrainingBaseConfigDirname           = "base"
+	EvaluationTrainingAdapterGGUFFilename         = "adapter.gguf"
+	EvaluationLoRATrainerRelPath                  = "scripts/lora.py"
 	ConformanceRecordFilename                     = "conformance-record.json" // canonical protojson
 	ConformanceRecordDigestFilename               = "conformance-record.sha256"
 	ConformanceVerdictSetFilename                 = "conformance-verdicts.json" // canonical protojson

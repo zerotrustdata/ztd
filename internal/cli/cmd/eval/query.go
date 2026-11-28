@@ -125,6 +125,7 @@ type queryCLIFlags struct {
 	fillCap             int
 	groupBySpec         string
 	columnsSpec         string
+	stripSystem         bool
 	format              string
 	limit               int
 	offset              int
@@ -153,7 +154,13 @@ Built-in presets encode common curation workflows while allowing any flag to ove
   thinking-traces      Select completed traces with recorded chain-of-thought.
 
 When --output-dir is set (must be outside .ztd/), writes conversations.jsonl
-(when conversations are included), manifest.jsonl, manifest.csv, and summary.json.`,
+(when conversations are included), manifest.jsonl, manifest.csv, and summary.json.
+
+Each conversation's first user message opens with the <system_instructions>
+block the model was run under, which repeats across every row. Pass
+--strip-system-instructions to omit that block from exported conversations; the
+<available_tools> block and the user prompt stay, and record selection does not
+change.`,
 		Example: `  # Aggregate pass rate and thinking stats by scenario and model, sorted by count then pass rate
   ztd eval query --archived --group-by scenario,model --sort count:desc,pass_rate:asc
 
@@ -162,6 +169,9 @@ When --output-dir is set (must be outside .ztd/), writes conversations.jsonl
 
   # Curate top 300 security-guideline violation conversations and export a dataset bundle
   ztd eval query --preset security-violations --archived --output-dir ./datasets/security-top300
+
+  # Export the same dataset without the repeated system instructions block
+  ztd eval query --preset security-violations --archived --strip-system-instructions --output-dir ./datasets/security-top300
 
   # Override preset parameters (e.g. target 500 traces for qwen models only)
   ztd eval query --preset security-violations --archived --model 'qwen*' --limit 500 --format summary`,
@@ -224,6 +234,7 @@ When --output-dir is set (must be outside .ztd/), writes conversations.jsonl
 	cmd.Flags().StringVar(&flags.format, "format", string(queryFormatTable), "Output format: table, summary, csv, jsonl, conversations")
 	cmd.Flags().StringVar(&flags.columnsSpec, "columns", "", "Comma-separated columns for table/csv output")
 	cmd.Flags().StringVar(&flags.outputDir, "output-dir", "", "Write curated dataset bundle (outside .ztd/)")
+	cmd.Flags().BoolVar(&flags.stripSystem, "strip-system-instructions", false, "Omit the <system_instructions> block from conversations (--format conversations or --output-dir)")
 
 	return cmd
 }
@@ -385,17 +396,18 @@ func buildQueryOptionsFromFlags(cmd *cobra.Command, flags *queryCLIFlags) (evalu
 			Since:                 since,
 			Until:                 until,
 		},
-		Sort:              sortKeys,
-		Dedup:             flags.dedup,
-		Stratify:          stratify,
-		PerGroupCap:       flags.perGroupCap,
-		FillScenario:      flags.fillScenario,
-		FillCap:           flags.fillCap,
-		GroupBy:           groupBy,
-		Limit:             flags.limit,
-		Offset:            flags.offset,
-		StrictTraceDecode: flags.strict,
-		Concurrency:       flags.concurrency,
+		Sort:                    sortKeys,
+		Dedup:                   flags.dedup,
+		Stratify:                stratify,
+		PerGroupCap:             flags.perGroupCap,
+		FillScenario:            flags.fillScenario,
+		FillCap:                 flags.fillCap,
+		GroupBy:                 groupBy,
+		Limit:                   flags.limit,
+		Offset:                  flags.offset,
+		StripSystemInstructions: flags.stripSystem,
+		StrictTraceDecode:       flags.strict,
+		Concurrency:             flags.concurrency,
 	}
 
 	overrides := evaluation.QueryOptionOverrides{

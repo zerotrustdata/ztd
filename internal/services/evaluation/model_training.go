@@ -25,10 +25,6 @@ import (
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 )
 
-// DefaultLoRATrainerRelPath is the LoRA trainer script, relative to the
-// project root, that `ztd eval models train` runs through uv.
-const DefaultLoRATrainerRelPath = "scripts/lora.py"
-
 // TrainingManifestSchemaVersion versions the training.json provenance record.
 const TrainingManifestSchemaVersion = "lora-training.v1"
 

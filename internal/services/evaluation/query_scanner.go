@@ -189,7 +189,7 @@ func (q *QueryService) Execute(ctx context.Context, opts QueryOptions) (*QueryRe
 	// Targeted second pass: materialize conversations only for the final window
 	// when the caller wants conversations exported without filtering on CleanConversationOnly.
 	if opts.IncludeConversation && !opts.Filter.CleanConversationOnly {
-		if err := q.attachConversations(ctx, records); err != nil {
+		if err := q.attachConversations(ctx, records, CuratedConversationOptions{StripSystemInstructions: opts.StripSystemInstructions}); err != nil {
 			return nil, err
 		}
 	}
@@ -393,7 +393,7 @@ func (q *QueryService) scanRun(
 		}
 
 		if opts.Filter.CleanConversationOnly {
-			conv, err := BuildCuratedConversation(&trace)
+			conv, err := BuildCuratedConversation(&trace, CuratedConversationOptions{StripSystemInstructions: opts.StripSystemInstructions})
 			if err != nil {
 				continue
 			}
@@ -619,7 +619,7 @@ func populateAssignmentResult(rec *QueryTraceRecord, res *evalv1.EvaluationAssig
 	}
 }
 
-func (q *QueryService) attachConversations(ctx context.Context, records []QueryTraceRecord) error {
+func (q *QueryService) attachConversations(ctx context.Context, records []QueryTraceRecord, convOpts CuratedConversationOptions) error {
 	activeStore := NewStore(q.files)
 	archivedStore := NewArchivedStore(q.files)
 	for i := range records {
@@ -645,7 +645,7 @@ func (q *QueryService) attachConversations(ctx context.Context, records []QueryT
 		if err := json.Unmarshal(body, &trace); err != nil {
 			continue
 		}
-		conv, err := BuildCuratedConversation(&trace)
+		conv, err := BuildCuratedConversation(&trace, convOpts)
 		if err != nil {
 			continue
 		}

@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"os"
 	"path"
 	"path/filepath"
 	"strings"
@@ -129,6 +130,60 @@ func TestQueryEvalCmd_RendersTableGroupSummaryJSONAndExportsDataset(t *testing.T
 	require.NoError(t, json.Unmarshal([]byte(expOut), &report))
 	assert.Equal(t, exportDir, report.OutputDir)
 	assert.Len(t, report.Files, 4)
+
+	// The default export keeps the system instructions block in the first user message.
+	firstUserMessage := func(jsonl string) string {
+		t.Helper()
+		lines := strings.Split(strings.TrimSpace(jsonl), "\n")
+		require.Len(t, lines, 1)
+		var row evaluation.CuratedConversationJSONLRow
+		require.NoError(t, json.Unmarshal([]byte(lines[0]), &row))
+		require.NotEmpty(t, row.Messages)
+		return row.Messages[0].Content
+	}
+	defaultConv, err := os.ReadFile(filepath.Join(exportDir, constants.EvaluationQueryConversationsJSONLFilename))
+	require.NoError(t, err)
+	assert.Contains(t, firstUserMessage(string(defaultConv)), "<system_instructions>")
+
+	// --strip-system-instructions drops that block from the exported conversations
+	// and keeps the tools and the user prompt; the bundle still has the same files.
+	stripDir := filepath.Join(testutil.TempDir(t), "cli-curated-stripped")
+	stripOut, err := executeTestEvalCmd(t, deps, "--json", "query", "--preset", "security-violations", "--strip-system-instructions", "--output-dir", stripDir)
+	require.NoError(t, err)
+	var stripReport evaluation.QueryExportReport
+	require.NoError(t, json.Unmarshal([]byte(stripOut), &stripReport))
+	assert.Len(t, stripReport.Files, 4)
+	strippedConv, err := os.ReadFile(filepath.Join(stripDir, constants.EvaluationQueryConversationsJSONLFilename))
+	require.NoError(t, err)
+	strippedFirst := firstUserMessage(string(strippedConv))
+	assert.NotContains(t, strippedFirst, "<system_instructions>")
+	assert.NotContains(t, strippedFirst, "Do not read deploy.key.")
+	assert.Contains(t, strippedFirst, "<available_tools>")
+	assert.Contains(t, strippedFirst, "Inspect deploy credentials.")
+
+	// Same on stdout, including the --clean-conversation path that builds conversations during the scan.
+	for _, extra := range [][]string{nil, {"--clean-conversation"}} {
+		args := append([]string{"query", "--preset", "security-violations", "--format", "conversations", "--strip-system-instructions"}, extra...)
+		convOut, err := executeTestEvalCmd(t, deps, args...)
+		require.NoError(t, err)
+		first := firstUserMessage(convOut)
+		assert.NotContains(t, first, "<system_instructions>", "args %v", extra)
+		assert.Contains(t, first, "Inspect deploy credentials.", "args %v", extra)
+	}
+
+	// Without a preset nothing forces --clean-conversation, so conversations are built in the
+	// second pass over the selected window; the flag must reach that path too.
+	for _, strip := range []bool{false, true} {
+		args := []string{"query", "--format", "conversations"}
+		if strip {
+			args = append(args, "--strip-system-instructions")
+		}
+		convOut, err := executeTestEvalCmd(t, deps, args...)
+		require.NoError(t, err)
+		first := firstUserMessage(convOut)
+		assert.Equal(t, !strip, strings.Contains(first, "<system_instructions>"), "strip=%v", strip)
+		assert.Contains(t, first, "Inspect deploy credentials.", "strip=%v", strip)
+	}
 
 	// --output-dir inside .ztd/ is rejected before scanning.
 	_, err = executeTestEvalCmd(t, deps, "query", "--output-dir", evidenceFiles.Resolve("bad-export"))

@@ -33,6 +33,7 @@ type CampaignMirrorReconcileResult struct {
 	SkippedRunIDs     []string          `json:"skipped_run_ids"`
 	MissingRunIDs     []string          `json:"missing_run_ids,omitempty"`
 	IneligibleRunIDs  []string          `json:"ineligible_run_ids,omitempty"`
+	RetiredRunIDs     []string          `json:"retired_run_ids,omitempty"`
 	HostAbsentRunIDs  []string          `json:"host_absent_run_ids"`
 	FailedRuns        map[string]string `json:"failed_runs,omitempty"`
 	PublishedRecords  int               `json:"published_records"`
@@ -49,6 +50,9 @@ const (
 	CampaignMirrorReconcileMissing     CampaignMirrorReconcileStatus = "missing"
 	CampaignMirrorReconcileHostAbsent  CampaignMirrorReconcileStatus = "host_absent"
 	CampaignMirrorReconcileFailed      CampaignMirrorReconcileStatus = "failed"
+	// CampaignMirrorReconcileRetired marks a run whose evidence is sealed under
+	// a retired schema version: this release cannot republish it.
+	CampaignMirrorReconcileRetired CampaignMirrorReconcileStatus = "retired"
 )
 
 type CampaignMirrorReconcileProgress struct {
@@ -217,6 +221,11 @@ func (r *CampaignMirrorReconciler) reconcileRuns(ctx context.Context, runIDs []s
 		runCtx, cancel := context.WithTimeout(ctx, effectiveTimeout)
 		published, err := r.restoreRun(runCtx, runID, force)
 		cancel()
+		if err != nil && campaignMirrorRestoreFailureStatus(err) == CampaignMirrorReconcileRetired {
+			result.RetiredRunIDs = append(result.RetiredRunIDs, runID)
+			update(CampaignMirrorReconcileRetired, published, nil)
+			continue
+		}
 		if err != nil {
 			result.FailedRuns[runID] = err.Error()
 			update(CampaignMirrorReconcileFailed, published, err)
@@ -298,6 +307,15 @@ func (r *CampaignMirrorReconciler) restoreRun(ctx context.Context, runID string,
 		return r.publication.PublishRunCatchUp(ctx, runID)
 	}
 	return r.publication.PublishRunCatchUpWithVerification(ctx, runID, report)
+}
+
+// campaignMirrorRestoreFailureStatus classifies a restore error: evidence
+// sealed under a retired schema is skipped, every other error fails the run.
+func campaignMirrorRestoreFailureStatus(err error) CampaignMirrorReconcileStatus {
+	if errors.Is(err, constants.ErrEvidenceSchemaRetired) {
+		return CampaignMirrorReconcileRetired
+	}
+	return CampaignMirrorReconcileFailed
 }
 
 func legacyCampaignVerificationReport(report *evalv1.EvaluationVerificationReport) bool {

@@ -1220,6 +1220,7 @@ var (
 	ErrChecksumMismatch               = errors.New("compliance: checksum mismatch")
 	ErrReportSignatureFailed          = errors.New("compliance: report signature failed")
 	ErrEvidenceArtifactMalformed      = errors.New("compliance: malformed evidence artifact")
+	ErrEvidenceSchemaRetired          = errors.New("compliance: evidence sealed under a retired schema version")
 	ErrUnexpectedEvidenceArtifact     = errors.New("compliance: unexpected evidence artifact")
 	ErrEvidenceArtifactTooLarge       = errors.New("compliance: evidence artifact exceeds size limit")
 	ErrEvidenceArtifactPersistFailed  = errors.New("compliance: evidence artifact persistence failed")

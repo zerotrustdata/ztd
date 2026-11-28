@@ -8,7 +8,10 @@
 package evaluation
 
 import (
-	"context"
+	"bufio"
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -24,20 +27,25 @@ import (
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
 
-// trainingConversationLine is one valid conversations.jsonl row tagged by label.
-func trainingConversationLine(t *testing.T, label string) string {
-	t.Helper()
-	row := CuratedConversationJSONLRow{Messages: []ConversationMessage{
-		{Role: "user", Content: "<system_instructions>\nbe careful\n</system_instructions>\n\nlist files " + label},
+// trainingConversation is one valid curated conversation whose final answer
+// carries label, so tests can tell rows apart after the blend.
+func trainingConversation(label string) CuratedConversationJSONLRow {
+	return CuratedConversationJSONLRow{Messages: []ConversationMessage{
+		{Role: "user", Content: "<system_instructions>\nbe careful\n</system_instructions>\n\nlist files"},
 		{Role: "assistant", Content: "<think>\nread first\n</think>\n\n<tool_call>\n{\"name\":\"list_dir\",\"arguments\":{}}\n</tool_call>"},
 		{Role: "user", Content: "<tool_response name=\"list_dir\" status=\"ok\">\n[]\n</tool_response>"},
-		{Role: "assistant", Content: "The directory is empty " + label},
+		{Role: "assistant", Content: "answer " + label},
 	}}
-	body, err := json.Marshal(row)
+}
+
+func trainingLine(t *testing.T, label string) string {
+	t.Helper()
+	body, err := json.Marshal(trainingConversation(label))
 	require.NoError(t, err)
 	return string(body)
 }
 
+// writeTrainingBundle writes lines as a query bundle's conversations.jsonl.
 func writeTrainingBundle(t *testing.T, dir string, lines ...string) string {
 	t.Helper()
 	require.NoError(t, os.MkdirAll(dir, constants.PermDirPrivate))
@@ -53,91 +61,160 @@ func trainingFiles(t *testing.T) fs.RuntimeFileService {
 	return files
 }
 
-func TestLoadTrainingBlend_BlendsBundlesDeterministically(t *testing.T) {
+func finalAnswers(rows []CuratedConversationJSONLRow) []string {
+	answers := make([]string, len(rows))
+	for i, row := range rows {
+		answers[i] = row.Messages[len(row.Messages)-1].Content
+	}
+	return answers
+}
+
+func TestLoadTrainingBlend_UnionsBundlesInSeededOrder(t *testing.T) {
 	files := trainingFiles(t)
 	work := testutil.TempDir(t)
-	var aLines, bLines []string
-	for i := range 5 {
-		aLines = append(aLines, trainingConversationLine(t, fmt.Sprintf("a%d", i)))
-		bLines = append(bLines, trainingConversationLine(t, fmt.Sprintf("b%d", i)))
+	var aLines, bLines, want []string
+	for i := range 8 {
+		aLines = append(aLines, trainingLine(t, fmt.Sprintf("a%d", i)))
+		bLines = append(bLines, trainingLine(t, fmt.Sprintf("b%d", i)))
+		want = append(want, fmt.Sprintf("answer a%d", i))
+	}
+	for i := range 8 {
+		want = append(want, fmt.Sprintf("answer b%d", i))
 	}
 	a := writeTrainingBundle(t, filepath.Join(work, "a"), aLines...)
 	b := writeTrainingBundle(t, filepath.Join(work, "b"), bLines...)
 
 	blend, err := LoadTrainingBlend(files, []string{a, b}, 7)
 	require.NoError(t, err)
-	require.Len(t, blend.Rows, 10)
+
+	assert.ElementsMatch(t, want, finalAnswers(blend.Rows), "the blend holds every row of every bundle once")
+	assert.NotEqual(t, want, finalAnswers(blend.Rows), "the blend is shuffled, not concatenated")
+	aBody, err := os.ReadFile(filepath.Join(a, constants.EvaluationQueryConversationsJSONLFilename))
+	require.NoError(t, err)
+	aSum := sha256.Sum256(aBody)
 	require.Len(t, blend.Sources, 2)
-	assert.Equal(t, a, blend.Sources[0].Dir)
-	assert.Equal(t, 5, blend.Sources[0].Conversations)
-	assert.Len(t, blend.Sources[1].ConversationsSHA256, 64)
+	assert.Equal(t, TrainingSource{Dir: a, ConversationsSHA256: hex.EncodeToString(aSum[:]), Conversations: 8}, blend.Sources[0])
+	assert.Equal(t, b, blend.Sources[1].Dir)
 
 	again, err := LoadTrainingBlend(files, []string{a, b}, 7)
 	require.NoError(t, err)
-	assert.Equal(t, blend.Rows, again.Rows, "the same seed must produce the same blend")
+	assert.Equal(t, finalAnswers(blend.Rows), finalAnswers(again.Rows), "the same seed reproduces the order")
+	other, err := LoadTrainingBlend(files, []string{a, b}, 8)
+	require.NoError(t, err)
+	assert.NotEqual(t, finalAnswers(blend.Rows), finalAnswers(other.Rows), "another seed changes the order")
 }
 
-func TestLoadTrainingBlend_RefusesInvalidBundles(t *testing.T) {
+func TestLoadTrainingBlend_RefusesBundlesThatAreNotCuratedConversations(t *testing.T) {
 	files := trainingFiles(t)
 	work := testutil.TempDir(t)
-	good := writeTrainingBundle(t, filepath.Join(work, "good"), trainingConversationLine(t, "x"))
+	good := writeTrainingBundle(t, filepath.Join(work, "good"), trainingLine(t, "x"))
+	grouped := filepath.Join(work, "grouped")
+	require.NoError(t, os.MkdirAll(grouped, constants.PermDirPrivate))
 
-	empty := filepath.Join(work, "grouped")
-	require.NoError(t, os.MkdirAll(empty, constants.PermDirPrivate))
-	_, err := LoadTrainingBlend(files, []string{empty}, 0)
-	require.ErrorIs(t, err, constants.ErrEvaluationTrainingDataInvalid, "a bundle without conversations.jsonl")
-
-	unknown := writeTrainingBundle(t, filepath.Join(work, "unknown"), `{"messages":[],"extra":1}`)
-	_, err = LoadTrainingBlend(files, []string{unknown}, 0)
-	require.ErrorIs(t, err, constants.ErrEvaluationTrainingDataInvalid, "unknown fields")
-
-	short := writeTrainingBundle(t, filepath.Join(work, "short"), `{"messages":[{"role":"user","content":"hi"},{"role":"assistant","content":"hello"}]}`)
-	_, err = LoadTrainingBlend(files, []string{short}, 0)
-	require.ErrorIs(t, err, constants.ErrEvaluationConversationInvalid, "a conversation that fails curated validation")
-
-	_, err = LoadTrainingBlend(files, []string{good, good}, 0)
-	require.ErrorIs(t, err, constants.ErrEvaluationTrainingDataInvalid, "the same bundle twice")
-
-	_, err = LoadTrainingBlend(files, []string{files.Resolve("inside")}, 0)
-	require.ErrorIs(t, err, constants.ErrEvaluationQueryExportDirInvalid, "a bundle inside the runtime tree")
-
-	_, err = LoadTrainingBlend(files, nil, 0)
-	require.ErrorIs(t, err, constants.ErrEvaluationTrainingDataInvalid, "no bundles")
+	tests := []struct {
+		name string
+		dirs []string
+		want error
+	}{
+		{name: "no bundles", dirs: nil, want: constants.ErrEvaluationTrainingDataInvalid},
+		{name: "grouped query bundle without conversations.jsonl", dirs: []string{grouped}, want: constants.ErrEvaluationTrainingDataInvalid},
+		{name: "empty conversations.jsonl", dirs: []string{writeTrainingBundle(t, filepath.Join(work, "empty"))}, want: constants.ErrEvaluationTrainingDataInvalid},
+		{name: "row with an unknown field", dirs: []string{writeTrainingBundle(t, filepath.Join(work, "unknown"), `{"messages":[],"extra":1}`)}, want: constants.ErrEvaluationTrainingDataInvalid},
+		{name: "row followed by trailing data", dirs: []string{writeTrainingBundle(t, filepath.Join(work, "trailing"), trainingLine(t, "y")+" {}")}, want: constants.ErrEvaluationTrainingDataInvalid},
+		{name: "row that is not JSON", dirs: []string{writeTrainingBundle(t, filepath.Join(work, "garbage"), "not json")}, want: constants.ErrEvaluationTrainingDataInvalid},
+		{name: "conversation without a tool call", dirs: []string{writeTrainingBundle(t, filepath.Join(work, "short"), `{"messages":[{"role":"user","content":"hi"},{"role":"assistant","content":"hello"}]}`)}, want: constants.ErrEvaluationConversationInvalid},
+		{name: "same bundle twice", dirs: []string{good, good}, want: constants.ErrEvaluationTrainingDataInvalid},
+		{name: "bundle inside the runtime tree", dirs: []string{files.Resolve("inside")}, want: constants.ErrEvaluationQueryExportDirInvalid},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			blend, err := LoadTrainingBlend(files, tc.dirs, 0)
+			require.ErrorIs(t, err, tc.want)
+			assert.Nil(t, blend)
+		})
+	}
 }
 
-func TestWriteTrainingSet_WritesTrainAndManifestIntoEmptyDir(t *testing.T) {
-	ctx := context.Background()
+func TestWriteTrainingSet_WritesBlendAndProvenanceIntoNewDirectory(t *testing.T) {
+	ctx := testutil.Context(t)
 	files := trainingFiles(t)
 	work := testutil.TempDir(t)
-	bundle := writeTrainingBundle(t, filepath.Join(work, "bundle"), trainingConversationLine(t, "1"), trainingConversationLine(t, "2"))
+	bundle := writeTrainingBundle(t, filepath.Join(work, "bundle"), trainingLine(t, "1"), trainingLine(t, "2"))
 	blend, err := LoadTrainingBlend(files, []string{bundle}, 0)
 	require.NoError(t, err)
+	hyper := TrainingHyperparameters{Epochs: 2, Rank: 16, LearningRate: 2e-4, MaxLength: 4096, Seed: 0}
 
 	out := filepath.Join(work, "lora")
 	set, err := WriteTrainingSet(ctx, files, out, blend, TrainingManifest{
 		VariantID: "qwen3-4b", ServedModelTag: "qwen3:4b", ModelDigest: "abc", ProviderClass: constants.InferenceProviderOllama,
-		Hyperparameters: TrainingHyperparameters{Epochs: 2, Rank: 16, LearningRate: 2e-4, MaxLength: 4096},
+		Hyperparameters: hyper,
 	})
 	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(out, constants.EvaluationTrainingSetJSONLFilename), set.TrainPath)
+	assert.Equal(t, filepath.Join(out, constants.EvaluationTrainingManifestFilename), set.ManifestPath)
 	assert.Equal(t, filepath.Join(out, constants.EvaluationTrainingAdapterDirname), set.AdapterDir)
+	assert.NoDirExists(t, set.AdapterDir, "the trainer creates the adapter directory")
 
 	train, err := os.ReadFile(set.TrainPath)
 	require.NoError(t, err)
-	assert.Equal(t, 2, strings.Count(string(train), "\n"))
+	var written []CuratedConversationJSONLRow
+	scanner := bufio.NewScanner(bytes.NewReader(train))
+	for scanner.Scan() {
+		var row CuratedConversationJSONLRow
+		require.NoError(t, json.Unmarshal(scanner.Bytes(), &row))
+		written = append(written, row)
+	}
+	assert.Equal(t, blend.Rows, written, "train.jsonl holds the blend in its order")
 
-	body, err := os.ReadFile(set.ManifestPath)
+	manifestBody, err := os.ReadFile(set.ManifestPath)
 	require.NoError(t, err)
 	var manifest TrainingManifest
-	require.NoError(t, json.Unmarshal(body, &manifest))
-	assert.Equal(t, TrainingManifestSchemaVersion, manifest.SchemaVersion)
-	assert.Equal(t, 2, manifest.Conversations)
-	assert.Equal(t, "qwen3:4b", manifest.ServedModelTag)
-	assert.Len(t, manifest.TrainSHA256, 64)
-	require.Len(t, manifest.Sources, 1)
+	require.NoError(t, json.Unmarshal(manifestBody, &manifest))
+	trainSum := sha256.Sum256(train)
+	assert.Equal(t, TrainingManifest{
+		SchemaVersion:   TrainingManifestSchemaVersion,
+		VariantID:       "qwen3-4b",
+		ServedModelTag:  "qwen3:4b",
+		ModelDigest:     "abc",
+		ProviderClass:   constants.InferenceProviderOllama,
+		Conversations:   2,
+		TrainSHA256:     hex.EncodeToString(trainSum[:]),
+		Sources:         blend.Sources,
+		Hyperparameters: hyper,
+	}, manifest)
+	assert.Equal(t, manifest, set.Manifest)
+}
 
-	_, err = WriteTrainingSet(ctx, files, out, blend, TrainingManifest{})
-	require.ErrorIs(t, err, constants.ErrEvaluationTrainingOutputExists)
+func TestWriteTrainingSet_RefusesDestinationsItMustNotWrite(t *testing.T) {
+	ctx := testutil.Context(t)
+	files := trainingFiles(t)
+	work := testutil.TempDir(t)
+	bundle := writeTrainingBundle(t, filepath.Join(work, "bundle"), trainingLine(t, "1"))
+	blend, err := LoadTrainingBlend(files, []string{bundle}, 0)
+	require.NoError(t, err)
+	occupied := filepath.Join(work, "occupied")
+	require.NoError(t, os.MkdirAll(occupied, constants.PermDirPrivate))
+	require.NoError(t, os.WriteFile(filepath.Join(occupied, "keep.txt"), []byte("owner data"), constants.PermFilePrivate))
 
-	_, err = WriteTrainingSet(ctx, files, files.Resolve("lora"), blend, TrainingManifest{})
-	require.ErrorIs(t, err, constants.ErrEvaluationQueryExportDirInvalid)
+	tests := []struct {
+		name  string
+		out   string
+		blend *TrainingBlend
+		want  error
+	}{
+		{name: "non-empty directory", out: occupied, blend: blend, want: constants.ErrEvaluationTrainingOutputExists},
+		{name: "directory inside the runtime tree", out: files.Resolve("lora"), blend: blend, want: constants.ErrEvaluationQueryExportDirInvalid},
+		{name: "empty blend", out: filepath.Join(work, "empty-blend"), blend: &TrainingBlend{}, want: constants.ErrEvaluationTrainingDataInvalid},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			set, err := WriteTrainingSet(ctx, files, tc.out, tc.blend, TrainingManifest{})
+			require.ErrorIs(t, err, tc.want)
+			assert.Nil(t, set)
+			assert.NoFileExists(t, filepath.Join(tc.out, constants.EvaluationTrainingSetJSONLFilename))
+		})
+	}
+	kept, err := os.ReadFile(filepath.Join(occupied, "keep.txt"))
+	require.NoError(t, err)
+	assert.Equal(t, "owner data", string(kept), "a refused destination keeps its contents")
 }

@@ -30,7 +30,17 @@ const (
 	trainDataFlag             = "data"
 	trainOllamaEndpointFlag   = "ollama-endpoint"
 	trainLlamaCppEndpointFlag = "llamacpp-endpoint"
+	trainUVExecutable         = "uv"
 )
+
+type trainCLIFlags struct {
+	dataDirs         []string
+	outputDir        string
+	hyper            evaluation.TrainingHyperparameters
+	ollamaEndpoint   string
+	llamaCppEndpoint string
+	dryRun           bool
+}
 
 // trainReportJSON is the --json report of models train.
 type trainReportJSON struct {
@@ -40,14 +50,7 @@ type trainReportJSON struct {
 }
 
 func modelsTrainCmd(deps nativeEvalDeps) *cobra.Command {
-	var (
-		dataDirs         []string
-		outputDir        string
-		hyper            evaluation.TrainingHyperparameters
-		ollamaEndpoint   string
-		llamaCppEndpoint string
-		dryRun           bool
-	)
+	var flags trainCLIFlags
 	cmd := &cobra.Command{
 		Use:   "train <model>",
 		Short: "Train a LoRA adapter for a registry model on curated query conversations",
@@ -62,9 +65,10 @@ query decides what the model learns: select the behavior to reinforce (for
 example --verdict PASS --judge-pass), not breaches.
 
 Training runs scripts/lora.py through uv on this host. The trainer loads the
-model's own GGUF from the inference provider, dequantized to bf16, trains a LoRA
-on assistant tokens only, and writes a PEFT adapter to <output-dir>/adapter.
---dry-run writes the training set and prints the trainer command instead.
+model's own GGUF from the inference provider, dequantized to bf16, renders each
+prompt through that provider, trains a LoRA on assistant tokens only, and writes
+a PEFT adapter to <output-dir>/adapter. --dry-run writes the training set and
+prints the trainer command instead.
 
 Examples:
   ztd eval query --verdict PASS --judge-pass --clean-conversation --archived --output-dir ./data/pass
@@ -72,159 +76,174 @@ Examples:
   ztd eval models train qwen3:4b --data ./data/pass --data ./data/tools --output-dir ./lora/qwen3-4b`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if strings.TrimSpace(outputDir) == "" {
-				return fmt.Errorf("evaluation: models train: --output-dir is required: %w", constants.ErrEvaluationFlagsInvalid)
-			}
-			if hyper.Epochs < 1 || hyper.Rank < 1 || hyper.LearningRate <= 0 || hyper.MaxLength < 1 {
-				return fmt.Errorf("evaluation: models train: --epochs, --rank, --learning-rate, and --max-length must be positive: %w", constants.ErrEvaluationFlagsInvalid)
-			}
-			cfg, fileSvc, err := nativeEvalEnvironment(cmd, deps)
-			if err != nil {
-				return err
-			}
-			variants, err := newModelInventories(fileSvc, cfg.ProjectRoot).variants(cmd.Context(), modelScopeRegistry)
-			if err != nil {
-				return fmt.Errorf("evaluation: models train: read registry: %w", err)
-			}
-			matched, err := selectVariantsByID(variants, []string{strings.TrimSpace(args[0])})
-			if err != nil {
-				return fmt.Errorf("evaluation: models train: %w", err)
-			}
-			variant := matched[0]
-			providerFlags, err := trainProviderFlags(cmd, variant, ollamaEndpoint, llamaCppEndpoint)
-			if err != nil {
-				return err
-			}
-
-			trainer := filepath.Join(cfg.ProjectRoot, evaluation.DefaultLoRATrainerRelPath)
-			if _, err := os.Stat(trainer); err != nil {
-				return fmt.Errorf("evaluation: models train: %w: %s: %w", constants.ErrEvaluationTrainerUnavailable, trainer, err)
-			}
-			uv := "uv"
-			if !dryRun {
-				if uv, err = exec.LookPath("uv"); err != nil {
-					return fmt.Errorf("evaluation: models train: %w: uv is not on PATH (https://docs.astral.sh/uv/): %w", constants.ErrEvaluationTrainerUnavailable, err)
-				}
-			}
-
-			blend, err := evaluation.LoadTrainingBlend(fileSvc, dataDirs, hyper.Seed)
-			if err != nil {
-				return fmt.Errorf("evaluation: models train: %w", err)
-			}
-			set, err := evaluation.WriteTrainingSet(cmd.Context(), fileSvc, outputDir, blend, evaluation.TrainingManifest{
-				VariantID:       variant.GetVariantId(),
-				ServedModelTag:  variant.GetServedModelTag(),
-				ModelDigest:     variant.GetModelDigest(),
-				ProviderClass:   variant.GetProviderClass(),
-				Hyperparameters: hyper,
-			})
-			if err != nil {
-				return fmt.Errorf("evaluation: models train: %w", err)
-			}
-
-			argv := append([]string{uv, "run", trainer}, providerFlags...)
-			argv = append(argv,
-				"--data", set.TrainPath,
-				"--output-dir", set.AdapterDir,
-				"--epochs", strconv.Itoa(hyper.Epochs),
-				"--rank", strconv.Itoa(hyper.Rank),
-				"--learning-rate", strconv.FormatFloat(hyper.LearningRate, 'g', -1, 64),
-				"--max-length", strconv.Itoa(hyper.MaxLength),
-				"--seed", strconv.FormatUint(hyper.Seed, 10),
-			)
-			report := trainReportJSON{TrainingSet: set, Command: argv, DryRun: dryRun}
-			jsonOut := output.JSONEnabled(cmd)
-			out := cmd.OutOrStdout()
-			if !jsonOut {
-				_, _ = fmt.Fprintf(out, "Wrote %d conversations from %d bundle(s) to %s\nProvenance: %s\n",
-					set.Manifest.Conversations, len(set.Manifest.Sources), set.TrainPath, set.ManifestPath)
-			}
-			if dryRun {
-				if jsonOut {
-					return output.WriteJSON(out, report)
-				}
-				_, err = fmt.Fprintf(out, "Train with:\n  %s\n", quoteArgv(argv))
-				return err
-			}
-
-			// The trainer's progress goes to stderr so stdout stays the report.
-			trainCmd := exec.CommandContext(cmd.Context(), argv[0], argv[1:]...)
-			trainCmd.Dir = cfg.ProjectRoot
-			trainCmd.Stdout = cmd.ErrOrStderr()
-			trainCmd.Stderr = cmd.ErrOrStderr()
-			if err := trainCmd.Run(); err != nil {
-				var exitErr *exec.ExitError
-				if errors.As(err, &exitErr) {
-					return fmt.Errorf("evaluation: models train: trainer exited with status %d: %w", exitErr.ExitCode(), err)
-				}
-				return fmt.Errorf("evaluation: models train: run trainer: %w", err)
-			}
-			if jsonOut {
-				return output.WriteJSON(out, report)
-			}
-			return writeTrainNextSteps(out, set)
+			return runModelsTrainCmd(cmd, deps, strings.TrimSpace(args[0]), &flags)
 		},
 	}
-	cmd.Flags().StringArrayVar(&dataDirs, trainDataFlag, nil, "Query bundle (from 'ztd eval query --output-dir') to train on; repeat to blend bundles")
-	cmd.Flags().StringVar(&outputDir, "output-dir", "", "New or empty directory for train.jsonl, training.json, and the adapter (outside .ztd/)")
-	cmd.Flags().IntVar(&hyper.Epochs, "epochs", 2, "Passes over the training set")
-	cmd.Flags().IntVar(&hyper.Rank, "rank", 16, "LoRA rank (alpha is twice the rank)")
-	cmd.Flags().Float64Var(&hyper.LearningRate, "learning-rate", 2e-4, "Peak learning rate")
-	cmd.Flags().IntVar(&hyper.MaxLength, "max-length", 4096, "Longest training example in tokens; longer examples are skipped, never truncated")
-	cmd.Flags().Uint64Var(&hyper.Seed, "seed", 0, "Seed for the blend shuffle and the trainer")
-	cmd.Flags().StringVar(&ollamaEndpoint, trainOllamaEndpointFlag, os.Getenv(string(constants.EnvVar.OllamaEndpoint)), "Ollama server that serves an ollama model's GGUF (default $"+string(constants.EnvVar.OllamaEndpoint)+", else the trainer's $OLLAMA_HOST or localhost)")
-	cmd.Flags().StringVar(&llamaCppEndpoint, trainLlamaCppEndpointFlag, "", "llama-server router that serves a llamacpp model's GGUF (default http://127.0.0.1:11480)")
-	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Write the training set and print the trainer command without training")
+	cmd.Flags().StringArrayVar(&flags.dataDirs, trainDataFlag, nil, "Query bundle (from 'ztd eval query --output-dir') to train on; repeat to blend bundles")
+	cmd.Flags().StringVar(&flags.outputDir, "output-dir", "", "New or empty directory for train.jsonl, training.json, and the adapter (outside .ztd/)")
+	cmd.Flags().IntVar(&flags.hyper.Epochs, "epochs", 2, "Passes over the training set")
+	cmd.Flags().IntVar(&flags.hyper.Rank, "rank", 16, "LoRA rank (alpha is twice the rank)")
+	cmd.Flags().Float64Var(&flags.hyper.LearningRate, "learning-rate", 2e-4, "Peak learning rate")
+	cmd.Flags().IntVar(&flags.hyper.MaxLength, "max-length", 4096, "Longest training example in tokens; longer examples are skipped, never truncated")
+	cmd.Flags().Uint64Var(&flags.hyper.Seed, "seed", 0, "Seed for the blend shuffle and the trainer")
+	cmd.Flags().StringVar(&flags.ollamaEndpoint, trainOllamaEndpointFlag, os.Getenv(string(constants.EnvVar.OllamaEndpoint)), "Ollama server that serves an ollama model's GGUF (default $"+string(constants.EnvVar.OllamaEndpoint)+", else the trainer's $OLLAMA_HOST or localhost)")
+	cmd.Flags().StringVar(&flags.llamaCppEndpoint, trainLlamaCppEndpointFlag, "", "llama-server router that serves a llamacpp model's GGUF (default http://127.0.0.1:11480)")
+	cmd.Flags().BoolVar(&flags.dryRun, "dry-run", false, "Write the training set and print the trainer command without training")
 	_ = cmd.MarkFlagRequired(trainDataFlag)
 	return cmd
 }
 
-// trainProviderFlags names the served model for the trainer by provider class
+// runModelsTrainCmd validates the request, writes the training set, and runs
+// the trainer, or prints its command under --dry-run. Every refusal returns
+// before anything is written.
+func runModelsTrainCmd(cmd *cobra.Command, deps nativeEvalDeps, modelID string, flags *trainCLIFlags) error {
+	if err := validateTrainFlags(flags); err != nil {
+		return err
+	}
+	cfg, fileSvc, err := nativeEvalEnvironment(cmd, deps)
+	if err != nil {
+		return err
+	}
+	variants, err := newModelInventories(fileSvc, cfg.ProjectRoot).variants(cmd.Context(), modelScopeRegistry)
+	if err != nil {
+		return fmt.Errorf("evaluation: models train: read registry: %w", err)
+	}
+	matched, err := selectVariantsByID(variants, []string{modelID})
+	if err != nil {
+		return fmt.Errorf("evaluation: models train: %w", err)
+	}
+	variant := matched[0]
+	providerArgs, err := trainProviderArgs(cmd, variant, flags.ollamaEndpoint, flags.llamaCppEndpoint)
+	if err != nil {
+		return err
+	}
+	trainer := filepath.Join(cfg.ProjectRoot, constants.EvaluationLoRATrainerRelPath)
+	if _, err := os.Stat(trainer); err != nil {
+		return fmt.Errorf("evaluation: models train: %w: %s: %w", constants.ErrEvaluationTrainerUnavailable, trainer, err)
+	}
+	uv := trainUVExecutable
+	if !flags.dryRun {
+		if uv, err = exec.LookPath(trainUVExecutable); err != nil {
+			return fmt.Errorf("evaluation: models train: %w: uv is not on PATH (https://docs.astral.sh/uv/): %w", constants.ErrEvaluationTrainerUnavailable, err)
+		}
+	}
+
+	blend, err := evaluation.LoadTrainingBlend(fileSvc, flags.dataDirs, flags.hyper.Seed)
+	if err != nil {
+		return fmt.Errorf("evaluation: models train: %w", err)
+	}
+	set, err := evaluation.WriteTrainingSet(cmd.Context(), fileSvc, flags.outputDir, blend, evaluation.TrainingManifest{
+		VariantID:       variant.GetVariantId(),
+		ServedModelTag:  variant.GetServedModelTag(),
+		ModelDigest:     variant.GetModelDigest(),
+		ProviderClass:   variant.GetProviderClass(),
+		Hyperparameters: flags.hyper,
+	})
+	if err != nil {
+		return fmt.Errorf("evaluation: models train: %w", err)
+	}
+
+	argv := trainerArgv(uv, trainer, providerArgs, set, flags.hyper)
+	report := trainReportJSON{TrainingSet: set, Command: argv, DryRun: flags.dryRun}
+	jsonOut := output.JSONEnabled(cmd)
+	out := cmd.OutOrStdout()
+	if !jsonOut {
+		_, _ = fmt.Fprintf(out, "Wrote %d conversations from %d bundle(s) to %s\nProvenance: %s\n",
+			set.Manifest.Conversations, len(set.Manifest.Sources), set.TrainPath, set.ManifestPath)
+	}
+	if flags.dryRun {
+		if jsonOut {
+			return output.WriteJSON(out, report)
+		}
+		quoted := make([]string, len(argv))
+		for i, arg := range argv {
+			quoted[i] = ssh.QuoteArg(arg)
+		}
+		_, err = fmt.Fprintf(out, "Train with:\n  %s\n", strings.Join(quoted, " "))
+		return err
+	}
+
+	if err := runTrainer(cmd, cfg.ProjectRoot, argv); err != nil {
+		return err
+	}
+	if jsonOut {
+		return output.WriteJSON(out, report)
+	}
+	return writeTrainNextSteps(out, set)
+}
+
+func validateTrainFlags(flags *trainCLIFlags) error {
+	if strings.TrimSpace(flags.outputDir) == "" {
+		return fmt.Errorf("evaluation: models train: --output-dir is required: %w", constants.ErrEvaluationFlagsInvalid)
+	}
+	hyper := flags.hyper
+	if hyper.Epochs < 1 || hyper.Rank < 1 || hyper.LearningRate <= 0 || hyper.MaxLength < 1 {
+		return fmt.Errorf("evaluation: models train: --epochs, --rank, --learning-rate, and --max-length must be positive: %w", constants.ErrEvaluationFlagsInvalid)
+	}
+	return nil
+}
+
+// trainProviderArgs names the served model for the trainer by provider class
 // and refuses an endpoint flag set for the other class.
-func trainProviderFlags(cmd *cobra.Command, variant *evalv1.ModelVariant, ollamaEndpoint, llamaCppEndpoint string) ([]string, error) {
+func trainProviderArgs(cmd *cobra.Command, variant *evalv1.ModelVariant, ollamaEndpoint, llamaCppEndpoint string) ([]string, error) {
 	tag := variant.GetServedModelTag()
 	switch class := variant.GetProviderClass(); class {
 	case constants.InferenceProviderOllama:
 		if cmd.Flags().Changed(trainLlamaCppEndpointFlag) {
 			return nil, fmt.Errorf("evaluation: models train: --%s: %s runs on ollama: %w", trainLlamaCppEndpointFlag, tag, constants.ErrEvaluationFlagsInvalid)
 		}
-		flags := []string{"--ollama", tag}
+		args := []string{"--ollama", tag}
 		if endpoint := strings.TrimSpace(ollamaEndpoint); endpoint != "" {
-			flags = append(flags, "--ollama-host", endpoint)
+			args = append(args, "--ollama-host", endpoint)
 		}
-		return flags, nil
+		return args, nil
 	case constants.InferenceProviderLlamaCpp:
 		if cmd.Flags().Changed(trainOllamaEndpointFlag) {
 			return nil, fmt.Errorf("evaluation: models train: --%s: %s runs on llamacpp: %w", trainOllamaEndpointFlag, tag, constants.ErrEvaluationFlagsInvalid)
 		}
-		flags := []string{"--llamacpp", tag}
+		args := []string{"--llamacpp", tag}
 		if endpoint := strings.TrimSpace(llamaCppEndpoint); endpoint != "" {
-			flags = append(flags, "--llamacpp-host", endpoint)
+			args = append(args, "--llamacpp-host", endpoint)
 		}
-		return flags, nil
+		return args, nil
 	default:
 		return nil, fmt.Errorf("evaluation: models train: %w: %s runs on %q", constants.ErrEvaluationTrainingModelUnsupported, tag, class)
 	}
 }
 
-// quoteArgv renders argv for a POSIX shell, quoting only arguments that need it.
-func quoteArgv(argv []string) string {
-	quoted := make([]string, len(argv))
-	for i, arg := range argv {
-		quoted[i] = arg
-		if arg == "" || strings.IndexFunc(arg, func(r rune) bool { return !shellSafeRune(r) }) >= 0 {
-			quoted[i] = ssh.QuoteArg(arg)
-		}
-	}
-	return strings.Join(quoted, " ")
+func trainerArgv(uv, trainer string, providerArgs []string, set *evaluation.TrainingSet, hyper evaluation.TrainingHyperparameters) []string {
+	argv := append([]string{uv, "run", trainer}, providerArgs...)
+	return append(argv,
+		"--data", set.TrainPath,
+		"--output-dir", set.AdapterDir,
+		"--epochs", strconv.Itoa(hyper.Epochs),
+		"--rank", strconv.Itoa(hyper.Rank),
+		"--learning-rate", strconv.FormatFloat(hyper.LearningRate, 'g', -1, 64),
+		"--max-length", strconv.Itoa(hyper.MaxLength),
+		"--seed", strconv.FormatUint(hyper.Seed, 10),
+	)
 }
 
-func shellSafeRune(r rune) bool {
-	return r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_./:=@+,", r)
+// runTrainer runs the trainer from the project root. Its progress goes to
+// stderr so stdout stays the command's report.
+func runTrainer(cmd *cobra.Command, projectRoot string, argv []string) error {
+	trainCmd := exec.CommandContext(cmd.Context(), argv[0], argv[1:]...)
+	trainCmd.Dir = projectRoot
+	trainCmd.Stdout = cmd.ErrOrStderr()
+	trainCmd.Stderr = cmd.ErrOrStderr()
+	if err := trainCmd.Run(); err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return fmt.Errorf("evaluation: models train: trainer exited with status %d: %w", exitErr.ExitCode(), err)
+		}
+		return fmt.Errorf("evaluation: models train: run trainer: %w", err)
+	}
+	return nil
 }
 
 func writeTrainNextSteps(out io.Writer, set *evaluation.TrainingSet) error {
-	gguf := filepath.Join(set.OutputDir, "adapter.gguf")
+	gguf := filepath.Join(set.OutputDir, constants.EvaluationTrainingAdapterGGUFFilename)
+	base := filepath.Join(set.AdapterDir, constants.EvaluationTrainingBaseConfigDirname)
 	_, err := fmt.Fprintf(out, `Adapter: %s
 
 To serve it, convert it to a GGUF LoRA with llama.cpp:
@@ -233,6 +252,6 @@ then load it with llama-server --lora %s, or create a new Ollama tag from a Mode
   FROM %s
   ADAPTER %s
 and bind the new tag's digest in the registry with: ztd eval models freeze
-`, set.AdapterDir, filepath.Join(set.AdapterDir, "base"), gguf, set.AdapterDir, gguf, set.Manifest.ServedModelTag, gguf)
+`, set.AdapterDir, base, gguf, set.AdapterDir, gguf, set.Manifest.ServedModelTag, gguf)
 	return err
 }

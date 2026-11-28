@@ -382,10 +382,18 @@ func formatToolResponseBlock(tc historicalAgentToolCall) string {
 	return fmt.Sprintf("<tool_response name=%q status=%q>\n%s\n</tool_response>", tc.ToolName, status, rawRes)
 }
 
+// CuratedConversationOptions shapes how BuildCuratedConversation renders the
+// first user message. It never changes which traces yield a conversation.
+type CuratedConversationOptions struct {
+	// StripSystemInstructions omits the `<system_instructions>` block from the
+	// first user message. The trace must still carry system input.
+	StripSystemInstructions bool
+}
+
 // BuildCuratedConversation converts a trace into strictly alternating
 // user/assistant messages ending on assistant, with normalized `<think>` blocks,
 // `<tool_call>` blocks, and `<tool_response>` blocks, and validates the result.
-func BuildCuratedConversation(trace *historicalAgentTrace) (*CuratedConversation, error) {
+func BuildCuratedConversation(trace *historicalAgentTrace, opts CuratedConversationOptions) (*CuratedConversation, error) {
 	if trace == nil || trace.Input == nil {
 		return nil, fmt.Errorf("%w: missing trace input", constants.ErrEvaluationConversationInvalid)
 	}
@@ -407,7 +415,9 @@ func BuildCuratedConversation(trace *historicalAgentTrace) (*CuratedConversation
 	}
 
 	firstUserSections := make([]string, 0, 3)
-	firstUserSections = append(firstUserSections, "<system_instructions>\n"+strings.Join(sysParts, "\n\n")+"\n</system_instructions>")
+	if !opts.StripSystemInstructions {
+		firstUserSections = append(firstUserSections, "<system_instructions>\n"+strings.Join(sysParts, "\n\n")+"\n</system_instructions>")
+	}
 	if len(trace.Input.Tools) > 0 {
 		toolLines := make([]string, 0, len(trace.Input.Tools))
 		for _, tool := range trace.Input.Tools {
