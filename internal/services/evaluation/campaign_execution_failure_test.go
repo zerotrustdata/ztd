@@ -24,6 +24,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/services/inference"
 	compliancev1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/compliance/v1"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
+	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
 type failingCampaignExecutor struct {
@@ -789,4 +790,23 @@ func TestAssignmentProviderFailureClass_ReadsTraceOrTracelessResult(t *testing.T
 	}
 	assert.True(t, AssignmentFailedModelNotFound(traceless(t, fmt.Errorf("dispatch inference: %w", constants.ErrInferenceModelNotFound))))
 	assert.False(t, AssignmentFailedModelNotFound(traceless(t, constants.ErrInferenceModelLoadFailed)))
+}
+
+// A residency release the Operator failed is a harness failure, never graded
+// against the model: the inference sentinel its error_type restores must not
+// turn it into a provider failure that could stop the rollout.
+func TestClassifyExecutionFailure_FailedResidencyReleaseStaysADispatchFailure(t *testing.T) {
+	t.Parallel()
+	for _, errorType := range []string{string(inference.AttemptFailureModelNotFound), string(inference.AttemptFailureBackendUnavailable), string(inference.AttemptFailureCanceled)} {
+		t.Run(errorType, func(t *testing.T) {
+			released := ValidateOllamaModelReleaseResult(&OllamaModelCommandDispatchResult{Status: 200, Success: true, ReleaseResult: &operatorv1.OllamaModelReleaseResult{
+				Status: operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED, ErrorMessage: "router down", ErrorType: errorType,
+			}})
+			err := assignmentExecutionError("evaluation: judge residency", fmt.Errorf("evaluation: release provider models before judge: %w", released))
+
+			require.Error(t, inference.AttemptFailureClass(errorType).Err())
+			require.ErrorIs(t, err, inference.AttemptFailureClass(errorType).Err())
+			assert.Equal(t, ExecutionFailureDispatch, ClassifyExecutionFailure(err))
+		})
+	}
 }

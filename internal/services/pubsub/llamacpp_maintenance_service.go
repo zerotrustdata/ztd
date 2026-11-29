@@ -362,10 +362,10 @@ func (s *LlamaCppMaintenanceService) routerLists(ctx context.Context, modelID st
 // only; error text can carry model ids and paths (INV-STOR-LOG-01) and
 // reaches the result through the egress scrubber.
 func (s *LlamaCppMaintenanceService) fail(ctx context.Context, msg *PubSubCommandMessage, executionID string, cause error) (string, error) {
-	kind := logging.ErrorKindValue(cause)
-	s.logger.Warn("llama.cpp model stage failed", "execution_id", executionID, logging.ErrorKindKey, kind)
+	errorType := modelMaintenanceErrorType(cause)
+	s.logger.Warn("llama.cpp model stage failed", "execution_id", executionID, "error_type", errorType, logging.ErrorKindKey, logging.ErrorKindValue(cause))
 	err := fmt.Errorf("llama.cpp maintenance: stage model: %w", cause)
 	failedEvent := constants.Event.Operator.LlamaCppModelStage.Failed
-	result := ollamaModelFailedResult(failedEvent, executionID, err.Error(), kind)
+	result := ollamaModelFailedResult(failedEvent, executionID, err.Error(), errorType)
 	return "", errors.Join(err, publishLFEATypedResponseTo(ctx, s.client, s.config, s.logger, msg, failedEvent, result, s.eventsStore, s.scrubbing))
 }

@@ -143,6 +143,30 @@ func TestClassifyAttemptFailure_NeverCarriesErrorText(t *testing.T) {
 	}
 }
 
+// A class that crossed a process boundary as text restores the error identity
+// ClassifyAttemptFailure read it from, so the two mappings cannot drift.
+func TestAttemptFailureClassErr_RoundTripsThroughTheClassifier(t *testing.T) {
+	t.Parallel()
+	for _, class := range AttemptFailureClasses() {
+		t.Run(string(class), func(t *testing.T) {
+			err := class.Err()
+			if class == AttemptFailureInternal {
+				assert.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Equal(t, class, ClassifyAttemptFailure(fmt.Errorf("op: %w", err)))
+		})
+	}
+}
+
+func TestAttemptFailureClassErr_UnknownValueRestoresNoSentinel(t *testing.T) {
+	t.Parallel()
+	for _, value := range []string{"", "provider", "timeout", "connection_refused", "other"} {
+		assert.NoError(t, AttemptFailureClass(value).Err(), value)
+	}
+}
+
 // The attempt store holds identifiers, status, digests and sizes only. Provider
 // bytes are content: they are bound by digest and never written to disk.
 func TestAttemptStore_RawResponseIsBoundByDigestAndNeverWritten(t *testing.T) {

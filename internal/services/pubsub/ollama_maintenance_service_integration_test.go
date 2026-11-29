@@ -544,7 +544,7 @@ func TestOllamaMaintenanceService_HandlePullRequest_FailureReturnsItsErrorAndTyp
 				return ollamaPullMessage(t, "", "qwen3:0.6b", 60)
 			},
 			wantErr:     constants.ErrInferenceBackendUnavailable,
-			wantKind:    "other",
+			wantKind:    string(inference.AttemptFailureBackendUnavailable),
 			wantMessage: constants.ErrInferenceBackendUnavailable.Error(),
 		},
 	}

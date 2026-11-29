@@ -28,6 +28,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/llamacpp"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/services/logging"
 	"github.com/zerotrustdata/ztd/internal/services/operatorcapability"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
@@ -79,7 +80,7 @@ func NewLlamaCppBackend(endpoint, modelRoot string, opts LlamaCppBackendOptions,
 	if logger == nil {
 		return nil, fmt.Errorf("llamacpp_backend: logger: %w", constants.ErrMissingRequiredField)
 	}
-	return &LlamaCppBackend{providerHTTP: provider, logger: logger, digester: newLlamaCppModelDigester(modelRoot)}, nil
+	return &LlamaCppBackend{providerHTTP: provider, logger: logger, digester: newLlamaCppModelDigester(modelRoot, logger)}, nil
 }
 
 // llamaCppChatRequest is the request body for llama-server's
@@ -1049,29 +1050,42 @@ func (b *LlamaCppBackend) unloadModel(ctx context.Context, model string) error {
 // ListProviderModelInventory describes every router model that resolves to
 // GGUF files under the model root. A router model served from elsewhere (a
 // preset or cache entry) cannot be digested by the Operator and is skipped.
+//
+// The log counts skipped models by error kind and never names them: a
+// resolution error carries the model tag and can carry its path under the
+// model root (INV-STOR-LOG-01).
 func (b *LlamaCppBackend) ListProviderModelInventory(ctx context.Context) ([]ProviderModelInventoryEntry, error) {
+	startedAt := time.Now()
+	// listRouterModels names the component and this operation in its errors.
 	routerModels, err := b.listRouterModels(ctx, "list provider model inventory")
 	if err != nil {
-		return nil, fmt.Errorf("inference: list provider model inventory: %w", err)
+		return nil, err
 	}
 	entries := make([]ProviderModelInventoryEntry, 0, len(routerModels))
+	skipped := 0
 	for _, routerModel := range routerModels {
 		model, digest, err := b.digester.modelDigest(ctx, routerModel.ID)
 		if errors.Is(err, constants.ErrInferenceModelNotFound) || errors.Is(err, constants.ErrLlamaCppModelLayoutInvalid) {
-			b.logger.Warn("llama.cpp router model does not resolve under the model root; skipped", "model", routerModel.ID, "error", err)
+			skipped++
+			b.logger.Warn("llama.cpp router model does not resolve under the model root; skipped", logging.ErrorKind(err))
 			continue
 		}
 		if err != nil {
-			return nil, fmt.Errorf("inference: list provider model inventory: model %q: %w", routerModel.ID, err)
+			return nil, fmt.Errorf("llamacpp_backend: list provider model inventory: model %q: %w", routerModel.ID, err)
 		}
 		entry, err := describeLlamaCppModel(model, digest)
 		if err != nil {
-			return nil, fmt.Errorf("inference: list provider model inventory: model %q: %w", routerModel.ID, err)
+			return nil, fmt.Errorf("llamacpp_backend: list provider model inventory: model %q: %w", routerModel.ID, err)
 		}
 		entries = append(entries, entry)
 	}
+	b.logger.Info("Provider model inventory listed",
+		"provider", constants.InferenceProviderLlamaCpp,
+		"models", len(entries),
+		"skipped", skipped,
+		"elapsed", time.Since(startedAt).Round(time.Millisecond).String())
 	if len(entries) == 0 {
-		return nil, fmt.Errorf("inference: list provider model inventory: %w", constants.ErrInferenceModelNotFound)
+		return nil, fmt.Errorf("llamacpp_backend: list provider model inventory: %w", constants.ErrInferenceModelNotFound)
 	}
 	return entries, nil
 }
@@ -1079,7 +1093,7 @@ func (b *LlamaCppBackend) ListProviderModelInventory(ctx context.Context) ([]Pro
 func describeLlamaCppModel(model llamacpp.Model, digest string) (ProviderModelInventoryEntry, error) {
 	metadata, err := llamacpp.ReadMetadata(model.Shards)
 	if err != nil {
-		return ProviderModelInventoryEntry{}, err
+		return ProviderModelInventoryEntry{}, fmt.Errorf("read model metadata: %w", err)
 	}
 	var artifactSize uint64
 	for _, shard := range model.Shards {
