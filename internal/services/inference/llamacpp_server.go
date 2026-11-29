@@ -419,6 +419,10 @@ func (s *LlamaCppServer) spawn(ctx context.Context) (*llamaCppSpawn, error) {
 		s.scratch = scratch
 		s.mu.Unlock()
 	}
+	dirs, err := s.childDirs(ctx)
+	if err != nil {
+		return nil, err
+	}
 	keyFile := filepath.Join(s.scratch, constants.LlamaCppServerKeyFilename)
 	// llama-server reads one key per line and does not trim it.
 	if err := s.fileSvc.WriteFile(ctx, keyFile, []byte(s.key+"\n"), constants.PermFilePrivate); err != nil {
@@ -435,7 +439,7 @@ func (s *LlamaCppServer) spawn(ctx context.Context) (*llamaCppSpawn, error) {
 		"--api-key-file", s.fileSvc.Resolve(keyFile),
 	}, s.tuning...)
 	cmd := exec.Command(s.bin, args...) //nolint:gosec // the binary is resolved once at config load from an operator flag or PATH; the tuning is validated typed config
-	cmd.Env = llamaCppServerChildEnv(os.Environ(), runtime.GOOS)
+	cmd.Env = llamaCppServerChildEnv(os.Environ(), runtime.GOOS, dirs)
 	// stderr is a pipe the supervisor owns: model workers inherit it, so an
 	// exec-managed copy would make Wait block until every worker exits.
 	stderrRead, stderrWrite, err := os.Pipe()
@@ -590,14 +594,49 @@ func (s *LlamaCppServer) logExit(child *llamaCppSpawn, pid, restarts int, err er
 	s.logger.Warn("Managed llama-server exited", attrs...)
 }
 
-// llamaCppServerChildEnv returns the router's environment: only the
-// registered host keys it needs to run, PATH and, on Windows, SYSTEMROOT. No
-// secret, endpoint, test, or LLAMA_* variable reaches the router or the model
-// workers it starts, which inherit its whole environment.
-func llamaCppServerChildEnv(environ []string, goos string) []string {
-	keep := []constants.EnvVarKey{constants.EnvVar.Path}
+// llamaCppChildDirs are the absolute ztd-owned directories the router's
+// environment names.
+type llamaCppChildDirs struct {
+	cache string
+	temp  string
+}
+
+// childDirs creates the router's cache and temporary directories under its
+// scratch directory and returns their absolute paths. It runs before every
+// spawn, so a restart recreates a directory removed while the Operator runs.
+func (s *LlamaCppServer) childDirs(ctx context.Context) (llamaCppChildDirs, error) {
+	cache := filepath.Join(s.scratch, constants.LlamaCppServerCacheDirname)
+	temp := filepath.Join(s.scratch, constants.LlamaCppServerTempDirname)
+	for _, dir := range []string{cache, temp} {
+		if err := s.fileSvc.MkdirAll(ctx, dir, constants.PermDirPrivate); err != nil {
+			return llamaCppChildDirs{}, fmt.Errorf("llamacpp_server: child directory: %w", err)
+		}
+	}
+	return llamaCppChildDirs{cache: s.fileSvc.Resolve(cache), temp: s.fileSvc.Resolve(temp)}, nil
+}
+
+// llamaCppServerChildEnv returns the router's environment. It inherits only
+// the registered host keys a process needs to load and run, PATH and, on
+// Windows, SYSTEMROOT, and pins every directory llama-server would otherwise
+// derive from the user profile to the ztd-owned dirs: LLAMA_CACHE, which
+// llama.cpp reads ahead of HF_HOME, XDG_CACHE_HOME, HOME, USERPROFILE, and
+// LOCALAPPDATA for its own and its Hugging Face cache, and the temporary
+// directory (TMP and TEMP on Windows, TMPDIR elsewhere). Without a cache
+// directory a llama-server router exits at startup, and the profile keys that
+// would name one are withheld, so the router never depends on them and never
+// lists a host Hugging Face cache. A host value for a pinned key is dropped.
+// No secret, endpoint, test, or inherited LLAMA_* variable reaches the router
+// or the model workers it starts, which inherit its whole environment.
+func llamaCppServerChildEnv(environ []string, goos string, dirs llamaCppChildDirs) []string {
+	inherit := []constants.EnvVarKey{constants.EnvVar.Path}
+	pinned := []string{string(constants.EnvVar.LlamaCache) + "=" + dirs.cache}
 	if goos == "windows" {
-		keep = append(keep, constants.EnvVar.SystemRoot)
+		inherit = append(inherit, constants.EnvVar.SystemRoot)
+		pinned = append(pinned,
+			string(constants.EnvVar.Tmp)+"="+dirs.temp,
+			string(constants.EnvVar.Temp)+"="+dirs.temp)
+	} else {
+		pinned = append(pinned, string(constants.EnvVar.TmpDir)+"="+dirs.temp)
 	}
 	var env []string
 	for _, entry := range environ {
@@ -605,14 +644,14 @@ func llamaCppServerChildEnv(environ []string, goos string) []string {
 		if !ok {
 			continue
 		}
-		for _, key := range keep {
+		for _, key := range inherit {
 			if name == string(key) || (goos == "windows" && strings.EqualFold(name, string(key))) {
 				env = append(env, entry)
 				break
 			}
 		}
 	}
-	return env
+	return append(env, pinned...)
 }
 
 // llamaCppStderr classifies router stderr line by line into typed kinds. No
@@ -671,6 +710,11 @@ func classifyLlamaCppStderr(line string) (constants.LlamaCppExitCause, constants
 	switch {
 	case strings.Contains(lower, "couldn't bind"), strings.Contains(lower, "address already in use"):
 		return constants.LlamaCppExitPortInUse, ""
+	case strings.Contains(lower, "fail") && (strings.Contains(lower, "cache directory") || strings.Contains(lower, "%localappdata%") || strings.Contains(lower, "%appdata%")):
+		// llama.cpp derives its cache and config directories from the
+		// environment and aborts when it cannot. The router reports it as
+		// "failed to initialize router models: ...", so this case comes first.
+		return constants.LlamaCppExitEnvironment, ""
 	case strings.Contains(lower, "failed to initialize router models"):
 		// The router's only startup read is --models-dir: a missing or
 		// unreadable directory aborts it with this line and exit code 1.

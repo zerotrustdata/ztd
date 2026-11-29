@@ -41,6 +41,10 @@ var EnvVar = struct {
 	UserProfile           EnvVarKey
 	SystemRoot            EnvVarKey
 	Path                  EnvVarKey
+	Tmp                   EnvVarKey
+	Temp                  EnvVarKey
+	TmpDir                EnvVarKey
+	LlamaCache            EnvVarKey
 	GOCache               EnvVarKey
 	GOModCache            EnvVarKey
 	GOPath                EnvVarKey
@@ -78,6 +82,10 @@ var EnvVar = struct {
 	UserProfile:           EnvVarKey("USERPROFILE"),
 	SystemRoot:            EnvVarKey("SYSTEMROOT"),
 	Path:                  EnvVarKey("PATH"),
+	Tmp:                   EnvVarKey("TMP"),
+	Temp:                  EnvVarKey("TEMP"),
+	TmpDir:                EnvVarKey("TMPDIR"),
+	LlamaCache:            EnvVarKey("LLAMA_CACHE"),
 	GOCache:               EnvVarKey("GOCACHE"),
 	GOModCache:            EnvVarKey("GOMODCACHE"),
 	GOPath:                EnvVarKey("GOPATH"),

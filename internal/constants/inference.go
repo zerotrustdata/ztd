@@ -272,6 +272,9 @@ const (
 	LlamaCppExitPortInUse LlamaCppExitCause = "port_in_use"
 	// LlamaCppExitBadModelsDir: the router could not read --models-dir.
 	LlamaCppExitBadModelsDir LlamaCppExitCause = "bad_models_dir"
+	// LlamaCppExitEnvironment: the router could not resolve or create a
+	// directory it derives from its environment, such as its cache.
+	LlamaCppExitEnvironment LlamaCppExitCause = "environment"
 	// LlamaCppExitNotReady: the router did not become ready in time.
 	LlamaCppExitNotReady LlamaCppExitCause = "not_ready"
 	// LlamaCppExitExited: the router exited for any other reason.

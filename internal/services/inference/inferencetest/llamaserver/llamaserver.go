@@ -32,6 +32,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/llamacpp"
 	"github.com/zerotrustdata/ztd/internal/services/inference/inferencetest"
 )
@@ -45,6 +46,9 @@ const (
 	// StderrSentinel is a line the fake writes to stderr, so tests can assert
 	// that router output never reaches logs.
 	StderrSentinel = "fake-llama-server-stderr-sentinel"
+	// NoCacheDirLine is the line llama-server writes to stderr before it
+	// exits 1 when it cannot derive a cache directory from its environment.
+	NoCacheDirLine = "srv  server_run_r: failed to initialize router models: Failed to determine HF cache directory"
 	// Model is the model the fake router lists.
 	Model = "qwen3"
 
@@ -72,9 +76,14 @@ type Control struct {
 
 // Record is what one fake llama-server process observed.
 type Record struct {
-	PID        int      `json:"pid"`
-	Args       []string `json:"args"`
-	EnvKeys    []string `json:"env_keys"`
+	PID     int      `json:"pid"`
+	Args    []string `json:"args"`
+	EnvKeys []string `json:"env_keys"`
+	// CacheDir is LLAMA_CACHE as the fake saw it.
+	CacheDir string `json:"cache_dir"`
+	// TempDir is the temporary directory the fake resolved (TMP and TEMP on
+	// Windows, TMPDIR elsewhere).
+	TempDir    string   `json:"temp_dir"`
 	KeyFile    string   `json:"key_file"`
 	KeyFileMod uint32   `json:"key_file_mode"`
 	Workers    []int    `json:"workers"`
@@ -156,6 +165,8 @@ func run(args []string) int {
 		name, _, _ := strings.Cut(entry, "=")
 		rec.record.EnvKeys = append(rec.record.EnvKeys, name)
 	}
+	rec.record.CacheDir = os.Getenv(string(constants.EnvVar.LlamaCache))
+	rec.record.TempDir = os.TempDir()
 	key := ""
 	if info, err := os.Stat(*keyFile); err == nil {
 		rec.record.KeyFileMod = uint32(info.Mode().Perm())
@@ -164,6 +175,13 @@ func run(args []string) int {
 	}
 	rec.flush()
 
+	// The supervisor withholds the profile variables llama-server falls back
+	// to, so without LLAMA_CACHE a real router cannot name its cache and
+	// exits at startup.
+	if rec.record.CacheDir == "" {
+		_, _ = fmt.Fprintln(os.Stderr, NoCacheDirLine)
+		return 1
+	}
 	if control.RefuseBind {
 		_, _ = fmt.Fprintf(os.Stderr, "couldn't bind HTTP server socket, hostname: %s, port: %s\n", *host, *port)
 		return 1

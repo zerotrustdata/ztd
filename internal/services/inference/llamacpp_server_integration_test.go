@@ -248,6 +248,35 @@ func TestLlamaCppServer_RestartsAfterCrashAndFailsClosedMeanwhile(t *testing.T) 
 	testutil.RequireProcessesGone(t, append([]int{first.PID}, first.Workers...)...)
 }
 
+func TestLlamaCppServer_RecreatesItsDirectoriesForEveryRouter(t *testing.T) {
+	f := newLlamaCppServerFixture(t, llamaserver.Control{})
+	f.start(t)
+	f.awaitReady(t)
+	first := f.onlyRecord(t)
+	for _, dir := range []string{first.CacheDir, first.TempDir} {
+		info, err := os.Stat(dir)
+		require.NoError(t, err, "the router's directory exists before it starts")
+		require.True(t, info.IsDir())
+		require.NoError(t, os.RemoveAll(dir))
+	}
+
+	testutil.KillPID(first.PID)
+	require.Eventually(t, func() bool {
+		return strings.Contains(f.logs.String(), "Managed llama-server exited")
+	}, llamaserver.ReadyWait, constants.InferenceLlamaCppReadyPollInterval/5, "the supervisor never saw the crash")
+	f.awaitReady(t)
+	records := f.records(t)
+	require.Len(t, records, 2)
+	second := records[slices.IndexFunc(records, func(r llamaserver.Record) bool { return r.PID != first.PID })]
+	assert.Equal(t, first.CacheDir, second.CacheDir)
+	assert.Equal(t, first.TempDir, second.TempDir)
+	for _, dir := range []string{second.CacheDir, second.TempDir} {
+		info, err := os.Stat(dir)
+		require.NoError(t, err, "a restart recreates a directory removed while the Operator ran")
+		assert.True(t, info.IsDir())
+	}
+}
+
 // restartWait bounds a Restart in these tests: draining, stopping the router,
 // and the new router becoming ready.
 const restartWait = 2 * llamaserver.ReadyWait
@@ -314,7 +343,7 @@ func TestLlamaCppServer_RestartFailsClosedBeforeStartAndAfterClose(t *testing.T)
 
 func TestLlamaCppServer_ChildNeverSeesHostSecretsOrKeyInArgv(t *testing.T) {
 	secrets := []constants.EnvVarKey{constants.EnvVar.TestReexec}
-	for _, name := range []string{"ANTHROPIC_API_KEY", "ZTD_OLLAMA_ENDPOINT", "LLAMA_ARG_HOST", "LLAMA_API_KEY"} {
+	for _, name := range []string{"ANTHROPIC_API_KEY", "ZTD_OLLAMA_ENDPOINT", "LLAMA_ARG_HOST", "LLAMA_API_KEY", string(constants.EnvVar.LlamaCache)} {
 		t.Setenv(name, "host-secret")
 	}
 	for _, key := range secrets {
@@ -325,7 +354,10 @@ func TestLlamaCppServer_ChildNeverSeesHostSecretsOrKeyInArgv(t *testing.T) {
 	f.awaitReady(t)
 
 	record := f.onlyRecord(t)
-	allowed := []string{string(constants.EnvVar.Path), string(constants.EnvVar.SystemRoot)}
+	allowed := []string{
+		string(constants.EnvVar.Path), string(constants.EnvVar.SystemRoot),
+		string(constants.EnvVar.LlamaCache), string(constants.EnvVar.Tmp), string(constants.EnvVar.Temp), string(constants.EnvVar.TmpDir),
+	}
 	for _, name := range record.EnvKeys {
 		assert.True(t, slices.ContainsFunc(allowed, func(key string) bool { return strings.EqualFold(key, name) }), "the router saw host variable %s", name)
 	}
@@ -335,6 +367,9 @@ func TestLlamaCppServer_ChildNeverSeesHostSecretsOrKeyInArgv(t *testing.T) {
 	keyFile := record.Args[keyAt+1]
 	assert.Equal(t, keyFile, record.KeyFile)
 	assert.True(t, strings.HasPrefix(keyFile, f.fileSvc.Resolve(constants.TmpDirname)+string(filepath.Separator)), "the key file lives under the runtime tmp directory")
+	scratch := filepath.Dir(keyFile)
+	assert.Equal(t, filepath.Join(scratch, constants.LlamaCppServerCacheDirname), record.CacheDir, "LLAMA_CACHE is the router's own scratch cache, never the host's")
+	assert.Equal(t, filepath.Join(scratch, constants.LlamaCppServerTempDirname), record.TempDir, "the router's temporary directory is its own scratch, never the host's")
 	for _, arg := range record.Args {
 		assert.NotContains(t, arg, f.server.key, "no key in argv")
 	}

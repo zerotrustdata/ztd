@@ -20,7 +20,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
 
-func TestLlamaCppServerChildEnv_CarriesOnlyRegisteredHostKeys(t *testing.T) {
+func TestLlamaCppServerChildEnv_CarriesOnlyRegisteredHostKeysAndPinnedDirs(t *testing.T) {
 	environ := []string{
 		"PATH=/usr/local/bin:/usr/bin",
 		"SYSTEMROOT=C:\\Windows",
@@ -31,13 +31,35 @@ func TestLlamaCppServerChildEnv_CarriesOnlyRegisteredHostKeys(t *testing.T) {
 		string(constants.EnvVar.TestReexec) + "=hold",
 		"CUDA_VISIBLE_DEVICES=1",
 		"HOME=/home/me",
+		"USERPROFILE=C:\\Users\\me",
+		"LOCALAPPDATA=C:\\Users\\me\\AppData\\Local",
+		"HF_HOME=/home/me/.cache/huggingface",
+		"LLAMA_CACHE=/home/me/.cache/llama.cpp",
+		"TMP=C:\\Users\\me\\AppData\\Local\\Temp",
+		"TEMP=C:\\Users\\me\\AppData\\Local\\Temp",
+		"TMPDIR=/var/folders/me",
 	}
+	dirs := llamaCppChildDirs{cache: "/srv/ztd/.ztd/tmp/llama-server-1/cache", temp: "/srv/ztd/.ztd/tmp/llama-server-1/tmp"}
 
-	assert.Equal(t, []string{"PATH=/usr/local/bin:/usr/bin"}, llamaCppServerChildEnv(environ, "linux"))
-	assert.Equal(t, []string{"PATH=/usr/local/bin:/usr/bin", "SYSTEMROOT=C:\\Windows"}, llamaCppServerChildEnv(environ, "windows"))
+	assert.Equal(t, []string{
+		"PATH=/usr/local/bin:/usr/bin",
+		"LLAMA_CACHE=" + dirs.cache,
+		"TMPDIR=" + dirs.temp,
+	}, llamaCppServerChildEnv(environ, "linux", dirs), "host profile, cache, and temp values never reach the router")
+	assert.Equal(t, []string{
+		"PATH=/usr/local/bin:/usr/bin",
+		"SYSTEMROOT=C:\\Windows",
+		"LLAMA_CACHE=" + dirs.cache,
+		"TMP=" + dirs.temp,
+		"TEMP=" + dirs.temp,
+	}, llamaCppServerChildEnv(environ, "windows", dirs))
 	// Windows environment names are case-insensitive and keep their spelling.
-	assert.Equal(t, []string{"Path=C:\\bin", "SystemRoot=C:\\Windows"}, llamaCppServerChildEnv([]string{"Path=C:\\bin", "SystemRoot=C:\\Windows", "ANTHROPIC_API_KEY=x"}, "windows"))
-	assert.Empty(t, llamaCppServerChildEnv([]string{"Path=/bin"}, "linux"), "Unix names are case-sensitive")
+	assert.Equal(t, []string{"Path=C:\\bin", "SystemRoot=C:\\Windows", "LLAMA_CACHE=" + dirs.cache, "TMP=" + dirs.temp, "TEMP=" + dirs.temp},
+		llamaCppServerChildEnv([]string{"Path=C:\\bin", "SystemRoot=C:\\Windows", "ANTHROPIC_API_KEY=x", "Tmp=C:\\host"}, "windows", dirs))
+	assert.Equal(t, []string{"LLAMA_CACHE=" + dirs.cache, "TMPDIR=" + dirs.temp},
+		llamaCppServerChildEnv([]string{"Path=/bin"}, "linux", dirs), "Unix names are case-sensitive")
+	assert.Equal(t, []string{"LLAMA_CACHE=" + dirs.cache, "TMP=" + dirs.temp, "TEMP=" + dirs.temp},
+		llamaCppServerChildEnv(nil, "windows", dirs), "the pinned directories do not depend on the host environment")
 }
 
 func TestNewLlamaCppServer_RejectsInvalidInputs(t *testing.T) {
@@ -127,6 +149,9 @@ func TestLlamaCppServerStderr_ClassifiesExitCauseAndComputeBackend(t *testing.T)
 		{line: "srv    operator(): failed to initialize router models: error: '/mnt/d/missing' does not exist or is not a directory", cause: constants.LlamaCppExitBadModelsDir},
 		{line: "srv    load_models: failed to read models directory: /models", cause: constants.LlamaCppExitBadModelsDir},
 		{line: "error: --models-dir: no such file or directory", cause: constants.LlamaCppExitBadModelsDir},
+		{line: "0.00.116.947 E srv  server_run_r: failed to initialize router models: Failed to determine HF cache directory", cause: constants.LlamaCppExitEnvironment},
+		{line: "error: failed to create cache directory: /srv/ztd/.ztd/tmp/llama-server-1/cache", cause: constants.LlamaCppExitEnvironment},
+		{line: "error: Failed to find %LOCALAPPDATA% directory", cause: constants.LlamaCppExitEnvironment},
 		{line: "ggml_cuda_init: found 1 CUDA devices:", compute: constants.LlamaCppComputeCUDA},
 		{line: "ggml_vulkan: Found 1 Vulkan devices:", compute: constants.LlamaCppComputeVulkan},
 		{line: "ggml_metal_init: picking default device: Apple M2", compute: constants.LlamaCppComputeMetal},
