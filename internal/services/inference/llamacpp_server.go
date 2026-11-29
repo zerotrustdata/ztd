@@ -671,6 +671,10 @@ func classifyLlamaCppStderr(line string) (constants.LlamaCppExitCause, constants
 	switch {
 	case strings.Contains(lower, "couldn't bind"), strings.Contains(lower, "address already in use"):
 		return constants.LlamaCppExitPortInUse, ""
+	case strings.Contains(lower, "failed to initialize router models"):
+		// The router's only startup read is --models-dir: a missing or
+		// unreadable directory aborts it with this line and exit code 1.
+		return constants.LlamaCppExitBadModelsDir, ""
 	case strings.Contains(lower, "models directory"), strings.Contains(lower, "--models-dir"), strings.Contains(lower, "models_dir"):
 		if strings.Contains(lower, "fail") || strings.Contains(lower, "error") || strings.Contains(lower, "no such") || strings.Contains(lower, "not found") {
 			return constants.LlamaCppExitBadModelsDir, ""

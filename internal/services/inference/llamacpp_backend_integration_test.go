@@ -12,11 +12,13 @@ package inference
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -103,7 +105,7 @@ func TestLlamaCppModelDigester_RehashesSameSizeWriteWithRestoredMtime(t *testing
 	first := writeLlamaCppTestModel(t, root, "m.gguf", []byte("first"))
 	old := time.Now().Add(-time.Hour)
 	require.NoError(t, os.Chtimes(path, old, old))
-	digester := newLlamaCppModelDigester(root)
+	digester := newLlamaCppModelDigester(root, testutil.NewTestLogger())
 	// Advance the injected clock beyond the settle window without sleeping.
 	digester.now = func() time.Time { return time.Now().Add(time.Hour) }
 	_, digest, err := digester.modelDigest(testutil.Context(t), "m")
@@ -128,7 +130,7 @@ func TestLlamaCppModelDigester_RehashesSameSizeWriteWithRestoredMtime(t *testing
 func TestLlamaCppModelDigester_CanceledContextDoesNotReturnCachedDigest(t *testing.T) {
 	root := testutil.TempDir(t)
 	writeLlamaCppTestModel(t, root, "m.gguf", []byte("weights"))
-	digester := newLlamaCppModelDigester(root)
+	digester := newLlamaCppModelDigester(root, testutil.NewTestLogger())
 	digester.now = func() time.Time { return time.Now().Add(time.Hour) }
 	_, _, err := digester.modelDigest(testutil.Context(t), "m")
 	require.NoError(t, err)
@@ -338,6 +340,45 @@ func TestLlamaCppBackend_InventoryDescribesModelsUnderTheModelRoot(t *testing.T)
 	assert.Equal(t, []string{"completion", "vision"}, entry.AdvertisedCapabilities)
 }
 
+// Inventory logs carry counts, sizes and error kinds only: a skipped router
+// model's error names the model and can name its path, and each hashed file
+// reports progress without naming the file (INV-STOR-LOG-01).
+func TestLlamaCppBackend_InventoryLogsProgressWithoutExecutionContent(t *testing.T) {
+	server := httptest.NewServer(inferencetest.NewFakeLlamaCppRouter("qwen3", "preset-only"))
+	t.Cleanup(server.Close)
+	root := testutil.TempDir(t)
+	logger, sink := testutil.NewBufferLogger(t)
+	backend, err := NewLlamaCppBackend(server.URL, root, LlamaCppBackendOptions{}, logger)
+	require.NoError(t, err)
+	body := inferencetest.GGUF("qwen3")
+	writeLlamaCppTestModel(t, root, filepath.Join("qwen3", "qwen3-q4.gguf"), body)
+
+	_, err = backend.ListProviderModelInventory(testutil.Context(t))
+	require.NoError(t, err)
+
+	logged := sink.String()
+	assert.NotContains(t, logged, root, "no log line names a path under the model root")
+	assert.NotContains(t, logged, "preset-only", "a skipped model is counted, not named")
+	assert.Contains(t, logged, "Model file hashed")
+	assert.Contains(t, logged, fmt.Sprintf("size_bytes=%d", len(body)))
+	assert.Contains(t, logged, "Provider model inventory listed")
+	assert.Contains(t, logged, "models=1")
+	assert.Contains(t, logged, "skipped=1")
+}
+
+func TestLlamaCppBackend_InventoryErrorNamesItsOperationOnce(t *testing.T) {
+	// A closed server refuses the connection at once.
+	server := httptest.NewServer(http.NotFoundHandler())
+	server.Close()
+	backend, err := NewLlamaCppBackend(server.URL, testutil.TempDir(t), LlamaCppBackendOptions{}, testutil.NewTestLogger())
+	require.NoError(t, err)
+
+	_, err = backend.ListProviderModelInventory(testutil.Context(t))
+
+	require.ErrorIs(t, err, constants.ErrInferenceBackendUnavailable)
+	assert.Equal(t, 1, strings.Count(err.Error(), "list provider model inventory"))
+}
+
 func TestLlamaCppBackend_InventoryWithNoResolvableModelFailsClosed(t *testing.T) {
 	backend, _ := newLlamaCppTestBackend(t, inferencetest.NewFakeLlamaCppRouter("preset-only"))
 	_, err := backend.ListProviderModelInventory(testutil.Context(t))
@@ -378,7 +419,7 @@ func TestLlamaCppModelDigester_CachesSettledFilesAndRehashesChanges(t *testing.T
 	first := writeLlamaCppTestModel(t, root, "m.gguf", []byte("first"))
 	settled := time.Now().Add(-time.Hour)
 	require.NoError(t, os.Chtimes(path, settled, settled))
-	digester := newLlamaCppModelDigester(root)
+	digester := newLlamaCppModelDigester(root, testutil.NewTestLogger())
 	digester.now = func() time.Time { return time.Now().Add(time.Hour) }
 
 	_, digest, err := digester.modelDigest(testutil.Context(t), "m")
@@ -398,7 +439,7 @@ func TestLlamaCppModelDigester_ComposesSplitModelDigest(t *testing.T) {
 	root := testutil.TempDir(t)
 	firstShard := writeLlamaCppTestModel(t, root, "big-00001-of-00002.gguf", []byte("a"))
 	secondShard := writeLlamaCppTestModel(t, root, "big-00002-of-00002.gguf", []byte("b"))
-	digester := newLlamaCppModelDigester(root)
+	digester := newLlamaCppModelDigester(root, testutil.NewTestLogger())
 
 	model, digest, err := digester.modelDigest(testutil.Context(t), "big-00001-of-00002")
 	require.NoError(t, err)

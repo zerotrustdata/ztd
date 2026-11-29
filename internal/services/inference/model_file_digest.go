@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"sync"
 	"time"
@@ -34,8 +35,11 @@ const modelFileDigestConcurrency = 2
 
 // modelFileDigester hashes local model artifacts for provider evidence. It
 // rejects changed identities, checks cancellation, and shares only settled hashes.
+// Each completed hash logs its size and elapsed time, never the file: a hash
+// of a multi-gigabyte weight file is otherwise silent for minutes.
 type modelFileDigester struct {
 	component string
+	logger    *slog.Logger
 	slots     chan struct{}
 	now       func() time.Time
 	mu        sync.Mutex
@@ -43,9 +47,10 @@ type modelFileDigester struct {
 	inflight  map[string]*modelFileDigestCall
 }
 
-func newModelFileDigester(component string) *modelFileDigester {
+func newModelFileDigester(component string, logger *slog.Logger) *modelFileDigester {
 	return &modelFileDigester{
 		component: component,
+		logger:    logger,
 		slots:     make(chan struct{}, modelFileDigestConcurrency),
 		now:       time.Now,
 		cached:    make(map[string]modelFileDigest),
@@ -154,6 +159,7 @@ func (d *modelFileDigester) hashFile(ctx context.Context, path string, identity 
 		return "", fmt.Errorf("%s: hash model file %q: %w", d.component, path, constants.ErrInferenceModelFileChanged)
 	}
 	digest := hex.EncodeToString(hash.Sum(nil))
+	d.logger.Info("Model file hashed", "component", d.component, "size_bytes", identity.Info.Size(), "elapsed", d.now().Sub(startedAt).Round(time.Millisecond).String())
 	if startedAt.Sub(identity.LastChangedAt()) >= modelFileDigestSettleWindow {
 		d.mu.Lock()
 		d.cached[path] = modelFileDigest{identity: identity, digest: digest}

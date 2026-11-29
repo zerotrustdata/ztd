@@ -101,6 +101,39 @@ func AttemptFailureClasses() []AttemptFailureClass {
 	}
 }
 
+// Err returns the sentinel ClassifyAttemptFailure reads class c from, so a
+// class that crossed a process boundary as text restores its error identity.
+// It returns nil for AttemptFailureInternal and for any value outside
+// AttemptFailureClasses.
+func (c AttemptFailureClass) Err() error {
+	switch c {
+	case AttemptFailureBackendUnavailable:
+		return constants.ErrInferenceBackendUnavailable
+	case AttemptFailureBackendTransient:
+		return constants.ErrInferenceBackendTransient
+	case AttemptFailureBackendTimeout:
+		return constants.ErrInferenceBackendTimeout
+	case AttemptFailureModelNotFound:
+		return constants.ErrInferenceModelNotFound
+	case AttemptFailureModelLoadFailed:
+		return constants.ErrInferenceModelLoadFailed
+	case AttemptFailureCapabilityRejected:
+		return constants.ErrInferenceCapabilityUnsupported
+	case AttemptFailureContextOverflow:
+		return constants.ErrInferenceContextOverflow
+	case AttemptFailureResponseInvalid:
+		return constants.ErrInferenceProviderResponseInvalid
+	case AttemptFailureStreamError:
+		return constants.ErrInferenceProviderStreamError
+	case AttemptFailureGenerateFailed:
+		return constants.ErrInferenceGenerateFailed
+	case AttemptFailureCanceled:
+		return constants.ErrInferenceCanceled
+	default:
+		return nil
+	}
+}
+
 func (c AttemptFailureClass) valid() bool {
 	return slices.Contains(AttemptFailureClasses(), c)
 }

@@ -124,6 +124,7 @@ func TestLlamaCppServerStderr_ClassifiesExitCauseAndComputeBackend(t *testing.T)
 		compute constants.LlamaCppComputeBackend
 	}{
 		{line: "couldn't bind HTTP server socket, hostname: 127.0.0.1, port: 11480", cause: constants.LlamaCppExitPortInUse},
+		{line: "srv    operator(): failed to initialize router models: error: '/mnt/d/missing' does not exist or is not a directory", cause: constants.LlamaCppExitBadModelsDir},
 		{line: "srv    load_models: failed to read models directory: /models", cause: constants.LlamaCppExitBadModelsDir},
 		{line: "error: --models-dir: no such file or directory", cause: constants.LlamaCppExitBadModelsDir},
 		{line: "ggml_cuda_init: found 1 CUDA devices:", compute: constants.LlamaCppComputeCUDA},
