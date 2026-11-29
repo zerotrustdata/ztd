@@ -23,7 +23,7 @@ import (
 func TestRecoveryKeyRoundTripAndConfirmation(t *testing.T) {
 	t.Parallel()
 	key := bytes.Repeat([]byte{0x11}, vault.KeySize)
-	grouped, err := encodeRecoveryKey(key)
+	grouped, err := EncodeRecoveryKey(key)
 	require.NoError(t, err)
 	defer vault.SecureZero(grouped)
 
@@ -49,7 +49,7 @@ func TestRecoveryKeyRoundTripAndConfirmation(t *testing.T) {
 func TestConfirmRecoveryKeyFailClosed(t *testing.T) {
 	t.Parallel()
 	key := bytes.Repeat([]byte{0x22}, vault.KeySize)
-	grouped, err := encodeRecoveryKey(key)
+	grouped, err := EncodeRecoveryKey(key)
 	require.NoError(t, err)
 	defer vault.SecureZero(grouped)
 

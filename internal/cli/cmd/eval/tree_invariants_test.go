@@ -84,8 +84,10 @@ func checkFlagNames(t *testing.T, cmd *cobra.Command) {
 		"run-id": true,
 		"params": true,
 	}
+	// Operator-chosen files outside .ztd/; the commands refuse runtime paths.
 	allowedPathFlags := map[string]bool{
 		"output-dir": true,
+		"key-file":   true,
 	}
 
 	walkCommands(cmd, func(path []string, c *cobra.Command) {
@@ -173,7 +175,7 @@ func TestEvalCmd_ContainsExpectedGroups(t *testing.T) {
 	cmd := evalCmdWithConfig(deps)
 
 	expected := []string{
-		"backup", "campaigns", "conformance", "formations", "gates", "missions", "models", "query", "quickstart", "restore", "rollout", "runs", "suites",
+		"backup", "campaigns", "conformance", "export", "formations", "gates", "import", "missions", "models", "query", "quickstart", "restore", "rollout", "runs", "suites",
 	}
 	var actual []string
 	for _, subcmd := range cmd.Commands() {

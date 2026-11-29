@@ -90,6 +90,10 @@ type evalBackupSource struct {
 	file     EvalBackupFile
 	payload  string
 	keyChain *evalBackupKeyChain
+	// bundle and entry locate a record in an opened export bundle. A bundle
+	// source has no payload or key chain: the bundle key opens it.
+	bundle *evalExportBundle
+	entry  string
 }
 
 // evalBackupKeyChain is the vault key chain one snapshot recorded. id names
@@ -125,6 +129,31 @@ type EvalBackup struct {
 	fileSvc  fs.RuntimeFileService
 	evidence *evidenceFiles
 	now      func() time.Time
+	progress func(EvalBackupProgress)
+}
+
+// EvalBackupPhase names the pass an EvalBackupProgress reports on.
+type EvalBackupPhase string
+
+const (
+	// EvalBackupPhaseExport opens, compresses, and seals each file into an
+	// export bundle.
+	EvalBackupPhaseExport EvalBackupPhase = "export"
+	// EvalBackupPhaseCheck opens each file of a snapshot or bundle and compares
+	// it with the runtime tree, before anything is written.
+	EvalBackupPhaseCheck EvalBackupPhase = "check"
+	// EvalBackupPhaseWrite writes each file into the runtime tree.
+	EvalBackupPhaseWrite EvalBackupPhase = "write"
+)
+
+// EvalBackupProgress reports how far one pass over a set of files has got.
+// Bytes count the stored size of the files done.
+type EvalBackupProgress struct {
+	Phase      EvalBackupPhase
+	Files      int
+	TotalFiles int
+	Bytes      int64
+	TotalBytes int64
 }
 
 // NewEvalBackup returns a backup over fileSvc. Snapshots read the stored
@@ -132,6 +161,37 @@ type EvalBackup struct {
 func NewEvalBackup(fileSvc fs.RuntimeFileService, now func() time.Time) *EvalBackup {
 	evidence, _ := fileSvc.(*evidenceFiles)
 	return &EvalBackup{fileSvc: SealedFiles(fileSvc), evidence: evidence, now: now}
+}
+
+// WithProgress has export, import, and restore report each file they finish
+// to fn, from one goroutine at a time, and returns b.
+func (b *EvalBackup) WithProgress(fn func(EvalBackupProgress)) *EvalBackup {
+	b.progress = fn
+	return b
+}
+
+// evalBackupTracker counts one pass over a set of files for the progress
+// callback.
+type evalBackupTracker struct {
+	fn   func(EvalBackupProgress)
+	done EvalBackupProgress
+}
+
+func (b *EvalBackup) track(phase EvalBackupPhase, sources []evalBackupSource) *evalBackupTracker {
+	t := &evalBackupTracker{fn: b.progress, done: EvalBackupProgress{Phase: phase, TotalFiles: len(sources)}}
+	for _, source := range sources {
+		t.done.TotalBytes += source.file.Size
+	}
+	return t
+}
+
+func (t *evalBackupTracker) add(file EvalBackupFile) {
+	if t.fn == nil {
+		return
+	}
+	t.done.Files++
+	t.done.Bytes += file.Size
+	t.fn(t.done)
 }
 
 // evalBackupRoots are the runtime-relative trees a backup covers: run and
@@ -817,6 +877,7 @@ func (b *EvalBackup) planRestoreSources(ctx context.Context, sources []evalBacku
 	}
 	plan := &evalRestorePlan{}
 	var unopenable []string
+	tracker := b.track(EvalBackupPhaseCheck, sources)
 	for _, source := range sources {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -824,6 +885,7 @@ func (b *EvalBackup) planRestoreSources(ctx context.Context, sources []evalBacku
 		content, err := b.restoreContent(ctx, source, vaults)
 		if errors.Is(err, constants.ErrEvaluationBackupEvidenceUnopenable) {
 			unopenable = append(unopenable, source.file.Path)
+			tracker.add(source.file)
 			continue
 		}
 		if err != nil {
@@ -842,6 +904,7 @@ func (b *EvalBackup) planRestoreSources(ctx context.Context, sources []evalBacku
 		default:
 			plan.wouldRestore = append(plan.wouldRestore, source)
 		}
+		tracker.add(source.file)
 	}
 	if len(unopenable) > 0 {
 		return nil, fmt.Errorf("evaluation: restore: %d file(s) do not authenticate under the key chain of the snapshot that holds them (%s); delete the runs or campaigns that hold them: %w",
@@ -879,6 +942,7 @@ func (b *EvalBackup) restoreSources(ctx context.Context, sources []evalBackupSou
 		}
 		sort.Slice(report.Skipped, func(i, j int) bool { return report.Skipped[i].Path < report.Skipped[j].Path })
 	}
+	tracker := b.track(EvalBackupPhaseWrite, pending)
 	for _, source := range pending {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -891,6 +955,7 @@ func (b *EvalBackup) restoreSources(ctx context.Context, sources []evalBackupSou
 			return nil, fmt.Errorf("evaluation: restore: write %s: %w", source.file.Path, err)
 		}
 		report.Restored = append(report.Restored, source.file)
+		tracker.add(source.file)
 	}
 	return report, nil
 }
@@ -915,6 +980,9 @@ func (c evalRestoreContent) files(b *EvalBackup) fs.RuntimeFileService {
 // root is opened with its snapshot's vault; one that vault cannot authenticate
 // is ErrEvaluationBackupEvidenceUnopenable, never restored as stored.
 func (b *EvalBackup) restoreContent(ctx context.Context, source evalBackupSource, vaults map[string]EvidenceVault) (evalRestoreContent, error) {
+	if source.bundle != nil {
+		return source.bundle.content(source)
+	}
 	data, err := readVerifiedEvalBackupPayload(source.file, source.payload)
 	if err != nil {
 		return evalRestoreContent{}, err

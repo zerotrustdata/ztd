@@ -104,6 +104,8 @@ func TestEvalCmdWithConfig_FileSvcFactoryError(t *testing.T) {
 		// backup
 		{name: "backup", args: []string{"backup", "--output-dir", "out"}},
 		{name: "restore", args: []string{"restore", "snapshot-dir"}},
+		{name: "export", args: []string{"export", "--key-file", "transfer.key"}},
+		{name: "import", args: []string{"import", "bundle.zip", "--key-file", "transfer.key"}},
 
 		// query
 		{name: "query", args: []string{"query"}},

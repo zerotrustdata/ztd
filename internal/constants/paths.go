@@ -765,6 +765,12 @@ const (
 	EvaluationBackupDirPrefix                     = "eval-backup-"
 	EvaluationBackupTimestampLayout               = "20060102T150405Z"
 	EvaluationBackupDefaultDir                    = EvaluationDirname + "/backups"
+	EvaluationExportDefaultDir                    = EvaluationDirname + "/exports"
+	EvaluationExportFilePrefix                    = "eval-export-"
+	EvaluationExportFileExtension                 = ".zip"
+	EvaluationExportHeaderEntry                   = "bundle.json"
+	EvaluationExportIndexEntry                    = "index"
+	EvaluationExportRecordsDir                    = "records"
 	EvaluationBackupLockFilename                  = "backup.lock"
 	EvaluationBackupLockRelPath                   = EvaluationDirname + "/" + EvaluationBackupLockFilename
 	EvaluationRolloutQueueLockFilename            = "rollout-queue.lock"

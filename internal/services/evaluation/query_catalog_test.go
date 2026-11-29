@@ -52,7 +52,7 @@ func TestQueryValueCatalog_EveryListedValueParses(t *testing.T) {
 	t.Run("group sort fields", func(t *testing.T) {
 		t.Parallel()
 		_, err := ParseSortSpec(strings.Join(ValidGroupSortFieldNames(), ","), true)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		for _, agg := range ValidGroupAggregateSortFieldNames() {
 			assert.NotContains(t, ValidGroupFieldNames(), agg, "aggregate list must exclude group dimensions")
 		}
@@ -66,7 +66,7 @@ func TestQueryValueCatalog_EveryListedValueParses(t *testing.T) {
 	t.Run("breach filters", func(t *testing.T) {
 		t.Parallel()
 		opts := QueryOptions{Filter: QueryFilter{BreachTypes: ValidQueryBreachFilters()}}
-		assert.NoError(t, ValidateQueryOptions(opts))
+		require.NoError(t, ValidateQueryOptions(opts))
 		assert.Equal(t, QueryBreachTypeAny, ValidQueryBreachFilters()[0])
 	})
 	t.Run("presets", func(t *testing.T) {

@@ -192,6 +192,7 @@ func loadQueryIndex(ctx context.Context, target queryRunTarget) (map[string]quer
 	}
 	var file queryIndexFile
 	if err := json.Unmarshal(body, &file); err != nil || file.SchemaVersion != queryIndexSchemaVersion || file.RunID != target.runID {
+		//nolint:nilerr // intentional fallback: an undecodable or stale index is rebuilt from the evidence
 		return map[string]queryIndexEntry{}, nil
 	}
 	entries := make(map[string]queryIndexEntry, len(file.Entries))
@@ -261,6 +262,7 @@ func buildQueryIndexEntry(
 	var trace historicalAgentTrace
 	if err := json.Unmarshal(body, &trace); err != nil {
 		entry.Unreadable = true
+		//nolint:nilerr // intentional fallback: an undecodable trace is indexed as unreadable and counted as a parse error
 		return entry, true, nil
 	}
 

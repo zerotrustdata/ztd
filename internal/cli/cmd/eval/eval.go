@@ -156,6 +156,8 @@ func evalCmdWithConfig(deps nativeEvalDeps) *cobra.Command {
 		conformanceEvalCmd(deps),
 		jsonLeaf(backupEvalCmd(deps)),
 		jsonLeaf(restoreEvalCmd(deps)),
+		jsonLeaf(exportEvalCmd(deps)),
+		jsonLeaf(importEvalCmd(deps)),
 		jsonLeaf(shared.DeclareNoCLIRenewal(queryEvalCmd(deps))),
 	)
 	return cmd

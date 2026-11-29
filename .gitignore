@@ -133,6 +133,7 @@ npm-debug.log*
 /release-evidence/
 # `ztd eval backup` snapshots.
 /eval/backups/
+eval/exports/*
 # `ztd eval` workspaces
 workspaces/
 # Wrangler's local state and account cache, written to the cwd of any wrangler run

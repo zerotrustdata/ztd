@@ -258,7 +258,7 @@ ztd public restore --queue`,
 			if err != nil {
 				return err
 			}
-			backup := evaluation.NewEvalBackup(fileSvc, deps.now)
+			backup := evaluation.NewEvalBackup(fileSvc, deps.now).WithProgress(evalBackupProgressWriter(cmd.ErrOrStderr(), time.Now))
 			if verify {
 				var report *evaluation.EvalSnapshotVerifyReport
 				if len(args) == 1 {

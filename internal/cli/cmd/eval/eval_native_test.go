@@ -55,9 +55,9 @@ func TestEvalCmd_ContainsProgramGroups(t *testing.T) {
 		names = append(names, child.Name())
 	}
 	assert.ElementsMatch(t, []string{
-		"backup", "campaigns", "conformance", "formations", "gates", "missions", "models", "query", "quickstart", "restore", "rollout", "runs", "suites",
+		"backup", "campaigns", "conformance", "export", "formations", "gates", "import", "missions", "models", "query", "quickstart", "restore", "rollout", "runs", "suites",
 	}, names)
-	assert.Len(t, names, 13)
+	assert.Len(t, names, 15)
 	assert.Empty(t, command.Aliases, "eval has no aliases")
 	for _, child := range command.Commands() {
 		assert.Empty(t, child.Aliases, "group %s must have no aliases", child.Name())
