@@ -3,8 +3,8 @@ doc_id: network
 title: Network Architecture
 audience: maintainers and coding agents
 status: current
-version: v1.11.0
-last_updated: 2026-11-22
+version: v1.11.1
+last_updated: 2026-11-29
 owners:
   - internal/services/gateway/
   - internal/services/network/
@@ -221,7 +221,7 @@ Governed Operators enforce strict listener isolation:
   - `renewal:<operator_id>:<operator_session_id>`: Certificate leaf renewal.
   - `audit:<operator_id>:<operator_session_id>`: Gateway-to-Operator audit ingest.
 - **Embedded Substrate**: Gateway-local operations run on the in-process embedded Operator substrate (`internal/services/gateway/embedded/`), as distinct from the outbound remote Operator.
-- **Inference Provider Endpoints**: Local and hosted inference backends are outbound HTTP client targets, never ztd listeners. The local Ollama endpoint (default `http://127.0.0.1:11434`, `constants.InferenceOllamaDefaultPort`; set by `--inference-ollama-endpoint` or `ZTD_OLLAMA_ENDPOINT`) and the local llama.cpp router endpoint (`--inference-llamacpp-endpoint` with `--inference-llamacpp-model-root`) are validated only as absolute `http` or `https` URLs with a host (`newProviderHTTP` in `internal/services/inference/provider_http.go`); ztd does not restrict which hosts or ports may serve them. Hosted provider classes (`gemini`, `anthropic`, `openai`, `constants.HostedInferenceProviders` in `internal/constants/inference.go`) dial their fixed HTTPS API origins (`constants.HostedInferenceProviderOrigin`) with HTTP redirects refused (`newHostedProviderHTTP` in `internal/services/inference/provider_http.go`).
+- **Inference Provider Endpoints**: Local and hosted inference backends are outbound HTTP client targets, never ztd listeners (except the optional key-gated loopback sidecar managed by `--inference-llamacpp-managed`). The local Ollama endpoint (default `http://127.0.0.1:11434`, `constants.InferenceOllamaDefaultPort`; set by `--inference-ollama-endpoint` or `ZTD_OLLAMA_ENDPOINT`), the external llama.cpp router endpoint (`--inference-llamacpp-endpoint` with `--inference-llamacpp-model-root`), and the managed loopback llama.cpp router (`--inference-llamacpp-managed`, default `http://127.0.0.1:11480`, `constants.InferenceLlamaCppManagedDefaultPort`) are validated as absolute `http` or `https` URLs with a host (`newProviderHTTP` in `internal/services/inference/provider_http.go`); ztd does not restrict which hosts or ports may serve external providers. Hosted provider classes (`gemini`, `anthropic`, `openai`, `constants.HostedInferenceProviders` in `internal/constants/inference.go`) dial their fixed HTTPS API origins (`constants.HostedInferenceProviderOrigin`) with HTTP redirects refused (`newHostedProviderHTTP` in `internal/services/inference/provider_http.go`).
 
 SSH deployment and streaming use `internal/pkg/ssh.DialSSH`. Its dial timeout covers connection setup and the SSH handshake. A configured `ProxyCommand` remains alive for the established SSH connection, until the caller cancels or closes it. A failed or timed-out handshake cancels and reaps the proxy process.
 

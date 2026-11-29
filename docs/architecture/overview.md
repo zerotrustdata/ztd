@@ -3,8 +3,8 @@ doc_id: overview
 title: Platform Architecture Overview
 audience: maintainers and coding agents
 status: current
-version: v1.11.0
-last_updated: 2026-11-22
+version: v1.11.1
+last_updated: 2026-11-29
 owners:
   - cmd/ztd/
   - internal/cli/
@@ -243,7 +243,7 @@ The network topology strictly isolates management, application, observation, and
 | **8081** | HTTP | Gateway | Loopback Only | Private ingest listener for exporting public spectator mirror feeds |
 | **8082** | HTTP | Public Mirror | Anonymous / Public (loopback by default; `0.0.0.0` with `--public-spectator-allow-container-bind`) | Public spectator mirror serving sanitized feeds, SSE, and content-addressed proofs; bound unless `--public-spectator=false` |
 | **5173 default** | HTTP | Gateway Explorer | Loopback Only (or `0.0.0.0` with `--public-spectator-allow-container-bind`) | Evaluation Explorer SPA and the feed's anonymous read routes when `--eval-explorer` is enabled (default `true`) |
-| **11434** | HTTP | Local / Hosted Model Providers | Localhost / Private LAN (local) or Fixed Vendor HTTPS Origins (hosted) | Local model providers (`ollama` via `--inference-ollama-endpoint`, default `ZTD_OLLAMA_ENDPOINT` or `http://127.0.0.1:11434` (`constants.InferenceOllamaDefaultPort`); or `llamacpp` via `--inference-llamacpp-endpoint`) and fixed-origin hosted HTTPS endpoints (`gemini`, `anthropic`, `openai`) when API keys are set |
+| **11434 / 11480** | HTTP | Local / Hosted Model Providers | Localhost / Private LAN (local) or Fixed Vendor HTTPS Origins (hosted) | Local model providers (`ollama` via `--inference-ollama-endpoint`, default `ZTD_OLLAMA_ENDPOINT` or `http://127.0.0.1:11434` (`constants.InferenceOllamaDefaultPort`); `llamacpp` via `--inference-llamacpp-endpoint`; or a managed `llama-server` router via `--inference-llamacpp-managed`, default `127.0.0.1:11480` (`constants.InferenceLlamaCppManagedDefaultPort`)) and fixed-origin hosted HTTPS endpoints (`gemini`, `anthropic`, `openai`) when API keys are set |
 
 The Gateway's HTTP and HTTPS values are defaults. After configuration validation, startup checks availability and may bind both listeners at the same higher offset; the selected values are persisted in the launch profile. Auxiliary mirror and Explorer listeners have separate loopback defaults and may be configured independently.
 

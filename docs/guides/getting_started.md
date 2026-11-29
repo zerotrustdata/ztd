@@ -3,8 +3,8 @@ doc_id: getting_started
 title: Getting Started
 audience: new users and platform evaluators
 status: current
-version: v1.11.0
-last_updated: 2026-11-22
+version: v1.11.1
+last_updated: 2026-11-29
 owners:
   - docs/guides/getting_started.md
   - Makefile
@@ -125,7 +125,7 @@ Every `./ztd` command, including the `make` targets, loads `.env` from the worki
 
 | Key | Set it when |
 | :--- | :--- |
-| `ZTD_OLLAMA_ENDPOINT` | The Ollama provider is not on this host (default `http://127.0.0.1:11434`). It is the default for `--inference-ollama-endpoint` on `./ztd operator start`. |
+| `ZTD_OLLAMA_ENDPOINT` | The Ollama provider is not on this host (default `http://127.0.0.1:11434`). It is the default for `--inference-ollama-endpoint` on `./ztd gw start` and `./ztd operator start` when neither `--inference-llamacpp-endpoint` nor `--inference-llamacpp-managed` selects llama.cpp. |
 | `CLOUDFLARE_API_TOKEN` | You route a tunnel hostname with `./ztd gw tunnel route-dns` ([Cloudflare Tunnel](cloudflare_tunnel.md)). |
 | `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | You serve a hosted inference provider from an Inference Operator (the Operator reads the key when it starts), or you launch the matching agent CLI with `./ztd mcp agent run gemini`, `claude`, or `codex`. |
 
@@ -268,7 +268,7 @@ The bootstrap endpoint does not verify signatures. For production use, verify a 
 
 ### Verify a release binary
 
-Each published release binary ships with two companion files: `<binary>.sha256` (checksum) and `<binary>.sigstore.json` (Sigstore bundle with the signature and signing certificate). Download the binary and its `.sha256` and `.sigstore.json` files into an empty directory from the GitHub release for the tag you are installing. The examples below use `v1.11.0`; substitute that tag everywhere, including the certificate identity. A checksum match against a file from the same host is not a signature check.
+Each published release binary ships with two companion files: `<binary>.sha256` (checksum) and `<binary>.sigstore.json` (Sigstore bundle with the signature and signing certificate). Download the binary and its `.sha256` and `.sigstore.json` files into an empty directory from the GitHub release for the tag you are installing. The examples below use `v1.11.1`; substitute that tag everywhere, including the certificate identity. A checksum match against a file from the same host is not a signature check.
 
 Run the checksum check on Linux:
 
@@ -295,7 +295,7 @@ Then verify the signer identity with `cosign`. On macOS the binary name is `ztd-
 ```bash
 cosign verify-blob \
   --bundle ztd-linux-amd64.sigstore.json \
-  --certificate-identity 'https://github.com/zerotrustdata/ztd/.github/workflows/release-binary.yml@refs/tags/v1.11.0' \
+  --certificate-identity 'https://github.com/zerotrustdata/ztd/.github/workflows/release-binary.yml@refs/tags/v1.11.1' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   ztd-linux-amd64
 ```
@@ -328,7 +328,24 @@ make gw GW_CAPABILITIES=data,inference,observer MODEL_STORAGE_ROOT=/srv/ollama/m
 
 The Inference capability uses `ZTD_OLLAMA_ENDPOINT` from `.env` (see [Configure `.env`](#configure-env)); `GW_ARGS='--inference-ollama-endpoint http://<ollama-host>:11434'` overrides it for one run.
 
-Capabilities are fixed when the Gateway starts. Run `make down` before `make gw` to change them; `gw start` against a running Gateway with different flags lists the differences and exits nonzero. `make gw` ends with the `gw status` output. This sample is that command with inference, observer, and a model store, not the `data` default:
+To start the Gateway directly with `./ztd gw start` and embedded inference:
+
+- **Ollama** (uses `ZTD_OLLAMA_ENDPOINT` or `http://127.0.0.1:11434` by default; pass `--inference-ollama-endpoint` to override):
+  ```bash
+  ./ztd gw start --capabilities data,inference,provenance,observer --model-storage-root ~/.ollama/models
+  ```
+- **llama.cpp (managed `llama-server` router on loopback port `11480` by default)**:
+  ```bash
+  ./ztd gw start --capabilities data,inference,provenance,observer --inference-llamacpp-managed --inference-llamacpp-model-root ~/models --model-storage-root ~/models --model-storage-format llamacpp
+  ```
+- **llama.cpp (external `llama-server --models-dir` router)**:
+  ```bash
+  ./ztd gw start --capabilities data,inference --inference-llamacpp-endpoint http://127.0.0.1:8080 --inference-llamacpp-model-root ~/models
+  ```
+
+See [Unified Stack Guide](unified_stack.md#start-the-gateway-and-operators) for full Ollama and llama.cpp startup workflows, tuning flags, and separate Operator topologies, and run `./ztd gw start --help` for the complete flag set.
+
+Capabilities are fixed when the Gateway starts. Run `make down` before `make gw` (or `./ztd gw stop` before `./ztd gw start`) to change them; `gw start` against a running Gateway with different flags lists the differences and exits nonzero. `make gw` ends with the `gw status` output. This sample is that command with inference, observer, and a model store, not the `data` default:
 
 ```text
 Gateway  online (PID 29424)
@@ -427,7 +444,7 @@ make down
 To import the ztd wire protocol, constants, or protobuf definitions into custom clients or services, add the module from inside your own Go module (`go mod init` first if you have none):
 
 ```bash
-go get github.com/zerotrustdata/ztd@v1.11.0
+go get github.com/zerotrustdata/ztd@v1.11.1
 ```
 
 Import in Go code, then run `go mod tidy` to record the protobuf runtime dependencies:

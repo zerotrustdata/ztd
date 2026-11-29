@@ -4,7 +4,7 @@ title: Evaluation Programs
 audience: maintainers and coding agents
 status: current
 version: v1.11.1
-last_updated: 2026-11-23
+last_updated: 2026-11-29
 owners:
   - internal/services/evaluation/
   - internal/services/evaluation/conformance/
@@ -391,8 +391,10 @@ Under a bound `tribunal` provider, each governed state-change action that `gover
 Set `MODEL_TAG` to the registry model tag to evaluate (for example `qwen3:4b`) before step 3, set `RUN_ID` to the run ID that step 4 reports before step 5, and set `SCENARIO_ID` to a scenario ID from the campaign's suite before step 5. The commands below reference them as `"$MODEL_TAG"`, `"$RUN_ID"`, and `"$SCENARIO_ID"`.
 
 ```bash
-# 1. Start the Gateway with all required capabilities in the embedded Operator:
-make gw MODEL_STORAGE_ROOT=~/.ollama/models
+# 1. Start the Gateway with all required capabilities in the embedded Operator (Ollama default):
+make gw GW_CAPABILITIES=data,inference,observer MODEL_STORAGE_ROOT=~/.ollama/models
+# Or for a managed llama.cpp router instead of Ollama:
+# make gw GW_CAPABILITIES=data,inference,observer MODEL_STORAGE_ROOT=~/models GW_ARGS='--inference-llamacpp-managed --inference-llamacpp-model-root ~/models --model-storage-format llamacpp'
 
 # 2. Check active capabilities and session identity, and freeze model digests:
 ./ztd gw status

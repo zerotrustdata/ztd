@@ -3,8 +3,8 @@ doc_id: build-gateway
 title: Build Gateway
 audience: developers and operators
 status: current
-version: v1.11.0
-last_updated: 2026-11-22
+version: v1.11.1
+last_updated: 2026-11-29
 owners:
   - docs/guides/build_gateway.md
   - Makefile
@@ -150,7 +150,9 @@ Under `ratify` and `notary`, binding a consensus traverses governance and requir
 
 System One decision voting is an opt-in feature for evaluation. It requires `--vote-kind decision` with an explicit `--inference-operator` on the Tribunal binding. Hosted Jev is disabled by default: it requires `--allow-hosted` on the binding and `--allow-hosted-decision` on the Operator, both off by default. See [Decision Model Votes](../architecture/consensus.md#decision-model-votes-opt-in) before considering activation.
 
-Posture, capabilities, ports, listen host, and the other startup settings are fixed while the Gateway runs. Running `./ztd gw start` against a Gateway that is already running compares the startup flags you pass explicitly with the running Gateway's launch profile. If they differ, it reports that the startup configuration differs and returns an error without changing the running Gateway. Run `./ztd gw stop` first to apply different settings.
+Posture, capabilities, provider endpoints, llama.cpp tuning, ports, listen host, and the other startup settings are fixed while the Gateway runs. Running `./ztd gw start` against a Gateway that is already running compares the startup flags you pass explicitly with the running Gateway's launch profile. If they differ, it reports that the startup configuration differs and returns an error without changing the running Gateway. Run `./ztd gw stop` first to apply different settings.
+
+To enable embedded inference on the Gateway (`--capabilities` defaults to `data`), include `inference` and select one local provider (`--inference-ollama-endpoint` / `ZTD_OLLAMA_ENDPOINT` defaulting to `http://127.0.0.1:11434`, `--inference-llamacpp-endpoint` with `--inference-llamacpp-model-root`, or `--inference-llamacpp-managed` with `--inference-llamacpp-model-root`); hosted provider classes (`gemini`, `anthropic`, `openai`) join when their API keys are present in `.env` or the Gateway environment. See [Unified Stack Guide](unified_stack.md#start-the-gateway-and-operators) for Ollama and llama.cpp startup workflows and [Gateway Architecture](../architecture/gateway.md#configuration-startup-and-launch-profiles) for launch profile comparison rules.
 
 Use `./ztd gw start --help` for current startup flags and defaults. Global `-e, --endpoint` and `-p, --port` flags select remote discovery and HTTPS endpoints for client enrollment; they do not configure Gateway listening ports.
 

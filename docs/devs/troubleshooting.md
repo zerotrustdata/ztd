@@ -3,8 +3,8 @@ doc_id: troubleshooting
 title: Troubleshooting Guide
 audience: maintainers and coding agents
 status: current
-version: v1.11.0
-last_updated: 2026-11-22
+version: v1.11.1
+last_updated: 2026-11-29
 owners:
   - internal/cli/cmd/
   - internal/services/logging/
@@ -49,6 +49,7 @@ Diagnose and resolve common contributor setup, build, test, Gateway startup, aut
   - [Gateway CPU and Memory Profiling](#gateway-cpu-and-memory-profiling)
   - [Vault Validation and Key Recovery](#vault-validation-and-key-recovery)
   - [WSL Ollama Reachability](#wsl-ollama-reachability)
+  - [Embedded Inference Startup Failures](#embedded-inference-startup-failures)
   - [Feed Drift](#feed-drift)
   - [Bucket Publication](#bucket-publication)
   - [Model Not Found in a Rollout](#model-not-found-in-a-rollout)
@@ -80,7 +81,7 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 | INV-TROUBLE-GW-01 | The Gateway requires an unlocked vault during startup. On first initialization, `.ztd/vault/vault.header` and the sealed key `.ztd/secrets/vault_key` are generated. Lost vault keys make data unrecoverable; MUST NOT overwrite or delete vault keys without explicit data disposal intent. |
 | INV-TROUBLE-GW-02 | `gw restart` reads the launch profile at `.ztd/pids/operator-launch-profile.json`. If missing or invalid, `gw restart` fails closed; run `gw start` with the intended flags to write a new launch profile. |
 | INV-TROUBLE-GW-03 | `gw clean` and `gw reset` are destructive commands that move the local `.ztd/` runtime tree aside to `.ztd-<MMDDHHMM>`; `gw reset` then starts a new Gateway without it. MUST NOT use either command to repair retained state. `make clean` removes build artifacts, harness and test temp directories, and the Go build cache; it does not reset Gateway runtime state. |
-| INV-TROUBLE-GW-04 | `gw start` against a running Gateway succeeds only when every explicitly set startup flag (capabilities, posture, listen host, ports, model storage root and format, Ollama endpoint, llama.cpp endpoint and model root, public base URL, CORS origins, passkey RP ID, RP name, and origins, pprof listen) matches the running launch profile. Otherwise it prints the differences and fails with `ErrGatewayAlreadyRunning`; stop the Gateway (`./ztd gw stop` or `make down`), then rerun the start command. Runtime state in `.ztd/` is kept. |
+| INV-TROUBLE-GW-04 | `gw start` against a running Gateway succeeds only when every explicitly set startup flag (`--capabilities`, `--posture`, `--listen-host`, `--http-port`, `--https-port`, `--model-storage-root`, `--model-storage-format`, `--inference-ollama-endpoint` or `ZTD_OLLAMA_ENDPOINT` when llama.cpp is not selected, `--inference-llamacpp-endpoint`, `--inference-llamacpp-model-root`, `--inference-llamacpp-managed`, `--inference-llamacpp-server-bin`, `--inference-llamacpp-port`, `--inference-llamacpp-ctx-size`, `--inference-llamacpp-gpu-layers`, `--inference-llamacpp-parallel`, `--inference-llamacpp-device`, `--inference-llamacpp-models-max`, `--eval-explorer`, `--public-spectator`, `--public-base-url`, `--cors-origin`, `--passkey-rp-id`, `--passkey-rp-name`, `--passkey-rp-origin`, and `--pprof-listen`) matches the running launch profile. Otherwise it prints the differences and fails with `ErrGatewayAlreadyRunning`; stop the Gateway (`./ztd gw stop` or `make down`), then rerun the start command. Runtime state in `.ztd/` is kept. |
 | INV-TROUBLE-GW-05 | On macOS a rebuilt or upgraded `ztd` MUST be approved once for the `ztd-platform` Keychain item. While the dialog is open the Gateway logs `[Keystore] Waiting for approval to read the master key from the OS key store`, and a background `gw start` prints the remedy and allows five minutes for approval in addition to its startup budget. The dialog wants the Mac login password, not a ztd account. Approve it and choose **Always Allow**. The dialog needs a GUI session. If approval or subsequent startup does not complete within that allowance, the start fails and includes the latest child diagnostic. |
 | INV-TROUBLE-GW-06 | `gw start --pprof-listen` accepts only `localhost` or a loopback IP (`ErrProfilingListenAddress`); profiles expose command lines, heap contents, and goroutine stacks. Profiling is off when the flag is unset, and it is a startup flag covered by `INV-TROUBLE-GW-04`. |
 | INV-TROUBLE-GW-07 | The public spectator mirror verifies `.ztd/public-mirror/mirror.db` and its proof files on every open; a tampered or truncated store fails startup with `ErrPublicFeedMirrorStoreCorrupt` and MUST NOT be hand-edited back into shape. Restore `.ztd/public-mirror/` from backup. |
@@ -251,6 +252,20 @@ curl --fail --show-error http://127.0.0.1:11434/api/version
 ```
 
 The explicit endpoint overrides a remote `ZTD_OLLAMA_ENDPOINT` in `.env`; it does not edit that file. Alternatively, run Ollama inside WSL bound to loopback. See [Microsoft's WSL networking documentation](https://learn.microsoft.com/windows/wsl/networking) and [Ollama's FAQ](https://docs.ollama.com/faq).
+
+### Embedded Inference Startup Failures
+
+`ztd gw start` validates embedded inference flags in `config.LoadGateway` (`internal/config/config.go`). In background mode, the child process prints diagnostics into `.ztd/logs/ztd.log` and `gw start` surfaces the latest failure line with `ErrProcessStartFailed`.
+
+| Sentinel | Cause | Action |
+| :--- | :--- | :--- |
+| `ErrInferenceProviderConflict` | More than one local provider selector was passed (`--inference-ollama-endpoint`, `--inference-llamacpp-endpoint`, `--inference-llamacpp-managed`). | Select exactly one local provider. When using `.env`, `ZTD_OLLAMA_ENDPOINT` does not conflict because it is ignored when a llama.cpp selector is set; remove any explicit `--inference-ollama-endpoint`. |
+| `ErrInferenceLlamaCppManagedRequiresInference` | `--inference-llamacpp-managed` was passed without `inference` in `--capabilities`. | Include `inference` in `--capabilities` (for example `--capabilities data,inference`). |
+| `ErrInferenceLlamaCppManagedFlagRequired` | `--inference-llamacpp-server-bin`, `--inference-llamacpp-port`, or a llama.cpp tuning flag was passed without `--inference-llamacpp-managed`. | Add `--inference-llamacpp-managed` together with `--capabilities data,inference` and `--inference-llamacpp-model-root`, or remove the managed-only flag. |
+| `ErrInferenceLlamaCppModelRootRequired` | `--inference-llamacpp-endpoint` or `--inference-llamacpp-managed` was passed with `inference` capability without `--inference-llamacpp-model-root`. | Pass `--inference-llamacpp-model-root <dir>` naming the router's `--models-dir`. |
+| `ErrInferenceLlamaCppServerBinNotFound` | `llama-server` was not found on `PATH` or `--inference-llamacpp-server-bin` is missing, a directory, or non-executable. | Install `llama.cpp` on `PATH` or pass `--inference-llamacpp-server-bin <path>`. |
+| `ErrInferenceLlamaCppPortInvalid` | `--inference-llamacpp-port` is outside `1..65535` or collides with the Gateway HTTP/HTTPS ports or auxiliary listeners (`8081`, `8082`, `5173`, `6060`). | Choose a free loopback port (default `11480`). |
+| `ErrInferenceLlamaCppKeepAliveInvalid` | `--inference-keep-alive` on a llama.cpp provider was set to a value other than `-1` or `0`. | Omit `--inference-keep-alive` (defaults to `-1`) or pass `0`. |
 
 ### Feed Drift
 
