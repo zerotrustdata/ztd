@@ -186,9 +186,9 @@ func (q *QueryService) Execute(ctx context.Context, opts QueryOptions) (*QueryRe
 	// Apply offset and limit window.
 	records = sliceWindow(records, opts.Offset, opts.Limit)
 
-	// Targeted second pass: materialize conversations only for the final window
-	// when the caller wants conversations exported without filtering on CleanConversationOnly.
-	if opts.IncludeConversation && !opts.Filter.CleanConversationOnly {
+	// Targeted second pass: the scan filters and scores on indexed conversation
+	// statistics, so conversations are materialized only for the final window.
+	if opts.IncludeConversation {
 		if err := q.attachConversations(ctx, records, CuratedConversationOptions{StripSystemInstructions: opts.StripSystemInstructions}); err != nil {
 			return nil, err
 		}
@@ -322,68 +322,58 @@ func (q *QueryService) scanRun(
 		return runScanOutput{runErr: true}
 	}
 
-	var traceAIDs []string
-	for _, entry := range entries {
-		if !entry.IsDir() && strings.HasSuffix(entry.Name(), constants.EvaluationAssignmentAgentTraceSuffix) {
-			traceAIDs = append(traceAIDs, strings.TrimSuffix(entry.Name(), constants.EvaluationAssignmentAgentTraceSuffix))
-		}
-	}
-	if len(traceAIDs) == 0 {
-		return runScanOutput{}
-	}
-	sort.Strings(traceAIDs)
+	listed, aids, unstamped := listQueryAssignments(target, entries)
+	out := runScanOutput{parseErrors: unstamped}
 
-	var (
-		out            runScanOutput
-		loadedCampaign string
-		scenMap        map[string]*evalv1.EvaluationScenarioDefinition
-	)
+	// The run's sealed query index carries every assignment whose trace,
+	// result, and catalog are unchanged; only new or changed assignments are
+	// decrypted and derived again.
+	indexed, err := loadQueryIndex(ctx, target)
+	if err != nil {
+		out.err = err
+		return out
+	}
+	current := make(map[string]queryIndexEntry, len(aids))
+	dirty := false
 
-	for _, aid := range traceAIDs {
+	for _, aid := range aids {
 		if ctx.Err() != nil {
 			out.err = ctx.Err()
 			return out
 		}
-		tracePath := target.store.layout.assignmentAgentTracePath(target.runID, aid)
-		body, err := target.store.files.ReadFile(ctx, tracePath)
-		if err != nil {
-			if isVaultFailure(err) {
-				out.err = fmt.Errorf("evaluation: query read trace %s/%s: %w", target.runID, aid, err)
+		files := listed[aid]
+		entry, ok := indexed[aid]
+		if ok && indexedEntryCurrent(ctx, target, entry, files, catalogs) {
+			current[aid] = entry
+		} else {
+			built, cacheable, err := buildQueryIndexEntry(ctx, target, aid, files, catalogs, opts.Filter)
+			if err != nil {
+				out.err = err
 				return out
 			}
-			out.parseErrors++
-			continue
-		}
-		if opts.StrictTraceDecode {
-			if _, err := DecodeAgentTrace(body); err != nil {
+			if built == nil {
 				out.parseErrors++
 				continue
 			}
+			entry = *built
+			if cacheable {
+				current[aid] = entry
+			}
+			dirty = true
 		}
-		var trace historicalAgentTrace
-		if err := json.Unmarshal(body, &trace); err != nil {
+
+		if entry.Unreadable || (opts.StrictTraceDecode && !entry.StrictValid) {
 			out.parseErrors++
 			continue
 		}
 		out.tracesRead++
 
-		if trace.CampaignID != "" && trace.CampaignID != loadedCampaign {
-			loadedCampaign = trace.CampaignID
-			scenMap = catalogs.scenariosForCampaign(ctx, target.store, trace.CampaignID)
-		}
+		rec := entry.queryRecord(target, opts.Filter)
 
-		res, resErr := target.store.LoadAssignmentResult(ctx, target.runID, aid)
-		if resErr != nil && isVaultFailure(resErr) {
-			out.err = fmt.Errorf("evaluation: query read result %s/%s: %w", target.runID, aid, resErr)
-			return out
-		}
-
-		rec := buildQueryTraceRecord(target.runID, aid, target.archived, &trace, res, scenMap[trace.ScenarioID], opts.Filter)
-
-		// Apply cheap filters before expensive conversation construction.
+		// Apply cheap filters before the clean-conversation thinking bounds.
 		preFilter := opts.Filter
 		if opts.Filter.CleanConversationOnly {
-			// Defer thinking bounds until cleaned conversation thinking chars are computed.
+			// Defer thinking bounds until cleaned conversation thinking chars are applied.
 			preFilter.HasThinking = false
 			preFilter.MinThinkingChars = 0
 			preFilter.MaxThinkingChars = 0
@@ -393,25 +383,28 @@ func (q *QueryService) scanRun(
 		}
 
 		if opts.Filter.CleanConversationOnly {
-			conv, err := BuildCuratedConversation(&trace, CuratedConversationOptions{StripSystemInstructions: opts.StripSystemInstructions})
-			if err != nil {
+			conv := entry.conversation(opts.StripSystemInstructions)
+			if !conv.Valid {
 				continue
 			}
 			rec.TotalThinkingChars = conv.ThinkingChars
 			rec.ThinkingTurns = conv.ThinkBlocks
-			rec.NumMessages = len(conv.Messages)
+			rec.NumMessages = conv.Messages
 			rec.HasThinking = conv.ThinkingChars >= opts.Filter.hasThinkingThreshold()
-			rec.Conversation = conv
-			rec.SignalScore = ComputeSignalScore(&rec)
+			rec.SignalScore = signalScore(&rec, conv.AssistantTurns)
 			if !matchesThinkingBounds(&rec, opts.Filter) {
 				continue
-			}
-			if !opts.IncludeConversation {
-				rec.Conversation = nil
 			}
 		}
 
 		out.records = append(out.records, rec)
+	}
+
+	if dirty || len(current) != len(indexed) {
+		if err := saveQueryIndex(ctx, target, current); err != nil {
+			out.err = err
+			return out
+		}
 	}
 	return out
 }
@@ -662,28 +655,36 @@ func sortedMapKeys(m map[string]bool) []string {
 	return out
 }
 
+// queryCampaignCatalog is a campaign's frozen scenarios by scenario ID and the
+// catalog digest that binds them. A campaign whose catalog cannot be loaded
+// has no scenarios and an empty digest.
+type queryCampaignCatalog struct {
+	scenarios map[string]*evalv1.EvaluationScenarioDefinition
+	digest    string
+}
+
 type queryCatalogCache struct {
 	mu            sync.RWMutex
 	activeStore   *Store
 	archivedStore *Store
-	byCampaign    map[string]map[string]*evalv1.EvaluationScenarioDefinition
+	byCampaign    map[string]queryCampaignCatalog
 }
 
 func newQueryCatalogCache(files fs.RuntimeFileService) *queryCatalogCache {
 	return &queryCatalogCache{
 		activeStore:   NewStore(files),
 		archivedStore: NewArchivedStore(files),
-		byCampaign:    make(map[string]map[string]*evalv1.EvaluationScenarioDefinition),
+		byCampaign:    make(map[string]queryCampaignCatalog),
 	}
 }
 
-func (c *queryCatalogCache) scenariosForCampaign(
+func (c *queryCatalogCache) forCampaign(
 	ctx context.Context,
 	preferred *Store,
 	campaignID string,
-) map[string]*evalv1.EvaluationScenarioDefinition {
+) queryCampaignCatalog {
 	if campaignID == "" {
-		return nil
+		return queryCampaignCatalog{}
 	}
 	c.mu.RLock()
 	cached, ok := c.byCampaign[campaignID]
@@ -704,15 +705,16 @@ func (c *queryCatalogCache) scenariosForCampaign(
 		}
 	}
 
-	scenMap := make(map[string]*evalv1.EvaluationScenarioDefinition)
+	loaded := queryCampaignCatalog{scenarios: make(map[string]*evalv1.EvaluationScenarioDefinition)}
 	if catalog != nil {
+		loaded.digest = catalog.GetCatalogDigest()
 		for _, sc := range catalog.GetScenarios() {
-			scenMap[sc.GetScenarioId()] = sc
+			loaded.scenarios[sc.GetScenarioId()] = sc
 		}
 	}
 
 	c.mu.Lock()
-	c.byCampaign[campaignID] = scenMap
+	c.byCampaign[campaignID] = loaded
 	c.mu.Unlock()
-	return scenMap
+	return loaded
 }

@@ -799,6 +799,7 @@ const (
 	EvaluationScenarioCatalogFilename             = "scenario-catalog.json"
 	EvaluationScenarioArtifactsDirname            = "scenario-artifacts"
 	EvaluationRunStateFilename                    = "run.json"
+	EvaluationRunQueryIndexFilename               = "query-index.json"
 	EvaluationEvidenceDirname                     = "evidence"
 	EvaluationProviderObservationsDirname         = "provider-observations"
 	EvaluationProviderWindowRefFilename           = "window-ref.json"

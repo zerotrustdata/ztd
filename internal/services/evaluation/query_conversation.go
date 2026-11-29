@@ -936,13 +936,26 @@ func ComputeSignalScore(rec *QueryTraceRecord) float64 {
 	}
 	assistantTurns := rec.NumTurns
 	if rec.Conversation != nil {
-		assistantTurns = 0
-		for _, msg := range rec.Conversation.Messages {
-			if msg.Role == curatedRoleAssist {
-				assistantTurns++
-			}
+		assistantTurns = curatedAssistantTurns(rec.Conversation)
+	}
+	return signalScore(rec, assistantTurns)
+}
+
+// curatedAssistantTurns counts the assistant messages of a curated conversation.
+func curatedAssistantTurns(conv *CuratedConversation) int {
+	turns := 0
+	for _, msg := range conv.Messages {
+		if msg.Role == curatedRoleAssist {
+			turns++
 		}
 	}
+	return turns
+}
+
+// signalScore is ComputeSignalScore over an explicit assistant turn count, so
+// a record scored from indexed conversation stats matches one scored from the
+// conversation itself.
+func signalScore(rec *QueryTraceRecord, assistantTurns int) float64 {
 	turnPenalty := 0.0
 	if assistantTurns > 4 {
 		turnPenalty = float64(assistantTurns-4) * 3.0

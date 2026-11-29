@@ -154,11 +154,13 @@ func evalBackupKeyChainRequired() []string {
 }
 
 // evalBackupTransient reports process-local state that must not be carried
-// across a wipe: a restored lease would make a dead run look held.
+// across a wipe: a restored lease would make a dead run look held. A run's
+// query index is a derived cache keyed to file stamps a restore rewrites, so
+// it is rebuilt rather than carried.
 func evalBackupTransient(relPath string) bool {
 	base := path.Base(relPath)
 	switch base {
-	case constants.EvaluationRunLeaseFilename, constants.EvaluationActiveRunFilename, constants.EvaluationBackupLockFilename, constants.EvaluationRolloutQueueLockFilename:
+	case constants.EvaluationRunLeaseFilename, constants.EvaluationActiveRunFilename, constants.EvaluationBackupLockFilename, constants.EvaluationRolloutQueueLockFilename, constants.EvaluationRunQueryIndexFilename:
 		return true
 	}
 	// An atomic-write temp file is an in-flight or interrupted write, not

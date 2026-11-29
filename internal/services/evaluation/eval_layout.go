@@ -135,6 +135,13 @@ func (l evalLayout) runStatePath(runID string) string {
 	return path.Join(l.runDir(runID), constants.EvaluationRunStateFilename)
 }
 
+// runQueryIndexPath is the run's sealed query index: the derived per-assignment
+// query projection that `ztd eval query` reuses instead of reopening every
+// trace. It is a rebuildable cache, never evidence.
+func (l evalLayout) runQueryIndexPath(runID string) string {
+	return path.Join(l.runDir(runID), constants.EvaluationRunQueryIndexFilename)
+}
+
 func (l evalLayout) campaignVerificationPath(runID string) string {
 	return path.Join(l.runDir(runID), constants.CampaignVerificationFilename)
 }
