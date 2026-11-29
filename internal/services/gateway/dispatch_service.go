@@ -52,8 +52,13 @@ const DispatchTimeout = 30 * time.Second
 // download, or deployment is not reported as a 504 while it is still running
 // on the Operator. A deploy's own timeout is the deadline L5 bounds its run
 // with: one OperatorDeployHostTimeout per hostname (operatordeploy.DeployDeadline).
+// OLLAMA_MODEL_INVENTORY waits the provider request deadline the CLI also
+// waits: a cold llama.cpp inventory hashes every GGUF under the model root
+// before it answers.
 func resultDeadline(actionType constants.ActionType, payload []byte) time.Duration {
 	switch actionType {
+	case constants.ActionTypeOllamaModelInventory:
+		return inferencedispatch.RequestDeadline
 	case constants.ActionTypeExecuteBash, constants.ActionTypeOllamaModelPull, constants.ActionTypeLlamaCppModelStage, constants.ActionTypeOperatorDeploy:
 	default:
 		return DispatchTimeout

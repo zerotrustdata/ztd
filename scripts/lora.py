@@ -27,7 +27,8 @@
 
 `ztd eval models train` writes train.jsonl (a seeded blend of the conversations.jsonl rows
 that `ztd eval query --output-dir` exports) and runs this script on it. Each row is
-{"messages": [{"role": "user"|"assistant", "content": ...}, ...]}.
+{"messages": [{"role": "system"|"user"|"assistant", "content": ...}, ...]}, with at most one
+leading system message.
 
 Every assistant turn becomes one example: the conversation before it, rendered as a prompt
 by the server that serves the model, followed by the turn's content and the EOS token.

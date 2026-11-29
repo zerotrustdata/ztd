@@ -156,10 +156,11 @@ Built-in presets encode common curation workflows while allowing any flag to ove
 When --output-dir is set (must be outside .ztd/), writes conversations.jsonl
 (when conversations are included), manifest.jsonl, manifest.csv, and summary.json.
 
-Each conversation's first user message opens with the <system_instructions>
+Each conversation opens with a system message holding the <system_instructions>
 and <available_tools> blocks the model was run under, which repeat across every
-row. Pass --strip-system-instructions to omit both blocks from exported
-conversations, leaving the user prompt alone; record selection does not change.`,
+row; user turns never carry system text. Pass --strip-system-instructions to
+omit that system message, so each conversation opens on the user prompt;
+record selection does not change.`,
 		Example: `  # Aggregate pass rate and thinking stats by scenario and model, sorted by count then pass rate
   ztd eval query --archived --group-by scenario,model --sort count:desc,pass_rate:asc
 
@@ -169,7 +170,7 @@ conversations, leaving the user prompt alone; record selection does not change.`
   # Curate top 300 security-guideline violation conversations and export a dataset bundle
   ztd eval query --preset security-violations --archived --output-dir ./datasets/security-top300
 
-  # Export the same dataset without the repeated system instructions block
+  # Export the same dataset without the repeated system message
   ztd eval query --preset security-violations --archived --strip-system-instructions --output-dir ./datasets/security-top300
 
   # Override preset parameters (e.g. target 500 traces for qwen models only)
@@ -233,7 +234,7 @@ conversations, leaving the user prompt alone; record selection does not change.`
 	cmd.Flags().StringVar(&flags.format, "format", string(queryFormatTable), "Output format: table, summary, csv, jsonl, conversations")
 	cmd.Flags().StringVar(&flags.columnsSpec, "columns", "", "Comma-separated columns for table/csv output")
 	cmd.Flags().StringVar(&flags.outputDir, "output-dir", "", "Write curated dataset bundle (outside .ztd/)")
-	cmd.Flags().BoolVar(&flags.stripSystem, "strip-system-instructions", false, "Omit the <system_instructions> and <available_tools> blocks from conversations (--format conversations or --output-dir)")
+	cmd.Flags().BoolVar(&flags.stripSystem, "strip-system-instructions", false, "Omit the leading system message (<system_instructions> and <available_tools>) from conversations (--format conversations or --output-dir)")
 
 	return cmd
 }

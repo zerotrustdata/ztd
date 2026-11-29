@@ -32,6 +32,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/response"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
+	inferencedispatch "github.com/zerotrustdata/ztd/internal/services/inference/dispatch"
 	"github.com/zerotrustdata/ztd/internal/services/operatordeploy"
 	"github.com/zerotrustdata/ztd/internal/services/pubsub"
 	commonv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/common/v1"
@@ -1151,6 +1152,10 @@ func TestResultDeadline(t *testing.T) {
 
 	t.Run("undecodable bash payload keeps the default", func(t *testing.T) {
 		assert.Equal(t, DispatchTimeout, resultDeadline(constants.ActionTypeExecuteBash, []byte{0xff, 0xff}))
+	})
+
+	t.Run("model inventory waits for the provider request deadline", func(t *testing.T) {
+		assert.Equal(t, inferencedispatch.RequestDeadline, resultDeadline(constants.ActionTypeOllamaModelInventory, nil))
 	})
 
 	t.Run("other actions keep the default", func(t *testing.T) {

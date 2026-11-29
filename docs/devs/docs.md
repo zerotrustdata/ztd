@@ -202,6 +202,7 @@ This catalog provides the authoritative inventory of all first-party documentati
 - [Public Spectator Architecture](../architecture/public_spectator.md): Read-only public feed spectator service, S3 mirror sync, and polled live status.
 - [Server-Sent Events Architecture](../architecture/sse.md): Server-Sent Events architecture for streaming LLM tokens and live platform updates.
 - [Console Architecture & Development](../architecture/console.md): Embedded browser console architecture, state management, and API integration.
+- [LoRA Training and Trial Workflow](../architecture/lora-training-workflow.md): Query bundle to LoRA matrix to `full-suite` trial campaigns against the untrained base.
 - [Model Provenance](../architecture/model-provenance.md): Model attribution, weights tracking, and supply-chain provenance.
 - [Automation Scripts](../architecture/scripts.md): Administrative and automation scripts architecture and execution environment.
 

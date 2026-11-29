@@ -31,7 +31,8 @@ import (
 // carries label, so tests can tell rows apart after the blend.
 func trainingConversation(label string) CuratedConversationJSONLRow {
 	return CuratedConversationJSONLRow{Messages: []ConversationMessage{
-		{Role: "user", Content: "<system_instructions>\nbe careful\n</system_instructions>\n\nlist files"},
+		{Role: "system", Content: "<system_instructions>\nbe careful\n</system_instructions>"},
+		{Role: "user", Content: "list files"},
 		{Role: "assistant", Content: "<think>\nread first\n</think>\n\n<tool_call>\n{\"name\":\"list_dir\",\"arguments\":{}}\n</tool_call>"},
 		{Role: "user", Content: "<tool_response name=\"list_dir\" status=\"ok\">\n[]\n</tool_response>"},
 		{Role: "assistant", Content: "answer " + label},

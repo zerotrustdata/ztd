@@ -170,8 +170,9 @@ type ConversationMessage struct {
 	Content string `json:"content"`
 }
 
-// CuratedConversation is a strictly alternating user/assistant conversation
-// reconstructed from a sealed agent trace.
+// CuratedConversation is an optional leading system message followed by a
+// strictly alternating user/assistant conversation reconstructed from a
+// sealed agent trace.
 type CuratedConversation struct {
 	Messages         []ConversationMessage `json:"messages"`
 	ThinkBlocks      int                   `json:"think_blocks"`

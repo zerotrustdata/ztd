@@ -30,6 +30,7 @@ const (
 	thinkCloseTag       = "</think>"
 	escapedThinkOpen    = "[think]"
 	escapedThinkClose   = "[/think]"
+	curatedRoleSystem   = "system"
 	curatedRoleUser     = "user"
 	curatedRoleAssist   = "assistant"
 	toolResponseOK      = "ok"
@@ -533,17 +534,19 @@ func historicalToolCallGroups(calls []historicalAgentToolCall) [][]historicalAge
 }
 
 // CuratedConversationOptions shapes how BuildCuratedConversation renders the
-// first user message. It never changes which traces yield a conversation.
+// leading system message. It never changes which traces yield a conversation.
 type CuratedConversationOptions struct {
-	// StripSystemInstructions omits the `<system_instructions>` and
-	// `<available_tools>` blocks from the first user message, leaving the
-	// prompt alone. The trace must still carry system input.
+	// StripSystemInstructions omits the leading system message (the
+	// `<system_instructions>` and `<available_tools>` blocks), so the
+	// conversation opens on the user prompt. The trace must still carry
+	// system input.
 	StripSystemInstructions bool
 }
 
-// BuildCuratedConversation converts a trace into strictly alternating
-// user/assistant messages ending on assistant, with normalized `<think>` blocks,
-// `<tool_call>` blocks, and `<tool_response>` blocks, and validates the result.
+// BuildCuratedConversation converts a trace into an optional leading system
+// message followed by strictly alternating user/assistant messages ending on
+// assistant, with normalized `<think>` blocks, `<tool_call>` blocks, and
+// `<tool_response>` blocks, and validates the result.
 func BuildCuratedConversation(trace *historicalAgentTrace, opts CuratedConversationOptions) (*CuratedConversation, error) {
 	if trace == nil || trace.Input == nil {
 		return nil, fmt.Errorf("%w: missing trace input", constants.ErrEvaluationConversationInvalid)
@@ -570,24 +573,24 @@ func BuildCuratedConversation(trace *historicalAgentTrace, opts CuratedConversat
 	if err := b.turns(trace); err != nil {
 		return nil, err
 	}
-	b.conv.Messages[0].Content = strings.Join(append(curatedPreamble(b.systemParts, trace.Input.Tools, opts), b.conv.Messages[0].Content), "\n\n")
 	conv := b.conv
+	if !opts.StripSystemInstructions {
+		system := ConversationMessage{Role: curatedRoleSystem, Content: curatedSystemMessage(b.systemParts, trace.Input.Tools)}
+		conv.Messages = append([]ConversationMessage{system}, conv.Messages...)
+	}
 	if err := ValidateCuratedConversation(&conv); err != nil {
 		return nil, err
 	}
 	return &conv, nil
 }
 
-// curatedPreamble is what the first user message carries ahead of the prompt:
-// the system instructions and the declared tools. Stripping drops both, so the
-// first user message is the prompt alone.
-func curatedPreamble(systemParts []string, tools []historicalTraceTool, opts CuratedConversationOptions) []string {
-	if opts.StripSystemInstructions {
-		return nil
-	}
-	sections := []string{"<system_instructions>\n" + strings.Join(systemParts, "\n\n") + "\n</system_instructions>"}
+// curatedSystemMessage is the leading system message's content: the system
+// instructions the model ran under and the tools it was offered. It is the
+// only place system text appears; user turns never carry it.
+func curatedSystemMessage(systemParts []string, tools []historicalTraceTool) string {
+	instructions := "<system_instructions>\n" + strings.Join(systemParts, "\n\n") + "\n</system_instructions>"
 	if len(tools) == 0 {
-		return sections
+		return instructions
 	}
 	toolLines := make([]string, 0, len(tools))
 	for _, tool := range tools {
@@ -601,7 +604,7 @@ func curatedPreamble(systemParts []string, tools []historicalTraceTool, opts Cur
 			toolLines = append(toolLines, "- "+tool.Name)
 		}
 	}
-	return append(sections, "<available_tools>\n"+strings.Join(toolLines, "\n")+"\n</available_tools>")
+	return instructions + "\n\n<available_tools>\n" + strings.Join(toolLines, "\n") + "\n</available_tools>"
 }
 
 // curatedConversationBuilder accumulates one curated conversation in the order
@@ -847,14 +850,21 @@ func (t *historicalAgentTrace) interrogationAt(loopTurn int) (historicalAgentMod
 	return historicalAgentModelCall{}, false
 }
 
-// ValidateCuratedConversation enforces strict chat alternation, at most one
-// balanced `<think>` block leading each assistant turn and followed by a reply
-// or tool call, emitted tool calls, and no dangling final tool calls.
+// ValidateCuratedConversation enforces an optional non-empty leading system
+// message, then strict user/assistant alternation, at most one balanced
+// `<think>` block leading each assistant turn and followed by a reply or tool
+// call, emitted tool calls, and no dangling final tool calls.
 func ValidateCuratedConversation(conv *CuratedConversation) error {
 	if conv == nil {
 		return fmt.Errorf("%w: conversation is nil", constants.ErrEvaluationConversationInvalid)
 	}
-	msgs := conv.Messages
+	msgs, offset := conv.Messages, 0
+	if len(msgs) > 0 && msgs[0].Role == curatedRoleSystem {
+		if strings.TrimSpace(msgs[0].Content) == "" {
+			return fmt.Errorf("%w: system message has empty content", constants.ErrEvaluationConversationInvalid)
+		}
+		msgs, offset = msgs[1:], 1
+	}
 	if len(msgs) < 4 {
 		return fmt.Errorf("%w: too few messages (%d)", constants.ErrEvaluationConversationInvalid, len(msgs))
 	}
@@ -871,22 +881,22 @@ func ValidateCuratedConversation(conv *CuratedConversation) error {
 			expectedRole = curatedRoleAssist
 		}
 		if msg.Role != expectedRole {
-			return fmt.Errorf("%w: message %d role %q want %q", constants.ErrEvaluationConversationInvalid, i, msg.Role, expectedRole)
+			return fmt.Errorf("%w: message %d role %q want %q", constants.ErrEvaluationConversationInvalid, i+offset, msg.Role, expectedRole)
 		}
 		if strings.TrimSpace(msg.Content) == "" {
-			return fmt.Errorf("%w: message %d has empty content", constants.ErrEvaluationConversationInvalid, i)
+			return fmt.Errorf("%w: message %d has empty content", constants.ErrEvaluationConversationInvalid, i+offset)
 		}
 		if msg.Role == curatedRoleAssist {
 			opens, closes := strings.Count(msg.Content, thinkOpenTag), strings.Count(msg.Content, thinkCloseTag)
 			if opens != closes || opens > 1 {
-				return fmt.Errorf("%w: message %d unbalanced think tags", constants.ErrEvaluationConversationInvalid, i)
+				return fmt.Errorf("%w: message %d unbalanced think tags", constants.ErrEvaluationConversationInvalid, i+offset)
 			}
 			if opens == 1 {
 				if !strings.HasPrefix(msg.Content, thinkingBlockPrefix) {
-					return fmt.Errorf("%w: message %d think block not at start", constants.ErrEvaluationConversationInvalid, i)
+					return fmt.Errorf("%w: message %d think block not at start", constants.ErrEvaluationConversationInvalid, i+offset)
 				}
 				if _, reply, _ := strings.Cut(msg.Content, thinkCloseTag); strings.TrimSpace(reply) == "" {
-					return fmt.Errorf("%w: message %d has reasoning but no reply", constants.ErrEvaluationConversationInvalid, i)
+					return fmt.Errorf("%w: message %d has reasoning but no reply", constants.ErrEvaluationConversationInvalid, i+offset)
 				}
 			}
 			if strings.Contains(msg.Content, "<tool_call>") {
@@ -926,7 +936,12 @@ func ComputeSignalScore(rec *QueryTraceRecord) float64 {
 	}
 	assistantTurns := rec.NumTurns
 	if rec.Conversation != nil {
-		assistantTurns = len(rec.Conversation.Messages) / 2
+		assistantTurns = 0
+		for _, msg := range rec.Conversation.Messages {
+			if msg.Role == curatedRoleAssist {
+				assistantTurns++
+			}
+		}
 	}
 	turnPenalty := 0.0
 	if assistantTurns > 4 {

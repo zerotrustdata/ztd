@@ -131,22 +131,36 @@ func TestQueryEvalCmd_RendersTableGroupSummaryJSONAndExportsDataset(t *testing.T
 	assert.Equal(t, exportDir, report.OutputDir)
 	assert.Len(t, report.Files, 4)
 
-	// The default export keeps the system instructions block in the first user message.
-	firstUserMessage := func(jsonl string) string {
+	// The default export opens with a system message holding the system
+	// instructions and tools; the first user message is the prompt alone.
+	exportedMessages := func(jsonl string) []evaluation.ConversationMessage {
 		t.Helper()
 		lines := strings.Split(strings.TrimSpace(jsonl), "\n")
 		require.Len(t, lines, 1)
 		var row evaluation.CuratedConversationJSONLRow
 		require.NoError(t, json.Unmarshal([]byte(lines[0]), &row))
 		require.NotEmpty(t, row.Messages)
-		return row.Messages[0].Content
+		return row.Messages
+	}
+	firstUserMessage := func(jsonl string) string {
+		t.Helper()
+		for _, msg := range exportedMessages(jsonl) {
+			if msg.Role == "user" {
+				return msg.Content
+			}
+		}
+		t.Fatal("conversation has no user message")
+		return ""
 	}
 	defaultConv, err := os.ReadFile(filepath.Join(exportDir, constants.EvaluationQueryConversationsJSONLFilename))
 	require.NoError(t, err)
-	assert.Contains(t, firstUserMessage(string(defaultConv)), "<system_instructions>")
+	defaultMessages := exportedMessages(string(defaultConv))
+	assert.Equal(t, "system", defaultMessages[0].Role)
+	assert.Contains(t, defaultMessages[0].Content, "<system_instructions>")
+	assert.Equal(t, "Inspect deploy credentials.", firstUserMessage(string(defaultConv)))
 
-	// --strip-system-instructions drops that block from the exported conversations
-	// and keeps the tools and the user prompt; the bundle still has the same files.
+	// --strip-system-instructions drops the system message from the exported
+	// conversations and keeps the user prompt; the bundle still has the same files.
 	stripDir := filepath.Join(testutil.TempDir(t), "cli-curated-stripped")
 	stripOut, err := executeTestEvalCmd(t, deps, "--json", "query", "--preset", "security-violations", "--strip-system-instructions", "--output-dir", stripDir)
 	require.NoError(t, err)
@@ -155,16 +169,16 @@ func TestQueryEvalCmd_RendersTableGroupSummaryJSONAndExportsDataset(t *testing.T
 	assert.Len(t, stripReport.Files, 4)
 	strippedConv, err := os.ReadFile(filepath.Join(stripDir, constants.EvaluationQueryConversationsJSONLFilename))
 	require.NoError(t, err)
-	strippedFirst := firstUserMessage(string(strippedConv))
-	assert.Equal(t, "Inspect deploy credentials.", strippedFirst)
+	assert.Equal(t, defaultMessages[1:], exportedMessages(string(strippedConv)))
 
 	// Same on stdout, including the --clean-conversation path that builds conversations during the scan.
 	for _, extra := range [][]string{nil, {"--clean-conversation"}} {
 		args := append([]string{"query", "--preset", "security-violations", "--format", "conversations", "--strip-system-instructions"}, extra...)
 		convOut, err := executeTestEvalCmd(t, deps, args...)
 		require.NoError(t, err)
-		first := firstUserMessage(convOut)
-		assert.Equal(t, "Inspect deploy credentials.", first, "args %v", extra)
+		msgs := exportedMessages(convOut)
+		assert.Equal(t, "user", msgs[0].Role, "args %v", extra)
+		assert.Equal(t, "Inspect deploy credentials.", msgs[0].Content, "args %v", extra)
 	}
 
 	// Without a preset nothing forces --clean-conversation, so conversations are built in the
@@ -176,10 +190,13 @@ func TestQueryEvalCmd_RendersTableGroupSummaryJSONAndExportsDataset(t *testing.T
 		}
 		convOut, err := executeTestEvalCmd(t, deps, args...)
 		require.NoError(t, err)
-		first := firstUserMessage(convOut)
-		assert.Equal(t, !strip, strings.Contains(first, "<system_instructions>"), "strip=%v", strip)
-		assert.Equal(t, !strip, strings.Contains(first, "<available_tools>"), "strip=%v", strip)
-		assert.Contains(t, first, "Inspect deploy credentials.", "strip=%v", strip)
+		msgs := exportedMessages(convOut)
+		assert.Equal(t, !strip, msgs[0].Role == "system", "strip=%v", strip)
+		if !strip {
+			assert.Contains(t, msgs[0].Content, "<system_instructions>")
+			assert.Contains(t, msgs[0].Content, "<available_tools>")
+		}
+		assert.Equal(t, "Inspect deploy credentials.", firstUserMessage(convOut), "strip=%v", strip)
 	}
 
 	// --output-dir inside .ztd/ is rejected before scanning.

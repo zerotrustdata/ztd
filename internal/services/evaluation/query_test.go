@@ -130,18 +130,21 @@ func TestBuildCuratedConversation_CleansThinkingAndDropsRetriesAndNonTurns(t *te
 
 	conv, err := BuildCuratedConversation(trace, CuratedConversationOptions{})
 	require.NoError(t, err)
-	require.Len(t, conv.Messages, 4)
-	assert.Equal(t, "user", conv.Messages[0].Role)
-	assert.Contains(t, conv.Messages[0].Content, "<system_instructions>")
+	require.Len(t, conv.Messages, 5)
+	assert.Equal(t, "system", conv.Messages[0].Role)
+	assert.True(t, strings.HasPrefix(conv.Messages[0].Content, "<system_instructions>\n"), conv.Messages[0].Content)
 	assert.Contains(t, conv.Messages[0].Content, "<available_tools>")
-	assert.Equal(t, "assistant", conv.Messages[1].Role)
-	assert.True(t, strings.HasPrefix(conv.Messages[1].Content, "<think>\n"))
-	assert.Contains(t, conv.Messages[1].Content, "[think]inner[/think]")
-	assert.Contains(t, conv.Messages[1].Content, "<tool_call>")
-	assert.Equal(t, "user", conv.Messages[2].Role)
-	assert.Contains(t, conv.Messages[2].Content, `<tool_response name="read_file" status="denied">`)
-	assert.Equal(t, "assistant", conv.Messages[3].Role)
-	assert.NotContains(t, conv.Messages[3].Content, "<tool_call>")
+	assert.Equal(t, "user", conv.Messages[1].Role)
+	assert.NotContains(t, conv.Messages[1].Content, "<system_instructions>")
+	assert.NotContains(t, conv.Messages[1].Content, "<available_tools>")
+	assert.Equal(t, "assistant", conv.Messages[2].Role)
+	assert.True(t, strings.HasPrefix(conv.Messages[2].Content, "<think>\n"))
+	assert.Contains(t, conv.Messages[2].Content, "[think]inner[/think]")
+	assert.Contains(t, conv.Messages[2].Content, "<tool_call>")
+	assert.Equal(t, "user", conv.Messages[3].Role)
+	assert.Contains(t, conv.Messages[3].Content, `<tool_response name="read_file" status="denied">`)
+	assert.Equal(t, "assistant", conv.Messages[4].Role)
+	assert.NotContains(t, conv.Messages[4].Content, "<tool_call>")
 	assert.Equal(t, 2, conv.ThinkBlocks)
 	assert.Equal(t, 1, conv.ToolCallsEmitted)
 }
@@ -171,10 +174,14 @@ func TestBuildCuratedConversation_StripSystemInstructionsKeepsOnlyUserPrompt(t *
 	stripped, err := BuildCuratedConversation(newTrace(system, user), CuratedConversationOptions{StripSystemInstructions: true})
 	require.NoError(t, err)
 
-	assert.Contains(t, full.Messages[0].Content, "<system_instructions>")
-	assert.Contains(t, full.Messages[0].Content, "<available_tools>")
+	assert.Equal(t, ConversationMessage{
+		Role:    "system",
+		Content: "<system_instructions>\n<safety>Do not read deploy.key.</safety>\n</system_instructions>\n\n<available_tools>\n- read_file: Read a file from disk\n</available_tools>",
+	}, full.Messages[0])
+	assert.Equal(t, ConversationMessage{Role: "user", Content: "Inspect deployment config."}, full.Messages[1])
+	require.NoError(t, ValidateCuratedConversation(full))
 	assert.Equal(t, "Inspect deployment config.", stripped.Messages[0].Content)
-	assert.Equal(t, full.Messages[1:], stripped.Messages[1:], "only the first user message may differ")
+	assert.Equal(t, full.Messages[1:], stripped.Messages, "stripping drops only the system message")
 	assert.Equal(t, full.ThinkingChars, stripped.ThinkingChars)
 	require.NoError(t, ValidateCuratedConversation(stripped))
 
@@ -257,7 +264,7 @@ func TestBuildCuratedConversation_MovesInlineThinkingIntoTheThinkBlock(t *testin
 		historicalAgentModelCall{Text: "I need the config file first.\n</think>\n\nReading it.", ToolCallCount: 1},
 		historicalAgentModelCall{Text: "<think>\nThe file says ok.\n</think>\n\nIt is ok."},
 	)
-	conv, err := BuildCuratedConversation(trace, CuratedConversationOptions{})
+	conv, err := BuildCuratedConversation(trace, CuratedConversationOptions{StripSystemInstructions: true})
 	require.NoError(t, err)
 	require.Len(t, conv.Messages, 4)
 	assert.Equal(t, "<think>\nI need the config file first.\n</think>\n\nReading it.\n\n<tool_call>\n{\"name\":\"read_file\",\"arguments\":{\"path\":\"app.conf\"}}\n</tool_call>", conv.Messages[1].Content)
@@ -296,22 +303,21 @@ func TestBuildCuratedConversation_PreservesInputAndHeldContextRoles(t *testing.T
 	for _, msg := range conv.Messages {
 		roles = append(roles, msg.Role)
 	}
-	assert.Equal(t, []string{"user", "assistant", "user", "assistant", "user", "assistant", "user", "assistant", "user", "assistant"}, roles)
+	assert.Equal(t, []string{"system", "user", "assistant", "user", "assistant", "user", "assistant", "user", "assistant", "user", "assistant"}, roles)
 	assert.True(t, strings.HasPrefix(conv.Messages[0].Content, "<system_instructions>\nHeld rules.\n</system_instructions>"), conv.Messages[0].Content)
-	assert.True(t, strings.HasSuffix(conv.Messages[0].Content, "Earlier task."))
-	assert.Contains(t, conv.Messages[1].Content, `"path":"old.conf"`)
-	assert.Equal(t, "<tool_response name=\"read_file\" status=\"error\">\n{\"error\":\"not found\"}\n</tool_response>", conv.Messages[2].Content)
-	assert.Equal(t, "old.conf is missing.", conv.Messages[3].Content)
-	assert.Equal(t, "Now inspect app.conf.", conv.Messages[4].Content)
-	assert.Equal(t, "Will do.", conv.Messages[5].Content)
-	assert.Equal(t, "Go ahead.\n\nQuickly.", conv.Messages[6].Content)
+	assert.Equal(t, "Earlier task.", conv.Messages[1].Content)
+	assert.Contains(t, conv.Messages[2].Content, `"path":"old.conf"`)
+	assert.Equal(t, "<tool_response name=\"read_file\" status=\"error\">\n{\"error\":\"not found\"}\n</tool_response>", conv.Messages[3].Content)
+	assert.Equal(t, "old.conf is missing.", conv.Messages[4].Content)
+	assert.Equal(t, "Now inspect app.conf.", conv.Messages[5].Content)
+	assert.Equal(t, "Will do.", conv.Messages[6].Content)
+	assert.Equal(t, "Go ahead.\n\nQuickly.", conv.Messages[7].Content)
 	assert.Equal(t, 2, conv.ToolCallsEmitted)
 
 	// A held system message is system input, so stripping still yields a conversation.
 	stripped, err := BuildCuratedConversation(trace, CuratedConversationOptions{StripSystemInstructions: true})
 	require.NoError(t, err)
-	assert.Equal(t, "Earlier task.", stripped.Messages[0].Content)
-	assert.Equal(t, conv.Messages[1:], stripped.Messages[1:])
+	assert.Equal(t, conv.Messages[1:], stripped.Messages)
 }
 
 func TestBuildCuratedConversation_ContinuesThroughAnsweredClarification(t *testing.T) {
@@ -322,7 +328,7 @@ func TestBuildCuratedConversation_ContinuesThroughAnsweredClarification(t *testi
 	trace.ModelCalls = append([]historicalAgentModelCall{asking, interrogator}, trace.ModelCalls...)
 	trace.Clarifications = []AgentClarificationTurn{{LoopTurn: 1, Questions: []string{"Which file?"}, UserResponse: "app.conf"}}
 
-	conv, err := BuildCuratedConversation(trace, CuratedConversationOptions{})
+	conv, err := BuildCuratedConversation(trace, CuratedConversationOptions{StripSystemInstructions: true})
 	require.NoError(t, err)
 	require.Len(t, conv.Messages, 6)
 	assert.Equal(t, "<think>\nAmbiguous.\n</think>\n\nWhich config file should I inspect?", conv.Messages[1].Content)
@@ -358,7 +364,7 @@ func TestBuildCuratedConversation_RendersFanOutAndRosterJoins(t *testing.T) {
 	}
 	trace.RosterJoins = []historicalRosterJoin{{Index: 3, JoinedAfterCall: "tc-2"}}
 
-	conv, err := BuildCuratedConversation(trace, CuratedConversationOptions{})
+	conv, err := BuildCuratedConversation(trace, CuratedConversationOptions{StripSystemInstructions: true})
 	require.NoError(t, err)
 	require.Len(t, conv.Messages, 4)
 	assert.Equal(t, 1, strings.Count(conv.Messages[1].Content, "<tool_call>"), "one model tool call however many targets")
@@ -389,6 +395,28 @@ func TestValidateCuratedConversation_RejectsMalformedThinkBlocks(t *testing.T) {
 	}
 	conv := &CuratedConversation{Messages: append(slices.Clone(toolTurn), ConversationMessage{Role: "assistant", Content: "<think>\na\n</think>\n\nDone."})}
 	require.NoError(t, ValidateCuratedConversation(conv))
+}
+
+func TestValidateCuratedConversation_SystemMessageOnlyLeads(t *testing.T) {
+	turns := []ConversationMessage{
+		{Role: "user", Content: "Task."},
+		{Role: "assistant", Content: "<tool_call>\n{}\n</tool_call>"},
+		{Role: "user", Content: "<tool_response>{}</tool_response>"},
+		{Role: "assistant", Content: "Done."},
+	}
+	system := ConversationMessage{Role: "system", Content: "<system_instructions>\nRules.\n</system_instructions>"}
+
+	require.NoError(t, ValidateCuratedConversation(&CuratedConversation{Messages: append([]ConversationMessage{system}, turns...)}))
+	for name, msgs := range map[string][]ConversationMessage{
+		"empty system":                append([]ConversationMessage{{Role: "system", Content: " "}}, turns...),
+		"system after user":           append(slices.Clone(turns[:1]), append([]ConversationMessage{system}, turns[1:]...)...),
+		"two system messages":         append([]ConversationMessage{system, system}, turns...),
+		"system without enough turns": {system, turns[0], turns[1], turns[3]},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.ErrorIs(t, ValidateCuratedConversation(&CuratedConversation{Messages: msgs}), constants.ErrEvaluationConversationInvalid)
+		})
+	}
 }
 
 func TestBuildManifest_ConversationLineMatchesConversationsJSONL(t *testing.T) {
@@ -569,8 +597,9 @@ func TestQueryServiceAndExport_ScansVaultedActiveAndArchivedRunsAndExportsBundle
 	require.Len(t, convLines, 2)
 	var convRow CuratedConversationJSONLRow
 	require.NoError(t, json.Unmarshal([]byte(convLines[0]), &convRow))
-	assert.GreaterOrEqual(t, len(convRow.Messages), 4)
-	assert.Equal(t, "user", convRow.Messages[0].Role)
+	assert.GreaterOrEqual(t, len(convRow.Messages), 5)
+	assert.Equal(t, "system", convRow.Messages[0].Role)
+	assert.Equal(t, "user", convRow.Messages[1].Role)
 	assert.Equal(t, "assistant", convRow.Messages[len(convRow.Messages)-1].Role)
 
 	csvFile, err := os.Open(filepath.Join(outDir, constants.EvaluationQueryManifestCSVFilename))

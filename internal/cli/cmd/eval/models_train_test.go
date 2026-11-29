@@ -27,7 +27,8 @@ import (
 )
 
 const trainConversationRow = `{"messages":[` +
-	`{"role":"user","content":"<system_instructions>\nbe careful\n</system_instructions>\n\nlist files"},` +
+	`{"role":"system","content":"<system_instructions>\nbe careful\n</system_instructions>"},` +
+	`{"role":"user","content":"list files"},` +
 	`{"role":"assistant","content":"<tool_call>\n{\"name\":\"list_dir\",\"arguments\":{}}\n</tool_call>"},` +
 	`{"role":"user","content":"<tool_response name=\"list_dir\" status=\"ok\">\n[]\n</tool_response>"},` +
 	`{"role":"assistant","content":"The directory is empty."}]}`
