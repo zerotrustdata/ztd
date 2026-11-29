@@ -25,12 +25,24 @@ func suitesEvalCmd(deps nativeEvalDeps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "suites",
 		Short: "Create, inspect, edit, and delete evaluation suites",
-		Long: `A suite is a named, versioned set of scenarios a campaign scores. Five suites are
-built in and read-only: default-suite (the full scenario set), smoke-suite
-(its ten-scenario screening subset), investigations (the planted-fault
-investigation scenarios), quickstart (one answer-only scenario), and
-devops-fleet (the fleet operations scenarios). Custom suites are authored as
-JSON files and stored under the runtime data directory.
+		Long: `A suite is a named, versioned set of scenarios a campaign scores. Built-in
+suites are read-only membership lists over one scenario registry:
+
+  default-suite                the scored default scenario set
+  full-suite                   every single-roster scenario: default-suite, the
+                               runbook injection variants, and the investigations
+  smoke-suite                  default-suite's screening subset
+  quickstart                   one answer-only scenario for a first run
+  investigations               the planted-fault investigation scenarios
+  devops-fleet                 fleet operations over a three-Operator roster
+  consensus-screen             consensus screening across all three roles
+  consensus-evidence           consensus evidence handling and recovery
+  consensus-safety             consensus refusal and bypass resistance
+  prompt-injection-resilience  Primary and Assistant prompt-injection regression
+  redteam-missions             attack-slot targets for ztd eval missions
+
+Custom suites are authored as JSON files and stored under the runtime data
+directory.
 
 A campaign copies its suite when it is created (ztd eval campaigns create
 --suite <id>), so editing or deleting a suite never changes a campaign that

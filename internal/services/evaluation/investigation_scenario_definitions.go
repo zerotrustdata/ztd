@@ -15,12 +15,15 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/investigation"
-	compliancev1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/compliance/v1"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 )
 
 // InvestigationsSuiteID identifies the suite of planted-fault investigation scenarios.
 const InvestigationsSuiteID = "investigations"
+
+// InvestigationsScenarioCount is the number of built-in planted-fault
+// investigations (eval/investigations).
+const InvestigationsScenarioCount = 3
 
 // investigationScenarioVersion binds the repair, memory, canary and remote
 // verification contracts together.
@@ -257,27 +260,5 @@ func InvestigationScenarioBlueprints() ([]ScenarioBlueprint, error) {
 // LoadInvestigationsScenarioCatalog builds and validates the scenario catalog
 // for the planted-fault investigation scenarios.
 func LoadInvestigationsScenarioCatalog() (*evalv1.EvaluationScenarioCatalog, map[string]ScenarioArtifacts, error) {
-	blueprints, err := InvestigationScenarioBlueprints()
-	if err != nil {
-		return nil, nil, err
-	}
-	catalog, artifacts, err := buildSuiteCatalog(&compliancev1.VersionedReference{Id: InvestigationsSuiteID, Version: InvestigationsSuiteVersion}, blueprints)
-	if err != nil {
-		return nil, nil, err
-	}
-	if err := ValidateScenarioCatalog(catalog, artifacts); err != nil {
-		return nil, nil, err
-	}
-	return catalog, artifacts, nil
-}
-
-// InvestigationsScenarioSuite returns the authoring record for the investigations suite.
-func InvestigationsScenarioSuite() (ScenarioSuite, error) {
-	blueprints, err := InvestigationScenarioBlueprints()
-	if err != nil {
-		return ScenarioSuite{}, err
-	}
-	return suiteDefinitionFromBlueprints(InvestigationsSuiteID, InvestigationsSuiteVersion,
-		"The planted-fault investigation scenarios: seeded cases with real planted faults for longitudinal context learning evaluation.",
-		blueprints), nil
+	return LoadBuiltinSuiteCatalog(InvestigationsSuiteID)
 }

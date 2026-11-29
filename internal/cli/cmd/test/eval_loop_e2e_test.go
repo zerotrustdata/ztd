@@ -389,7 +389,7 @@ func evalLoopCampaigns() ([]evalLoopCampaign, error) {
 // evalLoopTribunalCampaign returns the Tribunal intent campaign for model: the
 // wrong-port configuration scenario on one persistent investigation.
 func evalLoopTribunalCampaign(model string) (evalLoopCampaign, error) {
-	investigations, err := evaluation.InvestigationsScenarioSuite()
+	investigations, _, err := evaluation.BuiltinScenarioSuite(evaluation.InvestigationsSuiteID)
 	if err != nil {
 		return evalLoopCampaign{}, err
 	}

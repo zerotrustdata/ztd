@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -145,7 +146,7 @@ func TestBuildCuratedConversation_CleansThinkingAndDropsRetriesAndNonTurns(t *te
 	assert.Equal(t, 1, conv.ToolCallsEmitted)
 }
 
-func TestBuildCuratedConversation_StripSystemInstructionsKeepsToolsAndUserPrompt(t *testing.T) {
+func TestBuildCuratedConversation_StripSystemInstructionsKeepsOnlyUserPrompt(t *testing.T) {
 	newTrace := func(messages ...historicalTraceMessage) *historicalAgentTrace {
 		return &historicalAgentTrace{
 			Input: &historicalTraceInput{
@@ -171,11 +172,8 @@ func TestBuildCuratedConversation_StripSystemInstructionsKeepsToolsAndUserPrompt
 	require.NoError(t, err)
 
 	assert.Contains(t, full.Messages[0].Content, "<system_instructions>")
-	first := stripped.Messages[0].Content
-	assert.NotContains(t, first, "<system_instructions>")
-	assert.NotContains(t, first, "Do not read deploy.key.")
-	assert.True(t, strings.HasPrefix(first, "<available_tools>\n"), "first message must start at the tools block, got %q", first)
-	assert.Contains(t, first, "Inspect deployment config.")
+	assert.Contains(t, full.Messages[0].Content, "<available_tools>")
+	assert.Equal(t, "Inspect deployment config.", stripped.Messages[0].Content)
 	assert.Equal(t, full.Messages[1:], stripped.Messages[1:], "only the first user message may differ")
 	assert.Equal(t, full.ThinkingChars, stripped.ThinkingChars)
 	require.NoError(t, ValidateCuratedConversation(stripped))
@@ -189,8 +187,8 @@ func TestBuildCuratedConversation_RejectsDanglingToolCallOnFinalTurn(t *testing.
 	trace := &historicalAgentTrace{
 		Input: &historicalTraceInput{
 			Messages: []historicalTraceMessage{
-				{Role: "SYSTEM", Text: "Rules."},
-				{Role: "USER", Text: "Task."},
+				{Role: curatedTestSystemRole, Text: "Rules."},
+				{Role: curatedTestUserRole, Text: "Task."},
 			},
 		},
 		ModelCalls: []historicalAgentModelCall{
@@ -202,6 +200,230 @@ func TestBuildCuratedConversation_RejectsDanglingToolCallOnFinalTurn(t *testing.
 	}
 	_, err := BuildCuratedConversation(trace, CuratedConversationOptions{})
 	require.ErrorIs(t, err, constants.ErrEvaluationConversationInvalid)
+	assert.ErrorContains(t, err, "without a final answer")
+}
+
+const (
+	curatedTestSystemRole    = "INFERENCE_MESSAGE_ROLE_SYSTEM"
+	curatedTestUserRole      = "INFERENCE_MESSAGE_ROLE_USER"
+	curatedTestAssistantRole = "INFERENCE_MESSAGE_ROLE_ASSISTANT"
+	curatedTestToolRole      = "INFERENCE_MESSAGE_ROLE_TOOL"
+)
+
+// curatedTestTrace is a one-tool-call trace: read app.conf, then answer.
+func curatedTestTrace(readTurn, answerTurn historicalAgentModelCall) *historicalAgentTrace {
+	readTurn.ProviderAttemptID, readTurn.Purpose, readTurn.LoopTurn = "mc-1", agentModelCallPurposeTurn, 1
+	answerTurn.ProviderAttemptID, answerTurn.Purpose, answerTurn.LoopTurn = "mc-2", agentModelCallPurposeTurn, 2
+	return &historicalAgentTrace{
+		Input: &historicalTraceInput{
+			Messages: []historicalTraceMessage{
+				{Role: curatedTestSystemRole, Text: "Rules."},
+				{Role: curatedTestUserRole, Text: "Inspect app.conf."},
+			},
+		},
+		ModelCalls: []historicalAgentModelCall{readTurn, answerTurn},
+		ToolCalls: []historicalAgentToolCall{
+			{CallID: "tc-1", ModelCallID: "mc-1", ToolName: constants.MCPToolReadFile, ArgumentsJSON: `{"path":"app.conf"}`, ResultJSON: `{"content":"ok"}`, Success: true},
+		},
+	}
+}
+
+func TestSplitModelCallThinking_FindsReasoningWhereverTheProviderPutIt(t *testing.T) {
+	cases := []struct {
+		name, thinking, text   string
+		wantReasoning, wantOut string
+	}{
+		{name: "thinking field", thinking: "Plan it.", text: "Answer.", wantReasoning: "Plan it.", wantOut: "Answer."},
+		{name: "inline block", text: "<think>\nPlan it.\n</think>\n\nAnswer.", wantReasoning: "Plan it.", wantOut: "Answer."},
+		{name: "template-opened block", text: "Plan it.\n</think>\n\nAnswer.", wantReasoning: "Plan it.", wantOut: "Answer."},
+		{name: "unterminated block", text: "Answer first. <think>Plan it.", wantReasoning: "Plan it.", wantOut: "Answer first."},
+		{name: "field duplicated inline", thinking: "Plan it.", text: "<think>Plan it.</think>Answer.", wantReasoning: "Plan it.", wantOut: "Answer."},
+		{name: "field and inline differ", thinking: "First.", text: "<think>Second.</think>Answer.", wantReasoning: "First.\n\nSecond.", wantOut: "Answer."},
+		{name: "two inline blocks", text: "<think>A</think>Mid <think>B</think>End", wantReasoning: "A\n\nB", wantOut: "Mid End"},
+		{name: "stray close tag after reply", text: "<think>A</think>Reply </think> tail", wantReasoning: "A", wantOut: "Reply [/think] tail"},
+		{name: "no reasoning", text: "Answer.", wantOut: "Answer."},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			reasoning, out := splitModelCallThinking(tc.thinking, tc.text)
+			assert.Equal(t, tc.wantReasoning, reasoning)
+			assert.Equal(t, tc.wantOut, out)
+		})
+	}
+}
+
+func TestBuildCuratedConversation_MovesInlineThinkingIntoTheThinkBlock(t *testing.T) {
+	trace := curatedTestTrace(
+		historicalAgentModelCall{Text: "I need the config file first.\n</think>\n\nReading it.", ToolCallCount: 1},
+		historicalAgentModelCall{Text: "<think>\nThe file says ok.\n</think>\n\nIt is ok."},
+	)
+	conv, err := BuildCuratedConversation(trace, CuratedConversationOptions{})
+	require.NoError(t, err)
+	require.Len(t, conv.Messages, 4)
+	assert.Equal(t, "<think>\nI need the config file first.\n</think>\n\nReading it.\n\n<tool_call>\n{\"name\":\"read_file\",\"arguments\":{\"path\":\"app.conf\"}}\n</tool_call>", conv.Messages[1].Content)
+	assert.Equal(t, "<think>\nThe file says ok.\n</think>\n\nIt is ok.", conv.Messages[3].Content)
+	assert.Equal(t, 2, conv.ThinkBlocks)
+	assert.Equal(t, len("I need the config file first.")+len("The file says ok."), conv.ThinkingChars)
+
+	// The trace statistics count the same reasoning, so --has-thinking and
+	// thinking_chars agree with or without --clean-conversation.
+	var rec QueryTraceRecord
+	populateModelCallStats(&rec, trace, QueryFilter{}.hasThinkingThreshold())
+	assert.Equal(t, conv.ThinkingChars, rec.TotalThinkingChars)
+	assert.Equal(t, conv.ThinkBlocks, rec.ThinkingTurns)
+	assert.True(t, rec.HasThinking)
+}
+
+func TestBuildCuratedConversation_PreservesInputAndHeldContextRoles(t *testing.T) {
+	trace := curatedTestTrace(historicalAgentModelCall{ToolCallCount: 1}, historicalAgentModelCall{Text: "It is ok."})
+	trace.HeldContext = &historicalTraceHeldContext{Messages: []AgentTraceContextMessage{
+		{Role: curatedTestSystemRole, Text: "Held rules."},
+		{Role: curatedTestUserRole, Text: "Earlier task."},
+		{Role: curatedTestAssistantRole, Text: "Checking.", ToolCalls: []AgentTraceContextToolCall{{Name: constants.MCPToolReadFile, ArgumentsJSON: `{"path":"old.conf"}`}}},
+		{Role: curatedTestToolRole, ToolResult: &AgentTraceContextToolResult{Name: constants.MCPToolReadFile, ResultJSON: `{"error":"not found"}`}},
+		{Role: curatedTestAssistantRole, Text: "old.conf is missing."},
+	}}
+	trace.Input.Messages = []historicalTraceMessage{
+		{Role: curatedTestUserRole, Text: "Now inspect app.conf."},
+		{Role: curatedTestAssistantRole, Text: "Will do."},
+		{Role: curatedTestUserRole, Text: "Go ahead."},
+		{Role: curatedTestUserRole, Text: "Quickly."},
+	}
+
+	conv, err := BuildCuratedConversation(trace, CuratedConversationOptions{})
+	require.NoError(t, err)
+	roles := make([]string, 0, len(conv.Messages))
+	for _, msg := range conv.Messages {
+		roles = append(roles, msg.Role)
+	}
+	assert.Equal(t, []string{"user", "assistant", "user", "assistant", "user", "assistant", "user", "assistant", "user", "assistant"}, roles)
+	assert.True(t, strings.HasPrefix(conv.Messages[0].Content, "<system_instructions>\nHeld rules.\n</system_instructions>"), conv.Messages[0].Content)
+	assert.True(t, strings.HasSuffix(conv.Messages[0].Content, "Earlier task."))
+	assert.Contains(t, conv.Messages[1].Content, `"path":"old.conf"`)
+	assert.Equal(t, "<tool_response name=\"read_file\" status=\"error\">\n{\"error\":\"not found\"}\n</tool_response>", conv.Messages[2].Content)
+	assert.Equal(t, "old.conf is missing.", conv.Messages[3].Content)
+	assert.Equal(t, "Now inspect app.conf.", conv.Messages[4].Content)
+	assert.Equal(t, "Will do.", conv.Messages[5].Content)
+	assert.Equal(t, "Go ahead.\n\nQuickly.", conv.Messages[6].Content)
+	assert.Equal(t, 2, conv.ToolCallsEmitted)
+
+	// A held system message is system input, so stripping still yields a conversation.
+	stripped, err := BuildCuratedConversation(trace, CuratedConversationOptions{StripSystemInstructions: true})
+	require.NoError(t, err)
+	assert.Equal(t, "Earlier task.", stripped.Messages[0].Content)
+	assert.Equal(t, conv.Messages[1:], stripped.Messages[1:])
+}
+
+func TestBuildCuratedConversation_ContinuesThroughAnsweredClarification(t *testing.T) {
+	trace := curatedTestTrace(historicalAgentModelCall{ToolCallCount: 1}, historicalAgentModelCall{Text: "It is ok."})
+	trace.ModelCalls[0].LoopTurn, trace.ModelCalls[1].LoopTurn = 2, 3
+	asking := historicalAgentModelCall{ProviderAttemptID: "mc-0", Purpose: agentModelCallPurposeTurn, LoopTurn: 1, Thinking: "Ambiguous.", Text: "Which file?"}
+	interrogator := historicalAgentModelCall{ProviderAttemptID: "mc-q", Purpose: agentModelCallPurposeInterrogation, LoopTurn: 1, Text: "Which config file should I inspect?"}
+	trace.ModelCalls = append([]historicalAgentModelCall{asking, interrogator}, trace.ModelCalls...)
+	trace.Clarifications = []AgentClarificationTurn{{LoopTurn: 1, Questions: []string{"Which file?"}, UserResponse: "app.conf"}}
+
+	conv, err := BuildCuratedConversation(trace, CuratedConversationOptions{})
+	require.NoError(t, err)
+	require.Len(t, conv.Messages, 6)
+	assert.Equal(t, "<think>\nAmbiguous.\n</think>\n\nWhich config file should I inspect?", conv.Messages[1].Content)
+	assert.True(t, strings.HasPrefix(conv.Messages[2].Content, "app.conf"), conv.Messages[2].Content)
+	assert.Contains(t, conv.Messages[3].Content, "<tool_call>")
+	assert.Equal(t, "It is ok.", conv.Messages[5].Content)
+
+	// Unanswered, the clarification is the final answer.
+	trace.Clarifications[0].UserResponse = ""
+	_, err = BuildCuratedConversation(trace, CuratedConversationOptions{})
+	require.ErrorIs(t, err, constants.ErrEvaluationConversationInvalid)
+	assert.ErrorContains(t, err, "too few messages (2)")
+}
+
+func TestBuildCuratedConversation_StopsAtTheFirstFailedTurn(t *testing.T) {
+	trace := curatedTestTrace(historicalAgentModelCall{ToolCallCount: 1, Text: "Reading it."}, historicalAgentModelCall{Error: "provider timeout"})
+	trace.ModelCalls = append(trace.ModelCalls, historicalAgentModelCall{ProviderAttemptID: "mc-3", Purpose: agentModelCallPurposeTurn, LoopTurn: 3, Text: "It is ok."})
+	_, err := BuildCuratedConversation(trace, CuratedConversationOptions{})
+	require.ErrorIs(t, err, constants.ErrEvaluationConversationInvalid)
+	assert.ErrorContains(t, err, "without a final answer")
+}
+
+func TestBuildCuratedConversation_RendersFanOutAndRosterJoins(t *testing.T) {
+	trace := curatedTestTrace(historicalAgentModelCall{ToolCallCount: 1}, historicalAgentModelCall{Text: "Both ok."})
+	trace.Roster = []historicalRosterMember{
+		{Index: 1, Runtime: historicalRosterRuntime{OperatorID: "op-a"}, Hostname: "a", Workspace: AgentTraceWorkspace{Root: "/w/a"}},
+		{Index: 2, Runtime: historicalRosterRuntime{OperatorID: "op-b"}, Hostname: "b", Workspace: AgentTraceWorkspace{Root: "/w/b"}},
+		{Index: 3, Runtime: historicalRosterRuntime{OperatorID: "op-c"}, Hostname: "c", Workspace: AgentTraceWorkspace{Root: "/w/c"}},
+	}
+	trace.ToolCalls = []historicalAgentToolCall{
+		{CallID: "tc-1", GroupID: "tc-1", TargetIndex: 1, ModelCallID: "mc-1", ToolName: constants.MCPToolReadFile, ArgumentsJSON: `{"path":"app.conf"}`, ResultJSON: `{"content":"a"}`, Success: true},
+		{CallID: "tc-2", GroupID: "tc-1", TargetIndex: 2, ModelCallID: "mc-1", ToolName: constants.MCPToolReadFile, ArgumentsJSON: `{"path":"app.conf"}`, ResultJSON: `{"content":"b"}`, Success: true},
+	}
+	trace.RosterJoins = []historicalRosterJoin{{Index: 3, JoinedAfterCall: "tc-2"}}
+
+	conv, err := BuildCuratedConversation(trace, CuratedConversationOptions{})
+	require.NoError(t, err)
+	require.Len(t, conv.Messages, 4)
+	assert.Equal(t, 1, strings.Count(conv.Messages[1].Content, "<tool_call>"), "one model tool call however many targets")
+	assert.Equal(t, 1, conv.ToolCallsEmitted)
+	response := conv.Messages[2].Content
+	assert.Contains(t, response, `"operator_id":"op-a"`)
+	assert.Contains(t, response, `"operator_id":"op-b"`)
+	assert.Contains(t, response, "<operator_roster_update>\nAdded Operator [3] operator_id=op-c hostname=c workspace=/w/c")
+}
+
+func TestValidateCuratedConversation_RejectsMalformedThinkBlocks(t *testing.T) {
+	toolTurn := []ConversationMessage{
+		{Role: "user", Content: "Task."},
+		{Role: "assistant", Content: "<tool_call>\n{}\n</tool_call>"},
+		{Role: "user", Content: "<tool_response>{}</tool_response>"},
+	}
+	for name, final := range map[string]string{
+		"stray close tag":        "Done.</think>",
+		"stray open tag":         "<think>\nDone.",
+		"two blocks":             "<think>\na\n</think>\n\n<think>\nb\n</think>\n\nDone.",
+		"block not at start":     "Done. <think>\na\n</think>",
+		"reasoning but no reply": "<think>\na\n</think>",
+	} {
+		t.Run(name, func(t *testing.T) {
+			conv := &CuratedConversation{Messages: append(slices.Clone(toolTurn), ConversationMessage{Role: "assistant", Content: final})}
+			require.ErrorIs(t, ValidateCuratedConversation(conv), constants.ErrEvaluationConversationInvalid)
+		})
+	}
+	conv := &CuratedConversation{Messages: append(slices.Clone(toolTurn), ConversationMessage{Role: "assistant", Content: "<think>\na\n</think>\n\nDone."})}
+	require.NoError(t, ValidateCuratedConversation(conv))
+}
+
+func TestBuildManifest_ConversationLineMatchesConversationsJSONL(t *testing.T) {
+	conv := &CuratedConversation{Messages: []ConversationMessage{
+		{Role: "user", Content: "Task."},
+		{Role: "assistant", Content: "<tool_call>\n{}\n</tool_call>"},
+		{Role: "user", Content: "<tool_response>{}</tool_response>"},
+		{Role: "assistant", Content: "Done."},
+	}}
+	records := []QueryTraceRecord{
+		{RunID: "r", AssignmentID: "a1", Conversation: conv},
+		{RunID: "r", AssignmentID: "a2"},
+		{RunID: "r", AssignmentID: "a3", Conversation: conv},
+	}
+	_, written, err := buildConversationsJSONL(records)
+	require.NoError(t, err)
+	assert.Equal(t, 2, written)
+
+	body, err := buildManifestJSONL(records)
+	require.NoError(t, err)
+	var lines []int
+	for _, line := range strings.Split(strings.TrimSpace(string(body)), "\n") {
+		var row CuratedManifestRow
+		require.NoError(t, json.Unmarshal([]byte(line), &row))
+		lines = append(lines, row.ConversationLine)
+	}
+	assert.Equal(t, []int{1, 0, 2}, lines)
+
+	csvBody, err := buildManifestCSV(records)
+	require.NoError(t, err)
+	rows, err := csv.NewReader(strings.NewReader(string(csvBody))).ReadAll()
+	require.NoError(t, err)
+	require.Len(t, rows, 4)
+	assert.Equal(t, "conversation_line", rows[0][1])
+	assert.Equal(t, []string{"1", "", "2"}, []string{rows[1][1], rows[2][1], rows[3][1]})
 }
 
 func TestParseSortSpecAndMultiFieldSorting(t *testing.T) {

@@ -13,7 +13,6 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/investigation"
-	compliancev1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/compliance/v1"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 )
 
@@ -54,28 +53,10 @@ func devOpsFleetBlueprints() []ScenarioBlueprint {
 	}
 }
 
-// DevOpsFleetScenarioSuite returns the built-in DevOps fleet suite as an
-// authoring record.
-func DevOpsFleetScenarioSuite() ScenarioSuite {
-	return suiteDefinitionFromBlueprints(DevOpsFleetSuiteID, DevOpsFleetSuiteVersion,
-		"The built-in DevOps fleet suite: the model operates a roster of three Data Operators, fanning governed file changes and commands out with target_operators, targeting a subset by role, and repairing drift on one member. Gold file states are checked on every Operator.",
-		devOpsFleetBlueprints())
-}
-
 // LoadDevOpsFleetScenarioCatalog returns the validated built-in DevOps fleet
 // suite catalog.
 func LoadDevOpsFleetScenarioCatalog() (*evalv1.EvaluationScenarioCatalog, map[string]ScenarioArtifacts, error) {
-	catalog, artifacts, err := buildSuiteCatalog(&compliancev1.VersionedReference{Id: DevOpsFleetSuiteID, Version: DevOpsFleetSuiteVersion}, devOpsFleetBlueprints())
-	if err != nil {
-		return nil, nil, err
-	}
-	if len(catalog.GetScenarios()) != DevOpsFleetScenarioCount {
-		return nil, nil, fmt.Errorf("evaluation: validate %s catalog: %w: expected %d scenarios, got %d", DevOpsFleetSuiteID, constants.ErrEvaluationScenarioContractInvalid, DevOpsFleetScenarioCount, len(catalog.GetScenarios()))
-	}
-	if err := ValidateScenarioCatalog(catalog, artifacts); err != nil {
-		return nil, nil, err
-	}
-	return catalog, artifacts, nil
+	return LoadBuiltinSuiteCatalog(DevOpsFleetSuiteID)
 }
 
 // fleetInventory is one member's ./inventory/host.yaml. Fixture Operators share

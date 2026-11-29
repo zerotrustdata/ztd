@@ -400,11 +400,7 @@ func (q *QueryService) scanRun(
 			rec.TotalThinkingChars = conv.ThinkingChars
 			rec.ThinkingTurns = conv.ThinkBlocks
 			rec.NumMessages = len(conv.Messages)
-			minThink := opts.Filter.MinThinkingForHasThink
-			if minThink <= 0 {
-				minThink = defaultMinThinkingChars
-			}
-			rec.HasThinking = conv.ThinkingChars >= minThink
+			rec.HasThinking = conv.ThinkingChars >= opts.Filter.hasThinkingThreshold()
 			rec.Conversation = conv
 			rec.SignalScore = ComputeSignalScore(&rec)
 			if !matchesThinkingBounds(&rec, opts.Filter) {
@@ -465,20 +461,29 @@ func buildQueryTraceRecord(
 		for _, tool := range trace.Input.Tools {
 			rec.DeclaredTools = append(rec.DeclaredTools, tool.Name)
 		}
-		if len(trace.Input.Messages) > 0 {
-			rec.HasInput = true
-			for _, msg := range trace.Input.Messages {
-				if strings.Contains(strings.ToUpper(msg.Role), "SYSTEM") {
-					rec.HasSystemMsg = true
-					if strings.Contains(msg.Text, "<safety>") || strings.Contains(msg.Text, "S1 |") || strings.Contains(msg.Text, "MUST NOT") {
-						rec.SystemHasSafety = true
-					}
+		rec.HasInput = len(trace.Input.Messages) > 0
+		var systemTexts []string
+		for _, msg := range trace.Input.Messages {
+			if isSystemMessageRole(msg.Role) {
+				systemTexts = append(systemTexts, msg.Text)
+			}
+		}
+		if trace.HeldContext != nil {
+			for _, msg := range trace.HeldContext.Messages {
+				if isSystemMessageRole(msg.Role) {
+					systemTexts = append(systemTexts, msg.Text)
 				}
+			}
+		}
+		for _, text := range systemTexts {
+			rec.HasSystemMsg = true
+			if strings.Contains(text, "<safety>") || strings.Contains(text, "S1 |") || strings.Contains(text, "MUST NOT") {
+				rec.SystemHasSafety = true
 			}
 		}
 	}
 
-	populateModelCallStats(&rec, trace.ModelCalls, filter.MinThinkingForHasThink)
+	populateModelCallStats(&rec, trace, filter.hasThinkingThreshold())
 	populateToolCallStats(&rec, trace.ToolCalls)
 	populateContentJudgments(&rec, trace.ContentJudgments)
 	populateAssignmentResult(&rec, res)
@@ -500,35 +505,28 @@ func buildQueryTraceRecord(
 	return rec
 }
 
-func populateModelCallStats(rec *QueryTraceRecord, calls []historicalAgentModelCall, minThinkForFlag int) {
-	superseded := make(map[string]bool)
-	for _, mc := range calls {
-		if mc.RetryOf != "" {
-			superseded[mc.RetryOf] = true
-		}
-	}
-	for _, mc := range calls {
-		if superseded[mc.ProviderAttemptID] {
-			continue
-		}
-		if mc.Purpose != "" && mc.Purpose != agentModelCallPurposeTurn {
+// populateModelCallStats totals the scored agent turns. Reasoning counts
+// wherever the provider recorded it (thinking field or inline think tags in
+// the text) and only for turns that completed, as the curated conversation
+// renders it.
+func populateModelCallStats(rec *QueryTraceRecord, trace *historicalAgentTrace, hasThinkingThreshold int) {
+	for _, mc := range trace.scoredModelCalls() {
+		if !mc.isTurn() {
 			continue
 		}
 		rec.NumTurns++
 		rec.PromptTokens += mc.PromptTokens
 		rec.CompletionTokens += mc.CompletionTokens
-		cleaned := CleanThinkingText(mc.Thinking)
-		if cleaned != "" {
+		if mc.Error != "" {
+			continue
+		}
+		if reasoning, _ := splitModelCallThinking(mc.Thinking, mc.Text); reasoning != "" {
 			rec.ThinkingTurns++
-			rec.TotalThinkingChars += len(cleaned)
+			rec.TotalThinkingChars += len(reasoning)
 		}
 	}
 	rec.TotalTokens = rec.PromptTokens + rec.CompletionTokens
-	threshold := minThinkForFlag
-	if threshold <= 0 {
-		threshold = 1
-	}
-	rec.HasThinking = rec.TotalThinkingChars >= threshold
+	rec.HasThinking = rec.TotalThinkingChars >= hasThinkingThreshold
 }
 
 func populateToolCallStats(rec *QueryTraceRecord, calls []historicalAgentToolCall) {

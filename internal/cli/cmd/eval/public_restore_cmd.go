@@ -61,13 +61,19 @@ func PublicRestoreCmdWithConfig(configLoader func(string) (*config.Config, error
 			if err := fileSvc.CreateRuntimeTree(shared.CommandContext(cmd)); err != nil {
 				return fmt.Errorf("public restore: create runtime tree: %w", err)
 			}
-			publication, err := NewCampaignPublicationCoordinatorWithMirrorOrigin(cmd, fileSvc, cfg, mirrorOrigin)
+			store := evaluation.NewStore(fileSvc)
+			if force {
+				// A forced restore republishes runs sealed under a retired
+				// agent-trace schema as sealed, instead of skipping them.
+				store = store.AdmittingRetiredAgentTraces()
+			}
+			publication, err := NewCampaignPublicationCoordinatorWithMirrorOrigin(cmd, fileSvc, store, cfg, mirrorOrigin)
 			if err != nil {
 				return fmt.Errorf("public restore: %w", err)
 			}
 			reconciler := evaluation.NewCampaignMirrorReconciler(
 				publication,
-				evaluation.NewStore(fileSvc),
+				store,
 				publication.MirrorProbe(),
 			)
 			if queue {
@@ -114,7 +120,7 @@ func PublicRestoreCmdWithConfig(configLoader func(string) (*config.Config, error
 		},
 	}
 	cmd.Flags().BoolVar(&queue, "queue", false, "Restore completed, passing verified runs from the campaign queue")
-	cmd.Flags().BoolVar(&force, "force", false, "Clear host publication idempotency before restoring missing datasets; with --run-id, also republish when already present")
+	cmd.Flags().BoolVar(&force, "force", false, "Clear host publication idempotency before restoring missing datasets, and republish runs sealed under a retired agent-trace schema as sealed; with --run-id, also republish when already present")
 	cmd.Flags().StringVar(&runID, "run-id", "", "Restore one canonical campaign run")
 	cmd.Flags().StringVar(&mirrorOrigin, "mirror-origin", "", fmt.Sprintf("Override the feed read origin (default: the public mirror of a remote --endpoint, else the local evaluation explorer http://127.0.0.1:%d)", constants.EvalExplorerDefaultPort))
 	cmd.Flags().DurationVar(&runTimeout, "run-timeout", evaluation.CampaignMirrorDefaultRunTimeout, "Base per-run timeout; scales up with assignment count during restore")

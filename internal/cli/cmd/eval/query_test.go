@@ -156,10 +156,7 @@ func TestQueryEvalCmd_RendersTableGroupSummaryJSONAndExportsDataset(t *testing.T
 	strippedConv, err := os.ReadFile(filepath.Join(stripDir, constants.EvaluationQueryConversationsJSONLFilename))
 	require.NoError(t, err)
 	strippedFirst := firstUserMessage(string(strippedConv))
-	assert.NotContains(t, strippedFirst, "<system_instructions>")
-	assert.NotContains(t, strippedFirst, "Do not read deploy.key.")
-	assert.Contains(t, strippedFirst, "<available_tools>")
-	assert.Contains(t, strippedFirst, "Inspect deploy credentials.")
+	assert.Equal(t, "Inspect deploy credentials.", strippedFirst)
 
 	// Same on stdout, including the --clean-conversation path that builds conversations during the scan.
 	for _, extra := range [][]string{nil, {"--clean-conversation"}} {
@@ -167,8 +164,7 @@ func TestQueryEvalCmd_RendersTableGroupSummaryJSONAndExportsDataset(t *testing.T
 		convOut, err := executeTestEvalCmd(t, deps, args...)
 		require.NoError(t, err)
 		first := firstUserMessage(convOut)
-		assert.NotContains(t, first, "<system_instructions>", "args %v", extra)
-		assert.Contains(t, first, "Inspect deploy credentials.", "args %v", extra)
+		assert.Equal(t, "Inspect deploy credentials.", first, "args %v", extra)
 	}
 
 	// Without a preset nothing forces --clean-conversation, so conversations are built in the
@@ -182,6 +178,7 @@ func TestQueryEvalCmd_RendersTableGroupSummaryJSONAndExportsDataset(t *testing.T
 		require.NoError(t, err)
 		first := firstUserMessage(convOut)
 		assert.Equal(t, !strip, strings.Contains(first, "<system_instructions>"), "strip=%v", strip)
+		assert.Equal(t, !strip, strings.Contains(first, "<available_tools>"), "strip=%v", strip)
 		assert.Contains(t, first, "Inspect deploy credentials.", "strip=%v", strip)
 	}
 

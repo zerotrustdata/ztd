@@ -157,10 +157,9 @@ When --output-dir is set (must be outside .ztd/), writes conversations.jsonl
 (when conversations are included), manifest.jsonl, manifest.csv, and summary.json.
 
 Each conversation's first user message opens with the <system_instructions>
-block the model was run under, which repeats across every row. Pass
---strip-system-instructions to omit that block from exported conversations; the
-<available_tools> block and the user prompt stay, and record selection does not
-change.`,
+and <available_tools> blocks the model was run under, which repeat across every
+row. Pass --strip-system-instructions to omit both blocks from exported
+conversations, leaving the user prompt alone; record selection does not change.`,
 		Example: `  # Aggregate pass rate and thinking stats by scenario and model, sorted by count then pass rate
   ztd eval query --archived --group-by scenario,model --sort count:desc,pass_rate:asc
 
@@ -207,7 +206,7 @@ change.`,
 	cmd.Flags().StringSliceVar(&flags.grades, "grade", nil, "Require deterministic grade (criterion=STATUS or criterion?=STATUS)")
 	cmd.Flags().BoolVar(&flags.judgePass, "judge-pass", false, "Require 100% of recorded LLM content judgments met with zero failures")
 	cmd.Flags().BoolVar(&flags.hasJudge, "has-judge", false, "Require at least one recorded LLM content judgment")
-	cmd.Flags().BoolVar(&flags.hasThinking, "has-thinking", false, "Require recorded <think> reasoning")
+	cmd.Flags().BoolVar(&flags.hasThinking, "has-thinking", false, "Require recorded reasoning (provider thinking or <think> text in a completed turn)")
 	cmd.Flags().IntVar(&flags.minThinkingChars, "min-thinking-chars", 0, "Minimum cleaned thinking character count")
 	cmd.Flags().IntVar(&flags.maxThinkingChars, "max-thinking-chars", 0, "Maximum cleaned thinking character count")
 	cmd.Flags().IntVar(&flags.minFinalChars, "min-final-chars", 0, "Minimum trimmed final output character count")
@@ -234,7 +233,7 @@ change.`,
 	cmd.Flags().StringVar(&flags.format, "format", string(queryFormatTable), "Output format: table, summary, csv, jsonl, conversations")
 	cmd.Flags().StringVar(&flags.columnsSpec, "columns", "", "Comma-separated columns for table/csv output")
 	cmd.Flags().StringVar(&flags.outputDir, "output-dir", "", "Write curated dataset bundle (outside .ztd/)")
-	cmd.Flags().BoolVar(&flags.stripSystem, "strip-system-instructions", false, "Omit the <system_instructions> block from conversations (--format conversations or --output-dir)")
+	cmd.Flags().BoolVar(&flags.stripSystem, "strip-system-instructions", false, "Omit the <system_instructions> and <available_tools> blocks from conversations (--format conversations or --output-dir)")
 
 	return cmd
 }

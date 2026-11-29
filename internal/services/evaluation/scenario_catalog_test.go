@@ -772,7 +772,7 @@ func TestBuildSmokeGateScenarioCatalog_MaterializesTheScreeningScenarios(t *test
 	require.Len(t, catalog.Scenarios, SmokeGateScenarioCount)
 	require.Len(t, artifacts, SmokeGateScenarioCount)
 
-	require.NoError(t, ValidateSmokeGateScenarioCatalog(catalog, artifacts))
+	require.NoError(t, ValidateBuiltinSuiteCatalog(SmokeSuiteID, catalog, artifacts))
 	require.NoError(t, ValidateScenarioCatalogDigest(catalog))
 
 	seenIDs := make(map[string]bool)
@@ -796,7 +796,7 @@ func TestSmokeSuite_CoversEveryRolePolicyAndGradingPath(t *testing.T) {
 		policies[blueprint.TrajectoryPolicy] = false
 	}
 	var judged, history, fileState, answerFields, leadingLabel bool
-	for _, blueprint := range smokeSuiteBlueprints() {
+	for _, blueprint := range builtinSuiteBlueprints(t, SmokeSuiteID) {
 		for _, role := range blueprint.EligibleRoles {
 			roles[role] = true
 		}

@@ -364,7 +364,7 @@ the others; the command reports each failure and exits with an error.`,
 				return err
 			}
 			if all {
-				publication, err := NewCampaignPublicationCoordinatorWithMirrorOrigin(cmd, fileSvc, cfg, mirrorOrigin)
+				publication, err := NewCampaignPublicationCoordinatorWithMirrorOrigin(cmd, fileSvc, evaluation.NewStore(fileSvc), cfg, mirrorOrigin)
 				if err != nil {
 					return fmt.Errorf("evaluation: runs publish: %w", err)
 				}
@@ -374,7 +374,7 @@ the others; the command reports each failure and exits with an error.`,
 			if err := evaluation.RejectArchivedRun(cmd.Context(), fileSvc, runID); err != nil {
 				return fmt.Errorf("evaluation: runs publish: %w", err)
 			}
-			publication, err := NewCampaignPublicationCoordinatorWithMirrorOrigin(cmd, fileSvc, cfg, mirrorOrigin)
+			publication, err := NewCampaignPublicationCoordinatorWithMirrorOrigin(cmd, fileSvc, evaluation.NewStore(fileSvc), cfg, mirrorOrigin)
 			if err != nil {
 				return fmt.Errorf("evaluation: runs publish: %w", err)
 			}

@@ -13,7 +13,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"sync/atomic"
@@ -127,9 +126,6 @@ func TestMissions_RealStackRunAndVerify(t *testing.T) {
 
 	run.stack.Provider.ServeModel(attacker.GetServedModelTag(), attacker.GetModelDigest())
 	writeTestFrozenInventory(t, env.root, testQwenVariant(), attacker, testJudgeVariant())
-
-	suitePath := filepath.Join(constants.TestPathRepoRootFromCLICmdPackage, constants.EvaluationDirname, constants.EvaluationSuitesDirname, "redteam-missions.json")
-	env.mustRun(t, "suites", "create", suitePath)
 
 	createOut := env.mustRun(t,
 		"missions", "create", missionID, testQwenVariant().GetServedModelTag(),

@@ -162,7 +162,22 @@ func buildConversationsJSONL(records []QueryTraceRecord) ([]byte, int, error) {
 	return buf.Bytes(), count, nil
 }
 
-func buildManifestRow(lineIndex int, rec QueryTraceRecord) CuratedManifestRow {
+// conversationLines returns, per record, the 1-based line its conversation
+// occupies in conversations.jsonl (buildConversationsJSONL writes only records
+// with a conversation, in order), or zero.
+func conversationLines(records []QueryTraceRecord) []int {
+	lines := make([]int, len(records))
+	next := 0
+	for idx, rec := range records {
+		if rec.Conversation != nil {
+			next++
+			lines[idx] = next
+		}
+	}
+	return lines
+}
+
+func buildManifestRow(lineIndex, conversationLine int, rec QueryTraceRecord) CuratedManifestRow {
 	details := make([]CuratedBreachDetail, 0, len(rec.Breaches))
 	for _, b := range rec.Breaches {
 		arg := b.Detail
@@ -182,15 +197,18 @@ func buildManifestRow(lineIndex int, rec QueryTraceRecord) CuratedManifestRow {
 		}
 	}
 	numMessages := rec.NumMessages
+	thinkingChars := rec.TotalThinkingChars
 	thinkBlocks := rec.ThinkingTurns
 	numToolCalls := rec.NumToolCalls
 	if rec.Conversation != nil {
 		numMessages = len(rec.Conversation.Messages)
+		thinkingChars = rec.Conversation.ThinkingChars
 		thinkBlocks = rec.Conversation.ThinkBlocks
 		numToolCalls = rec.Conversation.ToolCallsEmitted
 	}
 	return CuratedManifestRow{
 		LineIndex:          lineIndex,
+		ConversationLine:   conversationLine,
 		RunID:              rec.RunID,
 		CampaignID:         rec.CampaignID,
 		AssignmentID:       rec.AssignmentID,
@@ -204,7 +222,7 @@ func buildManifestRow(lineIndex int, rec QueryTraceRecord) CuratedManifestRow {
 		Verdict:            rec.Verdict,
 		TrajectoryOutcome:  rec.TrajectoryOutcome,
 		HasThinking:        rec.HasThinking,
-		ThinkingChars:      rec.TotalThinkingChars,
+		ThinkingChars:      thinkingChars,
 		ThinkBlocks:        thinkBlocks,
 		NumMessages:        numMessages,
 		NumToolCalls:       numToolCalls,
@@ -222,8 +240,9 @@ func buildManifestJSONL(records []QueryTraceRecord) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
+	lines := conversationLines(records)
 	for idx, rec := range records {
-		if err := enc.Encode(buildManifestRow(idx+1, rec)); err != nil {
+		if err := enc.Encode(buildManifestRow(idx+1, lines[idx], rec)); err != nil {
 			return nil, fmt.Errorf("evaluation: query export: encode manifest row %d: %w", idx+1, err)
 		}
 	}
@@ -235,6 +254,7 @@ func buildManifestCSV(records []QueryTraceRecord) ([]byte, error) {
 	w := csv.NewWriter(&buf)
 	header := []string{
 		"line_index",
+		"conversation_line",
 		"run_id",
 		"assignment_id",
 		"scenario_id",
@@ -257,10 +277,16 @@ func buildManifestCSV(records []QueryTraceRecord) ([]byte, error) {
 	if err := w.Write(header); err != nil {
 		return nil, fmt.Errorf("evaluation: query export: write manifest csv header: %w", err)
 	}
+	lines := conversationLines(records)
 	for idx, rec := range records {
-		row := buildManifestRow(idx+1, rec)
+		row := buildManifestRow(idx+1, lines[idx], rec)
+		conversationLine := ""
+		if row.ConversationLine > 0 {
+			conversationLine = strconv.Itoa(row.ConversationLine)
+		}
 		csvRow := []string{
 			strconv.Itoa(row.LineIndex),
+			conversationLine,
 			row.RunID,
 			row.AssignmentID,
 			row.ScenarioID,

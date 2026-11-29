@@ -246,6 +246,9 @@ func NewGatewayFixture(t *testing.T, opts GatewayFixtureOptions) *GatewayFixture
 	if opts.EnablePublicSpectator {
 		// Bind port 0 on both mirror listeners so the kernel assigns each port
 		// atomically at listen time, matching the Gateway HTTP/HTTPS listeners.
+		// The public mirror is a projection of the evaluation feed, which
+		// starts only with the explorer enabled.
+		cfg.Gateway.EvalExplorerEnabled = true
 		cfg.Gateway.PublicSpectatorEnabled = true
 		cfg.Gateway.PublicSpectatorPrivateAddr = "127.0.0.1:0"
 		cfg.Gateway.PublicSpectatorPublicAddr = "127.0.0.1:0"

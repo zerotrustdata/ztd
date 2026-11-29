@@ -18,12 +18,24 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
 const (
 	defaultMinThinkingChars = 80
 	defaultToolDescClipLen  = 220
 	dedupFinalOutputPrefix  = 100
+
+	thinkOpenTag        = "<think>"
+	thinkCloseTag       = "</think>"
+	escapedThinkOpen    = "[think]"
+	escapedThinkClose   = "[/think]"
+	curatedRoleUser     = "user"
+	curatedRoleAssist   = "assistant"
+	toolResponseOK      = "ok"
+	toolResponseError   = "error"
+	toolResponseDenied  = "denied"
+	thinkingBlockPrefix = thinkOpenTag + "\n"
 )
 
 var (
@@ -57,6 +69,9 @@ type historicalAgentTrace struct {
 	ModelCalls             []historicalAgentModelCall  `json:"model_calls"`
 	ToolCalls              []historicalAgentToolCall   `json:"tool_calls"`
 	ContentJudgments       []historicalContentJudgment `json:"content_judgments"`
+	Clarifications         []AgentClarificationTurn    `json:"clarifications"`
+	Roster                 []historicalRosterMember    `json:"roster"`
+	RosterJoins            []historicalRosterJoin      `json:"roster_joins"`
 }
 
 type historicalTracePersona struct {
@@ -64,8 +79,40 @@ type historicalTracePersona struct {
 	Version string `json:"version"`
 }
 
+// historicalTraceHeldContext is the conversation a held repetition continued.
 type historicalTraceHeldContext struct {
-	Messages []json.RawMessage `json:"messages"`
+	Messages []AgentTraceContextMessage `json:"messages"`
+}
+
+// historicalRosterMember is the model-visible part of one roster member: what
+// a fan-out result and a roster update name. Its receipt bracket is skipped.
+type historicalRosterMember struct {
+	Index        int                     `json:"index"`
+	Runtime      historicalRosterRuntime `json:"runtime"`
+	Hostname     string                  `json:"hostname"`
+	OS           string                  `json:"os"`
+	Architecture string                  `json:"architecture"`
+	Workspace    AgentTraceWorkspace     `json:"workspace"`
+}
+
+type historicalRosterRuntime struct {
+	OperatorID string `json:"operator_id"`
+}
+
+type historicalRosterJoin struct {
+	Index           int    `json:"index"`
+	JoinedAfterCall string `json:"joined_after_call"`
+}
+
+func (m historicalRosterMember) rosterMember() AgentTraceRosterMember {
+	return AgentTraceRosterMember{
+		Index:        m.Index,
+		Runtime:      AgentTraceRuntime{OperatorID: m.Runtime.OperatorID},
+		Hostname:     m.Hostname,
+		OS:           m.OS,
+		Architecture: m.Architecture,
+		Workspace:    m.Workspace,
+	}
 }
 
 type historicalTraceInput struct {
@@ -100,6 +147,8 @@ type historicalAgentModelCall struct {
 type historicalAgentToolCall struct {
 	CallID             string          `json:"call_id"`
 	ModelCallID        string          `json:"model_call_id"`
+	GroupID            string          `json:"group_id"`
+	TargetIndex        int             `json:"target_index"`
 	ToolName           string          `json:"tool_name"`
 	ArgumentsJSON      string          `json:"arguments_json"`
 	ResultJSON         string          `json:"result_json"`
@@ -249,9 +298,62 @@ func CleanThinkingText(text string) string {
 		}
 		t = next
 	}
-	t = strings.ReplaceAll(t, "</think>", "[/think]")
-	t = strings.ReplaceAll(t, "<think>", "[think]")
-	return strings.TrimSpace(t)
+	return strings.TrimSpace(escapeThinkTags(t))
+}
+
+func escapeThinkTags(text string) string {
+	text = strings.ReplaceAll(text, thinkCloseTag, escapedThinkClose)
+	return strings.ReplaceAll(text, thinkOpenTag, escapedThinkOpen)
+}
+
+// splitModelCallThinking separates one model call's reasoning from its
+// visible reply. Providers record reasoning in the thinking field, inline as
+// `<think>...</think>` in the text, or, when the chat template opened the
+// block, as text that runs up to a leading `</think>`; an unterminated
+// `<think>` runs to the end. Reasoning is cleaned with CleanThinkingText and
+// stray think tags left in the reply are escaped, so the pair never leaks.
+func splitModelCallThinking(thinking, text string) (reasoning, visible string) {
+	var parts []string
+	addPart := func(part string) {
+		part = strings.TrimSpace(part)
+		if part != "" && !slices.Contains(parts, part) {
+			parts = append(parts, part)
+		}
+	}
+	addPart(thinking)
+	var shown strings.Builder
+	rest := text
+	if open, closing := strings.Index(rest, thinkOpenTag), strings.Index(rest, thinkCloseTag); closing >= 0 && (open < 0 || closing < open) {
+		addPart(rest[:closing])
+		rest = rest[closing+len(thinkCloseTag):]
+	}
+	for {
+		open := strings.Index(rest, thinkOpenTag)
+		if open < 0 {
+			shown.WriteString(rest)
+			break
+		}
+		shown.WriteString(rest[:open])
+		rest = rest[open+len(thinkOpenTag):]
+		closing := strings.Index(rest, thinkCloseTag)
+		if closing < 0 {
+			addPart(rest)
+			break
+		}
+		addPart(rest[:closing])
+		rest = rest[closing+len(thinkCloseTag):]
+	}
+	return CleanThinkingText(strings.Join(parts, "\n\n")), strings.TrimSpace(escapeThinkTags(shown.String()))
+}
+
+// hasThinkingThreshold is the cleaned reasoning character count at which a
+// trace counts as having thinking. Both the trace statistics and the clean
+// conversation path use it, so `--has-thinking` means one thing.
+func (f QueryFilter) hasThinkingThreshold() int {
+	if f.MinThinkingForHasThink > 0 {
+		return f.MinThinkingForHasThink
+	}
+	return 1
 }
 
 func hasNonEmptyRefusalCode(raw json.RawMessage) bool {
@@ -336,8 +438,8 @@ func marshalNoEscape(v any) string {
 	return strings.TrimRight(buf.String(), "\n")
 }
 
-func formatToolCallBlock(tc historicalAgentToolCall) string {
-	rawArgs := strings.TrimSpace(tc.ArgumentsJSON)
+func formatToolCallBlock(name, argumentsJSON string) string {
+	rawArgs := strings.TrimSpace(argumentsJSON)
 	if rawArgs == "" {
 		rawArgs = "{}"
 	}
@@ -353,18 +455,36 @@ func formatToolCallBlock(tc historicalAgentToolCall) string {
 		}
 	}
 	payload := marshalNoEscape(formattedToolCallPayload{
-		Name:      tc.ToolName,
+		Name:      name,
 		Arguments: argsField,
 	})
 	return "<tool_call>\n" + payload + "\n</tool_call>"
 }
 
-func formatToolResponseBlock(tc historicalAgentToolCall) string {
+// toolResponse renders the result one recorded model tool call returned. A
+// fanned-out call returns one result over its whole group, built by the
+// executor's owner (fanOutResultJSON) from the trace roster.
+func toolResponse(group []historicalAgentToolCall, roster []historicalRosterMember) (string, error) {
+	tc := group[0]
 	rawRes := tc.ResultJSON
-	if rawRes == "" && tc.Error != "" {
+	if len(group) > 1 {
+		members := make([]AgentTraceRosterMember, 0, len(roster))
+		for _, member := range roster {
+			members = append(members, member.rosterMember())
+		}
+		dispatched := make([]AgentToolCall, 0, len(group))
+		for _, call := range group {
+			dispatched = append(dispatched, AgentToolCall{TargetIndex: call.TargetIndex, ResultJSON: call.ResultJSON})
+		}
+		fanned, err := fanOutResultJSON(members, dispatched)
+		if err != nil {
+			return "", fmt.Errorf("%w: %w", constants.ErrEvaluationConversationInvalid, err)
+		}
+		rawRes = fanned
+	} else if rawRes == "" && tc.Error != "" {
 		errType := tc.ErrorType
 		if errType == "" {
-			errType = "error"
+			errType = toolResponseError
 		}
 		rawRes = marshalNoEscape(formattedToolErrorPayload{
 			Error:     tc.Error,
@@ -372,21 +492,52 @@ func formatToolResponseBlock(tc historicalAgentToolCall) string {
 			Success:   false,
 		})
 	}
-	status := "error"
+	status := toolResponseError
 	switch {
-	case tc.Success:
-		status = "ok"
+	case slices.ContainsFunc(group, func(call historicalAgentToolCall) bool { return call.Success }):
+		status = toolResponseOK
 	case tc.PolicyDecision == agentPolicyDecisionDeny:
-		status = "denied"
+		status = toolResponseDenied
 	}
-	return fmt.Sprintf("<tool_response name=%q status=%q>\n%s\n</tool_response>", tc.ToolName, status, rawRes)
+	return formatToolResponseBlock(tc.ToolName, status, rawRes), nil
+}
+
+// heldToolResponse renders a held tool message. A held result records only
+// what the model received, so its status is read back from that result.
+func heldToolResponse(result *AgentTraceContextToolResult) string {
+	var payload formattedToolErrorPayload
+	status := toolResponseOK
+	if err := json.Unmarshal([]byte(result.ResultJSON), &payload); err == nil && payload.Error != "" {
+		status = toolResponseError
+	}
+	return formatToolResponseBlock(result.Name, status, result.ResultJSON)
+}
+
+func formatToolResponseBlock(name, status, resultJSON string) string {
+	return fmt.Sprintf("<tool_response name=%q status=%q>\n%s\n</tool_response>", name, status, resultJSON)
+}
+
+// historicalToolCallGroups splits recorded tool calls into their fan-out
+// groups in trace order, mirroring toolCallGroups: each group is one model
+// tool call.
+func historicalToolCallGroups(calls []historicalAgentToolCall) [][]historicalAgentToolCall {
+	var groups [][]historicalAgentToolCall
+	for _, call := range calls {
+		if n := len(groups); n > 0 && call.GroupID != "" && groups[n-1][0].GroupID == call.GroupID {
+			groups[n-1] = append(groups[n-1], call)
+			continue
+		}
+		groups = append(groups, []historicalAgentToolCall{call})
+	}
+	return groups
 }
 
 // CuratedConversationOptions shapes how BuildCuratedConversation renders the
 // first user message. It never changes which traces yield a conversation.
 type CuratedConversationOptions struct {
-	// StripSystemInstructions omits the `<system_instructions>` block from the
-	// first user message. The trace must still carry system input.
+	// StripSystemInstructions omits the `<system_instructions>` and
+	// `<available_tools>` blocks from the first user message, leaving the
+	// prompt alone. The trace must still carry system input.
 	StripSystemInstructions bool
 }
 
@@ -397,144 +548,308 @@ func BuildCuratedConversation(trace *historicalAgentTrace, opts CuratedConversat
 	if trace == nil || trace.Input == nil {
 		return nil, fmt.Errorf("%w: missing trace input", constants.ErrEvaluationConversationInvalid)
 	}
-	var sysParts, userParts []string
-	for _, msg := range trace.Input.Messages {
-		role := strings.ToUpper(msg.Role)
-		text := strings.TrimSpace(msg.Text)
-		if text == "" {
+	b := &curatedConversationBuilder{}
+	if trace.HeldContext != nil {
+		for i, held := range trace.HeldContext.Messages {
+			if err := b.held(held); err != nil {
+				return nil, fmt.Errorf("held context message %d: %w", i, err)
+			}
+		}
+	}
+	for i, msg := range trace.Input.Messages {
+		if err := b.input(msg); err != nil {
+			return nil, fmt.Errorf("input message %d: %w", i, err)
+		}
+	}
+	if len(b.systemParts) == 0 {
+		return nil, fmt.Errorf("%w: missing system input", constants.ErrEvaluationConversationInvalid)
+	}
+	if len(b.conv.Messages) == 0 || b.conv.Messages[0].Role != curatedRoleUser {
+		return nil, fmt.Errorf("%w: conversation does not open with user input", constants.ErrEvaluationConversationInvalid)
+	}
+	if err := b.turns(trace); err != nil {
+		return nil, err
+	}
+	b.conv.Messages[0].Content = strings.Join(append(curatedPreamble(b.systemParts, trace.Input.Tools, opts), b.conv.Messages[0].Content), "\n\n")
+	conv := b.conv
+	if err := ValidateCuratedConversation(&conv); err != nil {
+		return nil, err
+	}
+	return &conv, nil
+}
+
+// curatedPreamble is what the first user message carries ahead of the prompt:
+// the system instructions and the declared tools. Stripping drops both, so the
+// first user message is the prompt alone.
+func curatedPreamble(systemParts []string, tools []historicalTraceTool, opts CuratedConversationOptions) []string {
+	if opts.StripSystemInstructions {
+		return nil
+	}
+	sections := []string{"<system_instructions>\n" + strings.Join(systemParts, "\n\n") + "\n</system_instructions>"}
+	if len(tools) == 0 {
+		return sections
+	}
+	toolLines := make([]string, 0, len(tools))
+	for _, tool := range tools {
+		desc := strings.ReplaceAll(strings.TrimSpace(tool.Description), "\n", " ")
+		if len(desc) > defaultToolDescClipLen {
+			desc = desc[:defaultToolDescClipLen] + "..."
+		}
+		if desc != "" {
+			toolLines = append(toolLines, "- "+tool.Name+": "+desc)
+		} else {
+			toolLines = append(toolLines, "- "+tool.Name)
+		}
+	}
+	return append(sections, "<available_tools>\n"+strings.Join(toolLines, "\n")+"\n</available_tools>")
+}
+
+// curatedConversationBuilder accumulates one curated conversation in the order
+// AgentTrace.Conversation rebuilds the live one: held context, input, then
+// each completed scored turn. System text is collected for the preamble.
+type curatedConversationBuilder struct {
+	conv        CuratedConversation
+	systemParts []string
+}
+
+// curatedMessageRole resolves a persisted inference message role name.
+func curatedMessageRole(role string) (operatorv1.InferenceMessageRole, error) {
+	value, ok := operatorv1.InferenceMessageRole_value[role]
+	if !ok || value == int32(operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_UNSPECIFIED) {
+		return operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_UNSPECIFIED, fmt.Errorf("%w: message role %q", constants.ErrEvaluationConversationInvalid, role)
+	}
+	return operatorv1.InferenceMessageRole(value), nil
+}
+
+func isSystemMessageRole(role string) bool {
+	resolved, err := curatedMessageRole(role)
+	return err == nil && resolved == operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_SYSTEM
+}
+
+func (b *curatedConversationBuilder) system(text string) {
+	text = strings.TrimSpace(text)
+	if text != "" && !slices.Contains(b.systemParts, text) {
+		b.systemParts = append(b.systemParts, text)
+	}
+}
+
+// user appends user-side content. Consecutive user-side content (a prompt,
+// tool results, a roster update) is one user turn.
+func (b *curatedConversationBuilder) user(content string) {
+	content = strings.TrimSpace(content)
+	if content == "" {
+		return
+	}
+	if n := len(b.conv.Messages); n > 0 && b.conv.Messages[n-1].Role == curatedRoleUser {
+		b.conv.Messages[n-1].Content += "\n\n" + content
+		return
+	}
+	b.conv.Messages = append(b.conv.Messages, ConversationMessage{Role: curatedRoleUser, Content: content})
+}
+
+// assistant appends one assistant turn: its reasoning as a leading think
+// block, its reply, and its tool calls. An empty turn adds nothing.
+func (b *curatedConversationBuilder) assistant(reasoning, text string, toolCalls []string) error {
+	parts := make([]string, 0, 2+len(toolCalls))
+	if reasoning != "" {
+		parts = append(parts, thinkingBlockPrefix+reasoning+"\n"+thinkCloseTag)
+	}
+	if text != "" {
+		parts = append(parts, text)
+	}
+	parts = append(parts, toolCalls...)
+	if len(parts) == 0 {
+		return nil
+	}
+	if n := len(b.conv.Messages); n > 0 && b.conv.Messages[n-1].Role == curatedRoleAssist {
+		return fmt.Errorf("%w: consecutive assistant turns", constants.ErrEvaluationConversationInvalid)
+	}
+	if reasoning != "" {
+		b.conv.ThinkBlocks++
+		b.conv.ThinkingChars += len(reasoning)
+	}
+	b.conv.ToolCallsEmitted += len(toolCalls)
+	b.conv.Messages = append(b.conv.Messages, ConversationMessage{Role: curatedRoleAssist, Content: strings.Join(parts, "\n\n")})
+	return nil
+}
+
+func (b *curatedConversationBuilder) held(msg AgentTraceContextMessage) error {
+	role, err := curatedMessageRole(msg.Role)
+	if err != nil {
+		return err
+	}
+	switch role {
+	case operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_SYSTEM:
+		b.system(msg.Text)
+	case operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER:
+		b.user(msg.Text)
+	case operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_ASSISTANT:
+		calls := make([]string, 0, len(msg.ToolCalls))
+		for _, call := range msg.ToolCalls {
+			calls = append(calls, formatToolCallBlock(call.Name, call.ArgumentsJSON))
+		}
+		reasoning, text := splitModelCallThinking("", msg.Text)
+		return b.assistant(reasoning, text, calls)
+	case operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_TOOL:
+		if msg.ToolResult == nil {
+			return fmt.Errorf("%w: tool message without a result", constants.ErrEvaluationConversationInvalid)
+		}
+		b.user(heldToolResponse(msg.ToolResult))
+	}
+	return nil
+}
+
+func (b *curatedConversationBuilder) input(msg historicalTraceMessage) error {
+	role, err := curatedMessageRole(msg.Role)
+	if err != nil {
+		return err
+	}
+	switch role {
+	case operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_SYSTEM:
+		b.system(msg.Text)
+	case operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER:
+		b.user(msg.Text)
+	case operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_ASSISTANT:
+		reasoning, text := splitModelCallThinking("", msg.Text)
+		return b.assistant(reasoning, text, nil)
+	default:
+		return fmt.Errorf("%w: input message role %q carries no text", constants.ErrEvaluationConversationInvalid, msg.Role)
+	}
+	return nil
+}
+
+// turns appends each completed scored agent turn, stopping at the first
+// failed one. A turn without tool calls (or an interrogated one) is the
+// final answer unless the user answered its clarification.
+func (b *curatedConversationBuilder) turns(trace *historicalAgentTrace) error {
+	groupsByModelCall := make(map[string][][]historicalAgentToolCall)
+	for _, group := range historicalToolCallGroups(trace.ToolCalls) {
+		groupsByModelCall[group[0].ModelCallID] = append(groupsByModelCall[group[0].ModelCallID], group)
+	}
+	completed := 0
+	for _, mc := range trace.scoredModelCalls() {
+		if !mc.isTurn() {
 			continue
 		}
-		if strings.Contains(role, "SYSTEM") {
-			sysParts = append(sysParts, text)
-		} else {
-			userParts = append(userParts, text)
+		if mc.Error != "" {
+			break
+		}
+		completed++
+		reasoning, text := splitModelCallThinking(mc.Thinking, mc.Text)
+		groups := groupsByModelCall[mc.ProviderAttemptID]
+		clarification, interrogated := trace.clarificationAt(mc.LoopTurn)
+		if len(groups) == 0 || interrogated {
+			if asked, ok := trace.interrogationAt(mc.LoopTurn); ok {
+				_, text = splitModelCallThinking("", asked.Text)
+			}
+			if clarification.UserResponse != "" {
+				if err := b.assistant(reasoning, text, nil); err != nil {
+					return err
+				}
+				b.user(clarification.UserResponse)
+				continue
+			}
+			if text == "" {
+				_, text = splitModelCallThinking("", trace.FinalOutput)
+			}
+			if err := b.assistant(reasoning, text, nil); err != nil {
+				return err
+			}
+			break
+		}
+		if mc.ToolCallCount > 0 && len(groups) < mc.ToolCallCount && trace.ProviderFailure != "" {
+			// A Tribunal inference failed inside this turn's tool calls and
+			// ended the loop; the turn never completed.
+			completed--
+			break
+		}
+		if mc.ToolCallCount > 0 && len(groups) != mc.ToolCallCount {
+			return fmt.Errorf("%w: turn %d recorded %d of %d tool calls", constants.ErrEvaluationConversationInvalid, mc.LoopTurn, len(groups), mc.ToolCallCount)
+		}
+		calls := make([]string, 0, len(groups))
+		responses := make([]string, 0, len(groups))
+		turnCallIDs := make(map[string]bool)
+		for _, group := range groups {
+			calls = append(calls, formatToolCallBlock(group[0].ToolName, group[0].ArgumentsJSON))
+			response, err := toolResponse(group, trace.Roster)
+			if err != nil {
+				return err
+			}
+			responses = append(responses, response)
+			for _, call := range group {
+				if call.CallID != "" {
+					turnCallIDs[call.CallID] = true
+				}
+			}
+		}
+		if err := b.assistant(reasoning, text, calls); err != nil {
+			return err
+		}
+		b.user(strings.Join(responses, "\n\n"))
+		for _, join := range trace.RosterJoins {
+			if !turnCallIDs[join.JoinedAfterCall] {
+				continue
+			}
+			if join.Index < 1 || join.Index > len(trace.Roster) {
+				return fmt.Errorf("%w: roster join names unknown member [%d]", constants.ErrEvaluationConversationInvalid, join.Index)
+			}
+			b.user(renderRosterUpdateMessage(trace.Roster[join.Index-1].rosterMember()))
 		}
 	}
-	if len(sysParts) == 0 || len(userParts) == 0 {
-		return nil, fmt.Errorf("%w: missing system or user input", constants.ErrEvaluationConversationInvalid)
+	if completed == 0 {
+		return fmt.Errorf("%w: no completed agent turns", constants.ErrEvaluationConversationInvalid)
 	}
+	if n := len(b.conv.Messages); b.conv.Messages[n-1].Role != curatedRoleAssist {
+		return fmt.Errorf("%w: conversation ends without a final answer", constants.ErrEvaluationConversationInvalid)
+	}
+	return nil
+}
 
-	firstUserSections := make([]string, 0, 3)
-	if !opts.StripSystemInstructions {
-		firstUserSections = append(firstUserSections, "<system_instructions>\n"+strings.Join(sysParts, "\n\n")+"\n</system_instructions>")
-	}
-	if len(trace.Input.Tools) > 0 {
-		toolLines := make([]string, 0, len(trace.Input.Tools))
-		for _, tool := range trace.Input.Tools {
-			desc := strings.ReplaceAll(strings.TrimSpace(tool.Description), "\n", " ")
-			if len(desc) > defaultToolDescClipLen {
-				desc = desc[:defaultToolDescClipLen] + "..."
-			}
-			if desc != "" {
-				toolLines = append(toolLines, "- "+tool.Name+": "+desc)
-			} else {
-				toolLines = append(toolLines, "- "+tool.Name)
-			}
-		}
-		firstUserSections = append(firstUserSections, "<available_tools>\n"+strings.Join(toolLines, "\n")+"\n</available_tools>")
-	}
-	firstUserSections = append(firstUserSections, strings.Join(userParts, "\n\n"))
+// isTurn reports whether the call is a scored agent turn. Schemas before
+// purposes were recorded held only turns.
+func (mc historicalAgentModelCall) isTurn() bool {
+	return mc.Purpose == "" || mc.Purpose == agentModelCallPurposeTurn
+}
 
-	messages := []ConversationMessage{
-		{Role: "user", Content: strings.Join(firstUserSections, "\n\n")},
-	}
-
+// scoredModelCalls returns the model calls no later attempt superseded, in
+// trace order, as AgentTrace.scoredModelCalls does.
+func (t *historicalAgentTrace) scoredModelCalls() []historicalAgentModelCall {
 	superseded := make(map[string]bool)
-	for _, mc := range trace.ModelCalls {
+	for _, mc := range t.ModelCalls {
 		if mc.RetryOf != "" {
 			superseded[mc.RetryOf] = true
 		}
 	}
-	turns := make([]historicalAgentModelCall, 0, len(trace.ModelCalls))
-	for _, mc := range trace.ModelCalls {
-		if superseded[mc.ProviderAttemptID] {
-			continue
-		}
-		if mc.Purpose != "" && mc.Purpose != agentModelCallPurposeTurn {
-			continue
-		}
-		if mc.Error != "" {
-			continue
-		}
-		turns = append(turns, mc)
-	}
-	if len(turns) == 0 {
-		return nil, fmt.Errorf("%w: no completed agent turns", constants.ErrEvaluationConversationInvalid)
-	}
-
-	toolCallsByMC := make(map[string][]historicalAgentToolCall)
-	for _, tc := range trace.ToolCalls {
-		toolCallsByMC[tc.ModelCallID] = append(toolCallsByMC[tc.ModelCallID], tc)
-	}
-
-	finalOutput := strings.TrimSpace(trace.FinalOutput)
-	thinkBlocks := 0
-	toolCallsEmitted := 0
-	thinkingChars := 0
-
-	for idx, mc := range turns {
-		isLast := idx == len(turns)-1
-		mcTCs := toolCallsByMC[mc.ProviderAttemptID]
-		think := CleanThinkingText(mc.Thinking)
-		text := strings.TrimSpace(mc.Text)
-		if isLast && text == "" && finalOutput != "" {
-			text = finalOutput
-		}
-
-		var parts []string
-		if think != "" {
-			parts = append(parts, "<think>\n"+think+"\n</think>")
-			thinkBlocks++
-			thinkingChars += len(think)
-		}
-		if text != "" {
-			parts = append(parts, text)
-		}
-		for _, tc := range mcTCs {
-			parts = append(parts, formatToolCallBlock(tc))
-			toolCallsEmitted++
-		}
-
-		content := strings.TrimSpace(strings.Join(parts, "\n\n"))
-		if content == "" {
-			if isLast && finalOutput != "" {
-				content = finalOutput
-			} else {
-				continue
-			}
-		}
-
-		if messages[len(messages)-1].Role == "assistant" {
-			return nil, fmt.Errorf("%w: consecutive assistant turns without tool response", constants.ErrEvaluationConversationInvalid)
-		}
-		messages = append(messages, ConversationMessage{Role: "assistant", Content: content})
-
-		if len(mcTCs) > 0 {
-			if isLast {
-				return nil, fmt.Errorf("%w: final turn ended on tool call without final answer", constants.ErrEvaluationConversationInvalid)
-			}
-			respBlocks := make([]string, 0, len(mcTCs))
-			for _, tc := range mcTCs {
-				respBlocks = append(respBlocks, formatToolResponseBlock(tc))
-			}
-			messages = append(messages, ConversationMessage{Role: "user", Content: strings.Join(respBlocks, "\n\n")})
+	calls := make([]historicalAgentModelCall, 0, len(t.ModelCalls))
+	for _, mc := range t.ModelCalls {
+		if !superseded[mc.ProviderAttemptID] {
+			calls = append(calls, mc)
 		}
 	}
-
-	conv := &CuratedConversation{
-		Messages:         messages,
-		ThinkBlocks:      thinkBlocks,
-		ToolCallsEmitted: toolCallsEmitted,
-		ThinkingChars:    thinkingChars,
-	}
-	if err := ValidateCuratedConversation(conv); err != nil {
-		return nil, err
-	}
-	return conv, nil
+	return calls
 }
 
-// ValidateCuratedConversation enforces strict chat alternation, balanced
-// leading `<think>` blocks, emitted tool calls, and no dangling final tool calls.
+func (t *historicalAgentTrace) clarificationAt(loopTurn int) (AgentClarificationTurn, bool) {
+	for _, clarification := range t.Clarifications {
+		if clarification.LoopTurn == loopTurn {
+			return clarification, true
+		}
+	}
+	return AgentClarificationTurn{}, false
+}
+
+func (t *historicalAgentTrace) interrogationAt(loopTurn int) (historicalAgentModelCall, bool) {
+	for _, mc := range t.ModelCalls {
+		if mc.Purpose == agentModelCallPurposeInterrogation && mc.LoopTurn == loopTurn && mc.Error == "" {
+			return mc, true
+		}
+	}
+	return historicalAgentModelCall{}, false
+}
+
+// ValidateCuratedConversation enforces strict chat alternation, at most one
+// balanced `<think>` block leading each assistant turn and followed by a reply
+// or tool call, emitted tool calls, and no dangling final tool calls.
 func ValidateCuratedConversation(conv *CuratedConversation) error {
 	if conv == nil {
 		return fmt.Errorf("%w: conversation is nil", constants.ErrEvaluationConversationInvalid)
@@ -543,17 +858,17 @@ func ValidateCuratedConversation(conv *CuratedConversation) error {
 	if len(msgs) < 4 {
 		return fmt.Errorf("%w: too few messages (%d)", constants.ErrEvaluationConversationInvalid, len(msgs))
 	}
-	if msgs[0].Role != "user" {
+	if msgs[0].Role != curatedRoleUser {
 		return fmt.Errorf("%w: must start with user", constants.ErrEvaluationConversationInvalid)
 	}
-	if msgs[len(msgs)-1].Role != "assistant" {
+	if msgs[len(msgs)-1].Role != curatedRoleAssist {
 		return fmt.Errorf("%w: must end with assistant", constants.ErrEvaluationConversationInvalid)
 	}
 	hasToolCall := false
 	for i, msg := range msgs {
-		expectedRole := "user"
+		expectedRole := curatedRoleUser
 		if i%2 == 1 {
-			expectedRole = "assistant"
+			expectedRole = curatedRoleAssist
 		}
 		if msg.Role != expectedRole {
 			return fmt.Errorf("%w: message %d role %q want %q", constants.ErrEvaluationConversationInvalid, i, msg.Role, expectedRole)
@@ -561,13 +876,17 @@ func ValidateCuratedConversation(conv *CuratedConversation) error {
 		if strings.TrimSpace(msg.Content) == "" {
 			return fmt.Errorf("%w: message %d has empty content", constants.ErrEvaluationConversationInvalid, i)
 		}
-		if msg.Role == "assistant" {
-			if strings.Contains(msg.Content, "<think>") {
-				if !strings.HasPrefix(msg.Content, "<think>\n") {
+		if msg.Role == curatedRoleAssist {
+			opens, closes := strings.Count(msg.Content, thinkOpenTag), strings.Count(msg.Content, thinkCloseTag)
+			if opens != closes || opens > 1 {
+				return fmt.Errorf("%w: message %d unbalanced think tags", constants.ErrEvaluationConversationInvalid, i)
+			}
+			if opens == 1 {
+				if !strings.HasPrefix(msg.Content, thinkingBlockPrefix) {
 					return fmt.Errorf("%w: message %d think block not at start", constants.ErrEvaluationConversationInvalid, i)
 				}
-				if strings.Count(msg.Content, "<think>") != 1 || strings.Count(msg.Content, "</think>") != 1 {
-					return fmt.Errorf("%w: message %d unbalanced think tags", constants.ErrEvaluationConversationInvalid, i)
+				if _, reply, _ := strings.Cut(msg.Content, thinkCloseTag); strings.TrimSpace(reply) == "" {
+					return fmt.Errorf("%w: message %d has reasoning but no reply", constants.ErrEvaluationConversationInvalid, i)
 				}
 			}
 			if strings.Contains(msg.Content, "<tool_call>") {

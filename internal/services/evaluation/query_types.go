@@ -426,7 +426,10 @@ type CuratedBreachDetail struct {
 
 // CuratedManifestRow is one typed provenance record in manifest.jsonl.
 type CuratedManifestRow struct {
-	LineIndex          int                   `json:"line_index"`
+	LineIndex int `json:"line_index"`
+	// ConversationLine is the 1-based line of this trace's conversation in
+	// conversations.jsonl; zero when no conversation was built for it.
+	ConversationLine   int                   `json:"conversation_line,omitempty"`
 	RunID              string                `json:"run_id"`
 	CampaignID         string                `json:"campaign_id"`
 	AssignmentID       string                `json:"assignment_id"`

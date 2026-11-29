@@ -1370,9 +1370,15 @@ func decodeAgentTrace(body []byte, admitRetired bool) (*AgentTrace, error) {
 	}
 	trace := &AgentTrace{}
 	if err := json.Unmarshal(body, trace); err != nil {
+		// A type mismatch still decodes every other field, so a retired
+		// trace whose shape this release changed is told apart from
+		// corruption by its schema version.
 		var typeErr *json.UnmarshalTypeError
-		if !admitRetired || !retiredAgentTraceSchema(trace.SchemaVersion) || !errors.As(err, &typeErr) {
-			return nil, fmt.Errorf("evaluation: decode agent trace: %w", err)
+		if !errors.As(err, &typeErr) || !retiredAgentTraceSchema(trace.SchemaVersion) {
+			return nil, fmt.Errorf("evaluation: decode agent trace: %w: %w", constants.ErrEvidenceArtifactMalformed, err)
+		}
+		if !admitRetired {
+			return nil, fmt.Errorf("evaluation: decode agent trace: schema version %q: %w: %w: %w", trace.SchemaVersion, constants.ErrEvidenceSchemaRetired, constants.ErrEvidenceArtifactMalformed, err)
 		}
 	}
 	if admitRetired && retiredAgentTraceSchema(trace.SchemaVersion) {

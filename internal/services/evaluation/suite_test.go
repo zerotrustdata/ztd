@@ -37,40 +37,16 @@ func customSuite(t *testing.T, id, version string, scenarioIDs ...string) Scenar
 }
 
 func TestBuiltinSuites_RoundTripThroughTheAuthoringFileToIdenticalCatalogs(t *testing.T) {
-	tests := []struct {
-		name  string
-		suite ScenarioSuite
-		build func() (catalogDigest string, bodies map[string][2]string, err error)
-	}{
-		{
-			name:  "default",
-			suite: DefaultScenarioSuite(),
-			build: func() (string, map[string][2]string, error) {
-				catalog, artifacts, err := BuildScenarioCatalog()
-				if err != nil {
-					return "", nil, err
-				}
-				return catalog.GetCatalogDigest(), artifactBodies(artifacts), nil
-			},
-		},
-		{
-			name:  "smoke",
-			suite: SmokeScenarioSuite(),
-			build: func() (string, map[string][2]string, error) {
-				catalog, artifacts, err := BuildSmokeGateScenarioCatalog()
-				if err != nil {
-					return "", nil, err
-				}
-				return catalog.GetCatalogDigest(), artifactBodies(artifacts), nil
-			},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			wantDigest, wantBodies, err := tt.build()
+	for _, id := range BuiltinSuiteIDs() {
+		t.Run(id, func(t *testing.T) {
+			want, wantArtifacts, err := LoadBuiltinSuiteCatalog(id)
 			require.NoError(t, err)
+			wantDigest, wantBodies := want.GetCatalogDigest(), artifactBodies(wantArtifacts)
 
-			body, err := EncodeScenarioSuite(tt.suite)
+			suite, builtin, err := BuiltinScenarioSuite(id)
+			require.NoError(t, err)
+			require.True(t, builtin)
+			body, err := EncodeScenarioSuite(suite)
 			require.NoError(t, err)
 			decoded, err := DecodeScenarioSuite(body)
 			require.NoError(t, err)
@@ -180,17 +156,16 @@ func TestSuiteStore_CreateListResolveUpdateDelete(t *testing.T) {
 
 	summaries, err := store.ListSuites(ctx)
 	require.NoError(t, err)
-	require.Len(t, summaries, 5)
+	builtinIDs := BuiltinSuiteIDs()
+	require.Len(t, summaries, len(builtinIDs))
+	for i, id := range builtinIDs {
+		suite, ok := lookupBuiltinSuite(id)
+		require.True(t, ok)
+		assert.Equal(t, id, summaries[i].ID)
+		assert.True(t, summaries[i].Builtin, id)
+		assert.Equal(t, suite.scenarioCount, summaries[i].ScenarioCount, id)
+	}
 	assert.Equal(t, DefaultSuiteID, summaries[0].ID)
-	assert.True(t, summaries[0].Builtin)
-	assert.Equal(t, DefaultSuiteScenarioCount, summaries[0].ScenarioCount)
-	assert.Equal(t, SmokeSuiteID, summaries[1].ID)
-	assert.Equal(t, InvestigationsSuiteID, summaries[2].ID)
-	assert.True(t, summaries[2].Builtin)
-	assert.Equal(t, QuickstartSuiteID, summaries[3].ID)
-	assert.Equal(t, QuickstartScenarioCount, summaries[3].ScenarioCount)
-	assert.Equal(t, DevOpsFleetSuiteID, summaries[4].ID)
-	assert.Equal(t, DevOpsFleetScenarioCount, summaries[4].ScenarioCount)
 
 	v1 := customSuite(t, "my-suite", "1.0.0", "instruction-classify-severity")
 	require.NoError(t, store.CreateSuite(ctx, v1))
@@ -198,9 +173,9 @@ func TestSuiteStore_CreateListResolveUpdateDelete(t *testing.T) {
 
 	summaries, err = store.ListSuites(ctx)
 	require.NoError(t, err)
-	require.Len(t, summaries, 6)
-	assert.Equal(t, "my-suite", summaries[5].ID)
-	assert.False(t, summaries[5].Builtin)
+	require.Len(t, summaries, len(builtinIDs)+1)
+	assert.Equal(t, "my-suite", summaries[len(builtinIDs)].ID)
+	assert.False(t, summaries[len(builtinIDs)].Builtin)
 
 	resolved, builtin, err := store.ResolveSuite(ctx, "my-suite")
 	require.NoError(t, err)
@@ -258,6 +233,26 @@ func TestSuiteStore_BuiltinSuitesAreReadOnlyAndReserved(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, builtin)
 	assert.Equal(t, InvestigationsSuiteID, def.ID)
+}
+
+// A suite registered from a file before its ID became built-in, even one that
+// no longer decodes, is superseded: every path answers with the built-in.
+func TestSuiteStore_StoredFileUnderABuiltinIDIsSuperseded(t *testing.T) {
+	ctx := context.Background()
+	files := newCampaignMemoryFileService()
+	require.NoError(t, files.WriteFile(ctx, suitePath(ConsensusScreenSuiteID), []byte(`{"retired_field": true}`), constants.PermFileReadOnly))
+	store := NewStore(files)
+
+	summaries, err := store.ListSuites(ctx)
+	require.NoError(t, err)
+	require.Len(t, summaries, len(BuiltinSuiteIDs()))
+	def, builtin, err := store.ResolveSuite(ctx, ConsensusScreenSuiteID)
+	require.NoError(t, err)
+	assert.True(t, builtin)
+	assert.Equal(t, ConsensusScreenSuiteVersion, def.Version)
+	catalog, _, err := store.LoadSuiteCatalog(ctx, ConsensusScreenSuiteID)
+	require.NoError(t, err)
+	assert.Equal(t, ConsensusScreenSuiteID, catalog.GetCatalogRef().GetId())
 }
 
 func TestBuiltinSuiteIDs_EveryBuiltinBuildsAndIsReserved(t *testing.T) {
