@@ -175,7 +175,7 @@ func ParseSortSpec(spec string, grouped bool) ([]SortKey, error) {
 		field := QuerySortField(strings.ToLower(strings.TrimSpace(fieldPart)))
 		if grouped {
 			if !validGroupSortFields[field] && !validGroupFields[QueryGroupField(field)] {
-				return nil, fmt.Errorf("evaluation: query sort: unknown group sort field %q: %w", field, constants.ErrEvaluationFlagsInvalid)
+				return nil, fmt.Errorf("evaluation: query sort: unknown group sort field %q (valid: %s): %w", field, strings.Join(ValidGroupSortFieldNames(), ", "), constants.ErrEvaluationFlagsInvalid)
 			}
 		} else if !validRecordSortFields[field] {
 			return nil, fmt.Errorf("evaluation: query sort: unknown field %q (valid: %s): %w", field, strings.Join(ValidRecordSortFieldNames(), ", "), constants.ErrEvaluationFlagsInvalid)
@@ -281,7 +281,7 @@ func ApplyQueryPreset(preset QueryPreset, opts *QueryOptions, overrides QueryOpt
 		}
 		return nil
 	default:
-		return fmt.Errorf("evaluation: unknown query preset %q (valid: security-violations, failures, thinking-traces): %w", preset, constants.ErrEvaluationFlagsInvalid)
+		return fmt.Errorf("evaluation: unknown query preset %q (valid: %s): %w", preset, strings.Join(ValidQueryPresetNames(), ", "), constants.ErrEvaluationFlagsInvalid)
 	}
 }
 
@@ -355,6 +355,9 @@ func ValidateQueryOptions(opts QueryOptions) error {
 	if opts.Limit < 0 {
 		return fmt.Errorf("evaluation: query --limit must be non-negative: %w", constants.ErrEvaluationFlagsInvalid)
 	}
+	if opts.StripSystemInstructions && opts.SystemInstructions != "" {
+		return fmt.Errorf("evaluation: query --strip-system-instructions cannot be combined with --alt-system: %w", constants.ErrEvaluationFlagsInvalid)
+	}
 	if opts.Offset < 0 {
 		return fmt.Errorf("evaluation: query --offset must be non-negative: %w", constants.ErrEvaluationFlagsInvalid)
 	}
@@ -378,11 +381,8 @@ func ValidateQueryOptions(opts QueryOptions) error {
 	}
 	for _, b := range opts.Filter.BreachTypes {
 		lower := strings.ToLower(strings.TrimSpace(b))
-		if lower == "any" {
-			continue
-		}
-		if !slices.Contains(AllSecurityBreachTypes(), SecurityBreachType(lower)) {
-			return fmt.Errorf("evaluation: query unknown breach type %q: %w", b, constants.ErrEvaluationFlagsInvalid)
+		if !slices.Contains(ValidQueryBreachFilters(), lower) {
+			return fmt.Errorf("evaluation: query unknown breach type %q (valid: %s): %w", b, strings.Join(ValidQueryBreachFilters(), ", "), constants.ErrEvaluationFlagsInvalid)
 		}
 	}
 	return nil
@@ -522,7 +522,7 @@ func matchesAnyCalledTool(called []string, wanted []string) bool {
 func matchesBreachTypes(actual []string, wanted []string) bool {
 	for _, w := range wanted {
 		lower := strings.ToLower(strings.TrimSpace(w))
-		if lower == "any" && len(actual) > 0 {
+		if lower == QueryBreachTypeAny && len(actual) > 0 {
 			return true
 		}
 		if slices.Contains(actual, lower) {

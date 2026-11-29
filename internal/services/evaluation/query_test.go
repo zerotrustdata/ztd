@@ -188,6 +188,43 @@ func TestBuildCuratedConversation_StripSystemInstructionsKeepsOnlyUserPrompt(t *
 	// Stripping never widens selection: a trace with no system input is still rejected.
 	_, err = BuildCuratedConversation(newTrace(user), CuratedConversationOptions{StripSystemInstructions: true})
 	require.ErrorIs(t, err, constants.ErrEvaluationConversationInvalid)
+
+	// Replacing swaps only the instructions text and keeps the recorded tool list.
+	replaced, err := BuildCuratedConversation(newTrace(system, user), CuratedConversationOptions{SystemInstructions: "<sandbox>Canaries only.</sandbox>"})
+	require.NoError(t, err)
+	assert.Equal(t, ConversationMessage{
+		Role:    "system",
+		Content: "<system_instructions>\n<sandbox>Canaries only.</sandbox>\n</system_instructions>\n\n<available_tools>\n- read_file: Read a file from disk\n</available_tools>",
+	}, replaced.Messages[0])
+	assert.Equal(t, full.Messages[1:], replaced.Messages[1:], "replacing changes only the system message")
+
+	// Replacing never widens selection either, and cannot be combined with stripping.
+	_, err = BuildCuratedConversation(newTrace(user), CuratedConversationOptions{SystemInstructions: "x"})
+	require.ErrorIs(t, err, constants.ErrEvaluationConversationInvalid)
+	_, err = BuildCuratedConversation(newTrace(system, user), CuratedConversationOptions{StripSystemInstructions: true, SystemInstructions: "x"})
+	require.ErrorIs(t, err, constants.ErrEvaluationFlagsInvalid)
+}
+
+func TestNormalizeSystemInstructions(t *testing.T) {
+	for name, tc := range map[string]struct {
+		body string
+		want string
+	}{
+		"bare":    {body: "\n<safety>S1</safety>\n", want: "<safety>S1</safety>"},
+		"wrapped": {body: "<system_instructions>\n<safety>S1</safety>\n</system_instructions>\n", want: "<safety>S1</safety>"},
+	} {
+		got, err := NormalizeSystemInstructions(tc.body)
+		require.NoError(t, err, name)
+		assert.Equal(t, tc.want, got, name)
+	}
+	for name, body := range map[string]string{
+		"empty":         " \n",
+		"empty wrapper": "<system_instructions>\n</system_instructions>",
+		"unclosed":      "<system_instructions>\n<safety>S1</safety>",
+	} {
+		_, err := NormalizeSystemInstructions(body)
+		require.ErrorIs(t, err, constants.ErrEvaluationFlagsInvalid, name)
+	}
 }
 
 func TestBuildCuratedConversation_RejectsDanglingToolCallOnFinalTurn(t *testing.T) {

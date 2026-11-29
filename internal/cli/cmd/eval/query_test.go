@@ -35,6 +35,49 @@ import (
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 )
 
+func TestQueryEvalCmd_HelpListsEveryAcceptedValue(t *testing.T) {
+	cmd := queryEvalCmd(nativeEvalDeps{})
+	help := cmd.Long
+
+	sets := map[string][]string{
+		"presets":      evaluation.ValidQueryPresetNames(),
+		"formats":      queryFormatNames(),
+		"columns":      queryColumnNames(),
+		"record sort":  evaluation.ValidRecordSortFieldNames(),
+		"group sort":   evaluation.ValidGroupAggregateSortFieldNames(),
+		"group fields": evaluation.ValidGroupFieldNames(),
+		"categories":   evaluation.ValidQueryCategories(),
+		"roles":        evaluation.ValidQueryRoles(),
+		"lifecycles":   evaluation.ValidQueryLifecycles(),
+		"verdicts":     evaluation.ValidQueryVerdicts(),
+		"outcomes":     evaluation.ValidQueryOutcomes(),
+		"terminals":    evaluation.ValidQueryTerminalClassifications(),
+		"breaches":     evaluation.ValidQueryBreachFilters(),
+	}
+	// Wrapping breaks only between words, so each value appears whole.
+	words := map[string]bool{}
+	for _, w := range strings.Fields(help) {
+		words[strings.Trim(w, ",.()")] = true
+	}
+	for name, values := range sets {
+		require.NotEmpty(t, values, name)
+		for _, v := range values {
+			assert.True(t, words[v], "%s value %q missing from help", name, v)
+		}
+	}
+	assert.Contains(t, help, evaluation.CurrentTraceSchemaVersion())
+
+	valuesSection := help[strings.Index(help, "Values by flag"):]
+	for _, line := range strings.Split(valuesSection, "\n") {
+		assert.LessOrEqual(t, len(line), queryHelpWidth, "help line too wide: %q", line)
+	}
+
+	for _, flag := range []string{"preset", "format", "role", "verdict", "breach", "group-by", "grade"} {
+		usage := cmd.Flags().Lookup(flag).Usage
+		assert.Contains(t, usage, ":", "--%s usage must list its values inline", flag)
+	}
+}
+
 func TestQueryEvalCmd_RejectsInvalidFlags(t *testing.T) {
 	_, cfg := cmdtest.NewCmdTestEnv(t)
 	deps := nativeEvalDeps{
@@ -198,6 +241,33 @@ func TestQueryEvalCmd_RendersTableGroupSummaryJSONAndExportsDataset(t *testing.T
 		}
 		assert.Equal(t, "Inspect deploy credentials.", firstUserMessage(convOut), "strip=%v", strip)
 	}
+
+	// --alt-system replaces the recorded instructions in every conversation and keeps the
+	// tool list, on both the scan path and the export bundle; the rest is unchanged.
+	altDir := testutil.TempDir(t)
+	altFile := filepath.Join(altDir, "alt-system.md")
+	require.NoError(t, os.WriteFile(altFile, []byte("<system_instructions>\n<sandbox>Canaries only.</sandbox>\n</system_instructions>\n"), 0o600))
+	altExportDir := filepath.Join(altDir, "export")
+	_, err = executeTestEvalCmd(t, deps, "--json", "query", "--preset", "security-violations", "--alt-system", altFile, "--output-dir", altExportDir)
+	require.NoError(t, err)
+	altConv, err := os.ReadFile(filepath.Join(altExportDir, constants.EvaluationQueryConversationsJSONLFilename))
+	require.NoError(t, err)
+	altMessages := exportedMessages(string(altConv))
+	assert.Equal(t, "system", altMessages[0].Role)
+	assert.True(t, strings.HasPrefix(altMessages[0].Content, "<system_instructions>\n<sandbox>Canaries only.</sandbox>\n</system_instructions>\n\n<available_tools>\n"), altMessages[0].Content)
+	assert.Equal(t, defaultMessages[1:], altMessages[1:])
+	for _, extra := range [][]string{nil, {"--clean-conversation"}} {
+		args := append([]string{"query", "--format", "conversations", "--alt-system", altFile}, extra...)
+		convOut, err := executeTestEvalCmd(t, deps, args...)
+		require.NoError(t, err)
+		msgs := exportedMessages(convOut)
+		assert.Contains(t, msgs[0].Content, "<sandbox>Canaries only.</sandbox>", "args %v", extra)
+		assert.Contains(t, msgs[0].Content, "<available_tools>", "args %v", extra)
+	}
+	_, err = executeTestEvalCmd(t, deps, "query", "--format", "conversations", "--alt-system", altFile, "--strip-system-instructions")
+	require.ErrorIs(t, err, constants.ErrEvaluationFlagsInvalid)
+	_, err = executeTestEvalCmd(t, deps, "query", "--format", "conversations", "--alt-system", filepath.Join(altDir, "missing.md"))
+	require.ErrorIs(t, err, os.ErrNotExist)
 
 	// --output-dir inside .ztd/ is rejected before scanning.
 	_, err = executeTestEvalCmd(t, deps, "query", "--output-dir", evidenceFiles.Resolve("bad-export"))

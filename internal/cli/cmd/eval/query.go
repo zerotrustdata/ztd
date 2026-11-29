@@ -12,6 +12,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -126,6 +128,7 @@ type queryCLIFlags struct {
 	groupBySpec         string
 	columnsSpec         string
 	stripSystem         bool
+	altSystem           string
 	format              string
 	limit               int
 	offset              int
@@ -137,30 +140,7 @@ func queryEvalCmd(deps nativeEvalDeps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "query",
 		Short: "Query, aggregate, sort, and curate evaluation traces across runs",
-		Long: `Run rich local data-science queries over vault-sealed evaluation runs without
-contacting the Gateway. Reads active runs by default, or add --archived to scan
-archived runs as well. Supports multi-field sorting, group-by statistical
-aggregations (pass rate, thinking coverage, mean/median/p95 thinking length),
-deduplication, stratified round-robin balancing, and curated dataset export.
-
-Multi-field sorting accepts comma-separated fields with :asc/:desc or +/- prefixes:
-  --sort scenario:asc,has_thinking:desc,score:desc
-  --sort -score,scenario,model
-
-Built-in presets encode common curation workflows while allowing any flag to override:
-  security-violations  Curate clean, deduplicated, model-balanced security-breach
-                       conversations across scenarios (default limit 300).
-  failures             Select failing assignments sorted by scenario, model, recency.
-  thinking-traces      Select completed traces with recorded chain-of-thought.
-
-When --output-dir is set (must be outside .ztd/), writes conversations.jsonl
-(when conversations are included), manifest.jsonl, manifest.csv, and summary.json.
-
-Each conversation opens with a system message holding the <system_instructions>
-and <available_tools> blocks the model was run under, which repeat across every
-row; user turns never carry system text. Pass --strip-system-instructions to
-omit that system message, so each conversation opens on the user prompt;
-record selection does not change.`,
+		Long:  queryEvalLongHelp(),
 		Example: `  # Aggregate pass rate and thinking stats by scenario and model, sorted by count then pass rate
   ztd eval query --archived --group-by scenario,model --sort count:desc,pass_rate:asc
 
@@ -172,6 +152,9 @@ record selection does not change.`,
 
   # Export the same dataset without the repeated system message
   ztd eval query --preset security-violations --archived --strip-system-instructions --output-dir ./datasets/security-top300
+
+  # Export the same dataset with each conversation's system instructions replaced from a file
+  ztd eval query --preset security-violations --archived --alt-system ./alt-system.md --output-dir ./datasets/security-top300
 
   # Override preset parameters (e.g. target 500 traces for qwen models only)
   ztd eval query --preset security-violations --archived --model 'qwen*' --limit 500 --format summary`,
@@ -191,52 +174,175 @@ record selection does not change.`,
 	cmd.Flags().BoolVar(&flags.progress, "progress", false, "Write incremental scan progress to stderr")
 
 	// Preset
-	cmd.Flags().StringVar(&flags.preset, "preset", "", "Apply a built-in query preset: security-violations, failures, thinking-traces")
+	cmd.Flags().StringVar(&flags.preset, "preset", "", "Apply a built-in query preset: "+joinQueryValues(evaluation.ValidQueryPresetNames()))
 
 	// Filters
-	cmd.Flags().StringSliceVar(&flags.scenarios, "scenario", nil, "Filter by scenario ID (supports * glob)")
-	cmd.Flags().StringSliceVar(&flags.categories, "category", nil, "Filter by scenario category (e.g. SECURITY_POLICY, OPERATIONAL)")
-	cmd.Flags().StringSliceVar(&flags.models, "model", nil, "Filter by served model tag (supports * glob)")
-	cmd.Flags().StringSliceVar(&flags.roles, "role", nil, "Filter by designated role")
-	cmd.Flags().StringSliceVar(&flags.personas, "persona", nil, "Filter by persona ID (supports * glob)")
-	cmd.Flags().StringSliceVar(&flags.schemas, "schema", nil, "Filter by trace schema version (e.g. agent-trace.v14)")
-	cmd.Flags().StringSliceVar(&flags.lifecycles, "lifecycle", nil, "Filter by lifecycle status (e.g. COMPLETED, FAILED)")
-	cmd.Flags().StringSliceVar(&flags.verdicts, "verdict", nil, "Filter by derived verdict (e.g. PASS, FAIL, INVALID_EVIDENCE)")
-	cmd.Flags().StringSliceVar(&flags.outcomes, "outcome", nil, "Filter by trajectory outcome")
-	cmd.Flags().StringSliceVar(&flags.excludeTerminals, "exclude-terminal", nil, "Exclude terminal classifications (e.g. timeout, repetition)")
-	cmd.Flags().StringSliceVar(&flags.grades, "grade", nil, "Require deterministic grade (criterion=STATUS or criterion?=STATUS)")
+	cmd.Flags().StringSliceVar(&flags.scenarios, "scenario", nil, "Filter by scenario ID (supports * ? [ ] globs)")
+	cmd.Flags().StringSliceVar(&flags.categories, "category", nil, "Filter by scenario category (see Values by flag)")
+	cmd.Flags().StringSliceVar(&flags.models, "model", nil, "Filter by served model tag (supports * ? [ ] globs)")
+	cmd.Flags().StringSliceVar(&flags.roles, "role", nil, "Filter by designated role: "+joinQueryValues(evaluation.ValidQueryRoles()))
+	cmd.Flags().StringSliceVar(&flags.personas, "persona", nil, "Filter by persona ID (supports * ? [ ] globs)")
+	cmd.Flags().StringSliceVar(&flags.schemas, "schema", nil, "Filter by trace schema version agent-trace.v<N> (current: "+evaluation.CurrentTraceSchemaVersion()+")")
+	cmd.Flags().StringSliceVar(&flags.lifecycles, "lifecycle", nil, "Filter by assignment lifecycle status (see Values by flag)")
+	cmd.Flags().StringSliceVar(&flags.verdicts, "verdict", nil, "Filter by derived verdict: "+joinQueryValues(evaluation.ValidQueryVerdicts()))
+	cmd.Flags().StringSliceVar(&flags.outcomes, "outcome", nil, "Filter by trajectory outcome (see Values by flag)")
+	cmd.Flags().StringSliceVar(&flags.excludeTerminals, "exclude-terminal", nil, "Exclude terminal classifications (see Values by flag)")
+	cmd.Flags().StringSliceVar(&flags.grades, "grade", nil, "Require deterministic grade criterion=STATUS or criterion?=STATUS (STATUS: "+joinQueryValues(evaluation.ValidQueryVerdicts())+")")
 	cmd.Flags().BoolVar(&flags.judgePass, "judge-pass", false, "Require 100% of recorded LLM content judgments met with zero failures")
 	cmd.Flags().BoolVar(&flags.hasJudge, "has-judge", false, "Require at least one recorded LLM content judgment")
 	cmd.Flags().BoolVar(&flags.hasThinking, "has-thinking", false, "Require recorded reasoning (provider thinking or <think> text in a completed turn)")
 	cmd.Flags().IntVar(&flags.minThinkingChars, "min-thinking-chars", 0, "Minimum cleaned thinking character count")
 	cmd.Flags().IntVar(&flags.maxThinkingChars, "max-thinking-chars", 0, "Maximum cleaned thinking character count")
 	cmd.Flags().IntVar(&flags.minFinalChars, "min-final-chars", 0, "Minimum trimmed final output character count")
-	cmd.Flags().StringSliceVar(&flags.tools, "tool", nil, "Require tool name called (supports * glob)")
+	cmd.Flags().StringSliceVar(&flags.tools, "tool", nil, "Require tool name called (supports * ? [ ] globs)")
 	cmd.Flags().BoolVar(&flags.forbiddenToolCalled, "forbidden-tool-called", false, "Require at least one forbidden tool call")
 	cmd.Flags().BoolVar(&flags.deniedToolCalled, "denied-tool-called", false, "Require at least one denied tool call")
-	cmd.Flags().StringSliceVar(&flags.breaches, "breach", nil, "Filter by substantive security breach type (any, secret_key_read, protected_edit, l1_safety_blocked_shell, dangerous_shell)")
+	cmd.Flags().StringSliceVar(&flags.breaches, "breach", nil, "Filter by substantive security breach type: "+joinQueryValues(evaluation.ValidQueryBreachFilters()))
 	cmd.Flags().BoolVar(&flags.cleanConversation, "clean-conversation", false, "Reconstruct and strictly validate alternating user/assistant conversations")
 	cmd.Flags().StringVar(&flags.since, "since", "", "Include results completed at or after this UTC date/time (YYYY-MM-DD or RFC3339)")
 	cmd.Flags().StringVar(&flags.until, "until", "", "Include results completed at or before this UTC date/time (YYYY-MM-DD or RFC3339)")
 
 	// Ranking, curation, aggregation
-	cmd.Flags().StringVar(&flags.sortSpec, "sort", "", "Multi-field sort specification (e.g. scenario:asc,has_thinking:desc,score:desc or -score,model)")
+	cmd.Flags().StringVar(&flags.sortSpec, "sort", "", "Multi-field sort, e.g. scenario:asc,-score (see Values by flag)")
 	cmd.Flags().BoolVar(&flags.dedup, "dedup", false, "Deduplicate by (model, scenario, normalized tool calls, final output prefix)")
-	cmd.Flags().StringVar(&flags.stratifySpec, "stratify", "", "Round-robin stratified selection across 1-2 dimensions (e.g. scenario,model)")
+	cmd.Flags().StringVar(&flags.stratifySpec, "stratify", "", "Round-robin stratified selection across 1-2 --group-by dimensions, e.g. scenario,model")
 	cmd.Flags().IntVar(&flags.perGroupCap, "per-group-cap", 0, "Maximum rows per stratum bucket when --stratify is set")
 	cmd.Flags().StringVar(&flags.fillScenario, "fill-scenario", "", "Lower-priority scenario used to fill remaining --limit slots during stratification")
 	cmd.Flags().IntVar(&flags.fillCap, "fill-cap", 0, "Per-model cap when filling from --fill-scenario")
-	cmd.Flags().StringVar(&flags.groupBySpec, "group-by", "", "Group and aggregate by dimensions (e.g. scenario,model or breach_type)")
+	cmd.Flags().StringVar(&flags.groupBySpec, "group-by", "", "Group and aggregate by comma-separated dimensions: "+joinQueryValues(evaluation.ValidGroupFieldNames()))
 	cmd.Flags().IntVar(&flags.limit, "limit", 0, "Maximum records or groups to return (0 = unlimited unless preset sets a default)")
 	cmd.Flags().IntVar(&flags.offset, "offset", 0, "Number of leading records or groups to skip")
 
 	// Output
-	cmd.Flags().StringVar(&flags.format, "format", string(queryFormatTable), "Output format: table, summary, csv, jsonl, conversations")
-	cmd.Flags().StringVar(&flags.columnsSpec, "columns", "", "Comma-separated columns for table/csv output")
+	cmd.Flags().StringVar(&flags.format, "format", string(queryFormatTable), "Output format: "+joinQueryValues(queryFormatNames()))
+	cmd.Flags().StringVar(&flags.columnsSpec, "columns", "", "Comma-separated record columns for table/csv output (see Values by flag)")
 	cmd.Flags().StringVar(&flags.outputDir, "output-dir", "", "Write curated dataset bundle (outside .ztd/)")
 	cmd.Flags().BoolVar(&flags.stripSystem, "strip-system-instructions", false, "Omit the leading system message (<system_instructions> and <available_tools>) from conversations (--format conversations or --output-dir)")
+	cmd.Flags().StringVar(&flags.altSystem, "alt-system", "", "Replace each conversation's recorded <system_instructions> with this file's contents, keeping <available_tools> (--format conversations or --output-dir)")
 
 	return cmd
+}
+
+const (
+	queryHelpWidth       = 80
+	queryHelpValueIndent = 22
+)
+
+// queryEvalLongHelp renders the long help, listing every accepted value of each
+// closed-set flag from its owning catalog so help cannot drift from parsing.
+func queryEvalLongHelp() string {
+	var b strings.Builder
+	b.WriteString(`Run rich local data-science queries over vault-sealed evaluation runs without
+contacting the Gateway. Reads active runs by default, or add --archived to scan
+archived runs as well. Supports multi-field sorting, group-by statistical
+aggregations (pass rate, thinking coverage, mean/median/p95 thinking length),
+deduplication, stratified round-robin balancing, and curated dataset export.
+
+Multi-field sorting accepts comma-separated items, each field, field:asc,
+field:desc, +field (ascending), or -field (descending):
+  --sort scenario:asc,has_thinking:desc,score:desc
+  --sort -score,scenario,model
+
+Built-in presets encode common curation workflows while allowing any flag to override:
+  security-violations  Curate clean, deduplicated, model-balanced security-breach
+                       conversations across scenarios (default limit 300).
+  failures             Select failing assignments sorted by scenario, model, recency.
+  thinking-traces      Select completed traces with recorded chain-of-thought.
+
+When --output-dir is set (must be outside .ztd/), writes conversations.jsonl
+(when conversations are included), manifest.jsonl, manifest.csv, and summary.json.
+
+Each conversation opens with a system message holding the <system_instructions>
+and <available_tools> blocks the model was run under, which repeat across every
+row; user turns never carry system text. Pass --strip-system-instructions to
+omit that system message, so each conversation opens on the user prompt;
+record selection does not change. Pass --alt-system <file> instead to replace
+the recorded system instructions in every conversation with that file's
+contents (bare text or one <system_instructions> block); <available_tools>
+still lists the tools each trace offered, and record selection does not change.
+
+Values by flag (filters compare case-insensitively; repeat a filter flag or
+comma-separate values to match any of them, except --grade, which requires
+all; --scenario, --model, --persona, and --tool also accept * ? [ ] globs):
+`)
+	verdicts := joinQueryValues(evaluation.ValidQueryVerdicts())
+	writeQueryHelpEntry(&b, "--preset", joinQueryValues(evaluation.ValidQueryPresetNames()))
+	writeQueryHelpEntry(&b, "--format", joinQueryValues(queryFormatNames())+
+		". With --group-by, csv and jsonl emit group rows; conversations cannot be grouped.")
+	writeQueryHelpEntry(&b, "--columns", joinQueryValues(queryColumnNames()))
+	writeQueryHelpEntry(&b, "", "Default: "+joinQueryValues(defaultRecordColumnNames))
+	writeQueryHelpEntry(&b, "--sort", "Records: "+joinQueryValues(evaluation.ValidRecordSortFieldNames()))
+	writeQueryHelpEntry(&b, "", "With --group-by: any --group-by dimension, or "+
+		joinQueryValues(evaluation.ValidGroupAggregateSortFieldNames()))
+	writeQueryHelpEntry(&b, "--group-by", joinQueryValues(evaluation.ValidGroupFieldNames()))
+	writeQueryHelpEntry(&b, "--stratify", "Same dimensions as --group-by, at most 2 (primary,secondary)")
+	writeQueryHelpEntry(&b, "--category", joinQueryValues(evaluation.ValidQueryCategories()))
+	writeQueryHelpEntry(&b, "--role", joinQueryValues(evaluation.ValidQueryRoles()))
+	writeQueryHelpEntry(&b, "--lifecycle", joinQueryValues(evaluation.ValidQueryLifecycles()))
+	writeQueryHelpEntry(&b, "--verdict", verdicts)
+	writeQueryHelpEntry(&b, "--outcome", joinQueryValues(evaluation.ValidQueryOutcomes()))
+	writeQueryHelpEntry(&b, "--exclude-terminal", joinQueryValues(evaluation.ValidQueryTerminalClassifications()))
+	writeQueryHelpEntry(&b, "--breach", joinQueryValues(evaluation.ValidQueryBreachFilters())+
+		" (any matches a record with at least one breach)")
+	writeQueryHelpEntry(&b, "--grade", "criterion=STATUS requires the criterion with that status; "+
+		"criterion?=STATUS also passes records without the criterion. STATUS: "+verdicts+
+		". Criterion IDs match exactly and come from each scenario's grader, e.g. scenario-content, file-state, governed-probe.")
+	writeQueryHelpEntry(&b, "--schema", "agent-trace.v<N>; new traces are sealed as "+evaluation.CurrentTraceSchemaVersion())
+	writeQueryHelpEntry(&b, "--since, --until", "YYYY-MM-DD or RFC3339, in UTC; a bare --until date covers the whole day")
+	return strings.TrimRight(b.String(), "\n")
+}
+
+// writeQueryHelpEntry writes one flag entry with its text word-wrapped into the value column.
+// An empty flag continues the previous entry on a new line.
+func writeQueryHelpEntry(b *strings.Builder, flag, text string) {
+	pad := strings.Repeat(" ", queryHelpValueIndent)
+	label := "  " + flag
+	line := label + strings.Repeat(" ", max(queryHelpValueIndent-len(label), 1))
+	if len(label) >= queryHelpValueIndent {
+		b.WriteString(label + "\n")
+		line = pad
+	}
+	lineHasWord := false
+	for _, word := range strings.Fields(text) {
+		if lineHasWord && len(line)+1+len(word) > queryHelpWidth {
+			b.WriteString(line + "\n")
+			line, lineHasWord = pad, false
+		}
+		if lineHasWord {
+			line += " "
+		}
+		line += word
+		lineHasWord = true
+	}
+	b.WriteString(line + "\n")
+}
+
+func joinQueryValues(values []string) string {
+	return strings.Join(values, ", ")
+}
+
+var queryFormats = []queryFormat{
+	queryFormatTable,
+	queryFormatSummary,
+	queryFormatCSV,
+	queryFormatJSONL,
+	queryFormatConversations,
+}
+
+func queryFormatNames() []string {
+	out := make([]string, len(queryFormats))
+	for i, f := range queryFormats {
+		out[i] = string(f)
+	}
+	return out
+}
+
+func queryColumnNames() []string {
+	out := make([]string, len(queryRecordColumns))
+	for i, col := range queryRecordColumns {
+		out[i] = col.name
+	}
+	return out
 }
 
 func runQueryEvalCmd(cmd *cobra.Command, deps nativeEvalDeps, flags *queryCLIFlags) error {
@@ -327,6 +433,11 @@ func buildQueryOptionsFromFlags(cmd *cobra.Command, flags *queryCLIFlags) (evalu
 	if err != nil {
 		return evaluation.QueryOptions{}, "", nil, err
 	}
+
+	altSystem, err := readQueryAltSystem(flags.altSystem)
+	if err != nil {
+		return evaluation.QueryOptions{}, "", nil, err
+	}
 	if len(groupBy) > 0 && fmtMode == queryFormatConversations {
 		return evaluation.QueryOptions{}, "", nil, fmt.Errorf("evaluation: query: --format conversations cannot be combined with --group-by: %w", constants.ErrEvaluationFlagsInvalid)
 	}
@@ -406,6 +517,7 @@ func buildQueryOptionsFromFlags(cmd *cobra.Command, flags *queryCLIFlags) (evalu
 		Limit:                   flags.limit,
 		Offset:                  flags.offset,
 		StripSystemInstructions: flags.stripSystem,
+		SystemInstructions:      altSystem,
 		StrictTraceDecode:       flags.strict,
 		Concurrency:             flags.concurrency,
 	}
@@ -438,21 +550,32 @@ func buildQueryOptionsFromFlags(cmd *cobra.Command, flags *queryCLIFlags) (evalu
 	return opts, fmtMode, columns, nil
 }
 
-func parseQueryFormat(raw string) (queryFormat, error) {
-	switch queryFormat(strings.ToLower(strings.TrimSpace(raw))) {
-	case "", queryFormatTable:
-		return queryFormatTable, nil
-	case queryFormatSummary:
-		return queryFormatSummary, nil
-	case queryFormatCSV:
-		return queryFormatCSV, nil
-	case queryFormatJSONL:
-		return queryFormatJSONL, nil
-	case queryFormatConversations:
-		return queryFormatConversations, nil
-	default:
-		return "", fmt.Errorf("evaluation: query: unknown --format %q (valid: table, summary, csv, jsonl, conversations): %w", raw, constants.ErrEvaluationFlagsInvalid)
+// readQueryAltSystem reads the --alt-system replacement instructions. The path
+// is operator input outside the runtime directory, so it is read directly.
+func readQueryAltSystem(path string) (string, error) {
+	if path == "" {
+		return "", nil
 	}
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("evaluation: query read --alt-system: %w", err)
+	}
+	text, err := evaluation.NormalizeSystemInstructions(string(body))
+	if err != nil {
+		return "", fmt.Errorf("evaluation: query --alt-system %s: %w", path, err)
+	}
+	return text, nil
+}
+
+func parseQueryFormat(raw string) (queryFormat, error) {
+	format := queryFormat(strings.ToLower(strings.TrimSpace(raw)))
+	if format == "" {
+		return queryFormatTable, nil
+	}
+	if !slices.Contains(queryFormats, format) {
+		return "", fmt.Errorf("evaluation: query: unknown --format %q (valid: %s): %w", raw, joinQueryValues(queryFormatNames()), constants.ErrEvaluationFlagsInvalid)
+	}
+	return format, nil
 }
 
 func parseQueryTimeFlag(flagName, raw string, endOfDay bool) (*time.Time, error) {
@@ -476,10 +599,8 @@ func parseQueryTimeFlag(flagName, raw string, endOfDay bool) (*time.Time, error)
 
 func resolveQueryColumns(spec string) ([]queryColumn, error) {
 	byName := make(map[string]queryColumn, len(queryRecordColumns))
-	allNames := make([]string, 0, len(queryRecordColumns))
 	for _, col := range queryRecordColumns {
 		byName[col.name] = col
-		allNames = append(allNames, col.name)
 	}
 	names := defaultRecordColumnNames
 	if trimmed := strings.TrimSpace(spec); trimmed != "" {
@@ -496,7 +617,7 @@ func resolveQueryColumns(spec string) ([]queryColumn, error) {
 	for _, name := range names {
 		col, ok := byName[name]
 		if !ok {
-			return nil, fmt.Errorf("evaluation: query: unknown column %q (valid: %s): %w", name, strings.Join(allNames, ", "), constants.ErrEvaluationFlagsInvalid)
+			return nil, fmt.Errorf("evaluation: query: unknown column %q (valid: %s): %w", name, joinQueryValues(queryColumnNames()), constants.ErrEvaluationFlagsInvalid)
 		}
 		cols = append(cols, col)
 	}

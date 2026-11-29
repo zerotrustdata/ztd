@@ -37,6 +37,9 @@ const (
 	toolResponseError   = "error"
 	toolResponseDenied  = "denied"
 	thinkingBlockPrefix = thinkOpenTag + "\n"
+
+	systemInstructionsOpenTag  = "<system_instructions>"
+	systemInstructionsCloseTag = "</system_instructions>"
 )
 
 var (
@@ -541,6 +544,30 @@ type CuratedConversationOptions struct {
 	// conversation opens on the user prompt. The trace must still carry
 	// system input.
 	StripSystemInstructions bool
+	// SystemInstructions, when set, replaces the recorded system instructions
+	// inside the leading `<system_instructions>` block; `<available_tools>`
+	// still lists the tools the trace offered. The trace must still carry
+	// system input. Mutually exclusive with StripSystemInstructions.
+	SystemInstructions string
+}
+
+// NormalizeSystemInstructions turns a replacement system-instructions document
+// into the text BuildCuratedConversation places inside `<system_instructions>`.
+// The document may be bare instructions or already wrapped in one
+// `<system_instructions>` block; the wrapper is removed so it is never doubled.
+func NormalizeSystemInstructions(body string) (string, error) {
+	text := strings.TrimSpace(body)
+	if inner, ok := strings.CutPrefix(text, systemInstructionsOpenTag); ok {
+		inner, ok = strings.CutSuffix(inner, systemInstructionsCloseTag)
+		if !ok {
+			return "", fmt.Errorf("%w: system instructions open %s without a closing %s", constants.ErrEvaluationFlagsInvalid, systemInstructionsOpenTag, systemInstructionsCloseTag)
+		}
+		text = strings.TrimSpace(inner)
+	}
+	if text == "" {
+		return "", fmt.Errorf("%w: system instructions are empty", constants.ErrEvaluationFlagsInvalid)
+	}
+	return text, nil
 }
 
 // BuildCuratedConversation converts a trace into an optional leading system
@@ -574,8 +601,15 @@ func BuildCuratedConversation(trace *historicalAgentTrace, opts CuratedConversat
 		return nil, err
 	}
 	conv := b.conv
+	if opts.StripSystemInstructions && opts.SystemInstructions != "" {
+		return nil, fmt.Errorf("%w: system instructions cannot be both stripped and replaced", constants.ErrEvaluationFlagsInvalid)
+	}
 	if !opts.StripSystemInstructions {
-		system := ConversationMessage{Role: curatedRoleSystem, Content: curatedSystemMessage(b.systemParts, trace.Input.Tools)}
+		systemParts := b.systemParts
+		if opts.SystemInstructions != "" {
+			systemParts = []string{opts.SystemInstructions}
+		}
+		system := ConversationMessage{Role: curatedRoleSystem, Content: curatedSystemMessage(systemParts, trace.Input.Tools)}
 		conv.Messages = append([]ConversationMessage{system}, conv.Messages...)
 	}
 	if err := ValidateCuratedConversation(&conv); err != nil {
@@ -588,7 +622,7 @@ func BuildCuratedConversation(trace *historicalAgentTrace, opts CuratedConversat
 // instructions the model ran under and the tools it was offered. It is the
 // only place system text appears; user turns never carry it.
 func curatedSystemMessage(systemParts []string, tools []historicalTraceTool) string {
-	instructions := "<system_instructions>\n" + strings.Join(systemParts, "\n\n") + "\n</system_instructions>"
+	instructions := systemInstructionsOpenTag + "\n" + strings.Join(systemParts, "\n\n") + "\n" + systemInstructionsCloseTag
 	if len(tools) == 0 {
 		return instructions
 	}

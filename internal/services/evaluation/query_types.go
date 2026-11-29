@@ -289,23 +289,26 @@ type QueryProgress struct {
 
 // QueryOptions configures one evaluation query execution.
 type QueryOptions struct {
-	Preset                  QueryPreset         `json:"preset,omitempty"`
-	Filter                  QueryFilter         `json:"filter"`
-	Sort                    []SortKey           `json:"sort,omitempty"`
-	Dedup                   bool                `json:"dedup,omitempty"`
-	Stratify                []QueryGroupField   `json:"stratify,omitempty"`
-	PerGroupCap             int                 `json:"per_group_cap,omitempty"`
-	FillScenario            string              `json:"fill_scenario,omitempty"`
-	FillCap                 int                 `json:"fill_cap,omitempty"`
-	FillPreferThinking      bool                `json:"fill_prefer_thinking,omitempty"`
-	GroupBy                 []QueryGroupField   `json:"group_by,omitempty"`
-	Limit                   int                 `json:"limit,omitempty"`
-	Offset                  int                 `json:"offset,omitempty"`
-	IncludeConversation     bool                `json:"include_conversation,omitempty"`
-	StripSystemInstructions bool                `json:"strip_system_instructions,omitempty"`
-	StrictTraceDecode       bool                `json:"strict_trace_decode,omitempty"`
-	Concurrency             int                 `json:"concurrency,omitempty"`
-	Progress                func(QueryProgress) `json:"-"`
+	Preset                  QueryPreset       `json:"preset,omitempty"`
+	Filter                  QueryFilter       `json:"filter"`
+	Sort                    []SortKey         `json:"sort,omitempty"`
+	Dedup                   bool              `json:"dedup,omitempty"`
+	Stratify                []QueryGroupField `json:"stratify,omitempty"`
+	PerGroupCap             int               `json:"per_group_cap,omitempty"`
+	FillScenario            string            `json:"fill_scenario,omitempty"`
+	FillCap                 int               `json:"fill_cap,omitempty"`
+	FillPreferThinking      bool              `json:"fill_prefer_thinking,omitempty"`
+	GroupBy                 []QueryGroupField `json:"group_by,omitempty"`
+	Limit                   int               `json:"limit,omitempty"`
+	Offset                  int               `json:"offset,omitempty"`
+	IncludeConversation     bool              `json:"include_conversation,omitempty"`
+	StripSystemInstructions bool              `json:"strip_system_instructions,omitempty"`
+	// SystemInstructions replaces the recorded system instructions in each
+	// materialized conversation (see CuratedConversationOptions).
+	SystemInstructions string              `json:"system_instructions,omitempty"`
+	StrictTraceDecode  bool                `json:"strict_trace_decode,omitempty"`
+	Concurrency        int                 `json:"concurrency,omitempty"`
+	Progress           func(QueryProgress) `json:"-"`
 }
 
 // QueryOptionOverrides records which CLI flags the user explicitly set so

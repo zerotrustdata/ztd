@@ -189,7 +189,10 @@ func (q *QueryService) Execute(ctx context.Context, opts QueryOptions) (*QueryRe
 	// Targeted second pass: the scan filters and scores on indexed conversation
 	// statistics, so conversations are materialized only for the final window.
 	if opts.IncludeConversation {
-		if err := q.attachConversations(ctx, records, CuratedConversationOptions{StripSystemInstructions: opts.StripSystemInstructions}); err != nil {
+		if err := q.attachConversations(ctx, records, CuratedConversationOptions{
+			StripSystemInstructions: opts.StripSystemInstructions,
+			SystemInstructions:      opts.SystemInstructions,
+		}); err != nil {
 			return nil, err
 		}
 	}
