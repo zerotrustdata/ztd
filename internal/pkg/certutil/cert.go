@@ -39,6 +39,15 @@ func CLIReinstateProofDigest(cliSessionID, csrPEM string) []byte {
 	return digest[:]
 }
 
+// CLIRecoveryProofDigest is the SHA-256 digest the replacement CSR's key
+// signs (ECDSA over the digest) to complete a human-approved CLI recovery
+// (POST /api/v1/auth/cli/recovery/complete). The CLI signs it and the Gateway
+// verifies it, so both sides take the digest from here.
+func CLIRecoveryProofDigest(requestID string) []byte {
+	digest := sha256.Sum256([]byte(requestID))
+	return digest[:]
+}
+
 // ParseCertFromPEM decodes PEM-encoded certificate data and returns the parsed
 // x509 certificate. It validates that the PEM block is of type "CERTIFICATE".
 func ParseCertFromPEM(data []byte) (*x509.Certificate, error) {

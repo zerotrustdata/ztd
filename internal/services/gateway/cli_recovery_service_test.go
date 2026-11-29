@@ -28,6 +28,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/marshaler"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pkg/certutil"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
 
@@ -75,8 +76,7 @@ func hexEncode(b []byte) string {
 // ECDSA ASN.1 encoding, matching what VerifyProofOfPossession expects.
 func signProofOfPossession(t *testing.T, priv *ecdsa.PrivateKey, requestID string) []byte {
 	t.Helper()
-	msgHash := sha256.Sum256([]byte(requestID))
-	sig, err := ecdsa.SignASN1(rand.Reader, priv, msgHash[:])
+	sig, err := ecdsa.SignASN1(rand.Reader, priv, certutil.CLIRecoveryProofDigest(requestID))
 	require.NoError(t, err)
 	return sig
 }

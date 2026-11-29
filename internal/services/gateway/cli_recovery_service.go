@@ -24,6 +24,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/marshaler"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pkg/certutil"
 	"github.com/zerotrustdata/ztd/internal/timesvc"
 	"github.com/zerotrustdata/ztd/internal/uuid"
 )
@@ -546,9 +547,7 @@ func (s *CLIRecoveryService) VerifyProofOfPossession(req *models.CLIRecoveryRequ
 	if !ok {
 		return constants.ErrCLIRecoveryProofInvalid
 	}
-	// Verify the ECDSA signature over the SHA-256 hash of the request ID.
-	msgHash := sha256.Sum256([]byte(req.ID))
-	if !ecdsa.VerifyASN1(pubKey, msgHash[:], signature) {
+	if !ecdsa.VerifyASN1(pubKey, certutil.CLIRecoveryProofDigest(req.ID), signature) {
 		return constants.ErrCLIRecoveryProofInvalid
 	}
 	return nil

@@ -13,6 +13,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -345,8 +346,9 @@ func TestEnrollmentClient_CompleteRecovery_ProvesPossessionOfTheCSRKey(t *testin
 	assert.Equal(t, "tok-77", got.Token)
 	sig, err := base64.StdEncoding.DecodeString(got.Signature)
 	require.NoError(t, err)
-	assert.True(t, ecdsa.VerifyASN1(&artifacts.CLIKey.PublicKey, []byte("rec-77"), sig),
-		"the proof must be a signature over the request id by the key that produced the CSR")
+	digest := sha256.Sum256([]byte("rec-77"))
+	assert.True(t, ecdsa.VerifyASN1(&artifacts.CLIKey.PublicKey, digest[:], sig),
+		"the proof must be a signature over SHA-256(request id) by the key that produced the CSR, as the Gateway verifies it")
 }
 
 func TestEnrollmentClient_CompleteRecovery_RejectsMissingProofInputsWithoutContactingGateway(t *testing.T) {
