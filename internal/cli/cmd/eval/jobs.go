@@ -14,6 +14,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -860,13 +861,17 @@ func resolveExportLoraCommand(configuredBin, llamaCppRoot string) (target string
 }
 
 func toWSLPath(winPath string) string {
-	cleaned := filepath.Clean(winPath)
-	if len(cleaned) >= 2 && cleaned[1] == ':' {
+	normalized := strings.ReplaceAll(strings.TrimSpace(winPath), "\\", "/")
+	cleaned := path.Clean(normalized)
+	if len(cleaned) >= 2 && cleaned[1] == ':' && ((cleaned[0] >= 'a' && cleaned[0] <= 'z') || (cleaned[0] >= 'A' && cleaned[0] <= 'Z')) {
 		drive := strings.ToLower(cleaned[:1])
-		rest := filepath.ToSlash(cleaned[2:])
-		return "/mnt/" + drive + rest
+		rest := strings.TrimPrefix(cleaned[2:], "/")
+		if rest == "" || rest == "." {
+			return "/mnt/" + drive
+		}
+		return "/mnt/" + drive + "/" + rest
 	}
-	return filepath.ToSlash(cleaned)
+	return cleaned
 }
 
 func writeTrainingJob(cmd *cobra.Command, job *evaluation.TrainingJob) error {

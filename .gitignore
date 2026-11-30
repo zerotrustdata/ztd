@@ -132,7 +132,7 @@ npm-debug.log*
 # `ztd compliance release prepare` work dir.
 /release-evidence/
 # `ztd eval backup` snapshots.
-/eval/backup/
+eval/backup*/
 eval/exports/*
 # `ztd eval` workspaces
 workspaces/

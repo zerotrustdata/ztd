@@ -10,7 +10,6 @@ package eval
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -148,7 +147,21 @@ func TestExecuteTrainingJob_SequentialOrderUntilAndResume(t *testing.T) {
 
 func TestToWSLPathAndManagedGGUFResolution(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, "/mnt/d/AI/llamacpp-models/qwen2.5.gguf", toWSLPath(`D:\AI\llamacpp-models\qwen2.5.gguf`))
+	wslCases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{name: "windows backslashes", in: `D:\AI\llamacpp-models\qwen2.5.gguf`, want: "/mnt/d/AI/llamacpp-models/qwen2.5.gguf"},
+		{name: "windows forward slashes", in: "C:/models/qwen.gguf", want: "/mnt/c/models/qwen.gguf"},
+		{name: "drive root", in: `D:\`, want: "/mnt/d"},
+		{name: "already posix", in: "/mnt/d/AI/qwen2.5.gguf", want: "/mnt/d/AI/qwen2.5.gguf"},
+	}
+	for _, tc := range wslCases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, toWSLPath(tc.in))
+		})
+	}
 
 	env := newStoreRunEnv(t)
 	files := env.fileSvc(t)
@@ -158,7 +171,6 @@ func TestToWSLPathAndManagedGGUFResolution(t *testing.T) {
 	ggufPath := filepath.Join(modelsRoot, "qwen2.5-0.5b-instruct.gguf")
 	require.NoError(t, os.WriteFile(ggufPath, []byte("GGUF"), constants.PermFilePrivate))
 	assert.Equal(t, ggufPath, resolveManagedLlamaCppGGUF(files, modelsRoot, "qwen2.5-0.5b-instruct"))
-	_ = errors.New // keep unused import away
 }
 
 func TestJobsCLI_DefaultsScopeByJobAndIsolateReruns(t *testing.T) {
