@@ -85,6 +85,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--llamacpp-api-key", default=os.environ.get("LLAMA_API_KEY", ""), help="llama-server API key, for a router started with --api-key")
     p.add_argument("--llamacpp-api-key-file", type=Path, help="file containing the llama-server API key")
     p.add_argument("--llamacpp-models-dir", metavar="DIR", help="local path to the router's --models-dir, when the router's path is not reachable as-is")
+    p.add_argument("--llamacpp-gguf", type=Path, help="direct path to the served GGUF file (renders prompts from GGUF chat_template without contacting the router)")
     p.add_argument("--data", type=Path, required=True, help="train.jsonl written by ztd eval models train")
     p.add_argument("--output-dir", type=Path, required=True, help="directory for the PEFT adapter")
     p.add_argument("--epochs", type=int, default=2)
@@ -278,9 +279,15 @@ def main() -> int:
 
     turns = load_turns(args.data)
     t0 = time.monotonic()
-    blob, prompts = served_prompts(args, turns) if args.served else (None, None)
-    if args.served:
-        log(f"rendered {len(prompts)} prompts in {time.monotonic() - t0:.1f}s")
+    if args.llamacpp and args.llamacpp_gguf:
+        blob = args.llamacpp_gguf
+        if not blob.is_file():
+            raise SystemExit(f"GGUF file not found at {blob}")
+        prompts = None
+    else:
+        blob, prompts = served_prompts(args, turns) if args.served else (None, None)
+        if args.served:
+            log(f"rendered {len(prompts)} prompts in {time.monotonic() - t0:.1f}s")
     four_bit = not (args.no_4bit or args.served)
     single_cuda_bf16 = not four_bit and torch.cuda.is_available() and torch.cuda.device_count() == 1
     log(f"loading {args.served or args.model} ({'4-bit nf4' if four_bit else 'bf16'})")

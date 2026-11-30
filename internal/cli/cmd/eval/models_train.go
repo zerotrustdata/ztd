@@ -8,13 +8,11 @@
 package eval
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -22,7 +20,9 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/zerotrustdata/ztd/internal/cli/output"
+	"github.com/zerotrustdata/ztd/internal/cli/serve"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/llamacpp"
 	"github.com/zerotrustdata/ztd/internal/pkg/ssh"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
@@ -120,9 +120,9 @@ func runModelsTrainCmd(cmd *cobra.Command, deps nativeEvalDeps, modelID string, 
 	if err != nil {
 		return err
 	}
-	if variant.GetProviderClass() == constants.InferenceProviderLlamaCpp {
-		if keyFile := resolveManagedLlamaCppAPIKeyFile(cmd.Context(), fileSvc); keyFile != "" {
-			providerArgs = append(providerArgs, "--llamacpp-api-key-file", keyFile)
+	if variant.GetProviderClass() == constants.InferenceProviderLlamaCpp && strings.TrimSpace(flags.llamaCppEndpoint) == "" {
+		if ggufPath := resolveManagedLlamaCppGGUF(fileSvc, "", variant.GetServedModelTag()); ggufPath != "" {
+			providerArgs = append(providerArgs, "--llamacpp-gguf", ggufPath)
 		}
 	}
 	trainer := filepath.Join(cfg.ProjectRoot, constants.EvaluationLoRATrainerRelPath)
@@ -180,29 +180,26 @@ func runModelsTrainCmd(cmd *cobra.Command, deps nativeEvalDeps, modelID string, 
 	return writeTrainNextSteps(out, set)
 }
 
-// resolveManagedLlamaCppAPIKeyFile returns the absolute path to an active
-// managed llama-server router's api-key file under .ztd/tmp/llama-server-*, if
-// present.
-func resolveManagedLlamaCppAPIKeyFile(ctx context.Context, fileSvc fs.RuntimeFileService) string {
-	if fileSvc == nil {
-		return ""
-	}
-	entries, err := fileSvc.ReadDir(ctx, constants.TmpDirname)
-	if err != nil {
-		return ""
-	}
-	prefix := strings.TrimSuffix(constants.LlamaCppServerScratchPattern, "*")
-	for _, entry := range entries {
-		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), prefix) {
-			continue
-		}
-		keyRel := path.Join(constants.TmpDirname, entry.Name(), constants.LlamaCppServerKeyFilename)
-		exists, err := fileSvc.FileExists(ctx, keyRel)
-		if err == nil && exists {
-			return fileSvc.Resolve(keyRel)
+// resolveManagedLlamaCppGGUF resolves the single-shard GGUF file for tag from
+// explicitModelRoot or the persisted managed Gateway launch profile so the
+// trainer can load weights and render templates directly without touching the
+// keyed managed router.
+func resolveManagedLlamaCppGGUF(fileSvc fs.RuntimeFileService, explicitModelRoot, tag string) string {
+	root := strings.TrimSpace(explicitModelRoot)
+	if root == "" && fileSvc != nil {
+		profile, err := serve.ReadLaunchProfile(fileSvc)
+		if err == nil && profile.Config.InferenceLlamaCppManaged {
+			root = strings.TrimSpace(profile.Config.InferenceLlamaCppModelRoot)
 		}
 	}
-	return ""
+	if root == "" {
+		return ""
+	}
+	model, err := llamacpp.ResolveModel(root, tag)
+	if err != nil || len(model.Shards) != 1 {
+		return ""
+	}
+	return model.Shards[0]
 }
 
 func validateTrainFlags(flags *trainCLIFlags) error {

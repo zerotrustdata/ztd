@@ -658,9 +658,9 @@ func runTrainingTrainStep(cmd *cobra.Command, files fs.RuntimeFileService, proje
 	if err != nil {
 		return err
 	}
-	if variant.GetProviderClass() == constants.InferenceProviderLlamaCpp {
-		if keyFile := resolveManagedLlamaCppAPIKeyFile(cmd.Context(), files); keyFile != "" {
-			providerArgs = append(providerArgs, "--llamacpp-api-key-file", keyFile)
+	if variant.GetProviderClass() == constants.InferenceProviderLlamaCpp && strings.TrimSpace(job.LlamaCppEndpoint) == "" {
+		if ggufPath := resolveManagedLlamaCppGGUF(files, job.LlamaCppModelRoot, variant.GetServedModelTag()); ggufPath != "" {
+			providerArgs = append(providerArgs, "--llamacpp-gguf", ggufPath)
 		}
 	}
 	argv := trainerArgv(uv, trainer, providerArgs, set, hyper)

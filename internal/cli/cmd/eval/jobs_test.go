@@ -146,18 +146,17 @@ func TestExecuteTrainingJob_SequentialOrderUntilAndResume(t *testing.T) {
 	}()))
 }
 
-func TestToWSLPathAndAPIKeyDiscovery(t *testing.T) {
+func TestToWSLPathAndManagedGGUFResolution(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, "/mnt/d/AI/llamacpp-models/qwen2.5.gguf", toWSLPath(`D:\AI\llamacpp-models\qwen2.5.gguf`))
 
 	env := newStoreRunEnv(t)
 	files := env.fileSvc(t)
-	assert.Empty(t, resolveManagedLlamaCppAPIKeyFile(context.Background(), files))
+	assert.Empty(t, resolveManagedLlamaCppGGUF(files, "", "qwen2.5-0.5b-instruct"))
 
-	scratch, err := files.MkdirTemp(context.Background(), constants.LlamaCppServerScratchPattern)
-	require.NoError(t, err)
-	keyRel := filepath.Join(scratch, constants.LlamaCppServerKeyFilename)
-	require.NoError(t, files.WriteFile(context.Background(), keyRel, []byte("secret-key\n"), constants.PermFilePrivate))
-	assert.Equal(t, files.Resolve(keyRel), resolveManagedLlamaCppAPIKeyFile(context.Background(), files))
+	modelsRoot := testutil.TempDir(t)
+	ggufPath := filepath.Join(modelsRoot, "qwen2.5-0.5b-instruct.gguf")
+	require.NoError(t, os.WriteFile(ggufPath, []byte("GGUF"), constants.PermFilePrivate))
+	assert.Equal(t, ggufPath, resolveManagedLlamaCppGGUF(files, modelsRoot, "qwen2.5-0.5b-instruct"))
 	_ = errors.New // keep unused import away
 }
