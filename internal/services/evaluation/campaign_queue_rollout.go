@@ -55,15 +55,19 @@ func LoadRolloutQueue(ctx context.Context, fileSvc fs.RuntimeFileService) (*Camp
 // fails with ErrRuntimeFileLocked and changes nothing. The run's own entry
 // updates (MarkCampaignQueueEntry) happen under its lock and do not retake it.
 func LockRolloutQueue(ctx context.Context, fileSvc fs.RuntimeFileService) (io.Closer, error) {
+	return tryLockEvalFile(ctx, fileSvc, constants.EvaluationRolloutQueueLockRelPath, "lock rollout queue", "evaluation: the rollout queue is in use by a rollout run or another queue edit; retry when it finishes")
+}
+
+func tryLockEvalFile(ctx context.Context, fileSvc fs.RuntimeFileService, lockRelPath, action, busyMessage string) (io.Closer, error) {
 	if fileSvc == nil {
-		return nil, fmt.Errorf("evaluation: lock rollout queue: %w", constants.ErrMissingRequiredField)
+		return nil, fmt.Errorf("evaluation: %s: %w", action, constants.ErrMissingRequiredField)
 	}
-	held, err := fileSvc.TryLock(ctx, constants.EvaluationRolloutQueueLockRelPath, constants.PermFilePrivate)
+	held, err := fileSvc.TryLock(ctx, lockRelPath, constants.PermFilePrivate)
 	if errors.Is(err, constants.ErrRuntimeFileLocked) {
-		return nil, fmt.Errorf("evaluation: the rollout queue is in use by a rollout run or another queue edit; retry when it finishes: %w", err)
+		return nil, fmt.Errorf("%s: %w", busyMessage, err)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("evaluation: lock rollout queue: %w", err)
+		return nil, fmt.Errorf("evaluation: %s: %w", action, err)
 	}
 	return held, nil
 }

@@ -1642,6 +1642,7 @@ var (
 	ErrEvaluationTrainingModelUnsupported    = errors.New("evaluation: only a local ollama or llamacpp registry model can be trained")
 	ErrEvaluationTrainingOutputExists        = errors.New("evaluation: training output directory must be new or empty")
 	ErrEvaluationTrainerUnavailable          = errors.New("evaluation: LoRA trainer is unavailable")
+	ErrEvaluationTrainingMergeUnavailable    = errors.New("evaluation: llama.cpp LoRA conversion or merge tool unavailable")
 	ErrTribunalAnswerInvalid                 = errors.New("tribunal: answer is not a valid structured answer")
 	ErrTribunalInferenceFailed               = errors.New("tribunal: member inference failed")
 	ErrTribunalTemplateInvalid               = errors.New("tribunal: member inference template sets a Gateway-owned field")

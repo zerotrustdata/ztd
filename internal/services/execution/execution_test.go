@@ -57,6 +57,25 @@ func TestExecutionService_ExecuteCommand(t *testing.T) {
 		assert.Greater(t, result.DurationSeconds, 0.0)
 	})
 
+	t.Run("argv form passes shell metacharacters literally", func(t *testing.T) {
+		t.Parallel()
+		req := &models.ExecutionRequestPayload{
+			ExecutionID:    "test-req-argv-literal",
+			CaseID:         "test-case-argv-literal",
+			Command:        "echo",
+			Args:           []string{"a|b", "$LITERAL", "RUNNER~1"},
+			TimeoutSeconds: 5,
+			RequestedBy:    "test-user",
+		}
+
+		result, err := svc.ExecuteCommand(context.Background(), req)
+
+		require.NoError(t, err)
+		assert.Equal(t, operatorv1.ExecutionStatus_EXECUTION_STATUS_COMPLETED, result.Status)
+		assert.Zero(t, result.ReturnCode, "stderr: %s", result.Stderr)
+		assert.Equal(t, "a|b $LITERAL RUNNER~1\n", result.Stdout)
+	})
+
 	t.Run("command with non-zero exit code", func(t *testing.T) {
 		t.Parallel()
 		// Use shell execution to get proper exit code handling

@@ -175,7 +175,7 @@ func TestEvalCmd_ContainsExpectedGroups(t *testing.T) {
 	cmd := evalCmdWithConfig(deps)
 
 	expected := []string{
-		"backup", "campaigns", "conformance", "export", "formations", "gates", "import", "missions", "models", "query", "quickstart", "restore", "rollout", "runs", "suites",
+		"backup", "campaigns", "conformance", "export", "formations", "gates", "import", "jobs", "missions", "models", "query", "quickstart", "restore", "rollout", "runs", "suites",
 	}
 	var actual []string
 	for _, subcmd := range cmd.Commands() {

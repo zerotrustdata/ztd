@@ -295,6 +295,21 @@ func (es *ExecutionService) executeCommandInternal(ctx context.Context, execCtx 
 		fullCommand = strings.TrimSpace(request.Command + " " + strings.Join(request.Args, " "))
 		useShell = true
 	case len(request.Args) > 0:
+		if strings.TrimSpace(request.Command) == "" {
+			return fmt.Errorf("execution: command validation: %w", constants.ErrEmptyCommand)
+		}
+		// An explicit argv request names an executable and literal arguments, so
+		// path or argument characters (~, \, $, ^, spaces) must not trigger shell
+		// wrapping or whitespace splitting. On Windows, fall back to PowerShell
+		// only when the command is not an executable on PATH (cmdlet or alias).
+		if platformFamily == shellFamilyPowerShell {
+			if _, err := exec.LookPath(request.Command); err != nil {
+				useShell = true
+			}
+		}
+		if !useShell {
+			argv = append([]string{request.Command}, request.Args...)
+		}
 		fullCommand = request.Command + " " + strings.Join(request.Args, " ")
 	default:
 		fullCommand = request.Command

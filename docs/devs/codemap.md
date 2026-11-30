@@ -223,7 +223,7 @@ Live group inventory: `./ztd --help`. Group placement: `INV-CLI-01`. Name except
 | `tui` | `tuicmd` | `internal/cli/cmd/tui/` | | Tactical Governance Console. |
 | `version` | `version` | `internal/cli/cmd/version/` | | Build metadata. Optional FIPS module status is `./ztd version --help`. |
 | `compliance` | `compliancecmd` | `internal/cli/cmd/compliance/` | `compliances` | `ksi`, `ksi-history`, `overlay`, `release-evidence`, `release-prepare`, `evidence`, `evidence-graph`, and `report`. |
-| `eval` | `eval` | `internal/cli/cmd/eval/` | | `models`, `campaigns`, `runs`, `missions`, `rollout`, `formations`, `gates`, `conformance`, `suites`, `query`, `backup`, `restore`, and `quickstart`. Also constructs `public restore`. |
+| `eval` | `eval` | `internal/cli/cmd/eval/` | | `models`, `campaigns`, `runs`, `missions`, `rollout`, `jobs`, `formations`, `gates`, `conformance`, `suites`, `query`, `backup`, `restore`, and `quickstart`. Also constructs `public restore`. |
 
 Files at `internal/cli/cmd/` root own the root command, CLI renewal lifecycle wiring, and root and shared dependency tests. Factory-error tests reside beside the group they cover (`factory_error_<group>_test.go`). Factory rule is `INV-FS-08`.
 

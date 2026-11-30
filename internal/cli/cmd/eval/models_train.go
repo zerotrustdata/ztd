@@ -8,11 +8,13 @@
 package eval
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -23,6 +25,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/pkg/ssh"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation"
+	"github.com/zerotrustdata/ztd/internal/services/fs"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 )
 
@@ -117,6 +120,11 @@ func runModelsTrainCmd(cmd *cobra.Command, deps nativeEvalDeps, modelID string, 
 	if err != nil {
 		return err
 	}
+	if variant.GetProviderClass() == constants.InferenceProviderLlamaCpp {
+		if keyFile := resolveManagedLlamaCppAPIKeyFile(cmd.Context(), fileSvc); keyFile != "" {
+			providerArgs = append(providerArgs, "--llamacpp-api-key-file", keyFile)
+		}
+	}
 	trainer := filepath.Join(cfg.ProjectRoot, constants.EvaluationLoRATrainerRelPath)
 	if _, err := os.Stat(trainer); err != nil {
 		return fmt.Errorf("evaluation: models train: %w: %s: %w", constants.ErrEvaluationTrainerUnavailable, trainer, err)
@@ -163,13 +171,38 @@ func runModelsTrainCmd(cmd *cobra.Command, deps nativeEvalDeps, modelID string, 
 		return err
 	}
 
-	if err := runTrainer(cmd, cfg.ProjectRoot, argv); err != nil {
+	if err := runTrainer(cmd, cfg.ProjectRoot, argv, cmd.ErrOrStderr()); err != nil {
 		return err
 	}
 	if jsonOut {
 		return output.WriteJSON(out, report)
 	}
 	return writeTrainNextSteps(out, set)
+}
+
+// resolveManagedLlamaCppAPIKeyFile returns the absolute path to an active
+// managed llama-server router's api-key file under .ztd/tmp/llama-server-*, if
+// present.
+func resolveManagedLlamaCppAPIKeyFile(ctx context.Context, fileSvc fs.RuntimeFileService) string {
+	if fileSvc == nil {
+		return ""
+	}
+	entries, err := fileSvc.ReadDir(ctx, constants.TmpDirname)
+	if err != nil {
+		return ""
+	}
+	prefix := strings.TrimSuffix(constants.LlamaCppServerScratchPattern, "*")
+	for _, entry := range entries {
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), prefix) {
+			continue
+		}
+		keyRel := path.Join(constants.TmpDirname, entry.Name(), constants.LlamaCppServerKeyFilename)
+		exists, err := fileSvc.FileExists(ctx, keyRel)
+		if err == nil && exists {
+			return fileSvc.Resolve(keyRel)
+		}
+	}
+	return ""
 }
 
 func validateTrainFlags(flags *trainCLIFlags) error {
@@ -225,12 +258,16 @@ func trainerArgv(uv, trainer string, providerArgs []string, set *evaluation.Trai
 }
 
 // runTrainer runs the trainer from the project root. Its progress goes to
-// stderr so stdout stays the command's report.
-func runTrainer(cmd *cobra.Command, projectRoot string, argv []string) error {
+// logWriter (typically stderr, optionally teed to a log file) so stdout stays
+// the command's report.
+func runTrainer(cmd *cobra.Command, projectRoot string, argv []string, logWriter io.Writer) error {
+	if logWriter == nil {
+		logWriter = cmd.ErrOrStderr()
+	}
 	trainCmd := exec.CommandContext(cmd.Context(), argv[0], argv[1:]...)
 	trainCmd.Dir = projectRoot
-	trainCmd.Stdout = cmd.ErrOrStderr()
-	trainCmd.Stderr = cmd.ErrOrStderr()
+	trainCmd.Stdout = logWriter
+	trainCmd.Stderr = logWriter
 	if err := trainCmd.Run(); err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {

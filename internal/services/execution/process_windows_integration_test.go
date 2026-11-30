@@ -13,10 +13,12 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,10 +26,29 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/windows"
 
+	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
+
+func powerShellSingleQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+}
+
+func copyTestExecutable(t *testing.T, src, dst string) {
+	t.Helper()
+	in, err := os.Open(src)
+	require.NoError(t, err)
+	defer func() { _ = in.Close() }()
+
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, constants.PermFileExecutable)
+	require.NoError(t, err)
+	_, copyErr := io.Copy(out, in)
+	closeErr := out.Close()
+	require.NoError(t, copyErr)
+	require.NoError(t, closeErr)
+}
 
 func TestExecutionService_WindowsCommandHasNoConsole(t *testing.T) {
 	const probeEnv = "ZTD_EXECUTION_CONSOLE_PROBE"
@@ -40,22 +61,46 @@ func TestExecutionService_WindowsCommandHasNoConsole(t *testing.T) {
 
 	bin, err := os.Executable()
 	require.NoError(t, err)
-	bin = filepath.ToSlash(bin)
+	slashBin := filepath.ToSlash(bin)
+
+	tildeDir := filepath.Join(testutil.TempDir(t), "RUNNER~1 path")
+	require.NoError(t, os.MkdirAll(tildeDir, constants.PermDirPrivate))
+	tildeBin := filepath.Join(tildeDir, filepath.Base(bin))
+	copyTestExecutable(t, bin, tildeBin)
+
 	svc := NewExecutionService(testutil.NewTestConfig(t), testutil.NewTestLogger())
-	for _, tc := range []struct{ name, command string }{
-		{"direct", bin},
-		{"shell", "echo console-probe && " + strconv.Quote(bin)},
+	t.Cleanup(svc.Stop)
+	for _, tc := range []struct {
+		name    string
+		command string
+		args    []string
+	}{
+		{
+			name:    "direct",
+			command: slashBin,
+			args:    []string{"-test.run=^TestExecutionService_WindowsCommandHasNoConsole$"},
+		},
+		{
+			name:    "direct_tilde_and_space_path",
+			command: tildeBin,
+			args:    []string{"-test.run=^TestExecutionService_WindowsCommandHasNoConsole$"},
+		},
+		{
+			name:    "shell",
+			command: fmt.Sprintf("Write-Output 'console-probe'; & %s '-test.run=^TestExecutionService_WindowsCommandHasNoConsole$'", powerShellSingleQuote(slashBin)),
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			result, err := svc.ExecuteCommand(context.Background(), &models.ExecutionRequestPayload{
 				ExecutionID:    "windows-console-probe-" + tc.name,
 				Command:        tc.command,
-				Args:           []string{"-test.run=TestExecutionService_WindowsCommandHasNoConsole"},
+				Args:           tc.args,
 				Environment:    map[string]string{probeEnv: "1"},
 				TimeoutSeconds: 10,
 			})
 			require.NoError(t, err)
 			require.Equal(t, operatorv1.ExecutionStatus_EXECUTION_STATUS_COMPLETED, result.Status, "%s", result.Stderr)
+			require.Zero(t, result.ReturnCode, "stderr: %s", result.Stderr)
 			assert.Contains(t, result.Stdout, "command completed without a console")
 		})
 	}
@@ -92,6 +137,7 @@ func TestExecutionService_WindowsCancelKillsProcessTree(t *testing.T) {
 
 	dir := testutil.TempDir(t)
 	svc := NewExecutionService(testutil.NewTestConfig(t), testutil.NewTestLogger())
+	t.Cleanup(svc.Stop)
 	const executionID = "windows-cancel-tree"
 	done := make(chan *models.ExecutionResult, 1)
 	go func() {

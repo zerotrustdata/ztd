@@ -97,6 +97,14 @@ func TestEvalCmdWithConfig_FileSvcFactoryError(t *testing.T) {
 		{name: "rollout run", args: []string{"rollout", "run"}},
 		{name: "rollout resume", args: []string{"rollout", "resume"}},
 
+		// jobs
+		{name: "jobs create", args: []string{"jobs", "create", "nightly", "qwen3:4b", "--data", "bundle"}},
+		{name: "jobs list", args: []string{"jobs", "list"}},
+		{name: "jobs show", args: []string{"jobs", "show", "nightly"}},
+		{name: "jobs delete", args: []string{"jobs", "delete", "nightly"}},
+		{name: "jobs run", args: []string{"jobs", "run", "nightly"}},
+		{name: "jobs resume", args: []string{"jobs", "resume", "nightly"}},
+
 		// gates
 		{name: "gates inference", args: []string{"gates", "inference", "--model", "qwen3:4b"}},
 		{name: "gates probe", args: []string{"gates", "probe", "qwen3:4b", "--prompt", "hi"}},

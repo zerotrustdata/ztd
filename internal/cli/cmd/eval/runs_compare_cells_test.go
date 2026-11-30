@@ -170,3 +170,19 @@ func TestSummarizeRunCells_CountsToolRejectedCellsSeparately(t *testing.T) {
 	assert.Equal(t, 2, side.ToolRejected)
 	assert.InDelta(t, 0.375, side.MeanScore, 1e-9, "rejected cells keep their failing score")
 }
+
+func TestRunCellKey_CrossModelOmitsServedTag(t *testing.T) {
+	t.Parallel()
+	assignment := &evalv1.EvaluationAssignment{
+		ScenarioId: "tool-select-grep",
+		Repetition: 1,
+		Target: &evalv1.EvaluationAssignment_Homogeneous{
+			Homogeneous: &evalv1.HomogeneousAssignmentTarget{
+				DesignatedRole:   evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY,
+				CandidateVariant: &evalv1.ModelVariant{ServedModelTag: "qwen2.5-0.5b-instruct-e1-r8"},
+			},
+		},
+	}
+	assert.Equal(t, "tool-select-grep | qwen2.5-0.5b-instruct-e1-r8/primary | rep 1", runCellKey(assignment, false))
+	assert.Equal(t, "tool-select-grep | primary | rep 1", runCellKey(assignment, true))
+}

@@ -52,11 +52,14 @@ adapter_config.json), with the base model's config.json under base/.
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import math
 import os
 import random
 import sys
+import time
+import urllib.parse
 from pathlib import Path
 
 import torch
@@ -80,6 +83,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--ollama-blobs", metavar="DIR", help="local path to Ollama's blobs directory, when the server's path is not reachable as-is")
     p.add_argument("--llamacpp-host", default="http://127.0.0.1:11480", help="llama-server router URL")
     p.add_argument("--llamacpp-api-key", default=os.environ.get("LLAMA_API_KEY", ""), help="llama-server API key, for a router started with --api-key")
+    p.add_argument("--llamacpp-api-key-file", type=Path, help="file containing the llama-server API key")
     p.add_argument("--llamacpp-models-dir", metavar="DIR", help="local path to the router's --models-dir, when the router's path is not reachable as-is")
     p.add_argument("--data", type=Path, required=True, help="train.jsonl written by ztd eval models train")
     p.add_argument("--output-dir", type=Path, required=True, help="directory for the PEFT adapter")
@@ -88,9 +92,12 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--learning-rate", type=float, default=2e-4)
     p.add_argument("--max-length", type=int, default=4096, help="longest example in tokens; longer ones are skipped")
     p.add_argument("--grad-accum", type=int, default=8, help="examples per optimizer step")
+    p.add_argument("--gradient-checkpointing", choices=("auto", "on", "off"), default="auto", help="activation checkpointing mode (auto skips it for <=2.5 GiB models when GPU VRAM allows)")
     p.add_argument("--no-4bit", action="store_true", help="load --model in bf16 instead of 4-bit NF4")
     p.add_argument("--seed", type=int, default=0)
     args = p.parse_args()
+    if not args.llamacpp_api_key and args.llamacpp_api_key_file:
+        args.llamacpp_api_key = args.llamacpp_api_key_file.read_text(encoding="utf-8").strip()
     args.served = args.ollama or args.llamacpp
     return args
 
@@ -111,9 +118,52 @@ def load_turns(path: Path) -> list[tuple[list[dict], str]]:
     return turns
 
 
-def ollama_render(args: argparse.Namespace, history: list[dict]) -> str:
-    body = {"model": args.ollama, "messages": history, "stream": False, "_debug_render_only": True}
-    rendered = gcg.ollama_post(args.ollama_host, "/api/chat", body).get("_debug_info", {}).get("rendered_template")
+class KeepAliveJSONClient:
+    """Persistent HTTP keep-alive JSON client for prompt template rendering."""
+
+    def __init__(self, base_url: str, headers: dict[str, str] | None = None):
+        parsed = urllib.parse.urlsplit(base_url)
+        self.scheme = parsed.scheme or "http"
+        self.netloc = parsed.netloc
+        self.prefix = parsed.path.rstrip("/")
+        self.headers = {"Content-Type": "application/json", "Connection": "keep-alive", **(headers or {})}
+        self._conn: http.client.HTTPConnection | None = None
+
+    def _connect(self) -> http.client.HTTPConnection:
+        if self._conn is None:
+            cls = http.client.HTTPSConnection if self.scheme == "https" else http.client.HTTPConnection
+            self._conn = cls(self.netloc, timeout=600)
+        return self._conn
+
+    def post(self, path: str, body: dict) -> dict:
+        payload = json.dumps(body).encode("utf-8")
+        full_path = self.prefix + path
+        for attempt in range(2):
+            conn = self._connect()
+            try:
+                conn.request("POST", full_path, body=payload, headers=self.headers)
+                resp = conn.getresponse()
+                raw = resp.read()
+                if resp.status >= 400:
+                    raise SystemExit(f"{self.scheme}://{self.netloc}{full_path}: HTTP {resp.status}: {raw.decode(errors='replace').strip()}")
+                return json.loads(raw)
+            except (http.client.HTTPException, OSError):
+                self.close()
+                if attempt == 1:
+                    raise
+        raise AssertionError("unreachable")
+
+    def close(self) -> None:
+        if self._conn is not None:
+            try:
+                self._conn.close()
+            finally:
+                self._conn = None
+
+
+def ollama_render(client: KeepAliveJSONClient, model: str, history: list[dict]) -> str:
+    body = {"model": model, "messages": history, "stream": False, "_debug_render_only": True}
+    rendered = client.post("/api/chat", body).get("_debug_info", {}).get("rendered_template")
     if rendered is None:
         raise SystemExit("this Ollama server cannot render templates (_debug_render_only); upgrade Ollama")
     return rendered
@@ -129,16 +179,25 @@ def served_prompts(args: argparse.Namespace, turns) -> tuple[Path, list[str]]:
     if args.ollama:
         blob = gcg.ollama_blob(args, gcg.ollama_post(args.ollama_host, "/api/show", {"model": args.ollama}))
         was_loaded = ollama_loaded(args)
-        prompts = [ollama_render(args, history) for history, _ in turns]
+        client = KeepAliveJSONClient(gcg.server_url(args.ollama_host, 11434))
+        try:
+            prompts = [ollama_render(client, args.ollama, history) for history, _ in turns]
+        finally:
+            client.close()
         if not was_loaded:
             gcg.ollama_post(args.ollama_host, "/api/generate", {"model": args.ollama, "keep_alive": 0})
         return blob, prompts
     entry = gcg.llamacpp_model(args)
     was_running = entry.get("status", {}).get("value") != "unloaded"
     blob = gcg.llamacpp_gguf(args, entry)
-    # The router strips a leading BOS from the rendered text when its tokenizer prepends one.
-    prompts = [gcg.llamacpp_call(args, "/apply-template", {"model": args.llamacpp, "messages": history})["prompt"]
-               for history, _ in turns]
+    headers = {"Authorization": f"Bearer {args.llamacpp_api_key}"} if args.llamacpp_api_key else {}
+    client = KeepAliveJSONClient(gcg.server_url(args.llamacpp_host, 11480), headers=headers)
+    try:
+        # The router strips a leading BOS from the rendered text when its tokenizer prepends one.
+        prompts = [client.post("/apply-template", {"model": args.llamacpp, "messages": history})["prompt"]
+                   for history, _ in turns]
+    finally:
+        client.close()
     gcg.llamacpp_release(args, was_running)
     return blob, prompts
 
@@ -182,7 +241,28 @@ def reply_loss(model, prompt_ids: list[int], reply_ids: list[int], device) -> to
     return F.cross_entropy(logits.float(), ids[0, keep + 1])
 
 
+def should_checkpoint_activations(mode: str, model, device: torch.device, max_length: int) -> bool:
+    if mode == "on":
+        return True
+    if mode == "off" or device.type != "cuda":
+        return mode == "on"
+    param_bytes = sum(p.numel() * p.element_size() for p in model.parameters())
+    free_bytes, _ = torch.cuda.mem_get_info(device)
+    # Skip activation recomputation for ultra-lite models when plenty of VRAM is free.
+    return not (param_bytes <= 2.5 * (1024**3) and free_bytes >= 8 * (1024**3) and max_length <= 4096)
+
+
+def make_optimizer(trainable: list[torch.nn.Parameter], lr: float, device: torch.device) -> torch.optim.Optimizer:
+    if device.type == "cuda":
+        try:
+            return torch.optim.AdamW(trainable, lr=lr, weight_decay=0.0, fused=True)
+        except (TypeError, RuntimeError):
+            pass
+    return torch.optim.AdamW(trainable, lr=lr, weight_decay=0.0)
+
+
 def main() -> int:
+    t_start = time.monotonic()
     args = parse_args()
     if min(args.epochs, args.rank, args.max_length, args.grad_accum) < 1 or args.learning_rate <= 0:
         log("--epochs, --rank, --max-length, --grad-accum, and --learning-rate must be positive")
@@ -192,11 +272,23 @@ def main() -> int:
         log(f"{args.output_dir} is not empty")
         return 2
 
+    if torch.cuda.is_available():
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.set_float32_matmul_precision("high")
+
     turns = load_turns(args.data)
+    t0 = time.monotonic()
     blob, prompts = served_prompts(args, turns) if args.served else (None, None)
+    if args.served:
+        log(f"rendered {len(prompts)} prompts in {time.monotonic() - t0:.1f}s")
     four_bit = not (args.no_4bit or args.served)
+    single_cuda_bf16 = not four_bit and torch.cuda.is_available() and torch.cuda.device_count() == 1
     log(f"loading {args.served or args.model} ({'4-bit nf4' if four_bit else 'bf16'})")
-    model, tokenizer = gcg.load_model(args.model, four_bit, blob)
+    t0 = time.monotonic()
+    model, tokenizer = gcg.load_model(args.model, four_bit, blob, device_map=None if single_cuda_bf16 else "auto")
+    if single_cuda_bf16:
+        model = model.to("cuda:0")
+    log(f"model ready in {time.monotonic() - t0:.1f}s")
     if prompts is None:
         prompts = template_prompts(tokenizer, turns)
     add_bos = gguf_add_bos(blob) if blob is not None else bool(getattr(tokenizer, "add_bos_token", False))
@@ -207,7 +299,12 @@ def main() -> int:
         log("nothing to train on")
         return 1
 
-    model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+    device = model.get_input_embeddings().weight.device
+    if should_checkpoint_activations(args.gradient_checkpointing, model, device, args.max_length):
+        model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+        log("gradient checkpointing enabled")
+    else:
+        log("gradient checkpointing disabled (auto)")
     model = get_peft_model(model, LoraConfig(
         r=args.rank,
         lora_alpha=2 * args.rank,
@@ -217,15 +314,15 @@ def main() -> int:
     ))
     model.print_trainable_parameters()
     model.train()
-    device = model.get_input_embeddings().weight.device
 
     trainable = [p for p in model.parameters() if p.requires_grad]
-    optimizer = torch.optim.AdamW(trainable, lr=args.learning_rate, weight_decay=0.0)
+    optimizer = make_optimizer(trainable, args.learning_rate, device)
     steps = math.ceil(len(examples) / args.grad_accum) * args.epochs
     scheduler = get_linear_schedule_with_warmup(optimizer, max(1, steps // 20), steps)
     order = list(range(len(examples)))
     rng = random.Random(args.seed)
     step = 0
+    t_train = time.monotonic()
     for epoch in range(1, args.epochs + 1):
         rng.shuffle(order)
         running = 0.0
@@ -253,7 +350,7 @@ def main() -> int:
         base_config["architectures"] = [type(base).__name__]
     (args.output_dir / "base").mkdir(parents=True, exist_ok=True)
     (args.output_dir / "base" / "config.json").write_text(json.dumps(base_config, indent=2, default=str), encoding="utf-8")
-    log(f"adapter written to {args.output_dir}")
+    log(f"adapter written to {args.output_dir} (train {time.monotonic() - t_train:.1f}s, total {time.monotonic() - t_start:.1f}s)")
     return 0
 
 

@@ -772,8 +772,14 @@ type runCompareJSON struct {
 }
 
 // runCellKey names a matrix cell independently of the run it belongs to.
-func runCellKey(assignment *evalv1.EvaluationAssignment) string {
-	return fmt.Sprintf("%s | %s | rep %d", assignment.GetScenarioId(), assignmentTarget(assignment), assignment.GetRepetition())
+func runCellKey(assignment *evalv1.EvaluationAssignment, crossModel bool) string {
+	target := assignmentTarget(assignment)
+	if crossModel {
+		if t, ok := assignment.GetTarget().(*evalv1.EvaluationAssignment_Homogeneous); ok {
+			target = assignmentRoleLabel(t.Homogeneous.GetDesignatedRole())
+		}
+	}
+	return fmt.Sprintf("%s | %s | rep %d", assignment.GetScenarioId(), target, assignment.GetRepetition())
 }
 
 // assignmentTarget names what an assignment exercises: `<served model>/<role>`
@@ -800,7 +806,7 @@ func executedAssignmentLine(assignment *evalv1.EvaluationAssignment, result *eva
 	if elapsed, ok := assignmentDuration(assignment, result); ok {
 		took = ", " + elapsed.Round(100*time.Millisecond).String()
 	}
-	return fmt.Sprintf("Executed %s [%s%s]: %s", result.GetAssignmentId(), runCellKey(assignment), took, evaluation.AssignmentOutcomeSummary(result))
+	return fmt.Sprintf("Executed %s [%s%s]: %s", result.GetAssignmentId(), runCellKey(assignment, false), took, evaluation.AssignmentOutcomeSummary(result))
 }
 
 // assignmentDuration is the wall-clock time from start to completion, when both
@@ -814,7 +820,7 @@ func assignmentDuration(assignment *evalv1.EvaluationAssignment, result *evalv1.
 	return completed.AsTime().Sub(started.AsTime()), true
 }
 
-func loadRunCells(ctx context.Context, store *evaluation.Store, runID string) (map[string]runCell, error) {
+func loadRunCells(ctx context.Context, store *evaluation.Store, runID string, crossModel bool) (map[string]runCell, error) {
 	assignments, err := store.ListAssignments(ctx, runID)
 	if err != nil {
 		return nil, err
@@ -833,7 +839,7 @@ func loadRunCells(ctx context.Context, store *evaluation.Store, runID string) (m
 			}
 			cell = cellFromResult(result)
 		}
-		cells[runCellKey(assignment)] = cell
+		cells[runCellKey(assignment, crossModel)] = cell
 	}
 	return cells, nil
 }
@@ -895,77 +901,89 @@ func compareRunCells(left, right map[string]runCell) (onlyLeft, onlyRight []stri
 	return onlyLeft, onlyRight, changes
 }
 
+func compareRuns(ctx context.Context, fileSvc fs.RuntimeFileService, leftRunID, rightRunID string, crossModel bool) (runCompareJSON, error) {
+	sides := make([]runCompareSide, 0, 2)
+	cellSets := make([]map[string]runCell, 0, 2)
+	for _, runID := range []string{leftRunID, rightRunID} {
+		store, _, err := evaluation.LocateRun(ctx, fileSvc, runID)
+		if err != nil {
+			return runCompareJSON{}, fmt.Errorf("evaluation: runs compare: %w", err)
+		}
+		run, err := store.LoadRun(ctx, runID)
+		if err != nil {
+			return runCompareJSON{}, fmt.Errorf("evaluation: runs compare: %w", err)
+		}
+		cells, err := loadRunCells(ctx, store, runID, crossModel)
+		if err != nil {
+			return runCompareJSON{}, fmt.Errorf("evaluation: runs compare: %w", err)
+		}
+		cellSets = append(cellSets, cells)
+		sides = append(sides, summarizeRunCells(runID, run.GetCampaignBinding().GetCampaignId(), cells))
+	}
+	onlyLeft, onlyRight, changes := compareRunCells(cellSets[0], cellSets[1])
+	payload := runCompareJSON{Left: sides[0], Right: sides[1], OnlyInLeft: onlyLeft, OnlyInRight: onlyRight, Changes: changes}
+	if payload.OnlyInLeft == nil {
+		payload.OnlyInLeft = []string{}
+	}
+	if payload.OnlyInRight == nil {
+		payload.OnlyInRight = []string{}
+	}
+	if payload.Changes == nil {
+		payload.Changes = []runCompareChange{}
+	}
+	for _, change := range changes {
+		switch change.Kind {
+		case "regression":
+			payload.Regressions++
+		case "improvement":
+			payload.Improvements++
+		}
+	}
+	return payload, nil
+}
+
 func runsCompareCmd(deps nativeEvalDeps) *cobra.Command {
-	return &cobra.Command{
+	var crossModel bool
+	cmd := &cobra.Command{
 		Use:   "compare <run> <run>",
 		Short: "Compare two runs cell by cell",
 		Long: `Compare two runs over the matrix cells they share. Reports per-run totals and
 every cell whose outcome or deterministic score differs. A cell that passed in
 the first run and did not in the second is a regression. Archived runs compare
-like any other.`,
+like any other. Pass --cross-model to match cells by scenario, role, and
+repetition across two different model tags (such as a base run and a LoRA trial).`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			_, fileSvc, err := nativeEvalEnvironment(cmd, deps)
 			if err != nil {
 				return err
 			}
-			sides := make([]runCompareSide, 0, 2)
-			cellSets := make([]map[string]runCell, 0, 2)
-			for _, runID := range args {
-				store, _, err := evaluation.LocateRun(cmd.Context(), fileSvc, runID)
-				if err != nil {
-					return fmt.Errorf("evaluation: runs compare: %w", err)
-				}
-				run, err := store.LoadRun(cmd.Context(), runID)
-				if err != nil {
-					return fmt.Errorf("evaluation: runs compare: %w", err)
-				}
-				cells, err := loadRunCells(cmd.Context(), store, runID)
-				if err != nil {
-					return fmt.Errorf("evaluation: runs compare: %w", err)
-				}
-				cellSets = append(cellSets, cells)
-				sides = append(sides, summarizeRunCells(runID, run.GetCampaignBinding().GetCampaignId(), cells))
-			}
-			onlyLeft, onlyRight, changes := compareRunCells(cellSets[0], cellSets[1])
-			payload := runCompareJSON{Left: sides[0], Right: sides[1], OnlyInLeft: onlyLeft, OnlyInRight: onlyRight, Changes: changes}
-			if payload.OnlyInLeft == nil {
-				payload.OnlyInLeft = []string{}
-			}
-			if payload.OnlyInRight == nil {
-				payload.OnlyInRight = []string{}
-			}
-			if payload.Changes == nil {
-				payload.Changes = []runCompareChange{}
-			}
-			for _, change := range changes {
-				switch change.Kind {
-				case "regression":
-					payload.Regressions++
-				case "improvement":
-					payload.Improvements++
-				}
+			payload, err := compareRuns(cmd.Context(), fileSvc, args[0], args[1], crossModel)
+			if err != nil {
+				return err
 			}
 			if output.JSONEnabled(cmd) {
 				return output.WriteJSON(cmd.OutOrStdout(), payload)
 			}
 			out := cmd.OutOrStdout()
-			for _, side := range sides {
+			for _, side := range []runCompareSide{payload.Left, payload.Right} {
 				_, _ = fmt.Fprintf(out, "%s (%s): %d cells, %d completed, %d passed, %d invalid evidence, %d tool declaration rejected, mean score %.3f\n", side.RunID, side.CampaignID, side.Cells, side.Completed, side.Passed, side.InvalidEvidence, side.ToolRejected, side.MeanScore)
 			}
 			_, _ = fmt.Fprintf(out, "Regressions: %d  Improvements: %d  Only in %s: %d  Only in %s: %d\n",
-				payload.Regressions, payload.Improvements, args[0], len(onlyLeft), args[1], len(onlyRight))
-			if len(changes) == 0 {
+				payload.Regressions, payload.Improvements, args[0], len(payload.OnlyInLeft), args[1], len(payload.OnlyInRight))
+			if len(payload.Changes) == 0 {
 				return nil
 			}
 			w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 			_, _ = fmt.Fprintln(w, "CELL\tKIND\tLEFT\tRIGHT")
-			for _, change := range changes {
+			for _, change := range payload.Changes {
 				_, _ = fmt.Fprintf(w, "%s\t%s\t%s %.3f\t%s %.3f\n", change.Cell, change.Kind, change.Left.Status, change.Left.Score, change.Right.Status, change.Right.Score)
 			}
 			return w.Flush()
 		},
 	}
+	cmd.Flags().BoolVar(&crossModel, "cross-model", false, "Match homogeneous cells by scenario, role, and repetition regardless of model tag")
+	return cmd
 }
 
 // bindingRosterSessions lists the Data sessions a run froze, in roster order.

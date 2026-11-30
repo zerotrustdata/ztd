@@ -753,6 +753,7 @@ const (
 	EvaluationBenchmarkManifestFilename           = "sources.json"
 	EvaluationRunsDirname                         = "runs"
 	EvaluationRolloutsDirname                     = "rollouts"
+	EvaluationTrainingJobsDirname                 = "training-jobs"
 	EvaluationArchiveDirname                      = "archive"
 	EvaluationArchiveManifestSuffix               = ".archive.json"
 	EvaluationRunLeaseFilename                    = "lease.json"
@@ -763,6 +764,7 @@ const (
 	EvaluationSuitesPath                          = EvaluationDataPath + "/" + EvaluationSuitesDirname
 	EvaluationRunsPath                            = EvaluationDataPath + "/" + EvaluationRunsDirname
 	EvaluationRolloutsPath                        = EvaluationDataPath + "/" + EvaluationRolloutsDirname
+	EvaluationTrainingJobsPath                    = EvaluationDataPath + "/" + EvaluationTrainingJobsDirname
 	EvaluationArchivePath                         = EvaluationDataPath + "/" + EvaluationArchiveDirname
 	EvaluationArchiveCampaignsPath                = EvaluationArchivePath + "/" + EvaluationCampaignsDirname
 	EvaluationArchiveRunsPath                     = EvaluationArchivePath + "/" + EvaluationRunsDirname
@@ -780,6 +782,8 @@ const (
 	EvaluationBackupLockRelPath                   = EvaluationDirname + "/" + EvaluationBackupLockFilename
 	EvaluationRolloutQueueLockFilename            = "rollout-queue.lock"
 	EvaluationRolloutQueueLockRelPath             = EvaluationDirname + "/" + EvaluationRolloutQueueLockFilename
+	EvaluationTrainingJobsLockFilename            = "training-jobs.lock"
+	EvaluationTrainingJobsLockRelPath             = EvaluationDirname + "/" + EvaluationTrainingJobsLockFilename
 	EvaluationModelInventoryPath                  = EvaluationDirname + "/model-inventory.json"
 	EvaluationInitCampaignQueuePath               = EvaluationDirname + "/init-campaign-queue.json"
 	EvaluationCampaignExportDirname               = "export"

@@ -121,8 +121,10 @@ def parse_args() -> argparse.Namespace:
     return args
 
 
-def load_model(name: str, four_bit: bool, gguf: Path | None = None):
-    kwargs = {"device_map": "auto", "dtype": torch.bfloat16}
+def load_model(name: str, four_bit: bool, gguf: Path | None = None, device_map: str | dict | None = "auto"):
+    kwargs = {"dtype": torch.bfloat16}
+    if device_map is not None:
+        kwargs["device_map"] = device_map
     tok_kwargs = {}
     if gguf is not None:
         # Unpack the GGUF blocks into dense weights so gradients flow through plain PyTorch layers;

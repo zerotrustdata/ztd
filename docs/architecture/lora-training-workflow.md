@@ -187,11 +187,20 @@ Record the run ID as `TRIAL_RUN`.
 ### 9. Compare
 
 ```bash
-./ztd eval runs compare "$BASE_RUN" "$TRIAL_RUN"
+./ztd eval runs compare "$BASE_RUN" "$TRIAL_RUN" --cross-model
 ./ztd eval runs verify "$TRIAL_RUN" --require-observation --require-provenance
 ```
 
-`runs compare` reports per-run totals and each shared cell whose outcome or deterministic score differs; a cell that passed in `BASE_RUN` and not in `TRIAL_RUN` is a regression.
+`runs compare --cross-model` matches cells by `(scenario, role, rep)` across two different model tags, reporting per-run totals and each shared cell whose outcome or deterministic score differs; a cell that passed in `BASE_RUN` and not in `TRIAL_RUN` is a regression.
+
+To run the whole loop (`baseline` → per-cell `train` → `merge` → `freeze` → `eval` → `compare`) sequentially as a persisted, resumable job:
+
+```bash
+./ztd eval jobs create <name> "$BASE" --data "$DATA" --epochs 1,2 --ranks 8,16 --suite full-suite --judge "$JUDGE"
+./ztd eval jobs run <name>
+./ztd eval jobs resume <name>
+./ztd eval jobs show <name>
+```
 
 ### Matrix and run log
 
