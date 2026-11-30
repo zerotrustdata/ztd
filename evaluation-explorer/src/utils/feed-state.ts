@@ -46,7 +46,7 @@ export type FeedConnectionState =
   | 'offline'
   | 'error';
 
-/** Transport state of the public feed poll. */
+/** Transport state of the evaluation feed poll. */
 export type StreamConnectionState =
   | 'disconnected'
   | 'connecting'
@@ -102,7 +102,7 @@ export function classifyStreamConnection(
     return {
       label: 'Offline',
       tone: 'warn',
-      description: 'The public mirror is unreachable. Last accepted data remains visible.',
+      description: 'The evaluation feed is unreachable. Last accepted data remains visible.',
     };
   }
   switch (streamConnection) {
@@ -110,31 +110,31 @@ export function classifyStreamConnection(
       return {
         label: 'Live',
         tone: 'ok',
-        description: 'Updating from the public feed.',
+        description: 'Updating from the evaluation feed.',
       };
     case 'connecting':
       return {
         label: 'Connecting',
         tone: 'warn',
-        description: 'Checking the public feed.',
+        description: 'Checking the evaluation feed.',
       };
     case 'reconnecting':
       return {
         label: 'Reconnecting',
         tone: 'warn',
-        description: 'The public feed is retrying after a failed check.',
+        description: 'The evaluation feed is retrying after a failed check.',
       };
     case 'disconnected':
       return feedConnection === 'connecting' || feedConnection === 'live'
         ? {
             label: 'Connecting',
             tone: 'warn',
-            description: 'Checking the public feed.',
+            description: 'Checking the evaluation feed.',
           }
         : {
             label: 'Offline',
             tone: 'warn',
-            description: 'The public feed has not been checked yet.',
+            description: 'The evaluation feed has not been checked yet.',
           };
   }
 }
@@ -156,9 +156,9 @@ export function classifyFreshness(freshness: FreshnessState | 'unknown'): {
     case 'safety_stopped':
       return { label: 'Safety stopped', tone: 'critical', description: 'The feed was stopped for a safety reason.' };
     case 'source_offline':
-      return { label: 'Offline', tone: 'critical', description: 'The mirror source is unreachable.' };
+      return { label: 'Offline', tone: 'critical', description: 'The feed source is unreachable.' };
     case 'unknown':
-      return { label: 'Connecting', tone: 'warn', description: 'Connecting to the public mirror.' };
+      return { label: 'Connecting', tone: 'warn', description: 'Connecting to the evaluation feed.' };
   }
 }
 
@@ -240,7 +240,7 @@ export function emptyStateReason(
   if (connection === 'offline' || connection === 'error') {
     return {
       kind: 'feed-offline',
-      message: 'The public mirror is unreachable. Last accepted data remains visible below.',
+      message: 'The evaluation feed is unreachable. Last accepted data remains visible below.',
     };
   }
   if (!hasRecords) {

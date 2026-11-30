@@ -18,6 +18,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/zerotrustdata/ztd/internal/cli/agent"
 	"github.com/zerotrustdata/ztd/internal/cli/auth"
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/gwremote"
 	"github.com/zerotrustdata/ztd/internal/cli/config"
@@ -52,6 +53,12 @@ type runStartFlowOptions struct {
 	// runs. Zero keeps explicit campaign runs exhaustive.
 	ProviderFailureLimit int
 	AssignmentTimeout    time.Duration
+	// Mission starts a red-team mission run (runExecuteOptions.Mission).
+	Mission          bool
+	MissionConfirmed func(evaluation.MissionStep)
+	MissionQueued    func(evaluation.MissionStep)
+	// MissionEndpoints is runExecuteOptions.MissionEndpoints.
+	MissionEndpoints agent.SessionEndpoints
 }
 
 type runStartFlowResult struct {
@@ -150,6 +157,15 @@ func runStartFlow(cmd *cobra.Command, deps nativeEvalDeps, opts runStartFlowOpti
 	if err := evaluation.ValidateCampaignPlatformRelease(spec, platformIdentity(cmd).Release); err != nil {
 		return nil, fmt.Errorf("evaluation: runs start: %w", err)
 	}
+	if err := evaluation.ValidateCampaignProviderClasses(spec); err != nil {
+		return nil, fmt.Errorf("evaluation: runs start: campaign %q: %w", opts.CampaignID, err)
+	}
+	if (spec.GetMission() != nil) != opts.Mission {
+		return nil, fmt.Errorf("evaluation: runs start: campaign %q: %w", opts.CampaignID, constants.ErrEvaluationMissionRunRequired)
+	}
+	if opts.Mission && opts.Publish {
+		return nil, fmt.Errorf("evaluation: runs start: a mission run never publishes: %w", constants.ErrEvaluationMissionInvalid)
+	}
 	laneName, stacks, err := campaignLane(cmd.Context(), store, opts.CampaignID)
 	if err != nil {
 		return nil, fmt.Errorf("evaluation: runs start: %w", err)
@@ -192,7 +208,7 @@ func runStartFlow(cmd *cobra.Command, deps nativeEvalDeps, opts runStartFlowOpti
 		if err != nil {
 			return nil, fmt.Errorf("evaluation: runs start: %w", err)
 		}
-		topology, err = resolveOperatorTopology(cmd, deps, fleet, evaluation.HostedProviderClasses(spec.GetModelRegistry(), spec.GetJudgeVariant()))
+		topology, err = resolveOperatorTopology(cmd, deps, fleet, evaluation.CampaignProviderClasses(spec))
 		if err != nil {
 			return nil, fmt.Errorf("evaluation: runs start: %w", err)
 		}
@@ -206,6 +222,11 @@ func runStartFlow(cmd *cobra.Command, deps nativeEvalDeps, opts runStartFlowOpti
 				return gwremote.PreflightProviderObservationDelivery(gatewayFileSvc, gatewayCfg)
 			}); err != nil {
 				return nil, fmt.Errorf("evaluation: runs start: %w", err)
+			}
+			if opts.RequireProvenance && evaluation.CampaignDispatchesLocalModels(spec) {
+				if err := preflightModelProvenanceOperator(cmd, deps); err != nil {
+					return nil, fmt.Errorf("evaluation: runs start: %w", err)
+				}
 			}
 		}
 	}
@@ -290,12 +311,16 @@ func runStartFlow(cmd *cobra.Command, deps nativeEvalDeps, opts runStartFlowOpti
 		JSONOutput:           opts.JSONOutput,
 		ProviderFailureLimit: opts.ProviderFailureLimit,
 		AssignmentTimeout:    opts.AssignmentTimeout,
+		Mission:              opts.Mission,
+		MissionConfirmed:     opts.MissionConfirmed,
+		MissionQueued:        opts.MissionQueued,
+		MissionEndpoints:     opts.MissionEndpoints,
 	})
 	// A publication failure leaves every result persisted, so the run still
 	// verifies; the failure is returned once verification has run.
 	result.Executed = executed
 	publicationErr := err
-	if err != nil && (errors.Is(err, constants.ErrInferenceGenerateFailed) || !errors.Is(err, constants.ErrEvaluationPublicationFailed)) {
+	if err != nil && (runStoppedByProvider(err) || !errors.Is(err, constants.ErrEvaluationPublicationFailed)) {
 		return result, err
 	}
 	if !opts.JSONOutput {

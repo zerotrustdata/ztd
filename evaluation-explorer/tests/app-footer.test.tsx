@@ -28,7 +28,7 @@ describe('AppFooter', () => {
     expect(screen.getByRole('link', { name: /Pointer/ })).toHaveAttribute('href', 'https://mirror.example/pointer.json');
     expect(screen.getByRole('link', { name: /Schema/ })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Methodology' })).toHaveAttribute('href', '/methodology');
-    expect(screen.getByRole('link', { name: 'Sponsors' })).toHaveAttribute('href', '/sponsors');
+    expect(screen.getByRole('link', { name: 'Datasets' })).toHaveAttribute('href', '/datasets');
     expect(screen.queryByRole('link', { name: /Proof head/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /History/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Bootstrap/ })).not.toBeInTheDocument();
@@ -39,7 +39,7 @@ describe('AppFooter', () => {
   it('links the eval GPU as a sponsored Amazon affiliate link with its disclosure', () => {
     render(<MemoryRouter><AppFooter /></MemoryRouter>);
     const link = screen.getByRole('link', { name: 'NVIDIA GeForce RTX 4070 Ti SUPER (16 GB)' });
-    expect(link).toHaveAttribute('href', 'https://link.amazon/B09GW9aoP');
+    expect(link).toHaveAttribute('href', 'https://link.amazon/B01aypzUc');
     expect(link).toHaveAttribute('rel', 'sponsored noopener noreferrer');
     expect(link).toHaveAttribute('target', '_blank');
     expect(link).toHaveAttribute('title', expect.stringMatching(/As an Amazon Associate I earn from qualifying purchases/i));

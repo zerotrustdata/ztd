@@ -43,7 +43,7 @@ func (fs *localFS) WriteFile(ctx context.Context, relPath string, data []byte, m
 		return fmt.Errorf("%w: %w", constants.ErrDirCreateFailed, err)
 	}
 
-	tmpFile, err := os.CreateTemp(dir, ".ztd-tmp-*")
+	tmpFile, err := os.CreateTemp(dir, constants.AtomicWriteTempPrefix+"*")
 	if err != nil {
 		if errors.Is(err, os.ErrPermission) {
 			return fmt.Errorf("%w: %w (%s)", constants.ErrFileWriteFailed, err, runtimeWriteFailureHint(dir))

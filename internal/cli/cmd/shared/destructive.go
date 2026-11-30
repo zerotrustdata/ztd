@@ -126,6 +126,13 @@ func DefaultEvalBackupDir(cfg *config.Config) string {
 	return filepath.Join(cfg.ProjectRoot, filepath.FromSlash(constants.EvaluationBackupDefaultDir))
 }
 
+// DefaultEvalExportDir is where evaluation export bundles go unless --output
+// says otherwise: eval/exports under the project root, outside the .ztd/
+// runtime tree.
+func DefaultEvalExportDir(cfg *config.Config) string {
+	return filepath.Join(cfg.ProjectRoot, filepath.FromSlash(constants.EvaluationExportDefaultDir))
+}
+
 // EvalEvidenceBackup returns the standard pre-clean backup: a snapshot of host
 // evaluation evidence in the default backup directory, skipped when the
 // evidence is identical to the newest existing snapshot. fileSvcFactory must

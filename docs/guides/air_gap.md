@@ -92,7 +92,7 @@ The Gateway exposes two network-facing ports. Both bind to `127.0.0.1` by defaul
 - **HTTP port 8080**: Health checks, initial bootstrap, CA bundle discovery, token-scoped CLI recovery, enrollment, and binary downloads.
 - **HTTPS port 8443**: Authenticated APIs, embedded browser console, WebAuthn ceremonies, governance envelopes, MCP/A2A ingress, WebSocket pub/sub, SSE, and audit services.
 
-The `--public-spectator` flag (default `true`) also starts loopback listeners for the public mirror and evaluation explorer: `127.0.0.1:8081` (authenticated ingest), `127.0.0.1:8082` (anonymous reads), and `127.0.0.1:5173` (explorer); pass `--public-spectator=false` to disable them. Private ingest stays loopback-only; `--public-spectator-allow-container-bind` lets the public read and explorer listeners bind `0.0.0.0` in a container or direct VM deployment.
+The `--eval-explorer` flag (default `true`) starts the loopback feed listeners: `127.0.0.1:8081` (authenticated ingest), `127.0.0.1:8082` (anonymous reads, bound only when `--public-spectator` is true), and `127.0.0.1:5173` (explorer); pass `--eval-explorer=false` to start none of them. `--public-spectator=false` binds no `127.0.0.1:8082` listener and starts no bucket publisher, while the feed store, private ingest, publisher, and explorer listener still run. Private ingest stays loopback-only; `--public-spectator-allow-container-bind` lets the public read and explorer listeners bind `0.0.0.0` in a container or direct VM deployment.
 
 The Operator connects outbound to ports 8080 and 8443 and exposes no inbound ports. All communication between Gateway, Operator, and CLI stays within the air-gapped network perimeter.
 

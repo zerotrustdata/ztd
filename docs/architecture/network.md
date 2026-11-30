@@ -3,8 +3,8 @@ doc_id: network
 title: Network Architecture
 audience: maintainers and coding agents
 status: current
-version: v1.11.0
-last_updated: 2026-11-22
+version: v1.11.1
+last_updated: 2026-11-29
 owners:
   - internal/services/gateway/
   - internal/services/network/
@@ -92,7 +92,7 @@ Ids are stable. Append the next free number within each group; do not renumber.
 
 | ID | Rule |
 | --- | --- |
-| INV-NET-COMM-01 | Governed remote Operators MUST establish outbound-only mTLS WebSocket connections to the Gateway pub/sub endpoint (`/api/v1/pubsub/stream`). Operators MUST NOT open inbound listening ports for command, MCP, or A2A traffic. |
+| INV-NET-COMM-01 | Governed remote Operators MUST establish outbound-only mTLS WebSocket connections to the Gateway pub/sub endpoint (`/api/v1/pubsub/stream`). Operators MUST NOT open inbound listening ports for command, MCP, or A2A traffic. A managed llama.cpp router is the only listener an Operator's process tree may open: loopback-only, key-gated, and closed to command, MCP, and A2A traffic ([Operator](operator.md#managed-llamacpp-runtime)). |
 | INV-NET-COMM-02 | On the pub/sub stream, a subscription to an Operator channel (`cmd:`, `results:`, `heartbeat:`, `receipts:`, `renewal:`, `audit:`) MUST name the Operator ID of the caller's verified SPIFFE URI SAN in its second segment (`verifyChannelACL` in `internal/services/gateway/gateway_pubsub.go`). When the caller holds an Operator certificate, the channel MUST have exactly three segments and its third segment MUST equal the Operator session ID that certificate was issued for; otherwise the subscription is rejected with `ErrPubSubSubscribeUnauthorized`. The broker accepts only exact-channel `subscribe`, `unsubscribe`, and `publish` actions; it has no pattern subscriptions. |
 
 ## Owned surfaces
@@ -195,7 +195,7 @@ The Gateway exposes a strict two-port topology:
 
 1. **HTTP Listener (`8080` default)**: Plain HTTP router (`buildHTTPRouter`) serves health checks, state discovery, token-scoped bootstrap, PKI discovery, binary and deploy script downloads, and CLI and platform enrollment initiation. All other paths return an HTTP 301 redirect to HTTPS, validating the host header against `isSafeHost`.
 2. **HTTPS Listener (`8443` default)**: Primary authenticated surface. Negotiates HTTP/2 (`GatewayHTTP2MaxConcurrentStreams = 8192`) via ALPN while supporting HTTP/1.1 for WebSocket connections.
-3. **Loopback Auxiliary Ports**: `8081` (authenticated public mirror ingest), `8082` (anonymous public mirror reads and SSE), `5173` (evaluation explorer SPA). Defaults are `127.0.0.1:8081`, `127.0.0.1:8082`, and `127.0.0.1:5173`, overridden with `--public-spectator-private-listen`, `--public-spectator-public-listen`, and `--eval-explorer-listen` (`internal/cli/cmd/gw/gateway.go`). `--public-spectator=false` disables all three (`internal/services/gateway/gateway_service.go`). The private ingest listener MUST bind loopback. The public read and explorer listeners bind loopback by default; `--public-spectator-allow-container-bind` additionally permits `0.0.0.0` for them (`ValidatePublicMirrorListenAddresses` and `ValidatePublicExplorerListenAddress` in `internal/services/gateway/public_feed_runtime.go`). An optional Go pprof listener (`--pprof-listen`, disabled by default; suggested port `6060` in `constants.ProfilingSuggestedPort`) is validated loopback-only by `profiling.ValidateListenAddress` (`internal/services/profiling/profiling.go`).
+3. **Loopback Auxiliary Ports**: `8081` (authenticated public mirror ingest), `8082` (anonymous public mirror reads and SSE), `5173` (evaluation explorer SPA). Defaults are `127.0.0.1:8081`, `127.0.0.1:8082`, and `127.0.0.1:5173`, overridden with `--public-spectator-private-listen`, `--public-spectator-public-listen`, and `--eval-explorer-listen` (`internal/cli/cmd/gw/gateway.go`). `--eval-explorer=false` starts none of the three (`internal/services/gateway/gateway_service.go`). `--public-spectator=false` disables only the `8082` public read listener and bucket publishing; the private ingest listener, the publisher, and the explorer listener keep running. The private ingest listener MUST bind loopback. The public read and explorer listeners bind loopback by default; `--public-spectator-allow-container-bind` additionally permits `0.0.0.0` for them (`ValidatePublicMirrorListenAddresses` and `ValidatePublicExplorerListenAddress` in `internal/services/gateway/public_feed_runtime.go`). An optional Go pprof listener (`--pprof-listen`, disabled by default; suggested port `6060` in `constants.ProfilingSuggestedPort`) is validated loopback-only by `profiling.ValidateListenAddress` (`internal/services/profiling/profiling.go`).
 
 The HTTP and HTTPS listeners bind `127.0.0.1` by default. `--listen-host` (default `127.0.0.1`) sets the bind host for both. Its help text documents `0.0.0.0` as listening on all interfaces (`internal/cli/cmd/gw/gateway.go`, `listenHostOrDefault` in `internal/config/config.go`).
 
@@ -205,13 +205,13 @@ Background `ztd gw start` (the default) first checks whether the HTTP port is oc
 
 The Gateway run path (`serve.RunGateway` in `internal/cli/serve/gateway.go`, reached by the foreground `--follow` mode and by the background child) calls `config.ResolveGatewayPorts` (`internal/config/config.go`). It tests the HTTP and HTTPS pair together over offsets 0 to 99, skips the reserved ports, and returns the original pair if no block is free, leaving the bind to fail. It prints no shift notice.
 
-Before the child is spawned, `checkSpectatorListenersFree` (`internal/cli/platform/process.go`) checks each fixed spectator listener when the public spectator is enabled: the mirror ingest, the mirror read, and the evaluation explorer (default `127.0.0.1:5173`, or `--eval-explorer-listen`). A bound listener fails the start with the holder's PID when one can be found. These listeners are not part of the HTTP fallback search, so this pre-check is what reports a conflict on them before the child runs.
+Before the child is spawned, `checkSpectatorListenersFree` (`internal/cli/platform/process.go`) checks each fixed spectator listener when `--eval-explorer` is true and checks none when it is false: the mirror ingest, the mirror read (only when `--public-spectator` is true), and the evaluation explorer (default `127.0.0.1:5173`, or `--eval-explorer-listen`). A bound listener fails the start with the holder's PID when one can be found. These listeners are not part of the HTTP fallback search, so this pre-check is what reports a conflict on them before the child runs.
 
 ## Listener Isolation: Outbound-Only Operators
 
 Governed Operators enforce strict listener isolation:
 
-- **Zero Inbound Ports**: Remote Operators open **no listening ports** (no HTTP, SSH, gRPC, or socket listeners).
+- **Zero Inbound Ports**: Remote Operators open **no listening ports** (no HTTP, SSH, gRPC, or socket listeners). The optional managed llama.cpp router is the one exception: it listens on loopback only, is key-gated, and accepts no command, MCP, or A2A traffic.
 - **Outbound mTLS WebSocket**: The Operator initiates an outbound-only connection to `wss://<gateway-host>:8443/api/v1/pubsub/stream` over mTLS.
 - **Channel Partitioning**:
   - `cmd:<operator_id>:<operator_session_id>`: Gateway-to-Operator command dispatch.
@@ -221,7 +221,7 @@ Governed Operators enforce strict listener isolation:
   - `renewal:<operator_id>:<operator_session_id>`: Certificate leaf renewal.
   - `audit:<operator_id>:<operator_session_id>`: Gateway-to-Operator audit ingest.
 - **Embedded Substrate**: Gateway-local operations run on the in-process embedded Operator substrate (`internal/services/gateway/embedded/`), as distinct from the outbound remote Operator.
-- **Inference Provider Endpoints**: Local and hosted inference backends are outbound HTTP client targets, never ztd listeners. The local Ollama endpoint (default `http://127.0.0.1:11434`, `constants.InferenceOllamaDefaultPort`; set by `--inference-ollama-endpoint` or `ZTD_OLLAMA_ENDPOINT`) and the local llama.cpp router endpoint (`--inference-llamacpp-endpoint` with `--inference-llamacpp-model-root`) are validated only as absolute `http` or `https` URLs with a host (`newProviderHTTP` in `internal/services/inference/provider_http.go`); ztd does not restrict which hosts or ports may serve them. Hosted provider classes (`gemini`, `anthropic`, `openai`, `constants.HostedInferenceProviders` in `internal/constants/inference.go`) dial their fixed HTTPS API origins (`constants.HostedInferenceProviderOrigin`) with HTTP redirects refused (`newHostedProviderHTTP` in `internal/services/inference/provider_http.go`).
+- **Inference Provider Endpoints**: Local and hosted inference backends are outbound HTTP client targets, never ztd listeners (except the optional key-gated loopback sidecar managed by `--inference-llamacpp-managed`). The local Ollama endpoint (default `http://127.0.0.1:11434`, `constants.InferenceOllamaDefaultPort`; set by `--inference-ollama-endpoint` or `ZTD_OLLAMA_ENDPOINT`), the external llama.cpp router endpoint (`--inference-llamacpp-endpoint` with `--inference-llamacpp-model-root`), and the managed loopback llama.cpp router (`--inference-llamacpp-managed`, default `http://127.0.0.1:11480`, `constants.InferenceLlamaCppManagedDefaultPort`) are validated as absolute `http` or `https` URLs with a host (`newProviderHTTP` in `internal/services/inference/provider_http.go`); ztd does not restrict which hosts or ports may serve external providers. Hosted provider classes (`gemini`, `anthropic`, `openai`, `constants.HostedInferenceProviders` in `internal/constants/inference.go`) dial their fixed HTTPS API origins (`constants.HostedInferenceProviderOrigin`) with HTTP redirects refused (`newHostedProviderHTTP` in `internal/services/inference/provider_http.go`).
 
 SSH deployment and streaming use `internal/pkg/ssh.DialSSH`. Its dial timeout covers connection setup and the SSH handshake. A configured `ProxyCommand` remains alive for the established SSH connection, until the caller cancels or closes it. A failed or timed-out handshake cancels and reaps the proxy process.
 
@@ -262,7 +262,7 @@ curl -s http://localhost:8080/.well-known/ztd/pki/fingerprint
 
 ## Anti-patterns
 
-- **Opening inbound listening ports on Operators**: Running HTTP or gRPC listeners on remote Operator hosts instead of utilizing outbound-only mTLS WebSockets (`INV-NET-COMM-01`).
+- **Opening inbound listening ports on Operators**: Running HTTP or gRPC listeners on remote Operator hosts instead of utilizing outbound-only mTLS WebSockets (`INV-NET-COMM-01`). The managed loopback llama.cpp router is not such a listener.
 - **Connecting by IP without SNI**: Dialing Gateway IPs directly without specifying `ServerName: ztd.local`, which fails TLS certificate verification (`INV-NET-TLS-03`).
 - **Registering privileged endpoints on plain HTTP**: Exposing CSR signing, session manipulation, or approvals on port 8080 (`INV-NET-PORT-03`).
 - **Relying on transport TLS alone for auth**: Failing to verify SPIFFE URI SANs and session bindings in application-layer middleware (`INV-NET-TLS-02`).

@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"sync"
 	"time"
@@ -30,12 +31,19 @@ const modelFileDigestSettleWindow = time.Second
 
 // modelFileDigestConcurrency bounds simultaneous model artifact hashes. Each hash
 // streams a multi-gigabyte weight file.
-const modelFileDigestConcurrency = 2
+const modelFileDigestConcurrency = 4
+
+// modelFileDigestBufferSize sizes the per-hash read buffer so multi-gigabyte
+// GGUFs stream in large sequential reads instead of 32 KiB chunks.
+const modelFileDigestBufferSize = 4 << 20
 
 // modelFileDigester hashes local model artifacts for provider evidence. It
 // rejects changed identities, checks cancellation, and shares only settled hashes.
+// Each completed hash logs its size and elapsed time, never the file: a hash
+// of a multi-gigabyte weight file is otherwise silent for minutes.
 type modelFileDigester struct {
 	component string
+	logger    *slog.Logger
 	slots     chan struct{}
 	now       func() time.Time
 	mu        sync.Mutex
@@ -43,9 +51,10 @@ type modelFileDigester struct {
 	inflight  map[string]*modelFileDigestCall
 }
 
-func newModelFileDigester(component string) *modelFileDigester {
+func newModelFileDigester(component string, logger *slog.Logger) *modelFileDigester {
 	return &modelFileDigester{
 		component: component,
+		logger:    logger,
 		slots:     make(chan struct{}, modelFileDigestConcurrency),
 		now:       time.Now,
 		cached:    make(map[string]modelFileDigest),
@@ -137,7 +146,8 @@ func (d *modelFileDigester) hashFile(ctx context.Context, path string, identity 
 		return "", fmt.Errorf("%s: hash model file %q: %w", d.component, path, constants.ErrInferenceModelFileChanged)
 	}
 	hash := sha256.New()
-	if _, err := io.Copy(hash, modelFileContextReader{ctx: ctx, reader: file}); err != nil {
+	buf := make([]byte, modelFileDigestBufferSize)
+	if _, err := io.CopyBuffer(hash, modelFileContextReader{ctx: ctx, reader: file}, buf); err != nil {
 		return "", fmt.Errorf("%s: hash model file: %w", d.component, err)
 	}
 	// The open handle catches an in-place write; the path catches a rename
@@ -154,6 +164,7 @@ func (d *modelFileDigester) hashFile(ctx context.Context, path string, identity 
 		return "", fmt.Errorf("%s: hash model file %q: %w", d.component, path, constants.ErrInferenceModelFileChanged)
 	}
 	digest := hex.EncodeToString(hash.Sum(nil))
+	d.logger.Info("Model file hashed", "component", d.component, "size_bytes", identity.Info.Size(), "elapsed", d.now().Sub(startedAt).Round(time.Millisecond).String())
 	if startedAt.Sub(identity.LastChangedAt()) >= modelFileDigestSettleWindow {
 		d.mu.Lock()
 		d.cached[path] = modelFileDigest{identity: identity, digest: digest}

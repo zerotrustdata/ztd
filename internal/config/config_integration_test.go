@@ -77,3 +77,15 @@ func TestLoadGateway_NeverProbesPorts(t *testing.T) {
 	assert.Equal(t, basePort, cfg.Gateway.HTTPPort)
 	assert.Equal(t, basePort+10, cfg.Gateway.HTTPSPort)
 }
+
+// The embedded Operator's managed llama-server router owns its default port,
+// so the Gateway's HTTP/HTTPS fallback walk never lands on it.
+func TestResolveGatewayPorts_SkipsManagedLlamaCppPort(t *testing.T) {
+	managed := constants.InferenceLlamaCppManagedDefaultPort
+	for _, start := range [][2]int{{managed, managed + 1}, {managed - 1, managed}} {
+		h, s := ResolveGatewayPorts(start[0], start[1])
+		assert.NotEqual(t, managed, h)
+		assert.NotEqual(t, managed, s)
+		assert.Equal(t, s, h+1)
+	}
+}

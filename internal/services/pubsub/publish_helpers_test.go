@@ -233,6 +233,7 @@ func modelMaintenanceFailureCases() map[string]struct {
 		"release":   {constants.Event.Operator.OllamaModelRelease.Requested, constants.Event.Operator.OllamaModelRelease.Completed, constants.Event.Operator.OllamaModelRelease.Failed, func() failedModelResult { return &operatorv1.OllamaModelReleaseResult{} }},
 		"pull":      {constants.Event.Operator.OllamaModelPull.Requested, constants.Event.Operator.OllamaModelPull.Completed, constants.Event.Operator.OllamaModelPull.Failed, func() failedModelResult { return &operatorv1.OllamaModelPullResult{} }},
 		"copy":      {constants.Event.Operator.OllamaModelCopy.Requested, constants.Event.Operator.OllamaModelCopy.Completed, constants.Event.Operator.OllamaModelCopy.Failed, func() failedModelResult { return &operatorv1.OllamaModelCopyResult{} }},
+		"stage":     {constants.Event.Operator.LlamaCppModelStage.Requested, constants.Event.Operator.LlamaCppModelStage.Completed, constants.Event.Operator.LlamaCppModelStage.Failed, func() failedModelResult { return &operatorv1.LlamaCppModelStageResult{} }},
 	}
 }
 

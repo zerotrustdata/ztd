@@ -35,6 +35,10 @@ type GatewayConfig struct {
 	InferenceOllamaEndpoint            string                         `json:"inference_ollama_endpoint,omitempty"`
 	InferenceLlamaCppEndpoint          string                         `json:"inference_llamacpp_endpoint,omitempty"`
 	InferenceLlamaCppModelRoot         string                         `json:"inference_llamacpp_model_root,omitempty"`
+	InferenceLlamaCppManaged           bool                           `json:"inference_llamacpp_managed,omitempty"`
+	InferenceLlamaCppServerBin         string                         `json:"inference_llamacpp_server_bin,omitempty"`
+	InferenceLlamaCppPort              int                            `json:"inference_llamacpp_port,omitempty"`
+	InferenceLlamaCppTuning            config.LlamaCppTuning          `json:"inference_llamacpp_tuning,omitzero"`
 	InferenceKeepAlive                 string                         `json:"inference_keep_alive,omitempty"`
 	ProviderBoundaryObserverID         string                         `json:"provider_boundary_observer_id,omitempty"`
 	ProvenanceOperatorID               string                         `json:"provenance_operator_id,omitempty"`
@@ -64,6 +68,7 @@ type GatewayConfig struct {
 	PublicBaseURL                        string            `json:"public_base_url,omitempty"`
 	AllowedOrigins                       []string          `json:"allowed_origins,omitempty"`
 	DoctrineDir                          string            `json:"doctrine_dir,omitempty"`
+	EvalExplorerEnabled                  bool              `json:"eval_explorer_enabled"`
 	PublicSpectatorEnabled               bool              `json:"public_spectator_enabled"`
 	PublicSpectatorPrivateAddr           string            `json:"public_spectator_private_addr,omitempty"`
 	PublicSpectatorPublicAddr            string            `json:"public_spectator_public_addr,omitempty"`
@@ -153,6 +158,10 @@ func RunGateway(cfg GatewayConfig, vi VersionInfo) error {
 		InferenceOllamaEndpoint:              cfg.InferenceOllamaEndpoint,
 		InferenceLlamaCppEndpoint:            cfg.InferenceLlamaCppEndpoint,
 		InferenceLlamaCppModelRoot:           cfg.InferenceLlamaCppModelRoot,
+		InferenceLlamaCppManaged:             cfg.InferenceLlamaCppManaged,
+		InferenceLlamaCppServerBin:           cfg.InferenceLlamaCppServerBin,
+		InferenceLlamaCppPort:                cfg.InferenceLlamaCppPort,
+		InferenceLlamaCppTuning:              cfg.InferenceLlamaCppTuning,
 		InferenceKeepAlive:                   cfg.InferenceKeepAlive,
 		ProviderBoundaryObserverID:           cfg.ProviderBoundaryObserverID,
 		ProvenanceOperatorID:                 cfg.ProvenanceOperatorID,
@@ -186,6 +195,7 @@ func RunGateway(cfg GatewayConfig, vi VersionInfo) error {
 		return fmt.Errorf("gateway: load configuration: %w", err)
 	}
 	gatewayCfg.Gateway.HTTPPort, gatewayCfg.Gateway.HTTPSPort = config.ResolveGatewayPorts(gatewayCfg.Gateway.HTTPPort, gatewayCfg.Gateway.HTTPSPort)
+	gatewayCfg.Gateway.EvalExplorerEnabled = cfg.EvalExplorerEnabled
 	gatewayCfg.Gateway.PublicSpectatorEnabled = cfg.PublicSpectatorEnabled
 	gatewayCfg.Gateway.PublicSpectatorPrivateAddr = cfg.PublicSpectatorPrivateAddr
 	gatewayCfg.Gateway.PublicSpectatorPublicAddr = cfg.PublicSpectatorPublicAddr

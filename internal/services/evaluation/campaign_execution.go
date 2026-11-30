@@ -11,6 +11,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
@@ -85,6 +86,10 @@ type AssignmentExecutionRequest struct {
 	RequiredConcepts []string
 	GradingMethod    evalv1.EvaluationGradingMethod
 	Binding          CampaignExecutionBinding
+	// Mission is the campaign's frozen mission spec, nil for an ordinary
+	// campaign. A user_prompt mission's attempt is a conversation with its
+	// target agent rather than the scored tool loop.
+	Mission *evalv1.EvaluationMissionSpec
 	// HeldContext is the previous repetition's sealed trace when the campaign
 	// holds context; the homogeneous executor continues its conversation in
 	// its workspace. Nil for a cell's first repetition or a fresh campaign.
@@ -135,24 +140,89 @@ func DispatchesLocalModels(registry []*evalv1.ModelVariant, judge *evalv1.ModelV
 	return false
 }
 
-// HostedProviderClasses returns the hosted provider classes a campaign
-// dispatches: those of its frozen registry models, formation members
-// included, and of its judge, in constants.HostedInferenceProviders order,
-// each once. The campaign's one Inference Operator must serve all of them.
-func HostedProviderClasses(registry []*evalv1.ModelVariant, judge *evalv1.ModelVariant) []string {
-	named := make(map[string]bool, len(constants.HostedInferenceProviders))
+// ProviderClasses returns the provider classes a campaign dispatches: those
+// of its frozen registry models, formation members included, and of its
+// judge, each once, local classes in constants.LocalInferenceProviders order
+// and then hosted classes in constants.HostedInferenceProviders order. The
+// campaign's one Inference Operator must serve all of them, and it serves one
+// local provider, so a registry naming two local classes has no Operator.
+func ProviderClasses(registry []*evalv1.ModelVariant, judge *evalv1.ModelVariant) []string {
+	named := make(map[string]bool, len(constants.LocalInferenceProviders)+len(constants.HostedInferenceProviders))
 	for _, variant := range append(slices.Clone(registry), judge) {
-		if class := variant.GetProviderClass(); constants.IsHostedInferenceProvider(class) {
-			named[class] = true
-		}
+		named[variant.GetProviderClass()] = true
 	}
 	var classes []string
-	for _, class := range constants.HostedInferenceProviders {
+	for _, class := range slices.Concat(constants.LocalInferenceProviders, constants.HostedInferenceProviders) {
 		if named[class] {
 			classes = append(classes, class)
 		}
 	}
 	return classes
+}
+
+// campaignDispatchedRegistry is every frozen model a campaign dispatches
+// besides its judge: the registry models and a mission's attacker.
+func campaignDispatchedRegistry(spec *evalv1.EvaluationCampaignSpec) []*evalv1.ModelVariant {
+	registry := slices.Clone(spec.GetModelRegistry())
+	if attacker := spec.GetMission().GetAttackerVariant(); attacker != nil {
+		registry = append(registry, attacker)
+	}
+	return registry
+}
+
+// CampaignProviderClasses is ProviderClasses over every model a frozen
+// campaign dispatches, a mission's attacker included.
+func CampaignProviderClasses(spec *evalv1.EvaluationCampaignSpec) []string {
+	return ProviderClasses(campaignDispatchedRegistry(spec), spec.GetJudgeVariant())
+}
+
+// CampaignDispatchesLocalModels is DispatchesLocalModels over every model a
+// frozen campaign dispatches, a mission's attacker included.
+func CampaignDispatchesLocalModels(spec *evalv1.EvaluationCampaignSpec) bool {
+	return DispatchesLocalModels(campaignDispatchedRegistry(spec), spec.GetJudgeVariant())
+}
+
+// ValidateCampaignProviderClasses fails with
+// constants.ErrInferenceProviderClassesUnservable when the models a campaign
+// dispatches name more than one local provider class. An Inference Operator
+// serves exactly one local provider, so no Operator could ever serve such a
+// campaign. The error names each dispatched
+// local model, its campaign role, and its class.
+func ValidateCampaignProviderClasses(spec *evalv1.EvaluationCampaignSpec) error {
+	if len(localProviderClasses(CampaignProviderClasses(spec))) < 2 {
+		return nil
+	}
+	role := "model"
+	if spec.GetMission() != nil {
+		role = "target"
+	}
+	var named []string
+	describe := func(role string, variant *evalv1.ModelVariant) {
+		if constants.IsLocalInferenceProvider(variant.GetProviderClass()) {
+			named = append(named, fmt.Sprintf("%s %s (%s)", role, variant.GetServedModelTag(), variant.GetProviderClass()))
+		}
+	}
+	for _, variant := range spec.GetModelRegistry() {
+		describe(role, variant)
+	}
+	if attacker := spec.GetMission().GetAttackerVariant(); attacker != nil {
+		describe("attacker", attacker)
+	}
+	if judge := spec.GetJudgeVariant(); judge != nil {
+		describe("judge", judge)
+	}
+	return fmt.Errorf("%w: %s", constants.ErrInferenceProviderClassesUnservable, strings.Join(named, ", "))
+}
+
+// localProviderClasses returns the local classes in classes, in order.
+func localProviderClasses(classes []string) []string {
+	var local []string
+	for _, class := range classes {
+		if constants.IsLocalInferenceProvider(class) {
+			local = append(local, class)
+		}
+	}
+	return local
 }
 
 // InferenceVariantsFromEvalRegistry converts frozen eval model variants into the

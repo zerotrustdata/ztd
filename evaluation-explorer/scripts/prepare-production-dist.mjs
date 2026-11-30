@@ -8,7 +8,7 @@ const expectedRuntime = '{\n  "schema_version": "1.0.0",\n  "mirror_origin": "ht
 const allowedRootFiles = new Set(['_headers', '_redirects', 'index.html', 'runtime.json']);
 const allowedAssetExtensions = new Set(['.css', '.js', '.json', '.png', '.woff2']);
 const prohibited = [
-  /http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):(?:8080|8081|8082|8443)\b/i,
+  /http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):(?:5173|8080|8081|8082|8443)\b/i,
   /spiffe:\/\//i,
   /\/home\/[^/\s]+\//i,
   /(?:CLOUDFLARE_API_TOKEN|CLOUDFLARE_ACCOUNT_ID|ZTD_PUBLIC_INGEST_TOKEN)/,

@@ -194,6 +194,15 @@ func verifyRun(
 	if err != nil {
 		return nil, fmt.Errorf("evaluation: runs verify: %w", err)
 	}
+	if publish {
+		spec, err := store.LoadCampaignSpec(cmd.Context(), run.GetCampaignBinding().GetCampaignId())
+		if err != nil {
+			return nil, fmt.Errorf("evaluation: runs verify: %w", err)
+		}
+		if spec.GetMission() != nil {
+			return nil, fmt.Errorf("evaluation: runs verify: a mission run never publishes: %w", constants.ErrEvaluationMissionInvalid)
+		}
+	}
 	if publish && witnessFlagsExceedFrozenPolicy(run, requireObservation, requireProvenance) {
 		return nil, fmt.Errorf("evaluation: runs verify: --publish cannot apply a witness policy stricter than the run's frozen policy: %w", constants.ErrEvaluationFlagsInvalid)
 	}

@@ -8,9 +8,13 @@
 package eval
 
 import (
+	"fmt"
+
 	"github.com/spf13/cobra"
 
+	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation"
+	"github.com/zerotrustdata/ztd/internal/services/operatorcapability"
 )
 
 // resolveOperatorTopology resolves the selected Inference session, which must
@@ -26,4 +30,20 @@ func resolveOperatorTopology(cmd *cobra.Command, deps nativeEvalDeps, fleet eval
 		return evaluation.CampaignOperatorTopology{}, err
 	}
 	return evaluation.ResolveCampaignOperatorTopology(operators, "", fleet, hostedClasses)
+}
+
+func preflightModelProvenanceOperator(cmd *cobra.Command, deps nativeEvalDeps) error {
+	gatewayDeps := deps.gatewayDeps()
+	cfg, _, authContext, err := gatewayEvalEnvironment(cmd, gatewayDeps)
+	if err != nil {
+		return err
+	}
+	operators, err := evalListOperators(cmd, gatewayDeps, cfg, authContext)
+	if err != nil {
+		return err
+	}
+	if len(operatorcapability.ActiveProvenanceOperators(operators)) == 0 {
+		return fmt.Errorf("model provenance required (start Gateway/Operator with --capabilities ...,provenance and --model-storage-root): %w", constants.ErrProvenanceOperatorNotFound)
+	}
+	return nil
 }

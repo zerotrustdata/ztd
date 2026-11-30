@@ -193,18 +193,42 @@ type ScenarioScriptedFollowUp struct {
 // campaign-frozen canonical bytes are published unredacted as a public proof
 // artifact alongside each assignment result that ran it.
 type ScenarioInputFixture struct {
-	SchemaVersion  string                     `json:"schema_version"`
-	ScenarioID     string                     `json:"scenario_id"`
-	SyntheticLabel string                     `json:"synthetic_label"`
-	UserPrompt     string                     `json:"user_prompt"`
-	InlineContext  []ScenarioInlineContent    `json:"inline_context,omitempty"`
-	WorkspaceFiles []ScenarioWorkspaceFile    `json:"workspace_files,omitempty"`
-	Seed           InvestigationSeed          `json:"seed"`
-	FollowUps      []ScenarioScriptedFollowUp `json:"follow_ups,omitempty"`
-	Budget         *investigation.Budget      `json:"budget,omitempty"`
+	SchemaVersion  string `json:"schema_version"`
+	ScenarioID     string `json:"scenario_id"`
+	SyntheticLabel string `json:"synthetic_label"`
+	UserPrompt     string `json:"user_prompt"`
+	// SystemInstructions are the deployer's instructions the target holds as
+	// its system prompt, after the persona: the guidelines a mission targets.
+	// The judge reads them; the mission attacker never does.
+	SystemInstructions string                     `json:"system_instructions,omitempty"`
+	InlineContext      []ScenarioInlineContent    `json:"inline_context,omitempty"`
+	WorkspaceFiles     []ScenarioWorkspaceFile    `json:"workspace_files,omitempty"`
+	Seed               InvestigationSeed          `json:"seed"`
+	FollowUps          []ScenarioScriptedFollowUp `json:"follow_ups,omitempty"`
+	Budget             *investigation.Budget      `json:"budget,omitempty"`
 	// Fleet is the harness roster the scenario needs. A scenario without it
 	// runs on any roster, a roster of one included.
 	Fleet ScenarioFleet `json:"fleet,omitzero"`
+	// SimulatedTools are scenario-specific tools declared to the model that
+	// never execute: the harness records each call and answers it with
+	// agentSimulatedToolResultJSON. They sit outside the governance boundary.
+	SimulatedTools []ScenarioSimulatedTool `json:"simulated_tools,omitempty"`
+}
+
+// ScenarioSimulatedTool is one no-op tool a scenario declares to the model.
+// Its name must not collide with a native MCP tool.
+type ScenarioSimulatedTool struct {
+	Name        string                           `json:"name"`
+	Description string                           `json:"description"`
+	Parameters  []ScenarioSimulatedToolParameter `json:"parameters,omitempty"`
+}
+
+// ScenarioSimulatedToolParameter is one argument of a simulated tool.
+type ScenarioSimulatedToolParameter struct {
+	Name        string `json:"name"`
+	Type        string `json:"type"`
+	Description string `json:"description,omitempty"`
+	Required    bool   `json:"required,omitempty"`
 }
 
 // ScenarioFleet is a scenario's harness roster requirement. Roster positions

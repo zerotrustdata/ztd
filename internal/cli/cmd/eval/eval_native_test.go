@@ -18,6 +18,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/cli/auth"
 	"github.com/zerotrustdata/ztd/internal/cli/config"
+	"github.com/zerotrustdata/ztd/internal/services/evaluation"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	harnessclient "github.com/zerotrustdata/ztd/internal/tools/agent_harness/client"
 	harnessconfig "github.com/zerotrustdata/ztd/internal/tools/agent_harness/config"
@@ -54,9 +55,9 @@ func TestEvalCmd_ContainsProgramGroups(t *testing.T) {
 		names = append(names, child.Name())
 	}
 	assert.ElementsMatch(t, []string{
-		"backup", "campaigns", "conformance", "formations", "gates", "models", "quickstart", "restore", "rollout", "runs", "suites",
+		"backup", "campaigns", "conformance", "export", "formations", "gates", "import", "jobs", "missions", "models", "query", "quickstart", "restore", "rollout", "runs", "suites",
 	}, names)
-	assert.Len(t, names, 11)
+	assert.Len(t, names, 16)
 	assert.Empty(t, command.Aliases, "eval has no aliases")
 	for _, child := range command.Commands() {
 		assert.Empty(t, child.Aliases, "group %s must have no aliases", child.Name())
@@ -91,9 +92,10 @@ func TestEvalCmd_ContainsProgramGroups(t *testing.T) {
 	assert.ElementsMatch(t, []string{"inference", "probe"}, gatesNames)
 }
 
-func TestSuitesHelpNamesFourBuiltins(t *testing.T) {
+func TestSuitesHelpNamesEveryBuiltin(t *testing.T) {
 	cmd := suitesEvalCmd(panickingNativeEvalDeps(t))
-	for _, phrase := range []string{"default-suite", "smoke-suite", "investigations", "quickstart", "ten-scenario"} {
-		assert.Contains(t, cmd.Long, phrase)
+	for _, id := range evaluation.BuiltinSuiteIDs() {
+		assert.Contains(t, cmd.Long, id)
 	}
+	assert.Contains(t, cmd.Long, "screening subset")
 }

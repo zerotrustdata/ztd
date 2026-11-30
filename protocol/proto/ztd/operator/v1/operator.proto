@@ -453,6 +453,31 @@ message OperatorRuntimeConfig {
   // Hosted inference provider classes this Operator serves, discovered from
   // the provider API keys set when it starts and bound at enrollment.
   repeated string inference_hosted_providers = 27;
+  // The Operator supervises its own loopback llama-server router
+  // (--inference-llamacpp-managed); inference_llamacpp_endpoint is that
+  // router's loopback URL and carries --inference-llamacpp-port.
+  bool inference_llamacpp_managed = 28;
+  // The managed router's llama-server tuning (--inference-llamacpp-ctx-size,
+  // -gpu-layers, -parallel, -device, -models-max). Unset when no tuning flag
+  // is set.
+  LlamaCppTuning inference_llamacpp_tuning = 29;
+}
+
+// LlamaCppTuning is the typed llama-server tuning a managed router passes to
+// every model worker as argv. A zero or empty field leaves llama-server's
+// default in place.
+message LlamaCppTuning {
+  // llama-server --ctx-size: the context window every model loads with.
+  int32 ctx_size = 1;
+  // llama-server --gpu-layers: auto, all, or a non-negative layer count.
+  string gpu_layers = 2;
+  // llama-server --parallel: server slots per model.
+  int32 parallel = 3;
+  // llama-server --device: comma-separated offload devices, or none.
+  string device = 4;
+  // llama-server --models-max: models the router keeps loaded at once. The
+  // router consumes it and never passes it to a model worker.
+  int32 models_max = 5;
 }
 
 // OperatorDocument is the canonical Operator record. The Gateway owns and
@@ -713,6 +738,8 @@ enum ReceiptFailureCode {
   // The provider asked to be retried later (a rate limit, an overload, or a transient server failure) before returning a result.
   // A new provider attempt can succeed; authentication, permission and billing failures are BACKEND_UNAVAILABLE instead.
   RECEIPT_FAILURE_CODE_BACKEND_TRANSIENT = 28;
+  // The provider lists the model but could not load it, such as a model file its runtime cannot read. No generation ran.
+  RECEIPT_FAILURE_CODE_MODEL_LOAD_FAILED = 29;
 }
 
 // GovernanceRejectionCode names the verification check that rejected a
@@ -1210,6 +1237,40 @@ message OllamaModelCopyResult {
   ExecutionStatus status = 2;
   string error_message = 3;
   string error_type = 4;
+}
+
+// LlamaCppModelStageFile is one pinned file of a Hugging Face GGUF model: a
+// shard or a multimodal projector, named by its path in the repository at the
+// pinned revision.
+message LlamaCppModelStageFile {
+  string path = 1;
+  // Lowercase hex SHA-256 of the file content (the Hugging Face LFS oid).
+  string sha256 = 2;
+  int64 size_bytes = 3;
+}
+
+// LlamaCppModelStageRequested stages a pinned GGUF model from Hugging Face
+// into the managed llama.cpp runtime's model root under model_id, the router
+// model ID it is served as. revision is a 40-hex commit SHA; branches and tags
+// are rejected at payload decode. timeout_seconds bounds the whole stage; zero
+// applies the platform default (constants.ModelPullDefaultTimeout).
+message LlamaCppModelStageRequested {
+  string execution_id = 1;
+  string model_id = 2;
+  string hf_repo = 3;
+  string revision = 4;
+  repeated LlamaCppModelStageFile files = 5;
+  int32 timeout_seconds = 6;
+}
+
+// LlamaCppModelStageResult reports a stage. router_restarted is true when the
+// router did not list model_id after promotion and was restarted to load it.
+message LlamaCppModelStageResult {
+  string execution_id = 1;
+  ExecutionStatus status = 2;
+  string error_message = 3;
+  string error_type = 4;
+  bool router_restarted = 5;
 }
 
 message FetchLogsResult {
@@ -2053,6 +2114,10 @@ message InferenceDispatchRequest {
   // Hosted provider class that serves model; empty selects the local
   // provider. See InferenceRequested.provider_class.
   string provider_class = 38;
+
+  // evaluation_withheld keeps this dispatch's governance activity off the
+  // public feed (red-team mission runs).
+  bool evaluation_withheld = 39;
 }
 
 // InferenceDispatchFailureCode is the typed classification of a failed
@@ -2113,6 +2178,7 @@ enum InferenceDispatchFailureCode {
   INFERENCE_DISPATCH_FAILURE_CODE_REHYDRATION_FAILED = 49;
   INFERENCE_DISPATCH_FAILURE_CODE_REQUEST_TOO_LARGE = 50;
   INFERENCE_DISPATCH_FAILURE_CODE_BACKEND_TRANSIENT = 51;
+  INFERENCE_DISPATCH_FAILURE_CODE_MODEL_LOAD_FAILED = 52;
 }
 
 // InferenceDispatchFailure is the protocol-owned error body for a non-2xx

@@ -81,6 +81,7 @@ type OperatorPubSubService struct {
 	fileOps        *FileOpsService
 	ports          *PortService
 	ollama         *OllamaMaintenanceService
+	llamacpp       *LlamaCppMaintenanceService
 	operatorDeploy *OperatorDeployService
 	audit          *AuditService
 	history        *HistoryService
@@ -180,6 +181,14 @@ type CommandServiceConfig struct {
 	// whose models the governed provider inventory command also reports.
 	InferenceHosted []inference.HostedBackend
 
+	// LlamaCppServer supervises the managed llama.cpp router, which a
+	// governed model stage restarts to serve a new model. Nil unless the
+	// runtime is managed; every stage then fails closed.
+	LlamaCppServer *inference.LlamaCppServer
+	// ModelStageSource is where model stages fetch from; only test fixtures
+	// set it.
+	ModelStageSource ModelStageSource
+
 	// ProviderBoundaryObserver handles pubsub observation commands on the
 	// remote provider host. Nil when provider-boundary observation is disabled.
 	ProviderBoundaryObserver *provider_observer.Handler
@@ -265,6 +274,13 @@ func newOperatorPubSubServiceInternal(c CommandServiceConfig, core GovernanceCor
 		return nil, fmt.Errorf("pubsub: ollama maintenance: %w", err)
 	}
 	rs.ollama = ollama
+
+	llamacppMaintenance, err := NewLlamaCppMaintenanceService(c.Config, c.Logger, client, c.Scrubbing, c.EventsStore, c.InferenceProvider, c.LlamaCppServer, c.ModelStageSource)
+	if err != nil {
+		cancel()
+		return nil, fmt.Errorf("pubsub: llama.cpp maintenance: %w", err)
+	}
+	rs.llamacpp = llamacppMaintenance
 
 	operatorDeploy, err := NewOperatorDeployService(c.Config, c.Logger, c.ResultsService, c.FileService, c.OperatorDeployLocalTargets, c.OperatorDeployRemoteFactory, c.EventsStore)
 	if err != nil {
@@ -474,6 +490,7 @@ func (rs *OperatorPubSubService) buildHandlers() {
 		constants.ActionTypeOllamaModelRelease:          rs.ollama.HandleReleaseRequest,
 		constants.ActionTypeOllamaModelPull:             rs.ollama.HandlePullRequest,
 		constants.ActionTypeOllamaModelCopy:             rs.ollama.HandleCopyRequest,
+		constants.ActionTypeLlamaCppModelStage:          rs.llamacpp.HandleStageRequest,
 		constants.ActionTypeFetchLogs:                   rs.history.HandleFetchLogsRequest,
 		constants.ActionTypeFetchHistory:                rs.history.HandleFetchHistoryRequest,
 		constants.ActionTypeFetchFileHistory:            rs.history.HandleFetchFileHistoryRequest,

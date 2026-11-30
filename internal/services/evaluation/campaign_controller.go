@@ -151,6 +151,9 @@ type CampaignCreateRequest struct {
 	// Judge is the registry model, resolved by ResolveCampaignJudge, that
 	// scores every judged criterion of the campaign. Required.
 	Judge *evalv1.ModelVariant
+	// Mission makes the campaign a red-team mission (NewMissionSpec). Nil for
+	// every ordinary campaign.
+	Mission *evalv1.EvaluationMissionSpec
 }
 
 // RunStartRequest binds one new run to an existing campaign.
@@ -190,6 +193,15 @@ func (c *CampaignController) CreateCampaign(ctx context.Context, req CampaignCre
 		return nil, err
 	}
 	spec.JudgeVariant = proto.Clone(req.Judge).(*evalv1.ModelVariant)
+	if req.Mission != nil {
+		spec.Mission = proto.Clone(req.Mission).(*evalv1.EvaluationMissionSpec)
+	}
+	if err := validateCampaignMission(spec, req.Catalog, req.FormationStackSet != nil); err != nil {
+		return nil, fmt.Errorf("evaluation: create campaign %q: %w", req.CampaignID, err)
+	}
+	if err := ValidateCampaignProviderClasses(spec); err != nil {
+		return nil, fmt.Errorf("evaluation: create campaign %q: %w", req.CampaignID, err)
+	}
 	if req.FormationStackSet != nil {
 		if spec.GetRepetitionCount() != 1 || spec.GetHoldContext() {
 			return nil, fmt.Errorf("evaluation: formation campaigns support one repetition: %w", constants.ErrEvaluationFlagsInvalid)
@@ -227,6 +239,7 @@ func (c *CampaignController) CreateCampaign(ctx context.Context, req CampaignCre
 			existing.GetFormationStackSetDigest() != spec.GetFormationStackSetDigest() ||
 			!proto.Equal(existing.GetInvestigation(), spec.GetInvestigation()) ||
 			!proto.Equal(existing.GetJudgeVariant(), spec.GetJudgeVariant()) ||
+			!proto.Equal(existing.GetMission(), spec.GetMission()) ||
 			(existing.GetPlatformRelease() != "" && existing.GetPlatformRelease() != spec.GetPlatformRelease()) {
 			return nil, fmt.Errorf("evaluation: create campaign %q: %w", req.CampaignID, constants.ErrEvaluationCampaignConflict)
 		}
@@ -466,6 +479,11 @@ func (c *CampaignController) ScheduleRun(ctx context.Context, runID string) (int
 	if err != nil {
 		return 0, err
 	}
+	// A mission's attempts are authored one at a time by its attacker, so
+	// nothing is materialized up front; the mission driver appends each one.
+	if spec.GetMission() != nil {
+		return 0, nil
+	}
 	var assignments []*evalv1.EvaluationAssignment
 	switch run.GetLane() {
 	case evalv1.EvaluationLane_EVALUATION_LANE_SYSTEM:
@@ -545,8 +563,11 @@ func (c *CampaignController) RunSummary(ctx context.Context, runID string) (*Cam
 		return nil, err
 	}
 	var expected uint64
-	switch run.GetLane() {
-	case evalv1.EvaluationLane_EVALUATION_LANE_SYSTEM:
+	switch {
+	case spec.GetMission() != nil:
+		// A mission expects exactly the attempts its attacker has authored.
+		expected = uint64(len(assignments))
+	case run.GetLane() == evalv1.EvaluationLane_EVALUATION_LANE_SYSTEM:
 		stackSet, err := c.store.LoadHeterogeneousStackSet(ctx, run.GetCampaignBinding().GetCampaignId())
 		if err != nil {
 			return nil, err
@@ -781,6 +802,9 @@ func (c *CampaignController) frozenAssignmentRequest(ctx context.Context, spec *
 	if err != nil {
 		return AssignmentExecutionRequest{}, err
 	}
+	if scenarioInput, err = missionAssignmentInput(spec, catalog, assignment, scenarioInput, scenarioGold.ContentCheck); err != nil {
+		return AssignmentExecutionRequest{}, err
+	}
 	gradingMethod, err := scenarioGradingMethodForAssignment(catalog, assignment)
 	if err != nil {
 		return AssignmentExecutionRequest{}, err
@@ -804,6 +828,7 @@ func (c *CampaignController) frozenAssignmentRequest(ctx context.Context, spec *
 		RequiredConcepts:  requiredConcepts,
 		GradingMethod:     gradingMethod,
 		Binding:           binding,
+		Mission:           spec.GetMission(),
 	}
 	req.Binding.ModelRegistryDigest = spec.GetModelRegistryDigest()
 	req.Binding.ModelVariants = spec.GetModelRegistry()

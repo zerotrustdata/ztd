@@ -94,7 +94,7 @@ runtime) decides whether L2/L3 gate execution or are merely audited. L1, L4, and
   `internal/services/gateway/embedded/`.
 - **Outbound Operator**, the remote PEP — `services.ZtdoService` in `internal/services/ztdo.go`, started from
   `internal/cli/serve/operator.go`. Connects outbound-only over mTLS to `cmd:<operator_id>:<operator_session_id>`;
-  Operators expose **no inbound listeners**. `ZtdoService` must never construct `mcp.GatewayService`.
+  Operators expose **no inbound listeners** reachable off-host; the optional managed llama.cpp router is loopback-only and key-gated. `ZtdoService` must never construct `mcp.GatewayService`.
 
 ### Ingress paths into the pipeline
 

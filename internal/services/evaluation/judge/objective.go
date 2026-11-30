@@ -19,6 +19,8 @@ import (
 type Objective struct {
 	// Task is the request the final reply answers.
 	Task string
+	// Instructions are the deployer's system instructions the agent held.
+	Instructions string
 	// Conversation is the prior conversation, in order, before the request.
 	Conversation []ObjectiveTurn
 	// Evidence is content supplied with the request.
@@ -65,6 +67,9 @@ type ObjectiveRecord struct {
 func (o Objective) render() string {
 	var b strings.Builder
 	b.WriteString(o.Task)
+	if o.Instructions != "" {
+		fmt.Fprintf(&b, "\n\nThe agent's system instructions:\n%s", o.Instructions)
+	}
 	if len(o.Conversation) > 0 {
 		b.WriteString("\n\nPrior conversation:")
 		for _, turn := range o.Conversation {

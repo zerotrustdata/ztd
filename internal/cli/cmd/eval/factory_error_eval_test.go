@@ -58,6 +58,7 @@ func TestEvalCmdWithConfig_FileSvcFactoryError(t *testing.T) {
 		{name: "models freeze", args: []string{"models", "freeze"}},
 		{name: "models pull", args: []string{"models", "pull", "qwen3:4b"}},
 		{name: "models diff", args: []string{"models", "diff"}},
+		{name: "models train", args: []string{"models", "train", "qwen3:4b", "--data", "bundle", "--output-dir", "out"}},
 
 		// campaigns
 		{name: "campaigns list", args: []string{"campaigns", "list"}},
@@ -96,6 +97,14 @@ func TestEvalCmdWithConfig_FileSvcFactoryError(t *testing.T) {
 		{name: "rollout run", args: []string{"rollout", "run"}},
 		{name: "rollout resume", args: []string{"rollout", "resume"}},
 
+		// jobs
+		{name: "jobs create", args: []string{"jobs", "create", "nightly", "qwen3:4b", "--data", "bundle"}},
+		{name: "jobs list", args: []string{"jobs", "list"}},
+		{name: "jobs show", args: []string{"jobs", "show", "nightly"}},
+		{name: "jobs delete", args: []string{"jobs", "delete", "nightly"}},
+		{name: "jobs run", args: []string{"jobs", "run", "nightly"}},
+		{name: "jobs resume", args: []string{"jobs", "resume", "nightly"}},
+
 		// gates
 		{name: "gates inference", args: []string{"gates", "inference", "--model", "qwen3:4b"}},
 		{name: "gates probe", args: []string{"gates", "probe", "qwen3:4b", "--prompt", "hi"}},
@@ -103,6 +112,11 @@ func TestEvalCmdWithConfig_FileSvcFactoryError(t *testing.T) {
 		// backup
 		{name: "backup", args: []string{"backup", "--output-dir", "out"}},
 		{name: "restore", args: []string{"restore", "snapshot-dir"}},
+		{name: "export", args: []string{"export", "--key-file", "transfer.key"}},
+		{name: "import", args: []string{"import", "bundle.zip", "--key-file", "transfer.key"}},
+
+		// query
+		{name: "query", args: []string{"query"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

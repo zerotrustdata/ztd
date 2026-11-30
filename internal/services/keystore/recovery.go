@@ -71,7 +71,7 @@ func ConfirmRecoveryKey(out io.Writer, in io.Reader, role, keyringName string, k
 		_, _ = io.WriteString(out, "[ztd] Losing that copy means this "+role+" cannot be restored.\n")
 		return constants.ErrKeyStoreRecoveryRequired
 	}
-	grouped, err := encodeRecoveryKey(key)
+	grouped, err := EncodeRecoveryKey(key)
 	if err != nil {
 		return err
 	}
@@ -168,7 +168,9 @@ func ParseRecoveryKey(line []byte) ([]byte, error) {
 	return key, nil
 }
 
-func encodeRecoveryKey(key []byte) ([]byte, error) {
+// EncodeRecoveryKey renders a 32-byte key as grouped base32 with a checksum,
+// the form ParseRecoveryKey reads back. The caller must SecureZero the result.
+func EncodeRecoveryKey(key []byte) ([]byte, error) {
 	if len(key) != recoveryKeyBytes {
 		return nil, constants.ErrKeyStoreInvalidKeyLength
 	}

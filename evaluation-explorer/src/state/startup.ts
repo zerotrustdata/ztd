@@ -1,9 +1,11 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
 // Licensed under the Business Source License 1.1 — see LICENSE for details.
 
-// The public feed. startFeed loads the mirror's current read model through
-// pointer.json, then polls: the pointer on a slow cadence, and live/status.json
-// while the pointer names an active run. Every response is checked against the
+// The evaluation feed. startFeed loads the feed's current read model through
+// pointer.json from the origin runtime.json names: the Gateway's evaluation
+// explorer listener locally, or a public mirror of it. It then polls: the
+// pointer on a slow cadence, and live/status.json while the pointer names an
+// active run. Every response is checked against the
 // generation it was requested in, so a response that outlives its generation
 // never reaches the store. History and proof artifacts are evidence queries,
 // not initialization inputs.
@@ -27,8 +29,8 @@ export interface StartOptions {
   fetchImpl?: typeof fetch;
 }
 
-const POLL_FAILURE_MESSAGE = 'The public mirror is unreachable. Last accepted data remains visible.';
-const UPDATING_MESSAGE = 'Updating from the public feed.';
+const POLL_FAILURE_MESSAGE = 'The evaluation feed is unreachable. Last accepted data remains visible.';
+const UPDATING_MESSAGE = 'Updating from the evaluation feed.';
 
 let generation = 0;
 let poller: FeedPoller | null = null;
@@ -199,7 +201,7 @@ export async function startFeed(opts: StartOptions = {}): Promise<void> {
   purgeLegacyBootstrapCaches();
   const fetchImpl = opts.fetchImpl ?? fetch.bind(globalThis);
   try {
-    evalStore.setConnection('connecting', 'Connecting to the public mirror.');
+    evalStore.setConnection('connecting', 'Connecting to the evaluation feed.');
     const runtime = await loadRuntimeConfig(fetchImpl);
     if (gen !== generation) return;
     evalStore.setMirrorOrigin(runtime.mirror_origin);
@@ -220,8 +222,8 @@ export async function startFeed(opts: StartOptions = {}): Promise<void> {
     started.setLiveEnabled(current.pointer.active);
   } catch (error) {
     if (gen !== generation) return;
-    const message = error instanceof Error ? error.message : 'public mirror is unreachable';
-    evalStore.setOffline(`The public mirror is unreachable: ${message}. Last accepted data remains visible.`);
+    const message = error instanceof Error ? error.message : 'evaluation feed is unreachable';
+    evalStore.setOffline(`The evaluation feed is unreachable: ${message}. Last accepted data remains visible.`);
     // No read model means nothing to poll yet, so the pointer cadence retries the whole start.
     poller = startFeedPolling({
       pollPointer: () => startFeed(opts),

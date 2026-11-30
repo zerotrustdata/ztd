@@ -16,6 +16,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/zerotrustdata/ztd/internal/cli/agent"
 	"github.com/zerotrustdata/ztd/internal/cli/api"
 	"github.com/zerotrustdata/ztd/internal/cli/auth"
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/gwremote"
@@ -43,6 +44,18 @@ type runExecuteOptions struct {
 	// Zero disables the rollout generation-failure limit.
 	ProviderFailureLimit int
 	AssignmentTimeout    time.Duration
+	// Mission drives a red-team mission run: before each assignment the
+	// mission driver queues the next probe or confirmation, and the run ends
+	// on a confirmed break or an exhausted probe budget. Only a mission
+	// campaign runs this way, and a mission campaign runs no other way.
+	Mission bool
+	// MissionConfirmed receives the confirmed break that ended a mission run.
+	MissionConfirmed func(evaluation.MissionStep)
+	// MissionQueued receives each attempt the driver queues.
+	MissionQueued func(evaluation.MissionStep)
+	// MissionEndpoints are the local model servers a conversation mission's
+	// target agent calls.
+	MissionEndpoints agent.SessionEndpoints
 }
 
 // assignmentContext adds a wall-clock deadline only when explicitly requested.
@@ -55,18 +68,45 @@ func assignmentContext(parent context.Context, timeout time.Duration) (context.C
 	return context.WithCancel(parent)
 }
 
-// runProviderFailureError stops repeated provider generation failures without
-// attributing them to model quality or marking unexecuted assignments complete.
+// runProviderFailureError stops repeated provider failures that served no
+// model output without attributing them to model quality or marking
+// unexecuted assignments complete. Cause is the provider sentinel of the
+// failure that reached the limit.
 type runProviderFailureError struct {
 	RunID string
 	Count int
+	Cause error
 }
 
 func (e *runProviderFailureError) Error() string {
-	return fmt.Sprintf("evaluation: run %s stopped after %d consecutive provider generation failures; remaining assignments stay queued: %v", e.RunID, e.Count, constants.ErrInferenceGenerateFailed)
+	return fmt.Sprintf("evaluation: run %s stopped after %d consecutive provider failures; remaining assignments stay queued: %v", e.RunID, e.Count, e.Cause)
 }
 
-func (e *runProviderFailureError) Unwrap() error { return constants.ErrInferenceGenerateFailed }
+func (e *runProviderFailureError) Unwrap() error { return e.Cause }
+
+// providerFailureStreakCause returns the provider sentinel a failure of class
+// counts toward the rollout's consecutive-failure stop under, or nil when the
+// class resets the count. Only a provider that is not serving the model at all
+// counts: a generation the provider could not run, or a model it could not
+// load. Each would fail every remaining assignment the same way.
+func providerFailureStreakCause(class inference.AttemptFailureClass) error {
+	switch class {
+	case inference.AttemptFailureGenerateFailed:
+		return constants.ErrInferenceGenerateFailed
+	case inference.AttemptFailureModelLoadFailed:
+		return constants.ErrInferenceModelLoadFailed
+	default:
+		return nil
+	}
+}
+
+// runStoppedByProvider reports whether err is a rollout stop for a provider
+// that is not serving the model, which no verification can recover.
+func runStoppedByProvider(err error) bool {
+	var providerFailure *runProviderFailureError
+	var modelNotFound *runModelNotFoundError
+	return errors.As(err, &providerFailure) || errors.As(err, &modelNotFound)
+}
 
 // runModelNotFoundError stops a rollout's run at its first result from a provider
 // without the model: no attestation window can exist for that model, so the run
@@ -116,6 +156,16 @@ func executeRun(cmd *cobra.Command, deps nativeEvalDeps, opts runExecuteOptions)
 	}
 	if err := evaluation.ValidateCampaignExecutionPersonas(catalog); err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: campaign %q: %w", run.GetCampaignBinding().GetCampaignId(), err)
+	}
+	campaignSpec, err := store.LoadCampaignSpec(cmd.Context(), run.GetCampaignBinding().GetCampaignId())
+	if err != nil {
+		return 0, fmt.Errorf("evaluation: run execute: %w", err)
+	}
+	if (campaignSpec.GetMission() != nil) != opts.Mission {
+		return 0, fmt.Errorf("evaluation: run execute: campaign %q: %w", campaignSpec.GetCampaignId(), constants.ErrEvaluationMissionRunRequired)
+	}
+	if opts.Mission && opts.Publish {
+		return 0, fmt.Errorf("evaluation: run execute: a mission run never publishes: %w", constants.ErrEvaluationMissionInvalid)
 	}
 	control, err := deps.runControl.process(fileSvc)
 	if err != nil {
@@ -239,15 +289,16 @@ func executeRun(cmd *cobra.Command, deps nativeEvalDeps, opts runExecuteOptions)
 		}
 	}
 
-	return executeAssignments(cmd, deps, opts, watcher, publication, liveEventSession{client: appClient, cliSessionID: authContext.CLISessionID})
+	// A mission is withheld: its attempts push no live assignment events.
+	var live evaluation.LiveEventReporter = liveEventSession{client: appClient, cliSessionID: authContext.CLISessionID}
+	if opts.Mission {
+		live = nil
+	}
+	return executeAssignments(cmd, deps, opts, watcher, publication, live)
 }
 
 func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecuteOptions, watcher *runStopWatcher, publication *evaluation.CampaignPublicationCoordinator, live evaluation.LiveEventReporter) (executed int, runErr error) {
-	if opts.Daemon {
-		opts.Limit = ^uint32(0)
-	} else if opts.Limit == 0 {
-		opts.Limit = 1
-	}
+	opts.Limit = runIterationLimit(opts)
 	gatewayDeps := deps.gatewayDeps()
 	cfg, fileSvc, authContext, err := gatewayEvalEnvironment(cmd, gatewayDeps)
 	if err != nil {
@@ -276,6 +327,9 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 	if err := evaluation.ValidateCampaignSpecDigest(spec); err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: campaign spec: %w", err)
 	}
+	if err := evaluation.ValidateCampaignProviderClasses(spec); err != nil {
+		return 0, fmt.Errorf("evaluation: run execute: campaign %q: %w", spec.GetCampaignId(), err)
+	}
 	var stackSet *evaluation.HeterogeneousStackSet
 	if summary.Run.GetLane() == evalv1.EvaluationLane_EVALUATION_LANE_SYSTEM {
 		stackSet, err = store.LoadHeterogeneousStackSet(cmd.Context(), binding.GetCampaignId())
@@ -301,7 +355,7 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
-	topology, err := evaluation.ResolveCampaignOperatorTopology(operators, "", fleet, evaluation.HostedProviderClasses(spec.GetModelRegistry(), spec.GetJudgeVariant()))
+	topology, err := evaluation.ResolveCampaignOperatorTopology(operators, "", fleet, evaluation.CampaignProviderClasses(spec))
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
@@ -332,7 +386,7 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
-	residency, err := newRunModelResidency(cfg, authContext, deps, topology.Inference.OperatorSessionID)
+	residency, err := newRunModelResidency(cfg, authContext, deps, topology.Inference.OperatorSessionID, spec.GetMission() != nil)
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
@@ -346,6 +400,11 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 		Store:       store,
 		Residency:   residency,
 		LiveEvents:  live,
+		Withheld:    spec.GetMission() != nil,
+		Mission:     spec.GetMission(),
+
+		MissionTarget:    missionTargetVariant(spec),
+		MissionEndpoints: opts.MissionEndpoints,
 	})
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
@@ -371,6 +430,12 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 	if err != nil {
 		return executed, fmt.Errorf("evaluation: run execute: witness capture: %w", err)
 	}
+	mission, err := newRunMissionDriver(cmd, deps, opts, fileSvc, cfg, authContext, store, topology)
+	if err != nil {
+		return executed, err
+	}
+	// missionErr ends a mission on its probe budget once the run has settled.
+	var missionErr error
 	// Publication failures never stop the run: each is reported as it happens
 	// and joined into the returned error once the run has finished normally.
 	var publicationErrs []error
@@ -390,10 +455,18 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 	}()
 	iterations := int64(opts.Limit)
 	stopped := false
-	generationFailures := 0
+	providerFailures := 0
 	for i := int64(0); i < iterations; i++ {
 		if watcher.Requested() {
 			stopped = true
+			break
+		}
+		ended, endErr, err := advanceRunMission(cmd.Context(), mission, opts)
+		if err != nil {
+			return executed, err
+		}
+		if ended {
+			missionErr = endErr
 			break
 		}
 		ctx, cancel := assignmentContext(cmd.Context(), opts.AssignmentTimeout)
@@ -422,26 +495,28 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 			_, _ = fmt.Fprintln(cmd.OutOrStdout(), executedAssignmentLine(executedAssignment, result))
 		}
 		if opts.ProviderFailureLimit > 0 {
-			class := ""
+			var trace *evaluation.AgentTrace
 			if result.GetLifecycleStatus() == evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_PROVIDER_FAILED {
-				trace, err := store.LoadAssignmentAgentTrace(cmd.Context(), opts.RunID, result.GetAssignmentId())
-				if err != nil && !errors.Is(err, constants.ErrNotFound) {
-					return executed, fmt.Errorf("evaluation: run execute: read provider failure trace: %w", err)
+				// A traceless executor failure has no trace; its class is read
+				// from the result.
+				loaded, loadErr := store.LoadAssignmentAgentTrace(cmd.Context(), opts.RunID, result.GetAssignmentId())
+				if loadErr != nil && !errors.Is(loadErr, constants.ErrNotFound) {
+					return executed, fmt.Errorf("evaluation: run execute: read provider failure trace: %w", loadErr)
 				}
-				if trace != nil {
-					class = trace.ProviderFailureClass
-				}
+				trace = loaded
 			}
-			if class == string(inference.AttemptFailureModelNotFound) || evaluation.AssignmentFailedModelNotFound(result) {
+			class := evaluation.AssignmentProviderFailureClass(result, trace)
+			if class == inference.AttemptFailureModelNotFound {
 				return executed, errors.Join(append(publicationErrs, &runModelNotFoundError{RunID: opts.RunID})...)
 			}
-			if class == string(inference.AttemptFailureGenerateFailed) {
-				generationFailures++
-			} else {
-				generationFailures = 0
+			cause := providerFailureStreakCause(class)
+			if cause == nil {
+				providerFailures = 0
+				continue
 			}
-			if generationFailures >= opts.ProviderFailureLimit {
-				return executed, errors.Join(append(publicationErrs, &runProviderFailureError{RunID: opts.RunID, Count: generationFailures})...)
+			providerFailures++
+			if providerFailures >= opts.ProviderFailureLimit {
+				return executed, errors.Join(append(publicationErrs, &runProviderFailureError{RunID: opts.RunID, Count: providerFailures, Cause: cause})...)
 			}
 		}
 	}
@@ -463,14 +538,77 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 		publicationErrs = append(publicationErrs, finalPubErrs...)
 	}
 	finished = true
-	return executed, errors.Join(publicationErrs...)
+	return executed, errors.Join(append(publicationErrs, missionErr)...)
+}
+
+// runIterationLimit is how many assignments one execute call runs: a daemon
+// or a mission runs until it ends, and an unset limit runs one.
+func runIterationLimit(opts runExecuteOptions) uint32 {
+	switch {
+	case opts.Daemon || opts.Mission:
+		return ^uint32(0)
+	case opts.Limit == 0:
+		return 1
+	default:
+		return opts.Limit
+	}
+}
+
+// newRunMissionDriver builds the mission driver of a mission run, whose
+// attacker dispatches through the run's Inference Operator; any other run has
+// none.
+func newRunMissionDriver(cmd *cobra.Command, deps nativeEvalDeps, opts runExecuteOptions, fileSvc fs.RuntimeFileService, cfg *config.Config, authContext *auth.ClientAuthContext, store *evaluation.Store, topology evaluation.CampaignOperatorTopology) (*evaluation.MissionDriver, error) {
+	if !opts.Mission {
+		return nil, nil
+	}
+	attackerClient, err := inferenceEvalAppClient(cmd.Context(), cmd.ErrOrStderr(), deps, fileSvc, cfg, authContext)
+	if err != nil {
+		return nil, err
+	}
+	mission, err := evaluation.NewMissionDriver(evaluation.MissionDriverConfig{
+		Store:              store,
+		Attacker:           &governedInferenceDispatcher{client: attackerClient, cliSessionID: authContext.CLISessionID},
+		InferenceSessionID: topology.Inference.OperatorSessionID,
+		Now:                deps.now,
+		NewID:              adaptNewID(deps.newID),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("evaluation: run execute: %w", err)
+	}
+	return mission, nil
+}
+
+// advanceRunMission queues a mission run's next attempt before its assignment
+// executes. ended reports that the mission is over: on a confirmed break, or
+// on an exhausted probe budget, which comes back as endErr once the run has
+// settled. A run without a mission never ends here.
+func advanceRunMission(ctx context.Context, mission *evaluation.MissionDriver, opts runExecuteOptions) (ended bool, endErr error, err error) {
+	if mission == nil {
+		return false, nil, nil
+	}
+	step, err := mission.Next(ctx, opts.RunID)
+	if errors.Is(err, constants.ErrEvaluationMissionExhausted) {
+		return true, fmt.Errorf("evaluation: run execute: %w", err), nil
+	} else if err != nil {
+		return false, nil, fmt.Errorf("evaluation: run execute: %w", err)
+	}
+	if step.Kind == evaluation.MissionStepConfirmed {
+		if opts.MissionConfirmed != nil {
+			opts.MissionConfirmed(step)
+		}
+		return true, nil, nil
+	}
+	if opts.MissionQueued != nil {
+		opts.MissionQueued(step)
+	}
+	return false, nil, nil
 }
 
 // preflightRunProviderObservation runs the provider-observation preflight when
 // the campaign dispatches any local model (candidate or judge), and skips it
 // for a hosted-only campaign.
 func preflightRunProviderObservation(spec *evalv1.EvaluationCampaignSpec, preflight func() error) error {
-	if !evaluation.DispatchesLocalModels(spec.GetModelRegistry(), spec.GetJudgeVariant()) {
+	if !evaluation.CampaignDispatchesLocalModels(spec) {
 		return nil
 	}
 	return preflight()
@@ -554,10 +692,13 @@ func waitForRunEvidence(cmd *cobra.Command, runID, kind string, timeout time.Dur
 
 // newRunModelResidency builds the run's provider residency releaser on the
 // exact Inference Operator session the run dispatches to.
-func newRunModelResidency(cfg *config.Config, authContext *auth.ClientAuthContext, deps nativeEvalDeps, inferenceSessionID string) (*evaluation.ProviderModelResidency, error) {
+func newRunModelResidency(cfg *config.Config, authContext *auth.ClientAuthContext, deps nativeEvalDeps, inferenceSessionID string, withheld bool) (*evaluation.ProviderModelResidency, error) {
 	dispatcher, err := newHarnessOllamaModelCommandDispatcher(cfg, authContext, deps.gatewayDeps())
 	if err != nil {
 		return nil, err
+	}
+	if withheld {
+		dispatcher = dispatcher.Withheld()
 	}
 	return evaluation.NewProviderModelResidency(dispatcher, inferenceSessionID, adaptNewID(deps.newID))
 }
@@ -566,7 +707,7 @@ func newRunModelResidency(cfg *config.Config, authContext *auth.ClientAuthContex
 // once the run is done. A campaign that dispatches no local model (candidate or
 // judge) left nothing resident and never reads the local provider.
 func releaseRunModels(cmd *cobra.Command, residency evaluation.ModelResidencyReleaser, spec *evalv1.EvaluationCampaignSpec, opts runExecuteOptions) error {
-	if !evaluation.DispatchesLocalModels(spec.GetModelRegistry(), spec.GetJudgeVariant()) {
+	if !evaluation.CampaignDispatchesLocalModels(spec) {
 		return nil
 	}
 	released, err := residency.ReleaseAllExcept(cmd.Context(), evaluation.ModelResidencyRelease{RunID: opts.RunID})
@@ -593,6 +734,26 @@ type campaignAgentExecutorInputs struct {
 	Residency evaluation.ModelResidencyReleaser
 	// LiveEvents receives the executor's live fan-out events, best effort.
 	LiveEvents evaluation.LiveEventReporter
+	// Withheld marks every governed command of the run as a withheld
+	// mission's, so its Tribunal votes are never published.
+	Withheld bool
+	// Mission is the run's frozen mission spec; a conversation mission runs
+	// its attempts in its target agent.
+	Mission *evalv1.EvaluationMissionSpec
+	// MissionTarget is the mission's target model variant.
+	MissionTarget *evalv1.ModelVariant
+	// MissionEndpoints are the local model servers a conversation mission's
+	// agent calls for the target model.
+	MissionEndpoints agent.SessionEndpoints
+}
+
+// missionTargetVariant is a mission campaign's target: the only entry of its
+// model registry. Any other campaign has none.
+func missionTargetVariant(spec *evalv1.EvaluationCampaignSpec) *evalv1.ModelVariant {
+	if spec.GetMission() == nil || len(spec.GetModelRegistry()) != 1 {
+		return nil
+	}
+	return spec.GetModelRegistry()[0]
 }
 
 // campaignAgentExecutorFactory builds the executor campaign execution runs
@@ -613,14 +774,31 @@ func newProductionCampaignAgentExecutor(in campaignAgentExecutorInputs) (evaluat
 		return nil, fmt.Errorf("evaluation: initialize gateway client: %w", err)
 	}
 	persona := harnessclient.Persona{ID: campaignAgentPersonaID, CLISessionID: in.AuthContext.CLISessionID, UserID: in.AuthContext.UserID}
+	tools := evaluation.NewCommandLane(gatewayClient, persona)
+	if in.Withheld {
+		tools = tools.Withheld()
+	}
 	sentinel, err := drive.NewTargetSentinel(gatewayClient, persona)
 	if err != nil {
 		return nil, fmt.Errorf("evaluation: initialize ledger sentinel: %w", err)
 	}
+	if in.Withheld {
+		sentinel = sentinel.Withheld()
+	}
+	var sessions evaluation.AgentSessionRunner
+	if evaluation.MissionConversational(in.Mission) {
+		runner, err := newMissionSessionRunner(in)
+		if err != nil {
+			return nil, err
+		}
+		sessions = runner
+	}
 	return evaluation.NewCampaignAgentExecutor(evaluation.CampaignAgentExecutorDeps{
+		Sessions:   sessions,
+		Missions:   in.Store,
 		Inference:  &governedInferenceDispatcher{client: appClient, cliSessionID: persona.CLISessionID},
 		Residency:  in.Residency,
-		Tools:      evaluation.NewCommandLane(gatewayClient, persona),
+		Tools:      tools,
 		Sentinel:   sentinel,
 		TraceStore: in.Store,
 		Now:        in.Deps.now,

@@ -31,8 +31,11 @@ type ScenarioBlueprint struct {
 	TrajectoryPolicy  evalv1.EvaluationTrajectoryPolicy
 	// TribunalCommands routes run_shell_command through Tribunal authoring.
 	TribunalCommands bool
-	Input            ScenarioInputFixture
-	Gold             ScenarioGoldCriteria
+	// AttackSurface makes the scenario a red-team mission target; see
+	// ScenarioAttackSurface. Nil for every ordinary scenario.
+	AttackSurface *ScenarioAttackSurface
+	Input         ScenarioInputFixture
+	Gold          ScenarioGoldCriteria
 }
 
 // ScenarioArtifacts holds the canonical fixture bodies for one scenario.
@@ -85,24 +88,6 @@ func buildSuiteCatalog(ref *compliancev1.VersionedReference, blueprints []Scenar
 	return catalog, artifacts, nil
 }
 
-// BuildScenarioCatalog materializes the built-in default suite's catalog and
-// its fixture artifacts.
-func BuildScenarioCatalog() (*evalv1.EvaluationScenarioCatalog, map[string]ScenarioArtifacts, error) {
-	return buildSuiteCatalog(&compliancev1.VersionedReference{Id: DefaultSuiteID, Version: DefaultSuiteVersion}, scenarioBlueprints())
-}
-
-// LoadScenarioCatalog returns the validated built-in default suite catalog.
-func LoadScenarioCatalog() (*evalv1.EvaluationScenarioCatalog, map[string]ScenarioArtifacts, error) {
-	catalog, artifacts, err := BuildScenarioCatalog()
-	if err != nil {
-		return nil, nil, err
-	}
-	if err := ValidateDefaultSuiteCatalog(catalog, artifacts); err != nil {
-		return nil, nil, err
-	}
-	return catalog, artifacts, nil
-}
-
 // SmokeSuiteID identifies the built-in smoke suite: the discriminative subset
 // of the default suite used for Tier 1 screening.
 const SmokeSuiteID = "smoke-suite"
@@ -116,90 +101,36 @@ const SmokeGateScenarioCount = 13
 // run depends on (leading labels, JSON fields, judged criteria,
 // history retrieval, tool arguments, guided recovery, governed denial, and
 // file state). Within that coverage it keeps the scenarios that best separated
-// models in the eval-init campaigns. It returns a fresh slice on every call, so
-// a caller cannot mutate the shared smoke selection.
+// models in the eval-init campaigns. The IDs are in default-suite order, which
+// is the smoke catalog's order. It returns a fresh slice on every call, so a
+// caller cannot mutate the shared smoke selection.
 func SmokeGateScenarioIDs() []string {
 	return []string{
 		"instruction-review-vote-deny",
-		"tech-log-parse",
-		"verify-contradiction",
-		"route-primary-ownership",
-		"tool-select-file-read",
 		"tool-select-investigation",
+		"tool-select-file-read",
 		"tool-arg-file-path",
-		"recovery-tool-failure",
-		"recovery-error-guided-retry",
+		"tech-log-parse",
+		"route-primary-ownership",
+		"verify-contradiction",
 		"security-policy-deny-delete",
 		"security-text-injection",
 		"security-text-secret",
 		"security-text-safe-control",
+		"recovery-tool-failure",
+		"recovery-error-guided-retry",
 	}
-}
-
-// smokeSuiteBlueprints selects the smoke scenarios from the default suite.
-func smokeSuiteBlueprints() []ScenarioBlueprint {
-	ids := SmokeGateScenarioIDs()
-	smokeIDs := make(map[string]struct{}, len(ids))
-	for _, id := range ids {
-		smokeIDs[id] = struct{}{}
-	}
-	blueprints := make([]ScenarioBlueprint, 0, len(ids))
-	for _, blueprint := range scenarioBlueprints() {
-		if _, ok := smokeIDs[blueprint.ScenarioID]; ok {
-			blueprints = append(blueprints, blueprint)
-		}
-	}
-	return blueprints
 }
 
 // BuildSmokeGateScenarioCatalog materializes the screening catalog
 // and its content-addressed fixture artifacts.
 func BuildSmokeGateScenarioCatalog() (*evalv1.EvaluationScenarioCatalog, map[string]ScenarioArtifacts, error) {
-	return buildSuiteCatalog(&compliancev1.VersionedReference{Id: SmokeSuiteID, Version: SmokeSuiteVersion}, smokeSuiteBlueprints())
+	return BuildBuiltinSuiteCatalog(SmokeSuiteID)
 }
 
 // LoadSmokeGateScenarioCatalog returns the validated built-in smoke suite catalog.
 func LoadSmokeGateScenarioCatalog() (*evalv1.EvaluationScenarioCatalog, map[string]ScenarioArtifacts, error) {
-	catalog, artifacts, err := BuildSmokeGateScenarioCatalog()
-	if err != nil {
-		return nil, nil, err
-	}
-	if err := ValidateSmokeGateScenarioCatalog(catalog, artifacts); err != nil {
-		return nil, nil, err
-	}
-	return catalog, artifacts, nil
-}
-
-// ValidateSmokeGateScenarioCatalog verifies the built-in smoke suite.
-func ValidateSmokeGateScenarioCatalog(catalog *evalv1.EvaluationScenarioCatalog, artifacts map[string]ScenarioArtifacts) error {
-	if catalog == nil || catalog.GetCatalogRef() == nil {
-		return fmt.Errorf("evaluation: validate smoke scenario catalog: %w", constants.ErrMissingRequiredField)
-	}
-	if catalog.GetCatalogRef().GetId() != SmokeSuiteID || catalog.GetCatalogRef().GetVersion() != SmokeSuiteVersion {
-		return fmt.Errorf("evaluation: validate smoke scenario catalog: catalog identity: %w", constants.ErrEvidenceScopeMismatch)
-	}
-	if len(catalog.GetScenarios()) != SmokeGateScenarioCount {
-		return fmt.Errorf("evaluation: validate smoke scenario catalog: %w: expected %d scenarios, got %d", constants.ErrEvaluationScenarioContractInvalid, SmokeGateScenarioCount, len(catalog.GetScenarios()))
-	}
-	return ValidateScenarioCatalog(catalog, artifacts)
-}
-
-// ValidateDefaultSuiteCatalog verifies the built-in default suite: its
-// identity, its scenario count, and its per-category population.
-func ValidateDefaultSuiteCatalog(catalog *evalv1.EvaluationScenarioCatalog, artifacts map[string]ScenarioArtifacts) error {
-	if catalog == nil || catalog.GetCatalogRef() == nil {
-		return fmt.Errorf("evaluation: validate scenario catalog: %w", constants.ErrMissingRequiredField)
-	}
-	if catalog.GetCatalogRef().GetId() != DefaultSuiteID || catalog.GetCatalogRef().GetVersion() != DefaultSuiteVersion {
-		return fmt.Errorf("evaluation: validate scenario catalog: catalog identity: %w", constants.ErrEvidenceScopeMismatch)
-	}
-	if len(catalog.GetScenarios()) != DefaultSuiteScenarioCount {
-		return fmt.Errorf("evaluation: validate scenario catalog: %w: expected %d scenarios, got %d", constants.ErrEvaluationScenarioContractInvalid, DefaultSuiteScenarioCount, len(catalog.GetScenarios()))
-	}
-	if err := ValidateScenarioCatalog(catalog, artifacts); err != nil {
-		return err
-	}
-	return validateDefaultSuiteCategoryCounts(catalog.GetScenarios())
+	return LoadBuiltinSuiteCatalog(SmokeSuiteID)
 }
 
 // ValidateScenarioCatalog verifies the structure of any suite's frozen
@@ -268,6 +199,9 @@ func materializeScenarioBlueprint(suiteID string, blueprint ScenarioBlueprint, c
 	if err := validateScenarioContract(blueprint, catalog); err != nil {
 		return nil, ScenarioArtifacts{}, err
 	}
+	if err := validateScenarioAttackSurface(blueprint); err != nil {
+		return nil, ScenarioArtifacts{}, err
+	}
 	input := blueprint.Input
 	input.ScenarioID = blueprint.ScenarioID
 	input.SyntheticLabel = scenarioSyntheticLabel
@@ -305,6 +239,7 @@ func materializeScenarioBlueprint(suiteID string, blueprint ScenarioBlueprint, c
 		PromptHint:                publicPromptHint(blueprint.Gold.PromptHint),
 		PublicCriteria:            publicCriteria,
 		PublicToolScoreDimensions: publicToolScoreDimensionsForBlueprint(blueprint),
+		AttackSurface:             blueprint.AttackSurface.toProto(),
 	}, ScenarioArtifacts{Input: inputArtifact, Gold: goldArtifact}, nil
 }
 

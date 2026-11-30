@@ -106,6 +106,10 @@
     - [ListOperatorSlotsResult](#ztd-operator-v1-ListOperatorSlotsResult)
     - [ListPasskeyCredentialsRequested](#ztd-operator-v1-ListPasskeyCredentialsRequested)
     - [ListPasskeyCredentialsResult](#ztd-operator-v1-ListPasskeyCredentialsResult)
+    - [LlamaCppModelStageFile](#ztd-operator-v1-LlamaCppModelStageFile)
+    - [LlamaCppModelStageRequested](#ztd-operator-v1-LlamaCppModelStageRequested)
+    - [LlamaCppModelStageResult](#ztd-operator-v1-LlamaCppModelStageResult)
+    - [LlamaCppTuning](#ztd-operator-v1-LlamaCppTuning)
     - [McpCallRequested](#ztd-operator-v1-McpCallRequested)
     - [McpPromptGetRequested](#ztd-operator-v1-McpPromptGetRequested)
     - [McpPromptListRequested](#ztd-operator-v1-McpPromptListRequested)
@@ -1723,6 +1727,7 @@ inference request to the Inference Node.
 | seed | [int32](#int32) | optional | Optional deterministic generation seed forwarded to the provider when supported. Absent means use the provider default. |
 | decision | [InferenceDecisionRequest](#ztd-operator-v1-InferenceDecisionRequest) |  | Exclusive with messages, tools, streaming and generation controls. |
 | provider_class | [string](#string) |  | Hosted provider class that serves model; empty selects the local provider. See InferenceRequested.provider_class. |
+| evaluation_withheld | [bool](#bool) |  | evaluation_withheld keeps this dispatch&#39;s governance activity off the public feed (red-team mission runs). |
 
 
 
@@ -2315,6 +2320,90 @@ direct and dispatch ingresses, and JSON-RPC error.data on MCP and A2A.
 
 
 
+<a name="ztd-operator-v1-LlamaCppModelStageFile"></a>
+
+### LlamaCppModelStageFile
+LlamaCppModelStageFile is one pinned file of a Hugging Face GGUF model: a
+shard or a multimodal projector, named by its path in the repository at the
+pinned revision.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| path | [string](#string) |  |  |
+| sha256 | [string](#string) |  | Lowercase hex SHA-256 of the file content (the Hugging Face LFS oid). |
+| size_bytes | [int64](#int64) |  |  |
+
+
+
+
+
+
+<a name="ztd-operator-v1-LlamaCppModelStageRequested"></a>
+
+### LlamaCppModelStageRequested
+LlamaCppModelStageRequested stages a pinned GGUF model from Hugging Face
+into the managed llama.cpp runtime&#39;s model root under model_id, the router
+model ID it is served as. revision is a 40-hex commit SHA; branches and tags
+are rejected at payload decode. timeout_seconds bounds the whole stage; zero
+applies the platform default (constants.ModelPullDefaultTimeout).
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| execution_id | [string](#string) |  |  |
+| model_id | [string](#string) |  |  |
+| hf_repo | [string](#string) |  |  |
+| revision | [string](#string) |  |  |
+| files | [LlamaCppModelStageFile](#ztd-operator-v1-LlamaCppModelStageFile) | repeated |  |
+| timeout_seconds | [int32](#int32) |  |  |
+
+
+
+
+
+
+<a name="ztd-operator-v1-LlamaCppModelStageResult"></a>
+
+### LlamaCppModelStageResult
+LlamaCppModelStageResult reports a stage. router_restarted is true when the
+router did not list model_id after promotion and was restarted to load it.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| execution_id | [string](#string) |  |  |
+| status | [ExecutionStatus](#ztd-operator-v1-ExecutionStatus) |  |  |
+| error_message | [string](#string) |  |  |
+| error_type | [string](#string) |  |  |
+| router_restarted | [bool](#bool) |  |  |
+
+
+
+
+
+
+<a name="ztd-operator-v1-LlamaCppTuning"></a>
+
+### LlamaCppTuning
+LlamaCppTuning is the typed llama-server tuning a managed router passes to
+every model worker as argv. A zero or empty field leaves llama-server&#39;s
+default in place.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| ctx_size | [int32](#int32) |  | llama-server --ctx-size: the context window every model loads with. |
+| gpu_layers | [string](#string) |  | llama-server --gpu-layers: auto, all, or a non-negative layer count. |
+| parallel | [int32](#int32) |  | llama-server --parallel: server slots per model. |
+| device | [string](#string) |  | llama-server --device: comma-separated offload devices, or none. |
+| models_max | [int32](#int32) |  | llama-server --models-max: models the router keeps loaded at once. The router consumes it and never passes it to a model worker. |
+
+
+
+
+
+
 <a name="ztd-operator-v1-McpCallRequested"></a>
 
 ### McpCallRequested
@@ -2804,6 +2893,8 @@ OperatorDocument.runtime_config.
 | inference_llamacpp_model_root | [string](#string) |  | llama-server --models-dir as seen by this Operator (--inference-llamacpp-model-root). |
 | provenance_operator_model_storage_format | [string](#string) |  | Model store layout under provenance_operator_model_storage_root (--model-storage-format: ollama or llamacpp). |
 | inference_hosted_providers | [string](#string) | repeated | Hosted inference provider classes this Operator serves, discovered from the provider API keys set when it starts and bound at enrollment. |
+| inference_llamacpp_managed | [bool](#bool) |  | The Operator supervises its own loopback llama-server router (--inference-llamacpp-managed); inference_llamacpp_endpoint is that router&#39;s loopback URL and carries --inference-llamacpp-port. |
+| inference_llamacpp_tuning | [LlamaCppTuning](#ztd-operator-v1-LlamaCppTuning) |  | The managed router&#39;s llama-server tuning (--inference-llamacpp-ctx-size, -gpu-layers, -parallel, -device, -models-max). Unset when no tuning flag is set. |
 
 
 
@@ -3664,6 +3755,7 @@ the error text.
 | INFERENCE_DISPATCH_FAILURE_CODE_REHYDRATION_FAILED | 49 |  |
 | INFERENCE_DISPATCH_FAILURE_CODE_REQUEST_TOO_LARGE | 50 |  |
 | INFERENCE_DISPATCH_FAILURE_CODE_BACKEND_TRANSIENT | 51 |  |
+| INFERENCE_DISPATCH_FAILURE_CODE_MODEL_LOAD_FAILED | 52 |  |
 
 
 
@@ -3878,6 +3970,7 @@ string-matching the result_summary. It is bound into the receipt signature.
 | RECEIPT_FAILURE_CODE_PROVIDER_STREAM_ERROR | 26 | The provider accepted the request, then ended its response stream with an error event instead of a done event, such as when its own tool-call parser rejected the model&#39;s output. The provider&#39;s message is never signed. |
 | RECEIPT_FAILURE_CODE_REQUEST_TOO_LARGE | 27 | The request exceeded the Inference Operator&#39;s request size bound, so it was rejected before the provider was called. |
 | RECEIPT_FAILURE_CODE_BACKEND_TRANSIENT | 28 | The provider asked to be retried later (a rate limit, an overload, or a transient server failure) before returning a result. A new provider attempt can succeed; authentication, permission and billing failures are BACKEND_UNAVAILABLE instead. |
+| RECEIPT_FAILURE_CODE_MODEL_LOAD_FAILED | 29 | The provider lists the model but could not load it, such as a model file its runtime cannot read. No generation ran. |
 
 
  

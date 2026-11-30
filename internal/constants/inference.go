@@ -63,6 +63,32 @@ const (
 // deadline.
 const ModelPullDefaultTimeout = 24 * time.Hour
 
+// Governed llama.cpp model staging (LLAMACPP_MODEL_STAGE). A stage fetches
+// pinned GGUF files from Hugging Face over https, without credentials, and
+// promotes them into the managed runtime's model root under a router model ID.
+const (
+	// LlamaCppModelIDPattern is a router model ID a stage may create: one
+	// path segment that is a valid file name on every supported OS.
+	LlamaCppModelIDPattern = `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`
+	// HuggingFaceRepoPattern is a Hugging Face "<owner>/<name>" repository.
+	HuggingFaceRepoPattern = `^[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}$`
+	// HuggingFaceRevisionPattern is a pinned commit: 40 lowercase hex.
+	HuggingFaceRevisionPattern = `^[0-9a-f]{40}$`
+	// ModelStageFilePathPattern is a repository-relative file path a stage
+	// may fetch: forward-slash segments that never start with a dot.
+	ModelStageFilePathPattern = `^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$`
+	// HuggingFaceOrigin is the only origin a stage request is sent to;
+	// redirects from it may lead to any https host.
+	HuggingFaceOrigin = "https://huggingface.co"
+	// ModelStageMaxFiles bounds the files one stage may fetch.
+	ModelStageMaxFiles = 64
+	// ModelStageMaxRedirects bounds the redirects one file fetch may follow.
+	ModelStageMaxRedirects = 5
+	// ModelStageStagingDirPrefix names the hidden directory in the model
+	// root that a stage promotes from.
+	ModelStageStagingDirPrefix = ".ztd-staging-"
+)
+
 // Case and investigation IDs that scope the receipts of governed provider
 // model-maintenance commands on the Inference Operator. A command dispatched
 // for a run carries the run ID as its case instead of the maintenance case.
@@ -73,6 +99,7 @@ const (
 	ProviderModelInventoryInvestigationID = "ollama-model-inventory"
 	ProviderModelResidencyInvestigationID = "ollama-model-residency"
 	ProviderModelReleaseInvestigationID   = "ollama-model-release"
+	ProviderModelStageInvestigationID     = "llamacpp-model-stage"
 )
 
 // Inference provider classes. The class names the provider API an Inference
@@ -92,6 +119,10 @@ const (
 // HostedInferenceProviders lists every hosted provider class in canonical
 // order: the order an Inference Operator discovers and declares them in.
 var HostedInferenceProviders = []string{InferenceProviderGemini, InferenceProviderAnthropic, InferenceProviderOpenAI}
+
+// LocalInferenceProviders lists every local provider class in canonical
+// order.
+var LocalInferenceProviders = []string{InferenceProviderOllama, InferenceProviderLlamaCpp}
 
 // IsLocalInferenceProvider reports whether class names a provider serving
 // weights the deployment holds.
@@ -201,3 +232,71 @@ const (
 // windows; FINALIZE only stops sampling and signs, so a window this late is
 // missing.
 const ProviderObservationCompletionTimeout = 30 * time.Second
+
+// Managed llama-server supervision (--inference-llamacpp-managed). The
+// supervisor polls a spawned router for readiness, restarts it after an
+// unexpected exit with bounded exponential backoff, and stops it with a grace
+// period before killing its process tree.
+const (
+	// InferenceLlamaCppReadyPollInterval spaces the readiness probes of a
+	// spawned router.
+	InferenceLlamaCppReadyPollInterval = 250 * time.Millisecond
+	// InferenceLlamaCppReadyTimeout bounds how long a spawned router may take
+	// to become ready before it is killed and restarted.
+	InferenceLlamaCppReadyTimeout = 2 * time.Minute
+	// InferenceLlamaCppProbeTimeout bounds one readiness probe request, so a
+	// listener that accepts but never answers cannot stall the probe loop.
+	InferenceLlamaCppProbeTimeout = 2 * time.Second
+	// InferenceLlamaCppRestartInitialBackoff is the first restart delay.
+	InferenceLlamaCppRestartInitialBackoff = time.Second
+	// InferenceLlamaCppRestartMaxBackoff caps the doubling restart delay.
+	InferenceLlamaCppRestartMaxBackoff = time.Minute
+	// InferenceLlamaCppRestartStableReady is how long a router must stay
+	// ready for the restart delay to reset to the initial backoff.
+	InferenceLlamaCppRestartStableReady = 5 * time.Minute
+	// InferenceLlamaCppStopGrace is how long a stopping router has to exit
+	// after Terminate before its process tree is killed.
+	InferenceLlamaCppStopGrace = 10 * time.Second
+	// InferenceLlamaCppStderrLineLimit bounds one buffered line of router
+	// stderr; longer lines are skipped unclassified.
+	InferenceLlamaCppStderrLineLimit = 4096
+)
+
+// LlamaCppExitCause classifies why a managed llama-server router stopped
+// serving. It is the only router failure detail a lifecycle log carries.
+type LlamaCppExitCause string
+
+const (
+	// LlamaCppExitPortInUse: the port is held by another listener, or the
+	// router could not bind it.
+	LlamaCppExitPortInUse LlamaCppExitCause = "port_in_use"
+	// LlamaCppExitBadModelsDir: the router could not read --models-dir.
+	LlamaCppExitBadModelsDir LlamaCppExitCause = "bad_models_dir"
+	// LlamaCppExitEnvironment: the router could not resolve or create a
+	// directory it derives from its environment, such as its cache.
+	LlamaCppExitEnvironment LlamaCppExitCause = "environment"
+	// LlamaCppExitNotReady: the router did not become ready in time.
+	LlamaCppExitNotReady LlamaCppExitCause = "not_ready"
+	// LlamaCppExitExited: the router exited for any other reason.
+	LlamaCppExitExited LlamaCppExitCause = "exited"
+)
+
+// LlamaCppComputeBackend is the compute backend a managed router reported
+// loading, classified from its stderr.
+type LlamaCppComputeBackend string
+
+const (
+	LlamaCppComputeCUDA   LlamaCppComputeBackend = "cuda"
+	LlamaCppComputeVulkan LlamaCppComputeBackend = "vulkan"
+	LlamaCppComputeMetal  LlamaCppComputeBackend = "metal"
+	LlamaCppComputeCPU    LlamaCppComputeBackend = "cpu"
+)
+
+// --inference-llamacpp-gpu-layers keywords, passed through as llama-server
+// --gpu-layers values. Any other value is a non-negative layer count.
+const (
+	// LlamaCppGPULayersAuto lets llama-server fit layers to free device memory.
+	LlamaCppGPULayersAuto = "auto"
+	// LlamaCppGPULayersAll offloads every layer.
+	LlamaCppGPULayersAll = "all"
+)

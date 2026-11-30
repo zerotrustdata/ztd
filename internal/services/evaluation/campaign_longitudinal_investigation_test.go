@@ -40,8 +40,9 @@ func TestInvestigationCatalog_LoadsAndValidatesAllPlantedFaultScenarios(t *testi
 	}
 
 	// Verify the suite authoring record round-trips
-	suite, err := InvestigationsScenarioSuite()
+	suite, builtin, err := BuiltinScenarioSuite(InvestigationsSuiteID)
 	require.NoError(t, err)
+	require.True(t, builtin)
 	assert.Equal(t, InvestigationsSuiteID, suite.ID)
 	assert.Len(t, suite.Scenarios, 3)
 }

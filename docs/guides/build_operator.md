@@ -3,8 +3,8 @@ doc_id: build_operator
 title: Build and Run an Operator
 audience: developers, deployers, independent implementations
 status: current
-version: v1.11.0
-last_updated: 2026-11-22
+version: v1.11.1
+last_updated: 2026-11-29
 owners:
   - docs/guides/
   - cmd/ztd
@@ -57,7 +57,7 @@ The reference Gateway and Operator compile into the same static `ztd` binary. `.
 | Gateway start command and flags | `internal/cli/cmd/gw/gateway.go` | `./ztd gw start --help` |
 | Operator list/show/bind/run/stop commands | `internal/cli/cmd/operator/` | `./ztd operator --help` |
 | Vault administration | `internal/cli/cmd/vault/` | `./ztd vault --help` |
-| Go module (root module, includes `protocol/`) | `go.mod` | `go get github.com/zerotrustdata/ztd@v1.11.0` |
+| Go module (root module, includes `protocol/`) | `go.mod` | `go get github.com/zerotrustdata/ztd@v1.11.1` |
 
 ## Procedures
 
@@ -135,8 +135,9 @@ Run `./ztd operator start --help` for the complete flag set. The options below g
 1. **Distinct Directories**: Launch each Operator from its own directory (via `--working-dir`). Each instance maintains its own isolated `.ztd/` runtime tree.
 2. **Connectivity**: Operators share the same Gateway endpoint and connect outbound. They bind no inbound ports.
 3. **Capabilities**: Enable capabilities via `--capabilities`:
-   - Inference Operator: `--capabilities inference --inference-ollama-endpoint <url>`
-   - Inference and Provenance Operator on llama.cpp: `--capabilities inference,provenance --inference-llamacpp-endpoint <url> --inference-llamacpp-model-root <models-dir> --model-storage-root <models-dir> --model-storage-format llamacpp`. The llama.cpp endpoint selects the llama.cpp provider instead of Ollama, and `--inference-llamacpp-model-root` is required with it. Setting an Ollama endpoint beside llama.cpp fails. With llama.cpp, `--inference-keep-alive` accepts `-1` or `0`. `--model-storage-format` defaults to `ollama`.
+   - Inference Operator (Ollama): `--capabilities inference --inference-ollama-endpoint <url>` (defaults to `ZTD_OLLAMA_ENDPOINT`, else `http://127.0.0.1:11434`)
+   - Inference and Provenance Operator (external llama.cpp router): `--capabilities inference,provenance --inference-llamacpp-endpoint <url> --inference-llamacpp-model-root <models-dir> --model-storage-root <models-dir> --model-storage-format llamacpp`. The llama.cpp endpoint selects the llama.cpp provider instead of Ollama, and `--inference-llamacpp-model-root` is required with it. Setting an Ollama endpoint beside llama.cpp fails. With llama.cpp, `--inference-keep-alive` accepts `-1` or `0`. `--model-storage-format` defaults to `ollama`.
+   - Inference and Provenance Operator (managed llama.cpp router): `--capabilities inference,provenance --inference-llamacpp-managed --inference-llamacpp-model-root <models-dir> --model-storage-root <models-dir> --model-storage-format llamacpp`. Supervises a key-gated loopback `llama-server` router (default `127.0.0.1:11480`) and accepts `--inference-llamacpp-port`, `--inference-llamacpp-server-bin`, and router tuning flags; see [Managed llama.cpp runtime](../architecture/operator.md#managed-llamacpp-runtime).
    - Provenance Operator: `--capabilities provenance --model-storage-root <path>`
    - Observer Operator: `--capabilities observer --provider-boundary-observer-id <id>`
    - Data Operator: `--capabilities data`

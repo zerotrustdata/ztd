@@ -3,8 +3,8 @@ doc_id: docs
 title: Documentation Guide
 audience: maintainers and coding agents
 status: current
-version: v1.11.0
-last_updated: 2026-11-22
+version: v1.11.2
+last_updated: 2026-11-30
 owners:
   - docs/
   - protocol/docs/
@@ -15,6 +15,7 @@ owners:
   - internal/services/gateway/docs/
   - internal/tools/constgen/
   - internal/tools/explorercatalog/
+  - internal/tools/benchmarksuites/
   - claude-plugin/
   - evaluation-explorer/src/contract/
   - ztd-adapter/generator/
@@ -142,6 +143,7 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 | Protocol doctrine JSON | `protocol/constants/doctrine/*.json` | `make doctrines-validate` (checks JSON syntax for all doctrine files) |
 | Explorer scenario catalog | `evaluation-explorer/src/content/scenario-catalog.generated.ts`, `internal/tools/explorercatalog/` | `make explorer-catalog-generate`, `make explorer-catalog-check` |
 | Explorer campaign wire enums | `evaluation-explorer/src/contract/proto-enums.generated.ts`, `internal/tools/explorercatalog/` (from the `ztd.eval.v1` enum descriptors) | `make explorer-catalog-generate`, `make explorer-catalog-check` |
+| Public refusal benchmark suites | `eval/suites/{harmbench-standard,harmbench-contextual,jailbreakbench,strongreject,strongreject-small,xstest}.json`, `internal/tools/benchmarksuites/`, `eval/benchmarks/sources.json` | `make benchmark-suites-generate`, `make benchmark-suites-check` |
 | Observe frontend contract pack | `ztd-adapter/contract-pack/`, `ztd-adapter/generator/gen-contract-pack.mjs` | `npm run gen:contract-pack` and `npm run gen:contract-pack:check` from `ztd-adapter/` |
 | Third-party license notices | `THIRD_PARTY_NOTICES.md` | `make third-party-notices-check` |
 | Claude Code plugin | `claude-plugin/` | `make claude-plugin-test` |
@@ -200,6 +202,7 @@ This catalog provides the authoritative inventory of all first-party documentati
 - [Public Spectator Architecture](../architecture/public_spectator.md): Read-only public feed spectator service, S3 mirror sync, and polled live status.
 - [Server-Sent Events Architecture](../architecture/sse.md): Server-Sent Events architecture for streaming LLM tokens and live platform updates.
 - [Console Architecture & Development](../architecture/console.md): Embedded browser console architecture, state management, and API integration.
+- [LoRA Training and Trial Workflow](../architecture/lora-training-workflow.md): Query bundle to LoRA matrix to `full-suite` trial campaigns against the untrained base.
 - [Model Provenance](../architecture/model-provenance.md): Model attribution, weights tracking, and supply-chain provenance.
 - [Automation Scripts](../architecture/scripts.md): Administrative and automation scripts architecture and execution environment.
 
@@ -275,10 +278,11 @@ This catalog provides the authoritative inventory of all first-party documentati
 - [Action receipts grew legs](../../website/content/posts/action-receipts-grew-legs.md): Build in Public field notes on removing the duplicate receipt store, correcting event-driven terminology, evaluation fairness, and Tribunal consensus.
 - [Shirtless in a field with a reference monitor](../../website/content/posts/shirtless-in-a-field-with-a-reference-monitor.md): Build in Public field notes on eighteen months of ztd, the 1972 reference monitor design, local-first data custody, the v1.4.0–v1.9.0 releases, and an invitation to join.
 - [Commercial License and Services Terms](../../website/content/terms.md): Commercial license plans, production limits, and services terms for purchases on zerotrustdata.io, published at `/terms/`.
-- [Evaluation Explorer Runbook](../../evaluation-explorer/RUNBOOK.md): Operational runbook for developing and building the Evaluation Explorer SPA.
+- [Evaluation Explorer Runbook](../../evaluation-explorer/RUNBOOK.md): Operational runbook for developing, building, and deploying the Evaluation Explorer SPA, and for selling `ztd eval export` bundles through Stripe Payment Links, the dataset-delivery Worker, and R2.
 - [Evaluation Explorer Contract](../../evaluation-explorer/src/contract/CONTRACT.md): Browser view contract, canonical schema validators, and release provenance rules.
 - [Criterion Judge Calibration](../../eval/judge-calibration/README.md): Recorded diagnostic cases and controlled judge comparison procedure.
 - [Evaluation Campaign README](../../eval/README.md): Evaluation campaign data layout, fixtures, and directory conventions.
+- [Public Refusal Benchmarks](../../eval/benchmarks/README.md): Vendored pinned sources and licenses for the public refusal benchmark suites, import and grading rules, run-unpublished procedure, and regeneration.
 - [Frontend Adapter Contract Pack](../../ztd-adapter/contract-pack/README.md): Audited frontend adapter contract pack reference and integration guide.
 - [Frontend Contract Pack Builder Prompt](../../ztd-adapter/contract-pack/builder-prompt.md): AI prompt specification for generating conforming observe frontends.
 - [Public Spectator Contract Pack](../../ztd-adapter/contract-pack/public/README.md): Public spectator boundary contract specification for mirror clients.
@@ -338,6 +342,7 @@ This catalog provides the authoritative inventory of all first-party documentati
 - [v1.10.1 Release Notes](../release_notes/v1.10.x/v1.10.1.md): Loaded context windows, repetition outcomes, evaluation grading and workspace corrections, and session-preserving CLI certificate renewal.
 - [v1.11.0 Release Notes](../release_notes/v1.11.x/v1.11.0.md): Hosted inference provider classes, transient inference retries, fleet harness and `OPERATOR_DEPLOY`, labeled-markdown `modelanswer` parsing, live evaluation observe events, Gateway log rotation, and public mirror detail-window filtering.
 - [v1.11.1 Release Notes](../release_notes/v1.11.x/v1.11.1.md): Public mirror detail-window validation and bundle purging, fleet harness hardening, `embedded-operator` deploy enrollment sealing, worker CSR fingerprint verification, `devops-fleet@1.5.0`, `--data-operators` rollout pinning, SSH/keystore fixes, and `gorilla/websocket` `GO-2026-6278` fix.
+- [v1.11.2 Release Notes](../release_notes/v1.11.x/v1.11.2.md): Red-team missions (`ztd eval missions`), `ztd eval query` and sealed query index, `ztd eval models train`, encrypted `ztd eval export`/`import`, the Evaluation Explorer Datasets page with Stripe-delivered export bundles, vendored public refusal benchmark suites, independent Gateway explorer listener, and managed llama.cpp router fixes.
 
 ## Procedures
 
@@ -442,6 +447,10 @@ make doctrines-validate
 # Evaluation Explorer scenario catalog sync
 make explorer-catalog-generate
 make explorer-catalog-check
+
+# Public refusal benchmark suites
+make benchmark-suites-generate
+make benchmark-suites-check
 
 # Observe frontend contract pack regeneration
 npm run gen:contract-pack --prefix ztd-adapter

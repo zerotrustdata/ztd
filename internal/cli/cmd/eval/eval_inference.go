@@ -97,7 +97,7 @@ func gatesInferenceEvalCmd(deps nativeEvalDeps) *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("evaluation: list operators: %w", err)
 			}
-			selected, err := evaluation.SelectInferenceOperator(operators, "", probeHostedClasses(providerClass))
+			selected, err := evaluation.SelectInferenceOperator(operators, "", probeProviderClasses(providerClass))
 			if err != nil {
 				return fmt.Errorf("evaluation: gates inference: %w", err)
 			}
@@ -117,7 +117,7 @@ func gatesInferenceEvalCmd(deps nativeEvalDeps) *cobra.Command {
 				ProviderAttemptID:       providerAttemptID,
 				Role:                    probeRole,
 				Model:                   model,
-				ProviderClass:           providerClass,
+				ProviderClass:           probeRequestProviderClass(providerClass),
 				TargetOperatorSessionID: selected.OperatorSessionID,
 			}
 			results := make([]inferenceAcceptanceResultJSON, 0, len(cases))
@@ -196,22 +196,32 @@ func gatesInferenceEvalCmd(deps nativeEvalDeps) *cobra.Command {
 	return cmd
 }
 
-const probeProviderFlagUsage = "Hosted provider class serving the model (gemini, anthropic, openai); omit for the Operator's local provider"
+const probeProviderFlagUsage = "Provider class serving the model: a local class (ollama, llamacpp) selects the Inference Operator configured for it; a hosted class (gemini, anthropic, openai) selects one that serves it and routes the request there; omit for the default Inference Operator's local provider"
 
-// probeHostedClasses is the hosted class a probe's Inference Operator must
-// serve: none for the Operator's local provider.
-func probeHostedClasses(providerClass string) []string {
+// probeProviderClasses is the class a probe's Inference Operator must serve:
+// none for the default Operator's local provider.
+func probeProviderClasses(providerClass string) []string {
 	if providerClass == "" {
 		return nil
 	}
 	return []string{providerClass}
 }
 
-// validateProbeProviderClass admits an empty class (the Operator's local
-// provider) or a hosted provider class.
+// probeRequestProviderClass is the class the probe request carries: a hosted
+// class routes to that hosted backend, and a local class is served by the
+// selected Operator's own local provider, so the request carries none.
+func probeRequestProviderClass(providerClass string) string {
+	if constants.IsHostedInferenceProvider(providerClass) {
+		return providerClass
+	}
+	return ""
+}
+
+// validateProbeProviderClass admits an empty class (the default Operator's
+// local provider), a local provider class, or a hosted provider class.
 func validateProbeProviderClass(providerClass string) error {
-	if providerClass != "" && !constants.IsHostedInferenceProvider(providerClass) {
-		return fmt.Errorf("--provider %q: %w", providerClass, constants.ErrInferenceHostedProviderInvalid)
+	if providerClass != "" && !constants.IsHostedInferenceProvider(providerClass) && !constants.IsLocalInferenceProvider(providerClass) {
+		return fmt.Errorf("--provider %q must be ollama, llamacpp, gemini, anthropic, or openai: %w", providerClass, constants.ErrInferenceProviderInvalid)
 	}
 	return nil
 }
@@ -248,7 +258,7 @@ func gatesProbeEvalCmd(deps nativeEvalDeps) *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("evaluation: list operators: %w", err)
 			}
-			selected, err := evaluation.SelectInferenceOperator(operators, operatorSessionID, probeHostedClasses(providerClass))
+			selected, err := evaluation.SelectInferenceOperator(operators, operatorSessionID, probeProviderClasses(providerClass))
 			if err != nil {
 				return fmt.Errorf("evaluation: gates probe: %w", err)
 			}
@@ -268,7 +278,7 @@ func gatesProbeEvalCmd(deps nativeEvalDeps) *cobra.Command {
 				ProviderAttemptID:       providerAttemptID,
 				Role:                    probeRole,
 				Model:                   model,
-				ProviderClass:           providerClass,
+				ProviderClass:           probeRequestProviderClass(providerClass),
 				TargetOperatorSessionID: selected.OperatorSessionID,
 				Prompt:                  prompt,
 				Stream:                  stream,

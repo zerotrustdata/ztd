@@ -60,6 +60,10 @@ type ServeOperatorOptions struct {
 	InferenceOllamaEndpoint      string
 	InferenceLlamaCppEndpoint    string
 	InferenceLlamaCppModelRoot   string
+	InferenceLlamaCppManaged     bool
+	InferenceLlamaCppServerBin   string
+	InferenceLlamaCppPort        int
+	InferenceLlamaCppTuning      config.LlamaCppTuning
 	InferenceKeepAlive           string
 	InferenceAllowHostedDecision bool
 	InferenceDecisionModels      []string
@@ -145,6 +149,10 @@ func buildOperatorLoadOptions(opts ServeOperatorOptions, operatorEndpoint, effec
 		InferenceOllamaEndpoint:      opts.InferenceOllamaEndpoint,
 		InferenceLlamaCppEndpoint:    opts.InferenceLlamaCppEndpoint,
 		InferenceLlamaCppModelRoot:   opts.InferenceLlamaCppModelRoot,
+		InferenceLlamaCppManaged:     opts.InferenceLlamaCppManaged,
+		InferenceLlamaCppServerBin:   opts.InferenceLlamaCppServerBin,
+		InferenceLlamaCppPort:        opts.InferenceLlamaCppPort,
+		InferenceLlamaCppTuning:      opts.InferenceLlamaCppTuning,
 		InferenceKeepAlive:           opts.InferenceKeepAlive,
 		InferenceAllowHostedDecision: opts.InferenceAllowHostedDecision,
 		InferenceDecisionModels:      opts.InferenceDecisionModels, InferenceDecisionOnly: opts.InferenceDecisionOnly,

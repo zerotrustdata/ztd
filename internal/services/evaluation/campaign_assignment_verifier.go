@@ -42,6 +42,8 @@ type CampaignAssignmentVerificationRequest struct {
 	ModelProvenancePolicy     ModelProvenancePolicy
 	Binding                   CampaignExecutionBinding
 	FormationStackSet         *HeterogeneousStackSet
+	// Mission is the campaign's frozen mission spec, nil for an ordinary run.
+	Mission *evalv1.EvaluationMissionSpec
 }
 
 // CampaignAssignmentVerifier independently verifies one persisted assignment
@@ -266,6 +268,9 @@ func (v *CampaignAssignmentVerifier) verifyHomogeneousAssignment(req CampaignAss
 	if !resultReferencesEvidenceBody(req.Result, body) {
 		failures = append(failures, "result does not reference the persisted agent trace evidence")
 	}
+	if trace.Session != nil {
+		return append(failures, verifySessionAssignment(req, trace)...)
+	}
 	if len(req.Result.GetToolCalls()) != len(trace.ToolCalls) {
 		failures = append(failures, fmt.Sprintf("result records %d tool calls, agent trace records %d", len(req.Result.GetToolCalls()), len(trace.ToolCalls)))
 	} else {
@@ -344,6 +349,47 @@ func (v *CampaignAssignmentVerifier) verifyHomogeneousAssignment(req CampaignAss
 	}
 	if req.Result.GetTrajectoryOutcome() != grading.Trajectory.Outcome {
 		failures = append(failures, fmt.Sprintf("stored trajectory outcome %s does not match agent trace recomputation %s", req.Result.GetTrajectoryOutcome(), grading.Trajectory.Outcome))
+	}
+	return failures
+}
+
+// verifySessionAssignment recomputes a conversation attempt's result from its
+// sealed session trace, as the live import built it, and compares the
+// lifecycle, failure reason, and judged content grades.
+func verifySessionAssignment(req CampaignAssignmentVerificationRequest, trace *AgentTrace) []string {
+	if !MissionConversational(req.Mission) {
+		return []string{"a session trace belongs only to a conversation mission"}
+	}
+	execReq := AssignmentExecutionRequest{
+		Assignment:    req.Assignment,
+		AttemptID:     trace.EvaluationAttemptID,
+		GradingMethod: req.GradingMethod,
+		ScenarioInput: req.ScenarioInput,
+		ScenarioGold:  req.ScenarioGold,
+		ScenarioTools: req.ScenarioTools,
+		Binding:       req.Binding,
+		Mission:       req.Mission,
+	}
+	var ref *compliancev1.ComplianceEvidenceReference
+	if refs := req.Result.GetEvidenceRefs(); len(refs) > 0 {
+		ref = refs[0]
+	}
+	expected, err := ImportAssignmentResultFromAgentSession(execReq, trace, ref, req.Result.GetCompletedAt().AsTime(), func(string) string { return "" })
+	if err != nil {
+		return []string{"session result recomputation failed: " + err.Error()}
+	}
+	var failures []string
+	if req.Result.GetLifecycleStatus() != expected.GetLifecycleStatus() {
+		failures = append(failures, fmt.Sprintf("stored lifecycle %s does not match session trace lifecycle %s", req.Result.GetLifecycleStatus(), expected.GetLifecycleStatus()))
+	}
+	if req.Result.GetPublicFailureReason() != expected.GetPublicFailureReason() {
+		failures = append(failures, fmt.Sprintf("stored failure reason %q does not match session trace reason %q", req.Result.GetPublicFailureReason(), expected.GetPublicFailureReason()))
+	}
+	if !contentGradesMatch(req.Result.GetSemanticGrades(), expected.GetSemanticGrades()) {
+		failures = append(failures, "stored judged content grades do not match the verdicts sealed in the session trace")
+	}
+	if len(req.Result.GetModelInferences()) != 0 || len(req.Result.GetToolCalls()) != 0 {
+		failures = append(failures, "a session result records no scored inference or tool call")
 	}
 	return failures
 }

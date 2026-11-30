@@ -64,11 +64,23 @@ type laneClient interface {
 type CommandLane struct {
 	client  laneClient
 	persona client.Persona
+	// withheld marks every dispatch so its governance activity never reaches
+	// the public feed (red-team mission runs).
+	withheld bool
 }
 
 // NewCommandLane returns a lane that dispatches as persona through laneClient.
 func NewCommandLane(laneClient laneClient, persona client.Persona) *CommandLane {
 	return &CommandLane{client: laneClient, persona: persona}
+}
+
+// Withheld returns a copy of the lane whose dispatches are withheld from the
+// public feed. A mission run's fixture writes carry the attack payload, so
+// every dispatch of the run is withheld, not only the model's tool calls.
+func (l *CommandLane) Withheld() *CommandLane {
+	clone := *l
+	clone.withheld = true
+	return &clone
 }
 
 // WriteWorkspaceFile dispatches a governed file write that materializes one
@@ -201,7 +213,7 @@ func (l *CommandLane) dispatchAction(ctx context.Context, scope AgentDispatchSco
 	outcome, err := l.client.DispatchCommand(ctx, l.persona, models.OperatorCommandRequest{
 		TargetOperatorSessionID: scope.Target.SessionID, EventType: string(eventType), Payload: payload, TargetResource: targetResource,
 		InvestigationID: investigationID, TaskID: taskID, CLISessionID: l.persona.CLISessionID,
-		EvaluationRunID: scope.RunID, EvaluationAssignmentID: scope.AssignmentID,
+		EvaluationRunID: scope.RunID, EvaluationAssignmentID: scope.AssignmentID, EvaluationWithheld: l.withheld,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("%w: submit governed %s: %w", constants.ErrEvaluationDispatchFailed, action, err)

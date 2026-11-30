@@ -128,6 +128,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./ztd.exe test integration --pkg ./internal/cli/cmd/test --run '^(TestOwnedProcess|TestOwnerDoesNotTouchProcessesItDidNotStart|TestScaleResourcesWindows)'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./ztd.exe test integration --pkg ./internal/proctree
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./ztd.exe test integration --pkg ./internal/services/execution --run '^TestExecutionService_Windows'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Release smoke
         shell: pwsh

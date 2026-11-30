@@ -728,6 +728,8 @@ func classifyReceiptFailure(execErr error) operatorv1.ReceiptFailureCode {
 		return operatorv1.ReceiptFailureCode_RECEIPT_FAILURE_CODE_GENERATE_FAILED
 	case errors.Is(execErr, constants.ErrInferenceModelNotFound):
 		return operatorv1.ReceiptFailureCode_RECEIPT_FAILURE_CODE_MODEL_NOT_FOUND
+	case errors.Is(execErr, constants.ErrInferenceModelLoadFailed):
+		return operatorv1.ReceiptFailureCode_RECEIPT_FAILURE_CODE_MODEL_LOAD_FAILED
 	case errors.Is(execErr, constants.ErrInferenceProviderResponseInvalid):
 		return operatorv1.ReceiptFailureCode_RECEIPT_FAILURE_CODE_PROVIDER_RESPONSE_INVALID
 	case errors.Is(execErr, constants.ErrInferenceProviderStreamError):

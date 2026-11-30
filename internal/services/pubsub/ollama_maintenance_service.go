@@ -236,7 +236,7 @@ func (s *OllamaMaintenanceService) HandlePullRequest(ctx context.Context, msg *P
 	if err := backend.PullModel(pullCtx, request.GetModelTag()); err != nil {
 		return fail(executionID, err)
 	}
-	s.logger.Info("Ollama model pull completed", "execution_id", executionID, "elapsed", time.Since(start).Round(time.Second).String())
+	s.logger.Info("Provider model pull completed", "provider", s.config.Inference.Provider, "execution_id", executionID, "elapsed", time.Since(start).Round(time.Second).String())
 
 	return "", publishLFEATypedResponseTo(ctx, s.client, s.config, s.logger, msg, constants.Event.Operator.OllamaModelPull.Completed, &operatorv1.OllamaModelPullResult{
 		ExecutionId: executionID,
@@ -287,30 +287,51 @@ func (s *OllamaMaintenanceService) failModelOperation(
 	failedEvent constants.EventType,
 	cause error,
 ) (string, error) {
-	kind := logging.ErrorKindValue(cause)
-	s.logger.Warn("Ollama model maintenance failed", "operation", operation, "execution_id", executionID, logging.ErrorKindKey, kind)
-	err := fmt.Errorf("ollama maintenance: %s: %w", operation, cause)
-	result := ollamaModelFailedResult(failedEvent, executionID, err.Error(), kind)
+	errorType := modelMaintenanceErrorType(cause)
+	s.logger.Warn("Provider model maintenance failed",
+		"provider", s.config.Inference.Provider,
+		"operation", operation,
+		"execution_id", executionID,
+		"error_type", errorType,
+		logging.ErrorKindKey, logging.ErrorKindValue(cause))
+	err := fmt.Errorf("provider model maintenance: %s: %w", operation, cause)
+	result := ollamaModelFailedResult(failedEvent, executionID, err.Error(), errorType)
 	return "", errors.Join(err, publishLFEATypedResponseTo(ctx, s.client, s.config, s.logger, msg, failedEvent, result, s.eventsStore, s.scrubbing))
+}
+
+// modelMaintenanceErrorType returns the error_type a FAILED maintenance result
+// carries: the most specific closed category of cause. A classified inference
+// failure names its inference.AttemptFailureClass, which the dispatching caller
+// turns back into the class's sentinel (AttemptFailureClass.Err); any other
+// cause names its logging error kind (provider, timeout, other, ...). The class
+// is read first, so "canceled", the one value both sets hold, is always the
+// class: ClassifyAttemptFailure matches context.Canceled.
+func modelMaintenanceErrorType(cause error) string {
+	if class := inference.ClassifyAttemptFailure(cause); class != inference.AttemptFailureInternal {
+		return string(class)
+	}
+	return logging.ErrorKindValue(cause)
 }
 
 // ollamaModelFailedResult returns the typed result that eventType, a model
 // maintenance failure event, carries. The dispatching caller decodes a result by
 // the action it sent, so a CommandResult in its place loses the failure: the
 // field numbers differ. It returns nil for any other event.
-func ollamaModelFailedResult(eventType constants.EventType, executionID, message, kind string) proto.Message {
+func ollamaModelFailedResult(eventType constants.EventType, executionID, message, errorType string) proto.Message {
 	status := operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED
 	switch eventType {
 	case constants.Event.Operator.OllamaModelInventory.Failed:
-		return &operatorv1.OllamaModelInventoryResult{ExecutionId: executionID, Status: status, ErrorMessage: message, ErrorType: kind}
+		return &operatorv1.OllamaModelInventoryResult{ExecutionId: executionID, Status: status, ErrorMessage: message, ErrorType: errorType}
 	case constants.Event.Operator.OllamaModelResidency.Failed:
-		return &operatorv1.OllamaModelResidencyResult{ExecutionId: executionID, Status: status, ErrorMessage: message, ErrorType: kind}
+		return &operatorv1.OllamaModelResidencyResult{ExecutionId: executionID, Status: status, ErrorMessage: message, ErrorType: errorType}
 	case constants.Event.Operator.OllamaModelRelease.Failed:
-		return &operatorv1.OllamaModelReleaseResult{ExecutionId: executionID, Status: status, ErrorMessage: message, ErrorType: kind}
+		return &operatorv1.OllamaModelReleaseResult{ExecutionId: executionID, Status: status, ErrorMessage: message, ErrorType: errorType}
 	case constants.Event.Operator.OllamaModelPull.Failed:
-		return &operatorv1.OllamaModelPullResult{ExecutionId: executionID, Status: status, ErrorMessage: message, ErrorType: kind}
+		return &operatorv1.OllamaModelPullResult{ExecutionId: executionID, Status: status, ErrorMessage: message, ErrorType: errorType}
 	case constants.Event.Operator.OllamaModelCopy.Failed:
-		return &operatorv1.OllamaModelCopyResult{ExecutionId: executionID, Status: status, ErrorMessage: message, ErrorType: kind}
+		return &operatorv1.OllamaModelCopyResult{ExecutionId: executionID, Status: status, ErrorMessage: message, ErrorType: errorType}
+	case constants.Event.Operator.LlamaCppModelStage.Failed:
+		return &operatorv1.LlamaCppModelStageResult{ExecutionId: executionID, Status: status, ErrorMessage: message, ErrorType: errorType}
 	default:
 		return nil
 	}
@@ -347,7 +368,7 @@ func (s *OllamaMaintenanceService) validateInventoryClasses(classes []string) er
 
 func (s *OllamaMaintenanceService) inferenceProvider() (inference.Provider, error) {
 	if s.provider == nil {
-		return nil, fmt.Errorf("ollama maintenance: %w: inference is not enabled on this Operator", constants.ErrInferenceBackendUnavailable)
+		return nil, fmt.Errorf("provider model maintenance: %w: inference is not enabled on this Operator", constants.ErrInferenceBackendUnavailable)
 	}
 	return s.provider, nil
 }

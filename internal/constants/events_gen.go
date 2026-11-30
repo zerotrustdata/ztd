@@ -148,6 +148,9 @@ const EventOperatorIntentGranted EventType = "ztd.v1.operator.intent.granted"
 const EventOperatorIntentRequested EventType = "ztd.v1.operator.intent.requested"
 const EventOperatorIntentRevokeRequested EventType = "ztd.v1.operator.intent.revoke.requested"
 const EventOperatorIntentRevoked EventType = "ztd.v1.operator.intent.revoked"
+const EventOperatorLlamaCppModelStageCompleted EventType = "ztd.v1.operator.llamacpp.model.stage.completed"
+const EventOperatorLlamaCppModelStageFailed EventType = "ztd.v1.operator.llamacpp.model.stage.failed"
+const EventOperatorLlamaCppModelStageRequested EventType = "ztd.v1.operator.llamacpp.model.stage.requested"
 const EventOperatorLogsFetchCompleted EventType = "ztd.v1.operator.logs.fetch.completed"
 const EventOperatorLogsFetchFailed EventType = "ztd.v1.operator.logs.fetch.failed"
 const EventOperatorLogsFetchReceived EventType = "ztd.v1.operator.logs.fetch.received"
@@ -1347,6 +1350,33 @@ var Registry = EventRegistry{byType: map[EventType]EventRegistryEntry{
 		Producers:   []string{"operator"},
 		Persistence: "ephemeral",
 	},
+	EventOperatorLlamaCppModelStageCompleted: {
+		Key:         "OperatorLlamaCppModelStageCompleted",
+		Kind:        EventKindOutcome,
+		Transport:   []string{"pubsub"},
+		Producers:   []string{"operator"},
+		Persistence: "ephemeral",
+		Reserved:    true,
+	},
+	EventOperatorLlamaCppModelStageFailed: {
+		Key:         "OperatorLlamaCppModelStageFailed",
+		Kind:        EventKindOutcome,
+		Transport:   []string{"pubsub"},
+		Producers:   []string{"operator"},
+		Persistence: "ephemeral",
+		Reserved:    true,
+	},
+	EventOperatorLlamaCppModelStageRequested: {
+		Key:               "OperatorLlamaCppModelStageRequested",
+		Kind:              EventKindRequest,
+		Transport:         []string{"governed"},
+		Producers:         []string{"cli"},
+		Persistence:       "ephemeral",
+		GovernanceAction:  ActionTypeLlamaCppModelStage,
+		GovernancePayload: "ztd.operator.v1.LlamaCppModelStageRequested",
+		Outcomes:          []string{"OperatorLlamaCppModelStageCompleted", "OperatorLlamaCppModelStageFailed"},
+		Reserved:          true,
+	},
 	EventOperatorLogsFetchCompleted: {
 		Key:         "OperatorLogsFetchCompleted",
 		Kind:        EventKindOutcome,
@@ -2331,6 +2361,9 @@ var EventTransportRegistry = map[EventType][]string{
 	EventOperatorIntentRequested:                         []string{"pubsub"},
 	EventOperatorIntentRevokeRequested:                   []string{"pubsub"},
 	EventOperatorIntentRevoked:                           []string{"pubsub"},
+	EventOperatorLlamaCppModelStageCompleted:             []string{"pubsub"},
+	EventOperatorLlamaCppModelStageFailed:                []string{"pubsub"},
+	EventOperatorLlamaCppModelStageRequested:             []string{"governed"},
 	EventOperatorLogsFetchCompleted:                      []string{"pubsub"},
 	EventOperatorLogsFetchFailed:                         []string{"pubsub"},
 	EventOperatorLogsFetchReceived:                       []string{"pubsub"},
@@ -2461,6 +2494,7 @@ type _EventOperator struct {
 	HeartbeatRequested          EventType
 	Inference                   _EventOperatorInference
 	Intent                      _EventOperatorIntent
+	LlamaCppModelStage          _EventOperatorLlamaCppModelStage
 	Mcp                         _EventOperatorMcp
 	ModelProvenanceObservation  _EventOperatorModelProvenanceObservation
 	NetworkPing                 _EventOperatorNetworkPing
@@ -2624,6 +2658,12 @@ type _EventOperatorIntent struct {
 	Requested         EventType
 	RevokeRequested   EventType
 	Revoked           EventType
+}
+
+type _EventOperatorLlamaCppModelStage struct {
+	Completed EventType
+	Failed    EventType
+	Requested EventType
 }
 
 type _EventOperatorMcp struct {
@@ -2847,6 +2887,11 @@ var Event = struct {
 			Requested:         EventOperatorIntentRequested,
 			RevokeRequested:   EventOperatorIntentRevokeRequested,
 			Revoked:           EventOperatorIntentRevoked,
+		},
+		LlamaCppModelStage: _EventOperatorLlamaCppModelStage{
+			Completed: EventOperatorLlamaCppModelStageCompleted,
+			Failed:    EventOperatorLlamaCppModelStageFailed,
+			Requested: EventOperatorLlamaCppModelStageRequested,
 		},
 		Mcp: _EventOperatorMcp{
 			CallRequested:         EventOperatorMcpCallRequested,

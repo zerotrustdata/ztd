@@ -15,7 +15,7 @@ export const RUNPOD_AFFILIATE_PERK = '$5–500 GPU credit';
 export const RUNPOD_AFFILIATE_DETAIL =
   'RunPod affiliate link: sign up and add $10 for the first time to get a one-time $5–500 credit';
 
-export const AMAZON_GPU_AFFILIATE_URL = 'https://link.amazon/B09GW9aoP';
+export const AMAZON_GPU_AFFILIATE_URL = 'https://link.amazon/B01aypzUc';
 
 export const AMAZON_GPU_AFFILIATE_LABEL = 'NVIDIA GeForce RTX 4070 Ti SUPER (16 GB)';
 
@@ -29,70 +29,6 @@ export const PLATFORM_CONTACT_EMAIL = 'danny@lateraluslabs.com';
 export const PLATFORM_CONTACT_CALENDLY = 'https://calendly.com/danny-lateraluslabs/quick_discovery';
 
 export const PLATFORM_CONTACT_LINKEDIN = 'https://www.linkedin.com/in/dannybarbour/';
-
-export const SPONSORSHIP_LEDE =
-  'I build ztd and OpenDevOps.ai on my own, on my own hardware, with no investors. If the evals are useful to you, sponsorship pays for the GPUs, the power bill, and the research time, and keeps the results public.';
-
-export type SponsorTier = 'founding' | 'principal' | 'supporter' | 'community';
-
-export interface SponsorEntry {
-  /** Stable identifier (manual slug today; Stripe checkout/subscription ID when automated later). */
-  id: string;
-  /** 1-based leaderboard rank. */
-  rank: number;
-  /** Public display name (individual, handle, or organization). */
-  name: string;
-  /** Optional external link for the sponsor's name. */
-  url?: string;
-  /** Recognition tier shown on the leaderboard. */
-  tier: SponsorTier;
-  /** Publicly formatted contribution amount (e.g. "$100 / mo" or "$250"). */
-  contributionDisplay: string;
-  /** Cumulative contribution in USD cents, used for deterministic sorting when automated later. */
-  totalCents: number;
-  /** Contribution cadence. */
-  cadence: 'monthly' | 'one-time';
-  /** Date or month joined (ISO YYYY-MM-DD or YYYY-MM). */
-  joinedAt: string;
-  /** Optional short public message or attribution note. */
-  note?: string;
-}
-
-export interface SponsorsDataManifest {
-  /** Static manual updates today; structured for drop-in Stripe/webhook automation later. */
-  mode: 'static_manual' | 'automated_sync';
-  lastUpdated: string;
-  sponsors: readonly SponsorEntry[];
-}
-
-/**
- * Canonical sponsor leaderboard data.
- * Updated manually for now so the page can take payments immediately without webhook complexity;
- * structured as a typed manifest so automated Stripe synchronization can populate it later.
- */
-export const SPONSORS_MANIFEST: SponsorsDataManifest = {
-  mode: 'static_manual',
-  lastUpdated: '2026-10-24',
-  sponsors: [],
-};
-
-export const TOP_SPONSORS: readonly SponsorEntry[] = SPONSORS_MANIFEST.sponsors;
-
-export const SPONSORS_HERO_TITLE = 'Keep the evals running.';
-
-export const SPONSORS_URGENCY_HEADING = 'Why I’m doing this';
-
-export const SPONSORS_URGENCY_PARAGRAPHS = [
-  'I spent thirty years making sure data came back after something went wrong. That work matters, but the problem I can’t stop thinking about is a newer one: AI systems are getting the authority to act on real infrastructure, and very little checks what they do before they do it.',
-  'So I’m working on that instead. ztd is my attempt at an answer: a model can ask, but it cannot directly act. These evals are how I find out where I’m wrong. So far they’ve turned up bugs in my own governance layers, and one of them deleted the repo root. That’s the job.',
-  'Sponsorship buys research time. It keeps me on this problem instead of someone else’s backup schedule, and it keeps the evidence open for anyone to check.',
-] as const;
-
-export const SPONSORS_AUTOMATION_NOTE =
-  'I update this board by hand within 24 hours of each contribution. After checkout, email me with how you want to be listed.';
-
-export const SPONSORS_ABOUT_PARAGRAPH =
-  "I'm Danny Barbour, founder of Lateralus Labs in Portland. I design, build, and run ztd myself, from architecture through production ops. If you'd rather work together than sponsor, I'm open to ztd licensing, consulting, contract work, or a role on a team working on the same problem.";
 
 export const PLATFORM_SOLO_NOTE = 'Solo operator · home-PC hardware · live pipeline';
 

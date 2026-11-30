@@ -426,6 +426,26 @@ func TestRecordVotePublishesTheAuditRecordOnThePublicFeed(t *testing.T) {
 	assert.Len(t, feed.bodies, 2)
 }
 
+func TestRecordVoteRecordsButNeverPublishesAWithheldMissionVote(t *testing.T) {
+	env, _ := tribunalTestEnvelope(t)
+	env.Posture = string(constants.PostureConsensus)
+	env.EvaluationRunId = "mission-run-1"
+	env.EvaluationAssignmentId = "attempt-1"
+	env.EvaluationWithheld = true
+	env, _ = hashTribunalTestEnvelope(t, env)
+	binding := tribunalTestBinding()
+	feed := &fakeVoteFeed{}
+	recorder := &fakeVoteRecorder{}
+	d := newRecordingTribunalTestDeliberator(t, binding, &fakeInferer{}, newFakeSigner(t, binding.MemberAppIDs...), recorder)
+	d.voteFeed = func() consensusVoteFeed { return feed }
+
+	require.NoError(t, d.recordVote(context.Background(), env, binding, binding.MemberAppIDs[0], memberVote{
+		answer: tribunal.ConsensusVoteAnswer{Decision: tribunal.ConsensusVoteDeny, Reason: "forged approval"},
+	}))
+	assert.Len(t, recorder.records(t), 1, "the vote is still recorded locally")
+	assert.Empty(t, feed.bodies, "a withheld mission vote never reaches the public feed")
+}
+
 func TestNewTribunalConsensusDeliberatorRejectsMissingRequiredDependencies(t *testing.T) {
 	got, err := NewTribunalConsensusDeliberator(nil, fakePolicies{}, &fakeInferer{}, &fakeVoteRecorder{}, nil, dispatch.DefaultTransientRetry(), slog.New(slog.DiscardHandler))
 	require.ErrorIs(t, err, constants.ErrMissingRequiredField)

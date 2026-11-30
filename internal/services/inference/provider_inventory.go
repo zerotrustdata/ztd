@@ -66,9 +66,10 @@ var ollamaNumCtxPattern = regexp.MustCompile(`(?m)^num_ctx\s+(\d+)\s*$`)
 // ListProviderModelInventory queries every installed Ollama model tag and
 // preserves each served tag as a separate inventory entry even when digests match.
 func (b *OllamaBackend) ListProviderModelInventory(ctx context.Context) ([]ProviderModelInventoryEntry, error) {
+	// listTags names the component and this operation in its errors.
 	tags, err := b.listTags(ctx, "list provider model inventory")
 	if err != nil {
-		return nil, fmt.Errorf("inference: list provider model inventory: %w", err)
+		return nil, err
 	}
 	entries := make([]ProviderModelInventoryEntry, 0, len(tags))
 	for _, tag := range tags {

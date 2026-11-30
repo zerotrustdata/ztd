@@ -79,6 +79,21 @@ func TestOperatorStartCmdFlags(t *testing.T) {
 			flag := cmd.Flags().Lookup(flagName)
 			assert.NotNil(t, flag, "operator start should have --%s flag", flagName)
 		}
+		// Managed llama.cpp is off unless selected; its binary and port are
+		// unset so config resolves PATH and the default port only when managed.
+		for name, def := range map[string]string{
+			"inference-llamacpp-managed":    "false",
+			"inference-llamacpp-server-bin": "",
+			"inference-llamacpp-port":       "0",
+			"inference-llamacpp-ctx-size":   "0",
+			"inference-llamacpp-gpu-layers": "",
+			"inference-llamacpp-parallel":   "0",
+			"inference-llamacpp-device":     "",
+		} {
+			flag := cmd.Flags().Lookup(name)
+			require.NotNil(t, flag, "operator start should have --%s flag", name)
+			assert.Equal(t, def, flag.DefValue, "--%s default", name)
+		}
 		// The Inference Operator is a worker: the user picks each role's model
 		// in the Console and campaign authority travels on each dispatch, so
 		// neither is a startup binding.

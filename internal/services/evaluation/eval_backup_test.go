@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -398,6 +399,16 @@ func TestEvalBackup_CreateRejectsEvidenceTheRuntimeVaultCannotOpen(t *testing.T)
 	assert.Contains(t, err.Error(), backupRunReportPath)
 	_, err = AllEvalBackupSnapshots(f.outRoot)
 	assert.ErrorIs(t, err, constants.ErrEvaluationBackupNone, "a snapshot never lists a record its key chain cannot open")
+}
+
+func TestEvalBackup_CreateSkipsInterruptedAtomicWriteTempFile(t *testing.T) {
+	f := newEvalBackupFixture(t)
+	torn := path.Join(path.Dir(backupRunReportPath), constants.AtomicWriteTempPrefix+"3194466326")
+	require.NoError(t, f.raw.WriteFile(context.Background(), torn, nil, constants.PermFilePrivate))
+
+	report := f.create(t)
+
+	assert.Equal(t, []string{backupCampaignPath, backupRunReportPath, backupQueueLogPath, backupInventoryPath}, reportPaths(report.Files), "an interrupted write is not evidence")
 }
 
 func TestEvalBackup_RestoreRejectsEvidenceItsKeyChainCannotOpen(t *testing.T) {

@@ -8,6 +8,8 @@
 package pubsub
 
 import (
+	"context"
+	"fmt"
 	"net/http"
 	"testing"
 
@@ -194,4 +196,26 @@ func TestNewOllamaMaintenanceService_RequiresEveryDependency(t *testing.T) {
 		require.NoError(t, err)
 		assert.NotNil(t, svc)
 	})
+}
+
+// error_type is the most specific closed category: the inference failure class
+// first, so the dispatching caller restores its sentinel, then the error kind.
+func TestModelMaintenanceErrorType_PrefersTheInferenceFailureClass(t *testing.T) {
+	tests := []struct {
+		name  string
+		cause error
+		want  string
+	}{
+		{name: "inference sentinel names its class", cause: fmt.Errorf("op: %w", constants.ErrInferenceModelNotFound), want: string(inference.AttemptFailureModelNotFound)},
+		{name: "unavailable backend names its class", cause: fmt.Errorf("op: %w: %w", constants.ErrInferenceBackendUnavailable, context.DeadlineExceeded), want: string(inference.AttemptFailureBackendUnavailable)},
+		{name: "provider API error falls back to its kind", cause: fmt.Errorf("op: %w", constants.ErrOllamaAPI), want: "provider"},
+		{name: "bare deadline falls back to its kind", cause: fmt.Errorf("op: %w", context.DeadlineExceeded), want: "timeout"},
+		{name: "cancellation is the class, caught before the kind", cause: fmt.Errorf("op: %w", context.Canceled), want: string(inference.AttemptFailureCanceled)},
+		{name: "invalid tag falls back to its kind", cause: fmt.Errorf("op: %w", constants.ErrInferenceModelTagInvalid), want: "other"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, modelMaintenanceErrorType(tt.cause))
+		})
+	}
 }

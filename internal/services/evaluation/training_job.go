@@ -1,0 +1,403 @@
+// Copyright (c) 2026 Lateralus Labs, LLC.
+// Use of this source code is governed by the Business Source License
+// included in the LICENSE file.
+//
+// As of the Change Date listed in the LICENSE file, this software is
+// released under the Apache License, Version 2.0.
+
+package evaluation
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"path"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/services/fs"
+)
+
+// Training job step kinds. Each matrix cell executes train -> merge -> freeze ->
+// eval -> compare sequentially after the optional baseline step.
+const (
+	TrainingJobStepBaseline = "baseline"
+	TrainingJobStepTrain    = "train"
+	TrainingJobStepMerge    = "merge"
+	TrainingJobStepFreeze   = "freeze"
+	TrainingJobStepEval     = "eval"
+	TrainingJobStepCompare  = "compare"
+)
+
+// TrainingMatrixCell is one (epochs, rank) cell in a training job sweep.
+type TrainingMatrixCell struct {
+	Epochs int `json:"epochs"`
+	Rank   int `json:"rank"`
+}
+
+// TrainingJobDefinition is the persisted specification of a sequential LoRA
+// training and evaluation job.
+type TrainingJobDefinition struct {
+	Name              string               `json:"name"`
+	BaseModel         string               `json:"base_model"`
+	TrialPrefix       string               `json:"trial_prefix"`
+	DataDirs          []string             `json:"data_dirs"`
+	OutputDir         string               `json:"output_dir"`
+	SuiteID           string               `json:"suite_id"`
+	JudgeTag          string               `json:"judge_tag"`
+	Cells             []TrainingMatrixCell `json:"cells"`
+	LearningRate      float64              `json:"learning_rate"`
+	MaxLength         int                  `json:"max_length"`
+	Seed              uint64               `json:"seed"`
+	BaselineRunID     string               `json:"baseline_run_id,omitempty"`
+	SkipBaseline      bool                 `json:"skip_baseline,omitempty"`
+	Publish           bool                 `json:"publish"`
+	LlamaCppEndpoint  string               `json:"llamacpp_endpoint,omitempty"`
+	LlamaCppModelRoot string               `json:"llamacpp_model_root,omitempty"`
+	LlamaCppRoot      string               `json:"llama_cpp_root,omitempty"`
+	ExportLoraBin     string               `json:"export_lora_bin,omitempty"`
+}
+
+// TrainingJobComparison captures cross-model comparison metrics against the
+// job's baseline run.
+type TrainingJobComparison struct {
+	BaseCompleted  int     `json:"base_completed"`
+	BasePassed     int     `json:"base_passed"`
+	BaseCells      int     `json:"base_cells"`
+	BaseMeanScore  float64 `json:"base_mean_score"`
+	TrialCompleted int     `json:"trial_completed"`
+	TrialPassed    int     `json:"trial_passed"`
+	TrialCells     int     `json:"trial_cells"`
+	TrialMeanScore float64 `json:"trial_mean_score"`
+	Improvements   int     `json:"improvements"`
+	Regressions    int     `json:"regressions"`
+}
+
+// TrainingJobStep records one sequential step inside a training job execution.
+type TrainingJobStep struct {
+	ID           string                `json:"id"`
+	Kind         string                `json:"kind"`
+	CellIndex    int                   `json:"cell_index"`
+	Epochs       int                   `json:"epochs,omitempty"`
+	Rank         int                   `json:"rank,omitempty"`
+	TrialTag     string                `json:"trial_tag,omitempty"`
+	Status       string                `json:"status"`
+	CampaignID   string                `json:"campaign_id,omitempty"`
+	RunID        string                `json:"run_id,omitempty"`
+	OutputDir    string                `json:"output_dir,omitempty"`
+	MergedGGUF   string                `json:"merged_gguf,omitempty"`
+	FailureClass ExecutionFailureClass `json:"failure_class,omitempty"`
+	Error        string                `json:"error,omitempty"`
+}
+
+// TrainingCellSummary aggregates training and trial-eval outcomes for one cell.
+type TrainingCellSummary struct {
+	Epochs      int                    `json:"epochs"`
+	Rank        int                    `json:"rank"`
+	TrialTag    string                 `json:"trial_tag"`
+	OutputDir   string                 `json:"output_dir"`
+	Examples    int                    `json:"examples,omitempty"`
+	Skipped     int                    `json:"skipped,omitempty"`
+	Steps       int                    `json:"steps,omitempty"`
+	FinalLoss   string                 `json:"final_loss,omitempty"`
+	TrainSHA256 string                 `json:"train_sha256,omitempty"`
+	TrialRunID  string                 `json:"trial_run_id,omitempty"`
+	Comparison  *TrainingJobComparison `json:"comparison,omitempty"`
+}
+
+// TrainingJobExecution is one run (or resumed run) of a TrainingJobDefinition.
+type TrainingJobExecution struct {
+	ID            string                `json:"id"`
+	StartedAt     time.Time             `json:"started_at"`
+	BaselineRunID string                `json:"baseline_run_id,omitempty"`
+	Steps         []TrainingJobStep     `json:"steps"`
+	Cells         []TrainingCellSummary `json:"cells"`
+}
+
+// TrainingJob holds a saved training workflow definition and its executions.
+type TrainingJob struct {
+	TrainingJobDefinition
+	Executions []TrainingJobExecution `json:"executions"`
+}
+
+func trainingJobPath(name string) string {
+	return path.Join(constants.EvaluationTrainingJobsPath, name+constants.FileExtJSON)
+}
+
+// SanitizeModelTag replaces router-disallowed characters (/, \, :) with hyphens
+// so merged GGUF names remain valid single-component model IDs.
+func SanitizeModelTag(raw string) string {
+	replacer := strings.NewReplacer("/", "-", "\\", "-", ":", "-")
+	return strings.Trim(replacer.Replace(strings.TrimSpace(raw)), "-")
+}
+
+// TrainingCellTrialTag returns the llama.cpp router model ID for a cell.
+func TrainingCellTrialTag(prefix string, cell TrainingMatrixCell) string {
+	return fmt.Sprintf("%s-e%d-r%d", SanitizeModelTag(prefix), cell.Epochs, cell.Rank)
+}
+
+// TrainingCellOutputDir returns the per-cell output directory under the job's
+// root output directory.
+func TrainingCellOutputDir(root string, cell TrainingMatrixCell) string {
+	return filepath.Join(root, fmt.Sprintf("e%d-r%d", cell.Epochs, cell.Rank))
+}
+
+// BuildTrainingJobSteps expands a TrainingJobDefinition into its ordered
+// sequential execution steps and cell summaries.
+func BuildTrainingJobSteps(def TrainingJobDefinition) ([]TrainingJobStep, []TrainingCellSummary) {
+	steps := make([]TrainingJobStep, 0, 1+len(def.Cells)*5)
+	if !def.SkipBaseline && strings.TrimSpace(def.BaselineRunID) == "" {
+		steps = append(steps, TrainingJobStep{
+			ID:         "baseline",
+			Kind:       TrainingJobStepBaseline,
+			CellIndex:  -1,
+			Status:     RolloutStepPending,
+			CampaignID: fmt.Sprintf("lora-%s-base", SanitizeModelTag(def.TrialPrefix)),
+		})
+	}
+	cells := make([]TrainingCellSummary, len(def.Cells))
+	for i, cell := range def.Cells {
+		trialTag := TrainingCellTrialTag(def.TrialPrefix, cell)
+		cellOut := TrainingCellOutputDir(def.OutputDir, cell)
+		cellKey := fmt.Sprintf("e%d-r%d", cell.Epochs, cell.Rank)
+		cells[i] = TrainingCellSummary{
+			Epochs:    cell.Epochs,
+			Rank:      cell.Rank,
+			TrialTag:  trialTag,
+			OutputDir: cellOut,
+		}
+		steps = append(steps,
+			TrainingJobStep{
+				ID:        cellKey + ":train",
+				Kind:      TrainingJobStepTrain,
+				CellIndex: i,
+				Epochs:    cell.Epochs,
+				Rank:      cell.Rank,
+				TrialTag:  trialTag,
+				Status:    RolloutStepPending,
+				OutputDir: cellOut,
+			},
+			TrainingJobStep{
+				ID:        cellKey + ":merge",
+				Kind:      TrainingJobStepMerge,
+				CellIndex: i,
+				Epochs:    cell.Epochs,
+				Rank:      cell.Rank,
+				TrialTag:  trialTag,
+				Status:    RolloutStepPending,
+				OutputDir: cellOut,
+			},
+			TrainingJobStep{
+				ID:        cellKey + ":freeze",
+				Kind:      TrainingJobStepFreeze,
+				CellIndex: i,
+				Epochs:    cell.Epochs,
+				Rank:      cell.Rank,
+				TrialTag:  trialTag,
+				Status:    RolloutStepPending,
+			},
+			TrainingJobStep{
+				ID:         cellKey + ":eval",
+				Kind:       TrainingJobStepEval,
+				CellIndex:  i,
+				Epochs:     cell.Epochs,
+				Rank:       cell.Rank,
+				TrialTag:   trialTag,
+				Status:     RolloutStepPending,
+				CampaignID: "lora-" + trialTag,
+			},
+			TrainingJobStep{
+				ID:        cellKey + ":compare",
+				Kind:      TrainingJobStepCompare,
+				CellIndex: i,
+				Epochs:    cell.Epochs,
+				Rank:      cell.Rank,
+				TrialTag:  trialTag,
+				Status:    RolloutStepPending,
+			},
+		)
+	}
+	return steps, cells
+}
+
+func validateTrainingJobDefinition(def TrainingJobDefinition) error {
+	if err := validatePathElements(pathElement{name: "training job name", value: def.Name}); err != nil {
+		return err
+	}
+	if strings.TrimSpace(def.BaseModel) == "" {
+		return fmt.Errorf("training job %q requires a base model: %w", def.Name, constants.ErrMissingRequiredField)
+	}
+	if SanitizeModelTag(def.TrialPrefix) == "" {
+		return fmt.Errorf("training job %q requires a trial prefix: %w", def.Name, constants.ErrEvaluationFlagsInvalid)
+	}
+	if len(def.DataDirs) == 0 {
+		return fmt.Errorf("training job %q needs at least one --data bundle: %w", def.Name, constants.ErrEvaluationTrainingDataInvalid)
+	}
+	if strings.TrimSpace(def.OutputDir) == "" {
+		return fmt.Errorf("training job %q requires --output-dir: %w", def.Name, constants.ErrEvaluationFlagsInvalid)
+	}
+	if len(def.Cells) == 0 {
+		return fmt.Errorf("training job %q needs at least one (epochs, rank) cell: %w", def.Name, constants.ErrEvaluationFlagsInvalid)
+	}
+	seenCells := make(map[TrainingMatrixCell]bool, len(def.Cells))
+	for _, cell := range def.Cells {
+		if cell.Epochs < 1 || cell.Rank < 1 {
+			return fmt.Errorf("training job %q cell epochs and rank must be positive: %w", def.Name, constants.ErrEvaluationFlagsInvalid)
+		}
+		if seenCells[cell] {
+			return fmt.Errorf("training job %q has duplicate cell e%d-r%d: %w", def.Name, cell.Epochs, cell.Rank, constants.ErrEvaluationFlagsInvalid)
+		}
+		seenCells[cell] = true
+	}
+	if def.LearningRate <= 0 || def.MaxLength < 1 {
+		return fmt.Errorf("training job %q learning-rate and max-length must be positive: %w", def.Name, constants.ErrEvaluationFlagsInvalid)
+	}
+	if def.BaselineRunID != "" {
+		if err := validatePathElements(runIDElement(def.BaselineRunID)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateTrainingJob(job *TrainingJob) error {
+	if job == nil {
+		return fmt.Errorf("evaluation: training job: %w", constants.ErrMissingRequiredField)
+	}
+	if err := validateTrainingJobDefinition(job.TrainingJobDefinition); err != nil {
+		return err
+	}
+	seenExecutions := make(map[string]bool, len(job.Executions))
+	for _, execution := range job.Executions {
+		if err := validatePathElements(pathElement{name: "training execution ID", value: execution.ID}); err != nil {
+			return err
+		}
+		if seenExecutions[execution.ID] || len(execution.Steps) == 0 {
+			return fmt.Errorf("evaluation: duplicate or empty training job execution: %w", constants.ErrEvaluationFlagsInvalid)
+		}
+		seenExecutions[execution.ID] = true
+		for _, step := range execution.Steps {
+			switch step.Status {
+			case RolloutStepPending, RolloutStepRunning, RolloutStepSucceeded, RolloutStepFailed, RolloutStepStopped, RolloutStepSkipped:
+			default:
+				return fmt.Errorf("evaluation: unknown training step status %q: %w", step.Status, constants.ErrEvaluationFlagsInvalid)
+			}
+		}
+	}
+	return nil
+}
+
+// LockTrainingJobs acquires the writer lock guarding training job definitions
+// and active sequential executions.
+func LockTrainingJobs(ctx context.Context, fileSvc fs.RuntimeFileService) (io.Closer, error) {
+	return tryLockEvalFile(ctx, fileSvc, constants.EvaluationTrainingJobsLockRelPath, "lock training jobs", "evaluation: another training job operation is in progress; retry when it finishes")
+}
+
+// LoadTrainingJob loads one named training job from the runtime store.
+func LoadTrainingJob(ctx context.Context, files fs.RuntimeFileService, name string) (*TrainingJob, error) {
+	if files == nil {
+		return nil, fmt.Errorf("evaluation: load training job: %w", constants.ErrMissingRequiredField)
+	}
+	if err := validatePathElements(pathElement{name: "training job name", value: name}); err != nil {
+		return nil, err
+	}
+	body, err := files.ReadFile(ctx, trainingJobPath(name))
+	if err != nil {
+		return nil, fmt.Errorf("evaluation: load training job %q: %w", name, err)
+	}
+	var job TrainingJob
+	if err := json.Unmarshal(body, &job); err != nil {
+		return nil, fmt.Errorf("evaluation: decode training job %q: %w", name, err)
+	}
+	if job.Name != name {
+		return nil, fmt.Errorf("evaluation: training job name mismatch: %w", constants.ErrEvaluationFlagsInvalid)
+	}
+	if err := validateTrainingJob(&job); err != nil {
+		return nil, err
+	}
+	return &job, nil
+}
+
+// SaveTrainingJob atomically persists a training job under the training job lock.
+func SaveTrainingJob(ctx context.Context, files fs.RuntimeFileService, job *TrainingJob) error {
+	if files == nil || job == nil {
+		return fmt.Errorf("evaluation: save training job: %w", constants.ErrMissingRequiredField)
+	}
+	if err := validateTrainingJob(job); err != nil {
+		return err
+	}
+	body, err := json.MarshalIndent(job, "", "  ")
+	if err != nil {
+		return fmt.Errorf("evaluation: encode training job: %w", err)
+	}
+	if err := files.WriteFile(ctx, trainingJobPath(job.Name), body, constants.PermFilePrivate); err != nil {
+		return fmt.Errorf("evaluation: save training job %q: %w", job.Name, err)
+	}
+	return nil
+}
+
+// DeleteTrainingJob deletes a saved training job definition and history.
+func DeleteTrainingJob(ctx context.Context, files fs.RuntimeFileService, name string) error {
+	if _, err := LoadTrainingJob(ctx, files, name); err != nil {
+		return err
+	}
+	if err := files.Remove(ctx, trainingJobPath(name)); err != nil {
+		return fmt.Errorf("evaluation: delete training job %q: %w", name, err)
+	}
+	return nil
+}
+
+// ListTrainingJobs returns all saved training jobs sorted by name.
+func ListTrainingJobs(ctx context.Context, files fs.RuntimeFileService) ([]TrainingJob, error) {
+	if files == nil {
+		return nil, fmt.Errorf("evaluation: list training jobs: %w", constants.ErrMissingRequiredField)
+	}
+	entries, err := files.ReadDir(ctx, constants.EvaluationTrainingJobsPath)
+	if errors.Is(err, constants.ErrNotFound) {
+		return []TrainingJob{}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("evaluation: list training jobs: %w", err)
+	}
+	jobs := make([]TrainingJob, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), constants.FileExtJSON) {
+			continue
+		}
+		job, err := LoadTrainingJob(ctx, files, strings.TrimSuffix(entry.Name(), constants.FileExtJSON))
+		if err != nil {
+			return nil, err
+		}
+		jobs = append(jobs, *job)
+	}
+	sort.Slice(jobs, func(i, j int) bool { return jobs[i].Name < jobs[j].Name })
+	return jobs, nil
+}
+
+var (
+	trainExamplesPattern = regexp.MustCompile(`(\d+) assistant-turn examples \((\d+) over \d+ tokens skipped\)`)
+	trainStepLossPattern = regexp.MustCompile(`epoch \d+/\d+ step (\d+)/(\d+) loss ([0-9.]+) lr `)
+)
+
+// ParseTrainingLogMetrics extracts example counts, total optimizer steps, and
+// final loss from scripts/lora.py stderr output.
+func ParseTrainingLogMetrics(logText string) (examples, skipped, steps int, finalLoss string) {
+	if m := trainExamplesPattern.FindStringSubmatch(logText); len(m) == 3 {
+		examples, _ = strconv.Atoi(m[1])
+		skipped, _ = strconv.Atoi(m[2])
+	}
+	matches := trainStepLossPattern.FindAllStringSubmatch(logText, -1)
+	if len(matches) > 0 {
+		last := matches[len(matches)-1]
+		steps, _ = strconv.Atoi(last[2])
+		finalLoss = last[3]
+	}
+	return examples, skipped, steps, finalLoss
+}

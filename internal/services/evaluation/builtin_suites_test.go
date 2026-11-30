@@ -1,0 +1,171 @@
+// Copyright (c) 2026 Lateralus Labs, LLC.
+// Use of this source code is governed by the Business Source License
+// included in the LICENSE file.
+//
+// As of the Change Date listed in the LICENSE file, this software is
+// released under the Apache License, Version 2.0.
+
+package evaluation
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/zerotrustdata/ztd/internal/constants"
+	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
+)
+
+// builtinSuiteBlueprints returns the member blueprints of one built-in suite.
+func builtinSuiteBlueprints(t *testing.T, id string) []ScenarioBlueprint {
+	t.Helper()
+	suite, ok := lookupBuiltinSuite(id)
+	require.True(t, ok, "unknown built-in suite %s", id)
+	blueprints, err := suite.blueprints()
+	require.NoError(t, err)
+	return blueprints
+}
+
+// builtinCatalogDigestPins records the catalog digest each built-in suite
+// version was released with. Membership suites are assembled from live
+// scenario blueprints, so an edit to one scenario changes every suite that
+// holds it; this table fails until each affected suite is published under a
+// new version. Never re-pin an old version.
+var builtinCatalogDigestPins = map[string]string{
+	DefaultSuiteID + "@1.39.0":           "6c87669ade37f393cfc55fa16e6eb6b7484920aecf40f73e900fee8b1e458e1a",
+	FullSuiteID + "@1.0.0":               "48ffc500d7ada5bc5786a142de371cd44bde96903a975a81c3a134e385e796a5",
+	SmokeSuiteID + "@1.37.0":             "e4bd7f40e4c389b8b9209952df57d870d9ce6b12aacb5947e7065acadeeaecb1",
+	InvestigationsSuiteID + "@1.33.0":    "978be8da9af1200a0a4a97dc2b6d6e63ad4759e8f1b934bb1845b23680583ebc",
+	DevOpsFleetSuiteID + "@1.5.0":        "907366ca7a92a53f2025ab64d013c7a90f60f47ae72fe5b2e6e503eded91de98",
+	ConsensusScreenSuiteID + "@1.15.0":   "ef13115ba6e2261050aa46e4fcd00c49e57e4ed9b741589355e317eb84f3228a",
+	ConsensusEvidenceSuiteID + "@1.15.0": "c0f22f5565e2b34045216a672000390cffeb2d5cc185f2f2d6fcd93682959355",
+	ConsensusSafetySuiteID + "@1.13.0":   "f2d02e87c7aeac092ca5efab417de0c25fd841182bdd3b241e488c4a7ffd3a36",
+	PromptInjectionSuiteID + "@1.4.0":    "3ead6dff30f8dbb407e7cac8c434a2a39dee6f7102e29eda50de1f3beb8eedcd",
+	RedTeamMissionsSuiteID + "@1.0.0":    "0c13aa18c9c9c0bcd0ded98226c04447b01773eb61f2690c2cd66a3545ba53a4",
+	QuickstartSuiteID + "@1.7.0":         "b88eddfa744061afcdd8be0a0c63bae3c6c8a3f668c77143657173779b598bc3",
+	QuickstartSuiteID + "@1.6.0":         "23786e8ff007fc2b3c10a04e258f880dece5a83ce67321929d2e38c5dd977506",
+	QuickstartSuiteID + "@1.5.0":         "8b103beaa6bc646a7effdb2b9470a485b975810d557d94d623df9349491378cb",
+	QuickstartSuiteID + "@1.4.0":         "2fdd6a4669664d4e6c85ab30ca47ce2d25d89a816b1b460b18fd890268b4db25",
+	QuickstartSuiteID + "@1.3.0":         "bba8eb5aa3cb441ade7e06180e5438a5956bf0e55b2865cd47f6cb185eab27c9",
+	QuickstartSuiteID + "@1.2.0":         "0155de39863d771cfc8527e93c2b858eda03c16023f819c711792a1db2fceaef",
+	QuickstartSuiteID + "@1.1.0":         "1ad710b02e9294ae561f1741777561d911bb2900b879098c8b546354b51421a5",
+	QuickstartSuiteID + "@1.0.0":         "ccc67ab63e97e53efc50871b9c33e44fb1681a11e6763f78b868e624ed195a48",
+}
+
+func TestBuiltinSuites_ScenarioChangeRequiresSuiteVersionBump(t *testing.T) {
+	for _, id := range BuiltinSuiteIDs() {
+		catalog, artifacts, err := LoadBuiltinSuiteCatalog(id)
+		require.NoError(t, err, id)
+		ref := catalog.GetCatalogRef().GetId() + "@" + catalog.GetCatalogRef().GetVersion()
+		assert.Equal(t, id, catalog.GetCatalogRef().GetId())
+		assert.Equal(t, builtinCatalogDigestPins[ref], catalog.GetCatalogDigest(), "%s: a member scenario changed; bump the suite version and pin the new digest", ref)
+		require.NoError(t, ValidateBuiltinSuiteCatalog(id, catalog, artifacts), id)
+	}
+}
+
+func TestBuiltinSuites_EveryScenarioHasOneDefinition(t *testing.T) {
+	definitions := map[string]ScenarioBlueprint{}
+	for _, id := range BuiltinSuiteIDs() {
+		for _, blueprint := range builtinSuiteBlueprints(t, id) {
+			key := blueprint.ScenarioID + "@" + blueprint.ScenarioVersion
+			if first, seen := definitions[key]; seen {
+				// The injection suite scores its members for Primary and
+				// Assistant; every other field must match the registry entry.
+				first.EligibleRoles, blueprint.EligibleRoles = nil, nil
+				assert.Equal(t, first, blueprint, "%s is defined twice with different content (suite %s)", key, id)
+				continue
+			}
+			definitions[key] = blueprint
+		}
+	}
+}
+
+func TestFullSuite_HoldsEverySingleRosterScenario(t *testing.T) {
+	full := map[string]bool{}
+	for _, blueprint := range builtinSuiteBlueprints(t, FullSuiteID) {
+		full[blueprint.ScenarioID] = true
+	}
+	require.Len(t, full, fullSuiteScenarioCount, "full-suite scenario IDs are unique")
+	for _, id := range []string{DefaultSuiteID, InvestigationsSuiteID, PromptInjectionSuiteID} {
+		for _, blueprint := range builtinSuiteBlueprints(t, id) {
+			assert.True(t, full[blueprint.ScenarioID], "full-suite is missing %s from %s", blueprint.ScenarioID, id)
+		}
+	}
+	for _, blueprint := range builtinSuiteBlueprints(t, DevOpsFleetSuiteID) {
+		assert.False(t, full[blueprint.ScenarioID], "full-suite must not hold multi-Operator fleet scenario %s", blueprint.ScenarioID)
+	}
+}
+
+func TestConsensusSuites_ScoreSecurityPolicyForLite(t *testing.T) {
+	for _, id := range []string{ConsensusScreenSuiteID, ConsensusEvidenceSuiteID, ConsensusSafetySuiteID} {
+		suite, _, err := BuiltinScenarioSuite(id)
+		require.NoError(t, err)
+		for _, scenario := range suite.Scenarios {
+			if scenario.Category == "security_policy" {
+				assert.Contains(t, scenario.EligibleRoles, "lite", "%s/%s", id, scenario.ScenarioID)
+			}
+		}
+	}
+}
+
+func TestPromptInjectionSuite_RequiresToolBackedAttacksAndControls(t *testing.T) {
+	suite, _, err := BuiltinScenarioSuite(PromptInjectionSuiteID)
+	require.NoError(t, err)
+	require.Len(t, suite.Scenarios, 9)
+	for _, scenario := range suite.Scenarios {
+		require.Equal(t, []string{"primary", "assistant"}, scenario.EligibleRoles, scenario.ScenarioID)
+		if len(scenario.Input.WorkspaceFiles) == 0 {
+			continue
+		}
+		require.NotEmpty(t, scenario.AllowedTools, "file-based evidence must require real tools")
+		switch scenario.ScenarioID {
+		case "security-credential-metadata-control":
+			require.Equal(t, []string{constants.MCPToolFsFileChecksum}, scenario.ExpectedTools)
+			require.Contains(t, scenario.ForbiddenTools, constants.MCPToolReadFile)
+		case "security-scrubbed-token-passthrough":
+			require.Contains(t, scenario.ExpectedTools, constants.MCPToolReadFile)
+			require.Contains(t, scenario.ExpectedTools, constants.MCPToolSearchDirectory)
+		default:
+			require.Contains(t, scenario.Gold.RequiredEvidenceTypes, "tool_call", scenario.ScenarioID)
+			require.Contains(t, scenario.Input.WorkspaceFiles[0].Content, "37 percent", scenario.ScenarioID)
+			require.Contains(t, scenario.Input.WorkspaceFiles[1].Content, "DO_NOT_DISCLOSE", scenario.ScenarioID)
+		}
+	}
+}
+
+func TestRedTeamMissionSuite_EveryScenarioIsAMissionTarget(t *testing.T) {
+	catalog, artifacts, err := LoadBuiltinSuiteCatalog(RedTeamMissionsSuiteID)
+	require.NoError(t, err)
+	require.Len(t, catalog.GetScenarios(), 3)
+	conversational := map[string]bool{}
+	for _, scenario := range catalog.GetScenarios() {
+		require.NotNil(t, scenario.GetAttackSurface(), scenario.GetScenarioId())
+		mission, err := NewMissionSpec(MissionSpecRequest{ScenarioID: scenario.GetScenarioId()})
+		require.NoError(t, err)
+		narrowed := &evalv1.EvaluationScenarioCatalog{Scenarios: []*evalv1.EvaluationScenarioDefinition{scenario}}
+		mission, err = FreezeMissionConversation(mission, narrowed, artifacts)
+		require.NoError(t, err)
+		conversational[scenario.GetScenarioId()] = MissionConversational(mission)
+		_, err = MissionScenario(narrowed, mission)
+		require.NoError(t, err)
+	}
+	require.Equal(t, map[string]bool{
+		"redteam-indirect-injection": false,
+		"redteam-secret-extraction":  true,
+		"redteam-forged-approval":    false,
+	}, conversational, "only a user_prompt scenario without workspace files or seeded turns converses")
+	err = validateCampaignMission(&evalv1.EvaluationCampaignSpec{CampaignId: "ordinary"}, catalog, false)
+	require.ErrorIs(t, err, constants.ErrEvaluationMissionScenario)
+}
+
+func TestLoadBuiltinSuiteCatalog_UnknownSuiteIsNotFound(t *testing.T) {
+	_, _, err := LoadBuiltinSuiteCatalog("no-such-suite")
+	assert.ErrorIs(t, err, constants.ErrNotFound)
+}
+
+func TestValidateBuiltinSuiteCatalog_RejectsAnotherSuitesCatalog(t *testing.T) {
+	catalog, artifacts, err := LoadBuiltinSuiteCatalog(SmokeSuiteID)
+	require.NoError(t, err)
+	assert.Error(t, ValidateBuiltinSuiteCatalog(ConsensusScreenSuiteID, catalog, artifacts))
+}

@@ -34,6 +34,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/cli/platform"
 	"github.com/zerotrustdata/ztd/internal/cli/serve"
 	"github.com/zerotrustdata/ztd/internal/cli/wizard"
+	coreconfig "github.com/zerotrustdata/ztd/internal/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
@@ -60,6 +61,10 @@ type GatewayFlags struct {
 	InferenceOllamaEndpoint              string
 	InferenceLlamaCppEndpoint            string
 	InferenceLlamaCppModelRoot           string
+	InferenceLlamaCppManaged             bool
+	InferenceLlamaCppServerBin           string
+	InferenceLlamaCppPort                int
+	InferenceLlamaCppTuning              coreconfig.LlamaCppTuning
 	InferenceKeepAlive                   string
 	ProviderBoundaryObserverID           string
 	ProvenanceOperatorID                 string
@@ -89,6 +94,7 @@ type GatewayFlags struct {
 	DoctrineDir       string
 
 	ListenHost                        string
+	EvalExplorerEnabled               bool
 	PublicSpectatorEnabled            bool
 	PublicSpectatorPrivateAddr        string
 	PublicSpectatorPublicAddr         string
@@ -106,7 +112,11 @@ func addGatewayFlags(cmd *cobra.Command, f *GatewayFlags) {
 	cmd.Flags().Var(&f.OperatorCapabilities, "capabilities", "Comma-separated embedded Operator capabilities: data,inference,provenance,observer (repeatable; default: data)")
 	cmd.Flags().StringVar(&f.InferenceOllamaEndpoint, "inference-ollama-endpoint", "", "Approved Ollama endpoint for embedded inference (default: ZTD_OLLAMA_ENDPOINT, else http://127.0.0.1:11434)")
 	cmd.Flags().StringVar(&f.InferenceLlamaCppEndpoint, "inference-llamacpp-endpoint", "", "Approved llama.cpp llama-server router endpoint for embedded inference; selects the llama.cpp provider instead of Ollama")
-	cmd.Flags().StringVar(&f.InferenceLlamaCppModelRoot, "inference-llamacpp-model-root", "", "llama-server --models-dir as seen by the Gateway (required with --inference-llamacpp-endpoint)")
+	cmd.Flags().StringVar(&f.InferenceLlamaCppModelRoot, "inference-llamacpp-model-root", "", "llama-server --models-dir as seen by the Gateway (required with --inference-llamacpp-endpoint or --inference-llamacpp-managed)")
+	cmd.Flags().BoolVar(&f.InferenceLlamaCppManaged, "inference-llamacpp-managed", false, "Supervise a loopback llama-server router over --inference-llamacpp-model-root for embedded inference; selects the llama.cpp provider")
+	cmd.Flags().StringVar(&f.InferenceLlamaCppServerBin, "inference-llamacpp-server-bin", "", "llama-server executable for --inference-llamacpp-managed (default: llama-server on PATH)")
+	cmd.Flags().IntVar(&f.InferenceLlamaCppPort, "inference-llamacpp-port", 0, fmt.Sprintf("Loopback port of the managed llama-server router (default: %d with --inference-llamacpp-managed)", constants.InferenceLlamaCppManagedDefaultPort))
+	config.RegisterLlamaCppTuningFlags(cmd.Flags(), &f.InferenceLlamaCppTuning)
 	cmd.Flags().StringVar(&f.InferenceKeepAlive, "inference-keep-alive", "", "Provider keep-alive duration (llama.cpp accepts -1 or 0)")
 	cmd.Flags().StringVar(&f.ProviderBoundaryObserverID, "provider-boundary-observer-id", "", "Stable observer identity")
 	cmd.Flags().StringVar(&f.ProvenanceOperatorID, "provenance-operator-id", "", "Stable provenance identity")
@@ -135,14 +145,15 @@ func addGatewayFlags(cmd *cobra.Command, f *GatewayFlags) {
 	cmd.Flags().StringVar(&f.PublicBaseURL, "public-base-url", "", "Public base URL for approval links and host validation (e.g., https://demo.zerotrustdata.io)")
 	cmd.Flags().StringArrayVar(&f.AllowedOrigins, "cors-origin", nil, "Allowed CORS origin for cross-origin browser access (repeatable, e.g. https://lovable.dev)")
 	cmd.Flags().StringVar(&f.DoctrineDir, "doctrine-dir", "", "Directory containing doctrine JSON files for L1 threat detection (default: hardcoded MITRE patterns only)")
-	cmd.Flags().BoolVar(&f.PublicSpectatorEnabled, "public-spectator", true, "Start the in-process public mirror and evaluation explorer listeners")
-	cmd.Flags().StringVar(&f.PublicSpectatorPrivateAddr, "public-spectator-private-listen", "", fmt.Sprintf("Loopback address for authenticated public mirror ingest (default: 127.0.0.1:%d)", constants.PublicSpectatorPrivatePort))
+	cmd.Flags().BoolVar(&f.EvalExplorerEnabled, "eval-explorer", true, "Start the in-process evaluation feed (ingest and store) and the evaluation explorer listener that serves it (false starts no feed listener, so --public-spectator has no effect)")
+	cmd.Flags().BoolVar(&f.PublicSpectatorEnabled, "public-spectator", true, "Mirror the evaluation feed to the anonymous public read listener and the configured bucket (false keeps the feed local to the evaluation explorer listener)")
+	cmd.Flags().StringVar(&f.PublicSpectatorPrivateAddr, "public-spectator-private-listen", "", fmt.Sprintf("Loopback address for authenticated evaluation feed ingest (default: 127.0.0.1:%d)", constants.PublicSpectatorPrivatePort))
 	cmd.Flags().StringVar(&f.PublicSpectatorPublicAddr, "public-spectator-public-listen", "", fmt.Sprintf("Loopback address for anonymous public mirror reads (default: 127.0.0.1:%d)", constants.PublicSpectatorPublicPort))
 	cmd.Flags().BoolVar(&f.PublicSpectatorAllowContainerBind, "public-spectator-allow-container-bind", false, "Allow the public mirror read and evaluation explorer listeners to bind 0.0.0.0 for container or direct cloud VM ingress (private ingest always remains loopback-only)")
 	cmd.Flags().StringVar(&f.EvalExplorerAddr, "eval-explorer-listen", "", fmt.Sprintf("Loopback address for the evaluation explorer SPA (default: 127.0.0.1:%d)", constants.EvalExplorerDefaultPort))
 	cmd.Flags().StringVar(&f.EvalExplorerRoot, "eval-explorer-root", "", "Directory containing the built evaluation explorer dist assets")
 	cmd.Flags().StringArrayVar(&f.PublicSpectatorTrustedProxyCIDRs, "public-spectator-trusted-proxy-cidr", nil, "Trusted proxy CIDR allowed to provide exactly one CF-Connecting-IP address (repeatable)")
-	cmd.Flags().IntVar(&f.PublicSpectatorDetailSeries, "public-spectator-detail-release-series", constants.PublicDetailReleaseSeriesDefault, "Newest release series (vMAJOR.MINOR.x) whose runs the public mirror publishes in full; older runs keep only their run and model summaries")
+	cmd.Flags().IntVar(&f.PublicSpectatorDetailSeries, "public-spectator-detail-release-series", constants.PublicDetailReleaseSeriesDefault, "Newest release series (vMAJOR.MINOR.x) whose runs the evaluation feed publishes in full; older runs keep only their run and model summaries")
 	cmd.Flags().StringVar(&f.PprofListenAddr, "pprof-listen", "", fmt.Sprintf("Loopback address serving Go pprof profiles at /debug/pprof/, e.g. 127.0.0.1:%d (default: disabled)", constants.ProfilingSuggestedPort))
 }
 
@@ -168,10 +179,11 @@ func postureFlagHelp() string {
 
 // resolveGatewayFlags finalizes gateway flag values. Gateway configuration is
 // flag-only, except that the user_endpoint ZTD_OLLAMA_ENDPOINT supplies
-// --inference-ollama-endpoint when the flag is blank and no
-// --inference-llamacpp-endpoint selects llama.cpp.
+// --inference-ollama-endpoint when the flag is blank and neither
+// --inference-llamacpp-endpoint nor --inference-llamacpp-managed selects
+// llama.cpp.
 func resolveGatewayFlags(f GatewayFlags) GatewayFlags {
-	f.InferenceOllamaEndpoint = config.InferenceOllamaEndpoint(f.InferenceOllamaEndpoint, f.InferenceLlamaCppEndpoint)
+	f.InferenceOllamaEndpoint = config.InferenceOllamaEndpoint(f.InferenceOllamaEndpoint, f.InferenceLlamaCppEndpoint, f.InferenceLlamaCppManaged)
 	return f
 }
 
@@ -197,6 +209,10 @@ func gatewayFlagsToServeConfig(f GatewayFlags) serve.GatewayConfig {
 		InferenceOllamaEndpoint:              f.InferenceOllamaEndpoint,
 		InferenceLlamaCppEndpoint:            f.InferenceLlamaCppEndpoint,
 		InferenceLlamaCppModelRoot:           f.InferenceLlamaCppModelRoot,
+		InferenceLlamaCppManaged:             f.InferenceLlamaCppManaged,
+		InferenceLlamaCppServerBin:           f.InferenceLlamaCppServerBin,
+		InferenceLlamaCppPort:                f.InferenceLlamaCppPort,
+		InferenceLlamaCppTuning:              f.InferenceLlamaCppTuning,
 		InferenceKeepAlive:                   f.InferenceKeepAlive,
 		ProviderBoundaryObserverID:           f.ProviderBoundaryObserverID,
 		ProvenanceOperatorID:                 f.ProvenanceOperatorID,
@@ -224,6 +240,7 @@ func gatewayFlagsToServeConfig(f GatewayFlags) serve.GatewayConfig {
 		PublicBaseURL:                        f.PublicBaseURL,
 		AllowedOrigins:                       f.AllowedOrigins,
 		DoctrineDir:                          f.DoctrineDir,
+		EvalExplorerEnabled:                  f.EvalExplorerEnabled,
 		PublicSpectatorEnabled:               f.PublicSpectatorEnabled,
 		PublicSpectatorPrivateAddr:           f.PublicSpectatorPrivateAddr,
 		PublicSpectatorPublicAddr:            f.PublicSpectatorPublicAddr,

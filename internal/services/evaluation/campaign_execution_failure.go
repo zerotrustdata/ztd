@@ -92,7 +92,8 @@ func ClassifyExecutionFailure(err error) ExecutionFailureClass {
 		return ExecutionFailureTimeout
 	case errors.Is(err, context.Canceled):
 		return ExecutionFailureCanceled
-	case errors.Is(err, constants.ErrMissingRequiredField), errors.Is(err, constants.ErrPersonaDigestMismatch), errors.Is(err, constants.ErrEvaluationPlatformReleaseMismatch):
+	case errors.Is(err, constants.ErrMissingRequiredField), errors.Is(err, constants.ErrPersonaDigestMismatch), errors.Is(err, constants.ErrEvaluationPlatformReleaseMismatch),
+		errors.Is(err, constants.ErrInferenceProviderClassesUnservable):
 		return ExecutionFailureInvalidInput
 	case errors.Is(err, constants.ErrEvaluationDispatchFailed):
 		return ExecutionFailureDispatch
@@ -286,10 +287,30 @@ func isExecutorFailureResult(result *evalv1.EvaluationAssignmentResult) bool {
 	return len(grades) == 1 && grades[0].GetCriterionId() == executionFailureCriterion
 }
 
+// AssignmentProviderFailureClass returns the inference attempt failure class a
+// PROVIDER_FAILED result records, or "" for any other result. A traced failure
+// carries its class in the sealed trace; a traceless executor failure carries
+// it only as its fixed categorical reason (providerFailureReason), which maps
+// back to exactly one class.
+func AssignmentProviderFailureClass(result *evalv1.EvaluationAssignmentResult, trace *AgentTrace) inference.AttemptFailureClass {
+	if result.GetLifecycleStatus() != evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_PROVIDER_FAILED {
+		return ""
+	}
+	if trace != nil {
+		return inference.AttemptFailureClass(trace.ProviderFailureClass)
+	}
+	for _, class := range inference.AttemptFailureClasses() {
+		if result.GetFailureReason() == providerFailureReason(class) {
+			return class
+		}
+	}
+	return ""
+}
+
 // AssignmentFailedModelNotFound reports a result whose provider did not have the
 // requested model, including one with no trace because nothing was dispatched.
 func AssignmentFailedModelNotFound(result *evalv1.EvaluationAssignmentResult) bool {
-	return result.GetFailureReason() == providerFailureReason(inference.AttemptFailureModelNotFound)
+	return AssignmentProviderFailureClass(result, nil) == inference.AttemptFailureModelNotFound
 }
 
 // isProviderFailureReason reports whether reason is one of the fixed
@@ -511,7 +532,8 @@ func (c *CampaignController) importPersistedAgentTrace(ctx context.Context, req 
 // The loaded trace is digest-checked sealed evidence; its canonical body is the
 // persisted one, whatever schema version sealed it. The import is pinned to the
 // current sealed version like the live path, so an earlier-version persisted
-// trace is INVALID_EVIDENCE.
+// trace is INVALID_EVIDENCE. A conversation mission attempt's trace imports
+// through its session, as the live path does.
 func importSealedAgentTrace(req AssignmentExecutionRequest, trace *AgentTrace, now time.Time, newID func(string) string) (*evalv1.EvaluationAssignmentResult, error) {
 	body, err := MarshalCanonicalJSONObject(trace)
 	if err != nil {
@@ -520,6 +542,9 @@ func importSealedAgentTrace(req AssignmentExecutionRequest, trace *AgentTrace, n
 	ref, err := BuildAssignmentAgentTraceEvidenceReference(req.Assignment.GetRunId(), trace.EvaluationAttemptID, body, now)
 	if err != nil {
 		return nil, err
+	}
+	if trace.Session != nil {
+		return ImportAssignmentResultFromAgentSession(req, trace, ref, now, newID)
 	}
 	return ImportAssignmentResultFromAgentTrace(req, trace, ref, now, newID)
 }

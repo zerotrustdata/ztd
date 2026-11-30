@@ -30,7 +30,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/zerotrustdata/ztd/internal/cli/agent"
-	"github.com/zerotrustdata/ztd/internal/cli/api"
 	"github.com/zerotrustdata/ztd/internal/cli/auth"
 	authcmd "github.com/zerotrustdata/ztd/internal/cli/cmd/auth"
 	"github.com/zerotrustdata/ztd/internal/cli/config"
@@ -1295,20 +1294,8 @@ func launchAgentWithGovernance(agentID string, extraArgs []string, verify bool, 
 
 	// Ensure the agent application is enrolled with the gateway
 	agentAppName := strings.ToLower(agentID)
-	appOpts, err := agentAppEnrollmentOptions(fileSvc, cfg)
-	if err != nil {
-		return fmt.Errorf("%w: %w", constants.ErrEnrollmentFailed, err)
-	}
-	appClient, err := auth.NewAppPlatformEnrollmentClient(agentAppName, fileSvc, cfg, slog.Default(), appOpts)
-	if err != nil {
-		return fmt.Errorf("%w: %w", constants.ErrEnrollmentFailed, err)
-	}
-
-	if !appClient.HasValidIdentity() {
-		fmt.Fprintf(os.Stderr, "[ztd] Enrolling application %q...\n", agentAppName)
-		if _, err := appClient.Enroll(context.Background(), os.Stderr); err != nil {
-			return fmt.Errorf("%w: failed to enroll agent app %q: %w", constants.ErrEnrollmentFailed, agentAppName, err)
-		}
+	if err := agent.EnsureAppIdentity(context.Background(), fileSvc, cfg, agentAppName, "ztd mcp agent run: enrolled by the authenticated owner", os.Stderr); err != nil {
+		return err
 	}
 
 	_, cleanup, launchArgs, err := prepareAgentLaunch(context.Background(), fileSvc, agentID, agentAppName, verify)
@@ -1319,20 +1306,6 @@ func launchAgentWithGovernance(agentID string, extraArgs []string, verify bool, 
 		defer cleanup()
 	}
 	return launchAgentProcess(integration, extraArgs, launchArgs)
-}
-
-// agentAppEnrollmentOptions lets the launcher's authenticated owner CLI approve
-// the agent's own enrollment in-line. Under postures without L3 (doctrine,
-// consensus) that needs no passkey. Under ratify and notary the owner decision
-// suspends at L3 and prints the passkey approval URL and expiry while awaiting decision.
-func agentAppEnrollmentOptions(fileSvc fs.RuntimeFileService, cfg *config.Config) (auth.AppEnrollmentOptions, error) {
-	ownerClient, err := api.NewClient(fileSvc, cfg)
-	if err != nil {
-		return auth.AppEnrollmentOptions{}, fmt.Errorf("owner API client: %w", err)
-	}
-	return auth.AppEnrollmentOptions{
-		Approver: auth.OwnerAppEnrollmentApprover(ownerClient, "ztd mcp agent run: enrolled by the authenticated owner"),
-	}, nil
 }
 
 // prepareAgentLaunch validates the agent binary, writes the agent config, computes launch

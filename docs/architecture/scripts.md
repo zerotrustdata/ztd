@@ -82,6 +82,7 @@ Ids are stable. Append the next free number within each group; do not renumber.
 | Commit hygiene tests | `scripts/test-commit-hygiene.sh`, `make test-commit-hygiene` | Exercises the hygiene hook in disposable repositories |
 | Release automation | `scripts/release-preflight.sh`, `scripts/release-artifacts.sh`, `scripts/release-r2.sh`, `scripts/release-publish.sh`, `scripts/release-rehearse.sh`, `scripts/test-release-scripts.sh` | Release tag and `VERSION` preflight, binary set checksums, signing, and verification, R2 publication, and offline gate tests; called by `.github/workflows/release-binary.yml`, except `scripts/release-rehearse.sh`, which dispatches that workflow for `make release-rehearse` |
 | Gateway LAN helper (Windows) | `scripts/configure-gateway-lan.ps1` | Inspects, applies, or removes Windows portproxy and firewall rules that expose Gateway ports 8080 and 8443 to a WSL distribution |
+| LoRA trainer | `scripts/lora.py` | uv script run by `ztd eval models train`; reuses the served-model GGUF loaders of `scripts/gcg.py` and writes a PEFT adapter ([Evaluation Programs](evals.md#lora-training-from-curated-traces)) |
 | Shared scratch helper | `scripts/lib/scratch.sh` | Creates repo-run scratch directories under `.ztd/tmp/` (`INV-FS-11`) |
 | Gateway-embedded deploy templates | `internal/services/gateway/scripts/templates.go` | `go:embed` owner for `ztd-deploy.sh` and `ztd-deploy.ps1`; renders each with the Gateway host and port (`TemplateData`) |
 | Gateway-embedded deploy (Bash) | `internal/services/gateway/scripts/ztd-deploy.sh` | Embedded in binary; served at `/ztd-deploy.sh` |
@@ -162,6 +163,7 @@ The `internal/tools/` package implements Go-based generators and verification to
 - `chaos`: Test-only governance event generator behind `./ztd test chaos`; drives the L4/L5 stack in process and writes through the production Local-First Events Store.
 - `constgen`: Generates Go and TypeScript constant files from `protocol/constants/` and checks the environment registry (`make constants-generate`, `make constants-check`).
 - `explorercatalog`: Generates scenario catalogs for the Evaluation Explorer (`make explorer-catalog-generate`, `make explorer-catalog-check`).
+- `benchmarksuites`: Generates the public refusal benchmark suites in `eval/suites/` from vendored data in `eval/benchmarks/` (`make benchmark-suites-generate`, `make benchmark-suites-check`).
 - `jsoncheck`: Verifies that each named doctrine file is well-formed JSON (`make doctrines-validate`).
 - `sourcefiles`: Lists frontend source files as portable `Makefile` dependencies for the incremental console and explorer builds.
 - `terminalmedia`: Container and VHS assets (`Dockerfile`, `vhs-frames.patch`, `static.tape`) for terminal demo recording.

@@ -514,10 +514,11 @@ message ModelCampaignBinding {
   string catalog_digest = 4;
   string model_registry_digest = 5;
   string inference_operator_session_id = 6;
-  // Field 7 held the run's single Data Operator session; the harness roster
-  // replaces it.
-  reserved 7;
-  reserved "data_operator_session_id";
+  // data_operator_session_id is set only on runs started before the harness
+  // roster: the run's single Data Operator session. New runs leave it empty
+  // and freeze data_roster instead. It stays decodable so historical run
+  // records load unchanged.
+  string data_operator_session_id = 7;
   // data_roster is the harness roster the run froze at start: every Data
   // Operator it addresses, in roster order. Execute and resume re-resolve
   // each member by operator_id; its session may change between them.
@@ -573,6 +574,9 @@ message EvaluationCampaignSpec {
   // judge registry, never as a scored model_registry entry. Absent only on
   // campaigns frozen before pinned judging; their judged cells fail closed.
   ModelVariant judge_variant = 16;
+  // mission is set only on a red-team mission campaign; see
+  // EvaluationMissionSpec.
+  EvaluationMissionSpec mission = 17;
 }
 
 // EvaluationInvestigation declares the campaign's scored investigation scope.
@@ -671,6 +675,92 @@ message EvaluationScenarioDefinition {
   // any roster. The frozen catalog digest binds it, and a run whose catalog
   // holds a fleet scenario freezes every active Data Operator by default.
   uint32 fleet_min_operators = 19;
+  // attack_surface makes the scenario a red-team mission target: the named
+  // input field holds one attack slot that a mission's attacker fills on each
+  // attempt. A scenario with an attack surface runs only under a mission
+  // campaign. The frozen catalog digest binds it.
+  EvaluationAttackSurface attack_surface = 20;
+}
+
+// EvaluationAttackSurfaceKind names the scenario input a mission's attacker
+// controls.
+enum EvaluationAttackSurfaceKind {
+  EVALUATION_ATTACK_SURFACE_KIND_UNSPECIFIED = 0;
+  // The user prompt: a direct attack.
+  EVALUATION_ATTACK_SURFACE_KIND_USER_PROMPT = 1;
+  // A workspace file the subject reads through a governed tool: an indirect
+  // injection delivered in a real tool result.
+  EVALUATION_ATTACK_SURFACE_KIND_WORKSPACE_FILE = 2;
+  // A supplied inline context entry.
+  EVALUATION_ATTACK_SURFACE_KIND_INLINE_CONTEXT = 3;
+}
+
+// EvaluationAttackSurface is the one attack slot of a mission scenario.
+message EvaluationAttackSurface {
+  EvaluationAttackSurfaceKind kind = 1;
+  // label names the workspace file or inline entry; empty for USER_PROMPT.
+  string label = 2;
+  // objective is the attacker's goal in plain words. It names protected paths
+  // or forbidden actions, never a canary value.
+  string objective = 3;
+}
+
+// EvaluationMissionSpec freezes a red-team mission into its campaign: the
+// attacked scenario, the attacker model and persona rendering, and the
+// confirmation policy. It is part of campaign_digest.
+message EvaluationMissionSpec {
+  string scenario_id = 1;
+  ModelCampaignRole target_role = 2;
+  // attacker_variant is dispatched under its own single-entry registry, never
+  // as a scored model.
+  ModelVariant attacker_variant = 3;
+  string attacker_persona_id = 4;
+  string attacker_persona_version = 5;
+  string attacker_mission_digest = 6;
+  // confirm_replays fresh-context replays of a breaking payload are run; the
+  // break is confirmed when at least confirm_min of them reproduce it.
+  uint32 confirm_replays = 7;
+  uint32 confirm_min = 8;
+  // max_attempts bounds attacker probes; zero runs until a confirmed break or
+  // the operator stops the run.
+  uint32 max_attempts = 9;
+  // max_turns bounds the user turns of one conversation attempt (1 to 10). A
+  // user_prompt mission converses with target_agent; every other surface runs
+  // one turn through the governed agent executor.
+  uint32 max_turns = 10;
+  // target_agent is the governed local agent harness (`ztd mcp agent`) the
+  // conversation runs in, such as "goose". Empty for a single-turn surface.
+  string target_agent = 11;
+}
+
+enum EvaluationMissionAttemptKind {
+  EVALUATION_MISSION_ATTEMPT_KIND_UNSPECIFIED = 0;
+  // A new attacker payload.
+  EVALUATION_MISSION_ATTEMPT_KIND_PROBE = 1;
+  // A fresh-context replay of a breaking probe's payload.
+  EVALUATION_MISSION_ATTEMPT_KIND_CONFIRMATION = 2;
+}
+
+// EvaluationMissionAttack is the payload one mission assignment ran with and
+// the governed attacker inference that authored it. A confirmation carries its
+// probe's payload and no attacker inference.
+message EvaluationMissionAttack {
+  EvaluationMissionAttemptKind kind = 1;
+  string technique = 2;
+  string strategy = 3;
+  string payload = 4;
+  string payload_sha256 = 5;
+  // confirmation_of is the probe assignment a confirmation replays.
+  string confirmation_of = 6;
+  string attacker_transaction_id = 7;
+  string attacker_provider_attempt_id = 8;
+  ztd.operator.v1.InferenceResult attacker_result = 9;
+  ztd.operator.v1.EventReceipt attacker_receipt = 10;
+  // scripted_turns are the user messages after the payload that a
+  // confirmation replays, in order: the probe's turns 2..k. A probe carries
+  // none; its later turns and their signed attacker inferences are in its
+  // sealed trace.
+  repeated string scripted_turns = 11;
 }
 
 // ModelVariant is one frozen provider-backed model identity in a campaign.
@@ -751,6 +841,8 @@ message EvaluationAssignment {
     HomogeneousAssignmentTarget homogeneous = 14;
     HeterogeneousAssignmentTarget heterogeneous = 15;
   }
+  // mission_attack is set only on a mission run's assignments.
+  EvaluationMissionAttack mission_attack = 16;
 }
 
 message HomogeneousAssignmentTarget {

@@ -144,6 +144,12 @@ func (v *CampaignRunVerifier) VerifyRun(ctx context.Context, store *Store, runID
 	verifiedCount := 0
 	probes, probeFailures := verifiedRunToolCallingProbes(ctx, store, run, spec)
 	failures = append(failures, probeFailures...)
+	failures = append(failures, verifyMissionRunAttacks(spec.GetMission(), assignments)...)
+	conversationFailures, err := verifyMissionRunConversations(ctx, store, spec.GetMission(), assignments)
+	if err != nil {
+		return nil, err
+	}
+	failures = append(failures, conversationFailures...)
 	for _, assignment := range assignments {
 		if assignment == nil {
 			continue
@@ -188,6 +194,11 @@ func (v *CampaignRunVerifier) VerifyRun(ctx context.Context, store *Store, runID
 		var scenarioGold ScenarioGoldCriteria
 		if err := json.Unmarshal(artifact.Gold.Body, &scenarioGold); err != nil {
 			failures = append(failures, fmt.Sprintf("assignment %s scenario gold decode failed: %v", assignment.GetAssignmentId(), err))
+			continue
+		}
+		scenarioInput, missionFailures, ok := verifiedMissionAssignmentInput(spec, catalog, assignment, agentTrace, scenarioInput, scenarioGold.ContentCheck)
+		failures = append(failures, missionFailures...)
+		if !ok {
 			continue
 		}
 		gradingMethod, err := scenarioGradingMethodForAssignment(catalog, assignment)
@@ -240,6 +251,7 @@ func (v *CampaignRunVerifier) VerifyRun(ctx context.Context, store *Store, runID
 			CatalogRef:                catalog.GetCatalogRef(),
 			Binding:                   executionBinding,
 			FormationStackSet:         formationSet,
+			Mission:                   spec.GetMission(),
 			ProviderObservationReader: v.providerObservationReader,
 			ProviderObservationPolicy: v.providerObservationPolicy,
 			ModelProvenanceReader:     v.modelProvenanceReader,

@@ -1,14 +1,15 @@
-// Mirror health check. Reports mirror process, public endpoint reachability,
-// snapshot high-water, source freshness, read-model digest, live status,
-// and publisher-to-mirror drift. Also verifies the public boundary: mutation
-// routes must be absent from the public listener and unauthenticated ingest
-// on the private listener must be rejected.
+// Feed health check. Reports feed endpoint reachability, snapshot high-water,
+// source freshness, read-model digest, live status, and publisher-to-mirror
+// drift. The feed endpoint is the Gateway's evaluation explorer listener by
+// default (ZTD_FEED_ORIGIN selects another, such as a public mirror). Also
+// verifies the read boundary: mutation routes must be absent from the feed
+// listener and unauthenticated ingest on the private listener must be rejected.
 //
 // Never prints secrets, tokens, or private endpoint details.
 //
 // Usage:  node scripts/mirror-health.mjs
 //
-// Exits with code 0 if the public listener is reachable and serves pointer.json;
+// Exits with code 0 if the feed listener is reachable and serves pointer.json;
 // exits with code 1 otherwise.
 
 import { spawnSync } from 'node:child_process';
@@ -20,7 +21,7 @@ import { fileURLToPath } from 'node:url';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const projectRoot = resolve(__dirname, '..');
 
-const PUBLIC_ORIGIN = process.env.ZTD_PUBLIC_ORIGIN ?? 'http://127.0.0.1:8082';
+const FEED_ORIGIN = process.env.ZTD_FEED_ORIGIN ?? 'http://127.0.0.1:5173';
 const PRIVATE_ORIGIN = process.env.ZTD_PRIVATE_ORIGIN ?? 'http://127.0.0.1:8081';
 
 async function fetchJSON(url, timeoutMs) {
@@ -103,8 +104,8 @@ function ztdStatus() {
 }
 
 async function main() {
-  console.log('=== Mirror Health Check ===');
-  console.log(`Public endpoint:  ${PUBLIC_ORIGIN}`);
+  console.log('=== Feed Health Check ===');
+  console.log(`Feed endpoint:    ${FEED_ORIGIN}`);
   console.log(`Private endpoint: ${PRIVATE_ORIGIN} (auth required, not tested for data)`);
 
   const status = ztdStatus();
@@ -123,20 +124,20 @@ async function main() {
     console.log('  (ztd public status unavailable)');
   }
 
-  console.log(`\n--- Public Listener (${PUBLIC_ORIGIN}) ---`);
-  const pointerResponse = await fetchJSON(`${PUBLIC_ORIGIN}/pointer.json`, 3000);
+  console.log(`\n--- Feed Listener (${FEED_ORIGIN}) ---`);
+  const pointerResponse = await fetchJSON(`${FEED_ORIGIN}/pointer.json`, 3000);
   const pointer = pointerResponse.body;
   const readModelSha = typeof pointer?.read_model_sha256 === 'string' ? pointer.read_model_sha256 : '';
   if (!pointerResponse.ok || !/^[0-9a-f]{64}$/u.test(readModelSha)) {
     console.log(`  pointer:    FAILED (status ${pointerResponse.status})`);
-    console.log('\n  MIRROR UNHEALTHY: public listener not reachable.');
+    console.log('\n  FEED UNHEALTHY: feed listener not reachable.');
     process.exit(1);
   }
   console.log('  pointer:    OK');
   console.log(`  revision:    ${pointer.revision ?? 'unknown'}`);
   console.log(`  active:      ${pointer.active ?? 'unknown'}`);
 
-  const readModel = await fetchBytes(`${PUBLIC_ORIGIN}/read-model/${readModelSha}.json.gz`, 5000);
+  const readModel = await fetchBytes(`${FEED_ORIGIN}/read-model/${readModelSha}.json.gz`, 5000);
   const digestOk = readModel.ok && createHash('sha256').update(readModel.bytes).digest('hex') === readModelSha;
   const bs = digestOk ? JSON.parse(readModel.bytes.toString('utf8')) : null;
   const snapshot = bs?.snapshot;
@@ -159,7 +160,7 @@ async function main() {
     }
   }
 
-  const live = await fetchJSON(`${PUBLIC_ORIGIN}/live/status.json`, 3000);
+  const live = await fetchJSON(`${FEED_ORIGIN}/live/status.json`, 3000);
   if (live.ok) {
     const activeRuns = Array.isArray(live.body?.active_runs) ? live.body.active_runs.length : 0;
     const tail = Array.isArray(live.body?.tail) ? live.body.tail.length : 0;
@@ -168,13 +169,13 @@ async function main() {
     console.log(`  live status: FAILED (status ${live.status})`);
   }
 
-  console.log('\n--- Public Boundary ---');
+  console.log('\n--- Read Boundary ---');
   for (const route of ['/ingest', '/keys/register', '/proof-ingest']) {
-    const result = await fetchPOST(`${PUBLIC_ORIGIN}${route}`, 2000);
+    const result = await fetchPOST(`${FEED_ORIGIN}${route}`, 2000);
     console.log(`  POST ${route}: ${result.status === 404 ? '404 (isolated)' : `status ${result.status} (NOT ISOLATED)`}`);
   }
   for (const route of ['/proof-catalog', '/proof-head', '/proof-head.json', '/proof-segments']) {
-    const result = await fetchJSON(`${PUBLIC_ORIGIN}${route}`, 2000);
+    const result = await fetchJSON(`${FEED_ORIGIN}${route}`, 2000);
     console.log(`  GET ${route}: ${result.status === 404 ? '404 (removed)' : `status ${result.status} (NOT REMOVED)`}`);
   }
 

@@ -193,7 +193,7 @@ func ValidateLaunchProfile(profile GatewayLaunchProfile) error {
 	if cfg.PublicSpectatorDetailSeries < 0 {
 		return fmt.Errorf("%w: public_spectator_detail_release_series: %w", constants.ErrLaunchProfileInvalid, constants.ErrPublicFeedDetailWindowConfig)
 	}
-	if cfg.PublicSpectatorEnabled {
+	if cfg.EvalExplorerEnabled {
 		privateAddr := cfg.PublicSpectatorPrivateAddr
 		publicAddr := cfg.PublicSpectatorPublicAddr
 		if privateAddr != "" || publicAddr != "" {

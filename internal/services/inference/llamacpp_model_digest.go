@@ -11,6 +11,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/llamacpp"
@@ -22,8 +23,8 @@ type llamaCppModelDigester struct {
 	*modelFileDigester
 }
 
-func newLlamaCppModelDigester(modelRoot string) *llamaCppModelDigester {
-	return &llamaCppModelDigester{modelRoot: modelRoot, modelFileDigester: newModelFileDigester("llamacpp_backend")}
+func newLlamaCppModelDigester(modelRoot string, logger *slog.Logger) *llamaCppModelDigester {
+	return &llamaCppModelDigester{modelRoot: modelRoot, modelFileDigester: newModelFileDigester("llamacpp_backend", logger)}
 }
 
 // modelDigest resolves router model id beneath the model root and returns the

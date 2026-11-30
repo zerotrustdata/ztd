@@ -37,6 +37,13 @@ definitions:
           scope. Both fields are required to associate public activity with an
           assignment. Like other application context, these are not authorization.
         type: string
+      evaluation_withheld:
+        description: |-
+          evaluation_withheld marks evaluation activity that must never reach the
+          public feed (red-team mission runs). Like the correlation fields above it
+          is application context, not authorization, and is outside the
+          transaction hash.
+        type: boolean
       event_type:
         description: |-
           Intent & Payload
@@ -244,6 +251,7 @@ definitions:
     - FS_READ
     - HEARTBEAT
     - INFERENCE
+    - LLAMACPP_MODEL_STAGE
     - MCP_CALL
     - MCP_PROMPT_GET
     - MCP_PROMPT_LIST
@@ -287,6 +295,7 @@ definitions:
     - ActionTypeFsRead
     - ActionTypeHeartbeat
     - ActionTypeInference
+    - ActionTypeLlamaCppModelStage
     - ActionTypeMcpCall
     - ActionTypeMcpPromptGet
     - ActionTypeMcpPromptList
@@ -459,6 +468,9 @@ definitions:
     - ztd.v1.operator.intent.requested
     - ztd.v1.operator.intent.revoke.requested
     - ztd.v1.operator.intent.revoked
+    - ztd.v1.operator.llamacpp.model.stage.completed
+    - ztd.v1.operator.llamacpp.model.stage.failed
+    - ztd.v1.operator.llamacpp.model.stage.requested
     - ztd.v1.operator.logs.fetch.completed
     - ztd.v1.operator.logs.fetch.failed
     - ztd.v1.operator.logs.fetch.received
@@ -699,6 +711,9 @@ definitions:
     - EventOperatorIntentRequested
     - EventOperatorIntentRevokeRequested
     - EventOperatorIntentRevoked
+    - EventOperatorLlamaCppModelStageCompleted
+    - EventOperatorLlamaCppModelStageFailed
+    - EventOperatorLlamaCppModelStageRequested
     - EventOperatorLogsFetchCompleted
     - EventOperatorLogsFetchFailed
     - EventOperatorLogsFetchReceived
@@ -1800,6 +1815,11 @@ definitions:
         type: string
       evaluation_run_id:
         type: string
+      evaluation_withheld:
+        description: |-
+          EvaluationWithheld keeps the command's governance activity off the
+          public feed (red-team mission runs).
+        type: boolean
       event_type:
         type: string
       investigation_id:
@@ -3027,6 +3047,7 @@ definitions:
     - 49
     - 50
     - 51
+    - 52
     format: int32
     type: integer
     x-enum-varnames:
@@ -3082,6 +3103,7 @@ definitions:
     - InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_REHYDRATION_FAILED
     - InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_REQUEST_TOO_LARGE
     - InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_BACKEND_TRANSIENT
+    - InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_MODEL_LOAD_FAILED
   operatorv1.InferenceDispatchRequest:
     properties:
       acting_app_id:
@@ -3104,6 +3126,11 @@ definitions:
         description: Exclusive with messages, tools, streaming and generation controls.
       evaluation_attempt_id:
         type: string
+      evaluation_withheld:
+        description: |-
+          evaluation_withheld keeps this dispatch's governance activity off the
+          public feed (red-team mission runs).
+        type: boolean
       investigation_id:
         type: string
       keep_alive:
@@ -3622,6 +3649,7 @@ definitions:
     - 26
     - 27
     - 28
+    - 29
     format: int32
     type: integer
     x-enum-varnames:
@@ -3654,6 +3682,7 @@ definitions:
     - ReceiptFailureCode_RECEIPT_FAILURE_CODE_PROVIDER_STREAM_ERROR
     - ReceiptFailureCode_RECEIPT_FAILURE_CODE_REQUEST_TOO_LARGE
     - ReceiptFailureCode_RECEIPT_FAILURE_CODE_BACKEND_TRANSIENT
+    - ReceiptFailureCode_RECEIPT_FAILURE_CODE_MODEL_LOAD_FAILED
   operatorv1.ReceiptPersistenceAttestation:
     properties:
       audit_record_id:

@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/zerotrustdata/ztd/internal/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/services/keystore"
 	"github.com/zerotrustdata/ztd/internal/services/keystore/keystoretest"
@@ -35,6 +36,8 @@ type testGatewayOpts struct {
 	posture  constants.Posture
 	httpPort int
 	logger   *slog.Logger
+	// inference is the Gateway's inference config; the zero value disables it.
+	inference config.InferenceConfig
 }
 
 // newTestGatewayService creates a GatewayModeService via NewGatewayModeService
@@ -57,6 +60,9 @@ func newTestGatewayService(t *testing.T, opts testGatewayOpts) *GatewayModeServi
 	cfg.Gateway.Posture = constants.PostureDoctrine
 	if opts.posture != "" {
 		cfg.Gateway.Posture = opts.posture
+	}
+	if opts.inference.Enabled {
+		cfg.Inference = opts.inference
 	}
 
 	db, err := openTestDB(t, fileSvc, logger)

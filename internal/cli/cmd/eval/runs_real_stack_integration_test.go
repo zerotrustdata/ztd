@@ -367,7 +367,7 @@ func TestProviderModelResidency_RunsNoTribunalVoteRound(t *testing.T) {
 
 	// Neither the residency read nor the typed release is a state change, so
 	// under consensus neither runs a Tribunal vote round.
-	residency, err := newRunModelResidency(run.cfg, authContext, run.deps, inferenceWorkload.OperatorSessionID)
+	residency, err := newRunModelResidency(run.cfg, authContext, run.deps, inferenceWorkload.OperatorSessionID, false)
 	require.NoError(t, err)
 	released, err := residency.ReleaseAllExcept(run.ctx, evaluation.ModelResidencyRelease{RunID: "tribunal-release"})
 	require.NoError(t, err)

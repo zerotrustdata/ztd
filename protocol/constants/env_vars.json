@@ -175,6 +175,36 @@
       "category": "host",
       "description": "Windows system root directory reported by the host (Windows environment names are case-insensitive); locates the hosts file"
     },
+    "Path": {
+      "_go_const": "EnvVar.Path",
+      "value": "PATH",
+      "category": "host",
+      "description": "Executable search path reported by the host; resolves llama-server for --inference-llamacpp-managed when --inference-llamacpp-server-bin is unset"
+    },
+    "Tmp": {
+      "_go_const": "EnvVar.Tmp",
+      "value": "TMP",
+      "category": "host",
+      "description": "Windows temporary directory reported by the host; the managed llama-server router's environment pins it to a private directory under the router's scratch directory"
+    },
+    "Temp": {
+      "_go_const": "EnvVar.Temp",
+      "value": "TEMP",
+      "category": "host",
+      "description": "Windows temporary directory reported by the host when TMP is unset; the managed llama-server router's environment pins it with TMP"
+    },
+    "TmpDir": {
+      "_go_const": "EnvVar.TmpDir",
+      "value": "TMPDIR",
+      "category": "host",
+      "description": "POSIX temporary directory reported by the host; the managed llama-server router's environment pins it to a private directory under the router's scratch directory"
+    },
+    "LlamaCache": {
+      "_go_const": "EnvVar.LlamaCache",
+      "value": "LLAMA_CACHE",
+      "category": "host",
+      "description": "llama.cpp cache directory, which llama-server reads before HF_HOME, XDG_CACHE_HOME, HOME, USERPROFILE, and LOCALAPPDATA for its own and its Hugging Face cache; the managed router's environment pins it to an empty private directory, so the router never derives a cache from the user profile or lists a host Hugging Face cache"
+    },
     "GOCache": {
       "_go_const": "EnvVar.GOCache",
       "value": "GOCACHE",

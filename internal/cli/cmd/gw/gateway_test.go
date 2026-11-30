@@ -21,6 +21,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/shared"
 	"github.com/zerotrustdata/ztd/internal/cli/platform"
 	"github.com/zerotrustdata/ztd/internal/cli/serve"
+	coreconfig "github.com/zerotrustdata/ztd/internal/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/testutil"
@@ -107,6 +108,10 @@ func TestReExecArgsMatchStartCmdFlags(t *testing.T) {
 			ProvenanceOperatorModelStorageRoot:   "/models",
 			InferenceLlamaCppEndpoint:            "http://localhost:8080",
 			InferenceLlamaCppModelRoot:           "/gguf",
+			InferenceLlamaCppManaged:             true,
+			InferenceLlamaCppServerBin:           "/opt/llama/llama-server",
+			InferenceLlamaCppPort:                18080,
+			InferenceLlamaCppTuning:              coreconfig.LlamaCppTuning{CtxSize: 65536, GPULayers: "all", Parallel: 1, Device: "CUDA0", ModelsMax: 1},
 			ProvenanceOperatorModelStorageFormat: "llamacpp",
 
 			Posture:                           constants.Posture("doctrine"),
@@ -130,6 +135,7 @@ func TestReExecArgsMatchStartCmdFlags(t *testing.T) {
 			PublicBaseURL:                     "https://demo.zerotrustdata.io",
 			AllowedOrigins:                    []string{"https://lovable.dev"},
 			DoctrineDir:                       "/etc/ztd/doctrine",
+			EvalExplorerEnabled:               true,
 			PublicSpectatorEnabled:            true,
 			PublicSpectatorPrivateAddr:        "127.0.0.1:8081",
 			PublicSpectatorPublicAddr:         "127.0.0.1:8082",
@@ -187,4 +193,48 @@ func TestReExecArgsMatchStartCmdFlags(t *testing.T) {
 			t.Errorf("gatewayStartCmd() defines --%s but BuildReExecArgs does not emit it", f.Name)
 		}
 	})
+}
+
+// The managed llama.cpp flags reach the detached Gateway with their values;
+// the port is forwarded only when set, so the child applies the same default.
+func TestReExecArgs_ManagedLlamaCppFlagsRoundTrip(t *testing.T) {
+	fileSvc, err := fs.NewRuntimeFileService(testutil.TempDir(t), slog.Default())
+	require.NoError(t, err)
+	pm, err := platform.NewProcessManager(fileSvc)
+	require.NoError(t, err)
+
+	base := serve.GatewayConfig{Posture: constants.Posture("doctrine"), HTTPPort: 8080, HTTPSPort: 8443, LogLevel: "info", InferenceLlamaCppManaged: true, InferenceLlamaCppModelRoot: "/gguf", InferenceLlamaCppServerBin: "/opt/llama/llama-server"}
+	args, err := pm.BuildReExecArgs(platform.OperatorStartOptions{GatewayConfig: base})
+	require.NoError(t, err)
+	joined := strings.Join(args, " ")
+	assert.Contains(t, joined, "--inference-llamacpp-managed")
+	assert.Contains(t, joined, "--inference-llamacpp-server-bin /opt/llama/llama-server")
+	assert.NotContains(t, joined, "--inference-llamacpp-port", "an unset port is not forwarded")
+
+	withPort := base
+	withPort.InferenceLlamaCppPort = 18080
+	args, err = pm.BuildReExecArgs(platform.OperatorStartOptions{GatewayConfig: withPort})
+	require.NoError(t, err)
+	assert.Contains(t, strings.Join(args, " "), "--inference-llamacpp-port 18080")
+	for _, flag := range []string{"--inference-llamacpp-ctx-size", "--inference-llamacpp-gpu-layers", "--inference-llamacpp-parallel", "--inference-llamacpp-device", "--inference-llamacpp-models-max"} {
+		assert.NotContains(t, strings.Join(args, " "), flag, "unset tuning is not forwarded")
+	}
+
+	tuned := base
+	tuned.InferenceLlamaCppTuning = coreconfig.LlamaCppTuning{CtxSize: 65536, GPULayers: "all", Parallel: 1, Device: "CUDA0,CUDA1", ModelsMax: 1}
+	args, err = pm.BuildReExecArgs(platform.OperatorStartOptions{GatewayConfig: tuned})
+	require.NoError(t, err)
+	joined = strings.Join(args, " ")
+	assert.Contains(t, joined, "--inference-llamacpp-ctx-size 65536")
+	assert.Contains(t, joined, "--inference-llamacpp-gpu-layers all")
+	assert.Contains(t, joined, "--inference-llamacpp-parallel 1")
+	assert.Contains(t, joined, "--inference-llamacpp-device CUDA0,CUDA1")
+	assert.Contains(t, joined, "--inference-llamacpp-models-max 1")
+
+	unmanaged := base
+	unmanaged.InferenceLlamaCppManaged = false
+	unmanaged.InferenceLlamaCppServerBin = ""
+	args, err = pm.BuildReExecArgs(platform.OperatorStartOptions{GatewayConfig: unmanaged})
+	require.NoError(t, err)
+	assert.NotContains(t, strings.Join(args, " "), "--inference-llamacpp-managed")
 }

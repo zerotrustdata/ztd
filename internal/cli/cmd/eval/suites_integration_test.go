@@ -33,15 +33,14 @@ func TestSuitesList_ShowsBuiltinSuites(t *testing.T) {
 
 	var payload suiteListJSON
 	require.NoError(t, env.runJSON(t, &payload, "suites", "list"))
-	require.Len(t, payload.Suites, 5)
+	builtinIDs := evaluation.BuiltinSuiteIDs()
+	require.Len(t, payload.Suites, len(builtinIDs))
+	for i, id := range builtinIDs {
+		assert.Equal(t, id, payload.Suites[i].ID)
+		assert.True(t, payload.Suites[i].Builtin, id)
+		assert.Contains(t, out, id)
+	}
 	assert.Equal(t, evaluation.DefaultSuiteID, payload.Suites[0].ID)
-	assert.Equal(t, evaluation.InvestigationsSuiteID, payload.Suites[2].ID)
-	assert.Equal(t, evaluation.QuickstartSuiteID, payload.Suites[3].ID)
-	assert.Equal(t, evaluation.DevOpsFleetSuiteID, payload.Suites[4].ID)
-	assert.Equal(t, evaluation.DevOpsFleetSuiteVersion, payload.Suites[4].Version)
-	assert.True(t, payload.Suites[4].Builtin)
-	assert.Equal(t, evaluation.DevOpsFleetScenarioCount, payload.Suites[4].ScenarioCount)
-	assert.True(t, payload.Suites[0].Builtin)
 	assert.Equal(t, evaluation.DefaultSuiteScenarioCount, payload.Suites[0].ScenarioCount)
 }
 

@@ -1,8 +1,9 @@
-// Seed the Gateway-owned public mirror with projection records for local development.
+// Seed the Gateway-owned evaluation feed with projection records for local development.
 //
-// The public mirror is owned by the Gateway (`./ztd gw start --public-spectator`).
-// This script requires that Gateway-owned mirror to be listening on the public
-// port and fails closed otherwise; it never starts a mirror process.
+// The feed is owned by the Gateway (`./ztd gw start`) and read through its
+// evaluation explorer listener. This script requires that listener and fails
+// closed otherwise; it never starts a feed process. The public mirror is not
+// required.
 //
 // Real campaign and native evaluation data is published by the Go evaluation
 // service: `./ztd eval runs start` publishes by default, `./ztd eval runs resume
@@ -17,7 +18,7 @@
 // holds a stale or partial copy of a seeded dataset, or the outbox cannot be
 // reconciled, the script refuses to publish: resetting the Gateway-owned feed
 // is a manual step (stop the Gateway, remove .ztd/public-feed and
-// .ztd/public-mirror, then start it with --public-spectator).
+// .ztd/public-mirror, then start it again).
 //
 // Usage:  node scripts/seed.mjs [--reset] [--records <path>] [--fixtures] [--append-revision <version>]
 //   --reset      refused by this script; the error explains the manual feed reset
@@ -28,7 +29,7 @@
 // Environment:
 //   ZTD_BIN          path to the ztd binary (auto-detected if unset)
 //   ZTD_CWD          working directory for ztd commands (default: repo root)
-//   ZTD_PUBLIC_PORT  public read-only listener port of the Gateway-owned mirror (default: 8082)
+//   ZTD_FEED_PORT    Gateway evaluation explorer listener port, which serves the feed reads (default: 5173)
 
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -40,8 +41,8 @@ import { fixturePublishLines } from './fixture-lines.mjs';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const projectRoot = resolve(__dirname, '..');
 
-const PUBLIC_PORT = process.env.ZTD_PUBLIC_PORT ?? '8082';
-const PUBLIC_ORIGIN = `http://127.0.0.1:${PUBLIC_PORT}`;
+const FEED_PORT = process.env.ZTD_FEED_PORT ?? '5173';
+const FEED_ORIGIN = `http://127.0.0.1:${FEED_PORT}`;
 const SOURCE_ID = 'opendevops-local';
 // Fallback limits; the actual limits are read from the export config.
 const DEFAULT_BATCH_MAX_RECORDS = 100;
@@ -106,13 +107,13 @@ function checkPort(port) {
   return result.stdout.includes(`:${port}`);
 }
 
-// The public mirror is served only by the Gateway (`--public-spectator`). Any
-// other state fails closed: nothing is started, stopped, or re-initialized here.
+// The feed is served only by the Gateway. Any other state fails closed:
+// nothing is started, stopped, or re-initialized here.
 function requireGatewayOwnedMirror() {
-  if (!checkPort(PUBLIC_PORT)) {
-    throw new Error(`gateway-owned public mirror is not listening on port ${PUBLIC_PORT}; start ztd-gateway with --public-spectator`);
+  if (!checkPort(FEED_PORT)) {
+    throw new Error(`Gateway evaluation explorer is not listening on port ${FEED_PORT}; start the Gateway with ./ztd gw start`);
   }
-  console.log(`Gateway-owned mirror detected on ${PUBLIC_ORIGIN}.`);
+  console.log(`Gateway evaluation feed detected on ${FEED_ORIGIN}.`);
 }
 
 function feedDir() {
@@ -122,7 +123,7 @@ function feedDir() {
 // Resetting the feed would delete the Gateway's signing chain and mirror state,
 // so it is never performed by this script. The reset is a manual step.
 function resetFeedState() {
-  throw new Error('--reset with a gateway-owned mirror requires stopping the Gateway and removing .ztd/public-feed and .ztd/public-mirror first (then ./ztd gw start --public-spectator)');
+  throw new Error('--reset with a gateway-owned mirror requires stopping the Gateway and removing .ztd/public-feed and .ztd/public-mirror first (then ./ztd gw start)');
 }
 
 async function generateFixtureRecords() {
@@ -203,7 +204,7 @@ async function fetchMirrorHistory() {
   const records = [];
   let cursor = '0';
   for (;;) {
-    const url = `${PUBLIC_ORIGIN}/history?source=${SOURCE_ID}&cursor=${cursor}&limit=${HISTORY_PAGE_LIMIT}`;
+    const url = `${FEED_ORIGIN}/history?source=${SOURCE_ID}&cursor=${cursor}&limit=${HISTORY_PAGE_LIMIT}`;
     let response;
     try {
       response = await fetch(url, { signal: AbortSignal.timeout(HISTORY_TIMEOUT_MS) });
@@ -295,7 +296,7 @@ function chunkEntries(entries, maxRecords, maxBytes) {
 // Transport errors, non-2xx statuses, invalid JSON, and missing required fields
 // all throw, so a failed read can never look like an empty mirror.
 async function fetchSnapshot() {
-  const url = `${PUBLIC_ORIGIN}/snapshot?source=${SOURCE_ID}`;
+  const url = `${FEED_ORIGIN}/snapshot?source=${SOURCE_ID}`;
   let response;
   try {
     response = await fetch(url, { credentials: 'omit', signal: AbortSignal.timeout(SNAPSHOT_TIMEOUT_MS) });

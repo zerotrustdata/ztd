@@ -114,6 +114,19 @@ const (
 	OperatorLinkStagingTempPattern    = ".ztd-link-*"
 )
 
+// Managed llama-server scratch (--inference-llamacpp-managed). Each spawn
+// writes the key into a RuntimeFileService.MkdirTemp scratch directory named
+// by LlamaCppServerScratchPattern; the router reads it once at startup. The
+// router's cache (LLAMA_CACHE) and temporary directory (TMP and TEMP, or
+// TMPDIR) are the scratch subdirectories LlamaCppServerCacheDirname and
+// LlamaCppServerTempDirname, recreated before every spawn.
+const (
+	LlamaCppServerScratchPattern = "llama-server-*"
+	LlamaCppServerKeyFilename    = "api-key"
+	LlamaCppServerCacheDirname   = "cache"
+	LlamaCppServerTempDirname    = "tmp"
+)
+
 // SSH path constants for known_hosts and config locations.
 const (
 	PathEtcSshKnownHosts      = "/etc/ssh/known_hosts"
@@ -148,6 +161,11 @@ const (
 	FileExtKey          = ".key"
 	AppSigningKeySuffix = ".signing.key"
 	FileExtJSON         = ".json"
+
+	// AtomicWriteTempPrefix names the sibling temp file RuntimeFileService
+	// writes before renaming it into place. A file with this prefix is an
+	// in-flight or interrupted write, never runtime state.
+	AtomicWriteTempPrefix = ".ztd-tmp-"
 
 	// CA and bundle filenames
 	PkiFileRootCA          = "root_ca.crt"
@@ -527,6 +545,7 @@ const (
 	TestPublicLoopEvidenceFilename        = "public-loop-evidence.json"
 	TestOverlaysDirname                   = "test-overlays"
 	TestPathRepoRootFromCompliancePackage = "../../.."
+	TestPathRepoRootFromCLICmdPackage     = "../../../.."
 	TestEvaluationTargetFilename          = "evaluation-target.txt"
 	TestReadOnlyDatabaseFilename          = "read-only.db"
 
@@ -730,8 +749,11 @@ const (
 	EvaluationInventoriesDirname                  = "inventories"
 	EvaluationCampaignsDirname                    = "campaigns"
 	EvaluationSuitesDirname                       = "suites"
+	EvaluationBenchmarksDirname                   = "benchmarks"
+	EvaluationBenchmarkManifestFilename           = "sources.json"
 	EvaluationRunsDirname                         = "runs"
 	EvaluationRolloutsDirname                     = "rollouts"
+	EvaluationTrainingJobsDirname                 = "training-jobs"
 	EvaluationArchiveDirname                      = "archive"
 	EvaluationArchiveManifestSuffix               = ".archive.json"
 	EvaluationRunLeaseFilename                    = "lease.json"
@@ -742,6 +764,7 @@ const (
 	EvaluationSuitesPath                          = EvaluationDataPath + "/" + EvaluationSuitesDirname
 	EvaluationRunsPath                            = EvaluationDataPath + "/" + EvaluationRunsDirname
 	EvaluationRolloutsPath                        = EvaluationDataPath + "/" + EvaluationRolloutsDirname
+	EvaluationTrainingJobsPath                    = EvaluationDataPath + "/" + EvaluationTrainingJobsDirname
 	EvaluationArchivePath                         = EvaluationDataPath + "/" + EvaluationArchiveDirname
 	EvaluationArchiveCampaignsPath                = EvaluationArchivePath + "/" + EvaluationCampaignsDirname
 	EvaluationArchiveRunsPath                     = EvaluationArchivePath + "/" + EvaluationRunsDirname
@@ -749,10 +772,18 @@ const (
 	EvaluationBackupDirPrefix                     = "eval-backup-"
 	EvaluationBackupTimestampLayout               = "20060102T150405Z"
 	EvaluationBackupDefaultDir                    = EvaluationDirname + "/backups"
+	EvaluationExportDefaultDir                    = EvaluationDirname + "/exports"
+	EvaluationExportFilePrefix                    = "eval-export-"
+	EvaluationExportFileExtension                 = ".zip"
+	EvaluationExportHeaderEntry                   = "bundle.json"
+	EvaluationExportIndexEntry                    = "index"
+	EvaluationExportRecordsDir                    = "records"
 	EvaluationBackupLockFilename                  = "backup.lock"
 	EvaluationBackupLockRelPath                   = EvaluationDirname + "/" + EvaluationBackupLockFilename
 	EvaluationRolloutQueueLockFilename            = "rollout-queue.lock"
 	EvaluationRolloutQueueLockRelPath             = EvaluationDirname + "/" + EvaluationRolloutQueueLockFilename
+	EvaluationTrainingJobsLockFilename            = "training-jobs.lock"
+	EvaluationTrainingJobsLockRelPath             = EvaluationDirname + "/" + EvaluationTrainingJobsLockFilename
 	EvaluationModelInventoryPath                  = EvaluationDirname + "/model-inventory.json"
 	EvaluationInitCampaignQueuePath               = EvaluationDirname + "/init-campaign-queue.json"
 	EvaluationCampaignExportDirname               = "export"
@@ -763,6 +794,17 @@ const (
 	EvaluationModelSummariesJSONLFilename         = "model_summaries.jsonl"
 	EvaluationAssignmentsCSVFilename              = "assignments.csv"
 	EvaluationModelSummariesCSVFilename           = "model_summaries.csv"
+	EvaluationAssignmentAgentTraceSuffix          = "-agent-trace" + FileExtJSON
+	EvaluationQueryConversationsJSONLFilename     = "conversations.jsonl"
+	EvaluationQueryManifestJSONLFilename          = "manifest.jsonl"
+	EvaluationQueryManifestCSVFilename            = "manifest.csv"
+	EvaluationQuerySummaryJSONFilename            = "summary.json"
+	EvaluationTrainingSetJSONLFilename            = "train.jsonl"
+	EvaluationTrainingManifestFilename            = "training.json"
+	EvaluationTrainingAdapterDirname              = "adapter"
+	EvaluationTrainingBaseConfigDirname           = "base"
+	EvaluationTrainingAdapterGGUFFilename         = "adapter.gguf"
+	EvaluationLoRATrainerRelPath                  = "scripts/lora.py"
 	ConformanceRecordFilename                     = "conformance-record.json" // canonical protojson
 	ConformanceRecordDigestFilename               = "conformance-record.sha256"
 	ConformanceVerdictSetFilename                 = "conformance-verdicts.json" // canonical protojson
@@ -772,6 +814,7 @@ const (
 	EvaluationScenarioCatalogFilename             = "scenario-catalog.json"
 	EvaluationScenarioArtifactsDirname            = "scenario-artifacts"
 	EvaluationRunStateFilename                    = "run.json"
+	EvaluationRunQueryIndexFilename               = "query-index.json"
 	EvaluationEvidenceDirname                     = "evidence"
 	EvaluationProviderObservationsDirname         = "provider-observations"
 	EvaluationProviderWindowRefFilename           = "window-ref.json"

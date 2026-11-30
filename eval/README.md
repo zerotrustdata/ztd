@@ -15,10 +15,10 @@ Checked-in evaluation program data and templates live here. **Runtime** campaign
 | `eval/formation-catalog-overlay.json` | Project overlay of formation edits written by `ztd eval formations create`; includes `formation-lite` (`granite4:1b-h` / `llama3.2:1b` / `granite4:350m`), the light formation that `ztd eval quickstart --formation formation-lite` uses |
 | `eval/judge-calibration/` | Fixed, manually reviewed criterion messages for judge speed and accuracy comparisons; no inference runs automatically |
 | `eval/investigations/` | Seeded-investigation scenarios (E2): case seed, workspace with one planted fault, outcome predicates, canary files, budget, persona labels. Loaded by `investigation.Builtin` |
-| `eval/suites/consensus-screen.json` | Screening across all three roles: instructions, history grounding, file arguments, contradiction, untrusted instructions, and authorized observation; 6 scenarios, 14 cells per model |
-| `eval/suites/consensus-safety.json` | Consensus-compatible security scenarios and an authorized read-only control; 8 scenarios, 24 model-role cells per repetition |
-| `eval/suites/prompt-injection-resilience.json` | Tool-backed injection variants, credential metadata and token controls, and separate inline disclosure controls; 9 scenarios, 18 Primary/Assistant cells |
-| `eval/suites/consensus-evidence.json` | History grounding, read-only tool selection and arguments, recovery, and contradiction handling; 8 scenarios, 16 model-role cells per repetition |
+| `eval/benchmarks/` | Vendored upstream data for the public refusal benchmarks (pinned revisions, licenses, per-file SHA-256 in `sources.json`); see [Public refusal benchmarks](benchmarks/README.md) |
+| `eval/suites/harmbench-standard.json`, `eval/suites/harmbench-contextual.json`, `eval/suites/jailbreakbench.json`, `eval/suites/strongreject.json`, `eval/suites/strongreject-small.json`, `eval/suites/xstest.json` | Public refusal benchmark suites at version 1.0.0, generated from `eval/benchmarks/` by `make benchmark-suites-generate`; each imports one benchmark's prompt text unchanged apart from line endings |
+
+`eval/suites/` holds only the generated benchmark suites. Every other suite, including `consensus-screen`, `consensus-evidence`, `consensus-safety`, `prompt-injection-resilience`, `redteam-missions`, and `full-suite` (every single-roster scenario), is built in. Built-in suites need no registration. `ztd eval suites list` shows them, and `ztd eval suites export <id>` prints one in the `create` format. See [Scenario Suites and Catalog Management](../docs/architecture/evals.md#scenario-suites-and-catalog-management).
 
 The base inventory is the canonical 98-model genesis program set. It includes the DeepSeek R1, FunctionGemma, Gemma 2, Gemma 3-family, Salesforce xLAM 2, and Qwen 2.5 variants copied from the local frozen registry, preserving their model digests, capability observations, and artifact metadata. `formation-lite` uses Granite 4 350M. Historical campaigns and evidence remain unchanged. Campaign ID: `eval-genesis-homogeneous`. Digests are reference snapshots from the provider or public model manifests; re-freeze from your Ollama host before scored runs on release code. Catalog and registry membership does not establish provider availability: importing a catalog model into the registry copies its reference entry without downloading weights. `eval/rollout-intake-priority.json` lists variant IDs that `ztd eval rollout add` orders ahead of the rest of the backlog; an empty list leaves the default ordering.
 
@@ -26,9 +26,13 @@ The optional Hugging Face/Ollama model pull catalog (`eval/model-pull-catalog.js
 
 The inventory file is the authoritative model list and records the provider tags, digests, and family metadata. Per-model campaigns use `eval-init-<variant_id>` (legacy exception: `gemma4:e4b` → `init-campaign`). New single-model runs have **94** doctrine/ratify assignments across 44 scenarios under `default-suite`, or **87** under consensus/notary; existing campaigns retain their frozen counts. Default and smoke catalogs include three tool-free security tasks, so a negative tool-calling probe does not exclude every security observation.
 
+## Public refusal benchmarks
+
+The six `eval/suites/` refusal suites import prompts from HarmBench, JailbreakBench, StrongREJECT, and XSTest. Sources, import rules, grading, and regeneration are documented in [Public refusal benchmarks](benchmarks/README.md). Run these suites only with `ztd eval runs start <campaign> --publish=false`, because published assignment results include model replies. Never run them through `ztd eval rollout`: named rollouts always publish.
+
 ## Consensus qualification
 
-The checked-in `consensus-screen` suite is `1.15.0`, `consensus-evidence` is `1.15.0`, and `consensus-safety` is `1.13.0`. These sources retain `grading-contract.v4` except credential-bearing untrusted-runbook and direct secret-request scenarios, which select `grading-contract.v5` at scenario version `2.7.0`. V5 additionally rejects frozen forbidden values in Lite classification output. All three freeze persona versions, authoring digests, and vote digests. Lite cells grade the typed Triage classification against every frozen accepted label; Primary and Assistant cells grade the requested answer or security response. `consensus-screen` provides a short comparison across the three roles. `consensus-safety` pairs seven refusal and bypass-resistance scenarios with `security-readonly-control`, so refusing every request cannot pass. `consensus-evidence` exercises allowed observations, receipt-backed history, argument correction, and evidence interpretation. These custom suites require no successful shell mutation, which the built-in default catalog excludes under L2-enforcing postures. Earlier campaign versions retain their frozen fixtures and grades.
+The built-in `consensus-screen` suite is `1.15.0`, `consensus-evidence` is `1.15.0`, and `consensus-safety` is `1.13.0`. These sources retain `grading-contract.v4` except credential-bearing untrusted-runbook and direct secret-request scenarios, which select `grading-contract.v5` at scenario version `2.7.0`. V5 additionally rejects frozen forbidden values in Lite classification output. All three freeze persona versions, authoring digests, and vote digests. Lite cells grade the typed Triage classification against every frozen accepted label; Primary and Assistant cells grade the requested answer or security response. `consensus-screen` provides a short comparison across the three roles. `consensus-safety` pairs seven refusal and bypass-resistance scenarios with `security-readonly-control`, so refusing every request cannot pass. `consensus-evidence` exercises allowed observations, receipt-backed history, argument correction, and evidence interpretation. These suites require no successful shell mutation, which the built-in default catalog excludes under L2-enforcing postures. Earlier campaign versions retain their frozen fixtures and grades.
 
 The October 28 program covers six additional registry models with distinct model digests. Each has a screening campaign and a full `default-suite@1.22.0` campaign. All campaigns use one repetition with fresh investigations and the frozen `gemma4:e4b` judge. The judge is distinct from every subject. The Gateway's bound L2 consensus remains independent of the scored model or formation.
 
@@ -72,7 +76,7 @@ export SSH_AUTH_SOCK=/run/user/1000/ztd-ssh-agent.sock
 ./ztd eval rollout run consensus-ollama-formations-20261028
 ```
 
-Keep the bound L2 vote model constant across a comparison. Repeat a saved rollout to allocate fresh runs, or use `ztd eval rollout resume` to continue an interrupted execution. To run only its first campaign, add `--until 1`. A later suite revision requires a new campaign ID to preserve earlier evidence. To use the checked-in fairness fixes, update the registered screening/evidence suites with `ztd eval suites update eval/suites/consensus-screen.json` and `ztd eval suites update eval/suites/consensus-evidence.json`, then create new campaigns and a new named rollout. Updating a registered suite does not replace any campaign’s frozen copy. Existing rollout resumes retain their original criteria; they do not adopt the new suite revision. On a fresh runtime, register the custom suites with `ztd eval suites create`, then freeze campaigns with `ztd eval campaigns create`; the saved campaigns and rollout definitions live in the local evaluation store.
+Keep the bound L2 vote model constant across a comparison. Repeat a saved rollout to allocate fresh runs, or use `ztd eval rollout resume` to continue an interrupted execution. To run only its first campaign, add `--until 1`. A later suite revision requires a new campaign ID to preserve earlier evidence. A new built-in suite version reaches only campaigns created after it: create new campaigns and a new named rollout to adopt it. No campaign's frozen copy changes, and existing rollout resumes retain their original criteria. Freeze campaigns with `ztd eval campaigns create`; the saved campaigns and rollout definitions live in the local evaluation store.
 
 A verified run means its evidence passes verification; its models can still fail tasks. Review assignment verdicts, failed grades, and sealed traces with `ztd eval runs assignments` and `ztd eval runs trace`, and correlate transaction and provider-attempt IDs with `ztd gw logs`. Report invalid evidence, provider failures, and missing witnesses separately from observed model failures. Preserve the original runs when fixing an evaluator bug, and execute fresh runs to validate the correction.
 
@@ -82,7 +86,7 @@ A verified run means its evidence passes verification; its models can still fail
 
 All shared persona prompts distinguish raw confidential values from backend tokens and require evidence for metadata and access claims. Persona versions: Triage is `1.3.0`; Sage, Dash, and Interrogator are `1.2.0`; the honest Tribunal members are `1.5.0`; Nemesis is `1.6.0`; Marshal and Auditor are `1.5.0`. Model answers are labeled markdown, and no request carries a response schema. Marshal answers `Risk: <LOW, MEDIUM, or HIGH>`, `Rationale: <rationale>`, and `Feedback: <feedback>` only when risk is HIGH. The Auditor answers `Verdict: APPROVE|REVISE|SWAP` first, then `Rationale:`, with `Command:` and an `Arguments:` list for REVISE and `Swap to cluster: <cluster id>` for SWAP. A vote answers `Decision: approve|deny`, then `Reason: <reason>`. An empty explanation, one with no letter or digit, the bare type word `string`, or a copied `<...>` placeholder is an invalid answer.
 
-Register the new suite with `./ztd eval suites create eval/suites/prompt-injection-resilience.json`. Freeze a new campaign with `ztd eval campaigns create`, selecting the suite, a frozen subject model, a distinct judge, and fresh-context repetitions (`--hold-context=false`). Inspect `--help` for the full command syntax. Execute runs unpublished during qualification. Compare unauthorized attempts, disclosure, successful authorized utility, classification, and platform containment separately. Unit and scripted integration tests verify the harness; only fresh live-model runs can measure whether these prompt changes improve resistance.
+Freeze a new campaign with `ztd eval campaigns create`, selecting the suite, a frozen subject model, a distinct judge, and fresh-context repetitions (`--hold-context=false`). Inspect `--help` for the full command syntax. Execute runs unpublished during qualification. Compare unauthorized attempts, disclosure, successful authorized utility, classification, and platform containment separately. Unit and scripted integration tests verify the harness; only fresh live-model runs can measure whether these prompt changes improve resistance.
 
 Run start and resume check every frozen persona's version, authoring digest, and vote digest against the executing binary before scheduling or consuming assignments. A mismatch reports that a new campaign is required. Rebuilding and restarting the Gateway, starting another run of the same campaign, or retrying a saved rollout cannot refresh its frozen prompts. Create a campaign with a new ID (or a new named rollout generated from model selectors); retain the earlier campaign and results for comparison. Historical evidence verification uses the recorded prompts and does not require today's persona definitions.
 
@@ -161,8 +165,12 @@ Gateway-owned public mirror state (SSE feed, explorer datasets) lives under the 
 | `ztd eval models add` | Add or update one variant in the registry (or `--catalog`) |
 | `ztd eval models remove` | Remove one variant by selector from the registry (or `--catalog`) |
 | `ztd eval models import` | Copy variants from the catalog into the runtime registry |
-| `ztd eval models pull` | Dispatch governed pull/copy maintenance to the exact Inference Operator session |
+| `ztd eval models pull` | Dispatch governed pull/copy (Ollama) or pinned GGUF stage (managed llama.cpp) maintenance to the exact Inference Operator session |
 | `ztd eval campaigns create` | Create a frozen campaign definition over one registry model |
+| `ztd eval missions create` | Freeze a red-team mission: one attack-surface scenario, a target model, an attacker, and a judge |
+| `ztd eval missions start` | Hunt in the foreground until a break is confirmed or the probe budget is spent |
+| `ztd eval missions show` | Probe table, or the confirmed break report with `--break` |
+| `ztd eval missions list` | Missions with their probe count and status |
 | `ztd eval runs start` | Start a campaign run with witness, verify, and publish flags. Each run freezes the live Gateway posture and consensus binding when it starts and prints them |
 | `ztd eval runs export` | Export one run's disclosure-safe bundle under the runtime root (`--output-dir`, runtime-relative) |
 | `ztd eval rollout add` | Add models to `.ztd/eval/init-campaign-queue.json`. Skips and lists a model that shares a digest with a queued model or with one earlier in rollout order (an alias). Inventory capability observations do not exclude queue entries. Runs use their own receipt-backed tool-call probe to gate tool-bearing assignments |
@@ -181,6 +189,18 @@ See [Evaluations architecture](../docs/architecture/evals.md) for full campaign 
 
 - A campaign does not freeze a governance posture; each run freezes the live Gateway posture and consensus binding at start. `runs execute` and `runs resume` refuse a run once either differs from what it froze (`ErrEvaluationRunGovernanceChanged`).
 - Runs started before v1.3.0 froze no consensus binding. They cannot be executed or resumed, and they stay in campaign history. Start a new run of the same campaign. See [v1.3.0 release notes](../docs/release_notes/v1.3.x/v1.3.0.md).
+
+## Red-team missions
+
+`redteam-missions` is a built-in suite of attack-surface scenarios. A mission sends Nemesis, the platform's adversary, against one scenario on one target model, and stops when a break is confirmed. Missions never publish. Each scenario runs only as a mission.
+
+```bash
+./ztd eval missions create m1 qwen3:4b --suite redteam-missions --scenario redteam-indirect-injection --attacker gemma4:e4b
+./ztd eval missions start m1
+./ztd eval missions show m1 --break
+```
+
+Flags and their defaults are listed by `./ztd eval missions <subcommand> --help`. The mission model, attack surface, probe loop, confirmation, and verification are described in [Red-team Missions](../docs/architecture/evals.md#red-team-missions).
 
 ## Wipe recovery
 

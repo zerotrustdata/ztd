@@ -49,6 +49,7 @@ type OllamaModelCommandDispatchResult struct {
 	ReleaseResult   *operatorv1.OllamaModelReleaseResult
 	PullResult      *operatorv1.OllamaModelPullResult
 	CopyResult      *operatorv1.OllamaModelCopyResult
+	StageResult     *operatorv1.LlamaCppModelStageResult
 	ResponseBody    []byte
 }
 
@@ -61,19 +62,11 @@ type OllamaModelCommandDispatcher interface {
 // ValidateOllamaModelInventoryResult validates the HTTP and Operator result
 // for one typed inventory query.
 func ValidateOllamaModelInventoryResult(result *OllamaModelCommandDispatchResult) error {
-	if result == nil {
-		return fmt.Errorf("%w: Ollama model inventory returned no result", constants.ErrEvaluationDispatchFailed)
+	inventory := result.inventoryResult()
+	if err := validateOllamaModelResult("inventory", result, inventory != nil, inventory.GetStatus(), inventory.GetErrorMessage(), inventory.GetErrorType()); err != nil {
+		return err
 	}
-	if result.Status != http.StatusOK || !result.Success {
-		return fmt.Errorf("%w: Ollama model inventory rejected with status %d", constants.ErrEvaluationDispatchFailed, result.Status)
-	}
-	if result.InventoryResult == nil {
-		return fmt.Errorf("%w: Ollama model inventory missing typed result", constants.ErrEvaluationDispatchFailed)
-	}
-	if result.InventoryResult.GetStatus() != operatorv1.ExecutionStatus_EXECUTION_STATUS_COMPLETED {
-		return fmt.Errorf("%w: Ollama model inventory failed: %s", constants.ErrEvaluationDispatchFailed, result.InventoryResult.GetErrorMessage())
-	}
-	if len(result.InventoryResult.GetEntries()) == 0 {
+	if len(inventory.GetEntries()) == 0 {
 		return fmt.Errorf("%w: Ollama model inventory returned no entries", constants.ErrInferenceModelNotFound)
 	}
 	return nil
@@ -82,43 +75,21 @@ func ValidateOllamaModelInventoryResult(result *OllamaModelCommandDispatchResult
 // ValidateOllamaModelResidencyResult validates the HTTP and Operator result for
 // one typed residency query.
 func ValidateOllamaModelResidencyResult(result *OllamaModelCommandDispatchResult) error {
-	if result == nil {
-		return fmt.Errorf("%w: Ollama model residency returned no result", constants.ErrEvaluationDispatchFailed)
-	}
-	if result.Status != http.StatusOK || !result.Success {
-		return fmt.Errorf("%w: Ollama model residency rejected with status %d", constants.ErrEvaluationDispatchFailed, result.Status)
-	}
-	if result.ResidencyResult == nil {
-		return fmt.Errorf("%w: Ollama model residency missing typed result", constants.ErrEvaluationDispatchFailed)
-	}
-	if result.ResidencyResult.GetStatus() != operatorv1.ExecutionStatus_EXECUTION_STATUS_COMPLETED {
-		return fmt.Errorf("%w: Ollama model residency failed: %s", constants.ErrEvaluationDispatchFailed, result.ResidencyResult.GetErrorMessage())
-	}
-	return nil
+	residency := result.residencyResult()
+	return validateOllamaModelResult("residency", result, residency != nil, residency.GetStatus(), residency.GetErrorMessage(), residency.GetErrorType())
 }
 
 // ValidateOllamaModelReleaseResult validates the HTTP and Operator result for
 // one typed batch release.
 func ValidateOllamaModelReleaseResult(result *OllamaModelCommandDispatchResult) error {
-	if result == nil {
-		return fmt.Errorf("%w: Ollama model release returned no result", constants.ErrEvaluationDispatchFailed)
-	}
-	if result.Status != http.StatusOK || !result.Success {
-		return fmt.Errorf("%w: Ollama model release rejected with status %d", constants.ErrEvaluationDispatchFailed, result.Status)
-	}
-	if result.ReleaseResult == nil {
-		return fmt.Errorf("%w: Ollama model release missing typed result", constants.ErrEvaluationDispatchFailed)
-	}
-	if result.ReleaseResult.GetStatus() != operatorv1.ExecutionStatus_EXECUTION_STATUS_COMPLETED {
-		return fmt.Errorf("%w: Ollama model release failed: %s", constants.ErrEvaluationDispatchFailed, result.ReleaseResult.GetErrorMessage())
-	}
-	return nil
+	release := result.releaseResult()
+	return validateOllamaModelResult("release", result, release != nil, release.GetStatus(), release.GetErrorMessage(), release.GetErrorType())
 }
 
-// validateOllamaModelMutation validates the HTTP and Operator result of a pull
-// or copy. A FAILED result is the Operator's own typed failure, so it wraps
-// ErrActionExecutionFailed as well.
-func validateOllamaModelMutation(operation string, result *OllamaModelCommandDispatchResult, present bool, status operatorv1.ExecutionStatus, errorMessage, errorType string) error {
+// validateOllamaModelResult validates the HTTP and Operator result of one
+// typed model maintenance command. A FAILED result is the Operator's own typed
+// failure (ollamaModelOperatorFailure).
+func validateOllamaModelResult(operation string, result *OllamaModelCommandDispatchResult, present bool, status operatorv1.ExecutionStatus, errorMessage, errorType string) error {
 	if result == nil {
 		return fmt.Errorf("%w: Ollama model %s returned no result", constants.ErrEvaluationDispatchFailed, operation)
 	}
@@ -129,27 +100,87 @@ func validateOllamaModelMutation(operation string, result *OllamaModelCommandDis
 		return fmt.Errorf("%w: Ollama model %s missing typed result", constants.ErrEvaluationDispatchFailed, operation)
 	}
 	if status != operatorv1.ExecutionStatus_EXECUTION_STATUS_COMPLETED {
-		return fmt.Errorf("%w: %w: Ollama model %s failed (%s): %s", constants.ErrEvaluationDispatchFailed, constants.ErrActionExecutionFailed, operation, errorType, errorMessage)
+		return &ollamaModelOperatorFailure{operation: operation, errorType: errorType, message: errorMessage}
 	}
 	return nil
+}
+
+// ollamaModelOperatorFailure is a FAILED typed result of one model
+// maintenance command. It matches ErrEvaluationDispatchFailed and
+// ErrActionExecutionFailed, and, when errorType names an inference failure
+// class, that class's sentinel, so callers branch with errors.Is instead of
+// reading the Operator's text. The text is rendered once: it already carries
+// the sentinel's own words.
+type ollamaModelOperatorFailure struct {
+	operation string
+	// errorType is the Operator's closed failure category: an inference
+	// failure class or a logging error kind.
+	errorType string
+	message   string
+}
+
+func (e *ollamaModelOperatorFailure) Error() string {
+	failed := "failed"
+	if e.errorType != "" {
+		failed = fmt.Sprintf("failed (%s)", e.errorType)
+	}
+	return fmt.Sprintf("%v: %v: Ollama model %s %s: %s", constants.ErrEvaluationDispatchFailed, constants.ErrActionExecutionFailed, e.operation, failed, e.message)
+}
+
+func (e *ollamaModelOperatorFailure) Unwrap() []error {
+	causes := []error{constants.ErrEvaluationDispatchFailed, constants.ErrActionExecutionFailed}
+	if class := inference.AttemptFailureClass(e.errorType).Err(); class != nil {
+		causes = append(causes, class)
+	}
+	return causes
+}
+
+func (r *OllamaModelCommandDispatchResult) inventoryResult() *operatorv1.OllamaModelInventoryResult {
+	if r == nil {
+		return nil
+	}
+	return r.InventoryResult
+}
+
+func (r *OllamaModelCommandDispatchResult) residencyResult() *operatorv1.OllamaModelResidencyResult {
+	if r == nil {
+		return nil
+	}
+	return r.ResidencyResult
+}
+
+func (r *OllamaModelCommandDispatchResult) releaseResult() *operatorv1.OllamaModelReleaseResult {
+	if r == nil {
+		return nil
+	}
+	return r.ReleaseResult
 }
 
 // ValidateOllamaModelPullResult validates one typed pull result.
 func ValidateOllamaModelPullResult(result *OllamaModelCommandDispatchResult) error {
 	if result == nil {
-		return validateOllamaModelMutation("pull", nil, false, 0, "", "")
+		return validateOllamaModelResult("pull", nil, false, 0, "", "")
 	}
 	pull := result.PullResult
-	return validateOllamaModelMutation("pull", result, pull != nil, pull.GetStatus(), pull.GetErrorMessage(), pull.GetErrorType())
+	return validateOllamaModelResult("pull", result, pull != nil, pull.GetStatus(), pull.GetErrorMessage(), pull.GetErrorType())
 }
 
 // ValidateOllamaModelCopyResult validates one typed copy result.
 func ValidateOllamaModelCopyResult(result *OllamaModelCommandDispatchResult) error {
 	if result == nil {
-		return validateOllamaModelMutation("copy", nil, false, 0, "", "")
+		return validateOllamaModelResult("copy", nil, false, 0, "", "")
 	}
 	modelCopy := result.CopyResult
-	return validateOllamaModelMutation("copy", result, modelCopy != nil, modelCopy.GetStatus(), modelCopy.GetErrorMessage(), modelCopy.GetErrorType())
+	return validateOllamaModelResult("copy", result, modelCopy != nil, modelCopy.GetStatus(), modelCopy.GetErrorMessage(), modelCopy.GetErrorType())
+}
+
+// ValidateLlamaCppModelStageResult validates one typed llama.cpp stage result.
+func ValidateLlamaCppModelStageResult(result *OllamaModelCommandDispatchResult) error {
+	if result == nil {
+		return validateOllamaModelResult("stage", nil, false, 0, "", "")
+	}
+	stage := result.StageResult
+	return validateOllamaModelResult("stage", result, stage != nil, stage.GetStatus(), stage.GetErrorMessage(), stage.GetErrorType())
 }
 
 // MarshalOllamaModelPullPayload builds the typed pull payload.
@@ -185,7 +216,7 @@ func MarshalOllamaModelInventoryPayload(executionID string, providerClasses []st
 	}
 	payload, err := proto.Marshal(&operatorv1.OllamaModelInventoryRequested{ExecutionId: executionID, ProviderClasses: providerClasses})
 	if err != nil {
-		return nil, fmt.Errorf("%w: marshal Ollama model inventory request: %v", constants.ErrEvaluationDispatchFailed, err)
+		return nil, fmt.Errorf("%w: marshal Ollama model inventory request: %w", constants.ErrEvaluationDispatchFailed, err)
 	}
 	return payload, nil
 }
@@ -197,7 +228,7 @@ func MarshalOllamaModelResidencyPayload(executionID string) ([]byte, error) {
 	}
 	payload, err := proto.Marshal(&operatorv1.OllamaModelResidencyRequested{ExecutionId: executionID})
 	if err != nil {
-		return nil, fmt.Errorf("%w: marshal Ollama model residency request: %v", constants.ErrEvaluationDispatchFailed, err)
+		return nil, fmt.Errorf("%w: marshal Ollama model residency request: %w", constants.ErrEvaluationDispatchFailed, err)
 	}
 	return payload, nil
 }
@@ -209,7 +240,7 @@ func MarshalOllamaModelReleasePayload(executionID string, modelTags []string) ([
 	}
 	payload, err := proto.Marshal(&operatorv1.OllamaModelReleaseRequested{ExecutionId: executionID, ModelTags: modelTags})
 	if err != nil {
-		return nil, fmt.Errorf("%w: marshal Ollama model release request: %v", constants.ErrEvaluationDispatchFailed, err)
+		return nil, fmt.Errorf("%w: marshal Ollama model release request: %w", constants.ErrEvaluationDispatchFailed, err)
 	}
 	return payload, nil
 }
@@ -308,6 +339,32 @@ func PullOllamaModel(ctx context.Context, dispatcher OllamaModelCommandDispatche
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(seconds)*time.Second+mcp.ApprovalRequestTTL+dispatch.RequestDeadline)
 	defer cancel()
 	_, err = dispatchOllamaTypedQuery(ctx, dispatcher, maintenance, constants.ActionTypeOllamaModelPull, payload, constants.ProviderModelPullInvestigationID, executionID, ValidateOllamaModelPullResult)
+	return err
+}
+
+// StageLlamaCppModel stages one pinned catalog entry onto the exact Inference
+// Operator's managed llama.cpp runtime. The maintenance timeout bounds the
+// stage on the Operator, and this dispatch waits as long as a pull does.
+func StageLlamaCppModel(ctx context.Context, dispatcher OllamaModelCommandDispatcher, maintenance OllamaModelMaintenanceContext, entry ModelPullEntry) error {
+	if err := maintenance.validate(); err != nil {
+		return fmt.Errorf("evaluation: stage llama.cpp model: %w", err)
+	}
+	seconds, err := pullTimeoutSeconds(maintenance.Timeout)
+	if err != nil {
+		return fmt.Errorf("evaluation: stage llama.cpp model: %w", err)
+	}
+	executionID := maintenance.NewID("llamacpp-stage")
+	request, err := entry.LlamaCppStageRequest(executionID, seconds)
+	if err != nil {
+		return fmt.Errorf("evaluation: stage llama.cpp model: %w", err)
+	}
+	payload, err := proto.Marshal(request)
+	if err != nil {
+		return fmt.Errorf("%w: marshal llama.cpp model stage: %w", constants.ErrEvaluationDispatchFailed, err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(seconds)*time.Second+mcp.ApprovalRequestTTL+dispatch.RequestDeadline)
+	defer cancel()
+	_, err = dispatchOllamaTypedQuery(ctx, dispatcher, maintenance, constants.ActionTypeLlamaCppModelStage, payload, constants.ProviderModelStageInvestigationID, executionID, ValidateLlamaCppModelStageResult)
 	return err
 }
 

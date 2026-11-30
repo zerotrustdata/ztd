@@ -55,6 +55,8 @@ func mapProtoToPayloadType(msg proto.Message) string {
 		return "ollama_model_pull_result"
 	case *operatorv1.OllamaModelCopyResult:
 		return "ollama_model_copy_result"
+	case *operatorv1.LlamaCppModelStageResult:
+		return "llamacpp_model_stage_result"
 	case *operatorv1.OperatorDeployResult:
 		return "operator_deploy_result"
 	case *operatorv1.FetchLogsResult:
@@ -241,6 +243,8 @@ func unmarshalPayload(eventType constants.EventType, payload []byte) (proto.Mess
 		m = &operatorv1.OllamaModelPullRequested{}
 	case constants.Event.Operator.OllamaModelCopy.Requested:
 		m = &operatorv1.OllamaModelCopyRequested{}
+	case constants.Event.Operator.LlamaCppModelStage.Requested:
+		m = &operatorv1.LlamaCppModelStageRequested{}
 	case constants.Event.Operator.FetchLogs.Requested:
 		m = &operatorv1.FetchLogsRequested{}
 	case constants.Event.Operator.FetchHistory.Requested:

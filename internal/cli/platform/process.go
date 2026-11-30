@@ -27,6 +27,7 @@ import (
 	"syscall"
 	"time"
 
+	cliconfig "github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/cli/serve"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/httpclient"
@@ -294,6 +295,16 @@ func (pm *ProcessManager) BuildReExecArgs(opts OperatorStartOptions) ([]string, 
 	if opts.InferenceLlamaCppModelRoot != "" {
 		args = append(args, "--inference-llamacpp-model-root", opts.InferenceLlamaCppModelRoot)
 	}
+	if opts.InferenceLlamaCppManaged {
+		args = append(args, "--inference-llamacpp-managed")
+	}
+	if opts.InferenceLlamaCppServerBin != "" {
+		args = append(args, "--inference-llamacpp-server-bin", opts.InferenceLlamaCppServerBin)
+	}
+	if opts.InferenceLlamaCppPort != 0 {
+		args = append(args, "--inference-llamacpp-port", strconv.Itoa(opts.InferenceLlamaCppPort))
+	}
+	args = append(args, cliconfig.LlamaCppTuningArgs(opts.InferenceLlamaCppTuning)...)
 	if opts.InferenceKeepAlive != "" {
 		args = append(args, "--inference-keep-alive", opts.InferenceKeepAlive)
 	}
@@ -359,6 +370,7 @@ func (pm *ProcessManager) BuildReExecArgs(opts OperatorStartOptions) ([]string, 
 	}
 	// Boolean flags have an implicit true value; a separate "false" token
 	// becomes a positional argument instead of disabling the listeners.
+	args = append(args, "--eval-explorer="+strconv.FormatBool(opts.EvalExplorerEnabled))
 	args = append(args, "--public-spectator="+strconv.FormatBool(opts.PublicSpectatorEnabled))
 	if opts.PublicSpectatorPrivateAddr != "" {
 		args = append(args, "--public-spectator-private-listen", opts.PublicSpectatorPrivateAddr)
@@ -626,7 +638,7 @@ func (pm *ProcessManager) StartOperator(ctx context.Context, opts *OperatorStart
 		Timeout:   checkInterval,
 	}
 	budget := checkInterval * time.Duration(maxChecks)
-	if opts.PublicSpectatorEnabled && pm.maxHealthChecks <= 0 {
+	if opts.EvalExplorerEnabled && pm.maxHealthChecks <= 0 {
 		budget += constants.PublicMirrorVerificationTimeout
 	}
 	healthCtx, cancelHealth := context.WithCancelCause(ctx)
@@ -709,23 +721,25 @@ type spectatorListenerPort struct {
 	port int
 }
 
-// spectatorListenerPorts resolves the ports of the public spectator listeners:
-// the mirror ingest, the mirror read, and the dedicated evaluation explorer
-// (default 5173). It returns none when the spectator is disabled. A malformed
-// listen address is rejected here, before any socket is probed.
+// spectatorListenerPorts resolves the ports of the evaluation feed listeners:
+// the feed ingest, the public mirror read listener when the public spectator
+// is enabled, and the evaluation explorer (default 5173). It returns none when
+// the evaluation explorer is disabled. A malformed listen address is rejected
+// here, before any socket is probed.
 func spectatorListenerPorts(cfg serve.GatewayConfig) ([]spectatorListenerPort, error) {
-	if !cfg.PublicSpectatorEnabled {
+	if !cfg.EvalExplorerEnabled {
 		return nil, nil
 	}
-	listeners := []struct {
+	type listenerSpec struct {
 		addr        string
 		defaultPort int
 		name        string
-	}{
-		{cfg.PublicSpectatorPrivateAddr, constants.PublicSpectatorPrivatePort, "public spectator ingest"},
-		{cfg.PublicSpectatorPublicAddr, constants.PublicSpectatorPublicPort, "public spectator"},
-		{cfg.EvalExplorerAddr, constants.EvalExplorerDefaultPort, "evaluation explorer"},
 	}
+	listeners := []listenerSpec{{cfg.PublicSpectatorPrivateAddr, constants.PublicSpectatorPrivatePort, "public spectator ingest"}}
+	if cfg.PublicSpectatorEnabled {
+		listeners = append(listeners, listenerSpec{cfg.PublicSpectatorPublicAddr, constants.PublicSpectatorPublicPort, "public spectator"})
+	}
+	listeners = append(listeners, listenerSpec{cfg.EvalExplorerAddr, constants.EvalExplorerDefaultPort, "evaluation explorer"})
 	ports := make([]spectatorListenerPort, 0, len(listeners))
 	for _, l := range listeners {
 		port := l.defaultPort

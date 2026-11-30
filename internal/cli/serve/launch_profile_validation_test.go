@@ -235,7 +235,7 @@ func TestWriteLaunchProfile_RejectsInvalidConfigWithoutWriting(t *testing.T) {
 func TestValidateLaunchProfile_PublicSpectatorListenAddresses(t *testing.T) {
 	t.Run("rejects non-loopback private ingest", func(t *testing.T) {
 		p := validProfile()
-		p.Config.PublicSpectatorEnabled = true
+		p.Config.EvalExplorerEnabled = true
 		p.Config.PublicSpectatorPrivateAddr = "0.0.0.0:8081"
 		p.Config.PublicSpectatorPublicAddr = "0.0.0.0:8082"
 		p.Config.PublicSpectatorAllowContainerBind = true
@@ -247,7 +247,7 @@ func TestValidateLaunchProfile_PublicSpectatorListenAddresses(t *testing.T) {
 
 	t.Run("rejects container bind when not allowed", func(t *testing.T) {
 		p := validProfile()
-		p.Config.PublicSpectatorEnabled = true
+		p.Config.EvalExplorerEnabled = true
 		p.Config.PublicSpectatorPrivateAddr = "127.0.0.1:8081"
 		p.Config.PublicSpectatorPublicAddr = "0.0.0.0:8082"
 		p.Config.PublicSpectatorAllowContainerBind = false
@@ -258,7 +258,7 @@ func TestValidateLaunchProfile_PublicSpectatorListenAddresses(t *testing.T) {
 
 	t.Run("accepts container bind when allowed", func(t *testing.T) {
 		p := validProfile()
-		p.Config.PublicSpectatorEnabled = true
+		p.Config.EvalExplorerEnabled = true
 		p.Config.PublicSpectatorPrivateAddr = "127.0.0.1:8081"
 		p.Config.PublicSpectatorPublicAddr = "0.0.0.0:8082"
 		p.Config.PublicSpectatorAllowContainerBind = true
@@ -268,7 +268,7 @@ func TestValidateLaunchProfile_PublicSpectatorListenAddresses(t *testing.T) {
 
 	t.Run("rejects explorer container bind when not allowed", func(t *testing.T) {
 		p := validProfile()
-		p.Config.PublicSpectatorEnabled = true
+		p.Config.EvalExplorerEnabled = true
 		p.Config.PublicSpectatorPrivateAddr = "127.0.0.1:8081"
 		p.Config.PublicSpectatorPublicAddr = "127.0.0.1:8082"
 		p.Config.EvalExplorerAddr = "0.0.0.0:8083"

@@ -342,7 +342,7 @@ func (b *OllamaBackend) loadModel(ctx context.Context, model string, numCtx *int
 		if resp.StatusCode == http.StatusNotFound {
 			return loadedModel{}, fmt.Errorf("ollama_backend: load model: %w: model %q", constants.ErrInferenceModelNotFound, model)
 		}
-		return loadedModel{}, fmt.Errorf("ollama_backend: load model: %w: status %d", constants.ErrInferenceGenerateFailed, resp.StatusCode)
+		return loadedModel{}, fmt.Errorf("ollama_backend: load model: %w: status %d", constants.ErrInferenceModelLoadFailed, resp.StatusCode)
 	}
 	var loaded ollamaChatResponse
 	if err := b.decodeResponse("load model", resp.Body, &loaded); err != nil {
@@ -927,6 +927,22 @@ type responseRead struct {
 	elapsedNS int64
 }
 
+// ollamaIsRepetitionError reports whether an Ollama stream error message
+// indicates Ollama's own token repeat limit aborted a looping generation.
+func ollamaIsRepetitionError(errMsg string) bool {
+	return strings.Contains(strings.ToLower(errMsg), "token repeat limit reached")
+}
+
+func flushOllamaInlineThink(inlineThink *inlineThinkSplitter, allowParallelToolCalls bool) ([]*operatorv1.InferenceResponsePart, error) {
+	var held ollamaChatMessage
+	inlineThink.rewrite(&held, true)
+	heldParts, err := ollamaResponseParts(held, allowParallelToolCalls)
+	if err != nil {
+		return nil, fmt.Errorf("ollama_backend: generate: response parts: %w", err)
+	}
+	return heldParts, nil
+}
+
 func (b *OllamaBackend) decodeChatStream(
 	ctx context.Context,
 	body io.Reader,
@@ -953,16 +969,6 @@ func (b *OllamaBackend) decodeChatStream(
 		if err != nil {
 			return ollamaChatResponse{}, nil, nil, fmt.Errorf("ollama_backend: generate: %w: %w", constants.ErrInferenceProviderResponseInvalid, err)
 		}
-		if event.Error != "" {
-			// The provider's message stays in this log. It can echo model output,
-			// so it is never signed or returned.
-			b.logger.Warn("Ollama ended the response stream with an error",
-				"provider_attempt_id", providerAttemptID,
-				"model", servedModel,
-				"error", event.Error,
-			)
-			return ollamaChatResponse{}, nil, nil, fmt.Errorf("ollama_backend: generate: %w", constants.ErrInferenceProviderStreamError)
-		}
 		if terminal != nil {
 			return ollamaChatResponse{}, nil, nil, fmt.Errorf("ollama_backend: generate: terminal event: %w", constants.ErrInferenceProviderResponseInvalid)
 		}
@@ -972,30 +978,54 @@ func (b *OllamaBackend) decodeChatStream(
 			}
 			servedModel = event.Model
 		}
-		toolCallCount += len(event.Message.ToolCalls)
-		if !allowParallelToolCalls && toolCallCount > 1 {
-			return ollamaChatResponse{}, nil, nil, fmt.Errorf("ollama_backend: generate: response parts: %w", constants.ErrInferenceProviderResponseInvalid)
-		}
-		// The terminal event also flushes buffered content, so it is emitted with the done event's parts.
-		inlineThink.rewrite(&event.Message, event.Done)
-		eventParts, err := ollamaResponseParts(event.Message, allowParallelToolCalls)
-		if err != nil {
-			return ollamaChatResponse{}, nil, nil, fmt.Errorf("ollama_backend: generate: response parts: %w", err)
-		}
-		if len(eventParts) > 0 && timeToFirstToken == nil {
-			timeToFirstToken = arrivalTime(decoder.InputOffset())
-		}
-		if !event.Done && repetition.observe(eventParts) {
-			// The output has degenerated into a loop: stop here, releasing what
-			// the inline-think splitter still holds, as a done event would.
-			var held ollamaChatMessage
-			inlineThink.rewrite(&held, true)
-			heldParts, err := ollamaResponseParts(held, allowParallelToolCalls)
+		var eventParts []*operatorv1.InferenceResponsePart
+		if event.Error != "" {
+			if ollamaIsRepetitionError(event.Error) && servedModel != "" {
+				b.logger.Warn("Ollama aborted prediction at token repeat limit",
+					"provider_attempt_id", providerAttemptID,
+					"model", servedModel,
+				)
+				heldParts, err := flushOllamaInlineThink(inlineThink, allowParallelToolCalls)
+				if err != nil {
+					return ollamaChatResponse{}, nil, nil, err
+				}
+				eventParts = heldParts
+				event = ollamaChatResponse{Model: servedModel, Done: true, DoneReason: constants.InferenceFinishReasonRepetition}
+			} else {
+				// The provider's message stays in this log. It can echo model output,
+				// so it is never signed or returned.
+				b.logger.Warn("Ollama ended the response stream with an error",
+					"provider_attempt_id", providerAttemptID,
+					"model", servedModel,
+					"error", event.Error,
+				)
+				return ollamaChatResponse{}, nil, nil, fmt.Errorf("ollama_backend: generate: %w", constants.ErrInferenceProviderStreamError)
+			}
+		} else {
+			toolCallCount += len(event.Message.ToolCalls)
+			if !allowParallelToolCalls && toolCallCount > 1 {
+				return ollamaChatResponse{}, nil, nil, fmt.Errorf("ollama_backend: generate: response parts: %w", constants.ErrInferenceProviderResponseInvalid)
+			}
+			// The terminal event also flushes buffered content, so it is emitted with the done event's parts.
+			inlineThink.rewrite(&event.Message, event.Done)
+			var err error
+			eventParts, err = ollamaResponseParts(event.Message, allowParallelToolCalls)
 			if err != nil {
 				return ollamaChatResponse{}, nil, nil, fmt.Errorf("ollama_backend: generate: response parts: %w", err)
 			}
-			eventParts = append(eventParts, heldParts...)
-			event = ollamaChatResponse{Model: servedModel, Done: true, DoneReason: constants.InferenceFinishReasonRepetition}
+			if len(eventParts) > 0 && timeToFirstToken == nil {
+				timeToFirstToken = arrivalTime(decoder.InputOffset())
+			}
+			if !event.Done && repetition.observe(eventParts) {
+				// The output has degenerated into a loop: stop here, releasing what
+				// the inline-think splitter still holds, as a done event would.
+				heldParts, err := flushOllamaInlineThink(inlineThink, allowParallelToolCalls)
+				if err != nil {
+					return ollamaChatResponse{}, nil, nil, err
+				}
+				eventParts = append(eventParts, heldParts...)
+				event = ollamaChatResponse{Model: servedModel, Done: true, DoneReason: constants.InferenceFinishReasonRepetition}
+			}
 		}
 		if stream != nil {
 			released, err := stream.accept(ctx, eventParts)

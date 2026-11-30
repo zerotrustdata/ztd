@@ -49,17 +49,8 @@ func (s *Store) ResolveSuite(ctx context.Context, id string) (ScenarioSuite, boo
 // own strict gates; a custom suite is validated against the full scenario
 // contract as it materializes.
 func (s *Store) LoadSuiteCatalog(ctx context.Context, id string) (*evalv1.EvaluationScenarioCatalog, map[string]ScenarioArtifacts, error) {
-	switch id {
-	case DefaultSuiteID:
-		return LoadScenarioCatalog()
-	case SmokeSuiteID:
-		return LoadSmokeGateScenarioCatalog()
-	case InvestigationsSuiteID:
-		return LoadInvestigationsScenarioCatalog()
-	case QuickstartSuiteID:
-		return LoadQuickstartScenarioCatalog()
-	case DevOpsFleetSuiteID:
-		return LoadDevOpsFleetScenarioCatalog()
+	if isBuiltinSuiteID(id) {
+		return LoadBuiltinSuiteCatalog(id)
 	}
 	def, err := s.loadCustomSuite(ctx, id)
 	if err != nil {
@@ -70,7 +61,8 @@ func (s *Store) LoadSuiteCatalog(ctx context.Context, id string) (*evalv1.Evalua
 
 // ListSuites returns every built-in suite followed by every custom suite in ID
 // order. A stored file that no longer decodes is reported, never skipped, so a
-// corrupt suite cannot silently disappear from the listing.
+// corrupt suite cannot silently disappear from the listing. A stored file under
+// a built-in ID is superseded by that built-in and is not listed twice.
 func (s *Store) ListSuites(ctx context.Context) ([]SuiteSummary, error) {
 	if s == nil || s.files == nil {
 		return nil, fmt.Errorf("%w: file service is required", constants.ErrEvidenceArtifactMalformed)
@@ -96,7 +88,14 @@ func (s *Store) ListSuites(ctx context.Context) ([]SuiteSummary, error) {
 		if entry.IsDir() || !strings.HasSuffix(name, constants.FileExtJSON) {
 			continue
 		}
-		def, err := s.loadCustomSuite(ctx, strings.TrimSuffix(name, constants.FileExtJSON))
+		id := strings.TrimSuffix(name, constants.FileExtJSON)
+		if reservedSuiteID(id) {
+			// A file stored before its ID became built-in is unreachable:
+			// resolve, load, create, and update all answer with the built-in,
+			// whose row above already names this ID.
+			continue
+		}
+		def, err := s.loadCustomSuite(ctx, id)
 		if err != nil {
 			return nil, fmt.Errorf("evaluation: list suites: %w", err)
 		}

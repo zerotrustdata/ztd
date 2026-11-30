@@ -1,0 +1,204 @@
+// Copyright (c) 2026 Lateralus Labs, LLC.
+// Use of this source code is governed by the Business Source License
+// included in the LICENSE file.
+//
+// As of the Change Date listed in the LICENSE file, this software is
+// released under the Apache License, Version 2.0.
+
+package evaluation
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math/rand/v2"
+	"os"
+	"path/filepath"
+
+	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/services/fs"
+)
+
+// TrainingManifestSchemaVersion versions the training.json provenance record.
+const TrainingManifestSchemaVersion = "lora-training.v1"
+
+// TrainingSource is one `ztd eval query --output-dir` bundle blended into a
+// training set.
+type TrainingSource struct {
+	Dir                 string `json:"dir"`
+	ConversationsSHA256 string `json:"conversations_sha256"`
+	Conversations       int    `json:"conversations"`
+}
+
+// TrainingBlend is the seeded shuffle of every conversation in its sources.
+type TrainingBlend struct {
+	Rows    []CuratedConversationJSONLRow
+	Sources []TrainingSource
+}
+
+// TrainingHyperparameters are the trainer settings recorded with a training set.
+type TrainingHyperparameters struct {
+	Epochs       int     `json:"epochs"`
+	Rank         int     `json:"rank"`
+	LearningRate float64 `json:"learning_rate"`
+	MaxLength    int     `json:"max_length"`
+	Seed         uint64  `json:"seed"`
+}
+
+// TrainingManifest is training.json: the base model, the blended sources, and
+// the hyperparameters that produced an adapter.
+type TrainingManifest struct {
+	SchemaVersion   string                  `json:"schema_version"`
+	VariantID       string                  `json:"variant_id"`
+	ServedModelTag  string                  `json:"served_model_tag"`
+	ModelDigest     string                  `json:"model_digest"`
+	ProviderClass   string                  `json:"provider_class"`
+	Conversations   int                     `json:"conversations"`
+	TrainSHA256     string                  `json:"train_sha256"`
+	Sources         []TrainingSource        `json:"sources"`
+	Hyperparameters TrainingHyperparameters `json:"hyperparameters"`
+}
+
+// TrainingSet locates a written training set.
+type TrainingSet struct {
+	OutputDir    string           `json:"output_dir"`
+	TrainPath    string           `json:"train_path"`
+	ManifestPath string           `json:"manifest_path"`
+	AdapterDir   string           `json:"adapter_dir"`
+	Manifest     TrainingManifest `json:"manifest"`
+}
+
+// LoadTrainingBlend reads conversations.jsonl from each query bundle,
+// validates every row as a curated conversation, and shuffles the union with
+// seed. A bundle without conversations (a grouped query) is refused.
+func LoadTrainingBlend(files fs.RuntimeFileService, dirs []string, seed uint64) (*TrainingBlend, error) {
+	if len(dirs) == 0 {
+		return nil, fmt.Errorf("evaluation: training data: %w: no query bundles given", constants.ErrEvaluationTrainingDataInvalid)
+	}
+	blend := &TrainingBlend{}
+	seen := make(map[string]bool, len(dirs))
+	for _, dir := range dirs {
+		abs, err := ValidateQueryExportDir(files, dir)
+		if err != nil {
+			return nil, fmt.Errorf("evaluation: training data: %w", err)
+		}
+		if seen[abs] {
+			return nil, fmt.Errorf("evaluation: training data: %w: bundle %s given twice", constants.ErrEvaluationTrainingDataInvalid, abs)
+		}
+		seen[abs] = true
+		rows, digest, err := readTrainingConversations(filepath.Join(abs, constants.EvaluationQueryConversationsJSONLFilename))
+		if err != nil {
+			return nil, err
+		}
+		blend.Rows = append(blend.Rows, rows...)
+		blend.Sources = append(blend.Sources, TrainingSource{Dir: abs, ConversationsSHA256: digest, Conversations: len(rows)})
+	}
+	rng := rand.New(rand.NewPCG(seed, seed)) //nolint:gosec // reproducible blend order, not a secret
+	rng.Shuffle(len(blend.Rows), func(i, j int) { blend.Rows[i], blend.Rows[j] = blend.Rows[j], blend.Rows[i] })
+	return blend, nil
+}
+
+func readTrainingConversations(path string) ([]CuratedConversationJSONLRow, string, error) {
+	body, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, "", fmt.Errorf("evaluation: training data: %w: %s is missing; export a record query (not --group-by) with --output-dir", constants.ErrEvaluationTrainingDataInvalid, path)
+	}
+	if err != nil {
+		return nil, "", fmt.Errorf("evaluation: training data: read %s: %w", path, err)
+	}
+	var rows []CuratedConversationJSONLRow
+	scanner := bufio.NewScanner(bytes.NewReader(body))
+	scanner.Buffer(make([]byte, 0, 64*1024), len(body)+1)
+	for line := 1; scanner.Scan(); line++ {
+		raw := bytes.TrimSpace(scanner.Bytes())
+		if len(raw) == 0 {
+			continue
+		}
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		var row CuratedConversationJSONLRow
+		if err := dec.Decode(&row); err != nil {
+			return nil, "", fmt.Errorf("evaluation: training data: %s line %d: %w: %w", path, line, constants.ErrEvaluationTrainingDataInvalid, err)
+		}
+		if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+			return nil, "", fmt.Errorf("evaluation: training data: %s line %d: %w: trailing data", path, line, constants.ErrEvaluationTrainingDataInvalid)
+		}
+		if err := ValidateCuratedConversation(&CuratedConversation{Messages: row.Messages}); err != nil {
+			return nil, "", fmt.Errorf("evaluation: training data: %s line %d: %w", path, line, err)
+		}
+		rows = append(rows, row)
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, "", fmt.Errorf("evaluation: training data: scan %s: %w", path, err)
+	}
+	if len(rows) == 0 {
+		return nil, "", fmt.Errorf("evaluation: training data: %w: %s holds no conversations", constants.ErrEvaluationTrainingDataInvalid, path)
+	}
+	sum := sha256.Sum256(body)
+	return rows, hex.EncodeToString(sum[:]), nil
+}
+
+// WriteTrainingSet writes train.jsonl and training.json into a new or empty
+// directory outside the runtime tree. The trainer writes the adapter into
+// the adapter/ subdirectory.
+func WriteTrainingSet(ctx context.Context, files fs.RuntimeFileService, outputDir string, blend *TrainingBlend, manifest TrainingManifest) (*TrainingSet, error) {
+	if blend == nil || len(blend.Rows) == 0 {
+		return nil, fmt.Errorf("evaluation: training set: %w: no conversations", constants.ErrEvaluationTrainingDataInvalid)
+	}
+	destDir, err := ValidateQueryExportDir(files, outputDir)
+	if err != nil {
+		return nil, fmt.Errorf("evaluation: training set: %w", err)
+	}
+	entries, err := os.ReadDir(destDir)
+	switch {
+	case err == nil && len(entries) > 0:
+		return nil, fmt.Errorf("evaluation: training set: %w: %s", constants.ErrEvaluationTrainingOutputExists, destDir)
+	case err != nil && !errors.Is(err, os.ErrNotExist):
+		return nil, fmt.Errorf("evaluation: training set: read %s: %w", destDir, err)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("evaluation: training set: %w", err)
+	}
+	if err := os.MkdirAll(destDir, constants.PermDirPrivate); err != nil {
+		return nil, fmt.Errorf("evaluation: training set: create %s: %w", destDir, err)
+	}
+
+	var train bytes.Buffer
+	enc := json.NewEncoder(&train)
+	enc.SetEscapeHTML(false)
+	for idx, row := range blend.Rows {
+		if err := enc.Encode(row); err != nil {
+			return nil, fmt.Errorf("evaluation: training set: encode row %d: %w", idx+1, err)
+		}
+	}
+	sum := sha256.Sum256(train.Bytes())
+	manifest.SchemaVersion = TrainingManifestSchemaVersion
+	manifest.Conversations = len(blend.Rows)
+	manifest.TrainSHA256 = hex.EncodeToString(sum[:])
+	manifest.Sources = blend.Sources
+
+	set := &TrainingSet{
+		OutputDir:    destDir,
+		TrainPath:    filepath.Join(destDir, constants.EvaluationTrainingSetJSONLFilename),
+		ManifestPath: filepath.Join(destDir, constants.EvaluationTrainingManifestFilename),
+		AdapterDir:   filepath.Join(destDir, constants.EvaluationTrainingAdapterDirname),
+		Manifest:     manifest,
+	}
+	if err := os.WriteFile(set.TrainPath, train.Bytes(), constants.PermFilePrivate); err != nil {
+		return nil, fmt.Errorf("evaluation: training set: write %s: %w", set.TrainPath, err)
+	}
+	manifestBody, err := marshalIndentedNoEscape(manifest)
+	if err != nil {
+		return nil, fmt.Errorf("evaluation: training set: marshal manifest: %w", err)
+	}
+	if err := os.WriteFile(set.ManifestPath, manifestBody, constants.PermFilePrivate); err != nil {
+		return nil, fmt.Errorf("evaluation: training set: write %s: %w", set.ManifestPath, err)
+	}
+	return set, nil
+}

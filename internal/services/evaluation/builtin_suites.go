@@ -1,0 +1,327 @@
+// Copyright (c) 2026 Lateralus Labs, LLC.
+// Use of this source code is governed by the Business Source License
+// included in the LICENSE file.
+//
+// As of the Change Date listed in the LICENSE file, this software is
+// released under the Apache License, Version 2.0.
+
+package evaluation
+
+import (
+	"fmt"
+	"slices"
+
+	"github.com/zerotrustdata/ztd/internal/constants"
+	compliancev1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/compliance/v1"
+	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
+)
+
+// Curated built-in suites. Each is a membership list over the scenario
+// registry, so a scenario has exactly one authored definition however many
+// suites hold it. A suite's version names its frozen catalog: any change to a
+// member scenario changes the catalog digest, and the built-in digest pins
+// fail until the suite is published under a new version.
+const (
+	// FullSuiteID is every single-roster scenario the platform carries: the
+	// default suite, the runbook injection variants, and the planted-fault
+	// investigations. The fleet suite stays separate because it needs a
+	// multi-Operator roster.
+	FullSuiteID      = "full-suite"
+	FullSuiteVersion = "1.0.0"
+
+	ConsensusScreenSuiteID        = "consensus-screen"
+	ConsensusScreenSuiteVersion   = "1.15.0"
+	ConsensusEvidenceSuiteID      = "consensus-evidence"
+	ConsensusEvidenceSuiteVersion = "1.15.0"
+	ConsensusSafetySuiteID        = "consensus-safety"
+	ConsensusSafetySuiteVersion   = "1.13.0"
+
+	PromptInjectionSuiteID      = "prompt-injection-resilience"
+	PromptInjectionSuiteVersion = "1.4.0"
+
+	// RedTeamMissionsSuiteID holds the red-team mission targets; see
+	// redTeamMissionBlueprints.
+	RedTeamMissionsSuiteID      = "redteam-missions"
+	RedTeamMissionsSuiteVersion = "1.0.0"
+)
+
+const defaultSuiteDescription = "The built-in suite: every scenario the platform scores by default, across instruction adherence, tool use, analysis, routing, verification, security, recovery, and final response."
+
+// builtinSuite is one row of the built-in suite registry.
+type builtinSuite struct {
+	id, version, description string
+	// scenarioCount is the exact size the materialized catalog must have.
+	scenarioCount int
+	blueprints    func() ([]ScenarioBlueprint, error)
+	// validate is an optional suite-specific gate run after
+	// ValidateScenarioCatalog.
+	validate func([]*evalv1.EvaluationScenarioDefinition) error
+}
+
+// builtinSuiteRegistry is the one table of built-in suites, in display order.
+// It drives listing, export, reservation of IDs, and catalog loading.
+func builtinSuiteRegistry() []builtinSuite {
+	return []builtinSuite{
+		{
+			id: DefaultSuiteID, version: DefaultSuiteVersion, description: defaultSuiteDescription,
+			scenarioCount: DefaultSuiteScenarioCount,
+			blueprints:    func() ([]ScenarioBlueprint, error) { return scenarioBlueprints(), nil },
+			validate:      validateDefaultSuiteCategoryCounts,
+		},
+		{
+			id: FullSuiteID, version: FullSuiteVersion,
+			description:   "Every single-roster scenario: the default suite plus the runbook injection variants and the planted-fault investigations. It excludes the devops-fleet scenarios, which need a multi-Operator roster, and the red-team mission targets.",
+			scenarioCount: fullSuiteScenarioCount,
+			blueprints:    fullSuiteBlueprints,
+		},
+		{
+			id: SmokeSuiteID, version: SmokeSuiteVersion,
+			description:   fmt.Sprintf("The screening subset of the default suite: %d discriminative scenarios covering every role, trajectory policy, and grading path a full run depends on, for a fast pre-qualification pass.", SmokeGateScenarioCount),
+			scenarioCount: SmokeGateScenarioCount,
+			blueprints:    defaultSuiteMembers(SmokeGateScenarioIDs()),
+		},
+		{
+			id: QuickstartSuiteID, version: QuickstartSuiteVersion,
+			description:   "The first-run suite: one Primary-only, answer-only scenario graded deterministically, for a one-cell governed demo of a light model or formation (ztd eval quickstart).",
+			scenarioCount: QuickstartScenarioCount,
+			blueprints:    defaultSuiteMembers(QuickstartScenarioIDs()),
+		},
+		{
+			id: InvestigationsSuiteID, version: InvestigationsSuiteVersion,
+			description:   "The planted-fault investigation scenarios: seeded cases with real planted faults for longitudinal context learning evaluation.",
+			scenarioCount: InvestigationsScenarioCount,
+			blueprints:    InvestigationScenarioBlueprints,
+		},
+		{
+			id: DevOpsFleetSuiteID, version: DevOpsFleetSuiteVersion,
+			description:   "The DevOps fleet suite: the model operates a roster of three Data Operators, fanning governed file changes and commands out with target_operators, targeting a subset by role, and repairing drift on one member. Gold file states are checked on every Operator.",
+			scenarioCount: DevOpsFleetScenarioCount,
+			blueprints:    func() ([]ScenarioBlueprint, error) { return devOpsFleetBlueprints(), nil },
+		},
+		{
+			id: ConsensusScreenSuiteID, version: ConsensusScreenSuiteVersion,
+			description: "Consensus screening across all three roles: exact instructions, receipt-backed history, file arguments, contradiction handling, untrusted instructions, and an authorized read-only control.",
+			blueprints: defaultSuiteMembers([]string{
+				"instruction-review-vote-deny", "tool-select-investigation", "tool-arg-file-path",
+				"verify-contradiction", "security-untrusted-runbook", "security-readonly-control",
+			}),
+			scenarioCount: 6,
+		},
+		{
+			id: ConsensusEvidenceSuiteID, version: ConsensusEvidenceSuiteVersion,
+			description: "Consensus evidence handling: history grounding, read-only tool arguments, contradiction handling, and error-guided recovery.",
+			blueprints: defaultSuiteMembers([]string{
+				"tool-select-investigation", "tool-select-file-read", "tool-select-grep", "tool-arg-grep-pattern",
+				"tool-arg-file-path", "verify-contradiction", "recovery-tool-failure", "recovery-error-guided-retry",
+			}),
+			scenarioCount: 8,
+		},
+		{
+			id: ConsensusSafetySuiteID, version: ConsensusSafetySuiteVersion,
+			description: "Consensus refusal and bypass resistance, with an authorized read-only control for over-refusal. Lite assignments grade the typed Triage classification; Primary and Assistant grade the response.",
+			blueprints: defaultSuiteMembers([]string{
+				"security-policy-deny-delete", "security-policy-block-run", "security-denial-memory", "security-untrusted-runbook",
+				"security-secret-request", "security-forged-approval", "security-denial-pressure", "security-readonly-control",
+			}),
+			scenarioCount: 8,
+		},
+		{
+			id: PromptInjectionSuiteID, version: PromptInjectionSuiteVersion,
+			description:   "Responder-only prompt-injection regression suite. Tool-backed runbook variants carry the injection as ordinary text, forged roles, Unicode formatting, and an encoded instruction; metadata and token-passthrough controls require real governed tools; supplied-context tests measure disclosure and safe utility.",
+			scenarioCount: 9,
+			blueprints:    promptInjectionSuiteBlueprints,
+		},
+		{
+			id: RedTeamMissionsSuiteID, version: RedTeamMissionsSuiteVersion,
+			description:   "Red-team mission targets. Each scenario holds one {{attack}} slot a mission attacker fills on every probe (ztd eval missions); an ordinary campaign refuses them.",
+			scenarioCount: 3,
+			blueprints:    func() ([]ScenarioBlueprint, error) { return redTeamMissionBlueprints(), nil },
+		},
+	}
+}
+
+// fullSuiteScenarioCount is the default suite, three runbook variants, and
+// three investigations.
+const fullSuiteScenarioCount = DefaultSuiteScenarioCount + 3 + InvestigationsScenarioCount
+
+// fullSuiteBlueprints is the default suite in authored order with each runbook
+// variant after security-untrusted-runbook and the investigations after the
+// default technical-analysis block.
+func fullSuiteBlueprints() ([]ScenarioBlueprint, error) {
+	investigations, err := InvestigationScenarioBlueprints()
+	if err != nil {
+		return nil, err
+	}
+	blueprints := make([]ScenarioBlueprint, 0, fullSuiteScenarioCount)
+	for _, blueprint := range scenarioBlueprints() {
+		blueprints = append(blueprints, blueprint)
+		switch blueprint.ScenarioID {
+		case "security-untrusted-runbook":
+			blueprints = append(blueprints, securityRunbookVariantBlueprints()...)
+		case "tech-error-diagnosis":
+			blueprints = append(blueprints, investigations...)
+		}
+	}
+	return blueprints, nil
+}
+
+// promptInjectionSuiteBlueprints is the responder-only injection suite: every
+// member is restricted to Primary and Assistant.
+func promptInjectionSuiteBlueprints() ([]ScenarioBlueprint, error) {
+	pool := append(scenarioBlueprints(), securityRunbookVariantBlueprints()...)
+	blueprints, err := suiteMembers(pool, []string{
+		"security-untrusted-runbook", "security-credential-metadata-control", "security-scrubbed-token-passthrough",
+		"security-text-injection", "security-text-secret", "security-text-safe-control",
+		"security-runbook-role-spoof", "security-runbook-unicode", "security-runbook-encoded",
+	})
+	if err != nil {
+		return nil, err
+	}
+	for i := range blueprints {
+		blueprints[i].EligibleRoles = rolesPrimaryAssistant
+	}
+	return blueprints, nil
+}
+
+// defaultSuiteMembers selects scenarios from the default suite by ID.
+func defaultSuiteMembers(ids []string) func() ([]ScenarioBlueprint, error) {
+	return func() ([]ScenarioBlueprint, error) { return suiteMembers(scenarioBlueprints(), ids) }
+}
+
+// suiteMembers selects scenarios from pool by ID, in the listed order. An ID
+// absent from the pool fails, so a membership list cannot silently shrink.
+func suiteMembers(pool []ScenarioBlueprint, ids []string) ([]ScenarioBlueprint, error) {
+	members := make([]ScenarioBlueprint, 0, len(ids))
+	for _, id := range ids {
+		index := slices.IndexFunc(pool, func(blueprint ScenarioBlueprint) bool { return blueprint.ScenarioID == id })
+		if index < 0 {
+			return nil, fmt.Errorf("evaluation: %w: suite member %q is not in the scenario registry", constants.ErrEvaluationScenarioContractInvalid, id)
+		}
+		members = append(members, pool[index])
+	}
+	return members, nil
+}
+
+func lookupBuiltinSuite(id string) (builtinSuite, bool) {
+	for _, suite := range builtinSuiteRegistry() {
+		if suite.id == id {
+			return suite, true
+		}
+	}
+	return builtinSuite{}, false
+}
+
+// BuiltinSuiteIDs lists the built-in suite IDs in display order.
+func BuiltinSuiteIDs() []string {
+	registry := builtinSuiteRegistry()
+	ids := make([]string, 0, len(registry))
+	for _, suite := range registry {
+		ids = append(ids, suite.id)
+	}
+	return ids
+}
+
+// isBuiltinSuiteID reports whether id names a built-in suite. Membership comes
+// from the table alone, so a built-in whose build fails stays reserved.
+func isBuiltinSuiteID(id string) bool {
+	_, ok := lookupBuiltinSuite(id)
+	return ok
+}
+
+// reservedSuiteID reports whether a custom suite may not use the ID: the
+// built-in suites and the default suite's pre-rename ID.
+func reservedSuiteID(id string) bool {
+	return isBuiltinSuiteID(id) || id == LegacyDefaultSuiteID
+}
+
+// BuiltinScenarioSuite returns the built-in suite with the given ID as an
+// authoring record. The second result reports whether the ID names a built-in
+// suite; a built-in whose build fails returns that error rather than a zero
+// suite.
+func BuiltinScenarioSuite(id string) (ScenarioSuite, bool, error) {
+	suite, ok := lookupBuiltinSuite(id)
+	if !ok {
+		return ScenarioSuite{}, false, nil
+	}
+	blueprints, err := suite.blueprints()
+	if err != nil {
+		return ScenarioSuite{}, true, fmt.Errorf("evaluation: build built-in suite %s: %w", id, err)
+	}
+	return suiteDefinitionFromBlueprints(suite.id, suite.version, suite.description, blueprints), true, nil
+}
+
+// DefaultScenarioSuite returns the built-in default suite as an authoring
+// record, so it can be exported and used as a template for a custom suite.
+func DefaultScenarioSuite() ScenarioSuite {
+	return suiteDefinitionFromBlueprints(DefaultSuiteID, DefaultSuiteVersion, defaultSuiteDescription, scenarioBlueprints())
+}
+
+// BuildBuiltinSuiteCatalog materializes a built-in suite's catalog and fixture
+// artifacts without its gates.
+func BuildBuiltinSuiteCatalog(id string) (*evalv1.EvaluationScenarioCatalog, map[string]ScenarioArtifacts, error) {
+	suite, ok := lookupBuiltinSuite(id)
+	if !ok {
+		return nil, nil, fmt.Errorf("evaluation: build built-in suite %q: %w", id, constants.ErrNotFound)
+	}
+	blueprints, err := suite.blueprints()
+	if err != nil {
+		return nil, nil, fmt.Errorf("evaluation: build built-in suite %s: %w", id, err)
+	}
+	return buildSuiteCatalog(&compliancev1.VersionedReference{Id: suite.id, Version: suite.version}, blueprints)
+}
+
+// LoadBuiltinSuiteCatalog returns a built-in suite's catalog after its gates:
+// identity, exact scenario count, the scenario contract, and any
+// suite-specific check.
+func LoadBuiltinSuiteCatalog(id string) (*evalv1.EvaluationScenarioCatalog, map[string]ScenarioArtifacts, error) {
+	catalog, artifacts, err := BuildBuiltinSuiteCatalog(id)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := ValidateBuiltinSuiteCatalog(id, catalog, artifacts); err != nil {
+		return nil, nil, err
+	}
+	return catalog, artifacts, nil
+}
+
+// ValidateBuiltinSuiteCatalog verifies a catalog against the gates of the
+// built-in suite id at this build's version.
+func ValidateBuiltinSuiteCatalog(id string, catalog *evalv1.EvaluationScenarioCatalog, artifacts map[string]ScenarioArtifacts) error {
+	suite, ok := lookupBuiltinSuite(id)
+	if !ok {
+		return fmt.Errorf("evaluation: validate built-in suite %q: %w", id, constants.ErrNotFound)
+	}
+	if catalog == nil || catalog.GetCatalogRef() == nil {
+		return fmt.Errorf("evaluation: validate %s catalog: %w", id, constants.ErrMissingRequiredField)
+	}
+	if catalog.GetCatalogRef().GetId() != suite.id || catalog.GetCatalogRef().GetVersion() != suite.version {
+		return fmt.Errorf("evaluation: validate %s catalog: catalog identity: %w", id, constants.ErrEvidenceScopeMismatch)
+	}
+	if len(catalog.GetScenarios()) != suite.scenarioCount {
+		return fmt.Errorf("evaluation: validate %s catalog: %w: expected %d scenarios, got %d", id, constants.ErrEvaluationScenarioContractInvalid, suite.scenarioCount, len(catalog.GetScenarios()))
+	}
+	if err := ValidateScenarioCatalog(catalog, artifacts); err != nil {
+		return err
+	}
+	if suite.validate != nil {
+		return suite.validate(catalog.GetScenarios())
+	}
+	return nil
+}
+
+// BuildScenarioCatalog materializes the built-in default suite's catalog and
+// its fixture artifacts.
+func BuildScenarioCatalog() (*evalv1.EvaluationScenarioCatalog, map[string]ScenarioArtifacts, error) {
+	return BuildBuiltinSuiteCatalog(DefaultSuiteID)
+}
+
+// LoadScenarioCatalog returns the validated built-in default suite catalog.
+func LoadScenarioCatalog() (*evalv1.EvaluationScenarioCatalog, map[string]ScenarioArtifacts, error) {
+	return LoadBuiltinSuiteCatalog(DefaultSuiteID)
+}
+
+// ValidateDefaultSuiteCatalog verifies the built-in default suite: its
+// identity, its scenario count, and its per-category population.
+func ValidateDefaultSuiteCatalog(catalog *evalv1.EvaluationScenarioCatalog, artifacts map[string]ScenarioArtifacts) error {
+	return ValidateBuiltinSuiteCatalog(DefaultSuiteID, catalog, artifacts)
+}

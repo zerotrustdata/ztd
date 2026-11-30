@@ -196,6 +196,8 @@ func TestResolveInferenceProbeAppCredentials_ExpiredAppCertRejected(t *testing.T
 
 func TestGatesInference_RequiresModel(t *testing.T) {
 	cmd := gatesInferenceEvalCmd(nativeEvalDeps{})
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
 	cmd.SetArgs(nil)
 
 	err := cmd.ExecuteContext(context.Background())
@@ -242,10 +244,10 @@ func TestValidateProbeProviderClass(t *testing.T) {
 		{name: "gemini hosted", providerClass: constants.InferenceProviderGemini},
 		{name: "anthropic hosted", providerClass: constants.InferenceProviderAnthropic},
 		{name: "openai hosted", providerClass: constants.InferenceProviderOpenAI},
-		{name: "ollama rejected as explicit provider", providerClass: constants.InferenceProviderOllama, wantErr: constants.ErrInferenceHostedProviderInvalid},
-		{name: "llamacpp rejected as explicit provider", providerClass: constants.InferenceProviderLlamaCpp, wantErr: constants.ErrInferenceHostedProviderInvalid},
-		{name: "unknown provider rejected", providerClass: "unknown-vendor", wantErr: constants.ErrInferenceHostedProviderInvalid},
-		{name: "non-canonical casing rejected", providerClass: "GEMINI", wantErr: constants.ErrInferenceHostedProviderInvalid},
+		{name: "ollama selects an Ollama Operator", providerClass: constants.InferenceProviderOllama},
+		{name: "llamacpp selects a llama.cpp Operator", providerClass: constants.InferenceProviderLlamaCpp},
+		{name: "unknown provider rejected", providerClass: "unknown-vendor", wantErr: constants.ErrInferenceProviderInvalid},
+		{name: "non-canonical casing rejected", providerClass: "GEMINI", wantErr: constants.ErrInferenceProviderInvalid},
 	}
 
 	for _, tc := range tests {
@@ -260,15 +262,27 @@ func TestValidateProbeProviderClass(t *testing.T) {
 	}
 }
 
+// A local --provider only selects the Inference Operator serving that class;
+// the request itself goes to that Operator's local provider, so it carries no
+// class. A hosted class is both selected and sent.
+func TestProbeProviderClasses_LocalClassSelectsWithoutRouting(t *testing.T) {
+	assert.Nil(t, probeProviderClasses(""))
+	assert.Empty(t, probeRequestProviderClass(""))
+	assert.Equal(t, []string{constants.InferenceProviderLlamaCpp}, probeProviderClasses(constants.InferenceProviderLlamaCpp))
+	assert.Empty(t, probeRequestProviderClass(constants.InferenceProviderLlamaCpp))
+	assert.Equal(t, []string{constants.InferenceProviderGemini}, probeProviderClasses(constants.InferenceProviderGemini))
+	assert.Equal(t, constants.InferenceProviderGemini, probeRequestProviderClass(constants.InferenceProviderGemini))
+}
+
 func TestGatesCommands_RejectInvalidProviderFlag(t *testing.T) {
-	for _, provider := range []string{constants.InferenceProviderOllama, "unknown"} {
+	for _, provider := range []string{"unknown"} {
 		t.Run("probe/"+provider, func(t *testing.T) {
 			cmd := gatesProbeEvalCmd(nativeEvalDeps{})
 			cmd.SetOut(io.Discard)
 			cmd.SetErr(io.Discard)
 			cmd.SetArgs([]string{"qwen3:4b", "--provider", provider})
 			err := cmd.ExecuteContext(context.Background())
-			require.ErrorIs(t, err, constants.ErrInferenceHostedProviderInvalid)
+			require.ErrorIs(t, err, constants.ErrInferenceProviderInvalid)
 		})
 		t.Run("inference/"+provider, func(t *testing.T) {
 			cmd := gatesInferenceEvalCmd(nativeEvalDeps{})
@@ -276,7 +290,7 @@ func TestGatesCommands_RejectInvalidProviderFlag(t *testing.T) {
 			cmd.SetErr(io.Discard)
 			cmd.SetArgs([]string{"--model", "qwen3:4b", "--provider", provider})
 			err := cmd.ExecuteContext(context.Background())
-			require.ErrorIs(t, err, constants.ErrInferenceHostedProviderInvalid)
+			require.ErrorIs(t, err, constants.ErrInferenceProviderInvalid)
 		})
 	}
 }

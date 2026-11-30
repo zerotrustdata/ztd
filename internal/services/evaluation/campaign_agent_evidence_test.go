@@ -329,7 +329,7 @@ func testAgentTraceInput() *AgentTraceInput {
 	input, err := newAgentTraceInput([]*operatorv1.InferenceMessage{
 		agentTextMessage(operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_SYSTEM, "You are the primary investigator."),
 		agentTextMessage(operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER, "Why is checkout failing?"),
-	}, scope.Declarations())
+	}, scope)
 	if err != nil {
 		panic(err)
 	}
@@ -724,7 +724,7 @@ func shellEpisodeTrace(t *testing.T, raw, recorded string) *AgentTrace {
 	require.NoError(t, err)
 	scope, err := catalog.Scope(ScenarioToolExpectations{AllowedTools: []string{constants.MCPToolRunShellCommand}})
 	require.NoError(t, err)
-	input, err := newAgentTraceInput(nil, scope.Declarations())
+	input, err := newAgentTraceInput(nil, scope)
 	require.NoError(t, err)
 	result := &operatorv1.InferenceResult{Parts: []*operatorv1.InferenceResponsePart{{
 		Part: &operatorv1.InferenceResponsePart_ToolCall{ToolCall: &operatorv1.InferenceToolCall{CallId: "call-1", Name: constants.MCPToolRunShellCommand, ArgumentsJson: raw}},
@@ -896,7 +896,7 @@ func TestVerifyV7EpisodeOutputs_RosterJoinsAndPreJoinTargeting(t *testing.T) {
 		input, err := newAgentTraceInput([]*operatorv1.InferenceMessage{
 			agentTextMessage(operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_SYSTEM, "System.\n"+renderRosterPrompt(roster[:2])),
 			agentTextMessage(operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER, "Deploy and read."),
-		}, scope.Declarations())
+		}, scope)
 		require.NoError(t, err)
 
 		if sameTurn {
@@ -1023,7 +1023,7 @@ func TestVerifyAgentTraceEvidence_ClaimsEmbeddedDeployEnrollments(t *testing.T) 
 	input, err := newAgentTraceInput([]*operatorv1.InferenceMessage{
 		agentTextMessage(operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_SYSTEM, "System.\n"+renderRosterPrompt(initialRoster)),
 		agentTextMessage(operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER, "Deploy localhost."),
-	}, scope.Declarations())
+	}, scope)
 	require.NoError(t, err)
 
 	baseTrace := func() *AgentTrace {

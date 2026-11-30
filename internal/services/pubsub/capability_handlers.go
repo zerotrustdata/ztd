@@ -38,7 +38,8 @@ type CapabilityHandlers struct {
 }
 
 // NewCapabilityHandlers builds every enabled capability for either embedded or outbound execution.
-// A nil provider is built from cfg.Inference when inference is enabled.
+// The caller constructs and owns the inference provider: it is required when
+// inference is enabled and ignored when inference is disabled.
 func NewCapabilityHandlers(cfg *config.Config, logger *slog.Logger, fileSvc fs.RuntimeFileService, scrubbingService *scrubbing.ScrubbingService, results ResultsPublisher, provider inference.Provider) (*CapabilityHandlers, error) {
 	if cfg == nil || logger == nil || fileSvc == nil || results == nil {
 		return nil, fmt.Errorf("operator capability handlers: %w", constants.ErrMissingRequiredField)
@@ -48,10 +49,7 @@ func NewCapabilityHandlers(cfg *config.Config, logger *slog.Logger, fileSvc fs.R
 	}
 	var err error
 	if cfg.Inference.Enabled && provider == nil {
-		provider, err = inference.NewProvider(cfg.Inference, logger)
-		if err != nil {
-			return nil, fmt.Errorf("operator capabilities: inference provider: %w", err)
-		}
+		return nil, fmt.Errorf("operator capability handlers: inference provider: %w", constants.ErrMissingRequiredField)
 	}
 	if !cfg.Inference.Enabled {
 		provider = nil

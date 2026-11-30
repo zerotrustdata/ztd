@@ -24,6 +24,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/services/inference"
 	compliancev1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/compliance/v1"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
+	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
 type failingCampaignExecutor struct {
@@ -644,6 +645,7 @@ func TestClassifyExecutionFailure_MapsSentinelsToClosedClasses(t *testing.T) {
 		{name: "missing field", err: fmt.Errorf("build: %w", constants.ErrMissingRequiredField), want: ExecutionFailureInvalidInput},
 		{name: "frozen persona mismatch", err: assignmentExecutionError("persona", constants.ErrPersonaDigestMismatch), want: ExecutionFailureInvalidInput},
 		{name: "platform release mismatch", err: fmt.Errorf("start run: %w", constants.ErrEvaluationPlatformReleaseMismatch), want: ExecutionFailureInvalidInput},
+		{name: "unservable provider classes", err: fmt.Errorf("runs start: %w: target a (ollama), judge b (llamacpp)", constants.ErrInferenceProviderClassesUnservable), want: ExecutionFailureInvalidInput},
 		{name: "dispatch", err: fmt.Errorf("send: %w", constants.ErrEvaluationDispatchFailed), want: ExecutionFailureDispatch},
 		{name: "target", err: fmt.Errorf("resolve: %w", constants.ErrEvaluationTargetUnavailable), want: ExecutionFailureTarget},
 		{name: "pinned data operator not active", err: fmt.Errorf("evaluation: runs start: evaluation: resolve operator topology: %w: op-b", constants.ErrDataOperatorNotFound), want: ExecutionFailureTarget},
@@ -752,5 +754,59 @@ func TestCampaignAssignmentVerifier_VerifiesTracelessExecutorFailure(t *testing.
 		tamper(result)
 		report := verify(req, result)
 		assert.Equal(t, evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_FAIL, report.GetStatus(), name)
+	}
+}
+
+// A provider failure's attempt class is read from the sealed trace when there
+// is one, and from the traceless executor-failure result otherwise, so a run's
+// failure accounting sees every provider failure, not only the traced ones.
+func TestAssignmentProviderFailureClass_ReadsTraceOrTracelessResult(t *testing.T) {
+	assignment := &evalv1.EvaluationAssignment{AssignmentId: "assign-1", RunId: "run-1", CampaignId: "campaign-1"}
+	now := time.Unix(1_700_000_000, 0).UTC()
+	traceless := func(t *testing.T, execErr error) *evalv1.EvaluationAssignmentResult {
+		t.Helper()
+		result, err := BuildExecutorFailureAssignmentResult(AssignmentExecutionRequest{Assignment: assignment}, execErr, now)
+		require.NoError(t, err)
+		return result
+	}
+	providerFailed := &evalv1.EvaluationAssignmentResult{LifecycleStatus: evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_PROVIDER_FAILED}
+
+	tests := []struct {
+		name   string
+		result *evalv1.EvaluationAssignmentResult
+		trace  *AgentTrace
+		want   inference.AttemptFailureClass
+	}{
+		{name: "traced failure reads the trace", result: providerFailed, trace: &AgentTrace{ProviderFailure: string(ExecutionFailureProvider), ProviderFailureClass: string(inference.AttemptFailureGenerateFailed)}, want: inference.AttemptFailureGenerateFailed},
+		{name: "traceless load failure reads the result", result: traceless(t, fmt.Errorf("tool-calling probe: %w", constants.ErrInferenceModelLoadFailed)), want: inference.AttemptFailureModelLoadFailed},
+		{name: "traceless generation failure reads the result", result: traceless(t, fmt.Errorf("dispatch inference: %w", constants.ErrInferenceGenerateFailed)), want: inference.AttemptFailureGenerateFailed},
+		{name: "traceless non-provider failure has no class", result: traceless(t, fmt.Errorf("judge config: %w", constants.ErrEvaluationCampaignJudgeInvalid)), want: ""},
+		{name: "completed result has no class", result: &evalv1.EvaluationAssignmentResult{LifecycleStatus: evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_COMPLETED}, want: ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, AssignmentProviderFailureClass(tt.result, tt.trace))
+		})
+	}
+	assert.True(t, AssignmentFailedModelNotFound(traceless(t, fmt.Errorf("dispatch inference: %w", constants.ErrInferenceModelNotFound))))
+	assert.False(t, AssignmentFailedModelNotFound(traceless(t, constants.ErrInferenceModelLoadFailed)))
+}
+
+// A residency release the Operator failed is a harness failure, never graded
+// against the model: the inference sentinel its error_type restores must not
+// turn it into a provider failure that could stop the rollout.
+func TestClassifyExecutionFailure_FailedResidencyReleaseStaysADispatchFailure(t *testing.T) {
+	t.Parallel()
+	for _, errorType := range []string{string(inference.AttemptFailureModelNotFound), string(inference.AttemptFailureBackendUnavailable), string(inference.AttemptFailureCanceled)} {
+		t.Run(errorType, func(t *testing.T) {
+			released := ValidateOllamaModelReleaseResult(&OllamaModelCommandDispatchResult{Status: 200, Success: true, ReleaseResult: &operatorv1.OllamaModelReleaseResult{
+				Status: operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED, ErrorMessage: "router down", ErrorType: errorType,
+			}})
+			err := assignmentExecutionError("evaluation: judge residency", fmt.Errorf("evaluation: release provider models before judge: %w", released))
+
+			require.Error(t, inference.AttemptFailureClass(errorType).Err())
+			require.ErrorIs(t, err, inference.AttemptFailureClass(errorType).Err())
+			assert.Equal(t, ExecutionFailureDispatch, ClassifyExecutionFailure(err))
+		})
 	}
 }

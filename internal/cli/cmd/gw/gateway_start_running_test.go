@@ -131,3 +131,23 @@ func TestGatewayStart_RunningWithDifferentEnvOllamaEndpointFails(t *testing.T) {
 	assert.Contains(t, out, "--inference-ollama-endpoint")
 	assert.Contains(t, out, "proposed: http://192.0.2.10:11434")
 }
+
+// The managed router's tuning is fixed at startup, so a running Gateway is
+// never silently reused with different llama.cpp tuning.
+func TestGatewayStart_RunningWithDifferentLlamaCppTuningFails(t *testing.T) {
+	for _, flag := range [][]string{
+		{"--inference-llamacpp-ctx-size", "65536"},
+		{"--inference-llamacpp-gpu-layers", "all"},
+		{"--inference-llamacpp-parallel", "1"},
+		{"--inference-llamacpp-device", "CUDA0"},
+	} {
+		fileSvc, cfg := cmdtest.NewCmdTestEnv(t)
+		markGatewayRunning(t, fileSvc)
+		writeRunningProfile(t, fileSvc, constants.OperatorCapabilities{constants.OperatorCapabilityData})
+
+		out, err := runGatewayStart(t, fileSvc, cfg, flag...)
+		require.ErrorIs(t, err, constants.ErrGatewayAlreadyRunning, flag[0])
+		assert.Contains(t, out, flag[0])
+		assert.Contains(t, out, "proposed: "+flag[1])
+	}
+}

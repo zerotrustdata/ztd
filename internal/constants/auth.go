@@ -128,6 +128,9 @@ const (
 	JSONRPCFieldMessage      = "message"
 	JSONRPCFieldData         = "data"
 	JSONRPCErrorCodeInternal = -32603
+	// JSONRPCErrorCodeMethodNotFound is the standard JSON-RPC 2.0 code for a
+	// method the server does not provide.
+	JSONRPCErrorCodeMethodNotFound = -32601
 	// JSONRPCErrorCodeParseError is the standard JSON-RPC 2.0 parse error code
 	// (https://www.jsonrpc.org/specification#error_object), returned when a
 	// request body cannot be parsed as valid JSON.

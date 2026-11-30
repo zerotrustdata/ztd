@@ -16,12 +16,12 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 )
 
-// relabelV9 restamps trace as a v9 history trace without validating it, so a
-// test can check how the validator treats v9 traces. SealAgentTrace refuses to
-// produce v9 traces.
-func relabelV9(t *testing.T, trace *AgentTrace) {
+// relabelHistoricalTrace restamps trace under an earlier schema version
+// without validating it, so a test can check how the validator treats that
+// version. SealAgentTrace refuses to produce earlier versions.
+func relabelHistoricalTrace(t *testing.T, trace *AgentTrace, version string) {
 	t.Helper()
-	trace.SchemaVersion = agentTraceSchemaVersionV9
+	trace.SchemaVersion = version
 	trace.EvidenceDigest = ""
 	digest, err := ComputeAgentTraceDigest(trace)
 	require.NoError(t, err)
@@ -40,7 +40,7 @@ func TestAgentTraceV10_RejectsV9ContentJudgments(t *testing.T) {
 
 	historical, _ := v7EvidenceTrace(t)
 	historical.ContentJudgments = judgments
-	relabelV9(t, historical)
+	relabelHistoricalTrace(t, historical, agentTraceSchemaVersionV9)
 
 	body, err := MarshalCanonicalJSONObject(historical)
 	require.NoError(t, err)

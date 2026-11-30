@@ -14,6 +14,7 @@ import (
 
 	"google.golang.org/protobuf/encoding/protojson"
 
+	"github.com/zerotrustdata/ztd/internal/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
@@ -116,6 +117,21 @@ func OperatorCapabilitiesToProto(capabilities constants.OperatorCapabilities) []
 		out = append(out, string(capability))
 	}
 	return out
+}
+
+// LlamaCppTuningToProto converts a managed router's typed tuning to its
+// reported form. No tuning reports nil.
+func LlamaCppTuningToProto(tuning config.LlamaCppTuning) *operatorv1.LlamaCppTuning {
+	if tuning.IsZero() {
+		return nil
+	}
+	return &operatorv1.LlamaCppTuning{
+		CtxSize:   int32(tuning.CtxSize), //nolint:gosec // config validates the range
+		GpuLayers: tuning.GPULayers,
+		Parallel:  int32(tuning.Parallel), //nolint:gosec // config validates the range
+		Device:    tuning.Device,
+		ModelsMax: int32(tuning.ModelsMax), //nolint:gosec // config validates the range
+	}
 }
 
 func marshalOperatorDocuments(docs []*operatorv1.OperatorDocument) ([]json.RawMessage, error) {

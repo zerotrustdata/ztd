@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -29,6 +30,7 @@ import (
 type stagingOllamaModelCommandDispatcher struct {
 	actions  []constants.ActionType
 	pulled   []string
+	staged   []*operatorv1.LlamaCppModelStageRequested
 	failPull map[string]bool
 }
 
@@ -53,6 +55,13 @@ func (d *stagingOllamaModelCommandDispatcher) DispatchOllamaModelCommand(_ conte
 		}
 	case constants.ActionTypeOllamaModelCopy:
 		result.CopyResult = &operatorv1.OllamaModelCopyResult{Status: completed}
+	case constants.ActionTypeLlamaCppModelStage:
+		var stage operatorv1.LlamaCppModelStageRequested
+		if err := proto.Unmarshal(request.Payload, &stage); err != nil {
+			return nil, err
+		}
+		d.staged = append(d.staged, &stage)
+		result.StageResult = &operatorv1.LlamaCppModelStageResult{Status: completed}
 	}
 	return result, nil
 }
@@ -76,6 +85,7 @@ func TestPullCatalogModels_PullsAndAliases(t *testing.T) {
 		CatalogPath:        catalogPath,
 		Dispatcher:         dispatcher,
 		InferenceSessionID: "infer-session",
+		Provider:           constants.InferenceProviderOllama,
 		NewID:              func(prefix string) string { return prefix },
 	})
 	require.NoError(t, err)
@@ -110,6 +120,7 @@ func TestPullCatalogModels_SkipsManualAndPendingEntries(t *testing.T) {
 		CatalogPath:        catalogPath,
 		Dispatcher:         &stagingOllamaModelCommandDispatcher{},
 		InferenceSessionID: "infer-session",
+		Provider:           constants.InferenceProviderOllama,
 		NewID:              func(prefix string) string { return prefix },
 	})
 	require.NoError(t, err)
@@ -125,6 +136,7 @@ func TestPullFormationModels_PullsMissingLibraryTag(t *testing.T) {
 	result, err := PullFormationModels(t.Context(), ModelPullRequest{
 		Dispatcher:         dispatcher,
 		InferenceSessionID: "infer-session",
+		Provider:           constants.InferenceProviderOllama,
 		VariantIDs:         []string{"gemma3-1b"},
 		NewID:              func(prefix string) string { return prefix },
 	})
@@ -148,6 +160,7 @@ func TestModelPull_InvalidTimeoutFailsTheRunBeforeAnyPull(t *testing.T) {
 		Timeout:            500 * time.Millisecond,
 		Dispatcher:         dispatcher,
 		InferenceSessionID: "infer-session",
+		Provider:           constants.InferenceProviderOllama,
 		NewID:              func(prefix string) string { return prefix },
 	}
 
@@ -174,6 +187,7 @@ func TestPullCatalogModels_ReportsAFailedPullWhenItHappensAndContinues(t *testin
 		CatalogPath:        catalogPath,
 		Dispatcher:         dispatcher,
 		InferenceSessionID: "infer-session",
+		Provider:           constants.InferenceProviderOllama,
 		NewID:              func(prefix string) string { return prefix },
 		Progress:           func(event ModelPullEvent) { events = append(events, event) },
 	})
@@ -196,4 +210,89 @@ func writeModelPullCatalog(t *testing.T, catalog ModelPullCatalog) string {
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(path, payload, constants.PermFilePublic))
 	return path
+}
+
+func pinnedLlamaCppEntry(variantID, modelID string) ModelPullEntry {
+	return ModelPullEntry{
+		VariantID:      variantID,
+		ServedModelTag: "hf.co/acme/" + modelID + ":Q4_K_M",
+		Staging: ModelPullStaging{
+			Method:          "ollama_hf_pull",
+			OllamaPull:      "hf.co/acme/" + modelID + ":Q4_K_M",
+			HFGGUFRepo:      "acme/" + modelID + "-GGUF",
+			HFGGUFRevision:  strings.Repeat("c3", 20),
+			LlamaCppModelID: modelID,
+			HFGGUFFiles:     []ModelPullFile{{Path: modelID + ".gguf", SHA256: strings.Repeat("4d", 32), SizeBytes: 1024}},
+			Alias:           "acme-alias:latest",
+		},
+	}
+}
+
+func TestPullCatalogModels_LlamaCppStagesPinnedEntriesAndSkipsTheRest(t *testing.T) {
+	t.Parallel()
+
+	catalogPath := writeModelPullCatalog(t, ModelPullCatalog{
+		Models: []ModelPullEntry{
+			pinnedLlamaCppEntry("acme-4b", "Acme-4B-Q4_K_M"),
+			{
+				VariantID:      "qwen3-4b",
+				ServedModelTag: "qwen3:4b",
+				Staging:        ModelPullStaging{Method: "ollama_library_pull", OllamaPull: "qwen3:4b"},
+			},
+		},
+	})
+	dispatcher := &stagingOllamaModelCommandDispatcher{}
+	result, err := PullCatalogModels(t.Context(), ModelPullRequest{
+		CatalogPath:        catalogPath,
+		Dispatcher:         dispatcher,
+		InferenceSessionID: "infer-session",
+		Provider:           constants.InferenceProviderLlamaCpp,
+		Timeout:            time.Hour,
+		NewID:              func(prefix string) string { return prefix },
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []constants.ActionType{constants.ActionTypeLlamaCppModelStage}, dispatcher.actions, "llama.cpp never pulls or aliases through Ollama")
+	require.Len(t, dispatcher.staged, 1)
+	stage := dispatcher.staged[0]
+	assert.Equal(t, "Acme-4B-Q4_K_M", stage.GetModelId())
+	assert.Equal(t, "acme/Acme-4B-Q4_K_M-GGUF", stage.GetHfRepo())
+	assert.Equal(t, strings.Repeat("c3", 20), stage.GetRevision())
+	assert.Equal(t, int32(3600), stage.GetTimeoutSeconds())
+	require.Len(t, stage.GetFiles(), 1)
+	assert.Equal(t, strings.Repeat("4d", 32), stage.GetFiles()[0].GetSha256())
+	assert.Equal(t, []string{"Acme-4B-Q4_K_M"}, result.Pulled)
+	assert.Empty(t, result.Aliased)
+	require.Len(t, result.Skipped, 1)
+	assert.Equal(t, "qwen3-4b", result.Skipped[0].VariantID)
+	assert.Equal(t, ModelPullSkipNoLlamaCppPin, result.Skipped[0].Reason)
+}
+
+func TestPullFormationModels_LlamaCppSkipsEveryUnpinnedFormationTag(t *testing.T) {
+	t.Parallel()
+
+	dispatcher := &stagingOllamaModelCommandDispatcher{}
+	result, err := PullFormationModels(t.Context(), ModelPullRequest{
+		Dispatcher:         dispatcher,
+		InferenceSessionID: "infer-session",
+		Provider:           constants.InferenceProviderLlamaCpp,
+		NewID:              func(prefix string) string { return prefix },
+	})
+	require.NoError(t, err)
+	assert.Empty(t, dispatcher.actions)
+	require.NotEmpty(t, result.Skipped)
+	for _, skip := range result.Skipped {
+		assert.Equal(t, ModelPullSkipNoLlamaCppPin, skip.Reason)
+	}
+}
+
+func TestPullCatalogModels_RequiresAProvider(t *testing.T) {
+	t.Parallel()
+
+	_, err := PullCatalogModels(t.Context(), ModelPullRequest{
+		CatalogPath:        writeModelPullCatalog(t, ModelPullCatalog{Models: []ModelPullEntry{pinnedLlamaCppEntry("acme-4b", "Acme-4B-Q4_K_M")}}),
+		Dispatcher:         &stagingOllamaModelCommandDispatcher{},
+		InferenceSessionID: "infer-session",
+		NewID:              func(prefix string) string { return prefix },
+	})
+	require.ErrorIs(t, err, constants.ErrInferenceProviderInvalid)
 }

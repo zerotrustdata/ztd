@@ -9,7 +9,8 @@ import { ActiveCampaignBar } from './components/ActiveCampaignBar';
 import { RunPodAffiliateLink } from './components/RunPodAffiliateLink';
 import { ErrorBanner, FreshnessBadge } from './components/shared';
 import { AboutView } from './views/AboutView';
-import { SponsorsView } from './views/SponsorsView';
+import { DatasetsView } from './views/DatasetsView';
+import { DatasetClaimView } from './views/DatasetClaimView';
 import { OverviewView } from './views/OverviewView';
 import { LeaderboardView } from './views/LeaderboardView';
 import { ModelsView } from './views/ModelsView';
@@ -95,8 +96,8 @@ function Shell() {
           </div>
           <div className="header-utilities">
             <ThemeToggle />
-            <Link className="header-cta header-cta-sponsor" to="/sponsors">
-              Sponsor
+            <Link className="header-cta" to="/datasets">
+              Datasets
             </Link>
             {feedStatus ? <FreshnessBadge feedStatus={feedStatus} /> : null}
           </div>
@@ -117,7 +118,9 @@ function Shell() {
               <Route path="/evaluations/:datasetId?/:runId/assignments/:assignmentId" element={<AssignmentDetailView />} />
               <Route path="/failures" element={<Navigate to="/evaluations" replace />} />
               <Route path="/about" element={<AboutView />} />
-              <Route path="/sponsors" element={<SponsorsView />} />
+              <Route path="/datasets" element={<DatasetsView />} />
+              <Route path="/datasets/claim" element={<DatasetClaimView />} />
+              <Route path="/sponsors" element={<Navigate to="/datasets" replace />} />
               <Route path="/tasks" element={<TasksView />} />
               <Route path="/tasks/:taskId" element={<TasksView />} />
               <Route path="/methodology" element={<MethodologyView />} />

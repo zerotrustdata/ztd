@@ -221,7 +221,10 @@ func (c *EnrollmentClient) RecoveryStatus(ctx context.Context, token, baseURL st
 //
 // baseURL, when non-empty, overrides the discovery URL.
 func (c *EnrollmentClient) CompleteRecovery(ctx context.Context, requestID, token string, cliCSR string, cliKey *ecdsa.PrivateKey, caFingerprint, baseURL string) (EnrollmentArtifacts, error) {
-	sig, err := signPossessionProof(cliKey, []byte(requestID), constants.ErrCLIRecoveryProofInvalid)
+	if requestID == "" {
+		return EnrollmentArtifacts{}, constants.ErrCLIRecoveryProofInvalid
+	}
+	sig, err := signPossessionProof(cliKey, certutil.CLIRecoveryProofDigest(requestID), constants.ErrCLIRecoveryProofInvalid)
 	if err != nil {
 		return EnrollmentArtifacts{}, err
 	}
@@ -808,9 +811,9 @@ func validateLocalCLI(a EnrollmentArtifacts, caFingerprint string) error {
 }
 
 // signPossessionProof signs message with key and returns the base64-encoded
-// ASN.1 ECDSA signature. ECDSA treats message as a digest, truncated to the
-// curve size. CompleteRecovery signs the recovery request ID with the new CSR
-// key, as the Gateway verifies it; Reinstate signs
+// ASN.1 ECDSA signature. ECDSA treats message as a digest, so callers pass a
+// certutil proof digest, never a raw message. CompleteRecovery signs
+// certutil.CLIRecoveryProofDigest with the new CSR key; Reinstate signs
 // certutil.CLIReinstateProofDigest with the expired certificate's key.
 // Failures wrap invalid, the caller's sentinel.
 func signPossessionProof(key *ecdsa.PrivateKey, message []byte, invalid error) (string, error) {

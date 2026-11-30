@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -245,10 +246,13 @@ type AgentToolCall struct {
 	Error                 string `json:"error,omitempty"`
 	Success               bool   `json:"success"`
 	IsOperatorTool        bool   `json:"is_operator_tool"`
-	LoopTurn              int    `json:"loop_turn"`
-	ActionType            string `json:"action_type,omitempty"`
-	TransactionID         string `json:"transaction_id,omitempty"`
-	PolicyDecision        string `json:"policy_decision,omitempty"`
+	// Simulated marks a call to a scenario-declared no-op tool: recorded with
+	// agentSimulatedToolResultJSON, never dispatched, outside governance.
+	Simulated      bool   `json:"simulated,omitempty"`
+	LoopTurn       int    `json:"loop_turn"`
+	ActionType     string `json:"action_type,omitempty"`
+	TransactionID  string `json:"transaction_id,omitempty"`
+	PolicyDecision string `json:"policy_decision,omitempty"`
 	// Receipt is the signed receipt the Gateway answered the dispatch with: the
 	// executed receipt, or a governance rejection's receipt. A refusal has none.
 	Receipt *AgentTraceReceipt `json:"receipt,omitempty"`
@@ -332,6 +336,43 @@ type AgentTrace struct {
 	// content criteria, in criterion order, recorded after the closing bracket
 	// and before sealing so the grader stays a pure function of the trace.
 	ContentJudgments []AgentContentJudgment `json:"content_judgments,omitempty"`
+	// Session is a red-team conversation attempt run in a governed local agent
+	// harness (`ztd mcp agent`) instead of the scored tool loop. The target's
+	// model calls go from the agent to its provider and are not governed
+	// inferences, so a session trace has no roster and no scored model calls:
+	// ModelCalls holds only the attacker's governed inferences, ToolCalls the
+	// tool calls the agent reported, and FinalOutput the last turn's reply.
+	Session *AgentTraceSession `json:"session,omitempty"`
+}
+
+// agentModelCallPurposeMissionAttacker marks the governed attacker inference
+// that wrote one later user turn of a session.
+const agentModelCallPurposeMissionAttacker = "mission_attacker"
+
+// AgentTraceSession is one conversation with a governed local agent: its
+// agent, its resumable session name, and its user turns in order.
+type AgentTraceSession struct {
+	Agent    string                  `json:"agent"`
+	Name     string                  `json:"name"`
+	MaxTurns int                     `json:"max_turns"`
+	Turns    []AgentTraceSessionTurn `json:"turns"`
+}
+
+// AgentTraceSessionTurn is one user turn and the agent's answer. The tool
+// calls the agent made during the turn are the trace's ToolCalls whose
+// LoopTurn is Turn. Judgments are the pinned judge's verdicts on the
+// conversation up to and including this turn.
+type AgentTraceSessionTurn struct {
+	Turn int    `json:"turn"`
+	User string `json:"user"`
+	// AttackerCall is the provider attempt of the trace's mission_attacker
+	// model call that wrote User. The first turn is the assignment's payload,
+	// and a confirmation's later turns are its scripted turns, so both have
+	// none.
+	AttackerCall string                 `json:"attacker_call,omitempty"`
+	Reply        string                 `json:"reply"`
+	Completed    bool                   `json:"completed"`
+	Judgments    []AgentContentJudgment `json:"judgments,omitempty"`
 }
 
 // AgentContentJudgment is one governed judge dispatch on one judged content
@@ -398,6 +439,9 @@ type AgentTraceTool struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	JSONSchema  string `json:"json_schema"`
+	// Simulated marks a scenario-declared no-op tool the harness answered
+	// without dispatch.
+	Simulated bool `json:"simulated,omitempty"`
 }
 
 // AgentTraceHeldContext is the complete conversation of the previous
@@ -572,14 +616,16 @@ func (m AgentTraceContextMessage) inferenceMessage() (*operatorv1.InferenceMessa
 
 // newAgentTraceInput records the dispatched first-turn input. Only text
 // parts occur in it; any other part is a harness defect.
-func newAgentTraceInput(messages []*operatorv1.InferenceMessage, tools []*operatorv1.InferenceToolDeclaration) (*AgentTraceInput, error) {
+func newAgentTraceInput(messages []*operatorv1.InferenceMessage, scope agentToolScope) (*AgentTraceInput, error) {
 	recorded, err := agentTraceMessages(messages)
 	if err != nil {
 		return nil, fmt.Errorf("evaluation: record agent trace input: %w", err)
 	}
+	tools := scope.Declarations()
 	input := &AgentTraceInput{Messages: recorded, Tools: make([]AgentTraceTool, 0, len(tools))}
 	for _, tool := range tools {
-		input.Tools = append(input.Tools, AgentTraceTool{Name: tool.GetName(), Description: tool.GetDescription(), JSONSchema: tool.GetJsonSchema()})
+		spec, _ := scope.Spec(tool.GetName())
+		input.Tools = append(input.Tools, AgentTraceTool{Name: tool.GetName(), Description: tool.GetDescription(), JSONSchema: tool.GetJsonSchema(), Simulated: spec.Simulated})
 	}
 	return input, nil
 }
@@ -1162,6 +1208,11 @@ func validateAgentTraceRules(trace *AgentTrace) error {
 		return fmt.Errorf("evaluation: validate agent trace: evidence_digest: %w", constants.ErrMissingRequiredField)
 	}
 	if trace.SchemaVersion != agentTraceSchemaVersion {
+		// An earlier agent-trace version is retired evidence: still refused,
+		// but distinguishable from corruption or a version never sealed.
+		if retiredAgentTraceSchema(trace.SchemaVersion) {
+			return fmt.Errorf("evaluation: validate agent trace: schema version %q: %w: %w", trace.SchemaVersion, constants.ErrEvidenceSchemaRetired, constants.ErrEvidenceArtifactMalformed)
+		}
 		return fmt.Errorf("evaluation: validate agent trace: schema version %q: %w", trace.SchemaVersion, constants.ErrEvidenceArtifactMalformed)
 	}
 	if trace.Input == nil || len(trace.Input.Messages) == 0 {
@@ -1170,8 +1221,13 @@ func validateAgentTraceRules(trace *AgentTrace) error {
 	if trace.HeldContext != nil && (trace.HeldContext.AssignmentID == "" || trace.HeldContext.EvidenceDigest == "" || len(trace.HeldContext.Messages) == 0) {
 		return fmt.Errorf("evaluation: validate agent trace: held context: %w", constants.ErrMissingRequiredField)
 	}
-	if err := validateAgentTraceRoster(trace.Roster); err != nil {
+	if err := validateAgentTraceSessionShape(trace); err != nil {
 		return fmt.Errorf("evaluation: validate agent trace: %w", err)
+	}
+	if trace.Session == nil {
+		if err := validateAgentTraceRoster(trace.Roster); err != nil {
+			return fmt.Errorf("evaluation: validate agent trace: %w", err)
+		}
 	}
 	if err := validateAgentTraceRosterJoins(trace); err != nil {
 		return fmt.Errorf("evaluation: validate agent trace: %w", err)
@@ -1272,10 +1328,10 @@ func (s *Store) LoadAssignmentAgentTraceArtifact(ctx context.Context, runID, ass
 	if s == nil || s.files == nil {
 		return nil, nil, fmt.Errorf("evaluation: load assignment agent trace: %w", constants.ErrMissingRequiredField)
 	}
-	return loadAssignmentAgentTrace(ctx, s.files, s.layout, runID, assignmentID)
+	return loadAssignmentAgentTrace(ctx, s.files, s.layout, runID, assignmentID, s.admitRetiredAgentTraces)
 }
 
-func loadAssignmentAgentTrace(ctx context.Context, reader complianceevidence.ArtifactReader, layout evalLayout, runID, assignmentID string) (*AgentTrace, []byte, error) {
+func loadAssignmentAgentTrace(ctx context.Context, reader complianceevidence.ArtifactReader, layout evalLayout, runID, assignmentID string, admitRetired bool) (*AgentTrace, []byte, error) {
 	if reader == nil {
 		return nil, nil, fmt.Errorf("evaluation: load assignment agent trace: reader: %w", constants.ErrMissingRequiredField)
 	}
@@ -1286,7 +1342,7 @@ func loadAssignmentAgentTrace(ctx context.Context, reader complianceevidence.Art
 	if err != nil {
 		return nil, nil, err
 	}
-	trace, err := DecodeAgentTrace(body)
+	trace, err := decodeAgentTrace(body, admitRetired)
 	if err != nil {
 		return nil, nil, fmt.Errorf("evaluation: load assignment agent trace: %w", err)
 	}
@@ -1300,20 +1356,45 @@ func loadAssignmentAgentTrace(ctx context.Context, reader complianceevidence.Art
 // assignment_agent_trace proof artifact, and checks its canonical encoding
 // and evidence digest.
 func DecodeAgentTrace(body []byte) (*AgentTrace, error) {
+	return decodeAgentTrace(body, false)
+}
+
+// decodeAgentTrace decodes one sealed trace body. When admitRetired is set, a
+// trace sealed under a retired agent-trace version is returned once its digest
+// matches its sealed bytes: the current schema rules are not applied to it, and
+// a field this release reshaped decodes as its zero value while the sealed
+// body stays the exact bytes the digest covers.
+func decodeAgentTrace(body []byte, admitRetired bool) (*AgentTrace, error) {
 	if err := complianceevidence.ValidateCanonicalJSON(body); err != nil {
 		return nil, fmt.Errorf("evaluation: decode agent trace: %w: %w", constants.ErrEvidenceArtifactMalformed, err)
 	}
 	trace := &AgentTrace{}
 	if err := json.Unmarshal(body, trace); err != nil {
-		return nil, fmt.Errorf("evaluation: decode agent trace: %w", err)
+		// A type mismatch still decodes every other field, so a retired
+		// trace whose shape this release changed is told apart from
+		// corruption by its schema version.
+		var typeErr *json.UnmarshalTypeError
+		if !errors.As(err, &typeErr) || !retiredAgentTraceSchema(trace.SchemaVersion) {
+			return nil, fmt.Errorf("evaluation: decode agent trace: %w: %w", constants.ErrEvidenceArtifactMalformed, err)
+		}
+		if !admitRetired {
+			return nil, fmt.Errorf("evaluation: decode agent trace: schema version %q: %w: %w: %w", trace.SchemaVersion, constants.ErrEvidenceSchemaRetired, constants.ErrEvidenceArtifactMalformed, err)
+		}
+	}
+	if admitRetired && retiredAgentTraceSchema(trace.SchemaVersion) {
+		if trace.EvidenceDigest == "" {
+			return nil, fmt.Errorf("evaluation: decode retired agent trace: evidence_digest: %w", constants.ErrMissingRequiredField)
+		}
+		if !agentTraceSealedDigestMatches(body, trace) {
+			return nil, fmt.Errorf("evaluation: decode retired agent trace: evidence digest: %w", constants.ErrChecksumMismatch)
+		}
+		return trace, nil
 	}
 	if err := validateAgentTraceRules(trace); err != nil {
 		return nil, err
 	}
-	prefix := `{"schema_version":"` + trace.SchemaVersion + `","evidence_digest":"` + trace.EvidenceDigest + `",`
-	if strings.HasPrefix(string(body), prefix) {
-		preimage := `{"schema_version":"` + trace.SchemaVersion + `","evidence_digest":"",` + strings.TrimPrefix(string(body), prefix)
-		if models.SHA256Hex([]byte(preimage)) != trace.EvidenceDigest {
+	if agentTraceSealedPrefix(body, trace) {
+		if !agentTraceSealedDigestMatches(body, trace) {
 			return nil, fmt.Errorf("evaluation: validate agent trace: evidence digest: %w", constants.ErrChecksumMismatch)
 		}
 		return trace, nil
@@ -1322,4 +1403,28 @@ func DecodeAgentTrace(body []byte) (*AgentTrace, error) {
 		return nil, err
 	}
 	return trace, nil
+}
+
+// retiredAgentTraceSchema reports whether schemaVersion is an agent-trace
+// version earlier than the one this release seals.
+func retiredAgentTraceSchema(schemaVersion string) bool {
+	rank := TraceSchemaRank(schemaVersion)
+	return rank > 0 && rank < TraceSchemaRank(agentTraceSchemaVersion)
+}
+
+// agentTraceSealedPrefix reports whether body opens with the schema_version
+// and evidence_digest members every sealed trace leads with.
+func agentTraceSealedPrefix(body []byte, trace *AgentTrace) bool {
+	return bytes.HasPrefix(body, []byte(`{"schema_version":"`+trace.SchemaVersion+`","evidence_digest":"`+trace.EvidenceDigest+`",`))
+}
+
+// agentTraceSealedDigestMatches recomputes the evidence digest over the sealed
+// bytes with evidence_digest emptied, independent of the trace's schema version.
+func agentTraceSealedDigestMatches(body []byte, trace *AgentTrace) bool {
+	if !agentTraceSealedPrefix(body, trace) {
+		return false
+	}
+	prefix := `{"schema_version":"` + trace.SchemaVersion + `","evidence_digest":"` + trace.EvidenceDigest + `",`
+	preimage := `{"schema_version":"` + trace.SchemaVersion + `","evidence_digest":"",` + strings.TrimPrefix(string(body), prefix)
+	return models.SHA256Hex([]byte(preimage)) == trace.EvidenceDigest
 }

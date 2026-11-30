@@ -41,7 +41,9 @@ Typical flow:
   ztd eval models pull qwen3:4b          pull onto the inference provider
   ztd eval models freeze                 provider -> registry
   ztd eval models import qwen3:4b        catalog -> registry
-  ztd eval models diff                   compare catalog, registry, and provider`,
+  ztd eval models diff                   compare catalog, registry, and provider
+  ztd eval models train qwen3:4b --data ./bundle --output-dir ./lora
+                                         LoRA on ztd eval query conversations`,
 	}
 	addLeaves(cmd,
 		modelsListCmd(deps),
@@ -51,6 +53,7 @@ Typical flow:
 		modelsImportCmd(deps),
 		modelsFreezeCmd(deps),
 		modelsPullCmd(deps),
+		modelsTrainCmd(deps),
 		modelsDiffCmd(deps),
 	)
 	return cmd
@@ -543,6 +546,7 @@ Examples:
 
 func modelsFreezeCmd(deps nativeEvalDeps) *cobra.Command {
 	var probeCapabilities bool
+	var localProvider string
 	cmd := &cobra.Command{
 		Use:   "freeze",
 		Short: "Freeze the live provider inventory into the registry",
@@ -554,39 +558,8 @@ model version the provider reports now; a hosted model the provider no longer
 lists fails the freeze.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, fileSvc, err := nativeEvalEnvironment(cmd, deps)
+			freeze, err := runModelsFreeze(cmd, deps, localProvider, probeCapabilities)
 			if err != nil {
-				return err
-			}
-			inventories := newModelInventories(fileSvc, cfg.ProjectRoot)
-			registry, err := inventories.freezeOrEmpty(cmd.Context(), modelScopeRegistry)
-			if err != nil {
-				return fmt.Errorf("evaluation: models freeze: %w", err)
-			}
-			// The Inference Operator re-reads every hosted model the registry
-			// keeps, so it must serve each of their classes.
-			env, err := resolveGovernedModelMaintenance(cmd, deps, evaluation.HostedProviderClasses(registry.Variants, nil))
-			if err != nil {
-				return fmt.Errorf("evaluation: models freeze: %w", err)
-			}
-			opts := evaluation.ModelInventoryOptions{RunCapabilityProbes: probeCapabilities}
-			for _, variant := range registry.Variants {
-				if constants.IsHostedInferenceProvider(variant.GetProviderClass()) {
-					opts.HostedVariants = append(opts.HostedVariants, variant)
-				}
-			}
-			if probeCapabilities {
-				probeRunner, err := env.ResolveProbeRunner()
-				if err != nil {
-					return fmt.Errorf("evaluation: models freeze: %w", err)
-				}
-				opts.CapabilityProbeRunner = probeRunner
-			}
-			freeze, err := evaluation.FreezeModelInventoryFromProvider(cmd.Context(), env.ModelDispatcher, env.Maintenance, evaluation.DefaultGenesisHomogeneousCampaignID, opts)
-			if err != nil {
-				return fmt.Errorf("evaluation: models freeze: %w", err)
-			}
-			if err := inventories.save(cmd.Context(), modelScopeRegistry, freeze); err != nil {
 				return err
 			}
 			if output.JSONEnabled(cmd) {
@@ -606,7 +579,51 @@ lists fails the freeze.`,
 		},
 	}
 	cmd.Flags().BoolVar(&probeCapabilities, "probe-capabilities", false, "Run bounded non-scored capability probes for each discovered model")
+	cmd.Flags().StringVar(&localProvider, "provider", "", modelProviderFlagUsage)
 	return cmd
+}
+
+func runModelsFreeze(cmd *cobra.Command, deps nativeEvalDeps, localProvider string, probeCapabilities bool) (*evaluation.ModelInventoryFreeze, error) {
+	cfg, fileSvc, err := nativeEvalEnvironment(cmd, deps)
+	if err != nil {
+		return nil, err
+	}
+	inventories := newModelInventories(fileSvc, cfg.ProjectRoot)
+	registry, err := inventories.freezeOrEmpty(cmd.Context(), modelScopeRegistry)
+	if err != nil {
+		return nil, fmt.Errorf("evaluation: models freeze: %w", err)
+	}
+	// The Inference Operator re-reads every hosted model the registry keeps,
+	// so it must serve each of their classes, and the local provider --provider names.
+	classes, err := maintenanceProviderClasses(localProvider, registry.Variants)
+	if err != nil {
+		return nil, fmt.Errorf("evaluation: models freeze: %w", err)
+	}
+	env, err := resolveGovernedModelMaintenance(cmd, deps, classes)
+	if err != nil {
+		return nil, fmt.Errorf("evaluation: models freeze: %w", err)
+	}
+	opts := evaluation.ModelInventoryOptions{RunCapabilityProbes: probeCapabilities}
+	for _, variant := range registry.Variants {
+		if constants.IsHostedInferenceProvider(variant.GetProviderClass()) {
+			opts.HostedVariants = append(opts.HostedVariants, variant)
+		}
+	}
+	if probeCapabilities {
+		probeRunner, err := env.ResolveProbeRunner()
+		if err != nil {
+			return nil, fmt.Errorf("evaluation: models freeze: %w", err)
+		}
+		opts.CapabilityProbeRunner = probeRunner
+	}
+	freeze, err := evaluation.FreezeModelInventoryFromProvider(cmd.Context(), env.ModelDispatcher, env.Maintenance, evaluation.DefaultGenesisHomogeneousCampaignID, opts)
+	if err != nil {
+		return nil, fmt.Errorf("evaluation: models freeze: %w", err)
+	}
+	if err := inventories.save(cmd.Context(), modelScopeRegistry, freeze); err != nil {
+		return nil, err
+	}
+	return freeze, nil
 }
 
 type modelDiffRow struct {
@@ -711,7 +728,7 @@ func modelsDiffCmd(deps nativeEvalDeps) *cobra.Command {
 			}
 			// The frozen registry's hosted classes must be served; a catalog-only
 			// hosted model with no serving Operator shows as a difference.
-			env, err := resolveGovernedModelMaintenance(cmd, deps, evaluation.HostedProviderClasses(registryVariants, nil))
+			env, err := resolveGovernedModelMaintenance(cmd, deps, evaluation.ProviderClasses(registryVariants, nil))
 			if err != nil {
 				return fmt.Errorf("evaluation: models diff: %w", err)
 			}

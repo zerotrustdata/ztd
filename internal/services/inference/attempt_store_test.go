@@ -126,11 +126,12 @@ func TestAttemptStore_FailRejectsUnknownClass(t *testing.T) {
 func TestClassifyAttemptFailure_NeverCarriesErrorText(t *testing.T) {
 	t.Parallel()
 	cases := map[error]AttemptFailureClass{
-		fmt.Errorf("x: %w: model %q", constants.ErrInferenceModelNotFound, "secret-model"): AttemptFailureModelNotFound,
-		fmt.Errorf("x: %w", constants.ErrInferenceBackendTimeout):                          AttemptFailureBackendTimeout,
-		fmt.Errorf("x: %w", constants.ErrInferenceBackendTransient):                        AttemptFailureBackendTransient,
-		fmt.Errorf("x: %w", constants.ErrInferenceProviderResponseInvalid):                 AttemptFailureResponseInvalid,
-		fmt.Errorf("x: %w", constants.ErrInferenceProviderStreamError):                     AttemptFailureStreamError,
+		fmt.Errorf("x: %w: model %q", constants.ErrInferenceModelNotFound, "secret-model"):   AttemptFailureModelNotFound,
+		fmt.Errorf("x: %w", constants.ErrInferenceBackendTimeout):                            AttemptFailureBackendTimeout,
+		fmt.Errorf("x: %w", constants.ErrInferenceBackendTransient):                          AttemptFailureBackendTransient,
+		fmt.Errorf("x: %w", constants.ErrInferenceProviderResponseInvalid):                   AttemptFailureResponseInvalid,
+		fmt.Errorf("x: %w", constants.ErrInferenceProviderStreamError):                       AttemptFailureStreamError,
+		fmt.Errorf("x: %w: model %q", constants.ErrInferenceModelLoadFailed, "secret-model"): AttemptFailureModelLoadFailed,
 		context.Canceled: AttemptFailureCanceled,
 		errors.New("provider echoed: SECRET-PROMPT-MATERIAL"): AttemptFailureInternal,
 	}
@@ -139,6 +140,30 @@ func TestClassifyAttemptFailure_NeverCarriesErrorText(t *testing.T) {
 		assert.Equal(t, want, got)
 		assert.True(t, got.valid())
 		assert.NotContains(t, string(got), "SECRET")
+	}
+}
+
+// A class that crossed a process boundary as text restores the error identity
+// ClassifyAttemptFailure read it from, so the two mappings cannot drift.
+func TestAttemptFailureClassErr_RoundTripsThroughTheClassifier(t *testing.T) {
+	t.Parallel()
+	for _, class := range AttemptFailureClasses() {
+		t.Run(string(class), func(t *testing.T) {
+			err := class.Err()
+			if class == AttemptFailureInternal {
+				assert.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Equal(t, class, ClassifyAttemptFailure(fmt.Errorf("op: %w", err)))
+		})
+	}
+}
+
+func TestAttemptFailureClassErr_UnknownValueRestoresNoSentinel(t *testing.T) {
+	t.Parallel()
+	for _, value := range []string{"", "provider", "timeout", "connection_refused", "other"} {
+		assert.NoError(t, AttemptFailureClass(value).Err(), value)
 	}
 }
 

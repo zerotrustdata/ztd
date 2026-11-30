@@ -66,7 +66,7 @@ export function StreamStatusIndicator({
   const text =
     detail === 'long'
       ? streamConnection === 'connected' && feedConnection === 'live'
-        ? 'Updating from the public feed'
+        ? 'Updating from the evaluation feed'
         : description
       : label;
   const isConnecting = label === 'Connecting' || label === 'Reconnecting';

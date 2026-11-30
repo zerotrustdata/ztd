@@ -26,11 +26,14 @@ func TestGatewayReExecArgs_PreserveSpectatorAndFollowingFlags(t *testing.T) {
 			name = "enabled"
 		}
 		t.Run(name, func(t *testing.T) {
+			// The public spectator is off whenever the explorer is on, so both
+			// booleans are checked in each direction.
 			cfg := serve.GatewayConfig{
 				Posture:                    constants.PostureDoctrine,
 				HTTPPort:                   18080,
 				HTTPSPort:                  18443,
-				PublicSpectatorEnabled:     enabled,
+				EvalExplorerEnabled:        enabled,
+				PublicSpectatorEnabled:     !enabled,
 				PublicSpectatorPrivateAddr: "127.0.0.1:18081",
 				EvalExplorerAddr:           "127.0.0.1:15173",
 			}
@@ -44,9 +47,12 @@ func TestGatewayReExecArgs_PreserveSpectatorAndFollowingFlags(t *testing.T) {
 			acceptUnrecoverable, err := cmd.Flags().GetBool(shared.FlagAcceptUnrecoverable)
 			require.NoError(t, err)
 			assert.False(t, acceptUnrecoverable, "the child must use the existing master key rather than accept unrecoverable key creation")
+			explorer, err := cmd.Flags().GetBool("eval-explorer")
+			require.NoError(t, err)
+			assert.Equal(t, enabled, explorer, "--eval-explorer must survive background re-execution")
 			spectator, err := cmd.Flags().GetBool("public-spectator")
 			require.NoError(t, err)
-			assert.Equal(t, enabled, spectator)
+			assert.Equal(t, !enabled, spectator, "--public-spectator must survive background re-execution")
 			for flag, want := range map[string]string{
 				"public-spectator-private-listen": cfg.PublicSpectatorPrivateAddr,
 				"eval-explorer-listen":            cfg.EvalExplorerAddr,

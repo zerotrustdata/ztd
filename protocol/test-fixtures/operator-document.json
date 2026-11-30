@@ -57,6 +57,7 @@
     "inference_hosted_providers": [],
     "inference_keep_alive": "",
     "inference_llamacpp_endpoint": "",
+    "inference_llamacpp_managed": false,
     "inference_llamacpp_model_root": "",
     "inference_ollama_endpoint": "http://localhost:11434",
     "local_dir": "/home/user/.ztd",

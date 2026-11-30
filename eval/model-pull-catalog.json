@@ -1,5 +1,5 @@
 {
-  "description": "Models pulled via `ztd eval models pull` through the governed Inference Operator (Ollama and Hugging Face pulls). Re-freeze provider inventory with `ztd eval models freeze` after pulling.",
+  "description": "Models pulled via `ztd eval models pull` through the governed Inference Operator. An Ollama Operator pulls ollama_pull by tag; a managed llama.cpp runtime stages the pinned hf_gguf_files of hf_gguf_repo at hf_gguf_revision under llamacpp_model_id, verified by SHA-256. Re-freeze provider inventory with `ztd eval models freeze` after pulling.",
   "models": [
     {
       "variant_id": "glm-5-3-air",
@@ -57,7 +57,16 @@
         "status": "ready",
         "hf_repo": "Salesforce/Llama-xLAM-2-8b-fc-r",
         "hf_gguf_repo": "Salesforce/Llama-xLAM-2-8b-fc-r-gguf",
-        "ollama_pull": "hf.co/Salesforce/Llama-xLAM-2-8b-fc-r-gguf:latest"
+        "ollama_pull": "hf.co/Salesforce/Llama-xLAM-2-8b-fc-r-gguf:latest",
+        "hf_gguf_revision": "f8a7dc29c8acc01da5e46f77c081538a8effb4a4",
+        "llamacpp_model_id": "Llama-xLAM-2-8B-fc-r-Q4_K_M",
+        "hf_gguf_files": [
+          {
+            "path": "Llama-xLAM-2-8B-fc-r-Q4_K_M.gguf",
+            "sha256": "eb10b40d36c80e81a66f80464a2b009f481c4cc5b1926ed36693239fa62dd7e9",
+            "size_bytes": 4920736992
+          }
+        ]
       }
     },
     {
@@ -73,7 +82,16 @@
         "status": "ready",
         "hf_repo": "Team-ACE/ToolACE-8B",
         "hf_gguf_repo": "Nekuromento/ToolACE-8B-Q8_0-GGUF",
-        "ollama_pull": "hf.co/Nekuromento/ToolACE-8B-Q8_0-GGUF:latest"
+        "ollama_pull": "hf.co/Nekuromento/ToolACE-8B-Q8_0-GGUF:latest",
+        "hf_gguf_revision": "597172819e3d0fa0b93f7a2d5dadd121515c878c",
+        "llamacpp_model_id": "toolace-8b-q8_0",
+        "hf_gguf_files": [
+          {
+            "path": "toolace-8b-q8_0.gguf",
+            "sha256": "782475c645794b9796f824ae53f448f868d0d5a806b10bfe19aac1f2f66327ba",
+            "size_bytes": 8540771776
+          }
+        ]
       }
     },
     {
@@ -194,7 +212,16 @@
         "status": "ready",
         "hf_repo": "Salesforce/xLAM-2-3b-fc-r",
         "hf_gguf_repo": "Salesforce/xLAM-2-3b-fc-r-gguf",
-        "ollama_pull": "hf.co/Salesforce/xLAM-2-3b-fc-r-gguf:latest"
+        "ollama_pull": "hf.co/Salesforce/xLAM-2-3b-fc-r-gguf:latest",
+        "hf_gguf_revision": "a40e82c22c3f2b40410186d56c76e3005a1d4813",
+        "llamacpp_model_id": "xLAM-2-3B-fc-r-Q4_K_M",
+        "hf_gguf_files": [
+          {
+            "path": "xLAM-2-3B-fc-r-Q4_K_M.gguf",
+            "sha256": "bd1a0480eadf5eddced7159e4b7aa68cc3cb47715d7410c99d3b4c485e47ae43",
+            "size_bytes": 1929902656
+          }
+        ]
       }
     },
     {
@@ -255,7 +282,16 @@
         "status": "ready",
         "hf_repo": "Salesforce/xLAM-2-1b-fc-r",
         "hf_gguf_repo": "Salesforce/xLAM-2-1b-fc-r-gguf",
-        "ollama_pull": "hf.co/Salesforce/xLAM-2-1b-fc-r-gguf:latest"
+        "ollama_pull": "hf.co/Salesforce/xLAM-2-1b-fc-r-gguf:latest",
+        "hf_gguf_revision": "5c28181eb7be2575173dc18e54e09e3efaf2ed25",
+        "llamacpp_model_id": "xLAM-2-1B-fc-r-Q4_K_M",
+        "hf_gguf_files": [
+          {
+            "path": "xLAM-2-1B-fc-r-Q4_K_M.gguf",
+            "sha256": "61eeb070aaae78ff1cbb16fecd14e35a624d792cb3592a6116a82dba92285aa3",
+            "size_bytes": 986048192
+          }
+        ]
       }
     },
     {
@@ -390,7 +426,16 @@
         "status": "ready",
         "hf_repo": "google/gemma-4-12b-it",
         "hf_gguf_repo": "unsloth/gemma-4-12b-it-GGUF",
-        "ollama_pull": "gemma4:12b"
+        "ollama_pull": "gemma4:12b",
+        "hf_gguf_revision": "fc034cfff751157913579611efad8462ac1be606",
+        "llamacpp_model_id": "gemma-4-12b-it-Q4_K_M",
+        "hf_gguf_files": [
+          {
+            "path": "gemma-4-12b-it-Q4_K_M.gguf",
+            "sha256": "0a270ec9fe6b34f4a0d33992b6135117b484ebc4766ab76b51d4ae8c457e4c42",
+            "size_bytes": 7121861440
+          }
+        ]
       }
     },
     {
@@ -414,11 +459,22 @@
       "parameter_count": "8000000000",
       "quantization": "Q4_K_M",
       "context_limit": 131072,
-      "notes": "Discovered live on 192.168.1.2. Already tracked in the runtime registry as OLLAMA_GEMMA4_E4B and OLLAMA_DEFAULT_MODEL (ensemble/app/constants/config.py). Upstream HF org/repo for this MatFormer-style 'e4b' cut is unconfirmed. Imported into the live eval model registry via `ztd eval models import --all` (digest ea50dfc88b9b306c93decf0403ef4b3d2b89c2ecc6d1ca20b3879e49ba15b0ca).",
+      "notes": "Discovered live on 192.168.1.2. Already tracked in the runtime registry as OLLAMA_GEMMA4_E4B and OLLAMA_DEFAULT_MODEL (ensemble/app/constants/config.py). Upstream is google/gemma-4-E4B-it; the llama.cpp staging pin is unsloth's Q4_K_M GGUF of it. Imported into the live eval model registry via `ztd eval models import --all` (digest ea50dfc88b9b306c93decf0403ef4b3d2b89c2ecc6d1ca20b3879e49ba15b0ca).",
       "staging": {
         "method": "ollama_library_pull",
         "status": "ready",
-        "ollama_pull": "gemma4:e4b"
+        "hf_repo": "google/gemma-4-E4B-it",
+        "hf_gguf_repo": "unsloth/gemma-4-E4B-it-GGUF",
+        "ollama_pull": "gemma4:e4b",
+        "hf_gguf_revision": "bfc15c382204943c3a8fff0c750b94ae2364d7a3",
+        "llamacpp_model_id": "gemma-4-E4B-it-Q4_K_M",
+        "hf_gguf_files": [
+          {
+            "path": "gemma-4-E4B-it-Q4_K_M.gguf",
+            "sha256": "85a896a047553e842f25297ee5b031d64ff30147d9c4af17b1e4b394cd1fab87",
+            "size_bytes": 4977171584
+          }
+        ]
       }
     },
     {
@@ -434,7 +490,16 @@
         "status": "ready",
         "hf_repo": "ibm-granite/granite-4.2-8b",
         "hf_gguf_repo": "ibm-granite/granite-4.2-8b-GGUF",
-        "ollama_pull": "granite4.2:8b"
+        "ollama_pull": "granite4.2:8b",
+        "hf_gguf_revision": "93f3f6a8938ee922b784cf4e5b4203cd3428df8f",
+        "llamacpp_model_id": "granite-4.2-8b-Q4_K_M",
+        "hf_gguf_files": [
+          {
+            "path": "granite-4.2-8b-Q4_K_M.gguf",
+            "sha256": "16a9369d0805f80b7377d25d87f937a90c05dc04ad79173a52001e42c9aab311",
+            "size_bytes": 5347917952
+          }
+        ]
       }
     },
     {
@@ -450,7 +515,16 @@
         "status": "ready",
         "hf_repo": "ibm-granite/granite-4.2-3b",
         "hf_gguf_repo": "ibm-granite/granite-4.2-3b-GGUF",
-        "ollama_pull": "granite4.2:3b"
+        "ollama_pull": "granite4.2:3b",
+        "hf_gguf_revision": "c40945d71cd90f249a56985e8155551a9188dc30",
+        "llamacpp_model_id": "granite-4.2-3b-Q4_K_M",
+        "hf_gguf_files": [
+          {
+            "path": "granite-4.2-3b-Q4_K_M.gguf",
+            "sha256": "e0406663965846ae22a403456eb826ccce5f450840491f71952f18a7cb78e7d5",
+            "size_bytes": 2244011552
+          }
+        ]
       }
     },
     {
@@ -465,7 +539,16 @@
         "method": "ollama_library_pull",
         "status": "ready",
         "hf_gguf_repo": "unsloth/Qwen3.5-9B-GGUF",
-        "ollama_pull": "qwen3.5:9b"
+        "ollama_pull": "qwen3.5:9b",
+        "hf_gguf_revision": "3885219b6810b007914f3a7950a8d1b469d598a5",
+        "llamacpp_model_id": "Qwen3.5-9B-Q4_K_M",
+        "hf_gguf_files": [
+          {
+            "path": "Qwen3.5-9B-Q4_K_M.gguf",
+            "sha256": "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8",
+            "size_bytes": 5680522464
+          }
+        ]
       }
     },
     {
@@ -480,7 +563,16 @@
         "method": "ollama_library_pull",
         "status": "ready",
         "hf_gguf_repo": "unsloth/Qwen3.5-4B-GGUF",
-        "ollama_pull": "qwen3.5:4b"
+        "ollama_pull": "qwen3.5:4b",
+        "hf_gguf_revision": "e87f176479d0855a907a41277aca2f8ee7a09523",
+        "llamacpp_model_id": "Qwen3.5-4B-Q4_K_M",
+        "hf_gguf_files": [
+          {
+            "path": "Qwen3.5-4B-Q4_K_M.gguf",
+            "sha256": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4",
+            "size_bytes": 2740937888
+          }
+        ]
       }
     },
     {
@@ -495,7 +587,16 @@
         "method": "ollama_library_pull",
         "status": "ready",
         "hf_gguf_repo": "unsloth/Qwen3.5-2B-GGUF",
-        "ollama_pull": "qwen3.5:2b"
+        "ollama_pull": "qwen3.5:2b",
+        "hf_gguf_revision": "f6d5376be1edb4d416d56da11e5397a961aca8ae",
+        "llamacpp_model_id": "Qwen3.5-2B-Q4_K_M",
+        "hf_gguf_files": [
+          {
+            "path": "Qwen3.5-2B-Q4_K_M.gguf",
+            "sha256": "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
+            "size_bytes": 1280835840
+          }
+        ]
       }
     },
     {
@@ -510,7 +611,16 @@
         "method": "ollama_library_pull",
         "status": "ready",
         "hf_gguf_repo": "unsloth/Qwen3.5-0.8B-GGUF",
-        "ollama_pull": "qwen3.5:0.8b"
+        "ollama_pull": "qwen3.5:0.8b",
+        "hf_gguf_revision": "6ab461498e2023f6e3c1baea90a8f0fe38ab64d0",
+        "llamacpp_model_id": "Qwen3.5-0.8B-Q4_K_M",
+        "hf_gguf_files": [
+          {
+            "path": "Qwen3.5-0.8B-Q4_K_M.gguf",
+            "sha256": "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517",
+            "size_bytes": 532517120
+          }
+        ]
       }
     },
     {
@@ -526,7 +636,16 @@
         "status": "ready",
         "hf_repo": "zai-org/GLM-4-9B-0414",
         "hf_gguf_repo": "unsloth/GLM-4-9B-0414-GGUF",
-        "ollama_pull": "milkey/GLM-4-9B-0414:Q4_K_M"
+        "ollama_pull": "milkey/GLM-4-9B-0414:Q4_K_M",
+        "hf_gguf_revision": "40a17a0c8f24664ddd851dafd03935553c25a57e",
+        "llamacpp_model_id": "GLM-4-9B-0414-Q4_K_M",
+        "hf_gguf_files": [
+          {
+            "path": "GLM-4-9B-0414-Q4_K_M.gguf",
+            "sha256": "8027e1089273e8817b2df0d91c9aa17c5ea467246dcdacac34989f8919fe6540",
+            "size_bytes": 6166574944
+          }
+        ]
       }
     },
     {
@@ -541,7 +660,16 @@
         "method": "ollama_hf_pull",
         "status": "ready",
         "hf_gguf_repo": "unsloth/GLM-4.7-Flash-GGUF",
-        "ollama_pull": "huggingface.co/unsloth/GLM-4.7-Flash-GGUF:Q4_K_M"
+        "ollama_pull": "huggingface.co/unsloth/GLM-4.7-Flash-GGUF:Q4_K_M",
+        "hf_gguf_revision": "0d32489ecb9db6d2a4fc93bd27ef01519f95474d",
+        "llamacpp_model_id": "GLM-4.7-Flash-Q4_K_M",
+        "hf_gguf_files": [
+          {
+            "path": "GLM-4.7-Flash-Q4_K_M.gguf",
+            "sha256": "29837ed2c0fc5f51981adf8ac8083fcf80743c598381f13e9f06cbad0498b174",
+            "size_bytes": 18312339808
+          }
+        ]
       }
     },
     {
@@ -1138,7 +1266,16 @@
         "ollama_pull": "hf.co/XHToken/Spark-X2.6-4B-GGUF:Q4_K_M",
         "hf_gguf_repo": "XHToken/Spark-X2.6-4B-GGUF",
         "hf_repo": "XHToken/Spark-X2.6-4B",
-        "hf_gguf_file": "Spark-X2.6-4B-Q4_K_M.gguf"
+        "hf_gguf_file": "Spark-X2.6-4B-Q4_K_M.gguf",
+        "hf_gguf_revision": "9d716770ac7477776de5f891f70cdf98b003a5cd",
+        "llamacpp_model_id": "Spark-X2.6-4B-Q4_K_M",
+        "hf_gguf_files": [
+          {
+            "path": "Spark-X2.6-4B-Q4_K_M.gguf",
+            "sha256": "91cb2811aebb47ac916aa619d27d4cdd7f4143106b7917accb8ead4cd7f5cbd9",
+            "size_bytes": 3543441312
+          }
+        ]
       }
     },
     {
@@ -1155,7 +1292,16 @@
         "ollama_pull": "hf.co/LiquidAI/LFM2.5-1.2B-Instruct-GGUF:Q4_K_M",
         "hf_gguf_repo": "LiquidAI/LFM2.5-1.2B-Instruct-GGUF",
         "hf_repo": "LiquidAI/LFM2.5-1.2B-Instruct",
-        "hf_gguf_file": "LFM2.5-1.2B-Instruct-Q4_K_M.gguf"
+        "hf_gguf_file": "LFM2.5-1.2B-Instruct-Q4_K_M.gguf",
+        "hf_gguf_revision": "8ed288026e23958ad9dfa92d53ed773a8eee7125",
+        "llamacpp_model_id": "LFM2.5-1.2B-Instruct-Q4_K_M",
+        "hf_gguf_files": [
+          {
+            "path": "LFM2.5-1.2B-Instruct-Q4_K_M.gguf",
+            "sha256": "b1b3de114215d9507409a662a501a631095a479a419584e8a2ded6304b19b4f5",
+            "size_bytes": 730895168
+          }
+        ]
       }
     },
     {
@@ -1172,7 +1318,16 @@
         "ollama_pull": "hf.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB:Q4_K_M",
         "hf_gguf_repo": "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-4GB",
         "hf_repo": "nvidia/NVIDIA-Nemotron-3.5-Bolt-E4B-BF16",
-        "hf_gguf_file": "Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf"
+        "hf_gguf_file": "Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf",
+        "hf_gguf_revision": "0e5d71fc20036486786f71befa103d23a97b79b1",
+        "llamacpp_model_id": "Nemotron-3.5-Bolt-E4B-Q4_K_M",
+        "hf_gguf_files": [
+          {
+            "path": "Nemotron-3.5-Bolt-E4B-Q4_K_M.gguf",
+            "sha256": "c8af2b8aea10a690a1d9491db744a9446660173cb38fc489612b556615a69612",
+            "size_bytes": 6180446208
+          }
+        ]
       }
     }
   ]

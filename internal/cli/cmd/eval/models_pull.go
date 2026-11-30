@@ -45,14 +45,20 @@ func modelsPullCmd(deps nativeEvalDeps) *cobra.Command {
 	var timeout time.Duration
 	var dryRun bool
 	var formations bool
+	var localProvider string
 	var selector ModelSelector
 	cmd := &cobra.Command{
 		Use:   "pull <selector>",
 		Short: "Pull models onto the inference provider through the governed Inference Operator",
-		Long: `Pull models through the governed Inference Operator and apply their canonical aliases.
+		Long: `Pull models through the governed Inference Operator.
 
-Pull metadata comes from eval/model-pull-catalog.json. With --formations the
-sovereign ExecutionTopologies served tags are pulled instead.
+Pull metadata comes from eval/model-pull-catalog.json. On an Ollama Inference
+Operator each model is pulled by tag and given its canonical alias. On a managed
+llama.cpp runtime (--inference-llamacpp-managed) each model's pinned GGUF files
+are staged from Hugging Face into the model root under its llamacpp_model_id,
+verified against their pinned SHA-256 digests; entries without a pin are
+skipped. With --formations the sovereign ExecutionTopologies served tags are
+pulled instead (Ollama only; llama.cpp skips them).
 
 Examples:
   ztd eval models pull qwen3:4b
@@ -82,11 +88,16 @@ Examples:
 					variantIDs = append(variantIDs, variant.GetVariantId())
 				}
 			}
-			env, err := resolveGovernedModelMaintenance(cmd, deps, nil)
+			classes, err := maintenanceProviderClasses(localProvider, nil)
 			if err != nil {
 				return fmt.Errorf("evaluation: models pull: %w", err)
 			}
-			if err := evaluation.RequireOllamaInferenceOperator(env.operators, env.Maintenance.TargetOperatorSessionID); err != nil {
+			env, err := resolveGovernedModelMaintenance(cmd, deps, classes)
+			if err != nil {
+				return fmt.Errorf("evaluation: models pull: %w", err)
+			}
+			provider, err := evaluation.ModelPullProvider(env.operators, env.Maintenance.TargetOperatorSessionID)
+			if err != nil {
 				return fmt.Errorf("evaluation: models pull: %w", err)
 			}
 			req := evaluation.ModelPullRequest{
@@ -96,6 +107,7 @@ Examples:
 				DryRun:             dryRun,
 				Dispatcher:         env.ModelDispatcher,
 				InferenceSessionID: env.Maintenance.TargetOperatorSessionID,
+				Provider:           provider,
 				NewID:              env.Maintenance.NewID,
 				CaseID:             "eval-models-pull",
 				Progress: func(event evaluation.ModelPullEvent) {
@@ -107,7 +119,7 @@ Examples:
 						target = event.VariantID
 					}
 					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s %s: %s", target, event.Action, event.Status)
-					showDetail := event.Action != evaluation.ModelPullActionPull || event.Status == evaluation.ModelPullStatusFailed
+					showDetail := (event.Action != evaluation.ModelPullActionPull && event.Action != evaluation.ModelPullActionStage) || event.Status == evaluation.ModelPullStatusFailed
 					if strings.TrimSpace(event.Detail) != "" && showDetail {
 						_, _ = fmt.Fprintf(cmd.OutOrStdout(), " (%s)", event.Detail)
 					}
@@ -153,6 +165,7 @@ Examples:
 	cmd.Flags().DurationVar(&timeout, "timeout", constants.ModelPullDefaultTimeout, "Maximum time to wait for each pull")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Print the pull plan without pulling")
 	cmd.Flags().BoolVar(&formations, "formations", false, "Pull the sovereign ExecutionTopologies served tags")
+	cmd.Flags().StringVar(&localProvider, "provider", "", modelProviderFlagUsage)
 	selector.bindFlags(cmd)
 	return cmd
 }

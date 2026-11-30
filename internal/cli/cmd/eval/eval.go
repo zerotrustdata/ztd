@@ -148,13 +148,18 @@ func evalCmdWithConfig(deps nativeEvalDeps) *cobra.Command {
 		modelsEvalCmd(deps),
 		campaignsEvalCmd(deps),
 		runsEvalCmd(deps),
+		missionsEvalCmd(deps),
 		shared.DeclareNoCLIRenewal(suitesEvalCmd(deps)),
 		rolloutEvalCmd(deps),
+		jobsEvalCmd(deps),
 		shared.DeclareNoCLIRenewal(formationsEvalCmd(deps)),
 		gatesEvalCmd(deps),
 		conformanceEvalCmd(deps),
 		jsonLeaf(backupEvalCmd(deps)),
 		jsonLeaf(restoreEvalCmd(deps)),
+		jsonLeaf(exportEvalCmd(deps)),
+		jsonLeaf(importEvalCmd(deps)),
+		jsonLeaf(shared.DeclareNoCLIRenewal(queryEvalCmd(deps))),
 	)
 	return cmd
 }

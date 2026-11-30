@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/llamacpp"
 	commonv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/common/v1"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
@@ -37,6 +38,26 @@ func PayloadMayBeEmpty(actionType constants.ActionType) bool {
 // closed with ErrTxPayloadDecoderMissing; unknown action types must be
 // rejected by the caller before reaching this function.
 func DecodePayloadForAction(actionType constants.ActionType, payload []byte) (proto.Message, error) {
+	msg, err := payloadMessageForAction(actionType)
+	if err != nil {
+		return nil, err
+	}
+	if err := proto.Unmarshal(payload, msg); err != nil {
+		return nil, err
+	}
+	if request, ok := msg.(*operatorv1.LlamaCppModelStageRequested); ok {
+		// A stage fetches content by digest; an unpinned request never
+		// reaches L4 checks or the handler.
+		if err := llamacpp.ValidateStageRequest(request); err != nil {
+			return nil, fmt.Errorf("%w: %w", constants.ErrTxPayloadDecodeFailed, err)
+		}
+	}
+	return msg, nil
+}
+
+// payloadMessageForAction returns an empty instance of the typed message the
+// action carries. Missing decoders fail closed with ErrTxPayloadDecoderMissing.
+func payloadMessageForAction(actionType constants.ActionType) (proto.Message, error) {
 	var msg proto.Message
 	switch actionType {
 	case constants.ActionTypeExecuteBash:
@@ -69,6 +90,8 @@ func DecodePayloadForAction(actionType constants.ActionType, payload []byte) (pr
 		msg = &operatorv1.OllamaModelPullRequested{}
 	case constants.ActionTypeOllamaModelCopy:
 		msg = &operatorv1.OllamaModelCopyRequested{}
+	case constants.ActionTypeLlamaCppModelStage:
+		msg = &operatorv1.LlamaCppModelStageRequested{}
 	case constants.ActionTypeFetchLogs:
 		msg = &operatorv1.FetchLogsRequested{}
 	case constants.ActionTypeFetchHistory:
@@ -123,9 +146,6 @@ func DecodePayloadForAction(actionType constants.ActionType, payload []byte) (pr
 
 	default:
 		return nil, fmt.Errorf("%w: %q", constants.ErrTxPayloadDecoderMissing, actionType)
-	}
-	if err := proto.Unmarshal(payload, msg); err != nil {
-		return nil, err
 	}
 	return msg, nil
 }

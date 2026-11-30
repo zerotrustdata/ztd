@@ -176,8 +176,11 @@ func isLoopbackHost(host string) bool {
 	}
 }
 
-// ResolvePublicMirrorOrigin returns the public mirror read origin based on explicit
-// override, test override, active gateway endpoint, or default loopback.
+// ResolvePublicMirrorOrigin returns the feed read origin based on explicit
+// override, test override, or active gateway endpoint. A remote Gateway is read
+// through its public mirror listener; a local one through its evaluation
+// explorer listener, which serves the feed whether or not the public mirror
+// runs.
 func ResolvePublicMirrorOrigin(cfg *config.Config, mirrorOriginOverride string) (string, error) {
 	if trimmed := strings.TrimSpace(mirrorOriginOverride); trimmed != "" {
 		trimmed = strings.TrimRight(trimmed, "/")
@@ -199,19 +202,21 @@ func ResolvePublicMirrorOrigin(cfg *config.Config, mirrorOriginOverride string) 
 			}
 		}
 	}
-	return fmt.Sprintf("http://127.0.0.1:%d", constants.PublicSpectatorPublicPort), nil
+	return publicMirrorOrigin(), nil
 }
 
-// PublicMirrorOrigin overrides the default public mirror origin in tests.
+// PublicMirrorOrigin overrides the default feed read origin in tests.
 var PublicMirrorOrigin string
 
 // publicMirrorOrigin is the single origin every mirror read and the publisher
-// status resolve: the override, or the Gateway's default loopback listener.
+// status resolve: the override, or the local Gateway's evaluation explorer
+// listener, which serves the feed's read routes with or without the public
+// mirror.
 func publicMirrorOrigin() string {
 	if PublicMirrorOrigin != "" {
 		return PublicMirrorOrigin
 	}
-	return fmt.Sprintf("http://127.0.0.1:%d", constants.PublicSpectatorPublicPort)
+	return fmt.Sprintf("http://127.0.0.1:%d", constants.EvalExplorerDefaultPort)
 }
 
 // gatewayHealthCheck overrides isGatewayHealthy in tests.
@@ -402,7 +407,7 @@ func waitForPublicMirrorRetry(ctx context.Context, retryAfter string) error {
 
 func NewCampaignFeedExporter(cmd context.Context, fileSvc fs.RuntimeFileService, cfg *config.Config) (evaluation.CampaignFeedExporter, error) {
 	if !isConfiguredGatewayHealthy(fileSvc, cfg) {
-		return nil, fmt.Errorf("campaign publication: start ztd-gateway with --public-spectator: %w", constants.ErrGatewayUnhealthy)
+		return nil, fmt.Errorf("campaign publication: start ztd-gateway with --eval-explorer: %w", constants.ErrGatewayUnhealthy)
 	}
 	client, err := campaignPublicationAPIClientFactory(fileSvc, cfg)
 	if err != nil {
@@ -560,7 +565,7 @@ func (p *remoteGatewayCampaignProofPublisher) FlushProofCatalog(ctx context.Cont
 
 func NewCampaignProofPublisher(cmd context.Context, fileSvc fs.RuntimeFileService, cfg *config.Config) (evaluation.CampaignProofPublisher, error) {
 	if !isConfiguredGatewayHealthy(fileSvc, cfg) {
-		return nil, fmt.Errorf("campaign publication: start ztd-gateway with --public-spectator: %w", constants.ErrGatewayUnhealthy)
+		return nil, fmt.Errorf("campaign publication: start ztd-gateway with --eval-explorer: %w", constants.ErrGatewayUnhealthy)
 	}
 	client, err := campaignPublicationAPIClientFactory(fileSvc, cfg)
 	if err != nil {

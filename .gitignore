@@ -63,10 +63,13 @@ coverage.txt
 # coverage.out, coverage_filtered.out
 *.out
 
+*/__pycache__
+
 # --- Runtime state ---
 # .ztd/ runtime roots and .ztd-test-tmp/ at any depth.
 .ztd*
 /data/
+datasets/
 /db/
 *.db
 *.sqlite
@@ -129,7 +132,8 @@ npm-debug.log*
 # `ztd compliance release prepare` work dir.
 /release-evidence/
 # `ztd eval backup` snapshots.
-/eval/backups/
+eval/backup*/
+eval/exports/*
 # `ztd eval` workspaces
 workspaces/
 # Wrangler's local state and account cache, written to the cwd of any wrangler run

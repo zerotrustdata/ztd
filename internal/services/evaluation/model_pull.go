@@ -17,7 +17,9 @@ import (
 )
 
 // ModelPullRequest stages models on the provider through the governed Inference
-// Operator session.
+// Operator session. Provider is the session's local provider class
+// (ModelPullProvider): ollama pulls and aliases tags; llamacpp stages pinned
+// GGUF files.
 type ModelPullRequest struct {
 	CatalogPath        string
 	Timeout            time.Duration
@@ -26,6 +28,7 @@ type ModelPullRequest struct {
 	Progress           func(ModelPullEvent)
 	Dispatcher         OllamaModelCommandDispatcher
 	InferenceSessionID string
+	Provider           string
 	NewID              func(string) string
 	CaseID             string
 }
@@ -33,12 +36,17 @@ type ModelPullRequest struct {
 // ModelPull* event actions and statuses.
 const (
 	ModelPullActionPull    = "pull"
+	ModelPullActionStage   = "stage"
 	ModelPullActionAlias   = "alias"
 	ModelPullActionSkip    = "skip"
 	ModelPullStatusStart   = "starting"
 	ModelPullStatusSuccess = "success"
 	ModelPullStatusFailed  = "failed"
 )
+
+// ModelPullSkipNoLlamaCppPin is the skip reason for an entry a llama.cpp
+// runtime cannot stage: it pins no GGUF commit, files, and model ID.
+const ModelPullSkipNoLlamaCppPin = "no pinned GGUF for llama.cpp staging"
 
 // ModelPullEvent reports one pull, alias, or skip step for one catalog entry as
 // it happens.
@@ -77,6 +85,9 @@ type ModelPullFailure struct {
 func validateModelPullRequest(req ModelPullRequest) error {
 	if req.Dispatcher == nil || req.InferenceSessionID == "" || req.NewID == nil {
 		return fmt.Errorf("evaluation: pull models: governed inference session and dispatcher: %w", constants.ErrMissingRequiredField)
+	}
+	if req.Provider != constants.InferenceProviderOllama && req.Provider != constants.InferenceProviderLlamaCpp {
+		return fmt.Errorf("evaluation: pull models: provider %q: %w", req.Provider, constants.ErrInferenceProviderInvalid)
 	}
 	if _, err := pullTimeoutSeconds(req.Timeout); err != nil {
 		return fmt.Errorf("evaluation: pull models: %w", err)
@@ -118,6 +129,12 @@ func pullModels(ctx context.Context, req ModelPullRequest, entries []ModelPullEn
 		NewID:                   req.NewID,
 	}
 	result := &ModelPullResult{}
+	if req.Provider == constants.InferenceProviderLlamaCpp {
+		for _, entry := range entries {
+			stageModelEntryOrSkip(ctx, req, maintenance, entry, result)
+		}
+		return result
+	}
 	for _, entry := range entries {
 		switch entry.Staging.Method {
 		case "ollama_hf_pull", "ollama_library_pull":
@@ -151,6 +168,30 @@ func pullModels(ctx context.Context, req ModelPullRequest, entries []ModelPullEn
 		}
 	}
 	return result
+}
+
+// stageModelEntryOrSkip stages one pinned entry on a llama.cpp runtime, or
+// skips it when it carries no pin. The staged model ID is the served name, so
+// no alias follows.
+func stageModelEntryOrSkip(ctx context.Context, req ModelPullRequest, maintenance OllamaModelMaintenanceContext, entry ModelPullEntry, result *ModelPullResult) {
+	if !entry.Staging.LlamaCppPinned() {
+		skipModelPullEntry(req, entry, ModelPullSkipNoLlamaCppPin, result)
+		return
+	}
+	modelID := entry.Staging.LlamaCppModelID
+	emitModelPullEvent(req, ModelPullEvent{VariantID: entry.VariantID, ServedModelTag: entry.ServedModelTag, Action: ModelPullActionStage, Status: ModelPullStatusStart, Detail: modelID})
+	if req.DryRun {
+		result.Skipped = append(result.Skipped, ModelPullSkip{VariantID: entry.VariantID, ServedModelTag: entry.ServedModelTag, Reason: "dry-run"})
+		return
+	}
+	if err := StageLlamaCppModel(ctx, req.Dispatcher, maintenance, entry); err != nil {
+		err = fmt.Errorf("stage %s: %w", modelID, err)
+		result.Failed = append(result.Failed, ModelPullFailure{VariantID: entry.VariantID, ServedModelTag: entry.ServedModelTag, Err: err.Error(), Cause: err})
+		emitModelPullEvent(req, ModelPullEvent{VariantID: entry.VariantID, ServedModelTag: entry.ServedModelTag, Action: ModelPullActionStage, Status: ModelPullStatusFailed, Detail: err.Error()})
+		return
+	}
+	result.Pulled = append(result.Pulled, modelID)
+	emitModelPullEvent(req, ModelPullEvent{VariantID: entry.VariantID, ServedModelTag: entry.ServedModelTag, Action: ModelPullActionStage, Status: ModelPullStatusSuccess, Detail: modelID})
 }
 
 func skipModelPullEntry(req ModelPullRequest, entry ModelPullEntry, reason string, result *ModelPullResult) {

@@ -169,7 +169,7 @@ describe('pointer changes', () => {
 
     expect(count(fetchImpl, '/runtime.json')).toBe(1);
     expect(evalStore.getState().connection).toBe('offline');
-    expect(evalStore.getState().feedStatus?.message).toBe('The public mirror is unreachable. Last accepted data remains visible.');
+    expect(evalStore.getState().feedStatus?.message).toBe('The evaluation feed is unreachable. Last accepted data remains visible.');
     expect(evalStore.getState().observedSequence).toBe(100);
 
     failing = false;

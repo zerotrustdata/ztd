@@ -21,12 +21,13 @@ import (
 // lifecycle projections to the Gateway mirror. cfg is the command's loaded
 // config, so the Gateway client unseals the CLI identity under its master key.
 func NewCampaignPublicationCoordinator(cmd *cobra.Command, fileSvc fs.RuntimeFileService, cfg *config.Config) (*evaluation.CampaignPublicationCoordinator, error) {
-	return NewCampaignPublicationCoordinatorWithMirrorOrigin(cmd, fileSvc, cfg, "")
+	return NewCampaignPublicationCoordinatorWithMirrorOrigin(cmd, fileSvc, evaluation.NewStore(fileSvc), cfg, "")
 }
 
 // NewCampaignPublicationCoordinatorWithMirrorOrigin wires the host-side publication
-// of run lifecycle projections using an explicit or auto-derived public mirror origin.
-func NewCampaignPublicationCoordinatorWithMirrorOrigin(cmd *cobra.Command, fileSvc fs.RuntimeFileService, cfg *config.Config, mirrorOrigin string) (*evaluation.CampaignPublicationCoordinator, error) {
+// of run lifecycle projections from store using an explicit or auto-derived
+// public mirror origin.
+func NewCampaignPublicationCoordinatorWithMirrorOrigin(cmd *cobra.Command, fileSvc fs.RuntimeFileService, store *evaluation.Store, cfg *config.Config, mirrorOrigin string) (*evaluation.CampaignPublicationCoordinator, error) {
 	exporter, err := gwremote.NewCampaignFeedExporter(shared.CommandContext(cmd), fileSvc, cfg)
 	if err != nil {
 		return nil, err
@@ -52,7 +53,7 @@ func NewCampaignPublicationCoordinatorWithMirrorOrigin(cmd *cobra.Command, fileS
 		return nil, err
 	}
 	coordinator := evaluation.NewCampaignPublicationCoordinator(
-		evaluation.NewStore(fileSvc),
+		store,
 		fileSvc,
 		publicationState,
 		exporter,

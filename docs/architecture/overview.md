@@ -3,8 +3,8 @@ doc_id: overview
 title: Platform Architecture Overview
 audience: maintainers and coding agents
 status: current
-version: v1.11.0
-last_updated: 2026-11-22
+version: v1.11.1
+last_updated: 2026-11-29
 owners:
   - cmd/ztd/
   - internal/cli/
@@ -147,7 +147,7 @@ The platform ships as a single static Go binary (`ztd`) serving multiple operati
 4. **CLI Client (`ztd`)**: Unified command-line interface encompassing command groups: `gw`, `auth`, `consensus`, `mcp`, `operator`, `vault`, `test`, `audit`, `report`, `public`, `swagger`, `tui`, `version`, `compliance`, `eval`, and `autochthon`, plus the top-level `login` and `logout` commands. Flags and defaults resolve via `./ztd <command> --help`.
 5. **Terminal UI (`ztd tui`)**: Interactive terminal interface monitoring Gateway state, connected Operators, session leases, and recent transactions.
 6. **Console**: React and TypeScript Single Page Application embedded into the Gateway binary and served at `/console/` on the Gateway HTTPS origin. It calls Gateway APIs for WebAuthn authentication, human approvals, Operator inventory, and audit telemetry; it does not communicate directly with Operators.
-7. **Evaluation Explorer**: Evaluation campaign interface served by the Gateway's loopback Explorer listener (`127.0.0.1:5173` by default when `--public-spectator` is enabled, which is the default). It is an auxiliary surface, not a separate standalone platform service. `ztd autochthon` is a separate Gateway-less foreground observer subsystem rather than an Operator mode (see [Autochthon Subsystem](operator.md#autochthon-subsystem)).
+7. **Evaluation Explorer**: Evaluation campaign interface served by the Gateway's loopback Explorer listener (`127.0.0.1:5173` by default when `--eval-explorer` is enabled, which is the default). That listener also serves the feed's anonymous read routes, so the Explorer does not depend on the public mirror. It is an auxiliary surface, not a separate standalone platform service. `ztd autochthon` is a separate Gateway-less foreground observer subsystem rather than an Operator mode (see [Autochthon Subsystem](operator.md#autochthon-subsystem)).
 
 ### The Five-Layer Governance Pipeline
 
@@ -228,7 +228,7 @@ A single host can run multiple Operator processes concurrently. Each Operator is
 | Capability | Startup Flag | Core Responsibility | Boundary Constraints |
 | :--- | :--- | :--- | :--- |
 | **`data`** | Default, `--capabilities data` | Governed tool execution, local shell commands, filesystem operations | Primary PEP for tool execution. Discovered for general command dispatch. |
-| **`inference`** | `--capabilities inference` | Governed LLM inference across one local provider (`ollama` or `llamacpp`) and configured hosted classes (`gemini`, `anthropic`, `openai`), model registry sync, and Ollama model maintenance (`OLLAMA_MODEL_PULL`, `OLLAMA_MODEL_COPY`) | Serves model queries and caller-retried transient failures; untargeted Data Operator discovery excludes inference-only Operators, while direct targeting permits generic command execution (`INV-OP-CAP-01`). |
+| **`inference`** | `--capabilities inference` | Governed LLM inference across one local provider (`ollama` or `llamacpp`) and configured hosted classes (`gemini`, `anthropic`, `openai`), model registry sync, and Ollama model maintenance (`OLLAMA_MODEL_PULL`, `OLLAMA_MODEL_COPY`) and managed llama.cpp model staging (`LLAMACPP_MODEL_STAGE`) | Serves model queries and caller-retried transient failures; untargeted Data Operator discovery excludes inference-only Operators, while direct targeting permits generic command execution (`INV-OP-CAP-01`). |
 | **`provenance`** | `--capabilities provenance --model-storage-root <path>` (`--model-storage-format ollama\|llamacpp`) | Storage-side model weight attestation and SHA-256 manifest hashing | Read-only witness. Arbitrary command execution is rejected by `ValidateWitnessCommand`. Hosted inference records `HOSTED_PROVIDER_REPORTED` without requiring a local Provenance Operator. |
 | **`observer`** | `--capabilities observer` (optional `--provider-boundary-observer-id <id>`) | Hardware, temperature, power, and residency telemetry sampling | Read-only witness. Arbitrary command execution is rejected by `ValidateWitnessCommand`. Hosted-only campaigns do not require an Observer Operator. |
 
@@ -241,9 +241,9 @@ The network topology strictly isolates management, application, observation, and
 | **8080 default** | HTTP | Gateway | Public / Token Bootstrap | Plaintext discovery (`/.well-known/ztd/pki/*`), health, bootstrap WebSocket, and redirects to the resolved HTTPS listener |
 | **8443 default** | HTTPS | Gateway | Route-Gated (`RouteAuthNone`, `RouteAuthMTLS`, `RouteAuthWebSession`, `RouteAuthDual`) | Authenticated API, Console SPA, MCP, A2A, WebSocket pub/sub command channels, and governance routes |
 | **8081** | HTTP | Gateway | Loopback Only | Private ingest listener for exporting public spectator mirror feeds |
-| **8082** | HTTP | Public Mirror | Anonymous / Public (loopback by default; `0.0.0.0` with `--public-spectator-allow-container-bind`) | Public spectator mirror serving sanitized feeds, SSE, and content-addressed proofs |
-| **5173 default** | HTTP | Gateway Explorer | Loopback Only (or `0.0.0.0` with `--public-spectator-allow-container-bind`) | Evaluation Explorer SPA when `--public-spectator` is enabled (default `true`) |
-| **11434** | HTTP | Local / Hosted Model Providers | Localhost / Private LAN (local) or Fixed Vendor HTTPS Origins (hosted) | Local model providers (`ollama` via `--inference-ollama-endpoint`, default `ZTD_OLLAMA_ENDPOINT` or `http://127.0.0.1:11434` (`constants.InferenceOllamaDefaultPort`); or `llamacpp` via `--inference-llamacpp-endpoint`) and fixed-origin hosted HTTPS endpoints (`gemini`, `anthropic`, `openai`) when API keys are set |
+| **8082** | HTTP | Public Mirror | Anonymous / Public (loopback by default; `0.0.0.0` with `--public-spectator-allow-container-bind`) | Public spectator mirror serving sanitized feeds, SSE, and content-addressed proofs; bound unless `--public-spectator=false` |
+| **5173 default** | HTTP | Gateway Explorer | Loopback Only (or `0.0.0.0` with `--public-spectator-allow-container-bind`) | Evaluation Explorer SPA and the feed's anonymous read routes when `--eval-explorer` is enabled (default `true`) |
+| **11434 / 11480** | HTTP | Local / Hosted Model Providers | Localhost / Private LAN (local) or Fixed Vendor HTTPS Origins (hosted) | Local model providers (`ollama` via `--inference-ollama-endpoint`, default `ZTD_OLLAMA_ENDPOINT` or `http://127.0.0.1:11434` (`constants.InferenceOllamaDefaultPort`); `llamacpp` via `--inference-llamacpp-endpoint`; or a managed `llama-server` router via `--inference-llamacpp-managed`, default `127.0.0.1:11480` (`constants.InferenceLlamaCppManagedDefaultPort`)) and fixed-origin hosted HTTPS endpoints (`gemini`, `anthropic`, `openai`) when API keys are set |
 
 The Gateway's HTTP and HTTPS values are defaults. After configuration validation, startup checks availability and may bind both listeners at the same higher offset; the selected values are persisted in the launch profile. Auxiliary mirror and Explorer listeners have separate loopback defaults and may be configured independently.
 
@@ -290,8 +290,8 @@ The Gateway operates an SSE streaming infrastructure for live observation:
 
 Observation operates across strict trust tiers:
 1. **Private Observe API**: Authenticated Gateway endpoints serving raw operational telemetry to authorized operators and CLI clients.
-2. **Evaluation Explorer**: Served by the Gateway auxiliary listener, loopback port 5173 by default, providing evaluation campaign views when `--public-spectator` is enabled (default `true`).
-3. **Public Spectator Mirror**: Operates on port 8082 (loopback by default) as a read-only, sanitized mirror. The Gateway exports public-safe event projections over internal port 8081. All credentials, paths, identities, and private payloads are scrubbed prior to export. Full run details are published for the newest `vMAJOR.MINOR.x` release series configured by `--public-spectator-detail-release-series` (default `2`), while older series retain run and model summaries; see [Public Spectator Architecture](public_spectator.md).
+2. **Evaluation Explorer**: Served by the Gateway auxiliary listener, loopback port 5173 by default, providing evaluation campaign views and reading its feed from that listener when `--eval-explorer` is enabled (default `true`).
+3. **Public Spectator Mirror**: Operates on port 8082 (loopback by default) as a read-only, sanitized mirror, bound unless `--public-spectator=false`. The Gateway exports public-safe event projections over internal port 8081. All credentials, paths, identities, and private payloads are scrubbed prior to export. Full run details are published for the newest `vMAJOR.MINOR.x` release series configured by `--public-spectator-detail-release-series` (default `2`), while older series retain run and model summaries; see [Public Spectator Architecture](public_spectator.md).
 
 ### Protocol Contracts and Code Generation
 

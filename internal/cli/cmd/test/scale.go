@@ -403,7 +403,7 @@ func runScale(ctx context.Context, cfg scaleConfig, deps scaleDeps) (err error) 
 			"--cert-mode", certMode,
 			"--posture", "doctrine",
 			"--http-port", httpPort, "--https-port", httpsPort,
-			"--public-spectator=false", "--rate-limit-rps", "0", "--log", "info", "--accept-unrecoverable"); err != nil {
+			"--eval-explorer=false", "--rate-limit-rps", "0", "--log", "info", "--accept-unrecoverable"); err != nil {
 			return fmt.Errorf("gw start: %w", err)
 		}
 		if deps.verifyGateway != nil {

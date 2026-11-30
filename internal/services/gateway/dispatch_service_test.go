@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -31,6 +32,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/response"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
+	inferencedispatch "github.com/zerotrustdata/ztd/internal/services/inference/dispatch"
 	"github.com/zerotrustdata/ztd/internal/services/operatordeploy"
 	"github.com/zerotrustdata/ztd/internal/services/pubsub"
 	commonv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/common/v1"
@@ -1152,6 +1154,10 @@ func TestResultDeadline(t *testing.T) {
 		assert.Equal(t, DispatchTimeout, resultDeadline(constants.ActionTypeExecuteBash, []byte{0xff, 0xff}))
 	})
 
+	t.Run("model inventory waits for the provider request deadline", func(t *testing.T) {
+		assert.Equal(t, inferencedispatch.RequestDeadline, resultDeadline(constants.ActionTypeOllamaModelInventory, nil))
+	})
+
 	t.Run("other actions keep the default", func(t *testing.T) {
 		assert.Equal(t, DispatchTimeout, resultDeadline(constants.ActionTypeFileEdit, commandPayload(t, 86400)))
 	})
@@ -1170,6 +1176,30 @@ func TestResultDeadline(t *testing.T) {
 
 	t.Run("model pull without timeout waits for the pull default", func(t *testing.T) {
 		got := resultDeadline(constants.ActionTypeOllamaModelPull, pullPayload(t, 0))
+		assert.Equal(t, constants.ModelPullDefaultTimeout+DispatchTimeout, got)
+	})
+
+	stagePayload := func(t *testing.T, timeoutSeconds int32) []byte {
+		t.Helper()
+		payload, err := proto.Marshal(&operatorv1.LlamaCppModelStageRequested{
+			ExecutionId:    "exec-stage",
+			ModelId:        "Qwen3.5-4B-Q4_K_M",
+			HfRepo:         "unsloth/Qwen3.5-4B-GGUF",
+			Revision:       strings.Repeat("a1", 20),
+			Files:          []*operatorv1.LlamaCppModelStageFile{{Path: "Qwen3.5-4B-Q4_K_M.gguf", Sha256: strings.Repeat("0f", 32), SizeBytes: 1}},
+			TimeoutSeconds: timeoutSeconds,
+		})
+		require.NoError(t, err)
+		return payload
+	}
+
+	t.Run("llama.cpp model stage waits for its own timeout", func(t *testing.T) {
+		got := resultDeadline(constants.ActionTypeLlamaCppModelStage, stagePayload(t, 3600))
+		assert.Equal(t, time.Hour+DispatchTimeout, got)
+	})
+
+	t.Run("llama.cpp model stage without timeout waits for the pull default", func(t *testing.T) {
+		got := resultDeadline(constants.ActionTypeLlamaCppModelStage, stagePayload(t, 0))
 		assert.Equal(t, constants.ModelPullDefaultTimeout+DispatchTimeout, got)
 	})
 

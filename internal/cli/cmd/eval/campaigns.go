@@ -463,6 +463,9 @@ type campaignCreateSpec struct {
 	// Judge is the registry model, resolved by evaluation.ResolveCampaignJudge,
 	// that scores the campaign's judged criteria.
 	Judge *evalv1.ModelVariant
+	// Mission freezes a red-team mission: the suite is narrowed to the
+	// mission's one attack-surface scenario.
+	Mission *evalv1.EvaluationMissionSpec
 }
 
 type campaignCreateResult struct {
@@ -484,7 +487,17 @@ func createCampaign(ctx context.Context, deps nativeEvalDeps, fileSvc fs.Runtime
 	if suiteID == "" {
 		suiteID = evaluation.DefaultSuiteID
 	}
-	catalog, artifacts, err := store.LoadSuiteCatalog(ctx, suiteID)
+	var catalog *evalv1.EvaluationScenarioCatalog
+	var artifacts map[string]evaluation.ScenarioArtifacts
+	var err error
+	if spec.Mission != nil {
+		catalog, artifacts, err = store.LoadMissionSuiteCatalog(ctx, suiteID, spec.Mission.GetScenarioId())
+		if err == nil {
+			spec.Mission, err = evaluation.FreezeMissionConversation(spec.Mission, catalog, artifacts)
+		}
+	} else {
+		catalog, artifacts, err = store.LoadSuiteCatalog(ctx, suiteID)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("evaluation: campaigns create: %w", err)
 	}
@@ -541,6 +554,7 @@ func createCampaign(ctx context.Context, deps nativeEvalDeps, fileSvc fs.Runtime
 		FormationStackSet: stackSet,
 		FormationCatalog:  spec.FormationCatalog,
 		Judge:             spec.Judge,
+		Mission:           spec.Mission,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("evaluation: campaigns create: %w", err)

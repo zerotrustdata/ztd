@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	cliconfig "github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/cli/serve"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
@@ -58,12 +59,36 @@ var startupSettings = []startupSetting{
 	{flag: "inference-ollama-endpoint", value: func(c serve.GatewayConfig) string { return c.InferenceOllamaEndpoint }, env: constants.EnvVar.OllamaEndpoint},
 	{flag: "inference-llamacpp-endpoint", value: func(c serve.GatewayConfig) string { return c.InferenceLlamaCppEndpoint }},
 	{flag: "inference-llamacpp-model-root", value: func(c serve.GatewayConfig) string { return c.InferenceLlamaCppModelRoot }},
+	{flag: "inference-llamacpp-managed", value: func(c serve.GatewayConfig) string { return strconv.FormatBool(c.InferenceLlamaCppManaged) }},
+	{flag: "inference-llamacpp-server-bin", value: func(c serve.GatewayConfig) string { return c.InferenceLlamaCppServerBin }},
+	{flag: "inference-llamacpp-port", value: func(c serve.GatewayConfig) string {
+		if !c.InferenceLlamaCppManaged && c.InferenceLlamaCppPort == 0 {
+			return ""
+		}
+		return portOrDefault(c.InferenceLlamaCppPort, constants.InferenceLlamaCppManagedDefaultPort)
+	}},
+	{flag: cliconfig.FlagInferenceLlamaCppCtxSize, value: func(c serve.GatewayConfig) string { return optionalInt(c.InferenceLlamaCppTuning.CtxSize) }},
+	{flag: cliconfig.FlagInferenceLlamaCppGPULayers, value: func(c serve.GatewayConfig) string { return c.InferenceLlamaCppTuning.GPULayers }},
+	{flag: cliconfig.FlagInferenceLlamaCppParallel, value: func(c serve.GatewayConfig) string { return optionalInt(c.InferenceLlamaCppTuning.Parallel) }},
+	{flag: cliconfig.FlagInferenceLlamaCppDevice, value: func(c serve.GatewayConfig) string { return c.InferenceLlamaCppTuning.Device }},
+	{flag: cliconfig.FlagInferenceLlamaCppModelsMax, value: func(c serve.GatewayConfig) string { return optionalInt(c.InferenceLlamaCppTuning.ModelsMax) }},
+	{flag: "eval-explorer", value: func(c serve.GatewayConfig) string { return strconv.FormatBool(c.EvalExplorerEnabled) }},
+	{flag: "public-spectator", value: func(c serve.GatewayConfig) string { return strconv.FormatBool(c.PublicSpectatorEnabled) }},
 	{flag: "public-base-url", value: func(c serve.GatewayConfig) string { return c.PublicBaseURL }},
 	{flag: "cors-origin", value: func(c serve.GatewayConfig) string { return joinOrigins(c.AllowedOrigins) }},
 	{flag: "passkey-rp-id", value: func(c serve.GatewayConfig) string { return c.PasskeyRpID }},
 	{flag: "passkey-rp-name", value: func(c serve.GatewayConfig) string { return c.PasskeyRpName }},
 	{flag: "passkey-rp-origin", value: func(c serve.GatewayConfig) string { return joinOrigins(c.PasskeyRpOrigins) }},
 	{flag: "pprof-listen", value: func(c serve.GatewayConfig) string { return c.PprofListenAddr }},
+}
+
+// optionalInt renders an unset (zero) int setting as empty, so an unset value
+// and an explicit 0 compare equal.
+func optionalInt(v int) string {
+	if v == 0 {
+		return ""
+	}
+	return strconv.Itoa(v)
 }
 
 func portOrDefault(port, fallback int) string {

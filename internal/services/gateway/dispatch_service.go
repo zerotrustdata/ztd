@@ -47,13 +47,20 @@ const DispatchTimeout = 30 * time.Second
 
 // resultDeadline is how long dispatchEnvelope waits for a terminal result when
 // the request sets no explicit Timeout. An action that carries its own execution
-// timeout (EXECUTE_BASH, OLLAMA_MODEL_PULL, OPERATOR_DEPLOY) waits that long
+// timeout (EXECUTE_BASH, OLLAMA_MODEL_PULL, LLAMACPP_MODEL_STAGE, OPERATOR_DEPLOY) waits that long
 // plus DispatchTimeout as the governed round-trip margin, so a long command,
 // download, or deployment is not reported as a 504 while it is still running
 // on the Operator. A deploy's own timeout is the deadline L5 bounds its run
 // with: one OperatorDeployHostTimeout per hostname (operatordeploy.DeployDeadline).
+// OLLAMA_MODEL_INVENTORY waits the provider request deadline the CLI also
+// waits: a cold llama.cpp inventory hashes every GGUF under the model root
+// before it answers.
 func resultDeadline(actionType constants.ActionType, payload []byte) time.Duration {
-	if actionType != constants.ActionTypeExecuteBash && actionType != constants.ActionTypeOllamaModelPull && actionType != constants.ActionTypeOperatorDeploy {
+	switch actionType {
+	case constants.ActionTypeOllamaModelInventory:
+		return inferencedispatch.RequestDeadline
+	case constants.ActionTypeExecuteBash, constants.ActionTypeOllamaModelPull, constants.ActionTypeLlamaCppModelStage, constants.ActionTypeOperatorDeploy:
+	default:
 		return DispatchTimeout
 	}
 	decoded, err := governance.DecodePayloadForAction(actionType, payload)
@@ -68,6 +75,11 @@ func resultDeadline(actionType constants.ActionType, payload []byte) time.Durati
 		}
 		return time.Duration(seconds)*time.Second + DispatchTimeout
 	case *operatorv1.OllamaModelPullRequested:
+		if seconds := request.GetTimeoutSeconds(); seconds > 0 {
+			return time.Duration(seconds)*time.Second + DispatchTimeout
+		}
+		return constants.ModelPullDefaultTimeout + DispatchTimeout
+	case *operatorv1.LlamaCppModelStageRequested:
 		if seconds := request.GetTimeoutSeconds(); seconds > 0 {
 			return time.Duration(seconds)*time.Second + DispatchTimeout
 		}
@@ -123,6 +135,7 @@ func admissionReserve(actionType constants.ActionType, posture constants.Posture
 type BuildEnvelopeParams struct {
 	EvaluationRunID        string
 	EvaluationAssignmentID string
+	EvaluationWithheld     bool
 	OperatorID             string
 	OperatorSessionID      string
 	EventType              string
@@ -237,6 +250,7 @@ func buildGovernanceEnvelope(params BuildEnvelopeParams, awaitingApproval bool) 
 		TaskId:                 params.TaskID,
 		EvaluationRunId:        params.EvaluationRunID,
 		EvaluationAssignmentId: params.EvaluationAssignmentID,
+		EvaluationWithheld:     params.EvaluationWithheld,
 		WebSessionId:           params.WebSessionID,
 		CliSessionId:           params.CliSessionID,
 		Posture:                string(params.Posture),
@@ -259,6 +273,7 @@ func buildGovernanceEnvelope(params BuildEnvelopeParams, awaitingApproval bool) 
 type DispatchRequest struct {
 	EvaluationRunID         string
 	EvaluationAssignmentID  string
+	EvaluationWithheld      bool
 	TargetOperatorSessionID string
 	EventType               string
 	Payload                 []byte
@@ -450,6 +465,7 @@ func (d *DispatchService) Dispatch(ctx context.Context, req DispatchRequest) (re
 		TaskID:                 req.TaskID,
 		EvaluationRunID:        req.EvaluationRunID,
 		EvaluationAssignmentID: req.EvaluationAssignmentID,
+		EvaluationWithheld:     req.EvaluationWithheld,
 		WebSessionID:           req.WebSessionID,
 		CliSessionID:           req.CliSessionID,
 		Posture:                d.posture,
@@ -1129,6 +1145,8 @@ func inferenceReceiptFailureError(receipt *operatorv1.EventReceipt) error {
 		return constants.ErrInferenceGenerateFailed
 	case operatorv1.ReceiptFailureCode_RECEIPT_FAILURE_CODE_MODEL_NOT_FOUND:
 		return constants.ErrInferenceModelNotFound
+	case operatorv1.ReceiptFailureCode_RECEIPT_FAILURE_CODE_MODEL_LOAD_FAILED:
+		return constants.ErrInferenceModelLoadFailed
 	case operatorv1.ReceiptFailureCode_RECEIPT_FAILURE_CODE_PROVIDER_RESPONSE_INVALID:
 		return constants.ErrInferenceProviderResponseInvalid
 	case operatorv1.ReceiptFailureCode_RECEIPT_FAILURE_CODE_PROVIDER_STREAM_ERROR:
@@ -1316,6 +1334,7 @@ func (c *DispatchController) HandleDispatch(w http.ResponseWriter, r *http.Reque
 		TaskID:                  req.TaskID,
 		EvaluationRunID:         req.EvaluationRunID,
 		EvaluationAssignmentID:  req.EvaluationAssignmentID,
+		EvaluationWithheld:      req.EvaluationWithheld,
 		WebSessionID:            req.WebSessionID,
 		CliSessionID:            req.CLISessionID,
 	})

@@ -724,6 +724,11 @@ type GovernanceEnvelope struct {
 	// assignment. Like other application context, these are not authorization.
 	EvaluationRunId        string `protobuf:"bytes,28,opt,name=evaluation_run_id,json=evaluationRunId,proto3" json:"evaluation_run_id,omitempty"`
 	EvaluationAssignmentId string `protobuf:"bytes,29,opt,name=evaluation_assignment_id,json=evaluationAssignmentId,proto3" json:"evaluation_assignment_id,omitempty"`
+	// evaluation_withheld marks evaluation activity that must never reach the
+	// public feed (red-team mission runs). Like the correlation fields above it
+	// is application context, not authorization, and is outside the
+	// transaction hash.
+	EvaluationWithheld bool `protobuf:"varint,30,opt,name=evaluation_withheld,json=evaluationWithheld,proto3" json:"evaluation_withheld,omitempty"`
 	// Gateway governance posture at envelope construction time (doctrine,
 	// consensus, ratify, notary). Set by the gateway; the operator reads it here at
 	// L4 verification time instead of from out-of-band config. Not included
@@ -957,6 +962,13 @@ func (x *GovernanceEnvelope) GetEvaluationAssignmentId() string {
 		return x.EvaluationAssignmentId
 	}
 	return ""
+}
+
+func (x *GovernanceEnvelope) GetEvaluationWithheld() bool {
+	if x != nil {
+		return x.EvaluationWithheld
+	}
+	return false
 }
 
 func (x *GovernanceEnvelope) GetPosture() string {
@@ -1738,7 +1750,7 @@ const file_ztd_common_v1_common_proto_rawDesc = "" +
 	"\x12GovernanceMetadata\x12)\n" +
 	"\x02l1\x18\x01 \x01(\v2\x19.ztd.common.v1.L1MetadataR\x02l1\x12)\n" +
 	"\x02l2\x18\x02 \x01(\v2\x19.ztd.common.v1.L2MetadataR\x02l2\x12)\n" +
-	"\x02l3\x18\x03 \x01(\v2\x19.ztd.common.v1.L3MetadataR\x02l3\"\xb5\t\n" +
+	"\x02l3\x18\x03 \x01(\v2\x19.ztd.common.v1.L3MetadataR\x02l3\"\xe6\t\n" +
 	"\x12GovernanceEnvelope\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x128\n" +
 	"\ttimestamp\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\ttimestamp\x129\n" +
@@ -1775,7 +1787,8 @@ const file_ztd_common_v1_common_proto_rawDesc = "" +
 	"\ttenant_id\x18\x17 \x01(\tR\btenantId\x12'\n" +
 	"\x0fbinding_persona\x18\x18 \x01(\tR\x0ebindingPersona\x12*\n" +
 	"\x11evaluation_run_id\x18\x1c \x01(\tR\x0fevaluationRunId\x128\n" +
-	"\x18evaluation_assignment_id\x18\x1d \x01(\tR\x16evaluationAssignmentId\x12\x18\n" +
+	"\x18evaluation_assignment_id\x18\x1d \x01(\tR\x16evaluationAssignmentId\x12/\n" +
+	"\x13evaluation_withheld\x18\x1e \x01(\bR\x12evaluationWithheld\x12\x18\n" +
 	"\aposture\x18\x1b \x01(\tR\aposture\"\xa2\x01\n" +
 	"\x1ePlatformEnrollmentFingerprints\x12\x10\n" +
 	"\x03app\x18\x01 \x01(\tR\x03app\x12\x1a\n" +

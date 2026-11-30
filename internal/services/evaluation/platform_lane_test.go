@@ -433,3 +433,28 @@ func TestGovernedOllamaModelCommandDispatcher_FailedPullSurfacesTheOperatorsType
 	require.Len(t, fakeClient.dispatchRequests, 1)
 	assert.Equal(t, string(constants.Event.Operator.OllamaModelPull.Requested), fakeClient.dispatchRequests[0].EventType)
 }
+
+func TestGovernedOllamaModelCommandDispatcher_WithheldMarksDispatchesWithoutMutatingBase(t *testing.T) {
+	fakeClient := &laneTestClient{dispatchOutcome: &client.GovernedOutcome{
+		Dispatch:    &operatorv1.GovernedDispatchResult{},
+		Observation: &evalv1.ConformanceObservation{Kind: evalv1.ConformanceObservationKind_CONFORMANCE_OBSERVATION_KIND_RECEIPT, HttpStatus: http.StatusOK},
+	}}
+	base, err := NewGovernedOllamaModelCommandDispatcher(fakeClient, client.Persona{CLISessionID: "cli-session-1"})
+	require.NoError(t, err)
+	withheld := base.Withheld()
+
+	req := OllamaModelCommandDispatchRequest{
+		TargetOperatorSessionID: "session",
+		ActionType:              constants.ActionTypeOllamaModelResidency,
+		Payload:                 []byte{0x01},
+		ExecutionID:             "exec-1",
+	}
+	_, err = base.DispatchOllamaModelCommand(t.Context(), req)
+	require.NoError(t, err)
+	_, err = withheld.DispatchOllamaModelCommand(t.Context(), req)
+	require.NoError(t, err)
+
+	require.Len(t, fakeClient.dispatchRequests, 2)
+	assert.False(t, fakeClient.dispatchRequests[0].EvaluationWithheld)
+	assert.True(t, fakeClient.dispatchRequests[1].EvaluationWithheld)
+}

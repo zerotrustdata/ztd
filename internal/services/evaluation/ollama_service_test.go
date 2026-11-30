@@ -367,6 +367,104 @@ func TestValidateOllamaModelCopyResult_FailedCopyIsAnExecutionFailure(t *testing
 	require.ErrorIs(t, err, constants.ErrActionExecutionFailed)
 }
 
+// A FAILED typed result carries the Operator's failure class as error_type; the
+// caller restores its sentinel instead of reading the error text.
+func TestValidateOllamaModelResults_FailedResultRestoresTheOperatorFailureClass(t *testing.T) {
+	t.Parallel()
+	failed := operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED
+	tests := []struct {
+		name     string
+		validate func(errorType string) error
+	}{
+		{name: "inventory", validate: func(errorType string) error {
+			return ValidateOllamaModelInventoryResult(&OllamaModelCommandDispatchResult{Status: 200, Success: true, InventoryResult: &operatorv1.OllamaModelInventoryResult{
+				Status: failed, ErrorMessage: "llamacpp_backend: list provider model inventory: no models", ErrorType: errorType,
+			}})
+		}},
+		{name: "residency", validate: func(errorType string) error {
+			return ValidateOllamaModelResidencyResult(&OllamaModelCommandDispatchResult{Status: 200, Success: true, ResidencyResult: &operatorv1.OllamaModelResidencyResult{
+				Status: failed, ErrorMessage: "router down", ErrorType: errorType,
+			}})
+		}},
+		{name: "release", validate: func(errorType string) error {
+			return ValidateOllamaModelReleaseResult(&OllamaModelCommandDispatchResult{Status: 200, Success: true, ReleaseResult: &operatorv1.OllamaModelReleaseResult{
+				Status: failed, ErrorMessage: "router down", ErrorType: errorType,
+			}})
+		}},
+		{name: "pull", validate: func(errorType string) error {
+			return ValidateOllamaModelPullResult(&OllamaModelCommandDispatchResult{Status: 200, Success: true, PullResult: &operatorv1.OllamaModelPullResult{
+				Status: failed, ErrorMessage: "router down", ErrorType: errorType,
+			}})
+		}},
+	}
+	classes := map[string]error{
+		"model_not_found":     constants.ErrInferenceModelNotFound,
+		"backend_unavailable": constants.ErrInferenceBackendUnavailable,
+		"backend_timeout":     constants.ErrInferenceBackendTimeout,
+	}
+	for _, tt := range tests {
+		for errorType, sentinel := range classes {
+			t.Run(tt.name+"/"+errorType, func(t *testing.T) {
+				err := tt.validate(errorType)
+				require.ErrorIs(t, err, constants.ErrEvaluationDispatchFailed)
+				require.ErrorIs(t, err, constants.ErrActionExecutionFailed)
+				require.ErrorIs(t, err, sentinel)
+			})
+		}
+		t.Run(tt.name+"/error kind restores no inference sentinel", func(t *testing.T) {
+			err := tt.validate("provider")
+			require.ErrorIs(t, err, constants.ErrActionExecutionFailed)
+			for _, sentinel := range classes {
+				require.NotErrorIs(t, err, sentinel)
+			}
+			assert.Contains(t, err.Error(), "failed (provider): ")
+		})
+	}
+}
+
+// The rendered failure names the class once and carries the Operator's text
+// without repeating the restored sentinel's text.
+func TestValidateOllamaModelInventoryResult_FailureMessageDoesNotRepeatTheSentinel(t *testing.T) {
+	t.Parallel()
+	err := ValidateOllamaModelInventoryResult(&OllamaModelCommandDispatchResult{Status: 200, Success: true, InventoryResult: &operatorv1.OllamaModelInventoryResult{
+		Status:       operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED,
+		ErrorMessage: "provider model maintenance: list inventory: llamacpp_backend: list provider model inventory: inference: backend unavailable: connection refused",
+		ErrorType:    "backend_unavailable",
+	}})
+	require.ErrorIs(t, err, constants.ErrInferenceBackendUnavailable)
+	assert.Equal(t,
+		"evaluation: governed dispatch failed: action execution failed: Ollama model inventory failed (backend_unavailable): provider model maintenance: list inventory: llamacpp_backend: list provider model inventory: inference: backend unavailable: connection refused",
+		err.Error())
+}
+
+func TestMarshalOllamaModelQueryPayloads_PreserveTheMarshalCause(t *testing.T) {
+	t.Parallel()
+	invalidUTF8 := string([]byte{0xff, 0xfe})
+	tests := map[string]func() error{
+		"inventory": func() error {
+			_, err := MarshalOllamaModelInventoryPayload("execution", []string{invalidUTF8})
+			return err
+		},
+		"residency": func() error {
+			_, err := MarshalOllamaModelResidencyPayload(invalidUTF8)
+			return err
+		},
+		"release": func() error {
+			_, err := MarshalOllamaModelReleasePayload("execution", []string{invalidUTF8})
+			return err
+		},
+	}
+	for name, marshal := range tests {
+		t.Run(name, func(t *testing.T) {
+			err := marshal()
+			require.ErrorIs(t, err, constants.ErrEvaluationDispatchFailed)
+			var joined interface{ Unwrap() []error }
+			require.ErrorAs(t, err, &joined, "the marshal cause is wrapped, not rendered")
+			assert.Len(t, joined.Unwrap(), 2)
+		})
+	}
+}
+
 func TestValidateOllamaModelReleaseResult_RequiresCompletedTypedResult(t *testing.T) {
 	t.Parallel()
 	require.ErrorIs(t, ValidateOllamaModelReleaseResult(&OllamaModelCommandDispatchResult{Status: 200, Success: true}), constants.ErrEvaluationDispatchFailed)

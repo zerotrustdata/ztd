@@ -96,6 +96,7 @@ type GatewayModeService struct {
 	mcpGateway               *mcp.GatewayService
 	cmdSvc                   *pubsub.OperatorPubSubService
 	inferenceProvider        inference.Provider
+	llamaCppServer           *inference.LlamaCppServer
 	envProc                  governance.EnvelopeProcessor
 	platformEnrollmentSvc    *PlatformEnrollmentService
 	dispatchSvc              *DispatchService
@@ -274,7 +275,7 @@ func (b *gatewayServiceBuilder) build() (*GatewayModeService, error) {
 		return nil, fmt.Errorf("gateway: create embedded operator working directory: %w", err)
 	}
 	reg := NewRegistrationService(docStore, kvStore, pki, logger, userSvc, cliSessionSvc, operatorSessionSvc, &cfg.Gateway)
-	if err := reg.UpdateOperatorRuntimeConfig(ctx, string(constants.DocIDEmbeddedOperator), &operatorv1.OperatorRuntimeConfig{Capabilities: models.OperatorCapabilitiesToProto(cfg.EffectiveOperatorCapabilities()), HttpPort: int32(cfg.HTTPPort), LocalDir: cfg.WorkDir, InferenceOllamaEndpoint: cfg.Inference.OllamaEndpoint, InferenceLlamacppEndpoint: cfg.Inference.LlamaCppEndpoint, InferenceLlamacppModelRoot: cfg.Inference.LlamaCppModelRoot, InferenceKeepAlive: cfg.Inference.KeepAlive, InferenceHostedProviders: cfg.Inference.HostedProviders, ProvenanceOperatorId: cfg.ProvenanceOperator.OperatorID, ProvenanceOperatorModelStorageRoot: cfg.ProvenanceOperator.ModelStorageRoot, ProvenanceOperatorModelStorageFormat: cfg.ProvenanceOperator.ModelStorageFormat, ProviderBoundaryObserverId: cfg.ProviderBoundaryObserver.ObserverID}); err != nil {
+	if err := reg.UpdateOperatorRuntimeConfig(ctx, string(constants.DocIDEmbeddedOperator), &operatorv1.OperatorRuntimeConfig{Capabilities: models.OperatorCapabilitiesToProto(cfg.EffectiveOperatorCapabilities()), HttpPort: int32(cfg.HTTPPort), LocalDir: cfg.WorkDir, InferenceOllamaEndpoint: cfg.Inference.OllamaEndpoint, InferenceLlamacppEndpoint: cfg.Inference.LlamaCppEndpoint, InferenceLlamacppModelRoot: cfg.Inference.LlamaCppModelRoot, InferenceLlamacppManaged: cfg.Inference.LlamaCppManaged, InferenceLlamacppTuning: models.LlamaCppTuningToProto(cfg.Inference.LlamaCppTuning), InferenceKeepAlive: cfg.Inference.KeepAlive, InferenceHostedProviders: cfg.Inference.HostedProviders, ProvenanceOperatorId: cfg.ProvenanceOperator.OperatorID, ProvenanceOperatorModelStorageRoot: cfg.ProvenanceOperator.ModelStorageRoot, ProvenanceOperatorModelStorageFormat: cfg.ProvenanceOperator.ModelStorageFormat, ProviderBoundaryObserverId: cfg.ProviderBoundaryObserver.ObserverID}); err != nil {
 		return nil, fmt.Errorf("gateway: embedded runtime config: %w", err)
 	}
 
@@ -372,6 +373,7 @@ func (b *gatewayServiceBuilder) build() (*GatewayModeService, error) {
 	}
 	cmdSvc := b.cmdSvc
 	var inferenceProvider inference.Provider
+	var llamaCppServer *inference.LlamaCppServer
 	if cmdSvc == nil {
 		platformDeps := &pubsub.PlatformEnrollmentDeps{
 			DocStore:         docStore,
@@ -413,11 +415,24 @@ func (b *gatewayServiceBuilder) build() (*GatewayModeService, error) {
 		if err != nil {
 			return nil, fmt.Errorf("gateway: operator results: %w", err)
 		}
-		handlers, err := pubsub.NewCapabilityHandlers(cfg, embeddedOperatorLogger, b.fileSvc, scrubbingService, results, nil)
+		if cfg.Inference.Enabled {
+			// A managed llama-server is constructed here and started only in
+			// Start: construction spawns nothing.
+			if cfg.Inference.LlamaCppManaged {
+				llamaCppServer, err = inference.NewLlamaCppServer(cfg.Inference, b.fileSvc, embeddedOperatorLogger)
+				if err != nil {
+					return nil, fmt.Errorf("gateway: embedded managed llama-server: %w", err)
+				}
+			}
+			inferenceProvider, err = inference.NewProvider(cfg.Inference, llamaCppServer, embeddedOperatorLogger)
+			if err != nil {
+				return nil, fmt.Errorf("gateway: embedded inference provider: %w", err)
+			}
+		}
+		handlers, err := pubsub.NewCapabilityHandlers(cfg, embeddedOperatorLogger, b.fileSvc, scrubbingService, results, inferenceProvider)
 		if err != nil {
 			return nil, fmt.Errorf("gateway: embedded capability handlers: %w", err)
 		}
-		inferenceProvider = handlers.InferenceProvider
 
 		govModeDeps := &pubsub.GatewayModeDeps{
 			GovernanceCoreDeps:     govCore,
@@ -436,6 +451,7 @@ func (b *gatewayServiceBuilder) build() (*GatewayModeService, error) {
 				InferenceAttemptStore:    handlers.InferenceAttemptStore,
 				InferenceProvider:        handlers.InferenceProvider,
 				InferenceHosted:          handlers.InferenceHosted,
+				LlamaCppServer:           llamaCppServer,
 				ProviderBoundaryObserver: handlers.ProviderBoundaryObserver,
 				ModelProvenanceOperator:  handlers.ModelProvenanceOperator,
 				Logger:                   embeddedOperatorLogger,
@@ -611,6 +627,7 @@ func (b *gatewayServiceBuilder) build() (*GatewayModeService, error) {
 		mcpGateway:               mcpGateway,
 		cmdSvc:                   cmdSvc,
 		inferenceProvider:        inferenceProvider,
+		llamaCppServer:           llamaCppServer,
 		envProc:                  cmdSvc,
 		platformEnrollmentSvc:    platformEnrollmentSvc,
 		dispatchSvc:              dispatchSvc,
@@ -629,8 +646,9 @@ func (b *gatewayServiceBuilder) build() (*GatewayModeService, error) {
 		return nil, fmt.Errorf("gateway: initialize HTTP handler: %w", err)
 	}
 
-	if cfg.Gateway.PublicSpectatorEnabled {
+	if cfg.Gateway.EvalExplorerEnabled {
 		spectatorCfg := DefaultPublicSpectatorConfig()
+		spectatorCfg.PublicMirrorDisabled = !cfg.Gateway.PublicSpectatorEnabled
 		if cfg.Gateway.PublicSpectatorPrivateAddr != "" {
 			spectatorCfg.PrivateListenAddress = cfg.Gateway.PublicSpectatorPrivateAddr
 		}
@@ -1332,6 +1350,15 @@ func (ls *GatewayModeService) Start(ctx context.Context) error {
 
 	ls.logger.Info("Gateway servers starting", "http_port", ls.cfg.Gateway.HTTPPort, "https_port", ls.cfg.Gateway.HTTPSPort)
 
+	// The managed router starts first so its readiness overlaps startup.
+	// closeResources closes it after the provider, so its lifetime is not
+	// bound to the serving context.
+	if ls.llamaCppServer != nil {
+		if err := ls.llamaCppServer.Start(context.WithoutCancel(ctx)); err != nil {
+			return fmt.Errorf("gateway: start managed llama-server: %w", err)
+		}
+	}
+
 	if ls.publicSpectator != nil {
 		if err := ls.publicSpectator.Start(ctx); err != nil {
 			return fmt.Errorf("gateway: start public spectator: %w", err)
@@ -1341,6 +1368,7 @@ func (ls *GatewayModeService) Start(ctx context.Context) error {
 		ls.cfg.Gateway.EvalExplorerAddr = ls.publicSpectator.cfg.ExplorerListenAddress
 		ls.logger.Info("Public spectator stack started",
 			"mirror_private", ls.publicSpectator.cfg.PrivateListenAddress,
+			"explorer", ls.publicSpectator.cfg.ExplorerListenAddress,
 			"mirror_public", ls.publicSpectator.cfg.PublicListenAddress,
 			"public_base_url", ls.publicSpectator.cfg.PublicBaseURL)
 	}
@@ -1518,7 +1546,8 @@ func (ls *GatewayModeService) Stop(ctx context.Context) error {
 }
 
 // closeResources releases all resources allocated during build(): the
-// pub/sub broker, suspended transaction service, and the canonical database.
+// pub/sub broker, suspended transaction service, inference provider, managed
+// llama-server, and the canonical database.
 // All close methods are idempotent, so this is safe to call even if some
 // resources have already been closed.
 func (ls *GatewayModeService) closeResources() {
@@ -1537,6 +1566,11 @@ func (ls *GatewayModeService) closeResources() {
 	if ls.inferenceProvider != nil {
 		if err := ls.inferenceProvider.Close(); err != nil {
 			ls.logger.Error("Inference provider close error", "error", err)
+		}
+	}
+	if ls.llamaCppServer != nil {
+		if err := ls.llamaCppServer.Close(); err != nil {
+			ls.logger.Error("Managed llama-server close error", "error", err)
 		}
 	}
 	if ls.db != nil {

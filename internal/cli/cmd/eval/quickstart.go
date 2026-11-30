@@ -283,7 +283,7 @@ func writeQuickstartSummary(out io.Writer, result quickstartResultJSON) {
 	if result.Lane == campaignLaneModelRole {
 		_, _ = fmt.Fprintf(out, "  ztd eval quickstart --formation formation-lite   # same cell through a light three-model formation\n")
 	}
-	_, _ = fmt.Fprintf(out, "  ztd eval campaigns create my-screen %s --suite %s --judge %s   # the ten-scenario screen, judged by another light model\n", quickstartScreenSubject(result), evaluation.SmokeSuiteID, quickstartScreenJudge(result.SubjectModels))
+	_, _ = fmt.Fprintf(out, "  ztd eval campaigns create my-screen %s --suite %s --judge %s   # the smoke-suite screen, judged by another light model\n", quickstartScreenSubject(result), evaluation.SmokeSuiteID, quickstartScreenJudge(result.SubjectModels))
 	_, _ = fmt.Fprintf(out, "  ztd eval runs start my-screen --publish=false\n")
 }
 

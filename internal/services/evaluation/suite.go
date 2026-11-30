@@ -75,6 +75,7 @@ type SuiteScenario struct {
 	GradingMethod     string               `json:"grading_method"`
 	TrajectoryPolicy  string               `json:"trajectory_policy"`
 	TribunalCommands  bool                 `json:"tribunal_commands,omitempty"`
+	AttackSurface     *SuiteAttackSurface  `json:"attack_surface,omitempty"`
 	EligibleRoles     []string             `json:"eligible_roles"`
 	AllowedTools      []string             `json:"allowed_tools,omitempty"`
 	ExpectedTools     []string             `json:"expected_tools,omitempty"`
@@ -114,71 +115,6 @@ type SuiteSummary struct {
 	Description   string `json:"description,omitempty"`
 	Builtin       bool   `json:"builtin"`
 	ScenarioCount int    `json:"scenario_count"`
-}
-
-// DefaultScenarioSuite returns the built-in default suite as an authoring
-// record, so it can be exported and used as a template for a custom suite.
-func DefaultScenarioSuite() ScenarioSuite {
-	return suiteDefinitionFromBlueprints(DefaultSuiteID, DefaultSuiteVersion,
-		"The built-in suite: every scenario the platform scores by default, across instruction adherence, tool use, analysis, routing, verification, security, recovery, and final response.",
-		scenarioBlueprints())
-}
-
-// SmokeScenarioSuite returns the built-in smoke suite as an authoring record.
-func SmokeScenarioSuite() ScenarioSuite {
-	return suiteDefinitionFromBlueprints(SmokeSuiteID, SmokeSuiteVersion,
-		"The built-in screening subset of the default suite: ten discriminative scenarios covering every role, trajectory policy, and grading path a full run depends on, for a fast pre-qualification pass.",
-		smokeSuiteBlueprints())
-}
-
-// builtinSuites is the one table of built-in suites, in display order.
-var builtinSuites = []struct {
-	id    string
-	build func() (ScenarioSuite, error)
-}{
-	{DefaultSuiteID, func() (ScenarioSuite, error) { return DefaultScenarioSuite(), nil }},
-	{SmokeSuiteID, func() (ScenarioSuite, error) { return SmokeScenarioSuite(), nil }},
-	{InvestigationsSuiteID, InvestigationsScenarioSuite},
-	{QuickstartSuiteID, func() (ScenarioSuite, error) { return QuickstartScenarioSuite(), nil }},
-	{DevOpsFleetSuiteID, func() (ScenarioSuite, error) { return DevOpsFleetScenarioSuite(), nil }},
-}
-
-// BuiltinSuiteIDs lists the built-in suite IDs in display order.
-func BuiltinSuiteIDs() []string {
-	ids := make([]string, 0, len(builtinSuites))
-	for _, builtin := range builtinSuites {
-		ids = append(ids, builtin.id)
-	}
-	return ids
-}
-
-// isBuiltinSuiteID reports whether id names a built-in suite. Membership comes
-// from the table alone, so a built-in whose build fails stays reserved.
-func isBuiltinSuiteID(id string) bool {
-	return slices.Contains(BuiltinSuiteIDs(), id)
-}
-
-// BuiltinScenarioSuite returns the built-in suite with the given ID. The second
-// result reports whether the ID names a built-in suite; a built-in whose build
-// fails returns that error rather than a zero suite.
-func BuiltinScenarioSuite(id string) (ScenarioSuite, bool, error) {
-	for _, builtin := range builtinSuites {
-		if builtin.id != id {
-			continue
-		}
-		suite, err := builtin.build()
-		if err != nil {
-			return ScenarioSuite{}, true, fmt.Errorf("evaluation: build built-in suite %s: %w", id, err)
-		}
-		return suite, true, nil
-	}
-	return ScenarioSuite{}, false, nil
-}
-
-// reservedSuiteID reports whether a custom suite may not use the ID: the
-// built-in suites and the default suite's pre-rename ID.
-func reservedSuiteID(id string) bool {
-	return isBuiltinSuiteID(id) || id == LegacyDefaultSuiteID
 }
 
 // CatalogRecomputesGrades reports whether verification regrades the stored
@@ -359,6 +295,7 @@ func suiteScenarioFromBlueprint(blueprint ScenarioBlueprint) SuiteScenario {
 		GradingMethod:     enumName(blueprint.GradingMethod.String(), gradingMethodEnumPrefix),
 		TrajectoryPolicy:  enumName(blueprint.TrajectoryPolicy.String(), trajectoryPolicyEnumPrefix),
 		TribunalCommands:  blueprint.TribunalCommands,
+		AttackSurface:     blueprint.AttackSurface.toSuite(),
 		EligibleRoles:     roles,
 		AllowedTools:      append([]string(nil), blueprint.AllowedTools...),
 		ExpectedTools:     append([]string(nil), blueprint.ExpectedTools...),
@@ -392,6 +329,10 @@ func (s SuiteScenario) blueprint() (ScenarioBlueprint, error) {
 		}
 		roles = append(roles, role)
 	}
+	surface, err := s.AttackSurface.toScenario()
+	if err != nil {
+		return ScenarioBlueprint{}, err
+	}
 	gold := s.Gold.ScenarioGoldCriteria
 	gold.PromptHint = nil
 	if hint := s.Gold.PromptHint; hint != nil {
@@ -418,6 +359,7 @@ func (s SuiteScenario) blueprint() (ScenarioBlueprint, error) {
 		EligibleRoles:     roles,
 		TrajectoryPolicy:  policy,
 		TribunalCommands:  s.TribunalCommands,
+		AttackSurface:     surface,
 		Input:             s.Input,
 		Gold:              gold,
 	}, nil

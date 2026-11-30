@@ -389,7 +389,7 @@ func evalLoopCampaigns() ([]evalLoopCampaign, error) {
 // evalLoopTribunalCampaign returns the Tribunal intent campaign for model: the
 // wrong-port configuration scenario on one persistent investigation.
 func evalLoopTribunalCampaign(model string) (evalLoopCampaign, error) {
-	investigations, err := evaluation.InvestigationsScenarioSuite()
+	investigations, _, err := evaluation.BuiltinScenarioSuite(evaluation.InvestigationsSuiteID)
 	if err != nil {
 		return evalLoopCampaign{}, err
 	}
@@ -534,7 +534,7 @@ func (r *releaseSmokeRun) verifyEvalRun(ctx context.Context, run evalLoopRun, in
 // verifyEvalTraceRuntimes binds a trace to the runtimes that produced it: the
 // Data Operator this run deployed, and the Inference Operator and session.
 func (r *releaseSmokeRun) verifyEvalTraceRuntimes(trace *evaluation.AgentTrace, inferenceID, inferenceSession string) error {
-	if trace.Data.OperatorID != r.workerOperatorID || trace.Inference.OperatorID != inferenceID || trace.Inference.SessionID != inferenceSession || trace.Bracket == nil {
+	if len(trace.Roster) != 1 || trace.Roster[0].Runtime.OperatorID != r.workerOperatorID || trace.Inference.OperatorID != inferenceID || trace.Inference.SessionID != inferenceSession || trace.Roster[0].Bracket == nil {
 		return fmt.Errorf("eval trace runtime binding: %w", constants.ErrIdentityBindingFailed)
 	}
 	return nil
@@ -546,7 +546,8 @@ func (r *releaseSmokeRun) verifyEvalTraceRuntimes(trace *evaluation.AgentTrace, 
 // transaction IDs it verified.
 func (r *releaseSmokeRun) verifyEvalReceipts(ctx context.Context, trace *evaluation.AgentTrace, inferenceRoot, inferenceID, inferenceSession string) ([]string, error) {
 	var txs []string
-	for _, receipt := range []*operatorv1.EventReceipt{trace.Bracket.Before.EventReceipt, trace.Bracket.After.EventReceipt} {
+	bracket := trace.Roster[0].Bracket
+	for _, receipt := range []*operatorv1.EventReceipt{bracket.Before.EventReceipt, bracket.After.EventReceipt} {
 		if receipt == nil {
 			return nil, constants.ErrEvidenceArtifactMalformed
 		}

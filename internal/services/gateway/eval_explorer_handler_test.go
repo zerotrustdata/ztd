@@ -20,7 +20,7 @@ import (
 )
 
 func TestEvalExplorerHandler_ServesEmbeddedAssetsAndRuntime(t *testing.T) {
-	handler, err := NewEvalExplorerHandler("", "https://opendevops.ai", false)
+	handler, err := NewEvalExplorerHandler("", "https://opendevops.ai")
 	require.NoError(t, err)
 
 	indexReq := httptest.NewRequest(http.MethodGet, "/", nil)
@@ -58,7 +58,7 @@ func TestEvalExplorerHandler_ServesEmbeddedAssetsAndRuntime(t *testing.T) {
 }
 
 func TestCombinePublicSpectatorHandler_RoutesMirrorAndExplorer(t *testing.T) {
-	explorer, err := NewEvalExplorerHandler("", "https://opendevops.ai", false)
+	explorer, err := NewEvalExplorerHandler("", "https://opendevops.ai")
 	require.NoError(t, err)
 	mirror := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -105,7 +105,7 @@ func TestResolveRequestMirrorOrigin_PublicHostUsesConfiguredOrigin(t *testing.T)
 }
 
 func TestResolveRequestMirrorOrigin_DoesNotConflateGatewayPort(t *testing.T) {
-	handler, err := NewEvalExplorerHandler("", "https://34.135.10.20:8443", false)
+	handler, err := NewEvalExplorerHandler("", "https://34.135.10.20:8443")
 	require.NoError(t, err)
 
 	req := httptest.NewRequest(http.MethodGet, "http://34.135.10.20:8082/runtime.json", nil)
@@ -118,23 +118,33 @@ func TestResolveRequestMirrorOrigin_DoesNotConflateGatewayPort(t *testing.T) {
 	assert.Equal(t, "http://34.135.10.20:8082", payload["mirror_origin"])
 }
 
-func TestEvalExplorerHandler_DedicatedPortUsesConfiguredMirrorOrigin(t *testing.T) {
-	handler, err := NewEvalExplorerHandler("", "http://127.0.0.1:8082", true)
+func TestEvalExplorerHandler_ExplorerListenerNamesItsOwnOrigin(t *testing.T) {
+	handler, err := NewEvalExplorerHandler("", "")
 	require.NoError(t, err)
 
-	runtimeReq := httptest.NewRequest(http.MethodGet, "/runtime.json", nil)
-	runtimeReq.Host = "127.0.0.1:5173"
-	runtimeRes := httptest.NewRecorder()
-	handler.ServeHTTP(runtimeRes, runtimeReq)
-	require.Equal(t, http.StatusOK, runtimeRes.Code)
+	for _, tc := range []struct {
+		host string
+		want string
+	}{
+		{host: "127.0.0.1:5173", want: "http://127.0.0.1:5173"},
+		{host: "10.0.0.5:5173", want: "http://10.0.0.5:5173"},
+	} {
+		t.Run(tc.host, func(t *testing.T) {
+			runtimeReq := httptest.NewRequest(http.MethodGet, "/runtime.json", nil)
+			runtimeReq.Host = tc.host
+			runtimeRes := httptest.NewRecorder()
+			handler.ServeHTTP(runtimeRes, runtimeReq)
+			require.Equal(t, http.StatusOK, runtimeRes.Code)
 
-	var payload map[string]string
-	require.NoError(t, json.Unmarshal(runtimeRes.Body.Bytes(), &payload))
-	assert.Equal(t, "http://127.0.0.1:8082", payload["mirror_origin"])
+			var payload map[string]string
+			require.NoError(t, json.Unmarshal(runtimeRes.Body.Bytes(), &payload))
+			assert.Equal(t, tc.want, payload["mirror_origin"], "the explorer reads its feed from the listener that served it, never a public mirror")
+		})
+	}
 }
 
 func TestCombinePublicSpectatorHandler_RemovedProofRoutesReturn404(t *testing.T) {
-	explorer, err := NewEvalExplorerHandler("", "https://feed.example", false)
+	explorer, err := NewEvalExplorerHandler("", "https://feed.example")
 	require.NoError(t, err)
 	handler := combinePublicSpectatorHandler(http.NotFoundHandler(), explorer)
 	for _, path := range []string{"/proofs/abc", "/proof-catalog", "/proof-head", "/proof-segments", "/proof-head.json", "/proof-catalog/abc.json.gz", "/proof-meta/abc.json", "/proof-segments/1.jsonl.gz"} {
