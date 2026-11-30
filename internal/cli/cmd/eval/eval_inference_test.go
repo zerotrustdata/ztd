@@ -196,6 +196,8 @@ func TestResolveInferenceProbeAppCredentials_ExpiredAppCertRejected(t *testing.T
 
 func TestGatesInference_RequiresModel(t *testing.T) {
 	cmd := gatesInferenceEvalCmd(nativeEvalDeps{})
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
 	cmd.SetArgs(nil)
 
 	err := cmd.ExecuteContext(context.Background())

@@ -58,7 +58,10 @@ export const DATASET_BUNDLES: readonly DatasetBundle[] = [
     sha256: '6573460732290c7f332dd31d9031ad77079769c0ed5cc60d4e587e4006856868',
     evidenceFiles: 790_073,
     priceDisplay: '$99',
-    checkout: null,
+    checkout: {
+      url: 'https://buy.stripe.com/3cI5kFaXe4BNbw05Mw7EQ08',
+      paymentLinkId: 'plink_1UhVJUPhmob2UetRRTDHo9Qt',
+    },
   },
 ];
 
