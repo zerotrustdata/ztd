@@ -1101,7 +1101,7 @@ func (b *LlamaCppBackend) reconcileRouterModels(ctx context.Context, routerModel
 	}
 	dirEntries, err := os.ReadDir(b.digester.modelRoot)
 	if err != nil {
-		return routerModels, nil
+		return nil, fmt.Errorf("llamacpp_backend: list provider model inventory: read model root: %w", err)
 	}
 	needsRefresh := false
 	for _, entry := range dirEntries {

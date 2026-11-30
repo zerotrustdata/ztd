@@ -457,3 +457,43 @@ func TestLlamaCppBackend_ModelPullAndCopyFailClosed(t *testing.T) {
 	require.ErrorIs(t, backend.PullModel(t.Context(), "qwen3:0.6b"), constants.ErrInferenceProviderOllamaRequired)
 	require.ErrorIs(t, backend.CopyModel(t.Context(), "qwen3:0.6b", "alias:1b"), constants.ErrInferenceProviderOllamaRequired)
 }
+
+func TestLlamaCppBackend_InventoryRefreshesRouterWhenDiskHasNewModel(t *testing.T) {
+	root := testutil.TempDir(t)
+	writeLlamaCppTestModel(t, root, filepath.Join("qwen3", "model.gguf"), inferencetest.GGUF("qwen3"))
+	mergedDigest := writeLlamaCppTestModel(t, root, "qwen3-lora-e1-r8.gguf", inferencetest.GGUF("qwen3"))
+
+	refreshed := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/models" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		unloaded := map[string]any{"value": "unloaded"}
+		modelsList := []map[string]any{{"id": "qwen3", "status": unloaded}}
+		if refreshed {
+			modelsList = append(modelsList, map[string]any{"id": "qwen3-lora-e1-r8", "status": unloaded})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": modelsList})
+	}))
+	t.Cleanup(server.Close)
+
+	refreshCalls := 0
+	backend, err := NewLlamaCppBackend(server.URL, root, LlamaCppBackendOptions{
+		RefreshRouter: func(context.Context) error {
+			refreshCalls++
+			refreshed = true
+			return nil
+		},
+	}, testutil.NewTestLogger())
+	require.NoError(t, err)
+
+	entries, err := backend.ListProviderModelInventory(testutil.Context(t))
+	require.NoError(t, err)
+	assert.Equal(t, 1, refreshCalls)
+	require.Len(t, entries, 2)
+	assert.Equal(t, "qwen3", entries[0].ServedModelTag)
+	assert.Equal(t, "qwen3-lora-e1-r8", entries[1].ServedModelTag)
+	assert.Equal(t, mergedDigest, entries[1].ModelDigest)
+}
