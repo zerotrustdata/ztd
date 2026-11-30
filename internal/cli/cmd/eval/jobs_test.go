@@ -160,3 +160,35 @@ func TestToWSLPathAndManagedGGUFResolution(t *testing.T) {
 	assert.Equal(t, ggufPath, resolveManagedLlamaCppGGUF(files, modelsRoot, "qwen2.5-0.5b-instruct"))
 	_ = errors.New // keep unused import away
 }
+
+func TestJobsCLI_DefaultsScopeByJobAndIsolateReruns(t *testing.T) {
+	env := newStoreRunEnv(t)
+	bundle := newJobBundle(t)
+
+	var first evaluation.TrainingJob
+	require.NoError(t, env.runJSON(t, &first, "jobs", "create", "sweep-a", "qwen3:4b",
+		"--data", bundle,
+		"--epochs", "1",
+		"--ranks", "8",
+		"--judge", "qwen3:4b",
+	))
+	assert.Equal(t, filepath.Join(env.root, "datasets", "lora", "sweep-a"), first.OutputDir)
+	assert.Equal(t, "qwen3-4b-sweep-a", first.TrialPrefix)
+
+	cellDir := evaluation.TrainingCellOutputDir(first.OutputDir, first.Cells[0])
+	require.NoError(t, os.MkdirAll(cellDir, constants.PermDirPrivate))
+	require.NoError(t, os.WriteFile(filepath.Join(cellDir, "training.json"), []byte("{}"), constants.PermFilePrivate))
+
+	files := env.fileSvc(t)
+	cmd := &cobra.Command{}
+	var outBuf bytes.Buffer
+	cmd.SetOut(&outBuf)
+	cmd.SetContext(context.Background())
+	require.NoError(t, executeTrainingJob(cmd, env.deps, files, "sweep-a", trainingJobRunOptions{DryRun: false}, func(_ *cobra.Command, _ *evaluation.TrainingJob, _ *evaluation.TrainingJobExecution, _ *evaluation.TrainingJobStep) error {
+		return nil
+	}))
+	loaded, err := evaluation.LoadTrainingJob(context.Background(), files, "sweep-a")
+	require.NoError(t, err)
+	require.Len(t, loaded.Executions, 1)
+	assert.Contains(t, loaded.Executions[0].Cells[0].OutputDir, string(filepath.Separator)+"run-")
+}

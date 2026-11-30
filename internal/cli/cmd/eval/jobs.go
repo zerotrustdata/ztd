@@ -138,7 +138,7 @@ func jobsCreateCmd(deps nativeEvalDeps) *cobra.Command {
 			}
 			outputDir := strings.TrimSpace(flags.outputDir)
 			if outputDir == "" {
-				outputDir = filepath.Join(cfg.ProjectRoot, "datasets", "lora", baseVariant.GetVariantId())
+				outputDir = filepath.Join(cfg.ProjectRoot, "datasets", "lora", evaluation.SanitizeModelTag(name))
 			}
 			absOutputDir, err := evaluation.ValidateQueryExportDir(files, outputDir)
 			if err != nil {
@@ -154,7 +154,7 @@ func jobsCreateCmd(deps nativeEvalDeps) *cobra.Command {
 			}
 			trialPrefix := strings.TrimSpace(flags.trialPrefix)
 			if trialPrefix == "" {
-				trialPrefix = baseVariant.GetServedModelTag() + "-lora"
+				trialPrefix = baseVariant.GetServedModelTag() + "-" + evaluation.SanitizeModelTag(name)
 			}
 			cells, err := buildMatrixCells(flags.epochs, flags.ranks)
 			if err != nil {
@@ -195,8 +195,8 @@ func jobsCreateCmd(deps nativeEvalDeps) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringArrayVar(&flags.dataDirs, trainDataFlag, nil, "Query bundle (from 'ztd eval query --output-dir') to train on; repeat to blend")
-	cmd.Flags().StringVar(&flags.outputDir, "output-dir", "", "Base directory for per-cell training outputs (default ./datasets/lora/<base>)")
-	cmd.Flags().StringVar(&flags.trialPrefix, "trial-prefix", "", "Prefix for merged trial model IDs (default <base>-lora)")
+	cmd.Flags().StringVar(&flags.outputDir, "output-dir", "", "Base directory for per-cell training outputs (default ./datasets/lora/<job>)")
+	cmd.Flags().StringVar(&flags.trialPrefix, "trial-prefix", "", "Prefix for merged trial model IDs (default <base>-<job>)")
 	cmd.Flags().IntSliceVar(&flags.epochs, "epochs", flags.epochs, "Epoch counts to sweep in order")
 	cmd.Flags().IntSliceVar(&flags.ranks, "ranks", flags.ranks, "LoRA ranks to sweep in order")
 	cmd.Flags().Float64Var(&flags.learningRate, "learning-rate", flags.learningRate, "Peak learning rate")
@@ -407,7 +407,15 @@ func executeTrainingJob(cmd *cobra.Command, deps nativeEvalDeps, files fs.Runtim
 		if err != nil {
 			return fmt.Errorf("evaluation: training job execution ID: %w", err)
 		}
-		steps, cells := evaluation.BuildTrainingJobSteps(job.TrainingJobDefinition)
+		def := job.TrainingJobDefinition
+		if hasExistingTrainingCells(def) {
+			shortID := execID
+			if len(shortID) > 8 {
+				shortID = shortID[:8]
+			}
+			def.OutputDir = filepath.Join(def.OutputDir, "run-"+shortID)
+		}
+		steps, cells := evaluation.BuildTrainingJobSteps(def)
 		job.Executions = append(job.Executions, evaluation.TrainingJobExecution{
 			ID:            execID,
 			StartedAt:     deps.now().UTC(),
@@ -918,4 +926,14 @@ func writeTrainingJob(cmd *cobra.Command, job *evaluation.TrainingJob) error {
 		}
 	}
 	return nil
+}
+
+func hasExistingTrainingCells(def evaluation.TrainingJobDefinition) bool {
+	for _, cell := range def.Cells {
+		entries, err := os.ReadDir(evaluation.TrainingCellOutputDir(def.OutputDir, cell))
+		if err == nil && len(entries) > 0 {
+			return true
+		}
+	}
+	return false
 }

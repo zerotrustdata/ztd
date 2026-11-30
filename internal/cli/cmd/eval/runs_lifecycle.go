@@ -223,6 +223,11 @@ func runStartFlow(cmd *cobra.Command, deps nativeEvalDeps, opts runStartFlowOpti
 			}); err != nil {
 				return nil, fmt.Errorf("evaluation: runs start: %w", err)
 			}
+			if opts.RequireProvenance && evaluation.CampaignDispatchesLocalModels(spec) {
+				if err := preflightModelProvenanceOperator(cmd, deps); err != nil {
+					return nil, fmt.Errorf("evaluation: runs start: %w", err)
+				}
+			}
 		}
 	}
 	cellPosture := governance.Posture
