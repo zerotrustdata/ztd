@@ -27,6 +27,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -166,7 +167,7 @@ func run(args []string) int {
 		rec.record.EnvKeys = append(rec.record.EnvKeys, name)
 	}
 	rec.record.CacheDir = os.Getenv(string(constants.EnvVar.LlamaCache))
-	rec.record.TempDir = os.TempDir()
+	rec.record.TempDir = resolvedTempDir()
 	key := ""
 	if info, err := os.Stat(*keyFile); err == nil {
 		rec.record.KeyFileMod = uint32(info.Mode().Perm())
@@ -272,4 +273,19 @@ func (r *recorder) flush() {
 		return
 	}
 	_ = os.Rename(tmp, r.path)
+}
+
+// resolvedTempDir reads the child temporary directory from the typed
+// environment keys (INV-ENV-04, INV-FS-11). On Windows both TMP and TEMP must
+// match; elsewhere TMPDIR is used.
+func resolvedTempDir() string {
+	if runtime.GOOS == "windows" {
+		tmp := os.Getenv(string(constants.EnvVar.Tmp))
+		temp := os.Getenv(string(constants.EnvVar.Temp))
+		if tmp == "" || tmp != temp {
+			return ""
+		}
+		return tmp
+	}
+	return os.Getenv(string(constants.EnvVar.TmpDir))
 }
