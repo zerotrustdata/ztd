@@ -23,6 +23,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
@@ -40,8 +42,9 @@ import (
 // models dir, which the Operator host must be able to read.
 type LlamaCppBackend struct {
 	providerHTTP
-	logger   *slog.Logger
-	digester *llamaCppModelDigester
+	logger        *slog.Logger
+	digester      *llamaCppModelDigester
+	refreshRouter func(ctx context.Context) error
 }
 
 // LlamaCppBackendOptions carry the hooks of a router the Operator supervises
@@ -54,6 +57,9 @@ type LlamaCppBackendOptions struct {
 	// proxying and idle connection reuse disabled, so a managed client
 	// reaches only the router its supervisor verified.
 	DialContext func(ctx context.Context, network, address string) (net.Conn, error)
+	// RefreshRouter restarts a managed router so GGUF models added under
+	// modelRoot after startup become visible on /models.
+	RefreshRouter func(ctx context.Context) error
 }
 
 // NewLlamaCppBackend constructs a LlamaCppBackend for a llama-server router
@@ -80,7 +86,12 @@ func NewLlamaCppBackend(endpoint, modelRoot string, opts LlamaCppBackendOptions,
 	if logger == nil {
 		return nil, fmt.Errorf("llamacpp_backend: logger: %w", constants.ErrMissingRequiredField)
 	}
-	return &LlamaCppBackend{providerHTTP: provider, logger: logger, digester: newLlamaCppModelDigester(modelRoot, logger)}, nil
+	return &LlamaCppBackend{
+		providerHTTP:  provider,
+		logger:        logger,
+		digester:      newLlamaCppModelDigester(modelRoot, logger),
+		refreshRouter: opts.RefreshRouter,
+	}, nil
 }
 
 // llamaCppChatRequest is the request body for llama-server's
@@ -1061,23 +1072,13 @@ func (b *LlamaCppBackend) ListProviderModelInventory(ctx context.Context) ([]Pro
 	if err != nil {
 		return nil, err
 	}
-	entries := make([]ProviderModelInventoryEntry, 0, len(routerModels))
-	skipped := 0
-	for _, routerModel := range routerModels {
-		model, digest, err := b.digester.modelDigest(ctx, routerModel.ID)
-		if errors.Is(err, constants.ErrInferenceModelNotFound) || errors.Is(err, constants.ErrLlamaCppModelLayoutInvalid) {
-			skipped++
-			b.logger.Warn("llama.cpp router model does not resolve under the model root; skipped", logging.ErrorKind(err))
-			continue
-		}
-		if err != nil {
-			return nil, fmt.Errorf("llamacpp_backend: list provider model inventory: model %q: %w", routerModel.ID, err)
-		}
-		entry, err := describeLlamaCppModel(model, digest)
-		if err != nil {
-			return nil, fmt.Errorf("llamacpp_backend: list provider model inventory: model %q: %w", routerModel.ID, err)
-		}
-		entries = append(entries, entry)
+	routerModels, err = b.reconcileRouterModels(ctx, routerModels)
+	if err != nil {
+		return nil, err
+	}
+	entries, skipped, err := b.digestRouterModels(ctx, routerModels)
+	if err != nil {
+		return nil, err
 	}
 	b.logger.Info("Provider model inventory listed",
 		"provider", constants.InferenceProviderLlamaCpp,
@@ -1088,6 +1089,114 @@ func (b *LlamaCppBackend) ListProviderModelInventory(ctx context.Context) ([]Pro
 		return nil, fmt.Errorf("llamacpp_backend: list provider model inventory: %w", constants.ErrInferenceModelNotFound)
 	}
 	return entries, nil
+}
+
+func (b *LlamaCppBackend) reconcileRouterModels(ctx context.Context, routerModels []llamaCppRouterModel) ([]llamaCppRouterModel, error) {
+	if b.refreshRouter == nil {
+		return routerModels, nil
+	}
+	listed := make(map[string]struct{}, len(routerModels))
+	for _, rm := range routerModels {
+		listed[rm.ID] = struct{}{}
+	}
+	dirEntries, err := os.ReadDir(b.digester.modelRoot)
+	if err != nil {
+		return routerModels, nil
+	}
+	needsRefresh := false
+	for _, entry := range dirEntries {
+		name := entry.Name()
+		if strings.HasPrefix(name, ".") {
+			continue
+		}
+		var id string
+		switch {
+		case entry.IsDir():
+			id = name
+		case strings.HasSuffix(name, ".gguf") && (!strings.Contains(name, "-of-") || strings.Contains(name, "-00001-of-")):
+			id = strings.TrimSuffix(name, ".gguf")
+		default:
+			continue
+		}
+		if _, ok := listed[id]; ok {
+			continue
+		}
+		if _, err := llamacpp.ResolveModel(b.digester.modelRoot, id); err == nil {
+			needsRefresh = true
+			break
+		}
+	}
+	if !needsRefresh {
+		return routerModels, nil
+	}
+	b.logger.Info("Managed llama-server missing on-disk model; restarting router to rescan")
+	if err := b.refreshRouter(ctx); err != nil {
+		return nil, fmt.Errorf("llamacpp_backend: list provider model inventory: refresh router: %w", err)
+	}
+	return b.listRouterModels(ctx, "list provider model inventory")
+}
+
+func (b *LlamaCppBackend) digestRouterModels(ctx context.Context, routerModels []llamaCppRouterModel) ([]ProviderModelInventoryEntry, int, error) {
+	if len(routerModels) == 0 {
+		return nil, 0, nil
+	}
+	workers := min(len(routerModels), modelFileDigestConcurrency)
+	results := make([]*ProviderModelInventoryEntry, len(routerModels))
+	var skipped atomic.Int64
+	var next atomic.Int64
+
+	workCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var errOnce sync.Once
+	var firstErr error
+	recordErr := func(err error) {
+		errOnce.Do(func() {
+			firstErr = err
+			cancel()
+		})
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			for {
+				idx := int(next.Add(1) - 1)
+				if idx >= len(routerModels) {
+					return
+				}
+				id := routerModels[idx].ID
+				model, digest, err := b.digester.modelDigest(workCtx, id)
+				if errors.Is(err, constants.ErrInferenceModelNotFound) || errors.Is(err, constants.ErrLlamaCppModelLayoutInvalid) {
+					skipped.Add(1)
+					b.logger.Warn("llama.cpp router model does not resolve under the model root; skipped", logging.ErrorKind(err))
+					continue
+				}
+				if err != nil {
+					recordErr(fmt.Errorf("llamacpp_backend: list provider model inventory: model %q: %w", id, err))
+					return
+				}
+				entry, err := describeLlamaCppModel(model, digest)
+				if err != nil {
+					recordErr(fmt.Errorf("llamacpp_backend: list provider model inventory: model %q: %w", id, err))
+					return
+				}
+				results[idx] = &entry
+			}
+		}()
+	}
+	wg.Wait()
+	if firstErr != nil {
+		return nil, 0, firstErr
+	}
+	entries := make([]ProviderModelInventoryEntry, 0, len(routerModels))
+	for _, entry := range results {
+		if entry != nil {
+			entries = append(entries, *entry)
+		}
+	}
+	return entries, int(skipped.Load()), nil
 }
 
 func describeLlamaCppModel(model llamacpp.Model, digest string) (ProviderModelInventoryEntry, error) {

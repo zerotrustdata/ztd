@@ -278,7 +278,7 @@ This catalog provides the authoritative inventory of all first-party documentati
 - [Action receipts grew legs](../../website/content/posts/action-receipts-grew-legs.md): Build in Public field notes on removing the duplicate receipt store, correcting event-driven terminology, evaluation fairness, and Tribunal consensus.
 - [Shirtless in a field with a reference monitor](../../website/content/posts/shirtless-in-a-field-with-a-reference-monitor.md): Build in Public field notes on eighteen months of ztd, the 1972 reference monitor design, local-first data custody, the v1.4.0–v1.9.0 releases, and an invitation to join.
 - [Commercial License and Services Terms](../../website/content/terms.md): Commercial license plans, production limits, and services terms for purchases on zerotrustdata.io, published at `/terms/`.
-- [Evaluation Explorer Runbook](../../evaluation-explorer/RUNBOOK.md): Operational runbook for developing and building the Evaluation Explorer SPA.
+- [Evaluation Explorer Runbook](../../evaluation-explorer/RUNBOOK.md): Operational runbook for developing, building, and deploying the Evaluation Explorer SPA, and for selling `ztd eval export` bundles through Stripe Payment Links, the dataset-delivery Worker, and R2.
 - [Evaluation Explorer Contract](../../evaluation-explorer/src/contract/CONTRACT.md): Browser view contract, canonical schema validators, and release provenance rules.
 - [Criterion Judge Calibration](../../eval/judge-calibration/README.md): Recorded diagnostic cases and controlled judge comparison procedure.
 - [Evaluation Campaign README](../../eval/README.md): Evaluation campaign data layout, fixtures, and directory conventions.
@@ -342,7 +342,7 @@ This catalog provides the authoritative inventory of all first-party documentati
 - [v1.10.1 Release Notes](../release_notes/v1.10.x/v1.10.1.md): Loaded context windows, repetition outcomes, evaluation grading and workspace corrections, and session-preserving CLI certificate renewal.
 - [v1.11.0 Release Notes](../release_notes/v1.11.x/v1.11.0.md): Hosted inference provider classes, transient inference retries, fleet harness and `OPERATOR_DEPLOY`, labeled-markdown `modelanswer` parsing, live evaluation observe events, Gateway log rotation, and public mirror detail-window filtering.
 - [v1.11.1 Release Notes](../release_notes/v1.11.x/v1.11.1.md): Public mirror detail-window validation and bundle purging, fleet harness hardening, `embedded-operator` deploy enrollment sealing, worker CSR fingerprint verification, `devops-fleet@1.5.0`, `--data-operators` rollout pinning, SSH/keystore fixes, and `gorilla/websocket` `GO-2026-6278` fix.
-- [v1.11.2 Release Notes](../release_notes/v1.11.x/v1.11.2.md): Red-team missions (`ztd eval missions`), `ztd eval query` and sealed query index, `ztd eval models train`, encrypted `ztd eval export`/`import`, vendored public refusal benchmark suites, independent Gateway explorer listener, and managed llama.cpp router fixes.
+- [v1.11.2 Release Notes](../release_notes/v1.11.x/v1.11.2.md): Red-team missions (`ztd eval missions`), `ztd eval query` and sealed query index, `ztd eval models train`, encrypted `ztd eval export`/`import`, the Evaluation Explorer Datasets page with Stripe-delivered export bundles, vendored public refusal benchmark suites, independent Gateway explorer listener, and managed llama.cpp router fixes.
 
 ## Procedures
 

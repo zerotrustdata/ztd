@@ -31,7 +31,11 @@ const modelFileDigestSettleWindow = time.Second
 
 // modelFileDigestConcurrency bounds simultaneous model artifact hashes. Each hash
 // streams a multi-gigabyte weight file.
-const modelFileDigestConcurrency = 2
+const modelFileDigestConcurrency = 4
+
+// modelFileDigestBufferSize sizes the per-hash read buffer so multi-gigabyte
+// GGUFs stream in large sequential reads instead of 32 KiB chunks.
+const modelFileDigestBufferSize = 4 << 20
 
 // modelFileDigester hashes local model artifacts for provider evidence. It
 // rejects changed identities, checks cancellation, and shares only settled hashes.
@@ -142,7 +146,8 @@ func (d *modelFileDigester) hashFile(ctx context.Context, path string, identity 
 		return "", fmt.Errorf("%s: hash model file %q: %w", d.component, path, constants.ErrInferenceModelFileChanged)
 	}
 	hash := sha256.New()
-	if _, err := io.Copy(hash, modelFileContextReader{ctx: ctx, reader: file}); err != nil {
+	buf := make([]byte, modelFileDigestBufferSize)
+	if _, err := io.CopyBuffer(hash, modelFileContextReader{ctx: ctx, reader: file}, buf); err != nil {
 		return "", fmt.Errorf("%s: hash model file: %w", d.component, err)
 	}
 	// The open handle catches an in-place write; the path catches a rename

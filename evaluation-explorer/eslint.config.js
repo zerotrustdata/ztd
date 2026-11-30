@@ -20,7 +20,7 @@ export default [
     },
   },
   {
-    files: ['src/**/*.{ts,tsx}', 'tests/**/*.{ts,tsx}', 'e2e/**/*.ts', '*.config.ts', 'build-platform-release.ts'],
+    files: ['src/**/*.{ts,tsx}', 'tests/**/*.{ts,tsx}', 'e2e/**/*.ts', 'worker/**/*.ts', '*.config.ts', 'build-platform-release.ts'],
     languageOptions: {
       parser,
       parserOptions: {

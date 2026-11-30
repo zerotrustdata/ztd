@@ -175,7 +175,7 @@ make status
 
 ## Production build and packaging
 
-The checked-in local runtime remains loopback-only for development. `npm run build` replaces the emitted runtime with the exact bytes from `runtime.production.json`, disables source maps, scans the complete asset tree for prohibited content, and fails on any unexpected file. Production serves `dist/` from Cloudflare Workers static assets. `evaluation-explorer/wrangler.jsonc` maps the build to the `next.opendevops.ai` custom domain, and `.github/workflows/deploy-explorer.yml` deploys it with `wrangler deploy` on each push to `main`. `runtime.production.json` names the feed origin `https://feed.opendevops.ai`, which is the bucket that serves the public layout. `public/_redirects` sends the removed proof routes (`/proof-catalog`, `/proof-head`, `/proof-head.json`, `/proof-segments`, and paths under `proofs/`, `proof-catalog/`, `proof-meta/`, and `proof-segments/`) with a 301 to the same path on the feed host, which answers 404, so the site's single-page fallback never answers them with HTML. Until the cutover below, the gateway-owned public listener on `8082` also serves the embedded `dist/` through the tunnel.
+The checked-in local runtime remains loopback-only for development. `npm run build` replaces the emitted runtime with the exact bytes from `runtime.production.json`, disables source maps, scans the complete asset tree for prohibited content, and fails on any unexpected file. Production serves `dist/` from Cloudflare Workers static assets, and the Worker in `worker/` answers `/api/*` only, for [dataset sales](#sell-evaluation-dataset-bundles). `evaluation-explorer/wrangler.jsonc` maps the build to the `next.opendevops.ai` custom domain, and `.github/workflows/deploy-explorer.yml` deploys it with `wrangler deploy` on each push to `main`. `runtime.production.json` names the feed origin `https://feed.opendevops.ai`, which is the bucket that serves the public layout. `public/_redirects` sends the removed proof routes (`/proof-catalog`, `/proof-head`, `/proof-head.json`, `/proof-segments`, and paths under `proofs/`, `proof-catalog/`, `proof-meta/`, and `proof-segments/`) with a 301 to the same path on the feed host, which answers 404, so the site's single-page fallback never answers them with HTML. Until the cutover below, the gateway-owned public listener on `8082` also serves the embedded `dist/` through the tunnel.
 
 ```bash
 cd evaluation-explorer
@@ -188,6 +188,30 @@ npm audit --audit-level=moderate
 ```
 
 From the repository root, run `make explorer-embed` to refresh the committed explorer assets, then `make explorer-embed-check` to verify them and `make build` to compile them into the binary. `make ci-explorer` checks for drift without refreshing the embed. Restart the Gateway to serve the new binary. Until the cutover, external browsers reach `https://opendevops.ai` through the dedicated `opendevops-feed` Cloudflare Tunnel, which terminates at loopback `http://127.0.0.1:8082`. The public read listener serves the layout, the listener routes, and the embedded Explorer on that origin.
+
+## Sell evaluation dataset bundles
+
+The Datasets page (`/datasets`) lists each bundle in `src/content/datasets.ts` and links its Stripe Payment Link. The catalog holds only public facts about a `ztd eval export` bundle: its file name, size, SHA-256, `bundle_id`, `key_fingerprint`, evidence record count, and display price. A bundle whose `checkout` is `null` is listed as not on sale. The transfer key never enters the catalog, the build, or the Gateway embed; it lives only in the Worker secret `DATASET_TRANSFER_KEYS`.
+
+Each Payment Link redirects after payment to `/datasets/claim?session_id={CHECKOUT_SESSION_ID}`. The claim page calls the Worker in `worker/`, which `wrangler.jsonc` runs for `/api/*` only (`assets.run_worker_first`):
+
+- `GET /api/datasets/claim?session_id=…` reads the Checkout Session from the Stripe API with `STRIPE_SECRET_KEY`. A session whose `status` is `complete`, whose `payment_status` is `paid` or `no_payment_required` (a 100% promotion code), and whose `payment_link` matches a catalog entry receives that bundle's transfer key and a download URL. Any other session receives a JSON error without the key.
+- `GET` or `HEAD /api/datasets/download?session_id=…` repeats the same check and streams the bundle from the `DATASETS` R2 bucket as an attachment, honoring a single byte range so an interrupted download resumes.
+
+A claim link keeps working while Stripe reports its session paid, so a buyer can reopen it. A buyer who closed the tab before Stripe's redirect never saw the link: find the payment's Checkout Session ID (`cs_live_…`) in the Stripe Dashboard and send `https://next.opendevops.ai/datasets/claim?session_id=<id>`. The Worker does not check refunds. Every buyer of a bundle receives the same transfer key, and anyone holding the bundle and its key can read the evidence. To stop selling a bundle, deactivate its Payment Link. To issue a new key, export a new bundle.
+
+The Gateway-embedded Explorer serves both pages, but `/api/` on the Gateway answers with the single-page HTML, so a claim opened there reports delivery unavailable. Point each Payment Link's redirect at the Worker host: `next.opendevops.ai` until the [cutover](#cutover-to-the-bucket-origin), then `opendevops.ai`.
+
+To publish a bundle:
+
+1. Take a fresh snapshot and export it, writing the transfer key to a file outside the repository: `./ztd eval backup`, then `./ztd eval export --key-file <path>`.
+2. Read its public facts: `unzip -p <bundle> bundle.json` prints `bundle_id`, `created_at`, and `key_fingerprint`; `sha256sum <bundle>` prints the digest; `unzip -l <bundle> | grep -c ' records/'` counts evidence records.
+3. Create the `opendevops-datasets` R2 bucket once, then upload the bundle under its file name through R2's S3-compatible endpoint with a multipart client such as rclone or the AWS CLI. `wrangler r2 object put` does not upload multi-gigabyte objects.
+4. On a host with a Stripe CLI logged in to the account (`stripe login`) and `jq`, create the product, the one-time price, and the Payment Link from `evaluation-explorer/`, for example `bash scripts/stripe-dataset-link.sh ztd-eval-evidence-2026-11-29 "ztd evaluation evidence · November 2026" 9900`. The script works in live mode unless `STRIPE_MODE=test`, refuses a dataset ID that already has a product, redirects to `$CLAIM_ORIGIN/datasets/claim?session_id={CHECKOUT_SESSION_ID}` (default origin `https://next.opendevops.ai`), allows promotion codes, and prints the entry's `checkout` value.
+5. Add the catalog entry with `checkout.url` and `checkout.paymentLinkId` (`plink_…`), run `npm test`, and run `make explorer-embed` from the repository root.
+6. Set the Worker secrets: `npx wrangler secret put STRIPE_SECRET_KEY` (a restricted key with Checkout Sessions read access) and `npx wrangler secret put DATASET_TRANSFER_KEYS` (one JSON object mapping each dataset ID to its transfer key line, for example `{"ztd-eval-evidence-2026-11-29":"…"}`).
+7. Deploy. The bucket and the secrets MUST exist first: `wrangler deploy` fails without the bucket, and claims answer 503 without the secrets.
+8. Buy the bundle once with a 100% promotion code, then confirm that the claim shows the key, that the download's SHA-256 matches the catalog, and that `ztd eval import <bundle> --key-file <key> --verify` opens it.
 
 ## Host service supervision
 

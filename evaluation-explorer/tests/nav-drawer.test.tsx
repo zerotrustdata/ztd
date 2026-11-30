@@ -27,7 +27,7 @@ describe('Navigation and runs drawer', () => {
     const runs = within(drawer).getByRole('region', { name: 'Runs' });
     expect(within(runs).getByText('running')).toBeInTheDocument();
 
-    for (const label of ['Leaderboard', 'Evals', 'Tasks', 'Models', 'Docs', 'About', 'Sponsors', 'Live']) {
+    for (const label of ['Leaderboard', 'Evals', 'Tasks', 'Models', 'Docs', 'About', 'Datasets', 'Live']) {
       fireEvent.click(within(nav).getByRole('link', { name: new RegExp(`^${label}`) }));
       expect(toggle).toHaveAttribute('aria-expanded', 'true');
       expect(screen.getByRole('region', { name: 'Runs' })).toBe(runs);

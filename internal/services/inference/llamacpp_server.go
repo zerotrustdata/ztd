@@ -242,7 +242,7 @@ func (s *LlamaCppServer) Restart(ctx context.Context) error {
 
 // backendOptions are the LlamaCppBackend options of a managed provider.
 func (s *LlamaCppServer) backendOptions() LlamaCppBackendOptions {
-	return LlamaCppBackendOptions{Headers: s.Headers(), DialContext: s.DialContext}
+	return LlamaCppBackendOptions{Headers: s.Headers(), DialContext: s.DialContext, RefreshRouter: s.Restart}
 }
 
 // Start starts the supervisor goroutine and returns without waiting for the

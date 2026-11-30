@@ -19,6 +19,6 @@
     "noUncheckedIndexedAccess": true,
     "types": ["node", "vite/client", "vitest/globals", "@testing-library/jest-dom/vitest"]
   },
-  "include": ["src", "tests", "e2e"],
+  "include": ["src", "tests", "e2e", "worker"],
   "exclude": ["node_modules", "dist", ".legacy-storefront"]
 }

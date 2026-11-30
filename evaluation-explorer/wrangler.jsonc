@@ -1,11 +1,25 @@
 {
   "name": "opendevops-explorer",
+  // Serves /api/datasets/* (dataset claims and downloads). Every other path is
+  // a static asset from dist/ with the single-page fallback.
+  "main": "worker/index.ts",
   "compatibility_date": "2026-08-28",
   "workers_dev": false,
   "assets": {
     "directory": "dist",
-    "not_found_handling": "single-page-application"
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
   },
+  // One object per catalog bundle, keyed by its fileName in
+  // src/content/datasets.ts. The bucket must exist before deploying.
+  // Secrets (wrangler secret put): STRIPE_SECRET_KEY, DATASET_TRANSFER_KEYS.
+  "r2_buckets": [
+    {
+      "binding": "DATASETS",
+      "bucket_name": "opendevops-datasets"
+    }
+  ],
   "routes": [
     {
       "pattern": "next.opendevops.ai",

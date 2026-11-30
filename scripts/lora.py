@@ -246,11 +246,12 @@ def should_checkpoint_activations(mode: str, model, device: torch.device, max_le
     if mode == "on":
         return True
     if mode == "off" or device.type != "cuda":
-        return mode == "on"
+        return False
     param_bytes = sum(p.numel() * p.element_size() for p in model.parameters())
     free_bytes, _ = torch.cuda.mem_get_info(device)
-    # Skip activation recomputation for ultra-lite models when plenty of VRAM is free.
-    return not (param_bytes <= 2.5 * (1024**3) and free_bytes >= 8 * (1024**3) and max_length <= 4096)
+    # Skip activation recomputation only when the model is small, plenty of VRAM is free,
+    # and max_length stays short enough not to overflow 16 GB GPUs into WDDM shared memory.
+    return not (param_bytes <= 2.5 * (1024**3) and free_bytes >= 10 * (1024**3) and max_length <= 1024)
 
 
 def make_optimizer(trainable: list[torch.nn.Parameter], lr: float, device: torch.device) -> torch.optim.Optimizer:

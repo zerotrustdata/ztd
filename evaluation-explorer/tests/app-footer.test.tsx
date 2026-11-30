@@ -28,7 +28,7 @@ describe('AppFooter', () => {
     expect(screen.getByRole('link', { name: /Pointer/ })).toHaveAttribute('href', 'https://mirror.example/pointer.json');
     expect(screen.getByRole('link', { name: /Schema/ })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Methodology' })).toHaveAttribute('href', '/methodology');
-    expect(screen.getByRole('link', { name: 'Sponsors' })).toHaveAttribute('href', '/sponsors');
+    expect(screen.getByRole('link', { name: 'Datasets' })).toHaveAttribute('href', '/datasets');
     expect(screen.queryByRole('link', { name: /Proof head/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /History/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Bootstrap/ })).not.toBeInTheDocument();

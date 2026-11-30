@@ -25,6 +25,20 @@ export function formatCompact(value: number): string {
   return new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(value);
 }
 
+/** Bytes as GiB with two decimals, e.g. "1.84 GiB". */
+export function formatGiB(bytes: number): string {
+  if (!Number.isFinite(bytes)) return 'Unavailable';
+  return `${formatNumber(bytes / 2 ** 30, 2)} GiB`;
+}
+
+/** The calendar date of an ISO timestamp in UTC, e.g. "Nov 29, 2026". */
+export function formatUTCDate(iso: string | undefined): string {
+  if (!iso) return 'Unavailable';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return 'Unavailable';
+  return date.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' });
+}
+
 export function formatLatency(ms: number): string {
   if (!Number.isFinite(ms)) return 'Unavailable';
   if (ms < 1000) return `${Math.round(ms)} ms`;
