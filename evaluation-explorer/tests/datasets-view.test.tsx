@@ -32,9 +32,9 @@ describe('DatasetsView', () => {
 
     const offer = within(view.getByRole('region', { name: ON_SALE.title }));
     expect(offer.getByText('$99')).toBeInTheDocument();
-    expect(offer.getByText('Nov 29, 2026')).toBeInTheDocument();
-    expect(offer.getByText('1.84 GiB')).toHaveAttribute('title', '1,976,018,469 bytes');
-    expect(offer.getByText('790,073')).toBeInTheDocument();
+    expect(offer.getByText('Nov 30, 2026')).toBeInTheDocument();
+    expect(offer.getByText('1.38 GiB')).toHaveAttribute('title', '1,484,373,151 bytes');
+    expect(offer.getByText('553,245')).toBeInTheDocument();
     expect(offer.getByText(ON_SALE.sha256)).toBeInTheDocument();
     expect(offer.getByText(ON_SALE.keyFingerprint)).toBeInTheDocument();
     const buy = offer.getByRole('link', { name: 'Buy on Stripe' });
