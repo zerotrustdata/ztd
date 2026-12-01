@@ -290,11 +290,17 @@ jobs:
           fi
 
       - name: gitleaks
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.27.2/gitleaks_8.27.2_linux_x64.tar.gz -o /tmp/gitleaks.tar.gz
+          if ! gh release download v8.27.2 --repo gitleaks/gitleaks --pattern gitleaks_8.27.2_linux_x64.tar.gz --dir /tmp --clobber; then
+            curl -sSfL --retry 5 --retry-all-errors --retry-delay 3 \
+              https://github.com/gitleaks/gitleaks/releases/download/v8.27.2/gitleaks_8.27.2_linux_x64.tar.gz \
+              -o /tmp/gitleaks_8.27.2_linux_x64.tar.gz
+          fi
           # sha256 from upstream gitleaks_8.27.2_checksums.txt (v8.27.2 release)
-          echo "141c3b2dede46d8b3a53b47116da756bd223decc0374797559a6b50ecba5590c  /tmp/gitleaks.tar.gz" | sha256sum -c -
-          tar xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          echo "141c3b2dede46d8b3a53b47116da756bd223decc0374797559a6b50ecba5590c  /tmp/gitleaks_8.27.2_linux_x64.tar.gz" | sha256sum -c -
+          tar xzf /tmp/gitleaks_8.27.2_linux_x64.tar.gz -C /tmp gitleaks
           /tmp/gitleaks detect --source . --config .gitleaks.toml --verbose --no-banner
 
       - name: Test commit hygiene guard

@@ -19,6 +19,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/zerotrustdata/ztd/internal/cli/api"
 	authcmd "github.com/zerotrustdata/ztd/internal/cli/cmd/auth"
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/shared"
 	"github.com/zerotrustdata/ztd/internal/cli/config"
@@ -530,7 +531,13 @@ Gateway over mTLS. Use --session to filter by operator session ID or --app to fi
 }
 
 func auditVerifyCmd() *cobra.Command {
-	return auditVerifyCmdWithConfig(shared.LoadConfig, authcmd.DefaultAPIClientFactory, shared.NewFileSvc)
+	return auditVerifyCmdWithConfig(shared.LoadConfig, auditVerifyAPIClientFactory, shared.NewFileSvc)
+}
+
+// auditVerifyAPIClientFactory admits a verification of the whole chain since
+// the latest checkpoint, which outlasts the default CLI request timeout.
+func auditVerifyAPIClientFactory(fileSvc fs.RuntimeFileService, cfg *config.Config) (authcmd.APIClient, error) {
+	return api.NewClientWithTimeout(fileSvc, cfg, constants.AuditChainVerifyTimeout)
 }
 
 func auditVerifyCmdWithConfig(configLoader func(string) (*config.Config, error), clientFactory authcmd.APIClientFactory, fileSvcFactory func(string, *slog.Logger) (fs.RuntimeFileService, error)) *cobra.Command {

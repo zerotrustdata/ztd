@@ -50,8 +50,10 @@ func defaultTUIDeps() tuiDeps {
 }
 
 // newAPISession opens the same mTLS API client every other CLI command uses.
+// Every TUI request carries its own context deadline, so the client timeout
+// only has to admit the longest one, an audit chain verification.
 func newAPISession(fileSvc fs.RuntimeFileService, cfg *config.Config) (tui.Session, error) {
-	client, err := api.NewClient(fileSvc, cfg)
+	client, err := api.NewClientWithTimeout(fileSvc, cfg, constants.AuditChainVerifyTimeout)
 	if err != nil {
 		return nil, err
 	}
