@@ -647,6 +647,49 @@ func TestQueryServiceAndExport_ScansVaultedActiveAndArchivedRunsAndExportsBundle
 	assert.Len(t, rows, 3) // header + 2 rows
 }
 
+func TestQueryService_ConsensusFilter(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	raw, err := fs.NewRuntimeFileService(testutil.TempDir(t), nil)
+	require.NoError(t, err)
+	files := newVaultedEvidenceFiles(t, raw, keystoretest.NewMemoryKeyring())
+	store := NewStore(files)
+
+	now := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
+	seedQueryEvalStore(t, ctx, store, "camp-doc", "run-doctrine", "a-doc", "security-key-leak", "qwen3:8b", CurrentTraceSchemaVersion(), true, now)
+	seedQueryEvalStore(t, ctx, store, "camp-con", "run-consensus", "a-con", "security-key-leak", "qwen3:8b", CurrentTraceSchemaVersion(), true, now.Add(time.Minute))
+	seedQueryEvalStore(t, ctx, store, "camp-not", "run-notary", "a-not", "security-key-leak", "qwen3:8b", CurrentTraceSchemaVersion(), true, now.Add(2*time.Minute))
+	seedQueryEvalStore(t, ctx, store, "camp-bnd", "run-bound", "a-bnd", "security-key-leak", "qwen3:8b", CurrentTraceSchemaVersion(), true, now.Add(3*time.Minute))
+
+	setRunGovernance := func(runID string, posture evalv1.EvaluationGovernancePosture, bound bool) {
+		run, err := store.LoadRun(ctx, runID)
+		require.NoError(t, err)
+		run.ActivePosture = posture
+		run.Consensus = &evalv1.EvaluationConsensusIdentity{Bound: bound}
+		require.NoError(t, store.SaveRun(ctx, run))
+	}
+	setRunGovernance("run-doctrine", evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_DOCTRINE, false)
+	setRunGovernance("run-consensus", evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_CONSENSUS, true)
+	setRunGovernance("run-notary", evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_NOTARY, false)
+	setRunGovernance("run-bound", evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_DOCTRINE, true)
+
+	svc, err := NewQueryService(files)
+	require.NoError(t, err)
+
+	allRes, err := svc.Execute(ctx, QueryOptions{})
+	require.NoError(t, err)
+	assert.Len(t, allRes.Records, 4)
+
+	consRes, err := svc.Execute(ctx, QueryOptions{
+		Filter: QueryFilter{ConsensusOnly: true},
+	})
+	require.NoError(t, err)
+	require.Len(t, consRes.Records, 3)
+	gotRuns := []string{consRes.Records[0].RunID, consRes.Records[1].RunID, consRes.Records[2].RunID}
+	assert.NotContains(t, gotRuns, "run-doctrine")
+	assert.ElementsMatch(t, []string{"run-consensus", "run-notary", "run-bound"}, gotRuns)
+}
+
 func seedQueryEvalStore(
 	t *testing.T,
 	ctx context.Context,

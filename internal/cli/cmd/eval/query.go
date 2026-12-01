@@ -91,6 +91,7 @@ type queryCLIFlags struct {
 	campaigns           []string
 	archived            bool
 	archivedOnly        bool
+	consensus           bool
 	strict              bool
 	concurrency         int
 	progress            bool
@@ -169,6 +170,7 @@ func queryEvalCmd(deps nativeEvalDeps) *cobra.Command {
 	cmd.Flags().StringSliceVar(&flags.campaigns, "campaign", nil, "Restrict query to specific campaign(s)")
 	cmd.Flags().BoolVar(&flags.archived, "archived", false, "Include archived runs alongside active runs")
 	cmd.Flags().BoolVar(&flags.archivedOnly, "archived-only", false, "Scan archived runs only")
+	cmd.Flags().BoolVar(&flags.consensus, "consensus", false, "Restrict query to runs that included L2 consensus")
 	cmd.Flags().BoolVar(&flags.strict, "strict", false, "Enforce canonical v14 trace schema and SHA-256 digest verification")
 	cmd.Flags().IntVar(&flags.concurrency, "concurrency", 0, "Parallel run-scanning workers (default min(NumCPU, 16))")
 	cmd.Flags().BoolVar(&flags.progress, "progress", false, "Write incremental scan progress to stderr")
@@ -482,6 +484,7 @@ func buildQueryOptionsFromFlags(cmd *cobra.Command, flags *queryCLIFlags) (evalu
 			CampaignIDs:           flags.campaigns,
 			IncludeArchived:       flags.archived,
 			ArchivedOnly:          flags.archivedOnly,
+			ConsensusOnly:         flags.consensus,
 			Scenarios:             flags.scenarios,
 			Categories:            flags.categories,
 			Models:                flags.models,
