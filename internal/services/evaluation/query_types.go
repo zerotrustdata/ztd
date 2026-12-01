@@ -250,6 +250,7 @@ type QueryFilter struct {
 	CampaignIDs            []string           `json:"campaign_ids,omitempty"`
 	IncludeArchived        bool               `json:"include_archived,omitempty"`
 	ArchivedOnly           bool               `json:"archived_only,omitempty"`
+	ConsensusOnly          bool               `json:"consensus_only,omitempty"`
 	Scenarios              []string           `json:"scenarios,omitempty"`
 	Categories             []string           `json:"categories,omitempty"`
 	Models                 []string           `json:"models,omitempty"`

@@ -23,6 +23,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/pkg/fanout"
+	"github.com/zerotrustdata/ztd/internal/services/evaluation/conformance/cases"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 )
@@ -204,6 +205,17 @@ func (q *QueryService) Execute(ctx context.Context, opts QueryOptions) (*QueryRe
 	}, nil
 }
 
+func runHasConsensus(run *evalv1.EvaluationRun) bool {
+	if run == nil {
+		return false
+	}
+	if run.GetConsensus().GetBound() {
+		return true
+	}
+	posture, err := cases.GovernancePosture(run.GetActivePosture())
+	return err == nil && posture.RequiresL2()
+}
+
 func sliceWindow[T any](items []T, offset, limit int) []T {
 	if offset > 0 {
 		if offset >= len(items) {
@@ -313,6 +325,22 @@ func (q *QueryService) scanRun(
 	opts QueryOptions,
 	catalogs *queryCatalogCache,
 ) runScanOutput {
+	if opts.Filter.ConsensusOnly {
+		run, err := target.store.LoadRun(ctx, target.runID)
+		if err != nil {
+			if errors.Is(err, constants.ErrNotFound) || errors.Is(err, stdfs.ErrNotExist) {
+				return runScanOutput{}
+			}
+			if isVaultFailure(err) {
+				return runScanOutput{err: fmt.Errorf("evaluation: query read run %s: %w", target.runID, err)}
+			}
+			return runScanOutput{runErr: true}
+		}
+		if !runHasConsensus(run) {
+			return runScanOutput{}
+		}
+	}
+
 	assignDir := target.store.layout.assignmentsDir(target.runID)
 	entries, err := target.store.files.ReadDir(ctx, assignDir)
 	if err != nil {

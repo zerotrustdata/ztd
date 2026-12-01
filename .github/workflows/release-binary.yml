@@ -279,9 +279,18 @@ jobs:
           go-version-file: go.mod
           cache: false
 
-      - name: Fresh go install from the public module path
+      - name: Fresh go install from the module path
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO_PRIVATE: ${{ github.event.repository.private }}
         run: |
           set -euo pipefail
+          if [ "$REPO_PRIVATE" = "true" ]; then
+            export GOPRIVATE="github.com/zerotrustdata/ztd"
+            export GIT_CONFIG_COUNT=1
+            export GIT_CONFIG_KEY_0="url.https://x-access-token:${GH_TOKEN}@github.com/zerotrustdata/ztd.insteadOf"
+            export GIT_CONFIG_VALUE_0="https://github.com/zerotrustdata/ztd"
+          fi
           go install "github.com/zerotrustdata/ztd/cmd/ztd@v${VERSION}"
           # go install does not apply release ldflags, so `ztd version` reports the dev
           # constant. Check the installed module path and version from Go build info.

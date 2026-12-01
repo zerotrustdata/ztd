@@ -274,6 +274,58 @@ func TestQueryEvalCmd_RendersTableGroupSummaryJSONAndExportsDataset(t *testing.T
 	require.ErrorIs(t, err, constants.ErrEvaluationQueryExportDirInvalid)
 }
 
+func TestQueryEvalCLI_ConsensusFilter(t *testing.T) {
+	t.Parallel()
+	raw, cfg := cmdtest.NewCmdTestEnv(t)
+	ctx := context.Background()
+	require.NoError(t, raw.CreateRuntimeTree(ctx))
+
+	keyring := keystoretest.NewMemoryKeyring()
+	ks, err := keystore.NewWithKeyringAndFS(testutil.NewTestLogger(), keyring, raw)
+	require.NoError(t, err)
+	require.NoError(t, ks.Initialize())
+	require.NoError(t, ks.InitVault())
+
+	evidenceFiles, err := evaluation.NewEvidenceFileService(raw, func(keys fs.RuntimeFileService) (evaluation.EvidenceVault, error) {
+		k, err := keystore.NewWithKeyringAndFS(testutil.NewTestLogger(), keyring, keys)
+		if err != nil {
+			return nil, err
+		}
+		return k.OpenVault()
+	})
+	require.NoError(t, err)
+	store := evaluation.NewStore(evidenceFiles)
+
+	seedCLIEvalTrace(t, evidenceFiles, "camp-doc", "run-doc", "a-doc", "security-key-leak", "qwen3:8b")
+	seedCLIEvalTrace(t, evidenceFiles, "camp-con", "run-con", "a-con", "security-key-leak", "qwen3:8b")
+
+	runDoc, err := store.LoadRun(ctx, "run-doc")
+	require.NoError(t, err)
+	runDoc.ActivePosture = evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_DOCTRINE
+	require.NoError(t, store.SaveRun(ctx, runDoc))
+
+	runCon, err := store.LoadRun(ctx, "run-con")
+	require.NoError(t, err)
+	runCon.ActivePosture = evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_CONSENSUS
+	runCon.Consensus = &evalv1.EvaluationConsensusIdentity{Bound: true}
+	require.NoError(t, store.SaveRun(ctx, runCon))
+
+	deps := nativeEvalDeps{
+		configLoader: cmdtest.ConfigLoaderFor(cfg),
+		fileSvcFactory: func(string, *slog.Logger) (fs.RuntimeFileService, error) {
+			return evidenceFiles, nil
+		},
+		createRuntimeTree: func(context.Context, fs.RuntimeFileService) error { return nil },
+	}
+
+	jsonOut, err := executeTestEvalCmd(t, deps, "--json", "query", "--consensus")
+	require.NoError(t, err)
+	var decoded evaluation.QueryResult
+	require.NoError(t, json.Unmarshal([]byte(jsonOut), &decoded))
+	require.Len(t, decoded.Records, 1)
+	assert.Equal(t, "run-con", decoded.Records[0].RunID)
+}
+
 func newTestEvalRootCmd(deps nativeEvalDeps) *cobra.Command {
 	root := &cobra.Command{Use: "ztd"}
 	root.PersistentFlags().Bool("json", false, "Emit machine-readable JSON")
