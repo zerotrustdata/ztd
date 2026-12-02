@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -223,13 +224,35 @@ func TestNamedRollout_DataOperatorsPinsEveryStepsRoster(t *testing.T) {
 	assert.Equal(t, []string{"control", "control"}, plan.Campaigns)
 
 	roster := []string{"op-1", "op-2", "op-3"}
-	got := rolloutRunStartOptions("control", "run-1", roster)
+	got := rolloutRunStartOptions("control", "run-1", roster, true)
 	assert.Equal(t, roster, got.DataOperators)
 	assert.Equal(t, "control", got.CampaignID)
 	assert.Equal(t, "run-1", got.RunID)
 	assert.True(t, got.Publish && got.Daemon && got.Verify && got.RequireObservation && got.RequireProvenance, "a rollout run is strict-witness")
 	assert.Equal(t, rolloutProviderFailureLimit, got.ProviderFailureLimit)
-	assert.Empty(t, rolloutRunStartOptions("control", "", nil).DataOperators, "no flag keeps the campaign's default roster")
+	assert.Empty(t, rolloutRunStartOptions("control", "", nil, true).DataOperators, "no flag keeps the campaign's default roster")
+}
+
+// TestRolloutRunStartOptions_PrivateRunKeepsStrictWitness pins that
+// --publish=false only drops mirror projection: the run still verifies with
+// provider observation and model provenance required.
+func TestRolloutRunStartOptions_PrivateRunKeepsStrictWitness(t *testing.T) {
+	got := rolloutRunStartOptions("control", "run-1", nil, false)
+	assert.False(t, got.Publish)
+	assert.True(t, got.Daemon && got.Verify && got.RequireObservation && got.RequireProvenance, "a private rollout run is still strict-witness")
+}
+
+func TestRolloutRun_PublishFlagDefaultsTrueAndGatesMirrorURL(t *testing.T) {
+	for _, build := range []func(nativeEvalDeps) *cobra.Command{rolloutRunCmd, rolloutResumeCmd} {
+		cmd := build(nativeEvalDeps{})
+		flag := cmd.Flags().Lookup("publish")
+		require.NotNil(t, flag)
+		assert.Equal(t, "true", flag.DefValue)
+		cmd.SetArgs([]string{"--publish=false", "--mirror-bootstrap-url", "http://127.0.0.1:1/bootstrap"})
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		require.ErrorIs(t, cmd.Execute(), constants.ErrEvaluationFlagsInvalid)
+	}
 }
 
 func TestNamedRollout_MixesSuitesConditionsAndFormationLane(t *testing.T) {

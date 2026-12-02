@@ -479,18 +479,20 @@ type namedRolloutPlan struct {
 }
 
 // rolloutRunStartOptions is the strict-witness run start every rollout step
-// uses: published, daemonized, verified with provider observation and model
-// provenance required, and bounded by the rollout provider failure limit.
-// dataOperators pins the harness roster; nil keeps the campaign's default.
-func rolloutRunStartOptions(campaignID, runID string, dataOperators []string) runStartFlowOptions {
+// uses: daemonized, verified with provider observation and model provenance
+// required, and bounded by the rollout provider failure limit. Strict witness
+// verification runs against local evidence whether or not the run publishes;
+// publish only adds the public mirror projections. dataOperators pins the
+// harness roster; nil keeps the campaign's default.
+func rolloutRunStartOptions(campaignID, runID string, dataOperators []string, publish bool) runStartFlowOptions {
 	return runStartFlowOptions{
-		CampaignID: campaignID, RunID: runID, Publish: true, Daemon: true, Verify: true,
+		CampaignID: campaignID, RunID: runID, Publish: publish, Daemon: true, Verify: true,
 		RequireObservation: true, RequireProvenance: true, ProviderFailureLimit: rolloutProviderFailureLimit,
 		DataOperators: dataOperators,
 	}
 }
 
-func productionNamedRolloutRunner(deps nativeEvalDeps, files fs.RuntimeFileService, dataOperators []string) namedRolloutRunner {
+func productionNamedRolloutRunner(deps nativeEvalDeps, files fs.RuntimeFileService, dataOperators []string, publish bool) namedRolloutRunner {
 	return func(cmd *cobra.Command, campaignID, runID string, resume bool) error {
 		store := evaluation.NewStore(files)
 		if resume {
@@ -502,18 +504,18 @@ func productionNamedRolloutRunner(deps nativeEvalDeps, files fs.RuntimeFileServi
 				if run.GetCampaignBinding().GetCampaignId() != campaignID || run.GetProviderObservationPolicy() != evalv1.EvaluationWitnessPolicy_EVALUATION_WITNESS_POLICY_STRICT || run.GetModelProvenancePolicy() != evalv1.EvaluationWitnessPolicy_EVALUATION_WITNESS_POLICY_STRICT {
 					return fmt.Errorf("evaluation: rollout run binding or witness policies differ: %w", constants.ErrEvaluationFlagsInvalid)
 				}
-				_, execErr := executeRun(cmd, deps, runExecuteOptions{RunID: runID, Publish: true, Daemon: true, ProviderFailureLimit: rolloutProviderFailureLimit})
+				_, execErr := executeRun(cmd, deps, runExecuteOptions{RunID: runID, Publish: publish, Daemon: true, ProviderFailureLimit: rolloutProviderFailureLimit})
 				if execErr != nil && !errors.Is(execErr, constants.ErrEvaluationPublicationFailed) {
 					return execErr
 				}
-				report, verifyErr := verifyRun(cmd, deps, store, runID, true, true, true, false)
+				report, verifyErr := verifyRun(cmd, deps, store, runID, true, true, publish, false)
 				if verifyErr == nil && report.GetFailureCount() > 0 {
 					verifyErr = constants.ErrEvalRunVerificationFailed
 				}
 				return errors.Join(execErr, verifyErr, requireNamedRolloutCoverage(cmd, deps, store, runID), requireRunServed(cmd.Context(), files, "campaign", runID))
 			}
 		}
-		_, err := runStartFlow(cmd, deps, rolloutRunStartOptions(campaignID, runID, dataOperators))
+		_, err := runStartFlow(cmd, deps, rolloutRunStartOptions(campaignID, runID, dataOperators, publish))
 		if err != nil {
 			return err
 		}

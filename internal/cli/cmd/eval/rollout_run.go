@@ -68,6 +68,10 @@ type rolloutRunOptions struct {
 	GateSmoke          bool
 	PromoteOnPass      bool
 	MirrorBootstrapURL string
+	// Publish projects every gate run to the public mirror. Strict witness
+	// verification runs either way; only a publishing batch preflights the
+	// mirror.
+	Publish bool
 }
 
 func rolloutRunCmd(deps nativeEvalDeps) *cobra.Command {
@@ -98,6 +102,11 @@ campaign's harness roster, so an Operator deployed during one campaign
 without repeating successful steps. Every execution retains its own progress and
 run references. --dry-run validates and previews without writing or executing.
 
+Every rollout run publishes to the public mirror by default. --publish=false
+keeps the runs private: strict witness verification still runs against local
+evidence, and the queue skips its mirror preflight. Publish a private run
+later with ztd eval runs publish <run-id>.
+
 Without a name, qualify each selected queue entry: freeze a single-model campaign over the
 built-in suite, run every model-role assignment through the governed Inference
 and Data Operators, and verify the run with provider observation and model
@@ -120,6 +129,7 @@ Examples:
   ztd eval rollout run nightly
   ztd eval rollout run compare --repeat 3
   ztd eval rollout run nightly --until 2
+  ztd eval rollout run nightly --publish=false
   ztd eval rollout run fleet --data-operators op-a,op-b,op-c
   ztd eval rollout run --until 1
   ztd eval rollout run --gate-smoke --promote-on-pass
@@ -132,6 +142,9 @@ Examples:
 			}
 			if opts.PromoteOnPass && !opts.GateSmoke {
 				return fmt.Errorf("evaluation: rollout %s: --promote-on-pass requires --gate-smoke: %w", action, constants.ErrEvaluationFlagsInvalid)
+			}
+			if !opts.Publish && cmd.Flags().Changed("mirror-bootstrap-url") {
+				return fmt.Errorf("evaluation: rollout %s: --mirror-bootstrap-url requires --publish: %w", action, constants.ErrEvaluationFlagsInvalid)
 			}
 			if len(args) == 1 {
 				_, files, err := nativeEvalEnvironment(cmd, deps)
@@ -151,7 +164,7 @@ Examples:
 						}
 					}
 					named.DryRun, named.Until = opts.DryRun, opts.Until
-					return runNamedRollout(cmd, deps, files, args[0], named, productionNamedRolloutRunner(deps, files, named.DataOperators))
+					return runNamedRollout(cmd, deps, files, args[0], named, productionNamedRolloutRunner(deps, files, named.DataOperators, opts.Publish))
 				}
 			}
 			for _, flag := range []string{"repeat", "data-operators"} {
@@ -180,7 +193,9 @@ Failed, skipped, and verified entries are excluded, even if verification is
 stale. An explicitly named campaign must be pending in the rollout queue.
 
 The batch holds the rollout queue lock and stops when interrupted, leaving
-the current entry pending. Smoke screening and promotion work as in rollout run.
+the current entry pending. Smoke screening, promotion, and --publish work as in
+rollout run; --publish applies to this invocation, so a stopped run resumed
+with --publish=false publishes nothing further.
 
 Examples:
   ztd eval rollout resume nightly
@@ -202,6 +217,7 @@ Examples:
 	cmd.Flags().BoolVar(&opts.GateSmoke, "gate-smoke", false, "Screen each model with the fast smoke campaign before any full run")
 	cmd.Flags().BoolVar(&opts.PromoteOnPass, "promote-on-pass", false, "Run the full campaign for models that pass the smoke gate")
 	cmd.Flags().StringVar(&opts.MirrorBootstrapURL, "mirror-bootstrap-url", fmt.Sprintf("http://127.0.0.1:%d/bootstrap", constants.EvalExplorerDefaultPort), "Preflight evaluation feed bootstrap URL (the Gateway's evaluation explorer listener)")
+	cmd.Flags().BoolVar(&opts.Publish, "publish", true, "Publish every rollout run to the public mirror (strict witness verification runs either way)")
 	return cmd
 }
 
@@ -215,8 +231,8 @@ type rolloutGateFactory func(fileSvc fs.RuntimeFileService, registry []*evalv1.M
 
 // productionRolloutGates creates each gate's campaign from the entry's registry
 // model, judged by the registry's default judge, and starts a run of it with
-// strict witness verification.
-func productionRolloutGates(deps nativeEvalDeps) rolloutGateFactory {
+// strict witness verification, published when publish is set.
+func productionRolloutGates(deps nativeEvalDeps, publish bool) rolloutGateFactory {
 	return func(fileSvc fs.RuntimeFileService, registry []*evalv1.ModelVariant) rolloutGateRunner {
 		return func(cmd *cobra.Command, entry evaluation.CampaignQueueModel, gate string) (*rolloutRunSuccess, error) {
 			variant := findVariant(registry, entry.VariantID)
@@ -227,13 +243,13 @@ func productionRolloutGates(deps nativeEvalDeps) rolloutGateFactory {
 			if err != nil {
 				return nil, fmt.Errorf("default judge %q must be in the registry\nImport it with:\nztd eval models import %s\n%w", evaluation.DefaultJudgeServedModelTag, evaluation.DefaultJudgeServedModelTag, err)
 			}
-			return runRolloutGate(cmd, deps, fileSvc, variant, judge, entry, gate)
+			return runRolloutGate(cmd, deps, fileSvc, variant, judge, entry, gate, publish)
 		}
 	}
 }
 
 func runRollout(cmd *cobra.Command, deps nativeEvalDeps, opts rolloutRunOptions) error {
-	return runRolloutWith(cmd, deps, opts, productionRolloutGates(deps))
+	return runRolloutWith(cmd, deps, opts, productionRolloutGates(deps, opts.Publish))
 }
 
 func runRolloutWith(cmd *cobra.Command, deps nativeEvalDeps, opts rolloutRunOptions, gates rolloutGateFactory) error {
@@ -293,8 +309,10 @@ func runRolloutWith(cmd *cobra.Command, deps nativeEvalDeps, opts rolloutRunOpti
 	if opts.DryRun {
 		return writeRolloutRunPlan(cmd, plan, output.JSONEnabled(cmd))
 	}
-	if err := preflightRollout(cmd, opts.MirrorBootstrapURL); err != nil {
-		return fmt.Errorf("evaluation: rollout %s: %w", action, err)
+	if opts.Publish {
+		if err := preflightRollout(cmd, opts.MirrorBootstrapURL); err != nil {
+			return fmt.Errorf("evaluation: rollout %s: %w", action, err)
+		}
 	}
 	registry, err := newModelInventories(fileSvc, cfg.ProjectRoot).variants(cmd.Context(), modelScopeRegistry)
 	if err != nil {
@@ -428,7 +446,7 @@ func qualifyRolloutEntry(cmd *cobra.Command, fileSvc fs.RuntimeFileService, runG
 // runRolloutGate creates the campaign for one gate of one model and starts a
 // run of it with strict witness verification. The returned run is non-nil
 // whenever a run was started, including when it then failed.
-func runRolloutGate(cmd *cobra.Command, deps nativeEvalDeps, fileSvc fs.RuntimeFileService, variant, judge *evalv1.ModelVariant, entry evaluation.CampaignQueueModel, gate string) (*rolloutRunSuccess, error) {
+func runRolloutGate(cmd *cobra.Command, deps nativeEvalDeps, fileSvc fs.RuntimeFileService, variant, judge *evalv1.ModelVariant, entry evaluation.CampaignQueueModel, gate string, publish bool) (*rolloutRunSuccess, error) {
 	campaignID := entry.CampaignID
 	suiteID := evaluation.DefaultSuiteID
 	if gate == rolloutGateSmoke {
@@ -451,7 +469,7 @@ func runRolloutGate(cmd *cobra.Command, deps nativeEvalDeps, fileSvc fs.RuntimeF
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Catalog changed since campaign %s was frozen; qualifying under %s\n", campaignID, frozenID)
 		campaignID = frozenID
 	}
-	result, err := runStartFlow(cmd, deps, rolloutRunStartOptions(campaignID, "", nil))
+	result, err := runStartFlow(cmd, deps, rolloutRunStartOptions(campaignID, "", nil, publish))
 	var run *rolloutRunSuccess
 	if result != nil && result.RunID != "" {
 		run = &rolloutRunSuccess{VariantID: entry.VariantID, Tag: entry.ServedModelTag, CampaignID: campaignID, RunID: result.RunID, Gate: gate}
