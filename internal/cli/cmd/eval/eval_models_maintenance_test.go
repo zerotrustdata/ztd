@@ -39,12 +39,13 @@ func TestMaintenanceProviderClasses_LocalFlagReplacesRegistryLocalClass(t *testi
 	}
 }
 
-// Freeze and pull take the local provider class to target; unset keeps the
-// default Inference Operator.
-func TestModelsFreezeAndPull_RegisterLocalProviderFlag(t *testing.T) {
+// Freeze, pull, and diff take the local provider class to target; unset keeps
+// the default Inference Operator.
+func TestModelsMaintenance_RegisterLocalProviderFlag(t *testing.T) {
 	for name, cmd := range map[string]*cobra.Command{
 		"freeze": modelsFreezeCmd(nativeEvalDeps{}),
 		"pull":   modelsPullCmd(nativeEvalDeps{}),
+		"diff":   modelsDiffCmd(nativeEvalDeps{}),
 	} {
 		flag := cmd.Flags().Lookup("provider")
 		require.NotNil(t, flag, "%s registers --provider", name)

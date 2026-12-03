@@ -355,6 +355,10 @@ func (a *agentToolArguments) workspacePathField() (field, value string, ok bool)
 		return "path", contract.value.Path, true
 	case typedAgentToolContract[mcp.ListDirectoryRequest]:
 		return "path", contract.value.Path, true
+	case typedAgentToolContract[mcp.FSFileChecksumRequest]:
+		return "file_path", contract.value.FilePath, true
+	case typedAgentToolContract[mcp.FSFileMatchRequest]:
+		return "file_path", contract.value.FilePath, true
 	case typedAgentToolContract[mcp.FileEditToolRequest]:
 		return "file_path", contract.value.FilePath, true
 	case typedAgentToolContract[mcp.FileHistoryRequest]:
@@ -675,6 +679,8 @@ func decodeAgentToolContract(tool, raw string) (agentToolContract, error) {
 		return decodeTypedAgentToolContract[mcp.SysEnvVarsRequest](raw)
 	case constants.MCPToolFsFileChecksum:
 		return decodeTypedAgentToolContract[mcp.FSFileChecksumRequest](raw)
+	case constants.MCPToolFsFileMatch:
+		return decodeTypedAgentToolContract[mcp.FSFileMatchRequest](raw)
 	case constants.MCPToolSysServiceStatus:
 		return decodeTypedAgentToolContract[mcp.SysServiceStatusRequest](raw)
 	case constants.MCPToolSysContainerStatus:

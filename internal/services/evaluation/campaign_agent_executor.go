@@ -2168,13 +2168,15 @@ func agentTraceLifecycle(req AssignmentExecutionRequest, trace *AgentTrace) eval
 }
 
 // agentTraceSchemaPinError is the campaign import's schema pin. The trace must
-// carry the current sealed version: an earlier version skips the bindings the
-// executor seals, so a relabelled trace is INVALID_EVIDENCE rather than graded.
+// carry a verifiable sealed version (verifiableAgentTraceSchema): an earlier
+// version skips the bindings the executor seals, so a relabelled trace is
+// INVALID_EVIDENCE rather than graded. A v14 trace is graded with the final
+// observations it sealed.
 func agentTraceSchemaPinError(trace *AgentTrace) error {
-	if trace.SchemaVersion == agentTraceSchemaVersion {
+	if verifiableAgentTraceSchema(trace.SchemaVersion) {
 		return nil
 	}
-	return fmt.Errorf("evaluation: agent trace schema version %q is not the version the campaign executor seals (%q): %w", trace.SchemaVersion, agentTraceSchemaVersion, constants.ErrEvidenceArtifactMalformed)
+	return fmt.Errorf("evaluation: agent trace schema version %q is not a version the campaign executor seals (%q or %q): %w", trace.SchemaVersion, agentTraceSchemaVersion, agentTraceSchemaVersionV14, constants.ErrEvidenceArtifactMalformed)
 }
 
 // agentTraceEvidenceError is every evidence rule an agent trace must pass

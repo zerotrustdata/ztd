@@ -49,6 +49,7 @@ func TestRegisterNativeTools(t *testing.T) {
 		"tls_cert_inspect",
 		"sys_env_vars",
 		"fs_file_checksum",
+		"fs_file_match",
 		"sys_service_status",
 		"sys_container_status",
 		"fs_disk_usage",

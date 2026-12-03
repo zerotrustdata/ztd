@@ -43,6 +43,7 @@ func TestRegisterNativeTools_Success(t *testing.T) {
 		"tls_cert_inspect",
 		"sys_env_vars",
 		"fs_file_checksum",
+		constants.MCPToolFsFileMatch,
 		"sys_service_status",
 		"sys_container_status",
 		"fs_disk_usage",

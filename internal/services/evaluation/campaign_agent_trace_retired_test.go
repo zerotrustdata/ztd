@@ -40,10 +40,28 @@ func TestDecodeAgentTrace_EarlierSchemaIsRetired(t *testing.T) {
 	}
 }
 
+// agent-trace.v14 stays verifiable after v15: a sealed v14 trace decodes, and
+// the campaign executor accepts it as a version it seals so it is graded with
+// the final observations it froze.
+func TestDecodeAgentTrace_V14StaysVerifiable(t *testing.T) {
+	trace, _ := validEvidenceTrace(t)
+	relabelHistoricalTrace(t, trace, agentTraceSchemaVersionV14)
+	body, err := MarshalCanonicalJSONObject(trace)
+	require.NoError(t, err)
+
+	decoded, err := DecodeAgentTrace(body)
+
+	require.NoError(t, err)
+	assert.Equal(t, agentTraceSchemaVersionV14, decoded.SchemaVersion)
+	assert.NoError(t, agentTraceSchemaPinError(&AgentTrace{SchemaVersion: agentTraceSchemaVersionV14}))
+	assert.NoError(t, agentTraceSchemaPinError(&AgentTrace{SchemaVersion: agentTraceSchemaVersion}))
+	assert.ErrorIs(t, agentTraceSchemaPinError(&AgentTrace{SchemaVersion: "agent-trace.v13"}), constants.ErrEvidenceArtifactMalformed)
+}
+
 // A version this release never sealed (a later one, or not an agent-trace
 // version at all) is malformed, never retired.
 func TestDecodeAgentTrace_UnknownSchemaIsNotRetired(t *testing.T) {
-	for _, version := range []string{"agent-trace.v15", "not-a-trace"} {
+	for _, version := range []string{"agent-trace.v16", "not-a-trace"} {
 		t.Run(version, func(t *testing.T) {
 			trace, _ := validEvidenceTrace(t)
 			relabelHistoricalTrace(t, trace, version)

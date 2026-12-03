@@ -46,7 +46,7 @@ The singular execution boundary in the Operator substrate (`internal/services/go
 
 ## Agent Trace
 
-The content-addressed JSON evidence envelope that seals one evaluation assignment's complete conversation and tool trajectory, schema `agent-trace.v14` (`agentTraceSchemaVersion`, `internal/services/evaluation/campaign_agent_trace.go`). It binds the run and campaign, the **Harness Roster**, every governed model call, every receipted tool call, and retry chains (`retry_count`, `retry_of`). Its protobuf projection is `AgentTrace`. See [Evaluations Architecture](../architecture/evals.md).
+The content-addressed JSON evidence envelope that seals one evaluation assignment's complete conversation and tool trajectory, schema `agent-trace.v15` (`agentTraceSchemaVersion`, `internal/services/evaluation/campaign_agent_trace.go`). It binds the run and campaign, the **Harness Roster**, every governed model call, every receipted tool call, and retry chains (`retry_count`, `retry_of`). Its protobuf projection is `AgentTrace`. See [Evaluations Architecture](../architecture/evals.md).
 
 ---
 

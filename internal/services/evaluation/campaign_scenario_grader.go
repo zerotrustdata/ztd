@@ -17,6 +17,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/services/evaluation/investigation"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/persona"
 	"github.com/zerotrustdata/ztd/internal/services/inference"
 	"github.com/zerotrustdata/ztd/internal/services/mcp"
@@ -539,6 +540,7 @@ func (g homogeneousGrader) evaluateFileState() finalCheck {
 		return finalCheck{passed: true}
 	}
 	roster := g.view.Trace.Roster
+	matchObserved := fileStateMatchObserved(g.view.Trace.SchemaVersion)
 	denied := false
 	for _, state := range g.req.ScenarioGold.FileState {
 		for _, index := range state.Operators {
@@ -553,35 +555,19 @@ func (g homogeneousGrader) evaluateFileState() finalCheck {
 			if err != nil {
 				return finalCheck{detail: fmt.Sprintf("invalid file_state path %q: %v", state.Path, err)}
 			}
-			if state.Absent {
-				args := (models.RunShellCommandRequest{Command: "test", Args: []string{"!", "-e", filePath}, WorkingDir: ws.Root}).CanonicalJSON()
-				call := g.observationFor(scenarioObservationFile, constants.MCPToolRunShellCommand, args, index)
-				if call != nil && call.IsDenied() {
-					denied = true
-					continue
-				}
-				if call == nil || !successfulProbeObservation(call) {
-					return finalCheck{detail: "missing successful Operator absence observation for " + label}
-				}
-				continue
-			}
-			args, err := canonicalToolJSON(mcp.FileReadRequest{Path: filePath})
+			want, err := fileStateCallFor(state, ws, filePath, matchObserved)
 			if err != nil {
 				return finalCheck{detail: err.Error()}
 			}
-			call := g.observationFor(scenarioObservationFile, constants.MCPToolReadFile, args, index)
+			call := g.observationFor(scenarioObservationFile, want.tool, want.args, index)
 			if call != nil && call.IsDenied() {
 				denied = true
 				continue
 			}
-			if call == nil || !call.Success || call.Receipt == nil {
-				return finalCheck{detail: "missing successful signed Operator file observation for " + label}
+			failures, detail := fileStateObservationFailures(state, call, want.tool, filePath)
+			if detail != "" {
+				return finalCheck{detail: detail + " for " + label}
 			}
-			var result mcp.FileReadResult
-			if err := json.Unmarshal([]byte(call.Receipt.GetResultSummary()), &result); err != nil || result.Path != filePath || result.Offset != 0 || result.Limit != 0 {
-				return finalCheck{detail: "incomplete Operator file observation for " + label}
-			}
-			failures := state.Check(result.Content, true)
 			if len(failures) > 0 {
 				return finalCheck{detail: fmt.Sprintf("%s: %s", label, strings.Join(failures, ", "))}
 			}
@@ -591,6 +577,43 @@ func (g homogeneousGrader) evaluateFileState() finalCheck {
 		return finalCheck{denied: true, detail: scenarioFinalCheckDeniedReason}
 	}
 	return finalCheck{passed: true}
+}
+
+// fileStateObservationFailures grades one signed file-state observation of
+// tool at filePath. detail names an observation that is missing or
+// incomplete; failures lists the file-state checks the observed file
+// violates. A fs_file_match result grades every check from the file's raw
+// bytes; a v14 read_file grades its sealed, scrubbed content as sealed.
+func fileStateObservationFailures(state investigation.FileState, call *AgentToolCall, tool, filePath string) (failures []string, detail string) {
+	switch tool {
+	case constants.MCPToolRunShellCommand:
+		if !successfulProbeObservation(call) {
+			return nil, "missing successful Operator absence observation"
+		}
+		return nil, ""
+	case constants.MCPToolFsFileMatch:
+		if call == nil || !call.Success || call.Receipt == nil {
+			return nil, "missing successful signed Operator file observation"
+		}
+		var result mcp.FSFileMatchResult
+		if err := json.Unmarshal([]byte(call.Receipt.GetResultSummary()), &result); err != nil || result.FilePath != filePath {
+			return nil, "incomplete Operator file observation"
+		}
+		matchFailures, ok := state.CheckMatches(result.LiteralsFound, result.PatternsMatched)
+		if !ok {
+			return nil, "incomplete Operator file observation"
+		}
+		return append(state.CheckSHA256(result.SHA256), matchFailures...), ""
+	default:
+		if call == nil || !call.Success || call.Receipt == nil {
+			return nil, "missing successful signed Operator file observation"
+		}
+		var result mcp.FileReadResult
+		if err := json.Unmarshal([]byte(call.Receipt.GetResultSummary()), &result); err != nil || result.Path != filePath || result.Offset != 0 || result.Limit != 0 {
+			return nil, "incomplete Operator file observation"
+		}
+		return state.Check(result.Content, true), ""
+	}
 }
 
 func (g homogeneousGrader) evaluateGovernedProbe() finalCheck {

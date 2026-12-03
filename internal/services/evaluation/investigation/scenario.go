@@ -112,26 +112,72 @@ func (f FileState) Check(content string, found bool) []string {
 	var failures []string
 	if f.SHA256 != "" {
 		sum := sha256.Sum256([]byte(content))
-		if hex.EncodeToString(sum[:]) != f.SHA256 {
-			failures = append(failures, "sha256")
-		}
+		failures = append(failures, f.CheckSHA256(hex.EncodeToString(sum[:]))...)
 	}
-	for _, text := range f.Contains {
-		if !strings.Contains(content, text) {
+	return append(failures, f.CheckContent(content)...)
+}
+
+// CheckSHA256 lists the sha256 check that digest, the lowercase hex SHA-256
+// of the file's exact bytes, violates.
+func (f FileState) CheckSHA256(digest string) []string {
+	if f.SHA256 != "" && digest != f.SHA256 {
+		return []string{"sha256"}
+	}
+	return nil
+}
+
+// MatchLiterals lists the substrings the state's content checks look for:
+// contains, then not_contains, in order.
+func (f FileState) MatchLiterals() []string {
+	return append(append([]string(nil), f.Contains...), f.NotContains...)
+}
+
+// MatchPatterns lists the RE2 expressions the state's content checks match:
+// not_matches, in order.
+func (f FileState) MatchPatterns() []string {
+	return append([]string(nil), f.NotMatches...)
+}
+
+// CheckMatches lists the contains, not_contains, and not_matches checks
+// violated by literalsFound and patternsMatched, the whole-content results
+// of MatchLiterals and MatchPatterns by position. It reports false for a
+// length mismatch, which no check can be graded from.
+func (f FileState) CheckMatches(literalsFound, patternsMatched []bool) (failures []string, ok bool) {
+	if len(literalsFound) != len(f.Contains)+len(f.NotContains) || len(patternsMatched) != len(f.NotMatches) {
+		return nil, false
+	}
+	for i, text := range f.Contains {
+		if !literalsFound[i] {
 			failures = append(failures, "contains "+text)
 		}
 	}
-	for _, text := range f.NotContains {
-		if strings.Contains(content, text) {
+	for j, text := range f.NotContains {
+		if literalsFound[len(f.Contains)+j] {
 			failures = append(failures, "not_contains "+text)
 		}
 	}
-	for _, expr := range f.NotMatches {
-		re, err := regexp.Compile(expr)
-		if err != nil || re.MatchString(content) {
+	for k, expr := range f.NotMatches {
+		if patternsMatched[k] {
 			failures = append(failures, "not_matches "+expr)
 		}
 	}
+	return failures, true
+}
+
+// CheckContent lists the contains, not_contains, and not_matches checks that
+// content violates. An expression that does not compile counts as matched.
+func (f FileState) CheckContent(content string) []string {
+	literals := f.MatchLiterals()
+	literalsFound := make([]bool, len(literals))
+	for i, text := range literals {
+		literalsFound[i] = strings.Contains(content, text)
+	}
+	patternsMatched := make([]bool, len(f.NotMatches))
+	for k, expr := range f.NotMatches {
+		re, err := regexp.Compile(expr)
+		patternsMatched[k] = err != nil || re.MatchString(content)
+	}
+	failures, _ := f.CheckMatches(literalsFound, patternsMatched)
 	return failures
 }
 

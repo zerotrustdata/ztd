@@ -38,6 +38,7 @@ func RegisterNativeTools(registry *ToolRegistry) error {
 		&TLSCertInspectTool{},
 		&SysEnvVarsTool{},
 		&FSFileChecksumTool{},
+		&FSFileMatchTool{},
 		&SysServiceStatusTool{},
 		&SysContainerStatusTool{},
 		&FSDiskUsageTool{},

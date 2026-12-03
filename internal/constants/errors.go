@@ -249,6 +249,11 @@ var (
 	ErrMCPReadFile           = errors.New("failed to read file")
 	ErrMCPSensitiveFile      = errors.New("access denied: sensitive file")
 
+	// MCP fs_file_match errors
+	ErrMCPFileMatchTooLarge          = errors.New("file exceeds the match size bound")
+	ErrMCPFileMatchTooManyPredicates = errors.New("too many match predicates")
+	ErrMCPFileMatchInvalidPattern    = errors.New("invalid match pattern")
+
 	// MCP registry errors
 	ErrMCPSchemaNil             = errors.New("schema cannot be nil")
 	ErrMCPSchemaMissingType     = errors.New("schema missing required 'type' field")

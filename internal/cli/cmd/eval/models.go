@@ -708,6 +708,7 @@ func shortDigest(digest string) string {
 }
 
 func modelsDiffCmd(deps nativeEvalDeps) *cobra.Command {
+	var localProvider string
 	cmd := &cobra.Command{
 		Use:   "diff",
 		Short: "Compare the catalog, the registry, and the live provider",
@@ -727,8 +728,15 @@ func modelsDiffCmd(deps nativeEvalDeps) *cobra.Command {
 				return fmt.Errorf("evaluation: models diff: read registry: %w", err)
 			}
 			// The frozen registry's hosted classes must be served; a catalog-only
-			// hosted model with no serving Operator shows as a difference.
-			env, err := resolveGovernedModelMaintenance(cmd, deps, evaluation.ProviderClasses(registryVariants, nil))
+			// hosted model with no serving Operator shows as a difference. The
+			// registry's local class is never required: the diff compares it
+			// against whichever local provider --provider (or the default
+			// Inference Operator) serves, so a stale local class shows as drift.
+			classes, err := maintenanceProviderClasses(localProvider, registryVariants)
+			if err != nil {
+				return fmt.Errorf("evaluation: models diff: %w", err)
+			}
+			env, err := resolveGovernedModelMaintenance(cmd, deps, classes)
 			if err != nil {
 				return fmt.Errorf("evaluation: models diff: %w", err)
 			}
@@ -775,5 +783,6 @@ func modelsDiffCmd(deps nativeEvalDeps) *cobra.Command {
 			return err
 		},
 	}
+	cmd.Flags().StringVar(&localProvider, "provider", "", modelProviderFlagUsage)
 	return cmd
 }

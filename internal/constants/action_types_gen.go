@@ -220,6 +220,7 @@ func (a ActionType) readOnlyTarget(targetResource string) bool {
 			MCPToolFsDiskProfile,
 			MCPToolFsDiskUsage,
 			MCPToolFsFileChecksum,
+			MCPToolFsFileMatch,
 			MCPToolGitOps,
 			MCPToolK8sInspect,
 			MCPToolNetDNSResolve,

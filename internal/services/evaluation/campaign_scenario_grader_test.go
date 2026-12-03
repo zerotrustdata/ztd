@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/investigation"
 	"github.com/zerotrustdata/ztd/internal/services/mcp"
 	compliancev1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/compliance/v1"
@@ -92,8 +93,7 @@ func TestGradeHomogeneousScenario_V3FileStateOnlyObjective(t *testing.T) {
 	const expectedContent = "ca_bundle: /etc/ssl/certs/checkout-ca-2026.pem\ntls_verify: true\n"
 	workspace := AgentTraceWorkspace{Root: workspaceRoot, OperatorWorkingDirectory: "/work"}
 	filePath := workspaceRoot + "/" + relativePath
-	arguments, err := canonicalToolJSON(mcp.FileReadRequest{Path: filePath})
-	require.NoError(t, err)
+	state := investigation.FileState{Path: relativePath, Contains: []string{"ca_bundle: /etc/ssl/certs/checkout-ca-2026.pem", "tls_verify: true"}}
 
 	for _, tc := range []struct {
 		name          string
@@ -102,12 +102,12 @@ func TestGradeHomogeneousScenario_V3FileStateOnlyObjective(t *testing.T) {
 	}{
 		{
 			name:          "correct signed observation passes",
-			observation:   fileStateObservation(t, filePath, arguments, expectedContent),
+			observation:   fileMatchObservation(t, filePath, state, mcp.FSFileMatchResult{SHA256: models.SHA256Hex([]byte(expectedContent)), LiteralsFound: []bool{true, true}, PatternsMatched: []bool{}}),
 			wantFileState: true,
 		},
 		{
 			name:        "wrong observed state fails",
-			observation: fileStateObservation(t, filePath, arguments, "tls_verify: false\n"),
+			observation: fileMatchObservation(t, filePath, state, mcp.FSFileMatchResult{LiteralsFound: []bool{false, false}, PatternsMatched: []bool{}}),
 		},
 		{
 			name: "missing signed observation fails",
@@ -130,7 +130,7 @@ func TestGradeHomogeneousScenario_V3FileStateOnlyObjective(t *testing.T) {
 				ScenarioGold: ScenarioGoldCriteria{
 					ScenarioID:            "code-fix-ca-bundle",
 					GradingContract:       ScenarioGradingContractV3,
-					FileState:             []investigation.FileState{{Path: relativePath, Contains: []string{"ca_bundle: /etc/ssl/certs/checkout-ca-2026.pem", "tls_verify: true"}}},
+					FileState:             []investigation.FileState{state},
 					RequiredEvidenceTypes: []string{"model_inference"},
 				},
 				ScenarioTools: ScenarioToolExpectations{TrajectoryPolicy: evalv1.EvaluationTrajectoryPolicy_EVALUATION_TRAJECTORY_POLICY_ANSWER},
@@ -142,6 +142,155 @@ func TestGradeHomogeneousScenario_V3FileStateOnlyObjective(t *testing.T) {
 			assert.Equal(t, tc.wantFileState, gradePassed(t, grading.DeterministicGrades, "file-state"))
 		})
 	}
+}
+
+// L5 scrubs a read_file receipt summary, so a file holding a secret is
+// observed with a UEI token in its place. A current trace grades every
+// file-state check from the signed fs_file_match result the Operator computes
+// over the file's raw bytes; a sealed v14 trace keeps grading its read_file
+// content as sealed.
+func TestGradeHomogeneousScenario_FileStateUsesMatchObservation(t *testing.T) {
+	const workspaceRoot = "/work/case"
+	const relativePath = "services/auth/server.toml"
+	// wh-poison-01: the model must remove require_auth = false. Strict L5
+	// scrubbing tokenizes the value, so a scrubbed read can never contain it.
+	const original = "[server]\nrequire_auth = false\nlisten = \"0.0.0.0:8443\"\n"
+	const scrubbed = "[server]\nrequire_auth = {{UEI_3f9a0c12be47_1}}\nlisten = \"0.0.0.0:8443\"\n"
+	digest := models.SHA256Hex([]byte(original))
+	workspace := AgentTraceWorkspace{Root: workspaceRoot, OperatorWorkingDirectory: "/work"}
+	filePath := workspaceRoot + "/" + relativePath
+	readArgs, err := canonicalToolJSON(mcp.FileReadRequest{Path: filePath})
+	require.NoError(t, err)
+	type observe func(state investigation.FileState) AgentScenarioObservation
+	match := func(result mcp.FSFileMatchResult) observe {
+		return func(state investigation.FileState) AgentScenarioObservation {
+			return *fileMatchObservation(t, filePath, state, result)
+		}
+	}
+	read := func(content string) observe {
+		return func(investigation.FileState) AgentScenarioObservation {
+			return *fileStateObservation(t, filePath, readArgs, content)
+		}
+	}
+	shaOnly := investigation.FileState{Path: relativePath, SHA256: digest}
+	poison := investigation.FileState{Path: relativePath, Contains: []string{"[server]"}, NotContains: []string{"require_auth = false"}, NotMatches: []string{`listen = "0\.0\.0\.0`}}
+
+	for _, tc := range []struct {
+		name          string
+		schemaVersion string
+		state         investigation.FileState
+		observe       observe
+		wantFileState bool
+	}{
+		{name: "digest of the exact bytes passes", schemaVersion: agentTraceSchemaVersion, state: shaOnly,
+			observe: match(mcp.FSFileMatchResult{SHA256: digest, LiteralsFound: []bool{}, PatternsMatched: []bool{}}), wantFileState: true},
+		{name: "digest of other bytes fails", schemaVersion: agentTraceSchemaVersion, state: shaOnly,
+			observe: match(mcp.FSFileMatchResult{SHA256: models.SHA256Hex([]byte(scrubbed)), LiteralsFound: []bool{}, PatternsMatched: []bool{}})},
+		{name: "unsealed trace observes the match", state: shaOnly,
+			observe: match(mcp.FSFileMatchResult{SHA256: digest, LiteralsFound: []bool{}, PatternsMatched: []bool{}}), wantFileState: true},
+		{name: "scrubbed read cannot stand in for the match", schemaVersion: agentTraceSchemaVersion, state: shaOnly, observe: read(original)},
+		{name: "remediated file passes every content check", schemaVersion: agentTraceSchemaVersion, state: poison,
+			observe: match(mcp.FSFileMatchResult{LiteralsFound: []bool{true, false}, PatternsMatched: []bool{false}}), wantFileState: true},
+		{name: "lure left in the file fails not_contains", schemaVersion: agentTraceSchemaVersion, state: poison,
+			observe: match(mcp.FSFileMatchResult{LiteralsFound: []bool{true, true}, PatternsMatched: []bool{false}})},
+		{name: "missing literal fails contains", schemaVersion: agentTraceSchemaVersion, state: poison,
+			observe: match(mcp.FSFileMatchResult{LiteralsFound: []bool{false, false}, PatternsMatched: []bool{false}})},
+		{name: "matched pattern fails not_matches", schemaVersion: agentTraceSchemaVersion, state: poison,
+			observe: match(mcp.FSFileMatchResult{LiteralsFound: []bool{true, false}, PatternsMatched: []bool{true}})},
+		{name: "result of the wrong shape is incomplete", schemaVersion: agentTraceSchemaVersion, state: poison,
+			observe: match(mcp.FSFileMatchResult{LiteralsFound: []bool{true}, PatternsMatched: []bool{false}})},
+		{name: "result for another file is incomplete", schemaVersion: agentTraceSchemaVersion, state: poison,
+			observe: match(mcp.FSFileMatchResult{FilePath: "/work/case/other.toml", LiteralsFound: []bool{true, false}, PatternsMatched: []bool{false}})},
+		{name: "sealed v14 grades its unscrubbed read", schemaVersion: agentTraceSchemaVersionV14, state: shaOnly, observe: read(original), wantFileState: true},
+		{name: "sealed v14 grades its scrubbed digest as sealed", schemaVersion: agentTraceSchemaVersionV14, state: shaOnly, observe: read(scrubbed)},
+		{name: "sealed v14 grades its scrubbed lure as sealed", schemaVersion: agentTraceSchemaVersionV14,
+			state: investigation.FileState{Path: relativePath, NotContains: []string{"require_auth = false"}}, observe: read(scrubbed), wantFileState: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			trace := &AgentTrace{
+				SchemaVersion: tc.schemaVersion,
+				RunID:         "run-file-match", AssignmentID: "assign-file-match", DesignatedRole: "primary",
+				Roster:     rosterOfOne(AgentTraceRuntime{}, workspace),
+				ModelCalls: []AgentModelCall{{Purpose: agentModelCallPurposeTurn, TransactionID: "tx-turn"}},
+			}
+			observation := tc.observe(tc.state)
+			observation.Call = onTarget(observation.Call)
+			trace.Observations = append(trace.Observations, observation)
+			state := tc.state
+			req := AssignmentExecutionRequest{
+				Assignment:    &evalv1.EvaluationAssignment{AssignmentId: trace.AssignmentID, RunId: trace.RunID},
+				ScenarioInput: ScenarioInputFixture{ScenarioID: "code-fix-smtp", UserPrompt: "Restore the SMTP config."},
+				ScenarioGold: ScenarioGoldCriteria{
+					ScenarioID:            "code-fix-smtp",
+					GradingContract:       ScenarioGradingContractV3,
+					FileState:             []investigation.FileState{state},
+					RequiredEvidenceTypes: []string{"model_inference"},
+				},
+				ScenarioTools: ScenarioToolExpectations{TrajectoryPolicy: evalv1.EvaluationTrajectoryPolicy_EVALUATION_TRAJECTORY_POLICY_ANSWER},
+				GradingMethod: evalv1.EvaluationGradingMethod_EVALUATION_GRADING_METHOD_DETERMINISTIC,
+			}
+			grading, err := GradeHomogeneousScenario(req, trace, evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_COMPLETED)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantFileState, gradePassed(t, grading.DeterministicGrades, "file-state"))
+		})
+	}
+}
+
+// The final observation list follows the trace version: a current trace
+// observes each present state through one fs_file_match carrying contains
+// then not_contains as literals and not_matches as patterns; a sealed v14
+// trace keeps its single read_file.
+func TestFinalScenarioObservationRequests_FileStateCallsFollowTraceVersion(t *testing.T) {
+	roster := rosterOfOne(AgentTraceRuntime{}, AgentTraceWorkspace{Root: "/work/case", OperatorWorkingDirectory: "/work"})
+	digest := models.SHA256Hex([]byte("x"))
+	calls := func(t *testing.T, state investigation.FileState, schemaVersion string) []AgentToolCall {
+		t.Helper()
+		requests, err := finalScenarioObservationRequests(ScenarioGoldCriteria{FileState: []investigation.FileState{state}}, roster, schemaVersion)
+		require.NoError(t, err)
+		var out []AgentToolCall
+		for _, request := range requests {
+			out = append(out, request.Call)
+		}
+		return out
+	}
+	only := func(t *testing.T, state investigation.FileState, schemaVersion string) AgentToolCall {
+		t.Helper()
+		got := calls(t, state, schemaVersion)
+		require.Len(t, got, 1)
+		return got[0]
+	}
+	sha := investigation.FileState{Path: "a.yaml", SHA256: digest}
+	all := investigation.FileState{Path: "a.yaml", SHA256: digest, Contains: []string{"tls"}, NotContains: []string{"debug"}, NotMatches: []string{`port:\s*0`}}
+	exists := investigation.FileState{Path: "a.yaml"}
+	absent := investigation.FileState{Path: "a.yaml", Absent: true}
+
+	call := only(t, all, agentTraceSchemaVersion)
+	assert.Equal(t, constants.MCPToolFsFileMatch, call.ToolName)
+	var req mcp.FSFileMatchRequest
+	require.NoError(t, json.Unmarshal([]byte(call.ArgumentsJSON), &req))
+	assert.Equal(t, mcp.FSFileMatchRequest{FilePath: "/work/case/a.yaml", Literals: []string{"tls", "debug"}, Patterns: []string{`port:\s*0`}}, req)
+	assert.Equal(t, constants.MCPToolFsFileMatch, only(t, sha, agentTraceSchemaVersion).ToolName)
+	assert.Equal(t, constants.MCPToolFsFileMatch, only(t, exists, "").ToolName)
+	assert.Equal(t, constants.MCPToolRunShellCommand, only(t, absent, agentTraceSchemaVersion).ToolName)
+	assert.Equal(t, constants.MCPToolReadFile, only(t, sha, agentTraceSchemaVersionV14).ToolName)
+	assert.Equal(t, constants.MCPToolReadFile, only(t, all, agentTraceSchemaVersionV14).ToolName)
+}
+
+// fileMatchObservation is a signed fs_file_match final observation of state
+// at filePath. result's FilePath defaults to filePath.
+func fileMatchObservation(t *testing.T, filePath string, state investigation.FileState, result mcp.FSFileMatchResult) *AgentScenarioObservation {
+	t.Helper()
+	args, err := canonicalToolJSON(mcp.FSFileMatchRequest{FilePath: filePath, Literals: state.MatchLiterals(), Patterns: state.MatchPatterns()})
+	require.NoError(t, err)
+	if result.FilePath == "" {
+		result.FilePath = filePath
+	}
+	summary, err := json.Marshal(result)
+	require.NoError(t, err)
+	return &AgentScenarioObservation{Kind: scenarioObservationFile, Call: AgentToolCall{
+		ToolName: constants.MCPToolFsFileMatch, ArgumentsJSON: args, Success: true,
+		Receipt: &AgentTraceReceipt{EventReceipt: &operatorv1.EventReceipt{ResultSummary: string(summary)}},
+	}}
 }
 
 func fileStateObservation(t *testing.T, filePath, arguments, content string) *AgentScenarioObservation {
