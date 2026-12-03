@@ -51,7 +51,7 @@ type tribunalAuthoringTools struct {
 	outcome    *client.GovernedOutcome
 }
 
-func (f *tribunalAuthoringTools) WriteWorkspaceFile(context.Context, Target, string, string, string, string, string) error {
+func (f *tribunalAuthoringTools) WriteWorkspaceFile(context.Context, Target, string, string, string, string, []byte) error {
 	return nil
 }
 

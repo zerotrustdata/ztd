@@ -837,14 +837,15 @@ EvaluationWorkspaceSeedRequested writes one frozen evaluation fixture file.
 The executing Operator admits file_path only inside an attempt-scoped
 workspace under its own working directory (&lt;work_dir&gt;/workspaces/ws-&lt;digest&gt;/
 or that workspace&#39;s .sentinel sibling), so seeding is harness maintenance,
-not a state change of the host.
+not a state change of the host. content is the file&#39;s exact bytes: a fixture
+may be binary (a SQLite database), so it is not constrained to UTF-8 text.
 
 
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
 | execution_id | [string](#string) |  |  |
 | file_path | [string](#string) |  |  |
-| content | [string](#string) |  |  |
+| content | [bytes](#bytes) |  |  |
 
 
 

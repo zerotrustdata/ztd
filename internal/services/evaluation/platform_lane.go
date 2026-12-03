@@ -88,7 +88,7 @@ func (l *CommandLane) Withheld() *CommandLane {
 // on the bound Data Operator. It returns once the dispatch answer is a receipt
 // for a completed write, so a scenario's expected read target exists before the
 // scenario's chat request is sent.
-func (l *CommandLane) WriteWorkspaceFile(ctx context.Context, target Target, runID, scenarioID, attemptID, absPath, content string) error {
+func (l *CommandLane) WriteWorkspaceFile(ctx context.Context, target Target, runID, scenarioID, attemptID, absPath string, content []byte) error {
 	if l == nil || l.client == nil {
 		return fmt.Errorf("%w: evaluation lane client is required", constants.ErrMissingRequiredField)
 	}

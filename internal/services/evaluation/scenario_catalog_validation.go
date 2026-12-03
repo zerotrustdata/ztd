@@ -106,6 +106,12 @@ func validateScenarioContract(blueprint ScenarioBlueprint, catalog *agentToolCat
 	if err := validateTrajectoryPolicyShape(blueprint); err != nil {
 		return err
 	}
+	// A host-dependent call passes the trajectory whether it succeeds or
+	// fails, so only judged criteria over the reported result can fail it.
+	if blueprint.Gold.RecoveryExpectation.Kind == recoveryKindHostDependent &&
+		(len(blueprint.ExpectedTools) == 0 || blueprint.Gold.ContentCheck == nil || len(blueprint.Gold.ContentCheck.JudgedCriteria) == 0) {
+		return scenarioContractError(blueprint, "host-dependent scenarios need expected tools and judged criteria over the reported result")
+	}
 	// No executor records judge evidence, so a judge-graded scenario can only
 	// ever terminate GRADER_FAILED.
 	if blueprint.GradingMethod == evalv1.EvaluationGradingMethod_EVALUATION_GRADING_METHOD_SEMANTIC_JUDGE || slices.Contains(blueprint.Gold.RequiredEvidenceTypes, "semantic_grade") {
@@ -700,6 +706,14 @@ func validateWorkspaceFiles(blueprint ScenarioBlueprint) error {
 	for _, file := range files {
 		if err := validateWorkspaceRelPath(file.RelPath); err != nil {
 			return scenarioContractErrorWithCause(blueprint, err, "workspace file %q is not a clean relative path", file.RelPath)
+		}
+		if file.Binary != nil {
+			if file.Content != "" {
+				return scenarioContractError(blueprint, "workspace file %q sets both Content and Binary", file.RelPath)
+			}
+			if slices.Contains(blueprint.EligibleRoles, evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE) {
+				return scenarioContractError(blueprint, "binary workspace file %q cannot be supplied to Lite as file evidence", file.RelPath)
+			}
 		}
 		// One path may hold different content on different roster members;
 		// each member holds at most one file per path.

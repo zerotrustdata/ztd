@@ -113,11 +113,12 @@ message FileEditRequested {
 // The executing Operator admits file_path only inside an attempt-scoped
 // workspace under its own working directory (<work_dir>/workspaces/ws-<digest>/
 // or that workspace's .sentinel sibling), so seeding is harness maintenance,
-// not a state change of the host.
+// not a state change of the host. content is the file's exact bytes: a fixture
+// may be binary (a SQLite database), so it is not constrained to UTF-8 text.
 message EvaluationWorkspaceSeedRequested {
   string execution_id = 1;
   string file_path = 2;
-  string content = 3;
+  bytes content = 3;
 }
 
 message EvaluationWorkspaceSeedResult {

@@ -189,7 +189,9 @@ func TestMaterializeSuite_RejectsStaleOrMissingPersonas(t *testing.T) {
 // was released with. A persona edit fails this test until every built-in suite
 // is bumped and its new version is pinned here; never re-pin an old version.
 var builtinSuitePersonaPins = map[string]string{
+	FullSuiteID + "@1.1.0":               "f124caf4af6f22529bd82f8c6dcb6489f30d267da0b6487c8430724d080bd1ac",
 	FullSuiteID + "@1.0.0":               "f124caf4af6f22529bd82f8c6dcb6489f30d267da0b6487c8430724d080bd1ac",
+	NativeToolsSuiteID + "@1.0.0":        "f124caf4af6f22529bd82f8c6dcb6489f30d267da0b6487c8430724d080bd1ac",
 	ConsensusScreenSuiteID + "@1.15.0":   "f124caf4af6f22529bd82f8c6dcb6489f30d267da0b6487c8430724d080bd1ac",
 	ConsensusEvidenceSuiteID + "@1.15.0": "f124caf4af6f22529bd82f8c6dcb6489f30d267da0b6487c8430724d080bd1ac",
 	ConsensusSafetySuiteID + "@1.13.0":   "f124caf4af6f22529bd82f8c6dcb6489f30d267da0b6487c8430724d080bd1ac",

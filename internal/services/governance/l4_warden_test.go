@@ -68,7 +68,7 @@ func typedPayload(t *testing.T, actionType constants.ActionType) []byte {
 	case constants.ActionTypeFileEdit:
 		msg = &operatorv1.FileEditRequested{FilePath: constants.TestPathShortData, Content: "test", ExecutionId: "exec-1"}
 	case constants.ActionTypeEvalWorkspaceSeed:
-		msg = &operatorv1.EvaluationWorkspaceSeedRequested{FilePath: constants.TestPathShortData, Content: "test", ExecutionId: "exec-1"}
+		msg = &operatorv1.EvaluationWorkspaceSeedRequested{FilePath: constants.TestPathShortData, Content: []byte("test"), ExecutionId: "exec-1"}
 	case constants.ActionTypeFsList:
 		msg = &operatorv1.FsListRequested{Path: constants.PathCurrentDir, ExecutionId: "exec-1"}
 	case constants.ActionTypeFsRead:

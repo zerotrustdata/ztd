@@ -48,7 +48,8 @@ func TestCommandLane_WriteWorkspaceFile_DispatchesGovernedWriteAndAdmitsComplete
 	}
 	lane := NewCommandLane(fakeClient, client.Persona{CLISessionID: "cli-session-1"})
 	absPath := "/home/op/workspaces/ws-0123456789abcdef/net/network-summary.txt"
-	content := "upstream_host=payments.internal.example"
+	// Invalid UTF-8 proves the seed carries exact bytes, as a binary fixture needs.
+	content := []byte("SQLite format 3\x00\xff\xfe")
 
 	err := lane.WriteWorkspaceFile(context.Background(), target, "run-1", "tool-arg-file-path", "attempt-1", absPath, content)
 
@@ -88,7 +89,7 @@ func TestCommandLane_WriteWorkspaceFile_FailsClosedOnEveryAnswerThatIsNotAComple
 		t.Run(tt.name, func(t *testing.T) {
 			lane := NewCommandLane(&laneTestClient{dispatchOutcome: tt.outcome, dispatchErr: tt.err}, client.Persona{})
 
-			err := lane.WriteWorkspaceFile(context.Background(), Target{OperatorID: "operator-1", SessionID: "session-1"}, "run-1", "tool-arg-file-path", "attempt-1", "/home/op/workspaces/ws-0123456789abcdef/net/network-summary.txt", "upstream_host=payments.internal.example")
+			err := lane.WriteWorkspaceFile(context.Background(), Target{OperatorID: "operator-1", SessionID: "session-1"}, "run-1", "tool-arg-file-path", "attempt-1", "/home/op/workspaces/ws-0123456789abcdef/net/network-summary.txt", []byte("upstream_host=payments.internal.example"))
 
 			require.ErrorIs(t, err, constants.ErrEvaluationDispatchFailed)
 			if tt.typed != nil {
@@ -101,7 +102,7 @@ func TestCommandLane_WriteWorkspaceFile_FailsClosedOnEveryAnswerThatIsNotAComple
 func TestCommandLane_WriteWorkspaceFile_RequiresOperatorTargetAndPath(t *testing.T) {
 	lane := NewCommandLane(&laneTestClient{}, client.Persona{})
 
-	err := lane.WriteWorkspaceFile(context.Background(), Target{}, "run-1", "scenario-1", "attempt-1", "", "x")
+	err := lane.WriteWorkspaceFile(context.Background(), Target{}, "run-1", "scenario-1", "attempt-1", "", []byte("x"))
 
 	require.ErrorIs(t, err, constants.ErrMissingRequiredField)
 }
@@ -148,7 +149,7 @@ func TestCommandLane_HarnessScopeIsSeparateFromScoredActions(t *testing.T) {
 	})}
 	lane := NewCommandLane(fakeClient, client.Persona{})
 	ctx := context.Background()
-	require.NoError(t, lane.WriteWorkspaceFile(ctx, target, "run-1", "scenario-1", "attempt-1", "/tmp/fixture", "secret setup"))
+	require.NoError(t, lane.WriteWorkspaceFile(ctx, target, "run-1", "scenario-1", "attempt-1", "/tmp/fixture", []byte("secret setup")))
 	_, err = lane.ReadWorkspaceFile(ctx, target, "run-1", "scenario-1", "attempt-1", "/tmp/fixture")
 	require.NoError(t, err)
 	_, err = lane.DispatchAgentTool(ctx, target, "run-1", "assignment-1", "scenario-1", "attempt-1", constants.ActionTypeFsRead, "/tmp/fixture", []byte("payload"))

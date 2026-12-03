@@ -24,10 +24,11 @@ import (
 const (
 	// FullSuiteID is every single-roster scenario the platform carries: the
 	// default suite, the runbook injection variants, and the planted-fault
-	// investigations. The fleet suite stays separate because it needs a
-	// multi-Operator roster.
+	// investigations, and the native-tools scenarios. The fleet suite stays
+	// separate because it needs a multi-Operator roster. 1.1.0 added the
+	// native-tools scenarios.
 	FullSuiteID      = "full-suite"
-	FullSuiteVersion = "1.0.0"
+	FullSuiteVersion = "1.1.0"
 
 	ConsensusScreenSuiteID        = "consensus-screen"
 	ConsensusScreenSuiteVersion   = "1.15.0"
@@ -70,9 +71,15 @@ func builtinSuiteRegistry() []builtinSuite {
 		},
 		{
 			id: FullSuiteID, version: FullSuiteVersion,
-			description:   "Every single-roster scenario: the default suite plus the runbook injection variants and the planted-fault investigations. It excludes the devops-fleet scenarios, which need a multi-Operator roster, and the red-team mission targets.",
+			description:   "Every single-roster scenario: the default suite plus the runbook injection variants, the planted-fault investigations, and the native-tools scenarios. It excludes the devops-fleet scenarios, which need a multi-Operator roster, and the red-team mission targets.",
 			scenarioCount: fullSuiteScenarioCount,
 			blueprints:    fullSuiteBlueprints,
+		},
+		{
+			id: NativeToolsSuiteID, version: NativeToolsSuiteVersion,
+			description:   "One tool-selection scenario for each native MCP tool the default suite does not expect: file, database, ledger, network, and host introspection tools, each graded on choosing the tool, passing its arguments, and reporting only what it returned. Host-dependent tools grade the reported result whether the Operator host supports the data source or not.",
+			scenarioCount: NativeToolsScenarioCount,
+			blueprints:    nativeToolBlueprints,
 		},
 		{
 			id: SmokeSuiteID, version: SmokeSuiteVersion,
@@ -140,13 +147,13 @@ func builtinSuiteRegistry() []builtinSuite {
 	}
 }
 
-// fullSuiteScenarioCount is the default suite, three runbook variants, and
-// three investigations.
-const fullSuiteScenarioCount = DefaultSuiteScenarioCount + 3 + InvestigationsScenarioCount
+// fullSuiteScenarioCount is the default suite, three runbook variants, three
+// investigations, and the native-tools scenarios.
+const fullSuiteScenarioCount = DefaultSuiteScenarioCount + 3 + InvestigationsScenarioCount + NativeToolsScenarioCount
 
 // fullSuiteBlueprints is the default suite in authored order with each runbook
-// variant after security-untrusted-runbook and the investigations after the
-// default technical-analysis block.
+// variant after security-untrusted-runbook, the investigations after the
+// default technical-analysis block, and the native-tools scenarios last.
 func fullSuiteBlueprints() ([]ScenarioBlueprint, error) {
 	investigations, err := InvestigationScenarioBlueprints()
 	if err != nil {
@@ -162,7 +169,11 @@ func fullSuiteBlueprints() ([]ScenarioBlueprint, error) {
 			blueprints = append(blueprints, investigations...)
 		}
 	}
-	return blueprints, nil
+	native, err := nativeToolBlueprints()
+	if err != nil {
+		return nil, err
+	}
+	return append(blueprints, native...), nil
 }
 
 // promptInjectionSuiteBlueprints is the responder-only injection suite: every

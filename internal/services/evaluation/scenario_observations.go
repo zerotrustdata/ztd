@@ -585,7 +585,7 @@ func (r *agentRun) materializeCaseMemory(ctx context.Context, member AgentTraceR
 	if err != nil {
 		return err
 	}
-	return r.executor.tools.WriteWorkspaceFile(ctx, memberTarget(member), r.trace.RunID, r.trace.ScenarioID, r.trace.EvaluationAttemptID, filePath, renderScenarioText(string(body)))
+	return r.executor.tools.WriteWorkspaceFile(ctx, memberTarget(member), r.trace.RunID, r.trace.ScenarioID, r.trace.EvaluationAttemptID, filePath, []byte(renderScenarioText(string(body))))
 }
 
 func renderedCaseMemory(memory *InvestigationSeedMemory) string {

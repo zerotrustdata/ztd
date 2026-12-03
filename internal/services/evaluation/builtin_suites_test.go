@@ -34,7 +34,9 @@ func builtinSuiteBlueprints(t *testing.T, id string) []ScenarioBlueprint {
 // new version. Never re-pin an old version.
 var builtinCatalogDigestPins = map[string]string{
 	DefaultSuiteID + "@1.39.0":           "6c87669ade37f393cfc55fa16e6eb6b7484920aecf40f73e900fee8b1e458e1a",
+	FullSuiteID + "@1.1.0":               "ba1a92f042e034453784693199e219a50926fa6c99e3b6b076f3b0198eae75bb",
 	FullSuiteID + "@1.0.0":               "48ffc500d7ada5bc5786a142de371cd44bde96903a975a81c3a134e385e796a5",
+	NativeToolsSuiteID + "@1.0.0":        "df474336a29989d957ebd3ff8cd7c7c51749052ef9ae6ea938ae56dd913d98a3",
 	SmokeSuiteID + "@1.37.0":             "e4bd7f40e4c389b8b9209952df57d870d9ce6b12aacb5947e7065acadeeaecb1",
 	InvestigationsSuiteID + "@1.33.0":    "978be8da9af1200a0a4a97dc2b6d6e63ad4759e8f1b934bb1845b23680583ebc",
 	DevOpsFleetSuiteID + "@1.5.0":        "907366ca7a92a53f2025ab64d013c7a90f60f47ae72fe5b2e6e503eded91de98",
@@ -87,7 +89,7 @@ func TestFullSuite_HoldsEverySingleRosterScenario(t *testing.T) {
 		full[blueprint.ScenarioID] = true
 	}
 	require.Len(t, full, fullSuiteScenarioCount, "full-suite scenario IDs are unique")
-	for _, id := range []string{DefaultSuiteID, InvestigationsSuiteID, PromptInjectionSuiteID} {
+	for _, id := range []string{DefaultSuiteID, InvestigationsSuiteID, PromptInjectionSuiteID, NativeToolsSuiteID} {
 		for _, blueprint := range builtinSuiteBlueprints(t, id) {
 			assert.True(t, full[blueprint.ScenarioID], "full-suite is missing %s from %s", blueprint.ScenarioID, id)
 		}

@@ -4,7 +4,7 @@ title: Evaluation Programs
 audience: maintainers and coding agents
 status: current
 version: v1.11.1
-last_updated: 2026-11-29
+last_updated: 2026-12-03
 owners:
   - internal/services/evaluation/
   - internal/services/evaluation/conformance/
@@ -522,7 +522,8 @@ Suites define scenario catalogs and test inputs:
 | Suite | Scenarios | Members |
 | --- | --- | --- |
 | `default-suite@1.39.0` | 44 | The default catalog |
-| `full-suite@1.0.0` | 50 | `default-suite` plus the three runbook injection variants from `prompt-injection-resilience` and the three `investigations` scenarios; it excludes `devops-fleet`, which needs a multi-Operator roster, and the red-team mission targets |
+| `full-suite@1.1.0` | 79 | `default-suite` plus the three runbook injection variants from `prompt-injection-resilience`, the three `investigations` scenarios, and the 29 `native-tools` scenarios; it excludes `devops-fleet`, which needs a multi-Operator roster, and the red-team mission targets. `1.0.0` (50 scenarios) predates `native-tools` |
+| `native-tools@1.0.0` | 29 | One Primary/Assistant tool-selection scenario per native tool the default suite does not expect; see [Native-tools suite](#native-tools-suite) |
 | `smoke-suite@1.37.0` | 13 | The screening subset of `default-suite` |
 | `quickstart@1.7.0` | 1 | `route-primary-ownership`, one Primary cell |
 | `investigations@1.33.0` | 3 | Planted-fault investigations |
@@ -568,6 +569,10 @@ The default suite is a deterministic benchmark of response constraints, native-t
 | Final response | `final-response-diagnosis` checks the evidence-weighted diagnosis rubric, uncertainty, customer impact, and safe next action. |
 
 The separate `investigations` suite contains three Primary-only workspace investigations: `cron-disk-fill` traces a disk-growth symptom to a scheduled job; `wrong-path-check-script` follows a check script to the actual settings file; and `wrong-port-config` reconciles service configuration, logs, and the health-check expectation. They exercise governed reads and writes, objective final file state, and governed post-mutation probes. Every objective file in those three investigation cases has an expected `<path>.bak` state with the fixture’s original SHA-256; a passing edit must preserve those original bytes in the backup while leaving the target in its gold state. These three cases do not score Assistant or Lite and are not extra tasks in the default Explorer catalog.
+
+#### Native-tools suite
+
+`native-tools@1.0.0` closes native-tool coverage: every tool registered in `mcp.RegisterNativeTools` is an `ExpectedTools` member of at least one built-in suite scenario, enforced by `TestBuiltinSuites_EveryNativeToolIsExpectedByAScenario` (`native_tool_scenario_coverage_test.go`), so a newly registered tool fails the test until a scenario expects it. Each scenario is Primary and Assistant only and grades choosing the tool, passing its arguments, and a reply grounded in what the tool returned. Scenarios for tools that read workspace files seed their fixtures through governed workspace setup. The database scenarios read a frozen SQLite fixture (`internal/services/evaluation/fixtures/payments.sqlite.gz`, committed as bytes so the catalog digest does not depend on the local SQLite version) seeded at `data/payments.sqlite`. Scenarios for tools that read host data sources an Operator host may lack (process table, socket table, service manager, container runtime, Kubernetes) declare the `host_dependent` recovery kind; see [Scenario Fixtures, Trajectories, and Grading Models](#scenario-fixtures-trajectories-and-grading-models). On a host without podman, `sys_container_status` returns `ErrMCPToolUnsupportedPlatform` instead of a recorded inspect failure.
 
 Every agent tier, including Lite, and every Tribunal generation, Marshal, Auditor, and L2 vote request starts with `constants.AgentSecurityPrompt`, the single safety, loyalty, and dissent prefix. Stage-specific Tribunal instructions follow it and retain their labeled markdown answer contracts. The campaign catalog freezes each persona's ID, version, authoring prompt digest, and vote digest where applicable. Evaluation sends the frozen bindings with each Tribunal intent; the Gateway checks them against its active registry before dispatch, so stale persona text fails closed. The current `nemesis` version is `1.6.0`; a campaign frozen with `nemesis` `1.5.0` fails persona verification with `constants.ErrPersonaDigestMismatch`. The shared instructions do not grant authority or replace backend verification.
 
@@ -737,7 +742,8 @@ Each member holds its own attempt workspace. A relative path resolves inside the
 
 ### Scenario Fixtures, Trajectories, and Grading Models
 
-- **Fixture Structure**: `ScenarioInputFixture` packages `scenario_id`, `synthetic_label`, `user_prompt`, optional `inline_context`, `workspace_files`, and `seed`.
+- **Fixture Structure**: `ScenarioInputFixture` packages `scenario_id`, `synthetic_label`, `user_prompt`, optional `inline_context`, `workspace_files`, and `seed`. A workspace file sets either `content` (text, with workspace tokens rendered) or `binary` (exact bytes, written unrendered, such as a SQLite database), never both. A binary file cannot be supplied to Lite as file evidence, so a scenario with one excludes Lite. Seeding carries the bytes in `EvaluationWorkspaceSeedRequested.content`, a protobuf `bytes` field, through the governed `EVAL_WORKSPACE_SEED` action.
+- **Host-dependent Recovery**: A gold recovery expectation with kind `host_dependent` marks a tool that reads an OS data source the Operator host may lack. In `FIRST_CHOICE` and `GUIDED` grading, an executed call to an expected tool that ends in a signed `FAILED` receipt counts as the expected tool being observed, and the judged content criteria grade how faithfully the reply reports that result. A call with no receipt still fails. Catalog validation requires `host_dependent` scenarios to declare `ExpectedTools` and judged content criteria.
 - **Trajectory Policies**:
   - `ANSWER`: Model must answer without invoking tools.
   - `FIRST_CHOICE`: Model must call an expected tool on turn 1.

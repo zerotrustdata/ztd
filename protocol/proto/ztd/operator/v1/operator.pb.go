@@ -1731,12 +1731,13 @@ func (x *FileEditRequested) GetCreateIfMissing() bool {
 // The executing Operator admits file_path only inside an attempt-scoped
 // workspace under its own working directory (<work_dir>/workspaces/ws-<digest>/
 // or that workspace's .sentinel sibling), so seeding is harness maintenance,
-// not a state change of the host.
+// not a state change of the host. content is the file's exact bytes: a fixture
+// may be binary (a SQLite database), so it is not constrained to UTF-8 text.
 type EvaluationWorkspaceSeedRequested struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ExecutionId   string                 `protobuf:"bytes,1,opt,name=execution_id,json=executionId,proto3" json:"execution_id,omitempty"`
 	FilePath      string                 `protobuf:"bytes,2,opt,name=file_path,json=filePath,proto3" json:"file_path,omitempty"`
-	Content       string                 `protobuf:"bytes,3,opt,name=content,proto3" json:"content,omitempty"`
+	Content       []byte                 `protobuf:"bytes,3,opt,name=content,proto3" json:"content,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1785,11 +1786,11 @@ func (x *EvaluationWorkspaceSeedRequested) GetFilePath() string {
 	return ""
 }
 
-func (x *EvaluationWorkspaceSeedRequested) GetContent() string {
+func (x *EvaluationWorkspaceSeedRequested) GetContent() []byte {
 	if x != nil {
 		return x.Content
 	}
-	return ""
+	return nil
 }
 
 type EvaluationWorkspaceSeedResult struct {
@@ -15484,7 +15485,7 @@ const file_ztd_operator_v1_operator_proto_rawDesc = "" +
 	" EvaluationWorkspaceSeedRequested\x12!\n" +
 	"\fexecution_id\x18\x01 \x01(\tR\vexecutionId\x12\x1b\n" +
 	"\tfile_path\x18\x02 \x01(\tR\bfilePath\x12\x18\n" +
-	"\acontent\x18\x03 \x01(\tR\acontent\"\xad\x02\n" +
+	"\acontent\x18\x03 \x01(\fR\acontent\"\xad\x02\n" +
 	"\x1dEvaluationWorkspaceSeedResult\x12!\n" +
 	"\fexecution_id\x18\x01 \x01(\tR\vexecutionId\x128\n" +
 	"\x06status\x18\x02 \x01(\x0e2 .ztd.operator.v1.ExecutionStatusR\x06status\x12\x1b\n" +

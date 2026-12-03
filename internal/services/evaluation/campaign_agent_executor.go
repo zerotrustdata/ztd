@@ -265,7 +265,7 @@ func (e *CampaignAgentExecutor) ExecuteAssignment(ctx context.Context, req Assig
 	assignment := req.Assignment
 	for _, member := range run.trace.Roster {
 		target, workspace := memberTarget(member), member.ScenarioWorkspace()
-		if err := e.tools.WriteWorkspaceFile(ctx, target, assignment.GetRunId(), assignment.GetScenarioId(), req.AttemptID, workspace.SentinelPath(), req.AttemptID); err != nil {
+		if err := e.tools.WriteWorkspaceFile(ctx, target, assignment.GetRunId(), assignment.GetScenarioId(), req.AttemptID, workspace.SentinelPath(), []byte(req.AttemptID)); err != nil {
 			return nil, assignmentExecutionError(fmt.Sprintf("evaluation: execute homogeneous assignment: roster [%d]: write ledger sentinel file", member.Index), err)
 		}
 		if req.HeldContext == nil {
@@ -1072,7 +1072,7 @@ func (r *agentRun) joinDeployedOperators(ctx context.Context, group []AgentToolC
 			Workspace:    AgentTraceWorkspace(workspace),
 		}
 		target, memberWS := memberTarget(newMember), newMember.ScenarioWorkspace()
-		if err := r.executor.tools.WriteWorkspaceFile(ctx, target, runID, scenarioID, attemptID, memberWS.SentinelPath(), attemptID); err != nil {
+		if err := r.executor.tools.WriteWorkspaceFile(ctx, target, runID, scenarioID, attemptID, memberWS.SentinelPath(), []byte(attemptID)); err != nil {
 			return nil, nil, nil, assignmentExecutionError(fmt.Sprintf("evaluation: joined roster [%d]: write ledger sentinel file", newIndex), err)
 		}
 		if r.req.HeldContext == nil {

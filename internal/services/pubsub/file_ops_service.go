@@ -229,7 +229,7 @@ func (fs *FileOpsService) HandleEvaluationWorkspaceSeedRequest(ctx context.Conte
 		FilePath:        request.GetFilePath(),
 		RequestedBy:     "ztd-system",
 		Justification:   "evaluation workspace seed",
-		Content:         request.GetContent(),
+		Content:         string(request.GetContent()),
 		CreateIfMissing: true,
 	}
 

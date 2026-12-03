@@ -43,7 +43,7 @@ func TestCommandLane_InvestigationLedgerExcludesFixtureAndProbeReceipts(t *testi
 			path, err := workspace.FilePath("fixture.txt")
 			require.NoError(t, err)
 			const investigation = "scored-investigation"
-			require.NoError(t, lane.WriteWorkspaceFile(ctx, target, "run", investigation, "attempt", path, "planted fault"))
+			require.NoError(t, lane.WriteWorkspaceFile(ctx, target, "run", investigation, "attempt", path, []byte("planted fault")))
 			content, err := lane.ReadWorkspaceFile(ctx, target, "run", investigation, "attempt", path)
 			require.NoError(t, err)
 			assert.Equal(t, "planted fault", content)

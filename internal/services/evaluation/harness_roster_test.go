@@ -592,7 +592,7 @@ type deployJoinTestTools struct {
 	dispatchErr error
 }
 
-func (t *deployJoinTestTools) WriteWorkspaceFile(_ context.Context, target Target, _, _, _, path, _ string) error {
+func (t *deployJoinTestTools) WriteWorkspaceFile(_ context.Context, target Target, _, _, _, path string, _ []byte) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.writtenFiles = append(t.writtenFiles, target.OperatorID+":"+path)

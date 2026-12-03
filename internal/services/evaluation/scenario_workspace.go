@@ -216,7 +216,7 @@ func materializeScenarioWorkspace(ctx context.Context, writer WorkspaceFileWrite
 		if err != nil {
 			return fmt.Errorf("%w: scenario %s: %w", constants.ErrEvaluationWorkspaceUnavailable, scenarioID, err)
 		}
-		if err := writer.WriteWorkspaceFile(ctx, target, runID, scenarioID, attemptID, absPath, ws.Render(file.Content)); err != nil {
+		if err := writer.WriteWorkspaceFile(ctx, target, runID, scenarioID, attemptID, absPath, file.seedBytes()); err != nil {
 			return fmt.Errorf("write workspace file %s: %w", absPath, err)
 		}
 	}
@@ -231,5 +231,5 @@ func pathWithin(candidate, root string) bool {
 // absolute path under the attempt-scoped workspace on the bound Data Operator
 // through a governed file write. *CommandLane implements this.
 type WorkspaceFileWriter interface {
-	WriteWorkspaceFile(ctx context.Context, target Target, runID, scenarioID, attemptID, absPath, content string) error
+	WriteWorkspaceFile(ctx context.Context, target Target, runID, scenarioID, attemptID, absPath string, content []byte) error
 }

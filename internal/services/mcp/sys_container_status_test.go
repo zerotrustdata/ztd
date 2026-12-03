@@ -11,6 +11,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"os/exec"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -102,6 +104,13 @@ func TestSysContainerStatusTool_Execute_PodmanCommandFailure(t *testing.T) {
 
 	require.Equal(t, "test-container", res["container_name"])
 	require.Contains(t, res["error"], "podman not found")
+}
+
+func TestSysContainerStatusTool_Execute_PodmanMissingIsUnsupportedPlatform(t *testing.T) {
+	tool := &SysContainerStatusTool{executor: &mockCommandExecutor{err: fmt.Errorf("exec: %w", exec.ErrNotFound)}}
+
+	_, err := tool.Execute(context.Background(), json.RawMessage(`{"container_name": "test-container"}`))
+	require.ErrorIs(t, err, constants.ErrMCPToolUnsupportedPlatform)
 }
 
 func TestSysContainerStatusTool_Execute_InvalidInspectOutput(t *testing.T) {
@@ -377,9 +386,16 @@ func TestSysContainerStatusTool_Execute_MissingImageAndCreated(t *testing.T) {
 	require.Equal(t, "unknown", res["created"])
 }
 
-func TestSysContainerStatusTool_Execute_NilExecutorReportsInspectFailure(t *testing.T) {
+// The nil executor falls back to the host's podman, so the expected outcome
+// follows whether podman is installed: absent, the tool is unsupported;
+// present, inspecting a missing container is a recorded inspect failure.
+func TestSysContainerStatusTool_Execute_NilExecutorUsesHostPodman(t *testing.T) {
 	tool := &SysContainerStatusTool{}
 	result, err := tool.Execute(testutil.Context(t), json.RawMessage(`{"container_name":"ztd-test-missing-container"}`))
+	if _, lookErr := exec.LookPath("podman"); lookErr != nil {
+		require.ErrorIs(t, err, constants.ErrMCPToolUnsupportedPlatform)
+		return
+	}
 	require.NoError(t, err)
 	require.NotEmpty(t, result.Content)
 
