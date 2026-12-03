@@ -689,7 +689,7 @@ func (g *GatewayService) callTool(ctx context.Context, r *http.Request, params j
 		ctx = context.WithValue(ctx, constants.ContextKeyStateMerkleRoot, stateRoot)
 	}
 
-	receipt, err := g.envProc.ProcessEnvelope(ctx, envelopeBytes)
+	receipt, err := governance.ExecutionOutcome(g.envProc.ProcessEnvelope(ctx, envelopeBytes))
 	if err != nil {
 		if errors.Is(err, governance.ErrL3ProofMissing) {
 			suspension, err := g.suspendGovernedCall(ctx, r, hash, envelopeBytes, callParams.Name, callParams.Arguments)
@@ -874,7 +874,7 @@ func (g *GatewayService) readResource(ctx context.Context, params json.RawMessag
 		ctx = context.WithValue(ctx, constants.ContextKeyStateMerkleRoot, stateRoot)
 	}
 
-	receipt, err := g.envProc.ProcessEnvelope(ctx, envelopeBytes)
+	receipt, err := governance.ExecutionOutcome(g.envProc.ProcessEnvelope(ctx, envelopeBytes))
 	if err != nil {
 		return nil, err
 	}
@@ -931,7 +931,7 @@ func (g *GatewayService) getPrompt(ctx context.Context, params json.RawMessage) 
 		ctx = context.WithValue(ctx, constants.ContextKeyStateMerkleRoot, stateRoot)
 	}
 
-	receipt, err := g.envProc.ProcessEnvelope(ctx, envelopeBytes)
+	receipt, err := governance.ExecutionOutcome(g.envProc.ProcessEnvelope(ctx, envelopeBytes))
 	if err != nil {
 		return nil, err
 	}
@@ -1205,7 +1205,7 @@ func (g *GatewayService) a2aCall(ctx context.Context, r *http.Request, params js
 		ctx = context.WithValue(ctx, constants.ContextKeyStateMerkleRoot, stateRoot)
 	}
 
-	receipt, err := g.envProc.ProcessEnvelope(ctx, envelopeBytes)
+	receipt, err := governance.ExecutionOutcome(g.envProc.ProcessEnvelope(ctx, envelopeBytes))
 	if err != nil {
 		if errors.Is(err, governance.ErrL3ProofMissing) {
 			suspension, err := g.suspendGovernedCall(ctx, r, hash, envelopeBytes, req.SkillName, req.Payload)
@@ -1523,7 +1523,7 @@ func (g *GatewayService) resubmitSuspended(ctx context.Context, tx *models.Suspe
 		}
 		return g.pendingDispatchResumer.ResumePendingDispatch(ctx, env)
 	}
-	receipt, err = g.processSuspended(ctx, tx.TransactionHash, env)
+	receipt, err = governance.ExecutionOutcome(g.processSuspended(ctx, tx.TransactionHash, env))
 	return receipt, false, err
 }
 

@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
@@ -177,15 +178,9 @@ func TestRunShellCommandTool_Execute_CommandRejected(t *testing.T) {
 	require.NoError(t, err)
 
 	result, err := tool.Execute(ctx, reqJSON)
-	require.NoError(t, err)
-	require.Len(t, result.Content, 1)
-
-	var shellResult RunShellCommandResult
-	err = json.Unmarshal([]byte(result.Content[0].Text), &shellResult)
-	require.NoError(t, err)
-	require.Equal(t, -1, shellResult.ExitCode)
-	require.Contains(t, strings.ToLower(shellResult.Stderr), "blocked by safety policy")
-	require.Contains(t, strings.ToLower(shellResult.Error), "rejected by safety policy")
+	require.ErrorIs(t, err, constants.ErrMCPRunShellCommandSafetyRejected)
+	require.ErrorIs(t, err, constants.ErrMCPRunShellCommandBlocked)
+	require.Empty(t, result.Content)
 }
 
 func TestRunShellCommandTool_Execute_MultiHost(t *testing.T) {

@@ -23,7 +23,7 @@ type ProcSignalSafeTool struct{}
 
 // Name returns the tool identifier.
 func (t *ProcSignalSafeTool) Name() string {
-	return "proc_signal_safe"
+	return constants.MCPToolProcSignalSafe
 }
 
 // Description returns a human-readable description.

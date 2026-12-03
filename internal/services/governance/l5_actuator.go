@@ -263,7 +263,9 @@ func (w *L5Actuator) Execute(ctx context.Context, vt *VerifiedTransaction, cmdMs
 		}
 	}
 
-	return receipt, execErr
+	// The final receipt is signed and committed, so a handler (or rehydration)
+	// failure carries it: every ingress hands the caller the signed outcome.
+	return receipt, WithFailedReceipt(receipt, execErr)
 }
 
 func (w *L5Actuator) RecordRejectedTransaction(ctx context.Context, vt *VerifiedTransaction, rejection error) (*operatorv1.EventReceipt, error) {

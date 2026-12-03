@@ -90,27 +90,10 @@ func (t *RunShellCommandTool) Execute(ctx context.Context, args json.RawMessage)
 		return CallToolResult{}, fmt.Errorf("run_shell_command: %w", constants.ErrMCPRunShellCommandRequired)
 	}
 
-	// Validate against denylist
+	// A denylisted command never ran: it is a handler failure, so L5 signs a FAILED receipt
+	// rather than recording the refusal as a completed execution.
 	if err := validateCommandSafety(req.Command, req.Args, req.WorkingDir); err != nil {
-		result := RunShellCommandResult{
-			ExitCode: -1,
-			Stdout:   "",
-			Stderr:   err.Error(),
-			TimedOut: false,
-			Error:    constants.ErrMCPRunShellCommandSafetyRejected.Error(),
-		}
-		resultJSON, err := json.Marshal(result)
-		if err != nil {
-			return CallToolResult{}, fmt.Errorf("run_shell_command: %w", constants.ErrMCPRunShellCommandMarshalResult)
-		}
-		return CallToolResult{
-			Content: []TextContent{
-				{
-					Type: "text",
-					Text: string(resultJSON),
-				},
-			},
-		}, nil
+		return CallToolResult{}, fmt.Errorf("%w: %w", constants.ErrMCPRunShellCommandSafetyRejected, err)
 	}
 
 	// Determine target hostnames (default to localhost if not provided)

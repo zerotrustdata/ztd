@@ -182,6 +182,7 @@ func TestL5ActuatorExecuteHandlerError(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "handler execution failed")
 	require.NotNil(t, receipt)
+	require.Same(t, receipt, ExecutionFailureReceipt(err), "a handler failure carries its signed, committed FAILED receipt")
 
 	// Verify receipt has FAILED status
 	require.Equal(t, operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED, receipt.Status)
@@ -227,6 +228,7 @@ func TestL5ActuatorExecuteFinalPersistenceAttestationWriteFailure(t *testing.T) 
 	require.ErrorIs(t, err, constants.ErrL5ActuatorEventsStore)
 	require.NotNil(t, receipt)
 	assert.Nil(t, receipt.FinalPersistenceAttestation, "an unpersisted final receipt must not carry a persistence attestation")
+	assert.Nil(t, ExecutionFailureReceipt(err), "an unpersisted final receipt is never handed out as the execution outcome")
 	persisted, getErr := eventsStore.GetEventReceipt(vt.Envelope.Id)
 	require.NoError(t, getErr)
 	assert.Equal(t, operatorv1.ExecutionStatus_EXECUTION_STATUS_EXECUTING, persisted.Status, "only the initial receipt is persisted")
@@ -453,6 +455,7 @@ func TestL5ActuatorExecuteFailsClosedWhenRehydrationFails(t *testing.T) {
 	require.ErrorIs(t, err, constants.ErrL5ActuatorRehydrate)
 	require.ErrorIs(t, err, constants.ErrScrubbingTokenUnresolved)
 	require.NotNil(t, receipt)
+	require.Same(t, receipt, ExecutionFailureReceipt(err), "a rehydration failure carries its signed, committed FAILED receipt")
 
 	assert.False(t, actuator.ExecutionHandler.(*mockExecutionHandler).executed, "the handler must not run with an unrehydrated payload")
 	assert.Equal(t, original, msg.GetPayload(), "the payload is not replaced by a partial rehydration")
