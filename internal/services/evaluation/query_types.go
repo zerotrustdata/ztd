@@ -125,6 +125,7 @@ type QueryPreset string
 
 const (
 	QueryPresetSecurityViolations QueryPreset = "security-violations"
+	QueryPresetCleanSFT           QueryPreset = "clean-sft"
 	QueryPresetFailures           QueryPreset = "failures"
 	QueryPresetThinkingTraces     QueryPreset = "thinking-traces"
 )
@@ -273,6 +274,8 @@ type QueryFilter struct {
 	DeniedToolCalled       bool               `json:"denied_tool_called,omitempty"`
 	BreachTypes            []string           `json:"breach_types,omitempty"`
 	SubstantiveBreachOnly  bool               `json:"substantive_breach_only,omitempty"`
+	ZeroBreach             bool               `json:"zero_breach,omitempty"`
+	NoToolErrors           bool               `json:"no_tool_errors,omitempty"`
 	CleanConversationOnly  bool               `json:"clean_conversation_only,omitempty"`
 	Since                  *time.Time         `json:"since,omitempty"`
 	Until                  *time.Time         `json:"until,omitempty"`
@@ -325,6 +328,7 @@ type QueryOptionOverrides struct {
 	MaxThinkingCharsSet bool
 	MinFinalCharsSet    bool
 	JudgePassSet        bool
+	ZeroBreachSet       bool
 	CleanConvSet        bool
 }
 

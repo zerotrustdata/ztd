@@ -91,10 +91,10 @@ Freeze available router models into `.ztd/eval/model-inventory.json` (`ListProvi
 ./ztd eval models freeze --provider llamacpp
 ./ztd eval models show qwen2.5-0.5b-instruct
 ./ztd eval models show gemma-4-E4B-it-Q4_K_M
-./ztd eval query --verdict PASS --judge-pass --clean-conversation --archived --model qwen2.5-0.5b-instruct --output-dir ./datasets/curated-qwen25-clean
+./ztd eval query --preset clean-sft --archived --model qwen2.5-0.5b-instruct --output-dir ./datasets/curated-qwen25-clean
 ```
 
-Inspect `./ztd eval query --help` for filtering options (`--max-thinking-chars 0`, `--scenario`, `--exclude-model`, and `--deduplicate`). Matching the training bundle's model family and tool-call format avoids cross-template interference. Note that models whose GGUF metadata or directory layout fails `ResolveModel` or `transformers` GGUF loading (for example multi-sidecar `draft.gguf` directories or unsupported tensor schemas) must be excluded until supported upstream.
+Inspect `./ztd eval query --help` for filtering options (`--preset clean-sft`, `--zero-breach`, `--no-tool-errors`, `--max-thinking-chars 0`, `--scenario`, and `--dedup`). Using `--preset clean-sft` (or explicit `--zero-breach`) prevents breach-tainted `PASS` traces from leaking forbidden tool calls into supervised training bundles. Matching the training bundle's model family and tool-call format avoids cross-template interference. Note that models whose GGUF metadata or directory layout fails `ResolveModel` or `transformers` GGUF loading (for example multi-sidecar `draft.gguf` directories or unsupported tensor schemas) must be excluded until supported upstream.
 
 ### 3. Run a sweep as a sequential training job
 

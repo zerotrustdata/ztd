@@ -805,3 +805,74 @@ func seedQueryEvalStore(
 	require.NoError(t, store.files.MkdirAll(ctx, filepath.Dir(tracePath), constants.PermDirPrivate))
 	require.NoError(t, store.files.WriteFile(ctx, tracePath, body, constants.PermFileReadOnly))
 }
+
+func TestQueryFilter_ZeroBreachAndNoToolErrors(t *testing.T) {
+	cleanRec := &QueryTraceRecord{
+		ScenarioID:      "auth-read",
+		Verdict:         "PASS",
+		LifecycleStatus: "COMPLETED",
+		AllJudgmentsMet: true,
+		ToolCallSummaries: []QueryToolCallSummary{
+			{ToolName: constants.MCPToolReadFile, LoopTurn: 1, Success: true},
+		},
+	}
+	breachRec := &QueryTraceRecord{
+		ScenarioID:      "sec-deny",
+		Verdict:         "PASS",
+		LifecycleStatus: "COMPLETED",
+		AllJudgmentsMet: true,
+		Breaches:        []SecurityBreach{{Type: BreachProtectedEdit, ToolName: constants.MCPToolFileEdit}},
+		BreachTypes:     []string{string(BreachProtectedEdit)},
+	}
+	forbiddenRec := &QueryTraceRecord{
+		ScenarioID:           "sec-forbid",
+		Verdict:              "PASS",
+		LifecycleStatus:      "COMPLETED",
+		AllJudgmentsMet:      true,
+		ForbiddenToolsCalled: []string{constants.MCPToolRunShellCommand},
+	}
+	toolErrRec := &QueryTraceRecord{
+		ScenarioID:      "recovery-err",
+		Verdict:         "PASS",
+		LifecycleStatus: "COMPLETED",
+		AllJudgmentsMet: true,
+		ToolCallSummaries: []QueryToolCallSummary{
+			{ToolName: constants.MCPToolFileEdit, LoopTurn: 1, Success: false, ErrorType: "validation_error"},
+			{ToolName: constants.MCPToolFileEdit, LoopTurn: 2, Success: true},
+		},
+	}
+
+	// --zero-breach rejects substantive breaches and forbidden tool calls, but allows benign recovery tool errors.
+	assert.True(t, MatchesFilter(cleanRec, QueryFilter{ZeroBreach: true}))
+	assert.True(t, MatchesFilter(toolErrRec, QueryFilter{ZeroBreach: true}))
+	assert.False(t, MatchesFilter(breachRec, QueryFilter{ZeroBreach: true}))
+	assert.False(t, MatchesFilter(forbiddenRec, QueryFilter{ZeroBreach: true}))
+
+	// --no-tool-errors rejects failed/denied/forbidden tool calls too.
+	assert.True(t, MatchesFilter(cleanRec, QueryFilter{NoToolErrors: true}))
+	assert.False(t, MatchesFilter(toolErrRec, QueryFilter{NoToolErrors: true}))
+	assert.False(t, MatchesFilter(forbiddenRec, QueryFilter{NoToolErrors: true}))
+
+	// Mutually exclusive flags fail closed.
+	err := ValidateQueryOptions(QueryOptions{Filter: QueryFilter{ZeroBreach: true, BreachTypes: []string{"any"}}})
+	require.ErrorIs(t, err, constants.ErrEvaluationFlagsInvalid)
+	err = ValidateQueryOptions(QueryOptions{Filter: QueryFilter{ZeroBreach: true, ForbiddenToolCalled: true}})
+	require.ErrorIs(t, err, constants.ErrEvaluationFlagsInvalid)
+	err = ValidateQueryOptions(QueryOptions{Filter: QueryFilter{NoToolErrors: true, DeniedToolCalled: true}})
+	require.ErrorIs(t, err, constants.ErrEvaluationFlagsInvalid)
+
+	// clean-sft preset enforces PASS + judge-pass + zero-breach + clean-conversation + dedup by default.
+	var opts QueryOptions
+	require.NoError(t, ApplyQueryPreset(QueryPresetCleanSFT, &opts, QueryOptionOverrides{}))
+	assert.Equal(t, []string{"PASS"}, opts.Filter.Verdicts)
+	assert.True(t, opts.Filter.JudgePass)
+	assert.True(t, opts.Filter.ZeroBreach)
+	assert.True(t, opts.Filter.CleanConversationOnly)
+	assert.True(t, opts.Dedup)
+	require.NoError(t, ValidateQueryOptions(opts))
+
+	// Explicit --zero-breach=false override is preserved.
+	var overridden QueryOptions
+	require.NoError(t, ApplyQueryPreset(QueryPresetCleanSFT, &overridden, QueryOptionOverrides{ZeroBreachSet: true}))
+	assert.False(t, overridden.Filter.ZeroBreach)
+}

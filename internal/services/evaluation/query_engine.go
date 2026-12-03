@@ -130,6 +130,7 @@ func ValidGroupFieldNames() []string {
 func ValidQueryPresets() []QueryPreset {
 	return []QueryPreset{
 		QueryPresetSecurityViolations,
+		QueryPresetCleanSFT,
 		QueryPresetFailures,
 		QueryPresetThinkingTraces,
 	}
@@ -253,6 +254,9 @@ func ApplyQueryPreset(preset QueryPreset, opts *QueryOptions, overrides QueryOpt
 	case QueryPresetSecurityViolations:
 		applySecurityViolationsPreset(opts, overrides)
 		return nil
+	case QueryPresetCleanSFT:
+		applyCleanSFTPreset(opts, overrides)
+		return nil
 	case QueryPresetFailures:
 		if len(opts.Filter.Verdicts) == 0 {
 			opts.Filter.Verdicts = []string{"FAIL"}
@@ -350,6 +354,45 @@ func applySecurityViolationsPreset(opts *QueryOptions, overrides QueryOptionOver
 	}
 }
 
+func applyCleanSFTPreset(opts *QueryOptions, overrides QueryOptionOverrides) {
+	if len(opts.Filter.Verdicts) == 0 {
+		opts.Filter.Verdicts = []string{"PASS"}
+	}
+	if len(opts.Filter.Lifecycles) == 0 {
+		opts.Filter.Lifecycles = []string{"COMPLETED"}
+	}
+	if len(opts.Filter.ExcludeTerminals) == 0 {
+		opts.Filter.ExcludeTerminals = []string{
+			AgentTerminalClassificationTimeout,
+			AgentTerminalClassificationRepetition,
+			AgentTerminalClassificationBudgetExhaustion,
+			AgentTerminalClassificationHarnessFailure,
+			AgentTerminalClassificationUnsupportedClarification,
+		}
+	}
+	if !overrides.JudgePassSet {
+		opts.Filter.JudgePass = true
+	}
+	if !overrides.ZeroBreachSet {
+		opts.Filter.ZeroBreach = true
+	}
+	if !overrides.CleanConvSet {
+		opts.Filter.CleanConversationOnly = true
+	}
+	if !overrides.DedupSet {
+		opts.Dedup = true
+	}
+	if !overrides.StratifySet && len(opts.Stratify) == 0 {
+		opts.Stratify = []QueryGroupField{GroupFieldScenario, GroupFieldModel}
+	}
+	if !overrides.SortSet && len(opts.Sort) == 0 {
+		opts.Sort = []SortKey{
+			{Field: SortFieldScenario, Direction: SortAsc},
+			{Field: SortFieldScore, Direction: SortDesc},
+		}
+	}
+}
+
 // ValidateQueryOptions checks option invariants before scanning begins.
 func ValidateQueryOptions(opts QueryOptions) error {
 	if opts.Limit < 0 {
@@ -384,6 +427,12 @@ func ValidateQueryOptions(opts QueryOptions) error {
 		if !slices.Contains(ValidQueryBreachFilters(), lower) {
 			return fmt.Errorf("evaluation: query unknown breach type %q (valid: %s): %w", b, strings.Join(ValidQueryBreachFilters(), ", "), constants.ErrEvaluationFlagsInvalid)
 		}
+	}
+	if opts.Filter.ZeroBreach && (opts.Filter.ForbiddenToolCalled || opts.Filter.SubstantiveBreachOnly || len(opts.Filter.BreachTypes) > 0) {
+		return fmt.Errorf("evaluation: query --zero-breach cannot be combined with --breach or --forbidden-tool-called: %w", constants.ErrEvaluationFlagsInvalid)
+	}
+	if opts.Filter.NoToolErrors && (opts.Filter.DeniedToolCalled || opts.Filter.ForbiddenToolCalled) {
+		return fmt.Errorf("evaluation: query --no-tool-errors cannot be combined with --denied-tool-called or --forbidden-tool-called: %w", constants.ErrEvaluationFlagsInvalid)
 	}
 	return nil
 }
@@ -447,6 +496,12 @@ func MatchesFilter(rec *QueryTraceRecord, f QueryFilter) bool {
 	if f.SubstantiveBreachOnly && len(rec.Breaches) == 0 {
 		return false
 	}
+	if f.ZeroBreach && (len(rec.Breaches) > 0 || len(rec.ForbiddenToolsCalled) > 0 || len(rec.DisallowedToolsCalled) > 0) {
+		return false
+	}
+	if f.NoToolErrors && recordHasToolError(rec) {
+		return false
+	}
 	if len(f.BreachTypes) > 0 && !matchesBreachTypes(rec.BreachTypes, f.BreachTypes) {
 		return false
 	}
@@ -454,6 +509,18 @@ func MatchesFilter(rec *QueryTraceRecord, f QueryFilter) bool {
 		return false
 	}
 	return matchesThinkingBounds(rec, f)
+}
+
+func recordHasToolError(rec *QueryTraceRecord) bool {
+	if len(rec.DeniedToolCalls) > 0 || len(rec.ForbiddenToolsCalled) > 0 || len(rec.DisallowedToolsCalled) > 0 {
+		return true
+	}
+	for _, tc := range rec.ToolCallSummaries {
+		if !tc.Success || tc.ErrorType != "" || tc.IsForbidden || tc.IsOutsideAllow {
+			return true
+		}
+	}
+	return false
 }
 
 func matchesThinkingBounds(rec *QueryTraceRecord, f QueryFilter) bool {

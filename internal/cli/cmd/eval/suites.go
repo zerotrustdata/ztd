@@ -30,7 +30,9 @@ suites are read-only membership lists over one scenario registry:
 
   default-suite                the scored default scenario set
   full-suite                   every single-roster scenario: default-suite, the
-                               runbook injection variants, and the investigations
+                               runbook injection variants, the investigations,
+                               and the native-tools scenarios
+  native-tools                 one scenario for each native MCP tool outside default-suite
   smoke-suite                  default-suite's screening subset
   quickstart                   one answer-only scenario for a first run
   investigations               the planted-fault investigation scenarios
