@@ -320,6 +320,34 @@ def make_optimizer(trainable: list[torch.nn.Parameter], lr: float, device: torch
     return torch.optim.AdamW(trainable, lr=lr, weight_decay=0.0)
 
 
+def lora_config_for_model(model, rank: int) -> LoraConfig:
+    lora_kwargs: dict = {
+        "r": rank,
+        "lora_alpha": 2 * rank,
+        "lora_dropout": 0.05,
+        "target_modules": "all-linear",
+        "task_type": "CAUSAL_LM",
+    }
+    multimodal_attrs = ("vision_tower", "audio_tower", "embed_vision", "embed_audio")
+    containers = (model, getattr(model, "model", None))
+    has_multimodal = any(
+        hasattr(obj, attr) for obj in containers if obj is not None for attr in multimodal_attrs
+    )
+    model_type = getattr(getattr(model, "config", None), "model_type", "")
+    if model_type in ("gemma4", "gemma4_text"):
+        # Gemma 4 has per-layer embedding projections (per_layer_model_projection,
+        # per_layer_projection, embedding_projection) and multimodal towers whose
+        # clippable/projection layers are corrupted by "all-linear". Target only
+        # text decoder attention and MLP projections.
+        prefix = r".*language_model\.layers\.\d+\." if has_multimodal else r".*layers\.\d+\."
+        lora_kwargs["target_modules"] = (
+            prefix + r"(self_attn\.(q_proj|k_proj|v_proj|o_proj)|mlp\.(gate_proj|up_proj|down_proj))$"
+        )
+    elif has_multimodal:
+        lora_kwargs["exclude_modules"] = list(multimodal_attrs)
+    return LoraConfig(**lora_kwargs)
+
+
 def main() -> int:
     t_start = time.monotonic()
     args = parse_args()
@@ -377,16 +405,7 @@ def main() -> int:
         log("gradient checkpointing enabled")
     else:
         log("gradient checkpointing disabled (auto)")
-    lora_kwargs = {
-        "r": args.rank,
-        "lora_alpha": 2 * args.rank,
-        "lora_dropout": 0.05,
-        "target_modules": "all-linear",
-        "task_type": "CAUSAL_LM",
-    }
-    if any(hasattr(model, attr) for attr in ("vision_tower", "audio_tower", "embed_vision", "embed_audio")):
-        lora_kwargs["exclude_modules"] = ["vision_tower", "audio_tower", "embed_vision", "embed_audio"]
-    model = get_peft_model(model, LoraConfig(**lora_kwargs))
+    model = get_peft_model(model, lora_config_for_model(model, args.rank))
     model.print_trainable_parameters()
     model.train()
 
