@@ -37,6 +37,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/response"
 	"github.com/zerotrustdata/ztd/internal/services/execution"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
@@ -342,14 +343,14 @@ func (b *gatewayServiceBuilder) build() (*GatewayModeService, error) {
 	}
 	// The embedded Operator signs receipts with the Gateway's Actuator key;
 	// recording it binds that key the way enrollment binds an outbound one.
-	if err := reg.RecordEmbeddedActuatorKey(ctx, actuatorKeyID); err != nil {
+	if err := reg.RecordEmbeddedActuatorKey(ctx, pqcrypto.EncodePublicKeyHex(actuatorPriv.PublicKey())); err != nil {
 		return nil, fmt.Errorf("gateway: embedded actuator key: %w", err)
 	}
 	auditorPriv, auditorKeyID, err := sm.GetAuditorKey()
 	if err != nil {
 		return nil, fmt.Errorf("gateway: load auditor signing key: %w", err)
 	}
-	if err := reg.RecordEmbeddedAuditorKey(ctx, auditorKeyID); err != nil {
+	if err := reg.RecordEmbeddedAuditorKey(ctx, pqcrypto.EncodePublicKeyHex(auditorPriv.PublicKey())); err != nil {
 		return nil, fmt.Errorf("gateway: embedded auditor key: %w", err)
 	}
 

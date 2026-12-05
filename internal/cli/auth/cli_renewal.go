@@ -9,7 +9,7 @@ package auth
 
 import (
 	"context"
-	"crypto/ecdsa"
+	"crypto/mldsa"
 	"crypto/x509"
 	"errors"
 	"fmt"
@@ -26,10 +26,10 @@ import (
 // EnrollmentClient implements it.
 type CLIRenewer interface {
 	// Renew reissues a still-valid certificate over mTLS.
-	Renew(ctx context.Context, fileSvc fs.RuntimeFileService, cliCSR string, cliKey *ecdsa.PrivateKey, caFingerprint string) (EnrollmentArtifacts, error)
+	Renew(ctx context.Context, fileSvc fs.RuntimeFileService, cliCSR string, cliKey *mldsa.PrivateKey, caFingerprint string) (EnrollmentArtifacts, error)
 	// Reinstate reissues an expired certificate by proof of possession of
 	// its keystore-sealed key.
-	Reinstate(ctx context.Context, fileSvc fs.RuntimeFileService, cliCSR string, cliKey *ecdsa.PrivateKey, caFingerprint string) (EnrollmentArtifacts, error)
+	Reinstate(ctx context.Context, fileSvc fs.RuntimeFileService, cliCSR string, cliKey *mldsa.PrivateKey, caFingerprint string) (EnrollmentArtifacts, error)
 }
 
 // cliReissue is the session-preserving reissue a CLI certificate needs now.

@@ -31,7 +31,7 @@
     "consensus_signature": {
       "type": "string",
       "required": true,
-      "description": "Ed25519 signature over <transaction_hash>|<decision>"
+      "description": "ML-DSA-65 signature over <transaction_hash>|<decision>"
     },
     "decision": {
       "type": "boolean",
@@ -87,7 +87,7 @@
     "cli_signature": {
       "type": "string",
       "required": false,
-      "description": "CLI/mTLS: Ed25519 signature over transaction_hash using the operator private key"
+      "description": "CLI/mTLS: ML-DSA-65 signature over the domain-separated transaction_hash using the CLI private key"
     }
   },
 

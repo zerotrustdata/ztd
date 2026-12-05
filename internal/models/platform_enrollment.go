@@ -8,7 +8,7 @@
 package models
 
 import (
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/uuid"
 )
 
@@ -259,29 +260,29 @@ func PlatformEnrollmentTokenHash(token string) string {
 
 type PlatformAppCSRPayload struct {
 	CSRPEM string `json:"csr_pem"`
-	// SigningPublicKey is an optional hex Ed25519 L2 key, independent of the
-	// P-256 transport CSR. Completion proves possession of both keys.
+	// SigningPublicKey is an optional hex ML-DSA-65 L2 key, independent of the
+	// ML-DSA-65 transport CSR. Completion proves possession of both keys.
 	SigningPublicKey string `json:"signing_public_key,omitempty"`
 }
 
 // SigningKey decodes the optional L2 public key without changing transport PKI.
-func (p *PlatformAppCSRPayload) SigningKey() (ed25519.PublicKey, error) {
+func (p *PlatformAppCSRPayload) SigningKey() (*mldsa.PublicKey, error) {
 	if p.SigningPublicKey == "" {
 		return nil, nil
 	}
-	key, err := hex.DecodeString(p.SigningPublicKey)
-	if err != nil || len(key) != ed25519.PublicKeySize {
+	key, err := pqcrypto.ParsePublicKeyHex(p.SigningPublicKey)
+	if err != nil {
 		return nil, constants.ErrPlatformEnrollmentSigningKeyInvalid
 	}
-	return ed25519.PublicKey(key), nil
+	return key, nil
 }
 
 type PlatformOperatorCSRPayload struct {
 	OperatorCSRPEM string `json:"operator_csr_pem"`
 	CLICSRPEM      string `json:"cli_csr_pem"`
-	// ActuatorPublicKey is the hex Ed25519 public key of this Operator's L5 Actuator.
+	// ActuatorPublicKey is the hex ML-DSA-65 public key of this Operator's L5 Actuator.
 	ActuatorPublicKey string `json:"actuator_public_key"`
-	// AuditorPublicKey is the hex Ed25519 public key of this Operator's Auditor.
+	// AuditorPublicKey is the hex ML-DSA-65 public key of this Operator's Auditor.
 	AuditorPublicKey string                         `json:"auditor_public_key"`
 	AuditorKeyID     string                         `json:"auditor_key_id"`
 	Capabilities     constants.OperatorCapabilities `json:"capabilities,omitempty"`
@@ -291,46 +292,39 @@ type PlatformOperatorCSRPayload struct {
 	HostedProviders []string `json:"hosted_providers,omitempty"`
 }
 
-// ActuatorKey decodes the presented Actuator public key. It fails with
-// constants.ErrOperatorActuatorKeyInvalid unless the key is exactly
-// ed25519.PublicKeySize bytes of hex.
-func (p *PlatformOperatorCSRPayload) ActuatorKey() (ed25519.PublicKey, error) {
+// ActuatorKey decodes the presented Actuator public key.
+func (p *PlatformOperatorCSRPayload) ActuatorKey() (*mldsa.PublicKey, error) {
 	return DecodeActuatorPublicKey(p.ActuatorPublicKey)
 }
 
 // AuditorKey decodes the presented Auditor public key.
-func (p *PlatformOperatorCSRPayload) AuditorKey() (ed25519.PublicKey, error) {
+func (p *PlatformOperatorCSRPayload) AuditorKey() (*mldsa.PublicKey, error) {
 	pub, err := DecodeAuditorPublicKey(p.AuditorPublicKey)
 	if err != nil {
 		return nil, err
 	}
-	if p.AuditorKeyID != hex.EncodeToString(pub) {
+	if p.AuditorKeyID != pqcrypto.KeyID(pub) {
 		return nil, constants.ErrOperatorAuditorKeyInvalid
 	}
 	return pub, nil
 }
 
-// DecodeActuatorPublicKey decodes a hex Ed25519 Actuator public key. Anything
-// other than exactly ed25519.PublicKeySize bytes of hex is
-// constants.ErrOperatorActuatorKeyInvalid.
-func DecodeActuatorPublicKey(keyHex string) (ed25519.PublicKey, error) {
-	return decodeEd25519PublicKey(keyHex, constants.ErrOperatorActuatorKeyInvalid)
+// DecodeActuatorPublicKey decodes a hex ML-DSA-65 Actuator public key.
+func DecodeActuatorPublicKey(keyHex string) (*mldsa.PublicKey, error) {
+	return decodeMLDSAPublicKey(keyHex, constants.ErrOperatorActuatorKeyInvalid)
 }
 
-// DecodeAuditorPublicKey decodes a hex Ed25519 Auditor public key.
-func DecodeAuditorPublicKey(keyHex string) (ed25519.PublicKey, error) {
-	return decodeEd25519PublicKey(keyHex, constants.ErrOperatorAuditorKeyInvalid)
+// DecodeAuditorPublicKey decodes a hex ML-DSA-65 Auditor public key.
+func DecodeAuditorPublicKey(keyHex string) (*mldsa.PublicKey, error) {
+	return decodeMLDSAPublicKey(keyHex, constants.ErrOperatorAuditorKeyInvalid)
 }
 
-func decodeEd25519PublicKey(keyHex string, invalid error) (ed25519.PublicKey, error) {
-	pub, err := hex.DecodeString(keyHex)
+func decodeMLDSAPublicKey(keyHex string, invalid error) (*mldsa.PublicKey, error) {
+	pub, err := pqcrypto.ParsePublicKeyHex(keyHex)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", invalid, err)
 	}
-	if len(pub) != ed25519.PublicKeySize {
-		return nil, fmt.Errorf("%w: public key size %d", invalid, len(pub))
-	}
-	return ed25519.PublicKey(pub), nil
+	return pub, nil
 }
 
 type PlatformEnrollmentCSRFingerprints struct {

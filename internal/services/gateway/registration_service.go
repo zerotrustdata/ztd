@@ -9,7 +9,6 @@ package gateway
 
 import (
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -26,6 +25,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/marshaler"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/auth"
 	"github.com/zerotrustdata/ztd/internal/uuid"
 )
@@ -149,16 +149,24 @@ func (s *RegistrationService) UpdateOperatorRuntimeConfig(ctx context.Context, o
 
 // RecordEmbeddedActuatorKey binds the Gateway's Actuator public key, which
 // signs the embedded Operator's receipts, on the embedded Operator document.
-// keyID is the lowercase hex public key (key_id == hex(pub)).
-func (s *RegistrationService) RecordEmbeddedActuatorKey(ctx context.Context, keyID string) error {
-	if keyID == "" {
+// pubKeyHex is the lowercase hex ML-DSA-65 public key; the key ID is its SHA-256 hex digest.
+func (s *RegistrationService) RecordEmbeddedActuatorKey(ctx context.Context, pubKeyHex string) error {
+	if pubKeyHex == "" {
 		return constants.ErrMissingRequiredField
 	}
+	pub, err := models.DecodeActuatorPublicKey(pubKeyHex)
+	if err != nil {
+		return fmt.Errorf("%w: %w", constants.ErrOperatorActuatorKeyInvalid, err)
+	}
+	if pqcrypto.EncodePublicKeyHex(pub) != pubKeyHex {
+		return constants.ErrOperatorActuatorKeyInvalid
+	}
+	keyID := pqcrypto.KeyID(pub)
 	updateBytes, err := json.Marshal(struct {
 		ActuatorPublicKey string    `json:"actuator_public_key"`
 		ActuatorKeyID     string    `json:"actuator_key_id"`
 		UpdatedAt         time.Time `json:"updated_at"`
-	}{ActuatorPublicKey: keyID, ActuatorKeyID: keyID, UpdatedAt: time.Now().UTC()})
+	}{ActuatorPublicKey: pubKeyHex, ActuatorKeyID: keyID, UpdatedAt: time.Now().UTC()})
 	if err != nil {
 		return fmt.Errorf("%w: %w", constants.ErrDocumentStoreMarshalDocument, err)
 	}
@@ -170,22 +178,23 @@ func (s *RegistrationService) RecordEmbeddedActuatorKey(ctx context.Context, key
 
 // RecordEmbeddedAuditorKey binds the Gateway's Auditor public key, which signs
 // embedded Operator attestations, on the embedded Operator document.
-func (s *RegistrationService) RecordEmbeddedAuditorKey(ctx context.Context, keyID string) error {
-	if keyID == "" {
+func (s *RegistrationService) RecordEmbeddedAuditorKey(ctx context.Context, pubKeyHex string) error {
+	if pubKeyHex == "" {
 		return constants.ErrMissingRequiredField
 	}
-	pub, err := models.DecodeAuditorPublicKey(keyID)
+	pub, err := models.DecodeAuditorPublicKey(pubKeyHex)
 	if err != nil {
 		return fmt.Errorf("%w: %w", constants.ErrOperatorAuditorKeyInvalid, err)
 	}
-	if hex.EncodeToString(pub) != keyID {
+	if pqcrypto.EncodePublicKeyHex(pub) != pubKeyHex {
 		return constants.ErrOperatorAuditorKeyInvalid
 	}
+	keyID := pqcrypto.KeyID(pub)
 	updateBytes, err := json.Marshal(struct {
 		AuditorPublicKey string    `json:"auditor_public_key"`
 		AuditorKeyID     string    `json:"auditor_key_id"`
 		UpdatedAt        time.Time `json:"updated_at"`
-	}{AuditorPublicKey: keyID, AuditorKeyID: keyID, UpdatedAt: time.Now().UTC()})
+	}{AuditorPublicKey: pubKeyHex, AuditorKeyID: keyID, UpdatedAt: time.Now().UTC()})
 	if err != nil {
 		return fmt.Errorf("%w: %w", constants.ErrDocumentStoreMarshalDocument, err)
 	}

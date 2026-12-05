@@ -9,7 +9,7 @@ package serve
 
 import (
 	"context"
-	"crypto/ecdsa"
+	"crypto/mldsa"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -190,7 +190,7 @@ func (r *OperatorCertRenewer) renewOnce(ctx context.Context) error {
 // install checks the renewed identity against the request and the identity
 // it replaces, then swaps in the L2 trust and the certificate. Nothing is
 // applied unless both are valid.
-func (r *OperatorCertRenewer) install(current tls.Certificate, key *ecdsa.PrivateKey, renewed *models.OperatorRenewal) error {
+func (r *OperatorCertRenewer) install(current tls.Certificate, key *mldsa.PrivateKey, renewed *models.OperatorRenewal) error {
 	if renewed == nil {
 		return constants.ErrOperatorRenewalInvalidFrame
 	}

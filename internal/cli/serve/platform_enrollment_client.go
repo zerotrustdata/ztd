@@ -9,15 +9,12 @@ package serve
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/rand"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -30,10 +27,12 @@ import (
 	"github.com/gorilla/websocket"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/zerotrustdata/ztd/internal/certs"
 	"github.com/zerotrustdata/ztd/internal/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/httpclient"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/auth"
 	"github.com/zerotrustdata/ztd/internal/services/operatordeploy"
 	commonv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/common/v1"
@@ -111,7 +110,10 @@ func NewOperatorBootstrapClient(cfg OperatorBootstrapClientConfig) (*OperatorBoo
 	if _, err := models.DecodeAuditorPublicKey(cfg.AuditorPublicKey); err != nil {
 		return nil, fmt.Errorf("operator bootstrap: auditor key: %w", err)
 	}
-	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS13}
+	tlsCfg := &tls.Config{
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: certs.FIPSCurvePreferences(),
+	}
 	if len(cfg.TrustBundlePEM) > 0 {
 		pool := x509.NewCertPool()
 		if !pool.AppendCertsFromPEM(cfg.TrustBundlePEM) {
@@ -127,8 +129,8 @@ func NewOperatorBootstrapClient(cfg OperatorBootstrapClientConfig) (*OperatorBoo
 // every redial so the Gateway resumes it instead of creating another.
 type operatorBootstrapAttempt struct {
 	request      models.OperatorBootstrapRequest
-	operatorKey  *ecdsa.PrivateKey
-	cliKey       *ecdsa.PrivateKey
+	operatorKey  *mldsa.PrivateKey
+	cliKey       *mldsa.PrivateKey
 	fingerprints models.PlatformEnrollmentCSRFingerprints
 	requestID    string
 }
@@ -207,7 +209,7 @@ func (c *OperatorBootstrapClient) newAttempt() (*operatorBootstrapAttempt, error
 	if err != nil {
 		return nil, fmt.Errorf("operator enrollment: auditor key: %w", err)
 	}
-	auditorDigest := sha256.Sum256(auditorKey)
+	auditorKeyID := pqcrypto.KeyID(auditorKey)
 	return &operatorBootstrapAttempt{
 		request: models.OperatorBootstrapRequest{
 			Token: token,
@@ -223,14 +225,14 @@ func (c *OperatorBootstrapClient) newAttempt() (*operatorBootstrapAttempt, error
 					CLICSRPEM:         cliCSR,
 					ActuatorPublicKey: c.cfg.ActuatorPublicKey,
 					AuditorPublicKey:  c.cfg.AuditorPublicKey,
-					AuditorKeyID:      c.cfg.AuditorPublicKey,
+					AuditorKeyID:      auditorKeyID,
 				},
 			},
 			RuntimeConfig: c.cfg.RuntimeConfig,
 		},
 		operatorKey:  operatorKey,
 		cliKey:       cliKey,
-		fingerprints: models.PlatformEnrollmentCSRFingerprints{Operator: operatorFP, CLI: cliFP, AuditorKey: hex.EncodeToString(auditorDigest[:])},
+		fingerprints: models.PlatformEnrollmentCSRFingerprints{Operator: operatorFP, CLI: cliFP, AuditorKey: auditorKeyID},
 	}, nil
 }
 
@@ -419,15 +421,15 @@ func (a *operatorBootstrapAttempt) identity(bundle *models.OperatorBootstrapBund
 // operatorKeyPair pairs an issued Operator leaf and its chain with the key
 // the CSR was generated from. It returns the pair and the PEM it was built
 // from.
-func operatorKeyPair(certPEM, chainPEM string, key *ecdsa.PrivateKey) (tls.Certificate, []byte, error) {
+func operatorKeyPair(certPEM, chainPEM string, key *mldsa.PrivateKey) (tls.Certificate, []byte, error) {
 	if chainPEM != "" {
 		certPEM += "\n" + chainPEM
 	}
-	keyDER, err := x509.MarshalECPrivateKey(key)
+	keyPEM, err := pqcrypto.MarshalPrivateKeyPEM(key)
 	if err != nil {
 		return tls.Certificate{}, nil, fmt.Errorf("operator identity: encode operator key: %w", err)
 	}
-	cert, err := tls.X509KeyPair([]byte(certPEM), pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}))
+	cert, err := tls.X509KeyPair([]byte(certPEM), keyPEM)
 	if err != nil {
 		return tls.Certificate{}, nil, fmt.Errorf("%w: %w", constants.ErrLoadCertKeyPair, err)
 	}
@@ -514,12 +516,10 @@ func buildOperatorCompletionTranscript(requestID, tokenHash, instanceID, operato
 }
 
 // signTranscript signs the SHA-256 digest of the transcript with the
-// private key and returns the base64url-encoded ASN.1 DER signature.
-// Go's ecdsa.SignASN1 produces ASN.1 DER directly (no raw R||S
-// conversion needed, unlike WebCrypto's raw R||S signatures).
-func signTranscript(privateKey *ecdsa.PrivateKey, transcript []byte) (string, error) {
+// ML-DSA-65 private key and returns the base64url-encoded signature.
+func signTranscript(privateKey *mldsa.PrivateKey, transcript []byte) (string, error) {
 	digest := sha256.Sum256(transcript)
-	signature, err := ecdsa.SignASN1(rand.Reader, privateKey, digest[:])
+	signature, err := pqcrypto.Sign(privateKey, digest[:])
 	if err != nil {
 		return "", fmt.Errorf("sign transcript: %w", err)
 	}

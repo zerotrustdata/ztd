@@ -10,7 +10,7 @@ package auth
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
+	"crypto/mldsa"
 	"crypto/x509"
 	"errors"
 	"fmt"
@@ -39,11 +39,11 @@ type OutputFunc func(format string, args ...any)
 // coordinator. The concrete *EnrollmentClient satisfies this interface;
 // tests inject a mock to avoid network I/O.
 type EnrollmentGateway interface {
-	Bootstrap(ctx context.Context, cliCSR string, cliKey *ecdsa.PrivateKey, caFingerprint, baseURL string) (EnrollmentArtifacts, error)
+	Bootstrap(ctx context.Context, cliCSR string, cliKey *mldsa.PrivateKey, caFingerprint, baseURL string) (EnrollmentArtifacts, error)
 	CreateRecoveryRequest(ctx context.Context, cliCSR, baseURL string) (requestID, token, approvalURL string, expiresAt time.Time, err error)
 	RecoveryStatus(ctx context.Context, token, baseURL string) (models.CLIRecoveryState, error)
-	CompleteRecovery(ctx context.Context, requestID, token string, cliCSR string, cliKey *ecdsa.PrivateKey, caFingerprint, baseURL string) (EnrollmentArtifacts, error)
-	Rotate(ctx context.Context, fileSvc fs.RuntimeFileService, cliCSR string, cliKey *ecdsa.PrivateKey, caFingerprint string) (EnrollmentArtifacts, error)
+	CompleteRecovery(ctx context.Context, requestID, token string, cliCSR string, cliKey *mldsa.PrivateKey, caFingerprint, baseURL string) (EnrollmentArtifacts, error)
+	Rotate(ctx context.Context, fileSvc fs.RuntimeFileService, cliCSR string, cliKey *mldsa.PrivateKey, caFingerprint string) (EnrollmentArtifacts, error)
 	// CLIRenewer reissues the existing CLI session's certificate. Enroll
 	// reinstates an expired certificate through it before falling back to
 	// human-approved recovery.
@@ -102,7 +102,7 @@ type KeyProvider interface {
 	// GenerateCLIKeyAndCSR creates a new CLI private key and CSR for the
 	// given common name. The returned key is staged into EnrollmentArtifacts
 	// so CredentialStore can commit it.
-	GenerateCLIKeyAndCSR(ctx context.Context, commonName string) (csrPEM string, key *ecdsa.PrivateKey, err error)
+	GenerateCLIKeyAndCSR(ctx context.Context, commonName string) (csrPEM string, key *mldsa.PrivateKey, err error)
 }
 
 // SystemTrustInstaller installs the gateway root CA anchor into the host OS
@@ -1035,12 +1035,12 @@ func (c *EnrollmentCoordinator) runPasskeyCeremony(ctx context.Context, result *
 
 // generateCLICSR generates a CLI key pair and CSR via the key provider,
 // using a hostname-based common name.
-func (c *EnrollmentCoordinator) generateCLICSR(ctx context.Context) (string, *ecdsa.PrivateKey, error) {
+func (c *EnrollmentCoordinator) generateCLICSR(ctx context.Context) (string, *mldsa.PrivateKey, error) {
 	return generateCLICSR(ctx, c.keys)
 }
 
 // generateCLICSR creates a fresh CLI key and CSR named for this host.
-func generateCLICSR(ctx context.Context, keys KeyProvider) (string, *ecdsa.PrivateKey, error) {
+func generateCLICSR(ctx context.Context, keys KeyProvider) (string, *mldsa.PrivateKey, error) {
 	hostname, err := osHostname()
 	if err != nil {
 		return "", nil, fmt.Errorf("%w: %w", constants.ErrNetworkGetHostname, err)

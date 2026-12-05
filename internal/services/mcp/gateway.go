@@ -16,7 +16,7 @@ package mcp
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -123,7 +123,7 @@ type GatewayService struct {
 	outboundProofPreparer  OutboundL3ProofPreparer
 	pendingDispatchResumer PendingDispatchResumer
 	stateRootProvider      governance.StateRootProvider
-	signingKey             ed25519.PrivateKey
+	signingKey             *mldsa.PrivateKey
 	keyID                  string
 	downstreamURL          string
 	downstreamCmd          string
@@ -233,7 +233,7 @@ type Dependencies struct {
 
 	EnvProc                governance.EnvelopeProcessor
 	StateRootProvider      governance.StateRootProvider
-	SigningKey             ed25519.PrivateKey
+	SigningKey             *mldsa.PrivateKey
 	KeyID                  string
 	DownstreamURL          string
 	DownstreamCmd          string

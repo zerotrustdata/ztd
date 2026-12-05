@@ -10,14 +10,12 @@ package auth
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -37,6 +35,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/httpclient"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	serviceauth "github.com/zerotrustdata/ztd/internal/services/auth"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/vault"
@@ -186,11 +185,11 @@ func (c *AppPlatformEnrollmentClient) Enroll(ctx context.Context, out io.Writer)
 		token, requestID string
 		appFP            string
 		appKeyPEM        string
-		appKey           *ecdsa.PrivateKey
+		appKey           *mldsa.PrivateKey
 	)
 
 	if pending != nil && pending.Token != "" && (pending.ExpiresAt.IsZero() || time.Now().Before(pending.ExpiresAt)) {
-		if (len(pending.SigningSeed) != 0 && len(pending.SigningSeed) != ed25519.SeedSize) || (c.generateSigningKey && len(pending.SigningSeed) == 0) {
+		if (len(pending.SigningSeed) != 0 && len(pending.SigningSeed) != pqcrypto.SeedSize) || (c.generateSigningKey && len(pending.SigningSeed) == 0) {
 			return nil, fmt.Errorf("app enrollment: pending signing identity: %w", constants.ErrAppSigningKeyInvalid)
 		}
 		c.instanceID = pending.InstanceID
@@ -200,7 +199,7 @@ func (c *AppPlatformEnrollmentClient) Enroll(ctx context.Context, out io.Writer)
 		requestID = pending.RequestID
 		appFP = pending.AppFingerprint
 		appKeyPEM = pending.KeyPEM
-		appKey, err = parseECPrivateKeyPEM(appKeyPEM)
+		appKey, err = pqcrypto.ParsePrivateKeyPEM([]byte(appKeyPEM))
 		if err != nil {
 			return nil, fmt.Errorf("app enrollment: resume private key: %w", err)
 		}
@@ -231,10 +230,11 @@ func (c *AppPlatformEnrollmentClient) Enroll(ctx context.Context, out io.Writer)
 			return nil, fmt.Errorf("app enrollment: app csr fingerprint: %w", err)
 		}
 
-		appKeyPEM, err = encodeECPrivateKeyPEM(appKey)
+		appKeyPEMBytes, err := pqcrypto.MarshalPrivateKeyPEM(appKey)
 		if err != nil {
 			return nil, fmt.Errorf("app enrollment: encode app key: %w", err)
 		}
+		appKeyPEM = string(appKeyPEMBytes)
 
 		token, err = models.NewPlatformEnrollmentToken()
 		if err != nil {
@@ -253,7 +253,7 @@ func (c *AppPlatformEnrollmentClient) Enroll(ctx context.Context, out io.Writer)
 			CSRPEM:         csrPEM,
 		}
 		if c.generateSigningKey {
-			pending.SigningSeed = make([]byte, ed25519.SeedSize)
+			pending.SigningSeed = make([]byte, pqcrypto.SeedSize)
 			if _, err := rand.Read(pending.SigningSeed); err != nil {
 				return nil, fmt.Errorf("app enrollment: generate signing seed: %w", err)
 			}
@@ -285,13 +285,14 @@ func (c *AppPlatformEnrollmentClient) Enroll(ctx context.Context, out io.Writer)
 		}
 	}
 
-	var signingKey ed25519.PrivateKey
+	var signingKey *mldsa.PrivateKey
 	fingerprints := models.PlatformEnrollmentCSRFingerprints{App: appFP}
 	if len(pending.SigningSeed) != 0 {
-		signingKey = ed25519.NewKeyFromSeed(pending.SigningSeed)
-		defer vault.SecureZero(signingKey)
-		digest := sha256.Sum256(signingKey.Public().(ed25519.PublicKey))
-		fingerprints.SigningKey = hex.EncodeToString(digest[:])
+		signingKey, err = pqcrypto.NewPrivateKeyFromSeed(pending.SigningSeed)
+		if err != nil {
+			return nil, fmt.Errorf("app enrollment: signing identity: %w", constants.ErrAppSigningKeyInvalid)
+		}
+		fingerprints.SigningKey = pqcrypto.KeyID(signingKey.PublicKey())
 	}
 	if out != nil {
 		for _, fingerprint := range PlatformEnrollmentFingerprints(fingerprints) {
@@ -349,7 +350,11 @@ func (c *AppPlatformEnrollmentClient) Enroll(ctx context.Context, out io.Writer)
 	proofs := models.PlatformEnrollmentProofs{App: appProof}
 	if signingKey != nil {
 		digest := sha256.Sum256(transcript)
-		proofs.SigningKey = base64.RawURLEncoding.EncodeToString(ed25519.Sign(signingKey, digest[:]))
+		sig, err := pqcrypto.Sign(signingKey, digest[:])
+		if err != nil {
+			return nil, fmt.Errorf("app enrollment: sign signing-key proof: %w", err)
+		}
+		proofs.SigningKey = base64.RawURLEncoding.EncodeToString(sig)
 	}
 	completionResp, err := c.submitCompletion(ctx, token, proofs)
 	if err != nil {
@@ -594,9 +599,11 @@ func (c *AppPlatformEnrollmentClient) submitRequest(ctx context.Context, pending
 		},
 	}
 	if len(pending.SigningSeed) != 0 {
-		key := ed25519.NewKeyFromSeed(pending.SigningSeed)
-		defer vault.SecureZero(key)
-		payload.App.SigningPublicKey = hex.EncodeToString(key.Public().(ed25519.PublicKey))
+		key, err := pqcrypto.NewPrivateKeyFromSeed(pending.SigningSeed)
+		if err != nil {
+			return nil, fmt.Errorf("app enrollment: signing identity: %w", constants.ErrAppSigningKeyInvalid)
+		}
+		payload.App.SigningPublicKey = pqcrypto.EncodePublicKeyHex(key.PublicKey())
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -839,9 +846,9 @@ func buildAppCompletionTranscript(requestID, tokenHash, instanceID string, finge
 	return encoded, nil
 }
 
-func signTranscript(privateKey *ecdsa.PrivateKey, transcript []byte) (string, error) {
+func signTranscript(privateKey *mldsa.PrivateKey, transcript []byte) (string, error) {
 	digest := sha256.Sum256(transcript)
-	signature, err := ecdsa.SignASN1(rand.Reader, privateKey, digest[:])
+	signature, err := pqcrypto.Sign(privateKey, digest[:])
 	if err != nil {
 		return "", fmt.Errorf("sign transcript: %w", err)
 	}
@@ -850,43 +857,6 @@ func signTranscript(privateKey *ecdsa.PrivateKey, transcript []byte) (string, er
 
 func csrFingerprint(csrPEM string) (string, error) {
 	return serviceauth.CSRFingerprint(csrPEM)
-}
-
-func parseECPrivateKeyPEM(keyPEM string) (*ecdsa.PrivateKey, error) {
-	block, _ := pem.Decode([]byte(keyPEM))
-	if block == nil {
-		return nil, fmt.Errorf("parse EC private key: no PEM block found")
-	}
-	var keyBytes []byte
-	switch block.Type {
-	case "EC PRIVATE KEY":
-		keyBytes = block.Bytes
-	case "PRIVATE KEY":
-		key, err := x509.ParsePKCS8PrivateKey(block.Bytes)
-		if err != nil {
-			return nil, fmt.Errorf("parse PKCS8 private key: %w", err)
-		}
-		ecKey, ok := key.(*ecdsa.PrivateKey)
-		if !ok {
-			return nil, fmt.Errorf("parse PKCS8 private key: not an EC key")
-		}
-		return ecKey, nil
-	default:
-		return nil, fmt.Errorf("parse EC private key: unexpected PEM type %q", block.Type)
-	}
-	return x509.ParseECPrivateKey(keyBytes)
-}
-
-func encodeECPrivateKeyPEM(key *ecdsa.PrivateKey) (string, error) {
-	keyBytes, err := x509.MarshalECPrivateKey(key)
-	if err != nil {
-		return "", err
-	}
-	pemBytes := pem.EncodeToMemory(&pem.Block{
-		Type:  "EC PRIVATE KEY",
-		Bytes: keyBytes,
-	})
-	return string(pemBytes), nil
 }
 
 func (c *AppPlatformEnrollmentClient) doHTTPRequest(ctx context.Context, req *http.Request) (*http.Response, error) {

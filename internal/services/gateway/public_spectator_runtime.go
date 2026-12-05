@@ -9,7 +9,6 @@ package gateway
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -22,6 +21,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/keystore"
 )
@@ -202,7 +202,11 @@ func (runtime *PublicSpectatorRuntime) Start(ctx context.Context) error {
 		}
 	}
 
-	key, err := ReadPublicSecret(ctx, runtime.fileSvc, runtime.keystore, constants.PublicFeedSigningKeyPath, ed25519.PrivateKeySize, constants.ErrPublicFeedSigningKeyRequired)
+	keySeed, err := ReadPublicSecret(ctx, runtime.fileSvc, runtime.keystore, constants.PublicFeedSigningKeyPath, pqcrypto.SeedSize, constants.ErrPublicFeedSigningKeyRequired)
+	if err != nil {
+		return fmt.Errorf("public spectator: %w", err)
+	}
+	privateKey, err := pqcrypto.NewPrivateKeyFromSeed(keySeed)
 	if err != nil {
 		return fmt.Errorf("public spectator: %w", err)
 	}
@@ -228,8 +232,7 @@ func (runtime *PublicSpectatorRuntime) Start(ctx context.Context) error {
 		return err
 	}
 	mirror.SetIngestAuthToken(hex.EncodeToString(token))
-	privateKey := ed25519.PrivateKey(key)
-	if err := mirror.RegisterSourceKey(ctx, exportConfig.SourceID, exportConfig.SigningKeyID, privateKey.Public().(ed25519.PublicKey)); err != nil {
+	if err := mirror.RegisterSourceKey(ctx, exportConfig.SourceID, exportConfig.SigningKeyID, privateKey.PublicKey()); err != nil {
 		return fmt.Errorf("public spectator: register source key: %w", err)
 	}
 

@@ -9,27 +9,27 @@ package governance
 
 import (
 	"context"
-	"crypto/ed25519"
-	"encoding/hex"
+	"crypto/mldsa"
 	"fmt"
 	"sync"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 )
 
 // SignerStore defines the interface for loading trusted L2 signers.
 type SignerStore interface {
-	GetTrustedSigner(ctx context.Context, keyID string) (ed25519.PublicKey, error)
+	GetTrustedSigner(ctx context.Context, keyID string) (*mldsa.PublicKey, error)
 }
 
 // FailClosedSignerStore implements SignerStore using a static map.
 // Used as a production fallback (empty map = fail-closed) and in tests.
 type FailClosedSignerStore struct {
-	Signers map[string]ed25519.PublicKey
+	Signers map[string]*mldsa.PublicKey
 }
 
-func (s *FailClosedSignerStore) GetTrustedSigner(_ context.Context, keyID string) (ed25519.PublicKey, error) {
+func (s *FailClosedSignerStore) GetTrustedSigner(_ context.Context, keyID string) (*mldsa.PublicKey, error) {
 	if s.Signers == nil {
 		return nil, nil
 	}
@@ -56,7 +56,7 @@ type l2Trust struct {
 	bindingVersion int64
 	policy         *L2ConsensusPolicy
 	setID          string
-	signers        map[string]ed25519.PublicKey
+	signers        map[string]*mldsa.PublicKey
 }
 
 // NewL2TrustStore decodes the bundle's L2 trust. A nil trust yields the empty
@@ -134,16 +134,16 @@ func decodeL2Trust(trust *models.OperatorL2Trust) (l2Trust, error) {
 		}
 		members[id] = true
 	}
-	signers := make(map[string]ed25519.PublicKey, len(trust.Signers))
+	signers := make(map[string]*mldsa.PublicKey, len(trust.Signers))
 	for _, signer := range trust.Signers {
 		if !members[signer.KeyID] {
 			return l2Trust{}, fmt.Errorf("l2 trust: signer %q is not a member: %w", signer.KeyID, constants.ErrValidationFailed)
 		}
-		pub, err := hex.DecodeString(signer.PublicKeyHex)
-		if err != nil || len(pub) != ed25519.PublicKeySize {
+		pub, err := pqcrypto.ParsePublicKeyHex(signer.PublicKeyHex)
+		if err != nil {
 			return l2Trust{}, fmt.Errorf("l2 trust: signer %q public key: %w", signer.KeyID, constants.ErrValidationFailed)
 		}
-		signers[signer.KeyID] = ed25519.PublicKey(pub)
+		signers[signer.KeyID] = pub
 	}
 	return l2Trust{
 		bindingVersion: trust.BindingVersion,
@@ -160,7 +160,7 @@ func decodeL2Trust(trust *models.OperatorL2Trust) (l2Trust, error) {
 
 // GetTrustedSigner returns the member's public key, or nil when the held
 // trust carries none for keyID.
-func (s *L2TrustStore) GetTrustedSigner(_ context.Context, keyID string) (ed25519.PublicKey, error) {
+func (s *L2TrustStore) GetTrustedSigner(_ context.Context, keyID string) (*mldsa.PublicKey, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.trust.signers[keyID], nil

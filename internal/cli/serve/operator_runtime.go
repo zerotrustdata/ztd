@@ -9,9 +9,7 @@ package serve
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/x509"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -27,6 +25,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/exitcode"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services"
 	"github.com/zerotrustdata/ztd/internal/services/auth"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
@@ -204,13 +203,13 @@ func StartOperator(ctx context.Context, opts ServeOperatorOptions, vi VersionInf
 		logger.Error("Failed to read Actuator key", string(constants.ConnectionStateError), err)
 		return nil, startFailure(exitcode.FromError(err), fmt.Errorf("%w: %w", constants.ErrKeyReadFailed, err))
 	}
-	actuatorPublicKeyHex := hex.EncodeToString(actuatorPriv.Public().(ed25519.PublicKey))
+	actuatorPublicKeyHex := pqcrypto.EncodePublicKeyHex(actuatorPriv.PublicKey())
 	auditorPriv, _, err := canonicalDB.GetSecretManager().GetAuditorKey()
 	if err != nil {
 		logger.Error("Failed to read Auditor key", string(constants.ConnectionStateError), err)
 		return nil, startFailure(exitcode.FromError(err), fmt.Errorf("%w: %w", constants.ErrKeyReadFailed, err))
 	}
-	auditorPublicKeyHex := hex.EncodeToString(auditorPriv.Public().(ed25519.PublicKey))
+	auditorPublicKeyHex := pqcrypto.EncodePublicKeyHex(auditorPriv.PublicKey())
 
 	// An owner-supplied CA is read, never persisted, and wins over the
 	// trust delivered in the bundle.

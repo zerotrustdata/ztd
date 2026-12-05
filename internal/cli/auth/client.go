@@ -9,8 +9,7 @@ package auth
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -29,6 +28,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 )
 
@@ -143,8 +143,8 @@ func getLocalOSUser() *models.LocalOSUser {
 	return models.CurrentLocalOSUser()
 }
 
-func GenerateCSR(commonName string) (csrPEM string, privKey *ecdsa.PrivateKey, err error) {
-	privKey, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+func GenerateCSR(commonName string) (csrPEM string, privKey *mldsa.PrivateKey, err error) {
+	privKey, err = pqcrypto.GenerateKey()
 	if err != nil {
 		return "", nil, fmt.Errorf("%w: %w", constants.ErrCSRGenerationFailed, err)
 	}
@@ -154,7 +154,8 @@ func GenerateCSR(commonName string) (csrPEM string, privKey *ecdsa.PrivateKey, e
 			CommonName:   commonName,
 			Organization: []string{constants.BinaryImageName},
 		},
-		DNSNames: []string{"localhost", constants.GatewayInternalHostname},
+		DNSNames:           []string{"localhost", constants.GatewayInternalHostname},
+		SignatureAlgorithm: x509.MLDSA65,
 	}
 
 	csrBytes, err := x509.CreateCertificateRequest(rand.Reader, &template, privKey)

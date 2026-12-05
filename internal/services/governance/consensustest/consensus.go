@@ -14,14 +14,11 @@ package consensustest
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/ed25519"
-	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -37,8 +34,10 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/zerotrustdata/ztd/internal/certs"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	govsvc "github.com/zerotrustdata/ztd/internal/services/governance"
 	"github.com/zerotrustdata/ztd/protocol"
 	commonv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/common/v1"
@@ -54,10 +53,10 @@ type PolicyRegistrar interface {
 	AddConsensus(ctx context.Context, policy models.ConsensusPolicy) error
 }
 
-// Member is one consensus member holding an Ed25519 key.
+// Member is one consensus member holding an ML-DSA-65 key.
 type Member struct {
 	AppID      string
-	PrivateKey ed25519.PrivateKey
+	PrivateKey *mldsa.PrivateKey
 }
 
 // Setup is the result of seeding a consensus set into a Gateway's stores.
@@ -114,10 +113,13 @@ func (d *Deliberator) Deliberate(_ context.Context, envelopeBytes []byte) (*govs
 		if member.PrivateKey == nil {
 			continue
 		}
-		sig := ed25519.Sign(member.PrivateKey, govsvc.L2VotePayload(env.Id, isSafe))
+		sigHex, err := pqcrypto.SignHex(member.PrivateKey, govsvc.L2VotePayload(env.Id, isSafe))
+		if err != nil {
+			return nil, fmt.Errorf("test consensus deliberator: sign vote: %w", err)
+		}
 		votes = append(votes, &commonv1.L2Vote{
 			SignerKeyId:        member.AppID,
-			ConsensusSignature: hex.EncodeToString(sig),
+			ConsensusSignature: sigHex,
 			Decision:           isSafe,
 		})
 	}
@@ -156,12 +158,12 @@ func SetupConsensus(t *testing.T, policies PolicyRegistrar, signers SignerRegist
 		appID := fmt.Sprintf("%s-member-%d", consensusID, i)
 		memberAppIDs[i] = appID
 
-		pub, priv, err := ed25519.GenerateKey(nil)
+		priv, err := pqcrypto.GenerateKey()
 		require.NoError(t, err)
 
 		err = signers.AddTrustedSigner(t.Context(), models.TrustedSigner{
 			ID:        appID,
-			PublicKey: hex.EncodeToString(pub),
+			PublicKey: pqcrypto.EncodePublicKeyHex(priv.PublicKey()),
 			AddedAt:   time.Now().UTC(),
 			Enabled:   true,
 		})
@@ -206,7 +208,11 @@ func SetupConsensus(t *testing.T, policies PolicyRegistrar, signers SignerRegist
 		w.Header().Set("Content-Type", "application/x-protobuf")
 		_, _ = w.Write(signed.Envelope)
 	}))
-	server.TLS = &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{serverCert}}
+	server.TLS = &tls.Config{
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: certs.FIPSCurvePreferences(),
+		Certificates:     []tls.Certificate{serverCert},
+	}
 	server.StartTLS()
 	t.Cleanup(server.Close)
 	err = policies.AddConsensus(t.Context(), models.ConsensusPolicy{
@@ -230,7 +236,7 @@ func SetupConsensus(t *testing.T, policies PolicyRegistrar, signers SignerRegist
 func consensusAppServerCertificate(t *testing.T, appID string) tls.Certificate {
 	t.Helper()
 
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	spiffeID, err := protocol.NewWorkloadIdentity().AppSPIFFEURL(appID)
 	require.NoError(t, err)
@@ -246,8 +252,9 @@ func consensusAppServerCertificate(t *testing.T, appID string) tls.Certificate {
 		IsCA:                  true,
 		IPAddresses:           []net.IP{net.ParseIP("127.0.0.1")},
 		URIs:                  []*url.URL{spiffeID},
+		SignatureAlgorithm:    x509.MLDSA65,
 	}
-	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	der, err := x509.CreateCertificate(rand.Reader, template, template, key.PublicKey(), key)
 	require.NoError(t, err)
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
 }

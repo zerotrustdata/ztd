@@ -184,7 +184,7 @@ Consensus (L2) Governance: a vote from a single L2 consensus member.
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
 | signer_key_id | [string](#string) |  | member appID == TrustedSigner.ID |
-| consensus_signature | [string](#string) |  | ed25519 over &#34;&lt;transaction_hash&gt;|&lt;decision&gt;&#34; |
+| consensus_signature | [string](#string) |  | ML-DSA-65 over &#34;&lt;transaction_hash&gt;|&lt;decision&gt;&#34; |
 | decision | [bool](#bool) |  | member&#39;s safe (true) / unsafe (false) vote |
 
 
@@ -225,7 +225,7 @@ should be populated per instance.
 | signature | [string](#string) |  | WebAuthn: signature over the authenticator assertion |
 | credential_id | [string](#string) |  | WebAuthn: credential ID used for the assertion |
 | mtls_cert_fingerprint | [string](#string) |  | CLI/mTLS: SHA-256 fingerprint of the CLI certificate used for authentication |
-| cli_signature | [string](#string) |  | CLI approval: ECDSA P-256 signature over the domain-separated transaction hash |
+| cli_signature | [string](#string) |  | CLI approval: ML-DSA-65 signature over the domain-separated transaction hash |
 | cli_certificate_der | [bytes](#bytes) |  | CLI approval: DER-encoded enrolled CLI leaf certificate (not a trust chain) |
 | passkey_context | [PasskeyVerificationContext](#ztd-common-v1-PasskeyVerificationContext) |  | Gateway-sourced registration context for independent outbound verification. Context is trusted only on the authenticated Gateway command channel. |
 | cli_intermediates_der | [bytes](#bytes) | repeated | Untrusted chain-building hints; only the Operator&#39;s pinned CA pool is trusted. |
@@ -302,8 +302,8 @@ The assertion must still verify for this user, credential and transaction.
 | app | [string](#string) |  |  |
 | operator | [string](#string) |  |  |
 | cli | [string](#string) |  |  |
-| signing_key | [string](#string) |  | SHA-256 of the optional raw Ed25519 application signing public key. |
-| auditor_key | [string](#string) |  | SHA-256 of the Operator&#39;s Ed25519 Auditor public key. |
+| signing_key | [string](#string) |  | SHA-256 of the optional raw ML-DSA-65 application signing public key. |
+| auditor_key | [string](#string) |  | SHA-256 of the Operator&#39;s ML-DSA-65 Auditor public key. |
 
 
 

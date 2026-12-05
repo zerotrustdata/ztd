@@ -591,8 +591,8 @@ var (
 	ErrPlatformEnrollmentFingerprintRequired  = errors.New("platform enrollment system_fingerprint is required")
 	ErrPlatformEnrollmentInvalidPayload       = errors.New("platform enrollment payload does not match component kind")
 	ErrPlatformEnrollmentInvalidCSR           = errors.New("invalid platform enrollment CSR")
-	ErrPlatformEnrollmentUnsupportedKey       = errors.New("platform enrollment CSR must use a P-256 key")
-	ErrPlatformEnrollmentSigningKeyInvalid    = errors.New("platform enrollment signing key must be a hex Ed25519 public key")
+	ErrPlatformEnrollmentUnsupportedKey       = errors.New("platform enrollment CSR must use an ML-DSA-65 key")
+	ErrPlatformEnrollmentSigningKeyInvalid    = errors.New("platform enrollment signing key must be a hex ML-DSA-65 public key")
 	ErrPlatformEnrollmentDuplicateKey         = errors.New("platform enrollment CSRs must use distinct keys")
 	ErrPlatformEnrollmentRequestIDRequired    = errors.New("platform enrollment request_id is required")
 	ErrPlatformEnrollmentTokenRequired        = errors.New("platform enrollment token is required")
@@ -865,7 +865,7 @@ var (
 	ErrAppIdentityNotFound  = errors.New("app identity not found")
 	ErrAppIdentityExpired   = errors.New("app identity certificate expired")
 	ErrAppIdentityUntrusted = errors.New("app identity certificate untrusted")
-	ErrAppSigningKeyInvalid = errors.New("app signing identity must contain an Ed25519 seed")
+	ErrAppSigningKeyInvalid = errors.New("app signing identity must contain an ML-DSA-65 seed")
 
 	// Sealed client identity files (CLI/app private keys, pending enrollment state)
 	ErrIdentityFilePlaintext = errors.New("identity file is stored in the clear; plaintext private keys are refused, delete it and re-enroll")
@@ -946,7 +946,7 @@ var (
 	ErrReceiptSignerNotBound                = errors.New("receipt signer is not the executing operator's bound actuator key")
 	ErrL5ActuatorRehydrate                  = errors.New("L5Actuator: failed to rehydrate payload")
 	ErrPKICSRSignatureCheck                 = errors.New("pki: CSR signature check failed")
-	ErrPKIInvalidCurve                      = errors.New("pki: CSR public key must use P-256 curve")
+	ErrPKIInvalidCurve                      = errors.New("pki: CSR public key must use ML-DSA-65")
 	ErrPKIGenerateSerial                    = errors.New("pki: failed to generate serial")
 
 	// State root service errors
@@ -985,7 +985,8 @@ var (
 	ErrPKILoadServiceKey             = errors.New("pki: failed to load service private key")
 	ErrPKIStoreServiceKey            = errors.New("pki: failed to store service private key")
 	ErrPKIRenewServiceCert           = errors.New("pki: failed to renew service certificate")
-	ErrPKIEd25519CertRejected        = errors.New("pki: certificate with Ed25519 signature is not permitted in TLS trust chain (FIPS 140-3 exclusion)")
+	ErrPKIEd25519CertRejected        = errors.New("pki: certificate with Ed25519 signature is not permitted in TLS trust chain")
+	ErrPKINonMLDSACertRejected       = errors.New("pki: certificate must use ML-DSA-65 signature algorithm")
 
 	// Registration service errors
 	ErrRegistrationUserIDRequired                 = errors.New("user_id is required")
@@ -1048,7 +1049,7 @@ var (
 	ErrConsensusInvalidID              = errors.New("CONSENSUS_INVALID_ID: consensus ID must contain only alphanumeric characters, hyphens, and underscores")
 	ErrConsensusMustBeEnabled          = errors.New("CONSENSUS_MUST_BE_ENABLED: new consensus must be created with enabled=true")
 	ErrConsensusAppNotEnrolled         = errors.New("consensus application must be an enrolled, completed application")
-	ErrConsensusAppMissingSignerKey    = errors.New("consensus application has no enabled Ed25519 trusted signer key")
+	ErrConsensusAppMissingSignerKey    = errors.New("consensus application has no enabled ML-DSA-65 trusted signer key")
 	ErrConsensusQuorumInvalid          = errors.New("consensus quorum must be between one and the number of member applications")
 	ErrConsensusMemberDuplicate        = errors.New("consensus member application IDs must be unique")
 	ErrConsensusMemberNotOwned         = errors.New("consensus member application must be owned by the binding actor")

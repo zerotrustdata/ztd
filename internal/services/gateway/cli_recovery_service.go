@@ -9,7 +9,6 @@ package gateway
 
 import (
 	"context"
-	"crypto/ecdsa"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -25,6 +24,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/marshaler"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/pkg/certutil"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/timesvc"
 	"github.com/zerotrustdata/ztd/internal/uuid"
 )
@@ -543,11 +543,11 @@ func (s *CLIRecoveryService) VerifyProofOfPossession(req *models.CLIRecoveryRequ
 	if err != nil {
 		return constants.ErrCLIRecoveryProofInvalid
 	}
-	pubKey, ok := csr.PublicKey.(*ecdsa.PublicKey)
+	pubKey, ok := pqcrypto.IsMLDSA65PublicKey(csr.PublicKey)
 	if !ok {
 		return constants.ErrCLIRecoveryProofInvalid
 	}
-	if !ecdsa.VerifyASN1(pubKey, certutil.CLIRecoveryProofDigest(req.ID), signature) {
+	if !pqcrypto.Verify(pubKey, certutil.CLIRecoveryProofDigest(req.ID), signature) {
 		return constants.ErrCLIRecoveryProofInvalid
 	}
 	return nil

@@ -9,7 +9,7 @@ package governance
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 )
 
 // Capability is a just-in-time, single-action, self-dissolving permission derived
@@ -108,7 +109,7 @@ func CapabilityFromContext(ctx context.Context) *Capability {
 // MintCapability derives a scoped, single-action, self-dissolving capability from
 // a VerifiedTransaction. The capability is signed with the actuator's key to bind
 // it to the L5 identity that minted it.
-func MintCapability(vt *VerifiedTransaction, signingKey ed25519.PrivateKey, keyID string) (*Capability, error) {
+func MintCapability(vt *VerifiedTransaction, signingKey *mldsa.PrivateKey, keyID string) (*Capability, error) {
 	if vt == nil || vt.Envelope == nil {
 		return nil, constants.ErrL5ActuatorCapabilityMint
 	}
@@ -121,7 +122,10 @@ func MintCapability(vt *VerifiedTransaction, signingKey ed25519.PrivateKey, keyI
 	token := hex.EncodeToString(tokenBytes)
 
 	// Sign the token with the actuator key to bind it to L5
-	sig := ed25519.Sign(signingKey, []byte(token+vt.Envelope.TransactionHash))
+	sig, err := pqcrypto.Sign(signingKey, []byte(token+vt.Envelope.TransactionHash))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", constants.ErrL5ActuatorCapabilityMint, err)
+	}
 
 	cap := &Capability{
 		TransactionHash: vt.Envelope.TransactionHash,

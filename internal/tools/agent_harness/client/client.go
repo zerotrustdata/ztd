@@ -26,6 +26,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/cli/auth"
 	cliconfig "github.com/zerotrustdata/ztd/internal/cli/config"
+	"github.com/zerotrustdata/ztd/internal/certs"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/httpclient"
 	"github.com/zerotrustdata/ztd/internal/models"
@@ -140,7 +141,10 @@ func New(cfg config.Config) (*Client, error) {
 // PEM certificates, a half-named certificate pair, and a pair that fails to load are all
 // errors, never dropped.
 func loadTLS(auth config.Auth) (*tls.Config, error) {
-	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS13}
+	tlsCfg := &tls.Config{
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: certs.FIPSCurvePreferences(),
+	}
 
 	if auth.CABundle != "" {
 		pem, err := os.ReadFile(auth.CABundle)

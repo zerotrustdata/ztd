@@ -536,7 +536,7 @@ authorized to be executed.
 | target_resource | [string](#string) |  |  |
 | committed_at_unix_ms | [int64](#int64) |  | CommittedAtUnixMs is the Auditor&#39;s local timestamp at signing. |
 | auditor_key_id | [string](#string) |  | AuditorKeyID identifies which Auditor key signed this attestation. |
-| signature | [string](#string) |  | ED25519 signature over the canonical serialization of fields 1-11. String fields are UTF-8 encoded in field-number order as an unsigned 32-bit big-endian byte length followed by the bytes. CommittedAtUnixMs is encoded as a signed 64-bit two&#39;s-complement big-endian integer without a length prefix. |
+| signature | [string](#string) |  | ML-DSA-65 signature over the canonical serialization of fields 1-11. String fields are UTF-8 encoded in field-number order as an unsigned 32-bit big-endian byte length followed by the bytes. CommittedAtUnixMs is encoded as a signed 64-bit two&#39;s-complement big-endian integer without a length prefix. |
 | hash | [string](#string) |  | Lowercase hexadecimal SHA-256 of the canonical serialization signed by Signature. It is what the next attestation chains to. |
 
 
@@ -889,7 +889,7 @@ EventReceipt is the signed evidence for a governed request event, including read
 | state_root_after | [string](#string) |  | State root after execution |
 | executed_at_unix_ms | [int64](#int64) |  | Timestamp when execution finished |
 | signer_key_id | [string](#string) |  | ID of the L5 Actuator&#39;s signing key |
-| signature | [string](#string) |  | ED25519 signature over the canonical receipt fields and deterministic stage evidence hash. |
+| signature | [string](#string) |  | ML-DSA-65 signature over the canonical receipt fields and deterministic stage evidence hash. |
 | l2_status | [L2Status](#ztd-operator-v1-L2Status) |  | Status of L2 (Consensus) signature verification. Distinguishes between &#34;not required&#34; vs &#34;required but failed&#34; for compliance. |
 | l3_status | [L3Status](#ztd-operator-v1-L3Status) |  | Status of L3 (Notary/Human) proof verification. Distinguishes between &#34;not required&#34; vs &#34;required but failed&#34; for compliance. |
 | deterministic_stage_evidence | [DeterministicStageEvidence](#ztd-operator-v1-DeterministicStageEvidence) | repeated |  |
@@ -2852,10 +2852,10 @@ persists it; every other component reads it through this contract.
 | operator_cert_chain | [string](#string) |  | Chain of operator certificates for zero-trust verification. |
 | termination_reason | [string](#string) |  | Reason for operator termination (e.g., &#34;user_requested&#34;, &#34;max_duration_exceeded&#34;). |
 | stale_at | [google.protobuf.Timestamp](#google-protobuf-Timestamp) |  | Instant after which an active remote Operator that stays silent reads as stale: its last sign of life plus the stale window for its declared heartbeat interval. The Gateway derives it on every read and never stores it; it is unset for an Operator that cannot read as stale. |
-| actuator_public_key | [string](#string) |  | actuator_public_key is the hex Ed25519 public key of this Operator&#39;s L5 Actuator, bound once at enrollment over the authenticated bootstrap channel. Receipts executed by this Operator verify only against this key. |
-| actuator_key_id | [string](#string) |  | actuator_key_id equals actuator_public_key (key_id == hex(pub)). |
-| auditor_public_key | [string](#string) |  | auditor_public_key is the hex Ed25519 public key of this Operator&#39;s Auditor, bound once at enrollment. Auditor attestations verify only against this key. |
-| auditor_key_id | [string](#string) |  | auditor_key_id equals auditor_public_key (key_id == hex(pub)). |
+| actuator_public_key | [string](#string) |  | actuator_public_key is the hex ML-DSA-65 public key of this Operator&#39;s L5 Actuator, bound once at enrollment over the authenticated bootstrap channel. Receipts executed by this Operator verify only against this key. |
+| actuator_key_id | [string](#string) |  | actuator_key_id is the lowercase hex SHA-256 of the Actuator public key bytes. |
+| auditor_public_key | [string](#string) |  | auditor_public_key is the hex ML-DSA-65 public key of this Operator&#39;s Auditor, bound once at enrollment. Auditor attestations verify only against this key. |
+| auditor_key_id | [string](#string) |  | auditor_key_id is the lowercase hex SHA-256 of the Auditor public key bytes. |
 
 
 

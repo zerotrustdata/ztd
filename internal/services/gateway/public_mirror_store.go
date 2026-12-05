@@ -9,7 +9,7 @@ package gateway
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"database/sql"
 	_ "embed"
@@ -27,6 +27,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/sqliteutil"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
@@ -84,17 +85,17 @@ func newPublicMirrorSourceSummary(sourceID string) PublicMirrorSourceSummary {
 // set, keyed "<source_id>:<key_id>". Values are replaced, never mutated, once
 // published to the mirror.
 type PublicMirrorKeys struct {
-	Registry map[string]ed25519.PublicKey
+	Registry map[string]*mldsa.PublicKey
 	Revoked  map[string]time.Time
 }
 
 func newPublicMirrorKeys() PublicMirrorKeys {
-	return PublicMirrorKeys{Registry: map[string]ed25519.PublicKey{}, Revoked: map[string]time.Time{}}
+	return PublicMirrorKeys{Registry: map[string]*mldsa.PublicKey{}, Revoked: map[string]time.Time{}}
 }
 
 func (keys PublicMirrorKeys) clone() PublicMirrorKeys {
 	cloned := PublicMirrorKeys{
-		Registry: make(map[string]ed25519.PublicKey, len(keys.Registry)+1),
+		Registry: make(map[string]*mldsa.PublicKey, len(keys.Registry)+1),
 		Revoked:  make(map[string]time.Time, len(keys.Revoked)+1),
 	}
 	for id, key := range keys.Registry {
@@ -312,7 +313,11 @@ func (s *PublicMirrorStore) loadState(ctx context.Context) (publicMirrorState, e
 		return publicMirrorState{}, fmt.Errorf("public mirror store: read key registry: %w", err)
 	}
 	for _, row := range keyRows {
-		state.keys.Registry[row.id] = ed25519.PublicKey(row.key)
+		pub, parseErr := pqcrypto.NewPublicKey(row.key)
+		if parseErr != nil {
+			return publicMirrorState{}, publicMirrorCorrupt("invalid key registry entry")
+		}
+		state.keys.Registry[row.id] = pub
 	}
 	type revokedRow struct{ id, revokedAt string }
 	revokedRows, err := sqliteutil.MaterializeRows(ctx, s.db, `SELECT registry_id, revoked_at FROM revoked_keys`, nil, func(rows *sql.Rows) (revokedRow, error) {
@@ -399,10 +404,10 @@ func (s *PublicMirrorStore) write(ctx context.Context, operation string, fn func
 
 // putSourceKey stores one source signing key. A non-empty activeSourceID also
 // marks that source active.
-func (s *PublicMirrorStore) putSourceKey(ctx context.Context, registryID string, key ed25519.PublicKey, activeSourceID string) error {
+func (s *PublicMirrorStore) putSourceKey(ctx context.Context, registryID string, key *mldsa.PublicKey, activeSourceID string) error {
 	return s.write(ctx, "put source key", func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO key_registry (registry_id, public_key) VALUES (?, ?)
-			ON CONFLICT(registry_id) DO UPDATE SET public_key = excluded.public_key`, registryID, []byte(key)); err != nil {
+			ON CONFLICT(registry_id) DO UPDATE SET public_key = excluded.public_key`, registryID, key.Bytes()); err != nil {
 			return err
 		}
 		if activeSourceID == "" {
@@ -1362,7 +1367,7 @@ func (s *PublicMirrorStore) verify(ctx context.Context) error {
 		return err
 	}
 	for registryID, key := range state.keys.Registry {
-		if registryID == "" || len(key) != ed25519.PublicKeySize {
+		if _, ok := pqcrypto.IsMLDSA65PublicKey(key); registryID == "" || !ok {
 			return publicMirrorCorrupt("invalid key registry entry")
 		}
 	}

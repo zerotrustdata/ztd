@@ -17,7 +17,7 @@
   },
 
   "public_feed_batch": {
-    "_description": "A signed append-only batch binding source, protocol version, schema version, monotonic sequence range, prior-batch hash, record hashes, generated time, content hash, signing key ID, and Ed25519 signature. The first batch carries a fixed zero hash for previous_batch_hash. The mirror rejects any batch whose first sequence is less than or equal to the last accepted sequence.",
+    "_description": "A signed append-only batch binding source, protocol version, schema version, monotonic sequence range, prior-batch hash, record hashes, generated time, content hash, signing key ID, and ML-DSA-65 signature. The first batch carries a fixed zero hash for previous_batch_hash. The mirror rejects any batch whose first sequence is less than or equal to the last accepted sequence.",
     "protocol_version": {"type": "string", "required": true, "description": "Public feed protocol version"},
     "schema_version": {"type": "string", "required": true, "description": "Projection schema version"},
     "source_id": {"type": "string", "required": true, "description": "Pseudonymous source deployment identifier. Not the real hostname, IP, or PKI identity."},
@@ -28,7 +28,7 @@
     "generated_at": {"type": "string", "format": "iso8601", "required": true, "description": "UTC timestamp when the batch was produced"},
     "content_hash": {"type": "string", "required": true, "description": "SHA-256 over the canonical encoding of all record hashes and batch metadata (64-char hex)"},
     "signing_key_id": {"type": "string", "required": true, "description": "Identifier of the signing key used to produce the signature"},
-    "signature": {"type": "string", "required": true, "description": "Ed25519 signature over the content hash, hex-encoded"},
+    "signature": {"type": "string", "required": true, "description": "ML-DSA-65 signature over the content hash, hex-encoded"},
     "records": {"type": "array", "items": "public_feed_record", "required": true, "description": "Records in this batch, in sequence order"}
   },
 
@@ -121,8 +121,8 @@
     "source_id": {"type": "string", "required": true, "description": "Pseudonymous source deployment identifier"},
     "current_key_id": {"type": "string", "required": true, "description": "Identifier of the active signing key authorizing registration"},
     "new_key_id": {"type": "string", "required": true, "description": "SHA-256 identifier of the replacement public key"},
-    "public_key": {"type": "string", "required": true, "description": "Replacement Ed25519 public key, hex-encoded"},
-    "signature": {"type": "string", "required": true, "description": "Ed25519 signature by the active key over the canonical registration request, hex-encoded"}
+    "public_key": {"type": "string", "required": true, "description": "Replacement ML-DSA-65 public key, hex-encoded"},
+    "signature": {"type": "string", "required": true, "description": "ML-DSA-65 signature by the active key over the canonical registration request, hex-encoded"}
   },
 
   "public_key_registration_response": {
@@ -136,7 +136,7 @@
     "revoked_key_id": {"type": "string", "required": true, "description": "Identifier of the revoked signing key"},
     "revoked_at": {"type": "string", "format": "iso8601", "required": true, "description": "UTC timestamp when the revocation was issued"},
     "new_key_id": {"type": "string", "required": true, "description": "Identifier of the pre-registered replacement signing key"},
-    "revocation_signature": {"type": "string", "required": true, "description": "Ed25519 signature over the source-bound revocation record from the active old key, hex-encoded"}
+    "revocation_signature": {"type": "string", "required": true, "description": "ML-DSA-65 signature over the source-bound revocation record from the active old key, hex-encoded"}
   },
 
   "public_proof_manifest": {
@@ -152,9 +152,9 @@
     "artifacts": {"type": "array", "items": "public_proof_catalog_entry", "required": true, "description": "Catalog entries for every artifact in the proof package"},
     "verifier_instructions": {"type": "string", "required": true, "description": "Human-readable offline verification instructions"},
     "generated_at": {"type": "string", "format": "iso8601", "required": true, "description": "UTC timestamp when the proof package was generated"},
-    "signing_key_id": {"type": "string", "required": true, "description": "SHA-256 hex of the Ed25519 public key in signing_public_key"},
-    "signing_public_key": {"type": "string", "required": false, "description": "Ed25519 public key, hex-encoded. SHA-256 of the key bytes equals signing_key_id. Excluded from the legacy manifest root."},
-    "signature": {"type": "string", "required": true, "description": "Ed25519 signature over the proof root SHA-256, hex-encoded"}
+    "signing_key_id": {"type": "string", "required": true, "description": "SHA-256 hex of the ML-DSA-65 public key in signing_public_key"},
+    "signing_public_key": {"type": "string", "required": false, "description": "ML-DSA-65 public key, hex-encoded. SHA-256 of the key bytes equals signing_key_id. Excluded from the legacy manifest root."},
+    "signature": {"type": "string", "required": true, "description": "ML-DSA-65 signature over the proof root SHA-256, hex-encoded"}
   },
 
   "public_proof_head": {
@@ -170,9 +170,9 @@
     "artifact_count": {"type": "integer", "required": true, "description": "Active artifact count from the mirror projection; authenticate membership through the signed log"},
     "verifier_instructions": {"type": "string", "required": true, "description": "Human-readable offline verification instructions"},
     "generated_at": {"type": "string", "format": "iso8601", "required": true, "description": "UTC timestamp of the latest proof publication"},
-    "signing_key_id": {"type": "string", "required": true, "description": "SHA-256 hex of the Ed25519 public key in signing_public_key"},
-    "signing_public_key": {"type": "string", "required": false, "description": "Ed25519 public key, hex-encoded. SHA-256 of the key bytes equals signing_key_id. The mirror fills this from its registered key when the stored head omits it."},
-    "signature": {"type": "string", "required": true, "description": "Ed25519 signature over the proof root SHA-256, hex-encoded"}
+    "signing_key_id": {"type": "string", "required": true, "description": "SHA-256 hex of the ML-DSA-65 public key in signing_public_key"},
+    "signing_public_key": {"type": "string", "required": false, "description": "ML-DSA-65 public key, hex-encoded. SHA-256 of the key bytes equals signing_key_id. The mirror fills this from its registered key when the stored head omits it."},
+    "signature": {"type": "string", "required": true, "description": "ML-DSA-65 signature over the proof root SHA-256, hex-encoded"}
   },
 
   "public_proof_manifest_segment": {
@@ -188,8 +188,8 @@
     "entries": {"type": "array", "items": "public_proof_catalog_entry", "required": false, "description": "New artifacts introduced by this segment only"},
     "withdrawn_artifact_ids": {"type": "array", "items": "string", "required": false, "description": "Previously active content IDs withdrawn by this segment"},
     "generated_at": {"type": "string", "format": "iso8601", "required": true},
-    "signing_key_id": {"type": "string", "required": true, "description": "SHA-256 hex of the Ed25519 public key in signing_public_key"},
-    "signing_public_key": {"type": "string", "required": false, "description": "Ed25519 public key, hex-encoded. SHA-256 of the key bytes equals signing_key_id. Excluded from the segment root so segments signed before the field existed stay valid. Verification rejects a key that does not hash to signing_key_id."},
+    "signing_key_id": {"type": "string", "required": true, "description": "SHA-256 hex of the ML-DSA-65 public key in signing_public_key"},
+    "signing_public_key": {"type": "string", "required": false, "description": "ML-DSA-65 public key, hex-encoded. SHA-256 of the key bytes equals signing_key_id. Excluded from the segment root so segments signed before the field existed stay valid. Verification rejects a key that does not hash to signing_key_id."},
     "proof_root_sha256": {"type": "string", "required": true},
     "signature": {"type": "string", "required": true},
     "verifier_instructions": {"type": "string", "required": false}

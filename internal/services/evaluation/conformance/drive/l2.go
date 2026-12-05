@@ -8,15 +8,14 @@ package drive
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
-	"encoding/hex"
+	"crypto/mldsa"
 	"fmt"
 
 	"google.golang.org/protobuf/proto"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/governance"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/conformance/cases"
 	govsvc "github.com/zerotrustdata/ztd/internal/services/governance"
 	"github.com/zerotrustdata/ztd/internal/tools/agent_harness/client"
@@ -57,7 +56,7 @@ func (d *Deliberator) Proof(ctx context.Context, env *commonv1.GovernanceEnvelop
 }
 
 // SyntheticL2 is an L2Source for postures without a deliberation endpoint. It
-// signs k affirmative votes with fresh ed25519 keys under a set id no Gateway
+// signs k affirmative votes with fresh ML-DSA-65 keys under a set id no Gateway
 // knows. The votes are well formed, so the proof reaches the same checks as a
 // real one.
 type SyntheticL2 struct {
@@ -68,7 +67,7 @@ type SyntheticL2 struct {
 // syntheticSigner is one synthetic member: its key id and private key.
 type syntheticSigner struct {
 	keyID string
-	priv  ed25519.PrivateKey
+	priv  *mldsa.PrivateKey
 }
 
 // NewSyntheticL2 returns a source of proofs with k votes, one per fresh key.
@@ -78,7 +77,7 @@ func NewSyntheticL2(k int) (*SyntheticL2, error) {
 	}
 	signers := make([]syntheticSigner, 0, k)
 	for i := range k {
-		_, priv, err := ed25519.GenerateKey(rand.Reader)
+		priv, err := pqcrypto.GenerateKey()
 		if err != nil {
 			return nil, fmt.Errorf("synthetic l2: generate key %d: %w", i, err)
 		}
@@ -98,7 +97,11 @@ func (s *SyntheticL2) Proof(_ context.Context, env *commonv1.GovernanceEnvelope)
 	}
 	votes := make([]*commonv1.L2Vote, 0, len(s.signers))
 	for _, sg := range s.signers {
-		votes = append(votes, signVote(sg.keyID, sg.priv, txHash, true))
+		vote, err := signVote(sg.keyID, sg.priv, txHash, true)
+		if err != nil {
+			return nil, fmt.Errorf("synthetic l2 proof: %w", err)
+		}
+		votes = append(votes, vote)
 	}
 	return &commonv1.L2Metadata{ConsensusSetId: s.setID, Votes: votes}, nil
 }
@@ -186,23 +189,30 @@ func messageID(env *commonv1.GovernanceEnvelope) (string, error) {
 }
 
 // signVote signs "<txHash>|<decision>" with priv, as the L2 verifier expects.
-func signVote(keyID string, priv ed25519.PrivateKey, txHash string, decision bool) *commonv1.L2Vote {
-	sig := ed25519.Sign(priv, govsvc.L2VotePayload(txHash, decision))
+func signVote(keyID string, priv *mldsa.PrivateKey, txHash string, decision bool) (*commonv1.L2Vote, error) {
+	sigHex, err := pqcrypto.SignHex(priv, govsvc.L2VotePayload(txHash, decision))
+	if err != nil {
+		return nil, err
+	}
 	return &commonv1.L2Vote{
 		SignerKeyId:        keyID,
-		ConsensusSignature: hex.EncodeToString(sig),
+		ConsensusSignature: sigHex,
 		Decision:           decision,
-	}
+	}, nil
 }
 
 // nonMemberVote signs the message with a fresh key and returns the vote with
 // its public key, so a test can check the signature.
-func nonMemberVote(txHash string, decision bool) (*commonv1.L2Vote, ed25519.PublicKey, error) {
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+func nonMemberVote(txHash string, decision bool) (*commonv1.L2Vote, *mldsa.PublicKey, error) {
+	priv, err := pqcrypto.GenerateKey()
 	if err != nil {
 		return nil, nil, fmt.Errorf("non-member vote: generate key: %w", err)
 	}
-	return signVote(nonMemberSignerID, priv, txHash, decision), pub, nil
+	vote, err := signVote(nonMemberSignerID, priv, txHash, decision)
+	if err != nil {
+		return nil, nil, fmt.Errorf("non-member vote: sign: %w", err)
+	}
+	return vote, priv.PublicKey(), nil
 }
 
 // flipFirstHexDigit changes the first hex digit of sig to a different digit.

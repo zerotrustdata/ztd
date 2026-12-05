@@ -10,8 +10,7 @@ package auth
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/rand"
+	"crypto/mldsa"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
@@ -30,6 +29,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/httpclient"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/pkg/certutil"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/auth"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 )
@@ -101,7 +101,7 @@ func defaultSystemFingerprint() (string, error) {
 // baseURL, when non-empty, overrides the discovery URL (used by demos and
 // tests). caFingerprint, when non-empty, pins the expected root CA
 // fingerprint.
-func (c *EnrollmentClient) Bootstrap(ctx context.Context, cliCSR string, cliKey *ecdsa.PrivateKey, caFingerprint, baseURL string) (EnrollmentArtifacts, error) {
+func (c *EnrollmentClient) Bootstrap(ctx context.Context, cliCSR string, cliKey *mldsa.PrivateKey, caFingerprint, baseURL string) (EnrollmentArtifacts, error) {
 	systemFp, err := c.systemFingerprint()
 	if err != nil {
 		return EnrollmentArtifacts{}, err
@@ -220,7 +220,7 @@ func (c *EnrollmentClient) RecoveryStatus(ctx context.Context, token, baseURL st
 // can commit it.
 //
 // baseURL, when non-empty, overrides the discovery URL.
-func (c *EnrollmentClient) CompleteRecovery(ctx context.Context, requestID, token string, cliCSR string, cliKey *ecdsa.PrivateKey, caFingerprint, baseURL string) (EnrollmentArtifacts, error) {
+func (c *EnrollmentClient) CompleteRecovery(ctx context.Context, requestID, token string, cliCSR string, cliKey *mldsa.PrivateKey, caFingerprint, baseURL string) (EnrollmentArtifacts, error) {
 	if requestID == "" {
 		return EnrollmentArtifacts{}, constants.ErrCLIRecoveryProofInvalid
 	}
@@ -273,7 +273,7 @@ func (c *EnrollmentClient) CompleteRecovery(ctx context.Context, requestID, toke
 //
 // The caller supplies the new CLI CSR and its private key for staging.
 // caFingerprint, when non-empty, pins the expected root CA fingerprint.
-func (c *EnrollmentClient) Rotate(ctx context.Context, fileSvc fs.RuntimeFileService, cliCSR string, cliKey *ecdsa.PrivateKey, caFingerprint string) (EnrollmentArtifacts, error) {
+func (c *EnrollmentClient) Rotate(ctx context.Context, fileSvc fs.RuntimeFileService, cliCSR string, cliKey *mldsa.PrivateKey, caFingerprint string) (EnrollmentArtifacts, error) {
 	return c.reissueCLICertificate(ctx, fileSvc, constants.APIPaths.AuthCLIRotate, EnrollmentSourceRotation, cliCSR, cliKey, caFingerprint)
 }
 
@@ -281,13 +281,13 @@ func (c *EnrollmentClient) Rotate(ctx context.Context, fileSvc fs.RuntimeFileSer
 // (POST /api/v1/auth/cli/renew over the public HTTPS surface). It takes the
 // same inputs as Rotate, but the renewed certificate names the caller's
 // existing CLI session, so the returned artifacts carry the same session ID.
-func (c *EnrollmentClient) Renew(ctx context.Context, fileSvc fs.RuntimeFileService, cliCSR string, cliKey *ecdsa.PrivateKey, caFingerprint string) (EnrollmentArtifacts, error) {
+func (c *EnrollmentClient) Renew(ctx context.Context, fileSvc fs.RuntimeFileService, cliCSR string, cliKey *mldsa.PrivateKey, caFingerprint string) (EnrollmentArtifacts, error) {
 	return c.reissueCLICertificate(ctx, fileSvc, constants.APIPaths.AuthCLIRenew, EnrollmentSourceRenewal, cliCSR, cliKey, caFingerprint)
 }
 
 // reissueCLICertificate posts a CLI CSR to the rotation or renewal route over
 // mTLS with the current CLI identity and validates the returned identity.
-func (c *EnrollmentClient) reissueCLICertificate(ctx context.Context, fileSvc fs.RuntimeFileService, path string, source EnrollmentSource, cliCSR string, cliKey *ecdsa.PrivateKey, caFingerprint string) (EnrollmentArtifacts, error) {
+func (c *EnrollmentClient) reissueCLICertificate(ctx context.Context, fileSvc fs.RuntimeFileService, path string, source EnrollmentSource, cliCSR string, cliKey *mldsa.PrivateKey, caFingerprint string) (EnrollmentArtifacts, error) {
 	mtlsClient, err := BuildMTLSClient(fileSvc, c.cfg, httpTimeout)
 	if err != nil {
 		return EnrollmentArtifacts{}, err
@@ -322,7 +322,7 @@ func (c *EnrollmentClient) reissueCLICertificate(ctx context.Context, fileSvc fs
 
 // reissuedCLIArtifacts validates a rotation, renewal, or reinstatement
 // response and maps it to staged artifacts carrying the new key.
-func reissuedCLIArtifacts(resp models.CLIRotationResponse, source EnrollmentSource, cliKey *ecdsa.PrivateKey, caFingerprint string) (EnrollmentArtifacts, error) {
+func reissuedCLIArtifacts(resp models.CLIRotationResponse, source EnrollmentSource, cliKey *mldsa.PrivateKey, caFingerprint string) (EnrollmentArtifacts, error) {
 	if !resp.Success {
 		return EnrollmentArtifacts{}, fmt.Errorf("%w: %s unsuccessful", constants.ErrEnrollmentFailed, source)
 	}
@@ -351,12 +351,12 @@ func reissuedCLIArtifacts(resp models.CLIRotationResponse, source EnrollmentSour
 // CSR. The Gateway accepts it only for the session's current certificate,
 // within constants.CLIReinstateWindow of its expiry, while the session and
 // user are active. No human approval is involved.
-func (c *EnrollmentClient) Reinstate(ctx context.Context, fileSvc fs.RuntimeFileService, cliCSR string, cliKey *ecdsa.PrivateKey, caFingerprint string) (EnrollmentArtifacts, error) {
+func (c *EnrollmentClient) Reinstate(ctx context.Context, fileSvc fs.RuntimeFileService, cliCSR string, cliKey *mldsa.PrivateKey, caFingerprint string) (EnrollmentArtifacts, error) {
 	expired, err := LoadIdentityCertificate(ctx, fileSvc, c.cfg, c.cfg.CLICertFile(), c.cfg.CLIKeyFile())
 	if err != nil {
 		return EnrollmentArtifacts{}, fmt.Errorf("%w: %w", constants.ErrFailedToLoadClientCertificate, err)
 	}
-	expiredKey, ok := expired.PrivateKey.(*ecdsa.PrivateKey)
+	expiredKey, ok := pqcrypto.IsMLDSA65PrivateKey(expired.PrivateKey)
 	if !ok || len(expired.Certificate) == 0 {
 		return EnrollmentArtifacts{}, constants.ErrCLIReinstateProofInvalid
 	}
@@ -803,7 +803,7 @@ func validateLocalCLI(a EnrollmentArtifacts, caFingerprint string) error {
 		if err != nil {
 			return fmt.Errorf("%w: staged CLI cert: %w", constants.ErrValidationFailed, err)
 		}
-		if !pubKeyMatchesCert(cert, &a.CLIKey.PublicKey) {
+		if !pubKeyMatchesCert(cert, a.CLIKey.PublicKey()) {
 			return fmt.Errorf("%w: CLI cert/key mismatch", constants.ErrValidationFailed)
 		}
 	}
@@ -811,16 +811,14 @@ func validateLocalCLI(a EnrollmentArtifacts, caFingerprint string) error {
 }
 
 // signPossessionProof signs message with key and returns the base64-encoded
-// ASN.1 ECDSA signature. ECDSA treats message as a digest, so callers pass a
-// certutil proof digest, never a raw message. CompleteRecovery signs
-// certutil.CLIRecoveryProofDigest with the new CSR key; Reinstate signs
-// certutil.CLIReinstateProofDigest with the expired certificate's key.
-// Failures wrap invalid, the caller's sentinel.
-func signPossessionProof(key *ecdsa.PrivateKey, message []byte, invalid error) (string, error) {
+// ML-DSA-65 signature. CompleteRecovery signs certutil.CLIRecoveryProofDigest
+// with the new CSR key; Reinstate signs certutil.CLIReinstateProofDigest with
+// the expired certificate's key. Failures wrap invalid, the caller's sentinel.
+func signPossessionProof(key *mldsa.PrivateKey, message []byte, invalid error) (string, error) {
 	if key == nil || len(message) == 0 {
 		return "", invalid
 	}
-	sig, err := ecdsa.SignASN1(randReader(), key, message)
+	sig, err := pqcrypto.Sign(key, message)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", invalid, err)
 	}
@@ -843,13 +841,4 @@ func parseCertPEMBytes(data []byte) (*x509.Certificate, error) {
 // osHostname wraps os.Hostname for testability.
 func osHostname() (string, error) {
 	return os.Hostname()
-}
-
-// randReader returns the default crypto/rand reader for signature
-// generation. Indirectable in tests by replacing signPossessionProof's
-// caller rather than this package-level var.
-func randReader() interface {
-	Read(b []byte) (n int, err error)
-} {
-	return rand.Reader
 }

@@ -10,7 +10,7 @@ package storage
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
@@ -27,6 +27,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/sqliteutil"
 	"github.com/zerotrustdata/ztd/internal/services/vault"
 	"github.com/zerotrustdata/ztd/internal/timesvc"
@@ -165,7 +166,7 @@ func computeEventHash(seq int64, prevHash, eventType, sessionID, timestamp, cont
 	return hex.EncodeToString(sum[:])
 }
 
-func loadEventsChainHeadConn(ctx context.Context, conn *sql.Conn, pinnedAuditorKey ed25519.PublicKey, encryptionVault *vault.Vault) (eventsChainHead, error) {
+func loadEventsChainHeadConn(ctx context.Context, conn *sql.Conn, pinnedAuditorKey *mldsa.PublicKey, encryptionVault *vault.Vault) (eventsChainHead, error) {
 	var head eventsChainHead
 	err := conn.QueryRowContext(ctx, `
 		SELECT seq, hash FROM events WHERE seq IS NOT NULL ORDER BY seq DESC LIMIT 1
@@ -235,7 +236,7 @@ type PreparedEventInsert struct {
 	Stdout           []byte
 	Stderr           []byte
 	EventReceipt     *EventReceiptColumns
-	PinnedAuditorKey ed25519.PublicKey
+	PinnedAuditorKey *mldsa.PublicKey
 }
 
 // AppendPreparedEvent appends one event to the audit chain under SQLite's write lock.
@@ -340,7 +341,7 @@ func verifyCheckpointAnchor(
 	ctx context.Context,
 	conn queryRower,
 	cp *AuditChainCheckpoint,
-	pinnedAuditorKey ed25519.PublicKey,
+	pinnedAuditorKey *mldsa.PublicKey,
 	encryptionVault *vault.Vault,
 ) error {
 	if cp == nil {
@@ -349,10 +350,10 @@ func verifyCheckpointAnchor(
 	if cp.Signature == "" {
 		return constants.ErrAuditCheckpointUnsigned
 	}
-	if len(pinnedAuditorKey) != ed25519.PublicKeySize {
+	if _, ok := pqcrypto.IsMLDSA65PublicKey(pinnedAuditorKey); !ok {
 		return constants.ErrAuditCheckpointUntrustedSigner
 	}
-	if cp.AuditorKeyID != hex.EncodeToString(pinnedAuditorKey) {
+	if cp.AuditorKeyID != pqcrypto.KeyID(pinnedAuditorKey) {
 		return constants.ErrAuditCheckpointUntrustedSigner
 	}
 
@@ -373,7 +374,7 @@ func verifyCheckpointAnchor(
 	if err != nil {
 		return fmt.Errorf("%w: decode checkpoint signature: %w", constants.ErrAuditCheckpointSignatureInvalid, err)
 	}
-	if len(sigBytes) != ed25519.SignatureSize || !ed25519.Verify(pinnedAuditorKey, canonical, sigBytes) {
+	if !pqcrypto.Verify(pinnedAuditorKey, canonical, sigBytes) {
 		return constants.ErrAuditCheckpointSignatureInvalid
 	}
 
@@ -446,10 +447,7 @@ func appendEventsChainCheckpoint(
 		Type:        constants.EventPlatformAuditChainCheckpointed,
 		ContentText: string(payloadBytes),
 	}
-	var signerPub ed25519.PublicKey
-	if pubBytes, err := hex.DecodeString(checkpointSigner.KeyID()); err == nil && len(pubBytes) == ed25519.PublicKeySize {
-		signerPub = pubBytes
-	}
+	signerPub := checkpointSigner.PublicKey()
 	prepared := PreparedEventInsert{
 		Event:            checkpointEvent,
 		TimestampStr:     timesvc.FormatTimestamp(now),

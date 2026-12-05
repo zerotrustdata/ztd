@@ -9,8 +9,7 @@ package gateway
 
 import (
 	"context"
-	"crypto/ed25519"
-	"encoding/hex"
+	"crypto/mldsa"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -19,6 +18,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/marshaler"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/sqliteutil"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
@@ -33,21 +33,21 @@ type SignerStoreService struct {
 	// embeddedActuatorPub and embeddedActuatorKeyID are the Gateway's own L5
 	// Actuator key. They are the bound key of the embedded Operator
 	// (constants.DocIDEmbeddedOperator).
-	embeddedActuatorPub   ed25519.PublicKey
+	embeddedActuatorPub   *mldsa.PublicKey
 	embeddedActuatorKeyID string
 }
 
 // ReceiptSignerResolver resolves the verification key for an EventReceipt by
 // the identity of the Operator that executed it. SignerStoreService implements it.
 type ReceiptSignerResolver interface {
-	ReceiptSignerKey(ctx context.Context, operatorID string, receipt *operatorv1.EventReceipt) (ed25519.PublicKey, error)
+	ReceiptSignerKey(ctx context.Context, operatorID string, receipt *operatorv1.EventReceipt) (*mldsa.PublicKey, error)
 }
 
 // NewSignerStoreService creates a new signer store service.
 // docSvc is the shared DocumentStoreService instance from CanonicalDBService.
 // embeddedActuatorPub and embeddedActuatorKeyID are the Gateway's Actuator
-// public key and its key id (key_id == hex(pub)), bound to the embedded Operator.
-func NewSignerStoreService(db *sqliteutil.DB, logger *slog.Logger, docSvc *DocumentStoreService, embeddedActuatorPub ed25519.PublicKey, embeddedActuatorKeyID string) *SignerStoreService {
+// public key and its key id (SHA-256 hex of pub), bound to the embedded Operator.
+func NewSignerStoreService(db *sqliteutil.DB, logger *slog.Logger, docSvc *DocumentStoreService, embeddedActuatorPub *mldsa.PublicKey, embeddedActuatorKeyID string) *SignerStoreService {
 	return &SignerStoreService{
 		db:                    db,
 		logger:                logger,
@@ -60,7 +60,7 @@ func NewSignerStoreService(db *sqliteutil.DB, logger *slog.Logger, docSvc *Docum
 // GetTrustedSigner retrieves an L2 signer public key from the database.
 // Only registered signers resolve. A key id is never decoded into a key, so a
 // key id cannot vouch for itself. Implements governance.SignerStore.
-func (s *SignerStoreService) GetTrustedSigner(ctx context.Context, keyID string) (ed25519.PublicKey, error) {
+func (s *SignerStoreService) GetTrustedSigner(ctx context.Context, keyID string) (*mldsa.PublicKey, error) {
 	doc, err := s.docSvc.DocGet(ctx, marshaler.CollectionName(constants.CollectionTrustedSigners), keyID)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s", constants.ErrDocumentStoreUnmarshalData, keyID)
@@ -78,16 +78,12 @@ func (s *SignerStoreService) GetTrustedSigner(ctx context.Context, keyID string)
 		return nil, nil
 	}
 
-	pubBytes, err := hex.DecodeString(signer.PublicKey)
+	pub, err := pqcrypto.ParsePublicKeyHex(signer.PublicKey)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", constants.ErrValidationFailed, err)
 	}
 
-	if len(pubBytes) != ed25519.PublicKeySize {
-		return nil, fmt.Errorf("%w: invalid public key size: %d", constants.ErrValidationFailed, len(pubBytes))
-	}
-
-	return ed25519.PublicKey(pubBytes), nil
+	return pub, nil
 }
 
 // AddTrustedSigner adds or updates a trusted L2 signer in the database.
@@ -154,7 +150,7 @@ func (s *SignerStoreService) HasTrustedSigners(ctx context.Context) (bool, error
 // actuator key (embedded Operator) or from the key bound on the Operator's
 // document at enrollment. The receipt's own signer_key_id is never trusted:
 // it must equal the bound key id.
-func (s *SignerStoreService) ReceiptSignerKey(ctx context.Context, operatorID string, receipt *operatorv1.EventReceipt) (ed25519.PublicKey, error) {
+func (s *SignerStoreService) ReceiptSignerKey(ctx context.Context, operatorID string, receipt *operatorv1.EventReceipt) (*mldsa.PublicKey, error) {
 	boundPub, boundKeyID, err := s.boundActuatorKey(ctx, operatorID)
 	if err != nil {
 		return nil, fmt.Errorf("signer store: receipt signer key: %w", err)
@@ -167,10 +163,10 @@ func (s *SignerStoreService) ReceiptSignerKey(ctx context.Context, operatorID st
 }
 
 // GetOperatorAuditorSigner resolves an Auditor key bound to the named
-// Operator. Auditor key IDs are matched against the bound lowercase hex public
-// key; the requested key ID is never decoded into a trusted key. It is distinct
+// Operator. Auditor key IDs are matched against the bound key ID; the
+// requested key ID is never decoded into a trusted key. It is distinct
 // from receipt signer resolution, which accepts only the L5 Actuator key.
-func (s *SignerStoreService) GetOperatorAuditorSigner(ctx context.Context, operatorID, keyID string) (ed25519.PublicKey, error) {
+func (s *SignerStoreService) GetOperatorAuditorSigner(ctx context.Context, operatorID, keyID string) (*mldsa.PublicKey, error) {
 	boundPub, boundKeyID, err := s.boundAuditorKey(ctx, operatorID)
 	if err != nil {
 		return nil, fmt.Errorf("signer store: operator auditor signer: %w", err)
@@ -184,9 +180,9 @@ func (s *SignerStoreService) GetOperatorAuditorSigner(ctx context.Context, opera
 
 // boundActuatorKey returns the Actuator public key and key id bound to the
 // Operator identified by operatorID.
-func (s *SignerStoreService) boundActuatorKey(ctx context.Context, operatorID string) (ed25519.PublicKey, string, error) {
+func (s *SignerStoreService) boundActuatorKey(ctx context.Context, operatorID string) (*mldsa.PublicKey, string, error) {
 	if operatorID == string(constants.DocIDEmbeddedOperator) {
-		if len(s.embeddedActuatorPub) != ed25519.PublicKeySize || s.embeddedActuatorKeyID == "" {
+		if _, ok := pqcrypto.IsMLDSA65PublicKey(s.embeddedActuatorPub); !ok || s.embeddedActuatorKeyID == "" {
 			return nil, "", fmt.Errorf("embedded operator: %w", constants.ErrReceiptSignerNotBound)
 		}
 		return s.embeddedActuatorPub, s.embeddedActuatorKeyID, nil
@@ -210,13 +206,13 @@ func (s *SignerStoreService) boundActuatorKey(ctx context.Context, operatorID st
 	if err != nil {
 		return nil, "", fmt.Errorf("operator %s: %w", operatorID, err)
 	}
-	if hex.EncodeToString(pub) != operatorDoc.GetActuatorKeyId() {
+	if pqcrypto.KeyID(pub) != operatorDoc.GetActuatorKeyId() {
 		return nil, "", fmt.Errorf("operator %s: %w: key id does not match bound key", operatorID, constants.ErrReceiptSignerNotBound)
 	}
 	return pub, operatorDoc.GetActuatorKeyId(), nil
 }
 
-func (s *SignerStoreService) boundAuditorKey(ctx context.Context, operatorID string) (ed25519.PublicKey, string, error) {
+func (s *SignerStoreService) boundAuditorKey(ctx context.Context, operatorID string) (*mldsa.PublicKey, string, error) {
 	doc, err := s.docSvc.DocGet(ctx, marshaler.CollectionName(constants.CollectionOperators), operatorID)
 	if err != nil {
 		return nil, "", fmt.Errorf("load operator %s: %w", operatorID, err)
@@ -235,7 +231,7 @@ func (s *SignerStoreService) boundAuditorKey(ctx context.Context, operatorID str
 	if err != nil {
 		return nil, "", fmt.Errorf("operator %s: %w", operatorID, err)
 	}
-	if hex.EncodeToString(pub) != operatorDoc.GetAuditorKeyId() {
+	if pqcrypto.KeyID(pub) != operatorDoc.GetAuditorKeyId() {
 		return nil, "", fmt.Errorf("operator %s: %w: key id does not match bound key", operatorID, constants.ErrTrustedSignerKeyNotFound)
 	}
 	return pub, operatorDoc.GetAuditorKeyId(), nil

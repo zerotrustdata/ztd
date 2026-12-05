@@ -8,8 +8,7 @@
 package certutil
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -23,62 +22,65 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 )
 
-func mustGenerateECKey(t *testing.T) *ecdsa.PrivateKey {
+func mustGenerateMLDSAKey(t *testing.T) *mldsa.PrivateKey {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	return key
 }
 
-func mustGenerateCertPEM(t *testing.T, key *ecdsa.PrivateKey) string {
+func mustGenerateCertPEM(t *testing.T, key *mldsa.PrivateKey) string {
 	t.Helper()
 	template := x509.Certificate{
-		SerialNumber: big.NewInt(1),
-		Subject:      pkix.Name{CommonName: "test"},
-		NotBefore:    time.Now(),
-		NotAfter:     time.Now().Add(time.Hour),
+		SerialNumber:       big.NewInt(1),
+		Subject:            pkix.Name{CommonName: "test"},
+		NotBefore:          time.Now(),
+		NotAfter:           time.Now().Add(time.Hour),
+		SignatureAlgorithm: x509.MLDSA65,
 	}
-	derBytes, err := x509.CreateCertificate(rand.Reader, &template, &template, &key.PublicKey, key)
+	derBytes, err := x509.CreateCertificate(rand.Reader, &template, &template, key.PublicKey(), key)
 	require.NoError(t, err)
 	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: derBytes}))
 }
 
-func mustGenerateChainPEM(t *testing.T, key *ecdsa.PrivateKey) string {
+func mustGenerateChainPEM(t *testing.T, key *mldsa.PrivateKey) string {
 	t.Helper()
 	template := x509.Certificate{
-		SerialNumber: big.NewInt(2),
-		Subject:      pkix.Name{CommonName: "chain-ca"},
-		NotBefore:    time.Now(),
-		NotAfter:     time.Now().Add(time.Hour),
+		SerialNumber:       big.NewInt(2),
+		Subject:            pkix.Name{CommonName: "chain-ca"},
+		NotBefore:          time.Now(),
+		NotAfter:           time.Now().Add(time.Hour),
+		SignatureAlgorithm: x509.MLDSA65,
 	}
-	derBytes, err := x509.CreateCertificate(rand.Reader, &template, &template, &key.PublicKey, key)
+	derBytes, err := x509.CreateCertificate(rand.Reader, &template, &template, key.PublicKey(), key)
 	require.NoError(t, err)
 	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: derBytes}))
 }
 
 func TestEncodeCertAndKey_LeafWithoutChain(t *testing.T) {
-	key := mustGenerateECKey(t)
+	key := mustGenerateMLDSAKey(t)
 	certPEM := mustGenerateCertPEM(t, key)
 
 	certBytes, keyBytes, err := EncodeCertAndKey(certPEM, "", key)
 	require.NoError(t, err)
 
 	assert.Equal(t, certPEM, string(certBytes))
-	assert.Contains(t, string(keyBytes), "EC PRIVATE KEY")
+	assert.Contains(t, string(keyBytes), "PRIVATE KEY")
 
 	block, _ := pem.Decode(keyBytes)
 	require.NotNil(t, block)
-	assert.Equal(t, "EC PRIVATE KEY", block.Type)
+	assert.Equal(t, pqcrypto.PrivateKeyPEMType, block.Type)
 
-	parsedKey, err := x509.ParseECPrivateKey(block.Bytes)
+	parsedKey, err := pqcrypto.ParsePrivateKeyPKCS8(block.Bytes)
 	require.NoError(t, err)
 	assert.True(t, key.Equal(parsedKey))
 }
 
 func TestEncodeCertAndKey_LeafWithChain(t *testing.T) {
-	key := mustGenerateECKey(t)
+	key := mustGenerateMLDSAKey(t)
 	certPEM := mustGenerateCertPEM(t, key)
 	chainPEM := mustGenerateChainPEM(t, key)
 
@@ -86,26 +88,23 @@ func TestEncodeCertAndKey_LeafWithChain(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, certPEM+"\n"+chainPEM, string(certBytes))
-	assert.Contains(t, string(keyBytes), "EC PRIVATE KEY")
+	assert.Contains(t, string(keyBytes), "PRIVATE KEY")
 }
 
-func TestEncodeCertAndKey_ValidECKeyPEMRoundTrip(t *testing.T) {
-	key := mustGenerateECKey(t)
+func TestEncodeCertAndKey_ValidMLDSAKeyPEMRoundTrip(t *testing.T) {
+	key := mustGenerateMLDSAKey(t)
 	certPEM := mustGenerateCertPEM(t, key)
 
 	_, keyBytes, err := EncodeCertAndKey(certPEM, "", key)
 	require.NoError(t, err)
 
-	block, _ := pem.Decode(keyBytes)
-	require.NotNil(t, block)
-
-	parsedKey, err := x509.ParseECPrivateKey(block.Bytes)
+	parsedKey, err := pqcrypto.ParsePrivateKeyPEM(keyBytes)
 	require.NoError(t, err)
 	assert.True(t, key.Equal(parsedKey))
 }
 
 func TestParseCertFromPEM_ValidCertificate(t *testing.T) {
-	key := mustGenerateECKey(t)
+	key := mustGenerateMLDSAKey(t)
 	certPEM := mustGenerateCertPEM(t, key)
 
 	cert, err := ParseCertFromPEM([]byte(certPEM))
@@ -150,7 +149,7 @@ func TestEncodeCertAndKey_NilKeyReturnsError(t *testing.T) {
 }
 
 func TestEncodeCertAndKey_SeparatorNoDuplicateNewline(t *testing.T) {
-	key := mustGenerateECKey(t)
+	key := mustGenerateMLDSAKey(t)
 	certPEM := mustGenerateCertPEM(t, key)
 	chainPEM := mustGenerateChainPEM(t, key)
 
@@ -166,13 +165,12 @@ func TestEncodeCertAndKey_SeparatorNoDuplicateNewline(t *testing.T) {
 }
 
 func TestCLIReinstateProofDigest_BindsSessionAndCSR(t *testing.T) {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	require.NoError(t, err)
+	key := mustGenerateMLDSAKey(t)
 	digest := CLIReinstateProofDigest("session-1", "csr-a")
-	assert.Len(t, digest, 32, "a SHA-256 digest, so ECDSA does not truncate the bound fields away")
-	sig, err := ecdsa.SignASN1(rand.Reader, key, digest)
+	assert.Len(t, digest, 32)
+	sig, err := pqcrypto.Sign(key, digest)
 	require.NoError(t, err)
-	assert.True(t, ecdsa.VerifyASN1(&key.PublicKey, CLIReinstateProofDigest("session-1", "csr-a"), sig))
-	assert.False(t, ecdsa.VerifyASN1(&key.PublicKey, CLIReinstateProofDigest("session-1", "csr-b"), sig), "bound to the CSR")
-	assert.False(t, ecdsa.VerifyASN1(&key.PublicKey, CLIReinstateProofDigest("session-2", "csr-a"), sig), "bound to the session")
+	assert.True(t, pqcrypto.Verify(key.PublicKey(), CLIReinstateProofDigest("session-1", "csr-a"), sig))
+	assert.False(t, pqcrypto.Verify(key.PublicKey(), CLIReinstateProofDigest("session-1", "csr-b"), sig), "bound to the CSR")
+	assert.False(t, pqcrypto.Verify(key.PublicKey(), CLIReinstateProofDigest("session-2", "csr-a"), sig), "bound to the session")
 }

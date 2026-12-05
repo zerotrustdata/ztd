@@ -10,9 +10,7 @@ package gateway
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -28,6 +26,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/keystore"
 )
@@ -320,7 +319,7 @@ func InitializeLocalPublicFeed(ctx context.Context, fileSvc fs.RuntimeFileServic
 	if err := fileSvc.MkdirAll(ctx, constants.PublicFeedDirname, constants.PermDirPrivate); err != nil {
 		return models.PublicExportConfig{}, fmt.Errorf("public-feed: create runtime directory: %w", err)
 	}
-	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	privateKey, err := pqcrypto.GenerateKey()
 	if err != nil {
 		return models.PublicExportConfig{}, fmt.Errorf("%w: %w", constants.ErrPublicFeedKeyGenFailed, err)
 	}
@@ -328,12 +327,11 @@ func InitializeLocalPublicFeed(ctx context.Context, fileSvc fs.RuntimeFileServic
 	if _, err := rand.Read(token); err != nil {
 		return models.PublicExportConfig{}, fmt.Errorf("public-feed: generate ingest token: %w", err)
 	}
-	keyDigest := sha256.Sum256(publicKey)
 	exportConfig := models.DefaultPublicExportConfig()
 	exportConfig.Enabled = true
 	exportConfig.SourceID = sourceID
 	exportConfig.MirrorOrigin = mirrorOrigin
-	exportConfig.SigningKeyID = hex.EncodeToString(keyDigest[:])
+	exportConfig.SigningKeyID = pqcrypto.KeyID(privateKey.PublicKey())
 	createdPaths := make([]string, 0, 3)
 	rollback := func(cause error) error {
 		result := cause
@@ -344,7 +342,7 @@ func InitializeLocalPublicFeed(ctx context.Context, fileSvc fs.RuntimeFileServic
 		}
 		return result
 	}
-	if err := WritePublicSecret(ctx, fileSvc, ks, constants.PublicFeedSigningKeyPath, privateKey); err != nil {
+	if err := WritePublicSecret(ctx, fileSvc, ks, constants.PublicFeedSigningKeyPath, privateKey.Bytes()); err != nil {
 		return models.PublicExportConfig{}, fmt.Errorf("public-feed: write signing key: %w", err)
 	}
 	createdPaths = append(createdPaths, constants.PublicFeedSigningKeyPath)
@@ -452,14 +450,14 @@ func TransitionLocalPublicFeed(ctx context.Context, fileSvc fs.RuntimeFileServic
 	if generationExists {
 		return models.PublicExportConfig{}, constants.ErrPublicFeedArchiveGenerationExists
 	}
-	if _, err := ReadPublicSecret(ctx, fileSvc, ks, constants.PublicFeedSigningKeyPath, ed25519.PrivateKeySize, constants.ErrPublicFeedSigningKeyRequired); err != nil {
+	if _, err := ReadPublicSecret(ctx, fileSvc, ks, constants.PublicFeedSigningKeyPath, pqcrypto.SeedSize, constants.ErrPublicFeedSigningKeyRequired); err != nil {
 		return models.PublicExportConfig{}, err
 	}
 	if _, err := ReadPublicSecret(ctx, fileSvc, ks, constants.PublicFeedIngestTokenPath, constants.PublicFeedIngestTokenBytes, constants.ErrPublicFeedIngestTokenRequired); err != nil {
 		return models.PublicExportConfig{}, err
 	}
 
-	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	privateKey, err := pqcrypto.GenerateKey()
 	if err != nil {
 		return models.PublicExportConfig{}, fmt.Errorf("%w: %v", constants.ErrPublicFeedKeyGenFailed, err)
 	}
@@ -467,10 +465,9 @@ func TransitionLocalPublicFeed(ctx context.Context, fileSvc fs.RuntimeFileServic
 	if _, err := rand.Read(token); err != nil {
 		return models.PublicExportConfig{}, fmt.Errorf("public-feed: generate ingest token: %w", err)
 	}
-	keyDigest := sha256.Sum256(publicKey)
 	newConfig := oldConfig
 	newConfig.SourceID = sourceID
-	newConfig.SigningKeyID = hex.EncodeToString(keyDigest[:])
+	newConfig.SigningKeyID = pqcrypto.KeyID(privateKey.PublicKey())
 
 	if err := fileSvc.MkdirAll(ctx, generation.Root, constants.PermDirPrivate); err != nil {
 		return models.PublicExportConfig{}, fmt.Errorf("public-feed: create archive generation: %w", err)
@@ -507,7 +504,7 @@ func TransitionLocalPublicFeed(ctx context.Context, fileSvc fs.RuntimeFileServic
 		}
 		moved = append(moved, archivePath)
 	}
-	if err := WritePublicSecret(ctx, fileSvc, ks, constants.PublicFeedSigningKeyPath, privateKey); err != nil {
+	if err := WritePublicSecret(ctx, fileSvc, ks, constants.PublicFeedSigningKeyPath, privateKey.Bytes()); err != nil {
 		return models.PublicExportConfig{}, rollback(fmt.Errorf("public-feed: write new signing key: %w", err))
 	}
 	if err := WritePublicSecret(ctx, fileSvc, ks, constants.PublicFeedIngestTokenPath, token); err != nil {

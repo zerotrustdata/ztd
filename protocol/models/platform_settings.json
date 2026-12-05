@@ -16,7 +16,7 @@
       "actuator_key_id": {
         "type": "string",
         "required": true,
-        "description": "ED25519 public key identifier for the Actuator signing key. Computed as hex-encoded public key."
+        "description": "ML-DSA-65 public key identifier for the Actuator signing key. Computed as lowercase hex SHA-256 of the public key bytes."
       },
       "operator_session_id": {
         "type": "string",

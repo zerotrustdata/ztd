@@ -75,15 +75,14 @@ BUILD_TAGS := netgo,osusergo
 
 # FIPS 140-3 build configuration.
 # GOFIPS140 is a BUILD-TIME setting consumed by the go toolchain (not the
-# running binary). Pinning to v1.0.0 links the Go Cryptographic Module
-# (CMVP Cert #5247, CAVP A6650) and enables FIPS 140-3 approved mode by
-# default — the binary enters approved mode on startup and runs its
-# integrity/CAST self-tests at init, with no runtime env var required.
-# v1.26.0 (frozen from Go 1.26, CAVP A8028) is also available in Go 1.26.5
-# but is still Pending Review on the CMVP Modules-In-Process list and must
-# NOT be used for a compliance claim.
-# The FIPS compliance claim is restricted to linux/amd64 (the tested OE).
-GOFIPS140_VERSION := v1.0.0
+# running binary). Pinning to v1.26.0 (frozen from Go 1.26, CAVP A8028) is
+# required by Go 1.27 for FIPS 204 ML-DSA-65 (`crypto/mldsa`) and enables FIPS
+# 140-3 approved mode by default — the binary enters approved mode on startup
+# and runs its integrity/CAST self-tests at init, with no runtime env var
+# required. Note that v1.26.0 is on the CMVP Modules-In-Process list rather
+# than CMVP Cert #5247 (v1.0.0); see docs/reference/fips140-3.md for scope.
+# The FIPS compliance target is linux/amd64 (the tested OE).
+GOFIPS140_VERSION := v1.26.0
 FIPS_GOOS := linux
 FIPS_GOARCH := amd64
 

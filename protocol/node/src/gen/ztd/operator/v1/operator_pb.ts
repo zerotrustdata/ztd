@@ -1853,7 +1853,7 @@ export type OperatorDocument = Message<"ztd.operator.v1.OperatorDocument"> & {
   staleAt?: Timestamp | undefined;
 
   /**
-   * actuator_public_key is the hex Ed25519 public key of this Operator's L5
+   * actuator_public_key is the hex ML-DSA-65 public key of this Operator's L5
    * Actuator, bound once at enrollment over the authenticated bootstrap channel.
    * Receipts executed by this Operator verify only against this key.
    *
@@ -1862,14 +1862,14 @@ export type OperatorDocument = Message<"ztd.operator.v1.OperatorDocument"> & {
   actuatorPublicKey: string;
 
   /**
-   * actuator_key_id equals actuator_public_key (key_id == hex(pub)).
+   * actuator_key_id is the lowercase hex SHA-256 of the Actuator public key bytes.
    *
    * @generated from field: string actuator_key_id = 37;
    */
   actuatorKeyId: string;
 
   /**
-   * auditor_public_key is the hex Ed25519 public key of this Operator's
+   * auditor_public_key is the hex ML-DSA-65 public key of this Operator's
    * Auditor, bound once at enrollment. Auditor attestations verify only
    * against this key.
    *
@@ -1878,7 +1878,7 @@ export type OperatorDocument = Message<"ztd.operator.v1.OperatorDocument"> & {
   auditorPublicKey: string;
 
   /**
-   * auditor_key_id equals auditor_public_key (key_id == hex(pub)).
+   * auditor_key_id is the lowercase hex SHA-256 of the Auditor public key bytes.
    *
    * @generated from field: string auditor_key_id = 39;
    */
@@ -2391,7 +2391,7 @@ export type EventReceipt = Message<"ztd.operator.v1.EventReceipt"> & {
   signerKeyId: string;
 
   /**
-   * ED25519 signature over the canonical receipt fields and deterministic stage evidence hash.
+   * ML-DSA-65 signature over the canonical receipt fields and deterministic stage evidence hash.
    *
    * @generated from field: string signature = 9;
    */
@@ -2781,7 +2781,7 @@ export type CommitmentAttestation = Message<"ztd.operator.v1.CommitmentAttestati
   auditorKeyId: string;
 
   /**
-   * ED25519 signature over the canonical serialization of fields 1-11. String fields are UTF-8 encoded in field-number order as an unsigned 32-bit big-endian byte length followed by the bytes. CommittedAtUnixMs is encoded as a signed 64-bit two's-complement big-endian integer without a length prefix.
+   * ML-DSA-65 signature over the canonical serialization of fields 1-11. String fields are UTF-8 encoded in field-number order as an unsigned 32-bit big-endian byte length followed by the bytes. CommittedAtUnixMs is encoded as a signed 64-bit two's-complement big-endian integer without a length prefix.
    *
    * @generated from field: string signature = 12;
    */

@@ -9,7 +9,7 @@ package pubsub
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -206,9 +206,9 @@ type CommandServiceConfig struct {
 	OperatorDeployRemoteFactory operatordeploy.RemoteDeployClientFactory
 
 	// Actuator configuration
-	ActuatorSigningKey ed25519.PrivateKey
+	ActuatorSigningKey *mldsa.PrivateKey
 	ActuatorKeyID      string
-	AuditorSigningKey  ed25519.PrivateKey
+	AuditorSigningKey  *mldsa.PrivateKey
 	AuditorKeyID       string
 }
 
@@ -329,7 +329,7 @@ func newOperatorPubSubServiceInternal(c CommandServiceConfig, core GovernanceCor
 	if rs.signerStore == nil {
 		// Provide a fallback empty signer store instead of loading from filesystem.
 		// This ensures outbound mode fails closed if no signer store is provided.
-		rs.signerStore = &governance.FailClosedSignerStore{Signers: make(map[string]ed25519.PublicKey)}
+		rs.signerStore = &governance.FailClosedSignerStore{Signers: make(map[string]*mldsa.PublicKey)}
 		c.Logger.Warn("No SignerStore provided; signed transactions will be rejected")
 	}
 

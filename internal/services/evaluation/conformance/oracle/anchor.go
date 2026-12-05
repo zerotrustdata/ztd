@@ -10,7 +10,7 @@ package oracle
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -21,6 +21,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
@@ -30,7 +31,7 @@ import (
 const GatewayRuntimeID = "gateway"
 
 // actuatorAlgorithm is the only algorithm an actuator export may declare.
-const actuatorAlgorithm = "ed25519"
+const actuatorAlgorithm = pqcrypto.AlgorithmName
 
 // LoadAnchor reads one executing runtime's actuator public-key export through
 // its own RuntimeFileService and pins it. The export must name key_id ==
@@ -124,7 +125,7 @@ type AnchorSet struct {
 
 type pinnedAnchor struct {
 	anchor *evalv1.ConformanceAnchor
-	key    ed25519.PublicKey
+	key    *mldsa.PublicKey
 }
 
 // NewAnchorSet validates every anchor's key fields and indexes them by key id.
@@ -154,7 +155,7 @@ func NewAnchorSet(anchors []*evalv1.ConformanceAnchor) (*AnchorSet, error) {
 
 // Key returns the pinned public key for keyID, and fails unless that anchor
 // belongs to runtimeID.
-func (s *AnchorSet) Key(keyID, runtimeID string) (ed25519.PublicKey, error) {
+func (s *AnchorSet) Key(keyID, runtimeID string) (*mldsa.PublicKey, error) {
 	if s == nil {
 		return nil, fmt.Errorf("oracle: resolve key %s: %w", keyID, constants.ErrConformanceAnchorUnknown)
 	}
@@ -166,23 +167,20 @@ func (s *AnchorSet) Key(keyID, runtimeID string) (ed25519.PublicKey, error) {
 }
 
 // validateAnchorKey checks an actuator key triple and returns the decoded key.
-// The key must be canonical lowercase hex, 32 bytes, and key_id must equal it.
-func validateAnchorKey(algorithm, keyID, publicKeyHex string) (ed25519.PublicKey, error) {
+// The key must be canonical lowercase hex ML-DSA-65, and key_id must equal SHA-256(public_key).
+func validateAnchorKey(algorithm, keyID, publicKeyHex string) (*mldsa.PublicKey, error) {
 	if algorithm != actuatorAlgorithm {
 		return nil, fmt.Errorf("algorithm %q is not %s: %w", algorithm, actuatorAlgorithm, constants.ErrConformanceAnchorInvalid)
 	}
-	decoded, err := hex.DecodeString(publicKeyHex)
+	pub, err := pqcrypto.ParsePublicKeyHex(publicKeyHex)
 	if err != nil {
-		return nil, fmt.Errorf("public key is not hex: %w: %w", constants.ErrConformanceAnchorInvalid, err)
+		return nil, fmt.Errorf("public key is not valid ml-dsa-65 hex: %w: %w", constants.ErrConformanceAnchorInvalid, err)
 	}
-	if len(decoded) != ed25519.PublicKeySize {
-		return nil, fmt.Errorf("public key is %d bytes, want %d: %w", len(decoded), ed25519.PublicKeySize, constants.ErrConformanceAnchorInvalid)
+	canonical := pqcrypto.EncodePublicKeyHex(pub)
+	if publicKeyHex != canonical || keyID != pqcrypto.KeyID(pub) {
+		return nil, fmt.Errorf("key_id must equal sha256(public_key) with lowercase hex public_key: %w", constants.ErrConformanceAnchorInvalid)
 	}
-	canonical := hex.EncodeToString(decoded)
-	if publicKeyHex != canonical || keyID != canonical {
-		return nil, fmt.Errorf("key_id must equal lowercase hex(public_key): %w", constants.ErrConformanceAnchorInvalid)
-	}
-	return ed25519.PublicKey(decoded), nil
+	return pub, nil
 }
 
 // Runtime resolves a receipt signer to a runtime pinned in this record.

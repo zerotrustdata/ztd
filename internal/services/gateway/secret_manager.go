@@ -9,7 +9,7 @@ package gateway
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -23,6 +23,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/keystore"
 	"github.com/zerotrustdata/ztd/internal/services/sqliteutil"
@@ -82,22 +83,27 @@ func (m *SecretManager) createAppSettings(now time.Time) error {
 	if err := m.rejectPreexistingBootstrapState(); err != nil {
 		return fmt.Errorf("secret_manager: create app settings: %w", err)
 	}
-	// Generate Actuator signing key and compute its KeyID once
-	ActuatorSeedBytes, err := m.generateSecureTokenBytes(ed25519.SeedSize)
+	// Generate Actuator ML-DSA-65 signing key and compute its KeyID once
+	ActuatorSeedBytes, err := m.generateSecureTokenBytes(pqcrypto.SeedSize)
 	if err != nil {
 		return fmt.Errorf("secret_manager: create app settings: %w", err)
 	}
 	ActuatorSeed := hex.EncodeToString(ActuatorSeedBytes)
-	ActuatorPriv := ed25519.NewKeyFromSeed(ActuatorSeedBytes)
-	ActuatorPub := ActuatorPriv.Public().(ed25519.PublicKey)
-	ActuatorKeyID := hex.EncodeToString(ActuatorPub)
-	auditorSeedBytes, err := m.generateSecureTokenBytes(ed25519.SeedSize)
+	ActuatorPriv, err := pqcrypto.NewPrivateKeyFromSeed(ActuatorSeedBytes)
+	if err != nil {
+		return fmt.Errorf("secret_manager: create app settings: %w", err)
+	}
+	ActuatorKeyID := pqcrypto.KeyID(ActuatorPriv.PublicKey())
+	auditorSeedBytes, err := m.generateSecureTokenBytes(pqcrypto.SeedSize)
 	if err != nil {
 		return fmt.Errorf("secret_manager: create app settings: %w", err)
 	}
 	auditorSeed := hex.EncodeToString(auditorSeedBytes)
-	auditorPriv := ed25519.NewKeyFromSeed(auditorSeedBytes)
-	auditorKeyID := hex.EncodeToString(auditorPriv.Public().(ed25519.PublicKey))
+	auditorPriv, err := pqcrypto.NewPrivateKeyFromSeed(auditorSeedBytes)
+	if err != nil {
+		return fmt.Errorf("secret_manager: create app settings: %w", err)
+	}
+	auditorKeyID := pqcrypto.KeyID(auditorPriv.PublicKey())
 
 	auditorHMACKey, err := m.generateSecureToken(32)
 	if err != nil {
@@ -313,23 +319,18 @@ func (m *SecretManager) generateSecureTokenBytes(bytes int) ([]byte, error) {
 	return tokenBytes, nil
 }
 
-// GetActuatorKey retrieves the Actuator's ED25519 signing key and its KeyID.
+// GetActuatorKey retrieves the Actuator's ML-DSA-65 signing key and its KeyID.
 // The signing key is decrypted from the keystore; the KeyID is read from platform_settings.
-func (m *SecretManager) GetActuatorKey() (ed25519.PrivateKey, string, error) {
+func (m *SecretManager) GetActuatorKey() (*mldsa.PrivateKey, string, error) {
 	seedHex, err := m.keystore.DecryptSecret(constants.SecretsFileActuatorSigningKey)
 	if err != nil {
 		return nil, "", fmt.Errorf("secret_manager: get actuator key: decrypt: %w", err)
 	}
 
-	seed, err := hex.DecodeString(seedHex)
+	priv, err := pqcrypto.ParsePrivateKeyHex(seedHex)
 	if err != nil {
-		return nil, "", fmt.Errorf("secret_manager: get actuator key: decode: %w", err)
+		return nil, "", fmt.Errorf("secret_manager: get actuator key: %w", err)
 	}
-	if len(seed) != ed25519.SeedSize {
-		return nil, "", fmt.Errorf("secret_manager: get actuator key: %w", constants.ErrValidationFailed)
-	}
-
-	priv := ed25519.NewKeyFromSeed(seed)
 
 	var dataJSON string
 	if err := m.db.QueryRowWithRetry(context.Background(),
@@ -351,7 +352,7 @@ func (m *SecretManager) GetActuatorKey() (ed25519.PrivateKey, string, error) {
 		return nil, "", fmt.Errorf("secret_manager: get actuator key: %w", constants.ErrMissingRequiredField)
 	}
 
-	expectedKeyID := hex.EncodeToString(priv.Public().(ed25519.PublicKey))
+	expectedKeyID := pqcrypto.KeyID(priv.PublicKey())
 	if keyID != expectedKeyID {
 		return nil, "", fmt.Errorf("secret_manager: get actuator key: %w", constants.ErrValidationFailed)
 	}
@@ -359,25 +360,21 @@ func (m *SecretManager) GetActuatorKey() (ed25519.PrivateKey, string, error) {
 	return priv, keyID, nil
 }
 
-// GetAuditorKey retrieves the Auditor's ED25519 signing key and key ID.
-func (m *SecretManager) GetAuditorKey() (ed25519.PrivateKey, string, error) {
+// GetAuditorKey retrieves the Auditor's ML-DSA-65 signing key and key ID.
+func (m *SecretManager) GetAuditorKey() (*mldsa.PrivateKey, string, error) {
 	seedHex, err := m.keystore.DecryptSecret(constants.SecretsFileAuditorSigningKey)
 	if err != nil {
 		return nil, "", fmt.Errorf("secret_manager: get auditor key: decrypt seed: %w", err)
 	}
-	seed, err := hex.DecodeString(seedHex)
+	priv, err := pqcrypto.ParsePrivateKeyHex(seedHex)
 	if err != nil {
-		return nil, "", fmt.Errorf("secret_manager: get auditor key: decode seed: %w", err)
-	}
-	if len(seed) != ed25519.SeedSize {
-		return nil, "", fmt.Errorf("secret_manager: get auditor key: %w", constants.ErrValidationFailed)
+		return nil, "", fmt.Errorf("secret_manager: get auditor key: %w", err)
 	}
 	keyID, err := m.keystore.DecryptSecret(constants.SecretsFileAuditorKeyID)
 	if err != nil {
 		return nil, "", fmt.Errorf("secret_manager: get auditor key: decrypt key ID: %w", err)
 	}
-	priv := ed25519.NewKeyFromSeed(seed)
-	if keyID == "" || keyID != hex.EncodeToString(priv.Public().(ed25519.PublicKey)) {
+	if keyID == "" || keyID != pqcrypto.KeyID(priv.PublicKey()) {
 		return nil, "", fmt.Errorf("secret_manager: get auditor key: %w", constants.ErrValidationFailed)
 	}
 	return priv, keyID, nil
@@ -462,48 +459,42 @@ func (m *SecretManager) GetAPIKey(service string) (string, error) {
 	return m.keystore.DecryptSecret(keystoreName)
 }
 
-// StoreOperatorPrivateKey stores an Operator ed25519 private key in the keystore.
+// StoreOperatorPrivateKey stores an Operator ML-DSA-65 private key in the keystore.
 // This is used for BYO-client enrollment where the Operator has its own identity.
-func (m *SecretManager) StoreOperatorPrivateKey(key ed25519.PrivateKey) error {
-	seedHex := hex.EncodeToString(key.Seed())
+func (m *SecretManager) StoreOperatorPrivateKey(key *mldsa.PrivateKey) error {
+	seedHex := pqcrypto.EncodePrivateKeyHex(key)
 	return m.keystore.EncryptSecret(constants.SecretsFileOperatorPrivateKey, seedHex)
 }
 
-// GetOperatorPrivateKey retrieves an Operator ed25519 private key from the keystore.
-func (m *SecretManager) GetOperatorPrivateKey() (ed25519.PrivateKey, error) {
+// GetOperatorPrivateKey retrieves an Operator ML-DSA-65 private key from the keystore.
+func (m *SecretManager) GetOperatorPrivateKey() (*mldsa.PrivateKey, error) {
 	seedHex, err := m.keystore.DecryptSecret(constants.SecretsFileOperatorPrivateKey)
 	if err != nil {
 		return nil, fmt.Errorf("secret_manager: get operator private key: decrypt: %w", err)
 	}
-	seed, err := hex.DecodeString(seedHex)
+	priv, err := pqcrypto.ParsePrivateKeyHex(seedHex)
 	if err != nil {
-		return nil, fmt.Errorf("secret_manager: get operator private key: decode: %w", err)
+		return nil, fmt.Errorf("secret_manager: get operator private key: %w", err)
 	}
-	if len(seed) != ed25519.SeedSize {
-		return nil, fmt.Errorf("secret_manager: get operator private key: %w", constants.ErrValidationFailed)
-	}
-	return ed25519.NewKeyFromSeed(seed), nil
+	return priv, nil
 }
 
-// StoreCLIPrivateKey stores a CLI ed25519 private key in the keystore.
+// StoreCLIPrivateKey stores a CLI ML-DSA-65 private key in the keystore.
 // This is used for BYO-client enrollment where the CLI has its own identity.
-func (m *SecretManager) StoreCLIPrivateKey(key ed25519.PrivateKey) error {
-	seedHex := hex.EncodeToString(key.Seed())
+func (m *SecretManager) StoreCLIPrivateKey(key *mldsa.PrivateKey) error {
+	seedHex := pqcrypto.EncodePrivateKeyHex(key)
 	return m.keystore.EncryptSecret(constants.SecretsFileCLIPrivateKey, seedHex)
 }
 
-// GetCLIPrivateKey retrieves a CLI ed25519 private key from the keystore.
-func (m *SecretManager) GetCLIPrivateKey() (ed25519.PrivateKey, error) {
+// GetCLIPrivateKey retrieves a CLI ML-DSA-65 private key from the keystore.
+func (m *SecretManager) GetCLIPrivateKey() (*mldsa.PrivateKey, error) {
 	seedHex, err := m.keystore.DecryptSecret(constants.SecretsFileCLIPrivateKey)
 	if err != nil {
 		return nil, fmt.Errorf("secret_manager: get CLI private key: decrypt: %w", err)
 	}
-	seed, err := hex.DecodeString(seedHex)
+	priv, err := pqcrypto.ParsePrivateKeyHex(seedHex)
 	if err != nil {
-		return nil, fmt.Errorf("secret_manager: get CLI private key: decode: %w", err)
+		return nil, fmt.Errorf("secret_manager: get CLI private key: %w", err)
 	}
-	if len(seed) != ed25519.SeedSize {
-		return nil, fmt.Errorf("secret_manager: get CLI private key: %w", constants.ErrValidationFailed)
-	}
-	return ed25519.NewKeyFromSeed(seed), nil
+	return priv, nil
 }

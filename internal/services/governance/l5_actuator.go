@@ -10,7 +10,7 @@ package governance
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -26,6 +26,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	govtypes "github.com/zerotrustdata/ztd/internal/governance"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/scrubbing"
 	"github.com/zerotrustdata/ztd/internal/services/storage"
@@ -98,9 +99,9 @@ type L5Actuator struct {
 	Identity RuntimeIdentityProvider
 
 	// L5Actuator's own signing identity for EventReceipts
-	SigningKey        ed25519.PrivateKey
+	SigningKey        *mldsa.PrivateKey
 	KeyID             string
-	AuditorSigningKey ed25519.PrivateKey
+	AuditorSigningKey *mldsa.PrivateKey
 	AuditorKeyID      string
 
 	wg sync.WaitGroup
@@ -119,7 +120,7 @@ func (w *L5Actuator) Execute(ctx context.Context, vt *VerifiedTransaction, cmdMs
 	if w.ExecutionHandler == nil {
 		return nil, constants.ErrL5ActuatorExecutionHandlerNotSet
 	}
-	if len(w.SigningKey) == 0 {
+	if w.SigningKey == nil {
 		return nil, constants.ErrL5ActuatorSigningKeyMissing
 	}
 	if err := w.requireEventsStore(); err != nil {
@@ -275,7 +276,7 @@ func (w *L5Actuator) RecordRejectedTransaction(ctx context.Context, vt *Verified
 	if rejection == nil {
 		return nil, constants.ErrTxInvalidEnvelope
 	}
-	if len(w.SigningKey) == 0 {
+	if w.SigningKey == nil {
 		return nil, constants.ErrL5ActuatorSigningKeyMissing
 	}
 	if err := w.requireEventsStore(); err != nil {
@@ -430,11 +431,10 @@ func writeCanonicalString(payload *bytes.Buffer, value string) {
 }
 
 func (w *L5Actuator) verifyAuditorKey() error {
-	if len(w.AuditorSigningKey) != ed25519.PrivateKeySize {
+	if _, ok := pqcrypto.IsMLDSA65PrivateKey(w.AuditorSigningKey); !ok {
 		return constants.ErrL5ActuatorAuditorKeyMissing
 	}
-	publicKey := w.AuditorSigningKey.Public().(ed25519.PublicKey)
-	if w.AuditorKeyID != hex.EncodeToString(publicKey) {
+	if w.AuditorKeyID != pqcrypto.KeyID(w.AuditorSigningKey.PublicKey()) {
 		return constants.ErrValidationFailed
 	}
 	return nil
@@ -462,7 +462,11 @@ func (w *L5Actuator) buildCommitment(vt *VerifiedTransaction, receipt *operatorv
 	}
 	hash := sha256.Sum256(canonical)
 	attestation.Hash = hex.EncodeToString(hash[:])
-	attestation.Signature = hex.EncodeToString(ed25519.Sign(w.AuditorSigningKey, canonical))
+	sig, err := pqcrypto.SignHex(w.AuditorSigningKey, canonical)
+	if err != nil {
+		return nil, err
+	}
+	attestation.Signature = sig
 	return attestation, nil
 }
 
@@ -878,7 +882,11 @@ func (w *L5Actuator) signReceiptPersistenceAttestation(receipt *operatorv1.Event
 	if err != nil {
 		return nil, fmt.Errorf("%w: persistence attestation: %w", constants.ErrL5ActuatorCanonicalizeReceipt, err)
 	}
-	attestation.Signature = hex.EncodeToString(ed25519.Sign(w.SigningKey, payload))
+	sig, err := pqcrypto.SignHex(w.SigningKey, payload)
+	if err != nil {
+		return nil, fmt.Errorf("%w: persistence attestation: %w", constants.ErrL5ActuatorCanonicalizeReceipt, err)
+	}
+	attestation.Signature = sig
 	return attestation, nil
 }
 
@@ -902,11 +910,14 @@ func DeterministicStageActionType(receipt *operatorv1.EventReceipt) (string, err
 	return actionType, nil
 }
 
-func VerifyEventReceiptSignature(receipt *operatorv1.EventReceipt, publicKey ed25519.PublicKey) error {
+func VerifyEventReceiptSignature(receipt *operatorv1.EventReceipt, publicKey *mldsa.PublicKey) error {
 	if receipt == nil {
 		return constants.ErrEventReceiptMissing
 	}
-	if receipt.Signature == "" || len(publicKey) != ed25519.PublicKeySize {
+	if receipt.Signature == "" {
+		return constants.ErrEventReceiptSignatureInvalid
+	}
+	if _, ok := pqcrypto.IsMLDSA65PublicKey(publicKey); !ok {
 		return constants.ErrEventReceiptSignatureInvalid
 	}
 	signature, err := hex.DecodeString(receipt.Signature)
@@ -917,13 +928,13 @@ func VerifyEventReceiptSignature(receipt *operatorv1.EventReceipt, publicKey ed2
 	if err != nil {
 		return fmt.Errorf("%w: %w", constants.ErrEventReceiptSignatureInvalid, err)
 	}
-	if !ed25519.Verify(publicKey, payload, signature) {
+	if !pqcrypto.Verify(publicKey, payload, signature) {
 		return constants.ErrEventReceiptSignatureInvalid
 	}
 	return nil
 }
 
-func VerifyReceiptPersistenceAttestation(receipt *operatorv1.EventReceipt, publicKey ed25519.PublicKey) error {
+func VerifyReceiptPersistenceAttestation(receipt *operatorv1.EventReceipt, publicKey *mldsa.PublicKey) error {
 	if receipt == nil || receipt.FinalPersistenceAttestation == nil {
 		return constants.ErrReceiptPersistenceAttestationMissing
 	}
@@ -947,7 +958,7 @@ func VerifyReceiptPersistenceAttestation(receipt *operatorv1.EventReceipt, publi
 	if err != nil {
 		return err
 	}
-	if len(publicKey) != ed25519.PublicKeySize || !ed25519.Verify(publicKey, payload, signature) {
+	if !pqcrypto.Verify(publicKey, payload, signature) {
 		return constants.ErrReceiptPersistenceAttestationInvalid
 	}
 	return nil
@@ -955,7 +966,7 @@ func VerifyReceiptPersistenceAttestation(receipt *operatorv1.EventReceipt, publi
 
 // VerifyEventReceipt verifies a receipt's signature and its final-persistence
 // attestation against the executing runtime's actuator public key.
-func VerifyEventReceipt(receipt *operatorv1.EventReceipt, publicKey ed25519.PublicKey) error {
+func VerifyEventReceipt(receipt *operatorv1.EventReceipt, publicKey *mldsa.PublicKey) error {
 	if err := VerifyEventReceiptSignature(receipt, publicKey); err != nil {
 		return err
 	}
@@ -1036,7 +1047,7 @@ func CanonicalizeEventReceipt(r *operatorv1.EventReceipt) ([]byte, error) {
 }
 
 func (w *L5Actuator) signReceipt(r *operatorv1.EventReceipt) (string, error) {
-	if len(w.SigningKey) == 0 {
+	if w.SigningKey == nil {
 		return "", constants.ErrL5ActuatorSigningKeyMissing
 	}
 
@@ -1046,8 +1057,7 @@ func (w *L5Actuator) signReceipt(r *operatorv1.EventReceipt) (string, error) {
 		return "", fmt.Errorf("%w: %w", constants.ErrL5ActuatorCanonicalizeReceipt, err)
 	}
 
-	sig := ed25519.Sign(w.SigningKey, payload)
-	return hex.EncodeToString(sig), nil
+	return pqcrypto.SignHex(w.SigningKey, payload)
 }
 
 // requireEventsStore fails closed unless the actuator owns a local-first events store able
@@ -1058,7 +1068,7 @@ func (w *L5Actuator) requireEventsStore() error {
 	if w.LocalFirstEventsStore == nil {
 		return constants.ErrL5ActuatorEventsStoreMissing
 	}
-	if len(w.AuditorSigningKey) == 0 {
+	if w.AuditorSigningKey == nil {
 		return constants.ErrL5ActuatorAuditorKeyMissing
 	}
 	if w.AuditorKeyID == "" {

@@ -10,8 +10,7 @@ package gateway
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -32,6 +31,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/httpclient"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/assignmentaudit"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/publicdisclosure"
@@ -74,8 +74,8 @@ type PublicPublisherService struct {
 	logger   *slog.Logger
 	cfg      models.PublicExportConfig
 
-	signingPrivKey ed25519.PrivateKey
-	signingPubKey  ed25519.PublicKey
+	signingPrivKey *mldsa.PrivateKey
+	signingPubKey  *mldsa.PublicKey
 	signingKeyID   string
 
 	// proofPushMu serializes proof delivery. It is taken before proofMu.
@@ -106,10 +106,13 @@ type PublicPublisherService struct {
 }
 
 // NewPublicPublisherService creates a new PublicPublisherService backed by
-// the given document store, file service, logger, export config, Ed25519
+// the given document store, file service, logger, export config, ML-DSA-65
 // private key, and signing key ID.
-func NewPublicPublisherService(docStore *DocumentStoreService, fileSvc fs.RuntimeFileService, logger *slog.Logger, cfg models.PublicExportConfig, priv ed25519.PrivateKey, keyID string) *PublicPublisherService {
-	pub := priv.Public().(ed25519.PublicKey)
+func NewPublicPublisherService(docStore *DocumentStoreService, fileSvc fs.RuntimeFileService, logger *slog.Logger, cfg models.PublicExportConfig, priv *mldsa.PrivateKey, keyID string) *PublicPublisherService {
+	var pub *mldsa.PublicKey
+	if priv != nil {
+		pub = priv.PublicKey()
+	}
 	return &PublicPublisherService{
 		docStore:        docStore,
 		fileSvc:         fileSvc,
@@ -265,13 +268,16 @@ func (s *PublicPublisherService) BuildBatch(records []models.PublicFeedRecord) (
 	contentHash := s.computeBatchContentHash(batch)
 	batch.ContentHash = contentHash
 
-	// Sign the decoded content hash bytes with Ed25519.
+	// Sign the decoded content hash bytes with ML-DSA-65.
 	contentHashBytes, err := hex.DecodeString(contentHash)
 	if err != nil {
 		return models.PublicFeedBatch{}, fmt.Errorf("public-feed: build batch: decode content hash: %w", err)
 	}
-	sig := ed25519.Sign(s.signingPrivKey, contentHashBytes)
-	batch.Signature = hex.EncodeToString(sig)
+	sigHex, err := pqcrypto.SignHex(s.signingPrivKey, contentHashBytes)
+	if err != nil {
+		return models.PublicFeedBatch{}, fmt.Errorf("public-feed: build batch: sign: %w", err)
+	}
+	batch.Signature = sigHex
 
 	return batch, nil
 }
@@ -291,7 +297,7 @@ func (s *PublicPublisherService) VerifyBatch(batch models.PublicFeedBatch, pubKe
 	}
 
 	// Verify signature.
-	pubKeyBytes, err := hex.DecodeString(pubKeyHex)
+	pubKey, err := pqcrypto.ParsePublicKeyHex(pubKeyHex)
 	if err != nil {
 		return fmt.Errorf("public-feed: verify batch: decode public key: %w", err)
 	}
@@ -303,7 +309,7 @@ func (s *PublicPublisherService) VerifyBatch(batch models.PublicFeedBatch, pubKe
 	if err != nil {
 		return fmt.Errorf("public-feed: verify batch: decode content hash: %w", err)
 	}
-	if !ed25519.Verify(pubKeyBytes, contentHashBytes, sigBytes) {
+	if !pqcrypto.Verify(pubKey, contentHashBytes, sigBytes) {
 		return constants.ErrPublicFeedSignatureInvalid
 	}
 	return nil
@@ -874,12 +880,12 @@ func (s *PublicPublisherService) loadSnapshotFromOutbox(ctx context.Context) err
 	return nil
 }
 
-func (s *PublicPublisherService) registerRotatedKey(ctx context.Context, newKeyID string, newPublicKey ed25519.PublicKey) error {
+func (s *PublicPublisherService) registerRotatedKey(ctx context.Context, newKeyID string, newPublicKey *mldsa.PublicKey) error {
 	s.mu.Lock()
 	origin := s.mirrorOrigin
 	token := s.ingestAuthToken
 	currentKeyID := s.signingKeyID
-	currentPrivateKey := append(ed25519.PrivateKey(nil), s.signingPrivKey...)
+	currentPrivateKey := s.signingPrivKey
 	s.mu.Unlock()
 	if origin == "" {
 		return constants.ErrPublicFeedMirrorOriginRequired
@@ -888,13 +894,17 @@ func (s *PublicPublisherService) registerRotatedKey(ctx context.Context, newKeyI
 		SourceID:     s.cfg.SourceID,
 		CurrentKeyID: currentKeyID,
 		NewKeyID:     newKeyID,
-		PublicKey:    hex.EncodeToString(newPublicKey),
+		PublicKey:    pqcrypto.EncodePublicKeyHex(newPublicKey),
 	}
 	signingBytes, err := publicKeyRegistrationSigningBytes(request)
 	if err != nil {
 		return fmt.Errorf("%w: encode request: %w", constants.ErrPublicFeedKeyRegistration, err)
 	}
-	request.Signature = hex.EncodeToString(ed25519.Sign(currentPrivateKey, signingBytes))
+	sigHex, err := pqcrypto.SignHex(currentPrivateKey, signingBytes)
+	if err != nil {
+		return fmt.Errorf("%w: sign request: %w", constants.ErrPublicFeedKeyRegistration, err)
+	}
+	request.Signature = sigHex
 	body, err := json.Marshal(request)
 	if err != nil {
 		return fmt.Errorf("%w: encode request: %w", constants.ErrPublicFeedKeyRegistration, err)
@@ -925,24 +935,24 @@ func (s *PublicPublisherService) registerRotatedKey(ctx context.Context, newKeyI
 	return nil
 }
 
-// RotateKey generates a new Ed25519 key pair, emits a key revocation record
+// RotateKey generates a new ML-DSA-65 key pair, emits a key revocation record
 // as a signed batch, and switches the signing key. Returns the new key ID
 // and new public key hex.
 func (s *PublicPublisherService) RotateKey(ctx context.Context) (string, string, error) {
-	newPub, newPriv, err := ed25519.GenerateKey(rand.Reader)
+	newPriv, err := pqcrypto.GenerateKey()
 	if err != nil {
 		return "", "", fmt.Errorf("%w: %w", constants.ErrPublicFeedKeyGenFailed, err)
 	}
-	keyDigest := sha256.Sum256(newPub)
-	newKeyID := hex.EncodeToString(keyDigest[:])
+	newPub := newPriv.PublicKey()
+	newKeyID := pqcrypto.KeyID(newPub)
 	if err := s.RotateKeyTo(ctx, newPriv, newKeyID); err != nil {
 		return "", "", err
 	}
-	return newKeyID, hex.EncodeToString(newPub), nil
+	return newKeyID, pqcrypto.EncodePublicKeyHex(newPub), nil
 }
 
-func (s *PublicPublisherService) RotateKeyTo(ctx context.Context, newPriv ed25519.PrivateKey, newKeyID string) error {
-	if len(newPriv) != ed25519.PrivateKeySize {
+func (s *PublicPublisherService) RotateKeyTo(ctx context.Context, newPriv *mldsa.PrivateKey, newKeyID string) error {
+	if _, ok := pqcrypto.IsMLDSA65PrivateKey(newPriv); !ok {
 		return constants.ErrPublicFeedSigningKeyRequired
 	}
 	if newKeyID == "" {
@@ -951,7 +961,7 @@ func (s *PublicPublisherService) RotateKeyTo(ctx context.Context, newPriv ed2551
 	if err := s.loadSnapshotFromOutbox(ctx); err != nil {
 		return fmt.Errorf("public-feed: rotate key: recover outbox: %w", err)
 	}
-	newPub := newPriv.Public().(ed25519.PublicKey)
+	newPub := newPriv.PublicKey()
 	if err := s.registerRotatedKey(ctx, newKeyID, newPub); err != nil {
 		return fmt.Errorf("public-feed: rotate key: register new key: %w", err)
 	}
@@ -965,7 +975,11 @@ func (s *PublicPublisherService) RotateKeyTo(ctx context.Context, newPriv ed2551
 	if err != nil {
 		return fmt.Errorf("public-feed: rotate key: encode revocation signature payload: %w", err)
 	}
-	revRecord.RevocationSignature = hex.EncodeToString(ed25519.Sign(s.signingPrivKey, revocationBytes))
+	revSigHex, err := pqcrypto.SignHex(s.signingPrivKey, revocationBytes)
+	if err != nil {
+		return fmt.Errorf("public-feed: rotate key: sign revocation: %w", err)
+	}
+	revRecord.RevocationSignature = revSigHex
 	revBytes, err := json.Marshal(revRecord)
 	if err != nil {
 		return fmt.Errorf("marshal revocation record: %w", err)

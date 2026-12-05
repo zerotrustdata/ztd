@@ -4716,17 +4716,17 @@ type OperatorDocument struct {
 	// heartbeat interval. The Gateway derives it on every read and never stores
 	// it; it is unset for an Operator that cannot read as stale.
 	StaleAt *timestamppb.Timestamp `protobuf:"bytes,35,opt,name=stale_at,json=staleAt,proto3" json:"stale_at,omitempty"`
-	// actuator_public_key is the hex Ed25519 public key of this Operator's L5
+	// actuator_public_key is the hex ML-DSA-65 public key of this Operator's L5
 	// Actuator, bound once at enrollment over the authenticated bootstrap channel.
 	// Receipts executed by this Operator verify only against this key.
 	ActuatorPublicKey string `protobuf:"bytes,36,opt,name=actuator_public_key,json=actuatorPublicKey,proto3" json:"actuator_public_key,omitempty"`
-	// actuator_key_id equals actuator_public_key (key_id == hex(pub)).
+	// actuator_key_id is the lowercase hex SHA-256 of the Actuator public key bytes.
 	ActuatorKeyId string `protobuf:"bytes,37,opt,name=actuator_key_id,json=actuatorKeyId,proto3" json:"actuator_key_id,omitempty"`
-	// auditor_public_key is the hex Ed25519 public key of this Operator's
+	// auditor_public_key is the hex ML-DSA-65 public key of this Operator's
 	// Auditor, bound once at enrollment. Auditor attestations verify only
 	// against this key.
 	AuditorPublicKey string `protobuf:"bytes,38,opt,name=auditor_public_key,json=auditorPublicKey,proto3" json:"auditor_public_key,omitempty"`
-	// auditor_key_id equals auditor_public_key (key_id == hex(pub)).
+	// auditor_key_id is the lowercase hex SHA-256 of the Auditor public key bytes.
 	AuditorKeyId  string `protobuf:"bytes,39,opt,name=auditor_key_id,json=auditorKeyId,proto3" json:"auditor_key_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5843,7 +5843,7 @@ type EventReceipt struct {
 	ExecutedAtUnixMs int64 `protobuf:"varint,7,opt,name=executed_at_unix_ms,json=executedAtUnixMs,proto3" json:"executed_at_unix_ms,omitempty"`
 	// ID of the L5 Actuator's signing key
 	SignerKeyId string `protobuf:"bytes,8,opt,name=signer_key_id,json=signerKeyId,proto3" json:"signer_key_id,omitempty"`
-	// ED25519 signature over the canonical receipt fields and deterministic stage evidence hash.
+	// ML-DSA-65 signature over the canonical receipt fields and deterministic stage evidence hash.
 	Signature string `protobuf:"bytes,9,opt,name=signature,proto3" json:"signature,omitempty"`
 	// Status of L2 (Consensus) signature verification.
 	// Distinguishes between "not required" vs "required but failed" for compliance.
@@ -6473,7 +6473,7 @@ type CommitmentAttestation struct {
 	CommittedAtUnixMs int64 `protobuf:"varint,10,opt,name=committed_at_unix_ms,json=committedAtUnixMs,proto3" json:"committed_at_unix_ms,omitempty"`
 	// AuditorKeyID identifies which Auditor key signed this attestation.
 	AuditorKeyId string `protobuf:"bytes,11,opt,name=auditor_key_id,json=auditorKeyId,proto3" json:"auditor_key_id,omitempty"`
-	// ED25519 signature over the canonical serialization of fields 1-11. String fields are UTF-8 encoded in field-number order as an unsigned 32-bit big-endian byte length followed by the bytes. CommittedAtUnixMs is encoded as a signed 64-bit two's-complement big-endian integer without a length prefix.
+	// ML-DSA-65 signature over the canonical serialization of fields 1-11. String fields are UTF-8 encoded in field-number order as an unsigned 32-bit big-endian byte length followed by the bytes. CommittedAtUnixMs is encoded as a signed 64-bit two's-complement big-endian integer without a length prefix.
 	Signature string `protobuf:"bytes,12,opt,name=signature,proto3" json:"signature,omitempty"`
 	// Lowercase hexadecimal SHA-256 of the canonical serialization signed by Signature. It is what the next attestation chains to.
 	Hash          string `protobuf:"bytes,13,opt,name=hash,proto3" json:"hash,omitempty"`

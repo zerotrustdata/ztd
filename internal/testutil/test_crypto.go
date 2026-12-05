@@ -8,8 +8,7 @@
 package testutil
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -22,7 +21,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 )
 
 // GenerateTestCSR generates a test CSR for the given common name using RSA.
@@ -49,18 +50,24 @@ func GenerateTestCSR(t *testing.T, commonName string) string {
 	return string(csrPEM)
 }
 
-// GenerateTestCSRP256 generates a test CSR for the given common name using ECDSA P-256.
-// This matches the actual CLI behavior for CSR generation (see internal/cli/auth/client.go).
+// GenerateTestCSRP256 generates a valid post-quantum ML-DSA-65 test CSR for
+// the given common name, matching CLI/Operator CSR generation.
 func GenerateTestCSRP256(t *testing.T, commonName string) string {
+	return GenerateTestCSRMLDSA65(t, commonName)
+}
+
+// GenerateTestCSRMLDSA65 generates a test CSR for the given common name using ML-DSA-65.
+func GenerateTestCSRMLDSA65(t *testing.T, commonName string) string {
 	t.Helper()
 
-	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	privateKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 
 	template := x509.CertificateRequest{
 		Subject: pkix.Name{
 			CommonName: commonName,
 		},
+		SignatureAlgorithm: x509.MLDSA65,
 	}
 
 	csrBytes, err := x509.CreateCertificateRequest(rand.Reader, &template, privateKey)
@@ -74,13 +81,13 @@ func GenerateTestCSRP256(t *testing.T, commonName string) string {
 	return string(csrPEM)
 }
 
-// GenerateTestCA generates a minimal valid self-signed CA certificate and returns
+// GenerateTestCA generates a minimal valid self-signed ML-DSA-65 CA certificate and returns
 // the certificate PEM. The certificate has IsCA=true and the required key usages
 // so it can be used as a RootCAs trust anchor in TLS configs.
 func GenerateTestCA(t *testing.T, commonName string) string {
 	t.Helper()
 
-	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	privateKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 
 	serialNumber, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
@@ -96,9 +103,10 @@ func GenerateTestCA(t *testing.T, commonName string) string {
 		IsCA:                  true,
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
 		BasicConstraintsValid: true,
+		SignatureAlgorithm:    x509.MLDSA65,
 	}
 
-	certBytes, err := x509.CreateCertificate(rand.Reader, &template, &template, &privateKey.PublicKey, privateKey)
+	certBytes, err := x509.CreateCertificate(rand.Reader, &template, &template, privateKey.PublicKey(), privateKey)
 	require.NoError(t, err)
 
 	return string(pem.EncodeToMemory(&pem.Block{
@@ -107,12 +115,12 @@ func GenerateTestCA(t *testing.T, commonName string) string {
 	}))
 }
 
-// GenerateTestCertificate generates a minimal valid test certificate and returns
-// the certificate PEM and private key PEM.
+// GenerateTestCertificate generates a minimal valid ML-DSA-65 test certificate and returns
+// the certificate PEM and PKCS#8 private key PEM.
 func GenerateTestCertificate(t *testing.T, commonName string) (certPEM string, keyPEM string) {
 	t.Helper()
 
-	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	privateKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 
 	serialNumber, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
@@ -131,9 +139,10 @@ func GenerateTestCertificate(t *testing.T, commonName string) (certPEM string, k
 			x509.ExtKeyUsageServerAuth,
 		},
 		BasicConstraintsValid: true,
+		SignatureAlgorithm:    x509.MLDSA65,
 	}
 
-	certBytes, err := x509.CreateCertificate(rand.Reader, &template, &template, &privateKey.PublicKey, privateKey)
+	certBytes, err := x509.CreateCertificate(rand.Reader, &template, &template, privateKey.PublicKey(), privateKey)
 	require.NoError(t, err)
 
 	certPEM = string(pem.EncodeToMemory(&pem.Block{
@@ -141,72 +150,63 @@ func GenerateTestCertificate(t *testing.T, commonName string) (certPEM string, k
 		Bytes: certBytes,
 	}))
 
-	keyBytes, err := x509.MarshalECPrivateKey(privateKey)
+	keyPEMBytes, err := pqcrypto.MarshalPrivateKeyPEM(privateKey)
 	require.NoError(t, err)
 
-	keyPEM = string(pem.EncodeToMemory(&pem.Block{
-		Type:  "EC PRIVATE KEY",
-		Bytes: keyBytes,
-	}))
-
-	return certPEM, keyPEM
+	return certPEM, string(keyPEMBytes)
 }
 
-// GenerateTestSignedCert generates a leaf certificate signed by the given parent
-// CA certificate/key and returns the cert PEM and the leaf's ECDSA private key.
-// The leaf has client+server auth key usages and is NOT a CA. Use this with
-// GenerateTestCA to build a root + leaf pair where the leaf chains to the root.
-func GenerateTestSignedCert(t *testing.T, commonName string, parent *x509.Certificate, parentKey *ecdsa.PrivateKey) (certPEM string, key *ecdsa.PrivateKey) {
+// GenerateTestSignedCert generates an ML-DSA-65 leaf certificate signed by the given parent
+// CA certificate/key and returns the cert PEM and the leaf's ML-DSA-65 private key.
+func GenerateTestSignedCert(t *testing.T, commonName string, parent *x509.Certificate, parentKey *mldsa.PrivateKey) (certPEM string, key *mldsa.PrivateKey) {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
 	require.NoError(t, err)
 	tmpl := x509.Certificate{
-		SerialNumber: serial,
-		Subject:      pkix.Name{CommonName: commonName},
-		NotBefore:    time.Now().Add(-time.Hour),
-		NotAfter:     time.Now().Add(365 * 24 * time.Hour),
-		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth},
+		SerialNumber:       serial,
+		Subject:            pkix.Name{CommonName: commonName},
+		NotBefore:          time.Now().Add(-time.Hour),
+		NotAfter:           time.Now().Add(365 * 24 * time.Hour),
+		KeyUsage:           x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:        []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth},
+		SignatureAlgorithm: x509.MLDSA65,
 	}
-	der, err := x509.CreateCertificate(rand.Reader, &tmpl, parent, &key.PublicKey, parentKey)
+	der, err := x509.CreateCertificate(rand.Reader, &tmpl, parent, key.PublicKey(), parentKey)
 	require.NoError(t, err)
 	certPEM = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
 	return certPEM, key
 }
 
-// GenerateTestSignedCertWithExpiry generates a leaf certificate signed by the
-// given parent CA with a custom NotAfter. Returns the cert PEM and the leaf's
-// ECDSA private key. Use this to test expiry-based rotation/recovery decisions.
-func GenerateTestSignedCertWithExpiry(t *testing.T, commonName string, parent *x509.Certificate, parentKey *ecdsa.PrivateKey, notAfter time.Time) (certPEM string, key *ecdsa.PrivateKey) {
+// GenerateTestSignedCertWithExpiry generates an ML-DSA-65 leaf certificate signed by the
+// given parent CA with a custom NotAfter.
+func GenerateTestSignedCertWithExpiry(t *testing.T, commonName string, parent *x509.Certificate, parentKey *mldsa.PrivateKey, notAfter time.Time) (certPEM string, key *mldsa.PrivateKey) {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
 	require.NoError(t, err)
 	tmpl := x509.Certificate{
-		SerialNumber: serial,
-		Subject:      pkix.Name{CommonName: commonName},
-		NotBefore:    time.Now().Add(-time.Hour),
-		NotAfter:     notAfter,
-		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth},
+		SerialNumber:       serial,
+		Subject:            pkix.Name{CommonName: commonName},
+		NotBefore:          time.Now().Add(-time.Hour),
+		NotAfter:           notAfter,
+		KeyUsage:           x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:        []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth},
+		SignatureAlgorithm: x509.MLDSA65,
 	}
-	der, err := x509.CreateCertificate(rand.Reader, &tmpl, parent, &key.PublicKey, parentKey)
+	der, err := x509.CreateCertificate(rand.Reader, &tmpl, parent, key.PublicKey(), parentKey)
 	require.NoError(t, err)
 	certPEM = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
 	return certPEM, key
 }
 
-// GenerateTestCAWithKey generates a self-signed CA certificate and
-// returns both the ECDSA private key and the parsed x509.Certificate.
-// Unlike GenerateTestCA (which returns only PEM), this exposes the key
-// so callers can sign leaf certificates with it via
-// GenerateTestSignedCert.
-func GenerateTestCAWithKey(t *testing.T, commonName string) (*ecdsa.PrivateKey, *x509.Certificate) {
+// GenerateTestCAWithKey generates a self-signed ML-DSA-65 CA certificate and
+// returns both the ML-DSA-65 private key and the parsed x509.Certificate.
+func GenerateTestCAWithKey(t *testing.T, commonName string) (*mldsa.PrivateKey, *x509.Certificate) {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
 	require.NoError(t, err)
@@ -218,8 +218,9 @@ func GenerateTestCAWithKey(t *testing.T, commonName string) (*ecdsa.PrivateKey, 
 		IsCA:                  true,
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
 		BasicConstraintsValid: true,
+		SignatureAlgorithm:    x509.MLDSA65,
 	}
-	der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &key.PublicKey, key)
+	der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, key.PublicKey(), key)
 	require.NoError(t, err)
 	cert, err := x509.ParseCertificate(der)
 	require.NoError(t, err)

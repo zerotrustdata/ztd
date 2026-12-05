@@ -9,7 +9,6 @@ package evidence
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -17,6 +16,7 @@ import (
 	"time"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
 	compliancev1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/compliance/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
@@ -117,7 +117,7 @@ func verifyAssessedCommitment(ctx context.Context, trust AssessedSignerSource, a
 		return "", "", "", time.Time{}, fmt.Errorf("%w: resolve auditor %s: %w", constants.ErrEvidenceTrustNotAssessed, attestation.GetAuditorKeyId(), err)
 	}
 	signature, err := hex.DecodeString(attestation.GetSignature())
-	if err != nil || len(signature) != ed25519.SignatureSize || !ed25519.Verify(publicKey, payload, signature) {
+	if err != nil || !pqcrypto.Verify(publicKey, payload, signature) {
 		cryptographicallyValid = false
 	}
 	status := VerificationStatusVerified

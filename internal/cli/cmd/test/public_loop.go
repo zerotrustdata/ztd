@@ -11,7 +11,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -31,6 +30,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/version"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/gateway"
@@ -128,11 +128,12 @@ func runPublicLoop(ctx context.Context, candidatePath, outputPath string) error 
 	if err := fileSvc.CreateRuntimeTree(ctx); err != nil {
 		return fmt.Errorf("create runtime tree: %w", err)
 	}
-	oldPublic, oldPrivate, err := ed25519.GenerateKey(rand.Reader)
+	oldPrivate, err := pqcrypto.GenerateKey()
 	if err != nil {
 		return fmt.Errorf("generate source key: %w", err)
 	}
-	oldKeyID := hashBytes(oldPublic)
+	oldPublic := oldPrivate.PublicKey()
+	oldKeyID := pqcrypto.KeyID(oldPublic)
 	tokenBytes := make([]byte, constants.PublicFeedIngestTokenBytes)
 	if _, err := rand.Read(tokenBytes); err != nil {
 		return fmt.Errorf("generate ingest token: %w", err)
@@ -226,11 +227,12 @@ func runPublicLoop(ctx context.Context, candidatePath, outputPath string) error 
 	if err := publisher.RetransmitOutbox(ctx); err != nil {
 		return err
 	}
-	newPublic, newPrivate, err := ed25519.GenerateKey(rand.Reader)
+	newPrivate, err := pqcrypto.GenerateKey()
 	if err != nil {
 		return err
 	}
-	newKeyID := hashBytes(newPublic)
+	newPublic := newPrivate.PublicKey()
+	newKeyID := pqcrypto.KeyID(newPublic)
 	if err := publisher.RotateKeyTo(ctx, newPrivate, newKeyID); err != nil {
 		return err
 	}

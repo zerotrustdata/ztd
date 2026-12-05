@@ -9,7 +9,7 @@ package evidence
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"errors"
 	"fmt"
 	"time"
@@ -23,7 +23,7 @@ import (
 )
 
 type AssessedSignerSource interface {
-	GetTrustedSignerPublicKey(context.Context, string) (ed25519.PublicKey, error)
+	GetTrustedSignerPublicKey(context.Context, string) (*mldsa.PublicKey, error)
 }
 
 type ReceiptImportBinding struct {

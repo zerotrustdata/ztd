@@ -11,7 +11,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -21,6 +21,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 )
 
 // publicProofIndex is the publisher's in-memory view of its signed proof log
@@ -184,7 +185,7 @@ func (x *publicProofIndex) pendingAfter(root models.PublicProofRootResponse) (pu
 }
 
 // proofSigningKey returns the current signing key under the service lock.
-func (s *PublicPublisherService) proofSigningKey() (ed25519.PrivateKey, ed25519.PublicKey, string) {
+func (s *PublicPublisherService) proofSigningKey() (*mldsa.PrivateKey, *mldsa.PublicKey, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.signingPrivKey, s.signingPubKey, s.signingKeyID
@@ -313,7 +314,11 @@ func (s *PublicPublisherService) signProofSegment(seg models.PublicProofManifest
 	if err != nil {
 		return models.PublicProofManifestSegment{}, fmt.Errorf("public-feed: decode proof segment root: %w", err)
 	}
-	seg.Signature = hex.EncodeToString(ed25519.Sign(privateKey, root))
+	sigHex, err := pqcrypto.SignHex(privateKey, root)
+	if err != nil {
+		return models.PublicProofManifestSegment{}, fmt.Errorf("public-feed: sign proof segment: %w", err)
+	}
+	seg.Signature = sigHex
 	return seg, nil
 }
 

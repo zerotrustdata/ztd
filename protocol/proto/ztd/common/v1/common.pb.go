@@ -242,7 +242,7 @@ func (x *L1Metadata) GetViolations() []string {
 type L2Vote struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
 	SignerKeyId        string                 `protobuf:"bytes,1,opt,name=signer_key_id,json=signerKeyId,proto3" json:"signer_key_id,omitempty"`                    // member appID == TrustedSigner.ID
-	ConsensusSignature string                 `protobuf:"bytes,2,opt,name=consensus_signature,json=consensusSignature,proto3" json:"consensus_signature,omitempty"` // ed25519 over "<transaction_hash>|<decision>"
+	ConsensusSignature string                 `protobuf:"bytes,2,opt,name=consensus_signature,json=consensusSignature,proto3" json:"consensus_signature,omitempty"` // ML-DSA-65 over "<transaction_hash>|<decision>"
 	Decision           bool                   `protobuf:"varint,3,opt,name=decision,proto3" json:"decision,omitempty"`                                              // member's safe (true) / unsafe (false) vote
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
@@ -368,7 +368,7 @@ type L3Proof struct {
 	CredentialId string `protobuf:"bytes,4,opt,name=credential_id,json=credentialId,proto3" json:"credential_id,omitempty"`
 	// CLI/mTLS: SHA-256 fingerprint of the CLI certificate used for authentication
 	MtlsCertFingerprint string `protobuf:"bytes,5,opt,name=mtls_cert_fingerprint,json=mtlsCertFingerprint,proto3" json:"mtls_cert_fingerprint,omitempty"`
-	// CLI approval: ECDSA P-256 signature over the domain-separated transaction hash
+	// CLI approval: ML-DSA-65 signature over the domain-separated transaction hash
 	CliSignature string `protobuf:"bytes,6,opt,name=cli_signature,json=cliSignature,proto3" json:"cli_signature,omitempty"`
 	// CLI approval: DER-encoded enrolled CLI leaf certificate (not a trust chain)
 	CliCertificateDer []byte `protobuf:"bytes,7,opt,name=cli_certificate_der,json=cliCertificateDer,proto3" json:"cli_certificate_der,omitempty"`
@@ -983,9 +983,9 @@ type PlatformEnrollmentFingerprints struct {
 	App      string                 `protobuf:"bytes,1,opt,name=app,proto3" json:"app,omitempty"`
 	Operator string                 `protobuf:"bytes,2,opt,name=operator,proto3" json:"operator,omitempty"`
 	Cli      string                 `protobuf:"bytes,3,opt,name=cli,proto3" json:"cli,omitempty"`
-	// SHA-256 of the optional raw Ed25519 application signing public key.
+	// SHA-256 of the optional raw ML-DSA-65 application signing public key.
 	SigningKey string `protobuf:"bytes,4,opt,name=signing_key,json=signingKey,proto3" json:"signing_key,omitempty"`
-	// SHA-256 of the Operator's Ed25519 Auditor public key.
+	// SHA-256 of the Operator's ML-DSA-65 Auditor public key.
 	AuditorKey    string `protobuf:"bytes,5,opt,name=auditor_key,json=auditorKey,proto3" json:"auditor_key,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

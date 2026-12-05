@@ -10,7 +10,7 @@ package compliancecmd
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -31,6 +31,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/compliance"
 	"github.com/zerotrustdata/ztd/internal/services/compliance/catalog"
 	"github.com/zerotrustdata/ztd/internal/services/compliance/evidence"
@@ -379,10 +380,10 @@ func loadProtectedAssessmentTime(ctx context.Context, bundleRoot string) (time.T
 }
 
 type assessedEvidenceTrust struct {
-	keys map[string]ed25519.PublicKey
+	keys map[string]*mldsa.PublicKey
 }
 
-func (t *assessedEvidenceTrust) GetTrustedSignerPublicKey(ctx context.Context, keyID string) (ed25519.PublicKey, error) {
+func (t *assessedEvidenceTrust) GetTrustedSignerPublicKey(ctx context.Context, keyID string) (*mldsa.PublicKey, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -390,7 +391,7 @@ func (t *assessedEvidenceTrust) GetTrustedSignerPublicKey(ctx context.Context, k
 	if !exists {
 		return nil, constants.ErrTrustedSignerKeyNotFound
 	}
-	return append(ed25519.PublicKey(nil), key...), nil
+	return key, nil
 }
 
 func bundleRequiresEvidenceTrust(bundle *compliancev1.ComplianceReportBundle) bool {
@@ -426,7 +427,7 @@ func newAssessedEvidenceTrust(policy *compliancev1.ComplianceEvidenceTrustPolicy
 		return nil, fmt.Errorf("%w: evidence trust policy, scope, and signed time are incomplete", constants.ErrEvidenceTrustNotAssessed)
 	}
 	at := signedAt.AsTime()
-	keys := make(map[string]ed25519.PublicKey, len(policy.GetTrustedKeys()))
+	keys := make(map[string]*mldsa.PublicKey, len(policy.GetTrustedKeys()))
 	for _, trusted := range policy.GetTrustedKeys() {
 		if trusted == nil || trusted.GetKeyId() == "" || trusted.GetAssessmentId() == "" || trusted.GetAssessorIdentity() == "" || trusted.GetAssessedAt() == nil || trusted.GetValidFrom() == nil || trusted.GetValidUntil() == nil {
 			return nil, fmt.Errorf("%w: assessed evidence signer metadata is incomplete", constants.ErrEvidenceTrustNotAssessed)
@@ -450,15 +451,14 @@ func newAssessedEvidenceTrust(policy *compliancev1.ComplianceEvidenceTrustPolicy
 		if !allowed {
 			return nil, fmt.Errorf("%w: assessed evidence signer %s is not eligible for scope %s", constants.ErrEvidenceTrustNotAssessed, trusted.GetKeyId(), scopeID)
 		}
-		publicKey, err := hex.DecodeString(trusted.GetPublicKey())
-		if err != nil || len(publicKey) != ed25519.PublicKeySize {
-			return nil, fmt.Errorf("%w: assessed evidence signer %s has an invalid Ed25519 public key", constants.ErrEvidenceTrustNotAssessed, trusted.GetKeyId())
+		publicKey, err := pqcrypto.ParsePublicKeyHex(trusted.GetPublicKey())
+		if err != nil {
+			return nil, fmt.Errorf("%w: assessed evidence signer %s has an invalid ML-DSA-65 public key", constants.ErrEvidenceTrustNotAssessed, trusted.GetKeyId())
 		}
-		digest := sha256.Sum256(publicKey)
-		if trusted.GetPublicKeySha256() != hex.EncodeToString(digest[:]) {
+		if trusted.GetPublicKeySha256() != pqcrypto.KeyID(publicKey) {
 			return nil, fmt.Errorf("%w: assessed evidence signer %s public key digest mismatch", constants.ErrEvidenceTrustNotAssessed, trusted.GetKeyId())
 		}
-		keys[trusted.GetKeyId()] = ed25519.PublicKey(publicKey)
+		keys[trusted.GetKeyId()] = publicKey
 	}
 	return &assessedEvidenceTrust{keys: keys}, nil
 }
@@ -523,11 +523,11 @@ func loadComplianceReportSigningIdentity(ctx context.Context, location signingKe
 	if err != nil {
 		return nil, fmt.Errorf("%w: read signing key: %w", constants.ErrReportSignatureFailed, err)
 	}
-	privateKey, err := hex.DecodeString(strings.TrimSpace(string(privateKeyBody)))
-	if err != nil || len(privateKey) != ed25519.PrivateKeySize {
-		return nil, fmt.Errorf("%w: signing key must be a hex-encoded Ed25519 private key", constants.ErrReportSignatureFailed)
+	privateKey, err := pqcrypto.ParsePrivateKeyHex(strings.TrimSpace(string(privateKeyBody)))
+	if err != nil {
+		return nil, fmt.Errorf("%w: signing key must be a hex-encoded ML-DSA-65 private key seed", constants.ErrReportSignatureFailed)
 	}
-	return compliancereport.NewComplianceReportSigningIdentity(metadata, ed25519.PrivateKey(privateKey))
+	return compliancereport.NewComplianceReportSigningIdentity(metadata, privateKey)
 }
 
 func buildEvaluationReportSources(ctx context.Context, fileSvc fs.RuntimeFileService, scope *compliancev1.AssessmentScope, runIDs []string, verifiedAt time.Time) ([]compliancereport.GenerationSource, []compliancereport.SourceArtifact, error) {

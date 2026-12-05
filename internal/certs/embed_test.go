@@ -8,8 +8,6 @@
 package certs
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -21,13 +19,14 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 )
 
-// generateTestCAPEM creates a self-signed CA certificate and returns its PEM bytes.
-// Uses ECDSA P-256 for speed. The certificate is valid for 1 hour.
+// generateTestCAPEM creates a self-signed ML-DSA-65 CA certificate and returns its PEM bytes.
 func generateTestCAPEM(t *testing.T) []byte {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 
 	template := &x509.Certificate{
@@ -38,9 +37,10 @@ func generateTestCAPEM(t *testing.T) []byte {
 		IsCA:                  true,
 		BasicConstraintsValid: true,
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		SignatureAlgorithm:    x509.MLDSA65,
 	}
 
-	certDER, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	certDER, err := x509.CreateCertificate(rand.Reader, template, template, key.PublicKey(), key)
 	require.NoError(t, err)
 
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER})
@@ -153,9 +153,12 @@ func TestTLSConfig_GetTLSConfig_WithValidCA(t *testing.T) {
 	assert.Equal(t, uint16(tls.VersionTLS13), cfg.MinVersion)
 	assert.NotNil(t, cfg.RootCAs)
 	assert.NotContains(t, cfg.CurvePreferences, tls.X25519)
+	assert.NotContains(t, cfg.CurvePreferences, tls.CurveP384)
+	assert.NotContains(t, cfg.CurvePreferences, tls.CurveP256)
+	assert.Contains(t, cfg.CurvePreferences, tls.MLKEM1024)
+	assert.Contains(t, cfg.CurvePreferences, tls.SecP384r1MLKEM1024)
+	assert.Contains(t, cfg.CurvePreferences, tls.SecP256r1MLKEM768)
 	assert.Contains(t, cfg.CurvePreferences, tls.X25519MLKEM768)
-	assert.Contains(t, cfg.CurvePreferences, tls.CurveP384)
-	assert.Contains(t, cfg.CurvePreferences, tls.CurveP256)
 }
 
 func TestTLSConfig_GetTLSConfig_WithClientCert(t *testing.T) {
@@ -236,13 +239,16 @@ func TestClientIdentity_Updated_ClosedBySetCertificate(t *testing.T) {
 // ztd TLS configuration references FIPSCurvePreferences, so this single
 // assertion covers the client (embed.go), server (gateway_certs.go), CLI
 // mTLS (cli/auth/tls.go), and bootstrap transport (bootstrap.go) paths.
-func TestFIPSCurvePreferences_ExcludesX25519(t *testing.T) {
+func TestFIPSCurvePreferences_ExcludesClassicalCurves(t *testing.T) {
 	curves := FIPSCurvePreferences()
-	assert.NotContains(t, curves, tls.X25519,
-		"tls.X25519 is excluded from Go's FIPS TLS mode and must not appear in ztd CurvePreferences")
+	assert.NotContains(t, curves, tls.X25519)
+	assert.NotContains(t, curves, tls.CurveP256)
+	assert.NotContains(t, curves, tls.CurveP384)
+	assert.NotContains(t, curves, tls.CurveP521)
+	assert.Contains(t, curves, tls.MLKEM1024)
+	assert.Contains(t, curves, tls.SecP384r1MLKEM1024)
+	assert.Contains(t, curves, tls.SecP256r1MLKEM768)
 	assert.Contains(t, curves, tls.X25519MLKEM768)
-	assert.Contains(t, curves, tls.CurveP384)
-	assert.Contains(t, curves, tls.CurveP256)
 }
 
 // TestFIPSCurvePreferences_ReturnsCallerOwnedSlice verifies that each call

@@ -15,19 +15,19 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 )
 
-// FIPSCurvePreferences returns the FIPS 140-3 compliant TLS key agreement
-// curve set used by every ztd TLS configuration. X25519 is excluded because it
-// is not SP 800-56A rev3 compliant and is omitted from Go's FIPS TLS mode.
-// X25519MLKEM768 is the FIPS 203 validated post-quantum hybrid (preferred),
-// followed by the classical ECDH curves P-384 and P-256.
+// FIPSCurvePreferences returns the post-quantum TLS 1.3 key agreement group
+// set used by every ztd TLS configuration. Classical-only ECDH groups (P-256,
+// P-384, P-521, X25519) are excluded so every handshake negotiates ML-KEM
+// (pure ML-KEM-1024 or a FIPS 203 post-quantum hybrid).
 //
 // The function returns a fresh slice on each call to prevent consumers from
 // mutating a shared package-level slice.
 func FIPSCurvePreferences() []tls.CurveID {
 	return []tls.CurveID{
+		tls.MLKEM1024,
+		tls.SecP384r1MLKEM1024,
+		tls.SecP256r1MLKEM768,
 		tls.X25519MLKEM768,
-		tls.CurveP384,
-		tls.CurveP256,
 	}
 }
 

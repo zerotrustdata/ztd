@@ -9,8 +9,7 @@ package governance
 
 import (
 	"context"
-	"crypto/ed25519"
-	"encoding/hex"
+	"crypto/mldsa"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -18,12 +17,13 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 )
 
 // ExportActuatorPublicKey writes the Actuator's public key as JSON in the PKI
 // directory, where the conformance oracle pins it to verify signed receipts.
-func ExportActuatorPublicKey(fileSvc fs.RuntimeFileService, pubKey ed25519.PublicKey, keyID string, logger *slog.Logger) error {
+func ExportActuatorPublicKey(fileSvc fs.RuntimeFileService, pubKey *mldsa.PublicKey, keyID string, logger *slog.Logger) error {
 	if err := fileSvc.MkdirAll(context.Background(), constants.PkiDirname, constants.PermDirPrivate); err != nil {
 		return fmt.Errorf("%w: %w", constants.ErrDirCreateFailed, err)
 	}
@@ -31,8 +31,8 @@ func ExportActuatorPublicKey(fileSvc fs.RuntimeFileService, pubKey ed25519.Publi
 	jsonRelPath := filepath.Join(constants.PkiDirname, constants.ActuatorPubJSONFilename)
 	jsonData := models.ActuatorPublicKeyExport{
 		KeyID:     keyID,
-		PublicKey: hex.EncodeToString(pubKey),
-		Algorithm: "ed25519",
+		PublicKey: pqcrypto.EncodePublicKeyHex(pubKey),
+		Algorithm: pqcrypto.AlgorithmName,
 	}
 	jsonBytes, err := json.MarshalIndent(jsonData, "", "  ")
 	if err != nil {
@@ -49,12 +49,12 @@ func ExportActuatorPublicKey(fileSvc fs.RuntimeFileService, pubKey ed25519.Publi
 }
 
 // ExportAuditorPublicKey writes the Auditor's public key as JSON in the PKI directory.
-func ExportAuditorPublicKey(fileSvc fs.RuntimeFileService, pubKey ed25519.PublicKey, keyID string, logger *slog.Logger) error {
+func ExportAuditorPublicKey(fileSvc fs.RuntimeFileService, pubKey *mldsa.PublicKey, keyID string, logger *slog.Logger) error {
 	if err := fileSvc.MkdirAll(context.Background(), constants.PkiDirname, constants.PermDirPrivate); err != nil {
 		return fmt.Errorf("%w: %w", constants.ErrDirCreateFailed, err)
 	}
 	jsonRelPath := filepath.Join(constants.PkiDirname, constants.AuditorPubJSONFilename)
-	jsonData := models.AuditorPublicKeyExport{KeyID: keyID, PublicKey: hex.EncodeToString(pubKey), Algorithm: "ed25519"}
+	jsonData := models.AuditorPublicKeyExport{KeyID: keyID, PublicKey: pqcrypto.EncodePublicKeyHex(pubKey), Algorithm: pqcrypto.AlgorithmName}
 	jsonBytes, err := json.MarshalIndent(jsonData, "", "  ")
 	if err != nil {
 		return fmt.Errorf("%w: %w", constants.ErrJSONMarshalFailed, err)

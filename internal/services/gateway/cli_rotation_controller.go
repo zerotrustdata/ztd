@@ -8,7 +8,6 @@
 package gateway
 
 import (
-	"crypto/ecdsa"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
@@ -24,6 +23,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/pkg/certutil"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/response"
 	"github.com/zerotrustdata/ztd/internal/uuid"
 )
@@ -411,9 +411,9 @@ func (c *CLIRotationController) handleReinstate(w http.ResponseWriter, r *http.R
 		c.writeRotationError(w, constants.ErrCLIReinstateCertInvalid)
 		return
 	}
-	pub, ok := cert.PublicKey.(*ecdsa.PublicKey)
+	pub, ok := pqcrypto.IsMLDSA65PublicKey(cert.PublicKey)
 	signature, decodeErr := base64.StdEncoding.DecodeString(req.Signature)
-	if !ok || decodeErr != nil || !ecdsa.VerifyASN1(pub, certutil.CLIReinstateProofDigest(cliSessionID, req.CLICSRPEM), signature) {
+	if !ok || decodeErr != nil || !pqcrypto.Verify(pub, certutil.CLIReinstateProofDigest(cliSessionID, req.CLICSRPEM), signature) {
 		c.logger.Warn(op+": proof of possession refused", "user_id", userID, "cli_session_id_prefix", safeTruncateID(cliSessionID))
 		c.writeRotationError(w, constants.ErrCLIReinstateProofInvalid)
 		return

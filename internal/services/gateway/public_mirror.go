@@ -11,7 +11,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
@@ -30,6 +30,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/logging"
 	"github.com/zerotrustdata/ztd/internal/services/publicdisclosure"
 )
@@ -265,11 +266,14 @@ func (m *PublicMirrorServer) sourceView(requested string) (string, *PublicMirror
 
 // RegisterSourceKey registers a public key for a source deployment. The
 // mirror accepts batches signed by this key until it is revoked.
-func (m *PublicMirrorServer) RegisterSourceKey(ctx context.Context, sourceID, keyID string, pubKey ed25519.PublicKey) error {
+func (m *PublicMirrorServer) RegisterSourceKey(ctx context.Context, sourceID, keyID string, pubKey *mldsa.PublicKey) error {
 	m.writeMu.Lock()
 	defer m.writeMu.Unlock()
+	if _, ok := pqcrypto.IsMLDSA65PublicKey(pubKey); !ok {
+		return constants.ErrPublicFeedKeyRegistration
+	}
 	registryID := publicMirrorKeyRegistryID(sourceID, keyID)
-	key := append(ed25519.PublicKey(nil), pubKey...)
+	key := pubKey
 	if err := m.store.putSourceKey(ctx, registryID, key, sourceID); err != nil {
 		return err
 	}
@@ -345,8 +349,8 @@ func computeBatchContentHash(batch models.PublicFeedBatch) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// verifyBatchSignature verifies the Ed25519 signature over the content hash.
-func verifyBatchSignature(batch models.PublicFeedBatch, pubKey ed25519.PublicKey) error {
+// verifyBatchSignature verifies the ML-DSA-65 signature over the content hash.
+func verifyBatchSignature(batch models.PublicFeedBatch, pubKey *mldsa.PublicKey) error {
 	computed := computeBatchContentHash(batch)
 	if computed != batch.ContentHash {
 		return constants.ErrPublicFeedContentHashMismatch
@@ -359,7 +363,7 @@ func verifyBatchSignature(batch models.PublicFeedBatch, pubKey ed25519.PublicKey
 	if err != nil {
 		return fmt.Errorf("mirror: decode signature: %w", err)
 	}
-	if !ed25519.Verify(pubKey, contentHashBytes, sigBytes) {
+	if !pqcrypto.Verify(pubKey, contentHashBytes, sigBytes) {
 		return constants.ErrPublicFeedSignatureInvalid
 	}
 	return nil
@@ -487,11 +491,11 @@ func validatePublicKeyRevocations(batch models.PublicFeedBatch, keys PublicMirro
 			return nil, constants.ErrPublicFeedKeyRevocation
 		}
 		signature, err := hex.DecodeString(revocation.RevocationSignature)
-		if err != nil || len(signature) != ed25519.SignatureSize {
+		if err != nil || len(signature) != pqcrypto.SignatureSize {
 			return nil, constants.ErrPublicFeedKeyRevocation
 		}
 		signingBytes, err := publicKeyRevocationSigningBytes(revocation)
-		if err != nil || !ed25519.Verify(oldKey, signingBytes, signature) {
+		if err != nil || !pqcrypto.Verify(oldKey, signingBytes, signature) {
 			return nil, constants.ErrPublicFeedKeyRevocation
 		}
 		revocations = append(revocations, revocation)
@@ -847,16 +851,15 @@ func (m *PublicMirrorServer) handleKeyRegistration(w http.ResponseWriter, r *htt
 }
 
 func (m *PublicMirrorServer) admitSourceKey(ctx context.Context, request models.PublicKeyRegistrationRequest) error {
-	publicKey, err := hex.DecodeString(request.PublicKey)
-	if err != nil || len(publicKey) != ed25519.PublicKeySize || request.SourceID == "" || request.CurrentKeyID == "" || request.NewKeyID == "" || request.NewKeyID == request.CurrentKeyID {
+	publicKey, err := pqcrypto.ParsePublicKeyHex(request.PublicKey)
+	if err != nil || request.SourceID == "" || request.CurrentKeyID == "" || request.NewKeyID == "" || request.NewKeyID == request.CurrentKeyID {
 		return constants.ErrPublicFeedKeyRegistration
 	}
-	digest := sha256.Sum256(publicKey)
-	if request.NewKeyID != hex.EncodeToString(digest[:]) {
+	if request.NewKeyID != pqcrypto.KeyID(publicKey) {
 		return constants.ErrPublicFeedKeyRegistration
 	}
 	signature, err := hex.DecodeString(request.Signature)
-	if err != nil || len(signature) != ed25519.SignatureSize {
+	if err != nil || len(signature) != pqcrypto.SignatureSize {
 		return constants.ErrPublicFeedKeyRegistration
 	}
 	signingBytes, err := publicKeyRegistrationSigningBytes(request)
@@ -870,12 +873,12 @@ func (m *PublicMirrorServer) admitSourceKey(ctx context.Context, request models.
 	m.mu.RUnlock()
 	currentRegistryID := publicMirrorKeyRegistryID(request.SourceID, request.CurrentKeyID)
 	currentKey, ok := keys.Registry[currentRegistryID]
-	if !ok || !ed25519.Verify(currentKey, signingBytes, signature) {
+	if !ok || !pqcrypto.Verify(currentKey, signingBytes, signature) {
 		return constants.ErrPublicFeedKeyRegistration
 	}
 	newRegistryID := publicMirrorKeyRegistryID(request.SourceID, request.NewKeyID)
 	if existing, exists := keys.Registry[newRegistryID]; exists {
-		if !bytes.Equal(existing, publicKey) {
+		if !existing.Equal(publicKey) {
 			return constants.ErrPublicFeedEquivocation
 		}
 		return nil
@@ -883,7 +886,7 @@ func (m *PublicMirrorServer) admitSourceKey(ctx context.Context, request models.
 	if _, revoked := keys.Revoked[currentRegistryID]; revoked {
 		return constants.ErrPublicFeedRevokedKey
 	}
-	key := ed25519.PublicKey(publicKey)
+	key := publicKey
 	if err := m.store.putSourceKey(ctx, newRegistryID, key, ""); err != nil {
 		return err
 	}
@@ -1141,7 +1144,7 @@ func validatePublicProofManifest(sourceID string, manifest models.PublicProofMan
 		return constants.ErrPublicFeedProofManifestInvalid
 	}
 	signature, err := hex.DecodeString(manifest.Signature)
-	if err != nil || !ed25519.Verify(key, rootBytes, signature) {
+	if err != nil || !pqcrypto.Verify(key, rootBytes, signature) {
 		return constants.ErrPublicFeedSignatureInvalid
 	}
 	return nil
