@@ -9,7 +9,6 @@ package reporting
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/csv"
 	"os"
 	"path/filepath"
@@ -21,6 +20,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/keystore"
 	"github.com/zerotrustdata/ztd/internal/services/keystore/keystoretest"
@@ -421,9 +421,9 @@ func TestReportReplayNonces_CancelledContext(t *testing.T) {
 func newTestSuspendedStore(t *testing.T) *storage.SuspendedTransactionService {
 	t.Helper()
 	fileSvc := newReportingTestFileSvc(t, testutil.TempDir(t))
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	v := createTestVault(t, fileSvc, privKey)
+	v := createTestVault(t, fileSvc, privKey.Bytes())
 	db, err := sqliteutil.OpenDB(fileSvc, sqliteutil.DefaultDBConfig(fileSvc.Resolve(constants.CanonicalDBRelPath)), testutil.NewTestLogger())
 	require.NoError(t, err)
 	t.Cleanup(func() { db.Close() })
@@ -552,9 +552,9 @@ func TestOpenVault_NoKeyProvided_FailsClosed(t *testing.T) {
 	tempDir := testutil.TempDir(t)
 	fileSvc := newReportingTestFileSvc(t, tempDir)
 
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	header, _, err := vault.NewVaultHeader(privKey)
+	header, _, err := vault.NewVaultHeader(privKey.Bytes())
 	require.NoError(t, err)
 	require.NoError(t, header.Save(fileSvc))
 
@@ -567,9 +567,9 @@ func TestOpenVault_VaultKeyNotFound(t *testing.T) {
 	tempDir := testutil.TempDir(t)
 	fileSvc := newReportingTestFileSvc(t, tempDir)
 
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	header, _, err := vault.NewVaultHeader(privKey)
+	header, _, err := vault.NewVaultHeader(privKey.Bytes())
 	require.NoError(t, err)
 	require.NoError(t, header.Save(fileSvc))
 
@@ -586,9 +586,9 @@ func TestOpenVault_UnlockFailed(t *testing.T) {
 	tempDir := testutil.TempDir(t)
 	fileSvc := newReportingTestFileSvc(t, tempDir)
 
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	header, _, err := vault.NewVaultHeader(privKey)
+	header, _, err := vault.NewVaultHeader(privKey.Bytes())
 	require.NoError(t, err)
 	require.NoError(t, header.Save(fileSvc))
 

@@ -118,7 +118,7 @@ A portable, content-addressed release package (`internal/services/compliance/rep
 
 ## Consensus
 
-A named L2 governance body defined by a `ConsensusPolicy` (`internal/models/auth.go`). Its `provider` (`constants.ConsensusProvider`) is either `application` (an enrolled application's deliberation endpoint returns signed votes) or `tribunal` (the Gateway-hosted **Tribunal** panel). Its enrolled members are a bound set of N trusted signer identities (`member_app_ids`), and the policy defines the affirmative quorum threshold (`quorum`, K distinct affirmative members), distinct-signature requirement (`require_distinct`), and enabled state. Members sign Ed25519 votes over `<transaction_hash>|<decision>`. L2 gates execution under `consensus` and `notary` postures and remains audited under `doctrine` and `ratify`.
+A named L2 governance body defined by a `ConsensusPolicy` (`internal/models/auth.go`). Its `provider` (`constants.ConsensusProvider`) is either `application` (an enrolled application's deliberation endpoint returns signed votes) or `tribunal` (the Gateway-hosted **Tribunal** panel). Its enrolled members are a bound set of N trusted signer identities (`member_app_ids`), and the policy defines the affirmative quorum threshold (`quorum`, K distinct affirmative members), distinct-signature requirement (`require_distinct`), and enabled state. Members sign ML-DSA-65 votes over `<transaction_hash>|<decision>`. L2 gates execution under `consensus` and `notary` postures and remains audited under `doctrine` and `ratify`.
 
 ---
 
@@ -154,7 +154,7 @@ A one-time token (`internal/models/auth.go`, `EnrollmentToken`) used to bridge p
 
 ## Event Receipt
 
-The canonical protobuf `ztd.operator.v1.EventReceipt`, signed with Ed25519 by the **L5 Actuator** as evidence for a governed request event. It covers reads, observations, mutations, and governance rejections. It binds the transaction ID and hash, request `event_type` and `action_type`, execution status, typed failure and rejection codes, result summary, state roots, timestamp, signer key ID, L2 and L3 verification status, and deterministic stage evidence. L5 signs and persists an initial `EXECUTING` receipt before dispatch, then a final receipt with a **Receipt Persistence Attestation**. A governance rejection produces a signed `FAILED` event receipt without dispatch; a refusal before L4 carries no receipt.
+The canonical protobuf `ztd.operator.v1.EventReceipt`, signed with ML-DSA-65 by the **L5 Actuator** as evidence for a governed request event. It covers reads, observations, mutations, and governance rejections. It binds the transaction ID and hash, request `event_type` and `action_type`, execution status, typed failure and rejection codes, result summary, state roots, timestamp, signer key ID, L2 and L3 verification status, and deterministic stage evidence. L5 signs and persists an initial `EXECUTING` receipt before dispatch, then a final receipt with a **Receipt Persistence Attestation**. A governance rejection produces a signed `FAILED` event receipt without dispatch; a refusal before L4 carries no receipt.
 
 Each receipt stage appends a `ztd.v1.operator.receipt.recorded` chain event whose `content_text` holds the canonical receipt body. The `event_receipt_*` columns mark the current receipt for a transaction; `EventReceiptRecord` is its searchable storage/API projection, with the signed protobuf nested under `event_receipt`. A later non-terminal stage cannot replace a terminal receipt. See [Storage Architecture](../architecture/storage.md#event-receipt).
 
@@ -196,7 +196,7 @@ The dispatch of one Data Operator tool call to several **Harness Roster** member
 
 ## FIPS Approved Mode
 
-The Go Cryptographic Module state of a `ztd` linux/amd64 binary built with `GOFIPS140=v1.0.0` (`make fips-build`). The build links Go Cryptographic Module v1.0.0, which initializes into approved mode by default. The `Makefile` cites it as CMVP Certificate #5247. `ztd version --fips` reports whether approved mode is active and exits non-zero if it is not (`internal/cli/cmd/version/version.go`). `GODEBUG=fips140=only` turns on enforcement; `make fips-verify` runs under it. The compliance claim covers only that build target. See [FIPS 140-3 Reference](fips140-3.md) for scope and limits.
+The Go Cryptographic Module state of a `ztd` linux/amd64 binary built with `GOFIPS140=v1.26.0` (`make fips-build`). The build links Go Cryptographic Module v1.26.0, which initializes into approved mode by default. The `Makefile` and `version.go` cite CAVP Certificate A8028 and note that v1.26.0 is on the NIST CMVP Modules-In-Process list. `ztd version --fips` reports whether approved mode is active and exits non-zero if it is not (`internal/cli/cmd/version/version.go`). `GODEBUG=fips140=only` turns on enforcement; `make fips-verify` runs under it. The compliance claim covers only that build target. See [FIPS 140-3 Reference](fips140-3.md) for scope and limits.
 
 ---
 
@@ -303,13 +303,13 @@ The technical hard-gate governance layer (`internal/services/governance/l1_doctr
 
 ## L2 Consensus (L2Consensus)
 
-The multi-signature governance layer (`internal/services/governance/l2_consensus.go`). Each enrolled member signs an Ed25519 vote over `<transaction_hash>|<decision>`. The L4 Warden verifies signer trust, consensus policy membership, signature validity, signature distinctness, and affirmative quorum. L2 is a required gate under `consensus` and `notary` postures for state-changing, non-bootstrap actions only; under `doctrine` and `ratify`, available L2 votes are verified and recorded in the audit trail without gating execution. The bound consensus provider is an enrolled application or the Gateway-hosted **Tribunal**.
+The multi-signature governance layer (`internal/services/governance/l2_consensus.go`). Each enrolled member signs an ML-DSA-65 vote over `<transaction_hash>|<decision>`. The L4 Warden verifies signer trust, consensus policy membership, signature validity, signature distinctness, and affirmative quorum. L2 is a required gate under `consensus` and `notary` postures for state-changing, non-bootstrap actions only; under `doctrine` and `ratify`, available L2 votes are verified and recorded in the audit trail without gating execution. The bound consensus provider is an enrolled application or the Gateway-hosted **Tribunal**.
 
 ---
 
 ## L3 Notary (L3Notary)
 
-The human-authorization layer for mutations under `ratify` and `notary` postures (`internal/services/governance/l3_notary.go`). Gateway mode verifies a WebAuthn passkey assertion against the transaction hash challenge; CLI-originated proofs additionally bind the authenticated CLI session ID and certificate fingerprint. Outbound mode verifies the same proof types against the Operator's pinned Gateway CA trust: a WebAuthn passkey assertion, or an enrolled CLI certificate signature (ECDSA P-256) over the transaction hash. No local suspended-transaction record or Gateway-issued authorization substitutes for the human proof. Read-only actions do not require L3 proof in any posture; `doctrine` and `consensus` postures audit L3 proofs when provided without gating execution.
+The human-authorization layer for mutations under `ratify` and `notary` postures (`internal/services/governance/l3_notary.go`). Gateway mode verifies a WebAuthn passkey assertion against the transaction hash challenge; CLI-originated proofs additionally bind the authenticated CLI session ID and certificate fingerprint. Outbound mode verifies the same proof types against the Operator's pinned Gateway CA trust: a WebAuthn passkey assertion, or an enrolled CLI certificate signature (ML-DSA-65) over the transaction hash. No local suspended-transaction record or Gateway-issued authorization substitutes for the human proof. Read-only actions do not require L3 proof in any posture; `doctrine` and `consensus` postures audit L3 proofs when provided without gating execution.
 
 ---
 
@@ -376,7 +376,7 @@ The three typed model tiers used by governed inference requests (`internal/model
 
 ## Mutual TLS (mTLS)
 
-Bidirectional TLS authentication enforced across all protected transport surfaces. Gateway mTLS listeners and mTLS clients require TLS 1.3, and certificates use URI Subject Alternative Names (SANs) under the `ztd.local` trust domain to authenticate workload and session identities, encrypt data in transit, bind callers to envelope claims, and enforce certificate revocation. Workload certificates authenticate communicating processes, while binary build provenance is verified separately.
+Bidirectional TLS authentication enforced across all protected transport surfaces. Gateway mTLS listeners and mTLS clients require TLS 1.3 with post-quantum-only key exchange (`MLKEM1024`, `SecP384r1MLKEM1024`, `SecP256r1MLKEM768`, `X25519MLKEM768`), and ML-DSA-65 certificates use URI Subject Alternative Names (SANs) under the `ztd.local` trust domain to authenticate workload and session identities, encrypt data in transit, bind callers to envelope claims, and enforce certificate revocation. Workload certificates authenticate communicating processes, while binary build provenance is verified separately.
 
 ---
 

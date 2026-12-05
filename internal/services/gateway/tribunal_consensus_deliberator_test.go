@@ -9,8 +9,7 @@ package gateway
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
+	"crypto/mldsa"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -30,6 +29,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	govpkg "github.com/zerotrustdata/ztd/internal/governance"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
 	"github.com/zerotrustdata/ztd/internal/services/inference/dispatch"
 	"github.com/zerotrustdata/ztd/internal/services/publicdisclosure"
@@ -185,20 +185,20 @@ type signCall struct {
 	payload     []byte
 }
 
-// fakeSigner signs with real ed25519 keys. Only members given a key by
+// fakeSigner signs with real ML-DSA-65 keys. Only members given a key by
 // newFakeSigner report HasKey and can sign.
 type fakeSigner struct {
-	keys  map[string]ed25519.PrivateKey
+	keys  map[string]*mldsa.PrivateKey
 	calls []signCall
 }
 
 func newFakeSigner(t *testing.T, memberAppIDs ...string) *fakeSigner {
 	t.Helper()
-	signer := &fakeSigner{keys: make(map[string]ed25519.PrivateKey, len(memberAppIDs))}
+	signer := &fakeSigner{keys: make(map[string]*mldsa.PrivateKey, len(memberAppIDs))}
 	for _, id := range memberAppIDs {
-		_, priv, err := ed25519.GenerateKey(rand.Reader)
+		priv, err := pqcrypto.GenerateKey()
 		if err != nil {
-			t.Fatalf("generate ed25519 key for %s: %v", id, err)
+			t.Fatalf("generate ML-DSA-65 key for %s: %v", id, err)
 		}
 		signer.keys[id] = priv
 	}
@@ -216,16 +216,16 @@ func (f *fakeSigner) Sign(memberAppID string, payload []byte) ([]byte, error) {
 	if !ok {
 		return nil, constants.ErrConsensusMemberKeyUnavailable
 	}
-	return ed25519.Sign(priv, payload), nil
+	return pqcrypto.Sign(priv, payload)
 }
 
-func (f *fakeSigner) publicKey(t *testing.T, memberAppID string) ed25519.PublicKey {
+func (f *fakeSigner) publicKey(t *testing.T, memberAppID string) *mldsa.PublicKey {
 	t.Helper()
 	priv, ok := f.keys[memberAppID]
 	if !ok {
 		t.Fatalf("no key for member %s", memberAppID)
 	}
-	return priv.Public().(ed25519.PublicKey)
+	return priv.PublicKey()
 }
 
 // fakeApplicationDeliberator stands in for the application L2 provider.
@@ -461,7 +461,7 @@ func assertVoteSignature(t *testing.T, signer *fakeSigner, hash string, vote *co
 		t.Fatalf("vote %s signature is not hex: %v", vote.GetSignerKeyId(), err)
 	}
 	pub := signer.publicKey(t, vote.GetSignerKeyId())
-	if !ed25519.Verify(pub, governance.L2VotePayload(hash, vote.GetDecision()), sig) {
+	if !pqcrypto.Verify(pub, governance.L2VotePayload(hash, vote.GetDecision()), sig) {
 		t.Fatalf("vote %s signature does not verify for decision %v", vote.GetSignerKeyId(), vote.GetDecision())
 	}
 }

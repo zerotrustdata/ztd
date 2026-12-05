@@ -11,10 +11,8 @@ package gateway_test
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -28,6 +26,7 @@ import (
 	cliconfig "github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/keystore/keystoretest"
 	"github.com/zerotrustdata/ztd/internal/services/network"
@@ -57,11 +56,11 @@ func TestDelegatedAppCannotMutateOwnerAuthority(t *testing.T) {
 				before, err := f.Service.GetSignerStore().GetTrustedSigner(t.Context(), appName)
 				require.NoError(t, err)
 				require.NotEmpty(t, before)
-				foreignKey, _, err := ed25519.GenerateKey(nil)
+				foreignKey, err := pqcrypto.GenerateKey()
 				require.NoError(t, err)
 				body, err := json.Marshal(models.TrustedSigner{
 					ID:        appName,
-					PublicKey: hex.EncodeToString(foreignKey),
+					PublicKey: pqcrypto.EncodePublicKeyHex(foreignKey.PublicKey()),
 					Enabled:   true,
 				})
 				require.NoError(t, err)

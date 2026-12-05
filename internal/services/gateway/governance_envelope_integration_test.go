@@ -11,8 +11,6 @@ package gateway_test
 
 import (
 	"bytes"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -33,6 +31,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	govtypes "github.com/zerotrustdata/ztd/internal/governance"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/network"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 	"github.com/zerotrustdata/ztd/protocol"
@@ -61,9 +60,12 @@ func seedUnprovenAppWorkload(t *testing.T, f *fixtures.GatewayFixture, delegated
 	require.NoError(t, err)
 	require.NoError(t, f.Service.GetDocStore().DocSet(ctx, string(constants.CollectionAppPolicies), unprovenAppSPIFFEID, policy))
 
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	csrDER, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: unprovenAppID}}, key)
+	csrDER, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{
+		Subject:            pkix.Name{CommonName: unprovenAppID},
+		SignatureAlgorithm: x509.MLDSA65,
+	}, key)
 	require.NoError(t, err)
 	csrPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER}))
 	var certPEM string
@@ -73,9 +75,8 @@ func seedUnprovenAppWorkload(t *testing.T, f *fixtures.GatewayFixture, delegated
 		certPEM, _, err = f.Service.GetPKI().SignCSR(csrPEM, constants.LeafTypeApp, "", unprovenAppID, "", "", "")
 	}
 	require.NoError(t, err)
-	keyDER, err := x509.MarshalECPrivateKey(key)
+	keyPEM, err := pqcrypto.MarshalPrivateKeyPEM(key)
 	require.NoError(t, err)
-	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
 	cert, err := tls.X509KeyPair([]byte(certPEM), keyPEM)
 	require.NoError(t, err)
 	leaf, err := x509.ParseCertificate(cert.Certificate[0])

@@ -10,7 +10,7 @@
 package pubsub
 
 import (
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
@@ -36,6 +36,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	govpkg "github.com/zerotrustdata/ztd/internal/governance"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	runtimefs "github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
 	"github.com/zerotrustdata/ztd/internal/services/inference"
@@ -413,8 +414,9 @@ func TestLlamaCppMaintenanceService_GovernedStageExecutesThroughL4AndL5(t *testi
 	env.cfg.OperatorID = "operator-llamacpp-stage"
 	logger := testutil.NewTestLogger()
 	eventsStore := storagetest.NewTestEventsStore(t, stageTestSession)
-	pub, priv, err := ed25519.GenerateKey(nil)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	pub := priv.PublicKey()
 	results := &mockResultsPublisher{}
 	client := pubsubtest.NewMockOperatorPubSubClient()
 
@@ -427,7 +429,7 @@ func TestLlamaCppMaintenanceService_GovernedStageExecutesThroughL4AndL5(t *testi
 		ActuatorSigningKey: priv,
 		ActuatorKeyID:      "test-key",
 		AuditorSigningKey:  priv,
-		AuditorKeyID:       hex.EncodeToString(pub),
+		AuditorKeyID:       pqcrypto.KeyID(pub),
 		InferenceProvider:  env.provider,
 		LlamaCppServer:     env.server,
 		ModelStageSource:   ModelStageSource{Origin: env.hub.hub.URL, RootCAs: env.hub.roots},
@@ -438,7 +440,7 @@ func TestLlamaCppMaintenanceService_GovernedStageExecutesThroughL4AndL5(t *testi
 			StateRootProvider: testutil.NewMockStateRootProvider("test-state-root"),
 			TransactionAudit:  &testutil.MockTransactionAudit{},
 			L3Notary:          &testutil.ConfigurableMockL3Notary{ShouldPass: true},
-			SignerStore:       &governance.FailClosedSignerStore{Signers: map[string]ed25519.PublicKey{"test-key": pub}},
+			SignerStore:       &governance.FailClosedSignerStore{Signers: map[string]*mldsa.PublicKey{"test-key": pub}},
 			Doctrine:          governance.NewL1Doctrine(),
 		},
 	})

@@ -9,15 +9,14 @@ package governance
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
-	"encoding/hex"
+	"crypto/mldsa"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	commonv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/common/v1"
 )
 
@@ -27,20 +26,22 @@ import (
 // approvals only.
 func TestVerifyL2Quorum(t *testing.T) {
 	const txHash = "tx-hash"
-	keys := map[string]ed25519.PrivateKey{}
-	trusted := map[string]ed25519.PublicKey{}
+	keys := map[string]*mldsa.PrivateKey{}
+	trusted := map[string]*mldsa.PublicKey{}
 	for _, id := range []string{"m1", "m2", "m3", "outsider"} {
-		pub, priv, err := ed25519.GenerateKey(rand.Reader)
+		priv, err := pqcrypto.GenerateKey()
 		require.NoError(t, err)
 		keys[id] = priv
 		if id != "m3" {
-			trusted[id] = pub
+			trusted[id] = priv.PublicKey()
 		}
 	}
 	vote := func(id, hash string, decision bool) *commonv1.L2Vote {
+		sigHex, err := pqcrypto.SignHex(keys[id], L2VotePayload(hash, decision))
+		require.NoError(t, err)
 		return &commonv1.L2Vote{
 			SignerKeyId:        id,
-			ConsensusSignature: hex.EncodeToString(ed25519.Sign(keys[id], L2VotePayload(hash, decision))),
+			ConsensusSignature: sigHex,
 			Decision:           decision,
 		}
 	}

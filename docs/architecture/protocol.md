@@ -35,7 +35,7 @@ do_not_use_for:
 
 ## Purpose
 
-Documents the wire contracts, serialization specifications, code generation pipelines, and verification mechanisms of the ztd protocol library. The protocol library establishes the canonical wire contract for all governed transactions entering the platform through a ztd ingress. It provides Protobuf schemas and compiled bindings for Go and TypeScript, authoritative JSON constant registries, JSON Schema model definitions, SPIFFE workload identity helpers (`protocol/workload_identity.go`), and conformance vectors. Receipt canonicalization, Ed25519 receipt verification, and envelope transaction hashing are implemented in `internal/services/governance` and `internal/governance` and pinned by those vectors.
+Documents the wire contracts, serialization specifications, code generation pipelines, and verification mechanisms of the ztd protocol library. The protocol library establishes the canonical wire contract for all governed transactions entering the platform through a ztd ingress. It provides Protobuf schemas and compiled bindings for Go and TypeScript, authoritative JSON constant registries, JSON Schema model definitions, SPIFFE workload identity helpers (`protocol/workload_identity.go`), and conformance vectors. Receipt canonicalization, ML-DSA-65 receipt verification, and envelope transaction hashing are implemented in `internal/services/governance` and `internal/governance` and pinned by those vectors.
 
 ## Quick index
 
@@ -93,7 +93,7 @@ Ids are stable. Append the next free number within each group; do not renumber.
 | ID | Rule |
 | --- | --- |
 | INV-PROT-CANON-01 | Canonical serialization MUST be deterministic and pinned by the vectors in `protocol/vectors/` that Go tests consume. `EventReceipt` canonical form is deterministic UTF-8 JSON (`CanonicalizeEventReceipt`). `ReceiptPersistenceAttestation` canonical form is a binary length-prefixed encoding (`CanonicalizeReceiptPersistenceAttestation`), not JSON. Compliance and evaluation protobuf messages use canonical protojson (`MarshalCanonical` and `UnmarshalCanonical`). |
-| INV-PROT-CANON-02 | Ed25519 receipt verification in `internal/services/governance` MUST verify against the exact canonical bytes of each object: `VerifyEventReceiptSignature` verifies the bytes produced by `CanonicalizeEventReceipt`, and `VerifyReceiptPersistenceAttestation` verifies the bytes produced by `CanonicalizeReceiptPersistenceAttestation`. Both take an `ed25519.PublicKey`. |
+| INV-PROT-CANON-02 | ML-DSA-65 receipt verification in `internal/services/governance` MUST verify against the exact canonical bytes of each object: `VerifyEventReceiptSignature` verifies the bytes produced by `CanonicalizeEventReceipt`, and `VerifyReceiptPersistenceAttestation` verifies the bytes produced by `CanonicalizeReceiptPersistenceAttestation`. Both take a `*mldsa.PublicKey`. |
 | INV-PROT-CANON-03 | Vectors in `protocol/vectors/` and `protocol/conformance/` that Go tests consume MUST pass those tests (`./ztd test unit --pkg ./protocol` and `./ztd test unit --pkg ./internal/governance --run TestHashParity`) before any release tag is cut. |
 
 ## Owned surfaces
@@ -150,8 +150,8 @@ To allow cross-platform cryptographic signing and verification, ztd enforces str
    - `IngressRefusalCode` and `IngressRefusal` (`code`, `error`, `consensus_inferences`) are the pre-envelope refusal body, and JSON-RPC `error.data` on MCP and A2A. A refusal carries no receipt.
    - `GovernedDispatchResult` (`transaction_id`, `event_type`, `action_type`, `result_payload`, `inference_result`, `receipt`, `consensus_inferences`, `request_envelope`) is the HTTP 200 body of governed dispatch. `request_envelope` preserves the original admitted intent; its canonical transaction hash lets offline consumers bind the signed receipt to the exact request payload.
    - `InferenceDispatchFailure` (`error`, `code`, `receipt`, `observation_receipts`) is the failure body of `POST /api/v1/inference/dispatch`. `receipt` is present only when dispatch reached the executing Operator and that Operator signed a `FAILED` receipt (a governance rejection, or a failed execution whose commitment the Operator's ledger holds). `observation_receipts` carries the verified signed observer receipts for the attempt in dispatch order.
-   - `VerifyEventReceiptSignature` verifies an Ed25519 signature over these exact canonical bytes.
-   - `VerifyReceiptPersistenceAttestation` verifies an Ed25519 signature over the `CanonicalizeReceiptPersistenceAttestation` bytes.
+   - `VerifyEventReceiptSignature` verifies an ML-DSA-65 signature over these exact canonical bytes.
+   - `VerifyReceiptPersistenceAttestation` verifies an ML-DSA-65 signature over the `CanonicalizeReceiptPersistenceAttestation` bytes.
 2. **Evaluation Protojson Canonicalization**:
    - Evaluation messages use `MarshalCanonical` and `UnmarshalCanonical` (`protocol/proto/ztd/eval/v1/canonical.go`).
    - Uses protobuf field names through protojson, compacts whitespace, and omits proto3 zero-value scalar fields.
@@ -226,12 +226,12 @@ All first-party components adhere strictly to the root `VERSION` file:
 - **Emitting raw binary protobuf over HTTP/SSE**: Sending binary bytes instead of canonical protojson across public or browser endpoints (`INV-PROT-SCHEMA-02`).
 - **Manual version bumping in packages**: Editing package version fields by hand instead of running `make version-sync` (`INV-PROT-VER-01`).
 - **Altering canonical hashing without vectors**: Modifying envelope hash algorithms without updating and verifying `protocol/conformance/` vectors.
-- **Using non-canonical JSON for signatures**: Computing Ed25519 signatures over raw or non-deterministic JSON instead of the canonical bytes from `CanonicalizeEventReceipt` or `CanonicalizeReceiptPersistenceAttestation` (`INV-PROT-CANON-02`).
+- **Using non-canonical JSON for signatures**: Computing ML-DSA-65 signatures over raw or non-deterministic JSON instead of the canonical bytes from `CanonicalizeEventReceipt` or `CanonicalizeReceiptPersistenceAttestation` (`INV-PROT-CANON-02`).
 
 ## Links out
 
 - [Governance Architecture](governance.md): Five-layer governance verification pipeline (L1-L5), postures, and envelope structures.
-- [Consensus Architecture](consensus.md): L2 multi-member Ed25519 signature policies and deliberation.
+- [Consensus Architecture](consensus.md): L2 multi-member ML-DSA-65 signature policies and deliberation.
 - [Network Architecture](network.md): Platform PKI, TLS/mTLS, SPIFFE identity SAN issuance, and port topology.
 - [Gateway Architecture](gateway.md): Gateway ingress routing, policy decision points, and dispatch mechanics.
 - [Operator Architecture](operator.md): Operator runtime, local execution, and L4/L5 verification.

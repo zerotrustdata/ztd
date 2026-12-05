@@ -10,8 +10,7 @@ package gateway
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"encoding/hex"
+	"crypto/mldsa"
 	"log/slog"
 	"strings"
 	"testing"
@@ -23,6 +22,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
 	commonv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/common/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
@@ -33,12 +33,14 @@ import (
 // signTestReceipt signs an EventReceipt's canonical form and attaches a
 // signed ReceiptPersistenceAttestation, mirroring L5Actuator.signReceipt and
 // signReceiptPersistenceAttestation.
-func signTestReceipt(t *testing.T, receipt *operatorv1.EventReceipt, signerPriv ed25519.PrivateKey, keyID string) {
+func signTestReceipt(t *testing.T, receipt *operatorv1.EventReceipt, signerPriv *mldsa.PrivateKey, keyID string) {
 	t.Helper()
 	receipt.SignerKeyId = keyID
 	canonical, err := governance.CanonicalizeEventReceipt(receipt)
 	require.NoError(t, err)
-	receipt.Signature = hex.EncodeToString(ed25519.Sign(signerPriv, canonical))
+	sigHex, err := pqcrypto.SignHex(signerPriv, canonical)
+	require.NoError(t, err)
+	receipt.Signature = sigHex
 
 	attestation := &operatorv1.ReceiptPersistenceAttestation{
 		TransactionId:          receipt.TransactionId,
@@ -49,7 +51,9 @@ func signTestReceipt(t *testing.T, receipt *operatorv1.EventReceipt, signerPriv 
 	}
 	attestationPayload, err := governance.CanonicalizeReceiptPersistenceAttestation(attestation)
 	require.NoError(t, err)
-	attestation.Signature = hex.EncodeToString(ed25519.Sign(signerPriv, attestationPayload))
+	attSigHex, err := pqcrypto.SignHex(signerPriv, attestationPayload)
+	require.NoError(t, err)
+	attestation.Signature = attSigHex
 	receipt.FinalPersistenceAttestation = attestation
 }
 
@@ -101,8 +105,9 @@ func newInferenceDispatchService(t *testing.T, signerStore ReceiptSignerResolver
 // --- verifyInferenceCompletion table-driven tests ---
 
 func TestVerifyInferenceCompletion(t *testing.T) {
-	pub, priv, err := ed25519.GenerateKey(nil)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	pub := priv.PublicKey()
 	keyID := "actuator-key-1"
 
 	const txID = "tx-inference-001"
@@ -143,7 +148,7 @@ func TestVerifyInferenceCompletion(t *testing.T) {
 	}
 
 	t.Run("success returns verified receipt and result", func(t *testing.T) {
-		svc := newInferenceDispatchService(t, &stubSignerStore{keys: map[string]ed25519.PublicKey{keyID: pub}})
+		svc := newInferenceDispatchService(t, &stubSignerStore{keys: map[string]*mldsa.PublicKey{keyID: pub}})
 		result := inferenceTestResult(t)
 		receipt := completedReceipt(t, result)
 		resultEnv := resultEnvelopeFor(t, &operatorv1.InferenceCompletion{Receipt: receipt, Result: result})
@@ -162,7 +167,7 @@ func TestVerifyInferenceCompletion(t *testing.T) {
 	})
 
 	t.Run("malformed payload fails closed", func(t *testing.T) {
-		svc := newInferenceDispatchService(t, &stubSignerStore{keys: map[string]ed25519.PublicKey{keyID: pub}})
+		svc := newInferenceDispatchService(t, &stubSignerStore{keys: map[string]*mldsa.PublicKey{keyID: pub}})
 		resultEnv := &commonv1.GovernanceEnvelope{Id: txID, Payload: []byte{0xff, 0xff, 0xff, 0xff}}
 
 		_, err := svc.verifyInferenceCompletion(context.Background(), cmdEnv, resultEnv)
@@ -171,7 +176,7 @@ func TestVerifyInferenceCompletion(t *testing.T) {
 	})
 
 	t.Run("missing receipt fails closed", func(t *testing.T) {
-		svc := newInferenceDispatchService(t, &stubSignerStore{keys: map[string]ed25519.PublicKey{keyID: pub}})
+		svc := newInferenceDispatchService(t, &stubSignerStore{keys: map[string]*mldsa.PublicKey{keyID: pub}})
 		resultEnv := resultEnvelopeFor(t, &operatorv1.InferenceCompletion{Result: inferenceTestResult(t)})
 
 		_, err := svc.verifyInferenceCompletion(context.Background(), cmdEnv, resultEnv)
@@ -180,7 +185,7 @@ func TestVerifyInferenceCompletion(t *testing.T) {
 	})
 
 	t.Run("receipt transaction identity mismatch fails closed", func(t *testing.T) {
-		svc := newInferenceDispatchService(t, &stubSignerStore{keys: map[string]ed25519.PublicKey{keyID: pub}})
+		svc := newInferenceDispatchService(t, &stubSignerStore{keys: map[string]*mldsa.PublicKey{keyID: pub}})
 		result := inferenceTestResult(t)
 		receipt := completedReceipt(t, result)
 		receipt.TransactionId = "tx-other"
@@ -204,7 +209,7 @@ func TestVerifyInferenceCompletion(t *testing.T) {
 	})
 
 	t.Run("unknown signer key id fails closed", func(t *testing.T) {
-		svc := newInferenceDispatchService(t, &stubSignerStore{keys: map[string]ed25519.PublicKey{keyID: pub}})
+		svc := newInferenceDispatchService(t, &stubSignerStore{keys: map[string]*mldsa.PublicKey{keyID: pub}})
 		result := inferenceTestResult(t)
 		receipt := completedReceipt(t, result)
 		receipt.SignerKeyId = "unregistered-key"
@@ -228,8 +233,8 @@ func TestVerifyInferenceCompletion(t *testing.T) {
 	})
 
 	t.Run("receipt signature from wrong key fails closed", func(t *testing.T) {
-		svc := newInferenceDispatchService(t, &stubSignerStore{keys: map[string]ed25519.PublicKey{keyID: pub}})
-		_, otherPriv, err := ed25519.GenerateKey(nil)
+		svc := newInferenceDispatchService(t, &stubSignerStore{keys: map[string]*mldsa.PublicKey{keyID: pub}})
+		otherPriv, err := pqcrypto.GenerateKey()
 		require.NoError(t, err)
 		result := inferenceTestResult(t)
 		receipt := completedReceipt(t, result)
@@ -242,7 +247,7 @@ func TestVerifyInferenceCompletion(t *testing.T) {
 	})
 
 	t.Run("missing persistence attestation fails closed", func(t *testing.T) {
-		svc := newInferenceDispatchService(t, &stubSignerStore{keys: map[string]ed25519.PublicKey{keyID: pub}})
+		svc := newInferenceDispatchService(t, &stubSignerStore{keys: map[string]*mldsa.PublicKey{keyID: pub}})
 		result := inferenceTestResult(t)
 		receipt := completedReceipt(t, result)
 		receipt.FinalPersistenceAttestation = nil
@@ -254,7 +259,7 @@ func TestVerifyInferenceCompletion(t *testing.T) {
 	})
 
 	t.Run("failed receipt terminates as typed failure", func(t *testing.T) {
-		svc := newInferenceDispatchService(t, &stubSignerStore{keys: map[string]ed25519.PublicKey{keyID: pub}})
+		svc := newInferenceDispatchService(t, &stubSignerStore{keys: map[string]*mldsa.PublicKey{keyID: pub}})
 		receipt := &operatorv1.EventReceipt{
 			TransactionId:    txID,
 			TransactionHash:  txHash,
@@ -275,7 +280,7 @@ func TestVerifyInferenceCompletion(t *testing.T) {
 	})
 
 	t.Run("completed receipt without result fails closed", func(t *testing.T) {
-		svc := newInferenceDispatchService(t, &stubSignerStore{keys: map[string]ed25519.PublicKey{keyID: pub}})
+		svc := newInferenceDispatchService(t, &stubSignerStore{keys: map[string]*mldsa.PublicKey{keyID: pub}})
 		receipt := &operatorv1.EventReceipt{
 			TransactionId:    txID,
 			TransactionHash:  txHash,
@@ -292,7 +297,7 @@ func TestVerifyInferenceCompletion(t *testing.T) {
 	})
 
 	t.Run("result part substitution after digest fails closed", func(t *testing.T) {
-		svc := newInferenceDispatchService(t, &stubSignerStore{keys: map[string]ed25519.PublicKey{keyID: pub}})
+		svc := newInferenceDispatchService(t, &stubSignerStore{keys: map[string]*mldsa.PublicKey{keyID: pub}})
 		result := inferenceTestResult(t)
 		receipt := completedReceipt(t, result)
 		// Substitute the text after the digest was computed: the recomputed
@@ -306,7 +311,7 @@ func TestVerifyInferenceCompletion(t *testing.T) {
 	})
 
 	t.Run("receipt summary substitution fails closed", func(t *testing.T) {
-		svc := newInferenceDispatchService(t, &stubSignerStore{keys: map[string]ed25519.PublicKey{keyID: pub}})
+		svc := newInferenceDispatchService(t, &stubSignerStore{keys: map[string]*mldsa.PublicKey{keyID: pub}})
 		result := inferenceTestResult(t)
 		receipt := completedReceipt(t, result)
 		receipt.ResultSummary = "truncated text summary"
@@ -325,8 +330,9 @@ func TestVerifyInferenceCompletion(t *testing.T) {
 // governance rejections, client faults, and provider failures without
 // string-matching the receipt summary.
 func TestVerifyInferenceCompletion_FailureCodeMapping(t *testing.T) {
-	pub, priv, err := ed25519.GenerateKey(nil)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	pub := priv.PublicKey()
 	keyID := "actuator-key-1"
 
 	const txID = "tx-inference-001"
@@ -382,7 +388,7 @@ func TestVerifyInferenceCompletion_FailureCodeMapping(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			svc := newInferenceDispatchService(t, &stubSignerStore{keys: map[string]ed25519.PublicKey{keyID: pub}})
+			svc := newInferenceDispatchService(t, &stubSignerStore{keys: map[string]*mldsa.PublicKey{keyID: pub}})
 			receipt := failedReceiptWithCode(t, tt.code)
 			payload, err := proto.Marshal(&operatorv1.InferenceCompletion{Receipt: receipt})
 			require.NoError(t, err)

@@ -24,7 +24,7 @@ import (
 var doctrineRecordGzip []byte
 
 // doctrineRecordSHA256 is the hex sha256 of the decompressed canonical record.
-const doctrineRecordSHA256 = "1091115366eeec850959c8ec2900714d3137f68e352ae5d66a9fcc58927ff23a"
+const doctrineRecordSHA256 = "0937e1dbd114a8319d552dbca02e669ea61298b3e898dc8c717cde68aea988dd"
 
 // embeddedDoctrineRecordGzip is the gzip -9 of the canonical record bytes of the
 // embedded-only doctrine run, exactly as the live run sealed them.
@@ -33,7 +33,7 @@ const doctrineRecordSHA256 = "1091115366eeec850959c8ec2900714d3137f68e352ae5d66a
 var embeddedDoctrineRecordGzip []byte
 
 // embeddedDoctrineRecordSHA256 is the hex sha256 of the decompressed embedded-only record.
-const embeddedDoctrineRecordSHA256 = "8b65b90be2f9dfdf4c0d1b22bcac64a6ea2f71500f1bbbe000d48f7f0879eec0"
+const embeddedDoctrineRecordSHA256 = "93d46b4f79813faf396f942d0604b7c0ca83f924a7d2a1cb7fb7fece0b08397c"
 
 // DoctrineRecord returns the pinned canonical record bytes and the hex sha256 that
 // their digest sidecar holds. The decompressed bytes are pinned against

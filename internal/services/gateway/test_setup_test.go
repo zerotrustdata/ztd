@@ -10,6 +10,7 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"log/slog"
 	"testing"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/response"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/gateway/embedded"
@@ -90,10 +92,22 @@ func newTestScrubber(t *testing.T, db *CanonicalDBService) *scrubbing.ScrubbingS
 	return scrubber
 }
 
-// testActuatorPublicKeyHex is a well-formed hex Ed25519 Actuator public key for
-// Operator enrollment payloads; issuance binds it and rejects a missing key.
-const testActuatorPublicKeyHex = "abababababababababababababababababababababababababababababababab"
-const testAuditorPublicKeyHex = "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+// testActuatorPublicKeyHex and testAuditorPublicKeyHex are well-formed hex
+// ML-DSA-65 public keys for Operator enrollment payloads; issuance binds them
+// and rejects missing or malformed keys.
+var (
+	testActuatorPublicKeyHex, testActuatorKeyID = mustDeterministicMLDSATestKey(0xab)
+	testAuditorPublicKeyHex, testAuditorKeyID   = mustDeterministicMLDSATestKey(0xcd)
+)
+
+func mustDeterministicMLDSATestKey(seedByte byte) (pubHex, keyID string) {
+	priv, err := pqcrypto.NewPrivateKeyFromSeed(bytes.Repeat([]byte{seedByte}, pqcrypto.SeedSize))
+	if err != nil {
+		panic(err)
+	}
+	pub := priv.PublicKey()
+	return pqcrypto.EncodePublicKeyHex(pub), pqcrypto.KeyID(pub)
+}
 
 // openTestDB wraps OpenCanonicalDBService for tests, creating a keystore
 // with an in-memory keyring so callers don't need to manage a keystore.

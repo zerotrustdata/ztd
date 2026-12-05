@@ -11,8 +11,6 @@ package gateway
 
 import (
 	"bytes"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -30,6 +28,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/marshaler"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 )
 
 // loadEmbeddedOperatorDoc fetches and unmarshals the embedded-operator
@@ -47,13 +46,14 @@ func loadEmbeddedOperatorDoc(t *testing.T, docStore *DocumentStoreService) *oper
 func TestBootstrapFlow(t *testing.T) {
 	h, _, infra := setupTestHTTPHandler(t)
 
-	cliPriv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	cliPriv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	cliCsrTemplate := x509.CertificateRequest{
 		Subject: pkix.Name{
 			CommonName:   "ztd-cli-test",
 			Organization: []string{"ztd"},
 		},
+		SignatureAlgorithm: x509.MLDSA65,
 	}
 	cliCsrBytes, err := x509.CreateCertificateRequest(rand.Reader, &cliCsrTemplate, cliPriv)
 	require.NoError(t, err)

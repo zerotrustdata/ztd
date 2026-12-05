@@ -10,15 +10,12 @@ package auth
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/ed25519"
-	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"math/big"
@@ -34,6 +31,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	commonv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/common/v1"
 	"google.golang.org/protobuf/proto"
@@ -43,7 +41,7 @@ import (
 func generateTestCertificateWithSPIFFE(t *testing.T, agentName string, notAfter time.Time) (certPEM string, keyPEM string) {
 	t.Helper()
 
-	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	privateKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 
 	serialNumber, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
@@ -69,9 +67,10 @@ func generateTestCertificateWithSPIFFE(t *testing.T, agentName string, notAfter 
 		},
 		URIs:                  []*url.URL{uri},
 		BasicConstraintsValid: true,
+		SignatureAlgorithm:    x509.MLDSA65,
 	}
 
-	certBytes, err := x509.CreateCertificate(rand.Reader, &template, &template, &privateKey.PublicKey, privateKey)
+	certBytes, err := x509.CreateCertificate(rand.Reader, &template, &template, privateKey.PublicKey(), privateKey)
 	require.NoError(t, err)
 
 	certPEM = string(pem.EncodeToMemory(&pem.Block{
@@ -79,22 +78,17 @@ func generateTestCertificateWithSPIFFE(t *testing.T, agentName string, notAfter 
 		Bytes: certBytes,
 	}))
 
-	keyBytes, err := x509.MarshalECPrivateKey(privateKey)
+	keyPEMBytes, err := pqcrypto.MarshalPrivateKeyPEM(privateKey)
 	require.NoError(t, err)
 
-	keyPEM = string(pem.EncodeToMemory(&pem.Block{
-		Type:  "EC PRIVATE KEY",
-		Bytes: keyBytes,
-	}))
-
-	return certPEM, keyPEM
+	return certPEM, string(keyPEMBytes)
 }
 
 // writeTestCLICert generates a self-signed CLI cert and writes it to cfg.CLICertFile()/CLIKeyFile().
 func writeTestCLICert(t *testing.T, fileSvc fs.RuntimeFileService, cfg *config.Config) {
 	t.Helper()
 
-	privKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
@@ -108,14 +102,14 @@ func writeTestCLICert(t *testing.T, fileSvc fs.RuntimeFileService, cfg *config.C
 		KeyUsage:              x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
 		BasicConstraintsValid: true,
+		SignatureAlgorithm:    x509.MLDSA65,
 	}
-	certDER, err := x509.CreateCertificate(rand.Reader, &template, &template, &privKey.PublicKey, privKey)
+	certDER, err := x509.CreateCertificate(rand.Reader, &template, &template, privKey.PublicKey(), privKey)
 	require.NoError(t, err)
 
 	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER})
-	keyDER, err := x509.MarshalECPrivateKey(privKey)
+	keyPEM, err := pqcrypto.MarshalPrivateKeyPEM(privKey)
 	require.NoError(t, err)
-	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
 
 	certRel, err := fileSvc.RelFromAbs(cfg.CLICertFile())
 	require.NoError(t, err)
@@ -254,9 +248,8 @@ func TestAppPlatformEnrollmentClient_SigningIdentitySurvivesResume(t *testing.T)
 			require.NoError(t, json.NewDecoder(r.Body).Decode(&completion))
 			publicKey, err := submitted.App.SigningKey()
 			require.NoError(t, err)
-			require.Len(t, publicKey, ed25519.PublicKeySize)
-			fingerprint := sha256.Sum256(publicKey)
-			require.Equal(t, hex.EncodeToString(fingerprint[:]), approved.Fingerprints.SigningKey)
+			require.Equal(t, pqcrypto.Parameters(), publicKey.Parameters())
+			require.Equal(t, pqcrypto.KeyID(publicKey), approved.Fingerprints.SigningKey)
 			transcript, err := proto.MarshalOptions{Deterministic: true}.Marshal(&commonv1.PlatformEnrollmentCompletionTranscript{
 				ProtocolVersion: constants.PlatformEnrollmentProtocolVersion,
 				RequestId:       approved.RequestID, TokenHash: submitted.TokenHash,
@@ -268,13 +261,13 @@ func TestAppPlatformEnrollmentClient_SigningIdentitySurvivesResume(t *testing.T)
 			digest := sha256.Sum256(transcript)
 			signature, err := base64.RawURLEncoding.DecodeString(completion.Proofs.SigningKey)
 			require.NoError(t, err)
-			require.True(t, ed25519.Verify(publicKey, digest[:], signature))
+			require.True(t, pqcrypto.Verify(publicKey, digest[:], signature))
 			block, _ := pem.Decode([]byte(submitted.App.CSRPEM))
 			csr, err := x509.ParseCertificateRequest(block.Bytes)
 			require.NoError(t, err)
 			transportProof, err := base64.RawURLEncoding.DecodeString(completion.Proofs.App)
 			require.NoError(t, err)
-			require.True(t, ecdsa.VerifyASN1(csr.PublicKey.(*ecdsa.PublicKey), digest[:], transportProof))
+			require.True(t, pqcrypto.Verify(csr.PublicKey.(*mldsa.PublicKey), digest[:], transportProof))
 			if completeCalls == 1 {
 				return nil, constants.ErrInternal
 			}
@@ -295,7 +288,7 @@ func TestAppPlatformEnrollmentClient_SigningIdentitySurvivesResume(t *testing.T)
 	require.ErrorIs(t, err, constants.ErrInternal)
 	pending, err := client.loadPendingState(client.pendingStatePath())
 	require.NoError(t, err)
-	require.Len(t, pending.SigningSeed, ed25519.SeedSize)
+	require.Len(t, pending.SigningSeed, pqcrypto.SeedSize)
 	sealed, err := fileSvc.ReadFile(t.Context(), client.pendingStatePath())
 	require.NoError(t, err)
 	require.NotContains(t, string(sealed), base64.StdEncoding.EncodeToString(pending.SigningSeed))
@@ -308,7 +301,7 @@ func TestAppPlatformEnrollmentClient_SigningIdentitySurvivesResume(t *testing.T)
 	require.Equal(t, 1, createCalls)
 	key, err := LoadAppSigningKey(t.Context(), fileSvc, cfg, "reviewer")
 	require.NoError(t, err)
-	require.Equal(t, submitted.App.SigningPublicKey, hex.EncodeToString(key.Public().(ed25519.PublicKey)))
+	require.Equal(t, submitted.App.SigningPublicKey, pqcrypto.EncodePublicKeyHex(key.PublicKey()))
 	pending, err = client.loadPendingState(client.pendingStatePath())
 	require.NoError(t, err)
 	require.Nil(t, pending)
@@ -335,7 +328,7 @@ func TestLoadAppSigningKey_RejectsPlaintextAndMalformedSeed(t *testing.T) {
 	fileSvc, cfg := newAuthTestEnv(t)
 	rel, err := fileSvc.RelFromAbs(cfg.AppSigningKeyFile("reviewer"))
 	require.NoError(t, err)
-	require.NoError(t, fileSvc.WriteFile(t.Context(), rel, bytes.Repeat([]byte{1}, ed25519.SeedSize), constants.PermFilePrivate))
+	require.NoError(t, fileSvc.WriteFile(t.Context(), rel, bytes.Repeat([]byte{1}, pqcrypto.SeedSize), constants.PermFilePrivate))
 	_, err = LoadAppSigningKey(t.Context(), fileSvc, cfg, "reviewer")
 	require.ErrorIs(t, err, constants.ErrIdentityFileUnseal)
 	require.NoError(t, sealIdentityFile(t.Context(), fileSvc, cfg, rel, []byte{1, 2, 3}))

@@ -11,8 +11,7 @@ package pubsub
 
 import (
 	"context"
-	"crypto/ed25519"
-	"encoding/hex"
+	"crypto/mldsa"
 	"fmt"
 	"sync/atomic"
 	"testing"
@@ -28,6 +27,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	govpkg "github.com/zerotrustdata/ztd/internal/governance"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
 	"github.com/zerotrustdata/ztd/internal/services/governance/governancetest"
 	"github.com/zerotrustdata/ztd/internal/services/inference"
@@ -116,10 +116,11 @@ func newInferenceIntegrationFixture(t *testing.T) (*OperatorPubSubService, *stub
 	inferenceHandler, err := inference.NewInferenceExecutionHandler(backend, cfg, scrubbingSvc, logger)
 	require.NoError(t, err)
 
-	pubKey, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	pubKey := privKey.PublicKey()
 	signerStore := &governance.FailClosedSignerStore{
-		Signers: map[string]ed25519.PublicKey{"test-key": pubKey},
+		Signers: map[string]*mldsa.PublicKey{"test-key": pubKey},
 	}
 
 	results := &mockResultsPublisher{}
@@ -134,7 +135,7 @@ func newInferenceIntegrationFixture(t *testing.T) (*OperatorPubSubService, *stub
 		ActuatorSigningKey: privKey,
 		ActuatorKeyID:      "test-key",
 		AuditorSigningKey:  privKey,
-		AuditorKeyID:       hex.EncodeToString(pubKey),
+		AuditorKeyID:       pqcrypto.KeyID(pubKey),
 		Scrubbing:          scrubbingSvc,
 		Inference:          inferenceHandler,
 		EventsStore:        eventsStore,
@@ -306,10 +307,11 @@ func TestInferenceDispatch_ProcessEnvelope_NilInferenceHandler_FailsClosed(t *te
 	// The Operator's session start creates its audit session row; the envelopes below are recorded against it.
 	eventsStore := storagetest.NewTestEventsStore(t, inferenceIntegrationSessionID)
 
-	pubKey, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	pubKey := privKey.PublicKey()
 	signerStore := &governance.FailClosedSignerStore{
-		Signers: map[string]ed25519.PublicKey{"test-key": pubKey},
+		Signers: map[string]*mldsa.PublicKey{"test-key": pubKey},
 	}
 
 	svc, err := NewOperatorPubSubService(withTestDeps(t, CommandServiceConfig{
@@ -321,7 +323,7 @@ func TestInferenceDispatch_ProcessEnvelope_NilInferenceHandler_FailsClosed(t *te
 		ActuatorSigningKey: privKey,
 		ActuatorKeyID:      "test-key",
 		AuditorSigningKey:  privKey,
-		AuditorKeyID:       hex.EncodeToString(pubKey),
+		AuditorKeyID:       pqcrypto.KeyID(pubKey),
 		Scrubbing:          mustNewScrubbingSvc(t, logger),
 		EventsStore:        eventsStore,
 	}), OutboundModeDeps{

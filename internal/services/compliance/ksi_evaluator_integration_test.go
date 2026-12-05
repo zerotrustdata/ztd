@@ -11,7 +11,7 @@ package compliance
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -26,6 +26,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
 	"github.com/zerotrustdata/ztd/internal/services/sqliteutil"
@@ -58,7 +59,7 @@ type integrationEvaluatorFixture struct {
 	ledger      *storage.GitLedgerService
 	commitments *storage.CommitmentLedger
 	history     *KSIHistoryStore
-	receiptKey  ed25519.PrivateKey
+	receiptKey  *mldsa.PrivateKey
 	fileSvc     fs.RuntimeFileService
 	tempDir     string
 }
@@ -71,10 +72,10 @@ func newIntegrationEvaluatorFixture(t *testing.T) *integrationEvaluatorFixture {
 	tempDir := testutil.OperatorDir(t)
 	fileSvc := storagetest.NewTestFileSvc(t, tempDir)
 
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	vaultDir := filepath.Join(tempDir, "vault")
-	testVault := storagetest.CreateTestVault(t, vaultDir, privKey)
+	testVault := storagetest.CreateTestVault(t, vaultDir, privKey.Bytes())
 
 	logger := testutil.NewTestLogger()
 
@@ -107,8 +108,8 @@ func newIntegrationEvaluatorFixture(t *testing.T) *integrationEvaluatorFixture {
 
 	return &integrationEvaluatorFixture{
 		deps: EvaluatorDeps{
-			AuditorTrust:  governance.NewPinnedSignerSource(privKey.Public().(ed25519.PublicKey)),
-			ActuatorTrust: governance.NewPinnedSignerSource(privKey.Public().(ed25519.PublicKey)),
+			AuditorTrust:  governance.NewPinnedSignerSource(privKey.PublicKey()),
+			ActuatorTrust: governance.NewPinnedSignerSource(privKey.PublicKey()),
 			Audit:         eventsStore,
 			Ledger:        ledger,
 			Commitments:   commitments,
@@ -142,15 +143,17 @@ func (f *integrationEvaluatorFixture) seedEvidence(t *testing.T) {
 	require.NoError(t, err)
 	require.Positive(t, eventID)
 
-	signerKeyID := hex.EncodeToString(f.receiptKey.Public().(ed25519.PublicKey))
+	signerKeyID := pqcrypto.KeyID(f.receiptKey.PublicKey())
 	receipt := &operatorv1.EventReceipt{TransactionId: integrationTxID, TransactionHash: "tx-hash-1", StateRootBefore: "state-before", StateRootAfter: "state-after", Status: operatorv1.ExecutionStatus_EXECUTION_STATUS_COMPLETED, ExecutedAtUnixMs: now.UnixMilli(), SignerKeyId: signerKeyID}
 	payload, err := governance.CanonicalizeEventReceipt(receipt)
 	require.NoError(t, err)
-	receipt.Signature = hex.EncodeToString(ed25519.Sign(f.receiptKey, payload))
+	receipt.Signature, err = pqcrypto.SignHex(f.receiptKey, payload)
+	require.NoError(t, err)
 	attestation := &operatorv1.ReceiptPersistenceAttestation{TransactionId: integrationTxID, ReceiptSignatureDigest: governance.SignatureDigest([]string{receipt.Signature}), PersistedAtUnixMs: now.Add(time.Millisecond).UnixMilli(), AuditRecordId: integrationTxID, SignerKeyId: signerKeyID}
 	payload, err = governance.CanonicalizeReceiptPersistenceAttestation(attestation)
 	require.NoError(t, err)
-	attestation.Signature = hex.EncodeToString(ed25519.Sign(f.receiptKey, payload))
+	attestation.Signature, err = pqcrypto.SignHex(f.receiptKey, payload)
+	require.NoError(t, err)
 	receipt.FinalPersistenceAttestation = attestation
 	require.NoError(t, f.eventsStore.RecordEventReceipt(&models.EventReceiptRecord{
 		TransactionID:     integrationTxID,
@@ -196,7 +199,8 @@ func (f *integrationEvaluatorFixture) seedEvidence(t *testing.T) {
 		require.NoError(t, err)
 		digest := sha256.Sum256(canonical)
 		attestation.Hash = hex.EncodeToString(digest[:])
-		attestation.Signature = hex.EncodeToString(ed25519.Sign(f.receiptKey, canonical))
+		attestation.Signature, err = pqcrypto.SignHex(f.receiptKey, canonical)
+		require.NoError(t, err)
 		body, err := json.Marshal(attestation)
 		require.NoError(t, err)
 		require.NoError(t, f.commitments.AppendCommitmentJSON(body, priorHash, attestation.Hash))

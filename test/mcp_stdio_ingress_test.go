@@ -34,6 +34,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/cmdtest"
 	mcpcmd "github.com/zerotrustdata/ztd/internal/cli/cmd/mcp"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/network"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 	"github.com/zerotrustdata/ztd/test/fixtures"
@@ -57,7 +58,7 @@ func TestMCPStdio_ToolsListReachesGateway(t *testing.T) {
 	keyPath := filepath.Join(dir, "client.key")
 	caPath := filepath.Join(dir, "ca.pem")
 
-	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: identity.PrivateKey})
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: pqcrypto.PrivateKeyPEMType, Bytes: identity.PrivateKey})
 	require.NoError(t, os.WriteFile(certPath, identity.Certificate, constants.PermFilePrivate))
 	require.NoError(t, os.WriteFile(keyPath, keyPEM, constants.PermFilePrivate))
 

@@ -8,13 +8,13 @@
 package storage
 
 import (
-	"crypto/ed25519"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/sqliteutil"
 	"github.com/zerotrustdata/ztd/internal/testutil"
@@ -211,11 +211,11 @@ func TestLocalFirstEventsStore_NilDB(t *testing.T) {
 	logger := testutil.NewTestLogger()
 	fileSvc := newTestFileSvc(t, testutil.TempDir(t))
 	config := DefaultLocalFirstEventsStoreConfig()
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
 	}
-	config.EncryptionVault = CreateTestVault(t, fileSvc, privKey)
+	config.EncryptionVault = CreateTestVault(t, fileSvc, privKey.Bytes())
 
 	ass, err := NewLocalFirstEventsStore(config, nil, logger, fileSvc)
 	if err == nil {
@@ -243,11 +243,11 @@ func TestLocalFirstEventsStore_NilFileSvc(t *testing.T) {
 	defer db.Close()
 
 	config := DefaultLocalFirstEventsStoreConfig()
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
 	}
-	config.EncryptionVault = CreateTestVault(t, fileSvc, privKey)
+	config.EncryptionVault = CreateTestVault(t, fileSvc, privKey.Bytes())
 
 	ass, err := NewLocalFirstEventsStore(config, db, logger, nil)
 	if err == nil {

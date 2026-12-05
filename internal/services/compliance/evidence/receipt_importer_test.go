@@ -9,8 +9,7 @@ package evidence
 
 import (
 	"context"
-	"crypto/ed25519"
-	"encoding/hex"
+	"crypto/mldsa"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -23,13 +22,14 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
 	compliancev1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/compliance/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
 type assessedSignerStub struct {
-	keys map[string]ed25519.PublicKey
+	keys map[string]*mldsa.PublicKey
 	err  error
 }
 
@@ -45,7 +45,7 @@ func (r *failingArtifactReader) ReadDir(context.Context, string) ([]os.DirEntry,
 	return nil, r.err
 }
 
-func (s *assessedSignerStub) GetTrustedSignerPublicKey(_ context.Context, keyID string) (ed25519.PublicKey, error) {
+func (s *assessedSignerStub) GetTrustedSignerPublicKey(_ context.Context, keyID string) (*mldsa.PublicKey, error) {
 	if s.err != nil {
 		return nil, s.err
 	}
@@ -67,17 +67,20 @@ type standaloneReceiptFixture struct {
 
 func newStandaloneReceiptFixture(t *testing.T) *standaloneReceiptFixture {
 	t.Helper()
-	publicKey, privateKey, err := ed25519.GenerateKey(nil)
+	privateKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	publicKey := privateKey.PublicKey()
 	signerKeyID := "assessed-signer"
 	receipt := &operatorv1.EventReceipt{TransactionId: "tx-standalone", TransactionHash: "tx-hash", SignerKeyId: signerKeyID, ExecutedAtUnixMs: 1_700_000_001_000}
 	receiptPayload, err := governance.CanonicalizeEventReceipt(receipt)
 	require.NoError(t, err)
-	receipt.Signature = hex.EncodeToString(ed25519.Sign(privateKey, receiptPayload))
+	receipt.Signature, err = pqcrypto.SignHex(privateKey, receiptPayload)
+	require.NoError(t, err)
 	attestation := &operatorv1.ReceiptPersistenceAttestation{TransactionId: receipt.TransactionId, ReceiptSignatureDigest: governance.SignatureDigest([]string{receipt.Signature}), PersistedAtUnixMs: 1_700_000_002_000, AuditRecordId: receipt.TransactionId, SignerKeyId: signerKeyID}
 	attestationPayload, err := governance.CanonicalizeReceiptPersistenceAttestation(attestation)
 	require.NoError(t, err)
-	attestation.Signature = hex.EncodeToString(ed25519.Sign(privateKey, attestationPayload))
+	attestation.Signature, err = pqcrypto.SignHex(privateKey, attestationPayload)
+	require.NoError(t, err)
 	receipt.FinalPersistenceAttestation = attestation
 	receiptBody, err := compliancev1.MarshalCanonical(receipt)
 	require.NoError(t, err)
@@ -89,7 +92,7 @@ func newStandaloneReceiptFixture(t *testing.T) *standaloneReceiptFixture {
 	persistencePath := filepath.Join("persistence", digestHex(persistenceBody)+constants.FileExtJSON)
 	return &standaloneReceiptFixture{
 		reader:             &memoryArtifactReader{files: map[string][]byte{receiptPath: receiptBody, persistencePath: persistenceBody}},
-		trust:              &assessedSignerStub{keys: map[string]ed25519.PublicKey{signerKeyID: publicKey}},
+		trust:              &assessedSignerStub{keys: map[string]*mldsa.PublicKey{signerKeyID: publicKey}},
 		receipt:            receipt,
 		receiptBody:        receiptBody,
 		receiptBinding:     ReceiptImportBinding{Reference: receiptReference, Path: receiptPath, ScopeID: "scope-1", RunID: "run-1", AttemptID: "attempt-1", ScenarioID: "scenario-1"},
@@ -113,7 +116,7 @@ func TestReceiptImporter_Import_VerifiesSignatureWithAssessedTrust(t *testing.T)
 
 func TestReceiptImporter_Import_PreservesUnverifiedStatusWithoutAssessedKey(t *testing.T) {
 	fixture := newStandaloneReceiptFixture(t)
-	fixture.trust.keys = map[string]ed25519.PublicKey{}
+	fixture.trust.keys = map[string]*mldsa.PublicKey{}
 	nodes, err := NewReceiptImporterAt(fixture.reader, fixture.trust, fixture.receiptBinding, time.Now).Import(context.Background())
 	require.NoError(t, err)
 	require.Len(t, nodes, 1)
@@ -123,7 +126,9 @@ func TestReceiptImporter_Import_PreservesUnverifiedStatusWithoutAssessedKey(t *t
 
 func TestReceiptImporter_Import_MarksInvalidSignatureFailed(t *testing.T) {
 	fixture := newStandaloneReceiptFixture(t)
-	fixture.trust.keys[fixture.receipt.SignerKeyId] = ed25519.PublicKey(strings.Repeat("x", ed25519.PublicKeySize))
+	wrongKey, err := pqcrypto.GenerateKey()
+	require.NoError(t, err)
+	fixture.trust.keys[fixture.receipt.SignerKeyId] = wrongKey.PublicKey()
 	nodes, err := NewReceiptImporterAt(fixture.reader, fixture.trust, fixture.receiptBinding, time.Now).Import(context.Background())
 	require.NoError(t, err)
 	require.Len(t, nodes, 1)
@@ -205,7 +210,7 @@ func TestPersistenceImporter_Import_VerifiesPersistenceIndependently(t *testing.
 
 func TestPersistenceImporter_Import_PreservesUnverifiedStatusWithoutAssessedKey(t *testing.T) {
 	fixture := newStandaloneReceiptFixture(t)
-	fixture.trust.keys = map[string]ed25519.PublicKey{}
+	fixture.trust.keys = map[string]*mldsa.PublicKey{}
 	nodes, err := NewPersistenceImporterAt(fixture.reader, fixture.trust, fixture.persistenceBinding, time.Now).Import(context.Background())
 	require.NoError(t, err)
 	require.Len(t, nodes, 1)
@@ -214,7 +219,7 @@ func TestPersistenceImporter_Import_PreservesUnverifiedStatusWithoutAssessedKey(
 
 func TestPersistenceImporter_Import_MarksInvalidAttestationSignatureFailed(t *testing.T) {
 	fixture := newStandaloneReceiptFixture(t)
-	fixture.receipt.FinalPersistenceAttestation.Signature = strings.Repeat("0", ed25519.SignatureSize*2)
+	fixture.receipt.FinalPersistenceAttestation.Signature = strings.Repeat("0", pqcrypto.SignatureSize*2)
 	receiptBody, err := compliancev1.MarshalCanonical(fixture.receipt)
 	require.NoError(t, err)
 	persistenceBody, err := compliancev1.MarshalCanonical(fixture.receipt.FinalPersistenceAttestation)

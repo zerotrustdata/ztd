@@ -11,12 +11,9 @@ package client
 
 import (
 	"context"
-	"crypto/ed25519"
-	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -25,6 +22,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/tools/agent_harness/config"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
@@ -114,7 +112,9 @@ func TestGetPlatformEnrollmentReceiptsDecodesCanonicalReceipts(t *testing.T) {
 }
 
 func TestGetTrustedSignerPublicKeyValidatesGatewayResponse(t *testing.T) {
-	publicKeyHex := strings.Repeat("ab", ed25519.PublicKeySize)
+	priv, err := pqcrypto.GenerateKey()
+	require.NoError(t, err)
+	publicKeyHex := pqcrypto.EncodePublicKeyHex(priv.PublicKey())
 	tests := []struct {
 		name    string
 		status  int
@@ -147,7 +147,7 @@ func TestGetTrustedSignerPublicKeyValidatesGatewayResponse(t *testing.T) {
 
 			if tt.wantKey != "" {
 				require.NoError(t, err)
-				assert.Equal(t, tt.wantKey, hex.EncodeToString(key))
+				assert.Equal(t, tt.wantKey, pqcrypto.EncodePublicKeyHex(key))
 				return
 			}
 			require.Error(t, err)

@@ -11,8 +11,6 @@ package gateway
 
 import (
 	"context"
-	"crypto/ed25519"
-	"encoding/hex"
 	"testing"
 	"time"
 
@@ -21,6 +19,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 	commonv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/common/v1"
 )
@@ -79,14 +78,14 @@ func TestGatewayModeService_IsGovernanceReady(t *testing.T) {
 	})
 }
 
-// addGovernanceTestSigner registers an enabled L2 member signer backed by a fresh Ed25519 key.
+// addGovernanceTestSigner registers an enabled L2 member signer backed by a fresh ML-DSA-65 key.
 func addGovernanceTestSigner(t *testing.T, ls *GatewayModeService, id string) {
 	t.Helper()
-	pub, _, err := ed25519.GenerateKey(nil)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	require.NoError(t, ls.GetSignerStore().AddTrustedSigner(t.Context(), models.TrustedSigner{
 		ID:        id,
-		PublicKey: hex.EncodeToString(pub),
+		PublicKey: pqcrypto.EncodePublicKeyHex(priv.PublicKey()),
 		AddedAt:   time.Now().UTC(),
 		Enabled:   true,
 	}))

@@ -9,7 +9,6 @@ package compliance
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -25,6 +24,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
 	"github.com/zerotrustdata/ztd/internal/services/storage"
 	compliancev1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/compliance/v1"
@@ -167,30 +167,34 @@ func testCatalog() *KSICatalog {
 // fullDeps returns EvaluatorDeps with all mocks populated with valid evidence.
 func fullDeps(t *testing.T) EvaluatorDeps {
 	t.Helper()
-	privateKey := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
-	signerKeyID := hex.EncodeToString(privateKey.Public().(ed25519.PublicKey))
+	privateKey, err := pqcrypto.NewPrivateKeyFromSeed(make([]byte, pqcrypto.SeedSize))
+	require.NoError(t, err)
+	signerKeyID := pqcrypto.KeyID(privateKey.PublicKey())
 	receipt := &operatorv1.EventReceipt{TransactionId: "tx-1", TransactionHash: "hash-1", StateRootBefore: "state-before", StateRootAfter: "state-after", ExecutedAtUnixMs: 1_700_000_001_000, SignerKeyId: signerKeyID}
 	payload, err := governance.CanonicalizeEventReceipt(receipt)
 	require.NoError(t, err)
-	receipt.Signature = hex.EncodeToString(ed25519.Sign(privateKey, payload))
+	receipt.Signature, err = pqcrypto.SignHex(privateKey, payload)
+	require.NoError(t, err)
 	attestation := &operatorv1.ReceiptPersistenceAttestation{TransactionId: receipt.TransactionId, ReceiptSignatureDigest: governance.SignatureDigest([]string{receipt.Signature}), PersistedAtUnixMs: 1_700_000_002_000, AuditRecordId: receipt.TransactionId, SignerKeyId: signerKeyID}
 	payload, err = governance.CanonicalizeReceiptPersistenceAttestation(attestation)
 	require.NoError(t, err)
-	attestation.Signature = hex.EncodeToString(ed25519.Sign(privateKey, payload))
+	attestation.Signature, err = pqcrypto.SignHex(privateKey, payload)
+	require.NoError(t, err)
 	receipt.FinalPersistenceAttestation = attestation
 	commitment := &operatorv1.CommitmentAttestation{TransactionId: "tx-1", TransactionHash: "hash-1", StateRootAtCommit: "state-before", CommittedAtUnixMs: 1_700_000_003_000, AuditorKeyId: signerKeyID}
 	payload, err = governance.CanonicalizeCommitmentAttestation(commitment)
 	require.NoError(t, err)
 	commitmentHash := sha256.Sum256(payload)
 	commitment.Hash = hex.EncodeToString(commitmentHash[:])
-	commitment.Signature = hex.EncodeToString(ed25519.Sign(privateKey, payload))
+	commitment.Signature, err = pqcrypto.SignHex(privateKey, payload)
+	require.NoError(t, err)
 	commitmentJSON, err := compliancev1.MarshalCanonical(commitment)
 	require.NoError(t, err)
 	committedAt := time.UnixMilli(commitment.CommittedAtUnixMs).UTC()
 	now := time.Now().UTC()
 	return EvaluatorDeps{
-		AuditorTrust:  governance.NewPinnedSignerSource(privateKey.Public().(ed25519.PublicKey)),
-		ActuatorTrust: governance.NewPinnedSignerSource(privateKey.Public().(ed25519.PublicKey)),
+		AuditorTrust:  governance.NewPinnedSignerSource(privateKey.PublicKey()),
+		ActuatorTrust: governance.NewPinnedSignerSource(privateKey.PublicKey()),
 		Audit: &mockAuditReader{
 			receipts: []*models.EventReceiptRecord{{
 				TransactionID: receipt.TransactionId, TransactionHash: receipt.TransactionHash,
@@ -1128,9 +1132,9 @@ func TestDefaultMethods_ForeignKeysFail(t *testing.T) {
 	for _, kind := range []string{"receipt", "commitment"} {
 		t.Run(kind, func(t *testing.T) {
 			deps := fullDeps(t)
-			publicKey, privateKey, err := ed25519.GenerateKey(nil)
+			privateKey, err := pqcrypto.GenerateKey()
 			require.NoError(t, err)
-			keyID := hex.EncodeToString(publicKey)
+			keyID := pqcrypto.KeyID(privateKey.PublicKey())
 			ksiID, methodIndex := "KSI-MLA-07", 1
 			if kind == "receipt" {
 				ksiID, methodIndex = "KSI-MLA-08", 0
@@ -1139,13 +1143,15 @@ func TestDefaultMethods_ForeignKeysFail(t *testing.T) {
 				receipt.SignerKeyId = keyID
 				payload, err := governance.CanonicalizeEventReceipt(receipt)
 				require.NoError(t, err)
-				receipt.Signature = hex.EncodeToString(ed25519.Sign(privateKey, payload))
+				receipt.Signature, err = pqcrypto.SignHex(privateKey, payload)
+				require.NoError(t, err)
 				persistence := receipt.FinalPersistenceAttestation
 				persistence.SignerKeyId = keyID
 				persistence.ReceiptSignatureDigest = governance.SignatureDigest([]string{receipt.Signature})
 				payload, err = governance.CanonicalizeReceiptPersistenceAttestation(persistence)
 				require.NoError(t, err)
-				persistence.Signature = hex.EncodeToString(ed25519.Sign(privateKey, payload))
+				persistence.Signature, err = pqcrypto.SignHex(privateKey, payload)
+				require.NoError(t, err)
 				record.SignerKeyID, record.Signature = keyID, receipt.Signature
 			} else {
 				row := deps.Commitments.(*mockCommitmentReader).commitments[0]
@@ -1156,7 +1162,8 @@ func TestDefaultMethods_ForeignKeysFail(t *testing.T) {
 				require.NoError(t, err)
 				digest := sha256.Sum256(payload)
 				attestation.Hash = hex.EncodeToString(digest[:])
-				attestation.Signature = hex.EncodeToString(ed25519.Sign(privateKey, payload))
+				attestation.Signature, err = pqcrypto.SignHex(privateKey, payload)
+				require.NoError(t, err)
 				row.AttestationJSON, err = compliancev1.MarshalCanonical(attestation)
 				require.NoError(t, err)
 				row.Hash, row.Signature, row.AuditorKeyID = attestation.Hash, attestation.Signature, keyID

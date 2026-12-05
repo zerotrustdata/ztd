@@ -11,12 +11,13 @@ package governance
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"errors"
 	"testing"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	govtypes "github.com/zerotrustdata/ztd/internal/governance"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/governance/governancetest"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 	commonv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/common/v1"
@@ -27,7 +28,10 @@ import (
 // TestGovernanceFlow tests the full governance flow from envelope creation
 // through L5Actuator execution.
 func TestGovernanceFlow(t *testing.T) {
-	_, priv, _ := ed25519.GenerateKey(nil)
+	priv, err := pqcrypto.GenerateKey()
+	if err != nil {
+		t.Fatalf("failed to generate key: %v", err)
+	}
 	nodeID := "test-node-1"
 
 	actuator, _ := newCommitmentTestActuator(t)
@@ -96,7 +100,7 @@ func TestGovernanceFlow(t *testing.T) {
 func TestGovernanceFailClosed(t *testing.T) {
 	buildValidEnvelope := func(t *testing.T, actionType constants.ActionType, posture constants.Posture) *govtypes.GovernanceEnvelope {
 		t.Helper()
-		_, privKey, err := ed25519.GenerateKey(nil)
+		privKey, err := pqcrypto.GenerateKey()
 		if err != nil {
 			t.Fatalf("failed to generate key: %v", err)
 		}
@@ -108,7 +112,7 @@ func TestGovernanceFailClosed(t *testing.T) {
 			testutil.NewTestLogger(),
 			replayStore,
 			stateRootProvider,
-			&FailClosedSignerStore{Signers: map[string]ed25519.PublicKey{}},
+			&FailClosedSignerStore{Signers: map[string]*mldsa.PublicKey{}},
 			consensusPolicyStore,
 			nil, // L3Notary
 			doctrine,

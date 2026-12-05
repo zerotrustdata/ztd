@@ -9,7 +9,7 @@ package gateway
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"errors"
 	"testing"
 	"testing/synctest"
@@ -56,7 +56,7 @@ func TestEmbeddedDispatchUsesGovernanceProcessorAndCorrelatesResult(t *testing.T
 		signTestReceipt(t, receipt, actuatorPriv, actuatorKeyID)
 		return receipt, nil
 	})
-	signers := &stubSignerStore{keys: map[string]ed25519.PublicKey{actuatorKeyID: actuatorPub}}
+	signers := &stubSignerStore{keys: map[string]*mldsa.PublicKey{actuatorKeyID: actuatorPub}}
 	svc := NewDispatchService(logger, broker, &stubStateRootProvider{root: "root"}, &stubOperatorSessionValidator{op: op}, constants.PostureDoctrine, governance.NewL1Doctrine(), nil, signers, processor, nil)
 	payload, err := proto.Marshal(&operatorv1.CommandRequested{Command: "echo hello", ExecutionId: "execution"})
 	require.NoError(t, err)
@@ -75,7 +75,7 @@ func TestDispatchObservationReturnsEmbeddedObserverReceipt(t *testing.T) {
 	actuatorPub, actuatorPriv, actuatorKeyID := dispatchTestActuator()
 	broker := NewGatewayWebSocketHandler(logger)
 	op := &operatorv1.OperatorDocument{Id: string(constants.DocIDEmbeddedOperator), OperatorSessionId: "embedded-session", OperatorType: string(constants.OperatorTypeEmbedded)}
-	signers := &stubSignerStore{keys: map[string]ed25519.PublicKey{actuatorKeyID: actuatorPub}}
+	signers := &stubSignerStore{keys: map[string]*mldsa.PublicKey{actuatorKeyID: actuatorPub}}
 	payload, err := proto.Marshal(&evalv1.ProviderBoundaryObservationCommand{
 		ProviderAttemptId:      "attempt-1",
 		Phase:                  evalv1.ProviderBoundaryObservationPhase_PROVIDER_BOUNDARY_OBSERVATION_PHASE_BEGIN,
@@ -326,7 +326,7 @@ func TestEmbeddedDispatchReturnsHandlerFailureResult(t *testing.T) {
 				signTestReceipt(t, receipt, actuatorPriv, actuatorKeyID)
 				return receipt, constants.ErrFileEditContentRequired
 			})
-			signers := &stubSignerStore{keys: map[string]ed25519.PublicKey{actuatorKeyID: actuatorPub}}
+			signers := &stubSignerStore{keys: map[string]*mldsa.PublicKey{actuatorKeyID: actuatorPub}}
 			svc := NewDispatchService(logger, broker, &stubStateRootProvider{root: "root"}, &stubOperatorSessionValidator{op: op}, constants.PostureDoctrine, governance.NewL1Doctrine(), nil, signers, processor, nil)
 			payload, err := proto.Marshal(&operatorv1.FileEditRequested{FilePath: "/tmp/ztd-eval/a.txt", Operation: string(constants.FileOperationWrite), ExecutionId: "execution"})
 			require.NoError(t, err)

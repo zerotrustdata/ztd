@@ -9,12 +9,12 @@ package gateway
 
 import (
 	"context"
-	"crypto/ed25519"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/sqliteutil"
 	"github.com/zerotrustdata/ztd/internal/services/vault"
@@ -41,16 +41,16 @@ func setupEncryptedKVTest(t *testing.T) (*KVStoreService, *vault.Vault) {
 
 	require.NoError(t, fileSvc.MkdirAll(context.Background(), constants.VaultDirname, constants.PermDirPrivate))
 
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 
-	header, _, err := vault.NewVaultHeader(privKey)
+	header, _, err := vault.NewVaultHeader(privKey.Bytes())
 	require.NoError(t, err)
 	require.NoError(t, header.Save(fileSvc))
 
 	v, err := vault.NewVault(&vault.VaultConfig{FileSvc: fileSvc, Logger: logger})
 	require.NoError(t, err)
-	require.NoError(t, v.Unlock(privKey))
+	require.NoError(t, v.Unlock(privKey.Bytes()))
 	t.Cleanup(func() { v.Close() })
 
 	return kv, v
@@ -86,9 +86,9 @@ func TestEncryptedKVAdapter_SetLockedVault(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, lockedFileSvc.CreateRuntimeTree(context.Background()))
 	require.NoError(t, lockedFileSvc.MkdirAll(context.Background(), constants.VaultDirname, constants.PermDirPrivate))
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	header, _, err := vault.NewVaultHeader(privKey)
+	header, _, err := vault.NewVaultHeader(privKey.Bytes())
 	require.NoError(t, err)
 	require.NoError(t, header.Save(lockedFileSvc))
 	lockedVault, err := vault.NewVault(&vault.VaultConfig{FileSvc: lockedFileSvc, Logger: testutil.NewTestLogger()})
@@ -113,9 +113,9 @@ func TestEncryptedKVAdapter_GetLockedVault(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, lockedFileSvc.CreateRuntimeTree(context.Background()))
 	require.NoError(t, lockedFileSvc.MkdirAll(context.Background(), constants.VaultDirname, constants.PermDirPrivate))
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	header, _, err := vault.NewVaultHeader(privKey)
+	header, _, err := vault.NewVaultHeader(privKey.Bytes())
 	require.NoError(t, err)
 	require.NoError(t, header.Save(lockedFileSvc))
 	lockedVault, err := vault.NewVault(&vault.VaultConfig{FileSvc: lockedFileSvc, Logger: testutil.NewTestLogger()})
@@ -165,9 +165,9 @@ func TestEncryptedKVAdapter_ScanPrefixLockedVault(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, lockedFileSvc.CreateRuntimeTree(context.Background()))
 	require.NoError(t, lockedFileSvc.MkdirAll(context.Background(), constants.VaultDirname, constants.PermDirPrivate))
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	header, _, err := vault.NewVaultHeader(privKey)
+	header, _, err := vault.NewVaultHeader(privKey.Bytes())
 	require.NoError(t, err)
 	require.NoError(t, header.Save(lockedFileSvc))
 	lockedVault, err := vault.NewVault(&vault.VaultConfig{FileSvc: lockedFileSvc, Logger: testutil.NewTestLogger()})

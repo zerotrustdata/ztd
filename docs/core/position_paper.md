@@ -109,7 +109,7 @@ The universal unit of governed work is the protobuf `GovernanceEnvelope`. It bin
 - **Identity Context**: `id`, timestamps, `source_component`, `operator_id`, `operator_session_id`, `requestor_user_id`, and `acting_app_id`.
 - **Intent Specification**: Routing `event_type`, typed protobuf `payload` bytes, structured `intent_data`, `action_type`, and `target_resource`.
 - **State and Replay Controls**: `state_merkle_root`, `nonce`, `transaction_hash`, and `protocol_version`.
-- **Governance Proofs**: `governance` metadata containing L1 Doctrine results, L2 Consensus Ed25519 signatures, and L3 Notary human authorization proofs.
+- **Governance Proofs**: `governance` metadata containing L1 Doctrine results, L2 Consensus ML-DSA-65 signatures, and L3 Notary human authorization proofs.
 - **Policy Metadata**: Gateway-selected `posture` (`doctrine`, `consensus`, `ratify`, or `notary`).
 
 The canonical transaction hash covers all normalized identity, intent, state root, and replay fields. Dynamic policy metadata, including the active posture, is excluded from transaction hash canonicalization, while required proofs are validated against the hash at L4 Warden.
@@ -135,12 +135,12 @@ flowchart LR
 ```
 
 1. **L1 Doctrine**: Checks `forbidden_patterns` regex field options (`ztd.common.v1`) on string fields, and runs deterministic MITRE ATT&CK-based detection on command, MCP argument, and A2A payloads. Enforced across all postures.
-2. **L2 Consensus**: Validates Ed25519 signatures over `<transaction_hash>|<decision>` from enrolled consensus members against the configured quorum. It gates only state-changing, non-bootstrap actions, and only under the consensus and notary postures. The vote producer is either the Gateway-hosted Tribunal or an enrolled application.
+2. **L2 Consensus**: Validates ML-DSA-65 signatures over `<transaction_hash>|<decision>` from enrolled consensus members against the configured quorum. It gates only state-changing, non-bootstrap actions, and only under the consensus and notary postures. The vote producer is either the Gateway-hosted Tribunal or an enrolled application.
 3. **L3 Notary**: Validates transaction-bound human approval, and is required only under the ratify and notary postures. Gateway workflows accept exactly one of a WebAuthn passkey assertion or a signature from an enrolled CLI certificate; outbound Operator workflows accept either a signed CLI approval proof or a passkey proof.
 4. **L4 Warden**: Pre-dispatch gate executed on the target host. In order, it checks expiry, durably reserves the nonce, runs L1 Doctrine, recomputes and checks the transaction hash, verifies the state Merkle root, and verifies the posture-required L2 and L3 proofs.
 5. **L5 Actuator**: Sole execution boundary. Persists an initial signed `EXECUTING` receipt, appends a signed commitment to the SQLite commitment ledger, rehydrates scrubbed tokens locally, mints a single-use transaction capability, dispatches the handler, dissolves the capability, and persists the signed final receipt and persistence attestation.
 
-Posture selects which of L2 and L3 gate execution: `doctrine` requires neither, `consensus` requires L2, `ratify` requires L3, and `notary` requires both. Envelopes are admitted at the Gateway (PDP), and the Operator receives them only over its outbound mTLS channel, so the Operator is the trust boundary for L4 and L5. Identity requirements are the Operator's workload mTLS identity, the WebAuthn or CLI proof identity for L3, and the Ed25519 key of each L2 member. Limitations are listed in Section 8.
+Posture selects which of L2 and L3 gate execution: `doctrine` requires neither, `consensus` requires L2, `ratify` requires L3, and `notary` requires both. Envelopes are admitted at the Gateway (PDP), and the Operator receives them only over its outbound mTLS channel, so the Operator is the trust boundary for L4 and L5. Identity requirements are the Operator's workload mTLS identity, the WebAuthn or CLI proof identity for L3, and the ML-DSA-65 key of each L2 member. Limitations are listed in Section 8.
 
 ### 5.4 Sovereign Execution Boundary and Token Rehydration
 

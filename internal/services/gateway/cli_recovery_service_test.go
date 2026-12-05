@@ -10,8 +10,7 @@
 package gateway
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
@@ -29,6 +28,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/marshaler"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/pkg/certutil"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
 
@@ -39,23 +39,24 @@ func newTestCLIRecoveryService(t *testing.T) *CLIRecoveryService {
 	return NewCLIRecoveryService(db.GetDocStore(), logger)
 }
 
-// generateTestCSR generates an ECDSA P-256 key and a PEM-encoded CSR, returning
+// generateTestCSR generates an ML-DSA-65 key and a PEM-encoded CSR, returning
 // the PEM CSR, the private key, and the expected public-key fingerprint.
-func generateTestCSR(t *testing.T, commonName string) (csrPEM string, privKey *ecdsa.PrivateKey, fingerprint string) {
+func generateTestCSR(t *testing.T, commonName string) (csrPEM string, privKey *mldsa.PrivateKey, fingerprint string) {
 	t.Helper()
-	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	template := x509.CertificateRequest{
 		Subject: pkix.Name{
 			CommonName:   commonName,
 			Organization: []string{"ztd-test"},
 		},
+		SignatureAlgorithm: x509.MLDSA65,
 	}
 	csrBytes, err := x509.CreateCertificateRequest(rand.Reader, &template, priv)
 	require.NoError(t, err)
 	csrPEMBytes := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrBytes})
 
-	pubDER, err := x509.MarshalPKIXPublicKey(&priv.PublicKey)
+	pubDER, err := x509.MarshalPKIXPublicKey(priv.PublicKey())
 	require.NoError(t, err)
 	h := sha256.Sum256(pubDER)
 	return string(csrPEMBytes), priv, hexEncode(h[:])
@@ -73,10 +74,10 @@ func hexEncode(b []byte) string {
 }
 
 // signProofOfPossession signs the request ID with the CSR private key using
-// ECDSA ASN.1 encoding, matching what VerifyProofOfPossession expects.
-func signProofOfPossession(t *testing.T, priv *ecdsa.PrivateKey, requestID string) []byte {
+// ML-DSA-65, matching what VerifyProofOfPossession expects.
+func signProofOfPossession(t *testing.T, priv *mldsa.PrivateKey, requestID string) []byte {
 	t.Helper()
-	sig, err := ecdsa.SignASN1(rand.Reader, priv, certutil.CLIRecoveryProofDigest(requestID))
+	sig, err := pqcrypto.Sign(priv, certutil.CLIRecoveryProofDigest(requestID))
 	require.NoError(t, err)
 	return sig
 }
@@ -420,7 +421,7 @@ func TestCLIRecovery_VerifyProofOfPossession_WrongKey(t *testing.T) {
 	require.NoError(t, err)
 
 	// Sign with a different key.
-	otherPriv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	otherPriv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	sig := signProofOfPossession(t, otherPriv, requestID)
 

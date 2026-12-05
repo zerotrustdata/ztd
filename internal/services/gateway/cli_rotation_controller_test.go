@@ -12,8 +12,7 @@ package gateway
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
@@ -152,9 +151,9 @@ func TestCLIRotationController_Rotate_Success(t *testing.T) {
 	require.Equal(t, "CERTIFICATE", block.Type)
 	cert, err := x509.ParseCertificate(block.Bytes)
 	require.NoError(t, err)
-	certPubKey, ok := cert.PublicKey.(*ecdsa.PublicKey)
+	certPubKey, ok := cert.PublicKey.(*mldsa.PublicKey)
 	require.True(t, ok)
-	assert.True(t, newPrivKey.PublicKey.Equal(certPubKey), "issued cert must match the new CSR key pair")
+	assert.True(t, newPrivKey.PublicKey().Equal(certPubKey), "issued cert must match the new CSR key pair")
 }
 
 func TestCLIRotationController_Rotate_OldSessionDeactivated(t *testing.T) {
@@ -199,16 +198,15 @@ func TestCLIRotationController_Rotate_NewCertUsableForMTLS(t *testing.T) {
 	assert.NotEmpty(t, newSession.CertFingerprint)
 	assert.NotEmpty(t, newSession.CertSerial)
 
-	// The cert/key pair must be a valid ECDSA key pair (already asserted
-	// in the success test; here we re-confirm the key is on P-256).
+	// The cert/key pair must be a valid ML-DSA-65 key pair.
 	block, _ := pem.Decode([]byte(resp.CLICert))
 	require.NotNil(t, block)
 	cert, err := x509.ParseCertificate(block.Bytes)
 	require.NoError(t, err)
-	certPubKey, ok := cert.PublicKey.(*ecdsa.PublicKey)
+	certPubKey, ok := cert.PublicKey.(*mldsa.PublicKey)
 	require.True(t, ok)
-	assert.Equal(t, elliptic.P256(), certPubKey.Curve)
-	assert.True(t, newPrivKey.PublicKey.Equal(certPubKey))
+	assert.Equal(t, mldsa.MLDSA65(), certPubKey.Parameters())
+	assert.True(t, newPrivKey.PublicKey().Equal(certPubKey))
 }
 
 // ---------------------------------------------------------------------------

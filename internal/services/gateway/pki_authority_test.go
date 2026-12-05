@@ -531,7 +531,7 @@ func TestPKIAuthority_Phase0Regression_C1_ServiceCertRenewal(t *testing.T) {
 func TestPKIAuthority_Phase0Regression_C2_OperatorSerialBlank(t *testing.T) {
 	ctx := setupTestPKI(t)
 
-	csr := testutil.GenerateTestCSRP256(t, "test-operator")
+	csr := testutil.GenerateTestCSRMLDSA65(t, "test-operator")
 	certPEM, _, err := ctx.pki.SignCSR(csr, "operator", "org-123", "op-456", "", "session-789", "")
 	require.NoError(t, err)
 
@@ -548,24 +548,24 @@ func TestPKIAuthority_Phase0Regression_H2_CurveInconsistency(t *testing.T) {
 
 	rootCertPEM := readCAFromFS(t, ctx.fileSvc, filepath.Join(constants.PkiDirname, constants.PkiSubdirRoot, constants.PkiFileRootCA), "root")
 	rootCert := parsePEMCertificate(t, rootCertPEM)
-	assert.Equal(t, elliptic.P256(), rootCert.PublicKey.(*ecdsa.PublicKey).Curve, RegressionMarkerAfterFix+": root CA uses P-256")
+	assert.True(t, isMLDSA65(rootCert.PublicKey), RegressionMarkerAfterFix+": root CA uses ML-DSA-65")
 
 	hubCertPEM := readCAFromFS(t, ctx.fileSvc, filepath.Join(constants.PkiDirname, constants.PkiSubdirAuthorities, constants.PkiFileHubCA), "hub")
 	hubCert := parsePEMCertificate(t, hubCertPEM)
-	assert.Equal(t, elliptic.P256(), hubCert.PublicKey.(*ecdsa.PublicKey).Curve, RegressionMarkerAfterFix+": intermediate CA uses P-256")
+	assert.True(t, isMLDSA65(hubCert.PublicKey), RegressionMarkerAfterFix+": intermediate CA uses ML-DSA-65")
 
-	csr := testutil.GenerateTestCSRP256(t, "test-operator")
+	csr := testutil.GenerateTestCSRMLDSA65(t, "test-operator")
 	certPEM, _, err := ctx.pki.SignCSR(csr, "operator", "org-123", "op-456", "", "session-789", "")
 	require.NoError(t, err)
 
 	leafCert := parsePEMCertificate(t, []byte(certPEM))
-	assert.Equal(t, elliptic.P256(), leafCert.PublicKey.(*ecdsa.PublicKey).Curve, RegressionMarkerAfterFix+": leaf certs use P-256")
+	assert.True(t, isMLDSA65(leafCert.PublicKey), RegressionMarkerAfterFix+": leaf certs use ML-DSA-65")
 }
 
 func TestPKIAuthority_Phase0Regression_C3_LeafCertTTL(t *testing.T) {
 	ctx := setupTestPKI(t)
 
-	csr := testutil.GenerateTestCSRP256(t, "test-operator")
+	csr := testutil.GenerateTestCSRMLDSA65(t, "test-operator")
 	certPEM, _, err := ctx.pki.SignCSR(csr, "operator", "org-123", "op-456", "", "session-789", "")
 	require.NoError(t, err)
 
@@ -597,7 +597,7 @@ func TestPKIAuthority_SignCSR(t *testing.T) {
 		require.NoError(t, err, "Root CA certificate does not exist at %s. PKI may not be initialized.", rootCARelPath)
 
 		// Verify we can sign a CSR using the production flow
-		csr := testutil.GenerateTestCSRP256(t, "test-operator")
+		csr := testutil.GenerateTestCSRMLDSA65(t, "test-operator")
 		certPEM, chainPEM, err := ctx.pki.SignCSR(csr, "operator", "org-123", "op-456", "", "session-789", "")
 		require.NoError(t, err, "SignCSR should succeed with auto-bootstrapped PKI")
 		assert.NotEmpty(t, certPEM, "certificate PEM should not be empty")
@@ -651,7 +651,7 @@ func TestPKIAuthority_SignCSR(t *testing.T) {
 		ctx := setupTestPKI(t)
 
 		// Document current behavior for all critical issues
-		csr := testutil.GenerateTestCSRP256(t, "test-operator")
+		csr := testutil.GenerateTestCSRMLDSA65(t, "test-operator")
 		certPEM, _, err := ctx.pki.SignCSR(csr, "operator", "org-123", "op-456", "", "session-789", "")
 		require.NoError(t, err)
 
@@ -670,7 +670,7 @@ func TestPKIAuthority_GenerateCRL(t *testing.T) {
 	t.Run("GenerateCRL creates standard X.509 CRL", func(t *testing.T) {
 		ctx := setupTestPKI(t)
 
-		csr := testutil.GenerateTestCSRP256(t, "test-operator")
+		csr := testutil.GenerateTestCSRMLDSA65(t, "test-operator")
 		certPEM, _, err := ctx.pki.SignCSR(csr, "operator", "org-123", "op-456", "", "session-789", "")
 		require.NoError(t, err)
 
@@ -707,7 +707,7 @@ func TestPKIAuthority_GenerateCRL(t *testing.T) {
 }
 
 func TestPKIAuthority_Phase5_CurveEnforcement(t *testing.T) {
-	t.Run("Phase5: SignCSR rejects P-384 CSR", func(t *testing.T) {
+	t.Run("Phase5: SignCSR rejects ECDSA P-256 and P-384 CSRs", func(t *testing.T) {
 		logger := testutil.NewTestLogger()
 		fileSvc := newTestFileSvc(t)
 		db, err := openTestDB(t, fileSvc, logger)
@@ -719,23 +719,23 @@ func TestPKIAuthority_Phase5_CurveEnforcement(t *testing.T) {
 		err = pki.InitializePKI(nil)
 		require.NoError(t, err)
 
-		// Generate a P-384 CSR (should be rejected)
-		p384Key, err := ecdsa.GenerateKey(elliptic.P384(), nil)
-		require.NoError(t, err)
+		for _, curve := range []elliptic.Curve{elliptic.P256(), elliptic.P384()} {
+			ecKey, err := ecdsa.GenerateKey(curve, nil)
+			require.NoError(t, err)
 
-		csrTemplate := &x509.CertificateRequest{
-			Subject: pkix.Name{CommonName: "test-operator"},
+			csrTemplate := &x509.CertificateRequest{
+				Subject: pkix.Name{CommonName: "test-operator"},
+			}
+			csrDER, err := x509.CreateCertificateRequest(nil, csrTemplate, ecKey)
+			require.NoError(t, err)
+			csrPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER}))
+
+			_, _, err = pki.SignCSR(csrPEM, "operator", "org-123", "op-456", "", "session-789", "")
+			require.ErrorIs(t, err, constants.ErrPKIInvalidCurve)
 		}
-		csrDER, err := x509.CreateCertificateRequest(nil, csrTemplate, p384Key)
-		require.NoError(t, err)
-		csrPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER}))
-
-		_, _, err = pki.SignCSR(csrPEM, "operator", "org-123", "op-456", "", "session-789", "")
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "must use P-256 curve")
 	})
 
-	t.Run("Phase5: SignCSR accepts P-256 CSR", func(t *testing.T) {
+	t.Run("Phase5: SignCSR accepts ML-DSA-65 CSR", func(t *testing.T) {
 		logger := testutil.NewTestLogger()
 		fileSvc := newTestFileSvc(t)
 		db, err := openTestDB(t, fileSvc, logger)
@@ -747,14 +747,14 @@ func TestPKIAuthority_Phase5_CurveEnforcement(t *testing.T) {
 		err = pki.InitializePKI(nil)
 		require.NoError(t, err)
 
-		// Generate a P-256 CSR (should be accepted)
-		csr := testutil.GenerateTestCSRP256(t, "test-operator")
+		// Generate an ML-DSA-65 CSR (should be accepted)
+		csr := testutil.GenerateTestCSRMLDSA65(t, "test-operator")
 		certPEM, _, err := pki.SignCSR(csr, "operator", "org-123", "op-456", "", "session-789", "")
 		require.NoError(t, err)
 		assert.NotEmpty(t, certPEM)
 	})
 
-	t.Run("Phase5: All CA and service certs use P-256", func(t *testing.T) {
+	t.Run("Phase5: All CA and service certs use ML-DSA-65", func(t *testing.T) {
 		logger := testutil.NewTestLogger()
 		fileSvc := newTestFileSvc(t)
 		db, err := openTestDB(t, fileSvc, logger)
@@ -766,19 +766,19 @@ func TestPKIAuthority_Phase5_CurveEnforcement(t *testing.T) {
 		err = pki.InitializePKI(nil)
 		require.NoError(t, err)
 
-		// Check root CA curve
-		assert.True(t, isCurveP256(pki.rootCert.PublicKey), "root CA must use P-256")
+		// Check root CA algorithm
+		assert.True(t, isMLDSA65(pki.rootCert.PublicKey), "root CA must use ML-DSA-65")
 
-		// Check hub intermediate CA curve
-		assert.True(t, isCurveP256(pki.hubCert.PublicKey), "hub CA must use P-256")
+		// Check hub intermediate CA algorithm
+		assert.True(t, isMLDSA65(pki.hubCert.PublicKey), "hub CA must use ML-DSA-65")
 
-		// Check Operator intermediate CA curve
-		assert.True(t, isCurveP256(pki.operatorCert.PublicKey), "operator CA must use P-256")
+		// Check Operator intermediate CA algorithm
+		assert.True(t, isMLDSA65(pki.operatorCert.PublicKey), "operator CA must use ML-DSA-65")
 
-		// Check service cert curve
+		// Check service cert algorithm
 		x509Cert, err := x509.ParseCertificate(pki.serviceCert.Certificate[0])
 		require.NoError(t, err)
-		assert.True(t, isCurveP256(x509Cert.PublicKey), "service cert must use P-256")
+		assert.True(t, isMLDSA65(x509Cert.PublicKey), "service cert must use ML-DSA-65")
 	})
 
 	t.Run("Phase5: Public certificates have 0644 permissions", func(t *testing.T) {

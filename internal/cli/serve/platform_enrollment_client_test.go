@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
@@ -30,6 +31,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/auth"
 	commonv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/common/v1"
 
@@ -145,23 +147,30 @@ func TestCSRFingerprint_MatchesGatewayComputation(t *testing.T) {
 	require.NoError(t, err)
 
 	// Gateway computation (mirrors parsePlatformEnrollmentCSR).
-	publicDER, err := x509.MarshalPKIXPublicKey(&privKey.PublicKey)
+	publicDER, err := x509.MarshalPKIXPublicKey(privKey.PublicKey())
 	require.NoError(t, err)
 	digest := sha256.Sum256(publicDER)
 	assert.Equal(t, hex.EncodeToString(digest[:]), clientFP)
 }
 
-// TestCSRFingerprint_RejectsNonP256Key verifies the fingerprint
-// function fails closed on a non-P-256 key.
-func TestCSRFingerprint_RejectsNonP256Key(t *testing.T) {
-	privKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
-	require.NoError(t, err)
-	csrBytes, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "test-p384"}}, privKey)
-	require.NoError(t, err)
-	csrPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrBytes}))
+// TestCSRFingerprint_RejectsNonMLDSA65Key verifies the fingerprint
+// function fails closed on classical ECDSA keys.
+func TestCSRFingerprint_RejectsNonMLDSA65Key(t *testing.T) {
+	for name, curve := range map[string]elliptic.Curve{
+		"P-256": elliptic.P256(),
+		"P-384": elliptic.P384(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			privKey, err := ecdsa.GenerateKey(curve, rand.Reader)
+			require.NoError(t, err)
+			csrBytes, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "test-" + name}}, privKey)
+			require.NoError(t, err)
+			csrPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrBytes}))
 
-	_, err = auth.CSRFingerprint(csrPEM)
-	assert.ErrorIs(t, err, constants.ErrPlatformEnrollmentUnsupportedKey)
+			_, err = auth.CSRFingerprint(csrPEM)
+			assert.ErrorIs(t, err, constants.ErrPlatformEnrollmentUnsupportedKey)
+		})
+	}
 }
 
 // --- Token hash ---
@@ -176,11 +185,11 @@ func TestTokenHash_MatchesGatewayComputation(t *testing.T) {
 
 // --- Transcript signing and verification ---
 
-// TestSignTranscript_ProducesVerifiableASN1Signature verifies the
-// client's signature can be verified with ecdsa.VerifyASN1 against the
-// corresponding public key. This mirrors the gateway's
+// TestSignTranscript_ProducesVerifiableMLDSA65Signature verifies the
+// client's signature can be verified with pqcrypto.Verify against the
+// corresponding ML-DSA-65 public key. This mirrors the gateway's
 // verifyPlatformEnrollmentProof.
-func TestSignTranscript_ProducesVerifiableASN1Signature(t *testing.T) {
+func TestSignTranscript_ProducesVerifiableMLDSA65Signature(t *testing.T) {
 	csrPEM, privateKey := generateTestCSR(t, "test-sign")
 
 	transcript := []byte("test transcript bytes for verification")
@@ -190,7 +199,7 @@ func TestSignTranscript_ProducesVerifiableASN1Signature(t *testing.T) {
 	signature, err := base64.RawURLEncoding.DecodeString(proof)
 	require.NoError(t, err)
 	digest := sha256.Sum256(transcript)
-	assert.True(t, ecdsa.VerifyASN1(csrPublicKey(t, csrPEM), digest[:], signature), "signature must verify against the CSR public key")
+	assert.True(t, pqcrypto.Verify(csrPublicKey(t, csrPEM), digest[:], signature), "signature must verify against the CSR public key")
 }
 
 // --- Bootstrap URL ---
@@ -235,6 +244,10 @@ func TestOperatorBootstrapDialURL(t *testing.T) {
 func TestNewOperatorBootstrapClient_RejectsIncompleteConfig(t *testing.T) {
 	deployment, err := NewOperatorDeploymentRecorder(newTestFileSvc(t), "")
 	require.NoError(t, err)
+	actuatorPriv, err := pqcrypto.GenerateKey()
+	require.NoError(t, err)
+	auditorPriv, err := pqcrypto.GenerateKey()
+	require.NoError(t, err)
 	valid := OperatorBootstrapClientConfig{
 		URL:               "ws://ztd.local:8080" + constants.APIPaths.AuthOperatorBootstrapWebSocket,
 		InstanceID:        "op-instance",
@@ -242,8 +255,8 @@ func TestNewOperatorBootstrapClient_RejectsIncompleteConfig(t *testing.T) {
 		RuntimeConfig:     []byte(`{}`),
 		Deployment:        deployment,
 		Logger:            testLogger(),
-		ActuatorPublicKey: strings.Repeat("ab", 32),
-		AuditorPublicKey:  strings.Repeat("cd", 32),
+		ActuatorPublicKey: pqcrypto.EncodePublicKeyHex(actuatorPriv.PublicKey()),
+		AuditorPublicKey:  pqcrypto.EncodePublicKeyHex(auditorPriv.PublicKey()),
 	}
 	client, err := NewOperatorBootstrapClient(valid)
 	require.NoError(t, err)
@@ -334,22 +347,23 @@ func TestOperatorBootstrapAttempt_IdentityPairsBundleWithInMemoryKey(t *testing.
 
 // --- Helpers ---
 
-// generateTestCSR generates a P-256 CSR and returns its PEM and private key.
-func generateTestCSR(t *testing.T, commonName string) (string, *ecdsa.PrivateKey) {
+// generateTestCSR generates an ML-DSA-65 CSR and returns its PEM and private key.
+func generateTestCSR(t *testing.T, commonName string) (string, *mldsa.PrivateKey) {
 	t.Helper()
-	privKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	csrBytes, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{
-		Subject: pkix.Name{CommonName: commonName, Organization: []string{"ztd"}},
+		Subject:            pkix.Name{CommonName: commonName, Organization: []string{"ztd"}},
+		SignatureAlgorithm: x509.MLDSA65,
 	}, privKey)
 	require.NoError(t, err)
 	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrBytes})), privKey
 }
 
-// generateTestCA returns a self-signed P-256 CA as PEM, certificate, and key.
-func generateTestCA(t *testing.T) (string, *x509.Certificate, *ecdsa.PrivateKey) {
+// generateTestCA returns a self-signed ML-DSA-65 CA as PEM, certificate, and key.
+func generateTestCA(t *testing.T) (string, *x509.Certificate, *mldsa.PrivateKey) {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	template := &x509.Certificate{
 		SerialNumber:          big.NewInt(1),
@@ -359,8 +373,9 @@ func generateTestCA(t *testing.T) (string, *x509.Certificate, *ecdsa.PrivateKey)
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
 		BasicConstraintsValid: true,
 		IsCA:                  true,
+		SignatureAlgorithm:    x509.MLDSA65,
 	}
-	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	der, err := x509.CreateCertificate(rand.Reader, template, template, key.PublicKey(), key)
 	require.NoError(t, err)
 	cert, err := x509.ParseCertificate(der)
 	require.NoError(t, err)
@@ -368,31 +383,32 @@ func generateTestCA(t *testing.T) (string, *x509.Certificate, *ecdsa.PrivateKey)
 }
 
 // signTestCSR issues a client certificate for the CSR's key from the CA.
-func signTestCSR(t *testing.T, csrPEM string, caCert *x509.Certificate, caKey *ecdsa.PrivateKey) string {
+func signTestCSR(t *testing.T, csrPEM string, caCert *x509.Certificate, caKey *mldsa.PrivateKey) string {
 	t.Helper()
 	serial, err := rand.Int(rand.Reader, big.NewInt(1<<62))
 	require.NoError(t, err)
 	template := &x509.Certificate{
-		SerialNumber: serial,
-		Subject:      pkix.Name{CommonName: "ztd-operator-test"},
-		NotBefore:    time.Now().Add(-time.Hour),
-		NotAfter:     time.Now().Add(time.Hour),
-		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		SerialNumber:       serial,
+		Subject:            pkix.Name{CommonName: "ztd-operator-test"},
+		NotBefore:          time.Now().Add(-time.Hour),
+		NotAfter:           time.Now().Add(time.Hour),
+		KeyUsage:           x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:        []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		SignatureAlgorithm: x509.MLDSA65,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, template, caCert, csrPublicKey(t, csrPEM), caKey)
 	require.NoError(t, err)
 	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
 }
 
-// csrPublicKey returns the P-256 public key a CSR carries.
-func csrPublicKey(t *testing.T, csrPEM string) *ecdsa.PublicKey {
+// csrPublicKey returns the ML-DSA-65 public key a CSR carries.
+func csrPublicKey(t *testing.T, csrPEM string) *mldsa.PublicKey {
 	t.Helper()
 	block, _ := pem.Decode([]byte(csrPEM))
 	require.NotNil(t, block)
 	csr, err := x509.ParseCertificateRequest(block.Bytes)
 	require.NoError(t, err)
-	publicKey, ok := csr.PublicKey.(*ecdsa.PublicKey)
+	publicKey, ok := csr.PublicKey.(*mldsa.PublicKey)
 	require.True(t, ok)
 	return publicKey
 }

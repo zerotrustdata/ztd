@@ -9,8 +9,6 @@ package pubsub
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
@@ -35,6 +33,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/marshaler"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/protocol"
 	commonv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/common/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
@@ -490,11 +489,24 @@ func (e *enrollTestEnv) requestState(t *testing.T) models.PlatformEnrollmentStat
 	return models.PlatformEnrollmentState(e.store.field(t, platformEnrollmentCollection(), enrollTestRequest, "state"))
 }
 
+func enrollTestMLDSAPubKeyHexAndID(seedByte byte) (string, string) {
+	seed := make([]byte, pqcrypto.SeedSize)
+	for i := range seed {
+		seed[i] = seedByte
+	}
+	priv, err := pqcrypto.NewPrivateKeyFromSeed(seed)
+	if err != nil {
+		panic(err)
+	}
+	pub := priv.PublicKey()
+	return pqcrypto.EncodePublicKeyHex(pub), pqcrypto.KeyID(pub)
+}
+
 // enrollTestCertPEM mints a self-signed certificate with a deterministic
 // serial, expiry, and (optionally) a SPIFFE URI SAN.
 func enrollTestCertPEM(t *testing.T, serial int64, spiffeID string, notAfter time.Time) string {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	tmpl := &x509.Certificate{
 		SerialNumber: big.NewInt(serial),
@@ -507,7 +519,7 @@ func enrollTestCertPEM(t *testing.T, serial int64, spiffeID string, notAfter tim
 		require.NoError(t, err)
 		tmpl.URIs = []*url.URL{u}
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.PublicKey(), key)
 	require.NoError(t, err)
 	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
 }
@@ -531,6 +543,8 @@ func enrollTestAppRequest(state models.PlatformEnrollmentState) models.PlatformE
 }
 
 func enrollTestOperatorRequest(state models.PlatformEnrollmentState) models.PlatformEnrollmentRequest {
+	actuatorPubHex, _ := enrollTestMLDSAPubKeyHexAndID(0xab)
+	auditorPubHex, auditorKeyID := enrollTestMLDSAPubKeyHexAndID(0xcd)
 	return models.PlatformEnrollmentRequest{
 		ID:                enrollTestRequest,
 		ComponentKind:     models.PlatformComponentOperator,
@@ -542,9 +556,9 @@ func enrollTestOperatorRequest(state models.PlatformEnrollmentState) models.Plat
 		Operator: &models.PlatformOperatorCSRPayload{
 			OperatorCSRPEM:    "operator-csr",
 			CLICSRPEM:         "cli-csr",
-			ActuatorPublicKey: strings.Repeat("ab", 32),
-			AuditorPublicKey:  strings.Repeat("cd", 32),
-			AuditorKeyID:      strings.Repeat("cd", 32),
+			ActuatorPublicKey: actuatorPubHex,
+			AuditorPublicKey:  auditorPubHex,
+			AuditorKeyID:      auditorKeyID,
 		},
 	}
 }
@@ -602,9 +616,11 @@ func TestHandleBindConsensus_RejectsUnsafeEndpointsBeforePersistence(t *testing.
 	}
 }
 
-func TestHandleBindConsensus_RequiresAnEnabledEd25519Signer(t *testing.T) {
+func TestHandleBindConsensus_RequiresAnEnabledMLDSASigner(t *testing.T) {
+	validPubHex, _ := enrollTestMLDSAPubKeyHexAndID(0xab)
 	for _, signer := range []models.TrustedSigner{
-		{PublicKey: strings.Repeat("ab", 32), Enabled: false},
+		{PublicKey: validPubHex, Enabled: false},
+		{PublicKey: strings.Repeat("ab", 32), Enabled: true}, // classical 32-byte Ed25519 key rejected
 		{PublicKey: "invalid", Enabled: true},
 		{PublicKey: "ab", Enabled: true},
 	} {
@@ -628,7 +644,8 @@ func seedConsensusMember(t *testing.T, env *enrollTestEnv, appID, owner string, 
 	t.Helper()
 	env.store.seed(t, marshaler.CollectionName(constants.CollectionAppPolicies), protocol.NewWorkloadIdentity().AppSPIFFEID(appID), models.AppPolicy{AppID: appID, OwnerUserID: owner})
 	if withSigner {
-		env.store.seed(t, marshaler.CollectionName(constants.CollectionTrustedSigners), appID, models.TrustedSigner{ID: appID, PublicKey: strings.Repeat("ab", 32), Enabled: true})
+		validPubHex, _ := enrollTestMLDSAPubKeyHexAndID(0xab)
+		env.store.seed(t, marshaler.CollectionName(constants.CollectionTrustedSigners), appID, models.TrustedSigner{ID: appID, PublicKey: validPubHex, Enabled: true})
 	}
 }
 
@@ -1757,12 +1774,14 @@ func TestHandlePersistPolicy_RetainsExistingPolicyInsteadOfOverwriting(t *testin
 
 func TestHandlePersistPolicy_SigningKeyFailurePropagatesAndRetryCompletesRegistration(t *testing.T) {
 	env := newPersistPolicyEnv(t)
+	firstPubHex, _ := enrollTestMLDSAPubKeyHexAndID(0xab)
+	secondPubHex, _ := enrollTestMLDSAPubKeyHexAndID(0xcd)
 	req := committedAppIssuance(models.PlatformEnrollmentStateCompleted)
 	req.ComponentKind = models.PlatformComponentApplication
-	req.App.SigningPublicKey = strings.Repeat("ab", 32)
+	req.App.SigningPublicKey = firstPubHex
 	key, err := req.App.SigningKey()
 	require.NoError(t, err)
-	digest := sha256.Sum256(key)
+	digest := sha256.Sum256(key.Bytes())
 	req.Fingerprints.SigningKey = hex.EncodeToString(digest[:])
 	env.seedRequest(t, req)
 	signers := marshaler.CollectionName(constants.CollectionTrustedSigners)
@@ -1781,15 +1800,15 @@ func TestHandlePersistPolicy_SigningKeyFailurePropagatesAndRetryCompletesRegistr
 	require.NoError(t, err)
 
 	// Replaying another completed issuance must not replace an active key.
-	req.App.SigningPublicKey = strings.Repeat("cd", 32)
+	req.App.SigningPublicKey = secondPubHex
 	key, err = req.App.SigningKey()
 	require.NoError(t, err)
-	digest = sha256.Sum256(key)
+	digest = sha256.Sum256(key.Bytes())
 	req.Fingerprints.SigningKey = hex.EncodeToString(digest[:])
 	env.seedRequest(t, req)
 	_, err = env.handler.HandlePersistPolicy(t.Context(), msg)
 	require.ErrorIs(t, err, constants.ErrPlatformEnrollmentIssuanceMismatch)
-	require.Equal(t, strings.Repeat("ab", 32), env.store.field(t, signers, req.ComponentName, "public_key_hex"))
+	require.Equal(t, firstPubHex, env.store.field(t, signers, req.ComponentName, "public_key_hex"))
 }
 
 // PERSIST_POLICY carries no L3 proof of its own (AuthorizedByDecision). Its

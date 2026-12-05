@@ -9,8 +9,6 @@ package mcp
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -28,6 +26,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/response"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
@@ -840,9 +839,9 @@ func TestGatewayService_RunMaintenance_AuditsExpiredTransactions(t *testing.T) {
 	require.NoError(t, fileSvc.CreateRuntimeTree(context.Background()))
 
 	// Create test vault
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	testVault := storagetest.CreateTestVault(t, vaultDir, privKey)
+	testVault := storagetest.CreateTestVault(t, vaultDir, privKey.Bytes())
 
 	// Create local-first events store
 	dbPath := fileSvc.Resolve(constants.CanonicalDBRelPath)
@@ -1244,9 +1243,9 @@ func TestGatewayService_StoreSuspendedTransaction(t *testing.T) {
 		require.NoError(t, fileSvc.CreateRuntimeTree(context.Background()))
 
 		// Create test vault
-		_, privKey, err := ed25519.GenerateKey(nil)
+		privKey, err := pqcrypto.GenerateKey()
 		require.NoError(t, err)
-		testVault := storagetest.CreateTestVault(t, vaultDir, privKey)
+		testVault := storagetest.CreateTestVault(t, vaultDir, privKey.Bytes())
 
 		// Create local-first events store
 		dbPath := fileSvc.Resolve(constants.CanonicalDBRelPath)
@@ -1953,7 +1952,8 @@ func TestGatewayService_Dependencies(t *testing.T) {
 	})
 
 	t.Run("runtime fields accessible when configured", func(t *testing.T) {
-		_, privKey, _ := ed25519.GenerateKey(rand.Reader)
+		privKey, err := pqcrypto.GenerateKey()
+		require.NoError(t, err)
 		mock := &mockL2ConsensusDeliberator{}
 		envProc := &fakeEnvelopeProcessor{}
 		stateRoot := &fakeStateRootProvider{root: "test"}
@@ -2166,7 +2166,7 @@ func newTestScrubbingService(t *testing.T) *scrubbing.ScrubbingService {
 
 func newTestGatewayService(t *testing.T, opts ...testGatewayOption) *GatewayService {
 	t.Helper()
-	_, privKey, err := ed25519.GenerateKey(rand.Reader)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 
 	g := &GatewayService{

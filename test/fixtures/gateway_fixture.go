@@ -12,14 +12,11 @@ package fixtures
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/ed25519"
-	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -37,9 +34,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/zerotrustdata/ztd/internal/certs"
 	"github.com/zerotrustdata/ztd/internal/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/gateway"
 	"github.com/zerotrustdata/ztd/internal/services/governance/consensustest"
@@ -63,7 +62,7 @@ type GatewayFixture struct {
 	SecretsDir               string
 	PKIDir                   string
 	MCPGateway               *mcp.GatewayService
-	ActuatorPriv             ed25519.PrivateKey
+	ActuatorPriv             *mldsa.PrivateKey
 	ActuatorKeyID            string
 	DownstreamURL            string // URL of the downstream MCP/A2A server
 	DownstreamCmd            string // Command of downstream subprocess MCP server
@@ -330,10 +329,10 @@ func NewGatewayFixture(t *testing.T, opts GatewayFixtureOptions) *GatewayFixture
 	require.NoError(t, err)
 
 	// Add Actuator key to SignerStore so Implicit L2 signatures from the gateway are trusted in fixture tests
-	ActuatorPub := ActuatorPriv.Public().(ed25519.PublicKey)
+	ActuatorPub := ActuatorPriv.PublicKey()
 	err = ls.GetSignerStore().AddTrustedSigner(t.Context(), models.TrustedSigner{
 		ID:        ActuatorKeyID,
-		PublicKey: hex.EncodeToString(ActuatorPub),
+		PublicKey: pqcrypto.EncodePublicKeyHex(ActuatorPub),
 		AddedAt:   time.Now().UTC(),
 		Enabled:   true,
 	})
@@ -492,8 +491,8 @@ func EnrollClientIdentity(t *testing.T, f *GatewayFixture, userID, organizationI
 	err = f.Service.GetDocStore().DocSet(t.Context(), string(constants.CollectionUsers), userID, userBytes)
 	require.NoError(t, err)
 
-	// Generate CSR for client certificate using P-256 (required by PKI curve enforcement)
-	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	// Generate CSR for client certificate using ML-DSA-65 (required by PKI enforcement)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	csrTmpl := &x509.CertificateRequest{
 		Subject: pkix.Name{
@@ -506,7 +505,7 @@ func EnrollClientIdentity(t *testing.T, f *GatewayFixture, userID, organizationI
 	csrPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER})
 
 	// Generate CLI CSR for distinct SPIFFE identity (required by PKI cleanup Phase 3)
-	cliPriv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	cliPriv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	cliCSRTmpl := &x509.CertificateRequest{
 		Subject: pkix.Name{
@@ -527,7 +526,7 @@ func EnrollClientIdentity(t *testing.T, f *GatewayFixture, userID, organizationI
 	require.NoError(t, err)
 	operatorKeyDER, err := sm.GetCAPrivateKey("operator")
 	require.NoError(t, err)
-	operatorKey, err := x509.ParseECPrivateKey(operatorKeyDER)
+	operatorKey, err := pqcrypto.ParsePrivateKeyPKCS8(operatorKeyDER)
 	require.NoError(t, err)
 
 	spiffeURI, err := url.Parse(fmt.Sprintf("spiffe://ztd.local/cli/%s/cli-session-123", userID))
@@ -537,19 +536,19 @@ func EnrollClientIdentity(t *testing.T, f *GatewayFixture, userID, organizationI
 		Subject:               csrTmpl.Subject,
 		NotBefore:             time.Now(),
 		NotAfter:              time.Now().Add(24 * time.Hour),
-		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
+		KeyUsage:              x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true,
 		URIs:                  []*url.URL{spiffeURI},
 	}
-	tempCertDER, err := x509.CreateCertificate(rand.Reader, tempCertTemplate, operatorCert, priv.Public(), operatorKey)
+	tempCertDER, err := x509.CreateCertificate(rand.Reader, tempCertTemplate, operatorCert, priv.PublicKey(), operatorKey)
 	require.NoError(t, err)
 	tempCertPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: tempCertDER})
 
 	// Create mTLS client with temporary cert
-	privBytes, err := x509.MarshalECPrivateKey(priv)
+	privBytes, err := pqcrypto.MarshalPrivateKeyPKCS8(priv)
 	require.NoError(t, err)
-	tempCert, err := tls.X509KeyPair(tempCertPEM, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: privBytes}))
+	tempCert, err := tls.X509KeyPair(tempCertPEM, pem.EncodeToMemory(&pem.Block{Type: pqcrypto.PrivateKeyPEMType, Bytes: privBytes}))
 	require.NoError(t, err)
 
 	rootPEM := testutil.ReadRootCA(t, f.PKIDir)
@@ -561,8 +560,10 @@ func EnrollClientIdentity(t *testing.T, f *GatewayFixture, userID, organizationI
 	enrollClient := &http.Client{
 		Transport: &http.Transport{
 			TLSClientConfig: &tls.Config{
-				RootCAs:      rootPool,
-				Certificates: []tls.Certificate{tempCert},
+				MinVersion:       tls.VersionTLS13,
+				CurvePreferences: certs.FIPSCurvePreferences(),
+				RootCAs:          rootPool,
+				Certificates:     []tls.Certificate{tempCert},
 			},
 		},
 	}
@@ -600,7 +601,7 @@ func EnrollClientIdentity(t *testing.T, f *GatewayFixture, userID, organizationI
 	require.NoError(t, err)
 	require.NotNil(t, session, "Operator session must be persisted before enrollment returns")
 
-	cliPrivBytes, err := x509.MarshalECPrivateKey(cliPriv)
+	cliPrivBytes, err := pqcrypto.MarshalPrivateKeyPKCS8(cliPriv)
 	require.NoError(t, err)
 
 	return &ClientIdentity{
@@ -632,7 +633,9 @@ func CreateNoCertClient(t *testing.T, f *GatewayFixture) *http.Client {
 	return &http.Client{
 		Transport: &http.Transport{
 			TLSClientConfig: &tls.Config{
-				RootCAs: rootPool,
+				MinVersion:       tls.VersionTLS13,
+				CurvePreferences: certs.FIPSCurvePreferences(),
+				RootCAs:          rootPool,
 			},
 		},
 	}
@@ -648,14 +651,16 @@ func CreateMTLSClient(t *testing.T, f *GatewayFixture, identity *ClientIdentity)
 	require.True(t, rootPool.AppendCertsFromPEM(rootPEM), "failed to parse root CA PEM")
 	require.True(t, rootPool.AppendCertsFromPEM(operatorPEM), "failed to parse operator CA PEM")
 
-	enrolledCert, err := tls.X509KeyPair(identity.Certificate, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: identity.PrivateKey}))
+	enrolledCert, err := tls.X509KeyPair(identity.Certificate, pem.EncodeToMemory(&pem.Block{Type: pqcrypto.PrivateKeyPEMType, Bytes: identity.PrivateKey}))
 	require.NoError(t, err)
 
 	return &http.Client{
 		Transport: &http.Transport{
 			TLSClientConfig: &tls.Config{
-				RootCAs:      rootPool,
-				Certificates: []tls.Certificate{enrolledCert},
+				MinVersion:       tls.VersionTLS13,
+				CurvePreferences: certs.FIPSCurvePreferences(),
+				RootCAs:          rootPool,
+				Certificates:     []tls.Certificate{enrolledCert},
 			},
 		},
 	}
@@ -674,14 +679,16 @@ func CreateCLIMTLSClient(t *testing.T, f *GatewayFixture, identity *ClientIdenti
 	require.True(t, rootPool.AppendCertsFromPEM(rootPEM), "failed to parse root CA PEM")
 	require.True(t, rootPool.AppendCertsFromPEM(operatorPEM), "failed to parse operator CA PEM")
 
-	cliCert, err := tls.X509KeyPair([]byte(identity.CLICertificate), pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: identity.CLIPrivateKey}))
+	cliCert, err := tls.X509KeyPair([]byte(identity.CLICertificate), pem.EncodeToMemory(&pem.Block{Type: pqcrypto.PrivateKeyPEMType, Bytes: identity.CLIPrivateKey}))
 	require.NoError(t, err)
 
 	base := &http.Client{
 		Transport: &http.Transport{
 			TLSClientConfig: &tls.Config{
-				RootCAs:      rootPool,
-				Certificates: []tls.Certificate{cliCert},
+				MinVersion:       tls.VersionTLS13,
+				CurvePreferences: certs.FIPSCurvePreferences(),
+				RootCAs:          rootPool,
+				Certificates:     []tls.Certificate{cliCert},
 			},
 		},
 	}

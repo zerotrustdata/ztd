@@ -11,13 +11,17 @@ package serve
 
 import (
 	"context"
-	"crypto/ecdsa"
+	"crypto/mldsa"
+	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -30,8 +34,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/zerotrustdata/ztd/internal/certs"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/auth"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 )
@@ -54,7 +60,7 @@ type mockBootstrapGateway struct {
 	server   *httptest.Server
 	caPEM    string
 	caCert   *x509.Certificate
-	caKey    *ecdsa.PrivateKey
+	caKey    *mldsa.PrivateKey
 	decision models.PlatformEnrollmentState
 	approve  chan struct{}
 	created  chan struct{}
@@ -84,6 +90,28 @@ func newMockBootstrapGateway(t *testing.T, sockets ...mockBootstrapSocket) *mock
 func newMockBootstrapGatewayTLS(t *testing.T) *mockBootstrapGateway {
 	t.Helper()
 	mg := newUnstartedMockBootstrapGateway(t)
+	srvKey, err := pqcrypto.GenerateKey()
+	require.NoError(t, err)
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
+	require.NoError(t, err)
+	tmpl := &x509.Certificate{
+		SerialNumber:       serial,
+		Subject:            pkix.Name{CommonName: "example.com"},
+		NotBefore:          time.Now().Add(-time.Hour),
+		NotAfter:           time.Now().Add(24 * time.Hour),
+		KeyUsage:           x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:        []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		DNSNames:           []string{"example.com", "localhost"},
+		IPAddresses:        []net.IP{net.ParseIP("127.0.0.1")},
+		SignatureAlgorithm: x509.MLDSA65,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, srvKey.PublicKey(), srvKey)
+	require.NoError(t, err)
+	mg.server.TLS = &tls.Config{
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: certs.FIPSCurvePreferences(),
+		Certificates:     []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: srvKey}},
+	}
 	mg.server.StartTLS()
 	return mg
 }
@@ -166,8 +194,7 @@ func (mg *mockBootstrapGateway) serve(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	auditorDigest := sha256.Sum256(auditorKey)
-	fingerprints := models.PlatformEnrollmentCSRFingerprints{Operator: operatorFP, CLI: cliFP, AuditorKey: hex.EncodeToString(auditorDigest[:])}
+	fingerprints := models.PlatformEnrollmentCSRFingerprints{Operator: operatorFP, CLI: cliFP, AuditorKey: pqcrypto.KeyID(auditorKey)}
 	if err := conn.WriteJSON(models.OperatorBootstrapFrame{Type: models.OperatorBootstrapFrameCreated, Created: &models.PlatformEnrollmentCreateResponse{
 		RequestID:     mockBootstrapRequestID,
 		ComponentKind: models.PlatformComponentOperator,
@@ -236,13 +263,17 @@ func (mg *mockBootstrapGateway) verifyProof(csrPEM, proof string, transcript []b
 		return false
 	}
 	digest := sha256.Sum256(transcript)
-	return ecdsa.VerifyASN1(csrPublicKey(mg.t, csrPEM), digest[:], signature)
+	return pqcrypto.Verify(csrPublicKey(mg.t, csrPEM), digest[:], signature)
 }
 
 func newTestBootstrapClient(t *testing.T, mg *mockBootstrapGateway, launchID string) (*OperatorBootstrapClient, fs.RuntimeFileService) {
 	t.Helper()
 	fileSvc := newTestFileSvc(t)
 	deployment, err := NewOperatorDeploymentRecorder(fileSvc, launchID)
+	require.NoError(t, err)
+	actuatorPriv, err := pqcrypto.GenerateKey()
+	require.NoError(t, err)
+	auditorPriv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	client, err := NewOperatorBootstrapClient(OperatorBootstrapClientConfig{
 		URL:               mg.url(),
@@ -251,8 +282,8 @@ func newTestBootstrapClient(t *testing.T, mg *mockBootstrapGateway, launchID str
 		RuntimeConfig:     json.RawMessage(`{"platform":"linux"}`),
 		Deployment:        deployment,
 		Logger:            testLogger(),
-		ActuatorPublicKey: strings.Repeat("ab", 32),
-		AuditorPublicKey:  strings.Repeat("cd", 32),
+		ActuatorPublicKey: pqcrypto.EncodePublicKeyHex(actuatorPriv.PublicKey()),
+		AuditorPublicKey:  pqcrypto.EncodePublicKeyHex(auditorPriv.PublicKey()),
 	})
 	require.NoError(t, err)
 	return client, fileSvc
@@ -376,8 +407,7 @@ func TestOperatorBootstrap_RecordsItsKeysBeforeTheRequestIsAnnounced(t *testing.
 		assert.NoError(t, cliErr)
 		key, keyErr := models.DecodeAuditorPublicKey(req.Enrollment.Operator.AuditorPublicKey)
 		if assert.NoError(t, keyErr) {
-			digest := sha256.Sum256(key)
-			obs.requested.AuditorKey = hex.EncodeToString(digest[:])
+			obs.requested.AuditorKey = pqcrypto.KeyID(key)
 		}
 		seen <- obs
 	}
@@ -404,6 +434,10 @@ func TestOperatorBootstrap_WSSVerifiesTheGatewayAgainstThePinnedBundle(t *testin
 		t.Helper()
 		deployment, err := NewOperatorDeploymentRecorder(newTestFileSvc(t), "")
 		require.NoError(t, err)
+		actuatorPriv, err := pqcrypto.GenerateKey()
+		require.NoError(t, err)
+		auditorPriv, err := pqcrypto.GenerateKey()
+		require.NoError(t, err)
 		client, err := NewOperatorBootstrapClient(OperatorBootstrapClientConfig{
 			URL:               mg.url(),
 			InstanceID:        "op-test-instance",
@@ -413,8 +447,8 @@ func TestOperatorBootstrap_WSSVerifiesTheGatewayAgainstThePinnedBundle(t *testin
 			TLSServerName:     serverName,
 			Deployment:        deployment,
 			Logger:            testLogger(),
-			ActuatorPublicKey: strings.Repeat("ab", 32),
-			AuditorPublicKey:  strings.Repeat("cd", 32),
+			ActuatorPublicKey: pqcrypto.EncodePublicKeyHex(actuatorPriv.PublicKey()),
+			AuditorPublicKey:  pqcrypto.EncodePublicKeyHex(auditorPriv.PublicKey()),
 		})
 		require.NoError(t, err)
 		return client

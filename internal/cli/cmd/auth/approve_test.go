@@ -10,9 +10,6 @@ package authcmd
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/x509"
-	"encoding/pem"
 	"fmt"
 	"testing"
 
@@ -24,6 +21,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/cmdtest"
 	"github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
 
@@ -114,11 +112,10 @@ func TestApproveCmdWithValidKeyFile(t *testing.T) {
 	t.Run("approve fails when cert file does not exist after key is read", func(t *testing.T) {
 		fileSvc, cfg := cmdtest.NewCmdTestEnv(t)
 
-		_, privKey, err := ed25519.GenerateKey(nil)
+		privKey, err := pqcrypto.GenerateKey()
 		require.NoError(t, err)
-		keyDER, err := x509.MarshalPKCS8PrivateKey(privKey)
+		keyPEM, err := pqcrypto.MarshalPrivateKeyPEM(privKey)
 		require.NoError(t, err)
-		keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
 		cmdtest.WriteSealedKey(t, fileSvc, cfg, cfg.CLIKeyFile(), keyPEM)
 
 		loader := func(string) (*config.Config, error) {

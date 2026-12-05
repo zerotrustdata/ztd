@@ -11,8 +11,7 @@ package auth_test
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"encoding/hex"
+	"crypto/mldsa"
 	"encoding/json"
 	"io"
 	"net/http/httptest"
@@ -25,6 +24,7 @@ import (
 	cliconfig "github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/gateway"
 	"github.com/zerotrustdata/ztd/internal/services/keystore"
@@ -119,12 +119,12 @@ func TestPlatformEnrollment_CLISigningIdentityAndConsensusAcrossPostures(t *test
 			require.NoError(t, err)
 			identity, err := client.LoadIdentity()
 			require.NoError(t, err)
-			require.IsType(t, &ecdsa.PrivateKey{}, identity.PrivateKey)
+			require.IsType(t, &mldsa.PrivateKey{}, identity.PrivateKey)
 			key, err := cliauth.LoadAppSigningKey(t.Context(), fileSvc, cfg, "cli-reviewer")
 			require.NoError(t, err)
 			registered, err := ls.GetSignerStore().GetTrustedSigner(t.Context(), "cli-reviewer")
 			require.NoError(t, err)
-			require.Equal(t, key.Public(), registered)
+			require.Equal(t, pqcrypto.EncodePublicKeyHex(key.PublicKey()), pqcrypto.EncodePublicKeyHex(registered))
 			other, err := ls.GetUserService().CreateUserWithSub(t.Context(), "another-federated-account")
 			require.NoError(t, err)
 			_, err = ls.GetPlatformEnrollmentService().BindConsensusApplication(t.Context(), other.ID, models.PlatformEnrollmentBindConsensusRequest{Provider: string(constants.ConsensusProviderApplication), AppID: "cli-reviewer", EndpointURL: "https://reviewer.example/deliberate"})
@@ -147,7 +147,7 @@ func TestPlatformEnrollment_CLISigningIdentityAndConsensusAcrossPostures(t *test
 			trust, err := ls.GetConsensusStore().OperatorL2Trust(t.Context())
 			require.NoError(t, err)
 			require.Len(t, trust.Signers, 1)
-			require.Equal(t, hex.EncodeToString(registered), trust.Signers[0].PublicKeyHex)
+			require.Equal(t, pqcrypto.EncodePublicKeyHex(registered), trust.Signers[0].PublicKeyHex)
 		})
 	}
 }

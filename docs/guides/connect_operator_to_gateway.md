@@ -110,7 +110,7 @@ For a same-host deployment, give the Operator its own working directory so it do
 The first start of a new Operator runtime prints a recovery key once and waits for you to type it back. That key is the only offline copy of this Operator's master key. Lose it and the OS key store, and this Operator cannot be restored. `operator deploy` from a terminal on this machine shows the key before it starts a local worker. A remote deploy has no terminal on the far host, so pass `--accept-unrecoverable` or run `operator start` in a terminal on that host first. Install a saved key with `./ztd operator recover`. See [Recovery key](../architecture/encryption.md#recovery-key).
 
 The Operator executes:
-1. Generates Operator and CLI ECDSA P-256 keys, certificate signing requests (CSRs), and a request token in memory.
+1. Generates Operator and CLI ML-DSA-65 keys, certificate signing requests (CSRs), and a request token in memory.
 2. Opens a websocket to `ws://<gateway-host>:8080/ws/operator/bootstrap` and sends the enrollment request.
 3. Prints the request ID and approval command (`Approve on the Gateway host with:` followed by `./ztd auth enroll approve <request-id>` on its own line), signs the completion transcript with both private keys as proof of possession, enters `pending_approval`, and holds the socket open.
 

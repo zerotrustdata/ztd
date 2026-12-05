@@ -9,7 +9,6 @@ package reporting
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/csv"
 	"os"
 	"path/filepath"
@@ -18,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/storage"
 	"github.com/zerotrustdata/ztd/internal/testutil"
@@ -28,14 +28,14 @@ import (
 func setupTestGitLedger(t *testing.T) *storage.GitLedgerService {
 	t.Helper()
 
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 
 	baseDir := testutil.TempDir(t)
 	fileSvc, err := fs.NewRuntimeFileService(baseDir, testutil.NewTestLogger())
 	require.NoError(t, err)
 	require.NoError(t, fileSvc.CreateRuntimeTree(context.Background()))
-	v := createTestVault(t, fileSvc, privKey)
+	v := createTestVault(t, fileSvc, privKey.Bytes())
 
 	ledger, err := storage.NewGitLedgerService(&storage.LedgerConfig{
 		EncryptionVault: v,

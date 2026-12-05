@@ -69,7 +69,7 @@ func TestPKIPhase2_CalculateSerialFromPEM(t *testing.T) {
 	require.NoError(t, err)
 
 	// Generate a CSR and sign it
-	csr := testutil.GenerateTestCSRP256(t, "test-operator")
+	csr := testutil.GenerateTestCSRMLDSA65(t, "test-operator")
 	certPEM, _, err := pki.SignCSR(csr, "operator", "org-123", "op-456", "", "session-789", "")
 	require.NoError(t, err)
 
@@ -151,7 +151,7 @@ func TestPKIPhase3_CLI_CSR_Optional(t *testing.T) {
 		regSvc := NewRegistrationService(db.GetDocStore(), db.GetKVStore(), pki, logger, userSvc, cliSessionSvc, operatorSessionSvc, cfg)
 
 		// Generate only Operator CSR, no CLI CSR
-		opCSR := testutil.GenerateTestCSRP256(t, "test-operator")
+		opCSR := testutil.GenerateTestCSRMLDSA65(t, "test-operator")
 
 		req := models.OperatorRegistrationRequest{
 			SystemFingerprint: "test-fingerprint",
@@ -778,7 +778,7 @@ func TestRegistrationService_RegisterDeviceCSR(t *testing.T) {
 		cfg := &config.GatewayConfig{}
 		regSvc := NewRegistrationService(db.GetDocStore(), db.GetKVStore(), pki, logger, userSvc, cliSessionSvc, operatorSessionSvc, cfg)
 
-		opCSR := testutil.GenerateTestCSRP256(t, "test-operator")
+		opCSR := testutil.GenerateTestCSRMLDSA65(t, "test-operator")
 		req := models.OperatorRegistrationRequest{
 			SystemFingerprint: "", // Missing
 			Hostname:          "test-host",
@@ -808,7 +808,7 @@ func TestRegistrationService_RegisterDeviceCSR(t *testing.T) {
 		cfg := &config.GatewayConfig{}
 		regSvc := NewRegistrationService(db.GetDocStore(), db.GetKVStore(), pki, logger, userSvc, cliSessionSvc, operatorSessionSvc, cfg)
 
-		opCSR := testutil.GenerateTestCSRP256(t, "test-operator")
+		opCSR := testutil.GenerateTestCSRMLDSA65(t, "test-operator")
 		req := models.OperatorRegistrationRequest{
 			SystemFingerprint: "test-fingerprint",
 			Hostname:          "test-host",
@@ -867,7 +867,7 @@ func TestRegistrationService_RegisterDeviceCSR(t *testing.T) {
 		cfg := &config.GatewayConfig{}
 		regSvc := NewRegistrationService(db.GetDocStore(), db.GetKVStore(), pki, logger, userSvc, cliSessionSvc, operatorSessionSvc, cfg)
 
-		opCSR := testutil.GenerateTestCSRP256(t, "test-operator")
+		opCSR := testutil.GenerateTestCSRMLDSA65(t, "test-operator")
 		req := models.OperatorRegistrationRequest{
 			SystemFingerprint: "   ", // Only whitespace
 			Hostname:          "test-host",
@@ -898,7 +898,7 @@ func TestRegistrationService_RegisterDeviceCSR(t *testing.T) {
 		regSvc := NewRegistrationService(db.GetDocStore(), db.GetKVStore(), pki, logger, userSvc, cliSessionSvc, operatorSessionSvc, cfg)
 
 		fingerprint := "test-fingerprint-idempotent"
-		opCSR := testutil.GenerateTestCSRP256(t, "test-operator")
+		opCSR := testutil.GenerateTestCSRMLDSA65(t, "test-operator")
 		req := models.OperatorRegistrationRequest{
 			SystemFingerprint: fingerprint,
 			Hostname:          "test-host",
@@ -909,7 +909,7 @@ func TestRegistrationService_RegisterDeviceCSR(t *testing.T) {
 		require.NoError(t, err)
 		require.NotEmpty(t, first.OperatorID)
 
-		secondCSR := testutil.GenerateTestCSRP256(t, "test-operator-renewed")
+		secondCSR := testutil.GenerateTestCSRMLDSA65(t, "test-operator-renewed")
 		req.CSR = secondCSR
 		second, err := regSvc.RegisterDeviceCSR(t.Context(), "user-123", "org-123", req)
 		require.NoError(t, err)
@@ -974,7 +974,7 @@ func TestRegistrationService_CompleteRegistration(t *testing.T) {
 		require.NoError(t, err)
 
 		// Generate a real CSR, then change the block type to CERTIFICATE (wrong type)
-		csr := testutil.GenerateTestCSRP256(t, "test-operator")
+		csr := testutil.GenerateTestCSRMLDSA65(t, "test-operator")
 		wrongTypePEM := strings.Replace(csr, "CERTIFICATE REQUEST", "CERTIFICATE", 1)
 
 		req := models.OperatorRegistrationRequest{

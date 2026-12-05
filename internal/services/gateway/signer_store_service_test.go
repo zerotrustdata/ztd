@@ -10,14 +10,14 @@
 package gateway
 
 import (
-	"crypto/ed25519"
-	"encoding/hex"
+	"crypto/mldsa"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/sqliteutil"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
@@ -37,11 +37,11 @@ func setupSignerStore(t *testing.T) *SignerStoreService {
 	return NewSignerStoreService(db, logger, NewDocumentStoreService(db, logger), nil, "")
 }
 
-func generateTestPublicKey(t *testing.T) ed25519.PublicKey {
+func generateTestPublicKey(t *testing.T) *mldsa.PublicKey {
 	t.Helper()
-	pub, _, err := ed25519.GenerateKey(nil)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	return pub
+	return priv.PublicKey()
 }
 
 func TestSignerStoreService_AddTrustedSigner(t *testing.T) {
@@ -50,7 +50,7 @@ func TestSignerStoreService_AddTrustedSigner(t *testing.T) {
 		pubKey := generateTestPublicKey(t)
 		signer := models.TrustedSigner{
 			ID:        "signer-1",
-			PublicKey: hex.EncodeToString(pubKey),
+			PublicKey: pqcrypto.EncodePublicKeyHex(pubKey),
 			Enabled:   true,
 		}
 
@@ -68,7 +68,7 @@ func TestSignerStoreService_AddTrustedSigner(t *testing.T) {
 		pubKey := generateTestPublicKey(t)
 		signer := models.TrustedSigner{
 			ID:        "",
-			PublicKey: hex.EncodeToString(pubKey),
+			PublicKey: pqcrypto.EncodePublicKeyHex(pubKey),
 			Enabled:   true,
 		}
 
@@ -93,7 +93,7 @@ func TestSignerStoreService_AddTrustedSigner(t *testing.T) {
 		pubKey := generateTestPublicKey(t)
 		signer := models.TrustedSigner{
 			ID:        "signer-3",
-			PublicKey: hex.EncodeToString(pubKey),
+			PublicKey: pqcrypto.EncodePublicKeyHex(pubKey),
 			Enabled:   true,
 			AddedAt:   time.Time{}, // Zero time
 		}
@@ -114,7 +114,7 @@ func TestSignerStoreService_AddTrustedSigner(t *testing.T) {
 		expectedTime := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
 		signer := models.TrustedSigner{
 			ID:        "signer-4",
-			PublicKey: hex.EncodeToString(pubKey),
+			PublicKey: pqcrypto.EncodePublicKeyHex(pubKey),
 			Enabled:   true,
 			AddedAt:   expectedTime,
 		}
@@ -137,7 +137,7 @@ func TestSignerStoreService_AddTrustedSigner(t *testing.T) {
 		// Add initial signer
 		signer1 := models.TrustedSigner{
 			ID:        "signer-5",
-			PublicKey: hex.EncodeToString(pubKey1),
+			PublicKey: pqcrypto.EncodePublicKeyHex(pubKey1),
 			Enabled:   true,
 		}
 		err := svc.AddTrustedSigner(t.Context(), signer1)
@@ -146,7 +146,7 @@ func TestSignerStoreService_AddTrustedSigner(t *testing.T) {
 		// Update with new public key (keep enabled so GetTrustedSigner returns it)
 		signer2 := models.TrustedSigner{
 			ID:        "signer-5",
-			PublicKey: hex.EncodeToString(pubKey2),
+			PublicKey: pqcrypto.EncodePublicKeyHex(pubKey2),
 			Enabled:   true,
 		}
 		err = svc.AddTrustedSigner(t.Context(), signer2)
@@ -172,7 +172,7 @@ func TestSignerStoreService_GetTrustedSigner(t *testing.T) {
 		pubKey := generateTestPublicKey(t)
 		signer := models.TrustedSigner{
 			ID:        "signer-enabled",
-			PublicKey: hex.EncodeToString(pubKey),
+			PublicKey: pqcrypto.EncodePublicKeyHex(pubKey),
 			Enabled:   true,
 		}
 		err := svc.AddTrustedSigner(t.Context(), signer)
@@ -188,7 +188,7 @@ func TestSignerStoreService_GetTrustedSigner(t *testing.T) {
 		pubKey := generateTestPublicKey(t)
 		signer := models.TrustedSigner{
 			ID:        "signer-disabled",
-			PublicKey: hex.EncodeToString(pubKey),
+			PublicKey: pqcrypto.EncodePublicKeyHex(pubKey),
 			Enabled:   false,
 		}
 		err := svc.AddTrustedSigner(t.Context(), signer)
@@ -215,7 +215,7 @@ func TestSignerStoreService_GetTrustedSigner(t *testing.T) {
 func TestGetTrustedSigner_NoSelfDescribingFallback(t *testing.T) {
 	svc := setupSignerStore(t)
 	pubKey := generateTestPublicKey(t)
-	keyID := hex.EncodeToString(pubKey)
+	keyID := pqcrypto.KeyID(pubKey)
 
 	// A well-formed 64-hex key id that names no registered signer must not
 	// resolve to a key: the id is never decoded into the key it describes.
@@ -239,9 +239,9 @@ func TestSignerStoreService_ListTrustedSigners(t *testing.T) {
 		pubKey3 := generateTestPublicKey(t)
 
 		signers := []models.TrustedSigner{
-			{ID: "signer-1", PublicKey: hex.EncodeToString(pubKey1), Enabled: true},
-			{ID: "signer-2", PublicKey: hex.EncodeToString(pubKey2), Enabled: false},
-			{ID: "signer-3", PublicKey: hex.EncodeToString(pubKey3), Enabled: true},
+			{ID: "signer-1", PublicKey: pqcrypto.EncodePublicKeyHex(pubKey1), Enabled: true},
+			{ID: "signer-2", PublicKey: pqcrypto.EncodePublicKeyHex(pubKey2), Enabled: false},
+			{ID: "signer-3", PublicKey: pqcrypto.EncodePublicKeyHex(pubKey3), Enabled: true},
 		}
 
 		for _, s := range signers {
@@ -268,12 +268,12 @@ func TestSignerStoreService_ListTrustedSigners(t *testing.T) {
 
 		signer1 := models.TrustedSigner{
 			ID:        "enabled-signer",
-			PublicKey: hex.EncodeToString(pubKey1),
+			PublicKey: pqcrypto.EncodePublicKeyHex(pubKey1),
 			Enabled:   true,
 		}
 		signer2 := models.TrustedSigner{
 			ID:        "disabled-signer",
-			PublicKey: hex.EncodeToString(pubKey2),
+			PublicKey: pqcrypto.EncodePublicKeyHex(pubKey2),
 			Enabled:   false,
 		}
 
@@ -307,7 +307,7 @@ func TestSignerStoreService_DeleteTrustedSigner(t *testing.T) {
 		pubKey := generateTestPublicKey(t)
 		signer := models.TrustedSigner{
 			ID:        "signer-to-delete",
-			PublicKey: hex.EncodeToString(pubKey),
+			PublicKey: pqcrypto.EncodePublicKeyHex(pubKey),
 			Enabled:   true,
 		}
 		err := svc.AddTrustedSigner(t.Context(), signer)
@@ -334,7 +334,7 @@ func TestSignerStoreService_DeleteTrustedSigner(t *testing.T) {
 		pubKey := generateTestPublicKey(t)
 		signer := models.TrustedSigner{
 			ID:        "signer-multi-delete",
-			PublicKey: hex.EncodeToString(pubKey),
+			PublicKey: pqcrypto.EncodePublicKeyHex(pubKey),
 			Enabled:   true,
 		}
 		err := svc.AddTrustedSigner(t.Context(), signer)
@@ -365,7 +365,7 @@ func TestSignerStoreService_HasTrustedSigners(t *testing.T) {
 		pubKey := generateTestPublicKey(t)
 		signer := models.TrustedSigner{
 			ID:        "signer-enabled",
-			PublicKey: hex.EncodeToString(pubKey),
+			PublicKey: pqcrypto.EncodePublicKeyHex(pubKey),
 			Enabled:   true,
 		}
 		err := svc.AddTrustedSigner(t.Context(), signer)
@@ -381,7 +381,7 @@ func TestSignerStoreService_HasTrustedSigners(t *testing.T) {
 		pubKey := generateTestPublicKey(t)
 		signer := models.TrustedSigner{
 			ID:        "signer-disabled",
-			PublicKey: hex.EncodeToString(pubKey),
+			PublicKey: pqcrypto.EncodePublicKeyHex(pubKey),
 			Enabled:   false,
 		}
 		err := svc.AddTrustedSigner(t.Context(), signer)
@@ -399,12 +399,12 @@ func TestSignerStoreService_HasTrustedSigners(t *testing.T) {
 
 		signer1 := models.TrustedSigner{
 			ID:        "signer-enabled-2",
-			PublicKey: hex.EncodeToString(pubKey1),
+			PublicKey: pqcrypto.EncodePublicKeyHex(pubKey1),
 			Enabled:   true,
 		}
 		signer2 := models.TrustedSigner{
 			ID:        "signer-disabled-2",
-			PublicKey: hex.EncodeToString(pubKey2),
+			PublicKey: pqcrypto.EncodePublicKeyHex(pubKey2),
 			Enabled:   false,
 		}
 
@@ -425,7 +425,7 @@ func TestSignerStoreService_Integration(t *testing.T) {
 		pubKey := generateTestPublicKey(t)
 		signer := models.TrustedSigner{
 			ID:        "lifecycle-signer",
-			PublicKey: hex.EncodeToString(pubKey),
+			PublicKey: pqcrypto.EncodePublicKeyHex(pubKey),
 			Enabled:   true,
 		}
 
@@ -471,9 +471,9 @@ func TestSignerStoreService_Integration(t *testing.T) {
 		pubKey3 := generateTestPublicKey(t)
 
 		signers := []models.TrustedSigner{
-			{ID: "signer-a", PublicKey: hex.EncodeToString(pubKey1), Enabled: true},
-			{ID: "signer-b", PublicKey: hex.EncodeToString(pubKey2), Enabled: false},
-			{ID: "signer-c", PublicKey: hex.EncodeToString(pubKey3), Enabled: true},
+			{ID: "signer-a", PublicKey: pqcrypto.EncodePublicKeyHex(pubKey1), Enabled: true},
+			{ID: "signer-b", PublicKey: pqcrypto.EncodePublicKeyHex(pubKey2), Enabled: false},
+			{ID: "signer-c", PublicKey: pqcrypto.EncodePublicKeyHex(pubKey3), Enabled: true},
 		}
 
 		for _, s := range signers {

@@ -8,26 +8,29 @@
 package models
 
 import (
-	"crypto/ed25519"
 	"encoding/hex"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 )
 
-func TestDecodeActuatorPublicKey_AcceptsExactlyOneEd25519Key(t *testing.T) {
-	pub, _, err := ed25519.GenerateKey(nil)
+func TestDecodeActuatorPublicKey_AcceptsExactlyOneMLDSA65Key(t *testing.T) {
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	pub := priv.PublicKey()
 
-	got, err := DecodeActuatorPublicKey(hex.EncodeToString(pub))
+	got, err := DecodeActuatorPublicKey(pqcrypto.EncodePublicKeyHex(pub))
 	require.NoError(t, err)
-	assert.Equal(t, pub, got)
+	assert.True(t, pub.Equal(got))
 }
 
 func TestDecodeActuatorPublicKey_RejectsBadHexAndWrongLength(t *testing.T) {
-	valid := hex.EncodeToString(make([]byte, ed25519.PublicKeySize))
+	priv, err := pqcrypto.GenerateKey()
+	require.NoError(t, err)
+	valid := pqcrypto.EncodePublicKeyHex(priv.PublicKey())
 	tests := []struct {
 		name string
 		key  string
@@ -47,13 +50,14 @@ func TestDecodeActuatorPublicKey_RejectsBadHexAndWrongLength(t *testing.T) {
 }
 
 func TestPlatformOperatorCSRPayload_ActuatorKeyUsesPresentedKey(t *testing.T) {
-	pub, _, err := ed25519.GenerateKey(nil)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	pub := priv.PublicKey()
 
-	payload := &PlatformOperatorCSRPayload{ActuatorPublicKey: hex.EncodeToString(pub)}
+	payload := &PlatformOperatorCSRPayload{ActuatorPublicKey: pqcrypto.EncodePublicKeyHex(pub)}
 	got, err := payload.ActuatorKey()
 	require.NoError(t, err)
-	assert.Equal(t, pub, got)
+	assert.True(t, pub.Equal(got))
 
 	missing := &PlatformOperatorCSRPayload{}
 	_, err = missing.ActuatorKey()
@@ -61,20 +65,21 @@ func TestPlatformOperatorCSRPayload_ActuatorKeyUsesPresentedKey(t *testing.T) {
 }
 
 func TestPlatformOperatorCSRPayload_AuditorKeyUsesPresentedKey(t *testing.T) {
-	pub, _, err := ed25519.GenerateKey(nil)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	pub := priv.PublicKey()
 
-	keyHex := hex.EncodeToString(pub)
-	payload := &PlatformOperatorCSRPayload{AuditorPublicKey: keyHex, AuditorKeyID: keyHex}
+	keyHex := pqcrypto.EncodePublicKeyHex(pub)
+	payload := &PlatformOperatorCSRPayload{AuditorPublicKey: keyHex, AuditorKeyID: pqcrypto.KeyID(pub)}
 	got, err := payload.AuditorKey()
 	require.NoError(t, err)
-	assert.Equal(t, pub, got)
+	assert.True(t, pub.Equal(got))
 
 	missing := &PlatformOperatorCSRPayload{}
 	_, err = missing.AuditorKey()
 	require.ErrorIs(t, err, constants.ErrOperatorAuditorKeyInvalid)
 
-	payload.AuditorKeyID = hex.EncodeToString(make([]byte, ed25519.PublicKeySize))
+	payload.AuditorKeyID = hex.EncodeToString(make([]byte, 32))
 	_, err = payload.AuditorKey()
 	require.ErrorIs(t, err, constants.ErrOperatorAuditorKeyInvalid)
 }

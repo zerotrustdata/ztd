@@ -10,14 +10,11 @@
 package services
 
 import (
-	"crypto/ecdsa"
-	"crypto/ed25519"
-	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"math/big"
@@ -34,6 +31,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/certs"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
@@ -45,10 +43,12 @@ func TestZtdoValidateOperatorSessionUsesMutualTLSGateway(t *testing.T) {
 		spiffeURI  = "spiffe://ztd.local/operator/org-1/session-validator-operator/session-validator-session"
 	)
 	caPEM, serverCert, clientCert, roots := sessionValidationCertificates(t, spiffeURI)
-	oldPublic, _, err := ed25519.GenerateKey(rand.Reader)
+	oldPriv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	newPublic, _, err := ed25519.GenerateKey(rand.Reader)
+	oldPublic := oldPriv.PublicKey()
+	newPriv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	newPublic := newPriv.PublicKey()
 	oldTrust := sessionValidationTrust(t, 1, "member-old", oldPublic)
 	newTrust := sessionValidationTrust(t, 2, "member-new", newPublic)
 
@@ -77,7 +77,13 @@ func TestZtdoValidateOperatorSessionUsesMutualTLSGateway(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(response)
 	}))
-	server.TLS = &tls.Config{Certificates: []tls.Certificate{serverCert}, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: roots}
+	server.TLS = &tls.Config{
+		Certificates:     []tls.Certificate{serverCert},
+		ClientAuth:       tls.RequireAndVerifyClientCert,
+		ClientCAs:        roots,
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: certs.FIPSCurvePreferences(),
+	}
 	server.StartTLS()
 	t.Cleanup(server.Close)
 
@@ -99,7 +105,8 @@ func TestZtdoValidateOperatorSessionUsesMutualTLSGateway(t *testing.T) {
 	require.EqualValues(t, 2, l2Trust.BindingVersion())
 	newKey, err := l2Trust.GetTrustedSigner(t.Context(), "member-new")
 	require.NoError(t, err)
-	require.Equal(t, newPublic, newKey)
+	require.NotNil(t, newKey)
+	require.True(t, newPublic.Equal(newKey))
 
 	// A delayed old response cannot roll the current snapshot back.
 	mu.Lock()
@@ -116,26 +123,26 @@ func TestZtdoValidateOperatorSessionUsesMutualTLSGateway(t *testing.T) {
 	require.EqualValues(t, 2, l2Trust.BindingVersion())
 }
 
-func sessionValidationTrust(t *testing.T, version int64, member string, publicKey ed25519.PublicKey) *models.OperatorL2Trust {
+func sessionValidationTrust(t *testing.T, version int64, member string, publicKey *mldsa.PublicKey) *models.OperatorL2Trust {
 	t.Helper()
 	return &models.OperatorL2Trust{
 		BindingVersion: version, ConsensusSetID: "bound-consensus", MemberKeyIDs: []string{member},
 		Quorum: 1, RequireDistinct: true, Enabled: true,
-		Signers: []models.OperatorSigner{{KeyID: member, PublicKeyHex: hex.EncodeToString(publicKey)}},
+		Signers: []models.OperatorSigner{{KeyID: member, PublicKeyHex: pqcrypto.EncodePublicKeyHex(publicKey)}},
 	}
 }
 
 func sessionValidationCertificates(t *testing.T, clientURI string) ([]byte, tls.Certificate, tls.Certificate, *x509.CertPool) {
 	t.Helper()
 	now := time.Now().UTC()
-	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	caKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	caTemplate := &x509.Certificate{
 		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "validation-test-ca"},
 		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour), IsCA: true, BasicConstraintsValid: true,
 		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
 	}
-	caDER, err := x509.CreateCertificate(rand.Reader, caTemplate, caTemplate, &caKey.PublicKey, caKey)
+	caDER, err := x509.CreateCertificate(rand.Reader, caTemplate, caTemplate, caKey.PublicKey(), caKey)
 	require.NoError(t, err)
 	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER})
 	ca, err := x509.ParseCertificate(caDER)
@@ -143,8 +150,8 @@ func sessionValidationCertificates(t *testing.T, clientURI string) ([]byte, tls.
 	roots := x509.NewCertPool()
 	roots.AddCert(ca)
 
-	newLeaf := func(serial int64, usage []x509.ExtKeyUsage, uri string) (tls.Certificate, *ecdsa.PrivateKey) {
-		key, keyErr := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	newLeaf := func(serial int64, usage []x509.ExtKeyUsage, uri string) (tls.Certificate, *mldsa.PrivateKey) {
+		key, keyErr := pqcrypto.GenerateKey()
 		require.NoError(t, keyErr)
 		template := &x509.Certificate{
 			SerialNumber: big.NewInt(serial), Subject: pkix.Name{CommonName: "validation-test-leaf"},
@@ -158,12 +165,11 @@ func sessionValidationCertificates(t *testing.T, clientURI string) ([]byte, tls.
 		} else {
 			template.IPAddresses = []net.IP{net.ParseIP("127.0.0.1")}
 		}
-		der, signErr := x509.CreateCertificate(rand.Reader, template, ca, &key.PublicKey, caKey)
+		der, signErr := x509.CreateCertificate(rand.Reader, template, ca, key.PublicKey(), caKey)
 		require.NoError(t, signErr)
-		privateKey, marshalErr := x509.MarshalPKCS8PrivateKey(key)
-		require.NoError(t, marshalErr)
 		certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-		keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: privateKey})
+		keyPEM, marshalErr := pqcrypto.MarshalPrivateKeyPEM(key)
+		require.NoError(t, marshalErr)
 		certificate, pairErr := tls.X509KeyPair(certPEM, keyPEM)
 		require.NoError(t, pairErr)
 		return certificate, key

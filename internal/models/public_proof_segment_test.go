@@ -8,8 +8,6 @@
 package models
 
 import (
-	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"testing"
@@ -17,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 )
 
 func TestPublicProofSegmentRoot_BindsEveryFieldWithoutAmbiguousConcatenation(t *testing.T) {
@@ -29,12 +28,15 @@ func TestPublicProofSegmentRoot_BindsEveryFieldWithoutAmbiguousConcatenation(t *
 		Entries: []PublicProofCatalogEntry{{ArtifactID: id, SHA256: id, Filename: "proof.json", MediaType: "application/json", ByteSize: 5,
 			Classification: PublicFeedProofClassificationPublicSafe, CampaignID: "campaign", SourceRunID: "run", GeneratedAt: time.Date(2026, 10, 17, 1, 0, 0, 0, time.UTC), VerificationCommand: "sha256sum proof.json", ImmutableURL: "/proofs/" + id}},
 	}
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	pub := priv.PublicKey()
 	base.ProofRootSHA256 = ComputePublicProofSegmentRoot(base)
 	root, err := hex.DecodeString(base.ProofRootSHA256)
 	require.NoError(t, err)
-	base.Signature = hex.EncodeToString(ed25519.Sign(priv, root))
+	sig, err := pqcrypto.SignHex(priv, root)
+	require.NoError(t, err)
+	base.Signature = sig
 	require.NoError(t, VerifyPublicProofSegment(base.SourceID, base, pub))
 	cases := map[string]func(*PublicProofManifestSegment){
 		"schema":                      func(s *PublicProofManifestSegment) { s.SchemaVersion = "2" },
@@ -76,16 +78,18 @@ func TestPublicProofSegmentRoot_BindsEveryFieldWithoutAmbiguousConcatenation(t *
 	equivalent.GeneratedAt = base.GeneratedAt.In(time.FixedZone("other", 3600))
 	equivalent.ProofRootSHA256 = "excluded"
 	equivalent.Signature = "excluded"
-	equivalent.SigningPublicKey = hex.EncodeToString(pub)
+	equivalent.SigningPublicKey = pqcrypto.EncodePublicKeyHex(pub)
 	require.Equal(t, base.ProofRootSHA256, ComputePublicProofSegmentRoot(equivalent))
 	require.ErrorIs(t, VerifyPublicProofSegment(base.SourceID, equivalent, pub), constants.ErrPublicFeedProofSegmentInvalid)
 }
 
 func TestPublicProofSegment_PublishedKeyIsBoundBySigningKeyID(t *testing.T) {
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	other, _, err := ed25519.GenerateKey(rand.Reader)
+	pub := priv.PublicKey()
+	otherPriv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	other := otherPriv.PublicKey()
 	published, ok := PublicProofSigningKeyHex(pub, PublicProofSigningKeyID(pub))
 	require.True(t, ok)
 	_, ok = PublicProofSigningKeyHex(pub, "test-key-1")
@@ -100,12 +104,14 @@ func TestPublicProofSegment_PublishedKeyIsBoundBySigningKeyID(t *testing.T) {
 	seg.ProofRootSHA256 = ComputePublicProofSegmentRoot(seg)
 	root, err := hex.DecodeString(seg.ProofRootSHA256)
 	require.NoError(t, err)
-	seg.Signature = hex.EncodeToString(ed25519.Sign(priv, root))
+	sig, err := pqcrypto.SignHex(priv, root)
+	require.NoError(t, err)
+	seg.Signature = sig
 	require.NoError(t, VerifyPublicProofSegment(seg.SourceID, seg, pub))
 	require.ErrorIs(t, VerifyPublicProofSegment(seg.SourceID, seg, other), constants.ErrPublicFeedSignatureInvalid)
 
 	forged := seg
-	forged.SigningPublicKey = hex.EncodeToString(other)
+	forged.SigningPublicKey = pqcrypto.EncodePublicKeyHex(other)
 	require.Equal(t, seg.ProofRootSHA256, ComputePublicProofSegmentRoot(forged))
 	require.ErrorIs(t, VerifyPublicProofSegment(seg.SourceID, forged, other), constants.ErrPublicFeedProofSegmentInvalid)
 }

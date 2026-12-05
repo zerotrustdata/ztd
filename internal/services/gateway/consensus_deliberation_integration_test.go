@@ -10,10 +10,7 @@
 package gateway
 
 import (
-	"crypto/ed25519"
 	"crypto/tls"
-	"crypto/x509"
-	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"io"
@@ -30,6 +27,8 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/marshaler"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
+	"github.com/zerotrustdata/ztd/internal/services/certs"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
 	commonv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/common/v1"
 )
@@ -40,10 +39,10 @@ import (
 // protojson so dispatch can publish it unchanged.
 func TestConsensusDeliberation_SpeaksProtobufToApplicationAndReturnsCallerWire(t *testing.T) {
 	infra := setupTestInfrastructure(t, false)
-	publicKey, signingKey, err := ed25519.GenerateKey(nil)
+	signingKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	const appID = "strict-consensus-app"
-	require.NoError(t, infra.SignerStore.AddTrustedSigner(t.Context(), models.TrustedSigner{ID: appID, PublicKey: hex.EncodeToString(publicKey), AddedAt: time.Now().UTC(), Enabled: true}))
+	require.NoError(t, infra.SignerStore.AddTrustedSigner(t.Context(), models.TrustedSigner{ID: appID, PublicKey: pqcrypto.EncodePublicKeyHex(signingKey.PublicKey()), AddedAt: time.Now().UTC(), Enabled: true}))
 	var sawContentType atomic.Value
 	app := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		sawContentType.Store(r.Header.Get("Content-Type"))
@@ -53,11 +52,16 @@ func TestConsensusDeliberation_SpeaksProtobufToApplicationAndReturnsCallerWire(t
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
+		sigHex, err := pqcrypto.SignHex(signingKey, governance.L2VotePayload(envelope.GetId(), true))
+		if err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 		envelope.Governance = &commonv1.GovernanceMetadata{L2: &commonv1.L2Metadata{
 			ConsensusSetId: string(constants.DocIDConsensusBinding),
 			Votes: []*commonv1.L2Vote{{
 				SignerKeyId: appID, Decision: true,
-				ConsensusSignature: hex.EncodeToString(ed25519.Sign(signingKey, governance.L2VotePayload(envelope.GetId(), true))),
+				ConsensusSignature: sigHex,
 			}},
 		}}
 		signed, err := proto.Marshal(&envelope)
@@ -104,9 +108,9 @@ func TestConsensusDeliberation_RejectsAlteredEnvelope(t *testing.T) {
 	for name, alter := range alterations {
 		t.Run(name, func(t *testing.T) {
 			infra := setupTestInfrastructure(t, false)
-			publicKey, signingKey, err := ed25519.GenerateKey(nil)
+			signingKey, err := pqcrypto.GenerateKey()
 			require.NoError(t, err)
-			require.NoError(t, infra.SignerStore.AddTrustedSigner(t.Context(), models.TrustedSigner{ID: appID, PublicKey: hex.EncodeToString(publicKey), AddedAt: time.Now().UTC(), Enabled: true}))
+			require.NoError(t, infra.SignerStore.AddTrustedSigner(t.Context(), models.TrustedSigner{ID: appID, PublicKey: pqcrypto.EncodePublicKeyHex(signingKey.PublicKey()), AddedAt: time.Now().UTC(), Enabled: true}))
 			app := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				wire, err := io.ReadAll(r.Body)
 				var envelope commonv1.GovernanceEnvelope
@@ -115,11 +119,16 @@ func TestConsensusDeliberation_RejectsAlteredEnvelope(t *testing.T) {
 					return
 				}
 				alter(&envelope)
+				sigHex, err := pqcrypto.SignHex(signingKey, governance.L2VotePayload(envelope.GetId(), true))
+				if err != nil {
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
 				envelope.Governance = &commonv1.GovernanceMetadata{L2: &commonv1.L2Metadata{
 					ConsensusSetId: string(constants.DocIDConsensusBinding),
 					Votes: []*commonv1.L2Vote{{
 						SignerKeyId: appID, Decision: true,
-						ConsensusSignature: hex.EncodeToString(ed25519.Sign(signingKey, governance.L2VotePayload(envelope.GetId(), true))),
+						ConsensusSignature: sigHex,
 					}},
 				}}
 				signed, err := proto.Marshal(&envelope)
@@ -183,18 +192,18 @@ func TestConsensusDeliberation_RejectsPlaintextAndRedirects(t *testing.T) {
 func TestConsensusDeliberation_FactoryClientRejectsRedirects(t *testing.T) {
 	infra := setupTestInfrastructure(t, false)
 	const appID = "redirecting-consensus-app"
-	publicKey, _, err := ed25519.GenerateKey(nil)
+	signingKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	require.NoError(t, infra.SignerStore.AddTrustedSigner(t.Context(), models.TrustedSigner{ID: appID, PublicKey: hex.EncodeToString(publicKey), AddedAt: time.Now().UTC(), Enabled: true}))
+	require.NoError(t, infra.SignerStore.AddTrustedSigner(t.Context(), models.TrustedSigner{ID: appID, PublicKey: pqcrypto.EncodePublicKeyHex(signingKey.PublicKey()), AddedAt: time.Now().UTC(), Enabled: true}))
 
 	csr, transportKey := generateAppCSRAndKey(t)
 	certPEM, chainPEM, err := infra.PKI.SignPlatformAppCSR(csr, appID, "consensus-owner")
 	require.NoError(t, err)
-	transportKeyDER, err := x509.MarshalECPrivateKey(transportKey)
+	transportKeyDER, err := pqcrypto.MarshalPrivateKeyPKCS8(transportKey)
 	require.NoError(t, err)
 	serverCert, err := tls.X509KeyPair(
 		[]byte(certPEM+"\n"+chainPEM),
-		pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: transportKeyDER}),
+		pem.EncodeToMemory(&pem.Block{Type: pqcrypto.PrivateKeyPEMType, Bytes: transportKeyDER}),
 	)
 	require.NoError(t, err)
 
@@ -208,7 +217,7 @@ func TestConsensusDeliberation_FactoryClientRejectsRedirects(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	})
 	endpoint := httptest.NewUnstartedServer(mux)
-	endpoint.TLS = &tls.Config{Certificates: []tls.Certificate{serverCert}}
+	endpoint.TLS = &tls.Config{Certificates: []tls.Certificate{serverCert}, MinVersion: tls.VersionTLS13, CurvePreferences: certs.FIPSCurvePreferences()}
 	endpoint.StartTLS()
 	t.Cleanup(endpoint.Close)
 

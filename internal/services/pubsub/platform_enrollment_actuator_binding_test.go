@@ -9,8 +9,6 @@ package pubsub
 
 import (
 	"context"
-	"crypto/ed25519"
-	"encoding/hex"
 	"encoding/json"
 	"testing"
 
@@ -18,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
@@ -34,12 +33,12 @@ func (s *actuatorBindingDocStore) DocGet(_ context.Context, _, id string) (*mode
 
 // storedOperatorDocument encodes an OperatorDocument the way the document
 // store holds it.
-func storedOperatorDocument(t *testing.T, id, actuatorKeyHex string) *models.Document {
+func storedOperatorDocument(t *testing.T, id, actuatorKeyHex, actuatorKeyID string) *models.Document {
 	t.Helper()
 	raw, err := models.MarshalOperatorDocument(&operatorv1.OperatorDocument{
 		Id:                id,
 		ActuatorPublicKey: actuatorKeyHex,
-		ActuatorKeyId:     actuatorKeyHex,
+		ActuatorKeyId:     actuatorKeyID,
 	})
 	require.NoError(t, err)
 	var data map[string]json.RawMessage
@@ -48,12 +47,13 @@ func storedOperatorDocument(t *testing.T, id, actuatorKeyHex string) *models.Doc
 }
 
 func TestRefuseActuatorKeyChange(t *testing.T) {
-	pub, _, err := ed25519.GenerateKey(nil)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	other, _, err := ed25519.GenerateKey(nil)
+	otherPriv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	bound := hex.EncodeToString(pub)
-	changed := hex.EncodeToString(other)
+	bound := pqcrypto.EncodePublicKeyHex(priv.PublicKey())
+	boundID := pqcrypto.KeyID(priv.PublicKey())
+	changed := pqcrypto.EncodePublicKeyHex(otherPriv.PublicKey())
 
 	t.Run("unknown operator id binds freely", func(t *testing.T) {
 		h := &PlatformEnrollmentHandler{deps: PlatformEnrollmentDeps{DocStore: &actuatorBindingDocStore{docs: map[string]*models.Document{}}}}
@@ -62,14 +62,14 @@ func TestRefuseActuatorKeyChange(t *testing.T) {
 
 	t.Run("same key for a bound operator is accepted", func(t *testing.T) {
 		h := &PlatformEnrollmentHandler{deps: PlatformEnrollmentDeps{DocStore: &actuatorBindingDocStore{docs: map[string]*models.Document{
-			"op-1": storedOperatorDocument(t, "op-1", bound),
+			"op-1": storedOperatorDocument(t, "op-1", bound, boundID),
 		}}}}
 		assert.NoError(t, h.refuseActuatorKeyChange(t.Context(), "op-1", bound))
 	})
 
 	t.Run("changed key for a bound operator is refused", func(t *testing.T) {
 		h := &PlatformEnrollmentHandler{deps: PlatformEnrollmentDeps{DocStore: &actuatorBindingDocStore{docs: map[string]*models.Document{
-			"op-1": storedOperatorDocument(t, "op-1", bound),
+			"op-1": storedOperatorDocument(t, "op-1", bound, boundID),
 		}}}}
 		err := h.refuseActuatorKeyChange(t.Context(), "op-1", changed)
 		assert.ErrorIs(t, err, constants.ErrOperatorActuatorKeyChanged)
@@ -77,7 +77,7 @@ func TestRefuseActuatorKeyChange(t *testing.T) {
 
 	t.Run("stored document without a bound key binds freely", func(t *testing.T) {
 		h := &PlatformEnrollmentHandler{deps: PlatformEnrollmentDeps{DocStore: &actuatorBindingDocStore{docs: map[string]*models.Document{
-			"op-1": storedOperatorDocument(t, "op-1", ""),
+			"op-1": storedOperatorDocument(t, "op-1", "", ""),
 		}}}}
 		assert.NoError(t, h.refuseActuatorKeyChange(t.Context(), "op-1", changed))
 	})

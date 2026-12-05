@@ -11,7 +11,6 @@ package storage
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/hex"
 	"testing"
 	"time"
@@ -21,6 +20,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/sqliteutil"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
@@ -30,12 +30,13 @@ func newTestEventsStoreWithAuditor(t *testing.T) *LocalFirstEventsStore {
 	t.Helper()
 
 	fileSvc := newTestFileSvc(t, testutil.TempDir(t))
-	_, vaultPriv, err := ed25519.GenerateKey(nil)
+	vaultPriv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	testVault := CreateTestVault(t, fileSvc, vaultPriv)
+	testVault := CreateTestVault(t, fileSvc, vaultPriv.Bytes())
 
-	auditorPub, auditorPriv, err := ed25519.GenerateKey(nil)
+	auditorPriv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	auditorPub := auditorPriv.PublicKey()
 
 	dbPath := fileSvc.Resolve(constants.CanonicalDBRelPath)
 	db, err := sqliteutil.OpenDB(fileSvc, sqliteutil.DefaultDBConfig(dbPath), testutil.NewTestLogger())
@@ -44,7 +45,7 @@ func newTestEventsStoreWithAuditor(t *testing.T) *LocalFirstEventsStore {
 
 	config := DefaultLocalFirstEventsStoreConfig()
 	config.EncryptionVault = testVault
-	config.CheckpointSigner = NewEd25519CheckpointSigner(auditorPriv, hex.EncodeToString(auditorPub))
+	config.CheckpointSigner = NewMLDSACheckpointSigner(auditorPriv, pqcrypto.KeyID(auditorPub))
 	config.PinnedAuditorPublicKey = auditorPub
 
 	ass, err := NewLocalFirstEventsStore(config, db, testutil.NewTestLogger(), fileSvc)
@@ -130,9 +131,9 @@ func TestAuditChainCheckpoint_UntrustedSignerFailsVerification(t *testing.T) {
 	require.NoError(t, PruneChainedEvents(context.Background(), ass.db, ass.logger, ass.encryptionVault, ass.checkpointSigner, cutoff))
 
 	// Sign with a foreign key
-	foreignPub, foreignPriv, err := ed25519.GenerateKey(nil)
+	foreignPriv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	foreignSigner := NewEd25519CheckpointSigner(foreignPriv, hex.EncodeToString(foreignPub))
+	foreignSigner := NewMLDSACheckpointSigner(foreignPriv, pqcrypto.KeyID(foreignPriv.PublicKey()))
 
 	var (
 		seq         int64
@@ -346,9 +347,9 @@ func TestAuditChainCheckpoint_MultiPruneNoOrphans(t *testing.T) {
 
 func TestAuditChainCheckpoint_LegacySchemaRejected(t *testing.T) {
 	fileSvc := newTestFileSvc(t, testutil.TempDir(t))
-	_, vaultPriv, err := ed25519.GenerateKey(nil)
+	vaultPriv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	testVault := CreateTestVault(t, fileSvc, vaultPriv)
+	testVault := CreateTestVault(t, fileSvc, vaultPriv.Bytes())
 
 	dbPath := fileSvc.Resolve(constants.CanonicalDBRelPath)
 	db, err := sqliteutil.OpenDB(fileSvc, sqliteutil.DefaultDBConfig(dbPath), testutil.NewTestLogger())

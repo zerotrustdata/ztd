@@ -11,11 +11,9 @@ package gateway
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
+	"crypto/mldsa"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/hex"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -35,6 +33,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/marshaler"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/response"
 	govsvc "github.com/zerotrustdata/ztd/internal/services/governance"
 	"github.com/zerotrustdata/ztd/internal/services/pubsub"
@@ -64,11 +63,13 @@ func TestNewOperatorController(t *testing.T) {
 // seedStopOperator stores an active user and its Operator with a freshly
 // generated Actuator key bound, and returns that key's private half so a fake
 // Operator can sign the receipts the dispatch waits for.
-func seedStopOperator(t *testing.T, infra *TestInfrastructure, operatorID, sessionID, userID string, operatorType constants.OperatorType, status constants.OperatorStatus) ed25519.PrivateKey {
+func seedStopOperator(t *testing.T, infra *TestInfrastructure, operatorID, sessionID, userID string, operatorType constants.OperatorType, status constants.OperatorStatus) *mldsa.PrivateKey {
 	t.Helper()
-	actuatorPub, actuatorPriv, err := ed25519.GenerateKey(rand.Reader)
+	actuatorPriv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	actuatorKeyHex := hex.EncodeToString(actuatorPub)
+	actuatorPub := actuatorPriv.PublicKey()
+	actuatorKeyHex := pqcrypto.EncodePublicKeyHex(actuatorPub)
+	actuatorKeyID := pqcrypto.KeyID(actuatorPub)
 	userBytes, err := json.Marshal(&models.User{ID: userID, Status: constants.UserStatusActive})
 	require.NoError(t, err)
 	require.NoError(t, infra.DocStore.DocSet(t.Context(), marshaler.CollectionName(constants.CollectionUsers), userID, userBytes))
@@ -80,7 +81,7 @@ func seedStopOperator(t *testing.T, infra *TestInfrastructure, operatorID, sessi
 		OperatorType:      string(operatorType),
 		Status:            string(status),
 		ActuatorPublicKey: actuatorKeyHex,
-		ActuatorKeyId:     actuatorKeyHex,
+		ActuatorKeyId:     actuatorKeyID,
 		CreatedAt:         timestamppb.Now(),
 		UpdatedAt:         timestamppb.Now(),
 	})
@@ -152,7 +153,7 @@ func TestOperatorController_HandleStopOperatorAuthorizationAndDelivery(t *testin
 		channel := pubsub.CmdChannel("stop-remote", "stop-remote-session")
 		resultsChannel := pubsub.ResultsChannel("stop-remote", "stop-remote-session")
 		receiptsChannel := pubsub.ReceiptsChannel("stop-remote", "stop-remote-session")
-		remoteKeyID := hex.EncodeToString(remoteActuatorKey.Public().(ed25519.PublicKey))
+		remoteKeyID := pqcrypto.KeyID(remoteActuatorKey.PublicKey())
 		unregister := infra.Pubsub.RegisterHandler(channel, func(_ string, data []byte) {
 			envelope := &commonv1.GovernanceEnvelope{}
 			require.NoError(t, protojson.Unmarshal(data, envelope))

@@ -12,7 +12,7 @@ package authcmd
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -27,6 +27,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/cmdtest"
 	"github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 )
 
 func TestApproveCmd(t *testing.T) {
@@ -53,17 +54,12 @@ func TestApproveCmd(t *testing.T) {
 		cmd.SetOut(&buf)
 		cmd.SetErr(&buf)
 
-		// Create valid Ed25519 key and certificate
-		_, priv, err := ed25519.GenerateKey(nil)
+		// Create valid ML-DSA-65 key and certificate
+		priv, err := pqcrypto.GenerateKey()
 		require.NoError(t, err)
 
-		privBytes, err := x509.MarshalPKCS8PrivateKey(priv)
+		privPEM, err := pqcrypto.MarshalPrivateKeyPEM(priv)
 		require.NoError(t, err)
-
-		privPEM := pem.EncodeToMemory(&pem.Block{
-			Type:  "PRIVATE KEY",
-			Bytes: privBytes,
-		})
 		cmdtest.WriteSealedKey(t, fileSvc, cfg, cfg.CLIKeyFile(), privPEM)
 
 		cert := generateTestCertificate(t, priv)
@@ -122,16 +118,11 @@ func TestApproveCmd(t *testing.T) {
 		}
 		require.NoError(t, auth.SaveCredentials(fileSvc, cfg, creds))
 
-		_, priv, err := ed25519.GenerateKey(nil)
+		priv, err := pqcrypto.GenerateKey()
 		require.NoError(t, err)
 
-		privBytes, err := x509.MarshalPKCS8PrivateKey(priv)
+		privPEM, err := pqcrypto.MarshalPrivateKeyPEM(priv)
 		require.NoError(t, err)
-
-		privPEM := pem.EncodeToMemory(&pem.Block{
-			Type:  "PRIVATE KEY",
-			Bytes: privBytes,
-		})
 		cmdtest.WriteSealedKey(t, fileSvc, cfg, cfg.CLIKeyFile(), privPEM)
 
 		err = cmd.RunE(cmd, []string{"abc123"})
@@ -158,14 +149,13 @@ func TestApproveCmd(t *testing.T) {
 		}
 		require.NoError(t, auth.SaveCredentials(fileSvc, cfg, creds))
 
-		_, priv1, err := ed25519.GenerateKey(nil)
+		priv1, err := pqcrypto.GenerateKey()
 		require.NoError(t, err)
-		privBytes, err := x509.MarshalPKCS8PrivateKey(priv1)
+		privPEM, err := pqcrypto.MarshalPrivateKeyPEM(priv1)
 		require.NoError(t, err)
-		privPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: privBytes})
 		cmdtest.WriteSealedKey(t, fileSvc, cfg, cfg.CLIKeyFile(), privPEM)
 
-		_, priv2, err := ed25519.GenerateKey(nil)
+		priv2, err := pqcrypto.GenerateKey()
 		require.NoError(t, err)
 		cert := generateTestCertificate(t, priv2)
 		certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert})
@@ -190,17 +180,12 @@ func TestApproveCmd(t *testing.T) {
 		cmd.SetOut(&buf)
 		cmd.SetErr(&buf)
 
-		// Create valid Ed25519 key and certificate
-		_, priv, err := ed25519.GenerateKey(nil)
+		// Create valid ML-DSA-65 key and certificate
+		priv, err := pqcrypto.GenerateKey()
 		require.NoError(t, err)
 
-		privBytes, err := x509.MarshalPKCS8PrivateKey(priv)
+		privPEM, err := pqcrypto.MarshalPrivateKeyPEM(priv)
 		require.NoError(t, err)
-
-		privPEM := pem.EncodeToMemory(&pem.Block{
-			Type:  "PRIVATE KEY",
-			Bytes: privBytes,
-		})
 		cmdtest.WriteSealedKey(t, fileSvc, cfg, cfg.CLIKeyFile(), privPEM)
 
 		cert := generateTestCertificate(t, priv)
@@ -226,7 +211,7 @@ func TestApproveCmd(t *testing.T) {
 }
 
 // generateTestCertificate creates a test X.509 certificate for testing purposes
-func generateTestCertificate(t *testing.T, priv ed25519.PrivateKey) []byte {
+func generateTestCertificate(t *testing.T, priv *mldsa.PrivateKey) []byte {
 	t.Helper()
 
 	// Create certificate template
@@ -241,10 +226,11 @@ func generateTestCertificate(t *testing.T, priv ed25519.PrivateKey) []byte {
 		KeyUsage:              x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
 		BasicConstraintsValid: true,
+		SignatureAlgorithm:    x509.MLDSA65,
 	}
 
 	// Generate certificate
-	certBytes, err := x509.CreateCertificate(rand.Reader, &template, &template, priv.Public(), priv)
+	certBytes, err := x509.CreateCertificate(rand.Reader, &template, &template, priv.PublicKey(), priv)
 	require.NoError(t, err)
 
 	return certBytes

@@ -8,8 +8,7 @@
 package client
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -23,6 +22,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	govpkg "github.com/zerotrustdata/ztd/internal/governance"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	commonv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/common/v1"
 )
 
@@ -174,8 +174,8 @@ func TestGovernanceEnvelope_Integration(t *testing.T) {
 
 // Helper functions for mTLS test fixtures
 
-func generateCA() (*x509.Certificate, *ecdsa.PrivateKey, error) {
-	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+func generateCA() (*x509.Certificate, *mldsa.PrivateKey, error) {
+	priv, err := pqcrypto.GenerateKey()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -191,9 +191,10 @@ func generateCA() (*x509.Certificate, *ecdsa.PrivateKey, error) {
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth},
 		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
 		BasicConstraintsValid: true,
+		SignatureAlgorithm:    x509.MLDSA65,
 	}
 
-	certBytes, err := x509.CreateCertificate(rand.Reader, template, template, &priv.PublicKey, priv)
+	certBytes, err := x509.CreateCertificate(rand.Reader, template, template, priv.PublicKey(), priv)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -202,8 +203,8 @@ func generateCA() (*x509.Certificate, *ecdsa.PrivateKey, error) {
 	return cert, priv, err
 }
 
-func generateCert(caCert *x509.Certificate, caPriv *ecdsa.PrivateKey, commonName string) (*x509.Certificate, *ecdsa.PrivateKey, error) {
-	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+func generateCert(caCert *x509.Certificate, caPriv *mldsa.PrivateKey, commonName string) (*x509.Certificate, *mldsa.PrivateKey, error) {
+	priv, err := pqcrypto.GenerateKey()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -213,15 +214,16 @@ func generateCert(caCert *x509.Certificate, caPriv *ecdsa.PrivateKey, commonName
 		Subject: pkix.Name{
 			CommonName: commonName,
 		},
-		NotBefore:   time.Now(),
-		NotAfter:    time.Now().Add(1 * time.Hour),
-		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth},
-		KeyUsage:    x509.KeyUsageDigitalSignature,
-		IPAddresses: []net.IP{net.ParseIP("127.0.0.1")},
-		DNSNames:    []string{"localhost"},
+		NotBefore:          time.Now(),
+		NotAfter:           time.Now().Add(1 * time.Hour),
+		ExtKeyUsage:        []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth},
+		KeyUsage:           x509.KeyUsageDigitalSignature,
+		IPAddresses:        []net.IP{net.ParseIP("127.0.0.1")},
+		DNSNames:           []string{"localhost"},
+		SignatureAlgorithm: x509.MLDSA65,
 	}
 
-	certBytes, err := x509.CreateCertificate(rand.Reader, template, caCert, &priv.PublicKey, caPriv)
+	certBytes, err := x509.CreateCertificate(rand.Reader, template, caCert, priv.PublicKey(), caPriv)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -8,8 +8,7 @@
 package gateway
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
@@ -25,15 +24,28 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 )
 
-func newPlatformEnrollmentCSR(t *testing.T) (string, *ecdsa.PrivateKey) {
+func newPlatformEnrollmentCSR(t *testing.T) (string, *mldsa.PrivateKey) {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	der, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "ignored"}}, key)
+	der, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{
+		Subject:            pkix.Name{CommonName: "ignored"},
+		SignatureAlgorithm: x509.MLDSA65,
+	}, key)
 	require.NoError(t, err)
 	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der})), key
+}
+
+func newPlatformEnrollmentTestOperatorKeys(t *testing.T) (actuatorPubHex, auditorPubHex, auditorKeyID string) {
+	t.Helper()
+	actKey, err := pqcrypto.GenerateKey()
+	require.NoError(t, err)
+	audKey, err := pqcrypto.GenerateKey()
+	require.NoError(t, err)
+	return pqcrypto.EncodePublicKeyHex(actKey.PublicKey()), pqcrypto.EncodePublicKeyHex(audKey.PublicKey()), pqcrypto.KeyID(audKey.PublicKey())
 }
 
 func TestValidatePlatformEnrollmentRequestComputesTypedFingerprints(t *testing.T) {
@@ -55,6 +67,7 @@ func TestValidatePlatformEnrollmentRequestComputesTypedFingerprints(t *testing.T
 
 func TestValidatePlatformEnrollmentRequestRejectsDuplicateOperatorKeys(t *testing.T) {
 	csr, _ := newPlatformEnrollmentCSR(t)
+	actuatorPubHex, auditorPubHex, auditorKeyID := newPlatformEnrollmentTestOperatorKeys(t)
 	request := models.PlatformEnrollmentCreateRequest{
 		TokenHash:         models.PlatformEnrollmentTokenHash("validation-token"),
 		ComponentKind:     models.PlatformComponentOperator,
@@ -64,9 +77,9 @@ func TestValidatePlatformEnrollmentRequestRejectsDuplicateOperatorKeys(t *testin
 		Operator: &models.PlatformOperatorCSRPayload{
 			OperatorCSRPEM:    csr,
 			CLICSRPEM:         csr,
-			ActuatorPublicKey: strings.Repeat("ab", 32),
-			AuditorPublicKey:  strings.Repeat("cd", 32),
-			AuditorKeyID:      strings.Repeat("cd", 32),
+			ActuatorPublicKey: actuatorPubHex,
+			AuditorPublicKey:  auditorPubHex,
+			AuditorKeyID:      auditorKeyID,
 		},
 	}
 
@@ -76,7 +89,7 @@ func TestValidatePlatformEnrollmentRequestRejectsDuplicateOperatorKeys(t *testin
 
 func TestValidatePlatformEnrollmentRequestRejectsInvalidSigningKeys(t *testing.T) {
 	csr, _ := newPlatformEnrollmentCSR(t)
-	for _, key := range []string{"not-hex", "ab", strings.Repeat("ab", 31), strings.Repeat("ab", 33)} {
+	for _, key := range []string{"not-hex", "ab", strings.Repeat("ab", 32), strings.Repeat("ab", pqcrypto.PublicKeySize-1), strings.Repeat("ab", pqcrypto.PublicKeySize+1)} {
 		t.Run(key, func(t *testing.T) {
 			_, err := validatePlatformEnrollmentRequest(models.PlatformEnrollmentCreateRequest{
 				TokenHash: models.PlatformEnrollmentTokenHash("signing-key"), ComponentKind: models.PlatformComponentApplication,
@@ -106,6 +119,7 @@ func TestValidatePlatformEnrollmentRequestRejectsReservedAppNames(t *testing.T) 
 func TestVerifyPlatformEnrollmentProofsRequiresEverySubmittedKey(t *testing.T) {
 	operatorCSR, operatorKey := newPlatformEnrollmentCSR(t)
 	cliCSR, cliKey := newPlatformEnrollmentCSR(t)
+	actuatorPubHex, auditorPubHex, auditorKeyID := newPlatformEnrollmentTestOperatorKeys(t)
 	request := &models.PlatformEnrollmentRequest{
 		ID:            "request-id",
 		TokenHash:     models.PlatformEnrollmentTokenHash("token"),
@@ -114,9 +128,9 @@ func TestVerifyPlatformEnrollmentProofsRequiresEverySubmittedKey(t *testing.T) {
 		Operator: &models.PlatformOperatorCSRPayload{
 			OperatorCSRPEM:    operatorCSR,
 			CLICSRPEM:         cliCSR,
-			ActuatorPublicKey: strings.Repeat("ab", 32),
-			AuditorPublicKey:  strings.Repeat("cd", 32),
-			AuditorKeyID:      strings.Repeat("cd", 32),
+			ActuatorPublicKey: actuatorPubHex,
+			AuditorPublicKey:  auditorPubHex,
+			AuditorKeyID:      auditorKeyID,
 		},
 	}
 	fingerprints, err := validatePlatformEnrollmentRequest(models.PlatformEnrollmentCreateRequest{
@@ -130,15 +144,14 @@ func TestVerifyPlatformEnrollmentProofsRequiresEverySubmittedKey(t *testing.T) {
 	require.NoError(t, err)
 	auditorPub, err := request.Operator.AuditorKey()
 	require.NoError(t, err)
-	auditorDigest := sha256.Sum256(auditorPub)
-	assert.Equal(t, hex.EncodeToString(auditorDigest[:]), fingerprints.AuditorKey)
+	assert.Equal(t, pqcrypto.KeyID(auditorPub), fingerprints.AuditorKey)
 	request.Fingerprints = fingerprints
 	transcript, err := platformEnrollmentCompletionTranscript(request)
 	require.NoError(t, err)
 	digest := sha256.Sum256(transcript)
-	operatorSignature, err := ecdsa.SignASN1(rand.Reader, operatorKey, digest[:])
+	operatorSignature, err := pqcrypto.Sign(operatorKey, digest[:])
 	require.NoError(t, err)
-	cliSignature, err := ecdsa.SignASN1(rand.Reader, cliKey, digest[:])
+	cliSignature, err := pqcrypto.Sign(cliKey, digest[:])
 	require.NoError(t, err)
 
 	err = verifyPlatformEnrollmentProofs(request, models.PlatformEnrollmentProofs{

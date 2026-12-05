@@ -9,8 +9,7 @@ package pubsub
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
+	"crypto/mldsa"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -32,6 +31,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	govpkg "github.com/zerotrustdata/ztd/internal/governance"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/execution"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
 	"github.com/zerotrustdata/ztd/internal/services/governance/governancetest"
@@ -226,7 +226,7 @@ func TestNewOperatorPubSubService_StartsWithoutTrustedSignersButRejectsL2(t *tes
 	require.NoError(t, err)
 	require.NotNil(t, svc.l4warden)
 
-	_, signerPriv, err := ed25519.GenerateKey(rand.Reader)
+	signerPriv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	env := unsignedSignerEnvelope(t, signerPriv)
 
@@ -235,7 +235,7 @@ func TestNewOperatorPubSubService_StartsWithoutTrustedSignersButRejectsL2(t *tes
 	assert.ErrorIs(t, err, governance.ErrL2ConsensusNotConfigured, "expected consensus not configured error, got %v", err)
 }
 
-func unsignedSignerEnvelope(t *testing.T, signerPriv ed25519.PrivateKey) *govpkg.GovernanceEnvelope {
+func unsignedSignerEnvelope(t *testing.T, signerPriv *mldsa.PrivateKey) *govpkg.GovernanceEnvelope {
 	t.Helper()
 	req := &operatorv1.CommandRequested{Command: "uptime", ExecutionId: "exec-1", Justification: "test"}
 	payload, err := proto.Marshal(req)
@@ -266,7 +266,7 @@ func unsignedSignerEnvelope(t *testing.T, signerPriv ed25519.PrivateKey) *govpkg
 			Votes: []*commonv1.L2Vote{
 				{
 					SignerKeyId:        "missing-key",
-					ConsensusSignature: hex.EncodeToString(ed25519.Sign(signerPriv, governance.L2VotePayload(hash, true))),
+					ConsensusSignature: signL2Vote(signerPriv, "missing-key", hash, true).ConsensusSignature,
 					Decision:           true,
 				},
 			},
@@ -331,7 +331,7 @@ func TestOperatorPubSubService_handleGovernanceEnvelope(t *testing.T) {
 				StateRootProvider: testutil.NewMockStateRootProvider("test-state-root"),
 				TransactionAudit:  &testutil.MockTransactionAudit{},
 				L3Notary:          &testutil.MockL3Notary{},
-				SignerStore:       &governance.FailClosedSignerStore{Signers: map[string]ed25519.PublicKey{}},
+				SignerStore:       &governance.FailClosedSignerStore{Signers: map[string]*mldsa.PublicKey{}},
 				Doctrine:          governance.NewL1Doctrine(),
 			},
 		})
@@ -384,8 +384,9 @@ func TestOperatorPubSubService_handleGovernanceEnvelope(t *testing.T) {
 		}
 		env.TransactionHash, _ = govpkg.GenerateMessageID(env)
 		env.Id = env.TransactionHash
-		sig := ed25519.Sign(f.SignerPriv, governance.L2VotePayload(env.TransactionHash, true))
-		env.Governance.L2.Votes[0].ConsensusSignature = hex.EncodeToString(sig)
+		sigHex, err := pqcrypto.SignHex(f.SignerPriv, governance.L2VotePayload(env.TransactionHash, true))
+		require.NoError(t, err)
+		env.Governance.L2.Votes[0].ConsensusSignature = sigHex
 
 		f.Svc.handleGovernanceEnvelope(env)
 
@@ -419,7 +420,7 @@ func TestGatewayDispatchedVerificationContext_AcceptsPDPBoundRootDespiteLiveDrif
 			StateRootProvider: testutil.NewMockStateRootProvider(liveRoot),
 			TransactionAudit:  &testutil.MockTransactionAudit{},
 			L3Notary:          &testutil.MockL3Notary{},
-			SignerStore:       &governance.FailClosedSignerStore{Signers: map[string]ed25519.PublicKey{}},
+			SignerStore:       &governance.FailClosedSignerStore{Signers: map[string]*mldsa.PublicKey{}},
 			Doctrine:          governance.NewL1Doctrine(),
 		},
 	})
@@ -443,8 +444,9 @@ func TestOperatorPubSubService_handleGovernanceEnvelope_AcceptsPDPBoundRootDespi
 
 	cfg := testutil.NewTestConfig(t)
 	logger := testutil.NewTestLogger()
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	pub := priv.PublicKey()
 
 	svc, err := NewOperatorPubSubService(withTestDeps(t, CommandServiceConfig{
 		Scrubbing:          mustNewScrubbingSvc(t, testutil.NewTestLogger()),
@@ -463,7 +465,7 @@ func TestOperatorPubSubService_handleGovernanceEnvelope_AcceptsPDPBoundRootDespi
 			TransactionAudit:  &testutil.MockTransactionAudit{},
 			L3Notary:          &testutil.MockL3Notary{},
 			SignerStore: &governance.FailClosedSignerStore{
-				Signers: map[string]ed25519.PublicKey{"test-key": pub},
+				Signers: map[string]*mldsa.PublicKey{"test-key": pub},
 			},
 			Doctrine: governance.NewL1Doctrine(),
 		},
@@ -498,8 +500,9 @@ func TestOperatorPubSubService_handleGovernanceEnvelope_ActuatorFailClosedNilRec
 	const stateRoot = "state-root"
 	cfg := testutil.NewTestConfig(t)
 	logger := testutil.NewTestLogger()
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	pub := priv.PublicKey()
 
 	svc, err := NewOperatorPubSubService(withTestDeps(t, CommandServiceConfig{
 		Scrubbing:          mustNewScrubbingSvc(t, testutil.NewTestLogger()),
@@ -518,7 +521,7 @@ func TestOperatorPubSubService_handleGovernanceEnvelope_ActuatorFailClosedNilRec
 			TransactionAudit:  &testutil.MockTransactionAudit{},
 			L3Notary:          &testutil.MockL3Notary{},
 			SignerStore: &governance.FailClosedSignerStore{
-				Signers: map[string]ed25519.PublicKey{"test-key": pub},
+				Signers: map[string]*mldsa.PublicKey{"test-key": pub},
 			},
 			Doctrine: governance.NewL1Doctrine(),
 		},
@@ -549,8 +552,9 @@ func newL4RejectionPubsubService(t *testing.T) (*OperatorPubSubService, *mockExe
 	t.Helper()
 	cfg := testutil.NewTestConfig(t)
 	logger := testutil.NewTestLogger()
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	pub := priv.PublicKey()
 
 	svc, err := NewOperatorPubSubService(withTestDeps(t, CommandServiceConfig{
 		Scrubbing:          mustNewScrubbingSvc(t, testutil.NewTestLogger()),
@@ -569,7 +573,7 @@ func newL4RejectionPubsubService(t *testing.T) (*OperatorPubSubService, *mockExe
 			TransactionAudit:  &testutil.MockTransactionAudit{},
 			L3Notary:          &testutil.MockL3Notary{},
 			SignerStore: &governance.FailClosedSignerStore{
-				Signers: map[string]ed25519.PublicKey{"test-key": pub},
+				Signers: map[string]*mldsa.PublicKey{"test-key": pub},
 			},
 			Doctrine: governance.NewL1Doctrine(),
 		},
@@ -875,8 +879,9 @@ func TestOperatorPubSubService_AllActionTypesProduceReceipts(t *testing.T) {
 
 				// Sign for verifier
 				l2Payload := governance.L2VotePayload(env.TransactionHash, true)
-				sig := ed25519.Sign(f.SignerPriv, l2Payload)
-				env.Governance.L2.Votes[0].ConsensusSignature = hex.EncodeToString(sig)
+				sigHex, err := pqcrypto.SignHex(f.SignerPriv, l2Payload)
+				require.NoError(t, err)
+				env.Governance.L2.Votes[0].ConsensusSignature = sigHex
 
 				envelopeBytes, _ := (protojson.MarshalOptions{}).Marshal(env)
 
@@ -947,8 +952,9 @@ func TestOperatorPubSubService_CancellationReceipt(t *testing.T) {
 
 		// Sign for verifier
 		l2Payload := governance.L2VotePayload(env.TransactionHash, true)
-		sig := ed25519.Sign(f.SignerPriv, l2Payload)
-		env.Governance.L2.Votes[0].ConsensusSignature = hex.EncodeToString(sig)
+		sigHex, err := pqcrypto.SignHex(f.SignerPriv, l2Payload)
+		require.NoError(t, err)
+		env.Governance.L2.Votes[0].ConsensusSignature = sigHex
 
 		envelopeBytes, _ := (protojson.MarshalOptions{}).Marshal(env)
 
@@ -1491,8 +1497,9 @@ func TestOperatorPubSubService_ProcessEnvelope(t *testing.T) {
 
 		// Sign for verifier
 		l2Payload := governance.L2VotePayload(env.TransactionHash, true)
-		sig := ed25519.Sign(f.SignerPriv, l2Payload)
-		env.Governance.L2.Votes[0].ConsensusSignature = hex.EncodeToString(sig)
+		sigHex, err := pqcrypto.SignHex(f.SignerPriv, l2Payload)
+		require.NoError(t, err)
+		env.Governance.L2.Votes[0].ConsensusSignature = sigHex
 
 		envelopeBytes, _ := (protojson.MarshalOptions{}).Marshal(env)
 
@@ -1718,8 +1725,9 @@ func TestOperatorPubSubService_ProcessEnvelope_DocumentDispatchDeterminism(t *te
 				env.TransactionHash, _ = govpkg.GenerateMessageID(env)
 				env.Id = env.TransactionHash
 				l2Payload := governance.L2VotePayload(env.TransactionHash, true)
-				sig := ed25519.Sign(f.SignerPriv, l2Payload)
-				env.Governance.L2.Votes[0].ConsensusSignature = hex.EncodeToString(sig)
+				sigHex, err := pqcrypto.SignHex(f.SignerPriv, l2Payload)
+				require.NoError(t, err)
+				env.Governance.L2.Votes[0].ConsensusSignature = sigHex
 				envelopeBytes, _ := (protojson.MarshalOptions{}).Marshal(env)
 
 				receipt, err := f.Svc.ProcessEnvelope(context.Background(), envelopeBytes)

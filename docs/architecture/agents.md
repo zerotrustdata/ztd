@@ -68,7 +68,7 @@ Ids are stable. Append the next free number within each group; do not renumber.
 
 | ID | Rule |
 | :--- | :--- |
-| INV-AGT-01 | AI model outputs, prompts, and application memory are advisory only. They MUST NOT produce Ed25519 protocol signatures (L2), WebAuthn proofs, or enrolled CLI P-256 signatures (L3), and cannot satisfy governance gates. A human may approve a pending Gateway transaction with `ztd auth approve <transaction-hash> --cli` or deny it with `ztd auth approve <transaction-hash> --deny` using the enrolled CLI session over mTLS (`--cli` and `--deny` are mutually exclusive). All state mutations require the Gateway PDP and executing Operator PEP to enforce the active posture. |
+| INV-AGT-01 | AI model outputs, prompts, and application memory are advisory only. They MUST NOT produce ML-DSA-65 protocol signatures (L2), WebAuthn proofs, or enrolled CLI ML-DSA-65 signatures (L3), and cannot satisfy governance gates. A human may approve a pending Gateway transaction with `ztd auth approve <transaction-hash> --cli` or deny it with `ztd auth approve <transaction-hash> --deny` using the enrolled CLI session over mTLS (`--cli` and `--deny` are mutually exclusive). All state mutations require the Gateway PDP and executing Operator PEP to enforce the active posture. |
 | INV-AGT-02 | Every external agent (`claude`, `codex`, `devin`, `gemini`, `goose`) launched via `ztd mcp agent run <agent>` MUST authenticate with an owner-approved platform application enrollment (`ztd auth enroll app <agent>`) whose mTLS certificate carries both the agent's SPIFFE app identity and the approving owner's SPIFFE user identity in URI SANs. Identity MUST come from the verified certificate, never request headers. |
 | INV-AGT-03 | Devin CLI does not expose native-tool disabling options. Only operations explicitly routed through ztd MCP cross the governance boundary; Devin's native file, shell, and network access remain ungoverned side channels. |
 | INV-AGT-04 | `ztd mcp stdio` MUST fail closed immediately with `ErrIncompleteCredentialPair` when supplied a certificate without its corresponding private key or vice versa. Partial credential pairs MUST NOT degrade to unauthenticated access. |
@@ -232,7 +232,7 @@ flowchart LR
     L5 --> Audit
 ```
 
-- **Advisory Role**: Model reasoning, context windows, and tool plans are unverified user intent. They cannot satisfy governance gates or issue Ed25519 signatures (INV-AGT-01).
+- **Advisory Role**: Model reasoning, context windows, and tool plans are unverified user intent. They cannot satisfy governance gates or issue ML-DSA-65 signatures (INV-AGT-01).
 - **Gateway PDP Role**: Authenticates client mTLS identities (extracting `acting_app_id` and `requestor_user_id`), validates intent, screens L1 Doctrine, coordinates L2 Consensus when the posture and action require it (`governance.L2Enforced`), and manages L3 human approvals.
 - **Operator PEP Role**: Remote Operators pull envelopes over outbound mTLS channels (`cmd:<operator_id>:<operator_session_id>`), re-verify proofs at L4, mint single-action JIT capabilities at L5, execute the action, and record authoritative receipts locally under LFEA.
 - **Boundary Limits**: Governance applies strictly to operations routed through a ztd ingress. It does not sandbox external AI processes or intercept ungoverned host processes.
@@ -277,8 +277,8 @@ An MCP client runs the bridge as a subprocess: command `ztd`, args `["mcp", "std
 
 Every agent tool call crossing the boundary is subject to the five-layer pipeline:
 1. **L1 Doctrine**: Scans tool arguments and payloads against regex patterns and MITRE threat rules.
-2. **L2 Consensus**: Evaluates K-of-N Ed25519 machine signatures from the bound consensus members under `consensus` and `notary` postures.
-3. **L3 Notary**: Suspends mutation actions for human approval under `ratify` and `notary` postures. Gateway L3 accepts a passkey assertion or an enrolled CLI P-256 signature; neither proof can come from model output. An outbound Operator re-verifies the same human proof itself ([Governance Architecture](governance.md#layer-3-l3-notary-human-authorization)).
+2. **L2 Consensus**: Evaluates K-of-N ML-DSA-65 machine signatures from the bound consensus members under `consensus` and `notary` postures.
+3. **L3 Notary**: Suspends mutation actions for human approval under `ratify` and `notary` postures. Gateway L3 accepts a passkey assertion or an enrolled CLI ML-DSA-65 signature; neither proof can come from model output. An outbound Operator re-verifies the same human proof itself ([Governance Architecture](governance.md#layer-3-l3-notary-human-authorization)).
 4. **L4 Warden**: Reserves the transaction nonce in SQLite, verifies expiration, recomputes the transaction hash, and validates state Merkle root.
 5. **L5 Actuator**: Logs an initial `EXECUTING` receipt, mints a single-action capability, dispatches the tool call, dissolves the capability, captures the final state root, and signs the `COMPLETED` or `FAILED` receipt.
 
@@ -349,7 +349,7 @@ The mission rendering is separate from Nemesis's authoring and vote renderings. 
 - [Gateway Architecture](gateway.md): Policy Decision Point, operational modes, MCP endpoint, and HTTP routing.
 - [Operator Architecture](operator.md): Policy Execution Point, outbound mTLS transport, native tools, and L4/L5 execution.
 - [Governance Architecture](governance.md): Five-layer verification pipeline, posture enforcement rules, and receipt attestation.
-- [Consensus Architecture](consensus.md): Protocol L2 machine consensus, bound-member Ed25519 deliberation, and verification mechanics.
+- [Consensus Architecture](consensus.md): Protocol L2 machine consensus, bound-member ML-DSA-65 deliberation, and verification mechanics.
 - [Authentication Architecture](auth.md): mTLS identities, platform application enrollments, CLISession records, and WebAuthn ceremonies.
 - [Network Architecture](network.md): PKI hierarchy, TLS 1.3/mTLS configurations, and pub/sub transport channels.
 - [Storage Architecture](storage.md): SQLite persistence, audit vaults, evidence chains, and commitment ledgers.

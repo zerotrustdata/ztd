@@ -10,8 +10,7 @@ package gateway
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"encoding/hex"
+	"crypto/mldsa"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,6 +29,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/response"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
 	inferencedispatch "github.com/zerotrustdata/ztd/internal/services/inference/dispatch"
@@ -201,15 +201,18 @@ func fsReadPayloadBytes(t *testing.T) []byte {
 // dispatchTestActuator returns the Actuator key the simulated outbound Operator
 // signs its receipts with. newTestDispatchService binds the public half to the
 // Operator's signer store, as a provisioned Operator's bound key is.
-func dispatchTestActuator() (ed25519.PublicKey, ed25519.PrivateKey, string) {
-	priv := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x42}, ed25519.SeedSize))
-	pub := priv.Public().(ed25519.PublicKey)
-	return pub, priv, hex.EncodeToString(pub)
+func dispatchTestActuator() (*mldsa.PublicKey, *mldsa.PrivateKey, string) {
+	priv, err := pqcrypto.NewPrivateKeyFromSeed(bytes.Repeat([]byte{0x42}, pqcrypto.SeedSize))
+	if err != nil {
+		panic(err)
+	}
+	pub := priv.PublicKey()
+	return pub, priv, pqcrypto.KeyID(pub)
 }
 
 // publishDispatchTestReceipt publishes the simulated Operator's signed final
 // receipt for cmdEnv on its receipts channel, as PublishEventReceipt does.
-func publishDispatchTestReceipt(t *testing.T, broker *GatewayWebSocketHandler, op *operatorv1.OperatorDocument, cmdEnv *commonv1.GovernanceEnvelope, priv ed25519.PrivateKey, keyID string) {
+func publishDispatchTestReceipt(t *testing.T, broker *GatewayWebSocketHandler, op *operatorv1.OperatorDocument, cmdEnv *commonv1.GovernanceEnvelope, priv *mldsa.PrivateKey, keyID string) {
 	t.Helper()
 	receipt := &operatorv1.EventReceipt{
 		TransactionId:    cmdEnv.GetId(),
@@ -246,7 +249,7 @@ func newTestDispatchService(t *testing.T, _ string, op *operatorv1.OperatorDocum
 		"doctrine",
 		governance.NewL1Doctrine(),
 		nil, // no L2 deliberator under doctrine posture
-		&stubSignerStore{keys: map[string]ed25519.PublicKey{keyID: pub}},
+		&stubSignerStore{keys: map[string]*mldsa.PublicKey{keyID: pub}},
 		nil, // no embedded processor in remote dispatch tests
 		nil,
 	)
@@ -758,9 +761,10 @@ func TestDispatchService_Dispatch_FinalReceiptGatesSuccess(t *testing.T) {
 			svc, broker := newTestDispatchService(t, "root-abc", op)
 			boundPub, signPriv, signKeyID := dispatchTestActuator()
 			if !tt.boundKey {
-				unbound := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{0x99}, ed25519.SeedSize))
+				unbound, err := pqcrypto.NewPrivateKeyFromSeed(bytes.Repeat([]byte{0x99}, pqcrypto.SeedSize))
+				require.NoError(t, err)
 				signPriv = unbound
-				signKeyID = hex.EncodeToString(unbound.Public().(ed25519.PublicKey))
+				signKeyID = pqcrypto.KeyID(unbound.PublicKey())
 			}
 
 			unreg := broker.RegisterHandler(pubsub.CmdChannel(op.Id, op.OperatorSessionId), func(_ string, data []byte) {

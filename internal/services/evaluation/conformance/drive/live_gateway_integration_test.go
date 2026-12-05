@@ -21,6 +21,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/cli/operator"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/network"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 	"github.com/zerotrustdata/ztd/internal/tools/agent_harness/client"
@@ -66,7 +67,7 @@ func bootLiveGateway(t *testing.T, opts fixtures.GatewayFixtureOptions) *liveGat
 // approval stream, so a test can point the two apart.
 func liveClient(t *testing.T, f *fixtures.GatewayFixture, ident *fixtures.ClientIdentity, mtlsURL, publicURL string) *client.Client {
 	t.Helper()
-	cliCert, err := tls.X509KeyPair([]byte(ident.CLICertificate), pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: ident.CLIPrivateKey}))
+	cliCert, err := tls.X509KeyPair([]byte(ident.CLICertificate), pem.EncodeToMemory(&pem.Block{Type: pqcrypto.PrivateKeyPEMType, Bytes: ident.CLIPrivateKey}))
 	require.NoError(t, err)
 	caBundle := append(append([]byte{}, testutil.ReadRootCA(t, f.PKIDir)...), testutil.ReadOperatorCA(t, f.PKIDir)...)
 	if f.ConsensusServer != nil {

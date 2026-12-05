@@ -11,7 +11,6 @@ package governance
 
 import (
 	"context"
-	"crypto/ed25519"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -191,7 +190,7 @@ func TestReceiptPostureDeniedL3IsSignedRejectionAndSpendsTheNonce(t *testing.T) 
 	require.NoError(t, err)
 	assert.Equal(t, operatorv1.GovernanceRejectionCode_GOVERNANCE_REJECTION_CODE_L3_DENIED, receipt.GetRejectionCode())
 	assert.Equal(t, operatorv1.L3Status_L3_STATUS_REQUIRED_FAILED, receipt.GetL3Status())
-	require.NoError(t, VerifyEventReceiptSignature(receipt, actuator.SigningKey.Public().(ed25519.PublicKey)))
+	require.NoError(t, VerifyEventReceiptSignature(receipt, actuator.SigningKey.PublicKey()))
 
 	env.Governance.L3 = approved
 	_, err = verifier.VerifyEnvelope(context.Background(), env)

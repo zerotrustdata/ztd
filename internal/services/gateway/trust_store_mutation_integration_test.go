@@ -10,8 +10,6 @@
 package gateway_test
 
 import (
-	"crypto/ed25519"
-	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"testing"
@@ -23,6 +21,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/marshaler"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/network"
 	"github.com/zerotrustdata/ztd/test/fixtures"
 )
@@ -47,11 +46,11 @@ func TestTrustStoreUngovernedMutations(t *testing.T) {
 
 	// Seed a bound consensus member in trusted_signers and consensus binding.
 	const boundMemberID = "consensus-member-1"
-	memberPub, _, err := ed25519.GenerateKey(nil)
+	memberPriv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	memberSigner := models.TrustedSigner{
 		ID:        boundMemberID,
-		PublicKey: hex.EncodeToString(memberPub),
+		PublicKey: pqcrypto.EncodePublicKeyHex(memberPriv.PublicKey()),
 		Enabled:   true,
 		AddedAt:   time.Now().UTC(),
 	}
@@ -99,11 +98,11 @@ func TestTrustStoreUngovernedMutations(t *testing.T) {
 
 			// 1. Attempt to overwrite bound member signer via POST /api/v1/governance/signers
 			t.Run("post-governance-signers", func(t *testing.T) {
-				attackerPub, _, err := ed25519.GenerateKey(nil)
+				attackerPriv, err := pqcrypto.GenerateKey()
 				require.NoError(t, err)
 				body, err := json.Marshal(models.TrustedSigner{
 					ID:        boundMemberID,
-					PublicKey: hex.EncodeToString(attackerPub),
+					PublicKey: pqcrypto.EncodePublicKeyHex(attackerPriv.PublicKey()),
 					Enabled:   true,
 				})
 				require.NoError(t, err)
@@ -113,16 +112,16 @@ func TestTrustStoreUngovernedMutations(t *testing.T) {
 				stored, err := f.Service.GetSignerStore().GetTrustedSigner(t.Context(), boundMemberID)
 				require.NoError(t, err)
 				require.NotNil(t, stored)
-				assert.Equal(t, memberSigner.PublicKey, hex.EncodeToString(stored), "bound signer key must remain unaltered")
+				assert.Equal(t, memberSigner.PublicKey, pqcrypto.EncodePublicKeyHex(stored), "bound signer key must remain unaltered")
 			})
 
 			// 2. Attempt to overwrite bound member signer via PUT /api/v1/data/trusted_signers/{id}
 			t.Run("put-data-trusted-signers", func(t *testing.T) {
-				attackerPub, _, err := ed25519.GenerateKey(nil)
+				attackerPriv, err := pqcrypto.GenerateKey()
 				require.NoError(t, err)
 				body, err := json.Marshal(models.TrustedSigner{
 					ID:        boundMemberID,
-					PublicKey: hex.EncodeToString(attackerPub),
+					PublicKey: pqcrypto.EncodePublicKeyHex(attackerPriv.PublicKey()),
 					Enabled:   true,
 				})
 				require.NoError(t, err)
@@ -133,7 +132,7 @@ func TestTrustStoreUngovernedMutations(t *testing.T) {
 				stored, err := f.Service.GetSignerStore().GetTrustedSigner(t.Context(), boundMemberID)
 				require.NoError(t, err)
 				require.NotNil(t, stored)
-				assert.Equal(t, memberSigner.PublicKey, hex.EncodeToString(stored))
+				assert.Equal(t, memberSigner.PublicKey, pqcrypto.EncodePublicKeyHex(stored))
 			})
 
 			// 3. Attempt to delete a revocation via DELETE /api/v1/data/revoked_certificates/{id}
@@ -191,7 +190,7 @@ func TestTrustStoreUngovernedMutations(t *testing.T) {
 				stored, err := f.Service.GetSignerStore().GetTrustedSigner(t.Context(), boundMemberID)
 				require.NoError(t, err)
 				require.NotNil(t, stored, "signer must remain present in store")
-				assert.Equal(t, memberSigner.PublicKey, hex.EncodeToString(stored))
+				assert.Equal(t, memberSigner.PublicKey, pqcrypto.EncodePublicKeyHex(stored))
 			})
 		})
 	}

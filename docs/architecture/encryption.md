@@ -225,7 +225,7 @@ The platform keystore protects:
 
 The CLI private key is not in this list: it is sealed at `.ztd/cli.key` (INV-ENC-STORE-06).
 
-Public-feed secrets are not files under `.ztd/secrets/`. `WritePublicSecret` seals each one with `Keystore.Encrypt` bound to its runtime-relative path: the signing key (`public-feed/signing-key.ed25519`), ingest token (`public-feed/ingest-token`), and bucket credentials (`public-feed/bucket-credentials`). A pending signing-key rotation stores its sealed new private key as `sealed_new_private_key` in `public-feed/key-rotation.json`.
+Public-feed secrets are not files under `.ztd/secrets/`. `WritePublicSecret` seals each one with `Keystore.Encrypt` bound to its runtime-relative path: the signing key (`public-feed/signing-key.mldsa65`), ingest token (`public-feed/ingest-token`), and bucket credentials (`public-feed/bucket-credentials`). A pending signing-key rotation stores its sealed new private key as `sealed_new_private_key` in `public-feed/key-rotation.json`.
 
 Startup enforces directory permissions (`0700`) and secret file permissions (`0600`) via `Keystore.EnforcePermissions()`.
 
@@ -268,9 +268,9 @@ ztd combines tokenizing output scrubbing with reversible execution-site rehydrat
 
 Network transport encryption relies on TLS 1.3 and SPIFFE identity binding managed by `PKIAuthority` (`internal/services/gateway/gateway_certs.go`):
 
-- **CA Hierarchy**: ECDSA P-256 Root CA (`pki/root/root_ca.crt`), separate Hub CA, Operator CA, and Gateway Peer CA (`pki/authorities/`). CA private keys are stored exclusively in the platform keystore.
-- **Serving Certificate**: Gateway issues a 90-day ECDSA P-256 serving certificate (`pki/issued/hub/operator-gateway.crt`, chain in `pki/issued/hub/operator-gateway.chain.pem`) with DNS SANs including `localhost`, `ztd.local`, and configured IPs. Serving private keys are stored in the platform keystore.
-- **Mutual TLS (mTLS)**: Workload and Operator connections on port 8443 enforce TLS 1.3 mTLS and validate SPIFFE URI SANs (`spiffe://ztd.local/...`) against server-side OperatorSession and CLISession records.
+- **CA Hierarchy**: ML-DSA-65 (FIPS 204) Root CA (`pki/root/root_ca.crt`), separate Hub CA, Operator CA, and Gateway Peer CA (`pki/authorities/`). CA private keys are stored exclusively in the platform keystore.
+- **Serving Certificate**: Gateway issues a 90-day ML-DSA-65 serving certificate (`pki/issued/hub/operator-gateway.crt`, chain in `pki/issued/hub/operator-gateway.chain.pem`) with DNS SANs including `localhost`, `ztd.local`, and configured IPs. Serving private keys are stored in the platform keystore.
+- **Mutual TLS (mTLS)**: Workload and Operator connections on port 8443 enforce TLS 1.3 with post-quantum-only key exchange (`MLKEM1024`, `SecP384r1MLKEM1024`, `SecP256r1MLKEM768`, `X25519MLKEM768`) and validate SPIFFE URI SANs (`spiffe://ztd.local/...`) against server-side OperatorSession and CLISession records.
 - **Plain HTTP Surface**: Port 8080 serves a restricted plain-HTTP bootstrap and discovery surface.
 
 See [Network Architecture](network.md) for PKI hierarchy details and [Authentication & Authorization Architecture](auth.md) for route authentication modes.

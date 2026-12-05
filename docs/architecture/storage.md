@@ -302,7 +302,7 @@ The Local-First Events Store runs incremental vacuum after scheduled pruning to 
 Every governed operation follows the [five-layer interlock](./governance.md):
 
 1. **L1 Doctrine** validates the typed payload and applies hard gates, forbidden-pattern matching, and MITRE threat detection.
-2. **L2 Consensus** verifies Ed25519 consensus votes for state-changing actions when the active posture requires them (`governance.L2Enforced`).
+2. **L2 Consensus** verifies ML-DSA-65 consensus votes for state-changing actions when the active posture requires them (`governance.L2Enforced`).
 3. **L3 Notary** verifies WebAuthn or signed CLI authorization when the active posture requires it. Transactions awaiting Gateway-managed approval are persisted in the suspended-transaction store.
 4. **L4 Warden** checks expiry, reserves the nonce, validates payload and transaction hash, verifies the state root, and evaluates required L2 and L3 evidence. Failed validation releases the nonce reservation.
 5. **L5 Actuator** signs and persists the `EXECUTING` receipt, appends the signed commitment, rehydrates protected values, invokes the handler, and signs and persists the final receipt and persistence attestation.

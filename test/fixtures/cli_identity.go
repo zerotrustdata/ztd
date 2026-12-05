@@ -11,8 +11,6 @@ package fixtures
 
 import (
 	"bytes"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -28,6 +26,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/network"
 	"github.com/zerotrustdata/ztd/internal/testutil"
@@ -39,7 +38,7 @@ import (
 // which owns Gateway-local MCP/A2A execution and its receipts.
 func BootstrapCLIIdentity(t *testing.T, f *GatewayFixture, systemFingerprint string) *ClientIdentity {
 	t.Helper()
-	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	csr, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{
 		Subject: pkix.Name{CommonName: "fixture-cli"},
@@ -79,7 +78,7 @@ func BootstrapCLIIdentity(t *testing.T, f *GatewayFixture, systemFingerprint str
 	userBytes, err := json.Marshal(bootstrap.User)
 	require.NoError(t, err)
 	require.NoError(t, f.Service.GetDocStore().DocSet(t.Context(), string(constants.CollectionUsers), bootstrap.UserID, userBytes))
-	privBytes, err := x509.MarshalECPrivateKey(priv)
+	privBytes, err := pqcrypto.MarshalPrivateKeyPKCS8(priv)
 	require.NoError(t, err)
 	return &ClientIdentity{
 		UserID:            bootstrap.UserID,
@@ -106,7 +105,7 @@ func (identity *ClientIdentity) InstallCLIRuntime(t *testing.T, f *GatewayFixtur
 	require.NoError(t, err)
 	require.NoError(t, fileSvc.WriteFile(t.Context(), certPath, []byte(identity.CLICertificate), constants.PermFilePrivate))
 
-	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: identity.CLIPrivateKey})
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: pqcrypto.PrivateKeyPEMType, Bytes: identity.CLIPrivateKey})
 	require.NoError(t, auth.SealIdentityKey(t.Context(), fileSvc, cfg, cfg.CLIKeyFile(), keyPEM))
 
 	trust := append(append([]byte{}, testutil.ReadRootCA(t, f.PKIDir)...), testutil.ReadOperatorCA(t, f.PKIDir)...)

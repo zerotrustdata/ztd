@@ -11,7 +11,6 @@ package mcp
 
 import (
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"log/slog"
 	"path/filepath"
@@ -24,6 +23,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/sqliteutil"
 	storage "github.com/zerotrustdata/ztd/internal/services/storage"
@@ -51,9 +51,9 @@ func newLifecycleStores(t *testing.T) lifecycleStores {
 	require.NoError(t, err)
 	require.NoError(t, fileSvc.CreateRuntimeTree(context.Background()))
 
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	testVault := storagetest.CreateTestVault(t, filepath.Join(tempDir, "vault"), privKey)
+	testVault := storagetest.CreateTestVault(t, filepath.Join(tempDir, "vault"), privKey.Bytes())
 
 	db, err := sqliteutil.OpenDB(fileSvc, sqliteutil.DefaultDBConfig(fileSvc.Resolve(constants.CanonicalDBRelPath)), slog.Default())
 	require.NoError(t, err)

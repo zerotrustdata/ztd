@@ -12,8 +12,7 @@
 package evaluation_test
 
 import (
-	"crypto/ed25519"
-	"encoding/hex"
+	"crypto/mldsa"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -30,6 +29,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/marshaler"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/conformance/cases"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/conformance/drive"
@@ -83,9 +83,9 @@ func TestConformanceDeliberatesWithInternalTribunalRealStack(t *testing.T) {
 }
 
 // tribunalConsensusMemberSigner is the test Gateway host's member signer: each
-// enrolled Tribunal member signs with its own ed25519 key.
+// enrolled Tribunal member signs with its own ML-DSA-65 key.
 type tribunalConsensusMemberSigner struct {
-	keys map[string]ed25519.PrivateKey
+	keys map[string]*mldsa.PrivateKey
 }
 
 func (s *tribunalConsensusMemberSigner) HasKey(appID string) bool {
@@ -98,7 +98,7 @@ func (s *tribunalConsensusMemberSigner) Sign(appID string, payload []byte) ([]by
 	if !ok {
 		return nil, constants.ErrConsensusMemberKeyUnavailable
 	}
-	return ed25519.Sign(key, payload), nil
+	return pqcrypto.Sign(key, payload)
 }
 
 // tribunalConsensusVotes scripts n approving vote answers, one per member inference.
@@ -122,17 +122,17 @@ func bindTribunalConsensus(t *testing.T, gateway *fixtures.GatewayFixture, ident
 
 	require.NoError(t, consensusStore.ClearConsensusBinding(ctx, ""))
 
-	signer := &tribunalConsensusMemberSigner{keys: map[string]ed25519.PrivateKey{}}
+	signer := &tribunalConsensusMemberSigner{keys: map[string]*mldsa.PrivateKey{}}
 	memberAppIDs := make([]string, 0, len(tribunal.AllMembers))
 	for _, member := range tribunal.AllMembers {
 		appID := tribunal.ConsensusMemberAppID(member)
 		memberAppIDs = append(memberAppIDs, appID)
 
-		publicKey, privateKey, err := ed25519.GenerateKey(nil)
+		privateKey, err := pqcrypto.GenerateKey()
 		require.NoError(t, err)
 		signer.keys[appID] = privateKey
 		require.NoError(t, gw.GetSignerStore().AddTrustedSigner(ctx, models.TrustedSigner{
-			ID: appID, PublicKey: hex.EncodeToString(publicKey), AddedAt: time.Now().UTC(), Enabled: true,
+			ID: appID, PublicKey: pqcrypto.EncodePublicKeyHex(privateKey.PublicKey()), AddedAt: time.Now().UTC(), Enabled: true,
 		}))
 
 		// The Tribunal deliberator reads each member's owner from its app policy

@@ -9,7 +9,6 @@ package storage
 
 import (
 	"context"
-	"crypto/ed25519"
 	"os"
 	"path/filepath"
 	"testing"
@@ -18,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/security"
 	"github.com/zerotrustdata/ztd/internal/services/sqliteutil"
 	"github.com/zerotrustdata/ztd/internal/services/vault"
@@ -33,9 +33,9 @@ func setupTestHistoryHandler(t *testing.T) (*HistoryHandler, *LocalFirstEventsSt
 	fileSvc := newTestFileSvc(t, tempDir)
 
 	// Create vault for encryption
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	testVault := CreateTestVault(t, fileSvc, privKey)
+	testVault := CreateTestVault(t, fileSvc, privKey.Bytes())
 
 	logger := testutil.NewTestLogger()
 

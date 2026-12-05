@@ -9,8 +9,7 @@ package auth
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -31,6 +30,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/cli/platform"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
@@ -93,7 +93,7 @@ func (m *mockGateway) CheckBootstrapStatus(ctx context.Context, baseURL string) 
 	return m.bootstrapped, m.bootstrappedErr
 }
 
-func (m *mockGateway) Bootstrap(ctx context.Context, cliCSR string, cliKey *ecdsa.PrivateKey, caFingerprint, baseURL string) (EnrollmentArtifacts, error) {
+func (m *mockGateway) Bootstrap(ctx context.Context, cliCSR string, cliKey *mldsa.PrivateKey, caFingerprint, baseURL string) (EnrollmentArtifacts, error) {
 	m.mu.Lock()
 	m.bootstrapCalls++
 	m.mu.Unlock()
@@ -122,14 +122,14 @@ func (m *mockGateway) RecoveryStatus(ctx context.Context, token, baseURL string)
 	return models.CLIRecoveryStatePending, nil
 }
 
-func (m *mockGateway) CompleteRecovery(ctx context.Context, requestID, token string, cliCSR string, cliKey *ecdsa.PrivateKey, caFingerprint, baseURL string) (EnrollmentArtifacts, error) {
+func (m *mockGateway) CompleteRecovery(ctx context.Context, requestID, token string, cliCSR string, cliKey *mldsa.PrivateKey, caFingerprint, baseURL string) (EnrollmentArtifacts, error) {
 	m.mu.Lock()
 	m.recoveryCompleteCalls++
 	m.mu.Unlock()
 	return m.recoveryCompleteArtifact, m.recoveryCompleteErr
 }
 
-func (m *mockGateway) Rotate(ctx context.Context, fileSvc fs.RuntimeFileService, cliCSR string, cliKey *ecdsa.PrivateKey, caFingerprint string) (EnrollmentArtifacts, error) {
+func (m *mockGateway) Rotate(ctx context.Context, fileSvc fs.RuntimeFileService, cliCSR string, cliKey *mldsa.PrivateKey, caFingerprint string) (EnrollmentArtifacts, error) {
 	m.mu.Lock()
 	m.rotateCalls++
 	m.mu.Unlock()
@@ -137,14 +137,14 @@ func (m *mockGateway) Rotate(ctx context.Context, fileSvc fs.RuntimeFileService,
 }
 
 // Renew is unused by Enroll: commands renew a due certificate at start.
-func (m *mockGateway) Renew(ctx context.Context, fileSvc fs.RuntimeFileService, cliCSR string, cliKey *ecdsa.PrivateKey, caFingerprint string) (EnrollmentArtifacts, error) {
+func (m *mockGateway) Renew(ctx context.Context, fileSvc fs.RuntimeFileService, cliCSR string, cliKey *mldsa.PrivateKey, caFingerprint string) (EnrollmentArtifacts, error) {
 	m.mu.Lock()
 	m.renewCalls++
 	m.mu.Unlock()
 	return EnrollmentArtifacts{}, constants.ErrCLIRenewalUnavailable
 }
 
-func (m *mockGateway) Reinstate(ctx context.Context, fileSvc fs.RuntimeFileService, cliCSR string, cliKey *ecdsa.PrivateKey, caFingerprint string) (EnrollmentArtifacts, error) {
+func (m *mockGateway) Reinstate(ctx context.Context, fileSvc fs.RuntimeFileService, cliCSR string, cliKey *mldsa.PrivateKey, caFingerprint string) (EnrollmentArtifacts, error) {
 	m.mu.Lock()
 	m.reinstateCalls++
 	m.mu.Unlock()
@@ -182,11 +182,11 @@ func (m *mockGateway) ProbeCLISession(ctx context.Context, fileSvc fs.RuntimeFil
 // mockKeyProvider returns a pre-generated CSR + key.
 type mockKeyProvider struct {
 	csr string
-	key *ecdsa.PrivateKey
+	key *mldsa.PrivateKey
 	err error
 }
 
-func (p *mockKeyProvider) GenerateCLIKeyAndCSR(ctx context.Context, commonName string) (string, *ecdsa.PrivateKey, error) {
+func (p *mockKeyProvider) GenerateCLIKeyAndCSR(ctx context.Context, commonName string) (string, *mldsa.PrivateKey, error) {
 	return p.csr, p.key, p.err
 }
 
@@ -333,14 +333,14 @@ func buildTestArtifacts(t *testing.T, source EnrollmentSource) EnrollmentArtifac
 // generateTestCAWithKey generates a self-signed CA and returns both the key
 // and the parsed cert. Unlike testutil.GenerateTestCA, this exposes the key
 // so callers can sign leaf certs with it.
-func generateTestCAWithKey(t *testing.T, cn string) (*ecdsa.PrivateKey, *x509.Certificate) {
+func generateTestCAWithKey(t *testing.T, cn string) (*mldsa.PrivateKey, *x509.Certificate) {
 	t.Helper()
 	return generateTestCAWithKeyAndExpiry(t, cn, time.Now().Add(365*24*time.Hour))
 }
 
-func generateTestCAWithKeyAndExpiry(t *testing.T, cn string, notAfter time.Time) (*ecdsa.PrivateKey, *x509.Certificate) {
+func generateTestCAWithKeyAndExpiry(t *testing.T, cn string, notAfter time.Time) (*mldsa.PrivateKey, *x509.Certificate) {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
 	require.NoError(t, err)
@@ -352,8 +352,9 @@ func generateTestCAWithKeyAndExpiry(t *testing.T, cn string, notAfter time.Time)
 		IsCA:                  true,
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
 		BasicConstraintsValid: true,
+		SignatureAlgorithm:    x509.MLDSA65,
 	}
-	der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &key.PublicKey, key)
+	der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, key.PublicKey(), key)
 	require.NoError(t, err)
 	cert, err := x509.ParseCertificate(der)
 	require.NoError(t, err)
@@ -383,10 +384,9 @@ func writeCompleteIdentityWithExpiry(t *testing.T, fileSvc fs.RuntimeFileService
 	certRel, err := fileSvc.RelFromAbs(cfg.CLICertFile())
 	require.NoError(t, err)
 	require.NoError(t, fileSvc.WriteFile(context.Background(), certRel, []byte(cliCertPEM), constants.PermFilePrivate))
-	keyDER, err := x509.MarshalECPrivateKey(cliKey)
+	keyPEM, err := pqcrypto.MarshalPrivateKeyPEM(cliKey)
 	require.NoError(t, err)
-	keyPEM := pemEncode("EC PRIVATE KEY", keyDER)
-	sealTestKey(t, fileSvc, cfg, cfg.CLIKeyFile(), []byte(keyPEM))
+	sealTestKey(t, fileSvc, cfg, cfg.CLIKeyFile(), keyPEM)
 
 	// Write trust bundle.
 	require.NoError(t, WriteTrustBundleFS(fileSvc, cfg, []byte(bundlePEM), constants.PermFilePublic))
@@ -426,10 +426,9 @@ func writeCompleteIdentityWithBundleFP(t *testing.T, fileSvc fs.RuntimeFileServi
 	certRel, err := fileSvc.RelFromAbs(cfg.CLICertFile())
 	require.NoError(t, err)
 	require.NoError(t, fileSvc.WriteFile(context.Background(), certRel, []byte(cliCertPEM), constants.PermFilePrivate))
-	keyDER, err := x509.MarshalECPrivateKey(cliKey)
+	keyPEM, err := pqcrypto.MarshalPrivateKeyPEM(cliKey)
 	require.NoError(t, err)
-	keyPEM := pemEncode("EC PRIVATE KEY", keyDER)
-	sealTestKey(t, fileSvc, cfg, cfg.CLIKeyFile(), []byte(keyPEM))
+	sealTestKey(t, fileSvc, cfg, cfg.CLIKeyFile(), keyPEM)
 
 	// Write trust bundle.
 	require.NoError(t, WriteTrustBundleFS(fileSvc, cfg, []byte(bundlePEM), constants.PermFilePublic))
@@ -1346,7 +1345,7 @@ func TestEnroll_StageValidationFailure_RollsBackAndReturnsError(t *testing.T) {
 	bundlePEM := testutil.GenerateTestCA(t, "test-root-ca") + leafPEM
 
 	// Different key than the one the cert was signed with.
-	otherKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	otherKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 
 	gw.bootstrapArtifacts = EnrollmentArtifacts{

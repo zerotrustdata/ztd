@@ -9,7 +9,7 @@ package evidence
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
 	compliancev1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/compliance/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
@@ -38,9 +39,10 @@ type commitmentFixture struct {
 
 func newCommitmentFixture(t *testing.T) *commitmentFixture {
 	t.Helper()
-	publicKey, privateKey, err := ed25519.GenerateKey(nil)
+	privateKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	keyID := hex.EncodeToString(publicKey)
+	publicKey := privateKey.PublicKey()
+	keyID := pqcrypto.KeyID(publicKey)
 	attestation := &operatorv1.CommitmentAttestation{
 		TransactionId:               "transaction-1",
 		TransactionHash:             strings.Repeat("1", 64),
@@ -58,14 +60,15 @@ func newCommitmentFixture(t *testing.T) *commitmentFixture {
 	require.NoError(t, err)
 	digest := sha256.Sum256(payload)
 	attestation.Hash = hex.EncodeToString(digest[:])
-	attestation.Signature = hex.EncodeToString(ed25519.Sign(privateKey, payload))
+	attestation.Signature, err = pqcrypto.SignHex(privateKey, payload)
+	require.NoError(t, err)
 	body, err := compliancev1.MarshalCanonical(attestation)
 	require.NoError(t, err)
 	reference := ContentReferenceForBody(constants.CommitmentReferencePrefix, body)
 	path := filepath.Join(constants.CommitmentsDirname, digestHex(body)+constants.FileExtJSON)
 	return &commitmentFixture{
 		reader:      &memoryArtifactReader{files: map[string][]byte{path: body}},
-		trust:       &assessedSignerStub{keys: map[string]ed25519.PublicKey{keyID: publicKey}},
+		trust:       &assessedSignerStub{keys: map[string]*mldsa.PublicKey{keyID: publicKey}},
 		attestation: attestation,
 		body:        body,
 		binding: CommitmentImportBinding{
@@ -121,7 +124,7 @@ func TestCommitmentImporter_Import_VerifiesCanonicalAttestation(t *testing.T) {
 
 func TestCommitmentImporter_Import_PreservesUnverifiedStatusWithoutAssessedKey(t *testing.T) {
 	fixture := newCommitmentFixture(t)
-	fixture.trust.keys = map[string]ed25519.PublicKey{}
+	fixture.trust.keys = map[string]*mldsa.PublicKey{}
 	nodes, err := NewCommitmentImporter(fixture.reader, fixture.trust, fixture.binding, fixture.verifiedAt).Import(context.Background())
 	require.NoError(t, err)
 	require.Len(t, nodes, 1)
@@ -134,7 +137,7 @@ func TestCommitmentImporter_Import_MarksCryptographicMutationsFailed(t *testing.
 		name   string
 		mutate func(*commitmentFixture)
 	}{
-		{name: "signature mismatch", mutate: func(f *commitmentFixture) { f.attestation.Signature = strings.Repeat("0", ed25519.SignatureSize*2) }},
+		{name: "signature mismatch", mutate: func(f *commitmentFixture) { f.attestation.Signature = strings.Repeat("0", pqcrypto.SignatureSize*2) }},
 		{name: "payload hash mismatch", mutate: func(f *commitmentFixture) { f.attestation.Hash = strings.Repeat("0", sha256.Size*2) }},
 	}
 	for _, test := range tests {

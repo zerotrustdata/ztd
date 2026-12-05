@@ -31,6 +31,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	govpkg "github.com/zerotrustdata/ztd/internal/governance"
+	"github.com/zerotrustdata/ztd/internal/certs"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 	"github.com/zerotrustdata/ztd/internal/tools/agent_harness/config"
 	commonv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/common/v1"
@@ -58,7 +59,7 @@ func TestHarnessClient_ReloadsCertificateOnNextHandshake(t *testing.T) {
 		w.Header().Set("Connection", "close")
 		_, _ = w.Write([]byte(`{}`))
 	}))
-	server.TLS = &tls.Config{MinVersion: tls.VersionTLS13, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: pool,
+	server.TLS = &tls.Config{MinVersion: tls.VersionTLS13, CurvePreferences: certs.FIPSCurvePreferences(), ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: pool,
 		Certificates: []tls.Certificate{{Certificate: [][]byte{serving.Raw}, PrivateKey: servingKey}}}
 	server.StartTLS()
 	t.Cleanup(server.Close)
@@ -124,9 +125,10 @@ func TestMTLSServerClient_Handshake(t *testing.T) {
 	}))
 
 	server.TLS = &tls.Config{
-		MinVersion: tls.VersionTLS13,
-		ClientAuth: tls.RequireAndVerifyClientCert,
-		ClientCAs:  caPool,
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: certs.FIPSCurvePreferences(),
+		ClientAuth:       tls.RequireAndVerifyClientCert,
+		ClientCAs:        caPool,
 		Certificates: []tls.Certificate{{
 			Certificate: [][]byte{serverCert.Raw},
 			PrivateKey:  serverPriv,
@@ -137,8 +139,9 @@ func TestMTLSServerClient_Handshake(t *testing.T) {
 	defer server.Close()
 
 	clientTLSConfig := &tls.Config{
-		MinVersion: tls.VersionTLS13,
-		RootCAs:    caPool,
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: certs.FIPSCurvePreferences(),
+		RootCAs:          caPool,
 		Certificates: []tls.Certificate{{
 			Certificate: [][]byte{clientCert.Raw},
 			PrivateKey:  clientPriv,
@@ -216,9 +219,10 @@ func TestMTLSServerClient_InvalidClientCert(t *testing.T) {
 	}))
 
 	server.TLS = &tls.Config{
-		MinVersion: tls.VersionTLS13,
-		ClientAuth: tls.RequireAndVerifyClientCert,
-		ClientCAs:  caPool,
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: certs.FIPSCurvePreferences(),
+		ClientAuth:       tls.RequireAndVerifyClientCert,
+		ClientCAs:        caPool,
 		Certificates: []tls.Certificate{{
 			Certificate: [][]byte{serverCert.Raw},
 			PrivateKey:  serverPriv,
@@ -229,8 +233,9 @@ func TestMTLSServerClient_InvalidClientCert(t *testing.T) {
 	defer server.Close()
 
 	clientTLSConfig := &tls.Config{
-		MinVersion: tls.VersionTLS13,
-		RootCAs:    caPool,
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: certs.FIPSCurvePreferences(),
+		RootCAs:          caPool,
 	}
 
 	client := &http.Client{
@@ -299,9 +304,10 @@ func TestGetEventReceipt_Success(t *testing.T) {
 	}))
 
 	server.TLS = &tls.Config{
-		MinVersion: tls.VersionTLS13,
-		ClientAuth: tls.RequireAndVerifyClientCert,
-		ClientCAs:  caPool,
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: certs.FIPSCurvePreferences(),
+		ClientAuth:       tls.RequireAndVerifyClientCert,
+		ClientCAs:        caPool,
 		Certificates: []tls.Certificate{{
 			Certificate: [][]byte{serverCert.Raw},
 			PrivateKey:  serverPriv,
@@ -404,9 +410,10 @@ func TestGetEventReceipt_NotFound(t *testing.T) {
 	}))
 
 	server.TLS = &tls.Config{
-		MinVersion: tls.VersionTLS13,
-		ClientAuth: tls.RequireAndVerifyClientCert,
-		ClientCAs:  caPool,
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: certs.FIPSCurvePreferences(),
+		ClientAuth:       tls.RequireAndVerifyClientCert,
+		ClientCAs:        caPool,
 		Certificates: []tls.Certificate{{
 			Certificate: [][]byte{serverCert.Raw},
 			PrivateKey:  serverPriv,
@@ -486,9 +493,10 @@ func TestGetEventReceipt_ServerError(t *testing.T) {
 	}))
 
 	server.TLS = &tls.Config{
-		MinVersion: tls.VersionTLS13,
-		ClientAuth: tls.RequireAndVerifyClientCert,
-		ClientCAs:  caPool,
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: certs.FIPSCurvePreferences(),
+		ClientAuth:       tls.RequireAndVerifyClientCert,
+		ClientCAs:        caPool,
 		Certificates: []tls.Certificate{{
 			Certificate: [][]byte{serverCert.Raw},
 			PrivateKey:  serverPriv,
@@ -572,9 +580,10 @@ func TestGetEventReceipt_InvalidJSON(t *testing.T) {
 	}))
 
 	server.TLS = &tls.Config{
-		MinVersion: tls.VersionTLS13,
-		ClientAuth: tls.RequireAndVerifyClientCert,
-		ClientCAs:  caPool,
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: certs.FIPSCurvePreferences(),
+		ClientAuth:       tls.RequireAndVerifyClientCert,
+		ClientCAs:        caPool,
 		Certificates: []tls.Certificate{{
 			Certificate: [][]byte{serverCert.Raw},
 			PrivateKey:  serverPriv,

@@ -12,7 +12,7 @@ package gateway
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
+	"crypto/mldsa"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
@@ -601,9 +601,9 @@ func TestCLIRecoveryController_FullLifecycle(t *testing.T) {
 	require.NoError(t, err)
 
 	// The cert's public key must match the CSR's private key.
-	certPubKey, ok := cert.PublicKey.(*ecdsa.PublicKey)
-	require.True(t, ok, "issued cert must use an ECDSA key")
-	assert.True(t, privKey.PublicKey.Equal(certPubKey), "issued cert public key must match CSR key pair")
+	certPubKey, ok := cert.PublicKey.(*mldsa.PublicKey)
+	require.True(t, ok, "issued cert must use an ML-DSA-65 key")
+	assert.True(t, privKey.PublicKey().Equal(certPubKey), "issued cert public key must match CSR key pair")
 
 	// 5. Status should now be completed.
 	assert.Equal(t, models.CLIRecoveryStateCompleted, recoveryStatus(t, c, resp.Token))
@@ -970,9 +970,9 @@ func TestHandleRecoveryApproveCLI_FullLifecycle(t *testing.T) {
 	require.Equal(t, "CERTIFICATE", block.Type)
 	cert, err := x509.ParseCertificate(block.Bytes)
 	require.NoError(t, err)
-	certPubKey, ok := cert.PublicKey.(*ecdsa.PublicKey)
-	require.True(t, ok, "issued cert must use an ECDSA key")
-	assert.True(t, privKey.PublicKey.Equal(certPubKey), "issued cert public key must match CSR key pair")
+	certPubKey, ok := cert.PublicKey.(*mldsa.PublicKey)
+	require.True(t, ok, "issued cert must use an ML-DSA-65 key")
+	assert.True(t, privKey.PublicKey().Equal(certPubKey), "issued cert public key must match CSR key pair")
 
 	// 5. Status is now completed and the token is consumed.
 	assert.Equal(t, models.CLIRecoveryStateCompleted, recoveryStatus(t, h.cliRecoveryController, createResp.Token))

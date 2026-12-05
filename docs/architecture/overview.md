@@ -106,7 +106,7 @@ Ids are stable. Append the next free number within each group; do not renumber.
 
 | ID | Rule |
 | :--- | :--- |
-| INV-ARCH-TRUST-01 | All internal network transport MUST enforce TLS 1.3 with mutual TLS (mTLS) for protected routes and pub/sub channels. Certificates MUST use ECDSA P-256 and carry SPIFFE URI SANs under the `ztd.local` trust domain. |
+| INV-ARCH-TRUST-01 | All internal network transport MUST enforce TLS 1.3 with post-quantum-only key exchange (`MLKEM1024`, `SecP384r1MLKEM1024`, `SecP256r1MLKEM768`, `X25519MLKEM768`) and mutual TLS (mTLS) for protected routes and pub/sub channels. Certificates MUST use ML-DSA-65 (FIPS 204) and carry SPIFFE URI SANs under the `ztd.local` trust domain. |
 | INV-ARCH-TRUST-02 | The Gateway PKI hierarchy MUST isolate the Hub Intermediate CA (signing the Gateway serving certificate) from the Operator Intermediate CA (signing workload leaves). Workload leaf certificates MUST NOT exceed 7 days validity. Certificate revocation MUST be verified per request against local CRL storage. |
 
 ### Storage and Sovereign Audit (`INV-ARCH-STOR`)
@@ -156,7 +156,7 @@ Every transaction entering a governed platform path traverses five distinct veri
 | Layer | Owner | Responsibilities | Failure Mode |
 | :--- | :--- | :--- | :--- |
 | **L1 Doctrine** | Gateway (PDP) & Operator (PEP) | Static forbidden-pattern matching, MITRE ATT&CK heuristics, and command safety analysis. Detects privilege escalation, destructive disk operations, reverse shells, and credential access. | Fails closed with `ErrTxL1ValidationFailed` across all postures. |
-| **L2 Consensus** | Gateway (Coord.) & Operator (Verify) | $K$-of-$N$ Ed25519 multi-agent machine quorum over `<transaction_hash>\|<decision>`. Members independently deliberate and sign affirmative or negative votes. | Votes gate only actions the registry classifies as state-changing (`governance.L2Enforced`); inference, observations, typed provider reads, and read-only tools get no vote round. Fails closed with `ErrTxL2QuorumNotMet`, `ErrTxL2SignatureMissing`, `ErrTxL2SignatureInvalid`, `ErrTxL2DuplicateSigner`, or `ErrTxL2ConsensusSetUnknown` under `consensus` and `notary`. Audited under `doctrine` and `ratify`. The bound consensus is an application set or the Gateway-hosted Tribunal; see [Consensus Architecture](consensus.md). |
+| **L2 Consensus** | Gateway (Coord.) & Operator (Verify) | $K$-of-$N$ ML-DSA-65 multi-agent machine quorum over `<transaction_hash>\|<decision>`. Members independently deliberate and sign affirmative or negative votes. | Votes gate only actions the registry classifies as state-changing (`governance.L2Enforced`); inference, observations, typed provider reads, and read-only tools get no vote round. Fails closed with `ErrTxL2QuorumNotMet`, `ErrTxL2SignatureMissing`, `ErrTxL2SignatureInvalid`, `ErrTxL2DuplicateSigner`, or `ErrTxL2ConsensusSetUnknown` under `consensus` and `notary`. Audited under `doctrine` and `ratify`. The bound consensus is an application set or the Gateway-hosted Tribunal; see [Consensus Architecture](consensus.md). |
 | **L3 Notary** | Gateway (Coord.) & Operator (Verify) | Human authorization for mutating operations. Gateway challenges require WebAuthn passkey assertions. Operator verification checks approved suspended transactions with authorized cryptographic proofs. | Fails closed with `ErrTxL3ProofMissing` for mutations under `ratify` and `notary`. Audited under `doctrine` and `consensus`. |
 | **L4 Warden** | Executing Operator (PEP) | Pre-dispatch verification gate: reserves nonce in durable SQLite replay store, verifies TTL expiry, decodes typed payload, validates target ownership, re-runs L1 Doctrine, recalculates transaction hash, checks state Merkle root, and enforces posture-required L2/L3 proofs. | Fails closed; releases reserved nonce and records a signed failed receipt. |
 | **L5 Actuator** | Executing Operator (PEP) | Sole execution boundary: signs and persists an initial `EXECUTING` receipt, appends signed commitment to SQL ledger, rehydrates its own `{{UEI_<owner>_N}}` tokens through `ScrubbingService` (foreign tokens stay opaque in `INFERENCE` and fail closed elsewhere), mints a short-lived JIT capability, dispatches typed action handler, dissolves capability, and persists signed `COMPLETED` or `FAILED` receipt. | Fails closed; execution aborts if receipt signing, commitment append, or capability minting fails. A token that cannot be rehydrated, including any token when no `ScrubbingService` is configured, is never dispatched: the receipt finalizes as a signed `FAILED` receipt. |
@@ -191,7 +191,7 @@ sequenceDiagram
     Note over GW: Construct GovernanceEnvelope<br/>Screen L1 Doctrine<br/>Bind State Merkle Root
     opt Posture requires L2
         GW->>Delib: Request Deliberation
-        Delib-->>GW: Return L2 Ed25519 Votes
+        Delib-->>GW: Return L2 ML-DSA-65 Votes
     end
     opt Posture requires L3 (Mutation)
         GW-->>Client: Suspend / Approval URL
@@ -258,7 +258,7 @@ Certificates are issued under the `ztd.local` SPIFFE trust domain:
 ### Authentication and Enrollment Lifecycle
 
 Authentication enforces strong cryptographic identity:
-1. **Workload and Operator Authentication**: Mutual TLS using ECDSA P-256 leaf certificates with a 7-day maximum validity. Re-enrollment of an existing active fingerprint supersedes the previous lease.
+1. **Workload and Operator Authentication**: Mutual TLS using ML-DSA-65 leaf certificates with a 7-day maximum validity. Re-enrollment of an existing active fingerprint supersedes the previous lease.
 2. **Console WebSessions**: WebSessions authenticated via WebAuthn/FIDO2 passkey assertions registered during initial Gateway bootstrap.
 3. **CLI Authentication**: Mutual TLS certificates issued through interactive browser ceremonies or headless recovery requiring human approval (`ztd auth approve-recovery`, which posts to `POST /api/v1/auth/cli/recovery/approve-cli` over mTLS).
 4. **Revocation**: Administrative revocation immediately adds the certificate serial to local CRL storage, invalidates active sessions, and terminates WebSocket connections.

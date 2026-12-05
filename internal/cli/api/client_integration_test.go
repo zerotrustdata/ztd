@@ -11,8 +11,6 @@ package api
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -29,39 +27,48 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/zerotrustdata/ztd/internal/certs"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 )
 
-func newLocalhostTLSServer(t *testing.T, handler http.HandlerFunc) *httptest.Server {
+func generateLocalhostMLDSACert(t *testing.T) tls.Certificate {
 	t.Helper()
 
-	privKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
 	require.NoError(t, err)
 
 	tmpl := &x509.Certificate{
-		SerialNumber: serial,
-		Subject:      pkix.Name{CommonName: "localhost"},
-		NotBefore:    time.Now().Add(-time.Minute),
-		NotAfter:     time.Now().Add(24 * time.Hour),
-		KeyUsage:     x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		DNSNames:     []string{"localhost"},
-		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
+		SerialNumber:       serial,
+		Subject:            pkix.Name{CommonName: "localhost"},
+		NotBefore:          time.Now().Add(-time.Minute),
+		NotAfter:           time.Now().Add(24 * time.Hour),
+		KeyUsage:           x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:        []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		DNSNames:           []string{"localhost"},
+		IPAddresses:        []net.IP{net.ParseIP("127.0.0.1")},
+		SignatureAlgorithm: x509.MLDSA65,
 	}
 
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &privKey.PublicKey, privKey)
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, privKey.PublicKey(), privKey)
 	require.NoError(t, err)
 
-	cert := tls.Certificate{
+	return tls.Certificate{
 		Certificate: [][]byte{der},
 		PrivateKey:  privKey,
 	}
+}
+
+func newLocalhostTLSServer(t *testing.T, handler http.HandlerFunc) *httptest.Server {
+	t.Helper()
 
 	tlsConfig := &tls.Config{
-		Certificates: []tls.Certificate{cert},
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: certs.FIPSCurvePreferences(),
+		Certificates:     []tls.Certificate{generateLocalhostMLDSACert(t)},
 	}
 
 	server := httptest.NewUnstartedServer(handler)
@@ -91,7 +98,13 @@ func TestNewClient_NegotiatesHTTP2WithClientCertificate(t *testing.T) {
 		fmt.Fprintf(w, `{"protocol_major":%d}`, r.ProtoMajor)
 	}))
 	server.EnableHTTP2 = true
-	server.TLS = &tls.Config{ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: clientCAs, MinVersion: tls.VersionTLS13}
+	server.TLS = &tls.Config{
+		ClientAuth:       tls.RequireAndVerifyClientCert,
+		ClientCAs:        clientCAs,
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: certs.FIPSCurvePreferences(),
+		Certificates:     []tls.Certificate{generateLocalhostMLDSACert(t)},
+	}
 	server.StartTLS()
 	t.Cleanup(server.Close)
 	client := setupTLSClient(t, fileSvc, cfg, server)

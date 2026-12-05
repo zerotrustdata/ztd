@@ -72,7 +72,7 @@ func TestRunVersion_FIPSReportsModuleStatus(t *testing.T) {
 	if !fips140.Enabled() {
 		require.Error(t, err)
 		assert.Contains(t, out, "NOT active")
-		assert.Contains(t, strings.ToLower(out), "gofips140=v1.0.0")
+		assert.Contains(t, strings.ToLower(out), "gofips140=v1.26.0")
 		return
 	}
 	// When the test binary itself was built with GOFIPS140, approved mode is on.

@@ -8,8 +8,6 @@
 package gateway
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -21,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 )
 
 // makeTestCLICert creates a self-signed x509 certificate with optional URI SANs
@@ -28,7 +27,7 @@ import (
 func makeTestCLICert(t *testing.T, notBefore, notAfter time.Time, spiffeURIs []string) *x509.Certificate {
 	t.Helper()
 
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 
 	var uris []*url.URL
@@ -39,15 +38,16 @@ func makeTestCLICert(t *testing.T, notBefore, notAfter time.Time, spiffeURIs []s
 	}
 
 	template := &x509.Certificate{
-		SerialNumber: big.NewInt(1),
-		Subject:      pkix.Name{CommonName: "test-cli-cert"},
-		NotBefore:    notBefore,
-		NotAfter:     notAfter,
-		KeyUsage:     x509.KeyUsageDigitalSignature,
-		URIs:         uris,
+		SerialNumber:       big.NewInt(1),
+		Subject:            pkix.Name{CommonName: "test-cli-cert"},
+		NotBefore:          notBefore,
+		NotAfter:           notAfter,
+		KeyUsage:           x509.KeyUsageDigitalSignature,
+		URIs:               uris,
+		SignatureAlgorithm: x509.MLDSA65,
 	}
 
-	certDER, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	certDER, err := x509.CreateCertificate(rand.Reader, template, template, key.PublicKey(), key)
 	require.NoError(t, err)
 
 	cert, err := x509.ParseCertificate(certDER)

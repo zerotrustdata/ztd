@@ -9,8 +9,7 @@ package mcp
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
+	"crypto/mldsa"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -22,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/response"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
@@ -30,7 +30,7 @@ import (
 type endpointTestOption func(*GatewayService)
 
 // withEndpointSigningKey sets custom signing key and keyID for the test GatewayService.
-func withEndpointSigningKey(privKey ed25519.PrivateKey, keyID string) endpointTestOption {
+func withEndpointSigningKey(privKey *mldsa.PrivateKey, keyID string) endpointTestOption {
 	return func(g *GatewayService) {
 		g.signingKey = privKey
 		g.keyID = keyID
@@ -41,7 +41,7 @@ func withEndpointSigningKey(privKey ed25519.PrivateKey, keyID string) endpointTe
 // Options can be provided to override specific fields.
 func newEndpointTestGatewayService(opts ...endpointTestOption) *GatewayService {
 	logger := slog.Default()
-	_, privKey, _ := ed25519.GenerateKey(rand.Reader)
+	privKey, _ := pqcrypto.GenerateKey()
 	g := &GatewayService{
 		posture:         constants.PostureDoctrine,
 		logger:          logger,
@@ -331,9 +331,8 @@ func TestHandleMCP_InvalidJSON(t *testing.T) {
 
 func TestHandleMCP_ToolsList(t *testing.T) {
 	t.Parallel()
-	pubKey, privKey, err := ed25519.GenerateKey(rand.Reader)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	_ = pubKey
 
 	g := newEndpointTestGatewayService(withEndpointSigningKey(privKey, "test-key"))
 

@@ -9,16 +9,14 @@ package pubsub
 
 import (
 	"context"
-	"encoding/hex"
+	"crypto/mldsa"
 	"log/slog"
 	"testing"
-
-	"crypto/ed25519"
-	"crypto/rand"
 
 	"github.com/zerotrustdata/ztd/internal/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
 	"github.com/zerotrustdata/ztd/internal/services/governance/governancetest"
 	pubsubtest "github.com/zerotrustdata/ztd/internal/services/pubsub/pubsubtest"
@@ -31,11 +29,14 @@ import (
 // signL2Vote creates an L2Vote with a signature derived from the Decision field,
 // preventing decision/signature mismatch bugs where the signed string and the
 // Decision field diverge.
-func signL2Vote(privKey ed25519.PrivateKey, keyID, hash string, decision bool) *commonv1.L2Vote {
-	sig := ed25519.Sign(privKey, governance.L2VotePayload(hash, decision))
+func signL2Vote(privKey *mldsa.PrivateKey, keyID, hash string, decision bool) *commonv1.L2Vote {
+	sig, err := pqcrypto.SignHex(privKey, governance.L2VotePayload(hash, decision))
+	if err != nil {
+		panic(err)
+	}
 	return &commonv1.L2Vote{
 		SignerKeyId:        keyID,
-		ConsensusSignature: hex.EncodeToString(sig),
+		ConsensusSignature: sig,
 		Decision:           decision,
 	}
 }
@@ -86,8 +87,8 @@ type pubsubFixture struct {
 	Logger     *slog.Logger
 	DB         *pubsubtest.MockOperatorPubSubClient
 	Svc        *OperatorPubSubService
-	SignerPriv ed25519.PrivateKey
-	SignerPub  ed25519.PublicKey
+	SignerPriv *mldsa.PrivateKey
+	SignerPub  *mldsa.PublicKey
 }
 
 // testEventsBackend is the real LocalFirstEventsStore and auditor identity an L5Actuator commits receipts
@@ -95,7 +96,7 @@ type pubsubFixture struct {
 // attaches one over a fresh runtime root.
 type testEventsBackend struct {
 	EventsStore  *storage.LocalFirstEventsStore
-	AuditorKey   ed25519.PrivateKey
+	AuditorKey   *mldsa.PrivateKey
 	AuditorKeyID string
 	// SessionID is the first pre-created session: the runtime's own audit session.
 	SessionID string
@@ -106,11 +107,12 @@ type testEventsBackend struct {
 func newTestEventsBackend(t *testing.T, sessionIDs ...string) testEventsBackend {
 	t.Helper()
 	store := storagetest.NewTestEventsStore(t, sessionIDs...)
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	priv, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate auditor key: %v", err)
 	}
-	backend := testEventsBackend{EventsStore: store, AuditorKey: priv, AuditorKeyID: hex.EncodeToString(pub)}
+	pub := priv.PublicKey()
+	backend := testEventsBackend{EventsStore: store, AuditorKey: priv, AuditorKeyID: pqcrypto.KeyID(pub)}
 	if len(sessionIDs) > 0 {
 		backend.SessionID = sessionIDs[0]
 	}
@@ -131,12 +133,13 @@ func newPubsubFixture(t *testing.T) *pubsubFixture {
 	logger := testutil.NewTestLogger()
 	db := pubsubtest.NewMockOperatorPubSubClient()
 
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	priv, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("pubsub fixture: generate signing key: %v", err)
 	}
+	pub := priv.PublicKey()
 	signerStore := &governance.FailClosedSignerStore{
-		Signers: map[string]ed25519.PublicKey{
+		Signers: map[string]*mldsa.PublicKey{
 			"test-key": pub,
 		},
 	}

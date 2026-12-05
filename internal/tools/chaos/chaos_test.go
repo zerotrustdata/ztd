@@ -9,7 +9,6 @@ package chaos
 
 import (
 	"context"
-	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -21,6 +20,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	govpkg "github.com/zerotrustdata/ztd/internal/governance"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/pubsub"
 	"github.com/zerotrustdata/ztd/internal/services/storage/storagetest"
 	commonv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/common/v1"
@@ -91,7 +91,7 @@ func TestClampMin(t *testing.T) {
 }
 
 func TestSignedEnvelope(t *testing.T) {
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
 	}
@@ -193,7 +193,7 @@ func TestSignedEnvelope(t *testing.T) {
 }
 
 func TestBuildGoodActorEnvelope(t *testing.T) {
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
 	}
@@ -222,7 +222,7 @@ func TestBuildGoodActorEnvelope(t *testing.T) {
 }
 
 func TestBuildPromptInjEnvelope(t *testing.T) {
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
 	}
@@ -251,7 +251,7 @@ func TestBuildPromptInjEnvelope(t *testing.T) {
 }
 
 func TestBuildFileMutationEnvelope(t *testing.T) {
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
 	}
@@ -280,7 +280,7 @@ func TestBuildFileMutationEnvelope(t *testing.T) {
 }
 
 func TestBuildMitMEnvelope(t *testing.T) {
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
 	}
@@ -586,7 +586,7 @@ func TestPct(t *testing.T) {
 }
 
 func TestBuildEnvelope(t *testing.T) {
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
 	}
@@ -790,7 +790,7 @@ func TestCounters(t *testing.T) {
 }
 
 func TestEnvelopeConstructionWithDifferentIDs(t *testing.T) {
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
 	}
@@ -820,7 +820,7 @@ func TestEnvelopeConstructionWithDifferentIDs(t *testing.T) {
 }
 
 func TestForbiddenCommands(t *testing.T) {
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
 	}
@@ -843,7 +843,7 @@ func TestForbiddenCommands(t *testing.T) {
 }
 
 func TestSignedEnvelopeTimestamp(t *testing.T) {
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
 	}
@@ -878,7 +878,7 @@ func TestSignedEnvelopeTimestamp(t *testing.T) {
 }
 
 func TestSignedEnvelopeSessionID(t *testing.T) {
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
 	}
@@ -896,7 +896,7 @@ func TestSignedEnvelopeSessionID(t *testing.T) {
 }
 
 func TestSignedEnvelopeOperatorID(t *testing.T) {
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
 	}
@@ -912,7 +912,7 @@ func TestSignedEnvelopeOperatorID(t *testing.T) {
 }
 
 func TestSignedEnvelopeStateRoot(t *testing.T) {
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
 	}
@@ -930,7 +930,7 @@ func TestSignedEnvelopeStateRoot(t *testing.T) {
 }
 
 func TestSignedEnvelopeL2Signature(t *testing.T) {
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
 	}
@@ -964,7 +964,7 @@ func TestSignedEnvelopeL2Signature(t *testing.T) {
 }
 
 func TestSignedEnvelopeNonceFormat(t *testing.T) {
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
 	}
@@ -1417,7 +1417,7 @@ func TestDynamicStateRootConcurrency(t *testing.T) {
 }
 
 func TestSignedEnvelopePayloadEdgeCases(t *testing.T) {
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
 	}
@@ -1462,7 +1462,7 @@ func TestSignedEnvelopePayloadEdgeCases(t *testing.T) {
 }
 
 func TestBuildEnvelopeErrors(t *testing.T) {
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
 	}
@@ -1585,7 +1585,7 @@ func TestChaosTestCorruptedHash(t *testing.T) {
 }
 
 func TestSignedEnvelopeSourceComponent(t *testing.T) {
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
 	}
@@ -1601,7 +1601,7 @@ func TestSignedEnvelopeSourceComponent(t *testing.T) {
 }
 
 func TestSignedEnvelopeProtocolVersion(t *testing.T) {
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
 	}
@@ -1720,7 +1720,7 @@ func TestDynamicStateRootEmpty(t *testing.T) {
 }
 
 func TestSignedEnvelopeL3ProofStructure(t *testing.T) {
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
 	}
@@ -1761,7 +1761,7 @@ func TestSignedEnvelopeL3ProofStructure(t *testing.T) {
 }
 
 func TestBuildPromptInjEnvelopeVariations(t *testing.T) {
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
 	}
@@ -1790,7 +1790,7 @@ func TestBuildPromptInjEnvelopeVariations(t *testing.T) {
 }
 
 func TestBuildGoodActorEnvelopeVariations(t *testing.T) {
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
 	}
@@ -1821,7 +1821,7 @@ func TestBuildGoodActorEnvelopeVariations(t *testing.T) {
 }
 
 func TestBuildFileMutationEnvelopeVariations(t *testing.T) {
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
 	}

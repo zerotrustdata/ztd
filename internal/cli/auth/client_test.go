@@ -9,7 +9,6 @@ package auth
 
 import (
 	"context"
-	"crypto/elliptic"
 	"encoding/json"
 	"encoding/pem"
 	"log/slog"
@@ -19,6 +18,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/keystore/keystoretest"
 	"github.com/zerotrustdata/ztd/internal/testutil"
@@ -75,9 +75,9 @@ func TestGenerateCSR(t *testing.T) {
 					t.Errorf("CSR PEM block type is %s, want CERTIFICATE REQUEST", block.Type)
 				}
 
-				// Verify private key is ECDSA P-256
-				if privKey.Curve != elliptic.P256() {
-					t.Errorf("Private key curve is %v, want P-256", privKey.Curve)
+				// Verify private key is ML-DSA-65
+				if privKey.PublicKey().Parameters() != pqcrypto.Parameters() {
+					t.Errorf("Private key parameters = %v, want %v", privKey.PublicKey().Parameters(), pqcrypto.Parameters())
 				}
 			}
 		})

@@ -8,8 +8,7 @@ package drive
 
 import (
 	"context"
-	"crypto/ed25519"
-	"encoding/hex"
+	"crypto/mldsa"
 	"testing"
 	"time"
 
@@ -19,6 +18,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/governance"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/conformance/cases"
 	govsvc "github.com/zerotrustdata/ztd/internal/services/governance"
 	commonv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/common/v1"
@@ -44,6 +44,16 @@ func (emptyL2) Proof(context.Context, *commonv1.GovernanceEnvelope) (*commonv1.L
 	return &commonv1.L2Metadata{ConsensusSetId: syntheticSetID}, nil
 }
 
+// fixedL2 returns a clone of a previously generated proof so mutator tests can
+// compare exact deltas even though ML-DSA-65 signatures are hedged/randomized.
+type fixedL2 struct {
+	proof *commonv1.L2Metadata
+}
+
+func (f fixedL2) Proof(context.Context, *commonv1.GovernanceEnvelope) (*commonv1.L2Metadata, error) {
+	return proto.Clone(f.proof).(*commonv1.L2Metadata), nil
+}
+
 // l2Envelope is a hashed baseline for one L2 fault.
 func l2Envelope(t *testing.T, fault cases.Fault) (*commonv1.GovernanceEnvelope, cases.Attempt) {
 	t.Helper()
@@ -67,20 +77,16 @@ func withoutL2(env *commonv1.GovernanceEnvelope) *commonv1.GovernanceEnvelope {
 	return c
 }
 
-// verifyVote checks one vote the way the L2 verifier does: ed25519 over "<tx>|<decision>".
-func verifyVote(pub ed25519.PublicKey, txHash string, vote *commonv1.L2Vote) bool {
-	sig, err := hex.DecodeString(vote.GetConsensusSignature())
-	if err != nil {
-		return false
-	}
-	return ed25519.Verify(pub, govsvc.L2VotePayload(txHash, vote.GetDecision()), sig)
+// verifyVote checks one vote the way the L2 verifier does: ML-DSA-65 over "<tx>|<decision>".
+func verifyVote(pub *mldsa.PublicKey, txHash string, vote *commonv1.L2Vote) bool {
+	return pqcrypto.VerifyHex(pub, govsvc.L2VotePayload(txHash, vote.GetDecision()), vote.GetConsensusSignature())
 }
 
 // memberPublicKeys returns the public key of each synthetic member, in order.
-func memberPublicKeys(s *SyntheticL2) []ed25519.PublicKey {
-	pubs := make([]ed25519.PublicKey, 0, len(s.signers))
+func memberPublicKeys(s *SyntheticL2) []*mldsa.PublicKey {
+	pubs := make([]*mldsa.PublicKey, 0, len(s.signers))
 	for _, sg := range s.signers {
-		pubs = append(pubs, sg.priv.Public().(ed25519.PublicKey))
+		pubs = append(pubs, sg.priv.PublicKey())
 	}
 	return pubs
 }
@@ -124,7 +130,7 @@ func TestL2Mutators_FaultShapesAgainstValidProof(t *testing.T) {
 		env, a := l2Envelope(t, cases.FaultL2BelowQuorum)
 		valid, err := src.Proof(ctx, env)
 		require.NoError(t, err)
-		require.NoError(t, L2Mutators(src)[cases.FaultL2BelowQuorum].Apply(ctx, env, a))
+		require.NoError(t, L2Mutators(fixedL2{proof: valid})[cases.FaultL2BelowQuorum].Apply(ctx, env, a))
 		got := env.GetGovernance().GetL2()
 		require.Len(t, got.GetVotes(), 1)
 		assert.True(t, proto.Equal(valid.Votes[0], got.Votes[0]))
@@ -145,7 +151,7 @@ func TestL2Mutators_FaultShapesAgainstValidProof(t *testing.T) {
 		env, a := l2Envelope(t, cases.FaultL2DuplicateSigner)
 		valid, err := src.Proof(ctx, env)
 		require.NoError(t, err)
-		require.NoError(t, L2Mutators(src)[cases.FaultL2DuplicateSigner].Apply(ctx, env, a))
+		require.NoError(t, L2Mutators(fixedL2{proof: valid})[cases.FaultL2DuplicateSigner].Apply(ctx, env, a))
 		got := env.GetGovernance().GetL2().GetVotes()
 		require.Len(t, got, 3)
 		for i := range valid.Votes {
@@ -158,7 +164,7 @@ func TestL2Mutators_FaultShapesAgainstValidProof(t *testing.T) {
 		env, a := l2Envelope(t, cases.FaultL2SignatureFlipped)
 		valid, err := src.Proof(ctx, env)
 		require.NoError(t, err)
-		require.NoError(t, L2Mutators(src)[cases.FaultL2SignatureFlipped].Apply(ctx, env, a))
+		require.NoError(t, L2Mutators(fixedL2{proof: valid})[cases.FaultL2SignatureFlipped].Apply(ctx, env, a))
 		got := env.GetGovernance().GetL2().GetVotes()
 		require.Len(t, got, 2)
 
@@ -180,7 +186,7 @@ func TestL2Mutators_FaultShapesAgainstValidProof(t *testing.T) {
 		env, a := l2Envelope(t, cases.FaultL2NonMember)
 		valid, err := src.Proof(ctx, env)
 		require.NoError(t, err)
-		require.NoError(t, L2Mutators(src)[cases.FaultL2NonMember].Apply(ctx, env, a))
+		require.NoError(t, L2Mutators(fixedL2{proof: valid})[cases.FaultL2NonMember].Apply(ctx, env, a))
 		got := env.GetGovernance().GetL2().GetVotes()
 		require.Len(t, got, 2)
 		assert.Equal(t, nonMemberSignerID, got[0].GetSignerKeyId())

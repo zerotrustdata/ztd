@@ -12,8 +12,6 @@ package authcmd
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
@@ -32,6 +30,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/governance"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/response"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/protocol"
@@ -42,11 +41,11 @@ import (
 func writeCLIApprovalIdentity(t *testing.T, fileSvc fs.RuntimeFileService, cfg *config.Config) []byte {
 	t.Helper()
 
-	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	privateKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	keyDER, err := x509.MarshalPKCS8PrivateKey(privateKey)
+	keyPEM, err := pqcrypto.MarshalPrivateKeyPEM(privateKey)
 	require.NoError(t, err)
-	cmdtest.WriteSealedKey(t, fileSvc, cfg, cfg.CLIKeyFile(), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}))
+	cmdtest.WriteSealedKey(t, fileSvc, cfg, cfg.CLIKeyFile(), keyPEM)
 
 	wid := protocol.NewWorkloadIdentity()
 	uri, err := wid.CLISPIFFEURL("user-test", "cli-sess-test")
@@ -60,8 +59,9 @@ func writeCLIApprovalIdentity(t *testing.T, fileSvc fs.RuntimeFileService, cfg *
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
 		BasicConstraintsValid: true,
 		URIs:                  []*url.URL{uri},
+		SignatureAlgorithm:    x509.MLDSA65,
 	}
-	certDER, err := x509.CreateCertificate(rand.Reader, template, template, &privateKey.PublicKey, privateKey)
+	certDER, err := x509.CreateCertificate(rand.Reader, template, template, privateKey.PublicKey(), privateKey)
 	require.NoError(t, err)
 	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER})
 	require.NoError(t, fileSvc.WriteFile(context.Background(), cmdtest.MustRel(t, fileSvc, cfg.CLICertFile()), certPEM, constants.PermFilePrivate))

@@ -9,7 +9,7 @@ package reporting
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
 	"github.com/zerotrustdata/ztd/internal/services/sqliteutil"
@@ -49,9 +50,9 @@ func setupTestEventsStoreWithDB(t *testing.T) (*storage.LocalFirstEventsStore, *
 	require.NoError(t, err)
 	require.NoError(t, fileSvc.CreateRuntimeTree(context.Background()))
 
-	pubKey, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	testVault := createTestVault(t, fileSvc, privKey)
+	testVault := createTestVault(t, fileSvc, privKey.Bytes())
 
 	dbPath := fileSvc.Resolve(constants.CanonicalDBRelPath)
 	db, err := sqliteutil.OpenDB(fileSvc, sqliteutil.DefaultDBConfig(dbPath), testutil.NewTestLogger())
@@ -62,8 +63,8 @@ func setupTestEventsStoreWithDB(t *testing.T) (*storage.LocalFirstEventsStore, *
 		RetentionDays:          7,
 		PruneIntervalMinutes:   60,
 		EncryptionVault:        testVault,
-		CheckpointSigner:       storage.NewEd25519CheckpointSigner(privKey, "test-auditor"),
-		PinnedAuditorPublicKey: pubKey,
+		CheckpointSigner:       storage.NewMLDSACheckpointSigner(privKey, "test-auditor"),
+		PinnedAuditorPublicKey: privKey.PublicKey(),
 	}
 	store, err := storage.NewLocalFirstEventsStore(cfg, db, testutil.NewTestLogger(), fileSvc)
 	require.NoError(t, err)
@@ -122,21 +123,29 @@ func setupTestCommitmentLedger(t *testing.T) (*storage.CommitmentLedger, *sqlite
 	fileSvc, err := fs.NewRuntimeFileService(testutil.TempDir(t), testutil.NewTestLogger())
 	require.NoError(t, err)
 	require.NoError(t, fileSvc.CreateRuntimeTree(context.Background()))
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	testVault := createTestVault(t, fileSvc, privKey)
+	testVault := createTestVault(t, fileSvc, privKey.Bytes())
 	cl := storage.NewCommitmentLedger(db, testutil.NewTestLogger(), testVault)
 	t.Cleanup(func() { db.Close() })
 	return cl, db, testVault
 }
 
+func reportTestSeedKey() *mldsa.PrivateKey {
+	key, err := pqcrypto.NewPrivateKeyFromSeed(make([]byte, pqcrypto.SeedSize))
+	if err != nil {
+		panic(err)
+	}
+	return key
+}
+
 // insertCommitment inserts a commitment row directly via SQL for testing.
 func insertCommitment(t *testing.T, cl *storage.CommitmentLedger, txID, txHash, priorHash, _, targetResource string) string {
 	t.Helper()
-	return insertCommitmentWithKey(t, cl, ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize)), txID, txHash, priorHash, "FS_WRITE", targetResource)
+	return insertCommitmentWithKey(t, cl, reportTestSeedKey(), txID, txHash, priorHash, "FS_WRITE", targetResource)
 }
 
-func insertCommitmentWithKey(t *testing.T, cl *storage.CommitmentLedger, privateKey ed25519.PrivateKey, txID, txHash, priorHash, actionType, targetResource string) string {
+func insertCommitmentWithKey(t *testing.T, cl *storage.CommitmentLedger, privateKey *mldsa.PrivateKey, txID, txHash, priorHash, actionType, targetResource string) string {
 	t.Helper()
 	attestation := &operatorv1.CommitmentAttestation{
 		TransactionId:       txID,
@@ -145,13 +154,15 @@ func insertCommitmentWithKey(t *testing.T, cl *storage.CommitmentLedger, private
 		ActionType:          actionType,
 		TargetResource:      targetResource,
 		CommittedAtUnixMs:   time.Now().UnixMilli(),
-		AuditorKeyId:        hex.EncodeToString(privateKey.Public().(ed25519.PublicKey)),
+		AuditorKeyId:        pqcrypto.KeyID(privateKey.PublicKey()),
 	}
 	canonical, err := governance.CanonicalizeCommitmentAttestation(attestation)
 	require.NoError(t, err)
 	hash := sha256.Sum256(canonical)
 	attestation.Hash = hex.EncodeToString(hash[:])
-	attestation.Signature = hex.EncodeToString(ed25519.Sign(privateKey, canonical))
+	sig, err := pqcrypto.SignHex(privateKey, canonical)
+	require.NoError(t, err)
+	attestation.Signature = sig
 	attJSON, err := json.Marshal(attestation)
 	require.NoError(t, err)
 	require.NoError(t, cl.AppendCommitmentJSON(attJSON, priorHash, attestation.Hash))
@@ -212,7 +223,7 @@ func hasVerificationDetail(vr VerificationResult, check, detail string) bool {
 // ---------------------------------------------------------------------------
 
 func reportTestTrust() *governance.PinnedSignerSource {
-	return governance.NewPinnedSignerSource(ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize)).Public().(ed25519.PublicKey))
+	return governance.NewPinnedSignerSource(reportTestSeedKey().PublicKey())
 }
 
 func TestReportVerification_EventsChain_PassesWhenValid(t *testing.T) {
@@ -285,8 +296,8 @@ func TestReportVerification_ValidCommitmentChain_AllPass(t *testing.T) {
 func TestReportVerification_ForeignAuditorKeyFails(t *testing.T) {
 	outDir := testutil.TempDir(t)
 	cl, _, _ := setupTestCommitmentLedger(t)
-	firstKey := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
-	_, secondKey, err := ed25519.GenerateKey(nil)
+	firstKey := reportTestSeedKey()
+	secondKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	firstHash := insertCommitmentWithKey(t, cl, firstKey, "tx-1", "hash-1", "", "FS_WRITE", "/file1")
 	insertCommitmentWithKey(t, cl, secondKey, "tx-2", "hash-2", firstHash, "FS_WRITE", "/file2")
@@ -566,16 +577,16 @@ func TestReportVerification_ReceiptTrustAndLinkage(t *testing.T) {
 			eventsStore := setupTestEventsStore(t)
 			require.NoError(t, eventsStore.CreateSession("test-receipts", "operator", "Test", "user@test.com"))
 			hash := insertCommitment(t, cl, "tx-1", "hash-1", "", "FS_WRITE", "/file1")
-			key := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+			key := reportTestSeedKey()
 			if name == "foreign key" {
-				_, privateKey, err := ed25519.GenerateKey(nil)
+				privateKey, err := pqcrypto.GenerateKey()
 				require.NoError(t, err)
 				key = privateKey
 			}
 			rows, err := cl.ListCommitments()
 			require.NoError(t, err)
 			stage := &operatorv1.DeterministicStageEvidence{Kind: operatorv1.DeterministicStageKind_DETERMINISTIC_STAGE_KIND_COMMITMENT_APPEND, TransactionId: "tx-1", TransactionHash: "hash-1", CommitmentHash: hash, SignerKeyId: rows[0].AuditorKeyID}
-			receipt := &operatorv1.EventReceipt{TransactionId: "tx-1", TransactionHash: "hash-1", SignerKeyId: hex.EncodeToString(key.Public().(ed25519.PublicKey)), DeterministicStageEvidence: []*operatorv1.DeterministicStageEvidence{stage}, ExecutedAtUnixMs: time.Now().UnixMilli()}
+			receipt := &operatorv1.EventReceipt{TransactionId: "tx-1", TransactionHash: "hash-1", SignerKeyId: pqcrypto.KeyID(key.PublicKey()), DeterministicStageEvidence: []*operatorv1.DeterministicStageEvidence{stage}, ExecutedAtUnixMs: time.Now().UnixMilli()}
 			if name == "wrong commitment" {
 				stage.CommitmentHash = "different"
 			}
@@ -584,11 +595,15 @@ func TestReportVerification_ReceiptTrustAndLinkage(t *testing.T) {
 			}
 			payload, err := governance.CanonicalizeEventReceipt(receipt)
 			require.NoError(t, err)
-			receipt.Signature = hex.EncodeToString(ed25519.Sign(key, payload))
+			sig, err := pqcrypto.SignHex(key, payload)
+			require.NoError(t, err)
+			receipt.Signature = sig
 			persistence := &operatorv1.ReceiptPersistenceAttestation{TransactionId: receipt.TransactionId, AuditRecordId: receipt.TransactionId, PersistedAtUnixMs: time.Now().UnixMilli(), SignerKeyId: receipt.SignerKeyId, ReceiptSignatureDigest: governance.SignatureDigest([]string{receipt.Signature})}
 			payload, err = governance.CanonicalizeReceiptPersistenceAttestation(persistence)
 			require.NoError(t, err)
-			persistence.Signature = hex.EncodeToString(ed25519.Sign(key, payload))
+			sig, err = pqcrypto.SignHex(key, payload)
+			require.NoError(t, err)
+			persistence.Signature = sig
 			receipt.FinalPersistenceAttestation = persistence
 			if name == "unsigned" {
 				receipt.Signature = ""

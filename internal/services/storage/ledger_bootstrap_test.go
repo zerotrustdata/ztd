@@ -8,7 +8,6 @@
 package storage
 
 import (
-	"crypto/ed25519"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/vault"
 	"github.com/zerotrustdata/ztd/internal/testutil"
@@ -38,14 +38,14 @@ func setupBootstrapLedger(t *testing.T) (*GitLedgerService, string) {
 	fileSvc := newTestFileSvc(t, tempDir)
 	ledgerDir := fileSvc.Resolve(filepath.Join(constants.DataDirname, constants.LedgerDirname))
 
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	vHeader, _, err := vault.NewVaultHeader(privKey)
+	vHeader, _, err := vault.NewVaultHeader(privKey.Bytes())
 	require.NoError(t, err)
 	require.NoError(t, vHeader.Save(fileSvc))
 	testVault, err := vault.NewVault(&vault.VaultConfig{FileSvc: fileSvc, Logger: testutil.NewTestLogger()})
 	require.NoError(t, err)
-	require.NoError(t, testVault.Unlock(privKey))
+	require.NoError(t, testVault.Unlock(privKey.Bytes()))
 	t.Cleanup(func() { testVault.Close() })
 
 	config := &LedgerConfig{
@@ -255,9 +255,9 @@ func TestBootstrap_ReconstructionOverExistingDir(t *testing.T) {
 
 	fileSvc := newTestFileSvc(t, tempDir)
 
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	vHeader, _, err := vault.NewVaultHeader(privKey)
+	vHeader, _, err := vault.NewVaultHeader(privKey.Bytes())
 	require.NoError(t, err)
 	require.NoError(t, vHeader.Save(fileSvc))
 	testVault, err := vault.NewVault(&vault.VaultConfig{FileSvc: fileSvc, Logger: testutil.NewTestLogger()})
@@ -321,12 +321,12 @@ func TestBootstrap_BootstrapFailureOnUnwritableBaseDir(t *testing.T) {
 	blocker := filepath.Join(testutil.OperatorDir(t), "blocker")
 	require.NoError(t, os.WriteFile(blocker, []byte("x"), 0644))
 
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	tempDir := testutil.OperatorDir(t)
 	fileSvc := newTestFileSvc(t, tempDir)
 	require.NoError(t, err)
-	vHeader, _, err := vault.NewVaultHeader(privKey)
+	vHeader, _, err := vault.NewVaultHeader(privKey.Bytes())
 	require.NoError(t, err)
 	require.NoError(t, vHeader.Save(fileSvc))
 	testVault, err := vault.NewVault(&vault.VaultConfig{FileSvc: fileSvc, Logger: testutil.NewTestLogger()})

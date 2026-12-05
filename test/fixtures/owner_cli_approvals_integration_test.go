@@ -11,9 +11,6 @@ package fixtures
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/ed25519"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -33,6 +30,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	receiptgov "github.com/zerotrustdata/ztd/internal/services/governance"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
@@ -71,7 +69,7 @@ func TestEvalStackOwnerCLIApprovals(t *testing.T) {
 			}
 			require.Empty(t, wantOperators, "both outbound Operators must complete enrollment")
 
-			publicKey := stack.Gateway.ActuatorPriv.Public().(ed25519.PublicKey)
+			publicKey := stack.Gateway.ActuatorPriv.PublicKey()
 			seenHashes := make(map[string]struct{}, len(receipts))
 			for _, receipt := range receipts {
 				require.NotEmpty(t, receipt.GetTransactionHash())
@@ -169,7 +167,7 @@ func TestRespondSuspendedTransactionsContinuesAfterFailedApproval(t *testing.T) 
 // certificate satisfies the production CLI L3 approval checks.
 func newOwnerCLIApprovalTestIdentity(t *testing.T, userID, cliSessionID string) *ClientIdentity {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	uri, err := url.Parse("spiffe://ztd.local/cli/" + userID + "/" + cliSessionID)
 	require.NoError(t, err)
@@ -181,9 +179,9 @@ func newOwnerCLIApprovalTestIdentity(t *testing.T, userID, cliSessionID string) 
 		URIs:         []*url.URL{uri},
 		KeyUsage:     x509.KeyUsageDigitalSignature,
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.PublicKey(), key)
 	require.NoError(t, err)
-	keyDER, err := x509.MarshalECPrivateKey(key)
+	keyDER, err := pqcrypto.MarshalPrivateKeyPKCS8(key)
 	require.NoError(t, err)
 	return &ClientIdentity{
 		UserID:         userID,

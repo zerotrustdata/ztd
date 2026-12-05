@@ -9,7 +9,7 @@ package governance
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"encoding/hex"
 	"testing"
 	"time"
@@ -19,6 +19,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/governance/governancetest"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
@@ -33,7 +34,7 @@ func TestFailClosedSignerStore_NilMap(t *testing.T) {
 
 func TestFailClosedSignerStore_NotFound(t *testing.T) {
 	t.Parallel()
-	s := &FailClosedSignerStore{Signers: map[string]ed25519.PublicKey{}}
+	s := &FailClosedSignerStore{Signers: map[string]*mldsa.PublicKey{}}
 	pubKey, err := s.GetTrustedSigner(context.Background(), "nonexistent")
 	require.NoError(t, err)
 	assert.Nil(t, pubKey)
@@ -41,25 +42,28 @@ func TestFailClosedSignerStore_NotFound(t *testing.T) {
 
 func TestFailClosedSignerStore_Found(t *testing.T) {
 	t.Parallel()
-	pub, _, err := ed25519.GenerateKey(nil)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	s := &FailClosedSignerStore{Signers: map[string]ed25519.PublicKey{"key1": pub}}
+	pub := priv.PublicKey()
+	s := &FailClosedSignerStore{Signers: map[string]*mldsa.PublicKey{"key1": pub}}
 	result, err := s.GetTrustedSigner(context.Background(), "key1")
 	require.NoError(t, err)
-	assert.Equal(t, pub, result)
+	require.NotNil(t, result)
+	assert.True(t, pub.Equal(result))
 }
 
-func testL2Trust(t *testing.T) (*models.OperatorL2Trust, ed25519.PublicKey) {
+func testL2Trust(t *testing.T) (*models.OperatorL2Trust, *mldsa.PublicKey) {
 	t.Helper()
-	pub, _, err := ed25519.GenerateKey(nil)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	pub := priv.PublicKey()
 	return &models.OperatorL2Trust{
 		ConsensusSetID:  "set-1",
 		MemberKeyIDs:    []string{"m1", "m2"},
 		Quorum:          1,
 		RequireDistinct: true,
 		Enabled:         true,
-		Signers:         []models.OperatorSigner{{KeyID: "m1", PublicKeyHex: hex.EncodeToString(pub)}},
+		Signers:         []models.OperatorSigner{{KeyID: "m1", PublicKeyHex: pqcrypto.EncodePublicKeyHex(pub)}},
 	}, pub
 }
 
@@ -84,7 +88,8 @@ func TestL2TrustStore_ServesBundlePolicyAndSigners(t *testing.T) {
 
 	got, err := store.GetTrustedSigner(context.Background(), "m1")
 	require.NoError(t, err)
-	assert.Equal(t, pub, got)
+	require.NotNil(t, got)
+	assert.True(t, pub.Equal(got))
 	missing, err := store.GetTrustedSigner(context.Background(), "m2")
 	require.NoError(t, err)
 	assert.Nil(t, missing, "a member without a key in the bundle is not trusted")
@@ -138,7 +143,8 @@ func TestL2TrustStore_ReplaceSwapsHeldTrust(t *testing.T) {
 	require.NotNil(t, policy)
 	got, err := store.GetTrustedSigner(context.Background(), "m1")
 	require.NoError(t, err)
-	assert.Equal(t, nextPub, got)
+	require.NotNil(t, got)
+	assert.True(t, nextPub.Equal(got))
 
 	require.NoError(t, store.Replace(nil))
 	emptied, err := store.GetTrustedSigner(context.Background(), "m1")
@@ -158,7 +164,8 @@ func TestL2TrustStore_ReplaceRejectsMalformedAndKeepsHeldTrust(t *testing.T) {
 
 	got, err := store.GetTrustedSigner(context.Background(), "m1")
 	require.NoError(t, err)
-	assert.Equal(t, pub, got)
+	require.NotNil(t, got)
+	assert.True(t, pub.Equal(got))
 }
 
 func TestL2TrustStore_ReplaceIfNewerIgnoresOutOfOrderSnapshots(t *testing.T) {
@@ -196,7 +203,8 @@ func TestL2TrustStore_ReplaceRejectsMissingOrUnversionedTrustAfterBinding(t *tes
 	assert.EqualValues(t, 2, store.BindingVersion())
 	got, err := store.GetTrustedSigner(context.Background(), "m1")
 	require.NoError(t, err)
-	assert.Equal(t, currentPublic, got, "rejected stale renewal data must leave the current trust intact")
+	require.NotNil(t, got)
+	assert.True(t, currentPublic.Equal(got), "rejected stale renewal data must leave the current trust intact")
 }
 
 func TestL2TrustStore_ReplaceAllowsSameBindingVersionRenewalSnapshot(t *testing.T) {
@@ -211,7 +219,8 @@ func TestL2TrustStore_ReplaceAllowsSameBindingVersionRenewalSnapshot(t *testing.
 	require.NoError(t, store.Replace(updated))
 	actual, err := store.GetTrustedSigner(context.Background(), "m1")
 	require.NoError(t, err)
-	assert.Equal(t, expected, actual)
+	require.NotNil(t, actual)
+	assert.True(t, expected.Equal(actual))
 }
 
 func TestL4Warden_Doctrine(t *testing.T) {

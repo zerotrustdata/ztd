@@ -11,8 +11,7 @@ package client
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -35,6 +34,8 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
+	"github.com/zerotrustdata/ztd/internal/certs"
 	"github.com/zerotrustdata/ztd/internal/tools/agent_harness/config"
 	"github.com/zerotrustdata/ztd/protocol"
 	commonv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/common/v1"
@@ -64,13 +65,13 @@ const deliberateAppID = "conformance-consensus-app"
 // does: a SPIFFE URI SAN and no DNS name.
 type deliberateCA struct {
 	cert *x509.Certificate
-	key  *ecdsa.PrivateKey
+	key  *mldsa.PrivateKey
 	pool *x509.CertPool
 }
 
 func newDeliberateCA(t *testing.T) *deliberateCA {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	tmpl := &x509.Certificate{
 		SerialNumber:          big.NewInt(1),
@@ -80,8 +81,9 @@ func newDeliberateCA(t *testing.T) *deliberateCA {
 		KeyUsage:              x509.KeyUsageCertSign,
 		BasicConstraintsValid: true,
 		IsCA:                  true,
+		SignatureAlgorithm:    x509.MLDSA65,
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.PublicKey(), key)
 	require.NoError(t, err)
 	cert, err := x509.ParseCertificate(der)
 	require.NoError(t, err)
@@ -93,20 +95,21 @@ func newDeliberateCA(t *testing.T) *deliberateCA {
 // appCertificate issues a server certificate naming appID's SPIFFE identity.
 func (ca *deliberateCA) appCertificate(t *testing.T, appID string) tls.Certificate {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	spiffeID, err := protocol.NewWorkloadIdentity().AppSPIFFEURL(appID)
 	require.NoError(t, err)
 	tmpl := &x509.Certificate{
-		SerialNumber: big.NewInt(2),
-		Subject:      pkix.Name{CommonName: appID},
-		NotBefore:    time.Now().Add(-time.Minute),
-		NotAfter:     time.Now().Add(time.Hour),
-		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
-		URIs:         []*url.URL{spiffeID},
+		SerialNumber:       big.NewInt(2),
+		Subject:            pkix.Name{CommonName: appID},
+		NotBefore:          time.Now().Add(-time.Minute),
+		NotAfter:           time.Now().Add(time.Hour),
+		KeyUsage:           x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:        []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
+		URIs:               []*url.URL{spiffeID},
+		SignatureAlgorithm: x509.MLDSA65,
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca.cert, &key.PublicKey, ca.key)
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca.cert, key.PublicKey(), ca.key)
 	require.NoError(t, err)
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
 }
@@ -115,7 +118,7 @@ func (ca *deliberateCA) appCertificate(t *testing.T, appID string) tls.Certifica
 func deliberateApp(t *testing.T, cert tls.Certificate, handler http.HandlerFunc) *httptest.Server {
 	t.Helper()
 	app := httptest.NewUnstartedServer(handler)
-	app.TLS = &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}
+	app.TLS = &tls.Config{MinVersion: tls.VersionTLS13, CurvePreferences: certs.FIPSCurvePreferences(), Certificates: []tls.Certificate{cert}}
 	app.StartTLS()
 	t.Cleanup(app.Close)
 	return app

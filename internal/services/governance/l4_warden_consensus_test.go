@@ -9,7 +9,7 @@ package governance
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"encoding/hex"
 	"errors"
 	"testing"
@@ -18,6 +18,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	govtypes "github.com/zerotrustdata/ztd/internal/governance"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/governance/governancetest"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 	commonv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/common/v1"
@@ -258,10 +259,11 @@ func TestL4Warden_Consensus_MissingVerifierDependenciesReject(t *testing.T) {
 // against exactly what the bundle delivered.
 func TestL4Warden_L2VerifiesAgainstEnrollmentBundleTrust(t *testing.T) {
 	t.Parallel()
-	pub, priv, err := ed25519.GenerateKey(nil)
+	priv, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
 	}
+	pub := priv.PublicKey()
 	bundleTrust := func(signers []models.OperatorSigner) *models.OperatorL2Trust {
 		return &models.OperatorL2Trust{
 			ConsensusSetID:  "test-consensus",
@@ -278,7 +280,7 @@ func TestL4Warden_L2VerifiesAgainstEnrollmentBundleTrust(t *testing.T) {
 		trust   *models.OperatorL2Trust
 		wantErr error
 	}{
-		{name: "bundle signer meets quorum", trust: bundleTrust([]models.OperatorSigner{{KeyID: "test-key", PublicKeyHex: hex.EncodeToString(pub)}})},
+		{name: "bundle signer meets quorum", trust: bundleTrust([]models.OperatorSigner{{KeyID: "test-key", PublicKeyHex: pqcrypto.EncodePublicKeyHex(pub)}})},
 		{name: "member key absent from bundle", trust: bundleTrust(nil), wantErr: ErrL2SignatureInvalid},
 		{name: "no consensus set in bundle", trust: nil, wantErr: ErrL2ConsensusSetUnknown},
 	}
@@ -324,20 +326,22 @@ func TestL4Warden_L2VerifiesAgainstEnrollmentBundleTrust(t *testing.T) {
 func TestL4Warden_L2QuorumVerification(t *testing.T) {
 	t.Parallel()
 
-	pub1, priv1, err := ed25519.GenerateKey(nil)
+	priv1, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
 	}
-	pub2, priv2, err := ed25519.GenerateKey(nil)
+	pub1 := priv1.PublicKey()
+	priv2, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
 	}
+	pub2 := priv2.PublicKey()
 
-	allSigners := map[string]ed25519.PublicKey{
+	allSigners := map[string]*mldsa.PublicKey{
 		"member-1": pub1,
 		"member-2": pub2,
 	}
-	partialSigners := map[string]ed25519.PublicKey{
+	partialSigners := map[string]*mldsa.PublicKey{
 		"member-1": pub1,
 	}
 
@@ -404,7 +408,7 @@ func TestL4Warden_L2QuorumVerification(t *testing.T) {
 		return env
 	}
 
-	makeVerifier := func(signers map[string]ed25519.PublicKey, consensus map[string]*models.ConsensusPolicy) *L4Warden {
+	makeVerifier := func(signers map[string]*mldsa.PublicKey, consensus map[string]*models.ConsensusPolicy) *L4Warden {
 		return NewL4Warden(
 			testutil.NewTestLogger(),
 			testutil.NewStatefulMockReplayStore(),

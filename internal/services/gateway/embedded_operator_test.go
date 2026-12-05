@@ -11,8 +11,6 @@ package gateway
 
 import (
 	"bytes"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -29,15 +27,17 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/marshaler"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 )
 
-// generateTestCLICSRPEM returns a PEM-encoded CLI CSR for bootstrap tests.
+// generateTestCLICSRPEM returns a PEM-encoded ML-DSA-65 CLI CSR for bootstrap tests.
 func generateTestCLICSRPEM(t *testing.T) []byte {
 	t.Helper()
-	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	csrDER, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{
-		Subject: pkix.Name{CommonName: "ztd-cli-test", Organization: []string{"ztd"}},
+		Subject:            pkix.Name{CommonName: "ztd-cli-test", Organization: []string{"ztd"}},
+		SignatureAlgorithm: x509.MLDSA65,
 	}, priv)
 	require.NoError(t, err)
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER})

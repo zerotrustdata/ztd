@@ -8,7 +8,7 @@
 package governance
 
 import (
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"encoding/hex"
 	"testing"
 
@@ -17,6 +17,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
@@ -44,13 +45,14 @@ func newSignedPersistedReceipt(t *testing.T, actuator *L5Actuator) *operatorv1.E
 func TestVerifyEventReceipt(t *testing.T) {
 	t.Parallel()
 	actuator, publicKey := newTestActuator(t)
-	wrongPublicKey, _, err := ed25519.GenerateKey(nil)
+	wrongPrivKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	wrongPublicKey := wrongPrivKey.PublicKey()
 
 	tests := []struct {
 		name      string
 		receipt   func(*testing.T) *operatorv1.EventReceipt
-		publicKey ed25519.PublicKey
+		publicKey *mldsa.PublicKey
 		wantErr   error
 	}{
 		{
@@ -103,9 +105,10 @@ func TestVerifyEventReceipt(t *testing.T) {
 				attestation := proto.Clone(receipt.FinalPersistenceAttestation).(*operatorv1.ReceiptPersistenceAttestation)
 				canonical, err := CanonicalizeReceiptPersistenceAttestation(attestation)
 				require.NoError(t, err)
-				_, forgedKey, err := ed25519.GenerateKey(nil)
+				forgedKey, err := pqcrypto.GenerateKey()
 				require.NoError(t, err)
-				attestation.Signature = hex.EncodeToString(ed25519.Sign(forgedKey, canonical))
+				attestation.Signature, err = pqcrypto.SignHex(forgedKey, canonical)
+				require.NoError(t, err)
 				receipt.FinalPersistenceAttestation = attestation
 				return receipt
 			},

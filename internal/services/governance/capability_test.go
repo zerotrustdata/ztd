@@ -9,7 +9,6 @@ package governance
 
 import (
 	"context"
-	"crypto/ed25519"
 	"testing"
 	"time"
 
@@ -17,12 +16,13 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	govtypes "github.com/zerotrustdata/ztd/internal/governance"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 )
 
 func TestMintCapability_BindsEnvelopeFields(t *testing.T) {
 	t.Parallel()
 
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 
 	expiresAt := time.Now().Add(5 * time.Minute)
@@ -55,7 +55,7 @@ func TestMintCapability_BindsEnvelopeFields(t *testing.T) {
 func TestMintCapability_NilVT(t *testing.T) {
 	t.Parallel()
 
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 
 	_, err = MintCapability(nil, privKey, "l5-key-1")

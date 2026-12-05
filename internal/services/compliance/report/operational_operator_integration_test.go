@@ -12,8 +12,7 @@ package report
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"encoding/hex"
+	"crypto/mldsa"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -31,6 +30,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/compliance/catalog"
 	"github.com/zerotrustdata/ztd/internal/services/compliance/evidence"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
@@ -113,15 +113,14 @@ func TestOperationalOperatorEvidence_GeneratesNativeAssuranceAndVerifiesOffline(
 	require.NoError(t, err)
 	actuatorPublicKey, err := models.DecodeActuatorPublicKey(operatorDoc.GetActuatorPublicKey())
 	require.NoError(t, err)
-	actuatorKeyID := hex.EncodeToString(actuatorPublicKey)
+	actuatorKeyID := pqcrypto.KeyID(actuatorPublicKey)
 	require.Equal(t, actuatorKeyID, result.GetReceipt().GetSignerKeyId(), "the dispatched receipt must be signed by the registered actuator key")
 	auditorSeedHex, err := ks.DecryptSecret(constants.SecretsFileAuditorSigningKey)
 	require.NoError(t, err)
-	auditorSeed, err := hex.DecodeString(auditorSeedHex)
+	auditorPrivateKey, err := pqcrypto.ParsePrivateKeyHex(auditorSeedHex)
 	require.NoError(t, err)
-	require.Len(t, auditorSeed, ed25519.SeedSize)
-	auditorPublicKey := ed25519.NewKeyFromSeed(auditorSeed).Public().(ed25519.PublicKey)
-	auditorKeyID := hex.EncodeToString(auditorPublicKey)
+	auditorPublicKey := auditorPrivateKey.PublicKey()
+	auditorKeyID := pqcrypto.KeyID(auditorPublicKey)
 
 	assessmentAsOf := time.Now().UTC()
 	windowStart := assessmentAsOf.Add(-time.Minute)
@@ -190,7 +189,7 @@ func TestOperationalOperatorEvidence_GeneratesNativeAssuranceAndVerifiesOffline(
 		sourceBodies[path.Join(sourceRoot, artifact.RelativePath)] = body
 	}
 
-	trust := &assessedEvidenceSignerStub{keys: map[string]ed25519.PublicKey{actuatorKeyID: actuatorPublicKey, auditorKeyID: auditorPublicKey}}
+	trust := &assessedEvidenceSignerStub{keys: map[string]*mldsa.PublicKey{actuatorKeyID: actuatorPublicKey, auditorKeyID: auditorPublicKey}}
 	importer := evidence.NewOperationalExportImporter(&bundledSourceArtifactReader{bodies: sourceBodies}, trust, path.Join(sourceRoot, constants.ComplianceOperationalInventoryFilename), sourceRoot, scope.GetScopeId(), admission, assessmentAsOf, func() time.Time { return assessmentAsOf })
 	assertions, frameworks, crosswalks, err := catalog.LoadCanonicalCatalogs()
 	require.NoError(t, err)
@@ -224,13 +223,13 @@ func TestOperationalOperatorEvidence_GeneratesNativeAssuranceAndVerifiesOffline(
 	for _, artifact := range assembly.ArtifactBodies {
 		bundleBodies[artifact.BundlePath] = artifact.Body
 	}
-	reportPublicKey := identity.privateKey.Public().(ed25519.PublicKey)
+	reportPublicKey := identity.privateKey.PublicKey()
 	reportPolicy := &compliancev1.ComplianceReportTrustPolicy{
 		PolicyId:      "operator-report-policy",
 		PolicyVersion: "1.0.0",
 		TrustedKeys: []*compliancev1.ComplianceReportTrustedKey{{
 			Metadata:         proto.Clone(identity.metadata).(*compliancev1.ComplianceReportSigningKeyMetadata),
-			PublicKey:        hex.EncodeToString(reportPublicKey),
+			PublicKey:        pqcrypto.EncodePublicKeyHex(reportPublicKey),
 			AssessmentId:     "operator-assessment-1",
 			AssessorIdentity: "operator-assessor",
 			AssessedAt:       timestamppb.New(assessmentAsOf),

@@ -10,8 +10,7 @@
 package auth
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
@@ -31,9 +30,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/zerotrustdata/ztd/internal/certs"
 	"github.com/zerotrustdata/ztd/internal/cli/platform"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
 
@@ -101,13 +102,13 @@ func TestEnrollmentClient_Bootstrap_UsesConfiguredDiscoveryURLWhenNoOverrideIsGi
 func TestEnrollmentClient_Bootstrap_RejectsInvalidGatewayAnswers(t *testing.T) {
 	artifacts := buildTestArtifacts(t, EnrollmentSourceBootstrap)
 	good := bootstrapResponseFrom(artifacts)
-	otherKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	otherKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 
 	tests := []struct {
 		name          string
 		handler       http.HandlerFunc
-		key           *ecdsa.PrivateKey
+		key           *mldsa.PrivateKey
 		caFingerprint string
 		wantErr       error
 	}{
@@ -347,7 +348,7 @@ func TestEnrollmentClient_CompleteRecovery_ProvesPossessionOfTheCSRKey(t *testin
 	sig, err := base64.StdEncoding.DecodeString(got.Signature)
 	require.NoError(t, err)
 	digest := sha256.Sum256([]byte("rec-77"))
-	assert.True(t, ecdsa.VerifyASN1(&artifacts.CLIKey.PublicKey, digest[:], sig),
+	assert.True(t, pqcrypto.Verify(artifacts.CLIKey.PublicKey(), digest[:], sig),
 		"the proof must be a signature over SHA-256(request id) by the key that produced the CSR, as the Gateway verifies it")
 }
 
@@ -356,7 +357,7 @@ func TestEnrollmentClient_CompleteRecovery_RejectsMissingProofInputsWithoutConta
 	tests := []struct {
 		name      string
 		requestID string
-		key       *ecdsa.PrivateKey
+		key       *mldsa.PrivateKey
 	}{
 		{"no key", "rec-1", nil},
 		{"no request id", "", artifacts.CLIKey},
@@ -518,26 +519,27 @@ func newMTLSGateway(t *testing.T, respond http.HandlerFunc) *mtlsGateway {
 	cliCertPEM, cliKey := testutil.GenerateTestSignedCert(t, "ztd-cli-mtls", caCert, caKey)
 	certRel, err := fileSvc.RelFromAbs(cfg.CLICertFile())
 	require.NoError(t, err)
-	keyDER, err := x509.MarshalECPrivateKey(cliKey)
+	keyPEM, err := pqcrypto.MarshalPrivateKeyPEM(cliKey)
 	require.NoError(t, err)
 	require.NoError(t, fileSvc.WriteFile(t.Context(), certRel, []byte(cliCertPEM), constants.PermFilePrivate))
-	sealTestKey(t, fileSvc, cfg, cfg.CLIKeyFile(), []byte(pemEncode("EC PRIVATE KEY", keyDER)))
+	sealTestKey(t, fileSvc, cfg, cfg.CLIKeyFile(), keyPEM)
 	require.NoError(t, WriteTrustBundleFS(fileSvc, cfg, []byte(pemEncode("CERTIFICATE", caCert.Raw)), constants.PermFilePublic))
 	require.NoError(t, SaveCredentials(fileSvc, cfg, &Credentials{UserID: "user-1", CLISessionID: "cli-sess-1"}))
 
-	serverKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	serverKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 64))
 	require.NoError(t, err)
 	serverDER, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{
-		SerialNumber: serial,
-		Subject:      pkix.Name{CommonName: "mtls-test-server"},
-		NotBefore:    time.Now().Add(-time.Hour),
-		NotAfter:     time.Now().Add(time.Hour),
-		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
-	}, caCert, &serverKey.PublicKey, caKey)
+		SerialNumber:       serial,
+		Subject:            pkix.Name{CommonName: "mtls-test-server"},
+		NotBefore:          time.Now().Add(-time.Hour),
+		NotAfter:           time.Now().Add(time.Hour),
+		KeyUsage:           x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:        []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		IPAddresses:        []net.IP{net.ParseIP("127.0.0.1")},
+		SignatureAlgorithm: x509.MLDSA65,
+	}, caCert, serverKey.PublicKey(), caKey)
 	require.NoError(t, err)
 
 	clientCAs := x509.NewCertPool()
@@ -553,10 +555,11 @@ func newMTLSGateway(t *testing.T, respond http.HandlerFunc) *mtlsGateway {
 		respond(w, r)
 	}))
 	gw.server.TLS = &tls.Config{
-		Certificates: []tls.Certificate{{Certificate: [][]byte{serverDER}, PrivateKey: serverKey}},
-		ClientAuth:   tls.RequireAndVerifyClientCert,
-		ClientCAs:    clientCAs,
-		MinVersion:   tls.VersionTLS13,
+		Certificates:     []tls.Certificate{{Certificate: [][]byte{serverDER}, PrivateKey: serverKey}},
+		ClientAuth:       tls.RequireAndVerifyClientCert,
+		ClientCAs:        clientCAs,
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: certs.FIPSCurvePreferences(),
 	}
 	gw.server.StartTLS()
 	t.Cleanup(gw.server.Close)
@@ -593,12 +596,12 @@ func TestEnrollmentClient_Rotate_PresentsClientIdentityAndValidatesTheNewCertifi
 
 func TestEnrollmentClient_Rotate_RejectsInvalidAnswers(t *testing.T) {
 	artifacts := buildTestArtifacts(t, EnrollmentSourceRotation)
-	otherKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	otherKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	tests := []struct {
 		name    string
 		handler http.HandlerFunc
-		key     *ecdsa.PrivateKey
+		key     *mldsa.PrivateKey
 		wantErr error
 	}{
 		{"gateway error", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) }, artifacts.CLIKey, constants.ErrHTTPStatusError},

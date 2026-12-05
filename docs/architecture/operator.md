@@ -123,7 +123,7 @@ Ids are stable. Append the next free number within each group; do not renumber.
 | INV-OP-ACT-03 | L5 Actuator MUST mint a single-action capability bound to the transaction hash, action type, target resource, operator ID, and session before execution, and MUST dissolve the capability immediately upon handler return. |
 | INV-OP-ACT-04 | L5 Actuator MUST finalize the receipt with status `COMPLETED` or `FAILED`, capture the local state root after execution, sign the receipt, and attach a signed `ReceiptPersistenceAttestation`. |
 | INV-OP-ACT-05 | A transaction rejected by L4 verification MUST be recorded as a signed `FAILED` rejection receipt with `failure_code` `RECEIPT_FAILURE_CODE_GOVERNANCE_REJECTED` and a signed `rejection_code` naming the failed check. Verifiers MUST attribute the rejection from `rejection_code`, not `result_summary` (`INV-GOV-ACT-09`). |
-| INV-OP-ACT-06 | The outbound Operator MUST load its Actuator key and export `pki/Actuator_pub.json` at startup, fatal on failure, and MUST present its Actuator public key in the bootstrap enrollment request (`PlatformOperatorCSRPayload.actuator_public_key`). The Gateway binds that key to the Operator document at enrollment. A presented key that differs from an already-bound non-empty key MUST be refused with `ErrOperatorActuatorKeyChanged`. Rotation is re-enrollment, which mints a new `operator_id` and a new binding. Malformed keys (non-hex, not `ed25519.PublicKeySize` bytes) MUST be refused with `ErrOperatorActuatorKeyInvalid`. The enrolled key and the receipt-signing key MUST come from one store open: `StartOperator` opens the keystore and canonical database once, before enrollment, and `ZtdoService` MUST receive that database and never open its own. |
+| INV-OP-ACT-06 | The outbound Operator MUST load its Actuator key and export `pki/Actuator_pub.json` at startup, fatal on failure, and MUST present its Actuator public key in the bootstrap enrollment request (`PlatformOperatorCSRPayload.actuator_public_key`). The Gateway binds that key to the Operator document at enrollment. A presented key that differs from an already-bound non-empty key MUST be refused with `ErrOperatorActuatorKeyChanged`. Rotation is re-enrollment, which mints a new `operator_id` and a new binding. Malformed keys (non-hex, not `pqcrypto.PublicKeySize` / 1952 bytes) MUST be refused with `ErrOperatorActuatorKeyInvalid`. The enrolled key and the receipt-signing key MUST come from one store open: `StartOperator` opens the keystore and canonical database once, before enrollment, and `ZtdoService` MUST receive that database and never open its own. |
 | INV-OP-ACT-07 | The runtime MUST export its Auditor public key to `pki/Auditor_pub.json` and present its Auditor identity during enrollment. The Gateway binds the public key and matching key ID on the Operator document, separately from the Actuator identity. Local reports and KSI signature checks MUST resolve Auditor and Actuator keys from explicit trust inputs rooted in the local keystore; they MUST NOT decode an evidence key ID as its own trust anchor. A local report MUST verify receipt and final-persistence signatures plus the signed commitment-stage transaction/hash linkage. Unknown signers fail verification. Both private keys remain in the same host keystore; this detects evidence/SQLite tampering within that boundary and does not protect against host-root or keystore compromise. |
 
 ### Local-First Audit Storage (`INV-OP-STOR`)
@@ -287,12 +287,12 @@ The canonical `system_fingerprint` is a SHA-256 hash combining immutable host at
 
 Startup order in `StartOperator`:
 1. Opens the keystore and the canonical database (`ztd.db`) once, before enrollment.
-2. Reads the Actuator and Auditor keys from that database's secret manager and derives their hex Ed25519 public keys.
+2. Reads the Actuator and Auditor keys from that database's secret manager and derives their hex ML-DSA-65 public keys.
 3. Enrolls, presenting both public identities in the bootstrap request.
 4. Starts `ZtdoService` with the same open database. The service never opens a second one, and `ZtdoService.Stop` closes it.
 
 `ztd operator start` executes a zero-disk credential enrollment:
-1. Generates Operator and CLI ECDSA P-256 key pairs, certificate signing requests (CSRs), and a requester token in process memory.
+1. Generates Operator and CLI ML-DSA-65 key pairs, certificate signing requests (CSRs), and a requester token in process memory.
 2. Connects to the Gateway bootstrap WebSocket at `/ws/operator/bootstrap`: `ws://` on the HTTP port (default 8080), or `wss://` when the endpoint uses `https://` (default HTTPS port 8443). `--trust-bundle` supplies the CA that a `wss://` bootstrap verifies against.
 3. Sends a `request` frame with both CSRs, token hash, system fingerprint, and runtime configuration.
 4. On the Gateway's `created` frame, sends a `complete` frame carrying both keys' signatures over the completion transcript (request ID, token hash, instance ID, CSR fingerprints) as proof of possession.
@@ -307,7 +307,7 @@ Before each command-channel subscription, including every reconnect, the Operato
 
 Operator leaf certificates are valid for `OperatorLeafCertTTL` (default 7 days). The Gateway caps it at `constants.MaxWorkloadLeafCertTTL` (7 days): config validation (`ValidateOperatorLeafCertTTL`) fails Gateway startup with `ErrConfigLeafCertTTLInvalid` for any value that is not positive or exceeds the cap. See [auth.md](auth.md#mutual-tls-and-spiffe-identity-binding) and [network.md](network.md) (`INV-NET-PKI-03`). Two-thirds through the validity period, a scheduled timer in `OperatorCertRenewer` (`internal/cli/serve/operator_cert_renewal.go`), computed from the leaf's `NotBefore` and `NotAfter`, initiates in-band renewal:
 1. Subscribes to `renewal:<operator_id>:<operator_session_id>` over the existing mTLS WebSocket connection.
-2. Generates a new P-256 key and CSR in memory and publishes a `request` frame.
+2. Generates a new ML-DSA-65 key and CSR in memory and publishes a `request` frame.
 3. The Gateway validates connection identity, verifies the active session, issues a renewed leaf certificate, and updates L2 signer trust.
 4. The Operator swaps the in-memory certificate for future handshakes without interrupting established connections or writing to disk. The renewal response's L2 trust snapshot replaces held trust at the same or a newer binding version; once trust is bound, a missing, unversioned, or older snapshot fails the renewal and leaves held trust intact.
 

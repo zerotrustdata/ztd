@@ -35,7 +35,7 @@ const actuatorAlgorithm = pqcrypto.AlgorithmName
 
 // LoadAnchor reads one executing runtime's actuator public-key export through
 // its own RuntimeFileService and pins it. The export must name key_id ==
-// hex(public_key), algorithm ed25519, and a 32-byte key.
+// pqcrypto.KeyID(public_key), algorithm ml-dsa-65, and a 1952-byte key.
 func LoadAnchor(ctx context.Context, files fs.RuntimeFileService, runtimeID string) (*evalv1.ConformanceAnchor, error) {
 	if runtimeID == "" {
 		return nil, fmt.Errorf("oracle: load anchor: empty runtime id: %w", constants.ErrConformanceAnchorInvalid)
