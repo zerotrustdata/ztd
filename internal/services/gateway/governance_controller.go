@@ -362,7 +362,7 @@ func (c *GovernanceController) handleGovernanceEnvelope(w http.ResponseWriter, r
 		return
 	}
 
-	receipt, procErr := proc.ProcessEnvelope(r.Context(), body)
+	receipt, procErr := governance.ExecutionOutcome(proc.ProcessEnvelope(r.Context(), body))
 	if procErr != nil {
 		c.renderEnvelopeError(w, procErr)
 		return

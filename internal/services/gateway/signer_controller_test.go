@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 )
 
 func setupTestSignerController(t *testing.T) (*SignerController, *DocumentStoreService) {
@@ -76,7 +77,7 @@ func TestSignerControllerHandleGovernanceSigners(t *testing.T) {
 	t.Run("POST - method not allowed", func(t *testing.T) {
 		signer := models.TrustedSigner{
 			ID:        "test-signer-1",
-			PublicKey: strings.Repeat("a", 64),
+			PublicKey: pqcrypto.EncodePublicKeyHex(generateTestPublicKey(t)),
 			AddedAt:   time.Now().UTC(),
 			Enabled:   true,
 		}
@@ -105,7 +106,7 @@ func TestSignerControllerHandleGovernanceSignerByID(t *testing.T) {
 		assert.Equal(t, http.StatusNotFound, rr.Code)
 	})
 
-	t.Run("GET - unregistered Ed25519-shaped key ID is not found", func(t *testing.T) {
+	t.Run("GET - unregistered key ID is not found", func(t *testing.T) {
 		// A key id never vouches for itself (INV-GW-GOV-06).
 		keyID := strings.Repeat("d", 64)
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/governance/signers/"+keyID, nil)
@@ -117,7 +118,7 @@ func TestSignerControllerHandleGovernanceSignerByID(t *testing.T) {
 	t.Run("GET - success", func(t *testing.T) {
 		signer := models.TrustedSigner{
 			ID:        "test-signer-get",
-			PublicKey: strings.Repeat("b", 64),
+			PublicKey: pqcrypto.EncodePublicKeyHex(generateTestPublicKey(t)),
 			AddedAt:   time.Now().UTC(),
 			Enabled:   true,
 		}

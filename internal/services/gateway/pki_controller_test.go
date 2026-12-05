@@ -12,8 +12,6 @@ package gateway
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -34,6 +32,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/response"
 	"github.com/zerotrustdata/ztd/internal/services/gateway/scripts"
 	"github.com/zerotrustdata/ztd/internal/testutil"
@@ -144,18 +143,19 @@ func runHTTPTest(t *testing.T, tc httpTestCase, handler func(*httptest.ResponseR
 // ExtractUserIDFromCert succeeds with the given userID.
 func makeTestSpiffeCert(t *testing.T, userID string) *x509.Certificate {
 	t.Helper()
-	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	spiffeURI, err := url.Parse("spiffe://ztd.local/cli/" + userID + "/cli-session-test")
 	require.NoError(t, err)
 	tmpl := x509.Certificate{
-		SerialNumber: big.NewInt(1),
-		Subject:      pkix.Name{CommonName: "test-cert"},
-		NotBefore:    time.Now().Add(-time.Minute),
-		NotAfter:     time.Now().Add(time.Hour),
-		URIs:         []*url.URL{spiffeURI},
+		SerialNumber:       big.NewInt(1),
+		Subject:            pkix.Name{CommonName: "test-cert"},
+		NotBefore:          time.Now().Add(-time.Minute),
+		NotAfter:           time.Now().Add(time.Hour),
+		URIs:               []*url.URL{spiffeURI},
+		SignatureAlgorithm: x509.MLDSA65,
 	}
-	certDER, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &priv.PublicKey, priv)
+	certDER, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, priv.PublicKey(), priv)
 	require.NoError(t, err)
 	cert, err := x509.ParseCertificate(certDER)
 	require.NoError(t, err)
@@ -280,7 +280,7 @@ func TestPKIController_HandlePKIFingerprint(t *testing.T) {
 
 func TestPKIController_HandlePKISignCSR(t *testing.T) {
 	validCSRPayload := map[string]string{
-		"csr_pem":             testutil.GenerateTestCSRP256(t, "test-operator"),
+		"csr_pem":             testutil.GenerateTestCSRMLDSA65(t, "test-operator"),
 		"leaf_type":           "operator",
 		"organization_id":     testOrganizationID,
 		"operator_id":         testOperatorID,

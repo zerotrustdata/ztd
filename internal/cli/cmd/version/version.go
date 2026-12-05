@@ -26,7 +26,8 @@ import (
 // versionCmd reports ztd build metadata. With --fips it additionally runs a
 // FIPS 140-3 self-check against the Go Cryptographic Module via the native
 // crypto/fips140 package, giving operators and auditors a verifiable signal
-// that the deployed binary is within the validated boundary (CMVP Cert #5247).
+// that the deployed binary links the expected module version (v1.26.0,
+// CAVP A8028, CMVP Modules-In-Process, required for FIPS 204 ML-DSA-65).
 //
 // The check inspects the module's own state — it does NOT probe environment
 // variables. FIPS mode is activated at build time via GOFIPS140; the binary
@@ -47,8 +48,8 @@ environment variables.
 
 With --fips, also report the FIPS 140-3 status of the running binary by
 querying the Go Cryptographic Module (crypto/fips140). A binary built with
-GOFIPS140=v1.0.0 enters FIPS approved mode by default; this flag confirms
-that mode is active and prints the validated module version.
+GOFIPS140=v1.26.0 enters FIPS approved mode by default; this flag confirms
+that mode is active and prints the linked module version.
 
 The command exits non-zero only if FIPS approved mode is NOT active. If
 approved mode is active but enforcement is off (the common production
@@ -159,9 +160,9 @@ func runVersion(w io.Writer, vi serve.VersionInfo, fips bool, asJSON bool) error
 
 	if !enabled {
 		fmt.Fprintln(w)
-		fmt.Fprint(w, "FIPS 140-3 approved mode is NOT active. Build with GOFIPS140=v1.0.0 to link\n")
-		fmt.Fprint(w, "the Go Cryptographic Module (CMVP Cert #5247) and enable approved mode by\n")
-		fmt.Fprint(w, "default (e.g. `make fips-build`).\n")
+		fmt.Fprint(w, "FIPS 140-3 approved mode is NOT active. Build with GOFIPS140=v1.26.0 to link\n")
+		fmt.Fprint(w, "the Go Cryptographic Module (v1.26.0, CAVP A8028, CMVP Modules-In-Process) and\n")
+		fmt.Fprint(w, "enable approved mode by default (e.g. `make fips-build`).\n")
 		return constants.ErrFIPSModeNotActive
 	}
 	if !enforced {

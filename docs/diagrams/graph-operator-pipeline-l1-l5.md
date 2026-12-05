@@ -61,7 +61,7 @@ The L4 Warden (`internal/services/governance/l4_warden.go`) orchestrates pre-dis
 3. **L1 Doctrine Screening**: Evaluates doctrine over the decoded payload on the executing runtime, independent of any earlier Gateway screening. Outbound Operators construct doctrine with `NewL1Doctrine` (hardcoded detectors and proto forbidden patterns). The Gateway service constructs it with `NewL1DoctrineFromDir`, which adds file-based catalogs from its doctrine directory.
 4. **Transaction Hash Integrity**: Recomputes the canonical transaction hash and verifies exact equality with both `envelope.TransactionHash` and `envelope.Id`.
 5. **State Root Verification**: Requires `envelope.StateMerkleRoot` and compares it with the bound-state root. Gateway-built transactions compare against the admission snapshot carried in context. Direct submissions compare against the local state root provider.
-6. **L2 Consensus Quorum**: Under `consensus` and `notary` postures, for state-change actions only, excluding bootstrap actions (`governance.L2Enforced`), verifies that affirmative K-of-N Ed25519 votes over `<tx_hash>|<decision>` meet the policy quorum.
+6. **L2 Consensus Quorum**: Under `consensus` and `notary` postures, for state-change actions only, excluding bootstrap actions (`governance.L2Enforced`), verifies that affirmative K-of-N ML-DSA-65 votes over `<tx_hash>|<decision>` meet the policy quorum.
 7. **L3 Notary Human Authorization**: Under `ratify` and `notary` postures, for mutations only, excluding actions that carry out an already committed owner decision (`governance.L3Required`), verifies the L3 proof over the transaction hash. It accepts a WebAuthn passkey approval or a CLI signature approval. A human deny (`L3.Denied`) ends the transaction in every posture.
 
 ## Governance Posture Gating
@@ -81,7 +81,7 @@ Universal checks (hash integrity, replay nonce, expiry, Merkle state root, and p
 
 The L5 Actuator (`internal/services/governance/l5_actuator.go`) is the sole entity authorized to mutate system state:
 
-1. **Pre-Execution Signing**: Generates and signs the initial `EXECUTING` `EventReceipt` using the local Actuator Ed25519 signing key.
+1. **Pre-Execution Signing**: Generates and signs the initial `EXECUTING` `EventReceipt` using the local Actuator ML-DSA-65 signing key.
 2. **Commitment Attestation**: Appends a signed attestation to the SQLite chain head.
 3. **Payload Rehydration**: Resolves the runtime's own reversible `{{UEI_<owner>_N}}` tokens to unredacted plaintext through `ScrubbingService`. An `INFERENCE` payload keeps another runtime's tokens opaque. Fails closed: an own token that cannot be resolved, a foreign token in any other action, or any token when no `ScrubbingService` is configured, skips dispatch and finalizes a signed `FAILED` receipt.
 4. **Just-In-Time (JIT) Capability**: Mints an ephemeral capability (`MintCapability`) scoped to the transaction hash, action type, target resource, operator, and session.

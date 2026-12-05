@@ -198,7 +198,7 @@ func (h *PasskeyHandler) handleApprovalVerify(w http.ResponseWriter, r *http.Req
 
 // @Summary		Approve or deny a suspended transaction
 // @Description	Denies a suspended transaction owned by the caller, or approves it with a CLI certificate signature.
-// @Description	CLI approval requires mTLS and cli_signature over the domain-separated transaction hash using the enrolled P-256 key.
+// @Description	CLI approval requires mTLS and cli_signature over the domain-separated transaction hash using the enrolled ML-DSA-65 key.
 // @Description	The Gateway takes the certificate and chain hints from the mTLS connection. For an outbound Operator target the
 // @Description	Gateway checks the active user, CLI session and revocation, then forwards the original proof for the Operator to
 // @Description	re-verify against its pinned Gateway CA. If a governed dispatch is waiting on the transaction, the request returns after

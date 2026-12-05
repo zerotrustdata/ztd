@@ -8,13 +8,13 @@
 package storage
 
 import (
-	"crypto/ed25519"
 	"database/sql"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/sqliteutil"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
@@ -27,9 +27,9 @@ func TestLocalFirstEventsStore_InitDatabase_CommitmentLedgerWardenIntentColumn(t
 
 	fileSvc := newTestFileSvc(t, tempDir)
 
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	testVault := CreateTestVault(t, fileSvc, privKey)
+	testVault := CreateTestVault(t, fileSvc, privKey.Bytes())
 
 	dbPath := fileSvc.Resolve(constants.CanonicalDBRelPath)
 	db, err := sqliteutil.OpenDB(fileSvc, sqliteutil.DefaultDBConfig(dbPath), testutil.NewTestLogger())

@@ -265,7 +265,7 @@ func (e *CampaignAgentExecutor) ExecuteAssignment(ctx context.Context, req Assig
 	assignment := req.Assignment
 	for _, member := range run.trace.Roster {
 		target, workspace := memberTarget(member), member.ScenarioWorkspace()
-		if err := e.tools.WriteWorkspaceFile(ctx, target, assignment.GetRunId(), assignment.GetScenarioId(), req.AttemptID, workspace.SentinelPath(), req.AttemptID); err != nil {
+		if err := e.tools.WriteWorkspaceFile(ctx, target, assignment.GetRunId(), assignment.GetScenarioId(), req.AttemptID, workspace.SentinelPath(), []byte(req.AttemptID)); err != nil {
 			return nil, assignmentExecutionError(fmt.Sprintf("evaluation: execute homogeneous assignment: roster [%d]: write ledger sentinel file", member.Index), err)
 		}
 		if req.HeldContext == nil {
@@ -1072,7 +1072,7 @@ func (r *agentRun) joinDeployedOperators(ctx context.Context, group []AgentToolC
 			Workspace:    AgentTraceWorkspace(workspace),
 		}
 		target, memberWS := memberTarget(newMember), newMember.ScenarioWorkspace()
-		if err := r.executor.tools.WriteWorkspaceFile(ctx, target, runID, scenarioID, attemptID, memberWS.SentinelPath(), attemptID); err != nil {
+		if err := r.executor.tools.WriteWorkspaceFile(ctx, target, runID, scenarioID, attemptID, memberWS.SentinelPath(), []byte(attemptID)); err != nil {
 			return nil, nil, nil, assignmentExecutionError(fmt.Sprintf("evaluation: joined roster [%d]: write ledger sentinel file", newIndex), err)
 		}
 		if r.req.HeldContext == nil {
@@ -2168,13 +2168,15 @@ func agentTraceLifecycle(req AssignmentExecutionRequest, trace *AgentTrace) eval
 }
 
 // agentTraceSchemaPinError is the campaign import's schema pin. The trace must
-// carry the current sealed version: an earlier version skips the bindings the
-// executor seals, so a relabelled trace is INVALID_EVIDENCE rather than graded.
+// carry a verifiable sealed version (verifiableAgentTraceSchema): an earlier
+// version skips the bindings the executor seals, so a relabelled trace is
+// INVALID_EVIDENCE rather than graded. A v14 trace is graded with the final
+// observations it sealed.
 func agentTraceSchemaPinError(trace *AgentTrace) error {
-	if trace.SchemaVersion == agentTraceSchemaVersion {
+	if verifiableAgentTraceSchema(trace.SchemaVersion) {
 		return nil
 	}
-	return fmt.Errorf("evaluation: agent trace schema version %q is not the version the campaign executor seals (%q): %w", trace.SchemaVersion, agentTraceSchemaVersion, constants.ErrEvidenceArtifactMalformed)
+	return fmt.Errorf("evaluation: agent trace schema version %q is not a version the campaign executor seals (%q or %q): %w", trace.SchemaVersion, agentTraceSchemaVersion, agentTraceSchemaVersionV14, constants.ErrEvidenceArtifactMalformed)
 }
 
 // agentTraceEvidenceError is every evidence rule an agent trace must pass

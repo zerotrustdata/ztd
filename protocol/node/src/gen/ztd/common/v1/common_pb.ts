@@ -59,7 +59,7 @@ export type L2Vote = Message<"ztd.common.v1.L2Vote"> & {
   signerKeyId: string;
 
   /**
-   * ed25519 over "<transaction_hash>|<decision>"
+   * ML-DSA-65 over "<transaction_hash>|<decision>"
    *
    * @generated from field: string consensus_signature = 2;
    */
@@ -153,7 +153,7 @@ export type L3Proof = Message<"ztd.common.v1.L3Proof"> & {
   mtlsCertFingerprint: string;
 
   /**
-   * CLI approval: ECDSA P-256 signature over the domain-separated transaction hash
+   * CLI approval: ML-DSA-65 signature over the domain-separated transaction hash
    *
    * @generated from field: string cli_signature = 6;
    */
@@ -522,14 +522,14 @@ export type PlatformEnrollmentFingerprints = Message<"ztd.common.v1.PlatformEnro
   cli: string;
 
   /**
-   * SHA-256 of the optional raw Ed25519 application signing public key.
+   * SHA-256 of the optional raw ML-DSA-65 application signing public key.
    *
    * @generated from field: string signing_key = 4;
    */
   signingKey: string;
 
   /**
-   * SHA-256 of the Operator's Ed25519 Auditor public key.
+   * SHA-256 of the Operator's ML-DSA-65 Auditor public key.
    *
    * @generated from field: string auditor_key = 5;
    */

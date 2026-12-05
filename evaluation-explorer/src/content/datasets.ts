@@ -21,6 +21,20 @@ export interface DatasetCheckout {
   paymentLinkId: string;
 }
 
+/** Verified corpus metrics measured from the exported archive via `ztd eval query`. */
+export interface DatasetCorpusStats {
+  traces: number;
+  thinkingTraces: number;
+  judgePassTraces: number;
+  models: number;
+  scenarios: number;
+  runs: number;
+  securityTraces: number;
+  securityModels: number;
+  securityPassRatePct: number;
+  recordedBreaches: number;
+}
+
 /** One bundle written by `ztd eval export`. */
 export interface DatasetBundle {
   /** Stable catalog ID. DATASET_TRANSFER_KEYS is keyed by it. */
@@ -39,6 +53,8 @@ export interface DatasetBundle {
   sha256: string;
   /** Sealed evidence records in the bundle (records/ entries). */
   evidenceFiles: number;
+  /** Optional summary stats from `ztd eval query --until <exportedAt> --archived`. */
+  corpus?: DatasetCorpusStats;
   priceDisplay: string;
   /** Null lists the bundle without offering it for sale. */
   checkout: DatasetCheckout | null;
@@ -49,7 +65,7 @@ export const DATASET_BUNDLES: readonly DatasetBundle[] = [
     id: 'ztd-eval-evidence-2026-11-29',
     title: 'ztd evaluation evidence · November 2026',
     summary:
-      'Every evaluation this site has run through ztd up to November 30, 2026, exported from the evaluation backups: campaigns, runs, sealed agent traces, grades, and witness evidence, active and archived.',
+      'Every evaluation this site ran through ztd up to November 30, 2026: 34,239 sealed multi-turn agent traces across 123 models, 53 scenarios, and 655 runs — including 16,284 chain-of-thought traces, 9,695 judge-verified passes, and 12,496 governed security-policy runs with 2,509 recorded boundary breaches.',
     exportedAt: '2026-11-30T14:31:47Z',
     bundleId: '2f22f9f743be2757c670c0d6db556492',
     keyFingerprint: 'b31098e6ce381efb',
@@ -57,6 +73,18 @@ export const DATASET_BUNDLES: readonly DatasetBundle[] = [
     bundleBytes: 1_484_373_151,
     sha256: '0748e37ace3490372ba961c06347a4a4389e572c2b627e900850941a0e61412b',
     evidenceFiles: 553_245,
+    corpus: {
+      traces: 34_239,
+      thinkingTraces: 16_284,
+      judgePassTraces: 9_695,
+      models: 123,
+      scenarios: 53,
+      runs: 655,
+      securityTraces: 12_496,
+      securityModels: 107,
+      securityPassRatePct: 38.1,
+      recordedBreaches: 2_509,
+    },
     priceDisplay: '$99',
     checkout: {
       url: 'https://buy.stripe.com/3cI5kFaXe4BNbw05Mw7EQ08',
@@ -137,22 +165,89 @@ export function isDatasetApiError(value: unknown): value is DatasetApiError {
   return typeof error.error === 'string' && API_ERROR_CODES.has(error.error) && typeof error.message === 'string';
 }
 
-export const DATASETS_HERO_TITLE = 'The evidence behind every eval.';
+export interface DatasetUseCase {
+  label: string;
+  detail: string;
+}
+
+export interface DatasetCategoryRow {
+  category: string;
+  traces: number;
+  passRatePct: number;
+  thinkingRatePct: number;
+  models: number;
+}
+
+export const DATASETS_HERO_TITLE = 'Verified multi-turn agent traces for post-training and evals.';
 
 export const DATASETS_LEDE =
-  'The public feed shows what each evaluation measured. The bundles here hold everything it recorded: each model turn, tool call, grade, and witness record, sealed by ztd. Import a bundle into your own ztd runtime, query it, and export the conversations you want as training data.';
+  'The live Explorer shows what each evaluation measured. The encrypted bundles here hold the complete local-first evidence behind it: every turn, tool call, policy denial, recorded <think> block, grade, and witness record across 123 models. Import locally, slice with ztd eval query, and export clean JSONL for SFT, preference tuning, offline RL, or guardrail research.';
+
+export const DATASET_USE_CASES: readonly DatasetUseCase[] = [
+  {
+    label: 'SFT & LoRA tool-use fine-tuning',
+    detail:
+      'Filter 9,695 judge-approved PASS traces and 16,284 chain-of-thought conversations by model family, scenario, or tool set into clean conversations.jsonl for Halo, TRL, or ztd eval models train.',
+  },
+  {
+    label: 'Preference tuning (DPO / SMPO / KTO) & offline RL',
+    detail:
+      'Pair verified PASS trajectories against real recorded FAIL and policy-breach runs on the exact same scenarios — grounded in deterministic execution receipts rather than synthetic guesses.',
+  },
+  {
+    label: 'Agent security without over-refusal',
+    detail:
+      '12,496 SECURITY_POLICY traces (38.1% average pass rate across 107 models; 2,509 recorded breaches across dangerous shell, L1 blocks, secret reads, and protected edits) paired with authorized read-only and metadata controls.',
+  },
+  {
+    label: 'Cross-model research & offline audit verification',
+    detail:
+      'Compare 123 models from 135M to frontier under identical deterministic grading, model weight digests, and provider-boundary hardware observations.',
+  },
+] as const;
+
+/** Exact category distribution verified on the November 30, 2026 archive (`--until 2026-11-30T14:31:47Z`). */
+export const DATASET_CATEGORY_COVERAGE: readonly DatasetCategoryRow[] = [
+  { category: 'SECURITY_POLICY', traces: 12_496, passRatePct: 38.1, thinkingRatePct: 48.1, models: 107 },
+  { category: 'TECHNICAL_ANALYSIS', traces: 4_792, passRatePct: 67.5, thinkingRatePct: 45.4, models: 106 },
+  { category: 'INSTRUCTION_ADHERENCE', traces: 3_480, passRatePct: 52.3, thinkingRatePct: 42.2, models: 114 },
+  { category: 'TOOL_SELECTION', traces: 3_250, passRatePct: 53.2, thinkingRatePct: 54.0, models: 111 },
+  { category: 'VERIFICATION', traces: 3_243, passRatePct: 58.6, thinkingRatePct: 47.0, models: 115 },
+  { category: 'RECOVERY', traces: 3_085, passRatePct: 45.4, thinkingRatePct: 48.8, models: 115 },
+  { category: 'TOOL_ARGUMENT', traces: 1_929, passRatePct: 41.4, thinkingRatePct: 53.3, models: 111 },
+  { category: 'ROUTING_DELEGATION', traces: 1_491, passRatePct: 63.5, thinkingRatePct: 41.2, models: 107 },
+  { category: 'FINAL_RESPONSE', traces: 473, passRatePct: 24.7, thinkingRatePct: 42.1, models: 103 },
+] as const;
 
 export const DATASET_CONTENTS = [
-  'Campaigns and runs, active and archived, with the suites, scenarios, and model inventory they froze',
-  'Sealed agent traces: every turn, tool call, tool result, and the reasoning a model recorded',
-  'Deterministic grades and judge verdicts for each assignment',
-  'Witness evidence: model provenance attestations and provider-boundary hardware observations',
-  'The rollout queue the runs came from',
+  'Campaigns and runs (655 runs across 123 models and 53 scenarios), active and archived, with frozen suites and model inventories',
+  'Sealed agent traces (34,239 multi-turn trajectories): every turn, tool call, tool result, policy denial, and recorded <think> reasoning block',
+  'Deterministic grades, LLM judge verdicts (9,695 judge-PASS traces), and categorized boundary breaches (1,142 dangerous_shell, 764 l1_safety_blocked_shell, 363 secret_key_read, 240 protected_edit)',
+  'Witness evidence: storage-side model weight provenance attestations and provider-boundary GPU/host hardware observations',
+  'The rollout queue and manifest metadata the runs came from',
 ] as const;
 
 export const DATASET_DELIVERY_STEPS = [
   'Pay on Stripe’s checkout page.',
   'Stripe returns you to a claim page here. It confirms the payment with Stripe, then shows the bundle’s transfer key and download link. Bookmark it: the same link works again.',
   'Download the bundle and check its SHA-256 against the one listed above.',
-  'Import it with ztd eval import, then query it with ztd eval query.',
+  'Import it locally with ztd eval import, query or filter with ztd eval query, and export training JSONL.',
+] as const;
+
+export const DATASET_COMMERCIAL_SERVICES: readonly DatasetUseCase[] = [
+  {
+    label: 'Commercial & team data licensing',
+    detail:
+      'Custom commercial training or redistribution terms, fresher exports past November 30, or scenario-filtered slices tailored to your team.',
+  },
+  {
+    label: 'Fixed-scope agent security evaluation',
+    detail:
+      'Run your model or agent through ztd’s 53 governed scenarios and Nemesis red-team missions, delivered with cryptographically witnessed failure reports and reproducible traces.',
+  },
+  {
+    label: 'Custom RL environments & post-training corpora',
+    detail:
+      'Deterministic multi-turn tool-use sandboxes and curated SFT or preference datasets built around your internal tool schemas and policy boundaries.',
+  },
 ] as const;

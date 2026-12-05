@@ -14,6 +14,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -30,6 +31,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
 
@@ -107,18 +109,19 @@ func TestIsExpiringSoon(t *testing.T) {
 	})
 
 	t.Run("Returns true for expired certificate", func(t *testing.T) {
-		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		key, err := pqcrypto.GenerateKey()
 		require.NoError(t, err)
 
 		template := &x509.Certificate{
-			SerialNumber: big.NewInt(1),
-			Subject:      pkix.Name{CommonName: "test"},
-			NotBefore:    time.Now().Add(-48 * time.Hour),
-			NotAfter:     time.Now().Add(-24 * time.Hour),
-			KeyUsage:     x509.KeyUsageDigitalSignature,
+			SerialNumber:       big.NewInt(1),
+			Subject:            pkix.Name{CommonName: "test"},
+			NotBefore:          time.Now().Add(-48 * time.Hour),
+			NotAfter:           time.Now().Add(-24 * time.Hour),
+			KeyUsage:           x509.KeyUsageDigitalSignature,
+			SignatureAlgorithm: x509.MLDSA65,
 		}
 
-		certDER, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+		certDER, err := x509.CreateCertificate(rand.Reader, template, template, key.PublicKey(), key)
 		require.NoError(t, err)
 
 		tlsCert := tls.Certificate{
@@ -130,18 +133,19 @@ func TestIsExpiringSoon(t *testing.T) {
 	})
 
 	t.Run("Returns true for certificate expiring in 29 days", func(t *testing.T) {
-		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		key, err := pqcrypto.GenerateKey()
 		require.NoError(t, err)
 
 		template := &x509.Certificate{
-			SerialNumber: big.NewInt(1),
-			Subject:      pkix.Name{CommonName: "test"},
-			NotBefore:    time.Now().Add(-1 * time.Minute),
-			NotAfter:     time.Now().Add(29 * 24 * time.Hour),
-			KeyUsage:     x509.KeyUsageDigitalSignature,
+			SerialNumber:       big.NewInt(1),
+			Subject:            pkix.Name{CommonName: "test"},
+			NotBefore:          time.Now().Add(-1 * time.Minute),
+			NotAfter:           time.Now().Add(29 * 24 * time.Hour),
+			KeyUsage:           x509.KeyUsageDigitalSignature,
+			SignatureAlgorithm: x509.MLDSA65,
 		}
 
-		certDER, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+		certDER, err := x509.CreateCertificate(rand.Reader, template, template, key.PublicKey(), key)
 		require.NoError(t, err)
 
 		tlsCert := tls.Certificate{
@@ -153,18 +157,19 @@ func TestIsExpiringSoon(t *testing.T) {
 	})
 
 	t.Run("Returns false for certificate expiring in 31 days", func(t *testing.T) {
-		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		key, err := pqcrypto.GenerateKey()
 		require.NoError(t, err)
 
 		template := &x509.Certificate{
-			SerialNumber: big.NewInt(1),
-			Subject:      pkix.Name{CommonName: "test"},
-			NotBefore:    time.Now().Add(-1 * time.Minute),
-			NotAfter:     time.Now().Add(31 * 24 * time.Hour),
-			KeyUsage:     x509.KeyUsageDigitalSignature,
+			SerialNumber:       big.NewInt(1),
+			Subject:            pkix.Name{CommonName: "test"},
+			NotBefore:          time.Now().Add(-1 * time.Minute),
+			NotAfter:           time.Now().Add(31 * 24 * time.Hour),
+			KeyUsage:           x509.KeyUsageDigitalSignature,
+			SignatureAlgorithm: x509.MLDSA65,
 		}
 
-		certDER, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+		certDER, err := x509.CreateCertificate(rand.Reader, template, template, key.PublicKey(), key)
 		require.NoError(t, err)
 
 		tlsCert := tls.Certificate{
@@ -176,18 +181,19 @@ func TestIsExpiringSoon(t *testing.T) {
 	})
 
 	t.Run("Returns false for certificate with long validity", func(t *testing.T) {
-		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		key, err := pqcrypto.GenerateKey()
 		require.NoError(t, err)
 
 		template := &x509.Certificate{
-			SerialNumber: big.NewInt(1),
-			Subject:      pkix.Name{CommonName: "test"},
-			NotBefore:    time.Now().Add(-1 * time.Minute),
-			NotAfter:     time.Now().Add(90 * 24 * time.Hour),
-			KeyUsage:     x509.KeyUsageDigitalSignature,
+			SerialNumber:       big.NewInt(1),
+			Subject:            pkix.Name{CommonName: "test"},
+			NotBefore:          time.Now().Add(-1 * time.Minute),
+			NotAfter:           time.Now().Add(90 * 24 * time.Hour),
+			KeyUsage:           x509.KeyUsageDigitalSignature,
+			SignatureAlgorithm: x509.MLDSA65,
 		}
 
-		certDER, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+		certDER, err := x509.CreateCertificate(rand.Reader, template, template, key.PublicKey(), key)
 		require.NoError(t, err)
 
 		tlsCert := tls.Certificate{
@@ -208,52 +214,56 @@ func TestIsExpiringSoon(t *testing.T) {
 	})
 }
 
-func TestIsCurveP256(t *testing.T) {
+func TestIsMLDSA65(t *testing.T) {
 
-	t.Run("Returns true for P-256 public key", func(t *testing.T) {
+	t.Run("Returns true for ML-DSA-65 public key", func(t *testing.T) {
+		key, err := pqcrypto.GenerateKey()
+		require.NoError(t, err)
+
+		assert.True(t, isMLDSA65(key.PublicKey()))
+	})
+
+	t.Run("Returns false for ML-DSA-44 and ML-DSA-87 public keys", func(t *testing.T) {
+		k44, err := mldsa.GenerateKey(mldsa.MLDSA44())
+		require.NoError(t, err)
+		assert.False(t, isMLDSA65(k44.PublicKey()))
+
+		k87, err := mldsa.GenerateKey(mldsa.MLDSA87())
+		require.NoError(t, err)
+		assert.False(t, isMLDSA65(k87.PublicKey()))
+	})
+
+	t.Run("Returns false for ECDSA P-256 public key", func(t *testing.T) {
 		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		require.NoError(t, err)
 
-		isP256 := isCurveP256(&key.PublicKey)
-		assert.True(t, isP256)
+		assert.False(t, isMLDSA65(&key.PublicKey))
 	})
 
-	t.Run("Returns false for P-384 public key", func(t *testing.T) {
-		key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	t.Run("Returns false for Ed25519 public key", func(t *testing.T) {
+		pub, _, err := ed25519.GenerateKey(rand.Reader)
 		require.NoError(t, err)
 
-		isP256 := isCurveP256(&key.PublicKey)
-		assert.False(t, isP256)
+		assert.False(t, isMLDSA65(pub))
 	})
 
-	t.Run("Returns false for P-521 public key", func(t *testing.T) {
-		key, err := ecdsa.GenerateKey(elliptic.P521(), rand.Reader)
-		require.NoError(t, err)
-
-		isP256 := isCurveP256(&key.PublicKey)
-		assert.False(t, isP256)
-	})
-
-	t.Run("Returns false for non-ECDSA public key", func(t *testing.T) {
-		// Use a non-ECDSA public key type
-		var nonECKey interface{} = "not an ecdsa key"
-		isP256 := isCurveP256(nonECKey)
-		assert.False(t, isP256)
+	t.Run("Returns false for non-key type", func(t *testing.T) {
+		var nonKey interface{} = "not a key"
+		assert.False(t, isMLDSA65(nonKey))
 	})
 
 	t.Run("Returns false for nil", func(t *testing.T) {
-		isP256 := isCurveP256(nil)
-		assert.False(t, isP256)
+		assert.False(t, isMLDSA65(nil))
 	})
 }
 
 func TestLoadCACertificate(t *testing.T) {
 
-	t.Run("Loads valid PEM certificate", func(t *testing.T) {
+	t.Run("Loads valid ML-DSA-65 PEM certificate", func(t *testing.T) {
 		fileSvc := newTestFileSvc(t)
 
-		// Generate a test certificate
-		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		// Generate a test ML-DSA-65 certificate
+		key, err := pqcrypto.GenerateKey()
 		require.NoError(t, err)
 
 		template := &x509.Certificate{
@@ -264,9 +274,10 @@ func TestLoadCACertificate(t *testing.T) {
 			KeyUsage:              x509.KeyUsageCertSign,
 			BasicConstraintsValid: true,
 			IsCA:                  true,
+			SignatureAlgorithm:    x509.MLDSA65,
 		}
 
-		certDER, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+		certDER, err := x509.CreateCertificate(rand.Reader, template, template, key.PublicKey(), key)
 		require.NoError(t, err)
 
 		certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER})
@@ -329,7 +340,7 @@ func TestLoadCAPrivateKey(t *testing.T) {
 			secretManager: nil,
 		}
 
-		var loadedKey *ecdsa.PrivateKey
+		var loadedKey *mldsa.PrivateKey
 		err := pki.loadCAPrivateKey("root", &loadedKey)
 		require.Error(t, err)
 		assert.ErrorIs(t, err, constants.ErrPKIPrivateKeyRequired)
@@ -346,7 +357,7 @@ func TestLoadCAPrivateKey(t *testing.T) {
 			secretManager: mockSM,
 		}
 
-		var loadedKey *ecdsa.PrivateKey
+		var loadedKey *mldsa.PrivateKey
 		err := pki.loadCAPrivateKey("nonexistent", &loadedKey)
 		require.Error(t, err)
 		assert.ErrorIs(t, err, constants.ErrKeyStoreKeyNotFound)
@@ -363,7 +374,7 @@ func TestLoadCAPrivateKey(t *testing.T) {
 			secretManager: mockSM,
 		}
 
-		var loadedKey *ecdsa.PrivateKey
+		var loadedKey *mldsa.PrivateKey
 		err := pki.loadCAPrivateKey("root", &loadedKey)
 		assert.Error(t, err)
 	})
@@ -444,17 +455,21 @@ func TestPKIAuthority_TLSConfig_Unit(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
 
 	t.Run("Returns valid TLS config", func(t *testing.T) {
-		key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		key, err := pqcrypto.GenerateKey()
+		require.NoError(t, err)
 		template := &x509.Certificate{
-			SerialNumber: big.NewInt(1),
-			Subject:      pkix.Name{CommonName: "Test Root CA"},
-			NotBefore:    time.Now(),
-			NotAfter:     time.Now().Add(365 * 24 * time.Hour),
-			KeyUsage:     x509.KeyUsageCertSign,
-			IsCA:         true,
+			SerialNumber:       big.NewInt(1),
+			Subject:            pkix.Name{CommonName: "Test Root CA"},
+			NotBefore:          time.Now(),
+			NotAfter:           time.Now().Add(365 * 24 * time.Hour),
+			KeyUsage:           x509.KeyUsageCertSign,
+			IsCA:               true,
+			SignatureAlgorithm: x509.MLDSA65,
 		}
-		certDER, _ := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
-		cert, _ := x509.ParseCertificate(certDER)
+		certDER, err := x509.CreateCertificate(rand.Reader, template, template, key.PublicKey(), key)
+		require.NoError(t, err)
+		cert, err := x509.ParseCertificate(certDER)
+		require.NoError(t, err)
 
 		pki := &PKIAuthority{
 			logger:       logger,
@@ -469,7 +484,12 @@ func TestPKIAuthority_TLSConfig_Unit(t *testing.T) {
 		assert.NotNil(t, config.ClientCAs)
 		assert.NotNil(t, config.GetCertificate)
 		assert.NotContains(t, config.CurvePreferences, tls.X25519,
-			"gateway serving TLS must not use X25519 (excluded from Go's FIPS TLS mode)")
+			"gateway serving TLS must not use classical X25519")
+		assert.NotContains(t, config.CurvePreferences, tls.CurveP256,
+			"gateway serving TLS must not use classical P-256")
+		assert.NotContains(t, config.CurvePreferences, tls.CurveP384,
+			"gateway serving TLS must not use classical P-384")
+		assert.Contains(t, config.CurvePreferences, tls.MLKEM1024)
 		assert.Contains(t, config.CurvePreferences, tls.X25519MLKEM768)
 	})
 }
@@ -481,14 +501,9 @@ func TestPKIAuthority_SignCSR_Unit(t *testing.T) {
 			gatewayPeerCert: nil,
 		}
 
-		key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-		csr := &x509.CertificateRequest{
-			Subject: pkix.Name{CommonName: "test"},
-		}
-		csrDER, _ := x509.CreateCertificateRequest(rand.Reader, csr, key)
-		csrPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER})
+		csrPEM := testutil.GenerateTestCSRMLDSA65(t, "test")
 
-		_, _, err := pki.SignCSR(string(csrPEM), "gateway-peer", "", "", "", "", "gateway-id")
+		_, _, err := pki.SignCSR(csrPEM, "gateway-peer", "", "", "", "", "gateway-id")
 		require.Error(t, err)
 		assert.ErrorIs(t, err, constants.ErrPKIGatewayPeerCANotLoaded)
 	})
@@ -498,20 +513,15 @@ func TestPKIAuthority_SignCSR_Unit(t *testing.T) {
 			operatorCert: nil,
 		}
 
-		key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-		csr := &x509.CertificateRequest{
-			Subject: pkix.Name{CommonName: "test"},
-		}
-		csrDER, _ := x509.CreateCertificateRequest(rand.Reader, csr, key)
-		csrPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER})
+		csrPEM := testutil.GenerateTestCSRMLDSA65(t, "test")
 
-		_, _, err := pki.SignCSR(string(csrPEM), "operator", "org-id", "op-id", "session-id", "", "")
+		_, _, err := pki.SignCSR(csrPEM, "operator", "org-id", "op-id", "session-id", "", "")
 		require.Error(t, err)
 		assert.ErrorIs(t, err, constants.ErrPKIOperatorCANotLoaded)
 	})
 }
 
-func TestPKIAuthority_CertsUseECDSASignatures_NotEd25519(t *testing.T) {
+func TestPKIAuthority_CertsUseMLDSA65Signatures(t *testing.T) {
 	logger := testutil.NewTestLogger()
 	fileSvc := newTestFileSvc(t)
 	db, err := openTestDB(t, fileSvc, logger)
@@ -523,45 +533,35 @@ func TestPKIAuthority_CertsUseECDSASignatures_NotEd25519(t *testing.T) {
 	err = pki.InitializePKI(nil)
 	require.NoError(t, err)
 
-	t.Run("Root CA uses ECDSA signature algorithm", func(t *testing.T) {
-		assert.NotEqual(t, x509.PureEd25519, pki.rootCert.SignatureAlgorithm,
-			"root CA must not use Ed25519 signature (excluded from Go FIPS TLS mode)")
-		assert.Contains(t, pki.rootCert.SignatureAlgorithm.String(), "ECDSA",
-			"root CA must use ECDSA signature algorithm")
+	t.Run("Root CA uses ML-DSA-65 signature algorithm", func(t *testing.T) {
+		assert.Equal(t, x509.MLDSA65, pki.rootCert.SignatureAlgorithm,
+			"root CA must use ML-DSA-65 signature algorithm")
 	})
 
-	t.Run("Hub intermediate CA uses ECDSA signature algorithm", func(t *testing.T) {
-		assert.NotEqual(t, x509.PureEd25519, pki.hubCert.SignatureAlgorithm,
-			"hub CA must not use Ed25519 signature (excluded from Go FIPS TLS mode)")
-		assert.Contains(t, pki.hubCert.SignatureAlgorithm.String(), "ECDSA",
-			"hub CA must use ECDSA signature algorithm")
+	t.Run("Hub intermediate CA uses ML-DSA-65 signature algorithm", func(t *testing.T) {
+		assert.Equal(t, x509.MLDSA65, pki.hubCert.SignatureAlgorithm,
+			"hub CA must use ML-DSA-65 signature algorithm")
 	})
 
-	t.Run("Operator intermediate CA uses ECDSA signature algorithm", func(t *testing.T) {
-		assert.NotEqual(t, x509.PureEd25519, pki.operatorCert.SignatureAlgorithm,
-			"operator CA must not use Ed25519 signature (excluded from Go FIPS TLS mode)")
-		assert.Contains(t, pki.operatorCert.SignatureAlgorithm.String(), "ECDSA",
-			"operator CA must use ECDSA signature algorithm")
+	t.Run("Operator intermediate CA uses ML-DSA-65 signature algorithm", func(t *testing.T) {
+		assert.Equal(t, x509.MLDSA65, pki.operatorCert.SignatureAlgorithm,
+			"operator CA must use ML-DSA-65 signature algorithm")
 	})
 
-	t.Run("Gateway peer intermediate CA uses ECDSA signature algorithm", func(t *testing.T) {
-		assert.NotEqual(t, x509.PureEd25519, pki.gatewayPeerCert.SignatureAlgorithm,
-			"gateway peer CA must not use Ed25519 signature (excluded from Go FIPS TLS mode)")
-		assert.Contains(t, pki.gatewayPeerCert.SignatureAlgorithm.String(), "ECDSA",
-			"gateway peer CA must use ECDSA signature algorithm")
+	t.Run("Gateway peer intermediate CA uses ML-DSA-65 signature algorithm", func(t *testing.T) {
+		assert.Equal(t, x509.MLDSA65, pki.gatewayPeerCert.SignatureAlgorithm,
+			"gateway peer CA must use ML-DSA-65 signature algorithm")
 	})
 
-	t.Run("Service certificate uses ECDSA signature algorithm", func(t *testing.T) {
+	t.Run("Service certificate uses ML-DSA-65 signature algorithm", func(t *testing.T) {
 		x509Cert, err := x509.ParseCertificate(pki.serviceCert.Certificate[0])
 		require.NoError(t, err)
-		assert.NotEqual(t, x509.PureEd25519, x509Cert.SignatureAlgorithm,
-			"service cert must not use Ed25519 signature (excluded from Go FIPS TLS mode)")
-		assert.Contains(t, x509Cert.SignatureAlgorithm.String(), "ECDSA",
-			"service cert must use ECDSA signature algorithm")
+		assert.Equal(t, x509.MLDSA65, x509Cert.SignatureAlgorithm,
+			"service cert must use ML-DSA-65 signature algorithm")
 	})
 
-	t.Run("Leaf cert signed via SignCSR uses ECDSA signature algorithm", func(t *testing.T) {
-		csr := testutil.GenerateTestCSRP256(t, "test-operator")
+	t.Run("Leaf cert signed via SignCSR uses ML-DSA-65 signature algorithm", func(t *testing.T) {
+		csr := testutil.GenerateTestCSRMLDSA65(t, "test-operator")
 		certPEM, _, err := pki.SignCSR(csr, "operator", "org-123", "op-456", "", "session-789", "")
 		require.NoError(t, err)
 
@@ -570,10 +570,8 @@ func TestPKIAuthority_CertsUseECDSASignatures_NotEd25519(t *testing.T) {
 		leafCert, err := x509.ParseCertificate(block.Bytes)
 		require.NoError(t, err)
 
-		assert.NotEqual(t, x509.PureEd25519, leafCert.SignatureAlgorithm,
-			"leaf cert must not use Ed25519 signature (excluded from Go FIPS TLS mode)")
-		assert.Contains(t, leafCert.SignatureAlgorithm.String(), "ECDSA",
-			"leaf cert must use ECDSA signature algorithm")
+		assert.Equal(t, x509.MLDSA65, leafCert.SignatureAlgorithm,
+			"leaf cert must use ML-DSA-65 signature algorithm")
 	})
 }
 
@@ -606,5 +604,37 @@ func TestLoadCACertificate_RejectsEd25519Signature(t *testing.T) {
 	err = pki.loadCACertificate(relPath, &loadedCert)
 	require.Error(t, err)
 	require.ErrorIs(t, err, constants.ErrPKIEd25519CertRejected)
+	assert.Nil(t, loadedCert, "rejected cert must not be stored")
+}
+
+func TestLoadCACertificate_RejectsECDSASignature(t *testing.T) {
+	fileSvc := newTestFileSvc(t)
+
+	ecdsaKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+
+	template := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "ECDSA Test CA"},
+		NotBefore:             time.Now().Add(-1 * time.Minute),
+		NotAfter:              time.Now().Add(365 * 24 * time.Hour),
+		KeyUsage:              x509.KeyUsageCertSign,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+	}
+
+	certDER, err := x509.CreateCertificate(rand.Reader, template, template, &ecdsaKey.PublicKey, ecdsaKey)
+	require.NoError(t, err)
+
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER})
+	relPath := filepath.Join(constants.PkiDirname, constants.PkiSubdirRoot, "ecdsa-test-ca.crt")
+	err = fileSvc.WriteFile(context.Background(), relPath, certPEM, constants.PermFilePublic)
+	require.NoError(t, err)
+
+	var loadedCert *x509.Certificate
+	pki := &PKIAuthority{fileSvc: fileSvc}
+	err = pki.loadCACertificate(relPath, &loadedCert)
+	require.Error(t, err)
+	require.ErrorIs(t, err, constants.ErrPKINonMLDSACertRejected)
 	assert.Nil(t, loadedCert, "rejected cert must not be stored")
 }

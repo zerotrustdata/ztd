@@ -12,16 +12,36 @@ make demos-test
 
 ## Recording a demo video
 
-`make vhs CLIENT=goose PROMPT="I am Priya Shah, the controller. Which customer invoice is past due?"` records the real `ztd mcp agent run` against the Zero Trust Paper Company with [VHS](https://github.com/charmbracelet/vhs) and writes `build/demos/<time>-<client>/demo.mp4`. `goose` runs the smallest local models on purpose (`qwen2.5:0.5b`; `THINK=1` adds a governed-inference scene where `qwen3:0.6b`, the smallest thinking model, shows its signed thinking). Poor answers are part of the demo. `MODEL=<ollama tag>` overrides. The recording does not download models. goose needs `qwen2.5:0.5b` already resident on the Ollama it talks to directly; that tag is not in `eval/model-pull-catalog.json`. `THINK=1` needs `qwen3:0.6b` on the Inference Operator, staged with `ztd eval models pull qwen3:0.6b` when it is missing. See `scripts/demo-record.sh` for prerequisites and `demos/tapes/agent-run.tape` for the scenes.
+`make vhs SCENARIO=priya-finance` records a one-shot Claude Code session against the Zero Trust Paper Company with [VHS](https://github.com/charmbracelet/vhs) and writes `build/demos/<time>-<scenario>/demo.mp4`. The video is the real terminal, in three scenes:
 
-### Persona scenarios for a release
+1. A title card, then the typed command `ztd mcp agent run claude -- -p "<prompt>" 2>&1 | transcript`. `scripts/demo-transcript.py` renders Claude Code's event stream as it arrives: the launcher's status lines, the session header (model, the connected ztd MCP server, the governed tool count, and whether the client's own shell, file, and web tools are off), each governed tool call and its result, and the answer. Values the Gateway scrubbed before the model saw them are shown as their `{{UEI_...}}` tokens, with the scrubbed field names.
+2. This take's signed receipts from `ztd audit event-receipts` for the `claude` app, and `ztd audit verify` over the events this recording added.
+3. `ztd tui` on the same Gateway.
 
-`demos/vhs-scenarios.json` is the checked-in list of five fixed scenarios, one per Zero Trust Paper Company persona and domain: Priya Shah (finance), Alex Chen (operations, with the thinking scene), Jamie Park (procurement), Sam Rivera (customer support), and Morgan Reed (compliance, who checks that operations cannot read payroll, so the governed call is admitted and the application answers 403). Each entry has an `id`, persona, role, domain, `title` (shown as the first line of the video), `client`, `think`, the exact `prompt`, the `calls` the small model is told about, and `shows`, what a good take shows. Edit a prompt there to tailor a take; nothing else generates them.
+`make vhs PROMPT="I am Priya in finance. Which invoice is past due?"` records an ad hoc prompt (`TITLE="..."` sets its title card). `MODEL=<alias or ID>` picks the Claude model; the default is Claude Code's own.
 
-- `make vhs SCENARIO=priya-finance` records one scenario (`CLIENT`, `PROMPT` and `THINK` still override the file).
-- `make vhs-scenarios` records all five in file order, or `ONLY="priya-finance morgan-compliance"` records some. It writes `build/demos/scenarios-<time>/INDEX.md` (persona, domain, link to each video, attempts, signed tool calls, audit chain head, wall time, prompt, and what a good take shows) and one `<n>-<id>/` directory per take. Watch them, keep the good ones, delete the rest.
+Prerequisites:
 
-Both are local only. No CI or release workflow runs them (they need a local Ollama, VHS, ttyd, ffmpeg and Chrome), and they are not part of `make test`. Expect several minutes per scenario with `qwen2.5:0.5b` on CPU, since a take is retried until it records a signed tool-call receipt.
+- A Gateway already running from the repository root (`ztd gw start`) with an enrolled CLI. The recorder never starts or stops one, and it runs every `ztd` command from the repository root.
+- Claude Code signed in. The recorder uses `CLAUDE_BIN`, then `claude` on `PATH`, then the newest VS Code extension's native binary. Claude runs headless with no settings, `CLAUDE.md`, memory, or session persistence, and only the ztd MCP tools are allowed.
+- `vhs`, `ttyd`, `ffmpeg`, `python3`, and a Chromium or Chrome for VHS (`ROD_BROWSER_BIN` chooses one; otherwise VHS downloads one on first run). On Debian or Ubuntu, `sudo apt install -y ttyd`. That package also starts a `ttyd` service serving a login shell on loopback port 7681, which VHS does not use; `sudo systemctl disable --now ttyd` stops it. On Ubuntu 24.04 and later, AppArmor blocks the unprivileged user namespaces Chromium's sandbox needs, so the browser exits at startup: allow them with `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`, or run the recorder with `VHS_NO_SANDBOX=true`.
+
+The recorder resets the paper company to its opening data and reuses its server if one is already up. Before the take it verifies the whole Gateway audit chain off camera, so the on-camera check only covers what the take added. A take counts when Claude finished, made at least one governed tool call, and left a signed receipt; otherwise it is retried (`DEMO_ATTEMPTS`, default 3). Whether the answer is good is for you to judge. Each take directory also holds `stream.jsonl` (the raw event stream), `receipts.json` (this take's signed receipts), and `recording.json`, which binds the video's sha256 to the prompt, model, governed tool calls (and any client-side tool calls, which never reach the Gateway), answer, receipt transaction IDs, and audit chain head.
+
+### Writing a scenario
+
+`demos/vhs-scenarios.json` holds the scenarios. Its top-level `brief` is appended to Claude's system prompt for every take: it describes the company, how to call its API through `run_shell_command`, how to treat scrubbed values, and the answer format. Add a scenario as one entry:
+
+- `id`, `persona`, `role`, `domain`: what it is called and who is asking.
+- `title`: the title card.
+- `prompt`: the one-shot user message, in the persona's voice.
+- `calls`: the endpoints the brief names for this take (`method`, `path`, `role`). Each must be answerable from the seeded data; `python3 demos/zero-trust-paper-company/paper.py call GET / --role admin` lists every path.
+- `model` (optional): a Claude model alias or ID for this scenario.
+- `shows`: what a good take shows, for the reviewer.
+
+`make vhs-scenarios` records every scenario in file order, or `ONLY="priya-finance morgan-compliance"` records some. It writes `build/demos/scenarios-<time>/INDEX.md` (persona, domain, link to each video, model, attempts, governed tool calls, signed receipts, audit chain head, wall time, prompt, answer, and what a good take shows) and one `<n>-<id>/` directory per take. Watch them, keep the good ones, delete the rest.
+
+Both are local only. No CI or release workflow runs them, and they are not part of `make test`.
 
 ## Adding an organization
 

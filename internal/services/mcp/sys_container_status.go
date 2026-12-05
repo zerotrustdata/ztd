@@ -10,6 +10,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os/exec"
 
@@ -130,6 +131,9 @@ func getContainerStatus(ctx context.Context, containerName string, executor comm
 	}
 
 	output, err := executor.CombinedOutput(ctx, "podman", "inspect", containerName)
+	if errors.Is(err, exec.ErrNotFound) {
+		return containerStatusResult{}, unsupportedPlatformError("sys_container_status", "podman")
+	}
 	if err != nil {
 		//nolint:nilerr // intentional fallback: inspect error recorded in containerStatusResult
 		return containerStatusResult{

@@ -8,7 +8,6 @@
 package storage
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -17,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/vault"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
@@ -30,9 +30,9 @@ func TestComputeAuditEventHash_IsDeterministic(t *testing.T) {
 
 func newDigestTestVault(t *testing.T) *vault.Vault {
 	t.Helper()
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	return CreateTestVault(t, newTestFileSvc(t, testutil.TempDir(t)), privKey)
+	return CreateTestVault(t, newTestFileSvc(t, testutil.TempDir(t)), privKey.Bytes())
 }
 
 func TestComputeEventContentDigest_ChangesWithPayload(t *testing.T) {

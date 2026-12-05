@@ -75,7 +75,7 @@ func TestPlatformEnrollmentBypassClosed_AppEnrollRouteRemoved(t *testing.T) {
 	router := h.buildPublicRouter()
 
 	body := map[string]string{
-		"csr_pem":  testutil.GenerateTestCSRP256(t, "ztdd"),
+		"csr_pem":  testutil.GenerateTestCSRMLDSA65(t, "ztdd"),
 		"app_name": "ztdd",
 		"app_type": "mcp-client",
 	}
@@ -106,8 +106,8 @@ func TestPlatformEnrollmentBypassClosed_OperatorEnrollRouteRemoved(t *testing.T)
 	router := h.buildPublicRouter()
 
 	body := map[string]string{
-		"csr_pem":            testutil.GenerateTestCSRP256(t, "operator"),
-		"cli_csr_pem":        testutil.GenerateTestCSRP256(t, "operator-cli"),
+		"csr_pem":            testutil.GenerateTestCSRMLDSA65(t, "operator"),
+		"cli_csr_pem":        testutil.GenerateTestCSRMLDSA65(t, "operator-cli"),
 		"system_fingerprint": "fp-bypass",
 		"hostname":           "operator-host",
 	}
@@ -136,7 +136,7 @@ func TestPlatformEnrollmentBypassClosed_DelegatedAppEnrollRouteRemoved(t *testin
 	router := h.buildPublicRouter()
 
 	body := map[string]string{
-		"csr_pem":  testutil.GenerateTestCSRP256(t, "my-app"),
+		"csr_pem":  testutil.GenerateTestCSRMLDSA65(t, "my-app"),
 		"app_name": "my-app",
 	}
 	b, err := json.Marshal(body)
@@ -165,7 +165,7 @@ func TestPlatformEnrollmentBypassClosed_PrivilegedGenericCSRSignRequiresMTLS(t *
 	c, _ := setupTestPKIController(t)
 
 	body := map[string]string{
-		"csr_pem":   testutil.GenerateTestCSRP256(t, "rogue-operator"),
+		"csr_pem":   testutil.GenerateTestCSRMLDSA65(t, "rogue-operator"),
 		"leaf_type": constants.LeafTypeOperator,
 	}
 	b, err := json.Marshal(body)

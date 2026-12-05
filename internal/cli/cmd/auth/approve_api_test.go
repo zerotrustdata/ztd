@@ -10,8 +10,7 @@ package authcmd
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/x509"
+	"crypto/mldsa"
 	"encoding/pem"
 	"testing"
 
@@ -21,22 +20,22 @@ import (
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/cmdtest"
 	"github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 )
 
 // mockAPIClient implements apiClient for testing.
 
 // setupApproveAPITestEnv creates a full test environment with valid key, cert, and credentials.
-func setupApproveAPITestEnv(t *testing.T) (*config.Config, ed25519.PrivateKey, fs.RuntimeFileService) {
+func setupApproveAPITestEnv(t *testing.T) (*config.Config, *mldsa.PrivateKey, fs.RuntimeFileService) {
 	t.Helper()
 	fileSvc, cfg := cmdtest.NewCmdTestEnv(t)
 
-	_, priv, err := ed25519.GenerateKey(nil)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 
-	keyDER, err := x509.MarshalPKCS8PrivateKey(priv)
+	keyPEM, err := pqcrypto.MarshalPrivateKeyPEM(priv)
 	require.NoError(t, err)
-	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
 	cmdtest.WriteSealedKey(t, fileSvc, cfg, cfg.CLIKeyFile(), keyPEM)
 
 	certDER := cmdtest.GenerateApproveTestCertDER(t, priv)

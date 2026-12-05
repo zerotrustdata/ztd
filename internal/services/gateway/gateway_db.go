@@ -16,7 +16,6 @@ package gateway
 
 import (
 	"context"
-	"crypto/ed25519"
 	_ "embed"
 	"errors"
 	"fmt"
@@ -212,7 +211,7 @@ func OpenCanonicalDBService(logger *slog.Logger, ks *keystore.Keystore, fileSvc 
 		closeAfterEventsStore()
 		return nil, fmt.Errorf("%w: %w", constants.ErrKeyReadFailed, err)
 	}
-	actuatorPub := actuatorPriv.Public().(ed25519.PublicKey)
+	actuatorPub := actuatorPriv.PublicKey()
 
 	auditorPriv, auditorKeyID, err := svc.sm.GetAuditorKey()
 	if err != nil {
@@ -220,8 +219,8 @@ func OpenCanonicalDBService(logger *slog.Logger, ks *keystore.Keystore, fileSvc 
 		closeAfterEventsStore()
 		return nil, fmt.Errorf("%w: %w", constants.ErrKeyReadFailed, err)
 	}
-	auditorPub := auditorPriv.Public().(ed25519.PublicKey)
-	eventsStore.SetCheckpointSigner(storage.NewEd25519CheckpointSigner(auditorPriv, auditorKeyID))
+	auditorPub := auditorPriv.PublicKey()
+	eventsStore.SetCheckpointSigner(storage.NewMLDSACheckpointSigner(auditorPriv, auditorKeyID))
 	eventsStore.SetPinnedAuditorPublicKey(auditorPub)
 
 	// Initialize extracted services with the same db connection

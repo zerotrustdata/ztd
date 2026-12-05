@@ -26,6 +26,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zerotrustdata/ztd/internal/certs"
 	"github.com/zerotrustdata/ztd/internal/cli/browserorigin"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/httpclient"
@@ -127,7 +128,9 @@ func NewVerifier(deps VerifierDeps) *Verifier {
 // dialer so localhost resolves to 127.0.0.1 on Windows.
 func defaultHTTPClientFactory(rootPool *x509.CertPool, timeout time.Duration) (*http.Client, error) {
 	tlsConfig := &tls.Config{
-		RootCAs: rootPool,
+		RootCAs:          rootPool,
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: certs.FIPSCurvePreferences(),
 	}
 	transport := httpclient.NewIPv4Transport(tlsConfig)
 	return &http.Client{

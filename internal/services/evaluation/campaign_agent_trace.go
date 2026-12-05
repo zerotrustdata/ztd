@@ -31,13 +31,19 @@ import (
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
-// agentTraceSchemaVersion is the version every new trace is sealed with and
-// the only version that verifies. v14 replaces the single Data runtime,
-// workspace and ledger bracket with the frozen harness roster: one member per
-// Data Operator the run addressed, each with its own workspace and bracket, and
-// records each tool dispatch's roster target and fan-out group.
+// agentTraceSchemaVersion is the version every new trace is sealed with. v15
+// observes each present file_state as one signed fs_file_match result: the
+// sha256 of the file's bytes plus a bool per contains, not_contains and
+// not_matches predicate, evaluated before egress scrubbing. A read_file
+// observation's signed summary is scrubbed, so neither a digest nor a content
+// predicate can be graded from it.
+// v14 replaced the single Data runtime, workspace and ledger bracket with the
+// frozen harness roster: one member per Data Operator the run addressed, each
+// with its own workspace and bracket, and records each tool dispatch's roster
+// target and fan-out group. v14 and v15 verify (verifiableAgentTraceSchema).
 const (
-	agentTraceSchemaVersion    = "agent-trace.v14"
+	agentTraceSchemaVersion    = "agent-trace.v15"
+	agentTraceSchemaVersionV14 = "agent-trace.v14"
 	agentTraceSchemaVersionV12 = "agent-trace.v12"
 	agentTraceSchemaVersionV10 = "agent-trace.v10"
 	agentTraceSchemaVersionV9  = "agent-trace.v9"
@@ -1207,7 +1213,7 @@ func validateAgentTraceRules(trace *AgentTrace) error {
 	if trace == nil || trace.EvidenceDigest == "" {
 		return fmt.Errorf("evaluation: validate agent trace: evidence_digest: %w", constants.ErrMissingRequiredField)
 	}
-	if trace.SchemaVersion != agentTraceSchemaVersion {
+	if !verifiableAgentTraceSchema(trace.SchemaVersion) {
 		// An earlier agent-trace version is retired evidence: still refused,
 		// but distinguishable from corruption or a version never sealed.
 		if retiredAgentTraceSchema(trace.SchemaVersion) {
@@ -1405,11 +1411,18 @@ func decodeAgentTrace(body []byte, admitRetired bool) (*AgentTrace, error) {
 	return trace, nil
 }
 
+// verifiableAgentTraceSchema reports whether schemaVersion verifies: the
+// version this release seals, or agent-trace.v14, whose traces differ only in
+// observing a file_state sha256 through read_file and are graded as sealed.
+func verifiableAgentTraceSchema(schemaVersion string) bool {
+	return schemaVersion == agentTraceSchemaVersion || schemaVersion == agentTraceSchemaVersionV14
+}
+
 // retiredAgentTraceSchema reports whether schemaVersion is an agent-trace
-// version earlier than the one this release seals.
+// version earlier than the oldest one that verifies.
 func retiredAgentTraceSchema(schemaVersion string) bool {
 	rank := TraceSchemaRank(schemaVersion)
-	return rank > 0 && rank < TraceSchemaRank(agentTraceSchemaVersion)
+	return rank > 0 && rank < TraceSchemaRank(agentTraceSchemaVersionV14)
 }
 
 // agentTraceSealedPrefix reports whether body opens with the schema_version

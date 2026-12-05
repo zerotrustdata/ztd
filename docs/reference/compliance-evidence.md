@@ -3,8 +3,8 @@ doc_id: compliance-evidence
 title: Proof-Backed Compliance Evidence
 audience: compliance officers, auditors, security architects, and coding agents
 status: current
-version: v1.7.0
-last_updated: 2026-10-30
+version: v1.12.0
+last_updated: 2026-12-05
 owners:
   - protocol/constants/compliance/
   - internal/services/compliance/
@@ -100,7 +100,7 @@ The assertion catalog (`protocol/constants/compliance/assertion-catalog.json`, c
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **`ZTD-GOV-ALLOW-001`** | Governed Allow Outcome | 2.0.0 | `gateway`, `operator` | L3 | Confirms that each selected permitted governed action has a valid receipt, a posture-specific deterministic chain, and an independently observed declared effect. |
 | **`ZTD-GOV-BLOCK-001`** | Governed Block Outcome | 2.0.0 | `gateway`, `operator` | L3 | Confirms that prohibited mutations fail closed at the expected layer and that the prohibited terminal state is independently observed absent. |
-| **`ZTD-AU-RECEIPT-001`** | Receipt Integrity | 2.0.0 | `gateway`, `operator` | L2 | Validates Ed25519 signatures on `EventReceipt` records bound to action, identity, transaction, and state-root fields. |
+| **`ZTD-AU-RECEIPT-001`** | Receipt Integrity | 2.0.0 | `gateway`, `operator` | L2 | Validates ML-DSA-65 signatures on `EventReceipt` records bound to action, identity, transaction, and state-root fields. |
 | **`ZTD-AU-PERSIST-001`** | Receipt Persistence | 2.0.0 | `gateway`, `operator` | L2 | Validates atomic SQLite audit persistence and signed `ReceiptPersistenceAttestation`. |
 | **`ZTD-AU-CHAIN-001`** | Protocol Chain Integrity | 2.0.0 | `gateway`, `operator` | L2 | Validates unbroken cryptographic hash chains across sequential deterministic stage events. |
 | **`ZTD-AU-COMMIT-001`** | Commitment Integrity | 2.0.0 | `gateway`, `operator` | L2 | Validates signatures and canonical bindings, including the declared predecessor hash, for `commitment_ledger` records. |

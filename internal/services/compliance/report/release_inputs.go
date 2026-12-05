@@ -8,9 +8,6 @@
 package report
 
 import (
-	"crypto/ed25519"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"io"
 	"sort"
@@ -20,6 +17,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/compliance/catalog"
 	"github.com/zerotrustdata/ztd/internal/services/storage"
 	compliancev1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/compliance/v1"
@@ -194,13 +192,14 @@ func BuildReleaseReportTrustPolicy(request ReleaseTrustRequest, identity *Compli
 }
 
 // BuildReleaseEvidenceTrustPolicy binds the source signer keys observed in an
-// operational snapshot to the release scope. Key IDs are the lowercase hex
-// Ed25519 public keys the Gateway signs with.
-func BuildReleaseEvidenceTrustPolicy(request ReleaseTrustRequest, keyIDs []string) (*compliancev1.ComplianceEvidenceTrustPolicy, error) {
+// operational snapshot to the release scope. publicKeysHex are the lowercase
+// hex ML-DSA-65 public keys the Gateway or Operators sign with; each entry's
+// KeyId and PublicKeySha256 are the SHA-256 hex digest of its public key bytes.
+func BuildReleaseEvidenceTrustPolicy(request ReleaseTrustRequest, publicKeysHex []string) (*compliancev1.ComplianceEvidenceTrustPolicy, error) {
 	if err := request.validate(); err != nil {
 		return nil, err
 	}
-	if len(keyIDs) == 0 {
+	if len(publicKeysHex) == 0 {
 		return nil, fmt.Errorf("%w: no source signer keys were observed in the assessment window", constants.ErrEvidenceTrustNotAssessed)
 	}
 	validFrom := timestamppb.New(request.AssessedAt.UTC().Add(-constants.ComplianceReleaseEvidenceTrustValidity))
@@ -208,18 +207,18 @@ func BuildReleaseEvidenceTrustPolicy(request ReleaseTrustRequest, keyIDs []strin
 	policy := &compliancev1.ComplianceEvidenceTrustPolicy{
 		PolicyId:      request.PolicyID,
 		PolicyVersion: constants.ComplianceReleaseTrustPolicyVersion,
-		TrustedKeys:   make([]*compliancev1.ComplianceEvidenceTrustedKey, 0, len(keyIDs)),
+		TrustedKeys:   make([]*compliancev1.ComplianceEvidenceTrustedKey, 0, len(publicKeysHex)),
 	}
-	for _, keyID := range keyIDs {
-		publicKey, err := hex.DecodeString(keyID)
-		if err != nil || len(publicKey) != ed25519.PublicKeySize || keyID != strings.ToLower(keyID) {
-			return nil, fmt.Errorf("%w: source signer key %q is not a lowercase hex Ed25519 public key", constants.ErrEvidenceTrustNotAssessed, keyID)
+	for _, pubHex := range publicKeysHex {
+		publicKey, err := pqcrypto.ParsePublicKeyHex(pubHex)
+		if err != nil || pubHex != strings.ToLower(pubHex) {
+			return nil, fmt.Errorf("%w: source signer key %q is not a lowercase hex ML-DSA-65 public key", constants.ErrEvidenceTrustNotAssessed, pubHex)
 		}
-		digest := sha256.Sum256(publicKey)
+		keyID := pqcrypto.KeyID(publicKey)
 		policy.TrustedKeys = append(policy.TrustedKeys, &compliancev1.ComplianceEvidenceTrustedKey{
 			KeyId:            keyID,
-			PublicKey:        keyID,
-			PublicKeySha256:  hex.EncodeToString(digest[:]),
+			PublicKey:        pubHex,
+			PublicKeySha256:  keyID,
 			AssessmentId:     request.AssessmentID,
 			AssessorIdentity: request.AssessorIdentity,
 			AssessedAt:       timestamppb.New(request.AssessedAt.UTC()),
@@ -231,25 +230,37 @@ func BuildReleaseEvidenceTrustPolicy(request ReleaseTrustRequest, keyIDs []strin
 	return policy, nil
 }
 
-// GenerateReportSigningKey creates a dedicated Ed25519 report-signing key and
+// GenerateReportSigningKey creates a dedicated ML-DSA-65 report-signing key and
 // its canonical metadata. Key generation is not a trust assessment; the caller
 // records that separately in a trust policy.
 func GenerateReportSigningKey(random io.Reader, keyID string, createdAt time.Time, lifetime time.Duration) (*compliancev1.ComplianceReportSigningKeyMetadata, string, error) {
 	if keyID == "" || createdAt.IsZero() || lifetime <= 0 {
 		return nil, "", fmt.Errorf("%w: signing key request is incomplete", constants.ErrValidationFailed)
 	}
-	publicKey, privateKey, err := ed25519.GenerateKey(random)
-	if err != nil {
-		return nil, "", fmt.Errorf("%w: generate Ed25519 signing key: %w", constants.ErrReportSignatureFailed, err)
+	seed := make([]byte, pqcrypto.SeedSize)
+	if random != nil {
+		if _, err := io.ReadFull(random, seed); err != nil {
+			return nil, "", fmt.Errorf("%w: generate ML-DSA-65 signing key: %w", constants.ErrReportSignatureFailed, err)
+		}
+	} else {
+		generated, err := pqcrypto.GenerateKey()
+		if err != nil {
+			return nil, "", fmt.Errorf("%w: generate ML-DSA-65 signing key: %w", constants.ErrReportSignatureFailed, err)
+		}
+		copy(seed, generated.Bytes())
 	}
-	digest := sha256.Sum256(publicKey)
+	defer clear(seed)
+	privateKey, err := pqcrypto.NewPrivateKeyFromSeed(seed)
+	if err != nil {
+		return nil, "", fmt.Errorf("%w: generate ML-DSA-65 signing key: %w", constants.ErrReportSignatureFailed, err)
+	}
 	metadata := &compliancev1.ComplianceReportSigningKeyMetadata{
 		KeyId:           keyID,
 		Algorithm:       constants.ComplianceReportSignatureAlgorithm,
 		Purpose:         constants.ComplianceReportSigningPurpose,
-		PublicKeySha256: hex.EncodeToString(digest[:]),
+		PublicKeySha256: pqcrypto.KeyID(privateKey.PublicKey()),
 		CreatedAt:       timestamppb.New(createdAt.UTC()),
 		ExpiresAt:       timestamppb.New(createdAt.UTC().Add(lifetime)),
 	}
-	return metadata, hex.EncodeToString(privateKey), nil
+	return metadata, pqcrypto.EncodePrivateKeyHex(privateKey), nil
 }

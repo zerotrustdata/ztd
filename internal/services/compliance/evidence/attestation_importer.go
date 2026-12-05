@@ -10,7 +10,6 @@ package evidence
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -19,6 +18,7 @@ import (
 	"time"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/timesvc"
 )
 
@@ -146,7 +146,7 @@ func (i *AttestationImporter) verify(ctx context.Context, record importedAttesta
 		return "", "", "", time.Time{}, fmt.Errorf("%w: canonicalize attestation: %w", constants.ErrEvidenceArtifactMalformed, err)
 	}
 	signature, decodeErr := hex.DecodeString(record.record.Signature)
-	valid := decodeErr == nil && len(signature) == ed25519.SignatureSize && ed25519.Verify(publicKey, payload, signature)
+	valid := decodeErr == nil && pqcrypto.Verify(publicKey, payload, signature)
 	valid = valid && !record.record.Revoked && !i.verifiedAt.Before(record.validFrom) && !i.verifiedAt.After(record.validUntil)
 	status := VerificationStatusVerified
 	if !valid {

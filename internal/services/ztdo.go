@@ -10,7 +10,6 @@ package services
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -392,7 +391,7 @@ func (vs *ZtdoService) Start(ctx context.Context) (err error) {
 	}
 	// The Actuator public key is exported for receipt verification. A failed
 	// export fails startup: receipts must be verifiable by the file on disk.
-	actuatorPub := actuatorPriv.Public().(ed25519.PublicKey)
+	actuatorPub := actuatorPriv.PublicKey()
 	if err := governance.ExportActuatorPublicKey(vs.fileSvc, actuatorPub, actuatorKeyID, vs.logger); err != nil {
 		return fmt.Errorf("ztdo: export actuator public key: %w", err)
 	}
@@ -400,7 +399,7 @@ func (vs *ZtdoService) Start(ctx context.Context) (err error) {
 	if err != nil {
 		return fmt.Errorf("%w: %w", constants.ErrKeyReadFailed, err)
 	}
-	if err := governance.ExportAuditorPublicKey(vs.fileSvc, auditorPriv.Public().(ed25519.PublicKey), auditorKeyID, vs.logger); err != nil {
+	if err := governance.ExportAuditorPublicKey(vs.fileSvc, auditorPriv.PublicKey(), auditorKeyID, vs.logger); err != nil {
 		return fmt.Errorf("ztdo: export auditor public key: %w", err)
 	}
 

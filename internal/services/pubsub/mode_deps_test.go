@@ -9,7 +9,7 @@ package pubsub
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -28,7 +28,7 @@ func validTestGovernanceCoreDeps() GovernanceCoreDeps {
 		StateRootProvider: testutil.NewMockStateRootProvider("test-root"),
 		TransactionAudit:  &testutil.MockTransactionAudit{},
 		L3Notary:          &testutil.MockL3Notary{},
-		SignerStore:       &governance.FailClosedSignerStore{Signers: make(map[string]ed25519.PublicKey)},
+		SignerStore:       &governance.FailClosedSignerStore{Signers: make(map[string]*mldsa.PublicKey)},
 		Doctrine:          governance.NewL1Doctrine(),
 	}
 }

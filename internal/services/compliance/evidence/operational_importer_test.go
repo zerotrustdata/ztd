@@ -9,7 +9,7 @@ package evidence
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -24,6 +24,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
 	"github.com/zerotrustdata/ztd/internal/services/storage"
 	"github.com/zerotrustdata/ztd/internal/testutil"
@@ -33,16 +34,17 @@ import (
 )
 
 type operationalCommitmentSigner struct {
-	publicKey  ed25519.PublicKey
-	privateKey ed25519.PrivateKey
+	publicKey  *mldsa.PublicKey
+	privateKey *mldsa.PrivateKey
 	keyID      string
 }
 
 func newOperationalCommitmentSigner(t *testing.T) *operationalCommitmentSigner {
 	t.Helper()
-	publicKey, privateKey, err := ed25519.GenerateKey(nil)
+	privateKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	return &operationalCommitmentSigner{publicKey: publicKey, privateKey: privateKey, keyID: hex.EncodeToString(publicKey)}
+	publicKey := privateKey.PublicKey()
+	return &operationalCommitmentSigner{publicKey: publicKey, privateKey: privateKey, keyID: pqcrypto.KeyID(publicKey)}
 }
 
 func (s *operationalCommitmentSigner) commitment(t *testing.T, transactionID, priorHash string, committedAt time.Time) *operatorv1.CommitmentAttestation {
@@ -62,7 +64,8 @@ func (s *operationalCommitmentSigner) commitment(t *testing.T, transactionID, pr
 	require.NoError(t, err)
 	digest := sha256.Sum256(payload)
 	attestation.Hash = hex.EncodeToString(digest[:])
-	attestation.Signature = hex.EncodeToString(ed25519.Sign(s.privateKey, payload))
+	attestation.Signature, err = pqcrypto.SignHex(s.privateKey, payload)
+	require.NoError(t, err)
 	return attestation
 }
 
@@ -120,7 +123,7 @@ func operationalExportFiles(t *testing.T, outputDir string, inventory *Operation
 }
 
 func newOperationalTrust(signer *operationalCommitmentSigner) *assessedSignerStub {
-	return &assessedSignerStub{keys: map[string]ed25519.PublicKey{signer.keyID: signer.publicKey}}
+	return &assessedSignerStub{keys: map[string]*mldsa.PublicKey{signer.keyID: signer.publicKey}}
 }
 
 func TestOperationalExportImporter_RejectsBrokenCommitmentSegment(t *testing.T) {
@@ -231,7 +234,8 @@ func TestOperationalExportImporter_RejectsRetainedReceiptAndStageSubstitutions(t
 			test.mutate(receipt)
 			receiptPayload, err := governance.CanonicalizeEventReceipt(receipt)
 			require.NoError(t, err)
-			receipt.Signature = hex.EncodeToString(ed25519.Sign(signer.privateKey, receiptPayload))
+			receipt.Signature, err = pqcrypto.SignHex(signer.privateKey, receiptPayload)
+			require.NoError(t, err)
 			receiptBody, err := compliancev1.MarshalCanonical(receipt)
 			require.NoError(t, err)
 			outputDir := testutil.TempDir(t)
@@ -252,9 +256,10 @@ func TestOperationalExportImporter_RejectsRetainedReceiptAndStageSubstitutions(t
 
 func TestOperationalExportImporter_ReplaysExportedReceiptAndPersistenceBodies(t *testing.T) {
 	executedAt := time.UnixMilli(1_700_000_001_000).UTC()
-	publicKey, privateKey, err := ed25519.GenerateKey(nil)
+	privateKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	signerKeyID := hex.EncodeToString(publicKey)
+	publicKey := privateKey.PublicKey()
+	signerKeyID := pqcrypto.KeyID(publicKey)
 	receipt := &operatorv1.EventReceipt{
 		TransactionId:    "tx-1",
 		TransactionHash:  "hash-tx-1",
@@ -270,11 +275,13 @@ func TestOperationalExportImporter_ReplaysExportedReceiptAndPersistenceBodies(t 
 	}
 	receiptPayload, err := governance.CanonicalizeEventReceipt(receipt)
 	require.NoError(t, err)
-	receipt.Signature = hex.EncodeToString(ed25519.Sign(privateKey, receiptPayload))
+	receipt.Signature, err = pqcrypto.SignHex(privateKey, receiptPayload)
+	require.NoError(t, err)
 	attestation := &operatorv1.ReceiptPersistenceAttestation{TransactionId: "tx-1", ReceiptSignatureDigest: governance.SignatureDigest([]string{receipt.Signature}), PersistedAtUnixMs: executedAt.Add(time.Second).UnixMilli(), AuditRecordId: "tx-1", SignerKeyId: signerKeyID}
 	attestationPayload, err := governance.CanonicalizeReceiptPersistenceAttestation(attestation)
 	require.NoError(t, err)
-	attestation.Signature = hex.EncodeToString(ed25519.Sign(privateKey, attestationPayload))
+	attestation.Signature, err = pqcrypto.SignHex(privateKey, attestationPayload)
+	require.NoError(t, err)
 	receipt.FinalPersistenceAttestation = attestation
 	receiptBody, err := compliancev1.MarshalCanonical(receipt)
 	require.NoError(t, err)
@@ -311,7 +318,7 @@ func TestOperationalExportImporter_ReplaysExportedReceiptAndPersistenceBodies(t 
 	}
 
 	admission := &compliancev1.AssessmentSourceAdmission{AdmissionId: "source-1", SourceKind: "operator-audit", SourceVersion: "1.0.0", SourceScopeId: "operator-scope-1", OwnerRuntimeBoundary: "operator-1", AcquisitionBoundary: "operator-local-export", RunId: "run-1", VerifierRef: &compliancev1.VersionedReference{Id: "operational-export", Version: "1.0.0"}}
-	importer := NewOperationalExportImporter(&memoryArtifactReader{files: files}, &assessedSignerStub{keys: map[string]ed25519.PublicKey{signerKeyID: publicKey}}, path.Join(sourceRoot, constants.ComplianceOperationalInventoryFilename), sourceRoot, "scope-1", admission, executedAt.Add(time.Minute), func() time.Time { return executedAt.Add(time.Minute) })
+	importer := NewOperationalExportImporter(&memoryArtifactReader{files: files}, &assessedSignerStub{keys: map[string]*mldsa.PublicKey{signerKeyID: publicKey}}, path.Join(sourceRoot, constants.ComplianceOperationalInventoryFilename), sourceRoot, "scope-1", admission, executedAt.Add(time.Minute), func() time.Time { return executedAt.Add(time.Minute) })
 	nodes, err := importer.Import(context.Background())
 	require.NoError(t, err)
 	require.Len(t, nodes, 3)
@@ -351,7 +358,8 @@ func TestOperationalExportImporter_VerifiesAuditChainAndCrossLinksReceipts(t *te
 	}
 	receiptPayload, err := governance.CanonicalizeEventReceipt(receipt)
 	require.NoError(t, err)
-	receipt.Signature = hex.EncodeToString(ed25519.Sign(signer.privateKey, receiptPayload))
+	receipt.Signature, err = pqcrypto.SignHex(signer.privateKey, receiptPayload)
+	require.NoError(t, err)
 	receiptBody, err := compliancev1.MarshalCanonical(receipt)
 	require.NoError(t, err)
 

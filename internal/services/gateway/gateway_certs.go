@@ -9,8 +9,7 @@ package gateway
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -34,6 +33,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/httpclient"
 	"github.com/zerotrustdata/ztd/internal/marshaler"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/protocol"
 )
@@ -82,15 +82,15 @@ type PKIAuthority struct {
 
 	// Root CA
 	rootCert *x509.Certificate
-	rootKey  *ecdsa.PrivateKey
+	rootKey  *mldsa.PrivateKey
 
 	// Intermediate CAs
 	hubCert         *x509.Certificate
-	hubKey          *ecdsa.PrivateKey
+	hubKey          *mldsa.PrivateKey
 	operatorCert    *x509.Certificate
-	operatorKey     *ecdsa.PrivateKey
+	operatorKey     *mldsa.PrivateKey
 	gatewayPeerCert *x509.Certificate
-	gatewayPeerKey  *ecdsa.PrivateKey
+	gatewayPeerKey  *mldsa.PrivateKey
 
 	// Service certificate for operator-gateway
 	serviceCert tls.Certificate
@@ -377,12 +377,12 @@ func (pki *PKIAuthority) loadOrGenerateServiceCertWithNames(extraIPs []net.IP, e
 				pki.logger.Warn("[PKI] Failed to load service private key from keystore, regenerating", string(constants.ConnectionStateError), err)
 				needService = true
 			} else {
-				// Validate the key can be parsed
-				if _, err := x509.ParseECPrivateKey(keyDER); err != nil {
+				// Validate the key can be parsed as ML-DSA-65
+				if _, err := pqcrypto.ParsePrivateKeyPKCS8(keyDER); err != nil {
 					pki.logger.Warn("[PKI] Failed to parse service private key, regenerating", string(constants.ConnectionStateError), err)
 					needService = true
 				} else {
-					cert, err := tls.X509KeyPair(chainPEM, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}))
+					cert, err := tls.X509KeyPair(chainPEM, pem.EncodeToMemory(&pem.Block{Type: pqcrypto.PrivateKeyPEMType, Bytes: keyDER}))
 					if err != nil {
 						pki.logger.Warn("[PKI] Failed to construct service certificate, regenerating", string(constants.ConnectionStateError), err)
 						needService = true
@@ -427,7 +427,7 @@ func (pki *PKIAuthority) loadOrGenerateServiceCertWithNames(extraIPs []net.IP, e
 		if err != nil {
 			return fmt.Errorf("%s: %w", constants.ErrPKILoadServiceKey, err)
 		}
-		tlsCert, err := tls.X509KeyPair(chainPEM, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}))
+		tlsCert, err := tls.X509KeyPair(chainPEM, pem.EncodeToMemory(&pem.Block{Type: pqcrypto.PrivateKeyPEMType, Bytes: keyDER}))
 		if err != nil {
 			return fmt.Errorf("%s: %w", constants.ErrPKILoadServiceCert, err)
 		}
@@ -633,7 +633,7 @@ func (pki *PKIAuthority) GenerateCRL(ctx context.Context) (crlDER []byte, err er
 
 	// Create CRL template
 	crlTemplate := &x509.RevocationList{
-		SignatureAlgorithm:        x509.ECDSAWithSHA256,
+		SignatureAlgorithm:        x509.MLDSA65,
 		RevokedCertificateEntries: revokedCerts,
 		Number:                    big.NewInt(1), // Simple version number
 		ThisUpdate:                now,
@@ -720,7 +720,7 @@ func (pki *PKIAuthority) SignCSR(csrPEM string, leafType string, organizationID,
 
 	// Determine which CA to use based on leaf type
 	var caCert *x509.Certificate
-	var caKey *ecdsa.PrivateKey
+	var caKey *mldsa.PrivateKey
 	var caType constants.CAType
 	var validity time.Duration
 
@@ -766,8 +766,8 @@ func (pki *PKIAuthority) SignCSR(csrPEM string, leafType string, organizationID,
 		return "", "", fmt.Errorf("%s: %w", constants.ErrPKICSRSignatureCheck, err)
 	}
 
-	// Enforce P-256 curve policy for all leaf certificates
-	if !isCurveP256(csr.PublicKey) {
+	// Enforce ML-DSA-65 key policy for all leaf certificates
+	if !isMLDSA65(csr.PublicKey) {
 		return "", "", constants.ErrPKIInvalidCurve
 	}
 
@@ -778,14 +778,15 @@ func (pki *PKIAuthority) SignCSR(csrPEM string, leafType string, organizationID,
 
 	now := time.Now().UTC()
 	template := &x509.Certificate{
-		SerialNumber: serial,
-		Subject:      csr.Subject,
-		NotBefore:    now.Add(-1 * time.Minute),
-		NotAfter:     now.Add(validity),
-		KeyUsage:     x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth},
-		DNSNames:     csr.DNSNames,
-		IPAddresses:  csr.IPAddresses,
+		SerialNumber:       serial,
+		Subject:            csr.Subject,
+		NotBefore:          now.Add(-1 * time.Minute),
+		NotAfter:           now.Add(validity),
+		KeyUsage:           x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:        []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth},
+		DNSNames:           csr.DNSNames,
+		IPAddresses:        csr.IPAddresses,
+		SignatureAlgorithm: x509.MLDSA65,
 	}
 
 	// Set URI SAN for workload identity
@@ -848,7 +849,7 @@ func (pki *PKIAuthority) SignPlatformAppCSR(csrPEM, appName, userID string) (cer
 		return "", "", constants.ErrPKIOperatorCANotLoaded
 	}
 
-	var caKey *ecdsa.PrivateKey
+	var caKey *mldsa.PrivateKey
 	if err := pki.loadCAPrivateKey(string(constants.CATypeOperator), &caKey); err != nil {
 		return "", "", fmt.Errorf("%s: %w", constants.ErrPKILoadCAPrivateKey, err)
 	}
@@ -864,7 +865,7 @@ func (pki *PKIAuthority) SignPlatformAppCSR(csrPEM, appName, userID string) (cer
 	if err := csr.CheckSignature(); err != nil {
 		return "", "", fmt.Errorf("%s: %w", constants.ErrPKICSRSignatureCheck, err)
 	}
-	if !isCurveP256(csr.PublicKey) {
+	if !isMLDSA65(csr.PublicKey) {
 		return "", "", constants.ErrPKIInvalidCurve
 	}
 
@@ -884,13 +885,14 @@ func (pki *PKIAuthority) SignPlatformAppCSR(csrPEM, appName, userID string) (cer
 
 	now := time.Now().UTC()
 	template := &x509.Certificate{
-		SerialNumber: serial,
-		Subject:      csr.Subject,
-		NotBefore:    now.Add(-1 * time.Minute),
-		NotAfter:     now.Add(time.Duration(leafCertValidityDays) * 24 * time.Hour),
-		KeyUsage:     x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth},
-		URIs:         []*url.URL{appURI, userURI},
+		SerialNumber:       serial,
+		Subject:            csr.Subject,
+		NotBefore:          now.Add(-1 * time.Minute),
+		NotAfter:           now.Add(time.Duration(leafCertValidityDays) * 24 * time.Hour),
+		KeyUsage:           x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:        []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth},
+		URIs:               []*url.URL{appURI, userURI},
+		SignatureAlgorithm: x509.MLDSA65,
 	}
 	certDER, err := x509.CreateCertificate(rand.Reader, template, pki.operatorCert, csr.PublicKey, caKey)
 	if err != nil {
@@ -930,12 +932,15 @@ func (pki *PKIAuthority) loadCACertificate(certRelPath string, cert **x509.Certi
 	if parsedCert.SignatureAlgorithm == x509.PureEd25519 {
 		return fmt.Errorf("%w: %s", constants.ErrPKIEd25519CertRejected, parsedCert.Subject.CommonName)
 	}
+	if parsedCert.SignatureAlgorithm != x509.MLDSA65 {
+		return fmt.Errorf("%w: %s", constants.ErrPKINonMLDSACertRejected, parsedCert.Subject.CommonName)
+	}
 
 	*cert = parsedCert
 	return nil
 }
 
-func (pki *PKIAuthority) loadCAPrivateKey(caType string, key **ecdsa.PrivateKey) error {
+func (pki *PKIAuthority) loadCAPrivateKey(caType string, key **mldsa.PrivateKey) error {
 	if pki.secretManager == nil {
 		return constants.ErrPKIPrivateKeyRequired
 	}
@@ -945,7 +950,7 @@ func (pki *PKIAuthority) loadCAPrivateKey(caType string, key **ecdsa.PrivateKey)
 		return fmt.Errorf("%s %s: %w", constants.ErrPKIPrivateKeyNotFound, caType, err)
 	}
 
-	parsedKey, err := x509.ParseECPrivateKey(keyDER)
+	parsedKey, err := pqcrypto.ParsePrivateKeyPKCS8(keyDER)
 	if err != nil {
 		return fmt.Errorf("%s %s: %w", constants.ErrPKIPrivateKeyParse, caType, err)
 	}
@@ -955,7 +960,7 @@ func (pki *PKIAuthority) loadCAPrivateKey(caType string, key **ecdsa.PrivateKey)
 }
 
 func (pki *PKIAuthority) generateRootCA(certPath string) error {
-	rootKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	rootKey, err := pqcrypto.GenerateKey()
 	if err != nil {
 		return fmt.Errorf("%s: %w", constants.ErrPKIGenerateRootCA, err)
 	}
@@ -979,9 +984,10 @@ func (pki *PKIAuthority) generateRootCA(certPath string) error {
 		BasicConstraintsValid: true,
 		IsCA:                  true,
 		MaxPathLen:            2, // Root -> Intermediate -> Leaf
+		SignatureAlgorithm:    x509.MLDSA65,
 	}
 
-	certDER, err := x509.CreateCertificate(rand.Reader, template, template, &rootKey.PublicKey, rootKey)
+	certDER, err := x509.CreateCertificate(rand.Reader, template, template, rootKey.PublicKey(), rootKey)
 	if err != nil {
 		return fmt.Errorf("%s: %w", constants.ErrPKICreateCertificate, err)
 	}
@@ -995,7 +1001,7 @@ func (pki *PKIAuthority) generateRootCA(certPath string) error {
 		return fmt.Errorf("%s: %w", constants.ErrPKIWritePEMFile, err)
 	}
 
-	keyDER, err := x509.MarshalECPrivateKey(rootKey)
+	keyDER, err := pqcrypto.MarshalPrivateKeyPKCS8(rootKey)
 	if err != nil {
 		return fmt.Errorf("%s: %w", constants.ErrPKIMarshalPrivateKey, err)
 	}
@@ -1011,8 +1017,8 @@ func (pki *PKIAuthority) generateRootCA(certPath string) error {
 	return nil
 }
 
-func (pki *PKIAuthority) generateIntermediateCA(certPath string, parentCert *x509.Certificate, parentKey *ecdsa.PrivateKey, commonName string) error {
-	intermediateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+func (pki *PKIAuthority) generateIntermediateCA(certPath string, parentCert *x509.Certificate, parentKey *mldsa.PrivateKey, commonName string) error {
+	intermediateKey, err := pqcrypto.GenerateKey()
 	if err != nil {
 		return fmt.Errorf("%s: %w", constants.ErrPKIGenerateIntermediateCA, err)
 	}
@@ -1036,9 +1042,10 @@ func (pki *PKIAuthority) generateIntermediateCA(certPath string, parentCert *x50
 		BasicConstraintsValid: true,
 		IsCA:                  true,
 		MaxPathLen:            1, // Intermediate -> Leaf
+		SignatureAlgorithm:    x509.MLDSA65,
 	}
 
-	certDER, err := x509.CreateCertificate(rand.Reader, template, parentCert, &intermediateKey.PublicKey, parentKey)
+	certDER, err := x509.CreateCertificate(rand.Reader, template, parentCert, intermediateKey.PublicKey(), parentKey)
 	if err != nil {
 		return fmt.Errorf("%s: %w", constants.ErrPKICreateCertificate, err)
 	}
@@ -1052,7 +1059,7 @@ func (pki *PKIAuthority) generateIntermediateCA(certPath string, parentCert *x50
 		return fmt.Errorf("%s: %w", constants.ErrPKIWritePEMFile, err)
 	}
 
-	keyDER, err := x509.MarshalECPrivateKey(intermediateKey)
+	keyDER, err := pqcrypto.MarshalPrivateKeyPKCS8(intermediateKey)
 	if err != nil {
 		return fmt.Errorf("%s: %w", constants.ErrPKIMarshalPrivateKey, err)
 	}
@@ -1101,7 +1108,7 @@ func (pki *PKIAuthority) generateServiceCertWithNames(extraIPs []net.IP, extraDN
 		return constants.ErrPKIHubCANotLoaded
 	}
 
-	serviceKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	serviceKey, err := pqcrypto.GenerateKey()
 	if err != nil {
 		return fmt.Errorf("%s: %w", constants.ErrPKIGenerateServiceCert, err)
 	}
@@ -1135,15 +1142,16 @@ func (pki *PKIAuthority) generateServiceCertWithNames(extraIPs []net.IP, extraDN
 		},
 		NotBefore:             now.Add(-1 * time.Minute),
 		NotAfter:              now.Add(time.Duration(servingCertValidityDays) * 24 * time.Hour),
-		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
+		KeyUsage:              x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
 		DNSNames:              dnsNames,
 		IPAddresses:           ipAddresses,
 		URIs:                  []*url.URL{hubURL},
 		BasicConstraintsValid: true,
+		SignatureAlgorithm:    x509.MLDSA65,
 	}
 
-	certDER, err := x509.CreateCertificate(rand.Reader, template, pki.hubCert, &serviceKey.PublicKey, pki.hubKey)
+	certDER, err := x509.CreateCertificate(rand.Reader, template, pki.hubCert, serviceKey.PublicKey(), pki.hubKey)
 	if err != nil {
 		return fmt.Errorf("%s: %w", constants.ErrPKICreateCertificate, err)
 	}
@@ -1169,7 +1177,7 @@ func (pki *PKIAuthority) generateServiceCertWithNames(extraIPs []net.IP, extraDN
 		return fmt.Errorf("%s: %w", constants.ErrPKIWritePEMFile, err)
 	}
 
-	keyDER, err := x509.MarshalECPrivateKey(serviceKey)
+	keyDER, err := pqcrypto.MarshalPrivateKeyPKCS8(serviceKey)
 	if err != nil {
 		return fmt.Errorf("%s: %w", constants.ErrPKIMarshalPrivateKey, err)
 	}
@@ -1247,12 +1255,10 @@ func detectServiceCertDrift(cert tls.Certificate, expectedIPs []net.IP, expected
 	return missingDNS, missingIPs
 }
 
-// isCurveP256 checks if a public key uses the P-256 elliptic curve.
-func isCurveP256(pubKey interface{}) bool {
-	if pk, ok := pubKey.(*ecdsa.PublicKey); ok {
-		return pk.Curve == elliptic.P256()
-	}
-	return false
+// isMLDSA65 checks if a public key uses ML-DSA-65.
+func isMLDSA65(pubKey interface{}) bool {
+	_, ok := pqcrypto.IsMLDSA65PublicKey(pubKey)
+	return ok
 }
 
 // RenewServiceCert renews the operator-gateway service certificate if it is expiring soon.
@@ -1296,7 +1302,7 @@ func (pki *PKIAuthority) RenewServiceCertWithNames(extraIPs []net.IP, extraDNSNa
 	if err != nil {
 		return fmt.Errorf("%s: %w", constants.ErrPKILoadServiceKey, err)
 	}
-	tlsCert, err := tls.X509KeyPair(chainPEM, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}))
+	tlsCert, err := tls.X509KeyPair(chainPEM, pem.EncodeToMemory(&pem.Block{Type: pqcrypto.PrivateKeyPEMType, Bytes: keyDER}))
 	if err != nil {
 		return fmt.Errorf("%s: %w", constants.ErrPKILoadServiceCert, err)
 	}

@@ -8,8 +8,6 @@
 package auth
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
@@ -23,6 +21,7 @@ import (
 	"strings"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 )
 
 // SystemFingerprint represents a unique, stable identifier for the system or specific operator instance.
@@ -217,8 +216,8 @@ func CSRFingerprint(csrPEM string) (string, error) {
 	if err := csr.CheckSignature(); err != nil {
 		return "", fmt.Errorf("csr fingerprint: verify signature: %w", constants.ErrPlatformEnrollmentInvalidCSR)
 	}
-	publicKey, ok := csr.PublicKey.(*ecdsa.PublicKey)
-	if !ok || publicKey.Curve != elliptic.P256() {
+	publicKey, ok := pqcrypto.IsMLDSA65PublicKey(csr.PublicKey)
+	if !ok {
 		return "", constants.ErrPlatformEnrollmentUnsupportedKey
 	}
 	publicDER, err := x509.MarshalPKIXPublicKey(publicKey)

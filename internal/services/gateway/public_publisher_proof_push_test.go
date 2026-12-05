@@ -12,7 +12,6 @@ package gateway
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -26,6 +25,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 )
 
 // proofIngestRecorder wraps a mirror handler and records the inline artifact
@@ -77,7 +77,7 @@ func newProofPushTestMirror(t *testing.T, publisher *PublicPublisherService) (*P
 	mirror, err := NewPublicMirrorServer(publisher.logger, store, PublicMirrorConfig{})
 	require.NoError(t, err)
 	mirror.SetIngestAuthToken("proof-token")
-	require.NoError(t, mirror.RegisterSourceKey(context.Background(), publisher.cfg.SourceID, publisher.signingKeyID, publisher.signingPrivKey.Public().(ed25519.PublicKey)))
+	require.NoError(t, mirror.RegisterSourceKey(context.Background(), publisher.cfg.SourceID, publisher.signingKeyID, publisher.signingPrivKey.PublicKey()))
 	recorder := &proofIngestRecorder{t: t, next: mirror.IngestHandler()}
 	server := httptest.NewServer(recorder)
 	t.Cleanup(server.Close)
@@ -265,7 +265,9 @@ func TestPublicPublisher_LegacyPackageCutsOverBeforePushOrWithdrawal(t *testing.
 			legacy.ProofRootSHA256 = computePublicProofRootHash(legacy)
 			root, err := hex.DecodeString(legacy.ProofRootSHA256)
 			require.NoError(t, err)
-			legacy.Signature = hex.EncodeToString(ed25519.Sign(publisher.signingPrivKey, root))
+			legacySig, err := pqcrypto.SignHex(publisher.signingPrivKey, root)
+			require.NoError(t, err)
+			legacy.Signature = legacySig
 			data, err := json.Marshal(legacy)
 			require.NoError(t, err)
 			require.NoError(t, publisher.fileSvc.WriteFile(ctx, constants.PublicProofManifestFilename, data, constants.PermFilePrivate))

@@ -9,7 +9,7 @@ package governance
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"encoding/hex"
 	"testing"
 	"time"
@@ -23,6 +23,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	govtypes "github.com/zerotrustdata/ztd/internal/governance"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/governance/governancetest"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 	commonv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/common/v1"
@@ -30,17 +31,18 @@ import (
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
-func createStrictVerifier(t *testing.T, replayStore ReplayStore, stateRootProvider StateRootProvider, l3Notary L3Notary) (*L4Warden, ed25519.PrivateKey) {
+func createStrictVerifier(t *testing.T, replayStore ReplayStore, stateRootProvider StateRootProvider, l3Notary L3Notary) (*L4Warden, *mldsa.PrivateKey) {
 	t.Helper()
-	pubKey, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate signer: %v", err)
 	}
+	pubKey := privKey.PublicKey()
 	return NewL4Warden(
 		testutil.NewTestLogger(),
 		replayStore,
 		stateRootProvider,
-		&FailClosedSignerStore{Signers: map[string]ed25519.PublicKey{"test-key": pubKey}},
+		&FailClosedSignerStore{Signers: map[string]*mldsa.PublicKey{"test-key": pubKey}},
 		&consensusStoreTestAdapter{Inner: &governancetest.SimpleConsensusStore{Consensus: map[string]*models.ConsensusPolicy{
 			"test-consensus": {
 				ID:              "test-consensus",
@@ -68,7 +70,7 @@ func typedPayload(t *testing.T, actionType constants.ActionType) []byte {
 	case constants.ActionTypeFileEdit:
 		msg = &operatorv1.FileEditRequested{FilePath: constants.TestPathShortData, Content: "test", ExecutionId: "exec-1"}
 	case constants.ActionTypeEvalWorkspaceSeed:
-		msg = &operatorv1.EvaluationWorkspaceSeedRequested{FilePath: constants.TestPathShortData, Content: "test", ExecutionId: "exec-1"}
+		msg = &operatorv1.EvaluationWorkspaceSeedRequested{FilePath: constants.TestPathShortData, Content: []byte("test"), ExecutionId: "exec-1"}
 	case constants.ActionTypeFsList:
 		msg = &operatorv1.FsListRequested{Path: constants.PathCurrentDir, ExecutionId: "exec-1"}
 	case constants.ActionTypeFsRead:
@@ -184,11 +186,14 @@ func typedPayload(t *testing.T, actionType constants.ActionType) []byte {
 // signL2Vote creates an L2Vote with a signature derived from the Decision field,
 // preventing decision/signature mismatch bugs where the signed string and the
 // Decision field diverge.
-func signL2Vote(privKey ed25519.PrivateKey, keyID, hash string, decision bool) *commonv1.L2Vote {
-	sig := ed25519.Sign(privKey, L2VotePayload(hash, decision))
+func signL2Vote(privKey *mldsa.PrivateKey, keyID, hash string, decision bool) *commonv1.L2Vote {
+	sig, err := pqcrypto.SignHex(privKey, L2VotePayload(hash, decision))
+	if err != nil {
+		panic(err)
+	}
 	return &commonv1.L2Vote{
 		SignerKeyId:        keyID,
-		ConsensusSignature: hex.EncodeToString(sig),
+		ConsensusSignature: sig,
 		Decision:           decision,
 	}
 }
@@ -205,7 +210,7 @@ func testEnvelopeTarget(actionType constants.ActionType) string {
 	return "localhost"
 }
 
-func signedEnvelope(t *testing.T, actionType constants.ActionType, payload []byte, privKey ed25519.PrivateKey, posture constants.Posture) *govtypes.GovernanceEnvelope {
+func signedEnvelope(t *testing.T, actionType constants.ActionType, payload []byte, privKey *mldsa.PrivateKey, posture constants.Posture) *govtypes.GovernanceEnvelope {
 	t.Helper()
 	// Generate a safe nonce from action type and payload (handle empty payloads)
 	nonceSuffix := hex.EncodeToString(payload)
@@ -327,17 +332,18 @@ func TestL4Warden_EmptyPayload(t *testing.T) {
 }
 
 // createVerifierWithAppPolicyStore creates a L4Warden with a custom signer key ID.
-func createVerifierWithAppPolicyStore(t *testing.T, replayStore ReplayStore, stateRootProvider StateRootProvider, l3Notary L3Notary) (*L4Warden, ed25519.PrivateKey) {
+func createVerifierWithAppPolicyStore(t *testing.T, replayStore ReplayStore, stateRootProvider StateRootProvider, l3Notary L3Notary) (*L4Warden, *mldsa.PrivateKey) {
 	t.Helper()
-	pubKey, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate signer: %v", err)
 	}
+	pubKey := privKey.PublicKey()
 	return NewL4Warden(
 		testutil.NewTestLogger(),
 		replayStore,
 		stateRootProvider,
-		&FailClosedSignerStore{Signers: map[string]ed25519.PublicKey{"spiffe://ztd.local/app/test-app-id": pubKey}},
+		&FailClosedSignerStore{Signers: map[string]*mldsa.PublicKey{"spiffe://ztd.local/app/test-app-id": pubKey}},
 		&consensusStoreTestAdapter{Inner: &governancetest.SimpleConsensusStore{Consensus: map[string]*models.ConsensusPolicy{
 			"test-consensus": {
 				ID:              "test-consensus",
@@ -357,7 +363,7 @@ func createVerifierWithAppPolicyStore(t *testing.T, replayStore ReplayStore, sta
 }
 
 // signedEnvelopeWithAppID creates a signed envelope with a specific L2 KeyId.
-func signedEnvelopeWithAppID(t *testing.T, actionType constants.ActionType, payload []byte, privKey ed25519.PrivateKey, appID string, posture constants.Posture) *govtypes.GovernanceEnvelope {
+func signedEnvelopeWithAppID(t *testing.T, actionType constants.ActionType, payload []byte, privKey *mldsa.PrivateKey, appID string, posture constants.Posture) *govtypes.GovernanceEnvelope {
 	t.Helper()
 	env := signedEnvelope(t, actionType, payload, privKey, posture)
 	if env.Governance != nil && env.Governance.L2 != nil && len(env.Governance.L2.Votes) > 0 {

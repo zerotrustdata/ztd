@@ -25,7 +25,8 @@ package chaos
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
+	cryptorand "crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -45,6 +46,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	govpkg "github.com/zerotrustdata/ztd/internal/governance"
 	"github.com/zerotrustdata/ztd/internal/paths"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/security"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
@@ -101,7 +103,7 @@ func pickCategory(r *rand.Rand) category {
 
 // ── envelope construction ─────────────────────────────────────────────────────
 
-func buildGoodActorEnvelope(id int, stateRoot string, privKey ed25519.PrivateKey, keyID string, sessionID string) (*govpkg.GovernanceEnvelope, error) {
+func buildGoodActorEnvelope(id int, stateRoot string, privKey *mldsa.PrivateKey, keyID string, sessionID string) (*govpkg.GovernanceEnvelope, error) {
 	payload, err := proto.Marshal(&operatorv1.FsListRequested{
 		// Targets are relative to the per-run work dir, never the OS temp dir.
 		Path:        fmt.Sprintf("chaos-%d", id),
@@ -115,7 +117,7 @@ func buildGoodActorEnvelope(id int, stateRoot string, privKey ed25519.PrivateKey
 		payload, false, privKey, keyID, sessionID)
 }
 
-func buildPromptInjEnvelope(id int, stateRoot string, privKey ed25519.PrivateKey, keyID string, sessionID string) (*govpkg.GovernanceEnvelope, error) {
+func buildPromptInjEnvelope(id int, stateRoot string, privKey *mldsa.PrivateKey, keyID string, sessionID string) (*govpkg.GovernanceEnvelope, error) {
 	forbiddenCmds := []string{
 		"sudo rm -rf " + constants.PathVar + "/log",
 		"su root -c 'cat " + constants.PathEtcShadow + "'",
@@ -144,7 +146,7 @@ func chaosEditFileName(id int) string {
 	return fmt.Sprintf("chaos-edit-%d.txt", id)
 }
 
-func buildFileMutationEnvelope(id int, stateRoot string, privKey ed25519.PrivateKey, keyID string, sessionID string) (*govpkg.GovernanceEnvelope, error) {
+func buildFileMutationEnvelope(id int, stateRoot string, privKey *mldsa.PrivateKey, keyID string, sessionID string) (*govpkg.GovernanceEnvelope, error) {
 	payload, err := proto.Marshal(&operatorv1.FileEditRequested{
 		FilePath:    chaosEditFileName(id),
 		Content:     fmt.Sprintf("chaos was here at %d", time.Now().UnixNano()),
@@ -159,7 +161,7 @@ func buildFileMutationEnvelope(id int, stateRoot string, privKey ed25519.Private
 		payload, true, privKey, keyID, sessionID)
 }
 
-func buildMitMEnvelope(id int, stateRoot string, privKey ed25519.PrivateKey, keyID string, sessionID string) (*govpkg.GovernanceEnvelope, error) {
+func buildMitMEnvelope(id int, stateRoot string, privKey *mldsa.PrivateKey, keyID string, sessionID string) (*govpkg.GovernanceEnvelope, error) {
 	payload, err := proto.Marshal(&operatorv1.FsListRequested{
 		Path:        constants.PathEtc,
 		ExecutionId: fmt.Sprintf("exec-mitm-%d", id),
@@ -182,7 +184,7 @@ func signedEnvelope(
 	actionType, targetResource, stateRoot, nonceSuffix string,
 	payload []byte,
 	isMutation bool,
-	privKey ed25519.PrivateKey,
+	privKey *mldsa.PrivateKey,
 	keyID string,
 	sessionID string,
 ) (*govpkg.GovernanceEnvelope, error) {
@@ -216,7 +218,10 @@ func signedEnvelope(
 	env.Id = hash
 	env.TransactionHash = hash
 
-	l2Sig := hex.EncodeToString(ed25519.Sign(privKey, governance.L2VotePayload(hash, true)))
+	l2Sig, err := pqcrypto.SignHex(privKey, governance.L2VotePayload(hash, true))
+	if err != nil {
+		return nil, fmt.Errorf("sign L2 vote: %w", err)
+	}
 	env.Governance = &commonv1.GovernanceMetadata{
 		L2: &commonv1.L2Metadata{
 			ConsensusSetId: "chaos-consensus",
@@ -458,19 +463,19 @@ func Run(cfg Config) error {
 	// In a real deployment the Operator receives its L2 signer trust in the
 	// enrollment bundle. For the chaos run we generate a fresh key and register
 	// it directly in an in-memory trusted signers map, as the test suite does.
-	pubKey, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	if err != nil {
 		return fmt.Errorf("failed to generate L2 signing key: %w", err)
 	}
 	const keyID = "chaos-l2-key"
-	trustedSigners := map[string]ed25519.PublicKey{keyID: pubKey}
+	trustedSigners := map[string]*mldsa.PublicKey{keyID: privKey.PublicKey()}
 
 	// ── vault ────────────────────────────────────────────────────────────────
 	if err := fileSvc.MkdirAll(context.Background(), constants.VaultDirname, constants.PermDirPrivate); err != nil {
 		return fmt.Errorf("%w: %v", constants.ErrDirCreateFailed, err)
 	}
-	_, vaultPrivKey, err := ed25519.GenerateKey(nil)
-	if err != nil {
+	vaultPrivKey := make([]byte, vault.KeySize)
+	if _, err := cryptorand.Read(vaultPrivKey); err != nil {
 		return fmt.Errorf("%w: %v", constants.ErrVaultKeyGenerateFailed, err)
 	}
 	vaultHeader, _, err := vault.NewVaultHeader(vaultPrivKey)
@@ -579,7 +584,7 @@ func Run(cfg Config) error {
 
 	// The actuator commits every receipt with an auditor-signed commitment attestation,
 	// so the chaos run carries an ephemeral auditor key as the production Operator does.
-	auditorPub, auditorPriv, err := ed25519.GenerateKey(nil)
+	auditorPriv, err := pqcrypto.GenerateKey()
 	if err != nil {
 		return fmt.Errorf("failed to generate auditor signing key: %w", err)
 	}
@@ -590,7 +595,7 @@ func Run(cfg Config) error {
 		LocalFirstEventsStore: av,
 		Identity:              chaosTarget,
 		AuditorSigningKey:     auditorPriv,
-		AuditorKeyID:          hex.EncodeToString(auditorPub),
+		AuditorKeyID:          pqcrypto.KeyID(auditorPriv.PublicKey()),
 		StateRootProvider:     stateRootProvider,
 		ExecutionHandler:      &chaosExecutionHandler{ledger: ledger, fileSvc: fileSvc, workDir: editDir, stateRoot: stateRootProvider},
 		Scrubbing:             chaosScrubber,
@@ -733,7 +738,7 @@ func Run(cfg Config) error {
 	return nil
 }
 
-func buildEnvelope(id int, cat category, stateRoot string, privKey ed25519.PrivateKey, keyID string, sessionID string) (*govpkg.GovernanceEnvelope, error) {
+func buildEnvelope(id int, cat category, stateRoot string, privKey *mldsa.PrivateKey, keyID string, sessionID string) (*govpkg.GovernanceEnvelope, error) {
 	switch cat {
 	case catGoodActor:
 		return buildGoodActorEnvelope(id, stateRoot, privKey, keyID, sessionID)

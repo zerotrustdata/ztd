@@ -577,6 +577,11 @@ const (
 	FsGrepMaxWalkEntries  = 50000
 	FsGrepMaxWalkDuration = 15 * time.Second
 
+	// FsFileMatchMaxBytes bounds the file one fs_file_match reads, and
+	// FsFileMatchMaxPredicates the literals plus patterns it evaluates.
+	FsFileMatchMaxBytes      = 8 * 1024 * 1024
+	FsFileMatchMaxPredicates = 64
+
 	// FsDiskProfileMaxEntries bounds the entries one disk profile lists, and
 	// FsDiskProfileMaxWalkEntries and FsDiskProfileMaxWalkDuration bound its
 	// walk. A profile that reaches a bound returns a truncated result.
@@ -856,7 +861,7 @@ const (
 	AnalysisBuilderVersion                        = "1.2.0"
 	AnalysisSchemaVersion                         = "1.2.0"
 	FrameworkProfileVersion                       = "1.0.0"
-	ComplianceReportSignatureAlgorithm            = "ed25519"
+	ComplianceReportSignatureAlgorithm            = "ml-dsa-65"
 	ComplianceReportSigningPurpose                = "compliance-report-bundle"
 	ComplianceBundleAssemblerID                   = "ztd-compliance-bundle-assembler"
 	ComplianceBundleAssemblerVersion              = "1.0.0"
@@ -974,8 +979,8 @@ const (
 	PublicFeedSnapshotPath         = "public-feed/snapshot.json"
 	PublicFeedExportConfigFilename = "export-config.json"
 	PublicFeedExportConfigPath     = "public-feed/export-config.json"
-	PublicFeedSigningKeyFilename   = "signing-key.ed25519"
-	PublicFeedSigningKeyPath       = "public-feed/signing-key.ed25519"
+	PublicFeedSigningKeyFilename   = "signing-key.mldsa65"
+	PublicFeedSigningKeyPath       = "public-feed/signing-key.mldsa65"
 	PublicFeedIngestTokenFilename  = "ingest-token"
 	PublicFeedIngestTokenPath      = "public-feed/ingest-token"
 	// PublicFeedBucketCredentialsPath holds the sealed bucket write and cache

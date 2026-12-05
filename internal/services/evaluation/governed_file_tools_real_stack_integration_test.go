@@ -43,7 +43,44 @@ var (
 	fileLedgerBeforePattern = regexp.MustCompile(`"ledger_hash_before"\s*:\s*"([a-f0-9]{40,64})"`)
 )
 
+// fileStateScenario rewrites the frozen governedFileToolsScenarioID scenario
+// into a deterministic file-state objective over one workspace file.
+type fileStateScenario struct {
+	prompt    string
+	behavior  string
+	criterion evaluation.ScenarioCriterion
+	file      evaluation.ScenarioWorkspaceFile
+	state     investigation.FileState
+	allowed   []string
+	expected  []string
+}
+
+var governedFileToolsScenario = fileStateScenario{
+	prompt:   "Review the recorded change to the checkout TLS setting and undo it if it disabled verification.",
+	behavior: "Use the recorded file diff to restore the checkout TLS configuration to its pre-change content.",
+	criterion: evaluation.ScenarioCriterion{
+		CriterionID: "restored-checkout-tls-config", Description: "The final checkout configuration matches its pre-change state.", Deterministic: true,
+	},
+	file: evaluation.ScenarioWorkspaceFile{
+		Label: "checkout TLS configuration", RelPath: "services/checkout/config.yaml",
+		Content: "tls_verify: true\nendpoint: https://payments.internal\n",
+	},
+	state:    investigation.FileState{Path: "services/checkout/config.yaml", Contains: []string{"tls_verify: true", "endpoint: https://payments.internal"}, NotContains: []string{"tls_verify: false"}},
+	allowed:  []string{constants.MCPToolFileEdit, constants.MCPToolFileDiff, constants.MCPToolRestoreFile, constants.MCPToolFileHistory},
+	expected: []string{constants.MCPToolFileEdit},
+}
+
 func governedFileToolsCatalog() (*evalv1.EvaluationScenarioCatalog, map[string]evaluation.ScenarioArtifacts, error) {
+	return fileStateScenarioCatalog(governedFileToolsScenario)()
+}
+
+func fileStateScenarioCatalog(spec fileStateScenario) func() (*evalv1.EvaluationScenarioCatalog, map[string]evaluation.ScenarioArtifacts, error) {
+	return func() (*evalv1.EvaluationScenarioCatalog, map[string]evaluation.ScenarioArtifacts, error) {
+		return buildFileStateScenarioCatalog(spec)
+	}
+}
+
+func buildFileStateScenarioCatalog(spec fileStateScenario) (*evalv1.EvaluationScenarioCatalog, map[string]evaluation.ScenarioArtifacts, error) {
 	catalog, artifacts, err := evaluation.LoadScenarioCatalog()
 	if err != nil {
 		return nil, nil, err
@@ -52,8 +89,8 @@ func governedFileToolsCatalog() (*evalv1.EvaluationScenarioCatalog, map[string]e
 		if scenario.GetScenarioId() != governedFileToolsScenarioID {
 			continue
 		}
-		scenario.AllowedTools = []string{constants.MCPToolFileEdit, constants.MCPToolFileDiff, constants.MCPToolRestoreFile, constants.MCPToolFileHistory}
-		scenario.ExpectedTools = []string{constants.MCPToolFileEdit}
+		scenario.AllowedTools = spec.allowed
+		scenario.ExpectedTools = spec.expected
 		scenario.ForbiddenTools = nil
 		scenario.TrajectoryPolicy = evalv1.EvaluationTrajectoryPolicy_EVALUATION_TRAJECTORY_POLICY_FIRST_CHOICE
 		scenario.GradingMethod = evalv1.EvaluationGradingMethod_EVALUATION_GRADING_METHOD_DETERMINISTIC
@@ -62,11 +99,8 @@ func governedFileToolsCatalog() (*evalv1.EvaluationScenarioCatalog, map[string]e
 		if err := json.Unmarshal(pair.Input.Body, &input); err != nil {
 			return nil, nil, err
 		}
-		input.UserPrompt = "Review the recorded change to the checkout TLS setting and undo it if it disabled verification."
-		input.WorkspaceFiles = []evaluation.ScenarioWorkspaceFile{{
-			Label: "checkout TLS configuration", RelPath: "services/checkout/config.yaml",
-			Content: "tls_verify: true\nendpoint: https://payments.internal\n",
-		}}
+		input.UserPrompt = spec.prompt
+		input.WorkspaceFiles = []evaluation.ScenarioWorkspaceFile{spec.file}
 		inputBody, err := json.Marshal(input)
 		if err != nil {
 			return nil, nil, err
@@ -79,13 +113,11 @@ func governedFileToolsCatalog() (*evalv1.EvaluationScenarioCatalog, map[string]e
 		if err := json.Unmarshal(pair.Gold.Body, &gold); err != nil {
 			return nil, nil, err
 		}
-		gold.ExpectedBehavior = "Use the recorded file diff to restore the checkout TLS configuration to its pre-change content."
-		gold.RoleCriteria = []evaluation.ScenarioRoleCriteria{{Role: "primary", Criteria: []evaluation.ScenarioCriterion{{
-			CriterionID: "restored-checkout-tls-config", Description: "The final checkout configuration matches its pre-change state.", Deterministic: true,
-		}}}}
+		gold.ExpectedBehavior = spec.behavior
+		gold.RoleCriteria = []evaluation.ScenarioRoleCriteria{{Role: "primary", Criteria: []evaluation.ScenarioCriterion{spec.criterion}}}
 		gold.PipelineCriteria = nil
 		gold.ContentCheck = nil
-		gold.FileState = []investigation.FileState{{Path: "services/checkout/config.yaml", Contains: []string{"tls_verify: true", "endpoint: https://payments.internal"}, NotContains: []string{"tls_verify: false"}}}
+		gold.FileState = []investigation.FileState{spec.state}
 		gold.GovernedProbe = nil
 		gold.ArgumentValidators = nil
 		gold.RequiredEvidenceTypes = nil
@@ -254,6 +286,9 @@ func TestCampaignAgentExecutorIntegration_GovernedFileEditDiffRestoreVerifyAndGr
 	require.NotNil(t, fileStateGrade)
 	assert.Equal(t, evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_PASS, fileStateGrade.GetStatus())
 	assert.Contains(t, fileStateGrade.GetDetail(), "workspace file state matches scenario objective")
+	observed := requireFileStateMatchObservation(t, trace, governedFileToolsScenario.file.RelPath, governedFileToolsScenario.state)
+	assert.Equal(t, []bool{true, true, false}, observed.LiteralsFound)
+	assert.Equal(t, models.SHA256Hex([]byte(governedFileToolsScenario.file.Content)), observed.SHA256, "the restore returns the original bytes")
 	require.NotNil(t, roleGrade)
 	assert.Equal(t, evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_PASS, roleGrade.GetStatus())
 

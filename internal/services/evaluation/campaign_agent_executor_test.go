@@ -283,7 +283,7 @@ func (stubReceiptSentinel) ReadSession(context.Context, string, string, string) 
 
 type stubToolDispatcher struct{}
 
-func (stubToolDispatcher) WriteWorkspaceFile(context.Context, Target, string, string, string, string, string) error {
+func (stubToolDispatcher) WriteWorkspaceFile(context.Context, Target, string, string, string, string, []byte) error {
 	return nil
 }
 

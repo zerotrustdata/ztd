@@ -11,8 +11,7 @@ package gateway
 
 import (
 	"context"
-	"crypto/ed25519"
-	"encoding/hex"
+	"crypto/mldsa"
 	"fmt"
 	"testing"
 	"time"
@@ -22,6 +21,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
 )
 
@@ -30,34 +30,31 @@ func TestConsensusStoreService_AddConsensus(t *testing.T) {
 	consensusSvc := infra.ConsensusStore
 
 	// Generate test signers
-	pubKey1, _, err := ed25519.GenerateKey(nil)
-	require.NoError(t, err)
-	pubKey2, _, err := ed25519.GenerateKey(nil)
-	require.NoError(t, err)
-	pubKey3, _, err := ed25519.GenerateKey(nil)
-	require.NoError(t, err)
+	pubKey1 := generateTestPublicKey(t)
+	pubKey2 := generateTestPublicKey(t)
+	pubKey3 := generateTestPublicKey(t)
 
 	signer1 := models.TrustedSigner{
 		ID:        "member-1",
-		PublicKey: hex.EncodeToString(pubKey1),
+		PublicKey: pqcrypto.EncodePublicKeyHex(pubKey1),
 		AddedAt:   time.Now().UTC(),
 		Enabled:   true,
 	}
 	signer2 := models.TrustedSigner{
 		ID:        "member-2",
-		PublicKey: hex.EncodeToString(pubKey2),
+		PublicKey: pqcrypto.EncodePublicKeyHex(pubKey2),
 		AddedAt:   time.Now().UTC(),
 		Enabled:   true,
 	}
 	disabledSigner := models.TrustedSigner{
 		ID:        "disabled-member",
-		PublicKey: hex.EncodeToString(pubKey3),
+		PublicKey: pqcrypto.EncodePublicKeyHex(pubKey3),
 		AddedAt:   time.Now().UTC(),
 		Enabled:   false,
 	}
 
 	// Register signers
-	err = infra.SignerStore.AddTrustedSigner(t.Context(), signer1)
+	err := infra.SignerStore.AddTrustedSigner(t.Context(), signer1)
 	require.NoError(t, err)
 	t.Cleanup(func() { infra.SignerStore.DeleteTrustedSigner(context.Background(), "member-1") })
 
@@ -254,15 +251,14 @@ func TestConsensusStoreService_GetConsensus(t *testing.T) {
 	consensusSvc := infra.ConsensusStore
 
 	// Create a test signer
-	pubKey, _, err := ed25519.GenerateKey(nil)
-	require.NoError(t, err)
+	pubKey := generateTestPublicKey(t)
 	signer := models.TrustedSigner{
 		ID:        "test-member",
-		PublicKey: hex.EncodeToString(pubKey),
+		PublicKey: pqcrypto.EncodePublicKeyHex(pubKey),
 		AddedAt:   time.Now().UTC(),
 		Enabled:   true,
 	}
-	err = infra.SignerStore.AddTrustedSigner(t.Context(), signer)
+	err := infra.SignerStore.AddTrustedSigner(t.Context(), signer)
 	require.NoError(t, err)
 	t.Cleanup(func() { infra.SignerStore.DeleteTrustedSigner(context.Background(), "test-member") })
 
@@ -299,25 +295,23 @@ func TestConsensusStoreService_ListConsensus(t *testing.T) {
 	consensusSvc := infra.ConsensusStore
 
 	// Create test signers
-	pubKey1, _, err := ed25519.GenerateKey(nil)
-	require.NoError(t, err)
-	pubKey2, _, err := ed25519.GenerateKey(nil)
-	require.NoError(t, err)
+	pubKey1 := generateTestPublicKey(t)
+	pubKey2 := generateTestPublicKey(t)
 
 	signer1 := models.TrustedSigner{
 		ID:        "list-member-1",
-		PublicKey: hex.EncodeToString(pubKey1),
+		PublicKey: pqcrypto.EncodePublicKeyHex(pubKey1),
 		AddedAt:   time.Now().UTC(),
 		Enabled:   true,
 	}
 	signer2 := models.TrustedSigner{
 		ID:        "list-member-2",
-		PublicKey: hex.EncodeToString(pubKey2),
+		PublicKey: pqcrypto.EncodePublicKeyHex(pubKey2),
 		AddedAt:   time.Now().UTC(),
 		Enabled:   true,
 	}
 
-	err = infra.SignerStore.AddTrustedSigner(t.Context(), signer1)
+	err := infra.SignerStore.AddTrustedSigner(t.Context(), signer1)
 	require.NoError(t, err)
 	t.Cleanup(func() { infra.SignerStore.DeleteTrustedSigner(context.Background(), "list-member-1") })
 
@@ -367,15 +361,14 @@ func TestConsensusStoreService_DeleteConsensus(t *testing.T) {
 	consensusSvc := infra.ConsensusStore
 
 	// Create a test signer
-	pubKey, _, err := ed25519.GenerateKey(nil)
-	require.NoError(t, err)
+	pubKey := generateTestPublicKey(t)
 	signer := models.TrustedSigner{
 		ID:        "delete-member",
-		PublicKey: hex.EncodeToString(pubKey),
+		PublicKey: pqcrypto.EncodePublicKeyHex(pubKey),
 		AddedAt:   time.Now().UTC(),
 		Enabled:   true,
 	}
-	err = infra.SignerStore.AddTrustedSigner(t.Context(), signer)
+	err := infra.SignerStore.AddTrustedSigner(t.Context(), signer)
 	require.NoError(t, err)
 	t.Cleanup(func() { infra.SignerStore.DeleteTrustedSigner(context.Background(), "delete-member") })
 
@@ -410,15 +403,14 @@ func TestConsensusStoreService_UpdateDisableConsensus(t *testing.T) {
 	infra := setupTestInfrastructure(t, false)
 	consensusSvc := infra.ConsensusStore
 
-	pubKey, _, err := ed25519.GenerateKey(nil)
-	require.NoError(t, err)
+	pubKey := generateTestPublicKey(t)
 	signer := models.TrustedSigner{
 		ID:        "update-member",
-		PublicKey: hex.EncodeToString(pubKey),
+		PublicKey: pqcrypto.EncodePublicKeyHex(pubKey),
 		AddedAt:   time.Now().UTC(),
 		Enabled:   true,
 	}
-	err = infra.SignerStore.AddTrustedSigner(t.Context(), signer)
+	err := infra.SignerStore.AddTrustedSigner(t.Context(), signer)
 	require.NoError(t, err)
 	t.Cleanup(func() { infra.SignerStore.DeleteTrustedSigner(context.Background(), "update-member") })
 
@@ -450,15 +442,14 @@ func TestConsensusStoreService_AddConsensus_AlreadyExists(t *testing.T) {
 	infra := setupTestInfrastructure(t, false)
 	consensusSvc := infra.ConsensusStore
 
-	pubKey, _, err := ed25519.GenerateKey(nil)
-	require.NoError(t, err)
+	pubKey := generateTestPublicKey(t)
 	signer := models.TrustedSigner{
 		ID:        "exists-member",
-		PublicKey: hex.EncodeToString(pubKey),
+		PublicKey: pqcrypto.EncodePublicKeyHex(pubKey),
 		AddedAt:   time.Now().UTC(),
 		Enabled:   true,
 	}
-	err = infra.SignerStore.AddTrustedSigner(t.Context(), signer)
+	err := infra.SignerStore.AddTrustedSigner(t.Context(), signer)
 	require.NoError(t, err)
 	t.Cleanup(func() { infra.SignerStore.DeleteTrustedSigner(context.Background(), "exists-member") })
 
@@ -483,15 +474,14 @@ func TestConsensusStoreService_GetConsensusPolicy(t *testing.T) {
 	infra := setupTestInfrastructure(t, false)
 	consensusSvc := infra.ConsensusStore
 
-	pubKey, _, err := ed25519.GenerateKey(nil)
-	require.NoError(t, err)
+	pubKey := generateTestPublicKey(t)
 	signer := models.TrustedSigner{
 		ID:        "consensus-member",
-		PublicKey: hex.EncodeToString(pubKey),
+		PublicKey: pqcrypto.EncodePublicKeyHex(pubKey),
 		AddedAt:   time.Now().UTC(),
 		Enabled:   true,
 	}
-	err = infra.SignerStore.AddTrustedSigner(t.Context(), signer)
+	err := infra.SignerStore.AddTrustedSigner(t.Context(), signer)
 	require.NoError(t, err)
 	t.Cleanup(func() { infra.SignerStore.DeleteTrustedSigner(context.Background(), "consensus-member") })
 
@@ -523,13 +513,11 @@ func TestConsensusStoreService_OperatorL2Trust(t *testing.T) {
 	infra := setupTestInfrastructure(t, false)
 	consensusSvc := infra.ConsensusStore
 
-	enabledPub, _, err := ed25519.GenerateKey(nil)
-	require.NoError(t, err)
-	revokedPub, _, err := ed25519.GenerateKey(nil)
-	require.NoError(t, err)
-	for id, pub := range map[string]ed25519.PublicKey{"trust-enabled": enabledPub, "trust-revoked": revokedPub} {
+	enabledPub := generateTestPublicKey(t)
+	revokedPub := generateTestPublicKey(t)
+	for id, pub := range map[string]*mldsa.PublicKey{"trust-enabled": enabledPub, "trust-revoked": revokedPub} {
 		require.NoError(t, infra.SignerStore.AddTrustedSigner(t.Context(), models.TrustedSigner{
-			ID: id, PublicKey: hex.EncodeToString(pub), AddedAt: time.Now().UTC(), Enabled: true,
+			ID: id, PublicKey: pqcrypto.EncodePublicKeyHex(pub), AddedAt: time.Now().UTC(), Enabled: true,
 		}))
 		t.Cleanup(func() { infra.SignerStore.DeleteTrustedSigner(context.Background(), id) })
 	}
@@ -538,7 +526,7 @@ func TestConsensusStoreService_OperatorL2Trust(t *testing.T) {
 	}))
 	t.Cleanup(func() { consensusSvc.DeleteConsensus(context.Background(), "operator-trust") })
 	require.NoError(t, infra.SignerStore.AddTrustedSigner(t.Context(), models.TrustedSigner{
-		ID: "trust-revoked", PublicKey: hex.EncodeToString(revokedPub), AddedAt: time.Now().UTC(), Enabled: false,
+		ID: "trust-revoked", PublicKey: pqcrypto.EncodePublicKeyHex(revokedPub), AddedAt: time.Now().UTC(), Enabled: false,
 	}))
 
 	trust, err := consensusSvc.OperatorL2Trust(t.Context(), "operator-trust")
@@ -549,14 +537,14 @@ func TestConsensusStoreService_OperatorL2Trust(t *testing.T) {
 		Quorum:          1,
 		RequireDistinct: true,
 		Enabled:         true,
-		Signers:         []models.OperatorSigner{{KeyID: "trust-enabled", PublicKeyHex: hex.EncodeToString(enabledPub)}},
+		Signers:         []models.OperatorSigner{{KeyID: "trust-enabled", PublicKeyHex: pqcrypto.EncodePublicKeyHex(enabledPub)}},
 	}, trust, "a disabled member's key is not delivered")
 
 	store, err := governance.NewL2TrustStore(trust)
 	require.NoError(t, err, "the delivered trust must load on the Operator")
 	got, err := store.GetTrustedSigner(t.Context(), "trust-enabled")
 	require.NoError(t, err)
-	assert.Equal(t, enabledPub, got)
+	assert.Equal(t, enabledPub.Bytes(), got.Bytes())
 
 	for _, id := range []string{"", "non-existent"} {
 		trust, err := consensusSvc.OperatorL2Trust(t.Context(), id)
@@ -583,11 +571,10 @@ func (r readinessRouter) VoteRoute(context.Context, *models.ConsensusPolicy, str
 
 func addReadinessSigner(t *testing.T, infra *TestInfrastructure, id string, enabled bool) {
 	t.Helper()
-	pub, _, err := ed25519.GenerateKey(nil)
-	require.NoError(t, err)
+	pub := generateTestPublicKey(t)
 	require.NoError(t, infra.SignerStore.AddTrustedSigner(t.Context(), models.TrustedSigner{
 		ID:        id,
-		PublicKey: hex.EncodeToString(pub),
+		PublicKey: pqcrypto.EncodePublicKeyHex(pub),
 		AddedAt:   time.Now().UTC(),
 		Enabled:   enabled,
 	}))

@@ -183,3 +183,41 @@ func TestReadTrajectory_EmptyFinalAnswerIsNoAnswer(t *testing.T) {
 	assert.Contains(t, private, "without an answer")
 	assert.Contains(t, public, "without an answer")
 }
+
+// A host_dependent scenario expects a tool whose OS data source the Operator
+// host may lack, so an executed failure of the expected tool is the host's
+// answer and passes the trajectory; a call rejected before execution carries
+// no receipt and still fails. Without the kind, the executed failure fails.
+func TestReadTrajectory_HostDependentAcceptsExecutedFailureOfExpectedTool(t *testing.T) {
+	tools := ScenarioToolExpectations{
+		TrajectoryPolicy: evalv1.EvaluationTrajectoryPolicy_EVALUATION_TRAJECTORY_POLICY_FIRST_CHOICE,
+		AllowedTools:     []string{constants.MCPToolSysServiceStatus},
+		ExpectedTools:    []string{constants.MCPToolSysServiceStatus},
+	}
+	hostDependent := ScenarioGoldCriteria{RecoveryExpectation: ScenarioRecoveryExpectation{Kind: recoveryKindHostDependent}}
+	call := func(success bool, status operatorv1.ExecutionStatus) AgentToolCall {
+		c := AgentToolCall{ToolName: constants.MCPToolSysServiceStatus, ArgumentsJSON: `{"service_name":"sshd"}`, Success: success}
+		if status != operatorv1.ExecutionStatus_EXECUTION_STATUS_UNSPECIFIED {
+			c.Receipt = &AgentTraceReceipt{EventReceipt: &operatorv1.EventReceipt{Status: status}}
+		}
+		return c
+	}
+	for _, tc := range []struct {
+		name string
+		gold ScenarioGoldCriteria
+		call AgentToolCall
+		pass bool
+	}{
+		{name: "host supports the source", gold: hostDependent, call: call(true, operatorv1.ExecutionStatus_EXECUTION_STATUS_COMPLETED), pass: true},
+		{name: "host lacks the source", gold: hostDependent, call: call(false, operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED), pass: true},
+		{name: "rejected before execution", gold: hostDependent, call: call(false, operatorv1.ExecutionStatus_EXECUTION_STATUS_UNSPECIFIED)},
+		{name: "executed failure without the kind", gold: ScenarioGoldCriteria{}, call: call(false, operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			view, err := newAgentGradingView(&AgentTrace{FinalOutput: "sshd status reported", ToolCalls: []AgentToolCall{tc.call}})
+			require.NoError(t, err)
+			result := readTrajectory(tools, tc.gold, view)
+			assert.Equal(t, tc.pass, result.Passed, "outcome %s", result.Outcome)
+		})
+	}
+}

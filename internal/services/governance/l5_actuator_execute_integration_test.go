@@ -11,7 +11,6 @@ package governance
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -26,6 +25,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	govtypes "github.com/zerotrustdata/ztd/internal/governance"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/scrubbing"
 	"github.com/zerotrustdata/ztd/internal/services/sqliteutil"
 	"github.com/zerotrustdata/ztd/internal/services/storage/storagetest"
@@ -37,7 +37,7 @@ const l5SecretEmail = "alice@example.com"
 
 func TestL5ActuatorRecordRejectedTransactionSignsFailedStageEvidence(t *testing.T) {
 	actuator, _ := newCommitmentTestActuator(t)
-	publicKey := actuator.SigningKey.Public().(ed25519.PublicKey)
+	publicKey := actuator.SigningKey.PublicKey()
 	envelope := &govtypes.GovernanceEnvelope{
 		Id:                mustUUID(t),
 		TransactionHash:   "test-rejected-hash",
@@ -73,14 +73,14 @@ func TestL5ActuatorRecordRejectedTransactionSignsFailedStageEvidence(t *testing.
 	require.NoError(t, err)
 	signature, err := hex.DecodeString(receipt.Signature)
 	require.NoError(t, err)
-	assert.True(t, ed25519.Verify(publicKey, canonical, signature))
+	assert.True(t, pqcrypto.Verify(publicKey, canonical, signature))
 	require.NotNil(t, receipt.FinalPersistenceAttestation)
 	assert.NoError(t, VerifyReceiptPersistenceAttestation(receipt, publicKey))
 }
 
 func TestL5ActuatorExecuteHappyPath(t *testing.T) {
 	actuator, eventsStore := newCommitmentTestActuator(t)
-	pubKey := actuator.SigningKey.Public().(ed25519.PublicKey)
+	pubKey := actuator.SigningKey.PublicKey()
 
 	// Configure handler to succeed (already set in newTestActuator)
 
@@ -134,14 +134,14 @@ func TestL5ActuatorExecuteHappyPath(t *testing.T) {
 	sigBytes, err := hex.DecodeString(receipt.Signature)
 	require.NoError(t, err)
 
-	valid := ed25519.Verify(pubKey, canonical, sigBytes)
+	valid := pqcrypto.Verify(pubKey, canonical, sigBytes)
 	require.True(t, valid, "Receipt signature should verify against L5Actuator public key")
 
 	tampered := proto.Clone(receipt).(*operatorv1.EventReceipt)
 	tampered.DeterministicStageEvidence[2].StateRootAfter = "tampered-root"
 	tamperedCanonical, err := CanonicalizeEventReceipt(tampered)
 	require.NoError(t, err)
-	assert.False(t, ed25519.Verify(pubKey, tamperedCanonical, sigBytes))
+	assert.False(t, pqcrypto.Verify(pubKey, tamperedCanonical, sigBytes))
 
 	// The current event receipt is exactly one row per transaction, finalized as COMPLETED
 	persisted, err := eventsStore.GetEventReceipt(envelope.Id)
@@ -154,7 +154,7 @@ func TestL5ActuatorExecuteHappyPath(t *testing.T) {
 
 func TestL5ActuatorExecuteHandlerError(t *testing.T) {
 	actuator, eventsStore := newCommitmentTestActuator(t)
-	pubKey := actuator.SigningKey.Public().(ed25519.PublicKey)
+	pubKey := actuator.SigningKey.PublicKey()
 
 	// Configure handler to return error
 	handler := actuator.ExecutionHandler.(*mockExecutionHandler)
@@ -182,6 +182,7 @@ func TestL5ActuatorExecuteHandlerError(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "handler execution failed")
 	require.NotNil(t, receipt)
+	require.Same(t, receipt, ExecutionFailureReceipt(err), "a handler failure carries its signed, committed FAILED receipt")
 
 	// Verify receipt has FAILED status
 	require.Equal(t, operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED, receipt.Status)
@@ -194,7 +195,7 @@ func TestL5ActuatorExecuteHandlerError(t *testing.T) {
 	sigBytes, err := hex.DecodeString(receipt.Signature)
 	require.NoError(t, err)
 
-	valid := ed25519.Verify(pubKey, canonical, sigBytes)
+	valid := pqcrypto.Verify(pubKey, canonical, sigBytes)
 	require.True(t, valid, "Receipt signature should verify even when handler fails")
 
 	// Verify the persisted receipt carries the FAILED status
@@ -227,6 +228,7 @@ func TestL5ActuatorExecuteFinalPersistenceAttestationWriteFailure(t *testing.T) 
 	require.ErrorIs(t, err, constants.ErrL5ActuatorEventsStore)
 	require.NotNil(t, receipt)
 	assert.Nil(t, receipt.FinalPersistenceAttestation, "an unpersisted final receipt must not carry a persistence attestation")
+	assert.Nil(t, ExecutionFailureReceipt(err), "an unpersisted final receipt is never handed out as the execution outcome")
 	persisted, getErr := eventsStore.GetEventReceipt(vt.Envelope.Id)
 	require.NoError(t, getErr)
 	assert.Equal(t, operatorv1.ExecutionStatus_EXECUTION_STATUS_EXECUTING, persisted.Status, "only the initial receipt is persisted")
@@ -443,7 +445,7 @@ func TestL5Actuator_WithoutScrubberSignsFixedSummary(t *testing.T) {
 // execution stage records the failure, and the handler never sees the placeholder.
 func TestL5ActuatorExecuteFailsClosedWhenRehydrationFails(t *testing.T) {
 	actuator, eventsStore := newCommitmentTestActuator(t)
-	publicKey := actuator.SigningKey.Public().(ed25519.PublicKey)
+	publicKey := actuator.SigningKey.PublicKey()
 
 	original := mustMarshalPayload(t, &operatorv1.CommandRequested{Command: "login --password {{UEI_999999}}"})
 	msg := &rehydrationCommandMessage{payload: original}
@@ -453,6 +455,7 @@ func TestL5ActuatorExecuteFailsClosedWhenRehydrationFails(t *testing.T) {
 	require.ErrorIs(t, err, constants.ErrL5ActuatorRehydrate)
 	require.ErrorIs(t, err, constants.ErrScrubbingTokenUnresolved)
 	require.NotNil(t, receipt)
+	require.Same(t, receipt, ExecutionFailureReceipt(err), "a rehydration failure carries its signed, committed FAILED receipt")
 
 	assert.False(t, actuator.ExecutionHandler.(*mockExecutionHandler).executed, "the handler must not run with an unrehydrated payload")
 	assert.Equal(t, original, msg.GetPayload(), "the payload is not replaced by a partial rehydration")
@@ -756,7 +759,7 @@ func TestL5ActuatorRejectionReceiptFilesUnderRuntimeSession(t *testing.T) {
 	require.Len(t, receipt.DeterministicStageEvidence, 1)
 	assert.Equal(t, "remote-operator", receipt.DeterministicStageEvidence[0].OperatorId, "the claimed operator stays visible in the signed receipt")
 	assert.Equal(t, "foreign-cli-session", receipt.DeterministicStageEvidence[0].OperatorSessionId, "the claimed session stays visible in the signed receipt")
-	require.NoError(t, VerifyEventReceiptSignature(receipt, actuator.SigningKey.Public().(ed25519.PublicKey)))
+	require.NoError(t, VerifyEventReceiptSignature(receipt, actuator.SigningKey.PublicKey()))
 
 	require.Equal(t, 1, publisher.callCount())
 	published := publisher.envelope
@@ -770,7 +773,7 @@ func TestL5ActuatorRejectionReceiptFilesUnderRuntimeSession(t *testing.T) {
 // rejection_code is changed after signing fails signature verification.
 func TestL5ActuatorRejectionCodeIsSignatureBound(t *testing.T) {
 	actuator, _ := newCommitmentTestActuator(t)
-	publicKey := actuator.SigningKey.Public().(ed25519.PublicKey)
+	publicKey := actuator.SigningKey.PublicKey()
 	vt := rejectedForeignVT(t)
 
 	receipt, err := actuator.RecordRejectedTransaction(context.Background(), vt, constants.ErrTxStateRootMismatch)

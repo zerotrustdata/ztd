@@ -12,9 +12,6 @@ package audit
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/ed25519"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -38,6 +35,7 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/zerotrustdata/ztd/internal/certs"
 	"github.com/zerotrustdata/ztd/internal/cli/api"
 	"github.com/zerotrustdata/ztd/internal/cli/auth"
 	authcmd "github.com/zerotrustdata/ztd/internal/cli/cmd/auth"
@@ -47,6 +45,7 @@ import (
 	govtypes "github.com/zerotrustdata/ztd/internal/governance"
 	"github.com/zerotrustdata/ztd/internal/marshaler"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/gateway"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
@@ -85,9 +84,9 @@ func TestAuditAppQueries_DocumentCreateMergeThroughRealGateway(t *testing.T) {
 	// Bootstrap a real owner and CLI identity through the production HTTP route.
 	bootstrapServer := httptest.NewServer(svc.GetHTTPHandler())
 	t.Cleanup(bootstrapServer.Close)
-	cliKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	cliKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	cliCSR, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "audit-cli"}}, cliKey)
+	cliCSR, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "audit-cli"}, SignatureAlgorithm: x509.MLDSA65}, cliKey)
 	require.NoError(t, err)
 	bootstrapBody, err := json.Marshal(models.BootstrapRequest{CLICSR: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: cliCSR})), SystemFingerprint: "audit-test-host"})
 	require.NoError(t, err)
@@ -103,19 +102,17 @@ func TestAuditAppQueries_DocumentCreateMergeThroughRealGateway(t *testing.T) {
 	require.NoError(t, json.Unmarshal(bootstrapWire, &bootstrap))
 	require.NotEmpty(t, bootstrap.CLICert)
 	require.NotEmpty(t, bootstrap.OperatorSessionID)
-	cliKeyDER, err := x509.MarshalECPrivateKey(cliKey)
+	cliKeyPEM, err := pqcrypto.MarshalPrivateKeyPEM(cliKey)
 	require.NoError(t, err)
-	cliKeyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: cliKeyDER})
 	files, cliConfig := cmdtest.NewCmdTestEnv(t)
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	csr, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "test-app"}}, key)
+	csr, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "test-app"}, SignatureAlgorithm: x509.MLDSA65}, key)
 	require.NoError(t, err)
 	certPEM, _, err := svc.GetPKI().SignCSR(string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csr})), constants.LeafTypeApp, "", "test-app", "", "", "")
 	require.NoError(t, err)
-	keyDER, err := x509.MarshalECPrivateKey(key)
+	keyPEM, err := pqcrypto.MarshalPrivateKeyPEM(key)
 	require.NoError(t, err)
-	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
 	certRel, err := files.Rel(cliConfig.CLICertFile())
 	require.NoError(t, err)
 	require.NoError(t, files.WriteFile(ctx, certRel, []byte(bootstrap.CLICert), constants.PermFilePrivate))
@@ -136,7 +133,7 @@ func TestAuditAppQueries_DocumentCreateMergeThroughRealGateway(t *testing.T) {
 	require.NoError(t, err)
 	roots := x509.NewCertPool()
 	require.True(t, roots.AppendCertsFromPEM(trust))
-	transport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13}}
+	transport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13, CurvePreferences: certs.FIPSCurvePreferences()}}
 	t.Cleanup(transport.CloseIdleConnections)
 	httpClient := &http.Client{Transport: transport, Timeout: 10 * time.Second}
 
@@ -173,8 +170,8 @@ func TestAuditAppQueries_DocumentCreateMergeThroughRealGateway(t *testing.T) {
 		require.NoError(t, err)
 		signingKey, _, err := secretManager.GetActuatorKey()
 		require.NoError(t, err)
-		require.NoError(t, governance.VerifyEventReceiptSignature(receipt, signingKey.Public().(ed25519.PublicKey)))
-		require.NoError(t, governance.VerifyReceiptPersistenceAttestation(receipt, signingKey.Public().(ed25519.PublicKey)))
+		require.NoError(t, governance.VerifyEventReceiptSignature(receipt, signingKey.PublicKey()))
+		require.NoError(t, governance.VerifyReceiptPersistenceAttestation(receipt, signingKey.PublicKey()))
 		persisted, err := svc.GetLocalFirstEventsStore().GetEventReceipt(env.Id)
 		require.NoError(t, err)
 		require.NotNil(t, persisted)

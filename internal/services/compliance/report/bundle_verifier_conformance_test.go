@@ -9,7 +9,6 @@ package report
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"path"
@@ -23,6 +22,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/compliance/catalog"
 	"github.com/zerotrustdata/ztd/internal/services/compliance/evidence"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation"
@@ -385,13 +385,13 @@ func conformanceSignedBundleFixture(t *testing.T, record []byte, runID string, m
 	for _, artifact := range result.ArtifactBodies {
 		artifactBodies[artifact.BundlePath] = append([]byte(nil), artifact.Body...)
 	}
-	publicKey := identity.privateKey.Public().(ed25519.PublicKey)
+	publicKey := identity.privateKey.PublicKey()
 	policy := &compliancev1.ComplianceReportTrustPolicy{
 		PolicyId:      "policy-1",
 		PolicyVersion: "1.0.0",
 		TrustedKeys: []*compliancev1.ComplianceReportTrustedKey{{
 			Metadata:         identity.metadata,
-			PublicKey:        hex.EncodeToString(publicKey),
+			PublicKey:        pqcrypto.EncodePublicKeyHex(publicKey),
 			AssessmentId:     "assessment-1",
 			AssessorIdentity: "assessor-1",
 			AssessedAt:       timestamppb.New(request.GeneratedAt),

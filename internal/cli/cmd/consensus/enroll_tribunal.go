@@ -195,7 +195,7 @@ func resolveTribunalModel(ctx context.Context, fileSvc fs.RuntimeFileService, ta
 }
 
 // enrollTribunalMember runs the owner-approved app enrollment for one panel
-// member with a sealed Ed25519 signing identity, exactly as
+// member with a sealed ML-DSA-65 signing identity, exactly as
 // `ztd auth enroll app <name> --signing-key` does.
 func enrollTribunalMember(ctx context.Context, out io.Writer, client authcmd.APIClient, fileSvc fs.RuntimeFileService, cfg *config.Config, factory authcmd.AppEnrollerFactory, appID string) error {
 	opt := auth.AppEnrollmentOptions{

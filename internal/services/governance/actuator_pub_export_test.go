@@ -9,9 +9,6 @@ package governance
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -22,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
@@ -31,8 +29,9 @@ func TestActuatorPublicKeyExport(t *testing.T) {
 		tmpDir := testutil.TempDir(t)
 		fileSvc, err := fs.NewRuntimeFileService(tmpDir, testutil.NewTestLogger())
 		require.NoError(t, err)
-		pubKey, _, err := ed25519.GenerateKey(rand.Reader)
+		privKey, err := pqcrypto.GenerateKey()
 		require.NoError(t, err)
+		pubKey := privKey.PublicKey()
 		logger := testutil.NewTestLogger()
 
 		err = ExportActuatorPublicKey(fileSvc, pubKey, "test-Actuator-key", logger)
@@ -45,16 +44,17 @@ func TestActuatorPublicKeyExport(t *testing.T) {
 		var parsed models.ActuatorPublicKeyExport
 		require.NoError(t, json.Unmarshal(jsonData, &parsed))
 		assert.Equal(t, "test-Actuator-key", parsed.KeyID)
-		assert.Equal(t, hex.EncodeToString(pubKey), parsed.PublicKey)
-		assert.Equal(t, "ed25519", parsed.Algorithm)
+		assert.Equal(t, pqcrypto.EncodePublicKeyHex(pubKey), parsed.PublicKey)
+		assert.Equal(t, pqcrypto.AlgorithmName, parsed.Algorithm)
 	})
 
 	t.Run("NilLogger", func(t *testing.T) {
 		tmpDir := testutil.TempDir(t)
 		fileSvc, err := fs.NewRuntimeFileService(tmpDir, testutil.NewTestLogger())
 		require.NoError(t, err)
-		pubKey, _, err := ed25519.GenerateKey(rand.Reader)
+		privKey, err := pqcrypto.GenerateKey()
 		require.NoError(t, err)
+		pubKey := privKey.PublicKey()
 
 		err = ExportActuatorPublicKey(fileSvc, pubKey, "key-id", nil)
 		require.NoError(t, err)
@@ -68,11 +68,13 @@ func TestActuatorPublicKeyExport(t *testing.T) {
 		tmpDir := testutil.TempDir(t)
 		fileSvc, err := fs.NewRuntimeFileService(tmpDir, testutil.NewTestLogger())
 		require.NoError(t, err)
-		pubKey1, _, err := ed25519.GenerateKey(rand.Reader)
+		privKey1, err := pqcrypto.GenerateKey()
 		require.NoError(t, err)
+		pubKey1 := privKey1.PublicKey()
 
-		pubKey2, _, err := ed25519.GenerateKey(rand.Reader)
+		privKey2, err := pqcrypto.GenerateKey()
 		require.NoError(t, err)
+		pubKey2 := privKey2.PublicKey()
 
 		logger := testutil.NewTestLogger()
 
@@ -86,15 +88,16 @@ func TestActuatorPublicKeyExport(t *testing.T) {
 		var parsed models.ActuatorPublicKeyExport
 		require.NoError(t, json.Unmarshal(jsonData, &parsed))
 		assert.Equal(t, "key-2", parsed.KeyID)
-		assert.Equal(t, hex.EncodeToString(pubKey2), parsed.PublicKey)
+		assert.Equal(t, pqcrypto.EncodePublicKeyHex(pubKey2), parsed.PublicKey)
 	})
 
 	t.Run("FilePermissions", func(t *testing.T) {
 		tmpDir := testutil.TempDir(t)
 		fileSvc, err := fs.NewRuntimeFileService(tmpDir, testutil.NewTestLogger())
 		require.NoError(t, err)
-		pubKey, _, err := ed25519.GenerateKey(rand.Reader)
+		privKey, err := pqcrypto.GenerateKey()
 		require.NoError(t, err)
+		pubKey := privKey.PublicKey()
 
 		logger := testutil.NewTestLogger()
 
@@ -114,9 +117,10 @@ func TestAuditorPublicKeyExport(t *testing.T) {
 	tmpDir := testutil.TempDir(t)
 	fileSvc, err := fs.NewRuntimeFileService(tmpDir, testutil.NewTestLogger())
 	require.NoError(t, err)
-	pubKey, _, err := ed25519.GenerateKey(rand.Reader)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	keyID := hex.EncodeToString(pubKey)
+	pubKey := privKey.PublicKey()
+	keyID := pqcrypto.KeyID(pubKey)
 
 	require.NoError(t, ExportAuditorPublicKey(fileSvc, pubKey, keyID, nil))
 	body, err := fileSvc.ReadFile(context.Background(), filepath.Join(constants.PkiDirname, constants.AuditorPubJSONFilename))
@@ -124,6 +128,6 @@ func TestAuditorPublicKeyExport(t *testing.T) {
 	var parsed models.AuditorPublicKeyExport
 	require.NoError(t, json.Unmarshal(body, &parsed))
 	assert.Equal(t, keyID, parsed.KeyID)
-	assert.Equal(t, keyID, parsed.PublicKey)
-	assert.Equal(t, "ed25519", parsed.Algorithm)
+	assert.Equal(t, pqcrypto.EncodePublicKeyHex(pubKey), parsed.PublicKey)
+	assert.Equal(t, pqcrypto.AlgorithmName, parsed.Algorithm)
 }

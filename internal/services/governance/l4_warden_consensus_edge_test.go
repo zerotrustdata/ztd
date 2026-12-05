@@ -9,7 +9,7 @@ package governance
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -19,6 +19,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	govtypes "github.com/zerotrustdata/ztd/internal/governance"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/governance/governancetest"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 	commonv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/common/v1"
@@ -41,15 +42,16 @@ func (m *errorConsensusPolicyStore) GetConsensusPolicy(_ context.Context, id str
 // the envelope.
 func TestL4Warden_ConsensusPolicyStoreError_FailClosed(t *testing.T) {
 	t.Parallel()
-	pub, priv, err := ed25519.GenerateKey(nil)
+	priv, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
 	}
+	pub := priv.PublicKey()
 	warden := NewL4Warden(
 		testutil.NewTestLogger(),
 		testutil.NewStatefulMockReplayStore(),
 		testutil.NewMockStateRootProvider("root-1"),
-		&FailClosedSignerStore{Signers: map[string]ed25519.PublicKey{"member-1": pub}},
+		&FailClosedSignerStore{Signers: map[string]*mldsa.PublicKey{"member-1": pub}},
 		&errorConsensusPolicyStore{},
 		testutil.NewConfigurableMockL3Notary(true),
 		NewL1Doctrine(),
@@ -80,20 +82,23 @@ func TestL4Warden_ConsensusPolicyStoreError_FailClosed(t *testing.T) {
 // members disagree on safety.
 func TestL4Warden_L2SplitVote_QuorumNotMet(t *testing.T) {
 	t.Parallel()
-	pub1, priv1, err := ed25519.GenerateKey(nil)
+	priv1, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
 	}
-	pub2, priv2, err := ed25519.GenerateKey(nil)
+	pub1 := priv1.PublicKey()
+	priv2, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
 	}
-	pub3, priv3, err := ed25519.GenerateKey(nil)
+	pub2 := priv2.PublicKey()
+	priv3, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
 	}
+	pub3 := priv3.PublicKey()
 
-	signers := map[string]ed25519.PublicKey{
+	signers := map[string]*mldsa.PublicKey{
 		"member-1": pub1,
 		"member-2": pub2,
 		"member-3": pub3,
@@ -173,16 +178,18 @@ func TestL4Warden_L2SplitVote_QuorumNotMet(t *testing.T) {
 // votes in the L2 metadata. This guards against order-dependent quorum bugs.
 func TestL4Warden_L2VoteOrderingIndependence(t *testing.T) {
 	t.Parallel()
-	pub1, priv1, err := ed25519.GenerateKey(nil)
+	priv1, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
 	}
-	pub2, priv2, err := ed25519.GenerateKey(nil)
+	pub1 := priv1.PublicKey()
+	priv2, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
 	}
+	pub2 := priv2.PublicKey()
 
-	signers := map[string]ed25519.PublicKey{
+	signers := map[string]*mldsa.PublicKey{
 		"member-1": pub1,
 		"member-2": pub2,
 	}
@@ -302,21 +309,24 @@ func TestL4Warden_L2VoteOrderingIndependence(t *testing.T) {
 // would have passed instead of returning ErrL2SignatureInvalid.
 func TestL4Warden_SingleKeyCannotSatisfyQuorum(t *testing.T) {
 	t.Parallel()
-	pub1, priv1, err := ed25519.GenerateKey(nil)
+	priv1, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
 	}
-	pub2, priv2, err := ed25519.GenerateKey(nil)
+	pub1 := priv1.PublicKey()
+	priv2, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
 	}
-	pub3, priv3, err := ed25519.GenerateKey(nil)
+	pub2 := priv2.PublicKey()
+	priv3, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
 	}
+	pub3 := priv3.PublicKey()
 
 	// Per-member key registration: each member has its own distinct public key.
-	signers := map[string]ed25519.PublicKey{
+	signers := map[string]*mldsa.PublicKey{
 		"member-1": pub1,
 		"member-2": pub2,
 		"member-3": pub3,
@@ -464,7 +474,7 @@ var errSignerLookup = errors.New("trusted signer store unavailable")
 // erroringSignerStore fails every trusted-signer lookup.
 type erroringSignerStore struct{}
 
-func (erroringSignerStore) GetTrustedSigner(context.Context, string) (ed25519.PublicKey, error) {
+func (erroringSignerStore) GetTrustedSigner(context.Context, string) (*mldsa.PublicKey, error) {
 	return nil, errSignerLookup
 }
 
@@ -487,24 +497,27 @@ func corruptSignature(vote *commonv1.L2Vote) *commonv1.L2Vote {
 // (INV-CON-WARD-06). Non-member votes are ignored.
 func TestVerifyL2Posture_VoteFaults(t *testing.T) {
 	t.Parallel()
-	pub1, priv1, err := ed25519.GenerateKey(nil)
+	priv1, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
 	}
-	pub2, priv2, err := ed25519.GenerateKey(nil)
+	pub1 := priv1.PublicKey()
+	priv2, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
 	}
-	pub3, priv3, err := ed25519.GenerateKey(nil)
+	pub2 := priv2.PublicKey()
+	priv3, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
 	}
-	_, outsiderPriv, err := ed25519.GenerateKey(nil)
+	pub3 := priv3.PublicKey()
+	outsiderPriv, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate key: %v", err)
 	}
 
-	allSigners := &FailClosedSignerStore{Signers: map[string]ed25519.PublicKey{
+	allSigners := &FailClosedSignerStore{Signers: map[string]*mldsa.PublicKey{
 		"member-1": pub1,
 		"member-2": pub2,
 		"member-3": pub3,
@@ -614,7 +627,7 @@ func TestVerifyL2Posture_VoteFaults(t *testing.T) {
 		{
 			name:    "consensus: member with no trusted signer rejects",
 			posture: "consensus",
-			signers: &FailClosedSignerStore{Signers: map[string]ed25519.PublicKey{"member-1": pub1, "member-2": pub2}},
+			signers: &FailClosedSignerStore{Signers: map[string]*mldsa.PublicKey{"member-1": pub1, "member-2": pub2}},
 			votes: func(h string) []*commonv1.L2Vote {
 				return []*commonv1.L2Vote{
 					signL2Vote(priv1, "member-1", h, true),

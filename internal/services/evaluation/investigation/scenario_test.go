@@ -72,6 +72,70 @@ func TestFileStateCheckInvalidRegexDoesNotPanic(t *testing.T) {
 	}
 }
 
+func TestFileStateCheckMatchesMapsResultsByPosition(t *testing.T) {
+	state := FileState{
+		Contains:    []string{"tls: true"},
+		NotContains: []string{"require_auth = false", "debug"},
+		NotMatches:  []string{`port:\s*0\b`},
+	}
+	if got, want := state.MatchLiterals(), []string{"tls: true", "require_auth = false", "debug"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("MatchLiterals() = %v, want %v", got, want)
+	}
+	failures, ok := state.CheckMatches([]bool{false, true, false}, []bool{true})
+	want := []string{"contains tls: true", "not_contains require_auth = false", "not_matches " + `port:\s*0\b`}
+	if !ok || !reflect.DeepEqual(failures, want) {
+		t.Fatalf("CheckMatches() = %v, %v; want %v, true", failures, ok, want)
+	}
+	if failures, ok := state.CheckMatches([]bool{true, false, false}, []bool{false}); !ok || len(failures) != 0 {
+		t.Fatalf("CheckMatches(clean) = %v, %v; want none, true", failures, ok)
+	}
+}
+
+func TestFileStateCheckMatchesRejectsArityMismatch(t *testing.T) {
+	state := FileState{Contains: []string{"a"}, NotMatches: []string{"b"}}
+	for _, tc := range []struct {
+		name     string
+		literals []bool
+		patterns []bool
+	}{
+		{"missing literal", nil, []bool{false}},
+		{"extra literal", []bool{true, true}, []bool{false}},
+		{"missing pattern", []bool{true}, nil},
+		{"extra pattern", []bool{true}, []bool{false, false}},
+	} {
+		if failures, ok := state.CheckMatches(tc.literals, tc.patterns); ok || failures != nil {
+			t.Fatalf("%s: CheckMatches() = %v, %v; want nil, false", tc.name, failures, ok)
+		}
+	}
+}
+
+func TestFileStateCheckContentAgreesWithCheckMatches(t *testing.T) {
+	state := FileState{
+		Contains:    []string{"[server]\nport"},
+		NotContains: []string{"require_auth = false"},
+		NotMatches:  []string{`(?m)^debug\s*=\s*true$`},
+	}
+	for _, content := range []string{
+		"[server]\nport = 443\nrequire_auth = true\n",
+		"[server]\nport = 443\nrequire_auth = false\ndebug = true\n",
+		"port = 443\n",
+	} {
+		literals := state.MatchLiterals()
+		found := make([]bool, len(literals))
+		for i, text := range literals {
+			found[i] = strings.Contains(content, text)
+		}
+		matched := make([]bool, len(state.NotMatches))
+		for k, expr := range state.NotMatches {
+			matched[k] = regexp.MustCompile(expr).MatchString(content)
+		}
+		fromMatches, ok := state.CheckMatches(found, matched)
+		if !ok || !reflect.DeepEqual(fromMatches, state.CheckContent(content)) {
+			t.Fatalf("content %q: CheckMatches() = %v, CheckContent() = %v", content, fromMatches, state.CheckContent(content))
+		}
+	}
+}
+
 func TestBuiltinLoadsSortedScenarios(t *testing.T) {
 	scenarios, err := Builtin()
 	if err != nil {

@@ -10,6 +10,7 @@ package auth
 import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -24,6 +25,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
 
@@ -230,12 +232,12 @@ func TestTrustBundleDiskHelpers_Write(t *testing.T) {
 // FileKeyProvider
 // ---------------------------------------------------------------------------
 
-func TestFileKeyProvider_GeneratesP256KeyAndMatchingSignedCSR(t *testing.T) {
+func TestFileKeyProvider_GeneratesMLDSA65KeyAndMatchingSignedCSR(t *testing.T) {
 	csrPEM, key, err := FileKeyProvider{}.GenerateCLIKeyAndCSR(t.Context(), "ztd-cli-test-user")
 
 	require.NoError(t, err)
 	require.NotNil(t, key)
-	assert.Equal(t, elliptic.P256(), key.Curve)
+	assert.Equal(t, pqcrypto.Parameters(), key.PublicKey().Parameters())
 	block, _ := pem.Decode([]byte(csrPEM))
 	require.NotNil(t, block)
 	assert.Equal(t, "CERTIFICATE REQUEST", block.Type)
@@ -243,9 +245,9 @@ func TestFileKeyProvider_GeneratesP256KeyAndMatchingSignedCSR(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, csr.CheckSignature(), "the CSR must be self-signed by the generated key")
 	assert.Equal(t, "ztd-cli-test-user", csr.Subject.CommonName)
-	pub, ok := csr.PublicKey.(*ecdsa.PublicKey)
+	pub, ok := csr.PublicKey.(*mldsa.PublicKey)
 	require.True(t, ok)
-	assert.True(t, key.PublicKey.Equal(pub), "the CSR commits to the returned key")
+	assert.True(t, key.PublicKey().Equal(pub), "the CSR commits to the returned key")
 
 	_, key2, err := FileKeyProvider{}.GenerateCLIKeyAndCSR(t.Context(), "ztd-cli-test-user")
 	require.NoError(t, err)
@@ -256,34 +258,34 @@ func TestFileKeyProvider_GeneratesP256KeyAndMatchingSignedCSR(t *testing.T) {
 // App enrollment helpers
 // ---------------------------------------------------------------------------
 
-func TestAppEnrollment_ParseECPrivateKeyPEM(t *testing.T) {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+func TestAppEnrollment_ParsePrivateKeyPEM(t *testing.T) {
+	key, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 
-	t.Run("round-trips SEC1 and PKCS8 encodings", func(t *testing.T) {
-		sec1, err := encodeECPrivateKeyPEM(key)
+	t.Run("round-trips ML-DSA-65 PKCS8 PEM", func(t *testing.T) {
+		pemBytes, err := pqcrypto.MarshalPrivateKeyPEM(key)
 		require.NoError(t, err)
-		parsed, err := parseECPrivateKeyPEM(sec1)
-		require.NoError(t, err)
-		assert.True(t, key.Equal(parsed))
-
-		der, err := x509.MarshalPKCS8PrivateKey(key)
-		require.NoError(t, err)
-		parsed, err = parseECPrivateKeyPEM(string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})))
+		parsed, err := pqcrypto.ParsePrivateKeyPEM(pemBytes)
 		require.NoError(t, err)
 		assert.True(t, key.Equal(parsed))
 	})
 
-	t.Run("rejects anything else", func(t *testing.T) {
-		rsaLike := string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: []byte("x")}))
-		cases := map[string]string{
-			"no PEM":              "garbage",
-			"unexpected PEM type": rsaLike,
-			"PKCS8 with bad body": string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("junk")})),
-			"SEC1 with bad body":  string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: []byte("junk")})),
+	t.Run("rejects classical ECDSA and malformed PEM", func(t *testing.T) {
+		ecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		require.NoError(t, err)
+		ecPKCS8, err := x509.MarshalPKCS8PrivateKey(ecKey)
+		require.NoError(t, err)
+		ecSEC1, err := x509.MarshalECPrivateKey(ecKey)
+		require.NoError(t, err)
+		cases := map[string][]byte{
+			"no PEM":              []byte("garbage"),
+			"ECDSA PKCS8":         pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: ecPKCS8}),
+			"ECDSA SEC1":          pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: ecSEC1}),
+			"unexpected PEM type": pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: []byte("x")}),
+			"PKCS8 with bad body": pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("junk")}),
 		}
 		for name, in := range cases {
-			got, err := parseECPrivateKeyPEM(in)
+			got, err := pqcrypto.ParsePrivateKeyPEM(in)
 			require.Errorf(t, err, "%s must be rejected", name)
 			assert.Nil(t, got)
 		}

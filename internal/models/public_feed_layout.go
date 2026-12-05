@@ -8,7 +8,7 @@
 package models
 
 import (
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 )
 
 // PublicBucketConfig names the S3-compatible bucket the public layout is
@@ -95,31 +96,35 @@ const publicFeedPointerSigningDomain = "ztd-public-feed-pointer-v1\n"
 
 // SignPublicFeedPointer returns the pointer signed with key under keyID, with
 // the public key published beside the signature.
-func SignPublicFeedPointer(pointer PublicFeedPointer, key ed25519.PrivateKey, keyID string) (PublicFeedPointer, error) {
-	if len(key) != ed25519.PrivateKeySize || keyID == "" {
+func SignPublicFeedPointer(pointer PublicFeedPointer, key *mldsa.PrivateKey, keyID string) (PublicFeedPointer, error) {
+	if _, ok := pqcrypto.IsMLDSA65PrivateKey(key); !ok || keyID == "" {
 		return PublicFeedPointer{}, constants.ErrPublicFeedPointerInvalid
 	}
 	pointer.SigningKeyID = keyID
-	pointer.SigningPublicKey = hex.EncodeToString(key.Public().(ed25519.PublicKey))
+	pointer.SigningPublicKey = pqcrypto.EncodePublicKeyHex(key.PublicKey())
 	digest, err := PublicFeedPointerSigningDigest(pointer)
 	if err != nil {
 		return PublicFeedPointer{}, err
 	}
-	pointer.Signature = hex.EncodeToString(ed25519.Sign(key, digest))
+	sigHex, err := pqcrypto.SignHex(key, digest)
+	if err != nil {
+		return PublicFeedPointer{}, err
+	}
+	pointer.Signature = sigHex
 	return pointer, nil
 }
 
 // VerifyPublicFeedPointer validates a pointer's shape and its signature under a
 // trusted key. Callers additionally decide which key to trust, as they do for
 // proof segments, so a rotated key keeps verifying through a key registry.
-func VerifyPublicFeedPointer(pointer PublicFeedPointer, key ed25519.PublicKey) error {
+func VerifyPublicFeedPointer(pointer PublicFeedPointer, key *mldsa.PublicKey) error {
 	if pointer.SchemaVersion != constants.PublicFeedPointerSchemaVersion || pointer.SourceID == "" || pointer.Revision <= 0 ||
 		!validProofHash(pointer.ReadModelSHA256) || !validProofHash(pointer.FeedChainHash) ||
 		(pointer.WithdrawalDigest != "" && !validProofHash(pointer.WithdrawalDigest)) ||
 		pointer.HighWaterSequence < 0 || pointer.HistoryFirstSequence < 0 || pointer.GeneratedAt.IsZero() || !validProofHash(pointer.SigningKeyID) {
 		return constants.ErrPublicFeedPointerInvalid
 	}
-	if len(key) != ed25519.PublicKeySize || PublicProofSigningKeyID(key) != pointer.SigningKeyID {
+	if _, ok := pqcrypto.IsMLDSA65PublicKey(key); !ok || PublicProofSigningKeyID(key) != pointer.SigningKeyID {
 		return constants.ErrPublicFeedSignatureInvalid
 	}
 	if pointer.SigningPublicKey != "" {
@@ -132,14 +137,14 @@ func VerifyPublicFeedPointer(pointer PublicFeedPointer, key ed25519.PublicKey) e
 		}
 	}
 	signature, err := hex.DecodeString(pointer.Signature)
-	if err != nil || len(key) != ed25519.PublicKeySize {
+	if err != nil {
 		return constants.ErrPublicFeedSignatureInvalid
 	}
 	digest, err := PublicFeedPointerSigningDigest(pointer)
 	if err != nil {
 		return err
 	}
-	if !ed25519.Verify(key, digest, signature) {
+	if !pqcrypto.Verify(key, digest, signature) {
 		return constants.ErrPublicFeedSignatureInvalid
 	}
 	return nil

@@ -9,8 +9,6 @@ package mcp
 
 import (
 	"bytes"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -28,6 +26,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/cli/agent"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/mcp"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
@@ -311,20 +310,21 @@ func generateTestCerts(t *testing.T) (certPath, keyPath, caPath string) {
 	t.Helper()
 	tempDir := testutil.TempDir(t)
 
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 
 	template := x509.Certificate{
-		SerialNumber: big.NewInt(1),
-		Subject:      pkix.Name{CommonName: "test"},
-		NotBefore:    time.Now(),
-		NotAfter:     time.Now().Add(time.Hour),
-		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		DNSNames:     []string{"ztd.local"},
+		SerialNumber:       big.NewInt(1),
+		Subject:            pkix.Name{CommonName: "test"},
+		NotBefore:          time.Now(),
+		NotAfter:           time.Now().Add(time.Hour),
+		KeyUsage:           x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:        []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		DNSNames:           []string{"ztd.local"},
+		SignatureAlgorithm: x509.MLDSA65,
 	}
 
-	certDER, err := x509.CreateCertificate(rand.Reader, &template, &template, &key.PublicKey, key)
+	certDER, err := x509.CreateCertificate(rand.Reader, &template, &template, key.PublicKey(), key)
 	require.NoError(t, err)
 
 	certPath = filepath.Join(tempDir, constants.TestCertFilename)
@@ -333,10 +333,8 @@ func generateTestCerts(t *testing.T) (certPath, keyPath, caPath string) {
 	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER})
 	require.NoError(t, os.WriteFile(certPath, certPEM, constants.PermFilePublic))
 
-	keyDER, err := x509.MarshalECPrivateKey(key)
+	keyPEM, err := pqcrypto.MarshalPrivateKeyPEM(key)
 	require.NoError(t, err)
-
-	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
 	require.NoError(t, os.WriteFile(keyPath, keyPEM, constants.PermFilePublic))
 
 	return certPath, keyPath, certPath

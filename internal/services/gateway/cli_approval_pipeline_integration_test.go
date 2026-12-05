@@ -11,8 +11,6 @@ package gateway_test
 
 import (
 	"bytes"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -31,6 +29,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/governance"
 	"github.com/zerotrustdata/ztd/internal/marshaler"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/mcp"
 	"github.com/zerotrustdata/ztd/internal/services/network"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
@@ -178,7 +177,7 @@ func suspendCLIApprovalMutation(t *testing.T, f *fixtures.GatewayFixture, client
 // response body.
 func approveCLISuspension(t *testing.T, f *fixtures.GatewayFixture, client *http.Client, identity *fixtures.ClientIdentity, txHash string) []byte {
 	t.Helper()
-	cliCert, err := tls.X509KeyPair([]byte(identity.CLICertificate), pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: identity.CLIPrivateKey}))
+	cliCert, err := tls.X509KeyPair([]byte(identity.CLICertificate), pem.EncodeToMemory(&pem.Block{Type: pqcrypto.PrivateKeyPEMType, Bytes: identity.CLIPrivateKey}))
 	require.NoError(t, err)
 	proof, err := governance.SignCLIApproval(txHash, &cliCert)
 	require.NoError(t, err)
@@ -337,9 +336,12 @@ func TestCLIApproval_SignedApprovalSurvivesRefreshInPlace(t *testing.T) {
 // the same user and CLI session with the new certificate and key.
 func renewCLIIdentityOverHTTPS(t *testing.T, f *fixtures.GatewayFixture, client *http.Client, identity *fixtures.ClientIdentity) *fixtures.ClientIdentity {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	csr, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "fixture-cli-renewed"}}, key)
+	csr, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{
+		Subject:            pkix.Name{CommonName: "fixture-cli-renewed"},
+		SignatureAlgorithm: x509.MLDSA65,
+	}, key)
 	require.NoError(t, err)
 	status, body := postCLIRenewal(t, f, client, string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csr})))
 	require.Equalf(t, http.StatusCreated, status, "CLI renewal: %s", body)
@@ -347,7 +349,7 @@ func renewCLIIdentityOverHTTPS(t *testing.T, f *fixtures.GatewayFixture, client 
 	require.NoError(t, json.Unmarshal(body, &renewal))
 	require.Equal(t, identity.CLISessionID, renewal.CLISessionID, "renewal keeps the CLI session")
 	require.Equal(t, identity.UserID, renewal.UserID)
-	keyDER, err := x509.MarshalECPrivateKey(key)
+	keyDER, err := pqcrypto.MarshalPrivateKeyPKCS8(key)
 	require.NoError(t, err)
 	renewed := *identity
 	renewed.CLICertificate = renewal.CLICert

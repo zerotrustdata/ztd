@@ -9,8 +9,7 @@ package client
 
 import (
 	"context"
-	"crypto/ed25519"
-	"encoding/hex"
+	"crypto/mldsa"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -20,6 +19,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/operatorcapability"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
@@ -80,13 +80,13 @@ func (c *Client) GetPlatformEnrollmentReceipts(ctx context.Context, requestID st
 	return out, nil
 }
 
-// GetTrustedSignerPublicKey fetches the Ed25519 public key for a governance
+// GetTrustedSignerPublicKey fetches the ML-DSA-65 public key for a governance
 // trusted signer by key ID from the Gateway's signer endpoint. It is used by
 // the harness to independently verify receipt and persistence attestation
 // signatures outside the Gateway relay trust boundary. Returns
 // constants.ErrTrustedSignerKeyNotFound when the gateway has no record of the
 // requested key ID.
-func (c *Client) GetTrustedSignerPublicKey(ctx context.Context, keyID string) (ed25519.PublicKey, error) {
+func (c *Client) GetTrustedSignerPublicKey(ctx context.Context, keyID string) (*mldsa.PublicKey, error) {
 	u := c.cfg.MTLSBaseURL + constants.APIPaths.GovernanceSignersByID + url.PathEscape(keyID)
 	status, body, err := c.do(ctx, c.auditorPersona(), http.MethodGet, u, nil)
 	if err != nil {
@@ -110,14 +110,11 @@ func (c *Client) GetTrustedSignerPublicKey(ctx context.Context, keyID string) (e
 	if doc.ID == "" || !doc.Enabled || doc.PublicKey == "" {
 		return nil, constants.ErrTrustedSignerKeyNotFound
 	}
-	pubBytes, err := hex.DecodeString(doc.PublicKey)
+	pub, err := pqcrypto.ParsePublicKeyHex(doc.PublicKey)
 	if err != nil {
-		return nil, fmt.Errorf("decode signer public key hex: %w", err)
+		return nil, fmt.Errorf("%w: invalid ml-dsa-65 public key: %w", constants.ErrTrustedSignerKeyNotFound, err)
 	}
-	if len(pubBytes) != ed25519.PublicKeySize {
-		return nil, fmt.Errorf("%w: invalid public key size: %d", constants.ErrTrustedSignerKeyNotFound, len(pubBytes))
-	}
-	return ed25519.PublicKey(pubBytes), nil
+	return pub, nil
 }
 
 // auditorPersona builds a persona carrying the config's CLI session and user

@@ -9,7 +9,6 @@ package storage
 
 import (
 	"context"
-	"crypto/ed25519"
 	"os"
 	"testing"
 	"time"
@@ -18,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/sqliteutil"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
@@ -35,9 +35,9 @@ func TestOpenReadOnlyOperationalEvidence_DoesNotCreateAbsentDatabase(t *testing.
 func TestReadOnlyOperationalEvidence_SnapshotReadsBoundedReceiptAndCommitmentBodies(t *testing.T) {
 	fileSvc := newTestFileSvc(t, testutil.TempDir(t))
 	dbPath := fileSvc.Resolve(constants.TestReadOnlyDatabaseFilename)
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	testVault := CreateTestVault(t, fileSvc, privKey)
+	testVault := CreateTestVault(t, fileSvc, privKey.Bytes())
 	const receiptPlaintext = `{"transactionId":"tx-1"}`
 	receiptBody, err := encryptEventsContent(testVault, eventColumnContentText, eventRowID(1), receiptPlaintext)
 	require.NoError(t, err)

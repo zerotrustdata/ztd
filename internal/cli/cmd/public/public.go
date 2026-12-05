@@ -10,8 +10,7 @@ package public
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -32,6 +31,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/assignmentaudit"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
@@ -288,11 +288,11 @@ func Cmd() *cobra.Command {
 	return cmd
 }
 
-// publicProofKeyRegistry maps a signing key ID to a pinned Ed25519 public key.
+// publicProofKeyRegistry maps a signing key ID to a pinned ML-DSA-65 public key.
 // The entry under "*", set by --public-key, verifies a segment whose key ID is
 // not otherwise registered. An empty registry means each segment is verified
 // under the key published in the log.
-type publicProofKeyRegistry map[string]ed25519.PublicKey
+type publicProofKeyRegistry map[string]*mldsa.PublicKey
 
 // publicProofChain is a verified proof segment log and the artifacts it leaves
 // active at its head.
@@ -314,11 +314,11 @@ func loadPublicProofKeyRegistry(publicKeyHex, keyRegistryPath string) (publicPro
 		return keyRegistry, nil
 	}
 	if strings.TrimSpace(publicKeyHex) != "" {
-		pubKeyBytes, err := hex.DecodeString(strings.TrimSpace(publicKeyHex))
-		if err != nil || len(pubKeyBytes) != ed25519.PublicKeySize {
-			return nil, fmt.Errorf("%w: invalid ed25519 public key hex", constants.ErrPublicFeedProofSegmentInvalid)
+		pubKey, err := pqcrypto.ParsePublicKeyHex(strings.TrimSpace(publicKeyHex))
+		if err != nil {
+			return nil, fmt.Errorf("%w: invalid ml-dsa-65 public key hex", constants.ErrPublicFeedProofSegmentInvalid)
 		}
-		keyRegistry["*"] = ed25519.PublicKey(pubKeyBytes)
+		keyRegistry["*"] = pubKey
 	}
 	if strings.TrimSpace(keyRegistryPath) != "" {
 		regData, err := os.ReadFile(keyRegistryPath)
@@ -330,11 +330,11 @@ func loadPublicProofKeyRegistry(publicKeyHex, keyRegistryPath string) (publicPro
 			return nil, fmt.Errorf("%w: decode key registry: %w", constants.ErrPublicFeedProofSegmentInvalid, err)
 		}
 		for k, hexStr := range rawMap {
-			pubKeyBytes, err := hex.DecodeString(strings.TrimSpace(hexStr))
-			if err != nil || len(pubKeyBytes) != ed25519.PublicKeySize {
-				return nil, fmt.Errorf("%w: invalid ed25519 public key for %s", constants.ErrPublicFeedProofSegmentInvalid, k)
+			pubKey, err := pqcrypto.ParsePublicKeyHex(strings.TrimSpace(hexStr))
+			if err != nil {
+				return nil, fmt.Errorf("%w: invalid ml-dsa-65 public key for %s", constants.ErrPublicFeedProofSegmentInvalid, k)
 			}
-			keyRegistry[k] = ed25519.PublicKey(pubKeyBytes)
+			keyRegistry[k] = pubKey
 		}
 	}
 	return keyRegistry, nil
@@ -371,8 +371,8 @@ func readPublicProofSegments(segmentsPath string) ([]models.PublicProofManifestS
 
 // publishedProofKeys collects signing_public_key values by signing key ID.
 // A key must hash to that segment's signing_key_id. One key ID has one key.
-func publishedProofKeys(segments []models.PublicProofManifestSegment) (map[string]ed25519.PublicKey, error) {
-	published := make(map[string]ed25519.PublicKey)
+func publishedProofKeys(segments []models.PublicProofManifestSegment) (map[string]*mldsa.PublicKey, error) {
+	published := make(map[string]*mldsa.PublicKey)
 	for _, seg := range segments {
 		if strings.TrimSpace(seg.SigningPublicKey) == "" {
 			continue
@@ -384,7 +384,7 @@ func publishedProofKeys(segments []models.PublicProofManifestSegment) (map[strin
 		if models.PublicProofSigningKeyID(key) != seg.SigningKeyID {
 			return nil, fmt.Errorf("%w: segment %d signing_public_key does not match signing_key_id", constants.ErrPublicFeedProofSegmentInvalid, seg.SegmentIndex)
 		}
-		if existing, ok := published[seg.SigningKeyID]; ok && !bytes.Equal(existing, key) {
+		if existing, ok := published[seg.SigningKeyID]; ok && !existing.Equal(key) {
 			return nil, fmt.Errorf("%w: segment %d signing_public_key conflicts with an earlier segment", constants.ErrPublicFeedProofSegmentInvalid, seg.SegmentIndex)
 		}
 		published[seg.SigningKeyID] = key
@@ -392,12 +392,12 @@ func publishedProofKeys(segments []models.PublicProofManifestSegment) (map[strin
 	return published, nil
 }
 
-// selectSegmentVerificationKey chooses the Ed25519 key for one segment. A pin
+// selectSegmentVerificationKey chooses the ML-DSA-65 key for one segment. A pin
 // overrides the published key and must equal it when the log publishes one.
 // Without a pin, a key published on any segment with the same signing_key_id
 // verifies this segment.
-func selectSegmentVerificationKey(seg models.PublicProofManifestSegment, pinned publicProofKeyRegistry, published map[string]ed25519.PublicKey) (ed25519.PublicKey, error) {
-	var pinnedKey ed25519.PublicKey
+func selectSegmentVerificationKey(seg models.PublicProofManifestSegment, pinned publicProofKeyRegistry, published map[string]*mldsa.PublicKey) (*mldsa.PublicKey, error) {
+	var pinnedKey *mldsa.PublicKey
 	hasPin := false
 	if key, ok := pinned[seg.SigningKeyID]; ok {
 		pinnedKey, hasPin = key, true
@@ -408,7 +408,7 @@ func selectSegmentVerificationKey(seg models.PublicProofManifestSegment, pinned 
 	}
 	publishedKey, hasPublished := published[seg.SigningKeyID]
 	if hasPin {
-		if hasPublished && !bytes.Equal(pinnedKey, publishedKey) {
+		if hasPublished && !pinnedKey.Equal(publishedKey) {
 			return nil, fmt.Errorf("%w: segment %d pinned key does not match signing_public_key", constants.ErrPublicFeedSignatureInvalid, seg.SegmentIndex)
 		}
 		return pinnedKey, nil
@@ -512,7 +512,7 @@ func readPublicFeedPointer(pointerPath string) (models.PublicFeedPointer, error)
 
 // publicVerifyProofCmd verifies a chained proof manifest segment log and its
 // referenced proof artifacts offline: chain root continuity from zero hash,
-// recomputed segment roots, Ed25519 signatures, withdrawal exclusions, and
+// recomputed segment roots, ML-DSA-65 signatures, withdrawal exclusions, and
 // active artifact file hashes and sizes.
 func publicVerifyProofCmd() *cobra.Command {
 	var segmentsPath string
@@ -603,7 +603,7 @@ a trusted key is supplied.`,
 	}
 	cmd.Flags().StringVar(&segmentsPath, "segments", "", "Path to the chained proof-segments.jsonl file")
 	cmd.Flags().StringVar(&artifactsPath, "artifacts", "", "Path to directory containing proof artifact files")
-	cmd.Flags().StringVar(&publicKeyHex, "public-key", "", "Optional hex Ed25519 public key. When set, signatures must verify under this key")
+	cmd.Flags().StringVar(&publicKeyHex, "public-key", "", "Optional hex ML-DSA-65 public key. When set, signatures must verify under this key")
 	cmd.Flags().StringVar(&keyRegistryPath, "key-registry", "", "Optional JSON file pinning key IDs to public key hex. When set, those keys override signing_public_key")
 	cmd.Flags().StringVar(&pointerPath, "pointer", "", "Path to signed pointer.json for pointer-rooted verification")
 	cmd.Flags().StringVar(&readModelPath, "read-model", "", "Path to the pointer's read model (decoded JSON or gzip)")
@@ -691,7 +691,7 @@ binding, then verifies database event hashes and run, assignment, and source ide
 	cmd.Flags().StringVar(&readModelPath, "read-model", "", "Path to the pointer's read model (decoded JSON or gzip)")
 	cmd.Flags().StringVar(&bundlePath, "bundle", "", "Path to the digest-bound run bundle (.jsonl.gz)")
 	cmd.Flags().StringVar(&runID, "run", "", "Run ID whose summary binds the bundle")
-	cmd.Flags().StringVar(&publicKeyHex, "public-key", "", "Trusted hex Ed25519 public key")
+	cmd.Flags().StringVar(&publicKeyHex, "public-key", "", "Trusted hex ML-DSA-65 public key")
 	cmd.Flags().StringVar(&keyRegistryPath, "key-registry", "", "Trusted JSON mapping of key IDs to hex public keys")
 	for _, name := range []string{"db", "pointer", "read-model", "bundle", "run"} {
 		_ = cmd.MarkFlagRequired(name)
@@ -736,7 +736,11 @@ func newPublicPublisherForCommand(cmd *cobra.Command, fileSvc fs.RuntimeFileServ
 	if err != nil {
 		return nil, err
 	}
-	key, err := gateway.ReadPublicSecret(ctx, fileSvc, ks, constants.PublicFeedSigningKeyPath, ed25519.PrivateKeySize, constants.ErrPublicFeedSigningKeyRequired)
+	keySeed, err := gateway.ReadPublicSecret(ctx, fileSvc, ks, constants.PublicFeedSigningKeyPath, pqcrypto.SeedSize, constants.ErrPublicFeedSigningKeyRequired)
+	if err != nil {
+		return nil, err
+	}
+	privateKey, err := pqcrypto.NewPrivateKeyFromSeed(keySeed)
 	if err != nil {
 		return nil, err
 	}
@@ -744,7 +748,7 @@ func newPublicPublisherForCommand(cmd *cobra.Command, fileSvc fs.RuntimeFileServ
 	if err != nil {
 		return nil, err
 	}
-	publisher := gateway.NewPublicPublisherService(nil, fileSvc, slog.Default(), exportConfig, ed25519.PrivateKey(key), exportConfig.SigningKeyID)
+	publisher := gateway.NewPublicPublisherService(nil, fileSvc, slog.Default(), exportConfig, privateKey, exportConfig.SigningKeyID)
 	publisher.SetIngestAuthToken(hex.EncodeToString(token))
 	return publisher, nil
 }
@@ -1007,7 +1011,7 @@ func publicKeyRotationBinding(newKeyID string) string {
 
 // readPublicKeyRotation loads pending rotation state and unseals its new
 // signing key. It returns nil state when no rotation is pending.
-func readPublicKeyRotation(ctx context.Context, fileSvc fs.RuntimeFileService, ks *keystore.Keystore) (*models.PublicKeyRotationState, ed25519.PrivateKey, error) {
+func readPublicKeyRotation(ctx context.Context, fileSvc fs.RuntimeFileService, ks *keystore.Keystore) (*models.PublicKeyRotationState, *mldsa.PrivateKey, error) {
 	exists, err := fileSvc.FileExists(ctx, constants.PublicFeedKeyRotationPath)
 	if err != nil {
 		return nil, nil, fmt.Errorf("public-feed: inspect key rotation state: %w", err)
@@ -1033,15 +1037,14 @@ func readPublicKeyRotation(ctx context.Context, fileSvc fs.RuntimeFileService, k
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: unseal new signing key: %w", constants.ErrPublicFeedKeyRotationPending, err)
 	}
-	privateKey, err := hex.DecodeString(privateKeyHex)
-	if err != nil || len(privateKey) != ed25519.PrivateKeySize || state.SourceID == "" || state.OldKeyID == "" || state.NewKeyID == "" || state.OldKeyID == state.NewKeyID {
+	privateKey, err := pqcrypto.ParsePrivateKeyHex(privateKeyHex)
+	if err != nil || state.SourceID == "" || state.OldKeyID == "" || state.NewKeyID == "" || state.OldKeyID == state.NewKeyID {
 		return nil, nil, constants.ErrPublicFeedKeyRotationPending
 	}
-	digest := sha256.Sum256(ed25519.PrivateKey(privateKey).Public().(ed25519.PublicKey))
-	if state.NewKeyID != hex.EncodeToString(digest[:]) {
+	if state.NewKeyID != pqcrypto.KeyID(privateKey.PublicKey()) {
 		return nil, nil, constants.ErrPublicFeedKeyRotationPending
 	}
-	return &state, ed25519.PrivateKey(privateKey), nil
+	return &state, privateKey, nil
 }
 
 func writePublicKeyRotation(ctx context.Context, fileSvc fs.RuntimeFileService, state models.PublicKeyRotationState) error {
@@ -1081,8 +1084,8 @@ func publicKeyRotationOutboxStatus(ctx context.Context, fileSvc fs.RuntimeFileSe
 	return false, false, nil
 }
 
-func finalizePublicKeyRotation(ctx context.Context, fileSvc fs.RuntimeFileService, ks *keystore.Keystore, exportConfig models.PublicExportConfig, rotation models.PublicKeyRotationState, newPrivateKey ed25519.PrivateKey) error {
-	if err := gateway.WritePublicSecret(ctx, fileSvc, ks, constants.PublicFeedSigningKeyPath, newPrivateKey); err != nil {
+func finalizePublicKeyRotation(ctx context.Context, fileSvc fs.RuntimeFileService, ks *keystore.Keystore, exportConfig models.PublicExportConfig, rotation models.PublicKeyRotationState, newPrivateKey *mldsa.PrivateKey) error {
+	if err := gateway.WritePublicSecret(ctx, fileSvc, ks, constants.PublicFeedSigningKeyPath, newPrivateKey.Bytes()); err != nil {
 		return fmt.Errorf("public-feed: persist rotated signing key: %w", err)
 	}
 	exportConfig.SigningKeyID = rotation.NewKeyID
@@ -1114,13 +1117,12 @@ func publicRotateKeyCmdWithConfig(configLoader publicConfigLoader, fileSvcFactor
 				return err
 			}
 			if rotation == nil {
-				publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+				privateKey, err := pqcrypto.GenerateKey()
 				if err != nil {
 					return fmt.Errorf("%w: %w", constants.ErrPublicFeedKeyGenFailed, err)
 				}
-				digest := sha256.Sum256(publicKey)
-				newKeyID := hex.EncodeToString(digest[:])
-				sealed, err := ks.Encrypt(publicKeyRotationBinding(newKeyID), hex.EncodeToString(privateKey))
+				newKeyID := pqcrypto.KeyID(privateKey.PublicKey())
+				sealed, err := ks.Encrypt(publicKeyRotationBinding(newKeyID), pqcrypto.EncodePrivateKeyHex(privateKey))
 				if err != nil {
 					return fmt.Errorf("public-feed: seal new signing key: %w", err)
 				}

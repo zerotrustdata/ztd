@@ -8,6 +8,8 @@
 package protocol_test
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"testing"
 
@@ -24,13 +26,13 @@ import (
 // those examples rather than replace them with newly signed evidence.
 func TestReceiptHistoryKeepsOriginalSignedVectors(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		body      []byte
-		signature string
+		name            string
+		body            []byte
+		signatureSHA256 string
 	}{
-		{"receipt", eventReceiptCanonicalizationVectorJSON, "01d60a4fc5d5b2f33ab0208b14efde29fb37f8e8dc5db0a99b4962c3b28676c432b887b9ce3d1d94a31a345c3d5773dd37dd1e2da5a6cb9e89e2d00a029ef603"},
-		{"staged receipt", eventReceiptStageEvidenceCanonicalizationVectorJSON, "5e940060f02f72fee66b1ac0714ad44b8c97fa8775dedcf979794870b955b1d70b063974570767f01e9fb178ed81b47b44757e070628dd3af16477dd4be72309"},
-		{"persistence", receiptPersistenceCanonicalizationVectorJSON, "8fee4aa18c1beb8fc52b7ee371ff82a727f75430c672e694cf3d4cafc0f5dfb33a4a28ba79d405c7b3a4b6c61876f0a05a90f9a197b96039fd34d47c69ba9c03"},
+		{"receipt", eventReceiptCanonicalizationVectorJSON, "f66c67b164c8d09bacbed4b28abb8bfef6cdba65e884d26195cc28d1a7561e32"},
+		{"staged receipt", eventReceiptStageEvidenceCanonicalizationVectorJSON, "880509ece8a1f8de5c9842f6e8786fd0b940592e31d17b15baf394b31180165e"},
+		{"persistence", receiptPersistenceCanonicalizationVectorJSON, "75b6d898860970339468b890972683cdbafd15d08c1216f161730163cb0476f6"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var vector struct {
@@ -42,7 +44,12 @@ func TestReceiptHistoryKeepsOriginalSignedVectors(t *testing.T) {
 				} `json:"attestation"`
 			}
 			require.NoError(t, json.Unmarshal(tc.body, &vector))
-			require.Contains(t, []string{vector.Receipt.Signature, vector.Attestation.Signature}, tc.signature)
+			sig := vector.Receipt.Signature
+			if sig == "" {
+				sig = vector.Attestation.Signature
+			}
+			sum := sha256.Sum256([]byte(sig))
+			require.Equal(t, tc.signatureSHA256, hex.EncodeToString(sum[:]))
 		})
 	}
 }

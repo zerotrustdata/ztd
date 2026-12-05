@@ -8,13 +8,13 @@
 package storage
 
 import (
-	"crypto/ed25519"
 	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/vault"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
@@ -28,14 +28,14 @@ func setupTestLedgerForDiffStat(t *testing.T) (*GitLedgerService, string) {
 	fileSvc := newTestFileSvc(t, tempDir)
 
 	// Create and unlock the vault: ledger snapshots are always encrypted
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	vHeader, _, err := vault.NewVaultHeader(privKey)
+	vHeader, _, err := vault.NewVaultHeader(privKey.Bytes())
 	require.NoError(t, err)
 	require.NoError(t, vHeader.Save(fileSvc))
 	testVault, err := vault.NewVault(&vault.VaultConfig{FileSvc: fileSvc, Logger: testutil.NewTestLogger()})
 	require.NoError(t, err)
-	require.NoError(t, testVault.Unlock(privKey))
+	require.NoError(t, testVault.Unlock(privKey.Bytes()))
 	t.Cleanup(func() { testVault.Close() })
 
 	logger := testutil.NewTestLogger()

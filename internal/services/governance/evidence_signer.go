@@ -9,37 +9,38 @@ package governance
 
 import (
 	"context"
-	"crypto/ed25519"
-	"encoding/hex"
+	"crypto/mldsa"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/storage"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
 // EvidenceSignerSource supplies public keys from an explicit verifier trust boundary.
 type EvidenceSignerSource interface {
-	GetTrustedSignerPublicKey(context.Context, string) (ed25519.PublicKey, error)
+	GetTrustedSignerPublicKey(context.Context, string) (*mldsa.PublicKey, error)
 }
 
 // PinnedSignerSource resolves only the public key supplied by the verifier's
 // trust boundary. A key ID in evidence cannot introduce a new trusted key.
 type PinnedSignerSource struct {
-	publicKey ed25519.PublicKey
+	publicKey *mldsa.PublicKey
 }
 
-func NewPinnedSignerSource(publicKey ed25519.PublicKey) *PinnedSignerSource {
-	return &PinnedSignerSource{publicKey: append(ed25519.PublicKey(nil), publicKey...)}
+func NewPinnedSignerSource(publicKey *mldsa.PublicKey) *PinnedSignerSource {
+	return &PinnedSignerSource{publicKey: publicKey}
 }
 
-func (s *PinnedSignerSource) GetTrustedSignerPublicKey(ctx context.Context, keyID string) (ed25519.PublicKey, error) {
+func (s *PinnedSignerSource) GetTrustedSignerPublicKey(ctx context.Context, keyID string) (*mldsa.PublicKey, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if s == nil || len(s.publicKey) != ed25519.PublicKeySize || keyID != hex.EncodeToString(s.publicKey) {
+	pub, ok := pqcrypto.IsMLDSA65PublicKey(s.publicKey)
+	if s == nil || !ok || keyID != pqcrypto.KeyID(pub) {
 		return nil, constants.ErrTrustedSignerKeyNotFound
 	}
-	return append(ed25519.PublicKey(nil), s.publicKey...), nil
+	return pub, nil
 }
 
 // CommitmentRowMatchesAttestation checks the SQL projection against the signed

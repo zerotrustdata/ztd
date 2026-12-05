@@ -8,8 +8,7 @@
 package report
 
 import (
-	"crypto/ed25519"
-	"crypto/rand"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
@@ -22,21 +21,22 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	compliancev1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/compliance/v1"
 )
 
-func reportSigningFixture(t *testing.T) (ed25519.PrivateKey, *compliancev1.ComplianceReportSigningKeyMetadata, *compliancev1.ComplianceReportTrustPolicy, time.Time) {
+func reportSigningFixture(t *testing.T) (*mldsa.PrivateKey, *compliancev1.ComplianceReportSigningKeyMetadata, *compliancev1.ComplianceReportTrustPolicy, time.Time) {
 	t.Helper()
-	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	privateKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	publicKey := privateKey.PublicKey()
 	createdAt := time.Unix(1_700_000_000, 0).UTC()
 	expiresAt := createdAt.Add(24 * time.Hour)
-	publicKeyDigest := sha256.Sum256(publicKey)
 	metadata := &compliancev1.ComplianceReportSigningKeyMetadata{
 		KeyId:           "report-key-1",
 		Algorithm:       constants.ComplianceReportSignatureAlgorithm,
 		Purpose:         constants.ComplianceReportSigningPurpose,
-		PublicKeySha256: hex.EncodeToString(publicKeyDigest[:]),
+		PublicKeySha256: pqcrypto.KeyID(publicKey),
 		CreatedAt:       timestamppb.New(createdAt),
 		ExpiresAt:       timestamppb.New(expiresAt),
 	}
@@ -45,7 +45,7 @@ func reportSigningFixture(t *testing.T) (ed25519.PrivateKey, *compliancev1.Compl
 		PolicyVersion: "1.0.0",
 		TrustedKeys: []*compliancev1.ComplianceReportTrustedKey{{
 			Metadata:         proto.Clone(metadata).(*compliancev1.ComplianceReportSigningKeyMetadata),
-			PublicKey:        hex.EncodeToString(publicKey),
+			PublicKey:        pqcrypto.EncodePublicKeyHex(publicKey),
 			AssessmentId:     "assessment-1",
 			AssessorIdentity: "assessor-1",
 			AssessedAt:       timestamppb.New(createdAt),
@@ -94,9 +94,15 @@ func TestNewComplianceReportSigningIdentity_RejectsKeyMetadataMismatch(t *testin
 
 func TestNewComplianceReportSigningIdentity_RejectsInvalidPrivateKey(t *testing.T) {
 	_, metadata, _, _ := reportSigningFixture(t)
-	identity, err := NewComplianceReportSigningIdentity(metadata, ed25519.PrivateKey("not-an-ed25519-private-key"))
+	identity, err := NewComplianceReportSigningIdentity(metadata, nil)
 	assert.Nil(t, identity)
-	assert.ErrorIs(t, err, constants.ErrReportSignatureFailed)
+	require.ErrorIs(t, err, constants.ErrReportSignatureFailed)
+
+	wrongParamKey, err := mldsa.GenerateKey(mldsa.MLDSA44())
+	require.NoError(t, err)
+	identity, err = NewComplianceReportSigningIdentity(metadata, wrongParamKey)
+	assert.Nil(t, identity)
+	require.ErrorIs(t, err, constants.ErrReportSignatureFailed)
 }
 
 func TestComplianceReportSigningIdentity_SignsDigestWithDedicatedIdentity(t *testing.T) {
@@ -111,7 +117,7 @@ func TestComplianceReportSigningIdentity_SignsDigestWithDedicatedIdentity(t *tes
 	assert.Equal(t, hex.EncodeToString(digest[:]), signature.SignedSha256)
 	decoded, err := hex.DecodeString(signature.Signature)
 	require.NoError(t, err)
-	assert.True(t, ed25519.Verify(privateKey.Public().(ed25519.PublicKey), digest[:], decoded))
+	assert.True(t, pqcrypto.Verify(privateKey.PublicKey(), digest[:], decoded))
 }
 
 func TestVerifyComplianceReportSignature_RequiresAssessedTrust(t *testing.T) {
@@ -172,7 +178,7 @@ func TestVerifyComplianceReportSignature_RequiresAssessedTrust(t *testing.T) {
 			return "scope-1", signedAt
 		}, want: constants.ErrReportSignatureFailed},
 		{name: "signature mutation", mutate: func(value *compliancev1.ReportSignature, _ *compliancev1.ComplianceReportTrustPolicy) (string, time.Time) {
-			value.Signature = strings.Repeat("0", ed25519.SignatureSize*2)
+			value.Signature = strings.Repeat("0", pqcrypto.SignatureSize*2)
 			return "scope-1", signedAt
 		}, want: constants.ErrReportSignatureFailed},
 	}

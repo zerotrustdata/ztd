@@ -12,7 +12,7 @@ package gateway
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
+	"crypto/mldsa"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -91,7 +91,7 @@ func signRenewalTestCLICert(t *testing.T, c *CLIRotationController, userID, sess
 	return tlsCertFromPEM(t, certPEM, key)
 }
 
-func tlsCertFromPEM(t *testing.T, certPEM string, key *ecdsa.PrivateKey) tls.Certificate {
+func tlsCertFromPEM(t *testing.T, certPEM string, key *mldsa.PrivateKey) tls.Certificate {
 	t.Helper()
 	block, _ := pem.Decode([]byte(certPEM))
 	require.NotNil(t, block)
@@ -106,7 +106,7 @@ func fingerprintOf(cert tls.Certificate) string {
 
 // renew posts a renewal for the fixture's session authenticated by presented,
 // as the auth middleware would admit it.
-func (f *renewalFixture) renew(t *testing.T, presented tls.Certificate) (*httptest.ResponseRecorder, *ecdsa.PrivateKey) {
+func (f *renewalFixture) renew(t *testing.T, presented tls.Certificate) (*httptest.ResponseRecorder, *mldsa.PrivateKey) {
 	t.Helper()
 	csrPEM, key, _ := generateTestCSR(t, "ztd-cli-renewal")
 	body, err := json.Marshal(models.CLIRotationRequest{CLICSRPEM: csrPEM})
@@ -168,7 +168,7 @@ func TestCLIRenewal_RenewsInPlaceKeepingTheSession(t *testing.T) {
 	sessionID, ok := protocol.NewWorkloadIdentity().ExtractCLISessionID(renewed.Leaf.URIs[0].String())
 	require.True(t, ok)
 	assert.Equal(t, f.sessionID, sessionID, "the renewed certificate names the same session")
-	assert.True(t, key.PublicKey.Equal(renewed.Leaf.PublicKey))
+	assert.True(t, key.PublicKey().Equal(renewed.Leaf.PublicKey))
 
 	after := f.session(t)
 	assert.True(t, after.IsActive)

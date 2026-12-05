@@ -12,6 +12,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -30,10 +31,13 @@ import (
 	"github.com/zerotrustdata/ztd/internal/buildinfo"
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/shared"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/compliance/evidence"
 	compliancereport "github.com/zerotrustdata/ztd/internal/services/compliance/report"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/keystore"
+	"github.com/zerotrustdata/ztd/internal/services/sqliteutil"
 	"github.com/zerotrustdata/ztd/internal/services/storage"
 	"github.com/zerotrustdata/ztd/internal/services/vault"
 	compliancev1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/compliance/v1"
@@ -134,7 +138,7 @@ command; it does not commit or tag.`,
 	flags.StringVar(&opts.buildIdentity, "build-identity", "", "Build identity SHA-256 digest (defaults to the binary digest)")
 	flags.StringVar(&opts.sourceRevision, "source-revision", "", "Source revision (defaults to git HEAD of --repo-root)")
 	flags.StringVar(&opts.signingMetadata, "signing-metadata", "", "Path to canonical report signing-key metadata (defaults to the runtime secrets directory; set with --signing-private-key)")
-	flags.StringVar(&opts.signingPrivateKey, "signing-private-key", "", "Path to hex-encoded Ed25519 report private key (defaults to the runtime secrets directory; set with --signing-metadata)")
+	flags.StringVar(&opts.signingPrivateKey, "signing-private-key", "", "Path to hex-encoded ML-DSA-65 report private key seed (defaults to the runtime secrets directory; set with --signing-metadata)")
 	flags.BoolVar(&opts.newKey, "new-key", false, "Generate the report-signing key at the signing key paths; refuses to overwrite")
 	flags.StringVar(&opts.assessor, "assessor", constants.ComplianceReleaseDefaultAssessor, "Assessor identity recorded in the first-party trust policies")
 	return cmd
@@ -234,7 +238,11 @@ func runReleasePrepare(ctx context.Context, deps releasePrepareDeps, opts releas
 	if inventory.ReceiptCount == 0 || inventory.CommitmentCount == 0 {
 		return fmt.Errorf("%w: assessment window %s to %s holds %d receipts and %d commitments; select a window with governed activity", constants.ErrValidationFailed, prepared.windowStart.Format(time.RFC3339Nano), prepared.windowEnd.Format(time.RFC3339Nano), inventory.ReceiptCount, inventory.CommitmentCount)
 	}
-	signerKeys, err := compliancereport.CollectOperationalSignerKeys(snapshot)
+	signerKeyIDs, err := compliancereport.CollectOperationalSignerKeys(snapshot)
+	if err != nil {
+		return err
+	}
+	signerPublicKeys, err := resolveReleaseSignerPublicKeys(ctx, fileSvc, dbPath, signerKeyIDs)
 	if err != nil {
 		return err
 	}
@@ -252,7 +260,7 @@ func runReleasePrepare(ctx context.Context, deps releasePrepareDeps, opts releas
 	}
 	evidenceTrustRequest := trust
 	evidenceTrustRequest.PolicyID = prepared.version + constants.ComplianceReleaseEvidencePolicyIDSuffix
-	evidenceTrust, err := compliancereport.BuildReleaseEvidenceTrustPolicy(evidenceTrustRequest, signerKeys)
+	evidenceTrust, err := compliancereport.BuildReleaseEvidenceTrustPolicy(evidenceTrustRequest, signerPublicKeys)
 	if err != nil {
 		return err
 	}
@@ -312,7 +320,7 @@ func runReleasePrepare(ctx context.Context, deps releasePrepareDeps, opts releas
 	if _, err := fmt.Fprint(stdout, projected); err != nil {
 		return fmt.Errorf("release-prepare: write projection paths: %w", err)
 	}
-	if _, err := fmt.Fprintf(stdout, "%s\n", releasePrepareSummary(prepared, scope, inventory, signerKeys, bundle, report)); err != nil {
+	if _, err := fmt.Fprintf(stdout, "%s\n", releasePrepareSummary(prepared, scope, inventory, signerKeyIDs, bundle, report)); err != nil {
 		return fmt.Errorf("release-prepare: write summary: %w", err)
 	}
 	if _, err := fmt.Fprintf(stderr, "note: source revision %s is the git HEAD of the release branch; uncommitted release changes are not part of the recorded revision\n", opts.sourceRevision); err != nil {
@@ -643,6 +651,64 @@ func releasePrepareSummary(prepared *releasePrepareContext, scope *compliancev1.
   work dir:     %s`,
 		prepared.version, scope.GetScopeId(), prepared.windowStart.Format(time.RFC3339Nano), prepared.windowEnd.Format(time.RFC3339Nano), inventory.ReceiptCount, inventory.CommitmentCount, len(signerKeys),
 		bundle, report.GetVerifierId(), report.GetVerifierVersion(), report.GetValid(), len(report.GetFailures()), report.GetReproducedChecksumRoot(), prepared.workDir)
+}
+
+// resolveReleaseSignerPublicKeys resolves each observed signer key ID to its
+// lowercase hex ML-DSA-65 public key from the runtime's exported PKI public
+// keys and enrolled operator records. Any unresolved key fails closed.
+func resolveReleaseSignerPublicKeys(ctx context.Context, fileSvc fs.RuntimeFileService, dbPath string, keyIDs []string) ([]string, error) {
+	byID := make(map[string]string)
+	register := func(pubHex string) {
+		pubHex = strings.TrimSpace(strings.ToLower(pubHex))
+		pub, err := pqcrypto.ParsePublicKeyHex(pubHex)
+		if err != nil {
+			return
+		}
+		byID[pqcrypto.KeyID(pub)] = pqcrypto.EncodePublicKeyHex(pub)
+	}
+	if fileSvc != nil {
+		for _, filename := range []string{constants.ActuatorPubJSONFilename, constants.AuditorPubJSONFilename} {
+			raw, err := fileSvc.ReadFile(ctx, filepath.Join(constants.PkiDirname, filename))
+			if err != nil {
+				continue
+			}
+			var exported models.ActuatorPublicKeyExport
+			if err := json.Unmarshal(raw, &exported); err == nil {
+				register(exported.PublicKey)
+			}
+		}
+	}
+	if dbPath != "" {
+		if db, err := sqliteutil.OpenReadOnlyDB(sqliteutil.DBConfig{Path: dbPath}, slog.Default()); err == nil {
+			defer db.Close()
+			if rows, qErr := db.QueryWithRetry(ctx, "SELECT data FROM documents WHERE collection = ?", constants.CollectionOperators); qErr == nil {
+				defer rows.Close()
+				for rows.Next() {
+					var raw string
+					if scanErr := rows.Scan(&raw); scanErr != nil {
+						continue
+					}
+					var doc struct {
+						ActuatorPublicKey string `json:"actuator_public_key"`
+						AuditorPublicKey  string `json:"auditor_public_key"`
+					}
+					if err := json.Unmarshal([]byte(raw), &doc); err == nil {
+						register(doc.ActuatorPublicKey)
+						register(doc.AuditorPublicKey)
+					}
+				}
+			}
+		}
+	}
+	out := make([]string, 0, len(keyIDs))
+	for _, id := range keyIDs {
+		pubHex, ok := byID[id]
+		if !ok {
+			return nil, fmt.Errorf("%w: source signer key %q not found in runtime public keys or operator bindings", constants.ErrEvidenceTrustNotAssessed, id)
+		}
+		out = append(out, pubHex)
+	}
+	return out, nil
 }
 
 // defaultBinaryDigest hashes the executable running this command, the native

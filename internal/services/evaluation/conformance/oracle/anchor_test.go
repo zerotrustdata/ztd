@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/conformance/oracle/oracletest"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/testutil"
@@ -49,9 +50,9 @@ func exportJSON(algorithm, keyID, publicKeyHex string) string {
 
 func TestLoadAnchor(t *testing.T) {
 	signer := oracletest.NewSigner(t)
-	pubHex := hex.EncodeToString(signer.Pub)
-	shortHex := hex.EncodeToString(signer.Pub[:31])
-	otherKey := hex.EncodeToString(oracletest.NewSigner(t).Pub)
+	pubHex := pqcrypto.EncodePublicKeyHex(signer.Pub)
+	shortHex := hex.EncodeToString(signer.Pub.Bytes()[:pqcrypto.PublicKeySize-1])
+	otherKeyID := oracletest.NewSigner(t).KeyID
 
 	tests := []struct {
 		name    string
@@ -59,14 +60,15 @@ func TestLoadAnchor(t *testing.T) {
 		missing bool
 		want    error
 	}{
-		{name: "valid export pins key and file digest", body: exportJSON("ed25519", signer.KeyID, pubHex)},
+		{name: "valid export pins key and file digest", body: exportJSON(pqcrypto.AlgorithmName, signer.KeyID, pubHex)},
 		{name: "missing file", missing: true, want: constants.ErrConformanceAnchorMissing},
-		{name: "key id is not hex of public key", body: exportJSON("ed25519", otherKey, pubHex), want: constants.ErrConformanceAnchorInvalid},
-		{name: "wrong algorithm", body: exportJSON("rsa", signer.KeyID, pubHex), want: constants.ErrConformanceAnchorInvalid},
-		{name: "short key", body: exportJSON("ed25519", shortHex, shortHex), want: constants.ErrConformanceAnchorInvalid},
-		{name: "uppercase key hex", body: exportJSON("ed25519", signer.KeyID, toUpperHex(signer.Pub)), want: constants.ErrConformanceAnchorInvalid},
-		{name: "unknown JSON field", body: `{"key_id":"` + signer.KeyID + `","public_key":"` + pubHex + `","algorithm":"ed25519","extra":1}`, want: constants.ErrConformanceAnchorInvalid},
-		{name: "trailing data after the export", body: exportJSON("ed25519", signer.KeyID, pubHex) + `{}`, want: constants.ErrConformanceAnchorInvalid},
+		{name: "key id is not sha256 of public key", body: exportJSON(pqcrypto.AlgorithmName, otherKeyID, pubHex), want: constants.ErrConformanceAnchorInvalid},
+		{name: "wrong algorithm rsa", body: exportJSON("rsa", signer.KeyID, pubHex), want: constants.ErrConformanceAnchorInvalid},
+		{name: "wrong algorithm ed25519", body: exportJSON("ed25519", signer.KeyID, pubHex), want: constants.ErrConformanceAnchorInvalid},
+		{name: "short key", body: exportJSON(pqcrypto.AlgorithmName, shortHex, shortHex), want: constants.ErrConformanceAnchorInvalid},
+		{name: "uppercase key hex", body: exportJSON(pqcrypto.AlgorithmName, signer.KeyID, toUpperHex(signer.Pub.Bytes())), want: constants.ErrConformanceAnchorInvalid},
+		{name: "unknown JSON field", body: `{"key_id":"` + signer.KeyID + `","public_key":"` + pubHex + `","algorithm":"` + pqcrypto.AlgorithmName + `","extra":1}`, want: constants.ErrConformanceAnchorInvalid},
+		{name: "trailing data after the export", body: exportJSON(pqcrypto.AlgorithmName, signer.KeyID, pubHex) + `{}`, want: constants.ErrConformanceAnchorInvalid},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -103,7 +105,7 @@ func toUpperHex(key []byte) string {
 func boundDocument(signer oracletest.Signer) *operatorv1.OperatorDocument {
 	return &operatorv1.OperatorDocument{
 		Id:                "op-1",
-		ActuatorPublicKey: hex.EncodeToString(signer.Pub),
+		ActuatorPublicKey: pqcrypto.EncodePublicKeyHex(signer.Pub),
 		ActuatorKeyId:     signer.KeyID,
 	}
 }
@@ -118,8 +120,8 @@ func TestBoundAnchor(t *testing.T) {
 	mismatchedKeyID := boundDocument(signer)
 	mismatchedKeyID.ActuatorKeyId = otherSigner.KeyID
 	shortKey := boundDocument(signer)
-	shortKey.ActuatorPublicKey = hex.EncodeToString(signer.Pub[:31])
-	shortKey.ActuatorKeyId = hex.EncodeToString(signer.Pub[:31])
+	shortKey.ActuatorPublicKey = hex.EncodeToString(signer.Pub.Bytes()[:pqcrypto.PublicKeySize-1])
+	shortKey.ActuatorKeyId = hex.EncodeToString(signer.Pub.Bytes()[:31])
 	emptyOperator := boundDocument(signer)
 	emptyOperator.Id = ""
 
@@ -130,7 +132,7 @@ func TestBoundAnchor(t *testing.T) {
 	}{
 		{name: "valid document", doc: valid},
 		{name: "empty key", doc: emptyKey, want: constants.ErrConformanceAnchorInvalid},
-		{name: "key id is not hex of public key", doc: mismatchedKeyID, want: constants.ErrConformanceAnchorInvalid},
+		{name: "key id is not sha256 of public key", doc: mismatchedKeyID, want: constants.ErrConformanceAnchorInvalid},
 		{name: "short key", doc: shortKey, want: constants.ErrConformanceAnchorInvalid},
 		{name: "empty operator id", doc: emptyOperator, want: constants.ErrConformanceAnchorInvalid},
 		{name: "nil document", doc: nil, want: constants.ErrConformanceAnchorInvalid},
@@ -145,7 +147,7 @@ func TestBoundAnchor(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, "op-1", anchor.GetRuntimeId())
 			assert.Equal(t, signer.KeyID, anchor.GetKeyId())
-			assert.Equal(t, hex.EncodeToString(signer.Pub), anchor.GetPublicKeyHex())
+			assert.Equal(t, pqcrypto.EncodePublicKeyHex(signer.Pub), anchor.GetPublicKeyHex())
 			assert.Empty(t, anchor.GetExportSha256())
 		})
 	}
@@ -154,10 +156,10 @@ func TestBoundAnchor(t *testing.T) {
 func TestCheckedBoundAnchor(t *testing.T) {
 	signer := oracletest.NewSigner(t)
 	other := oracletest.NewSigner(t)
-	pubHex := hex.EncodeToString(signer.Pub)
-	otherHex := hex.EncodeToString(other.Pub)
+	pubHex := pqcrypto.EncodePublicKeyHex(signer.Pub)
+	otherHex := pqcrypto.EncodePublicKeyHex(other.Pub)
 	shortBound := signer.Anchor("op-1")
-	shortBound.PublicKeyHex = hex.EncodeToString(signer.Pub[:31])
+	shortBound.PublicKeyHex = hex.EncodeToString(signer.Pub.Bytes()[:pqcrypto.PublicKeySize-1])
 
 	tests := []struct {
 		name      string
@@ -169,13 +171,13 @@ func TestCheckedBoundAnchor(t *testing.T) {
 		// names are the key ids a mismatch error must name, so an operator can tell which key the export carries.
 		names []string
 	}{
-		{name: "export equals bound pins the bound key with the export digest", runtimeID: "op-1", bound: signer.Anchor("op-1"), body: exportJSON("ed25519", signer.KeyID, pubHex)},
-		{name: "export names a different key", runtimeID: "op-1", bound: signer.Anchor("op-1"), body: exportJSON("ed25519", other.KeyID, otherHex), want: constants.ErrConformanceAnchorInvalid, names: []string{other.KeyID, signer.KeyID}},
-		{name: "export key id is not hex of its public key", runtimeID: "op-1", bound: signer.Anchor("op-1"), body: exportJSON("ed25519", other.KeyID, pubHex), want: constants.ErrConformanceAnchorInvalid},
+		{name: "export equals bound pins the bound key with the export digest", runtimeID: "op-1", bound: signer.Anchor("op-1"), body: exportJSON(pqcrypto.AlgorithmName, signer.KeyID, pubHex)},
+		{name: "export names a different key", runtimeID: "op-1", bound: signer.Anchor("op-1"), body: exportJSON(pqcrypto.AlgorithmName, other.KeyID, otherHex), want: constants.ErrConformanceAnchorInvalid, names: []string{other.KeyID, signer.KeyID}},
+		{name: "export key id is not sha256 of its public key", runtimeID: "op-1", bound: signer.Anchor("op-1"), body: exportJSON(pqcrypto.AlgorithmName, other.KeyID, pubHex), want: constants.ErrConformanceAnchorInvalid},
 		{name: "export missing", runtimeID: "op-1", bound: signer.Anchor("op-1"), missing: true, want: constants.ErrConformanceAnchorMissing},
-		{name: "bound anchor names another runtime", runtimeID: "op-1", bound: signer.Anchor("op-2"), body: exportJSON("ed25519", signer.KeyID, pubHex), want: constants.ErrConformanceAnchorInvalid},
-		{name: "bound anchor absent", runtimeID: "op-1", bound: nil, body: exportJSON("ed25519", signer.KeyID, pubHex), want: constants.ErrConformanceAnchorInvalid},
-		{name: "bound key is not a full ed25519 key", runtimeID: "op-1", bound: shortBound, body: exportJSON("ed25519", signer.KeyID, pubHex), want: constants.ErrConformanceAnchorInvalid},
+		{name: "bound anchor names another runtime", runtimeID: "op-1", bound: signer.Anchor("op-2"), body: exportJSON(pqcrypto.AlgorithmName, signer.KeyID, pubHex), want: constants.ErrConformanceAnchorInvalid},
+		{name: "bound anchor absent", runtimeID: "op-1", bound: nil, body: exportJSON(pqcrypto.AlgorithmName, signer.KeyID, pubHex), want: constants.ErrConformanceAnchorInvalid},
+		{name: "bound key is not a full ml-dsa-65 key", runtimeID: "op-1", bound: shortBound, body: exportJSON(pqcrypto.AlgorithmName, signer.KeyID, pubHex), want: constants.ErrConformanceAnchorInvalid},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -208,7 +210,7 @@ func TestNewAnchorSet(t *testing.T) {
 	other := oracletest.NewSigner(t)
 
 	tampered := signer.Anchor("op-1")
-	tampered.PublicKeyHex = hex.EncodeToString(other.Pub)
+	tampered.PublicKeyHex = pqcrypto.EncodePublicKeyHex(other.Pub)
 
 	tests := []struct {
 		name    string

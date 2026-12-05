@@ -11,13 +11,13 @@ package governance
 
 import (
 	"context"
-	"crypto/ed25519"
-	"encoding/hex"
+	"crypto/mldsa"
 	"testing"
 	"time"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	govtypes "github.com/zerotrustdata/ztd/internal/governance"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/governance/governancetest"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 	commonv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/common/v1"
@@ -33,15 +33,16 @@ import (
 // and can be executed by the Actuator with a signed receipt.
 func TestEvalAnswerVerification(t *testing.T) {
 	// Generate test key
-	pubKey, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err, "failed to generate signer")
+	pubKey := privKey.PublicKey()
 
 	// Create verifier with EVAL_ANSWER in known action types
 	verifier := NewL4Warden(
 		nil,
 		testutil.NewStatefulMockReplayStore(),
 		testutil.NewMockStateRootProvider("test-state-root-v1"),
-		&FailClosedSignerStore{Signers: map[string]ed25519.PublicKey{"test-key-id": pubKey}},
+		&FailClosedSignerStore{Signers: map[string]*mldsa.PublicKey{"test-key-id": pubKey}},
 		&NoopConsensusPolicyStore{}, // consensus policy store not used in tests
 		nil,                         // L3 verifier not needed for EVAL_ANSWER (non-mutation)
 		NewL1Doctrine(),
@@ -89,13 +90,15 @@ func TestEvalAnswerVerification(t *testing.T) {
 	envelope.TransactionHash = computedHash
 
 	// Add L2 governance signature
+	l2Sig, err := pqcrypto.SignHex(privKey, L2VotePayload(computedHash, true))
+	require.NoError(t, err, "failed to sign L2 vote")
 	envelope.Governance = &commonv1.GovernanceMetadata{
 		L2: &commonv1.L2Metadata{
 			ConsensusSetId: "test-consensus",
 			Votes: []*commonv1.L2Vote{
 				{
 					SignerKeyId:        "test-key-id",
-					ConsensusSignature: hex.EncodeToString(ed25519.Sign(privKey, L2VotePayload(computedHash, true))),
+					ConsensusSignature: l2Sig,
 					Decision:           true,
 				},
 			},

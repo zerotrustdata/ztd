@@ -11,9 +11,7 @@ package gateway
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/ed25519"
-	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -33,6 +31,7 @@ import (
 	approvals "github.com/zerotrustdata/ztd/internal/governance"
 	"github.com/zerotrustdata/ztd/internal/marshaler"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	govsvc "github.com/zerotrustdata/ztd/internal/services/governance"
 	"github.com/zerotrustdata/ztd/internal/services/governance/consensustest"
@@ -166,13 +165,10 @@ func runOutboundHumanDecisions(t *testing.T, posture constants.Posture, mechanis
 			}
 			workDir := testutil.OperatorDir(t)
 			target := seedOperatorTarget(t, infra, workDir)
-			var publicKey ed25519.PublicKey
+			var publicKey *mldsa.PublicKey
 			var backend *boundaryInferenceBackend
 			if isInference {
-				var keyID string
-				backend, keyID = startInferenceOperator(t, infra, infra.StateRootSvc, operatorID, sessionID)
-				publicKey, err = hex.DecodeString(keyID)
-				require.NoError(t, err)
+				backend, publicKey = startInferenceOperator(t, infra, infra.StateRootSvc, operatorID, sessionID)
 			} else {
 				publicKey = startFileEditOperatorWithGovernance(t, infra, operatorID, sessionID, workDir, notary, operatorPolicies)
 			}
@@ -270,7 +266,7 @@ func runOutboundHumanDecisions(t *testing.T, posture constants.Posture, mechanis
 					require.True(t, vote.GetDecision())
 					signature, err := hex.DecodeString(vote.GetConsensusSignature())
 					require.NoError(t, err)
-					require.True(t, ed25519.Verify(member.PrivateKey.Public().(ed25519.PublicKey), govsvc.L2VotePayload(suspended.TransactionHash, true), signature))
+					require.True(t, pqcrypto.Verify(member.PrivateKey.PublicKey(), govsvc.L2VotePayload(suspended.TransactionHash, true), signature))
 					voted[vote.GetSignerKeyId()] = struct{}{}
 				}
 				require.Len(t, voted, 2, "a 2-of-3 quorum needs two distinct signers")
@@ -290,15 +286,15 @@ func runOutboundHumanDecisions(t *testing.T, posture constants.Posture, mechanis
 					assertion := passkey.Assert(t, "localhost", []byte(suspended.TransactionHash))
 					proof = &commonv1.L3Proof{CredentialId: assertion.ID, ClientDataJson: assertion.ClientDataJSON, AuthenticatorData: assertion.AuthenticatorData, Signature: assertion.Signature}
 				} else {
-					key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+					key, err := pqcrypto.GenerateKey()
 					require.NoError(t, err)
-					csr, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{}, key)
+					csr, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{SignatureAlgorithm: x509.MLDSA65}, key)
 					require.NoError(t, err)
 					certPEM, chainPEM, err := infra.PKI.SignCSR(string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csr})), constants.LeafTypeCLI, "org", operatorID, userID, cliSessionID, "")
 					require.NoError(t, err)
-					keyDER, err := x509.MarshalECPrivateKey(key)
+					keyPEM, err := pqcrypto.MarshalPrivateKeyPEM(key)
 					require.NoError(t, err)
-					certificate, err := tls.X509KeyPair([]byte(certPEM+chainPEM), pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}))
+					certificate, err := tls.X509KeyPair([]byte(certPEM+chainPEM), keyPEM)
 					require.NoError(t, err)
 					leaf, err := x509.ParseCertificate(certificate.Certificate[0])
 					require.NoError(t, err)

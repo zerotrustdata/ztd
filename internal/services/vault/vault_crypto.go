@@ -92,7 +92,7 @@ func GenerateNonce() ([]byte, error) {
 // KeyFingerprint returns the first KeyFingerprintSize bytes of a SHA-256 hash
 // of the key combined with a domain-separation pepper. Fingerprints are
 // identifiers for key comparison, not secrets — the key material itself
-// (256-bit ed25519) provides the entropy, so a fast hash is appropriate.
+// (256-bit random key) provides the entropy, so a fast hash is appropriate.
 func KeyFingerprint(key []byte) []byte {
 	h := sha256.New()
 	h.Write([]byte(KeyFingerprintPepper))

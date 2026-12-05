@@ -372,10 +372,11 @@ func TestGovernanceEnvelope_FailedExecution_StillReturns200(t *testing.T) {
 		Signature:     "cafef00d",
 		SignerKeyId:   "Actuator-key-id",
 	}
-	// Actuator returns (receipt, execErr) when a handler fails. ProcessEnvelope
-	// propagates that pair. The HTTP layer treats a non-nil receipt as
-	// authoritative - execErr alone is not 5xx territory.
-	proc := &fakeEnvelopeProcessor{receipt: receipt, err: nil}
+	// The Actuator returns the committed FAILED receipt and the handler error
+	// that carries it; ProcessEnvelope propagates that pair. The signed receipt
+	// is the outcome - the handler error is not a refusal.
+	handlerErr := fmt.Errorf("native tool read_file: %w", constants.ErrInternal)
+	proc := &fakeEnvelopeProcessor{receipt: receipt, err: governance.WithFailedReceipt(receipt, handlerErr)}
 	h := newGovernanceEnvelopeHandler(t, proc)
 
 	req := operatorPeerRequest(t, operatorEnvelope(t, "tx-fail"))

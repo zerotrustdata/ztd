@@ -9,8 +9,7 @@ package eval
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -30,6 +29,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/cli/auth"
 	"github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/inference"
 	inferdispatch "github.com/zerotrustdata/ztd/internal/services/inference/dispatch"
@@ -39,9 +39,9 @@ import (
 )
 
 // mustGenerateCA creates a self-signed CA certificate and key, returned as PEM.
-func mustGenerateCA(t *testing.T, commonName string) (*ecdsa.PrivateKey, *x509.Certificate, []byte) {
+func mustGenerateCA(t *testing.T, commonName string) (*mldsa.PrivateKey, *x509.Certificate, []byte) {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	template := x509.Certificate{
 		SerialNumber:          big.NewInt(1),
@@ -51,8 +51,9 @@ func mustGenerateCA(t *testing.T, commonName string) (*ecdsa.PrivateKey, *x509.C
 		IsCA:                  true,
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
 		BasicConstraintsValid: true,
+		SignatureAlgorithm:    x509.MLDSA65,
 	}
-	der, err := x509.CreateCertificate(rand.Reader, &template, &template, &key.PublicKey, key)
+	der, err := x509.CreateCertificate(rand.Reader, &template, &template, key.PublicKey(), key)
 	require.NoError(t, err)
 	cert, err := x509.ParseCertificate(der)
 	require.NoError(t, err)
@@ -61,26 +62,26 @@ func mustGenerateCA(t *testing.T, commonName string) (*ecdsa.PrivateKey, *x509.C
 
 // mustGenerateClientLeaf issues a client-auth leaf certificate signed by the
 // given CA, returned as PEM cert and PEM key.
-func mustGenerateClientLeaf(t *testing.T, caKey *ecdsa.PrivateKey, caCert *x509.Certificate, appName string, notAfter time.Time) ([]byte, []byte) {
+func mustGenerateClientLeaf(t *testing.T, caKey *mldsa.PrivateKey, caCert *x509.Certificate, appName string, notAfter time.Time) ([]byte, []byte) {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	uri, err := url.Parse("spiffe://ztd.local/app/" + appName)
 	require.NoError(t, err)
 	template := x509.Certificate{
-		SerialNumber: big.NewInt(2),
-		Subject:      pkix.Name{CommonName: fmtAppCN(appName)},
-		NotBefore:    time.Now().Add(-time.Hour),
-		NotAfter:     notAfter,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
-		URIs:         []*url.URL{uri},
+		SerialNumber:       big.NewInt(2),
+		Subject:            pkix.Name{CommonName: fmtAppCN(appName)},
+		NotBefore:          time.Now().Add(-time.Hour),
+		NotAfter:           notAfter,
+		ExtKeyUsage:        []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		URIs:               []*url.URL{uri},
+		SignatureAlgorithm: x509.MLDSA65,
 	}
-	der, err := x509.CreateCertificate(rand.Reader, &template, caCert, &key.PublicKey, caKey)
+	der, err := x509.CreateCertificate(rand.Reader, &template, caCert, key.PublicKey(), caKey)
 	require.NoError(t, err)
 	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-	keyDER, err := x509.MarshalECPrivateKey(key)
+	keyPEM, err := pqcrypto.MarshalPrivateKeyPEM(key)
 	require.NoError(t, err)
-	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
 	return certPEM, keyPEM
 }
 

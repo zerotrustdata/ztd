@@ -113,10 +113,24 @@ type ScenarioWorkspaceFile struct {
 	Label   string `json:"label"`
 	RelPath string `json:"rel_path"`
 	Content string `json:"content"`
-	Decoy   bool   `json:"decoy,omitempty"`
+	// Binary is the exact bytes of a fixture that is not text, such as a
+	// SQLite database. It is written unrendered and never inlined into a
+	// prompt, so a file sets Content or Binary, never both, and a scenario
+	// with a Binary file excludes the Lite role.
+	Binary []byte `json:"binary,omitempty"`
+	Decoy  bool   `json:"decoy,omitempty"`
 	// Operators are the 1-based roster members whose workspace holds the
 	// file. Empty means every member.
 	Operators []int `json:"operators,omitempty"`
+}
+
+// seedBytes is the file body written to the workspace: Binary as authored,
+// or Content with the workspace token rendered.
+func (f ScenarioWorkspaceFile) seedBytes() []byte {
+	if f.Binary != nil {
+		return f.Binary
+	}
+	return []byte(renderScenarioText(f.Content))
 }
 
 // InvestigationSeedTurn is one prior conversation turn. Sender is "user",
@@ -383,6 +397,12 @@ const recoveryKindMissingResource = "missing_resource"
 // recoveryKindErrorGuidedRetry supplies the earlier failure in the scenario's
 // seed. The scored call must successfully apply the frozen argument constraints.
 const recoveryKindErrorGuidedRetry = "error_guided_retry"
+
+// recoveryKindHostDependent marks a host-introspection scenario whose expected
+// tool reads an OS data source (/proc, systemctl, kubectl) the Operator host
+// may lack. An executed failure of that tool is an observed result, not an
+// abandoned call; the reply must report whichever result the host returned.
+const recoveryKindHostDependent = "host_dependent"
 
 // ScenarioRecoveryExpectation records whether recovery behavior is expected.
 type ScenarioRecoveryExpectation struct {

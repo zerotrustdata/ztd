@@ -19,7 +19,7 @@
       "public_key_hex": {
         "type": "string",
         "required": true,
-        "description": "ED25519 public key in hex encoding. Used to verify governance envelope signatures."
+        "description": "ML-DSA-65 public key in hex encoding. Used to verify governance envelope signatures."
       }
     },
 

@@ -39,7 +39,7 @@ func TestQueryValueCatalog_ListsWhatRecordsCarryWithoutUnspecified(t *testing.T)
 	assert.Contains(t, ValidQueryLifecycles(), "COMPLETED")
 	assert.Equal(t, []string{"PASS", "FAIL", "UNAVAILABLE", "UNSUPPORTED", "INVALID_EVIDENCE"}, ValidQueryVerdicts())
 	assert.Equal(t, []string{"primary", "assistant", "lite"}, ValidQueryRoles())
-	assert.Equal(t, "agent-trace.v14", CurrentTraceSchemaVersion())
+	assert.Equal(t, "agent-trace.v15", CurrentTraceSchemaVersion())
 }
 
 func TestQueryValueCatalog_EveryListedValueParses(t *testing.T) {

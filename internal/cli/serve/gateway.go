@@ -9,7 +9,6 @@ package serve
 
 import (
 	"context"
-	"crypto/ed25519"
 	"fmt"
 	"os"
 	"os/signal"
@@ -251,7 +250,7 @@ func RunGateway(cfg GatewayConfig, vi VersionInfo) error {
 		return fmt.Errorf("gateway: load actuator signing key: %w", err)
 	}
 
-	actuatorPub := actuatorPriv.Public().(ed25519.PublicKey)
+	actuatorPub := actuatorPriv.PublicKey()
 	logger.Info("Exporting Actuator public key", "pki_dir", cfg.PKIDir, "key_id", actuatorKeyID)
 	if err := govsvc.ExportActuatorPublicKey(fileSvc, actuatorPub, actuatorKeyID, logger); err != nil {
 		return fmt.Errorf("gateway: export actuator public key: %w", err)
@@ -260,7 +259,7 @@ func RunGateway(cfg GatewayConfig, vi VersionInfo) error {
 	if err != nil {
 		return fmt.Errorf("gateway: load auditor signing key: %w", err)
 	}
-	if err := govsvc.ExportAuditorPublicKey(fileSvc, auditorPriv.Public().(ed25519.PublicKey), auditorKeyID, logger); err != nil {
+	if err := govsvc.ExportAuditorPublicKey(fileSvc, auditorPriv.PublicKey(), auditorKeyID, logger); err != nil {
 		return fmt.Errorf("gateway: export auditor public key: %w", err)
 	}
 

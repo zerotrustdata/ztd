@@ -8,7 +8,7 @@
 package auth
 
 import (
-	"crypto/ecdsa"
+	"crypto/mldsa"
 	"crypto/x509"
 	"time"
 
@@ -178,7 +178,7 @@ type EnrollmentArtifacts struct {
 	// CLIKey is the CLI private key. The coordinator owns this in-memory
 	// only for the duration of staging; it is never logged. Nil for remote
 	// operator enrollment where the CLI key was generated elsewhere.
-	CLIKey *ecdsa.PrivateKey
+	CLIKey *mldsa.PrivateKey
 
 	// TrustBundlePEM is the full gateway runtime trust bundle PEM. Used by
 	// CredentialStore to refresh the local runtime bundle and by

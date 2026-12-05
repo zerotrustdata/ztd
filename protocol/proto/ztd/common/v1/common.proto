@@ -41,7 +41,7 @@ message L1Metadata {
 // Consensus (L2) Governance: a vote from a single L2 consensus member.
 message L2Vote {
   string signer_key_id       = 1; // member appID == TrustedSigner.ID
-  string consensus_signature = 2; // ed25519 over "<transaction_hash>|<decision>"
+  string consensus_signature = 2; // ML-DSA-65 over "<transaction_hash>|<decision>"
   bool   decision            = 3; // member's safe (true) / unsafe (false) vote
 }
 
@@ -68,7 +68,7 @@ message L3Proof {
   string credential_id = 4 [json_name = "credentialId"];
   // CLI/mTLS: SHA-256 fingerprint of the CLI certificate used for authentication
   string mtls_cert_fingerprint = 5 [json_name = "mtlsCertFingerprint"];
-  // CLI approval: ECDSA P-256 signature over the domain-separated transaction hash
+  // CLI approval: ML-DSA-65 signature over the domain-separated transaction hash
   string cli_signature = 6 [json_name = "cliSignature"];
   // CLI approval: DER-encoded enrolled CLI leaf certificate (not a trust chain)
   bytes cli_certificate_der = 7 [json_name = "cliCertificateDer"];
@@ -190,9 +190,9 @@ message PlatformEnrollmentFingerprints {
   string app = 1;
   string operator = 2;
   string cli = 3;
-  // SHA-256 of the optional raw Ed25519 application signing public key.
+  // SHA-256 of the optional raw ML-DSA-65 application signing public key.
   string signing_key = 4;
-  // SHA-256 of the Operator's Ed25519 Auditor public key.
+  // SHA-256 of the Operator's ML-DSA-65 Auditor public key.
   string auditor_key = 5;
 }
 

@@ -12,6 +12,8 @@ import (
 	"fmt"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/zerotrustdata/ztd/internal/constants"
 )
 
 // handleAuditKey applies movement and read-only actions on the Audit view.
@@ -40,7 +42,7 @@ func (m Model) handleAuditKey(key string) (tea.Model, tea.Cmd) {
 			return m.applyLedgerMsg(LedgerMsg{Level: LevelWarn, Message: "Not connected to a Gateway"}), nil
 		}
 		gw := m.gw
-		return m, withTimeout(func(ctx context.Context) AuditVerifyMsg {
+		return m, withDeadline(constants.AuditChainVerifyTimeout, func(ctx context.Context) AuditVerifyMsg {
 			return gw.verifyAudit(ctx, 0)
 		})
 	}

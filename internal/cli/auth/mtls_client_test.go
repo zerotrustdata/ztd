@@ -9,8 +9,6 @@ package auth
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -25,6 +23,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 )
 
 func TestBuildMTLSClient_MissingCertFile(t *testing.T) {
@@ -54,21 +53,21 @@ func TestBuildMTLSClient_InvalidCertPair(t *testing.T) {
 func TestBuildMTLSClient_MissingTrustBundle(t *testing.T) {
 	fileSvc, cfg := newAuthTestEnv(t)
 
-	privKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 
 	template := x509.Certificate{
-		SerialNumber: big.NewInt(1),
-		Subject:      pkix.Name{CommonName: "test"},
-		NotBefore:    time.Now(),
-		NotAfter:     time.Now().Add(time.Hour),
+		SerialNumber:       big.NewInt(1),
+		Subject:            pkix.Name{CommonName: "test"},
+		NotBefore:          time.Now(),
+		NotAfter:           time.Now().Add(time.Hour),
+		SignatureAlgorithm: x509.MLDSA65,
 	}
-	certDER, err := x509.CreateCertificate(rand.Reader, &template, &template, &privKey.PublicKey, privKey)
+	certDER, err := x509.CreateCertificate(rand.Reader, &template, &template, privKey.PublicKey(), privKey)
 	require.NoError(t, err)
 	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER})
-	keyDER, err := x509.MarshalECPrivateKey(privKey)
+	keyPEM, err := pqcrypto.MarshalPrivateKeyPEM(privKey)
 	require.NoError(t, err)
-	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
 
 	certRel, err := fileSvc.RelFromAbs(cfg.CLICertFile())
 	require.NoError(t, err)
@@ -84,21 +83,21 @@ func TestBuildMTLSClient_MissingTrustBundle(t *testing.T) {
 func TestBuildMTLSClient_InvalidTrustBundle(t *testing.T) {
 	fileSvc, cfg := newAuthTestEnv(t)
 
-	privKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 
 	template := x509.Certificate{
-		SerialNumber: big.NewInt(1),
-		Subject:      pkix.Name{CommonName: "test"},
-		NotBefore:    time.Now(),
-		NotAfter:     time.Now().Add(time.Hour),
+		SerialNumber:       big.NewInt(1),
+		Subject:            pkix.Name{CommonName: "test"},
+		NotBefore:          time.Now(),
+		NotAfter:           time.Now().Add(time.Hour),
+		SignatureAlgorithm: x509.MLDSA65,
 	}
-	certDER, err := x509.CreateCertificate(rand.Reader, &template, &template, &privKey.PublicKey, privKey)
+	certDER, err := x509.CreateCertificate(rand.Reader, &template, &template, privKey.PublicKey(), privKey)
 	require.NoError(t, err)
 	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER})
-	keyDER, err := x509.MarshalECPrivateKey(privKey)
+	keyPEM, err := pqcrypto.MarshalPrivateKeyPEM(privKey)
 	require.NoError(t, err)
-	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
 
 	certRel, err := fileSvc.RelFromAbs(cfg.CLICertFile())
 	require.NoError(t, err)

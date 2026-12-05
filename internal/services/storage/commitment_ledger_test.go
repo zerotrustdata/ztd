@@ -8,7 +8,6 @@
 package storage
 
 import (
-	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
 	"testing"
@@ -17,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/sqliteutil"
 	"github.com/zerotrustdata/ztd/internal/services/vault"
 	"github.com/zerotrustdata/ztd/internal/testutil"
@@ -25,9 +25,9 @@ import (
 // newCommitmentTestVault returns an unlocked runtime vault for commitment ledger tests.
 func newCommitmentTestVault(t *testing.T) *vault.Vault {
 	t.Helper()
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	return CreateTestVault(t, newTestFileSvc(t, testutil.TempDir(t)), privKey)
+	return CreateTestVault(t, newTestFileSvc(t, testutil.TempDir(t)), privKey.Bytes())
 }
 
 // setupTestCommitmentLedger creates a test commitment ledger with an in-memory SQLite database.

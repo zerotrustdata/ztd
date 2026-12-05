@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zerotrustdata/ztd/internal/certs"
 	"github.com/zerotrustdata/ztd/internal/cli/auth"
 	"github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/cli/sse"
@@ -102,6 +103,7 @@ func newClient(fileSvc fs.RuntimeFileService, cfg *config.Config, baseURL string
 		GetClientCertificate: cert.GetClientCertificate,
 		RootCAs:              caPool,
 		MinVersion:           tls.VersionTLS13,
+		CurvePreferences:     certs.FIPSCurvePreferences(),
 	}
 
 	transport := httpclient.NewIPv4Transport(tlsConfig)

@@ -9,7 +9,7 @@ package storage
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
@@ -25,6 +25,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/sqliteutil"
 	"github.com/zerotrustdata/ztd/internal/services/vault"
@@ -35,34 +36,45 @@ import (
 type CheckpointSigner interface {
 	Sign(data []byte) ([]byte, error)
 	KeyID() string
+	PublicKey() *mldsa.PublicKey
 }
 
-// Ed25519CheckpointSigner implements CheckpointSigner using an in-memory ed25519.PrivateKey.
-type Ed25519CheckpointSigner struct {
-	priv  ed25519.PrivateKey
+// MLDSACheckpointSigner implements CheckpointSigner using an in-memory *mldsa.PrivateKey.
+type MLDSACheckpointSigner struct {
+	priv  *mldsa.PrivateKey
 	keyID string
 }
 
-// NewEd25519CheckpointSigner creates a CheckpointSigner backed by an Ed25519 private key.
-func NewEd25519CheckpointSigner(priv ed25519.PrivateKey, keyID string) *Ed25519CheckpointSigner {
-	return &Ed25519CheckpointSigner{
+// NewMLDSACheckpointSigner creates a CheckpointSigner backed by an ML-DSA-65 private key.
+func NewMLDSACheckpointSigner(priv *mldsa.PrivateKey, keyID string) *MLDSACheckpointSigner {
+	return &MLDSACheckpointSigner{
 		priv:  priv,
 		keyID: keyID,
 	}
 }
 
-func (s *Ed25519CheckpointSigner) Sign(data []byte) ([]byte, error) {
-	if s == nil || len(s.priv) != ed25519.PrivateKeySize {
+func (s *MLDSACheckpointSigner) Sign(data []byte) ([]byte, error) {
+	if s == nil {
 		return nil, constants.ErrAuditCheckpointUntrustedSigner
 	}
-	return ed25519.Sign(s.priv, data), nil
+	if _, ok := pqcrypto.IsMLDSA65PrivateKey(s.priv); !ok {
+		return nil, constants.ErrAuditCheckpointUntrustedSigner
+	}
+	return pqcrypto.Sign(s.priv, data)
 }
 
-func (s *Ed25519CheckpointSigner) KeyID() string {
+func (s *MLDSACheckpointSigner) KeyID() string {
 	if s == nil {
 		return ""
 	}
 	return s.keyID
+}
+
+func (s *MLDSACheckpointSigner) PublicKey() *mldsa.PublicKey {
+	if s == nil || s.priv == nil {
+		return nil
+	}
+	return s.priv.PublicKey()
 }
 
 // LocalFirstEventsStoreConfig holds configuration for the runtime's local-first events store.
@@ -74,8 +86,8 @@ type LocalFirstEventsStoreConfig struct {
 	EncryptionVault *vault.Vault
 	// CheckpointSigner signs domain-separated checkpoint anchors with the runtime's auditor key.
 	CheckpointSigner CheckpointSigner
-	// PinnedAuditorPublicKey is the pinned Ed25519 public key used to verify checkpoint signatures.
-	PinnedAuditorPublicKey ed25519.PublicKey
+	// PinnedAuditorPublicKey is the pinned ML-DSA-65 public key used to verify checkpoint signatures.
+	PinnedAuditorPublicKey *mldsa.PublicKey
 }
 
 // DefaultLocalFirstEventsStoreConfig returns the default configuration for the events store.
@@ -161,7 +173,7 @@ type LocalFirstEventsStore struct {
 	pruner           *sqliteutil.Pruner
 	commitmentLedger *CommitmentLedger
 	checkpointSigner CheckpointSigner
-	pinnedAuditorKey ed25519.PublicKey
+	pinnedAuditorKey *mldsa.PublicKey
 	closeOnce        sync.Once
 
 	muWrites sync.WaitGroup
@@ -196,11 +208,11 @@ func NewLocalFirstEventsStore(config *LocalFirstEventsStoreConfig, db *sqliteuti
 		db:               db,
 		checkpointSigner: config.CheckpointSigner,
 	}
-	if len(config.PinnedAuditorPublicKey) == ed25519.PublicKeySize {
-		ass.pinnedAuditorKey = append(ed25519.PublicKey(nil), config.PinnedAuditorPublicKey...)
-	} else if config.CheckpointSigner != nil && config.CheckpointSigner.KeyID() != "" {
-		if pubBytes, err := hex.DecodeString(config.CheckpointSigner.KeyID()); err == nil && len(pubBytes) == ed25519.PublicKeySize {
-			ass.pinnedAuditorKey = pubBytes
+	if pub, ok := pqcrypto.IsMLDSA65PublicKey(config.PinnedAuditorPublicKey); ok {
+		ass.pinnedAuditorKey = pub
+	} else if config.CheckpointSigner != nil {
+		if pub, ok := pqcrypto.IsMLDSA65PublicKey(config.CheckpointSigner.PublicKey()); ok {
+			ass.pinnedAuditorKey = pub
 		}
 	}
 
@@ -235,19 +247,19 @@ func (ass *LocalFirstEventsStore) SetCheckpointSigner(signer CheckpointSigner) {
 	if ass.config != nil {
 		ass.config.CheckpointSigner = signer
 	}
-	if len(ass.pinnedAuditorKey) == 0 && signer != nil && signer.KeyID() != "" {
-		if pubBytes, err := hex.DecodeString(signer.KeyID()); err == nil && len(pubBytes) == ed25519.PublicKeySize {
-			ass.pinnedAuditorKey = pubBytes
+	if ass.pinnedAuditorKey == nil && signer != nil {
+		if pub, ok := pqcrypto.IsMLDSA65PublicKey(signer.PublicKey()); ok {
+			ass.pinnedAuditorKey = pub
 		}
 	}
 }
 
 // SetPinnedAuditorPublicKey updates the pinned auditor public key used to verify checkpoints.
-func (ass *LocalFirstEventsStore) SetPinnedAuditorPublicKey(pub ed25519.PublicKey) {
+func (ass *LocalFirstEventsStore) SetPinnedAuditorPublicKey(pub *mldsa.PublicKey) {
 	if ass == nil {
 		return
 	}
-	ass.pinnedAuditorKey = append(ed25519.PublicKey(nil), pub...)
+	ass.pinnedAuditorKey = pub
 	if ass.config != nil {
 		ass.config.PinnedAuditorPublicKey = ass.pinnedAuditorKey
 	}
@@ -262,7 +274,7 @@ func (ass *LocalFirstEventsStore) CheckpointSigner() CheckpointSigner {
 }
 
 // PinnedAuditorPublicKey returns the pinned auditor public key.
-func (ass *LocalFirstEventsStore) PinnedAuditorPublicKey() ed25519.PublicKey {
+func (ass *LocalFirstEventsStore) PinnedAuditorPublicKey() *mldsa.PublicKey {
 	if ass == nil {
 		return nil
 	}

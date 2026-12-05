@@ -10,7 +10,7 @@ package gateway
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -27,6 +27,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	govpkg "github.com/zerotrustdata/ztd/internal/governance"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
 	"github.com/zerotrustdata/ztd/internal/services/pubsub"
 	commonv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/common/v1"
@@ -38,11 +39,11 @@ import (
 
 // stubSignerStore implements governance.SignerStore and ReceiptSignerResolver for receipt relay tests.
 type stubSignerStore struct {
-	keys map[string]ed25519.PublicKey
+	keys map[string]*mldsa.PublicKey
 	err  error
 }
 
-func (s *stubSignerStore) GetTrustedSigner(_ context.Context, keyID string) (ed25519.PublicKey, error) {
+func (s *stubSignerStore) GetTrustedSigner(_ context.Context, keyID string) (*mldsa.PublicKey, error) {
 	if s.err != nil {
 		return nil, s.err
 	}
@@ -58,7 +59,7 @@ func (s *stubSignerStore) GetTrustedSigner(_ context.Context, keyID string) (ed2
 
 // ReceiptSignerKey resolves the receipt's signer key id against keys,
 // standing in for the Operator's bound Actuator key.
-func (s *stubSignerStore) ReceiptSignerKey(_ context.Context, _ string, receipt *operatorv1.EventReceipt) (ed25519.PublicKey, error) {
+func (s *stubSignerStore) ReceiptSignerKey(_ context.Context, _ string, receipt *operatorv1.EventReceipt) (*mldsa.PublicKey, error) {
 	if s.err != nil {
 		return nil, s.err
 	}
@@ -99,11 +100,11 @@ func (r *stubReceiptRecorder) recorded() []*models.EventReceiptRecord {
 // newReceiptRelayTestBroker creates a GatewayWebSocketHandler wired with
 // stub signer store and receipt recorder for receipt relay unit tests.
 // signerPub is the operator's actuator public key registered under keyID.
-func newReceiptRelayTestBroker(t *testing.T, keyID string, signerPub ed25519.PublicKey) (*GatewayWebSocketHandler, *stubReceiptRecorder) {
+func newReceiptRelayTestBroker(t *testing.T, keyID string, signerPub *mldsa.PublicKey) (*GatewayWebSocketHandler, *stubReceiptRecorder) {
 	t.Helper()
 	logger := slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
 	broker := NewGatewayWebSocketHandler(logger)
-	signerStore := &stubSignerStore{keys: map[string]ed25519.PublicKey{keyID: signerPub}}
+	signerStore := &stubSignerStore{keys: map[string]*mldsa.PublicKey{keyID: signerPub}}
 	recorder := &stubReceiptRecorder{}
 	broker.SetReceiptRelayDeps(signerStore, recorder)
 	return broker, recorder
@@ -113,7 +114,7 @@ func newReceiptRelayTestBroker(t *testing.T, keyID string, signerPub ed25519.Pub
 // EventReceipt as its payload, mirroring what the operator's
 // PubSubResultsService.PublishEventReceipt publishes to the receipts:
 // channel. signerPriv signs the receipt via governance.CanonicalizeEventReceipt.
-func buildSignedReceiptEnvelope(t *testing.T, signerPriv ed25519.PrivateKey, keyID, operatorID, operatorSessionID, _, _ string, requestorUserID, actingAppID, transactionID string) ([]byte, *operatorv1.EventReceipt) {
+func buildSignedReceiptEnvelope(t *testing.T, signerPriv *mldsa.PrivateKey, keyID, operatorID, operatorSessionID, _, _ string, requestorUserID, actingAppID, transactionID string) ([]byte, *operatorv1.EventReceipt) {
 	t.Helper()
 	receipt := &operatorv1.EventReceipt{
 		TransactionId:    transactionID,
@@ -127,7 +128,8 @@ func buildSignedReceiptEnvelope(t *testing.T, signerPriv ed25519.PrivateKey, key
 	}
 	canonical, err := governance.CanonicalizeEventReceipt(receipt)
 	require.NoError(t, err)
-	sig := ed25519.Sign(signerPriv, canonical)
+	sig, err := pqcrypto.Sign(signerPriv, canonical)
+	require.NoError(t, err)
 	receipt.Signature = hex.EncodeToString(sig)
 	var digestPayload bytes.Buffer
 	var count [4]byte
@@ -146,7 +148,9 @@ func buildSignedReceiptEnvelope(t *testing.T, signerPriv ed25519.PrivateKey, key
 	}
 	attestationPayload, err := governance.CanonicalizeReceiptPersistenceAttestation(receipt.FinalPersistenceAttestation)
 	require.NoError(t, err)
-	receipt.FinalPersistenceAttestation.Signature = hex.EncodeToString(ed25519.Sign(signerPriv, attestationPayload))
+	attSig, err := pqcrypto.SignHex(signerPriv, attestationPayload)
+	require.NoError(t, err)
+	receipt.FinalPersistenceAttestation.Signature = attSig
 
 	receiptBytes, err := proto.Marshal(receipt)
 	require.NoError(t, err)
@@ -171,8 +175,9 @@ func buildSignedReceiptEnvelope(t *testing.T, signerPriv ed25519.PrivateKey, key
 // --- relayEventReceipt table-driven tests ---
 
 func TestRelayEventReceipt_ValidReceiptRecordedAndFannedOut(t *testing.T) {
-	pub, priv, err := ed25519.GenerateKey(nil)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	pub := priv.PublicKey()
 	keyID := "actuator-key-1"
 	broker, recorder := newReceiptRelayTestBroker(t, keyID, pub)
 	handler := newOperatorSessionHandler(broker, "op-001")
@@ -220,8 +225,9 @@ func TestRelayEventReceipt_ValidReceiptRecordedAndFannedOut(t *testing.T) {
 }
 
 func TestRelayEventReceipt_InvalidSignatureRejected(t *testing.T) {
-	pub, priv, err := ed25519.GenerateKey(nil)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	pub := priv.PublicKey()
 	keyID := "actuator-key-1"
 	broker, recorder := newReceiptRelayTestBroker(t, keyID, pub)
 	handler := newOperatorSessionHandler(broker, "op-001")
@@ -239,7 +245,7 @@ func TestRelayEventReceipt_InvalidSignatureRejected(t *testing.T) {
 
 	// Tamper with the wire data: re-sign with a different key so the
 	// signature no longer matches the registered public key.
-	_, otherPriv, err := ed25519.GenerateKey(nil)
+	otherPriv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	env := &commonv1.GovernanceEnvelope{}
 	require.NoError(t, protojson.Unmarshal(wire, env))
@@ -247,8 +253,9 @@ func TestRelayEventReceipt_InvalidSignatureRejected(t *testing.T) {
 	require.NoError(t, proto.Unmarshal(env.Payload, rcpt))
 	canonical, err := governance.CanonicalizeEventReceipt(rcpt)
 	require.NoError(t, err)
-	badSig := ed25519.Sign(otherPriv, canonical)
-	rcpt.Signature = hex.EncodeToString(badSig)
+	badSig, err := pqcrypto.SignHex(otherPriv, canonical)
+	require.NoError(t, err)
+	rcpt.Signature = badSig
 	badPayload, err := proto.Marshal(rcpt)
 	require.NoError(t, err)
 	env.Payload = badPayload
@@ -266,8 +273,9 @@ func TestRelayEventReceipt_InvalidSignatureRejected(t *testing.T) {
 }
 
 func TestRelayEventReceipt_MissingOrInvalidPersistenceAttestationRejected(t *testing.T) {
-	publicKey, privateKey, err := ed25519.GenerateKey(nil)
+	privateKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	publicKey := privateKey.PublicKey()
 	const keyID = "actuator-key-persistence"
 	const operatorID = "op-persistence"
 	const sessionID = "session-persistence"
@@ -316,8 +324,9 @@ func TestRelayEventReceipt_MissingOrInvalidPersistenceAttestationRejected(t *tes
 }
 
 func TestRelayEventReceipt_UnknownSignerKeyRejected(t *testing.T) {
-	pub, priv, err := ed25519.GenerateKey(nil)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	pub := priv.PublicKey()
 	// Register a different key than the one that signs the receipt.
 	broker, recorder := newReceiptRelayTestBroker(t, "registered-key", pub)
 	handler := newOperatorSessionHandler(broker, "op-001")
@@ -345,8 +354,9 @@ func TestRelayEventReceipt_UnknownSignerKeyRejected(t *testing.T) {
 }
 
 func TestRelayEventReceipt_ChannelEnvelopeIdentityMismatchRejected(t *testing.T) {
-	pub, priv, err := ed25519.GenerateKey(nil)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	pub := priv.PublicKey()
 	keyID := "actuator-key-1"
 	broker, recorder := newReceiptRelayTestBroker(t, keyID, pub)
 	handler := newOperatorSessionHandler(broker, "op-001")
@@ -372,8 +382,9 @@ func TestRelayEventReceipt_ChannelEnvelopeIdentityMismatchRejected(t *testing.T)
 }
 
 func TestRelayEventReceipt_MalformedProtoJSONRejected(t *testing.T) {
-	pub, _, err := ed25519.GenerateKey(nil)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	pub := priv.PublicKey()
 	keyID := "actuator-key-1"
 	broker, recorder := newReceiptRelayTestBroker(t, keyID, pub)
 	handler := newOperatorSessionHandler(broker, "op-001")
@@ -395,8 +406,9 @@ func TestRelayEventReceipt_MalformedProtoJSONRejected(t *testing.T) {
 }
 
 func TestRelayEventReceipt_MalformedPayloadRejected(t *testing.T) {
-	pub, _, err := ed25519.GenerateKey(nil)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	pub := priv.PublicKey()
 	keyID := "actuator-key-1"
 	broker, recorder := newReceiptRelayTestBroker(t, keyID, pub)
 	handler := newOperatorSessionHandler(broker, "op-001")
@@ -434,8 +446,9 @@ func TestRelayEventReceipt_MalformedPayloadRejected(t *testing.T) {
 }
 
 func TestRelayEventReceipt_MissingPayloadRejected(t *testing.T) {
-	pub, _, err := ed25519.GenerateKey(nil)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	pub := priv.PublicKey()
 	keyID := "actuator-key-1"
 	broker, recorder := newReceiptRelayTestBroker(t, keyID, pub)
 	handler := newOperatorSessionHandler(broker, "op-001")
@@ -482,11 +495,10 @@ func TestRelayEventReceipt_RelayDisabledWhenDepsNotConfigured(t *testing.T) {
 	unregister := broker.RegisterHandler(channel, func(_ string, _ []byte) { called = true })
 	defer unregister()
 
-	pub, priv, err := ed25519.GenerateKey(nil)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	wire, _ := buildSignedReceiptEnvelope(t, priv, "actuator-key-1", "op-001", "sess-001",
 		string(constants.ActionTypeFileEdit), "/tmp/test.txt", "user-001", "app-1", "tx-005")
-	_ = pub
 
 	assert.NotPanics(t, func() {
 		handler.handleAction(&pubsubv1.PubSubMessage{
@@ -499,7 +511,7 @@ func TestRelayEventReceipt_RelayDisabledWhenDepsNotConfigured(t *testing.T) {
 }
 
 func TestRelayEventReceipt_SignerStoreErrorRejected(t *testing.T) {
-	_, priv, err := ed25519.GenerateKey(nil)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	keyID := "actuator-key-1"
 	logger := slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
@@ -531,12 +543,13 @@ func TestRelayEventReceipt_SignerStoreErrorRejected(t *testing.T) {
 }
 
 func TestRelayEventReceipt_RecorderErrorStillFansOut(t *testing.T) {
-	pub, priv, err := ed25519.GenerateKey(nil)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	pub := priv.PublicKey()
 	keyID := "actuator-key-1"
 	logger := slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
 	broker := NewGatewayWebSocketHandler(logger)
-	signerStore := &stubSignerStore{keys: map[string]ed25519.PublicKey{keyID: pub}}
+	signerStore := &stubSignerStore{keys: map[string]*mldsa.PublicKey{keyID: pub}}
 	recorder := &stubReceiptRecorder{err: fmt.Errorf("local-first events store write failed")}
 	broker.SetReceiptRelayDeps(signerStore, recorder)
 	handler := newOperatorSessionHandler(broker, "op-001")
@@ -576,7 +589,9 @@ func TestSetReceiptRelayDeps(t *testing.T) {
 	assert.Nil(t, broker.receiptAuditRecorder, "recorder must be nil before SetReceiptRelayDeps")
 	broker.receiptRelayMu.RUnlock()
 
-	signerStore := &stubSignerStore{keys: map[string]ed25519.PublicKey{"k1": {1, 2, 3}}}
+	priv, err := pqcrypto.GenerateKey()
+	require.NoError(t, err)
+	signerStore := &stubSignerStore{keys: map[string]*mldsa.PublicKey{"k1": priv.PublicKey()}}
 	recorder := &stubReceiptRecorder{}
 	broker.SetReceiptRelayDeps(signerStore, recorder)
 

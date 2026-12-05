@@ -23,7 +23,7 @@ import (
 
 func TestSignPlatformAppCSRCreatesNormalValidityDualSANIdentity(t *testing.T) {
 	controller, _ := setupTestPKIController(t)
-	csr := testutil.GenerateTestCSRP256(t, "requester-controlled-name")
+	csr := testutil.GenerateTestCSRMLDSA65(t, "requester-controlled-name")
 
 	certPEM, chainPEM, err := controller.pki.SignPlatformAppCSR(csr, "ztdd", "owner-user")
 	require.NoError(t, err)

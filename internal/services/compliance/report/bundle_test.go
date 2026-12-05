@@ -10,8 +10,6 @@ package report
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -29,6 +27,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/compliance/catalog"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
@@ -108,14 +107,13 @@ func bundleSigningIdentityFixture(t *testing.T) *ComplianceReportSigningIdentity
 
 func bundleSigningIdentityAtFixture(t *testing.T, signedAt time.Time) *ComplianceReportSigningIdentity {
 	t.Helper()
-	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	privateKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	publicKeyDigest := sha256.Sum256(publicKey)
 	metadata := &compliancev1.ComplianceReportSigningKeyMetadata{
 		KeyId:           "report-key-1",
 		Algorithm:       constants.ComplianceReportSignatureAlgorithm,
 		Purpose:         constants.ComplianceReportSigningPurpose,
-		PublicKeySha256: hex.EncodeToString(publicKeyDigest[:]),
+		PublicKeySha256: pqcrypto.KeyID(privateKey.PublicKey()),
 		CreatedAt:       timestamppb.New(signedAt.Add(-time.Hour)),
 		ExpiresAt:       timestamppb.New(signedAt.Add(time.Hour)),
 	}
@@ -930,7 +928,7 @@ func TestSignBundle_SignaturesVerifyAgainstAssessedTrustPolicy(t *testing.T) {
 		PolicyVersion: "1.0.0",
 		TrustedKeys: []*compliancev1.ComplianceReportTrustedKey{{
 			Metadata:         proto.Clone(identity.metadata).(*compliancev1.ComplianceReportSigningKeyMetadata),
-			PublicKey:        hex.EncodeToString(identity.privateKey.Public().(ed25519.PublicKey)),
+			PublicKey:        pqcrypto.EncodePublicKeyHex(identity.privateKey.PublicKey()),
 			AssessmentId:     "assessment-1",
 			AssessorIdentity: "assessor-1",
 			AssessedAt:       timestamppb.New(time.Unix(1_700_000_000, 0).UTC()),

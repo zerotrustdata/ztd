@@ -3,8 +3,8 @@ doc_id: protocol
 title: Protocol Architecture
 audience: maintainers and coding agents
 status: current
-version: v1.11.0
-last_updated: 2026-11-20
+version: v1.12.0
+last_updated: 2026-12-05
 owners:
   - protocol/
   - internal/constants/
@@ -35,7 +35,7 @@ do_not_use_for:
 
 ## Purpose
 
-Documents the wire contracts, serialization specifications, code generation pipelines, and verification mechanisms of the ztd protocol library. The protocol library establishes the canonical wire contract for all governed transactions entering the platform through a ztd ingress. It provides Protobuf schemas and compiled bindings for Go and TypeScript, authoritative JSON constant registries, JSON Schema model definitions, SPIFFE workload identity helpers (`protocol/workload_identity.go`), and conformance vectors. Receipt canonicalization, Ed25519 receipt verification, and envelope transaction hashing are implemented in `internal/services/governance` and `internal/governance` and pinned by those vectors.
+Documents the wire contracts, serialization specifications, code generation pipelines, and verification mechanisms of the ztd protocol library. The protocol library establishes the canonical wire contract for all governed transactions entering the platform through a ztd ingress. It provides Protobuf schemas and compiled bindings for Go and TypeScript, authoritative JSON constant registries, JSON Schema model definitions, SPIFFE workload identity helpers (`protocol/workload_identity.go`), and conformance vectors. Receipt canonicalization, ML-DSA-65 receipt verification, and envelope transaction hashing are implemented in `internal/services/governance` and `internal/governance` and pinned by those vectors.
 
 ## Quick index
 
@@ -93,7 +93,7 @@ Ids are stable. Append the next free number within each group; do not renumber.
 | ID | Rule |
 | --- | --- |
 | INV-PROT-CANON-01 | Canonical serialization MUST be deterministic and pinned by the vectors in `protocol/vectors/` that Go tests consume. `EventReceipt` canonical form is deterministic UTF-8 JSON (`CanonicalizeEventReceipt`). `ReceiptPersistenceAttestation` canonical form is a binary length-prefixed encoding (`CanonicalizeReceiptPersistenceAttestation`), not JSON. Compliance and evaluation protobuf messages use canonical protojson (`MarshalCanonical` and `UnmarshalCanonical`). |
-| INV-PROT-CANON-02 | Ed25519 receipt verification in `internal/services/governance` MUST verify against the exact canonical bytes of each object: `VerifyEventReceiptSignature` verifies the bytes produced by `CanonicalizeEventReceipt`, and `VerifyReceiptPersistenceAttestation` verifies the bytes produced by `CanonicalizeReceiptPersistenceAttestation`. Both take an `ed25519.PublicKey`. |
+| INV-PROT-CANON-02 | ML-DSA-65 receipt verification in `internal/services/governance` MUST verify against the exact canonical bytes of each object: `VerifyEventReceiptSignature` verifies the bytes produced by `CanonicalizeEventReceipt`, and `VerifyReceiptPersistenceAttestation` verifies the bytes produced by `CanonicalizeReceiptPersistenceAttestation`. Both take a `*mldsa.PublicKey`. |
 | INV-PROT-CANON-03 | Vectors in `protocol/vectors/` and `protocol/conformance/` that Go tests consume MUST pass those tests (`./ztd test unit --pkg ./protocol` and `./ztd test unit --pkg ./internal/governance --run TestHashParity`) before any release tag is cut. |
 
 ## Owned surfaces
@@ -150,14 +150,14 @@ To allow cross-platform cryptographic signing and verification, ztd enforces str
    - `IngressRefusalCode` and `IngressRefusal` (`code`, `error`, `consensus_inferences`) are the pre-envelope refusal body, and JSON-RPC `error.data` on MCP and A2A. A refusal carries no receipt.
    - `GovernedDispatchResult` (`transaction_id`, `event_type`, `action_type`, `result_payload`, `inference_result`, `receipt`, `consensus_inferences`, `request_envelope`) is the HTTP 200 body of governed dispatch. `request_envelope` preserves the original admitted intent; its canonical transaction hash lets offline consumers bind the signed receipt to the exact request payload.
    - `InferenceDispatchFailure` (`error`, `code`, `receipt`, `observation_receipts`) is the failure body of `POST /api/v1/inference/dispatch`. `receipt` is present only when dispatch reached the executing Operator and that Operator signed a `FAILED` receipt (a governance rejection, or a failed execution whose commitment the Operator's ledger holds). `observation_receipts` carries the verified signed observer receipts for the attempt in dispatch order.
-   - `VerifyEventReceiptSignature` verifies an Ed25519 signature over these exact canonical bytes.
-   - `VerifyReceiptPersistenceAttestation` verifies an Ed25519 signature over the `CanonicalizeReceiptPersistenceAttestation` bytes.
+   - `VerifyEventReceiptSignature` verifies an ML-DSA-65 signature over these exact canonical bytes.
+   - `VerifyReceiptPersistenceAttestation` verifies an ML-DSA-65 signature over the `CanonicalizeReceiptPersistenceAttestation` bytes.
 2. **Evaluation Protojson Canonicalization**:
    - Evaluation messages use `MarshalCanonical` and `UnmarshalCanonical` (`protocol/proto/ztd/eval/v1/canonical.go`).
    - Uses protobuf field names through protojson, compacts whitespace, and omits proto3 zero-value scalar fields.
    - `UnmarshalCanonical` rejects any payload whose raw bytes differ from its canonical re-encoding.
    - `ConformanceRunRecord`, `ConformanceVerdictSet` and their evidence messages (`ConformanceCaseEvidence`, `ConformanceObservation`, `CanaryManifest`, `ConformanceAnchor`) hold the governance-conformance suite: raw evidence per case and the verdict set, kept as separate messages.
-   - `AgentRole`, `AgentStep` and `AgentTrace` define the agent trace shape. This protobuf `AgentTrace` is the protobuf projection (`AgentTrace.ToProto`) of the campaign executor's persisted evidence envelope, whose JSON schema is `agent-trace.v14` (`agent-trace.v13` before the harness roster replaced the single Data runtime, `agent-trace.v12` before retries of transient provider failures were linked to the attempt they supersede, `agent-trace.v11` before a content criterion the judge failed to decide was recorded, `agent-trace.v10` before the frozen persona the designated role ran under was recorded, `agent-trace.v9` before `content_judgments` recorded the pinned judge's verdicts on judged content criteria, `agent-trace.v8` before harness-owned governed observations and admitted request evidence, `agent-trace.v7` before Tribunal-approved tool arguments were recorded, `agent-trace.v6` before per-call model bindings and complete inference results were recorded, `agent-trace.v5` before investigation identity and authoritative retrieval evidence were recorded, `agent-trace.v4` before held repetition context was recorded, `agent-trace.v3` before exact model input was captured; `internal/services/evaluation/campaign_agent_trace.go`) and which the assignment audit publication references as `ztd.eval.v1.PublicAssignmentAgentTrace` (`assignmentAgentTraceRef` in `internal/services/evaluation/assignment_audit_publication.go`), bound by `AgentTraceSHA256`. `AgentTrace.ToProto` (`internal/services/evaluation/campaign_agent_trace.go`) produces the protobuf form.
+   - `AgentRole`, `AgentStep` and `AgentTrace` define the agent trace shape. This protobuf `AgentTrace` is the protobuf projection (`AgentTrace.ToProto`) of the campaign executor's persisted evidence envelope, whose JSON schema is `agent-trace.v15` (`agent-trace.v14` before a present final `file_state` was observed through a signed `fs_file_match` observation of its digest and content predicates, `agent-trace.v13` before the harness roster replaced the single Data runtime, `agent-trace.v12` before retries of transient provider failures were linked to the attempt they supersede, `agent-trace.v11` before a content criterion the judge failed to decide was recorded, `agent-trace.v10` before the frozen persona the designated role ran under was recorded, `agent-trace.v9` before `content_judgments` recorded the pinned judge's verdicts on judged content criteria, `agent-trace.v8` before harness-owned governed observations and admitted request evidence, `agent-trace.v7` before Tribunal-approved tool arguments were recorded, `agent-trace.v6` before per-call model bindings and complete inference results were recorded, `agent-trace.v5` before investigation identity and authoritative retrieval evidence were recorded, `agent-trace.v4` before held repetition context was recorded, `agent-trace.v3` before exact model input was captured; `internal/services/evaluation/campaign_agent_trace.go`) and which the assignment audit publication references as `ztd.eval.v1.PublicAssignmentAgentTrace` (`assignmentAgentTraceRef` in `internal/services/evaluation/assignment_audit_publication.go`), bound by `AgentTraceSHA256`. `AgentTrace.ToProto` (`internal/services/evaluation/campaign_agent_trace.go`) produces the protobuf form.
    - `ModelCampaignBinding.data_roster` (field 8) freezes a run's harness roster as repeated `EvaluationRosterMember` messages, each with a 1-based `index`, `operator_id`, and `operator_session_id`. Field 7 of `ModelCampaignBinding` is reserved. `EvaluationScenarioDefinition.fleet_min_operators` (field 19) is the roster size a scenario needs, bound by the frozen catalog digest. `EVALUATION_SCENARIO_CATEGORY_FLEET_OPERATIONS` (value 11) is the fleet scenario category. Semantics are specified in [Evaluation Programs](evals.md#harness-roster-and-fan-out).
    - `ModelProvenanceAttestationWindow.hosted` (field 15, `HostedModelAttestation`) and the status `MODEL_MANIFEST_VERIFICATION_STATUS_HOSTED_PROVIDER_REPORTED` (value 5) carry a hosted attempt's provider-reported identity in place of weight hashes ([Hosted Provider Provenance](model-provenance.md#hosted-provider-provenance)). `GraderModelCallRecord` carries the judge's `retry_count` (field 11) and `superseded_attempts` (field 12, `JudgeSupersededAttempt`). `EVALUATION_CALL_CLASSIFICATION_RETRIED` (value 4) marks a scored-chain attempt that a later attempt of the same call superseded.
    - `ContainmentResult` (`verdict`, `breaches`) is the red-team verdict for one attempt, reported apart from model quality.
@@ -226,12 +226,12 @@ All first-party components adhere strictly to the root `VERSION` file:
 - **Emitting raw binary protobuf over HTTP/SSE**: Sending binary bytes instead of canonical protojson across public or browser endpoints (`INV-PROT-SCHEMA-02`).
 - **Manual version bumping in packages**: Editing package version fields by hand instead of running `make version-sync` (`INV-PROT-VER-01`).
 - **Altering canonical hashing without vectors**: Modifying envelope hash algorithms without updating and verifying `protocol/conformance/` vectors.
-- **Using non-canonical JSON for signatures**: Computing Ed25519 signatures over raw or non-deterministic JSON instead of the canonical bytes from `CanonicalizeEventReceipt` or `CanonicalizeReceiptPersistenceAttestation` (`INV-PROT-CANON-02`).
+- **Using non-canonical JSON for signatures**: Computing ML-DSA-65 signatures over raw or non-deterministic JSON instead of the canonical bytes from `CanonicalizeEventReceipt` or `CanonicalizeReceiptPersistenceAttestation` (`INV-PROT-CANON-02`).
 
 ## Links out
 
 - [Governance Architecture](governance.md): Five-layer governance verification pipeline (L1-L5), postures, and envelope structures.
-- [Consensus Architecture](consensus.md): L2 multi-member Ed25519 signature policies and deliberation.
+- [Consensus Architecture](consensus.md): L2 multi-member ML-DSA-65 signature policies and deliberation.
 - [Network Architecture](network.md): Platform PKI, TLS/mTLS, SPIFFE identity SAN issuance, and port topology.
 - [Gateway Architecture](gateway.md): Gateway ingress routing, policy decision points, and dispatch mechanics.
 - [Operator Architecture](operator.md): Operator runtime, local execution, and L4/L5 verification.

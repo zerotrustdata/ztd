@@ -133,11 +133,11 @@ func TestGateway_NoPlaintextOnDiskAfterBoot(t *testing.T) {
 
 	actuatorPriv, _, err := sm.GetActuatorKey()
 	require.NoError(t, err)
-	actuatorSeed := actuatorPriv.Seed()
+	actuatorSeed := actuatorPriv.Bytes()
 
 	auditorPriv, _, err := sm.GetAuditorKey()
 	require.NoError(t, err)
-	auditorSeed := auditorPriv.Seed()
+	auditorSeed := auditorPriv.Bytes()
 
 	auditorHMACKeyHex, err := sm.GetAuditorHMACKey()
 	require.NoError(t, err)

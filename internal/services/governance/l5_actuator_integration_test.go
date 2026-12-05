@@ -11,7 +11,6 @@ package governance
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/hex"
 	"errors"
 	"log/slog"
@@ -26,6 +25,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	govtypes "github.com/zerotrustdata/ztd/internal/governance"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/sqliteutil"
 	"github.com/zerotrustdata/ztd/internal/services/storage"
@@ -46,22 +46,22 @@ func newCommitmentTestActuator(t *testing.T) (*L5Actuator, *storage.LocalFirstEv
 func newPersistingActuator(t *testing.T) (*L5Actuator, *storage.LocalFirstEventsStore, *sqliteutil.DB) {
 	t.Helper()
 	actuator, _ := newTestActuator(t)
-	_, auditorPriv, err := ed25519.GenerateKey(nil)
+	auditorPriv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	actuator.AuditorSigningKey = auditorPriv
-	actuator.AuditorKeyID = hex.EncodeToString(auditorPriv.Public().(ed25519.PublicKey))
+	actuator.AuditorKeyID = pqcrypto.KeyID(auditorPriv.PublicKey())
 	fileSvc, err := fs.NewRuntimeFileService(testutil.TempDir(t), slog.Default())
 	require.NoError(t, err)
 	require.NoError(t, fileSvc.CreateRuntimeTree(context.Background()))
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	require.NoError(t, fileSvc.MkdirAll(context.Background(), constants.VaultDirname, constants.PermDirPrivate))
-	vHeader, _, err := vault.NewVaultHeader(privKey)
+	vHeader, _, err := vault.NewVaultHeader(privKey.Bytes())
 	require.NoError(t, err)
 	require.NoError(t, vHeader.Save(fileSvc))
 	testVault, err := vault.NewVault(&vault.VaultConfig{FileSvc: fileSvc, Logger: slog.Default()})
 	require.NoError(t, err)
-	require.NoError(t, testVault.Unlock(privKey))
+	require.NoError(t, testVault.Unlock(privKey.Bytes()))
 	t.Cleanup(func() { require.NoError(t, testVault.Close()) })
 	dbPath := fileSvc.Resolve(constants.CanonicalDBRelPath)
 	db, err := sqliteutil.OpenDB(fileSvc, sqliteutil.DefaultDBConfig(dbPath), slog.Default())
@@ -120,7 +120,7 @@ func TestL5ActuatorExecutePersistsReceiptAndCommitment(t *testing.T) {
 	require.NotEmpty(t, persistedReceipt.Signature, "Persisted receipt should have signature")
 	require.NotNil(t, persistedReceipt.EventReceipt)
 	require.NotNil(t, persistedReceipt.EventReceipt.FinalPersistenceAttestation)
-	require.NoError(t, VerifyReceiptPersistenceAttestation(persistedReceipt.EventReceipt, actuator.SigningKey.Public().(ed25519.PublicKey)))
+	require.NoError(t, VerifyReceiptPersistenceAttestation(persistedReceipt.EventReceipt, actuator.SigningKey.PublicKey()))
 	require.Len(t, persistedReceipt.EventReceipt.DeterministicStageEvidence, 3)
 	receiptPersistenceEvidence := persistedReceipt.EventReceipt.DeterministicStageEvidence[0]
 	commitmentEvidence := persistedReceipt.EventReceipt.DeterministicStageEvidence[1]
@@ -153,7 +153,7 @@ func TestL5ActuatorExecutePersistsReceiptAndCommitment(t *testing.T) {
 	require.NoError(t, err)
 	commitmentSignature, err := hex.DecodeString(storedAttestation.Signature)
 	require.NoError(t, err)
-	require.True(t, ed25519.Verify(actuator.AuditorSigningKey.Public().(ed25519.PublicKey), canonicalSigningBytes, commitmentSignature))
+	require.True(t, pqcrypto.Verify(actuator.AuditorSigningKey.PublicKey(), canonicalSigningBytes, commitmentSignature))
 
 	listedReceipts, err := eventsStore.ListEventReceipts(models.EventsScope{OperatorSessionID: envelope.OperatorSessionId}, 10, 0)
 	require.NoError(t, err)
@@ -242,7 +242,7 @@ func TestL5ActuatorDivergentGatewayMirrorLeavesLocalRecordsIntact(t *testing.T) 
 	require.Equal(t, publisher.localAtPublish.Signature, persisted.Signature)
 	require.True(t, proto.Equal(publisher.localAtPublish.EventReceipt, persisted.EventReceipt),
 		"local receipt must be unchanged by the mirror")
-	require.NoError(t, VerifyReceiptPersistenceAttestation(persisted.EventReceipt, actuator.SigningKey.Public().(ed25519.PublicKey)))
+	require.NoError(t, VerifyReceiptPersistenceAttestation(persisted.EventReceipt, actuator.SigningKey.PublicKey()))
 
 	listedReceipts, err := eventsStore.ListEventReceipts(models.EventsScope{OperatorSessionID: envelope.OperatorSessionId}, 10, 0)
 	require.NoError(t, err)
@@ -265,7 +265,7 @@ func TestL5ActuatorDivergentGatewayMirrorLeavesLocalRecordsIntact(t *testing.T) 
 func TestL5ActuatorExecuteCommitmentFailureStopsBeforeHandler(t *testing.T) {
 	actuator, eventsStore := newCommitmentTestActuator(t)
 	handler := actuator.ExecutionHandler.(*mockExecutionHandler)
-	actuator.AuditorKeyID = strings.Repeat("0", ed25519.PublicKeySize*2)
+	actuator.AuditorKeyID = strings.Repeat("0", 64)
 	vt := &VerifiedTransaction{
 		Envelope: &govtypes.GovernanceEnvelope{
 			Id:                mustUUID(t),

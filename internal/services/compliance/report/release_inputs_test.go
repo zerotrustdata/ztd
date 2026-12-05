@@ -8,7 +8,6 @@
 package report
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -20,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/storage"
 	compliancev1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/compliance/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
@@ -93,9 +93,9 @@ func TestBuildReleaseAssessmentScope_RejectsIncompleteOrInvalidRequests(t *testi
 
 func releaseKeyID(t *testing.T) string {
 	t.Helper()
-	publicKey, _, err := ed25519.GenerateKey(rand.Reader)
+	privateKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	return hex.EncodeToString(publicKey)
+	return pqcrypto.EncodePublicKeyHex(privateKey.PublicKey())
 }
 
 func TestCollectOperationalSignerKeys_ReturnsDistinctSortedKeysFromEverySignedSurface(t *testing.T) {
@@ -139,9 +139,9 @@ func TestCollectOperationalSignerKeys_RejectsMissingSnapshotAndMalformedBodies(t
 func TestGenerateReportSigningKey_ProducesIdentityThatSignsAndVerifiesUnderReleaseTrust(t *testing.T) {
 	metadata, privateKeyHex, err := GenerateReportSigningKey(rand.Reader, "v2.2.2-engineering-report-key", releaseWindowStart, constants.ComplianceReleaseNewKeyLifetime)
 	require.NoError(t, err)
-	privateKey, err := hex.DecodeString(privateKeyHex)
+	privateKey, err := pqcrypto.ParsePrivateKeyHex(privateKeyHex)
 	require.NoError(t, err)
-	identity, err := NewComplianceReportSigningIdentity(metadata, ed25519.PrivateKey(privateKey))
+	identity, err := NewComplianceReportSigningIdentity(metadata, privateKey)
 	require.NoError(t, err)
 
 	policy, err := BuildReleaseReportTrustPolicy(ReleaseTrustRequest{
@@ -182,11 +182,11 @@ func TestBuildReleaseEvidenceTrustPolicy_BindsEachSourceSignerToTheReleaseScope(
 	require.NoError(t, err)
 	require.Len(t, policy.GetTrustedKeys(), 2)
 	for _, key := range policy.GetTrustedKeys() {
-		publicKey, decodeErr := hex.DecodeString(key.GetPublicKey())
+		publicKey, decodeErr := pqcrypto.ParsePublicKeyHex(key.GetPublicKey())
 		require.NoError(t, decodeErr)
-		digest := sha256.Sum256(publicKey)
-		assert.Equal(t, key.GetKeyId(), key.GetPublicKey(), "the Gateway signs with its public key as the key id")
-		assert.Equal(t, hex.EncodeToString(digest[:]), key.GetPublicKeySha256())
+		wantKeyID := pqcrypto.KeyID(publicKey)
+		assert.Equal(t, wantKeyID, key.GetKeyId(), "key id is the SHA-256 hex digest of the ML-DSA-65 public key")
+		assert.Equal(t, wantKeyID, key.GetPublicKeySha256())
 		assert.Equal(t, []string{"gateway-operational-20260928"}, key.GetAllowedScopeRefs())
 		assert.True(t, key.GetValidFrom().AsTime().Before(releaseWindowStart) && key.GetValidUntil().AsTime().After(releaseWindowEnd), "validity must cover the assessment window")
 	}

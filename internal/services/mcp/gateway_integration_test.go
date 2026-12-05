@@ -9,7 +9,6 @@ package mcp
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -24,6 +23,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/response"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
 	"github.com/zerotrustdata/ztd/internal/testutil"
@@ -56,8 +56,8 @@ func TestMCPGatewayEndToEndIntegration(t *testing.T) {
 		},
 	}
 
-	pubKey, privKey, _ := ed25519.GenerateKey(nil)
-	_ = pubKey
+	privKey, keyErr := pqcrypto.GenerateKey()
+	require.NoError(t, keyErr)
 
 	g := &GatewayService{
 		posture:           constants.PostureDoctrine,
@@ -127,8 +127,8 @@ func TestReceiptIntegration(t *testing.T) {
 		},
 	}
 
-	pubKey, privKey, _ := ed25519.GenerateKey(nil)
-	_ = pubKey
+	privKey, keyErr := pqcrypto.GenerateKey()
+	require.NoError(t, keyErr)
 
 	g := &GatewayService{
 		posture:           constants.PostureDoctrine,
@@ -199,8 +199,8 @@ func TestCircuitBreakerIntegration(t *testing.T) {
 	// Circuit breaker is only triggered on downstream proxy failures (tools/list, resources/list, prompts/list)
 	// not on envelope processor failures. Test through tools/list with a failing downstream URL.
 
-	pubKey, privKey, _ := ed25519.GenerateKey(nil)
-	_ = pubKey
+	privKey, keyErr := pqcrypto.GenerateKey()
+	require.NoError(t, keyErr)
 
 	g := &GatewayService{
 		posture:         constants.PostureDoctrine,
@@ -295,8 +295,8 @@ func TestGatewayErrorCodesIntegration(t *testing.T) {
 				err: tc.errorToReturn,
 			}
 
-			pubKey, privKey, _ := ed25519.GenerateKey(nil)
-			_ = pubKey
+			privKey, keyErr := pqcrypto.GenerateKey()
+			require.NoError(t, keyErr)
 
 			g := &GatewayService{
 				posture:           constants.PostureDoctrine,
@@ -329,8 +329,8 @@ func TestNativeToolExecutionIntegration(t *testing.T) {
 
 	// Native tools bypass envelope processing but still need envProc set for the gateway
 	// This test verifies the gateway correctly identifies native tools
-	pubKey, privKey, _ := ed25519.GenerateKey(nil)
-	_ = pubKey
+	privKey, keyErr := pqcrypto.GenerateKey()
+	require.NoError(t, keyErr)
 
 	logger := testutil.NewTestLogger()
 	processor := &fakeEnvelopeProcessor{
@@ -410,8 +410,8 @@ func TestReadFieldIntegration(t *testing.T) {
 		logs: []auditLogEntry{},
 	}
 
-	pubKey, privKey, _ := ed25519.GenerateKey(nil)
-	_ = pubKey
+	privKey, keyErr := pqcrypto.GenerateKey()
+	require.NoError(t, keyErr)
 
 	logger := testutil.NewTestLogger()
 	fieldPathRegistry, err := NewFieldPathRegistry(logger)

@@ -9,13 +9,14 @@ package pubsub
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"errors"
 	"testing"
 	"time"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	govpkg "github.com/zerotrustdata/ztd/internal/governance"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/execution"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
 	"github.com/zerotrustdata/ztd/internal/services/governance/governancetest"
@@ -44,12 +45,13 @@ func TestOperatorPubSubService_L3Rejection_FailClosed(t *testing.T) {
 	stateRootProvider := testutil.NewMockStateRootProvider("test-root")
 
 	// Create signer store with test key
-	pubKey, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate signer: %v", err)
 	}
+	pubKey := privKey.PublicKey()
 	signerStore := &governance.FailClosedSignerStore{
-		Signers: map[string]ed25519.PublicKey{"test-key": pubKey},
+		Signers: map[string]*mldsa.PublicKey{"test-key": pubKey},
 	}
 
 	// Create execution service
@@ -191,12 +193,13 @@ func TestOperatorPubSubService_L3Acceptance_Success(t *testing.T) {
 	stateRootProvider := testutil.NewMockStateRootProvider("test-root")
 
 	// Create signer store with test key
-	pubKey, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate signer: %v", err)
 	}
+	pubKey := privKey.PublicKey()
 	signerStore := &governance.FailClosedSignerStore{
-		Signers: map[string]ed25519.PublicKey{"test-key": pubKey},
+		Signers: map[string]*mldsa.PublicKey{"test-key": pubKey},
 	}
 
 	// Create execution service
@@ -333,12 +336,13 @@ func TestOperatorPubSubService_L3NilNotary_FailClosed(t *testing.T) {
 	stateRootProvider := testutil.NewMockStateRootProvider("test-root")
 
 	// Create signer store with test key
-	pubKey, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("failed to generate signer: %v", err)
 	}
+	pubKey := privKey.PublicKey()
 	signerStore := &governance.FailClosedSignerStore{
-		Signers: map[string]ed25519.PublicKey{"test-key": pubKey},
+		Signers: map[string]*mldsa.PublicKey{"test-key": pubKey},
 	}
 
 	// Create execution service

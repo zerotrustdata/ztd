@@ -387,7 +387,7 @@
         "type": "string"
       },
       "signature": {
-        "description": "Ed25519 signature over the content hash, hex-encoded",
+        "description": "ML-DSA-65 signature over the content hash, hex-encoded",
         "required": true,
         "type": "string"
       },
@@ -673,8 +673,8 @@
           "type": "string"
         },
         "signature": {
-          "description": "Ed25519 over the domain-separated digest of every other field",
-          "pattern": "^[0-9a-f]{128}$",
+          "description": "ML-DSA-65 over the domain-separated digest of every other field",
+          "pattern": "^[0-9a-f]{6618}$",
           "type": "string"
         },
         "signing_key_id": {
@@ -682,7 +682,7 @@
           "type": "string"
         },
         "signing_public_key": {
-          "pattern": "^[0-9a-f]{64}$",
+          "pattern": "^[0-9a-f]{3904}$",
           "type": "string"
         },
         "source_id": {
@@ -825,17 +825,17 @@
         "type": "integer"
       },
       "signature": {
-        "description": "Ed25519 signature over the proof root SHA-256, hex-encoded",
+        "description": "ML-DSA-65 signature over the proof root SHA-256, hex-encoded",
         "required": true,
         "type": "string"
       },
       "signing_key_id": {
-        "description": "SHA-256 hex of the Ed25519 public key in signing_public_key",
+        "description": "SHA-256 hex of the ML-DSA-65 public key in signing_public_key",
         "required": true,
         "type": "string"
       },
       "signing_public_key": {
-        "description": "Ed25519 public key, hex-encoded. SHA-256 of the key bytes equals signing_key_id. The mirror fills this from its registered key when the stored head omits it.",
+        "description": "ML-DSA-65 public key, hex-encoded. SHA-256 of the key bytes equals signing_key_id. The mirror fills this from its registered key when the stored head omits it.",
         "required": false,
         "type": "string"
       },
@@ -904,17 +904,17 @@
         "type": "integer"
       },
       "signature": {
-        "description": "Ed25519 signature over the proof root SHA-256, hex-encoded",
+        "description": "ML-DSA-65 signature over the proof root SHA-256, hex-encoded",
         "required": true,
         "type": "string"
       },
       "signing_key_id": {
-        "description": "SHA-256 hex of the Ed25519 public key in signing_public_key",
+        "description": "SHA-256 hex of the ML-DSA-65 public key in signing_public_key",
         "required": true,
         "type": "string"
       },
       "signing_public_key": {
-        "description": "Ed25519 public key, hex-encoded. SHA-256 of the key bytes equals signing_key_id. Excluded from the legacy manifest root.",
+        "description": "ML-DSA-65 public key, hex-encoded. SHA-256 of the key bytes equals signing_key_id. Excluded from the legacy manifest root.",
         "required": false,
         "type": "string"
       },
@@ -978,12 +978,12 @@
         "type": "string"
       },
       "signing_key_id": {
-        "description": "SHA-256 hex of the Ed25519 public key in signing_public_key",
+        "description": "SHA-256 hex of the ML-DSA-65 public key in signing_public_key",
         "required": true,
         "type": "string"
       },
       "signing_public_key": {
-        "description": "Ed25519 public key, hex-encoded. SHA-256 of the key bytes equals signing_key_id. Excluded from the segment root so segments signed before the field existed stay valid. Verification rejects a key that does not hash to signing_key_id.",
+        "description": "ML-DSA-65 public key, hex-encoded. SHA-256 of the key bytes equals signing_key_id. Excluded from the segment root so segments signed before the field existed stay valid. Verification rejects a key that does not hash to signing_key_id.",
         "required": false,
         "type": "string"
       },

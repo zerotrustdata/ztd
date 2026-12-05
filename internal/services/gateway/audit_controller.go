@@ -550,6 +550,11 @@ func (c *AuditController) handleAuditVerify(w http.ResponseWriter, r *http.Reque
 		fromSeq = parsed
 	}
 
+	// A long chain outlasts the server's default WriteTimeout.
+	if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(constants.AuditChainVerifyTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		c.logger.Warn("audit_controller: handleAuditVerify: failed to extend write deadline", "error", err)
+	}
+
 	headSeq, headHash, err := c.eventsStore.GetAuditChainHead(r.Context())
 	if err != nil {
 		c.responder.Error(w, http.StatusInternalServerError, fmt.Errorf("audit_controller: handleAuditVerify: %w", err).Error())

@@ -9,10 +9,7 @@ package pubsub
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/sha256"
 	"crypto/x509"
-	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -26,6 +23,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/marshaler"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/auth"
 	"github.com/zerotrustdata/ztd/internal/uuid"
 	"github.com/zerotrustdata/ztd/protocol"
@@ -357,12 +355,12 @@ func (h *PlatformEnrollmentHandler) signOperatorComponent(ctx context.Context, r
 	if err != nil {
 		return nil, "", "", "", "", "", fmt.Errorf("operator actuator key: %w", err)
 	}
-	actuatorKeyHex := hex.EncodeToString(actuatorPub)
+	actuatorKeyHex := pqcrypto.EncodePublicKeyHex(actuatorPub)
 	auditorPub, err := req.Operator.AuditorKey()
 	if err != nil {
 		return nil, "", "", "", "", "", fmt.Errorf("operator auditor key: %w", err)
 	}
-	auditorKeyHex := hex.EncodeToString(auditorPub)
+	auditorKeyHex := pqcrypto.EncodePublicKeyHex(auditorPub)
 	if err := h.refuseActuatorKeyChange(ctx, operatorID, actuatorKeyHex); err != nil {
 		return nil, "", "", "", "", "", err
 	}
@@ -408,9 +406,9 @@ func (h *PlatformEnrollmentHandler) signOperatorComponent(ctx context.Context, r
 		// The Actuator key bound at enrollment. Receipts from this Operator
 		// verify against it alone (SignerStoreService.ReceiptSignerKey in the Gateway).
 		ActuatorPublicKey: actuatorKeyHex,
-		ActuatorKeyId:     actuatorKeyHex,
+		ActuatorKeyId:     pqcrypto.KeyID(actuatorPub),
 		AuditorPublicKey:  auditorKeyHex,
-		AuditorKeyId:      auditorKeyHex,
+		AuditorKeyId:      pqcrypto.KeyID(auditorPub),
 		Claimed:           true,
 		ClaimedAt:         timestamppb.New(now),
 		CreatedAt:         timestamppb.New(now),
@@ -669,12 +667,12 @@ func (h *PlatformEnrollmentHandler) persistAppSigningKey(ctx context.Context, re
 	if key == nil {
 		return nil
 	}
-	digest := sha256.Sum256(key)
-	if req.ComponentKind != models.PlatformComponentApplication || hex.EncodeToString(digest[:]) != req.Fingerprints.SigningKey {
+	if req.ComponentKind != models.PlatformComponentApplication || pqcrypto.KeyID(key) != req.Fingerprints.SigningKey {
 		return constants.ErrPlatformEnrollmentIssuanceMismatch
 	}
+	keyHex := pqcrypto.EncodePublicKeyHex(key)
 	signer := models.TrustedSigner{
-		ID: req.ComponentName, PublicKey: hex.EncodeToString(key), Enabled: true, AddedAt: time.Now().UTC(),
+		ID: req.ComponentName, PublicKey: keyHex, Enabled: true, AddedAt: time.Now().UTC(),
 	}
 	data, err := json.Marshal(signer)
 	if err != nil {
@@ -698,7 +696,7 @@ func (h *PlatformEnrollmentHandler) persistAppSigningKey(ctx context.Context, re
 		if err := existing.DecodeData(&signer); err != nil {
 			return fmt.Errorf("platform enrollment: decode existing signing key: %w", err)
 		}
-		if signer.PublicKey != hex.EncodeToString(key) || !signer.Enabled {
+		if signer.PublicKey != keyHex || !signer.Enabled {
 			return fmt.Errorf("%w: revoke the existing application enrollment before replacing its signing key", constants.ErrPlatformEnrollmentIssuanceMismatch)
 		}
 		return nil
@@ -993,8 +991,7 @@ func (h *PlatformEnrollmentHandler) HandleBindConsensus(ctx context.Context, msg
 		if err := signerDoc.DecodeData(&signer); err != nil {
 			return "", fmt.Errorf("platform enrollment: decode trusted signer: %w", err)
 		}
-		key, err := hex.DecodeString(signer.PublicKey)
-		if err != nil || !signer.Enabled || len(key) != ed25519.PublicKeySize {
+		if _, err := pqcrypto.ParsePublicKeyHex(signer.PublicKey); err != nil || !signer.Enabled {
 			return "", constants.ErrConsensusAppMissingSignerKey
 		}
 	}

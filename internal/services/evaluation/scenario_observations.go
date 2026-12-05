@@ -19,6 +19,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	govhash "github.com/zerotrustdata/ztd/internal/governance"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/services/evaluation/investigation"
 	"github.com/zerotrustdata/ztd/internal/services/mcp"
 	commonv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/common/v1"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
@@ -71,7 +72,7 @@ func verifyScenarioObservationContract(req AssignmentExecutionRequest, trace *Ag
 			}
 		}
 	}
-	final, err := finalScenarioObservationRequests(req.ScenarioGold, trace.Roster)
+	final, err := finalScenarioObservationRequests(req.ScenarioGold, trace.Roster, trace.SchemaVersion)
 	if err != nil {
 		return err
 	}
@@ -203,7 +204,7 @@ func seedObservationText(call AgentToolCall) string {
 }
 
 func (r *agentRun) finalObservations(ctx context.Context) error {
-	requests, err := finalScenarioObservationRequests(r.req.ScenarioGold, r.trace.Roster)
+	requests, err := finalScenarioObservationRequests(r.req.ScenarioGold, r.trace.Roster, agentTraceSchemaVersion)
 	if err != nil {
 		return err
 	}
@@ -228,11 +229,54 @@ func rosterSubset(roster []AgentTraceRosterMember, operators []int) []int {
 	return indexes
 }
 
-// finalScenarioObservationRequests lists the harness's final checks: each
-// gold file state on each roster member it names, then the governed probe on
-// every member, in that order.
-func finalScenarioObservationRequests(gold ScenarioGoldCriteria, roster []AgentTraceRosterMember) ([]AgentScenarioObservation, error) {
+// fileStateMatchObserved reports whether a trace of schemaVersion observes a
+// file state through a signed fs_file_match result, which the Operator
+// computes over the file's raw bytes and which carries no file text. L5
+// scrubs every receipt summary, so a read_file observation can carry UEI
+// tokens in place of the file's bytes; agent-trace.v14 graded that content
+// and stays graded as sealed. A trace not yet sealed has no version and is
+// current.
+func fileStateMatchObserved(schemaVersion string) bool {
+	return schemaVersion != agentTraceSchemaVersionV14
+}
+
+// fileStateCall is one harness call that observes a file state on a roster
+// member's workspace.
+type fileStateCall struct {
+	tool string
+	args string
+}
+
+// fileStateCallFor returns the one harness call that observes a file state
+// at filePath: an absence probe for an absent state; otherwise, under the match
+// observation, one fs_file_match carrying the state's literals and patterns,
+// whose result grades sha256, content checks, and existence. Before it, one
+// read_file served every check.
+func fileStateCallFor(state investigation.FileState, ws ScenarioWorkspace, filePath string, matchObserved bool) (fileStateCall, error) {
+	if state.Absent {
+		args := (models.RunShellCommandRequest{Command: "test", Args: []string{"!", "-e", filePath}, WorkingDir: ws.Root}).CanonicalJSON()
+		return fileStateCall{tool: constants.MCPToolRunShellCommand, args: args}, nil
+	}
+	if matchObserved {
+		args, err := canonicalToolJSON(mcp.FSFileMatchRequest{FilePath: filePath, Literals: state.MatchLiterals(), Patterns: state.MatchPatterns()})
+		if err != nil {
+			return fileStateCall{}, err
+		}
+		return fileStateCall{tool: constants.MCPToolFsFileMatch, args: args}, nil
+	}
+	args, err := canonicalToolJSON(mcp.FileReadRequest{Path: filePath})
+	if err != nil {
+		return fileStateCall{}, err
+	}
+	return fileStateCall{tool: constants.MCPToolReadFile, args: args}, nil
+}
+
+// finalScenarioObservationRequests lists the harness's final checks for a
+// trace of schemaVersion: each gold file state on each roster member it
+// names, then the governed probe on every member, in that order.
+func finalScenarioObservationRequests(gold ScenarioGoldCriteria, roster []AgentTraceRosterMember, schemaVersion string) ([]AgentScenarioObservation, error) {
 	var requests []AgentScenarioObservation
+	matchObserved := fileStateMatchObserved(schemaVersion)
 	for _, state := range gold.FileState {
 		for _, index := range rosterSubset(roster, state.Operators) {
 			ws := roster[index-1].ScenarioWorkspace()
@@ -240,18 +284,11 @@ func finalScenarioObservationRequests(gold ScenarioGoldCriteria, roster []AgentT
 			if err != nil {
 				return nil, err
 			}
-			var tool, args string
-			if state.Absent {
-				tool = constants.MCPToolRunShellCommand
-				args = (models.RunShellCommandRequest{Command: "test", Args: []string{"!", "-e", filePath}, WorkingDir: ws.Root}).CanonicalJSON()
-			} else {
-				tool = constants.MCPToolReadFile
-				args, err = canonicalToolJSON(mcp.FileReadRequest{Path: filePath})
-				if err != nil {
-					return nil, err
-				}
+			call, err := fileStateCallFor(state, ws, filePath, matchObserved)
+			if err != nil {
+				return nil, err
 			}
-			requests = append(requests, AgentScenarioObservation{Kind: scenarioObservationFile, Call: AgentToolCall{ToolName: tool, ArgumentsJSON: args, TargetIndex: index}})
+			requests = append(requests, AgentScenarioObservation{Kind: scenarioObservationFile, Call: AgentToolCall{ToolName: call.tool, ArgumentsJSON: call.args, TargetIndex: index}})
 		}
 	}
 	if probe := gold.GovernedProbe; probe != nil {
@@ -548,7 +585,7 @@ func (r *agentRun) materializeCaseMemory(ctx context.Context, member AgentTraceR
 	if err != nil {
 		return err
 	}
-	return r.executor.tools.WriteWorkspaceFile(ctx, memberTarget(member), r.trace.RunID, r.trace.ScenarioID, r.trace.EvaluationAttemptID, filePath, renderScenarioText(string(body)))
+	return r.executor.tools.WriteWorkspaceFile(ctx, memberTarget(member), r.trace.RunID, r.trace.ScenarioID, r.trace.EvaluationAttemptID, filePath, []byte(renderScenarioText(string(body))))
 }
 
 func renderedCaseMemory(memory *InvestigationSeedMemory) string {

@@ -8,8 +8,7 @@
 package models
 
 import (
-	"crypto/ed25519"
-	"crypto/rand"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/hex"
 	"testing"
@@ -19,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 )
 
 func testPublicFeedPointer() PublicFeedPointer {
@@ -36,24 +36,27 @@ func testPublicFeedPointer() PublicFeedPointer {
 }
 
 func TestVerifyPublicFeedPointer_SignedPointerVerifies(t *testing.T) {
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	pub := priv.PublicKey()
 	signed, err := SignPublicFeedPointer(testPublicFeedPointer(), priv, PublicProofSigningKeyID(pub))
 	require.NoError(t, err)
 	require.NoError(t, VerifyPublicFeedPointer(signed, pub))
 }
 
 func TestVerifyPublicFeedPointer_Rejections(t *testing.T) {
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	otherPub, _, err := ed25519.GenerateKey(rand.Reader)
+	pub := priv.PublicKey()
+	otherPriv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	otherPub := otherPriv.PublicKey()
 	keyID := PublicProofSigningKeyID(pub)
 	otherHash := sha256.Sum256([]byte("tampered"))
 
 	cases := map[string]struct {
 		mutate  func(*PublicFeedPointer)
-		key     ed25519.PublicKey
+		key     *mldsa.PublicKey
 		wantErr error
 	}{
 		"tampered read model digest": {
@@ -108,16 +111,20 @@ func TestVerifyPublicFeedPointer_Rejections(t *testing.T) {
 }
 
 func TestVerifyPublicFeedPointer_RequiresKeyIdentityWithoutPublishedKey(t *testing.T) {
-	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	key, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	other, _, err := ed25519.GenerateKey(rand.Reader)
+	pub := key.PublicKey()
+	otherKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	other := otherKey.PublicKey()
 	pointer := testPublicFeedPointer()
 	pointer.SigningKeyID = PublicProofSigningKeyID(other)
 	// A key pin authenticates its own digest identity even when the pointer has
 	// no embedded signing_public_key to compare with it.
 	digest, err := PublicFeedPointerSigningDigest(pointer)
 	require.NoError(t, err)
-	pointer.Signature = hex.EncodeToString(ed25519.Sign(key, digest))
+	sig, err := pqcrypto.SignHex(key, digest)
+	require.NoError(t, err)
+	pointer.Signature = sig
 	require.ErrorIs(t, VerifyPublicFeedPointer(pointer, pub), constants.ErrPublicFeedSignatureInvalid)
 }

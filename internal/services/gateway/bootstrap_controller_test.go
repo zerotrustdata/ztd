@@ -27,7 +27,7 @@ import (
 func TestHandleBootstrapWithURL(t *testing.T) {
 	t.Run("Success - Bootstrap with CLI CSR creates the first real user", func(t *testing.T) {
 		c := setupTestBootstrapController(t)
-		cliCsr := testutil.GenerateTestCSRP256(t, "test-cli")
+		cliCsr := testutil.GenerateTestCSRMLDSA65(t, "test-cli")
 		body := map[string]string{
 			"name":               "Owner",
 			"cli_csr_pem":        cliCsr,

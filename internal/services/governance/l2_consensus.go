@@ -9,12 +9,12 @@ package governance
 
 import (
 	"context"
-	"crypto/ed25519"
-	"encoding/hex"
+	"crypto/mldsa"
 	"fmt"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	govtypes "github.com/zerotrustdata/ztd/internal/governance"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	commonv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/common/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
@@ -207,14 +207,10 @@ func L2VotePayload(messageID string, decision bool) []byte {
 	return []byte(fmt.Sprintf("%s|%v", messageID, decision))
 }
 
-// verifyL2Signature verifies an L2 ED25519 signature.
-func verifyL2Signature(pubKey ed25519.PublicKey, signature, messageID string, decision bool) bool {
+// verifyL2Signature verifies an L2 ML-DSA-65 signature.
+func verifyL2Signature(pubKey *mldsa.PublicKey, signature, messageID string, decision bool) bool {
 	if signature == "" || signature == "UNSIGNED" {
 		return false
 	}
-	sigBytes, err := hex.DecodeString(signature)
-	if err != nil {
-		return false
-	}
-	return ed25519.Verify(pubKey, L2VotePayload(messageID, decision), sigBytes)
+	return pqcrypto.VerifyHex(pubKey, L2VotePayload(messageID, decision), signature)
 }

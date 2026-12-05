@@ -8,7 +8,7 @@
 package report
 
 import (
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -18,33 +18,30 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/compliance/catalog"
 	compliancev1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/compliance/v1"
 )
 
 type ComplianceReportSigningIdentity struct {
 	metadata   *compliancev1.ComplianceReportSigningKeyMetadata
-	privateKey ed25519.PrivateKey
+	privateKey *mldsa.PrivateKey
 }
 
-func NewComplianceReportSigningIdentity(metadata *compliancev1.ComplianceReportSigningKeyMetadata, privateKey ed25519.PrivateKey) (*ComplianceReportSigningIdentity, error) {
+func NewComplianceReportSigningIdentity(metadata *compliancev1.ComplianceReportSigningKeyMetadata, privateKey *mldsa.PrivateKey) (*ComplianceReportSigningIdentity, error) {
 	if err := validateComplianceReportSigningKeyMetadata(metadata); err != nil {
 		return nil, err
 	}
-	if len(privateKey) != ed25519.PrivateKeySize {
-		return nil, fmt.Errorf("%w: Ed25519 private key has invalid length", constants.ErrReportSignatureFailed)
+	if _, ok := pqcrypto.IsMLDSA65PrivateKey(privateKey); !ok {
+		return nil, fmt.Errorf("%w: ML-DSA-65 private key is invalid", constants.ErrReportSignatureFailed)
 	}
-	publicKey, ok := privateKey.Public().(ed25519.PublicKey)
-	if !ok {
-		return nil, fmt.Errorf("%w: derive Ed25519 public key", constants.ErrReportSignatureFailed)
-	}
-	publicKeyDigest := sha256.Sum256(publicKey)
-	if metadata.PublicKeySha256 != hex.EncodeToString(publicKeyDigest[:]) {
+	publicKey := privateKey.PublicKey()
+	if metadata.PublicKeySha256 != pqcrypto.KeyID(publicKey) {
 		return nil, fmt.Errorf("%w: signing key metadata does not match private key", constants.ErrReportSignatureFailed)
 	}
 	return &ComplianceReportSigningIdentity{
 		metadata:   proto.Clone(metadata).(*compliancev1.ComplianceReportSigningKeyMetadata),
-		privateKey: append(ed25519.PrivateKey(nil), privateKey...),
+		privateKey: privateKey,
 	}, nil
 }
 
@@ -56,32 +53,38 @@ func (i *ComplianceReportSigningIdentity) Metadata() *compliancev1.ComplianceRep
 	return proto.Clone(i.metadata).(*compliancev1.ComplianceReportSigningKeyMetadata)
 }
 
-// PublicKeyHex returns the lowercase hex Ed25519 public key that verifies this
+// PublicKeyHex returns the lowercase hex ML-DSA-65 public key that verifies this
 // identity's signatures.
 func (i *ComplianceReportSigningIdentity) PublicKeyHex() (string, error) {
-	if i == nil || len(i.privateKey) != ed25519.PrivateKeySize {
+	if i == nil {
 		return "", fmt.Errorf("%w: signing identity is unavailable", constants.ErrReportSignatureFailed)
 	}
-	publicKey, ok := i.privateKey.Public().(ed25519.PublicKey)
-	if !ok {
-		return "", fmt.Errorf("%w: derive Ed25519 public key", constants.ErrReportSignatureFailed)
+	if _, ok := pqcrypto.IsMLDSA65PrivateKey(i.privateKey); !ok {
+		return "", fmt.Errorf("%w: signing identity is unavailable", constants.ErrReportSignatureFailed)
 	}
-	return hex.EncodeToString(publicKey), nil
+	return pqcrypto.EncodePublicKeyHex(i.privateKey.PublicKey()), nil
 }
 
 func (i *ComplianceReportSigningIdentity) SignSHA256(digest string) (*compliancev1.ReportSignature, error) {
-	if i == nil || i.metadata == nil || len(i.privateKey) != ed25519.PrivateKeySize {
+	if i == nil || i.metadata == nil {
+		return nil, fmt.Errorf("%w: signing identity is unavailable", constants.ErrReportSignatureFailed)
+	}
+	if _, ok := pqcrypto.IsMLDSA65PrivateKey(i.privateKey); !ok {
 		return nil, fmt.Errorf("%w: signing identity is unavailable", constants.ErrReportSignatureFailed)
 	}
 	digestBytes, err := decodeLowerSHA256(digest)
 	if err != nil {
 		return nil, err
 	}
+	sigHex, err := pqcrypto.SignHex(i.privateKey, digestBytes)
+	if err != nil {
+		return nil, fmt.Errorf("%w: sign report digest: %w", constants.ErrReportSignatureFailed, err)
+	}
 	return &compliancev1.ReportSignature{
 		KeyId:        i.metadata.KeyId,
 		Algorithm:    constants.ComplianceReportSignatureAlgorithm,
 		SignedSha256: digest,
-		Signature:    hex.EncodeToString(ed25519.Sign(i.privateKey, digestBytes)),
+		Signature:    sigHex,
 	}, nil
 }
 
@@ -110,12 +113,11 @@ func VerifyComplianceReportSignature(signature *compliancev1.ReportSignature, po
 	if trustedKey.RevokedAt != nil && !signedAt.Before(trustedKey.RevokedAt.AsTime()) {
 		return fmt.Errorf("%w: report signing key %s was revoked", constants.ErrEvidenceTrustNotAssessed, signature.KeyId)
 	}
-	publicKeyBytes, err := hex.DecodeString(trustedKey.PublicKey)
-	if err != nil || len(publicKeyBytes) != ed25519.PublicKeySize {
+	publicKey, err := pqcrypto.ParsePublicKeyHex(trustedKey.PublicKey)
+	if err != nil {
 		return fmt.Errorf("%w: report signing key %s is malformed", constants.ErrEvidenceTrustNotAssessed, signature.KeyId)
 	}
-	publicKeyDigest := sha256.Sum256(publicKeyBytes)
-	if trustedKey.Metadata.PublicKeySha256 != hex.EncodeToString(publicKeyDigest[:]) {
+	if trustedKey.Metadata.PublicKeySha256 != pqcrypto.KeyID(publicKey) {
 		return fmt.Errorf("%w: report signing key %s does not match assessed metadata", constants.ErrEvidenceTrustNotAssessed, signature.KeyId)
 	}
 	digestBytes, err := decodeLowerSHA256(signature.SignedSha256)
@@ -123,8 +125,8 @@ func VerifyComplianceReportSignature(signature *compliancev1.ReportSignature, po
 		return err
 	}
 	signatureBytes, err := hex.DecodeString(signature.Signature)
-	if err != nil || len(signatureBytes) != ed25519.SignatureSize || !ed25519.Verify(ed25519.PublicKey(publicKeyBytes), digestBytes, signatureBytes) {
-		return fmt.Errorf("%w: Ed25519 verification failed", constants.ErrReportSignatureFailed)
+	if err != nil || !pqcrypto.Verify(publicKey, digestBytes, signatureBytes) {
+		return fmt.Errorf("%w: ML-DSA-65 verification failed", constants.ErrReportSignatureFailed)
 	}
 	return nil
 }
@@ -154,12 +156,11 @@ func validateComplianceReportTrustPolicy(policy *compliancev1.ComplianceReportTr
 		if err := validateComplianceReportSigningKeyMetadata(trustedKey.Metadata); err != nil {
 			return fmt.Errorf("%w: assessed report signing key metadata is invalid", constants.ErrEvidenceTrustNotAssessed)
 		}
-		publicKey, err := hex.DecodeString(trustedKey.PublicKey)
-		if err != nil || len(publicKey) != ed25519.PublicKeySize || trustedKey.PublicKey != strings.ToLower(trustedKey.PublicKey) {
+		publicKey, err := pqcrypto.ParsePublicKeyHex(trustedKey.PublicKey)
+		if err != nil || trustedKey.PublicKey != strings.ToLower(trustedKey.PublicKey) {
 			return fmt.Errorf("%w: assessed report signing key %s is malformed", constants.ErrEvidenceTrustNotAssessed, trustedKey.Metadata.KeyId)
 		}
-		publicKeyDigest := sha256.Sum256(publicKey)
-		if trustedKey.Metadata.PublicKeySha256 != hex.EncodeToString(publicKeyDigest[:]) {
+		if trustedKey.Metadata.PublicKeySha256 != pqcrypto.KeyID(publicKey) {
 			return fmt.Errorf("%w: assessed report signing key %s does not match metadata", constants.ErrEvidenceTrustNotAssessed, trustedKey.Metadata.KeyId)
 		}
 		if _, exists := seen[trustedKey.Metadata.KeyId]; exists {

@@ -50,12 +50,27 @@ describe('DatasetsView', () => {
 
   it('explains contents, delivery, use with ztd, and how to ask questions', () => {
     const view = renderView([ON_SALE]);
+    expect(view.getByRole('heading', { name: 'Built for post-training and evals' })).toBeInTheDocument();
+    expect(view.getByRole('heading', { name: 'Category coverage and baseline difficulty' })).toBeInTheDocument();
+    expect(view.getByRole('table', { name: 'Dataset category coverage' })).toHaveTextContent('SECURITY_POLICY');
     expect(view.getByRole('heading', { name: 'What’s inside' })).toBeInTheDocument();
     expect(view.getByText(/Sealed agent traces/)).toBeInTheDocument();
     expect(view.getByText(/Stripe returns you to a claim page here/)).toBeInTheDocument();
     expect(view.getByLabelText('ztd commands for a dataset bundle')).toHaveTextContent('ztd eval import <bundle>.zip --key-file <dataset>.key');
+    expect(view.getByLabelText('ztd commands for a dataset bundle')).toHaveTextContent('--preset security-violations');
     expect(view.getByRole('link', { name: 'ztd binary' })).toHaveAttribute('href', ZTD_REPO_URL);
+    expect(view.getByRole('link', { name: 'published runs' })).toHaveAttribute('href', '/evaluations');
+    expect(view.getByRole('heading', { name: 'Teams, custom evals, and commercial licensing' })).toBeInTheDocument();
     expect(view.getByRole('link', { name: 'book a call' })).toHaveAttribute('href', PLATFORM_CONTACT_CALENDLY);
+  });
+
+  it('shows verified corpus metrics on the bundle offer card', () => {
+    const view = renderView([ON_SALE]);
+    const offer = within(view.getByRole('region', { name: ON_SALE.title }));
+    expect(offer.getByText('34,239')).toBeInTheDocument();
+    expect(offer.getByText('123')).toBeInTheDocument();
+    expect(offer.getByText('38.1%')).toBeInTheDocument();
+    expect(offer.getByText('2,509')).toBeInTheDocument();
   });
 
   it('redirects the retired /sponsors route to /datasets', () => {

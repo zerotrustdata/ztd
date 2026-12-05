@@ -9,8 +9,6 @@ package governance
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -26,6 +24,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	approvals "github.com/zerotrustdata/ztd/internal/governance"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 )
 
 func TestGatewayL3NotaryAcceptsEnrolledCLIApproval(t *testing.T) {
@@ -108,12 +107,12 @@ func TestGatewayL3NotaryRejectsMixedCLIAndPasskeyProof(t *testing.T) {
 
 func newGatewayCLIApprovalCertificate(t *testing.T, notBefore, notAfter time.Time) *tls.Certificate {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	uri, err := url.Parse("spiffe://ztd.local/cli/user-1/approver-session")
 	require.NoError(t, err)
 	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "test CLI"}, NotBefore: notBefore, NotAfter: notAfter, URIs: []*url.URL{uri}, KeyUsage: x509.KeyUsageDigitalSignature}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.PublicKey(), key)
 	require.NoError(t, err)
 	return &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
 }

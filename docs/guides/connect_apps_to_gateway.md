@@ -198,7 +198,7 @@ Enroll an application workload using owner-approved platform enrollment:
 ./ztd auth enroll app etl-service
 ```
 
-This generates an ECDSA P-256 private key and CSR locally, then submits an enrollment request to the Gateway. Under `doctrine` and `consensus`, an authenticated owner approves inline. Under `ratify` and `notary`, approval requires a passkey at the printed URL. Without an owner CLI identity, the command prints the approval command. The platform owner runs it with the request ID that enrollment printed (shown here as `REQUEST_ID`):
+This generates an ML-DSA-65 private key and CSR locally, then submits an enrollment request to the Gateway. Under `doctrine` and `consensus`, an authenticated owner approves inline. Under `ratify` and `notary`, approval requires a passkey at the printed URL. Without an owner CLI identity, the command prints the approval command. The platform owner runs it with the request ID that enrollment printed (shown here as `REQUEST_ID`):
 
 ```bash
 ./ztd auth enroll approve "$REQUEST_ID" --yes

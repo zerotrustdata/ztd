@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 )
 
 func TestPlatformEnrollmentTransitionValidateAllowsOnlyLifecycleEdges(t *testing.T) {
@@ -75,6 +76,14 @@ func TestPlatformEnrollmentStateExpiresWithRequest(t *testing.T) {
 }
 
 func TestPlatformEnrollmentCreateRequestValidateShape(t *testing.T) {
+	actPriv, err := pqcrypto.GenerateKey()
+	require.NoError(t, err)
+	audPriv, err := pqcrypto.GenerateKey()
+	require.NoError(t, err)
+	validActPub := pqcrypto.EncodePublicKeyHex(actPriv.PublicKey())
+	validAudPub := pqcrypto.EncodePublicKeyHex(audPriv.PublicKey())
+	validAudID := pqcrypto.KeyID(audPriv.PublicKey())
+
 	tests := []struct {
 		name    string
 		request PlatformEnrollmentCreateRequest
@@ -99,9 +108,9 @@ func TestPlatformEnrollmentCreateRequestValidateShape(t *testing.T) {
 				Operator: &PlatformOperatorCSRPayload{
 					OperatorCSRPEM:    "operator-csr",
 					CLICSRPEM:         "cli-csr",
-					ActuatorPublicKey: strings.Repeat("ab", 32),
-					AuditorPublicKey:  strings.Repeat("cd", 32),
-					AuditorKeyID:      strings.Repeat("cd", 32),
+					ActuatorPublicKey: validActPub,
+					AuditorPublicKey:  validAudPub,
+					AuditorKeyID:      validAudID,
 				},
 			},
 		},
@@ -116,9 +125,9 @@ func TestPlatformEnrollmentCreateRequestValidateShape(t *testing.T) {
 				Operator: &PlatformOperatorCSRPayload{
 					OperatorCSRPEM:    "operator-csr",
 					CLICSRPEM:         "cli-csr",
-					ActuatorPublicKey: strings.Repeat("ab", 32),
-					AuditorPublicKey:  strings.Repeat("cd", 32),
-					AuditorKeyID:      strings.Repeat("cd", 32),
+					ActuatorPublicKey: validActPub,
+					AuditorPublicKey:  validAudPub,
+					AuditorKeyID:      validAudID,
 				},
 			},
 		},
@@ -133,9 +142,9 @@ func TestPlatformEnrollmentCreateRequestValidateShape(t *testing.T) {
 				Operator: &PlatformOperatorCSRPayload{
 					OperatorCSRPEM:    "operator-csr",
 					CLICSRPEM:         "cli-csr",
-					ActuatorPublicKey: strings.Repeat("ab", 32),
-					AuditorPublicKey:  strings.Repeat("cd", 32),
-					AuditorKeyID:      strings.Repeat("cd", 32),
+					ActuatorPublicKey: validActPub,
+					AuditorPublicKey:  validAudPub,
+					AuditorKeyID:      validAudID,
 				},
 			},
 			wantErr: constants.ErrPlatformEnrollmentInvalidDeploymentID,
@@ -176,7 +185,7 @@ func TestPlatformEnrollmentCreateRequestValidateShape(t *testing.T) {
 				InstanceID:    "dashboard-1",
 				Hostname:      "dashboard-host",
 				App:           &PlatformAppCSRPayload{CSRPEM: "csr"},
-				Operator:      &PlatformOperatorCSRPayload{OperatorCSRPEM: "operator-csr", CLICSRPEM: "cli-csr", ActuatorPublicKey: strings.Repeat("ab", 32), AuditorPublicKey: strings.Repeat("cd", 32), AuditorKeyID: strings.Repeat("cd", 32)},
+				Operator:      &PlatformOperatorCSRPayload{OperatorCSRPEM: "operator-csr", CLICSRPEM: "cli-csr", ActuatorPublicKey: validActPub, AuditorPublicKey: validAudPub, AuditorKeyID: validAudID},
 			},
 			wantErr: constants.ErrPlatformEnrollmentInvalidPayload,
 		},
@@ -186,7 +195,7 @@ func TestPlatformEnrollmentCreateRequestValidateShape(t *testing.T) {
 				ComponentKind: PlatformComponentOperator,
 				InstanceID:    "operator-1",
 				Hostname:      "operator-host",
-				Operator:      &PlatformOperatorCSRPayload{OperatorCSRPEM: "operator-csr", CLICSRPEM: "cli-csr", ActuatorPublicKey: strings.Repeat("ab", 32), AuditorPublicKey: strings.Repeat("cd", 32), AuditorKeyID: strings.Repeat("cd", 32)},
+				Operator:      &PlatformOperatorCSRPayload{OperatorCSRPEM: "operator-csr", CLICSRPEM: "cli-csr", ActuatorPublicKey: validActPub, AuditorPublicKey: validAudPub, AuditorKeyID: validAudID},
 			},
 			wantErr: constants.ErrPlatformEnrollmentFingerprintRequired,
 		},

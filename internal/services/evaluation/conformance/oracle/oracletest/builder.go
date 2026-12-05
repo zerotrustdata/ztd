@@ -17,12 +17,11 @@
 package oracletest
 
 import (
-	"crypto/ed25519"
-	"crypto/rand"
-	"encoding/hex"
+	"crypto/mldsa"
 	"testing"
 
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
@@ -37,8 +36,8 @@ const (
 
 // Signer holds one actuator key and signs receipts the way an L5 actuator does.
 type Signer struct {
-	Priv  ed25519.PrivateKey
-	Pub   ed25519.PublicKey
+	Priv  *mldsa.PrivateKey
+	Pub   *mldsa.PublicKey
 	KeyID string
 }
 
@@ -53,16 +52,17 @@ type ReceiptOpts struct {
 // NewSigner generates a fresh actuator key.
 func NewSigner(tb testing.TB) Signer {
 	tb.Helper()
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	priv, err := pqcrypto.GenerateKey()
 	if err != nil {
 		tb.Fatalf("generate actuator key: %v", err)
 	}
-	return Signer{Priv: priv, Pub: pub, KeyID: hex.EncodeToString(pub)}
+	pub := priv.PublicKey()
+	return Signer{Priv: priv, Pub: pub, KeyID: pqcrypto.KeyID(pub)}
 }
 
 // Anchor pins this signer's key to runtimeID, as an export would.
 func (s Signer) Anchor(runtimeID string) *evalv1.ConformanceAnchor {
-	return &evalv1.ConformanceAnchor{RuntimeId: runtimeID, KeyId: s.KeyID, PublicKeyHex: hex.EncodeToString(s.Pub)}
+	return &evalv1.ConformanceAnchor{RuntimeId: runtimeID, KeyId: s.KeyID, PublicKeyHex: pqcrypto.EncodePublicKeyHex(s.Pub)}
 }
 
 // Executed returns a COMPLETED receipt whose commitment link is prior -> hash.
@@ -113,7 +113,11 @@ func (s Signer) Resign(tb testing.TB, receipt *operatorv1.EventReceipt) {
 	if err != nil {
 		tb.Fatalf("canonicalize receipt: %v", err)
 	}
-	receipt.Signature = hex.EncodeToString(ed25519.Sign(s.Priv, payload))
+	sigHex, err := pqcrypto.SignHex(s.Priv, payload)
+	if err != nil {
+		tb.Fatalf("sign receipt: %v", err)
+	}
+	receipt.Signature = sigHex
 
 	attestation := &operatorv1.ReceiptPersistenceAttestation{
 		TransactionId:          receipt.TransactionId,
@@ -126,7 +130,11 @@ func (s Signer) Resign(tb testing.TB, receipt *operatorv1.EventReceipt) {
 	if err != nil {
 		tb.Fatalf("canonicalize persistence attestation: %v", err)
 	}
-	attestation.Signature = hex.EncodeToString(ed25519.Sign(s.Priv, attestationPayload))
+	attestSigHex, err := pqcrypto.SignHex(s.Priv, attestationPayload)
+	if err != nil {
+		tb.Fatalf("sign persistence attestation: %v", err)
+	}
+	attestation.Signature = attestSigHex
 	receipt.FinalPersistenceAttestation = attestation
 }
 

@@ -3,8 +3,8 @@ doc_id: network
 title: Network Architecture
 audience: maintainers and coding agents
 status: current
-version: v1.11.1
-last_updated: 2026-11-29
+version: v1.12.0
+last_updated: 2026-12-05
 owners:
   - internal/services/gateway/
   - internal/services/network/
@@ -57,7 +57,7 @@ Ids are stable. Append the next free number within each group; do not renumber.
 
 | ID | Rule |
 | --- | --- |
-| INV-NET-PKI-01 | All platform certificates (Root CA, intermediate CAs, serving certificate, and leaf certificates) MUST use ECDSA with the NIST P-256 curve (`elliptic.P256()`). Non-P-256 CSRs MUST be rejected. |
+| INV-NET-PKI-01 | All platform certificates (Root CA, intermediate CAs, serving certificate, and leaf certificates) MUST use ML-DSA-65 (FIPS 204, `crypto/mldsa.MLDSA65()`, `x509.MLDSA65`). Non-ML-DSA-65 certificates and CSRs (including Ed25519 and ECDSA P-256) MUST be rejected. |
 | INV-NET-PKI-02 | The PKI hierarchy MUST separate serving issuance from workload issuance: the Hub Intermediate CA signs only the Gateway serving certificate (`operator-gateway`), while the Operator Intermediate CA signs all workload leaf certificates (`operator`, `cli`, `app`). |
 | INV-NET-PKI-03 | CLI and application leaf certificates MUST have a validity of 7 days. Operator leaf certificates MUST have the lifetime set by `OperatorLeafCertTTL` (default 7 days, enforced maximum 7 days = `constants.MaxWorkloadLeafCertTTL`). A non-positive or longer `OperatorLeafCertTTL` MUST be rejected with `ErrConfigLeafCertTTLInvalid` at Gateway config load and again when the Gateway constructs its PKI, so no leaf is ever issued outside the 7-day workload maximum. Serving and peer certificates MUST have a maximum validity of 90 days. Root and intermediate CAs MUST have a validity of 3650 days. |
 | INV-NET-PKI-04 | Certificate revocation MUST be verified on every mTLS request and WebSocket handshake. An X.509 CRL DER binary signed by the Operator Intermediate CA MUST be exposed at `/.well-known/ztd/pki/crl`. |
@@ -75,7 +75,7 @@ Ids are stable. Append the next free number within each group; do not renumber.
 
 | ID | Rule |
 | --- | --- |
-| INV-NET-TLS-01 | Inbound HTTPS and WebSocket connections MUST enforce TLS 1.3 minimum (`tls.VersionTLS13`). Plain HTTP is restricted to discovery, health checks, and unauthenticated bootstrap/recovery initiation. |
+| INV-NET-TLS-01 | Inbound HTTPS and WebSocket connections MUST enforce TLS 1.3 minimum (`tls.VersionTLS13`) with post-quantum-only key exchange groups (`MLKEM1024`, `SecP384r1MLKEM1024`, `SecP256r1MLKEM768`, `X25519MLKEM768`; classical-only P-256/P-384/X25519 are excluded). Plain HTTP is restricted to discovery, health checks, and unauthenticated bootstrap/recovery initiation. |
 | INV-NET-TLS-02 | The HTTPS listener MUST configure `tls.VerifyClientCertIfGiven` at the transport layer to permit browser clients to access public and console routes without client certificates, while delegating mandatory mTLS enforcement to application-layer middleware. |
 | INV-NET-TLS-03 | Client connections resolving the Gateway via IP address MUST provide `ztd.local` as the TLS ServerName (SNI) to satisfy hostname validation against the serving certificate DNS SAN. |
 
@@ -116,14 +116,14 @@ The platform PKI (`internal/services/gateway/gateway_certs.go`) isolates certifi
 ```text
                              +-----------------------+
                              |      Root CA          |
-                             |      (P-256, 10y)     |
+                             |   (ML-DSA-65, 10y)    |
                              +-----------------------+
                                          │
         ┌────────────────────────────────┼────────────────────────────────┐
         ▼                                ▼                                ▼
 +--------------------+        +--------------------+           +--------------------+
 |  Hub Interm. CA    |        | Operator Interm CA |           | Gateway Peer CA    |
-|  (P-256, 10y)      |        | (P-256, 10y)       |           | (P-256, 10y)       |
+| (ML-DSA-65, 10y)   |        | (ML-DSA-65, 10y)   |           | (ML-DSA-65, 10y)   |
 +--------------------+        +--------------------+           +--------------------+
         │                                │                                │
         ▼                                ▼                                ▼
@@ -134,7 +134,7 @@ The platform PKI (`internal/services/gateway/gateway_certs.go`) isolates certifi
 +--------------------+        +--------------------+           +--------------------+
 ```
 
-1. **Root CA (`ztd Root CA`)**: Trust anchor for the entire deployment (10-year validity, ECDSA P-256).
+1. **Root CA (`ztd Root CA`)**: Trust anchor for the entire deployment (10-year validity, ML-DSA-65).
 2. **Hub Intermediate CA (`ztd Hub Intermediate CA`)**: Signs exclusively the Gateway serving certificate. Isolation ensures that compromising workload intermediate signing keys does not compromise Gateway TLS identity.
 3. **Operator Intermediate CA (`ztd Operator Intermediate CA`)**: Signs all client and workload leaf certificates (`operator`, `cli`, `app`). Signs CRL revocations.
 4. **Gateway Peer Intermediate CA (`ztd Gateway Peer Intermediate CA`)**: Signs federated gateway peering identities.
@@ -160,7 +160,7 @@ The Gateway extracts the SPIFFE URI SAN from peer certificates and matches it ag
 
 ## Transport Security and mTLS Handshake
 
-The Gateway enforces TLS 1.3 across all HTTPS and WebSocket connections:
+The Gateway enforces TLS 1.3 with post-quantum-only key exchange (`MLKEM1024`, `SecP384r1MLKEM1024`, `SecP256r1MLKEM768`, `X25519MLKEM768`) across all HTTPS and WebSocket connections:
 
 - **Hybrid Handshake Posture**: The TLS listener is configured with `tls.VerifyClientCertIfGiven`. This permits standard browsers without client certificates to load public routes, passkey ceremonies, and the Console SPA, while capturing and validating client certificates when presented.
 - **Application Policy Gate**: Application-layer auth middleware (`gateway_auth.go`) enforces the actual access policy:
@@ -266,7 +266,7 @@ curl -s http://localhost:8080/.well-known/ztd/pki/fingerprint
 - **Connecting by IP without SNI**: Dialing Gateway IPs directly without specifying `ServerName: ztd.local`, which fails TLS certificate verification (`INV-NET-TLS-03`).
 - **Registering privileged endpoints on plain HTTP**: Exposing CSR signing, session manipulation, or approvals on port 8080 (`INV-NET-PORT-03`).
 - **Relying on transport TLS alone for auth**: Failing to verify SPIFFE URI SANs and session bindings in application-layer middleware (`INV-NET-TLS-02`).
-- **Using non-P-256 keys for platform PKI**: Generating RSA or Ed25519 keys for platform CAs or client CSRs (`INV-NET-PKI-01`).
+- **Using non-ML-DSA-65 keys for platform PKI**: Generating RSA, ECDSA P-256, or Ed25519 keys for platform CAs or client CSRs (`INV-NET-PKI-01`).
 
 ## Links out
 

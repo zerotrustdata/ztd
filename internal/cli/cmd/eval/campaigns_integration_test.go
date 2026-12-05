@@ -417,6 +417,47 @@ func TestCampaignsCreate_ConflictsWhenTheSpecDiffers(t *testing.T) {
 	assert.ErrorIs(t, err, constants.ErrEvaluationCampaignConflict)
 }
 
+// rollout create reuses a campaign under its other naming only when that
+// campaign froze the same spec. A campaign frozen for the same variant ID on
+// another provider (an Ollama registry re-frozen to llama.cpp) is left alone and
+// a new campaign freezes the current registry model.
+func TestRolloutCreate_ReusesOnlyAnIdenticalFrozenCampaign(t *testing.T) {
+	env := newStoreRunEnv(t)
+	ctx := context.Background()
+	store := evaluation.NewStore(env.fileSvc(t))
+	judgeFlag := "--judge=" + evaluation.DefaultJudgeServedModelTag
+
+	env.mustRun(t, "campaigns", "create", "same-qwen3-4b", "qwen3:4b")
+	env.mustRun(t, "rollout", "create", "same", "qwen3:4b", judgeFlag)
+	same, err := evaluation.LoadNamedRollout(ctx, env.fileSvc(t), "same")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"same-qwen3-4b"}, same.Campaigns, "an identical campaign under the plain ID is reused")
+
+	env.mustRun(t, "campaigns", "create", "wh-qwen3-4b", "qwen3:4b")
+	stale, err := store.LoadCampaignSpec(ctx, "wh-qwen3-4b")
+	require.NoError(t, err)
+	llamacpp := testQwenVariant()
+	llamacpp.ServedModelTag = "qwen3-4b"
+	llamacpp.ProviderClass = constants.InferenceProviderLlamaCpp
+	llamacpp.ModelDigest = strings.Repeat("ab", 32)
+	judge := testJudgeVariant()
+	judge.ProviderClass = constants.InferenceProviderLlamaCpp
+	judge.ModelDigest = strings.Repeat("cd", 32)
+	writeTestFrozenInventory(t, env.root, llamacpp, judge)
+
+	env.mustRun(t, "rollout", "create", "wh", "qwen3-4b", judgeFlag)
+	wh, err := evaluation.LoadNamedRollout(ctx, env.fileSvc(t), "wh")
+	require.NoError(t, err)
+	require.Equal(t, []string{"wh-qwen3-4b-judge-gemma4-e4b"}, wh.Campaigns)
+	created, err := store.LoadCampaignSpec(ctx, "wh-qwen3-4b-judge-gemma4-e4b")
+	require.NoError(t, err)
+	require.Len(t, created.GetModelRegistry(), 1)
+	assert.Equal(t, constants.InferenceProviderLlamaCpp, created.GetModelRegistry()[0].GetProviderClass())
+	unchanged, err := store.LoadCampaignSpec(ctx, "wh-qwen3-4b")
+	require.NoError(t, err)
+	assert.Equal(t, stale.GetCampaignDigest(), unchanged.GetCampaignDigest(), "the stale campaign is never rewritten")
+}
+
 // A catalog change leaves the frozen campaign untouched. With versioning on, the
 // next create freezes the new catalog under a digest-suffixed ID, once.
 func TestCreateCampaign_VersionsOnCatalogChange(t *testing.T) {

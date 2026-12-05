@@ -253,7 +253,7 @@ func TestRunRollout_FailedGateMarksEntryFailedAndContinues(t *testing.T) {
 			return &rolloutRunSuccess{VariantID: entry.VariantID, Tag: entry.ServedModelTag, RunID: "run-failed", Gate: gate}, constants.ErrEvalRunVerificationFailed
 		}
 	}
-	err := runRolloutWith(env.cmd, env.deps, rolloutRunOptions{MirrorBootstrapURL: mirrorURL}, gates)
+	err := runRolloutWith(env.cmd, env.deps, rolloutRunOptions{MirrorBootstrapURL: mirrorURL, Publish: true}, gates)
 	require.Error(t, err)
 
 	queue, err := evaluation.LoadRolloutQueue(context.Background(), env.fileSvc(t))
@@ -281,7 +281,7 @@ func TestRunRollout_StoppedRunLeavesEntryPendingAndEndsBatch(t *testing.T) {
 			return &rolloutRunSuccess{VariantID: entry.VariantID, Tag: entry.ServedModelTag, RunID: "run-stopped", Gate: gate}, constants.ErrEvaluationRunStopped
 		}
 	}
-	err := runRolloutWith(env.cmd, env.deps, rolloutRunOptions{MirrorBootstrapURL: mirrorURL}, gates)
+	err := runRolloutWith(env.cmd, env.deps, rolloutRunOptions{MirrorBootstrapURL: mirrorURL, Publish: true}, gates)
 	require.ErrorIs(t, err, constants.ErrEvaluationRunStopped)
 	assert.Equal(t, 1, started, "a stop ends the batch before the next entry starts")
 
@@ -307,7 +307,7 @@ func TestRunRollout_HoldsQueueLockForTheBatch(t *testing.T) {
 			return &rolloutRunSuccess{VariantID: entry.VariantID, Tag: entry.ServedModelTag, RunID: "run-failed", Gate: gate}, constants.ErrEvalRunVerificationFailed
 		}
 	}
-	require.Error(t, runRolloutWith(env.cmd, env.deps, rolloutRunOptions{MirrorBootstrapURL: mirrorURL}, gates))
+	require.Error(t, runRolloutWith(env.cmd, env.deps, rolloutRunOptions{MirrorBootstrapURL: mirrorURL, Publish: true}, gates))
 	require.ErrorIs(t, lockErr, constants.ErrRuntimeFileLocked)
 
 	held, err := evaluation.LockRolloutQueue(context.Background(), env.fileSvc(t))

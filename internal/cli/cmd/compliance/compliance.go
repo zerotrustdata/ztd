@@ -9,7 +9,7 @@ package compliancecmd
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -315,7 +315,7 @@ func openRuntimeVault(fileSvc fs.RuntimeFileService, opts keystore.Options) (*va
 
 // openEventsStore opens ztd.db once and builds the local-first events store over it; the
 // store's commitment ledger shares the same pool. Returns ok=false on failure.
-func openEventsStore(fileSvc fs.RuntimeFileService, v *vault.Vault, auditorKey ed25519.PublicKey) (*storage.LocalFirstEventsStore, func(), bool) {
+func openEventsStore(fileSvc fs.RuntimeFileService, v *vault.Vault, auditorKey *mldsa.PublicKey) (*storage.LocalFirstEventsStore, func(), bool) {
 	if err := fileSvc.MkdirAll(context.Background(), constants.DataDirname, constants.PermDirPrivate); err != nil {
 		return nil, nil, false
 	}

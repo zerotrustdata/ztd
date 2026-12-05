@@ -9,7 +9,7 @@ package auth
 
 import (
 	"context"
-	"crypto/ecdsa"
+	"crypto/mldsa"
 	"crypto/tls"
 	"crypto/x509"
 	"io"
@@ -34,12 +34,12 @@ type fakeCLIRenewer struct {
 	err        error
 }
 
-func (f *fakeCLIRenewer) Renew(context.Context, fs.RuntimeFileService, string, *ecdsa.PrivateKey, string) (EnrollmentArtifacts, error) {
+func (f *fakeCLIRenewer) Renew(context.Context, fs.RuntimeFileService, string, *mldsa.PrivateKey, string) (EnrollmentArtifacts, error) {
 	f.calls++
 	return f.artifacts, f.err
 }
 
-func (f *fakeCLIRenewer) Reinstate(context.Context, fs.RuntimeFileService, string, *ecdsa.PrivateKey, string) (EnrollmentArtifacts, error) {
+func (f *fakeCLIRenewer) Reinstate(context.Context, fs.RuntimeFileService, string, *mldsa.PrivateKey, string) (EnrollmentArtifacts, error) {
 	f.reinstates++
 	return f.artifacts, f.err
 }

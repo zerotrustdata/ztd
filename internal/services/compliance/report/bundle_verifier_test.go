@@ -10,7 +10,7 @@ package report
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -30,6 +30,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/compliance"
 	"github.com/zerotrustdata/ztd/internal/services/compliance/catalog"
 	"github.com/zerotrustdata/ztd/internal/services/compliance/evidence"
@@ -49,10 +50,10 @@ type bundleArtifactReaderStub struct {
 }
 
 type assessedEvidenceSignerStub struct {
-	keys map[string]ed25519.PublicKey
+	keys map[string]*mldsa.PublicKey
 }
 
-func (s *assessedEvidenceSignerStub) GetTrustedSignerPublicKey(_ context.Context, keyID string) (ed25519.PublicKey, error) {
+func (s *assessedEvidenceSignerStub) GetTrustedSignerPublicKey(_ context.Context, keyID string) (*mldsa.PublicKey, error) {
 	key, exists := s.keys[keyID]
 	if !exists {
 		return nil, constants.ErrTrustedSignerKeyNotFound
@@ -65,7 +66,7 @@ func (s *assessedEvidenceSignerStub) GetTrustedSignerPublicKey(_ context.Context
 // operational source with an added commitment or attestation source.
 func combineAssessedSignerTrust(t *testing.T, sources ...evidence.AssessedSignerSource) evidence.AssessedSignerSource {
 	t.Helper()
-	merged := &assessedEvidenceSignerStub{keys: make(map[string]ed25519.PublicKey)}
+	merged := &assessedEvidenceSignerStub{keys: make(map[string]*mldsa.PublicKey)}
 	for _, source := range sources {
 		if source == nil {
 			continue
@@ -313,13 +314,15 @@ func TestValidateCampaignSourceInventoryRejectsUnverifiableArtifactLists(t *test
 
 func TestBundleVerifier_VerifyOperationalSourcesReplaysProtectedInventory(t *testing.T) {
 	assessmentAsOf := time.UnixMilli(1_700_000_100_000).UTC()
-	publicKey, privateKey, err := ed25519.GenerateKey(nil)
+	privateKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	signerKeyID := hex.EncodeToString(publicKey)
+	publicKey := privateKey.PublicKey()
+	signerKeyID := pqcrypto.KeyID(publicKey)
 	receipt := &operatorv1.EventReceipt{TransactionId: "transaction-1", TransactionHash: "hash-1", SignerKeyId: signerKeyID, ExecutedAtUnixMs: assessmentAsOf.Add(-time.Minute).UnixMilli()}
 	payload, err := governance.CanonicalizeEventReceipt(receipt)
 	require.NoError(t, err)
-	receipt.Signature = hex.EncodeToString(ed25519.Sign(privateKey, payload))
+	receipt.Signature, err = pqcrypto.SignHex(privateKey, payload)
+	require.NoError(t, err)
 	receiptBody, err := compliancev1.MarshalCanonical(receipt)
 	require.NoError(t, err)
 	scope := validGenerationScope(assessmentAsOf.Add(-time.Hour), assessmentAsOf)
@@ -361,7 +364,7 @@ func TestBundleVerifier_VerifyOperationalSourcesReplaysProtectedInventory(t *tes
 		require.NoError(t, readErr)
 		bodies[path.Join(sourceRoot, artifact.RelativePath)] = body
 	}
-	trust := &assessedEvidenceSignerStub{keys: map[string]ed25519.PublicKey{signerKeyID: publicKey}}
+	trust := &assessedEvidenceSignerStub{keys: map[string]*mldsa.PublicKey{signerKeyID: publicKey}}
 	importer := evidence.NewOperationalExportImporter(&bundledSourceArtifactReader{bodies: bodies}, trust, inventoryPath, sourceRoot, scope.GetScopeId(), admission, assessmentAsOf, func() time.Time { return assessmentAsOf })
 	nodes, err := importer.Import(context.Background())
 	require.NoError(t, err)
@@ -412,8 +415,8 @@ func TestBundleVerifier_VerifyOperationalSourcesReplaysProtectedInventory(t *tes
 	for _, artifact := range assembly.ArtifactBodies {
 		bundleBodies[artifact.BundlePath] = artifact.Body
 	}
-	reportPublicKey := reportIdentity.privateKey.Public().(ed25519.PublicKey)
-	reportPolicy := &compliancev1.ComplianceReportTrustPolicy{PolicyId: "policy-1", PolicyVersion: "1.0.0", TrustedKeys: []*compliancev1.ComplianceReportTrustedKey{{Metadata: proto.Clone(reportIdentity.metadata).(*compliancev1.ComplianceReportSigningKeyMetadata), PublicKey: hex.EncodeToString(reportPublicKey), AssessmentId: "assessment-1", AssessorIdentity: "assessor-1", AssessedAt: timestamppb.New(assessmentAsOf), AllowedScopeRefs: []string{scope.GetScopeId()}}}}
+	reportPublicKey := reportIdentity.privateKey.PublicKey()
+	reportPolicy := &compliancev1.ComplianceReportTrustPolicy{PolicyId: "policy-1", PolicyVersion: "1.0.0", TrustedKeys: []*compliancev1.ComplianceReportTrustedKey{{Metadata: proto.Clone(reportIdentity.metadata).(*compliancev1.ComplianceReportSigningKeyMetadata), PublicKey: pqcrypto.EncodePublicKeyHex(reportPublicKey), AssessmentId: "assessment-1", AssessorIdentity: "assessor-1", AssessedAt: timestamppb.New(assessmentAsOf), AllowedScopeRefs: []string{scope.GetScopeId()}}}}
 
 	verification, err := VerifyComplianceReportBundle(context.Background(), BundleVerificationRequest{Bundle: assembly.Bundle, Reader: &bundleArtifactReaderStub{bodies: bundleBodies}, TrustPolicy: reportPolicy, EvidenceTrust: trust, VerifiedAt: assessmentAsOf.Add(2 * time.Minute)})
 
@@ -423,9 +426,10 @@ func TestBundleVerifier_VerifyOperationalSourcesReplaysProtectedInventory(t *tes
 
 func operationalReplaySourceFixture(t *testing.T, admission *compliancev1.AssessmentSourceAdmission, scope *compliancev1.AssessmentScope, assessmentAsOf time.Time) (evidence.AssessedSignerSource, []SourceArtifact, evidence.EvidenceImporter) {
 	t.Helper()
-	publicKey, privateKey, err := ed25519.GenerateKey(nil)
+	privateKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	signerKeyID := hex.EncodeToString(publicKey)
+	publicKey := privateKey.PublicKey()
+	signerKeyID := pqcrypto.KeyID(publicKey)
 	receipt := &operatorv1.EventReceipt{
 		TransactionId:    "transaction-1",
 		TransactionHash:  "hash-1",
@@ -434,7 +438,8 @@ func operationalReplaySourceFixture(t *testing.T, admission *compliancev1.Assess
 	}
 	payload, err := governance.CanonicalizeEventReceipt(receipt)
 	require.NoError(t, err)
-	receipt.Signature = hex.EncodeToString(ed25519.Sign(privateKey, payload))
+	receipt.Signature, err = pqcrypto.SignHex(privateKey, payload)
+	require.NoError(t, err)
 	receiptBody, err := compliancev1.MarshalCanonical(receipt)
 	require.NoError(t, err)
 
@@ -480,7 +485,7 @@ func operationalReplaySourceFixture(t *testing.T, admission *compliancev1.Assess
 		sourceArtifacts = append(sourceArtifacts, SourceArtifact{BundlePath: bundlePath, Body: body, MediaType: constants.MediaTypeJSON})
 	}
 
-	trust := &assessedEvidenceSignerStub{keys: map[string]ed25519.PublicKey{signerKeyID: publicKey}}
+	trust := &assessedEvidenceSignerStub{keys: map[string]*mldsa.PublicKey{signerKeyID: publicKey}}
 	importer := evidence.NewOperationalExportImporter(&bundledSourceArtifactReader{bodies: bodies}, trust, inventoryPath, sourceRoot, scope.GetScopeId(), admission, assessmentAsOf, func() time.Time { return assessmentAsOf })
 	return trust, sourceArtifacts, importer
 }
@@ -546,13 +551,13 @@ func signedBundleVerificationFixtureWithRequest(t *testing.T, mutate func(*Bundl
 		bodies[artifact.BundlePath] = append([]byte(nil), artifact.Body...)
 	}
 	reader := &bundleArtifactReaderStub{bodies: bodies}
-	publicKey := identity.privateKey.Public().(ed25519.PublicKey)
+	publicKey := identity.privateKey.PublicKey()
 	policy := &compliancev1.ComplianceReportTrustPolicy{
 		PolicyId:      "policy-1",
 		PolicyVersion: "1.0.0",
 		TrustedKeys: []*compliancev1.ComplianceReportTrustedKey{{
 			Metadata:         proto.Clone(identity.metadata).(*compliancev1.ComplianceReportSigningKeyMetadata),
-			PublicKey:        hex.EncodeToString(publicKey),
+			PublicKey:        pqcrypto.EncodePublicKeyHex(publicKey),
 			AssessmentId:     "assessment-1",
 			AssessorIdentity: "assessor-1",
 			AssessedAt:       timestamppb.New(request.GeneratedAt),
@@ -751,16 +756,17 @@ func addKSIHistorySourceFixture(t *testing.T, request *BundleAssemblyRequest) ks
 
 type commitmentSourceFixture struct {
 	bundlePath  string
-	privateKey  ed25519.PrivateKey
+	privateKey  *mldsa.PrivateKey
 	attestation *operatorv1.CommitmentAttestation
 	trust       *assessedEvidenceSignerStub
 }
 
 func addCommitmentSourceFixture(t *testing.T, request *BundleAssemblyRequest) commitmentSourceFixture {
 	t.Helper()
-	publicKey, privateKey, err := ed25519.GenerateKey(nil)
+	privateKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	keyID := hex.EncodeToString(publicKey)
+	publicKey := privateKey.PublicKey()
+	keyID := pqcrypto.KeyID(publicKey)
 	attestation := &operatorv1.CommitmentAttestation{
 		TransactionId:               "transaction-1",
 		TransactionHash:             strings.Repeat("1", 64),
@@ -810,10 +816,10 @@ func addCommitmentSourceFixture(t *testing.T, request *BundleAssemblyRequest) co
 	request.RenderedFormats, err = renderAllFormats(request.Analysis, request.Profile)
 	require.NoError(t, err)
 	finalizeProtectedScopeFixture(t, request)
-	return commitmentSourceFixture{bundlePath: bundlePath, privateKey: privateKey, attestation: attestation, trust: &assessedEvidenceSignerStub{keys: map[string]ed25519.PublicKey{keyID: publicKey}}}
+	return commitmentSourceFixture{bundlePath: bundlePath, privateKey: privateKey, attestation: attestation, trust: &assessedEvidenceSignerStub{keys: map[string]*mldsa.PublicKey{keyID: publicKey}}}
 }
 
-func signCommitmentFixture(t *testing.T, attestation *operatorv1.CommitmentAttestation, privateKey ed25519.PrivateKey) {
+func signCommitmentFixture(t *testing.T, attestation *operatorv1.CommitmentAttestation, privateKey *mldsa.PrivateKey) {
 	t.Helper()
 	attestation.Hash = ""
 	attestation.Signature = ""
@@ -821,7 +827,8 @@ func signCommitmentFixture(t *testing.T, attestation *operatorv1.CommitmentAttes
 	require.NoError(t, err)
 	digest := sha256.Sum256(payload)
 	attestation.Hash = hex.EncodeToString(digest[:])
-	attestation.Signature = hex.EncodeToString(ed25519.Sign(privateKey, payload))
+	attestation.Signature, err = pqcrypto.SignHex(privateKey, payload)
+	require.NoError(t, err)
 }
 
 type attestationSourceRecord struct {
@@ -845,16 +852,17 @@ type attestationSourceRecord struct {
 
 type attestationSourceFixture struct {
 	bundlePath string
-	privateKey ed25519.PrivateKey
+	privateKey *mldsa.PrivateKey
 	record     attestationSourceRecord
 	trust      *assessedEvidenceSignerStub
 }
 
 func addAttestationSourceFixture(t *testing.T, request *BundleAssemblyRequest) attestationSourceFixture {
 	t.Helper()
-	publicKey, privateKey, err := ed25519.GenerateKey(nil)
+	privateKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	keyID := hex.EncodeToString(publicKey)
+	publicKey := privateKey.PublicKey()
+	keyID := pqcrypto.KeyID(publicKey)
 	record := attestationSourceRecord{
 		SchemaVersion:    constants.AttestationSchemaVersion,
 		AttestationID:    "customer-attestation-1",
@@ -902,15 +910,16 @@ func addAttestationSourceFixture(t *testing.T, request *BundleAssemblyRequest) a
 	request.RenderedFormats, err = renderAllFormats(request.Analysis, request.Profile)
 	require.NoError(t, err)
 	finalizeProtectedScopeFixture(t, request)
-	return attestationSourceFixture{bundlePath: bundlePath, privateKey: privateKey, record: record, trust: &assessedEvidenceSignerStub{keys: map[string]ed25519.PublicKey{keyID: publicKey}}}
+	return attestationSourceFixture{bundlePath: bundlePath, privateKey: privateKey, record: record, trust: &assessedEvidenceSignerStub{keys: map[string]*mldsa.PublicKey{keyID: publicKey}}}
 }
 
-func signAttestationSourceFixture(t *testing.T, record *attestationSourceRecord, privateKey ed25519.PrivateKey) {
+func signAttestationSourceFixture(t *testing.T, record *attestationSourceRecord, privateKey *mldsa.PrivateKey) {
 	t.Helper()
 	record.Signature = ""
 	payload, err := json.Marshal(record)
 	require.NoError(t, err)
-	record.Signature = hex.EncodeToString(ed25519.Sign(privateKey, payload))
+	record.Signature, err = pqcrypto.SignHex(privateKey, payload)
+	require.NoError(t, err)
 }
 
 func marshalAttestationSourceFixture(t *testing.T, record attestationSourceRecord) []byte {
@@ -1095,7 +1104,7 @@ func TestVerifyComplianceReportBundle_RejectsCommitmentWithUnassessedSigner(t *t
 	var fixture commitmentSourceFixture
 	bundle, reader, policy, trust, verifiedAt := signedBundleVerificationFixtureWithRequest(t, func(request *BundleAssemblyRequest) {
 		fixture = addCommitmentSourceFixture(t, request)
-		fixture.trust.keys = map[string]ed25519.PublicKey{}
+		fixture.trust.keys = map[string]*mldsa.PublicKey{}
 	})
 
 	report, err := VerifyComplianceReportBundle(context.Background(), BundleVerificationRequest{Bundle: bundle, Reader: reader, TrustPolicy: policy, EvidenceTrust: combineAssessedSignerTrust(t, trust, fixture.trust), VerifiedAt: verifiedAt})
@@ -1201,7 +1210,7 @@ func TestVerifyComplianceReportBundle_RejectsAttestationWithUnassessedSigner(t *
 	var fixture attestationSourceFixture
 	bundle, reader, policy, trust, verifiedAt := signedBundleVerificationFixtureWithRequest(t, func(request *BundleAssemblyRequest) {
 		fixture = addAttestationSourceFixture(t, request)
-		fixture.trust.keys = map[string]ed25519.PublicKey{}
+		fixture.trust.keys = map[string]*mldsa.PublicKey{}
 	})
 
 	report, err := VerifyComplianceReportBundle(context.Background(), BundleVerificationRequest{Bundle: bundle, Reader: reader, TrustPolicy: policy, EvidenceTrust: combineAssessedSignerTrust(t, trust, fixture.trust), VerifiedAt: verifiedAt})
@@ -1840,7 +1849,7 @@ func TestVerifyComplianceReportBundle_ReportsArtifactAndSignatureMutations(t *te
 		{
 			name: "manifest signature mutation",
 			mutate: func(bundle *compliancev1.ComplianceReportBundle, _ *bundleArtifactReaderStub, _ *compliancev1.ComplianceReportTrustPolicy) {
-				bundle.Manifest.Signature.Signature = strings.Repeat("0", ed25519.SignatureSize*2)
+				bundle.Manifest.Signature.Signature = strings.Repeat("0", pqcrypto.SignatureSize*2)
 			},
 			failureCode:    constants.ErrReportSignatureFailed,
 			failureSubject: constants.ComplianceBundleManifestPath,
@@ -1848,7 +1857,7 @@ func TestVerifyComplianceReportBundle_ReportsArtifactAndSignatureMutations(t *te
 		{
 			name: "checksum signature mutation",
 			mutate: func(bundle *compliancev1.ComplianceReportBundle, _ *bundleArtifactReaderStub, _ *compliancev1.ComplianceReportTrustPolicy) {
-				bundle.ChecksumRootSignature.Signature = strings.Repeat("0", ed25519.SignatureSize*2)
+				bundle.ChecksumRootSignature.Signature = strings.Repeat("0", pqcrypto.SignatureSize*2)
 			},
 			failureCode:    constants.ErrReportSignatureFailed,
 			failureSubject: constants.ComplianceBundleChecksumsPath,

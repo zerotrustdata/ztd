@@ -11,9 +11,7 @@ package gateway
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
-	"encoding/hex"
+	"crypto/mldsa"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -29,6 +27,7 @@ import (
 	govtypes "github.com/zerotrustdata/ztd/internal/governance"
 	"github.com/zerotrustdata/ztd/internal/marshaler"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
 	"github.com/zerotrustdata/ztd/internal/services/governance/governancetest"
 	"github.com/zerotrustdata/ztd/internal/testutil"
@@ -46,10 +45,11 @@ func TestOperatorSessionValidationRefreshesL2TrustAfterUnbind(t *testing.T) {
 		memberID     = "removed-consensus-member"
 	)
 
-	oldPublicKey, oldPrivateKey, err := ed25519.GenerateKey(rand.Reader)
+	oldPrivateKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	oldPublicKey := oldPrivateKey.PublicKey()
 	require.NoError(t, infra.SignerStore.AddTrustedSigner(t.Context(), models.TrustedSigner{
-		ID: memberID, PublicKey: hex.EncodeToString(oldPublicKey), Enabled: true, AddedAt: time.Now().UTC(),
+		ID: memberID, PublicKey: pqcrypto.EncodePublicKeyHex(oldPublicKey), Enabled: true, AddedAt: time.Now().UTC(),
 	}))
 	policy := models.ConsensusPolicy{
 		ID: string(constants.DocIDConsensusBinding), BindingVersion: 1,
@@ -127,7 +127,7 @@ func TestOperatorSessionValidationRefreshesL2TrustAfterUnbind(t *testing.T) {
 	require.Error(t, err, "L4 must reject a quorum proof from a member removed by unbind")
 }
 
-func staleMemberProof(t *testing.T, privateKey ed25519.PrivateKey, memberID, nonce string) *govtypes.GovernanceEnvelope {
+func staleMemberProof(t *testing.T, privateKey *mldsa.PrivateKey, memberID, nonce string) *govtypes.GovernanceEnvelope {
 	t.Helper()
 	eventType, err := constants.RequestEventForAction(constants.ActionTypeFileEdit)
 	require.NoError(t, err)
@@ -144,10 +144,11 @@ func staleMemberProof(t *testing.T, privateKey ed25519.PrivateKey, memberID, non
 	hash, err := govtypes.GenerateMessageID(envelope)
 	require.NoError(t, err)
 	envelope.Id, envelope.TransactionHash = hash, hash
-	signature := ed25519.Sign(privateKey, governance.L2VotePayload(hash, true))
+	signature, err := pqcrypto.SignHex(privateKey, governance.L2VotePayload(hash, true))
+	require.NoError(t, err)
 	envelope.Governance = &commonv1.GovernanceMetadata{L2: &commonv1.L2Metadata{
 		ConsensusSetId: string(constants.DocIDConsensusBinding),
-		Votes:          []*commonv1.L2Vote{{SignerKeyId: memberID, Decision: true, ConsensusSignature: hex.EncodeToString(signature)}},
+		Votes:          []*commonv1.L2Vote{{SignerKeyId: memberID, Decision: true, ConsensusSignature: signature}},
 	}}
 	return envelope
 }

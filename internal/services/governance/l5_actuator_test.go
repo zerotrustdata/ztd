@@ -9,7 +9,7 @@ package governance
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -24,6 +24,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	govtypes "github.com/zerotrustdata/ztd/internal/governance"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/scrubbing"
 	"github.com/zerotrustdata/ztd/internal/services/storage/storagetest"
 	"github.com/zerotrustdata/ztd/internal/testutil"
@@ -31,12 +32,13 @@ import (
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
-func newTestActuator(t *testing.T) (*L5Actuator, ed25519.PublicKey) {
+func newTestActuator(t *testing.T) (*L5Actuator, *mldsa.PublicKey) {
 	t.Helper()
 
 	// Generate L5Actuator signing key
-	pubKey, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	pubKey := privKey.PublicKey()
 
 	// Create mock dependencies
 	mockHandler := &mockExecutionHandler{err: nil}
@@ -87,13 +89,16 @@ func TestVerifyEventReceiptSignatureFailsClosedOnInvalidEvidence(t *testing.T) {
 	signature, err := actuator.signReceipt(receipt)
 	require.NoError(t, err)
 	receipt.Signature = signature
-	wrongPublicKey, _, err := ed25519.GenerateKey(nil)
+	wrongPrivKey, err := pqcrypto.GenerateKey()
+	require.NoError(t, err)
+	wrongPublicKey := wrongPrivKey.PublicKey()
+	wrongParamKey, err := mldsa.GenerateKey(mldsa.MLDSA44())
 	require.NoError(t, err)
 
 	tests := []struct {
 		name      string
 		receipt   *operatorv1.EventReceipt
-		publicKey ed25519.PublicKey
+		publicKey *mldsa.PublicKey
 		wantErr   error
 	}{
 		{name: "valid signature", receipt: receipt, publicKey: publicKey},
@@ -114,7 +119,8 @@ func TestVerifyEventReceiptSignatureFailsClosedOnInvalidEvidence(t *testing.T) {
 			return candidate
 		}(), publicKey: publicKey, wantErr: constants.ErrEventReceiptSignatureInvalid},
 		{name: "wrong public key", receipt: receipt, publicKey: wrongPublicKey, wantErr: constants.ErrEventReceiptSignatureInvalid},
-		{name: "malformed public key", receipt: receipt, publicKey: ed25519.PublicKey("short"), wantErr: constants.ErrEventReceiptSignatureInvalid},
+		{name: "nil public key", receipt: receipt, publicKey: nil, wantErr: constants.ErrEventReceiptSignatureInvalid},
+		{name: "wrong ML-DSA parameter set", receipt: receipt, publicKey: wrongParamKey.PublicKey(), wantErr: constants.ErrEventReceiptSignatureInvalid},
 	}
 
 	for _, tt := range tests {
@@ -274,7 +280,8 @@ func TestVerifyReceiptPersistenceAttestationRejectsSemanticallyUnboundFields(t *
 			tt.mutate(attestation)
 			canonical, err := CanonicalizeReceiptPersistenceAttestation(attestation)
 			require.NoError(t, err)
-			attestation.Signature = hex.EncodeToString(ed25519.Sign(actuator.SigningKey, canonical))
+			attestation.Signature, err = pqcrypto.SignHex(actuator.SigningKey, canonical)
+			require.NoError(t, err)
 			receipt.FinalPersistenceAttestation = attestation
 
 			assert.ErrorIs(t, VerifyReceiptPersistenceAttestation(receipt, publicKey), constants.ErrReceiptPersistenceAttestationInvalid)

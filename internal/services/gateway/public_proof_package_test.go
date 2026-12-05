@@ -11,7 +11,6 @@ package gateway
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -23,6 +22,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/sqliteutil"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
@@ -43,7 +43,7 @@ func newProofBuilderTestEnv(t *testing.T) *PublicPublisherService {
 	docStore := NewDocumentStoreService(db, logger)
 	fileSvc := newProducerFileSvc(t)
 
-	_, priv, err := ed25519.GenerateKey(nil)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 
 	exportCfg := models.DefaultPublicExportConfig()
@@ -224,7 +224,7 @@ func TestBuildProofPackage_ProofRootHashVerifiable(t *testing.T) {
 }
 
 // TestBuildProofPackage_SignatureValid verifies that the proof manifest
-// signature is a valid Ed25519 signature over the proof root hash.
+// signature is a valid ML-DSA-65 signature over the proof root hash.
 func TestBuildProofPackage_SignatureValid(t *testing.T) {
 	publisher := newProofBuilderTestEnv(t)
 
@@ -245,7 +245,7 @@ func TestBuildProofPackage_SignatureValid(t *testing.T) {
 	require.NoError(t, err)
 	sigBytes, err := hex.DecodeString(manifest.Signature)
 	require.NoError(t, err)
-	assert.True(t, ed25519.Verify(publisher.signingPubKey, rootHashBytes, sigBytes), "proof manifest signature must be valid")
+	assert.True(t, pqcrypto.Verify(publisher.signingPubKey, rootHashBytes, sigBytes), "proof manifest signature must be valid")
 }
 
 // TestBuildProofPackage_WritesArtifactsToDisk verifies that the proof

@@ -562,7 +562,7 @@ func TestFileOpsService_HandleEvaluationWorkspaceSeedRequest(t *testing.T) {
 		results := &fileEditResultsPublisher{}
 		eventsStore := storagetest.NewTestEventsStore(t, testOperatorSessionID)
 		svc := newFileOpsServiceWithDepsForTest(t, cfg, logger, newFileEditTestService(t, cfg, logger), pubsubtest.NewMockOperatorPubSubClient(), fileOpsTestDeps{Results: results, EventsStore: eventsStore})
-		payload, err := proto.Marshal(&operatorv1.EvaluationWorkspaceSeedRequested{ExecutionId: "attempt-1", FilePath: filePath, Content: "fixture"})
+		payload, err := proto.Marshal(&operatorv1.EvaluationWorkspaceSeedRequested{ExecutionId: "attempt-1", FilePath: filePath, Content: []byte("fixture")})
 		require.NoError(t, err)
 		_, err = svc.HandleEvaluationWorkspaceSeedRequest(context.Background(), &PubSubCommandMessage{
 			ID:                "msg-seed",

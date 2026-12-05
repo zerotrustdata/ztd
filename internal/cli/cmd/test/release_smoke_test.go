@@ -9,9 +9,6 @@ package testcmd
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"log/slog"
 	"os"
@@ -23,6 +20,7 @@ import (
 	"time"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/security"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	govservice "github.com/zerotrustdata/ztd/internal/services/governance"
@@ -394,14 +392,16 @@ func TestReleaseSmokeCmdDefaultPermitsGovernedFileEdits(t *testing.T) {
 
 func TestSmokeReceiptAnchorsRejectUnboundWorkerKeyAndStayPinned(t *testing.T) {
 	ctx := context.Background()
-	gatewayKey, _, err := ed25519.GenerateKey(rand.Reader)
+	gatewayPriv, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	workerKey, _, err := ed25519.GenerateKey(rand.Reader)
+	gatewayKey := gatewayPriv.PublicKey()
+	workerPriv, err := pqcrypto.GenerateKey()
 	if err != nil {
 		t.Fatal(err)
 	}
+	workerKey := workerPriv.PublicKey()
 	r := newReleaseSmokeRun(releaseSmokeOptions{})
 	r.gwRoot, r.workerRoot = testutil.TempDir(t), testutil.TempDir(t)
 	gatewayFiles, err := fs.NewRuntimeFileService(r.gwRoot, slog.Default())
@@ -412,18 +412,19 @@ func TestSmokeReceiptAnchorsRejectUnboundWorkerKeyAndStayPinned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gatewayID, workerID := hex.EncodeToString(gatewayKey), hex.EncodeToString(workerKey)
+	gatewayID, workerID := pqcrypto.KeyID(gatewayKey), pqcrypto.KeyID(workerKey)
+	gatewayHex, workerHex := pqcrypto.EncodePublicKeyHex(gatewayKey), pqcrypto.EncodePublicKeyHex(workerKey)
 	if err := govservice.ExportActuatorPublicKey(gatewayFiles, gatewayKey, gatewayID, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := govservice.ExportActuatorPublicKey(workerFiles, workerKey, workerID, nil); err != nil {
 		t.Fatal(err)
 	}
-	worker := &operatorv1.OperatorDocument{Id: "smoke-worker", ActuatorKeyId: gatewayID, ActuatorPublicKey: gatewayID}
+	worker := &operatorv1.OperatorDocument{Id: "smoke-worker", ActuatorKeyId: gatewayID, ActuatorPublicKey: gatewayHex}
 	if err := r.pinReceiptAnchors(ctx, worker); !errors.Is(err, constants.ErrConformanceAnchorInvalid) {
 		t.Fatalf("mismatched worker key accepted: %v", err)
 	}
-	worker.ActuatorKeyId, worker.ActuatorPublicKey = workerID, workerID
+	worker.ActuatorKeyId, worker.ActuatorPublicKey = workerID, workerHex
 	if err := r.pinReceiptAnchors(ctx, worker); err != nil {
 		t.Fatal(err)
 	}

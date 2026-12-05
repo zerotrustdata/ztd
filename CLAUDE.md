@@ -79,7 +79,7 @@ posture:
 | Layer | Owner | Job |
 | --- | --- | --- |
 | L1 Doctrine | Gateway + Operator | Forbidden-pattern / MITRE ATT&CK-style heuristics. Always enforced. |
-| L2 Consensus | Gateway coord., Operator verify | K-of-N Ed25519 quorum over `<tx_hash>\|<decision>`. |
+| L2 Consensus | Gateway coord., Operator verify | K-of-N ML-DSA-65 (FIPS 204) quorum over `<tx_hash>\|<decision>`. |
 | L3 Notary | Gateway coord., Operator verify | Human authorization (WebAuthn, or signed CLI proof for outbound Operators). |
 | L4 Warden | Executing Operator | Pre-dispatch gate: nonce reservation, expiry, hash recompute, state-root check, posture-required L2/L3 proof. |
 | L5 Actuator | Executing Operator | Sole execution boundary: signs `EXECUTING`/`COMPLETED`/`FAILED` receipts, mints a short-lived capability, dispatches the handler, appends to the local commitment ledger. |

@@ -3,8 +3,8 @@ doc_id: compliance-alignment
 title: Compliance Alignment
 audience: compliance officers, auditors, security architects, and coding agents
 status: current
-version: v1.7.0
-last_updated: 2026-10-30
+version: v1.12.0
+last_updated: 2026-12-05
 owners:
   - protocol/constants/compliance/
   - internal/services/compliance/
@@ -136,7 +136,7 @@ ztd compliance report verify "$EXPORT_DIR/manifest.json" \
 
 Verification checks:
 - Report trust (`--trust-policy`) and evidence signer trust (`--evidence-trust`) are distinct inputs and must lie outside the bundle root.
-- Directory inventories, protected payload hashes, checksum roots, and Ed25519 signatures.
+- Directory inventories, protected payload hashes, checksum roots, and ML-DSA-65 signatures.
 - Registered source verification reports and decision replay against the signed analysis.
 - Recorded rendered output formats against the signed analysis.
 

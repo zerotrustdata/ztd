@@ -8,16 +8,17 @@
 package keystore
 
 import (
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"encoding/hex"
 	"fmt"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 )
 
 // SigningPublicKey reads a pinned runtime signing identity without creating or
 // rotating it. The seed comes from the local keystore, never from evidence.
-func (k *Keystore) SigningPublicKey(secretName string) (ed25519.PublicKey, error) {
+func (k *Keystore) SigningPublicKey(secretName string) (*mldsa.PublicKey, error) {
 	if k == nil {
 		return nil, constants.ErrTrustedSignerKeyNotFound
 	}
@@ -29,12 +30,10 @@ func (k *Keystore) SigningPublicKey(secretName string) (ed25519.PublicKey, error
 	if err != nil {
 		return nil, fmt.Errorf("signing identity %s: %w: %w", secretName, constants.ErrValidationFailed, err)
 	}
-	if len(seed) != ed25519.SeedSize {
-		clear(seed)
+	defer clear(seed)
+	privateKey, err := pqcrypto.NewPrivateKeyFromSeed(seed)
+	if err != nil {
 		return nil, fmt.Errorf("signing identity %s: %w", secretName, constants.ErrValidationFailed)
 	}
-	defer clear(seed)
-	privateKey := ed25519.NewKeyFromSeed(seed)
-	defer clear(privateKey)
-	return privateKey.Public().(ed25519.PublicKey), nil
+	return privateKey.PublicKey(), nil
 }

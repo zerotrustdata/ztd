@@ -12,8 +12,6 @@ package auth
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -34,16 +32,18 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/zerotrustdata/ztd/internal/certs"
 	"github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 )
 
 func startTLSEnrollServer(t *testing.T, cfg *config.Config, handler http.HandlerFunc) *httptest.Server {
 	t.Helper()
 
 	// Generate a test CA.
-	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	caKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	caSerial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
 	require.NoError(t, err)
@@ -55,34 +55,40 @@ func startTLSEnrollServer(t *testing.T, cfg *config.Config, handler http.Handler
 		IsCA:                  true,
 		BasicConstraintsValid: true,
 		KeyUsage:              x509.KeyUsageCertSign,
+		SignatureAlgorithm:    x509.MLDSA65,
 	}
-	caDER, err := x509.CreateCertificate(rand.Reader, caTemplate, caTemplate, &caKey.PublicKey, caKey)
+	caDER, err := x509.CreateCertificate(rand.Reader, caTemplate, caTemplate, caKey.PublicKey(), caKey)
 	require.NoError(t, err)
 	caCert, err := x509.ParseCertificate(caDER)
 	require.NoError(t, err)
 
 	// Generate server cert signed by CA, valid for localhost / 127.0.0.1.
-	serverKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	serverKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	serverSerial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
 	require.NoError(t, err)
 	serverTemplate := &x509.Certificate{
-		SerialNumber: serverSerial,
-		Subject:      pkix.Name{CommonName: "localhost"},
-		NotBefore:    time.Now(),
-		NotAfter:     time.Now().Add(time.Hour),
-		DNSNames:     []string{"localhost"},
-		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
-		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		SerialNumber:       serverSerial,
+		Subject:            pkix.Name{CommonName: "localhost"},
+		NotBefore:          time.Now(),
+		NotAfter:           time.Now().Add(time.Hour),
+		DNSNames:           []string{"localhost"},
+		IPAddresses:        []net.IP{net.ParseIP("127.0.0.1")},
+		KeyUsage:           x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:        []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		SignatureAlgorithm: x509.MLDSA65,
 	}
-	serverDER, err := x509.CreateCertificate(rand.Reader, serverTemplate, caCert, &serverKey.PublicKey, caKey)
+	serverDER, err := x509.CreateCertificate(rand.Reader, serverTemplate, caCert, serverKey.PublicKey(), caKey)
 	require.NoError(t, err)
 
 	serverTLSCert := tls.Certificate{Certificate: [][]byte{serverDER}, PrivateKey: serverKey}
 
 	server := httptest.NewUnstartedServer(handler)
-	server.TLS = &tls.Config{Certificates: []tls.Certificate{serverTLSCert}}
+	server.TLS = &tls.Config{
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: certs.FIPSCurvePreferences(),
+		Certificates:     []tls.Certificate{serverTLSCert},
+	}
 	server.StartTLS()
 	t.Cleanup(server.Close)
 
@@ -100,7 +106,7 @@ func TestAppPlatformEnrollmentClient_FullFlow(t *testing.T) {
 	fileSvc, cfg := newAuthTestEnv(t)
 	appName := "test-app"
 
-	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	caKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	caTemplate := x509.Certificate{
 		SerialNumber:          big.NewInt(1),
@@ -110,8 +116,9 @@ func TestAppPlatformEnrollmentClient_FullFlow(t *testing.T) {
 		IsCA:                  true,
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
 		BasicConstraintsValid: true,
+		SignatureAlgorithm:    x509.MLDSA65,
 	}
-	caDER, err := x509.CreateCertificate(rand.Reader, &caTemplate, &caTemplate, &caKey.PublicKey, caKey)
+	caDER, err := x509.CreateCertificate(rand.Reader, &caTemplate, &caTemplate, caKey.PublicKey(), caKey)
 	require.NoError(t, err)
 	caCert, err := x509.ParseCertificate(caDER)
 	require.NoError(t, err)
@@ -144,13 +151,14 @@ func TestAppPlatformEnrollmentClient_FullFlow(t *testing.T) {
 			uri, err := url.Parse("spiffe://ztd.local/app/" + appName)
 			assert.NoError(t, err)
 			leafTemplate := x509.Certificate{
-				SerialNumber: big.NewInt(2),
-				Subject:      pkix.Name{CommonName: "ztd-app-" + appName},
-				NotBefore:    time.Now().Add(-time.Hour),
-				NotAfter:     time.Now().Add(24 * time.Hour),
-				KeyUsage:     x509.KeyUsageDigitalSignature,
-				ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
-				URIs:         []*url.URL{uri},
+				SerialNumber:       big.NewInt(2),
+				Subject:            pkix.Name{CommonName: "ztd-app-" + appName},
+				NotBefore:          time.Now().Add(-time.Hour),
+				NotAfter:           time.Now().Add(24 * time.Hour),
+				KeyUsage:           x509.KeyUsageDigitalSignature,
+				ExtKeyUsage:        []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+				URIs:               []*url.URL{uri},
+				SignatureAlgorithm: x509.MLDSA65,
 			}
 			leafDER, err := x509.CreateCertificate(rand.Reader, &leafTemplate, caCert, csr.PublicKey, caKey)
 			assert.NoError(t, err)

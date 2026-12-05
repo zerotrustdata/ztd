@@ -9,8 +9,6 @@ package mcp
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -28,6 +26,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/response"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
@@ -494,6 +493,58 @@ func TestA2ACallSuccessReturnsCanonicalSignedReceipt(t *testing.T) {
 	assert.Equal(t, canonical, []byte(success.Result), "the result must be the canonical receipt bytes")
 }
 
+// handlerFailureProcessor returns what the executing Operator's L5 returns when
+// a dispatched handler fails: its signed, committed FAILED receipt carried by
+// the handler error.
+func handlerFailureProcessor() (*fakeEnvelopeProcessor, *operatorv1.EventReceipt) {
+	receipt := &operatorv1.EventReceipt{
+		TransactionId:   "tx-handler-failed",
+		TransactionHash: "hash-handler-failed",
+		SignerKeyId:     "warden-key-handler",
+		Status:          operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED,
+		ResultSummary:   "failed: open /etc/shadow: permission denied",
+		Signature:       "sig-handler-failed",
+	}
+	handlerErr := fmt.Errorf("native tool read_file: %w", constants.ErrInternal)
+	return &fakeEnvelopeProcessor{receipt: receipt, err: governance.WithFailedReceipt(receipt, handlerErr)}, receipt
+}
+
+func TestCallToolHandlerFailureReturnsSignedFailedReceipt(t *testing.T) {
+	proc, receipt := handlerFailureProcessor()
+	g := newTestGatewayService(t, withEnvProc(proc))
+	w := httptest.NewRecorder()
+
+	g.HandleMCP(w, httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read_file","arguments":{"path":"/etc/shadow"}}}`)))
+
+	require.Equal(t, http.StatusOK, w.Code)
+	var resp struct {
+		Result *CallToolResult `json:"result"`
+		Error  *JSONRPCError   `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	require.Nil(t, resp.Error, "a handler failure is the tool's outcome, not a protocol error")
+	require.NotNil(t, resp.Result)
+	assert.True(t, resp.Result.IsError)
+	require.Len(t, resp.Result.Content, 1)
+	assert.Equal(t, receipt.GetResultSummary(), resp.Result.Content[0].Text)
+	canonical, err := response.MarshalProtoJSONCanonical(receipt)
+	require.NoError(t, err)
+	assert.JSONEq(t, string(canonical), string(resp.Result.Receipt), "the caller holds the signed FAILED receipt")
+}
+
+func TestA2ACallHandlerFailureReturnsSignedFailedReceipt(t *testing.T) {
+	proc, receipt := handlerFailureProcessor()
+	g := newTestGatewayService(t, withEnvProc(proc))
+
+	res, err := g.a2aCall(context.Background(), httptest.NewRequest(http.MethodPost, "/api/v1/a2a/call", nil), json.RawMessage(`{"skill_name":"test-skill","payload":{}}`))
+	require.NoError(t, err, "a handler failure is the call's outcome, not a refusal")
+	success, ok := res.(A2ASuccessResponse)
+	require.True(t, ok)
+	canonical, err := response.MarshalProtoJSONCanonical(receipt)
+	require.NoError(t, err)
+	assert.Equal(t, canonical, []byte(success.Result))
+}
+
 func TestEncodeEventReceipt_FailsClosedOnNilReceipt(t *testing.T) {
 	encoded, err := encodeEventReceipt(nil)
 	require.ErrorIs(t, err, constants.ErrInternal)
@@ -788,9 +839,9 @@ func TestGatewayService_RunMaintenance_AuditsExpiredTransactions(t *testing.T) {
 	require.NoError(t, fileSvc.CreateRuntimeTree(context.Background()))
 
 	// Create test vault
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	testVault := storagetest.CreateTestVault(t, vaultDir, privKey)
+	testVault := storagetest.CreateTestVault(t, vaultDir, privKey.Bytes())
 
 	// Create local-first events store
 	dbPath := fileSvc.Resolve(constants.CanonicalDBRelPath)
@@ -1192,9 +1243,9 @@ func TestGatewayService_StoreSuspendedTransaction(t *testing.T) {
 		require.NoError(t, fileSvc.CreateRuntimeTree(context.Background()))
 
 		// Create test vault
-		_, privKey, err := ed25519.GenerateKey(nil)
+		privKey, err := pqcrypto.GenerateKey()
 		require.NoError(t, err)
-		testVault := storagetest.CreateTestVault(t, vaultDir, privKey)
+		testVault := storagetest.CreateTestVault(t, vaultDir, privKey.Bytes())
 
 		// Create local-first events store
 		dbPath := fileSvc.Resolve(constants.CanonicalDBRelPath)
@@ -1901,7 +1952,8 @@ func TestGatewayService_Dependencies(t *testing.T) {
 	})
 
 	t.Run("runtime fields accessible when configured", func(t *testing.T) {
-		_, privKey, _ := ed25519.GenerateKey(rand.Reader)
+		privKey, err := pqcrypto.GenerateKey()
+		require.NoError(t, err)
 		mock := &mockL2ConsensusDeliberator{}
 		envProc := &fakeEnvelopeProcessor{}
 		stateRoot := &fakeStateRootProvider{root: "test"}
@@ -2114,7 +2166,7 @@ func newTestScrubbingService(t *testing.T) *scrubbing.ScrubbingService {
 
 func newTestGatewayService(t *testing.T, opts ...testGatewayOption) *GatewayService {
 	t.Helper()
-	_, privKey, err := ed25519.GenerateKey(rand.Reader)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 
 	g := &GatewayService{

@@ -9,10 +9,9 @@ package auth
 
 import (
 	"context"
-	"crypto/ecdsa"
+	"crypto/mldsa"
 	"crypto/x509"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -22,6 +21,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/pkg/certutil"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/vault"
 )
@@ -202,7 +202,7 @@ func (s *CredentialStore) Stage(ctx context.Context, artifacts EnrollmentArtifac
 	if err != nil {
 		return nil, fmt.Errorf("%w: staged CLI cert: %w", constants.ErrValidationFailed, err)
 	}
-	if artifacts.CLIKey != nil && !pubKeyMatchesCert(cert, &artifacts.CLIKey.PublicKey) {
+	if artifacts.CLIKey != nil && !pubKeyMatchesCert(cert, artifacts.CLIKey.PublicKey()) {
 		return nil, fmt.Errorf("%w: staged CLI cert/key mismatch", constants.ErrValidationFailed)
 	}
 
@@ -398,7 +398,7 @@ func (s *CredentialStore) loadCLICert(ctx context.Context) (cert *x509.Certifica
 // is present but is plaintext, not a valid sealed value, or not an EC key. A
 // missing or locked master key is an error, not corruption: the sealed key is
 // intact and re-enrolling over it would destroy a recoverable identity.
-func (s *CredentialStore) loadCLIKeyPub(ctx context.Context) (present, corrupt bool, pub *ecdsa.PublicKey, err error) {
+func (s *CredentialStore) loadCLIKeyPub(ctx context.Context) (present, corrupt bool, pub *mldsa.PublicKey, err error) {
 	data, err := UnsealIdentityKey(ctx, s.fileSvc, s.cfg, s.cfg.CLIKeyFile())
 	if err != nil {
 		switch {
@@ -415,37 +415,16 @@ func (s *CredentialStore) loadCLIKeyPub(ctx context.Context) (present, corrupt b
 		}
 	}
 	defer vault.SecureZero(data)
-	block, _ := pem.Decode(data)
-	if block == nil {
+	privKey, perr := pqcrypto.ParsePrivateKeyPEM(data)
+	if perr != nil {
 		return true, true, nil, nil
 	}
-	var key any
-	switch block.Type {
-	case "EC PRIVATE KEY":
-		k, perr := x509.ParseECPrivateKey(block.Bytes)
-		if perr != nil {
-			return true, true, nil, nil
-		}
-		key = k
-	case "PRIVATE KEY":
-		k, perr := x509.ParsePKCS8PrivateKey(block.Bytes)
-		if perr != nil {
-			return true, true, nil, nil
-		}
-		key = k
-	default:
-		return true, true, nil, nil
-	}
-	ecKey, ok := key.(*ecdsa.PrivateKey)
-	if !ok {
-		return true, true, nil, nil
-	}
-	return true, false, &ecKey.PublicKey, nil
+	return true, false, privKey.PublicKey(), nil
 }
 
 // pubKeysMatch reports whether the CLI cert's public key matches the
 // provided CLI key public key.
-func pubKeysMatch(cert *x509.Certificate, keyPub *ecdsa.PublicKey) bool {
+func pubKeysMatch(cert *x509.Certificate, keyPub *mldsa.PublicKey) bool {
 	if cert == nil || keyPub == nil {
 		return false
 	}
@@ -454,11 +433,11 @@ func pubKeysMatch(cert *x509.Certificate, keyPub *ecdsa.PublicKey) bool {
 
 // pubKeyMatchesCert reports whether the given public key equals the cert's
 // public key. Used by Stage to validate the staged cert/key pair.
-func pubKeyMatchesCert(cert *x509.Certificate, keyPub *ecdsa.PublicKey) bool {
+func pubKeyMatchesCert(cert *x509.Certificate, keyPub *mldsa.PublicKey) bool {
 	if cert == nil || keyPub == nil {
 		return false
 	}
-	certPub, ok := cert.PublicKey.(*ecdsa.PublicKey)
+	certPub, ok := pqcrypto.IsMLDSA65PublicKey(cert.PublicKey)
 	if !ok {
 		return false
 	}

@@ -8,9 +8,7 @@
 package gateway
 
 import (
-	"crypto/ecdsa"
-	"crypto/ed25519"
-	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/x509"
@@ -24,6 +22,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	commonv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/common/v1"
 )
 
@@ -52,8 +51,7 @@ func validatePlatformEnrollmentRequest(request models.PlatformEnrollmentCreateRe
 			if request.ComponentKind != models.PlatformComponentApplication {
 				return fingerprints, constants.ErrPlatformEnrollmentInvalidComponent
 			}
-			digest := sha256.Sum256(key)
-			fingerprints.SigningKey = hex.EncodeToString(digest[:])
+			fingerprints.SigningKey = pqcrypto.KeyID(key)
 		}
 		return fingerprints, nil
 	}
@@ -73,14 +71,13 @@ func validatePlatformEnrollmentRequest(request models.PlatformEnrollmentCreateRe
 	if err != nil {
 		return fingerprints, err
 	}
-	auditorDigest := sha256.Sum256(auditorKey)
 	fingerprints.Operator = operatorFingerprint
 	fingerprints.CLI = cliFingerprint
-	fingerprints.AuditorKey = hex.EncodeToString(auditorDigest[:])
+	fingerprints.AuditorKey = pqcrypto.KeyID(auditorKey)
 	return fingerprints, nil
 }
 
-func parsePlatformEnrollmentCSR(csrPEM string) (string, *ecdsa.PublicKey, error) {
+func parsePlatformEnrollmentCSR(csrPEM string) (string, *mldsa.PublicKey, error) {
 	block, rest := pem.Decode([]byte(csrPEM))
 	if block == nil || block.Type != "CERTIFICATE REQUEST" || len(rest) != 0 {
 		return "", nil, constants.ErrPlatformEnrollmentInvalidCSR
@@ -92,8 +89,8 @@ func parsePlatformEnrollmentCSR(csrPEM string) (string, *ecdsa.PublicKey, error)
 	if err := csr.CheckSignature(); err != nil {
 		return "", nil, fmt.Errorf("platform enrollment: verify CSR signature: %w", constants.ErrPlatformEnrollmentInvalidCSR)
 	}
-	publicKey, ok := csr.PublicKey.(*ecdsa.PublicKey)
-	if !ok || publicKey.Curve != elliptic.P256() {
+	publicKey, ok := pqcrypto.IsMLDSA65PublicKey(csr.PublicKey)
+	if !ok {
 		return "", nil, constants.ErrPlatformEnrollmentUnsupportedKey
 	}
 	publicDER, err := x509.MarshalPKIXPublicKey(publicKey)
@@ -142,7 +139,7 @@ func verifyPlatformEnrollmentProofs(request *models.PlatformEnrollmentRequest, p
 			return constants.ErrPlatformEnrollmentProofRequired
 		}
 		signature, err := base64.RawURLEncoding.DecodeString(proofs.SigningKey)
-		if err != nil || !ed25519.Verify(key, digest[:], signature) {
+		if err != nil || !pqcrypto.Verify(key, digest[:], signature) {
 			return constants.ErrPlatformEnrollmentProofInvalid
 		}
 		return nil
@@ -165,7 +162,7 @@ func verifyPlatformEnrollmentProof(csrPEM, encodedSignature string, digest []byt
 		return err
 	}
 	signature, err := base64.RawURLEncoding.DecodeString(encodedSignature)
-	if err != nil || !ecdsa.VerifyASN1(publicKey, digest, signature) {
+	if err != nil || !pqcrypto.Verify(publicKey, digest, signature) {
 		return constants.ErrPlatformEnrollmentProofInvalid
 	}
 	return nil

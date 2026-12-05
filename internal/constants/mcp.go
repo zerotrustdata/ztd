@@ -127,6 +127,7 @@ const (
 	MCPToolSysContainerStatus = "sys_container_status"
 	MCPToolSysTimeClock       = "sys_time_clock"
 	MCPToolFsFileChecksum     = "fs_file_checksum"
+	MCPToolFsFileMatch        = "fs_file_match"
 	MCPToolFsDiskUsage        = "fs_disk_usage"
 	MCPToolGitOps             = "git_ops"
 	MCPToolCloudMetadata      = "cloud_metadata"

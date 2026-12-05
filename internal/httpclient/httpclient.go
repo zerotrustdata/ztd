@@ -18,6 +18,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"github.com/zerotrustdata/ztd/internal/certs"
 	"github.com/zerotrustdata/ztd/internal/constants"
 )
 
@@ -119,6 +120,7 @@ func SPIFFEServerTLSConfig(roots *x509.CertPool, spiffeID string, refusal error)
 		// the chain and SPIFFE identity validation below.
 		InsecureSkipVerify: true, // #nosec G402 -- VerifyConnection performs chain and identity validation.
 		MinVersion:         tls.VersionTLS13,
+		CurvePreferences:   certs.FIPSCurvePreferences(),
 		VerifyConnection: func(state tls.ConnectionState) error {
 			if len(state.PeerCertificates) == 0 {
 				return refusal

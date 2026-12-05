@@ -9,7 +9,6 @@ package compliance
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -20,6 +19,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
 	"github.com/zerotrustdata/ztd/internal/services/storage"
 	compliancev1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/compliance/v1"
@@ -624,7 +624,7 @@ func newCommitmentsCryptographicallyVerifiedMethod(reader CommitmentEvidenceRead
 			}
 			reference.VerificationStatus = "failed"
 			signature, err := hex.DecodeString(row.Signature)
-			if err != nil || len(publicKey) != ed25519.PublicKeySize || !ed25519.Verify(publicKey, canonical, signature) {
+			if err != nil || !pqcrypto.Verify(publicKey, canonical, signature) {
 				//nolint:nilerr // intentional fallback: invalid signature marks check unsatisfied
 				return false, evidence, nil
 			}

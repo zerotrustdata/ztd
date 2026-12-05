@@ -11,6 +11,12 @@ compatible with the previous release in the same minor series. See `INV-REL-VER-
 
 ---
 
+## v1.12.x
+
+| Version | Date | Description | Notes |
+|---------|------|-------------|-------|
+| 1.12.0 | 2026-12-05 | End-to-end post-quantum cryptography across transport (TLS 1.3 ML-KEM-only key exchange), PKI and SPIFFE workload certificates (pure FIPS 204 ML-DSA-65, rejecting classical-only CAs and CSRs), L2 consensus votes, L3 CLI approval/reinstate/recovery proofs, L5 receipts and capabilities, Auditor commitments and checkpoints, compliance reports, and public-feed proofs, with `GOFIPS140=v1.26.0` (CAVP A8028, CMVP Modules-In-Process); L1 Doctrine `FileEdit`/`FileRestore` `FilePath` evaluation and `halo_mitre_doctrine.json`; `fs_file_match` native MCP tool and `agent-trace.v15`; `native-tools@1.0.0` and `full-suite@1.1.0` with multi-field workspace path rewriting; `ztd eval query` `--zero-breach`, `--no-tool-errors`, and `--preset clean-sft`; Gemma 4 structured tool-calling LoRA training in `scripts/lora.py`; `/datasets` storefront refresh; and rewritten `README.md` and refreshed `docs/core/position_paper.md`. Requires Gateway, Operators, CLIs, and public-feed verifiers to upgrade together. | [v1.12.0](docs/release_notes/v1.12.x/v1.12.0.md) |
+
 ## v1.11.x
 
 | Version | Date | Description | Notes |

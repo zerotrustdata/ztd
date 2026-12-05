@@ -10,8 +10,7 @@ package evidence
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"encoding/hex"
+	"crypto/mldsa"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -23,12 +22,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 )
 
 type attestationImporterFixture struct {
 	reader     *memoryArtifactReader
 	trust      *assessedSignerStub
-	privateKey ed25519.PrivateKey
+	privateKey *mldsa.PrivateKey
 	records    []attestationRecord
 	body       []byte
 	binding    AttestationImportBinding
@@ -37,12 +37,13 @@ type attestationImporterFixture struct {
 
 func newAttestationImporterFixture(t *testing.T) *attestationImporterFixture {
 	t.Helper()
-	publicKey, privateKey, err := ed25519.GenerateKey(nil)
+	privateKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	keyID := hex.EncodeToString(publicKey)
+	publicKey := privateKey.PublicKey()
+	keyID := pqcrypto.KeyID(publicKey)
 	fixture := &attestationImporterFixture{
 		reader:     &memoryArtifactReader{files: map[string][]byte{}},
-		trust:      &assessedSignerStub{keys: map[string]ed25519.PublicKey{keyID: publicKey}},
+		trust:      &assessedSignerStub{keys: map[string]*mldsa.PublicKey{keyID: publicKey}},
 		privateKey: privateKey,
 		now:        time.Date(2026, 9, 6, 10, 30, 0, 0, time.UTC),
 		records: []attestationRecord{
@@ -69,7 +70,8 @@ func (f *attestationImporterFixture) replaceRecords(t *testing.T) {
 		f.records[index].Signature = ""
 		payload, err := canonicalAttestationPayload(f.records[index])
 		require.NoError(t, err)
-		f.records[index].Signature = hex.EncodeToString(ed25519.Sign(f.privateKey, payload))
+		f.records[index].Signature, err = pqcrypto.SignHex(f.privateKey, payload)
+		require.NoError(t, err)
 	}
 	f.writeRecords(t)
 }
@@ -126,7 +128,7 @@ func TestAttestationImporter_Import_VerifiesCanonicalCustomerAndAssessorAttestat
 
 func TestAttestationImporter_Import_PreservesUnverifiedStatusWithoutAssessedKey(t *testing.T) {
 	fixture := newAttestationImporterFixture(t)
-	fixture.trust.keys = map[string]ed25519.PublicKey{}
+	fixture.trust.keys = map[string]*mldsa.PublicKey{}
 	nodes, err := fixture.importer().Import(context.Background())
 	require.NoError(t, err)
 	require.Len(t, nodes, 2)
@@ -143,7 +145,7 @@ func TestAttestationImporter_Import_MarksInvalidSignatureTimeAndRevocationFailed
 		mutate func(*attestationImporterFixture)
 	}{
 		{name: "invalid signature", mutate: func(f *attestationImporterFixture) {
-			f.records[0].Signature = strings.Repeat("0", ed25519.SignatureSize*2)
+			f.records[0].Signature = strings.Repeat("0", pqcrypto.SignatureSize*2)
 		}},
 		{name: "not yet valid", mutate: func(f *attestationImporterFixture) { f.now = time.Date(2026, 9, 6, 9, 59, 59, 0, time.UTC) }},
 		{name: "expired", mutate: func(f *attestationImporterFixture) { f.now = time.Date(2026, 9, 6, 11, 0, 1, 0, time.UTC) }},

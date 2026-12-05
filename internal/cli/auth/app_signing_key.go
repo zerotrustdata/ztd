@@ -9,19 +9,19 @@ package auth
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"fmt"
 
 	"github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/vault"
 )
 
-// LoadAppSigningKey unseals the app's independent L2 identity. The caller owns
-// the returned key and must clear it after use. No transport key is reused.
-func LoadAppSigningKey(ctx context.Context, fileSvc fs.RuntimeFileService, cfg *config.Config, appName string) (ed25519.PrivateKey, error) {
+// LoadAppSigningKey unseals the app's independent L2 identity. No transport key is reused.
+func LoadAppSigningKey(ctx context.Context, fileSvc fs.RuntimeFileService, cfg *config.Config, appName string) (*mldsa.PrivateKey, error) {
 	if err := models.ValidateAppName(appName); err != nil {
 		return nil, err
 	}
@@ -33,8 +33,12 @@ func LoadAppSigningKey(ctx context.Context, fileSvc fs.RuntimeFileService, cfg *
 		return nil, fmt.Errorf("app signing identity %q: %w", appName, err)
 	}
 	defer vault.SecureZero(seed)
-	if len(seed) != ed25519.SeedSize {
+	if len(seed) != pqcrypto.SeedSize {
 		return nil, constants.ErrAppSigningKeyInvalid
 	}
-	return ed25519.NewKeyFromSeed(seed), nil
+	key, err := pqcrypto.NewPrivateKeyFromSeed(seed)
+	if err != nil {
+		return nil, constants.ErrAppSigningKeyInvalid
+	}
+	return key, nil
 }

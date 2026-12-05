@@ -8,8 +8,7 @@
 package models
 
 import (
-	"bytes"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -20,38 +19,38 @@ import (
 	"time"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 )
 
 // PublicProofVerifierInstructions is the offline command published on each
 // newly signed proof segment. It names the checks verify-proof performs and
 // the optional out-of-band pins. It does not claim an identity beyond the
 // published key.
-const PublicProofVerifierInstructions = "Run ztd public verify-proof --segments proof-segments.jsonl --artifacts ./proofs. The command recomputes each segment root from the zero hash, checks each Ed25519 signature under the segment's signing_public_key, requires SHA-256 of that key to equal signing_key_id, applies withdrawals, and hashes active artifacts by their content-addressed IDs. Pass --public-key or --key-registry to require a key supplied separately. The default command checks the published signatures and hash chain; it does not establish an out-of-band publisher identity."
+const PublicProofVerifierInstructions = "Run ztd public verify-proof --segments proof-segments.jsonl --artifacts ./proofs. The command recomputes each segment root from the zero hash, checks each ML-DSA-65 signature under the segment's signing_public_key, requires SHA-256 of that key to equal signing_key_id, applies withdrawals, and hashes active artifacts by their content-addressed IDs. Pass --public-key or --key-registry to require a key supplied separately. The default command checks the published signatures and hash chain; it does not establish an out-of-band publisher identity."
 
-// PublicProofSigningKeyID is the SHA-256 hex of an Ed25519 public key. The
+// PublicProofSigningKeyID is the SHA-256 hex of an ML-DSA-65 public key. The
 // publisher stores that digest as signing_key_id.
-func PublicProofSigningKeyID(key ed25519.PublicKey) string {
-	digest := sha256.Sum256(key)
-	return hex.EncodeToString(digest[:])
+func PublicProofSigningKeyID(key *mldsa.PublicKey) string {
+	return pqcrypto.KeyID(key)
 }
 
 // PublicProofSigningKeyHex returns the hex public key when key's SHA-256
 // equals keyID. A mismatch returns false so a caller does not publish a key
 // the signed key ID does not bind.
-func PublicProofSigningKeyHex(key ed25519.PublicKey, keyID string) (string, bool) {
-	if len(key) != ed25519.PublicKeySize || keyID == "" || PublicProofSigningKeyID(key) != keyID {
+func PublicProofSigningKeyHex(key *mldsa.PublicKey, keyID string) (string, bool) {
+	if _, ok := pqcrypto.IsMLDSA65PublicKey(key); !ok || keyID == "" || PublicProofSigningKeyID(key) != keyID {
 		return "", false
 	}
-	return hex.EncodeToString(key), true
+	return pqcrypto.EncodePublicKeyHex(key), true
 }
 
-// DecodePublicProofSigningKey parses a hex-encoded Ed25519 public key.
-func DecodePublicProofSigningKey(keyHex string) (ed25519.PublicKey, error) {
-	raw, err := hex.DecodeString(strings.TrimSpace(keyHex))
-	if err != nil || len(raw) != ed25519.PublicKeySize {
-		return nil, fmt.Errorf("%w: invalid ed25519 public key hex", constants.ErrPublicFeedProofSegmentInvalid)
+// DecodePublicProofSigningKey parses a hex-encoded ML-DSA-65 public key.
+func DecodePublicProofSigningKey(keyHex string) (*mldsa.PublicKey, error) {
+	key, err := pqcrypto.ParsePublicKeyHex(strings.TrimSpace(keyHex))
+	if err != nil {
+		return nil, fmt.Errorf("%w: invalid ml-dsa-65 public key hex", constants.ErrPublicFeedProofSegmentInvalid)
 	}
-	return ed25519.PublicKey(raw), nil
+	return key, nil
 }
 
 // Public feed record type constants. These mirror the closed vocabulary in
@@ -109,7 +108,7 @@ type PublicFeedRecord struct {
 
 // PublicFeedBatch is a signed append-only batch binding source, protocol
 // version, schema version, monotonic sequence range, prior-batch hash,
-// record hashes, generated time, content hash, signing key ID, and Ed25519
+// record hashes, generated time, content hash, signing key ID, and ML-DSA-65
 // signature.
 type PublicFeedBatch struct {
 	ProtocolVersion   string             `json:"protocol_version"`
@@ -308,7 +307,7 @@ type PublicProofHead struct {
 	VerifierInstructions        string    `json:"verifier_instructions"`
 	GeneratedAt                 time.Time `json:"generated_at"`
 	SigningKeyID                string    `json:"signing_key_id"`
-	// SigningPublicKey is the hex Ed25519 public key whose SHA-256 is
+	// SigningPublicKey is the hex ML-DSA-65 public key whose SHA-256 is
 	// SigningKeyID. The mirror fills it from its key registry when the
 	// stored head omits it.
 	SigningPublicKey string `json:"signing_public_key,omitempty"`
@@ -472,7 +471,7 @@ type PublicProofManifest struct {
 	VerifierInstructions        string                    `json:"verifier_instructions"`
 	GeneratedAt                 time.Time                 `json:"generated_at"`
 	SigningKeyID                string                    `json:"signing_key_id"`
-	// SigningPublicKey is the hex Ed25519 public key whose SHA-256 is
+	// SigningPublicKey is the hex ML-DSA-65 public key whose SHA-256 is
 	// SigningKeyID. It is excluded from the legacy manifest root.
 	SigningPublicKey string `json:"signing_public_key,omitempty"`
 	Signature        string `json:"signature"`
@@ -493,7 +492,7 @@ type PublicProofManifestSegment struct {
 	WithdrawnArtifactIDs        []string                  `json:"withdrawn_artifact_ids,omitempty"`
 	GeneratedAt                 time.Time                 `json:"generated_at"`
 	SigningKeyID                string                    `json:"signing_key_id"`
-	// SigningPublicKey is the hex Ed25519 public key whose SHA-256 is
+	// SigningPublicKey is the hex ML-DSA-65 public key whose SHA-256 is
 	// SigningKeyID. It is excluded from the segment root: the root already
 	// binds SigningKeyID, and including the key would invalidate segments
 	// signed before the field existed.
@@ -550,7 +549,7 @@ func ComputePublicProofSegmentRoot(seg PublicProofManifestSegment) string {
 // VerifyPublicProofSegment validates a segment's signed shape, root, and
 // signature against a source and a trusted key. Callers additionally enforce
 // chain position and key revocation at their own trust boundary.
-func VerifyPublicProofSegment(sourceID string, seg PublicProofManifestSegment, key ed25519.PublicKey) error {
+func VerifyPublicProofSegment(sourceID string, seg PublicProofManifestSegment, key *mldsa.PublicKey) error {
 	if sourceID == "" || seg.SourceID != sourceID || !seg.VerificationOK ||
 		seg.SchemaVersion != constants.PublicProofSegmentSchemaVersion || seg.SegmentIndex <= 0 ||
 		!validProofHash(seg.PreviousRoot) || seg.SigningKeyID == "" || seg.GeneratedAt.IsZero() ||
@@ -586,7 +585,7 @@ func VerifyPublicProofSegment(sourceID string, seg PublicProofManifestSegment, k
 		return constants.ErrPublicFeedProofSegmentInvalid
 	}
 	signature, err := hex.DecodeString(seg.Signature)
-	if err != nil || len(key) != ed25519.PublicKeySize || !ed25519.Verify(key, root, signature) {
+	if err != nil || !pqcrypto.Verify(key, root, signature) {
 		return constants.ErrPublicFeedSignatureInvalid
 	}
 	return nil
@@ -595,7 +594,7 @@ func VerifyPublicProofSegment(sourceID string, seg PublicProofManifestSegment, k
 // bindPublicProofSigningKey checks a published key against signing_key_id and
 // the key used for the signature. An empty published key is a segment signed
 // before the field existed; the caller supplies the verification key.
-func bindPublicProofSigningKey(seg PublicProofManifestSegment, key ed25519.PublicKey) error {
+func bindPublicProofSigningKey(seg PublicProofManifestSegment, key *mldsa.PublicKey) error {
 	if seg.SigningPublicKey == "" {
 		return nil
 	}
@@ -603,7 +602,7 @@ func bindPublicProofSigningKey(seg PublicProofManifestSegment, key ed25519.Publi
 	if err != nil || PublicProofSigningKeyID(published) != seg.SigningKeyID {
 		return constants.ErrPublicFeedProofSegmentInvalid
 	}
-	if !bytes.Equal(published, key) {
+	if !published.Equal(key) {
 		return constants.ErrPublicFeedSignatureInvalid
 	}
 	return nil

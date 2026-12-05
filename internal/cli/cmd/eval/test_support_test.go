@@ -10,8 +10,6 @@ package eval
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"encoding/hex"
 	"encoding/json"
 	"log/slog"
 	"testing"
@@ -25,14 +23,21 @@ import (
 	"github.com/zerotrustdata/ztd/internal/cli/auth"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 )
 
-// This public key is deterministic input to topology unit tests. Executing
-// integration tests enroll their Operators' actual Actuator keys.
-var testDataOperatorActuatorKey = hex.EncodeToString(ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, ed25519.SeedSize)).Public().(ed25519.PublicKey))
+// These public key fields are deterministic input to topology unit tests.
+// Executing integration tests enroll their Operators' actual Actuator keys.
+var testDataOperatorActuatorKey, testDataOperatorActuatorKeyID = func() (string, string) {
+	priv, err := pqcrypto.NewPrivateKeyFromSeed(bytes.Repeat([]byte{7}, pqcrypto.SeedSize))
+	if err != nil {
+		panic(err)
+	}
+	return pqcrypto.EncodePublicKeyHex(priv.PublicKey()), pqcrypto.KeyID(priv.PublicKey())
+}()
 
 func writeTestFrozenInventory(t *testing.T, root string, variants ...*evalv1.ModelVariant) {
 	t.Helper()
@@ -117,7 +122,7 @@ func campaignOrchestrateOperators() []*operatorv1.OperatorDocument {
 			OperatorType:      string(constants.OperatorTypeRemote),
 			RuntimeConfig:     &operatorv1.OperatorRuntimeConfig{},
 			ActuatorPublicKey: testDataOperatorActuatorKey,
-			ActuatorKeyId:     testDataOperatorActuatorKey,
+			ActuatorKeyId:     testDataOperatorActuatorKeyID,
 		},
 	}
 }

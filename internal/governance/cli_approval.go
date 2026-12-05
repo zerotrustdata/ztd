@@ -9,9 +9,6 @@ package governance
 
 import (
 	"crypto"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
@@ -21,6 +18,7 @@ import (
 	"time"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/protocol"
 	commonv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/common/v1"
 )
@@ -28,7 +26,7 @@ import (
 const cliApprovalDomain = "ztd:l3:cli:v1|"
 
 // SignCLIApproval signs a canonical SHA-256 transaction hash with an enrolled
-// CLI certificate's P-256 private key. This produces a cryptographic proof;
+// CLI certificate's ML-DSA-65 private key. This produces a cryptographic proof;
 // certificate trust and CLI session status must still be checked by the caller.
 func SignCLIApproval(transactionHash string, cert *tls.Certificate) (*commonv1.L3Proof, error) {
 	if cert == nil || len(cert.Certificate) == 0 || cert.PrivateKey == nil {
@@ -48,16 +46,16 @@ func SignCLIApproval(transactionHash string, cert *tls.Certificate) (*commonv1.L
 	if !ok {
 		return nil, fmt.Errorf("CLI approval private key must implement crypto.Signer: %w", constants.ErrCLIL3PublicKeyInvalid)
 	}
-	privatePublic, ok := signer.Public().(*ecdsa.PublicKey)
-	if !ok || !isP256(privatePublic) {
-		return nil, fmt.Errorf("CLI approval private key must be ECDSA P-256: %w", constants.ErrCLIL3PublicKeyInvalid)
+	privatePublic, ok := pqcrypto.IsMLDSA65PublicKey(signer.Public())
+	if !ok {
+		return nil, fmt.Errorf("CLI approval private key must be ML-DSA-65: %w", constants.ErrCLIL3PublicKeyInvalid)
 	}
-	certificatePublic, ok := leaf.PublicKey.(*ecdsa.PublicKey)
-	if !ok || !isP256(certificatePublic) || !privatePublic.Equal(certificatePublic) {
-		return nil, fmt.Errorf("CLI approval private key does not match an ECDSA P-256 certificate: %w", constants.ErrCLIL3PublicKeyInvalid)
+	certificatePublic, ok := pqcrypto.IsMLDSA65PublicKey(leaf.PublicKey)
+	if !ok || !privatePublic.Equal(certificatePublic) {
+		return nil, fmt.Errorf("CLI approval private key does not match an ML-DSA-65 certificate: %w", constants.ErrCLIL3PublicKeyInvalid)
 	}
 	digest := cliApprovalDigest(transactionHash)
-	signature, err := signer.Sign(rand.Reader, digest[:], crypto.SHA256)
+	signature, err := signer.Sign(nil, digest[:], crypto.Hash(0))
 	if err != nil {
 		return nil, fmt.Errorf("sign CLI approval: %w", err)
 	}
@@ -106,12 +104,12 @@ func VerifyCLIApproval(userID, transactionHash string, proof *commonv1.L3Proof) 
 	if err != nil {
 		return "", fmt.Errorf("decode CLI approval signature: %w: %w", constants.ErrCLIL3SignatureEncodingFailed, err)
 	}
-	publicKey, ok := cert.PublicKey.(*ecdsa.PublicKey)
-	if !ok || !isP256(publicKey) {
+	publicKey, ok := pqcrypto.IsMLDSA65PublicKey(cert.PublicKey)
+	if !ok {
 		return "", constants.ErrCLIL3PublicKeyInvalid
 	}
 	digest := cliApprovalDigest(transactionHash)
-	if !ecdsa.VerifyASN1(publicKey, digest[:], sig) {
+	if !pqcrypto.Verify(publicKey, digest[:], sig) {
 		return "", constants.ErrCLIL3SignatureVerificationFailed
 	}
 	return identity.sessionID, nil
@@ -158,20 +156,12 @@ func cliApprovalDigest(transactionHash string) [sha256.Size]byte {
 	return sha256.Sum256([]byte(cliApprovalDomain + transactionHash))
 }
 
-func isP256(key *ecdsa.PublicKey) bool {
-	if key == nil || key.Curve != elliptic.P256() {
-		return false
-	}
-	_, err := key.Bytes()
-	return err == nil
-}
-
 func validateCLIApprovalCertificate(cert *x509.Certificate, now time.Time) error {
 	if cert == nil || now.Before(cert.NotBefore) || now.After(cert.NotAfter) {
 		return fmt.Errorf("CLI approval certificate is outside its validity period: %w", constants.ErrCLIL3SessionExpired)
 	}
-	if _, ok := cert.PublicKey.(*ecdsa.PublicKey); !ok || !isP256(cert.PublicKey.(*ecdsa.PublicKey)) {
-		return fmt.Errorf("CLI approval certificate must use ECDSA P-256: %w", constants.ErrCLIL3PublicKeyInvalid)
+	if _, ok := pqcrypto.IsMLDSA65PublicKey(cert.PublicKey); !ok {
+		return fmt.Errorf("CLI approval certificate must use ML-DSA-65: %w", constants.ErrCLIL3PublicKeyInvalid)
 	}
 	_, err := cliCertificateIdentity(cert)
 	return err

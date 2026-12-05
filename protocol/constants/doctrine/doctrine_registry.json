@@ -57,6 +57,14 @@
       "license": "Proprietary",
       "enabled": true,
       "last_ingested": "2026-06-25"
+    },
+    {
+      "name": "halo_mitre",
+      "url": null,
+      "version": "1.0.0",
+      "license": "Proprietary",
+      "enabled": true,
+      "last_ingested": "2026-12-03"
     }
   ]
 }

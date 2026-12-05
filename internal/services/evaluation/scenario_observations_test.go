@@ -137,7 +137,7 @@ func TestScenarioObservationContractRequiresFrozenSeedsAndFinalChecks(t *testing
 			ws, err := NewScenarioWorkspace("/work", "run-1", "attempt-1")
 			require.NoError(t, err)
 			trace := &AgentTrace{Roster: rosterOfOne(AgentTraceRuntime{}, AgentTraceWorkspace(ws))}
-			trace.Observations, err = finalScenarioObservationRequests(bp.Gold, trace.Roster)
+			trace.Observations, err = finalScenarioObservationRequests(bp.Gold, trace.Roster, trace.SchemaVersion)
 			require.NoError(t, err)
 			req := AssignmentExecutionRequest{ScenarioInput: bp.Input, ScenarioGold: bp.Gold}
 			require.NoError(t, verifyScenarioObservationContract(req, trace))

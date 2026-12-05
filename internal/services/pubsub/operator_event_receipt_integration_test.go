@@ -11,7 +11,6 @@ package pubsub
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
 	"testing"
@@ -48,7 +47,7 @@ func TestOperatorEventReceiptRoute_GovernedLocalLedgerScope(t *testing.T) {
 		inferenceIntegrationSessionID,
 	)
 	require.Equal(t, operatorv1.ExecutionStatus_EXECUTION_STATUS_COMPLETED, commandReceipt.GetStatus())
-	publicKey := svc.actuator.SigningKey.Public().(ed25519.PublicKey)
+	publicKey := svc.actuator.SigningKey.PublicKey()
 	require.NoError(t, governanceService.VerifyEventReceiptSignature(commandReceipt, publicKey))
 
 	processOperatorAuditRouteEnvelope(t, svc, ctx,
@@ -139,7 +138,7 @@ func TestOperatorNativeToolRoute_OutboundExecutesRegistryLocally(t *testing.T) {
 	svc, _, _, _ := newInferenceIntegrationFixture(t)
 	ctx := context.Background()
 	require.Nil(t, svc.GetMCPGateway(), "outbound Operators never bind the MCP gateway")
-	publicKey := svc.actuator.SigningKey.Public().(ed25519.PublicKey)
+	publicKey := svc.actuator.SigningKey.PublicKey()
 
 	commandReceipt := processOperatorAuditRouteEnvelope(t, svc, ctx,
 		constants.Event.Operator.Command.Requested,

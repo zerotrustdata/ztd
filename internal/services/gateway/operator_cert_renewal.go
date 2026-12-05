@@ -134,7 +134,7 @@ func checkRenewalCSR(csrPEM string) error {
 	if err := csr.CheckSignature(); err != nil {
 		return fmt.Errorf("%w: %w", constants.ErrPKICSRSignatureCheck, err)
 	}
-	if !isCurveP256(csr.PublicKey) {
+	if !isMLDSA65(csr.PublicKey) {
 		return constants.ErrPKIInvalidCurve
 	}
 	if len(csr.DNSNames) > 0 || len(csr.IPAddresses) > 0 || len(csr.URIs) > 0 || len(csr.EmailAddresses) > 0 {

@@ -9,13 +9,14 @@ package auth
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"fmt"
 	"slices"
 	"sync"
 
 	"github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/gateway"
 )
@@ -33,7 +34,7 @@ type TribunalConsensusSigner struct {
 	cfg     *config.Config
 
 	mu   sync.Mutex
-	keys map[string]ed25519.PrivateKey
+	keys map[string]*mldsa.PrivateKey
 }
 
 // NewTribunalConsensusSigner returns a signer that unseals member keys from the
@@ -43,7 +44,7 @@ func NewTribunalConsensusSigner(ctx context.Context, fileSvc fs.RuntimeFileServi
 		ctx:     ctx,
 		fileSvc: fileSvc,
 		cfg:     cfg,
-		keys:    make(map[string]ed25519.PrivateKey),
+		keys:    make(map[string]*mldsa.PrivateKey),
 	}
 }
 
@@ -53,7 +54,7 @@ func (s *TribunalConsensusSigner) Sign(memberAppID string, payload []byte) ([]by
 	if err != nil {
 		return nil, err
 	}
-	return ed25519.Sign(key, payload), nil
+	return pqcrypto.Sign(key, payload)
 }
 
 // HasKey reports whether memberAppID's sealed key is present and unseals here.
@@ -65,7 +66,7 @@ func (s *TribunalConsensusSigner) HasKey(memberAppID string) bool {
 // key returns memberAppID's signing key, unsealing and caching it on first use.
 // Only Tribunal panel member IDs are signable; any other ID is refused before
 // the runtime tree is touched.
-func (s *TribunalConsensusSigner) key(memberAppID string) (ed25519.PrivateKey, error) {
+func (s *TribunalConsensusSigner) key(memberAppID string) (*mldsa.PrivateKey, error) {
 	if !slices.Contains(constants.TribunalConsensusMemberAppIDs(), memberAppID) {
 		return nil, fmt.Errorf("tribunal consensus member %q is not a panel member: %w", memberAppID, constants.ErrConsensusMemberKeyUnavailable)
 	}

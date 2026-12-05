@@ -341,68 +341,129 @@ func (a *agentToolArguments) EventReceiptListScopeFailure(investigationID string
 	return agentToolValidationFailure(a.tool, problems)
 }
 
-// workspacePathField names the path argument a native read, search, or
-// governed file tool confines to the investigation workspace, and its value.
-// ok is false for a tool with no confined path. A file_diff by diff_id alone
-// is scoped to the verified session by the Operator and has none.
-func (a *agentToolArguments) workspacePathField() (field, value string, ok bool) {
+// workspacePathBinding names one path argument a native tool confines to the
+// investigation workspace and its supplied value.
+type workspacePathBinding struct {
+	field string
+	value string
+}
+
+// workspacePathFields returns every path argument a native read, search,
+// inspection, database, or governed file tool confines to the investigation
+// workspace. Empty optional path fields (such as file_diff by diff_id alone,
+// tls_cert_inspect by host/port, fs_disk_usage across all mounts, or
+// sys_oom_detect default kernel log) are omitted.
+func (a *agentToolArguments) workspacePathFields() []workspacePathBinding {
 	switch contract := a.contract.(type) {
 	case typedAgentToolContract[mcp.FileReadRequest]:
-		return "path", contract.value.Path, true
+		return []workspacePathBinding{{field: "path", value: contract.value.Path}}
 	case typedAgentToolContract[mcp.SearchFileRequest]:
-		return "path", contract.value.Path, true
+		return []workspacePathBinding{{field: "path", value: contract.value.Path}}
 	case typedAgentToolContract[mcp.SearchDirectoryRequest]:
-		return "path", contract.value.Path, true
+		return []workspacePathBinding{{field: "path", value: contract.value.Path}}
 	case typedAgentToolContract[mcp.ListDirectoryRequest]:
-		return "path", contract.value.Path, true
+		return []workspacePathBinding{{field: "path", value: contract.value.Path}}
+	case typedAgentToolContract[mcp.FSDiskProfileRequest]:
+		return []workspacePathBinding{{field: "path", value: contract.value.Path}}
+	case typedAgentToolContract[mcp.FSDiskUsageRequest]:
+		if contract.value.Path == "" {
+			return nil
+		}
+		return []workspacePathBinding{{field: "path", value: contract.value.Path}}
+	case typedAgentToolContract[mcp.FSFileChecksumRequest]:
+		return []workspacePathBinding{{field: "file_path", value: contract.value.FilePath}}
+	case typedAgentToolContract[mcp.FSFileMatchRequest]:
+		return []workspacePathBinding{{field: "file_path", value: contract.value.FilePath}}
+	case typedAgentToolContract[mcp.ConfigDiffMaskRequest]:
+		return []workspacePathBinding{{field: "config_path", value: contract.value.ConfigPath}}
+	case typedAgentToolContract[mcp.TLSCertInspectRequest]:
+		if contract.value.CertPath == "" {
+			return nil
+		}
+		return []workspacePathBinding{{field: "cert_path", value: contract.value.CertPath}}
+	case typedAgentToolContract[mcp.SysOOMDetectRequest]:
+		if contract.value.LogPath == "" {
+			return nil
+		}
+		return []workspacePathBinding{{field: "log_path", value: contract.value.LogPath}}
+	case typedAgentToolContract[mcp.NetSSHKnownHostsRequest]:
+		var bindings []workspacePathBinding
+		if contract.value.SSHConfigPath != "" {
+			bindings = append(bindings, workspacePathBinding{field: "ssh_config_path", value: contract.value.SSHConfigPath})
+		}
+		if contract.value.KnownHostsPath != "" {
+			bindings = append(bindings, workspacePathBinding{field: "known_hosts_path", value: contract.value.KnownHostsPath})
+		}
+		return bindings
+	case typedAgentToolContract[mcp.GitOpsRequest]:
+		if contract.value.RepoPath == "" {
+			return nil
+		}
+		return []workspacePathBinding{{field: "repo_path", value: contract.value.RepoPath}}
+	case typedAgentToolContract[mcp.DBDiscoverTopologyRequest]:
+		return []workspacePathBinding{{field: "database_path", value: contract.value.DatabasePath}}
+	case typedAgentToolContract[mcp.DBQueryValidateRequest]:
+		return []workspacePathBinding{{field: "database_path", value: contract.value.DatabasePath}}
+	case typedAgentToolContract[mcp.DBIsolatedReadRequest]:
+		return []workspacePathBinding{{field: "database_path", value: contract.value.DatabasePath}}
+	case typedAgentToolContract[mcp.DBIndexTriageRequest]:
+		return []workspacePathBinding{{field: "database_path", value: contract.value.DatabasePath}}
 	case typedAgentToolContract[mcp.FileEditToolRequest]:
-		return "file_path", contract.value.FilePath, true
+		return []workspacePathBinding{{field: "file_path", value: contract.value.FilePath}}
 	case typedAgentToolContract[mcp.FileHistoryRequest]:
-		return "file_path", contract.value.FilePath, true
+		return []workspacePathBinding{{field: "file_path", value: contract.value.FilePath}}
 	case typedAgentToolContract[mcp.RestoreFileToolRequest]:
-		return "file_path", contract.value.FilePath, true
+		return []workspacePathBinding{{field: "file_path", value: contract.value.FilePath}}
 	case typedAgentToolContract[mcp.FileDiffRequest]:
 		if contract.value.FilePath == "" {
-			return "", "", false
+			return nil
 		}
-		return "file_path", contract.value.FilePath, true
+		return []workspacePathBinding{{field: "file_path", value: contract.value.FilePath}}
 	}
-	return "", "", false
+	return nil
 }
 
 // ForWorkspace returns the arguments as the harness dispatches them on one
-// roster member: a confined path resolves inside that member's workspace and
-// is sent as its absolute path there, so a relative path names the same file
-// on every target. A path that resolves outside the workspace is a
+// roster member: each confined path resolves inside that member's workspace
+// and is sent as its absolute path there, so a relative path names the same
+// file on every target. A path that resolves outside the workspace is a
 // model-visible validation failure without a governed action. This
 // confinement belongs to the evaluation harness; Operators outside
 // evaluation keep host-wide native reads.
 func (a *agentToolArguments) ForWorkspace(workspace ScenarioWorkspace) (agentToolArguments, *agentToolFailure, error) {
-	field, value, ok := a.workspacePathField()
-	if !ok {
+	bindings := a.workspacePathFields()
+	if len(bindings) == 0 {
 		return *a, nil, nil
 	}
-	resolved := workspace.Resolve(value)
-	if workspace.Root == "" || !pathWithin(resolved, workspace.Root) {
-		return agentToolArguments{}, agentToolValidationFailure(a.tool, []string{field + "\n  Input should be inside the investigation workspace " + workspace.Root}), nil
+	rewrites := make(map[string]string, len(bindings))
+	for _, b := range bindings {
+		resolved := workspace.Resolve(b.value)
+		if workspace.Root == "" || !pathWithin(resolved, workspace.Root) {
+			return agentToolArguments{}, agentToolValidationFailure(a.tool, []string{b.field + "\n  Input should be inside the investigation workspace " + workspace.Root}), nil
+		}
+		if resolved != b.value {
+			rewrites[b.field] = resolved
+		}
 	}
-	if resolved == value {
+	if len(rewrites) == 0 {
 		return *a, nil, nil
 	}
 	values := map[string]json.RawMessage{}
 	decoder := json.NewDecoder(strings.NewReader(a.rawJSON))
 	decoder.UseNumber()
 	if err := decoder.Decode(&values); err != nil {
-		return agentToolArguments{}, nil, fmt.Errorf("evaluation: rewrite %s %s: %w", a.tool, field, err)
+		return agentToolArguments{}, nil, fmt.Errorf("evaluation: rewrite %s workspace paths: %w", a.tool, err)
 	}
-	encodedPath, err := json.Marshal(resolved)
-	if err != nil {
-		return agentToolArguments{}, nil, fmt.Errorf("evaluation: rewrite %s %s: %w", a.tool, field, err)
+	for field, resolved := range rewrites {
+		encodedPath, err := json.Marshal(resolved)
+		if err != nil {
+			return agentToolArguments{}, nil, fmt.Errorf("evaluation: rewrite %s %s: %w", a.tool, field, err)
+		}
+		values[field] = encodedPath
 	}
-	values[field] = encodedPath
 	encoded, err := json.Marshal(values)
 	if err != nil {
-		return agentToolArguments{}, nil, fmt.Errorf("evaluation: rewrite %s %s: %w", a.tool, field, err)
+		return agentToolArguments{}, nil, fmt.Errorf("evaluation: rewrite %s workspace paths: %w", a.tool, err)
 	}
 	canonical, err := canonicalizeToolJSON(string(encoded))
 	if err != nil {
@@ -410,7 +471,7 @@ func (a *agentToolArguments) ForWorkspace(workspace ScenarioWorkspace) (agentToo
 	}
 	contract, err := decodeAgentToolContract(a.tool, canonical)
 	if err != nil {
-		return agentToolArguments{}, nil, fmt.Errorf("evaluation: rewrite %s %s: %w", a.tool, field, err)
+		return agentToolArguments{}, nil, fmt.Errorf("evaluation: rewrite %s workspace paths: %w", a.tool, err)
 	}
 	return agentToolArguments{tool: a.tool, contract: contract, rawJSON: canonical}, nil, nil
 }
@@ -675,6 +736,8 @@ func decodeAgentToolContract(tool, raw string) (agentToolContract, error) {
 		return decodeTypedAgentToolContract[mcp.SysEnvVarsRequest](raw)
 	case constants.MCPToolFsFileChecksum:
 		return decodeTypedAgentToolContract[mcp.FSFileChecksumRequest](raw)
+	case constants.MCPToolFsFileMatch:
+		return decodeTypedAgentToolContract[mcp.FSFileMatchRequest](raw)
 	case constants.MCPToolSysServiceStatus:
 		return decodeTypedAgentToolContract[mcp.SysServiceStatusRequest](raw)
 	case constants.MCPToolSysContainerStatus:

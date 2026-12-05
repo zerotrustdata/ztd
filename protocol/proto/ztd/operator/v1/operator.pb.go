@@ -1731,12 +1731,13 @@ func (x *FileEditRequested) GetCreateIfMissing() bool {
 // The executing Operator admits file_path only inside an attempt-scoped
 // workspace under its own working directory (<work_dir>/workspaces/ws-<digest>/
 // or that workspace's .sentinel sibling), so seeding is harness maintenance,
-// not a state change of the host.
+// not a state change of the host. content is the file's exact bytes: a fixture
+// may be binary (a SQLite database), so it is not constrained to UTF-8 text.
 type EvaluationWorkspaceSeedRequested struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ExecutionId   string                 `protobuf:"bytes,1,opt,name=execution_id,json=executionId,proto3" json:"execution_id,omitempty"`
 	FilePath      string                 `protobuf:"bytes,2,opt,name=file_path,json=filePath,proto3" json:"file_path,omitempty"`
-	Content       string                 `protobuf:"bytes,3,opt,name=content,proto3" json:"content,omitempty"`
+	Content       []byte                 `protobuf:"bytes,3,opt,name=content,proto3" json:"content,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1785,11 +1786,11 @@ func (x *EvaluationWorkspaceSeedRequested) GetFilePath() string {
 	return ""
 }
 
-func (x *EvaluationWorkspaceSeedRequested) GetContent() string {
+func (x *EvaluationWorkspaceSeedRequested) GetContent() []byte {
 	if x != nil {
 		return x.Content
 	}
-	return ""
+	return nil
 }
 
 type EvaluationWorkspaceSeedResult struct {
@@ -4715,17 +4716,17 @@ type OperatorDocument struct {
 	// heartbeat interval. The Gateway derives it on every read and never stores
 	// it; it is unset for an Operator that cannot read as stale.
 	StaleAt *timestamppb.Timestamp `protobuf:"bytes,35,opt,name=stale_at,json=staleAt,proto3" json:"stale_at,omitempty"`
-	// actuator_public_key is the hex Ed25519 public key of this Operator's L5
+	// actuator_public_key is the hex ML-DSA-65 public key of this Operator's L5
 	// Actuator, bound once at enrollment over the authenticated bootstrap channel.
 	// Receipts executed by this Operator verify only against this key.
 	ActuatorPublicKey string `protobuf:"bytes,36,opt,name=actuator_public_key,json=actuatorPublicKey,proto3" json:"actuator_public_key,omitempty"`
-	// actuator_key_id equals actuator_public_key (key_id == hex(pub)).
+	// actuator_key_id is the lowercase hex SHA-256 of the Actuator public key bytes.
 	ActuatorKeyId string `protobuf:"bytes,37,opt,name=actuator_key_id,json=actuatorKeyId,proto3" json:"actuator_key_id,omitempty"`
-	// auditor_public_key is the hex Ed25519 public key of this Operator's
+	// auditor_public_key is the hex ML-DSA-65 public key of this Operator's
 	// Auditor, bound once at enrollment. Auditor attestations verify only
 	// against this key.
 	AuditorPublicKey string `protobuf:"bytes,38,opt,name=auditor_public_key,json=auditorPublicKey,proto3" json:"auditor_public_key,omitempty"`
-	// auditor_key_id equals auditor_public_key (key_id == hex(pub)).
+	// auditor_key_id is the lowercase hex SHA-256 of the Auditor public key bytes.
 	AuditorKeyId  string `protobuf:"bytes,39,opt,name=auditor_key_id,json=auditorKeyId,proto3" json:"auditor_key_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -5842,7 +5843,7 @@ type EventReceipt struct {
 	ExecutedAtUnixMs int64 `protobuf:"varint,7,opt,name=executed_at_unix_ms,json=executedAtUnixMs,proto3" json:"executed_at_unix_ms,omitempty"`
 	// ID of the L5 Actuator's signing key
 	SignerKeyId string `protobuf:"bytes,8,opt,name=signer_key_id,json=signerKeyId,proto3" json:"signer_key_id,omitempty"`
-	// ED25519 signature over the canonical receipt fields and deterministic stage evidence hash.
+	// ML-DSA-65 signature over the canonical receipt fields and deterministic stage evidence hash.
 	Signature string `protobuf:"bytes,9,opt,name=signature,proto3" json:"signature,omitempty"`
 	// Status of L2 (Consensus) signature verification.
 	// Distinguishes between "not required" vs "required but failed" for compliance.
@@ -6472,7 +6473,7 @@ type CommitmentAttestation struct {
 	CommittedAtUnixMs int64 `protobuf:"varint,10,opt,name=committed_at_unix_ms,json=committedAtUnixMs,proto3" json:"committed_at_unix_ms,omitempty"`
 	// AuditorKeyID identifies which Auditor key signed this attestation.
 	AuditorKeyId string `protobuf:"bytes,11,opt,name=auditor_key_id,json=auditorKeyId,proto3" json:"auditor_key_id,omitempty"`
-	// ED25519 signature over the canonical serialization of fields 1-11. String fields are UTF-8 encoded in field-number order as an unsigned 32-bit big-endian byte length followed by the bytes. CommittedAtUnixMs is encoded as a signed 64-bit two's-complement big-endian integer without a length prefix.
+	// ML-DSA-65 signature over the canonical serialization of fields 1-11. String fields are UTF-8 encoded in field-number order as an unsigned 32-bit big-endian byte length followed by the bytes. CommittedAtUnixMs is encoded as a signed 64-bit two's-complement big-endian integer without a length prefix.
 	Signature string `protobuf:"bytes,12,opt,name=signature,proto3" json:"signature,omitempty"`
 	// Lowercase hexadecimal SHA-256 of the canonical serialization signed by Signature. It is what the next attestation chains to.
 	Hash          string `protobuf:"bytes,13,opt,name=hash,proto3" json:"hash,omitempty"`
@@ -15484,7 +15485,7 @@ const file_ztd_operator_v1_operator_proto_rawDesc = "" +
 	" EvaluationWorkspaceSeedRequested\x12!\n" +
 	"\fexecution_id\x18\x01 \x01(\tR\vexecutionId\x12\x1b\n" +
 	"\tfile_path\x18\x02 \x01(\tR\bfilePath\x12\x18\n" +
-	"\acontent\x18\x03 \x01(\tR\acontent\"\xad\x02\n" +
+	"\acontent\x18\x03 \x01(\fR\acontent\"\xad\x02\n" +
 	"\x1dEvaluationWorkspaceSeedResult\x12!\n" +
 	"\fexecution_id\x18\x01 \x01(\tR\vexecutionId\x128\n" +
 	"\x06status\x18\x02 \x01(\x0e2 .ztd.operator.v1.ExecutionStatusR\x06status\x12\x1b\n" +

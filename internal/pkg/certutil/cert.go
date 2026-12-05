@@ -8,7 +8,7 @@
 package certutil
 
 import (
-	"crypto/ecdsa"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 )
 
 // RenewalTime is when a workload leaf is due for renewal: two thirds of the
@@ -27,20 +28,18 @@ func RenewalTime(leaf *x509.Certificate) time.Time {
 }
 
 // CLIReinstateProofDigest is the SHA-256 digest an expired CLI certificate's
-// key signs (ECDSA over the digest) to reinstate its CLI session
+// ML-DSA-65 key signs to reinstate its CLI session
 // (POST /api/v1/auth/cli/reinstate). The hashed message is domain separated
 // and binds the session and the exact replacement CSR, so a captured proof
-// cannot obtain a certificate for any other key or session. ECDSA signs a
-// digest, not a message: signing the message itself would truncate it to the
-// curve size and drop the CSR binding.
+// cannot obtain a certificate for any other key or session.
 func CLIReinstateProofDigest(cliSessionID, csrPEM string) []byte {
 	csrDigest := sha256.Sum256([]byte(csrPEM))
 	digest := sha256.Sum256([]byte(constants.CLIReinstateProofDomain + "\n" + cliSessionID + "\n" + hex.EncodeToString(csrDigest[:])))
 	return digest[:]
 }
 
-// CLIRecoveryProofDigest is the SHA-256 digest the replacement CSR's key
-// signs (ECDSA over the digest) to complete a human-approved CLI recovery
+// CLIRecoveryProofDigest is the SHA-256 digest the replacement CSR's ML-DSA-65
+// key signs to complete a human-approved CLI recovery
 // (POST /api/v1/auth/cli/recovery/complete). The CLI signs it and the Gateway
 // verifies it, so both sides take the digest from here.
 func CLIRecoveryProofDigest(requestID string) []byte {
@@ -68,23 +67,18 @@ func ParseCertFromPEM(data []byte) (*x509.Certificate, error) {
 	return cert, nil
 }
 
-// EncodeCertAndKey marshals an EC private key to PEM and combines a leaf
-// certificate with an optional chain using the canonical "\n" separator.
+// EncodeCertAndKey marshals an ML-DSA-65 private key to PKCS#8 PEM and combines
+// a leaf certificate with an optional chain using the canonical "\n" separator.
 // Returns the certificate bytes and key bytes. Storage is left to the caller.
-func EncodeCertAndKey(certPEM, chainPEM string, key *ecdsa.PrivateKey) ([]byte, []byte, error) {
+func EncodeCertAndKey(certPEM, chainPEM string, key *mldsa.PrivateKey) ([]byte, []byte, error) {
 	if key == nil {
 		return nil, nil, constants.ErrKeyParseFailed
 	}
 
-	keyBytes, err := x509.MarshalECPrivateKey(key)
+	keyPEM, err := pqcrypto.MarshalPrivateKeyPEM(key)
 	if err != nil {
-		return nil, nil, fmt.Errorf("%w: %w", constants.ErrKeyParseFailed, err)
+		return nil, nil, err
 	}
-
-	keyPEM := pem.EncodeToMemory(&pem.Block{
-		Type:  "EC PRIVATE KEY",
-		Bytes: keyBytes,
-	})
 
 	certContent := certPEM
 	if chainPEM != "" {

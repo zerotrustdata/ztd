@@ -10,7 +10,7 @@ package gateway
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -306,7 +306,7 @@ func TestDispatchService_PostureTable_L2Deliberation(t *testing.T) {
 				tc.posture,
 				testDoctrine(),
 				deliberator,
-				&stubSignerStore{keys: map[string]ed25519.PublicKey{actuatorKeyID: actuatorPub}},
+				&stubSignerStore{keys: map[string]*mldsa.PublicKey{actuatorKeyID: actuatorPub}},
 				nil,
 				nil,
 			)

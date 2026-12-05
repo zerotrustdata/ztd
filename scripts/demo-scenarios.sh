@@ -6,17 +6,18 @@
 # As of the Change Date listed in the LICENSE file, this software is
 # released under the Apache License, Version 2.0.
 
-# Record the fixed persona scenarios in demos/vhs-scenarios.json, one take each,
-# with scripts/demo-record.sh, for a human to review and keep the good ones.
-# Local only: no CI or release workflow runs this, and it needs a local Ollama.
+# Record the persona scenarios in demos/vhs-scenarios.json, one take each, with
+# scripts/demo-record.sh, for a human to review and keep the good ones. Local
+# only: no CI or release workflow runs this. Same prerequisites as
+# demo-record.sh (a running Gateway, VHS, Claude Code signed in).
 #
 #   make vhs-scenarios                           # every scenario, in file order
 #   make vhs-scenarios ONLY="priya-finance morgan-compliance"
 #
 # Output: build/demos/scenarios-<time>/INDEX.md plus one <n>-<scenario id>/
 # directory per take (demo.mp4, recording.json, receipts.json, ...). A scenario
-# that never gets a signed tool-call receipt is listed as FAILED and the rest
-# still run. Exits non-zero if any failed.
+# without a completed take that left a signed receipt is listed as FAILED and
+# the rest still run. Exits non-zero if any failed.
 #
 # Bash 3.2 compatible (macOS /bin/bash).
 
@@ -38,7 +39,7 @@ for id in $ids; do
     n=$((n + 1))
     echo "==> scenario $n: $id"
     start=$(date +%s)
-    if DEMO_SCENARIO="$id" DEMO_NAME="$n-$id" bash "$SCRIPT_DIR/demo-record.sh" "" ""; then
+    if DEMO_SCENARIO="$id" DEMO_NAME="$n-$id" bash "$SCRIPT_DIR/demo-record.sh" ""; then
         echo "ok" >"$OUT/$n-$id.status"
     else
         echo "FAILED" >"$OUT/$n-$id.status"
@@ -57,26 +58,24 @@ for n, sid in enumerate(os.environ["IDS"].split(), 1):
     d = os.path.join(out, "%d-%s" % (n, sid))
     status = open(d + ".status").read().strip() if os.path.exists(d + ".status") else "FAILED"
     secs = open(d + ".seconds").read().strip() if os.path.exists(d + ".seconds") else "?"
-    rec, calls, video = {}, "-", "-"
+    rec, video = {}, "-"
     if os.path.exists(d + "/recording.json"):
         rec = json.load(open(d + "/recording.json"))
-        try:
-            receipts = json.load(open(d + "/receipts.json"))["event_receipts"]
-            calls = ", ".join("%s" % r.get("target_resource", "?") for r in receipts)
-        except (OSError, ValueError, KeyError):
-            pass
         video = "[demo.mp4](%d-%s/demo.mp4)" % (n, sid)
+    calls = ", ".join(c["tool"].replace("mcp__ztd__", "") for c in rec.get("tool_calls", [])) or "-"
     rows.append((n, s, status, secs, rec, calls, video))
 with open(os.path.join(out, "INDEX.md"), "w") as f:
     f.write("# Demo scenarios\n\nOne take per persona. Watch each, keep the good ones, delete the rest.\n\n")
-    f.write("| # | Persona and task | Domain | Video | THINK | Attempts | Signed tool calls | Audit | Wall time |\n|---|---|---|---|---|---|---|---|---|\n")
+    f.write("| # | Persona and task | Domain | Video | Model | Attempts | Governed tool calls | Signed receipts | Audit | Wall time |\n|---|---|---|---|---|---|---|---|---|---|\n")
     for n, s, status, secs, rec, calls, video in rows:
-        f.write("| %d | %s | %s | %s | %s | %s | %s | %s | %ss |\n" % (
-            n, s["title"], s["domain"], video, "yes" if rec.get("think") else "no", rec.get("attempts", "-"),
-            calls, "chain OK, head seq %s" % rec["audit_head_seq"] if rec else status, secs))
-    f.write("\n## Prompts and what a good take shows\n\n")
+        f.write("| %d | %s | %s | %s | %s | %s | %s | %s | %s | %ss |\n" % (
+            n, s["title"], s["domain"], video, rec.get("model") or "-", rec.get("attempts", "-"), calls,
+            len(rec.get("receipt_transaction_ids", [])), "chain OK, head seq %s" % rec["audit_head_seq"] if rec else status, secs))
+    f.write("\n## Prompts, answers, and what a good take shows\n\n")
     for n, s, status, secs, rec, calls, video in rows:
         f.write("%d. **%s** (`%s`)\n   - Prompt: %s\n   - Shows: %s\n" % (n, s["title"], s.get("id", ""), s["prompt"], s["shows"]))
+        if rec.get("answer"):
+            f.write("   - Answer:\n\n%s\n\n" % "\n".join("     > " + line for line in rec["answer"].splitlines()))
 print("index: " + os.path.join(out, "INDEX.md"))
 PY
 rm -f "$OUT"/*.status "$OUT"/*.seconds

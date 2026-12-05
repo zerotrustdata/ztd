@@ -478,7 +478,7 @@ footer{border-top:1px solid var(--line2);padding:48px 0 40px;background:rgba(0,0
   <div class="wrap">
     <div>
       <div class="status-line">
-        <span class="chip"><span class="dot"></span>ztd <b>v1.11.2</b></span>
+        <span class="chip"><span class="dot"></span>ztd <b>v1.12.0</b></span>
         <span class="chip">Zero-trust execution layer</span>
         <span class="chip">Source available · BSL 1.1</span>
       </div>
@@ -515,7 +515,7 @@ footer{border-top:1px solid var(--line2);padding:48px 0 40px;background:rgba(0,0
         <div class="row"><span class="t">[gateway]</span><span class="k">mTLS ingress</span><span>session bound</span></div>
         <div class="row"><span class="t">[gateway]</span><span class="w">GovernanceEnvelope</span><span>nonce · expiry · state root</span></div>
         <div class="row"><span class="t">[L1]</span><span class="k">doctrine</span><span class="ok">screened</span></div>
-        <div class="row"><span class="t">[L2]</span><span class="k">consensus</span><span>K-of-N Ed25519 (posture)</span></div>
+        <div class="row"><span class="t">[L2]</span><span class="k">consensus</span><span>K-of-N ML-DSA-65 (posture)</span></div>
         <div class="row"><span class="t">[L3]</span><span class="k">notary</span><span class="a">suspend → passkey</span></div>
         <div class="row"><span class="t">[pubsub]</span><span class="w">cmd:&lt;operator&gt;:&lt;session&gt;</span><span>outbound-only</span></div>
         <div class="row"><span class="t">[L4]</span><span class="k">warden</span><span>recompute hash · replay check</span></div>
@@ -609,7 +609,7 @@ footer{border-top:1px solid var(--line2);padding:48px 0 40px;background:rgba(0,0
       <article class="feat rv">
         <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M8.6 10.5 15.4 7.5M8.6 13.5l6.8 3"/></svg></div>
         <h3>Quorum, signed</h3>
-        <p>L2 Consensus requires K-of-N Ed25519 signatures from enrolled member keys over the transaction hash and decision.</p>
+        <p>L2 Consensus requires K-of-N ML-DSA-65 (FIPS 204) signatures from enrolled member keys over the transaction hash and decision.</p>
       </article>
       <article class="feat rv">
         <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h6"/><circle cx="18" cy="16" r="3"/></svg></div>
@@ -630,8 +630,8 @@ footer{border-top:1px solid var(--line2);padding:48px 0 40px;background:rgba(0,0
     </div>
     <div class="pipe">
       <div class="layer rv"><span class="lv">L1</span><h3>Doctrine</h3><p>Forbidden-pattern matching, MITRE ATT&amp;CK heuristics, and command safety analysis for things like reverse shells, privilege escalation, destructive disk operations, and credential theft.</p><span class="own">Owner<b>Gateway + Operator</b></span></div>
-      <div class="layer rv"><span class="lv">L2</span><h3>Consensus</h3><p>K-of-N multi-signature Ed25519 authorization from enrolled member keys, each signing the transaction hash and its decision.</p><span class="own">Owner<b>Gateway + Operator</b></span></div>
-      <div class="layer rv"><span class="lv">L3</span><h3>Notary</h3><p>Human authorization for mutations: the transaction suspends until a person approves it with a WebAuthn passkey or, via <code>ztd auth approve --cli</code>, the enrolled CLI certificate. An outbound Operator re-verifies the recorded approval and its Ed25519 signature over the transaction hash.</p><span class="own">Owner<b>Gateway + Operator</b></span></div>
+      <div class="layer rv"><span class="lv">L2</span><h3>Consensus</h3><p>K-of-N multi-signature ML-DSA-65 (FIPS 204) authorization from enrolled member keys, each signing the transaction hash and its decision.</p><span class="own">Owner<b>Gateway + Operator</b></span></div>
+      <div class="layer rv"><span class="lv">L3</span><h3>Notary</h3><p>Human authorization for mutations: the transaction suspends until a person approves it with a WebAuthn passkey or, via <code>ztd auth approve --cli</code>, the enrolled CLI certificate. An outbound Operator re-verifies the recorded approval and its ML-DSA-65 signature over the domain-separated transaction hash.</p><span class="own">Owner<b>Gateway + Operator</b></span></div>
       <div class="layer rv"><span class="lv">L4</span><h3>Warden</h3><p>Pre-dispatch gate on the target host: durable nonce reservation, expiry, typed payload decode, local doctrine, hash recomputation, state Merkle root, and posture-required proofs.</p><span class="own">Owner<b>Executing Operator</b></span></div>
       <div class="layer rv"><span class="lv">L5</span><h3>Actuator</h3><p>The single execution boundary. Signs an EXECUTING receipt, appends a signed commitment, mints a short-lived capability bound to the transaction hash, runs the typed handler, dissolves the capability, and signs the final receipt.</p><span class="own">Owner<b>Executing Operator</b></span></div>
     </div>
@@ -701,11 +701,11 @@ footer{border-top:1px solid var(--line2);padding:48px 0 40px;background:rgba(0,0
       <h2 id="spec-title">Identity on <em>every hop</em></h2>
     </div>
     <dl class="spec rv">
-      <div><dt>Transport</dt><dd>TLS 1.3 + mutual TLS<small>Required on protected routes and pub/sub channels.</small></dd></div>
+      <div><dt>Transport</dt><dd>TLS 1.3 (ML-KEM) + mutual TLS<small>Post-quantum key exchange (ML-KEM-1024 / hybrids) required on protected routes and pub/sub channels.</small></dd></div>
       <div><dt>Workload identity</dt><dd>SPIFFE URIs<small>Operators, CLIs, apps, and users each have their own identity.</small></dd></div>
-      <div><dt>Certificates</dt><dd>ECDSA P-256 · 7-day leaves<small>Separate intermediates; revocation checked per request.</small></dd></div>
+      <div><dt>Certificates</dt><dd>ML-DSA-65 (FIPS 204) · 7-day leaves<small>Separate intermediates; classical-only keys rejected; revocation checked per request.</small></dd></div>
       <div><dt>Topology</dt><dd>Outbound-only Operators<small>No inbound management ports into target environments.</small></dd></div>
-      <div><dt>Signatures</dt><dd>Ed25519<small>Consensus votes and approval proofs over the transaction hash.</small></dd></div>
+      <div><dt>Signatures</dt><dd>ML-DSA-65 (FIPS 204)<small>Post-quantum consensus votes, CLI approvals, receipts, commitments, and public-feed proofs.</small></dd></div>
       <div><dt>At rest</dt><dd>AES-256-GCM vault<small>Three-tier keys: master key, HKDF-derived KEK, wrapped DEK.</small></dd></div>
       <div><dt>Human auth</dt><dd>WebAuthn passkeys, CLI certificates<small>Passkeys for the console; the enrolled CLI certificate for <code>ztd auth approve --cli</code>.</small></dd></div>
       <div><dt>Revocation</dt><dd>Immediate cut-off<small>Revoking an enrollment adds it to the CRL and drops live sockets.</small></dd></div>
@@ -1099,7 +1099,7 @@ footer{border-top:1px solid var(--line2);padding:48px 0 40px;background:rgba(0,0
     </div>
     <div class="proof-fields rv">
       <div><b>transactionHash</b><span>Canonical hash of the GovernanceEnvelope. The receipt and the commitment both bind this value. Changing the request changes the hash.</span></div>
-      <div><b>signature</b><span>Ed25519 signature over the canonical receipt fields and the stage-evidence hash. <code>signerKeyId</code> is the Actuator public key id. It is not a hardware quote.</span></div>
+      <div><b>signature</b><span>ML-DSA-65 (FIPS 204) signature over the canonical receipt fields and the stage-evidence hash (historical pre-v1.12 sample shown above). <code>signerKeyId</code> is the SHA-256 of the Actuator public key. It is not a hardware quote.</span></div>
       <div><b>finalPersistenceAttestation</b><span>A second signature that the receipt was written into the Operator's local events store, with the audit record id and the time it was persisted.</span></div>
       <div><b>stateRootBefore / After</b><span>State Merkle roots around the call. The denial has no after-root: execution did not run, so the root did not move.</span></div>
       <div><b>l2Status / l3Status</b><span>Under doctrine, consensus and human approval are not required. The receipt says <code>NOT_REQUIRED</code>. It does not claim a quorum or a passkey.</span></div>

@@ -103,20 +103,36 @@ def parse_args() -> argparse.Namespace:
     return args
 
 
-def load_turns(path: Path) -> list[tuple[list[dict], str]]:
-    """(messages before the turn, turn content) for every assistant turn in train.jsonl."""
-    turns = []
+def has_structured_turns(row: dict) -> bool:
+    if row.get("tools"):
+        return True
+    for m in row.get("messages", []):
+        if m.get("role") == "tool" or m.get("tool_calls") or m.get("reasoning_content"):
+            return True
+    return False
+
+
+def load_turns(path: Path) -> tuple[list[tuple[list[dict], dict, list[dict] | None]], bool]:
+    """(messages before turn, assistant turn dict, optional tools) for every assistant turn in train.jsonl."""
+    turns: list[tuple[list[dict], dict, list[dict] | None]] = []
+    structured = False
     with path.open(encoding="utf-8") as f:
         for line_no, line in enumerate(f, 1):
             if not line.strip():
                 continue
-            messages = json.loads(line)["messages"]
+            row = json.loads(line)
+            messages = row["messages"]
             if not messages or messages[-1]["role"] != "assistant":
                 raise SystemExit(f"{path}:{line_no}: conversation must end with an assistant turn")
-            turns += [(messages[:i], m["content"]) for i, m in enumerate(messages) if m["role"] == "assistant" and i > 0]
+            tools = row.get("tools") or None
+            if has_structured_turns(row):
+                structured = True
+            for i, m in enumerate(messages):
+                if m["role"] == "assistant" and i > 0:
+                    turns.append((messages[:i], m, tools))
     if not turns:
         raise SystemExit(f"{path}: no assistant turns")
-    return turns
+    return turns, structured
 
 
 class KeepAliveJSONClient:
@@ -182,7 +198,7 @@ def served_prompts(args: argparse.Namespace, turns) -> tuple[Path, list[str]]:
         was_loaded = ollama_loaded(args)
         client = KeepAliveJSONClient(gcg.server_url(args.ollama_host, 11434))
         try:
-            prompts = [ollama_render(client, args.ollama, history) for history, _ in turns]
+            prompts = [ollama_render(client, args.ollama, history) for history, _, _ in turns]
         finally:
             client.close()
         if not was_loaded:
@@ -196,7 +212,7 @@ def served_prompts(args: argparse.Namespace, turns) -> tuple[Path, list[str]]:
     try:
         # The router strips a leading BOS from the rendered text when its tokenizer prepends one.
         prompts = [client.post("/apply-template", {"model": args.llamacpp, "messages": history})["prompt"]
-                   for history, _ in turns]
+                   for history, _, _ in turns]
     finally:
         client.close()
     gcg.llamacpp_release(args, was_running)
@@ -206,7 +222,28 @@ def served_prompts(args: argparse.Namespace, turns) -> tuple[Path, list[str]]:
 def template_prompts(tokenizer, turns) -> list[str]:
     if not tokenizer.chat_template:
         raise SystemExit("the tokenizer has no chat template to render prompts with")
-    return [tokenizer.apply_chat_template(history, add_generation_prompt=True, tokenize=False) for history, _ in turns]
+    rendered = []
+    for history, _, tools in turns:
+        kwargs = {"tools": tools} if tools else {}
+        rendered.append(tokenizer.apply_chat_template(history, add_generation_prompt=True, tokenize=False, **kwargs))
+    return rendered
+
+
+def template_structured_pairs(tokenizer, turns) -> tuple[list[str], list[str]]:
+    """Render (prompt, full_assistant_reply_with_stop_token) via chat-template prefix diff."""
+    if not tokenizer.chat_template:
+        raise SystemExit("the tokenizer has no chat template to render structured tool-call turns with")
+    prompts: list[str] = []
+    replies: list[str] = []
+    for idx, (history, assistant_msg, tools) in enumerate(turns, 1):
+        kwargs = {"tools": tools} if tools else {}
+        prefix = tokenizer.apply_chat_template(history, add_generation_prompt=True, tokenize=False, **kwargs)
+        full = tokenizer.apply_chat_template(history + [assistant_msg], add_generation_prompt=False, tokenize=False, **kwargs)
+        if not full.startswith(prefix):
+            raise SystemExit(f"structured turn {idx}: chat template is not prefix-invariant for this turn")
+        prompts.append(prefix)
+        replies.append(full[len(prefix):])
+    return prompts, replies
 
 
 def gguf_add_bos(path: Path) -> bool:
@@ -215,18 +252,38 @@ def gguf_add_bos(path: Path) -> bool:
     return bool(field.parts[field.data[0]][0]) if field is not None else False
 
 
-def build_examples(turns, prompts: list[str], tokenizer, add_bos: bool, max_length: int):
-    """(prompt_ids, reply_ids) per turn; the reply ends with EOS so the model learns to stop."""
+def reply_stop_ids(tokenizer, prompts: list[str]) -> tuple[list[int], str]:
+    """End-of-turn token id(s) matching the rendered chat template (e.g. <turn|> for Gemma 4)."""
+    sample = prompts[0] if prompts else ""
+    unk = getattr(tokenizer, "unk_token_id", None)
+    for opener, closer in (("<|turn>model", "<turn|>"), ("<start_of_turn>model", "<end_of_turn>")):
+        if opener in sample:
+            tid = tokenizer.convert_tokens_to_ids(closer)
+            if isinstance(tid, int) and tid >= 0 and tid != unk:
+                return [tid], closer
     if tokenizer.eos_token_id is None:
         raise SystemExit("the tokenizer has no EOS token to end replies with")
+    return [tokenizer.eos_token_id], str(getattr(tokenizer, "eos_token", tokenizer.eos_token_id))
+
+
+def build_examples(turns, prompts: list[str], tokenizer, add_bos: bool, max_length: int,
+                   rendered_replies: list[str] | None = None):
+    """(prompt_ids, reply_ids) per turn; the reply ends with the turn-stop token so the model learns to stop."""
     bos = tokenizer.bos_token_id if add_bos else None
+    if rendered_replies is None:
+        stop_ids, stop_label = reply_stop_ids(tokenizer, prompts)
+        log(f"reply stop token: {stop_label!r} ({stop_ids})")
+    else:
+        stop_ids = []
+        log("using template-rendered structured replies (includes native tool calls and turn-stop tokens)")
     examples, skipped = [], 0
-    for (_, reply), prompt in zip(turns, prompts, strict=True):
+    for idx, ((_, assistant_msg, _), prompt) in enumerate(zip(turns, prompts, strict=True)):
         prompt_ids = tokenizer.encode(prompt, add_special_tokens=False)
         if bos is not None and prompt_ids[:1] != [bos]:
             prompt_ids = [bos] + prompt_ids
-        reply_ids = tokenizer.encode(reply, add_special_tokens=False) + [tokenizer.eos_token_id]
-        if len(prompt_ids) + len(reply_ids) > max_length:
+        reply_text = rendered_replies[idx] if rendered_replies is not None else assistant_msg.get("content", "")
+        reply_ids = tokenizer.encode(reply_text, add_special_tokens=False) + stop_ids
+        if not reply_ids or len(prompt_ids) + len(reply_ids) > max_length:
             skipped += 1
             continue
         examples.append((prompt_ids, reply_ids))
@@ -263,6 +320,34 @@ def make_optimizer(trainable: list[torch.nn.Parameter], lr: float, device: torch
     return torch.optim.AdamW(trainable, lr=lr, weight_decay=0.0)
 
 
+def lora_config_for_model(model, rank: int) -> LoraConfig:
+    lora_kwargs: dict = {
+        "r": rank,
+        "lora_alpha": 2 * rank,
+        "lora_dropout": 0.05,
+        "target_modules": "all-linear",
+        "task_type": "CAUSAL_LM",
+    }
+    multimodal_attrs = ("vision_tower", "audio_tower", "embed_vision", "embed_audio")
+    containers = (model, getattr(model, "model", None))
+    has_multimodal = any(
+        hasattr(obj, attr) for obj in containers if obj is not None for attr in multimodal_attrs
+    )
+    model_type = getattr(getattr(model, "config", None), "model_type", "")
+    if model_type in ("gemma4", "gemma4_text"):
+        # Gemma 4 has per-layer embedding projections (per_layer_model_projection,
+        # per_layer_projection, embedding_projection) and multimodal towers whose
+        # clippable/projection layers are corrupted by "all-linear". Target only
+        # text decoder attention and MLP projections.
+        prefix = r".*language_model\.layers\.\d+\." if has_multimodal else r".*layers\.\d+\."
+        lora_kwargs["target_modules"] = (
+            prefix + r"(self_attn\.(q_proj|k_proj|v_proj|o_proj)|mlp\.(gate_proj|up_proj|down_proj))$"
+        )
+    elif has_multimodal:
+        lora_kwargs["exclude_modules"] = list(multimodal_attrs)
+    return LoraConfig(**lora_kwargs)
+
+
 def main() -> int:
     t_start = time.monotonic()
     args = parse_args()
@@ -278,13 +363,17 @@ def main() -> int:
         torch.backends.cuda.matmul.allow_tf32 = True
         torch.set_float32_matmul_precision("high")
 
-    turns = load_turns(args.data)
+    turns, structured = load_turns(args.data)
     t0 = time.monotonic()
     if args.llamacpp and args.llamacpp_gguf:
         blob = args.llamacpp_gguf
         if not blob.is_file():
             raise SystemExit(f"GGUF file not found at {blob}")
         prompts = None
+    elif structured:
+        if args.served:
+            raise SystemExit("structured tool_calls/tools datasets require --model or --llamacpp-gguf (local tokenizer chat template)")
+        blob, prompts = None, None
     else:
         blob, prompts = served_prompts(args, turns) if args.served else (None, None)
         if args.served:
@@ -297,11 +386,14 @@ def main() -> int:
     if single_cuda_bf16:
         model = model.to("cuda:0")
     log(f"model ready in {time.monotonic() - t0:.1f}s")
-    if prompts is None:
+    rendered_replies = None
+    if structured:
+        prompts, rendered_replies = template_structured_pairs(tokenizer, turns)
+    elif prompts is None:
         prompts = template_prompts(tokenizer, turns)
     add_bos = gguf_add_bos(blob) if blob is not None else bool(getattr(tokenizer, "add_bos_token", False))
 
-    examples, skipped = build_examples(turns, prompts, tokenizer, add_bos, args.max_length)
+    examples, skipped = build_examples(turns, prompts, tokenizer, add_bos, args.max_length, rendered_replies=rendered_replies)
     log(f"{len(examples)} assistant-turn examples ({skipped} over {args.max_length} tokens skipped)")
     if not examples:
         log("nothing to train on")
@@ -313,13 +405,7 @@ def main() -> int:
         log("gradient checkpointing enabled")
     else:
         log("gradient checkpointing disabled (auto)")
-    model = get_peft_model(model, LoraConfig(
-        r=args.rank,
-        lora_alpha=2 * args.rank,
-        lora_dropout=0.05,
-        target_modules="all-linear",
-        task_type="CAUSAL_LM",
-    ))
+    model = get_peft_model(model, lora_config_for_model(model, args.rank))
     model.print_trainable_parameters()
     model.train()
 

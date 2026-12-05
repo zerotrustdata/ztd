@@ -23,7 +23,7 @@ type NetHTTPProbeTool struct{}
 
 // Name returns the tool identifier.
 func (t *NetHTTPProbeTool) Name() string {
-	return "net_http_probe"
+	return constants.MCPToolNetHTTPProbe
 }
 
 // Description returns a human-readable description.

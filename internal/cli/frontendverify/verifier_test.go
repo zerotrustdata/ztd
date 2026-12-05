@@ -14,8 +14,7 @@
 package frontendverify
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -32,9 +31,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/zerotrustdata/ztd/internal/certs"
 	"github.com/zerotrustdata/ztd/internal/cli/browserorigin"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
 
@@ -58,10 +59,9 @@ func newTestGatewayServer(t *testing.T, allowedOrigin string, healthOK bool) *te
 	// Generate a leaf cert with both DNS and IP SANs so the TLS client
 	// can validate it against 127.0.0.1 (httptest binds to 127.0.0.1).
 	leafPEM, leafKey := generateLeafWithIPSANs(t, "localhost", caCert, caKey)
-	keyDER, err := x509.MarshalECPrivateKey(leafKey)
+	leafKeyPEM, err := pqcrypto.MarshalPrivateKeyPEM(leafKey)
 	require.NoError(t, err)
-	leafKeyPEM := testutil.EncodePEM("EC PRIVATE KEY", keyDER)
-	leafTLSCert, err := tls.X509KeyPair([]byte(leafPEM), []byte(leafKeyPEM))
+	leafTLSCert, err := tls.X509KeyPair([]byte(leafPEM), leafKeyPEM)
 	require.NoError(t, err)
 
 	gw := &testGatewayServer{
@@ -77,7 +77,9 @@ func newTestGatewayServer(t *testing.T, allowedOrigin string, healthOK bool) *te
 
 	gw.server = httptest.NewUnstartedServer(mux)
 	gw.server.TLS = &tls.Config{
-		Certificates: []tls.Certificate{leafTLSCert},
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: certs.FIPSCurvePreferences(),
+		Certificates:     []tls.Certificate{leafTLSCert},
 	}
 	gw.server.StartTLS()
 	return gw
@@ -147,23 +149,24 @@ func mustParseOrigin(t *testing.T, raw string) browserorigin.Origin {
 // given CA with DNS name "localhost" and IP SAN 127.0.0.1, so the TLS
 // client can validate it against the httptest server's 127.0.0.1
 // address.
-func generateLeafWithIPSANs(t *testing.T, commonName string, parent *x509.Certificate, parentKey *ecdsa.PrivateKey) (string, *ecdsa.PrivateKey) {
+func generateLeafWithIPSANs(t *testing.T, commonName string, parent *x509.Certificate, parentKey *mldsa.PrivateKey) (string, *mldsa.PrivateKey) {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
 	require.NoError(t, err)
 	tmpl := x509.Certificate{
-		SerialNumber: serial,
-		Subject:      pkix.Name{CommonName: commonName},
-		NotBefore:    time.Now().Add(-time.Hour),
-		NotAfter:     time.Now().Add(365 * 24 * time.Hour),
-		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth},
-		DNSNames:     []string{"localhost"},
-		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
+		SerialNumber:       serial,
+		Subject:            pkix.Name{CommonName: commonName},
+		NotBefore:          time.Now().Add(-time.Hour),
+		NotAfter:           time.Now().Add(365 * 24 * time.Hour),
+		KeyUsage:           x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:        []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth},
+		DNSNames:           []string{"localhost"},
+		IPAddresses:        []net.IP{net.ParseIP("127.0.0.1")},
+		SignatureAlgorithm: x509.MLDSA65,
 	}
-	der, err := x509.CreateCertificate(rand.Reader, &tmpl, parent, &key.PublicKey, parentKey)
+	der, err := x509.CreateCertificate(rand.Reader, &tmpl, parent, key.PublicKey(), parentKey)
 	require.NoError(t, err)
 	return testutil.EncodePEM("CERTIFICATE", der), key
 }

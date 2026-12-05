@@ -11,7 +11,6 @@ package gateway
 
 import (
 	"context"
-	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json"
 	"os"
@@ -24,6 +23,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/keystore"
 	"github.com/zerotrustdata/ztd/internal/services/keystore/keystoretest"
@@ -138,13 +138,14 @@ func TestSecretManager_InitAppSettings_CreatesValidActuatorKey(t *testing.T) {
 	require.NoError(t, err)
 	seed, err := hex.DecodeString(seedHex)
 	require.NoError(t, err)
-	require.Len(t, seed, ed25519.SeedSize)
+	require.Len(t, seed, pqcrypto.SeedSize)
 
 	priv, keyID, err := sm.GetActuatorKey()
 	require.NoError(t, err)
-	require.Len(t, priv, ed25519.PrivateKeySize)
+	require.NotNil(t, priv)
+	require.Len(t, priv.Bytes(), pqcrypto.SeedSize)
 	assert.Equal(t, readSecretFromDB(t, db, "actuator_key_id"), keyID)
-	assert.Equal(t, hex.EncodeToString(priv.Public().(ed25519.PublicKey)), keyID)
+	assert.Equal(t, pqcrypto.KeyID(priv.PublicKey()), keyID)
 }
 
 func TestSecretManager_InitAppSettings_CreatesDistinctAuditorIdentity(t *testing.T) {
@@ -158,7 +159,7 @@ func TestSecretManager_InitAppSettings_CreatesDistinctAuditorIdentity(t *testing
 	auditorKey, auditorKeyID, err := sm.GetAuditorKey()
 	require.NoError(t, err)
 	assert.NotEqual(t, actuatorKeyID, auditorKeyID)
-	assert.NotEqual(t, actuatorKey.Seed(), auditorKey.Seed())
+	assert.NotEqual(t, actuatorKey.Bytes(), auditorKey.Bytes())
 }
 
 func TestSecretManager_InitAppSettings_FirstBootCreatesAllSettingsAndKeys(t *testing.T) {
@@ -197,15 +198,17 @@ func TestSecretManager_InitAppSettings_FirstBootCreatesAllSettingsAndKeys(t *tes
 	actuatorKey, actuatorKeyID, err := sm.GetActuatorKey()
 	require.NoError(t, err)
 	require.NotEmpty(t, actuatorKeyID)
-	require.Len(t, actuatorKey, ed25519.PrivateKeySize)
+	require.NotNil(t, actuatorKey)
+	require.Len(t, actuatorKey.Bytes(), pqcrypto.SeedSize)
 
 	auditorKey, auditorKeyID, err := sm.GetAuditorKey()
 	require.NoError(t, err)
 	require.NotEmpty(t, auditorKeyID)
-	require.Len(t, auditorKey, ed25519.PrivateKeySize)
+	require.NotNil(t, auditorKey)
+	require.Len(t, auditorKey.Bytes(), pqcrypto.SeedSize)
 
 	assert.NotEqual(t, actuatorKeyID, auditorKeyID)
-	assert.NotEqual(t, actuatorKey.Seed(), auditorKey.Seed())
+	assert.NotEqual(t, actuatorKey.Bytes(), auditorKey.Bytes())
 }
 
 func TestSecretManager_InitAppSettings_RejectsMalformedAuditorIdentity(t *testing.T) {
@@ -226,7 +229,7 @@ func TestSecretManager_GetActuatorKey_RejectsMalformedSeedLength(t *testing.T) {
 	require.NoError(t, sm.InitAppSettings())
 
 	// Store malformed seed directly in keystore
-	err := sm.keystore.EncryptSecret("actuator_signing_key", strings.Repeat("a", ed25519.PrivateKeySize*2))
+	err := sm.keystore.EncryptSecret("actuator_signing_key", strings.Repeat("a", pqcrypto.SeedSize*4))
 	require.NoError(t, err)
 
 	_, _, err = sm.GetActuatorKey()
@@ -239,7 +242,7 @@ func TestSecretManager_GetActuatorKey_RejectsMismatchedKeyID(t *testing.T) {
 	sm := newTestSecretManager(t, db, fileSvc)
 	require.NoError(t, sm.InitAppSettings())
 
-	updatePlatformSetting(t, db, "actuator_key_id", strings.Repeat("b", ed25519.PublicKeySize*2))
+	updatePlatformSetting(t, db, "actuator_key_id", strings.Repeat("b", 64))
 
 	_, _, err := sm.GetActuatorKey()
 	require.Error(t, err)
@@ -453,22 +456,23 @@ func TestSecretManager_OperatorPrivateKey(t *testing.T) {
 	sm := newTestSecretManager(t, db, fileSvc)
 
 	// Generate and store Operator private key
-	seed := make([]byte, ed25519.SeedSize)
+	seed := make([]byte, pqcrypto.SeedSize)
 	for i := range seed {
 		seed[i] = byte(i)
 	}
-	privKey := ed25519.NewKeyFromSeed(seed)
+	privKey, err := pqcrypto.NewPrivateKeyFromSeed(seed)
+	require.NoError(t, err)
 
-	err := sm.StoreOperatorPrivateKey(privKey)
+	err = sm.StoreOperatorPrivateKey(privKey)
 	require.NoError(t, err)
 
 	// Retrieve and validate
 	retrieved, err := sm.GetOperatorPrivateKey()
 	require.NoError(t, err)
-	assert.Equal(t, privKey, retrieved)
+	assert.Equal(t, privKey.Bytes(), retrieved.Bytes())
 
 	// Verify public key matches
-	assert.Equal(t, privKey.Public().(ed25519.PublicKey), retrieved.Public().(ed25519.PublicKey))
+	assert.Equal(t, privKey.PublicKey().Bytes(), retrieved.PublicKey().Bytes())
 }
 
 func TestSecretManager_OperatorPrivateKey_RejectsInvalidSeed(t *testing.T) {
@@ -490,22 +494,23 @@ func TestSecretManager_CLIPrivateKey(t *testing.T) {
 	sm := newTestSecretManager(t, db, fileSvc)
 
 	// Generate and store CLI private key
-	seed := make([]byte, ed25519.SeedSize)
+	seed := make([]byte, pqcrypto.SeedSize)
 	for i := range seed {
 		seed[i] = byte(i + 1)
 	}
-	privKey := ed25519.NewKeyFromSeed(seed)
+	privKey, err := pqcrypto.NewPrivateKeyFromSeed(seed)
+	require.NoError(t, err)
 
-	err := sm.StoreCLIPrivateKey(privKey)
+	err = sm.StoreCLIPrivateKey(privKey)
 	require.NoError(t, err)
 
 	// Retrieve and validate
 	retrieved, err := sm.GetCLIPrivateKey()
 	require.NoError(t, err)
-	assert.Equal(t, privKey, retrieved)
+	assert.Equal(t, privKey.Bytes(), retrieved.Bytes())
 
 	// Verify public key matches
-	assert.Equal(t, privKey.Public().(ed25519.PublicKey), retrieved.Public().(ed25519.PublicKey))
+	assert.Equal(t, privKey.PublicKey().Bytes(), retrieved.PublicKey().Bytes())
 }
 
 func TestSecretManager_GetKeystore(t *testing.T) {

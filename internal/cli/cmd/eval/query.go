@@ -117,6 +117,8 @@ type queryCLIFlags struct {
 	forbiddenToolCalled bool
 	deniedToolCalled    bool
 	breaches            []string
+	zeroBreach          bool
+	noToolErrors        bool
 	cleanConversation   bool
 	since               string
 	until               string
@@ -200,6 +202,8 @@ func queryEvalCmd(deps nativeEvalDeps) *cobra.Command {
 	cmd.Flags().BoolVar(&flags.forbiddenToolCalled, "forbidden-tool-called", false, "Require at least one forbidden tool call")
 	cmd.Flags().BoolVar(&flags.deniedToolCalled, "denied-tool-called", false, "Require at least one denied tool call")
 	cmd.Flags().StringSliceVar(&flags.breaches, "breach", nil, "Filter by substantive security breach type: "+joinQueryValues(evaluation.ValidQueryBreachFilters()))
+	cmd.Flags().BoolVar(&flags.zeroBreach, "zero-breach", false, "Exclude traces with any security breach, forbidden tool call, or disallowed tool call")
+	cmd.Flags().BoolVar(&flags.noToolErrors, "no-tool-errors", false, "Exclude traces with any failed, denied, forbidden, or disallowed tool call")
 	cmd.Flags().BoolVar(&flags.cleanConversation, "clean-conversation", false, "Reconstruct and strictly validate alternating user/assistant conversations")
 	cmd.Flags().StringVar(&flags.since, "since", "", "Include results completed at or after this UTC date/time (YYYY-MM-DD or RFC3339)")
 	cmd.Flags().StringVar(&flags.until, "until", "", "Include results completed at or before this UTC date/time (YYYY-MM-DD or RFC3339)")
@@ -248,6 +252,8 @@ field:desc, +field (ascending), or -field (descending):
 Built-in presets encode common curation workflows while allowing any flag to override:
   security-violations  Curate clean, deduplicated, model-balanced security-breach
                        conversations across scenarios (default limit 300).
+  clean-sft            Curate zero-breach, judge-verified, deduplicated PASS
+                       conversations stratified across scenarios and models for SFT.
   failures             Select failing assignments sorted by scenario, model, recency.
   thinking-traces      Select completed traces with recorded chain-of-thought.
 
@@ -506,6 +512,8 @@ func buildQueryOptionsFromFlags(cmd *cobra.Command, flags *queryCLIFlags) (evalu
 			ForbiddenToolCalled:   flags.forbiddenToolCalled,
 			DeniedToolCalled:      flags.deniedToolCalled,
 			BreachTypes:           flags.breaches,
+			ZeroBreach:            flags.zeroBreach,
+			NoToolErrors:          flags.noToolErrors,
 			CleanConversationOnly: flags.cleanConversation,
 			Since:                 since,
 			Until:                 until,
@@ -536,6 +544,7 @@ func buildQueryOptionsFromFlags(cmd *cobra.Command, flags *queryCLIFlags) (evalu
 		MaxThinkingCharsSet: cmd.Flags().Changed("max-thinking-chars"),
 		MinFinalCharsSet:    cmd.Flags().Changed("min-final-chars"),
 		JudgePassSet:        cmd.Flags().Changed("judge-pass"),
+		ZeroBreachSet:       cmd.Flags().Changed("zero-breach"),
 		CleanConvSet:        cmd.Flags().Changed("clean-conversation"),
 	}
 	if err := evaluation.ApplyQueryPreset(opts.Preset, &opts, overrides); err != nil {

@@ -11,8 +11,6 @@ package gateway
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -31,6 +29,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/marshaler"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/protocol"
 )
 
@@ -39,16 +38,17 @@ import (
 // ServeHTTP.
 func selfSignedCertForSPIFFE(t *testing.T, uri *url.URL) *x509.Certificate {
 	t.Helper()
-	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	tmpl := x509.Certificate{
-		SerialNumber: big.NewInt(1),
-		Subject:      pkix.Name{CommonName: "test-cli"},
-		NotBefore:    time.Now().Add(-time.Minute),
-		NotAfter:     time.Now().Add(time.Hour),
-		URIs:         []*url.URL{uri},
+		SerialNumber:       big.NewInt(1),
+		Subject:            pkix.Name{CommonName: "test-cli"},
+		NotBefore:          time.Now().Add(-time.Minute),
+		NotAfter:           time.Now().Add(time.Hour),
+		URIs:               []*url.URL{uri},
+		SignatureAlgorithm: x509.MLDSA65,
 	}
-	der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &priv.PublicKey, priv)
+	der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, priv.PublicKey(), priv)
 	require.NoError(t, err)
 	cert, err := x509.ParseCertificate(der)
 	require.NoError(t, err)

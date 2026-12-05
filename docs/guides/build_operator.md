@@ -88,7 +88,7 @@ The build sets `CGO_ENABLED=0`, uses `netgo` and `osusergo` build tags, strips s
 | `make build-linux` | Builds Linux binaries and checksums. |
 | `make build-windows` | Builds Windows binaries and checksums. |
 | `make build-darwin` | Builds macOS binaries and checksums. |
-| `make fips-build` | Builds `bin/ztd-fips-linux-amd64` with `GOFIPS140=v1.0.0` and copies it to `./ztd-fips`. |
+| `make fips-build` | Builds `bin/ztd-fips-linux-amd64` with `GOFIPS140=v1.26.0` and copies it to `./ztd-fips`. |
 | `make fips-verify` | Builds the FIPS variant and runs `ztd-fips version --fips` under `GODEBUG=fips140=only`. |
 
 ### Start the Reference Operator

@@ -9,7 +9,7 @@ package cmdtest
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
@@ -22,11 +22,12 @@ import (
 	"github.com/zerotrustdata/ztd/internal/cli/auth"
 	"github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 )
 
-// GenerateApproveTestCertDER builds a short-lived client certificate for tests.
-func GenerateApproveTestCertDER(t *testing.T, priv ed25519.PrivateKey) []byte {
+// GenerateApproveTestCertDER builds a short-lived ML-DSA-65 client certificate for tests.
+func GenerateApproveTestCertDER(t *testing.T, priv *mldsa.PrivateKey) []byte {
 	t.Helper()
 	template := x509.Certificate{
 		SerialNumber:          big.NewInt(1),
@@ -35,23 +36,23 @@ func GenerateApproveTestCertDER(t *testing.T, priv ed25519.PrivateKey) []byte {
 		KeyUsage:              x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
 		BasicConstraintsValid: true,
+		SignatureAlgorithm:    x509.MLDSA65,
 	}
-	certBytes, err := x509.CreateCertificate(rand.Reader, &template, &template, priv.Public(), priv)
+	certBytes, err := x509.CreateCertificate(rand.Reader, &template, &template, priv.PublicKey(), priv)
 	require.NoError(t, err)
 	return certBytes
 }
 
 // SetupApproveAPITestEnv creates a runtime tree with a key, cert, and credentials.
-func SetupApproveAPITestEnv(t *testing.T) (*config.Config, ed25519.PrivateKey, fs.RuntimeFileService) {
+func SetupApproveAPITestEnv(t *testing.T) (*config.Config, *mldsa.PrivateKey, fs.RuntimeFileService) {
 	t.Helper()
 	fileSvc, cfg := NewCmdTestEnv(t)
 
-	_, priv, err := ed25519.GenerateKey(nil)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 
-	keyDER, err := x509.MarshalPKCS8PrivateKey(priv)
+	keyPEM, err := pqcrypto.MarshalPrivateKeyPEM(priv)
 	require.NoError(t, err)
-	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
 	WriteSealedKey(t, fileSvc, cfg, cfg.CLIKeyFile(), keyPEM)
 
 	certDER := GenerateApproveTestCertDER(t, priv)
@@ -71,7 +72,7 @@ func SetupApproveAPITestEnv(t *testing.T) (*config.Config, ed25519.PrivateKey, f
 
 // SetupApproveSSETestEnv extends SetupApproveAPITestEnv with a trust bundle so
 // auth.BuildMTLSClient can succeed.
-func SetupApproveSSETestEnv(t *testing.T) (*config.Config, ed25519.PrivateKey, fs.RuntimeFileService) {
+func SetupApproveSSETestEnv(t *testing.T) (*config.Config, *mldsa.PrivateKey, fs.RuntimeFileService) {
 	t.Helper()
 	cfg, priv, fileSvc := SetupApproveAPITestEnv(t)
 
@@ -89,16 +90,16 @@ func WithEndpointOverride(t *testing.T, url string) {
 	t.Cleanup(func() { config.SetEndpointOverride("") })
 }
 
-// WriteCLIIdentity writes a complete CLI identity: a self-signed client
+// WriteCLIIdentity writes a complete CLI identity: a self-signed ML-DSA-65 client
 // certificate and its key sealed under cfg's master key, as enrollment leaves
 // them.
 func WriteCLIIdentity(t *testing.T, fileSvc fs.RuntimeFileService, cfg *config.Config) {
 	t.Helper()
-	_, priv, err := ed25519.GenerateKey(nil)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	keyDER, err := x509.MarshalPKCS8PrivateKey(priv)
+	keyPEM, err := pqcrypto.MarshalPrivateKeyPEM(priv)
 	require.NoError(t, err)
-	WriteSealedKey(t, fileSvc, cfg, cfg.CLIKeyFile(), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}))
+	WriteSealedKey(t, fileSvc, cfg, cfg.CLIKeyFile(), keyPEM)
 	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: GenerateApproveTestCertDER(t, priv)})
 	require.NoError(t, fileSvc.WriteFile(context.Background(), MustRel(t, fileSvc, cfg.CLICertFile()), certPEM, constants.PermFilePrivate))
 }

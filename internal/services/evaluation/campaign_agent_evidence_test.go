@@ -715,7 +715,7 @@ func TestVerifyAgentTraceEvidence_SharedRuntimeMustPinOneKey(t *testing.T) {
 	requireEvidenceError(t, trace, constants.ErrConformanceAnchorInvalid)
 }
 
-// shellEpisodeTrace returns a v14 trace whose one signed agent turn requested
+// shellEpisodeTrace returns a current-version trace whose one signed agent turn requested
 // run_shell_command with raw, declared from the native catalog, and whose
 // recorded tool call carries recorded as its arguments.
 func shellEpisodeTrace(t *testing.T, raw, recorded string) *AgentTrace {

@@ -143,7 +143,7 @@ definitions:
   commonv1.L2Vote:
     properties:
       consensus_signature:
-        description: ed25519 over "<transaction_hash>|<decision>"
+        description: ML-DSA-65 over "<transaction_hash>|<decision>"
         type: string
       decision:
         description: member's safe (true) / unsafe (false) vote
@@ -192,7 +192,7 @@ definitions:
           type: array
         type: array
       cli_signature:
-        description: 'CLI approval: ECDSA P-256 signature over the domain-separated
+        description: 'CLI approval: ML-DSA-65 signature over the domain-separated
           transaction hash'
         type: string
       client_data_json:
@@ -2017,8 +2017,8 @@ definitions:
         type: string
       signing_public_key:
         description: |-
-          SigningPublicKey is an optional hex Ed25519 L2 key, independent of the
-          P-256 transport CSR. Completion proves possession of both keys.
+          SigningPublicKey is an optional hex ML-DSA-65 L2 key, independent of the
+          ML-DSA-65 transport CSR. Completion proves possession of both keys.
         type: string
     type: object
   models.PlatformComponentKind:
@@ -2097,13 +2097,13 @@ definitions:
   models.PlatformOperatorCSRPayload:
     properties:
       actuator_public_key:
-        description: ActuatorPublicKey is the hex Ed25519 public key of this Operator's
+        description: ActuatorPublicKey is the hex ML-DSA-65 public key of this Operator's
           L5 Actuator.
         type: string
       auditor_key_id:
         type: string
       auditor_public_key:
-        description: AuditorPublicKey is the hex Ed25519 public key of this Operator's
+        description: AuditorPublicKey is the hex ML-DSA-65 public key of this Operator's
           Auditor.
         type: string
       capabilities:
@@ -2797,7 +2797,7 @@ definitions:
         description: Concise summary of the result (e.g. "exit code 0", "file written")
         type: string
       signature:
-        description: ED25519 signature over the canonical receipt fields and deterministic
+        description: ML-DSA-65 signature over the canonical receipt fields and deterministic
           stage evidence hash.
         type: string
       signer_key_id:
@@ -4527,7 +4527,7 @@ paths:
       - application/json
       description: |-
         Denies a suspended transaction owned by the caller, or approves it with a CLI certificate signature.
-        CLI approval requires mTLS and cli_signature over the domain-separated transaction hash using the enrolled P-256 key.
+        CLI approval requires mTLS and cli_signature over the domain-separated transaction hash using the enrolled ML-DSA-65 key.
         The Gateway takes the certificate and chain hints from the mTLS connection. For an outbound Operator target the
         Gateway checks the active user, CLI session and revocation, then forwards the original proof for the Operator to
         re-verify against its pinned Gateway CA. If a governed dispatch is waiting on the transaction, the request returns after

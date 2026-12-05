@@ -10,8 +10,7 @@
 package gateway
 
 import (
-	"crypto/ed25519"
-	"encoding/hex"
+	"crypto/mldsa"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -19,6 +18,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/marshaler"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/pubsub"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
@@ -26,12 +26,17 @@ import (
 )
 
 // seedOperatorDocument stores an OperatorDocument carrying the given bound
-// Actuator key. An empty key stores an Operator with no bound key.
-func seedOperatorDocument(t *testing.T, svc *SignerStoreService, operatorID, actuatorKeyHex string, auditorKeyHex ...string) {
+// Actuator key. A nil key stores an Operator with no bound key.
+func seedOperatorDocument(t *testing.T, svc *SignerStoreService, operatorID string, actuatorPub *mldsa.PublicKey, auditorPub ...*mldsa.PublicKey) {
 	t.Helper()
-	doc := &operatorv1.OperatorDocument{Id: operatorID, ActuatorPublicKey: actuatorKeyHex, ActuatorKeyId: actuatorKeyHex}
-	if len(auditorKeyHex) > 0 {
-		doc.AuditorPublicKey, doc.AuditorKeyId = auditorKeyHex[0], auditorKeyHex[0]
+	doc := &operatorv1.OperatorDocument{Id: operatorID}
+	if actuatorPub != nil {
+		doc.ActuatorPublicKey = pqcrypto.EncodePublicKeyHex(actuatorPub)
+		doc.ActuatorKeyId = pqcrypto.KeyID(actuatorPub)
+	}
+	if len(auditorPub) > 0 && auditorPub[0] != nil {
+		doc.AuditorPublicKey = pqcrypto.EncodePublicKeyHex(auditorPub[0])
+		doc.AuditorKeyId = pqcrypto.KeyID(auditorPub[0])
 	}
 	raw, err := models.MarshalOperatorDocument(doc)
 	require.NoError(t, err)
@@ -40,18 +45,20 @@ func seedOperatorDocument(t *testing.T, svc *SignerStoreService, operatorID, act
 
 func TestGetOperatorAuditorSignerResolvesOnlyTheBoundKey(t *testing.T) {
 	svc := setupSignerStore(t)
-	pub, _, err := ed25519.GenerateKey(nil)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	other, _, err := ed25519.GenerateKey(nil)
+	pub := priv.PublicKey()
+	otherPriv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	keyID := hex.EncodeToString(pub)
-	seedOperatorDocument(t, svc, "operator-auditor", "", keyID)
+	other := otherPriv.PublicKey()
+	keyID := pqcrypto.KeyID(pub)
+	seedOperatorDocument(t, svc, "operator-auditor", nil, pub)
 
 	got, err := svc.GetOperatorAuditorSigner(t.Context(), "operator-auditor", keyID)
 	require.NoError(t, err)
-	assert.Equal(t, pub, got)
+	assert.Equal(t, pub.Bytes(), got.Bytes())
 
-	_, err = svc.GetOperatorAuditorSigner(t.Context(), "operator-auditor", hex.EncodeToString(other))
+	_, err = svc.GetOperatorAuditorSigner(t.Context(), "operator-auditor", pqcrypto.KeyID(other))
 	require.ErrorIs(t, err, constants.ErrTrustedSignerKeyNotFound)
 	_, err = svc.GetOperatorAuditorSigner(t.Context(), "operator-missing", keyID)
 	assert.ErrorIs(t, err, constants.ErrTrustedSignerKeyNotFound)
@@ -60,23 +67,23 @@ func TestGetOperatorAuditorSignerResolvesOnlyTheBoundKey(t *testing.T) {
 func TestReceiptSignerKey_OutboundOperatorResolvesToBoundKey(t *testing.T) {
 	svc := setupSignerStore(t)
 	pubKey := generateTestPublicKey(t)
-	keyID := hex.EncodeToString(pubKey)
-	seedOperatorDocument(t, svc, "operator-bound", keyID)
+	keyID := pqcrypto.KeyID(pubKey)
+	seedOperatorDocument(t, svc, "operator-bound", pubKey)
 
 	got, err := svc.ReceiptSignerKey(t.Context(), "operator-bound", &operatorv1.EventReceipt{SignerKeyId: keyID})
 	require.NoError(t, err)
-	assert.Equal(t, pubKey, got)
+	assert.Equal(t, pubKey.Bytes(), got.Bytes())
 }
 
 func TestReceiptSignerKey_OutboundOperatorWithoutBoundKeyIsNotBound(t *testing.T) {
 	svc := setupSignerStore(t)
 	pubKey := generateTestPublicKey(t)
-	seedOperatorDocument(t, svc, "operator-unbound", "")
+	seedOperatorDocument(t, svc, "operator-unbound", nil)
 
-	_, err := svc.ReceiptSignerKey(t.Context(), "operator-unbound", &operatorv1.EventReceipt{SignerKeyId: hex.EncodeToString(pubKey)})
+	_, err := svc.ReceiptSignerKey(t.Context(), "operator-unbound", &operatorv1.EventReceipt{SignerKeyId: pqcrypto.KeyID(pubKey)})
 	require.ErrorIs(t, err, constants.ErrReceiptSignerNotBound)
 
-	_, err = svc.ReceiptSignerKey(t.Context(), "operator-missing", &operatorv1.EventReceipt{SignerKeyId: hex.EncodeToString(pubKey)})
+	_, err = svc.ReceiptSignerKey(t.Context(), "operator-missing", &operatorv1.EventReceipt{SignerKeyId: pqcrypto.KeyID(pubKey)})
 	assert.ErrorIs(t, err, constants.ErrReceiptSignerNotBound)
 }
 
@@ -84,9 +91,9 @@ func TestReceiptSignerKey_OutboundOperatorRejectsSignerOutsideBinding(t *testing
 	svc := setupSignerStore(t)
 	bound := generateTestPublicKey(t)
 	fresh := generateTestPublicKey(t)
-	seedOperatorDocument(t, svc, "operator-bound", hex.EncodeToString(bound))
+	seedOperatorDocument(t, svc, "operator-bound", bound)
 
-	_, err := svc.ReceiptSignerKey(t.Context(), "operator-bound", &operatorv1.EventReceipt{SignerKeyId: hex.EncodeToString(fresh)})
+	_, err := svc.ReceiptSignerKey(t.Context(), "operator-bound", &operatorv1.EventReceipt{SignerKeyId: pqcrypto.KeyID(fresh)})
 	assert.ErrorIs(t, err, constants.ErrReceiptSignerNotBound)
 }
 
@@ -96,13 +103,15 @@ func TestReceiptSignerKey_OutboundOperatorRejectsSignerOutsideBinding(t *testing
 // bound. Only the bound receipt is recorded.
 func TestRelayEventReceipt_BoundOperatorKeyAcceptedUnboundKeyRejected(t *testing.T) {
 	svc := setupSignerStore(t)
-	boundPub, boundPriv, err := ed25519.GenerateKey(nil)
+	boundPriv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	freshPub, freshPriv, err := ed25519.GenerateKey(nil)
+	boundPub := boundPriv.PublicKey()
+	freshPriv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	boundKeyID := hex.EncodeToString(boundPub)
-	freshKeyID := hex.EncodeToString(freshPub)
-	seedOperatorDocument(t, svc, "op-001", boundKeyID)
+	freshPub := freshPriv.PublicKey()
+	boundKeyID := pqcrypto.KeyID(boundPub)
+	freshKeyID := pqcrypto.KeyID(freshPub)
+	seedOperatorDocument(t, svc, "op-001", boundPub)
 
 	broker := NewGatewayWebSocketHandler(testutil.NewTestLogger())
 	recorder := &stubReceiptRecorder{}

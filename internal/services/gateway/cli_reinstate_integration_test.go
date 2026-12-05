@@ -11,8 +11,7 @@ package gateway
 
 import (
 	"bytes"
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -32,6 +31,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/marshaler"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/pkg/certutil"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
 
@@ -39,7 +39,7 @@ import (
 // so that it expired at notAfter, keeping its URI SAN and key.
 func expireCLICert(t *testing.T, f *renewalFixture, cert tls.Certificate, notAfter time.Time) tls.Certificate {
 	t.Helper()
-	var caKey *ecdsa.PrivateKey
+	var caKey *mldsa.PrivateKey
 	require.NoError(t, f.c.pki.loadCAPrivateKey(string(constants.CATypeOperator), &caKey))
 	template := *cert.Leaf
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
@@ -47,6 +47,7 @@ func expireCLICert(t *testing.T, f *renewalFixture, cert tls.Certificate, notAft
 	template.SerialNumber = serial
 	template.NotBefore = notAfter.Add(-7 * 24 * time.Hour)
 	template.NotAfter = notAfter
+	template.SignatureAlgorithm = x509.MLDSA65
 	der, err := x509.CreateCertificate(rand.Reader, &template, f.c.pki.operatorCert, cert.Leaf.PublicKey, caKey)
 	require.NoError(t, err)
 	leaf, err := x509.ParseCertificate(der)
@@ -80,10 +81,10 @@ func newExpiredFixture(t *testing.T, notAfter time.Time) (*renewalFixture, tls.C
 }
 
 // reinstate posts a reinstatement of presented, signed by signer, for a new CSR.
-func (f *renewalFixture) reinstate(t *testing.T, presented tls.Certificate, signer *ecdsa.PrivateKey) (*httptest.ResponseRecorder, models.CLIReinstateRequest, *ecdsa.PrivateKey) {
+func (f *renewalFixture) reinstate(t *testing.T, presented tls.Certificate, signer *mldsa.PrivateKey) (*httptest.ResponseRecorder, models.CLIReinstateRequest, *mldsa.PrivateKey) {
 	t.Helper()
 	csrPEM, key, _ := generateTestCSR(t, "ztd-cli-reinstate")
-	sig, err := ecdsa.SignASN1(rand.Reader, signer, certutil.CLIReinstateProofDigest(f.sessionID, csrPEM))
+	sig, err := pqcrypto.Sign(signer, certutil.CLIReinstateProofDigest(f.sessionID, csrPEM))
 	require.NoError(t, err)
 	req := models.CLIReinstateRequest{
 		CLICertPEM: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: presented.Certificate[0]})),
@@ -105,7 +106,7 @@ func (f *renewalFixture) postReinstate(t *testing.T, req models.CLIReinstateRequ
 func TestCLIReinstate_ReissuesAnExpiredCertificateForTheSameSession(t *testing.T) {
 	f, expired := newExpiredFixture(t, time.Now().Add(-48*time.Hour))
 
-	rr, req, key := f.reinstate(t, expired, expired.PrivateKey.(*ecdsa.PrivateKey))
+	rr, req, key := f.reinstate(t, expired, expired.PrivateKey.(*mldsa.PrivateKey))
 	resp := parseRotationResponse(t, rr)
 	assert.Equal(t, f.sessionID, resp.CLISessionID, "the CLI session is kept")
 	assert.Equal(t, f.userID, resp.UserID)
@@ -125,7 +126,7 @@ func TestCLIReinstate_ReissuesAnExpiredCertificateForTheSameSession(t *testing.T
 
 func TestCLIReinstate_RefusesAProofByAnotherKey(t *testing.T) {
 	f, expired := newExpiredFixture(t, time.Now().Add(-time.Hour))
-	other, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	other, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	before := f.session(t).CertFingerprint
 
@@ -139,7 +140,7 @@ func TestCLIReinstate_RefusesAProofForAnotherCSR(t *testing.T) {
 	f, expired := newExpiredFixture(t, time.Now().Add(-time.Hour))
 	signedCSR, _, _ := generateTestCSR(t, "ztd-cli-reinstate")
 	otherCSR, _, _ := generateTestCSR(t, "ztd-cli-reinstate")
-	sig, err := ecdsa.SignASN1(rand.Reader, expired.PrivateKey.(*ecdsa.PrivateKey), certutil.CLIReinstateProofDigest(f.sessionID, signedCSR))
+	sig, err := pqcrypto.Sign(expired.PrivateKey.(*mldsa.PrivateKey), certutil.CLIReinstateProofDigest(f.sessionID, signedCSR))
 	require.NoError(t, err)
 
 	rr := f.postReinstate(t, models.CLIReinstateRequest{
@@ -154,7 +155,7 @@ func TestCLIReinstate_RefusesAProofForAnotherCSR(t *testing.T) {
 func TestCLIReinstate_RefusesACertificateExpiredPastTheWindow(t *testing.T) {
 	f, expired := newExpiredFixture(t, time.Now().Add(-constants.CLIReinstateWindow-time.Minute))
 
-	rr, _, _ := f.reinstate(t, expired, expired.PrivateKey.(*ecdsa.PrivateKey))
+	rr, _, _ := f.reinstate(t, expired, expired.PrivateKey.(*mldsa.PrivateKey))
 	assert.Equal(t, http.StatusForbidden, rr.Code, rr.Body.String())
 	assert.Contains(t, rr.Body.String(), constants.ErrCLIReinstateWindowElapsed.Error())
 }
@@ -167,7 +168,7 @@ func TestCLIReinstate_RefusesALoggedOutSession(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, f.infra.DocStore.DocSet(testutil.Context(t), marshaler.CollectionName(constants.CollectionCLISessions), f.sessionID, b))
 
-	rr, _, _ := f.reinstate(t, expired, expired.PrivateKey.(*ecdsa.PrivateKey))
+	rr, _, _ := f.reinstate(t, expired, expired.PrivateKey.(*mldsa.PrivateKey))
 	assert.Equal(t, http.StatusConflict, rr.Code, rr.Body.String())
 	assert.Contains(t, rr.Body.String(), constants.ErrCLISessionAlreadyDeactivated.Error())
 }
@@ -176,25 +177,27 @@ func TestCLIReinstate_RefusesARevokedCertificate(t *testing.T) {
 	f, expired := newExpiredFixture(t, time.Now().Add(-time.Hour))
 	require.NoError(t, f.c.pki.RevokeCertificate(testutil.Context(t), expired.Leaf.SerialNumber.String(), "test"))
 
-	rr, _, _ := f.reinstate(t, expired, expired.PrivateKey.(*ecdsa.PrivateKey))
+	rr, _, _ := f.reinstate(t, expired, expired.PrivateKey.(*mldsa.PrivateKey))
 	assert.Equal(t, http.StatusForbidden, rr.Code, rr.Body.String())
 	assert.Contains(t, rr.Body.String(), constants.ErrPKICertificateRevoked.Error())
 }
 
 func TestCLIReinstate_RefusesACertificateFromAnotherCA(t *testing.T) {
 	f, expired := newExpiredFixture(t, time.Now().Add(-time.Hour))
-	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	caKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	caTemplate := &x509.Certificate{
 		SerialNumber: big.NewInt(1), Subject: expired.Leaf.Issuer,
 		NotBefore: time.Now().Add(-30 * 24 * time.Hour), NotAfter: time.Now().Add(30 * 24 * time.Hour),
 		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
+		SignatureAlgorithm: x509.MLDSA65,
 	}
-	caDER, err := x509.CreateCertificate(rand.Reader, caTemplate, caTemplate, &caKey.PublicKey, caKey)
+	caDER, err := x509.CreateCertificate(rand.Reader, caTemplate, caTemplate, caKey.PublicKey(), caKey)
 	require.NoError(t, err)
 	caCert, err := x509.ParseCertificate(caDER)
 	require.NoError(t, err)
 	forgedTemplate := *expired.Leaf
+	forgedTemplate.SignatureAlgorithm = x509.MLDSA65
 	forgedDER, err := x509.CreateCertificate(rand.Reader, &forgedTemplate, caCert, expired.Leaf.PublicKey, caKey)
 	require.NoError(t, err)
 	forgedLeaf, err := x509.ParseCertificate(forgedDER)
@@ -202,7 +205,7 @@ func TestCLIReinstate_RefusesACertificateFromAnotherCA(t *testing.T) {
 	forged := tls.Certificate{Certificate: [][]byte{forgedDER}, PrivateKey: expired.PrivateKey, Leaf: forgedLeaf}
 	makeSessionCurrent(t, f, forged)
 
-	rr, _, _ := f.reinstate(t, forged, expired.PrivateKey.(*ecdsa.PrivateKey))
+	rr, _, _ := f.reinstate(t, forged, expired.PrivateKey.(*mldsa.PrivateKey))
 	assert.Equal(t, http.StatusForbidden, rr.Code, rr.Body.String())
 	assert.Contains(t, rr.Body.String(), constants.ErrCLIReinstateCertInvalid.Error())
 }
@@ -211,7 +214,7 @@ func TestCLIReinstate_RefusesACertificateTheSessionNoLongerHolds(t *testing.T) {
 	f, expired := newExpiredFixture(t, time.Now().Add(-time.Hour))
 	makeSessionCurrent(t, f, f.original)
 
-	rr, _, _ := f.reinstate(t, expired, expired.PrivateKey.(*ecdsa.PrivateKey))
+	rr, _, _ := f.reinstate(t, expired, expired.PrivateKey.(*mldsa.PrivateKey))
 	assert.Equal(t, http.StatusPreconditionFailed, rr.Code, rr.Body.String())
 	assert.Contains(t, rr.Body.String(), constants.ErrCLIRenewalStaleCertificate.Error())
 }
@@ -239,7 +242,7 @@ func TestCLIReinstate_RefusesADisabledUser(t *testing.T) {
 	require.NoError(t, f.infra.UserSvc.Disable(testutil.Context(t), f.userID, "test", "actor", "op"))
 	before := f.session(t).CertFingerprint
 
-	rr, _, _ := f.reinstate(t, expired, expired.PrivateKey.(*ecdsa.PrivateKey))
+	rr, _, _ := f.reinstate(t, expired, expired.PrivateKey.(*mldsa.PrivateKey))
 	assert.Equal(t, http.StatusForbidden, rr.Code, rr.Body.String())
 	assert.Equal(t, before, f.session(t).CertFingerprint, "nothing is reissued")
 }

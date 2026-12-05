@@ -57,3 +57,8 @@ const (
 // PublicMirrorVerificationTimeout bounds verification before public content
 // can be served. Managed starts allow this budget in addition to health polling.
 const PublicMirrorVerificationTimeout = 5 * time.Minute
+
+// AuditChainVerifyTimeout bounds one audit chain verification end to end: the
+// Gateway's response write and the CLI and TUI requests. Verification decrypts
+// every event since the latest checkpoint, so its cost grows with the chain.
+const AuditChainVerifyTimeout = 5 * time.Minute

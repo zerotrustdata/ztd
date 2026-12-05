@@ -6,9 +6,7 @@ package public
 import (
 	"bytes"
 	"compress/gzip"
-	"crypto/ed25519"
-	"crypto/rand"
-	"encoding/hex"
+	"crypto/mldsa"
 	"encoding/json"
 	"testing"
 	"time"
@@ -18,6 +16,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
@@ -25,7 +24,7 @@ import (
 
 type pointerBundleFixture struct {
 	files     fs.RuntimeFileService
-	key       ed25519.PrivateKey
+	key       *mldsa.PrivateKey
 	keyID     string
 	pointer   models.PublicFeedPointer
 	readModel models.PublicFeedBootstrap
@@ -34,8 +33,9 @@ type pointerBundleFixture struct {
 
 func newPointerBundleFixture(t *testing.T, files fs.RuntimeFileService, assignments ...*evalv1.PublicAssignmentResultProjection) *pointerBundleFixture {
 	t.Helper()
-	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	key, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	pub := key.PublicKey()
 	f := &pointerBundleFixture{files: files, key: key, keyID: models.PublicProofSigningKeyID(pub)}
 	if len(assignments) == 0 {
 		assignments = []*evalv1.PublicAssignmentResultProjection{{RunId: assignmentTestRunID, AssignmentId: assignmentTestAssignID, EvidenceBindings: []*evalv1.PublicEvidenceBinding{{Sha256: models.SHA256Hex([]byte("private trace")), Kind: "assignment_agent_trace", SchemaRef: "trace/v1"}}}}
@@ -62,9 +62,10 @@ func newPointerBundleFixture(t *testing.T, files fs.RuntimeFileService, assignme
 		RecentProjections: []models.PublicFeedObject{models.NewPublicFeedObject(map[string]string{"kind": "evaluation_summary", "run_id": assignmentTestRunID, "assignment_bundle_sha256": models.SHA256Hex(f.bundle)})},
 	}
 	f.pointer = models.PublicFeedPointer{SchemaVersion: constants.PublicFeedPointerSchemaVersion, SourceID: assignmentTestSourceID, Revision: 1, HighWaterSequence: 10, FeedChainHash: constants.PublicFeedZeroHashHex, GeneratedAt: time.Now().UTC()}
-	oldPub, _, err := ed25519.GenerateKey(rand.Reader)
+	oldKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	registry, err := json.Marshal(map[string]string{models.PublicProofSigningKeyID(oldPub): hex.EncodeToString(oldPub), f.keyID: hex.EncodeToString(pub)})
+	oldPub := oldKey.PublicKey()
+	registry, err := json.Marshal(map[string]string{models.PublicProofSigningKeyID(oldPub): pqcrypto.EncodePublicKeyHex(oldPub), f.keyID: pqcrypto.EncodePublicKeyHex(pub)})
 	require.NoError(t, err)
 	f.write(t, "keys.json", registry)
 	f.save(t)

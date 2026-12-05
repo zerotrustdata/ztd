@@ -9,7 +9,6 @@ package storage
 
 import (
 	"context"
-	"crypto/ed25519"
 	"testing"
 	"time"
 
@@ -18,6 +17,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/sqliteutil"
 	"github.com/zerotrustdata/ztd/internal/services/vault"
 	"github.com/zerotrustdata/ztd/internal/testutil"
@@ -29,9 +29,9 @@ func newSuspendedStoreWithVault(t *testing.T) (*SuspendedTransactionService, *sq
 	t.Helper()
 
 	fileSvc := newTestFileSvc(t, testutil.TempDir(t))
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	testVault := CreateTestVault(t, fileSvc, privKey)
+	testVault := CreateTestVault(t, fileSvc, privKey.Bytes())
 
 	db, err := sqliteutil.OpenDB(fileSvc, sqliteutil.DefaultDBConfig(fileSvc.Resolve(constants.CanonicalDBRelPath)), testutil.NewTestLogger())
 	require.NoError(t, err)

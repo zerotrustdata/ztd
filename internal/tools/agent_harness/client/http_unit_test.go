@@ -9,8 +9,6 @@ package client
 
 import (
 	"context"
-	"crypto/ed25519"
-	"encoding/hex"
 	"errors"
 	"io"
 	"net/http"
@@ -22,6 +20,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/tools/agent_harness/config"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
@@ -64,7 +63,9 @@ func TestGetEventReceipt_DecodesTheCanonicalReceipt(t *testing.T) {
 
 func TestGetTrustedSignerPublicKey_ValidatesTheGatewayAnswer(t *testing.T) {
 	t.Parallel()
-	publicKeyHex := strings.Repeat("ab", ed25519.PublicKeySize)
+	priv, err := pqcrypto.GenerateKey()
+	require.NoError(t, err)
+	publicKeyHex := pqcrypto.EncodePublicKeyHex(priv.PublicKey())
 	cases := []struct {
 		name    string
 		status  int
@@ -84,7 +85,7 @@ func TestGetTrustedSignerPublicKey_ValidatesTheGatewayAnswer(t *testing.T) {
 			key, err := client.GetTrustedSignerPublicKey(context.Background(), "signer-1")
 			if tt.wantKey != "" {
 				require.NoError(t, err)
-				assert.Equal(t, tt.wantKey, hex.EncodeToString(key))
+				assert.Equal(t, tt.wantKey, pqcrypto.EncodePublicKeyHex(key))
 				return
 			}
 			require.ErrorIs(t, err, tt.wantErr)
@@ -189,7 +190,9 @@ func TestConsensusBinding_ReadsTheOwnerBinding(t *testing.T) {
 
 func TestDo_RecordsTheExchangeAndKeepsTheCLISessionOffTheOperatorIdentity(t *testing.T) {
 	t.Parallel()
-	publicKeyHex := strings.Repeat("ab", ed25519.PublicKeySize)
+	priv, err := pqcrypto.GenerateKey()
+	require.NoError(t, err)
+	publicKeyHex := pqcrypto.EncodePublicKeyHex(priv.PublicKey())
 	client, err := New(config.Config{
 		MTLSBaseURL:  "https://gateway.test",
 		UserID:       "user-1",

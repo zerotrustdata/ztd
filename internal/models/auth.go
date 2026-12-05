@@ -774,12 +774,12 @@ type CLIRotationRequest struct {
 // CLIReinstateRequest is the wire request for POST /api/v1/auth/cli/reinstate.
 // An expired CLI certificate cannot complete the mTLS handshake, so the caller
 // presents it in the body with a proof of possession of its private key: an
-// ECDSA signature over certutil.CLIReinstateProofDigest(session, CSR). The
+// ML-DSA-65 signature over certutil.CLIReinstateProofDigest(session, CSR). The
 // response is a CLIRotationResponse naming the same CLI session.
 type CLIReinstateRequest struct {
 	CLICertPEM string `json:"cli_cert_pem"` // The session's current, expired CLI certificate
 	CLICSRPEM  string `json:"cli_csr_pem"`  // CSR for the replacement certificate
-	Signature  string `json:"signature"`    // Base64 ASN.1 ECDSA signature by the expired certificate's key
+	Signature  string `json:"signature"`    // Base64 ML-DSA-65 signature by the expired certificate's key
 }
 
 // CLIRotationResponse is the wire response for POST /api/v1/auth/cli/rotate.

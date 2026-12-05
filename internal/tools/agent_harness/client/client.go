@@ -24,6 +24,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/zerotrustdata/ztd/internal/certs"
 	"github.com/zerotrustdata/ztd/internal/cli/auth"
 	cliconfig "github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
@@ -140,7 +141,10 @@ func New(cfg config.Config) (*Client, error) {
 // PEM certificates, a half-named certificate pair, and a pair that fails to load are all
 // errors, never dropped.
 func loadTLS(auth config.Auth) (*tls.Config, error) {
-	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS13}
+	tlsCfg := &tls.Config{
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: certs.FIPSCurvePreferences(),
+	}
 
 	if auth.CABundle != "" {
 		pem, err := os.ReadFile(auth.CABundle)
@@ -339,7 +343,7 @@ func (c *Client) stateRoot(ctx context.Context, baseURL string) (string, error) 
 	return h.StateMerkleRoot, nil
 }
 
-// EnrollSignerApplication enrolls an application with an Ed25519 signing key through
+// EnrollSignerApplication enrolls an application with an ML-DSA-65 signing key through
 // governed platform enrollment, replacing self-registration via RegisterSigner.
 func (c *Client) EnrollSignerApplication(ctx context.Context, appName string, fileSvc fs.RuntimeFileService, cfg *cliconfig.Config, approver auth.AppEnrollmentApprover) (*models.PlatformEnrollmentCompleteResponse, error) {
 	enroller, err := auth.NewAppPlatformEnrollmentClient(appName, fileSvc, cfg, slog.Default(), auth.AppEnrollmentOptions{

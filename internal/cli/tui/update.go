@@ -272,8 +272,14 @@ func (m Model) refreshCmd() tea.Cmd {
 
 // withTimeout adapts a Gateway fetch to a tea.Cmd bounded by requestTimeout.
 func withTimeout[T tea.Msg](fetch func(context.Context) T) tea.Cmd {
+	return withDeadline(requestTimeout, fetch)
+}
+
+// withDeadline adapts a Gateway fetch to a tea.Cmd bounded by timeout, for a
+// request whose own budget is longer than requestTimeout.
+func withDeadline[T tea.Msg](timeout time.Duration, fetch func(context.Context) T) tea.Cmd {
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), requestTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		return fetch(ctx)
 	}

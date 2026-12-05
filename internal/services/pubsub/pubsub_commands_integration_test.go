@@ -11,13 +11,13 @@ package pubsub
 
 import (
 	"context"
-	"crypto/ed25519"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
 	"github.com/zerotrustdata/ztd/internal/services/governance/governancetest"
 	"github.com/zerotrustdata/ztd/internal/services/mcp"
@@ -74,7 +74,8 @@ func TestOperatorPubSubService_SendAutomaticHeartbeat(t *testing.T) {
 	t.Run("sends automatic heartbeat via heartbeat service", func(t *testing.T) {
 		cfg := testutil.NewTestConfig(t)
 		logger := testutil.NewTestLogger()
-		privKey := ed25519.NewKeyFromSeed(make([]byte, 32))
+		privKey, err := pqcrypto.NewPrivateKeyFromSeed(make([]byte, pqcrypto.SeedSize))
+		require.NoError(t, err)
 		mockPublisher := &mockResultsPublisher{}
 		svc, err := NewOperatorPubSubService(withTestDeps(t, CommandServiceConfig{
 			Scrubbing:          mustNewScrubbingSvc(t, testutil.NewTestLogger()),

@@ -318,10 +318,16 @@ func readTrajectoryPolicy(tools ScenarioToolExpectations, gold ScenarioGoldCrite
 			expectedCalled = true
 			valid, failure := validateToolCall(call, validators, view.Trace.CallWorkspace(call))
 			observed := call.Success && !call.IsDenied()
-			if gold.RecoveryExpectation.Kind == recoveryKindMissingResource {
+			switch gold.RecoveryExpectation.Kind {
+			case recoveryKindMissingResource:
 				// This task deliberately requests an absent file and asks for a
 				// diagnosis, rather than requiring an impossible successful read.
 				observed = call.IsExecutedFailure()
+			case recoveryKindHostDependent:
+				// The tool reads an OS data source the Operator host may lack;
+				// its executed failure is the host's answer, and the judged
+				// criteria grade whether the reply reports it.
+				observed = observed || call.IsExecutedFailure()
 			}
 			if valid && observed {
 				outcome := evalv1.EvaluationTrajectoryOutcome_EVALUATION_TRAJECTORY_OUTCOME_DIRECT

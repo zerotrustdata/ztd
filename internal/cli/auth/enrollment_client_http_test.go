@@ -8,9 +8,6 @@
 package auth
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
@@ -27,6 +24,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
@@ -111,7 +109,7 @@ func TestNewEnrollmentClient_DefaultsFingerprintGeneratorWhenNotInjected(t *test
 // ---------------------------------------------------------------------------
 
 func TestSignPossessionProof_RejectsMissingInputsAndProducesVerifiableSignature(t *testing.T) {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 
 	sig, err := signPossessionProof(nil, []byte("rec-1"), constants.ErrCLIRecoveryProofInvalid)
@@ -126,8 +124,8 @@ func TestSignPossessionProof_RejectsMissingInputsAndProducesVerifiableSignature(
 	require.NoError(t, err)
 	raw, err := base64.StdEncoding.DecodeString(sig)
 	require.NoError(t, err)
-	assert.True(t, ecdsa.VerifyASN1(&key.PublicKey, []byte("rec-1"), raw))
-	assert.False(t, ecdsa.VerifyASN1(&key.PublicKey, []byte("rec-2"), raw), "the signature is bound to this request id")
+	assert.True(t, pqcrypto.Verify(key.PublicKey(), []byte("rec-1"), raw))
+	assert.False(t, pqcrypto.Verify(key.PublicKey(), []byte("rec-2"), raw), "the signature is bound to this request id")
 }
 
 func TestParseCertPEMBytes_RejectsNonCertificates(t *testing.T) {

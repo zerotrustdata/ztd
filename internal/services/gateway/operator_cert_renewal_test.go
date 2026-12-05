@@ -9,8 +9,6 @@ package gateway
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -26,6 +24,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/pubsub"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
@@ -79,14 +78,15 @@ func operatorPeer(t *testing.T) *x509.Certificate {
 	return renewalPeer(t, "spiffe://ztd.local/operator/"+renewalOrgID+"/"+renewalOpID+"/"+renewalSessionID)
 }
 
-// renewalCSR is a P-256 CSR; dnsNames adds subject alternative names.
+// renewalCSR is an ML-DSA-65 CSR; dnsNames adds subject alternative names.
 func renewalCSR(t *testing.T, dnsNames ...string) string {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	der, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{
-		Subject:  pkix.Name{CommonName: "ztdo"},
-		DNSNames: dnsNames,
+		Subject:            pkix.Name{CommonName: "ztdo"},
+		DNSNames:           dnsNames,
+		SignatureAlgorithm: x509.MLDSA65,
 	}, key)
 	require.NoError(t, err)
 	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der}))

@@ -11,13 +11,13 @@ package governance
 
 import (
 	"context"
-	"crypto/ed25519"
 	"testing"
 
 	"log/slog"
 
 	"github.com/stretchr/testify/require"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/sqliteutil"
 	"github.com/zerotrustdata/ztd/internal/services/storage"
@@ -31,14 +31,14 @@ func newTestSuspendedStore(t *testing.T) *storage.SuspendedTransactionService {
 	fileSvc, err := fs.NewRuntimeFileService(testutil.TempDir(t), slog.Default())
 	require.NoError(t, err)
 	require.NoError(t, fileSvc.CreateRuntimeTree(context.Background()))
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	vHeader, _, err := vault.NewVaultHeader(privKey)
+	vHeader, _, err := vault.NewVaultHeader(privKey.Bytes())
 	require.NoError(t, err)
 	require.NoError(t, vHeader.Save(fileSvc))
 	testVault, err := vault.NewVault(&vault.VaultConfig{FileSvc: fileSvc, Logger: slog.Default()})
 	require.NoError(t, err)
-	require.NoError(t, testVault.Unlock(privKey))
+	require.NoError(t, testVault.Unlock(privKey.Bytes()))
 	t.Cleanup(func() { require.NoError(t, testVault.Close()) })
 	db, err := sqliteutil.OpenDB(fileSvc, sqliteutil.DefaultDBConfig(fileSvc.Resolve(constants.CanonicalDBRelPath)), slog.Default())
 	require.NoError(t, err)

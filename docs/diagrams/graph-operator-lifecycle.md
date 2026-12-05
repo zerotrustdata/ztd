@@ -51,7 +51,7 @@ Remote Operators enroll through one of two Gateway paths:
 
 Steps:
 1. **Slot Allocation**: `createSlot` stores a new slot as `offline`. Before creating one, `RegisterDeviceCSR` reuses a non-terminated Operator with the same user and system fingerprint, or an unclaimed `offline` slot.
-2. **CSR Submission**: The Operator submits a CSR. `SignCSR` in `internal/services/gateway/gateway_certs.go` rejects any public key that is not on the P-256 curve.
+2. **CSR Submission**: The Operator submits a CSR. `SignCSR` in `internal/services/gateway/gateway_certs.go` rejects any public key that is not ML-DSA-65 (`crypto/mldsa.MLDSA65()`).
 3. **Issuance**: The Gateway signs the Operator leaf certificate with a SPIFFE URI SAN in the `ztd.local` trust domain and client and server auth extended key usage. Validity defaults to 7 days and is set by `OperatorLeafCertTTL`. The Gateway issues an `operator_session_id`. The record remains `offline`.
 4. **Activation**: The Operator becomes `active` on its first command subscription (see Phase 2), not at issuance.
 5. **L2 Trust**: Enrollment returns the Gateway's L2 consensus trust. Startup session validation (`POST /api/v1/operators/validate` in `internal/services/ztdo.go`) returns the current L2 trust snapshot and replaces the store when newer (`ReplaceIfNewer`), and certificate renewal over the `renewal:` channel returns it again and replaces the L2 trust store (`internal/cli/serve/operator_cert_renewal.go`).

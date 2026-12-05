@@ -10,7 +10,6 @@
 package storage
 
 import (
-	"crypto/ed25519"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -26,6 +25,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/sqliteutil"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
@@ -440,9 +440,9 @@ func TestRecordFileMutation_RejectsAMissingSnapshotName(t *testing.T) {
 // selected by file.
 func TestEventsStore_OpensADatabaseRecordedBeforeTheSnapshotTable(t *testing.T) {
 	fileSvc := newTestFileSvc(t, testutil.TempDir(t))
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	testVault := CreateTestVault(t, fileSvc, privKey)
+	testVault := CreateTestVault(t, fileSvc, privKey.Bytes())
 	db, err := sqliteutil.OpenDB(fileSvc, sqliteutil.DefaultDBConfig(fileSvc.Resolve(constants.CanonicalDBRelPath)), testutil.NewTestLogger())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })

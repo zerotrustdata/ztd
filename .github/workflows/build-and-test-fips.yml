@@ -1,8 +1,8 @@
 name: CI (FIPS 140-3)
 
 # FIPS 140-3 build verification.
-# Builds ztd with GOFIPS140=v1.0.0 (linking the Go Cryptographic Module,
-# CMVP Cert #5247) and runs the `ztd version --fips` self-check to verify
+# Builds ztd with GOFIPS140=v1.26.0 (linking Go Cryptographic Module v1.26.0,
+# CAVP A8028, CMVP Modules-In-Process) and runs the `ztd version --fips` self-check to verify
 # approved mode and enforcement via the native crypto/fips140 API.
 # Full platform suites run locally rather than repeating in this job.
 #

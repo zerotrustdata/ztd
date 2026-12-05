@@ -1,8 +1,8 @@
 # Public Evidence Offline Verification
 
-Follow the [canonical offline verification procedure](../../../docs/architecture/public_spectator.md#offline-proof-verification). Public evidence is authenticated through a trusted Ed25519 signing key, the signed pointer, its read model, and the settled run bundle named by the selected run's evaluation summary. The browser checks object digests but does not authenticate the pointer signature.
+Follow the [canonical offline verification procedure](../../../docs/architecture/public_spectator.md#offline-proof-verification). Public evidence is authenticated through a trusted ML-DSA-65 signing key, the signed pointer, its read model, and the settled run bundle named by the selected run's evaluation summary. The browser checks object digests but does not authenticate the pointer signature.
 
-Download `pointer.json`, the `read-model/<read_model_sha256>.json.gz` object it names, and the selected run's `runs/<assignment_bundle_sha256>.jsonl.gz`. Keep the bundle's gzip bytes unchanged: its digest covers the stored file. The read model digest covers decoded JSON; the CLI accepts its gzip object or decoded bytes. Obtain trusted keys separately as a JSON mapping of key ID (or source ID plus colon plus key ID) to hex Ed25519 public key. A registry can contain old and rotated keys; a self-published key alone is never trusted in this mode.
+Download `pointer.json`, the `read-model/<read_model_sha256>.json.gz` object it names, and the selected run's `runs/<assignment_bundle_sha256>.jsonl.gz`. Keep the bundle's gzip bytes unchanged: its digest covers the stored file. The read model digest covers decoded JSON; the CLI accepts its gzip object or decoded bytes. Obtain trusted keys separately as a JSON mapping of key ID (or source ID plus colon plus key ID) to hex ML-DSA-65 public key. A registry can contain old and rotated keys; a self-published key alone is never trusted in this mode.
 
 ```bash
 ztd public verify-proof --pointer pointer.json --read-model read-model.json.gz --bundle run.jsonl.gz --run "$RUN_ID" --key-registry trusted-keys.json

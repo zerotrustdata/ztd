@@ -138,6 +138,31 @@ func FailedReceipt(err error) *operatorv1.EventReceipt {
 	return carried.Receipt
 }
 
+// ExecutionFailureReceipt returns the signed FAILED receipt err carries when it
+// is not a governance rejection: the receipt of an execution L5 dispatched (or
+// could not rehydrate) whose final receipt was signed and committed. That
+// receipt is the action's outcome, which an ingress returns as a result rather
+// than a refusal. Any other error returns nil.
+func ExecutionFailureReceipt(err error) *operatorv1.EventReceipt {
+	receipt := FailedReceipt(err)
+	if IsGovernanceRejectionReceipt(receipt) {
+		return nil
+	}
+	return receipt
+}
+
+// ExecutionOutcome takes an EnvelopeProcessor result. An execution failure the
+// executing Operator signed and committed (ExecutionFailureReceipt) is the
+// action's outcome: its FAILED receipt is returned with no error, so the
+// ingress renders it like any receipt. Every other result is returned
+// unchanged.
+func ExecutionOutcome(receipt *operatorv1.EventReceipt, err error) (*operatorv1.EventReceipt, error) {
+	if failed := ExecutionFailureReceipt(err); failed != nil {
+		return failed, nil
+	}
+	return receipt, err
+}
+
 // IsGovernanceRejectionReceipt reports whether receipt records an L4
 // governance rejection.
 func IsGovernanceRejectionReceipt(receipt *operatorv1.EventReceipt) bool {

@@ -106,6 +106,7 @@
           "MCPToolFsDiskProfile",
           "MCPToolFsDiskUsage",
           "MCPToolFsFileChecksum",
+          "MCPToolFsFileMatch",
           "MCPToolGitOps",
           "MCPToolK8sInspect",
           "MCPToolNetDNSResolve",

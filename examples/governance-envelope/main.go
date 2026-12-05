@@ -8,8 +8,6 @@
 package main
 
 import (
-	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -22,20 +20,22 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/zerotrustdata/ztd/internal/governance"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	commonv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/common/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
 func main() {
-	// Operator Ed25519 key used for the CLI/mTLS L3 notary proof.
-	_, opPriv, err := ed25519.GenerateKey(rand.Reader)
+	// Operator ML-DSA-65 key used for the CLI/mTLS L3 notary proof.
+	opPriv, err := pqcrypto.GenerateKey()
 	if err != nil {
 		log.Fatalf("Failed to generate operator key: %v", err)
 	}
 
 	// L2 consensus signer key. signer_key_id in production maps to a
-	// TrustedSigner record; here we use a descriptive test ID.
-	_, l2Priv, err := ed25519.GenerateKey(rand.Reader)
+	// TrustedSigner record (SHA-256 of the raw ML-DSA-65 public key); here we
+	// derive it from the generated key.
+	l2Priv, err := pqcrypto.GenerateKey()
 	if err != nil {
 		log.Fatalf("Failed to generate L2 signer key: %v", err)
 	}
@@ -83,7 +83,7 @@ func main() {
 				ConsensusSetId: "consensus-1",
 				Votes: []*commonv1.L2Vote{
 					{
-						SignerKeyId:        "l2-signer-1",
+						SignerKeyId:        pqcrypto.KeyID(l2Priv.PublicKey()),
 						ConsensusSignature: "", // filled in after transaction hash is computed
 						Decision:           true,
 					},
@@ -123,14 +123,21 @@ func main() {
 		log.Fatalf("Failed to compute transaction hash: %v", err)
 	}
 
-	// L2 consensus signature is over "<transaction_hash>|<decision>".
+	// L2 consensus signature is ML-DSA-65 over "<transaction_hash>|<decision>".
 	l2Payload := fmt.Sprintf("%s|true", txHash)
-	l2Sig := ed25519.Sign(l2Priv, []byte(l2Payload))
-	envelope.Governance.L2.Votes[0].ConsensusSignature = hex.EncodeToString(l2Sig)
+	l2Sig, err := pqcrypto.SignHex(l2Priv, []byte(l2Payload))
+	if err != nil {
+		log.Fatalf("Failed to sign L2 vote: %v", err)
+	}
+	envelope.Governance.L2.Votes[0].ConsensusSignature = l2Sig
 
-	// L3 CLI signature is the operator's Ed25519 signature over the transaction hash.
-	cliSig := ed25519.Sign(opPriv, []byte(txHash))
-	envelope.Governance.L3.Proof.CliSignature = hex.EncodeToString(cliSig)
+	// L3 CLI signature is ML-DSA-65 over the domain-separated SHA-256 digest of the transaction hash.
+	cliDigest := sha256.Sum256([]byte("ztd:l3:cli:v1|" + txHash))
+	cliSig, err := pqcrypto.SignHex(opPriv, cliDigest[:])
+	if err != nil {
+		log.Fatalf("Failed to sign L3 CLI approval: %v", err)
+	}
+	envelope.Governance.L3.Proof.CliSignature = cliSig
 
 	// Id and TransactionHash must match the canonical hash.
 	envelope.Id = txHash

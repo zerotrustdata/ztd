@@ -15,6 +15,8 @@ app=${CLAUDE_PLUGIN_OPTION_APP_NAME:-claude}
 bin=${CLAUDE_PLUGIN_OPTION_ZTD_BINARY:-ztd}
 project=${CLAUDE_PROJECT_DIR:-$(pwd)}
 
+# Match literal unexpanded ${...} template placeholder.
+# shellcheck disable=SC2016
 case $app in
   '' | '${'* ) app=claude ;;
 esac

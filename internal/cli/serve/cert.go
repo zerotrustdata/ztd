@@ -8,8 +8,7 @@
 package serve
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
@@ -21,11 +20,12 @@ import (
 	"time"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 )
 
-// GenerateCSR generates a new ECDSA P-256 keypair and CSR for the given common name.
-func GenerateCSR(commonName string) (string, *ecdsa.PrivateKey, error) {
-	privKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+// GenerateCSR generates a new ML-DSA-65 keypair and CSR for the given common name.
+func GenerateCSR(commonName string) (string, *mldsa.PrivateKey, error) {
+	privKey, err := pqcrypto.GenerateKey()
 	if err != nil {
 		return "", nil, fmt.Errorf("%w: %w", constants.ErrCSRGenerationFailed, err)
 	}
@@ -35,6 +35,7 @@ func GenerateCSR(commonName string) (string, *ecdsa.PrivateKey, error) {
 			CommonName:   commonName,
 			Organization: []string{"ztd"},
 		},
+		SignatureAlgorithm: x509.MLDSA65,
 	}
 
 	csrBytes, err := x509.CreateCertificateRequest(rand.Reader, &template, privKey)

@@ -12,8 +12,7 @@ package eval
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"encoding/hex"
+	"crypto/mldsa"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -32,6 +31,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/marshaler"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/inference"
@@ -50,7 +50,7 @@ import (
 )
 
 type runTribunalMemberSigner struct {
-	keys map[string]ed25519.PrivateKey
+	keys map[string]*mldsa.PrivateKey
 }
 
 func (s *runTribunalMemberSigner) HasKey(appID string) bool {
@@ -63,7 +63,7 @@ func (s *runTribunalMemberSigner) Sign(appID string, payload []byte) ([]byte, er
 	if !ok {
 		return nil, constants.ErrConsensusMemberKeyUnavailable
 	}
-	return ed25519.Sign(key, payload), nil
+	return pqcrypto.Sign(key, payload)
 }
 
 func bindRunTribunalConsensus(t *testing.T, gateway *fixtures.GatewayFixture, identity *fixtures.ClientIdentity) {
@@ -76,16 +76,16 @@ func bindRunTribunalConsensus(t *testing.T, gateway *fixtures.GatewayFixture, id
 	require.NotNil(t, fixtureBinding)
 	require.NoError(t, store.ClearConsensusBinding(ctx, ""))
 
-	signer := &runTribunalMemberSigner{keys: make(map[string]ed25519.PrivateKey, len(tribunal.AllMembers))}
+	signer := &runTribunalMemberSigner{keys: make(map[string]*mldsa.PrivateKey, len(tribunal.AllMembers))}
 	memberAppIDs := make([]string, 0, len(tribunal.AllMembers))
 	for _, member := range tribunal.AllMembers {
 		appID := tribunal.ConsensusMemberAppID(member)
 		memberAppIDs = append(memberAppIDs, appID)
-		publicKey, privateKey, err := ed25519.GenerateKey(nil)
+		privateKey, err := pqcrypto.GenerateKey()
 		require.NoError(t, err)
 		signer.keys[appID] = privateKey
 		require.NoError(t, gatewayService.GetSignerStore().AddTrustedSigner(ctx, models.TrustedSigner{
-			ID: appID, PublicKey: hex.EncodeToString(publicKey), AddedAt: time.Now().UTC(), Enabled: true,
+			ID: appID, PublicKey: pqcrypto.EncodePublicKeyHex(privateKey.PublicKey()), AddedAt: time.Now().UTC(), Enabled: true,
 		}))
 		spiffeID := protocol.NewWorkloadIdentity().AppSPIFFEID(appID)
 		policy, err := json.Marshal(models.AppPolicy{AppID: spiffeID, OwnerUserID: identity.UserID})

@@ -75,15 +75,14 @@ BUILD_TAGS := netgo,osusergo
 
 # FIPS 140-3 build configuration.
 # GOFIPS140 is a BUILD-TIME setting consumed by the go toolchain (not the
-# running binary). Pinning to v1.0.0 links the Go Cryptographic Module
-# (CMVP Cert #5247, CAVP A6650) and enables FIPS 140-3 approved mode by
-# default — the binary enters approved mode on startup and runs its
-# integrity/CAST self-tests at init, with no runtime env var required.
-# v1.26.0 (frozen from Go 1.26, CAVP A8028) is also available in Go 1.26.5
-# but is still Pending Review on the CMVP Modules-In-Process list and must
-# NOT be used for a compliance claim.
-# The FIPS compliance claim is restricted to linux/amd64 (the tested OE).
-GOFIPS140_VERSION := v1.0.0
+# running binary). Pinning to v1.26.0 (frozen from Go 1.26, CAVP A8028) is
+# required by Go 1.27 for FIPS 204 ML-DSA-65 (`crypto/mldsa`) and enables FIPS
+# 140-3 approved mode by default — the binary enters approved mode on startup
+# and runs its integrity/CAST self-tests at init, with no runtime env var
+# required. Note that v1.26.0 is on the CMVP Modules-In-Process list rather
+# than CMVP Cert #5247 (v1.0.0); see docs/reference/fips140-3.md for scope.
+# The FIPS compliance target is linux/amd64 (the tested OE).
+GOFIPS140_VERSION := v1.26.0
 FIPS_GOOS := linux
 FIPS_GOARCH := amd64
 
@@ -299,8 +298,8 @@ help:
 		'  protocol-test             Run Node protocol tests and Go hash-parity vectors' \
 		'  protocol-lint             Typecheck the Node protocol bindings' \
 		'  demos-test                Test the fictional business simulation' \
-		'  vhs                       Record a governed agent demo: make vhs CLIENT=goose PROMPT="..." [THINK=1] [MODEL=tag]' \
-		'  vhs-scenarios             Record the five persona demo scenarios (local only): make vhs-scenarios [ONLY="id ..."]' \
+		'  vhs                       Record a governed Claude Code demo: make vhs SCENARIO=<id> | PROMPT="..." [MODEL=alias]' \
+		'  vhs-scenarios             Record every persona demo scenario (local only): make vhs-scenarios [ONLY="id ..."]' \
 		'  claude-plugin-test        Test, shellcheck, and validate the Claude Code plugin' \
 		'  website-build             Build zerotrustdata.io: homepage, journal, llms-full.txt' \
 		'  website-test              Test the website generator and Worker' \
@@ -759,7 +758,7 @@ build-all: console-embed explorer-embed
 
 # FIPS 140-3 build variant.
 # Produces a linux/amd64 binary linked against the Go Cryptographic Module
-# v1.0.0 (CMVP Cert #5247) with FIPS 140-3 approved mode enabled by default.
+# v1.26.0 (CAVP A8028, CMVP Modules-In-Process) with FIPS 140-3 approved mode enabled by default.
 # GOFIPS140 is set at BUILD TIME ONLY — the resulting binary enters approved
 # mode on startup without any runtime env var. See:
 #   https://go.dev/doc/security/fips140
@@ -983,19 +982,18 @@ console-test:
 demos-test:
 	@python3 -B -m unittest discover -s demos/zero-trust-paper-company/tests -v
 
-# Record `ztd mcp agent run $(CLIENT)` against the paper company with VHS.
-# See scripts/demo-record.sh for prerequisites and outputs (build/demos/).
-# Optional: MODEL=<ollama tag> (default qwen2.5:0.5b), THINK=1 adds a qwen3:0.6b
-# thinking scene. DEMO_THINK_MODEL and DEMO_TRIBUNAL pass through from the
-# environment or the make command line. The script does not pull models.
+# Record a one-shot `ztd mcp agent run claude` session against the paper company
+# with VHS, on the Gateway already running from this repository root. See
+# scripts/demo-record.sh for prerequisites and outputs (build/demos/).
+# Optional: MODEL=<Claude model alias or ID>; TITLE= sets an ad hoc title card.
 .PHONY: vhs
 vhs:
-	@test -n "$(SCENARIO)" -o \( -n "$(CLIENT)" -a -n "$(PROMPT)" \) || { echo 'usage: make vhs CLIENT=goose PROMPT="I am Priya in finance. Which invoice is past due?" [THINK=1] [MODEL=tag] [DEMO_THINK_MODEL=tag] [DEMO_TRIBUNAL=tag]  or  make vhs SCENARIO=<id from demos/vhs-scenarios.json>'; exit 2; }
-	@DEMO_SCENARIO="$(SCENARIO)" DEMO_MODEL="$(MODEL)" DEMO_THINK="$(THINK)" bash scripts/demo-record.sh "$(CLIENT)" "$(PROMPT)"
+	@test -n "$(SCENARIO)" -o -n "$(PROMPT)" || { echo 'usage: make vhs SCENARIO=<id from demos/vhs-scenarios.json>  or  make vhs PROMPT="I am Priya in finance. Which invoice is past due?" [TITLE="..."]  [MODEL=sonnet]'; exit 2; }
+	@DEMO_SCENARIO="$(SCENARIO)" DEMO_MODEL="$(MODEL)" DEMO_TITLE="$(TITLE)" bash scripts/demo-record.sh "$(PROMPT)"
 
 # Record every persona scenario in demos/vhs-scenarios.json, one take each, with
 # an INDEX.md to review (build/demos/scenarios-<time>/). ONLY="id id" picks
-# some. Local only: no CI workflow runs it.
+# some; MODEL= overrides every scenario's model. Local only: no CI workflow runs it.
 .PHONY: vhs-scenarios
 vhs-scenarios:
 	@DEMO_MODEL="$(MODEL)" bash scripts/demo-scenarios.sh $(ONLY)

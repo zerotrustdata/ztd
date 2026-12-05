@@ -8,8 +8,7 @@
 package governance
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
@@ -23,6 +22,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	commonv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/common/v1"
 	"google.golang.org/protobuf/proto"
 )
@@ -69,8 +69,8 @@ func TestCLIApprovalRejectsTamperingWrongUserAndExpiredCertificate(t *testing.T)
 	expiredTemplate.SerialNumber = big.NewInt(2)
 	expiredTemplate.NotBefore = time.Now().Add(-2 * time.Hour)
 	expiredTemplate.NotAfter = time.Now().Add(-time.Hour)
-	key := valid.PrivateKey.(*ecdsa.PrivateKey)
-	expiredDER, err := x509.CreateCertificate(rand.Reader, &expiredTemplate, &expiredTemplate, &key.PublicKey, key)
+	key := valid.PrivateKey.(*mldsa.PrivateKey)
+	expiredDER, err := x509.CreateCertificate(rand.Reader, &expiredTemplate, &expiredTemplate, key.PublicKey(), key)
 	require.NoError(t, err)
 	expiredProof := proto.Clone(proof).(*commonv1.L3Proof)
 	expiredProof.CliCertificateDer = expiredDER
@@ -83,7 +83,7 @@ func TestCLIApprovalRejectsTamperingWrongUserAndExpiredCertificate(t *testing.T)
 func TestCLIApprovalRejectsMismatchedSigningKey(t *testing.T) {
 	t.Parallel()
 	cert := newCLIApprovalTestCertificate(t, time.Now().Add(-time.Hour), time.Now().Add(time.Hour))
-	otherKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	otherKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	cert.PrivateKey = otherKey
 	_, err = SignCLIApproval(strings.Repeat("d", 64), cert)
@@ -92,7 +92,7 @@ func TestCLIApprovalRejectsMismatchedSigningKey(t *testing.T) {
 
 func newCLIApprovalTestCertificate(t *testing.T, notBefore, notAfter time.Time) *tls.Certificate {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	uri, err := url.Parse("spiffe://ztd.local/cli/user-1/session-1")
 	require.NoError(t, err)
@@ -103,7 +103,7 @@ func newCLIApprovalTestCertificate(t *testing.T, notBefore, notAfter time.Time) 
 		URIs:     []*url.URL{uri},
 		KeyUsage: x509.KeyUsageDigitalSignature,
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.PublicKey(), key)
 	require.NoError(t, err)
 	return &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
 }

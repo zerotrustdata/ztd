@@ -10,8 +10,7 @@ package serve
 import (
 	"context"
 	"crypto"
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -30,6 +29,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/certs"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
 	"github.com/zerotrustdata/ztd/internal/services/pubsub"
 	"github.com/zerotrustdata/ztd/internal/testutil"
@@ -44,12 +44,12 @@ const (
 // renewalTestCA issues Operator leaves the way the Gateway's Operator CA does.
 type renewalTestCA struct {
 	cert *x509.Certificate
-	key  *ecdsa.PrivateKey
+	key  *mldsa.PrivateKey
 }
 
 func newRenewalTestCA(t *testing.T) *renewalTestCA {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	tmpl := &x509.Certificate{
 		SerialNumber:          big.NewInt(1),
@@ -59,8 +59,9 @@ func newRenewalTestCA(t *testing.T) *renewalTestCA {
 		IsCA:                  true,
 		BasicConstraintsValid: true,
 		KeyUsage:              x509.KeyUsageCertSign,
+		SignatureAlgorithm:    x509.MLDSA65,
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.PublicKey(), key)
 	require.NoError(t, err)
 	cert, err := x509.ParseCertificate(der)
 	require.NoError(t, err)
@@ -75,13 +76,14 @@ func (ca *renewalTestCA) issue(t *testing.T, pub crypto.PublicKey, spiffeID stri
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 62))
 	require.NoError(t, err)
 	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{
-		SerialNumber: serial,
-		Subject:      pkix.Name{CommonName: "ztdo"},
-		URIs:         []*url.URL{uri},
-		NotBefore:    notBefore,
-		NotAfter:     notAfter,
-		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		SerialNumber:       serial,
+		Subject:            pkix.Name{CommonName: "ztdo"},
+		URIs:               []*url.URL{uri},
+		NotBefore:          notBefore,
+		NotAfter:           notAfter,
+		KeyUsage:           x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:        []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		SignatureAlgorithm: x509.MLDSA65,
 	}, ca.cert, pub, ca.key)
 	require.NoError(t, err)
 	return der
@@ -90,9 +92,9 @@ func (ca *renewalTestCA) issue(t *testing.T, pub crypto.PublicKey, spiffeID stri
 // identity is a held Operator identity: the leaf followed by its issuer.
 func (ca *renewalTestCA) identity(t *testing.T, notBefore, notAfter time.Time) tls.Certificate {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	der := ca.issue(t, &key.PublicKey, renewerSPIFFEID, notBefore, notAfter)
+	der := ca.issue(t, key.PublicKey(), renewerSPIFFEID, notBefore, notAfter)
 	leaf, err := x509.ParseCertificate(der)
 	require.NoError(t, err)
 	return tls.Certificate{Certificate: [][]byte{der, ca.cert.Raw}, PrivateKey: key, Leaf: leaf}

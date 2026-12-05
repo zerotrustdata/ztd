@@ -53,7 +53,7 @@ type failingWorkspaceWriter struct {
 	steps *[]residencyStep
 }
 
-func (w *failingWorkspaceWriter) WriteWorkspaceFile(context.Context, Target, string, string, string, string, string) error {
+func (w *failingWorkspaceWriter) WriteWorkspaceFile(context.Context, Target, string, string, string, string, []byte) error {
 	*w.steps = append(*w.steps, residencyStep{kind: "write"})
 	return errors.New("test: workspace unavailable")
 }

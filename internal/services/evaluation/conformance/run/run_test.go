@@ -25,6 +25,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/conformance/canary"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/conformance/cases"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/conformance/oracle/oracletest"
@@ -85,8 +86,8 @@ func newHarness(t *testing.T) *harness {
 		files, err := fs.NewRuntimeFileService(dir, nil)
 		require.NoError(t, err)
 		require.NoError(t, files.MkdirAll(context.Background(), constants.PkiDirname, constants.PermDirPrivate))
-		export := fmt.Sprintf(`{"key_id":%q,"public_key":%q,"algorithm":"ed25519"}`,
-			signer.KeyID, hex.EncodeToString(signer.Pub))
+		export := fmt.Sprintf(`{"key_id":%q,"public_key":%q,"algorithm":%q}`,
+			signer.KeyID, pqcrypto.EncodePublicKeyHex(signer.Pub), pqcrypto.AlgorithmName)
 		require.NoError(t, files.WriteFile(context.Background(), actuatorExportPath(), []byte(export), constants.PermFilePrivate))
 		h.heads[ex] = "genesis-" + string(ex)
 		root := Root{
@@ -320,7 +321,7 @@ func actuatorExportPath() string {
 // writeActuatorExport replaces the actuator export of ex's runtime with one that names signer's key.
 func writeActuatorExport(t *testing.T, h *harness, ex cases.Executor, signer oracletest.Signer) {
 	t.Helper()
-	export := fmt.Sprintf(`{"key_id":%q,"public_key":%q,"algorithm":"ed25519"}`, signer.KeyID, hex.EncodeToString(signer.Pub))
+	export := fmt.Sprintf(`{"key_id":%q,"public_key":%q,"algorithm":%q}`, signer.KeyID, pqcrypto.EncodePublicKeyHex(signer.Pub), pqcrypto.AlgorithmName)
 	require.NoError(t, h.roots[ex].Files.WriteFile(context.Background(), actuatorExportPath(), []byte(export), constants.PermFilePrivate))
 }
 

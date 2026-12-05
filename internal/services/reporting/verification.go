@@ -9,7 +9,7 @@ package reporting
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -19,6 +19,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
 	"github.com/zerotrustdata/ztd/internal/services/storage"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
@@ -134,13 +135,13 @@ func reportVerification(ctx context.Context, outDir string, eventsStore *storage
 				addRow("commitment_hash_recompute", "commitment_ledger", c.Hash, verifyResultFail, "stored commitment does not match its canonical attestation hash")
 				allHashesOK = false
 			}
-			var publicKey ed25519.PublicKey
+			var publicKey *mldsa.PublicKey
 			keyErr := constants.ErrTrustedSignerKeyNotFound
 			if auditorTrust != nil {
 				publicKey, keyErr = auditorTrust.GetTrustedSignerPublicKey(ctx, attestation.AuditorKeyId)
 			}
 			signature, signatureErr := hex.DecodeString(attestation.Signature)
-			if keyErr != nil || signatureErr != nil || len(publicKey) != ed25519.PublicKeySize || !ed25519.Verify(publicKey, canonical, signature) {
+			if keyErr != nil || signatureErr != nil || !pqcrypto.Verify(publicKey, canonical, signature) {
 				addRow("commitment_signature", "commitment_ledger", c.Hash, verifyResultFail, "Auditor signature verification failed against pinned trust")
 				allSignaturesOK = false
 			}

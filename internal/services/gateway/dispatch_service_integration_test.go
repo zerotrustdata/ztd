@@ -12,14 +12,11 @@ package gateway
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/ed25519"
-	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/hex"
 	"encoding/json"
 	"math/big"
 	"net/http"
@@ -41,6 +38,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/marshaler"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/execution"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	govsvc "github.com/zerotrustdata/ztd/internal/services/governance"
@@ -112,16 +110,17 @@ func seedCLISessionForDispatch(t *testing.T, infra *TestInfrastructure, userID s
 	cliURI, err := wid.CLISPIFFEURL(userID, cliSessionID)
 	require.NoError(t, err)
 
-	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	tmpl := x509.Certificate{
-		SerialNumber: big.NewInt(42),
-		Subject:      pkix.Name{CommonName: "test-cli-dispatch"},
-		NotBefore:    time.Now().Add(-time.Minute),
-		NotAfter:     time.Now().Add(time.Hour),
-		URIs:         []*url.URL{cliURI},
+		SerialNumber:       big.NewInt(42),
+		Subject:            pkix.Name{CommonName: "test-cli-dispatch"},
+		NotBefore:          time.Now().Add(-time.Minute),
+		NotAfter:           time.Now().Add(time.Hour),
+		URIs:               []*url.URL{cliURI},
+		SignatureAlgorithm: x509.MLDSA65,
 	}
-	certDER, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &priv.PublicKey, priv)
+	certDER, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, priv.PublicKey(), priv)
 	require.NoError(t, err)
 	cert, err = x509.ParseCertificate(certDER)
 	require.NoError(t, err)
@@ -145,10 +144,11 @@ func TestDispatchController_HandleDispatch_RoundTrip(t *testing.T) {
 
 	// The simulated operator's Actuator key is bound on its document, so the
 	// final receipt it signs verifies against the operator's bound key.
-	actuatorPub, actuatorPriv, err := ed25519.GenerateKey(nil)
+	actuatorPriv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	actuatorKeyID := hex.EncodeToString(actuatorPub)
-	bindOperatorActuatorKey(t, infra, operatorID, actuatorKeyID)
+	actuatorPub := actuatorPriv.PublicKey()
+	actuatorKeyID := pqcrypto.KeyID(actuatorPub)
+	bindOperatorActuatorKey(t, infra, operatorID, actuatorPub)
 
 	// Register a simulated operator on the cmd channel. The operator
 	// unmarshals the command, asserts the envelope carries the gateway's
@@ -255,12 +255,13 @@ func TestDispatchService_ShutdownPublishesReceiptThenAcknowledgementBeforeCancel
 	remoteCfg.OperatorID = operatorID
 	remoteCfg.OperatorSessionId = sessionID
 	remoteCfg.HeartbeatInterval = 0
-	publicKey, privateKey, err := ed25519.GenerateKey(nil)
+	privateKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	keyID := hex.EncodeToString(publicKey)
-	require.NoError(t, infra.SignerStore.AddTrustedSigner(t.Context(), models.TrustedSigner{ID: keyID, PublicKey: keyID, AddedAt: time.Now().UTC(), Enabled: true}))
+	publicKey := privateKey.PublicKey()
+	keyID := pqcrypto.KeyID(publicKey)
+	require.NoError(t, infra.SignerStore.AddTrustedSigner(t.Context(), models.TrustedSigner{ID: keyID, PublicKey: pqcrypto.EncodePublicKeyHex(publicKey), AddedAt: time.Now().UTC(), Enabled: true}))
 	// The final receipt is accepted only under the Operator's bound Actuator key.
-	bindOperatorActuatorKey(t, infra, operatorID, keyID)
+	bindOperatorActuatorKey(t, infra, operatorID, publicKey)
 	client := pubsub.NewInProcessPubSubClient(infra.Pubsub, infra.Logger)
 	scrubbingSvc, err := scrubbing.NewScrubbingService(context.Background(), scrubbing.DefaultConfig(), infra.Logger, storagetest.NewTestTokenStore())
 	require.NoError(t, err)
@@ -549,9 +550,9 @@ func seedInferenceOperator(t *testing.T, infra *TestInfrastructure, userID, oper
 	require.NoError(t, infra.OperatorSessionSvc.PersistOperatorSession(t.Context(), sessionID, userID, op.OrganizationId, operatorID, "mTLS"))
 }
 
-// bindOperatorActuatorKey binds keyID as the Actuator key on the seeded
+// bindOperatorActuatorKey binds pub as the Actuator key on the seeded
 // OperatorDocument, as enrollment does (INV-GW-GOV-06).
-func bindOperatorActuatorKey(t *testing.T, infra *TestInfrastructure, operatorID, keyID string) {
+func bindOperatorActuatorKey(t *testing.T, infra *TestInfrastructure, operatorID string, pub *mldsa.PublicKey) {
 	t.Helper()
 	collection := marshaler.CollectionName(constants.CollectionOperators)
 	doc, err := infra.DocStore.DocGet(t.Context(), collection, operatorID)
@@ -559,8 +560,8 @@ func bindOperatorActuatorKey(t *testing.T, infra *TestInfrastructure, operatorID
 	require.NotNil(t, doc, "seed the Operator before binding its Actuator key")
 	op, err := models.OperatorDocumentFromStore(doc)
 	require.NoError(t, err)
-	op.ActuatorPublicKey = keyID
-	op.ActuatorKeyId = keyID
+	op.ActuatorPublicKey = pqcrypto.EncodePublicKeyHex(pub)
+	op.ActuatorKeyId = pqcrypto.KeyID(pub)
 	body, err := models.MarshalOperatorDocument(op)
 	require.NoError(t, err)
 	require.NoError(t, infra.DocStore.DocSet(t.Context(), collection, operatorID, body))
@@ -578,12 +579,12 @@ func (s *boundaryTamperingResultsService) PublishInferenceCompletion(ctx context
 	return s.PubSubResultsService.PublishInferenceCompletion(ctx, envelope, tampered)
 }
 
-func startInferenceOperator(t *testing.T, infra *TestInfrastructure, stateRoots govsvc.StateRootProvider, operatorID, sessionID string) (*boundaryInferenceBackend, string) {
+func startInferenceOperator(t *testing.T, infra *TestInfrastructure, stateRoots govsvc.StateRootProvider, operatorID, sessionID string) (*boundaryInferenceBackend, *mldsa.PublicKey) {
 	t.Helper()
 	return startInferenceOperatorWithResultTampering(t, infra, stateRoots, operatorID, sessionID, false)
 }
 
-func startInferenceOperatorWithResultTampering(t *testing.T, infra *TestInfrastructure, stateRoots govsvc.StateRootProvider, operatorID, sessionID string, tamperResult bool) (*boundaryInferenceBackend, string) {
+func startInferenceOperatorWithResultTampering(t *testing.T, infra *TestInfrastructure, stateRoots govsvc.StateRootProvider, operatorID, sessionID string, tamperResult bool) (*boundaryInferenceBackend, *mldsa.PublicKey) {
 	t.Helper()
 	remoteCfg := *infra.Cfg
 	remoteCfg.OperatorID = operatorID
@@ -598,10 +599,11 @@ func startInferenceOperatorWithResultTampering(t *testing.T, infra *TestInfrastr
 	inferenceHandler, err := inference.NewInferenceExecutionHandler(backend, &remoteCfg, scrubbingSvc, infra.Logger)
 	require.NoError(t, err)
 
-	pubKey, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	keyID := hex.EncodeToString(pubKey)
-	bindOperatorActuatorKey(t, infra, operatorID, keyID)
+	pubKey := privKey.PublicKey()
+	keyID := pqcrypto.KeyID(pubKey)
+	bindOperatorActuatorKey(t, infra, operatorID, pubKey)
 
 	client := pubsub.NewInProcessPubSubClient(infra.Pubsub, infra.Logger)
 	resultsSvc, err := pubsub.NewPubSubResultsService(&remoteCfg, infra.Logger, client, scrubbingSvc)
@@ -649,15 +651,15 @@ func startInferenceOperatorWithResultTampering(t *testing.T, infra *TestInfrastr
 		defer infra.Pubsub.handlersMu.RUnlock()
 		return len(infra.Pubsub.handlers[cmdChannel]) == 1
 	}, time.Second, 10*time.Millisecond)
-	return backend, keyID
+	return backend, pubKey
 }
 
-func startFileEditOperator(t *testing.T, infra *TestInfrastructure, operatorID, sessionID, workDir string) ed25519.PublicKey {
+func startFileEditOperator(t *testing.T, infra *TestInfrastructure, operatorID, sessionID, workDir string) *mldsa.PublicKey {
 	t.Helper()
 	return startFileEditOperatorWithNotary(t, infra, operatorID, sessionID, workDir, nil)
 }
 
-func startFileEditOperatorWithNotary(t *testing.T, infra *TestInfrastructure, operatorID, sessionID, workDir string, notary govsvc.L3Notary) ed25519.PublicKey {
+func startFileEditOperatorWithNotary(t *testing.T, infra *TestInfrastructure, operatorID, sessionID, workDir string, notary govsvc.L3Notary) *mldsa.PublicKey {
 	t.Helper()
 	return startFileEditOperatorWithGovernance(t, infra, operatorID, sessionID, workDir, notary, nil)
 }
@@ -667,7 +669,7 @@ func startFileEditOperatorWithNotary(t *testing.T, infra *TestInfrastructure, op
 // given consensus policy store. The Operator reads its posture per envelope; a
 // nil policy store leaves L2 unverifiable, which only suits postures that do not
 // enforce L2.
-func startFileEditOperatorWithGovernance(t *testing.T, infra *TestInfrastructure, operatorID, sessionID, workDir string, notary govsvc.L3Notary, policies govsvc.L2ConsensusPolicyStore) ed25519.PublicKey {
+func startFileEditOperatorWithGovernance(t *testing.T, infra *TestInfrastructure, operatorID, sessionID, workDir string, notary govsvc.L3Notary, policies govsvc.L2ConsensusPolicyStore) *mldsa.PublicKey {
 	t.Helper()
 	remoteCfg := *infra.Cfg
 	remoteCfg.OperatorID = operatorID
@@ -675,10 +677,11 @@ func startFileEditOperatorWithGovernance(t *testing.T, infra *TestInfrastructure
 	remoteCfg.WorkDir = workDir
 	remoteCfg.HeartbeatInterval = 0
 
-	pubKey, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	keyID := hex.EncodeToString(pubKey)
-	bindOperatorActuatorKey(t, infra, operatorID, keyID)
+	pubKey := privKey.PublicKey()
+	keyID := pqcrypto.KeyID(pubKey)
+	bindOperatorActuatorKey(t, infra, operatorID, pubKey)
 
 	client := pubsub.NewInProcessPubSubClient(infra.Pubsub, infra.Logger)
 	scrubbingSvc, err := scrubbing.NewScrubbingService(context.Background(), scrubbing.DefaultConfig(), infra.Logger, storagetest.NewTestTokenStore())

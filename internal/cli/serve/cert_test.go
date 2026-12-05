@@ -8,8 +8,7 @@
 package serve
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -21,6 +20,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 )
 
 // testLogger returns a silent logger suitable for unit tests.
@@ -31,7 +32,7 @@ func testLogger() *slog.Logger {
 // generateTestCertPEM returns PEM-encoded certificate bytes for testing.
 func generateTestCertPEM(t *testing.T, notBefore, notAfter time.Time) []byte {
 	t.Helper()
-	privKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 
 	template := x509.Certificate{
@@ -42,9 +43,10 @@ func generateTestCertPEM(t *testing.T, notBefore, notAfter time.Time) []byte {
 		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
 		BasicConstraintsValid: true,
 		IsCA:                  true,
+		SignatureAlgorithm:    x509.MLDSA65,
 	}
 
-	derBytes, err := x509.CreateCertificate(rand.Reader, &template, &template, &privKey.PublicKey, privKey)
+	derBytes, err := x509.CreateCertificate(rand.Reader, &template, &template, privKey.PublicKey(), privKey)
 	require.NoError(t, err)
 
 	return pem.EncodeToMemory(&pem.Block{
@@ -73,9 +75,10 @@ func TestGenerateCSR(t *testing.T) {
 		assert.Equal(t, "test-operator", csr.Subject.CommonName)
 		assert.Equal(t, []string{"ztd"}, csr.Subject.Organization)
 
-		ecPub, ok := privKey.Public().(*ecdsa.PublicKey)
+		mldsaPub, ok := privKey.Public().(*mldsa.PublicKey)
 		require.True(t, ok)
-		assert.Equal(t, elliptic.P256(), ecPub.Curve)
+		assert.Equal(t, pqcrypto.Parameters(), mldsaPub.Parameters())
+		assert.Equal(t, x509.MLDSA65, csr.SignatureAlgorithm)
 		assert.NotEqual(t, x509.Ed25519, csr.PublicKeyAlgorithm,
 			"CSR must not use Ed25519 (excluded from Go FIPS TLS mode)")
 	})
@@ -112,11 +115,10 @@ func TestGenerateCSR(t *testing.T) {
 func TestLogCertBundle(t *testing.T) {
 	certPEM := generateTestCertPEM(t, time.Now(), time.Now().Add(365*24*time.Hour))
 
-	privKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	keyDER, err := x509.MarshalECPrivateKey(privKey)
+	keyPEM, err := pqcrypto.MarshalPrivateKeyPEM(privKey)
 	require.NoError(t, err)
-	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
 
 	tests := []struct {
 		name    string

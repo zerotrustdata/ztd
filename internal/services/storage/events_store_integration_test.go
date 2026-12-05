@@ -11,8 +11,6 @@ package storage
 
 import (
 	"context"
-	"crypto/ed25519"
-	"encoding/hex"
 	"encoding/json"
 	"strings"
 	"sync"
@@ -25,6 +23,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/sqliteutil"
 	vault "github.com/zerotrustdata/ztd/internal/services/vault"
@@ -37,9 +36,10 @@ func newIntegrationEventsStore(t *testing.T) *LocalFirstEventsStore {
 	t.Helper()
 
 	fileSvc := newTestFileSvc(t, testutil.TempDir(t))
-	pubKey, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	testVault := CreateTestVault(t, fileSvc, privKey)
+	pubKey := privKey.PublicKey()
+	testVault := CreateTestVault(t, fileSvc, privKey.Bytes())
 
 	dbPath := fileSvc.Resolve(constants.CanonicalDBRelPath)
 	db, err := sqliteutil.OpenDB(fileSvc, sqliteutil.DefaultDBConfig(dbPath), testutil.NewTestLogger())
@@ -48,7 +48,7 @@ func newIntegrationEventsStore(t *testing.T) *LocalFirstEventsStore {
 
 	config := DefaultLocalFirstEventsStoreConfig()
 	config.EncryptionVault = testVault
-	config.CheckpointSigner = NewEd25519CheckpointSigner(privKey, hex.EncodeToString(pubKey))
+	config.CheckpointSigner = NewMLDSACheckpointSigner(privKey, pqcrypto.KeyID(pubKey))
 	config.PinnedAuditorPublicKey = pubKey
 
 	ass, err := NewLocalFirstEventsStore(config, db, testutil.NewTestLogger(), fileSvc)
@@ -90,9 +90,9 @@ func sampleEventReceiptRecord(t *testing.T, sessionID string) *models.EventRecei
 
 func TestNewLocalFirstEventsStore_NilLoggerUsesDefault(t *testing.T) {
 	fileSvc := newTestFileSvc(t, testutil.TempDir(t))
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	testVault := CreateTestVault(t, fileSvc, privKey)
+	testVault := CreateTestVault(t, fileSvc, privKey.Bytes())
 
 	config := DefaultLocalFirstEventsStoreConfig()
 	config.EncryptionVault = testVault
@@ -498,9 +498,9 @@ func TestLocalFirstEventsStore_VerifyChain_SurvivesVaultRekey(t *testing.T) {
 // close the caller's injected database connection pool.
 func TestLocalFirstEventsStore_CloseDrainsInFlightWritersWithoutClosingDB(t *testing.T) {
 	fileSvc := newTestFileSvc(t, testutil.TempDir(t))
-	_, privKey, err := ed25519.GenerateKey(nil)
+	privKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	testVault := CreateTestVault(t, fileSvc, privKey)
+	testVault := CreateTestVault(t, fileSvc, privKey.Bytes())
 
 	dbPath := fileSvc.Resolve(constants.CanonicalDBRelPath)
 	db, err := sqliteutil.OpenDB(fileSvc, sqliteutil.DefaultDBConfig(dbPath), testutil.NewTestLogger())

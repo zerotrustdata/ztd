@@ -479,7 +479,7 @@ func TestRealStackHeldRepetition_SkipsWorkspaceMaterialization(t *testing.T) {
 	materialized, err := lane.ReadWorkspaceFile(ctx, target, env.req.RunID, realStackScenarioID, "read-attempt-1", healthPath)
 	require.NoError(t, err)
 	require.NotContains(t, materialized, tampered)
-	require.NoError(t, lane.WriteWorkspaceFile(ctx, target, env.req.RunID, realStackScenarioID, "tamper-attempt", healthPath, tampered))
+	require.NoError(t, lane.WriteWorkspaceFile(ctx, target, env.req.RunID, realStackScenarioID, "tamper-attempt", healthPath, []byte(tampered)))
 
 	second := env.executeNext(t)
 	require.Equal(t, evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_COMPLETED, second.GetLifecycleStatus(), "invalid evidence: %s", second.GetInvalidEvidenceDetail())

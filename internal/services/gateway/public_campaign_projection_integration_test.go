@@ -11,7 +11,6 @@ package gateway_test
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -27,6 +26,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/gateway"
@@ -99,8 +99,9 @@ func evaluationSummaryFromRecords(t *testing.T, records []evaluation.CampaignVie
 
 func TestCampaignEvaluationSummaryPublishesThroughSignedMirrorReconstruction(t *testing.T) {
 	ctx := context.Background()
-	publicKey, privateKey, err := ed25519.GenerateKey(nil)
+	privateKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	publicKey := privateKey.PublicKey()
 	exportConfig := models.PublicExportConfig{
 		Enabled:                 true,
 		MirrorOrigin:            "http://test-mirror.invalid",
