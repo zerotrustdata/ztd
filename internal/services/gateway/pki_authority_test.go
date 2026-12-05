@@ -350,7 +350,7 @@ func TestPKIAuthority_ChainValidity(t *testing.T) {
 
 		assert.Equal(t, hubCert.Subject.CommonName, serviceCert.Issuer.CommonName)
 		assert.False(t, serviceCert.IsCA)
-		assert.Equal(t, x509.KeyUsageDigitalSignature|x509.KeyUsageKeyEncipherment, serviceCert.KeyUsage)
+		assert.Equal(t, x509.KeyUsageDigitalSignature, serviceCert.KeyUsage)
 	})
 }
 

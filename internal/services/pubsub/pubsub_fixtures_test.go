@@ -29,6 +29,7 @@ import (
 // signL2Vote creates an L2Vote with a signature derived from the Decision field,
 // preventing decision/signature mismatch bugs where the signed string and the
 // Decision field diverge.
+//
 //nolint:unparam // helper accepts decision explicitly to mirror governance.L2VotePayload
 func signL2Vote(privKey *mldsa.PrivateKey, keyID, hash string, decision bool) *commonv1.L2Vote {
 	sig, err := pqcrypto.SignHex(privKey, governance.L2VotePayload(hash, decision))
