@@ -111,7 +111,7 @@ Every MCP tool call undergoes strict 5-layer verification prior to invocation:
 │ L2 Consensus Deliberation                              │
 │ • Under consensus/notary, state-changing calls only    │
 │   (governance.L2Enforced): calls L2ConsensusDeliberator│
-│ • Gathers K-of-N Ed25519 signatures over tx_hash       │
+│ • Gathers K-of-N ML-DSA-65 signatures over tx_hash     │
 └────────────────────────┬───────────────────────────────┘
                          │ PASS
                          ▼

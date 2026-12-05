@@ -82,7 +82,7 @@ message GovernanceMetadata {
 - `consensus_set_id` (`string`): Unique identifier of the deliberating consensus set.
 - `votes` (`repeated L2Vote`): Collection of member votes, where each vote contains:
   - `signer_key_id` (`string`): Identifier of the consensus member. It matches the trusted signer ID in the Operator SignerStore.
-  - `consensus_signature` (`string`): Hex-encoded Ed25519 signature over `<transaction_hash>|<decision>`.
+  - `consensus_signature` (`string`): Hex-encoded ML-DSA-65 signature over `<transaction_hash>|<decision>`.
   - `decision` (`bool`): Member evaluation verdict (`true` = approve, `false` = reject).
 - Field numbers 3 and 4 are reserved, along with the names `deliberation` and `parent_transaction_hash`, so they are never reused.
 
@@ -93,7 +93,7 @@ message GovernanceMetadata {
   - `signature` (`string`): WebAuthn signature over challenge.
   - `credential_id` (`string`): Enrolled WebAuthn credential identifier.
   - `mtls_cert_fingerprint` (`string`): SHA-256 fingerprint of the caller's mTLS leaf certificate (CLI proofs).
-  - `cli_signature` (`string`): Hex-encoded ECDSA P-256 signature over the SHA-256 digest of `ztd:l3:cli:v1|` followed by `transaction_hash` (CLI proofs).
+  - `cli_signature` (`string`): Hex-encoded ML-DSA-65 signature over the SHA-256 digest of `ztd:l3:cli:v1|` followed by `transaction_hash` (CLI proofs).
   - `cli_certificate_der` (`bytes`): DER-encoded enrolled CLI leaf certificate. It is not a trust chain.
   - `passkey_context` and `cli_intermediates_der`: Gateway-sourced verification context and untrusted chain-building hints. The Operator trusts only its pinned CA pool.
 - `denied` (`bool`): The human declined the suspended transaction. L4 rejects a denied envelope in every posture.
@@ -174,7 +174,7 @@ Every mutation must pass through five sequential, non-bypassable layers before e
                                    ▼
 ┌─────────────────────────────────────────────────────────────────────┐
 │ Layer 2: Consensus Deliberation (Consensus Set / Operator)          │
-│ • K-of-N Ed25519 quorum signature verification over tx_hash         │
+│ • K-of-N ML-DSA-65 quorum signature verification over tx_hash       │
 │ • Signer key authentication against Operator SignerStore            │
 │ • Quorum policy satisfaction (Enforced: consensus, notary)          │
 └──────────────────────────────────┬──────────────────────────────────┘
@@ -183,7 +183,7 @@ Every mutation must pass through five sequential, non-bypassable layers before e
 ┌─────────────────────────────────────────────────────────────────────┐
 │ Layer 3: Notary Authorization (Human-in-the-Loop)                   │
 │ • WebAuthn / FIDO2 cryptographic assertion challenge = tx_hash      │
-│ • mTLS client certificate fingerprint + ECDSA P-256 CLI signature   │
+│ • mTLS client certificate fingerprint + ML-DSA-65 CLI signature     │
 │ • Suspended transaction approval lifecycle (Enforced: ratify, notary│
 └──────────────────────────────────┬──────────────────────────────────┘
                                    │ PASS
@@ -221,14 +221,14 @@ Every mutation must pass through five sequential, non-bypassable layers before e
 
 #### L2 Consensus: Bound Consensus Provider Deliberation
 - Under `consensus` and `notary` postures, the L2 gate applies only to state-change actions: a non-bootstrap action that the action registry classifies as changing state for its target (`governance.L2Enforced`). Inference, observations, typed provider reads, and registered read-only MCP targets get no vote round. Bootstrap actions (platform enrollment) are exempt.
-- The bound consensus provider produces the votes. Provider `application` posts the envelope to an enrolled application's HTTPS protobuf endpoint; the response must return the envelope with its L2 votes populated. Provider `tribunal` runs a governed INFERENCE call for each Tribunal member, and the Gateway signs that member's decision with the member's Ed25519 key.
-- Each `L2Vote` carries an Ed25519 signature over `<transaction_hash>|<decision>`. See [Consensus Architecture](../../docs/architecture/consensus.md).
+- The bound consensus provider produces the votes. Provider `application` posts the envelope to an enrolled application's HTTPS protobuf endpoint; the response must return the envelope with its L2 votes populated. Provider `tribunal` runs a governed INFERENCE call for each Tribunal member, and the Gateway signs that member's decision with the member's ML-DSA-65 key.
+- Each `L2Vote` carries an ML-DSA-65 signature over `<transaction_hash>|<decision>`. See [Consensus Architecture](../../docs/architecture/consensus.md).
 - Operator L4 Warden verifies that at least $K$ distinct, valid signatures from trusted keys in the `SignerStore` are present.
 
 #### L3 Notary: Hardware-Bound Human Presence
 - Under `ratify` and `notary` postures, enforces cryptographic proof that an authorized human explicitly sanctioned the mutation.
 - **Web Sessions**: FIDO2/WebAuthn assertion where `challenge == transaction_hash`.
-- **CLI Sessions**: Verification of caller's mTLS certificate SHA-256 fingerprint (`mtls_cert_fingerprint`) combined with an ECDSA P-256 signature over the domain-separated `transaction_hash` digest (`cli_signature`).
+- **CLI Sessions**: Verification of caller's mTLS certificate SHA-256 fingerprint (`mtls_cert_fingerprint`) combined with an ML-DSA-65 signature over the domain-separated `transaction_hash` digest (`cli_signature`).
 - **Suspension Lifecycle**: Inbound mutations lacking L3 proof are held in `SuspendedTransactionStore` with a 2-minute TTL. The Gateway returns an approval directive with a direct URL. Human authorization completes the transaction out-of-band and triggers an `approval.completed` SSE event scoped to the submitter session.
 
 #### L4 Warden: Pre-Dispatch Verification
@@ -279,7 +279,7 @@ Each receipt stage is stored as a `ztd.v1.operator.receipt.recorded` row on the 
 | `state_root_after` | `string` | State Merkle root immediately after execution. |
 | `executed_at_unix_ms` | `int64` | Millisecond Unix timestamp of completion. |
 | `signer_key_id` | `string` | Public key ID of the signing Operator Actuator. |
-| `signature` | `string` | Hex-encoded Ed25519 signature over canonical receipt bytes. |
+| `signature` | `string` | Hex-encoded ML-DSA-65 signature over canonical receipt bytes. |
 | `l2_status` | `L2Status` (enum) | `L2_STATUS_NOT_REQUIRED`, `L2_STATUS_REQUIRED_VALID`, `L2_STATUS_REQUIRED_FAILED`. |
 | `l3_status` | `L3Status` (enum) | `L3_STATUS_NOT_REQUIRED`, `L3_STATUS_REQUIRED_VALID`, `L3_STATUS_REQUIRED_FAILED`. |
 | `deterministic_stage_evidence`| `repeated DeterministicStageEvidence` | Ordered stage proofs emitted by L1, L2, L3, and L4. |
@@ -311,7 +311,7 @@ The receipt signature is generated over a canonical JSON serialization of the re
 }
 ```
 
-The Actuator signs these canonical bytes using its private Ed25519 key, ensuring full cryptographic binding over the lifecycle evidence and state transitions. The `event_type`, `action_type`, `deterministic_stage_evidence_hash`, `failure_code`, and `rejection_code` fields are omitted when empty or zero. The `status`, `l2_status`, and `l3_status` fields are always present as enum numbers.
+The Actuator signs these canonical bytes using its private ML-DSA-65 key, ensuring full cryptographic binding over the lifecycle evidence and state transitions. The `event_type`, `action_type`, `deterministic_stage_evidence_hash`, `failure_code`, and `rejection_code` fields are omitted when empty or zero. The `status`, `l2_status`, and `l3_status` fields are always present as enum numbers.
 
 ### 5.3 Cryptographic Commitment Ledger
 

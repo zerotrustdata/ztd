@@ -51,8 +51,12 @@ function optional(check: (value: unknown) => boolean): (value: unknown) => boole
   return (value) => value === undefined || check(value);
 }
 
+function publicKeyHex(value: unknown): value is string {
+  return string(value) && /^[0-9a-f]{3904}$/.test(value);
+}
+
 function signature(value: unknown): value is string {
-  return string(value) && /^[0-9a-f]{128}$/.test(value);
+  return string(value) && /^[0-9a-f]{6618}$/.test(value);
 }
 
 function snapshot(value: unknown): value is PublicSnapshot {
@@ -113,7 +117,7 @@ function pointer(value: unknown): value is PublicPointer {
     && typeof candidate.active === 'boolean'
     && string(candidate.generated_at)
     && optional(digest)(candidate.signing_key_id)
-    && optional(digest)(candidate.signing_public_key)
+    && optional(publicKeyHex)(candidate.signing_public_key)
     && optional(signature)(candidate.signature);
 }
 

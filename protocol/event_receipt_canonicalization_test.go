@@ -8,7 +8,6 @@
 package protocol_test
 
 import (
-	"crypto/ed25519"
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
@@ -19,6 +18,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
@@ -63,11 +63,9 @@ func TestEventReceiptCanonicalizationMatchesCrossLanguageVector(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, vector.CanonicalUTF8, string(canonical))
 
-	publicKey, err := hex.DecodeString(vector.PublicKeyHex)
+	publicKey, err := pqcrypto.ParsePublicKeyHex(vector.PublicKeyHex)
 	require.NoError(t, err)
-	signature, err := hex.DecodeString(receipt.Signature)
-	require.NoError(t, err)
-	assert.True(t, ed25519.Verify(publicKey, canonical, signature))
+	assert.True(t, pqcrypto.VerifyHex(publicKey, canonical, receipt.Signature))
 }
 
 func TestEventReceiptStageEvidenceCanonicalizationMatchesCrossLanguageVector(t *testing.T) {
@@ -80,18 +78,16 @@ func TestEventReceiptStageEvidenceCanonicalizationMatchesCrossLanguageVector(t *
 	canonical, err := governance.CanonicalizeEventReceipt(receipt)
 	require.NoError(t, err)
 	assert.Equal(t, vector.CanonicalUTF8, string(canonical))
-	publicKey, err := hex.DecodeString(vector.PublicKeyHex)
+	publicKey, err := pqcrypto.ParsePublicKeyHex(vector.PublicKeyHex)
 	require.NoError(t, err)
-	signature, err := hex.DecodeString(receipt.Signature)
-	require.NoError(t, err)
-	assert.True(t, ed25519.Verify(publicKey, canonical, signature))
+	assert.True(t, pqcrypto.VerifyHex(publicKey, canonical, receipt.Signature))
 
 	t.Run("stage order", func(t *testing.T) {
 		tampered := proto.Clone(receipt).(*operatorv1.EventReceipt)
 		tampered.DeterministicStageEvidence[0], tampered.DeterministicStageEvidence[1] = tampered.DeterministicStageEvidence[1], tampered.DeterministicStageEvidence[0]
 		payload, canonicalErr := governance.CanonicalizeEventReceipt(tampered)
 		require.NoError(t, canonicalErr)
-		assert.False(t, ed25519.Verify(publicKey, payload, signature))
+		assert.False(t, pqcrypto.VerifyHex(publicKey, payload, receipt.Signature))
 	})
 
 	t.Run("stage field", func(t *testing.T) {
@@ -99,7 +95,7 @@ func TestEventReceiptStageEvidenceCanonicalizationMatchesCrossLanguageVector(t *
 		tampered.DeterministicStageEvidence[0].DoctrineBundleHash = "sha256:tampered"
 		payload, canonicalErr := governance.CanonicalizeEventReceipt(tampered)
 		require.NoError(t, canonicalErr)
-		assert.False(t, ed25519.Verify(publicKey, payload, signature))
+		assert.False(t, pqcrypto.VerifyHex(publicKey, payload, receipt.Signature))
 	})
 }
 
@@ -116,18 +112,16 @@ func TestEventReceiptFailureCodeCanonicalizationMatchesCrossLanguageVector(t *te
 	assert.Equal(t, vector.CanonicalUTF8, string(canonical))
 	assert.Contains(t, string(canonical), `"failure_code":1`)
 
-	publicKey, err := hex.DecodeString(vector.PublicKeyHex)
+	publicKey, err := pqcrypto.ParsePublicKeyHex(vector.PublicKeyHex)
 	require.NoError(t, err)
-	signature, err := hex.DecodeString(receipt.Signature)
-	require.NoError(t, err)
-	assert.True(t, ed25519.Verify(publicKey, canonical, signature))
+	assert.True(t, pqcrypto.VerifyHex(publicKey, canonical, receipt.Signature))
 
 	t.Run("failure code tampering", func(t *testing.T) {
 		tampered := proto.Clone(receipt).(*operatorv1.EventReceipt)
 		tampered.FailureCode = operatorv1.ReceiptFailureCode_RECEIPT_FAILURE_CODE_EXECUTION_FAILED
 		payload, canonicalErr := governance.CanonicalizeEventReceipt(tampered)
 		require.NoError(t, canonicalErr)
-		assert.False(t, ed25519.Verify(publicKey, payload, signature))
+		assert.False(t, pqcrypto.VerifyHex(publicKey, payload, receipt.Signature))
 	})
 
 	t.Run("failure code removal", func(t *testing.T) {
@@ -136,7 +130,7 @@ func TestEventReceiptFailureCodeCanonicalizationMatchesCrossLanguageVector(t *te
 		payload, canonicalErr := governance.CanonicalizeEventReceipt(tampered)
 		require.NoError(t, canonicalErr)
 		assert.NotContains(t, string(payload), "failure_code")
-		assert.False(t, ed25519.Verify(publicKey, payload, signature))
+		assert.False(t, pqcrypto.VerifyHex(publicKey, payload, receipt.Signature))
 	})
 }
 
@@ -154,18 +148,16 @@ func TestEventReceiptRejectionCodeCanonicalizationMatchesCrossLanguageVector(t *
 	assert.Equal(t, vector.CanonicalUTF8, string(canonical))
 	assert.Contains(t, string(canonical), `"rejection_code":19`)
 
-	publicKey, err := hex.DecodeString(vector.PublicKeyHex)
+	publicKey, err := pqcrypto.ParsePublicKeyHex(vector.PublicKeyHex)
 	require.NoError(t, err)
-	signature, err := hex.DecodeString(receipt.Signature)
-	require.NoError(t, err)
-	assert.True(t, ed25519.Verify(publicKey, canonical, signature))
+	assert.True(t, pqcrypto.VerifyHex(publicKey, canonical, receipt.Signature))
 
 	t.Run("rejection code tampering", func(t *testing.T) {
 		tampered := proto.Clone(receipt).(*operatorv1.EventReceipt)
 		tampered.RejectionCode = operatorv1.GovernanceRejectionCode_GOVERNANCE_REJECTION_CODE_L1_DOCTRINE
 		payload, canonicalErr := governance.CanonicalizeEventReceipt(tampered)
 		require.NoError(t, canonicalErr)
-		assert.False(t, ed25519.Verify(publicKey, payload, signature))
+		assert.False(t, pqcrypto.VerifyHex(publicKey, payload, receipt.Signature))
 	})
 
 	t.Run("rejection code removal", func(t *testing.T) {
@@ -174,7 +166,7 @@ func TestEventReceiptRejectionCodeCanonicalizationMatchesCrossLanguageVector(t *
 		payload, canonicalErr := governance.CanonicalizeEventReceipt(tampered)
 		require.NoError(t, canonicalErr)
 		assert.NotContains(t, string(payload), "rejection_code")
-		assert.False(t, ed25519.Verify(publicKey, payload, signature))
+		assert.False(t, pqcrypto.VerifyHex(publicKey, payload, receipt.Signature))
 	})
 }
 
@@ -194,7 +186,7 @@ func TestReceiptPersistenceAttestationCanonicalizationMatchesCrossLanguageVector
 	require.NoError(t, err)
 	assert.Equal(t, persistenceVector.CanonicalHex, hex.EncodeToString(canonical))
 
-	publicKey, err := hex.DecodeString(persistenceVector.PublicKeyHex)
+	publicKey, err := pqcrypto.ParsePublicKeyHex(persistenceVector.PublicKeyHex)
 	require.NoError(t, err)
 	assert.NoError(t, governance.VerifyReceiptPersistenceAttestation(receipt, publicKey))
 }

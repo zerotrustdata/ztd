@@ -2,7 +2,7 @@
 // Licensed under the Business Source License 1.1 — see LICENSE for details.
 
 import { describe, expect, it } from 'vitest';
-import { createHash, createPublicKey, verify } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -49,7 +49,7 @@ describe('public spectator contract pack', () => {
     expect(disclosure.prohibited_fields).toBeUndefined();
     expect(() => readJson('event-schemas.json')).not.toThrow();
     expect(() => readJson('proof-schemas.json')).not.toThrow();
-    expect(readFileSync(join(publicPack, 'offline-verifier.md'), 'utf8')).toContain('Ed25519');
+    expect(readFileSync(join(publicPack, 'offline-verifier.md'), 'utf8')).toContain('ML-DSA-65');
     expect(readdirSync(join(publicPack, 'fixtures')).sort()).toEqual([
       'active.json',
       'delayed.json',
@@ -65,7 +65,7 @@ describe('public spectator contract pack', () => {
       schema_version: '1.0.0', source_id: 'source', segment_index: 2, proof_root_sha256: 'a'.repeat(64), campaign_id: 'campaign', campaign_revision: 'revision',
       verified_index_generation_hash: 'b'.repeat(64), verification_ok: true, artifact_count: 128,
       verifier_instructions: 'Verify the signed log.', generated_at: '2026-10-25T00:00:00Z',
-      signing_key_id: 'key', signature: 'c'.repeat(128),
+      signing_key_id: 'key', signature: 'c'.repeat(6618),
     };
     expect(isPublicProofHead(head)).toBe(true);
     expect(isPublicProofHead({ ...head, segment_index: '2' })).toBe(false);
@@ -80,7 +80,7 @@ describe('public spectator contract pack', () => {
       schema_version: '1.0.0', source_id: 'source', segment_index: 2,
       previous_root: 'a'.repeat(64), proof_root_sha256: 'c'.repeat(64), verification_ok: true,
       withdrawn_artifact_ids: ['b'.repeat(64)],
-      generated_at: '2026-10-17T00:00:00Z', signing_key_id: 'key', signature: 'd'.repeat(128),
+      generated_at: '2026-10-17T00:00:00Z', signing_key_id: 'key', signature: 'd'.repeat(6618),
     };
     const response = { schema_version: '1.0.0', source_id: 'source', segments: [segment] };
     expect(isPublicProofSegmentsResponse(response)).toBe(true);
@@ -119,7 +119,9 @@ describe('public spectator contract pack', () => {
     const hash = createHash('sha256');
     for (const value of [batch.protocol_version, batch.schema_version, batch.source_id, String(batch.first_sequence), String(batch.last_sequence), batch.previous_batch_hash, ...batch.record_hashes, batch.generated_at, batch.signing_key_id]) hash.update(value);
     expect(hash.digest('hex')).toBe(batch.content_hash);
-    const publicKey = createPublicKey({ key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), Buffer.from(fixture.fixture_public_key, 'hex')]), format: 'der', type: 'spki' });
-    expect(verify(null, Buffer.from(batch.content_hash, 'hex'), publicKey, Buffer.from(batch.signature, 'hex'))).toBe(true);
+    expect(fixture.fixture_public_key).toMatch(/^[0-9a-f]{3904}$/);
+    expect(createHash('sha256').update(Buffer.from(fixture.fixture_public_key, 'hex')).digest('hex')).toBe(batch.signing_key_id);
+    expect(batch.signature).toMatch(/^[0-9a-f]{6618}$/);
+    // Full ML-DSA-65 cryptographic verification of these fixtures runs in Go (internal/services/gateway/public_feed_contract_pack_test.go).
   });
 });

@@ -10,27 +10,27 @@
     },
     {
       "path": "fixtures/active.json",
-      "sha256": "b363e9cd3e80b27e2081de772a765aa81de3665d50590b9978f9dd3b4543c5eb"
+      "sha256": "5a8edee8287bce08aa93e58175d59f756aebf18c6437833fcd8e08524ce663f7"
     },
     {
       "path": "fixtures/delayed.json",
-      "sha256": "44fdbfee2886f73cb45760c3b71b488e9547e7dc7c79dd09cdd6dfc88652fb3e"
+      "sha256": "08ee0a167792400aac8798c95729fa693940579645192ff906f29c433f1c3c23"
     },
     {
       "path": "fixtures/intentionally-stopped.json",
-      "sha256": "d0253daf17134a007237d4408c6afe0dd3eb9b14ac46a6cd6173469eb735c9a4"
+      "sha256": "79218e2e5848dd3193ea69428b84ec490a2b1eb918bd89c7081cd154abab9702"
     },
     {
       "path": "fixtures/safety-stopped.json",
-      "sha256": "035dbd765366c72c77d08981c2d18c25e66d57cbcf9f83ac326e3e373d8f2977"
+      "sha256": "26069e36f9ae2235fe0c3e452b9ce8613f45fd71837ac6e9149c6098dc48c167"
     },
     {
       "path": "fixtures/source-offline.json",
-      "sha256": "0de64d2b25e265da9156043152f8442ce4d98ba3584a10aeb5bf53d1993d5882"
+      "sha256": "83358f3f52f876cce35608203a2c51fa6551981ffe5dcacb6010483099674850"
     },
     {
       "path": "fixtures/stale.json",
-      "sha256": "2c704f9a60a3dd06e78282ee35b723adad9e75522ceda5986fda70f54af11958"
+      "sha256": "d22f03682ab5ff260320516bc55b1857e457cb937d9f0c4201a3f34520906efa"
     },
     {
       "path": "models.ts",
@@ -38,15 +38,15 @@
     },
     {
       "path": "offline-verifier.md",
-      "sha256": "d5734ca18e9d5dd47c1349b505fe9a83107203c9401569938b33afafe53a2e7c"
+      "sha256": "0aaf166489bf8f21f25ca155e8eb67eaefa3598ef64dbd3629531e6fc4f85b5d"
     },
     {
       "path": "proof-schemas.json",
-      "sha256": "43df5cb3e28e2cc2811c862ad1db83f4eec0544936132b6d550b91eaf05dfdd7"
+      "sha256": "fc0c59671a3dcf2ac04f545e386ba4b432f0609a2d004492c1ef3a411d483a9d"
     },
     {
       "path": "public-read.openapi.json",
-      "sha256": "f08f307a17ede7ac6412611e9f1ff2c572049e112470a418c4fdebf51a222353"
+      "sha256": "7b18c649aefa82c3607d89ac78af97fdb15e45c55e124fce0ae8d7469de8d65d"
     },
     {
       "path": "README.md",
