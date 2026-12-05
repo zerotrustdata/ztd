@@ -74,10 +74,10 @@ type OperatorBootstrapClientConfig struct {
 	// records for the issued Operator (operatorRuntimeConfig).
 	RuntimeConfig      json.RawMessage
 	FingerprintOptions auth.FingerprintOptions
-	// ActuatorPublicKey is the hex Ed25519 public key of this Operator's L5
+	// ActuatorPublicKey is the hex ML-DSA-65 public key of this Operator's L5
 	// Actuator. The Gateway binds it to the Operator at enrollment.
 	ActuatorPublicKey string
-	// AuditorPublicKey is the hex Ed25519 public key of this Operator's
+	// AuditorPublicKey is the hex ML-DSA-65 public key of this Operator's
 	// Auditor. The Gateway binds it to the Operator at enrollment.
 	AuditorPublicKey string
 	// TrustBundlePEM, when set, is the owner-supplied CA a wss:// bootstrap

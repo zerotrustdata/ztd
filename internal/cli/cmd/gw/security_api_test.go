@@ -9,8 +9,6 @@ package gw
 
 import (
 	"bytes"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -27,13 +25,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
 
 // generateTestPEMCert creates a self-signed PEM certificate for testing.
 func generateTestPEMCert(t *testing.T) []byte {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 
 	template := x509.Certificate{
@@ -44,9 +43,10 @@ func generateTestPEMCert(t *testing.T) []byte {
 		KeyUsage:              x509.KeyUsageCertSign,
 		IsCA:                  true,
 		BasicConstraintsValid: true,
+		SignatureAlgorithm:    x509.MLDSA65,
 	}
 
-	derBytes, err := x509.CreateCertificate(rand.Reader, &template, &template, &key.PublicKey, key)
+	derBytes, err := x509.CreateCertificate(rand.Reader, &template, &template, key.PublicKey(), key)
 	require.NoError(t, err)
 
 	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: derBytes})

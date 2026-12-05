@@ -10,8 +10,7 @@ package compliancecmd
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -32,6 +31,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/cmdtest"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/compliance"
 	"github.com/zerotrustdata/ztd/internal/services/compliance/evidence"
 	compliancereport "github.com/zerotrustdata/ztd/internal/services/compliance/report"
@@ -47,15 +47,15 @@ import (
 
 func complianceReportSigningFixtureForTest(t *testing.T, scopeID string) (*compliancereport.ComplianceReportSigningIdentity, *compliancev1.ComplianceReportTrustPolicy) {
 	t.Helper()
-	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	privateKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	digest := sha256.Sum256(publicKey)
+	publicKey := privateKey.PublicKey()
 	createdAt := time.Now().UTC().Add(-time.Hour)
 	metadata := &compliancev1.ComplianceReportSigningKeyMetadata{
 		KeyId:           "report-key-1",
 		Algorithm:       constants.ComplianceReportSignatureAlgorithm,
 		Purpose:         constants.ComplianceReportSigningPurpose,
-		PublicKeySha256: hex.EncodeToString(digest[:]),
+		PublicKeySha256: pqcrypto.KeyID(publicKey),
 		CreatedAt:       timestamppb.New(createdAt),
 		ExpiresAt:       timestamppb.New(createdAt.Add(24 * time.Hour)),
 	}
@@ -66,7 +66,7 @@ func complianceReportSigningFixtureForTest(t *testing.T, scopeID string) (*compl
 		PolicyVersion: "1.0.0",
 		TrustedKeys: []*compliancev1.ComplianceReportTrustedKey{{
 			Metadata:         metadata,
-			PublicKey:        hex.EncodeToString(publicKey),
+			PublicKey:        pqcrypto.EncodePublicKeyHex(publicKey),
 			AssessmentId:     "assessment-1",
 			AssessorIdentity: "assessor-1",
 			AssessedAt:       timestamppb.New(createdAt),
@@ -252,13 +252,15 @@ func TestBuildStandaloneReportSources_ProtectsReplayableLedgerAndBuildConfigurat
 
 func TestBuildOperationalReportSources_BindsProtectedAdmissionAndBundlePaths(t *testing.T) {
 	assessmentAsOf := time.UnixMilli(1_700_000_100_000).UTC()
-	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	privateKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	signerKeyID := hex.EncodeToString(publicKey)
+	publicKey := privateKey.PublicKey()
+	signerKeyID := pqcrypto.KeyID(publicKey)
 	receipt := &operatorv1.EventReceipt{TransactionId: "transaction-1", TransactionHash: "hash-1", SignerKeyId: signerKeyID, ExecutedAtUnixMs: assessmentAsOf.Add(-time.Minute).UnixMilli()}
 	payload, err := governance.CanonicalizeEventReceipt(receipt)
 	require.NoError(t, err)
-	receipt.Signature = hex.EncodeToString(ed25519.Sign(privateKey, payload))
+	receipt.Signature, err = pqcrypto.SignHex(privateKey, payload)
+	require.NoError(t, err)
 	receiptBody, err := compliancev1.MarshalCanonical(receipt)
 	require.NoError(t, err)
 	sourceDir := testutil.TempDir(t)
@@ -281,7 +283,7 @@ func TestBuildOperationalReportSources_BindsProtectedAdmissionAndBundlePaths(t *
 	require.NoError(t, err)
 	admission := &compliancev1.AssessmentSourceAdmission{AdmissionId: "source-1", SourceKind: "operator-audit", SourceVersion: "1.0.0", SourceScopeId: "operator-scope-1", OwnerRuntimeBoundary: "operator-1", AcquisitionBoundary: "operator-local-export", RunId: "run-1", VerifierRef: &compliancev1.VersionedReference{Id: "operational-export", Version: "1.0.0"}}
 	scope := &compliancev1.AssessmentScope{ScopeId: "scope-1", SourceAdmissions: []*compliancev1.AssessmentSourceAdmission{admission}}
-	trust := &assessedEvidenceTrust{keys: map[string]ed25519.PublicKey{signerKeyID: publicKey}}
+	trust := &assessedEvidenceTrust{keys: map[string]*mldsa.PublicKey{signerKeyID: publicKey}}
 
 	sources, artifacts, err := buildOperationalReportSources(context.Background(), []string{sourceDir}, scope, trust, assessmentAsOf)
 
@@ -322,10 +324,11 @@ func TestBuildStandaloneReportSources_ProtectsEveryPlatformSourceClass(t *testin
 	root := testutil.TempDir(t)
 	scopeID := "scope-1"
 	verifiedAt := time.Date(2026, 9, 6, 10, 30, 0, 0, time.UTC)
-	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	privateKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	keyID := hex.EncodeToString(publicKey)
-	trust := &assessedEvidenceTrust{keys: map[string]ed25519.PublicKey{keyID: publicKey}}
+	publicKey := privateKey.PublicKey()
+	keyID := pqcrypto.KeyID(publicKey)
+	trust := &assessedEvidenceTrust{keys: map[string]*mldsa.PublicKey{keyID: publicKey}}
 
 	binding := compliance.EvaluationBinding{ScopeID: scopeID, RunID: "ksi-run-1", WindowStartUnixMs: verifiedAt.Add(-time.Hour).UnixMilli(), WindowEndUnixMs: verifiedAt.UnixMilli(), EvaluatorID: constants.KSIEvaluatorID, EvaluatorVersion: constants.KSIEvaluatorVersion, MethodDefinitionID: constants.KSIMethodDefinitionVersion, AssertionAssessments: compliance.AssertionAssessmentScope{AssessmentIDs: []string{"assessment-1"}, AttemptIDs: []string{"attempt-1"}, ScenarioIDs: []string{"scenario-1"}, ActionIDs: []string{"action-1"}}}
 	ksi := compliance.KSIResultSet{Class: compliance.ClassC, EvaluatedAtMs: verifiedAt.UnixMilli(), Binding: binding, Results: []compliance.KSIResult{{ID: "KSI-CMT-01", Status: compliance.KSIStatusSatisfied, Outcome: compliance.KSIOutcomeSatisfied, LastValidatedUnixMs: verifiedAt.Add(-time.Second).UnixMilli(), MethodCount: 1, Binding: binding}}}
@@ -342,7 +345,8 @@ func TestBuildStandaloneReportSources_ProtectsEveryPlatformSourceClass(t *testin
 	require.NoError(t, err)
 	commitmentDigest := sha256.Sum256(commitmentPayload)
 	commitment.Hash = hex.EncodeToString(commitmentDigest[:])
-	commitment.Signature = hex.EncodeToString(ed25519.Sign(privateKey, commitmentPayload))
+	commitment.Signature, err = pqcrypto.SignHex(privateKey, commitmentPayload)
+	require.NoError(t, err)
 	commitmentBody, err := compliancev1.MarshalCanonical(commitment)
 	require.NoError(t, err)
 	commitmentPath := filepath.Join(root, constants.ComplianceBundleCommitmentsFilename)
@@ -356,7 +360,8 @@ func TestBuildStandaloneReportSources_ProtectsEveryPlatformSourceClass(t *testin
 	for index := range attestations {
 		payload, err := json.Marshal(attestations[index])
 		require.NoError(t, err)
-		attestations[index].Signature = hex.EncodeToString(ed25519.Sign(privateKey, payload))
+		attestations[index].Signature, err = pqcrypto.SignHex(privateKey, payload)
+		require.NoError(t, err)
 		line, err := json.Marshal(attestations[index])
 		require.NoError(t, err)
 		attestationLines = append(attestationLines, line)
@@ -408,22 +413,21 @@ func TestBuildStandaloneReportSources_ProtectsEveryPlatformSourceClass(t *testin
 	assert.Equal(t, 1, types[evidence.ArtifactTypeConfigAttestation])
 
 	fileSvc, _ := cmdtest.NewEvidenceCmdTestEnv(t)
-	reportPublicKey, reportPrivateKey, err := ed25519.GenerateKey(rand.Reader)
+	reportPrivateKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	reportKeyDigest := sha256.Sum256(reportPublicKey)
+	reportPublicKey := reportPrivateKey.PublicKey()
 	reportGeneratedAt := time.Now().UTC()
-	reportMetadata := &compliancev1.ComplianceReportSigningKeyMetadata{KeyId: "complete-report-key-1", Algorithm: constants.ComplianceReportSignatureAlgorithm, Purpose: constants.ComplianceReportSigningPurpose, PublicKeySha256: hex.EncodeToString(reportKeyDigest[:]), CreatedAt: timestamppb.New(reportGeneratedAt.Add(-time.Hour)), ExpiresAt: timestamppb.New(reportGeneratedAt.Add(time.Hour))}
+	reportMetadata := &compliancev1.ComplianceReportSigningKeyMetadata{KeyId: "complete-report-key-1", Algorithm: constants.ComplianceReportSignatureAlgorithm, Purpose: constants.ComplianceReportSigningPurpose, PublicKeySha256: pqcrypto.KeyID(reportPublicKey), CreatedAt: timestamppb.New(reportGeneratedAt.Add(-time.Hour)), ExpiresAt: timestamppb.New(reportGeneratedAt.Add(time.Hour))}
 	reportIdentity, err := compliancereport.NewComplianceReportSigningIdentity(reportMetadata, reportPrivateKey)
 	require.NoError(t, err)
-	reportPolicy := &compliancev1.ComplianceReportTrustPolicy{PolicyId: "complete-report-policy-1", PolicyVersion: "1.0.0", TrustedKeys: []*compliancev1.ComplianceReportTrustedKey{{Metadata: reportMetadata, PublicKey: hex.EncodeToString(reportPublicKey), AssessmentId: "report-assessment-1", AssessorIdentity: "assessor-1", AssessedAt: timestamppb.New(reportGeneratedAt.Add(-time.Hour)), AllowedScopeRefs: []string{scopeID}}}}
-	publicKeyDigest := sha256.Sum256(publicKey)
+	reportPolicy := &compliancev1.ComplianceReportTrustPolicy{PolicyId: "complete-report-policy-1", PolicyVersion: "1.0.0", TrustedKeys: []*compliancev1.ComplianceReportTrustedKey{{Metadata: reportMetadata, PublicKey: pqcrypto.EncodePublicKeyHex(reportPublicKey), AssessmentId: "report-assessment-1", AssessorIdentity: "assessor-1", AssessedAt: timestamppb.New(reportGeneratedAt.Add(-time.Hour)), AllowedScopeRefs: []string{scopeID}}}}
 	evidencePolicy := &compliancev1.ComplianceEvidenceTrustPolicy{
 		PolicyId:      "evidence-policy-1",
 		PolicyVersion: "1.0.0",
 		TrustedKeys: []*compliancev1.ComplianceEvidenceTrustedKey{{
 			KeyId:            keyID,
-			PublicKey:        hex.EncodeToString(publicKey),
-			PublicKeySha256:  hex.EncodeToString(publicKeyDigest[:]),
+			PublicKey:        pqcrypto.EncodePublicKeyHex(publicKey),
+			PublicKeySha256:  pqcrypto.KeyID(publicKey),
 			AssessmentId:     "evidence-assessment-1",
 			AssessorIdentity: "assessor-1",
 			AssessedAt:       timestamppb.New(verifiedAt.Add(-time.Hour)),
@@ -713,7 +717,7 @@ func TestComplianceReportGenerateCmdWithConfig_RejectsInvalidProtectedAssessment
 func TestComplianceReportVerifyCmdWithConfig_PrintsTypedValidReport(t *testing.T) {
 	verifiedAt := time.Unix(1_700_000_100, 0).UTC()
 	loaderCalled := false
-	expectedEvidenceTrust := &assessedEvidenceTrust{keys: map[string]ed25519.PublicKey{}}
+	expectedEvidenceTrust := &assessedEvidenceTrust{keys: map[string]*mldsa.PublicKey{}}
 	cmd := complianceReportVerifyCmdWithConfig(
 		func(_ context.Context, bundlePath, trustPolicyPath, evidenceTrustPath string) (complianceReportBundleInput, error) {
 			loaderCalled = true
@@ -816,16 +820,16 @@ func TestComplianceReportVerifyCmdWithConfig_RequiresExternalTrustPolicy(t *test
 func TestNewAssessedEvidenceTrust_ValidatesEveryAssessedSigner(t *testing.T) {
 	signedAt := time.Unix(1_700_000_000, 0).UTC()
 	newPolicy := func() *compliancev1.ComplianceEvidenceTrustPolicy {
-		publicKey, _, err := ed25519.GenerateKey(rand.Reader)
+		privateKey, err := pqcrypto.GenerateKey()
 		require.NoError(t, err)
-		digest := sha256.Sum256(publicKey)
+		publicKey := privateKey.PublicKey()
 		return &compliancev1.ComplianceEvidenceTrustPolicy{
 			PolicyId:      "evidence-policy-1",
 			PolicyVersion: "1.0.0",
 			TrustedKeys: []*compliancev1.ComplianceEvidenceTrustedKey{{
 				KeyId:            "evidence-key-1",
-				PublicKey:        hex.EncodeToString(publicKey),
-				PublicKeySha256:  hex.EncodeToString(digest[:]),
+				PublicKey:        pqcrypto.EncodePublicKeyHex(publicKey),
+				PublicKeySha256:  pqcrypto.KeyID(publicKey),
 				AssessmentId:     "assessment-1",
 				AssessorIdentity: "assessor-1",
 				AssessedAt:       timestamppb.New(signedAt.Add(-2 * time.Hour)),

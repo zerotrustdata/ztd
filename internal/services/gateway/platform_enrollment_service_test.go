@@ -21,8 +21,7 @@ package gateway
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
@@ -47,6 +46,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/marshaler"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
 
@@ -134,21 +134,24 @@ func setupPlatformEnrollmentEnv(t *testing.T, createOwner bool) *platformEnrollm
 	return env
 }
 
-// generateAppCSRAndKey generates a P-256 CSR and private key for app
+// generateAppCSRAndKey generates an ML-DSA-65 CSR and private key for app
 // components (dashboard, application). Returns the CSR PEM and the private key
 // for proof-of-possession signing.
-func generateAppCSRAndKey(t *testing.T) (string, *ecdsa.PrivateKey) {
+func generateAppCSRAndKey(t *testing.T) (string, *mldsa.PrivateKey) {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	der, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "ignored"}}, key)
+	der, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{
+		Subject:            pkix.Name{CommonName: "ignored"},
+		SignatureAlgorithm: x509.MLDSA65,
+	}, key)
 	require.NoError(t, err)
 	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der})), key
 }
 
-// generateOperatorCSRsAndKeys generates two independent P-256 CSRs and keys
+// generateOperatorCSRsAndKeys generates two independent ML-DSA-65 CSRs and keys
 // for the operator component (operator + CLI).
-func generateOperatorCSRsAndKeys(t *testing.T) (operatorCSR string, operatorKey *ecdsa.PrivateKey, cliCSR string, cliKey *ecdsa.PrivateKey) {
+func generateOperatorCSRsAndKeys(t *testing.T) (operatorCSR string, operatorKey *mldsa.PrivateKey, cliCSR string, cliKey *mldsa.PrivateKey) {
 	t.Helper()
 	operatorCSR, operatorKey = generateAppCSRAndKey(t)
 	cliCSR, cliKey = generateAppCSRAndKey(t)
@@ -158,12 +161,12 @@ func generateOperatorCSRsAndKeys(t *testing.T) (operatorCSR string, operatorKey 
 // signCompletionTranscript signs the deterministic completion transcript
 // digest with the given private key and returns the base64url-encoded
 // signature.
-func signCompletionTranscript(t *testing.T, req *models.PlatformEnrollmentRequest, key *ecdsa.PrivateKey) string {
+func signCompletionTranscript(t *testing.T, req *models.PlatformEnrollmentRequest, key *mldsa.PrivateKey) string {
 	t.Helper()
 	transcript, err := platformEnrollmentCompletionTranscript(req)
 	require.NoError(t, err)
 	digest := sha256.Sum256(transcript)
-	sig, err := ecdsa.SignASN1(rand.Reader, key, digest[:])
+	sig, err := pqcrypto.Sign(key, digest[:])
 	require.NoError(t, err)
 	return base64.RawURLEncoding.EncodeToString(sig)
 }
@@ -196,14 +199,16 @@ func createAndApproveRequestWithFingerprint(t *testing.T, env *platformEnrollmen
 		actuatorKey := testActuatorPublicKeyHex
 		if fingerprint != "" {
 			h := sha256.Sum256([]byte("actuator-key:" + fingerprint))
-			actuatorKey = fmt.Sprintf("%x", h)
+			priv, err := pqcrypto.NewPrivateKeyFromSeed(h[:])
+			require.NoError(t, err)
+			actuatorKey = pqcrypto.EncodePublicKeyHex(priv.PublicKey())
 		}
 		req.Operator = &models.PlatformOperatorCSRPayload{
 			OperatorCSRPEM:    operatorCSR,
 			CLICSRPEM:         cliCSR,
 			ActuatorPublicKey: actuatorKey,
 			AuditorPublicKey:  testAuditorPublicKeyHex,
-			AuditorKeyID:      testAuditorPublicKeyHex,
+			AuditorKeyID:      testAuditorKeyID,
 		}
 	}
 
@@ -650,7 +655,7 @@ func TestPlatformEnrollmentService_OperatorIssuanceSignsBothCSRsAndPersistsOpera
 	assert.False(t, op.IsSlot, "platform-enrolled operators are not slots")
 	assert.Equal(t, string(constants.OperatorStatusOffline), op.Status, "enrolled but not yet subscribed to its command channel")
 	assert.Equal(t, testAuditorPublicKeyHex, op.GetAuditorPublicKey())
-	assert.Equal(t, testAuditorPublicKeyHex, op.GetAuditorKeyId())
+	assert.Equal(t, testAuditorKeyID, op.GetAuditorKeyId())
 	assert.True(t, op.Claimed)
 
 	// Verify the CLI session is bound to the approving owner's user_id.
@@ -882,7 +887,7 @@ func TestPlatformEnrollmentService_TokenTheftWithoutKeysFails(t *testing.T) {
 
 	// Attacker has the token but generates their own key to sign the proof.
 	// The proof is signed with a different key than the CSR, so verification fails.
-	attackerKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	attackerKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 
 	// Load the approved request via the token to build the transcript.
@@ -1067,7 +1072,7 @@ func TestPlatformEnrollmentService_FullPlatformOperatorsAwaitApproval(t *testing
 				CLICSRPEM:         cliCSR,
 				ActuatorPublicKey: testActuatorPublicKeyHex,
 				AuditorPublicKey:  testAuditorPublicKeyHex,
-				AuditorKeyID:      testAuditorPublicKeyHex,
+				AuditorKeyID:      testAuditorKeyID,
 			},
 		}
 		response, err := createPlatformEnrollmentRequest(t, env.enrollSvc, context.Background(), req, "https://gateway.local/console")
@@ -1100,7 +1105,7 @@ func TestPlatformEnrollmentService_FullPlatformOperatorsAwaitApproval(t *testing
 			CLICSRPEM:         cliCSR,
 			ActuatorPublicKey: testActuatorPublicKeyHex,
 			AuditorPublicKey:  testAuditorPublicKeyHex,
-			AuditorKeyID:      testAuditorPublicKeyHex,
+			AuditorKeyID:      testAuditorKeyID,
 		},
 	}, "https://gateway.local/console")
 	assert.ErrorIs(t, err, constants.ErrPlatformEnrollmentQuotaExceeded)
@@ -1789,7 +1794,7 @@ func TestPlatformEnrollmentService_AppWithOperatorPayloadFails(t *testing.T) {
 		InstanceID:    "dashboard-1",
 		Hostname:      "dashboard.local",
 		App:           &models.PlatformAppCSRPayload{CSRPEM: appCSR},
-		Operator:      &models.PlatformOperatorCSRPayload{OperatorCSRPEM: opCSR, CLICSRPEM: cliCSR, ActuatorPublicKey: testActuatorPublicKeyHex, AuditorPublicKey: testAuditorPublicKeyHex, AuditorKeyID: testAuditorPublicKeyHex},
+		Operator:      &models.PlatformOperatorCSRPayload{OperatorCSRPEM: opCSR, CLICSRPEM: cliCSR, ActuatorPublicKey: testActuatorPublicKeyHex, AuditorPublicKey: testAuditorPublicKeyHex, AuditorKeyID: testAuditorKeyID},
 	}, "https://gateway.local/console")
 	assert.ErrorIs(t, err, constants.ErrPlatformEnrollmentInvalidPayload)
 }
@@ -1810,7 +1815,7 @@ func TestPlatformEnrollmentService_DuplicateOperatorKeysFails(t *testing.T) {
 			CLICSRPEM:         csr,
 			ActuatorPublicKey: testActuatorPublicKeyHex,
 			AuditorPublicKey:  testAuditorPublicKeyHex,
-			AuditorKeyID:      testAuditorPublicKeyHex,
+			AuditorKeyID:      testAuditorKeyID,
 		},
 	}, "https://gateway.local/console")
 	assert.ErrorIs(t, err, constants.ErrPlatformEnrollmentDuplicateKey)

@@ -24,9 +24,9 @@ import (
 	"os"
 	"time"
 
+	"github.com/zerotrustdata/ztd/internal/certs"
 	"github.com/zerotrustdata/ztd/internal/cli/auth"
 	cliconfig "github.com/zerotrustdata/ztd/internal/cli/config"
-	"github.com/zerotrustdata/ztd/internal/certs"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/httpclient"
 	"github.com/zerotrustdata/ztd/internal/models"

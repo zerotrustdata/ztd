@@ -11,7 +11,6 @@ package gateway
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -23,6 +22,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
 
@@ -43,8 +43,9 @@ func makeTestSegment(env *mirrorTestEnv, index int64, prevRoot string, entries [
 	root := models.ComputePublicProofSegmentRoot(seg)
 	seg.ProofRootSHA256 = root
 	rootBytes, _ := hex.DecodeString(root)
-	sig := ed25519.Sign(env.priv, rootBytes)
-	seg.Signature = hex.EncodeToString(sig)
+	sig, err := pqcrypto.SignHex(env.priv, rootBytes)
+	require.NoError(env.t, err)
+	seg.Signature = sig
 	return seg
 }
 
@@ -245,7 +246,7 @@ func TestMirror_SegmentIngest_StartupRejectsChainBreakAndSignatureFailure(t *tes
 		}))
 
 		// Tamper with signature of segment 1 in DB
-		badSig := hex.EncodeToString(make([]byte, ed25519.SignatureSize))
+		badSig := hex.EncodeToString(make([]byte, pqcrypto.SignatureSize))
 		_, err := env.store.db.Exec(`UPDATE proof_manifest_segments SET segment_json = json_set(segment_json, '$.signature', ?), signature = ? WHERE source_id = ? AND segment_index = 1`,
 			badSig, badSig, env.sourceID)
 		require.NoError(t, err)
@@ -279,7 +280,7 @@ func TestMirror_SegmentIngest_RejectsUnsignedLinksAndInvalidTransitions(t *testi
 			seg.VerifierInstructions = "forged instructions"
 		}, constants.ErrPublicFeedProofSegmentInvalid},
 		{"signature failure", func(env *mirrorTestEnv, seg *models.PublicProofManifestSegment) {
-			seg.Signature = hex.EncodeToString(make([]byte, ed25519.SignatureSize))
+			seg.Signature = hex.EncodeToString(make([]byte, pqcrypto.SignatureSize))
 		}, constants.ErrPublicFeedSignatureInvalid},
 		{"gap", func(env *mirrorTestEnv, seg *models.PublicProofManifestSegment) {
 			*seg = makeTestSegment(env, 2, constants.PublicFeedZeroHashHex, seg.Entries, nil)

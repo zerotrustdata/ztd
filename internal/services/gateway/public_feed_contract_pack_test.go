@@ -11,9 +11,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -52,18 +54,19 @@ func TestPublicContractPackFixturesMLDSA65Signatures(t *testing.T) {
 			require.Equal(t, hex.EncodeToString(sum[:]), rec.RecordHash, entry.Name())
 		}
 
-		expectedHash := models.ComputePublicFeedBatchHash(
-			fixture.SignedBatch.ProtocolVersion,
-			fixture.SignedBatch.SchemaVersion,
-			fixture.SignedBatch.SourceID,
-			fixture.SignedBatch.FirstSequence,
-			fixture.SignedBatch.LastSequence,
-			fixture.SignedBatch.PreviousBatchHash,
-			fixture.SignedBatch.RecordHashes,
-			fixture.SignedBatch.GeneratedAt,
-			fixture.SignedBatch.SigningKeyID,
-		)
-		require.Equal(t, expectedHash, fixture.SignedBatch.ContentHash, entry.Name())
+		h := sha256.New()
+		h.Write([]byte(fixture.SignedBatch.ProtocolVersion))
+		h.Write([]byte(fixture.SignedBatch.SchemaVersion))
+		h.Write([]byte(fixture.SignedBatch.SourceID))
+		_, _ = fmt.Fprintf(h, "%d", fixture.SignedBatch.FirstSequence)
+		_, _ = fmt.Fprintf(h, "%d", fixture.SignedBatch.LastSequence)
+		h.Write([]byte(fixture.SignedBatch.PreviousBatchHash))
+		for _, rh := range fixture.SignedBatch.RecordHashes {
+			h.Write([]byte(rh))
+		}
+		h.Write([]byte(fixture.SignedBatch.GeneratedAt.UTC().Format(time.RFC3339Nano)))
+		h.Write([]byte(fixture.SignedBatch.SigningKeyID))
+		require.Equal(t, hex.EncodeToString(h.Sum(nil)), fixture.SignedBatch.ContentHash, entry.Name())
 
 		contentHashBytes, err := hex.DecodeString(fixture.SignedBatch.ContentHash)
 		require.NoError(t, err, entry.Name())

@@ -22,8 +22,7 @@ package gateway
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -36,6 +35,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/marshaler"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/protocol"
 )
 
@@ -51,20 +51,23 @@ const gatewayHostname = "gateway-secondary"
 // inspect the CSR subject CN — it only validates the key material and format —
 // so a gateway-originated CSR is indistinguishable from a standalone operator
 // CSR at the protocol level.
-func generateGatewayCSRAndKey(t *testing.T, cn string) (string, *ecdsa.PrivateKey) {
+func generateGatewayCSRAndKey(t *testing.T, cn string) (string, *mldsa.PrivateKey) {
 	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	der, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: cn}}, key)
+	der, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{
+		Subject:            pkix.Name{CommonName: cn},
+		SignatureAlgorithm: x509.MLDSA65,
+	}, key)
 	require.NoError(t, err)
 	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der})), key
 }
 
-// generateGatewayOperatorCSRsAndKeys generates two independent P-256 CSRs and
+// generateGatewayOperatorCSRsAndKeys generates two independent ML-DSA-65 CSRs and
 // keys for a gateway-as-operator enrollment, with subject CNs that mimic the
 // gateway's RunOperator path: "ztd-operator-<hostname>" and
 // "ztd-cli-<hostname>".
-func generateGatewayOperatorCSRsAndKeys(t *testing.T) (operatorCSR string, operatorKey *ecdsa.PrivateKey, cliCSR string, cliKey *ecdsa.PrivateKey) {
+func generateGatewayOperatorCSRsAndKeys(t *testing.T) (operatorCSR string, operatorKey *mldsa.PrivateKey, cliCSR string, cliKey *mldsa.PrivateKey) {
 	t.Helper()
 	operatorCSR, operatorKey = generateGatewayCSRAndKey(t, "ztd-operator-"+gatewayHostname)
 	cliCSR, cliKey = generateGatewayCSRAndKey(t, "ztd-cli-"+gatewayHostname)
@@ -86,7 +89,7 @@ func submitGatewayOriginEnrollment(t *testing.T, env *platformEnrollmentTestEnv,
 			CLICSRPEM:         cliCSR,
 			ActuatorPublicKey: testActuatorPublicKeyHex,
 			AuditorPublicKey:  testAuditorPublicKeyHex,
-			AuditorKeyID:      testAuditorPublicKeyHex,
+			AuditorKeyID:      testAuditorKeyID,
 		},
 	}, "https://gateway.local/console")
 	require.NoError(t, err)

@@ -11,7 +11,7 @@ package testcmd
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -23,12 +23,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zerotrustdata/ztd/internal/certs"
 	"github.com/zerotrustdata/ztd/internal/cli/auth"
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/shared"
 	cliconfig "github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
-	"github.com/zerotrustdata/ztd/internal/services/vault"
 	commonv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/common/v1"
 	"google.golang.org/protobuf/proto"
 )
@@ -46,7 +47,7 @@ type evalLoopConsensusApp struct {
 
 type evalLoopConsensusSigner struct {
 	id  string
-	key ed25519.PrivateKey
+	key *mldsa.PrivateKey
 }
 
 func (a *evalLoopConsensusApp) DeliberationCount() int { return int(a.count.Load()) }
@@ -57,9 +58,6 @@ func (a *evalLoopConsensusApp) close(ctx context.Context) error {
 		if err := a.server.Shutdown(ctx); err != nil {
 			errs = append(errs, err)
 		}
-	}
-	for _, signer := range a.keys {
-		vault.SecureZero(signer.key)
 	}
 	a.keys = nil
 	return errors.Join(errs...)
@@ -90,9 +88,7 @@ func provisionEvalLoopConsensus(t *testing.T, r *releaseSmokeRun) *evalLoopConse
 	for _, appID := range []string{evalLoopConsensusPrimaryApp, "eval-loop-consensus-2", "eval-loop-consensus-3"} {
 		key, err := auth.LoadAppSigningKey(t.Context(), fileSvc, cfg, appID)
 		if err != nil {
-			for _, signer := range app.keys {
-				vault.SecureZero(signer.key)
-			}
+			app.keys = nil
 			t.Fatalf("load sealed consensus signing identity %s: %v", appID, err)
 		}
 		app.keys = append(app.keys, evalLoopConsensusSigner{id: appID, key: key})
@@ -110,7 +106,7 @@ func provisionEvalLoopConsensus(t *testing.T, r *releaseSmokeRun) *evalLoopConse
 	app.server = &http.Server{
 		Handler:           http.HandlerFunc(app.handleDeliberate),
 		ReadHeaderTimeout: 5 * time.Second,
-		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{*primaryIdentity}},
+		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS13, CurvePreferences: certs.FIPSCurvePreferences(), Certificates: []tls.Certificate{*primaryIdentity}},
 	}
 	serveResult := make(chan error, 1)
 	go func() { serveResult <- app.server.ServeTLS(listener, "", "") }()
@@ -153,7 +149,11 @@ func (a *evalLoopConsensusApp) handleDeliberate(w http.ResponseWriter, r *http.R
 	}
 	votes := make([]*commonv1.L2Vote, 0, 2)
 	for _, signer := range a.keys[:2] {
-		signature := ed25519.Sign(signer.key, governance.L2VotePayload(envelope.GetTransactionHash(), true))
+		signature, err := pqcrypto.Sign(signer.key, governance.L2VotePayload(envelope.GetTransactionHash(), true))
+		if err != nil {
+			http.Error(w, "sign consensus vote", http.StatusInternalServerError)
+			return
+		}
 		votes = append(votes, &commonv1.L2Vote{
 			SignerKeyId: signer.id, Decision: true, ConsensusSignature: fmt.Sprintf("%x", signature),
 		})

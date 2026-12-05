@@ -9,7 +9,6 @@ package governance
 
 import (
 	"crypto"
-	"crypto/mldsa"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
@@ -155,11 +154,6 @@ func validateTransactionHash(transactionHash string) error {
 
 func cliApprovalDigest(transactionHash string) [sha256.Size]byte {
 	return sha256.Sum256([]byte(cliApprovalDomain + transactionHash))
-}
-
-func isMLDSA65(key *mldsa.PublicKey) bool {
-	_, ok := pqcrypto.IsMLDSA65PublicKey(key)
-	return ok
 }
 
 func validateCLIApprovalCertificate(cert *x509.Certificate, now time.Time) error {

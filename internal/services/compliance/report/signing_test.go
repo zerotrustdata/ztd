@@ -96,13 +96,13 @@ func TestNewComplianceReportSigningIdentity_RejectsInvalidPrivateKey(t *testing.
 	_, metadata, _, _ := reportSigningFixture(t)
 	identity, err := NewComplianceReportSigningIdentity(metadata, nil)
 	assert.Nil(t, identity)
-	assert.ErrorIs(t, err, constants.ErrReportSignatureFailed)
+	require.ErrorIs(t, err, constants.ErrReportSignatureFailed)
 
 	wrongParamKey, err := mldsa.GenerateKey(mldsa.MLDSA44())
 	require.NoError(t, err)
 	identity, err = NewComplianceReportSigningIdentity(metadata, wrongParamKey)
 	assert.Nil(t, identity)
-	assert.ErrorIs(t, err, constants.ErrReportSignatureFailed)
+	require.ErrorIs(t, err, constants.ErrReportSignatureFailed)
 }
 
 func TestComplianceReportSigningIdentity_SignsDigestWithDedicatedIdentity(t *testing.T) {

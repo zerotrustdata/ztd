@@ -11,7 +11,7 @@ package eval
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"io"
 	"log/slog"
 	"net"
@@ -68,8 +68,8 @@ func newConformanceStackRig(t *testing.T) (conformanceRig, *realStackRun) {
 	// gw start exports the Gateway's actuator public key into its PKI dir; the fixture
 	// does not start the Gateway through gw start, so the rig runs the same export with
 	// the Gateway's own actuator key.
-	actuatorPub, ok := env.stack.Gateway.ActuatorPriv.Public().(ed25519.PublicKey)
-	require.True(t, ok, "the Gateway actuator key is ed25519")
+	actuatorPub, ok := env.stack.Gateway.ActuatorPriv.Public().(*mldsa.PublicKey)
+	require.True(t, ok, "the Gateway actuator key is ML-DSA-65")
 	require.NoError(t, governance.ExportActuatorPublicKey(gatewayFiles, actuatorPub, env.stack.Gateway.ActuatorKeyID, nil))
 
 	deps := env.deps

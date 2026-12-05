@@ -76,7 +76,7 @@ func TestMLDSA65RejectsOtherParameterSets(t *testing.T) {
 	assert.False(t, ok)
 
 	_, err = MarshalPrivateKeyPKCS8(k44)
-	assert.Error(t, err)
+	require.Error(t, err)
 	assert.False(t, Verify(k44.PublicKey(), []byte("msg"), make([]byte, SignatureSize)))
 }
 

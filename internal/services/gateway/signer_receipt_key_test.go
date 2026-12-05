@@ -8,7 +8,6 @@
 package gateway
 
 import (
-	"crypto/mldsa"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -29,7 +28,6 @@ func TestReceiptSignerKey_EmbeddedOperatorResolvesToGatewayActuatorKey(t *testin
 		&operatorv1.EventReceipt{SignerKeyId: keyID})
 	require.NoError(t, err)
 	assert.Equal(t, pub, got)
-	var _ *mldsa.PublicKey = got
 }
 
 func TestReceiptSignerKey_EmbeddedOperatorRejectsMismatchedSignerKeyID(t *testing.T) {

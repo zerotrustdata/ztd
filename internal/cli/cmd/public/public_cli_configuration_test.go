@@ -12,7 +12,6 @@ package public
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -35,6 +34,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/gateway"
@@ -118,9 +118,9 @@ func TestPublicInitCmd_PersistsPrivateConfigurationAndSecrets(t *testing.T) {
 	assert.Equal(t, "https://mirror.example", exportConfig.MirrorOrigin)
 	assert.NotEmpty(t, exportConfig.SigningKeyID)
 
-	keyBytes, err := gateway.ReadPublicSecret(context.Background(), fileSvc, ks, constants.PublicFeedSigningKeyPath, ed25519.PrivateKeySize, constants.ErrPublicFeedSigningKeyRequired)
+	keyBytes, err := gateway.ReadPublicSecret(context.Background(), fileSvc, ks, constants.PublicFeedSigningKeyPath, pqcrypto.SeedSize, constants.ErrPublicFeedSigningKeyRequired)
 	require.NoError(t, err)
-	assert.Len(t, keyBytes, ed25519.PrivateKeySize)
+	assert.Len(t, keyBytes, pqcrypto.SeedSize)
 
 	tokenBytes, err := gateway.ReadPublicSecret(context.Background(), fileSvc, ks, constants.PublicFeedIngestTokenPath, constants.PublicFeedIngestTokenBytes, constants.ErrPublicFeedIngestTokenRequired)
 	require.NoError(t, err)
@@ -312,7 +312,9 @@ func TestPublicRotateKeyCmd_PreRegistersNewKeyAndDurablyRevokesOldKey(t *testing
 	require.NoError(t, err)
 	var oldConfig models.PublicExportConfig
 	require.NoError(t, json.Unmarshal(configBytes, &oldConfig))
-	oldPrivateKeyBytes, err := gateway.ReadPublicSecret(context.Background(), fileSvc, ks, constants.PublicFeedSigningKeyPath, ed25519.PrivateKeySize, constants.ErrPublicFeedSigningKeyRequired)
+	oldPrivateKeyBytes, err := gateway.ReadPublicSecret(context.Background(), fileSvc, ks, constants.PublicFeedSigningKeyPath, pqcrypto.SeedSize, constants.ErrPublicFeedSigningKeyRequired)
+	require.NoError(t, err)
+	oldPrivateKey, err := pqcrypto.NewPrivateKeyFromSeed(oldPrivateKeyBytes)
 	require.NoError(t, err)
 	tokenBytes, err := gateway.ReadPublicSecret(context.Background(), fileSvc, ks, constants.PublicFeedIngestTokenPath, constants.PublicFeedIngestTokenBytes, constants.ErrPublicFeedIngestTokenRequired)
 	require.NoError(t, err)
@@ -321,7 +323,7 @@ func TestPublicRotateKeyCmd_PreRegistersNewKeyAndDurablyRevokesOldKey(t *testing
 	mirror, err := gateway.NewPublicMirrorServer(slog.Default(), store, gateway.PublicMirrorConfig{})
 	require.NoError(t, err)
 	mirror.SetIngestAuthToken(hex.EncodeToString(tokenBytes))
-	require.NoError(t, mirror.RegisterSourceKey(context.Background(), oldConfig.SourceID, oldConfig.SigningKeyID, ed25519.PrivateKey(oldPrivateKeyBytes).Public().(ed25519.PublicKey)))
+	require.NoError(t, mirror.RegisterSourceKey(context.Background(), oldConfig.SourceID, oldConfig.SigningKeyID, oldPrivateKey.PublicKey()))
 	server := httptest.NewServer(mirror.IngestHandler())
 
 	setCmd := publicConfigSetCmdWithConfig(cmdtest.ConfigLoaderFor(cfg), cmdtest.FileSvcFactoryFor(fileSvc))
@@ -366,7 +368,7 @@ func TestPublicRotateKeyCmd_PreRegistersNewKeyAndDurablyRevokesOldKey(t *testing
 
 	oldFileSvc, _ := cmdtest.NewCmdTestEnv(t)
 	oldConfig.MirrorOrigin = restartedServer.URL
-	oldPublisher := gateway.NewPublicPublisherService(nil, oldFileSvc, slog.Default(), oldConfig, ed25519.PrivateKey(oldPrivateKeyBytes), oldConfig.SigningKeyID)
+	oldPublisher := gateway.NewPublicPublisherService(nil, oldFileSvc, slog.Default(), oldConfig, oldPrivateKey, oldConfig.SigningKeyID)
 	oldPublisher.SetIngestAuthToken(hex.EncodeToString(tokenBytes))
 	oldRecordBytes := validPublicProjectionBytes("old-key")
 	oldRecordHash := sha256.Sum256([]byte(oldRecordBytes))
@@ -406,7 +408,9 @@ func TestPublicRotateKeyCmd_RecoversAfterLocalConfigurationPersistenceFailure(t 
 	require.NoError(t, err)
 	var oldConfig models.PublicExportConfig
 	require.NoError(t, json.Unmarshal(configBytes, &oldConfig))
-	privateKeyBytes, err := gateway.ReadPublicSecret(context.Background(), fileSvc, ks, constants.PublicFeedSigningKeyPath, ed25519.PrivateKeySize, constants.ErrPublicFeedSigningKeyRequired)
+	privateKeyBytes, err := gateway.ReadPublicSecret(context.Background(), fileSvc, ks, constants.PublicFeedSigningKeyPath, pqcrypto.SeedSize, constants.ErrPublicFeedSigningKeyRequired)
+	require.NoError(t, err)
+	privateKey, err := pqcrypto.NewPrivateKeyFromSeed(privateKeyBytes)
 	require.NoError(t, err)
 	tokenBytes, err := gateway.ReadPublicSecret(context.Background(), fileSvc, ks, constants.PublicFeedIngestTokenPath, constants.PublicFeedIngestTokenBytes, constants.ErrPublicFeedIngestTokenRequired)
 	require.NoError(t, err)
@@ -414,7 +418,7 @@ func TestPublicRotateKeyCmd_RecoversAfterLocalConfigurationPersistenceFailure(t 
 	mirror, err := gateway.NewPublicMirrorServer(slog.Default(), store, gateway.PublicMirrorConfig{})
 	require.NoError(t, err)
 	mirror.SetIngestAuthToken(hex.EncodeToString(tokenBytes))
-	require.NoError(t, mirror.RegisterSourceKey(context.Background(), oldConfig.SourceID, oldConfig.SigningKeyID, ed25519.PrivateKey(privateKeyBytes).Public().(ed25519.PublicKey)))
+	require.NoError(t, mirror.RegisterSourceKey(context.Background(), oldConfig.SourceID, oldConfig.SigningKeyID, privateKey.PublicKey()))
 	server := httptest.NewServer(mirror.IngestHandler())
 	t.Cleanup(server.Close)
 	setCmd := publicConfigSetCmdWithConfig(cmdtest.ConfigLoaderFor(cfg), cmdtest.FileSvcFactoryFor(fileSvc))
@@ -520,7 +524,9 @@ func TestPublicPushCmd_RetriesDurableOutboxAfterCommandRestart(t *testing.T) {
 	require.Error(t, publishCmd.Execute())
 	failedMirror.Close()
 
-	privateKeyBytes, err := gateway.ReadPublicSecret(context.Background(), fileSvc, ks, constants.PublicFeedSigningKeyPath, ed25519.PrivateKeySize, constants.ErrPublicFeedSigningKeyRequired)
+	privateKeyBytes, err := gateway.ReadPublicSecret(context.Background(), fileSvc, ks, constants.PublicFeedSigningKeyPath, pqcrypto.SeedSize, constants.ErrPublicFeedSigningKeyRequired)
+	require.NoError(t, err)
+	privateKey, err := pqcrypto.NewPrivateKeyFromSeed(privateKeyBytes)
 	require.NoError(t, err)
 	tokenBytes, err := gateway.ReadPublicSecret(context.Background(), fileSvc, ks, constants.PublicFeedIngestTokenPath, constants.PublicFeedIngestTokenBytes, constants.ErrPublicFeedIngestTokenRequired)
 	require.NoError(t, err)
@@ -528,7 +534,7 @@ func TestPublicPushCmd_RetriesDurableOutboxAfterCommandRestart(t *testing.T) {
 	mirror, err := gateway.NewPublicMirrorServer(slog.Default(), store, gateway.PublicMirrorConfig{})
 	require.NoError(t, err)
 	mirror.SetIngestAuthToken(hex.EncodeToString(tokenBytes))
-	require.NoError(t, mirror.RegisterSourceKey(context.Background(), exportConfig.SourceID, exportConfig.SigningKeyID, ed25519.PrivateKey(privateKeyBytes).Public().(ed25519.PublicKey)))
+	require.NoError(t, mirror.RegisterSourceKey(context.Background(), exportConfig.SourceID, exportConfig.SigningKeyID, privateKey.PublicKey()))
 	server := httptest.NewServer(mirror.IngestHandler())
 	t.Cleanup(server.Close)
 	setCmd := publicConfigSetCmdWithConfig(cmdtest.ConfigLoaderFor(cfg), cmdtest.FileSvcFactoryFor(fileSvc))
@@ -551,7 +557,9 @@ func TestPublicPushCmd_AuthenticatesAndPublishesProofPackage(t *testing.T) {
 	require.NoError(t, initCmd.Execute())
 	exportConfig, err := gateway.ReadPublicExportConfig(context.Background(), fileSvc)
 	require.NoError(t, err)
-	privateKeyBytes, err := gateway.ReadPublicSecret(context.Background(), fileSvc, ks, constants.PublicFeedSigningKeyPath, ed25519.PrivateKeySize, constants.ErrPublicFeedSigningKeyRequired)
+	privateKeyBytes, err := gateway.ReadPublicSecret(context.Background(), fileSvc, ks, constants.PublicFeedSigningKeyPath, pqcrypto.SeedSize, constants.ErrPublicFeedSigningKeyRequired)
+	require.NoError(t, err)
+	privateKey, err := pqcrypto.NewPrivateKeyFromSeed(privateKeyBytes)
 	require.NoError(t, err)
 	tokenBytes, err := gateway.ReadPublicSecret(context.Background(), fileSvc, ks, constants.PublicFeedIngestTokenPath, constants.PublicFeedIngestTokenBytes, constants.ErrPublicFeedIngestTokenRequired)
 	require.NoError(t, err)
@@ -559,7 +567,7 @@ func TestPublicPushCmd_AuthenticatesAndPublishesProofPackage(t *testing.T) {
 	mirror, err := gateway.NewPublicMirrorServer(slog.Default(), store, gateway.PublicMirrorConfig{})
 	require.NoError(t, err)
 	mirror.SetIngestAuthToken(hex.EncodeToString(tokenBytes))
-	require.NoError(t, mirror.RegisterSourceKey(context.Background(), exportConfig.SourceID, exportConfig.SigningKeyID, ed25519.PrivateKey(privateKeyBytes).Public().(ed25519.PublicKey)))
+	require.NoError(t, mirror.RegisterSourceKey(context.Background(), exportConfig.SourceID, exportConfig.SigningKeyID, privateKey.PublicKey()))
 	server := httptest.NewServer(mirror.IngestHandler())
 	t.Cleanup(server.Close)
 	publicServer := httptest.NewServer(mirror.PublicHandler())
@@ -606,7 +614,7 @@ func TestPublicPushCmd_AuthenticatesAndPublishesProofPackage(t *testing.T) {
 	verify := publicVerifyProofCmd()
 	var output bytes.Buffer
 	verify.SetOut(&output)
-	verify.SetArgs([]string{"--segments", fileSvc.Resolve(exportedLog), "--artifacts", fileSvc.Resolve(constants.PublicProofsDirname), "--public-key", hex.EncodeToString(ed25519.PrivateKey(privateKeyBytes).Public().(ed25519.PublicKey))})
+	verify.SetArgs([]string{"--segments", fileSvc.Resolve(exportedLog), "--artifacts", fileSvc.Resolve(constants.PublicProofsDirname), "--public-key", pqcrypto.EncodePublicKeyHex(privateKey.PublicKey())})
 	require.NoError(t, verify.Execute())
 	assert.Contains(t, output.String(), "2 segments, 2 active artifacts")
 }

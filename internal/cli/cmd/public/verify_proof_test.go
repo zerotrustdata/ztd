@@ -10,8 +10,6 @@ package public
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -24,15 +22,17 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
 
 func TestVerifyProofCmd_ValidatesChainAndArtifacts(t *testing.T) {
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	pubHex := hex.EncodeToString(pub)
-	keyID := hex.EncodeToString(pub)
+	pub := priv.PublicKey()
+	pubHex := pqcrypto.EncodePublicKeyHex(pub)
+	keyID := pqcrypto.KeyID(pub)
 
 	tempDir := testutil.TempDir(t)
 	fileSvc, err := fs.NewRuntimeFileService(tempDir, testutil.NewTestLogger())
@@ -83,7 +83,8 @@ func TestVerifyProofCmd_ValidatesChainAndArtifacts(t *testing.T) {
 	root1 := models.ComputePublicProofSegmentRoot(seg1)
 	seg1.ProofRootSHA256 = root1
 	root1Bytes, _ := hex.DecodeString(root1)
-	seg1.Signature = hex.EncodeToString(ed25519.Sign(priv, root1Bytes))
+	seg1.Signature, err = pqcrypto.SignHex(priv, root1Bytes)
+	require.NoError(t, err)
 
 	// Segment 2
 	seg2 := models.PublicProofManifestSegment{
@@ -114,7 +115,8 @@ func TestVerifyProofCmd_ValidatesChainAndArtifacts(t *testing.T) {
 	root2 := models.ComputePublicProofSegmentRoot(seg2)
 	seg2.ProofRootSHA256 = root2
 	root2Bytes, _ := hex.DecodeString(root2)
-	seg2.Signature = hex.EncodeToString(ed25519.Sign(priv, root2Bytes))
+	seg2.Signature, err = pqcrypto.SignHex(priv, root2Bytes)
+	require.NoError(t, err)
 
 	// Write segments
 	line1, _ := json.Marshal(seg1)
@@ -150,7 +152,8 @@ func TestVerifyProofCmd_ValidatesChainAndArtifacts(t *testing.T) {
 	root3 := models.ComputePublicProofSegmentRoot(seg3)
 	seg3.ProofRootSHA256 = root3
 	root3Bytes, _ := hex.DecodeString(root3)
-	seg3.Signature = hex.EncodeToString(ed25519.Sign(priv, root3Bytes))
+	seg3.Signature, err = pqcrypto.SignHex(priv, root3Bytes)
+	require.NoError(t, err)
 
 	// Remove artifact 1 from disk (since withdrawn)
 	require.NoError(t, fileSvc.Remove(ctx, filepath.Join("proofs", id1)))
@@ -184,9 +187,11 @@ func TestVerifyProofCmd_ValidatesChainAndArtifacts(t *testing.T) {
 }
 
 func TestVerifyProofCmd_RejectsBrokenLinkAndInvalidSignature(t *testing.T) {
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	pubHex := hex.EncodeToString(pub)
+	pub := priv.PublicKey()
+	pubHex := pqcrypto.EncodePublicKeyHex(pub)
+	keyID := pqcrypto.KeyID(pub)
 
 	tempDir := testutil.TempDir(t)
 	fileSvc, err := fs.NewRuntimeFileService(tempDir, testutil.NewTestLogger())
@@ -205,12 +210,13 @@ func TestVerifyProofCmd_RejectsBrokenLinkAndInvalidSignature(t *testing.T) {
 		CampaignRevision: "rev-1",
 		VerificationOK:   true,
 		GeneratedAt:      time.Now().UTC(),
-		SigningKeyID:     pubHex,
+		SigningKeyID:     keyID,
 	}
 	root1 := models.ComputePublicProofSegmentRoot(seg1)
 	seg1.ProofRootSHA256 = root1
 	root1Bytes, _ := hex.DecodeString(root1)
-	seg1.Signature = hex.EncodeToString(ed25519.Sign(priv, root1Bytes))
+	seg1.Signature, err = pqcrypto.SignHex(priv, root1Bytes)
+	require.NoError(t, err)
 
 	// Broken link segment
 	seg2 := models.PublicProofManifestSegment{
@@ -222,12 +228,13 @@ func TestVerifyProofCmd_RejectsBrokenLinkAndInvalidSignature(t *testing.T) {
 		CampaignRevision: "rev-1",
 		VerificationOK:   true,
 		GeneratedAt:      time.Now().UTC(),
-		SigningKeyID:     pubHex,
+		SigningKeyID:     keyID,
 	}
 	root2 := models.ComputePublicProofSegmentRoot(seg2)
 	seg2.ProofRootSHA256 = root2
 	root2Bytes, _ := hex.DecodeString(root2)
-	seg2.Signature = hex.EncodeToString(ed25519.Sign(priv, root2Bytes))
+	seg2.Signature, err = pqcrypto.SignHex(priv, root2Bytes)
+	require.NoError(t, err)
 
 	line1, _ := json.Marshal(seg1)
 	line2, _ := json.Marshal(seg2)
@@ -245,8 +252,9 @@ func TestVerifyProofCmd_RejectsBrokenLinkAndInvalidSignature(t *testing.T) {
 }
 
 func TestVerifyProofCmd_RejectsTamperingAndMixedSources(t *testing.T) {
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	pub := priv.PublicKey()
 	base := models.PublicProofManifestSegment{
 		SchemaVersion: constants.PublicProofSegmentSchemaVersion, SourceID: "source", SegmentIndex: 1,
 		PreviousRoot: constants.PublicFeedZeroHashHex, SigningKeyID: "key", GeneratedAt: time.Now().UTC(), VerificationOK: true,
@@ -255,7 +263,8 @@ func TestVerifyProofCmd_RejectsTamperingAndMixedSources(t *testing.T) {
 		seg.ProofRootSHA256 = models.ComputePublicProofSegmentRoot(*seg)
 		root, err := hex.DecodeString(seg.ProofRootSHA256)
 		require.NoError(t, err)
-		seg.Signature = hex.EncodeToString(ed25519.Sign(priv, root))
+		seg.Signature, err = pqcrypto.SignHex(priv, root)
+		require.NoError(t, err)
 	}
 	sign(&base)
 	cases := []struct {
@@ -265,7 +274,7 @@ func TestVerifyProofCmd_RejectsTamperingAndMixedSources(t *testing.T) {
 	}{
 		{"invalid signature", func() []models.PublicProofManifestSegment {
 			seg := base
-			seg.Signature = hex.EncodeToString(make([]byte, ed25519.SignatureSize))
+			seg.Signature = hex.EncodeToString(make([]byte, pqcrypto.SignatureSize))
 			return []models.PublicProofManifestSegment{seg}
 		}, constants.ErrPublicFeedSignatureInvalid},
 		{"mixed sources", func() []models.PublicProofManifestSegment {
@@ -306,19 +315,21 @@ func TestVerifyProofCmd_RejectsTamperingAndMixedSources(t *testing.T) {
 			cmd := publicVerifyProofCmd()
 			cmd.SetOut(&bytes.Buffer{})
 			cmd.SetErr(&bytes.Buffer{})
-			cmd.SetArgs([]string{"--segments", fileSvc.Resolve("proof-segments.jsonl"), "--artifacts", fileSvc.Resolve("proofs"), "--public-key", hex.EncodeToString(pub)})
+			cmd.SetArgs([]string{"--segments", fileSvc.Resolve("proof-segments.jsonl"), "--artifacts", fileSvc.Resolve("proofs"), "--public-key", pqcrypto.EncodePublicKeyHex(pub)})
 			require.ErrorIs(t, cmd.Execute(), tc.want)
 		})
 	}
 }
 
 func TestVerifyProofCmd_ValidatesKeyRegistryWithRotation(t *testing.T) {
-	pub1, priv1, err := ed25519.GenerateKey(rand.Reader)
+	priv1, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	pub1 := priv1.PublicKey()
 	keyID1 := "key-1"
 
-	pub2, priv2, err := ed25519.GenerateKey(rand.Reader)
+	priv2, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	pub2 := priv2.PublicKey()
 	keyID2 := "key-2"
 
 	tempDir := testutil.TempDir(t)
@@ -369,7 +380,8 @@ func TestVerifyProofCmd_ValidatesKeyRegistryWithRotation(t *testing.T) {
 	root1 := models.ComputePublicProofSegmentRoot(seg1)
 	seg1.ProofRootSHA256 = root1
 	root1Bytes, _ := hex.DecodeString(root1)
-	seg1.Signature = hex.EncodeToString(ed25519.Sign(priv1, root1Bytes))
+	seg1.Signature, err = pqcrypto.SignHex(priv1, root1Bytes)
+	require.NoError(t, err)
 
 	// Segment 2 signed with key 2 (rotated)
 	seg2 := models.PublicProofManifestSegment{
@@ -400,7 +412,8 @@ func TestVerifyProofCmd_ValidatesKeyRegistryWithRotation(t *testing.T) {
 	root2 := models.ComputePublicProofSegmentRoot(seg2)
 	seg2.ProofRootSHA256 = root2
 	root2Bytes, _ := hex.DecodeString(root2)
-	seg2.Signature = hex.EncodeToString(ed25519.Sign(priv2, root2Bytes))
+	seg2.Signature, err = pqcrypto.SignHex(priv2, root2Bytes)
+	require.NoError(t, err)
 
 	line1, _ := json.Marshal(seg1)
 	line2, _ := json.Marshal(seg2)
@@ -409,8 +422,8 @@ func TestVerifyProofCmd_ValidatesKeyRegistryWithRotation(t *testing.T) {
 
 	// Key registry JSON
 	registryJSON, _ := json.Marshal(map[string]string{
-		keyID1: hex.EncodeToString(pub1),
-		keyID2: hex.EncodeToString(pub2),
+		keyID1: pqcrypto.EncodePublicKeyHex(pub1),
+		keyID2: pqcrypto.EncodePublicKeyHex(pub2),
 	})
 	require.NoError(t, fileSvc.WriteFile(ctx, "key-registry.json", registryJSON, constants.PermFilePrivate))
 
@@ -427,12 +440,14 @@ func TestVerifyProofCmd_ValidatesKeyRegistryWithRotation(t *testing.T) {
 }
 
 func TestVerifyProofCmd_UsesPublishedSigningKey(t *testing.T) {
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	pub := priv.PublicKey()
 	published, ok := models.PublicProofSigningKeyHex(pub, models.PublicProofSigningKeyID(pub))
 	require.True(t, ok)
-	other, _, err := ed25519.GenerateKey(rand.Reader)
+	otherPriv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	other := otherPriv.PublicKey()
 
 	fileSvc, err := fs.NewRuntimeFileService(testutil.TempDir(t), testutil.NewTestLogger())
 	require.NoError(t, err)
@@ -454,7 +469,9 @@ func TestVerifyProofCmd_UsesPublishedSigningKey(t *testing.T) {
 		seg.ProofRootSHA256 = models.ComputePublicProofSegmentRoot(seg)
 		root, decodeErr := hex.DecodeString(seg.ProofRootSHA256)
 		require.NoError(t, decodeErr)
-		seg.Signature = hex.EncodeToString(ed25519.Sign(priv, root))
+		var signErr error
+		seg.Signature, signErr = pqcrypto.SignHex(priv, root)
+		require.NoError(t, signErr)
 		return seg
 	}
 	base := models.PublicProofManifestSegment{
@@ -488,7 +505,7 @@ func TestVerifyProofCmd_UsesPublishedSigningKey(t *testing.T) {
 	write(signed)
 	require.NoError(t, run())
 	require.NoError(t, run("--public-key", published))
-	require.Error(t, run("--public-key", hex.EncodeToString(other)))
+	require.Error(t, run("--public-key", pqcrypto.EncodePublicKeyHex(other)))
 
 	legacy := signed
 	legacy.SigningPublicKey = ""

@@ -10,8 +10,7 @@
 package gateway
 
 import (
-	"crypto/ecdsa"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
@@ -25,8 +24,10 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/zerotrustdata/ztd/internal/certs"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
 	commonv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/common/v1"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -36,12 +37,13 @@ import (
 func TestPlatformEnrollment_OrdinaryApplicationEnrollsSigningKeyAndBindsConsensus(t *testing.T) {
 	env := setupPlatformEnrollmentEnv(t, true)
 	csr, transportKey := generateAppCSRAndKey(t)
-	publicKey, signingKey, err := ed25519.GenerateKey(nil)
+	signingKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	publicKey := signingKey.PublicKey()
 	created, err := createPlatformEnrollmentRequest(t, env.enrollSvc, t.Context(), models.PlatformEnrollmentCreateRequest{
 		ComponentKind: models.PlatformComponentApplication, AppName: "ordinary-consensus",
 		InstanceID: "ordinary-consensus-1", Hostname: "consensus.local",
-		App: &models.PlatformAppCSRPayload{CSRPEM: csr, SigningPublicKey: hex.EncodeToString(publicKey)},
+		App: &models.PlatformAppCSRPayload{CSRPEM: csr, SigningPublicKey: pqcrypto.EncodePublicKeyHex(publicKey)},
 	}, "https://localhost")
 	require.NoError(t, err)
 	require.NotEmpty(t, created.Fingerprints.SigningKey)
@@ -64,24 +66,28 @@ func TestPlatformEnrollment_OrdinaryApplicationEnrollsSigningKeyAndBindsConsensu
 	token := platformEnrollmentTestToken(t, created.RequestID)
 	_, err = env.enrollSvc.Complete(t.Context(), token, proofs)
 	require.ErrorIs(t, err, constants.ErrPlatformEnrollmentProofRequired)
-	_, otherKey, err := ed25519.GenerateKey(nil)
+	otherKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	proofs.SigningKey = base64.RawURLEncoding.EncodeToString(ed25519.Sign(otherKey, digest[:]))
+	otherSig, err := pqcrypto.Sign(otherKey, digest[:])
+	require.NoError(t, err)
+	proofs.SigningKey = base64.RawURLEncoding.EncodeToString(otherSig)
 	_, err = env.enrollSvc.Complete(t.Context(), token, proofs)
 	require.ErrorIs(t, err, constants.ErrPlatformEnrollmentProofInvalid)
-	proofs.SigningKey = base64.RawURLEncoding.EncodeToString(ed25519.Sign(signingKey, digest[:]))
+	signingSig, err := pqcrypto.Sign(signingKey, digest[:])
+	require.NoError(t, err)
+	proofs.SigningKey = base64.RawURLEncoding.EncodeToString(signingSig)
 	completed, err := env.enrollSvc.Complete(t.Context(), token, proofs)
 	require.NoError(t, err)
 	block, _ := pem.Decode([]byte(completed.App.AppCert))
 	require.NotNil(t, block)
 	certificate, err := x509.ParseCertificate(block.Bytes)
 	require.NoError(t, err)
-	require.IsType(t, &ecdsa.PublicKey{}, certificate.PublicKey)
+	require.IsType(t, &mldsa.PublicKey{}, certificate.PublicKey)
 	require.Empty(t, certificate.DNSNames, "app certificate TLS identity is the Gateway-issued SPIFFE URI, not CSR-provided DNS")
 	require.Contains(t, certificate.URIs[0].String(), "/app/ordinary-consensus")
 	registered, err := env.svc.GetSignerStore().GetTrustedSigner(t.Context(), "ordinary-consensus")
 	require.NoError(t, err)
-	require.Equal(t, publicKey, registered)
+	require.Equal(t, publicKey.Bytes(), registered.Bytes())
 	endpointHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.Header.Get("Content-Type") != "application/x-protobuf" {
 			w.WriteHeader(http.StatusBadRequest)
@@ -93,10 +99,14 @@ func TestPlatformEnrollment_OrdinaryApplicationEnrollsSigningKeyAndBindsConsensu
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		signature := ed25519.Sign(signingKey, governance.L2VotePayload(envelope.GetTransactionHash(), true))
+		sigHex, err := pqcrypto.SignHex(signingKey, governance.L2VotePayload(envelope.GetTransactionHash(), true))
+		if err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 		envelope.Governance = &commonv1.GovernanceMetadata{L2: &commonv1.L2Metadata{
 			ConsensusSetId: string(constants.DocIDConsensusBinding),
-			Votes:          []*commonv1.L2Vote{{SignerKeyId: "ordinary-consensus", Decision: true, ConsensusSignature: hex.EncodeToString(signature)}},
+			Votes:          []*commonv1.L2Vote{{SignerKeyId: "ordinary-consensus", Decision: true, ConsensusSignature: sigHex}},
 		}}
 		wire, err = proto.Marshal(&envelope)
 		if err != nil {
@@ -106,15 +116,15 @@ func TestPlatformEnrollment_OrdinaryApplicationEnrollsSigningKeyAndBindsConsensu
 		w.Header().Set("Content-Type", "application/x-protobuf")
 		_, _ = w.Write(wire)
 	})
-	transportKeyDER, err := x509.MarshalECPrivateKey(transportKey)
+	transportKeyPEM, err := pqcrypto.MarshalPrivateKeyPEM(transportKey)
 	require.NoError(t, err)
 	serverCert, err := tls.X509KeyPair(
 		[]byte(completed.App.AppCert+"\n"+completed.App.CertChain),
-		pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: transportKeyDER}),
+		transportKeyPEM,
 	)
 	require.NoError(t, err)
 	endpoint := httptest.NewUnstartedServer(endpointHandler)
-	endpoint.TLS = &tls.Config{Certificates: []tls.Certificate{serverCert}}
+	endpoint.TLS = &tls.Config{Certificates: []tls.Certificate{serverCert}, MinVersion: tls.VersionTLS13, CurvePreferences: certs.FIPSCurvePreferences()}
 	endpoint.StartTLS()
 	t.Cleanup(endpoint.Close)
 	_, port, err := net.SplitHostPort(endpoint.Listener.Addr().String())
@@ -140,7 +150,7 @@ func TestPlatformEnrollment_OrdinaryApplicationEnrollsSigningKeyAndBindsConsensu
 	require.Len(t, proof.GetVotes(), 1)
 	signature, err := hex.DecodeString(proof.GetVotes()[0].GetConsensusSignature())
 	require.NoError(t, err)
-	require.True(t, ed25519.Verify(registered, governance.L2VotePayload(envelope.TransactionHash, true), signature))
+	require.True(t, pqcrypto.Verify(registered, governance.L2VotePayload(envelope.TransactionHash, true), signature))
 
 	wrongIdentityClient, err := env.svc.GetPKI().NewConsensusAppHTTPClient("different-consensus-app")
 	require.NoError(t, err)
@@ -167,7 +177,7 @@ func TestPlatformEnrollment_OrdinaryApplicationEnrollsSigningKeyAndBindsConsensu
 	trust, err := env.svc.GetConsensusStore().OperatorL2Trust(t.Context())
 	require.NoError(t, err)
 	require.Len(t, trust.Signers, 1)
-	require.Equal(t, hex.EncodeToString(publicKey), trust.Signers[0].PublicKeyHex)
+	require.Equal(t, pqcrypto.EncodePublicKeyHex(publicKey), trust.Signers[0].PublicKeyHex)
 	unbound, err := env.enrollSvc.UnbindConsensusApplication(t.Context(), env.ownerID)
 	require.NoError(t, err)
 	require.False(t, unbound.Enabled)

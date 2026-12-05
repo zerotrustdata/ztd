@@ -10,9 +10,9 @@ package compliancecmd
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/rand"
-	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -25,7 +25,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/pathutil"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/keystore"
 	"github.com/zerotrustdata/ztd/internal/services/keystore/keystoretest"
@@ -155,10 +157,22 @@ func (f *releasePrepareFixture) flagValue(t *testing.T, call, flag string) strin
 // The schema carries only the columns the read-only snapshot queries. Content
 // columns hold ciphertext sealed by the fixture's runtime vault, as the runtime
 // writes them.
-func (f *releasePrepareFixture) seedRuntimeDatabase(t *testing.T, receiptSigner, auditor string, receiptsAt, commitmentsAt []time.Time) {
+func (f *releasePrepareFixture) seedRuntimeDatabase(t *testing.T, receiptSigner, auditor *mldsa.PublicKey, receiptsAt, commitmentsAt []time.Time) {
 	t.Helper()
 	fileSvc, err := fs.NewRuntimeFileService(f.projectRoot, testutil.NewTestLogger())
 	require.NoError(t, err)
+	writePubExport := func(filename string, pub *mldsa.PublicKey) {
+		body, marshalErr := json.Marshal(models.ActuatorPublicKeyExport{
+			KeyID:     pqcrypto.KeyID(pub),
+			PublicKey: pqcrypto.EncodePublicKeyHex(pub),
+		})
+		require.NoError(t, marshalErr)
+		require.NoError(t, fileSvc.WriteFile(context.Background(), filepath.Join(constants.PkiDirname, filename), body, constants.PermFilePublic))
+	}
+	writePubExport(constants.ActuatorPubJSONFilename, receiptSigner)
+	writePubExport(constants.AuditorPubJSONFilename, auditor)
+	receiptSignerID := pqcrypto.KeyID(receiptSigner)
+	auditorID := pqcrypto.KeyID(auditor)
 	encryptionVault, cleanup, err := openVault(f.keystore)
 	require.NoError(t, err)
 	t.Cleanup(cleanup)
@@ -175,7 +189,7 @@ func (f *releasePrepareFixture) seedRuntimeDatabase(t *testing.T, receiptSigner,
 	require.NoError(t, err)
 	for index, executedAt := range receiptsAt {
 		transactionID := fmt.Sprintf("tx-%d", index)
-		body, marshalErr := compliancev1.MarshalCanonical(&operatorv1.EventReceipt{TransactionId: transactionID, SignerKeyId: receiptSigner})
+		body, marshalErr := compliancev1.MarshalCanonical(&operatorv1.EventReceipt{TransactionId: transactionID, SignerKeyId: receiptSignerID})
 		require.NoError(t, marshalErr)
 		seq := int64(index + 1)
 		sealed := storagetest.EncryptEventContent(t, encryptionVault, seq, body)
@@ -183,7 +197,7 @@ func (f *releasePrepareFixture) seedRuntimeDatabase(t *testing.T, receiptSigner,
 		require.NoError(t, err)
 	}
 	for index, committedAt := range commitmentsAt {
-		body, marshalErr := compliancev1.MarshalCanonical(&operatorv1.CommitmentAttestation{AuditorKeyId: auditor})
+		body, marshalErr := compliancev1.MarshalCanonical(&operatorv1.CommitmentAttestation{AuditorKeyId: auditorID})
 		require.NoError(t, marshalErr)
 		commitmentHash := fmt.Sprintf("commitment-%d", index)
 		sealed := storagetest.EncryptCommitmentAttestation(t, encryptionVault, commitmentHash, string(body))
@@ -192,11 +206,11 @@ func (f *releasePrepareFixture) seedRuntimeDatabase(t *testing.T, receiptSigner,
 	}
 }
 
-func releasePrepareSignerKey(t *testing.T) string {
+func releasePrepareSignerKey(t *testing.T) *mldsa.PublicKey {
 	t.Helper()
-	publicKey, _, err := ed25519.GenerateKey(rand.Reader)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	return hex.EncodeToString(publicKey)
+	return priv.PublicKey()
 }
 
 func TestRunReleasePrepare_DerivesInputsThenGeneratesExportsVerifiesAndProjectsInOrder(t *testing.T) {
@@ -237,7 +251,7 @@ func TestRunReleasePrepare_DerivesInputsThenGeneratesExportsVerifiesAndProjectsI
 	for _, key := range evidenceTrust.GetTrustedKeys() {
 		trusted = append(trusted, key.GetKeyId())
 	}
-	assert.ElementsMatch(t, []string{receiptSigner, auditor}, trusted, "source trust covers exactly the signers present in the exported evidence")
+	assert.ElementsMatch(t, []string{pqcrypto.KeyID(receiptSigner), pqcrypto.KeyID(auditor)}, trusted, "source trust covers exactly the signers present in the exported evidence")
 
 	assert.Equal(t, constants.ComplianceBundleProfilePublic, fixture.flagValue(t, "generate", "--profile"))
 	assert.Equal(t, filepath.Join(workDir, constants.ComplianceReleaseScopeFilename), fixture.flagValue(t, "generate", "--scope"))

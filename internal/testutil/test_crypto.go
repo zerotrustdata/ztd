@@ -53,6 +53,7 @@ func GenerateTestCSR(t *testing.T, commonName string) string {
 // GenerateTestCSRP256 generates a valid post-quantum ML-DSA-65 test CSR for
 // the given common name, matching CLI/Operator CSR generation.
 func GenerateTestCSRP256(t *testing.T, commonName string) string {
+	t.Helper()
 	return GenerateTestCSRMLDSA65(t, commonName)
 }
 

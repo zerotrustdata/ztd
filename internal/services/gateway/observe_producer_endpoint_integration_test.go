@@ -12,8 +12,6 @@ package gateway
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -34,6 +32,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/marshaler"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
 	"github.com/zerotrustdata/ztd/internal/services/mcp"
 	"github.com/zerotrustdata/ztd/internal/services/pubsub"
@@ -261,16 +260,17 @@ func appUserMTLSCert(t *testing.T, userID string) *x509.Certificate {
 	userURI, err := wid.UserSPIFFEURL(userID)
 	require.NoError(t, err)
 
-	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	tmpl := x509.Certificate{
-		SerialNumber: big.NewInt(42),
-		Subject:      pkix.Name{CommonName: "test-app-observe-producer"},
-		NotBefore:    time.Now().Add(-time.Minute),
-		NotAfter:     time.Now().Add(time.Hour),
-		URIs:         []*url.URL{appURI, userURI},
+		SerialNumber:       big.NewInt(42),
+		Subject:            pkix.Name{CommonName: "test-app-observe-producer"},
+		NotBefore:          time.Now().Add(-time.Minute),
+		NotAfter:           time.Now().Add(time.Hour),
+		URIs:               []*url.URL{appURI, userURI},
+		SignatureAlgorithm: x509.MLDSA65,
 	}
-	certDER, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &priv.PublicKey, priv)
+	certDER, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, priv.PublicKey(), priv)
 	require.NoError(t, err)
 	cert, err := x509.ParseCertificate(certDER)
 	require.NoError(t, err)
@@ -286,16 +286,17 @@ func appOnlyMTLSCert(t *testing.T) *x509.Certificate {
 	appURI, err := wid.AppSPIFFEURL(testAppName)
 	require.NoError(t, err)
 
-	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	tmpl := x509.Certificate{
-		SerialNumber: big.NewInt(43),
-		Subject:      pkix.Name{CommonName: "test-app-only"},
-		NotBefore:    time.Now().Add(-time.Minute),
-		NotAfter:     time.Now().Add(time.Hour),
-		URIs:         []*url.URL{appURI},
+		SerialNumber:       big.NewInt(43),
+		Subject:            pkix.Name{CommonName: "test-app-only"},
+		NotBefore:          time.Now().Add(-time.Minute),
+		NotAfter:           time.Now().Add(time.Hour),
+		URIs:               []*url.URL{appURI},
+		SignatureAlgorithm: x509.MLDSA65,
 	}
-	certDER, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &priv.PublicKey, priv)
+	certDER, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, priv.PublicKey(), priv)
 	require.NoError(t, err)
 	cert, err := x509.ParseCertificate(certDER)
 	require.NoError(t, err)
@@ -312,16 +313,17 @@ func cliMTLSCert(t *testing.T, userID, sessionID string) *x509.Certificate {
 	cliURI, err := wid.CLISPIFFEURL(userID, sessionID)
 	require.NoError(t, err)
 
-	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	tmpl := x509.Certificate{
-		SerialNumber: big.NewInt(44),
-		Subject:      pkix.Name{CommonName: "test-cli-observe"},
-		NotBefore:    time.Now().Add(-time.Minute),
-		NotAfter:     time.Now().Add(time.Hour),
-		URIs:         []*url.URL{cliURI},
+		SerialNumber:       big.NewInt(44),
+		Subject:            pkix.Name{CommonName: "test-cli-observe"},
+		NotBefore:          time.Now().Add(-time.Minute),
+		NotAfter:           time.Now().Add(time.Hour),
+		URIs:               []*url.URL{cliURI},
+		SignatureAlgorithm: x509.MLDSA65,
 	}
-	certDER, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &priv.PublicKey, priv)
+	certDER, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, priv.PublicKey(), priv)
 	require.NoError(t, err)
 	cert, err := x509.ParseCertificate(certDER)
 	require.NoError(t, err)
@@ -847,16 +849,17 @@ func operatorMTLSCert(t *testing.T, organizationID, operatorID, sessionID string
 	opURI, err := wid.OperatorSPIFFEURL(organizationID, operatorID, sessionID)
 	require.NoError(t, err)
 
-	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	tmpl := x509.Certificate{
-		SerialNumber: big.NewInt(45),
-		Subject:      pkix.Name{CommonName: "test-operator-observe"},
-		NotBefore:    time.Now().Add(-time.Minute),
-		NotAfter:     time.Now().Add(time.Hour),
-		URIs:         []*url.URL{opURI},
+		SerialNumber:       big.NewInt(45),
+		Subject:            pkix.Name{CommonName: "test-operator-observe"},
+		NotBefore:          time.Now().Add(-time.Minute),
+		NotAfter:           time.Now().Add(time.Hour),
+		URIs:               []*url.URL{opURI},
+		SignatureAlgorithm: x509.MLDSA65,
 	}
-	certDER, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &priv.PublicKey, priv)
+	certDER, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, priv.PublicKey(), priv)
 	require.NoError(t, err)
 	cert, err := x509.ParseCertificate(certDER)
 	require.NoError(t, err)

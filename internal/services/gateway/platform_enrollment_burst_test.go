@@ -11,8 +11,7 @@ package gateway
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"encoding/hex"
+	"crypto/mldsa"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,6 +27,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 )
 
 // platformEnrollmentBurstClientDeadline is the service-level budget each burst
@@ -83,8 +83,8 @@ type burstScenario struct {
 type burstWorker struct {
 	create      models.PlatformEnrollmentCreateRequest
 	token       string
-	operatorKey *ecdsa.PrivateKey
-	cliKey      *ecdsa.PrivateKey
+	operatorKey *mldsa.PrivateKey
+	cliKey      *mldsa.PrivateKey
 	created     *models.PlatformEnrollmentCreateResponse
 	proofs      models.PlatformEnrollmentProofs
 	completed   *models.PlatformEnrollmentCompleteResponse
@@ -115,7 +115,7 @@ func runPlatformEnrollmentBurst(t *testing.T, n int, scenario burstScenario) {
 	workers := make([]*burstWorker, n)
 	for i := range workers {
 		operatorCSR, operatorKey, cliCSR, cliKey := generateOperatorCSRsAndKeys(t)
-		auditorKeyHex := hex.EncodeToString(generateTestPublicKey(t))
+		auditorPub := generateTestPublicKey(t)
 		token, tokenHash := newPlatformEnrollmentTestToken(t)
 		workers[i] = &burstWorker{
 			token: token,
@@ -125,7 +125,7 @@ func runPlatformEnrollmentBurst(t *testing.T, n int, scenario burstScenario) {
 				InstanceID:        fmt.Sprintf("burst-%04d", i),
 				Hostname:          "burst.local",
 				SystemFingerprint: fmt.Sprintf("burst-host-%04d", i),
-				Operator:          &models.PlatformOperatorCSRPayload{OperatorCSRPEM: operatorCSR, CLICSRPEM: cliCSR, ActuatorPublicKey: hex.EncodeToString(generateTestPublicKey(t)), AuditorPublicKey: auditorKeyHex, AuditorKeyID: auditorKeyHex},
+				Operator:          &models.PlatformOperatorCSRPayload{OperatorCSRPEM: operatorCSR, CLICSRPEM: cliCSR, ActuatorPublicKey: pqcrypto.EncodePublicKeyHex(generateTestPublicKey(t)), AuditorPublicKey: pqcrypto.EncodePublicKeyHex(auditorPub), AuditorKeyID: pqcrypto.KeyID(auditorPub)},
 			},
 			operatorKey: operatorKey,
 			cliKey:      cliKey,

@@ -11,7 +11,7 @@ package gateway
 
 import (
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -29,6 +29,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/marshaler"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/assignmentaudit"
 	"github.com/zerotrustdata/ztd/internal/services/sqliteutil"
 	"github.com/zerotrustdata/ztd/internal/testutil"
@@ -36,9 +37,9 @@ import (
 
 // newPublicPublisherTestEnv builds a real in-memory SQLite-backed
 // PublicPublisherService with a temp-rooted RuntimeFileService, a generated
-// Ed25519 signing key, and a test export config. The mirror is a test HTTP
+// ML-DSA-65 signing key, and a test export config. The mirror is a test HTTP
 // server that the caller can configure.
-func newPublicPublisherTestEnv(t *testing.T) (*PublicPublisherService, *DocumentStoreService, ed25519.PrivateKey, string) {
+func newPublicPublisherTestEnv(t *testing.T) (*PublicPublisherService, *DocumentStoreService, *mldsa.PrivateKey, string) {
 	t.Helper()
 	logger := testutil.NewTestLogger()
 	cfg := sqliteutil.DefaultDBConfig(":memory:")
@@ -52,8 +53,9 @@ func newPublicPublisherTestEnv(t *testing.T) (*PublicPublisherService, *Document
 	docStore := NewDocumentStoreService(db, logger)
 	fileSvc := newProducerFileSvc(t)
 
-	pub, priv, err := ed25519.GenerateKey(nil)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	pub := priv.PublicKey()
 	keyID := "test-key-1"
 
 	exportCfg := models.PublicExportConfig{
@@ -70,7 +72,7 @@ func newPublicPublisherTestEnv(t *testing.T) (*PublicPublisherService, *Document
 	}
 
 	publisher := NewPublicPublisherService(docStore, fileSvc, logger, exportCfg, priv, keyID)
-	return publisher, docStore, priv, hex.EncodeToString(pub)
+	return publisher, docStore, priv, pqcrypto.EncodePublicKeyHex(pub)
 }
 
 // makeProjectionRecord creates a valid public feed record from a projection object.
@@ -155,9 +157,9 @@ func TestExportBatch_SignsAndWritesOutbox(t *testing.T) {
 	require.NoError(t, err)
 	sigBytes, err := hex.DecodeString(receivedBatch.Signature)
 	require.NoError(t, err)
-	pubKeyBytes, err := hex.DecodeString(pubKeyHex)
+	pubKey, err := pqcrypto.ParsePublicKeyHex(pubKeyHex)
 	require.NoError(t, err)
-	assert.True(t, ed25519.Verify(pubKeyBytes, contentHashBytes, sigBytes), "signature must be valid")
+	assert.True(t, pqcrypto.Verify(pubKey, contentHashBytes, sigBytes), "signature must be valid")
 
 	// The outbox has the entry persisted.
 	entries, err := publisher.outbox.List(context.Background())
@@ -838,7 +840,7 @@ func TestExportBatch_DisabledReturnsError(t *testing.T) {
 	require.NoError(t, err)
 	docStore := NewDocumentStoreService(db, logger)
 	fileSvc := newProducerFileSvc(t)
-	_, priv, err := ed25519.GenerateKey(nil)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 
 	disabledCfg := models.PublicExportConfig{Enabled: false}
@@ -995,7 +997,7 @@ func TestVerifyBatch_HashChainValidation(t *testing.T) {
 	// Tampered content hash.
 	tampered := batch
 	tampered.ContentHash = constants.PublicFeedZeroHashHex
-	err = publisher.VerifyBatch(tampered, hex.EncodeToString(publisher.signingPubKey))
+	err = publisher.VerifyBatch(tampered, pqcrypto.EncodePublicKeyHex(publisher.signingPubKey))
 	require.Error(t, err)
 	assert.ErrorIs(t, err, constants.ErrPublicFeedContentHashMismatch)
 }

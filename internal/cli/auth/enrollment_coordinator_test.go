@@ -2155,6 +2155,7 @@ func TestEnroll_BrowserRestartPrompt_WhenNoSystemTrustButStaleAnchorsRemoved(t *
 
 // --- Helpers ---
 
+//nolint:unparam // helper keeps PEM block type explicit at call sites
 func pemEncode(blockType string, der []byte) string {
 	return string(pem.EncodeToMemory(&pem.Block{Type: blockType, Bytes: der}))
 }

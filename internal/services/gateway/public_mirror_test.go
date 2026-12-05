@@ -13,7 +13,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -33,6 +33,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/sqliteutil"
 	"github.com/zerotrustdata/ztd/internal/testutil"
@@ -66,8 +67,8 @@ type mirrorTestEnv struct {
 	mirror       *PublicMirrorServer
 	server       *httptest.Server // ingest listener (IngestHandler)
 	publicServer *httptest.Server // anonymous read listener (PublicHandler)
-	pub          ed25519.PublicKey
-	priv         ed25519.PrivateKey
+	pub          *mldsa.PublicKey
+	priv         *mldsa.PrivateKey
 	keyID        string
 	sourceID     string
 	client       *http.Client
@@ -133,8 +134,9 @@ func newMirrorTestEnv(t *testing.T) *mirrorTestEnv {
 	mirror, err := NewPublicMirrorServer(testutil.NewTestLogger(), store, PublicMirrorConfig{})
 	require.NoError(t, err)
 	mirror.SetIngestAuthToken(mirrorTestIngestToken)
-	pub, priv, err := ed25519.GenerateKey(nil)
+	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	pub := priv.PublicKey()
 	keyID := "test-key-1"
 	sourceID := "test-source-1"
 	require.NoError(t, mirror.RegisterSourceKey(context.Background(), sourceID, keyID, pub))
@@ -191,8 +193,9 @@ func (e *mirrorTestEnv) buildBatch(records []models.PublicFeedRecord, prevHash s
 	contentHash := computeBatchContentHash(batch)
 	batch.ContentHash = contentHash
 	contentHashBytes, _ := hex.DecodeString(contentHash)
-	sig := ed25519.Sign(e.priv, contentHashBytes)
-	batch.Signature = hex.EncodeToString(sig)
+	sig, err := pqcrypto.SignHex(e.priv, contentHashBytes)
+	require.NoError(e.t, err)
+	batch.Signature = sig
 	return batch
 }
 
@@ -233,7 +236,9 @@ func (e *mirrorTestEnv) makeProofIngestRequest(filename string, content []byte) 
 	manifest.ProofRootSHA256 = (&PublicPublisherService{}).computeProofRootHash(manifest)
 	rootBytes, err := hex.DecodeString(manifest.ProofRootSHA256)
 	require.NoError(e.t, err)
-	manifest.Signature = hex.EncodeToString(ed25519.Sign(e.priv, rootBytes))
+	manifestSig, err := pqcrypto.SignHex(e.priv, rootBytes)
+	require.NoError(e.t, err)
+	manifest.Signature = manifestSig
 	return models.PublicProofIngestRequest{
 		SourceID:  e.sourceID,
 		Manifest:  manifest,
@@ -791,7 +796,7 @@ func TestMirror_RestartRejectsCorruptDurableState(t *testing.T) {
 		}},
 		{name: "tampered batch signature", corrupt: func(t *testing.T, env *mirrorTestEnv) {
 			t.Helper()
-			_, err := env.store.db.Exec(`UPDATE batches SET signature = ? WHERE source_id = ?`, strings.Repeat("00", ed25519.SignatureSize), env.sourceID)
+			_, err := env.store.db.Exec(`UPDATE batches SET signature = ? WHERE source_id = ?`, strings.Repeat("00", pqcrypto.SignatureSize), env.sourceID)
 			require.NoError(t, err)
 		}},
 		{name: "missing retained batch", corrupt: func(t *testing.T, env *mirrorTestEnv) {
@@ -824,8 +829,9 @@ func TestMirror_RegisterSourceKeyMakesNewSourceActiveWithoutRemovingArchivedSour
 	_, response := env.sendIngest(oldBatch)
 	require.True(t, response.Accepted)
 
-	newPublicKey, _, err := ed25519.GenerateKey(nil)
+	newPriv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	newPublicKey := newPriv.PublicKey()
 	require.NoError(t, env.mirror.RegisterSourceKey(context.Background(), "source-new", "key-new", newPublicKey))
 
 	var active models.PublicFeedBootstrap
@@ -953,7 +959,9 @@ func TestMirror_RecordHash_RejectsMismatch(t *testing.T) {
 	// Recompute content hash and re-sign since we changed record hashes.
 	batch.ContentHash = computeBatchContentHash(batch)
 	chBytes, _ := hex.DecodeString(batch.ContentHash)
-	batch.Signature = hex.EncodeToString(ed25519.Sign(env.priv, chBytes))
+	sigHex, err := pqcrypto.SignHex(env.priv, chBytes)
+	require.NoError(t, err)
+	batch.Signature = sigHex
 
 	_, resp := env.sendIngest(batch)
 	assert.False(t, resp.Accepted)
@@ -1392,7 +1400,7 @@ func TestMirror_KeyRegistration_RequiresAuthenticationStrictPayloadAndCurrentKey
 	}{
 		{name: "missing authentication", expectedStatus: http.StatusUnauthorized, expectedKeys: 1},
 		{name: "invalid current key signature", authenticate: true, mutate: func(request *models.PublicKeyRegistrationRequest) {
-			request.Signature = strings.Repeat("00", ed25519.SignatureSize)
+			request.Signature = strings.Repeat("00", pqcrypto.SignatureSize)
 		}, expectedStatus: http.StatusBadRequest, expectedKeys: 1},
 		{name: "mismatched key identifier", authenticate: true, mutate: func(request *models.PublicKeyRegistrationRequest) { request.NewKeyID = "wrong-key" }, expectedStatus: http.StatusBadRequest, expectedKeys: 1},
 		{name: "trailing JSON", authenticate: true, appendTrailing: true, expectedStatus: http.StatusBadRequest, expectedKeys: 1},
@@ -1402,18 +1410,20 @@ func TestMirror_KeyRegistration_RequiresAuthenticationStrictPayloadAndCurrentKey
 		t.Run(testCase.name, func(t *testing.T) {
 			env := newMirrorTestEnv(t)
 			env.mirror.SetIngestAuthToken("registration-token")
-			newPublicKey, _, err := ed25519.GenerateKey(nil)
+			newKey, err := pqcrypto.GenerateKey()
 			require.NoError(t, err)
-			digest := sha256.Sum256(newPublicKey)
+			newPublicKey := newKey.PublicKey()
 			request := models.PublicKeyRegistrationRequest{
 				SourceID:     env.sourceID,
 				CurrentKeyID: env.keyID,
-				NewKeyID:     hex.EncodeToString(digest[:]),
-				PublicKey:    hex.EncodeToString(newPublicKey),
+				NewKeyID:     pqcrypto.KeyID(newPublicKey),
+				PublicKey:    pqcrypto.EncodePublicKeyHex(newPublicKey),
 			}
 			signingBytes, err := publicKeyRegistrationSigningBytes(request)
 			require.NoError(t, err)
-			request.Signature = hex.EncodeToString(ed25519.Sign(env.priv, signingBytes))
+			sigHex, err := pqcrypto.SignHex(env.priv, signingBytes)
+			require.NoError(t, err)
+			request.Signature = sigHex
 			if testCase.mutate != nil {
 				testCase.mutate(&request)
 			}
@@ -1454,8 +1464,9 @@ func TestMirror_KeyRotation_AcceptsNewKey(t *testing.T) {
 	require.True(t, resp1.Accepted)
 
 	// Generate and register a new key.
-	newPub, newPriv, err := ed25519.GenerateKey(nil)
+	newPriv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	newPub := newPriv.PublicKey()
 	newKeyID := "test-key-2"
 	require.NoError(t, env.mirror.RegisterSourceKey(context.Background(), env.sourceID, newKeyID, newPub))
 
@@ -1478,7 +1489,9 @@ func TestMirror_KeyRotation_AcceptsNewKey(t *testing.T) {
 	}
 	batch2.ContentHash = computeBatchContentHash(batch2)
 	chBytes, _ := hex.DecodeString(batch2.ContentHash)
-	batch2.Signature = hex.EncodeToString(ed25519.Sign(newPriv, chBytes))
+	sig2, err := pqcrypto.SignHex(newPriv, chBytes)
+	require.NoError(t, err)
+	batch2.Signature = sig2
 
 	_, resp2 := env.sendIngest(batch2)
 	assert.True(t, resp2.Accepted)
@@ -1497,8 +1510,9 @@ func TestMirror_KeyRotation_OldKeyRejectedAfterRevocation(t *testing.T) {
 	require.True(t, resp1.Accepted)
 
 	// Register new key and revoke old.
-	newPub, _, err := ed25519.GenerateKey(nil)
+	newKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	newPub := newKey.PublicKey()
 	require.NoError(t, env.mirror.RegisterSourceKey(context.Background(), env.sourceID, "new-key", newPub))
 	require.NoError(t, env.mirror.RevokeSourceKey(context.Background(), env.sourceID, env.keyID))
 
@@ -1520,8 +1534,9 @@ func TestMirror_MultiSource_IsolatesSources(t *testing.T) {
 	env := newMirrorTestEnv(t)
 
 	// Register a second source.
-	pub2, priv2, err := ed25519.GenerateKey(nil)
+	priv2, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
+	pub2 := priv2.PublicKey()
 	source2ID := "test-source-2"
 	key2ID := "test-key-2"
 	require.NoError(t, env.mirror.RegisterSourceKey(context.Background(), source2ID, key2ID, pub2))
@@ -1555,7 +1570,9 @@ func TestMirror_MultiSource_IsolatesSources(t *testing.T) {
 	}
 	batch2.ContentHash = computeBatchContentHash(batch2)
 	chBytes, _ := hex.DecodeString(batch2.ContentHash)
-	batch2.Signature = hex.EncodeToString(ed25519.Sign(priv2, chBytes))
+	sig2, err := pqcrypto.SignHex(priv2, chBytes)
+	require.NoError(t, err)
+	batch2.Signature = sig2
 
 	_, resp2 := env.sendIngest(batch2)
 	require.True(t, resp2.Accepted)
@@ -1640,7 +1657,9 @@ func TestMirror_ProofIngest_AcceptsIncrementalArtifactDelta(t *testing.T) {
 	manifest.ProofRootSHA256 = (&PublicPublisherService{}).computeProofRootHash(manifest)
 	rootBytes, err := hex.DecodeString(manifest.ProofRootSHA256)
 	require.NoError(t, err)
-	manifest.Signature = hex.EncodeToString(ed25519.Sign(env.priv, rootBytes))
+	sigHex, err := pqcrypto.SignHex(env.priv, rootBytes)
+	require.NoError(t, err)
+	manifest.Signature = sigHex
 	delta := models.PublicProofIngestRequest{
 		SourceID:  env.sourceID,
 		Manifest:  manifest,
@@ -1703,7 +1722,9 @@ func TestMirror_ProofIngest_AcceptsManyArtifactDeltaInOneRequest(t *testing.T) {
 	manifest.ProofRootSHA256 = (&PublicPublisherService{}).computeProofRootHash(manifest)
 	rootBytes, err := hex.DecodeString(manifest.ProofRootSHA256)
 	require.NoError(t, err)
-	manifest.Signature = hex.EncodeToString(ed25519.Sign(env.priv, rootBytes))
+	sigHex, err := pqcrypto.SignHex(env.priv, rootBytes)
+	require.NoError(t, err)
+	manifest.Signature = sigHex
 	delta := models.PublicProofIngestRequest{
 		SourceID:  env.sourceID,
 		Manifest:  manifest,
@@ -2090,10 +2111,10 @@ func TestMirror_RecordType_AcceptsProofManifestRecords(t *testing.T) {
 // accepts key_revocation-type records.
 func TestMirror_RecordType_AcceptsKeyRevocationRecords(t *testing.T) {
 	env := newMirrorTestEnv(t)
-	newPublicKey, _, err := ed25519.GenerateKey(nil)
+	newKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	newKeyDigest := sha256.Sum256(newPublicKey)
-	newKeyID := hex.EncodeToString(newKeyDigest[:])
+	newPublicKey := newKey.PublicKey()
+	newKeyID := pqcrypto.KeyID(newPublicKey)
 	require.NoError(t, env.mirror.RegisterSourceKey(context.Background(), env.sourceID, newKeyID, newPublicKey))
 	revocation := models.PublicKeyRevocationRecord{
 		SourceID:     env.sourceID,
@@ -2103,7 +2124,9 @@ func TestMirror_RecordType_AcceptsKeyRevocationRecords(t *testing.T) {
 	}
 	signingBytes, err := publicKeyRevocationSigningBytes(revocation)
 	require.NoError(t, err)
-	revocation.RevocationSignature = hex.EncodeToString(ed25519.Sign(env.priv, signingBytes))
+	revSig, err := pqcrypto.SignHex(env.priv, signingBytes)
+	require.NoError(t, err)
+	revocation.RevocationSignature = revSig
 	revBytes, err := json.Marshal(revocation)
 	require.NoError(t, err)
 	revHash := sha256.Sum256(revBytes)
