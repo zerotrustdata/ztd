@@ -372,13 +372,21 @@ func (v *L1Doctrine) ValidatePayload(msg proto.Message) []string {
 		}
 
 	case *operatorv1.FileEditRequested:
-		// Analyze file edit content for L1 threat patterns
+		// Analyze file edit path and content for L1 threat patterns
 		// Check the file path for critical system files
 		if v.isCriticalSystemFile(payload.FilePath) {
 			violations = append(violations, fmt.Sprintf("attempted modification of critical system file: %s", payload.FilePath))
 		}
 		if security.IsProtectedRuntimePath(payload.FilePath) {
 			violations = append(violations, fmt.Sprintf("attempted file edit of protected runtime state: %s", payload.FilePath))
+		}
+		if payload.FilePath != "" {
+			signals := v.AnalyzeCommand(payload.FilePath)
+			for _, sig := range signals {
+				if sig.BlockRecommended {
+					violations = append(violations, fmt.Sprintf("file path threat detected: %s (category: %s, MITRE: %s)", sig.Indicator, sig.Category, sig.MitreAttack))
+				}
+			}
 		}
 		// Analyze content for threat patterns
 		if payload.Content != "" {
@@ -398,6 +406,14 @@ func (v *L1Doctrine) ValidatePayload(msg proto.Message) []string {
 		}
 		if security.IsProtectedRuntimePath(payload.FilePath) {
 			violations = append(violations, fmt.Sprintf("attempted file restore of protected runtime state: %s", payload.FilePath))
+		}
+		if payload.FilePath != "" {
+			signals := v.AnalyzeCommand(payload.FilePath)
+			for _, sig := range signals {
+				if sig.BlockRecommended {
+					violations = append(violations, fmt.Sprintf("file restore path threat detected: %s (category: %s, MITRE: %s)", sig.Indicator, sig.Category, sig.MitreAttack))
+				}
+			}
 		}
 
 	case *operatorv1.OperatorDeployRequested:

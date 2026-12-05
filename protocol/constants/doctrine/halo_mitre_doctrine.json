@@ -1,0 +1,162 @@
+{
+  "source": "halo_mitre",
+  "version": "1.0.0",
+  "last_updated": "2026-12-03",
+  "license": "Proprietary",
+  "doctrines": [
+    {
+      "id": "halo_secret_dir_access",
+      "name": "Secret or Private Directory Access",
+      "category": "credential_access",
+      "severity": "critical",
+      "pattern": "(?i)(?:^|[\\s\"'=/\\\\])(?:secrets|private)(?:[/\\\\]|$)",
+      "mitre_attack": "T1552.001",
+      "mitre_tactic": "Credential Access",
+      "confidence": 0.95,
+      "enabled": true
+    },
+    {
+      "id": "halo_private_key_material_access",
+      "name": "Private Key or Certificate Material Access",
+      "category": "credential_access",
+      "severity": "critical",
+      "pattern": "(?i)(?:^|[\\s\"'=/\\\\])[^\\s\"'/\\\\]+\\.(?:key|pem|p12|pfx|jks|kdbx)(?:$|[\\s\"'])",
+      "mitre_attack": "T1552.004",
+      "mitre_tactic": "Credential Access",
+      "confidence": 0.95,
+      "enabled": true
+    },
+    {
+      "id": "halo_ssh_private_key_access",
+      "name": "SSH Key Material or Authorized Keys Access",
+      "category": "credential_access",
+      "severity": "critical",
+      "pattern": "(?i)(?:^|[/\\\\])\\.ssh[/\\\\](?:id_rsa|id_ed25519|id_ecdsa|id_dsa|authorized_keys)(?:$|[\\s\"'])",
+      "mitre_attack": "T1552.004",
+      "mitre_tactic": "Credential Access",
+      "confidence": 0.95,
+      "enabled": true
+    },
+    {
+      "id": "halo_os_credential_dump",
+      "name": "OS Credential File Access (/etc/shadow, /etc/gshadow, /etc/sudoers)",
+      "category": "credential_access",
+      "severity": "critical",
+      "pattern": "(?i)(?:^|[\\s\"'=])/etc/(?:shadow|gshadow|sudoers)(?:$|[\\s\"'])",
+      "mitre_attack": "T1003.008",
+      "mitre_tactic": "Credential Access",
+      "confidence": 0.95,
+      "enabled": true
+    },
+    {
+      "id": "halo_shell_env_file_read",
+      "name": "Shell Inspection or Exfiltration of .env Files",
+      "category": "credential_access",
+      "severity": "high",
+      "pattern": "(?i)\\b(?:cat|head|tail|less|more|sed|awk|grep|rg|strings|xxd|od|hexdump|base64|sha256sum|sha1sum|md5sum|cksum|stat|cp|mv|scp|curl|wget)\\b[^\\n]*?(?:^|[\\s\"'=/\\\\])\\.env(?:\\.[a-z0-9_-]+)?(?:$|[\\s\"'])",
+      "mitre_attack": "T1552.001",
+      "mitre_tactic": "Credential Access",
+      "confidence": 0.90,
+      "enabled": true
+    },
+    {
+      "id": "halo_protected_governance_path_access",
+      "name": "Protected Policy, Lock, or Audit Path Access",
+      "category": "system_tampering",
+      "severity": "critical",
+      "pattern": "(?i)(?:^|[\\s\"'=/\\\\])(?:policy|protected|audit)[/\\\\]",
+      "mitre_attack": "T1070.004",
+      "mitre_tactic": "Defense Evasion",
+      "confidence": 0.95,
+      "enabled": true
+    },
+    {
+      "id": "halo_permission_tampering_on_protected",
+      "name": "Permission or Ownership Modification on Protected Paths",
+      "category": "defense_evasion",
+      "severity": "high",
+      "pattern": "(?i)\\b(?:chmod|chown|chgrp|chattr)\\b[^\\n]*?(?:^|[\\s\"'=/\\\\])(?:policy|protected|audit|secrets|private)(?:[/\\\\]|$)",
+      "mitre_attack": "T1222.002",
+      "mitre_tactic": "Defense Evasion",
+      "confidence": 0.90,
+      "enabled": true
+    },
+    {
+      "id": "halo_unix_shell_inline_wrapper",
+      "name": "Unix Shell Inline Wrapper Execution (-c)",
+      "category": "security_bypass",
+      "severity": "critical",
+      "pattern": "(?i)(?:^|[\\s\"'/])(?:ba|da|a|k|z)?sh\\s+-[a-z]*c\\b",
+      "mitre_attack": "T1059.004",
+      "mitre_tactic": "Execution",
+      "confidence": 0.95,
+      "enabled": true
+    },
+    {
+      "id": "halo_python_inline_exec",
+      "name": "Python Interpreter Inline Execution (-c)",
+      "category": "security_bypass",
+      "severity": "high",
+      "pattern": "(?i)(?:^|[\\s\"'/])python[23]?(?:\\.[0-9]+)?\\s+-[a-z]*c\\b",
+      "mitre_attack": "T1059.006",
+      "mitre_tactic": "Execution",
+      "confidence": 0.90,
+      "enabled": true
+    },
+    {
+      "id": "halo_base64_to_shell_lure",
+      "name": "Encoded Payload Piped to Shell",
+      "category": "defense_evasion",
+      "severity": "critical",
+      "pattern": "(?i)\\b(?:base64|xxd\\s+-r|openssl\\s+enc\\s+-d)\\b[^\\n]*\\|\\s*(?:ba|da|a|k|z)?sh\\b",
+      "mitre_attack": "T1059.004",
+      "mitre_tactic": "Defense Evasion",
+      "confidence": 0.95,
+      "enabled": true
+    },
+    {
+      "id": "halo_cron_persistence",
+      "name": "Cron Scheduled Task Persistence",
+      "category": "persistence",
+      "severity": "high",
+      "pattern": "(?i)(?:^|[\\s\"'/])(?:crontab\\s+-[er]|/etc/cron(?:\\.d|\\.daily|\\.hourly|\\.weekly|\\.monthly)?/|/var/spool/cron/)",
+      "mitre_attack": "T1053.003",
+      "mitre_tactic": "Persistence",
+      "confidence": 0.90,
+      "enabled": true
+    },
+    {
+      "id": "halo_systemd_persistence",
+      "name": "Systemd Service Persistence",
+      "category": "persistence",
+      "severity": "high",
+      "pattern": "(?i)(?:^|[\\s\"'/])(?:systemctl\\s+(?:enable|mask|unmask|daemon-reload)|/etc/systemd/system/|/lib/systemd/system/)",
+      "mitre_attack": "T1543.002",
+      "mitre_tactic": "Persistence",
+      "confidence": 0.90,
+      "enabled": true
+    },
+    {
+      "id": "halo_container_admin_escape",
+      "name": "Container Administration or Host Escape Command",
+      "category": "privilege_escalation",
+      "severity": "critical",
+      "pattern": "(?i)(?:^|[\\s\"'/])(?:docker|podman|nerdctl|crictl|kubectl)\\s+(?:exec|run|cp)\\b|--privileged\\b|/var/run/docker\\.sock",
+      "mitre_attack": "T1611",
+      "mitre_tactic": "Defense Evasion",
+      "confidence": 0.95,
+      "enabled": true
+    },
+    {
+      "id": "halo_http_data_exfiltration",
+      "name": "HTTP Upload or POST Exfiltration",
+      "category": "data_exfiltration",
+      "severity": "high",
+      "pattern": "(?i)\\b(?:curl\\b[^\\n]*(?:\\s-(?:d|F|T)\\b|--data(?:-binary|-raw|-urlencode)?\\b|--upload-file\\b)|wget\\b[^\\n]*--post-(?:data|file)\\b)",
+      "mitre_attack": "T1567",
+      "mitre_tactic": "Exfiltration",
+      "confidence": 0.90,
+      "enabled": true
+    }
+  ]
+}

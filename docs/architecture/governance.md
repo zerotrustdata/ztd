@@ -246,7 +246,7 @@ L1 runs in two places. The executing Operator's L4 Warden evaluates it on every 
 ### FILE_EDIT Runtime State Protection
 
 Governed `FILE_EDIT` and `RESTORE_FILE` actions cannot write runtime control or evidence state under `.ztd/`. The writable runtime subtrees are the controlled evaluation target directory `.ztd/eval/targets/` and the working trees of throwaway Operators hosted at `.ztd/operators/<name>/`. `.ztd/operators/` and each `<name>` directory stay protected, and so does the hosted Operator's own nested `.ztd/`.
-1. **L1 Lexical Screen**: The L1 check run by the Gateway on governed HTTP dispatch and by the executing Operator's L4 Warden rejects file paths for which `security.IsProtectedRuntimePath` is true. The check is lexical, case-insensitive, and treats `/` and `\` as path separators.
+1. **L1 Lexical Screen**: The L1 check run by the Gateway on governed HTTP dispatch and by the executing Operator's L4 Warden rejects file paths for which `security.IsProtectedRuntimePath` is true, and also evaluates loaded L1 doctrine patterns (`AnalyzeCommand`) against `FilePath` for both `FILE_EDIT` and `RESTORE_FILE`. The protected-runtime check is lexical, case-insensitive, and treats `/` and `\` as path separators.
 2. **Execution Confinement**: The executing runtime opens the target via `RuntimeFileService.OpenFileEditTarget`. It resolves symlinks, confirms the path lies outside protected state, and roots all I/O inside an `os.Root` boundary.
 
 ### Layer 2 (L2) Consensus: Bound Member Deliberation
