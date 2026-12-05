@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fxamacker/cbor/v2"
 	"github.com/go-webauthn/webauthn/protocol"
+	"github.com/go-webauthn/webauthn/protocol/webauthncbor"
 	"github.com/go-webauthn/webauthn/webauthn"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
@@ -302,7 +302,7 @@ func (c PasskeyCredential) Validate() error {
 		return constants.ErrPasskeyCredentialInvalidPublicKey
 	}
 	var coseKey map[int]any
-	if err := cbor.Unmarshal(c.PublicKey, &coseKey); err != nil {
+	if err := webauthncbor.Unmarshal(c.PublicKey, &coseKey); err != nil {
 		return constants.ErrPasskeyCredentialInvalidPublicKey
 	}
 	if len(coseKey) == 0 {

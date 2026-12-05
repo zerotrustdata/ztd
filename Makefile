@@ -1083,7 +1083,7 @@ lint: vulncheck doctrines-validate
 
 .PHONY: vulncheck
 vulncheck:
-	@exec govulncheck ./...
+	@exec govulncheck $(TEST_PKGS)
 
 .PHONY: doctrines-validate
 doctrines-validate:

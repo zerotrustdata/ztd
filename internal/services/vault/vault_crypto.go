@@ -10,14 +10,12 @@ package vault
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/binary"
 	"fmt"
-	"io"
-
-	"golang.org/x/crypto/hkdf"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 )
@@ -41,10 +39,8 @@ func DeriveKEK(privateKey []byte) ([]byte, error) {
 		return nil, constants.ErrVaultPrivateKeyEmpty
 	}
 
-	reader := hkdf.New(sha256.New, privateKey, nil, []byte(HKDFInfo))
-
-	kek := make([]byte, KeySize)
-	if _, err := io.ReadFull(reader, kek); err != nil {
+	kek, err := hkdf.Key(sha256.New, privateKey, nil, HKDFInfo, KeySize)
+	if err != nil {
 		return nil, fmt.Errorf("HKDF expansion failed: %w", err)
 	}
 
@@ -62,10 +58,8 @@ func DeriveSubkey(dek []byte, label string) ([]byte, error) {
 		return nil, constants.ErrVaultSubkeyLabelEmpty
 	}
 
-	reader := hkdf.New(sha256.New, dek, nil, []byte(SubkeyHKDFInfoPrefix+label))
-
-	subkey := make([]byte, KeySize)
-	if _, err := io.ReadFull(reader, subkey); err != nil {
+	subkey, err := hkdf.Key(sha256.New, dek, nil, SubkeyHKDFInfoPrefix+label, KeySize)
+	if err != nil {
 		return nil, fmt.Errorf("HKDF expansion failed: %w", err)
 	}
 	return subkey, nil

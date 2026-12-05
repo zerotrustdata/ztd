@@ -10,8 +10,8 @@ package models
 import (
 	"testing"
 
-	"github.com/fxamacker/cbor/v2"
 	"github.com/go-webauthn/webauthn/protocol"
+	"github.com/go-webauthn/webauthn/protocol/webauthncbor"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zerotrustdata/ztd/internal/constants"
@@ -154,7 +154,7 @@ func TestUserWebAuthnCredentials_EmptyCredentialsReturnsEmptySlice(t *testing.T)
 func TestUserWebAuthnCredentials_ConvertsPasskeyCredentialsToWebAuthnFormat(t *testing.T) {
 	t.Parallel()
 
-	coseKey, err := cbor.Marshal(map[int]any{
+	coseKey, err := webauthncbor.Marshal(map[int]any{
 		1:  2,
 		3:  -7,
 		-1: 1,
