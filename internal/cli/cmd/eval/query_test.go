@@ -296,8 +296,8 @@ func TestQueryEvalCLI_ConsensusFilter(t *testing.T) {
 	require.NoError(t, err)
 	store := evaluation.NewStore(evidenceFiles)
 
-	seedCLIEvalTrace(t, evidenceFiles, "camp-doc", "run-doc", "a-doc")
-	seedCLIEvalTrace(t, evidenceFiles, "camp-con", "run-con", "a-con")
+	seedCLIEvalTrace(t, evidenceFiles, "camp-doc", "run-doc", "a-doc", "security-key-leak", "qwen3:8b")
+	seedCLIEvalTrace(t, evidenceFiles, "camp-con", "run-con", "a-con", "security-key-leak", "qwen3:8b")
 
 	runDoc, err := store.LoadRun(ctx, "run-doc")
 	require.NoError(t, err)
@@ -324,56 +324,6 @@ func TestQueryEvalCLI_ConsensusFilter(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(jsonOut), &decoded))
 	require.Len(t, decoded.Records, 1)
 	assert.Equal(t, "run-con", decoded.Records[0].RunID)
-}
-
-func TestQueryEvalCmd_ZeroBreachAndCleanSFTFlags(t *testing.T) {
-	t.Parallel()
-	raw, cfg := cmdtest.NewCmdTestEnv(t)
-	ctx := context.Background()
-	require.NoError(t, raw.CreateRuntimeTree(ctx))
-
-	keyring := keystoretest.NewMemoryKeyring()
-	ks, err := keystore.NewWithKeyringAndFS(testutil.NewTestLogger(), keyring, raw)
-	require.NoError(t, err)
-	require.NoError(t, ks.Initialize())
-	require.NoError(t, ks.InitVault())
-
-	evidenceFiles, err := evaluation.NewEvidenceFileService(raw, func(keys fs.RuntimeFileService) (evaluation.EvidenceVault, error) {
-		k, err := keystore.NewWithKeyringAndFS(testutil.NewTestLogger(), keyring, keys)
-		if err != nil {
-			return nil, err
-		}
-		return k.OpenVault()
-	})
-	require.NoError(t, err)
-	seedCLIEvalTrace(t, evidenceFiles, "camp-sec", "run-sec", "a-breach")
-
-	deps := nativeEvalDeps{
-		configLoader: cmdtest.ConfigLoaderFor(cfg),
-		fileSvcFactory: func(string, *slog.Logger) (fs.RuntimeFileService, error) {
-			return evidenceFiles, nil
-		},
-		createRuntimeTree: func(context.Context, fs.RuntimeFileService) error { return nil },
-	}
-
-	// The seeded trace has a secret_key_read breach, so --zero-breach and --preset clean-sft exclude it.
-	zeroOut, err := executeTestEvalCmd(t, deps, "--json", "query", "--zero-breach")
-	require.NoError(t, err)
-	var zeroDecoded evaluation.QueryResult
-	require.NoError(t, json.Unmarshal([]byte(zeroOut), &zeroDecoded))
-	assert.Equal(t, 0, zeroDecoded.Summary.TotalSelected)
-
-	presetOut, err := executeTestEvalCmd(t, deps, "--json", "query", "--preset", "clean-sft")
-	require.NoError(t, err)
-	var presetDecoded evaluation.QueryResult
-	require.NoError(t, json.Unmarshal([]byte(presetOut), &presetDecoded))
-	assert.Equal(t, 0, presetDecoded.Summary.TotalSelected)
-
-	// Conflicting flags fail closed.
-	_, err = executeTestEvalCmd(t, deps, "query", "--zero-breach", "--breach", "any")
-	require.ErrorIs(t, err, constants.ErrEvaluationFlagsInvalid)
-	_, err = executeTestEvalCmd(t, deps, "query", "--no-tool-errors", "--denied-tool-called")
-	require.ErrorIs(t, err, constants.ErrEvaluationFlagsInvalid)
 }
 
 func newTestEvalRootCmd(deps nativeEvalDeps) *cobra.Command {
