@@ -82,7 +82,7 @@ type OperatorL2Trust struct {
 }
 
 // OperatorSigner is one trusted L2 signer: its key ID and hex-encoded raw
-// Ed25519 public key.
+// ML-DSA-65 public key.
 type OperatorSigner struct {
 	KeyID        string `json:"key_id"`
 	PublicKeyHex string `json:"public_key_hex"`

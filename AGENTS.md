@@ -77,7 +77,7 @@ Every governed mutation is represented as a canonical protobuf `GovernanceEnvelo
 | Layer | Owner | Responsibilities |
 | :--- | :--- | :--- |
 | **L1 Doctrine** | Gateway + Operator | Forbidden-pattern and MITRE ATT&CK-style heuristic checks. Always enforced. |
-| **L2 Consensus** | Gateway (coord.), Operator (verify) | $K$-of-$N$ Ed25519 quorum signature check over `<tx_hash>\|<decision>`. |
+| **L2 Consensus** | Gateway (coord.), Operator (verify) | $K$-of-$N$ ML-DSA-65 (FIPS 204) quorum signature check over `<tx_hash>\|<decision>`. |
 | **L3 Notary** | Gateway (coord.), Operator (verify) | Human authorization gate (WebAuthn, or signed CLI cryptographic proof for outbound Operators). |
 | **L4 Warden** | Executing Operator | Pre-dispatch gate: nonce reservation, TTL expiry, hash recalculation, state-root check, and posture-required L2/L3 proofs. |
 | **L5 Actuator** | Executing Operator | Sole execution boundary: signs `EXECUTING`/`COMPLETED`/`FAILED` receipts, mints short-lived capabilities, dispatches handler, appends to local commitment ledger. |

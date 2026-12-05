@@ -150,7 +150,7 @@
         },
         "/api/v1/approvals/respond": {
             "post": {
-                "description": "Denies a suspended transaction owned by the caller, or approves it with a CLI certificate signature.\nCLI approval requires mTLS and cli_signature over the domain-separated transaction hash using the enrolled P-256 key.\nThe Gateway takes the certificate and chain hints from the mTLS connection. For an outbound Operator target the\nGateway checks the active user, CLI session and revocation, then forwards the original proof for the Operator to\nre-verify against its pinned Gateway CA. If a governed dispatch is waiting on the transaction, the request returns after\nthat dispatch completes, so clients allow the approval TTL plus the dispatch deadline.\nThe envelope is re-submitted to its executing\nOperator with the L3 deny marker, so L4 rejects it with `GOVERNANCE_REJECTION_CODE_L3_DENIED` and\nL5 signs the rejection receipt. The receipt is returned and published as `approval.completed` to\nthe CLI session that submitted the transaction. Under ratify or notary posture a CLI caller must\npresent an mTLS client certificate and a web caller must hold a registered passkey.\nBrowser approval requires a WebAuthn assertion through `/api/v1/approvals/{txHash}/verify`.",
+                "description": "Denies a suspended transaction owned by the caller, or approves it with a CLI certificate signature.\nCLI approval requires mTLS and cli_signature over the domain-separated transaction hash using the enrolled ML-DSA-65 key.\nThe Gateway takes the certificate and chain hints from the mTLS connection. For an outbound Operator target the\nGateway checks the active user, CLI session and revocation, then forwards the original proof for the Operator to\nre-verify against its pinned Gateway CA. If a governed dispatch is waiting on the transaction, the request returns after\nthat dispatch completes, so clients allow the approval TTL plus the dispatch deadline.\nThe envelope is re-submitted to its executing\nOperator with the L3 deny marker, so L4 rejects it with `GOVERNANCE_REJECTION_CODE_L3_DENIED` and\nL5 signs the rejection receipt. The receipt is returned and published as `approval.completed` to\nthe CLI session that submitted the transaction. Under ratify or notary posture a CLI caller must\npresent an mTLS client certificate and a web caller must hold a registered passkey.\nBrowser approval requires a WebAuthn assertion through `/api/v1/approvals/{txHash}/verify`.",
                 "consumes": [
                     "application/json"
                 ],
@@ -3198,7 +3198,7 @@
             "type": "object",
             "properties": {
                 "consensus_signature": {
-                    "description": "ed25519 over \"\u003ctransaction_hash\u003e|\u003cdecision\u003e\"",
+                    "description": "ML-DSA-65 over \"\u003ctransaction_hash\u003e|\u003cdecision\u003e\"",
                     "type": "string"
                 },
                 "decision": {
@@ -3258,7 +3258,7 @@
                     }
                 },
                 "cli_signature": {
-                    "description": "CLI approval: ECDSA P-256 signature over the domain-separated transaction hash",
+                    "description": "CLI approval: ML-DSA-65 signature over the domain-separated transaction hash",
                     "type": "string"
                 },
                 "client_data_json": {
@@ -5611,7 +5611,7 @@
                     "type": "string"
                 },
                 "signing_public_key": {
-                    "description": "SigningPublicKey is an optional hex Ed25519 L2 key, independent of the\nP-256 transport CSR. Completion proves possession of both keys.",
+                    "description": "SigningPublicKey is an optional hex ML-DSA-65 L2 key, independent of the\nML-DSA-65 transport CSR. Completion proves possession of both keys.",
                     "type": "string"
                 }
             }
@@ -5729,14 +5729,14 @@
             "type": "object",
             "properties": {
                 "actuator_public_key": {
-                    "description": "ActuatorPublicKey is the hex Ed25519 public key of this Operator's L5 Actuator.",
+                    "description": "ActuatorPublicKey is the hex ML-DSA-65 public key of this Operator's L5 Actuator.",
                     "type": "string"
                 },
                 "auditor_key_id": {
                     "type": "string"
                 },
                 "auditor_public_key": {
-                    "description": "AuditorPublicKey is the hex Ed25519 public key of this Operator's Auditor.",
+                    "description": "AuditorPublicKey is the hex ML-DSA-65 public key of this Operator's Auditor.",
                     "type": "string"
                 },
                 "capabilities": {
@@ -6712,7 +6712,7 @@
                     "type": "string"
                 },
                 "signature": {
-                    "description": "ED25519 signature over the canonical receipt fields and deterministic stage evidence hash.",
+                    "description": "ML-DSA-65 signature over the canonical receipt fields and deterministic stage evidence hash.",
                     "type": "string"
                 },
                 "signer_key_id": {

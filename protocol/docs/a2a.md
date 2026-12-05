@@ -1,7 +1,7 @@
 # Agent-to-Agent (A2A) Protocol Specification
 
 Last Updated: 2026-10-23
-Version: v1.11.2
+Version: v1.12.0
 
 The **Agent-to-Agent (A2A)** protocol defines a cryptographically governed mechanism for autonomous AI agents to discover, invoke, and delegate tasks to peer agent capabilities. The ztd Gateway terminates inbound A2A requests, translates them into the canonical `GovernanceEnvelope` wire format, executes the 5-layer governance sequence (L1 Doctrine, L2 Consensus, L3 Notary, L4 Warden, L5 Actuator), and securely dispatches verified skill payloads to configured downstream agent executors.
 
@@ -126,7 +126,7 @@ The typed payload message is defined in [`protocol/proto/ztd/operator/v1/operato
 ### 4.2 Layer 2: Consensus
 - Under postures that require L2 (`consensus`, `notary`; `RequiresL2` in `internal/constants/posture.go`), the L2 vote round applies only when the action is a state change. `governance.L2Enforced` decides this for each envelope. A2A skill calls are state-changing (`ChangesState`), so they are voted on. See [Consensus Architecture](../../docs/architecture/consensus.md).
 - Votes come from the bound consensus provider: `application` or `tribunal` (`internal/constants/consensus.go`).
-- Members return signed `L2Vote` records. Each signature is Ed25519 over `<message_id>|<decision>` (`L2VotePayload`, `internal/services/governance/l2_consensus.go`), where `message_id` is the transaction hash.
+- Members return signed `L2Vote` records. Each signature is ML-DSA-65 over `<message_id>|<decision>` (`L2VotePayload`, `internal/services/governance/l2_consensus.go`), where `message_id` is the transaction hash.
 - `verifyL2Quorum` requires the policy quorum of distinct trusted signers.
 
 ### 4.3 Layer 3: Notary (Human Presence)

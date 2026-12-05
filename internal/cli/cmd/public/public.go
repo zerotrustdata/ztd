@@ -512,7 +512,7 @@ func readPublicFeedPointer(pointerPath string) (models.PublicFeedPointer, error)
 
 // publicVerifyProofCmd verifies a chained proof manifest segment log and its
 // referenced proof artifacts offline: chain root continuity from zero hash,
-// recomputed segment roots, Ed25519 signatures, withdrawal exclusions, and
+// recomputed segment roots, ML-DSA-65 signatures, withdrawal exclusions, and
 // active artifact file hashes and sizes.
 func publicVerifyProofCmd() *cobra.Command {
 	var segmentsPath string
@@ -603,7 +603,7 @@ a trusted key is supplied.`,
 	}
 	cmd.Flags().StringVar(&segmentsPath, "segments", "", "Path to the chained proof-segments.jsonl file")
 	cmd.Flags().StringVar(&artifactsPath, "artifacts", "", "Path to directory containing proof artifact files")
-	cmd.Flags().StringVar(&publicKeyHex, "public-key", "", "Optional hex Ed25519 public key. When set, signatures must verify under this key")
+	cmd.Flags().StringVar(&publicKeyHex, "public-key", "", "Optional hex ML-DSA-65 public key. When set, signatures must verify under this key")
 	cmd.Flags().StringVar(&keyRegistryPath, "key-registry", "", "Optional JSON file pinning key IDs to public key hex. When set, those keys override signing_public_key")
 	cmd.Flags().StringVar(&pointerPath, "pointer", "", "Path to signed pointer.json for pointer-rooted verification")
 	cmd.Flags().StringVar(&readModelPath, "read-model", "", "Path to the pointer's read model (decoded JSON or gzip)")
@@ -691,7 +691,7 @@ binding, then verifies database event hashes and run, assignment, and source ide
 	cmd.Flags().StringVar(&readModelPath, "read-model", "", "Path to the pointer's read model (decoded JSON or gzip)")
 	cmd.Flags().StringVar(&bundlePath, "bundle", "", "Path to the digest-bound run bundle (.jsonl.gz)")
 	cmd.Flags().StringVar(&runID, "run", "", "Run ID whose summary binds the bundle")
-	cmd.Flags().StringVar(&publicKeyHex, "public-key", "", "Trusted hex Ed25519 public key")
+	cmd.Flags().StringVar(&publicKeyHex, "public-key", "", "Trusted hex ML-DSA-65 public key")
 	cmd.Flags().StringVar(&keyRegistryPath, "key-registry", "", "Trusted JSON mapping of key IDs to hex public keys")
 	for _, name := range []string{"db", "pointer", "read-model", "bundle", "run"} {
 		_ = cmd.MarkFlagRequired(name)

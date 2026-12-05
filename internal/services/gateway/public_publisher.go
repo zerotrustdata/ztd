@@ -209,7 +209,7 @@ func validRecordType(rt models.PublicFeedRecordType) bool {
 }
 
 // BuildBatch constructs a signed batch from records. It validates record
-// hashes, computes the content hash, and signs with Ed25519. The batch
+// hashes, computes the content hash, and signs with ML-DSA-65. The batch
 // carries the previous batch hash for chain linking.
 func (s *PublicPublisherService) BuildBatch(records []models.PublicFeedRecord) (models.PublicFeedBatch, error) {
 	if len(records) == 0 {

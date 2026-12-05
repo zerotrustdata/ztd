@@ -3,8 +3,8 @@ doc_id: compliance-alignment
 title: Compliance Alignment
 audience: compliance officers, auditors, security architects, and coding agents
 status: current
-version: v1.7.0
-last_updated: 2026-10-30
+version: v1.12.0
+last_updated: 2026-12-05
 owners:
   - protocol/constants/compliance/
   - internal/services/compliance/

@@ -3,8 +3,8 @@ doc_id: lora-training-workflow
 title: LoRA Training and Trial Workflow
 audience: maintainers and coding agents
 status: current
-version: v1.11.2
-last_updated: 2026-12-01
+version: v1.12.0
+last_updated: 2026-12-05
 owners:
   - internal/cli/cmd/eval/jobs.go
   - internal/cli/cmd/eval/models_train.go

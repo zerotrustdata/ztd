@@ -3,8 +3,8 @@ doc_id: protocol
 title: Protocol Architecture
 audience: maintainers and coding agents
 status: current
-version: v1.11.0
-last_updated: 2026-11-20
+version: v1.12.0
+last_updated: 2026-12-05
 owners:
   - protocol/
   - internal/constants/

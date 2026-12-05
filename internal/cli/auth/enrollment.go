@@ -94,7 +94,7 @@ type EnrollmentGateway interface {
 
 // KeyProvider is the key-generation abstraction used by the
 // EnrollmentCoordinator. The production implementation is FileKeyProvider,
-// which generates file-backed ECDSA P-256 keys and CSRs on every platform.
+// which generates file-backed ML-DSA-65 keys and CSRs on every platform.
 // Tests substitute alternate KeyProvider implementations to drive enrollment
 // without touching real key material. The coordinator never branches on
 // runtime.GOOS — platform behavior lives in the provider.
@@ -209,7 +209,7 @@ type EnrollmentCoordinatorDeps struct {
 // defaults (INV-CODE-06, INV-CODE-16):
 //   - Gateway: a new *EnrollmentClient (plain HTTP, no mTLS).
 //   - Store: a new *CredentialStore over FileSvc/Cfg.
-//   - Keys: a FileKeyProvider (file-backed EC P-256 on all platforms).
+//   - Keys: a FileKeyProvider (file-backed ML-DSA-65 on all platforms).
 //   - Trust: a new *platform.SystemTrustInstaller (real os/exec).
 //   - Browser: a defaultBrowserOpener wrapping platform.OpenBrowser.
 //   - Passkey: a defaultPasskeyRegistrar wrapping the hardened passkeyRegistrar.

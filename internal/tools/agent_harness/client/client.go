@@ -343,7 +343,7 @@ func (c *Client) stateRoot(ctx context.Context, baseURL string) (string, error) 
 	return h.StateMerkleRoot, nil
 }
 
-// EnrollSignerApplication enrolls an application with an Ed25519 signing key through
+// EnrollSignerApplication enrolls an application with an ML-DSA-65 signing key through
 // governed platform enrollment, replacing self-registration via RegisterSigner.
 func (c *Client) EnrollSignerApplication(ctx context.Context, appName string, fileSvc fs.RuntimeFileService, cfg *cliconfig.Config, approver auth.AppEnrollmentApprover) (*models.PlatformEnrollmentCompleteResponse, error) {
 	enroller, err := auth.NewAppPlatformEnrollmentClient(appName, fileSvc, cfg, slog.Default(), auth.AppEnrollmentOptions{

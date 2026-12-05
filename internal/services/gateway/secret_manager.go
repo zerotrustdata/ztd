@@ -111,7 +111,7 @@ func (m *SecretManager) createAppSettings(now time.Time) error {
 	}
 
 	secrets := map[string]string{
-		constants.SecretsFileActuatorSigningKey: ActuatorSeed, // Seed for ED25519
+		constants.SecretsFileActuatorSigningKey: ActuatorSeed, // 32-byte ML-DSA-65 seed
 		constants.SecretsFileActuatorKeyID:      ActuatorKeyID,
 		constants.SecretsFileAuditorSigningKey:  auditorSeed,
 		constants.SecretsFileAuditorKeyID:       auditorKeyID,

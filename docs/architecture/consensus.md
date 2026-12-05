@@ -3,8 +3,8 @@ doc_id: consensus
 title: Consensus Architecture
 audience: maintainers and coding agents
 status: current
-version: v1.11.0
-last_updated: 2026-11-22
+version: v1.12.0
+last_updated: 2026-12-05
 owners:
   - internal/services/governance/l2_consensus.go
   - internal/services/governance/l4_warden.go

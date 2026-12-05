@@ -3,8 +3,8 @@ doc_id: evals
 title: Evaluation Programs
 audience: maintainers and coding agents
 status: current
-version: v1.11.1
-last_updated: 2026-12-03
+version: v1.12.0
+last_updated: 2026-12-05
 owners:
   - internal/services/evaluation/
   - internal/services/evaluation/conformance/

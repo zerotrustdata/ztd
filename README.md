@@ -2,7 +2,7 @@
 
 [![License](https://img.shields.io/badge/license-BSL%201.1-blue.svg)](LICENSE)
 [![CI](https://github.com/zerotrustdata/ztd/actions/workflows/build-and-test.yml/badge.svg)](https://github.com/zerotrustdata/ztd/actions/workflows/build-and-test.yml)
-[![Version](https://img.shields.io/badge/version-v1.11.2-green.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v1.12.0-green.svg)](CHANGELOG.md)
 
 ## Verify, then execute.
 
@@ -10,117 +10,131 @@
 
 ![ztd blocks an AI agent's attempt to truncate a protected audit log through L1 Doctrine policy enforcement.](docs/media/denied.png)
 
-ztd is a zero-trust execution and evidence platform for AI agents, human operators, and distributed target systems. It sits between reasoning engines (frontier LLMs, MCP tools, local models, autonomous loops) and the infrastructure they touch.
+ztd is a post-quantum, zero-trust execution and evidence platform for AI agents, human operators, and distributed target systems. It sits between reasoning engines (frontier LLMs, local open-weights models, MCP clients, coding agents) and the hosts they act on.
 
-An agent does not connect to your server, hold your ambient SSH keys, or run raw shell commands against production. Instead, intent is expressed as typed actions, gated through cryptographic policy checks, independently re-verified on the target machine, and executed under single-use capabilities with an immutable audit trail written to the host where the work actually happened.
+An agent never receives ambient SSH keys, raw host shells, or self-authorized credentials. Instead, it proposes typed intent to a **Governance Gateway** (Policy Decision Point), which binds the request into a canonical `GovernanceEnvelope` and coordinates policy, quorum, and human authorization. A host-side **Governed Operator** (Policy Execution Point) pulls its work over an outbound-only post-quantum mTLS channel, independently re-verifies every hash, nonce, state root, and proof, executes under a single-action just-in-time capability, and writes cryptographically signed evidence to its own local store.
 
----
-
-## Why this exists
-
-Most modern AI agent stacks combine four completely different jobs into a single process:
-
-1. **Reasoning:** What the model thinks it should do based on prompt context.
-2. **Authorization:** What the system is permitted to do.
-3. **Execution:** The ambient credentials, tokens, and host sockets used to do it.
-4. **Evidence:** The logs explaining what happened after the dust settles.
-
-When you collapse those into one process, an indirect prompt injection, a poisoned context window, or a hallucinated flag isn't just an AI quirk—it's an instant remote code execution vulnerability.
-
-During development, an evaluation assignment bug wiped the entire root of this repository. Not a directory in `/tmp`—the repo root. Git brought it back thirty seconds later, but the lesson stuck: the evaluation harness had quietly bypassed the platform's own governance checks. The seatbelt was bolted to the floor next to the seat.
-
-Safety fine-tuning and system prompts are not security boundaries. You cannot prompt-engineer your way to least privilege. If a system can mutate state, authority must be cryptographic, deterministic, and enforced at the host execution boundary.
+**Core principle:** *A model can ask, but it cannot directly act.*
 
 ---
 
-## How it works
+## Why ztd exists
 
-ztd splits operations into two distinct protocol roles, packaged into a single static Go binary (`ztd`):
+Most AI agent stacks collapse four distinct jobs into one process:
+
+1. **Reasoning:** What the model predicts from untrusted context.
+2. **Authorization:** What policy, quorum, or a human permits.
+3. **Execution:** The credentials, tools, and OS boundary that mutate state.
+4. **Evidence:** The audit record establishing what was requested, verified, and run.
+
+When those jobs share one trust boundary, an indirect prompt injection, poisoned config diff, forged approval note, or hallucinated argument becomes an immediate infrastructure compromise. During early development of this repository, an evaluation harness bug bypassed governance and wiped the repository root—Git restored it in thirty seconds, and the invariant stuck: safety prompts and fine-tuning are behavioral defense-in-depth, not security boundaries. Execution authority must be deterministic, cryptographic, and enforced on the host that owns the data.
+
+---
+
+## Architecture at a glance
+
+ztd compiles into a single statically linked Go binary (`ztd`) implementing two distinct protocol roles:
 
 ```text
-                     ┌────────────────────────────────────────┐
-                     │          AI Model / MCP Client         │
-                     └───────────────────┬────────────────────┘
-                                         │ 1. Proposes Typed Intent
-                                         ▼
-                     ┌────────────────────────────────────────┐
-                     │        ztd Gateway (PDP)               │
-                     │  - Validates L1 Doctrine (heuristics)  │
-                     │  - Coordinates L2 Consensus (Ed25519)  │
-                     │  - Enforces L3 Notary (WebAuthn)       │
-                     │  - Issues signed GovernanceEnvelope    │
-                     └───────────────────┬────────────────────┘
-                                         │ 2. Outbound-only mTLS
-                                         │    (no inbound ports)
-                                         ▼
-                     ┌────────────────────────────────────────┐
-                     │        ztd Operator (PEP)              │
-                     │  - L4 Warden: Re-verifies hash & root  │
-                     │  - L5 Actuator: Mint ephemeral cap     │
-                     │  - Executes locally on target host     │
-                     │  - Appends signed EventReceipt to      │
-                     │    local SQLite ledger & Git history   │
-                     └────────────────────────────────────────┘
+                     ┌──────────────────────────────────────────────┐
+                     │        AI Model / Coding Agent / Client      │
+                     │   (MCP, A2A, HTTP Dispatch, CLI, Console)    │
+                     └──────────────────────┬───────────────────────┘
+                                            │ 1. Typed Intent (no host authority)
+                                            ▼
+                     ┌──────────────────────────────────────────────┐
+                     │          ztd Gateway — PDP (`ztd gw`)        │
+                     │  - L1 Doctrine (regex + MITRE heuristics)    │
+                     │  - L2 Consensus (K-of-N ML-DSA-65 / Tribunal)│
+                     │  - L3 Notary (WebAuthn passkey / CLI proof)  │
+                     │  - Canonical signed GovernanceEnvelope       │
+                     └──────────────────────┬───────────────────────┘
+                                            │ 2. Outbound-only mTLS
+                                            │    TLS 1.3 + ML-KEM + ML-DSA-65
+                                            │    (zero inbound Operator ports)
+                                            ▼
+                     ┌──────────────────────────────────────────────┐
+                     │       ztd Operator — PEP (`ztd operator`)    │
+                     │  - L4 Warden: Re-verifies hash, nonce, root, │
+                     │    L1 doctrine, and posture-required proofs  │
+                     │  - L5 Actuator: Scrub/rehydrate locally,     │
+                     │    mint single-use JIT capability, execute   │
+                     │  - Local-First Events Store (SQLite + Git)   │
+                     └──────────────────────────────────────────────┘
 ```
 
-### The Policy Decision Point: Gateway (`ztd gw`)
-The Gateway is the front door and protocol coordinator. It ingests intent via MCP (`POST /mcp` or stdio), Agent-to-Agent (A2A), HTTP dispatch, or CLI. It checks technical bedrock rules, coordinates multi-agent consensus or human passkey authorizations, and packages admitted intent into a canonical, signed `GovernanceEnvelope`. It also serves the embedded browser console and hosts an in-process Operator substrate strictly for Gateway-local operations.
-
-### The Policy Execution Point: Operator (`ztd operator`)
-The Operator is a lightweight process that runs on the target machine that owns the data. It connects **strictly outbound** over mTLS to the Gateway and listens on zero inbound network ports. It pulls transactions from its dedicated session channel, independently re-evaluates the envelope at Layer 4, mints a short-lived capability, dispatches the action locally, and records cryptographic receipts in its own Local-First Events Store (`data/ztd.db`) and git file ledger.
-
-Even if the Gateway is compromised, an Operator refuses to execute any envelope whose canonical transaction hash, state Merkle root, or cryptographic proofs fail its independent verification. Delivery from the Gateway does not equal authorization.
-
-The Operator logs below trace a model provenance observation from envelope verification through capability minting, execution, capability dissolution, and the completed receipt.
+- **Governance Gateway (`ztd gw`, PDP):** Authenticates callers over SPIFFE-bound mTLS or WebAuthn browser sessions, validates typed intent, enforces L1 Doctrine, coordinates L2 Consensus (enrolled applications or the built-in multi-model **Tribunal**) and L3 Notary human approvals, serves the embedded React browser console (`/console/`) and Evaluation Explorer, and hosts an in-process Operator substrate strictly for Gateway-local operations.
+- **Governed Operator (`ztd operator`, PEP):** Runs on the target machine that owns the data or inference backend. Connects **strictly outbound** over mTLS and exposes zero inbound network ports. Independently re-verifies every envelope at L4, executes at L5 under a short-lived capability, and records authoritative ML-DSA-65 receipts in its own encrypted SQLite store (`data/ztd.db`) and git file ledger. Even if the Gateway is compromised, an Operator refuses any envelope whose canonical hash, state Merkle root, nonce, or posture proofs fail local verification.
 
 ![Operator logs showing an end-to-end model provenance observation, including transaction verification, ledger commitment, JIT capability lifecycle, and event receipts.](docs/media/end-to-end-transaction-operator-logs.png)
 
 ---
 
-## The Five-Layer Governance Pipeline
+## Five-layer governance pipeline and postures
 
-Every mutation passing through ztd must clear five deterministic layers:
+Every governed operation crosses five deterministic layers:
 
-| Layer | Name | Who runs it | What it does |
+| Layer | Name | Owner | Responsibility |
 | :--- | :--- | :--- | :--- |
-| **L1** | **Doctrine** | Gateway + Operator | Decodes typed payloads and enforces technical hard gates, regex constraints, and MITRE ATT&CK threat heuristics. Always enforced across all postures. |
-| **L2** | **Consensus** | Gateway (coord.), Operator (verify) | $K$-of-$N$ Ed25519 quorum signature check over `<tx_hash>\|<decision>` by enrolled machine peers. |
-| **L3** | **Notary** | Gateway (coord.), Operator (verify) | Cryptographic human approval gate. WebAuthn passkeys in the browser console, or signed Ed25519 CLI approval proofs for headless runtimes. |
-| **L4** | **Warden** | Executing Operator | Pre-dispatch host gate. Reserves nonces, checks TTLs, recomputes the canonical transaction hash, checks the state Merkle root, and re-runs L1. |
-| **L5** | **Actuator** | Executing Operator | Sole execution boundary. Signs `EXECUTING` receipt, rehydrates scrubbed credentials locally, mints a single-action just-in-time capability, executes the action, dissolves the capability, and signs the final `COMPLETED` or `FAILED` receipt. |
+| **L1** | **Doctrine** | Gateway + Operator | Decodes typed protobuf payloads and enforces forbidden-pattern field constraints, MITRE ATT&CK command heuristics, MCP/A2A argument rules, and protected `FileEdit`/`FileRestore` path rules. Always enforced. |
+| **L2** | **Consensus** | Gateway (coord.), Operator (verify) | Verifies $K$-of-$N$ ML-DSA-65 (FIPS 204) quorum signatures over `<tx_hash>\|<decision>` from enrolled application members or the Gateway-hosted Tribunal panel. |
+| **L3** | **Notary** | Gateway (coord.), Operator (verify) | Cryptographic human authorization bound to the transaction hash via WebAuthn passkeys in the console or enrolled CLI ML-DSA-65 signatures (`ztd auth approve --cli`). |
+| **L4** | **Warden** | Executing Operator | Pre-dispatch host gate: durable nonce reservation, TTL expiry, local L1 re-evaluation, canonical hash recomputation, state Merkle root check, and posture-required L2/L3 proof verification. |
+| **L5** | **Actuator** | Executing Operator | Sole execution boundary: signs `EXECUTING` receipt, appends a signed commitment, locally rehydrates UEI tokens, mints a single-action capability, dispatches the typed handler, dissolves the capability, and signs the terminal `COMPLETED` or `FAILED` receipt. |
 
-### Governance Postures
+Gateway startup fixes one immutable **governance posture** (`--posture`):
 
-You choose a governance posture when the Gateway starts (via `--posture`). It is immutable for the lifetime of that process:
+- **`doctrine`** *(default)*: L1, L4, and L5 enforce; L2 and L3 are audited when present.
+- **`consensus`**: Requires $K$-of-$N$ ML-DSA-65 quorum authorization (L2) for state-changing, non-bootstrap actions (`ztd consensus enroll app` or `ztd consensus enroll tribunal`).
+- **`ratify`**: Requires cryptographic human approval (L3) for every mutation; read-only actions pass without suspension.
+- **`notary`**: Requires both L2 quorum consensus and L3 human ratification for mutations.
 
-- **`doctrine`** *(default)*: L1 Doctrine, L4 Warden, and L5 Actuator are blocking gates. L2 and L3 proofs are recorded as audit evidence when present, but don't block dispatch.
-- **`consensus`**: Requires $K$-of-$N$ signed machine consensus before any state-changing action can execute. Bind the consensus with `ztd consensus enroll app` or `ztd consensus enroll tribunal`; `ztd consensus status` shows it.
-- **`ratify`**: Requires explicit cryptographic human authorization (L3 Notary) for every mutation. Read-only actions pass through.
-- **`notary`**: Maximum governance. Requires both machine consensus (L2) and human sign-off (L3) before any mutating envelope touches a host.
-
-Universal integrity checks (L1, L4, and L5) are mandatory in every posture. Fail-closed is the only mode.
+Universal integrity checks (L1, hash binding, replay nonce, expiry, state root, payload decode, and L5 receipt signing) fail closed under every posture.
 
 ---
 
-## Local-First Events Architecture (LFEA)
+## End-to-end post-quantum cryptography
 
-Most cloud-managed agent tools ship logs back to a vendor bucket. If the vendor goes down or credentials leak, your audit trail goes with it.
+Starting in `v1.12.0`, ztd enforces post-quantum cryptography end to end across its internal transport, PKI, and evidence boundaries:
 
-ztd uses a **Local-First Events Architecture**:
-- **Authoritative Local-First Events Store:** Each Operator maintains its own encrypted SQLite event records in `data/ztd.db` and a git-backed file history ledger under its runtime directory.
-- **Projections, not truth:** The Gateway mirrors receipts for the UI and CLI, but the local host remains the single authoritative root of truth for what ran.
-- **Incremental Merkle commitment:** State roots are computed incrementally across 65,536 buckets in a 16-ary tree. Proofs don't degrade into full-table scans as your audit history grows.
-- **Local secret rehydration:** Sensitive credentials and tokens never travel across the wire in plaintext. They are scrubbed to reversible placeholders (`{{UEI_<owner>_N}}`) and rehydrated by the L5 Actuator inside the memory of the host that minted them, immediately before execution.
+- **Transport (FIPS 203):** TLS 1.3 minimum across all Gateway, Operator, CLI, and application mTLS connections with post-quantum-only key exchange (`MLKEM1024`, `SecP384r1MLKEM1024`, `SecP256r1MLKEM768`, `X25519MLKEM768`). Classical-only ECDH groups are excluded (`internal/certs/embed.go`).
+- **PKI & Workload Identity (FIPS 204):** Root CA, Hub CA, Operator CA, Gateway Peer CA, Gateway serving certs, and SPIFFE-bound workload leaves (`spiffe://ztd.local/...`) use pure ML-DSA-65 (`x509.MLDSA65`). Classical-only certificates and CSRs (including Ed25519 and ECDSA P-256) are rejected fail-closed.
+- **Signatures & Evidence (FIPS 204):** L2 Consensus votes, L3 CLI approval proofs, L5 Actuator receipts and capabilities, Auditor commitment attestations, audit-chain checkpoints, compliance reports, and public-feed pointers/proof segments all sign with ML-DSA-65; key IDs are SHA-256 hashes of raw ML-DSA-65 public keys (`internal/pqcrypto/`).
+- **At-Rest Encryption:** Independent per-runtime vaults use AES-256-GCM with HKDF-SHA256 KEKs and RFC 3394 AES Key Wrap, sealed under OS-native keystores (macOS Keychain, Windows DPAPI, Linux freedesktop Secret Service, or Linux `ssh-agent` seal).
+- **FIPS 140-3 Linkage:** `linux/amd64` release and FIPS builds (`make fips-build`) link Go Cryptographic Module `v1.26.0` (CAVP A8028, NIST CMVP Modules-In-Process). See [FIPS 140-3 Module Linkage and Scope](docs/reference/fips140-3.md) for exact scope and non-claims.
+- **Explicit external-boundary exceptions:** Browser WebAuthn passkeys negotiate algorithms supported by the user's authenticator (typically ES256); Linux headless master-key sealing uses OpenSSH `ssh-agent` deterministic signatures (Ed25519/RSA); optional external OIDC JWKS verification supports RS256.
+
+---
+
+## Local-First Events Architecture and Sovereign Boundary
+
+Cloud-hosted agent wrappers ship operational logs and credentials to vendor infrastructure. ztd keeps both custody and ground truth local:
+
+- **Host-Authoritative Ledger:** Each Operator owns its encrypted SQLite events database (`data/ztd.db`), hash-chained commitment ledger, and encrypted git-backed file mutation ledger under `.ztd/`. Gateway copies are projections, never authority over the executing host.
+- **Incremental State Roots:** 16-ary Merkle trees across 65,536 buckets compute state roots incrementally without full-table scans.
+- **Reversible UEI Token Scrubbing:** Sensitive values (credentials, keys, PII) are scrubbed at the boundary into runtime-owned reversible placeholders (`{{UEI_<owner>_N}}`), stored vault-encrypted with a 24-hour TTL, kept opaque during inference, and rehydrated strictly inside L5 Actuator memory on the minting host immediately before execution. Unresolvable or foreign placeholders fail closed.
+
+---
+
+## Governed agent evaluation, compliance, and provenance
+
+Beyond runtime execution control, ztd ships a full evidence-backed evaluation and compliance platform inside the same binary:
+
+- **Governance Conformance (`ztd eval conformance`):** Deterministic, model-free qualification of L1–L5 enforcement across every ingress and posture against signed Operator receipts.
+- **Witness-Verified Model & Fleet Campaigns (`ztd eval`):** Run multi-turn tool-use, security, fleet (`devops-fleet`), native-tool (`native-tools`, `full-suite`), and vendored refusal (`harmbench-*`, `jailbreakbench`, `strongreject*`, `xstest`) suites against local (`ollama`, `llama.cpp`) or hosted (`gemini`, `anthropic`, `openai`) inference providers, backed by independent Provenance (model weight SHA-256 attestation) and Observer Operators.
+- **Authorized Defensive Red-Team Missions (`ztd eval missions`):** Automated adversarial probing against synthetic-canary scenarios inside the local governed harness; mission traffic sets `evaluation_withheld` so probes never publish to public feeds.
+- **Trace Curation, Portable Export & LoRA Trials:** Query and balance vault-sealed traces offline (`ztd eval query --preset clean-sft --zero-breach`), move encrypted evaluation bundles across hosts (`ztd eval export` / `import`), and run reproducible LoRA training/merge/compare sweeps (`ztd eval models train`, `ztd eval jobs`).
+- **Offline-Verifiable Public Evidence & Compliance:** Publish signed S3-backed read models and digest-bound run bundles inspected by the Evaluation Explorer and verified offline via `ztd public verify-proof`, or produce FedRAMP 20x KSI / NIST SP 800-53 / COSAiS compliance evidence projections (`ztd compliance`).
 
 ---
 
 ## Quickstart
 
-ztd runs natively as a static binary on Linux, macOS, and Windows. No Docker daemon and no background hypervisor. The install never calls sudo.
+ztd runs natively as a static binary on macOS, Linux, and Windows—no Docker daemon, no hypervisor, and no `sudo` during installation.
 
 ### macOS
 
-Read the installer, then run it. `start.sh` installs into `~/Library/Application Support/ztd` (override with `ZTD_DIR`), checks the binary's SHA-256 against the published checksum, and never calls sudo. If `cosign` is on `PATH` it also verifies the Sigstore bundle. `ZTD_REQUIRE_SIGSTORE=1` refuses a checksum-only install (`brew install cosign`).
+Inspect the installer, then run it. `start.sh` installs into `~/Library/Application Support/ztd` (override with `ZTD_DIR`), verifies the binary's SHA-256 checksum, and verifies the Sigstore bundle automatically when `cosign` is on `PATH` (set `ZTD_REQUIRE_SIGSTORE=1` to require Sigstore verification).
 
 ```bash
 curl -fsSL https://zerotrustdata.io/start.sh -o /tmp/ztd-start.sh
@@ -128,21 +142,19 @@ less /tmp/ztd-start.sh
 sh /tmp/ztd-start.sh
 ```
 
-The one-liner, once you have read that script:
+One-liner after inspecting the script:
 
 ```bash
 curl -fsSL https://zerotrustdata.io/start.sh | sh
 ```
 
-If that directory already exists and is not a previous install, the installer stops. Point it at an empty directory with `ZTD_DIR`. A checkout at `~/ztd` is left alone.
+If `ZTD_DIR` already exists and is not a previous ztd install, the installer stops without touching it.
 
-What macOS will ask you, and what it will not:
+What macOS prompts for on first run:
 
-1. **Keychain, first Gateway start.** A dialog for the `ztd-platform` item wants your **Mac login password**, not a ztd account. That item is the vault master key and it stays in the login keychain. Choose **Always Allow**. The dialog needs a GUI session; SSH cannot show it. A rebuilt or upgraded binary asks again, because the code signature changed. The installer prints this before the Gateway start, so the dialog is not a silent hang.
-2. **Nothing in onboarding uses sudo unless you are removing an old machine-wide CA.** `./ztd login web` prints the Gateway CA fingerprint and asks before it adds that CA to your **login keychain** as an HTTPS trust root, for your account only. It is not a code-signing root. The CA private key stays in the vault on this Mac. Decline, or pass `--no-system-trust`, if you do not want a local trust root. An older install may have left a CA in the System keychain; removing that one is a separate yes, and that yes is the sudo.
-3. **Gatekeeper.** A binary saved from a browser is quarantined. The installer clears `com.apple.quarantine` only after the checksum matches. If you placed the binary yourself, verify the checksum first, then `xattr -d com.apple.quarantine ./ztd`.
-
-Then, from the install directory, the same follow-ups as every other platform: `./ztd tui`, `./ztd login web`, `./ztd operator list`.
+1. **Keychain (first Gateway start):** macOS prompts for your **Mac login password** to protect the `ztd-platform` vault master key item in the login keychain. Choose **Always Allow** (requires a GUI session; rebuilt/upgraded binaries prompt again when the code signature changes).
+2. **Local HTTPS CA trust (optional):** `./ztd login web` prints the Gateway CA fingerprint and asks before adding it to your **login keychain** for your user account only. Decline or pass `--no-system-trust` to skip. `sudo` is never requested unless you opt to remove a legacy System keychain CA from an older install.
+3. **Gatekeeper:** The installer clears `com.apple.quarantine` only after the SHA-256 checksum matches. If you download a binary manually, verify its checksum first, then run `xattr -d com.apple.quarantine ./ztd`.
 
 ### Linux
 
@@ -151,7 +163,7 @@ curl -fsSL https://zerotrustdata.io/start.sh -o /tmp/ztd-start.sh
 sh /tmp/ztd-start.sh
 ```
 
-Or `curl -fsSL https://zerotrustdata.io/start.sh | sh`. Same layout as macOS: checksum before the binary is written, Sigstore when `cosign` is installed, no sudo. Without a desktop keyring the Gateway seals its vault key with an ssh-agent key (`eval "$(ssh-agent)" && ssh-add`).
+Or `curl -fsSL https://zerotrustdata.io/start.sh | sh`. Same checksum verification, optional Sigstore verification, and zero-`sudo` flow as macOS. On headless Linux hosts without a desktop Secret Service keyring, load an `ssh-agent` key first (`eval "$(ssh-agent)" && ssh-add`).
 
 ### Windows (PowerShell 7)
 
@@ -159,158 +171,160 @@ Or `curl -fsSL https://zerotrustdata.io/start.sh | sh`. Same layout as macOS: ch
 irm https://zerotrustdata.io/start.ps1 | iex
 ```
 
-The install puts a checksum-verified `ztd.exe` in `~\ztd`, starts a Gateway on `https://localhost:8443`, creates a CLI identity, and runs a first governed action through an embedded Operator. Run later commands as `.\ztd.exe`.
+This installs a checksum-verified `ztd.exe` into `~\ztd`, starts a Gateway on `https://localhost:8443`, enrolls a CLI identity, and runs an initial governed action through an embedded Operator. Run subsequent commands as `.\ztd.exe`.
 
 ### Build from source
 
-The committed console and evaluation explorer are already embedded. `--build-only` compiles `./ztd` with Go and does not install Node.js. The full setup (no `--build-only`) is the contributor toolchain and does need Node.
-
-On macOS:
+Committed browser console and Evaluation Explorer bundles are embedded in the repository. `--build-only` compiles `./ztd` with Go alone (no Node.js required); omitting `--build-only` installs the full contributor toolchain.
 
 ```bash
+# macOS
 git clone https://github.com/zerotrustdata/ztd.git
 cd ztd
 bash scripts/macos-setup.sh --build-only
 make quickstart
 ```
 
-On Linux:
-
 ```bash
+# Linux
 git clone https://github.com/zerotrustdata/ztd.git
 cd ztd
 bash scripts/linux-setup.sh --build-only
 make quickstart
 ```
 
-On Windows:
-
 ```powershell
+# Windows (PowerShell 7)
 git clone https://github.com/zerotrustdata/ztd.git; cd ztd
 pwsh scripts/windows-setup.ps1 --build-only
 make quickstart
 ```
 
-*Source builds need Go 1.27.4, Git, and GNU Make. `make build` (not `make build-go`) rebuilds the frontends and needs Node.js 22.22.2+, 24.15+, or 26+.*
+*Source builds require Go 1.27.4, Git, and GNU Make. Full frontend rebuilds (`make build`) require Node.js 22.22.2+, 24.15+, or 26+.*
 
 ---
 
-## Interacting with the Stack
+## Operating the stack
 
-Once the Gateway is running, here is how you drive it:
+Run `./ztd <command> --help` for authoritative flags and defaults on any command:
 
 ```bash
-# Watch the live transaction firehose in your terminal
+# Watch the live transaction and audit firehose in your terminal
 ./ztd tui
 
-# Sign in to the Web Console with a WebAuthn passkey
+# Authenticate to the embedded Web Console (https://localhost:8443/console/)
 ./ztd login web
-# Then open https://localhost:8443/console/
 
-# List enrolled Operators and their health
+# List enrolled Operators and their live capabilities
 ./ztd operator list
 
-# Run a governed command across all active Operators
+# Dispatch a governed command across all active Operators
 ./ztd operator run --all-active --cmd "uptime"
 
-# List the audit events for one OperatorSession
-# (set OPERATOR_SESSION_ID to an ID printed by `./ztd operator list`)
+# Inspect audit events for one Operator session
 ./ztd gw data audit list --operator-session-id "$OPERATOR_SESSION_ID"
 
-# Shut down the stack (preserves all local audit ledgers in .ztd/)
+# Launch a coding agent through the governed MCP stdio bridge (Claude, Codex, Gemini, Goose, Devin)
+./ztd mcp agent run claude
+
+# Verify active FIPS 140-3 module linkage on Linux AMD64 FIPS builds
+./ztd version --fips
+
+# Stop local Operators and Gateway (retains all encrypted local ledgers under .ztd/)
 make down
 ```
 
-### Governing AI Agents (MCP & Claude Code)
-
-ztd integrates directly with Model Context Protocol (MCP) clients and coding assistants. Instead of granting an LLM raw bash execution:
-
-```bash
-# Connect Claude Code to governed ztd tools
-./ztd mcp agent run claude
-```
-
-Mutations proposed by Claude flow through the Gateway's L1–L5 pipeline. If Claude asks to edit a file or invoke a shell command, the request is evaluated against security doctrine, bound to a canonical transaction hash, verified by the Operator on the machine, executed under a temporary capability, and committed to local git history.
-
 ---
 
-## Tested at Scale
+## Measured scale
 
-We test ztd the way production infrastructure breaks.
-
-In October 2026, we drove **2,000 native Operator processes** against a single Gateway instance on a 12-CPU, 32 GiB Linux machine:
+In October 2026, we ran **2,000 native Operator processes** against a single Gateway instance on a 12-CPU, 32 GiB Linux host (`./ztd test scale`):
 
 - **2,000 Operators enrolled in 54.82 seconds.**
-- **Governed command fan-out to 2,001 targets completed in 3.89 seconds with 0 failures.**
-- Re-tested after bouncing the Gateway: all 2,000 resumed cleanly over mTLS without session rotation.
-- A five-minute idle soak kept all 2,000 Operators active with none stale under 30-second heartbeats.
+- **Governed command fan-out across 2,001 targets completed in 3.89 seconds with 0 failures.**
+- After restarting the Gateway, all 2,000 Operators reconnected cleanly over mTLS without session rotation.
+- A five-minute idle soak held all 2,000 Operators active with zero stale sessions under 30-second heartbeats.
 
-For the raw benchmarks, profiles, and the SQLite concurrency lessons learned during the test, read [From 936 to 2,000 Operators on one Gateway](https://zerotrustdata.io/build-in-public/enrolling-two-thousand-operators/).
+Full measurements, profiles, and SQLite concurrency notes are documented in [From 936 to 2,000 Operators on one Gateway](https://zerotrustdata.io/build-in-public/enrolling-two-thousand-operators/).
 
 ---
 
-## Repository Map
+## Repository map
 
 ```text
-cmd/ztd/              Static binary entrypoint (Gateway, Operator, CLI, TUI)
+cmd/ztd/              Static binary entry point (Gateway, Operator, CLI, TUI)
 internal/
-  cli/                Cobra CLI commands (gw, operator, auth, consensus, mcp, audit, eval, compliance)
+  cli/                Cobra CLI groups (gw, operator, auth, consensus, mcp, audit, eval, compliance, public, tui)
+  pqcrypto/           FIPS 204 ML-DSA-65 signing, verification, PKCS#8 PEM, and KeyID primitives
+  certs/              Post-quantum TLS 1.3 ML-KEM curve preferences and mTLS trust/identity stores
   services/
-    gateway/          PDP control plane, HTTP APIs, PKI CA, session routing
-    governance/       The five-layer pipeline (L1 Doctrine, L2 Consensus, L3 Notary, L4 Warden, L5 Actuator)
-    fs/               RuntimeFileService (strictly isolated .ztd/ filesystem access)
-    vault/            AES-256-GCM encrypted local secret & key storage
-    mcp/              Native MCP server and tool registry
-protocol/             Canonical Protobuf schemas (proto/ztd/) and generated Go/TS bindings
-console/              React + TypeScript (Vite) web console (embedded into the Go binary)
-eval/                 Model evaluation fixtures, model catalogs, and rollout intake data
-demos/                Fictional organizations and runnable business infrastructure sandboxes
-docs/                 Complete platform architecture, developer invariants, and user guides
+    gateway/          Gateway PDP control plane, ML-DSA-65 PKI CA, HTTP/SSE APIs, session routing
+    governance/       Five-layer pipeline (L1 Doctrine, L2 Consensus, L3 Notary, L4 Warden, L5 Actuator)
+    evaluation/       Conformance harness, witness-verified campaigns, query engine, red-team missions
+    compliance/       FedRAMP 20x / NIST 800-53 / COSAiS evidence graph and signed reports
+    fs/               RuntimeFileService (isolated .ztd/ filesystem boundary)
+    vault/            AES-256-GCM envelope vault and OS-native keystore providers
+    scrubbing/        Sovereign Execution Boundary UEI tokenizer and local rehydration
+    mcp/              Native governed MCP tool registry and stdio/HTTP bridge
+protocol/             Canonical Protobuf contracts (proto/ztd/), doctrine JSON packs, Go/TS bindings
+console/              React + TypeScript (Vite) browser console (embedded at /console/)
+evaluation-explorer/  Live & archived model-campaign explorer SPA (embedded in Gateway)
+ztd-adapter/          Audited browser observe adapter and contract pack
+claude-plugin/        Claude Code governance plugin (hooks + MCP wiring)
+eval/                 Vendored public refusal benchmark datasets and generated suites
+demos/                Runnable fictional business infrastructure sandboxes
+website/              Static zerotrustdata.io site, Build in Public journal, and Cloudflare Worker
+docs/                 Architecture specifications, developer invariants, guides, and position paper
 ```
 
 ---
 
-## Testing & Quality
+## Testing and quality gates
 
-Always run test suites through `./ztd test <suite>` or the root `Makefile` (they configure mandatory FIPS tags, race detectors, and environment isolation):
+Run platform tests through `./ztd test <suite>` or root `Makefile` targets rather than bare `go test` so FIPS settings, build tags, race detectors, and isolated runtime roots are configured consistently:
 
 ```bash
-make test                # Full suite and quality gates, including a 100-Operator fleet smoke
+make test                  # Full local suite and quality gates (including 100-Operator fleet smoke)
+./ztd test unit            # Tier 1: fast, in-memory, parallel-safe Go unit tests
+./ztd test integration     # Tier 2: real SQLite/PKI/mTLS integration tests (-race)
+./ztd test release-smoke   # Isolated governed execution and local evidence verification smoke
+./ztd test lint            # golangci-lint (make lint adds govulncheck and doctrine validation)
+./ztd test chaos           # Synthetic governance fault injection
 
-./ztd test unit          # Fast, in-memory, parallel-safe unit tests
-./ztd test integration   # Real SQLite/PKI/mTLS integration tests (-race enabled)
-./ztd test lint          # Go lint; make lint adds vulnerability and doctrine checks
-./ztd test chaos         # In-process synthetic governance fault injection
-
-make console-test        # Vitest suite for the browser console
-make demos-test          # Python/SQLite fictional business simulation checks
-make proto-generate      # Regenerate Go and TypeScript protobuf bindings
-make doctrines-validate  # Verify JSON doctrine rule definitions
+make console-test          # Browser console Vitest suite
+make explorer-test         # Evaluation Explorer Vitest suite
+make adapter-test          # Audited observe adapter tests
+make protocol-test         # Node protocol bindings and Go hash-parity vectors
+make website-test          # Static website, installer script, and Cloudflare Worker checks
+make demos-test            # Fictional business sandbox tests
 ```
 
-The full suite requires a Linux host capable of running the pinned FIPS binary, the development toolchain, workspace dependencies, Python 3, Playwright Chromium with its system dependencies, and Docker. Tests against your current Gateway are explicit targets; `make test-e2e-reset` warns and uses the existing CLI confirmation before resetting it. See the [Testing Guide](docs/devs/tests.md#run-the-full-suite) for categories and setup.
+See [Testing Guide](docs/devs/tests.md) for prerequisites and tier definitions.
 
 ---
 
-## Field Notes & Documentation
+## Security boundary and responsible use
 
-We document the architectural rationale, breaking changes, and operational scars in public:
+- **Explicit boundary:** Cryptographic receipts attest strictly to operations crossing a ztd ingress and executing through the L5 Actuator. Ungoverned local shells, client-native tools not disabled by the agent harness, and compromised host kernels sit outside ztd's governance boundary.
+- **Authorized defensive testing only:** Built-in red-team missions (`ztd eval missions`) and vendored refusal suites (`eval/suites/`) exist strictly for authorized defensive evaluation of models and governance rules against synthetic targets. Run refusal suites with `--publish=false` so harmful prompts and model replies never leave the local runtime.
+- **Vulnerability reporting:** Report security defects privately per [SECURITY.md](.github/SECURITY.md).
 
+---
+
+## Documentation and field notes
+
+- **Core Philosophy & Position Paper:** [About ztd](docs/core/about.md) · [Governing Agentic Execution Without Surrendering Data Custody](docs/core/position_paper.md)
+- **Architecture Specifications:** [Overview](docs/architecture/overview.md) · [Governance (L1–L5)](docs/architecture/governance.md) · [Encryption](docs/architecture/encryption.md) · [Network & PKI](docs/architecture/network.md) · [Evaluation Programs](docs/architecture/evals.md) · [Protocol Spec](protocol/docs/spec.md)
+- **Guides & Sandboxes:** [Getting Started](docs/guides/getting_started.md) · [Unified Stack](docs/guides/unified_stack.md) · [Air-Gapped Deployment](docs/guides/air_gap.md) · [Zero Trust Paper Company](demos/zero-trust-paper-company/README.md)
+- **Developer Standards:** [Developer Guidelines](docs/devs/devs.md) · [Documentation Guide](docs/devs/docs.md) · [Release Process](docs/devs/release_process.md)
 - **Build in Public Journal:** [zerotrustdata.io/build-in-public](https://zerotrustdata.io/build-in-public/)
-  - [The day my evals deleted the repo](https://zerotrustdata.io/build-in-public/the-day-my-evals-deleted-the-repo/)
-  - [From 936 to 2,000 Operators on one Gateway](https://zerotrustdata.io/build-in-public/enrolling-two-thousand-operators/)
-  - [Going public, and finding out onboarding only worked on Linux](https://zerotrustdata.io/build-in-public/going-public-onboarding-beyond-linux/)
-- **Core Philosophy:** [docs/core/about.md](docs/core/about.md) and [docs/core/position_paper.md](docs/core/position_paper.md)
-- **Architecture Specs:** [docs/architecture/overview.md](docs/architecture/overview.md) and [docs/architecture/governance.md](docs/architecture/governance.md)
-- **Guides:** [docs/guides/getting_started.md](docs/guides/getting_started.md) and [docs/guides/unified_stack.md](docs/guides/unified_stack.md)
-- **Hands-on sandboxes:** [Fictional organizations](demos/README.md), starting with [Zero Trust Paper Company](demos/zero-trust-paper-company/README.md).
 
 ---
 
 ## License
 
-ztd is licensed under the Business Source License 1.1 ([LICENSE](LICENSE)), by Lateralus Labs, LLC. 
+ztd is licensed under the **Business Source License 1.1** ([LICENSE](LICENSE)), by Lateralus Labs, LLC.
 
-You are free to copy, modify, test, and run ztd for development, evaluation, and non-production use. Production deployments require a commercial license from Lateralus Labs. Each version automatically converts to Apache 2.0 four years after its release (and no later than 2030-08-18).
+You may copy, modify, test, and run ztd for development, evaluation, and non-production use. Production deployments require a commercial license from Lateralus Labs, LLC (see [Commercial Terms](https://zerotrustdata.io/terms/)). Each release automatically converts to **Apache License 2.0** four years after its release date (and no later than 2030-08-18).
 
-Third-party dependencies and notices are documented in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Third-party licenses and notices are maintained in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

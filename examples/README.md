@@ -18,11 +18,11 @@ Run the Go examples from the repository root: the governance envelope example im
 
 The governance envelope example demonstrates these operations:
 
-1. Generates ephemeral Ed25519 keys for an L2 consensus signer and an operator, then derives a mock CLI certificate fingerprint.
+1. Generates ephemeral ML-DSA-65 keys for an L2 consensus signer and an operator, then derives a mock CLI certificate fingerprint.
 2. Constructs a representative `GovernanceEnvelope` with identity, intent, state, application context, L1 metadata, one L2 vote, and a CLI/mTLS L3 proof.
 3. Marshals a `CommandRequested` protobuf message into the envelope's `payload` bytes.
 4. Computes the transaction hash from the hash-bound envelope fields with `governance.GenerateMessageID`.
-5. Signs `<transaction_hash>|true` for the L2 vote, signs the transaction hash for the L3 CLI proof, and assigns the hash to both `id` and `transaction_hash`.
+5. Signs `<transaction_hash>|true` for the L2 vote and the domain-separated `ztd:l3:cli:v1|<transaction_hash>` SHA-256 digest for the L3 CLI proof with ML-DSA-65, and assigns the hash to both `id` and `transaction_hash`.
 6. Serializes the envelope with protojson, parses it back, and unmarshals the command payload.
 
 The program uses generated keys, mock identity values, and a mock certificate fingerprint; it does not submit the envelope to a gateway or run the five-layer verification sequence. The canonical envelope schema is `protocol/proto/ztd/common/v1/common.proto`, and the transaction-hash implementation is `internal/governance/envelope.go`.

@@ -108,7 +108,7 @@ type PublicFeedRecord struct {
 
 // PublicFeedBatch is a signed append-only batch binding source, protocol
 // version, schema version, monotonic sequence range, prior-batch hash,
-// record hashes, generated time, content hash, signing key ID, and Ed25519
+// record hashes, generated time, content hash, signing key ID, and ML-DSA-65
 // signature.
 type PublicFeedBatch struct {
 	ProtocolVersion   string             `json:"protocol_version"`
@@ -307,7 +307,7 @@ type PublicProofHead struct {
 	VerifierInstructions        string    `json:"verifier_instructions"`
 	GeneratedAt                 time.Time `json:"generated_at"`
 	SigningKeyID                string    `json:"signing_key_id"`
-	// SigningPublicKey is the hex Ed25519 public key whose SHA-256 is
+	// SigningPublicKey is the hex ML-DSA-65 public key whose SHA-256 is
 	// SigningKeyID. The mirror fills it from its key registry when the
 	// stored head omits it.
 	SigningPublicKey string `json:"signing_public_key,omitempty"`
@@ -471,7 +471,7 @@ type PublicProofManifest struct {
 	VerifierInstructions        string                    `json:"verifier_instructions"`
 	GeneratedAt                 time.Time                 `json:"generated_at"`
 	SigningKeyID                string                    `json:"signing_key_id"`
-	// SigningPublicKey is the hex Ed25519 public key whose SHA-256 is
+	// SigningPublicKey is the hex ML-DSA-65 public key whose SHA-256 is
 	// SigningKeyID. It is excluded from the legacy manifest root.
 	SigningPublicKey string `json:"signing_public_key,omitempty"`
 	Signature        string `json:"signature"`
@@ -492,7 +492,7 @@ type PublicProofManifestSegment struct {
 	WithdrawnArtifactIDs        []string                  `json:"withdrawn_artifact_ids,omitempty"`
 	GeneratedAt                 time.Time                 `json:"generated_at"`
 	SigningKeyID                string                    `json:"signing_key_id"`
-	// SigningPublicKey is the hex Ed25519 public key whose SHA-256 is
+	// SigningPublicKey is the hex ML-DSA-65 public key whose SHA-256 is
 	// SigningKeyID. It is excluded from the segment root: the root already
 	// binds SigningKeyID, and including the key would invalidate segments
 	// signed before the field existed.

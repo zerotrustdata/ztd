@@ -3,8 +3,8 @@ doc_id: about
 title: About ztd
 audience: developers, operators, security architects, and coding agents
 status: current
-version: v1.10.0
-last_updated: 2026-11-06
+version: v1.12.0
+last_updated: 2026-12-05
 owners:
   - cmd/ztd/
   - internal/services/gateway/

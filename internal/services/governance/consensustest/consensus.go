@@ -5,7 +5,7 @@
 // As of the Change Date listed in the LICENSE file, this software is
 // released under the Apache License, Version 2.0.
 
-// Package consensustest builds a real K-of-N Ed25519 L2 consensus set for
+// Package consensustest builds a real K-of-N ML-DSA-65 L2 consensus set for
 // tests: independently keyed members registered as trusted signers, a
 // consensus policy over them, and a bound HTTPS protobuf deliberation
 // application that signs `<tx_hash>|<decision>` once per signing member. It

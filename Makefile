@@ -758,7 +758,7 @@ build-all: console-embed explorer-embed
 
 # FIPS 140-3 build variant.
 # Produces a linux/amd64 binary linked against the Go Cryptographic Module
-# v1.0.0 (CMVP Cert #5247) with FIPS 140-3 approved mode enabled by default.
+# v1.26.0 (CAVP A8028, CMVP Modules-In-Process) with FIPS 140-3 approved mode enabled by default.
 # GOFIPS140 is set at BUILD TIME ONLY — the resulting binary enters approved
 # mode on startup without any runtime env var. See:
 #   https://go.dev/doc/security/fips140

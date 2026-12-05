@@ -3,8 +3,8 @@ doc_id: operator
 title: Operator Architecture
 audience: maintainers and coding agents
 status: current
-version: v1.11.1
-last_updated: 2026-11-29
+version: v1.12.0
+last_updated: 2026-12-05
 owners:
   - internal/services/ztdo.go
   - internal/services/operatorcapability/

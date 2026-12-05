@@ -353,7 +353,7 @@ func (c *CLIRotationController) handleRenew(w http.ResponseWriter, r *http.Reque
 // the way handleRenew renews a valid one. An expired certificate cannot
 // complete the mTLS handshake, so the caller presents it in the body with a
 // proof of possession of its private key, which the CLI keeps sealed in its
-// keystore: an ECDSA signature over certutil.CLIReinstateProofDigest, binding
+// keystore: an ML-DSA-65 signature over certutil.CLIReinstateProofDigest, binding
 // the session and the replacement CSR. No human approval is involved.
 //
 // Every check fails closed:

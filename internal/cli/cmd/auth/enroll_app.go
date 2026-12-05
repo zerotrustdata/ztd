@@ -56,7 +56,7 @@ The authenticated owner approves inline under doctrine and consensus. Ratify and
 passkey approval at the printed URL. The client holds a status request until the owner decides.
 Without an owner CLI identity, approve with ztd auth enroll approve <request-id>.
 
-Use --signing-key to generate an independent Ed25519 L2 signing identity alongside the P-256
+Use --signing-key to generate an independent ML-DSA-65 L2 signing identity alongside the ML-DSA-65
 transport identity. Both keys are bound to owner approval and completion. Private material is
 sealed in managed runtime storage, including interrupted attempts.`,
 		Args: cobra.ExactArgs(1),
@@ -88,6 +88,6 @@ sealed in managed runtime storage, including interrupted attempts.`,
 		},
 	}
 
-	cmd.Flags().BoolVar(&signingKey, "signing-key", false, "Generate and enroll a separate sealed Ed25519 L2 signing identity")
+	cmd.Flags().BoolVar(&signingKey, "signing-key", false, "Generate and enroll a separate sealed ML-DSA-65 L2 signing identity")
 	return cmd
 }

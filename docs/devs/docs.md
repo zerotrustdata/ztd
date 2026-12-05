@@ -3,8 +3,8 @@ doc_id: docs
 title: Documentation Guide
 audience: maintainers and coding agents
 status: current
-version: v1.11.2
-last_updated: 2026-11-30
+version: v1.12.0
+last_updated: 2026-12-05
 owners:
   - docs/
   - protocol/docs/
@@ -343,6 +343,7 @@ This catalog provides the authoritative inventory of all first-party documentati
 - [v1.11.0 Release Notes](../release_notes/v1.11.x/v1.11.0.md): Hosted inference provider classes, transient inference retries, fleet harness and `OPERATOR_DEPLOY`, labeled-markdown `modelanswer` parsing, live evaluation observe events, Gateway log rotation, and public mirror detail-window filtering.
 - [v1.11.1 Release Notes](../release_notes/v1.11.x/v1.11.1.md): Public mirror detail-window validation and bundle purging, fleet harness hardening, `embedded-operator` deploy enrollment sealing, worker CSR fingerprint verification, `devops-fleet@1.5.0`, `--data-operators` rollout pinning, SSH/keystore fixes, and `gorilla/websocket` `GO-2026-6278` fix.
 - [v1.11.2 Release Notes](../release_notes/v1.11.x/v1.11.2.md): Red-team missions (`ztd eval missions`), `ztd eval query` and sealed query index, `ztd eval models train`, encrypted `ztd eval export`/`import`, the Evaluation Explorer Datasets page with Stripe-delivered export bundles, vendored public refusal benchmark suites, independent Gateway explorer listener, and managed llama.cpp router fixes.
+- [v1.12.0 Release Notes](../release_notes/v1.12.x/v1.12.0.md): End-to-end post-quantum cryptography (FIPS 203 ML-KEM TLS 1.3, FIPS 204 ML-DSA-65 PKI and signatures, `GOFIPS140=v1.26.0`), L1 `FileEdit`/`FileRestore` path doctrine and `halo_mitre_doctrine.json`, `fs_file_match` and `agent-trace.v15`, `native-tools@1.0.0` and `full-suite@1.1.0`, `ztd eval query` clean-SFT filters, and Gemma 4 structured tool LoRA support.
 
 ## Procedures
 

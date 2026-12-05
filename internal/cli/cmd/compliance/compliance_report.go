@@ -1610,7 +1610,7 @@ func complianceReportGenerateCmdWithConfig(
 	cmd.Flags().StringVar(&reportID, "report-id", "", "Immutable report bundle ID")
 	cmd.Flags().StringVar(&bundleProfile, "profile", string(compliancereport.ProfileRestricted), "Bundle profile: public or restricted")
 	cmd.Flags().StringVar(&signingMetadata, "signing-metadata", "", "Path to canonical compliance report signing-key metadata")
-	cmd.Flags().StringVar(&signingPrivateKey, "signing-private-key", "", "Path to hex-encoded Ed25519 compliance report private key")
+	cmd.Flags().StringVar(&signingPrivateKey, "signing-private-key", "", "Path to hex-encoded ML-DSA-65 compliance report private key seed")
 	cmd.Flags().StringVar(&evidenceTrustPath, "evidence-trust", "", "Path to externally assessed source evidence signer trust policy")
 	cmd.Flags().StringVar(&ksiRunID, "ksi-run-id", "", "Run ID for protected KSI history evidence")
 	cmd.Flags().StringVar(&ksiHistory, "ksi-history", "", "Path to canonical KSI history JSONL")

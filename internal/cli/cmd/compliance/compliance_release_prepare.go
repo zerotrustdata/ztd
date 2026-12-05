@@ -138,7 +138,7 @@ command; it does not commit or tag.`,
 	flags.StringVar(&opts.buildIdentity, "build-identity", "", "Build identity SHA-256 digest (defaults to the binary digest)")
 	flags.StringVar(&opts.sourceRevision, "source-revision", "", "Source revision (defaults to git HEAD of --repo-root)")
 	flags.StringVar(&opts.signingMetadata, "signing-metadata", "", "Path to canonical report signing-key metadata (defaults to the runtime secrets directory; set with --signing-private-key)")
-	flags.StringVar(&opts.signingPrivateKey, "signing-private-key", "", "Path to hex-encoded Ed25519 report private key (defaults to the runtime secrets directory; set with --signing-metadata)")
+	flags.StringVar(&opts.signingPrivateKey, "signing-private-key", "", "Path to hex-encoded ML-DSA-65 report private key seed (defaults to the runtime secrets directory; set with --signing-metadata)")
 	flags.BoolVar(&opts.newKey, "new-key", false, "Generate the report-signing key at the signing key paths; refuses to overwrite")
 	flags.StringVar(&opts.assessor, "assessor", constants.ComplianceReleaseDefaultAssessor, "Assessor identity recorded in the first-party trust policies")
 	return cmd

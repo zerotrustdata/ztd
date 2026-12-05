@@ -28,20 +28,18 @@ func RenewalTime(leaf *x509.Certificate) time.Time {
 }
 
 // CLIReinstateProofDigest is the SHA-256 digest an expired CLI certificate's
-// key signs (ECDSA over the digest) to reinstate its CLI session
+// ML-DSA-65 key signs to reinstate its CLI session
 // (POST /api/v1/auth/cli/reinstate). The hashed message is domain separated
 // and binds the session and the exact replacement CSR, so a captured proof
-// cannot obtain a certificate for any other key or session. ECDSA signs a
-// digest, not a message: signing the message itself would truncate it to the
-// curve size and drop the CSR binding.
+// cannot obtain a certificate for any other key or session.
 func CLIReinstateProofDigest(cliSessionID, csrPEM string) []byte {
 	csrDigest := sha256.Sum256([]byte(csrPEM))
 	digest := sha256.Sum256([]byte(constants.CLIReinstateProofDomain + "\n" + cliSessionID + "\n" + hex.EncodeToString(csrDigest[:])))
 	return digest[:]
 }
 
-// CLIRecoveryProofDigest is the SHA-256 digest the replacement CSR's key
-// signs (ECDSA over the digest) to complete a human-approved CLI recovery
+// CLIRecoveryProofDigest is the SHA-256 digest the replacement CSR's ML-DSA-65
+// key signs to complete a human-approved CLI recovery
 // (POST /api/v1/auth/cli/recovery/complete). The CLI signs it and the Gateway
 // verifies it, so both sides take the digest from here.
 func CLIRecoveryProofDigest(requestID string) []byte {

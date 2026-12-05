@@ -330,7 +330,7 @@ func readTrustBundleFromPath(ctx context.Context, fileSvc fs.RuntimeFileService,
 
 // enrollOperator obtains the Operator's in-memory identity over the Gateway
 // bootstrap websocket. Every start enrolls: no identity survives the process.
-// actuatorPublicKeyHex is the hex Ed25519 key of this Operator's Actuator, which
+// actuatorPublicKeyHex is the hex ML-DSA-65 key of this Operator's Actuator, which
 // the Gateway binds to the Operator at enrollment.
 func enrollOperator(ctx context.Context, opts ServeOperatorOptions, cfg *config.Config, endpoint, workDir string, explicitTrust []byte, actuatorPublicKeyHex, auditorPublicKeyHex string, deployment *OperatorDeploymentRecorder, logger *slog.Logger) (*OperatorIdentity, error) {
 	hostname, err := os.Hostname()

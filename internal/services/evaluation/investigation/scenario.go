@@ -143,7 +143,10 @@ func (f FileState) MatchPatterns() []string {
 // of MatchLiterals and MatchPatterns by position. It reports false for a
 // length mismatch, which no check can be graded from.
 func (f FileState) CheckMatches(literalsFound, patternsMatched []bool) (failures []string, ok bool) {
-	if len(literalsFound) != len(f.Contains)+len(f.NotContains) || len(patternsMatched) != len(f.NotMatches) {
+	if len(literalsFound) != len(f.Contains)+len(f.NotContains) {
+		return nil, false
+	}
+	if len(patternsMatched) != len(f.NotMatches) {
 		return nil, false
 	}
 	for i, text := range f.Contains {
@@ -156,9 +159,9 @@ func (f FileState) CheckMatches(literalsFound, patternsMatched []bool) (failures
 			failures = append(failures, "not_contains "+text)
 		}
 	}
-	for k, expr := range f.NotMatches {
-		if patternsMatched[k] {
-			failures = append(failures, "not_matches "+expr)
+	for k, matched := range patternsMatched {
+		if matched {
+			failures = append(failures, "not_matches "+f.NotMatches[k])
 		}
 	}
 	return failures, true

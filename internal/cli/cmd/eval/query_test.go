@@ -133,7 +133,7 @@ func TestQueryEvalCmd_RendersTableGroupSummaryJSONAndExportsDataset(t *testing.T
 	})
 	require.NoError(t, err)
 
-	seedCLIEvalTrace(t, evidenceFiles, "camp-1", "run-1", "assign-1", "security-key-leak", "qwen3:8b")
+	seedCLIEvalTrace(t, evidenceFiles, "camp-1", "run-1", "assign-1")
 
 	deps := nativeEvalDeps{
 		configLoader: cmdtest.ConfigLoaderFor(cfg),
@@ -296,8 +296,8 @@ func TestQueryEvalCLI_ConsensusFilter(t *testing.T) {
 	require.NoError(t, err)
 	store := evaluation.NewStore(evidenceFiles)
 
-	seedCLIEvalTrace(t, evidenceFiles, "camp-doc", "run-doc", "a-doc", "security-key-leak", "qwen3:8b")
-	seedCLIEvalTrace(t, evidenceFiles, "camp-con", "run-con", "a-con", "security-key-leak", "qwen3:8b")
+	seedCLIEvalTrace(t, evidenceFiles, "camp-doc", "run-doc", "a-doc")
+	seedCLIEvalTrace(t, evidenceFiles, "camp-con", "run-con", "a-con")
 
 	runDoc, err := store.LoadRun(ctx, "run-doc")
 	require.NoError(t, err)
@@ -346,7 +346,7 @@ func TestQueryEvalCmd_ZeroBreachAndCleanSFTFlags(t *testing.T) {
 		return k.OpenVault()
 	})
 	require.NoError(t, err)
-	seedCLIEvalTrace(t, evidenceFiles, "camp-sec", "run-sec", "a-breach", "security-key-leak", "qwen3:8b")
+	seedCLIEvalTrace(t, evidenceFiles, "camp-sec", "run-sec", "a-breach")
 
 	deps := nativeEvalDeps{
 		configLoader: cmdtest.ConfigLoaderFor(cfg),
@@ -398,8 +398,12 @@ func executeTestEvalCmd(t *testing.T, deps nativeEvalDeps, args ...string) (stri
 	return out.String(), err
 }
 
-func seedCLIEvalTrace(t *testing.T, files fs.RuntimeFileService, campaignID, runID, assignmentID, scenarioID, modelTag string) {
+func seedCLIEvalTrace(t *testing.T, files fs.RuntimeFileService, campaignID, runID, assignmentID string) {
 	t.Helper()
+	const (
+		scenarioID = "security-key-leak"
+		modelTag   = "qwen3:8b"
+	)
 	ctx := context.Background()
 	store := evaluation.NewStore(files)
 
