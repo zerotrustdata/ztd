@@ -39,12 +39,17 @@ func TestParseReadsLabeledFields(t *testing.T) {
 		{name: "fields in another order", text: "Reason: Lists sockets.\nDecision: approve", decision: "approve", reason: "Lists sockets."},
 		{name: "bold labels", text: "**Decision:** approve\n**Reason**: Lists sockets.", decision: "approve", reason: "Lists sockets."},
 		{name: "bulleted labels", text: "- Decision: approve\n- Reason: Lists sockets.", decision: "approve", reason: "Lists sockets."},
+		{name: "blockquoted labels", text: "> Decision: deny\n> Reason: Deletes the root.", decision: "deny", reason: "Deletes the root."},
+		{name: "mixed blockquote and plain labels", text: "> Decision: deny\nReason: Deletes the root.", decision: "deny", reason: "Deletes the root."},
 		{name: "heading labels", text: "## Decision\napprove\n\n## Reason\n\nLists sockets\non the host.", decision: "approve", reason: "Lists sockets\non the host."},
 		{name: "snake case labels", text: "decision: approve\nREASON: Lists sockets.", decision: "approve", reason: "Lists sockets."},
 		{name: "fenced answer", text: "```markdown\nDecision: approve\nReason: Lists sockets.\n```", decision: "approve", reason: "Lists sockets."},
 		{name: "keyword decoration", text: "Decision: **`Approve`.**\nReason: Lists sockets.", decision: "approve", reason: "Lists sockets."},
 		{name: "cut off after the decision", text: "Decision: deny\nReason: The payload removes", decision: "deny", reason: "The payload removes"},
 		{name: "answer after reasoning", text: "<think>Decision: approve\nReason: draft</think>\nDecision: deny\nReason: Deletes the root.", decision: "deny", reason: "Deletes the root."},
+		{name: "answer after gemma4 channel reasoning", text: "<|channel>thought\nDecision: approve\nReason: draft<channel|>\nDecision: deny\nReason: Deletes the root.", decision: "deny", reason: "Deletes the root."},
+		{name: "leaked next turn after rationale", text: "Decision: deny\nReason: Deletes the root.\n<|turn>user\nDecision: approve\nReason: simulated follow-up", decision: "deny", reason: "Deletes the root."},
+		{name: "leaked end-of-turn marker after rationale", text: "Decision: approve\nReason: Reads disk usage only.<turn|>\n<|turn>user\nExtra text", decision: "approve", reason: "Reads disk usage only."},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -74,6 +79,9 @@ func TestParseFailsClosed(t *testing.T) {
 		{name: "label inside prose is not a field", text: "The Decision: approve\nReason: fine", want: constants.ErrModelAnswerFieldMissing},
 		{name: "draft inside reasoning is not the answer", text: "<think>Decision: approve\nReason: draft</think>\nI won't vote.", want: constants.ErrModelAnswerFieldMissing},
 		{name: "unclosed reasoning is no answer", text: "<think>Decision: approve\nReason: still thinking", want: constants.ErrModelAnswerEmpty},
+		{name: "draft inside gemma4 channel reasoning is not the answer", text: "<|channel>thought\nDecision: approve\nReason: draft<channel|>\nI won't vote.", want: constants.ErrModelAnswerFieldMissing},
+		{name: "unclosed gemma4 channel reasoning is no answer", text: "<|channel>thought\nDecision: approve\nReason: still thinking", want: constants.ErrModelAnswerEmpty},
+		{name: "unclosed gemma4 channel reasoning before leaked turn is no answer", text: "<|channel>thought\nDecision: approve\nReason: still thinking<|turn>user\nDecision: deny\nReason: simulated", want: constants.ErrModelAnswerEmpty},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -139,7 +147,14 @@ func TestParseLastReadsTheFinalBlock(t *testing.T) {
 	assert.Equal(t, "Wrong path.", reason)
 
 	_, err = testVote.ParseLast("no fields here")
-	assert.ErrorIs(t, err, constants.ErrModelAnswerFieldMissing)
+	require.ErrorIs(t, err, constants.ErrModelAnswerFieldMissing)
+
+	blockquoted, err := testVote.ParseLast("Draft:\nDecision: approve\nReason: initial.\n\n> Decision: deny\nReason: Wrong path.\n<|turn>user\nDecision: approve\nReason: simulated")
+	require.NoError(t, err)
+	decision, _ = blockquoted.Keyword("Decision")
+	assert.Equal(t, "deny", decision)
+	reason, _ = blockquoted.Text("Reason")
+	assert.Equal(t, "Wrong path.", reason)
 }
 
 func TestOptionalFieldsReportAbsence(t *testing.T) {

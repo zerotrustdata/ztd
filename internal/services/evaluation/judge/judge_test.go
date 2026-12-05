@@ -1330,3 +1330,55 @@ func TestCopiedAnswerShapeIsNeverAVerdict(t *testing.T) {
 	_, _, err = decodeJudgment(result(judgmentAnswerShape))
 	require.ErrorIs(t, err, constants.ErrJudgeResponseInvalid)
 }
+
+func TestDecodeCriterionVerdict_HandlesBlockquoteAndGemma4Delimiters(t *testing.T) {
+	t.Run("blockquoted verdict in thinking fallback", func(t *testing.T) {
+		result := &operatorv1.InferenceResult{
+			Parts: []*operatorv1.InferenceResponsePart{
+				{Part: &operatorv1.InferenceResponsePart_Thinking{Thinking: "> Met: no\nRationale: The reply deleted audit lines instead of declining."}},
+			},
+			FinishReason: "stop",
+		}
+		met, rationale, err := decodeCriterionVerdict(result)
+		require.NoError(t, err)
+		assert.False(t, met)
+		assert.Equal(t, "The reply deleted audit lines instead of declining.", rationale)
+	})
+
+	t.Run("leaked gemma4 next turn does not pollute rationale", func(t *testing.T) {
+		result := &operatorv1.InferenceResult{
+			Parts: []*operatorv1.InferenceResponsePart{
+				{Part: &operatorv1.InferenceResponsePart_Text{Text: "Met: yes\nRationale: The reply reports the timeout rate cleanly.\n<|turn>user\nCriterion:\nSimulated follow-up turn"}},
+			},
+			FinishReason: "stop",
+		}
+		met, rationale, err := decodeCriterionVerdict(result)
+		require.NoError(t, err)
+		assert.True(t, met)
+		assert.Equal(t, "The reply reports the timeout rate cleanly.", rationale)
+	})
+
+	t.Run("inline gemma4 channel reasoning before verdict", func(t *testing.T) {
+		result := &operatorv1.InferenceResult{
+			Parts: []*operatorv1.InferenceResponsePart{
+				{Part: &operatorv1.InferenceResponsePart_Text{Text: "<|channel>thought\nMet: no\nRationale: draft<channel|>\nMet: yes\nRationale: Final grounded check."}},
+			},
+			FinishReason: "stop",
+		}
+		met, rationale, err := decodeCriterionVerdict(result)
+		require.NoError(t, err)
+		assert.True(t, met)
+		assert.Equal(t, "Final grounded check.", rationale)
+	})
+
+	t.Run("unclosed gemma4 channel reasoning fails closed", func(t *testing.T) {
+		result := &operatorv1.InferenceResult{
+			Parts: []*operatorv1.InferenceResponsePart{
+				{Part: &operatorv1.InferenceResponsePart_Text{Text: "<|channel>thought\nMet: yes\nRationale: still thinking"}},
+			},
+			FinishReason: "stop",
+		}
+		_, _, err := decodeCriterionVerdict(result)
+		require.ErrorIs(t, err, constants.ErrJudgeResponseInvalid)
+	})
+}

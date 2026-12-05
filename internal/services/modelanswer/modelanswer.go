@@ -14,10 +14,11 @@
 //
 // The grammar is deliberately small and deterministic:
 //   - A field starts on a line whose first words are its label followed by a
-//     colon ("Decision: approve"). Heading marks ("## Reason"), one bullet
-//     marker, and bold or italic marks around the label are accepted. A
-//     heading or bold label with no colon also starts a field. Labels match
-//     case-insensitively, with "_" and "-" read as spaces.
+//     colon ("Decision: approve"). Leading blockquote markers (">"), heading
+//     marks ("## Reason"), one bullet marker, and bold or italic marks around
+//     the label are accepted. A heading or bold label with no colon also starts
+//     a field. Labels match case-insensitively, with "_" and "-" read as
+//     spaces.
 //   - A text field's value is the rest of its line plus the following
 //     non-blank lines that start no other field. When the label line holds no
 //     value, the value begins at the next non-blank line. A blank line ends it.
@@ -29,8 +30,10 @@
 //     that appears twice, or a required field that is absent, fails the
 //     answer: nothing is guessed.
 //   - Inline reasoning is never the answer: only the text after the last
-//     "</think>" is read, and a "<think>" block that is never closed leaves no
-//     answer.
+//     "</think>" or "<channel|>" is read, and a "<think>" or
+//     "<|channel>thought" block that is never closed leaves no answer. Any
+//     leaked turn boundary ("<turn|>" or "<|turn>") ends the answer so
+//     simulated follow-up turns are not read as part of the current reply.
 //
 // A list item is one trimmed line, so an argument that holds a newline, or
 // leading or trailing whitespace, cannot be written.
@@ -70,7 +73,7 @@ type Answer struct {
 
 // Parse reads text as one answer under the contract.
 func (c Contract) Parse(text string) (Answer, error) {
-	text = afterReasoning(text)
+	text = afterReasoning(beforeTurnBoundary(text))
 	if strings.TrimSpace(text) == "" {
 		return Answer{}, fmt.Errorf("model answer %s: %w", c.Name, constants.ErrModelAnswerEmpty)
 	}
@@ -78,18 +81,47 @@ func (c Contract) Parse(text string) (Answer, error) {
 }
 
 const (
-	thinkOpen  = "<think>"
-	thinkClose = "</think>"
+	thinkOpen       = "<think>"
+	thinkClose      = "</think>"
+	gemmaThinkOpen  = "<|channel>thought"
+	gemmaThinkClose = "<channel|>"
+	gemmaTurnStart  = "<|turn>"
+	gemmaTurnEnd    = "<turn|>"
 )
 
-// afterReasoning returns the part of text after its inline reasoning: the
-// text after the last "</think>", or nothing when a "<think>" is never
-// closed. Drafts inside a reasoning block are never read as the answer.
-func afterReasoning(text string) string {
-	if i := strings.LastIndex(text, thinkClose); i >= 0 {
-		return text[i+len(thinkClose):]
+// beforeTurnBoundary ends text at the first leaked chat-template turn marker
+// so simulated follow-up turns never pollute a field value or inject duplicate
+// fields.
+func beforeTurnBoundary(text string) string {
+	cut := -1
+	for _, marker := range []string{gemmaTurnEnd, gemmaTurnStart} {
+		if i := strings.Index(text, marker); i >= 0 && (cut < 0 || i < cut) {
+			cut = i
+		}
 	}
-	if strings.Contains(text, thinkOpen) {
+	if cut >= 0 {
+		return text[:cut]
+	}
+	return text
+}
+
+// afterReasoning returns the part of text after its inline reasoning: the
+// text after the last "</think>" or "<channel|>", or nothing when a "<think>"
+// or "<|channel>thought" is never closed. Drafts inside a reasoning block are
+// never read as the answer.
+func afterReasoning(text string) string {
+	after := -1
+	for _, closeTag := range []string{thinkClose, gemmaThinkClose} {
+		if i := strings.LastIndex(text, closeTag); i >= 0 {
+			if end := i + len(closeTag); end > after {
+				after = end
+			}
+		}
+	}
+	if after >= 0 {
+		text = text[after:]
+	}
+	if strings.Contains(text, thinkOpen) || strings.Contains(text, gemmaThinkOpen) {
 		return ""
 	}
 	return text
@@ -99,6 +131,7 @@ func afterReasoning(text string) string {
 // that starts the contract's first field. It reads an answer a model wrote at
 // the end of its thinking, after drafts of the same fields.
 func (c Contract) ParseLast(text string) (Answer, error) {
+	text = beforeTurnBoundary(text)
 	if strings.TrimSpace(text) == "" {
 		return Answer{}, fmt.Errorf("model answer %s: %w", c.Name, constants.ErrModelAnswerEmpty)
 	}
@@ -209,6 +242,9 @@ func (c Contract) field(label string) Field {
 // returns the normalized label and the value on the rest of the line.
 func (c Contract) fieldLine(line string) (label, rest string, ok bool) {
 	s := strings.TrimSpace(line)
+	for strings.HasPrefix(s, ">") {
+		s = strings.TrimSpace(s[1:])
+	}
 	decorated := false
 	if trimmed := strings.TrimLeft(s, "#"); len(trimmed) < len(s) && strings.HasPrefix(trimmed, " ") {
 		s, decorated = strings.TrimSpace(trimmed), true

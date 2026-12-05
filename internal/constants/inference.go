@@ -44,18 +44,28 @@ const InferenceFinishReasonLength = "length"
 
 // Repetition stop. The Inference Operator watches the most recent
 // InferenceRepetitionWindowBytes of decoded output (text and thinking, in
-// arrival order) and stops the generation once that output ends in one span
-// repeated back to back at least InferenceRepetitionMinRepeats times over at
-// least InferenceRepetitionMinSpanBytes. The window therefore detects loops
-// with a period up to InferenceRepetitionWindowBytes /
-// InferenceRepetitionMinRepeats. The tail is re-examined after every
+// arrival order) and stops the generation once that output ends in either:
+//   - one span repeated back to back at least InferenceRepetitionMinRepeats
+//     times over at least InferenceRepetitionMinSpanBytes, or
+//   - a short token/phrase loop (period up to
+//     InferenceRepetitionShortMaxPeriodBytes) repeated back to back at least
+//     InferenceRepetitionShortMinRepeats times over at least
+//     InferenceRepetitionShortMinSpanBytes.
+//
+// The window therefore detects loops with a period up to
+// InferenceRepetitionWindowBytes / InferenceRepetitionMinRepeats while still
+// stopping single-character and short-token loops before they burn thousands
+// of tokens. The tail is re-examined after every
 // InferenceRepetitionCheckIntervalBytes of new output. These bound a loop,
 // not output length: a generation that never repeats runs to its window.
 const (
-	InferenceRepetitionWindowBytes        = 16 << 10
-	InferenceRepetitionMinSpanBytes       = 4 << 10
-	InferenceRepetitionMinRepeats         = 4
-	InferenceRepetitionCheckIntervalBytes = 512
+	InferenceRepetitionWindowBytes         = 16 << 10
+	InferenceRepetitionMinSpanBytes        = 4 << 10
+	InferenceRepetitionMinRepeats          = 4
+	InferenceRepetitionShortMinSpanBytes   = 384
+	InferenceRepetitionShortMaxPeriodBytes = 32
+	InferenceRepetitionShortMinRepeats     = 64
+	InferenceRepetitionCheckIntervalBytes  = 256
 )
 
 // ModelPullDefaultTimeout bounds a governed model pull that names no timeout.
