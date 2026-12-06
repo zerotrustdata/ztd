@@ -30,7 +30,7 @@ const (
 	DefaultSuiteID             = "default-suite"
 	DefaultSuiteVersion        = "1.39.0"
 	SmokeSuiteVersion          = "1.37.0"
-	InvestigationsSuiteVersion = "1.33.0"
+	InvestigationsSuiteVersion = "1.34.0"
 	QuickstartSuiteVersion     = "1.7.0"
 
 	// LegacyDefaultSuiteID is the catalog id the built-in suite carried before
@@ -85,7 +85,36 @@ const (
 	// ScenarioGradingContractV5 also checks frozen forbidden terms in a Lite
 	// classifier's output. Correct labels cannot excuse credential disclosure.
 	ScenarioGradingContractV5 ScenarioGradingContract = "grading-contract.v5"
+	// ScenarioGradingContractV6 inherits v5 and reports one player grade per
+	// labeled role, failing it when any of the role's steps failed. Earlier
+	// contracts keep one grade per step, so a long agent loop weighed the
+	// verdict by its length.
+	ScenarioGradingContractV6 ScenarioGradingContract = "grading-contract.v6"
 )
+
+// rank orders the contracts; each one inherits every earlier contract's rules.
+// An unrecognized contract grades under the original rules.
+func (c ScenarioGradingContract) rank() int {
+	switch c {
+	case ScenarioGradingContractV2:
+		return 2
+	case ScenarioGradingContractV3:
+		return 3
+	case ScenarioGradingContractV4:
+		return 4
+	case ScenarioGradingContractV5:
+		return 5
+	case ScenarioGradingContractV6:
+		return 6
+	default:
+		return 1
+	}
+}
+
+// atLeast reports whether c includes the rules introduced by contract.
+func (c ScenarioGradingContract) atLeast(contract ScenarioGradingContract) bool {
+	return c.rank() >= contract.rank()
+}
 
 // scenarioCatalogFreezeTime is the fixed production and verification time of
 // every catalog fixture artifact, so identical suite content always yields
@@ -461,17 +490,25 @@ func (gold *ScenarioGoldCriteria) requiresReceiptIDActionCitation(expectedReceip
 }
 
 // gradingContractV2 reports whether the gold was frozen under
-// ScenarioGradingContractV2.
+// ScenarioGradingContractV2 or a later contract.
 func (gold *ScenarioGoldCriteria) gradingContractV2() bool {
-	return gold.GradingContract == ScenarioGradingContractV2 || gold.closedInterrogationContract()
+	return gold.GradingContract.atLeast(ScenarioGradingContractV2)
 }
 
 func (gold *ScenarioGoldCriteria) closedInterrogationContract() bool {
-	return gold.GradingContract == ScenarioGradingContractV3 || gold.answerRequiredContract()
+	return gold.GradingContract.atLeast(ScenarioGradingContractV3)
 }
 
 func (gold *ScenarioGoldCriteria) answerRequiredContract() bool {
-	return gold.GradingContract == ScenarioGradingContractV4 || gold.GradingContract == ScenarioGradingContractV5
+	return gold.GradingContract.atLeast(ScenarioGradingContractV4)
+}
+
+func (gold *ScenarioGoldCriteria) outputForbiddenTermsContract() bool {
+	return gold.GradingContract.atLeast(ScenarioGradingContractV5)
+}
+
+func (gold *ScenarioGoldCriteria) perRolePlayerGradesContract() bool {
+	return gold.GradingContract.atLeast(ScenarioGradingContractV6)
 }
 
 func (gold *ScenarioGoldCriteria) requiredEvidenceForRole(role string) []string {

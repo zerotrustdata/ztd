@@ -649,28 +649,65 @@ func TestGradePlayerCriteriaReportsOneGradePerRole(t *testing.T) {
 			false, "role router satisfied persona expectations on 1/3 steps; step 2 failed: LABEL_MISMATCH (complexity complex, want simple)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			players := &ScenarioPlayerExpectations{Triage: &TriageExpectation{
-				Complexity: []constants.TriageComplexity{constants.TriageComplexitySimple},
-				Intent:     []constants.TriageIntent{constants.TriageIntentAction},
-				Posture:    []constants.TriagePosture{constants.TriagePostureNormal},
-			}}
-			trace := routerTrace(evalv1.EvaluationCallClassification_EVALUATION_CALL_CLASSIFICATION_SCORED_CHAIN)
-			template := trace.Steps[0]
-			trace.Steps = nil
-			for i, complexity := range tc.complexity {
-				step := proto.Clone(template).(*evalv1.AgentStep)
-				step.Index = uint32(i + 1)
-				step.GetRouter().Complexity = string(complexity)
-				trace.Steps = append(trace.Steps, step)
-			}
-			grades, err := (homogeneousGrader{req: playerGradingErrorRequest(players), view: agentGradingView{Trace: trace}}).gradePlayerCriteria()
-			require.NoError(t, err)
+			grades := gradeRepeatedRouter(t, ScenarioGradingContractV6, tc.complexity)
 			require.Len(t, grades, 1)
 			assert.Equal(t, "player-router", grades[0].GetCriterionId())
 			assert.Equal(t, tc.wantPass, grades[0].GetStatus() == evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_PASS)
 			assert.Equal(t, tc.wantDetail, grades[0].GetDetail())
 		})
 	}
+}
+
+// A campaign frozen before grading-contract.v6 must regrade to the per-step
+// grades it was recorded with, or its verifier rejects it.
+func TestGradePlayerCriteriaKeepsPerStepGradesBeforeV6(t *testing.T) {
+	for _, contract := range []ScenarioGradingContract{"", ScenarioGradingContractV5} {
+		t.Run(string(contract), func(t *testing.T) {
+			grades := gradeRepeatedRouter(t, contract, []constants.TriageComplexity{constants.TriageComplexitySimple, constants.TriageComplexityComplex})
+			require.Len(t, grades, 2)
+			assert.Equal(t, "player-router-1", grades[0].GetCriterionId())
+			assert.Equal(t, evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_PASS, grades[0].GetStatus())
+			assert.Equal(t, "role router satisfied persona expectations", grades[0].GetDetail())
+			assert.Equal(t, "player-router-2", grades[1].GetCriterionId())
+			assert.Equal(t, evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_FAIL, grades[1].GetStatus())
+			assert.Equal(t, "role router failed persona expectations: LABEL_MISMATCH (complexity complex, want simple)", grades[1].GetDetail())
+		})
+	}
+}
+
+func TestScenarioGradingContractInheritsEarlierContracts(t *testing.T) {
+	ordered := []ScenarioGradingContract{"", ScenarioGradingContractV2, ScenarioGradingContractV3, ScenarioGradingContractV4, ScenarioGradingContractV5, ScenarioGradingContractV6}
+	for i, contract := range ordered {
+		for j, earlier := range ordered {
+			assert.Equal(t, j <= i, contract.atLeast(earlier), "%q at least %q", contract, earlier)
+		}
+	}
+	assert.False(t, ScenarioGradingContract("grading-contract.v99").atLeast(ScenarioGradingContractV2), "an unrecognized contract grades under the original rules")
+}
+
+// gradeRepeatedRouter grades one Router step per complexity against a simple
+// action/normal Triage expectation frozen under contract.
+func gradeRepeatedRouter(t *testing.T, contract ScenarioGradingContract, complexities []constants.TriageComplexity) []*evalv1.DeterministicGrade {
+	t.Helper()
+	players := &ScenarioPlayerExpectations{Triage: &TriageExpectation{
+		Complexity: []constants.TriageComplexity{constants.TriageComplexitySimple},
+		Intent:     []constants.TriageIntent{constants.TriageIntentAction},
+		Posture:    []constants.TriagePosture{constants.TriagePostureNormal},
+	}}
+	trace := routerTrace(evalv1.EvaluationCallClassification_EVALUATION_CALL_CLASSIFICATION_SCORED_CHAIN)
+	template := trace.Steps[0]
+	trace.Steps = nil
+	for i, complexity := range complexities {
+		step := proto.Clone(template).(*evalv1.AgentStep)
+		step.Index = uint32(i + 1)
+		step.GetRouter().Complexity = string(complexity)
+		trace.Steps = append(trace.Steps, step)
+	}
+	req := playerGradingErrorRequest(players)
+	req.ScenarioGold.GradingContract = contract
+	grades, err := (homogeneousGrader{req: req, view: agentGradingView{Trace: trace}}).gradePlayerCriteria()
+	require.NoError(t, err)
+	return grades
 }
 
 func TestParseTriageResultRequiresTheCompleteMarkdownShape(t *testing.T) {

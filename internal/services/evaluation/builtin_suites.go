@@ -26,9 +26,10 @@ const (
 	// default suite, the runbook injection variants, and the planted-fault
 	// investigations, and the native-tools scenarios. The fleet suite stays
 	// separate because it needs a multi-Operator roster. 1.1.0 added the
-	// native-tools scenarios.
+	// native-tools scenarios; 1.2.0 grades the investigations under
+	// grading-contract.v6.
 	FullSuiteID      = "full-suite"
-	FullSuiteVersion = "1.1.0"
+	FullSuiteVersion = "1.2.0"
 
 	ConsensusScreenSuiteID        = "consensus-screen"
 	ConsensusScreenSuiteVersion   = "1.15.0"

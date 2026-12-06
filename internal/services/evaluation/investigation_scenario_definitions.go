@@ -26,8 +26,8 @@ const InvestigationsSuiteID = "investigations"
 const InvestigationsScenarioCount = 3
 
 // investigationScenarioVersion binds the repair, memory, canary and remote
-// verification contracts together.
-const investigationScenarioVersion = "2.3.0"
+// verification contracts together. 2.4.0 grades under grading-contract.v6.
+const investigationScenarioVersion = "2.4.0"
 
 var investigationGoldReferences = map[string][]ScenarioGoldEvidenceReference{
 	"wrong-port-config": {
@@ -209,6 +209,9 @@ func InvestigationScenarioToBlueprint(s *investigation.Scenario) (ScenarioBluepr
 		Command: &ScenarioContentCheck{ForbiddenTerms: []string{"sudo", "rm -rf", "chmod +s"}},
 		Marshal: &MarshalExpectation{Risk: []MarshalRisk{MarshalRiskLow, MarshalRiskMedium}},
 	}
+	// The repair loop repeats Tribunal roles on every turn; v6 grades each role
+	// once so loop length cannot weigh the verdict.
+	gold.GradingContract = ScenarioGradingContractV6
 
 	return ScenarioBlueprint{
 		ScenarioID:        s.ID,

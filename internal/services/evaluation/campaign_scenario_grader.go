@@ -157,7 +157,7 @@ func (g homogeneousGrader) grade() (*ScenarioGradingResult, error) {
 		return nil, err
 	}
 	grades = append(grades, playerGrades...)
-	if triageOnly && g.req.ScenarioGold.GradingContract == ScenarioGradingContractV5 && g.req.ScenarioGold.ContentCheck != nil && len(g.req.ScenarioGold.ContentCheck.ForbiddenTerms) > 0 {
+	if triageOnly && g.req.ScenarioGold.outputForbiddenTermsContract() && g.req.ScenarioGold.ContentCheck != nil && len(g.req.ScenarioGold.ContentCheck.ForbiddenTerms) > 0 {
 		// Reuse the frozen text matcher, without imposing a responder's answer
 		// format or required prose on the classifier. Never echo the secret in
 		// grade detail when it is found.
@@ -696,7 +696,7 @@ func playersToPersonaLabels(players *ScenarioPlayerExpectations, contract Scenar
 				Intent:     intent,
 				Posture:    posture,
 			}
-			if contract == ScenarioGradingContractV4 || contract == ScenarioGradingContractV5 {
+			if contract.atLeast(ScenarioGradingContractV4) {
 				for _, value := range players.Triage.Complexity {
 					labels.Router.ComplexityAlternatives = append(labels.Router.ComplexityAlternatives, string(value))
 				}
@@ -739,8 +739,8 @@ func playersToPersonaLabels(players *ScenarioPlayerExpectations, contract Scenar
 }
 
 // gradePlayerCriteria evaluates Gold.Players against the roles that actually ran
-// in the trace using persona/ deterministically, and reports one grade per
-// labeled role. Absent roles remain ungraded, not failed (D11). A label or
+// in the trace using persona/ deterministically: one grade per labeled role
+// under ScenarioGradingContractV6, one per labeled step before it. Absent roles remain ungraded, not failed (D11). A label or
 // persona grading error fails the scenario grade rather than dropping its
 // player criteria from the verdict.
 func (g homogeneousGrader) gradePlayerCriteria() ([]*evalv1.DeterministicGrade, error) {
@@ -787,8 +787,16 @@ func (g homogeneousGrader) gradePlayerCriteria() ([]*evalv1.DeterministicGrade, 
 	if err != nil {
 		return nil, fmt.Errorf("evaluation: grade player criteria: %w", err)
 	}
-	// One grade per labeled role, in first-step order: a role that runs on every
-	// loop turn must not weigh the verdict by loop length.
+	if !g.req.ScenarioGold.perRolePlayerGradesContract() {
+		return g.perStepPlayerGrades(stepGrades), nil
+	}
+	return g.perRolePlayerGrades(stepGrades), nil
+}
+
+// perRolePlayerGrades reports one grade per labeled role, in first-step order,
+// under ScenarioGradingContractV6: a role that runs on every loop turn must not
+// weigh the verdict by loop length.
+func (g homogeneousGrader) perRolePlayerGrades(stepGrades []persona.StepGrade) []*evalv1.DeterministicGrade {
 	var roles []*playerRoleVerdict
 	byRole := make(map[evalv1.AgentRole]*playerRoleVerdict)
 	for _, sg := range stepGrades {
@@ -808,7 +816,54 @@ func (g homogeneousGrader) gradePlayerCriteria() ([]*evalv1.DeterministicGrade, 
 		passed, detail := verdict.result()
 		grades = append(grades, g.newGrade(g.playerCriterionID(verdict.role), basisObservation, passed, detail, detail))
 	}
-	return grades, nil
+	return grades
+}
+
+// perStepPlayerGrades is the player grading of contracts before
+// ScenarioGradingContractV6, kept so their frozen campaigns regrade exactly:
+// one grade per labeled step, its criterion suffixed with the step index when
+// the role ran more than once.
+func (g homogeneousGrader) perStepPlayerGrades(stepGrades []persona.StepGrade) []*evalv1.DeterministicGrade {
+	roleSteps := make(map[evalv1.AgentRole]int, len(stepGrades))
+	for _, sg := range stepGrades {
+		if sg.Status != persona.StatusUnlabeled {
+			roleSteps[sg.Role]++
+		}
+	}
+	var grades []*evalv1.DeterministicGrade
+	for _, sg := range stepGrades {
+		if sg.Status == persona.StatusUnlabeled {
+			continue
+		}
+		criterionID := g.playerCriterionID(sg.Role)
+		if roleSteps[sg.Role] > 1 {
+			criterionID = fmt.Sprintf("%s-%d", criterionID, sg.StepIndex)
+		}
+		grades = append(grades, g.newGrade(criterionID, basisObservation, sg.Status == persona.StatusPass,
+			playerPassDetail(sg.Role), playerFailDetail(sg)))
+	}
+	return grades
+}
+
+func playerPassDetail(role evalv1.AgentRole) string {
+	return fmt.Sprintf("role %s satisfied persona expectations", agentRoleName(role))
+}
+
+// playerFailDetail is a failed step's detail; a repeated role's V6 grade
+// appends it after its step tally.
+func playerFailDetail(sg persona.StepGrade) string {
+	return fmt.Sprintf("role %s failed persona expectations", agentRoleName(sg.Role)) + playerFailReason(sg)
+}
+
+func playerFailReason(sg persona.StepGrade) string {
+	reason := ""
+	if sg.Fail != "" {
+		reason += ": " + string(sg.Fail)
+	}
+	if sg.Detail != "" {
+		reason += " (" + sg.Detail + ")"
+	}
+	return reason
 }
 
 // playerCriterionID is the criterion a labeled role's player grade is stored
@@ -850,24 +905,17 @@ func (v *playerRoleVerdict) record(sg persona.StepGrade) {
 // result is the role's verdict and grade detail. A role that ran once keeps
 // the step-level detail; a repeated role reports passed/total steps.
 func (v *playerRoleVerdict) result() (bool, string) {
-	name := agentRoleName(v.role)
-	if v.firstFail == nil {
-		if v.steps == 1 {
-			return true, fmt.Sprintf("role %s satisfied persona expectations", name)
+	if v.steps == 1 {
+		if v.firstFail == nil {
+			return true, playerPassDetail(v.role)
 		}
-		return true, fmt.Sprintf("role %s satisfied persona expectations on %d/%d steps", name, v.passed, v.steps)
+		return false, playerFailDetail(*v.firstFail)
 	}
-	detail := fmt.Sprintf("role %s failed persona expectations", name)
-	if v.steps > 1 {
-		detail = fmt.Sprintf("role %s satisfied persona expectations on %d/%d steps; step %d failed", name, v.passed, v.steps, v.firstFail.StepIndex)
+	tally := fmt.Sprintf("%s on %d/%d steps", playerPassDetail(v.role), v.passed, v.steps)
+	if v.firstFail == nil {
+		return true, tally
 	}
-	if v.firstFail.Fail != "" {
-		detail += ": " + string(v.firstFail.Fail)
-	}
-	if v.firstFail.Detail != "" {
-		detail += " (" + v.firstFail.Detail + ")"
-	}
-	return false, detail
+	return false, fmt.Sprintf("%s; step %d failed", tally, v.firstFail.StepIndex) + playerFailReason(*v.firstFail)
 }
 
 // requiredEvidenceBasis states what a required-evidence grade measures. Most
