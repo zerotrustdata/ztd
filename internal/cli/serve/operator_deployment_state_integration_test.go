@@ -55,7 +55,7 @@ func TestOperatorDeploymentRecorderPreservesTheRecordedFingerprints(t *testing.T
 	recorder, err := NewOperatorDeploymentRecorder(fileSvc, "launch")
 	require.NoError(t, err)
 	ctx := context.Background()
-	fingerprints := models.PlatformEnrollmentCSRFingerprints{Operator: "op-fp", CLI: "cli-fp"}
+	fingerprints := models.PlatformEnrollmentCSRFingerprints{Operator: "op-fp", AuditorKey: "auditor-fp"}
 	require.NoError(t, recorder.Record(ctx, models.OperatorDeploymentState{Phase: models.OperatorDeploymentPhaseRequesting, Fingerprints: fingerprints}))
 	require.NoError(t, recorder.Record(ctx, models.OperatorDeploymentState{Phase: models.OperatorDeploymentPhasePendingApproval, RequestID: "request"}))
 	require.NoError(t, recorder.Record(ctx, models.OperatorDeploymentState{Phase: models.OperatorDeploymentPhaseEnrolled, OperatorSessionID: "session"}))

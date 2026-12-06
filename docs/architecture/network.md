@@ -77,7 +77,7 @@ Ids are stable. Append the next free number within each group; do not renumber.
 | --- | --- |
 | INV-NET-TLS-01 | Inbound HTTPS and WebSocket connections MUST enforce TLS 1.3 minimum (`tls.VersionTLS13`) with post-quantum-only key exchange groups (`MLKEM1024`, `SecP384r1MLKEM1024`, `SecP256r1MLKEM768`, `X25519MLKEM768`; classical-only P-256/P-384/X25519 are excluded). Plain HTTP is restricted to discovery, health checks, and unauthenticated bootstrap/recovery initiation. |
 | INV-NET-TLS-02 | The HTTPS listener MUST configure `tls.VerifyClientCertIfGiven` at the transport layer to permit browser clients to access public and console routes without client certificates, while delegating mandatory mTLS enforcement to application-layer middleware. |
-| INV-NET-TLS-03 | Client connections resolving the Gateway via IP address MUST provide `ztd.local` as the TLS ServerName (SNI) to satisfy hostname validation against the serving certificate DNS SAN. |
+| INV-NET-TLS-03 | Client connections resolving the Gateway via IP address MUST provide `ztd.local` as the TLS ServerName (SNI) to satisfy hostname validation against the serving certificate DNS SAN. An outbound Operator always verifies the Gateway certificate against `ztd.local` (`config.TLSServerName`), whether its endpoint is an IP, a LAN hostname, or a public hostname that forwards to the Gateway; trust comes from the pinned Gateway CA. |
 
 ### Port Topology (`INV-NET-PORT`)
 

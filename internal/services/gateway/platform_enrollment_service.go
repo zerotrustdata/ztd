@@ -1016,7 +1016,7 @@ func (s *PlatformEnrollmentService) submitDownstreamEnvelopes(ctx context.Contex
 		}
 
 	case models.PlatformComponentOperator:
-		if req.OperatorID == "" || req.OperatorSessionID == "" || req.CLISessionID == "" {
+		if req.OperatorID == "" || req.OperatorSessionID == "" {
 			return constants.ErrPlatformEnrollmentInvalidPayload
 		}
 		if _, err := s.submitEnvelope(ctx, constants.PlatformEnrollmentActionCreateSession, &commonv1.PlatformEnrollmentGovernancePayload{
@@ -1027,7 +1027,6 @@ func (s *PlatformEnrollmentService) submitDownstreamEnvelopes(ctx context.Contex
 			ActorUserId:            req.ApprovedByUserID,
 			OperatorId:             req.OperatorID,
 			OperatorSessionId:      req.OperatorSessionID,
-			CliSessionId:           req.CLISessionID,
 			CertificateFingerprint: req.CertificateFingerprint,
 			CertificateSerial:      req.CertificateSerial,
 		}); err != nil {
@@ -1365,7 +1364,6 @@ func decodePlatformEnrollmentRequest(doc *models.Document) (*models.PlatformEnro
 func fingerprintsMatch(a, b models.PlatformEnrollmentCSRFingerprints) bool {
 	return constantTimeEqual(a.App, b.App) &&
 		constantTimeEqual(a.Operator, b.Operator) &&
-		constantTimeEqual(a.CLI, b.CLI) &&
 		constantTimeEqual(a.SigningKey, b.SigningKey)
 }
 
@@ -1437,7 +1435,6 @@ func payloadFingerprints(fp models.PlatformEnrollmentCSRFingerprints) *commonv1.
 	return &commonv1.PlatformEnrollmentFingerprints{
 		App:        fp.App,
 		Operator:   fp.Operator,
-		Cli:        fp.CLI,
 		SigningKey: fp.SigningKey,
 		AuditorKey: fp.AuditorKey,
 	}

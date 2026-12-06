@@ -39,8 +39,8 @@ func samplePendingResponse() models.PlatformEnrollmentPendingResponse {
 				Hostname:          "operator.example.com",
 				SystemFingerprint: "sys-fp-abc123",
 				Fingerprints: models.PlatformEnrollmentCSRFingerprints{
-					Operator: "op-fp-sha256-aaa",
-					CLI:      "cli-fp-sha256-bbb",
+					Operator:   "op-fp-sha256-aaa",
+					AuditorKey: "auditor-fp-sha256-bbb",
 				},
 				State:     models.PlatformEnrollmentStatePending,
 				CreatedAt: time.Date(2026, 8, 20, 10, 0, 0, 0, time.UTC),
@@ -224,7 +224,7 @@ func TestApprovePlatformEnrollmentCmd_DisplaysRequestDetails(t *testing.T) {
 	assert.Contains(t, output, "operator.example.com")
 	assert.Contains(t, output, "operator-host-01")
 	assert.Contains(t, output, "op-fp-sha256-aaa")
-	assert.Contains(t, output, "cli-fp-sha256-bbb")
+	assert.NotContains(t, output, "CLI key")
 	assert.Contains(t, output, "Created:")
 	assert.Contains(t, output, "Expires:")
 }

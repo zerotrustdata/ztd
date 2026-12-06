@@ -84,7 +84,6 @@ type burstWorker struct {
 	create      models.PlatformEnrollmentCreateRequest
 	token       string
 	operatorKey *mldsa.PrivateKey
-	cliKey      *mldsa.PrivateKey
 	created     *models.PlatformEnrollmentCreateResponse
 	proofs      models.PlatformEnrollmentProofs
 	completed   *models.PlatformEnrollmentCompleteResponse
@@ -114,7 +113,7 @@ func runPlatformEnrollmentBurst(t *testing.T, n int, scenario burstScenario) {
 
 	workers := make([]*burstWorker, n)
 	for i := range workers {
-		operatorCSR, operatorKey, cliCSR, cliKey := generateOperatorCSRsAndKeys(t)
+		operatorCSR, operatorKey := generateOperatorCSRAndKey(t)
 		auditorPub := generateTestPublicKey(t)
 		token, tokenHash := newPlatformEnrollmentTestToken(t)
 		workers[i] = &burstWorker{
@@ -125,10 +124,9 @@ func runPlatformEnrollmentBurst(t *testing.T, n int, scenario burstScenario) {
 				InstanceID:        fmt.Sprintf("burst-%04d", i),
 				Hostname:          "burst.local",
 				SystemFingerprint: fmt.Sprintf("burst-host-%04d", i),
-				Operator:          &models.PlatformOperatorCSRPayload{OperatorCSRPEM: operatorCSR, CLICSRPEM: cliCSR, ActuatorPublicKey: pqcrypto.EncodePublicKeyHex(generateTestPublicKey(t)), AuditorPublicKey: pqcrypto.EncodePublicKeyHex(auditorPub), AuditorKeyID: pqcrypto.KeyID(auditorPub)},
+				Operator:          &models.PlatformOperatorCSRPayload{OperatorCSRPEM: operatorCSR, ActuatorPublicKey: pqcrypto.EncodePublicKeyHex(generateTestPublicKey(t)), AuditorPublicKey: pqcrypto.EncodePublicKeyHex(auditorPub), AuditorKeyID: pqcrypto.KeyID(auditorPub)},
 			},
 			operatorKey: operatorKey,
-			cliKey:      cliKey,
 		}
 		if scenario.deploymentEvents {
 			workers[i].create.DeploymentID = fmt.Sprintf("10000000-0000-4000-8000-%012d", i)
@@ -165,7 +163,6 @@ func runPlatformEnrollmentBurst(t *testing.T, n int, scenario burstScenario) {
 		require.Equal(t, models.PlatformEnrollmentStateApproved, stored.State)
 		w.proofs = models.PlatformEnrollmentProofs{
 			Operator: signCompletionTranscript(t, stored, w.operatorKey),
-			CLI:      signCompletionTranscript(t, stored, w.cliKey),
 		}
 	}
 	t.Logf("  batch decision: %d members in %s", n, decideWall.Round(time.Millisecond))
@@ -199,16 +196,15 @@ func runPlatformEnrollmentBurst(t *testing.T, n int, scenario burstScenario) {
 	requireBurstContract(t, complete)
 
 	operatorIDs := make(map[string]struct{}, n)
-	sessionIDs := make(map[string]struct{}, 2*n)
+	sessionIDs := make(map[string]struct{}, n)
 	for _, w := range workers {
 		require.NotNil(t, w.completed.Operator)
 		operatorIDs[w.completed.Operator.OperatorID] = struct{}{}
 		sessionIDs[w.completed.Operator.OperatorSessionID] = struct{}{}
-		sessionIDs[w.completed.Operator.CLISessionID] = struct{}{}
 		assert.Equal(t, models.PlatformEnrollmentStateCompleted, loadStoredRequest(t, env, w.created.RequestID).State)
 	}
 	assert.Len(t, operatorIDs, n, "every worker must receive a distinct Operator identity")
-	assert.Len(t, sessionIDs, 2*n, "every worker must receive distinct Operator and CLI sessions")
+	assert.Len(t, sessionIDs, n, "every worker must receive a distinct Operator session")
 	if scenario.deploymentEvents {
 		eventsMu.Lock()
 		observed := append([][]byte(nil), published...)
@@ -248,14 +244,11 @@ func runPlatformEnrollmentBurst(t *testing.T, n int, scenario burstScenario) {
 			assert.Equal(t, w.completed.Operator.OperatorID, ack.OperatorID)
 			assert.Equal(t, w.completed.Operator.OperatorSessionID, ack.OperatorSessionID)
 			assert.Equal(t, constants.OperatorStatusActive, ack.Status)
-			rows, err := env.svc.sseStore.SSEEventsListSince(SSERoute{UserID: env.ownerID, CLISessionID: w.completed.Operator.CLISessionID}, 0, 1)
-			require.NoError(t, err)
-			require.Empty(t, rows, "worker CLI sessions without a stream must receive zero event rows")
 		}
 		rows, err := env.svc.sseStore.SSEEventsListSince(SSERoute{UserID: env.ownerID, CLISessionID: "cli-burst-owner"}, 0, 4*n)
 		require.NoError(t, err)
 		assert.LessOrEqual(t, len(rows), 3*n, "durable fan-out must grow linearly with the cohort")
-		t.Logf("  deployment events: staged=%d ready=%d live_events=%d durable_owner_rows=%d worker_rows=0", len(staged), len(ready), len(observed), len(rows))
+		t.Logf("  deployment events: staged=%d ready=%d live_events=%d durable_owner_rows=%d", len(staged), len(ready), len(observed), len(rows))
 	}
 }
 

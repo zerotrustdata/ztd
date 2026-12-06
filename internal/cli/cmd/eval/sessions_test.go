@@ -13,6 +13,7 @@ import (
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 )
@@ -35,4 +36,13 @@ func TestEvalGroupHasNoSessionFlags(t *testing.T) {
 	group := evalCmdWithConfig(nativeEvalDeps{})
 	assert.Nil(t, group.PersistentFlags().Lookup("data-session"))
 	assert.Nil(t, group.PersistentFlags().Lookup("inference-session"))
+}
+
+func TestRunDispatchCommandsPinInferenceSession(t *testing.T) {
+	group := evalCmdWithConfig(nativeEvalDeps{})
+	for _, path := range [][]string{{"runs", "start"}, {"runs", "resume"}, {"quickstart"}} {
+		cmd, _, err := group.Find(path)
+		require.NoError(t, err, "%v", path)
+		assert.NotNil(t, cmd.Flags().Lookup("inference-session"), "%v", path)
+	}
 }

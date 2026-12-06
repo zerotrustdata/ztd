@@ -309,7 +309,6 @@ type enrollTestPKI struct {
 	appChainPEM    string
 	appErr         error
 	operatorCert   string
-	cliCert        string
 	signErrForLeaf map[string]error
 	revokeErr      error
 	revokeErrFor   map[string]error // keyed by serial
@@ -343,10 +342,10 @@ func (p *enrollTestPKI) SignCSR(csrPEM, leafType, organizationID, operatorID, us
 	if err := p.signErrForLeaf[leafType]; err != nil {
 		return "", "", err
 	}
-	if leafType == string(constants.LeafTypeOperator) {
-		return p.operatorCert, "operator-chain", nil
+	if leafType != string(constants.LeafTypeOperator) {
+		return "", "", fmt.Errorf("enroll test PKI: unexpected leaf type %q", leafType)
 	}
-	return p.cliCert, "cli-chain", nil
+	return p.operatorCert, "operator-chain", nil
 }
 
 func (p *enrollTestPKI) GatewayTrustBundle() ([]byte, error) {
@@ -365,26 +364,8 @@ func (p *enrollTestPKI) RevokeCertificate(_ context.Context, serial, reason stri
 }
 
 type enrollTestCLISessions struct {
-	persistErr    error
 	deactivateErr error
-	persisted     []enrollTestCLISession
 	deactivated   []string
-}
-
-type enrollTestCLISession struct {
-	CLISessionID, OperatorSessionID, UserID, SystemFingerprint, CertFingerprint, CertSerial, LoginMethod string
-}
-
-func (c *enrollTestCLISessions) PersistCLISession(_ context.Context, cliSessionID, operatorSessionID, userID, systemFingerprint, certFingerprint, certSerial, loginMethod string) error {
-	if c.persistErr != nil {
-		return c.persistErr
-	}
-	c.persisted = append(c.persisted, enrollTestCLISession{
-		CLISessionID: cliSessionID, OperatorSessionID: operatorSessionID, UserID: userID,
-		SystemFingerprint: systemFingerprint, CertFingerprint: certFingerprint,
-		CertSerial: certSerial, LoginMethod: loginMethod,
-	})
-	return nil
 }
 
 func (c *enrollTestCLISessions) DeactivateCLISession(_ context.Context, sessionID string) error {
@@ -450,7 +431,6 @@ func newEnrollTestEnv(t *testing.T) *enrollTestEnv {
 			appCertPEM:     enrollTestCertPEM(t, 4242, "spiffe://ztd.test/app/dashboard", time.Date(2031, 1, 2, 3, 4, 5, 0, time.UTC)),
 			appChainPEM:    "app-chain",
 			operatorCert:   enrollTestCertPEM(t, 1001, "spiffe://ztd.test/operator/op", time.Date(2031, 1, 2, 3, 4, 5, 0, time.UTC)),
-			cliCert:        enrollTestCertPEM(t, 1002, "spiffe://ztd.test/cli/owner", time.Date(2031, 1, 2, 3, 4, 5, 0, time.UTC)),
 			signErrForLeaf: map[string]error{},
 			revokeErrFor:   map[string]error{},
 		},
@@ -555,7 +535,6 @@ func enrollTestOperatorRequest(state models.PlatformEnrollmentState) models.Plat
 		State:             state,
 		Operator: &models.PlatformOperatorCSRPayload{
 			OperatorCSRPEM:    "operator-csr",
-			CLICSRPEM:         "cli-csr",
 			ActuatorPublicKey: actuatorPubHex,
 			AuditorPublicKey:  auditorPubHex,
 			AuditorKeyID:      auditorKeyID,
@@ -844,8 +823,8 @@ func TestProtoDecision_MapsApproveAndDenyAndRejectsOthers(t *testing.T) {
 func TestFingerprintsFromPayload_NilYieldsZeroValueAndPopulatedCopiesAllFields(t *testing.T) {
 	assert.Equal(t, models.PlatformEnrollmentCSRFingerprints{}, fingerprintsFromPayload(nil))
 
-	got := fingerprintsFromPayload(&commonv1.PlatformEnrollmentFingerprints{App: "a", Operator: "o", Cli: "c"})
-	assert.Equal(t, models.PlatformEnrollmentCSRFingerprints{App: "a", Operator: "o", CLI: "c"}, got)
+	got := fingerprintsFromPayload(&commonv1.PlatformEnrollmentFingerprints{App: "a", Operator: "o", SigningKey: "s"})
+	assert.Equal(t, models.PlatformEnrollmentCSRFingerprints{App: "a", Operator: "o", SigningKey: "s"}, got)
 }
 
 func TestFingerprintsSummary_OmitsEmptyFieldsAndKeepsStableOrder(t *testing.T) {
@@ -856,8 +835,8 @@ func TestFingerprintsSummary_OmitsEmptyFieldsAndKeepsStableOrder(t *testing.T) {
 	}{
 		{"none", models.PlatformEnrollmentCSRFingerprints{}, "[]"},
 		{"app only", models.PlatformEnrollmentCSRFingerprints{App: "a1"}, "[app=a1]"},
-		{"operator and cli", models.PlatformEnrollmentCSRFingerprints{Operator: "o1", CLI: "c1"}, "[operator=o1,cli=c1]"},
-		{"all three", models.PlatformEnrollmentCSRFingerprints{App: "a1", Operator: "o1", CLI: "c1"}, "[app=a1,operator=o1,cli=c1]"},
+		{"operator only", models.PlatformEnrollmentCSRFingerprints{Operator: "o1"}, "[operator=o1]"},
+		{"all three", models.PlatformEnrollmentCSRFingerprints{App: "a1", SigningKey: "s1", Operator: "o1"}, "[app=a1,signing_key=s1,operator=o1]"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1251,13 +1230,6 @@ func TestHandleIssue_SigningFailureRollsLeaseBackToApproved(t *testing.T) {
 			kind:  commonv1.PlatformComponentKind_PLATFORM_COMPONENT_KIND_OPERATOR,
 			want:  "sign operator csr",
 		},
-		{
-			name:  "CLI CSR rejected by the CA",
-			setup: func(e *enrollTestEnv) { e.pki.signErrForLeaf[string(constants.LeafTypeCLI)] = errEnrollTestBoom },
-			req:   enrollTestOperatorRequest(models.PlatformEnrollmentStateIssuing),
-			kind:  commonv1.PlatformComponentKind_PLATFORM_COMPONENT_KIND_OPERATOR,
-			want:  "sign cli csr",
-		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1350,7 +1322,7 @@ func TestHandleIssue_CompletionConflictAndStoreFailure(t *testing.T) {
 // HandleIssue — operator components
 // ---------------------------------------------------------------------------
 
-func TestHandleIssue_OperatorSignsBothCSRsAndPersistsOwnedOperator(t *testing.T) {
+func TestHandleIssue_OperatorSignsOnlyTheOperatorCSRAndPersistsOwnedOperator(t *testing.T) {
 	env := newEnrollTestEnv(t)
 	env.seedRequest(t, enrollTestOperatorRequest(models.PlatformEnrollmentStateIssuing))
 
@@ -1358,8 +1330,8 @@ func TestHandleIssue_OperatorSignsBothCSRsAndPersistsOwnedOperator(t *testing.T)
 		issuePayload(commonv1.PlatformComponentKind_PLATFORM_COMPONENT_KIND_OPERATOR)))
 
 	require.NoError(t, err)
-	require.Len(t, env.pki.signCalls, 2)
-	opSign, cliSign := env.pki.signCalls[0], env.pki.signCalls[1]
+	require.Len(t, env.pki.signCalls, 1, "operator enrollment must not sign a CLI leaf for the approving owner")
+	opSign := env.pki.signCalls[0]
 
 	assert.Equal(t, "operator-csr", opSign.CSR)
 	assert.Equal(t, string(constants.LeafTypeOperator), opSign.LeafType)
@@ -1368,17 +1340,9 @@ func TestHandleIssue_OperatorSignsBothCSRsAndPersistsOwnedOperator(t *testing.T)
 	assert.NotEmpty(t, opSign.SessionID)
 	assert.Empty(t, opSign.UserID, "the operator leaf is bound to the organization, not the user")
 
-	assert.Equal(t, "cli-csr", cliSign.CSR)
-	assert.Equal(t, string(constants.LeafTypeCLI), cliSign.LeafType)
-	assert.Equal(t, enrollTestOwnerID, cliSign.UserID, "the CLI leaf is bound to the approving owner")
-	assert.Empty(t, cliSign.OrganizationID)
-	assert.Empty(t, cliSign.OperatorID)
-	assert.NotEmpty(t, cliSign.SessionID)
-	assert.NotEqual(t, opSign.SessionID, cliSign.SessionID, "operator and CLI sessions must be distinct")
-
 	operatorID := opSign.OperatorID
-	cliFP := fingerprintFromPEM(env.pki.cliCert)
-	assert.Equal(t, "platform enrollment issue request_id=req-1 component=operator cert_fingerprint="+cliFP+" operator_id="+operatorID, summary)
+	opFP := fingerprintFromPEM(env.pki.operatorCert)
+	assert.Equal(t, "platform enrollment issue request_id=req-1 component=operator cert_fingerprint="+opFP+" operator_id="+operatorID, summary)
 
 	// Operator document is persisted user-owned, claimed, offline until its command subscription, remote, and not a slot.
 	opColl := marshaler.CollectionName(constants.CollectionOperators)
@@ -1398,29 +1362,28 @@ func TestHandleIssue_OperatorSignsBothCSRsAndPersistsOwnedOperator(t *testing.T)
 	assert.False(t, opDoc.IsSlot)
 	require.NotNil(t, opDoc.ClaimedAt)
 
-	// Completion metadata records the CLI certificate and generated identities.
+	// Completion metadata records the operator certificate and generated identities.
 	coll := platformEnrollmentCollection()
 	assert.Equal(t, models.PlatformEnrollmentStateCompleted, env.requestState(t))
-	assert.Equal(t, "1002", env.store.field(t, coll, enrollTestRequest, "certificate_serial"))
-	assert.Equal(t, cliFP, env.store.field(t, coll, enrollTestRequest, "certificate_fingerprint"))
+	assert.Equal(t, "1001", env.store.field(t, coll, enrollTestRequest, "certificate_serial"))
+	assert.Equal(t, opFP, env.store.field(t, coll, enrollTestRequest, "certificate_fingerprint"))
 	assert.Equal(t, operatorID, env.store.field(t, coll, enrollTestRequest, "operator_id"))
 	assert.Equal(t, opSign.SessionID, env.store.field(t, coll, enrollTestRequest, "operator_session_id"))
-	assert.Equal(t, cliSign.SessionID, env.store.field(t, coll, enrollTestRequest, "cli_session_id"))
+	_, hasCLISession := env.store.docs[coll][enrollTestRequest].Data["cli_session_id"]
+	assert.False(t, hasCLISession, "operator enrollment must not mint a CLI session")
 
 	req, err := loadPlatformEnrollmentRequest(t.Context(), env.handler.deps, enrollTestRequest)
 	require.NoError(t, err)
+	assert.Empty(t, req.CLISessionID)
 	require.NotNil(t, req.Issued)
 	require.NotNil(t, req.Issued.Operator)
 	creds := req.Issued.Operator
 	assert.Equal(t, env.pki.operatorCert, creds.OperatorCert)
-	assert.Equal(t, env.pki.cliCert, creds.CLICert)
 	assert.Equal(t, "operator-chain", creds.OperatorCertChain)
-	assert.Equal(t, "cli-chain", creds.CLICertChain)
 	assert.Equal(t, "trust-bundle-pem", creds.HubTrustBundle)
 	assert.Equal(t, constants.PostureConsensus, creds.Posture)
 	assert.Equal(t, operatorID, creds.OperatorID)
 	assert.Equal(t, opSign.SessionID, creds.OperatorSessionID)
-	assert.Equal(t, cliSign.SessionID, creds.CLISessionID)
 	assert.Nil(t, req.Issued.App)
 }
 
@@ -1964,9 +1927,8 @@ func createSessionPayload() *commonv1.PlatformEnrollmentGovernancePayload {
 		ActorUserId:            enrollTestOwnerID,
 		OperatorId:             "op-1",
 		OperatorSessionId:      "op-session-1",
-		CliSessionId:           "cli-session-1",
-		CertificateFingerprint: "fp-cli",
-		CertificateSerial:      "1002",
+		CertificateFingerprint: "fp-op",
+		CertificateSerial:      "1001",
 	}
 }
 
@@ -1977,9 +1939,8 @@ func committedOperatorIssuance(state models.PlatformEnrollmentState) models.Plat
 	req.ApprovedByUserID = enrollTestOwnerID
 	req.OperatorID = "op-1"
 	req.OperatorSessionID = "op-session-1"
-	req.CLISessionID = "cli-session-1"
-	req.CertificateFingerprint = "fp-cli"
-	req.CertificateSerial = "1002"
+	req.CertificateFingerprint = "fp-op"
+	req.CertificateSerial = "1001"
 	return req
 }
 
@@ -2019,8 +1980,6 @@ func TestHandleCreateSession_RequiresTheCommittedIssuance(t *testing.T) {
 			func(p *commonv1.PlatformEnrollmentGovernancePayload) { p.OperatorId = "op-forged" }, constants.ErrPlatformEnrollmentIssuanceMismatch},
 		{"different operator session", seedOperatorIssuance(models.PlatformEnrollmentStateCompleted),
 			func(p *commonv1.PlatformEnrollmentGovernancePayload) { p.OperatorSessionId = "op-session-forged" }, constants.ErrPlatformEnrollmentIssuanceMismatch},
-		{"different cli session", seedOperatorIssuance(models.PlatformEnrollmentStateCompleted),
-			func(p *commonv1.PlatformEnrollmentGovernancePayload) { p.CliSessionId = "cli-session-forged" }, constants.ErrPlatformEnrollmentIssuanceMismatch},
 		{"different certificate serial", seedOperatorIssuance(models.PlatformEnrollmentStateCompleted),
 			func(p *commonv1.PlatformEnrollmentGovernancePayload) { p.CertificateSerial = "9999" }, constants.ErrPlatformEnrollmentIssuanceMismatch},
 		{"different certificate fingerprint", seedOperatorIssuance(models.PlatformEnrollmentStateCompleted),
@@ -2039,24 +1998,21 @@ func TestHandleCreateSession_RequiresTheCommittedIssuance(t *testing.T) {
 
 			require.ErrorIs(t, err, tt.wantErr)
 			assert.Empty(t, summary)
-			assert.Empty(t, env.cli.persisted)
 			assert.Empty(t, env.opSession.persisted)
 		})
 	}
 }
 
-func TestHandleCreateSession_PersistsBothSessionsBoundToTheApprovingOwner(t *testing.T) {
+func TestHandleCreateSession_PersistsOnlyTheOperatorSessionBoundToTheApprovingOwner(t *testing.T) {
 	env := newCreateSessionEnv(t)
 
 	summary, err := env.handler.HandleCreateSession(t.Context(), enrollTestMessage(t, constants.EventPlatformEnrollmentCreateSessionRequested, createSessionPayload()))
 
 	require.NoError(t, err)
-	assert.Equal(t, "platform enrollment create_session request_id=req-1 operator_id=op-1 operator_session=op-session-1 cli_session=cli-session-1 actor=user-owner", summary)
+	assert.Equal(t, "platform enrollment create_session request_id=req-1 operator_id=op-1 operator_session=op-session-1 actor=user-owner", summary)
 	bootstrap := string(constants.HeartbeatTypeBootstrap)
-	assert.Equal(t, []enrollTestCLISession{{
-		CLISessionID: "cli-session-1", OperatorSessionID: "op-session-1", UserID: enrollTestOwnerID,
-		CertFingerprint: "fp-cli", CertSerial: "1002", LoginMethod: bootstrap,
-	}}, env.cli.persisted)
+	_, cliSessionWritten := env.store.docs[marshaler.CollectionName(constants.CollectionCLISessions)]
+	assert.False(t, cliSessionWritten, "operator enrollment must not create a CLI session for the approving owner")
 	assert.Equal(t, []enrollTestOperatorSession{{
 		OperatorSessionID: "op-session-1", UserID: enrollTestOwnerID, OrgID: enrollTestOrgID,
 		OperatorID: "op-1", LoginMethod: bootstrap,
@@ -2066,31 +2022,17 @@ func TestHandleCreateSession_PersistsBothSessionsBoundToTheApprovingOwner(t *tes
 // A redeemed completed request re-submits CREATE_SESSION. It must not
 // reactivate a session that was deactivated or superseded since issuance.
 func TestHandleCreateSession_RetainsExistingSessionsInsteadOfOverwriting(t *testing.T) {
-	cliColl := marshaler.CollectionName(constants.CollectionCLISessions)
 	opColl := marshaler.CollectionName(constants.CollectionOperatorSessions)
 
-	t.Run("both sessions exist", func(t *testing.T) {
+	t.Run("operator session exists", func(t *testing.T) {
 		env := newCreateSessionEnv(t)
-		env.store.seed(t, cliColl, "cli-session-1", map[string]bool{"is_active": false})
 		env.store.seed(t, opColl, "op-session-1", map[string]bool{"is_active": false})
 
 		summary, err := env.handler.HandleCreateSession(t.Context(), enrollTestMessage(t, constants.EventPlatformEnrollmentCreateSessionRequested, createSessionPayload()))
 
 		require.NoError(t, err)
 		assert.Contains(t, summary, "create_session request_id=req-1")
-		assert.Empty(t, env.cli.persisted, "an existing CLI session must not be overwritten")
 		assert.Empty(t, env.opSession.persisted, "an existing operator session must not be overwritten")
-	})
-
-	t.Run("only the cli session exists", func(t *testing.T) {
-		env := newCreateSessionEnv(t)
-		env.store.seed(t, cliColl, "cli-session-1", map[string]bool{"is_active": false})
-
-		_, err := env.handler.HandleCreateSession(t.Context(), enrollTestMessage(t, constants.EventPlatformEnrollmentCreateSessionRequested, createSessionPayload()))
-
-		require.NoError(t, err)
-		assert.Empty(t, env.cli.persisted)
-		require.Len(t, env.opSession.persisted, 1, "the missing operator session is still created")
 	})
 
 	t.Run("existence check fails", func(t *testing.T) {
@@ -2112,7 +2054,6 @@ func TestHandleCreateSession_RejectsIncompletePayloadsBeforePersisting(t *testin
 		{"missing request id", func(p *commonv1.PlatformEnrollmentGovernancePayload) { p.RequestId = "" }, constants.ErrPlatformEnrollmentRequestIDRequired},
 		{"missing operator id", func(p *commonv1.PlatformEnrollmentGovernancePayload) { p.OperatorId = "" }, constants.ErrPlatformEnrollmentInvalidPayload},
 		{"missing operator session", func(p *commonv1.PlatformEnrollmentGovernancePayload) { p.OperatorSessionId = "" }, constants.ErrPlatformEnrollmentInvalidPayload},
-		{"missing cli session", func(p *commonv1.PlatformEnrollmentGovernancePayload) { p.CliSessionId = "" }, constants.ErrPlatformEnrollmentInvalidPayload},
 		{"missing actor", func(p *commonv1.PlatformEnrollmentGovernancePayload) { p.ActorUserId = "" }, constants.ErrPlatformEnrollmentInvalidDecision},
 	}
 	for _, tt := range tests {
@@ -2124,7 +2065,6 @@ func TestHandleCreateSession_RejectsIncompletePayloadsBeforePersisting(t *testin
 			_, err := env.handler.HandleCreateSession(t.Context(), enrollTestMessage(t, constants.EventPlatformEnrollmentCreateSessionRequested, p))
 
 			require.ErrorIs(t, err, tt.wantErr)
-			assert.Empty(t, env.cli.persisted)
 			assert.Empty(t, env.opSession.persisted)
 		})
 	}
@@ -2143,17 +2083,6 @@ func TestHandleCreateSession_PropagatesDependencyFailures(t *testing.T) {
 		_, err := env.handler.HandleCreateSession(t.Context(), msgFor(t))
 
 		require.ErrorIs(t, err, constants.ErrUserNotFound)
-		assert.Empty(t, env.cli.persisted)
-	})
-
-	t.Run("cli session persistence fails before the operator session is written", func(t *testing.T) {
-		env := newCreateSessionEnv(t)
-		env.cli.persistErr = errEnrollTestBoom
-
-		_, err := env.handler.HandleCreateSession(t.Context(), msgFor(t))
-
-		require.ErrorIs(t, err, errEnrollTestBoom)
-		assert.Contains(t, err.Error(), "persist cli session")
 		assert.Empty(t, env.opSession.persisted)
 	})
 
@@ -2208,18 +2137,27 @@ func completedAppRequest() models.PlatformEnrollmentRequest {
 func completedOperatorRequest(t *testing.T, env *enrollTestEnv) models.PlatformEnrollmentRequest {
 	t.Helper()
 	req := enrollTestOperatorRequest(models.PlatformEnrollmentStateCompleted)
-	req.CertificateSerial = "1002"
+	req.CertificateSerial = "1001"
 	req.OperatorID = "op-1"
 	req.OperatorSessionID = "op-session-1"
-	req.CLISessionID = "cli-session-1"
 	req.Issued = &models.PlatformEnrollmentCompleteResponse{
 		RequestID:     enrollTestRequest,
 		ComponentKind: models.PlatformComponentOperator,
 		Operator: &models.PlatformEnrollmentOperatorCredentials{
 			OperatorCert: env.pki.operatorCert,
-			CLICert:      env.pki.cliCert,
 		},
 	}
+	return req
+}
+
+// legacyOperatorRequest is an Operator request completed before Operator
+// enrollment stopped issuing a CLI identity: its recorded certificate serial
+// and CLI session belong to that CLI identity.
+func legacyOperatorRequest(t *testing.T, env *enrollTestEnv) models.PlatformEnrollmentRequest {
+	t.Helper()
+	req := completedOperatorRequest(t, env)
+	req.CertificateSerial = "1002"
+	req.CLISessionID = "cli-session-1"
 	return req
 }
 
@@ -2274,7 +2212,7 @@ func TestHandleRevoke_RequestWithoutCertificateSerialSkipsCARevocation(t *testin
 	assert.Equal(t, models.PlatformEnrollmentStateRevoked, env.requestState(t))
 }
 
-func TestHandleRevoke_OperatorRevokesBothCertsTerminatesOperatorAndDropsConnections(t *testing.T) {
+func TestHandleRevoke_OperatorRevokesItsCertTerminatesOperatorAndDropsConnections(t *testing.T) {
 	env := newEnrollTestEnv(t)
 	env.seedRequest(t, completedOperatorRequest(t, env))
 	seedEnrollOperator(t, env, "op-1", enrollTestOwnerID, "fp-host-a", constants.OperatorStatusActive, "op-session-1")
@@ -2285,13 +2223,11 @@ func TestHandleRevoke_OperatorRevokesBothCertsTerminatesOperatorAndDropsConnecti
 
 	require.NoError(t, err)
 	assert.Equal(t, "platform enrollment revoke request_id=req-1 component=operator", summary)
-	assert.Equal(t, []enrollTestRevocation{
-		{Serial: "1002", Reason: "key compromise"},
-		{Serial: "1001", Reason: "key compromise"},
-	}, env.pki.revocations, "both the recorded CLI serial and the operator certificate serial must be revoked")
-	assert.Equal(t, []string{"cli-session-1"}, env.cli.deactivated)
+	assert.Equal(t, []enrollTestRevocation{{Serial: "1001", Reason: "key compromise"}}, env.pki.revocations,
+		"the operator certificate is revoked once")
+	assert.Empty(t, env.cli.deactivated, "a request without a CLI session has none to deactivate")
 	assert.Equal(t, []string{"op-session-1"}, env.opSession.deactivated)
-	assert.Equal(t, []string{"spiffe://ztd.test/operator/op", "spiffe://ztd.test/cli/owner"}, env.conns.disconnected)
+	assert.Equal(t, []string{"spiffe://ztd.test/operator/op"}, env.conns.disconnected)
 
 	opColl := marshaler.CollectionName(constants.CollectionOperators)
 	assert.Equal(t, string(constants.OperatorStatusTerminated), env.store.field(t, opColl, "op-1", "status"))
@@ -2299,9 +2235,25 @@ func TestHandleRevoke_OperatorRevokesBothCertsTerminatesOperatorAndDropsConnecti
 	assert.Equal(t, models.PlatformEnrollmentStateRevoked, env.requestState(t))
 }
 
+func TestHandleRevoke_LegacyOperatorRequestAlsoRevokesItsCLIIdentity(t *testing.T) {
+	env := newEnrollTestEnv(t)
+	env.seedRequest(t, legacyOperatorRequest(t, env))
+	seedEnrollOperator(t, env, "op-1", enrollTestOwnerID, "fp-host-a", constants.OperatorStatusActive, "op-session-1")
+
+	_, err := env.handler.HandleRevoke(t.Context(), enrollTestMessage(t, constants.EventPlatformEnrollmentRevokeRequested, revokePayload()))
+
+	require.NoError(t, err)
+	assert.Equal(t, []enrollTestRevocation{
+		{Serial: "1002", Reason: "key compromise"},
+		{Serial: "1001", Reason: "key compromise"},
+	}, env.pki.revocations, "both the recorded CLI serial and the operator certificate serial must be revoked")
+	assert.Equal(t, []string{"cli-session-1"}, env.cli.deactivated)
+	assert.Equal(t, []string{"op-session-1"}, env.opSession.deactivated)
+}
+
 func TestHandleRevoke_OperatorToleratesSessionsThatAreAlreadyGone(t *testing.T) {
 	env := newEnrollTestEnv(t)
-	env.seedRequest(t, completedOperatorRequest(t, env))
+	env.seedRequest(t, legacyOperatorRequest(t, env))
 	seedEnrollOperator(t, env, "op-1", enrollTestOwnerID, "fp-host-a", constants.OperatorStatusActive, "op-session-1")
 	env.cli.deactivateErr = constants.ErrCLISessionAlreadyDeactivated
 	env.opSession.deactivateErr = constants.ErrGatewayOperatorSessionInvalid
@@ -2312,7 +2264,7 @@ func TestHandleRevoke_OperatorToleratesSessionsThatAreAlreadyGone(t *testing.T) 
 	assert.Equal(t, models.PlatformEnrollmentStateRevoked, env.requestState(t))
 
 	env2 := newEnrollTestEnv(t)
-	env2.seedRequest(t, completedOperatorRequest(t, env2))
+	env2.seedRequest(t, legacyOperatorRequest(t, env2))
 	seedEnrollOperator(t, env2, "op-1", enrollTestOwnerID, "fp-host-a", constants.OperatorStatusActive, "op-session-1")
 	env2.cli.deactivateErr = constants.ErrCLISessionNotFound
 	_, err = env2.handler.HandleRevoke(t.Context(), enrollTestMessage(t, constants.EventPlatformEnrollmentRevokeRequested, revokePayload()))
@@ -2390,16 +2342,6 @@ func TestHandleRevoke_RejectsInvalidRequests(t *testing.T) {
 			wantErr: constants.ErrPlatformEnrollmentInvalidPayload,
 		},
 		{
-			name: "cli certificate without a SPIFFE ID is rejected",
-			seed: func(t *testing.T, e *enrollTestEnv) {
-				t.Helper()
-				r := completedOperatorRequest(t, e)
-				r.Issued.Operator.CLICert = "garbage"
-				e.seedRequest(t, r)
-			},
-			wantErr: constants.ErrPlatformEnrollmentInvalidPayload,
-		},
-		{
 			name: "unknown component kind is rejected",
 			seed: func(t *testing.T, e *enrollTestEnv) {
 				t.Helper()
@@ -2472,8 +2414,8 @@ func TestHandleRevoke_PropagatesDependencyFailures(t *testing.T) {
 			wantIs: errEnrollTestBoom,
 		},
 		{
-			name: "operator certificate revocation fails",
-			seed: func(t *testing.T, e *enrollTestEnv) { t.Helper(); e.seedRequest(t, completedOperatorRequest(t, e)) },
+			name: "legacy operator certificate revocation fails",
+			seed: func(t *testing.T, e *enrollTestEnv) { t.Helper(); e.seedRequest(t, legacyOperatorRequest(t, e)) },
 			setup: func(e *enrollTestEnv) {
 				e.pki.revokeErrFor["1001"] = errEnrollTestBoom
 			},
@@ -2482,7 +2424,7 @@ func TestHandleRevoke_PropagatesDependencyFailures(t *testing.T) {
 		},
 		{
 			name: "CLI session deactivation fails",
-			seed: func(t *testing.T, e *enrollTestEnv) { t.Helper(); e.seedRequest(t, completedOperatorRequest(t, e)) },
+			seed: func(t *testing.T, e *enrollTestEnv) { t.Helper(); e.seedRequest(t, legacyOperatorRequest(t, e)) },
 			setup: func(e *enrollTestEnv) {
 				e.cli.deactivateErr = errEnrollTestBoom
 			},

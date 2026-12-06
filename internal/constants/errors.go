@@ -593,7 +593,6 @@ var (
 	ErrPlatformEnrollmentInvalidCSR           = errors.New("invalid platform enrollment CSR")
 	ErrPlatformEnrollmentUnsupportedKey       = errors.New("platform enrollment CSR must use an ML-DSA-65 key")
 	ErrPlatformEnrollmentSigningKeyInvalid    = errors.New("platform enrollment signing key must be a hex ML-DSA-65 public key")
-	ErrPlatformEnrollmentDuplicateKey         = errors.New("platform enrollment CSRs must use distinct keys")
 	ErrPlatformEnrollmentRequestIDRequired    = errors.New("platform enrollment request_id is required")
 	ErrPlatformEnrollmentTokenRequired        = errors.New("platform enrollment token is required")
 	ErrPlatformEnrollmentInvalidToken         = errors.New("invalid platform enrollment token")

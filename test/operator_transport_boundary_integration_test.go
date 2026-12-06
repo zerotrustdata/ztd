@@ -384,8 +384,6 @@ func TestOperatorTransportBoundary_HTTPEnrollmentRejectsOperators(t *testing.T) 
 
 	operatorCSR, _, err := serve.GenerateCSR("ztdo")
 	require.NoError(t, err)
-	cliCSR, _, err := serve.GenerateCSR("ztdo-cli")
-	require.NoError(t, err)
 	appCSR, _, err := serve.GenerateCSR("t8-control")
 	require.NoError(t, err)
 
@@ -394,7 +392,7 @@ func TestOperatorTransportBoundary_HTTPEnrollmentRejectsOperators(t *testing.T) 
 		InstanceID:        "t8-operator",
 		Hostname:          "t8-host",
 		SystemFingerprint: "t8-fingerprint",
-		Operator:          &models.PlatformOperatorCSRPayload{OperatorCSRPEM: operatorCSR, CLICSRPEM: cliCSR},
+		Operator:          &models.PlatformOperatorCSRPayload{OperatorCSRPEM: operatorCSR},
 	})
 	assert.True(t, operatorCode >= 400 && operatorCode < 500, "an Operator enrollment over HTTP must be refused, got %d", operatorCode)
 

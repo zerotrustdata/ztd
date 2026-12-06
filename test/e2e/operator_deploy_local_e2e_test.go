@@ -122,7 +122,7 @@ func TestOperatorDeploy_LocalLifecycle(t *testing.T) {
 				// created frame arrives, so either pre-decision phase is valid.
 				require.Contains(t, []models.OperatorDeploymentPhase{models.OperatorDeploymentPhaseRequesting, models.OperatorDeploymentPhasePendingApproval}, states[i].Phase)
 				require.NotEmpty(t, states[i].Fingerprints.Operator)
-				require.NotEmpty(t, states[i].Fingerprints.CLI)
+				require.NotEmpty(t, states[i].Fingerprints.AuditorKey)
 			}
 		}
 		return states

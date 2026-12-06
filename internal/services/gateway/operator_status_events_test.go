@@ -175,9 +175,9 @@ func assertOfflineAnnouncement(t *testing.T, ls *GatewayModeService, ownerID, op
 
 func TestOperatorStatusEvents_EnrollmentAnnouncesOfflineToOwner(t *testing.T) {
 	env := setupPlatformEnrollmentEnv(t, true)
-	operatorCSR, operatorKey, cliCSR, cliKey := generateOperatorCSRsAndKeys(t)
+	operatorCSR, operatorKey := generateOperatorCSRAndKey(t)
 	_, token, approved := createAndApproveRequest(t, env,
-		models.PlatformComponentOperator, "operator-1", "operator.local", "", operatorCSR, cliCSR)
+		models.PlatformComponentOperator, "operator-1", "operator.local", "", operatorCSR)
 	putWebSession(t, env.docStore, "web-owner", env.ownerID, time.Hour)
 	putWebSession(t, env.docStore, "web-owner-expired", env.ownerID, -time.Minute)
 	putWebSession(t, env.docStore, "web-other", statusEventOther, time.Hour)
@@ -185,7 +185,6 @@ func TestOperatorStatusEvents_EnrollmentAnnouncesOfflineToOwner(t *testing.T) {
 
 	resp, err := env.enrollSvc.Complete(context.Background(), token, models.PlatformEnrollmentProofs{
 		Operator: signCompletionTranscript(t, approved, operatorKey),
-		CLI:      signCompletionTranscript(t, approved, cliKey),
 	})
 	require.NoError(t, err)
 	require.NotNil(t, resp.Operator)
@@ -202,7 +201,7 @@ func TestOperatorStatusEvents_SlotClaimAnnouncesOfflineToOwner(t *testing.T) {
 	putWebSession(t, env.docStore, "web-owner-expired", env.ownerID, -time.Minute)
 	putWebSession(t, env.docStore, "web-other", statusEventOther, time.Hour)
 	require.Empty(t, webSessionEvents(t, env.svc, env.ownerID, "web-owner"))
-	operatorCSR, _, _, _ := generateOperatorCSRsAndKeys(t)
+	operatorCSR, _ := generateOperatorCSRAndKey(t)
 
 	resp, err := env.svc.reg.RegisterDeviceCSR(t.Context(), env.ownerID, owner.OrganizationID, models.OperatorRegistrationRequest{
 		SystemFingerprint: "slot-claim-fingerprint",

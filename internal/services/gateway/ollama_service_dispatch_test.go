@@ -41,7 +41,8 @@ func TestValidateWitnessDispatch(t *testing.T) {
 		generic bool
 	}{
 		{name: "data", op: operatorWith(constants.OperatorCapabilityData), generic: true},
-		{name: "inference", op: operatorWith(constants.OperatorCapabilityInference), generic: true},
+		{name: "inference", op: operatorWith(constants.OperatorCapabilityInference)},
+		{name: "inference with data", op: operatorWith(constants.OperatorCapabilityInference, constants.OperatorCapabilityData), generic: true},
 		{name: "observer", op: operatorWith(constants.OperatorCapabilityObserver)},
 		{name: "provenance", op: operatorWith(constants.OperatorCapabilityProvenance)},
 		{name: "provenance with data", op: operatorWith(constants.OperatorCapabilityProvenance, constants.OperatorCapabilityData), generic: true},

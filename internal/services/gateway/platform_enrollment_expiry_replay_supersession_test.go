@@ -258,7 +258,7 @@ func TestPlatformEnrollmentIssuingRollback_LeaseExpiresBeforeArtifactsCommitted(
 	csr, key := generateAppCSRAndKey(t)
 	_, token, approved := createAndApproveRequest(t, env,
 		models.PlatformComponentDashboard, "dashboard-rb-1", "dashboard.local",
-		csr, "", "")
+		csr, "")
 
 	// Manually acquire the issuance lease with an already-expired expiry,
 	// simulating a crash that left the request in the issuing state with
@@ -320,7 +320,7 @@ func TestPlatformEnrollmentIssuingRollback_ExpiredLeaseWithExpiredRequest(t *tes
 	csr, _ := generateAppCSRAndKey(t)
 	_, _, approved := createAndApproveRequest(t, env,
 		models.PlatformComponentDashboard, "dashboard-rb-2", "dashboard.local",
-		csr, "", "")
+		csr, "")
 
 	// Acquire the lease with an expired expiry AND backdate the request
 	// past its TTL.

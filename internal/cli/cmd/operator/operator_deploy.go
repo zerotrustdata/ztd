@@ -264,7 +264,7 @@ func stagedDecisionTargets(client authcmd.APIClient, ops []operatordeploy.Deploy
 	}
 	for _, target := range pending.Requests {
 		if want, ok := ids[target.RequestID]; ok {
-			if target.Fingerprints.Operator != want.Operator || target.Fingerprints.CLI != want.CLI {
+			if target.Fingerprints.Operator != want.Operator || target.Fingerprints.AuditorKey != want.AuditorKey {
 				return nil, fmt.Errorf("%w: enrollment request %s does not carry the keys the Operator generated; another process announced this launch ID", constants.ErrOperatorDeployFailed, target.RequestID)
 			}
 			targets[target.RequestID] = models.PlatformEnrollmentDecisionTarget{RequestID: target.RequestID, Fingerprints: target.Fingerprints}

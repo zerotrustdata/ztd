@@ -30,6 +30,10 @@ import (
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 )
 
+// inferenceSessionFlagUsage describes --inference-session on every command
+// that dispatches a run.
+const inferenceSessionFlagUsage = "Inference Operator session ID to dispatch models to (default: the one active Inference Operator that serves the campaign, embedded first; see ztd operator list)"
+
 // runStartFlowOptions describes one start of a campaign.
 type runStartFlowOptions struct {
 	CampaignID string
@@ -45,6 +49,8 @@ type runStartFlowOptions struct {
 	RequireProvenance  bool
 	NoAutoBind         bool
 	JSONOutput         bool
+	// InferenceSession is runExecuteOptions.InferenceSession.
+	InferenceSession string
 	// DataOperators names the run's harness roster: Operator IDs in roster
 	// order, or "all" for every active Data Operator. Empty selects the
 	// campaign's default (runStartFleet).
@@ -201,14 +207,14 @@ func runStartFlow(cmd *cobra.Command, deps nativeEvalDeps, opts runStartFlowOpti
 		if err != nil {
 			return nil, fmt.Errorf("evaluation: runs start: %w", err)
 		}
-		if governance, err = evalPreflightGatewayGovernance(cmd, gatewayDeps, gatewayCfg, gatewayAuth, spec, nil); err != nil {
+		if governance, err = evalPreflightGatewayGovernance(cmd, gatewayDeps, gatewayCfg, gatewayAuth, spec, nil, opts.InferenceSession); err != nil {
 			return nil, fmt.Errorf("evaluation: runs start: %w", err)
 		}
 		fleet, err := runStartFleet(opts.DataOperators, investigation, catalog)
 		if err != nil {
 			return nil, fmt.Errorf("evaluation: runs start: %w", err)
 		}
-		topology, err = resolveOperatorTopology(cmd, deps, fleet, evaluation.CampaignProviderClasses(spec))
+		topology, err = resolveOperatorTopology(cmd, deps, opts.InferenceSession, fleet, evaluation.CampaignProviderClasses(spec))
 		if err != nil {
 			return nil, fmt.Errorf("evaluation: runs start: %w", err)
 		}
@@ -309,6 +315,7 @@ func runStartFlow(cmd *cobra.Command, deps nativeEvalDeps, opts runStartFlowOpti
 		Daemon:               opts.Daemon,
 		NoAutoBind:           opts.NoAutoBind,
 		JSONOutput:           opts.JSONOutput,
+		InferenceSession:     opts.InferenceSession,
 		ProviderFailureLimit: opts.ProviderFailureLimit,
 		AssignmentTimeout:    opts.AssignmentTimeout,
 		Mission:              opts.Mission,
@@ -420,6 +427,7 @@ Examples:
 	cmd.Flags().BoolVar(&opts.RequireProvenance, "require-provenance", false, "Fail verification when model provenance attestation windows are missing")
 	cmd.Flags().BoolVar(&opts.RequireObservation, "require-observation", false, "Fail verification when provider-boundary observation windows are missing")
 	cmd.Flags().BoolVar(&opts.NoAutoBind, "no-auto-bind", false, "Do not bind unbound Data Operator roster members to the CLI session")
+	cmd.Flags().StringVar(&opts.InferenceSession, "inference-session", "", inferenceSessionFlagUsage)
 	cmd.Flags().StringSliceVar(&opts.DataOperators, "data-operators", nil, "Harness roster: Data Operator IDs in roster order, or 'all' for every active Data Operator (default: the campaign's pinned Data Operator, every active one when a scenario needs a fleet, else the default Data Operator)")
 	cmd.Flags().DurationVar(&opts.AssignmentTimeout, "assignment-timeout", 0, "Optional per-assignment wall-clock limit (0 adds no assignment deadline)")
 	return cmd
@@ -465,6 +473,7 @@ type runResumeJSON struct {
 
 func runsResumeCmd(deps nativeEvalDeps) *cobra.Command {
 	var limit uint32
+	var inferenceSession string
 	var noAutoBind, publish, daemon, verify bool
 	var assignmentTimeout time.Duration
 	cmd := &cobra.Command{
@@ -490,6 +499,7 @@ Verification runs after execution by default; use --verify=false to skip it.`,
 				Limit:             limit,
 				NoAutoBind:        noAutoBind,
 				JSONOutput:        jsonOutput,
+				InferenceSession:  inferenceSession,
 				AssignmentTimeout: assignmentTimeout,
 				ResultOutput: func(result *evalv1.EvaluationAssignmentResult) {
 					if jsonOutput && !daemon {
@@ -556,6 +566,7 @@ Verification runs after execution by default; use --verify=false to skip it.`,
 	cmd.Flags().BoolVar(&verify, "verify", true, "Verify the run after execution")
 	cmd.Flags().BoolVar(&publish, "publish", false, "Publish assignment lifecycle and terminal result projections to the public mirror")
 	cmd.Flags().BoolVar(&noAutoBind, "no-auto-bind", false, "Do not bind unbound Data Operator roster members to the CLI session")
+	cmd.Flags().StringVar(&inferenceSession, "inference-session", "", inferenceSessionFlagUsage)
 	cmd.Flags().DurationVar(&assignmentTimeout, "assignment-timeout", 0, "Optional per-assignment wall-clock limit (0 adds no assignment deadline)")
 	return cmd
 }

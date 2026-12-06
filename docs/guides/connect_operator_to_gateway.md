@@ -110,9 +110,9 @@ For a same-host deployment, give the Operator its own working directory so it do
 The first start of a new Operator runtime prints a recovery key once and waits for you to type it back. That key is the only offline copy of this Operator's master key. Lose it and the OS key store, and this Operator cannot be restored. `operator deploy` from a terminal on this machine shows the key before it starts a local worker. A remote deploy has no terminal on the far host, so pass `--accept-unrecoverable` or run `operator start` in a terminal on that host first. Install a saved key with `./ztd operator recover`. See [Recovery key](../architecture/encryption.md#recovery-key).
 
 The Operator executes:
-1. Generates Operator and CLI ML-DSA-65 keys, certificate signing requests (CSRs), and a request token in memory.
+1. Generates an Operator ML-DSA-65 key, its certificate signing request (CSR), and a request token in memory.
 2. Opens a websocket to `ws://<gateway-host>:8080/ws/operator/bootstrap` and sends the enrollment request.
-3. Prints the request ID and approval command (`Approve on the Gateway host with:` followed by `./ztd auth enroll approve <request-id>` on its own line), signs the completion transcript with both private keys as proof of possession, enters `pending_approval`, and holds the socket open.
+3. Prints the request ID and approval command (`Approve on the Gateway host with:` followed by `./ztd auth enroll approve <request-id>` on its own line), signs the completion transcript with the Operator private key as proof of possession, enters `pending_approval`, and holds the socket open.
 
 ### 4. Inspect and Approve the Request
 
@@ -122,7 +122,7 @@ From the enrolled owner CLI, with `GATEWAY_HOST` still set from step 2:
 ./ztd auth enroll pending --endpoint "$GATEWAY_HOST"
 ```
 
-Compare the hostname and the Operator and CLI key fingerprints with the values the Operator logs on submission (`operator_fingerprint` and `cli_fingerprint`). Then set the shell variable `REQUEST_ID` to the request ID the Operator printed in step 3, and approve:
+Compare the hostname and the Operator key fingerprint with the value the Operator logs on submission (`operator_fingerprint`). Then set the shell variable `REQUEST_ID` to the request ID the Operator printed in step 3, and approve:
 
 ```bash
 ./ztd auth enroll approve "$REQUEST_ID" --endpoint "$GATEWAY_HOST" --yes

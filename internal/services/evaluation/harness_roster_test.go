@@ -1032,7 +1032,7 @@ func TestGatewayDeployJoiner_ApproveDeployment(t *testing.T) {
 		}
 		err := joiner.ApproveDeployment(t.Context(), DeployEnrollmentTarget{
 			DeploymentID: "foreign-deploy",
-			Fingerprints: models.PlatformEnrollmentCSRFingerprints{Operator: "op", CLI: "cli"},
+			Fingerprints: models.PlatformEnrollmentCSRFingerprints{Operator: "op", AuditorKey: "auditor"},
 		})
 		require.ErrorIs(t, err, constants.ErrOperatorDeployFailed)
 		assert.False(t, called, "foreign deployment must never invoke the approver")
@@ -1051,7 +1051,7 @@ func TestGatewayDeployJoiner_ApproveDeployment(t *testing.T) {
 		}
 		require.NoError(t, joiner.WatchDeployment(t.Context(), "deploy-1"))
 		joiner.watches["deploy-1"].SetRequest("req-1")
-		wantFps := models.PlatformEnrollmentCSRFingerprints{Operator: "sha256:op", CLI: "sha256:cli"}
+		wantFps := models.PlatformEnrollmentCSRFingerprints{Operator: "sha256:op", AuditorKey: "sha256:auditor"}
 		require.NoError(t, joiner.ApproveDeployment(t.Context(), DeployEnrollmentTarget{
 			DeploymentID: "deploy-1",
 			Fingerprints: wantFps,

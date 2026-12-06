@@ -62,29 +62,6 @@ func TestValidatePlatformEnrollmentRequestComputesTypedFingerprints(t *testing.T
 	require.NoError(t, err)
 	assert.Len(t, fingerprints.App, sha256.Size*2)
 	assert.Empty(t, fingerprints.Operator)
-	assert.Empty(t, fingerprints.CLI)
-}
-
-func TestValidatePlatformEnrollmentRequestRejectsDuplicateOperatorKeys(t *testing.T) {
-	csr, _ := newPlatformEnrollmentCSR(t)
-	actuatorPubHex, auditorPubHex, auditorKeyID := newPlatformEnrollmentTestOperatorKeys(t)
-	request := models.PlatformEnrollmentCreateRequest{
-		TokenHash:         models.PlatformEnrollmentTokenHash("validation-token"),
-		ComponentKind:     models.PlatformComponentOperator,
-		InstanceID:        "operator-1",
-		Hostname:          "operator.local",
-		SystemFingerprint: "fingerprint",
-		Operator: &models.PlatformOperatorCSRPayload{
-			OperatorCSRPEM:    csr,
-			CLICSRPEM:         csr,
-			ActuatorPublicKey: actuatorPubHex,
-			AuditorPublicKey:  auditorPubHex,
-			AuditorKeyID:      auditorKeyID,
-		},
-	}
-
-	_, err := validatePlatformEnrollmentRequest(request)
-	assert.ErrorIs(t, err, constants.ErrPlatformEnrollmentDuplicateKey)
 }
 
 func TestValidatePlatformEnrollmentRequestRejectsInvalidSigningKeys(t *testing.T) {
@@ -116,9 +93,9 @@ func TestValidatePlatformEnrollmentRequestRejectsReservedAppNames(t *testing.T) 
 	}
 }
 
-func TestVerifyPlatformEnrollmentProofsRequiresEverySubmittedKey(t *testing.T) {
+func TestVerifyPlatformEnrollmentProofsRequiresTheOperatorKey(t *testing.T) {
 	operatorCSR, operatorKey := newPlatformEnrollmentCSR(t)
-	cliCSR, cliKey := newPlatformEnrollmentCSR(t)
+	_, otherKey := newPlatformEnrollmentCSR(t)
 	actuatorPubHex, auditorPubHex, auditorKeyID := newPlatformEnrollmentTestOperatorKeys(t)
 	request := &models.PlatformEnrollmentRequest{
 		ID:            "request-id",
@@ -127,7 +104,6 @@ func TestVerifyPlatformEnrollmentProofsRequiresEverySubmittedKey(t *testing.T) {
 		InstanceID:    "operator-1",
 		Operator: &models.PlatformOperatorCSRPayload{
 			OperatorCSRPEM:    operatorCSR,
-			CLICSRPEM:         cliCSR,
 			ActuatorPublicKey: actuatorPubHex,
 			AuditorPublicKey:  auditorPubHex,
 			AuditorKeyID:      auditorKeyID,
@@ -151,19 +127,21 @@ func TestVerifyPlatformEnrollmentProofsRequiresEverySubmittedKey(t *testing.T) {
 	digest := sha256.Sum256(transcript)
 	operatorSignature, err := pqcrypto.Sign(operatorKey, digest[:])
 	require.NoError(t, err)
-	cliSignature, err := pqcrypto.Sign(cliKey, digest[:])
-	require.NoError(t, err)
-
-	err = verifyPlatformEnrollmentProofs(request, models.PlatformEnrollmentProofs{
-		Operator: base64.RawURLEncoding.EncodeToString(operatorSignature),
-		CLI:      base64.RawURLEncoding.EncodeToString(cliSignature),
-	})
+	otherSignature, err := pqcrypto.Sign(otherKey, digest[:])
 	require.NoError(t, err)
 
 	err = verifyPlatformEnrollmentProofs(request, models.PlatformEnrollmentProofs{
 		Operator: base64.RawURLEncoding.EncodeToString(operatorSignature),
 	})
+	require.NoError(t, err)
+
+	err = verifyPlatformEnrollmentProofs(request, models.PlatformEnrollmentProofs{})
 	assert.ErrorIs(t, err, constants.ErrPlatformEnrollmentProofRequired)
+
+	err = verifyPlatformEnrollmentProofs(request, models.PlatformEnrollmentProofs{
+		Operator: base64.RawURLEncoding.EncodeToString(otherSignature),
+	})
+	assert.ErrorIs(t, err, constants.ErrPlatformEnrollmentProofInvalid)
 }
 
 func TestPlatformEnrollmentCompletionTranscriptIsDeterministicAndBound(t *testing.T) {

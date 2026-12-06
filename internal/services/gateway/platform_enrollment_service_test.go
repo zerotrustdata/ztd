@@ -149,13 +149,11 @@ func generateAppCSRAndKey(t *testing.T) (string, *mldsa.PrivateKey) {
 	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der})), key
 }
 
-// generateOperatorCSRsAndKeys generates two independent ML-DSA-65 CSRs and keys
-// for the operator component (operator + CLI).
-func generateOperatorCSRsAndKeys(t *testing.T) (operatorCSR string, operatorKey *mldsa.PrivateKey, cliCSR string, cliKey *mldsa.PrivateKey) {
+// generateOperatorCSRAndKey generates the ML-DSA-65 CSR and key for the
+// operator component. Operator enrollment carries no CLI identity.
+func generateOperatorCSRAndKey(t *testing.T) (operatorCSR string, operatorKey *mldsa.PrivateKey) {
 	t.Helper()
-	operatorCSR, operatorKey = generateAppCSRAndKey(t)
-	cliCSR, cliKey = generateAppCSRAndKey(t)
-	return
+	return generateAppCSRAndKey(t)
 }
 
 // signCompletionTranscript signs the deterministic completion transcript
@@ -175,15 +173,15 @@ func signCompletionTranscript(t *testing.T, req *models.PlatformEnrollmentReques
 // request, approves it as the owner, and returns the request ID, token, and
 // the stored request (reloaded after approval). The caller provides the CSR
 // material and component kind.
-func createAndApproveRequest(t *testing.T, env *platformEnrollmentTestEnv, kind models.PlatformComponentKind, instanceID, hostname string, appCSR string, operatorCSR, cliCSR string) (string, string, *models.PlatformEnrollmentRequest) {
+func createAndApproveRequest(t *testing.T, env *platformEnrollmentTestEnv, kind models.PlatformComponentKind, instanceID, hostname string, appCSR string, operatorCSR string) (string, string, *models.PlatformEnrollmentRequest) {
 	t.Helper()
-	return createAndApproveRequestWithFingerprint(t, env, kind, instanceID, hostname, appCSR, operatorCSR, cliCSR, "test-fingerprint")
+	return createAndApproveRequestWithFingerprint(t, env, kind, instanceID, hostname, appCSR, operatorCSR, "test-fingerprint")
 }
 
 // createAndApproveRequestWithFingerprint is createAndApproveRequest with an
 // explicit operator system fingerprint, for tests that need two enrollments to
 // share or differ in Operator identity.
-func createAndApproveRequestWithFingerprint(t *testing.T, env *platformEnrollmentTestEnv, kind models.PlatformComponentKind, instanceID, hostname string, appCSR string, operatorCSR, cliCSR, fingerprint string) (string, string, *models.PlatformEnrollmentRequest) {
+func createAndApproveRequestWithFingerprint(t *testing.T, env *platformEnrollmentTestEnv, kind models.PlatformComponentKind, instanceID, hostname string, appCSR string, operatorCSR, fingerprint string) (string, string, *models.PlatformEnrollmentRequest) {
 	t.Helper()
 
 	req := models.PlatformEnrollmentCreateRequest{
@@ -205,7 +203,6 @@ func createAndApproveRequestWithFingerprint(t *testing.T, env *platformEnrollmen
 		}
 		req.Operator = &models.PlatformOperatorCSRPayload{
 			OperatorCSRPEM:    operatorCSR,
-			CLICSRPEM:         cliCSR,
 			ActuatorPublicKey: actuatorKey,
 			AuditorPublicKey:  testAuditorPublicKeyHex,
 			AuditorKeyID:      testAuditorKeyID,
@@ -437,7 +434,7 @@ func TestPlatformEnrollmentService_DashboardIssuanceProducesDualSANAndOwnershipP
 	csr, key := generateAppCSRAndKey(t)
 	requestID, token, approved := createAndApproveRequest(t, env,
 		models.PlatformComponentDashboard, "dashboard-1", "dashboard.local",
-		csr, "", "")
+		csr, "")
 
 	// Complete: sign the transcript and call Complete.
 	proof := models.PlatformEnrollmentProofs{
@@ -485,7 +482,7 @@ func TestPlatformEnrollmentService_RevokeAppDisablesPolicyAndCertificate(t *test
 	env := setupPlatformEnrollmentEnv(t, true)
 	csr, key := generateAppCSRAndKey(t)
 	requestID, token, approved := createAndApproveRequest(t, env,
-		models.PlatformComponentDashboard, "dashboard-revoke", "dashboard.local", csr, "", "")
+		models.PlatformComponentDashboard, "dashboard-revoke", "dashboard.local", csr, "")
 	resp, err := env.enrollSvc.Complete(context.Background(), token, models.PlatformEnrollmentProofs{
 		App: signCompletionTranscript(t, approved, key),
 	})
@@ -520,50 +517,37 @@ func TestPlatformEnrollmentService_RevokeAppDisablesPolicyAndCertificate(t *test
 	assert.Equal(t, 0, env.svc.pubsub.ChannelSubscriberCount("app-revocation-test"))
 }
 
-func TestPlatformEnrollmentService_RevokeOperatorDisablesBothCertificatesAndSessions(t *testing.T) {
+func TestPlatformEnrollmentService_RevokeOperatorDisablesItsCertificateAndSession(t *testing.T) {
 	env := setupPlatformEnrollmentEnv(t, true)
-	operatorCSR, operatorKey, cliCSR, cliKey := generateOperatorCSRsAndKeys(t)
+	operatorCSR, operatorKey := generateOperatorCSRAndKey(t)
 	requestID, token, approved := createAndApproveRequest(t, env,
-		models.PlatformComponentOperator, "operator-revoke", "operator.local", "", operatorCSR, cliCSR)
+		models.PlatformComponentOperator, "operator-revoke", "operator.local", "", operatorCSR)
 	resp, err := env.enrollSvc.Complete(context.Background(), token, models.PlatformEnrollmentProofs{
 		Operator: signCompletionTranscript(t, approved, operatorKey),
-		CLI:      signCompletionTranscript(t, approved, cliKey),
 	})
 	require.NoError(t, err)
 
 	operatorSub := &wsSubscriber{buf: newDropOldestBuf(1), done: make(chan struct{}), identitySPIFFEID: extractURISANsFromCert(t, resp.Operator.OperatorCert)[0]}
-	cliSub := &wsSubscriber{buf: newDropOldestBuf(1), done: make(chan struct{}), identitySPIFFEID: extractURISANsFromCert(t, resp.Operator.CLICert)[0]}
 	env.svc.pubsub.mu.Lock()
 	env.svc.pubsub.connections[operatorSub] = struct{}{}
-	env.svc.pubsub.connections[cliSub] = struct{}{}
 	env.svc.pubsub.mu.Unlock()
 	env.svc.pubsub.subscribe("operator-revocation-test", operatorSub)
-	env.svc.pubsub.subscribe("cli-revocation-test", cliSub)
 
 	_, err = env.enrollSvc.Revoke(context.Background(), env.ownerID, models.PlatformEnrollmentRevokeRequest{RequestID: requestID})
 	require.NoError(t, err)
 	assert.True(t, operatorSub.isDone())
-	assert.True(t, cliSub.isDone())
 
-	for _, certPEM := range []string{resp.Operator.OperatorCert, resp.Operator.CLICert} {
-		block, _ := pem.Decode([]byte(certPEM))
-		require.NotNil(t, block)
-		cert, parseErr := x509.ParseCertificate(block.Bytes)
-		require.NoError(t, parseErr)
-		require.ErrorIs(t, env.pki.VerifyCertificate(t.Context(), cert), constants.ErrPKICertificateRevoked)
-	}
+	block, _ := pem.Decode([]byte(resp.Operator.OperatorCert))
+	require.NotNil(t, block)
+	cert, err := x509.ParseCertificate(block.Bytes)
+	require.NoError(t, err)
+	require.ErrorIs(t, env.pki.VerifyCertificate(t.Context(), cert), constants.ErrPKICertificateRevoked)
 	opDoc, err := env.docStore.DocGet(t.Context(), marshaler.CollectionName(constants.CollectionOperators), resp.Operator.OperatorID)
 	require.NoError(t, err)
 	require.NotNil(t, opDoc)
 	op, err := models.OperatorDocumentFromStore(opDoc)
 	require.NoError(t, err)
 	assert.Equal(t, string(constants.OperatorStatusTerminated), op.Status)
-
-	cliDoc, err := env.docStore.DocGet(t.Context(), marshaler.CollectionName(constants.CollectionCLISessions), resp.Operator.CLISessionID)
-	require.NoError(t, err)
-	var cli models.CLISession
-	require.NoError(t, cliDoc.DecodeData(&cli))
-	assert.False(t, cli.IsActive)
 
 	opSessionDoc, err := env.docStore.DocGet(t.Context(), marshaler.CollectionName(constants.CollectionOperatorSessions), resp.Operator.OperatorSessionID)
 	require.NoError(t, err)
@@ -572,66 +556,33 @@ func TestPlatformEnrollmentService_RevokeOperatorDisablesBothCertificatesAndSess
 	assert.False(t, opSession.IsActive)
 }
 
-func TestPlatformEnrollmentService_RevokeOperatorSucceedsWhenCLISessionMissing(t *testing.T) {
-	env := setupPlatformEnrollmentEnv(t, true)
-	operatorCSR, operatorKey, cliCSR, cliKey := generateOperatorCSRsAndKeys(t)
-	requestID, token, approved := createAndApproveRequest(t, env,
-		models.PlatformComponentOperator, "operator-revoke-missing-cli", "operator.local", "", operatorCSR, cliCSR)
-	resp, err := env.enrollSvc.Complete(context.Background(), token, models.PlatformEnrollmentProofs{
-		Operator: signCompletionTranscript(t, approved, operatorKey),
-		CLI:      signCompletionTranscript(t, approved, cliKey),
-	})
-	require.NoError(t, err)
-
-	require.NoError(t, env.docStore.DocDelete(t.Context(),
-		marshaler.CollectionName(constants.CollectionCLISessions), resp.Operator.CLISessionID))
-
-	revoked, err := env.enrollSvc.Revoke(context.Background(), env.ownerID, models.PlatformEnrollmentRevokeRequest{
-		RequestID: requestID,
-		Reason:    "retired",
-	})
-	require.NoError(t, err)
-	assert.Equal(t, models.PlatformEnrollmentStateRevoked, revoked.State)
-
-	block, _ := pem.Decode([]byte(resp.Operator.OperatorCert))
-	require.NotNil(t, block)
-	cert, err := x509.ParseCertificate(block.Bytes)
-	require.NoError(t, err)
-	assert.ErrorIs(t, env.pki.VerifyCertificate(t.Context(), cert), constants.ErrPKICertificateRevoked)
-}
-
 // ============================================================================
 // Operator issuance tests
 // ============================================================================
 
-// TestPlatformEnrollmentService_OperatorIssuanceSignsBothCSRsAndPersistsOperator
-// proves that operator enrollment signs both the operator and CLI CSRs,
-// persists the operator document stamped with the approving owner's user_id,
-// and creates CLI and operator sessions bound to that same user_id. The
-// approving owner is the actor recorded on the enrollment request; that
-// user_id propagates to the operator document and both session documents so
-// the owner can discover and manage the platform-enrolled operator through
-// ListUserOperators.
-func TestPlatformEnrollmentService_OperatorIssuanceSignsBothCSRsAndPersistsOperator(t *testing.T) {
+// TestPlatformEnrollmentService_OperatorIssuanceSignsTheOperatorCSRAndPersistsOperator
+// proves that operator enrollment signs only the operator CSR, persists the
+// operator document stamped with the approving owner's user_id, and creates
+// an operator session bound to that same user_id. No CLI identity or CLI
+// session is minted under the approving owner. The owner can discover and
+// manage the platform-enrolled operator through ListUserOperators.
+func TestPlatformEnrollmentService_OperatorIssuanceSignsTheOperatorCSRAndPersistsOperator(t *testing.T) {
 	env := setupPlatformEnrollmentEnv(t, true)
 
-	operatorCSR, operatorKey, cliCSR, cliKey := generateOperatorCSRsAndKeys(t)
+	operatorCSR, operatorKey := generateOperatorCSRAndKey(t)
 	requestID, token, approved := createAndApproveRequest(t, env,
 		models.PlatformComponentOperator, "operator-1", "operator.local",
-		"", operatorCSR, cliCSR)
+		"", operatorCSR)
 
 	proof := models.PlatformEnrollmentProofs{
 		Operator: signCompletionTranscript(t, approved, operatorKey),
-		CLI:      signCompletionTranscript(t, approved, cliKey),
 	}
 	resp, err := env.enrollSvc.Complete(context.Background(), token, proof)
 	require.NoError(t, err)
 	require.NotNil(t, resp.Operator)
 	assert.NotEmpty(t, resp.Operator.OperatorCert)
-	assert.NotEmpty(t, resp.Operator.CLICert)
 	assert.NotEmpty(t, resp.Operator.OperatorID)
 	assert.NotEmpty(t, resp.Operator.OperatorSessionID)
-	assert.NotEmpty(t, resp.Operator.CLISessionID)
 	assert.NotEmpty(t, resp.Operator.HubTrustBundle)
 
 	// Verify the operator document was persisted with the approving
@@ -658,14 +609,6 @@ func TestPlatformEnrollmentService_OperatorIssuanceSignsBothCSRsAndPersistsOpera
 	assert.Equal(t, testAuditorKeyID, op.GetAuditorKeyId())
 	assert.True(t, op.Claimed)
 
-	// Verify the CLI session is bound to the approving owner's user_id.
-	cliDoc, err := env.docStore.DocGet(t.Context(), marshaler.CollectionName(constants.CollectionCLISessions), resp.Operator.CLISessionID)
-	require.NoError(t, err)
-	require.NotNil(t, cliDoc)
-	var cliSession models.CLISession
-	require.NoError(t, cliDoc.DecodeData(&cliSession))
-	assert.Equal(t, env.ownerID, cliSession.UserID, "CLI session must carry the approving owner's user_id")
-
 	// Verify the operator session is bound to the approving owner's user_id.
 	opSessDoc, err := env.docStore.DocGet(t.Context(), marshaler.CollectionName(constants.CollectionOperatorSessions), resp.Operator.OperatorSessionID)
 	require.NoError(t, err)
@@ -681,7 +624,7 @@ func TestPlatformEnrollmentService_OperatorIssuanceSignsBothCSRsAndPersistsOpera
 	assert.Equal(t, env.ownerID, stored.ApprovedByUserID)
 	assert.NotEmpty(t, stored.OperatorID)
 	assert.NotEmpty(t, stored.OperatorSessionID)
-	assert.NotEmpty(t, stored.CLISessionID)
+	assert.Empty(t, stored.CLISessionID, "Operator enrollment must not mint a CLI session under the approving owner")
 }
 
 func TestPlatformEnrollmentService_OperatorIssuanceRejectsMissingOrganization(t *testing.T) {
@@ -692,13 +635,12 @@ func TestPlatformEnrollmentService_OperatorIssuanceRejectsMissingOrganization(t 
 	require.NotEmpty(t, owner.OrganizationID)
 	require.NoError(t, env.docStore.DocDelete(t.Context(), marshaler.CollectionName(constants.CollectionOrganizations), owner.OrganizationID))
 
-	operatorCSR, operatorKey, cliCSR, cliKey := generateOperatorCSRsAndKeys(t)
+	operatorCSR, operatorKey := generateOperatorCSRAndKey(t)
 	requestID, token, approved := createAndApproveRequest(t, env,
 		models.PlatformComponentOperator, "operator-missing-organization", "operator.local",
-		"", operatorCSR, cliCSR)
+		"", operatorCSR)
 	_, err = env.enrollSvc.Complete(context.Background(), token, models.PlatformEnrollmentProofs{
 		Operator: signCompletionTranscript(t, approved, operatorKey),
-		CLI:      signCompletionTranscript(t, approved, cliKey),
 	})
 	require.ErrorIs(t, err, constants.ErrOrganizationNotFound)
 	stored := loadStoredRequest(t, env, requestID)
@@ -715,14 +657,13 @@ func TestPlatformEnrollmentService_OperatorIssuanceRejectsMissingOrganization(t 
 func TestPlatformEnrollmentService_OperatorIssuanceIsDiscoverableViaListUserOperators(t *testing.T) {
 	env := setupPlatformEnrollmentEnv(t, true)
 
-	operatorCSR, operatorKey, cliCSR, cliKey := generateOperatorCSRsAndKeys(t)
+	operatorCSR, operatorKey := generateOperatorCSRAndKey(t)
 	_, token, approved := createAndApproveRequest(t, env,
 		models.PlatformComponentOperator, "operator-1", "operator.local",
-		"", operatorCSR, cliCSR)
+		"", operatorCSR)
 
 	proof := models.PlatformEnrollmentProofs{
 		Operator: signCompletionTranscript(t, approved, operatorKey),
-		CLI:      signCompletionTranscript(t, approved, cliKey),
 	}
 	resp, err := env.enrollSvc.Complete(context.Background(), token, proof)
 	require.NoError(t, err)
@@ -754,13 +695,12 @@ func TestPlatformEnrollmentService_OperatorIssuanceIsDiscoverableViaListUserOper
 // operator and operator session IDs.
 func enrollOperatorWithFingerprint(t *testing.T, env *platformEnrollmentTestEnv, instanceID, fingerprint string) (string, string) {
 	t.Helper()
-	operatorCSR, operatorKey, cliCSR, cliKey := generateOperatorCSRsAndKeys(t)
+	operatorCSR, operatorKey := generateOperatorCSRAndKey(t)
 	_, token, approved := createAndApproveRequestWithFingerprint(t, env,
 		models.PlatformComponentOperator, instanceID, "operator.local",
-		"", operatorCSR, cliCSR, fingerprint)
+		"", operatorCSR, fingerprint)
 	resp, err := env.enrollSvc.Complete(context.Background(), token, models.PlatformEnrollmentProofs{
 		Operator: signCompletionTranscript(t, approved, operatorKey),
-		CLI:      signCompletionTranscript(t, approved, cliKey),
 	})
 	require.NoError(t, err)
 	require.NotNil(t, resp.Operator)
@@ -815,7 +755,7 @@ func TestPlatformEnrollmentService_ProofMismatchFails(t *testing.T) {
 	csr, _ := generateAppCSRAndKey(t)
 	_, token, _ := createAndApproveRequest(t, env,
 		models.PlatformComponentDashboard, "dashboard-1", "dashboard.local",
-		csr, "", "")
+		csr, "")
 
 	// Submit a garbage proof.
 	_, err := env.enrollSvc.Complete(context.Background(), token, models.PlatformEnrollmentProofs{
@@ -832,44 +772,39 @@ func TestPlatformEnrollmentService_MissingProofFails(t *testing.T) {
 	csr, _ := generateAppCSRAndKey(t)
 	_, token, _ := createAndApproveRequest(t, env,
 		models.PlatformComponentDashboard, "dashboard-1", "dashboard.local",
-		csr, "", "")
+		csr, "")
 
 	_, err := env.enrollSvc.Complete(context.Background(), token, models.PlatformEnrollmentProofs{})
 	assert.ErrorIs(t, err, constants.ErrPlatformEnrollmentProofRequired)
 }
 
-// TestPlatformEnrollmentService_OperatorMissingOneProofFails proves that
-// operator completion requires both operator and CLI proofs.
-func TestPlatformEnrollmentService_OperatorMissingOneProofFails(t *testing.T) {
+// TestPlatformEnrollmentService_OperatorMissingProofFails proves that
+// operator completion requires the operator proof.
+func TestPlatformEnrollmentService_OperatorMissingProofFails(t *testing.T) {
 	env := setupPlatformEnrollmentEnv(t, true)
 
-	operatorCSR, operatorKey, cliCSR, _ := generateOperatorCSRsAndKeys(t)
-	_, token, approved := createAndApproveRequest(t, env,
+	operatorCSR, _ := generateOperatorCSRAndKey(t)
+	_, token, _ := createAndApproveRequest(t, env,
 		models.PlatformComponentOperator, "operator-1", "operator.local",
-		"", operatorCSR, cliCSR)
+		"", operatorCSR)
 
-	// Only provide the operator proof, omit the CLI proof.
-	_, err := env.enrollSvc.Complete(context.Background(), token, models.PlatformEnrollmentProofs{
-		Operator: signCompletionTranscript(t, approved, operatorKey),
-	})
+	_, err := env.enrollSvc.Complete(context.Background(), token, models.PlatformEnrollmentProofs{})
 	assert.ErrorIs(t, err, constants.ErrPlatformEnrollmentProofRequired)
 }
 
-// TestPlatformEnrollmentService_SwappedProofsFails proves that signing the
-// transcript with the wrong key (operator key for CLI proof and vice versa)
-// is rejected.
-func TestPlatformEnrollmentService_SwappedProofsFails(t *testing.T) {
+// TestPlatformEnrollmentService_OperatorProofWithWrongKeyFails proves that an
+// operator proof signed by a key other than the operator CSR key is rejected.
+func TestPlatformEnrollmentService_OperatorProofWithWrongKeyFails(t *testing.T) {
 	env := setupPlatformEnrollmentEnv(t, true)
 
-	operatorCSR, operatorKey, cliCSR, cliKey := generateOperatorCSRsAndKeys(t)
+	operatorCSR, _ := generateOperatorCSRAndKey(t)
+	_, otherKey := generateOperatorCSRAndKey(t)
 	_, token, approved := createAndApproveRequest(t, env,
 		models.PlatformComponentOperator, "operator-1", "operator.local",
-		"", operatorCSR, cliCSR)
+		"", operatorCSR)
 
-	// Swap: sign the operator proof with the CLI key and vice versa.
 	_, err := env.enrollSvc.Complete(context.Background(), token, models.PlatformEnrollmentProofs{
-		Operator: signCompletionTranscript(t, approved, cliKey),
-		CLI:      signCompletionTranscript(t, approved, operatorKey),
+		Operator: signCompletionTranscript(t, approved, otherKey),
 	})
 	assert.ErrorIs(t, err, constants.ErrPlatformEnrollmentProofInvalid)
 }
@@ -883,7 +818,7 @@ func TestPlatformEnrollmentService_TokenTheftWithoutKeysFails(t *testing.T) {
 	csr, _ := generateAppCSRAndKey(t)
 	_, token, _ := createAndApproveRequest(t, env,
 		models.PlatformComponentDashboard, "dashboard-1", "dashboard.local",
-		csr, "", "")
+		csr, "")
 
 	// Attacker has the token but generates their own key to sign the proof.
 	// The proof is signed with a different key than the CSR, so verification fails.
@@ -1007,7 +942,7 @@ func TestPlatformEnrollmentService_IdempotentCompletedResponse(t *testing.T) {
 	csr, key := generateAppCSRAndKey(t)
 	_, token, approved := createAndApproveRequest(t, env,
 		models.PlatformComponentDashboard, "dashboard-1", "dashboard.local",
-		csr, "", "")
+		csr, "")
 
 	proof := models.PlatformEnrollmentProofs{
 		App: signCompletionTranscript(t, approved, key),
@@ -1061,7 +996,7 @@ func TestPlatformEnrollmentService_DeduplicatesLiveRequest(t *testing.T) {
 func TestPlatformEnrollmentService_FullPlatformOperatorsAwaitApproval(t *testing.T) {
 	env := setupPlatformEnrollmentEnv(t, true)
 	for _, capability := range []string{"provenance", "observer", "inference", "data"} {
-		operatorCSR, _, cliCSR, _ := generateOperatorCSRsAndKeys(t)
+		operatorCSR, _ := generateOperatorCSRAndKey(t)
 		req := models.PlatformEnrollmentCreateRequest{
 			ComponentKind:     models.PlatformComponentOperator,
 			InstanceID:        "operator-" + capability,
@@ -1069,7 +1004,6 @@ func TestPlatformEnrollmentService_FullPlatformOperatorsAwaitApproval(t *testing
 			SystemFingerprint: "host-fingerprint",
 			Operator: &models.PlatformOperatorCSRPayload{
 				OperatorCSRPEM:    operatorCSR,
-				CLICSRPEM:         cliCSR,
 				ActuatorPublicKey: testActuatorPublicKeyHex,
 				AuditorPublicKey:  testAuditorPublicKeyHex,
 				AuditorKeyID:      testAuditorKeyID,
@@ -1094,7 +1028,7 @@ func TestPlatformEnrollmentService_FullPlatformOperatorsAwaitApproval(t *testing
 		})
 		require.NoError(t, err, "request %d is within the Operator quota", i)
 	}
-	operatorCSR, _, cliCSR, _ := generateOperatorCSRsAndKeys(t)
+	operatorCSR, _ := generateOperatorCSRAndKey(t)
 	_, err := createPlatformEnrollmentRequest(t, env.enrollSvc, context.Background(), models.PlatformEnrollmentCreateRequest{
 		ComponentKind:     models.PlatformComponentOperator,
 		InstanceID:        "operator-overflow",
@@ -1102,7 +1036,6 @@ func TestPlatformEnrollmentService_FullPlatformOperatorsAwaitApproval(t *testing
 		SystemFingerprint: "host-fingerprint",
 		Operator: &models.PlatformOperatorCSRPayload{
 			OperatorCSRPEM:    operatorCSR,
-			CLICSRPEM:         cliCSR,
 			ActuatorPublicKey: testActuatorPublicKeyHex,
 			AuditorPublicKey:  testAuditorPublicKeyHex,
 			AuditorKeyID:      testAuditorKeyID,
@@ -1217,7 +1150,7 @@ func TestPlatformEnrollmentService_ConcurrentComplete(t *testing.T) {
 	csr, key := generateAppCSRAndKey(t)
 	_, token, approved := createAndApproveRequest(t, env,
 		models.PlatformComponentDashboard, "dashboard-1", "dashboard.local",
-		csr, "", "")
+		csr, "")
 
 	proof := models.PlatformEnrollmentProofs{
 		App: signCompletionTranscript(t, approved, key),
@@ -1287,7 +1220,7 @@ func TestPlatformEnrollmentService_ExpiredLeaseRecovery(t *testing.T) {
 	csr, key := generateAppCSRAndKey(t)
 	_, token, approved := createAndApproveRequest(t, env,
 		models.PlatformComponentDashboard, "dashboard-1", "dashboard.local",
-		csr, "", "")
+		csr, "")
 
 	// Manually acquire the issuance lease with an already-expired expiry.
 	leaseExpiry := time.Now().UTC().Add(-time.Second)
@@ -1336,7 +1269,7 @@ func TestPlatformEnrollmentService_LiveLeaseReturnsRetryAfter(t *testing.T) {
 	csr, key := generateAppCSRAndKey(t)
 	_, token, approved := createAndApproveRequest(t, env,
 		models.PlatformComponentDashboard, "dashboard-1", "dashboard.local",
-		csr, "", "")
+		csr, "")
 
 	// Manually acquire the lease with a future expiry.
 	leaseExpiry := time.Now().UTC().Add(constants.PlatformEnrollmentIssuanceLeaseTTL)
@@ -1498,7 +1431,7 @@ func TestPlatformEnrollmentService_ListEnrolledReturnsCompletedAndRevoked(t *tes
 	require.NoError(t, err)
 
 	completedCSR, completedKey := generateAppCSRAndKey(t)
-	requestID, token, approved := createAndApproveRequest(t, env, models.PlatformComponentDashboard, "dashboard-completed", "dashboard-completed.local", completedCSR, "", "")
+	requestID, token, approved := createAndApproveRequest(t, env, models.PlatformComponentDashboard, "dashboard-completed", "dashboard-completed.local", completedCSR, "")
 	_, err = env.enrollSvc.Complete(context.Background(), token, models.PlatformEnrollmentProofs{App: signCompletionTranscript(t, approved, completedKey)})
 	require.NoError(t, err)
 
@@ -1585,7 +1518,7 @@ func TestPlatformEnrollmentService_CleanupPreservesCompletedRequests(t *testing.
 	csr, key := generateAppCSRAndKey(t)
 	requestID, token, approved := createAndApproveRequest(t, env,
 		models.PlatformComponentDashboard, "dashboard-1", "dashboard.local",
-		csr, "", "")
+		csr, "")
 
 	proof := models.PlatformEnrollmentProofs{
 		App: signCompletionTranscript(t, approved, key),
@@ -1788,37 +1721,15 @@ func TestPlatformEnrollmentService_AppWithOperatorPayloadFails(t *testing.T) {
 	env := setupPlatformEnrollmentEnv(t, true)
 
 	appCSR, _ := generateAppCSRAndKey(t)
-	opCSR, _, cliCSR, _ := generateOperatorCSRsAndKeys(t)
+	opCSR, _ := generateOperatorCSRAndKey(t)
 	_, err := createPlatformEnrollmentRequest(t, env.enrollSvc, context.Background(), models.PlatformEnrollmentCreateRequest{
 		ComponentKind: models.PlatformComponentDashboard,
 		InstanceID:    "dashboard-1",
 		Hostname:      "dashboard.local",
 		App:           &models.PlatformAppCSRPayload{CSRPEM: appCSR},
-		Operator:      &models.PlatformOperatorCSRPayload{OperatorCSRPEM: opCSR, CLICSRPEM: cliCSR, ActuatorPublicKey: testActuatorPublicKeyHex, AuditorPublicKey: testAuditorPublicKeyHex, AuditorKeyID: testAuditorKeyID},
+		Operator:      &models.PlatformOperatorCSRPayload{OperatorCSRPEM: opCSR, ActuatorPublicKey: testActuatorPublicKeyHex, AuditorPublicKey: testAuditorPublicKeyHex, AuditorKeyID: testAuditorKeyID},
 	}, "https://gateway.local/console")
 	assert.ErrorIs(t, err, constants.ErrPlatformEnrollmentInvalidPayload)
-}
-
-// TestPlatformEnrollmentService_DuplicateOperatorKeysFails proves that
-// operator and CLI CSRs using the same key are rejected.
-func TestPlatformEnrollmentService_DuplicateOperatorKeysFails(t *testing.T) {
-	env := setupPlatformEnrollmentEnv(t, true)
-
-	csr, _ := generateAppCSRAndKey(t)
-	_, err := createPlatformEnrollmentRequest(t, env.enrollSvc, context.Background(), models.PlatformEnrollmentCreateRequest{
-		ComponentKind:     models.PlatformComponentOperator,
-		InstanceID:        "operator-1",
-		Hostname:          "operator.local",
-		SystemFingerprint: "fp",
-		Operator: &models.PlatformOperatorCSRPayload{
-			OperatorCSRPEM:    csr,
-			CLICSRPEM:         csr,
-			ActuatorPublicKey: testActuatorPublicKeyHex,
-			AuditorPublicKey:  testAuditorPublicKeyHex,
-			AuditorKeyID:      testAuditorKeyID,
-		},
-	}, "https://gateway.local/console")
-	assert.ErrorIs(t, err, constants.ErrPlatformEnrollmentDuplicateKey)
 }
 
 // TestPlatformEnrollmentService_InvalidInstanceIDFails proves that an invalid

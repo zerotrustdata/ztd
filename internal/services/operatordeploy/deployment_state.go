@@ -66,7 +66,7 @@ func DecodeOperatorDeploymentState(data []byte) (*models.OperatorDeploymentState
 	valid := !state.UpdatedAt.IsZero()
 	switch state.Phase {
 	case models.OperatorDeploymentPhaseRequesting:
-		valid = valid && state.Fingerprints.Operator != "" && state.Fingerprints.CLI != ""
+		valid = valid && state.Fingerprints.Operator != "" && state.Fingerprints.AuditorKey != ""
 	case models.OperatorDeploymentPhasePendingApproval:
 		valid = valid && state.RequestID != ""
 	case models.OperatorDeploymentPhaseEnrolled, models.OperatorDeploymentPhaseReady:

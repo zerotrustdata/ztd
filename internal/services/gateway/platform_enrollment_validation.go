@@ -10,7 +10,6 @@ package gateway
 import (
 	"crypto/mldsa"
 	"crypto/sha256"
-	"crypto/subtle"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
@@ -60,19 +59,11 @@ func validatePlatformEnrollmentRequest(request models.PlatformEnrollmentCreateRe
 	if err != nil {
 		return fingerprints, err
 	}
-	cliFingerprint, _, err := parsePlatformEnrollmentCSR(request.Operator.CLICSRPEM)
-	if err != nil {
-		return fingerprints, err
-	}
-	if subtle.ConstantTimeCompare([]byte(operatorFingerprint), []byte(cliFingerprint)) == 1 {
-		return fingerprints, constants.ErrPlatformEnrollmentDuplicateKey
-	}
 	auditorKey, err := request.Operator.AuditorKey()
 	if err != nil {
 		return fingerprints, err
 	}
 	fingerprints.Operator = operatorFingerprint
-	fingerprints.CLI = cliFingerprint
 	fingerprints.AuditorKey = pqcrypto.KeyID(auditorKey)
 	return fingerprints, nil
 }
@@ -144,13 +135,7 @@ func verifyPlatformEnrollmentProofs(request *models.PlatformEnrollmentRequest, p
 		}
 		return nil
 	}
-	if proofs.Operator == "" || proofs.CLI == "" {
-		return constants.ErrPlatformEnrollmentProofRequired
-	}
-	if err := verifyPlatformEnrollmentProof(request.Operator.OperatorCSRPEM, proofs.Operator, digest[:]); err != nil {
-		return err
-	}
-	return verifyPlatformEnrollmentProof(request.Operator.CLICSRPEM, proofs.CLI, digest[:])
+	return verifyPlatformEnrollmentProof(request.Operator.OperatorCSRPEM, proofs.Operator, digest[:])
 }
 
 func verifyPlatformEnrollmentProof(csrPEM, encodedSignature string, digest []byte) error {

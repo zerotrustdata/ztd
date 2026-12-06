@@ -133,8 +133,8 @@ func (unreachableEventReceiptQuery) GetEventReceipt(string) (*models.EventReceip
 	return nil, errors.ErrUnsupported
 }
 
-// The executing Operator is the PEP for witness-only capability: a provenance
-// or observer Operator refuses generic native tools at its own boundary, even
+// The executing Operator is the PEP for the data capability: an Operator
+// without data refuses generic native tools at its own boundary, even
 // when the Gateway pre-check was skipped, but still serves reads of its own
 // signed local-first events store.
 func TestExecuteLocalNativeToolEnforcesWitnessCapability(t *testing.T) {
@@ -153,7 +153,10 @@ func TestExecuteLocalNativeToolEnforcesWitnessCapability(t *testing.T) {
 		{name: "observer serves its own event_receipt_get", capabilities: constants.OperatorCapabilities{constants.OperatorCapabilityObserver}, tool: constants.MCPToolEventReceiptGet},
 		{name: "provenance serves its own event_receipt_list", capabilities: constants.OperatorCapabilities{constants.OperatorCapabilityProvenance}, tool: constants.MCPToolEventReceiptList},
 		{name: "data runs run_shell_command", capabilities: constants.OperatorCapabilities{constants.OperatorCapabilityData}, tool: constants.MCPToolRunShellCommand},
-		{name: "provenance with inference runs run_shell_command", capabilities: constants.OperatorCapabilities{constants.OperatorCapabilityProvenance, constants.OperatorCapabilityInference}, tool: constants.MCPToolRunShellCommand},
+		{name: "inference refuses run_shell_command", capabilities: constants.OperatorCapabilities{constants.OperatorCapabilityInference}, tool: constants.MCPToolRunShellCommand, wantRefused: true},
+		{name: "provenance with inference refuses run_shell_command", capabilities: constants.OperatorCapabilities{constants.OperatorCapabilityProvenance, constants.OperatorCapabilityInference}, tool: constants.MCPToolRunShellCommand, wantRefused: true},
+		{name: "inference serves its own event_receipt_list", capabilities: constants.OperatorCapabilities{constants.OperatorCapabilityInference}, tool: constants.MCPToolEventReceiptList},
+		{name: "data with inference runs run_shell_command", capabilities: constants.OperatorCapabilities{constants.OperatorCapabilityData, constants.OperatorCapabilityInference}, tool: constants.MCPToolRunShellCommand},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

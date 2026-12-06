@@ -182,16 +182,15 @@ func TestPlatformEnrollmentService_ReenabledOwnerCanDecide(t *testing.T) {
 func TestPlatformEnrollmentService_OwnerDisabledAfterApprovalBlocksIssuance(t *testing.T) {
 	env := setupPlatformEnrollmentEnv(t, true)
 
-	operatorCSR, operatorKey, cliCSR, cliKey := generateOperatorCSRsAndKeys(t)
+	operatorCSR, operatorKey := generateOperatorCSRAndKey(t)
 	requestID, token, approved := createAndApproveRequest(t, env,
 		models.PlatformComponentOperator, "operator-inactive-1", "operator.local",
-		"", operatorCSR, cliCSR)
+		"", operatorCSR)
 
 	require.NoError(t, env.userSvc.Disable(t.Context(), env.ownerID, "test: disable owner", "", ""))
 
 	_, err := env.enrollSvc.Complete(context.Background(), token, models.PlatformEnrollmentProofs{
 		Operator: signCompletionTranscript(t, approved, operatorKey),
-		CLI:      signCompletionTranscript(t, approved, cliKey),
 	})
 	require.ErrorIs(t, err, constants.ErrPlatformEnrollmentInvalidDecision)
 	assert.False(t, operatorBootstrapRetryable(err), "a lapsed owner must end the Operator's enrollment")

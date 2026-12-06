@@ -96,9 +96,14 @@ func TestLoad_TLSServerName(t *testing.T) {
 		wantServerName string
 	}{
 		{
-			name:           "hostname clears TLSServerName",
+			name:           "default endpoint sets TLSServerName",
 			endpoint:       constants.DefaultEndpoint,
-			wantServerName: "",
+			wantServerName: constants.GatewayInternalHostname,
+		},
+		{
+			name:           "public hostname sets TLSServerName",
+			endpoint:       "enroll.example.com",
+			wantServerName: constants.GatewayInternalHostname,
 		},
 		{
 			name:           "IPv4 sets TLSServerName",
@@ -371,13 +376,13 @@ func TestTLSServerName(t *testing.T) {
 		endpoint string
 		want     string
 	}{
-		{"hostname returns empty", constants.DefaultEndpoint, ""},
-		{"plain hostname returns empty", "example.com", ""},
-		{"IPv4 returns localhost", "10.0.0.1", constants.GatewayInternalHostname},
-		{"IPv4 loopback returns localhost", "127.0.0.1", constants.GatewayInternalHostname},
-		{"IPv6 loopback returns localhost", "::1", constants.GatewayInternalHostname},
-		{"IPv6 full returns localhost", "2001:db8::1", constants.GatewayInternalHostname},
-		{"IPv4-mapped IPv6 returns localhost", "::ffff:192.0.2.1", constants.GatewayInternalHostname},
+		{"default endpoint", constants.DefaultEndpoint, constants.GatewayInternalHostname},
+		{"public hostname", "enroll.example.com", constants.GatewayInternalHostname},
+		{"IPv4", "10.0.0.1", constants.GatewayInternalHostname},
+		{"IPv4 loopback", "127.0.0.1", constants.GatewayInternalHostname},
+		{"IPv6 loopback", "::1", constants.GatewayInternalHostname},
+		{"IPv6 full", "2001:db8::1", constants.GatewayInternalHostname},
+		{"IPv4-mapped IPv6", "::ffff:192.0.2.1", constants.GatewayInternalHostname},
 	}
 
 	for _, tt := range tests {

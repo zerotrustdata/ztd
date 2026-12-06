@@ -1030,7 +1030,6 @@ func (r *agentRun) joinDeployedOperators(ctx context.Context, group []AgentToolC
 		if protoFps := d.GetFingerprints(); protoFps != nil {
 			fps = models.PlatformEnrollmentCSRFingerprints{
 				Operator:   protoFps.GetOperator(),
-				CLI:        protoFps.GetCli(),
 				AuditorKey: protoFps.GetAuditorKey(),
 			}
 		}

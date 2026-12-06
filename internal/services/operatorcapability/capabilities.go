@@ -62,10 +62,11 @@ func IsActiveOperatorSession(op *operatorv1.OperatorDocument) bool {
 }
 
 // runsGenericWork reports whether capabilities admit generic host work:
-// commands and native tools. Witness-only Operators (provenance, observer)
-// keep only their narrowly scoped observation handlers.
+// commands and native tools. Only `data` admits it. Operators without it
+// (inference, provenance, observer) keep only their narrowly scoped handlers,
+// so an Operator enrolled to serve inference never runs shell on its host.
 func runsGenericWork(capabilities constants.OperatorCapabilities) bool {
-	return capabilities.Has(constants.OperatorCapabilityData) || capabilities.Has(constants.OperatorCapabilityInference)
+	return capabilities.Has(constants.OperatorCapabilityData)
 }
 
 // ValidateWitnessNativeTool rejects governed native MCP tools on witness-only

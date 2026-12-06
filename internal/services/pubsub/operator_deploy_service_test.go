@@ -180,7 +180,7 @@ func writeTestDeploymentFingerprints(t *testing.T, dir, launchID string) {
 	data, err := json.Marshal(models.OperatorDeploymentState{
 		LaunchID:     launchID,
 		Phase:        models.OperatorDeploymentPhaseRequesting,
-		Fingerprints: models.PlatformEnrollmentCSRFingerprints{Operator: "op-fp-" + launchID, CLI: "cli-fp-" + launchID},
+		Fingerprints: models.PlatformEnrollmentCSRFingerprints{Operator: "op-fp-" + launchID, AuditorKey: "auditor-fp-" + launchID},
 		UpdatedAt:    time.Now().UTC(),
 	})
 	require.NoError(t, err)
@@ -220,7 +220,7 @@ func (f *fakeRemoteDeployClient) ExecuteAgent(_ context.Context, req models.Depl
 			State: &models.OperatorDeploymentState{
 				LaunchID:     launchID,
 				Phase:        models.OperatorDeploymentPhaseRequesting,
-				Fingerprints: models.PlatformEnrollmentCSRFingerprints{Operator: "remote-op-fp", CLI: "remote-cli-fp"},
+				Fingerprints: models.PlatformEnrollmentCSRFingerprints{Operator: "remote-op-fp", AuditorKey: "remote-auditor-fp"},
 				UpdatedAt:    time.Now().UTC(),
 			},
 		}, nil
@@ -439,7 +439,7 @@ func TestOperatorDeployService_LocalhostStagesUnderTheRuntimeOperatorsDir(t *tes
 	assert.Equal(t, want, startedIn)
 	require.NotNil(t, deployments[0].GetFingerprints())
 	assert.Equal(t, "op-fp-"+id, deployments[0].GetFingerprints().GetOperator())
-	assert.Equal(t, "cli-fp-"+id, deployments[0].GetFingerprints().GetCli())
+	assert.Equal(t, "auditor-fp-"+id, deployments[0].GetFingerprints().GetAuditorKey())
 }
 
 func TestOperatorDeployService_DeployStartArgs_IncludesAcceptUnrecoverable(t *testing.T) {

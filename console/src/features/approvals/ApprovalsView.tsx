@@ -270,12 +270,6 @@ function EnrollmentRequest({
             <dd className="mono">{fps.operator}</dd>
           </>
         )}
-        {fps.cli && (
-          <>
-            <dt>CLI key</dt>
-            <dd className="mono">{fps.cli}</dd>
-          </>
-        )}
         <dt>Expires</dt>
         <dd>{dateTime(req.expires_at)}</dd>
       </dl>

@@ -37,11 +37,12 @@ const (
 var quickstartScreenJudges = []string{"granite4:1b-h", "llama3.2:1b", "granite3.3:2b"}
 
 type quickstartOptions struct {
-	Model          string
-	Formation      string
-	Judge          string
-	Publish        bool
-	RequireWitness bool
+	Model            string
+	Formation        string
+	Judge            string
+	Publish          bool
+	RequireWitness   bool
+	InferenceSession string
 }
 
 type quickstartResultJSON struct {
@@ -132,6 +133,7 @@ Examples:
 	cmd.Flags().StringVar(&opts.Judge, "judge", "", "Registry model to freeze as the campaign judge (default: the subject model; never dispatched by the quickstart suite)")
 	cmd.Flags().BoolVar(&opts.Publish, "publish", false, "Publish the run to the public mirror")
 	cmd.Flags().BoolVar(&opts.RequireWitness, "require-witness", false, "Require provider-boundary observation and model-provenance witness evidence")
+	cmd.Flags().StringVar(&opts.InferenceSession, "inference-session", "", inferenceSessionFlagUsage)
 	cmd.MarkFlagsMutuallyExclusive("model", "formation")
 	return cmd
 }
@@ -203,6 +205,7 @@ func runQuickstart(cmd *cobra.Command, deps nativeEvalDeps, opts quickstartOptio
 		RequireObservation: opts.RequireWitness,
 		RequireProvenance:  opts.RequireWitness,
 		JSONOutput:         jsonOutput,
+		InferenceSession:   opts.InferenceSession,
 	})
 	if errors.Is(runErr, constants.ErrInferenceOperatorNotFound) {
 		return fmt.Errorf("%w\nNo Operator serves models yet. Restart the Gateway with embedded inference, for example:\nztd gw start --capabilities data,inference --inference-ollama-endpoint http://127.0.0.1:11434", runErr)

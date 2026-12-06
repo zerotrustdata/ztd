@@ -104,7 +104,7 @@ func OwnerAppEnrollmentApprover(client PlatformEnrollmentDecisionClient, reason 
 // OwnerOperatorEnrollmentApprover approves a deployed Operator's pending
 // platform enrollment request with the authenticated owner CLI identity behind
 // client. It decides only target.RequestID when its pending record is an
-// Operator request matching target.Fingerprints (Operator and CLI keys). Under
+// Operator request matching target.Fingerprints (Operator and Auditor keys). Under
 // ratify/notary posture where L3 is required, it writes approval instructions
 // to out and returns nil so the caller waits for human L3 approval. If another
 // owner session already approved the request before this call ran, it returns
@@ -114,7 +114,7 @@ func OwnerOperatorEnrollmentApprover(client PlatformEnrollmentDecisionClient, ou
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if target.RequestID == "" || target.Fingerprints.Operator == "" || target.Fingerprints.CLI == "" {
+		if target.RequestID == "" || target.Fingerprints.Operator == "" || target.Fingerprints.AuditorKey == "" {
 			return fmt.Errorf("%w: missing operator enrollment CSR fingerprints for request %s", constants.ErrPlatformEnrollmentCSRMismatch, target.RequestID)
 		}
 		requests, err := fetchPendingPlatformEnrollments(client)
@@ -202,9 +202,6 @@ func PlatformEnrollmentFingerprints(fps models.PlatformEnrollmentCSRFingerprints
 	}
 	if fps.Operator != "" {
 		out = append(out, EnrollmentFingerprint{Label: "Operator key", Value: fps.Operator})
-	}
-	if fps.CLI != "" {
-		out = append(out, EnrollmentFingerprint{Label: "CLI key", Value: fps.CLI})
 	}
 	return out
 }

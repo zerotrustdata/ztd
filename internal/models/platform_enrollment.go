@@ -222,7 +222,7 @@ func (r PlatformEnrollmentCreateRequest) ValidateShape() error {
 				return err
 			}
 		}
-		if r.App != nil || r.Operator == nil || r.Operator.OperatorCSRPEM == "" || r.Operator.CLICSRPEM == "" {
+		if r.App != nil || r.Operator == nil || r.Operator.OperatorCSRPEM == "" {
 			return constants.ErrPlatformEnrollmentInvalidPayload
 		}
 		if r.SystemFingerprint == "" {
@@ -279,7 +279,6 @@ func (p *PlatformAppCSRPayload) SigningKey() (*mldsa.PublicKey, error) {
 
 type PlatformOperatorCSRPayload struct {
 	OperatorCSRPEM string `json:"operator_csr_pem"`
-	CLICSRPEM      string `json:"cli_csr_pem"`
 	// ActuatorPublicKey is the hex ML-DSA-65 public key of this Operator's L5 Actuator.
 	ActuatorPublicKey string `json:"actuator_public_key"`
 	// AuditorPublicKey is the hex ML-DSA-65 public key of this Operator's Auditor.
@@ -330,7 +329,6 @@ func decodeMLDSAPublicKey(keyHex string, invalid error) (*mldsa.PublicKey, error
 type PlatformEnrollmentCSRFingerprints struct {
 	App        string `json:"app,omitempty"`
 	Operator   string `json:"operator,omitempty"`
-	CLI        string `json:"cli,omitempty"`
 	SigningKey string `json:"signing_key,omitempty"`
 	AuditorKey string `json:"auditor_key,omitempty"`
 }
@@ -505,7 +503,6 @@ func (e *PlatformEnrollmentL3RequiredError) Unwrap() error {
 type PlatformEnrollmentProofs struct {
 	App        string `json:"app,omitempty"`
 	Operator   string `json:"operator,omitempty"`
-	CLI        string `json:"cli,omitempty"`
 	SigningKey string `json:"signing_key,omitempty"`
 }
 
@@ -529,9 +526,6 @@ type PlatformEnrollmentOperatorCredentials struct {
 	HubTrustBundle    string            `json:"hub_trust_bundle"`
 	OperatorSessionID string            `json:"operator_session_id"`
 	OperatorID        string            `json:"operator_id"`
-	CLISessionID      string            `json:"cli_session_id"`
-	CLICert           string            `json:"cli_cert"`
-	CLICertChain      string            `json:"cli_cert_chain"`
 	Posture           constants.Posture `json:"posture,omitempty"`
 }
 
@@ -543,33 +537,35 @@ type PlatformEnrollmentCompleteResponse struct {
 }
 
 type PlatformEnrollmentRequest struct {
-	ID                     string                              `json:"request_id"`
-	TokenHash              string                              `json:"token_hash"`
-	ComponentKind          PlatformComponentKind               `json:"component_kind"`
-	ComponentName          string                              `json:"component_name"`
-	AppName                string                              `json:"app_name,omitempty"`
-	InstanceID             string                              `json:"instance_id"`
-	Hostname               string                              `json:"hostname"`
-	SystemFingerprint      string                              `json:"system_fingerprint,omitempty"`
-	App                    *PlatformAppCSRPayload              `json:"app,omitempty"`
-	Operator               *PlatformOperatorCSRPayload         `json:"operator,omitempty"`
-	Fingerprints           PlatformEnrollmentCSRFingerprints   `json:"fingerprints"`
-	State                  PlatformEnrollmentState             `json:"state"`
-	AttemptCount           int                                 `json:"attempt_count"`
-	CreatedAt              time.Time                           `json:"created_at"`
-	ExpiresAt              time.Time                           `json:"expires_at"`
-	LastTransitionAt       time.Time                           `json:"last_transition_at"`
-	ApprovedByUserID       string                              `json:"approved_by_user_id,omitempty"`
-	DecidedAt              *time.Time                          `json:"decided_at,omitempty"`
-	DecisionReason         string                              `json:"decision_reason,omitempty"`
-	DecisionEnvelopeID     string                              `json:"decision_envelope_id,omitempty"`
-	DecisionReceiptID      string                              `json:"decision_receipt_id,omitempty"`
-	IssuanceEnvelopeID     string                              `json:"issuance_envelope_id,omitempty"`
-	IssuanceReceiptID      string                              `json:"issuance_receipt_id,omitempty"`
-	IssuanceLeaseOwner     string                              `json:"issuance_lease_owner,omitempty"`
-	IssuanceLeaseExpiresAt *time.Time                          `json:"issuance_lease_expires_at,omitempty"`
-	OperatorID             string                              `json:"operator_id,omitempty"`
-	OperatorSessionID      string                              `json:"operator_session_id,omitempty"`
+	ID                     string                            `json:"request_id"`
+	TokenHash              string                            `json:"token_hash"`
+	ComponentKind          PlatformComponentKind             `json:"component_kind"`
+	ComponentName          string                            `json:"component_name"`
+	AppName                string                            `json:"app_name,omitempty"`
+	InstanceID             string                            `json:"instance_id"`
+	Hostname               string                            `json:"hostname"`
+	SystemFingerprint      string                            `json:"system_fingerprint,omitempty"`
+	App                    *PlatformAppCSRPayload            `json:"app,omitempty"`
+	Operator               *PlatformOperatorCSRPayload       `json:"operator,omitempty"`
+	Fingerprints           PlatformEnrollmentCSRFingerprints `json:"fingerprints"`
+	State                  PlatformEnrollmentState           `json:"state"`
+	AttemptCount           int                               `json:"attempt_count"`
+	CreatedAt              time.Time                         `json:"created_at"`
+	ExpiresAt              time.Time                         `json:"expires_at"`
+	LastTransitionAt       time.Time                         `json:"last_transition_at"`
+	ApprovedByUserID       string                            `json:"approved_by_user_id,omitempty"`
+	DecidedAt              *time.Time                        `json:"decided_at,omitempty"`
+	DecisionReason         string                            `json:"decision_reason,omitempty"`
+	DecisionEnvelopeID     string                            `json:"decision_envelope_id,omitempty"`
+	DecisionReceiptID      string                            `json:"decision_receipt_id,omitempty"`
+	IssuanceEnvelopeID     string                            `json:"issuance_envelope_id,omitempty"`
+	IssuanceReceiptID      string                            `json:"issuance_receipt_id,omitempty"`
+	IssuanceLeaseOwner     string                            `json:"issuance_lease_owner,omitempty"`
+	IssuanceLeaseExpiresAt *time.Time                        `json:"issuance_lease_expires_at,omitempty"`
+	OperatorID             string                            `json:"operator_id,omitempty"`
+	OperatorSessionID      string                            `json:"operator_session_id,omitempty"`
+	// CLISessionID is set only on Operator requests completed before Operator
+	// enrollment stopped issuing a CLI identity. Revocation deactivates it.
 	CLISessionID           string                              `json:"cli_session_id,omitempty"`
 	PolicyID               string                              `json:"policy_id,omitempty"`
 	CertificateSerial      string                              `json:"certificate_serial,omitempty"`

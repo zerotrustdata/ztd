@@ -63,21 +63,18 @@ func generateGatewayCSRAndKey(t *testing.T, cn string) (string, *mldsa.PrivateKe
 	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der})), key
 }
 
-// generateGatewayOperatorCSRsAndKeys generates two independent ML-DSA-65 CSRs and
-// keys for a gateway-as-operator enrollment, with subject CNs that mimic the
-// gateway's RunOperator path: "ztd-operator-<hostname>" and
-// "ztd-cli-<hostname>".
-func generateGatewayOperatorCSRsAndKeys(t *testing.T) (operatorCSR string, operatorKey *mldsa.PrivateKey, cliCSR string, cliKey *mldsa.PrivateKey) {
+// generateGatewayOperatorCSRAndKey generates the ML-DSA-65 CSR and key for a
+// gateway-as-operator enrollment, with the subject CN the gateway's
+// RunOperator path uses: "ztd-operator-<hostname>".
+func generateGatewayOperatorCSRAndKey(t *testing.T) (operatorCSR string, operatorKey *mldsa.PrivateKey) {
 	t.Helper()
-	operatorCSR, operatorKey = generateGatewayCSRAndKey(t, "ztd-operator-"+gatewayHostname)
-	cliCSR, cliKey = generateGatewayCSRAndKey(t, "ztd-cli-"+gatewayHostname)
-	return
+	return generateGatewayCSRAndKey(t, "ztd-operator-"+gatewayHostname)
 }
 
 // submitGatewayOriginEnrollment submits a platform enrollment request with
-// gateway-style instance ID, hostname, and CSRs, returning the create
-// response. The caller provides the operator and CLI CSR material.
-func submitGatewayOriginEnrollment(t *testing.T, env *platformEnrollmentTestEnv, operatorCSR, cliCSR string) *models.PlatformEnrollmentCreateResponse {
+// gateway-style instance ID, hostname, and CSR, returning the create
+// response. The caller provides the operator CSR material.
+func submitGatewayOriginEnrollment(t *testing.T, env *platformEnrollmentTestEnv, operatorCSR string) *models.PlatformEnrollmentCreateResponse {
 	t.Helper()
 	resp, err := createPlatformEnrollmentRequest(t, env.enrollSvc, context.Background(), models.PlatformEnrollmentCreateRequest{
 		ComponentKind:     models.PlatformComponentOperator,
@@ -86,7 +83,6 @@ func submitGatewayOriginEnrollment(t *testing.T, env *platformEnrollmentTestEnv,
 		SystemFingerprint: "gateway-fingerprint",
 		Operator: &models.PlatformOperatorCSRPayload{
 			OperatorCSRPEM:    operatorCSR,
-			CLICSRPEM:         cliCSR,
 			ActuatorPublicKey: testActuatorPublicKeyHex,
 			AuditorPublicKey:  testAuditorPublicKeyHex,
 			AuditorKeyID:      testAuditorKeyID,
@@ -110,8 +106,8 @@ func submitGatewayOriginEnrollment(t *testing.T, env *platformEnrollmentTestEnv,
 func TestPlatformEnrollment_CreateRequest_AcceptsGatewayOriginCSR(t *testing.T) {
 	env := setupPlatformEnrollmentEnv(t, true)
 
-	operatorCSR, _, cliCSR, _ := generateGatewayOperatorCSRsAndKeys(t)
-	resp := submitGatewayOriginEnrollment(t, env, operatorCSR, cliCSR)
+	operatorCSR, _ := generateGatewayOperatorCSRAndKey(t)
+	resp := submitGatewayOriginEnrollment(t, env, operatorCSR)
 
 	assert.NotEmpty(t, resp.RequestID, "gateway-origin enrollment must return a non-empty request ID")
 	_, err := env.enrollSvc.GetStatus(context.Background(), platformEnrollmentTestToken(t, resp.RequestID))
@@ -130,7 +126,7 @@ func TestPlatformEnrollment_CreateRequest_AcceptsGatewayOriginCSR(t *testing.T) 
 
 // TestPlatformEnrollment_ApproveAndIssue_GatewayOriginBecomesActiveOperator
 // proves that approving a gateway-originated enrollment request and
-// completing it issues valid operator + CLI certificates and creates an
+// completing it issues a valid operator certificate (and no CLI identity) and creates an
 // active operator document — identical to the standalone operator path. The
 // operator document is owner-owned (user_id = approving owner), the operator
 // type is system, the operator is claimed, and the operator cert carries a
@@ -138,8 +134,8 @@ func TestPlatformEnrollment_CreateRequest_AcceptsGatewayOriginCSR(t *testing.T) 
 func TestPlatformEnrollment_ApproveAndIssue_GatewayOriginBecomesActiveOperator(t *testing.T) {
 	env := setupPlatformEnrollmentEnv(t, true)
 
-	operatorCSR, operatorKey, cliCSR, cliKey := generateGatewayOperatorCSRsAndKeys(t)
-	createResp := submitGatewayOriginEnrollment(t, env, operatorCSR, cliCSR)
+	operatorCSR, operatorKey := generateGatewayOperatorCSRAndKey(t)
+	createResp := submitGatewayOriginEnrollment(t, env, operatorCSR)
 
 	// Approve as the first (owner) user.
 	_, err := env.enrollSvc.Decide(context.Background(), env.ownerID, models.PlatformEnrollmentDecisionRequest{
@@ -154,18 +150,15 @@ func TestPlatformEnrollment_ApproveAndIssue_GatewayOriginBecomesActiveOperator(t
 	// Complete with valid proof-of-possession signatures.
 	proof := models.PlatformEnrollmentProofs{
 		Operator: signCompletionTranscript(t, approved, operatorKey),
-		CLI:      signCompletionTranscript(t, approved, cliKey),
 	}
 	completionResp, err := env.enrollSvc.Complete(context.Background(), platformEnrollmentTestToken(t, createResp.RequestID), proof)
 	require.NoError(t, err)
 	require.NotNil(t, completionResp.Operator)
 	assert.Contains(t, completionResp.Operator.OperatorCert, "BEGIN CERTIFICATE",
 		"operator cert must be a PEM-encoded certificate")
-	assert.Contains(t, completionResp.Operator.CLICert, "BEGIN CERTIFICATE",
-		"CLI cert must be a PEM-encoded certificate")
 	assert.NotEmpty(t, completionResp.Operator.OperatorID, "operator ID must be non-empty")
 	assert.NotEmpty(t, completionResp.Operator.OperatorSessionID, "operator session ID must be non-empty")
-	assert.NotEmpty(t, completionResp.Operator.CLISessionID, "CLI session ID must be non-empty")
+	assert.Empty(t, loadStoredRequest(t, env, createResp.RequestID).CLISessionID, "Operator enrollment must not mint a CLI session")
 
 	// Verify the operator document was persisted with the approving owner's
 	// user_id, active status, system operator type, and claimed flag —
@@ -208,7 +201,6 @@ func TestPlatformEnrollment_ApproveAndIssue_GatewayOriginBecomesActiveOperator(t
 	require.NotEmpty(t, operatorURI, "operator cert must carry a SPIFFE operator URI SAN")
 	wid := protocol.NewWorkloadIdentity()
 	assert.Equal(t, wid.OperatorSPIFFEID(owner.OrganizationID, completionResp.Operator.OperatorID, completionResp.Operator.OperatorSessionID), operatorURI)
-	assert.Contains(t, extractURISANsFromCert(t, completionResp.Operator.CLICert), wid.CLISPIFFEID(owner.ID, completionResp.Operator.CLISessionID))
 }
 
 // ============================================================================
@@ -223,8 +215,8 @@ func TestPlatformEnrollment_ApproveAndIssue_GatewayOriginBecomesActiveOperator(t
 func TestPlatformEnrollment_Deny_GatewayOriginTerminalNoActiveOperator(t *testing.T) {
 	env := setupPlatformEnrollmentEnv(t, true)
 
-	operatorCSR, _, cliCSR, _ := generateGatewayOperatorCSRsAndKeys(t)
-	createResp := submitGatewayOriginEnrollment(t, env, operatorCSR, cliCSR)
+	operatorCSR, _ := generateGatewayOperatorCSRAndKey(t)
+	createResp := submitGatewayOriginEnrollment(t, env, operatorCSR)
 
 	// Deny as the first (owner) user.
 	_, err := env.enrollSvc.Decide(context.Background(), env.ownerID, models.PlatformEnrollmentDecisionRequest{
@@ -269,8 +261,8 @@ func TestPlatformEnrollment_NonFirstUserCannotApproveGatewayOriginRequest(t *tes
 	require.NoError(t, err)
 	require.NotEqual(t, env.ownerID, secondUser.ID)
 
-	operatorCSR, _, cliCSR, _ := generateGatewayOperatorCSRsAndKeys(t)
-	createResp := submitGatewayOriginEnrollment(t, env, operatorCSR, cliCSR)
+	operatorCSR, _ := generateGatewayOperatorCSRAndKey(t)
+	createResp := submitGatewayOriginEnrollment(t, env, operatorCSR)
 
 	// The second user attempts to approve — must fail closed.
 	_, err = env.enrollSvc.Decide(context.Background(), secondUser.ID, models.PlatformEnrollmentDecisionRequest{

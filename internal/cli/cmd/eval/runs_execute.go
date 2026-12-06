@@ -34,13 +34,16 @@ import (
 const campaignAgentPersonaID = "ztd-eval-campaign"
 
 type runExecuteOptions struct {
-	RunID        string
-	Publish      bool
-	Daemon       bool
-	Limit        uint32
-	NoAutoBind   bool
-	JSONOutput   bool
-	ResultOutput func(*evalv1.EvaluationAssignmentResult)
+	RunID      string
+	Publish    bool
+	Daemon     bool
+	Limit      uint32
+	NoAutoBind bool
+	JSONOutput bool
+	// InferenceSession pins the Inference Operator session. Empty selects the
+	// one active Inference Operator that serves the campaign, embedded first.
+	InferenceSession string
+	ResultOutput     func(*evalv1.EvaluationAssignmentResult)
 	// Zero disables the rollout generation-failure limit.
 	ProviderFailureLimit int
 	AssignmentTimeout    time.Duration
@@ -344,7 +347,7 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 	if err := evaluation.ValidateCampaignInvestigation(investigation); err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: campaign investigation: %w", err)
 	}
-	if _, err := evalPreflightGatewayGovernance(cmd, gatewayDeps, cfg, authContext, spec, summary.Run); err != nil {
+	if _, err := evalPreflightGatewayGovernance(cmd, gatewayDeps, cfg, authContext, spec, summary.Run, opts.InferenceSession); err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
 	operators, err := evalListOperators(cmd, gatewayDeps, cfg, authContext)
@@ -355,7 +358,7 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
-	topology, err := evaluation.ResolveCampaignOperatorTopology(operators, "", fleet, evaluation.CampaignProviderClasses(spec))
+	topology, err := evaluation.ResolveCampaignOperatorTopology(operators, opts.InferenceSession, fleet, evaluation.CampaignProviderClasses(spec))
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
