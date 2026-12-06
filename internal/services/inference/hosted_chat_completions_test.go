@@ -58,6 +58,10 @@ func newTestHostedChatBackend(t *testing.T, providerClass string, handler http.H
 		backend, err = NewBasetenBackend(origin, hostedChatTestKey, logger)
 	case constants.InferenceProviderNebius:
 		backend, err = NewNebiusBackend(origin, hostedChatTestKey, logger)
+	case constants.InferenceProviderOpenRouter:
+		backend, err = NewOpenRouterBackend(origin, hostedChatTestKey, logger)
+	case constants.InferenceProviderMistral:
+		backend, err = NewMistralBackend(origin, hostedChatTestKey, logger)
 	default:
 		t.Fatalf("unexpected provider class %q", providerClass)
 	}
@@ -77,6 +81,8 @@ func TestNewBasetenAndNebiusBackends_Validation(t *testing.T) {
 	}{
 		{constants.InferenceProviderBaseten, constants.EnvVar.BasetenAPIKey, NewBasetenBackend},
 		{constants.InferenceProviderNebius, constants.EnvVar.NebiusAPIKey, NewNebiusBackend},
+		{constants.InferenceProviderOpenRouter, constants.EnvVar.OpenRouterAPIKey, NewOpenRouterBackend},
+		{constants.InferenceProviderMistral, constants.EnvVar.MistralAPIKey, NewMistralBackend},
 	} {
 		t.Run(tc.class, func(t *testing.T) {
 			origin, ok := constants.HostedInferenceProviderOrigin(tc.class)
@@ -110,8 +116,10 @@ func TestValidateNamespacedHostedModelID(t *testing.T) {
 		"openai/gpt-oss-120b",
 		"gpt-5",
 	} {
-		require.NoError(t, validateNamespacedHostedModelID(valid), valid)
+		require.NoError(t, validateHostedChatModelID(constants.InferenceProviderBaseten, valid), valid)
 	}
+	require.NoError(t, validateHostedChatModelID(constants.InferenceProviderOpenRouter, "meta-llama/llama-3.3-70b-instruct:free"))
+	require.ErrorIs(t, validateHostedChatModelID(constants.InferenceProviderBaseten, "meta-llama/llama-3.3-70b-instruct:free"), constants.ErrInferenceModelRefInvalid)
 	for _, invalid := range []string{
 		"",
 		"/leading",
@@ -123,7 +131,8 @@ func TestValidateNamespacedHostedModelID(t *testing.T) {
 		"org/model with space",
 		strings.Repeat("a", hostedChatMaxIDLen+1),
 	} {
-		assert.ErrorIs(t, validateNamespacedHostedModelID(invalid), constants.ErrInferenceModelRefInvalid, invalid)
+		require.ErrorIs(t, validateHostedChatModelID(constants.InferenceProviderBaseten, invalid), constants.ErrInferenceModelRefInvalid, invalid)
+		require.ErrorIs(t, validateHostedChatModelID(constants.InferenceProviderOpenRouter, invalid), constants.ErrInferenceModelRefInvalid, invalid)
 	}
 }
 
@@ -280,4 +289,128 @@ func TestHostedChatBackend_FailClosedOnDigestMismatchAndReroute(t *testing.T) {
 		Messages:      userMsg,
 	})
 	require.ErrorIs(t, err, constants.ErrInferenceModelDigestMismatch)
+}
+
+func TestHostedChatBackend_OpenRouterAndMistralWireQuirks(t *testing.T) {
+	t.Run("openrouter uses /api/v1, omits object fields, and pins canonical_slug", func(t *testing.T) {
+		const (
+			modelID       = "anthropic/claude-sonnet-4.6"
+			canonicalSlug = "anthropic/claude-4.6-sonnet-20260217"
+		)
+		origin, _ := constants.HostedInferenceProviderOrigin(constants.InferenceProviderOpenRouter)
+		mux := http.NewServeMux()
+		mux.HandleFunc("/api/v1/models", func(w http.ResponseWriter, r *http.Request) {
+			assert.Equal(t, "Bearer "+hostedChatTestKey, r.Header.Get(constants.HeaderAuthorization))
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"data": []map[string]any{
+					{
+						"id":                   modelID,
+						"canonical_slug":       canonicalSlug,
+						"created":              1771342990,
+						"context_length":       1000000,
+						"supported_parameters": []string{"tools", "temperature"},
+					},
+				},
+			})
+		})
+		mux.HandleFunc("/api/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, ": OPENROUTER PROCESSING\n\n")
+			_, _ = io.WriteString(w, `data: {"id":"gen-1","model":"anthropic/claude-sonnet-4.6","choices":[{"index":0,"delta":{"role":"assistant","content":"ok"},"finish_reason":null}]}`+"\n\n")
+			_, _ = io.WriteString(w, `data: {"id":"gen-1","model":"anthropic/claude-sonnet-4.6","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}`+"\n\n")
+			_, _ = io.WriteString(w, "data: [DONE]\n\n")
+		})
+
+		backend := newTestHostedChatBackend(t, constants.InferenceProviderOpenRouter, mux)
+		entries, err := backend.ListProviderModelInventory(context.Background())
+		require.NoError(t, err)
+		require.Len(t, entries, 1)
+		assert.Equal(t, uint32(1000000), entries[0].ContextLimit)
+		assert.Contains(t, entries[0].AdvertisedCapabilities, "tools")
+
+		wantDigest, err := models.ComputeHostedModelIdentityDigest(constants.InferenceProviderOpenRouter, origin, modelID, canonicalSlug)
+		require.NoError(t, err)
+		assert.Equal(t, wantDigest, entries[0].ModelDigest)
+
+		resp, err := backend.Generate(context.Background(), models.GenerateRequest{
+			ProviderClass: constants.InferenceProviderOpenRouter,
+			Model:         modelID,
+			ModelDigest:   wantDigest,
+			Messages: []*operatorv1.InferenceMessage{{
+				Role:  operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER,
+				Parts: []*operatorv1.InferenceMessagePart{{Part: &operatorv1.InferenceMessagePart_Text{Text: "Say ok"}}},
+			}},
+		})
+		require.NoError(t, err)
+		require.Len(t, resp.Parts, 1)
+		assert.Equal(t, "ok", resp.Parts[0].GetText())
+		require.NoError(t, models.ValidateHostedEgress(constants.InferenceProviderOpenRouter, modelID, wantDigest, resp.ToProtoInferenceResult()))
+	})
+
+	t.Run("mistral decodes structured thinking blocks, max_context_length, and pins model ID", func(t *testing.T) {
+		const modelID = "mistral-large-4"
+		origin, _ := constants.HostedInferenceProviderOrigin(constants.InferenceProviderMistral)
+		mux := http.NewServeMux()
+		mux.HandleFunc("/v1/models", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"object": "list",
+				"data": []map[string]any{
+					{
+						"id":                 modelID,
+						"object":             "model",
+						"created":            1796582562,
+						"owned_by":           "mistralai",
+						"max_context_length": 1048576,
+						"capabilities":       map[string]any{"function_calling": true, "reasoning": true},
+					},
+				},
+			})
+		})
+		mux.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			frames := []string{
+				`{"id":"m-1","model":"mistral-large-4","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}`,
+				`{"id":"m-1","model":"mistral-large-4","choices":[{"index":0,"delta":{"content":[{"type":"thinking","thinking":[{"type":"text","text":"Need echo."}]}]},"finish_reason":null}]}`,
+				`{"id":"m-1","model":"mistral-large-4","choices":[{"index":0,"delta":{"content":[{"type":"text","text":"Done."}]},"finish_reason":null}]}`,
+				`{"id":"m-1","model":"mistral-large-4","choices":[{"index":0,"delta":{"tool_calls":[{"id":"tc1","type":"function","function":{"name":"probe_echo","arguments":"{\"msg\":\"hi\"}"},"index":0}]},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":20,"completion_tokens":10,"total_tokens":30,"completion_tokens_details":{"reasoning_tokens":5}}}`,
+			}
+			for _, f := range frames {
+				_, _ = io.WriteString(w, "data: "+f+"\n\n")
+			}
+			_, _ = io.WriteString(w, "data: [DONE]\n\n")
+		})
+
+		backend := newTestHostedChatBackend(t, constants.InferenceProviderMistral, mux)
+		entries, err := backend.ListProviderModelInventory(context.Background())
+		require.NoError(t, err)
+		require.Len(t, entries, 1)
+		assert.Equal(t, uint32(1048576), entries[0].ContextLimit)
+		assert.Contains(t, entries[0].AdvertisedCapabilities, "tools")
+
+		wantDigest, err := models.ComputeHostedModelIdentityDigest(constants.InferenceProviderMistral, origin, modelID, modelID)
+		require.NoError(t, err)
+		assert.Equal(t, wantDigest, entries[0].ModelDigest)
+
+		resp, err := backend.Generate(context.Background(), models.GenerateRequest{
+			ProviderClass: constants.InferenceProviderMistral,
+			Model:         modelID,
+			ModelDigest:   wantDigest,
+			Messages: []*operatorv1.InferenceMessage{{
+				Role:  operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER,
+				Parts: []*operatorv1.InferenceMessagePart{{Part: &operatorv1.InferenceMessagePart_Text{Text: "Echo hi"}}},
+			}},
+			Tools: []*operatorv1.InferenceToolDeclaration{{
+				Name:       "probe_echo",
+				JsonSchema: `{"properties":{"msg":{"type":"string"}},"required":["msg"],"type":"object"}`,
+			}},
+		})
+		require.NoError(t, err)
+		require.Len(t, resp.Parts, 3)
+		assert.Equal(t, "Need echo.", resp.Parts[0].GetThinking())
+		assert.Equal(t, "Done.", resp.Parts[1].GetText())
+		assert.Equal(t, "probe_echo", resp.Parts[2].GetToolCall().GetName())
+		require.NoError(t, models.ValidateHostedEgress(constants.InferenceProviderMistral, modelID, wantDigest, resp.ToProtoInferenceResult()))
+	})
 }

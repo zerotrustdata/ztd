@@ -32,21 +32,24 @@ import (
 const (
 	basetenComponent    = "baseten_backend"
 	nebiusComponent     = "nebius_backend"
+	openrouterComponent = "openrouter_backend"
+	mistralComponent    = "mistral_backend"
 	hostedChatAPIVer    = "v1"
 	hostedChatMaxIDLen  = 128
 	hostedChatMaxSchema = "response"
 )
 
 // HostedChatBackend is the hosted client for OpenAI-compatible Chat
-// Completions providers (Baseten Model API and Nebius Token Factory). It
-// streams POST /v1/chat/completions over server-sent events with usage
+// Completions providers (Baseten Model API, Nebius Token Factory, OpenRouter,
+// and Mistral). It streams chat completions over server-sent events with usage
 // reporting enabled, sends the API key only in the Authorization Bearer
-// header, and re-reads GET /v1/models before every generation so the frozen
+// header, and re-reads the models catalog before every generation so the frozen
 // hosted model identity digest fails closed if the provider changes or
 // reroutes the model behind the name.
 type HostedChatBackend struct {
 	providerHTTP
 	providerClass string
+	apiPath       []string
 	origin        string
 	logger        *slog.Logger
 }
@@ -56,16 +59,28 @@ var _ HostedBackend = (*HostedChatBackend)(nil)
 // NewBasetenBackend builds a Baseten Model API client only against the
 // baseten class's fixed API origin.
 func NewBasetenBackend(origin, key string, logger *slog.Logger) (*HostedChatBackend, error) {
-	return newHostedChatBackend(constants.InferenceProviderBaseten, basetenComponent, origin, key, logger)
+	return newHostedChatBackend(constants.InferenceProviderBaseten, basetenComponent, []string{hostedChatAPIVer}, origin, key, logger)
 }
 
 // NewNebiusBackend builds a Nebius Token Factory client only against the
 // nebius class's fixed API origin.
 func NewNebiusBackend(origin, key string, logger *slog.Logger) (*HostedChatBackend, error) {
-	return newHostedChatBackend(constants.InferenceProviderNebius, nebiusComponent, origin, key, logger)
+	return newHostedChatBackend(constants.InferenceProviderNebius, nebiusComponent, []string{hostedChatAPIVer}, origin, key, logger)
 }
 
-func newHostedChatBackend(providerClass, component, origin, key string, logger *slog.Logger) (*HostedChatBackend, error) {
+// NewOpenRouterBackend builds an OpenRouter client only against the
+// openrouter class's fixed API origin (/api/v1).
+func NewOpenRouterBackend(origin, key string, logger *slog.Logger) (*HostedChatBackend, error) {
+	return newHostedChatBackend(constants.InferenceProviderOpenRouter, openrouterComponent, []string{"api", hostedChatAPIVer}, origin, key, logger)
+}
+
+// NewMistralBackend builds a Mistral API client only against the
+// mistral class's fixed API origin.
+func NewMistralBackend(origin, key string, logger *slog.Logger) (*HostedChatBackend, error) {
+	return newHostedChatBackend(constants.InferenceProviderMistral, mistralComponent, []string{hostedChatAPIVer}, origin, key, logger)
+}
+
+func newHostedChatBackend(providerClass, component string, apiPath []string, origin, key string, logger *slog.Logger) (*HostedChatBackend, error) {
 	if logger == nil {
 		return nil, fmt.Errorf("%s: %w", component, constants.ErrMissingRequiredField)
 	}
@@ -85,18 +100,27 @@ func newHostedChatBackend(providerClass, component, origin, key string, logger *
 	return &HostedChatBackend{
 		providerHTTP:  provider,
 		providerClass: providerClass,
+		apiPath:       slices.Clone(apiPath),
 		origin:        provider.base.String(),
 		logger:        logger,
 	}, nil
 }
 
+func (b *HostedChatBackend) endpointParts(tail ...string) []string {
+	parts := make([]string, 0, len(b.apiPath)+len(tail))
+	parts = append(parts, b.apiPath...)
+	parts = append(parts, tail...)
+	return parts
+}
+
 // ProviderClass implements HostedBackend.
 func (b *HostedChatBackend) ProviderClass() string { return b.providerClass }
 
-// validateNamespacedHostedModelID admits a bounded model ID, either bare or
-// single-level org/model (e.g. deepseek-ai/DeepSeek-V4.1-Flash), rejecting
-// empty segments, path traversal, percent escapes, and control characters.
-func validateNamespacedHostedModelID(model string) error {
+// validateHostedChatModelID admits a bounded model ID, either bare or
+// single-level org/model (e.g. deepseek-ai/DeepSeek-V4.1-Flash, or OpenRouter
+// suffixed IDs such as org/model:free), rejecting empty segments, path
+// traversal, percent escapes, and control characters.
+func validateHostedChatModelID(providerClass, model string) error {
 	if model == "" || len(model) > hostedChatMaxIDLen {
 		return constants.ErrInferenceModelRefInvalid
 	}
@@ -104,9 +128,20 @@ func validateNamespacedHostedModelID(model string) error {
 	if len(parts) > 2 {
 		return constants.ErrInferenceModelRefInvalid
 	}
+	allowColon := providerClass == constants.InferenceProviderOpenRouter
 	for _, segment := range parts {
 		if segment == "" || segment == "." || segment == ".." {
 			return constants.ErrInferenceModelRefInvalid
+		}
+		if allowColon {
+			for i, ch := range segment {
+				alphaNum := (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
+				if alphaNum || (i > 0 && strings.ContainsRune("._-:", ch)) {
+					continue
+				}
+				return constants.ErrInferenceModelRefInvalid
+			}
+			continue
 		}
 		if err := validateHostedModelID(segment); err != nil {
 			return err
@@ -115,33 +150,73 @@ func validateNamespacedHostedModelID(model string) error {
 	return nil
 }
 
-type hostedChatModel struct {
-	ID                string   `json:"id"`
-	Object            string   `json:"object"`
-	Created           int64    `json:"created"`
-	OwnedBy           string   `json:"owned_by"`
-	ContextLength     uint32   `json:"context_length"`
-	Quantization      string   `json:"quantization"`
-	SupportedFeatures []string `json:"supported_features"`
+type hostedChatModelCapabilities struct {
+	FunctionCalling bool `json:"function_calling"`
 }
 
-func (m hostedChatModel) validate() error {
-	if m.Object != "model" || m.ID == "" || m.Created <= 0 {
+type hostedChatModel struct {
+	ID                  string                       `json:"id"`
+	Object              string                       `json:"object"`
+	Created             int64                        `json:"created"`
+	OwnedBy             string                       `json:"owned_by"`
+	CanonicalSlug       string                       `json:"canonical_slug"`
+	ContextLength       uint32                       `json:"context_length"`
+	MaxContextLength    uint32                       `json:"max_context_length"`
+	Quantization        string                       `json:"quantization"`
+	SupportedFeatures   []string                     `json:"supported_features"`
+	SupportedParameters []string                     `json:"supported_parameters"`
+	Capabilities        *hostedChatModelCapabilities `json:"capabilities"`
+}
+
+func (m hostedChatModel) effectiveContextLength() uint32 {
+	if m.ContextLength > 0 {
+		return m.ContextLength
+	}
+	return m.MaxContextLength
+}
+
+func (m hostedChatModel) supportsTools() bool {
+	return slices.Contains(m.SupportedFeatures, "tools") ||
+		slices.Contains(m.SupportedParameters, "tools") ||
+		(m.Capabilities != nil && m.Capabilities.FunctionCalling)
+}
+
+func (b *HostedChatBackend) validateModel(m hostedChatModel) error {
+	if m.ID == "" {
+		return constants.ErrInferenceProviderResponseInvalid
+	}
+	if b.providerClass == constants.InferenceProviderOpenRouter {
+		if (m.Object != "" && m.Object != "model") || m.Created < 0 {
+			return constants.ErrInferenceProviderResponseInvalid
+		}
+		return nil
+	}
+	if m.Object != "model" || m.Created <= 0 {
 		return constants.ErrInferenceProviderResponseInvalid
 	}
 	return nil
 }
 
-// versionForProvider returns the stable provider-advertised version string
-// bound into the hosted model identity digest. Baseten publishes a static model
-// creation timestamp per catalog entry; Nebius Token Factory refreshes created
-// to wall-clock time on vLLM-backed entries, so the versioned model ID is the
-// stable version token there.
+// modelVersion returns the stable provider-advertised version string bound into
+// the hosted model identity digest. Baseten publishes a static model creation
+// timestamp per catalog entry; Nebius Token Factory and Mistral refresh created
+// to wall-clock time, so the versioned model ID is the stable version token
+// there; OpenRouter publishes a dated canonical_slug when available.
 func (b *HostedChatBackend) modelVersion(m hostedChatModel) string {
-	if b.providerClass == constants.InferenceProviderNebius {
+	switch b.providerClass {
+	case constants.InferenceProviderNebius, constants.InferenceProviderMistral:
 		return m.ID
+	case constants.InferenceProviderOpenRouter:
+		if m.CanonicalSlug != "" {
+			return m.CanonicalSlug
+		}
+		if m.Created > 0 {
+			return strconv.FormatInt(m.Created, 10)
+		}
+		return m.ID
+	default:
+		return strconv.FormatInt(m.Created, 10)
 	}
-	return strconv.FormatInt(m.Created, 10)
 }
 
 type hostedChatModelList struct {
@@ -190,11 +265,66 @@ type hostedChatChunkChoice struct {
 	FinishReason *string              `json:"finish_reason"`
 }
 
+type hostedChatContentSegment struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
+type hostedChatContentPart struct {
+	Type     string                     `json:"type"`
+	Text     string                     `json:"text"`
+	Thinking []hostedChatContentSegment `json:"thinking"`
+}
+
+// hostedChatDeltaContent decodes delta.content as either a plain JSON string
+// (standard OpenAI chat completions) or an array of structured content blocks
+// (Mistral reasoning models emitting {"type":"thinking","thinking":[...]} and
+// {"type":"text","text":"..."}).
+type hostedChatDeltaContent struct {
+	text     string
+	thinking string
+}
+
+func (c *hostedChatDeltaContent) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	switch trimmed[0] {
+	case '"':
+		return json.Unmarshal(trimmed, &c.text)
+	case '[':
+		var parts []hostedChatContentPart
+		if err := json.Unmarshal(trimmed, &parts); err != nil {
+			return err
+		}
+		var textBuf, thinkBuf strings.Builder
+		for _, part := range parts {
+			switch part.Type {
+			case "thinking":
+				if part.Text != "" {
+					thinkBuf.WriteString(part.Text)
+				}
+				for _, seg := range part.Thinking {
+					thinkBuf.WriteString(seg.Text)
+				}
+			case "text", "":
+				textBuf.WriteString(part.Text)
+			}
+		}
+		c.text = textBuf.String()
+		c.thinking = thinkBuf.String()
+		return nil
+	default:
+		return constants.ErrInferenceProviderResponseInvalid
+	}
+}
+
 type hostedChatChunkDelta struct {
-	Content          string             `json:"content"`
-	ReasoningContent string             `json:"reasoning_content"`
-	Reasoning        string             `json:"reasoning"`
-	ToolCalls        []llamaCppToolCall `json:"tool_calls"`
+	Content          hostedChatDeltaContent `json:"content"`
+	ReasoningContent string                 `json:"reasoning_content"`
+	Reasoning        string                 `json:"reasoning"`
+	ToolCalls        []llamaCppToolCall     `json:"tool_calls"`
 }
 
 type hostedChatUsage struct {
@@ -216,7 +346,7 @@ type hostedChatStreamResult struct {
 
 func (b *HostedChatBackend) listModels(ctx context.Context, op string) ([]hostedChatModel, error) {
 	var list hostedChatModelList
-	if err := b.getJSON(ctx, op, &list, hostedChatAPIVer, "models"); err != nil {
+	if err := b.getJSON(ctx, op, &list, b.endpointParts("models")...); err != nil {
 		return nil, err
 	}
 	if (list.Object != "" && list.Object != "list") || len(list.Data) == 0 {
@@ -224,7 +354,7 @@ func (b *HostedChatBackend) listModels(ctx context.Context, op string) ([]hosted
 	}
 	seen := make(map[string]struct{}, len(list.Data))
 	for _, model := range list.Data {
-		if err := model.validate(); err != nil {
+		if err := b.validateModel(model); err != nil {
 			return nil, fmt.Errorf("%s: %s: model metadata: %w", b.component, op, err)
 		}
 		if _, duplicate := seen[model.ID]; duplicate {
@@ -262,7 +392,7 @@ func (b *HostedChatBackend) Status(ctx context.Context) (*models.BackendStatus, 
 	}
 	names := make([]string, 0, len(listed))
 	for _, model := range listed {
-		if validateNamespacedHostedModelID(model.ID) == nil {
+		if validateHostedChatModelID(b.providerClass, model.ID) == nil {
 			names = append(names, model.ID)
 		}
 	}
@@ -279,7 +409,7 @@ func (b *HostedChatBackend) ListProviderModelInventory(ctx context.Context) ([]P
 	}
 	entries := make([]ProviderModelInventoryEntry, 0, len(listed))
 	for _, model := range listed {
-		if validateNamespacedHostedModelID(model.ID) != nil {
+		if validateHostedChatModelID(b.providerClass, model.ID) != nil {
 			continue
 		}
 		digest, err := b.identityDigest(model)
@@ -292,7 +422,7 @@ func (b *HostedChatBackend) ListProviderModelInventory(ctx context.Context) ([]P
 		}
 		family, _, _ := strings.Cut(strings.ToLower(baseName), "-")
 		capabilities := []string{"completion"}
-		if slices.Contains(model.SupportedFeatures, "tools") {
+		if model.supportsTools() {
 			capabilities = append(capabilities, "tools")
 		}
 		entries = append(entries, ProviderModelInventoryEntry{
@@ -302,7 +432,7 @@ func (b *HostedChatBackend) ListProviderModelInventory(ctx context.Context) ([]P
 			ModelFamily:            family,
 			Quantization:           strings.TrimSpace(model.Quantization),
 			Format:                 constants.HostedModelFormat,
-			ContextLimit:           model.ContextLength,
+			ContextLimit:           model.effectiveContextLength(),
 			AdvertisedCapabilities: capabilities,
 		})
 	}
@@ -369,7 +499,7 @@ func (b *HostedChatBackend) Generate(ctx context.Context, req models.GenerateReq
 	if req.ProviderClass != b.providerClass {
 		return nil, fmt.Errorf("%s: generate: provider class %q: %w", b.component, req.ProviderClass, constants.ErrInferenceHostedNotAllowed)
 	}
-	if err := validateNamespacedHostedModelID(req.Model); err != nil {
+	if err := validateHostedChatModelID(b.providerClass, req.Model); err != nil {
 		return nil, fmt.Errorf("%s: generate: %w", b.component, err)
 	}
 	body, err := b.buildChatRequest(req)
@@ -406,7 +536,7 @@ func (b *HostedChatBackend) Generate(ctx context.Context, req models.GenerateReq
 
 	generationCtx, stopGeneration := context.WithCancel(ctx)
 	defer stopGeneration()
-	httpReq, err := b.newRequest(generationCtx, http.MethodPost, b.apiURL(hostedChatAPIVer, "chat", "completions"), bytes.NewReader(encoded))
+	httpReq, err := b.newRequest(generationCtx, http.MethodPost, b.apiURL(b.endpointParts("chat", "completions")...), bytes.NewReader(encoded))
 	if err != nil {
 		return nil, fmt.Errorf("%s: generate: build request: %w", b.component, err)
 	}
@@ -477,7 +607,7 @@ func (b *HostedChatBackend) Generate(ctx context.Context, req models.GenerateReq
 		TimeToFirstTokenNS:    timing.firstToken,
 		TimingSource:          timing.source,
 		FinishReason:          finishReason,
-		ContextWindow:         int32(min(metadata.ContextLength, math.MaxInt32)),
+		ContextWindow:         int32(min(metadata.effectiveContextLength(), math.MaxInt32)),
 		Model:                 req.Model,
 		ServedModelDigest:     servedModelDigest,
 		NormalizedRequestHash: normalizedRequestHash,
@@ -553,7 +683,7 @@ func (b *HostedChatBackend) decodeChatStream(
 				done = true
 				break
 			}
-			eventParts, sawOutput, err := state.consumeChunk(b.component, data)
+			eventParts, sawOutput, err := state.consumeChunk(b.providerClass, b.component, data)
 			if err != nil {
 				return hostedChatStreamResult{}, nil, nil, err
 			}
@@ -600,7 +730,7 @@ type hostedChatStreamState struct {
 	toolCallOrder          []int
 }
 
-func (s *hostedChatStreamState) consumeChunk(component, data string) ([]*operatorv1.InferenceResponsePart, bool, error) {
+func (s *hostedChatStreamState) consumeChunk(providerClass, component, data string) ([]*operatorv1.InferenceResponsePart, bool, error) {
 	invalid := func(reason string) ([]*operatorv1.InferenceResponsePart, bool, error) {
 		return nil, false, fmt.Errorf("%s: decode stream: %s: %w", component, reason, constants.ErrInferenceProviderResponseInvalid)
 	}
@@ -621,7 +751,7 @@ func (s *hostedChatStreamState) consumeChunk(component, data string) ([]*operato
 		s.result.responseID = chunk.ID
 	}
 	if chunk.Model != "" {
-		if validateNamespacedHostedModelID(chunk.Model) != nil {
+		if validateHostedChatModelID(providerClass, chunk.Model) != nil {
 			return invalid("served model invalid")
 		}
 		if s.result.servedModel != "" && s.result.servedModel != chunk.Model {
@@ -643,7 +773,11 @@ func (s *hostedChatStreamState) consumeChunk(component, data string) ([]*operato
 		if thinking == "" {
 			thinking = delta.Reasoning
 		}
-		hasDelta := thinking != "" || delta.Content != "" || len(delta.ToolCalls) > 0
+		if thinking == "" {
+			thinking = delta.Content.thinking
+		}
+		text := delta.Content.text
+		hasDelta := thinking != "" || text != "" || len(delta.ToolCalls) > 0
 		if s.result.finishReason != "" && hasDelta {
 			return invalid("delta after finish")
 		}
@@ -654,11 +788,11 @@ func (s *hostedChatStreamState) consumeChunk(component, data string) ([]*operato
 			}
 			eventParts = append(eventParts, &operatorv1.InferenceResponsePart{Part: &operatorv1.InferenceResponsePart_Thinking{Thinking: thinking}})
 		}
-		if delta.Content != "" {
-			if len(delta.Content) > maxInferenceResponsePartTextBytes {
+		if text != "" {
+			if len(text) > maxInferenceResponsePartTextBytes {
 				return invalid("content chunk too large")
 			}
-			eventParts = append(eventParts, &operatorv1.InferenceResponsePart{Part: &operatorv1.InferenceResponsePart_Text{Text: delta.Content}})
+			eventParts = append(eventParts, &operatorv1.InferenceResponsePart{Part: &operatorv1.InferenceResponsePart_Text{Text: text}})
 		}
 		if err := s.appendToolCalls(component, delta.ToolCalls); err != nil {
 			return nil, false, err

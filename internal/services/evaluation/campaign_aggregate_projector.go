@@ -171,11 +171,13 @@ type CampaignViewRecord struct {
 type runAggregateState struct {
 	// RunSummary and Executing are captured by the host at publication time.
 	// Assignment counters alone cannot establish process liveness.
-	RunSummary *CampaignRunSummary
-	Executing  bool
-	Release    CampaignRelease
-	Scheduled  uint32
-	Terminal   uint32
+	RunSummary          *CampaignRunSummary
+	Executing           bool
+	Release             CampaignRelease
+	JudgeVariantID      string
+	JudgeServedModelTag string
+	Scheduled           uint32
+	Terminal            uint32
 	// Judged counts terminal assignments that ended in a verdict on the model
 	// (completed or model_failed). Model accuracy uses this denominator;
 	// run pass rates use Terminal so every unsuccessful outcome counts.
@@ -313,7 +315,7 @@ func RunVerificationIdempotencyKey(runID string) string {
 // BoundVerificationSummaryIdempotencyKey returns the report-scoped key for a
 // newly bound verification summary revision.
 func BoundVerificationSummaryIdempotencyKey(runID, reportDigest string) string {
-	return fmt.Sprintf("%s:verification:summary:%s", runID, reportDigest)
+	return fmt.Sprintf("%s:verification:summary:%s:v2", runID, reportDigest)
 }
 
 // VerifiedModelSummaryIdempotencyKey returns the deterministic publication key
@@ -366,6 +368,17 @@ func (b *variantRoleAggregate) setFrozenVariant(variant *evalv1.ModelVariant) {
 	b.Quantization = variant.GetQuantization()
 	b.ContextLimit = variant.GetContextLimit()
 	b.ProviderClass = variant.GetProviderClass()
+}
+
+// attachJudgeVariant copies the campaign's frozen judge identity onto the
+// aggregate state so evaluation_summary projections name the judge that scored
+// the run.
+func (s *runAggregateState) attachJudgeVariant(judge *evalv1.ModelVariant) {
+	if s == nil || judge == nil {
+		return
+	}
+	s.JudgeVariantID = judge.GetVariantId()
+	s.JudgeServedModelTag = judge.GetServedModelTag()
 }
 
 // attachModelRegistry resolves the specifications of heterogeneous slots, which
@@ -918,7 +931,7 @@ func BuildRunCompletionViewRecords(run *evalv1.EvaluationRun, assignments []*eva
 		return nil, err
 	}
 	records = append(records, CampaignViewRecord{
-		IdempotencyKey: RunCompletionIdempotencyKey(runID) + ":evaluation_summary:v2",
+		IdempotencyKey: RunCompletionIdempotencyKey(runID) + ":evaluation_summary:v3",
 		Body:           summaryBody,
 	})
 
@@ -1321,6 +1334,8 @@ type evaluationSummaryRecord struct {
 	SuiteID                string                             `json:"suite_id"`
 	Arm                    string                             `json:"arm"`
 	EvaluationUnit         string                             `json:"evaluation_unit"`
+	JudgeVariantID         string                             `json:"judge_variant_id,omitempty"`
+	JudgeServedModelTag    string                             `json:"judge_served_model_tag,omitempty"`
 	ModelRoleMapping       map[string]string                  `json:"model_role_mapping"`
 	Formations             []formationSummaryRecord           `json:"formations,omitempty"`
 	LifecycleState         string                             `json:"lifecycle_state"`
@@ -1382,6 +1397,8 @@ func buildEvaluationSummaryRecord(input evaluationSummaryInput) (*evaluationSumm
 		SuiteID:                suiteForRun(run, state).SuiteID,
 		Arm:                    armForRun(run),
 		EvaluationUnit:         evaluationUnitForRun(run),
+		JudgeVariantID:         state.JudgeVariantID,
+		JudgeServedModelTag:    state.JudgeServedModelTag,
 		ModelRoleMapping:       buildModelRoleMapping(state),
 		Formations:             buildFormationSummaryRecords(state),
 		LifecycleState:         lifecycleStateForAggregate(state),

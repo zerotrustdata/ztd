@@ -1824,3 +1824,113 @@ export function modelRemoteHostedLeaderboardRows(
 ): ModelOverallLeaderboardRow[] {
   return aggregateOverallRows(buildSizeFreeRoleRows(models, evaluations, 'remote-hosted'), false);
 }
+
+/** Sentinel value meaning "include runs from every judge" in the Leaderboard judge filter. */
+export const LEADERBOARD_JUDGE_ALL = 'all';
+
+export interface LeaderboardJudgeOption {
+  /** Stable judge key: frozen judge served_model_tag, falling back to judge_variant_id. */
+  key: string;
+  label: string;
+  /** Distinct overall-ranked models plus qualified formation runs scored by this judge. */
+  overallCount: number;
+  /** Distinct role-qualified models plus qualified formation runs scored by this judge. */
+  qualifiedCount: number;
+  /** Distinct published runs scored by this judge in the active release. */
+  runCount: number;
+  /** Newest observed_at across runs scored by this judge. */
+  latestObservedAt: string;
+}
+
+/** Canonical judge identifier for an evaluation run, or undefined when the run has no recorded judge. */
+export function evaluationJudgeKey(
+  evaluation: Pick<EvaluationSummary, 'judge_served_model_tag' | 'judge_variant_id'>,
+): string | undefined {
+  const tag = evaluation.judge_served_model_tag?.trim();
+  if (tag) return tag;
+  const variant = evaluation.judge_variant_id?.trim();
+  return variant || undefined;
+}
+
+/** Available judges for the current release, ordered with the most common leaderboard judge first.
+ *  Counts distinct overall-ranked models (plus qualified formation runs) first so repeated runs of a
+ *  single model do not outrank the judge that scored the widest set of leaderboard entries; ties break
+ *  by role-qualified entries, then total runs, then recency, then name. */
+export function leaderboardJudgeOptions(
+  models: ModelSummary[],
+  evaluations: EvaluationSummary[],
+): LeaderboardJudgeOption[] {
+  const byJudge = new Map<string, { runs: EvaluationSummary[]; datasets: Set<string>; latestObservedAt: string }>();
+  for (const run of evaluations) {
+    const key = evaluationJudgeKey(run);
+    if (!key) continue;
+    const entry = byJudge.get(key) ?? { runs: [], datasets: new Set<string>(), latestObservedAt: '' };
+    entry.runs.push(run);
+    entry.datasets.add(run.dataset_id);
+    const observedAt = run.observed_at ?? '';
+    if (observedAt.localeCompare(entry.latestObservedAt) > 0) {
+      entry.latestObservedAt = observedAt;
+    }
+    byJudge.set(key, entry);
+  }
+
+  const options: LeaderboardJudgeOption[] = [];
+  for (const [key, entry] of byJudge.entries()) {
+    const judgeModels = models.filter((model) => entry.datasets.has(model.dataset_id));
+    const overallModels = modelCombinedOverallLeaderboardRows(judgeModels, entry.runs).length;
+    const roleQualifiedVariants = new Set(
+      roleTableCandidates(judgeModels, 'all', entry.runs)
+        .filter(hasLeaderboardEvidence)
+        .map((model) => model.variant_id),
+    );
+    const qualifiedFormations = entry.runs.filter(
+      (run) =>
+        run.evaluation_unit === 'system' &&
+        run.quality_state === 'exploratory_verified' &&
+        run.lifecycle_state === 'completed' &&
+        (run.formations?.length ?? 0) > 0,
+    ).length;
+    options.push({
+      key,
+      label: key,
+      overallCount: overallModels + qualifiedFormations,
+      qualifiedCount: roleQualifiedVariants.size + qualifiedFormations,
+      runCount: entry.runs.length,
+      latestObservedAt: entry.latestObservedAt,
+    });
+  }
+
+  return options.sort(
+    (a, b) =>
+      b.overallCount - a.overallCount ||
+      b.qualifiedCount - a.qualifiedCount ||
+      b.runCount - a.runCount ||
+      b.latestObservedAt.localeCompare(a.latestObservedAt) ||
+      a.key.localeCompare(b.key),
+  );
+}
+
+/** The default judge for the Leaderboard: the most common recorded judge in the active release,
+ *  or LEADERBOARD_JUDGE_ALL when no evaluation in the release carries judge metadata. */
+export function defaultLeaderboardJudge(
+  models: ModelSummary[],
+  evaluations: EvaluationSummary[],
+): string {
+  return leaderboardJudgeOptions(models, evaluations)[0]?.key ?? LEADERBOARD_JUDGE_ALL;
+}
+
+/** Restrict Leaderboard models and evaluations to runs scored by the selected judge.
+ *  When a specific judge is chosen, runs without that recorded judge fail closed and are excluded. */
+export function filterLeaderboardByJudge(
+  models: ModelSummary[],
+  evaluations: EvaluationSummary[],
+  judge: string,
+): { models: ModelSummary[]; evaluations: EvaluationSummary[] } {
+  if (!judge || judge === LEADERBOARD_JUDGE_ALL) {
+    return { models, evaluations };
+  }
+  const matchingEvaluations = evaluations.filter((run) => evaluationJudgeKey(run) === judge);
+  const matchingDatasets = new Set(matchingEvaluations.map((run) => run.dataset_id));
+  const matchingModels = models.filter((model) => matchingDatasets.has(model.dataset_id));
+  return { models: matchingModels, evaluations: matchingEvaluations };
+}

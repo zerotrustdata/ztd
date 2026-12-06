@@ -310,7 +310,7 @@ func modelsAddCmd(deps nativeEvalDeps) *cobra.Command {
 		Short: "Add or update one model in the registry (or the catalog with --catalog)",
 		Long: `Add or update one model, recalculating the registry digest and matrix size.
 
-A hosted model (--provider gemini, anthropic, openai, baseten, or nebius) is read from the
+A hosted model (--provider gemini, anthropic, openai, baseten, nebius, openrouter, mistral, or meta) is read from the
 governed Inference Operator's live inventory and binds the hosted model
 identity digest it reports; the other descriptive flags do not apply to it.
 
@@ -395,7 +395,7 @@ Examples:
 	cmd.Flags().StringVar(&quant, "quant", "Q4_K_M", "Quantization format")
 	cmd.Flags().StringVar(&digest, "digest", "", "SHA-256 model digest (derived from provider and tag when omitted)")
 	cmd.Flags().Uint32Var(&contextLimit, "context", 0, "Model context token limit")
-	cmd.Flags().StringVar(&providerClass, "provider", constants.InferenceProviderOllama, "Inference provider class: ollama, llamacpp, or a hosted class (gemini, anthropic, openai, baseten, nebius)")
+	cmd.Flags().StringVar(&providerClass, "provider", constants.InferenceProviderOllama, "Inference provider class: ollama, llamacpp, or a hosted class (gemini, anthropic, openai, baseten, nebius, openrouter, mistral, meta)")
 	cmd.Flags().BoolVar(&catalog, flagCatalog, false, "Target the checked-in catalog instead of the registry")
 	return cmd
 }

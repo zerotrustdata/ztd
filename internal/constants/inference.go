@@ -119,13 +119,16 @@ const (
 // OpenAI are hosted providers: the Operator calls the vendor's API with the
 // vendor's API key, and the weights stay with the vendor.
 const (
-	InferenceProviderOllama    = "ollama"
-	InferenceProviderLlamaCpp  = "llamacpp"
-	InferenceProviderGemini    = "gemini"
-	InferenceProviderAnthropic = "anthropic"
-	InferenceProviderOpenAI    = "openai"
-	InferenceProviderBaseten   = "baseten"
-	InferenceProviderNebius    = "nebius"
+	InferenceProviderOllama     = "ollama"
+	InferenceProviderLlamaCpp   = "llamacpp"
+	InferenceProviderGemini     = "gemini"
+	InferenceProviderAnthropic  = "anthropic"
+	InferenceProviderOpenAI     = "openai"
+	InferenceProviderBaseten    = "baseten"
+	InferenceProviderNebius     = "nebius"
+	InferenceProviderOpenRouter = "openrouter"
+	InferenceProviderMistral    = "mistral"
+	InferenceProviderMeta       = "meta"
 )
 
 // HostedInferenceProviders lists every hosted provider class in canonical
@@ -136,6 +139,9 @@ var HostedInferenceProviders = []string{
 	InferenceProviderOpenAI,
 	InferenceProviderBaseten,
 	InferenceProviderNebius,
+	InferenceProviderOpenRouter,
+	InferenceProviderMistral,
+	InferenceProviderMeta,
 }
 
 // LocalInferenceProviders lists every local provider class in canonical
@@ -173,6 +179,12 @@ func HostedInferenceProviderOrigin(class string) (string, bool) {
 		return "https://inference.baseten.co", true
 	case InferenceProviderNebius:
 		return "https://api.tokenfactory.nebius.com", true
+	case InferenceProviderOpenRouter:
+		return "https://openrouter.ai", true
+	case InferenceProviderMistral:
+		return "https://api.mistral.ai", true
+	case InferenceProviderMeta:
+		return "https://api.meta.ai", true
 	default:
 		return "", false
 	}
@@ -193,6 +205,12 @@ func HostedInferenceProviderAPIKeyEnv(class string) (EnvVarKey, bool) {
 		return EnvVar.BasetenAPIKey, true
 	case InferenceProviderNebius:
 		return EnvVar.NebiusAPIKey, true
+	case InferenceProviderOpenRouter:
+		return EnvVar.OpenRouterAPIKey, true
+	case InferenceProviderMistral:
+		return EnvVar.MistralAPIKey, true
+	case InferenceProviderMeta:
+		return EnvVar.MuseAPIKey, true
 	default:
 		return "", false
 	}

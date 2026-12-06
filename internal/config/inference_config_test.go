@@ -81,17 +81,20 @@ func TestNewProvenanceOperatorConfig_ModelStorageFormat(t *testing.T) {
 }
 
 func TestNewInferenceConfig_HostedProvidersComeFromKeys(t *testing.T) {
-	setKeys := func(t *testing.T, gemini, anthropic, openai, baseten, nebius string) {
+	setKeys := func(t *testing.T, gemini, anthropic, openai, baseten, nebius, openrouter, mistral, muse string) {
 		t.Helper()
 		t.Setenv(string(constants.EnvVar.GeminiAPIKey), gemini)
 		t.Setenv(string(constants.EnvVar.AnthropicAPIKey), anthropic)
 		t.Setenv(string(constants.EnvVar.OpenAIAPIKey), openai)
 		t.Setenv(string(constants.EnvVar.BasetenAPIKey), baseten)
 		t.Setenv(string(constants.EnvVar.NebiusAPIKey), nebius)
+		t.Setenv(string(constants.EnvVar.OpenRouterAPIKey), openrouter)
+		t.Setenv(string(constants.EnvVar.MistralAPIKey), mistral)
+		t.Setenv(string(constants.EnvVar.MuseAPIKey), muse)
 	}
 
 	t.Run("each class with a key is served, in canonical order", func(t *testing.T) {
-		setKeys(t, "g-key", "", " o-key ", "b-key", "n-key")
+		setKeys(t, "g-key", "", " o-key ", "b-key", "n-key", "or-key", "mi-key", "mu-key")
 		got, err := newInferenceConfig(true, LoadOptions{})
 		require.NoError(t, err)
 		assert.Equal(t, []string{
@@ -99,16 +102,19 @@ func TestNewInferenceConfig_HostedProvidersComeFromKeys(t *testing.T) {
 			constants.InferenceProviderOpenAI,
 			constants.InferenceProviderBaseten,
 			constants.InferenceProviderNebius,
+			constants.InferenceProviderOpenRouter,
+			constants.InferenceProviderMistral,
+			constants.InferenceProviderMeta,
 		}, got.HostedProviders)
 	})
 	t.Run("no key serves no hosted class", func(t *testing.T) {
-		setKeys(t, "", "", "", "", "")
+		setKeys(t, "", "", "", "", "", "", "", "")
 		got, err := newInferenceConfig(true, LoadOptions{})
 		require.NoError(t, err)
 		assert.Empty(t, got.HostedProviders)
 	})
 	t.Run("without the inference capability keys are ignored", func(t *testing.T) {
-		setKeys(t, "g-key", "a-key", "\n", "b-key", "n-key")
+		setKeys(t, "g-key", "a-key", "\n", "b-key", "n-key", "or-key", "mi-key", "mu-key")
 		got, err := newInferenceConfig(false, LoadOptions{})
 		require.NoError(t, err)
 		assert.Empty(t, got.HostedProviders)
@@ -119,7 +125,7 @@ func TestNewInferenceConfig_HostedProvidersComeFromKeys(t *testing.T) {
 		"a key ending in CR":    "abc\r",
 	} {
 		t.Run(name+" fails startup", func(t *testing.T) {
-			setKeys(t, "", key, "", "", "")
+			setKeys(t, "", key, "", "", "", "", "", "")
 			_, err := newInferenceConfig(true, LoadOptions{})
 			require.ErrorIs(t, err, constants.ErrInferenceHostedProviderKeyInvalid)
 			assert.Contains(t, err.Error(), string(constants.EnvVar.AnthropicAPIKey), "the error names the variable")

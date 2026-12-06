@@ -258,6 +258,24 @@
       "value": "NEBIUS_API_KEY",
       "category": "secret",
       "description": "Nebius Token Factory API key for the hosted nebius inference provider an Inference Operator serves when this key is set at its start"
+    },
+    "OpenRouterAPIKey": {
+      "_go_const": "EnvVar.OpenRouterAPIKey",
+      "value": "OPENROUTER_API_KEY",
+      "category": "secret",
+      "description": "OpenRouter API key for the hosted openrouter inference provider an Inference Operator serves when this key is set at its start"
+    },
+    "MistralAPIKey": {
+      "_go_const": "EnvVar.MistralAPIKey",
+      "value": "MISTRAL_API_KEY",
+      "category": "secret",
+      "description": "Mistral API key for the hosted mistral inference provider an Inference Operator serves when this key is set at its start"
+    },
+    "MuseAPIKey": {
+      "_go_const": "EnvVar.MuseAPIKey",
+      "value": "MUSE_API_KEY",
+      "category": "secret",
+      "description": "Meta Muse API key for the hosted meta inference provider an Inference Operator serves when this key is set at its start"
     }
   }
 }

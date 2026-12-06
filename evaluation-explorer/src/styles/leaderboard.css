@@ -255,3 +255,9 @@
 }
 
 .models-header .section-heading h2 { font-size: 22px; line-height: 1.25; margin: 0 0 4px; }
+
+.leaderboard-judge-note {
+  margin: -6px 0 12px;
+  font-size: 13px;
+  color: var(--fg-muted);
+}

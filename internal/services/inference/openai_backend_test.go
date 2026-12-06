@@ -912,3 +912,53 @@ func TestNewHostedBackend_OpenAI(t *testing.T) {
 		assert.Equal(t, openaiOrigin(t), backend.(*OpenAIBackend).origin)
 	})
 }
+
+func TestMetaResponsesBackend_InventoryAndGenerate(t *testing.T) {
+	const metaModel = "muse-spark-1.3"
+	metaOrigin, ok := constants.HostedInferenceProviderOrigin(constants.InferenceProviderMeta)
+	require.True(t, ok)
+
+	t.Setenv(string(constants.EnvVar.MuseAPIKey), openaiTestKey)
+	hosted, err := NewHostedBackend(constants.InferenceProviderMeta, testutil.NewTestLogger())
+	require.NoError(t, err)
+	assert.Equal(t, constants.InferenceProviderMeta, hosted.ProviderClass())
+
+	fake := &openaiFake{
+		modelID: metaModel,
+		created: 0,
+		list:    `{"object":"list","data":[{"id":"muse-spark-1.3","object":"model","created":0,"owned_by":"meta"}]}`,
+		stream:  openaiToolCallStream(metaModel) + "data: [DONE]\r\n\r\n",
+	}
+	backend, err := NewMetaBackend(metaOrigin, openaiTestKey, testutil.NewTestLogger())
+	require.NoError(t, err)
+	backend.client = &http.Client{Transport: fake}
+
+	entries, err := backend.ListProviderModelInventory(testutil.Context(t))
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	assert.Equal(t, constants.InferenceProviderMeta, entries[0].ProviderClass)
+	assert.Equal(t, metaModel, entries[0].ServedModelTag)
+
+	wantDigest, err := models.ComputeHostedModelIdentityDigest(constants.InferenceProviderMeta, metaOrigin, metaModel, metaModel)
+	require.NoError(t, err)
+	assert.Equal(t, wantDigest, entries[0].ModelDigest)
+
+	resp, err := backend.Generate(testutil.Context(t), models.GenerateRequest{
+		ProviderClass: constants.InferenceProviderMeta,
+		Model:         metaModel,
+		ModelDigest:   wantDigest,
+		Messages: []*operatorv1.InferenceMessage{{
+			Role:  operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER,
+			Parts: []*operatorv1.InferenceMessagePart{{Part: &operatorv1.InferenceMessagePart_Text{Text: "Weather in Paris?"}}},
+		}},
+		Tools: []*operatorv1.InferenceToolDeclaration{{
+			Name:       "get_weather",
+			JsonSchema: `{"properties":{"city":{"type":"string"}},"required":["city"],"type":"object"}`,
+		}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "stop", resp.FinishReason)
+	require.Len(t, resp.Parts, 2)
+	assert.Equal(t, "get_weather", resp.Parts[1].GetToolCall().GetName())
+	require.NoError(t, models.ValidateHostedEgress(constants.InferenceProviderMeta, metaModel, wantDigest, resp.ToProtoInferenceResult()))
+}

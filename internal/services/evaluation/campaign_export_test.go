@@ -289,6 +289,7 @@ func TestCampaignExporter_ExportRunWithVerification(t *testing.T) {
 
 	aggregateState, err := CollectRunAggregateState(assignments, results)
 	require.NoError(t, err)
+	aggregateState.attachJudgeVariant(spec.GetJudgeVariant())
 	aggregateState.Release, err = store.LoadCampaignRelease(context.Background(), run.GetCampaignBinding().GetCampaignId())
 	require.NoError(t, err)
 	expectedAggregateRecords, err := BuildRunAggregateViewRecords(run, aggregateState, report, time.Unix(1_700_000_300, 0).UTC(), "")
