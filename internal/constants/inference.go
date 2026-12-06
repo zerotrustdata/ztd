@@ -124,11 +124,19 @@ const (
 	InferenceProviderGemini    = "gemini"
 	InferenceProviderAnthropic = "anthropic"
 	InferenceProviderOpenAI    = "openai"
+	InferenceProviderBaseten   = "baseten"
+	InferenceProviderNebius    = "nebius"
 )
 
 // HostedInferenceProviders lists every hosted provider class in canonical
 // order: the order an Inference Operator discovers and declares them in.
-var HostedInferenceProviders = []string{InferenceProviderGemini, InferenceProviderAnthropic, InferenceProviderOpenAI}
+var HostedInferenceProviders = []string{
+	InferenceProviderGemini,
+	InferenceProviderAnthropic,
+	InferenceProviderOpenAI,
+	InferenceProviderBaseten,
+	InferenceProviderNebius,
+}
 
 // LocalInferenceProviders lists every local provider class in canonical
 // order.
@@ -161,6 +169,10 @@ func HostedInferenceProviderOrigin(class string) (string, bool) {
 		return "https://api.anthropic.com", true
 	case InferenceProviderOpenAI:
 		return "https://api.openai.com", true
+	case InferenceProviderBaseten:
+		return "https://inference.baseten.co", true
+	case InferenceProviderNebius:
+		return "https://api.tokenfactory.nebius.com", true
 	default:
 		return "", false
 	}
@@ -177,6 +189,10 @@ func HostedInferenceProviderAPIKeyEnv(class string) (EnvVarKey, bool) {
 		return EnvVar.AnthropicAPIKey, true
 	case InferenceProviderOpenAI:
 		return EnvVar.OpenAIAPIKey, true
+	case InferenceProviderBaseten:
+		return EnvVar.BasetenAPIKey, true
+	case InferenceProviderNebius:
+		return EnvVar.NebiusAPIKey, true
 	default:
 		return "", false
 	}

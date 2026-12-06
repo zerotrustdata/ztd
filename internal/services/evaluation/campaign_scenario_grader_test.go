@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
@@ -624,6 +625,50 @@ func TestGradePlayerCriteriaV4AcceptsEveryFrozenTriageLabel(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, grades, 1)
 			assert.Equal(t, tc.pass, grades[0].GetStatus() == evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_PASS, grades[0].GetDetail())
+		})
+	}
+}
+
+// A role that runs on every loop turn reports one player grade, not one per
+// step: per-step grades let a long failed loop inflate the deterministic pass
+// rate and exceed the public mirror's grade-summary bound.
+func TestGradePlayerCriteriaReportsOneGradePerRole(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		complexity []constants.TriageComplexity
+		wantPass   bool
+		wantDetail string
+	}{
+		{"single step keeps its step-level detail", []constants.TriageComplexity{constants.TriageComplexitySimple},
+			true, "role router satisfied persona expectations"},
+		{"single failing step keeps its step-level detail", []constants.TriageComplexity{constants.TriageComplexityComplex},
+			false, "role router failed persona expectations: LABEL_MISMATCH (complexity complex, want simple)"},
+		{"every step passed", []constants.TriageComplexity{constants.TriageComplexitySimple, constants.TriageComplexitySimple, constants.TriageComplexitySimple},
+			true, "role router satisfied persona expectations on 3/3 steps"},
+		{"one failing step fails the role", []constants.TriageComplexity{constants.TriageComplexitySimple, constants.TriageComplexityComplex, constants.TriageComplexityComplex},
+			false, "role router satisfied persona expectations on 1/3 steps; step 2 failed: LABEL_MISMATCH (complexity complex, want simple)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			players := &ScenarioPlayerExpectations{Triage: &TriageExpectation{
+				Complexity: []constants.TriageComplexity{constants.TriageComplexitySimple},
+				Intent:     []constants.TriageIntent{constants.TriageIntentAction},
+				Posture:    []constants.TriagePosture{constants.TriagePostureNormal},
+			}}
+			trace := routerTrace(evalv1.EvaluationCallClassification_EVALUATION_CALL_CLASSIFICATION_SCORED_CHAIN)
+			template := trace.Steps[0]
+			trace.Steps = nil
+			for i, complexity := range tc.complexity {
+				step := proto.Clone(template).(*evalv1.AgentStep)
+				step.Index = uint32(i + 1)
+				step.GetRouter().Complexity = string(complexity)
+				trace.Steps = append(trace.Steps, step)
+			}
+			grades, err := (homogeneousGrader{req: playerGradingErrorRequest(players), view: agentGradingView{Trace: trace}}).gradePlayerCriteria()
+			require.NoError(t, err)
+			require.Len(t, grades, 1)
+			assert.Equal(t, "player-router", grades[0].GetCriterionId())
+			assert.Equal(t, tc.wantPass, grades[0].GetStatus() == evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_PASS)
+			assert.Equal(t, tc.wantDetail, grades[0].GetDetail())
 		})
 	}
 }

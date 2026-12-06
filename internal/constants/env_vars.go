@@ -52,6 +52,8 @@ var EnvVar = struct {
 	GeminiAPIKey          EnvVarKey
 	AnthropicAPIKey       EnvVarKey
 	OpenAIAPIKey          EnvVarKey
+	BasetenAPIKey         EnvVarKey
+	NebiusAPIKey          EnvVarKey
 }{
 	OllamaEndpoint:        EnvVarKey("ZTD_OLLAMA_ENDPOINT"),
 	E2EFleetSessions:      EnvVarKey("ZTD_E2E_FLEET_SESSIONS"),
@@ -93,6 +95,8 @@ var EnvVar = struct {
 	GeminiAPIKey:          EnvVarKey("GEMINI_API_KEY"),
 	AnthropicAPIKey:       EnvVarKey("ANTHROPIC_API_KEY"),
 	OpenAIAPIKey:          EnvVarKey("OPENAI_API_KEY"),
+	BasetenAPIKey:         EnvVarKey("BASETEN_API_KEY"),
+	NebiusAPIKey:          EnvVarKey("NEBIUS_API_KEY"),
 }
 
 // SecretEnvVars are the registry keys in category "secret". They are ztd's own
@@ -102,6 +106,8 @@ var SecretEnvVars = []EnvVarKey{
 	EnvVar.GeminiAPIKey,
 	EnvVar.AnthropicAPIKey,
 	EnvVar.OpenAIAPIKey,
+	EnvVar.BasetenAPIKey,
+	EnvVar.NebiusAPIKey,
 }
 
 // UserEndpointEnvVars are the registry keys in category "user_endpoint".

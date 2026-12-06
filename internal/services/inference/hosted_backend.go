@@ -67,6 +67,10 @@ func NewHostedBackend(class string, logger *slog.Logger) (HostedBackend, error) 
 		return NewAnthropicBackend(origin, key, logger)
 	case constants.InferenceProviderOpenAI:
 		return NewOpenAIBackend(origin, key, logger)
+	case constants.InferenceProviderBaseten:
+		return NewBasetenBackend(origin, key, logger)
+	case constants.InferenceProviderNebius:
+		return NewNebiusBackend(origin, key, logger)
 	default:
 		return nil, fmt.Errorf("inference: hosted provider %q: %w", class, constants.ErrInferenceHostedProviderNoClient)
 	}

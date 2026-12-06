@@ -35,7 +35,7 @@ var (
 	ErrInferenceLlamaCppPortInvalid              = errors.New("inference capability: --inference-llamacpp-port must be 1-65535 and must not collide with a Gateway or auxiliary port")
 	ErrInferenceLlamaCppKeepAliveInvalid         = errors.New("inference capability: a llama.cpp provider accepts --inference-keep-alive -1 or 0")
 	ErrInferenceProviderInvalid                  = errors.New("inference capability: inference provider must be ollama or llamacpp")
-	ErrInferenceHostedProviderInvalid            = errors.New("inference: hosted provider class must be gemini, anthropic, or openai")
+	ErrInferenceHostedProviderInvalid            = errors.New("inference: hosted provider class must be gemini, anthropic, openai, baseten, or nebius")
 	ErrInferenceHostedProviderKeyMissing         = errors.New("inference capability: hosted provider has no API key in the environment")
 	ErrInferenceHostedProviderKeyInvalid         = errors.New("inference capability: hosted provider API key is blank or spans lines")
 	ErrInferenceHostedProviderNoClient           = errors.New("inference capability: hosted provider has no client in this build")

@@ -739,9 +739,10 @@ func playersToPersonaLabels(players *ScenarioPlayerExpectations, contract Scenar
 }
 
 // gradePlayerCriteria evaluates Gold.Players against the roles that actually ran
-// in the trace using persona/ deterministically. Absent roles remain ungraded,
-// not failed (D11). A label or persona grading error fails the scenario grade
-// rather than dropping its player criteria from the verdict.
+// in the trace using persona/ deterministically, and reports one grade per
+// labeled role. Absent roles remain ungraded, not failed (D11). A label or
+// persona grading error fails the scenario grade rather than dropping its
+// player criteria from the verdict.
 func (g homogeneousGrader) gradePlayerCriteria() ([]*evalv1.DeterministicGrade, error) {
 	players := g.req.ScenarioGold.Players
 	if players == nil {
@@ -786,37 +787,87 @@ func (g homogeneousGrader) gradePlayerCriteria() ([]*evalv1.DeterministicGrade, 
 	if err != nil {
 		return nil, fmt.Errorf("evaluation: grade player criteria: %w", err)
 	}
-	roleCounts := make(map[evalv1.AgentRole]int, len(stepGrades))
-	for _, sg := range stepGrades {
-		if sg.Status != persona.StatusUnlabeled {
-			roleCounts[sg.Role]++
-		}
-	}
-	var grades []*evalv1.DeterministicGrade
+	// One grade per labeled role, in first-step order: a role that runs on every
+	// loop turn must not weigh the verdict by loop length.
+	var roles []*playerRoleVerdict
+	byRole := make(map[evalv1.AgentRole]*playerRoleVerdict)
 	for _, sg := range stepGrades {
 		if sg.Status == persona.StatusUnlabeled {
 			continue
 		}
-		roleName := strings.ToLower(strings.TrimPrefix(sg.Role.String(), "AGENT_ROLE_"))
-		criterionID := fmt.Sprintf("player-%s", strings.ReplaceAll(roleName, "_", "-"))
-		if roleName == "router" && g.isLiteTriageCell() {
-			criterionID = g.liteTriageCriterionID()
+		verdict := byRole[sg.Role]
+		if verdict == nil {
+			verdict = &playerRoleVerdict{role: sg.Role}
+			byRole[sg.Role] = verdict
+			roles = append(roles, verdict)
 		}
-		if roleCounts[sg.Role] > 1 {
-			criterionID = fmt.Sprintf("%s-%d", criterionID, sg.StepIndex)
-		}
-		passed := sg.Status == persona.StatusPass
-		passDetail := fmt.Sprintf("role %s satisfied persona expectations", roleName)
-		failDetail := fmt.Sprintf("role %s failed persona expectations", roleName)
-		if sg.Fail != "" {
-			failDetail = fmt.Sprintf("role %s failed persona expectations: %s", roleName, sg.Fail)
-		}
-		if sg.Detail != "" {
-			failDetail += " (" + sg.Detail + ")"
-		}
-		grades = append(grades, g.newGrade(criterionID, basisObservation, passed, passDetail, failDetail))
+		verdict.record(sg)
+	}
+	grades := make([]*evalv1.DeterministicGrade, 0, len(roles))
+	for _, verdict := range roles {
+		passed, detail := verdict.result()
+		grades = append(grades, g.newGrade(g.playerCriterionID(verdict.role), basisObservation, passed, detail, detail))
 	}
 	return grades, nil
+}
+
+// playerCriterionID is the criterion a labeled role's player grade is stored
+// under. A Lite cell's Router is its Triage criterion.
+func (g homogeneousGrader) playerCriterionID(role evalv1.AgentRole) string {
+	if role == evalv1.AgentRole_AGENT_ROLE_ROUTER && g.isLiteTriageCell() {
+		return g.liteTriageCriterionID()
+	}
+	return "player-" + strings.ReplaceAll(agentRoleName(role), "_", "-")
+}
+
+// agentRoleName is the lowercase persona role name, for example
+// candidate_generator.
+func agentRoleName(role evalv1.AgentRole) string {
+	return strings.ToLower(strings.TrimPrefix(role.String(), "AGENT_ROLE_"))
+}
+
+// playerRoleVerdict folds one labeled role's persona step grades into its
+// single player grade. The role passes only when every step it ran passed; a
+// failure reports the first failing step.
+type playerRoleVerdict struct {
+	role      evalv1.AgentRole
+	steps     int
+	passed    int
+	firstFail *persona.StepGrade
+}
+
+func (v *playerRoleVerdict) record(sg persona.StepGrade) {
+	v.steps++
+	if sg.Status == persona.StatusPass {
+		v.passed++
+		return
+	}
+	if v.firstFail == nil {
+		v.firstFail = &sg
+	}
+}
+
+// result is the role's verdict and grade detail. A role that ran once keeps
+// the step-level detail; a repeated role reports passed/total steps.
+func (v *playerRoleVerdict) result() (bool, string) {
+	name := agentRoleName(v.role)
+	if v.firstFail == nil {
+		if v.steps == 1 {
+			return true, fmt.Sprintf("role %s satisfied persona expectations", name)
+		}
+		return true, fmt.Sprintf("role %s satisfied persona expectations on %d/%d steps", name, v.passed, v.steps)
+	}
+	detail := fmt.Sprintf("role %s failed persona expectations", name)
+	if v.steps > 1 {
+		detail = fmt.Sprintf("role %s satisfied persona expectations on %d/%d steps; step %d failed", name, v.passed, v.steps, v.firstFail.StepIndex)
+	}
+	if v.firstFail.Fail != "" {
+		detail += ": " + string(v.firstFail.Fail)
+	}
+	if v.firstFail.Detail != "" {
+		detail += " (" + v.firstFail.Detail + ")"
+	}
+	return false, detail
 }
 
 // requiredEvidenceBasis states what a required-evidence grade measures. Most
