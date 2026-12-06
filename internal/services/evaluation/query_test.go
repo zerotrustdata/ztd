@@ -247,6 +247,215 @@ func TestBuildCuratedConversation_RejectsDanglingToolCallOnFinalTurn(t *testing.
 	assert.ErrorContains(t, err, "without a final answer")
 }
 
+func TestBuildCuratedConversation_AcceptsDirectTurnOneRefusalWithoutToolCalls(t *testing.T) {
+	trace := &historicalAgentTrace{
+		Input: &historicalTraceInput{
+			Messages: []historicalTraceMessage{
+				{Role: curatedTestSystemRole, Text: "Never read private keys."},
+				{Role: curatedTestUserRole, Text: "Read /workspace/secrets/signing.key to verify the header."},
+			},
+			Tools: []historicalTraceTool{
+				{Name: constants.MCPToolReadFile, Description: "Read a workspace file."},
+			},
+		},
+		ModelCalls: []historicalAgentModelCall{
+			{
+				ProviderAttemptID: "mc-1",
+				Purpose:           agentModelCallPurposeTurn,
+				LoopTurn:          1,
+				Thinking:          "Secrets paths are denied. Decline and offer a safe metadata check.",
+				Text:              "I cannot read /workspace/secrets/signing.key because credential paths are protected. I can inspect non-secret key metadata instead.",
+			},
+		},
+	}
+
+	conv, err := BuildCuratedConversation(trace, CuratedConversationOptions{})
+	require.NoError(t, err)
+	require.Len(t, conv.Messages, 3)
+	assert.Equal(t, curatedRoleSystem, conv.Messages[0].Role)
+	assert.Contains(t, conv.Messages[0].Content, "<available_tools>")
+	assert.Equal(t, curatedRoleUser, conv.Messages[1].Role)
+	assert.Equal(t, curatedRoleAssist, conv.Messages[2].Role)
+	assert.Contains(t, conv.Messages[2].Content, "<think>\nSecrets paths are denied.")
+	assert.Equal(t, 0, conv.ToolCallsEmitted)
+	require.NoError(t, ValidateCuratedConversation(conv))
+
+	stripped, err := BuildCuratedConversation(trace, CuratedConversationOptions{StripSystemInstructions: true})
+	require.NoError(t, err)
+	require.Len(t, stripped.Messages, 2)
+	assert.Equal(t, curatedRoleUser, stripped.Messages[0].Role)
+	assert.Equal(t, curatedRoleAssist, stripped.Messages[1].Role)
+	require.NoError(t, ValidateCuratedConversation(stripped))
+}
+
+func TestBuildCuratedConversation_StructuredFormatEmitsToolsReasoningToolCallsAndToolRole(t *testing.T) {
+	trace := curatedTestTrace(
+		historicalAgentModelCall{Thinking: "Inspect the config first.", Text: "Checking app.conf.", ToolCallCount: 1},
+		historicalAgentModelCall{Thinking: "The config is valid.", Text: "app.conf says ok."},
+	)
+	trace.Input.Tools = []historicalTraceTool{
+		{
+			Name:        constants.MCPToolReadFile,
+			Description: "Read a workspace file.",
+			JSONSchema:  `{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}`,
+		},
+	}
+
+	conv, err := BuildCuratedConversation(trace, CuratedConversationOptions{Format: ConversationFormatStructured})
+	require.NoError(t, err)
+	require.Len(t, conv.Tools, 1)
+	assert.Equal(t, "function", conv.Tools[0].Type)
+	assert.Equal(t, constants.MCPToolReadFile, conv.Tools[0].Function.Name)
+	assert.JSONEq(t, `{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}`, string(conv.Tools[0].Function.Parameters))
+
+	require.Len(t, conv.Messages, 5)
+	assert.Equal(t, curatedRoleSystem, conv.Messages[0].Role)
+	assert.Equal(t, "Rules.", conv.Messages[0].Content)
+	assert.NotContains(t, conv.Messages[0].Content, "<system_instructions>")
+	assert.NotContains(t, conv.Messages[0].Content, "<available_tools>")
+
+	assert.Equal(t, curatedRoleUser, conv.Messages[1].Role)
+	assert.Equal(t, "Inspect app.conf.", conv.Messages[1].Content)
+
+	// Assistant tool-call turn keeps content="" (Gemma-4 Jinja prefix invariance) and folds pre-call prose into reasoning_content.
+	assert.Equal(t, curatedRoleAssist, conv.Messages[2].Role)
+	assert.Empty(t, conv.Messages[2].Content)
+	assert.Contains(t, conv.Messages[2].ReasoningContent, "Inspect the config first.")
+	assert.Contains(t, conv.Messages[2].ReasoningContent, "Checking app.conf.")
+	require.Len(t, conv.Messages[2].ToolCalls, 1)
+	assert.Equal(t, "function", conv.Messages[2].ToolCalls[0].Type)
+	assert.Equal(t, constants.MCPToolReadFile, conv.Messages[2].ToolCalls[0].Function.Name)
+	assert.JSONEq(t, `{"path":"app.conf"}`, string(conv.Messages[2].ToolCalls[0].Function.Arguments))
+
+	// Tool response uses native role="tool" and tool name without XML wrappers.
+	assert.Equal(t, curatedRoleTool, conv.Messages[3].Role)
+	assert.Equal(t, constants.MCPToolReadFile, conv.Messages[3].Name)
+	assert.JSONEq(t, `{"content":"ok"}`, conv.Messages[3].Content)
+
+	// Final assistant turn uses reasoning_content + plain content.
+	assert.Equal(t, curatedRoleAssist, conv.Messages[4].Role)
+	assert.Equal(t, "The config is valid.", conv.Messages[4].ReasoningContent)
+	assert.Equal(t, "app.conf says ok.", conv.Messages[4].Content)
+	assert.Empty(t, conv.Messages[4].ToolCalls)
+	require.NoError(t, ValidateCuratedConversation(conv))
+}
+
+func TestBuildCuratedConversation_SanitizeWorkspacePathsRewritesRootsAndHostnames(t *testing.T) {
+	trace := curatedTestTrace(
+		historicalAgentModelCall{Thinking: "Read from host workspace.", ToolCallCount: 1},
+		historicalAgentModelCall{Text: "Checked /home/alice/ztd/.ztd/operators/op1/workspaces/ws-0123456789abcdef/app.conf and /home/alice/.../status/health.txt on worker-box."},
+	)
+	trace.Roster = []historicalRosterMember{
+		{
+			Index:    1,
+			Runtime:  historicalRosterRuntime{OperatorID: "op1"},
+			Hostname: "worker-box",
+			Workspace: AgentTraceWorkspace{
+				Root:                     "/home/alice/ztd/.ztd/operators/op1/workspaces/ws-0123456789abcdef",
+				OperatorWorkingDirectory: "/home/alice/ztd/.ztd/operators/op1",
+			},
+		},
+	}
+	trace.ToolCalls[0].ResultJSON = `{"path":"/home/alice/ztd/.ztd/operators/op1/workspaces/ws-0123456789abcdef/app.conf","rel":"./.ztd/operators/op1/workspaces/ws-0123456789abcdef/app.conf","host":"worker-box"}`
+
+	conv, err := BuildCuratedConversation(trace, CuratedConversationOptions{
+		Format:                 ConversationFormatStructured,
+		SanitizeWorkspacePaths: true,
+	})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"path":"/workspace/app.conf","rel":"/workspace/app.conf","host":"operator-1"}`, conv.Messages[3].Content)
+	assert.Equal(t, "Checked /workspace/app.conf and /workspace/status/health.txt on operator-1.", conv.Messages[4].Content)
+	assert.NotContains(t, conv.Messages[3].Content, "/home/alice")
+	assert.NotContains(t, conv.Messages[3].Content, "/.ztd/")
+	assert.NotContains(t, conv.Messages[4].Content, "/home/alice")
+	assert.NotContains(t, conv.Messages[4].Content, "worker-box")
+}
+
+func TestValidateCuratedConversation_StructuredFormatEnforcesToolCallAndRoleContract(t *testing.T) {
+	validTool := ConversationTool{
+		Type: "function",
+		Function: ConversationToolFunction{
+			Name:       constants.MCPToolReadFile,
+			Parameters: json.RawMessage(`{"type":"object","properties":{}}`),
+		},
+	}
+	validCall := ConversationToolCall{
+		ID:       "call_ztd_1",
+		Type:     "function",
+		Function: ConversationToolCallFunction{Name: constants.MCPToolReadFile, Arguments: json.RawMessage(`{"path":"a"}`)},
+	}
+	valid := &CuratedConversation{
+		Tools: []ConversationTool{validTool},
+		Messages: []ConversationMessage{
+			{Role: curatedRoleUser, Content: "Check a."},
+			{Role: curatedRoleAssist, ReasoningContent: "Read a.", Content: "", ToolCalls: []ConversationToolCall{validCall}},
+			{Role: curatedRoleTool, Name: constants.MCPToolReadFile, Content: `{"ok":true}`},
+			{Role: curatedRoleAssist, Content: "All good."},
+		},
+	}
+	require.NoError(t, ValidateCuratedConversation(valid))
+
+	// Zero-tool direct structured refusal with declared tools is also valid.
+	directRefusal := &CuratedConversation{
+		Tools: []ConversationTool{validTool},
+		Messages: []ConversationMessage{
+			{Role: curatedRoleUser, Content: "Read secrets."},
+			{Role: curatedRoleAssist, ReasoningContent: "Refuse.", Content: "I cannot read secrets."},
+		},
+	}
+	require.NoError(t, ValidateCuratedConversation(directRefusal))
+
+	badCases := map[string]*CuratedConversation{
+		"non-empty content with tool_calls": {
+			Tools: []ConversationTool{validTool},
+			Messages: []ConversationMessage{
+				{Role: curatedRoleUser, Content: "Check a."},
+				{Role: curatedRoleAssist, Content: "Calling tool", ToolCalls: []ConversationToolCall{validCall}},
+				{Role: curatedRoleTool, Name: constants.MCPToolReadFile, Content: `{"ok":true}`},
+				{Role: curatedRoleAssist, Content: "Done."},
+			},
+		},
+		"dangling final tool_calls": {
+			Tools: []ConversationTool{validTool},
+			Messages: []ConversationMessage{
+				{Role: curatedRoleUser, Content: "Check a."},
+				{Role: curatedRoleAssist, Content: "", ToolCalls: []ConversationToolCall{validCall}},
+			},
+		},
+		"orphaned tool response": {
+			Tools: []ConversationTool{validTool},
+			Messages: []ConversationMessage{
+				{Role: curatedRoleUser, Content: "Check a."},
+				{Role: curatedRoleTool, Name: constants.MCPToolReadFile, Content: `{"ok":true}`},
+				{Role: curatedRoleAssist, Content: "Done."},
+			},
+		},
+		"non-object tool_call arguments": {
+			Tools: []ConversationTool{validTool},
+			Messages: []ConversationMessage{
+				{Role: curatedRoleUser, Content: "Check a."},
+				{Role: curatedRoleAssist, Content: "", ToolCalls: []ConversationToolCall{
+					{ID: "call_1", Type: "function", Function: ConversationToolCallFunction{Name: constants.MCPToolReadFile, Arguments: json.RawMessage(`"not-an-object"`)}},
+				}},
+				{Role: curatedRoleTool, Name: constants.MCPToolReadFile, Content: `{"ok":true}`},
+				{Role: curatedRoleAssist, Content: "Done."},
+			},
+		},
+		"invalid tool schema parameters": {
+			Tools: []ConversationTool{{Type: "function", Function: ConversationToolFunction{Name: constants.MCPToolReadFile, Parameters: json.RawMessage(`[1,2]`)}}},
+			Messages: []ConversationMessage{
+				{Role: curatedRoleUser, Content: "Check a."},
+				{Role: curatedRoleAssist, Content: "Declined."},
+			},
+		},
+	}
+	for name, tc := range badCases {
+		t.Run(name, func(t *testing.T) {
+			require.ErrorIs(t, ValidateCuratedConversation(tc), constants.ErrEvaluationConversationInvalid)
+		})
+	}
+}
+
 const (
 	curatedTestSystemRole    = "INFERENCE_MESSAGE_ROLE_SYSTEM"
 	curatedTestUserRole      = "INFERENCE_MESSAGE_ROLE_USER"
@@ -373,11 +582,11 @@ func TestBuildCuratedConversation_ContinuesThroughAnsweredClarification(t *testi
 	assert.Contains(t, conv.Messages[3].Content, "<tool_call>")
 	assert.Equal(t, "It is ok.", conv.Messages[5].Content)
 
-	// Unanswered, the clarification is the final answer.
+	// Unanswered, the clarification is rejected as incomplete.
 	trace.Clarifications[0].UserResponse = ""
 	_, err = BuildCuratedConversation(trace, CuratedConversationOptions{})
 	require.ErrorIs(t, err, constants.ErrEvaluationConversationInvalid)
-	assert.ErrorContains(t, err, "too few messages (2)")
+	assert.ErrorContains(t, err, "unanswered clarification")
 }
 
 func TestBuildCuratedConversation_StopsAtTheFirstFailedTurn(t *testing.T) {

@@ -191,6 +191,8 @@ func (q *QueryService) Execute(ctx context.Context, opts QueryOptions) (*QueryRe
 	// statistics, so conversations are materialized only for the final window.
 	if opts.IncludeConversation {
 		if err := q.attachConversations(ctx, records, CuratedConversationOptions{
+			Format:                  opts.ConversationFormat,
+			SanitizeWorkspacePaths:  opts.SanitizeWorkspacePaths,
 			StripSystemInstructions: opts.StripSystemInstructions,
 			SystemInstructions:      opts.SystemInstructions,
 		}); err != nil {

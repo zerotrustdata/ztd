@@ -401,6 +401,9 @@ func ValidateQueryOptions(opts QueryOptions) error {
 	if opts.StripSystemInstructions && opts.SystemInstructions != "" {
 		return fmt.Errorf("evaluation: query --strip-system-instructions cannot be combined with --alt-system: %w", constants.ErrEvaluationFlagsInvalid)
 	}
+	if _, err := NormalizeConversationFormat(opts.ConversationFormat); err != nil {
+		return err
+	}
 	if opts.Offset < 0 {
 		return fmt.Errorf("evaluation: query --offset must be non-negative: %w", constants.ErrEvaluationFlagsInvalid)
 	}

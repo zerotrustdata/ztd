@@ -29,7 +29,7 @@ import (
 // under another version is discarded and rebuilt from the evidence.
 // TestQueryIndex_DerivationGolden pins the derivation so a change that forgets
 // the bump fails.
-const queryIndexSchemaVersion = 1
+const queryIndexSchemaVersion = 2
 
 // queryIndexFile is a run's query index: one entry per assignment trace,
 // holding the query projection derived from the trace, its assignment result,

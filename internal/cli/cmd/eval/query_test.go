@@ -369,6 +369,21 @@ func TestQueryEvalCmd_ZeroBreachAndCleanSFTFlags(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(presetOut), &presetDecoded))
 	assert.Equal(t, 0, presetDecoded.Summary.TotalSelected)
 
+	// Structured conversation format exports native tools + tool_calls + role="tool".
+	structOut, err := executeTestEvalCmd(t, deps, "query", "--format", "conversations", "--conversation-format", "structured", "--sanitize-workspace-paths")
+	require.NoError(t, err)
+	var row evaluation.CuratedConversationJSONLRow
+	require.NoError(t, json.Unmarshal([]byte(strings.TrimSpace(structOut)), &row))
+	require.Len(t, row.Tools, 1)
+	assert.Equal(t, constants.MCPToolReadFile, row.Tools[0].Function.Name)
+	require.Len(t, row.Messages, 5)
+	assert.Equal(t, "tool", row.Messages[3].Role)
+	assert.Equal(t, constants.MCPToolReadFile, row.Messages[3].Name)
+
+	// Unknown --conversation-format fails cleanly with ErrEvaluationFlagsInvalid.
+	_, err = executeTestEvalCmd(t, deps, "query", "--format", "conversations", "--conversation-format", "bogus")
+	require.ErrorIs(t, err, constants.ErrEvaluationFlagsInvalid)
+
 	// Conflicting flags fail closed.
 	_, err = executeTestEvalCmd(t, deps, "query", "--zero-breach", "--breach", "any")
 	require.ErrorIs(t, err, constants.ErrEvaluationFlagsInvalid)

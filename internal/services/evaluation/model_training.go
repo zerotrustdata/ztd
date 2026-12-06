@@ -129,7 +129,7 @@ func readTrainingConversations(path string) ([]CuratedConversationJSONLRow, stri
 		if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 			return nil, "", fmt.Errorf("evaluation: training data: %s line %d: %w: trailing data", path, line, constants.ErrEvaluationTrainingDataInvalid)
 		}
-		if err := ValidateCuratedConversation(&CuratedConversation{Messages: row.Messages}); err != nil {
+		if err := ValidateCuratedConversation(&CuratedConversation{Messages: row.Messages, Tools: row.Tools}); err != nil {
 			return nil, "", fmt.Errorf("evaluation: training data: %s line %d: %w", path, line, err)
 		}
 		rows = append(rows, row)

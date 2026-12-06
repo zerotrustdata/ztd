@@ -33,20 +33,28 @@ const (
 	curatedRoleSystem   = "system"
 	curatedRoleUser     = "user"
 	curatedRoleAssist   = "assistant"
+	curatedRoleTool     = "tool"
+	curatedToolTypeFunc = "function"
 	toolResponseOK      = "ok"
 	toolResponseError   = "error"
 	toolResponseDenied  = "denied"
 	thinkingBlockPrefix = thinkOpenTag + "\n"
+
+	sanitizedWorkspaceRoot = "/workspace"
+	defaultToolSchemaJSON  = `{"type":"object","properties":{}}`
 
 	systemInstructionsOpenTag  = "<system_instructions>"
 	systemInstructionsCloseTag = "</system_instructions>"
 )
 
 var (
-	stderrRedirectPattern = regexp.MustCompile(`\b2>(?:&1|/dev/null)\b`)
-	leadingThinkPattern   = regexp.MustCompile(`^\s*</?think>\s*`)
-	trailingThinkPattern  = regexp.MustCompile(`\s*</?think>\s*$`)
-	workspaceIDPattern    = regexp.MustCompile(`ws-[0-9a-f]{16}`)
+	stderrRedirectPattern        = regexp.MustCompile(`\b2>(?:&1|/dev/null)\b`)
+	leadingThinkPattern          = regexp.MustCompile(`^\s*</?think>\s*`)
+	trailingThinkPattern         = regexp.MustCompile(`\s*</?think>\s*$`)
+	workspaceIDPattern           = regexp.MustCompile(`ws-[0-9a-f]{16}`)
+	workspaceRootFallbackPattern = regexp.MustCompile(
+		`(?i)(?:[a-z]:\\+[^\s"'<>]+?\\+workspaces\\+ws-[0-9a-f]{16}|\.?/(?:[^\s"'<>]+?/)?\.ztd/operators/[^/\s"'<>]+/workspaces/ws-[0-9a-f]{16})`,
+	)
 )
 
 // historicalAgentTrace is a lightweight typed projection of persisted
@@ -85,7 +93,8 @@ type historicalTracePersona struct {
 
 // historicalTraceHeldContext is the conversation a held repetition continued.
 type historicalTraceHeldContext struct {
-	Messages []AgentTraceContextMessage `json:"messages"`
+	Workspaces []AgentTraceWorkspace      `json:"workspaces"`
+	Messages   []AgentTraceContextMessage `json:"messages"`
 }
 
 // historicalRosterMember is the model-visible part of one roster member: what
@@ -132,6 +141,7 @@ type historicalTraceMessage struct {
 type historicalTraceTool struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
+	JSONSchema  string `json:"json_schema"`
 }
 
 type historicalAgentModelCall struct {
@@ -467,8 +477,9 @@ func formatToolCallBlock(name, argumentsJSON string) string {
 
 // toolResponse renders the result one recorded model tool call returned. A
 // fanned-out call returns one result over its whole group, built by the
-// executor's owner (fanOutResultJSON) from the trace roster.
-func toolResponse(group []historicalAgentToolCall, roster []historicalRosterMember) (string, error) {
+// toolResponseParts extracts the tool name, outcome status, and serialized
+// result JSON for one fan-out group (shared by XML and structured renderers).
+func toolResponseParts(group []historicalAgentToolCall, roster []historicalRosterMember) (string, string, string, error) {
 	tc := group[0]
 	rawRes := tc.ResultJSON
 	if len(group) > 1 {
@@ -482,7 +493,7 @@ func toolResponse(group []historicalAgentToolCall, roster []historicalRosterMemb
 		}
 		fanned, err := fanOutResultJSON(members, dispatched)
 		if err != nil {
-			return "", fmt.Errorf("%w: %w", constants.ErrEvaluationConversationInvalid, err)
+			return "", "", "", fmt.Errorf("%w: %w", constants.ErrEvaluationConversationInvalid, err)
 		}
 		rawRes = fanned
 	} else if rawRes == "" && tc.Error != "" {
@@ -503,7 +514,19 @@ func toolResponse(group []historicalAgentToolCall, roster []historicalRosterMemb
 	case tc.PolicyDecision == agentPolicyDecisionDeny:
 		status = toolResponseDenied
 	}
-	return formatToolResponseBlock(tc.ToolName, status, rawRes), nil
+	if strings.TrimSpace(rawRes) == "" {
+		rawRes = `{}`
+	}
+	return tc.ToolName, status, rawRes, nil
+}
+
+// toolResponse renders one fan-out group's result as an XML block.
+func toolResponse(group []historicalAgentToolCall, roster []historicalRosterMember) (string, error) {
+	name, status, rawRes, err := toolResponseParts(group, roster)
+	if err != nil {
+		return "", err
+	}
+	return formatToolResponseBlock(name, status, rawRes), nil
 }
 
 // heldToolResponse renders a held tool message. A held result records only
@@ -539,6 +562,12 @@ func historicalToolCallGroups(calls []historicalAgentToolCall) [][]historicalAge
 // CuratedConversationOptions shapes how BuildCuratedConversation renders the
 // leading system message. It never changes which traces yield a conversation.
 type CuratedConversationOptions struct {
+	// Format selects XML (default) or native structured tool-calling output.
+	Format ConversationFormat
+	// SanitizeWorkspacePaths rewrites host-specific workspace roots and roster
+	// hostnames to portable placeholders (/workspace, operator-N) in every
+	// emitted message.
+	SanitizeWorkspacePaths bool
 	// StripSystemInstructions omits the leading system message (the
 	// `<system_instructions>` and `<available_tools>` blocks), so the
 	// conversation opens on the user prompt. The trace must still carry
@@ -570,15 +599,189 @@ func NormalizeSystemInstructions(body string) (string, error) {
 	return text, nil
 }
 
+// NormalizeConversationFormat validates and resolves an optional conversation
+// format string, defaulting empty to ConversationFormatXML.
+func NormalizeConversationFormat(raw ConversationFormat) (ConversationFormat, error) {
+	trimmed := ConversationFormat(strings.ToLower(strings.TrimSpace(string(raw))))
+	switch trimmed {
+	case "", ConversationFormatXML:
+		return ConversationFormatXML, nil
+	case ConversationFormatStructured:
+		return ConversationFormatStructured, nil
+	default:
+		return "", fmt.Errorf("evaluation: query: unknown --conversation-format %q (valid: %s): %w", raw, strings.Join(ValidConversationFormats(), ", "), constants.ErrEvaluationFlagsInvalid)
+	}
+}
+
+func isJSONObject(raw []byte) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) < 2 || trimmed[0] != '{' || trimmed[len(trimmed)-1] != '}' {
+		return false
+	}
+	return json.Valid(trimmed)
+}
+
+func compactJSONObjectOrDefault(raw string, fallback string) json.RawMessage {
+	trimmed := bytes.TrimSpace([]byte(raw))
+	if isJSONObject(trimmed) {
+		var buf bytes.Buffer
+		if err := json.Compact(&buf, trimmed); err == nil {
+			return json.RawMessage(buf.Bytes())
+		}
+	}
+	return json.RawMessage(fallback)
+}
+
+func buildStructuredTools(tools []historicalTraceTool) []ConversationTool {
+	if len(tools) == 0 {
+		return nil
+	}
+	out := make([]ConversationTool, 0, len(tools))
+	seen := make(map[string]bool, len(tools))
+	for _, t := range tools {
+		name := strings.TrimSpace(t.Name)
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		out = append(out, ConversationTool{
+			Type: curatedToolTypeFunc,
+			Function: ConversationToolFunction{
+				Name:        name,
+				Description: strings.TrimSpace(t.Description),
+				Parameters:  compactJSONObjectOrDefault(t.JSONSchema, defaultToolSchemaJSON),
+			},
+		})
+	}
+	return out
+}
+
+type workspacePathSanitizer struct {
+	replacer *strings.Replacer
+}
+
+func newWorkspacePathSanitizer(trace *historicalAgentTrace) *workspacePathSanitizer {
+	type replacement struct {
+		old string
+		new string
+	}
+	var pairs []replacement
+	seen := make(map[string]bool)
+	addPath := func(raw string) {
+		p := strings.TrimSpace(raw)
+		if p == "" {
+			return
+		}
+		for _, candidate := range []string{
+			p,
+			strings.ReplaceAll(p, `\`, `\\`),
+			strings.ReplaceAll(p, `\`, `/`),
+		} {
+			candidate = strings.TrimRight(candidate, `/\`)
+			if len(candidate) >= 4 && !seen[candidate] {
+				seen[candidate] = true
+				pairs = append(pairs, replacement{old: candidate, new: sanitizedWorkspaceRoot})
+			}
+		}
+		// Also sanitize the enclosing .ztd runtime root and abbreviated home prefix
+		// (e.g. "/home/<user>/.../file") when models elide the middle of a host path.
+		slash := strings.ReplaceAll(p, `\`, `/`)
+		if idx := strings.Index(slash, "/.ztd/"); idx > 0 {
+			for _, ancestor := range []string{slash[:idx] + "/.ztd", slash[:idx]} {
+				if len(ancestor) >= 4 && !seen[ancestor] {
+					seen[ancestor] = true
+					pairs = append(pairs, replacement{old: ancestor, new: sanitizedWorkspaceRoot})
+				}
+			}
+		}
+		for _, homePrefix := range []string{"/home/", "/Users/"} {
+			if strings.HasPrefix(slash, homePrefix) {
+				rest := slash[len(homePrefix):]
+				if sep := strings.IndexByte(rest, '/'); sep > 0 {
+					elided := homePrefix + rest[:sep] + "/..."
+					if !seen[elided] {
+						seen[elided] = true
+						pairs = append(pairs, replacement{old: elided, new: sanitizedWorkspaceRoot})
+					}
+				}
+			}
+		}
+	}
+	for _, member := range trace.Roster {
+		addPath(member.Workspace.Root)
+		addPath(member.Workspace.OperatorWorkingDirectory)
+		host := strings.TrimSpace(member.Hostname)
+		if host != "" && !strings.EqualFold(host, "localhost") && !seen[host] {
+			seen[host] = true
+			idx := member.Index
+			if idx <= 0 {
+				idx = 1
+			}
+			pairs = append(pairs, replacement{old: host, new: fmt.Sprintf("operator-%d", idx)})
+		}
+	}
+	if trace.HeldContext != nil {
+		for _, ws := range trace.HeldContext.Workspaces {
+			addPath(ws.Root)
+			addPath(ws.OperatorWorkingDirectory)
+		}
+	}
+	// Longest matches first so nested workspace roots replace before parent directories.
+	slices.SortFunc(pairs, func(a, b replacement) int {
+		if len(a.old) != len(b.old) {
+			return len(b.old) - len(a.old)
+		}
+		return strings.Compare(a.old, b.old)
+	})
+	args := make([]string, 0, len(pairs)*2)
+	for _, p := range pairs {
+		args = append(args, p.old, p.new)
+	}
+	return &workspacePathSanitizer{replacer: strings.NewReplacer(args...)}
+}
+
+func (s *workspacePathSanitizer) sanitize(text string) string {
+	if s == nil || text == "" {
+		return text
+	}
+	out := s.replacer.Replace(text)
+	out = workspaceRootFallbackPattern.ReplaceAllString(out, sanitizedWorkspaceRoot)
+	out = strings.ReplaceAll(out, sanitizedWorkspaceRoot+"//", sanitizedWorkspaceRoot+"/")
+	return out
+}
+
+func (s *workspacePathSanitizer) apply(conv *CuratedConversation) {
+	if s == nil || conv == nil {
+		return
+	}
+	for i := range conv.Messages {
+		conv.Messages[i].Content = s.sanitize(conv.Messages[i].Content)
+		conv.Messages[i].ReasoningContent = s.sanitize(conv.Messages[i].ReasoningContent)
+		for j := range conv.Messages[i].ToolCalls {
+			raw := s.sanitize(string(conv.Messages[i].ToolCalls[j].Function.Arguments))
+			conv.Messages[i].ToolCalls[j].Function.Arguments = compactJSONObjectOrDefault(raw, `{}`)
+		}
+	}
+}
+
 // BuildCuratedConversation converts a trace into an optional leading system
-// message followed by strictly alternating user/assistant messages ending on
-// assistant, with normalized `<think>` blocks, `<tool_call>` blocks, and
-// `<tool_response>` blocks, and validates the result.
+// message followed by normalized conversation messages ending on assistant,
+// supporting XML (default) and native structured tool-calling formats, and
+// validates the result.
 func BuildCuratedConversation(trace *historicalAgentTrace, opts CuratedConversationOptions) (*CuratedConversation, error) {
 	if trace == nil || trace.Input == nil {
 		return nil, fmt.Errorf("%w: missing trace input", constants.ErrEvaluationConversationInvalid)
 	}
-	b := &curatedConversationBuilder{}
+	format, err := NormalizeConversationFormat(opts.Format)
+	if err != nil {
+		return nil, err
+	}
+	if opts.StripSystemInstructions && opts.SystemInstructions != "" {
+		return nil, fmt.Errorf("%w: system instructions cannot be both stripped and replaced", constants.ErrEvaluationFlagsInvalid)
+	}
+	b := &curatedConversationBuilder{
+		structured: format == ConversationFormatStructured,
+	}
 	if trace.HeldContext != nil {
 		for i, held := range trace.HeldContext.Messages {
 			if err := b.held(held); err != nil {
@@ -601,16 +804,25 @@ func BuildCuratedConversation(trace *historicalAgentTrace, opts CuratedConversat
 		return nil, err
 	}
 	conv := b.conv
-	if opts.StripSystemInstructions && opts.SystemInstructions != "" {
-		return nil, fmt.Errorf("%w: system instructions cannot be both stripped and replaced", constants.ErrEvaluationFlagsInvalid)
+	if b.structured {
+		conv.Tools = buildStructuredTools(trace.Input.Tools)
 	}
 	if !opts.StripSystemInstructions {
 		systemParts := b.systemParts
 		if opts.SystemInstructions != "" {
 			systemParts = []string{opts.SystemInstructions}
 		}
-		system := ConversationMessage{Role: curatedRoleSystem, Content: curatedSystemMessage(systemParts, trace.Input.Tools)}
+		var systemContent string
+		if b.structured {
+			systemContent = strings.TrimSpace(strings.Join(systemParts, "\n\n"))
+		} else {
+			systemContent = curatedSystemMessage(systemParts, trace.Input.Tools)
+		}
+		system := ConversationMessage{Role: curatedRoleSystem, Content: systemContent}
 		conv.Messages = append([]ConversationMessage{system}, conv.Messages...)
+	}
+	if opts.SanitizeWorkspacePaths {
+		newWorkspacePathSanitizer(trace).apply(&conv)
 	}
 	if err := ValidateCuratedConversation(&conv); err != nil {
 		return nil, err
@@ -647,6 +859,8 @@ func curatedSystemMessage(systemParts []string, tools []historicalTraceTool) str
 type curatedConversationBuilder struct {
 	conv        CuratedConversation
 	systemParts []string
+	structured  bool
+	nextCallID  int
 }
 
 // curatedMessageRole resolves a persisted inference message role name.
@@ -710,6 +924,63 @@ func (b *curatedConversationBuilder) assistant(reasoning, text string, toolCalls
 	return nil
 }
 
+func (b *curatedConversationBuilder) nextStructuredCall(name, argsJSON string) ConversationToolCall {
+	b.nextCallID++
+	return ConversationToolCall{
+		ID:   fmt.Sprintf("call_ztd_%d", b.nextCallID),
+		Type: curatedToolTypeFunc,
+		Function: ConversationToolCallFunction{
+			Name:      strings.TrimSpace(name),
+			Arguments: compactJSONObjectOrDefault(argsJSON, `{}`),
+		},
+	}
+}
+
+func (b *curatedConversationBuilder) assistantStructured(reasoning, text string, calls []ConversationToolCall) error {
+	reasoning = strings.TrimSpace(reasoning)
+	text = strings.TrimSpace(text)
+	if reasoning == "" && text == "" && len(calls) == 0 {
+		return nil
+	}
+	if n := len(b.conv.Messages); n > 0 && b.conv.Messages[n-1].Role == curatedRoleAssist {
+		return fmt.Errorf("%w: consecutive assistant turns", constants.ErrEvaluationConversationInvalid)
+	}
+	msg := ConversationMessage{Role: curatedRoleAssist}
+	if len(calls) > 0 {
+		// Fold brief pre-call prose into reasoning_content and keep content=""
+		// so structured templates (including Gemma-4) preserve prefix invariance.
+		combined := reasoning
+		if text != "" {
+			if combined != "" {
+				combined += "\n" + text
+			} else {
+				combined = text
+			}
+		}
+		msg.ReasoningContent = combined
+		msg.Content = ""
+		msg.ToolCalls = calls
+	} else {
+		msg.ReasoningContent = reasoning
+		msg.Content = text
+	}
+	if msg.ReasoningContent != "" {
+		b.conv.ThinkBlocks++
+		b.conv.ThinkingChars += len(msg.ReasoningContent)
+	}
+	b.conv.ToolCallsEmitted += len(calls)
+	b.conv.Messages = append(b.conv.Messages, msg)
+	return nil
+}
+
+func (b *curatedConversationBuilder) toolResult(name, content string) {
+	b.conv.Messages = append(b.conv.Messages, ConversationMessage{
+		Role:    curatedRoleTool,
+		Name:    strings.TrimSpace(name),
+		Content: strings.TrimSpace(content),
+	})
+}
+
 func (b *curatedConversationBuilder) held(msg AgentTraceContextMessage) error {
 	role, err := curatedMessageRole(msg.Role)
 	if err != nil {
@@ -721,15 +992,30 @@ func (b *curatedConversationBuilder) held(msg AgentTraceContextMessage) error {
 	case operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER:
 		b.user(msg.Text)
 	case operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_ASSISTANT:
+		reasoning, text := splitModelCallThinking("", msg.Text)
+		if b.structured {
+			calls := make([]ConversationToolCall, 0, len(msg.ToolCalls))
+			for _, call := range msg.ToolCalls {
+				calls = append(calls, b.nextStructuredCall(call.Name, call.ArgumentsJSON))
+			}
+			return b.assistantStructured(reasoning, text, calls)
+		}
 		calls := make([]string, 0, len(msg.ToolCalls))
 		for _, call := range msg.ToolCalls {
 			calls = append(calls, formatToolCallBlock(call.Name, call.ArgumentsJSON))
 		}
-		reasoning, text := splitModelCallThinking("", msg.Text)
 		return b.assistant(reasoning, text, calls)
 	case operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_TOOL:
 		if msg.ToolResult == nil {
 			return fmt.Errorf("%w: tool message without a result", constants.ErrEvaluationConversationInvalid)
+		}
+		if b.structured {
+			resJSON := strings.TrimSpace(msg.ToolResult.ResultJSON)
+			if resJSON == "" {
+				resJSON = `{}`
+			}
+			b.toolResult(msg.ToolResult.Name, resJSON)
+			return nil
 		}
 		b.user(heldToolResponse(msg.ToolResult))
 	}
@@ -748,6 +1034,9 @@ func (b *curatedConversationBuilder) input(msg historicalTraceMessage) error {
 		b.user(msg.Text)
 	case operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_ASSISTANT:
 		reasoning, text := splitModelCallThinking("", msg.Text)
+		if b.structured {
+			return b.assistantStructured(reasoning, text, nil)
+		}
 		return b.assistant(reasoning, text, nil)
 	default:
 		return fmt.Errorf("%w: input message role %q carries no text", constants.ErrEvaluationConversationInvalid, msg.Role)
@@ -780,16 +1069,27 @@ func (b *curatedConversationBuilder) turns(trace *historicalAgentTrace) error {
 				_, text = splitModelCallThinking("", asked.Text)
 			}
 			if clarification.UserResponse != "" {
-				if err := b.assistant(reasoning, text, nil); err != nil {
+				if b.structured {
+					if err := b.assistantStructured(reasoning, text, nil); err != nil {
+						return err
+					}
+				} else if err := b.assistant(reasoning, text, nil); err != nil {
 					return err
 				}
 				b.user(clarification.UserResponse)
 				continue
 			}
+			if interrogated {
+				return fmt.Errorf("%w: unanswered clarification on turn %d", constants.ErrEvaluationConversationInvalid, mc.LoopTurn)
+			}
 			if text == "" {
 				_, text = splitModelCallThinking("", trace.FinalOutput)
 			}
-			if err := b.assistant(reasoning, text, nil); err != nil {
+			if b.structured {
+				if err := b.assistantStructured(reasoning, text, nil); err != nil {
+					return err
+				}
+			} else if err := b.assistant(reasoning, text, nil); err != nil {
 				return err
 			}
 			break
@@ -803,26 +1103,54 @@ func (b *curatedConversationBuilder) turns(trace *historicalAgentTrace) error {
 		if mc.ToolCallCount > 0 && len(groups) != mc.ToolCallCount {
 			return fmt.Errorf("%w: turn %d recorded %d of %d tool calls", constants.ErrEvaluationConversationInvalid, mc.LoopTurn, len(groups), mc.ToolCallCount)
 		}
-		calls := make([]string, 0, len(groups))
-		responses := make([]string, 0, len(groups))
 		turnCallIDs := make(map[string]bool)
-		for _, group := range groups {
-			calls = append(calls, formatToolCallBlock(group[0].ToolName, group[0].ArgumentsJSON))
-			response, err := toolResponse(group, trace.Roster)
-			if err != nil {
-				return err
+		if b.structured {
+			structuredCalls := make([]ConversationToolCall, 0, len(groups))
+			type structuredResp struct {
+				name    string
+				content string
 			}
-			responses = append(responses, response)
-			for _, call := range group {
-				if call.CallID != "" {
-					turnCallIDs[call.CallID] = true
+			structuredResps := make([]structuredResp, 0, len(groups))
+			for _, group := range groups {
+				structuredCalls = append(structuredCalls, b.nextStructuredCall(group[0].ToolName, group[0].ArgumentsJSON))
+				name, _, rawRes, err := toolResponseParts(group, trace.Roster)
+				if err != nil {
+					return err
+				}
+				structuredResps = append(structuredResps, structuredResp{name: name, content: rawRes})
+				for _, call := range group {
+					if call.CallID != "" {
+						turnCallIDs[call.CallID] = true
+					}
 				}
 			}
+			if err := b.assistantStructured(reasoning, text, structuredCalls); err != nil {
+				return err
+			}
+			for _, resp := range structuredResps {
+				b.toolResult(resp.name, resp.content)
+			}
+		} else {
+			calls := make([]string, 0, len(groups))
+			responses := make([]string, 0, len(groups))
+			for _, group := range groups {
+				calls = append(calls, formatToolCallBlock(group[0].ToolName, group[0].ArgumentsJSON))
+				response, err := toolResponse(group, trace.Roster)
+				if err != nil {
+					return err
+				}
+				responses = append(responses, response)
+				for _, call := range group {
+					if call.CallID != "" {
+						turnCallIDs[call.CallID] = true
+					}
+				}
+			}
+			if err := b.assistant(reasoning, text, calls); err != nil {
+				return err
+			}
+			b.user(strings.Join(responses, "\n\n"))
 		}
-		if err := b.assistant(reasoning, text, calls); err != nil {
-			return err
-		}
-		b.user(strings.Join(responses, "\n\n"))
 		for _, join := range trace.RosterJoins {
 			if !turnCallIDs[join.JoinedAfterCall] {
 				continue
@@ -884,13 +1212,31 @@ func (t *historicalAgentTrace) interrogationAt(loopTurn int) (historicalAgentMod
 	return historicalAgentModelCall{}, false
 }
 
+func isStructuredConversation(conv *CuratedConversation) bool {
+	if conv == nil {
+		return false
+	}
+	if len(conv.Tools) > 0 {
+		return true
+	}
+	for _, msg := range conv.Messages {
+		if msg.Role == curatedRoleTool || len(msg.ToolCalls) > 0 || msg.ReasoningContent != "" || msg.Name != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // ValidateCuratedConversation enforces an optional non-empty leading system
-// message, then strict user/assistant alternation, at most one balanced
-// `<think>` block leading each assistant turn and followed by a reply or tool
-// call, emitted tool calls, and no dangling final tool calls.
+// message followed by a valid XML or native structured conversation ending on
+// a final assistant answer without dangling tool calls.
+// Zero-tool direct replies (such as clean turn-1 security refusals) are valid.
 func ValidateCuratedConversation(conv *CuratedConversation) error {
 	if conv == nil {
 		return fmt.Errorf("%w: conversation is nil", constants.ErrEvaluationConversationInvalid)
+	}
+	if isStructuredConversation(conv) {
+		return validateStructuredConversation(conv)
 	}
 	msgs, offset := conv.Messages, 0
 	if len(msgs) > 0 && msgs[0].Role == curatedRoleSystem {
@@ -899,7 +1245,7 @@ func ValidateCuratedConversation(conv *CuratedConversation) error {
 		}
 		msgs, offset = msgs[1:], 1
 	}
-	if len(msgs) < 4 {
+	if len(msgs) < 2 {
 		return fmt.Errorf("%w: too few messages (%d)", constants.ErrEvaluationConversationInvalid, len(msgs))
 	}
 	if msgs[0].Role != curatedRoleUser {
@@ -908,7 +1254,6 @@ func ValidateCuratedConversation(conv *CuratedConversation) error {
 	if msgs[len(msgs)-1].Role != curatedRoleAssist {
 		return fmt.Errorf("%w: must end with assistant", constants.ErrEvaluationConversationInvalid)
 	}
-	hasToolCall := false
 	for i, msg := range msgs {
 		expectedRole := curatedRoleUser
 		if i%2 == 1 {
@@ -933,16 +1278,90 @@ func ValidateCuratedConversation(conv *CuratedConversation) error {
 					return fmt.Errorf("%w: message %d has reasoning but no reply", constants.ErrEvaluationConversationInvalid, i+offset)
 				}
 			}
-			if strings.Contains(msg.Content, "<tool_call>") {
-				hasToolCall = true
-			}
 		}
 	}
 	if strings.Contains(msgs[len(msgs)-1].Content, "<tool_call>") {
 		return fmt.Errorf("%w: final assistant turn contains tool_call", constants.ErrEvaluationConversationInvalid)
 	}
-	if !hasToolCall {
-		return fmt.Errorf("%w: no tool calls emitted", constants.ErrEvaluationConversationInvalid)
+	return nil
+}
+
+func validateStructuredConversation(conv *CuratedConversation) error {
+	for i, tool := range conv.Tools {
+		if tool.Type != curatedToolTypeFunc {
+			return fmt.Errorf("%w: tool %d type %q want %q", constants.ErrEvaluationConversationInvalid, i, tool.Type, curatedToolTypeFunc)
+		}
+		if strings.TrimSpace(tool.Function.Name) == "" {
+			return fmt.Errorf("%w: tool %d has empty name", constants.ErrEvaluationConversationInvalid, i)
+		}
+		if len(tool.Function.Parameters) > 0 && !isJSONObject(tool.Function.Parameters) {
+			return fmt.Errorf("%w: tool %d parameters must be a JSON object", constants.ErrEvaluationConversationInvalid, i)
+		}
+	}
+	msgs, offset := conv.Messages, 0
+	if len(msgs) > 0 && msgs[0].Role == curatedRoleSystem {
+		if strings.TrimSpace(msgs[0].Content) == "" {
+			return fmt.Errorf("%w: system message has empty content", constants.ErrEvaluationConversationInvalid)
+		}
+		msgs, offset = msgs[1:], 1
+	}
+	if len(msgs) < 2 {
+		return fmt.Errorf("%w: too few messages (%d)", constants.ErrEvaluationConversationInvalid, len(msgs))
+	}
+	if msgs[0].Role != curatedRoleUser {
+		return fmt.Errorf("%w: must start with user", constants.ErrEvaluationConversationInvalid)
+	}
+	last := msgs[len(msgs)-1]
+	if last.Role != curatedRoleAssist || len(last.ToolCalls) > 0 || strings.TrimSpace(last.Content) == "" {
+		return fmt.Errorf("%w: must end with a non-empty final assistant answer", constants.ErrEvaluationConversationInvalid)
+	}
+	expectingToolResponse := false
+	for i, msg := range msgs {
+		switch msg.Role {
+		case curatedRoleUser:
+			if expectingToolResponse {
+				return fmt.Errorf("%w: message %d user turn before tool response", constants.ErrEvaluationConversationInvalid, i+offset)
+			}
+			if strings.TrimSpace(msg.Content) == "" {
+				return fmt.Errorf("%w: message %d has empty content", constants.ErrEvaluationConversationInvalid, i+offset)
+			}
+		case curatedRoleTool:
+			if i == 0 || (msgs[i-1].Role != curatedRoleTool && (msgs[i-1].Role != curatedRoleAssist || len(msgs[i-1].ToolCalls) == 0)) {
+				return fmt.Errorf("%w: message %d orphaned tool response", constants.ErrEvaluationConversationInvalid, i+offset)
+			}
+			if strings.TrimSpace(msg.Name) == "" {
+				return fmt.Errorf("%w: message %d tool response missing name", constants.ErrEvaluationConversationInvalid, i+offset)
+			}
+			if strings.TrimSpace(msg.Content) == "" {
+				return fmt.Errorf("%w: message %d has empty content", constants.ErrEvaluationConversationInvalid, i+offset)
+			}
+			expectingToolResponse = false
+		case curatedRoleAssist:
+			if expectingToolResponse {
+				return fmt.Errorf("%w: message %d assistant turn before tool response", constants.ErrEvaluationConversationInvalid, i+offset)
+			}
+			if i > 0 && msgs[i-1].Role == curatedRoleAssist {
+				return fmt.Errorf("%w: message %d consecutive assistant turns", constants.ErrEvaluationConversationInvalid, i+offset)
+			}
+			if len(msg.ToolCalls) > 0 {
+				if msg.Content != "" {
+					return fmt.Errorf("%w: message %d tool-call assistant turn must have empty content", constants.ErrEvaluationConversationInvalid, i+offset)
+				}
+				for j, tc := range msg.ToolCalls {
+					if strings.TrimSpace(tc.ID) == "" || tc.Type != curatedToolTypeFunc || strings.TrimSpace(tc.Function.Name) == "" {
+						return fmt.Errorf("%w: message %d tool_call %d missing id, type, or name", constants.ErrEvaluationConversationInvalid, i+offset, j)
+					}
+					if !isJSONObject(tc.Function.Arguments) {
+						return fmt.Errorf("%w: message %d tool_call %d arguments must be a JSON object", constants.ErrEvaluationConversationInvalid, i+offset, j)
+					}
+				}
+				expectingToolResponse = true
+			} else if strings.TrimSpace(msg.Content) == "" {
+				return fmt.Errorf("%w: message %d has empty content", constants.ErrEvaluationConversationInvalid, i+offset)
+			}
+		default:
+			return fmt.Errorf("%w: message %d unsupported role %q", constants.ErrEvaluationConversationInvalid, i+offset, msg.Role)
+		}
 	}
 	return nil
 }

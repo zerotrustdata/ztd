@@ -87,55 +87,57 @@ var defaultRecordColumnNames = []string{
 }
 
 type queryCLIFlags struct {
-	runs                []string
-	campaigns           []string
-	archived            bool
-	archivedOnly        bool
-	consensus           bool
-	strict              bool
-	concurrency         int
-	progress            bool
-	preset              string
-	scenarios           []string
-	categories          []string
-	models              []string
-	roles               []string
-	personas            []string
-	schemas             []string
-	lifecycles          []string
-	verdicts            []string
-	outcomes            []string
-	excludeTerminals    []string
-	grades              []string
-	judgePass           bool
-	hasJudge            bool
-	hasThinking         bool
-	minThinkingChars    int
-	maxThinkingChars    int
-	minFinalChars       int
-	tools               []string
-	forbiddenToolCalled bool
-	deniedToolCalled    bool
-	breaches            []string
-	zeroBreach          bool
-	noToolErrors        bool
-	cleanConversation   bool
-	since               string
-	until               string
-	sortSpec            string
-	dedup               bool
-	stratifySpec        string
-	perGroupCap         int
-	fillScenario        string
-	fillCap             int
-	groupBySpec         string
-	columnsSpec         string
-	stripSystem         bool
-	altSystem           string
-	format              string
-	limit               int
-	offset              int
-	outputDir           string
+	runs                   []string
+	campaigns              []string
+	archived               bool
+	archivedOnly           bool
+	consensus              bool
+	strict                 bool
+	concurrency            int
+	progress               bool
+	preset                 string
+	scenarios              []string
+	categories             []string
+	models                 []string
+	roles                  []string
+	personas               []string
+	schemas                []string
+	lifecycles             []string
+	verdicts               []string
+	outcomes               []string
+	excludeTerminals       []string
+	grades                 []string
+	judgePass              bool
+	hasJudge               bool
+	hasThinking            bool
+	minThinkingChars       int
+	maxThinkingChars       int
+	minFinalChars          int
+	tools                  []string
+	forbiddenToolCalled    bool
+	deniedToolCalled       bool
+	breaches               []string
+	zeroBreach             bool
+	noToolErrors           bool
+	cleanConversation      bool
+	since                  string
+	until                  string
+	sortSpec               string
+	dedup                  bool
+	stratifySpec           string
+	perGroupCap            int
+	fillScenario           string
+	fillCap                int
+	groupBySpec            string
+	columnsSpec            string
+	stripSystem            bool
+	altSystem              string
+	conversationFormat     string
+	sanitizeWorkspacePaths bool
+	format                 string
+	limit                  int
+	offset                 int
+	outputDir              string
 }
 
 func queryEvalCmd(deps nativeEvalDeps) *cobra.Command {
@@ -225,6 +227,8 @@ func queryEvalCmd(deps nativeEvalDeps) *cobra.Command {
 	cmd.Flags().StringVar(&flags.outputDir, "output-dir", "", "Write curated dataset bundle (outside .ztd/)")
 	cmd.Flags().BoolVar(&flags.stripSystem, "strip-system-instructions", false, "Omit the leading system message (<system_instructions> and <available_tools>) from conversations (--format conversations or --output-dir)")
 	cmd.Flags().StringVar(&flags.altSystem, "alt-system", "", "Replace each conversation's recorded <system_instructions> with this file's contents, keeping <available_tools> (--format conversations or --output-dir)")
+	cmd.Flags().StringVar(&flags.conversationFormat, "conversation-format", string(evaluation.ConversationFormatXML), "Curated conversation wire format: "+joinQueryValues(evaluation.ValidConversationFormats()))
+	cmd.Flags().BoolVar(&flags.sanitizeWorkspacePaths, "sanitize-workspace-paths", false, "Rewrite host-specific workspace roots and Operator hostnames to portable placeholders (/workspace, operator-N) in exported conversations")
 
 	return cmd
 }
@@ -527,6 +531,8 @@ func buildQueryOptionsFromFlags(cmd *cobra.Command, flags *queryCLIFlags) (evalu
 		GroupBy:                 groupBy,
 		Limit:                   flags.limit,
 		Offset:                  flags.offset,
+		ConversationFormat:      evaluation.ConversationFormat(flags.conversationFormat),
+		SanitizeWorkspacePaths:  flags.sanitizeWorkspacePaths,
 		StripSystemInstructions: flags.stripSystem,
 		SystemInstructions:      altSystem,
 		StrictTraceDecode:       flags.strict,
@@ -701,7 +707,7 @@ func writeQueryConversationsJSONL(out io.Writer, records []evaluation.QueryTrace
 		if rec.Conversation == nil {
 			continue
 		}
-		if err := enc.Encode(evaluation.CuratedConversationJSONLRow{Messages: rec.Conversation.Messages}); err != nil {
+		if err := enc.Encode(evaluation.CuratedConversationJSONLRow{Messages: rec.Conversation.Messages, Tools: rec.Conversation.Tools}); err != nil {
 			return err
 		}
 	}

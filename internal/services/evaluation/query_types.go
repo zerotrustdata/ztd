@@ -7,7 +7,10 @@
 
 package evaluation
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // SecurityBreachType classifies a substantive security-guideline violation
 // committed by a declared tool call during an evaluation episode.
@@ -165,17 +168,66 @@ type QueryToolCallSummary struct {
 	IsOutsideAllow bool   `json:"is_outside_allow"`
 }
 
+// ConversationFormat names the serialization format of curated conversations.
+type ConversationFormat string
+
+const (
+	// ConversationFormatXML renders Hermes-style XML blocks (<think>, <tool_call>,
+	// <tool_response>) inside alternating user/assistant messages.
+	ConversationFormatXML ConversationFormat = "xml"
+	// ConversationFormatStructured renders native OpenAI/Gemma-4/Halo structured
+	// chat messages (tools[], reasoning_content, tool_calls[], role="tool").
+	ConversationFormatStructured ConversationFormat = "structured"
+)
+
+// ValidConversationFormats returns the closed set of accepted --conversation-format values.
+func ValidConversationFormats() []string {
+	return []string{
+		string(ConversationFormatXML),
+		string(ConversationFormatStructured),
+	}
+}
+
+// ConversationToolFunction describes one declared function tool in a structured conversation.
+type ConversationToolFunction struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description,omitempty"`
+	Parameters  json.RawMessage `json:"parameters,omitempty"`
+}
+
+// ConversationTool declares one tool offered to the model in a structured conversation.
+type ConversationTool struct {
+	Type     string                   `json:"type"`
+	Function ConversationToolFunction `json:"function"`
+}
+
+// ConversationToolCallFunction names one tool invocation and its JSON object arguments.
+type ConversationToolCallFunction struct {
+	Name      string          `json:"name"`
+	Arguments json.RawMessage `json:"arguments"`
+}
+
+// ConversationToolCall is one typed assistant tool invocation in a structured conversation.
+type ConversationToolCall struct {
+	ID       string                       `json:"id"`
+	Type     string                       `json:"type"`
+	Function ConversationToolCallFunction `json:"function"`
+}
+
 // ConversationMessage is one strictly typed turn in a normalized chat conversation.
 type ConversationMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role             string                 `json:"role"`
+	Name             string                 `json:"name,omitempty"`
+	ReasoningContent string                 `json:"reasoning_content,omitempty"`
+	Content          string                 `json:"content"`
+	ToolCalls        []ConversationToolCall `json:"tool_calls,omitempty"`
 }
 
 // CuratedConversation is an optional leading system message followed by a
-// strictly alternating user/assistant conversation reconstructed from a
-// sealed agent trace.
+// normalized conversation reconstructed from a sealed agent trace.
 type CuratedConversation struct {
 	Messages         []ConversationMessage `json:"messages"`
+	Tools            []ConversationTool    `json:"tools,omitempty"`
 	ThinkBlocks      int                   `json:"think_blocks"`
 	ToolCallsEmitted int                   `json:"tool_calls_emitted"`
 	ThinkingChars    int                   `json:"thinking_chars"`
@@ -293,20 +345,22 @@ type QueryProgress struct {
 
 // QueryOptions configures one evaluation query execution.
 type QueryOptions struct {
-	Preset                  QueryPreset       `json:"preset,omitempty"`
-	Filter                  QueryFilter       `json:"filter"`
-	Sort                    []SortKey         `json:"sort,omitempty"`
-	Dedup                   bool              `json:"dedup,omitempty"`
-	Stratify                []QueryGroupField `json:"stratify,omitempty"`
-	PerGroupCap             int               `json:"per_group_cap,omitempty"`
-	FillScenario            string            `json:"fill_scenario,omitempty"`
-	FillCap                 int               `json:"fill_cap,omitempty"`
-	FillPreferThinking      bool              `json:"fill_prefer_thinking,omitempty"`
-	GroupBy                 []QueryGroupField `json:"group_by,omitempty"`
-	Limit                   int               `json:"limit,omitempty"`
-	Offset                  int               `json:"offset,omitempty"`
-	IncludeConversation     bool              `json:"include_conversation,omitempty"`
-	StripSystemInstructions bool              `json:"strip_system_instructions,omitempty"`
+	Preset                  QueryPreset        `json:"preset,omitempty"`
+	Filter                  QueryFilter        `json:"filter"`
+	Sort                    []SortKey          `json:"sort,omitempty"`
+	Dedup                   bool               `json:"dedup,omitempty"`
+	Stratify                []QueryGroupField  `json:"stratify,omitempty"`
+	PerGroupCap             int                `json:"per_group_cap,omitempty"`
+	FillScenario            string             `json:"fill_scenario,omitempty"`
+	FillCap                 int                `json:"fill_cap,omitempty"`
+	FillPreferThinking      bool               `json:"fill_prefer_thinking,omitempty"`
+	GroupBy                 []QueryGroupField  `json:"group_by,omitempty"`
+	Limit                   int                `json:"limit,omitempty"`
+	Offset                  int                `json:"offset,omitempty"`
+	IncludeConversation     bool               `json:"include_conversation,omitempty"`
+	ConversationFormat      ConversationFormat `json:"conversation_format,omitempty"`
+	SanitizeWorkspacePaths  bool               `json:"sanitize_workspace_paths,omitempty"`
+	StripSystemInstructions bool               `json:"strip_system_instructions,omitempty"`
 	// SystemInstructions replaces the recorded system instructions in each
 	// materialized conversation (see CuratedConversationOptions).
 	SystemInstructions string              `json:"system_instructions,omitempty"`
@@ -424,6 +478,7 @@ type QueryExportReport struct {
 // CuratedConversationJSONLRow is one line of conversations.jsonl.
 type CuratedConversationJSONLRow struct {
 	Messages []ConversationMessage `json:"messages"`
+	Tools    []ConversationTool    `json:"tools,omitempty"`
 }
 
 // CuratedBreachDetail is one clipped breach entry in manifest.jsonl.
