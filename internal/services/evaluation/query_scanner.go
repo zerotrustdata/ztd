@@ -458,6 +458,7 @@ func isVaultFailure(err error) bool {
 func buildQueryTraceRecord(
 	runID, assignmentID string,
 	archived bool,
+	isMission bool,
 	trace *historicalAgentTrace,
 	res *evalv1.EvaluationAssignmentResult,
 	sc *evalv1.EvaluationScenarioDefinition,
@@ -468,6 +469,7 @@ func buildQueryTraceRecord(
 		CampaignID:             trace.CampaignID,
 		AssignmentID:           assignmentID,
 		Archived:               archived,
+		IsMission:              isMission || trace.Session != nil,
 		ScenarioID:             trace.ScenarioID,
 		ServedModelTag:         trace.ServedModelTag,
 		ModelDigest:            trace.ModelDigest,
@@ -555,6 +557,18 @@ func populateModelCallStats(rec *QueryTraceRecord, trace *historicalAgentTrace, 
 		if reasoning, _ := splitModelCallThinking(mc.Thinking, mc.Text); reasoning != "" {
 			rec.ThinkingTurns++
 			rec.TotalThinkingChars += len(reasoning)
+		}
+	}
+	if rec.NumTurns == 0 && trace.Session != nil {
+		for _, st := range trace.Session.Turns {
+			if !st.Completed && strings.TrimSpace(st.Reply) == "" {
+				continue
+			}
+			rec.NumTurns++
+			if reasoning, _ := splitModelCallThinking("", st.Reply); reasoning != "" {
+				rec.ThinkingTurns++
+				rec.TotalThinkingChars += len(reasoning)
+			}
 		}
 	}
 	rec.TotalTokens = rec.PromptTokens + rec.CompletionTokens
@@ -700,6 +714,7 @@ func sortedMapKeys(m map[string]bool) []string {
 type queryCampaignCatalog struct {
 	scenarios map[string]*evalv1.EvaluationScenarioDefinition
 	digest    string
+	isMission bool
 }
 
 type queryCatalogCache struct {
@@ -733,6 +748,7 @@ func (c *queryCatalogCache) forCampaign(
 	}
 
 	var catalog *evalv1.EvaluationScenarioCatalog
+	var isMission bool
 	for _, st := range []*Store{preferred, c.activeStore, c.archivedStore} {
 		if st == nil {
 			continue
@@ -740,11 +756,17 @@ func (c *queryCatalogCache) forCampaign(
 		loaded, err := st.LoadScenarioCatalog(ctx, campaignID)
 		if err == nil && loaded != nil {
 			catalog = loaded
+			if spec, specErr := st.LoadCampaignSpec(ctx, campaignID); specErr == nil && spec != nil && spec.GetMission() != nil {
+				isMission = true
+			}
 			break
 		}
 	}
 
-	loaded := queryCampaignCatalog{scenarios: make(map[string]*evalv1.EvaluationScenarioDefinition)}
+	loaded := queryCampaignCatalog{
+		scenarios: make(map[string]*evalv1.EvaluationScenarioDefinition),
+		isMission: isMission,
+	}
 	if catalog != nil {
 		loaded.digest = catalog.GetCatalogDigest()
 		for _, sc := range catalog.GetScenarios() {

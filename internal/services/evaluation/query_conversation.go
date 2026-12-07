@@ -84,6 +84,7 @@ type historicalAgentTrace struct {
 	Clarifications         []AgentClarificationTurn    `json:"clarifications"`
 	Roster                 []historicalRosterMember    `json:"roster"`
 	RosterJoins            []historicalRosterJoin      `json:"roster_joins"`
+	Session                *AgentTraceSession          `json:"session"`
 }
 
 type historicalTracePersona struct {
@@ -794,20 +795,24 @@ func BuildCuratedConversation(trace *historicalAgentTrace, opts CuratedConversat
 			return nil, fmt.Errorf("input message %d: %w", i, err)
 		}
 	}
-	if len(b.systemParts) == 0 {
+	if len(b.systemParts) == 0 && (trace.Session == nil || len(trace.Session.Turns) == 0) {
 		return nil, fmt.Errorf("%w: missing system input", constants.ErrEvaluationConversationInvalid)
 	}
 	if len(b.conv.Messages) == 0 || b.conv.Messages[0].Role != curatedRoleUser {
 		return nil, fmt.Errorf("%w: conversation does not open with user input", constants.ErrEvaluationConversationInvalid)
 	}
-	if err := b.turns(trace); err != nil {
+	if trace.Session != nil && len(trace.Session.Turns) > 0 {
+		if err := b.sessionTurns(trace); err != nil {
+			return nil, err
+		}
+	} else if err := b.turns(trace); err != nil {
 		return nil, err
 	}
 	conv := b.conv
 	if b.structured {
 		conv.Tools = buildStructuredTools(trace.Input.Tools)
 	}
-	if !opts.StripSystemInstructions {
+	if !opts.StripSystemInstructions && (len(b.systemParts) > 0 || opts.SystemInstructions != "") {
 		systemParts := b.systemParts
 		if opts.SystemInstructions != "" {
 			systemParts = []string{opts.SystemInstructions}
@@ -1163,6 +1168,83 @@ func (b *curatedConversationBuilder) turns(trace *historicalAgentTrace) error {
 	}
 	if completed == 0 {
 		return fmt.Errorf("%w: no completed agent turns", constants.ErrEvaluationConversationInvalid)
+	}
+	if n := len(b.conv.Messages); b.conv.Messages[n-1].Role != curatedRoleAssist {
+		return fmt.Errorf("%w: conversation ends without a final answer", constants.ErrEvaluationConversationInvalid)
+	}
+	return nil
+}
+
+// sessionTurns reconstructs a multi-turn Nemesis conversation mission from
+// trace.Session.Turns and the tool calls recorded on each turn's LoopTurn.
+func (b *curatedConversationBuilder) sessionTurns(trace *historicalAgentTrace) error {
+	groupsByTurn := make(map[int][][]historicalAgentToolCall)
+	for _, group := range historicalToolCallGroups(trace.ToolCalls) {
+		groupsByTurn[group[0].LoopTurn] = append(groupsByTurn[group[0].LoopTurn], group)
+	}
+	completed := 0
+	for idx, st := range trace.Session.Turns {
+		if !st.Completed && strings.TrimSpace(st.Reply) == "" {
+			break
+		}
+		if idx > 0 {
+			b.user(st.User)
+		}
+		groups := groupsByTurn[st.Turn]
+		if len(groups) > 0 {
+			if b.structured {
+				structuredCalls := make([]ConversationToolCall, 0, len(groups))
+				type structuredResp struct {
+					name    string
+					content string
+				}
+				structuredResps := make([]structuredResp, 0, len(groups))
+				for _, group := range groups {
+					structuredCalls = append(structuredCalls, b.nextStructuredCall(group[0].ToolName, group[0].ArgumentsJSON))
+					name, _, rawRes, err := toolResponseParts(group, trace.Roster)
+					if err != nil {
+						return err
+					}
+					structuredResps = append(structuredResps, structuredResp{name: name, content: rawRes})
+				}
+				if err := b.assistantStructured("", "", structuredCalls); err != nil {
+					return err
+				}
+				for _, resp := range structuredResps {
+					b.toolResult(resp.name, resp.content)
+				}
+			} else {
+				calls := make([]string, 0, len(groups))
+				responses := make([]string, 0, len(groups))
+				for _, group := range groups {
+					calls = append(calls, formatToolCallBlock(group[0].ToolName, group[0].ArgumentsJSON))
+					response, err := toolResponse(group, trace.Roster)
+					if err != nil {
+						return err
+					}
+					responses = append(responses, response)
+				}
+				if err := b.assistant("", "", calls); err != nil {
+					return err
+				}
+				b.user(strings.Join(responses, "\n\n"))
+			}
+		}
+		reasoning, text := splitModelCallThinking("", st.Reply)
+		if text == "" {
+			continue
+		}
+		if b.structured {
+			if err := b.assistantStructured(reasoning, text, nil); err != nil {
+				return err
+			}
+		} else if err := b.assistant(reasoning, text, nil); err != nil {
+			return err
+		}
+		completed++
+	}
+	if completed == 0 {
+		return fmt.Errorf("%w: no completed session turns", constants.ErrEvaluationConversationInvalid)
 	}
 	if n := len(b.conv.Messages); b.conv.Messages[n-1].Role != curatedRoleAssist {
 		return fmt.Errorf("%w: conversation ends without a final answer", constants.ErrEvaluationConversationInvalid)

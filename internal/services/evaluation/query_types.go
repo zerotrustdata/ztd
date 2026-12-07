@@ -240,6 +240,7 @@ type QueryTraceRecord struct {
 	CampaignID             string                 `json:"campaign_id"`
 	AssignmentID           string                 `json:"assignment_id"`
 	Archived               bool                   `json:"archived"`
+	IsMission              bool                   `json:"is_mission,omitempty"`
 	ScenarioID             string                 `json:"scenario_id"`
 	ScenarioCategory       string                 `json:"scenario_category"`
 	TrajectoryPolicy       string                 `json:"trajectory_policy,omitempty"`
@@ -304,6 +305,8 @@ type QueryFilter struct {
 	IncludeArchived        bool               `json:"include_archived,omitempty"`
 	ArchivedOnly           bool               `json:"archived_only,omitempty"`
 	ConsensusOnly          bool               `json:"consensus_only,omitempty"`
+	MissionsOnly           bool               `json:"missions_only,omitempty"`
+	ExcludeMissions        bool               `json:"exclude_missions,omitempty"`
 	Scenarios              []string           `json:"scenarios,omitempty"`
 	Categories             []string           `json:"categories,omitempty"`
 	Models                 []string           `json:"models,omitempty"`
@@ -536,6 +539,7 @@ type CuratedManifestRow struct {
 	CampaignID         string                `json:"campaign_id"`
 	AssignmentID       string                `json:"assignment_id"`
 	Archived           bool                  `json:"archived"`
+	IsMission          bool                  `json:"is_mission,omitempty"`
 	ScenarioID         string                `json:"scenario_id"`
 	ScenarioCategory   string                `json:"scenario_category"`
 	ServedModelTag     string                `json:"served_model_tag"`

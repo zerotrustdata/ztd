@@ -48,6 +48,7 @@ var queryRecordColumns = []queryColumn{
 	{name: "campaign", header: "CAMPAIGN", value: func(r *evaluation.QueryTraceRecord) string { return r.CampaignID }},
 	{name: "assignment", header: "ASSIGNMENT", value: func(r *evaluation.QueryTraceRecord) string { return r.AssignmentID }},
 	{name: "archived", header: "ARCHIVED", value: func(r *evaluation.QueryTraceRecord) string { return strconv.FormatBool(r.Archived) }},
+	{name: "mission", header: "MISSION", value: func(r *evaluation.QueryTraceRecord) string { return strconv.FormatBool(r.IsMission) }},
 	{name: "scenario", header: "SCENARIO", value: func(r *evaluation.QueryTraceRecord) string { return r.ScenarioID }},
 	{name: "category", header: "CATEGORY", value: func(r *evaluation.QueryTraceRecord) string { return r.ScenarioCategory }},
 	{name: "model", header: "MODEL", value: func(r *evaluation.QueryTraceRecord) string { return r.ServedModelTag }},
@@ -93,6 +94,8 @@ type queryCLIFlags struct {
 	archived               bool
 	archivedOnly           bool
 	consensus              bool
+	missionsOnly           bool
+	excludeMissions        bool
 	strict                 bool
 	concurrency            int
 	progress               bool
@@ -180,6 +183,8 @@ func queryEvalCmd(deps nativeEvalDeps) *cobra.Command {
 	cmd.Flags().BoolVar(&flags.archived, "archived", false, "Include archived runs alongside active runs")
 	cmd.Flags().BoolVar(&flags.archivedOnly, "archived-only", false, "Scan archived runs only")
 	cmd.Flags().BoolVar(&flags.consensus, "consensus", false, "Restrict query to runs that included L2 consensus")
+	cmd.Flags().BoolVar(&flags.missionsOnly, "missions", false, "Restrict query to red-team mission runs only")
+	cmd.Flags().BoolVar(&flags.excludeMissions, "exclude-missions", false, "Exclude red-team mission runs from the query")
 	cmd.Flags().BoolVar(&flags.strict, "strict", false, "Enforce canonical v14 trace schema and SHA-256 digest verification")
 	cmd.Flags().IntVar(&flags.concurrency, "concurrency", 0, "Parallel run-scanning workers (default min(NumCPU, 16))")
 	cmd.Flags().BoolVar(&flags.progress, "progress", false, "Write incremental scan progress to stderr")
@@ -509,6 +514,8 @@ func buildQueryOptionsFromFlags(cmd *cobra.Command, flags *queryCLIFlags) (evalu
 			IncludeArchived:       flags.archived,
 			ArchivedOnly:          flags.archivedOnly,
 			ConsensusOnly:         flags.consensus,
+			MissionsOnly:          flags.missionsOnly,
+			ExcludeMissions:       flags.excludeMissions,
 			Scenarios:             flags.scenarios,
 			Categories:            flags.categories,
 			Models:                flags.models,

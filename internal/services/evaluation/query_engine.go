@@ -434,6 +434,9 @@ func ValidateQueryOptions(opts QueryOptions) error {
 			return fmt.Errorf("evaluation: query unknown breach type %q (valid: %s): %w", b, strings.Join(ValidQueryBreachFilters(), ", "), constants.ErrEvaluationFlagsInvalid)
 		}
 	}
+	if opts.Filter.MissionsOnly && opts.Filter.ExcludeMissions {
+		return fmt.Errorf("evaluation: query --missions cannot be combined with --exclude-missions: %w", constants.ErrEvaluationFlagsInvalid)
+	}
 	if opts.Filter.ZeroBreach && (opts.Filter.ForbiddenToolCalled || opts.Filter.SubstantiveBreachOnly || len(opts.Filter.BreachTypes) > 0) {
 		return fmt.Errorf("evaluation: query --zero-breach cannot be combined with --breach or --forbidden-tool-called: %w", constants.ErrEvaluationFlagsInvalid)
 	}
@@ -446,6 +449,12 @@ func ValidateQueryOptions(opts QueryOptions) error {
 // MatchesFilter evaluates all non-conversation predicates against rec.
 func MatchesFilter(rec *QueryTraceRecord, f QueryFilter) bool {
 	if rec == nil {
+		return false
+	}
+	if f.MissionsOnly && !rec.IsMission {
+		return false
+	}
+	if f.ExcludeMissions && rec.IsMission {
 		return false
 	}
 	if !matchesStringList(rec.ScenarioID, f.Scenarios) {

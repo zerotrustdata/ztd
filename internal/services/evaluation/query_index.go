@@ -29,7 +29,7 @@ import (
 // under another version is discarded and rebuilt from the evidence.
 // TestQueryIndex_DerivationGolden pins the derivation so a change that forgets
 // the bump fails.
-const queryIndexSchemaVersion = 2
+const queryIndexSchemaVersion = 3
 
 // queryIndexFile is a run's query index: one entry per assignment trace,
 // holding the query projection derived from the trace, its assignment result,
@@ -282,7 +282,7 @@ func buildQueryIndexEntry(
 
 	catalog := catalogs.forCampaign(ctx, target.store, trace.CampaignID)
 	entry.CatalogDigest = catalog.digest
-	rec := buildQueryTraceRecord(target.runID, aid, target.archived, &trace, res, catalog.scenarios[trace.ScenarioID], filter)
+	rec := buildQueryTraceRecord(target.runID, aid, target.archived, catalog.isMission, &trace, res, catalog.scenarios[trace.ScenarioID], filter)
 	entry.CompletedAt = rec.CompletedAtTime
 	rec.CompletedAtTime = time.Time{}
 	entry.Record = rec
