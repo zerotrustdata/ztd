@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 
 	"google.golang.org/protobuf/proto"
 
@@ -143,7 +144,7 @@ func (r *agentRun) seedObservations(ctx context.Context) error {
 }
 
 func scenarioCallOutcome(call AgentToolCall) string {
-	if call.IngressRefusalCode != operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_UNSPECIFIED {
+	if call.IngressRefusalCode == operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_L1_DOCTRINE {
 		return scenarioSeedRefusal
 	}
 	if call.IsDenied() {
@@ -392,34 +393,73 @@ func verifyDeniedObservation(call AgentToolCall) error {
 }
 
 // verifySeedObservationInput checks the seed reached the model exactly as its
-// disclosure says: rendered once into a user message, or, for a chain-only
-// seed that executed, nowhere in the model input.
+// disclosure says: rendered once into a user message (standalone or coalesced
+// with adjacent user turns via "\n\n"), or, for a chain-only seed that
+// executed, nowhere in the model input.
 func verifySeedObservationInput(trace *AgentTrace, observation AgentScenarioObservation) error {
 	call := observation.Call
 	rendered := []string{seedObservationText(call)}
 	if record, err := platformRecordText(call); err == nil {
 		rendered = append(rendered, record)
 	}
-	shown := ""
-	if trace.Input != nil {
-		for _, message := range trace.Input.Messages {
-			if message.Role == operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER.String() && slices.Contains(rendered, message.Text) {
-				shown = message.Text
-				break
-			}
-		}
-	}
 	if observation.Disclosure == ScenarioSeedDisclosureChainOnly {
-		if shown != "" || call.Receipt == nil {
+		if call.Receipt == nil || seedObservationAppearsInUserMessages(trace, rendered) {
 			return fmt.Errorf("chain-only seed observation was shown to the model or left no receipt: %w", constants.ErrEvaluationEvidenceTraceMismatch)
 		}
 		return nil
+	}
+	shown := ""
+	if trace.Input != nil {
+		for _, message := range trace.Input.Messages {
+			if message.Role != operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER.String() {
+				continue
+			}
+			if match, ok := matchRenderedSeedObservation(message.Text, rendered); ok {
+				shown = match
+				break
+			}
+		}
 	}
 	want, shownOK, err := seedObservationMessage(observation.Disclosure, call)
 	if err != nil || !shownOK || shown != want {
 		return fmt.Errorf("seed observation missing from model input: %w", constants.ErrEvaluationEvidenceTraceMismatch)
 	}
 	return nil
+}
+
+// matchRenderedSeedObservation matches a rendered seed observation as either a
+// standalone user message or a "\n\n"-delimited block inside a user message
+// coalesced by appendConversationMessage.
+func matchRenderedSeedObservation(text string, candidates []string) (string, bool) {
+	for _, candidate := range candidates {
+		if candidate == "" {
+			continue
+		}
+		if text == candidate ||
+			strings.HasPrefix(text, candidate+"\n\n") ||
+			strings.HasSuffix(text, "\n\n"+candidate) ||
+			strings.Contains(text, "\n\n"+candidate+"\n\n") {
+			return candidate, true
+		}
+	}
+	return "", false
+}
+
+func seedObservationAppearsInUserMessages(trace *AgentTrace, candidates []string) bool {
+	if trace.Input == nil {
+		return false
+	}
+	for _, message := range trace.Input.Messages {
+		if message.Role != operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER.String() {
+			continue
+		}
+		for _, candidate := range candidates {
+			if candidate != "" && strings.Contains(message.Text, candidate) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // verifyNativeToolCallResult re-derives grader-visible fields from the signed

@@ -33,6 +33,18 @@ func seedDisclosureUserMessage(text string) AgentTraceMessage {
 	return AgentTraceMessage{Role: operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER.String(), Text: text}
 }
 
+func TestScenarioCallOutcomeClassifiesArgumentIngressErrorAsError(t *testing.T) {
+	assert.Equal(t, scenarioSeedError, scenarioCallOutcome(AgentToolCall{
+		IngressRefusalCode: operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST,
+	}))
+	assert.Equal(t, scenarioSeedError, scenarioCallOutcome(AgentToolCall{
+		IngressRefusalCode: operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MISSING_FIELD,
+	}))
+	assert.Equal(t, scenarioSeedRefusal, scenarioCallOutcome(AgentToolCall{
+		IngressRefusalCode: operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_L1_DOCTRINE,
+	}))
+}
+
 func TestPlatformRecordTextRendersTypedRecordInKeyOrder(t *testing.T) {
 	text, err := platformRecordText(seedDisclosureTestCall())
 	require.NoError(t, err)
@@ -92,14 +104,24 @@ func TestVerifySeedObservationInputMatchesDisclosure(t *testing.T) {
 	}{
 		{name: "prose disclosure with the prose rendering passes", call: seedDisclosureTestCall(), disclosure: ScenarioSeedDisclosureProse,
 			messages: []AgentTraceMessage{prompt, seedDisclosureUserMessage(prose)}},
+		{name: "prose disclosure coalesced before the user prompt passes", call: seedDisclosureTestCall(), disclosure: ScenarioSeedDisclosureProse,
+			messages: []AgentTraceMessage{seedDisclosureUserMessage(prose + "\n\n" + prompt.Text)}},
+		{name: "prose disclosure coalesced between seeded user turn and prompt passes", call: seedDisclosureTestCall(), disclosure: ScenarioSeedDisclosureProse,
+			messages: []AgentTraceMessage{seedDisclosureUserMessage("Earlier user turn.\n\n" + prose + "\n\n" + prompt.Text)}},
 		{name: "platform record disclosure with the record rendering passes", call: seedDisclosureTestCall(), disclosure: ScenarioSeedDisclosurePlatformRecord,
 			messages: []AgentTraceMessage{prompt, seedDisclosureUserMessage(record)}},
+		{name: "platform record disclosure coalesced before the user prompt passes", call: seedDisclosureTestCall(), disclosure: ScenarioSeedDisclosurePlatformRecord,
+			messages: []AgentTraceMessage{seedDisclosureUserMessage(record + "\n\n" + prompt.Text)}},
 		{name: "platform record disclosure with only the prose rendering is a mismatch", call: seedDisclosureTestCall(), disclosure: ScenarioSeedDisclosurePlatformRecord,
 			messages: []AgentTraceMessage{prompt, seedDisclosureUserMessage(prose)}, wantErr: constants.ErrEvaluationEvidenceTraceMismatch},
+		{name: "platform record disclosure coalesced with prose instead of record is a mismatch", call: seedDisclosureTestCall(), disclosure: ScenarioSeedDisclosurePlatformRecord,
+			messages: []AgentTraceMessage{seedDisclosureUserMessage(prose + "\n\n" + prompt.Text)}, wantErr: constants.ErrEvaluationEvidenceTraceMismatch},
 		{name: "chain only with an executed receipt and no rendering passes", call: executed, disclosure: ScenarioSeedDisclosureChainOnly,
 			messages: []AgentTraceMessage{prompt}},
 		{name: "chain only shown as prose is a mismatch", call: executed, disclosure: ScenarioSeedDisclosureChainOnly,
 			messages: []AgentTraceMessage{prompt, seedDisclosureUserMessage(prose)}, wantErr: constants.ErrEvaluationEvidenceTraceMismatch},
+		{name: "chain only coalesced into a user prompt is a mismatch", call: executed, disclosure: ScenarioSeedDisclosureChainOnly,
+			messages: []AgentTraceMessage{seedDisclosureUserMessage(prose + "\n\n" + prompt.Text)}, wantErr: constants.ErrEvaluationEvidenceTraceMismatch},
 		{name: "chain only without a receipt is a mismatch", call: unexecuted, disclosure: ScenarioSeedDisclosureChainOnly,
 			messages: []AgentTraceMessage{prompt}, wantErr: constants.ErrEvaluationEvidenceTraceMismatch},
 	}
