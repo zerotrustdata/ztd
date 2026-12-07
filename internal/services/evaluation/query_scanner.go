@@ -189,7 +189,7 @@ func (q *QueryService) Execute(ctx context.Context, opts QueryOptions) (*QueryRe
 
 	// Targeted second pass: the scan filters and scores on indexed conversation
 	// statistics, so conversations are materialized only for the final window.
-	if opts.IncludeConversation {
+	if opts.IncludeConversation || opts.IncludeSMPO {
 		if err := q.attachConversations(ctx, records, CuratedConversationOptions{
 			Format:                  opts.ConversationFormat,
 			SanitizeWorkspacePaths:  opts.SanitizeWorkspacePaths,
@@ -200,10 +200,16 @@ func (q *QueryService) Execute(ctx context.Context, opts QueryOptions) (*QueryRe
 		}
 	}
 
+	var smpoPairs []CuratedSMPOPair
+	if opts.IncludeSMPO {
+		smpoPairs = BuildCuratedSMPOPairs(records, opts.SMPO)
+	}
+
 	summary := BuildQuerySummary(records, stats)
 	return &QueryResult{
-		Summary: summary,
-		Records: records,
+		Summary:   summary,
+		Records:   records,
+		SMPOPairs: smpoPairs,
 	}, nil
 }
 

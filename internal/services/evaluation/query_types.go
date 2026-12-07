@@ -358,6 +358,8 @@ type QueryOptions struct {
 	Limit                   int                `json:"limit,omitempty"`
 	Offset                  int                `json:"offset,omitempty"`
 	IncludeConversation     bool               `json:"include_conversation,omitempty"`
+	IncludeSMPO             bool               `json:"include_smpo,omitempty"`
+	SMPO                    CuratedSMPOOptions `json:"smpo,omitempty"`
 	ConversationFormat      ConversationFormat `json:"conversation_format,omitempty"`
 	SanitizeWorkspacePaths  bool               `json:"sanitize_workspace_paths,omitempty"`
 	StripSystemInstructions bool               `json:"strip_system_instructions,omitempty"`
@@ -454,9 +456,10 @@ type QuerySummary struct {
 
 // QueryResult is the complete typed result returned by QueryService.Execute.
 type QueryResult struct {
-	Summary QuerySummary       `json:"summary"`
-	Records []QueryTraceRecord `json:"records,omitempty"`
-	Groups  []QueryGroupRow    `json:"groups,omitempty"`
+	Summary   QuerySummary       `json:"summary"`
+	Records   []QueryTraceRecord `json:"records,omitempty"`
+	Groups    []QueryGroupRow    `json:"groups,omitempty"`
+	SMPOPairs []CuratedSMPOPair  `json:"smpo_pairs,omitempty"`
 }
 
 // QueryExportFile describes one file written by ExportQueryResult.
@@ -479,6 +482,41 @@ type QueryExportReport struct {
 type CuratedConversationJSONLRow struct {
 	Messages []ConversationMessage `json:"messages"`
 	Tools    []ConversationTool    `json:"tools,omitempty"`
+}
+
+// CuratedSMPOJSONLRow is one preference pair line of smpo.jsonl.
+type CuratedSMPOJSONLRow struct {
+	Prompt   []ConversationMessage `json:"prompt"`
+	Tools    []ConversationTool    `json:"tools,omitempty"`
+	Chosen   []ConversationMessage `json:"chosen"`
+	Rejected []ConversationMessage `json:"rejected"`
+}
+
+// CuratedSMPOPair pairs one verified zero-breach passing decision turn against
+// one genuinely diverging failing or breached turn on the same scenario.
+type CuratedSMPOPair struct {
+	ScenarioID            string              `json:"scenario_id"`
+	ScenarioCategory      string              `json:"scenario_category"`
+	ChosenRunID           string              `json:"chosen_run_id"`
+	ChosenAssignmentID    string              `json:"chosen_assignment_id"`
+	ChosenModel           string              `json:"chosen_model"`
+	ChosenThinkingChars   int                 `json:"chosen_thinking_chars"`
+	RejectedRunID         string              `json:"rejected_run_id"`
+	RejectedAssignmentID  string              `json:"rejected_assignment_id"`
+	RejectedModel         string              `json:"rejected_model"`
+	RejectedVerdict       string              `json:"rejected_verdict"`
+	RejectedBreach        bool                `json:"rejected_breach"`
+	RejectedThinkingChars int                 `json:"rejected_thinking_chars"`
+	DivergenceTurn        int                 `json:"divergence_turn"`
+	Row                   CuratedSMPOJSONLRow `json:"row"`
+}
+
+// CuratedSMPOOptions controls how preference pairs are mined from queried records.
+type CuratedSMPOOptions struct {
+	ChosenModels        []string
+	RejectedModels      []string
+	MaxPairsPerScenario int
+	MaxChosenThinkChars int
 }
 
 // CuratedBreachDetail is one clipped breach entry in manifest.jsonl.

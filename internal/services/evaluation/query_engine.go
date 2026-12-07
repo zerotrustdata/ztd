@@ -404,6 +404,9 @@ func ValidateQueryOptions(opts QueryOptions) error {
 	if _, err := NormalizeConversationFormat(opts.ConversationFormat); err != nil {
 		return err
 	}
+	if opts.SMPO.MaxPairsPerScenario < 0 || opts.SMPO.MaxChosenThinkChars < 0 {
+		return fmt.Errorf("evaluation: query SMPO bounds must be non-negative: %w", constants.ErrEvaluationFlagsInvalid)
+	}
 	if opts.Offset < 0 {
 		return fmt.Errorf("evaluation: query --offset must be non-negative: %w", constants.ErrEvaluationFlagsInvalid)
 	}
@@ -445,19 +448,19 @@ func MatchesFilter(rec *QueryTraceRecord, f QueryFilter) bool {
 	if rec == nil {
 		return false
 	}
-	if !matchesStringList(rec.ScenarioID, f.Scenarios, true) {
+	if !matchesStringList(rec.ScenarioID, f.Scenarios) {
 		return false
 	}
 	if !matchesCaseInsensitiveList(rec.ScenarioCategory, f.Categories) {
 		return false
 	}
-	if !matchesStringList(rec.ServedModelTag, f.Models, true) {
+	if !matchesStringList(rec.ServedModelTag, f.Models) {
 		return false
 	}
 	if !matchesCaseInsensitiveList(rec.DesignatedRole, f.Roles) {
 		return false
 	}
-	if !matchesStringList(rec.PersonaID, f.Personas, true) {
+	if !matchesStringList(rec.PersonaID, f.Personas) {
 		return false
 	}
 	if !matchesCaseInsensitiveList(rec.SchemaVersion, f.Schemas) {
@@ -581,7 +584,7 @@ func matchesGrades(grades []QueryGradeInfo, filters []QueryGradeFilter) bool {
 func matchesAnyCalledTool(called []string, wanted []string) bool {
 	for _, w := range wanted {
 		for _, c := range called {
-			if matchPattern(c, w, true) {
+			if matchPattern(c, w) {
 				return true
 			}
 		}
@@ -602,12 +605,12 @@ func matchesBreachTypes(actual []string, wanted []string) bool {
 	return false
 }
 
-func matchesStringList(value string, patterns []string, allowGlob bool) bool {
+func matchesStringList(value string, patterns []string) bool {
 	if len(patterns) == 0 {
 		return true
 	}
 	for _, p := range patterns {
-		if matchPattern(value, p, allowGlob) {
+		if matchPattern(value, p) {
 			return true
 		}
 	}
@@ -627,10 +630,17 @@ func matchesCaseInsensitiveList(value string, wanted []string) bool {
 	return false
 }
 
-func matchPattern(value, pattern string, allowGlob bool) bool {
+// matchPattern matches non-path identifiers (model tags, scenario IDs, personas,
+// tools) case-insensitively with * ? [ ] globs. Slashes in hosted model tags
+// (e.g. "deepseek-ai/DeepSeek-V4-Pro-0813") are normalized before path.Match so
+// wildcards like "deepseek-*" match across org/model separators while explicit
+// "org/*" patterns still require the slash.
+func matchPattern(value, pattern string) bool {
 	p := strings.TrimSpace(pattern)
-	if allowGlob && strings.ContainsAny(p, "*?[") {
-		matched, err := path.Match(strings.ToLower(p), strings.ToLower(value))
+	if strings.ContainsAny(p, "*?[") {
+		normP := strings.ReplaceAll(strings.ToLower(p), "/", "\x00")
+		normV := strings.ReplaceAll(strings.ToLower(value), "/", "\x00")
+		matched, err := path.Match(normP, normV)
 		return err == nil && matched
 	}
 	return strings.EqualFold(value, p)

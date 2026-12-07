@@ -801,6 +801,7 @@ const (
 	EvaluationModelSummariesCSVFilename           = "model_summaries.csv"
 	EvaluationAssignmentAgentTraceSuffix          = "-agent-trace" + FileExtJSON
 	EvaluationQueryConversationsJSONLFilename     = "conversations.jsonl"
+	EvaluationQuerySMPOJSONLFilename              = "smpo.jsonl"
 	EvaluationQueryManifestJSONLFilename          = "manifest.jsonl"
 	EvaluationQueryManifestCSVFilename            = "manifest.csv"
 	EvaluationQuerySummaryJSONFilename            = "summary.json"

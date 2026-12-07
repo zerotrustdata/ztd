@@ -384,6 +384,10 @@ func TestQueryEvalCmd_ZeroBreachAndCleanSFTFlags(t *testing.T) {
 	_, err = executeTestEvalCmd(t, deps, "query", "--format", "conversations", "--conversation-format", "bogus")
 	require.ErrorIs(t, err, constants.ErrEvaluationFlagsInvalid)
 
+	// --format smpo cannot be combined with --group-by.
+	_, err = executeTestEvalCmd(t, deps, "query", "--format", "smpo", "--group-by", "model")
+	require.ErrorIs(t, err, constants.ErrEvaluationFlagsInvalid)
+
 	// Conflicting flags fail closed.
 	_, err = executeTestEvalCmd(t, deps, "query", "--zero-breach", "--breach", "any")
 	require.ErrorIs(t, err, constants.ErrEvaluationFlagsInvalid)

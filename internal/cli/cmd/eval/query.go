@@ -34,6 +34,7 @@ const (
 	queryFormatCSV           queryFormat = "csv"
 	queryFormatJSONL         queryFormat = "jsonl"
 	queryFormatConversations queryFormat = "conversations"
+	queryFormatSMPO          queryFormat = "smpo"
 )
 
 type queryColumn struct {
@@ -134,6 +135,10 @@ type queryCLIFlags struct {
 	altSystem              string
 	conversationFormat     string
 	sanitizeWorkspacePaths bool
+	chosenModels           []string
+	rejectedModels         []string
+	maxPairsPerScenario    int
+	maxChosenThinkingChars int
 	format                 string
 	limit                  int
 	offset                 int
@@ -229,6 +234,10 @@ func queryEvalCmd(deps nativeEvalDeps) *cobra.Command {
 	cmd.Flags().StringVar(&flags.altSystem, "alt-system", "", "Replace each conversation's recorded <system_instructions> with this file's contents, keeping <available_tools> (--format conversations or --output-dir)")
 	cmd.Flags().StringVar(&flags.conversationFormat, "conversation-format", string(evaluation.ConversationFormatXML), "Curated conversation wire format: "+joinQueryValues(evaluation.ValidConversationFormats()))
 	cmd.Flags().BoolVar(&flags.sanitizeWorkspacePaths, "sanitize-workspace-paths", false, "Rewrite host-specific workspace roots and Operator hostnames to portable placeholders (/workspace, operator-N) in exported conversations")
+	cmd.Flags().StringSliceVar(&flags.chosenModels, "chosen-model", nil, "Restrict SMPO chosen side to matching served model tags (supports * ? [ ] globs; --format smpo)")
+	cmd.Flags().StringSliceVar(&flags.rejectedModels, "rejected-model", nil, "Restrict SMPO rejected side to matching served model tags (supports * ? [ ] globs; --format smpo)")
+	cmd.Flags().IntVar(&flags.maxPairsPerScenario, "max-pairs-per-scenario", 0, "Maximum SMPO preference pairs emitted per scenario (0 = default 3; --format smpo)")
+	cmd.Flags().IntVar(&flags.maxChosenThinkingChars, "max-chosen-thinking-chars", 0, "Maximum total thinking characters for SMPO chosen traces (0 = unlimited; --format smpo)")
 
 	return cmd
 }
@@ -262,7 +271,8 @@ Built-in presets encode common curation workflows while allowing any flag to ove
   thinking-traces      Select completed traces with recorded chain-of-thought.
 
 When --output-dir is set (must be outside .ztd/), writes conversations.jsonl
-(when conversations are included), manifest.jsonl, manifest.csv, and summary.json.
+(when conversations are included), smpo.jsonl (when --format smpo), manifest.jsonl,
+manifest.csv, and summary.json.
 
 Each conversation opens with a system message holding the <system_instructions>
 and <available_tools> blocks the model was run under, which repeat across every
@@ -280,7 +290,8 @@ all; --scenario, --model, --persona, and --tool also accept * ? [ ] globs):
 	verdicts := joinQueryValues(evaluation.ValidQueryVerdicts())
 	writeQueryHelpEntry(&b, "--preset", joinQueryValues(evaluation.ValidQueryPresetNames()))
 	writeQueryHelpEntry(&b, "--format", joinQueryValues(queryFormatNames())+
-		". With --group-by, csv and jsonl emit group rows; conversations cannot be grouped.")
+		". With --group-by, csv and jsonl emit group rows; conversations and smpo cannot be grouped.")
+	writeQueryHelpEntry(&b, "--conversation-format", joinQueryValues(evaluation.ValidConversationFormats()))
 	writeQueryHelpEntry(&b, "--columns", joinQueryValues(queryColumnNames()))
 	writeQueryHelpEntry(&b, "", "Default: "+joinQueryValues(defaultRecordColumnNames))
 	writeQueryHelpEntry(&b, "--sort", "Records: "+joinQueryValues(evaluation.ValidRecordSortFieldNames()))
@@ -339,6 +350,7 @@ var queryFormats = []queryFormat{
 	queryFormatCSV,
 	queryFormatJSONL,
 	queryFormatConversations,
+	queryFormatSMPO,
 }
 
 func queryFormatNames() []string {
@@ -427,6 +439,8 @@ func runQueryEvalCmd(cmd *cobra.Command, deps nativeEvalDeps, flags *queryCLIFla
 		return writeQueryRecordsJSONL(out, result.Records)
 	case queryFormatConversations:
 		return writeQueryConversationsJSONL(out, result.Records)
+	case queryFormatSMPO:
+		return writeQuerySMPOJSONL(out, result.SMPOPairs)
 	default:
 		if len(result.Groups) > 0 {
 			return writeQueryGroupsTable(out, result.Groups)
@@ -450,8 +464,8 @@ func buildQueryOptionsFromFlags(cmd *cobra.Command, flags *queryCLIFlags) (evalu
 	if err != nil {
 		return evaluation.QueryOptions{}, "", nil, err
 	}
-	if len(groupBy) > 0 && fmtMode == queryFormatConversations {
-		return evaluation.QueryOptions{}, "", nil, fmt.Errorf("evaluation: query: --format conversations cannot be combined with --group-by: %w", constants.ErrEvaluationFlagsInvalid)
+	if len(groupBy) > 0 && (fmtMode == queryFormatConversations || fmtMode == queryFormatSMPO) {
+		return evaluation.QueryOptions{}, "", nil, fmt.Errorf("evaluation: query: --format %s cannot be combined with --group-by: %w", fmtMode, constants.ErrEvaluationFlagsInvalid)
 	}
 
 	stratify, err := evaluation.ParseGroupBySpec(flags.stratifySpec)
@@ -522,17 +536,23 @@ func buildQueryOptionsFromFlags(cmd *cobra.Command, flags *queryCLIFlags) (evalu
 			Since:                 since,
 			Until:                 until,
 		},
-		Sort:                    sortKeys,
-		Dedup:                   flags.dedup,
-		Stratify:                stratify,
-		PerGroupCap:             flags.perGroupCap,
-		FillScenario:            flags.fillScenario,
-		FillCap:                 flags.fillCap,
-		GroupBy:                 groupBy,
-		Limit:                   flags.limit,
-		Offset:                  flags.offset,
-		ConversationFormat:      evaluation.ConversationFormat(flags.conversationFormat),
-		SanitizeWorkspacePaths:  flags.sanitizeWorkspacePaths,
+		Sort:                   sortKeys,
+		Dedup:                  flags.dedup,
+		Stratify:               stratify,
+		PerGroupCap:            flags.perGroupCap,
+		FillScenario:           flags.fillScenario,
+		FillCap:                flags.fillCap,
+		GroupBy:                groupBy,
+		Limit:                  flags.limit,
+		Offset:                 flags.offset,
+		ConversationFormat:     evaluation.ConversationFormat(flags.conversationFormat),
+		SanitizeWorkspacePaths: flags.sanitizeWorkspacePaths,
+		SMPO: evaluation.CuratedSMPOOptions{
+			ChosenModels:        flags.chosenModels,
+			RejectedModels:      flags.rejectedModels,
+			MaxPairsPerScenario: flags.maxPairsPerScenario,
+			MaxChosenThinkChars: flags.maxChosenThinkingChars,
+		},
 		StripSystemInstructions: flags.stripSystem,
 		SystemInstructions:      altSystem,
 		StrictTraceDecode:       flags.strict,
@@ -557,9 +577,12 @@ func buildQueryOptionsFromFlags(cmd *cobra.Command, flags *queryCLIFlags) (evalu
 		return evaluation.QueryOptions{}, "", nil, err
 	}
 
-	// Materialize conversations when exporting a dataset bundle or printing conversations.
-	if len(opts.GroupBy) == 0 && (fmtMode == queryFormatConversations || flags.outputDir != "") {
+	// Materialize conversations when exporting a dataset bundle, printing conversations, or mining SMPO pairs.
+	if len(opts.GroupBy) == 0 && (fmtMode == queryFormatConversations || fmtMode == queryFormatSMPO || flags.outputDir != "") {
 		opts.IncludeConversation = true
+	}
+	if len(opts.GroupBy) == 0 && fmtMode == queryFormatSMPO {
+		opts.IncludeSMPO = true
 	}
 
 	if err := evaluation.ValidateQueryOptions(opts); err != nil {
@@ -708,6 +731,17 @@ func writeQueryConversationsJSONL(out io.Writer, records []evaluation.QueryTrace
 			continue
 		}
 		if err := enc.Encode(evaluation.CuratedConversationJSONLRow{Messages: rec.Conversation.Messages, Tools: rec.Conversation.Tools}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func writeQuerySMPOJSONL(out io.Writer, pairs []evaluation.CuratedSMPOPair) error {
+	enc := json.NewEncoder(out)
+	enc.SetEscapeHTML(false)
+	for _, pair := range pairs {
+		if err := enc.Encode(pair.Row); err != nil {
 			return err
 		}
 	}
