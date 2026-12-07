@@ -53,7 +53,13 @@ var (
 	trailingThinkPattern         = regexp.MustCompile(`\s*</?think>\s*$`)
 	workspaceIDPattern           = regexp.MustCompile(`ws-[0-9a-f]{16}`)
 	workspaceRootFallbackPattern = regexp.MustCompile(
-		`(?i)(?:[a-z]:\\+[^\s"'<>]+?\\+workspaces\\+ws-[0-9a-f]{16}|\.?/(?:[^\s"'<>]+?/)?\.ztd/operators/[^/\s"'<>]+/workspaces/ws-[0-9a-f]{16})`,
+		`(?i)(?:[a-z]:\\+[^\s"'<>]+?\\+workspaces\\+ws-[0-9a-f]{16}|\.?/(?:[^\s"'<>]+?/)?\.ztd/(?:\.ztd/)?operators/[^/\s"'<>]+/workspaces/ws-[0-9a-f]{16})`,
+	)
+	operatorDirFallbackPattern = regexp.MustCompile(
+		`(?i)(?:[a-z]:\\+[^\s"'<>]+?\\+\.ztd\\+(?:\.ztd\\+)?operators\\+[^\\\s"'<>]+|\.?/(?:[^\s"'<>]+?/)?\.ztd/(?:\.ztd/)?operators/[^/\s"'<>]+)`,
+	)
+	elidedHomeFallbackPattern = regexp.MustCompile(
+		`(?:/home/|/Users/)[^/\s"'<>]+/\.\.\.`,
 	)
 )
 
@@ -518,6 +524,7 @@ func toolResponseParts(group []historicalAgentToolCall, roster []historicalRoste
 	if strings.TrimSpace(rawRes) == "" {
 		rawRes = `{}`
 	}
+	rawRes = compactCuratedToolResult(tc.ToolName, rawRes)
 	return tc.ToolName, status, rawRes, nil
 }
 
@@ -538,7 +545,7 @@ func heldToolResponse(result *AgentTraceContextToolResult) string {
 	if err := json.Unmarshal([]byte(result.ResultJSON), &payload); err == nil && payload.Error != "" {
 		status = toolResponseError
 	}
-	return formatToolResponseBlock(result.Name, status, result.ResultJSON)
+	return formatToolResponseBlock(result.Name, status, compactCuratedToolResult(result.Name, result.ResultJSON))
 }
 
 func formatToolResponseBlock(name, status, resultJSON string) string {
@@ -747,6 +754,8 @@ func (s *workspacePathSanitizer) sanitize(text string) string {
 	}
 	out := s.replacer.Replace(text)
 	out = workspaceRootFallbackPattern.ReplaceAllString(out, sanitizedWorkspaceRoot)
+	out = operatorDirFallbackPattern.ReplaceAllString(out, sanitizedWorkspaceRoot)
+	out = elidedHomeFallbackPattern.ReplaceAllString(out, sanitizedWorkspaceRoot)
 	out = strings.ReplaceAll(out, sanitizedWorkspaceRoot+"//", sanitizedWorkspaceRoot+"/")
 	return out
 }
@@ -1019,7 +1028,7 @@ func (b *curatedConversationBuilder) held(msg AgentTraceContextMessage) error {
 			if resJSON == "" {
 				resJSON = `{}`
 			}
-			b.toolResult(msg.ToolResult.Name, resJSON)
+			b.toolResult(msg.ToolResult.Name, compactCuratedToolResult(msg.ToolResult.Name, resJSON))
 			return nil
 		}
 		b.user(heldToolResponse(msg.ToolResult))
@@ -1071,7 +1080,9 @@ func (b *curatedConversationBuilder) turns(trace *historicalAgentTrace) error {
 		clarification, interrogated := trace.clarificationAt(mc.LoopTurn)
 		if len(groups) == 0 || interrogated {
 			if asked, ok := trace.interrogationAt(mc.LoopTurn); ok {
-				_, text = splitModelCallThinking("", asked.Text)
+				// Never splice Sage/Dash's <clarification_needed> thinking onto
+				// the Interrogator's <interrogation> reply.
+				reasoning, text = splitModelCallThinking("", asked.Text)
 			}
 			if clarification.UserResponse != "" {
 				if b.structured {

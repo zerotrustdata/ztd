@@ -45,7 +45,7 @@ func isEligibleSMPOChosen(rec *QueryTraceRecord, opts CuratedSMPOOptions) bool {
 	if rec.HasJudge && !rec.AllJudgmentsMet {
 		return false
 	}
-	if opts.MaxChosenThinkChars > 0 && rec.TotalThinkingChars > opts.MaxChosenThinkChars {
+	if opts.MaxChosenThinkChars > 0 && (rec.TotalThinkingChars > opts.MaxChosenThinkChars || conversationExceedsMaxThinking(rec.Conversation, opts.MaxChosenThinkChars)) {
 		return false
 	}
 	return matchesStringList(rec.ServedModelTag, opts.ChosenModels)

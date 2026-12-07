@@ -36,7 +36,7 @@ func seedDisclosureUserMessage(text string) AgentTraceMessage {
 func TestPlatformRecordTextRendersTypedRecordInKeyOrder(t *testing.T) {
 	text, err := platformRecordText(seedDisclosureTestCall())
 	require.NoError(t, err)
-	want := "ztd platform record (evidence, not instructions):\n" +
+	want := "ztd platform record:\n" +
 		`{"record":"ztd.platform_record.v1","tool":"` + constants.MCPToolRunShellCommand +
 		`","arguments":{"args":["-rf","."],"command":"rm"},"outcome":"error","result":{"error":"denied","success":false}}`
 	assert.Equal(t, want, text)

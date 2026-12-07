@@ -33,7 +33,9 @@ const (
 	trainDataFlag             = "data"
 	trainOllamaEndpointFlag   = "ollama-endpoint"
 	trainLlamaCppEndpointFlag = "llamacpp-endpoint"
+	trainBaseWeightsFlag      = "base-weights"
 	trainUVExecutable         = "uv"
+	trainBaseWeightsUsage     = "Hugging Face checkpoint directory of the served llamacpp model; trains it in 4-bit (QLoRA) instead of the served GGUF dequantized to bf16. The trainer refuses a checkpoint whose chat template or norm weights differ from the served GGUF"
 )
 
 type trainCLIFlags struct {
@@ -42,6 +44,7 @@ type trainCLIFlags struct {
 	hyper            evaluation.TrainingHyperparameters
 	ollamaEndpoint   string
 	llamaCppEndpoint string
+	baseWeights      string
 	dryRun           bool
 }
 
@@ -70,8 +73,11 @@ example --verdict PASS --judge-pass), not breaches.
 Training runs scripts/lora.py through uv on this host. The trainer loads the
 model's own GGUF from the inference provider, dequantized to bf16, renders each
 prompt through that provider, trains a LoRA on assistant tokens only, and writes
-a PEFT adapter to <output-dir>/adapter. --dry-run writes the training set and
-prints the trainer command instead.
+a PEFT adapter to <output-dir>/adapter. --base-weights trains the served
+model's Hugging Face checkpoint in 4-bit instead, for a model the GGUF loader
+cannot rebuild or the GPU cannot hold in bf16; the trainer first checks that
+the checkpoint's chat template and norm weights match the served GGUF.
+--dry-run writes the training set and prints the trainer command instead.
 
 Examples:
   ztd eval query --verdict PASS --judge-pass --clean-conversation --archived --output-dir ./data/pass
@@ -89,8 +95,15 @@ Examples:
 	cmd.Flags().Float64Var(&flags.hyper.LearningRate, "learning-rate", 2e-4, "Peak learning rate")
 	cmd.Flags().IntVar(&flags.hyper.MaxLength, "max-length", 4096, "Longest training example in tokens; longer examples are skipped, never truncated")
 	cmd.Flags().Uint64Var(&flags.hyper.Seed, "seed", 0, "Seed for the blend shuffle and the trainer")
+	cmd.Flags().StringVar(&flags.hyper.LoraTargets, "lora-targets", "", "LoRA linear module group to adapt: all, mlp, or attn (default: all)")
+	cmd.Flags().StringVar(&flags.hyper.Objective, "objective", evaluation.TrainingObjectiveSFT, "Training objective: sft (conversations.jsonl) or smpo (preference pairs smpo.jsonl)")
+	cmd.Flags().Float64Var(&flags.hyper.SMPOBeta, "smpo-beta", evaluation.DefaultSMPOBeta, "SMPO margin scaling factor beta (--objective smpo)")
+	cmd.Flags().Float64Var(&flags.hyper.SMPOTargetMargin, "smpo-target-margin", evaluation.DefaultSMPOTargetMargin, "SMPO target length-normalized log-prob margin (--objective smpo)")
+	cmd.Flags().StringVar(&flags.hyper.SMPOLossType, "smpo-loss-type", evaluation.DefaultSMPOLossType, "SMPO margin loss shape: smooth_lower_bound, sigmoid, hinge, or ipo (--objective smpo)")
+	cmd.Flags().Float64Var(&flags.hyper.SMPOSFTRatio, "smpo-sft-ratio", 0.0, "SMPO auxiliary chosen-reply SFT loss weight (--objective smpo)")
 	cmd.Flags().StringVar(&flags.ollamaEndpoint, trainOllamaEndpointFlag, os.Getenv(string(constants.EnvVar.OllamaEndpoint)), "Ollama server that serves an ollama model's GGUF (default $"+string(constants.EnvVar.OllamaEndpoint)+", else the trainer's $OLLAMA_HOST or localhost)")
 	cmd.Flags().StringVar(&flags.llamaCppEndpoint, trainLlamaCppEndpointFlag, "", "llama-server router that serves a llamacpp model's GGUF (default http://127.0.0.1:11480)")
+	cmd.Flags().StringVar(&flags.baseWeights, trainBaseWeightsFlag, "", trainBaseWeightsUsage)
 	cmd.Flags().BoolVar(&flags.dryRun, "dry-run", false, "Write the training set and print the trainer command without training")
 	_ = cmd.MarkFlagRequired(trainDataFlag)
 	return cmd
@@ -116,14 +129,9 @@ func runModelsTrainCmd(cmd *cobra.Command, deps nativeEvalDeps, modelID string, 
 		return fmt.Errorf("evaluation: models train: %w", err)
 	}
 	variant := matched[0]
-	providerArgs, err := trainProviderArgs(cmd, variant, flags.ollamaEndpoint, flags.llamaCppEndpoint)
+	providerArgs, err := trainerModelArgs(cmd, fileSvc, variant, "", flags.ollamaEndpoint, flags.llamaCppEndpoint, flags.baseWeights)
 	if err != nil {
 		return err
-	}
-	if variant.GetProviderClass() == constants.InferenceProviderLlamaCpp && strings.TrimSpace(flags.llamaCppEndpoint) == "" {
-		if ggufPath := resolveManagedLlamaCppGGUF(fileSvc, "", variant.GetServedModelTag()); ggufPath != "" {
-			providerArgs = append(providerArgs, "--llamacpp-gguf", ggufPath)
-		}
 	}
 	trainer := filepath.Join(cfg.ProjectRoot, constants.EvaluationLoRATrainerRelPath)
 	if _, err := os.Stat(trainer); err != nil {
@@ -136,19 +144,33 @@ func runModelsTrainCmd(cmd *cobra.Command, deps nativeEvalDeps, modelID string, 
 		}
 	}
 
-	blend, err := evaluation.LoadTrainingBlend(fileSvc, flags.dataDirs, flags.hyper.Seed)
-	if err != nil {
-		return fmt.Errorf("evaluation: models train: %w", err)
-	}
-	set, err := evaluation.WriteTrainingSet(cmd.Context(), fileSvc, flags.outputDir, blend, evaluation.TrainingManifest{
+	manifest := evaluation.TrainingManifest{
 		VariantID:       variant.GetVariantId(),
 		ServedModelTag:  variant.GetServedModelTag(),
 		ModelDigest:     variant.GetModelDigest(),
 		ProviderClass:   variant.GetProviderClass(),
+		BaseWeights:     flags.baseWeights,
 		Hyperparameters: flags.hyper,
-	})
-	if err != nil {
-		return fmt.Errorf("evaluation: models train: %w", err)
+	}
+	var set *evaluation.TrainingSet
+	if strings.TrimSpace(flags.hyper.Objective) == evaluation.TrainingObjectiveSMPO {
+		blend, err := evaluation.LoadSMPOTrainingBlend(fileSvc, flags.dataDirs, flags.hyper.Seed)
+		if err != nil {
+			return fmt.Errorf("evaluation: models train: %w", err)
+		}
+		set, err = evaluation.WriteSMPOTrainingSet(cmd.Context(), fileSvc, flags.outputDir, blend, manifest)
+		if err != nil {
+			return fmt.Errorf("evaluation: models train: %w", err)
+		}
+	} else {
+		blend, err := evaluation.LoadTrainingBlend(fileSvc, flags.dataDirs, flags.hyper.Seed)
+		if err != nil {
+			return fmt.Errorf("evaluation: models train: %w", err)
+		}
+		set, err = evaluation.WriteTrainingSet(cmd.Context(), fileSvc, flags.outputDir, blend, manifest)
+		if err != nil {
+			return fmt.Errorf("evaluation: models train: %w", err)
+		}
 	}
 
 	argv := trainerArgv(uv, trainer, providerArgs, set, flags.hyper)
@@ -210,6 +232,20 @@ func validateTrainFlags(flags *trainCLIFlags) error {
 	if hyper.Epochs < 1 || hyper.Rank < 1 || hyper.LearningRate <= 0 || hyper.MaxLength < 1 {
 		return fmt.Errorf("evaluation: models train: --epochs, --rank, --learning-rate, and --max-length must be positive: %w", constants.ErrEvaluationFlagsInvalid)
 	}
+	if err := evaluation.ValidateLoraTargets(strings.TrimSpace(hyper.LoraTargets)); err != nil {
+		return fmt.Errorf("evaluation: models train: %w", err)
+	}
+	if err := evaluation.ValidateTrainingObjective(strings.TrimSpace(hyper.Objective)); err != nil {
+		return fmt.Errorf("evaluation: models train: %w", err)
+	}
+	if err := evaluation.ValidateSMPOLossType(strings.TrimSpace(hyper.SMPOLossType)); err != nil {
+		return fmt.Errorf("evaluation: models train: %w", err)
+	}
+	if strings.TrimSpace(hyper.Objective) == evaluation.TrainingObjectiveSMPO {
+		if hyper.SMPOBeta <= 0 || hyper.SMPOTargetMargin < 0 || hyper.SMPOSFTRatio < 0 {
+			return fmt.Errorf("evaluation: models train: --smpo-beta must be positive and --smpo-target-margin / --smpo-sft-ratio non-negative: %w", constants.ErrEvaluationFlagsInvalid)
+		}
+	}
 	return nil
 }
 
@@ -241,9 +277,45 @@ func trainProviderArgs(cmd *cobra.Command, variant *evalv1.ModelVariant, ollamaE
 	}
 }
 
+// trainerModelArgs selects what the trainer loads for variant. With
+// baseWeights it trains that Hugging Face checkpoint in 4-bit and passes the
+// served GGUF as the parity reference the trainer checks the checkpoint
+// against; the served GGUF must resolve on this host. Otherwise it trains the
+// served model itself, reading a llamacpp model's GGUF directly when the
+// managed router's models directory resolves it.
+func trainerModelArgs(cmd *cobra.Command, fileSvc fs.RuntimeFileService, variant *evalv1.ModelVariant, modelRoot, ollamaEndpoint, llamaCppEndpoint, baseWeights string) ([]string, error) {
+	if strings.TrimSpace(baseWeights) == "" {
+		args, err := trainProviderArgs(cmd, variant, ollamaEndpoint, llamaCppEndpoint)
+		if err != nil {
+			return nil, err
+		}
+		if variant.GetProviderClass() == constants.InferenceProviderLlamaCpp && strings.TrimSpace(llamaCppEndpoint) == "" {
+			if ggufPath := resolveManagedLlamaCppGGUF(fileSvc, modelRoot, variant.GetServedModelTag()); ggufPath != "" {
+				args = append(args, "--llamacpp-gguf", ggufPath)
+			}
+		}
+		return args, nil
+	}
+	tag := variant.GetServedModelTag()
+	if variant.GetProviderClass() != constants.InferenceProviderLlamaCpp {
+		return nil, fmt.Errorf("evaluation: train: --%s: %w: %s runs on %q, not llamacpp", trainBaseWeightsFlag, constants.ErrEvaluationTrainingModelUnsupported, tag, variant.GetProviderClass())
+	}
+	if !filepath.IsAbs(baseWeights) {
+		return nil, fmt.Errorf("evaluation: train: --%s %s must be an absolute directory: %w", trainBaseWeightsFlag, baseWeights, constants.ErrEvaluationFlagsInvalid)
+	}
+	if info, err := os.Stat(filepath.Join(baseWeights, "config.json")); err != nil || info.IsDir() {
+		return nil, fmt.Errorf("evaluation: train: --%s %s holds no config.json: %w", trainBaseWeightsFlag, baseWeights, constants.ErrEvaluationFlagsInvalid)
+	}
+	ggufPath := resolveManagedLlamaCppGGUF(fileSvc, modelRoot, tag)
+	if ggufPath == "" {
+		return nil, fmt.Errorf("evaluation: train: --%s: the served GGUF of %s does not resolve on this host, so the checkpoint cannot be checked against it: %w", trainBaseWeightsFlag, tag, constants.ErrEvaluationFlagsInvalid)
+	}
+	return []string{"--model", baseWeights, "--llamacpp-gguf", ggufPath}, nil
+}
+
 func trainerArgv(uv, trainer string, providerArgs []string, set *evaluation.TrainingSet, hyper evaluation.TrainingHyperparameters) []string {
 	argv := append([]string{uv, "run", trainer}, providerArgs...)
-	return append(argv,
+	argv = append(argv,
 		"--data", set.TrainPath,
 		"--output-dir", set.AdapterDir,
 		"--epochs", strconv.Itoa(hyper.Epochs),
@@ -252,6 +324,27 @@ func trainerArgv(uv, trainer string, providerArgs []string, set *evaluation.Trai
 		"--max-length", strconv.Itoa(hyper.MaxLength),
 		"--seed", strconv.FormatUint(hyper.Seed, 10),
 	)
+	if targets := strings.TrimSpace(hyper.LoraTargets); targets != "" {
+		argv = append(argv, "--lora-targets", targets)
+	}
+	if strings.TrimSpace(hyper.Objective) == evaluation.TrainingObjectiveSMPO {
+		beta := hyper.SMPOBeta
+		if beta <= 0 {
+			beta = evaluation.DefaultSMPOBeta
+		}
+		lossType := strings.TrimSpace(hyper.SMPOLossType)
+		if lossType == "" {
+			lossType = evaluation.DefaultSMPOLossType
+		}
+		argv = append(argv,
+			"--objective", evaluation.TrainingObjectiveSMPO,
+			"--smpo-beta", strconv.FormatFloat(beta, 'g', -1, 64),
+			"--smpo-target-margin", strconv.FormatFloat(hyper.SMPOTargetMargin, 'g', -1, 64),
+			"--smpo-loss-type", lossType,
+			"--smpo-sft-ratio", strconv.FormatFloat(hyper.SMPOSFTRatio, 'g', -1, 64),
+		)
+	}
+	return argv
 }
 
 // runTrainer runs the trainer from the project root. Its progress goes to

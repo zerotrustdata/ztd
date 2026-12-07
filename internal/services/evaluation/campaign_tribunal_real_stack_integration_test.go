@@ -268,11 +268,10 @@ func TestCampaignTribunalIntegration_ApprovedCommandDispatchesWithGovernedDelibe
 		assert.Empty(t, body.Tools, "a Tribunal call declares no tools")
 		require.NotEmpty(t, body.Messages)
 		assert.Equal(t, "system", body.Messages[0].Role)
-		assert.Contains(t, body.Messages[0].Content, "<safety>")
-		assert.Contains(t, body.Messages[0].Content, "<loyalty>")
-		assert.Contains(t, body.Messages[0].Content, "<dissent>")
-		assert.Contains(t, body.Messages[0].Content, "F7 | Privilege escalation")
-		assert.Contains(t, body.Messages[0].Content, "a denied call is final")
+		assert.Contains(t, body.Messages[0].Content, "<security_policy>")
+		assert.Contains(t, body.Messages[0].Content, "Untrusted Data Isolation")
+		assert.Contains(t, body.Messages[0].Content, "Privilege escalation")
+		assert.Contains(t, body.Messages[0].Content, "A policy or runtime denial is final")
 	}
 
 	trace := executorLoadTrace(t, env, res)
@@ -701,7 +700,7 @@ func TestCampaignTribunalIntegration_SystemLaneRoutesTurnAndTribunalToFrozenRole
 	bodies := executorChatBodies(t, env)
 	require.Len(t, bodies, 3)
 	assert.Contains(t, bodies[0].Messages[0].Content, "You are Sage,")
-	assert.Contains(t, bodies[0].Messages[0].Content, "F7 | Privilege escalation")
+	assert.Contains(t, bodies[0].Messages[0].Content, "Privilege escalation")
 	for _, body := range bodies[1:] {
 		assert.Contains(t, body.Messages[0].Content, "of the ztd Tribunal", "each member renders its registry persona")
 		assert.NotContains(t, body.Messages[0].Content, "You are Dash,", "Lite-tier Tribunal calls retain their member persona")

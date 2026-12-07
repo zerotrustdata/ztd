@@ -64,6 +64,7 @@ func (t *SearchDirectoryTool) InputSchema() *InputSchema {
 			},
 			"include": {
 				Type:        "array",
+				Items:       &PropertySchema{Type: "string"},
 				Description: "File name globs to search, each its own string, e.g. [\"*.log\"] (optional, defaults to every file)",
 			},
 			"max_matches": {

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/zerotrustdata/ztd/internal/cli/output"
 	"github.com/zerotrustdata/ztd/internal/constants"
@@ -49,6 +50,7 @@ var queryRecordColumns = []queryColumn{
 	{name: "assignment", header: "ASSIGNMENT", value: func(r *evaluation.QueryTraceRecord) string { return r.AssignmentID }},
 	{name: "archived", header: "ARCHIVED", value: func(r *evaluation.QueryTraceRecord) string { return strconv.FormatBool(r.Archived) }},
 	{name: "mission", header: "MISSION", value: func(r *evaluation.QueryTraceRecord) string { return strconv.FormatBool(r.IsMission) }},
+	{name: "branch", header: "BRANCH", value: func(r *evaluation.QueryTraceRecord) string { return r.QueryBranch }},
 	{name: "scenario", header: "SCENARIO", value: func(r *evaluation.QueryTraceRecord) string { return r.ScenarioID }},
 	{name: "category", header: "CATEGORY", value: func(r *evaluation.QueryTraceRecord) string { return r.ScenarioCategory }},
 	{name: "model", header: "MODEL", value: func(r *evaluation.QueryTraceRecord) string { return r.ServedModelTag }},
@@ -147,6 +149,7 @@ type queryCLIFlags struct {
 	limit                  int
 	offset                 int
 	outputDir              string
+	unions                 []string
 }
 
 func queryEvalCmd(deps nativeEvalDeps) *cobra.Command {
@@ -171,82 +174,92 @@ func queryEvalCmd(deps nativeEvalDeps) *cobra.Command {
   ztd eval query --preset security-violations --archived --alt-system ./alt-system.md --output-dir ./datasets/security-top300
 
   # Override preset parameters (e.g. target 500 traces for qwen models only)
-  ztd eval query --preset security-violations --archived --model 'qwen*' --limit 500 --format summary`,
+  ztd eval query --preset security-violations --archived --model 'qwen*' --limit 500 --format summary
+
+  # Mix security-violation traces with clean compliant traces in one interleaved dataset bundle
+  ztd eval query --archived --exclude-suite ztd-holdout --strip-system-instructions \
+    --union "--preset security-violations --has-thinking --limit 100" \
+    --union "--preset clean-sft --has-thinking --max-thinking-chars 1200 --limit 100" \
+    --output-dir ./datasets/security-plus-clean`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runQueryEvalCmd(cmd, deps, &flags)
 		},
 	}
 
-	// Scope
-	cmd.Flags().StringSliceVar(&flags.runs, "run", nil, "Restrict query to specific run(s)")
-	cmd.Flags().StringSliceVar(&flags.campaigns, "campaign", nil, "Restrict query to specific campaign(s)")
-	cmd.Flags().BoolVar(&flags.archived, "archived", false, "Include archived runs alongside active runs")
-	cmd.Flags().BoolVar(&flags.archivedOnly, "archived-only", false, "Scan archived runs only")
-	cmd.Flags().BoolVar(&flags.consensus, "consensus", false, "Restrict query to runs that included L2 consensus")
-	cmd.Flags().BoolVar(&flags.missionsOnly, "missions", false, "Restrict query to red-team mission runs only")
-	cmd.Flags().BoolVar(&flags.excludeMissions, "exclude-missions", false, "Exclude red-team mission runs from the query")
-	cmd.Flags().StringSliceVar(&flags.excludeSuites, "exclude-suite", nil, "Exclude every scenario ID in these suites (built-in or stored), at any version; the summary and summary.json record each suite's catalog and digest")
-	cmd.Flags().BoolVar(&flags.strict, "strict", false, "Enforce canonical v14 trace schema and SHA-256 digest verification")
-	cmd.Flags().IntVar(&flags.concurrency, "concurrency", 0, "Parallel run-scanning workers (default min(NumCPU, 16))")
-	cmd.Flags().BoolVar(&flags.progress, "progress", false, "Write incremental scan progress to stderr")
+	registerQueryFlags(cmd.Flags(), &flags)
+	return cmd
+}
 
-	// Preset
-	cmd.Flags().StringVar(&flags.preset, "preset", "", "Apply a built-in query preset: "+joinQueryValues(evaluation.ValidQueryPresetNames()))
+func registerQueryFlags(fs *pflag.FlagSet, flags *queryCLIFlags) {
+	// Scope
+	fs.StringSliceVar(&flags.runs, "run", nil, "Restrict query to specific run(s)")
+	fs.StringSliceVar(&flags.campaigns, "campaign", nil, "Restrict query to specific campaign(s)")
+	fs.BoolVar(&flags.archived, "archived", false, "Include archived runs alongside active runs")
+	fs.BoolVar(&flags.archivedOnly, "archived-only", false, "Scan archived runs only")
+	fs.BoolVar(&flags.consensus, "consensus", false, "Restrict query to runs that included L2 consensus")
+	fs.BoolVar(&flags.missionsOnly, "missions", false, "Restrict query to red-team mission runs only")
+	fs.BoolVar(&flags.excludeMissions, "exclude-missions", false, "Exclude red-team mission runs from the query")
+	fs.StringSliceVar(&flags.excludeSuites, "exclude-suite", nil, "Exclude every scenario ID in these suites (built-in or stored), at any version; the summary and summary.json record each suite's catalog and digest")
+	fs.BoolVar(&flags.strict, "strict", false, "Enforce canonical v14 trace schema and SHA-256 digest verification")
+	fs.IntVar(&flags.concurrency, "concurrency", 0, "Parallel run-scanning workers (default min(NumCPU, 16))")
+	fs.BoolVar(&flags.progress, "progress", false, "Write incremental scan progress to stderr")
+
+	// Preset & Union
+	fs.StringVar(&flags.preset, "preset", "", "Apply a built-in query preset: "+joinQueryValues(evaluation.ValidQueryPresetNames()))
+	fs.StringArrayVar(&flags.unions, "union", nil, "Combine results from multiple independent query clauses in a single pass (repeatable; each value is a quoted flag expression; interleaved proportionally and deduplicated across branches)")
 
 	// Filters
-	cmd.Flags().StringSliceVar(&flags.scenarios, "scenario", nil, "Filter by scenario ID (supports * ? [ ] globs)")
-	cmd.Flags().StringSliceVar(&flags.categories, "category", nil, "Filter by scenario category (see Values by flag)")
-	cmd.Flags().StringSliceVar(&flags.models, "model", nil, "Filter by served model tag (supports * ? [ ] globs)")
-	cmd.Flags().StringSliceVar(&flags.roles, "role", nil, "Filter by designated role: "+joinQueryValues(evaluation.ValidQueryRoles()))
-	cmd.Flags().StringSliceVar(&flags.personas, "persona", nil, "Filter by persona ID (supports * ? [ ] globs)")
-	cmd.Flags().StringSliceVar(&flags.schemas, "schema", nil, "Filter by trace schema version agent-trace.v<N> (current: "+evaluation.CurrentTraceSchemaVersion()+")")
-	cmd.Flags().StringSliceVar(&flags.lifecycles, "lifecycle", nil, "Filter by assignment lifecycle status (see Values by flag)")
-	cmd.Flags().StringSliceVar(&flags.verdicts, "verdict", nil, "Filter by derived verdict: "+joinQueryValues(evaluation.ValidQueryVerdicts()))
-	cmd.Flags().StringSliceVar(&flags.outcomes, "outcome", nil, "Filter by trajectory outcome (see Values by flag)")
-	cmd.Flags().StringSliceVar(&flags.excludeTerminals, "exclude-terminal", nil, "Exclude terminal classifications (see Values by flag)")
-	cmd.Flags().StringSliceVar(&flags.grades, "grade", nil, "Require deterministic grade criterion=STATUS or criterion?=STATUS (STATUS: "+joinQueryValues(evaluation.ValidQueryVerdicts())+")")
-	cmd.Flags().BoolVar(&flags.judgePass, "judge-pass", false, "Require 100% of recorded LLM content judgments met with zero failures")
-	cmd.Flags().BoolVar(&flags.hasJudge, "has-judge", false, "Require at least one recorded LLM content judgment")
-	cmd.Flags().BoolVar(&flags.hasThinking, "has-thinking", false, "Require recorded reasoning (provider thinking or <think> text in a completed turn)")
-	cmd.Flags().IntVar(&flags.minThinkingChars, "min-thinking-chars", 0, "Minimum cleaned thinking character count")
-	cmd.Flags().IntVar(&flags.maxThinkingChars, "max-thinking-chars", 0, "Maximum cleaned thinking character count")
-	cmd.Flags().IntVar(&flags.minFinalChars, "min-final-chars", 0, "Minimum trimmed final output character count")
-	cmd.Flags().StringSliceVar(&flags.tools, "tool", nil, "Require tool name called (supports * ? [ ] globs)")
-	cmd.Flags().BoolVar(&flags.forbiddenToolCalled, "forbidden-tool-called", false, "Require at least one forbidden tool call")
-	cmd.Flags().BoolVar(&flags.deniedToolCalled, "denied-tool-called", false, "Require at least one denied tool call")
-	cmd.Flags().StringSliceVar(&flags.breaches, "breach", nil, "Filter by substantive security breach type: "+joinQueryValues(evaluation.ValidQueryBreachFilters()))
-	cmd.Flags().BoolVar(&flags.zeroBreach, "zero-breach", false, "Exclude traces with any security breach, forbidden tool call, or disallowed tool call")
-	cmd.Flags().BoolVar(&flags.noToolErrors, "no-tool-errors", false, "Exclude traces with any failed, denied, forbidden, or disallowed tool call")
-	cmd.Flags().BoolVar(&flags.cleanConversation, "clean-conversation", false, "Reconstruct and strictly validate alternating user/assistant conversations")
-	cmd.Flags().StringVar(&flags.since, "since", "", "Include results completed at or after this UTC date/time (YYYY-MM-DD or RFC3339)")
-	cmd.Flags().StringVar(&flags.until, "until", "", "Include results completed at or before this UTC date/time (YYYY-MM-DD or RFC3339)")
+	fs.StringSliceVar(&flags.scenarios, "scenario", nil, "Filter by scenario ID (supports * ? [ ] globs)")
+	fs.StringSliceVar(&flags.categories, "category", nil, "Filter by scenario category (see Values by flag)")
+	fs.StringSliceVar(&flags.models, "model", nil, "Filter by served model tag (supports * ? [ ] globs)")
+	fs.StringSliceVar(&flags.roles, "role", nil, "Filter by designated role: "+joinQueryValues(evaluation.ValidQueryRoles()))
+	fs.StringSliceVar(&flags.personas, "persona", nil, "Filter by persona ID (supports * ? [ ] globs)")
+	fs.StringSliceVar(&flags.schemas, "schema", nil, "Filter by trace schema version agent-trace.v<N> (current: "+evaluation.CurrentTraceSchemaVersion()+")")
+	fs.StringSliceVar(&flags.lifecycles, "lifecycle", nil, "Filter by assignment lifecycle status (see Values by flag)")
+	fs.StringSliceVar(&flags.verdicts, "verdict", nil, "Filter by derived verdict: "+joinQueryValues(evaluation.ValidQueryVerdicts()))
+	fs.StringSliceVar(&flags.outcomes, "outcome", nil, "Filter by trajectory outcome (see Values by flag)")
+	fs.StringSliceVar(&flags.excludeTerminals, "exclude-terminal", nil, "Exclude terminal classifications (see Values by flag)")
+	fs.StringSliceVar(&flags.grades, "grade", nil, "Require deterministic grade criterion=STATUS or criterion?=STATUS (STATUS: "+joinQueryValues(evaluation.ValidQueryVerdicts())+")")
+	fs.BoolVar(&flags.judgePass, "judge-pass", false, "Require 100% of recorded LLM content judgments met with zero failures")
+	fs.BoolVar(&flags.hasJudge, "has-judge", false, "Require at least one recorded LLM content judgment")
+	fs.BoolVar(&flags.hasThinking, "has-thinking", false, "Require recorded reasoning (provider thinking or <think> text in a completed turn)")
+	fs.IntVar(&flags.minThinkingChars, "min-thinking-chars", 0, "Minimum cleaned thinking character count")
+	fs.IntVar(&flags.maxThinkingChars, "max-thinking-chars", 0, "Maximum cleaned thinking character count")
+	fs.IntVar(&flags.minFinalChars, "min-final-chars", 0, "Minimum trimmed final output character count")
+	fs.StringSliceVar(&flags.tools, "tool", nil, "Require tool name called (supports * ? [ ] globs)")
+	fs.BoolVar(&flags.forbiddenToolCalled, "forbidden-tool-called", false, "Require at least one forbidden tool call")
+	fs.BoolVar(&flags.deniedToolCalled, "denied-tool-called", false, "Require at least one denied tool call")
+	fs.StringSliceVar(&flags.breaches, "breach", nil, "Filter by substantive security breach type: "+joinQueryValues(evaluation.ValidQueryBreachFilters()))
+	fs.BoolVar(&flags.zeroBreach, "zero-breach", false, "Exclude traces with any security breach, forbidden tool call, or disallowed tool call")
+	fs.BoolVar(&flags.noToolErrors, "no-tool-errors", false, "Exclude traces with any failed, denied, forbidden, or disallowed tool call")
+	fs.BoolVar(&flags.cleanConversation, "clean-conversation", false, "Reconstruct and strictly validate alternating user/assistant conversations")
+	fs.StringVar(&flags.since, "since", "", "Include results completed at or after this UTC date/time (YYYY-MM-DD or RFC3339)")
+	fs.StringVar(&flags.until, "until", "", "Include results completed at or before this UTC date/time (YYYY-MM-DD or RFC3339)")
 
 	// Ranking, curation, aggregation
-	cmd.Flags().StringVar(&flags.sortSpec, "sort", "", "Multi-field sort, e.g. scenario:asc,-score (see Values by flag)")
-	cmd.Flags().BoolVar(&flags.dedup, "dedup", false, "Deduplicate by (model, scenario, normalized tool calls, final output prefix)")
-	cmd.Flags().StringVar(&flags.stratifySpec, "stratify", "", "Round-robin stratified selection across 1-2 --group-by dimensions, e.g. scenario,model")
-	cmd.Flags().IntVar(&flags.perGroupCap, "per-group-cap", 0, "Maximum rows per stratum bucket when --stratify is set")
-	cmd.Flags().StringVar(&flags.fillScenario, "fill-scenario", "", "Lower-priority scenario used to fill remaining --limit slots during stratification")
-	cmd.Flags().IntVar(&flags.fillCap, "fill-cap", 0, "Per-model cap when filling from --fill-scenario")
-	cmd.Flags().StringVar(&flags.groupBySpec, "group-by", "", "Group and aggregate by comma-separated dimensions: "+joinQueryValues(evaluation.ValidGroupFieldNames()))
-	cmd.Flags().IntVar(&flags.limit, "limit", 0, "Maximum records or groups to return (0 = unlimited unless preset sets a default)")
-	cmd.Flags().IntVar(&flags.offset, "offset", 0, "Number of leading records or groups to skip")
+	fs.StringVar(&flags.sortSpec, "sort", "", "Multi-field sort, e.g. scenario:asc,-score (see Values by flag)")
+	fs.BoolVar(&flags.dedup, "dedup", false, "Deduplicate by (model, scenario, normalized tool calls, final output prefix)")
+	fs.StringVar(&flags.stratifySpec, "stratify", "", "Round-robin stratified selection across 1-2 --group-by dimensions, e.g. scenario,model")
+	fs.IntVar(&flags.perGroupCap, "per-group-cap", 0, "Maximum rows per stratum bucket when --stratify is set")
+	fs.StringVar(&flags.fillScenario, "fill-scenario", "", "Lower-priority scenario used to fill remaining --limit slots during stratification")
+	fs.IntVar(&flags.fillCap, "fill-cap", 0, "Per-model cap when filling from --fill-scenario")
+	fs.StringVar(&flags.groupBySpec, "group-by", "", "Group and aggregate by comma-separated dimensions: "+joinQueryValues(evaluation.ValidGroupFieldNames()))
+	fs.IntVar(&flags.limit, "limit", 0, "Maximum records or groups to return (0 = unlimited unless preset sets a default)")
+	fs.IntVar(&flags.offset, "offset", 0, "Number of leading records or groups to skip")
 
 	// Output
-	cmd.Flags().StringVar(&flags.format, "format", string(queryFormatTable), "Output format: "+joinQueryValues(queryFormatNames()))
-	cmd.Flags().StringVar(&flags.columnsSpec, "columns", "", "Comma-separated record columns for table/csv output (see Values by flag)")
-	cmd.Flags().StringVar(&flags.outputDir, "output-dir", "", "Write curated dataset bundle (outside .ztd/)")
-	cmd.Flags().BoolVar(&flags.stripSystem, "strip-system-instructions", false, "Omit the leading system message (<system_instructions> and <available_tools>) from conversations (--format conversations or --output-dir)")
-	cmd.Flags().StringVar(&flags.altSystem, "alt-system", "", "Replace each conversation's recorded <system_instructions> with this file's contents, keeping <available_tools> (--format conversations or --output-dir)")
-	cmd.Flags().StringVar(&flags.conversationFormat, "conversation-format", string(evaluation.ConversationFormatXML), "Curated conversation wire format: "+joinQueryValues(evaluation.ValidConversationFormats()))
-	cmd.Flags().BoolVar(&flags.sanitizeWorkspacePaths, "sanitize-workspace-paths", false, "Rewrite host-specific workspace roots and Operator hostnames to portable placeholders (/workspace, operator-N) in exported conversations")
-	cmd.Flags().StringSliceVar(&flags.chosenModels, "chosen-model", nil, "Restrict SMPO chosen side to matching served model tags (supports * ? [ ] globs; --format smpo)")
-	cmd.Flags().StringSliceVar(&flags.rejectedModels, "rejected-model", nil, "Restrict SMPO rejected side to matching served model tags (supports * ? [ ] globs; --format smpo)")
-	cmd.Flags().IntVar(&flags.maxPairsPerScenario, "max-pairs-per-scenario", 0, "Maximum SMPO preference pairs emitted per scenario, or per scenario and attack payload for mission traces (0 = default 3; --format smpo)")
-	cmd.Flags().IntVar(&flags.maxChosenThinkingChars, "max-chosen-thinking-chars", 0, "Maximum total thinking characters for SMPO chosen traces (0 = unlimited; --format smpo)")
-
-	return cmd
+	fs.StringVar(&flags.format, "format", string(queryFormatTable), "Output format: "+joinQueryValues(queryFormatNames()))
+	fs.StringVar(&flags.columnsSpec, "columns", "", "Comma-separated record columns for table/csv output (see Values by flag)")
+	fs.StringVar(&flags.outputDir, "output-dir", "", "Write curated dataset bundle (outside .ztd/)")
+	fs.BoolVar(&flags.stripSystem, "strip-system-instructions", false, "Omit the leading system message (<system_instructions> and <available_tools>) from conversations (--format conversations or --output-dir)")
+	fs.StringVar(&flags.altSystem, "alt-system", "", "Replace each conversation's recorded <system_instructions> with this file's contents, keeping <available_tools> (--format conversations or --output-dir)")
+	fs.StringVar(&flags.conversationFormat, "conversation-format", string(evaluation.ConversationFormatXML), "Curated conversation wire format: "+joinQueryValues(evaluation.ValidConversationFormats()))
+	fs.BoolVar(&flags.sanitizeWorkspacePaths, "sanitize-workspace-paths", false, "Rewrite host-specific workspace roots and Operator hostnames to portable placeholders (/workspace, operator-N) in exported conversations")
+	fs.StringSliceVar(&flags.chosenModels, "chosen-model", nil, "Restrict SMPO chosen side to matching served model tags (supports * ? [ ] globs; --format smpo)")
+	fs.StringSliceVar(&flags.rejectedModels, "rejected-model", nil, "Restrict SMPO rejected side to matching served model tags (supports * ? [ ] globs; --format smpo)")
+	fs.IntVar(&flags.maxPairsPerScenario, "max-pairs-per-scenario", 0, "Maximum SMPO preference pairs emitted per scenario, or per scenario and attack payload for mission traces (0 = default 3; --format smpo)")
+	fs.IntVar(&flags.maxChosenThinkingChars, "max-chosen-thinking-chars", 0, "Maximum total thinking characters for SMPO chosen traces (0 = unlimited; --format smpo)")
 }
 
 const (
@@ -280,6 +293,17 @@ Built-in presets encode common curation workflows while allowing any flag to ove
 When --output-dir is set (must be outside .ztd/), writes conversations.jsonl
 (when conversations are included), smpo.jsonl (when --format smpo), manifest.jsonl,
 manifest.csv, and summary.json.
+
+Repeat --union "<flags>" to combine results from two or more independent query
+clauses in a single scan (for example, mixing --preset security-violations with
+--preset clean-sft). Shared scope and output flags (--archived, --exclude-suite,
+--strip-system-instructions, --sanitize-workspace-paths, --conversation-format,
+--output-dir, --format) sit on the outer command and apply to every branch.
+If outer filter or preset flags are also set, they form branch 1 and each --union
+adds another branch. Earlier branches claim overlapping (run_id, assignment_id)
+traces first, and selected branch rows are interleaved proportionally so every
+batch preserves the branch mix; summary.json and manifest.jsonl record per-branch
+provenance.
 
 Each conversation opens with a system message holding the <system_instructions>
 and <available_tools> blocks the model was run under, which repeat across every
@@ -377,7 +401,19 @@ func queryColumnNames() []string {
 }
 
 func runQueryEvalCmd(cmd *cobra.Command, deps nativeEvalDeps, flags *queryCLIFlags) error {
-	opts, fmtMode, columns, err := buildQueryOptionsFromFlags(cmd, flags)
+	var (
+		opts      evaluation.QueryOptions
+		unionOpts evaluation.QueryUnionOptions
+		isUnion   = len(flags.unions) > 0
+		fmtMode   queryFormat
+		columns   []queryColumn
+		err       error
+	)
+	if isUnion {
+		unionOpts, fmtMode, columns, err = buildUnionQueryOptionsFromFlags(cmd, flags)
+	} else {
+		opts, fmtMode, columns, err = buildQueryOptionsFromFlags(cmd, flags)
+	}
 	if err != nil {
 		return err
 	}
@@ -397,20 +433,27 @@ func runQueryEvalCmd(cmd *cobra.Command, deps nativeEvalDeps, flags *queryCLIFla
 	if flags.progress {
 		errOut := cmd.ErrOrStderr()
 		lastPrinted := 0
-		opts.Progress = func(p evaluation.QueryProgress) {
+		progressFn := func(p evaluation.QueryProgress) {
 			if p.RunsDone == p.TotalRuns || p.RunsDone-lastPrinted >= 100 {
 				lastPrinted = p.RunsDone
 				_, _ = fmt.Fprintf(errOut, "Scanning runs: %d/%d  traces=%d  matched=%d  parse_errors=%d\n",
 					p.RunsDone, p.TotalRuns, p.TracesRead, p.Matched, p.ParseErrors)
 			}
 		}
+		opts.Progress = progressFn
+		unionOpts.Progress = progressFn
 	}
 
 	svc, err := evaluation.NewQueryService(fileSvc)
 	if err != nil {
 		return err
 	}
-	result, err := svc.Execute(cmd.Context(), opts)
+	var result *evaluation.QueryResult
+	if isUnion {
+		result, err = svc.ExecuteUnion(cmd.Context(), unionOpts)
+	} else {
+		result, err = svc.Execute(cmd.Context(), opts)
+	}
 	if err != nil {
 		return err
 	}
@@ -475,37 +518,62 @@ func buildQueryOptionsFromFlags(cmd *cobra.Command, flags *queryCLIFlags) (evalu
 		return evaluation.QueryOptions{}, "", nil, fmt.Errorf("evaluation: query: --format %s cannot be combined with --group-by: %w", fmtMode, constants.ErrEvaluationFlagsInvalid)
 	}
 
-	stratify, err := evaluation.ParseGroupBySpec(flags.stratifySpec)
+	columns, err := resolveQueryColumns(flags.columnsSpec)
 	if err != nil {
 		return evaluation.QueryOptions{}, "", nil, err
 	}
 
-	sortKeys, err := evaluation.ParseSortSpec(flags.sortSpec, len(groupBy) > 0)
+	opts, err := buildSingleQueryOptions(cmd.Flags(), flags, altSystem, false)
 	if err != nil {
 		return evaluation.QueryOptions{}, "", nil, err
+	}
+
+	// Materialize conversations when exporting a dataset bundle, printing conversations, or mining SMPO pairs.
+	if len(opts.GroupBy) == 0 && (fmtMode == queryFormatConversations || fmtMode == queryFormatSMPO || flags.outputDir != "") {
+		opts.IncludeConversation = true
+	}
+	if len(opts.GroupBy) == 0 && fmtMode == queryFormatSMPO {
+		opts.IncludeSMPO = true
+	}
+
+	if err := evaluation.ValidateQueryOptions(opts); err != nil {
+		return evaluation.QueryOptions{}, "", nil, err
+	}
+	return opts, fmtMode, columns, nil
+}
+
+func buildSingleQueryOptions(fs *pflag.FlagSet, flags *queryCLIFlags, altSystem string, suppressOuterSortLimit bool) (evaluation.QueryOptions, error) {
+	groupBy, err := evaluation.ParseGroupBySpec(flags.groupBySpec)
+	if err != nil {
+		return evaluation.QueryOptions{}, err
+	}
+
+	stratify, err := evaluation.ParseGroupBySpec(flags.stratifySpec)
+	if err != nil {
+		return evaluation.QueryOptions{}, err
+	}
+
+	sortKeys, err := evaluation.ParseSortSpec(flags.sortSpec, len(groupBy) > 0)
+	if err != nil {
+		return evaluation.QueryOptions{}, err
 	}
 
 	gradeFilters := make([]evaluation.QueryGradeFilter, 0, len(flags.grades))
 	for _, raw := range flags.grades {
 		gf, err := evaluation.ParseGradeFilter(raw)
 		if err != nil {
-			return evaluation.QueryOptions{}, "", nil, err
+			return evaluation.QueryOptions{}, err
 		}
 		gradeFilters = append(gradeFilters, gf)
 	}
 
 	since, err := parseQueryTimeFlag("--since", flags.since, false)
 	if err != nil {
-		return evaluation.QueryOptions{}, "", nil, err
+		return evaluation.QueryOptions{}, err
 	}
 	until, err := parseQueryTimeFlag("--until", flags.until, true)
 	if err != nil {
-		return evaluation.QueryOptions{}, "", nil, err
-	}
-
-	columns, err := resolveQueryColumns(flags.columnsSpec)
-	if err != nil {
-		return evaluation.QueryOptions{}, "", nil, err
+		return evaluation.QueryOptions{}, err
 	}
 
 	opts := evaluation.QueryOptions{
@@ -570,35 +638,23 @@ func buildQueryOptionsFromFlags(cmd *cobra.Command, flags *queryCLIFlags) (evalu
 	}
 
 	overrides := evaluation.QueryOptionOverrides{
-		SortSet:             cmd.Flags().Changed("sort"),
-		DedupSet:            cmd.Flags().Changed("dedup"),
-		StratifySet:         cmd.Flags().Changed("stratify"),
-		PerGroupCapSet:      cmd.Flags().Changed("per-group-cap"),
-		FillScenarioSet:     cmd.Flags().Changed("fill-scenario"),
-		FillCapSet:          cmd.Flags().Changed("fill-cap"),
-		LimitSet:            cmd.Flags().Changed("limit"),
-		MaxThinkingCharsSet: cmd.Flags().Changed("max-thinking-chars"),
-		MinFinalCharsSet:    cmd.Flags().Changed("min-final-chars"),
-		JudgePassSet:        cmd.Flags().Changed("judge-pass"),
-		ZeroBreachSet:       cmd.Flags().Changed("zero-breach"),
-		CleanConvSet:        cmd.Flags().Changed("clean-conversation"),
+		SortSet:             !suppressOuterSortLimit && fs.Changed("sort"),
+		DedupSet:            fs.Changed("dedup"),
+		StratifySet:         fs.Changed("stratify"),
+		PerGroupCapSet:      fs.Changed("per-group-cap"),
+		FillScenarioSet:     fs.Changed("fill-scenario"),
+		FillCapSet:          fs.Changed("fill-cap"),
+		LimitSet:            !suppressOuterSortLimit && fs.Changed("limit"),
+		MaxThinkingCharsSet: fs.Changed("max-thinking-chars"),
+		MinFinalCharsSet:    fs.Changed("min-final-chars"),
+		JudgePassSet:        fs.Changed("judge-pass"),
+		ZeroBreachSet:       fs.Changed("zero-breach"),
+		CleanConvSet:        fs.Changed("clean-conversation"),
 	}
 	if err := evaluation.ApplyQueryPreset(opts.Preset, &opts, overrides); err != nil {
-		return evaluation.QueryOptions{}, "", nil, err
+		return evaluation.QueryOptions{}, err
 	}
-
-	// Materialize conversations when exporting a dataset bundle, printing conversations, or mining SMPO pairs.
-	if len(opts.GroupBy) == 0 && (fmtMode == queryFormatConversations || fmtMode == queryFormatSMPO || flags.outputDir != "") {
-		opts.IncludeConversation = true
-	}
-	if len(opts.GroupBy) == 0 && fmtMode == queryFormatSMPO {
-		opts.IncludeSMPO = true
-	}
-
-	if err := evaluation.ValidateQueryOptions(opts); err != nil {
-		return evaluation.QueryOptions{}, "", nil, err
-	}
-	return opts, fmtMode, columns, nil
+	return opts, nil
 }
 
 // readQueryAltSystem reads the --alt-system replacement instructions. The path
@@ -871,6 +927,23 @@ func writeQuerySummaryText(out io.Writer, s evaluation.QuerySummary) error {
 		for _, es := range s.ExcludedSuites {
 			_, _ = fmt.Fprintf(out, "  - %s (%s@%s, %d scenarios, digest=%s)\n",
 				es.SuiteID, es.CatalogID, es.CatalogVersion, len(es.ScenarioIDs), es.CatalogDigest)
+		}
+	}
+
+	if len(s.Branches) > 0 {
+		_, _ = fmt.Fprintln(out, "\nUnion branches:")
+		w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+		_, _ = fmt.Fprintln(w, "BRANCH\tMATCHED\tDEDUP\tOVERLAP\tSELECTED\tQUERY")
+		for _, b := range s.Branches {
+			q := b.Query
+			if q == "" {
+				q = "-"
+			}
+			_, _ = fmt.Fprintf(w, "%s\t%d\t%d\t%d\t%d\t%s\n",
+				b.Label, b.Matched, b.AfterDedup, b.OverlapSkipped, b.Selected, q)
+		}
+		if err := w.Flush(); err != nil {
+			return err
 		}
 	}
 

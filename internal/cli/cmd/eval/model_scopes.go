@@ -170,7 +170,7 @@ func writeCatalogInventory(path string, payload []byte) error {
 		_ = tmp.Close()
 		return fmt.Errorf("evaluation: write model catalog: %w", err)
 	}
-	if err := tmp.Chmod(0o644); err != nil {
+	if err := tmp.Chmod(constants.PermFileReadOnly); err != nil {
 		_ = tmp.Close()
 		return fmt.Errorf("evaluation: write model catalog: %w", err)
 	}

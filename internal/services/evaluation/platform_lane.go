@@ -139,7 +139,7 @@ func (l *CommandLane) ReadWorkspaceFile(ctx context.Context, target Target, runI
 	}
 	result := &operatorv1.FsReadResult{}
 	if err := proto.Unmarshal(resultPayload, result); err != nil {
-		return "", fmt.Errorf("%w: decode filesystem read result: %v", constants.ErrEvaluationDispatchFailed, err)
+		return "", fmt.Errorf("%w: decode filesystem read result: %w", constants.ErrEvaluationDispatchFailed, err)
 	}
 	if result.GetStatus() != operatorv1.ExecutionStatus_EXECUTION_STATUS_COMPLETED {
 		return "", fmt.Errorf("%w: workspace file read of %s ended %s: %s", constants.ErrEvaluationDispatchFailed, absPath, result.GetStatus(), result.GetErrorMessage())

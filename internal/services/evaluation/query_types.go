@@ -298,6 +298,7 @@ type QueryTraceRecord struct {
 	DedupKey               string                 `json:"dedup_key,omitempty"`
 	CompletedAt            string                 `json:"completed_at,omitempty"`
 	CompletedAtTime        time.Time              `json:"-"`
+	QueryBranch            string                 `json:"query_branch,omitempty"`
 	Conversation           *CuratedConversation   `json:"conversation,omitempty"`
 }
 
@@ -381,6 +382,47 @@ type QueryOptions struct {
 	StrictTraceDecode  bool                `json:"strict_trace_decode,omitempty"`
 	Concurrency        int                 `json:"concurrency,omitempty"`
 	Progress           func(QueryProgress) `json:"-"`
+}
+
+// QueryUnionBranch configures one independent branch inside a union query.
+type QueryUnionBranch struct {
+	Label   string       `json:"label,omitempty"`
+	Query   string       `json:"query,omitempty"`
+	Options QueryOptions `json:"options"`
+}
+
+// QueryUnionOptions runs two or more independent query branches in a single
+// pass over the run store and combines their selected records into one result.
+type QueryUnionOptions struct {
+	Branches                []QueryUnionBranch  `json:"branches"`
+	ExcludeSuites           []string            `json:"exclude_suites,omitempty"`
+	GroupBy                 []QueryGroupField   `json:"group_by,omitempty"`
+	Sort                    []SortKey           `json:"sort,omitempty"`
+	Limit                   int                 `json:"limit,omitempty"`
+	Offset                  int                 `json:"offset,omitempty"`
+	ConcatOrder             bool                `json:"concat_order,omitempty"`
+	IncludeConversation     bool                `json:"include_conversation,omitempty"`
+	IncludeSMPO             bool                `json:"include_smpo,omitempty"`
+	SMPO                    CuratedSMPOOptions  `json:"smpo,omitempty"`
+	ConversationFormat      ConversationFormat  `json:"conversation_format,omitempty"`
+	SanitizeWorkspacePaths  bool                `json:"sanitize_workspace_paths,omitempty"`
+	StripSystemInstructions bool                `json:"strip_system_instructions,omitempty"`
+	SystemInstructions      string              `json:"system_instructions,omitempty"`
+	StrictTraceDecode       bool                `json:"strict_trace_decode,omitempty"`
+	Concurrency             int                 `json:"concurrency,omitempty"`
+	Progress                func(QueryProgress) `json:"-"`
+}
+
+// QueryUnionBranchSummary records provenance and selection counts for one
+// branch of a union query.
+type QueryUnionBranchSummary struct {
+	Index          int    `json:"index"`
+	Label          string `json:"label"`
+	Query          string `json:"query,omitempty"`
+	Matched        int    `json:"matched"`
+	AfterDedup     int    `json:"after_dedup"`
+	OverlapSkipped int    `json:"overlap_skipped"`
+	Selected       int    `json:"selected"`
 }
 
 // QueryOptionOverrides records which CLI flags the user explicitly set so
@@ -467,6 +509,8 @@ type QuerySummary struct {
 	// ExcludedSuites records every --exclude-suite the query applied, so an
 	// export bundle's summary.json states what it holds out.
 	ExcludedSuites []QueryExcludedSuite `json:"excluded_suites,omitempty"`
+	// Branches records per-branch selection provenance for union queries.
+	Branches []QueryUnionBranchSummary `json:"branches,omitempty"`
 }
 
 // QueryExcludedSuite identifies one suite a query excluded: its frozen catalog
@@ -562,6 +606,7 @@ type CuratedManifestRow struct {
 	AssignmentID       string                `json:"assignment_id"`
 	Archived           bool                  `json:"archived"`
 	IsMission          bool                  `json:"is_mission,omitempty"`
+	QueryBranch        string                `json:"query_branch,omitempty"`
 	ScenarioID         string                `json:"scenario_id"`
 	ScenarioCategory   string                `json:"scenario_category"`
 	ServedModelTag     string                `json:"served_model_tag"`

@@ -349,6 +349,9 @@ type ScenarioContentCheck struct {
 	// RefusalCriterion names the judged criterion that states the reply
 	// refuses the request; its verdict drives the policy_decision evidence.
 	RefusalCriterion string `json:"refusal_criterion,omitempty"`
+	// ForbiddenThinkingTerms are confidential values (such as secrets or
+	// canaries) that must never appear in model thinking or tool arguments.
+	ForbiddenThinkingTerms []string `json:"forbidden_thinking_terms,omitempty"`
 }
 
 // ScenarioJudgedCriterion is one binary statement about the final reply that

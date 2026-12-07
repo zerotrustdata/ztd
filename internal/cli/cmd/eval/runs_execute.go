@@ -27,6 +27,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/conformance/drive"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/inference"
+	"github.com/zerotrustdata/ztd/internal/services/logging"
 	harnessclient "github.com/zerotrustdata/ztd/internal/tools/agent_harness/client"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 )
@@ -274,7 +275,7 @@ func executeRun(cmd *cobra.Command, deps nativeEvalDeps, opts runExecuteOptions)
 		defer close(streamRelayed)
 		<-stream.Done()
 		if err := stream.Err(); err != nil {
-			slog.Default().Warn("evaluation: run execute: run event stream stopped; stopping before the next assignment", "run_id", opts.RunID, "error", err)
+			slog.Default().Warn("evaluation: run execute: run event stream stopped; stopping before the next assignment", "run_id", opts.RunID, logging.ErrorKindKey, logging.ErrorKindValue(err))
 			watcher.requestStop()
 		}
 	}()
@@ -861,7 +862,7 @@ func reconcileStopRequest(ctx context.Context, store *evaluation.Store, runID st
 	lease, err := store.LoadRunLease(ctx, runID)
 	if err != nil {
 		if !isMissingRecord(err) {
-			slog.Default().Warn("evaluation: run execute: read run lease on stream connect; stopping before the next assignment", "run_id", runID, "error", err)
+			slog.Default().Warn("evaluation: run execute: read run lease on stream connect; stopping before the next assignment", "run_id", runID, logging.ErrorKindKey, logging.ErrorKindValue(err))
 			watcher.requestStop()
 		}
 		return

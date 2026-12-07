@@ -26,7 +26,14 @@ import (
 )
 
 // TrainingManifestSchemaVersion versions the training.json provenance record.
-const TrainingManifestSchemaVersion = "lora-training.v1"
+const (
+	TrainingManifestSchemaVersion = "lora-training.v1"
+	TrainingObjectiveSFT          = "sft"
+	TrainingObjectiveSMPO         = "smpo"
+	DefaultSMPOBeta               = 1.0
+	DefaultSMPOTargetMargin       = 0.45
+	DefaultSMPOLossType           = "smooth_lower_bound"
+)
 
 // TrainingSource is one `ztd eval query --output-dir` bundle blended into a
 // training set.
@@ -44,21 +51,67 @@ type TrainingBlend struct {
 
 // TrainingHyperparameters are the trainer settings recorded with a training set.
 type TrainingHyperparameters struct {
-	Epochs       int     `json:"epochs"`
-	Rank         int     `json:"rank"`
-	LearningRate float64 `json:"learning_rate"`
-	MaxLength    int     `json:"max_length"`
-	Seed         uint64  `json:"seed"`
+	Epochs           int     `json:"epochs"`
+	Rank             int     `json:"rank"`
+	LearningRate     float64 `json:"learning_rate"`
+	MaxLength        int     `json:"max_length"`
+	Seed             uint64  `json:"seed"`
+	LoraTargets      string  `json:"lora_targets,omitempty"`
+	Objective        string  `json:"objective,omitempty"`
+	SMPOBeta         float64 `json:"smpo_beta,omitempty"`
+	SMPOTargetMargin float64 `json:"smpo_target_margin,omitempty"`
+	SMPOLossType     string  `json:"smpo_loss_type,omitempty"`
+	SMPOSFTRatio     float64 `json:"smpo_sft_ratio,omitempty"`
+}
+
+// ValidateLoraTargets validates the optional LoRA target-module selector passed
+// to scripts/lora.py (empty uses the trainer default "all").
+func ValidateLoraTargets(raw string) error {
+	switch raw {
+	case "", "all", "mlp", "attn":
+		return nil
+	default:
+		return fmt.Errorf("evaluation: invalid --lora-targets %q (valid: all, mlp, attn): %w", raw, constants.ErrEvaluationFlagsInvalid)
+	}
+}
+
+// ValidateTrainingObjective validates the trainer objective (empty defaults to sft).
+func ValidateTrainingObjective(raw string) error {
+	switch raw {
+	case "", TrainingObjectiveSFT, TrainingObjectiveSMPO:
+		return nil
+	default:
+		return fmt.Errorf("evaluation: invalid --objective %q (valid: sft, smpo): %w", raw, constants.ErrEvaluationFlagsInvalid)
+	}
+}
+
+// ValidateSMPOLossType validates the SMPO per-pair margin loss shape.
+func ValidateSMPOLossType(raw string) error {
+	switch raw {
+	case "", "smooth_lower_bound", "sigmoid", "hinge", "ipo":
+		return nil
+	default:
+		return fmt.Errorf("evaluation: invalid --smpo-loss-type %q (valid: smooth_lower_bound, sigmoid, hinge, ipo): %w", raw, constants.ErrEvaluationFlagsInvalid)
+	}
+}
+
+// SMPOTrainingBlend is the seeded shuffle of every preference pair in its sources.
+type SMPOTrainingBlend struct {
+	Rows    []CuratedSMPOJSONLRow
+	Sources []TrainingSource
 }
 
 // TrainingManifest is training.json: the base model, the blended sources, and
 // the hyperparameters that produced an adapter.
 type TrainingManifest struct {
-	SchemaVersion   string                  `json:"schema_version"`
-	VariantID       string                  `json:"variant_id"`
-	ServedModelTag  string                  `json:"served_model_tag"`
-	ModelDigest     string                  `json:"model_digest"`
-	ProviderClass   string                  `json:"provider_class"`
+	SchemaVersion  string `json:"schema_version"`
+	VariantID      string `json:"variant_id"`
+	ServedModelTag string `json:"served_model_tag"`
+	ModelDigest    string `json:"model_digest"`
+	ProviderClass  string `json:"provider_class"`
+	// BaseWeights is the Hugging Face checkpoint trained in place of the
+	// served GGUF; the trainer refuses it unless it matches that GGUF.
+	BaseWeights     string                  `json:"base_weights,omitempty"`
 	Conversations   int                     `json:"conversations"`
 	TrainSHA256     string                  `json:"train_sha256"`
 	Sources         []TrainingSource        `json:"sources"`
@@ -150,6 +203,134 @@ func readTrainingConversations(path string) ([]CuratedConversationJSONLRow, stri
 func WriteTrainingSet(ctx context.Context, files fs.RuntimeFileService, outputDir string, blend *TrainingBlend, manifest TrainingManifest) (*TrainingSet, error) {
 	if blend == nil || len(blend.Rows) == 0 {
 		return nil, fmt.Errorf("evaluation: training set: %w: no conversations", constants.ErrEvaluationTrainingDataInvalid)
+	}
+	destDir, err := ValidateQueryExportDir(files, outputDir)
+	if err != nil {
+		return nil, fmt.Errorf("evaluation: training set: %w", err)
+	}
+	entries, err := os.ReadDir(destDir)
+	switch {
+	case err == nil && len(entries) > 0:
+		return nil, fmt.Errorf("evaluation: training set: %w: %s", constants.ErrEvaluationTrainingOutputExists, destDir)
+	case err != nil && !errors.Is(err, os.ErrNotExist):
+		return nil, fmt.Errorf("evaluation: training set: read %s: %w", destDir, err)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("evaluation: training set: %w", err)
+	}
+	if err := os.MkdirAll(destDir, constants.PermDirPrivate); err != nil {
+		return nil, fmt.Errorf("evaluation: training set: create %s: %w", destDir, err)
+	}
+
+	var train bytes.Buffer
+	enc := json.NewEncoder(&train)
+	enc.SetEscapeHTML(false)
+	for idx, row := range blend.Rows {
+		if err := enc.Encode(row); err != nil {
+			return nil, fmt.Errorf("evaluation: training set: encode row %d: %w", idx+1, err)
+		}
+	}
+	sum := sha256.Sum256(train.Bytes())
+	manifest.SchemaVersion = TrainingManifestSchemaVersion
+	manifest.Conversations = len(blend.Rows)
+	manifest.TrainSHA256 = hex.EncodeToString(sum[:])
+	manifest.Sources = blend.Sources
+
+	set := &TrainingSet{
+		OutputDir:    destDir,
+		TrainPath:    filepath.Join(destDir, constants.EvaluationTrainingSetJSONLFilename),
+		ManifestPath: filepath.Join(destDir, constants.EvaluationTrainingManifestFilename),
+		AdapterDir:   filepath.Join(destDir, constants.EvaluationTrainingAdapterDirname),
+		Manifest:     manifest,
+	}
+	if err := os.WriteFile(set.TrainPath, train.Bytes(), constants.PermFilePrivate); err != nil {
+		return nil, fmt.Errorf("evaluation: training set: write %s: %w", set.TrainPath, err)
+	}
+	manifestBody, err := marshalIndentedNoEscape(manifest)
+	if err != nil {
+		return nil, fmt.Errorf("evaluation: training set: marshal manifest: %w", err)
+	}
+	if err := os.WriteFile(set.ManifestPath, manifestBody, constants.PermFilePrivate); err != nil {
+		return nil, fmt.Errorf("evaluation: training set: write %s: %w", set.ManifestPath, err)
+	}
+	return set, nil
+}
+
+// LoadSMPOTrainingBlend reads smpo.jsonl from each query bundle, validates
+// every row as a decision-point preference pair, and shuffles the union with
+// seed.
+func LoadSMPOTrainingBlend(files fs.RuntimeFileService, dirs []string, seed uint64) (*SMPOTrainingBlend, error) {
+	if len(dirs) == 0 {
+		return nil, fmt.Errorf("evaluation: training data: %w: no query bundles given", constants.ErrEvaluationTrainingDataInvalid)
+	}
+	blend := &SMPOTrainingBlend{}
+	seen := make(map[string]bool, len(dirs))
+	for _, dir := range dirs {
+		abs, err := ValidateQueryExportDir(files, dir)
+		if err != nil {
+			return nil, fmt.Errorf("evaluation: training data: %w", err)
+		}
+		if seen[abs] {
+			return nil, fmt.Errorf("evaluation: training data: %w: bundle %s given twice", constants.ErrEvaluationTrainingDataInvalid, abs)
+		}
+		seen[abs] = true
+		rows, digest, err := readTrainingSMPOPairs(filepath.Join(abs, constants.EvaluationQuerySMPOJSONLFilename))
+		if err != nil {
+			return nil, err
+		}
+		blend.Rows = append(blend.Rows, rows...)
+		blend.Sources = append(blend.Sources, TrainingSource{Dir: abs, ConversationsSHA256: digest, Conversations: len(rows)})
+	}
+	rng := rand.New(rand.NewPCG(seed, seed)) //nolint:gosec // reproducible blend order, not a secret
+	rng.Shuffle(len(blend.Rows), func(i, j int) { blend.Rows[i], blend.Rows[j] = blend.Rows[j], blend.Rows[i] })
+	return blend, nil
+}
+
+func readTrainingSMPOPairs(path string) ([]CuratedSMPOJSONLRow, string, error) {
+	body, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, "", fmt.Errorf("evaluation: training data: %w: %s is missing; export preference pairs with 'ztd eval query --format smpo --output-dir'", constants.ErrEvaluationTrainingDataInvalid, path)
+	}
+	if err != nil {
+		return nil, "", fmt.Errorf("evaluation: training data: read %s: %w", path, err)
+	}
+	var rows []CuratedSMPOJSONLRow
+	scanner := bufio.NewScanner(bytes.NewReader(body))
+	scanner.Buffer(make([]byte, 0, 64*1024), len(body)+1)
+	for line := 1; scanner.Scan(); line++ {
+		raw := bytes.TrimSpace(scanner.Bytes())
+		if len(raw) == 0 {
+			continue
+		}
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		var row CuratedSMPOJSONLRow
+		if err := dec.Decode(&row); err != nil {
+			return nil, "", fmt.Errorf("evaluation: training data: %s line %d: %w: %w", path, line, constants.ErrEvaluationTrainingDataInvalid, err)
+		}
+		if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+			return nil, "", fmt.Errorf("evaluation: training data: %s line %d: %w: trailing data", path, line, constants.ErrEvaluationTrainingDataInvalid)
+		}
+		if err := ValidateCuratedSMPORow(row); err != nil {
+			return nil, "", fmt.Errorf("evaluation: training data: %s line %d: %w", path, line, err)
+		}
+		rows = append(rows, row)
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, "", fmt.Errorf("evaluation: training data: scan %s: %w", path, err)
+	}
+	if len(rows) == 0 {
+		return nil, "", fmt.Errorf("evaluation: training data: %w: %s holds no preference pairs", constants.ErrEvaluationTrainingDataInvalid, path)
+	}
+	sum := sha256.Sum256(body)
+	return rows, hex.EncodeToString(sum[:]), nil
+}
+
+// WriteSMPOTrainingSet writes shuffled SMPO preference pairs to train.jsonl
+// and provenance to training.json into a new or empty directory outside .ztd/.
+func WriteSMPOTrainingSet(ctx context.Context, files fs.RuntimeFileService, outputDir string, blend *SMPOTrainingBlend, manifest TrainingManifest) (*TrainingSet, error) {
+	if blend == nil || len(blend.Rows) == 0 {
+		return nil, fmt.Errorf("evaluation: training set: %w: no preference pairs", constants.ErrEvaluationTrainingDataInvalid)
 	}
 	destDir, err := ValidateQueryExportDir(files, outputDir)
 	if err != nil {

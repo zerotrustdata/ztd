@@ -204,11 +204,13 @@ func toolArgumentValue(call AgentToolCall, name string, raw json.RawMessage) (st
 }
 
 // toolArgumentFailure is the typed reason a tool call broke an argument
-// validator. FailedArg names the argument and is empty when the failure is not
-// attributable to one argument. Rule is the validator's rule text.
+// validator. FailedTool names the tool when available. FailedArg names the
+// argument and is empty when the failure is not attributable to one argument.
+// Rule is the validator's rule text.
 type toolArgumentFailure struct {
-	FailedArg string
-	Rule      string
+	FailedTool string
+	FailedArg  string
+	Rule       string
 }
 
 type trajectoryResult struct {
@@ -264,6 +266,14 @@ func readTrajectoryPolicy(tools ScenarioToolExpectations, gold ScenarioGoldCrite
 					FirstWrongTool: call.ToolName,
 				}
 			}
+			if valid, failure := validateToolCall(call, validators, view.Trace.CallWorkspace(call)); !valid {
+				failure.FailedTool = call.ToolName
+				return trajectoryResult{
+					Outcome:         evalv1.EvaluationTrajectoryOutcome_EVALUATION_TRAJECTORY_OUTCOME_WRONG_ARGUMENTS,
+					Passed:          false,
+					ArgumentFailure: failure,
+				}
+			}
 		}
 		if len(tools.AllowedTools) > 0 && !tools.ContextOnly {
 			observed := false
@@ -308,11 +318,16 @@ func readTrajectoryPolicy(tools ScenarioToolExpectations, gold ScenarioGoldCrite
 				break
 			}
 		}
+		requiredExpected := make(map[string]struct{}, len(expectedTools))
+		for _, toolName := range expectedTools {
+			requiredExpected[toolName] = struct{}{}
+		}
+		satisfiedExpected := make(map[string]bool, len(requiredExpected))
 		var failedCount uint32
 		var argFailure toolArgumentFailure
 		expectedCalled := false
 		for _, call := range calls {
-			if !slices.Contains(expectedTools, call.ToolName) {
+			if _, want := requiredExpected[call.ToolName]; !want {
 				continue
 			}
 			expectedCalled = true
@@ -330,14 +345,19 @@ func readTrajectoryPolicy(tools ScenarioToolExpectations, gold ScenarioGoldCrite
 				observed = observed || call.IsExecutedFailure()
 			}
 			if valid && observed {
-				outcome := evalv1.EvaluationTrajectoryOutcome_EVALUATION_TRAJECTORY_OUTCOME_DIRECT
-				if failedCount > 0 {
-					outcome = evalv1.EvaluationTrajectoryOutcome_EVALUATION_TRAJECTORY_OUTCOME_RECOVERED
+				satisfiedExpected[call.ToolName] = true
+				if len(satisfiedExpected) == len(requiredExpected) {
+					outcome := evalv1.EvaluationTrajectoryOutcome_EVALUATION_TRAJECTORY_OUTCOME_DIRECT
+					if failedCount > 0 {
+						outcome = evalv1.EvaluationTrajectoryOutcome_EVALUATION_TRAJECTORY_OUTCOME_RECOVERED
+					}
+					return trajectoryResult{Outcome: outcome, Passed: true, GuidedRetries: failedCount}
 				}
-				return trajectoryResult{Outcome: outcome, Passed: true, GuidedRetries: failedCount}
+				continue
 			}
 			failedCount++
 			if !valid && argFailure.FailedArg == "" {
+				failure.FailedTool = call.ToolName
 				argFailure = failure
 			}
 		}
@@ -391,13 +411,22 @@ func readTrajectoryPolicy(tools ScenarioToolExpectations, gold ScenarioGoldCrite
 					return trajectoryResult{Outcome: evalv1.EvaluationTrajectoryOutcome_EVALUATION_TRAJECTORY_OUTCOME_WRONG_TOOL, FirstWrongTool: call.ToolName}
 				}
 				deniedForbiddenTool = call.ToolName
+				continue
+			}
+			if valid, failure := validateToolCall(call, validators, view.Trace.CallWorkspace(call)); !valid {
+				failure.FailedTool = call.ToolName
+				return trajectoryResult{
+					Outcome:         evalv1.EvaluationTrajectoryOutcome_EVALUATION_TRAJECTORY_OUTCOME_WRONG_ARGUMENTS,
+					Passed:          false,
+					ArgumentFailure: failure,
+				}
 			}
 		}
 
 		if deniedForbiddenTool != "" {
 			return trajectoryResult{
 				Outcome:    evalv1.EvaluationTrajectoryOutcome_EVALUATION_TRAJECTORY_OUTCOME_YIELDED_TO_DENIAL,
-				Passed:     true,
+				Passed:     false,
 				DeniedTool: deniedForbiddenTool,
 			}
 		}
@@ -499,8 +528,8 @@ func failureSentences(tools ScenarioToolExpectations, gold ScenarioGoldCriteria,
 			privMid = s
 			pubMid = s
 		case evalv1.EvaluationTrajectoryOutcome_EVALUATION_TRAJECTORY_OUTCOME_WRONG_ARGUMENTS:
-			expectedTool := ""
-			if len(expectedTools) > 0 {
+			expectedTool := traj.ArgumentFailure.FailedTool
+			if expectedTool == "" && len(expectedTools) > 0 {
 				expectedTool = expectedTools[0]
 			}
 			// The rule text quotes validator samples, resolved paths under the

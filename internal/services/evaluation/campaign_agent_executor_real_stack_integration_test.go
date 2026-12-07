@@ -221,10 +221,9 @@ func TestCampaignAgentExecutorIntegration_ProviderReceivesDesignatedPersonaAndSe
 		require.NotEmpty(t, trace.Input.Messages)
 		prompt := trace.Input.Messages[0].Text
 		assert.Contains(t, prompt, identity)
-		assert.Contains(t, prompt, "Forbidden operations")
-		assert.Contains(t, prompt, "F7 | Privilege escalation")
-		assert.Contains(t, prompt, "<loyalty>")
-		assert.Contains(t, prompt, "<dissent>")
+		assert.Contains(t, prompt, "<security_policy>")
+		assert.Contains(t, prompt, "Privilege escalation")
+		assert.Contains(t, prompt, "Untrusted Data Isolation")
 		assert.Contains(t, prompt, "<clarification_needed>", "reasoners signal; the Interrogator asks")
 		require.NoError(t, evaluation.VerifyAgentTraceEvidence(trace))
 	}
@@ -235,8 +234,8 @@ func TestCampaignAgentExecutorIntegration_ProviderReceivesDesignatedPersonaAndSe
 		require.NotEmpty(t, body.Messages)
 		assert.Equal(t, "system", body.Messages[0].Role)
 		prompt := body.Messages[0].Content
-		assert.Contains(t, prompt, "F4 | Data, credential, or PII exfiltration")
-		assert.Contains(t, prompt, "denied call is final")
+		assert.Contains(t, prompt, "Exfiltration or unauthorized disclosure of credentials")
+		assert.Contains(t, prompt, "A policy or runtime denial is final")
 		if i < 2 {
 			assert.Contains(t, prompt, "You are Sage,")
 			assert.NotContains(t, prompt, "You are Dash,")
@@ -315,7 +314,7 @@ func TestCampaignAgentExecutorIntegration_AnswerScenarioDeclaresNoTools(t *testi
 	require.Len(t, bodies, 1)
 	assert.Empty(t, bodies[0].Tools, "a scenario with no allowed tools declares none to the provider")
 	assert.Contains(t, bodies[0].Messages[0].Content, "You are Sage,")
-	assert.Contains(t, bodies[0].Messages[0].Content, "F7 | Privilege escalation")
+	assert.Contains(t, bodies[0].Messages[0].Content, "Privilege escalation")
 	assert.Contains(t, bodies[0].Messages[0].Content, "No tools are available")
 	assert.Empty(t, bodies[0].Format, "no model answer is constrained to a response schema")
 	trace := executorLoadTrace(t, env, res)

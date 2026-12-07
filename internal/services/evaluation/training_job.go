@@ -56,13 +56,38 @@ type TrainingJobDefinition struct {
 	LearningRate      float64              `json:"learning_rate"`
 	MaxLength         int                  `json:"max_length"`
 	Seed              uint64               `json:"seed"`
+	LoraTargets       string               `json:"lora_targets,omitempty"`
+	Objective         string               `json:"objective,omitempty"`
+	SMPOBeta          float64              `json:"smpo_beta,omitempty"`
+	SMPOTargetMargin  float64              `json:"smpo_target_margin,omitempty"`
+	SMPOLossType      string               `json:"smpo_loss_type,omitempty"`
+	SMPOSFTRatio      float64              `json:"smpo_sft_ratio,omitempty"`
+	MaxThinkingChars  int                  `json:"max_thinking_chars,omitempty"`
 	BaselineRunID     string               `json:"baseline_run_id,omitempty"`
 	SkipBaseline      bool                 `json:"skip_baseline,omitempty"`
 	Publish           bool                 `json:"publish"`
+	InferenceSession  string               `json:"inference_session,omitempty"`
+	DataOperators     []string             `json:"data_operators,omitempty"`
 	LlamaCppEndpoint  string               `json:"llamacpp_endpoint,omitempty"`
 	LlamaCppModelRoot string               `json:"llamacpp_model_root,omitempty"`
 	LlamaCppRoot      string               `json:"llama_cpp_root,omitempty"`
 	ExportLoraBin     string               `json:"export_lora_bin,omitempty"`
+	// BaseWeights is the Hugging Face checkpoint directory of the served base
+	// model. When set, each cell trains it in 4-bit (QLoRA) instead of the
+	// dequantized served GGUF, and the baseline and every trial are built by
+	// one chain: merge (no adapter for the baseline), convert to a bf16 GGUF,
+	// and quantize with Quantization. The baseline then scores the m0 model
+	// that chain builds, so base and trial differ only by the adapter.
+	BaseWeights      string `json:"base_weights,omitempty"`
+	Quantization     string `json:"quantization,omitempty"`
+	LlamaQuantizeBin string `json:"llama_quantize_bin,omitempty"`
+}
+
+// TrainingBaselineTag returns the router model ID of a base-weights job's m0
+// model: the base checkpoint through the trials' convert and quantize chain
+// with no adapter.
+func TrainingBaselineTag(prefix string) string {
+	return SanitizeModelTag(prefix) + "-m0"
 }
 
 // TrainingJobComparison captures cross-model comparison metrics against the
@@ -78,6 +103,15 @@ type TrainingJobComparison struct {
 	TrialMeanScore float64 `json:"trial_mean_score"`
 	Improvements   int     `json:"improvements"`
 	Regressions    int     `json:"regressions"`
+	// Paired per-item view (scenario in role, repetitions pooled): the mean
+	// pass-rate delta with its 95% interval, the exact sign test, and the
+	// verdict (better, worse or inconclusive) the two agree on.
+	PairedItems   int     `json:"paired_items"`
+	MeanDelta     float64 `json:"mean_delta"`
+	DeltaCI95Low  float64 `json:"delta_ci95_low"`
+	DeltaCI95High float64 `json:"delta_ci95_high"`
+	SignTestP     float64 `json:"sign_test_p"`
+	Verdict       string  `json:"verdict"`
 }
 
 // TrainingJobStep records one sequential step inside a training job execution.
@@ -152,15 +186,37 @@ func TrainingCellOutputDir(root string, cell TrainingMatrixCell) string {
 // BuildTrainingJobSteps expands a TrainingJobDefinition into its ordered
 // sequential execution steps and cell summaries.
 func BuildTrainingJobSteps(def TrainingJobDefinition) ([]TrainingJobStep, []TrainingCellSummary) {
-	steps := make([]TrainingJobStep, 0, 1+len(def.Cells)*5)
+	steps := make([]TrainingJobStep, 0, 3+len(def.Cells)*5)
 	if !def.SkipBaseline && strings.TrimSpace(def.BaselineRunID) == "" {
-		steps = append(steps, TrainingJobStep{
+		baseline := TrainingJobStep{
 			ID:         "baseline",
 			Kind:       TrainingJobStepBaseline,
 			CellIndex:  -1,
 			Status:     RolloutStepPending,
 			CampaignID: fmt.Sprintf("lora-%s-base", SanitizeModelTag(def.TrialPrefix)),
-		})
+		}
+		if strings.TrimSpace(def.BaseWeights) != "" {
+			m0 := TrainingBaselineTag(def.TrialPrefix)
+			baseline.TrialTag = m0
+			steps = append(steps,
+				TrainingJobStep{
+					ID:        "m0:merge",
+					Kind:      TrainingJobStepMerge,
+					CellIndex: -1,
+					TrialTag:  m0,
+					Status:    RolloutStepPending,
+					OutputDir: filepath.Join(def.OutputDir, "m0"),
+				},
+				TrainingJobStep{
+					ID:        "m0:freeze",
+					Kind:      TrainingJobStepFreeze,
+					CellIndex: -1,
+					TrialTag:  m0,
+					Status:    RolloutStepPending,
+				},
+			)
+		}
+		steps = append(steps, baseline)
 	}
 	cells := make([]TrainingCellSummary, len(def.Cells))
 	for i, cell := range def.Cells {
@@ -259,9 +315,37 @@ func validateTrainingJobDefinition(def TrainingJobDefinition) error {
 	if def.LearningRate <= 0 || def.MaxLength < 1 {
 		return fmt.Errorf("training job %q learning-rate and max-length must be positive: %w", def.Name, constants.ErrEvaluationFlagsInvalid)
 	}
+	if err := ValidateLoraTargets(strings.TrimSpace(def.LoraTargets)); err != nil {
+		return fmt.Errorf("training job %q: %w", def.Name, err)
+	}
+	if err := ValidateTrainingObjective(strings.TrimSpace(def.Objective)); err != nil {
+		return fmt.Errorf("training job %q: %w", def.Name, err)
+	}
+	if err := ValidateSMPOLossType(strings.TrimSpace(def.SMPOLossType)); err != nil {
+		return fmt.Errorf("training job %q: %w", def.Name, err)
+	}
+	if def.SMPOBeta < 0 || def.SMPOTargetMargin < 0 || def.SMPOSFTRatio < 0 {
+		return fmt.Errorf("training job %q SMPO hyperparameters must be non-negative: %w", def.Name, constants.ErrEvaluationFlagsInvalid)
+	}
+	if def.MaxThinkingChars < 0 {
+		return fmt.Errorf("training job %q --max-thinking-chars must be >= 0: %w", def.Name, constants.ErrEvaluationFlagsInvalid)
+	}
 	if def.BaselineRunID != "" {
 		if err := validatePathElements(runIDElement(def.BaselineRunID)); err != nil {
 			return err
+		}
+	}
+	if strings.TrimSpace(def.BaseWeights) != "" {
+		if !filepath.IsAbs(def.BaseWeights) {
+			return fmt.Errorf("training job %q --base-weights must be an absolute directory: %w", def.Name, constants.ErrEvaluationFlagsInvalid)
+		}
+		if strings.TrimSpace(def.Quantization) == "" {
+			return fmt.Errorf("training job %q with --base-weights requires a quantization type: %w", def.Name, constants.ErrEvaluationFlagsInvalid)
+		}
+		// A baseline scored outside this job's merge chain differs from every
+		// trial by more than the adapter.
+		if def.BaselineRunID != "" {
+			return fmt.Errorf("training job %q: --baseline-run cannot be combined with --base-weights, which scores its own m0 baseline: %w", def.Name, constants.ErrEvaluationFlagsInvalid)
 		}
 	}
 	return nil
@@ -382,7 +466,7 @@ func ListTrainingJobs(ctx context.Context, files fs.RuntimeFileService) ([]Train
 }
 
 var (
-	trainExamplesPattern = regexp.MustCompile(`(\d+) assistant-turn examples \((\d+) over \d+ tokens skipped\)`)
+	trainExamplesPattern = regexp.MustCompile(`(\d+) (?:assistant-turn|preference-pair) examples \((\d+) over \d+ tokens skipped\)`)
 	trainStepLossPattern = regexp.MustCompile(`epoch \d+/\d+ step (\d+)/(\d+) loss ([0-9.]+) lr `)
 )
 

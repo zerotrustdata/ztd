@@ -246,6 +246,7 @@ func buildManifestRow(lineIndex, conversationLine int, rec QueryTraceRecord) Cur
 		AssignmentID:       rec.AssignmentID,
 		Archived:           rec.Archived,
 		IsMission:          rec.IsMission,
+		QueryBranch:        rec.QueryBranch,
 		ScenarioID:         rec.ScenarioID,
 		ScenarioCategory:   rec.ScenarioCategory,
 		ServedModelTag:     rec.ServedModelTag,

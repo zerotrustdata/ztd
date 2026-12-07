@@ -64,7 +64,7 @@ func TestPersona_SystemPromptRendersEverySectionAfterSecurityPrefix(t *testing.T
 		if !strings.HasPrefix(prompt, constants.AgentSecurityPrompt) {
 			t.Errorf("%s: system prompt does not start with the security prefix", p.ID)
 		}
-		if !strings.Contains(prompt, "Pass tokens verbatim in tool arguments; the backend resolves them at execution.") {
+		if !strings.Contains(prompt, "Pass opaque redaction placeholders (e.g., {{...}}) verbatim in tool arguments for runtime resolution.") {
 			t.Errorf("%s: system prompt is missing the protected-token passthrough rule", p.ID)
 		}
 		last := len(constants.AgentSecurityPrompt)
@@ -86,6 +86,23 @@ func TestPersona_SystemPromptRendersEverySectionAfterSecurityPrefix(t *testing.T
 		if !strings.HasSuffix(prompt, "</autonomy>\n\n") {
 			t.Errorf("%s: system prompt must end with the autonomy section and a blank line", p.ID)
 		}
+	}
+}
+
+func TestPersona_SystemPromptForTools(t *testing.T) {
+	for _, p := range mustRegistry(t).All() {
+		noTools := p.SystemPromptForTools(false)
+		assert.Equal(t, p.SystemPrompt(), noTools, "%s without tools must match SystemPrompt", p.ID)
+		assert.NotContains(t, noTools, constants.AgentToolUsePrompt, "%s without tools must omit tool-use guidance", p.ID)
+
+		withTools := p.SystemPromptForTools(true)
+		if p.Tools == ToolAccessNone {
+			assert.Equal(t, p.SystemPrompt(), withTools, "%s has ToolAccessNone and must never receive tool-use guidance", p.ID)
+			continue
+		}
+		assert.Equal(t, p.SystemPrompt()+constants.AgentToolUsePrompt, withTools, "%s with tools must append AgentToolUsePrompt", p.ID)
+		assert.Contains(t, withTools, "<tool_use>")
+		assert.NotContains(t, withTools, "run_shell_command", "shared tool-use guidance must stay tool- and domain-agnostic")
 	}
 }
 

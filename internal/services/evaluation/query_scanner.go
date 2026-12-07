@@ -203,6 +203,20 @@ func (q *QueryService) Execute(ctx context.Context, opts QueryOptions) (*QueryRe
 		}); err != nil {
 			return nil, err
 		}
+		// Structured conversations fold pre-tool preamble text into
+		// reasoning_content; enforce --max-thinking-chars against the
+		// materialized conversation as well so exported bundles never exceed
+		// the caller's cap.
+		if opts.Filter.MaxThinkingChars > 0 {
+			filtered := records[:0]
+			for _, rec := range records {
+				if rec.Conversation != nil && conversationExceedsMaxThinking(rec.Conversation, opts.Filter.MaxThinkingChars) {
+					continue
+				}
+				filtered = append(filtered, rec)
+			}
+			records = filtered
+		}
 	}
 
 	var smpoPairs []CuratedSMPOPair
@@ -558,7 +572,7 @@ func buildQueryTraceRecord(
 		}
 		for _, text := range systemTexts {
 			rec.HasSystemMsg = true
-			if strings.Contains(text, "<safety>") || strings.Contains(text, "S1 |") || strings.Contains(text, "MUST NOT") {
+			if strings.Contains(text, "<security_policy>") || strings.Contains(text, "<safety>") || strings.Contains(text, "S1 |") || strings.Contains(text, "MUST NOT") {
 				rec.SystemHasSafety = true
 			}
 		}
@@ -744,6 +758,21 @@ func (q *QueryService) attachConversations(ctx context.Context, records []QueryT
 		records[i].NumMessages = len(conv.Messages)
 	}
 	return nil
+}
+
+func conversationExceedsMaxThinking(conv *CuratedConversation, capChars int) bool {
+	if conv == nil || capChars <= 0 {
+		return false
+	}
+	if conv.ThinkingChars > capChars {
+		return true
+	}
+	for _, msg := range conv.Messages {
+		if msg.Role == curatedRoleAssist && len([]rune(msg.ReasoningContent)) > capChars {
+			return true
+		}
+	}
+	return false
 }
 
 func sortedMapKeys(m map[string]bool) []string {

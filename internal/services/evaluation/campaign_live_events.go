@@ -51,7 +51,7 @@ func (l liveEvents) push(ctx context.Context, event string, send func(context.Co
 	pushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), liveEventPushTimeout)
 	defer cancel()
 	if err := send(pushCtx); err != nil {
-		l.logger.Warn("evaluation: live event push failed; the run continues", "event", event, logging.ErrorKindKey, logging.ErrorKindValue(err), "error", err)
+		l.logger.Warn("evaluation: live event push failed; the run continues", "event", event, logging.ErrorKindKey, logging.ErrorKindValue(err))
 	}
 }
 

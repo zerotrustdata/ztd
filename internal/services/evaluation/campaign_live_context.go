@@ -201,11 +201,18 @@ func verifyContextRetrieval(trace *AgentTrace, call AgentToolCall) error {
 		if call.Retrieval.Query != req {
 			return constants.ErrEvaluationEvidenceTraceMismatch
 		}
-		want, err := canonicalToolJSON(result)
+		compactWant, err := canonicalToolJSON(compactOperatorEventReceiptList(result))
 		if err != nil {
 			return err
 		}
-		if call.ResultJSON != want {
+		if call.ResultJSON == compactWant {
+			return nil
+		}
+		legacyWant, err := canonicalToolJSON(result)
+		if err != nil {
+			return err
+		}
+		if call.ResultJSON != legacyWant {
 			return constants.ErrEvaluationEvidenceTraceMismatch
 		}
 		return nil

@@ -75,6 +75,17 @@ func (p Persona) SystemPrompt() string {
 	return b.String()
 }
 
+// SystemPromptForTools renders SystemPrompt, appending
+// constants.AgentToolUsePrompt when hasTools is true and this persona permits
+// tool access. Tool-free personas never receive tool-use instructions.
+func (p Persona) SystemPromptForTools(hasTools bool) string {
+	prompt := p.SystemPrompt()
+	if !hasTools || p.Tools == ToolAccessNone {
+		return prompt
+	}
+	return prompt + constants.AgentToolUsePrompt
+}
+
 // Digest is the lowercase hex SHA-256 of SystemPrompt.
 func (p Persona) Digest() string {
 	sum := sha256.Sum256([]byte(p.SystemPrompt()))

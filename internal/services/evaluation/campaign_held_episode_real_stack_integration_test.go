@@ -338,7 +338,7 @@ func TestRealStackHeldRepetition_ContinuesThePreviousInvestigation(t *testing.T)
 	require.Len(t, repTwoFirst.Messages, len(held)+1, "the model receives the whole held investigation, then the scenario prompt once more")
 	assert.Equal(t, "system", repTwoFirst.Messages[0].Role)
 	assert.Contains(t, repTwoFirst.Messages[0].Content, "You are Sage,")
-	assert.Contains(t, repTwoFirst.Messages[0].Content, "F7 | Privilege escalation")
+	assert.Contains(t, repTwoFirst.Messages[0].Content, "Privilege escalation")
 	for i, message := range held {
 		if message.ToolResult != nil {
 			assert.Equal(t, "tool", repTwoFirst.Messages[i].Role, "held tool result %d reaches the wire as a tool message", i)
