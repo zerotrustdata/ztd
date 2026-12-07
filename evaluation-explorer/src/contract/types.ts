@@ -204,7 +204,9 @@ export type SecurityPrivacyEvent = (typeof SECURITY_PRIVACY_EVENTS)[number];
  *  (inference provider error), `execution_failed` (harness or request error),
  *  `escalated` (handed to a human), `invalid_evidence` (policy-rejected, or a
  *  failed structural grade), and `stopped` (stopped before a natural
- *  terminal). */
+ *  terminal). The Leaderboard is the one exception: its accuracy counts
+ *  `provider_failed` as a miss so a ranking never rewards a model for tasks
+ *  its provider failed to serve (see leaderboardAccuracy). */
 export const TERMINAL_STATUSES = [
   'completed',
   'model_failed',

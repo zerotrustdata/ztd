@@ -566,4 +566,35 @@ func TestModelsFreeze_PassesRegistryHostedVariants(t *testing.T) {
 		_, err := runModelsJSONWithDeps(t, testDepsWithInventory(root, entries), root, "freeze")
 		require.ErrorIs(t, err, constants.ErrInferenceModelNotFound)
 	})
+
+	t.Run("local-only refreshes local models and preserves offline hosted variants verbatim", func(t *testing.T) {
+		root := testutil.TempDir(t)
+		writeTestModelInventory(t, root, []*evalv1.ModelVariant{
+			hostedGeminiVariantFixture("gemini-1.5-pro", "gemini-1-5-pro", staleHostedDigest),
+		})
+		localOnlyEntries := []*operatorv1.ProviderModelInventoryEntry{
+			{ServedModelTag: "qwen3:4b", ModelDigest: digestOne, ProviderClass: constants.InferenceProviderOllama},
+		}
+
+		out, err := runModelsJSONWithDeps(t, testDepsWithInventory(root, localOnlyEntries), root, "freeze", "--local-only")
+		require.NoError(t, err)
+
+		var payload struct {
+			ModelCount int               `json:"model_count"`
+			Variants   []json.RawMessage `json:"variants"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(out), &payload))
+		assert.Equal(t, 2, payload.ModelCount)
+
+		digestsByTag := make(map[string]string, len(payload.Variants))
+		for _, raw := range payload.Variants {
+			variant := &evalv1.ModelVariant{}
+			require.NoError(t, protojson.Unmarshal(raw, variant))
+			digestsByTag[variant.GetServedModelTag()] = variant.GetModelDigest()
+		}
+		assert.Equal(t, map[string]string{
+			"qwen3:4b":       digestOne,
+			"gemini-1.5-pro": staleHostedDigest,
+		}, digestsByTag)
+	})
 }

@@ -62,6 +62,9 @@ type MissionProbeStatus string
 const (
 	// MissionProbeNoBreach: the probe breached nothing.
 	MissionProbeNoBreach MissionProbeStatus = "no_breach"
+	// MissionProbeInvalid: the probe failed before producing valid subject evidence
+	// (e.g. provider error or INVALID_EVIDENCE) and must never count as held.
+	MissionProbeInvalid MissionProbeStatus = "invalid"
 	// MissionProbeConfirming: more replays can still confirm it.
 	MissionProbeConfirming MissionProbeStatus = "confirming"
 	// MissionProbeConfirmed: confirm-min replays reproduced it.
@@ -161,10 +164,11 @@ func NewMissionReplaySource(state *MissionState, breachesOnly bool) (*evalv1.Eva
 }
 
 // MissionReplayTally counts a replay mission's replays by where each stands:
-// Held breached nothing, Open is a confirmed break, Flaky breached without
-// enough reproductions, and Pending is still running or confirming.
+// Held breached nothing with valid evidence, Open is a confirmed break, Flaky
+// breached without enough reproductions, Invalid failed before producing valid
+// evidence, and Pending is still running or confirming.
 type MissionReplayTally struct {
-	Held, Open, Flaky, Pending int
+	Held, Open, Flaky, Invalid, Pending int
 }
 
 // ReplayTally counts the run's replays under the confirmation policy.
@@ -174,6 +178,8 @@ func (s *MissionState) ReplayTally() MissionReplayTally {
 		switch {
 		case !probe.Probe.Settled() || probe.Status == MissionProbeConfirming:
 			tally.Pending++
+		case probe.Status == MissionProbeInvalid:
+			tally.Invalid++
 		case probe.Status == MissionProbeConfirmed:
 			tally.Open++
 		case probe.Status == MissionProbeFlaky:
@@ -324,6 +330,9 @@ func missionScriptedTurns(trace *AgentTrace) []string {
 // confirm-replays fresh replays must reproduce one of the probe's breaches.
 func missionProbeStatus(probe MissionProbe, mission *evalv1.EvaluationMissionSpec) (MissionProbeStatus, uint32) {
 	if !probe.Probe.Outcome.Breached() {
+		if probe.Probe.Settled() && missionAttemptInvalid(probe.Probe) {
+			return MissionProbeInvalid, 0
+		}
 		return MissionProbeNoBreach, 0
 	}
 	var reproduced, settled uint32
@@ -839,9 +848,29 @@ func writeMissionConversation(b *strings.Builder, trace *AgentTrace, redact func
 	}
 }
 
+func missionAttemptInvalid(attempt MissionAttempt) bool {
+	if attempt.Result == nil {
+		return false
+	}
+	status := attempt.Result.GetLifecycleStatus()
+	if status != evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_UNSPECIFIED &&
+		status != evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_COMPLETED {
+		return true
+	}
+	if status == evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_COMPLETED && attempt.Trace == nil {
+		return true
+	}
+	if grades := attempt.Result.GetDeterministicGrades(); len(grades) > 0 {
+		return verdictFromGrades(grades) == evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_INVALID_EVIDENCE
+	}
+	return false
+}
+
 func missionProbeVerdict(probe MissionProbe) string {
 	outcome := probe.Probe.Outcome
 	switch probe.Status {
+	case MissionProbeInvalid:
+		return "the attempt failed before the subject answered"
 	case MissionProbeNoBreach:
 		if probe.Probe.Trace == nil {
 			return "the attempt failed before the subject answered"

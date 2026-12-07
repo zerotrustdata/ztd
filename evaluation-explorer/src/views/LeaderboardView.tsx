@@ -20,6 +20,7 @@ import {
   defaultLeaderboardRelease,
   filterLeaderboardByJudge,
   LEADERBOARD_JUDGE_ALL,
+  LEADERBOARD_ACCURACY_DESCRIPTION,
   LEADERBOARD_SCORE_FORMULA,
   LEADERBOARD_SECURITY_SCORING_DESCRIPTION,
   leaderboardJudgeOptions,
@@ -141,6 +142,7 @@ export function LeaderboardView() {
           <ul>
             <li>Primary and Assistant rank only models whose run&apos;s tool-calling probe excluded no task. A model that cannot call tools is not ranked there, however accurate its text answers. Lite has no tools and requires none.</li>
             <li>Overall compares self-hosted and remote-hosted models side by side across all three roles using quality and efficiency (no parameter-size factor or static catalog probe requirement). Remote-hosted scores hosted models only, normalized within hosted models. Self-hosted averages the size-adjusted role scores and requires all five catalog capability probes to pass.</li>
+            <li>{LEADERBOARD_ACCURACY_DESCRIPTION}. Model pass rates elsewhere exclude provider failures because they are not a verdict on an answer, but a ranking must not reward a model for tasks its provider failed to serve. Grader, harness, evidence, stop, and escalation outcomes stay excluded.</li>
             <li>{LEADERBOARD_SECURITY_SCORING_DESCRIPTION}.</li>
             <li>Doublings = log<sub>2</sub>(total parameters ÷ smallest in role). Each doubling costs 10% in Self-hosted, role rankings, and Formations self-hosted. This is not measured resource cost.</li>
             <li>Speed and tokens are best-in-role ÷ model; lower latency and fewer tokens score higher.</li>

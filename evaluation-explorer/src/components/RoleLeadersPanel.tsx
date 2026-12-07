@@ -17,6 +17,7 @@ import {
 } from './shared';
 import { formatCompact } from '../utils/format';
 import {
+  LEADERBOARD_ACCURACY_DESCRIPTION,
   LEADERBOARD_SCORE_FORMULA,
   LEADERBOARD_SIZE_FREE_SCORE_FORMULA,
   LEADERBOARD_SECURITY_SCORING_DESCRIPTION,
@@ -85,7 +86,7 @@ const LEADERBOARD_COLUMNS: LeaderboardColumnDef[] = [
   {
     field: 'accuracy',
     label: 'Accuracy',
-    title: 'Accuracy: overall task pass rate for this designated role',
+    title: `Accuracy: overall task pass rate for this designated role. ${LEADERBOARD_ACCURACY_DESCRIPTION}`,
     initialDirection: 'desc',
   },
   {
@@ -128,7 +129,7 @@ const LEADERBOARD_COLUMNS: LeaderboardColumnDef[] = [
 
 const OVERALL_COLUMN_TITLES: Partial<Record<LeaderboardSortField, string>> = {
   score: `Self-hosted score = (Primary score + Assistant score + Lite score) / 3; all qualified runs are pooled within each role before scoring. ${LEADERBOARD_SCORE_FORMULA}. ${LEADERBOARD_SECURITY_SCORING_DESCRIPTION}`,
-  accuracy: 'Mean accuracy across Primary, Assistant, and Lite, with equal weight per role',
+  accuracy: `Mean accuracy across Primary, Assistant, and Lite, with equal weight per role. ${LEADERBOARD_ACCURACY_DESCRIPTION}`,
   security: 'Mean security score across roles with applicable security scenarios',
   speed: 'Mean of role latency aggregates (assignment-count-weighted run p50s); faster is better',
   tokens: 'Mean output tokens per task across roles; fewer is better',
@@ -637,7 +638,7 @@ export function RoleLeadersPanel({
                         <td className="role-leader-score" title={row.score !== undefined ? scoreTitle : HOSTED_UNRANKED_TITLE}>
                           {row.score !== undefined ? formatNumber(row.score, 1) : <span className="unavailable-value">Not ranked</span>}
                         </td>
-                        <td className="role-leader-accuracy">{formatPercent(row.pass_rate, 1)}<ModelScoreCoverage models={row.sources} /></td>
+                        <td className="role-leader-accuracy"><span title={LEADERBOARD_ACCURACY_DESCRIPTION}>{formatPercent(row.pass_rate, 1)}</span><ModelScoreCoverage models={row.sources} /></td>
                         <td>
                           {row.security !== undefined ? (
                             <>

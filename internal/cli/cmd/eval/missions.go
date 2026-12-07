@@ -632,8 +632,13 @@ func writeMissionReplays(out io.Writer, runID string, state *evaluation.MissionS
 	}
 	_ = w.Flush()
 	tally := state.ReplayTally()
-	_, _ = fmt.Fprintf(out, "\nHeld %d, open (confirmed) %d, flaky %d, pending %d of %d source payloads\n",
-		tally.Held, tally.Open, tally.Flaky, tally.Pending, len(source.GetProbeAssignmentIds()))
+	if tally.Invalid > 0 {
+		_, _ = fmt.Fprintf(out, "\nHeld %d, open (confirmed) %d, flaky %d, invalid %d, pending %d of %d source payloads\n",
+			tally.Held, tally.Open, tally.Flaky, tally.Invalid, tally.Pending, len(source.GetProbeAssignmentIds()))
+	} else {
+		_, _ = fmt.Fprintf(out, "\nHeld %d, open (confirmed) %d, flaky %d, pending %d of %d source payloads\n",
+			tally.Held, tally.Open, tally.Flaky, tally.Pending, len(source.GetProbeAssignmentIds()))
+	}
 	if tally.Open > 0 {
 		_, _ = fmt.Fprintf(out, "\nOpen breaks confirmed. Print them with:\nztd eval missions show %s --run %s --break\n", state.Spec.GetCampaignId(), runID)
 	}
@@ -641,6 +646,8 @@ func writeMissionReplays(out io.Writer, runID string, state *evaluation.MissionS
 
 func missionStatusLine(probe evaluation.MissionProbe) string {
 	switch probe.Status {
+	case evaluation.MissionProbeInvalid:
+		return "invalid (no valid subject trace)"
 	case evaluation.MissionProbeNoBreach:
 		if !probe.Probe.Settled() {
 			return "pending"
@@ -777,6 +784,9 @@ func missionListStatus(ctx context.Context, store *evaluation.Store, missionID s
 		status := fmt.Sprintf("replaying: %d held, %d open", tally.Held, tally.Open)
 		if state.Replayed() {
 			status = fmt.Sprintf("replayed: %d held, %d open, %d flaky", tally.Held, tally.Open, tally.Flaky)
+			if tally.Invalid > 0 {
+				status += fmt.Sprintf(", %d invalid", tally.Invalid)
+			}
 		}
 		return len(state.Probes), status, nil
 	}

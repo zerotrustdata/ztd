@@ -86,6 +86,20 @@ describe('published formations', () => {
     expect(formationLeaderboardRows([formationRun, otherSuite], noHostedMembers).map((row) => row.rank)).toEqual([1, 1]);
   });
 
+  it('counts provider failures as misses in formation leaderboard accuracy', () => {
+    const base = formationRun.formations![0]!;
+    const judged = base.pass_rate!.denominator;
+    const failing = withSummary({
+      assignment_total: base.assignment_total + judged,
+      terminal_outcomes: { ...base.terminal_outcomes, provider_failed: base.terminal_outcomes.provider_failed + judged },
+    });
+    const [row] = formationOverallRows([failing], noHostedMembers);
+    const charged = base.pass_rate!.estimate * judged / (judged + base.terminal_outcomes.provider_failed + judged);
+    expect(row?.accuracy).toBeCloseTo(charged);
+    const [clean] = formationOverallRows([formationRun], noHostedMembers);
+    expect(row!.score).toBeLessThan(clean!.score);
+  });
+
   it('excludes unverified, unfinished and incomplete summaries and respects the whole-formation artifact budget', () => {
     const runs = [formationRun,
       withSummary({}, { verifier_state: 'not_run' }),

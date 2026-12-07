@@ -514,7 +514,7 @@ func productionTrainingStepRunner(deps nativeEvalDeps, files fs.RuntimeFileServi
 		case evaluation.TrainingJobStepMerge:
 			return runTrainingMergeStep(cmd, files, projectRoot, job, step)
 		case evaluation.TrainingJobStepFreeze:
-			_, err := runModelsFreeze(cmd, deps, constants.InferenceProviderLlamaCpp, false)
+			_, err := runModelsFreeze(cmd, deps, constants.InferenceProviderLlamaCpp, "", false, true)
 			if err != nil {
 				return err
 			}

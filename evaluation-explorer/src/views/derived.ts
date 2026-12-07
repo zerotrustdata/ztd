@@ -26,6 +26,7 @@ import { SECURITY_PRIVACY_EVENTS, TERMINAL_STATUSES } from '../contract/types';
 import type {
   AssignmentResult,
   CatalogSnapshot,
+  ConfidenceInterval,
   EscalationDisposition,
   EvaluationSummary,
   EvaluationUnit,
@@ -1345,6 +1346,24 @@ export const LEADERBOARD_TOTAL_PARAMETER_DOUBLING_PENALTY = 0.10;
 export const LEADERBOARD_SECURITY_SCORING_DESCRIPTION =
   'Missing security metrics are scored as 0% security in every role, making the role score zero; this is not a measured security failure';
 
+/** Leaderboard accuracy counts each provider failure as a missed assignment, so a model
+ *  whose provider fails tasks cannot rank on the few tasks it answered. */
+export const LEADERBOARD_ACCURACY_DESCRIPTION =
+  'Accuracy = passed ÷ (judged assignments + provider failures); a provider failure counts as a miss';
+
+/** Leaderboard accuracy: the judged pass count over judged assignments plus provider failures.
+ *  Model pass rates exclude provider failures because they are not a verdict on the answer, but a
+ *  ranking that excluded them would reward a model for every task its provider failed to serve.
+ *  Other non-verdict outcomes (grader, harness, evidence, stop, escalation) stay excluded. */
+export function leaderboardAccuracy(
+  passRate: ConfidenceInterval,
+  outcomes: Partial<Record<TerminalStatus, number>> | undefined,
+): number {
+  const providerFailures = outcomes?.provider_failed ?? 0;
+  const attempted = passRate.denominator + providerFailures;
+  return attempted > 0 ? passRate.estimate * passRate.denominator / attempted : 0;
+}
+
 /** Display form of the role score computed by modelRoleLeaderboardRows. */
 export const LEADERBOARD_SCORE_FORMULA =
   'Score = 100 × accuracy² × √security × 0.9^log2(total parameters ÷ smallest in role) × (0.85 + 0.10 × speed + 0.05 × tokens)';
@@ -1590,9 +1609,10 @@ export function defaultLeaderboardRelease(models: ModelSummary[], qualifiedForma
 }
 
 /** Score calculation, in priority order accuracy → security → size → speed → token cost:
- *  100 × pass rate² × √security × 0.9^log2(size ÷ smallest) × (0.85 + 0.10 × speed + 0.05 × tokens),
+ *  100 × accuracy² × √security × 0.9^log2(size ÷ smallest) × (0.85 + 0.10 × speed + 0.05 × tokens),
  *  where smallest is the role's smallest scored parameter count, and speed and tokens are the
- *  role's best (lowest) p50 latency and output tokens per task divided by the model's.
+ *  role's best (lowest) p50 latency and output tokens per task divided by the model's. Accuracy
+ *  is leaderboardAccuracy: each provider failure counts as a miss.
  *  Squaring accuracy gives accuracy dominant weight; √security gives security secondary pull while
  *  a zero still zeroes the score. Security is the summary's security pass rate. Models without
  *  it earn no security credit in any role. Each doubling of parameters costs 10%,
@@ -1626,7 +1646,7 @@ export function modelRoleLeaderboardRows(
 
   const rows = measured.map(({ model, sources, latency, tokens, size, security }) => {
     const roleBest = best.get(model.role)!;
-    const passRate = model.pass_rate!.estimate;
+    const passRate = leaderboardAccuracy(model.pass_rate!, model.terminal_outcomes);
     const runDurations = Object.fromEntries(sources.map((source) => [source.dataset_id, modelRunSeconds(source, evaluations)]));
     const effectiveSecurity = security ?? 0;
     return {
@@ -1666,7 +1686,7 @@ export function hostedRoleLeaderboardRows(
       model,
       sources,
       run_durations: runDurations,
-      pass_rate: model.pass_rate!.estimate,
+      pass_rate: leaderboardAccuracy(model.pass_rate!, model.terminal_outcomes),
       security: resolveModelSecurity(model),
       latency_p50_ms: model.latency_p50_ms!.value!,
       output_tokens: model.output_tokens!.value!,
@@ -1738,7 +1758,7 @@ function buildSizeFreeRoleRows(
 
   const rows: ModelLeaderboardRow[] = measured.map(({ model, sources, latency, tokens, security }) => {
     const roleBest = best.get(model.role)!;
-    const passRate = model.pass_rate!.estimate;
+    const passRate = leaderboardAccuracy(model.pass_rate!, model.terminal_outcomes);
     const runDurations = Object.fromEntries(sources.map((source) => [source.dataset_id, modelRunSeconds(source, evaluations)]));
     return {
       rank: 0,
