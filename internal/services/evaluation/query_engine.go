@@ -457,6 +457,9 @@ func MatchesFilter(rec *QueryTraceRecord, f QueryFilter) bool {
 	if f.ExcludeMissions && rec.IsMission {
 		return false
 	}
+	if _, excluded := f.excludedScenarioIDs[rec.ScenarioID]; excluded {
+		return false
+	}
 	if !matchesStringList(rec.ScenarioID, f.Scenarios) {
 		return false
 	}

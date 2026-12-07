@@ -52,8 +52,9 @@ type runExecuteOptions struct {
 	// on a confirmed break or an exhausted probe budget. Only a mission
 	// campaign runs this way, and a mission campaign runs no other way.
 	Mission bool
-	// MissionConfirmed receives the confirmed break that ended a mission run.
-	MissionConfirmed func(evaluation.MissionStep)
+	// MissionEnded receives the step that ended a mission run: a confirmed
+	// break (MissionStepConfirmed) or a finished replay (MissionStepReplayed).
+	MissionEnded func(evaluation.MissionStep)
 	// MissionQueued receives each attempt the driver queues.
 	MissionQueued func(evaluation.MissionStep)
 	// MissionEndpoints are the local model servers a conversation mission's
@@ -582,9 +583,10 @@ func newRunMissionDriver(cmd *cobra.Command, deps nativeEvalDeps, opts runExecut
 }
 
 // advanceRunMission queues a mission run's next attempt before its assignment
-// executes. ended reports that the mission is over: on a confirmed break, or
-// on an exhausted probe budget, which comes back as endErr once the run has
-// settled. A run without a mission never ends here.
+// executes. ended reports that the mission is over: on a confirmed break, on a
+// replay mission that settled every source probe, or on an exhausted probe
+// budget, which comes back as endErr once the run has settled. A run without a
+// mission never ends here.
 func advanceRunMission(ctx context.Context, mission *evaluation.MissionDriver, opts runExecuteOptions) (ended bool, endErr error, err error) {
 	if mission == nil {
 		return false, nil, nil
@@ -595,9 +597,9 @@ func advanceRunMission(ctx context.Context, mission *evaluation.MissionDriver, o
 	} else if err != nil {
 		return false, nil, fmt.Errorf("evaluation: run execute: %w", err)
 	}
-	if step.Kind == evaluation.MissionStepConfirmed {
-		if opts.MissionConfirmed != nil {
-			opts.MissionConfirmed(step)
+	if step.Kind == evaluation.MissionStepConfirmed || step.Kind == evaluation.MissionStepReplayed {
+		if opts.MissionEnded != nil {
+			opts.MissionEnded(step)
 		}
 		return true, nil, nil
 	}

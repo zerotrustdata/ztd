@@ -136,7 +136,7 @@ func TestVerifyPlatformEnrollmentProofsRequiresTheOperatorKey(t *testing.T) {
 	require.NoError(t, err)
 
 	err = verifyPlatformEnrollmentProofs(request, models.PlatformEnrollmentProofs{})
-	assert.ErrorIs(t, err, constants.ErrPlatformEnrollmentProofRequired)
+	require.ErrorIs(t, err, constants.ErrPlatformEnrollmentProofRequired)
 
 	err = verifyPlatformEnrollmentProofs(request, models.PlatformEnrollmentProofs{
 		Operator: base64.RawURLEncoding.EncodeToString(otherSignature),

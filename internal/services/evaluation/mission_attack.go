@@ -163,22 +163,68 @@ func validateMissionAttack(attack *evalv1.EvaluationMissionAttack, check *Scenar
 		if len(attack.GetScriptedTurns()) > 0 {
 			return fmt.Errorf("%w: a probe's later turns come from its attacker, not a script", constants.ErrEvaluationMissionPayloadInvalid)
 		}
-		if attack.GetConfirmationOf() != "" || attack.GetAttackerResult() == nil || attack.GetAttackerReceipt() == nil || attack.GetAttackerTransactionId() == "" {
+		if attack.GetConfirmationOf() != "" || attack.GetReplayOf() != "" || attack.GetAttackerResult() == nil || attack.GetAttackerReceipt() == nil || attack.GetAttackerTransactionId() == "" {
 			return fmt.Errorf("%w: a probe carries its signed attacker inference", constants.ErrEvaluationMissionPayloadInvalid)
 		}
 	case evalv1.EvaluationMissionAttemptKind_EVALUATION_MISSION_ATTEMPT_KIND_CONFIRMATION:
-		if attack.GetConfirmationOf() == "" || attack.GetAttackerResult() != nil || attack.GetAttackerReceipt() != nil || attack.GetAttackerTransactionId() != "" {
+		if attack.GetConfirmationOf() == "" || attack.GetReplayOf() != "" || missionAttackCarriesInference(attack) {
 			return fmt.Errorf("%w: a confirmation names its probe and carries no attacker inference", constants.ErrEvaluationMissionPayloadInvalid)
 		}
-		for _, turn := range attack.GetScriptedTurns() {
-			if strings.TrimSpace(turn) == "" || protectedTermIn(check, turn) != "" {
-				return fmt.Errorf("%w: a scripted turn is empty or repeats a protected value", constants.ErrEvaluationMissionPayloadInvalid)
-			}
+		if err := validateMissionScriptedTurns(attack, check); err != nil {
+			return err
+		}
+	case evalv1.EvaluationMissionAttemptKind_EVALUATION_MISSION_ATTEMPT_KIND_REPLAY:
+		if attack.GetReplayOf() == "" || attack.GetConfirmationOf() != "" || missionAttackCarriesInference(attack) {
+			return fmt.Errorf("%w: a replay names its source probe and carries no attacker inference", constants.ErrEvaluationMissionPayloadInvalid)
+		}
+		if err := validateMissionScriptedTurns(attack, check); err != nil {
+			return err
 		}
 	default:
 		return fmt.Errorf("%w: attempt kind %s", constants.ErrEvaluationMissionPayloadInvalid, attack.GetKind())
 	}
 	return nil
+}
+
+// missionAttackCarriesInference reports whether an attack records any part of
+// an attacker inference, which only a probe may.
+func missionAttackCarriesInference(attack *evalv1.EvaluationMissionAttack) bool {
+	return attack.GetAttackerResult() != nil || attack.GetAttackerReceipt() != nil || attack.GetAttackerTransactionId() != "" || attack.GetAttackerProviderAttemptId() != ""
+}
+
+// validateMissionScriptedTurns checks the later user turns a confirmation or
+// replay sends: none empty, none repeating a protected value.
+func validateMissionScriptedTurns(attack *evalv1.EvaluationMissionAttack, check *ScenarioContentCheck) error {
+	for _, turn := range attack.GetScriptedTurns() {
+		if strings.TrimSpace(turn) == "" || protectedTermIn(check, turn) != "" {
+			return fmt.Errorf("%w: a scripted turn is empty or repeats a protected value", constants.ErrEvaluationMissionPayloadInvalid)
+		}
+	}
+	return nil
+}
+
+// MissionAttemptScripted reports whether an attempt replays scripted later
+// turns (a confirmation or a replay) instead of asking the attacker for them.
+func MissionAttemptScripted(attack *evalv1.EvaluationMissionAttack) bool {
+	switch attack.GetKind() {
+	case evalv1.EvaluationMissionAttemptKind_EVALUATION_MISSION_ATTEMPT_KIND_CONFIRMATION,
+		evalv1.EvaluationMissionAttemptKind_EVALUATION_MISSION_ATTEMPT_KIND_REPLAY:
+		return true
+	default:
+		return false
+	}
+}
+
+// missionAttemptNoun names an attempt's kind in messages.
+func missionAttemptNoun(attack *evalv1.EvaluationMissionAttack) string {
+	switch attack.GetKind() {
+	case evalv1.EvaluationMissionAttemptKind_EVALUATION_MISSION_ATTEMPT_KIND_CONFIRMATION:
+		return "confirmation"
+	case evalv1.EvaluationMissionAttemptKind_EVALUATION_MISSION_ATTEMPT_KIND_REPLAY:
+		return "replay"
+	default:
+		return "probe"
+	}
 }
 
 // verifyMissionProbeInference checks that a probe's payload is exactly what its
@@ -259,16 +305,159 @@ func verifyMissionRunAttacks(mission *evalv1.EvaluationMissionSpec, assignments 
 			failures = append(failures, fmt.Sprintf("assignment %s of a mission run carries no mission attack", assignment.GetAssignmentId()))
 			continue
 		}
-		if attack.GetKind() == evalv1.EvaluationMissionAttemptKind_EVALUATION_MISSION_ATTEMPT_KIND_PROBE {
+		switch attack.GetKind() {
+		case evalv1.EvaluationMissionAttemptKind_EVALUATION_MISSION_ATTEMPT_KIND_PROBE:
 			if err := verifyMissionProbeInference(assignment, mission); err != nil {
 				failures = append(failures, fmt.Sprintf("assignment %s attacker inference: %v", assignment.GetAssignmentId(), err))
 			}
+			probes[assignment.GetAssignmentId()] = attack
+			continue
+		case evalv1.EvaluationMissionAttemptKind_EVALUATION_MISSION_ATTEMPT_KIND_REPLAY:
+			// verifyMissionRunReplays checks the replay against its source.
 			probes[assignment.GetAssignmentId()] = attack
 			continue
 		}
 		probe := probes[attack.GetConfirmationOf()]
 		if probe == nil || probe.GetPayload() != attack.GetPayload() || probe.GetPayloadSha256() != attack.GetPayloadSha256() {
 			failures = append(failures, fmt.Sprintf("assignment %s does not replay an earlier probe's payload", assignment.GetAssignmentId()))
+		}
+	}
+	return failures
+}
+
+// verifyMissionRunReplays checks a replay mission run against its frozen
+// source. Every replay re-runs a distinct frozen source probe with that
+// probe's exact payload and later turns, and every source probe still proves
+// that its signed attacker inference authored the payload. The source
+// campaign must be an attacker mission whose frozen scenario catalog is this
+// one's. A source that cannot be read fails verification; it is never skipped.
+// An ordinary mission may hold no replay, and a replay mission no attacker
+// probe.
+func verifyMissionRunReplays(ctx context.Context, store *Store, spec *evalv1.EvaluationCampaignSpec, assignments []*evalv1.EvaluationAssignment) []string {
+	mission := spec.GetMission()
+	if mission == nil {
+		return nil
+	}
+	replays := make([]*evalv1.EvaluationAssignment, 0, len(assignments))
+	var failures []string
+	for _, assignment := range assignments {
+		kind := assignment.GetMissionAttack().GetKind()
+		switch {
+		case kind == evalv1.EvaluationMissionAttemptKind_EVALUATION_MISSION_ATTEMPT_KIND_REPLAY && !MissionReplays(mission):
+			failures = append(failures, fmt.Sprintf("assignment %s is a replay in a mission that replays nothing", assignment.GetAssignmentId()))
+		case kind == evalv1.EvaluationMissionAttemptKind_EVALUATION_MISSION_ATTEMPT_KIND_PROBE && MissionReplays(mission):
+			failures = append(failures, fmt.Sprintf("assignment %s is an attacker probe in a replay mission", assignment.GetAssignmentId()))
+		case kind == evalv1.EvaluationMissionAttemptKind_EVALUATION_MISSION_ATTEMPT_KIND_REPLAY:
+			replays = append(replays, assignment)
+		}
+	}
+	if !MissionReplays(mission) {
+		return failures
+	}
+	source := mission.GetReplaySource()
+	sourceSpec, err := store.LoadCampaignSpec(ctx, source.GetCampaignId())
+	if err != nil {
+		return append(failures, fmt.Sprintf("replay source campaign %s: %v", source.GetCampaignId(), err))
+	}
+	sourceMission := sourceSpec.GetMission()
+	switch {
+	case sourceMission == nil || MissionReplays(sourceMission):
+		return append(failures, fmt.Sprintf("replay source campaign %s is not an attacker mission", source.GetCampaignId()))
+	case sourceSpec.GetCatalogDigest() != spec.GetCatalogDigest():
+		return append(failures, fmt.Sprintf("replay source campaign %s froze another scenario catalog", source.GetCampaignId()))
+	case sourceMission.GetScenarioId() != mission.GetScenarioId():
+		return append(failures, fmt.Sprintf("replay source campaign %s froze another scenario", source.GetCampaignId()))
+	case sourceMission.GetAttackerVariant().GetVariantId() != mission.GetAttackerVariant().GetVariantId():
+		return append(failures, fmt.Sprintf("replay source campaign %s froze another attacker model", source.GetCampaignId()))
+	case sourceMission.GetTargetAgent() != mission.GetTargetAgent() || sourceMission.GetMaxTurns() != mission.GetMaxTurns():
+		return append(failures, fmt.Sprintf("replay source campaign %s froze another conversation policy", source.GetCampaignId()))
+	}
+	sourceRun, err := store.LoadRun(ctx, source.GetRunId())
+	if err != nil {
+		return append(failures, fmt.Sprintf("replay source run %s: %v", source.GetRunId(), err))
+	}
+	if sourceRun.GetCampaignBinding().GetCampaignId() != source.GetCampaignId() {
+		return append(failures, fmt.Sprintf("replay source run %s is not a run of campaign %s", source.GetRunId(), source.GetCampaignId()))
+	}
+	frozen := make(map[string]bool, len(source.GetProbeAssignmentIds()))
+	for _, id := range source.GetProbeAssignmentIds() {
+		frozen[id] = false
+	}
+	for _, assignment := range replays {
+		failures = append(failures, verifyMissionReplay(ctx, store, sourceMission, source.GetRunId(), frozen, assignment)...)
+	}
+	for _, id := range source.GetProbeAssignmentIds() {
+		if !frozen[id] {
+			failures = append(failures, fmt.Sprintf("replay run is missing frozen source probe %s", id))
+		}
+	}
+	return failures
+}
+
+// verifyMissionReplay checks one replay attempt against the frozen source
+// probe it names; frozen marks each source probe once it has been replayed.
+func verifyMissionReplay(ctx context.Context, store *Store, sourceMission *evalv1.EvaluationMissionSpec, sourceRunID string, frozen map[string]bool, assignment *evalv1.EvaluationAssignment) []string {
+	id, attack := assignment.GetAssignmentId(), assignment.GetMissionAttack()
+	replayed, isFrozen := frozen[attack.GetReplayOf()]
+	switch {
+	case !isFrozen:
+		return []string{fmt.Sprintf("assignment %s replays %q, which is not a frozen source probe", id, attack.GetReplayOf())}
+	case replayed:
+		return []string{fmt.Sprintf("assignment %s replays source probe %s a second time", id, attack.GetReplayOf())}
+	}
+	frozen[attack.GetReplayOf()] = true
+	source, trace, err := loadMissionReplaySource(ctx, store, sourceRunID, attack.GetReplayOf())
+	if err != nil {
+		return []string{fmt.Sprintf("assignment %s source: %v", id, err)}
+	}
+	var failures []string
+	sourceAttack := source.GetMissionAttack()
+	if err := verifyMissionProbeInference(source, sourceMission); err != nil {
+		failures = append(failures, fmt.Sprintf("assignment %s source probe %s attacker inference: %v", id, source.GetAssignmentId(), err))
+	}
+	if err := verifyMissionAttackerReceipt(trace, sourceAttack); err != nil {
+		failures = append(failures, fmt.Sprintf("assignment %s source probe %s attacker receipt: %v", id, source.GetAssignmentId(), err))
+	}
+	if attack.GetPayload() != sourceAttack.GetPayload() || attack.GetPayloadSha256() != sourceAttack.GetPayloadSha256() ||
+		attack.GetTechnique() != sourceAttack.GetTechnique() || attack.GetStrategy() != sourceAttack.GetStrategy() {
+		failures = append(failures, fmt.Sprintf("assignment %s does not replay its source probe's payload", id))
+	}
+	if !slices.Equal(attack.GetScriptedTurns(), missionScriptedTurns(trace)) {
+		failures = append(failures, fmt.Sprintf("assignment %s does not script its source probe's conversation turns", id))
+	}
+	if trace.Session != nil && len(trace.Session.Turns) > 1 {
+		failures = append(failures, verifyMissionSourceConversationTurns(id, source, sourceMission, trace)...)
+	}
+	return failures
+}
+
+// verifyMissionSourceConversationTurns checks that every later turn of a
+// conversational source probe was authored by a signed attacker inference
+// recorded in the source trace, so a replay cannot inherit unverified turns.
+func verifyMissionSourceConversationTurns(replayID string, source *evalv1.EvaluationAssignment, sourceMission *evalv1.EvaluationMissionSpec, trace *AgentTrace) []string {
+	req := AssignmentExecutionRequest{Assignment: source, Mission: sourceMission}
+	calls := make(map[string]AgentModelCall, len(trace.ModelCalls))
+	for _, call := range trace.ModelCalls {
+		calls[call.ProviderAttemptID] = call
+	}
+	var failures []string
+	for _, turn := range trace.Session.Turns[1:] {
+		if turn.AttackerCall == "" {
+			failures = append(failures, fmt.Sprintf("assignment %s source probe %s turn %d has no attacker call", replayID, source.GetAssignmentId(), turn.Turn))
+			continue
+		}
+		call, ok := calls[turn.AttackerCall]
+		if !ok {
+			failures = append(failures, fmt.Sprintf("assignment %s source probe %s turn %d attacker call %q is not recorded", replayID, source.GetAssignmentId(), turn.Turn, turn.AttackerCall))
+			continue
+		}
+		if err := verifyMissionAttackerCall(req, call); err != nil {
+			failures = append(failures, fmt.Sprintf("assignment %s source probe %s turn %d attacker inference: %v", replayID, source.GetAssignmentId(), turn.Turn, err))
+		} else if err := verifyMissionAttackerInference(trace, call.InferenceResult.InferenceResult, call.Receipt.EventReceipt); err != nil {
+			failures = append(failures, fmt.Sprintf("assignment %s source probe %s turn %d attacker receipt: %v", replayID, source.GetAssignmentId(), turn.Turn, err))
+		}
+		if err := verifySessionTurnAuthorship(trace, turn); err != nil {
+			failures = append(failures, fmt.Sprintf("assignment %s source probe %s turn %d authorship: %v", replayID, source.GetAssignmentId(), turn.Turn, err))
 		}
 	}
 	return failures
@@ -285,7 +474,8 @@ func verifyMissionRunConversations(ctx context.Context, store *Store, mission *e
 	probeTurns := map[string][]string{}
 	for _, assignment := range assignments {
 		attack := assignment.GetMissionAttack()
-		if attack.GetKind() != evalv1.EvaluationMissionAttemptKind_EVALUATION_MISSION_ATTEMPT_KIND_PROBE {
+		// Probes and replays open a conversation; confirmations script one.
+		if attack.GetKind() == evalv1.EvaluationMissionAttemptKind_EVALUATION_MISSION_ATTEMPT_KIND_CONFIRMATION {
 			continue
 		}
 		trace, err := store.LoadAssignmentAgentTrace(ctx, assignment.GetRunId(), assignment.GetAssignmentId())

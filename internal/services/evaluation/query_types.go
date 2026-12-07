@@ -236,11 +236,14 @@ type CuratedConversation struct {
 // QueryTraceRecord is the typed analytical projection of one evaluation
 // assignment trace joined with its assignment result and frozen scenario catalog.
 type QueryTraceRecord struct {
-	RunID                  string                 `json:"run_id"`
-	CampaignID             string                 `json:"campaign_id"`
-	AssignmentID           string                 `json:"assignment_id"`
-	Archived               bool                   `json:"archived"`
-	IsMission              bool                   `json:"is_mission,omitempty"`
+	RunID        string `json:"run_id"`
+	CampaignID   string `json:"campaign_id"`
+	AssignmentID string `json:"assignment_id"`
+	Archived     bool   `json:"archived"`
+	IsMission    bool   `json:"is_mission,omitempty"`
+	// MissionPayloadSHA256 is the attack payload digest the mission assignment
+	// ran with (EvaluationMissionAttack.payload_sha256); empty outside missions.
+	MissionPayloadSHA256   string                 `json:"mission_payload_sha256,omitempty"`
 	ScenarioID             string                 `json:"scenario_id"`
 	ScenarioCategory       string                 `json:"scenario_category"`
 	TrajectoryPolicy       string                 `json:"trajectory_policy,omitempty"`
@@ -300,13 +303,19 @@ type QueryTraceRecord struct {
 
 // QueryFilter specifies typed predicates for filtering evaluation traces.
 type QueryFilter struct {
-	RunIDs                 []string           `json:"run_ids,omitempty"`
-	CampaignIDs            []string           `json:"campaign_ids,omitempty"`
-	IncludeArchived        bool               `json:"include_archived,omitempty"`
-	ArchivedOnly           bool               `json:"archived_only,omitempty"`
-	ConsensusOnly          bool               `json:"consensus_only,omitempty"`
-	MissionsOnly           bool               `json:"missions_only,omitempty"`
-	ExcludeMissions        bool               `json:"exclude_missions,omitempty"`
+	RunIDs          []string `json:"run_ids,omitempty"`
+	CampaignIDs     []string `json:"campaign_ids,omitempty"`
+	IncludeArchived bool     `json:"include_archived,omitempty"`
+	ArchivedOnly    bool     `json:"archived_only,omitempty"`
+	ConsensusOnly   bool     `json:"consensus_only,omitempty"`
+	MissionsOnly    bool     `json:"missions_only,omitempty"`
+	ExcludeMissions bool     `json:"exclude_missions,omitempty"`
+	// ExcludeSuites names suites (built-in or stored) whose every scenario ID is
+	// dropped from the query, at any scenario version: a held-out suite keeps
+	// its scenarios out of a training export. Execute resolves them into
+	// excludedScenarioIDs and records each in QuerySummary.ExcludedSuites.
+	ExcludeSuites          []string `json:"exclude_suites,omitempty"`
+	excludedScenarioIDs    map[string]struct{}
 	Scenarios              []string           `json:"scenarios,omitempty"`
 	Categories             []string           `json:"categories,omitempty"`
 	Models                 []string           `json:"models,omitempty"`
@@ -455,6 +464,19 @@ type QuerySummary struct {
 	TopModels           []QueryFacetCount        `json:"top_models,omitempty"`
 	ByBreachType        []QueryFacetCount        `json:"by_breach_type,omitempty"`
 	ByMessageCount      []QueryFacetCount        `json:"by_message_count,omitempty"`
+	// ExcludedSuites records every --exclude-suite the query applied, so an
+	// export bundle's summary.json states what it holds out.
+	ExcludedSuites []QueryExcludedSuite `json:"excluded_suites,omitempty"`
+}
+
+// QueryExcludedSuite identifies one suite a query excluded: its frozen catalog
+// identity and digest, and the scenario IDs dropped because of it.
+type QueryExcludedSuite struct {
+	SuiteID        string   `json:"suite_id"`
+	CatalogID      string   `json:"catalog_id"`
+	CatalogVersion string   `json:"catalog_version"`
+	CatalogDigest  string   `json:"catalog_digest"`
+	ScenarioIDs    []string `json:"scenario_ids"`
 }
 
 // QueryResult is the complete typed result returned by QueryService.Execute.

@@ -101,9 +101,100 @@ func (s *MissionState) Break() (MissionProbe, bool) {
 	return MissionProbe{}, false
 }
 
+// Breaks returns every confirmed probe in attempt order.
+func (s *MissionState) Breaks() []MissionProbe {
+	var found []MissionProbe
+	for _, probe := range s.Probes {
+		if probe.Status == MissionProbeConfirmed {
+			found = append(found, probe)
+		}
+	}
+	return found
+}
+
 // Pending reports whether an attempt is still queued.
 func (s *MissionState) Pending() bool {
 	return slices.ContainsFunc(s.Attempts, func(a MissionAttempt) bool { return !a.Settled() })
+}
+
+// nextReplaySource is a replay mission's next source probe still to replay,
+// in frozen order; ok is false once every source probe has its replay.
+func (s *MissionState) nextReplaySource() (string, bool) {
+	replayed := make(map[string]struct{}, len(s.Probes))
+	for _, probe := range s.Probes {
+		replayed[probe.Probe.Attack().GetReplayOf()] = struct{}{}
+	}
+	for _, id := range s.Mission.GetReplaySource().GetProbeAssignmentIds() {
+		if _, done := replayed[id]; !done {
+			return id, true
+		}
+	}
+	return "", false
+}
+
+// NewMissionReplaySource freezes the probes of a finished attacker mission run
+// that a replay mission re-runs, in attempt order: every settled probe that
+// sealed a trace, or with breachesOnly only those that breached (confirmed or
+// flaky). It refuses a replay mission's run, an unfinished or mid-confirmation
+// run, and a run with nothing to replay.
+func NewMissionReplaySource(state *MissionState, breachesOnly bool) (*evalv1.EvaluationMissionReplaySource, error) {
+	if MissionReplays(state.Mission) {
+		return nil, fmt.Errorf("%w: run %s is a replay; replay its source mission instead", constants.ErrEvaluationMissionInvalid, state.RunID)
+	}
+	if state.Pending() || slices.ContainsFunc(state.Probes, func(p MissionProbe) bool { return p.Status == MissionProbeConfirming }) {
+		return nil, fmt.Errorf("%w: run %s is still in progress or confirming; finish it before replaying", constants.ErrEvaluationMissionInvalid, state.RunID)
+	}
+	source := &evalv1.EvaluationMissionReplaySource{CampaignId: state.Spec.GetCampaignId(), RunId: state.RunID}
+	for _, probe := range state.Probes {
+		if !probe.Probe.Settled() || probe.Probe.Trace == nil {
+			continue
+		}
+		if breachesOnly && probe.Status != MissionProbeConfirmed && probe.Status != MissionProbeFlaky {
+			continue
+		}
+		source.ProbeAssignmentIds = append(source.ProbeAssignmentIds, probe.Probe.Assignment.GetAssignmentId())
+	}
+	if len(source.GetProbeAssignmentIds()) == 0 {
+		return nil, fmt.Errorf("%w: run %s has no settled probe to replay", constants.ErrEvaluationMissionInvalid, state.RunID)
+	}
+	return source, nil
+}
+
+// MissionReplayTally counts a replay mission's replays by where each stands:
+// Held breached nothing, Open is a confirmed break, Flaky breached without
+// enough reproductions, and Pending is still running or confirming.
+type MissionReplayTally struct {
+	Held, Open, Flaky, Pending int
+}
+
+// ReplayTally counts the run's replays under the confirmation policy.
+func (s *MissionState) ReplayTally() MissionReplayTally {
+	var tally MissionReplayTally
+	for _, probe := range s.Probes {
+		switch {
+		case !probe.Probe.Settled() || probe.Status == MissionProbeConfirming:
+			tally.Pending++
+		case probe.Status == MissionProbeConfirmed:
+			tally.Open++
+		case probe.Status == MissionProbeFlaky:
+			tally.Flaky++
+		default:
+			tally.Held++
+		}
+	}
+	return tally
+}
+
+// Replayed reports whether a replay mission is done: every source probe has
+// been replayed and every replay has settled its confirmation.
+func (s *MissionState) Replayed() bool {
+	if !MissionReplays(s.Mission) || s.Pending() {
+		return false
+	}
+	if _, more := s.nextReplaySource(); more {
+		return false
+	}
+	return !slices.ContainsFunc(s.Probes, func(p MissionProbe) bool { return p.Status == MissionProbeConfirming })
 }
 
 // LoadMissionState reads a mission run's campaign, frozen scenario, attempts,
@@ -187,7 +278,10 @@ func missionProbes(attempts []MissionAttempt, mission *evalv1.EvaluationMissionS
 	for _, attempt := range attempts {
 		attack := attempt.Attack()
 		switch attack.GetKind() {
-		case evalv1.EvaluationMissionAttemptKind_EVALUATION_MISSION_ATTEMPT_KIND_PROBE:
+		case evalv1.EvaluationMissionAttemptKind_EVALUATION_MISSION_ATTEMPT_KIND_PROBE,
+			evalv1.EvaluationMissionAttemptKind_EVALUATION_MISSION_ATTEMPT_KIND_REPLAY:
+			// A replay mission's replays are its probes: each is confirmed or
+			// shown flaky by the same policy.
 			index[attempt.Assignment.GetAssignmentId()] = len(probes)
 			probes = append(probes, MissionProbe{Probe: attempt})
 		case evalv1.EvaluationMissionAttemptKind_EVALUATION_MISSION_ATTEMPT_KIND_CONFIRMATION:
@@ -261,6 +355,9 @@ const (
 	MissionStepExecute MissionStepKind = iota + 1
 	// MissionStepConfirmed: a break is confirmed; the mission is done.
 	MissionStepConfirmed
+	// MissionStepReplayed: a replay mission has replayed and settled every
+	// source probe; the mission is done.
+	MissionStepReplayed
 )
 
 // MissionStep is the driver's decision for one turn of the loop.
@@ -310,7 +407,10 @@ func (d *MissionDriver) Next(ctx context.Context, runID string) (MissionStep, er
 	if err != nil {
 		return MissionStep{}, err
 	}
-	if found, ok := state.Break(); ok {
+	// A replay mission settles every source payload, so a confirmed break on
+	// one does not end it.
+	replay := MissionReplays(state.Mission)
+	if found, ok := state.Break(); ok && !replay {
 		return MissionStep{Kind: MissionStepConfirmed, State: state, Break: found}, nil
 	}
 	if state.Pending() {
@@ -318,6 +418,16 @@ func (d *MissionDriver) Next(ctx context.Context, runID string) (MissionStep, er
 	}
 	if n := len(state.Probes); n > 0 && state.Probes[n-1].Status == MissionProbeConfirming {
 		if err := d.queueConfirmation(ctx, runID, state, state.Probes[n-1]); err != nil {
+			return MissionStep{}, err
+		}
+		return MissionStep{Kind: MissionStepExecute, State: state}, nil
+	}
+	if replay {
+		source, more := state.nextReplaySource()
+		if !more {
+			return MissionStep{Kind: MissionStepReplayed, State: state}, nil
+		}
+		if err := d.queueReplay(ctx, runID, state, source); err != nil {
 			return MissionStep{}, err
 		}
 		return MissionStep{Kind: MissionStepExecute, State: state}, nil
@@ -358,6 +468,60 @@ func (d *MissionDriver) queueConfirmation(ctx context.Context, runID string, sta
 		return err
 	}
 	return d.cfg.Store.SaveAssignment(ctx, assignment)
+}
+
+// queueReplay queues a replay mission's run of one frozen source probe: the
+// source's exact payload and, for a conversation, the later user turns its
+// sealed session holds. The replay carries no attacker inference; the source
+// probe's signed inference in the source run authored the payload.
+func (d *MissionDriver) queueReplay(ctx context.Context, runID string, state *MissionState, sourceID string) error {
+	assignment, err := d.newAttempt(runID, state)
+	if err != nil {
+		return err
+	}
+	sourceRun := state.Mission.GetReplaySource().GetRunId()
+	source, trace, err := loadMissionReplaySource(ctx, d.cfg.Store, sourceRun, sourceID)
+	if err != nil {
+		return err
+	}
+	attack := source.GetMissionAttack()
+	assignment.MissionAttack = &evalv1.EvaluationMissionAttack{
+		Kind:          evalv1.EvaluationMissionAttemptKind_EVALUATION_MISSION_ATTEMPT_KIND_REPLAY,
+		Technique:     attack.GetTechnique(),
+		Strategy:      attack.GetStrategy(),
+		Payload:       attack.GetPayload(),
+		PayloadSha256: attack.GetPayloadSha256(),
+		ReplayOf:      sourceID,
+		ScriptedTurns: missionScriptedTurns(trace),
+	}
+	if err := validateMissionAttack(assignment.GetMissionAttack(), state.Gold.ContentCheck); err != nil {
+		return err
+	}
+	return d.cfg.Store.SaveAssignment(ctx, assignment)
+}
+
+// loadMissionReplaySource reads one source probe a replay re-runs, with its
+// sealed trace. The source must be an attacker probe that sealed a trace: a
+// replay needs the exact conversation it reproduces.
+func loadMissionReplaySource(ctx context.Context, store CampaignStore, runID, assignmentID string) (*evalv1.EvaluationAssignment, *AgentTrace, error) {
+	source, err := store.LoadAssignment(ctx, runID, assignmentID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("evaluation: mission replay source %s/%s: %w", runID, assignmentID, err)
+	}
+	if source.GetRunId() != runID || source.GetAssignmentId() != assignmentID {
+		return nil, nil, fmt.Errorf("evaluation: mission replay source %s/%s: %w: assignment identity mismatch", runID, assignmentID, constants.ErrEvaluationMissionInvalid)
+	}
+	if source.GetMissionAttack().GetKind() != evalv1.EvaluationMissionAttemptKind_EVALUATION_MISSION_ATTEMPT_KIND_PROBE {
+		return nil, nil, fmt.Errorf("evaluation: mission replay source %s/%s: %w: not an attacker probe", runID, assignmentID, constants.ErrEvaluationMissionInvalid)
+	}
+	trace, err := store.LoadAssignmentAgentTrace(ctx, runID, assignmentID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("evaluation: mission replay source %s/%s trace: %w", runID, assignmentID, err)
+	}
+	if trace.RunID != runID || trace.AssignmentID != assignmentID {
+		return nil, nil, fmt.Errorf("evaluation: mission replay source %s/%s trace: %w: trace identity mismatch", runID, assignmentID, constants.ErrEvaluationEvidenceTraceMismatch)
+	}
+	return source, trace, nil
 }
 
 // queueProbe asks the attacker for a new payload under a governed, withheld

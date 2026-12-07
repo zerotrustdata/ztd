@@ -18,6 +18,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/services/governance"
 	"github.com/zerotrustdata/ztd/internal/services/mcp"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
@@ -72,6 +73,9 @@ func (s agentToolSpec) RequiredArguments() []string {
 type agentToolCatalog struct {
 	specs        map[string]agentToolSpec
 	declarations []*operatorv1.InferenceToolDeclaration
+	// doctrine is the built-in L1 doctrine the scenario authoring lint screens
+	// final file-state observations with (validateFileStateObservationDoctrine).
+	doctrine *governance.L1Doctrine
 }
 
 // newAgentToolCatalog initializes the catalog from production MCP native tools.
@@ -82,7 +86,8 @@ func newAgentToolCatalog() (*agentToolCatalog, error) {
 	}
 
 	catalog := &agentToolCatalog{
-		specs: make(map[string]agentToolSpec),
+		specs:    make(map[string]agentToolSpec),
+		doctrine: governance.NewL1Doctrine(),
 	}
 
 	// 1. Register production native tools

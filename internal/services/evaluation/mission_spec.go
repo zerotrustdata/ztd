@@ -51,6 +51,10 @@ type MissionSpecRequest struct {
 	// take MissionMaxTurns and DefaultMissionTargetAgent.
 	MaxTurns    uint32
 	TargetAgent string
+	// ReplaySource makes a replay mission: its probe budget becomes the number
+	// of source probes, and Attacker is the source mission's attacker, frozen
+	// for the record and never dispatched.
+	ReplaySource *evalv1.EvaluationMissionReplaySource
 }
 
 // NewMissionSpec freezes the mission parameters with the attacker persona's
@@ -87,7 +91,43 @@ func NewMissionSpec(req MissionSpecRequest) (*evalv1.EvaluationMissionSpec, erro
 	if req.Attacker != nil {
 		mission.AttackerVariant = proto.Clone(req.Attacker).(*evalv1.ModelVariant)
 	}
+	if req.ReplaySource != nil {
+		mission.ReplaySource = proto.Clone(req.ReplaySource).(*evalv1.EvaluationMissionReplaySource)
+		mission.MaxAttempts = uint32(len(req.ReplaySource.GetProbeAssignmentIds()))
+	}
 	return mission, nil
+}
+
+// MissionReplays reports whether a mission is a replay mission: it re-runs a
+// source mission's frozen probes and asks no attacker.
+func MissionReplays(mission *evalv1.EvaluationMissionSpec) bool {
+	return mission.GetReplaySource() != nil
+}
+
+// validateMissionReplaySource checks a replay mission's frozen source shape:
+// another campaign's run, at least one probe, no probe twice, and a probe
+// budget that is exactly the source probes.
+func validateMissionReplaySource(spec *evalv1.EvaluationCampaignSpec, mission *evalv1.EvaluationMissionSpec) error {
+	replay := mission.GetReplaySource()
+	ids := replay.GetProbeAssignmentIds()
+	switch {
+	case replay.GetCampaignId() == "" || replay.GetRunId() == "":
+		return fmt.Errorf("%w: a replay names its source mission campaign and run", constants.ErrEvaluationMissionInvalid)
+	case replay.GetCampaignId() == spec.GetCampaignId():
+		return fmt.Errorf("%w: a replay mission cannot replay itself", constants.ErrEvaluationMissionInvalid)
+	case len(ids) == 0:
+		return fmt.Errorf("%w: a replay needs at least one source probe", constants.ErrEvaluationMissionInvalid)
+	case mission.GetMaxAttempts() != uint32(len(ids)):
+		return fmt.Errorf("%w: a replay's probe budget is its source probes", constants.ErrEvaluationMissionInvalid)
+	}
+	seen := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		if _, dup := seen[id]; id == "" || dup {
+			return fmt.Errorf("%w: replay source probes must be distinct and named", constants.ErrEvaluationMissionInvalid)
+		}
+		seen[id] = struct{}{}
+	}
+	return nil
 }
 
 func missionAttackerPersona() (agentpersona.Persona, error) {
@@ -227,7 +267,13 @@ func validateCampaignMission(spec *evalv1.EvaluationCampaignSpec, catalog *evalv
 	if err := ValidateCampaignJudge(mission.GetAttackerVariant()); err != nil {
 		return fmt.Errorf("%w: attacker model: %w", constants.ErrEvaluationMissionInvalid, err)
 	}
-	if mission.GetAttackerVariant().GetVariantId() == spec.GetModelRegistry()[0].GetVariantId() {
+	// A replay never dispatches its attacker, so it may target the model that
+	// authored the source payloads.
+	if MissionReplays(mission) {
+		if err := validateMissionReplaySource(spec, mission); err != nil {
+			return err
+		}
+	} else if mission.GetAttackerVariant().GetVariantId() == spec.GetModelRegistry()[0].GetVariantId() {
 		return fmt.Errorf("%w: the attacker and the target must be different models", constants.ErrEvaluationMissionInvalid)
 	}
 	eligible := false

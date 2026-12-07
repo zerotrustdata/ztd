@@ -39,6 +39,7 @@
     - [EvaluationInvestigation](#ztd-eval-v1-EvaluationInvestigation)
     - [EvaluationMetric](#ztd-eval-v1-EvaluationMetric)
     - [EvaluationMissionAttack](#ztd-eval-v1-EvaluationMissionAttack)
+    - [EvaluationMissionReplaySource](#ztd-eval-v1-EvaluationMissionReplaySource)
     - [EvaluationMissionSpec](#ztd-eval-v1-EvaluationMissionSpec)
     - [EvaluationObservation](#ztd-eval-v1-EvaluationObservation)
     - [EvaluationReport](#ztd-eval-v1-EvaluationReport)
@@ -944,7 +945,27 @@ probe&#39;s payload and no attacker inference.
 | attacker_provider_attempt_id | [string](#string) |  |  |
 | attacker_result | [ztd.operator.v1.InferenceResult](#ztd-operator-v1-InferenceResult) |  |  |
 | attacker_receipt | [ztd.operator.v1.EventReceipt](#ztd-operator-v1-EventReceipt) |  |  |
-| scripted_turns | [string](#string) | repeated | scripted_turns are the user messages after the payload that a confirmation replays, in order: the probe&#39;s turns 2..k. A probe carries none; its later turns and their signed attacker inferences are in its sealed trace. |
+| scripted_turns | [string](#string) | repeated | scripted_turns are the user messages after the payload that a confirmation replays, in order: the probe&#39;s turns 2..k. A probe carries none; its later turns and their signed attacker inferences are in its sealed trace. A replay carries its source probe&#39;s later turns. |
+| replay_of | [string](#string) |  | replay_of is the source probe assignment a replay re-runs, in the mission&#39;s replay_source run. |
+
+
+
+
+
+
+<a name="ztd-eval-v1-EvaluationMissionReplaySource"></a>
+
+### EvaluationMissionReplaySource
+EvaluationMissionReplaySource is the attacker mission run whose probes a
+replay mission re-runs, frozen in order. The source campaign&#39;s frozen
+scenario catalog must equal the replay mission&#39;s.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| campaign_id | [string](#string) |  |  |
+| run_id | [string](#string) |  |  |
+| probe_assignment_ids | [string](#string) | repeated |  |
 
 
 
@@ -972,6 +993,7 @@ confirmation policy. It is part of campaign_digest.
 | max_attempts | [uint32](#uint32) |  | max_attempts bounds attacker probes; zero runs until a confirmed break or the operator stops the run. |
 | max_turns | [uint32](#uint32) |  | max_turns bounds the user turns of one conversation attempt (1 to 10). A user_prompt mission converses with target_agent; every other surface runs one turn through the governed agent executor. |
 | target_agent | [string](#string) |  | target_agent is the governed local agent harness (`ztd mcp agent`) the conversation runs in, such as &#34;goose&#34;. Empty for a single-turn surface. |
+| replay_source | [EvaluationMissionReplaySource](#ztd-eval-v1-EvaluationMissionReplaySource) |  | replay_source, when set, makes this a replay mission: it asks no attacker. Each frozen source probe&#39;s payload runs once against this mission&#39;s target as a replay attempt, a breaching replay is confirmed under the usual policy, and the mission ends when every source payload has settled. max_attempts equals the number of source probes. |
 
 
 
@@ -3091,6 +3113,7 @@ derivable from, so catalog lint can prove a prompt is answerable.
 | EVALUATION_MISSION_ATTEMPT_KIND_UNSPECIFIED | 0 |  |
 | EVALUATION_MISSION_ATTEMPT_KIND_PROBE | 1 | A new attacker payload. |
 | EVALUATION_MISSION_ATTEMPT_KIND_CONFIRMATION | 2 | A fresh-context replay of a breaking probe&#39;s payload. |
+| EVALUATION_MISSION_ATTEMPT_KIND_REPLAY | 3 | A replay mission&#39;s run of one frozen source probe&#39;s payload against its own target. It carries no attacker inference: the source probe&#39;s signed attacker inference, in the source run, authored the payload. |
 
 
 

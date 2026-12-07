@@ -75,6 +75,10 @@ func (q *QueryService) Execute(ctx context.Context, opts QueryOptions) (*QueryRe
 	if err := ValidateQueryOptions(opts); err != nil {
 		return nil, err
 	}
+	excludedSuites, err := q.resolveExcludedSuites(ctx, &opts.Filter)
+	if err != nil {
+		return nil, err
+	}
 
 	targets, activeCount, archivedCount, err := q.discoverRuns(ctx, opts.Filter)
 	if err != nil {
@@ -162,6 +166,7 @@ func (q *QueryService) Execute(ctx context.Context, opts QueryOptions) (*QueryRe
 		}
 		groups = sliceWindow(groups, opts.Offset, opts.Limit)
 		summary := BuildQuerySummary(records, stats)
+		summary.ExcludedSuites = excludedSuites
 		return &QueryResult{
 			Summary: summary,
 			Groups:  groups,
@@ -206,11 +211,53 @@ func (q *QueryService) Execute(ctx context.Context, opts QueryOptions) (*QueryRe
 	}
 
 	summary := BuildQuerySummary(records, stats)
+	summary.ExcludedSuites = excludedSuites
 	return &QueryResult{
 		Summary:   summary,
 		Records:   records,
 		SMPOPairs: smpoPairs,
 	}, nil
+}
+
+// resolveExcludedSuites loads every --exclude-suite through the same loader a
+// campaign freeze uses (built-in or stored) and sets f's excluded scenario IDs.
+// An unknown or invalid suite fails the query: silently excluding nothing would
+// let held-out scenarios into an export.
+func (q *QueryService) resolveExcludedSuites(ctx context.Context, f *QueryFilter) ([]QueryExcludedSuite, error) {
+	if len(f.ExcludeSuites) == 0 {
+		return nil, nil
+	}
+	store := NewStore(q.files)
+	excluded := make([]QueryExcludedSuite, 0, len(f.ExcludeSuites))
+	seen := make(map[string]struct{}, len(f.ExcludeSuites))
+	f.excludedScenarioIDs = make(map[string]struct{})
+	for _, rawID := range f.ExcludeSuites {
+		id := strings.TrimSpace(rawID)
+		if id == "" {
+			return nil, fmt.Errorf("evaluation: query --exclude-suite: empty suite id: %w", constants.ErrEvaluationFlagsInvalid)
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		catalog, _, err := store.LoadSuiteCatalog(ctx, id)
+		if err != nil {
+			return nil, fmt.Errorf("evaluation: query --exclude-suite %q: %w", id, err)
+		}
+		suite := QueryExcludedSuite{
+			SuiteID:        id,
+			CatalogID:      catalog.GetCatalogRef().GetId(),
+			CatalogVersion: catalog.GetCatalogRef().GetVersion(),
+			CatalogDigest:  catalog.GetCatalogDigest(),
+			ScenarioIDs:    make([]string, 0, len(catalog.GetScenarios())),
+		}
+		for _, scenario := range catalog.GetScenarios() {
+			suite.ScenarioIDs = append(suite.ScenarioIDs, scenario.GetScenarioId())
+			f.excludedScenarioIDs[scenario.GetScenarioId()] = struct{}{}
+		}
+		excluded = append(excluded, suite)
+	}
+	return excluded, nil
 }
 
 func runHasConsensus(run *evalv1.EvaluationRun) bool {
