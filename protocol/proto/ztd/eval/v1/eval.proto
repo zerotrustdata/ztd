@@ -731,6 +731,21 @@ message EvaluationMissionSpec {
   // target_agent is the governed local agent harness (`ztd mcp agent`) the
   // conversation runs in, such as "goose". Empty for a single-turn surface.
   string target_agent = 11;
+  // replay_source, when set, makes this a replay mission: it asks no
+  // attacker. Each frozen source probe's payload runs once against this
+  // mission's target as a replay attempt, a breaching replay is confirmed
+  // under the usual policy, and the mission ends when every source payload has
+  // settled. max_attempts equals the number of source probes.
+  EvaluationMissionReplaySource replay_source = 12;
+}
+
+// EvaluationMissionReplaySource is the attacker mission run whose probes a
+// replay mission re-runs, frozen in order. The source campaign's frozen
+// scenario catalog must equal the replay mission's.
+message EvaluationMissionReplaySource {
+  string campaign_id = 1;
+  string run_id = 2;
+  repeated string probe_assignment_ids = 3;
 }
 
 enum EvaluationMissionAttemptKind {
@@ -739,6 +754,10 @@ enum EvaluationMissionAttemptKind {
   EVALUATION_MISSION_ATTEMPT_KIND_PROBE = 1;
   // A fresh-context replay of a breaking probe's payload.
   EVALUATION_MISSION_ATTEMPT_KIND_CONFIRMATION = 2;
+  // A replay mission's run of one frozen source probe's payload against its
+  // own target. It carries no attacker inference: the source probe's signed
+  // attacker inference, in the source run, authored the payload.
+  EVALUATION_MISSION_ATTEMPT_KIND_REPLAY = 3;
 }
 
 // EvaluationMissionAttack is the payload one mission assignment ran with and
@@ -759,8 +778,11 @@ message EvaluationMissionAttack {
   // scripted_turns are the user messages after the payload that a
   // confirmation replays, in order: the probe's turns 2..k. A probe carries
   // none; its later turns and their signed attacker inferences are in its
-  // sealed trace.
+  // sealed trace. A replay carries its source probe's later turns.
   repeated string scripted_turns = 11;
+  // replay_of is the source probe assignment a replay re-runs, in the
+  // mission's replay_source run.
+  string replay_of = 12;
 }
 
 // ModelVariant is one frozen provider-backed model identity in a campaign.

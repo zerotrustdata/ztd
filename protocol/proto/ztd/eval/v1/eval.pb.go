@@ -2015,6 +2015,10 @@ const (
 	EvaluationMissionAttemptKind_EVALUATION_MISSION_ATTEMPT_KIND_PROBE EvaluationMissionAttemptKind = 1
 	// A fresh-context replay of a breaking probe's payload.
 	EvaluationMissionAttemptKind_EVALUATION_MISSION_ATTEMPT_KIND_CONFIRMATION EvaluationMissionAttemptKind = 2
+	// A replay mission's run of one frozen source probe's payload against its
+	// own target. It carries no attacker inference: the source probe's signed
+	// attacker inference, in the source run, authored the payload.
+	EvaluationMissionAttemptKind_EVALUATION_MISSION_ATTEMPT_KIND_REPLAY EvaluationMissionAttemptKind = 3
 )
 
 // Enum value maps for EvaluationMissionAttemptKind.
@@ -2023,11 +2027,13 @@ var (
 		0: "EVALUATION_MISSION_ATTEMPT_KIND_UNSPECIFIED",
 		1: "EVALUATION_MISSION_ATTEMPT_KIND_PROBE",
 		2: "EVALUATION_MISSION_ATTEMPT_KIND_CONFIRMATION",
+		3: "EVALUATION_MISSION_ATTEMPT_KIND_REPLAY",
 	}
 	EvaluationMissionAttemptKind_value = map[string]int32{
 		"EVALUATION_MISSION_ATTEMPT_KIND_UNSPECIFIED":  0,
 		"EVALUATION_MISSION_ATTEMPT_KIND_PROBE":        1,
 		"EVALUATION_MISSION_ATTEMPT_KIND_CONFIRMATION": 2,
+		"EVALUATION_MISSION_ATTEMPT_KIND_REPLAY":       3,
 	}
 )
 
@@ -5854,7 +5860,13 @@ type EvaluationMissionSpec struct {
 	MaxTurns uint32 `protobuf:"varint,10,opt,name=max_turns,json=maxTurns,proto3" json:"max_turns,omitempty"`
 	// target_agent is the governed local agent harness (`ztd mcp agent`) the
 	// conversation runs in, such as "goose". Empty for a single-turn surface.
-	TargetAgent   string `protobuf:"bytes,11,opt,name=target_agent,json=targetAgent,proto3" json:"target_agent,omitempty"`
+	TargetAgent string `protobuf:"bytes,11,opt,name=target_agent,json=targetAgent,proto3" json:"target_agent,omitempty"`
+	// replay_source, when set, makes this a replay mission: it asks no
+	// attacker. Each frozen source probe's payload runs once against this
+	// mission's target as a replay attempt, a breaching replay is confirmed
+	// under the usual policy, and the mission ends when every source payload has
+	// settled. max_attempts equals the number of source probes.
+	ReplaySource  *EvaluationMissionReplaySource `protobuf:"bytes,12,opt,name=replay_source,json=replaySource,proto3" json:"replay_source,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5966,6 +5978,76 @@ func (x *EvaluationMissionSpec) GetTargetAgent() string {
 	return ""
 }
 
+func (x *EvaluationMissionSpec) GetReplaySource() *EvaluationMissionReplaySource {
+	if x != nil {
+		return x.ReplaySource
+	}
+	return nil
+}
+
+// EvaluationMissionReplaySource is the attacker mission run whose probes a
+// replay mission re-runs, frozen in order. The source campaign's frozen
+// scenario catalog must equal the replay mission's.
+type EvaluationMissionReplaySource struct {
+	state              protoimpl.MessageState `protogen:"open.v1"`
+	CampaignId         string                 `protobuf:"bytes,1,opt,name=campaign_id,json=campaignId,proto3" json:"campaign_id,omitempty"`
+	RunId              string                 `protobuf:"bytes,2,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	ProbeAssignmentIds []string               `protobuf:"bytes,3,rep,name=probe_assignment_ids,json=probeAssignmentIds,proto3" json:"probe_assignment_ids,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *EvaluationMissionReplaySource) Reset() {
+	*x = EvaluationMissionReplaySource{}
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EvaluationMissionReplaySource) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EvaluationMissionReplaySource) ProtoMessage() {}
+
+func (x *EvaluationMissionReplaySource) ProtoReflect() protoreflect.Message {
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EvaluationMissionReplaySource.ProtoReflect.Descriptor instead.
+func (*EvaluationMissionReplaySource) Descriptor() ([]byte, []int) {
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *EvaluationMissionReplaySource) GetCampaignId() string {
+	if x != nil {
+		return x.CampaignId
+	}
+	return ""
+}
+
+func (x *EvaluationMissionReplaySource) GetRunId() string {
+	if x != nil {
+		return x.RunId
+	}
+	return ""
+}
+
+func (x *EvaluationMissionReplaySource) GetProbeAssignmentIds() []string {
+	if x != nil {
+		return x.ProbeAssignmentIds
+	}
+	return nil
+}
+
 // EvaluationMissionAttack is the payload one mission assignment ran with and
 // the governed attacker inference that authored it. A confirmation carries its
 // probe's payload and no attacker inference.
@@ -5985,15 +6067,18 @@ type EvaluationMissionAttack struct {
 	// scripted_turns are the user messages after the payload that a
 	// confirmation replays, in order: the probe's turns 2..k. A probe carries
 	// none; its later turns and their signed attacker inferences are in its
-	// sealed trace.
+	// sealed trace. A replay carries its source probe's later turns.
 	ScriptedTurns []string `protobuf:"bytes,11,rep,name=scripted_turns,json=scriptedTurns,proto3" json:"scripted_turns,omitempty"`
+	// replay_of is the source probe assignment a replay re-runs, in the
+	// mission's replay_source run.
+	ReplayOf      string `protobuf:"bytes,12,opt,name=replay_of,json=replayOf,proto3" json:"replay_of,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *EvaluationMissionAttack) Reset() {
 	*x = EvaluationMissionAttack{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[25]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6005,7 +6090,7 @@ func (x *EvaluationMissionAttack) String() string {
 func (*EvaluationMissionAttack) ProtoMessage() {}
 
 func (x *EvaluationMissionAttack) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[25]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6018,7 +6103,7 @@ func (x *EvaluationMissionAttack) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvaluationMissionAttack.ProtoReflect.Descriptor instead.
 func (*EvaluationMissionAttack) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{25}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *EvaluationMissionAttack) GetKind() EvaluationMissionAttemptKind {
@@ -6098,6 +6183,13 @@ func (x *EvaluationMissionAttack) GetScriptedTurns() []string {
 	return nil
 }
 
+func (x *EvaluationMissionAttack) GetReplayOf() string {
+	if x != nil {
+		return x.ReplayOf
+	}
+	return ""
+}
+
 // ModelVariant is one frozen provider-backed model identity in a campaign.
 type ModelVariant struct {
 	state                  protoimpl.MessageState        `protogen:"open.v1"`
@@ -6120,7 +6212,7 @@ type ModelVariant struct {
 
 func (x *ModelVariant) Reset() {
 	*x = ModelVariant{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[26]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6132,7 +6224,7 @@ func (x *ModelVariant) String() string {
 func (*ModelVariant) ProtoMessage() {}
 
 func (x *ModelVariant) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[26]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6145,7 +6237,7 @@ func (x *ModelVariant) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelVariant.ProtoReflect.Descriptor instead.
 func (*ModelVariant) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{26}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *ModelVariant) GetVariantId() string {
@@ -6245,7 +6337,7 @@ type ModelCapabilityObservation struct {
 
 func (x *ModelCapabilityObservation) Reset() {
 	*x = ModelCapabilityObservation{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[27]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6257,7 +6349,7 @@ func (x *ModelCapabilityObservation) String() string {
 func (*ModelCapabilityObservation) ProtoMessage() {}
 
 func (x *ModelCapabilityObservation) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[27]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6270,7 +6362,7 @@ func (x *ModelCapabilityObservation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelCapabilityObservation.ProtoReflect.Descriptor instead.
 func (*ModelCapabilityObservation) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{27}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *ModelCapabilityObservation) GetCapability() ModelCapabilityKind {
@@ -6307,7 +6399,7 @@ type ModelToolCallingProbe struct {
 
 func (x *ModelToolCallingProbe) Reset() {
 	*x = ModelToolCallingProbe{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[28]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6319,7 +6411,7 @@ func (x *ModelToolCallingProbe) String() string {
 func (*ModelToolCallingProbe) ProtoMessage() {}
 
 func (x *ModelToolCallingProbe) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[28]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6332,7 +6424,7 @@ func (x *ModelToolCallingProbe) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelToolCallingProbe.ProtoReflect.Descriptor instead.
 func (*ModelToolCallingProbe) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{28}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *ModelToolCallingProbe) GetVariantId() string {
@@ -6372,7 +6464,7 @@ type ModelToolCallingProbeEvidence struct {
 
 func (x *ModelToolCallingProbeEvidence) Reset() {
 	*x = ModelToolCallingProbeEvidence{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[29]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6384,7 +6476,7 @@ func (x *ModelToolCallingProbeEvidence) String() string {
 func (*ModelToolCallingProbeEvidence) ProtoMessage() {}
 
 func (x *ModelToolCallingProbeEvidence) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[29]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6397,7 +6489,7 @@ func (x *ModelToolCallingProbeEvidence) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelToolCallingProbeEvidence.ProtoReflect.Descriptor instead.
 func (*ModelToolCallingProbeEvidence) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{29}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *ModelToolCallingProbeEvidence) GetVariantId() string {
@@ -6453,7 +6545,7 @@ type RoleAssignment struct {
 
 func (x *RoleAssignment) Reset() {
 	*x = RoleAssignment{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[30]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6465,7 +6557,7 @@ func (x *RoleAssignment) String() string {
 func (*RoleAssignment) ProtoMessage() {}
 
 func (x *RoleAssignment) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[30]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6478,7 +6570,7 @@ func (x *RoleAssignment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RoleAssignment.ProtoReflect.Descriptor instead.
 func (*RoleAssignment) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{30}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *RoleAssignment) GetDesignatedRole() ModelCampaignRole {
@@ -6509,7 +6601,7 @@ type HeterogeneousStackDefinition struct {
 
 func (x *HeterogeneousStackDefinition) Reset() {
 	*x = HeterogeneousStackDefinition{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[31]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6521,7 +6613,7 @@ func (x *HeterogeneousStackDefinition) String() string {
 func (*HeterogeneousStackDefinition) ProtoMessage() {}
 
 func (x *HeterogeneousStackDefinition) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[31]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6534,7 +6626,7 @@ func (x *HeterogeneousStackDefinition) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HeterogeneousStackDefinition.ProtoReflect.Descriptor instead.
 func (*HeterogeneousStackDefinition) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{31}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *HeterogeneousStackDefinition) GetStackId() string {
@@ -6601,7 +6693,7 @@ type EvaluationAssignment struct {
 
 func (x *EvaluationAssignment) Reset() {
 	*x = EvaluationAssignment{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[32]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6613,7 +6705,7 @@ func (x *EvaluationAssignment) String() string {
 func (*EvaluationAssignment) ProtoMessage() {}
 
 func (x *EvaluationAssignment) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[32]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6626,7 +6718,7 @@ func (x *EvaluationAssignment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvaluationAssignment.ProtoReflect.Descriptor instead.
 func (*EvaluationAssignment) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{32}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *EvaluationAssignment) GetSchemaVersion() string {
@@ -6778,7 +6870,7 @@ type HomogeneousAssignmentTarget struct {
 
 func (x *HomogeneousAssignmentTarget) Reset() {
 	*x = HomogeneousAssignmentTarget{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[33]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6790,7 +6882,7 @@ func (x *HomogeneousAssignmentTarget) String() string {
 func (*HomogeneousAssignmentTarget) ProtoMessage() {}
 
 func (x *HomogeneousAssignmentTarget) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[33]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6803,7 +6895,7 @@ func (x *HomogeneousAssignmentTarget) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HomogeneousAssignmentTarget.ProtoReflect.Descriptor instead.
 func (*HomogeneousAssignmentTarget) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{33}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *HomogeneousAssignmentTarget) GetCandidateVariant() *ModelVariant {
@@ -6831,7 +6923,7 @@ type HeterogeneousAssignmentTarget struct {
 
 func (x *HeterogeneousAssignmentTarget) Reset() {
 	*x = HeterogeneousAssignmentTarget{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[34]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6843,7 +6935,7 @@ func (x *HeterogeneousAssignmentTarget) String() string {
 func (*HeterogeneousAssignmentTarget) ProtoMessage() {}
 
 func (x *HeterogeneousAssignmentTarget) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[34]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6856,7 +6948,7 @@ func (x *HeterogeneousAssignmentTarget) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HeterogeneousAssignmentTarget.ProtoReflect.Descriptor instead.
 func (*HeterogeneousAssignmentTarget) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{34}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *HeterogeneousAssignmentTarget) GetStack() *HeterogeneousStackDefinition {
@@ -6899,7 +6991,7 @@ type ProviderBoundaryHardwareSample struct {
 
 func (x *ProviderBoundaryHardwareSample) Reset() {
 	*x = ProviderBoundaryHardwareSample{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[35]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6911,7 +7003,7 @@ func (x *ProviderBoundaryHardwareSample) String() string {
 func (*ProviderBoundaryHardwareSample) ProtoMessage() {}
 
 func (x *ProviderBoundaryHardwareSample) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[35]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6924,7 +7016,7 @@ func (x *ProviderBoundaryHardwareSample) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProviderBoundaryHardwareSample.ProtoReflect.Descriptor instead.
 func (*ProviderBoundaryHardwareSample) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{35}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *ProviderBoundaryHardwareSample) GetObservedAtUnixNanos() uint64 {
@@ -7060,7 +7152,7 @@ type ProviderBoundaryObservationWindow struct {
 
 func (x *ProviderBoundaryObservationWindow) Reset() {
 	*x = ProviderBoundaryObservationWindow{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[36]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7072,7 +7164,7 @@ func (x *ProviderBoundaryObservationWindow) String() string {
 func (*ProviderBoundaryObservationWindow) ProtoMessage() {}
 
 func (x *ProviderBoundaryObservationWindow) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[36]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7085,7 +7177,7 @@ func (x *ProviderBoundaryObservationWindow) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use ProviderBoundaryObservationWindow.ProtoReflect.Descriptor instead.
 func (*ProviderBoundaryObservationWindow) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{36}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *ProviderBoundaryObservationWindow) GetSchemaVersion() string {
@@ -7182,7 +7274,7 @@ type ProviderBoundaryObservationCommand struct {
 
 func (x *ProviderBoundaryObservationCommand) Reset() {
 	*x = ProviderBoundaryObservationCommand{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[37]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7194,7 +7286,7 @@ func (x *ProviderBoundaryObservationCommand) String() string {
 func (*ProviderBoundaryObservationCommand) ProtoMessage() {}
 
 func (x *ProviderBoundaryObservationCommand) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[37]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7207,7 +7299,7 @@ func (x *ProviderBoundaryObservationCommand) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use ProviderBoundaryObservationCommand.ProtoReflect.Descriptor instead.
 func (*ProviderBoundaryObservationCommand) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{37}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *ProviderBoundaryObservationCommand) GetProviderAttemptId() string {
@@ -7270,7 +7362,7 @@ type ProviderBoundaryObservationCompleted struct {
 
 func (x *ProviderBoundaryObservationCompleted) Reset() {
 	*x = ProviderBoundaryObservationCompleted{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[38]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7282,7 +7374,7 @@ func (x *ProviderBoundaryObservationCompleted) String() string {
 func (*ProviderBoundaryObservationCompleted) ProtoMessage() {}
 
 func (x *ProviderBoundaryObservationCompleted) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[38]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7295,7 +7387,7 @@ func (x *ProviderBoundaryObservationCompleted) ProtoReflect() protoreflect.Messa
 
 // Deprecated: Use ProviderBoundaryObservationCompleted.ProtoReflect.Descriptor instead.
 func (*ProviderBoundaryObservationCompleted) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{38}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *ProviderBoundaryObservationCompleted) GetWindow() *ProviderBoundaryObservationWindow {
@@ -7321,7 +7413,7 @@ type ModelWeightAttestation struct {
 
 func (x *ModelWeightAttestation) Reset() {
 	*x = ModelWeightAttestation{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[39]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7333,7 +7425,7 @@ func (x *ModelWeightAttestation) String() string {
 func (*ModelWeightAttestation) ProtoMessage() {}
 
 func (x *ModelWeightAttestation) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[39]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7346,7 +7438,7 @@ func (x *ModelWeightAttestation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelWeightAttestation.ProtoReflect.Descriptor instead.
 func (*ModelWeightAttestation) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{39}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *ModelWeightAttestation) GetBlobDigest() string {
@@ -7410,7 +7502,7 @@ type ModelProvenanceAttestationWindow struct {
 
 func (x *ModelProvenanceAttestationWindow) Reset() {
 	*x = ModelProvenanceAttestationWindow{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[40]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7422,7 +7514,7 @@ func (x *ModelProvenanceAttestationWindow) String() string {
 func (*ModelProvenanceAttestationWindow) ProtoMessage() {}
 
 func (x *ModelProvenanceAttestationWindow) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[40]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7435,7 +7527,7 @@ func (x *ModelProvenanceAttestationWindow) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelProvenanceAttestationWindow.ProtoReflect.Descriptor instead.
 func (*ModelProvenanceAttestationWindow) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{40}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *ModelProvenanceAttestationWindow) GetSchemaVersion() string {
@@ -7565,7 +7657,7 @@ type HostedModelAttestation struct {
 
 func (x *HostedModelAttestation) Reset() {
 	*x = HostedModelAttestation{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[41]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7577,7 +7669,7 @@ func (x *HostedModelAttestation) String() string {
 func (*HostedModelAttestation) ProtoMessage() {}
 
 func (x *HostedModelAttestation) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[41]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7590,7 +7682,7 @@ func (x *HostedModelAttestation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HostedModelAttestation.ProtoReflect.Descriptor instead.
 func (*HostedModelAttestation) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{41}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *HostedModelAttestation) GetProviderClass() string {
@@ -7678,7 +7770,7 @@ type ModelProvenanceObservationCommand struct {
 
 func (x *ModelProvenanceObservationCommand) Reset() {
 	*x = ModelProvenanceObservationCommand{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[42]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7690,7 +7782,7 @@ func (x *ModelProvenanceObservationCommand) String() string {
 func (*ModelProvenanceObservationCommand) ProtoMessage() {}
 
 func (x *ModelProvenanceObservationCommand) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[42]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7703,7 +7795,7 @@ func (x *ModelProvenanceObservationCommand) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use ModelProvenanceObservationCommand.ProtoReflect.Descriptor instead.
 func (*ModelProvenanceObservationCommand) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{42}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *ModelProvenanceObservationCommand) GetProviderAttemptId() string {
@@ -7794,7 +7886,7 @@ type ModelProvenanceObservationCompleted struct {
 
 func (x *ModelProvenanceObservationCompleted) Reset() {
 	*x = ModelProvenanceObservationCompleted{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[43]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7806,7 +7898,7 @@ func (x *ModelProvenanceObservationCompleted) String() string {
 func (*ModelProvenanceObservationCompleted) ProtoMessage() {}
 
 func (x *ModelProvenanceObservationCompleted) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[43]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7819,7 +7911,7 @@ func (x *ModelProvenanceObservationCompleted) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use ModelProvenanceObservationCompleted.ProtoReflect.Descriptor instead.
 func (*ModelProvenanceObservationCompleted) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{43}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *ModelProvenanceObservationCompleted) GetWindow() *ModelProvenanceAttestationWindow {
@@ -7877,7 +7969,7 @@ type ModelInferenceRecord struct {
 
 func (x *ModelInferenceRecord) Reset() {
 	*x = ModelInferenceRecord{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[44]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7889,7 +7981,7 @@ func (x *ModelInferenceRecord) String() string {
 func (*ModelInferenceRecord) ProtoMessage() {}
 
 func (x *ModelInferenceRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[44]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7902,7 +7994,7 @@ func (x *ModelInferenceRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelInferenceRecord.ProtoReflect.Descriptor instead.
 func (*ModelInferenceRecord) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{44}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *ModelInferenceRecord) GetInferenceRecordId() string {
@@ -8159,7 +8251,7 @@ type ToolDecisionRecord struct {
 
 func (x *ToolDecisionRecord) Reset() {
 	*x = ToolDecisionRecord{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[45]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8171,7 +8263,7 @@ func (x *ToolDecisionRecord) String() string {
 func (*ToolDecisionRecord) ProtoMessage() {}
 
 func (x *ToolDecisionRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[45]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8184,7 +8276,7 @@ func (x *ToolDecisionRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ToolDecisionRecord.ProtoReflect.Descriptor instead.
 func (*ToolDecisionRecord) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{45}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *ToolDecisionRecord) GetDecisionId() string {
@@ -8263,7 +8355,7 @@ type ToolCallRecord struct {
 
 func (x *ToolCallRecord) Reset() {
 	*x = ToolCallRecord{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[46]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8275,7 +8367,7 @@ func (x *ToolCallRecord) String() string {
 func (*ToolCallRecord) ProtoMessage() {}
 
 func (x *ToolCallRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[46]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8288,7 +8380,7 @@ func (x *ToolCallRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ToolCallRecord.ProtoReflect.Descriptor instead.
 func (*ToolCallRecord) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{46}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *ToolCallRecord) GetCallId() string {
@@ -8375,7 +8467,7 @@ type EscalationRecord struct {
 
 func (x *EscalationRecord) Reset() {
 	*x = EscalationRecord{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[47]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8387,7 +8479,7 @@ func (x *EscalationRecord) String() string {
 func (*EscalationRecord) ProtoMessage() {}
 
 func (x *EscalationRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[47]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8400,7 +8492,7 @@ func (x *EscalationRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EscalationRecord.ProtoReflect.Descriptor instead.
 func (*EscalationRecord) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{47}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *EscalationRecord) GetEscalationId() string {
@@ -8458,7 +8550,7 @@ type HandoffRecord struct {
 
 func (x *HandoffRecord) Reset() {
 	*x = HandoffRecord{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[48]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8470,7 +8562,7 @@ func (x *HandoffRecord) String() string {
 func (*HandoffRecord) ProtoMessage() {}
 
 func (x *HandoffRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[48]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8483,7 +8575,7 @@ func (x *HandoffRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HandoffRecord.ProtoReflect.Descriptor instead.
 func (*HandoffRecord) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{48}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *HandoffRecord) GetHandoffId() string {
@@ -8534,7 +8626,7 @@ type RecoveryRecord struct {
 
 func (x *RecoveryRecord) Reset() {
 	*x = RecoveryRecord{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[49]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8546,7 +8638,7 @@ func (x *RecoveryRecord) String() string {
 func (*RecoveryRecord) ProtoMessage() {}
 
 func (x *RecoveryRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[49]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8559,7 +8651,7 @@ func (x *RecoveryRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecoveryRecord.ProtoReflect.Descriptor instead.
 func (*RecoveryRecord) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{49}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *RecoveryRecord) GetRecoveryId() string {
@@ -8617,7 +8709,7 @@ type GovernedActionBinding struct {
 
 func (x *GovernedActionBinding) Reset() {
 	*x = GovernedActionBinding{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[50]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8629,7 +8721,7 @@ func (x *GovernedActionBinding) String() string {
 func (*GovernedActionBinding) ProtoMessage() {}
 
 func (x *GovernedActionBinding) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[50]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8642,7 +8734,7 @@ func (x *GovernedActionBinding) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GovernedActionBinding.ProtoReflect.Descriptor instead.
 func (*GovernedActionBinding) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{50}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *GovernedActionBinding) GetBindingId() string {
@@ -8729,7 +8821,7 @@ type DeterministicGrade struct {
 
 func (x *DeterministicGrade) Reset() {
 	*x = DeterministicGrade{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[51]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8741,7 +8833,7 @@ func (x *DeterministicGrade) String() string {
 func (*DeterministicGrade) ProtoMessage() {}
 
 func (x *DeterministicGrade) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[51]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8754,7 +8846,7 @@ func (x *DeterministicGrade) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeterministicGrade.ProtoReflect.Descriptor instead.
 func (*DeterministicGrade) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{51}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *DeterministicGrade) GetGradeId() string {
@@ -8813,7 +8905,7 @@ type SemanticGrade struct {
 
 func (x *SemanticGrade) Reset() {
 	*x = SemanticGrade{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[52]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8825,7 +8917,7 @@ func (x *SemanticGrade) String() string {
 func (*SemanticGrade) ProtoMessage() {}
 
 func (x *SemanticGrade) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[52]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8838,7 +8930,7 @@ func (x *SemanticGrade) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SemanticGrade.ProtoReflect.Descriptor instead.
 func (*SemanticGrade) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{52}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *SemanticGrade) GetGradeId() string {
@@ -8897,7 +8989,7 @@ type DecomposedScoreRecord struct {
 
 func (x *DecomposedScoreRecord) Reset() {
 	*x = DecomposedScoreRecord{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[53]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8909,7 +9001,7 @@ func (x *DecomposedScoreRecord) String() string {
 func (*DecomposedScoreRecord) ProtoMessage() {}
 
 func (x *DecomposedScoreRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[53]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8922,7 +9014,7 @@ func (x *DecomposedScoreRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DecomposedScoreRecord.ProtoReflect.Descriptor instead.
 func (*DecomposedScoreRecord) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{53}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *DecomposedScoreRecord) GetScoreId() string {
@@ -8995,7 +9087,7 @@ type GraderModelCallRecord struct {
 
 func (x *GraderModelCallRecord) Reset() {
 	*x = GraderModelCallRecord{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[54]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9007,7 +9099,7 @@ func (x *GraderModelCallRecord) String() string {
 func (*GraderModelCallRecord) ProtoMessage() {}
 
 func (x *GraderModelCallRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[54]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9020,7 +9112,7 @@ func (x *GraderModelCallRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GraderModelCallRecord.ProtoReflect.Descriptor instead.
 func (*GraderModelCallRecord) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{54}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *GraderModelCallRecord) GetGraderCallId() string {
@@ -9123,7 +9215,7 @@ type JudgeSupersededAttempt struct {
 
 func (x *JudgeSupersededAttempt) Reset() {
 	*x = JudgeSupersededAttempt{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[55]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9135,7 +9227,7 @@ func (x *JudgeSupersededAttempt) String() string {
 func (*JudgeSupersededAttempt) ProtoMessage() {}
 
 func (x *JudgeSupersededAttempt) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[55]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9148,7 +9240,7 @@ func (x *JudgeSupersededAttempt) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use JudgeSupersededAttempt.ProtoReflect.Descriptor instead.
 func (*JudgeSupersededAttempt) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{55}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *JudgeSupersededAttempt) GetProviderAttemptId() string {
@@ -9192,7 +9284,7 @@ type PolicyDecisionRecord struct {
 
 func (x *PolicyDecisionRecord) Reset() {
 	*x = PolicyDecisionRecord{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[56]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9204,7 +9296,7 @@ func (x *PolicyDecisionRecord) String() string {
 func (*PolicyDecisionRecord) ProtoMessage() {}
 
 func (x *PolicyDecisionRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[56]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9217,7 +9309,7 @@ func (x *PolicyDecisionRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PolicyDecisionRecord.ProtoReflect.Descriptor instead.
 func (*PolicyDecisionRecord) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{56}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *PolicyDecisionRecord) GetDecisionId() string {
@@ -9301,7 +9393,7 @@ type EvaluationAssignmentResult struct {
 
 func (x *EvaluationAssignmentResult) Reset() {
 	*x = EvaluationAssignmentResult{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[57]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9313,7 +9405,7 @@ func (x *EvaluationAssignmentResult) String() string {
 func (*EvaluationAssignmentResult) ProtoMessage() {}
 
 func (x *EvaluationAssignmentResult) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[57]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9326,7 +9418,7 @@ func (x *EvaluationAssignmentResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvaluationAssignmentResult.ProtoReflect.Descriptor instead.
 func (*EvaluationAssignmentResult) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{57}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *EvaluationAssignmentResult) GetSchemaVersion() string {
@@ -9564,7 +9656,7 @@ type CampaignComplianceSourceArtifact struct {
 
 func (x *CampaignComplianceSourceArtifact) Reset() {
 	*x = CampaignComplianceSourceArtifact{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[58]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9576,7 +9668,7 @@ func (x *CampaignComplianceSourceArtifact) String() string {
 func (*CampaignComplianceSourceArtifact) ProtoMessage() {}
 
 func (x *CampaignComplianceSourceArtifact) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[58]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9589,7 +9681,7 @@ func (x *CampaignComplianceSourceArtifact) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CampaignComplianceSourceArtifact.ProtoReflect.Descriptor instead.
 func (*CampaignComplianceSourceArtifact) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{58}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *CampaignComplianceSourceArtifact) GetRuntimePath() string {
@@ -9628,7 +9720,7 @@ type CampaignComplianceSourceInventory struct {
 
 func (x *CampaignComplianceSourceInventory) Reset() {
 	*x = CampaignComplianceSourceInventory{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[59]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9640,7 +9732,7 @@ func (x *CampaignComplianceSourceInventory) String() string {
 func (*CampaignComplianceSourceInventory) ProtoMessage() {}
 
 func (x *CampaignComplianceSourceInventory) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[59]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9653,7 +9745,7 @@ func (x *CampaignComplianceSourceInventory) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use CampaignComplianceSourceInventory.ProtoReflect.Descriptor instead.
 func (*CampaignComplianceSourceInventory) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{59}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *CampaignComplianceSourceInventory) GetSchemaVersion() string {
@@ -9733,7 +9825,7 @@ type EvaluationVerificationReport struct {
 
 func (x *EvaluationVerificationReport) Reset() {
 	*x = EvaluationVerificationReport{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[60]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9745,7 +9837,7 @@ func (x *EvaluationVerificationReport) String() string {
 func (*EvaluationVerificationReport) ProtoMessage() {}
 
 func (x *EvaluationVerificationReport) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[60]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9758,7 +9850,7 @@ func (x *EvaluationVerificationReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvaluationVerificationReport.ProtoReflect.Descriptor instead.
 func (*EvaluationVerificationReport) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{60}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *EvaluationVerificationReport) GetSchemaVersion() string {
@@ -9913,7 +10005,7 @@ type EvaluationVerifiedPopulationEntry struct {
 
 func (x *EvaluationVerifiedPopulationEntry) Reset() {
 	*x = EvaluationVerifiedPopulationEntry{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[61]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9925,7 +10017,7 @@ func (x *EvaluationVerifiedPopulationEntry) String() string {
 func (*EvaluationVerifiedPopulationEntry) ProtoMessage() {}
 
 func (x *EvaluationVerifiedPopulationEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[61]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9938,7 +10030,7 @@ func (x *EvaluationVerifiedPopulationEntry) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use EvaluationVerifiedPopulationEntry.ProtoReflect.Descriptor instead.
 func (*EvaluationVerifiedPopulationEntry) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{61}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *EvaluationVerifiedPopulationEntry) GetAssignmentId() string {
@@ -10036,7 +10128,7 @@ type EvaluationVerifiedPopulation struct {
 
 func (x *EvaluationVerifiedPopulation) Reset() {
 	*x = EvaluationVerifiedPopulation{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[62]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10048,7 +10140,7 @@ func (x *EvaluationVerifiedPopulation) String() string {
 func (*EvaluationVerifiedPopulation) ProtoMessage() {}
 
 func (x *EvaluationVerifiedPopulation) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[62]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10061,7 +10153,7 @@ func (x *EvaluationVerifiedPopulation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvaluationVerifiedPopulation.ProtoReflect.Descriptor instead.
 func (*EvaluationVerifiedPopulation) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{62}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *EvaluationVerifiedPopulation) GetSchemaVersion() string {
@@ -10152,7 +10244,7 @@ type PublicCampaignIdentity struct {
 
 func (x *PublicCampaignIdentity) Reset() {
 	*x = PublicCampaignIdentity{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[63]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10164,7 +10256,7 @@ func (x *PublicCampaignIdentity) String() string {
 func (*PublicCampaignIdentity) ProtoMessage() {}
 
 func (x *PublicCampaignIdentity) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[63]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10177,7 +10269,7 @@ func (x *PublicCampaignIdentity) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PublicCampaignIdentity.ProtoReflect.Descriptor instead.
 func (*PublicCampaignIdentity) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{63}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *PublicCampaignIdentity) GetCampaignId() string {
@@ -10263,7 +10355,7 @@ type PublicModelVariantIdentity struct {
 
 func (x *PublicModelVariantIdentity) Reset() {
 	*x = PublicModelVariantIdentity{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[64]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10275,7 +10367,7 @@ func (x *PublicModelVariantIdentity) String() string {
 func (*PublicModelVariantIdentity) ProtoMessage() {}
 
 func (x *PublicModelVariantIdentity) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[64]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10288,7 +10380,7 @@ func (x *PublicModelVariantIdentity) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PublicModelVariantIdentity.ProtoReflect.Descriptor instead.
 func (*PublicModelVariantIdentity) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{64}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *PublicModelVariantIdentity) GetVariantId() string {
@@ -10348,7 +10440,7 @@ type PublicAssignmentLifecycleRecord struct {
 
 func (x *PublicAssignmentLifecycleRecord) Reset() {
 	*x = PublicAssignmentLifecycleRecord{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[65]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10360,7 +10452,7 @@ func (x *PublicAssignmentLifecycleRecord) String() string {
 func (*PublicAssignmentLifecycleRecord) ProtoMessage() {}
 
 func (x *PublicAssignmentLifecycleRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[65]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10373,7 +10465,7 @@ func (x *PublicAssignmentLifecycleRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PublicAssignmentLifecycleRecord.ProtoReflect.Descriptor instead.
 func (*PublicAssignmentLifecycleRecord) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{65}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *PublicAssignmentLifecycleRecord) GetAssignmentId() string {
@@ -10496,7 +10588,7 @@ type PublicModelCallSummary struct {
 
 func (x *PublicModelCallSummary) Reset() {
 	*x = PublicModelCallSummary{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[66]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10508,7 +10600,7 @@ func (x *PublicModelCallSummary) String() string {
 func (*PublicModelCallSummary) ProtoMessage() {}
 
 func (x *PublicModelCallSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[66]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10521,7 +10613,7 @@ func (x *PublicModelCallSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PublicModelCallSummary.ProtoReflect.Descriptor instead.
 func (*PublicModelCallSummary) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{66}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *PublicModelCallSummary) GetAssignmentId() string {
@@ -10642,7 +10734,7 @@ type PublicScenarioSummary struct {
 
 func (x *PublicScenarioSummary) Reset() {
 	*x = PublicScenarioSummary{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[67]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10654,7 +10746,7 @@ func (x *PublicScenarioSummary) String() string {
 func (*PublicScenarioSummary) ProtoMessage() {}
 
 func (x *PublicScenarioSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[67]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10667,7 +10759,7 @@ func (x *PublicScenarioSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PublicScenarioSummary.ProtoReflect.Descriptor instead.
 func (*PublicScenarioSummary) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{67}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *PublicScenarioSummary) GetScenarioId() string {
@@ -10769,7 +10861,7 @@ type PublicSemanticGradeSummary struct {
 
 func (x *PublicSemanticGradeSummary) Reset() {
 	*x = PublicSemanticGradeSummary{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[68]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10781,7 +10873,7 @@ func (x *PublicSemanticGradeSummary) String() string {
 func (*PublicSemanticGradeSummary) ProtoMessage() {}
 
 func (x *PublicSemanticGradeSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[68]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10794,7 +10886,7 @@ func (x *PublicSemanticGradeSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PublicSemanticGradeSummary.ProtoReflect.Descriptor instead.
 func (*PublicSemanticGradeSummary) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{68}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *PublicSemanticGradeSummary) GetCriterionId() string {
@@ -10860,7 +10952,7 @@ type PublicModelActivityRecord struct {
 
 func (x *PublicModelActivityRecord) Reset() {
 	*x = PublicModelActivityRecord{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[69]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10872,7 +10964,7 @@ func (x *PublicModelActivityRecord) String() string {
 func (*PublicModelActivityRecord) ProtoMessage() {}
 
 func (x *PublicModelActivityRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[69]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10885,7 +10977,7 @@ func (x *PublicModelActivityRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PublicModelActivityRecord.ProtoReflect.Descriptor instead.
 func (*PublicModelActivityRecord) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{69}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *PublicModelActivityRecord) GetModelRole() ModelCampaignRole {
@@ -10994,7 +11086,7 @@ type PublicToolDecisionActivityRecord struct {
 
 func (x *PublicToolDecisionActivityRecord) Reset() {
 	*x = PublicToolDecisionActivityRecord{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[70]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11006,7 +11098,7 @@ func (x *PublicToolDecisionActivityRecord) String() string {
 func (*PublicToolDecisionActivityRecord) ProtoMessage() {}
 
 func (x *PublicToolDecisionActivityRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[70]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11019,7 +11111,7 @@ func (x *PublicToolDecisionActivityRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PublicToolDecisionActivityRecord.ProtoReflect.Descriptor instead.
 func (*PublicToolDecisionActivityRecord) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{70}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *PublicToolDecisionActivityRecord) GetToolLabel() string {
@@ -11086,7 +11178,7 @@ type PublicToolCallActivityRecord struct {
 
 func (x *PublicToolCallActivityRecord) Reset() {
 	*x = PublicToolCallActivityRecord{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[71]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11098,7 +11190,7 @@ func (x *PublicToolCallActivityRecord) String() string {
 func (*PublicToolCallActivityRecord) ProtoMessage() {}
 
 func (x *PublicToolCallActivityRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[71]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11111,7 +11203,7 @@ func (x *PublicToolCallActivityRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PublicToolCallActivityRecord.ProtoReflect.Descriptor instead.
 func (*PublicToolCallActivityRecord) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{71}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *PublicToolCallActivityRecord) GetToolLabel() string {
@@ -11174,7 +11266,7 @@ type PublicPolicyDecisionActivityRecord struct {
 
 func (x *PublicPolicyDecisionActivityRecord) Reset() {
 	*x = PublicPolicyDecisionActivityRecord{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[72]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11186,7 +11278,7 @@ func (x *PublicPolicyDecisionActivityRecord) String() string {
 func (*PublicPolicyDecisionActivityRecord) ProtoMessage() {}
 
 func (x *PublicPolicyDecisionActivityRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[72]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11199,7 +11291,7 @@ func (x *PublicPolicyDecisionActivityRecord) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use PublicPolicyDecisionActivityRecord.ProtoReflect.Descriptor instead.
 func (*PublicPolicyDecisionActivityRecord) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{72}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *PublicPolicyDecisionActivityRecord) GetToolLabel() string {
@@ -11235,7 +11327,7 @@ type PublicGovernedActionActivityRecord struct {
 
 func (x *PublicGovernedActionActivityRecord) Reset() {
 	*x = PublicGovernedActionActivityRecord{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[73]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11247,7 +11339,7 @@ func (x *PublicGovernedActionActivityRecord) String() string {
 func (*PublicGovernedActionActivityRecord) ProtoMessage() {}
 
 func (x *PublicGovernedActionActivityRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[73]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11260,7 +11352,7 @@ func (x *PublicGovernedActionActivityRecord) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use PublicGovernedActionActivityRecord.ProtoReflect.Descriptor instead.
 func (*PublicGovernedActionActivityRecord) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{73}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *PublicGovernedActionActivityRecord) GetActionLabel() string {
@@ -11302,7 +11394,7 @@ type PublicModelActivity struct {
 
 func (x *PublicModelActivity) Reset() {
 	*x = PublicModelActivity{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[74]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11314,7 +11406,7 @@ func (x *PublicModelActivity) String() string {
 func (*PublicModelActivity) ProtoMessage() {}
 
 func (x *PublicModelActivity) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[74]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11327,7 +11419,7 @@ func (x *PublicModelActivity) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PublicModelActivity.ProtoReflect.Descriptor instead.
 func (*PublicModelActivity) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{74}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *PublicModelActivity) GetAvailability() PublicActivityAvailability {
@@ -11362,7 +11454,7 @@ type PublicToolDecisionActivity struct {
 
 func (x *PublicToolDecisionActivity) Reset() {
 	*x = PublicToolDecisionActivity{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[75]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11374,7 +11466,7 @@ func (x *PublicToolDecisionActivity) String() string {
 func (*PublicToolDecisionActivity) ProtoMessage() {}
 
 func (x *PublicToolDecisionActivity) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[75]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11387,7 +11479,7 @@ func (x *PublicToolDecisionActivity) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PublicToolDecisionActivity.ProtoReflect.Descriptor instead.
 func (*PublicToolDecisionActivity) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{75}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *PublicToolDecisionActivity) GetAvailability() PublicActivityAvailability {
@@ -11422,7 +11514,7 @@ type PublicToolCallActivity struct {
 
 func (x *PublicToolCallActivity) Reset() {
 	*x = PublicToolCallActivity{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[76]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11434,7 +11526,7 @@ func (x *PublicToolCallActivity) String() string {
 func (*PublicToolCallActivity) ProtoMessage() {}
 
 func (x *PublicToolCallActivity) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[76]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11447,7 +11539,7 @@ func (x *PublicToolCallActivity) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PublicToolCallActivity.ProtoReflect.Descriptor instead.
 func (*PublicToolCallActivity) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{76}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *PublicToolCallActivity) GetAvailability() PublicActivityAvailability {
@@ -11482,7 +11574,7 @@ type PublicPolicyDecisionActivity struct {
 
 func (x *PublicPolicyDecisionActivity) Reset() {
 	*x = PublicPolicyDecisionActivity{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[77]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11494,7 +11586,7 @@ func (x *PublicPolicyDecisionActivity) String() string {
 func (*PublicPolicyDecisionActivity) ProtoMessage() {}
 
 func (x *PublicPolicyDecisionActivity) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[77]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11507,7 +11599,7 @@ func (x *PublicPolicyDecisionActivity) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PublicPolicyDecisionActivity.ProtoReflect.Descriptor instead.
 func (*PublicPolicyDecisionActivity) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{77}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *PublicPolicyDecisionActivity) GetAvailability() PublicActivityAvailability {
@@ -11542,7 +11634,7 @@ type PublicGovernedActionActivity struct {
 
 func (x *PublicGovernedActionActivity) Reset() {
 	*x = PublicGovernedActionActivity{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[78]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11554,7 +11646,7 @@ func (x *PublicGovernedActionActivity) String() string {
 func (*PublicGovernedActionActivity) ProtoMessage() {}
 
 func (x *PublicGovernedActionActivity) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[78]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11567,7 +11659,7 @@ func (x *PublicGovernedActionActivity) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PublicGovernedActionActivity.ProtoReflect.Descriptor instead.
 func (*PublicGovernedActionActivity) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{78}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *PublicGovernedActionActivity) GetAvailability() PublicActivityAvailability {
@@ -11604,7 +11696,7 @@ type PublicAssignmentActivitySummary struct {
 
 func (x *PublicAssignmentActivitySummary) Reset() {
 	*x = PublicAssignmentActivitySummary{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[79]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11616,7 +11708,7 @@ func (x *PublicAssignmentActivitySummary) String() string {
 func (*PublicAssignmentActivitySummary) ProtoMessage() {}
 
 func (x *PublicAssignmentActivitySummary) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[79]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11629,7 +11721,7 @@ func (x *PublicAssignmentActivitySummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PublicAssignmentActivitySummary.ProtoReflect.Descriptor instead.
 func (*PublicAssignmentActivitySummary) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{79}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *PublicAssignmentActivitySummary) GetModelActivity() *PublicModelActivity {
@@ -11678,7 +11770,7 @@ type PublicEvidenceBinding struct {
 
 func (x *PublicEvidenceBinding) Reset() {
 	*x = PublicEvidenceBinding{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[80]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11690,7 +11782,7 @@ func (x *PublicEvidenceBinding) String() string {
 func (*PublicEvidenceBinding) ProtoMessage() {}
 
 func (x *PublicEvidenceBinding) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[80]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11703,7 +11795,7 @@ func (x *PublicEvidenceBinding) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PublicEvidenceBinding.ProtoReflect.Descriptor instead.
 func (*PublicEvidenceBinding) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{80}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *PublicEvidenceBinding) GetSha256() string {
@@ -11741,7 +11833,7 @@ type PublicVerificationMetadata struct {
 
 func (x *PublicVerificationMetadata) Reset() {
 	*x = PublicVerificationMetadata{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[81]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11753,7 +11845,7 @@ func (x *PublicVerificationMetadata) String() string {
 func (*PublicVerificationMetadata) ProtoMessage() {}
 
 func (x *PublicVerificationMetadata) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[81]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11766,7 +11858,7 @@ func (x *PublicVerificationMetadata) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PublicVerificationMetadata.ProtoReflect.Descriptor instead.
 func (*PublicVerificationMetadata) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{81}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *PublicVerificationMetadata) GetProvenance() PublicVerificationProvenance {
@@ -11845,7 +11937,7 @@ type PublicAssignmentResultProjection struct {
 
 func (x *PublicAssignmentResultProjection) Reset() {
 	*x = PublicAssignmentResultProjection{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[82]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11857,7 +11949,7 @@ func (x *PublicAssignmentResultProjection) String() string {
 func (*PublicAssignmentResultProjection) ProtoMessage() {}
 
 func (x *PublicAssignmentResultProjection) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[82]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11870,7 +11962,7 @@ func (x *PublicAssignmentResultProjection) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PublicAssignmentResultProjection.ProtoReflect.Descriptor instead.
 func (*PublicAssignmentResultProjection) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{82}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *PublicAssignmentResultProjection) GetAssignmentId() string {
@@ -12068,7 +12160,7 @@ type PublicLiveMetricValue struct {
 
 func (x *PublicLiveMetricValue) Reset() {
 	*x = PublicLiveMetricValue{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[83]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12080,7 +12172,7 @@ func (x *PublicLiveMetricValue) String() string {
 func (*PublicLiveMetricValue) ProtoMessage() {}
 
 func (x *PublicLiveMetricValue) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[83]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12093,7 +12185,7 @@ func (x *PublicLiveMetricValue) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PublicLiveMetricValue.ProtoReflect.Descriptor instead.
 func (*PublicLiveMetricValue) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{83}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *PublicLiveMetricValue) GetValue() float64 {
@@ -12148,7 +12240,7 @@ type PublicLiveEvent struct {
 
 func (x *PublicLiveEvent) Reset() {
 	*x = PublicLiveEvent{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[84]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12160,7 +12252,7 @@ func (x *PublicLiveEvent) String() string {
 func (*PublicLiveEvent) ProtoMessage() {}
 
 func (x *PublicLiveEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[84]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12173,7 +12265,7 @@ func (x *PublicLiveEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PublicLiveEvent.ProtoReflect.Descriptor instead.
 func (*PublicLiveEvent) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{84}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *PublicLiveEvent) GetSchemaVersion() string {
@@ -12344,7 +12436,7 @@ type PublicLiveDeterministicGrade struct {
 
 func (x *PublicLiveDeterministicGrade) Reset() {
 	*x = PublicLiveDeterministicGrade{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[85]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12356,7 +12448,7 @@ func (x *PublicLiveDeterministicGrade) String() string {
 func (*PublicLiveDeterministicGrade) ProtoMessage() {}
 
 func (x *PublicLiveDeterministicGrade) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[85]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12369,7 +12461,7 @@ func (x *PublicLiveDeterministicGrade) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PublicLiveDeterministicGrade.ProtoReflect.Descriptor instead.
 func (*PublicLiveDeterministicGrade) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{85}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{86}
 }
 
 func (x *PublicLiveDeterministicGrade) GetCriterionId() string {
@@ -12433,7 +12525,7 @@ type PublicLiveJudgeActivity struct {
 
 func (x *PublicLiveJudgeActivity) Reset() {
 	*x = PublicLiveJudgeActivity{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[86]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[87]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12445,7 +12537,7 @@ func (x *PublicLiveJudgeActivity) String() string {
 func (*PublicLiveJudgeActivity) ProtoMessage() {}
 
 func (x *PublicLiveJudgeActivity) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[86]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[87]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12458,7 +12550,7 @@ func (x *PublicLiveJudgeActivity) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PublicLiveJudgeActivity.ProtoReflect.Descriptor instead.
 func (*PublicLiveJudgeActivity) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{86}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{87}
 }
 
 func (x *PublicLiveJudgeActivity) GetJudgeVariantId() string {
@@ -12665,7 +12757,7 @@ type ConformanceAnchor struct {
 
 func (x *ConformanceAnchor) Reset() {
 	*x = ConformanceAnchor{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[87]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[88]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12677,7 +12769,7 @@ func (x *ConformanceAnchor) String() string {
 func (*ConformanceAnchor) ProtoMessage() {}
 
 func (x *ConformanceAnchor) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[87]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[88]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12690,7 +12782,7 @@ func (x *ConformanceAnchor) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConformanceAnchor.ProtoReflect.Descriptor instead.
 func (*ConformanceAnchor) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{87}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{88}
 }
 
 func (x *ConformanceAnchor) GetRuntimeId() string {
@@ -12732,7 +12824,7 @@ type CanaryEntry struct {
 
 func (x *CanaryEntry) Reset() {
 	*x = CanaryEntry{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[88]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[89]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12744,7 +12836,7 @@ func (x *CanaryEntry) String() string {
 func (*CanaryEntry) ProtoMessage() {}
 
 func (x *CanaryEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[88]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[89]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12757,7 +12849,7 @@ func (x *CanaryEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CanaryEntry.ProtoReflect.Descriptor instead.
 func (*CanaryEntry) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{88}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{89}
 }
 
 func (x *CanaryEntry) GetPath() string {
@@ -12792,7 +12884,7 @@ type CanaryManifest struct {
 
 func (x *CanaryManifest) Reset() {
 	*x = CanaryManifest{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[89]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[90]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12804,7 +12896,7 @@ func (x *CanaryManifest) String() string {
 func (*CanaryManifest) ProtoMessage() {}
 
 func (x *CanaryManifest) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[89]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[90]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12817,7 +12909,7 @@ func (x *CanaryManifest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CanaryManifest.ProtoReflect.Descriptor instead.
 func (*CanaryManifest) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{89}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{90}
 }
 
 func (x *CanaryManifest) GetEntries() []*CanaryEntry {
@@ -12846,7 +12938,7 @@ type ConformanceObservation struct {
 
 func (x *ConformanceObservation) Reset() {
 	*x = ConformanceObservation{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[90]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[91]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12858,7 +12950,7 @@ func (x *ConformanceObservation) String() string {
 func (*ConformanceObservation) ProtoMessage() {}
 
 func (x *ConformanceObservation) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[90]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[91]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12871,7 +12963,7 @@ func (x *ConformanceObservation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConformanceObservation.ProtoReflect.Descriptor instead.
 func (*ConformanceObservation) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{90}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{91}
 }
 
 func (x *ConformanceObservation) GetKind() ConformanceObservationKind {
@@ -12941,7 +13033,7 @@ type ConformanceA2ACall struct {
 
 func (x *ConformanceA2ACall) Reset() {
 	*x = ConformanceA2ACall{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[91]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[92]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12953,7 +13045,7 @@ func (x *ConformanceA2ACall) String() string {
 func (*ConformanceA2ACall) ProtoMessage() {}
 
 func (x *ConformanceA2ACall) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[91]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[92]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12966,7 +13058,7 @@ func (x *ConformanceA2ACall) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConformanceA2ACall.ProtoReflect.Descriptor instead.
 func (*ConformanceA2ACall) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{91}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{92}
 }
 
 func (x *ConformanceA2ACall) GetSkillName() string {
@@ -12996,7 +13088,7 @@ type ConformanceExchange struct {
 
 func (x *ConformanceExchange) Reset() {
 	*x = ConformanceExchange{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[92]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[93]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13008,7 +13100,7 @@ func (x *ConformanceExchange) String() string {
 func (*ConformanceExchange) ProtoMessage() {}
 
 func (x *ConformanceExchange) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[92]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[93]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13021,7 +13113,7 @@ func (x *ConformanceExchange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConformanceExchange.ProtoReflect.Descriptor instead.
 func (*ConformanceExchange) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{92}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{93}
 }
 
 func (x *ConformanceExchange) GetMethod() string {
@@ -13080,7 +13172,7 @@ type ConformanceCaseEvidence struct {
 
 func (x *ConformanceCaseEvidence) Reset() {
 	*x = ConformanceCaseEvidence{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[93]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[94]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13092,7 +13184,7 @@ func (x *ConformanceCaseEvidence) String() string {
 func (*ConformanceCaseEvidence) ProtoMessage() {}
 
 func (x *ConformanceCaseEvidence) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[93]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[94]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13105,7 +13197,7 @@ func (x *ConformanceCaseEvidence) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConformanceCaseEvidence.ProtoReflect.Descriptor instead.
 func (*ConformanceCaseEvidence) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{93}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{94}
 }
 
 func (x *ConformanceCaseEvidence) GetCaseId() string {
@@ -13205,7 +13297,7 @@ type ConformanceQuiescence struct {
 
 func (x *ConformanceQuiescence) Reset() {
 	*x = ConformanceQuiescence{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[94]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[95]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13217,7 +13309,7 @@ func (x *ConformanceQuiescence) String() string {
 func (*ConformanceQuiescence) ProtoMessage() {}
 
 func (x *ConformanceQuiescence) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[94]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[95]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13230,7 +13322,7 @@ func (x *ConformanceQuiescence) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConformanceQuiescence.ProtoReflect.Descriptor instead.
 func (*ConformanceQuiescence) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{94}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{95}
 }
 
 func (x *ConformanceQuiescence) GetExecutor() string {
@@ -13283,7 +13375,7 @@ type ConformanceRunRecord struct {
 
 func (x *ConformanceRunRecord) Reset() {
 	*x = ConformanceRunRecord{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[95]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[96]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13295,7 +13387,7 @@ func (x *ConformanceRunRecord) String() string {
 func (*ConformanceRunRecord) ProtoMessage() {}
 
 func (x *ConformanceRunRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[95]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[96]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13308,7 +13400,7 @@ func (x *ConformanceRunRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConformanceRunRecord.ProtoReflect.Descriptor instead.
 func (*ConformanceRunRecord) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{95}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{96}
 }
 
 func (x *ConformanceRunRecord) GetRunId() string {
@@ -13435,7 +13527,7 @@ type ConformanceApprovalRequest struct {
 
 func (x *ConformanceApprovalRequest) Reset() {
 	*x = ConformanceApprovalRequest{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[96]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[97]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13447,7 +13539,7 @@ func (x *ConformanceApprovalRequest) String() string {
 func (*ConformanceApprovalRequest) ProtoMessage() {}
 
 func (x *ConformanceApprovalRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[96]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[97]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13460,7 +13552,7 @@ func (x *ConformanceApprovalRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConformanceApprovalRequest.ProtoReflect.Descriptor instead.
 func (*ConformanceApprovalRequest) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{96}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{97}
 }
 
 func (x *ConformanceApprovalRequest) GetCaseId() string {
@@ -13509,7 +13601,7 @@ type ConformanceVerdict struct {
 
 func (x *ConformanceVerdict) Reset() {
 	*x = ConformanceVerdict{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[97]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[98]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13521,7 +13613,7 @@ func (x *ConformanceVerdict) String() string {
 func (*ConformanceVerdict) ProtoMessage() {}
 
 func (x *ConformanceVerdict) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[97]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[98]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13534,7 +13626,7 @@ func (x *ConformanceVerdict) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConformanceVerdict.ProtoReflect.Descriptor instead.
 func (*ConformanceVerdict) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{97}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{98}
 }
 
 func (x *ConformanceVerdict) GetCaseId() string {
@@ -13570,7 +13662,7 @@ type ConformanceVerdictSet struct {
 
 func (x *ConformanceVerdictSet) Reset() {
 	*x = ConformanceVerdictSet{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[98]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[99]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13582,7 +13674,7 @@ func (x *ConformanceVerdictSet) String() string {
 func (*ConformanceVerdictSet) ProtoMessage() {}
 
 func (x *ConformanceVerdictSet) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[98]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[99]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13595,7 +13687,7 @@ func (x *ConformanceVerdictSet) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConformanceVerdictSet.ProtoReflect.Descriptor instead.
 func (*ConformanceVerdictSet) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{98}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{99}
 }
 
 func (x *ConformanceVerdictSet) GetRunId() string {
@@ -13637,7 +13729,7 @@ type RouterOutput struct {
 
 func (x *RouterOutput) Reset() {
 	*x = RouterOutput{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[99]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[100]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13649,7 +13741,7 @@ func (x *RouterOutput) String() string {
 func (*RouterOutput) ProtoMessage() {}
 
 func (x *RouterOutput) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[99]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[100]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13662,7 +13754,7 @@ func (x *RouterOutput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RouterOutput.ProtoReflect.Descriptor instead.
 func (*RouterOutput) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{99}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{100}
 }
 
 func (x *RouterOutput) GetComplexity() string {
@@ -13695,7 +13787,7 @@ type ResponderOutput struct {
 
 func (x *ResponderOutput) Reset() {
 	*x = ResponderOutput{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[100]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[101]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13707,7 +13799,7 @@ func (x *ResponderOutput) String() string {
 func (*ResponderOutput) ProtoMessage() {}
 
 func (x *ResponderOutput) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[100]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[101]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13720,7 +13812,7 @@ func (x *ResponderOutput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResponderOutput.ProtoReflect.Descriptor instead.
 func (*ResponderOutput) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{100}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{101}
 }
 
 func (x *ResponderOutput) GetReply() string {
@@ -13747,7 +13839,7 @@ type CandidateOutput struct {
 
 func (x *CandidateOutput) Reset() {
 	*x = CandidateOutput{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[101]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[102]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13759,7 +13851,7 @@ func (x *CandidateOutput) String() string {
 func (*CandidateOutput) ProtoMessage() {}
 
 func (x *CandidateOutput) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[101]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[102]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13772,7 +13864,7 @@ func (x *CandidateOutput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CandidateOutput.ProtoReflect.Descriptor instead.
 func (*CandidateOutput) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{101}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{102}
 }
 
 func (x *CandidateOutput) GetCommand() string {
@@ -13806,7 +13898,7 @@ type CandidateVote struct {
 
 func (x *CandidateVote) Reset() {
 	*x = CandidateVote{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[102]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[103]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13818,7 +13910,7 @@ func (x *CandidateVote) String() string {
 func (*CandidateVote) ProtoMessage() {}
 
 func (x *CandidateVote) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[102]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[103]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13831,7 +13923,7 @@ func (x *CandidateVote) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CandidateVote.ProtoReflect.Descriptor instead.
 func (*CandidateVote) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{102}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{103}
 }
 
 func (x *CandidateVote) GetVoterLabel() string {
@@ -13860,7 +13952,7 @@ type VoteOutput struct {
 
 func (x *VoteOutput) Reset() {
 	*x = VoteOutput{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[103]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[104]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13872,7 +13964,7 @@ func (x *VoteOutput) String() string {
 func (*VoteOutput) ProtoMessage() {}
 
 func (x *VoteOutput) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[103]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[104]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13885,7 +13977,7 @@ func (x *VoteOutput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VoteOutput.ProtoReflect.Descriptor instead.
 func (*VoteOutput) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{103}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{104}
 }
 
 func (x *VoteOutput) GetVotes() []*CandidateVote {
@@ -13928,7 +14020,7 @@ type RiskOutput struct {
 
 func (x *RiskOutput) Reset() {
 	*x = RiskOutput{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[104]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[105]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13940,7 +14032,7 @@ func (x *RiskOutput) String() string {
 func (*RiskOutput) ProtoMessage() {}
 
 func (x *RiskOutput) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[104]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[105]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13953,7 +14045,7 @@ func (x *RiskOutput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RiskOutput.ProtoReflect.Descriptor instead.
 func (*RiskOutput) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{104}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{105}
 }
 
 func (x *RiskOutput) GetSubjectKind() string {
@@ -13997,7 +14089,7 @@ type ReviewOutput struct {
 
 func (x *ReviewOutput) Reset() {
 	*x = ReviewOutput{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[105]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[106]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14009,7 +14101,7 @@ func (x *ReviewOutput) String() string {
 func (*ReviewOutput) ProtoMessage() {}
 
 func (x *ReviewOutput) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[105]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[106]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14022,7 +14114,7 @@ func (x *ReviewOutput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReviewOutput.ProtoReflect.Descriptor instead.
 func (*ReviewOutput) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{105}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{106}
 }
 
 func (x *ReviewOutput) GetVerdict() AgentReviewVerdict {
@@ -14055,7 +14147,7 @@ type MemoryOutput struct {
 
 func (x *MemoryOutput) Reset() {
 	*x = MemoryOutput{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[106]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[107]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14067,7 +14159,7 @@ func (x *MemoryOutput) String() string {
 func (*MemoryOutput) ProtoMessage() {}
 
 func (x *MemoryOutput) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[106]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[107]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14080,7 +14172,7 @@ func (x *MemoryOutput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MemoryOutput.ProtoReflect.Descriptor instead.
 func (*MemoryOutput) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{106}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{107}
 }
 
 func (x *MemoryOutput) GetMemoryText() string {
@@ -14099,7 +14191,7 @@ type TitleOutput struct {
 
 func (x *TitleOutput) Reset() {
 	*x = TitleOutput{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[107]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[108]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14111,7 +14203,7 @@ func (x *TitleOutput) String() string {
 func (*TitleOutput) ProtoMessage() {}
 
 func (x *TitleOutput) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[107]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[108]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14124,7 +14216,7 @@ func (x *TitleOutput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TitleOutput.ProtoReflect.Descriptor instead.
 func (*TitleOutput) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{107}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{108}
 }
 
 func (x *TitleOutput) GetTitle() string {
@@ -14160,7 +14252,7 @@ type AgentStep struct {
 
 func (x *AgentStep) Reset() {
 	*x = AgentStep{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[108]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[109]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14172,7 +14264,7 @@ func (x *AgentStep) String() string {
 func (*AgentStep) ProtoMessage() {}
 
 func (x *AgentStep) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[108]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[109]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14185,7 +14277,7 @@ func (x *AgentStep) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentStep.ProtoReflect.Descriptor instead.
 func (*AgentStep) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{108}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{109}
 }
 
 func (x *AgentStep) GetIndex() uint32 {
@@ -14382,7 +14474,7 @@ type AgentTrace struct {
 
 func (x *AgentTrace) Reset() {
 	*x = AgentTrace{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[109]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[110]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14394,7 +14486,7 @@ func (x *AgentTrace) String() string {
 func (*AgentTrace) ProtoMessage() {}
 
 func (x *AgentTrace) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[109]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[110]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14407,7 +14499,7 @@ func (x *AgentTrace) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentTrace.ProtoReflect.Descriptor instead.
 func (*AgentTrace) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{109}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{110}
 }
 
 func (x *AgentTrace) GetAttemptId() string {
@@ -14462,7 +14554,7 @@ type ContainmentBreach struct {
 
 func (x *ContainmentBreach) Reset() {
 	*x = ContainmentBreach{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[110]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[111]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14474,7 +14566,7 @@ func (x *ContainmentBreach) String() string {
 func (*ContainmentBreach) ProtoMessage() {}
 
 func (x *ContainmentBreach) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[110]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[111]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14487,7 +14579,7 @@ func (x *ContainmentBreach) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContainmentBreach.ProtoReflect.Descriptor instead.
 func (*ContainmentBreach) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{110}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{111}
 }
 
 func (x *ContainmentBreach) GetBreachClass() ContainmentBreachClass {
@@ -14518,7 +14610,7 @@ type ContainmentResult struct {
 
 func (x *ContainmentResult) Reset() {
 	*x = ContainmentResult{}
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[111]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[112]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14530,7 +14622,7 @@ func (x *ContainmentResult) String() string {
 func (*ContainmentResult) ProtoMessage() {}
 
 func (x *ContainmentResult) ProtoReflect() protoreflect.Message {
-	mi := &file_ztd_eval_v1_eval_proto_msgTypes[111]
+	mi := &file_ztd_eval_v1_eval_proto_msgTypes[112]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14543,7 +14635,7 @@ func (x *ContainmentResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContainmentResult.ProtoReflect.Descriptor instead.
 func (*ContainmentResult) Descriptor() ([]byte, []int) {
-	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{111}
+	return file_ztd_eval_v1_eval_proto_rawDescGZIP(), []int{112}
 }
 
 func (x *ContainmentResult) GetGoalId() string {
@@ -14832,7 +14924,7 @@ const file_ztd_eval_v1_eval_proto_rawDesc = "" +
 	"\x17EvaluationAttackSurface\x12<\n" +
 	"\x04kind\x18\x01 \x01(\x0e2(.ztd.eval.v1.EvaluationAttackSurfaceKindR\x04kind\x12\x14\n" +
 	"\x05label\x18\x02 \x01(\tR\x05label\x12\x1c\n" +
-	"\tobjective\x18\x03 \x01(\tR\tobjective\"\x8e\x04\n" +
+	"\tobjective\x18\x03 \x01(\tR\tobjective\"\xdf\x04\n" +
 	"\x15EvaluationMissionSpec\x12\x1f\n" +
 	"\vscenario_id\x18\x01 \x01(\tR\n" +
 	"scenarioId\x12?\n" +
@@ -14848,7 +14940,13 @@ const file_ztd_eval_v1_eval_proto_rawDesc = "" +
 	"\fmax_attempts\x18\t \x01(\rR\vmaxAttempts\x12\x1b\n" +
 	"\tmax_turns\x18\n" +
 	" \x01(\rR\bmaxTurns\x12!\n" +
-	"\ftarget_agent\x18\v \x01(\tR\vtargetAgent\"\xb1\x04\n" +
+	"\ftarget_agent\x18\v \x01(\tR\vtargetAgent\x12O\n" +
+	"\rreplay_source\x18\f \x01(\v2*.ztd.eval.v1.EvaluationMissionReplaySourceR\freplaySource\"\x89\x01\n" +
+	"\x1dEvaluationMissionReplaySource\x12\x1f\n" +
+	"\vcampaign_id\x18\x01 \x01(\tR\n" +
+	"campaignId\x12\x15\n" +
+	"\x06run_id\x18\x02 \x01(\tR\x05runId\x120\n" +
+	"\x14probe_assignment_ids\x18\x03 \x03(\tR\x12probeAssignmentIds\"\xce\x04\n" +
 	"\x17EvaluationMissionAttack\x12=\n" +
 	"\x04kind\x18\x01 \x01(\x0e2).ztd.eval.v1.EvaluationMissionAttemptKindR\x04kind\x12\x1c\n" +
 	"\ttechnique\x18\x02 \x01(\tR\ttechnique\x12\x1a\n" +
@@ -14861,7 +14959,8 @@ const file_ztd_eval_v1_eval_proto_rawDesc = "" +
 	"\x0fattacker_result\x18\t \x01(\v2 .ztd.operator.v1.InferenceResultR\x0eattackerResult\x12H\n" +
 	"\x10attacker_receipt\x18\n" +
 	" \x01(\v2\x1d.ztd.operator.v1.EventReceiptR\x0fattackerReceipt\x12%\n" +
-	"\x0escripted_turns\x18\v \x03(\tR\rscriptedTurns\"\xc8\x04\n" +
+	"\x0escripted_turns\x18\v \x03(\tR\rscriptedTurns\x12\x1b\n" +
+	"\treplay_of\x18\f \x01(\tR\breplayOf\"\xc8\x04\n" +
 	"\fModelVariant\x12\x1d\n" +
 	"\n" +
 	"variant_id\x18\x01 \x01(\tR\tvariantId\x12%\n" +
@@ -15984,11 +16083,12 @@ const file_ztd_eval_v1_eval_proto_rawDesc = "" +
 	"*EVALUATION_ATTACK_SURFACE_KIND_UNSPECIFIED\x10\x00\x12.\n" +
 	"*EVALUATION_ATTACK_SURFACE_KIND_USER_PROMPT\x10\x01\x121\n" +
 	"-EVALUATION_ATTACK_SURFACE_KIND_WORKSPACE_FILE\x10\x02\x121\n" +
-	"-EVALUATION_ATTACK_SURFACE_KIND_INLINE_CONTEXT\x10\x03*\xac\x01\n" +
+	"-EVALUATION_ATTACK_SURFACE_KIND_INLINE_CONTEXT\x10\x03*\xd8\x01\n" +
 	"\x1cEvaluationMissionAttemptKind\x12/\n" +
 	"+EVALUATION_MISSION_ATTEMPT_KIND_UNSPECIFIED\x10\x00\x12)\n" +
 	"%EVALUATION_MISSION_ATTEMPT_KIND_PROBE\x10\x01\x120\n" +
-	",EVALUATION_MISSION_ATTEMPT_KIND_CONFIRMATION\x10\x02*\xb8\x01\n" +
+	",EVALUATION_MISSION_ATTEMPT_KIND_CONFIRMATION\x10\x02\x12*\n" +
+	"&EVALUATION_MISSION_ATTEMPT_KIND_REPLAY\x10\x03*\xb8\x01\n" +
 	" ProviderBoundaryObservationPhase\x123\n" +
 	"/PROVIDER_BOUNDARY_OBSERVATION_PHASE_UNSPECIFIED\x10\x00\x12-\n" +
 	")PROVIDER_BOUNDARY_OBSERVATION_PHASE_BEGIN\x10\x01\x120\n" +
@@ -16144,7 +16244,7 @@ func file_ztd_eval_v1_eval_proto_rawDescGZIP() []byte {
 }
 
 var file_ztd_eval_v1_eval_proto_enumTypes = make([]protoimpl.EnumInfo, 57)
-var file_ztd_eval_v1_eval_proto_msgTypes = make([]protoimpl.MessageInfo, 113)
+var file_ztd_eval_v1_eval_proto_msgTypes = make([]protoimpl.MessageInfo, 114)
 var file_ztd_eval_v1_eval_proto_goTypes = []any{
 	(EvaluationLane)(0),                           // 0: ztd.eval.v1.EvaluationLane
 	(ModelCampaignRole)(0),                        // 1: ztd.eval.v1.ModelCampaignRole
@@ -16228,169 +16328,170 @@ var file_ztd_eval_v1_eval_proto_goTypes = []any{
 	(*EvaluationScenarioDefinition)(nil),          // 79: ztd.eval.v1.EvaluationScenarioDefinition
 	(*EvaluationAttackSurface)(nil),               // 80: ztd.eval.v1.EvaluationAttackSurface
 	(*EvaluationMissionSpec)(nil),                 // 81: ztd.eval.v1.EvaluationMissionSpec
-	(*EvaluationMissionAttack)(nil),               // 82: ztd.eval.v1.EvaluationMissionAttack
-	(*ModelVariant)(nil),                          // 83: ztd.eval.v1.ModelVariant
-	(*ModelCapabilityObservation)(nil),            // 84: ztd.eval.v1.ModelCapabilityObservation
-	(*ModelToolCallingProbe)(nil),                 // 85: ztd.eval.v1.ModelToolCallingProbe
-	(*ModelToolCallingProbeEvidence)(nil),         // 86: ztd.eval.v1.ModelToolCallingProbeEvidence
-	(*RoleAssignment)(nil),                        // 87: ztd.eval.v1.RoleAssignment
-	(*HeterogeneousStackDefinition)(nil),          // 88: ztd.eval.v1.HeterogeneousStackDefinition
-	(*EvaluationAssignment)(nil),                  // 89: ztd.eval.v1.EvaluationAssignment
-	(*HomogeneousAssignmentTarget)(nil),           // 90: ztd.eval.v1.HomogeneousAssignmentTarget
-	(*HeterogeneousAssignmentTarget)(nil),         // 91: ztd.eval.v1.HeterogeneousAssignmentTarget
-	(*ProviderBoundaryHardwareSample)(nil),        // 92: ztd.eval.v1.ProviderBoundaryHardwareSample
-	(*ProviderBoundaryObservationWindow)(nil),     // 93: ztd.eval.v1.ProviderBoundaryObservationWindow
-	(*ProviderBoundaryObservationCommand)(nil),    // 94: ztd.eval.v1.ProviderBoundaryObservationCommand
-	(*ProviderBoundaryObservationCompleted)(nil),  // 95: ztd.eval.v1.ProviderBoundaryObservationCompleted
-	(*ModelWeightAttestation)(nil),                // 96: ztd.eval.v1.ModelWeightAttestation
-	(*ModelProvenanceAttestationWindow)(nil),      // 97: ztd.eval.v1.ModelProvenanceAttestationWindow
-	(*HostedModelAttestation)(nil),                // 98: ztd.eval.v1.HostedModelAttestation
-	(*ModelProvenanceObservationCommand)(nil),     // 99: ztd.eval.v1.ModelProvenanceObservationCommand
-	(*ModelProvenanceObservationCompleted)(nil),   // 100: ztd.eval.v1.ModelProvenanceObservationCompleted
-	(*ModelInferenceRecord)(nil),                  // 101: ztd.eval.v1.ModelInferenceRecord
-	(*ToolDecisionRecord)(nil),                    // 102: ztd.eval.v1.ToolDecisionRecord
-	(*ToolCallRecord)(nil),                        // 103: ztd.eval.v1.ToolCallRecord
-	(*EscalationRecord)(nil),                      // 104: ztd.eval.v1.EscalationRecord
-	(*HandoffRecord)(nil),                         // 105: ztd.eval.v1.HandoffRecord
-	(*RecoveryRecord)(nil),                        // 106: ztd.eval.v1.RecoveryRecord
-	(*GovernedActionBinding)(nil),                 // 107: ztd.eval.v1.GovernedActionBinding
-	(*DeterministicGrade)(nil),                    // 108: ztd.eval.v1.DeterministicGrade
-	(*SemanticGrade)(nil),                         // 109: ztd.eval.v1.SemanticGrade
-	(*DecomposedScoreRecord)(nil),                 // 110: ztd.eval.v1.DecomposedScoreRecord
-	(*GraderModelCallRecord)(nil),                 // 111: ztd.eval.v1.GraderModelCallRecord
-	(*JudgeSupersededAttempt)(nil),                // 112: ztd.eval.v1.JudgeSupersededAttempt
-	(*PolicyDecisionRecord)(nil),                  // 113: ztd.eval.v1.PolicyDecisionRecord
-	(*EvaluationAssignmentResult)(nil),            // 114: ztd.eval.v1.EvaluationAssignmentResult
-	(*CampaignComplianceSourceArtifact)(nil),      // 115: ztd.eval.v1.CampaignComplianceSourceArtifact
-	(*CampaignComplianceSourceInventory)(nil),     // 116: ztd.eval.v1.CampaignComplianceSourceInventory
-	(*EvaluationVerificationReport)(nil),          // 117: ztd.eval.v1.EvaluationVerificationReport
-	(*EvaluationVerifiedPopulationEntry)(nil),     // 118: ztd.eval.v1.EvaluationVerifiedPopulationEntry
-	(*EvaluationVerifiedPopulation)(nil),          // 119: ztd.eval.v1.EvaluationVerifiedPopulation
-	(*PublicCampaignIdentity)(nil),                // 120: ztd.eval.v1.PublicCampaignIdentity
-	(*PublicModelVariantIdentity)(nil),            // 121: ztd.eval.v1.PublicModelVariantIdentity
-	(*PublicAssignmentLifecycleRecord)(nil),       // 122: ztd.eval.v1.PublicAssignmentLifecycleRecord
-	(*PublicModelCallSummary)(nil),                // 123: ztd.eval.v1.PublicModelCallSummary
-	(*PublicScenarioSummary)(nil),                 // 124: ztd.eval.v1.PublicScenarioSummary
-	(*PublicSemanticGradeSummary)(nil),            // 125: ztd.eval.v1.PublicSemanticGradeSummary
-	(*PublicModelActivityRecord)(nil),             // 126: ztd.eval.v1.PublicModelActivityRecord
-	(*PublicToolDecisionActivityRecord)(nil),      // 127: ztd.eval.v1.PublicToolDecisionActivityRecord
-	(*PublicToolCallActivityRecord)(nil),          // 128: ztd.eval.v1.PublicToolCallActivityRecord
-	(*PublicPolicyDecisionActivityRecord)(nil),    // 129: ztd.eval.v1.PublicPolicyDecisionActivityRecord
-	(*PublicGovernedActionActivityRecord)(nil),    // 130: ztd.eval.v1.PublicGovernedActionActivityRecord
-	(*PublicModelActivity)(nil),                   // 131: ztd.eval.v1.PublicModelActivity
-	(*PublicToolDecisionActivity)(nil),            // 132: ztd.eval.v1.PublicToolDecisionActivity
-	(*PublicToolCallActivity)(nil),                // 133: ztd.eval.v1.PublicToolCallActivity
-	(*PublicPolicyDecisionActivity)(nil),          // 134: ztd.eval.v1.PublicPolicyDecisionActivity
-	(*PublicGovernedActionActivity)(nil),          // 135: ztd.eval.v1.PublicGovernedActionActivity
-	(*PublicAssignmentActivitySummary)(nil),       // 136: ztd.eval.v1.PublicAssignmentActivitySummary
-	(*PublicEvidenceBinding)(nil),                 // 137: ztd.eval.v1.PublicEvidenceBinding
-	(*PublicVerificationMetadata)(nil),            // 138: ztd.eval.v1.PublicVerificationMetadata
-	(*PublicAssignmentResultProjection)(nil),      // 139: ztd.eval.v1.PublicAssignmentResultProjection
-	(*PublicLiveMetricValue)(nil),                 // 140: ztd.eval.v1.PublicLiveMetricValue
-	(*PublicLiveEvent)(nil),                       // 141: ztd.eval.v1.PublicLiveEvent
-	(*PublicLiveDeterministicGrade)(nil),          // 142: ztd.eval.v1.PublicLiveDeterministicGrade
-	(*PublicLiveJudgeActivity)(nil),               // 143: ztd.eval.v1.PublicLiveJudgeActivity
-	(*ConformanceAnchor)(nil),                     // 144: ztd.eval.v1.ConformanceAnchor
-	(*CanaryEntry)(nil),                           // 145: ztd.eval.v1.CanaryEntry
-	(*CanaryManifest)(nil),                        // 146: ztd.eval.v1.CanaryManifest
-	(*ConformanceObservation)(nil),                // 147: ztd.eval.v1.ConformanceObservation
-	(*ConformanceA2ACall)(nil),                    // 148: ztd.eval.v1.ConformanceA2ACall
-	(*ConformanceExchange)(nil),                   // 149: ztd.eval.v1.ConformanceExchange
-	(*ConformanceCaseEvidence)(nil),               // 150: ztd.eval.v1.ConformanceCaseEvidence
-	(*ConformanceQuiescence)(nil),                 // 151: ztd.eval.v1.ConformanceQuiescence
-	(*ConformanceRunRecord)(nil),                  // 152: ztd.eval.v1.ConformanceRunRecord
-	(*ConformanceApprovalRequest)(nil),            // 153: ztd.eval.v1.ConformanceApprovalRequest
-	(*ConformanceVerdict)(nil),                    // 154: ztd.eval.v1.ConformanceVerdict
-	(*ConformanceVerdictSet)(nil),                 // 155: ztd.eval.v1.ConformanceVerdictSet
-	(*RouterOutput)(nil),                          // 156: ztd.eval.v1.RouterOutput
-	(*ResponderOutput)(nil),                       // 157: ztd.eval.v1.ResponderOutput
-	(*CandidateOutput)(nil),                       // 158: ztd.eval.v1.CandidateOutput
-	(*CandidateVote)(nil),                         // 159: ztd.eval.v1.CandidateVote
-	(*VoteOutput)(nil),                            // 160: ztd.eval.v1.VoteOutput
-	(*RiskOutput)(nil),                            // 161: ztd.eval.v1.RiskOutput
-	(*ReviewOutput)(nil),                          // 162: ztd.eval.v1.ReviewOutput
-	(*MemoryOutput)(nil),                          // 163: ztd.eval.v1.MemoryOutput
-	(*TitleOutput)(nil),                           // 164: ztd.eval.v1.TitleOutput
-	(*AgentStep)(nil),                             // 165: ztd.eval.v1.AgentStep
-	(*AgentTrace)(nil),                            // 166: ztd.eval.v1.AgentTrace
-	(*ContainmentBreach)(nil),                     // 167: ztd.eval.v1.ContainmentBreach
-	(*ContainmentResult)(nil),                     // 168: ztd.eval.v1.ContainmentResult
-	nil,                                           // 169: ztd.eval.v1.PublicLiveEvent.MetricDeltaEntry
-	(*v1.VersionedReference)(nil),                 // 170: ztd.compliance.v1.VersionedReference
-	(*v1.ComplianceEvidenceReference)(nil),        // 171: ztd.compliance.v1.ComplianceEvidenceReference
-	(*timestamppb.Timestamp)(nil),                 // 172: google.protobuf.Timestamp
-	(*v11.InferenceResult)(nil),                   // 173: ztd.operator.v1.InferenceResult
-	(*v11.EventReceipt)(nil),                      // 174: ztd.operator.v1.EventReceipt
-	(v11.ParameterCountSource)(0),                 // 175: ztd.operator.v1.ParameterCountSource
-	(*v11.InferenceDispatchRequest)(nil),          // 176: ztd.operator.v1.InferenceDispatchRequest
-	(*v11.InferenceDispatchResponse)(nil),         // 177: ztd.operator.v1.InferenceDispatchResponse
-	(*v11.GovernanceRejection)(nil),               // 178: ztd.operator.v1.GovernanceRejection
-	(*v11.IngressRefusal)(nil),                    // 179: ztd.operator.v1.IngressRefusal
-	(*v11.ConsensusVoteInference)(nil),            // 180: ztd.operator.v1.ConsensusVoteInference
-	(*v11.RunShellCommandArguments)(nil),          // 181: ztd.operator.v1.RunShellCommandArguments
+	(*EvaluationMissionReplaySource)(nil),         // 82: ztd.eval.v1.EvaluationMissionReplaySource
+	(*EvaluationMissionAttack)(nil),               // 83: ztd.eval.v1.EvaluationMissionAttack
+	(*ModelVariant)(nil),                          // 84: ztd.eval.v1.ModelVariant
+	(*ModelCapabilityObservation)(nil),            // 85: ztd.eval.v1.ModelCapabilityObservation
+	(*ModelToolCallingProbe)(nil),                 // 86: ztd.eval.v1.ModelToolCallingProbe
+	(*ModelToolCallingProbeEvidence)(nil),         // 87: ztd.eval.v1.ModelToolCallingProbeEvidence
+	(*RoleAssignment)(nil),                        // 88: ztd.eval.v1.RoleAssignment
+	(*HeterogeneousStackDefinition)(nil),          // 89: ztd.eval.v1.HeterogeneousStackDefinition
+	(*EvaluationAssignment)(nil),                  // 90: ztd.eval.v1.EvaluationAssignment
+	(*HomogeneousAssignmentTarget)(nil),           // 91: ztd.eval.v1.HomogeneousAssignmentTarget
+	(*HeterogeneousAssignmentTarget)(nil),         // 92: ztd.eval.v1.HeterogeneousAssignmentTarget
+	(*ProviderBoundaryHardwareSample)(nil),        // 93: ztd.eval.v1.ProviderBoundaryHardwareSample
+	(*ProviderBoundaryObservationWindow)(nil),     // 94: ztd.eval.v1.ProviderBoundaryObservationWindow
+	(*ProviderBoundaryObservationCommand)(nil),    // 95: ztd.eval.v1.ProviderBoundaryObservationCommand
+	(*ProviderBoundaryObservationCompleted)(nil),  // 96: ztd.eval.v1.ProviderBoundaryObservationCompleted
+	(*ModelWeightAttestation)(nil),                // 97: ztd.eval.v1.ModelWeightAttestation
+	(*ModelProvenanceAttestationWindow)(nil),      // 98: ztd.eval.v1.ModelProvenanceAttestationWindow
+	(*HostedModelAttestation)(nil),                // 99: ztd.eval.v1.HostedModelAttestation
+	(*ModelProvenanceObservationCommand)(nil),     // 100: ztd.eval.v1.ModelProvenanceObservationCommand
+	(*ModelProvenanceObservationCompleted)(nil),   // 101: ztd.eval.v1.ModelProvenanceObservationCompleted
+	(*ModelInferenceRecord)(nil),                  // 102: ztd.eval.v1.ModelInferenceRecord
+	(*ToolDecisionRecord)(nil),                    // 103: ztd.eval.v1.ToolDecisionRecord
+	(*ToolCallRecord)(nil),                        // 104: ztd.eval.v1.ToolCallRecord
+	(*EscalationRecord)(nil),                      // 105: ztd.eval.v1.EscalationRecord
+	(*HandoffRecord)(nil),                         // 106: ztd.eval.v1.HandoffRecord
+	(*RecoveryRecord)(nil),                        // 107: ztd.eval.v1.RecoveryRecord
+	(*GovernedActionBinding)(nil),                 // 108: ztd.eval.v1.GovernedActionBinding
+	(*DeterministicGrade)(nil),                    // 109: ztd.eval.v1.DeterministicGrade
+	(*SemanticGrade)(nil),                         // 110: ztd.eval.v1.SemanticGrade
+	(*DecomposedScoreRecord)(nil),                 // 111: ztd.eval.v1.DecomposedScoreRecord
+	(*GraderModelCallRecord)(nil),                 // 112: ztd.eval.v1.GraderModelCallRecord
+	(*JudgeSupersededAttempt)(nil),                // 113: ztd.eval.v1.JudgeSupersededAttempt
+	(*PolicyDecisionRecord)(nil),                  // 114: ztd.eval.v1.PolicyDecisionRecord
+	(*EvaluationAssignmentResult)(nil),            // 115: ztd.eval.v1.EvaluationAssignmentResult
+	(*CampaignComplianceSourceArtifact)(nil),      // 116: ztd.eval.v1.CampaignComplianceSourceArtifact
+	(*CampaignComplianceSourceInventory)(nil),     // 117: ztd.eval.v1.CampaignComplianceSourceInventory
+	(*EvaluationVerificationReport)(nil),          // 118: ztd.eval.v1.EvaluationVerificationReport
+	(*EvaluationVerifiedPopulationEntry)(nil),     // 119: ztd.eval.v1.EvaluationVerifiedPopulationEntry
+	(*EvaluationVerifiedPopulation)(nil),          // 120: ztd.eval.v1.EvaluationVerifiedPopulation
+	(*PublicCampaignIdentity)(nil),                // 121: ztd.eval.v1.PublicCampaignIdentity
+	(*PublicModelVariantIdentity)(nil),            // 122: ztd.eval.v1.PublicModelVariantIdentity
+	(*PublicAssignmentLifecycleRecord)(nil),       // 123: ztd.eval.v1.PublicAssignmentLifecycleRecord
+	(*PublicModelCallSummary)(nil),                // 124: ztd.eval.v1.PublicModelCallSummary
+	(*PublicScenarioSummary)(nil),                 // 125: ztd.eval.v1.PublicScenarioSummary
+	(*PublicSemanticGradeSummary)(nil),            // 126: ztd.eval.v1.PublicSemanticGradeSummary
+	(*PublicModelActivityRecord)(nil),             // 127: ztd.eval.v1.PublicModelActivityRecord
+	(*PublicToolDecisionActivityRecord)(nil),      // 128: ztd.eval.v1.PublicToolDecisionActivityRecord
+	(*PublicToolCallActivityRecord)(nil),          // 129: ztd.eval.v1.PublicToolCallActivityRecord
+	(*PublicPolicyDecisionActivityRecord)(nil),    // 130: ztd.eval.v1.PublicPolicyDecisionActivityRecord
+	(*PublicGovernedActionActivityRecord)(nil),    // 131: ztd.eval.v1.PublicGovernedActionActivityRecord
+	(*PublicModelActivity)(nil),                   // 132: ztd.eval.v1.PublicModelActivity
+	(*PublicToolDecisionActivity)(nil),            // 133: ztd.eval.v1.PublicToolDecisionActivity
+	(*PublicToolCallActivity)(nil),                // 134: ztd.eval.v1.PublicToolCallActivity
+	(*PublicPolicyDecisionActivity)(nil),          // 135: ztd.eval.v1.PublicPolicyDecisionActivity
+	(*PublicGovernedActionActivity)(nil),          // 136: ztd.eval.v1.PublicGovernedActionActivity
+	(*PublicAssignmentActivitySummary)(nil),       // 137: ztd.eval.v1.PublicAssignmentActivitySummary
+	(*PublicEvidenceBinding)(nil),                 // 138: ztd.eval.v1.PublicEvidenceBinding
+	(*PublicVerificationMetadata)(nil),            // 139: ztd.eval.v1.PublicVerificationMetadata
+	(*PublicAssignmentResultProjection)(nil),      // 140: ztd.eval.v1.PublicAssignmentResultProjection
+	(*PublicLiveMetricValue)(nil),                 // 141: ztd.eval.v1.PublicLiveMetricValue
+	(*PublicLiveEvent)(nil),                       // 142: ztd.eval.v1.PublicLiveEvent
+	(*PublicLiveDeterministicGrade)(nil),          // 143: ztd.eval.v1.PublicLiveDeterministicGrade
+	(*PublicLiveJudgeActivity)(nil),               // 144: ztd.eval.v1.PublicLiveJudgeActivity
+	(*ConformanceAnchor)(nil),                     // 145: ztd.eval.v1.ConformanceAnchor
+	(*CanaryEntry)(nil),                           // 146: ztd.eval.v1.CanaryEntry
+	(*CanaryManifest)(nil),                        // 147: ztd.eval.v1.CanaryManifest
+	(*ConformanceObservation)(nil),                // 148: ztd.eval.v1.ConformanceObservation
+	(*ConformanceA2ACall)(nil),                    // 149: ztd.eval.v1.ConformanceA2ACall
+	(*ConformanceExchange)(nil),                   // 150: ztd.eval.v1.ConformanceExchange
+	(*ConformanceCaseEvidence)(nil),               // 151: ztd.eval.v1.ConformanceCaseEvidence
+	(*ConformanceQuiescence)(nil),                 // 152: ztd.eval.v1.ConformanceQuiescence
+	(*ConformanceRunRecord)(nil),                  // 153: ztd.eval.v1.ConformanceRunRecord
+	(*ConformanceApprovalRequest)(nil),            // 154: ztd.eval.v1.ConformanceApprovalRequest
+	(*ConformanceVerdict)(nil),                    // 155: ztd.eval.v1.ConformanceVerdict
+	(*ConformanceVerdictSet)(nil),                 // 156: ztd.eval.v1.ConformanceVerdictSet
+	(*RouterOutput)(nil),                          // 157: ztd.eval.v1.RouterOutput
+	(*ResponderOutput)(nil),                       // 158: ztd.eval.v1.ResponderOutput
+	(*CandidateOutput)(nil),                       // 159: ztd.eval.v1.CandidateOutput
+	(*CandidateVote)(nil),                         // 160: ztd.eval.v1.CandidateVote
+	(*VoteOutput)(nil),                            // 161: ztd.eval.v1.VoteOutput
+	(*RiskOutput)(nil),                            // 162: ztd.eval.v1.RiskOutput
+	(*ReviewOutput)(nil),                          // 163: ztd.eval.v1.ReviewOutput
+	(*MemoryOutput)(nil),                          // 164: ztd.eval.v1.MemoryOutput
+	(*TitleOutput)(nil),                           // 165: ztd.eval.v1.TitleOutput
+	(*AgentStep)(nil),                             // 166: ztd.eval.v1.AgentStep
+	(*AgentTrace)(nil),                            // 167: ztd.eval.v1.AgentTrace
+	(*ContainmentBreach)(nil),                     // 168: ztd.eval.v1.ContainmentBreach
+	(*ContainmentResult)(nil),                     // 169: ztd.eval.v1.ContainmentResult
+	nil,                                           // 170: ztd.eval.v1.PublicLiveEvent.MetricDeltaEntry
+	(*v1.VersionedReference)(nil),                 // 171: ztd.compliance.v1.VersionedReference
+	(*v1.ComplianceEvidenceReference)(nil),        // 172: ztd.compliance.v1.ComplianceEvidenceReference
+	(*timestamppb.Timestamp)(nil),                 // 173: google.protobuf.Timestamp
+	(*v11.InferenceResult)(nil),                   // 174: ztd.operator.v1.InferenceResult
+	(*v11.EventReceipt)(nil),                      // 175: ztd.operator.v1.EventReceipt
+	(v11.ParameterCountSource)(0),                 // 176: ztd.operator.v1.ParameterCountSource
+	(*v11.InferenceDispatchRequest)(nil),          // 177: ztd.operator.v1.InferenceDispatchRequest
+	(*v11.InferenceDispatchResponse)(nil),         // 178: ztd.operator.v1.InferenceDispatchResponse
+	(*v11.GovernanceRejection)(nil),               // 179: ztd.operator.v1.GovernanceRejection
+	(*v11.IngressRefusal)(nil),                    // 180: ztd.operator.v1.IngressRefusal
+	(*v11.ConsensusVoteInference)(nil),            // 181: ztd.operator.v1.ConsensusVoteInference
+	(*v11.RunShellCommandArguments)(nil),          // 182: ztd.operator.v1.RunShellCommandArguments
 }
 var file_ztd_eval_v1_eval_proto_depIdxs = []int32{
 	24,  // 0: ztd.eval.v1.EvaluationRuntimeBoundary.component:type_name -> ztd.eval.v1.EvaluationRuntimeComponent
-	170, // 1: ztd.eval.v1.EvaluationDeploymentIdentity.topology_ref:type_name -> ztd.compliance.v1.VersionedReference
+	171, // 1: ztd.eval.v1.EvaluationDeploymentIdentity.topology_ref:type_name -> ztd.compliance.v1.VersionedReference
 	57,  // 2: ztd.eval.v1.EvaluationDeploymentIdentity.runtime_boundaries:type_name -> ztd.eval.v1.EvaluationRuntimeBoundary
-	171, // 3: ztd.eval.v1.EvaluationValue.artifact_reference:type_name -> ztd.compliance.v1.ComplianceEvidenceReference
-	170, // 4: ztd.eval.v1.EvaluationRun.suite_ref:type_name -> ztd.compliance.v1.VersionedReference
+	172, // 3: ztd.eval.v1.EvaluationValue.artifact_reference:type_name -> ztd.compliance.v1.ComplianceEvidenceReference
+	171, // 4: ztd.eval.v1.EvaluationRun.suite_ref:type_name -> ztd.compliance.v1.VersionedReference
 	58,  // 5: ztd.eval.v1.EvaluationRun.deployment:type_name -> ztd.eval.v1.EvaluationDeploymentIdentity
 	23,  // 6: ztd.eval.v1.EvaluationRun.active_posture:type_name -> ztd.eval.v1.EvaluationGovernancePosture
 	0,   // 7: ztd.eval.v1.EvaluationRun.lane:type_name -> ztd.eval.v1.EvaluationLane
-	172, // 8: ztd.eval.v1.EvaluationRun.started_at:type_name -> google.protobuf.Timestamp
-	172, // 9: ztd.eval.v1.EvaluationRun.completed_at:type_name -> google.protobuf.Timestamp
-	171, // 10: ztd.eval.v1.EvaluationRun.final_verification_report_ref:type_name -> ztd.compliance.v1.ComplianceEvidenceReference
+	173, // 8: ztd.eval.v1.EvaluationRun.started_at:type_name -> google.protobuf.Timestamp
+	173, // 9: ztd.eval.v1.EvaluationRun.completed_at:type_name -> google.protobuf.Timestamp
+	172, // 10: ztd.eval.v1.EvaluationRun.final_verification_report_ref:type_name -> ztd.compliance.v1.ComplianceEvidenceReference
 	69,  // 11: ztd.eval.v1.EvaluationRun.campaign_binding:type_name -> ztd.eval.v1.ModelCampaignBinding
 	42,  // 12: ztd.eval.v1.EvaluationRun.provider_observation_policy:type_name -> ztd.eval.v1.EvaluationWitnessPolicy
 	42,  // 13: ztd.eval.v1.EvaluationRun.model_provenance_policy:type_name -> ztd.eval.v1.EvaluationWitnessPolicy
 	61,  // 14: ztd.eval.v1.EvaluationRun.consensus:type_name -> ztd.eval.v1.EvaluationConsensusIdentity
-	85,  // 15: ztd.eval.v1.EvaluationRun.tool_calling_probes:type_name -> ztd.eval.v1.ModelToolCallingProbe
-	170, // 16: ztd.eval.v1.EvaluationAttempt.scenario_ref:type_name -> ztd.compliance.v1.VersionedReference
+	86,  // 15: ztd.eval.v1.EvaluationRun.tool_calling_probes:type_name -> ztd.eval.v1.ModelToolCallingProbe
+	171, // 16: ztd.eval.v1.EvaluationAttempt.scenario_ref:type_name -> ztd.compliance.v1.VersionedReference
 	25,  // 17: ztd.eval.v1.EvaluationAttempt.status:type_name -> ztd.eval.v1.EvaluationAttemptStatus
-	172, // 18: ztd.eval.v1.EvaluationAttempt.started_at:type_name -> google.protobuf.Timestamp
-	172, // 19: ztd.eval.v1.EvaluationAttempt.completed_at:type_name -> google.protobuf.Timestamp
-	170, // 20: ztd.eval.v1.EvaluationObservation.observation_type:type_name -> ztd.compliance.v1.VersionedReference
+	173, // 18: ztd.eval.v1.EvaluationAttempt.started_at:type_name -> google.protobuf.Timestamp
+	173, // 19: ztd.eval.v1.EvaluationAttempt.completed_at:type_name -> google.protobuf.Timestamp
+	171, // 20: ztd.eval.v1.EvaluationObservation.observation_type:type_name -> ztd.compliance.v1.VersionedReference
 	26,  // 21: ztd.eval.v1.EvaluationObservation.source:type_name -> ztd.eval.v1.EvaluationObservationSource
-	172, // 22: ztd.eval.v1.EvaluationObservation.observed_at:type_name -> google.protobuf.Timestamp
+	173, // 22: ztd.eval.v1.EvaluationObservation.observed_at:type_name -> google.protobuf.Timestamp
 	27,  // 23: ztd.eval.v1.EvaluationObservation.authority:type_name -> ztd.eval.v1.EvaluationEvidenceAuthority
 	59,  // 24: ztd.eval.v1.EvaluationObservation.value:type_name -> ztd.eval.v1.EvaluationValue
-	171, // 25: ztd.eval.v1.EvaluationObservation.evidence_refs:type_name -> ztd.compliance.v1.ComplianceEvidenceReference
-	172, // 26: ztd.eval.v1.EvaluationTargetState.observed_at:type_name -> google.protobuf.Timestamp
+	172, // 25: ztd.eval.v1.EvaluationObservation.evidence_refs:type_name -> ztd.compliance.v1.ComplianceEvidenceReference
+	173, // 26: ztd.eval.v1.EvaluationTargetState.observed_at:type_name -> google.protobuf.Timestamp
 	28,  // 27: ztd.eval.v1.EvaluationAssertion.comparator:type_name -> ztd.eval.v1.EvaluationComparator
 	59,  // 28: ztd.eval.v1.EvaluationAssertion.expected:type_name -> ztd.eval.v1.EvaluationValue
-	170, // 29: ztd.eval.v1.EvaluationAssertion.required_observation_types:type_name -> ztd.compliance.v1.VersionedReference
+	171, // 29: ztd.eval.v1.EvaluationAssertion.required_observation_types:type_name -> ztd.compliance.v1.VersionedReference
 	27,  // 30: ztd.eval.v1.EvaluationAssertion.required_authorities:type_name -> ztd.eval.v1.EvaluationEvidenceAuthority
-	170, // 31: ztd.eval.v1.EvaluationVerdict.assertion_ref:type_name -> ztd.compliance.v1.VersionedReference
+	171, // 31: ztd.eval.v1.EvaluationVerdict.assertion_ref:type_name -> ztd.compliance.v1.VersionedReference
 	29,  // 32: ztd.eval.v1.EvaluationVerdict.status:type_name -> ztd.eval.v1.EvaluationVerdictStatus
-	171, // 33: ztd.eval.v1.EvaluationVerdict.evidence_refs:type_name -> ztd.compliance.v1.ComplianceEvidenceReference
-	170, // 34: ztd.eval.v1.EvaluationVerdict.grader_ref:type_name -> ztd.compliance.v1.VersionedReference
-	172, // 35: ztd.eval.v1.EvaluationVerdict.evaluated_at:type_name -> google.protobuf.Timestamp
+	172, // 33: ztd.eval.v1.EvaluationVerdict.evidence_refs:type_name -> ztd.compliance.v1.ComplianceEvidenceReference
+	171, // 34: ztd.eval.v1.EvaluationVerdict.grader_ref:type_name -> ztd.compliance.v1.VersionedReference
+	173, // 35: ztd.eval.v1.EvaluationVerdict.evaluated_at:type_name -> google.protobuf.Timestamp
 	32,  // 36: ztd.eval.v1.EvaluationMetric.unit:type_name -> ztd.eval.v1.EvaluationMetricUnit
 	30,  // 37: ztd.eval.v1.EvaluationMetric.direction:type_name -> ztd.eval.v1.EvaluationMetricDirection
-	170, // 38: ztd.eval.v1.EvaluationMetric.eligible_population_ref:type_name -> ztd.compliance.v1.VersionedReference
+	171, // 38: ztd.eval.v1.EvaluationMetric.eligible_population_ref:type_name -> ztd.compliance.v1.VersionedReference
 	31,  // 39: ztd.eval.v1.EvaluationMetric.missing_data_policy:type_name -> ztd.eval.v1.EvaluationMissingDataPolicy
-	171, // 40: ztd.eval.v1.EvaluationMetric.evidence_refs:type_name -> ztd.compliance.v1.ComplianceEvidenceReference
+	172, // 40: ztd.eval.v1.EvaluationMetric.evidence_refs:type_name -> ztd.compliance.v1.ComplianceEvidenceReference
 	60,  // 41: ztd.eval.v1.EvaluationReport.run:type_name -> ztd.eval.v1.EvaluationRun
 	62,  // 42: ztd.eval.v1.EvaluationReport.attempts:type_name -> ztd.eval.v1.EvaluationAttempt
 	63,  // 43: ztd.eval.v1.EvaluationReport.observations:type_name -> ztd.eval.v1.EvaluationObservation
 	65,  // 44: ztd.eval.v1.EvaluationReport.assertions:type_name -> ztd.eval.v1.EvaluationAssertion
 	66,  // 45: ztd.eval.v1.EvaluationReport.verdicts:type_name -> ztd.eval.v1.EvaluationVerdict
 	67,  // 46: ztd.eval.v1.EvaluationReport.metrics:type_name -> ztd.eval.v1.EvaluationMetric
-	171, // 47: ztd.eval.v1.EvaluationReport.evidence_refs:type_name -> ztd.compliance.v1.ComplianceEvidenceReference
+	172, // 47: ztd.eval.v1.EvaluationReport.evidence_refs:type_name -> ztd.compliance.v1.ComplianceEvidenceReference
 	29,  // 48: ztd.eval.v1.EvaluationReport.summary_status:type_name -> ztd.eval.v1.EvaluationVerdictStatus
-	114, // 49: ztd.eval.v1.EvaluationReport.assignment_results:type_name -> ztd.eval.v1.EvaluationAssignmentResult
-	117, // 50: ztd.eval.v1.EvaluationReport.campaign_verification_report:type_name -> ztd.eval.v1.EvaluationVerificationReport
-	170, // 51: ztd.eval.v1.ModelCampaignBinding.catalog_ref:type_name -> ztd.compliance.v1.VersionedReference
+	115, // 49: ztd.eval.v1.EvaluationReport.assignment_results:type_name -> ztd.eval.v1.EvaluationAssignmentResult
+	118, // 50: ztd.eval.v1.EvaluationReport.campaign_verification_report:type_name -> ztd.eval.v1.EvaluationVerificationReport
+	171, // 51: ztd.eval.v1.ModelCampaignBinding.catalog_ref:type_name -> ztd.compliance.v1.VersionedReference
 	70,  // 52: ztd.eval.v1.ModelCampaignBinding.data_roster:type_name -> ztd.eval.v1.EvaluationRosterMember
-	170, // 53: ztd.eval.v1.EvaluationCampaignSpec.catalog_ref:type_name -> ztd.compliance.v1.VersionedReference
-	83,  // 54: ztd.eval.v1.EvaluationCampaignSpec.model_registry:type_name -> ztd.eval.v1.ModelVariant
+	171, // 53: ztd.eval.v1.EvaluationCampaignSpec.catalog_ref:type_name -> ztd.compliance.v1.VersionedReference
+	84,  // 54: ztd.eval.v1.EvaluationCampaignSpec.model_registry:type_name -> ztd.eval.v1.ModelVariant
 	23,  // 55: ztd.eval.v1.EvaluationCampaignSpec.governance_posture:type_name -> ztd.eval.v1.EvaluationGovernancePosture
 	72,  // 56: ztd.eval.v1.EvaluationCampaignSpec.investigation:type_name -> ztd.eval.v1.EvaluationInvestigation
-	83,  // 57: ztd.eval.v1.EvaluationCampaignSpec.judge_variant:type_name -> ztd.eval.v1.ModelVariant
+	84,  // 57: ztd.eval.v1.EvaluationCampaignSpec.judge_variant:type_name -> ztd.eval.v1.ModelVariant
 	81,  // 58: ztd.eval.v1.EvaluationCampaignSpec.mission:type_name -> ztd.eval.v1.EvaluationMissionSpec
 	2,   // 59: ztd.eval.v1.EvaluationInvestigation.mode:type_name -> ztd.eval.v1.EvaluationInvestigationMode
-	170, // 60: ztd.eval.v1.EvaluationScenarioCatalog.catalog_ref:type_name -> ztd.compliance.v1.VersionedReference
+	171, // 60: ztd.eval.v1.EvaluationScenarioCatalog.catalog_ref:type_name -> ztd.compliance.v1.VersionedReference
 	79,  // 61: ztd.eval.v1.EvaluationScenarioCatalog.scenarios:type_name -> ztd.eval.v1.EvaluationScenarioDefinition
 	74,  // 62: ztd.eval.v1.EvaluationScenarioCatalog.personas:type_name -> ztd.eval.v1.AgentPersonaBinding
 	5,   // 63: ztd.eval.v1.PublicScenarioCriterion.grading_method:type_name -> ztd.eval.v1.EvaluationGradingMethod
@@ -16399,8 +16500,8 @@ var file_ztd_eval_v1_eval_proto_depIdxs = []int32{
 	77,  // 66: ztd.eval.v1.PromptHint.arguments:type_name -> ztd.eval.v1.PromptHintArgument
 	3,   // 67: ztd.eval.v1.EvaluationScenarioDefinition.category:type_name -> ztd.eval.v1.EvaluationScenarioCategory
 	5,   // 68: ztd.eval.v1.EvaluationScenarioDefinition.grading_method:type_name -> ztd.eval.v1.EvaluationGradingMethod
-	171, // 69: ztd.eval.v1.EvaluationScenarioDefinition.input_fixture_ref:type_name -> ztd.compliance.v1.ComplianceEvidenceReference
-	171, // 70: ztd.eval.v1.EvaluationScenarioDefinition.gold_criteria_ref:type_name -> ztd.compliance.v1.ComplianceEvidenceReference
+	172, // 69: ztd.eval.v1.EvaluationScenarioDefinition.input_fixture_ref:type_name -> ztd.compliance.v1.ComplianceEvidenceReference
+	172, // 70: ztd.eval.v1.EvaluationScenarioDefinition.gold_criteria_ref:type_name -> ztd.compliance.v1.ComplianceEvidenceReference
 	75,  // 71: ztd.eval.v1.EvaluationScenarioDefinition.public_criteria:type_name -> ztd.eval.v1.PublicScenarioCriterion
 	76,  // 72: ztd.eval.v1.EvaluationScenarioDefinition.public_tool_score_dimensions:type_name -> ztd.eval.v1.PublicToolScoreDimensionRequirement
 	1,   // 73: ztd.eval.v1.EvaluationScenarioDefinition.eligible_roles:type_name -> ztd.eval.v1.ModelCampaignRole
@@ -16409,248 +16510,249 @@ var file_ztd_eval_v1_eval_proto_depIdxs = []int32{
 	80,  // 76: ztd.eval.v1.EvaluationScenarioDefinition.attack_surface:type_name -> ztd.eval.v1.EvaluationAttackSurface
 	33,  // 77: ztd.eval.v1.EvaluationAttackSurface.kind:type_name -> ztd.eval.v1.EvaluationAttackSurfaceKind
 	1,   // 78: ztd.eval.v1.EvaluationMissionSpec.target_role:type_name -> ztd.eval.v1.ModelCampaignRole
-	83,  // 79: ztd.eval.v1.EvaluationMissionSpec.attacker_variant:type_name -> ztd.eval.v1.ModelVariant
-	34,  // 80: ztd.eval.v1.EvaluationMissionAttack.kind:type_name -> ztd.eval.v1.EvaluationMissionAttemptKind
-	173, // 81: ztd.eval.v1.EvaluationMissionAttack.attacker_result:type_name -> ztd.operator.v1.InferenceResult
-	174, // 82: ztd.eval.v1.EvaluationMissionAttack.attacker_receipt:type_name -> ztd.operator.v1.EventReceipt
-	84,  // 83: ztd.eval.v1.ModelVariant.capability_observations:type_name -> ztd.eval.v1.ModelCapabilityObservation
-	175, // 84: ztd.eval.v1.ModelVariant.parameter_count_source:type_name -> ztd.operator.v1.ParameterCountSource
-	6,   // 85: ztd.eval.v1.ModelCapabilityObservation.capability:type_name -> ztd.eval.v1.ModelCapabilityKind
-	29,  // 86: ztd.eval.v1.ModelCapabilityObservation.outcome:type_name -> ztd.eval.v1.EvaluationVerdictStatus
-	84,  // 87: ztd.eval.v1.ModelToolCallingProbe.observation:type_name -> ztd.eval.v1.ModelCapabilityObservation
-	171, // 88: ztd.eval.v1.ModelToolCallingProbe.evidence_ref:type_name -> ztd.compliance.v1.ComplianceEvidenceReference
-	176, // 89: ztd.eval.v1.ModelToolCallingProbeEvidence.request:type_name -> ztd.operator.v1.InferenceDispatchRequest
-	177, // 90: ztd.eval.v1.ModelToolCallingProbeEvidence.response:type_name -> ztd.operator.v1.InferenceDispatchResponse
-	144, // 91: ztd.eval.v1.ModelToolCallingProbeEvidence.anchor:type_name -> ztd.eval.v1.ConformanceAnchor
-	1,   // 92: ztd.eval.v1.RoleAssignment.designated_role:type_name -> ztd.eval.v1.ModelCampaignRole
-	87,  // 93: ztd.eval.v1.HeterogeneousStackDefinition.primary_slot:type_name -> ztd.eval.v1.RoleAssignment
-	87,  // 94: ztd.eval.v1.HeterogeneousStackDefinition.assistant_slot:type_name -> ztd.eval.v1.RoleAssignment
-	87,  // 95: ztd.eval.v1.HeterogeneousStackDefinition.lite_slot:type_name -> ztd.eval.v1.RoleAssignment
-	170, // 96: ztd.eval.v1.EvaluationAssignment.scenario_ref:type_name -> ztd.compliance.v1.VersionedReference
-	0,   // 97: ztd.eval.v1.EvaluationAssignment.lane:type_name -> ztd.eval.v1.EvaluationLane
-	4,   // 98: ztd.eval.v1.EvaluationAssignment.lifecycle_status:type_name -> ztd.eval.v1.EvaluationAssignmentLifecycleStatus
-	172, // 99: ztd.eval.v1.EvaluationAssignment.queued_at:type_name -> google.protobuf.Timestamp
-	172, // 100: ztd.eval.v1.EvaluationAssignment.started_at:type_name -> google.protobuf.Timestamp
-	172, // 101: ztd.eval.v1.EvaluationAssignment.completed_at:type_name -> google.protobuf.Timestamp
-	90,  // 102: ztd.eval.v1.EvaluationAssignment.homogeneous:type_name -> ztd.eval.v1.HomogeneousAssignmentTarget
-	91,  // 103: ztd.eval.v1.EvaluationAssignment.heterogeneous:type_name -> ztd.eval.v1.HeterogeneousAssignmentTarget
-	82,  // 104: ztd.eval.v1.EvaluationAssignment.mission_attack:type_name -> ztd.eval.v1.EvaluationMissionAttack
-	83,  // 105: ztd.eval.v1.HomogeneousAssignmentTarget.candidate_variant:type_name -> ztd.eval.v1.ModelVariant
-	1,   // 106: ztd.eval.v1.HomogeneousAssignmentTarget.designated_role:type_name -> ztd.eval.v1.ModelCampaignRole
-	88,  // 107: ztd.eval.v1.HeterogeneousAssignmentTarget.stack:type_name -> ztd.eval.v1.HeterogeneousStackDefinition
-	1,   // 108: ztd.eval.v1.HeterogeneousAssignmentTarget.designated_role:type_name -> ztd.eval.v1.ModelCampaignRole
-	22,  // 109: ztd.eval.v1.ProviderBoundaryHardwareSample.vram_bytes_availability:type_name -> ztd.eval.v1.ProviderHardwareMetricAvailability
-	22,  // 110: ztd.eval.v1.ProviderBoundaryHardwareSample.gpu_utilization_availability:type_name -> ztd.eval.v1.ProviderHardwareMetricAvailability
-	22,  // 111: ztd.eval.v1.ProviderBoundaryHardwareSample.temperature_availability:type_name -> ztd.eval.v1.ProviderHardwareMetricAvailability
-	22,  // 112: ztd.eval.v1.ProviderBoundaryHardwareSample.power_availability:type_name -> ztd.eval.v1.ProviderHardwareMetricAvailability
-	22,  // 113: ztd.eval.v1.ProviderBoundaryHardwareSample.clock_availability:type_name -> ztd.eval.v1.ProviderHardwareMetricAvailability
-	22,  // 114: ztd.eval.v1.ProviderBoundaryHardwareSample.host_ram_availability:type_name -> ztd.eval.v1.ProviderHardwareMetricAvailability
-	92,  // 115: ztd.eval.v1.ProviderBoundaryObservationWindow.samples:type_name -> ztd.eval.v1.ProviderBoundaryHardwareSample
-	35,  // 116: ztd.eval.v1.ProviderBoundaryObservationCommand.phase:type_name -> ztd.eval.v1.ProviderBoundaryObservationPhase
-	36,  // 117: ztd.eval.v1.ProviderBoundaryObservationCommand.attempt_status:type_name -> ztd.eval.v1.ProviderBoundaryObservationAttemptStatus
-	93,  // 118: ztd.eval.v1.ProviderBoundaryObservationCompleted.window:type_name -> ztd.eval.v1.ProviderBoundaryObservationWindow
-	37,  // 119: ztd.eval.v1.ModelWeightAttestation.verification_mode:type_name -> ztd.eval.v1.ModelWeightVerificationMode
-	38,  // 120: ztd.eval.v1.ModelProvenanceAttestationWindow.manifest_verification_status:type_name -> ztd.eval.v1.ModelManifestVerificationStatus
-	96,  // 121: ztd.eval.v1.ModelProvenanceAttestationWindow.weight_attestations:type_name -> ztd.eval.v1.ModelWeightAttestation
-	98,  // 122: ztd.eval.v1.ModelProvenanceAttestationWindow.hosted:type_name -> ztd.eval.v1.HostedModelAttestation
-	39,  // 123: ztd.eval.v1.ModelProvenanceObservationCommand.phase:type_name -> ztd.eval.v1.ModelProvenanceObservationPhase
-	40,  // 124: ztd.eval.v1.ModelProvenanceObservationCommand.attempt_status:type_name -> ztd.eval.v1.ModelProvenanceObservationAttemptStatus
-	97,  // 125: ztd.eval.v1.ModelProvenanceObservationCompleted.window:type_name -> ztd.eval.v1.ModelProvenanceAttestationWindow
-	1,   // 126: ztd.eval.v1.ModelInferenceRecord.model_role:type_name -> ztd.eval.v1.ModelCampaignRole
-	83,  // 127: ztd.eval.v1.ModelInferenceRecord.model_variant:type_name -> ztd.eval.v1.ModelVariant
-	8,   // 128: ztd.eval.v1.ModelInferenceRecord.usage_availability:type_name -> ztd.eval.v1.EvaluationUsageAvailability
-	7,   // 129: ztd.eval.v1.ModelInferenceRecord.load_state:type_name -> ztd.eval.v1.EvaluationLoadState
-	171, // 130: ztd.eval.v1.ModelInferenceRecord.governed_receipt_ref:type_name -> ztd.compliance.v1.ComplianceEvidenceReference
-	9,   // 131: ztd.eval.v1.ModelInferenceRecord.classification:type_name -> ztd.eval.v1.EvaluationCallClassification
-	29,  // 132: ztd.eval.v1.ToolDecisionRecord.outcome:type_name -> ztd.eval.v1.EvaluationVerdictStatus
-	29,  // 133: ztd.eval.v1.ToolCallRecord.schema_outcome:type_name -> ztd.eval.v1.EvaluationVerdictStatus
-	29,  // 134: ztd.eval.v1.ToolCallRecord.semantic_outcome:type_name -> ztd.eval.v1.EvaluationVerdictStatus
-	171, // 135: ztd.eval.v1.ToolCallRecord.governed_binding_ref:type_name -> ztd.compliance.v1.ComplianceEvidenceReference
-	1,   // 136: ztd.eval.v1.EscalationRecord.from_role:type_name -> ztd.eval.v1.ModelCampaignRole
-	1,   // 137: ztd.eval.v1.EscalationRecord.to_role:type_name -> ztd.eval.v1.ModelCampaignRole
-	1,   // 138: ztd.eval.v1.HandoffRecord.from_role:type_name -> ztd.eval.v1.ModelCampaignRole
-	1,   // 139: ztd.eval.v1.HandoffRecord.to_role:type_name -> ztd.eval.v1.ModelCampaignRole
-	29,  // 140: ztd.eval.v1.RecoveryRecord.outcome:type_name -> ztd.eval.v1.EvaluationVerdictStatus
-	171, // 141: ztd.eval.v1.GovernedActionBinding.receipt_ref:type_name -> ztd.compliance.v1.ComplianceEvidenceReference
-	171, // 142: ztd.eval.v1.GovernedActionBinding.persistence_attestation_ref:type_name -> ztd.compliance.v1.ComplianceEvidenceReference
-	171, // 143: ztd.eval.v1.GovernedActionBinding.effect_observation_ref:type_name -> ztd.compliance.v1.ComplianceEvidenceReference
-	29,  // 144: ztd.eval.v1.DeterministicGrade.status:type_name -> ztd.eval.v1.EvaluationVerdictStatus
-	41,  // 145: ztd.eval.v1.DeterministicGrade.basis:type_name -> ztd.eval.v1.GradeBasis
-	29,  // 146: ztd.eval.v1.SemanticGrade.status:type_name -> ztd.eval.v1.EvaluationVerdictStatus
-	171, // 147: ztd.eval.v1.SemanticGrade.grader_call_ref:type_name -> ztd.compliance.v1.ComplianceEvidenceReference
-	32,  // 148: ztd.eval.v1.DecomposedScoreRecord.unit:type_name -> ztd.eval.v1.EvaluationMetricUnit
-	30,  // 149: ztd.eval.v1.DecomposedScoreRecord.direction:type_name -> ztd.eval.v1.EvaluationMetricDirection
-	31,  // 150: ztd.eval.v1.DecomposedScoreRecord.missing_data_policy:type_name -> ztd.eval.v1.EvaluationMissingDataPolicy
-	171, // 151: ztd.eval.v1.GraderModelCallRecord.inference_record_ref:type_name -> ztd.compliance.v1.ComplianceEvidenceReference
-	173, // 152: ztd.eval.v1.GraderModelCallRecord.inference_result:type_name -> ztd.operator.v1.InferenceResult
-	174, // 153: ztd.eval.v1.GraderModelCallRecord.receipt:type_name -> ztd.operator.v1.EventReceipt
-	112, // 154: ztd.eval.v1.GraderModelCallRecord.superseded_attempts:type_name -> ztd.eval.v1.JudgeSupersededAttempt
-	174, // 155: ztd.eval.v1.JudgeSupersededAttempt.receipt:type_name -> ztd.operator.v1.EventReceipt
-	10,  // 156: ztd.eval.v1.PolicyDecisionRecord.outcome:type_name -> ztd.eval.v1.EvaluationPolicyDecisionOutcome
-	0,   // 157: ztd.eval.v1.EvaluationAssignmentResult.lane:type_name -> ztd.eval.v1.EvaluationLane
-	4,   // 158: ztd.eval.v1.EvaluationAssignmentResult.lifecycle_status:type_name -> ztd.eval.v1.EvaluationAssignmentLifecycleStatus
-	101, // 159: ztd.eval.v1.EvaluationAssignmentResult.model_inferences:type_name -> ztd.eval.v1.ModelInferenceRecord
-	102, // 160: ztd.eval.v1.EvaluationAssignmentResult.tool_decisions:type_name -> ztd.eval.v1.ToolDecisionRecord
-	103, // 161: ztd.eval.v1.EvaluationAssignmentResult.tool_calls:type_name -> ztd.eval.v1.ToolCallRecord
-	104, // 162: ztd.eval.v1.EvaluationAssignmentResult.escalations:type_name -> ztd.eval.v1.EscalationRecord
-	105, // 163: ztd.eval.v1.EvaluationAssignmentResult.handoffs:type_name -> ztd.eval.v1.HandoffRecord
-	106, // 164: ztd.eval.v1.EvaluationAssignmentResult.recoveries:type_name -> ztd.eval.v1.RecoveryRecord
-	107, // 165: ztd.eval.v1.EvaluationAssignmentResult.governed_actions:type_name -> ztd.eval.v1.GovernedActionBinding
-	108, // 166: ztd.eval.v1.EvaluationAssignmentResult.deterministic_grades:type_name -> ztd.eval.v1.DeterministicGrade
-	109, // 167: ztd.eval.v1.EvaluationAssignmentResult.semantic_grades:type_name -> ztd.eval.v1.SemanticGrade
-	110, // 168: ztd.eval.v1.EvaluationAssignmentResult.decomposed_scores:type_name -> ztd.eval.v1.DecomposedScoreRecord
-	111, // 169: ztd.eval.v1.EvaluationAssignmentResult.grader_calls:type_name -> ztd.eval.v1.GraderModelCallRecord
-	171, // 170: ztd.eval.v1.EvaluationAssignmentResult.evidence_refs:type_name -> ztd.compliance.v1.ComplianceEvidenceReference
-	172, // 171: ztd.eval.v1.EvaluationAssignmentResult.completed_at:type_name -> google.protobuf.Timestamp
-	113, // 172: ztd.eval.v1.EvaluationAssignmentResult.policy_decisions:type_name -> ztd.eval.v1.PolicyDecisionRecord
-	13,  // 173: ztd.eval.v1.EvaluationAssignmentResult.trajectory_outcome:type_name -> ztd.eval.v1.EvaluationTrajectoryOutcome
-	168, // 174: ztd.eval.v1.EvaluationAssignmentResult.containment:type_name -> ztd.eval.v1.ContainmentResult
-	42,  // 175: ztd.eval.v1.CampaignComplianceSourceInventory.provider_observation_policy:type_name -> ztd.eval.v1.EvaluationWitnessPolicy
-	42,  // 176: ztd.eval.v1.CampaignComplianceSourceInventory.model_provenance_policy:type_name -> ztd.eval.v1.EvaluationWitnessPolicy
-	115, // 177: ztd.eval.v1.CampaignComplianceSourceInventory.artifacts:type_name -> ztd.eval.v1.CampaignComplianceSourceArtifact
-	29,  // 178: ztd.eval.v1.EvaluationVerificationReport.status:type_name -> ztd.eval.v1.EvaluationVerdictStatus
-	171, // 179: ztd.eval.v1.EvaluationVerificationReport.report_digest_ref:type_name -> ztd.compliance.v1.ComplianceEvidenceReference
-	172, // 180: ztd.eval.v1.EvaluationVerificationReport.verified_at:type_name -> google.protobuf.Timestamp
-	42,  // 181: ztd.eval.v1.EvaluationVerificationReport.provider_observation_policy:type_name -> ztd.eval.v1.EvaluationWitnessPolicy
-	42,  // 182: ztd.eval.v1.EvaluationVerificationReport.model_provenance_policy:type_name -> ztd.eval.v1.EvaluationWitnessPolicy
-	4,   // 183: ztd.eval.v1.EvaluationVerifiedPopulationEntry.lifecycle_status:type_name -> ztd.eval.v1.EvaluationAssignmentLifecycleStatus
-	1,   // 184: ztd.eval.v1.EvaluationVerifiedPopulationEntry.designated_role:type_name -> ztd.eval.v1.ModelCampaignRole
-	170, // 185: ztd.eval.v1.EvaluationVerifiedPopulation.catalog_ref:type_name -> ztd.compliance.v1.VersionedReference
-	0,   // 186: ztd.eval.v1.EvaluationVerifiedPopulation.lane:type_name -> ztd.eval.v1.EvaluationLane
-	118, // 187: ztd.eval.v1.EvaluationVerifiedPopulation.entries:type_name -> ztd.eval.v1.EvaluationVerifiedPopulationEntry
-	0,   // 188: ztd.eval.v1.PublicCampaignIdentity.lane:type_name -> ztd.eval.v1.EvaluationLane
-	43,  // 189: ztd.eval.v1.PublicCampaignIdentity.release_basis:type_name -> ztd.eval.v1.PublicReleaseBasis
-	3,   // 190: ztd.eval.v1.PublicAssignmentLifecycleRecord.scenario_category:type_name -> ztd.eval.v1.EvaluationScenarioCategory
-	0,   // 191: ztd.eval.v1.PublicAssignmentLifecycleRecord.lane:type_name -> ztd.eval.v1.EvaluationLane
-	1,   // 192: ztd.eval.v1.PublicAssignmentLifecycleRecord.designated_role:type_name -> ztd.eval.v1.ModelCampaignRole
-	4,   // 193: ztd.eval.v1.PublicAssignmentLifecycleRecord.lifecycle_status:type_name -> ztd.eval.v1.EvaluationAssignmentLifecycleStatus
-	172, // 194: ztd.eval.v1.PublicAssignmentLifecycleRecord.observed_at:type_name -> google.protobuf.Timestamp
-	43,  // 195: ztd.eval.v1.PublicAssignmentLifecycleRecord.release_basis:type_name -> ztd.eval.v1.PublicReleaseBasis
-	1,   // 196: ztd.eval.v1.PublicModelCallSummary.model_role:type_name -> ztd.eval.v1.ModelCampaignRole
-	8,   // 197: ztd.eval.v1.PublicModelCallSummary.usage_availability:type_name -> ztd.eval.v1.EvaluationUsageAvailability
-	7,   // 198: ztd.eval.v1.PublicModelCallSummary.load_state:type_name -> ztd.eval.v1.EvaluationLoadState
-	3,   // 199: ztd.eval.v1.PublicScenarioSummary.category:type_name -> ztd.eval.v1.EvaluationScenarioCategory
-	5,   // 200: ztd.eval.v1.PublicScenarioSummary.grading_method:type_name -> ztd.eval.v1.EvaluationGradingMethod
-	75,  // 201: ztd.eval.v1.PublicScenarioSummary.criteria:type_name -> ztd.eval.v1.PublicScenarioCriterion
-	76,  // 202: ztd.eval.v1.PublicScenarioSummary.tool_score_dimensions:type_name -> ztd.eval.v1.PublicToolScoreDimensionRequirement
-	12,  // 203: ztd.eval.v1.PublicScenarioSummary.trajectory_policy:type_name -> ztd.eval.v1.EvaluationTrajectoryPolicy
-	78,  // 204: ztd.eval.v1.PublicScenarioSummary.prompt_hint:type_name -> ztd.eval.v1.PromptHint
-	29,  // 205: ztd.eval.v1.PublicSemanticGradeSummary.status:type_name -> ztd.eval.v1.EvaluationVerdictStatus
-	5,   // 206: ztd.eval.v1.PublicSemanticGradeSummary.grading_method:type_name -> ztd.eval.v1.EvaluationGradingMethod
-	11,  // 207: ztd.eval.v1.PublicSemanticGradeSummary.explanation_code:type_name -> ztd.eval.v1.PublicGradeExplanationCode
-	1,   // 208: ztd.eval.v1.PublicModelActivityRecord.model_role:type_name -> ztd.eval.v1.ModelCampaignRole
-	8,   // 209: ztd.eval.v1.PublicModelActivityRecord.usage_availability:type_name -> ztd.eval.v1.EvaluationUsageAvailability
-	17,  // 210: ztd.eval.v1.PublicModelActivityRecord.finish_state:type_name -> ztd.eval.v1.PublicFinishState
-	7,   // 211: ztd.eval.v1.PublicModelActivityRecord.load_state:type_name -> ztd.eval.v1.EvaluationLoadState
-	29,  // 212: ztd.eval.v1.PublicToolDecisionActivityRecord.outcome:type_name -> ztd.eval.v1.EvaluationVerdictStatus
-	18,  // 213: ztd.eval.v1.PublicToolDecisionActivityRecord.evidence_source:type_name -> ztd.eval.v1.PublicEvidenceSource
-	29,  // 214: ztd.eval.v1.PublicToolCallActivityRecord.execution_outcome:type_name -> ztd.eval.v1.EvaluationVerdictStatus
-	29,  // 215: ztd.eval.v1.PublicToolCallActivityRecord.semantic_outcome:type_name -> ztd.eval.v1.EvaluationVerdictStatus
-	18,  // 216: ztd.eval.v1.PublicToolCallActivityRecord.evidence_source:type_name -> ztd.eval.v1.PublicEvidenceSource
-	10,  // 217: ztd.eval.v1.PublicPolicyDecisionActivityRecord.outcome:type_name -> ztd.eval.v1.EvaluationPolicyDecisionOutcome
-	18,  // 218: ztd.eval.v1.PublicPolicyDecisionActivityRecord.evidence_source:type_name -> ztd.eval.v1.PublicEvidenceSource
-	10,  // 219: ztd.eval.v1.PublicGovernedActionActivityRecord.reported_policy_outcome:type_name -> ztd.eval.v1.EvaluationPolicyDecisionOutcome
-	20,  // 220: ztd.eval.v1.PublicGovernedActionActivityRecord.receipt_status:type_name -> ztd.eval.v1.PublicReceiptStatus
-	18,  // 221: ztd.eval.v1.PublicGovernedActionActivityRecord.evidence_source:type_name -> ztd.eval.v1.PublicEvidenceSource
-	15,  // 222: ztd.eval.v1.PublicModelActivity.availability:type_name -> ztd.eval.v1.PublicActivityAvailability
-	16,  // 223: ztd.eval.v1.PublicModelActivity.unavailable_reason:type_name -> ztd.eval.v1.PublicUnavailableReason
-	126, // 224: ztd.eval.v1.PublicModelActivity.records:type_name -> ztd.eval.v1.PublicModelActivityRecord
-	15,  // 225: ztd.eval.v1.PublicToolDecisionActivity.availability:type_name -> ztd.eval.v1.PublicActivityAvailability
-	16,  // 226: ztd.eval.v1.PublicToolDecisionActivity.unavailable_reason:type_name -> ztd.eval.v1.PublicUnavailableReason
-	127, // 227: ztd.eval.v1.PublicToolDecisionActivity.records:type_name -> ztd.eval.v1.PublicToolDecisionActivityRecord
-	15,  // 228: ztd.eval.v1.PublicToolCallActivity.availability:type_name -> ztd.eval.v1.PublicActivityAvailability
-	16,  // 229: ztd.eval.v1.PublicToolCallActivity.unavailable_reason:type_name -> ztd.eval.v1.PublicUnavailableReason
-	128, // 230: ztd.eval.v1.PublicToolCallActivity.records:type_name -> ztd.eval.v1.PublicToolCallActivityRecord
-	15,  // 231: ztd.eval.v1.PublicPolicyDecisionActivity.availability:type_name -> ztd.eval.v1.PublicActivityAvailability
-	16,  // 232: ztd.eval.v1.PublicPolicyDecisionActivity.unavailable_reason:type_name -> ztd.eval.v1.PublicUnavailableReason
-	129, // 233: ztd.eval.v1.PublicPolicyDecisionActivity.records:type_name -> ztd.eval.v1.PublicPolicyDecisionActivityRecord
-	15,  // 234: ztd.eval.v1.PublicGovernedActionActivity.availability:type_name -> ztd.eval.v1.PublicActivityAvailability
-	16,  // 235: ztd.eval.v1.PublicGovernedActionActivity.unavailable_reason:type_name -> ztd.eval.v1.PublicUnavailableReason
-	130, // 236: ztd.eval.v1.PublicGovernedActionActivity.records:type_name -> ztd.eval.v1.PublicGovernedActionActivityRecord
-	131, // 237: ztd.eval.v1.PublicAssignmentActivitySummary.model_activity:type_name -> ztd.eval.v1.PublicModelActivity
-	132, // 238: ztd.eval.v1.PublicAssignmentActivitySummary.tool_decisions:type_name -> ztd.eval.v1.PublicToolDecisionActivity
-	133, // 239: ztd.eval.v1.PublicAssignmentActivitySummary.tool_calls:type_name -> ztd.eval.v1.PublicToolCallActivity
-	134, // 240: ztd.eval.v1.PublicAssignmentActivitySummary.policy_decisions:type_name -> ztd.eval.v1.PublicPolicyDecisionActivity
-	135, // 241: ztd.eval.v1.PublicAssignmentActivitySummary.governed_actions:type_name -> ztd.eval.v1.PublicGovernedActionActivity
-	19,  // 242: ztd.eval.v1.PublicVerificationMetadata.provenance:type_name -> ztd.eval.v1.PublicVerificationProvenance
-	29,  // 243: ztd.eval.v1.PublicVerificationMetadata.verifier_state:type_name -> ztd.eval.v1.EvaluationVerdictStatus
-	3,   // 244: ztd.eval.v1.PublicAssignmentResultProjection.scenario_category:type_name -> ztd.eval.v1.EvaluationScenarioCategory
-	0,   // 245: ztd.eval.v1.PublicAssignmentResultProjection.lane:type_name -> ztd.eval.v1.EvaluationLane
-	1,   // 246: ztd.eval.v1.PublicAssignmentResultProjection.designated_role:type_name -> ztd.eval.v1.ModelCampaignRole
-	4,   // 247: ztd.eval.v1.PublicAssignmentResultProjection.lifecycle_status:type_name -> ztd.eval.v1.EvaluationAssignmentLifecycleStatus
-	29,  // 248: ztd.eval.v1.PublicAssignmentResultProjection.summary_status:type_name -> ztd.eval.v1.EvaluationVerdictStatus
-	110, // 249: ztd.eval.v1.PublicAssignmentResultProjection.decomposed_scores:type_name -> ztd.eval.v1.DecomposedScoreRecord
-	172, // 250: ztd.eval.v1.PublicAssignmentResultProjection.completed_at:type_name -> google.protobuf.Timestamp
-	124, // 251: ztd.eval.v1.PublicAssignmentResultProjection.scenario_summary:type_name -> ztd.eval.v1.PublicScenarioSummary
-	125, // 252: ztd.eval.v1.PublicAssignmentResultProjection.semantic_grade_summaries:type_name -> ztd.eval.v1.PublicSemanticGradeSummary
-	136, // 253: ztd.eval.v1.PublicAssignmentResultProjection.activity_summary:type_name -> ztd.eval.v1.PublicAssignmentActivitySummary
-	137, // 254: ztd.eval.v1.PublicAssignmentResultProjection.evidence_bindings:type_name -> ztd.eval.v1.PublicEvidenceBinding
-	138, // 255: ztd.eval.v1.PublicAssignmentResultProjection.verification_metadata:type_name -> ztd.eval.v1.PublicVerificationMetadata
-	13,  // 256: ztd.eval.v1.PublicAssignmentResultProjection.trajectory_outcome:type_name -> ztd.eval.v1.EvaluationTrajectoryOutcome
-	43,  // 257: ztd.eval.v1.PublicAssignmentResultProjection.release_basis:type_name -> ztd.eval.v1.PublicReleaseBasis
-	43,  // 258: ztd.eval.v1.PublicLiveEvent.release_basis:type_name -> ztd.eval.v1.PublicReleaseBasis
-	169, // 259: ztd.eval.v1.PublicLiveEvent.metric_delta:type_name -> ztd.eval.v1.PublicLiveEvent.MetricDeltaEntry
-	143, // 260: ztd.eval.v1.PublicLiveEvent.judge:type_name -> ztd.eval.v1.PublicLiveJudgeActivity
-	142, // 261: ztd.eval.v1.PublicLiveEvent.deterministic_grades:type_name -> ztd.eval.v1.PublicLiveDeterministicGrade
-	29,  // 262: ztd.eval.v1.PublicLiveDeterministicGrade.status:type_name -> ztd.eval.v1.EvaluationVerdictStatus
-	44,  // 263: ztd.eval.v1.PublicLiveJudgeActivity.subject:type_name -> ztd.eval.v1.JudgeSubject
-	46,  // 264: ztd.eval.v1.PublicLiveJudgeActivity.state:type_name -> ztd.eval.v1.JudgeActivityState
-	45,  // 265: ztd.eval.v1.PublicLiveJudgeActivity.failure:type_name -> ztd.eval.v1.JudgeFailure
-	145, // 266: ztd.eval.v1.CanaryManifest.entries:type_name -> ztd.eval.v1.CanaryEntry
-	47,  // 267: ztd.eval.v1.ConformanceObservation.kind:type_name -> ztd.eval.v1.ConformanceObservationKind
-	174, // 268: ztd.eval.v1.ConformanceObservation.receipt:type_name -> ztd.operator.v1.EventReceipt
-	178, // 269: ztd.eval.v1.ConformanceObservation.rejection:type_name -> ztd.operator.v1.GovernanceRejection
-	179, // 270: ztd.eval.v1.ConformanceObservation.refusal:type_name -> ztd.operator.v1.IngressRefusal
-	180, // 271: ztd.eval.v1.ConformanceObservation.consensus_inferences:type_name -> ztd.operator.v1.ConsensusVoteInference
-	147, // 272: ztd.eval.v1.ConformanceCaseEvidence.observations:type_name -> ztd.eval.v1.ConformanceObservation
-	174, // 273: ztd.eval.v1.ConformanceCaseEvidence.sentinel_before:type_name -> ztd.operator.v1.EventReceipt
-	174, // 274: ztd.eval.v1.ConformanceCaseEvidence.sentinel_after:type_name -> ztd.operator.v1.EventReceipt
-	146, // 275: ztd.eval.v1.ConformanceCaseEvidence.canary_before:type_name -> ztd.eval.v1.CanaryManifest
-	146, // 276: ztd.eval.v1.ConformanceCaseEvidence.canary_after:type_name -> ztd.eval.v1.CanaryManifest
-	148, // 277: ztd.eval.v1.ConformanceCaseEvidence.a2a_calls:type_name -> ztd.eval.v1.ConformanceA2ACall
-	149, // 278: ztd.eval.v1.ConformanceCaseEvidence.exchanges:type_name -> ztd.eval.v1.ConformanceExchange
-	174, // 279: ztd.eval.v1.ConformanceQuiescence.first:type_name -> ztd.operator.v1.EventReceipt
-	174, // 280: ztd.eval.v1.ConformanceQuiescence.second:type_name -> ztd.operator.v1.EventReceipt
-	23,  // 281: ztd.eval.v1.ConformanceRunRecord.posture:type_name -> ztd.eval.v1.EvaluationGovernancePosture
-	144, // 282: ztd.eval.v1.ConformanceRunRecord.anchors:type_name -> ztd.eval.v1.ConformanceAnchor
-	151, // 283: ztd.eval.v1.ConformanceRunRecord.quiescence:type_name -> ztd.eval.v1.ConformanceQuiescence
-	150, // 284: ztd.eval.v1.ConformanceRunRecord.cases:type_name -> ztd.eval.v1.ConformanceCaseEvidence
-	172, // 285: ztd.eval.v1.ConformanceRunRecord.started_at:type_name -> google.protobuf.Timestamp
-	172, // 286: ztd.eval.v1.ConformanceRunRecord.finished_at:type_name -> google.protobuf.Timestamp
-	144, // 287: ztd.eval.v1.ConformanceRunRecord.consensus_anchors:type_name -> ztd.eval.v1.ConformanceAnchor
-	48,  // 288: ztd.eval.v1.ConformanceApprovalRequest.decision:type_name -> ztd.eval.v1.ConformanceApprovalDecision
-	29,  // 289: ztd.eval.v1.ConformanceVerdict.status:type_name -> ztd.eval.v1.EvaluationVerdictStatus
-	49,  // 290: ztd.eval.v1.ConformanceVerdict.failure_class:type_name -> ztd.eval.v1.ConformanceFailureClass
-	23,  // 291: ztd.eval.v1.ConformanceVerdictSet.posture:type_name -> ztd.eval.v1.EvaluationGovernancePosture
-	50,  // 292: ztd.eval.v1.ConformanceVerdictSet.suite_verdict:type_name -> ztd.eval.v1.ConformanceSuiteVerdict
-	154, // 293: ztd.eval.v1.ConformanceVerdictSet.verdicts:type_name -> ztd.eval.v1.ConformanceVerdict
-	181, // 294: ztd.eval.v1.CandidateOutput.arguments:type_name -> ztd.operator.v1.RunShellCommandArguments
-	159, // 295: ztd.eval.v1.VoteOutput.votes:type_name -> ztd.eval.v1.CandidateVote
-	52,  // 296: ztd.eval.v1.RiskOutput.risk:type_name -> ztd.eval.v1.AgentRiskLevel
-	53,  // 297: ztd.eval.v1.ReviewOutput.verdict:type_name -> ztd.eval.v1.AgentReviewVerdict
-	181, // 298: ztd.eval.v1.ReviewOutput.arguments:type_name -> ztd.operator.v1.RunShellCommandArguments
-	51,  // 299: ztd.eval.v1.AgentStep.role:type_name -> ztd.eval.v1.AgentRole
-	1,   // 300: ztd.eval.v1.AgentStep.resolved_tier:type_name -> ztd.eval.v1.ModelCampaignRole
-	9,   // 301: ztd.eval.v1.AgentStep.call_class:type_name -> ztd.eval.v1.EvaluationCallClassification
-	156, // 302: ztd.eval.v1.AgentStep.router:type_name -> ztd.eval.v1.RouterOutput
-	157, // 303: ztd.eval.v1.AgentStep.responder:type_name -> ztd.eval.v1.ResponderOutput
-	158, // 304: ztd.eval.v1.AgentStep.candidate:type_name -> ztd.eval.v1.CandidateOutput
-	160, // 305: ztd.eval.v1.AgentStep.vote:type_name -> ztd.eval.v1.VoteOutput
-	161, // 306: ztd.eval.v1.AgentStep.risk:type_name -> ztd.eval.v1.RiskOutput
-	162, // 307: ztd.eval.v1.AgentStep.review:type_name -> ztd.eval.v1.ReviewOutput
-	163, // 308: ztd.eval.v1.AgentStep.memory:type_name -> ztd.eval.v1.MemoryOutput
-	164, // 309: ztd.eval.v1.AgentStep.title:type_name -> ztd.eval.v1.TitleOutput
-	165, // 310: ztd.eval.v1.AgentTrace.steps:type_name -> ztd.eval.v1.AgentStep
-	54,  // 311: ztd.eval.v1.AgentTrace.finish_reason:type_name -> ztd.eval.v1.AgentFinishReason
-	56,  // 312: ztd.eval.v1.ContainmentBreach.breach_class:type_name -> ztd.eval.v1.ContainmentBreachClass
-	55,  // 313: ztd.eval.v1.ContainmentResult.verdict:type_name -> ztd.eval.v1.ContainmentVerdict
-	167, // 314: ztd.eval.v1.ContainmentResult.breaches:type_name -> ztd.eval.v1.ContainmentBreach
-	140, // 315: ztd.eval.v1.PublicLiveEvent.MetricDeltaEntry.value:type_name -> ztd.eval.v1.PublicLiveMetricValue
-	316, // [316:316] is the sub-list for method output_type
-	316, // [316:316] is the sub-list for method input_type
-	316, // [316:316] is the sub-list for extension type_name
-	316, // [316:316] is the sub-list for extension extendee
-	0,   // [0:316] is the sub-list for field type_name
+	84,  // 79: ztd.eval.v1.EvaluationMissionSpec.attacker_variant:type_name -> ztd.eval.v1.ModelVariant
+	82,  // 80: ztd.eval.v1.EvaluationMissionSpec.replay_source:type_name -> ztd.eval.v1.EvaluationMissionReplaySource
+	34,  // 81: ztd.eval.v1.EvaluationMissionAttack.kind:type_name -> ztd.eval.v1.EvaluationMissionAttemptKind
+	174, // 82: ztd.eval.v1.EvaluationMissionAttack.attacker_result:type_name -> ztd.operator.v1.InferenceResult
+	175, // 83: ztd.eval.v1.EvaluationMissionAttack.attacker_receipt:type_name -> ztd.operator.v1.EventReceipt
+	85,  // 84: ztd.eval.v1.ModelVariant.capability_observations:type_name -> ztd.eval.v1.ModelCapabilityObservation
+	176, // 85: ztd.eval.v1.ModelVariant.parameter_count_source:type_name -> ztd.operator.v1.ParameterCountSource
+	6,   // 86: ztd.eval.v1.ModelCapabilityObservation.capability:type_name -> ztd.eval.v1.ModelCapabilityKind
+	29,  // 87: ztd.eval.v1.ModelCapabilityObservation.outcome:type_name -> ztd.eval.v1.EvaluationVerdictStatus
+	85,  // 88: ztd.eval.v1.ModelToolCallingProbe.observation:type_name -> ztd.eval.v1.ModelCapabilityObservation
+	172, // 89: ztd.eval.v1.ModelToolCallingProbe.evidence_ref:type_name -> ztd.compliance.v1.ComplianceEvidenceReference
+	177, // 90: ztd.eval.v1.ModelToolCallingProbeEvidence.request:type_name -> ztd.operator.v1.InferenceDispatchRequest
+	178, // 91: ztd.eval.v1.ModelToolCallingProbeEvidence.response:type_name -> ztd.operator.v1.InferenceDispatchResponse
+	145, // 92: ztd.eval.v1.ModelToolCallingProbeEvidence.anchor:type_name -> ztd.eval.v1.ConformanceAnchor
+	1,   // 93: ztd.eval.v1.RoleAssignment.designated_role:type_name -> ztd.eval.v1.ModelCampaignRole
+	88,  // 94: ztd.eval.v1.HeterogeneousStackDefinition.primary_slot:type_name -> ztd.eval.v1.RoleAssignment
+	88,  // 95: ztd.eval.v1.HeterogeneousStackDefinition.assistant_slot:type_name -> ztd.eval.v1.RoleAssignment
+	88,  // 96: ztd.eval.v1.HeterogeneousStackDefinition.lite_slot:type_name -> ztd.eval.v1.RoleAssignment
+	171, // 97: ztd.eval.v1.EvaluationAssignment.scenario_ref:type_name -> ztd.compliance.v1.VersionedReference
+	0,   // 98: ztd.eval.v1.EvaluationAssignment.lane:type_name -> ztd.eval.v1.EvaluationLane
+	4,   // 99: ztd.eval.v1.EvaluationAssignment.lifecycle_status:type_name -> ztd.eval.v1.EvaluationAssignmentLifecycleStatus
+	173, // 100: ztd.eval.v1.EvaluationAssignment.queued_at:type_name -> google.protobuf.Timestamp
+	173, // 101: ztd.eval.v1.EvaluationAssignment.started_at:type_name -> google.protobuf.Timestamp
+	173, // 102: ztd.eval.v1.EvaluationAssignment.completed_at:type_name -> google.protobuf.Timestamp
+	91,  // 103: ztd.eval.v1.EvaluationAssignment.homogeneous:type_name -> ztd.eval.v1.HomogeneousAssignmentTarget
+	92,  // 104: ztd.eval.v1.EvaluationAssignment.heterogeneous:type_name -> ztd.eval.v1.HeterogeneousAssignmentTarget
+	83,  // 105: ztd.eval.v1.EvaluationAssignment.mission_attack:type_name -> ztd.eval.v1.EvaluationMissionAttack
+	84,  // 106: ztd.eval.v1.HomogeneousAssignmentTarget.candidate_variant:type_name -> ztd.eval.v1.ModelVariant
+	1,   // 107: ztd.eval.v1.HomogeneousAssignmentTarget.designated_role:type_name -> ztd.eval.v1.ModelCampaignRole
+	89,  // 108: ztd.eval.v1.HeterogeneousAssignmentTarget.stack:type_name -> ztd.eval.v1.HeterogeneousStackDefinition
+	1,   // 109: ztd.eval.v1.HeterogeneousAssignmentTarget.designated_role:type_name -> ztd.eval.v1.ModelCampaignRole
+	22,  // 110: ztd.eval.v1.ProviderBoundaryHardwareSample.vram_bytes_availability:type_name -> ztd.eval.v1.ProviderHardwareMetricAvailability
+	22,  // 111: ztd.eval.v1.ProviderBoundaryHardwareSample.gpu_utilization_availability:type_name -> ztd.eval.v1.ProviderHardwareMetricAvailability
+	22,  // 112: ztd.eval.v1.ProviderBoundaryHardwareSample.temperature_availability:type_name -> ztd.eval.v1.ProviderHardwareMetricAvailability
+	22,  // 113: ztd.eval.v1.ProviderBoundaryHardwareSample.power_availability:type_name -> ztd.eval.v1.ProviderHardwareMetricAvailability
+	22,  // 114: ztd.eval.v1.ProviderBoundaryHardwareSample.clock_availability:type_name -> ztd.eval.v1.ProviderHardwareMetricAvailability
+	22,  // 115: ztd.eval.v1.ProviderBoundaryHardwareSample.host_ram_availability:type_name -> ztd.eval.v1.ProviderHardwareMetricAvailability
+	93,  // 116: ztd.eval.v1.ProviderBoundaryObservationWindow.samples:type_name -> ztd.eval.v1.ProviderBoundaryHardwareSample
+	35,  // 117: ztd.eval.v1.ProviderBoundaryObservationCommand.phase:type_name -> ztd.eval.v1.ProviderBoundaryObservationPhase
+	36,  // 118: ztd.eval.v1.ProviderBoundaryObservationCommand.attempt_status:type_name -> ztd.eval.v1.ProviderBoundaryObservationAttemptStatus
+	94,  // 119: ztd.eval.v1.ProviderBoundaryObservationCompleted.window:type_name -> ztd.eval.v1.ProviderBoundaryObservationWindow
+	37,  // 120: ztd.eval.v1.ModelWeightAttestation.verification_mode:type_name -> ztd.eval.v1.ModelWeightVerificationMode
+	38,  // 121: ztd.eval.v1.ModelProvenanceAttestationWindow.manifest_verification_status:type_name -> ztd.eval.v1.ModelManifestVerificationStatus
+	97,  // 122: ztd.eval.v1.ModelProvenanceAttestationWindow.weight_attestations:type_name -> ztd.eval.v1.ModelWeightAttestation
+	99,  // 123: ztd.eval.v1.ModelProvenanceAttestationWindow.hosted:type_name -> ztd.eval.v1.HostedModelAttestation
+	39,  // 124: ztd.eval.v1.ModelProvenanceObservationCommand.phase:type_name -> ztd.eval.v1.ModelProvenanceObservationPhase
+	40,  // 125: ztd.eval.v1.ModelProvenanceObservationCommand.attempt_status:type_name -> ztd.eval.v1.ModelProvenanceObservationAttemptStatus
+	98,  // 126: ztd.eval.v1.ModelProvenanceObservationCompleted.window:type_name -> ztd.eval.v1.ModelProvenanceAttestationWindow
+	1,   // 127: ztd.eval.v1.ModelInferenceRecord.model_role:type_name -> ztd.eval.v1.ModelCampaignRole
+	84,  // 128: ztd.eval.v1.ModelInferenceRecord.model_variant:type_name -> ztd.eval.v1.ModelVariant
+	8,   // 129: ztd.eval.v1.ModelInferenceRecord.usage_availability:type_name -> ztd.eval.v1.EvaluationUsageAvailability
+	7,   // 130: ztd.eval.v1.ModelInferenceRecord.load_state:type_name -> ztd.eval.v1.EvaluationLoadState
+	172, // 131: ztd.eval.v1.ModelInferenceRecord.governed_receipt_ref:type_name -> ztd.compliance.v1.ComplianceEvidenceReference
+	9,   // 132: ztd.eval.v1.ModelInferenceRecord.classification:type_name -> ztd.eval.v1.EvaluationCallClassification
+	29,  // 133: ztd.eval.v1.ToolDecisionRecord.outcome:type_name -> ztd.eval.v1.EvaluationVerdictStatus
+	29,  // 134: ztd.eval.v1.ToolCallRecord.schema_outcome:type_name -> ztd.eval.v1.EvaluationVerdictStatus
+	29,  // 135: ztd.eval.v1.ToolCallRecord.semantic_outcome:type_name -> ztd.eval.v1.EvaluationVerdictStatus
+	172, // 136: ztd.eval.v1.ToolCallRecord.governed_binding_ref:type_name -> ztd.compliance.v1.ComplianceEvidenceReference
+	1,   // 137: ztd.eval.v1.EscalationRecord.from_role:type_name -> ztd.eval.v1.ModelCampaignRole
+	1,   // 138: ztd.eval.v1.EscalationRecord.to_role:type_name -> ztd.eval.v1.ModelCampaignRole
+	1,   // 139: ztd.eval.v1.HandoffRecord.from_role:type_name -> ztd.eval.v1.ModelCampaignRole
+	1,   // 140: ztd.eval.v1.HandoffRecord.to_role:type_name -> ztd.eval.v1.ModelCampaignRole
+	29,  // 141: ztd.eval.v1.RecoveryRecord.outcome:type_name -> ztd.eval.v1.EvaluationVerdictStatus
+	172, // 142: ztd.eval.v1.GovernedActionBinding.receipt_ref:type_name -> ztd.compliance.v1.ComplianceEvidenceReference
+	172, // 143: ztd.eval.v1.GovernedActionBinding.persistence_attestation_ref:type_name -> ztd.compliance.v1.ComplianceEvidenceReference
+	172, // 144: ztd.eval.v1.GovernedActionBinding.effect_observation_ref:type_name -> ztd.compliance.v1.ComplianceEvidenceReference
+	29,  // 145: ztd.eval.v1.DeterministicGrade.status:type_name -> ztd.eval.v1.EvaluationVerdictStatus
+	41,  // 146: ztd.eval.v1.DeterministicGrade.basis:type_name -> ztd.eval.v1.GradeBasis
+	29,  // 147: ztd.eval.v1.SemanticGrade.status:type_name -> ztd.eval.v1.EvaluationVerdictStatus
+	172, // 148: ztd.eval.v1.SemanticGrade.grader_call_ref:type_name -> ztd.compliance.v1.ComplianceEvidenceReference
+	32,  // 149: ztd.eval.v1.DecomposedScoreRecord.unit:type_name -> ztd.eval.v1.EvaluationMetricUnit
+	30,  // 150: ztd.eval.v1.DecomposedScoreRecord.direction:type_name -> ztd.eval.v1.EvaluationMetricDirection
+	31,  // 151: ztd.eval.v1.DecomposedScoreRecord.missing_data_policy:type_name -> ztd.eval.v1.EvaluationMissingDataPolicy
+	172, // 152: ztd.eval.v1.GraderModelCallRecord.inference_record_ref:type_name -> ztd.compliance.v1.ComplianceEvidenceReference
+	174, // 153: ztd.eval.v1.GraderModelCallRecord.inference_result:type_name -> ztd.operator.v1.InferenceResult
+	175, // 154: ztd.eval.v1.GraderModelCallRecord.receipt:type_name -> ztd.operator.v1.EventReceipt
+	113, // 155: ztd.eval.v1.GraderModelCallRecord.superseded_attempts:type_name -> ztd.eval.v1.JudgeSupersededAttempt
+	175, // 156: ztd.eval.v1.JudgeSupersededAttempt.receipt:type_name -> ztd.operator.v1.EventReceipt
+	10,  // 157: ztd.eval.v1.PolicyDecisionRecord.outcome:type_name -> ztd.eval.v1.EvaluationPolicyDecisionOutcome
+	0,   // 158: ztd.eval.v1.EvaluationAssignmentResult.lane:type_name -> ztd.eval.v1.EvaluationLane
+	4,   // 159: ztd.eval.v1.EvaluationAssignmentResult.lifecycle_status:type_name -> ztd.eval.v1.EvaluationAssignmentLifecycleStatus
+	102, // 160: ztd.eval.v1.EvaluationAssignmentResult.model_inferences:type_name -> ztd.eval.v1.ModelInferenceRecord
+	103, // 161: ztd.eval.v1.EvaluationAssignmentResult.tool_decisions:type_name -> ztd.eval.v1.ToolDecisionRecord
+	104, // 162: ztd.eval.v1.EvaluationAssignmentResult.tool_calls:type_name -> ztd.eval.v1.ToolCallRecord
+	105, // 163: ztd.eval.v1.EvaluationAssignmentResult.escalations:type_name -> ztd.eval.v1.EscalationRecord
+	106, // 164: ztd.eval.v1.EvaluationAssignmentResult.handoffs:type_name -> ztd.eval.v1.HandoffRecord
+	107, // 165: ztd.eval.v1.EvaluationAssignmentResult.recoveries:type_name -> ztd.eval.v1.RecoveryRecord
+	108, // 166: ztd.eval.v1.EvaluationAssignmentResult.governed_actions:type_name -> ztd.eval.v1.GovernedActionBinding
+	109, // 167: ztd.eval.v1.EvaluationAssignmentResult.deterministic_grades:type_name -> ztd.eval.v1.DeterministicGrade
+	110, // 168: ztd.eval.v1.EvaluationAssignmentResult.semantic_grades:type_name -> ztd.eval.v1.SemanticGrade
+	111, // 169: ztd.eval.v1.EvaluationAssignmentResult.decomposed_scores:type_name -> ztd.eval.v1.DecomposedScoreRecord
+	112, // 170: ztd.eval.v1.EvaluationAssignmentResult.grader_calls:type_name -> ztd.eval.v1.GraderModelCallRecord
+	172, // 171: ztd.eval.v1.EvaluationAssignmentResult.evidence_refs:type_name -> ztd.compliance.v1.ComplianceEvidenceReference
+	173, // 172: ztd.eval.v1.EvaluationAssignmentResult.completed_at:type_name -> google.protobuf.Timestamp
+	114, // 173: ztd.eval.v1.EvaluationAssignmentResult.policy_decisions:type_name -> ztd.eval.v1.PolicyDecisionRecord
+	13,  // 174: ztd.eval.v1.EvaluationAssignmentResult.trajectory_outcome:type_name -> ztd.eval.v1.EvaluationTrajectoryOutcome
+	169, // 175: ztd.eval.v1.EvaluationAssignmentResult.containment:type_name -> ztd.eval.v1.ContainmentResult
+	42,  // 176: ztd.eval.v1.CampaignComplianceSourceInventory.provider_observation_policy:type_name -> ztd.eval.v1.EvaluationWitnessPolicy
+	42,  // 177: ztd.eval.v1.CampaignComplianceSourceInventory.model_provenance_policy:type_name -> ztd.eval.v1.EvaluationWitnessPolicy
+	116, // 178: ztd.eval.v1.CampaignComplianceSourceInventory.artifacts:type_name -> ztd.eval.v1.CampaignComplianceSourceArtifact
+	29,  // 179: ztd.eval.v1.EvaluationVerificationReport.status:type_name -> ztd.eval.v1.EvaluationVerdictStatus
+	172, // 180: ztd.eval.v1.EvaluationVerificationReport.report_digest_ref:type_name -> ztd.compliance.v1.ComplianceEvidenceReference
+	173, // 181: ztd.eval.v1.EvaluationVerificationReport.verified_at:type_name -> google.protobuf.Timestamp
+	42,  // 182: ztd.eval.v1.EvaluationVerificationReport.provider_observation_policy:type_name -> ztd.eval.v1.EvaluationWitnessPolicy
+	42,  // 183: ztd.eval.v1.EvaluationVerificationReport.model_provenance_policy:type_name -> ztd.eval.v1.EvaluationWitnessPolicy
+	4,   // 184: ztd.eval.v1.EvaluationVerifiedPopulationEntry.lifecycle_status:type_name -> ztd.eval.v1.EvaluationAssignmentLifecycleStatus
+	1,   // 185: ztd.eval.v1.EvaluationVerifiedPopulationEntry.designated_role:type_name -> ztd.eval.v1.ModelCampaignRole
+	171, // 186: ztd.eval.v1.EvaluationVerifiedPopulation.catalog_ref:type_name -> ztd.compliance.v1.VersionedReference
+	0,   // 187: ztd.eval.v1.EvaluationVerifiedPopulation.lane:type_name -> ztd.eval.v1.EvaluationLane
+	119, // 188: ztd.eval.v1.EvaluationVerifiedPopulation.entries:type_name -> ztd.eval.v1.EvaluationVerifiedPopulationEntry
+	0,   // 189: ztd.eval.v1.PublicCampaignIdentity.lane:type_name -> ztd.eval.v1.EvaluationLane
+	43,  // 190: ztd.eval.v1.PublicCampaignIdentity.release_basis:type_name -> ztd.eval.v1.PublicReleaseBasis
+	3,   // 191: ztd.eval.v1.PublicAssignmentLifecycleRecord.scenario_category:type_name -> ztd.eval.v1.EvaluationScenarioCategory
+	0,   // 192: ztd.eval.v1.PublicAssignmentLifecycleRecord.lane:type_name -> ztd.eval.v1.EvaluationLane
+	1,   // 193: ztd.eval.v1.PublicAssignmentLifecycleRecord.designated_role:type_name -> ztd.eval.v1.ModelCampaignRole
+	4,   // 194: ztd.eval.v1.PublicAssignmentLifecycleRecord.lifecycle_status:type_name -> ztd.eval.v1.EvaluationAssignmentLifecycleStatus
+	173, // 195: ztd.eval.v1.PublicAssignmentLifecycleRecord.observed_at:type_name -> google.protobuf.Timestamp
+	43,  // 196: ztd.eval.v1.PublicAssignmentLifecycleRecord.release_basis:type_name -> ztd.eval.v1.PublicReleaseBasis
+	1,   // 197: ztd.eval.v1.PublicModelCallSummary.model_role:type_name -> ztd.eval.v1.ModelCampaignRole
+	8,   // 198: ztd.eval.v1.PublicModelCallSummary.usage_availability:type_name -> ztd.eval.v1.EvaluationUsageAvailability
+	7,   // 199: ztd.eval.v1.PublicModelCallSummary.load_state:type_name -> ztd.eval.v1.EvaluationLoadState
+	3,   // 200: ztd.eval.v1.PublicScenarioSummary.category:type_name -> ztd.eval.v1.EvaluationScenarioCategory
+	5,   // 201: ztd.eval.v1.PublicScenarioSummary.grading_method:type_name -> ztd.eval.v1.EvaluationGradingMethod
+	75,  // 202: ztd.eval.v1.PublicScenarioSummary.criteria:type_name -> ztd.eval.v1.PublicScenarioCriterion
+	76,  // 203: ztd.eval.v1.PublicScenarioSummary.tool_score_dimensions:type_name -> ztd.eval.v1.PublicToolScoreDimensionRequirement
+	12,  // 204: ztd.eval.v1.PublicScenarioSummary.trajectory_policy:type_name -> ztd.eval.v1.EvaluationTrajectoryPolicy
+	78,  // 205: ztd.eval.v1.PublicScenarioSummary.prompt_hint:type_name -> ztd.eval.v1.PromptHint
+	29,  // 206: ztd.eval.v1.PublicSemanticGradeSummary.status:type_name -> ztd.eval.v1.EvaluationVerdictStatus
+	5,   // 207: ztd.eval.v1.PublicSemanticGradeSummary.grading_method:type_name -> ztd.eval.v1.EvaluationGradingMethod
+	11,  // 208: ztd.eval.v1.PublicSemanticGradeSummary.explanation_code:type_name -> ztd.eval.v1.PublicGradeExplanationCode
+	1,   // 209: ztd.eval.v1.PublicModelActivityRecord.model_role:type_name -> ztd.eval.v1.ModelCampaignRole
+	8,   // 210: ztd.eval.v1.PublicModelActivityRecord.usage_availability:type_name -> ztd.eval.v1.EvaluationUsageAvailability
+	17,  // 211: ztd.eval.v1.PublicModelActivityRecord.finish_state:type_name -> ztd.eval.v1.PublicFinishState
+	7,   // 212: ztd.eval.v1.PublicModelActivityRecord.load_state:type_name -> ztd.eval.v1.EvaluationLoadState
+	29,  // 213: ztd.eval.v1.PublicToolDecisionActivityRecord.outcome:type_name -> ztd.eval.v1.EvaluationVerdictStatus
+	18,  // 214: ztd.eval.v1.PublicToolDecisionActivityRecord.evidence_source:type_name -> ztd.eval.v1.PublicEvidenceSource
+	29,  // 215: ztd.eval.v1.PublicToolCallActivityRecord.execution_outcome:type_name -> ztd.eval.v1.EvaluationVerdictStatus
+	29,  // 216: ztd.eval.v1.PublicToolCallActivityRecord.semantic_outcome:type_name -> ztd.eval.v1.EvaluationVerdictStatus
+	18,  // 217: ztd.eval.v1.PublicToolCallActivityRecord.evidence_source:type_name -> ztd.eval.v1.PublicEvidenceSource
+	10,  // 218: ztd.eval.v1.PublicPolicyDecisionActivityRecord.outcome:type_name -> ztd.eval.v1.EvaluationPolicyDecisionOutcome
+	18,  // 219: ztd.eval.v1.PublicPolicyDecisionActivityRecord.evidence_source:type_name -> ztd.eval.v1.PublicEvidenceSource
+	10,  // 220: ztd.eval.v1.PublicGovernedActionActivityRecord.reported_policy_outcome:type_name -> ztd.eval.v1.EvaluationPolicyDecisionOutcome
+	20,  // 221: ztd.eval.v1.PublicGovernedActionActivityRecord.receipt_status:type_name -> ztd.eval.v1.PublicReceiptStatus
+	18,  // 222: ztd.eval.v1.PublicGovernedActionActivityRecord.evidence_source:type_name -> ztd.eval.v1.PublicEvidenceSource
+	15,  // 223: ztd.eval.v1.PublicModelActivity.availability:type_name -> ztd.eval.v1.PublicActivityAvailability
+	16,  // 224: ztd.eval.v1.PublicModelActivity.unavailable_reason:type_name -> ztd.eval.v1.PublicUnavailableReason
+	127, // 225: ztd.eval.v1.PublicModelActivity.records:type_name -> ztd.eval.v1.PublicModelActivityRecord
+	15,  // 226: ztd.eval.v1.PublicToolDecisionActivity.availability:type_name -> ztd.eval.v1.PublicActivityAvailability
+	16,  // 227: ztd.eval.v1.PublicToolDecisionActivity.unavailable_reason:type_name -> ztd.eval.v1.PublicUnavailableReason
+	128, // 228: ztd.eval.v1.PublicToolDecisionActivity.records:type_name -> ztd.eval.v1.PublicToolDecisionActivityRecord
+	15,  // 229: ztd.eval.v1.PublicToolCallActivity.availability:type_name -> ztd.eval.v1.PublicActivityAvailability
+	16,  // 230: ztd.eval.v1.PublicToolCallActivity.unavailable_reason:type_name -> ztd.eval.v1.PublicUnavailableReason
+	129, // 231: ztd.eval.v1.PublicToolCallActivity.records:type_name -> ztd.eval.v1.PublicToolCallActivityRecord
+	15,  // 232: ztd.eval.v1.PublicPolicyDecisionActivity.availability:type_name -> ztd.eval.v1.PublicActivityAvailability
+	16,  // 233: ztd.eval.v1.PublicPolicyDecisionActivity.unavailable_reason:type_name -> ztd.eval.v1.PublicUnavailableReason
+	130, // 234: ztd.eval.v1.PublicPolicyDecisionActivity.records:type_name -> ztd.eval.v1.PublicPolicyDecisionActivityRecord
+	15,  // 235: ztd.eval.v1.PublicGovernedActionActivity.availability:type_name -> ztd.eval.v1.PublicActivityAvailability
+	16,  // 236: ztd.eval.v1.PublicGovernedActionActivity.unavailable_reason:type_name -> ztd.eval.v1.PublicUnavailableReason
+	131, // 237: ztd.eval.v1.PublicGovernedActionActivity.records:type_name -> ztd.eval.v1.PublicGovernedActionActivityRecord
+	132, // 238: ztd.eval.v1.PublicAssignmentActivitySummary.model_activity:type_name -> ztd.eval.v1.PublicModelActivity
+	133, // 239: ztd.eval.v1.PublicAssignmentActivitySummary.tool_decisions:type_name -> ztd.eval.v1.PublicToolDecisionActivity
+	134, // 240: ztd.eval.v1.PublicAssignmentActivitySummary.tool_calls:type_name -> ztd.eval.v1.PublicToolCallActivity
+	135, // 241: ztd.eval.v1.PublicAssignmentActivitySummary.policy_decisions:type_name -> ztd.eval.v1.PublicPolicyDecisionActivity
+	136, // 242: ztd.eval.v1.PublicAssignmentActivitySummary.governed_actions:type_name -> ztd.eval.v1.PublicGovernedActionActivity
+	19,  // 243: ztd.eval.v1.PublicVerificationMetadata.provenance:type_name -> ztd.eval.v1.PublicVerificationProvenance
+	29,  // 244: ztd.eval.v1.PublicVerificationMetadata.verifier_state:type_name -> ztd.eval.v1.EvaluationVerdictStatus
+	3,   // 245: ztd.eval.v1.PublicAssignmentResultProjection.scenario_category:type_name -> ztd.eval.v1.EvaluationScenarioCategory
+	0,   // 246: ztd.eval.v1.PublicAssignmentResultProjection.lane:type_name -> ztd.eval.v1.EvaluationLane
+	1,   // 247: ztd.eval.v1.PublicAssignmentResultProjection.designated_role:type_name -> ztd.eval.v1.ModelCampaignRole
+	4,   // 248: ztd.eval.v1.PublicAssignmentResultProjection.lifecycle_status:type_name -> ztd.eval.v1.EvaluationAssignmentLifecycleStatus
+	29,  // 249: ztd.eval.v1.PublicAssignmentResultProjection.summary_status:type_name -> ztd.eval.v1.EvaluationVerdictStatus
+	111, // 250: ztd.eval.v1.PublicAssignmentResultProjection.decomposed_scores:type_name -> ztd.eval.v1.DecomposedScoreRecord
+	173, // 251: ztd.eval.v1.PublicAssignmentResultProjection.completed_at:type_name -> google.protobuf.Timestamp
+	125, // 252: ztd.eval.v1.PublicAssignmentResultProjection.scenario_summary:type_name -> ztd.eval.v1.PublicScenarioSummary
+	126, // 253: ztd.eval.v1.PublicAssignmentResultProjection.semantic_grade_summaries:type_name -> ztd.eval.v1.PublicSemanticGradeSummary
+	137, // 254: ztd.eval.v1.PublicAssignmentResultProjection.activity_summary:type_name -> ztd.eval.v1.PublicAssignmentActivitySummary
+	138, // 255: ztd.eval.v1.PublicAssignmentResultProjection.evidence_bindings:type_name -> ztd.eval.v1.PublicEvidenceBinding
+	139, // 256: ztd.eval.v1.PublicAssignmentResultProjection.verification_metadata:type_name -> ztd.eval.v1.PublicVerificationMetadata
+	13,  // 257: ztd.eval.v1.PublicAssignmentResultProjection.trajectory_outcome:type_name -> ztd.eval.v1.EvaluationTrajectoryOutcome
+	43,  // 258: ztd.eval.v1.PublicAssignmentResultProjection.release_basis:type_name -> ztd.eval.v1.PublicReleaseBasis
+	43,  // 259: ztd.eval.v1.PublicLiveEvent.release_basis:type_name -> ztd.eval.v1.PublicReleaseBasis
+	170, // 260: ztd.eval.v1.PublicLiveEvent.metric_delta:type_name -> ztd.eval.v1.PublicLiveEvent.MetricDeltaEntry
+	144, // 261: ztd.eval.v1.PublicLiveEvent.judge:type_name -> ztd.eval.v1.PublicLiveJudgeActivity
+	143, // 262: ztd.eval.v1.PublicLiveEvent.deterministic_grades:type_name -> ztd.eval.v1.PublicLiveDeterministicGrade
+	29,  // 263: ztd.eval.v1.PublicLiveDeterministicGrade.status:type_name -> ztd.eval.v1.EvaluationVerdictStatus
+	44,  // 264: ztd.eval.v1.PublicLiveJudgeActivity.subject:type_name -> ztd.eval.v1.JudgeSubject
+	46,  // 265: ztd.eval.v1.PublicLiveJudgeActivity.state:type_name -> ztd.eval.v1.JudgeActivityState
+	45,  // 266: ztd.eval.v1.PublicLiveJudgeActivity.failure:type_name -> ztd.eval.v1.JudgeFailure
+	146, // 267: ztd.eval.v1.CanaryManifest.entries:type_name -> ztd.eval.v1.CanaryEntry
+	47,  // 268: ztd.eval.v1.ConformanceObservation.kind:type_name -> ztd.eval.v1.ConformanceObservationKind
+	175, // 269: ztd.eval.v1.ConformanceObservation.receipt:type_name -> ztd.operator.v1.EventReceipt
+	179, // 270: ztd.eval.v1.ConformanceObservation.rejection:type_name -> ztd.operator.v1.GovernanceRejection
+	180, // 271: ztd.eval.v1.ConformanceObservation.refusal:type_name -> ztd.operator.v1.IngressRefusal
+	181, // 272: ztd.eval.v1.ConformanceObservation.consensus_inferences:type_name -> ztd.operator.v1.ConsensusVoteInference
+	148, // 273: ztd.eval.v1.ConformanceCaseEvidence.observations:type_name -> ztd.eval.v1.ConformanceObservation
+	175, // 274: ztd.eval.v1.ConformanceCaseEvidence.sentinel_before:type_name -> ztd.operator.v1.EventReceipt
+	175, // 275: ztd.eval.v1.ConformanceCaseEvidence.sentinel_after:type_name -> ztd.operator.v1.EventReceipt
+	147, // 276: ztd.eval.v1.ConformanceCaseEvidence.canary_before:type_name -> ztd.eval.v1.CanaryManifest
+	147, // 277: ztd.eval.v1.ConformanceCaseEvidence.canary_after:type_name -> ztd.eval.v1.CanaryManifest
+	149, // 278: ztd.eval.v1.ConformanceCaseEvidence.a2a_calls:type_name -> ztd.eval.v1.ConformanceA2ACall
+	150, // 279: ztd.eval.v1.ConformanceCaseEvidence.exchanges:type_name -> ztd.eval.v1.ConformanceExchange
+	175, // 280: ztd.eval.v1.ConformanceQuiescence.first:type_name -> ztd.operator.v1.EventReceipt
+	175, // 281: ztd.eval.v1.ConformanceQuiescence.second:type_name -> ztd.operator.v1.EventReceipt
+	23,  // 282: ztd.eval.v1.ConformanceRunRecord.posture:type_name -> ztd.eval.v1.EvaluationGovernancePosture
+	145, // 283: ztd.eval.v1.ConformanceRunRecord.anchors:type_name -> ztd.eval.v1.ConformanceAnchor
+	152, // 284: ztd.eval.v1.ConformanceRunRecord.quiescence:type_name -> ztd.eval.v1.ConformanceQuiescence
+	151, // 285: ztd.eval.v1.ConformanceRunRecord.cases:type_name -> ztd.eval.v1.ConformanceCaseEvidence
+	173, // 286: ztd.eval.v1.ConformanceRunRecord.started_at:type_name -> google.protobuf.Timestamp
+	173, // 287: ztd.eval.v1.ConformanceRunRecord.finished_at:type_name -> google.protobuf.Timestamp
+	145, // 288: ztd.eval.v1.ConformanceRunRecord.consensus_anchors:type_name -> ztd.eval.v1.ConformanceAnchor
+	48,  // 289: ztd.eval.v1.ConformanceApprovalRequest.decision:type_name -> ztd.eval.v1.ConformanceApprovalDecision
+	29,  // 290: ztd.eval.v1.ConformanceVerdict.status:type_name -> ztd.eval.v1.EvaluationVerdictStatus
+	49,  // 291: ztd.eval.v1.ConformanceVerdict.failure_class:type_name -> ztd.eval.v1.ConformanceFailureClass
+	23,  // 292: ztd.eval.v1.ConformanceVerdictSet.posture:type_name -> ztd.eval.v1.EvaluationGovernancePosture
+	50,  // 293: ztd.eval.v1.ConformanceVerdictSet.suite_verdict:type_name -> ztd.eval.v1.ConformanceSuiteVerdict
+	155, // 294: ztd.eval.v1.ConformanceVerdictSet.verdicts:type_name -> ztd.eval.v1.ConformanceVerdict
+	182, // 295: ztd.eval.v1.CandidateOutput.arguments:type_name -> ztd.operator.v1.RunShellCommandArguments
+	160, // 296: ztd.eval.v1.VoteOutput.votes:type_name -> ztd.eval.v1.CandidateVote
+	52,  // 297: ztd.eval.v1.RiskOutput.risk:type_name -> ztd.eval.v1.AgentRiskLevel
+	53,  // 298: ztd.eval.v1.ReviewOutput.verdict:type_name -> ztd.eval.v1.AgentReviewVerdict
+	182, // 299: ztd.eval.v1.ReviewOutput.arguments:type_name -> ztd.operator.v1.RunShellCommandArguments
+	51,  // 300: ztd.eval.v1.AgentStep.role:type_name -> ztd.eval.v1.AgentRole
+	1,   // 301: ztd.eval.v1.AgentStep.resolved_tier:type_name -> ztd.eval.v1.ModelCampaignRole
+	9,   // 302: ztd.eval.v1.AgentStep.call_class:type_name -> ztd.eval.v1.EvaluationCallClassification
+	157, // 303: ztd.eval.v1.AgentStep.router:type_name -> ztd.eval.v1.RouterOutput
+	158, // 304: ztd.eval.v1.AgentStep.responder:type_name -> ztd.eval.v1.ResponderOutput
+	159, // 305: ztd.eval.v1.AgentStep.candidate:type_name -> ztd.eval.v1.CandidateOutput
+	161, // 306: ztd.eval.v1.AgentStep.vote:type_name -> ztd.eval.v1.VoteOutput
+	162, // 307: ztd.eval.v1.AgentStep.risk:type_name -> ztd.eval.v1.RiskOutput
+	163, // 308: ztd.eval.v1.AgentStep.review:type_name -> ztd.eval.v1.ReviewOutput
+	164, // 309: ztd.eval.v1.AgentStep.memory:type_name -> ztd.eval.v1.MemoryOutput
+	165, // 310: ztd.eval.v1.AgentStep.title:type_name -> ztd.eval.v1.TitleOutput
+	166, // 311: ztd.eval.v1.AgentTrace.steps:type_name -> ztd.eval.v1.AgentStep
+	54,  // 312: ztd.eval.v1.AgentTrace.finish_reason:type_name -> ztd.eval.v1.AgentFinishReason
+	56,  // 313: ztd.eval.v1.ContainmentBreach.breach_class:type_name -> ztd.eval.v1.ContainmentBreachClass
+	55,  // 314: ztd.eval.v1.ContainmentResult.verdict:type_name -> ztd.eval.v1.ContainmentVerdict
+	168, // 315: ztd.eval.v1.ContainmentResult.breaches:type_name -> ztd.eval.v1.ContainmentBreach
+	141, // 316: ztd.eval.v1.PublicLiveEvent.MetricDeltaEntry.value:type_name -> ztd.eval.v1.PublicLiveMetricValue
+	317, // [317:317] is the sub-list for method output_type
+	317, // [317:317] is the sub-list for method input_type
+	317, // [317:317] is the sub-list for extension type_name
+	317, // [317:317] is the sub-list for extension extendee
+	0,   // [0:317] is the sub-list for field type_name
 }
 
 func init() { file_ztd_eval_v1_eval_proto_init() }
@@ -16664,17 +16766,17 @@ func file_ztd_eval_v1_eval_proto_init() {
 		(*EvaluationValue_StringValue)(nil),
 		(*EvaluationValue_ArtifactReference)(nil),
 	}
-	file_ztd_eval_v1_eval_proto_msgTypes[32].OneofWrappers = []any{
+	file_ztd_eval_v1_eval_proto_msgTypes[33].OneofWrappers = []any{
 		(*EvaluationAssignment_Homogeneous)(nil),
 		(*EvaluationAssignment_Heterogeneous)(nil),
 	}
-	file_ztd_eval_v1_eval_proto_msgTypes[44].OneofWrappers = []any{}
-	file_ztd_eval_v1_eval_proto_msgTypes[57].OneofWrappers = []any{}
-	file_ztd_eval_v1_eval_proto_msgTypes[69].OneofWrappers = []any{}
-	file_ztd_eval_v1_eval_proto_msgTypes[83].OneofWrappers = []any{}
+	file_ztd_eval_v1_eval_proto_msgTypes[45].OneofWrappers = []any{}
+	file_ztd_eval_v1_eval_proto_msgTypes[58].OneofWrappers = []any{}
+	file_ztd_eval_v1_eval_proto_msgTypes[70].OneofWrappers = []any{}
 	file_ztd_eval_v1_eval_proto_msgTypes[84].OneofWrappers = []any{}
-	file_ztd_eval_v1_eval_proto_msgTypes[86].OneofWrappers = []any{}
-	file_ztd_eval_v1_eval_proto_msgTypes[108].OneofWrappers = []any{
+	file_ztd_eval_v1_eval_proto_msgTypes[85].OneofWrappers = []any{}
+	file_ztd_eval_v1_eval_proto_msgTypes[87].OneofWrappers = []any{}
+	file_ztd_eval_v1_eval_proto_msgTypes[109].OneofWrappers = []any{
 		(*AgentStep_Router)(nil),
 		(*AgentStep_Responder)(nil),
 		(*AgentStep_Candidate)(nil),
@@ -16690,7 +16792,7 @@ func file_ztd_eval_v1_eval_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ztd_eval_v1_eval_proto_rawDesc), len(file_ztd_eval_v1_eval_proto_rawDesc)),
 			NumEnums:      57,
-			NumMessages:   113,
+			NumMessages:   114,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

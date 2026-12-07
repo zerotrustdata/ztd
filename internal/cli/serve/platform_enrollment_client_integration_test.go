@@ -393,9 +393,9 @@ func TestOperatorBootstrap_RecordsItsKeysBeforeTheRequestIsAnnounced(t *testing.
 		if assert.NoError(t, err, "the state must exist before the request is created") {
 			assert.NoError(t, json.Unmarshal(data, &obs.recorded))
 		}
-		var opErr error
-		obs.requested.Operator, opErr = auth.CSRFingerprint(req.Enrollment.Operator.OperatorCSRPEM)
-		assert.NoError(t, opErr)
+		if fingerprint, opErr := auth.CSRFingerprint(req.Enrollment.Operator.OperatorCSRPEM); assert.NoError(t, opErr) {
+			obs.requested.Operator = fingerprint
+		}
 		key, keyErr := models.DecodeAuditorPublicKey(req.Enrollment.Operator.AuditorPublicKey)
 		if assert.NoError(t, keyErr) {
 			obs.requested.AuditorKey = pqcrypto.KeyID(key)

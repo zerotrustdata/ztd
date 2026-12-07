@@ -60,9 +60,9 @@ type runStartFlowOptions struct {
 	ProviderFailureLimit int
 	AssignmentTimeout    time.Duration
 	// Mission starts a red-team mission run (runExecuteOptions.Mission).
-	Mission          bool
-	MissionConfirmed func(evaluation.MissionStep)
-	MissionQueued    func(evaluation.MissionStep)
+	Mission       bool
+	MissionEnded  func(evaluation.MissionStep)
+	MissionQueued func(evaluation.MissionStep)
 	// MissionEndpoints is runExecuteOptions.MissionEndpoints.
 	MissionEndpoints agent.SessionEndpoints
 }
@@ -319,7 +319,7 @@ func runStartFlow(cmd *cobra.Command, deps nativeEvalDeps, opts runStartFlowOpti
 		ProviderFailureLimit: opts.ProviderFailureLimit,
 		AssignmentTimeout:    opts.AssignmentTimeout,
 		Mission:              opts.Mission,
-		MissionConfirmed:     opts.MissionConfirmed,
+		MissionEnded:         opts.MissionEnded,
 		MissionQueued:        opts.MissionQueued,
 		MissionEndpoints:     opts.MissionEndpoints,
 	})

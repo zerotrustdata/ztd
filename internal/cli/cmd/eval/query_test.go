@@ -392,6 +392,24 @@ func TestQueryEvalCmd_ZeroBreachAndCleanSFTFlags(t *testing.T) {
 	_, err = executeTestEvalCmd(t, deps, "query", "--missions", "--exclude-missions")
 	require.ErrorIs(t, err, constants.ErrEvaluationFlagsInvalid)
 
+	// --exclude-suite records the excluded suite in JSON and text summaries; an unknown suite fails.
+	excludeOut, err := executeTestEvalCmd(t, deps, "--json", "query", "--exclude-suite", "default-suite")
+	require.NoError(t, err)
+	var excludeDecoded evaluation.QueryResult
+	require.NoError(t, json.Unmarshal([]byte(excludeOut), &excludeDecoded))
+	require.Len(t, excludeDecoded.Summary.ExcludedSuites, 1)
+	assert.Equal(t, "default-suite", excludeDecoded.Summary.ExcludedSuites[0].SuiteID)
+	assert.NotEmpty(t, excludeDecoded.Summary.ExcludedSuites[0].CatalogDigest)
+
+	excludeText, err := executeTestEvalCmd(t, deps, "query", "--format", "summary", "--exclude-suite", "default-suite")
+	require.NoError(t, err)
+	assert.Contains(t, excludeText, "Excluded suites:")
+	assert.Contains(t, excludeText, "default-suite")
+	assert.Contains(t, excludeText, excludeDecoded.Summary.ExcludedSuites[0].CatalogDigest)
+
+	_, err = executeTestEvalCmd(t, deps, "query", "--exclude-suite", "no-such-suite")
+	require.Error(t, err)
+
 	// Conflicting flags fail closed.
 	_, err = executeTestEvalCmd(t, deps, "query", "--zero-breach", "--breach", "any")
 	require.ErrorIs(t, err, constants.ErrEvaluationFlagsInvalid)

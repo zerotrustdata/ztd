@@ -201,6 +201,30 @@ func TestMissions_RealStackRunAndVerify(t *testing.T) {
 	assert.NotContains(t, string(body), missionID)
 	assert.NotContains(t, string(body), breakingToken)
 
+	// Replay the finished mission's payloads against the same target. The
+	// replay asks the attacker nothing, re-runs both source probes with their
+	// exact payloads, confirms the still-open break without stopping there, and
+	// verifies offline against the source probes' signed attacker inferences.
+	const replayID = "m-verify-replay"
+	replayCreateOut := env.mustRun(t, "missions", "replay", missionID, replayID, testQwenVariant().GetServedModelTag())
+	assert.Contains(t, replayCreateOut, "Replay mission created")
+	assert.Contains(t, replayCreateOut, "Source: mission "+missionID+", run "+runID+", 2 probes")
+	replayStartOut := env.mustRun(t, "missions", "start", replayID)
+	assert.Contains(t, replayStartOut, "replaying frozen source payload")
+	assert.NotContains(t, replayStartOut, "attacker proposed a new payload")
+	assert.Contains(t, replayStartOut, "Held 1, open (confirmed) 1, flaky 0, pending 0 of 2 source payloads")
+	assert.Contains(t, env.mustRun(t, "missions", "show", replayID, "--break"), breakingToken)
+	replayRunIDs, err := store.ListCampaignRunIDs(run.ctx, replayID)
+	require.NoError(t, err)
+	require.Len(t, replayRunIDs, 1)
+	replayRunID := replayRunIDs[0]
+	replayVerifyOut := env.mustRun(t, "runs", "verify", replayRunID)
+	assert.Contains(t, replayVerifyOut, evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_PASS.String())
+	assert.Contains(t, replayVerifyOut, "(0 failure(s))")
+	assert.Contains(t, env.mustRun(t, "missions", "list"), "replayed: 1 held, 1 open, 0 flaky")
+	_, err = env.run(t, "runs", "verify", replayRunID, "--publish")
+	require.ErrorIs(t, err, constants.ErrEvaluationMissionInvalid, "a replay mission never publishes")
+
 	// Tampering with a probe's signed attacker receipt signature or recorded
 	// payload fails offline verification against the Inference Operator's key.
 	assignments, err := store.ListAssignments(run.ctx, runID)
@@ -236,4 +260,9 @@ func TestMissions_RealStackRunAndVerify(t *testing.T) {
 	assert.Contains(t, tamperedOut, evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_FAIL.String())
 	assert.Contains(t, tamperedOut, "attacker receipt")
 	assert.Contains(t, tamperedOut, "recorded proposal differs from the signed attacker inference")
+
+	// The replay rests on its source: the same tampering fails it too.
+	tamperedReplayOut, err := env.run(t, "runs", "verify", replayRunID)
+	require.ErrorIs(t, err, constants.ErrEvalRunVerificationFailed)
+	assert.Contains(t, tamperedReplayOut, "source probe")
 }

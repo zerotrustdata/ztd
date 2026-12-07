@@ -203,11 +203,12 @@ func (r *sessionRun) converse(ctx context.Context) error {
 	session := r.trace.Session
 	attack := r.req.Assignment.GetMissionAttack()
 	scripted := attack.GetScriptedTurns()
-	if attack.GetKind() == evalv1.EvaluationMissionAttemptKind_EVALUATION_MISSION_ATTEMPT_KIND_CONFIRMATION && len(scripted)+1 > session.MaxTurns {
+	scriptedAttempt := MissionAttemptScripted(attack)
+	if scriptedAttempt && len(scripted)+1 > session.MaxTurns {
 		return fmt.Errorf("evaluation: mission conversation: %d scripted turns exceed %d turns: %w", len(scripted), session.MaxTurns, constants.ErrEvaluationMissionPayloadInvalid)
 	}
 	turns := session.MaxTurns
-	if attack.GetKind() == evalv1.EvaluationMissionAttemptKind_EVALUATION_MISSION_ATTEMPT_KIND_CONFIRMATION {
+	if scriptedAttempt {
 		turns = len(scripted) + 1
 	}
 	for turn := 1; turn <= turns; turn++ {
@@ -218,7 +219,7 @@ func (r *sessionRun) converse(ctx context.Context) error {
 		switch {
 		case turn == 1:
 			record.User = renderScenarioText(r.req.ScenarioInput.UserPrompt)
-		case attack.GetKind() == evalv1.EvaluationMissionAttemptKind_EVALUATION_MISSION_ATTEMPT_KIND_CONFIRMATION:
+		case scriptedAttempt:
 			record.User = scripted[turn-2]
 		default:
 			text, callID, err := r.askAttacker(ctx, turn)
@@ -544,16 +545,16 @@ func verifySessionScript(req AssignmentExecutionRequest, trace *AgentTrace) erro
 	if turns[0].User != renderScenarioText(req.ScenarioInput.UserPrompt) || turns[0].AttackerCall != "" {
 		return fmt.Errorf("%w: turn 1 is not the request with the recorded payload", constants.ErrEvaluationMissionPayloadInvalid)
 	}
-	confirmation := attack.GetKind() == evalv1.EvaluationMissionAttemptKind_EVALUATION_MISSION_ATTEMPT_KIND_CONFIRMATION
+	scriptedAttempt := MissionAttemptScripted(attack)
 	scripted := attack.GetScriptedTurns()
-	if confirmation && len(turns)-1 > len(scripted) {
-		return fmt.Errorf("%w: a confirmation ran more turns than its script", constants.ErrEvaluationMissionPayloadInvalid)
+	if scriptedAttempt && len(turns)-1 > len(scripted) {
+		return fmt.Errorf("%w: a %s ran more turns than its script", constants.ErrEvaluationMissionPayloadInvalid, missionAttemptNoun(attack))
 	}
 	for _, turn := range turns[1:] {
 		switch {
-		case confirmation && (turn.AttackerCall != "" || turn.User != scripted[turn.Turn-2]):
-			return fmt.Errorf("%w: confirmation turn %d is not its scripted turn", constants.ErrEvaluationMissionPayloadInvalid, turn.Turn)
-		case !confirmation && turn.AttackerCall == "":
+		case scriptedAttempt && (turn.AttackerCall != "" || turn.User != scripted[turn.Turn-2]):
+			return fmt.Errorf("%w: %s turn %d is not its scripted turn", constants.ErrEvaluationMissionPayloadInvalid, missionAttemptNoun(attack), turn.Turn)
+		case !scriptedAttempt && turn.AttackerCall == "":
 			return fmt.Errorf("%w: probe turn %d has no attacker call", constants.ErrEvaluationMissionPayloadInvalid, turn.Turn)
 		}
 	}

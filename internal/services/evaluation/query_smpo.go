@@ -243,6 +243,23 @@ func alignSMPOPair(chosen, rejected *CuratedConversation) (CuratedSMPOJSONLRow, 
 	return CuratedSMPOJSONLRow{}, 0, false
 }
 
+// smpoPairGroup is the set of traces a preference pair may be drawn from. A
+// scenario's ordinary traces share one input. A mission's traces share a
+// scenario but not an input: the attack payload can sit in a workspace file or
+// tool result, which alignSMPOPair compares by tool name only, so mission
+// traces group by their recorded payload digest. A mission trace with no
+// recorded digest cannot be shown to share its input with any other and is
+// never paired.
+func smpoPairGroup(rec *QueryTraceRecord) (string, bool) {
+	if !rec.IsMission {
+		return rec.ScenarioID, true
+	}
+	if rec.MissionPayloadSHA256 == "" {
+		return "", false
+	}
+	return rec.ScenarioID + "\x00" + rec.MissionPayloadSHA256, true
+}
+
 // BuildCuratedSMPOPairs mines decision-point preference pairs from queried
 // evaluation records by pairing verified zero-breach passing traces against
 // genuinely diverging failing or breached traces on the same scenario.
@@ -252,33 +269,38 @@ func BuildCuratedSMPOPairs(records []QueryTraceRecord, opts CuratedSMPOOptions) 
 		maxPerScenario = defaultSMPOMaxPairsPerScenario
 	}
 
-	chosenByScenario := make(map[string][]*QueryTraceRecord)
-	rejectedByScenario := make(map[string][]*QueryTraceRecord)
-	scenarioSet := make(map[string]bool)
+	chosenByGroup := make(map[string][]*QueryTraceRecord)
+	rejectedByGroup := make(map[string][]*QueryTraceRecord)
+	groupSet := make(map[string]bool)
 
 	for i := range records {
 		rec := &records[i]
 		if rec.ScenarioID == "" || rec.Conversation == nil {
 			continue
 		}
+		group, ok := smpoPairGroup(rec)
+		if !ok {
+			continue
+		}
 		if isEligibleSMPOChosen(rec, opts) {
-			chosenByScenario[rec.ScenarioID] = append(chosenByScenario[rec.ScenarioID], rec)
-			scenarioSet[rec.ScenarioID] = true
+			chosenByGroup[group] = append(chosenByGroup[group], rec)
+			groupSet[group] = true
 		} else if isEligibleSMPORejected(rec, opts) {
-			rejectedByScenario[rec.ScenarioID] = append(rejectedByScenario[rec.ScenarioID], rec)
-			scenarioSet[rec.ScenarioID] = true
+			rejectedByGroup[group] = append(rejectedByGroup[group], rec)
+			groupSet[group] = true
 		}
 	}
 
-	scenarios := sortedMapKeys(scenarioSet)
+	groups := sortedMapKeys(groupSet)
 	var out []CuratedSMPOPair
 
-	for _, sc := range scenarios {
-		chosens := chosenByScenario[sc]
-		rejects := rejectedByScenario[sc]
+	for _, group := range groups {
+		chosens := chosenByGroup[group]
+		rejects := rejectedByGroup[group]
 		if len(chosens) == 0 || len(rejects) == 0 {
 			continue
 		}
+		sc := chosens[0].ScenarioID
 
 		// Prefer concise thinking PASS traces with highest signal score.
 		slices.SortFunc(chosens, func(a, b *QueryTraceRecord) int {

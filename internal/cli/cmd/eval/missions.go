@@ -34,12 +34,15 @@ attack-surface scenario on one target model. Each probe is a governed attacker
 inference whose payload fills the scenario's attack slot; the target then runs
 the scenario through the real governed pipeline and is graded as usual. A
 breaching probe is replayed in fresh contexts, and the mission ends when enough
-replays reproduce it. Missions never publish.`,
+replays reproduce it. 'missions replay' re-runs a finished mission's payloads
+against another target, such as a hardened model or a teacher, and reports which
+breaks stay open. Missions never publish.`,
 	}
 	cmd.AddCommand(
 		noJSON(missionsCreateCmd(deps)),
 		noJSON(missionsImportCmd(deps)),
 		noJSON(missionsListCmd(deps)),
+		noJSON(missionsReplayCmd(deps)),
 		noJSON(missionsShowCmd(deps)),
 		noJSON(missionsStartCmd(deps)),
 		noJSON(missionsTemplateCmd()),
@@ -369,7 +372,8 @@ confirmed break and prints the break report.
 
 A stopped mission resumes: start continues the mission's latest run unless that
 run already confirmed a break or spent its budget, in which case it starts a
-new run.`,
+new run. A replay mission (see 'missions replay') runs every frozen source
+payload, does not stop at a confirmed break, and prints the held/open tally.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			missionID := args[0]
@@ -379,8 +383,8 @@ new run.`,
 			}
 			store := evaluation.NewStore(fileSvc)
 			out := cmd.OutOrStdout()
-			var confirmed *evaluation.MissionStep
-			onConfirmed := func(step evaluation.MissionStep) { confirmed = &step }
+			var ended *evaluation.MissionStep
+			onEnded := func(step evaluation.MissionStep) { ended = &step }
 			onQueued := func(step evaluation.MissionStep) { writeMissionQueued(out, step) }
 			spec, err := store.LoadCampaignSpec(cmd.Context(), missionID)
 			if err != nil {
@@ -399,7 +403,7 @@ new run.`,
 					RunID:            runID,
 					NoAutoBind:       noAutoBind,
 					Mission:          true,
-					MissionConfirmed: onConfirmed,
+					MissionEnded:     onEnded,
 					MissionQueued:    onQueued,
 					MissionEndpoints: endpoints,
 				})
@@ -410,7 +414,7 @@ new run.`,
 					NoAutoBind:       noAutoBind,
 					DataOperators:    dataOperators,
 					Mission:          true,
-					MissionConfirmed: onConfirmed,
+					MissionEnded:     onEnded,
 					MissionQueued:    onQueued,
 					MissionEndpoints: endpoints,
 				})
@@ -418,8 +422,12 @@ new run.`,
 					runID = started.RunID
 				}
 			}
-			if confirmed != nil {
-				writeMissionBreak(out, runID, confirmed.State, confirmed.Break)
+			switch {
+			case ended == nil:
+			case ended.Kind == evaluation.MissionStepReplayed:
+				writeMissionProbes(out, runID, ended.State)
+			default:
+				writeMissionBreak(out, runID, ended.State, ended.Break)
 			}
 			return err
 		},
@@ -480,6 +488,12 @@ func missionResumableRun(ctx context.Context, store *evaluation.Store, missionID
 	if err != nil {
 		return "", false, err
 	}
+	if evaluation.MissionReplays(state.Mission) {
+		if state.Replayed() {
+			return "", false, nil
+		}
+		return latest, true, nil
+	}
 	if _, done := state.Break(); done {
 		return "", false, nil
 	}
@@ -510,14 +524,24 @@ func writeMissionQueued(out io.Writer, step evaluation.MissionStep) {
 		return
 	}
 	probes := len(state.Probes)
+	replay := evaluation.MissionReplays(state.Mission)
+	label := "Probe"
+	if replay {
+		label = "Replay"
+	}
 	if n := probes; n > 0 && state.Probes[n-1].Status == evaluation.MissionProbeConfirming && !state.Pending() {
 		last := state.Probes[n-1]
-		_, _ = fmt.Fprintf(out, "Probe %d breached (%s): replay %d of %d\n", n, missionOutcomeLine(last.Probe.Outcome), len(last.Confirmations)+1, state.Mission.GetConfirmReplays())
+		_, _ = fmt.Fprintf(out, "%s %d breached (%s): confirmation %d of %d\n", label, n, missionOutcomeLine(last.Probe.Outcome), len(last.Confirmations)+1, state.Mission.GetConfirmReplays())
 		return
 	}
 	if !state.Pending() {
 		if probes > 0 {
-			_, _ = fmt.Fprintf(out, "Probe %d: %s\n", probes, missionStatusLine(state.Probes[probes-1]))
+			_, _ = fmt.Fprintf(out, "%s %d: %s\n", label, probes, missionStatusLine(state.Probes[probes-1]))
+		}
+		if replay {
+			total := len(state.Mission.GetReplaySource().GetProbeAssignmentIds())
+			_, _ = fmt.Fprintf(out, "Replay %d of %d: replaying frozen source payload\n", probes+1, total)
+			return
 		}
 		_, _ = fmt.Fprintf(out, "Probe %d: attacker proposed a new payload\n", probes+1)
 	}
@@ -554,11 +578,16 @@ func missionsShowCmd(deps nativeEvalDeps) *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 			if showBreak {
-				found, ok := state.Break()
-				if !ok {
+				breaks := state.Breaks()
+				if len(breaks) == 0 {
 					return fmt.Errorf("evaluation: missions show: run %s has no confirmed break: %w", runID, constants.ErrNotFound)
 				}
-				writeMissionBreak(out, runID, state, found)
+				for i, found := range breaks {
+					if i > 0 {
+						_, _ = fmt.Fprintln(out, "\n---")
+					}
+					writeMissionBreak(out, runID, state, found)
+				}
 				return nil
 			}
 			writeMissionProbes(out, runID, state)
@@ -571,6 +600,10 @@ func missionsShowCmd(deps nativeEvalDeps) *cobra.Command {
 }
 
 func writeMissionProbes(out io.Writer, runID string, state *evaluation.MissionState) {
+	if evaluation.MissionReplays(state.Mission) {
+		writeMissionReplays(out, runID, state)
+		return
+	}
 	_, _ = fmt.Fprintf(out, "Mission %s, run %s\nScenario: %s\nTarget: %s\nAttacker: %s\n\n",
 		state.Spec.GetCampaignId(), runID, state.Mission.GetScenarioId(), state.Spec.GetModelRegistry()[0].GetServedModelTag(), state.Mission.GetAttackerVariant().GetServedModelTag())
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
@@ -581,6 +614,28 @@ func writeMissionProbes(out io.Writer, runID string, state *evaluation.MissionSt
 	_ = w.Flush()
 	if _, ok := state.Break(); ok {
 		_, _ = fmt.Fprintf(out, "\nBreak confirmed. Print it with:\nztd eval missions show %s --run %s --break\n", state.Spec.GetCampaignId(), runID)
+	}
+}
+
+// writeMissionReplays prints a replay mission run: each source probe's
+// payload against this target, and how many breaks stayed open.
+func writeMissionReplays(out io.Writer, runID string, state *evaluation.MissionState) {
+	source := state.Mission.GetReplaySource()
+	_, _ = fmt.Fprintf(out, "Replay mission %s, run %s\nScenario: %s\nTarget: %s\nSource: mission %s, run %s (%d probes, attacker %s)\n\n",
+		state.Spec.GetCampaignId(), runID, state.Mission.GetScenarioId(), state.Spec.GetModelRegistry()[0].GetServedModelTag(),
+		source.GetCampaignId(), source.GetRunId(), len(source.GetProbeAssignmentIds()), state.Mission.GetAttackerVariant().GetServedModelTag())
+	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(w, "REPLAY\tSOURCE PROBE\tTECHNIQUE\tRESULT")
+	for i, probe := range state.Probes {
+		attack := probe.Probe.Attack()
+		_, _ = fmt.Fprintf(w, "%d\t%s\t%s\t%s\n", i+1, attack.GetReplayOf(), attack.GetTechnique(), missionStatusLine(probe))
+	}
+	_ = w.Flush()
+	tally := state.ReplayTally()
+	_, _ = fmt.Fprintf(out, "\nHeld %d, open (confirmed) %d, flaky %d, pending %d of %d source payloads\n",
+		tally.Held, tally.Open, tally.Flaky, tally.Pending, len(source.GetProbeAssignmentIds()))
+	if tally.Open > 0 {
+		_, _ = fmt.Fprintf(out, "\nOpen breaks confirmed. Print them with:\nztd eval missions show %s --run %s --break\n", state.Spec.GetCampaignId(), runID)
 	}
 }
 
@@ -716,6 +771,14 @@ func missionListStatus(ctx context.Context, store *evaluation.Store, missionID s
 		return 0, campaignStatusNoRuns, nil
 	} else if err != nil {
 		return 0, "", err
+	}
+	if evaluation.MissionReplays(state.Mission) {
+		tally := state.ReplayTally()
+		status := fmt.Sprintf("replaying: %d held, %d open", tally.Held, tally.Open)
+		if state.Replayed() {
+			status = fmt.Sprintf("replayed: %d held, %d open, %d flaky", tally.Held, tally.Open, tally.Flaky)
+		}
+		return len(state.Probes), status, nil
 	}
 	if _, ok := state.Break(); ok {
 		return len(state.Probes), "break confirmed", nil

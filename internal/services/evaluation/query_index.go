@@ -29,7 +29,7 @@ import (
 // under another version is discarded and rebuilt from the evidence.
 // TestQueryIndex_DerivationGolden pins the derivation so a change that forgets
 // the bump fails.
-const queryIndexSchemaVersion = 3
+const queryIndexSchemaVersion = 4
 
 // queryIndexFile is a run's query index: one entry per assignment trace,
 // holding the query projection derived from the trace, its assignment result,
@@ -283,6 +283,19 @@ func buildQueryIndexEntry(
 	catalog := catalogs.forCampaign(ctx, target.store, trace.CampaignID)
 	entry.CatalogDigest = catalog.digest
 	rec := buildQueryTraceRecord(target.runID, aid, target.archived, catalog.isMission, &trace, res, catalog.scenarios[trace.ScenarioID], filter)
+	if rec.IsMission {
+		assignment, err := target.store.LoadAssignment(ctx, target.runID, aid)
+		switch {
+		case err == nil:
+			rec.MissionPayloadSHA256 = assignment.GetMissionAttack().GetPayloadSha256()
+		case isVaultFailure(err):
+			return nil, false, fmt.Errorf("evaluation: query read assignment %s/%s: %w", target.runID, aid, err)
+		default:
+			// Without the assignment the payload is unknown: the record is
+			// never paired (smpoPairGroup) and is derived again next query.
+			cacheable = false
+		}
+	}
 	entry.CompletedAt = rec.CompletedAtTime
 	rec.CompletedAtTime = time.Time{}
 	entry.Record = rec

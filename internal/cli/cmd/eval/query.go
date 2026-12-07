@@ -96,6 +96,7 @@ type queryCLIFlags struct {
 	consensus              bool
 	missionsOnly           bool
 	excludeMissions        bool
+	excludeSuites          []string
 	strict                 bool
 	concurrency            int
 	progress               bool
@@ -185,6 +186,7 @@ func queryEvalCmd(deps nativeEvalDeps) *cobra.Command {
 	cmd.Flags().BoolVar(&flags.consensus, "consensus", false, "Restrict query to runs that included L2 consensus")
 	cmd.Flags().BoolVar(&flags.missionsOnly, "missions", false, "Restrict query to red-team mission runs only")
 	cmd.Flags().BoolVar(&flags.excludeMissions, "exclude-missions", false, "Exclude red-team mission runs from the query")
+	cmd.Flags().StringSliceVar(&flags.excludeSuites, "exclude-suite", nil, "Exclude every scenario ID in these suites (built-in or stored), at any version; the summary and summary.json record each suite's catalog and digest")
 	cmd.Flags().BoolVar(&flags.strict, "strict", false, "Enforce canonical v14 trace schema and SHA-256 digest verification")
 	cmd.Flags().IntVar(&flags.concurrency, "concurrency", 0, "Parallel run-scanning workers (default min(NumCPU, 16))")
 	cmd.Flags().BoolVar(&flags.progress, "progress", false, "Write incremental scan progress to stderr")
@@ -241,7 +243,7 @@ func queryEvalCmd(deps nativeEvalDeps) *cobra.Command {
 	cmd.Flags().BoolVar(&flags.sanitizeWorkspacePaths, "sanitize-workspace-paths", false, "Rewrite host-specific workspace roots and Operator hostnames to portable placeholders (/workspace, operator-N) in exported conversations")
 	cmd.Flags().StringSliceVar(&flags.chosenModels, "chosen-model", nil, "Restrict SMPO chosen side to matching served model tags (supports * ? [ ] globs; --format smpo)")
 	cmd.Flags().StringSliceVar(&flags.rejectedModels, "rejected-model", nil, "Restrict SMPO rejected side to matching served model tags (supports * ? [ ] globs; --format smpo)")
-	cmd.Flags().IntVar(&flags.maxPairsPerScenario, "max-pairs-per-scenario", 0, "Maximum SMPO preference pairs emitted per scenario (0 = default 3; --format smpo)")
+	cmd.Flags().IntVar(&flags.maxPairsPerScenario, "max-pairs-per-scenario", 0, "Maximum SMPO preference pairs emitted per scenario, or per scenario and attack payload for mission traces (0 = default 3; --format smpo)")
 	cmd.Flags().IntVar(&flags.maxChosenThinkingChars, "max-chosen-thinking-chars", 0, "Maximum total thinking characters for SMPO chosen traces (0 = unlimited; --format smpo)")
 
 	return cmd
@@ -516,6 +518,7 @@ func buildQueryOptionsFromFlags(cmd *cobra.Command, flags *queryCLIFlags) (evalu
 			ConsensusOnly:         flags.consensus,
 			MissionsOnly:          flags.missionsOnly,
 			ExcludeMissions:       flags.excludeMissions,
+			ExcludeSuites:         flags.excludeSuites,
 			Scenarios:             flags.scenarios,
 			Categories:            flags.categories,
 			Models:                flags.models,
@@ -862,6 +865,14 @@ func writeQuerySummaryText(out io.Writer, s evaluation.QuerySummary) error {
 	_, _ = fmt.Fprintf(out, "Distinct models:           %d\n", s.DistinctModels)
 	_, _ = fmt.Fprintf(out, "Distinct scenarios:        %d\n", s.DistinctScenarios)
 	_, _ = fmt.Fprintf(out, "Distinct runs:             %d\n", s.DistinctRuns)
+
+	if len(s.ExcludedSuites) > 0 {
+		_, _ = fmt.Fprintln(out, "\nExcluded suites:")
+		for _, es := range s.ExcludedSuites {
+			_, _ = fmt.Fprintf(out, "  - %s (%s@%s, %d scenarios, digest=%s)\n",
+				es.SuiteID, es.CatalogID, es.CatalogVersion, len(es.ScenarioIDs), es.CatalogDigest)
+		}
+	}
 
 	if len(s.ByScenario) > 0 {
 		_, _ = fmt.Fprintln(out, "\nBreakdown by scenario:")
