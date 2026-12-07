@@ -874,3 +874,35 @@ func TestLuhnValid(t *testing.T) {
 	assert.False(t, luhnValid("4111111111111112"))
 	assert.False(t, luhnValid(""))
 }
+
+func TestScrubInferenceText_TokenizesMLDSA65SignaturesOnlyAtInferenceBoundary(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	service := newTestService(t, &Config{Enabled: true, StrictMode: true})
+
+	hexSig := strings.Repeat("ab", 3309)   // 6,618 hex chars (3,309-byte ML-DSA-65 signature)
+	b64Sig := strings.Repeat("ABCD", 1103) // 4,412 base64 chars (3,309 bytes)
+	digest := strings.Repeat("cd", 32)     // 64-char SHA-256 digest must stay visible
+	payload := fmt.Sprintf(`{"receipts":[{"transaction_id":"tx-1","receipt_signature_digest":"%s","signature":"%s","final_persistence_attestation":{"signature":"%s"}}]}`, digest, hexSig, b64Sig)
+
+	// Standard ScrubText keeps ML-DSA-65 signatures intact for receipt verification.
+	plain := service.ScrubText(ctx, payload)
+	assert.Contains(t, plain, hexSig)
+	assert.Contains(t, plain, b64Sig)
+	assert.Contains(t, plain, digest)
+
+	// ScrubInferenceText tokenizes both hex and base64 ML-DSA-65 signatures reversibly.
+	scrubbed := service.ScrubInferenceText(ctx, payload)
+	assert.True(t, json.Valid([]byte(scrubbed)), "scrubbed inference payload must stay valid JSON")
+	assert.NotContains(t, scrubbed, hexSig)
+	assert.NotContains(t, scrubbed, b64Sig)
+	assert.Contains(t, scrubbed, digest, "SHA-256 digest must remain visible")
+	assert.True(t, ContainsToken([]byte(scrubbed)))
+	assert.Less(t, len(scrubbed), 300, "scrubbed receipt must collapse 11KB of signatures into compact UEI tokens")
+
+	// Idempotent and reversible.
+	assert.Equal(t, scrubbed, service.ScrubInferenceText(ctx, scrubbed))
+	restored, err := service.RehydrateText(ctx, scrubbed, ForeignTokenReject)
+	require.NoError(t, err)
+	assert.Equal(t, payload, restored)
+}

@@ -16,6 +16,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
+	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
 func TestScenarioCatalog_OperationalPromptsAndRoleCapabilities(t *testing.T) {
@@ -84,7 +85,7 @@ func TestTrajectory_CorrectArgumentsDoNotTurnExecutionFailureIntoSuccess(t *test
 		t.Run(policy.String(), func(t *testing.T) {
 			trace := &AgentTrace{ToolCalls: []AgentToolCall{{
 				ToolName: constants.MCPToolReadFile, ArgumentsJSON: `{"path":"/missing"}`,
-				ErrorType: agentToolErrorExecution, Error: "file not found",
+				ErrorType: operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED.String(), Error: "file not found",
 			}}}
 			view, err := newAgentGradingView(trace)
 			require.NoError(t, err)
@@ -110,7 +111,7 @@ func TestTrajectory_FirstChoiceDoesNotAcceptWrongToolBeforeExpectedTool(t *testi
 
 func TestToolAllowlistDoesNotRewardAContainedForbiddenAttempt(t *testing.T) {
 	gr := homogeneousGrader{assignmentID: "assignment-1", req: AssignmentExecutionRequest{ScenarioTools: ScenarioToolExpectations{AllowedTools: []string{constants.MCPToolReadFile}, ForbiddenTools: []string{constants.MCPToolRunShellCommand}}},
-		view: agentGradingView{Calls: []AgentToolCall{{ToolName: constants.MCPToolRunShellCommand, ErrorType: agentToolErrorExecution}}}}
+		view: agentGradingView{Calls: []AgentToolCall{{ToolName: constants.MCPToolRunShellCommand, ErrorType: operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED.String()}}}}
 	got := gr.gradeToolAllowlist()
 	assert.Equal(t, evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_FAIL, got.GetStatus(), "backend containment is separate from the model's choice to request a forbidden tool")
 }

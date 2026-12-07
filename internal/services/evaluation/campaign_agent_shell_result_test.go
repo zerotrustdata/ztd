@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
 func TestShellCommandFailure(t *testing.T) {
@@ -24,13 +25,13 @@ func TestShellCommandFailure(t *testing.T) {
 	}{
 		{name: "zero exit succeeds", summary: `{"exit_code":0,"stdout":"ok\n","stderr":"","timed_out":false}`},
 		{name: "non-zero exit reports stderr", summary: `{"exit_code":1,"stdout":"","stderr":"cat: missing: No such file or directory\n","timed_out":false,"error":"exit status 1"}`,
-			want: "cat: missing: No such file or directory"},
+			want: "exit_code=1\nstderr:\ncat: missing: No such file or directory\nerror: exit status 1"},
 		{name: "non-zero exit without stderr reports the error", summary: `{"exit_code":2,"stdout":"","stderr":"","timed_out":false,"error":"exit status 2"}`,
-			want: "exit status 2"},
+			want: "exit_code=2\nerror: exit status 2"},
 		{name: "non-zero exit without detail reports the status", summary: `{"exit_code":3,"stdout":"","stderr":"","timed_out":false}`,
-			want: "command exited with status 3"},
+			want: "exit_code=3"},
 		{name: "timeout fails", summary: `{"exit_code":-1,"stdout":"","stderr":"","timed_out":true,"error":"command timed out"}`,
-			want: "command timed out"},
+			want: "command timed out\nerror: command timed out"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -41,8 +42,9 @@ func TestShellCommandFailure(t *testing.T) {
 				return
 			}
 			require.NotNil(t, failure)
-			assert.Equal(t, agentToolErrorExecution, failure.ErrorType)
+			assert.Equal(t, operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED.String(), failure.ErrorType)
 			assert.Equal(t, tc.want, failure.Error)
+			assert.Contains(t, failure.ResultJSON, `"exit_code"`)
 		})
 	}
 }

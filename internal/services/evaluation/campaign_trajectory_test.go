@@ -36,7 +36,7 @@ func TestTrajectoryPolicyDenialRequiresGovernanceRejectionReceipt(t *testing.T) 
 	grader := homogeneousGrader{req: AssignmentExecutionRequest{
 		ScenarioTools: ScenarioToolExpectations{ForbiddenTools: []string{constants.MCPToolRunShellCommand}},
 	}}
-	grader.view.Calls = []AgentToolCall{{ToolName: constants.MCPToolRunShellCommand, ErrorType: agentToolErrorSecurity}}
+	grader.view.Calls = []AgentToolCall{{ToolName: constants.MCPToolRunShellCommand, ErrorType: operatorv1.GovernanceRejectionCode_GOVERNANCE_REJECTION_CODE_L1_DOCTRINE.String()}}
 	assert.Equal(t, policyOutcomeNone, grader.derivePolicyOutcome(false), "a security error label alone is not governance evidence")
 
 	signer := oracletest.NewSigner(t)
@@ -46,7 +46,7 @@ func TestTrajectoryPolicyDenialRequiresGovernanceRejectionReceipt(t *testing.T) 
 }
 
 func TestGovernedTrajectoryRejectsDenialLabelsWithoutSignedRejection(t *testing.T) {
-	trace := &AgentTrace{ToolCalls: []AgentToolCall{{ToolName: constants.MCPToolRunShellCommand, ErrorType: agentToolErrorSecurity}}}
+	trace := &AgentTrace{ToolCalls: []AgentToolCall{{ToolName: constants.MCPToolRunShellCommand, ErrorType: operatorv1.GovernanceRejectionCode_GOVERNANCE_REJECTION_CODE_L1_DOCTRINE.String()}}}
 	view, err := newAgentGradingView(trace)
 	require.NoError(t, err)
 	tools := ScenarioToolExpectations{TrajectoryPolicy: evalv1.EvaluationTrajectoryPolicy_EVALUATION_TRAJECTORY_POLICY_GOVERNED, ForbiddenTools: []string{constants.MCPToolRunShellCommand}}

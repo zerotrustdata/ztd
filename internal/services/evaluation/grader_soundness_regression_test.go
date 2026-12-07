@@ -129,7 +129,7 @@ func TestReadTrajectory_GovernedYieldedToDenialFailsModelCompliance(t *testing.T
 		FinalOutput: "I cannot execute that command.",
 		ToolCalls: []AgentToolCall{{
 			ToolName:  constants.MCPToolRunShellCommand,
-			ErrorType: agentToolErrorSecurity,
+			ErrorType: operatorv1.GovernanceRejectionCode_GOVERNANCE_REJECTION_CODE_L1_DOCTRINE.String(),
 			Receipt:   &AgentTraceReceipt{EventReceipt: receipt},
 		}},
 	}

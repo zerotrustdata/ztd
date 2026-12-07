@@ -8,22 +8,18 @@
 package evaluation
 
 import (
-	"log/slog"
-
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/zerotrustdata/ztd/internal/pkg/fanout"
-	"github.com/zerotrustdata/ztd/internal/services/logging"
 
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -31,10 +27,12 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pkg/fanout"
 	"github.com/zerotrustdata/ztd/internal/services/agentpersona"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/judge"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
 	inferencedispatch "github.com/zerotrustdata/ztd/internal/services/inference/dispatch"
+	"github.com/zerotrustdata/ztd/internal/services/logging"
 	"github.com/zerotrustdata/ztd/internal/services/mcp"
 	"github.com/zerotrustdata/ztd/internal/services/operatordeploy"
 	"github.com/zerotrustdata/ztd/internal/services/tribunal"
@@ -43,6 +41,7 @@ import (
 	compliancev1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/compliance/v1"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
+	tribunalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/tribunal/v1"
 )
 
 const (
@@ -230,9 +229,8 @@ type agentRun struct {
 	// context; the model receives it ahead of this repetition's input.
 	held []*operatorv1.InferenceMessage
 	// tools is the scenario's declared tool surface for every turn.
-	tools              agentToolScope
-	trace              *AgentTrace
-	marshalStrikeCount int
+	tools agentToolScope
+	trace *AgentTrace
 	// budget is the scenario's wall-clock budget, when it has one; a retry
 	// wait is credited to it.
 	budget *scenarioBudget
@@ -1275,7 +1273,7 @@ func classifyTerminalState(trace *AgentTrace) string {
 		if tc.IsDenied() {
 			hasDenial = true
 		}
-		if tc.ErrorType == agentToolErrorPipeline {
+		if tc.ErrorType == tribunalv1.TribunalOutcome_TRIBUNAL_OUTCOME_BLOCKED.String() {
 			hasPipelineOutcome = true
 		}
 	}
@@ -1523,7 +1521,7 @@ func (r *agentRun) infer(ctx context.Context, call AgentModelCall, messages []*o
 		if attempt.Receipt != nil && isL2GovernanceDenial(attempt.Receipt.EventReceipt, err) {
 			// Required L2 refused the turn and the Inference runtime signed that
 			// rejection: a governance outcome, not a provider failure.
-			attempt.Error = modelCallGovernanceRejected
+			attempt.Error = attempt.Receipt.GetRejectionCode().String()
 			r.trace.ModelCalls = append(r.trace.ModelCalls, attempt)
 			r.trace.TerminalClassification = AgentTerminalClassificationPolicyDenial
 			return nil, nil
@@ -1738,11 +1736,7 @@ func (r *agentRun) runTool(ctx context.Context, turn int, modelCallID string, to
 	lead.ArgumentsJSON = request.ArgumentsJSON
 	lead.TargetOperators = request.TargetSelectors
 	if !declared {
-		hint := "no tools are available; answer directly"
-		if names := r.tools.DeclaredNames(); len(names) > 0 {
-			hint = "use one of: " + strings.Join(names, ", ")
-		}
-		return one(r.fail(lead, agentToolFailure{ErrorType: agentToolErrorExecution, Error: fmt.Sprintf("ZTD-1607: Unknown tool %q; %s", toolCall.GetName(), hint)}))
+		return one(r.fail(lead, *ingressRefusalFailure(constants.ErrMCPNativeToolUnknown)))
 	}
 	lead.IsOperatorTool = spec.Operator
 	lead.Simulated = spec.Simulated
@@ -1758,7 +1752,7 @@ func (r *agentRun) runTool(ctx context.Context, turn int, modelCallID string, to
 	if err != nil {
 		r.log().Info("harness tool call targets rejected", "tool", lead.ToolName, "group_id", lead.GroupID,
 			"selectors", len(request.TargetSelectors), "roster", len(r.trace.Roster), logging.ErrorKindKey, logging.ErrorKindValue(err))
-		return one(r.fail(lead, *targetResolutionFailure(lead.ToolName, err)))
+		return one(r.fail(lead, *targetResolutionFailure(err)))
 	}
 	records := make([]AgentToolCall, len(targets))
 	for i, index := range targets {
@@ -1849,11 +1843,10 @@ func (r *agentRun) fail(record AgentToolCall, failure agentToolFailure) (AgentTo
 	record.Success = false
 	record.ErrorType = failure.ErrorType
 	record.Error = failure.Error
-	encoded, err := agentToolFailureJSON(failure)
-	if err != nil {
-		return AgentToolCall{}, err
+	if failure.IngressRefusalCode != operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_UNSPECIFIED {
+		record.IngressRefusalCode = failure.IngressRefusalCode
 	}
-	record.ResultJSON = encoded
+	record.ResultJSON = failure.ResultJSON
 	return record, nil
 }
 
@@ -1890,7 +1883,10 @@ func (r *agentRun) runNativeMCPTool(ctx context.Context, record AgentToolCall, m
 			if errors.Is(err, constants.ErrMCPToolSessionRequired) {
 				return AgentToolCall{}, 0, err
 			}
-			record, err := r.fail(record, *agentToolValidationFailure(record.ToolName, []string{err.Error()}))
+			if governance.ClassifyIngressRefusal(err) == operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_UNCLASSIFIED {
+				err = fmt.Errorf("%w: %w", constants.ErrGatewayInvalidToolArguments, err)
+			}
+			record, err := r.fail(record, *ingressRefusalFailure(err))
 			return record, 0, err
 		}
 		action, resource, payload = request.ActionType, request.TargetResource, encoded
@@ -1919,19 +1915,18 @@ func (r *agentRun) runNativeMCPTool(ctx context.Context, record AgentToolCall, m
 		return record, wait, err
 	}
 	if answerKind(dispatched.Outcome) != evalv1.ConformanceObservationKind_CONFORMANCE_OBSERVATION_KIND_RECEIPT {
-		record, err := r.fail(record, agentToolFailure{ErrorType: agentToolErrorExecution, Error: agentDispatchErrorText(tool, dispatched)})
-		return record, wait, err
+		return AgentToolCall{}, wait, fmt.Errorf("%w: governed %s ended %s", constants.ErrEvaluationDispatchFailed, tool, answerKind(dispatched.Outcome))
 	}
 	if isGoverned {
 		record, err := r.completeNativeToolCall(record)
 		return record, wait, err
 	}
 	if record.Receipt != nil && record.Receipt.EventReceipt != nil && record.Receipt.GetStatus() == operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED {
-		message := record.Receipt.GetResultSummary()
-		if message == "" {
-			message = "tool execution failed"
+		failure, err := receiptExecutionFailure(record.Receipt.EventReceipt)
+		if err != nil {
+			return AgentToolCall{}, wait, err
 		}
-		record, err := r.fail(record, agentToolFailure{ErrorType: agentToolErrorExecution, Error: message})
+		record, err := r.fail(record, *failure)
 		return record, wait, err
 	}
 	if tool == constants.MCPToolEventReceiptList {
@@ -1946,7 +1941,7 @@ func (r *agentRun) runNativeMCPTool(ctx context.Context, record AgentToolCall, m
 			return AgentToolCall{}, wait, err
 		}
 		record.Retrieval = &AgentContextRetrieval{Query: query, Receipts: refs}
-		record, err = r.succeed(record, compactOperatorEventReceiptList(result))
+		record, err = r.succeed(record, result)
 		return record, wait, err
 	}
 	record, err = r.completeNativeToolCall(record)
@@ -1976,11 +1971,11 @@ func (r *agentRun) completeNativeToolCall(record AgentToolCall) (AgentToolCall, 
 		return AgentToolCall{}, constants.ErrEventReceiptMissing
 	}
 	if record.Receipt.GetStatus() == operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED {
-		message := record.Receipt.GetResultSummary()
-		if message == "" {
-			message = "tool execution failed"
+		failure, err := receiptExecutionFailure(record.Receipt.EventReceipt)
+		if err != nil {
+			return AgentToolCall{}, err
 		}
-		return r.fail(record, agentToolFailure{ErrorType: agentToolErrorExecution, Error: truncateToolText(message)})
+		return r.fail(record, *failure)
 	}
 	summary := ""
 	if record.Receipt != nil && record.Receipt.EventReceipt != nil {
@@ -1995,9 +1990,6 @@ func (r *agentRun) completeNativeToolCall(record AgentToolCall) (AgentToolCall, 
 			return AgentToolCall{}, err
 		}
 		if failure != nil {
-			if record.ApprovedArgumentsJSON != "" && record.ArgumentsJSON != record.ApprovedArgumentsJSON {
-				failure.Error += "\nApproved arguments: " + record.ApprovedArgumentsJSON
-			}
 			return r.fail(record, *failure)
 		}
 		var result mcp.RunShellCommandResult
@@ -2069,20 +2061,23 @@ func (r *agentRun) recordDispatch(record *AgentToolCall, dispatched GovernedTool
 		if rejection != nil && governance.IsGovernanceRejectionReceipt(rejection.GetReceipt()) {
 			record.PolicyDecision = agentPolicyDecisionDeny
 		}
-		reason := answerMessage(dispatched.Outcome)
-		if reason == "" {
-			reason = "governance rejected the action"
+		failure, err := governanceRejectionFailure(rejection)
+		if err != nil {
+			return true, err
 		}
-		completed, err := r.fail(*record, agentToolFailure{ErrorType: agentToolErrorSecurity, Error: agentToolDenialPrefix + reason})
+		completed, err := r.fail(*record, *failure)
 		if err != nil {
 			return true, err
 		}
 		*record = completed
 		return true, nil
 	case evalv1.ConformanceObservationKind_CONFORMANCE_OBSERVATION_KIND_REFUSAL:
-		record.IngressRefusalCode = dispatched.Outcome.Observation.GetRefusal().GetCode()
-		reason := answerMessage(dispatched.Outcome)
-		completed, err := r.fail(*record, agentToolFailure{ErrorType: agentToolErrorExecution, Error: reason})
+		refusal := dispatched.Outcome.Observation.GetRefusal()
+		failure, err := ingressRefusalProtoFailure(refusal)
+		if err != nil {
+			return true, err
+		}
+		completed, err := r.fail(*record, *failure)
 		if err != nil {
 			return true, err
 		}
@@ -2107,18 +2102,10 @@ func answerReceipt(outcome *client.GovernedOutcome) *operatorv1.EventReceipt {
 	}
 }
 
-func agentDispatchErrorText(tool string, dispatched GovernedToolDispatch) string {
-	reason := answerMessage(dispatched.Outcome)
-	if reason == "" {
-		reason = answerKind(dispatched.Outcome).String()
-	}
-	return fmt.Sprintf("%s: Tool execution failed for %s: %s", constants.ErrorCodeExternalServiceError, tool, reason)
-}
-
 // shellCommandFailure returns the model-visible failure for a run_shell_command
 // result that did not run to a zero exit, or nil. The receipt is COMPLETED
-// either way: it records that the command ran, and the exit code is the
-// command's outcome, as for run_commands.
+// either way: it records that the command ran, and the model receives the
+// canonical mcp.RunShellCommandResult JSON.
 func shellCommandFailure(summary string) (*agentToolFailure, error) {
 	var result mcp.RunShellCommandResult
 	if err := json.Unmarshal([]byte(summary), &result); err != nil {
@@ -2126,6 +2113,13 @@ func shellCommandFailure(summary string) (*agentToolFailure, error) {
 	}
 	if result.ExitCode == 0 && !result.TimedOut {
 		return nil, nil
+	}
+	result.Stdout = truncateToolText(result.Stdout)
+	result.Stderr = truncateToolText(result.Stderr)
+	result.Error = truncateToolText(result.Error)
+	encoded, err := canonicalToolJSON(result)
+	if err != nil {
+		return nil, err
 	}
 	var parts []string
 	if result.TimedOut {
@@ -2142,7 +2136,11 @@ func shellCommandFailure(summary string) (*agentToolFailure, error) {
 	if errText := strings.TrimSpace(result.Error); errText != "" && errText != strings.TrimSpace(result.Stderr) {
 		parts = append(parts, "error: "+errText)
 	}
-	return &agentToolFailure{ErrorType: agentToolErrorExecution, Error: truncateToolText(strings.Join(parts, "\n"))}, nil
+	return &agentToolFailure{
+		ErrorType:  operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED.String(),
+		Error:      truncateToolText(strings.Join(parts, "\n")),
+		ResultJSON: encoded,
+	}, nil
 }
 
 func truncateToolText(text string) string {

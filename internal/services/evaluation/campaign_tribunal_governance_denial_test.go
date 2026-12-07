@@ -77,7 +77,7 @@ func TestAgentLoop_QuorumDeniedTurnIsPolicyDenialWithoutProviderAttempt(t *testi
 		assert.Empty(t, run.trace.ProviderFailureClass)
 		require.Len(t, run.trace.ModelCalls, 1)
 		call := run.trace.ModelCalls[0]
-		assert.Equal(t, modelCallGovernanceRejected, call.Error)
+		assert.Equal(t, operatorv1.GovernanceRejectionCode_GOVERNANCE_REJECTION_CODE_L2_QUORUM_NOT_MET.String(), call.Error)
 		assert.Equal(t, "tx-turn-denied", call.TransactionID)
 		assert.NotEmpty(t, call.ProviderAttemptID, "the trace keeps the attempt its signed receipt answers")
 		require.NotNil(t, call.Receipt)

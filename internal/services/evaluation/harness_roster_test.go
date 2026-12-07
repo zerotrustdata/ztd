@@ -127,7 +127,8 @@ func TestDecodeAgentToolRequest_RoutesTargetsOutsideTheToolContract(t *testing.T
 
 	request = decodeAgentToolRequest(spec, true, `{"path":"app/config.yaml","target_operators":"all"}`)
 	require.NotNil(t, request.Failure)
-	assert.Contains(t, request.Failure.Error, harnessTargetOperatorsArgument)
+	assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST, request.Failure.IngressRefusalCode)
+	assert.Equal(t, constants.ErrHarnessTargetsInvalid.Error(), request.Failure.Error)
 }
 
 func TestDecodeAgentToolRequest_RejectsTrailingJSONAfterTargets(t *testing.T) {
@@ -137,8 +138,8 @@ func TestDecodeAgentToolRequest_RejectsTrailingJSONAfterTargets(t *testing.T) {
 		t.Run(trailing, func(t *testing.T) {
 			request := decodeAgentToolRequest(spec, true, `{"path":"app/config.yaml","target_operators":["all"]} `+trailing)
 			require.NotNil(t, request.Failure, "removing routing arguments must not hide malformed JSON")
-			assert.Equal(t, agentToolErrorExecution, request.Failure.ErrorType)
-			assert.Contains(t, request.Failure.Error, "Invalid JSON object")
+			assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST.String(), request.Failure.ErrorType)
+			assert.Equal(t, constants.ErrGatewayInvalidToolArguments.Error(), request.Failure.Error)
 		})
 	}
 }
@@ -907,14 +908,15 @@ func TestVerifyFanOutGroup_SingleTargetTool(t *testing.T) {
 	}
 	_, resolveErr := resolveRosterTargets(spec, roster, request.TargetSelectors, request.TargetsPresent)
 	require.ErrorIs(t, resolveErr, constants.ErrHarnessTargetSingle)
-	rejection, err := agentToolFailureJSON(*targetResolutionFailure(spec.Name, resolveErr))
-	require.NoError(t, err)
+	failure := targetResolutionFailure(resolveErr)
+	rejection := failure.ResultJSON
 
 	t.Run("a recorded rejection that matches the recomputed one verifies", func(t *testing.T) {
 		record := lead
 		record.ResultJSON = rejection
-		record.Error = targetResolutionFailure(spec.Name, resolveErr).Error
-		record.ErrorType = agentToolErrorExecution
+		record.Error = failure.Error
+		record.ErrorType = failure.ErrorType
+		record.IngressRefusalCode = failure.IngressRefusalCode
 		require.NoError(t, verifyFanOutGroup(roster, turns, specs, []AgentToolCall{record}))
 	})
 	t.Run("a two-record deploy group is rejected", func(t *testing.T) {
@@ -953,8 +955,9 @@ func TestRunTool_SingleTargetToolRejectsAFleetBeforeDispatch(t *testing.T) {
 	require.Len(t, group, 1)
 	assert.Zero(t, group[0].TargetIndex)
 	assert.False(t, group[0].Success)
-	assert.Equal(t, agentToolErrorExecution, group[0].ErrorType)
-	assert.Contains(t, group[0].Error, constants.ErrHarnessTargetSingle.Error())
+	assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST.String(), group[0].ErrorType)
+	assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST, group[0].IngressRefusalCode)
+	assert.Equal(t, constants.ErrHarnessTargetSingle.Error(), group[0].Error)
 	assert.Empty(t, tools.targets, "a deploy to more than one target dispatches nothing")
 }
 

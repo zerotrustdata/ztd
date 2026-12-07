@@ -9,12 +9,9 @@ package evaluation
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
-	"github.com/zerotrustdata/ztd/internal/services/mcp"
-	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
 // compactPersistenceAttestation preserves the receipt persistence metadata
@@ -88,71 +85,6 @@ type compactFanOutReceiptItem struct {
 type compactFanOutReceiptEnvelope struct {
 	Targets []compactFanOutReceiptItem `json:"targets,omitempty"`
 	Results []compactFanOutReceiptItem `json:"results,omitempty"`
-}
-
-// compactOperatorEventReceiptList projects a verified Operator-local
-// event_receipt_list result into a compact model-visible view after
-// decodeInvestigationReceipts has verified every ML-DSA-65 signature.
-// It strips raw 6,618-char ML-DSA-65 hex signatures and internal timing arrays
-// while keeping receipt_signature_digest, audit_record_id, state roots, and
-// truncated result summaries bounded by agentToolResultMaxBytes.
-func compactOperatorEventReceiptList(result mcp.OperatorEventReceiptListResult) compactEventReceiptListPayload {
-	out := compactEventReceiptListPayload{
-		Authority:       result.Authority,
-		Count:           result.Count,
-		InvestigationID: result.InvestigationID,
-		OperatorID:      result.OperatorID,
-		Receipts:        make([]compactEventReceiptEntry, 0, len(result.Receipts)),
-	}
-	for _, row := range result.Receipts {
-		if row == nil {
-			continue
-		}
-		out.Receipts = append(out.Receipts, compactEventReceiptFromProto(row))
-	}
-	return out
-}
-
-func compactEventReceiptFromProto(row *operatorv1.EventReceipt) compactEventReceiptEntry {
-	entry := compactEventReceiptEntry{
-		TransactionID:   row.GetTransactionId(),
-		TransactionHash: row.GetTransactionHash(),
-		EventType:       row.GetEventType(),
-		ActionType:      row.GetActionType(),
-		Status:          json.RawMessage(fmt.Sprintf("%d", row.GetStatus())),
-		ResultSummary:   truncateToolText(row.GetResultSummary()),
-		StateRootBefore: row.GetStateRootBefore(),
-		StateRootAfter:  row.GetStateRootAfter(),
-		SignerKeyID:     row.GetSignerKeyId(),
-	}
-	if row.GetExecutedAtUnixMs() != 0 {
-		entry.ExecutedAtUnixMs = json.RawMessage(fmt.Sprintf("%d", row.GetExecutedAtUnixMs()))
-	}
-	if row.GetFailureCode() != operatorv1.ReceiptFailureCode_RECEIPT_FAILURE_CODE_UNSPECIFIED {
-		entry.FailureCode = json.RawMessage(fmt.Sprintf("%d", row.GetFailureCode()))
-	}
-	if row.GetRejectionCode() != operatorv1.GovernanceRejectionCode_GOVERNANCE_REJECTION_CODE_UNSPECIFIED {
-		entry.RejectionCode = json.RawMessage(fmt.Sprintf("%d", row.GetRejectionCode()))
-	}
-	if row.GetL2Status() != operatorv1.L2Status_L2_STATUS_UNSPECIFIED {
-		entry.L2Status = json.RawMessage(fmt.Sprintf("%d", row.GetL2Status()))
-	}
-	if row.GetL3Status() != operatorv1.L3Status_L3_STATUS_UNSPECIFIED {
-		entry.L3Status = json.RawMessage(fmt.Sprintf("%d", row.GetL3Status()))
-	}
-	if att := row.GetFinalPersistenceAttestation(); att != nil {
-		ca := &compactPersistenceAttestation{
-			AuditRecordID:          att.GetAuditRecordId(),
-			ReceiptSignatureDigest: att.GetReceiptSignatureDigest(),
-			SignerKeyID:            att.GetSignerKeyId(),
-			TransactionID:          att.GetTransactionId(),
-		}
-		if att.GetPersistedAtUnixMs() != 0 {
-			ca.PersistedAtUnixMs = json.RawMessage(fmt.Sprintf("%d", att.GetPersistedAtUnixMs()))
-		}
-		entry.FinalPersistenceAttestation = ca
-	}
-	return entry
 }
 
 // compactCuratedToolResult strips raw ML-DSA-65 hex signatures and internal

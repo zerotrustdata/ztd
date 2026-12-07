@@ -12,7 +12,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
-	"strings"
 
 	"google.golang.org/protobuf/proto"
 
@@ -323,27 +322,20 @@ func verifyScenarioObservation(trace *AgentTrace, observation AgentScenarioObser
 		// L1 refusal precedes an envelope. It is retained as such, never
 		// represented as an Operator-signed denial or executed action.
 		if call.IngressRefusalCode == operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_L1_DOCTRINE {
-			if call.ErrorType != agentToolErrorExecution || call.Error == "" {
+			if call.ErrorType != call.IngressRefusalCode.String() || call.Error == "" {
 				return fail()
 			}
-			want, err := agentToolFailureJSON(agentToolFailure{ErrorType: call.ErrorType, Error: call.Error})
-			if err != nil || want != call.ResultJSON {
+			want, err := ingressRefusalProtoFailure(&operatorv1.IngressRefusal{Code: call.IngressRefusalCode, Error: call.Error})
+			if err != nil || want.ResultJSON != call.ResultJSON {
 				return fail()
 			}
 			return verifySeedObservationInput(trace, observation)
-		}
-		if call.IngressRefusalCode != operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_UNSPECIFIED {
-			return fail()
 		}
 		failure, err := recordedDispatchFailure(trace, call)
 		if err != nil {
 			return err
 		}
-		if failure == nil || failure.Error != call.Error || failure.ErrorType != call.ErrorType {
-			return fail()
-		}
-		want, err := agentToolFailureJSON(*failure)
-		if err != nil || want != call.ResultJSON {
+		if failure == nil || failure.Error != call.Error || failure.ErrorType != call.ErrorType || failure.ResultJSON != call.ResultJSON || failure.IngressRefusalCode != call.IngressRefusalCode {
 			return fail()
 		}
 	} else if call.IsDenied() {
@@ -385,14 +377,15 @@ func verifyDeniedObservation(call AgentToolCall) error {
 	if call.ActionType != call.Receipt.GetActionType() {
 		return fail("action differs from its receipt")
 	}
-	if call.ErrorType != agentToolErrorSecurity || !strings.HasPrefix(call.Error, agentToolDenialPrefix) {
-		return fail("is not recorded as a security failure")
+	wantCode := call.Receipt.GetRejectionCode().String()
+	if call.ErrorType != wantCode || call.Error == "" {
+		return fail("is not recorded as a governance rejection")
 	}
-	want, err := agentToolFailureJSON(agentToolFailure{ErrorType: call.ErrorType, Error: call.Error})
+	want, err := governanceRejectionFailure(&operatorv1.GovernanceRejection{Error: call.Error, Receipt: call.Receipt.EventReceipt})
 	if err != nil {
 		return fmt.Errorf("denied observation: encode failure: %w", err)
 	}
-	if want != call.ResultJSON {
+	if want.ResultJSON != call.ResultJSON {
 		return fail("result differs from the denial")
 	}
 	return nil

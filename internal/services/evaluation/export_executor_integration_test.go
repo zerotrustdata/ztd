@@ -13,8 +13,6 @@ package evaluation
 // real-stack executor tests (campaign_agent_executor_real_stack_integration_test.go),
 // so assertions compare against the production values rather than literals.
 const (
-	ExportedAgentToolErrorExecution  = agentToolErrorExecution
-	ExportedAgentToolErrorSecurity   = agentToolErrorSecurity
 	ExportedAgentPolicyDecisionAllow = agentPolicyDecisionAllow
 	ExportedAgentPolicyDecisionDeny  = agentPolicyDecisionDeny
 	ExportedAgentTraceSchemaVersion  = agentTraceSchemaVersion

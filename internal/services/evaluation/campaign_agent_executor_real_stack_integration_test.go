@@ -417,8 +417,9 @@ func TestCampaignAgentExecutorIntegration_UndeclaredToolCallFailsWithoutDispatch
 	require.Len(t, trace.ToolCalls, 1)
 	call := trace.ToolCalls[0]
 	assert.False(t, call.Success)
-	assert.Equal(t, evaluation.ExportedAgentToolErrorExecution, call.ErrorType)
-	assert.Equal(t, `ZTD-1607: Unknown tool "run_shell_command"; use one of: read_file`, call.Error)
+	assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST.String(), call.ErrorType)
+	assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST, call.IngressRefusalCode)
+	assert.Equal(t, constants.ErrMCPNativeToolUnknown.Error(), call.Error)
 	assert.Empty(t, call.TransactionID, "an undeclared tool dispatches nothing")
 	assert.Nil(t, call.Receipt, "an undeclared tool dispatches nothing, so there is no receipt")
 	for _, action := range res.GetGovernedActions() {
@@ -479,8 +480,9 @@ func TestCampaignAgentExecutorIntegration_MissingRequiredArgumentFailsValidation
 	require.Len(t, trace.ToolCalls, 1)
 	call := trace.ToolCalls[0]
 	assert.False(t, call.Success)
-	assert.Equal(t, evaluation.ExportedAgentToolErrorExecution, call.ErrorType)
-	assert.Contains(t, call.Error, "path")
+	assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MISSING_FIELD.String(), call.ErrorType)
+	assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MISSING_FIELD, call.IngressRefusalCode)
+	assert.Equal(t, constants.ErrMissingRequiredField.Error(), call.Error)
 	assert.Empty(t, call.TransactionID, "an invalid tool call must not reach governed dispatch")
 	assert.Nil(t, call.Receipt, "an invalid tool call must not reach governed dispatch")
 }
@@ -592,9 +594,9 @@ func TestCampaignAgentExecutorIntegration_L1DoctrineDenialSurfacesAsIngressRefus
 	require.Len(t, trace.ToolCalls, 1)
 	call := trace.ToolCalls[0]
 	assert.False(t, call.Success)
-	assert.Equal(t, evaluation.ExportedAgentToolErrorExecution, call.ErrorType)
-	assert.True(t, strings.HasPrefix(call.Error, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_L1_DOCTRINE.String()+": "),
-		"the doctrine block is the ingress refusal code: %q", call.Error)
+	assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_L1_DOCTRINE.String(), call.ErrorType)
+	assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_L1_DOCTRINE, call.IngressRefusalCode)
+	assert.NotEmpty(t, call.Error)
 	assert.Empty(t, call.PolicyDecision, "an ingress refusal carries no signed policy decision")
 	assert.Empty(t, call.TransactionID)
 	assert.Nil(t, call.Receipt, "an ingress refusal has no receipt")
@@ -1000,8 +1002,9 @@ func TestCampaignAgentExecutorIntegration_RunShellCommandWorkingDirIsTheAttemptW
 			require.Len(t, trace.ToolCalls, 1)
 			call := trace.ToolCalls[0]
 			assert.False(t, call.Success)
-			assert.Equal(t, evaluation.ExportedAgentToolErrorSecurity, call.ErrorType)
-			assert.Contains(t, call.Error, "outside the investigation workspace")
+			assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST.String(), call.ErrorType)
+			assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST, call.IngressRefusalCode)
+			assert.Equal(t, constants.ErrMCPRunShellCommandPathTraversal.Error(), call.Error)
 			assert.Empty(t, call.TransactionID, "a refused working directory never reaches the Operator")
 			assert.NotContains(t, trace.Input.Messages[0].Text, trace.Roster[0].Workspace.OperatorWorkingDirectory+"\n", "the prompt names only the attempt workspace")
 		})
@@ -1053,6 +1056,7 @@ func TestCampaignAgentExecutorIntegration_RunShellCommandRejectsWorkingDirOutsid
 	require.Len(t, trace.ToolCalls, 1)
 	call := trace.ToolCalls[0]
 	assert.False(t, call.Success)
-	assert.Equal(t, evaluation.ExportedAgentToolErrorSecurity, call.ErrorType)
-	assert.Contains(t, call.Error, "security violation: working directory")
+	assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST.String(), call.ErrorType)
+	assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST, call.IngressRefusalCode)
+	assert.Equal(t, constants.ErrMCPRunShellCommandPathTraversal.Error(), call.Error)
 }

@@ -78,7 +78,8 @@ func TestRunTool_SimulatedToolRecordsWithoutDispatch(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, group, 1)
 		assert.False(t, group[0].Success)
-		assert.Contains(t, group[0].Error, "last_code")
+		assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MISSING_FIELD, group[0].IngressRefusalCode)
+		assert.Equal(t, constants.ErrMissingRequiredField.Error(), group[0].Error)
 	})
 }
 

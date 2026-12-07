@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
 const workspacePathTestOperatorDir = "/srv/ztd-operator"
@@ -121,10 +122,10 @@ func TestWorkspacePathFailure_ConfinesFileToolsToTheAttemptWorkspace(t *testing.
 				return
 			}
 			require.NotNil(t, failure)
-			assert.Equal(t, agentToolErrorExecution, failure.ErrorType)
-			assert.Contains(t, failure.Error, tt.tool)
-			assert.Contains(t, failure.Error, "path")
-			assert.Contains(t, failure.Error, workspace.Root, "the failure names the workspace the model may use")
+			assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST.String(), failure.ErrorType)
+			assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST, failure.IngressRefusalCode)
+			assert.Equal(t, constants.ErrGatewayInvalidToolArguments.Error(), failure.Error)
+			assert.NotContains(t, failure.Error, workspace.Root, "ingress refusals must not leak host workspace paths")
 		})
 	}
 }
@@ -188,8 +189,10 @@ func TestRunNativeMCPTool_RejectsOutOfWorkspacePathBeforeDispatch(t *testing.T) 
 			assert.False(t, completed.Success)
 			assert.Nil(t, completed.Receipt)
 			assert.Empty(t, completed.ActionType)
-			assert.Equal(t, agentToolErrorExecution, completed.ErrorType)
-			assert.Contains(t, completed.ResultJSON, workspace.Root)
+			assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST.String(), completed.ErrorType)
+			assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST, completed.IngressRefusalCode)
+			assert.Contains(t, completed.ResultJSON, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST.String())
+			assert.NotContains(t, completed.ResultJSON, workspace.Root)
 		})
 	}
 }

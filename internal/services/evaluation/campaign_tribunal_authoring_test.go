@@ -130,12 +130,13 @@ func TestRecordMemberCallsClassifiesOnlyReceiptBackedL2DenialAsPolicyOutcome(t *
 
 	t.Run("signed L2 rejection is retained as governance outcome", func(t *testing.T) {
 		run := newRun()
-		failure := run.recordMemberCalls(AgentToolCall{CallID: "tool-1"}, evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY, []*tribunalv1.TribunalMemberCall{member})
-		assert.Equal(t, modelCallGovernanceRejected, failure)
+		failure, rejected := run.recordMemberCalls(AgentToolCall{CallID: "tool-1"}, evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY, []*tribunalv1.TribunalMemberCall{member})
+		assert.Empty(t, failure)
+		assert.Same(t, receipt, rejected)
 		assert.Empty(t, run.trace.ProviderFailure)
 		assert.Empty(t, run.trace.ProviderFailureClass)
 		require.Len(t, run.trace.ModelCalls, 1)
-		assert.Equal(t, modelCallGovernanceRejected, run.trace.ModelCalls[0].Error)
+		assert.Equal(t, operatorv1.GovernanceRejectionCode_GOVERNANCE_REJECTION_CODE_L2_QUORUM_NOT_MET.String(), run.trace.ModelCalls[0].Error)
 		assert.Equal(t, "tx-denied", run.trace.ModelCalls[0].TransactionID)
 		require.NotNil(t, run.trace.ModelCalls[0].Receipt)
 		assert.Same(t, receipt, run.trace.ModelCalls[0].Receipt.EventReceipt)
@@ -145,7 +146,8 @@ func TestRecordMemberCallsClassifiesOnlyReceiptBackedL2DenialAsPolicyOutcome(t *
 		run := newRun()
 		withoutReceipt := proto.Clone(member).(*tribunalv1.TribunalMemberCall)
 		withoutReceipt.Receipt = nil
-		failure := run.recordMemberCalls(AgentToolCall{CallID: "tool-1"}, evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY, []*tribunalv1.TribunalMemberCall{withoutReceipt})
+		failure, rejected := run.recordMemberCalls(AgentToolCall{CallID: "tool-1"}, evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY, []*tribunalv1.TribunalMemberCall{withoutReceipt})
+		assert.Nil(t, rejected)
 		assert.Equal(t, string(ExecutionFailureInternal), failure)
 		assert.Equal(t, string(ExecutionFailureInternal), run.trace.ProviderFailure)
 		assert.Empty(t, run.trace.ProviderFailureClass)
@@ -180,9 +182,10 @@ func TestRecordMemberCallsPreservesProviderToolCallsInTranscript(t *testing.T) {
 				Receipt: &operatorv1.EventReceipt{ResultSummary: digest},
 			}
 
-			failure := run.recordMemberCalls(AgentToolCall{CallID: "tool-1"}, evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY, []*tribunalv1.TribunalMemberCall{member})
+			failure, rejected := run.recordMemberCalls(AgentToolCall{CallID: "tool-1"}, evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY, []*tribunalv1.TribunalMemberCall{member})
 
 			require.Empty(t, failure)
+			require.Nil(t, rejected)
 			require.Len(t, run.trace.ModelCalls, 1)
 			call := run.trace.ModelCalls[0]
 			assert.Equal(t, "answer", call.Text)
@@ -278,7 +281,8 @@ func TestRunToolRejectsHostnamesBeforeTribunalIntent(t *testing.T) {
 		require.Len(t, calls, 1)
 		call := calls[0]
 		assert.False(t, call.Success)
-		assert.Contains(t, call.Error, "does not accept hostnames")
+		assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST, call.IngressRefusalCode)
+		assert.Equal(t, constants.ErrGatewayInvalidToolArguments.Error(), call.Error)
 		assert.Zero(t, tools.dispatches)
 		assert.Zero(t, inference.intentCalls)
 		assert.Zero(t, inference.probeCalls)
@@ -312,11 +316,11 @@ func TestRunApprovedShellCommandShowsRevisedArgumentsOnSuccessAndFailure(t *test
 				assert.Contains(t, record.ResultJSON, `"working_dir":"/operator/workspace"`)
 				return
 			}
-			// Failure is the standard error result; its text names the approved arguments.
+			// Failure records the canonical mcp.RunShellCommandResult and preserves ApprovedArgumentsJSON.
+			assert.Equal(t, operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED.String(), record.ErrorType)
 			assert.Contains(t, record.Error, "failed")
-			assert.Contains(t, record.Error, "Approved arguments: ")
-			assert.Contains(t, record.ResultJSON, "Approved arguments:")
-			assert.Contains(t, record.ResultJSON, "printf")
+			assert.Contains(t, record.ResultJSON, `"exit_code":2`)
+			assert.Contains(t, record.ResultJSON, `"stderr":"failed"`)
 		})
 	}
 }

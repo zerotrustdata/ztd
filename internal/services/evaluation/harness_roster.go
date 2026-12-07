@@ -238,8 +238,8 @@ func resolveRosterSelector(roster []AgentTraceRosterMember, selector string) (in
 
 // targetResolutionFailure is the model-visible rejection of a call whose
 // targets do not resolve. No governed action is dispatched for it.
-func targetResolutionFailure(tool string, err error) *agentToolFailure {
-	return agentToolValidationFailure(tool, []string{harnessTargetOperatorsArgument + "\n  " + err.Error()})
+func targetResolutionFailure(err error) *agentToolFailure {
+	return ingressRefusalFailure(err)
 }
 
 // fanOutTargetResult is one target's entry in a fanned-out call's result.
@@ -354,10 +354,7 @@ func memberShellWorkingDir(workspace ScenarioWorkspace, requested string) (strin
 	}
 	resolved := workspace.Resolve(requested)
 	if !pathWithin(resolved, workspace.Root) {
-		return "", &agentToolFailure{
-			ErrorType: agentToolErrorSecurity,
-			Error:     fmt.Sprintf("security violation: working directory %q is outside the investigation workspace %s", requested, workspace.Root),
-		}
+		return "", ingressRefusalFailure(constants.ErrMCPRunShellCommandPathTraversal)
 	}
 	return resolved, nil
 }
@@ -493,11 +490,7 @@ func verifyFanOutGroup(activeRoster []AgentTraceRosterMember, turns map[string]*
 		if len(group) != 1 || lead.TargetIndex != 0 || lead.Success {
 			return mismatch("dispatched a request whose targets do not resolve")
 		}
-		rejection, encodeErr := agentToolFailureJSON(*targetResolutionFailure(lead.ToolName, err))
-		if encodeErr != nil {
-			return encodeErr
-		}
-		if lead.ResultJSON != rejection {
+		if lead.ResultJSON != targetResolutionFailure(err).ResultJSON {
 			return mismatch("records another result than the recomputed target rejection")
 		}
 		return nil

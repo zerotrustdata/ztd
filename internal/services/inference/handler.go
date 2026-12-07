@@ -386,7 +386,7 @@ func (h *InferenceExecutionHandler) normalizeInferenceInput(ctx context.Context,
 	// is refused, never passed through. Content-free input has nothing to scrub, so the identity is safe.
 	scrubText := func(value string) string { return value }
 	if h.scrubbing.IsEnabled() {
-		scrubText = func(value string) string { return h.scrubbing.ScrubText(ctx, value) }
+		scrubText = func(value string) string { return h.scrubbing.ScrubInferenceText(ctx, value) }
 	} else if inferenceMessagesHaveContent(req.Messages) {
 		return fmt.Errorf("inference input: %w", constants.ErrEgressScrubberUnavailable)
 	}

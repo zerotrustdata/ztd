@@ -306,9 +306,10 @@ func (r *sessionRun) recordToolCalls(turn int, calls []AgentSessionToolCall) {
 			_, argsErr := parseAgentToolArguments(spec, call.ArgumentsJSON)
 			switch {
 			case !declared || !spec.Simulated:
-				record.Success, record.Error = false, "unknown simulated tool"
+				f := ingressRefusalFailure(constants.ErrMCPNativeToolUnknown)
+				record.Success, record.ErrorType, record.Error, record.ResultJSON, record.IngressRefusalCode = false, f.ErrorType, f.Error, f.ResultJSON, f.IngressRefusalCode
 			case argsErr != nil:
-				record.Success, record.ErrorType, record.Error = false, argsErr.ErrorType, argsErr.Error
+				record.Success, record.ErrorType, record.Error, record.ResultJSON, record.IngressRefusalCode = false, argsErr.ErrorType, argsErr.Error, argsErr.ResultJSON, argsErr.IngressRefusalCode
 			default:
 				record.ResultJSON = agentSimulatedToolResultJSON
 			}

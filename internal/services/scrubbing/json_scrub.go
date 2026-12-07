@@ -42,7 +42,7 @@ const jsonTokenSeparators = " \t\r\n,:"
 // an array under one, is tokenized whole; a number tokenized that way becomes a
 // JSON string holding its token. ok is false when input is not a JSON object or
 // array; the caller then scrubs it as text.
-func (s *ScrubbingService) scrubJSONText(ctx context.Context, input string) (string, bool) {
+func (s *ScrubbingService) scrubJSONText(ctx context.Context, input string, tokenizeSignatures bool) (string, bool) {
 	trimmed := strings.TrimSpace(input)
 	if trimmed == "" || (trimmed[0] != '{' && trimmed[0] != '[') || !json.Valid([]byte(input)) {
 		return "", false
@@ -79,10 +79,10 @@ func (s *ScrubbingService) scrubJSONText(ctx context.Context, input string) (str
 		case string:
 			if top := len(stack) - 1; top >= 0 && stack[top].object && stack[top].expectKey {
 				stack[top].key, stack[top].expectKey = value, false
-				raw, scrubbed = value, s.ScrubText(ctx, value)
+				raw, scrubbed = value, s.scrubText(ctx, value, tokenizeSignatures)
 				break
 			}
-			raw, scrubbed = value, s.scrubJSONScalar(ctx, stack, value)
+			raw, scrubbed = value, s.scrubJSONScalar(ctx, stack, value, tokenizeSignatures)
 			markJSONValueRead(stack)
 		case json.Number:
 			// A JSON number is machine data (a counter, size, timestamp or
@@ -114,23 +114,45 @@ func (s *ScrubbingService) scrubJSONText(ctx context.Context, input string) (str
 }
 
 // scrubJSONScalar scrubs one string value at the current position.
-func (s *ScrubbingService) scrubJSONScalar(ctx context.Context, stack []jsonScrubFrame, value string) string {
+func (s *ScrubbingService) scrubJSONScalar(ctx context.Context, stack []jsonScrubFrame, value string, tokenizeSignatures bool) string {
 	if s.jsonValueSensitive(stack) {
 		return s.tokenize(ctx, value)
 	}
-	if nested, ok := s.scrubJSONText(ctx, value); ok {
+	if tokenizeSignatures && isSignatureJSONValue(stack, value) {
+		return s.tokenize(ctx, value)
+	}
+	if nested, ok := s.scrubJSONText(ctx, value, tokenizeSignatures); ok {
 		return nested
 	}
 	top := len(stack) - 1
 	if top < 0 || !stack[top].object {
-		return s.ScrubText(ctx, value)
+		return s.scrubText(ctx, value, tokenizeSignatures)
 	}
 	prefix := stack[top].key + ": "
-	member := s.ScrubText(ctx, prefix+value)
+	member := s.scrubText(ctx, prefix+value, tokenizeSignatures)
 	if !strings.HasPrefix(member, prefix) {
 		return s.tokenize(ctx, value)
 	}
 	return member[len(prefix):]
+}
+
+// isSignatureJSONValue reports whether value is a raw ML-DSA-65 signature
+// carried under a cryptographic signature JSON field (never provider_signature
+// or SHA-256 signature digests).
+func isSignatureJSONValue(stack []jsonScrubFrame, value string) bool {
+	if len(stack) == 0 {
+		return false
+	}
+	top := stack[len(stack)-1]
+	if !top.object {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(top.key)) {
+	case "signature", "receipt_signature", "attestation_signature":
+	default:
+		return false
+	}
+	return isExactHexSignature(value) || isExactBase64Signature(value)
 }
 
 // jsonValueSensitive reports whether the next value is tokenized whole: in

@@ -62,9 +62,10 @@ func TestRecordMemberCalls_RetriedChainRecordsSupersededCallWithoutProviderFailu
 		memberCompleted(t, "m-3", 2, "m-2"),
 	}
 
-	failure := run.recordMemberCalls(AgentToolCall{CallID: "tool-1", LoopTurn: 1}, evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY, members)
+	failure, rejected := run.recordMemberCalls(AgentToolCall{CallID: "tool-1", LoopTurn: 1}, evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY, members)
 
 	assert.Empty(t, failure)
+	assert.Nil(t, rejected)
 	assert.Empty(t, run.trace.ProviderFailure, "a superseded attempt is not the trace's provider failure")
 	assert.Empty(t, run.trace.ProviderFailureClass)
 	require.Len(t, run.trace.ModelCalls, 3, "every receipted attempt stays on the trace")
@@ -97,8 +98,9 @@ func TestRecordMemberCalls_ExhaustedChainIsTheLastAttemptsProviderFailure(t *tes
 		memberTransient("m-4", 3, "m-3"),
 	}
 
-	failure := run.recordMemberCalls(AgentToolCall{CallID: "tool-1", LoopTurn: 1}, evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY, members)
+	failure, rejected := run.recordMemberCalls(AgentToolCall{CallID: "tool-1", LoopTurn: 1}, evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY, members)
 
+	assert.Nil(t, rejected)
 	assert.Equal(t, string(ExecutionFailureProvider), failure)
 	assert.Equal(t, string(ExecutionFailureProvider), run.trace.ProviderFailure)
 	assert.Equal(t, string(inference.AttemptFailureBackendTransient), run.trace.ProviderFailureClass)
@@ -114,9 +116,10 @@ func TestRecordMemberCalls_ExhaustedChainIsTheLastAttemptsProviderFailure(t *tes
 func TestRecordMemberCalls_UnretriedTransientFailureEndsTheDeliberation(t *testing.T) {
 	run := newTribunalAuthoringRun(t, true, &tribunalAuthoringInference{}, &tribunalAuthoringTools{})
 
-	failure := run.recordMemberCalls(AgentToolCall{CallID: "tool-1", LoopTurn: 1}, evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY,
+	failure, rejected := run.recordMemberCalls(AgentToolCall{CallID: "tool-1", LoopTurn: 1}, evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY,
 		[]*tribunalv1.TribunalMemberCall{memberTransient("m-1", 0, "")})
 
+	assert.Nil(t, rejected)
 	assert.Equal(t, string(ExecutionFailureProvider), failure, "the Gateway did not retry it (wait past its deadline): it stands")
 	assert.Equal(t, string(inference.AttemptFailureBackendTransient), run.trace.ProviderFailureClass)
 	require.Len(t, run.trace.ModelCalls, 1)
@@ -128,9 +131,10 @@ func TestRecordMemberCalls_RetryMustEchoItsOrdinalInTheSignedResult(t *testing.T
 	retried := memberCompleted(t, "m-2", 0, "m-1")
 	retried.RetryCount = 1 // the member claims a retry its signed result does not echo
 
-	failure := run.recordMemberCalls(AgentToolCall{CallID: "tool-1", LoopTurn: 1}, evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY,
+	failure, rejected := run.recordMemberCalls(AgentToolCall{CallID: "tool-1", LoopTurn: 1}, evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY,
 		[]*tribunalv1.TribunalMemberCall{memberTransient("m-1", 0, ""), retried})
 
+	assert.Nil(t, rejected)
 	assert.NotEmpty(t, failure, "a result that does not echo the retry ordinal fails closed")
 	assert.NotEmpty(t, run.trace.ProviderFailure)
 }
@@ -186,7 +190,8 @@ func TestRunTribunal_RecordsRetriedChainAndKeepsTheTemplateRetryFree(t *testing.
 
 	require.NoError(t, err)
 	assert.False(t, call.Success)
-	assert.Contains(t, call.Error, "no consensus", "the deliberation went on to its own outcome: the retried attempt was not a failure")
+	assert.Equal(t, tribunalv1.TribunalOutcome_TRIBUNAL_OUTCOME_NO_CONSENSUS.String(), call.ErrorType, "the deliberation went on to its own outcome: the retried attempt was not a failure")
+	assert.Equal(t, tribunalv1.TribunalOutcome_TRIBUNAL_OUTCOME_NO_CONSENSUS.String(), call.Error)
 	assert.Empty(t, run.trace.ProviderFailure)
 	require.Len(t, run.trace.ModelCalls, 2)
 	assert.Equal(t, "m-1", run.trace.ModelCalls[1].RetryOf)
@@ -577,10 +582,11 @@ func TestTribunalRetriedChain_RunsThroughTheSharedTraceRules(t *testing.T) {
 
 	_, first := inferTurn(t, t.Context(), run)
 	require.NotNil(t, first)
-	failure := run.recordMemberCalls(AgentToolCall{CallID: "tool-1", LoopTurn: 1}, run.designated, []*tribunalv1.TribunalMemberCall{
+	failure, rejected := run.recordMemberCalls(AgentToolCall{CallID: "tool-1", LoopTurn: 1}, run.designated, []*tribunalv1.TribunalMemberCall{
 		memberTransient("m-1", 0, ""), completed("m-2", 1, "m-1"), completed("m-3", 0, ""),
 	})
 	require.Empty(t, failure)
+	require.Nil(t, rejected)
 	messages, err := run.conversation()
 	require.NoError(t, err)
 	_, last := run.infer(t.Context(), AgentModelCall{Purpose: agentModelCallPurposeTurn, LoopTurn: 2}, messages, nil)

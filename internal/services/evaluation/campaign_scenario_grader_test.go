@@ -403,19 +403,20 @@ func TestGradeHomogeneousScenario_MissingResourceRecoveryRequiresExecutedFailure
 	require.NoError(t, err)
 
 	// Argument validation rejects the call before dispatch: no receipt, and the
-	// error text carries the ZTD-1607 validation code.
+	// error carries the canonical IngressRefusalCode.
 	validationRejected := AgentToolCall{
-		ToolName:      constants.MCPToolReadFile,
-		ArgumentsJSON: string(malformedArguments),
-		Success:       false,
-		ErrorType:     agentToolErrorExecution,
-		Error:         "ZTD-1607: Tool execution failed for read_file: 1 validation error\nlimit: expected integer",
+		ToolName:           constants.MCPToolReadFile,
+		ArgumentsJSON:      string(malformedArguments),
+		Success:            false,
+		IngressRefusalCode: operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST,
+		ErrorType:          operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST.String(),
+		Error:              constants.ErrGatewayInvalidToolArguments.Error(),
 	}
 	executedNotFound := AgentToolCall{
 		ToolName:      constants.MCPToolReadFile,
 		ArgumentsJSON: string(validArguments),
 		Success:       false,
-		ErrorType:     agentToolErrorExecution,
+		ErrorType:     operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED.String(),
 		Error:         "no such file or directory",
 		Receipt: &AgentTraceReceipt{EventReceipt: &operatorv1.EventReceipt{
 			Status: operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED,

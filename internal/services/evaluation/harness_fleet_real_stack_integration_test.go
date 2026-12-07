@@ -24,6 +24,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/conformance/oracle"
 	"github.com/zerotrustdata/ztd/internal/services/mcp"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
+	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 	"github.com/zerotrustdata/ztd/test/fixtures"
 )
 
@@ -237,8 +238,9 @@ func TestFleetHarnessIntegration_MissingTargetsRejectsBeforeDispatch(t *testing.
 	require.Len(t, trace.ToolCalls, 1)
 	call := trace.ToolCalls[0]
 	assert.False(t, call.Success)
-	assert.Contains(t, call.Error, constants.ErrHarnessTargetRequired.Error())
-	assert.Equal(t, "execution.error", call.ErrorType)
+	assert.Equal(t, constants.ErrHarnessTargetRequired.Error(), call.Error)
+	assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MISSING_FIELD.String(), call.ErrorType)
+	assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MISSING_FIELD, call.IngressRefusalCode)
 	assert.Zero(t, call.TargetIndex)
 	assert.Empty(t, call.TransactionID)
 	assert.Nil(t, call.RequestEnvelope)
@@ -426,8 +428,9 @@ func TestFleetHarnessIntegration_DeployToEveryMemberFailsClosedBeforeLaunch(t *t
 	call := trace.ToolCalls[0]
 	assert.Equal(t, constants.MCPToolOperatorDeploy, call.ToolName)
 	assert.False(t, call.Success)
-	assert.Equal(t, "execution.error", call.ErrorType)
-	assert.Contains(t, call.Error, constants.ErrHarnessTargetSingle.Error())
+	assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST.String(), call.ErrorType)
+	assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST, call.IngressRefusalCode)
+	assert.Equal(t, constants.ErrHarnessTargetSingle.Error(), call.Error)
 	assert.Zero(t, call.TargetIndex)
 	assert.Empty(t, call.TransactionID)
 	assert.Nil(t, call.RequestEnvelope)
