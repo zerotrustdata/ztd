@@ -959,6 +959,70 @@ func TestMetaResponsesBackend_InventoryAndGenerate(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "stop", resp.FinishReason)
 	require.Len(t, resp.Parts, 2)
-	assert.Equal(t, "get_weather", resp.Parts[1].GetToolCall().GetName())
+	reasoning := resp.Parts[0].GetProviderReasoning()
+	require.NotNil(t, reasoning)
+	assert.Equal(t, constants.InferenceProviderMeta, reasoning.GetProviderClass())
+	toolCall := resp.Parts[1].GetToolCall()
+	require.NotNil(t, toolCall)
+	assert.Equal(t, "get_weather", toolCall.GetName())
 	require.NoError(t, models.ValidateHostedEgress(constants.InferenceProviderMeta, metaModel, wantDigest, resp.ToProtoInferenceResult()))
+
+	// Turn 2 must accept the Meta-scoped ProviderReasoning item echoed back on the assistant turn.
+	fake.stream = strings.ReplaceAll(openaiTextStream("completed", ""), openaiTestModel, metaModel) + "data: [DONE]\r\n\r\n"
+	turn2, err := backend.Generate(testutil.Context(t), models.GenerateRequest{
+		ProviderClass: constants.InferenceProviderMeta,
+		Model:         metaModel,
+		ModelDigest:   wantDigest,
+		Messages: []*operatorv1.InferenceMessage{
+			{
+				Role:  operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER,
+				Parts: []*operatorv1.InferenceMessagePart{{Part: &operatorv1.InferenceMessagePart_Text{Text: "Weather in Paris?"}}},
+			},
+			{
+				Role: operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_ASSISTANT,
+				Parts: []*operatorv1.InferenceMessagePart{
+					{Part: &operatorv1.InferenceMessagePart_ProviderReasoning{ProviderReasoning: reasoning}},
+					{Part: &operatorv1.InferenceMessagePart_ToolCall{ToolCall: toolCall}},
+				},
+			},
+			{
+				Role: operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_TOOL,
+				Parts: []*operatorv1.InferenceMessagePart{{Part: &operatorv1.InferenceMessagePart_ToolResult{ToolResult: &operatorv1.InferenceToolResult{
+					CallId:     toolCall.GetCallId(),
+					Name:       toolCall.GetName(),
+					ResultJson: `{"temp_c":20}`,
+				}}}},
+			},
+		},
+		Tools: []*operatorv1.InferenceToolDeclaration{{
+			Name:       "get_weather",
+			JsonSchema: `{"properties":{"city":{"type":"string"}},"required":["city"],"type":"object"}`,
+		}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "stop", turn2.FinishReason)
+	require.Len(t, turn2.Parts, 2)
+	assert.Equal(t, "Hello", turn2.Parts[0].GetText())
+	assert.Equal(t, " there", turn2.Parts[1].GetText())
+
+	// Cross-provider reasoning items (openai on meta) must still fail closed.
+	_, err = backend.Generate(testutil.Context(t), models.GenerateRequest{
+		ProviderClass: constants.InferenceProviderMeta,
+		Model:         metaModel,
+		ModelDigest:   wantDigest,
+		Messages: []*operatorv1.InferenceMessage{
+			{
+				Role:  operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER,
+				Parts: []*operatorv1.InferenceMessagePart{{Part: &operatorv1.InferenceMessagePart_Text{Text: "Continue"}}},
+			},
+			{
+				Role: operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_ASSISTANT,
+				Parts: []*operatorv1.InferenceMessagePart{{Part: &operatorv1.InferenceMessagePart_ProviderReasoning{ProviderReasoning: &operatorv1.InferenceProviderReasoning{
+					ProviderClass: constants.InferenceProviderOpenAI,
+					ItemJson:      reasoning.GetItemJson(),
+				}}}},
+			},
+		},
+	})
+	require.ErrorIs(t, err, constants.ErrInferenceMessageInvalid)
 }
