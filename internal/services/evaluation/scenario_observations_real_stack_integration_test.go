@@ -79,12 +79,13 @@ func TestRealStackScenarioObservation_SeedSchemaErrorGuidesSuccessfulRetry(t *te
 	assert.Equal(t, constants.MCPToolSearchDirectory, seed.ToolName)
 	assert.False(t, seed.Success)
 	assert.Nil(t, seed.Receipt, "missing required path is rejected by the native request schema before dispatch")
-	assert.Contains(t, seed.Error, "path")
+	assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MISSING_FIELD, seed.IngressRefusalCode)
+	assert.Equal(t, constants.ErrMissingRequiredField.Error(), seed.Error)
 	bodies := executorChatBodies(t, env)
 	require.NotEmpty(t, bodies)
 	var sawSchemaError bool
 	for _, message := range bodies[0].Messages {
-		sawSchemaError = sawSchemaError || (strings.Contains(message.Content, "1 validation error") && strings.Contains(message.Content, "Field required"))
+		sawSchemaError = sawSchemaError || (strings.Contains(message.Content, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MISSING_FIELD.String()) && strings.Contains(message.Content, constants.ErrMissingRequiredField.Error()))
 	}
 	assert.True(t, sawSchemaError, "the schema error is delivered as model-visible evidence")
 	require.Len(t, trace.ToolCalls, 1)
@@ -112,7 +113,8 @@ func TestRealStackScenarioObservation_LiveExecutionErrorIsSigned(t *testing.T) {
 	assert.Equal(t, operatorv1.ExecutionStatus_EXECUTION_STATUS_COMPLETED, call.Receipt.GetStatus(), "the MCP call completed and returned the command's nonzero-exit error")
 	assert.Contains(t, call.Error, "ztd-eval-missing-healthcheck-7291")
 	assert.NotEmpty(t, trace.Input.Messages)
-	assert.True(t, traceInputContains(trace, call.Error))
+	assert.True(t, traceInputContains(trace, call.ResultJSON))
+	assert.True(t, traceInputContains(trace, "ztd-eval-missing-healthcheck-7291"))
 	assert.Empty(t, trace.ToolCalls, "the seed failure is a setup observation, not a model-attributed call")
 }
 

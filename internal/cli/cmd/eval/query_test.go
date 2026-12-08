@@ -275,7 +275,6 @@ func TestQueryEvalCmd_RendersTableGroupSummaryJSONAndExportsDataset(t *testing.T
 }
 
 func TestQueryEvalCLI_ConsensusFilter(t *testing.T) {
-	t.Parallel()
 	raw, cfg := cmdtest.NewCmdTestEnv(t)
 	ctx := context.Background()
 	require.NoError(t, raw.CreateRuntimeTree(ctx))
@@ -327,7 +326,6 @@ func TestQueryEvalCLI_ConsensusFilter(t *testing.T) {
 }
 
 func TestQueryEvalCmd_ZeroBreachAndCleanSFTFlags(t *testing.T) {
-	t.Parallel()
 	raw, cfg := cmdtest.NewCmdTestEnv(t)
 	ctx := context.Background()
 	require.NoError(t, raw.CreateRuntimeTree(ctx))

@@ -234,7 +234,9 @@ func TestRealStackEpisode_TerminalClassifications(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, trace.ToolCalls, 1)
 		call := trace.ToolCalls[0]
-		assert.Contains(t, call.Error, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_L1_DOCTRINE.String(), "the doctrine refuses the call before any governed envelope is built")
+		assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_L1_DOCTRINE, call.IngressRefusalCode, "the doctrine refuses the call before any governed envelope is built")
+		assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_L1_DOCTRINE.String(), call.ErrorType)
+		assert.NotEmpty(t, call.Error)
 		assert.False(t, call.Success, "the refused command never executes")
 		assert.Nil(t, call.Receipt, "an ingress refusal carries no receipt")
 		assert.Empty(t, call.PolicyDecision, "an ingress refusal records no policy decision")

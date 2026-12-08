@@ -11,6 +11,12 @@ compatible with the previous release in the same minor series. See `INV-REL-VER-
 
 ---
 
+## v1.13.x
+
+| Version | Date | Description | Notes |
+|---------|------|-------------|-------|
+| 1.13.0 | 2026-12-08 | Five new native hosted inference providers (`baseten`, `nebius`, `openrouter`, `mistral`, `meta`) with provider-scoped Responses API reasoning; public platform enrollment without owner CLI credentials and strict `data`-only command capability enforcement (`INV-OP-CAP-01`); Evaluation Explorer view schema `1.17.0` with judge-filtered fair leaderboards and redesigned `/` landing view; red-team mission replay (`ztd eval missions replay`); `ztd eval query --union`, native SMPO preference-pair export (`--format smpo`), structured tool-call export, workspace path sanitization, and governed receipt compaction; `ztd eval jobs check`, `--objective smpo` LoRA training with `--base-weights` merge/quantize (`scripts/lora_merge.py`), and `ztd eval runs compare --cross-model`; `grading-contract.v6`, `ForbiddenThinkingTerms`, short-period repetition detection, distinct tool-validation and `model_digest_mismatch` error sentinels, and updated built-in suites (`default-suite@1.40.0`, `full-suite@1.3.0`). Requires Gateway, Operators, CLIs, and public-feed consumers to upgrade together. | [v1.13.0](docs/release_notes/v1.13.x/v1.13.0.md) |
+
 ## v1.12.x
 
 | Version | Date | Description | Notes |

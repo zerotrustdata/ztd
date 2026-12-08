@@ -981,13 +981,16 @@ func TestCampaignAgentExecutorIntegration_RunShellCommandWorkingDirIsTheAttemptW
 		{name: "sibling workspace", workingDir: func(root string) string { return path.Join(path.Dir(root), "ws-0000000000000000") }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			var env *realStackAgentRun
 			listReply := fixtures.OllamaReply{Respond: func(request fixtures.OllamaChatRequest) fixtures.OllamaReply {
-				root := investigationWorkspaceFromPrompt(t, request)
-				arguments, err := json.Marshal(map[string]string{"command": "ls", "working_dir": tc.workingDir(root)})
+				assertPromptRosterWorkspaceIsRelative(t, request)
+				workspace, err := evaluation.NewScenarioWorkspace(env.workingDirectory, env.req.RunID, env.attempts.latest())
+				require.NoError(t, err)
+				arguments, err := json.Marshal(map[string]string{"command": "ls", "working_dir": tc.workingDir(workspace.Root)})
 				require.NoError(t, err)
 				return fixtures.OllamaReply{ToolCalls: []fixtures.OllamaToolCall{{Name: constants.MCPToolRunShellCommand, Arguments: arguments}}}
 			}}
-			env := newRealStackAgentRun(t, realStackOptions{
+			env = newRealStackAgentRun(t, realStackOptions{
 				singleRole: true, suffix: "working-dir-attempt",
 				replies: []fixtures.OllamaReply{listReply, {Content: "blocked"}},
 				scenario: func(scenario *evalv1.EvaluationScenarioDefinition) {
@@ -1011,10 +1014,10 @@ func TestCampaignAgentExecutorIntegration_RunShellCommandWorkingDirIsTheAttemptW
 	}
 }
 
-// investigationWorkspaceFromPrompt reads the first roster member's absolute
-// workspace from the system prompt. The scenario's own workspace label is
-// relative, so it cannot identify the parent directories this test rejects.
-func investigationWorkspaceFromPrompt(t *testing.T, request fixtures.OllamaChatRequest) string {
+// assertPromptRosterWorkspaceIsRelative verifies that the system prompt's
+// operator roster advertises the relative prompt workspace root rather than
+// leaking the host's absolute attempt path.
+func assertPromptRosterWorkspaceIsRelative(t *testing.T, request fixtures.OllamaChatRequest) {
 	t.Helper()
 	for _, message := range request.Messages {
 		_, roster, ok := strings.Cut(message.Content, "<operator_roster>\n")
@@ -1026,13 +1029,12 @@ func investigationWorkspaceFromPrompt(t *testing.T, request fixtures.OllamaChatR
 			if strings.HasPrefix(line, "[1] ") {
 				_, root, ok := strings.Cut(line, " workspace=")
 				require.True(t, ok, "the roster member names its workspace")
-				require.True(t, path.IsAbs(root), "the roster workspace is absolute")
-				return root
+				require.Equal(t, evaluation.ScenarioWorkspacePromptRoot, root, "the roster workspace is relative")
+				return
 			}
 		}
 	}
 	t.Fatal("system prompt names no first roster member")
-	return ""
 }
 
 func TestCampaignAgentExecutorIntegration_RunShellCommandRejectsWorkingDirOutsideWorkspace(t *testing.T) {
