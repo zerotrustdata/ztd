@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
 // Licensed under the Business Source License 1.1 — see LICENSE for details.
 
-// Overview view — the live event stream. Runs live in the shared drawer.
+// Live view (/live) — the live event stream. Runs live in the shared drawer.
 
 import { useStoreState } from '../state/store';
 import { LiveEventStream } from '../components/LiveEventStream';

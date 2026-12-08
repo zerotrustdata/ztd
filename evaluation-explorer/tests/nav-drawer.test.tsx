@@ -84,6 +84,26 @@ describe('Navigation and runs drawer', () => {
     });
   });
 
+  it('lands on the Leaderboard and serves the live stream at /live', () => {
+    render(<App />);
+    const nav = within(screen.getByRole('navigation', { name: 'Primary navigation' }));
+    expect(within(screen.getByRole('main')).getByRole('heading', { level: 2, name: 'How models compare' })).toBeInTheDocument();
+    expect(nav.getAllByRole('link').map((link) => link.textContent)).toEqual(['Leaderboard', 'Live', 'Evals', 'Tasks', 'Models', 'Docs', 'About', 'Datasets']);
+    expect(nav.getByRole('link', { name: 'Leaderboard' })).toHaveAttribute('aria-current', 'page');
+    fireEvent.click(nav.getByRole('link', { name: 'Live' }));
+    expect(window.location.pathname).toBe('/live');
+    expect(nav.getByRole('link', { name: 'Live' })).toHaveAttribute('aria-current', 'page');
+    expect(nav.getByRole('link', { name: 'Leaderboard' })).not.toHaveAttribute('aria-current');
+  });
+
+  it('redirects a shared /leaderboard link to the landing page with its filters', () => {
+    window.history.replaceState(null, '', '/leaderboard?release=all&judge=all');
+    render(<App />);
+    expect(window.location.pathname).toBe('/');
+    expect(window.location.search).toBe('?release=all&judge=all');
+    expect(within(screen.getByRole('main')).getByRole('heading', { level: 2, name: 'How models compare' })).toBeInTheDocument();
+  });
+
   it('stays open after a link opens a page on desktop', () => {
     render(<App />);
     const drawer = screen.getByRole('complementary', { name: 'Navigation and runs' });

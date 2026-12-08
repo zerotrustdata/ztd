@@ -173,7 +173,7 @@ test('Live panels fit above the footer and scroll independently through resizing
     observed_at: new Date(Date.UTC(2026, 9, 16, 14, index)).toISOString(),
   }));
   await installMirror(page, [...runs, ...events]);
-  await page.goto('/?release=all');
+  await page.goto('/live?release=all');
   const runPanel = page.getByRole('region', { name: 'Runs', exact: true });
   const livePanel = page.getByRole('region', { name: 'Live activity', exact: true });
   const runList = page.locator('.nav-drawer .campaign-evidence-list');
@@ -265,7 +265,7 @@ for (const theme of ['dark', 'light']) {
     const terminal = { ...events[0]!, event_id: 'terminal', kind: 'assignment_completed',
       lifecycle_status: 'completed', completed: 1, metric_delta: undefined, observed_at: '2026-11-05T15:31:00Z' };
     const requests = await installMirror(page, [...events, terminal]);
-    await page.goto('/?release=all');
+    await page.goto('/live?release=all');
     await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme);
     const live = page.getByRole('region', { name: 'Live activity', exact: true });
     await expect(live.locator('tbody tr')).toHaveCount(3);
@@ -313,7 +313,7 @@ for (const viewport of [
     }));
     const run = { ...fixtureEvaluationSummaries[0]!, dataset_id: 'ds-live-redesign', run_id: 'live-design-run', model_role_mapping: { primary: 'qwen3:8b', assistant: 'qwen3:8b' } };
     await installMirror(page, [run, ...assignments, ...events]);
-    await page.goto('/?release=all');
+    await page.goto('/live?release=all');
     await page.evaluate((theme) => document.documentElement.setAttribute('data-theme', theme), viewport.theme);
     const live = page.getByRole('region', { name: 'Live activity', exact: true });
     await expect(live.locator('tbody tr')).toHaveCount(6);
@@ -391,7 +391,7 @@ for (const viewport of [
     ];
     const run = { ...fixtureEvaluationSummaries[0]!, dataset_id: 'ds-live-grading', run_id: 'live-grading-run', model_role_mapping: { primary: 'qwen3:8b' } };
     await installMirror(page, [run, ...events]);
-    await page.goto('/?release=all');
+    await page.goto('/live?release=all');
 
     const live = page.getByRole('region', { name: 'Live activity', exact: true });
     await expect(live.locator('tbody tr')).toHaveCount(1);
@@ -444,7 +444,7 @@ for (const viewport of [
         },
       },
     ]);
-    await page.goto('/?release=all');
+    await page.goto('/live?release=all');
 
     const live = page.getByRole('region', { name: 'Live activity', exact: true });
     await expect(live.locator('tbody tr')).toHaveCount(1);
@@ -508,7 +508,7 @@ test('Evals tables keep sortable detail columns at desktop and mobile widths', a
 
 test('Formations leaderboard ranks the published whole stack and opens run evidence', async ({ page }) => {
   await installMirror(page, [formationRun]);
-  await page.goto('/leaderboard?release=all');
+  await page.goto('/?release=all');
   await page.getByRole('banner').getByRole('button', { name: 'Close navigation drawer' }).click();
   await page.getByRole('button', { name: 'Formations overall 1', exact: true }).click();
   for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844 }]) {
@@ -661,7 +661,7 @@ test('a phone lands on the content, and opening a page from the drawer closes it
   const main = page.getByRole('main');
   const open = page.getByRole('banner').getByRole('button', { name: 'Open navigation drawer' });
   await expect(open).toHaveAttribute('aria-expanded', 'false');
-  await expect(main.getByRole('region', { name: 'Live activity', exact: true })).toBeVisible();
+  await expect(main.getByRole('region', { name: 'Leaderboard', exact: true })).toBeVisible();
 
   await open.click();
   const nav = page.getByRole('navigation', { name: 'Primary navigation' });

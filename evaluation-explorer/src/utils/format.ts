@@ -39,6 +39,20 @@ export function formatUTCDate(iso: string | undefined): string {
   return date.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' });
 }
 
+/** A served model name split into a short label and the source it was pulled from:
+ *  `hf.co/unsloth/Qwen3.5-9B-GGUF:Q4_K_M` reads `Qwen3.5-9B` from `hf.co/unsloth · Q4_K_M`,
+ *  and `org/model:tag` reads `model:tag` from `org`. Other names are returned whole. */
+export function splitModelName(name: string): { label: string; source?: string } {
+  const hub = /^hf\.co\/([^/]+)\/([^:]+)(?::(.+))?$/.exec(name);
+  if (hub) {
+    const tag = hub[3] && hub[3] !== 'latest' ? hub[3] : undefined;
+    return { label: hub[2]!.replace(/[-_]gguf$/i, ''), source: [`hf.co/${hub[1]}`, tag].filter(Boolean).join(' · ') };
+  }
+  const slash = name.lastIndexOf('/');
+  if (slash > 0 && slash < name.length - 1) return { label: name.slice(slash + 1), source: name.slice(0, slash) };
+  return { label: name };
+}
+
 export function formatLatency(ms: number): string {
   if (!Number.isFinite(ms)) return 'Unavailable';
   if (ms < 1000) return `${Math.round(ms)} ms`;

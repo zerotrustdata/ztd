@@ -480,7 +480,7 @@ describe('LiveEventStream', () => {
     );
 
     const liveLink = screen.getByRole('link', { name: 'Watch it Live' });
-    expect(liveLink).toHaveAttribute('href', '/');
+    expect(liveLink).toHaveAttribute('href', '/live');
     expect(screen.queryByRole('region', { name: 'Live timeline' })).not.toBeInTheDocument();
     expect(screen.queryByText('Page 1 of 2 (30 events)')).not.toBeInTheDocument();
     expect(screen.queryByRole('table')).not.toBeInTheDocument();

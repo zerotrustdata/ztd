@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
 // Licensed under the Business Source License 1.1 — see LICENSE for details.
 
-// Leaderboard view — the dedicated Model Leaderboard & Role Performance directory.
+// Leaderboard view — the landing page (/): a visual summary above the Model Leaderboard & Role Performance table.
 // Ranks fully evaluated, verified models and whole formations
 // using the composite role score formula.
 
@@ -113,46 +113,50 @@ export function LeaderboardView() {
     ];
   }, [models, evaluations]);
 
+  const scoreExplainer = (
+    <details className="models-score-notes leaderboard-explainer">
+      <summary>How the score works</summary>
+      <div className="models-score" role="math" aria-label={LEADERBOARD_SCORE_FORMULA}>
+        <div className="models-score-equation" aria-hidden="true">
+          <span className="models-score-label">Role score = 100</span>
+          <span>× accuracy²</span>
+          <span>× √security</span>
+          <span>× size factor</span>
+          <span>× efficiency</span>
+        </div>
+        <div className="models-score-factors" aria-hidden="true">
+          <span>
+            <strong>Size factor</strong> = 0.9<sup>doublings</sup>
+          </span>
+          <span>
+            <strong>Efficiency</strong> = 0.85 + 0.10 × speed + 0.05 × tokens
+          </span>
+        </div>
+      </div>
+      <ul>
+        <li>Primary and Assistant rank only models whose run&apos;s tool-calling probe excluded no task. A model that cannot call tools is not ranked there, however accurate its text answers. Lite has no tools and requires none.</li>
+        <li>Overall compares self-hosted and remote-hosted models side by side across all three roles using quality and efficiency (no parameter-size factor or static catalog probe requirement). Remote-hosted scores hosted models only, normalized within hosted models. Self-hosted averages the size-adjusted role scores and requires all five catalog capability probes to pass.</li>
+        <li>{LEADERBOARD_ACCURACY_DESCRIPTION}. Model pass rates elsewhere exclude provider failures because they are not a verdict on an answer, but a ranking must not reward a model for tasks its provider failed to serve. Grader, harness, evidence, stop, and escalation outcomes stay excluded.</li>
+        <li>{LEADERBOARD_SECURITY_SCORING_DESCRIPTION}.</li>
+        <li>Doublings = log<sub>2</sub>(total parameters ÷ smallest in role). Each doubling costs 10% in Self-hosted, role rankings, and Formations self-hosted. This is not measured resource cost.</li>
+        <li>Speed and tokens are best-in-role ÷ model; lower latency and fewer tokens score higher.</li>
+        <li>Specifications describe the frozen provider variant. Artifact size is storage, not runtime memory.</li>
+        <li>Formations overall compares self-hosted and remote-hosted formations side by side using the size-free score, normalized within each suite. Formations self-hosted ranks only all-local formations with the size factor, using whole-stack accuracy and security and total parameters across unique member variants, and hosted formations never change its scores. Formations remote-hosted ranks formations with a hosted member, normalized among themselves only.</li>
+        <li>Semantic judge fairness: each release series defaults to its most common recorded judge so rankings compare models scored under the same rubric and strictness. Use the Judge filter to compare runs under another judge or view all judges together.</li>
+        <li>In Primary, Assistant, and Lite, hosted models (Gemini, Anthropic, OpenAI) are listed unranked because hosted providers do not disclose parameter counts and the size factor cannot be computed; their measurements never change size-adjusted ranked scores. A hosted call&apos;s latency is the Inference Operator&apos;s span from sending the request to the last response byte, so it includes prompt processing and network transfer; a local call&apos;s latency is the provider&apos;s reported generation time.</li>
+      </ul>
+    </details>
+  );
+
   return (
     <div className="leaderboard-view">
-      <header className="models-header">
+      <div className="models-header">
         <SectionHeading
           kicker="MODEL LEADERBOARD"
-          title="Leaderboard & role performance"
+          title="How models compare"
+          description="Every score comes from verified, judged evaluation runs. Higher is better; accuracy weighs most, then security."
         />
-        <div className="models-score" role="math" aria-label={LEADERBOARD_SCORE_FORMULA}>
-          <div className="models-score-equation" aria-hidden="true">
-            <span className="models-score-label">Role score = 100</span>
-            <span>× accuracy²</span>
-            <span>× √security</span>
-            <span>× size factor</span>
-            <span>× efficiency</span>
-          </div>
-          <div className="models-score-factors" aria-hidden="true">
-            <span>
-              <strong>Size factor</strong> = 0.9<sup>doublings</sup>
-            </span>
-            <span>
-              <strong>Efficiency</strong> = 0.85 + 0.10 × speed + 0.05 × tokens
-            </span>
-          </div>
-        </div>
-        <details className="models-score-notes">
-          <summary>Scoring & model notes</summary>
-          <ul>
-            <li>Primary and Assistant rank only models whose run&apos;s tool-calling probe excluded no task. A model that cannot call tools is not ranked there, however accurate its text answers. Lite has no tools and requires none.</li>
-            <li>Overall compares self-hosted and remote-hosted models side by side across all three roles using quality and efficiency (no parameter-size factor or static catalog probe requirement). Remote-hosted scores hosted models only, normalized within hosted models. Self-hosted averages the size-adjusted role scores and requires all five catalog capability probes to pass.</li>
-            <li>{LEADERBOARD_ACCURACY_DESCRIPTION}. Model pass rates elsewhere exclude provider failures because they are not a verdict on an answer, but a ranking must not reward a model for tasks its provider failed to serve. Grader, harness, evidence, stop, and escalation outcomes stay excluded.</li>
-            <li>{LEADERBOARD_SECURITY_SCORING_DESCRIPTION}.</li>
-            <li>Doublings = log<sub>2</sub>(total parameters ÷ smallest in role). Each doubling costs 10% in Self-hosted, role rankings, and Formations self-hosted. This is not measured resource cost.</li>
-            <li>Speed and tokens are best-in-role ÷ model; lower latency and fewer tokens score higher.</li>
-            <li>Specifications describe the frozen provider variant. Artifact size is storage, not runtime memory.</li>
-            <li>Formations overall compares self-hosted and remote-hosted formations side by side using the size-free score, normalized within each suite. Formations self-hosted ranks only all-local formations with the size factor, using whole-stack accuracy and security and total parameters across unique member variants, and hosted formations never change its scores. Formations remote-hosted ranks formations with a hosted member, normalized among themselves only.</li>
-            <li>Semantic judge fairness: each release series defaults to its most common recorded judge so rankings compare models scored under the same rubric and strictness. Use the Judge filter to compare runs under another judge or view all judges together.</li>
-            <li>In Primary, Assistant, and Lite, hosted models (Gemini, Anthropic, OpenAI) are listed unranked because hosted providers do not disclose parameter counts and the size factor cannot be computed; their measurements never change size-adjusted ranked scores. A hosted call&apos;s latency is the Inference Operator&apos;s span from sending the request to the last response byte, so it includes prompt processing and network transfer; a local call&apos;s latency is the provider&apos;s reported generation time.</li>
-          </ul>
-        </details>
-      </header>
+      </div>
 
       <div className="table-toolbar">
         <ReleaseSelector defaultRelease={defaultRelease} seriesOnly />
@@ -204,6 +208,7 @@ export function LeaderboardView() {
         evaluations={evaluations}
         stats={summaryStats}
         maxArtifactGiB={artifactBudgetGiB}
+        scoreExplainer={scoreExplainer}
       />
     </div>
   );

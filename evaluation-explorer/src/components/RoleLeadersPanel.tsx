@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
 // Licensed under the Business Source License 1.1 — see LICENSE for details.
 
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { formatParameterCount } from '../content/framework-catalog';
 import { formatProviderClassLabel, isHostedProviderClass } from '../content/provider';
@@ -35,6 +35,7 @@ import {
 import type { EvaluationSummary, ModelRole, ModelSummary } from '../contract/types';
 import { ModelScoreCoverage } from './evidence';
 import { FormationTable } from './FormationTable';
+import { LeaderboardGlance, type GlanceRow } from './LeaderboardGlance';
 import { formationLeaderboardRows, formationOverallRows, formationRemoteHostedRows, type FormationLeaderboardRow } from '../views/formations';
 import { PREF, useUserPref } from '../state/dataset';
 
@@ -289,11 +290,14 @@ export function RoleLeadersPanel({
   evaluations,
   stats = [],
   maxArtifactGiB = 0,
+  scoreExplainer,
 }: {
   maxArtifactGiB?: number;
+  /** How the score is computed, shown below the visual summary and above the table. */
+  scoreExplainer?: ReactNode;
   models: ModelSummary[];
   evaluations: EvaluationSummary[];
-  /** Inline summary counts rendered in the panel header row. */
+  /** Inventory counts rendered below the visual summary. */
   stats?: { label: string; value: number }[];
 }) {
   // Only an explicit click is stored; with no stored choice the default is derived from the release's results.
@@ -394,6 +398,27 @@ export function RoleLeadersPanel({
     lite: rowsByRole.lite.length + hostedByRole.lite.length,
   };
   const rankedCount = sortedRows.filter(isRankedRow).length;
+  // The glance draws ranked rows in rank order, whatever the table is sorted by.
+  const glanceRows = useMemo<GlanceRow[]>(() => categoryRows
+    .flatMap((row) => (isRankedRow(row) ? [row] : []))
+    .sort((a, b) => a.rank - b.rank)
+    .map((row) => {
+      const modelHref = `/models/${row.model.dataset_id}/${row.model.variant_id}`;
+      return {
+        key: `${row.model.dataset_id}:${row.model.variant_id}:${row.model.model_digest ?? ''}:${row.model.role}`,
+        href: isOverallScope ? modelHref : `${modelHref}?role=${row.model.role}`,
+        rank: row.rank,
+        model: row.model,
+        score: row.score,
+        accuracy: row.pass_rate,
+        security: row.security,
+        latencyMs: row.latency_p50_ms,
+        parameterCount: row.parameter_count,
+        roleScores: 'role_scores' in row ? row.role_scores : undefined,
+        runs: new Set(row.sources.map((source) => source.dataset_id)).size,
+        judged: row.sources.reduce((sum, source) => sum + (source.pass_rate?.denominator ?? 0), 0),
+      };
+    }), [categoryRows, isOverallScope]);
 
   const showingSubject =
     category === 'formations-overall'
@@ -421,16 +446,6 @@ export function RoleLeadersPanel({
               : `· ${evaluatedRoles.length} of ${MODEL_ROLE_WIRE_ORDER.length} roles qualified`}
           </span>
         </h2>
-        {stats.length > 0 ? (
-          <dl className="panel-head-stats" aria-label="Model summary">
-            {stats.map((stat) => (
-              <div key={stat.label} data-testid={`stat-${stat.label.replace(/\s+/g, '-').toLowerCase()}`}>
-                <dt>{stat.label}</dt>
-                <dd>{formatNumber(stat.value)}</dd>
-              </div>
-            ))}
-          </dl>
-        ) : null}
       </div>
 
       <>
@@ -508,6 +523,20 @@ export function RoleLeadersPanel({
               {categoryHostedCount > 0 ? ` · ${categoryHostedCount} hosted unranked` : null}
             </span>
           </div>
+
+          {!isFormationCategory(category) ? <LeaderboardGlance rows={glanceRows} subject={showingSubject} /> : null}
+          {stats.length > 0 ? (
+            // Inventory counts, not comparisons: they follow the visual summary.
+            <dl className="panel-head-stats leaderboard-coverage" aria-label="Model summary">
+              {stats.map((stat) => (
+                <div key={stat.label} data-testid={`stat-${stat.label.replace(/\s+/g, '-').toLowerCase()}`}>
+                  <dt>{stat.label}</dt>
+                  <dd>{formatNumber(stat.value)}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : null}
+          {scoreExplainer}
 
           {isFormationCategory(category) ? (
             <>

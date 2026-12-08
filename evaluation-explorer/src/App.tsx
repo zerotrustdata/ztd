@@ -2,7 +2,7 @@
 // Licensed under the Business Source License 1.1 — see LICENSE for details.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { useFeedStatus, useConnection, useStoreState, evalStore } from './state/store';
 import { startFeed, stopFeed } from './state/startup';
 import { ActiveCampaignBar } from './components/ActiveCampaignBar';
@@ -24,6 +24,12 @@ import { ThemeToggle } from './components/ThemeToggle';
 import { NavDrawer } from './components/NavDrawer';
 import { AppFooter } from './components/AppFooter';
 import { isOverlayDrawerViewport } from './utils/viewport';
+
+/** The Leaderboard moved to the landing page; shared links keep their release and judge filters. */
+function LeaderboardRedirect() {
+  const { search, hash } = useLocation();
+  return <Navigate to={{ pathname: '/', search, hash }} replace />;
+}
 
 function Shell() {
   // The drawer overlays the content on a phone, so a phone starts on the content.
@@ -109,8 +115,9 @@ function Shell() {
           <ErrorBanner errors={errors} onDismiss={() => evalStore.clearErrors()} />
           <main id="main" className="app-main" tabIndex={-1}>
             <Routes>
-              <Route path="/" element={<OverviewView />} />
-              <Route path="/leaderboard" element={<LeaderboardView />} />
+              <Route path="/" element={<LeaderboardView />} />
+              <Route path="/live" element={<OverviewView />} />
+              <Route path="/leaderboard" element={<LeaderboardRedirect />} />
               <Route path="/models" element={<ModelsView />} />
               <Route path="/models/:datasetId?/:variantId" element={<ModelDetailView />} />
               <Route path="/evaluations" element={<EvaluationsView />} />

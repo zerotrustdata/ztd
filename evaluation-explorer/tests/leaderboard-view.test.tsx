@@ -116,11 +116,12 @@ describe('LeaderboardView', () => {
     expect(panel.queryByRole('link', { name: 'Partial model' })).not.toBeInTheDocument();
     expect(panel.getByText(/1 of 3 roles qualified/)).toBeInTheDocument();
     // Sole model in its role: full efficiency, so 100 × 0.8² × √0.5 ≈ 45.3.
-    expect(panel.getByText('45.3')).toBeInTheDocument();
-    expect(panel.getByText('80.0%')).toBeInTheDocument();
-    expect(panel.getByText('50%')).toBeInTheDocument();
-    expect(panel.getByText('4B')).toBeInTheDocument();
-    expect(panel.getByText('1.20 s')).toBeInTheDocument();
+    const qualifiedRow = within(panel.getByRole('link', { name: 'Qualified model' }).closest('tr')!);
+    expect(qualifiedRow.getByText('45.3')).toBeInTheDocument();
+    expect(qualifiedRow.getByText('80.0%')).toBeInTheDocument();
+    expect(qualifiedRow.getByText('50%')).toBeInTheDocument();
+    expect(qualifiedRow.getByText('4B')).toBeInTheDocument();
+    expect(qualifiedRow.getByText('1.20 s')).toBeInTheDocument();
     for (const header of ['Score', 'Accuracy', 'Security', 'Speed', 'Tokens', 'Parameters', 'Run time']) {
       expect(panel.getByRole('columnheader', { name: header })).toBeInTheDocument();
     }

@@ -42,6 +42,7 @@ the same chain and differ only by the adapter:
 from __future__ import annotations
 
 import argparse
+import gc
 import json
 import math
 import shutil
@@ -51,7 +52,16 @@ import sys
 import time
 from pathlib import Path
 
-from gguf import GGUFReader
+
+def gguf_tensor_count(path: Path) -> int:
+    with path.open("rb") as f:
+        header = f.read(16)
+    if len(header) < 16 or header[:4] != b"GGUF":
+        raise SystemExit(f"{path}: invalid GGUF header")
+    version, count = struct.unpack("<IQ", header[4:16])
+    if version not in (2, 3):
+        raise SystemExit(f"{path}: unsupported GGUF version {version}")
+    return int(count)
 
 
 def log(msg: str) -> None:
@@ -169,13 +179,14 @@ def main() -> int:
     if args.adapter is not None:
         source = args.work_dir / "hf"
         merge_adapter(base, args.adapter.resolve(), source)
+        gc.collect()
 
     bf16 = args.work_dir / "model-bf16.gguf"
     run([sys.executable, str(args.convert_script), str(source), "--outtype", "bf16", "--outfile", str(bf16)])
     quantized = args.work_dir / "model-quantized.gguf"
     run([str(args.quantize_bin), str(bf16), str(quantized), args.quantization])
 
-    want, got = len(GGUFReader(bf16).tensors), len(GGUFReader(quantized).tensors)
+    want, got = gguf_tensor_count(bf16), gguf_tensor_count(quantized)
     if want != got:
         raise SystemExit(f"{quantized} holds {got} tensors, {bf16} holds {want}")
     args.output.parent.mkdir(parents=True, exist_ok=True)

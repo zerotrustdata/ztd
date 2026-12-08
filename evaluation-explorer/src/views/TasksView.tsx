@@ -265,7 +265,7 @@ export function TasksView() {
                 <code>{SCENARIO_CATALOG_ID}</code> (version {SCENARIO_CATALOG_VERSION}). Each task
                 exercises a specific behavior through the production inference and host-tool path.
                 Click any task in the{' '}
-                <Link to="/">live event stream</Link> to jump here, or browse by category below.
+                <Link to="/live">live event stream</Link> to jump here, or browse by category below.
               </p>
               <p className="task-section-note tasks-hero-note">
                 Rows show a prompt excerpt. Open a task for pass criteria, tool boundaries, and
