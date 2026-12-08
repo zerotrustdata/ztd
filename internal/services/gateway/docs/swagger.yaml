@@ -2037,8 +2037,6 @@ definitions:
         type: string
       auditor_key:
         type: string
-      cli:
-        type: string
       operator:
         type: string
       signing_key:
@@ -2110,8 +2108,6 @@ definitions:
         items:
           $ref: '#/definitions/constants.OperatorCapability'
         type: array
-      cli_csr_pem:
-        type: string
       hosted_providers:
         description: |-
           HostedProviders are the hosted inference provider classes the Operator
