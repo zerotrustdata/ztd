@@ -411,7 +411,7 @@ quantization, and parameter count passed explicitly.
 
 Any role can be local or hosted. A role's trust follows its provider class:
 sovereign for a local model (ollama, llamacpp), which counts against the VRAM
-budget, and delegated for a hosted model (gemini, anthropic, openai), which
+budget, and delegated for a hosted model (gemini, anthropic, openai, baseten, nebius, openrouter, mistral, meta), which
 does not. A hosted tag resolves from the registry entry that
 'ztd eval models add <tag> --provider <class>' wrote.
 

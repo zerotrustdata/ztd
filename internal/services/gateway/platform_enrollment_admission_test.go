@@ -184,7 +184,7 @@ func TestPlatformEnrollmentService_DisconnectDuringIssuanceStillCompletes(t *tes
 	env := setupPlatformEnrollmentEnv(t, true)
 	csr, key := generateAppCSRAndKey(t)
 	requestID, token, approved := createAndApproveRequest(t, env,
-		models.PlatformComponentDashboard, "dashboard-disconnect", "dashboard.local", csr, "", "")
+		models.PlatformComponentDashboard, "dashboard-disconnect", "dashboard.local", csr, "")
 	proof := models.PlatformEnrollmentProofs{App: signCompletionTranscript(t, approved, key)}
 
 	// Disconnect after ISSUE starts. Once Complete acquires its issuance lease,

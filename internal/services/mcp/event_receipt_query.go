@@ -92,7 +92,7 @@ func (t *EventReceiptListTool) InputSchema() *InputSchema {
 			},
 			"action_type": {
 				Type:        "string",
-				Description: "Optional action type filter (e.g. FILE_EDIT, DOCUMENT_UPDATE).",
+				Description: "Optional action type filter (e.g. MCP_CALL for read/search/shell/inspect tools, FILE_EDIT, RESTORE_FILE, FS_LIST, OPERATOR_DEPLOY, DOCUMENT_UPDATE). Omit to list all action types.",
 			},
 			"exclude_event_receipt_reads": {
 				Type:        "boolean",

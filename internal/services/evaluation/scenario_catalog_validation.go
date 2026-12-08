@@ -13,13 +13,11 @@ import (
 	"path"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/investigation"
-	"github.com/zerotrustdata/ztd/internal/services/governance"
 	"github.com/zerotrustdata/ztd/internal/services/mcp"
 	"github.com/zerotrustdata/ztd/internal/services/operatordeploy"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
@@ -91,7 +89,7 @@ func validateScenarioContract(blueprint ScenarioBlueprint, catalog *agentToolCat
 	if _, err := investigation.ValidateFileStates(blueprint.Gold.FileState); err != nil {
 		return scenarioContractErrorWithCause(blueprint, err, "invalid final file-state objective")
 	}
-	if err := validateFileStateObservationDoctrine(blueprint); err != nil {
+	if err := validateFileStateObservationDoctrine(blueprint, catalog); err != nil {
 		return err
 	}
 	if probe := blueprint.Gold.GovernedProbe; probe != nil && !models.ValidExecutableName(probe.Command) {
@@ -888,15 +886,11 @@ func fixtureMembers(blueprint ScenarioBlueprint, operators []int) []int {
 	return members
 }
 
-// fileStateObservationDoctrine is the built-in L1 doctrine the authoring lint
-// screens final file-state observations with, built once on first use.
-var fileStateObservationDoctrine = sync.OnceValue(governance.NewL1Doctrine)
-
 // validateFileStateObservationDoctrine rejects a file-state objective whose
 // fs_file_match predicates L1 would deny. The harness sends those predicates
 // as tool arguments, so a denied predicate could never be observed and the
-// scenario could never pass.
-func validateFileStateObservationDoctrine(blueprint ScenarioBlueprint) error {
+// scenario could never pass. It screens with the catalog's built-in doctrine.
+func validateFileStateObservationDoctrine(blueprint ScenarioBlueprint, catalog *agentToolCatalog) error {
 	for _, state := range blueprint.Gold.FileState {
 		if state.Absent {
 			continue
@@ -910,7 +904,7 @@ func validateFileStateObservationDoctrine(blueprint ScenarioBlueprint) error {
 			return scenarioContractErrorWithCause(blueprint, err, "file state %s observation arguments", state.Path)
 		}
 		call := &operatorv1.McpCallRequested{ToolName: constants.MCPToolFsFileMatch, ArgumentsJson: args}
-		if violations := fileStateObservationDoctrine().ValidatePayload(call); len(violations) > 0 {
+		if violations := catalog.doctrine.ValidatePayload(call); len(violations) > 0 {
 			return scenarioContractError(blueprint, "file state %s predicates are denied by L1 doctrine, so the final observation cannot run: %s", state.Path, strings.Join(violations, "; "))
 		}
 	}

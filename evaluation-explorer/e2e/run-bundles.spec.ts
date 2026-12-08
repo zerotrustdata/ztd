@@ -61,9 +61,9 @@ test('a cold leaderboard load requests no run bundle', async ({ page }) => {
   await installRunMirror(page, bundle);
 
   const readModelResponse = page.waitForResponse((response) => new URL(response.url()).pathname.startsWith('/read-model/'));
-  await page.goto('/leaderboard');
+  await page.goto('/');
   await readModelResponse;
-  await expect(page.getByRole('region', { name: 'Leaderboard' }).getByRole('table')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Leaderboard', exact: true }).getByRole('table')).toBeVisible();
 
   expect(proofRequests.filter((path) => path.startsWith('/runs/'))).toEqual([]);
 });
@@ -100,7 +100,7 @@ test('Live status settles an invocation when its result bundle arrives without a
     await pendingBundle;
     await route.fulfill({ body: bundle.body, contentType: 'application/gzip' });
   });
-  await page.goto('/?release=all');
+  await page.goto('/live?release=all');
   const live = page.getByRole('region', { name: 'Live activity', exact: true });
   await expect(live.getByRole('button', { name: 'Sort by Status' })).toBeVisible();
   await expect(live.getByRole('link', { name: /Running:.*View details/ })).toBeVisible();
@@ -129,7 +129,7 @@ test('Live status uses task-index outcomes when an ended run has no published bu
       completed_at: '2026-09-20T00:01:00Z',
     }] }],
   });
-  await page.goto('/?release=all');
+  await page.goto('/live?release=all');
   const live = page.getByRole('region', { name: 'Live activity', exact: true });
   await expect(live.getByRole('link', { name: /Model failed:.*View details/ })).toHaveCount(2);
   await expect(live.getByRole('link', { name: /Running:|Invoked:|Status unavailable:/ })).toHaveCount(0);

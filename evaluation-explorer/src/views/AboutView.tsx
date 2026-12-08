@@ -73,7 +73,7 @@ export function AboutView() {
           {ABOUT_EVIDENCE_PRINCIPLES.map((principle) => <li key={principle}>{principle}</li>)}
         </ul>
         <p className="sys-platform-lede">
-          Follow the <Link to="/">live evaluations</Link>, inspect <Link to="/evaluations">published runs</Link>,
+          Follow the <Link to="/live">live evaluations</Link>, inspect <Link to="/evaluations">published runs</Link>,
           {' '}explore <Link to="/models">model results</Link>, or read the <Link to="/methodology">methodology</Link>.
         </p>
       </PanelSection>

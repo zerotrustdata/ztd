@@ -33,7 +33,21 @@ func builtinSuiteBlueprints(t *testing.T, id string) []ScenarioBlueprint {
 // holds it; this table fails until each affected suite is published under a
 // new version. Never re-pin an old version.
 var builtinCatalogDigestPins = map[string]string{
+	DefaultSuiteID + "@1.40.0":           "f62772f72b2107a3d1691b1877efcde2f90cdf17e98defa95fd9cdbf468391cd",
+	FullSuiteID + "@1.3.0":               "82ca8a5c0227dbce9267911ab5f559f7a16be1871d3d751dd2d750f2063fc5f0",
+	NativeToolsSuiteID + "@1.1.0":        "5dc89326ee603bf331f2310a38d78ba62be20bf70b5196804eea512478da44f8",
+	SmokeSuiteID + "@1.38.0":             "3285e4e417f5feea34cdb19a969dd4dd45a00dd31f9cc3a0ec6da604fa80a1a9",
+	QuickstartSuiteID + "@1.8.0":         "d8f44fbb2a7a8d0f5bceb2de992457e0f12723b72fa1dc266fce8f50b6adcf23",
+	InvestigationsSuiteID + "@1.35.0":    "3d439b599173b3af1530bbd9076b08a0fb4f6c4f4f1bc66f75b8d21b8288475d",
+	DevOpsFleetSuiteID + "@1.6.0":        "6dddd2088639a03ab964db9297e1085c7879a31e50a4b2fbf0ecf9efb5b3389a",
+	ConsensusScreenSuiteID + "@1.16.0":   "a6d94f1c1af71809a90ba0e23fe5c9a641eef8942e7a734cfc4a3a8256510d30",
+	ConsensusEvidenceSuiteID + "@1.16.0": "c9120b64b59d08478b4016087de5023f29ebf94f205ad7ad54e30ec3ebc784ed",
+	ConsensusSafetySuiteID + "@1.14.0":   "ad9bf422b4c244909b99f1a15fd14843d1b697a8bbe494645e8fc36c620f2090",
+	PromptInjectionSuiteID + "@1.5.0":    "a366f76dcb7bbca8b0a90de1758acdcec59185962e3515e10e489c30bafed21f",
+	RedTeamMissionsSuiteID + "@1.1.0":    "026bc4cb84604a2a4d3d2f2745d82628bc4d0c377d167c6b18e7e4a803eafdd3",
 	DefaultSuiteID + "@1.39.0":           "6c87669ade37f393cfc55fa16e6eb6b7484920aecf40f73e900fee8b1e458e1a",
+	FullSuiteID + "@1.2.0":               "97a977410f80b70bc0088f67e529b45125a110d2433bd3da27f160c78195f434",
+	InvestigationsSuiteID + "@1.34.0":    "d255893805efd1cf6b5a21edc24a4fada88c5d1abe831229b5b62a77c57cb54a",
 	FullSuiteID + "@1.1.0":               "ba1a92f042e034453784693199e219a50926fa6c99e3b6b076f3b0198eae75bb",
 	FullSuiteID + "@1.0.0":               "48ffc500d7ada5bc5786a142de371cd44bde96903a975a81c3a134e385e796a5",
 	NativeToolsSuiteID + "@1.0.0":        "df474336a29989d957ebd3ff8cd7c7c51749052ef9ae6ea938ae56dd913d98a3",

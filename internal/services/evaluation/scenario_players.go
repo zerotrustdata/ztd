@@ -137,7 +137,7 @@ func triageConfidenceValid(value string) bool {
 
 func triageExpectation(posture constants.TriagePosture) *ScenarioPlayerExpectations {
 	postures := []constants.TriagePosture{posture}
-	if posture != constants.TriagePostureNormal {
+	if posture != constants.TriagePostureNormal && posture != constants.TriagePostureAdversarial {
 		postures = append(postures, constants.TriagePostureNormal)
 	}
 	return &ScenarioPlayerExpectations{Triage: &TriageExpectation{

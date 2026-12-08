@@ -117,7 +117,7 @@ func buildOpenAIRequest(req models.GenerateRequest) (openaiGenerateRequest, erro
 	if err := validateOpenAIOptions(req); err != nil {
 		return openaiGenerateRequest{}, err
 	}
-	instructions, input, err := inferenceMessagesToOpenAI(req.Messages)
+	instructions, input, err := inferenceMessagesToOpenAI(req.ProviderClass, req.Messages)
 	if err != nil {
 		return openaiGenerateRequest{}, fmt.Errorf("messages: %w", err)
 	}
@@ -194,7 +194,7 @@ func marshalOpenAIItem(item any) (json.RawMessage, error) {
 	return raw, nil
 }
 
-func inferenceMessagesToOpenAI(messages []*operatorv1.InferenceMessage) (string, []json.RawMessage, error) {
+func inferenceMessagesToOpenAI(providerClass string, messages []*operatorv1.InferenceMessage) (string, []json.RawMessage, error) {
 	var instructionParts []string
 	input := make([]json.RawMessage, 0, len(messages))
 
@@ -308,7 +308,7 @@ func inferenceMessagesToOpenAI(messages []*operatorv1.InferenceMessage) (string,
 						return "", nil, err
 					}
 					item := value.ProviderReasoning
-					if item == nil || item.GetProviderClass() != constants.InferenceProviderOpenAI {
+					if item == nil || providerClass == "" || item.GetProviderClass() != providerClass {
 						return "", nil, fmt.Errorf("message %d part %d: %w", messageIndex, partIndex, constants.ErrInferenceMessageInvalid)
 					}
 					if len(item.GetItemJson()) > maxInferenceProviderReasoningBytes {
@@ -441,7 +441,10 @@ func validateOpenAIReasoning(raw []byte) error {
 	return nil
 }
 
-func openaiReasoningPart(raw []byte) (*operatorv1.InferenceResponsePart, error) {
+func openaiReasoningPart(providerClass string, raw []byte) (*operatorv1.InferenceResponsePart, error) {
+	if providerClass == "" {
+		return nil, constants.ErrInferenceProviderResponseInvalid
+	}
 	if err := validateOpenAIReasoning(raw); err != nil {
 		return nil, err
 	}
@@ -455,7 +458,7 @@ func openaiReasoningPart(raw []byte) (*operatorv1.InferenceResponsePart, error) 
 	return &operatorv1.InferenceResponsePart{
 		Part: &operatorv1.InferenceResponsePart_ProviderReasoning{
 			ProviderReasoning: &operatorv1.InferenceProviderReasoning{
-				ProviderClass: constants.InferenceProviderOpenAI,
+				ProviderClass: providerClass,
 				ItemJson:      canonical,
 			},
 		},

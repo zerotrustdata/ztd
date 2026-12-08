@@ -292,9 +292,9 @@ type Config struct {
 	// Endpoint is the client host or IP used for all HTTP and WebSocket connections.
 	Endpoint string
 
-	// TLSServerName overrides the hostname used for TLS certificate verification.
-	// Set automatically when Endpoint is a raw IP address so the embedded CA cert
-	// (which carries a hostname SAN, not an IP SAN) still validates correctly.
+	// TLSServerName is the hostname the Gateway certificate is verified against,
+	// always the internal Gateway hostname (see TLSServerName), whatever host
+	// Endpoint names.
 	TLSServerName string
 
 	// Operator connection ports (operator dials these on the remote host)
@@ -1035,16 +1035,14 @@ func (c *Config) ReportedHTTPSPort() int {
 	return c.HTTPSPort
 }
 
-// TLSServerName returns the TLS ServerName override to use when endpoint is a
-// raw IP address. When connecting to a Gateway via IP, we use the internal
-// Gateway hostname (ztd.local) for TLS verification since the Gateway's
-// certificate is issued to this name.
-// Returns an empty string when endpoint is already a hostname (no override needed).
-func TLSServerName(endpoint string) string {
-	if net.ParseIP(endpoint) != nil {
-		return constants.GatewayInternalHostname
-	}
-	return ""
+// TLSServerName returns the name an Operator verifies the Gateway certificate
+// against: always the internal Gateway hostname (ztd.local), which every
+// Gateway server certificate carries as a DNS SAN. The dial endpoint (an IP,
+// a LAN name, or a public hostname that forwards to the Gateway) never
+// appears in that certificate, so it is never the verification name. Trust
+// comes from the pinned Gateway CA, not from the dialed name.
+func TLSServerName(string) string {
+	return constants.GatewayInternalHostname
 }
 
 // GatewayDialHost returns the host to dial for a Gateway endpoint. The

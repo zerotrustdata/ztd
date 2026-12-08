@@ -130,7 +130,6 @@ func NewOperatorBootstrapClient(cfg OperatorBootstrapClientConfig) (*OperatorBoo
 type operatorBootstrapAttempt struct {
 	request      models.OperatorBootstrapRequest
 	operatorKey  *mldsa.PrivateKey
-	cliKey       *mldsa.PrivateKey
 	fingerprints models.PlatformEnrollmentCSRFingerprints
 	requestID    string
 }
@@ -144,7 +143,7 @@ func (e *operatorBootstrapRetry) Error() string { return e.err.Error() }
 func (e *operatorBootstrapRetry) Unwrap() error { return e.err }
 
 // Enroll creates the enrollment request, holds the bootstrap socket through
-// the owner's decision, proves possession of both keys, and returns the
+// the owner's decision, proves possession of the Operator key, and returns the
 // delivered identity. Only the context, a denial, an expiry, or a permanent
 // Gateway error ends it; everything else redials with the same request.
 func (c *OperatorBootstrapClient) Enroll(ctx context.Context) (*OperatorIdentity, error) {
@@ -185,17 +184,9 @@ func (c *OperatorBootstrapClient) newAttempt() (*operatorBootstrapAttempt, error
 	if err != nil {
 		return nil, err
 	}
-	cliCSR, cliKey, err := GenerateCSR("ztd-cli-" + c.cfg.Hostname)
-	if err != nil {
-		return nil, err
-	}
 	operatorFP, err := auth.CSRFingerprint(operatorCSR)
 	if err != nil {
 		return nil, fmt.Errorf("operator enrollment: operator csr fingerprint: %w", err)
-	}
-	cliFP, err := auth.CSRFingerprint(cliCSR)
-	if err != nil {
-		return nil, fmt.Errorf("operator enrollment: cli csr fingerprint: %w", err)
 	}
 	systemFingerprint, err := auth.GenerateOperatorFingerprint(c.cfg.Logger, c.cfg.FingerprintOptions)
 	if err != nil {
@@ -222,7 +213,6 @@ func (c *OperatorBootstrapClient) newAttempt() (*operatorBootstrapAttempt, error
 				TokenHash:         models.PlatformEnrollmentTokenHash(token),
 				Operator: &models.PlatformOperatorCSRPayload{
 					OperatorCSRPEM:    operatorCSR,
-					CLICSRPEM:         cliCSR,
 					ActuatorPublicKey: c.cfg.ActuatorPublicKey,
 					AuditorPublicKey:  c.cfg.AuditorPublicKey,
 					AuditorKeyID:      auditorKeyID,
@@ -231,8 +221,7 @@ func (c *OperatorBootstrapClient) newAttempt() (*operatorBootstrapAttempt, error
 			RuntimeConfig: c.cfg.RuntimeConfig,
 		},
 		operatorKey:  operatorKey,
-		cliKey:       cliKey,
-		fingerprints: models.PlatformEnrollmentCSRFingerprints{Operator: operatorFP, CLI: cliFP, AuditorKey: auditorKeyID},
+		fingerprints: models.PlatformEnrollmentCSRFingerprints{Operator: operatorFP, AuditorKey: auditorKeyID},
 	}, nil
 }
 
@@ -316,8 +305,7 @@ func (c *OperatorBootstrapClient) observeCreated(ctx context.Context, attempt *o
 	if created == nil || created.RequestID == "" {
 		return fmt.Errorf("operator enrollment: created frame missing its request")
 	}
-	if created.Fingerprints.Operator != attempt.fingerprints.Operator || created.Fingerprints.CLI != attempt.fingerprints.CLI ||
-		created.Fingerprints.AuditorKey != attempt.fingerprints.AuditorKey {
+	if created.Fingerprints.Operator != attempt.fingerprints.Operator || created.Fingerprints.AuditorKey != attempt.fingerprints.AuditorKey {
 		return fmt.Errorf("operator enrollment: request %s does not carry this Operator's keys", created.RequestID)
 	}
 	if attempt.requestID == created.RequestID {
@@ -330,7 +318,6 @@ func (c *OperatorBootstrapClient) observeCreated(ctx context.Context, attempt *o
 	c.cfg.Logger.Info("operator enrollment: request submitted",
 		"request_id", created.RequestID,
 		"operator_fingerprint", attempt.fingerprints.Operator,
-		"cli_fingerprint", attempt.fingerprints.CLI,
 		"approval_url", created.ApprovalURL,
 		"expires_at", created.ExpiresAt)
 	renderOperatorEnrollmentInstructions(os.Stderr, created)
@@ -371,10 +358,10 @@ func readOperatorBootstrapFrame(conn *websocket.Conn, want models.OperatorBootst
 	return frame, nil
 }
 
-// proofs signs the canonical completion transcript with both private keys.
+// proofs signs the canonical completion transcript with the Operator key.
 func (a *operatorBootstrapAttempt) proofs() (*models.PlatformEnrollmentProofs, error) {
 	transcript, err := buildOperatorCompletionTranscript(a.requestID, a.request.Enrollment.TokenHash,
-		a.request.Enrollment.InstanceID, a.fingerprints.Operator, a.fingerprints.CLI, a.fingerprints.AuditorKey)
+		a.request.Enrollment.InstanceID, a.fingerprints.Operator, a.fingerprints.AuditorKey)
 	if err != nil {
 		return nil, err
 	}
@@ -382,15 +369,10 @@ func (a *operatorBootstrapAttempt) proofs() (*models.PlatformEnrollmentProofs, e
 	if err != nil {
 		return nil, fmt.Errorf("operator enrollment: sign operator proof: %w", err)
 	}
-	cliProof, err := signTranscript(a.cliKey, transcript)
-	if err != nil {
-		return nil, fmt.Errorf("operator enrollment: sign cli proof: %w", err)
-	}
-	return &models.PlatformEnrollmentProofs{Operator: operatorProof, CLI: cliProof}, nil
+	return &models.PlatformEnrollmentProofs{Operator: operatorProof}, nil
 }
 
 // identity pairs the delivered Operator certificate with the in-memory key.
-// The companion CLI certificate is not retained: the Operator never uses it.
 func (a *operatorBootstrapAttempt) identity(bundle *models.OperatorBootstrapBundle) (*OperatorIdentity, error) {
 	if bundle == nil || bundle.Credentials.OperatorCert == "" || bundle.Credentials.HubTrustBundle == "" ||
 		bundle.Credentials.OperatorID == "" || bundle.Credentials.OperatorSessionID == "" {
@@ -494,8 +476,8 @@ func OperatorBootstrapURL(endpoint string, httpPort int) string {
 // buildOperatorCompletionTranscript constructs the canonical
 // PlatformEnrollmentCompletionTranscript as deterministic protobuf,
 // matching the gateway's platformEnrollmentCompletionTranscript. The
-// operator transcript includes the operator, CLI, and auditor-key fingerprints.
-func buildOperatorCompletionTranscript(requestID, tokenHash, instanceID, operatorFP, cliFP, auditorFP string) ([]byte, error) {
+// operator transcript includes the operator and auditor-key fingerprints.
+func buildOperatorCompletionTranscript(requestID, tokenHash, instanceID, operatorFP, auditorFP string) ([]byte, error) {
 	message := &commonv1.PlatformEnrollmentCompletionTranscript{
 		ProtocolVersion: constants.PlatformEnrollmentProtocolVersion,
 		RequestId:       requestID,
@@ -504,7 +486,6 @@ func buildOperatorCompletionTranscript(requestID, tokenHash, instanceID, operato
 		InstanceId:      instanceID,
 		Fingerprints: &commonv1.PlatformEnrollmentFingerprints{
 			Operator:   operatorFP,
-			Cli:        cliFP,
 			AuditorKey: auditorFP,
 		},
 	}

@@ -64,7 +64,7 @@ func enrollTribunalCmd(newClient func() (authcmd.APIClient, error), deps tribuna
 
 --model is a frozen model registry tag, local or hosted, used for the Lite role of generative
 panel votes. The binding pins the tag's registry digest and, for a hosted registry model
-(gemini, anthropic, openai), its provider class. The vote model is independent of the models
+(gemini, anthropic, openai, baseten, nebius, openrouter, mistral, meta), its provider class. The vote model is independent of the models
 and judge a campaign evaluates. A hosted vote model sends each member's scrubbed vote prompt to
 that provider. An Inference Operator that enrolled with that class's API key set
 serves it, and every vote re-verifies the pinned hosted identity digest.

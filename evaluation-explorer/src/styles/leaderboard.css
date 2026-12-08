@@ -255,3 +255,518 @@
 }
 
 .models-header .section-heading h2 { font-size: 22px; line-height: 1.25; margin: 0 0 4px; }
+
+.leaderboard-judge-note {
+  margin: -6px 0 12px;
+  font-size: 13px;
+  color: var(--fg-muted);
+}
+
+/* Leaderboard at a glance: a receipt for the leader, a size frontier, and a score ladder,
+   laid out on a hairline grid above the table. Every value it draws is also in the table. */
+.leaderboard-glance {
+  display: grid;
+  grid-template-columns: minmax(260px, 1fr) minmax(0, 2fr);
+  grid-template-areas:
+    "spot frontier"
+    "ladder ladder";
+  gap: 1px;
+  margin: 12px 0 14px;
+  background: var(--border);
+  border: 1px solid var(--border);
+}
+
+.leaderboard-glance.is-single {
+  grid-template-columns: minmax(260px, 1fr) minmax(0, 2.4fr);
+  grid-template-areas: "spot ladder";
+}
+
+.glance-card {
+  min-width: 0;
+  padding: 16px 18px;
+  background: var(--bg-elev);
+}
+
+.glance-spotlight { grid-area: spot; display: flex; flex-direction: column; }
+.glance-frontier { grid-area: frontier; }
+.glance-ladder { grid-area: ladder; }
+
+.glance-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 16px;
+  margin-bottom: 10px;
+}
+
+.glance-kicker {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: var(--fs-label);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--fg-dim);
+}
+
+.glance-kicker-rank {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.glance-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+}
+
+.glance-legend-bar {
+  display: inline-block;
+  width: 16px;
+  height: 8px;
+  background: var(--accent);
+}
+
+.glance-legend-roles {
+  margin-left: 8px;
+  font-family: var(--mono);
+  color: var(--fg);
+  letter-spacing: 0.2em;
+}
+
+.glance-legend-step {
+  display: inline-block;
+  width: 14px;
+  height: 8px;
+  border-bottom: 2px solid var(--accent);
+  border-right: 2px solid var(--accent);
+}
+
+.glance-name {
+  display: block;
+  overflow: hidden;
+  margin: 0;
+  font-size: var(--fs-body);
+  font-weight: 500;
+  color: var(--fg);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.glance-source {
+  display: block;
+  overflow: hidden;
+  font-family: var(--mono);
+  font-size: var(--text-xs);
+  color: var(--fg-dim);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The leader's receipt. */
+.glance-spotlight-name {
+  display: block;
+  margin-top: 8px;
+  text-decoration: none;
+}
+
+.glance-spotlight-name h3.glance-name {
+  font-size: 22px;
+  line-height: 1.25;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.glance-spotlight-name:hover h3.glance-name,
+.glance-ladder-name:hover .glance-name {
+  text-decoration: underline;
+}
+
+.glance-hero {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  margin: 14px 0 8px;
+}
+
+.glance-hero-value {
+  font-family: var(--font);
+  font-size: 64px;
+  font-weight: 500;
+  line-height: 0.9;
+  letter-spacing: -0.02em;
+  color: var(--fg);
+}
+
+.glance-hero-unit {
+  padding-bottom: 2px;
+  font-family: var(--mono);
+  font-size: var(--fs-label);
+  line-height: 1.3;
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--fg-dim);
+}
+
+.glance-lead {
+  margin: 0;
+  font-size: var(--fs-body);
+  color: var(--fg-muted);
+}
+
+.glance-lead strong {
+  font-weight: 500;
+  color: var(--fg);
+}
+
+.glance-facts {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 16px;
+  margin: 14px 0 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.glance-facts dt {
+  font-family: var(--mono);
+  font-size: var(--fs-label);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--fg-dim);
+}
+
+.glance-facts dd {
+  margin: 2px 0 0;
+  font-size: 15px;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.glance-evidence {
+  margin: auto 0 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  font-family: var(--mono);
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+}
+
+.glance-evidence-mark {
+  margin-right: 6px;
+  color: var(--tone-ok);
+}
+
+/* The score ladder: one shared 0-100 axis, so bar lengths compare across rows. */
+.glance-ladder-axis,
+.glance-ladder-row {
+  display: grid;
+  grid-template-columns: 28px minmax(140px, 240px) minmax(0, 1fr) 48px 64px 64px;
+  grid-template-areas: "rank name track score acc sec";
+  column-gap: 14px;
+  align-items: center;
+}
+
+.glance-ladder-axis { padding-bottom: 2px; }
+
+.glance-ladder-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.glance-ladder-row {
+  min-height: 42px;
+  padding: 4px 0;
+  border-top: 1px solid var(--border);
+}
+
+.glance-ladder-row.is-active { background: var(--bg-elev2); }
+
+.glance-rank {
+  grid-area: rank;
+  font-family: var(--mono);
+  font-size: var(--text-sm);
+  text-align: right;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.glance-ladder-row.is-leader .glance-rank {
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.glance-ladder-name,
+.glance-field-label {
+  grid-area: name;
+  min-width: 0;
+  text-decoration: none;
+}
+
+.glance-field-label {
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+}
+
+.glance-axis-track,
+.glance-track {
+  grid-area: track;
+  position: relative;
+  min-width: 0;
+}
+
+.glance-axis-track { height: 14px; }
+
+.glance-axis-label {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  font-family: var(--mono);
+  font-size: var(--text-xs);
+  line-height: 14px;
+  color: var(--fg-dim);
+}
+
+.glance-axis-label:first-child { transform: none; }
+.glance-axis-label:last-child { transform: translateX(-100%); }
+
+.glance-track { height: 28px; }
+
+.glance-track::before {
+  content: '';
+  position: absolute;
+  top: 15px;
+  left: 0;
+  right: 0;
+  height: 10px;
+  background: var(--bg-elev3);
+}
+
+.glance-grid {
+  position: absolute;
+  top: 13px;
+  bottom: 0;
+  width: 1px;
+  background: var(--border);
+}
+
+.glance-bar {
+  position: absolute;
+  top: 15px;
+  left: 0;
+  height: 10px;
+  background: var(--accent);
+}
+
+/* Role ticks sit at each role's true score; a surface ring keeps them legible over the bar. */
+.glance-role-tick {
+  position: absolute;
+  top: 12px;
+  width: 2px;
+  height: 16px;
+  margin-left: -2px;
+  background: var(--fg);
+  border-left: 1px solid var(--bg-elev);
+  border-right: 1px solid var(--bg-elev);
+}
+
+.glance-role-letter {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  font-family: var(--mono);
+  font-size: var(--text-xs);
+  line-height: 12px;
+  color: var(--fg-muted);
+}
+
+.glance-field-tick {
+  position: absolute;
+  top: 15px;
+  width: 2px;
+  height: 10px;
+  margin-left: -1px;
+  background: var(--fg-dim);
+}
+
+.glance-score {
+  grid-area: score;
+  font-size: var(--fs-lede);
+  font-weight: 600;
+  text-align: right;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.glance-field-range {
+  font-family: var(--mono);
+  font-size: var(--text-xs);
+  font-weight: 400;
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+
+.glance-metric {
+  font-family: var(--mono);
+  font-size: var(--text-sm);
+  text-align: right;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.glance-metric[data-label="Accuracy"] { grid-area: acc; }
+.glance-metric[data-label="Security"] { grid-area: sec; }
+
+.glance-col-label {
+  font-family: var(--mono);
+  font-size: var(--fs-label);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  text-align: right;
+  color: var(--fg-dim);
+}
+
+.glance-col-label:nth-of-type(3) { grid-area: score; }
+.glance-col-label:nth-of-type(4) { grid-area: acc; }
+.glance-col-label:nth-of-type(5) { grid-area: sec; }
+
+.glance-toggle {
+  margin-top: 10px;
+  padding: 4px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--fg);
+  font-family: var(--mono);
+  font-size: var(--fs-label);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.glance-toggle:hover { background: var(--bg-elev2); }
+
+.glance-toggle:focus-visible,
+.glance-ladder-name:focus-visible,
+.glance-spotlight-name:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Score by model size. */
+.glance-frontier-plot { position: relative; }
+.glance-frontier-plot svg { display: block; overflow: visible; }
+
+.glance-svg-grid { stroke: var(--border); stroke-width: 1; }
+
+.glance-svg-tick,
+.glance-svg-axis {
+  fill: var(--fg-dim);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.glance-svg-step {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.glance-svg-point {
+  fill: var(--fg-dim);
+  stroke: var(--bg-elev);
+  stroke-width: 2;
+}
+
+.glance-svg-point.is-frontier { fill: var(--accent); }
+
+.glance-svg-label {
+  fill: var(--fg);
+  font-family: var(--font);
+  font-size: 11px;
+  paint-order: stroke;
+  stroke: var(--bg-elev);
+  stroke-width: 3px;
+}
+
+.glance-svg-active {
+  fill: none;
+  stroke: var(--fg);
+  stroke-width: 2;
+}
+
+.glance-tooltip {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 180px;
+  max-width: 220px;
+  padding: 6px 8px;
+  background: var(--bg-elev3);
+  border: 1px solid var(--border-strong);
+  font-size: var(--text-sm);
+  color: var(--fg-muted);
+  pointer-events: none;
+}
+
+.glance-tooltip strong {
+  font-weight: 500;
+  color: var(--fg);
+}
+
+.glance-footnote {
+  margin: 6px 0 0;
+  font-size: var(--text-sm);
+  color: var(--fg-dim);
+}
+
+.leaderboard-explainer { margin: 0 0 14px; }
+.leaderboard-explainer .models-score { margin-top: 10px; }
+
+@media (max-width: 1024px) {
+  .leaderboard-glance,
+  .leaderboard-glance.is-single {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "spot"
+      "frontier"
+      "ladder";
+  }
+}
+
+@media (max-width: 640px) {
+  .glance-card { padding: 14px 12px; }
+  .glance-hero-value { font-size: 52px; }
+  .glance-ladder-axis { display: none; }
+  .glance-ladder-row {
+    grid-template-columns: 24px minmax(0, 1fr) 48px;
+    grid-template-areas:
+      "rank name score"
+      "rank track track";
+    row-gap: 2px;
+    padding: 6px 0;
+  }
+  .glance-metric { display: none; }
+}
+
+.glance-lead-name { color: var(--fg); }
+
+.leaderboard-coverage {
+  justify-content: flex-start;
+  margin: 0 0 12px;
+}
+
+@media (max-width: 640px) {
+  /* One scrolling row of categories keeps the visual summary near the top of a phone screen. */
+  .leaderboard-categories {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+}

@@ -64,9 +64,25 @@ func TestRepetitionDetector_StopsTheLongestDetectablePeriod(t *testing.T) {
 		"a period beyond the window cannot be confirmed")
 }
 
+func TestRepetitionDetector_StopsShortTokenLoops(t *testing.T) {
+	for name, output := range map[string]string{
+		"single byte loop":  "Met: yes\nRationale: ok\n" + strings.Repeat("0", 900),
+		"short word loop":   "Met: no\nRationale: bad\n" + strings.Repeat(" that", 250),
+		"short fence loop":  "Met: yes\nRationale: ok\n" + strings.Repeat("\n```\n<", 230),
+		"short token loop":  "Record 1 Result: " + strings.Repeat(" endpoint_ping,", 120),
+		"short hyphen loop": "Criterion:\n" + strings.Repeat("-model", 200),
+	} {
+		t.Run(name, func(t *testing.T) {
+			consumed := streamUntilLoop(output, false)
+			assert.Positive(t, consumed, "short-period token loop must be stopped before filling context")
+		})
+	}
+}
+
 func TestRepetitionDetector_LetsVariedOutputRun(t *testing.T) {
 	for name, output := range map[string]string{
 		"long varied prose": variedText(4 * constants.InferenceRepetitionWindowBytes),
+		"markdown divider":  "Summary:\n" + strings.Repeat("-", 200) + "\nDone.",
 		"numbered list with identical items": func() string {
 			var b strings.Builder
 			for i := range 2000 {

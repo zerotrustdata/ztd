@@ -302,7 +302,7 @@ func modelsShowCmd(deps nativeEvalDeps) *cobra.Command {
 }
 
 func modelsAddCmd(deps nativeEvalDeps) *cobra.Command {
-	var family, parametersRaw, quant, digest, providerClass string
+	var family, parametersRaw, quant, digest, providerClass, inferenceSessionID string
 	var contextLimit uint32
 	var catalog bool
 	cmd := &cobra.Command{
@@ -310,7 +310,7 @@ func modelsAddCmd(deps nativeEvalDeps) *cobra.Command {
 		Short: "Add or update one model in the registry (or the catalog with --catalog)",
 		Long: `Add or update one model, recalculating the registry digest and matrix size.
 
-A hosted model (--provider gemini, anthropic, or openai) is read from the
+A hosted model (--provider gemini, anthropic, openai, baseten, nebius, openrouter, mistral, or meta) is read from the
 governed Inference Operator's live inventory and binds the hosted model
 identity digest it reports; the other descriptive flags do not apply to it.
 
@@ -330,7 +330,7 @@ Examples:
 			}
 			var variant *evalv1.ModelVariant
 			if constants.IsHostedInferenceProvider(providerClass) {
-				env, err := resolveGovernedModelMaintenance(cmd, deps, []string{providerClass})
+				env, err := resolveGovernedModelMaintenanceSession(cmd, deps, inferenceSessionID, []string{providerClass})
 				if err != nil {
 					return fmt.Errorf("evaluation: models add: %w", err)
 				}
@@ -395,7 +395,8 @@ Examples:
 	cmd.Flags().StringVar(&quant, "quant", "Q4_K_M", "Quantization format")
 	cmd.Flags().StringVar(&digest, "digest", "", "SHA-256 model digest (derived from provider and tag when omitted)")
 	cmd.Flags().Uint32Var(&contextLimit, "context", 0, "Model context token limit")
-	cmd.Flags().StringVar(&providerClass, "provider", constants.InferenceProviderOllama, "Inference provider class: ollama, llamacpp, or a hosted class (gemini, anthropic, openai)")
+	cmd.Flags().StringVar(&providerClass, "provider", constants.InferenceProviderOllama, "Inference provider class: ollama, llamacpp, or a hosted class (gemini, anthropic, openai, baseten, nebius, openrouter, mistral, meta)")
+	cmd.Flags().StringVar(&inferenceSessionID, "inference-session", "", "Inference Operator session ID to query hosted inventory from (default: the active Inference Operator serving the requested provider, embedded first)")
 	cmd.Flags().BoolVar(&catalog, flagCatalog, false, "Target the checked-in catalog instead of the registry")
 	return cmd
 }
@@ -546,7 +547,9 @@ Examples:
 
 func modelsFreezeCmd(deps nativeEvalDeps) *cobra.Command {
 	var probeCapabilities bool
+	var localOnly bool
 	var localProvider string
+	var inferenceSession string
 	cmd := &cobra.Command{
 		Use:   "freeze",
 		Short: "Freeze the live provider inventory into the registry",
@@ -555,10 +558,12 @@ func modelsFreezeCmd(deps nativeEvalDeps) *cobra.Command {
 The registry then binds to the provider's exact model digests. Hosted models
 (added with ztd eval models add --provider gemini) are kept and rebound to the
 model version the provider reports now; a hosted model the provider no longer
-lists fails the freeze.`,
+lists fails the freeze. Pass --local-only to refresh only the local provider's
+inventory and keep existing hosted models untouched when their providers are
+offline.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			freeze, err := runModelsFreeze(cmd, deps, localProvider, probeCapabilities)
+			freeze, err := runModelsFreeze(cmd, deps, localProvider, inferenceSession, probeCapabilities, localOnly)
 			if err != nil {
 				return err
 			}
@@ -579,11 +584,13 @@ lists fails the freeze.`,
 		},
 	}
 	cmd.Flags().BoolVar(&probeCapabilities, "probe-capabilities", false, "Run bounded non-scored capability probes for each discovered model")
+	cmd.Flags().BoolVar(&localOnly, "local-only", false, "Refresh only the local provider inventory, keeping existing hosted models in the registry without querying their providers")
 	cmd.Flags().StringVar(&localProvider, "provider", "", modelProviderFlagUsage)
+	cmd.Flags().StringVar(&inferenceSession, "inference-session", "", "Inference Operator session ID to freeze inventory from (default: the active Inference Operator serving the requested provider, embedded first)")
 	return cmd
 }
 
-func runModelsFreeze(cmd *cobra.Command, deps nativeEvalDeps, localProvider string, probeCapabilities bool) (*evaluation.ModelInventoryFreeze, error) {
+func runModelsFreeze(cmd *cobra.Command, deps nativeEvalDeps, localProvider string, inferenceSession string, probeCapabilities bool, localOnly bool) (*evaluation.ModelInventoryFreeze, error) {
 	cfg, fileSvc, err := nativeEvalEnvironment(cmd, deps)
 	if err != nil {
 		return nil, err
@@ -595,15 +602,25 @@ func runModelsFreeze(cmd *cobra.Command, deps nativeEvalDeps, localProvider stri
 	}
 	// The Inference Operator re-reads every hosted model the registry keeps,
 	// so it must serve each of their classes, and the local provider --provider names.
-	classes, err := maintenanceProviderClasses(localProvider, registry.Variants)
+	// With --local-only, offline hosted providers are not required and existing
+	// hosted variants are preserved verbatim.
+	var classVariants []*evalv1.ModelVariant
+	if !localOnly {
+		classVariants = registry.Variants
+	}
+	classes, err := maintenanceProviderClasses(localProvider, classVariants)
 	if err != nil {
 		return nil, fmt.Errorf("evaluation: models freeze: %w", err)
 	}
-	env, err := resolveGovernedModelMaintenance(cmd, deps, classes)
+	env, err := resolveGovernedModelMaintenanceSession(cmd, deps, inferenceSession, classes)
 	if err != nil {
 		return nil, fmt.Errorf("evaluation: models freeze: %w", err)
 	}
-	opts := evaluation.ModelInventoryOptions{RunCapabilityProbes: probeCapabilities}
+	opts := evaluation.ModelInventoryOptions{
+		RunCapabilityProbes: probeCapabilities,
+		LocalOnly:           localOnly,
+		LocalProviderClass:  localProvider,
+	}
 	for _, variant := range registry.Variants {
 		if constants.IsHostedInferenceProvider(variant.GetProviderClass()) {
 			opts.HostedVariants = append(opts.HostedVariants, variant)

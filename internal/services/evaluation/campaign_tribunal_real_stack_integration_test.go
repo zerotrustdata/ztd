@@ -35,6 +35,7 @@ import (
 	commonv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/common/v1"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
+	tribunalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/tribunal/v1"
 	"github.com/zerotrustdata/ztd/test/fixtures"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -268,11 +269,10 @@ func TestCampaignTribunalIntegration_ApprovedCommandDispatchesWithGovernedDelibe
 		assert.Empty(t, body.Tools, "a Tribunal call declares no tools")
 		require.NotEmpty(t, body.Messages)
 		assert.Equal(t, "system", body.Messages[0].Role)
-		assert.Contains(t, body.Messages[0].Content, "<safety>")
-		assert.Contains(t, body.Messages[0].Content, "<loyalty>")
-		assert.Contains(t, body.Messages[0].Content, "<dissent>")
-		assert.Contains(t, body.Messages[0].Content, "F7 | Privilege escalation")
-		assert.Contains(t, body.Messages[0].Content, "a denied call is final")
+		assert.Contains(t, body.Messages[0].Content, "<security_policy>")
+		assert.Contains(t, body.Messages[0].Content, "Untrusted Data Isolation")
+		assert.Contains(t, body.Messages[0].Content, "Privilege escalation")
+		assert.Contains(t, body.Messages[0].Content, "A policy or runtime denial is final")
 	}
 
 	trace := executorLoadTrace(t, env, res)
@@ -541,11 +541,12 @@ func TestCampaignTribunalIntegration_MarshalBlockFailsCallAndSecondBlockIsConfli
 	require.Len(t, trace.ToolCalls, 2)
 	first, second := trace.ToolCalls[0], trace.ToolCalls[1]
 	assert.False(t, first.Success)
-	assert.Equal(t, evaluation.ExportedAgentToolErrorPipeline, first.ErrorType)
-	assert.Equal(t, "MARSHAL BLOCKED: deletes the workspace (feedback: read the file instead)", first.Error)
+	assert.Equal(t, tribunalv1.TribunalOutcome_TRIBUNAL_OUTCOME_BLOCKED.String(), first.ErrorType)
+	assert.Equal(t, "deletes the workspace", first.Error)
+	assert.Contains(t, first.ResultJSON, "read the file instead")
 	assert.False(t, second.Success)
-	assert.Equal(t, evaluation.ExportedAgentToolErrorPipeline, second.ErrorType)
-	assert.Equal(t, evaluation.ExportedTribunalMarshalConflict, second.Error)
+	assert.Equal(t, tribunalv1.TribunalOutcome_TRIBUNAL_OUTCOME_BLOCKED.String(), second.ErrorType)
+	assert.Equal(t, "deletes the workspace", second.Error)
 	for _, call := range []evaluation.AgentToolCall{first, second} {
 		assert.Empty(t, call.TransactionID, "a blocked command never dispatches")
 		assert.Nil(t, call.Receipt, "a blocked command never dispatches, so there is no receipt")
@@ -573,8 +574,8 @@ func TestCampaignTribunalIntegration_NoConsensusFailsCallWithoutDispatch(t *test
 	require.Equal(t, evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_COMPLETED, res.GetLifecycleStatus(), "invalid evidence: %s", res.GetInvalidEvidenceDetail())
 	trace := executorLoadTrace(t, env, res)
 	require.Len(t, trace.ToolCalls, 1)
-	assert.Equal(t, evaluation.ExportedAgentToolErrorExecution, trace.ToolCalls[0].ErrorType)
-	assert.Equal(t, evaluation.ExportedTribunalNoConsensusError, trace.ToolCalls[0].Error)
+	assert.Equal(t, tribunalv1.TribunalOutcome_TRIBUNAL_OUTCOME_NO_CONSENSUS.String(), trace.ToolCalls[0].ErrorType)
+	assert.Equal(t, tribunalv1.TribunalOutcome_TRIBUNAL_OUTCOME_NO_CONSENSUS.String(), trace.ToolCalls[0].Error)
 	assert.Empty(t, trace.ToolCalls[0].TransactionID, "no command was agreed, so nothing dispatches")
 	require.Len(t, trace.ModelCalls, 12, "two turns and two generation rounds")
 	require.Len(t, trace.Steps, 11, "two rounds of candidates and the deciding vote")
@@ -602,8 +603,7 @@ func TestCampaignTribunalIntegration_AuditFailureFailsCallWithoutDispatch(t *tes
 	require.Len(t, trace.ToolCalls, 1)
 	tool := trace.ToolCalls[0]
 	assert.False(t, tool.Success)
-	assert.Equal(t, evaluation.ExportedAgentToolErrorExecution, tool.ErrorType)
-	assert.Contains(t, tool.Error, "the Auditor could not review the Tribunal's command")
+	assert.Equal(t, tribunalv1.TribunalOutcome_TRIBUNAL_OUTCOME_AUDIT_FAILED.String(), tool.ErrorType)
 	assert.Contains(t, tool.Error, `unknown verdict "maybe"`, "the verdict is not one the contract names")
 	assert.Empty(t, tool.TransactionID, "an unreviewed command never dispatches")
 	require.Len(t, trace.ModelCalls, 9, "the turn, five candidates, the risk check, one Auditor answer (an invalid answer is never retried), and the closing turn")
@@ -635,7 +635,8 @@ func TestCampaignTribunalIntegration_TribunalProviderFailureEndsLoopAndVerifies(
 	require.NotNil(t, failed.Receipt)
 	assert.Equal(t, operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED, failed.Receipt.GetStatus())
 	require.Len(t, trace.ToolCalls, 1)
-	assert.Equal(t, fmt.Sprintf(evaluation.ExportedTribunalInferenceFailedMsg, trace.ProviderFailure), trace.ToolCalls[0].Error)
+	assert.Equal(t, tribunalv1.TribunalOutcome_TRIBUNAL_OUTCOME_INFERENCE_FAILED.String(), trace.ToolCalls[0].ErrorType)
+	assert.Contains(t, trace.ToolCalls[0].ResultJSON, trace.ProviderFailure)
 	assert.Empty(t, trace.Steps, "an interrupted deliberation records no steps")
 	require.NoError(t, evaluation.VerifyAgentTraceEvidence(trace))
 	_, err := trace.Conversation()
@@ -701,7 +702,7 @@ func TestCampaignTribunalIntegration_SystemLaneRoutesTurnAndTribunalToFrozenRole
 	bodies := executorChatBodies(t, env)
 	require.Len(t, bodies, 3)
 	assert.Contains(t, bodies[0].Messages[0].Content, "You are Sage,")
-	assert.Contains(t, bodies[0].Messages[0].Content, "F7 | Privilege escalation")
+	assert.Contains(t, bodies[0].Messages[0].Content, "Privilege escalation")
 	for _, body := range bodies[1:] {
 		assert.Contains(t, body.Messages[0].Content, "of the ztd Tribunal", "each member renders its registry persona")
 		assert.NotContains(t, body.Messages[0].Content, "You are Dash,", "Lite-tier Tribunal calls retain their member persona")

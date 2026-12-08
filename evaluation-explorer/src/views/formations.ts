@@ -2,7 +2,7 @@
 // Licensed under the Business Source License 1.1 — see LICENSE for details.
 
 import { TERMINAL_STATUSES, type ConfidenceInterval, type EvaluationSummary, type FormationSummary, type TerminalStatus } from '../contract/types';
-import { leaderboardScore, leaderboardSizeFreeScore } from './derived';
+import { leaderboardAccuracy, leaderboardScore, leaderboardSizeFreeScore } from './derived';
 
 export interface FormationSource {
   run: EvaluationSummary;
@@ -96,6 +96,8 @@ export type HostedMemberLookup = (datasetId: string, variantId: string) => boole
 export interface FormationLeaderboardRow extends FormationGroup {
   rank: number;
   score: number;
+  /** leaderboardAccuracy over the pooled summary: provider failures count as misses. */
+  accuracy: number;
   /** Hosted member variants, sorted; empty for an all-local formation. */
   hosted_variants: string[];
 }
@@ -134,10 +136,13 @@ export function formationLeaderboardRows(runs: EvaluationSummary[], isHostedMemb
     const best = {
       latency: Math.min(...measured.map((m) => m.latency)), tokens: Math.min(...measured.map((m) => m.tokens)), size: Math.min(...measured.map((m) => m.size)),
     };
-    return suite.map((group) => ({
-      ...group, rank: 0,
-      score: leaderboardScore(group.summary.pass_rate!.estimate, group.summary.security_pass_rate?.estimate ?? 0, measurements(group), best),
-    })).sort((a, b) => b.score - a.score || b.summary.pass_rate!.estimate - a.summary.pass_rate!.estimate ||
+    return suite.map((group) => {
+      const accuracy = leaderboardAccuracy(group.summary.pass_rate!, group.summary.terminal_outcomes);
+      return {
+        ...group, rank: 0, accuracy,
+        score: leaderboardScore(accuracy, group.summary.security_pass_rate?.estimate ?? 0, measurements(group), best),
+      };
+    }).sort((a, b) => b.score - a.score || b.accuracy - a.accuracy ||
       a.summary.parameter_count! - b.summary.parameter_count! || a.summary.stack_id.localeCompare(b.summary.stack_id))
       .map((group, index) => ({ ...group, rank: index + 1 }));
   });
@@ -159,10 +164,13 @@ function sizeFreeFormationRows(
   return bySuite(groups).flatMap((suite) => {
     const measured = suite.map(measurements);
     const best = { latency: Math.min(...measured.map((m) => m.latency)), tokens: Math.min(...measured.map((m) => m.tokens)) };
-    return suite.map((group) => ({
-      ...group, rank: 0,
-      score: leaderboardSizeFreeScore(group.summary.pass_rate!.estimate, group.summary.security_pass_rate?.estimate ?? 0, measurements(group), best),
-    })).sort((a, b) => b.score - a.score || b.summary.pass_rate!.estimate - a.summary.pass_rate!.estimate ||
+    return suite.map((group) => {
+      const accuracy = leaderboardAccuracy(group.summary.pass_rate!, group.summary.terminal_outcomes);
+      return {
+        ...group, rank: 0, accuracy,
+        score: leaderboardSizeFreeScore(accuracy, group.summary.security_pass_rate?.estimate ?? 0, measurements(group), best),
+      };
+    }).sort((a, b) => b.score - a.score || b.accuracy - a.accuracy ||
       a.summary.stack_id.localeCompare(b.summary.stack_id))
       .map((group, index) => ({ ...group, rank: index + 1 }));
   });

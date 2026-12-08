@@ -52,7 +52,6 @@ type platformEnrollmentCompletionUpdate struct {
 	CertificateFingerprint string                                     `json:"certificate_fingerprint"`
 	OperatorID             string                                     `json:"operator_id,omitempty"`
 	OperatorSessionID      string                                     `json:"operator_session_id,omitempty"`
-	CLISessionID           string                                     `json:"cli_session_id,omitempty"`
 }
 
 type platformEnrollmentRevocationUpdate struct {
@@ -185,7 +184,7 @@ func (h *PlatformEnrollmentHandler) HandleDecide(ctx context.Context, msg *PubSu
 // cert material and generated IDs, and performs the issuing -> completed
 // transition. The envelope/receipt ID (msg.ID) is stamped as
 // issuance_envelope_id and issuance_receipt_id. Operator issuance signs
-// both the operator and CLI CSRs and persists the operator document;
+// the operator CSR and persists the operator document;
 // app issuance uses SignPlatformAppCSR for the dual-SAN app certificate.
 func (h *PlatformEnrollmentHandler) HandleIssue(ctx context.Context, msg *PubSubCommandMessage) (string, error) {
 	payload, err := h.decodePayload(msg)
@@ -224,7 +223,7 @@ func (h *PlatformEnrollmentHandler) HandleIssue(ctx context.Context, msg *PubSub
 		return "", constants.ErrPlatformEnrollmentIssuanceInProgress
 	}
 
-	issued, operatorID, operatorSessionID, cliSessionID, certSerial, certFingerprint, err := h.signComponent(ctx, req, actorUserID)
+	issued, operatorID, operatorSessionID, certSerial, certFingerprint, err := h.signComponent(ctx, req, actorUserID)
 	if err != nil {
 		// Roll back issuing -> approved so a retry can re-acquire. A
 		// failed signing must not permanently consume approval. The
@@ -251,7 +250,6 @@ func (h *PlatformEnrollmentHandler) HandleIssue(ctx context.Context, msg *PubSub
 		CertificateFingerprint: certFingerprint,
 		OperatorID:             operatorID,
 		OperatorSessionID:      operatorSessionID,
-		CLISessionID:           cliSessionID,
 	})
 	if err != nil {
 		return "", fmt.Errorf("platform enrollment: marshal completion %s: %w", requestID, err)
@@ -282,13 +280,13 @@ func (h *PlatformEnrollmentHandler) HandleIssue(ctx context.Context, msg *PubSub
 
 // signComponent performs the component-specific signing and returns the
 // issued completion response plus the generated IDs, cert serial, and
-// cert fingerprint. Operator issuance signs both CSRs and persists the
-// operator document; app issuance uses SignPlatformAppCSR for the
+// cert fingerprint. Operator issuance signs the operator CSR and persists
+// the operator document; app issuance uses SignPlatformAppCSR for the
 // dual-SAN certificate.
-func (h *PlatformEnrollmentHandler) signComponent(ctx context.Context, req *models.PlatformEnrollmentRequest, actorUserID string) (*models.PlatformEnrollmentCompleteResponse, string, string, string, string, string, error) {
+func (h *PlatformEnrollmentHandler) signComponent(ctx context.Context, req *models.PlatformEnrollmentRequest, actorUserID string) (*models.PlatformEnrollmentCompleteResponse, string, string, string, string, error) {
 	trustBundle, err := h.deps.PKI.GatewayTrustBundle()
 	if err != nil {
-		return nil, "", "", "", "", "", fmt.Errorf("trust bundle: %w", err)
+		return nil, "", "", "", "", fmt.Errorf("trust bundle: %w", err)
 	}
 
 	switch req.ComponentKind {
@@ -297,7 +295,7 @@ func (h *PlatformEnrollmentHandler) signComponent(ctx context.Context, req *mode
 	case models.PlatformComponentOperator:
 		return h.signOperatorComponent(ctx, req, actorUserID, trustBundle)
 	default:
-		return nil, "", "", "", "", "", constants.ErrPlatformEnrollmentInvalidComponent
+		return nil, "", "", "", "", constants.ErrPlatformEnrollmentInvalidComponent
 	}
 }
 
@@ -305,13 +303,13 @@ func (h *PlatformEnrollmentHandler) signComponent(ctx context.Context, req *mode
 // dual-SAN SignPlatformAppCSR signer and builds the app credentials
 // response. The app certificate carries the canonical app SPIFFE URI
 // plus the approving user's SPIFFE URI.
-func (h *PlatformEnrollmentHandler) signAppComponent(req *models.PlatformEnrollmentRequest, actorUserID string, trustBundle []byte) (*models.PlatformEnrollmentCompleteResponse, string, string, string, string, string, error) {
+func (h *PlatformEnrollmentHandler) signAppComponent(req *models.PlatformEnrollmentRequest, actorUserID string, trustBundle []byte) (*models.PlatformEnrollmentCompleteResponse, string, string, string, string, error) {
 	if req.App == nil {
-		return nil, "", "", "", "", "", constants.ErrPlatformEnrollmentInvalidPayload
+		return nil, "", "", "", "", constants.ErrPlatformEnrollmentInvalidPayload
 	}
 	certPEM, chainPEM, err := h.deps.PKI.SignPlatformAppCSR(req.App.CSRPEM, req.ComponentName, actorUserID)
 	if err != nil {
-		return nil, "", "", "", "", "", fmt.Errorf("sign app csr: %w", err)
+		return nil, "", "", "", "", fmt.Errorf("sign app csr: %w", err)
 	}
 	certFingerprint := fingerprintFromPEM(certPEM)
 	certSerial := serialFromPEM(certPEM)
@@ -329,48 +327,44 @@ func (h *PlatformEnrollmentHandler) signAppComponent(req *models.PlatformEnrollm
 		ComponentKind: req.ComponentKind,
 		App:           creds,
 	}
-	return resp, "", "", "", certSerial, certFingerprint, nil
+	return resp, "", "", certSerial, certFingerprint, nil
 }
 
-// signOperatorComponent signs both the operator and CLI CSRs, persists
-// the operator document stamped with the approving owner's user_id, and
+// signOperatorComponent signs the operator CSR, persists the operator
+// document stamped with the approving owner's user_id, and
 // builds the operator credentials response. The operator document is
 // user-owned (user_id = actorUserID) so the approving owner can discover
 // and manage it through ListUserOperators. is_slot remains false:
 // platform-enrolled operators are not user-created slots, but they are
 // user-owned.
-func (h *PlatformEnrollmentHandler) signOperatorComponent(ctx context.Context, req *models.PlatformEnrollmentRequest, actorUserID string, trustBundle []byte) (*models.PlatformEnrollmentCompleteResponse, string, string, string, string, string, error) {
+func (h *PlatformEnrollmentHandler) signOperatorComponent(ctx context.Context, req *models.PlatformEnrollmentRequest, actorUserID string, trustBundle []byte) (*models.PlatformEnrollmentCompleteResponse, string, string, string, string, error) {
 	if req.Operator == nil {
-		return nil, "", "", "", "", "", constants.ErrPlatformEnrollmentInvalidPayload
+		return nil, "", "", "", "", constants.ErrPlatformEnrollmentInvalidPayload
 	}
 	user, organization, err := loadPlatformEnrollmentOrganization(ctx, h.deps, actorUserID)
 	if err != nil {
-		return nil, "", "", "", "", "", err
+		return nil, "", "", "", "", err
 	}
 	operatorID, err := uuid.NewString()
 	if err != nil {
-		return nil, "", "", "", "", "", err
+		return nil, "", "", "", "", err
 	}
 	actuatorPub, err := req.Operator.ActuatorKey()
 	if err != nil {
-		return nil, "", "", "", "", "", fmt.Errorf("operator actuator key: %w", err)
+		return nil, "", "", "", "", fmt.Errorf("operator actuator key: %w", err)
 	}
 	actuatorKeyHex := pqcrypto.EncodePublicKeyHex(actuatorPub)
 	auditorPub, err := req.Operator.AuditorKey()
 	if err != nil {
-		return nil, "", "", "", "", "", fmt.Errorf("operator auditor key: %w", err)
+		return nil, "", "", "", "", fmt.Errorf("operator auditor key: %w", err)
 	}
 	auditorKeyHex := pqcrypto.EncodePublicKeyHex(auditorPub)
 	if err := h.refuseActuatorKeyChange(ctx, operatorID, actuatorKeyHex); err != nil {
-		return nil, "", "", "", "", "", err
+		return nil, "", "", "", "", err
 	}
 	operatorSessionID, err := uuid.NewString()
 	if err != nil {
-		return nil, "", "", "", "", "", err
-	}
-	cliSessionID, err := uuid.NewString()
-	if err != nil {
-		return nil, "", "", "", "", "", err
+		return nil, "", "", "", "", err
 	}
 	now := time.Now().UTC()
 
@@ -378,16 +372,10 @@ func (h *PlatformEnrollmentHandler) signOperatorComponent(ctx context.Context, r
 		req.Operator.OperatorCSRPEM, constants.LeafTypeOperator, organization.ID, operatorID, "", operatorSessionID, "",
 	)
 	if err != nil {
-		return nil, "", "", "", "", "", fmt.Errorf("sign operator csr: %w", err)
+		return nil, "", "", "", "", fmt.Errorf("sign operator csr: %w", err)
 	}
-	cliCertPEM, cliCertChainPEM, err := h.deps.PKI.SignCSR(
-		req.Operator.CLICSRPEM, constants.LeafTypeCLI, "", "", user.ID, cliSessionID, "",
-	)
-	if err != nil {
-		return nil, "", "", "", "", "", fmt.Errorf("sign cli csr: %w", err)
-	}
-	cliCertFingerprint := fingerprintFromPEM(cliCertPEM)
-	cliCertSerial := serialFromPEM(cliCertPEM)
+	operatorCertFingerprint := fingerprintFromPEM(operatorCertPEM)
+	operatorCertSerial := serialFromPEM(operatorCertPEM)
 
 	// Persist the operator document idempotently. The operator identity
 	// is certificate-based; user_id is the approving owner so the owner
@@ -415,10 +403,10 @@ func (h *PlatformEnrollmentHandler) signOperatorComponent(ctx context.Context, r
 		UpdatedAt:         timestamppb.New(now),
 	}
 	if err := h.deps.DocStore.RegisterOperator(ctx, operatorDoc); err != nil {
-		return nil, "", "", "", "", "", fmt.Errorf("register operator: %w", err)
+		return nil, "", "", "", "", fmt.Errorf("register operator: %w", err)
 	}
 	if err := h.supersedeOperatorLeases(ctx, user.ID, req.SystemFingerprint, actuatorKeyHex, operatorID); err != nil {
-		return nil, "", "", "", "", "", fmt.Errorf("supersede prior operator leases: %w", err)
+		return nil, "", "", "", "", fmt.Errorf("supersede prior operator leases: %w", err)
 	}
 	// Announce the enrollment so an already-connected browser session sees
 	// the new Operator over SSE instead of only on its next reload or the
@@ -431,9 +419,6 @@ func (h *PlatformEnrollmentHandler) signOperatorComponent(ctx context.Context, r
 		HubTrustBundle:    string(trustBundle),
 		OperatorSessionID: operatorSessionID,
 		OperatorID:        operatorID,
-		CLISessionID:      cliSessionID,
-		CLICert:           cliCertPEM,
-		CLICertChain:      cliCertChainPEM,
 		Posture:           h.deps.Posture,
 	}
 	resp := &models.PlatformEnrollmentCompleteResponse{
@@ -441,7 +426,7 @@ func (h *PlatformEnrollmentHandler) signOperatorComponent(ctx context.Context, r
 		ComponentKind: req.ComponentKind,
 		Operator:      creds,
 	}
-	return resp, operatorID, operatorSessionID, cliSessionID, cliCertSerial, cliCertFingerprint, nil
+	return resp, operatorID, operatorSessionID, operatorCertSerial, operatorCertFingerprint, nil
 }
 
 // supersedeOperatorLeases terminates every other non-terminated remote Operator
@@ -780,21 +765,26 @@ func (h *PlatformEnrollmentHandler) HandleRevoke(ctx context.Context, msg *PubSu
 		if operatorSerial == "" {
 			return "", constants.ErrPlatformEnrollmentInvalidPayload
 		}
-		if err := h.deps.PKI.RevokeCertificate(ctx, operatorSerial, reason); err != nil {
-			return "", fmt.Errorf("platform enrollment: revoke operator certificate: %w", err)
+		// The recorded certificate serial is the Operator certificate's for
+		// current requests (already revoked above) and a CLI certificate's
+		// for legacy ones.
+		if operatorSerial != req.CertificateSerial {
+			if err := h.deps.PKI.RevokeCertificate(ctx, operatorSerial, reason); err != nil {
+				return "", fmt.Errorf("platform enrollment: revoke operator certificate: %w", err)
+			}
 		}
 		operatorSPIFFEID, err := spiffeIDFromCertificate(req.Issued.Operator.OperatorCert)
 		if err != nil {
 			return "", err
 		}
-		cliSPIFFEID, err := spiffeIDFromCertificate(req.Issued.Operator.CLICert)
-		if err != nil {
-			return "", err
-		}
-		if err := h.deps.CLISessions.DeactivateCLISession(ctx, req.CLISessionID); err != nil &&
-			!errors.Is(err, constants.ErrCLISessionAlreadyDeactivated) &&
-			!errors.Is(err, constants.ErrCLISessionNotFound) {
-			return "", fmt.Errorf("platform enrollment: deactivate CLI session: %w", err)
+		// Operator requests completed before Operator enrollment stopped
+		// issuing a CLI identity still carry that CLI session; end it.
+		if req.CLISessionID != "" {
+			if err := h.deps.CLISessions.DeactivateCLISession(ctx, req.CLISessionID); err != nil &&
+				!errors.Is(err, constants.ErrCLISessionAlreadyDeactivated) &&
+				!errors.Is(err, constants.ErrCLISessionNotFound) {
+				return "", fmt.Errorf("platform enrollment: deactivate CLI session: %w", err)
+			}
 		}
 		if err := h.deps.OperatorSessions.DeactivateOperatorSession(ctx, req.OperatorSessionID); err != nil &&
 			!errors.Is(err, constants.ErrGatewayOperatorSessionInvalid) {
@@ -812,7 +802,6 @@ func (h *PlatformEnrollmentHandler) HandleRevoke(ctx context.Context, msg *PubSu
 			return "", fmt.Errorf("platform enrollment: terminate operator: %w", err)
 		}
 		h.deps.Connections.DisconnectIdentity(operatorSPIFFEID)
-		h.deps.Connections.DisconnectIdentity(cliSPIFFEID)
 	default:
 		return "", constants.ErrPlatformEnrollmentInvalidComponent
 	}
@@ -839,16 +828,17 @@ func (h *PlatformEnrollmentHandler) HandleRevoke(ctx context.Context, msg *PubSu
 	return fmt.Sprintf("platform enrollment revoke request_id=%s component=%s", requestID, req.ComponentKind), nil
 }
 
-// HandleCreateSession delegates to CLISessionService and
-// OperatorSessionService using the session IDs carried in the payload.
-// The handler writes nothing to the doc store directly; the session
-// services own their persistence. This handler is only invoked for the
-// operator component (dashboard and application have no sessions). Both
-// sessions are bound to the approving owner's user_id (the actor) so the
-// owner can discover and manage the platform-enrolled operator. Each
-// session is created only if absent: redeeming a completed request
-// re-submits this envelope and must not reactivate a session that was
-// deactivated or superseded since issuance.
+// HandleCreateSession delegates to OperatorSessionService using the
+// session ID carried in the payload. The handler writes nothing to the
+// doc store directly; the session service owns its persistence. This
+// handler is only invoked for the operator component (dashboard and
+// application have no sessions). The Operator session is bound to the
+// approving owner's user_id (the actor) so the owner can discover and
+// manage the platform-enrolled operator. Operator enrollment issues no CLI
+// identity, so no CLI session is created. The session is created only if
+// absent: redeeming a completed request re-submits this envelope and must
+// not reactivate a session that was deactivated or superseded since
+// issuance.
 func (h *PlatformEnrollmentHandler) HandleCreateSession(ctx context.Context, msg *PubSubCommandMessage) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", fmt.Errorf("platform enrollment: create session context: %w", err)
@@ -863,8 +853,7 @@ func (h *PlatformEnrollmentHandler) HandleCreateSession(ctx context.Context, msg
 	}
 	operatorID := payload.GetOperatorId()
 	operatorSessionID := payload.GetOperatorSessionId()
-	cliSessionID := payload.GetCliSessionId()
-	if operatorID == "" || operatorSessionID == "" || cliSessionID == "" {
+	if operatorID == "" || operatorSessionID == "" {
 		return "", constants.ErrPlatformEnrollmentInvalidPayload
 	}
 	actorUserID := payload.GetActorUserId()
@@ -882,7 +871,6 @@ func (h *PlatformEnrollmentHandler) HandleCreateSession(ctx context.Context, msg
 		issuanceField{"actor_user_id", actorUserID, req.ApprovedByUserID},
 		issuanceField{"operator_id", operatorID, req.OperatorID},
 		issuanceField{"operator_session_id", operatorSessionID, req.OperatorSessionID},
-		issuanceField{"cli_session_id", cliSessionID, req.CLISessionID},
 		issuanceField{"certificate_serial", payload.GetCertificateSerial(), req.CertificateSerial},
 		issuanceField{"certificate_fingerprint", payload.GetCertificateFingerprint(), req.CertificateFingerprint},
 	); err != nil {
@@ -893,26 +881,9 @@ func (h *PlatformEnrollmentHandler) HandleCreateSession(ctx context.Context, msg
 		return "", err
 	}
 
-	cliExists, err := h.sessionExists(ctx, constants.CollectionCLISessions, cliSessionID)
-	if err != nil {
-		return "", err
-	}
 	operatorExists, err := h.sessionExists(ctx, constants.CollectionOperatorSessions, operatorSessionID)
 	if err != nil {
 		return "", err
-	}
-
-	// Persist the CLI session bound to the approving owner's user_id.
-	// The cert fingerprint/serial come from the payload (populated by
-	// the enrollment service from the ISSUE handler outputs).
-	if !cliExists {
-		if err := h.deps.CLISessions.PersistCLISession(ctx,
-			cliSessionID, operatorSessionID, user.ID,
-			"", payload.GetCertificateFingerprint(), payload.GetCertificateSerial(),
-			string(constants.HeartbeatTypeBootstrap),
-		); err != nil {
-			return "", fmt.Errorf("platform enrollment: persist cli session: %w", err)
-		}
 	}
 	if !operatorExists {
 		if err := h.deps.OperatorSessions.PersistOperatorSession(ctx,
@@ -923,14 +894,13 @@ func (h *PlatformEnrollmentHandler) HandleCreateSession(ctx context.Context, msg
 		}
 	}
 
-	h.logger.Info("platform enrollment sessions created",
+	h.logger.Info("platform enrollment session created",
 		"request_id", requestID,
 		"operator_id", operatorID,
 		"operator_session_id", operatorSessionID,
-		"cli_session_id", cliSessionID,
 		"actor_user_id", actorUserID)
-	return fmt.Sprintf("platform enrollment create_session request_id=%s operator_id=%s operator_session=%s cli_session=%s actor=%s",
-		requestID, operatorID, operatorSessionID, cliSessionID, actorUserID), nil
+	return fmt.Sprintf("platform enrollment create_session request_id=%s operator_id=%s operator_session=%s actor=%s",
+		requestID, operatorID, operatorSessionID, actorUserID), nil
 }
 
 // HandleBindConsensus binds an enrolled application as the Gateway consensus application.
@@ -1109,7 +1079,6 @@ func fingerprintsFromPayload(fp *commonv1.PlatformEnrollmentFingerprints) models
 	return models.PlatformEnrollmentCSRFingerprints{
 		App:        fp.GetApp(),
 		Operator:   fp.GetOperator(),
-		CLI:        fp.GetCli(),
 		SigningKey: fp.GetSigningKey(),
 	}
 }
@@ -1124,9 +1093,6 @@ func fingerprintsSummary(f models.PlatformEnrollmentCSRFingerprints) string {
 	}
 	if f.Operator != "" {
 		parts = append(parts, "operator="+f.Operator)
-	}
-	if f.CLI != "" {
-		parts = append(parts, "cli="+f.CLI)
 	}
 	return fmt.Sprintf("[%s]", strings.Join(parts, ","))
 }

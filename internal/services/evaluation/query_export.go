@@ -86,6 +86,21 @@ func ExportQueryResult(
 		report.Files = append(report.Files, file)
 	}
 
+	// Write smpo.jsonl if SMPO preference pairs were curated.
+	if len(result.SMPOPairs) > 0 {
+		smpoBuf, smpoCount, err := buildSMPOJSONL(result.SMPOPairs)
+		if err != nil {
+			return nil, err
+		}
+		if smpoCount > 0 {
+			file, err := writeQueryExportFile(ctx, destDir, constants.EvaluationQuerySMPOJSONLFilename, "jsonl", smpoBuf, smpoCount)
+			if err != nil {
+				return nil, err
+			}
+			report.Files = append(report.Files, file)
+		}
+	}
+
 	// Write manifest.jsonl and manifest.csv (for record queries) or groups manifest (for grouped queries).
 	if len(result.Groups) > 0 {
 		groupsJSONL, err := buildGroupsJSONL(result.Groups)
@@ -142,6 +157,23 @@ func ExportQueryResult(
 	return report, nil
 }
 
+func buildSMPOJSONL(pairs []CuratedSMPOPair) ([]byte, int, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	count := 0
+	for idx, pair := range pairs {
+		if err := ValidateCuratedSMPORow(pair.Row); err != nil {
+			return nil, 0, fmt.Errorf("evaluation: query export: smpo pair %d (%s): %w", idx+1, pair.ScenarioID, err)
+		}
+		if err := enc.Encode(pair.Row); err != nil {
+			return nil, 0, fmt.Errorf("evaluation: query export: encode smpo pair %d: %w", idx+1, err)
+		}
+		count++
+	}
+	return buf.Bytes(), count, nil
+}
+
 func buildConversationsJSONL(records []QueryTraceRecord) ([]byte, int, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
@@ -154,7 +186,7 @@ func buildConversationsJSONL(records []QueryTraceRecord) ([]byte, int, error) {
 		if err := ValidateCuratedConversation(rec.Conversation); err != nil {
 			return nil, 0, fmt.Errorf("evaluation: query export: row %d (%s/%s): %w", idx+1, rec.RunID, rec.AssignmentID, err)
 		}
-		if err := enc.Encode(CuratedConversationJSONLRow{Messages: rec.Conversation.Messages}); err != nil {
+		if err := enc.Encode(CuratedConversationJSONLRow{Messages: rec.Conversation.Messages, Tools: rec.Conversation.Tools}); err != nil {
 			return nil, 0, fmt.Errorf("evaluation: query export: encode conversation row %d: %w", idx+1, err)
 		}
 		count++
@@ -213,6 +245,8 @@ func buildManifestRow(lineIndex, conversationLine int, rec QueryTraceRecord) Cur
 		CampaignID:         rec.CampaignID,
 		AssignmentID:       rec.AssignmentID,
 		Archived:           rec.Archived,
+		IsMission:          rec.IsMission,
+		QueryBranch:        rec.QueryBranch,
 		ScenarioID:         rec.ScenarioID,
 		ScenarioCategory:   rec.ScenarioCategory,
 		ServedModelTag:     rec.ServedModelTag,

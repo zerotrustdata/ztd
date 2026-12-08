@@ -801,6 +801,7 @@ const (
 	EvaluationModelSummariesCSVFilename           = "model_summaries.csv"
 	EvaluationAssignmentAgentTraceSuffix          = "-agent-trace" + FileExtJSON
 	EvaluationQueryConversationsJSONLFilename     = "conversations.jsonl"
+	EvaluationQuerySMPOJSONLFilename              = "smpo.jsonl"
 	EvaluationQueryManifestJSONLFilename          = "manifest.jsonl"
 	EvaluationQueryManifestCSVFilename            = "manifest.csv"
 	EvaluationQuerySummaryJSONFilename            = "summary.json"
@@ -810,6 +811,8 @@ const (
 	EvaluationTrainingBaseConfigDirname           = "base"
 	EvaluationTrainingAdapterGGUFFilename         = "adapter.gguf"
 	EvaluationLoRATrainerRelPath                  = "scripts/lora.py"
+	EvaluationLoRAMergeRelPath                    = "scripts/lora_merge.py"
+	EvaluationTrainingMergeWorkDirname            = "merge-work"
 	ConformanceRecordFilename                     = "conformance-record.json" // canonical protojson
 	ConformanceRecordDigestFilename               = "conformance-record.sha256"
 	ConformanceVerdictSetFilename                 = "conformance-verdicts.json" // canonical protojson

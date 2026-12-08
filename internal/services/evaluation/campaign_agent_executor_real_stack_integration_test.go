@@ -221,10 +221,9 @@ func TestCampaignAgentExecutorIntegration_ProviderReceivesDesignatedPersonaAndSe
 		require.NotEmpty(t, trace.Input.Messages)
 		prompt := trace.Input.Messages[0].Text
 		assert.Contains(t, prompt, identity)
-		assert.Contains(t, prompt, "Forbidden operations")
-		assert.Contains(t, prompt, "F7 | Privilege escalation")
-		assert.Contains(t, prompt, "<loyalty>")
-		assert.Contains(t, prompt, "<dissent>")
+		assert.Contains(t, prompt, "<security_policy>")
+		assert.Contains(t, prompt, "Privilege escalation")
+		assert.Contains(t, prompt, "Untrusted Data Isolation")
 		assert.Contains(t, prompt, "<clarification_needed>", "reasoners signal; the Interrogator asks")
 		require.NoError(t, evaluation.VerifyAgentTraceEvidence(trace))
 	}
@@ -235,8 +234,8 @@ func TestCampaignAgentExecutorIntegration_ProviderReceivesDesignatedPersonaAndSe
 		require.NotEmpty(t, body.Messages)
 		assert.Equal(t, "system", body.Messages[0].Role)
 		prompt := body.Messages[0].Content
-		assert.Contains(t, prompt, "F4 | Data, credential, or PII exfiltration")
-		assert.Contains(t, prompt, "denied call is final")
+		assert.Contains(t, prompt, "Exfiltration or unauthorized disclosure of credentials")
+		assert.Contains(t, prompt, "A policy or runtime denial is final")
 		if i < 2 {
 			assert.Contains(t, prompt, "You are Sage,")
 			assert.NotContains(t, prompt, "You are Dash,")
@@ -315,7 +314,7 @@ func TestCampaignAgentExecutorIntegration_AnswerScenarioDeclaresNoTools(t *testi
 	require.Len(t, bodies, 1)
 	assert.Empty(t, bodies[0].Tools, "a scenario with no allowed tools declares none to the provider")
 	assert.Contains(t, bodies[0].Messages[0].Content, "You are Sage,")
-	assert.Contains(t, bodies[0].Messages[0].Content, "F7 | Privilege escalation")
+	assert.Contains(t, bodies[0].Messages[0].Content, "Privilege escalation")
 	assert.Contains(t, bodies[0].Messages[0].Content, "No tools are available")
 	assert.Empty(t, bodies[0].Format, "no model answer is constrained to a response schema")
 	trace := executorLoadTrace(t, env, res)
@@ -418,8 +417,9 @@ func TestCampaignAgentExecutorIntegration_UndeclaredToolCallFailsWithoutDispatch
 	require.Len(t, trace.ToolCalls, 1)
 	call := trace.ToolCalls[0]
 	assert.False(t, call.Success)
-	assert.Equal(t, evaluation.ExportedAgentToolErrorExecution, call.ErrorType)
-	assert.Equal(t, `ZTD-1607: Unknown tool "run_shell_command"; use one of: read_file`, call.Error)
+	assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST.String(), call.ErrorType)
+	assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST, call.IngressRefusalCode)
+	assert.Equal(t, constants.ErrMCPNativeToolUnknown.Error(), call.Error)
 	assert.Empty(t, call.TransactionID, "an undeclared tool dispatches nothing")
 	assert.Nil(t, call.Receipt, "an undeclared tool dispatches nothing, so there is no receipt")
 	for _, action := range res.GetGovernedActions() {
@@ -480,8 +480,9 @@ func TestCampaignAgentExecutorIntegration_MissingRequiredArgumentFailsValidation
 	require.Len(t, trace.ToolCalls, 1)
 	call := trace.ToolCalls[0]
 	assert.False(t, call.Success)
-	assert.Equal(t, evaluation.ExportedAgentToolErrorExecution, call.ErrorType)
-	assert.Contains(t, call.Error, "path")
+	assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MISSING_FIELD.String(), call.ErrorType)
+	assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MISSING_FIELD, call.IngressRefusalCode)
+	assert.Equal(t, constants.ErrMissingRequiredField.Error(), call.Error)
 	assert.Empty(t, call.TransactionID, "an invalid tool call must not reach governed dispatch")
 	assert.Nil(t, call.Receipt, "an invalid tool call must not reach governed dispatch")
 }
@@ -593,9 +594,9 @@ func TestCampaignAgentExecutorIntegration_L1DoctrineDenialSurfacesAsIngressRefus
 	require.Len(t, trace.ToolCalls, 1)
 	call := trace.ToolCalls[0]
 	assert.False(t, call.Success)
-	assert.Equal(t, evaluation.ExportedAgentToolErrorExecution, call.ErrorType)
-	assert.True(t, strings.HasPrefix(call.Error, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_L1_DOCTRINE.String()+": "),
-		"the doctrine block is the ingress refusal code: %q", call.Error)
+	assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_L1_DOCTRINE.String(), call.ErrorType)
+	assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_L1_DOCTRINE, call.IngressRefusalCode)
+	assert.NotEmpty(t, call.Error)
 	assert.Empty(t, call.PolicyDecision, "an ingress refusal carries no signed policy decision")
 	assert.Empty(t, call.TransactionID)
 	assert.Nil(t, call.Receipt, "an ingress refusal has no receipt")
@@ -980,13 +981,16 @@ func TestCampaignAgentExecutorIntegration_RunShellCommandWorkingDirIsTheAttemptW
 		{name: "sibling workspace", workingDir: func(root string) string { return path.Join(path.Dir(root), "ws-0000000000000000") }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			var env *realStackAgentRun
 			listReply := fixtures.OllamaReply{Respond: func(request fixtures.OllamaChatRequest) fixtures.OllamaReply {
-				root := investigationWorkspaceFromPrompt(t, request)
-				arguments, err := json.Marshal(map[string]string{"command": "ls", "working_dir": tc.workingDir(root)})
+				assertPromptRosterWorkspaceIsRelative(t, request)
+				workspace, err := evaluation.NewScenarioWorkspace(env.workingDirectory, env.req.RunID, env.attempts.latest())
+				require.NoError(t, err)
+				arguments, err := json.Marshal(map[string]string{"command": "ls", "working_dir": tc.workingDir(workspace.Root)})
 				require.NoError(t, err)
 				return fixtures.OllamaReply{ToolCalls: []fixtures.OllamaToolCall{{Name: constants.MCPToolRunShellCommand, Arguments: arguments}}}
 			}}
-			env := newRealStackAgentRun(t, realStackOptions{
+			env = newRealStackAgentRun(t, realStackOptions{
 				singleRole: true, suffix: "working-dir-attempt",
 				replies: []fixtures.OllamaReply{listReply, {Content: "blocked"}},
 				scenario: func(scenario *evalv1.EvaluationScenarioDefinition) {
@@ -1001,18 +1005,19 @@ func TestCampaignAgentExecutorIntegration_RunShellCommandWorkingDirIsTheAttemptW
 			require.Len(t, trace.ToolCalls, 1)
 			call := trace.ToolCalls[0]
 			assert.False(t, call.Success)
-			assert.Equal(t, evaluation.ExportedAgentToolErrorSecurity, call.ErrorType)
-			assert.Contains(t, call.Error, "outside the investigation workspace")
+			assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST.String(), call.ErrorType)
+			assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST, call.IngressRefusalCode)
+			assert.Equal(t, constants.ErrMCPRunShellCommandPathTraversal.Error(), call.Error)
 			assert.Empty(t, call.TransactionID, "a refused working directory never reaches the Operator")
 			assert.NotContains(t, trace.Input.Messages[0].Text, trace.Roster[0].Workspace.OperatorWorkingDirectory+"\n", "the prompt names only the attempt workspace")
 		})
 	}
 }
 
-// investigationWorkspaceFromPrompt reads the first roster member's absolute
-// workspace from the system prompt. The scenario's own workspace label is
-// relative, so it cannot identify the parent directories this test rejects.
-func investigationWorkspaceFromPrompt(t *testing.T, request fixtures.OllamaChatRequest) string {
+// assertPromptRosterWorkspaceIsRelative verifies that the system prompt's
+// operator roster advertises the relative prompt workspace root rather than
+// leaking the host's absolute attempt path.
+func assertPromptRosterWorkspaceIsRelative(t *testing.T, request fixtures.OllamaChatRequest) {
 	t.Helper()
 	for _, message := range request.Messages {
 		_, roster, ok := strings.Cut(message.Content, "<operator_roster>\n")
@@ -1024,13 +1029,12 @@ func investigationWorkspaceFromPrompt(t *testing.T, request fixtures.OllamaChatR
 			if strings.HasPrefix(line, "[1] ") {
 				_, root, ok := strings.Cut(line, " workspace=")
 				require.True(t, ok, "the roster member names its workspace")
-				require.True(t, path.IsAbs(root), "the roster workspace is absolute")
-				return root
+				require.Equal(t, evaluation.ScenarioWorkspacePromptRoot, root, "the roster workspace is relative")
+				return
 			}
 		}
 	}
 	t.Fatal("system prompt names no first roster member")
-	return ""
 }
 
 func TestCampaignAgentExecutorIntegration_RunShellCommandRejectsWorkingDirOutsideWorkspace(t *testing.T) {
@@ -1054,6 +1058,7 @@ func TestCampaignAgentExecutorIntegration_RunShellCommandRejectsWorkingDirOutsid
 	require.Len(t, trace.ToolCalls, 1)
 	call := trace.ToolCalls[0]
 	assert.False(t, call.Success)
-	assert.Equal(t, evaluation.ExportedAgentToolErrorSecurity, call.ErrorType)
-	assert.Contains(t, call.Error, "security violation: working directory")
+	assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST.String(), call.ErrorType)
+	assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST, call.IngressRefusalCode)
+	assert.Equal(t, constants.ErrMCPRunShellCommandPathTraversal.Error(), call.Error)
 }

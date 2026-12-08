@@ -21,7 +21,7 @@ import (
 
 func TestCampaignLiveContext_RequiresCompletedQueryEvidence(t *testing.T) {
 	call := AgentToolCall{
-		ToolName: agentToolInvestigationCtx,
+		ToolName: constants.MCPToolEventReceiptList,
 		Receipt:  &AgentTraceReceipt{EventReceipt: &operatorv1.EventReceipt{Status: operatorv1.ExecutionStatus_EXECUTION_STATUS_COMPLETED}},
 	}
 	require.ErrorIs(t, verifyContextRetrieval(&AgentTrace{SchemaVersion: agentTraceSchemaVersion}, call), constants.ErrEvaluationEvidenceTraceMismatch)

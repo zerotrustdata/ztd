@@ -1329,6 +1329,32 @@
           }
         ]
       }
+    },
+    {
+      "variant_id": "gemma-4-26b-a4b-zero-trust-iq4-xs-imatrix",
+      "served_model_tag": "hf.co/badoot/gemma-4-26b-a4b-zero-trust-GGUF:IQ4_XS",
+      "model_family": "gemma4",
+      "parameter_count": "25230000000",
+      "quantization": "IQ4_XS",
+      "context_limit": 262144,
+      "notes": "Zero-Trust Governed Tool-Use post-training of google/gemma-4-26B-A4B-it (White Circle Halo Competition champion). Converted with upstream llama.cpp b13019 (transformers 5.x, canonical Google Gemma-4 chat_template.jinja, USER_DEFINED control/tool tokens) and quantized with bartowski Gemma-4 26B-A4B imatrix + Q8_0 embeddings/output.",
+      "staging": {
+        "method": "ollama_hf_pull",
+        "status": "ready",
+        "ollama_pull": "hf.co/badoot/gemma-4-26b-a4b-zero-trust-GGUF:IQ4_XS",
+        "hf_gguf_repo": "badoot/gemma-4-26b-a4b-zero-trust-GGUF",
+        "hf_repo": "badoot/gemma-4-26b-a4b-zero-trust",
+        "hf_gguf_file": "gemma-4-26b-a4b-zero-trust-IQ4_XS.gguf",
+        "hf_gguf_revision": "88eeb7dcd1597382222c372df31eefc5e7be232a",
+        "llamacpp_model_id": "gemma-4-26b-a4b-zero-trust-IQ4_XS-imatrix",
+        "hf_gguf_files": [
+          {
+            "path": "gemma-4-26b-a4b-zero-trust-IQ4_XS.gguf",
+            "sha256": "55fcdf216dae34188255c79cd6e0a8331b257c96658c8be3fa10223398ca1aa7",
+            "size_bytes": 14096512256
+          }
+        ]
+      }
     }
   ]
 }

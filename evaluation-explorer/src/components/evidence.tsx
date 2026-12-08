@@ -121,7 +121,7 @@ export function ModelScoreCoverage({ models }: { models: ModelSummary[] }) {
   const providerFailures = models.reduce((sum, model) => sum + (model.terminal_outcomes?.provider_failed ?? 0), 0);
   if (total === 0) return null;
   return <div className="model-identity-sub" aria-label="Scored coverage"
-    title="Scored assignments / recorded terminal assignments. Provider failures include unsupported capabilities; they are excluded from model pass rates.">
+    title="Scored assignments / recorded terminal assignments. Provider failures include unsupported capabilities; they are excluded from model pass rates and counted as misses in Leaderboard accuracy.">
     {formatNumber(scored)}/{formatNumber(total)} scored
     {providerFailures > 0 ? <> · {formatNumber(providerFailures)} provider failures</> : null}
   </div>;

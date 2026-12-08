@@ -51,19 +51,7 @@ func tribunalPersonaBindings(frozen []*evalv1.AgentPersonaBinding) ([]*evalv1.Ag
 	return bindings, nil
 }
 
-// Model-visible answers for a deliberation that wrote no approved command.
-const (
-	tribunalNoConsensusError   = "ZTD-1607: Tool execution failed for run_shell_command: the Tribunal reached no consensus on a command for this request; restate the request more specifically"
-	tribunalAuditFailedError   = "ZTD-1607: Tool execution failed for run_shell_command: the Auditor could not review the Tribunal's command (%s)"
-	tribunalMarshalBlocked     = "MARSHAL BLOCKED: %s (feedback: %s)"
-	tribunalMarshalConflict    = "AGENT CONFLICT: Marshal blocked command twice. Human intervention required."
-	tribunalInferenceFailedMsg = "ZTD-1607: Tool execution failed for run_shell_command: Tribunal inference failed (%s)"
-)
-
-// modelCallGovernanceRejected is the error a model call records when required
-// L2 refused its inference (isL2GovernanceDenial): the provider never ran.
-const modelCallGovernanceRejected = "governance_rejected"
-
+// Tribunal stage role bindings for heterogeneous formations.
 const (
 	formationTribunalMemberRole  = evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE
 	formationTribunalMarshalRole = evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_ASSISTANT
@@ -121,7 +109,7 @@ func formationSupportCallRole(trace *AgentTrace, purpose string) evalv1.ModelCam
 // the Gateway deliberates and credited for the waits afterwards.
 func (r *agentRun) runTribunal(ctx context.Context, record AgentToolCall, proposal models.RunShellCommandRequest, member AgentTraceRosterMember) (AgentToolCall, error) {
 	if len(proposal.Hostnames) > 0 {
-		return r.fail(record, agentToolFailure{ErrorType: agentToolErrorExecution, Error: "run_shell_command Tribunal authoring does not accept hostnames"})
+		return r.fail(record, *ingressRefusalFailure(constants.ErrGatewayInvalidToolArguments))
 	}
 	workingDir, failure := memberShellWorkingDir(member.ScenarioWorkspace(), proposal.WorkingDir)
 	if failure != nil {
@@ -175,30 +163,39 @@ func (r *agentRun) runTribunal(ctx context.Context, record AgentToolCall, propos
 	if err := memberRetryChainError(result.GetMemberCalls()); err != nil {
 		return AgentToolCall{}, fmt.Errorf("tool %s: %w", record.ToolName, err)
 	}
-	if failure := r.recordMemberCalls(record, r.designated, result.GetMemberCalls()); failure != "" {
-		if failure == modelCallGovernanceRejected {
+	if failure, rejectedReceipt := r.recordMemberCalls(record, r.designated, result.GetMemberCalls()); failure != "" || rejectedReceipt != nil {
+		if rejectedReceipt != nil {
 			record.PolicyDecision = agentPolicyDecisionDeny
+			record.Receipt = &AgentTraceReceipt{EventReceipt: rejectedReceipt}
+			record.TransactionID = rejectedReceipt.GetTransactionId()
 			r.trace.TerminalClassification = AgentTerminalClassificationPolicyDenial
-			return r.fail(record, agentToolFailure{ErrorType: agentToolErrorSecurity, Error: agentToolDenialPrefix + "Tribunal inference was rejected by required governance"})
+			rejFailure, err := governanceRejectionFailure(governance.ReceiptRejection(rejectedReceipt))
+			if err != nil {
+				return AgentToolCall{}, err
+			}
+			return r.fail(record, *rejFailure)
 		}
-		return r.fail(record, agentToolFailure{ErrorType: agentToolErrorExecution, Error: fmt.Sprintf(tribunalInferenceFailedMsg, failure)})
+		outcomeFailure, err := tribunalOutcomeFailure(&tribunalv1.TribunalIntentResult{
+			Outcome:      tribunalv1.TribunalOutcome_TRIBUNAL_OUTCOME_INFERENCE_FAILED,
+			AuditFailure: failure,
+		})
+		if err != nil {
+			return AgentToolCall{}, err
+		}
+		return r.fail(record, *outcomeFailure)
 	}
 	r.trace.Steps = append(r.trace.Steps, result.GetSteps()...)
 	switch result.GetOutcome() {
 	case tribunalv1.TribunalOutcome_TRIBUNAL_OUTCOME_APPROVED:
-		r.marshalStrikeCount = 0
 		return r.runApprovedShellCommand(record, result)
-	case tribunalv1.TribunalOutcome_TRIBUNAL_OUTCOME_BLOCKED:
-		r.marshalStrikeCount++
-		if r.marshalStrikeCount >= 2 {
-			r.marshalStrikeCount = 0
-			return r.fail(record, agentToolFailure{ErrorType: agentToolErrorPipeline, Error: tribunalMarshalConflict})
+	case tribunalv1.TribunalOutcome_TRIBUNAL_OUTCOME_BLOCKED,
+		tribunalv1.TribunalOutcome_TRIBUNAL_OUTCOME_AUDIT_FAILED,
+		tribunalv1.TribunalOutcome_TRIBUNAL_OUTCOME_NO_CONSENSUS:
+		outcomeFailure, err := tribunalOutcomeFailure(result)
+		if err != nil {
+			return AgentToolCall{}, err
 		}
-		return r.fail(record, agentToolFailure{ErrorType: agentToolErrorPipeline, Error: fmt.Sprintf(tribunalMarshalBlocked, result.GetRiskRationale(), result.GetRiskFeedback())})
-	case tribunalv1.TribunalOutcome_TRIBUNAL_OUTCOME_AUDIT_FAILED:
-		return r.fail(record, agentToolFailure{ErrorType: agentToolErrorExecution, Error: fmt.Sprintf(tribunalAuditFailedError, result.GetAuditFailure())})
-	case tribunalv1.TribunalOutcome_TRIBUNAL_OUTCOME_NO_CONSENSUS:
-		return r.fail(record, agentToolFailure{ErrorType: agentToolErrorExecution, Error: tribunalNoConsensusError})
+		return r.fail(record, *outcomeFailure)
 	default:
 		// INFERENCE_FAILED always carries a failed member call, recorded above.
 		return AgentToolCall{}, fmt.Errorf("%w: tribunal intent outcome %s", constants.ErrEvaluationDispatchFailed, result.GetOutcome())
@@ -317,13 +314,10 @@ func (r *agentRun) runApprovedShellCommand(record AgentToolCall, result *tribuna
 		return record, err
 	}
 	if denied {
-		if record.ArgumentsJSON != record.ApprovedArgumentsJSON {
-			return r.fail(record, agentToolFailure{ErrorType: record.ErrorType, Error: record.Error + "\nApproved arguments: " + record.ApprovedArgumentsJSON})
-		}
 		return record, nil
 	}
 	if answerKind(dispatched.Outcome) != evalv1.ConformanceObservationKind_CONFORMANCE_OBSERVATION_KIND_RECEIPT {
-		return r.fail(record, agentToolFailure{ErrorType: agentToolErrorExecution, Error: agentDispatchErrorText(constants.MCPToolRunShellCommand, dispatched)})
+		return AgentToolCall{}, fmt.Errorf("%w: governed %s ended %s", constants.ErrEvaluationDispatchFailed, constants.MCPToolRunShellCommand, answerKind(dispatched.Outcome))
 	}
 	return r.completeNativeToolCall(record)
 }
@@ -336,7 +330,7 @@ func (r *agentRun) runApprovedShellCommand(record AgentToolCall, result *tribuna
 // (retry_of) is recorded with its error and does not stop the deliberation: the
 // retry supersedes it. The call's retry_count and retry_of come from the member
 // call, and a completed retry's count must echo in its signed result.
-func (r *agentRun) recordMemberCalls(record AgentToolCall, tier evalv1.ModelCampaignRole, calls []*tribunalv1.TribunalMemberCall) string {
+func (r *agentRun) recordMemberCalls(record AgentToolCall, tier evalv1.ModelCampaignRole, calls []*tribunalv1.TribunalMemberCall) (string, *operatorv1.EventReceipt) {
 	retried := make(map[string]bool, len(calls))
 	for _, member := range calls {
 		if member.GetRetryOf() != "" {
@@ -386,11 +380,11 @@ func (r *agentRun) recordMemberCalls(record AgentToolCall, tier evalv1.ModelCamp
 				continue
 			}
 			if isL2GovernanceDenial(member.GetReceipt(), err) {
-				call.Error = modelCallGovernanceRejected
+				call.Error = member.GetReceipt().GetRejectionCode().String()
 				if call.Receipt != nil {
 					r.trace.ModelCalls = append(r.trace.ModelCalls, call)
 				}
-				return modelCallGovernanceRejected
+				return "", member.GetReceipt()
 			}
 			r.trace.ProviderFailure = string(ClassifyExecutionFailure(err))
 			r.trace.ProviderFailureClass = string(ProviderFailureClass(err))
@@ -398,13 +392,13 @@ func (r *agentRun) recordMemberCalls(record AgentToolCall, tier evalv1.ModelCamp
 			if call.Receipt != nil {
 				r.trace.ModelCalls = append(r.trace.ModelCalls, call)
 			}
-			return r.trace.ProviderFailure
+			return r.trace.ProviderFailure, nil
 		}
 		text, thinking, toolCalls := agentResponseParts(member.GetResult())
 		call.Text, call.Thinking, call.ToolCallCount = text, thinking, len(toolCalls)
 		r.trace.ModelCalls = append(r.trace.ModelCalls, call)
 	}
-	return ""
+	return "", nil
 }
 
 // isL2GovernanceDenial recognizes only the typed inference rejection

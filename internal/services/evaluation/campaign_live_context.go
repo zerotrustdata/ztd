@@ -20,10 +20,7 @@ import (
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
-const (
-	investigationContextMaxReceipts = 50
-	agentToolInvestigationCtx       = "query_investigation_context"
-)
+const investigationContextMaxReceipts = 50
 
 // AgentContextRetrieval records the exact query and receipt references returned
 // by the Data Operator. The signed query receipt retains the full response.
@@ -35,25 +32,6 @@ type AgentContextRetrieval struct {
 type AgentContextReceiptRef struct {
 	ReceiptID string `json:"receipt_id"`
 	Digest    string `json:"sha256"`
-}
-
-type agentInvestigationContextResult struct {
-	Success         bool                      `json:"success"`
-	DataType        string                    `json:"data_type"`
-	InvestigationID string                    `json:"investigation_id"`
-	OperatorID      string                    `json:"operator_id"`
-	Authority       string                    `json:"authority"`
-	CaseTitle       string                    `json:"case_title,omitempty"`
-	CaseDescription string                    `json:"case_description,omitempty"`
-	Events          []agentInvestigationEvent `json:"events,omitempty"`
-}
-
-type agentInvestigationEvent struct {
-	ReceiptID     string `json:"receipt_id"`
-	ReceiptDigest string `json:"receipt_digest"`
-	EventType     string `json:"event_type"`
-	Actor         string `json:"actor"`
-	Summary       string `json:"summary"`
 }
 
 func (e *CampaignAgentExecutor) investigationID(req AssignmentExecutionRequest) (string, error) {
@@ -129,44 +107,23 @@ func decodeInvestigationReceipts(trace *AgentTrace, member AgentTraceRosterMembe
 	return result, refs, nil
 }
 
-func investigationReceiptContext(dataType, investigationID string, result mcp.OperatorEventReceiptListResult, refs []AgentContextReceiptRef) agentInvestigationContextResult {
-	answer := agentInvestigationContextResult{Success: true, DataType: dataType, InvestigationID: investigationID, OperatorID: result.OperatorID, Authority: result.Authority, Events: []agentInvestigationEvent{}}
-	for i, row := range result.Receipts {
-		answer.Events = append(answer.Events, agentInvestigationEvent{
-			ReceiptID: refs[i].ReceiptID, ReceiptDigest: refs[i].Digest,
-			EventType: row.GetActionType(), Actor: investigationOperatorActor,
-			Summary: truncateToolText(row.GetResultSummary()),
-		})
-	}
-	return answer
-}
-
 // verifyContextRetrieval binds the model-visible view and references to the
 // signed query answer, so a resealed trace cannot invent retrieved evidence.
 func verifyContextRetrieval(trace *AgentTrace, call AgentToolCall) error {
 	if call.Retrieval == nil {
-		if call.ToolName == agentToolInvestigationCtx || call.ToolName == constants.MCPToolEventReceiptList {
+		if call.ToolName == constants.MCPToolEventReceiptList {
 			// A completed query cannot suppress its evidence by changing the
 			// unsigned Success flag. Denied and failed calls have no retrieval.
 			if call.Receipt != nil && call.Receipt.GetStatus() == operatorv1.ExecutionStatus_EXECUTION_STATUS_COMPLETED {
 				return constants.ErrEvaluationEvidenceTraceMismatch
 			}
-			if !call.Success {
-				return nil
-			}
-			var args struct {
-				DataType string `json:"data_type"`
-			}
-			if err := json.Unmarshal([]byte(call.ArgumentsJSON), &args); err != nil {
-				return err
-			}
-			if args.DataType != investigationDataStatus {
+			if call.Success {
 				return constants.ErrEvaluationEvidenceTraceMismatch
 			}
 		}
 		return nil
 	}
-	if (call.ToolName != agentToolInvestigationCtx && call.ToolName != constants.MCPToolEventReceiptList) || !call.Success || call.ActionType != string(constants.ActionTypeMcpCall) {
+	if call.ToolName != constants.MCPToolEventReceiptList || !call.Success || call.ActionType != string(constants.ActionTypeMcpCall) {
 		return constants.ErrEvaluationEvidenceTraceMismatch
 	}
 	member, err := trace.TargetMember(call)
@@ -185,52 +142,22 @@ func verifyContextRetrieval(trace *AgentTrace, call AgentToolCall) error {
 			return constants.ErrEvaluationEvidenceTraceMismatch
 		}
 	}
-	if call.ToolName == constants.MCPToolEventReceiptList {
-		var req mcp.EventReceiptListRequest
-		if err := json.Unmarshal([]byte(call.ArgumentsJSON), &req); err != nil {
-			return err
-		}
-		if req.Limit <= 0 {
-			req.Limit = agentToolDefaultHistoryLimit
-		}
-		if req.InvestigationID == "" {
-			req.InvestigationID = trace.InvestigationID
-		}
-		// Mirrors injectEventReceiptListDefaults: the context query always excludes event receipt queries.
-		req.ExcludeEventReceiptReads = true
-		if call.Retrieval.Query != req {
-			return constants.ErrEvaluationEvidenceTraceMismatch
-		}
-		want, err := canonicalToolJSON(result)
-		if err != nil {
-			return err
-		}
-		if call.ResultJSON != want {
-			return constants.ErrEvaluationEvidenceTraceMismatch
-		}
-		return nil
-	}
-	var args struct {
-		DataType string `json:"data_type"`
-		Limit    int    `json:"limit"`
-	}
-	if err := json.Unmarshal([]byte(call.ArgumentsJSON), &args); err != nil {
+	var req mcp.EventReceiptListRequest
+	if err := json.Unmarshal([]byte(call.ArgumentsJSON), &req); err != nil {
 		return err
 	}
-	if args.DataType != investigationDataHistoryTrail && args.DataType != investigationDataOperatorActions {
+	if req.Limit <= 0 {
+		req.Limit = agentToolDefaultHistoryLimit
+	}
+	if req.InvestigationID == "" {
+		req.InvestigationID = trace.InvestigationID
+	}
+	// Mirrors SetEventReceiptListDefaults: the context query always excludes event receipt queries.
+	req.ExcludeEventReceiptReads = true
+	if call.Retrieval.Query != req {
 		return constants.ErrEvaluationEvidenceTraceMismatch
 	}
-	limit := args.Limit
-	if limit < 1 {
-		limit = agentToolDefaultHistoryLimit
-	}
-	if limit > investigationContextMaxReceipts {
-		limit = investigationContextMaxReceipts
-	}
-	if call.Retrieval.Query != (mcp.EventReceiptListRequest{InvestigationID: trace.InvestigationID, Limit: limit, ExcludeEventReceiptReads: true}) {
-		return constants.ErrEvaluationEvidenceTraceMismatch
-	}
-	want, err := canonicalToolJSON(investigationReceiptContext(args.DataType, trace.InvestigationID, result, refs))
+	want, err := canonicalToolJSON(result)
 	if err != nil {
 		return err
 	}

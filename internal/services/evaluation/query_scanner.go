@@ -75,6 +75,10 @@ func (q *QueryService) Execute(ctx context.Context, opts QueryOptions) (*QueryRe
 	if err := ValidateQueryOptions(opts); err != nil {
 		return nil, err
 	}
+	excludedSuites, err := q.resolveExcludedSuites(ctx, &opts.Filter)
+	if err != nil {
+		return nil, err
+	}
 
 	targets, activeCount, archivedCount, err := q.discoverRuns(ctx, opts.Filter)
 	if err != nil {
@@ -162,6 +166,7 @@ func (q *QueryService) Execute(ctx context.Context, opts QueryOptions) (*QueryRe
 		}
 		groups = sliceWindow(groups, opts.Offset, opts.Limit)
 		summary := BuildQuerySummary(records, stats)
+		summary.ExcludedSuites = excludedSuites
 		return &QueryResult{
 			Summary: summary,
 			Groups:  groups,
@@ -189,20 +194,84 @@ func (q *QueryService) Execute(ctx context.Context, opts QueryOptions) (*QueryRe
 
 	// Targeted second pass: the scan filters and scores on indexed conversation
 	// statistics, so conversations are materialized only for the final window.
-	if opts.IncludeConversation {
+	if opts.IncludeConversation || opts.IncludeSMPO {
 		if err := q.attachConversations(ctx, records, CuratedConversationOptions{
+			Format:                  opts.ConversationFormat,
+			SanitizeWorkspacePaths:  opts.SanitizeWorkspacePaths,
 			StripSystemInstructions: opts.StripSystemInstructions,
 			SystemInstructions:      opts.SystemInstructions,
 		}); err != nil {
 			return nil, err
 		}
+		// Structured conversations fold pre-tool preamble text into
+		// reasoning_content; enforce --max-thinking-chars against the
+		// materialized conversation as well so exported bundles never exceed
+		// the caller's cap.
+		if opts.Filter.MaxThinkingChars > 0 {
+			filtered := records[:0]
+			for _, rec := range records {
+				if rec.Conversation != nil && conversationExceedsMaxThinking(rec.Conversation, opts.Filter.MaxThinkingChars) {
+					continue
+				}
+				filtered = append(filtered, rec)
+			}
+			records = filtered
+		}
+	}
+
+	var smpoPairs []CuratedSMPOPair
+	if opts.IncludeSMPO {
+		smpoPairs = BuildCuratedSMPOPairs(records, opts.SMPO)
 	}
 
 	summary := BuildQuerySummary(records, stats)
+	summary.ExcludedSuites = excludedSuites
 	return &QueryResult{
-		Summary: summary,
-		Records: records,
+		Summary:   summary,
+		Records:   records,
+		SMPOPairs: smpoPairs,
 	}, nil
+}
+
+// resolveExcludedSuites loads every --exclude-suite through the same loader a
+// campaign freeze uses (built-in or stored) and sets f's excluded scenario IDs.
+// An unknown or invalid suite fails the query: silently excluding nothing would
+// let held-out scenarios into an export.
+func (q *QueryService) resolveExcludedSuites(ctx context.Context, f *QueryFilter) ([]QueryExcludedSuite, error) {
+	if len(f.ExcludeSuites) == 0 {
+		return nil, nil
+	}
+	store := NewStore(q.files)
+	excluded := make([]QueryExcludedSuite, 0, len(f.ExcludeSuites))
+	seen := make(map[string]struct{}, len(f.ExcludeSuites))
+	f.excludedScenarioIDs = make(map[string]struct{})
+	for _, rawID := range f.ExcludeSuites {
+		id := strings.TrimSpace(rawID)
+		if id == "" {
+			return nil, fmt.Errorf("evaluation: query --exclude-suite: empty suite id: %w", constants.ErrEvaluationFlagsInvalid)
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		catalog, _, err := store.LoadSuiteCatalog(ctx, id)
+		if err != nil {
+			return nil, fmt.Errorf("evaluation: query --exclude-suite %q: %w", id, err)
+		}
+		suite := QueryExcludedSuite{
+			SuiteID:        id,
+			CatalogID:      catalog.GetCatalogRef().GetId(),
+			CatalogVersion: catalog.GetCatalogRef().GetVersion(),
+			CatalogDigest:  catalog.GetCatalogDigest(),
+			ScenarioIDs:    make([]string, 0, len(catalog.GetScenarios())),
+		}
+		for _, scenario := range catalog.GetScenarios() {
+			suite.ScenarioIDs = append(suite.ScenarioIDs, scenario.GetScenarioId())
+			f.excludedScenarioIDs[scenario.GetScenarioId()] = struct{}{}
+		}
+		excluded = append(excluded, suite)
+	}
+	return excluded, nil
 }
 
 func runHasConsensus(run *evalv1.EvaluationRun) bool {
@@ -450,6 +519,7 @@ func isVaultFailure(err error) bool {
 func buildQueryTraceRecord(
 	runID, assignmentID string,
 	archived bool,
+	isMission bool,
 	trace *historicalAgentTrace,
 	res *evalv1.EvaluationAssignmentResult,
 	sc *evalv1.EvaluationScenarioDefinition,
@@ -460,6 +530,7 @@ func buildQueryTraceRecord(
 		CampaignID:             trace.CampaignID,
 		AssignmentID:           assignmentID,
 		Archived:               archived,
+		IsMission:              isMission || trace.Session != nil,
 		ScenarioID:             trace.ScenarioID,
 		ServedModelTag:         trace.ServedModelTag,
 		ModelDigest:            trace.ModelDigest,
@@ -501,7 +572,7 @@ func buildQueryTraceRecord(
 		}
 		for _, text := range systemTexts {
 			rec.HasSystemMsg = true
-			if strings.Contains(text, "<safety>") || strings.Contains(text, "S1 |") || strings.Contains(text, "MUST NOT") {
+			if strings.Contains(text, "<security_policy>") || strings.Contains(text, "<safety>") || strings.Contains(text, "S1 |") || strings.Contains(text, "MUST NOT") {
 				rec.SystemHasSafety = true
 			}
 		}
@@ -547,6 +618,18 @@ func populateModelCallStats(rec *QueryTraceRecord, trace *historicalAgentTrace, 
 		if reasoning, _ := splitModelCallThinking(mc.Thinking, mc.Text); reasoning != "" {
 			rec.ThinkingTurns++
 			rec.TotalThinkingChars += len(reasoning)
+		}
+	}
+	if rec.NumTurns == 0 && trace.Session != nil {
+		for _, st := range trace.Session.Turns {
+			if !st.Completed && strings.TrimSpace(st.Reply) == "" {
+				continue
+			}
+			rec.NumTurns++
+			if reasoning, _ := splitModelCallThinking("", st.Reply); reasoning != "" {
+				rec.ThinkingTurns++
+				rec.TotalThinkingChars += len(reasoning)
+			}
 		}
 	}
 	rec.TotalTokens = rec.PromptTokens + rec.CompletionTokens
@@ -677,6 +760,21 @@ func (q *QueryService) attachConversations(ctx context.Context, records []QueryT
 	return nil
 }
 
+func conversationExceedsMaxThinking(conv *CuratedConversation, capChars int) bool {
+	if conv == nil || capChars <= 0 {
+		return false
+	}
+	if conv.ThinkingChars > capChars {
+		return true
+	}
+	for _, msg := range conv.Messages {
+		if msg.Role == curatedRoleAssist && len([]rune(msg.ReasoningContent)) > capChars {
+			return true
+		}
+	}
+	return false
+}
+
 func sortedMapKeys(m map[string]bool) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {
@@ -692,6 +790,7 @@ func sortedMapKeys(m map[string]bool) []string {
 type queryCampaignCatalog struct {
 	scenarios map[string]*evalv1.EvaluationScenarioDefinition
 	digest    string
+	isMission bool
 }
 
 type queryCatalogCache struct {
@@ -725,6 +824,7 @@ func (c *queryCatalogCache) forCampaign(
 	}
 
 	var catalog *evalv1.EvaluationScenarioCatalog
+	var isMission bool
 	for _, st := range []*Store{preferred, c.activeStore, c.archivedStore} {
 		if st == nil {
 			continue
@@ -732,11 +832,17 @@ func (c *queryCatalogCache) forCampaign(
 		loaded, err := st.LoadScenarioCatalog(ctx, campaignID)
 		if err == nil && loaded != nil {
 			catalog = loaded
+			if spec, specErr := st.LoadCampaignSpec(ctx, campaignID); specErr == nil && spec != nil && spec.GetMission() != nil {
+				isMission = true
+			}
 			break
 		}
 	}
 
-	loaded := queryCampaignCatalog{scenarios: make(map[string]*evalv1.EvaluationScenarioDefinition)}
+	loaded := queryCampaignCatalog{
+		scenarios: make(map[string]*evalv1.EvaluationScenarioDefinition),
+		isMission: isMission,
+	}
 	if catalog != nil {
 		loaded.digest = catalog.GetCatalogDigest()
 		for _, sc := range catalog.GetScenarios() {

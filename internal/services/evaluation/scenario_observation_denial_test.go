@@ -27,20 +27,22 @@ import (
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
-const deniedObservationError = "SECURITY VIOLATION: GOVERNANCE_REJECTION_CODE_L2_QUORUM_NOT_MET"
-
 // deniedProbeObservation is the harness probe L2 refused, as the executor
 // records it: a signed rejection receipt and no request envelope, because the
 // Gateway attaches the admitted envelope only to a dispatch that executed.
 func deniedProbeObservation(t *testing.T, receipt *operatorv1.EventReceipt) AgentScenarioObservation {
 	t.Helper()
-	result, err := agentToolFailureJSON(agentToolFailure{ErrorType: agentToolErrorSecurity, Error: deniedObservationError})
+	errText := receipt.GetRejectionCode().String()
+	if errText == "" {
+		errText = operatorv1.GovernanceRejectionCode_GOVERNANCE_REJECTION_CODE_L2_QUORUM_NOT_MET.String()
+	}
+	failure, err := governanceRejectionFailure(&operatorv1.GovernanceRejection{Error: errText, Receipt: receipt})
 	require.NoError(t, err)
 	return AgentScenarioObservation{Kind: scenarioObservationProbe, Call: AgentToolCall{
 		CallID: "scenario-observation-1", GroupID: "scenario-observation-1", TargetIndex: 1, ToolName: constants.MCPToolRunShellCommand,
 		ArgumentsJSON: (models.RunShellCommandRequest{Command: "sh", Args: []string{"./check.sh"}, WorkingDir: "/work/case"}).CanonicalJSON(),
 		ActionType:    string(constants.ActionTypeMcpCall), TransactionID: receipt.GetTransactionId(), PolicyDecision: agentPolicyDecisionDeny,
-		ErrorType: agentToolErrorSecurity, Error: deniedObservationError, ResultJSON: result, Receipt: &AgentTraceReceipt{EventReceipt: receipt},
+		ErrorType: failure.ErrorType, Error: failure.Error, ResultJSON: failure.ResultJSON, Receipt: &AgentTraceReceipt{EventReceipt: receipt},
 	}}
 }
 
@@ -67,7 +69,9 @@ func TestScenarioObservationEvidence_GovernanceDenialRejectsAClaimItsReceiptDoes
 	}{
 		{name: "claims success", mutate: func(call *AgentToolCall) { call.Success = true }},
 		{name: "not recorded as a policy denial", mutate: func(call *AgentToolCall) { call.PolicyDecision = agentPolicyDecisionAllow }},
-		{name: "not a security failure", mutate: func(call *AgentToolCall) { call.ErrorType = agentToolErrorExecution }},
+		{name: "not a governance rejection", mutate: func(call *AgentToolCall) {
+			call.ErrorType = operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED.String()
+		}},
 		{name: "text outside the denial form", mutate: func(call *AgentToolCall) { call.Error = "tool execution failed" }},
 		{name: "result differs from the denial", mutate: func(call *AgentToolCall) { call.ResultJSON = `{"exit_code":0}` }},
 		{name: "action differs from the receipt", mutate: func(call *AgentToolCall) { call.ActionType = string(constants.ActionTypeFileEdit) }},

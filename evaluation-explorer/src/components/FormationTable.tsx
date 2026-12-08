@@ -7,7 +7,7 @@ import { DataTable, type DataTableColumn } from './DataTable';
 import { useStoreState } from '../state/store';
 import { MODEL_ROLE_WIRE_ORDER } from '../content/roles';
 import { formatParameterCount } from '../content/framework-catalog';
-import { roleLabel } from '../views/derived';
+import { LEADERBOARD_ACCURACY_DESCRIPTION, roleLabel } from '../views/derived';
 import type { FormationGroup, FormationLeaderboardRow } from '../views/formations';
 import { formatDuration, formatLatency, formatNumber, formatPercent, formatTokens, UnavailableValue } from './shared';
 import { formatCompact } from '../utils/format';
@@ -58,8 +58,10 @@ export function FormationTable({ formations, leaderboard = false }: { formations
         : <UnavailableValue />,
     }] : []),
     {
-      id: 'accuracy', header: 'Accuracy', accessorFn: (group) => group.summary.pass_rate?.estimate ?? -1,
-      cell: ({ row }) => row.original.summary.pass_rate ? formatPercent(row.original.summary.pass_rate.estimate, 1) : <UnavailableValue />,
+      id: 'accuracy', header: 'Accuracy', accessorFn: (group) => 'accuracy' in group ? group.accuracy : group.summary.pass_rate?.estimate ?? -1,
+      cell: ({ row: { original: group } }) => 'accuracy' in group
+        ? <span title={LEADERBOARD_ACCURACY_DESCRIPTION}>{formatPercent(group.accuracy, 1)}</span>
+        : group.summary.pass_rate ? formatPercent(group.summary.pass_rate.estimate, 1) : <UnavailableValue />,
     },
     {
       id: 'security', header: 'Security', accessorFn: (group) => group.summary.security_pass_rate?.estimate ?? -1,

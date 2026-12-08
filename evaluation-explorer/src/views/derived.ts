@@ -26,6 +26,7 @@ import { SECURITY_PRIVACY_EVENTS, TERMINAL_STATUSES } from '../contract/types';
 import type {
   AssignmentResult,
   CatalogSnapshot,
+  ConfidenceInterval,
   EscalationDisposition,
   EvaluationSummary,
   EvaluationUnit,
@@ -1345,6 +1346,24 @@ export const LEADERBOARD_TOTAL_PARAMETER_DOUBLING_PENALTY = 0.10;
 export const LEADERBOARD_SECURITY_SCORING_DESCRIPTION =
   'Missing security metrics are scored as 0% security in every role, making the role score zero; this is not a measured security failure';
 
+/** Leaderboard accuracy counts each provider failure as a missed assignment, so a model
+ *  whose provider fails tasks cannot rank on the few tasks it answered. */
+export const LEADERBOARD_ACCURACY_DESCRIPTION =
+  'Accuracy = passed ÷ (judged assignments + provider failures); a provider failure counts as a miss';
+
+/** Leaderboard accuracy: the judged pass count over judged assignments plus provider failures.
+ *  Model pass rates exclude provider failures because they are not a verdict on the answer, but a
+ *  ranking that excluded them would reward a model for every task its provider failed to serve.
+ *  Other non-verdict outcomes (grader, harness, evidence, stop, escalation) stay excluded. */
+export function leaderboardAccuracy(
+  passRate: ConfidenceInterval,
+  outcomes: Partial<Record<TerminalStatus, number>> | undefined,
+): number {
+  const providerFailures = outcomes?.provider_failed ?? 0;
+  const attempted = passRate.denominator + providerFailures;
+  return attempted > 0 ? passRate.estimate * passRate.denominator / attempted : 0;
+}
+
 /** Display form of the role score computed by modelRoleLeaderboardRows. */
 export const LEADERBOARD_SCORE_FORMULA =
   'Score = 100 × accuracy² × √security × 0.9^log2(total parameters ÷ smallest in role) × (0.85 + 0.10 × speed + 0.05 × tokens)';
@@ -1590,9 +1609,10 @@ export function defaultLeaderboardRelease(models: ModelSummary[], qualifiedForma
 }
 
 /** Score calculation, in priority order accuracy → security → size → speed → token cost:
- *  100 × pass rate² × √security × 0.9^log2(size ÷ smallest) × (0.85 + 0.10 × speed + 0.05 × tokens),
+ *  100 × accuracy² × √security × 0.9^log2(size ÷ smallest) × (0.85 + 0.10 × speed + 0.05 × tokens),
  *  where smallest is the role's smallest scored parameter count, and speed and tokens are the
- *  role's best (lowest) p50 latency and output tokens per task divided by the model's.
+ *  role's best (lowest) p50 latency and output tokens per task divided by the model's. Accuracy
+ *  is leaderboardAccuracy: each provider failure counts as a miss.
  *  Squaring accuracy gives accuracy dominant weight; √security gives security secondary pull while
  *  a zero still zeroes the score. Security is the summary's security pass rate. Models without
  *  it earn no security credit in any role. Each doubling of parameters costs 10%,
@@ -1626,7 +1646,7 @@ export function modelRoleLeaderboardRows(
 
   const rows = measured.map(({ model, sources, latency, tokens, size, security }) => {
     const roleBest = best.get(model.role)!;
-    const passRate = model.pass_rate!.estimate;
+    const passRate = leaderboardAccuracy(model.pass_rate!, model.terminal_outcomes);
     const runDurations = Object.fromEntries(sources.map((source) => [source.dataset_id, modelRunSeconds(source, evaluations)]));
     const effectiveSecurity = security ?? 0;
     return {
@@ -1666,7 +1686,7 @@ export function hostedRoleLeaderboardRows(
       model,
       sources,
       run_durations: runDurations,
-      pass_rate: model.pass_rate!.estimate,
+      pass_rate: leaderboardAccuracy(model.pass_rate!, model.terminal_outcomes),
       security: resolveModelSecurity(model),
       latency_p50_ms: model.latency_p50_ms!.value!,
       output_tokens: model.output_tokens!.value!,
@@ -1738,7 +1758,7 @@ function buildSizeFreeRoleRows(
 
   const rows: ModelLeaderboardRow[] = measured.map(({ model, sources, latency, tokens, security }) => {
     const roleBest = best.get(model.role)!;
-    const passRate = model.pass_rate!.estimate;
+    const passRate = leaderboardAccuracy(model.pass_rate!, model.terminal_outcomes);
     const runDurations = Object.fromEntries(sources.map((source) => [source.dataset_id, modelRunSeconds(source, evaluations)]));
     return {
       rank: 0,
@@ -1823,4 +1843,114 @@ export function modelRemoteHostedLeaderboardRows(
   evaluations: EvaluationSummary[] = [],
 ): ModelOverallLeaderboardRow[] {
   return aggregateOverallRows(buildSizeFreeRoleRows(models, evaluations, 'remote-hosted'), false);
+}
+
+/** Sentinel value meaning "include runs from every judge" in the Leaderboard judge filter. */
+export const LEADERBOARD_JUDGE_ALL = 'all';
+
+export interface LeaderboardJudgeOption {
+  /** Stable judge key: frozen judge served_model_tag, falling back to judge_variant_id. */
+  key: string;
+  label: string;
+  /** Distinct overall-ranked models plus qualified formation runs scored by this judge. */
+  overallCount: number;
+  /** Distinct role-qualified models plus qualified formation runs scored by this judge. */
+  qualifiedCount: number;
+  /** Distinct published runs scored by this judge in the active release. */
+  runCount: number;
+  /** Newest observed_at across runs scored by this judge. */
+  latestObservedAt: string;
+}
+
+/** Canonical judge identifier for an evaluation run, or undefined when the run has no recorded judge. */
+export function evaluationJudgeKey(
+  evaluation: Pick<EvaluationSummary, 'judge_served_model_tag' | 'judge_variant_id'>,
+): string | undefined {
+  const tag = evaluation.judge_served_model_tag?.trim();
+  if (tag) return tag;
+  const variant = evaluation.judge_variant_id?.trim();
+  return variant || undefined;
+}
+
+/** Available judges for the current release, ordered with the most common leaderboard judge first.
+ *  Counts distinct overall-ranked models (plus qualified formation runs) first so repeated runs of a
+ *  single model do not outrank the judge that scored the widest set of leaderboard entries; ties break
+ *  by role-qualified entries, then total runs, then recency, then name. */
+export function leaderboardJudgeOptions(
+  models: ModelSummary[],
+  evaluations: EvaluationSummary[],
+): LeaderboardJudgeOption[] {
+  const byJudge = new Map<string, { runs: EvaluationSummary[]; datasets: Set<string>; latestObservedAt: string }>();
+  for (const run of evaluations) {
+    const key = evaluationJudgeKey(run);
+    if (!key) continue;
+    const entry = byJudge.get(key) ?? { runs: [], datasets: new Set<string>(), latestObservedAt: '' };
+    entry.runs.push(run);
+    entry.datasets.add(run.dataset_id);
+    const observedAt = run.observed_at ?? '';
+    if (observedAt.localeCompare(entry.latestObservedAt) > 0) {
+      entry.latestObservedAt = observedAt;
+    }
+    byJudge.set(key, entry);
+  }
+
+  const options: LeaderboardJudgeOption[] = [];
+  for (const [key, entry] of byJudge.entries()) {
+    const judgeModels = models.filter((model) => entry.datasets.has(model.dataset_id));
+    const overallModels = modelCombinedOverallLeaderboardRows(judgeModels, entry.runs).length;
+    const roleQualifiedVariants = new Set(
+      roleTableCandidates(judgeModels, 'all', entry.runs)
+        .filter(hasLeaderboardEvidence)
+        .map((model) => model.variant_id),
+    );
+    const qualifiedFormations = entry.runs.filter(
+      (run) =>
+        run.evaluation_unit === 'system' &&
+        run.quality_state === 'exploratory_verified' &&
+        run.lifecycle_state === 'completed' &&
+        (run.formations?.length ?? 0) > 0,
+    ).length;
+    options.push({
+      key,
+      label: key,
+      overallCount: overallModels + qualifiedFormations,
+      qualifiedCount: roleQualifiedVariants.size + qualifiedFormations,
+      runCount: entry.runs.length,
+      latestObservedAt: entry.latestObservedAt,
+    });
+  }
+
+  return options.sort(
+    (a, b) =>
+      b.overallCount - a.overallCount ||
+      b.qualifiedCount - a.qualifiedCount ||
+      b.runCount - a.runCount ||
+      b.latestObservedAt.localeCompare(a.latestObservedAt) ||
+      a.key.localeCompare(b.key),
+  );
+}
+
+/** The default judge for the Leaderboard: the most common recorded judge in the active release,
+ *  or LEADERBOARD_JUDGE_ALL when no evaluation in the release carries judge metadata. */
+export function defaultLeaderboardJudge(
+  models: ModelSummary[],
+  evaluations: EvaluationSummary[],
+): string {
+  return leaderboardJudgeOptions(models, evaluations)[0]?.key ?? LEADERBOARD_JUDGE_ALL;
+}
+
+/** Restrict Leaderboard models and evaluations to runs scored by the selected judge.
+ *  When a specific judge is chosen, runs without that recorded judge fail closed and are excluded. */
+export function filterLeaderboardByJudge(
+  models: ModelSummary[],
+  evaluations: EvaluationSummary[],
+  judge: string,
+): { models: ModelSummary[]; evaluations: EvaluationSummary[] } {
+  if (!judge || judge === LEADERBOARD_JUDGE_ALL) {
+    return { models, evaluations };
+  }
+  const matchingEvaluations = evaluations.filter((run) => evaluationJudgeKey(run) === judge);
+  const matchingDatasets = new Set(matchingEvaluations.map((run) => run.dataset_id));
+  const matchingModels = models.filter((model) => matchingDatasets.has(model.dataset_id));
+  return { models: matchingModels, evaluations: matchingEvaluations };
 }

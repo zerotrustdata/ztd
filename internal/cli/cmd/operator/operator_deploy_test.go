@@ -38,7 +38,7 @@ import (
 
 // testWorkerFingerprints are the CSR fingerprints every mock worker records.
 // A pending request the deploy approves must carry the same ones.
-var testWorkerFingerprints = models.PlatformEnrollmentCSRFingerprints{Operator: "worker-operator-fp", CLI: "worker-cli-fp"}
+var testWorkerFingerprints = models.PlatformEnrollmentCSRFingerprints{Operator: "worker-operator-fp", AuditorKey: "worker-auditor-fp"}
 
 // testTrustBundle is the Gateway CA path --approve requires. It is forwarded
 // to the worker verbatim and never read by the deploying CLI.
@@ -409,7 +409,7 @@ func TestOperatorDeployDoesNotCallASubscriptionOnAStoppedOperatorReady(t *testin
 func TestOperatorDeployRefusesARequestThatDoesNotCarryTheWorkersKeys(t *testing.T) {
 	remoteDir := deployTestRoot(t)
 	listBody, err := json.Marshal(models.PlatformEnrollmentPendingResponse{
-		Requests: []models.PlatformEnrollmentPendingRequest{{RequestID: "req-1", Fingerprints: models.PlatformEnrollmentCSRFingerprints{Operator: "intruder-operator-fp", CLI: "intruder-cli-fp"}}},
+		Requests: []models.PlatformEnrollmentPendingRequest{{RequestID: "req-1", Fingerprints: models.PlatformEnrollmentCSRFingerprints{Operator: "intruder-operator-fp", AuditorKey: "intruder-auditor-fp"}}},
 	})
 	require.NoError(t, err)
 	client := &cmdtest.MockAPIClient{GetResp: listBody}

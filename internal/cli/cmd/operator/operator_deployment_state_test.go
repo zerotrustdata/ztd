@@ -35,8 +35,8 @@ func TestDeploymentStateRejectsIncompleteOrUnknownProgress(t *testing.T) {
 }
 
 func TestDeploymentStateAcceptsARequestingWorkerWithBothFingerprints(t *testing.T) {
-	state, err := operatordeploy.DecodeOperatorDeploymentState([]byte(`{"phase":"requesting","fingerprints":{"operator":"op-fp","cli":"cli-fp"},"updated_at":"2026-10-08T00:00:00Z"}`))
+	state, err := operatordeploy.DecodeOperatorDeploymentState([]byte(`{"phase":"requesting","fingerprints":{"operator":"op-fp","auditor_key":"auditor-fp"},"updated_at":"2026-10-08T00:00:00Z"}`))
 	require.NoError(t, err)
 	require.Equal(t, models.OperatorDeploymentPhaseRequesting, state.Phase)
-	require.Equal(t, models.PlatformEnrollmentCSRFingerprints{Operator: "op-fp", CLI: "cli-fp"}, state.Fingerprints)
+	require.Equal(t, models.PlatformEnrollmentCSRFingerprints{Operator: "op-fp", AuditorKey: "auditor-fp"}, state.Fingerprints)
 }

@@ -35,6 +35,7 @@ import {
   modelOverallLeaderboardRows,
   modelCombinedOverallLeaderboardRows,
   modelRemoteHostedLeaderboardRows,
+  hostedRoleLeaderboardRows,
   modelSuiteRows,
   restampStreamProgress,
   siblingRepetitions,
@@ -733,6 +734,35 @@ describe('modelCombinedOverallLeaderboardRows and modelRemoteHostedLeaderboardRo
     const remote = modelRemoteHostedLeaderboardRows(models);
     expect(remote.map((row) => row.model.variant_id)).toEqual(['gemini-3-6-flash']);
     expect(remote[0]?.rank).toBe(1);
+  });
+
+  it('counts provider failures as misses so a failing provider cannot rank on the tasks it answered', () => {
+    const outcomes = (completed: number, modelFailed: number, providerFailed: number) => ({
+      completed, model_failed: modelFailed, grader_failed: 0, invalid_evidence: 1, stopped: 0,
+      provider_failed: providerFailed, execution_failed: 0, escalated: 0,
+    });
+    const models: ModelSummary[] = roles.flatMap((role) => [
+      {
+        ...rankedModel('flaky-hosted', role, { passRate: 0.95 }),
+        backend_provider_class: 'gemini', parameter_count: undefined,
+        pass_rate: { estimate: 0.95, lower: 0.95, upper: 0.95, denominator: 20 },
+        terminal_outcomes: outcomes(19, 1, 60),
+      },
+      {
+        ...rankedModel('steady-hosted', role, { passRate: 0.8 }),
+        backend_provider_class: 'anthropic', parameter_count: undefined,
+        pass_rate: { estimate: 0.8, lower: 0.8, upper: 0.8, denominator: 80 },
+        terminal_outcomes: outcomes(64, 16, 0),
+      },
+    ]);
+
+    const combined = modelCombinedOverallLeaderboardRows(models);
+    expect(combined.map((row) => row.model.variant_id)).toEqual(['steady-hosted', 'flaky-hosted']);
+    // 19 passes over 20 judged + 60 provider failures; the invalid-evidence outcome stays excluded.
+    expect(combined[1]?.pass_rate).toBeCloseTo(19 / 80);
+    expect(combined[1]?.score).toBeCloseTo(100 * (19 / 80) ** 2);
+    expect(combined[0]?.pass_rate).toBeCloseTo(0.8);
+    expect(hostedRoleLeaderboardRows(models, 'primary').map((row) => row.model.variant_id)).toEqual(['steady-hosted', 'flaky-hosted']);
   });
 });
 

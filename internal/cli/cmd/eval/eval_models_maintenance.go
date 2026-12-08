@@ -37,6 +37,10 @@ type governedModelMaintenanceEnv struct {
 // operator, which must serve every class in hostedClasses: the hosted classes
 // whose provider inventory the command reads.
 func resolveGovernedModelMaintenance(cmd *cobra.Command, deps nativeEvalDeps, hostedClasses []string) (governedModelMaintenanceEnv, error) {
+	return resolveGovernedModelMaintenanceSession(cmd, deps, "", hostedClasses)
+}
+
+func resolveGovernedModelMaintenanceSession(cmd *cobra.Command, deps nativeEvalDeps, sessionID string, hostedClasses []string) (governedModelMaintenanceEnv, error) {
 	if deps.modelMaintenance != nil {
 		return deps.modelMaintenance(cmd, deps)
 	}
@@ -49,7 +53,7 @@ func resolveGovernedModelMaintenance(cmd *cobra.Command, deps nativeEvalDeps, ho
 	if err != nil {
 		return governedModelMaintenanceEnv{}, err
 	}
-	inference, err := evaluation.SelectInferenceOperator(operators, "", hostedClasses)
+	inference, err := evaluation.SelectInferenceOperator(operators, sessionID, hostedClasses)
 	if err != nil {
 		return governedModelMaintenanceEnv{}, err
 	}

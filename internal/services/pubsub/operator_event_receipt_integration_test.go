@@ -33,6 +33,7 @@ import (
 
 func TestOperatorEventReceiptRoute_GovernedLocalLedgerScope(t *testing.T) {
 	svc, _, eventsStore, _ := newInferenceIntegrationFixture(t)
+	svc.config.OperatorCapabilities = constants.OperatorCapabilities{constants.OperatorCapabilityData}
 	ctx := context.Background()
 
 	scoredInvestigation := "investigation-persistent"
@@ -136,6 +137,7 @@ func TestOperatorEventReceiptRoute_GovernedLocalLedgerScope(t *testing.T) {
 // Gateway-local tools it does not host.
 func TestOperatorNativeToolRoute_OutboundExecutesRegistryLocally(t *testing.T) {
 	svc, _, _, _ := newInferenceIntegrationFixture(t)
+	svc.config.OperatorCapabilities = constants.OperatorCapabilities{constants.OperatorCapabilityData}
 	ctx := context.Background()
 	require.Nil(t, svc.GetMCPGateway(), "outbound Operators never bind the MCP gateway")
 	publicKey := svc.actuator.SigningKey.PublicKey()

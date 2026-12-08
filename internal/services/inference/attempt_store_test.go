@@ -132,6 +132,7 @@ func TestClassifyAttemptFailure_NeverCarriesErrorText(t *testing.T) {
 		fmt.Errorf("x: %w", constants.ErrInferenceProviderResponseInvalid):                   AttemptFailureResponseInvalid,
 		fmt.Errorf("x: %w", constants.ErrInferenceProviderStreamError):                       AttemptFailureStreamError,
 		fmt.Errorf("x: %w: model %q", constants.ErrInferenceModelLoadFailed, "secret-model"): AttemptFailureModelLoadFailed,
+		fmt.Errorf("x: %w", constants.ErrInferenceModelDigestMismatch):                       AttemptFailureModelDigestMismatch,
 		context.Canceled: AttemptFailureCanceled,
 		errors.New("provider echoed: SECRET-PROMPT-MATERIAL"): AttemptFailureInternal,
 	}

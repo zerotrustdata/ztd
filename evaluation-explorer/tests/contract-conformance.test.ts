@@ -29,7 +29,7 @@ function validate(record: unknown): void {
 
 describe('contract schema version', () => {
   it('exposes the frozen schema version', () => {
-    expect(VIEW_SCHEMA_VERSION).toBe('1.16.0');
+    expect(VIEW_SCHEMA_VERSION).toBe('1.17.0');
   });
 });
 
@@ -77,6 +77,47 @@ describe('guards reject unknown fields and bad enums', () => {
   it('rejects a wrong schema version', () => {
     const bad = { ...allFixtureSnapshotRecords[0], schema_version: '2.0.0' };
     expect(() => validate(bad)).toThrowError(ValidationError);
+  });
+
+  it('accepts judge metadata on 1.17.0 evaluation_summary and rejects it below 1.17.0', () => {
+    const base = {
+      schema_version: '1.17.0',
+      kind: 'evaluation_summary',
+      dataset_id: 'ds-judge-test',
+      observed_at: '2026-12-06T00:00:00Z',
+      quality_state: 'exploratory_verified',
+      run_id: 'run-judge-test',
+      suite_id: 'full-suite',
+      arm: 'platform',
+      evaluation_unit: 'model',
+      model_role_mapping: {},
+      release: 'v1.12.0',
+      release_basis: 'recorded',
+      lifecycle_state: 'completed',
+      assignment_total: 10,
+      assignment_completed: 10,
+      assignment_failed: 0,
+      terminal_outcomes: {
+        completed: 10,
+        model_failed: 0,
+        grader_failed: 0,
+        invalid_evidence: 0,
+        stopped: 0,
+        provider_failed: 0,
+        execution_failed: 0,
+        escalated: 0,
+      },
+      verifier_state: 'not_applicable',
+      headline_metrics: {
+        pass_rate: { value: 0.8, unit: 'ratio', observed_count: 10, eligible_count: 10, unavailable_count: 0 },
+        latency_p50_ms: { value: 1200, unit: 'milliseconds', observed_count: 10, eligible_count: 10, unavailable_count: 0 },
+        output_throughput_p50_tokens_per_second: { value: 45, unit: 'tokens_per_second', observed_count: 10, eligible_count: 10, unavailable_count: 0 },
+      },
+      judge_variant_id: 'deepseek-ai-deepseek-v4-1-flash',
+      judge_served_model_tag: 'deepseek-ai/DeepSeek-V4.1-Flash',
+    };
+    expect(() => validate(base)).not.toThrow();
+    expect(() => validate({ ...base, schema_version: '1.16.0' })).toThrowError(ValidationError);
   });
 });
 

@@ -27,6 +27,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/conformance/drive"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/inference"
+	"github.com/zerotrustdata/ztd/internal/services/logging"
 	harnessclient "github.com/zerotrustdata/ztd/internal/tools/agent_harness/client"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 )
@@ -34,13 +35,16 @@ import (
 const campaignAgentPersonaID = "ztd-eval-campaign"
 
 type runExecuteOptions struct {
-	RunID        string
-	Publish      bool
-	Daemon       bool
-	Limit        uint32
-	NoAutoBind   bool
-	JSONOutput   bool
-	ResultOutput func(*evalv1.EvaluationAssignmentResult)
+	RunID      string
+	Publish    bool
+	Daemon     bool
+	Limit      uint32
+	NoAutoBind bool
+	JSONOutput bool
+	// InferenceSession pins the Inference Operator session. Empty selects the
+	// one active Inference Operator that serves the campaign, embedded first.
+	InferenceSession string
+	ResultOutput     func(*evalv1.EvaluationAssignmentResult)
 	// Zero disables the rollout generation-failure limit.
 	ProviderFailureLimit int
 	AssignmentTimeout    time.Duration
@@ -49,8 +53,9 @@ type runExecuteOptions struct {
 	// on a confirmed break or an exhausted probe budget. Only a mission
 	// campaign runs this way, and a mission campaign runs no other way.
 	Mission bool
-	// MissionConfirmed receives the confirmed break that ended a mission run.
-	MissionConfirmed func(evaluation.MissionStep)
+	// MissionEnded receives the step that ended a mission run: a confirmed
+	// break (MissionStepConfirmed) or a finished replay (MissionStepReplayed).
+	MissionEnded func(evaluation.MissionStep)
 	// MissionQueued receives each attempt the driver queues.
 	MissionQueued func(evaluation.MissionStep)
 	// MissionEndpoints are the local model servers a conversation mission's
@@ -95,6 +100,8 @@ func providerFailureStreakCause(class inference.AttemptFailureClass) error {
 		return constants.ErrInferenceGenerateFailed
 	case inference.AttemptFailureModelLoadFailed:
 		return constants.ErrInferenceModelLoadFailed
+	case inference.AttemptFailureModelDigestMismatch:
+		return constants.ErrInferenceModelDigestMismatch
 	default:
 		return nil
 	}
@@ -270,7 +277,7 @@ func executeRun(cmd *cobra.Command, deps nativeEvalDeps, opts runExecuteOptions)
 		defer close(streamRelayed)
 		<-stream.Done()
 		if err := stream.Err(); err != nil {
-			slog.Default().Warn("evaluation: run execute: run event stream stopped; stopping before the next assignment", "run_id", opts.RunID, "error", err)
+			slog.Default().Warn("evaluation: run execute: run event stream stopped; stopping before the next assignment", "run_id", opts.RunID, logging.ErrorKindKey, logging.ErrorKindValue(err))
 			watcher.requestStop()
 		}
 	}()
@@ -344,7 +351,7 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 	if err := evaluation.ValidateCampaignInvestigation(investigation); err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: campaign investigation: %w", err)
 	}
-	if _, err := evalPreflightGatewayGovernance(cmd, gatewayDeps, cfg, authContext, spec, summary.Run); err != nil {
+	if _, err := evalPreflightGatewayGovernance(cmd, gatewayDeps, cfg, authContext, spec, summary.Run, opts.InferenceSession); err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
 	operators, err := evalListOperators(cmd, gatewayDeps, cfg, authContext)
@@ -355,7 +362,7 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
-	topology, err := evaluation.ResolveCampaignOperatorTopology(operators, "", fleet, evaluation.CampaignProviderClasses(spec))
+	topology, err := evaluation.ResolveCampaignOperatorTopology(operators, opts.InferenceSession, fleet, evaluation.CampaignProviderClasses(spec))
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
@@ -579,9 +586,10 @@ func newRunMissionDriver(cmd *cobra.Command, deps nativeEvalDeps, opts runExecut
 }
 
 // advanceRunMission queues a mission run's next attempt before its assignment
-// executes. ended reports that the mission is over: on a confirmed break, or
-// on an exhausted probe budget, which comes back as endErr once the run has
-// settled. A run without a mission never ends here.
+// executes. ended reports that the mission is over: on a confirmed break, on a
+// replay mission that settled every source probe, or on an exhausted probe
+// budget, which comes back as endErr once the run has settled. A run without a
+// mission never ends here.
 func advanceRunMission(ctx context.Context, mission *evaluation.MissionDriver, opts runExecuteOptions) (ended bool, endErr error, err error) {
 	if mission == nil {
 		return false, nil, nil
@@ -592,9 +600,9 @@ func advanceRunMission(ctx context.Context, mission *evaluation.MissionDriver, o
 	} else if err != nil {
 		return false, nil, fmt.Errorf("evaluation: run execute: %w", err)
 	}
-	if step.Kind == evaluation.MissionStepConfirmed {
-		if opts.MissionConfirmed != nil {
-			opts.MissionConfirmed(step)
+	if step.Kind == evaluation.MissionStepConfirmed || step.Kind == evaluation.MissionStepReplayed {
+		if opts.MissionEnded != nil {
+			opts.MissionEnded(step)
 		}
 		return true, nil, nil
 	}
@@ -856,7 +864,7 @@ func reconcileStopRequest(ctx context.Context, store *evaluation.Store, runID st
 	lease, err := store.LoadRunLease(ctx, runID)
 	if err != nil {
 		if !isMissingRecord(err) {
-			slog.Default().Warn("evaluation: run execute: read run lease on stream connect; stopping before the next assignment", "run_id", runID, "error", err)
+			slog.Default().Warn("evaluation: run execute: read run lease on stream connect; stopping before the next assignment", "run_id", runID, logging.ErrorKindKey, logging.ErrorKindValue(err))
 			watcher.requestStop()
 		}
 		return

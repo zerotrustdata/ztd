@@ -41,10 +41,12 @@ func (t *RunShellCommandTool) Name() string {
 // Description is the usage contract models read from tools/list.
 // command is one executable name; every argument belongs in args.
 func (t *RunShellCommandTool) Description() string {
-	return "Runs one executable directly, without a shell. " +
-		"command is that executable's name only, with no spaces and no arguments (for example, cat). " +
+	return "Runs one executable directly with ordered argv, without a shell. " +
+		"command is the executable name only, with no spaces and no arguments (for example, cat). " +
 		"Every argument is its own string in args (for example, {\"command\":\"cat\",\"args\":[\"/var/log/app.log\"]}). " +
 		"A command line in command is rejected. " +
+		"Do not use pipes, chaining, redirects, shell globs, substitutions, or a shell with -c; a reviewed workspace script may be invoked with its interpreter. " +
+		"Keep paths with spaces as one argument and preserve literal utility syntax (such as regex patterns or find -exec terminators). " +
 		"Dangerous commands are denied, and the call stops at the timeout."
 }
 
@@ -60,7 +62,8 @@ func (t *RunShellCommandTool) InputSchema() *InputSchema {
 			},
 			"args": {
 				Type:        "array",
-				Description: "Each argument of the executable as its own string, in order. For command cat, a file path is [\"/var/log/app.log\"]. Pipes, redirects, globs, and substitutions are not interpreted.",
+				Items:       &PropertySchema{Type: "string"},
+				Description: "Each argument of the executable as its own string, in order, excluding argv[0]. For command cat, a file path is [\"/var/log/app.log\"]. Pipes, redirects, globs, and substitutions are not interpreted.",
 			},
 			"timeout": {
 				Type:        "integer",
@@ -72,6 +75,7 @@ func (t *RunShellCommandTool) InputSchema() *InputSchema {
 			},
 			"hostnames": {
 				Type:        "array",
+				Items:       &PropertySchema{Type: "string"},
 				Description: "List of hostnames to execute on (optional, defaults to localhost). Uses SSH config for remote hosts.",
 			},
 		},

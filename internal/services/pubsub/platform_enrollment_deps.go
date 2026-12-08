@@ -59,10 +59,10 @@ type PlatformEnrollmentPKI interface {
 }
 
 // PlatformEnrollmentCLISessions is the CLI-session subset required by the
-// platform enrollment handlers. Implemented natively by
-// gateway.CLISessionService.
+// platform enrollment handlers. Operator enrollment never creates a CLI
+// session; revocation only deactivates one recorded on a legacy request.
+// Implemented natively by gateway.CLISessionService.
 type PlatformEnrollmentCLISessions interface {
-	PersistCLISession(ctx context.Context, cliSessionID, operatorSessionID, userID, systemFingerprint, certFingerprint, certSerial, loginMethod string) error
 	DeactivateCLISession(ctx context.Context, sessionID string) error
 }
 

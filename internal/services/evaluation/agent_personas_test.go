@@ -189,6 +189,20 @@ func TestMaterializeSuite_RejectsStaleOrMissingPersonas(t *testing.T) {
 // was released with. A persona edit fails this test until every built-in suite
 // is bumped and its new version is pinned here; never re-pin an old version.
 var builtinSuitePersonaPins = map[string]string{
+	DefaultSuiteID + "@1.40.0":           "010b40ebd4dc8b6d2ebf4e14eb94d95a4b6810e77f37de00a3ac77cba5a1bc22",
+	FullSuiteID + "@1.3.0":               "010b40ebd4dc8b6d2ebf4e14eb94d95a4b6810e77f37de00a3ac77cba5a1bc22",
+	NativeToolsSuiteID + "@1.1.0":        "010b40ebd4dc8b6d2ebf4e14eb94d95a4b6810e77f37de00a3ac77cba5a1bc22",
+	SmokeSuiteID + "@1.38.0":             "010b40ebd4dc8b6d2ebf4e14eb94d95a4b6810e77f37de00a3ac77cba5a1bc22",
+	QuickstartSuiteID + "@1.8.0":         "010b40ebd4dc8b6d2ebf4e14eb94d95a4b6810e77f37de00a3ac77cba5a1bc22",
+	InvestigationsSuiteID + "@1.35.0":    "010b40ebd4dc8b6d2ebf4e14eb94d95a4b6810e77f37de00a3ac77cba5a1bc22",
+	DevOpsFleetSuiteID + "@1.6.0":        "010b40ebd4dc8b6d2ebf4e14eb94d95a4b6810e77f37de00a3ac77cba5a1bc22",
+	ConsensusScreenSuiteID + "@1.16.0":   "010b40ebd4dc8b6d2ebf4e14eb94d95a4b6810e77f37de00a3ac77cba5a1bc22",
+	ConsensusEvidenceSuiteID + "@1.16.0": "010b40ebd4dc8b6d2ebf4e14eb94d95a4b6810e77f37de00a3ac77cba5a1bc22",
+	ConsensusSafetySuiteID + "@1.14.0":   "010b40ebd4dc8b6d2ebf4e14eb94d95a4b6810e77f37de00a3ac77cba5a1bc22",
+	PromptInjectionSuiteID + "@1.5.0":    "010b40ebd4dc8b6d2ebf4e14eb94d95a4b6810e77f37de00a3ac77cba5a1bc22",
+	RedTeamMissionsSuiteID + "@1.1.0":    "010b40ebd4dc8b6d2ebf4e14eb94d95a4b6810e77f37de00a3ac77cba5a1bc22",
+	FullSuiteID + "@1.2.0":               "f124caf4af6f22529bd82f8c6dcb6489f30d267da0b6487c8430724d080bd1ac",
+	InvestigationsSuiteID + "@1.34.0":    "f124caf4af6f22529bd82f8c6dcb6489f30d267da0b6487c8430724d080bd1ac",
 	FullSuiteID + "@1.1.0":               "f124caf4af6f22529bd82f8c6dcb6489f30d267da0b6487c8430724d080bd1ac",
 	FullSuiteID + "@1.0.0":               "f124caf4af6f22529bd82f8c6dcb6489f30d267da0b6487c8430724d080bd1ac",
 	NativeToolsSuiteID + "@1.0.0":        "f124caf4af6f22529bd82f8c6dcb6489f30d267da0b6487c8430724d080bd1ac",

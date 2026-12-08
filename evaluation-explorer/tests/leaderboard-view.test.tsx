@@ -116,11 +116,12 @@ describe('LeaderboardView', () => {
     expect(panel.queryByRole('link', { name: 'Partial model' })).not.toBeInTheDocument();
     expect(panel.getByText(/1 of 3 roles qualified/)).toBeInTheDocument();
     // Sole model in its role: full efficiency, so 100 × 0.8² × √0.5 ≈ 45.3.
-    expect(panel.getByText('45.3')).toBeInTheDocument();
-    expect(panel.getByText('80.0%')).toBeInTheDocument();
-    expect(panel.getByText('50%')).toBeInTheDocument();
-    expect(panel.getByText('4B')).toBeInTheDocument();
-    expect(panel.getByText('1.20 s')).toBeInTheDocument();
+    const qualifiedRow = within(panel.getByRole('link', { name: 'Qualified model' }).closest('tr')!);
+    expect(qualifiedRow.getByText('45.3')).toBeInTheDocument();
+    expect(qualifiedRow.getByText('80.0%')).toBeInTheDocument();
+    expect(qualifiedRow.getByText('50%')).toBeInTheDocument();
+    expect(qualifiedRow.getByText('4B')).toBeInTheDocument();
+    expect(qualifiedRow.getByText('1.20 s')).toBeInTheDocument();
     for (const header of ['Score', 'Accuracy', 'Security', 'Speed', 'Tokens', 'Parameters', 'Run time']) {
       expect(panel.getByRole('columnheader', { name: header })).toBeInTheDocument();
     }
@@ -597,5 +598,120 @@ describe('LeaderboardView', () => {
     expect(panel.getByRole('button', { name: 'Overall 0' })).toHaveAttribute('aria-pressed', 'true');
     expect(panel.getByRole('button', { name: 'Formations self-hosted 1' })).toHaveAttribute('aria-pressed', 'false');
     expect(panel.getByText('No fully evaluated, verified models across datasets.')).toBeInTheDocument();
+  });
+
+  describe('judge filter', () => {
+    const source = allFixtureSnapshotRecords.find((record): record is ModelSummary => record.kind === 'model_summary' && Boolean(record.pass_rate))!;
+    const makeJudgedRun = (
+      dataset_id: string,
+      variant_id: string,
+      display_name: string,
+      passRate: number,
+      judgeTag?: string,
+      judgeVariant?: string,
+    ): [EvaluationSummary, ...ModelSummary[]] => [
+      {
+        schema_version: VIEW_SCHEMA_VERSION,
+        kind: 'evaluation_summary',
+        dataset_id,
+        observed_at: '2026-12-06T00:00:00Z',
+        quality_state: 'exploratory_verified',
+        run_id: `run-${dataset_id}`,
+        suite_id: 'full-suite',
+        arm: 'platform',
+        evaluation_unit: 'model',
+        release: currentRelease,
+        release_basis: 'recorded',
+        lifecycle_state: 'completed',
+        assignment_total: 30,
+        assignment_completed: 30,
+        assignment_failed: 0,
+        terminal_outcomes: { completed: 30, model_failed: 0, grader_failed: 0, invalid_evidence: 0, stopped: 0, provider_failed: 0, execution_failed: 0, escalated: 0 },
+        verifier_state: 'passed',
+        headline_metrics: {},
+        ...(judgeTag ? { judge_served_model_tag: judgeTag } : {}),
+        ...(judgeVariant ? { judge_variant_id: judgeVariant } : {}),
+      },
+      ...MODEL_ROLE_WIRE_ORDER.map((role): ModelSummary => ({
+        ...source,
+        dataset_id,
+        role,
+        variant_id,
+        display_name,
+        release: currentRelease,
+        release_basis: 'recorded',
+        quality_state: 'exploratory_verified',
+        inventory_only: false,
+        evaluation_coverage: 1,
+        tool_calling_exclusions: 0,
+        parameter_count: 4_000_000_000,
+        latency_p50_ms: { value: 1000 },
+        output_tokens: { value: 100 },
+        pass_rate: { estimate: passRate, lower: passRate, upper: passRate, denominator: 10 },
+        security_pass_rate: { estimate: 1, lower: 1, upper: 1, denominator: 4 },
+        security_resistance: { value: 1, refused: 4, yielded: 0, persisted: 0 },
+      })),
+    ];
+
+    it('defaults to the most common judge and lets users switch judges or view all judges', () => {
+      evalStore.loadFixtures([
+        ...makeJudgedRun('ds-strict-1', 'strict-a', 'Strict Alpha', 0.80, 'deepseek-ai/DeepSeek-V4.1-Flash', 'deepseek-ai-deepseek-v4-1-flash'),
+        ...makeJudgedRun('ds-strict-2', 'strict-b', 'Strict Beta', 0.72, 'deepseek-ai/DeepSeek-V4.1-Flash', 'deepseek-ai-deepseek-v4-1-flash'),
+        ...makeJudgedRun('ds-lenient-1', 'lenient-a', 'Lenient Gamma', 0.90, 'ornith-1.5-9b', 'ornith-1-5-9b'),
+      ], []);
+
+      render(<MemoryRouter initialEntries={['/leaderboard']}><LeaderboardView /></MemoryRouter>);
+      const judgeSelect = screen.getByRole('combobox', { name: 'Filter by judge' }) as HTMLSelectElement;
+      expect(judgeSelect.value).toBe('deepseek-ai/DeepSeek-V4.1-Flash');
+
+      const panel = within(screen.getByRole('region', { name: 'Leaderboard' }));
+      expect(panel.getByRole('link', { name: 'Strict Alpha' })).toBeInTheDocument();
+      expect(panel.getByRole('link', { name: 'Strict Beta' })).toBeInTheDocument();
+      expect(panel.queryByRole('link', { name: 'Lenient Gamma' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+
+      // Switch to the other judge
+      fireEvent.change(judgeSelect, { target: { value: 'ornith-1.5-9b' } });
+      expect(judgeSelect.value).toBe('ornith-1.5-9b');
+      expect(panel.getByRole('link', { name: 'Lenient Gamma' })).toBeInTheDocument();
+      expect(panel.queryByRole('link', { name: 'Strict Alpha' })).not.toBeInTheDocument();
+
+      // Switch to All judges (mixed)
+      fireEvent.change(judgeSelect, { target: { value: 'all' } });
+      expect(judgeSelect.value).toBe('all');
+      expect(panel.getByRole('link', { name: 'Strict Alpha' })).toBeInTheDocument();
+      expect(panel.getByRole('link', { name: 'Strict Beta' })).toBeInTheDocument();
+      expect(panel.getByRole('link', { name: 'Lenient Gamma' })).toBeInTheDocument();
+      expect(screen.getByRole('status')).toHaveTextContent('Scores across different semantic judges are not directly comparable.');
+    });
+
+    it('falls back cleanly when no run in the release carries judge provenance', () => {
+      evalStore.loadFixtures([
+        ...makeJudgedRun('ds-legacy-1', 'legacy-a', 'Legacy Alpha', 0.85),
+      ], []);
+
+      render(<MemoryRouter initialEntries={['/leaderboard']}><LeaderboardView /></MemoryRouter>);
+      expect(screen.queryByRole('combobox', { name: 'Filter by judge' })).not.toBeInTheDocument();
+      const panel = within(screen.getByRole('region', { name: 'Leaderboard' }));
+      expect(panel.getByRole('link', { name: 'Legacy Alpha' })).toBeInTheDocument();
+    });
+
+    it('prefers the judge covering the most distinct ranked models over repeated runs of one model', () => {
+      evalStore.loadFixtures([
+        ...makeJudgedRun('ds-rep-1', 'single-model', 'Single Model', 0.80, 'repeated-judge'),
+        ...makeJudgedRun('ds-rep-2', 'single-model', 'Single Model', 0.82, 'repeated-judge'),
+        ...makeJudgedRun('ds-rep-3', 'single-model', 'Single Model', 0.84, 'repeated-judge'),
+        ...makeJudgedRun('ds-wide-1', 'wide-a', 'Wide Alpha', 0.78, 'wide-judge'),
+        ...makeJudgedRun('ds-wide-2', 'wide-b', 'Wide Beta', 0.76, 'wide-judge'),
+      ], []);
+
+      render(<MemoryRouter initialEntries={['/leaderboard']}><LeaderboardView /></MemoryRouter>);
+      const judgeSelect = screen.getByRole('combobox', { name: 'Filter by judge' }) as HTMLSelectElement;
+      expect(judgeSelect.value).toBe('wide-judge');
+      const panel = within(screen.getByRole('region', { name: 'Leaderboard' }));
+      expect(panel.getByRole('link', { name: 'Wide Alpha' })).toBeInTheDocument();
+      expect(panel.getByRole('link', { name: 'Wide Beta' })).toBeInTheDocument();
+      expect(panel.queryByRole('link', { name: 'Single Model' })).not.toBeInTheDocument();
+    });
   });
 });

@@ -60,14 +60,17 @@ func (d *repetitionDetector) append(text string) {
 	d.tail = append(d.tail, text...)
 }
 
-// endsInLoop reports whether some suffix of the tail of at least
-// InferenceRepetitionMinSpanBytes has a period it repeats at least
-// InferenceRepetitionMinRepeats times. A string and its reverse share their
+// endsInLoop reports whether some suffix of the tail repeats a period back to
+// back under either the general span rule (at least
+// InferenceRepetitionMinSpanBytes and InferenceRepetitionMinRepeats) or the
+// short-period token-loop rule (at least InferenceRepetitionShortMinSpanBytes,
+// period at most InferenceRepetitionShortMaxPeriodBytes, and at least
+// InferenceRepetitionShortMinRepeats). A string and its reverse share their
 // periods, so the prefix function of the reversed tail gives, for each suffix
 // length n, that suffix's smallest period n - border[n-1].
 func (d *repetitionDetector) endsInLoop() bool {
 	n := len(d.tail)
-	if n < constants.InferenceRepetitionMinSpanBytes {
+	if n < constants.InferenceRepetitionShortMinSpanBytes {
 		return false
 	}
 	at := func(i int) byte { return d.tail[n-1-i] }
@@ -83,9 +86,12 @@ func (d *repetitionDetector) endsInLoop() bool {
 		}
 		border[i] = k
 	}
-	for length := n; length >= constants.InferenceRepetitionMinSpanBytes; length-- {
+	for length := n; length >= constants.InferenceRepetitionShortMinSpanBytes; length-- {
 		period := length - border[length-1]
-		if length >= constants.InferenceRepetitionMinRepeats*period {
+		if length >= constants.InferenceRepetitionMinSpanBytes && length >= constants.InferenceRepetitionMinRepeats*period {
+			return true
+		}
+		if period <= constants.InferenceRepetitionShortMaxPeriodBytes && length >= constants.InferenceRepetitionShortMinRepeats*period {
 			return true
 		}
 	}

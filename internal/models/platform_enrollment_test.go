@@ -107,7 +107,6 @@ func TestPlatformEnrollmentCreateRequestValidateShape(t *testing.T) {
 				SystemFingerprint: "fingerprint",
 				Operator: &PlatformOperatorCSRPayload{
 					OperatorCSRPEM:    "operator-csr",
-					CLICSRPEM:         "cli-csr",
 					ActuatorPublicKey: validActPub,
 					AuditorPublicKey:  validAudPub,
 					AuditorKeyID:      validAudID,
@@ -124,7 +123,6 @@ func TestPlatformEnrollmentCreateRequestValidateShape(t *testing.T) {
 				DeploymentID:      "35fe96f6-cb3c-4e7e-a392-ed72e84ac9ad",
 				Operator: &PlatformOperatorCSRPayload{
 					OperatorCSRPEM:    "operator-csr",
-					CLICSRPEM:         "cli-csr",
 					ActuatorPublicKey: validActPub,
 					AuditorPublicKey:  validAudPub,
 					AuditorKeyID:      validAudID,
@@ -141,7 +139,6 @@ func TestPlatformEnrollmentCreateRequestValidateShape(t *testing.T) {
 				DeploymentID:      "not-a-uuid",
 				Operator: &PlatformOperatorCSRPayload{
 					OperatorCSRPEM:    "operator-csr",
-					CLICSRPEM:         "cli-csr",
 					ActuatorPublicKey: validActPub,
 					AuditorPublicKey:  validAudPub,
 					AuditorKeyID:      validAudID,
@@ -185,7 +182,7 @@ func TestPlatformEnrollmentCreateRequestValidateShape(t *testing.T) {
 				InstanceID:    "dashboard-1",
 				Hostname:      "dashboard-host",
 				App:           &PlatformAppCSRPayload{CSRPEM: "csr"},
-				Operator:      &PlatformOperatorCSRPayload{OperatorCSRPEM: "operator-csr", CLICSRPEM: "cli-csr", ActuatorPublicKey: validActPub, AuditorPublicKey: validAudPub, AuditorKeyID: validAudID},
+				Operator:      &PlatformOperatorCSRPayload{OperatorCSRPEM: "operator-csr", ActuatorPublicKey: validActPub, AuditorPublicKey: validAudPub, AuditorKeyID: validAudID},
 			},
 			wantErr: constants.ErrPlatformEnrollmentInvalidPayload,
 		},
@@ -195,7 +192,7 @@ func TestPlatformEnrollmentCreateRequestValidateShape(t *testing.T) {
 				ComponentKind: PlatformComponentOperator,
 				InstanceID:    "operator-1",
 				Hostname:      "operator-host",
-				Operator:      &PlatformOperatorCSRPayload{OperatorCSRPEM: "operator-csr", CLICSRPEM: "cli-csr", ActuatorPublicKey: validActPub, AuditorPublicKey: validAudPub, AuditorKeyID: validAudID},
+				Operator:      &PlatformOperatorCSRPayload{OperatorCSRPEM: "operator-csr", ActuatorPublicKey: validActPub, AuditorPublicKey: validAudPub, AuditorKeyID: validAudID},
 			},
 			wantErr: constants.ErrPlatformEnrollmentFingerprintRequired,
 		},

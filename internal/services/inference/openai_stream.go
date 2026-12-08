@@ -159,6 +159,7 @@ type openaiStreamState struct {
 	nextOutputIndex int
 	items           map[int]*openaiActiveItem
 	toolIDs         map[string]struct{}
+	providerClass   string
 	parallel        bool
 }
 
@@ -358,7 +359,7 @@ func (s *openaiStreamState) finishItem(event openaiStreamEvent) ([]*operatorv1.I
 		if item.ID != active.id {
 			return nil, invalid
 		}
-		part, err := openaiReasoningPart(event.Item)
+		part, err := openaiReasoningPart(s.providerClass, event.Item)
 		if err != nil {
 			return nil, err
 		}
@@ -467,17 +468,19 @@ func (b *OpenAIBackend) decodeStream(
 	stream *streamSegmenter,
 ) (openaiStreamResult, []*operatorv1.InferenceResponsePart, *int64, error) {
 	fail := func(err error) (openaiStreamResult, []*operatorv1.InferenceResponsePart, *int64, error) {
-		return openaiStreamResult{}, nil, nil, fmt.Errorf("%s: decode stream: %w", openaiComponent, err)
+		return openaiStreamResult{}, nil, nil, fmt.Errorf("%s: decode stream: %w", b.component, err)
 	}
 	reader := bufio.NewReaderSize(body, 64<<10)
 	state := openaiStreamState{
-		parallel: parallel,
-		items:    make(map[int]*openaiActiveItem),
-		toolIDs:  make(map[string]struct{}),
+		providerClass: b.ProviderClass(),
+		parallel:      parallel,
+		items:         make(map[int]*openaiActiveItem),
+		toolIDs:       make(map[string]struct{}),
 	}
 	var offset int64
 	var ttft *int64
 	var parts []*operatorv1.InferenceResponsePart
+	sawDone := false
 	repetition := newRepetitionDetector()
 	for {
 		data, consumed, err := nextSSEData(reader)
@@ -487,6 +490,13 @@ func (b *OpenAIBackend) decodeStream(
 		}
 		if err != nil {
 			return fail(constants.ErrInferenceProviderResponseInvalid)
+		}
+		if sawDone {
+			return fail(constants.ErrInferenceProviderResponseInvalid)
+		}
+		if b.providerClass == constants.InferenceProviderMeta && state.terminal && strings.TrimSpace(string(data)) == "[DONE]" {
+			sawDone = true
+			continue
 		}
 		var event openaiStreamEvent
 		if json.Unmarshal(data, &event) != nil {

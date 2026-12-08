@@ -44,18 +44,28 @@ const InferenceFinishReasonLength = "length"
 
 // Repetition stop. The Inference Operator watches the most recent
 // InferenceRepetitionWindowBytes of decoded output (text and thinking, in
-// arrival order) and stops the generation once that output ends in one span
-// repeated back to back at least InferenceRepetitionMinRepeats times over at
-// least InferenceRepetitionMinSpanBytes. The window therefore detects loops
-// with a period up to InferenceRepetitionWindowBytes /
-// InferenceRepetitionMinRepeats. The tail is re-examined after every
+// arrival order) and stops the generation once that output ends in either:
+//   - one span repeated back to back at least InferenceRepetitionMinRepeats
+//     times over at least InferenceRepetitionMinSpanBytes, or
+//   - a short token/phrase loop (period up to
+//     InferenceRepetitionShortMaxPeriodBytes) repeated back to back at least
+//     InferenceRepetitionShortMinRepeats times over at least
+//     InferenceRepetitionShortMinSpanBytes.
+//
+// The window therefore detects loops with a period up to
+// InferenceRepetitionWindowBytes / InferenceRepetitionMinRepeats while still
+// stopping single-character and short-token loops before they burn thousands
+// of tokens. The tail is re-examined after every
 // InferenceRepetitionCheckIntervalBytes of new output. These bound a loop,
 // not output length: a generation that never repeats runs to its window.
 const (
-	InferenceRepetitionWindowBytes        = 16 << 10
-	InferenceRepetitionMinSpanBytes       = 4 << 10
-	InferenceRepetitionMinRepeats         = 4
-	InferenceRepetitionCheckIntervalBytes = 512
+	InferenceRepetitionWindowBytes         = 16 << 10
+	InferenceRepetitionMinSpanBytes        = 4 << 10
+	InferenceRepetitionMinRepeats          = 4
+	InferenceRepetitionShortMinSpanBytes   = 384
+	InferenceRepetitionShortMaxPeriodBytes = 32
+	InferenceRepetitionShortMinRepeats     = 64
+	InferenceRepetitionCheckIntervalBytes  = 256
 )
 
 // ModelPullDefaultTimeout bounds a governed model pull that names no timeout.
@@ -109,16 +119,30 @@ const (
 // OpenAI are hosted providers: the Operator calls the vendor's API with the
 // vendor's API key, and the weights stay with the vendor.
 const (
-	InferenceProviderOllama    = "ollama"
-	InferenceProviderLlamaCpp  = "llamacpp"
-	InferenceProviderGemini    = "gemini"
-	InferenceProviderAnthropic = "anthropic"
-	InferenceProviderOpenAI    = "openai"
+	InferenceProviderOllama     = "ollama"
+	InferenceProviderLlamaCpp   = "llamacpp"
+	InferenceProviderGemini     = "gemini"
+	InferenceProviderAnthropic  = "anthropic"
+	InferenceProviderOpenAI     = "openai"
+	InferenceProviderBaseten    = "baseten"
+	InferenceProviderNebius     = "nebius"
+	InferenceProviderOpenRouter = "openrouter"
+	InferenceProviderMistral    = "mistral"
+	InferenceProviderMeta       = "meta"
 )
 
 // HostedInferenceProviders lists every hosted provider class in canonical
 // order: the order an Inference Operator discovers and declares them in.
-var HostedInferenceProviders = []string{InferenceProviderGemini, InferenceProviderAnthropic, InferenceProviderOpenAI}
+var HostedInferenceProviders = []string{
+	InferenceProviderGemini,
+	InferenceProviderAnthropic,
+	InferenceProviderOpenAI,
+	InferenceProviderBaseten,
+	InferenceProviderNebius,
+	InferenceProviderOpenRouter,
+	InferenceProviderMistral,
+	InferenceProviderMeta,
+}
 
 // LocalInferenceProviders lists every local provider class in canonical
 // order.
@@ -151,6 +175,16 @@ func HostedInferenceProviderOrigin(class string) (string, bool) {
 		return "https://api.anthropic.com", true
 	case InferenceProviderOpenAI:
 		return "https://api.openai.com", true
+	case InferenceProviderBaseten:
+		return "https://inference.baseten.co", true
+	case InferenceProviderNebius:
+		return "https://api.tokenfactory.nebius.com", true
+	case InferenceProviderOpenRouter:
+		return "https://openrouter.ai", true
+	case InferenceProviderMistral:
+		return "https://api.mistral.ai", true
+	case InferenceProviderMeta:
+		return "https://api.meta.ai", true
 	default:
 		return "", false
 	}
@@ -167,6 +201,16 @@ func HostedInferenceProviderAPIKeyEnv(class string) (EnvVarKey, bool) {
 		return EnvVar.AnthropicAPIKey, true
 	case InferenceProviderOpenAI:
 		return EnvVar.OpenAIAPIKey, true
+	case InferenceProviderBaseten:
+		return EnvVar.BasetenAPIKey, true
+	case InferenceProviderNebius:
+		return EnvVar.NebiusAPIKey, true
+	case InferenceProviderOpenRouter:
+		return EnvVar.OpenRouterAPIKey, true
+	case InferenceProviderMistral:
+		return EnvVar.MistralAPIKey, true
+	case InferenceProviderMeta:
+		return EnvVar.MuseAPIKey, true
 	default:
 		return "", false
 	}

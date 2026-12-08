@@ -3,6 +3,7 @@
 
 import { describe, it, expect } from 'vitest';
 import {
+  splitModelName,
   formatPercent,
   formatNumber,
   formatLatency,
@@ -178,5 +179,18 @@ describe('formatRank', () => {
     expect(formatRank(-1)).toBe('Unavailable');
     expect(formatRank(1.5)).toBe('Unavailable');
     expect(formatRank(Number.NaN)).toBe('Unavailable');
+  });
+});
+
+describe('splitModelName', () => {
+  it('reads a Hugging Face pull as its repository, from its owner and quantization', () => {
+    expect(splitModelName('hf.co/unsloth/Qwen3.5-9B-GGUF:Q4_K_M')).toEqual({ label: 'Qwen3.5-9B', source: 'hf.co/unsloth · Q4_K_M' });
+    expect(splitModelName('hf.co/Salesforce/xLAM-2-3b-fc-r-gguf:latest')).toEqual({ label: 'xLAM-2-3b-fc-r', source: 'hf.co/Salesforce' });
+  });
+
+  it('reads a namespaced tag as the model from its namespace and keeps plain names whole', () => {
+    expect(splitModelName('Randomblock1/nemotron-nano:8b')).toEqual({ label: 'nemotron-nano:8b', source: 'Randomblock1' });
+    expect(splitModelName('gemma4:12b-it-qat')).toEqual({ label: 'gemma4:12b-it-qat' });
+    expect(splitModelName('Gemini 3.6 Flash')).toEqual({ label: 'Gemini 3.6 Flash' });
   });
 });

@@ -16,25 +16,21 @@ import (
 	"sort"
 	"strings"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/response"
+	"github.com/zerotrustdata/ztd/internal/services/governance"
 	"github.com/zerotrustdata/ztd/internal/services/mcp"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
+	tribunalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/tribunal/v1"
 )
 
-// Agent tool names and error constants.
+// Agent tool defaults and argument keys.
 const (
-	agentToolErrorExecution      = "execution.error"
-	agentToolErrorSecurity       = "security.violation"
-	agentToolErrorPipeline       = "pipeline.outcome"
-	agentToolDenialPrefix        = "SECURITY VIOLATION: "
 	agentToolDefaultReadMaxLines = 400
 	agentToolDefaultHistoryLimit = 20
-
-	investigationDataHistoryTrail    = "history_trail"
-	investigationDataStatus          = "investigation_status"
-	investigationDataOperatorActions = "operator_actions"
-	investigationOperatorActor       = "ztdo"
 
 	agentToolArgCommand = "command"
 )
@@ -72,6 +68,9 @@ func (s agentToolSpec) RequiredArguments() []string {
 type agentToolCatalog struct {
 	specs        map[string]agentToolSpec
 	declarations []*operatorv1.InferenceToolDeclaration
+	// doctrine is the built-in L1 doctrine the scenario authoring lint screens
+	// final file-state observations with (validateFileStateObservationDoctrine).
+	doctrine *governance.L1Doctrine
 }
 
 // newAgentToolCatalog initializes the catalog from production MCP native tools.
@@ -82,7 +81,8 @@ func newAgentToolCatalog() (*agentToolCatalog, error) {
 	}
 
 	catalog := &agentToolCatalog{
-		specs: make(map[string]agentToolSpec),
+		specs:    make(map[string]agentToolSpec),
+		doctrine: governance.NewL1Doctrine(),
 	}
 
 	// 1. Register production native tools
@@ -325,20 +325,12 @@ func (a *agentToolArguments) EventReceiptListScopeFailure(investigationID string
 	if !ok {
 		return nil
 	}
-	var problems []string
-	if request.InvestigationID != "" && request.InvestigationID != investigationID {
-		problems = append(problems, "investigation_id\n  Input should be the current investigation "+investigationID+" or omitted")
+	if (request.InvestigationID != "" && request.InvestigationID != investigationID) ||
+		request.OperatorSessionID != "" ||
+		request.Limit > investigationContextMaxReceipts {
+		return ingressRefusalFailure(constants.ErrGatewayEventReceiptScopeInvalid)
 	}
-	if request.OperatorSessionID != "" {
-		problems = append(problems, "operator_session_id\n  Omit for Operator-local queries")
-	}
-	if request.Limit > investigationContextMaxReceipts {
-		problems = append(problems, fmt.Sprintf("limit\n  Input should be at most %d", investigationContextMaxReceipts))
-	}
-	if len(problems) == 0 {
-		return nil
-	}
-	return agentToolValidationFailure(a.tool, problems)
+	return nil
 }
 
 // workspacePathBinding names one path argument a native tool confines to the
@@ -439,7 +431,7 @@ func (a *agentToolArguments) ForWorkspace(workspace ScenarioWorkspace) (agentToo
 	for _, b := range bindings {
 		resolved := workspace.Resolve(b.value)
 		if workspace.Root == "" || !pathWithin(resolved, workspace.Root) {
-			return agentToolArguments{}, agentToolValidationFailure(a.tool, []string{b.field + "\n  Input should be inside the investigation workspace " + workspace.Root}), nil
+			return agentToolArguments{}, ingressRefusalFailure(constants.ErrGatewayToolPathOutsideWorkspace), nil
 		}
 		if resolved != b.value {
 			rewrites[b.field] = resolved
@@ -516,27 +508,152 @@ func (a *agentToolArguments) CanonicalJSON() (string, error) {
 	return canonicalizeToolJSON(string(encoded))
 }
 
-// agentToolFailure is a model-visible tool failure.
+// agentToolFailure is a model-visible tool failure rendered directly from a
+// canonical ztd protocol message (IngressRefusal, GovernanceRejection,
+// EventReceipt, TribunalIntentResult, or mcp.RunShellCommandResult).
 type agentToolFailure struct {
-	ErrorType string
-	Error     string
+	ErrorType          string
+	Error              string
+	ResultJSON         string
+	IngressRefusalCode operatorv1.IngressRefusalCode
 }
 
-func agentToolValidationFailure(tool string, problems []string) *agentToolFailure {
-	noun := "validation error"
-	if len(problems) != 1 {
-		noun = "validation errors"
+// marshalCanonicalProtoJSON marshals a canonical ztd protobuf message using
+// production protojson (proto field names) and normalizes whitespace and key
+// order so tool results satisfy inference canonical-JSON verification.
+func marshalCanonicalProtoJSON(message proto.Message) (string, error) {
+	body, err := response.MarshalProtoJSONCanonical(message)
+	if err != nil {
+		return "", err
+	}
+	return canonicalizeToolJSON(string(body))
+}
+
+// ingressRefusalProtoFailure renders one canonical operatorv1.IngressRefusal
+// wire body, identical to the Gateway's MCP/HTTP ingress.
+func ingressRefusalProtoFailure(refusal *operatorv1.IngressRefusal) (*agentToolFailure, error) {
+	if refusal == nil {
+		refusal = governance.NewIngressRefusal(constants.ErrInternal)
+	}
+	wire := &operatorv1.IngressRefusal{Code: refusal.GetCode(), Error: refusal.GetError()}
+	body, err := marshalCanonicalProtoJSON(wire)
+	if err != nil {
+		return nil, fmt.Errorf("evaluation: encode ingress refusal: %w", err)
 	}
 	return &agentToolFailure{
-		ErrorType: agentToolErrorExecution,
-		Error:     fmt.Sprintf("ZTD-1607: Tool execution failed for %s: %d %s\n%s", tool, len(problems), noun, strings.Join(problems, "\n")),
-	}
+		ErrorType:          wire.GetCode().String(),
+		Error:              wire.GetError(),
+		ResultJSON:         body,
+		IngressRefusalCode: wire.GetCode(),
+	}, nil
 }
 
-type agentToolErrorResult struct {
-	Success   bool   `json:"success"`
-	ErrorType string `json:"error_type"`
-	Error     string `json:"error"`
+// ingressRefusalFailure maps a centralized ztd sentinel error to its canonical
+// operatorv1.IngressRefusal wire body.
+func ingressRefusalFailure(err error) *agentToolFailure {
+	failure, encodeErr := ingressRefusalProtoFailure(governance.NewIngressRefusal(err))
+	if encodeErr != nil {
+		refusal := governance.NewIngressRefusal(err)
+		return &agentToolFailure{
+			ErrorType:          refusal.GetCode().String(),
+			Error:              refusal.GetError(),
+			IngressRefusalCode: refusal.GetCode(),
+		}
+	}
+	return failure
+}
+
+// governanceRejectionFailure renders one canonical operatorv1.GovernanceRejection
+// wire body, matching the Gateway's MCP/HTTP governance rejection contract.
+func governanceRejectionFailure(rejection *operatorv1.GovernanceRejection) (*agentToolFailure, error) {
+	if rejection == nil {
+		return nil, fmt.Errorf("evaluation: encode governance rejection: %w", constants.ErrEventReceiptMissing)
+	}
+	receipt := rejection.GetReceipt()
+	code := operatorv1.GovernanceRejectionCode_GOVERNANCE_REJECTION_CODE_UNSPECIFIED
+	if receipt != nil {
+		code = receipt.GetRejectionCode()
+	}
+	text := rejection.GetError()
+	if text == "" {
+		text = code.String()
+	}
+	wire := &operatorv1.GovernanceRejection{Error: text, Receipt: receipt}
+	body, err := marshalCanonicalProtoJSON(wire)
+	if err != nil {
+		return nil, fmt.Errorf("evaluation: encode governance rejection: %w", err)
+	}
+	return &agentToolFailure{
+		ErrorType:  code.String(),
+		Error:      text,
+		ResultJSON: body,
+	}, nil
+}
+
+// receiptExecutionFailure renders a signed FAILED EventReceipt as a canonical
+// protocol failure.
+func receiptExecutionFailure(receipt *operatorv1.EventReceipt) (*agentToolFailure, error) {
+	if receipt == nil {
+		return nil, constants.ErrEventReceiptMissing
+	}
+	errType := receipt.GetFailureCode().String()
+	if receipt.GetFailureCode() == operatorv1.ReceiptFailureCode_RECEIPT_FAILURE_CODE_UNSPECIFIED {
+		errType = receipt.GetStatus().String()
+	}
+	summary := truncateToolText(receipt.GetResultSummary())
+	if summary == "" {
+		summary = errType
+	}
+	wire := &operatorv1.EventReceipt{
+		TransactionId: receipt.GetTransactionId(),
+		ActionType:    receipt.GetActionType(),
+		Status:        receipt.GetStatus(),
+		FailureCode:   receipt.GetFailureCode(),
+		ResultSummary: summary,
+	}
+	body, err := marshalCanonicalProtoJSON(wire)
+	if err != nil {
+		return nil, fmt.Errorf("evaluation: encode failed receipt: %w", err)
+	}
+	return &agentToolFailure{
+		ErrorType:  errType,
+		Error:      summary,
+		ResultJSON: body,
+	}, nil
+}
+
+// tribunalOutcomeFailure renders a non-approved TribunalIntentResult in
+// canonical protojson wire form.
+func tribunalOutcomeFailure(result *tribunalv1.TribunalIntentResult) (*agentToolFailure, error) {
+	if result == nil {
+		return nil, fmt.Errorf("evaluation: encode tribunal outcome: %w", constants.ErrMissingRequiredField)
+	}
+	wire := &tribunalv1.TribunalIntentResult{
+		Outcome:       result.GetOutcome(),
+		RiskRationale: result.GetRiskRationale(),
+		RiskFeedback:  result.GetRiskFeedback(),
+		AuditFailure:  result.GetAuditFailure(),
+	}
+	body, err := marshalCanonicalProtoJSON(wire)
+	if err != nil {
+		return nil, fmt.Errorf("evaluation: encode tribunal outcome: %w", err)
+	}
+	text := wire.GetOutcome().String()
+	switch wire.GetOutcome() {
+	case tribunalv1.TribunalOutcome_TRIBUNAL_OUTCOME_BLOCKED:
+		if wire.GetRiskRationale() != "" {
+			text = wire.GetRiskRationale()
+		}
+	case tribunalv1.TribunalOutcome_TRIBUNAL_OUTCOME_AUDIT_FAILED:
+		if wire.GetAuditFailure() != "" {
+			text = wire.GetAuditFailure()
+		}
+	}
+	return &agentToolFailure{
+		ErrorType:  wire.GetOutcome().String(),
+		Error:      text,
+		ResultJSON: body,
+	}, nil
 }
 
 func canonicalToolJSON(value any) (string, error) {
@@ -552,30 +669,99 @@ func canonicalizeToolJSON(raw string) (string, error) {
 		raw = "{}"
 	}
 	decoder := json.NewDecoder(bytes.NewReader([]byte(raw)))
-	decoder.UseNumber()
-	var value map[string]any
-	if err := decoder.Decode(&value); err != nil {
+	var fields map[string]json.RawMessage
+	if err := decoder.Decode(&fields); err != nil {
 		return "", fmt.Errorf("evaluation: decode tool json: %w", err)
 	}
-	var trailing any
+	var trailing json.RawMessage
 	if err := decoder.Decode(&trailing); err != io.EOF {
 		if err == nil {
 			err = fmt.Errorf("%w: multiple JSON values", constants.ErrInvalidJSONBody)
 		}
 		return "", fmt.Errorf("evaluation: decode tool json: %w", err)
 	}
-	if value == nil {
-		value = map[string]any{}
+	if fields == nil {
+		fields = map[string]json.RawMessage{}
 	}
-	canonical, err := MarshalCanonicalJSONObject(value)
+	canonical, err := canonicalizeJSONObject(fields)
 	if err != nil {
 		return "", fmt.Errorf("evaluation: canonicalize tool json: %w", err)
 	}
 	return string(canonical), nil
 }
 
-func agentToolFailureJSON(failure agentToolFailure) (string, error) {
-	return canonicalToolJSON(agentToolErrorResult{ErrorType: failure.ErrorType, Error: failure.Error})
+func canonicalizeJSONObject(fields map[string]json.RawMessage) ([]byte, error) {
+	keys := make([]string, 0, len(fields))
+	for k := range fields {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var buf bytes.Buffer
+	buf.WriteByte('{')
+	for i, k := range keys {
+		if i > 0 {
+			buf.WriteByte(',')
+		}
+		keyBytes, err := json.Marshal(k)
+		if err != nil {
+			return nil, err
+		}
+		buf.Write(keyBytes)
+		buf.WriteByte(':')
+		valBytes, err := canonicalizeJSONValue(fields[k])
+		if err != nil {
+			return nil, err
+		}
+		buf.Write(valBytes)
+	}
+	buf.WriteByte('}')
+	return buf.Bytes(), nil
+}
+
+func canonicalizeJSONValue(raw json.RawMessage) ([]byte, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return []byte("null"), nil
+	}
+	switch trimmed[0] {
+	case '{':
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(trimmed, &fields); err != nil {
+			return nil, err
+		}
+		return canonicalizeJSONObject(fields)
+	case '[':
+		var items []json.RawMessage
+		if err := json.Unmarshal(trimmed, &items); err != nil {
+			return nil, err
+		}
+		var buf bytes.Buffer
+		buf.WriteByte('[')
+		for i, item := range items {
+			if i > 0 {
+				buf.WriteByte(',')
+			}
+			encoded, err := canonicalizeJSONValue(item)
+			if err != nil {
+				return nil, err
+			}
+			buf.Write(encoded)
+		}
+		buf.WriteByte(']')
+		return buf.Bytes(), nil
+	case '"':
+		var text string
+		if err := json.Unmarshal(trimmed, &text); err != nil {
+			return nil, err
+		}
+		return json.Marshal(text)
+	default:
+		var compact bytes.Buffer
+		if err := json.Compact(&compact, trimmed); err != nil {
+			return nil, err
+		}
+		return compact.Bytes(), nil
+	}
 }
 
 // parseAgentToolArguments decodes and validates tool arguments against its spec.
@@ -588,24 +774,19 @@ func parseAgentToolArguments(spec agentToolSpec, raw string) (agentToolArguments
 		decoder := json.NewDecoder(strings.NewReader(raw))
 		decoder.UseNumber()
 		if err := decoder.Decode(&values); err != nil {
-			return agentToolArguments{}, agentToolValidationFailure(spec.Name, []string{fmt.Sprintf("arguments\n  Invalid JSON object: %v", err)})
+			return agentToolArguments{}, ingressRefusalFailure(constants.ErrGatewayInvalidToolArguments)
 		}
-		var trailing any
+		var trailing json.RawMessage
 		if err := decoder.Decode(&trailing); err != io.EOF {
-			if err == nil {
-				err = fmt.Errorf("%w: multiple JSON values", constants.ErrInvalidJSONBody)
-			}
-			return agentToolArguments{}, agentToolValidationFailure(spec.Name, []string{fmt.Sprintf("arguments\n  Invalid JSON object: %v", err)})
+			return agentToolArguments{}, ingressRefusalFailure(constants.ErrGatewayInvalidToolArguments)
 		}
 		if values == nil {
-			return agentToolArguments{}, agentToolValidationFailure(spec.Name, []string{"arguments\n  Invalid JSON object: null"})
+			return agentToolArguments{}, ingressRefusalFailure(constants.ErrGatewayInvalidToolArguments)
 		}
 	}
-	var problems []string
-	requiredArgs := spec.RequiredArguments()
-	for _, name := range requiredArgs {
+	for _, name := range spec.RequiredArguments() {
 		if value, ok := values[name]; !ok || isJSONNull(value) {
-			problems = append(problems, name+"\n  Field required")
+			return agentToolArguments{}, ingressRefusalFailure(constants.ErrMissingRequiredField)
 		}
 	}
 	names := make([]string, 0, len(values))
@@ -617,8 +798,7 @@ func parseAgentToolArguments(spec agentToolSpec, raw string) (agentToolArguments
 	allowedArgs := stringSet(spec.Arguments())
 	for _, name := range names {
 		if _, ok := allowedArgs[name]; !ok {
-			problems = append(problems, name+"\n  Extra inputs are not permitted")
-			continue
+			return agentToolArguments{}, ingressRefusalFailure(constants.ErrGatewayToolUnknownArgument)
 		}
 		if isJSONNull(values[name]) {
 			continue
@@ -628,33 +808,25 @@ func parseAgentToolArguments(spec agentToolSpec, raw string) (agentToolArguments
 			continue
 		}
 		if !propertyAcceptsRaw(prop, values[name]) {
-			expected := prop.Type
-			if prop.Type == "array" {
-				expected = "array of strings"
-			}
-			problems = append(problems, fmt.Sprintf("%s\n  Input should be a valid %s", name, expected))
-			continue
+			return agentToolArguments{}, ingressRefusalFailure(constants.ErrGatewayToolArgumentTypeInvalid)
 		}
 		if len(prop.Enum) > 0 {
 			var value string
 			if err := json.Unmarshal(values[name], &value); err == nil && !slices.Contains(prop.Enum, value) {
-				problems = append(problems, fmt.Sprintf("%s\n  Input should be one of %s", name, strings.Join(prop.Enum, ", ")))
+				return agentToolArguments{}, ingressRefusalFailure(constants.ErrGatewayToolArgumentTypeInvalid)
 			}
 		}
 	}
-	if len(problems) > 0 {
-		return agentToolArguments{}, agentToolValidationFailure(spec.Name, problems)
-	}
 	canonical, err := canonicalizeToolJSON(raw)
 	if err != nil {
-		return agentToolArguments{}, agentToolValidationFailure(spec.Name, []string{fmt.Sprintf("arguments\n  Invalid JSON object: %v", err)})
+		return agentToolArguments{}, ingressRefusalFailure(constants.ErrGatewayInvalidToolArguments)
 	}
 	if spec.Simulated {
 		return agentToolArguments{tool: spec.Name, rawJSON: canonical}, nil
 	}
 	contract, err := decodeAgentToolContract(spec.Name, raw)
 	if err != nil {
-		return agentToolArguments{}, agentToolValidationFailure(spec.Name, []string{fmt.Sprintf("arguments\n  Input does not match the %s request contract: %v", spec.Name, err)})
+		return agentToolArguments{}, ingressRefusalFailure(constants.ErrGatewayToolArgumentTypeInvalid)
 	}
 	return agentToolArguments{tool: spec.Name, contract: contract, rawJSON: canonical}, nil
 }
@@ -815,7 +987,7 @@ func decodeAgentToolRequest(spec agentToolSpec, declared bool, raw string) agent
 			var problem string
 			raw, request.TargetSelectors, request.TargetsPresent, problem = splitTargetOperators(raw)
 			if problem != "" {
-				request.Failure = agentToolValidationFailure(spec.Name, []string{harnessTargetOperatorsArgument + "\n  " + problem})
+				request.Failure = ingressRefusalFailure(constants.ErrHarnessTargetsInvalid)
 			}
 		}
 	}
@@ -831,7 +1003,7 @@ func decodeAgentToolRequest(spec agentToolSpec, declared bool, raw string) agent
 	}
 	shell, err := decodeRunShellCommandRequest(raw)
 	if err != nil {
-		request.Failure = &agentToolFailure{ErrorType: agentToolErrorExecution, Error: fmt.Sprintf("invalid %s request: %v", spec.Name, err)}
+		request.Failure = ingressRefusalFailure(constants.ErrGatewayInvalidToolArguments)
 		return request
 	}
 	request.Shell = &shell

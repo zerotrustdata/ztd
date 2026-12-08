@@ -314,7 +314,7 @@ func TestOperatorCommandSubscribed_DoesNotReviveStoppedOrTerminatedOperators(t *
 
 func operatorCreateRequest(t *testing.T, deploymentID string) models.PlatformEnrollmentCreateRequest {
 	t.Helper()
-	operatorCSR, _, cliCSR, _ := generateOperatorCSRsAndKeys(t)
+	operatorCSR, _ := generateOperatorCSRAndKey(t)
 	token, tokenHash := newPlatformEnrollmentTestToken(t)
 	platformEnrollmentTestTokensByHash.Store(tokenHash, token)
 	return models.PlatformEnrollmentCreateRequest{
@@ -324,7 +324,7 @@ func operatorCreateRequest(t *testing.T, deploymentID string) models.PlatformEnr
 		Hostname:          "operator.local",
 		SystemFingerprint: "host-fingerprint",
 		DeploymentID:      deploymentID,
-		Operator:          &models.PlatformOperatorCSRPayload{OperatorCSRPEM: operatorCSR, CLICSRPEM: cliCSR, ActuatorPublicKey: testActuatorPublicKeyHex, AuditorPublicKey: testAuditorPublicKeyHex, AuditorKeyID: testAuditorKeyID},
+		Operator:          &models.PlatformOperatorCSRPayload{OperatorCSRPEM: operatorCSR, ActuatorPublicKey: testActuatorPublicKeyHex, AuditorPublicKey: testAuditorPublicKeyHex, AuditorKeyID: testAuditorKeyID},
 	}
 }
 

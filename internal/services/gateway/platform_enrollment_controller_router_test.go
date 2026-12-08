@@ -865,7 +865,7 @@ func TestPlatformEnrollmentRouter_RevokeAuthorizationAndRequestStates(t *testing
 	})
 
 	completedCSR, completedKey := generateAppCSRAndKey(t)
-	requestID, token, approved := createAndApproveRequest(t, env.testEnv, models.PlatformComponentDashboard, "dashboard-revoke-completed", "dashboard-revoke-completed.local", completedCSR, "", "")
+	requestID, token, approved := createAndApproveRequest(t, env.testEnv, models.PlatformComponentDashboard, "dashboard-revoke-completed", "dashboard-revoke-completed.local", completedCSR, "")
 	_, err = env.enrollSvc.Complete(context.Background(), token, models.PlatformEnrollmentProofs{App: signCompletionTranscript(t, approved, completedKey)})
 	require.NoError(t, err)
 
@@ -923,13 +923,12 @@ func TestPlatformEnrollmentRouter_BatchDecisionAuthorizationAndAtomicResult(t *t
 
 func TestPlatformEnrollmentRouter_ReceiptsEndpointReturnsAllEnrollmentReceiptsForOwner(t *testing.T) {
 	env := setupPlatformEnrollmentRouterEnv(t)
-	operatorCSR, operatorKey, cliCSR, cliKey := generateOperatorCSRsAndKeys(t)
+	operatorCSR, operatorKey := generateOperatorCSRAndKey(t)
 	requestID, token, approved := createAndApproveRequest(t, env.testEnv,
 		models.PlatformComponentOperator, "operator-receipts", "operator-receipts.local",
-		"", operatorCSR, cliCSR)
+		"", operatorCSR)
 	_, err := env.enrollSvc.Complete(t.Context(), token, models.PlatformEnrollmentProofs{
 		Operator: signCompletionTranscript(t, approved, operatorKey),
-		CLI:      signCompletionTranscript(t, approved, cliKey),
 	})
 	require.NoError(t, err)
 

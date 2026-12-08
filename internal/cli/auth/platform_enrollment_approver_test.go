@@ -114,8 +114,8 @@ func ownerOperatorApproverTarget() models.PlatformEnrollmentDecisionTarget {
 	return models.PlatformEnrollmentDecisionTarget{
 		RequestID: "req-op-1",
 		Fingerprints: models.PlatformEnrollmentCSRFingerprints{
-			Operator: "sha256:op",
-			CLI:      "sha256:cli",
+			Operator:   "sha256:op",
+			AuditorKey: "sha256:auditor",
 		},
 	}
 }
@@ -158,7 +158,7 @@ func TestOwnerOperatorEnrollmentApprover(t *testing.T) {
 
 	t.Run("rejects missing worker CSR fingerprints before querying", func(t *testing.T) {
 		target := ownerOperatorApproverTarget()
-		target.Fingerprints.CLI = ""
+		target.Fingerprints.AuditorKey = ""
 		client := &cmdtest.MockAPIClient{}
 		err := auth.OwnerOperatorEnrollmentApprover(client, nil, "eval deploy")(t.Context(), target)
 		require.ErrorIs(t, err, constants.ErrPlatformEnrollmentCSRMismatch)
@@ -172,7 +172,7 @@ func TestOwnerOperatorEnrollmentApprover(t *testing.T) {
 			GetResp: ownerApproverPending(t, models.PlatformEnrollmentPendingRequest{
 				RequestID:     target.RequestID,
 				ComponentKind: models.PlatformComponentOperator,
-				Fingerprints:  models.PlatformEnrollmentCSRFingerprints{Operator: target.Fingerprints.Operator, CLI: "sha256:other"},
+				Fingerprints:  models.PlatformEnrollmentCSRFingerprints{Operator: target.Fingerprints.Operator, AuditorKey: "sha256:other"},
 			}),
 		}
 		err := auth.OwnerOperatorEnrollmentApprover(client, nil, "eval deploy")(t.Context(), target)

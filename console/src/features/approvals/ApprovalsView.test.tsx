@@ -118,7 +118,7 @@ describe('ApprovalsView platform enrollment decisions', () => {
               component_name: 'ztdo',
               capabilities: ['inference'],
               hosted_providers: ['gemini', 'openai'],
-              fingerprints: { operator: 'SHA256:op-fp', cli: 'SHA256:cli-fp' },
+              fingerprints: { operator: 'SHA256:op-fp' },
             },
             {
               ...PENDING_REQ,
@@ -126,7 +126,7 @@ describe('ApprovalsView platform enrollment decisions', () => {
               component_kind: 'operator',
               component_name: 'ztdo',
               capabilities: ['data', 'inference'],
-              fingerprints: { operator: 'SHA256:op2-fp', cli: 'SHA256:cli2-fp' },
+              fingerprints: { operator: 'SHA256:op2-fp' },
             },
           ],
         },

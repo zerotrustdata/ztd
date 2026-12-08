@@ -399,15 +399,105 @@ const suppressedOutput = "[OUTPUT_SUPPRESSED]"
 // persisted. The value never passes through in plaintext.
 const untokenizedValue = "{{UEI_UNAVAILABLE}}"
 
+const (
+	// mldsa65HexSignatureLen is the exact hex length of a FIPS 204 ML-DSA-65
+	// signature (3,309 bytes = 6,618 hex characters).
+	mldsa65HexSignatureLen = 6618
+	// mldsa65Base64SignatureLen is the exact standard base64 length of a
+	// FIPS 204 ML-DSA-65 signature (3,309 bytes = 4,412 base64 characters).
+	mldsa65Base64SignatureLen = 4412
+)
+
+func isHexByte(b byte) bool {
+	return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
+}
+
+func isWordByte(b byte) bool {
+	return isHexByte(b) || (b >= 'g' && b <= 'z') || (b >= 'G' && b <= 'Z') || b == '_'
+}
+
+func isBase64Byte(b byte) bool {
+	return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '+' || b == '/'
+}
+
+func isExactHexSignature(value string) bool {
+	if len(value) != mldsa65HexSignatureLen {
+		return false
+	}
+	for i := 0; i < len(value); i++ {
+		if !isHexByte(value[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func isExactBase64Signature(value string) bool {
+	if len(value) != mldsa65Base64SignatureLen {
+		return false
+	}
+	for i := 0; i < len(value); i++ {
+		if !isBase64Byte(value[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// replaceMLDSA65HexSignatures replaces standalone exact-length ML-DSA-65 hex
+// signatures in plain text using tokenize.
+func replaceMLDSA65HexSignatures(input string, tokenize func(string) string) string {
+	if len(input) < mldsa65HexSignatureLen {
+		return input
+	}
+	var out strings.Builder
+	last := 0
+	for i := 0; i < len(input); {
+		if !isHexByte(input[i]) {
+			i++
+			continue
+		}
+		start := i
+		for i < len(input) && isHexByte(input[i]) {
+			i++
+		}
+		if i-start != mldsa65HexSignatureLen {
+			continue
+		}
+		if (start > 0 && isWordByte(input[start-1])) || (i < len(input) && isWordByte(input[i])) {
+			continue
+		}
+		out.WriteString(input[last:start])
+		out.WriteString(tokenize(input[start:i]))
+		last = i
+	}
+	if last == 0 {
+		return input
+	}
+	out.WriteString(input[last:])
+	return out.String()
+}
+
 // ScrubText replaces every sensitive value in arbitrary text with its
 // reversible UEI token. The surrounding text, including the key of a
 // key-value pair, stays as written. A JSON object or array stays valid JSON
 // (see scrubJSONText).
 func (s *ScrubbingService) ScrubText(ctx context.Context, input string) string {
+	return s.scrubText(ctx, input, false)
+}
+
+// ScrubInferenceText scrubs outbound model-provider inference text: it applies
+// ScrubText and also tokenizes raw ML-DSA-65 signatures (6,618-char hex or
+// 4,412-char base64 under signature fields) into reversible UEI placeholders.
+func (s *ScrubbingService) ScrubInferenceText(ctx context.Context, input string) string {
+	return s.scrubText(ctx, input, true)
+}
+
+func (s *ScrubbingService) scrubText(ctx context.Context, input string, tokenizeSignatures bool) string {
 	if !s.IsEnabled() {
 		return suppressedOutput
 	}
-	if scrubbed, ok := s.scrubJSONText(ctx, input); ok {
+	if scrubbed, ok := s.scrubJSONText(ctx, input, tokenizeSignatures); ok {
 		return scrubbed
 	}
 
@@ -415,6 +505,9 @@ func (s *ScrubbingService) ScrubText(ctx context.Context, input string) string {
 	result := input
 	for _, scrubber := range s.scrubbers {
 		result = scrubber.Scrub(result, tokenize)
+	}
+	if tokenizeSignatures {
+		result = replaceMLDSA65HexSignatures(result, tokenize)
 	}
 
 	// In strict mode, also tokenize the values of inherently sensitive keys

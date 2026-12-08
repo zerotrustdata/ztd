@@ -237,7 +237,7 @@ Expect two remote Operators (data and inference) plus the embedded Gateway Opera
 
 Use the Operator session ID from `operator list` for a reversible process stop: `./ztd operator stop <operator-session-id> --reason "planned maintenance"`. The command targets one active remote Operator owned by the authenticated user. The Gateway records `stopped` only after the governed shutdown request dispatches successfully; the embedded Gateway Operator is refused as a target. The enrollment is not revoked, but the Operator identity is held in memory only, so the next `./ztd operator start` submits a new enrollment request that needs owner approval.
 
-Use the completed platform enrollment request ID for permanent identity revocation: `./ztd auth enroll revoke <request-id> --reason "host retired" --yes`. Operator revocation invalidates the Operator and companion CLI certificates, deactivates their sessions, marks the Operator `terminated`, and disconnects established pub/sub connections. The workload must submit a new enrollment request and receive owner approval before it can authenticate again.
+Use the completed platform enrollment request ID for permanent identity revocation: `./ztd auth enroll revoke <request-id> --reason "host retired" --yes`. Operator revocation invalidates the Operator certificate, deactivates its session, marks the Operator `terminated`, and disconnects established pub/sub connections. The workload must submit a new enrollment request and receive owner approval before it can authenticate again.
 
 ### Provider-boundary Observer Operator (provider host; Windows example)
 

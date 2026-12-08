@@ -300,7 +300,7 @@ func (g *GatewayService) mcpInitialize(params json.RawMessage) InitializeResult 
 			Name:    mcpServerName,
 			Version: mcpServerVersion,
 		},
-		Instructions: "ztd ztd Gateway. Tool calls are executed through the platform's fail-closed governance pipeline; some calls may pause for out-of-band (WebAuthn) authorization.",
+		Instructions: "ztd Gateway. Tool calls are executed through the platform's fail-closed governance pipeline; some calls may pause for out-of-band (WebAuthn) authorization.",
 	}
 }
 

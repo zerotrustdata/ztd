@@ -404,6 +404,7 @@ func (e *CampaignExporter) ExportRun(
 		return nil, err
 	}
 	aggregateState.attachModelRegistry(spec.GetModelRegistry())
+	aggregateState.attachJudgeVariant(spec.GetJudgeVariant())
 	aggregateState.Release = release
 	if RunAggregateComplete(assignments, results, aggregateState) {
 		if aggregateState.ProviderEnvironment, err = observationReader.ObservedProviderEnvironment(ctx, results); err != nil {

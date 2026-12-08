@@ -42,7 +42,7 @@ func TestEveryOperatorCapabilityCombinationPreservesMembership(t *testing.T) {
 				require.Equal(t, effective.Has(constants.OperatorCapabilityData), IsDataOperator(op))
 				commandErr := ValidateWitnessCommand(ResolveOperatorCapabilities(cfg), "pwd")
 				nativeToolErr := ValidateWitnessNativeTool(ResolveOperatorCapabilities(cfg), constants.MCPToolRunShellCommand)
-				if capabilities.Has(constants.OperatorCapabilityData) || capabilities.Has(constants.OperatorCapabilityInference) {
+				if capabilities.Has(constants.OperatorCapabilityData) {
 					require.NoError(t, commandErr)
 					require.NoError(t, nativeToolErr)
 				} else {

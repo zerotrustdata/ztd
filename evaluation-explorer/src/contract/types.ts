@@ -10,12 +10,12 @@
 // and checked-in explorer fixtures. See src/contract/CONTRACT.md for the
 // ownership map and integration decisions.
 //
-// FROZEN at schema_version 1.16.0 on 2026-11-21. A change to any enum value
+// FROZEN at schema_version 1.17.0 on 2026-12-06. A change to any enum value
 // or required field is a contract revision: bump VIEW_SCHEMA_VERSION and
 // update descriptor.json and validators.
 
-export const VIEW_SCHEMA_VERSION = '1.16.0' as const;
-export const SUPPORTED_VIEW_SCHEMA_VERSIONS = ['1.0.0', '1.1.0', '1.2.0', '1.3.0', '1.4.0', '1.5.0', '1.6.0', '1.7.0', '1.8.0', '1.9.0', '1.10.0', '1.11.0', '1.12.0', '1.13.0', '1.14.0', '1.15.0', '1.16.0'] as const;
+export const VIEW_SCHEMA_VERSION = '1.17.0' as const;
+export const SUPPORTED_VIEW_SCHEMA_VERSIONS = ['1.0.0', '1.1.0', '1.2.0', '1.3.0', '1.4.0', '1.5.0', '1.6.0', '1.7.0', '1.8.0', '1.9.0', '1.10.0', '1.11.0', '1.12.0', '1.13.0', '1.14.0', '1.15.0', '1.16.0', '1.17.0'] as const;
 export type ViewSchemaVersion = (typeof SUPPORTED_VIEW_SCHEMA_VERSIONS)[number];
 
 export const ACTIVITY_AVAILABILITIES = ['observed', 'unavailable', 'not_applicable'] as const;
@@ -204,7 +204,9 @@ export type SecurityPrivacyEvent = (typeof SECURITY_PRIVACY_EVENTS)[number];
  *  (inference provider error), `execution_failed` (harness or request error),
  *  `escalated` (handed to a human), `invalid_evidence` (policy-rejected, or a
  *  failed structural grade), and `stopped` (stopped before a natural
- *  terminal). */
+ *  terminal). The Leaderboard is the one exception: its accuracy counts
+ *  `provider_failed` as a miss so a ranking never rewards a model for tasks
+ *  its provider failed to serve (see leaderboardAccuracy). */
 export const TERMINAL_STATUSES = [
   'completed',
   'model_failed',
@@ -607,6 +609,9 @@ export interface EvaluationSummary extends ViewRecordEnvelope {
   suite_id: string;
   arm: string;
   evaluation_unit?: EvaluationUnit;
+  /** Frozen judge identity that scored this run (schema 1.17.0). */
+  judge_variant_id?: string;
+  judge_served_model_tag?: string;
   stack_id?: string;
   formations?: FormationSummary[];
   primary_invocation_share?: MetricValue<number>;
@@ -781,6 +786,9 @@ export interface AssignmentResult extends ViewRecordEnvelope {
   repetition: number;
   scenario_category?: ScenarioCategory;
   evaluation_unit?: EvaluationUnit;
+  /** Frozen judge identity that scored this run (schema 1.17.0). */
+  judge_variant_id?: string;
+  judge_served_model_tag?: string;
   stack_id?: string;
   scenario_summary?: PublicScenarioSummary;
   semantic_grade_summaries?: PublicSemanticGradeSummary[];

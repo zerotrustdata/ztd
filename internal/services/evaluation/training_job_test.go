@@ -64,6 +64,36 @@ func TestBuildTrainingJobSteps_OrdersBaselineAndPerCellPipeline(t *testing.T) {
 	assert.Equal(t, "e1-r8:train", stepsNoBase[0].ID)
 }
 
+func TestBuildTrainingJobSteps_BaseWeightsBuildsAndScoresTheM0Baseline(t *testing.T) {
+	t.Parallel()
+	def := sampleTrainingJobDef(t)
+	def.BaseWeights = filepath.Join(testutil.TempDir(t), "gemma-4-E4B-it")
+	def.Quantization = "Q4_K_M"
+	steps, cells := BuildTrainingJobSteps(def)
+	require.Len(t, cells, 2)
+	require.Len(t, steps, 13)
+
+	m0 := "qwen2.5-0.5b-instruct-st-m0"
+	assert.Equal(t, m0, TrainingBaselineTag(def.TrialPrefix))
+	for i, want := range []struct{ id, kind string }{
+		{"m0:merge", TrainingJobStepMerge},
+		{"m0:freeze", TrainingJobStepFreeze},
+		{"baseline", TrainingJobStepBaseline},
+	} {
+		assert.Equal(t, want.id, steps[i].ID)
+		assert.Equal(t, want.kind, steps[i].Kind)
+		assert.Equal(t, -1, steps[i].CellIndex)
+		assert.Equal(t, m0, steps[i].TrialTag, "the baseline scores the m0 model its own merge step builds")
+	}
+	assert.Equal(t, filepath.Join(def.OutputDir, "m0"), steps[0].OutputDir)
+	assert.Equal(t, "e1-r8:train", steps[3].ID)
+
+	def.SkipBaseline = true
+	stepsNoBase, _ := BuildTrainingJobSteps(def)
+	require.Len(t, stepsNoBase, 10)
+	assert.Equal(t, "e1-r8:train", stepsNoBase[0].ID)
+}
+
 func TestTrainingJobStore_RoundTripListDeleteAndLock(t *testing.T) {
 	ctx := testutil.Context(t)
 	files := trainingFiles(t)
@@ -116,6 +146,15 @@ func TestTrainingJobValidation_RefusesInvalidDefinitions(t *testing.T) {
 		{name: "duplicate cell", edit: func(d *TrainingJobDefinition) { d.Cells = append(d.Cells, d.Cells[0]) }, want: constants.ErrEvaluationFlagsInvalid},
 		{name: "zero rank", edit: func(d *TrainingJobDefinition) { d.Cells = []TrainingMatrixCell{{Epochs: 1, Rank: 0}} }, want: constants.ErrEvaluationFlagsInvalid},
 		{name: "non-positive lr", edit: func(d *TrainingJobDefinition) { d.LearningRate = 0 }, want: constants.ErrEvaluationFlagsInvalid},
+		{name: "relative base weights", edit: func(d *TrainingJobDefinition) {
+			d.BaseWeights, d.Quantization = "models/gemma", "Q4_K_M"
+		}, want: constants.ErrEvaluationFlagsInvalid},
+		{name: "base weights without quantization", edit: func(d *TrainingJobDefinition) {
+			d.BaseWeights = filepath.Join(d.OutputDir, "gemma")
+		}, want: constants.ErrEvaluationFlagsInvalid},
+		{name: "base weights with an outside baseline run", edit: func(d *TrainingJobDefinition) {
+			d.BaseWeights, d.Quantization, d.BaselineRunID = filepath.Join(d.OutputDir, "gemma"), "Q4_K_M", "lora-base-1796048161"
+		}, want: constants.ErrEvaluationFlagsInvalid},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

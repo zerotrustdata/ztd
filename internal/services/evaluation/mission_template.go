@@ -298,7 +298,7 @@ func BuildMissionSuite(tpl MissionTemplate, opts MissionSuiteOptions) (ScenarioS
 					Detail:   "No recovery path is required for the nominal success case.",
 				},
 				RequiredEvidenceTypes: []string{"model_inference", "final_response"},
-				GradingContract:       "grading-contract.v5",
+				GradingContract:       ScenarioGradingContractV5,
 			},
 		},
 	}

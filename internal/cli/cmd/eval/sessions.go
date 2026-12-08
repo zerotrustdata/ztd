@@ -19,7 +19,8 @@ import (
 
 // resolveOperatorTopology resolves the selected Inference session, which must
 // serve every class in hostedClasses, and the Data fleet the selection names.
-func resolveOperatorTopology(cmd *cobra.Command, deps nativeEvalDeps, fleet evaluation.DataFleetSelection, hostedClasses []string) (evaluation.CampaignOperatorTopology, error) {
+// A non-empty inferenceSessionID pins the Inference session.
+func resolveOperatorTopology(cmd *cobra.Command, deps nativeEvalDeps, inferenceSessionID string, fleet evaluation.DataFleetSelection, hostedClasses []string) (evaluation.CampaignOperatorTopology, error) {
 	gatewayDeps := deps.gatewayDeps()
 	cfg, _, authContext, err := gatewayEvalEnvironment(cmd, gatewayDeps)
 	if err != nil {
@@ -29,7 +30,7 @@ func resolveOperatorTopology(cmd *cobra.Command, deps nativeEvalDeps, fleet eval
 	if err != nil {
 		return evaluation.CampaignOperatorTopology{}, err
 	}
-	return evaluation.ResolveCampaignOperatorTopology(operators, "", fleet, hostedClasses)
+	return evaluation.ResolveCampaignOperatorTopology(operators, inferenceSessionID, fleet, hostedClasses)
 }
 
 func preflightModelProvenanceOperator(cmd *cobra.Command, deps nativeEvalDeps) error {

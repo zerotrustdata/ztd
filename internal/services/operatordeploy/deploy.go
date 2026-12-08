@@ -643,7 +643,7 @@ func readWorkerFingerprints(ctx context.Context, target DeployTarget, dir string
 	if state != nil && state.Phase == models.OperatorDeploymentPhaseFailed {
 		return models.PlatformEnrollmentCSRFingerprints{}, fmt.Errorf("%w: Operator in %s failed before recording keys: %s", constants.ErrOperatorDeployFailed, dir, state.Error), true
 	}
-	if state == nil || state.Fingerprints.Operator == "" || state.Fingerprints.CLI == "" {
+	if state == nil || state.Fingerprints.Operator == "" || state.Fingerprints.AuditorKey == "" {
 		return models.PlatformEnrollmentCSRFingerprints{}, fmt.Errorf("%w: Operator in %s recorded no enrollment keys for this launch", constants.ErrOperatorDeployFailed, dir), false
 	}
 	return state.Fingerprints, nil, true

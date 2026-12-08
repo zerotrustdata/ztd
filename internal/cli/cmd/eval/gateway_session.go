@@ -200,7 +200,8 @@ func evalListOperators(
 // can execute under it. A nil run is a run start: the returned governance is
 // what the new run freezes. Otherwise the live governance must equal what run
 // froze. The posture is immutable at runtime and a rebind is a governed
-// action, so one read before scheduling or execution suffices.
+// action, so one read before scheduling or execution suffices. A non-empty
+// inferenceSessionID pins the Inference Operator the decision preflight checks.
 func evalPreflightGatewayGovernance(
 	cmd *cobra.Command,
 	deps gatewayEvalDeps,
@@ -208,6 +209,7 @@ func evalPreflightGatewayGovernance(
 	authContext *auth.ClientAuthContext,
 	spec *evalv1.EvaluationCampaignSpec,
 	run *evalv1.EvaluationRun,
+	inferenceSessionID string,
 ) (evaluation.RunGovernance, error) {
 	gatewayClient, err := deps.clientFactory(nativeEvalClientConfig(cfg, authContext))
 	if err != nil {
@@ -246,7 +248,7 @@ func evalPreflightGatewayGovernance(
 	if err != nil {
 		return evaluation.RunGovernance{}, fmt.Errorf("evaluation: decision provider preflight: %w", err)
 	}
-	inference, err := evaluation.SelectInferenceOperator(operators, "", evaluation.CampaignProviderClasses(spec))
+	inference, err := evaluation.SelectInferenceOperator(operators, inferenceSessionID, evaluation.CampaignProviderClasses(spec))
 	if err != nil {
 		return evaluation.RunGovernance{}, fmt.Errorf("evaluation: decision provider preflight: %w", err)
 	}

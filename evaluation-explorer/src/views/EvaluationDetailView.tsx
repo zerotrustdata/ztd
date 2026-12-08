@@ -146,7 +146,7 @@ export function EvaluationDetailView() {
         { key: 'verification', label: 'Verification', value: run.native_result ? run.native_result.verification_valid ? 'Valid' : 'Invalid' : run.verifier_state === 'not_run' ? 'Pending verification' : verifierStateLabels[run.verifier_state], tone: run.native_result ? run.native_result.verification_valid ? 'ok' : 'critical' : verifierStateTone(run.verifier_state) },
         { key: 'evidence', label: 'Evidence bundle', value: run.evidence_link ? 'Published' : 'Not published', tone: run.evidence_link ? 'info' : 'neutral' },
       ]} targets={{ run: 'run-identity', results: 'run-results', verification: 'run-verification', evidence: 'run-evidence' }} />
-      {run.lifecycle_state === 'running' || run.lifecycle_state === 'queued' ? <Link to="/" className="campaign-primary-action">Watch it Live</Link> : null}
+      {run.lifecycle_state === 'running' || run.lifecycle_state === 'queued' ? <Link to="/live" className="campaign-primary-action">Watch it Live</Link> : null}
       </PageHero>
       <div className="evaluation-sections">
 

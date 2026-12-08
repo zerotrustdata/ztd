@@ -769,17 +769,24 @@ type runCompareJSON struct {
 	Regressions  int                `json:"regressions"`
 	Improvements int                `json:"improvements"`
 	Changes      []runCompareChange `json:"changes"`
+	Paired       runComparePaired   `json:"paired"`
 }
 
 // runCellKey names a matrix cell independently of the run it belongs to.
 func runCellKey(assignment *evalv1.EvaluationAssignment, crossModel bool) string {
+	return fmt.Sprintf("%s | rep %d", runCellItemKey(assignment, crossModel), assignment.GetRepetition())
+}
+
+// runCellItemKey names the item a cell repeats: its scenario in its target,
+// the role alone under crossModel.
+func runCellItemKey(assignment *evalv1.EvaluationAssignment, crossModel bool) string {
 	target := assignmentTarget(assignment)
 	if crossModel {
 		if t, ok := assignment.GetTarget().(*evalv1.EvaluationAssignment_Homogeneous); ok {
 			target = assignmentRoleLabel(t.Homogeneous.GetDesignatedRole())
 		}
 	}
-	return fmt.Sprintf("%s | %s | rep %d", assignment.GetScenarioId(), target, assignment.GetRepetition())
+	return fmt.Sprintf("%s | %s", assignment.GetScenarioId(), target)
 }
 
 // assignmentTarget names what an assignment exercises: `<served model>/<role>`
@@ -820,28 +827,32 @@ func assignmentDuration(assignment *evalv1.EvaluationAssignment, result *evalv1.
 	return completed.AsTime().Sub(started.AsTime()), true
 }
 
-func loadRunCells(ctx context.Context, store *evaluation.Store, runID string, crossModel bool) (map[string]runCell, error) {
+// loadRunCells returns a run's cells by cell key, and each cell key's item.
+func loadRunCells(ctx context.Context, store *evaluation.Store, runID string, crossModel bool) (map[string]runCell, map[string]string, error) {
 	assignments, err := store.ListAssignments(ctx, runID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	cells := make(map[string]runCell, len(assignments))
+	items := make(map[string]string, len(assignments))
 	for _, assignment := range assignments {
 		cell := runCell{Status: strings.ToLower(strings.TrimPrefix(assignment.GetLifecycleStatus().String(), "EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_"))}
 		exists, err := store.AssignmentResultExists(ctx, runID, assignment.GetAssignmentId())
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if exists {
 			result, err := store.LoadAssignmentResult(ctx, runID, assignment.GetAssignmentId())
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			cell = cellFromResult(result)
 		}
-		cells[runCellKey(assignment, crossModel)] = cell
+		key := runCellKey(assignment, crossModel)
+		cells[key] = cell
+		items[key] = runCellItemKey(assignment, crossModel)
 	}
-	return cells, nil
+	return cells, items, nil
 }
 
 func summarizeRunCells(runID, campaignID string, cells map[string]runCell) runCompareSide {
@@ -904,6 +915,7 @@ func compareRunCells(left, right map[string]runCell) (onlyLeft, onlyRight []stri
 func compareRuns(ctx context.Context, fileSvc fs.RuntimeFileService, leftRunID, rightRunID string, crossModel bool) (runCompareJSON, error) {
 	sides := make([]runCompareSide, 0, 2)
 	cellSets := make([]map[string]runCell, 0, 2)
+	itemRates := make([]map[string]itemRate, 0, 2)
 	for _, runID := range []string{leftRunID, rightRunID} {
 		store, _, err := evaluation.LocateRun(ctx, fileSvc, runID)
 		if err != nil {
@@ -913,15 +925,19 @@ func compareRuns(ctx context.Context, fileSvc fs.RuntimeFileService, leftRunID, 
 		if err != nil {
 			return runCompareJSON{}, fmt.Errorf("evaluation: runs compare: %w", err)
 		}
-		cells, err := loadRunCells(ctx, store, runID, crossModel)
+		cells, items, err := loadRunCells(ctx, store, runID, crossModel)
 		if err != nil {
 			return runCompareJSON{}, fmt.Errorf("evaluation: runs compare: %w", err)
 		}
 		cellSets = append(cellSets, cells)
+		itemRates = append(itemRates, tallyItems(cells, items))
 		sides = append(sides, summarizeRunCells(runID, run.GetCampaignBinding().GetCampaignId(), cells))
 	}
 	onlyLeft, onlyRight, changes := compareRunCells(cellSets[0], cellSets[1])
-	payload := runCompareJSON{Left: sides[0], Right: sides[1], OnlyInLeft: onlyLeft, OnlyInRight: onlyRight, Changes: changes}
+	payload := runCompareJSON{
+		Left: sides[0], Right: sides[1], OnlyInLeft: onlyLeft, OnlyInRight: onlyRight, Changes: changes,
+		Paired: pairRunItems(itemRates[0], itemRates[1]),
+	}
 	if payload.OnlyInLeft == nil {
 		payload.OnlyInLeft = []string{}
 	}
@@ -951,7 +967,14 @@ func runsCompareCmd(deps nativeEvalDeps) *cobra.Command {
 every cell whose outcome or deterministic score differs. A cell that passed in
 the first run and did not in the second is a regression. Archived runs compare
 like any other. Pass --cross-model to match cells by scenario, role, and
-repetition across two different model tags (such as a base run and a LoRA trial).`,
+repetition across two different model tags (such as a base run and a LoRA trial).
+
+The paired line compares items (a scenario in a role) with each item's pass
+rate pooled over every repetition its run measured, so runs with different
+repetition counts pair without discarding any. It reports the mean per-item
+delta with its 95% interval and an exact sign test over the items that moved,
+and names the right run better or worse only when both agree at 5%; otherwise
+the difference is inconclusive at this sample size.`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			_, fileSvc, err := nativeEvalEnvironment(cmd, deps)
@@ -971,6 +994,7 @@ repetition across two different model tags (such as a base run and a LoRA trial)
 			}
 			_, _ = fmt.Fprintf(out, "Regressions: %d  Improvements: %d  Only in %s: %d  Only in %s: %d\n",
 				payload.Regressions, payload.Improvements, args[0], len(payload.OnlyInLeft), args[1], len(payload.OnlyInRight))
+			_, _ = fmt.Fprintln(out, pairedSummaryLine(payload.Paired))
 			if len(payload.Changes) == 0 {
 				return nil
 			}

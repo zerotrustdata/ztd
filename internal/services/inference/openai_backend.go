@@ -26,20 +26,23 @@ import (
 
 const (
 	openaiComponent  = "openai_backend"
+	metaComponent    = "meta_backend"
 	openaiAPIVersion = "v1"
 )
 
-// OpenAIBackend is the hosted client for the OpenAI Responses API. It streams
-// POST /v1/responses over server-sent events with store disabled and encrypted
-// reasoning enabled, and sends the API key only in the Authorization Bearer
-// header. Before every generation it reads the model's metadata and binds the
-// provider's created timestamp into the hosted model identity digest, so a
-// campaign's frozen digest fails closed when the provider changes or reroutes
-// the model behind the name.
+// OpenAIBackend is the hosted client for OpenAI Responses API providers
+// (OpenAI and Meta Muse). It streams POST /v1/responses over server-sent
+// events with store disabled and encrypted reasoning enabled, and sends the
+// API key only in the Authorization Bearer header. Before every generation it
+// reads the model's metadata and binds the provider's stable version into the
+// hosted model identity digest, so a campaign's frozen digest fails closed
+// when the provider changes or reroutes the model behind the name.
 type OpenAIBackend struct {
 	providerHTTP
-	origin string
-	logger *slog.Logger
+	providerClass string
+	component     string
+	origin        string
+	logger        *slog.Logger
 }
 
 var _ HostedBackend = (*OpenAIBackend)(nil)
@@ -48,27 +51,43 @@ var _ HostedBackend = (*OpenAIBackend)(nil)
 // origin. Credentials travel only in the Authorization Bearer header; redirects
 // and client retries are disabled.
 func NewOpenAIBackend(origin, key string, logger *slog.Logger) (*OpenAIBackend, error) {
+	return newResponsesBackend(constants.InferenceProviderOpenAI, openaiComponent, origin, key, logger)
+}
+
+// NewMetaBackend builds a Meta Muse Responses API client only against the meta
+// class's fixed API origin.
+func NewMetaBackend(origin, key string, logger *slog.Logger) (*OpenAIBackend, error) {
+	return newResponsesBackend(constants.InferenceProviderMeta, metaComponent, origin, key, logger)
+}
+
+func newResponsesBackend(providerClass, component, origin, key string, logger *slog.Logger) (*OpenAIBackend, error) {
 	if logger == nil {
-		return nil, fmt.Errorf("%s: %w", openaiComponent, constants.ErrMissingRequiredField)
+		return nil, fmt.Errorf("%s: %w", component, constants.ErrMissingRequiredField)
 	}
-	expected, _ := constants.HostedInferenceProviderOrigin(constants.InferenceProviderOpenAI)
-	if origin != expected {
-		return nil, fmt.Errorf("%s: hosted origin: %w", openaiComponent, constants.ErrInferenceEndpointInvalid)
+	expected, ok := constants.HostedInferenceProviderOrigin(providerClass)
+	if !ok || origin != expected {
+		return nil, fmt.Errorf("%s: hosted origin: %w", component, constants.ErrInferenceEndpointInvalid)
 	}
 	if strings.TrimSpace(key) == "" || strings.ContainsAny(key, "\r\n") {
-		return nil, fmt.Errorf("%s: %w", openaiComponent, constants.ErrInferenceHostedProviderKeyMissing)
+		return nil, fmt.Errorf("%s: %w", component, constants.ErrInferenceHostedProviderKeyMissing)
 	}
 	headers := http.Header{}
 	headers.Set(constants.HeaderAuthorization, constants.BearerScheme+strings.TrimSpace(key))
-	provider, err := newHostedProviderHTTP(openaiComponent, origin, headers)
+	provider, err := newHostedProviderHTTP(component, origin, headers)
 	if err != nil {
 		return nil, err
 	}
-	return &OpenAIBackend{providerHTTP: provider, origin: provider.base.String(), logger: logger}, nil
+	return &OpenAIBackend{
+		providerHTTP:  provider,
+		providerClass: providerClass,
+		component:     component,
+		origin:        provider.base.String(),
+		logger:        logger,
+	}, nil
 }
 
 // ProviderClass implements HostedBackend.
-func (b *OpenAIBackend) ProviderClass() string { return constants.InferenceProviderOpenAI }
+func (b *OpenAIBackend) ProviderClass() string { return b.providerClass }
 
 // openaiModel is one entry of GET /v1/models or GET /v1/models/{model}.
 type openaiModel struct {
@@ -78,14 +97,28 @@ type openaiModel struct {
 	OwnedBy string `json:"owned_by"`
 }
 
-func (m openaiModel) validate() error {
-	if m.Object != "model" || m.ID == "" || m.Created <= 0 {
-		return fmt.Errorf("%s: model metadata: %w", openaiComponent, constants.ErrInferenceProviderResponseInvalid)
+func (b *OpenAIBackend) validateModel(m openaiModel) error {
+	if m.Object != "model" || m.ID == "" {
+		return fmt.Errorf("%s: model metadata: %w", b.component, constants.ErrInferenceProviderResponseInvalid)
+	}
+	if b.providerClass == constants.InferenceProviderMeta {
+		if m.Created < 0 {
+			return fmt.Errorf("%s: model metadata: %w", b.component, constants.ErrInferenceProviderResponseInvalid)
+		}
+		return nil
+	}
+	if m.Created <= 0 {
+		return fmt.Errorf("%s: model metadata: %w", b.component, constants.ErrInferenceProviderResponseInvalid)
 	}
 	return nil
 }
 
-func (m openaiModel) version() string {
+func (b *OpenAIBackend) modelVersion(m openaiModel) string {
+	// Meta /v1/models returns created=0 across versioned Muse model IDs, so
+	// the versioned model ID itself is the stable identity version token.
+	if b.providerClass == constants.InferenceProviderMeta {
+		return m.ID
+	}
 	return strconv.FormatInt(m.Created, 10)
 }
 
@@ -115,12 +148,12 @@ func (b *OpenAIBackend) readModel(ctx context.Context, model string) (openaiMode
 	if err := b.decodeResponse("read model", resp.Body, &metadata); err != nil {
 		return openaiModel{}, err
 	}
-	if err := metadata.validate(); err != nil || validateHostedModelID(metadata.ID) != nil {
-		return openaiModel{}, fmt.Errorf("%s: read model %q: %w", openaiComponent, model, constants.ErrInferenceProviderResponseInvalid)
+	if err := b.validateModel(metadata); err != nil || validateHostedModelID(metadata.ID) != nil {
+		return openaiModel{}, fmt.Errorf("%s: read model %q: %w", b.component, model, constants.ErrInferenceProviderResponseInvalid)
 	}
 	// An alias resolved by Models API is not the requested identity.
 	if metadata.ID != model {
-		return openaiModel{}, fmt.Errorf("%s: read model: identity changed: %w", openaiComponent, constants.ErrInferenceModelDigestMismatch)
+		return openaiModel{}, fmt.Errorf("%s: read model: identity changed: %w", b.component, constants.ErrInferenceModelDigestMismatch)
 	}
 	return metadata, nil
 }
@@ -131,15 +164,15 @@ func (b *OpenAIBackend) listModels(ctx context.Context, op string) ([]openaiMode
 		return nil, err
 	}
 	if list.Object != "list" {
-		return nil, fmt.Errorf("%s: %s: %w", openaiComponent, op, constants.ErrInferenceProviderResponseInvalid)
+		return nil, fmt.Errorf("%s: %s: %w", b.component, op, constants.ErrInferenceProviderResponseInvalid)
 	}
 	seen := make(map[string]struct{}, len(list.Data))
 	for _, model := range list.Data {
-		if err := model.validate(); err != nil {
+		if err := b.validateModel(model); err != nil {
 			return nil, err
 		}
 		if _, duplicate := seen[model.ID]; duplicate {
-			return nil, fmt.Errorf("%s: %s: duplicate model: %w", openaiComponent, op, constants.ErrInferenceProviderResponseInvalid)
+			return nil, fmt.Errorf("%s: %s: duplicate model: %w", b.component, op, constants.ErrInferenceProviderResponseInvalid)
 		}
 		seen[model.ID] = struct{}{}
 	}
@@ -147,7 +180,7 @@ func (b *OpenAIBackend) listModels(ctx context.Context, op string) ([]openaiMode
 }
 
 func (b *OpenAIBackend) identityDigest(metadata openaiModel) (string, error) {
-	return models.ComputeHostedModelIdentityDigest(b.ProviderClass(), b.origin, metadata.ID, metadata.version())
+	return models.ComputeHostedModelIdentityDigest(b.ProviderClass(), b.origin, metadata.ID, b.modelVersion(metadata))
 }
 
 // Status reports the models visible to this API key.
@@ -272,9 +305,9 @@ func (b *OpenAIBackend) Generate(ctx context.Context, req models.GenerateRequest
 		return nil, b.statusError(resp.StatusCode, response.body, req.Model, req.ProviderAttemptID)
 	}
 
-	attestation, servedModelDigest, err := hostedEgressAttestation(openaiComponent, b.origin, req, hostedResponseEvidence{
+	attestation, servedModelDigest, err := hostedEgressAttestation(b.component, b.origin, req, hostedResponseEvidence{
 		servedModel:           result.servedModel,
-		providerModelVersion:  metadata.version(),
+		providerModelVersion:  b.modelVersion(metadata),
 		identityDigest:        identityDigest,
 		responseID:            result.responseID,
 		normalizedRequestHash: normalizedRequestHash,

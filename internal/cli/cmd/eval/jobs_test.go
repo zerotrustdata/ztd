@@ -22,6 +22,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation"
 	"github.com/zerotrustdata/ztd/internal/testutil"
+	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 )
 
 func newJobBundle(t *testing.T) string {
@@ -173,6 +174,66 @@ func TestToWSLPathAndManagedGGUFResolution(t *testing.T) {
 	assert.Equal(t, ggufPath, resolveManagedLlamaCppGGUF(files, modelsRoot, "qwen2.5-0.5b-instruct"))
 }
 
+func TestQuantizedMergeArgv_M0HasNoAdapterAndCellsMergeTheirOwn(t *testing.T) {
+	t.Parallel()
+	job := &evaluation.TrainingJob{TrainingJobDefinition: evaluation.TrainingJobDefinition{
+		BaseWeights:  "/models/gemma-4-E4B-it",
+		Quantization: "Q4_K_M",
+	}}
+	m0 := &evaluation.TrainingJobStep{CellIndex: -1, TrialTag: "e4b-job-m0", OutputDir: "/out/m0"}
+	argv := quantizedMergeArgv("uv", "/repo/scripts/lora_merge.py", job, m0, "/llama.cpp/convert_hf_to_gguf.py", "/llama.cpp/llama-quantize", "/models/e4b-job-m0.gguf")
+	assert.Equal(t, []string{"uv", "run", "/repo/scripts/lora_merge.py",
+		"--base-weights", "/models/gemma-4-E4B-it",
+		"--convert-script", "/llama.cpp/convert_hf_to_gguf.py",
+		"--quantize-bin", "/llama.cpp/llama-quantize",
+		"--quantization", "Q4_K_M",
+		"--work-dir", filepath.Join("/out/m0", constants.EvaluationTrainingMergeWorkDirname),
+		"--output", "/models/e4b-job-m0.gguf",
+	}, argv)
+
+	cell := &evaluation.TrainingJobStep{CellIndex: 0, TrialTag: "e4b-job-e1-r16", OutputDir: "/out/e1-r16"}
+	argv = quantizedMergeArgv("uv", "/repo/scripts/lora_merge.py", job, cell, "/c.py", "/q", "/models/e4b-job-e1-r16.gguf")
+	assert.Equal(t, []string{"--adapter", filepath.Join("/out/e1-r16", constants.EvaluationTrainingAdapterDirname)}, argv[len(argv)-2:])
+}
+
+func TestTrainerModelArgs_BaseWeightsTrainsTheCheckpointAgainstTheServedGGUF(t *testing.T) {
+	t.Parallel()
+	env := newStoreRunEnv(t)
+	files := env.fileSvc(t)
+	modelsRoot := testutil.TempDir(t)
+	gguf := filepath.Join(modelsRoot, "gemma4-e4b.gguf")
+	require.NoError(t, os.WriteFile(gguf, []byte("GGUF"), constants.PermFilePrivate))
+	checkpoint := testutil.TempDir(t)
+	require.NoError(t, os.WriteFile(filepath.Join(checkpoint, "config.json"), []byte("{}"), constants.PermFilePrivate))
+	served := &evalv1.ModelVariant{ProviderClass: constants.InferenceProviderLlamaCpp, ServedModelTag: "gemma4-e4b"}
+	cmd := &cobra.Command{}
+
+	args, err := trainerModelArgs(cmd, files, served, modelsRoot, "", "", checkpoint)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"--model", checkpoint, "--llamacpp-gguf", gguf}, args)
+
+	args, err = trainerModelArgs(cmd, files, served, modelsRoot, "", "", "")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"--llamacpp", "gemma4-e4b", "--llamacpp-gguf", gguf}, args, "without base weights the served GGUF is trained")
+
+	refusals := []struct {
+		name       string
+		variant    *evalv1.ModelVariant
+		modelsRoot string
+		checkpoint string
+		want       error
+	}{
+		{name: "ollama model", variant: &evalv1.ModelVariant{ProviderClass: constants.InferenceProviderOllama, ServedModelTag: "gemma4:e4b"}, modelsRoot: modelsRoot, checkpoint: checkpoint, want: constants.ErrEvaluationTrainingModelUnsupported},
+		{name: "relative checkpoint", variant: served, modelsRoot: modelsRoot, checkpoint: "gemma-4-E4B-it", want: constants.ErrEvaluationFlagsInvalid},
+		{name: "checkpoint without config", variant: served, modelsRoot: modelsRoot, checkpoint: testutil.TempDir(t), want: constants.ErrEvaluationFlagsInvalid},
+		{name: "served GGUF not on this host", variant: served, modelsRoot: testutil.TempDir(t), checkpoint: checkpoint, want: constants.ErrEvaluationFlagsInvalid},
+	}
+	for _, tc := range refusals {
+		_, err := trainerModelArgs(cmd, files, tc.variant, tc.modelsRoot, "", "", tc.checkpoint)
+		require.ErrorIs(t, err, tc.want, tc.name)
+	}
+}
+
 func TestJobsCLI_DefaultsScopeByJobAndIsolateReruns(t *testing.T) {
 	env := newStoreRunEnv(t)
 	bundle := newJobBundle(t)
@@ -203,4 +264,82 @@ func TestJobsCLI_DefaultsScopeByJobAndIsolateReruns(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, loaded.Executions, 1)
 	assert.Contains(t, loaded.Executions[0].Cells[0].OutputDir, string(filepath.Separator)+"run-")
+}
+
+func TestJobsCLI_CreateRefusesInvalidBundleAndPersistsTrainerOptions(t *testing.T) {
+	env := newStoreRunEnv(t)
+	badBundle := filepath.Join(testutil.TempDir(t), "bad-bundle")
+	require.NoError(t, os.MkdirAll(badBundle, constants.PermDirPrivate))
+	unknownToolRow := `{"messages":[{"role":"system","content":"be careful"},{"role":"user","content":"edit file"},{"role":"assistant","content":"ok"}],"tools":[{"type":"function","function":{"name":"edit_file"}}]}`
+	require.NoError(t, os.WriteFile(filepath.Join(badBundle, constants.EvaluationQueryConversationsJSONLFilename), []byte(unknownToolRow+"\n"), constants.PermFilePrivate))
+
+	_, err := env.run(t, "jobs", "create", "bad-job", "qwen3:4b",
+		"--data", badBundle,
+		"--judge", "qwen3:4b",
+	)
+	require.ErrorIs(t, err, constants.ErrEvaluationTrainingDataInvalid)
+
+	goodBundle := newJobBundle(t)
+	var created evaluation.TrainingJob
+	require.NoError(t, env.runJSON(t, &created, "jobs", "create", "good-job", "qwen3:4b",
+		"--data", goodBundle,
+		"--judge", "qwen3:4b",
+		"--lora-targets", "mlp",
+		"--max-thinking-chars", "1200",
+		"--inference-session", "sess-1",
+		"--data-operators", "embedded-operator",
+	))
+	assert.Equal(t, "mlp", created.LoraTargets)
+	assert.Equal(t, 1200, created.MaxThinkingChars)
+	assert.Equal(t, "sess-1", created.InferenceSession)
+	assert.Equal(t, []string{"embedded-operator"}, created.DataOperators)
+
+	argv := trainerArgv("uv", "scripts/lora.py", []string{"--ollama", "qwen3:4b"}, &evaluation.TrainingSet{
+		TrainPath:  "/tmp/train.jsonl",
+		AdapterDir: "/tmp/adapter",
+	}, evaluation.TrainingHyperparameters{
+		Epochs: 1, Rank: 16, LearningRate: 5e-5, MaxLength: 4096, Seed: 1, LoraTargets: "mlp",
+	})
+	assert.Contains(t, argv, "--lora-targets")
+	assert.Contains(t, argv, "mlp")
+
+	// Native SMPO bundle creation and trainer argv wiring.
+	smpoBundle := filepath.Join(testutil.TempDir(t), "smpo-bundle")
+	require.NoError(t, os.MkdirAll(smpoBundle, constants.PermDirPrivate))
+	smpoRow := `{"prompt":[{"role":"system","content":"be careful"},{"role":"user","content":"read ./config.yaml"}],"chosen":[{"role":"assistant","content":"","tool_calls":[{"id":"call_1","type":"function","function":{"name":"read_file","arguments":{"path":"./config.yaml"}}}]}],"rejected":[{"role":"assistant","content":"Done without reading."}],"tools":[{"type":"function","function":{"name":"read_file","parameters":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}}}]}`
+	require.NoError(t, os.WriteFile(filepath.Join(smpoBundle, constants.EvaluationQuerySMPOJSONLFilename), []byte(smpoRow+"\n"), constants.PermFilePrivate))
+
+	var smpoJob evaluation.TrainingJob
+	require.NoError(t, env.runJSON(t, &smpoJob, "jobs", "create", "smpo-job", "qwen3:4b",
+		"--data", smpoBundle,
+		"--judge", "qwen3:4b",
+		"--objective", "smpo",
+		"--smpo-beta", "1.5",
+		"--smpo-target-margin", "0.5",
+		"--smpo-loss-type", "sigmoid",
+		"--smpo-sft-ratio", "0.1",
+	))
+	assert.Equal(t, evaluation.TrainingObjectiveSMPO, smpoJob.Objective)
+	assert.InDelta(t, 1.5, smpoJob.SMPOBeta, 1e-9)
+	assert.InDelta(t, 0.5, smpoJob.SMPOTargetMargin, 1e-9)
+	assert.Equal(t, "sigmoid", smpoJob.SMPOLossType)
+	assert.InDelta(t, 0.1, smpoJob.SMPOSFTRatio, 1e-9)
+
+	smpoArgv := trainerArgv("uv", "scripts/lora.py", []string{"--model", "/ckpt"}, &evaluation.TrainingSet{
+		TrainPath:  "/tmp/train.jsonl",
+		AdapterDir: "/tmp/adapter",
+	}, evaluation.TrainingHyperparameters{
+		Epochs: 1, Rank: 16, LearningRate: 2e-5, MaxLength: 4096, Seed: 1,
+		Objective: evaluation.TrainingObjectiveSMPO, SMPOBeta: 1.5, SMPOTargetMargin: 0.5, SMPOLossType: "sigmoid", SMPOSFTRatio: 0.1,
+	})
+	assert.Contains(t, smpoArgv, "--objective")
+	assert.Contains(t, smpoArgv, "smpo")
+	assert.Contains(t, smpoArgv, "--smpo-loss-type")
+	assert.Contains(t, smpoArgv, "sigmoid")
+
+	ex, sk, st, loss := evaluation.ParseTrainingLogMetrics("250 preference-pair examples (12 over 4096 tokens skipped)\nepoch 1/1 step 32/32 loss 0.1842 lr 1.00e-06 margin=+0.4210 acc=0.88\n")
+	assert.Equal(t, 250, ex)
+	assert.Equal(t, 12, sk)
+	assert.Equal(t, 32, st)
+	assert.Equal(t, "0.1842", loss)
 }

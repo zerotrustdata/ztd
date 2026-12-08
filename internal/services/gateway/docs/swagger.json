@@ -5638,9 +5638,6 @@
                 "auditor_key": {
                     "type": "string"
                 },
-                "cli": {
-                    "type": "string"
-                },
                 "operator": {
                     "type": "string"
                 },
@@ -5744,9 +5741,6 @@
                     "items": {
                         "$ref": "#/definitions/constants.OperatorCapability"
                     }
-                },
-                "cli_csr_pem": {
-                    "type": "string"
                 },
                 "hosted_providers": {
                     "description": "HostedProviders are the hosted inference provider classes the Operator\nserves, discovered from the API keys set when it started. The owner's\napproval of the request binds them with the capabilities.",

@@ -272,10 +272,9 @@ func (s *OperatorDeployService) HandleDeployRequest(ctx context.Context, msg *Pu
 	for i, host := range hostnames {
 		if op, ok := deployedByLaunch[launches[i].LaunchID]; ok {
 			var fingerprints *commonv1.PlatformEnrollmentFingerprints
-			if op.Fingerprints.Operator != "" || op.Fingerprints.CLI != "" || op.Fingerprints.AuditorKey != "" {
+			if op.Fingerprints.Operator != "" || op.Fingerprints.AuditorKey != "" {
 				fingerprints = &commonv1.PlatformEnrollmentFingerprints{
 					Operator:   op.Fingerprints.Operator,
-					Cli:        op.Fingerprints.CLI,
 					AuditorKey: op.Fingerprints.AuditorKey,
 				}
 			}

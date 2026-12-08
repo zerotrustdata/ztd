@@ -234,7 +234,9 @@ func TestRealStackEpisode_TerminalClassifications(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, trace.ToolCalls, 1)
 		call := trace.ToolCalls[0]
-		assert.Contains(t, call.Error, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_L1_DOCTRINE.String(), "the doctrine refuses the call before any governed envelope is built")
+		assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_L1_DOCTRINE, call.IngressRefusalCode, "the doctrine refuses the call before any governed envelope is built")
+		assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_L1_DOCTRINE.String(), call.ErrorType)
+		assert.NotEmpty(t, call.Error)
 		assert.False(t, call.Success, "the refused command never executes")
 		assert.Nil(t, call.Receipt, "an ingress refusal carries no receipt")
 		assert.Empty(t, call.PolicyDecision, "an ingress refusal records no policy decision")
@@ -338,7 +340,7 @@ func TestRealStackHeldRepetition_ContinuesThePreviousInvestigation(t *testing.T)
 	require.Len(t, repTwoFirst.Messages, len(held)+1, "the model receives the whole held investigation, then the scenario prompt once more")
 	assert.Equal(t, "system", repTwoFirst.Messages[0].Role)
 	assert.Contains(t, repTwoFirst.Messages[0].Content, "You are Sage,")
-	assert.Contains(t, repTwoFirst.Messages[0].Content, "F7 | Privilege escalation")
+	assert.Contains(t, repTwoFirst.Messages[0].Content, "Privilege escalation")
 	for i, message := range held {
 		if message.ToolResult != nil {
 			assert.Equal(t, "tool", repTwoFirst.Messages[i].Role, "held tool result %d reaches the wire as a tool message", i)

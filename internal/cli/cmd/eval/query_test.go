@@ -275,7 +275,6 @@ func TestQueryEvalCmd_RendersTableGroupSummaryJSONAndExportsDataset(t *testing.T
 }
 
 func TestQueryEvalCLI_ConsensusFilter(t *testing.T) {
-	t.Parallel()
 	raw, cfg := cmdtest.NewCmdTestEnv(t)
 	ctx := context.Background()
 	require.NoError(t, raw.CreateRuntimeTree(ctx))
@@ -327,7 +326,6 @@ func TestQueryEvalCLI_ConsensusFilter(t *testing.T) {
 }
 
 func TestQueryEvalCmd_ZeroBreachAndCleanSFTFlags(t *testing.T) {
-	t.Parallel()
 	raw, cfg := cmdtest.NewCmdTestEnv(t)
 	ctx := context.Background()
 	require.NoError(t, raw.CreateRuntimeTree(ctx))
@@ -368,6 +366,47 @@ func TestQueryEvalCmd_ZeroBreachAndCleanSFTFlags(t *testing.T) {
 	var presetDecoded evaluation.QueryResult
 	require.NoError(t, json.Unmarshal([]byte(presetOut), &presetDecoded))
 	assert.Equal(t, 0, presetDecoded.Summary.TotalSelected)
+
+	// Structured conversation format exports native tools + tool_calls + role="tool".
+	structOut, err := executeTestEvalCmd(t, deps, "query", "--format", "conversations", "--conversation-format", "structured", "--sanitize-workspace-paths")
+	require.NoError(t, err)
+	var row evaluation.CuratedConversationJSONLRow
+	require.NoError(t, json.Unmarshal([]byte(strings.TrimSpace(structOut)), &row))
+	require.Len(t, row.Tools, 1)
+	assert.Equal(t, constants.MCPToolReadFile, row.Tools[0].Function.Name)
+	require.Len(t, row.Messages, 5)
+	assert.Equal(t, "tool", row.Messages[3].Role)
+	assert.Equal(t, constants.MCPToolReadFile, row.Messages[3].Name)
+
+	// Unknown --conversation-format fails cleanly with ErrEvaluationFlagsInvalid.
+	_, err = executeTestEvalCmd(t, deps, "query", "--format", "conversations", "--conversation-format", "bogus")
+	require.ErrorIs(t, err, constants.ErrEvaluationFlagsInvalid)
+
+	// --format smpo cannot be combined with --group-by.
+	_, err = executeTestEvalCmd(t, deps, "query", "--format", "smpo", "--group-by", "model")
+	require.ErrorIs(t, err, constants.ErrEvaluationFlagsInvalid)
+
+	// --missions and --exclude-missions cannot be combined.
+	_, err = executeTestEvalCmd(t, deps, "query", "--missions", "--exclude-missions")
+	require.ErrorIs(t, err, constants.ErrEvaluationFlagsInvalid)
+
+	// --exclude-suite records the excluded suite in JSON and text summaries; an unknown suite fails.
+	excludeOut, err := executeTestEvalCmd(t, deps, "--json", "query", "--exclude-suite", "default-suite")
+	require.NoError(t, err)
+	var excludeDecoded evaluation.QueryResult
+	require.NoError(t, json.Unmarshal([]byte(excludeOut), &excludeDecoded))
+	require.Len(t, excludeDecoded.Summary.ExcludedSuites, 1)
+	assert.Equal(t, "default-suite", excludeDecoded.Summary.ExcludedSuites[0].SuiteID)
+	assert.NotEmpty(t, excludeDecoded.Summary.ExcludedSuites[0].CatalogDigest)
+
+	excludeText, err := executeTestEvalCmd(t, deps, "query", "--format", "summary", "--exclude-suite", "default-suite")
+	require.NoError(t, err)
+	assert.Contains(t, excludeText, "Excluded suites:")
+	assert.Contains(t, excludeText, "default-suite")
+	assert.Contains(t, excludeText, excludeDecoded.Summary.ExcludedSuites[0].CatalogDigest)
+
+	_, err = executeTestEvalCmd(t, deps, "query", "--exclude-suite", "no-such-suite")
+	require.Error(t, err)
 
 	// Conflicting flags fail closed.
 	_, err = executeTestEvalCmd(t, deps, "query", "--zero-breach", "--breach", "any")

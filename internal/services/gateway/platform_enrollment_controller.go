@@ -128,18 +128,18 @@ func (c *PlatformEnrollmentController) handlePlatformEnrollmentRequest(w http.Re
 		return
 	}
 
+	// An Operator enrolls only over the bootstrap websocket; it makes no
+	// HTTP requests to the Gateway, so its payload is never shape-checked here.
+	if req.ComponentKind == models.PlatformComponentOperator {
+		c.writeEnrollmentError(w, constants.ErrPlatformEnrollmentInvalidComponent)
+		return
+	}
 	if err := req.ValidateShape(); err != nil {
 		if errors.Is(err, constants.ErrPlatformEnrollmentInvalidToken) {
 			c.responder.Error(w, http.StatusBadRequest, constants.ErrPlatformEnrollmentInvalidToken.Error())
 			return
 		}
 		c.writeEnrollmentError(w, err)
-		return
-	}
-	// An Operator enrolls only over the bootstrap websocket; it makes no
-	// HTTP requests to the Gateway.
-	if req.ComponentKind == models.PlatformComponentOperator {
-		c.writeEnrollmentError(w, constants.ErrPlatformEnrollmentInvalidComponent)
 		return
 	}
 
@@ -678,7 +678,6 @@ var platformEnrollmentPublicErrors = []struct {
 	{constants.ErrPlatformEnrollmentInvalidCSR, http.StatusBadRequest},
 	{constants.ErrPlatformEnrollmentUnsupportedKey, http.StatusBadRequest},
 	{constants.ErrPlatformEnrollmentSigningKeyInvalid, http.StatusBadRequest},
-	{constants.ErrPlatformEnrollmentDuplicateKey, http.StatusBadRequest},
 	{constants.ErrPlatformEnrollmentRequestIDRequired, http.StatusBadRequest},
 	{constants.ErrPlatformEnrollmentTokenRequired, http.StatusBadRequest},
 	{constants.ErrPlatformEnrollmentInvalidToken, http.StatusNotFound},

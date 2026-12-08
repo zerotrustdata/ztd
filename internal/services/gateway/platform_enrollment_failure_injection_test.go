@@ -122,7 +122,7 @@ func TestPlatformEnrollmentFailureInjection_AfterSigning(t *testing.T) {
 	csr, key := generateAppCSRAndKey(t)
 	requestID, token, approved := createAndApproveRequest(t, env,
 		models.PlatformComponentDashboard, "dashboard-fi-1", "dashboard.local",
-		csr, "", "")
+		csr, "")
 
 	proof := models.PlatformEnrollmentProofs{
 		App: signCompletionTranscript(t, approved, key),
@@ -168,7 +168,7 @@ func TestPlatformEnrollmentFailureInjection_AfterPolicyWrite(t *testing.T) {
 	csr, key := generateAppCSRAndKey(t)
 	requestID, token, approved := createAndApproveRequest(t, env,
 		models.PlatformComponentDashboard, "dashboard-fi-2", "dashboard.local",
-		csr, "", "")
+		csr, "")
 
 	proof := models.PlatformEnrollmentProofs{
 		App: signCompletionTranscript(t, approved, key),
@@ -214,19 +214,18 @@ func TestPlatformEnrollmentFailureInjection_AfterPolicyWrite(t *testing.T) {
 func TestPlatformEnrollmentFailureInjection_AfterOperatorDocWrite(t *testing.T) {
 	env := setupPlatformEnrollmentEnv(t, true)
 
-	operatorCSR, operatorKey, cliCSR, cliKey := generateOperatorCSRsAndKeys(t)
+	operatorCSR, operatorKey := generateOperatorCSRAndKey(t)
 	requestID, token, approved := createAndApproveRequest(t, env,
 		models.PlatformComponentOperator, "operator-fi-1", "operator.local",
-		"", operatorCSR, cliCSR)
+		"", operatorCSR)
 
 	proof := models.PlatformEnrollmentProofs{
 		Operator: signCompletionTranscript(t, approved, operatorKey),
-		CLI:      signCompletionTranscript(t, approved, cliKey),
 	}
 
 	// Inject a failure on the first CREATE_SESSION call (after ISSUE
-	// has signed both certs and persisted the operator document, but
-	// before the sessions are created). This simulates a crash between
+	// has signed the Operator cert and persisted the operator document, but
+	// before the session is created). This simulates a crash between
 	// ISSUE and CREATE_SESSION.
 	restore := injectFailureAfterAction(t, env,
 		string(constants.PlatformEnrollmentActionCreateSession), 1,
@@ -256,21 +255,20 @@ func TestPlatformEnrollmentFailureInjection_AfterOperatorDocWrite(t *testing.T) 
 	require.NotNil(t, opDoc, "operator document must exist after retry")
 }
 
-// TestPlatformEnrollmentFailureInjection_AfterCLISessionWrite proves
-// that a failure after the CLI session is persisted (but before the
-// operator session) is recoverable. The retry re-submits the idempotent
-// CREATE_SESSION and both sessions end up persisted.
-func TestPlatformEnrollmentFailureInjection_AfterCLISessionWrite(t *testing.T) {
+// TestPlatformEnrollmentFailureInjection_AfterSessionWrite proves that a
+// failure on a re-submitted CREATE_SESSION after the Operator session is
+// persisted is recoverable. The retry returns the same Operator identity and
+// session.
+func TestPlatformEnrollmentFailureInjection_AfterSessionWrite(t *testing.T) {
 	env := setupPlatformEnrollmentEnv(t, true)
 
-	operatorCSR, operatorKey, cliCSR, cliKey := generateOperatorCSRsAndKeys(t)
+	operatorCSR, operatorKey := generateOperatorCSRAndKey(t)
 	_, token, approved := createAndApproveRequest(t, env,
 		models.PlatformComponentOperator, "operator-fi-2", "operator.local",
-		"", operatorCSR, cliCSR)
+		"", operatorCSR)
 
 	proof := models.PlatformEnrollmentProofs{
 		Operator: signCompletionTranscript(t, approved, operatorKey),
-		CLI:      signCompletionTranscript(t, approved, cliKey),
 	}
 
 	// Complete successfully first.
@@ -278,14 +276,14 @@ func TestPlatformEnrollmentFailureInjection_AfterCLISessionWrite(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, firstResp.Operator)
 	firstOperatorID := firstResp.Operator.OperatorID
-	firstCLISessionID := firstResp.Operator.CLISessionID
-	require.NotEmpty(t, firstCLISessionID)
+	firstSessionID := firstResp.Operator.OperatorSessionID
+	require.NotEmpty(t, firstSessionID)
 
 	// Inject a failure on the next CREATE_SESSION call (simulating a
-	// crash after the CLI session write on a retry path).
+	// crash after the session write on a retry path).
 	restore := injectFailureAfterAction(t, env,
 		string(constants.PlatformEnrollmentActionCreateSession), 2,
-		fmt.Errorf("simulated crash after CLI session write"))
+		fmt.Errorf("simulated crash after session write"))
 	// The retry path re-submits downstream envelopes; a failure there
 	// is returned to the caller but does not corrupt the completed state.
 	// The error is intentionally discarded: when the request is already
@@ -303,6 +301,8 @@ func TestPlatformEnrollmentFailureInjection_AfterCLISessionWrite(t *testing.T) {
 		"retry must return the same operator ID, not a new identity")
 	assert.Equal(t, firstResp.Operator.OperatorCert, secondResp.Operator.OperatorCert,
 		"retry must return the same operator certificate")
+	assert.Equal(t, firstSessionID, secondResp.Operator.OperatorSessionID,
+		"retry must return the same operator session")
 }
 
 // TestPlatformEnrollmentFailureInjection_AfterResponsePersisted proves
@@ -316,7 +316,7 @@ func TestPlatformEnrollmentFailureInjection_AfterResponsePersisted(t *testing.T)
 	csr, key := generateAppCSRAndKey(t)
 	requestID, token, approved := createAndApproveRequest(t, env,
 		models.PlatformComponentDashboard, "dashboard-fi-1", "dashboard.local",
-		csr, "", "")
+		csr, "")
 
 	proof := models.PlatformEnrollmentProofs{
 		App: signCompletionTranscript(t, approved, key),
@@ -356,7 +356,7 @@ func TestPlatformEnrollmentFailureInjection_RetryDoesNotCreateSecondIdentity(t *
 	csr, key := generateAppCSRAndKey(t)
 	requestID, token, approved := createAndApproveRequest(t, env,
 		models.PlatformComponentDashboard, "dashboard-fi-3", "dashboard.local",
-		csr, "", "")
+		csr, "")
 
 	proof := models.PlatformEnrollmentProofs{
 		App: signCompletionTranscript(t, approved, key),
@@ -398,7 +398,7 @@ func TestPlatformEnrollmentFailureInjection_RetryDoesNotConsumeApproval(t *testi
 	csr, key := generateAppCSRAndKey(t)
 	_, token, approved := createAndApproveRequest(t, env,
 		models.PlatformComponentDashboard, "dashboard-fi-4", "dashboard.local",
-		csr, "", "")
+		csr, "")
 
 	proof := models.PlatformEnrollmentProofs{
 		App: signCompletionTranscript(t, approved, key),
@@ -433,14 +433,13 @@ func TestPlatformEnrollmentFailureInjection_RetryDoesNotConsumeApproval(t *testi
 func TestPlatformEnrollmentFailureInjection_CompletedRetryDownstreamFailureIsRetryable(t *testing.T) {
 	env := setupPlatformEnrollmentEnv(t, true)
 
-	operatorCSR, operatorKey, cliCSR, cliKey := generateOperatorCSRsAndKeys(t)
+	operatorCSR, operatorKey := generateOperatorCSRAndKey(t)
 	_, token, approved := createAndApproveRequest(t, env,
 		models.PlatformComponentOperator, "operator-fi-3", "operator.local",
-		"", operatorCSR, cliCSR)
+		"", operatorCSR)
 
 	proof := models.PlatformEnrollmentProofs{
 		Operator: signCompletionTranscript(t, approved, operatorKey),
-		CLI:      signCompletionTranscript(t, approved, cliKey),
 	}
 	first, err := env.enrollSvc.Complete(context.Background(), token, proof)
 	require.NoError(t, err)
@@ -482,7 +481,7 @@ func TestPlatformEnrollmentFailureInjection_RollbackSurvivesSagaDeadline(t *test
 	csr, _ := generateAppCSRAndKey(t)
 	requestID, _, _ := createAndApproveRequest(t, env,
 		models.PlatformComponentDashboard, "dashboard-fi-5", "dashboard.local",
-		csr, "", "")
+		csr, "")
 
 	sagaCtx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -539,7 +538,7 @@ func TestPlatformEnrollmentLeaseFence_ReclaimedHolderCannotComplete(t *testing.T
 	env := setupPlatformEnrollmentEnv(t, true)
 	csr, _ := generateAppCSRAndKey(t)
 	requestID, _, _ := createAndApproveRequest(t, env,
-		models.PlatformComponentDashboard, "dashboard-fence-1", "dashboard.local", csr, "", "")
+		models.PlatformComponentDashboard, "dashboard-fence-1", "dashboard.local", csr, "")
 
 	original := env.enrollSvc.envProc
 	env.enrollSvc.envProc = &reclaimingProcessor{t: t, env: env, inner: original, id: requestID}
@@ -561,7 +560,7 @@ func TestPlatformEnrollmentLeaseFence_ReclaimedHolderCannotRollBack(t *testing.T
 	env := setupPlatformEnrollmentEnv(t, true)
 	csr, _ := generateAppCSRAndKey(t)
 	requestID, _, _ := createAndApproveRequest(t, env,
-		models.PlatformComponentDashboard, "dashboard-fence-2", "dashboard.local", csr, "", "")
+		models.PlatformComponentDashboard, "dashboard-fence-2", "dashboard.local", csr, "")
 
 	original := env.enrollSvc.envProc
 	env.enrollSvc.envProc = &reclaimingProcessor{t: t, env: env, inner: original, id: requestID, fail: true}
@@ -582,7 +581,7 @@ func TestPlatformEnrollmentLeaseFence_RequestTTLDoesNotEndALiveIssuance(t *testi
 	env := setupPlatformEnrollmentEnv(t, true)
 	csr, key := generateAppCSRAndKey(t)
 	requestID, token, approved := createAndApproveRequest(t, env,
-		models.PlatformComponentDashboard, "dashboard-fence-3", "dashboard.local", csr, "", "")
+		models.PlatformComponentDashboard, "dashboard-fence-3", "dashboard.local", csr, "")
 
 	applied, err := env.docStore.TransitionPlatformEnrollment(t.Context(), models.PlatformEnrollmentTransition{
 		RequestID: requestID, From: models.PlatformEnrollmentStateApproved, To: models.PlatformEnrollmentStateIssuing,

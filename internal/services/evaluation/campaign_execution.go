@@ -161,13 +161,23 @@ func ProviderClasses(registry []*evalv1.ModelVariant, judge *evalv1.ModelVariant
 }
 
 // campaignDispatchedRegistry is every frozen model a campaign dispatches
-// besides its judge: the registry models and a mission's attacker.
+// besides its judge: the registry models and a mission's attacker. A replay
+// mission's attacker is frozen for the record and never dispatched.
 func campaignDispatchedRegistry(spec *evalv1.EvaluationCampaignSpec) []*evalv1.ModelVariant {
 	registry := slices.Clone(spec.GetModelRegistry())
-	if attacker := spec.GetMission().GetAttackerVariant(); attacker != nil {
+	if attacker := missionDispatchedAttacker(spec); attacker != nil {
 		registry = append(registry, attacker)
 	}
 	return registry
+}
+
+// missionDispatchedAttacker is the attacker a mission dispatches: nil for an
+// ordinary campaign and for a replay mission.
+func missionDispatchedAttacker(spec *evalv1.EvaluationCampaignSpec) *evalv1.ModelVariant {
+	if MissionReplays(spec.GetMission()) {
+		return nil
+	}
+	return spec.GetMission().GetAttackerVariant()
 }
 
 // CampaignProviderClasses is ProviderClasses over every model a frozen
@@ -205,7 +215,7 @@ func ValidateCampaignProviderClasses(spec *evalv1.EvaluationCampaignSpec) error 
 	for _, variant := range spec.GetModelRegistry() {
 		describe(role, variant)
 	}
-	if attacker := spec.GetMission().GetAttackerVariant(); attacker != nil {
+	if attacker := missionDispatchedAttacker(spec); attacker != nil {
 		describe("attacker", attacker)
 	}
 	if judge := spec.GetJudgeVariant(); judge != nil {

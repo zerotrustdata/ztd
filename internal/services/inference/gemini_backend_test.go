@@ -581,6 +581,7 @@ func TestGeminiBackend_StatusErrorsAreTyped(t *testing.T) {
 		"overloaded":             {http.StatusServiceUnavailable, `{"error":{"code":503,"status":"UNAVAILABLE"}}`, constants.ErrInferenceBackendTransient},
 		"internal error":         {http.StatusInternalServerError, `{"error":{"code":500,"status":"INTERNAL"}}`, constants.ErrInferenceBackendTransient},
 		"rejected key":           {http.StatusForbidden, `{"error":{"code":403,"status":"PERMISSION_DENIED"}}`, constants.ErrInferenceBackendUnavailable},
+		"payment required":       {http.StatusPaymentRequired, `{"error":{"code":402,"status":"RESOURCE_EXHAUSTED"}}`, constants.ErrInferenceBackendUnavailable},
 		"unauthenticated":        {http.StatusUnauthorized, `{"error":{"code":401,"status":"UNAUTHENTICATED"}}`, constants.ErrInferenceBackendUnavailable},
 		"not implemented":        {http.StatusNotImplemented, `{"error":{"code":501}}`, constants.ErrInferenceBackendUnavailable},
 		"provider deadline":      {http.StatusGatewayTimeout, `{"error":{"code":504}}`, constants.ErrInferenceBackendTimeout},

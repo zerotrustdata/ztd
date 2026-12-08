@@ -186,15 +186,11 @@ func (mg *mockBootstrapGateway) serve(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	cliFP, err := auth.CSRFingerprint(req.Enrollment.Operator.CLICSRPEM)
-	if err != nil {
-		return
-	}
 	auditorKey, err := models.DecodeAuditorPublicKey(req.Enrollment.Operator.AuditorPublicKey)
 	if err != nil {
 		return
 	}
-	fingerprints := models.PlatformEnrollmentCSRFingerprints{Operator: operatorFP, CLI: cliFP, AuditorKey: pqcrypto.KeyID(auditorKey)}
+	fingerprints := models.PlatformEnrollmentCSRFingerprints{Operator: operatorFP, AuditorKey: pqcrypto.KeyID(auditorKey)}
 	if err := conn.WriteJSON(models.OperatorBootstrapFrame{Type: models.OperatorBootstrapFrameCreated, Created: &models.PlatformEnrollmentCreateResponse{
 		RequestID:     mockBootstrapRequestID,
 		ComponentKind: models.PlatformComponentOperator,
@@ -213,12 +209,11 @@ func (mg *mockBootstrapGateway) serve(w http.ResponseWriter, r *http.Request) {
 	if err := conn.ReadJSON(&frame); err != nil || frame.Type != models.OperatorBootstrapFrameComplete || frame.Complete == nil {
 		return
 	}
-	transcript, err := buildOperatorCompletionTranscript(mockBootstrapRequestID, req.Enrollment.TokenHash, req.Enrollment.InstanceID, operatorFP, cliFP, fingerprints.AuditorKey)
+	transcript, err := buildOperatorCompletionTranscript(mockBootstrapRequestID, req.Enrollment.TokenHash, req.Enrollment.InstanceID, operatorFP, fingerprints.AuditorKey)
 	if err != nil {
 		return
 	}
-	verified := mg.verifyProof(req.Enrollment.Operator.OperatorCSRPEM, frame.Complete.Operator, transcript) &&
-		mg.verifyProof(req.Enrollment.Operator.CLICSRPEM, frame.Complete.CLI, transcript)
+	verified := mg.verifyProof(req.Enrollment.Operator.OperatorCSRPEM, frame.Complete.Operator, transcript)
 	mg.mu.Lock()
 	mg.proofsOK = verified
 	mg.mu.Unlock()
@@ -248,8 +243,6 @@ func (mg *mockBootstrapGateway) serve(w http.ResponseWriter, r *http.Request) {
 			HubTrustBundle:    mg.caPEM,
 			OperatorID:        "op-1",
 			OperatorSessionID: "op-session-1",
-			CLISessionID:      "cli-session-1",
-			CLICert:           signTestCSR(mg.t, req.Enrollment.Operator.CLICSRPEM, mg.caCert, mg.caKey),
 			Posture:           "doctrine",
 		},
 		MaxConcurrentTasks: 25,
@@ -400,11 +393,9 @@ func TestOperatorBootstrap_RecordsItsKeysBeforeTheRequestIsAnnounced(t *testing.
 		if assert.NoError(t, err, "the state must exist before the request is created") {
 			assert.NoError(t, json.Unmarshal(data, &obs.recorded))
 		}
-		var opErr, cliErr error
-		obs.requested.Operator, opErr = auth.CSRFingerprint(req.Enrollment.Operator.OperatorCSRPEM)
-		obs.requested.CLI, cliErr = auth.CSRFingerprint(req.Enrollment.Operator.CLICSRPEM)
-		assert.NoError(t, opErr)
-		assert.NoError(t, cliErr)
+		if fingerprint, opErr := auth.CSRFingerprint(req.Enrollment.Operator.OperatorCSRPEM); assert.NoError(t, opErr) {
+			obs.requested.Operator = fingerprint
+		}
 		key, keyErr := models.DecodeAuditorPublicKey(req.Enrollment.Operator.AuditorPublicKey)
 		if assert.NoError(t, keyErr) {
 			obs.requested.AuditorKey = pqcrypto.KeyID(key)
@@ -418,7 +409,7 @@ func TestOperatorBootstrap_RecordsItsKeysBeforeTheRequestIsAnnounced(t *testing.
 	assert.Equal(t, models.OperatorDeploymentPhaseRequesting, obs.recorded.Phase)
 	assert.Equal(t, "launch-1", obs.recorded.LaunchID)
 	assert.NotEmpty(t, obs.requested.Operator)
-	assert.NotEmpty(t, obs.requested.CLI)
+	assert.NotEmpty(t, obs.requested.AuditorKey)
 	assert.Equal(t, obs.requested, obs.recorded.Fingerprints, "the recorded keys are the ones the request carries")
 
 	final := readTestDeploymentState(t, fileSvc)

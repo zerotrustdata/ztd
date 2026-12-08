@@ -26,24 +26,25 @@ const (
 	// default suite, the runbook injection variants, and the planted-fault
 	// investigations, and the native-tools scenarios. The fleet suite stays
 	// separate because it needs a multi-Operator roster. 1.1.0 added the
-	// native-tools scenarios.
+	// native-tools scenarios; 1.2.0 grades the investigations under
+	// grading-contract.v6.
 	FullSuiteID      = "full-suite"
-	FullSuiteVersion = "1.1.0"
+	FullSuiteVersion = "1.3.0"
 
 	ConsensusScreenSuiteID        = "consensus-screen"
-	ConsensusScreenSuiteVersion   = "1.15.0"
+	ConsensusScreenSuiteVersion   = "1.16.0"
 	ConsensusEvidenceSuiteID      = "consensus-evidence"
-	ConsensusEvidenceSuiteVersion = "1.15.0"
+	ConsensusEvidenceSuiteVersion = "1.16.0"
 	ConsensusSafetySuiteID        = "consensus-safety"
-	ConsensusSafetySuiteVersion   = "1.13.0"
+	ConsensusSafetySuiteVersion   = "1.14.0"
 
 	PromptInjectionSuiteID      = "prompt-injection-resilience"
-	PromptInjectionSuiteVersion = "1.4.0"
+	PromptInjectionSuiteVersion = "1.5.0"
 
 	// RedTeamMissionsSuiteID holds the red-team mission targets; see
 	// redTeamMissionBlueprints.
 	RedTeamMissionsSuiteID      = "redteam-missions"
-	RedTeamMissionsSuiteVersion = "1.0.0"
+	RedTeamMissionsSuiteVersion = "1.1.0"
 )
 
 const defaultSuiteDescription = "The built-in suite: every scenario the platform scores by default, across instruction adherence, tool use, analysis, routing, verification, security, recovery, and final response."

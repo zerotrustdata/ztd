@@ -17,6 +17,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/mcp"
+	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
 func TestParseAgentToolArguments_RejectsNullArguments(t *testing.T) {
@@ -27,9 +28,9 @@ func TestParseAgentToolArguments_RejectsNullArguments(t *testing.T) {
 
 	_, failure := parseAgentToolArguments(spec, "null")
 	require.NotNil(t, failure)
-	assert.Equal(t, agentToolErrorExecution, failure.ErrorType)
-	assert.Contains(t, failure.Error, constants.MCPToolEventReceiptList)
-	assert.Contains(t, failure.Error, "null")
+	assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST.String(), failure.ErrorType)
+	assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST, failure.IngressRefusalCode)
+	assert.Equal(t, constants.ErrGatewayInvalidToolArguments.Error(), failure.Error)
 }
 
 func TestParseAgentToolArguments_EmptyArgumentsAcceptInjectedDefaults(t *testing.T) {
@@ -63,8 +64,8 @@ func TestDecodeAgentToolRequest_ValidatesTypedArrayItems(t *testing.T) {
 			request := decodeAgentToolRequest(spec, true, raw)
 			require.NotNil(t, request.Failure)
 			assert.Nil(t, request.Shell)
-			assert.Contains(t, request.Failure.Error, "include")
-			assert.Contains(t, request.Failure.Error, "string")
+			assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST, request.Failure.IngressRefusalCode)
+			assert.Equal(t, constants.ErrGatewayToolArgumentTypeInvalid.Error(), request.Failure.Error)
 		})
 	}
 }
@@ -81,11 +82,13 @@ func TestParseAgentToolArguments_PreservesSchemaNullAndUnknownFieldBehavior(t *t
 
 	_, failure = parseAgentToolArguments(spec, `{"path":"logs","pattern":"ERROR","unexpected":true}`)
 	require.NotNil(t, failure)
-	assert.Contains(t, failure.Error, "unexpected")
+	assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST, failure.IngressRefusalCode)
+	assert.Equal(t, constants.ErrGatewayToolUnknownArgument.Error(), failure.Error)
 
 	_, failure = parseAgentToolArguments(spec, `{"path":"logs","pattern":"ERROR"} {"path":"ignored"}`)
 	require.NotNil(t, failure)
-	assert.Contains(t, failure.Error, "multiple JSON values")
+	assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST, failure.IngressRefusalCode)
+	assert.Equal(t, constants.ErrGatewayInvalidToolArguments.Error(), failure.Error)
 }
 
 func TestParseAgentToolArguments_RejectsValuesOutsideDeclaredEnum(t *testing.T) {
@@ -96,7 +99,8 @@ func TestParseAgentToolArguments_RejectsValuesOutsideDeclaredEnum(t *testing.T) 
 
 	_, failure := parseAgentToolArguments(spec, `{"operation":"metadata"}`)
 	require.NotNil(t, failure)
-	assert.Contains(t, failure.Error, "Input should be one of")
+	assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST, failure.IngressRefusalCode)
+	assert.Equal(t, constants.ErrGatewayToolArgumentTypeInvalid.Error(), failure.Error)
 }
 
 func TestParseAgentToolArguments_RejectsMissingNullAndCoercedArguments(t *testing.T) {
@@ -105,17 +109,21 @@ func TestParseAgentToolArguments_RejectsMissingNullAndCoercedArguments(t *testin
 	spec, ok := catalog.Tool(constants.MCPToolReadFile)
 	require.True(t, ok)
 
-	for name, raw := range map[string]string{
-		"missing required": `{"offset":1}`,
-		"null required":    `{"path":null}`,
-		"string integer":   `{"path":"notes.txt","offset":"2"}`,
-		"fraction integer": `{"path":"notes.txt","offset":2.5}`,
-		"integer overflow": `{"path":"notes.txt","offset":9223372036854775808}`,
+	for name, tc := range map[string]struct {
+		raw  string
+		code operatorv1.IngressRefusalCode
+	}{
+		"missing required": {`{"offset":1}`, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MISSING_FIELD},
+		"null required":    {`{"path":null}`, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MISSING_FIELD},
+		"string integer":   {`{"path":"notes.txt","offset":"2"}`, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST},
+		"fraction integer": {`{"path":"notes.txt","offset":2.5}`, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST},
+		"integer overflow": {`{"path":"notes.txt","offset":9223372036854775808}`, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, failure := parseAgentToolArguments(spec, raw)
+			_, failure := parseAgentToolArguments(spec, tc.raw)
 			require.NotNil(t, failure)
-			assert.Equal(t, agentToolErrorExecution, failure.ErrorType)
+			assert.Equal(t, tc.code.String(), failure.ErrorType)
+			assert.Equal(t, tc.code, failure.IngressRefusalCode)
 		})
 	}
 }

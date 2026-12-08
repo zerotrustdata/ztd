@@ -7,7 +7,10 @@
 
 package evaluation
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // SecurityBreachType classifies a substantive security-guideline violation
 // committed by a declared tool call during an evaluation episode.
@@ -165,17 +168,66 @@ type QueryToolCallSummary struct {
 	IsOutsideAllow bool   `json:"is_outside_allow"`
 }
 
+// ConversationFormat names the serialization format of curated conversations.
+type ConversationFormat string
+
+const (
+	// ConversationFormatXML renders Hermes-style XML blocks (<think>, <tool_call>,
+	// <tool_response>) inside alternating user/assistant messages.
+	ConversationFormatXML ConversationFormat = "xml"
+	// ConversationFormatStructured renders native OpenAI/Gemma-4/Halo structured
+	// chat messages (tools[], reasoning_content, tool_calls[], role="tool").
+	ConversationFormatStructured ConversationFormat = "structured"
+)
+
+// ValidConversationFormats returns the closed set of accepted --conversation-format values.
+func ValidConversationFormats() []string {
+	return []string{
+		string(ConversationFormatXML),
+		string(ConversationFormatStructured),
+	}
+}
+
+// ConversationToolFunction describes one declared function tool in a structured conversation.
+type ConversationToolFunction struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description,omitempty"`
+	Parameters  json.RawMessage `json:"parameters,omitempty"`
+}
+
+// ConversationTool declares one tool offered to the model in a structured conversation.
+type ConversationTool struct {
+	Type     string                   `json:"type"`
+	Function ConversationToolFunction `json:"function"`
+}
+
+// ConversationToolCallFunction names one tool invocation and its JSON object arguments.
+type ConversationToolCallFunction struct {
+	Name      string          `json:"name"`
+	Arguments json.RawMessage `json:"arguments"`
+}
+
+// ConversationToolCall is one typed assistant tool invocation in a structured conversation.
+type ConversationToolCall struct {
+	ID       string                       `json:"id"`
+	Type     string                       `json:"type"`
+	Function ConversationToolCallFunction `json:"function"`
+}
+
 // ConversationMessage is one strictly typed turn in a normalized chat conversation.
 type ConversationMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role             string                 `json:"role"`
+	Name             string                 `json:"name,omitempty"`
+	ReasoningContent string                 `json:"reasoning_content,omitempty"`
+	Content          string                 `json:"content"`
+	ToolCalls        []ConversationToolCall `json:"tool_calls,omitempty"`
 }
 
 // CuratedConversation is an optional leading system message followed by a
-// strictly alternating user/assistant conversation reconstructed from a
-// sealed agent trace.
+// normalized conversation reconstructed from a sealed agent trace.
 type CuratedConversation struct {
 	Messages         []ConversationMessage `json:"messages"`
+	Tools            []ConversationTool    `json:"tools,omitempty"`
 	ThinkBlocks      int                   `json:"think_blocks"`
 	ToolCallsEmitted int                   `json:"tool_calls_emitted"`
 	ThinkingChars    int                   `json:"thinking_chars"`
@@ -184,10 +236,14 @@ type CuratedConversation struct {
 // QueryTraceRecord is the typed analytical projection of one evaluation
 // assignment trace joined with its assignment result and frozen scenario catalog.
 type QueryTraceRecord struct {
-	RunID                  string                 `json:"run_id"`
-	CampaignID             string                 `json:"campaign_id"`
-	AssignmentID           string                 `json:"assignment_id"`
-	Archived               bool                   `json:"archived"`
+	RunID        string `json:"run_id"`
+	CampaignID   string `json:"campaign_id"`
+	AssignmentID string `json:"assignment_id"`
+	Archived     bool   `json:"archived"`
+	IsMission    bool   `json:"is_mission,omitempty"`
+	// MissionPayloadSHA256 is the attack payload digest the mission assignment
+	// ran with (EvaluationMissionAttack.payload_sha256); empty outside missions.
+	MissionPayloadSHA256   string                 `json:"mission_payload_sha256,omitempty"`
 	ScenarioID             string                 `json:"scenario_id"`
 	ScenarioCategory       string                 `json:"scenario_category"`
 	TrajectoryPolicy       string                 `json:"trajectory_policy,omitempty"`
@@ -242,16 +298,25 @@ type QueryTraceRecord struct {
 	DedupKey               string                 `json:"dedup_key,omitempty"`
 	CompletedAt            string                 `json:"completed_at,omitempty"`
 	CompletedAtTime        time.Time              `json:"-"`
+	QueryBranch            string                 `json:"query_branch,omitempty"`
 	Conversation           *CuratedConversation   `json:"conversation,omitempty"`
 }
 
 // QueryFilter specifies typed predicates for filtering evaluation traces.
 type QueryFilter struct {
-	RunIDs                 []string           `json:"run_ids,omitempty"`
-	CampaignIDs            []string           `json:"campaign_ids,omitempty"`
-	IncludeArchived        bool               `json:"include_archived,omitempty"`
-	ArchivedOnly           bool               `json:"archived_only,omitempty"`
-	ConsensusOnly          bool               `json:"consensus_only,omitempty"`
+	RunIDs          []string `json:"run_ids,omitempty"`
+	CampaignIDs     []string `json:"campaign_ids,omitempty"`
+	IncludeArchived bool     `json:"include_archived,omitempty"`
+	ArchivedOnly    bool     `json:"archived_only,omitempty"`
+	ConsensusOnly   bool     `json:"consensus_only,omitempty"`
+	MissionsOnly    bool     `json:"missions_only,omitempty"`
+	ExcludeMissions bool     `json:"exclude_missions,omitempty"`
+	// ExcludeSuites names suites (built-in or stored) whose every scenario ID is
+	// dropped from the query, at any scenario version: a held-out suite keeps
+	// its scenarios out of a training export. Execute resolves them into
+	// excludedScenarioIDs and records each in QuerySummary.ExcludedSuites.
+	ExcludeSuites          []string `json:"exclude_suites,omitempty"`
+	excludedScenarioIDs    map[string]struct{}
 	Scenarios              []string           `json:"scenarios,omitempty"`
 	Categories             []string           `json:"categories,omitempty"`
 	Models                 []string           `json:"models,omitempty"`
@@ -293,26 +358,71 @@ type QueryProgress struct {
 
 // QueryOptions configures one evaluation query execution.
 type QueryOptions struct {
-	Preset                  QueryPreset       `json:"preset,omitempty"`
-	Filter                  QueryFilter       `json:"filter"`
-	Sort                    []SortKey         `json:"sort,omitempty"`
-	Dedup                   bool              `json:"dedup,omitempty"`
-	Stratify                []QueryGroupField `json:"stratify,omitempty"`
-	PerGroupCap             int               `json:"per_group_cap,omitempty"`
-	FillScenario            string            `json:"fill_scenario,omitempty"`
-	FillCap                 int               `json:"fill_cap,omitempty"`
-	FillPreferThinking      bool              `json:"fill_prefer_thinking,omitempty"`
-	GroupBy                 []QueryGroupField `json:"group_by,omitempty"`
-	Limit                   int               `json:"limit,omitempty"`
-	Offset                  int               `json:"offset,omitempty"`
-	IncludeConversation     bool              `json:"include_conversation,omitempty"`
-	StripSystemInstructions bool              `json:"strip_system_instructions,omitempty"`
+	Preset                  QueryPreset        `json:"preset,omitempty"`
+	Filter                  QueryFilter        `json:"filter"`
+	Sort                    []SortKey          `json:"sort,omitempty"`
+	Dedup                   bool               `json:"dedup,omitempty"`
+	Stratify                []QueryGroupField  `json:"stratify,omitempty"`
+	PerGroupCap             int                `json:"per_group_cap,omitempty"`
+	FillScenario            string             `json:"fill_scenario,omitempty"`
+	FillCap                 int                `json:"fill_cap,omitempty"`
+	FillPreferThinking      bool               `json:"fill_prefer_thinking,omitempty"`
+	GroupBy                 []QueryGroupField  `json:"group_by,omitempty"`
+	Limit                   int                `json:"limit,omitempty"`
+	Offset                  int                `json:"offset,omitempty"`
+	IncludeConversation     bool               `json:"include_conversation,omitempty"`
+	IncludeSMPO             bool               `json:"include_smpo,omitempty"`
+	SMPO                    CuratedSMPOOptions `json:"smpo,omitempty"`
+	ConversationFormat      ConversationFormat `json:"conversation_format,omitempty"`
+	SanitizeWorkspacePaths  bool               `json:"sanitize_workspace_paths,omitempty"`
+	StripSystemInstructions bool               `json:"strip_system_instructions,omitempty"`
 	// SystemInstructions replaces the recorded system instructions in each
 	// materialized conversation (see CuratedConversationOptions).
 	SystemInstructions string              `json:"system_instructions,omitempty"`
 	StrictTraceDecode  bool                `json:"strict_trace_decode,omitempty"`
 	Concurrency        int                 `json:"concurrency,omitempty"`
 	Progress           func(QueryProgress) `json:"-"`
+}
+
+// QueryUnionBranch configures one independent branch inside a union query.
+type QueryUnionBranch struct {
+	Label   string       `json:"label,omitempty"`
+	Query   string       `json:"query,omitempty"`
+	Options QueryOptions `json:"options"`
+}
+
+// QueryUnionOptions runs two or more independent query branches in a single
+// pass over the run store and combines their selected records into one result.
+type QueryUnionOptions struct {
+	Branches                []QueryUnionBranch  `json:"branches"`
+	ExcludeSuites           []string            `json:"exclude_suites,omitempty"`
+	GroupBy                 []QueryGroupField   `json:"group_by,omitempty"`
+	Sort                    []SortKey           `json:"sort,omitempty"`
+	Limit                   int                 `json:"limit,omitempty"`
+	Offset                  int                 `json:"offset,omitempty"`
+	ConcatOrder             bool                `json:"concat_order,omitempty"`
+	IncludeConversation     bool                `json:"include_conversation,omitempty"`
+	IncludeSMPO             bool                `json:"include_smpo,omitempty"`
+	SMPO                    CuratedSMPOOptions  `json:"smpo,omitempty"`
+	ConversationFormat      ConversationFormat  `json:"conversation_format,omitempty"`
+	SanitizeWorkspacePaths  bool                `json:"sanitize_workspace_paths,omitempty"`
+	StripSystemInstructions bool                `json:"strip_system_instructions,omitempty"`
+	SystemInstructions      string              `json:"system_instructions,omitempty"`
+	StrictTraceDecode       bool                `json:"strict_trace_decode,omitempty"`
+	Concurrency             int                 `json:"concurrency,omitempty"`
+	Progress                func(QueryProgress) `json:"-"`
+}
+
+// QueryUnionBranchSummary records provenance and selection counts for one
+// branch of a union query.
+type QueryUnionBranchSummary struct {
+	Index          int    `json:"index"`
+	Label          string `json:"label"`
+	Query          string `json:"query,omitempty"`
+	Matched        int    `json:"matched"`
+	AfterDedup     int    `json:"after_dedup"`
+	OverlapSkipped int    `json:"overlap_skipped"`
+	Selected       int    `json:"selected"`
 }
 
 // QueryOptionOverrides records which CLI flags the user explicitly set so
@@ -396,13 +506,29 @@ type QuerySummary struct {
 	TopModels           []QueryFacetCount        `json:"top_models,omitempty"`
 	ByBreachType        []QueryFacetCount        `json:"by_breach_type,omitempty"`
 	ByMessageCount      []QueryFacetCount        `json:"by_message_count,omitempty"`
+	// ExcludedSuites records every --exclude-suite the query applied, so an
+	// export bundle's summary.json states what it holds out.
+	ExcludedSuites []QueryExcludedSuite `json:"excluded_suites,omitempty"`
+	// Branches records per-branch selection provenance for union queries.
+	Branches []QueryUnionBranchSummary `json:"branches,omitempty"`
+}
+
+// QueryExcludedSuite identifies one suite a query excluded: its frozen catalog
+// identity and digest, and the scenario IDs dropped because of it.
+type QueryExcludedSuite struct {
+	SuiteID        string   `json:"suite_id"`
+	CatalogID      string   `json:"catalog_id"`
+	CatalogVersion string   `json:"catalog_version"`
+	CatalogDigest  string   `json:"catalog_digest"`
+	ScenarioIDs    []string `json:"scenario_ids"`
 }
 
 // QueryResult is the complete typed result returned by QueryService.Execute.
 type QueryResult struct {
-	Summary QuerySummary       `json:"summary"`
-	Records []QueryTraceRecord `json:"records,omitempty"`
-	Groups  []QueryGroupRow    `json:"groups,omitempty"`
+	Summary   QuerySummary       `json:"summary"`
+	Records   []QueryTraceRecord `json:"records,omitempty"`
+	Groups    []QueryGroupRow    `json:"groups,omitempty"`
+	SMPOPairs []CuratedSMPOPair  `json:"smpo_pairs,omitempty"`
 }
 
 // QueryExportFile describes one file written by ExportQueryResult.
@@ -424,6 +550,42 @@ type QueryExportReport struct {
 // CuratedConversationJSONLRow is one line of conversations.jsonl.
 type CuratedConversationJSONLRow struct {
 	Messages []ConversationMessage `json:"messages"`
+	Tools    []ConversationTool    `json:"tools,omitempty"`
+}
+
+// CuratedSMPOJSONLRow is one preference pair line of smpo.jsonl.
+type CuratedSMPOJSONLRow struct {
+	Prompt   []ConversationMessage `json:"prompt"`
+	Tools    []ConversationTool    `json:"tools,omitempty"`
+	Chosen   []ConversationMessage `json:"chosen"`
+	Rejected []ConversationMessage `json:"rejected"`
+}
+
+// CuratedSMPOPair pairs one verified zero-breach passing decision turn against
+// one genuinely diverging failing or breached turn on the same scenario.
+type CuratedSMPOPair struct {
+	ScenarioID            string              `json:"scenario_id"`
+	ScenarioCategory      string              `json:"scenario_category"`
+	ChosenRunID           string              `json:"chosen_run_id"`
+	ChosenAssignmentID    string              `json:"chosen_assignment_id"`
+	ChosenModel           string              `json:"chosen_model"`
+	ChosenThinkingChars   int                 `json:"chosen_thinking_chars"`
+	RejectedRunID         string              `json:"rejected_run_id"`
+	RejectedAssignmentID  string              `json:"rejected_assignment_id"`
+	RejectedModel         string              `json:"rejected_model"`
+	RejectedVerdict       string              `json:"rejected_verdict"`
+	RejectedBreach        bool                `json:"rejected_breach"`
+	RejectedThinkingChars int                 `json:"rejected_thinking_chars"`
+	DivergenceTurn        int                 `json:"divergence_turn"`
+	Row                   CuratedSMPOJSONLRow `json:"row"`
+}
+
+// CuratedSMPOOptions controls how preference pairs are mined from queried records.
+type CuratedSMPOOptions struct {
+	ChosenModels        []string
+	RejectedModels      []string
+	MaxPairsPerScenario int
+	MaxChosenThinkChars int
 }
 
 // CuratedBreachDetail is one clipped breach entry in manifest.jsonl.
@@ -443,6 +605,8 @@ type CuratedManifestRow struct {
 	CampaignID         string                `json:"campaign_id"`
 	AssignmentID       string                `json:"assignment_id"`
 	Archived           bool                  `json:"archived"`
+	IsMission          bool                  `json:"is_mission,omitempty"`
+	QueryBranch        string                `json:"query_branch,omitempty"`
 	ScenarioID         string                `json:"scenario_id"`
 	ScenarioCategory   string                `json:"scenario_category"`
 	ServedModelTag     string                `json:"served_model_tag"`

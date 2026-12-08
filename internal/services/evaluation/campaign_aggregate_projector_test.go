@@ -335,6 +335,33 @@ func TestBuildRunAggregateViewRecords(t *testing.T) {
 	assert.Equal(t, "methodology_snapshot", methodology.Kind)
 }
 
+func TestBuildRunAggregateViewRecordsEmitsJudgeMetadata(t *testing.T) {
+	assignments := []*evalv1.EvaluationAssignment{
+		homogeneousAssignment("assign-1", "qwen3-4b", evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY),
+	}
+	state, err := CollectRunAggregateState(assignments, nil)
+	require.NoError(t, err)
+	state.attachJudgeVariant(&evalv1.ModelVariant{
+		VariantId:      "deepseek-ai-deepseek-v4-1-flash",
+		ServedModelTag: "deepseek-ai/DeepSeek-V4.1-Flash",
+	})
+	run := &evalv1.EvaluationRun{
+		RunId:     "run-judge-1",
+		StartedAt: timestamppb.New(time.Unix(1_700_000_000, 0).UTC()),
+		CampaignBinding: &evalv1.ModelCampaignBinding{
+			CampaignId: "eval-smoke-mini",
+		},
+	}
+	records, err := BuildRunAggregateViewRecords(run, state, nil, time.Unix(1_700_000_050, 0).UTC(), "")
+	require.NoError(t, err)
+	require.NotEmpty(t, records)
+
+	var summary evaluationSummaryRecord
+	require.NoError(t, json.Unmarshal(records[0].Body, &summary))
+	assert.Equal(t, "deepseek-ai-deepseek-v4-1-flash", summary.JudgeVariantID)
+	assert.Equal(t, "deepseek-ai/DeepSeek-V4.1-Flash", summary.JudgeServedModelTag)
+}
+
 func TestBuildRunAggregateViewRecordsScheduledNoProgress(t *testing.T) {
 	assignments := []*evalv1.EvaluationAssignment{
 		homogeneousAssignment("assign-1", "qwen3-4b", evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY),

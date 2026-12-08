@@ -51,7 +51,8 @@ func harnessSingleTarget(name string) bool {
 
 // harnessTargetOperatorsProperty is the declared schema of target_operators.
 var harnessTargetOperatorsProperty = &mcp.PropertySchema{
-	Type: "array",
+	Type:  "array",
+	Items: &mcp.PropertySchema{Type: "string"},
 	Description: `Operators to run this call on, from the operator roster in your instructions. Each entry is a roster index ("1"), an Operator ID, or a hostname; ["all"] runs it on every roster Operator. ` +
 		`The call runs once per target, in parallel, and returns one result per target. Name only the Operators the request covers. Required when the roster holds more than one Operator.`,
 }
@@ -95,7 +96,7 @@ func renderRosterPrompt(roster []AgentTraceRosterMember) string {
 				fmt.Fprintf(&b, " %s=%s", field.name, field.value)
 			}
 		}
-		fmt.Fprintf(&b, " workspace=%s\n", member.Workspace.Root)
+		fmt.Fprintf(&b, " workspace=%s\n", ScenarioWorkspacePromptRoot)
 	}
 	if len(roster) == 1 {
 		b.WriteString("Every tool call runs on [1]; target_operators may be omitted.\n")
@@ -237,8 +238,8 @@ func resolveRosterSelector(roster []AgentTraceRosterMember, selector string) (in
 
 // targetResolutionFailure is the model-visible rejection of a call whose
 // targets do not resolve. No governed action is dispatched for it.
-func targetResolutionFailure(tool string, err error) *agentToolFailure {
-	return agentToolValidationFailure(tool, []string{harnessTargetOperatorsArgument + "\n  " + err.Error()})
+func targetResolutionFailure(err error) *agentToolFailure {
+	return ingressRefusalFailure(err)
 }
 
 // fanOutTargetResult is one target's entry in a fanned-out call's result.
@@ -353,10 +354,7 @@ func memberShellWorkingDir(workspace ScenarioWorkspace, requested string) (strin
 	}
 	resolved := workspace.Resolve(requested)
 	if !pathWithin(resolved, workspace.Root) {
-		return "", &agentToolFailure{
-			ErrorType: agentToolErrorSecurity,
-			Error:     fmt.Sprintf("security violation: working directory %q is outside the investigation workspace %s", requested, workspace.Root),
-		}
+		return "", ingressRefusalFailure(constants.ErrMCPRunShellCommandPathTraversal)
 	}
 	return resolved, nil
 }
@@ -492,11 +490,7 @@ func verifyFanOutGroup(activeRoster []AgentTraceRosterMember, turns map[string]*
 		if len(group) != 1 || lead.TargetIndex != 0 || lead.Success {
 			return mismatch("dispatched a request whose targets do not resolve")
 		}
-		rejection, encodeErr := agentToolFailureJSON(*targetResolutionFailure(lead.ToolName, err))
-		if encodeErr != nil {
-			return encodeErr
-		}
-		if lead.ResultJSON != rejection {
+		if lead.ResultJSON != targetResolutionFailure(err).ResultJSON {
 			return mismatch("records another result than the recomputed target rejection")
 		}
 		return nil

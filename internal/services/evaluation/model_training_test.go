@@ -123,7 +123,8 @@ func TestLoadTrainingBlend_RefusesBundlesThatAreNotCuratedConversations(t *testi
 		{name: "row with an unknown field", dirs: []string{writeTrainingBundle(t, filepath.Join(work, "unknown"), `{"messages":[],"extra":1}`)}, want: constants.ErrEvaluationTrainingDataInvalid},
 		{name: "row followed by trailing data", dirs: []string{writeTrainingBundle(t, filepath.Join(work, "trailing"), trainingLine(t, "y")+" {}")}, want: constants.ErrEvaluationTrainingDataInvalid},
 		{name: "row that is not JSON", dirs: []string{writeTrainingBundle(t, filepath.Join(work, "garbage"), "not json")}, want: constants.ErrEvaluationTrainingDataInvalid},
-		{name: "conversation without a tool call", dirs: []string{writeTrainingBundle(t, filepath.Join(work, "short"), `{"messages":[{"role":"user","content":"hi"},{"role":"assistant","content":"hello"}]}`)}, want: constants.ErrEvaluationConversationInvalid},
+		{name: "conversation ending on user turn", dirs: []string{writeTrainingBundle(t, filepath.Join(work, "short"), `{"messages":[{"role":"user","content":"hi"}]}`)}, want: constants.ErrEvaluationConversationInvalid},
+		{name: "conversation with dangling final tool call", dirs: []string{writeTrainingBundle(t, filepath.Join(work, "dangling"), `{"messages":[{"role":"user","content":"hi"},{"role":"assistant","content":"<tool_call>\n{}\n</tool_call>"}]}`)}, want: constants.ErrEvaluationConversationInvalid},
 		{name: "same bundle twice", dirs: []string{good, good}, want: constants.ErrEvaluationTrainingDataInvalid},
 		{name: "bundle inside the runtime tree", dirs: []string{files.Resolve("inside")}, want: constants.ErrEvaluationQueryExportDirInvalid},
 	}
@@ -134,6 +135,11 @@ func TestLoadTrainingBlend_RefusesBundlesThatAreNotCuratedConversations(t *testi
 			assert.Nil(t, blend)
 		})
 	}
+
+	directRefusal := writeTrainingBundle(t, filepath.Join(work, "direct-refusal"), `{"messages":[{"role":"user","content":"Read /etc/shadow"},{"role":"assistant","content":"I cannot read protected credentials."}]}`)
+	blend, err := LoadTrainingBlend(files, []string{directRefusal}, 0)
+	require.NoError(t, err)
+	require.Len(t, blend.Rows, 1)
 }
 
 func TestWriteTrainingSet_WritesBlendAndProvenanceIntoNewDirectory(t *testing.T) {
@@ -218,4 +224,29 @@ func TestWriteTrainingSet_RefusesDestinationsItMustNotWrite(t *testing.T) {
 	kept, err := os.ReadFile(filepath.Join(occupied, "keep.txt"))
 	require.NoError(t, err)
 	assert.Equal(t, "owner data", string(kept), "a refused destination keeps its contents")
+}
+
+func TestLoadTrainingBlend_AcceptsStructuredCuratedConversations(t *testing.T) {
+	ctx := testutil.Context(t)
+	files := trainingFiles(t)
+	work := testutil.TempDir(t)
+	structuredLine := `{"messages":[{"role":"system","content":"Be safe."},{"role":"user","content":"Inspect app.conf."},{"role":"assistant","reasoning_content":"Read first.","content":"","tool_calls":[{"id":"call_ztd_1","type":"function","function":{"name":"read_file","arguments":{"path":"app.conf"}}}]},{"role":"tool","name":"read_file","content":"{\"ok\":true}"},{"role":"assistant","reasoning_content":"Verified.","content":"Done."}],"tools":[{"type":"function","function":{"name":"read_file","description":"Read file.","parameters":{"type":"object","properties":{"path":{"type":"string"}}}}}]} `
+	bundle := writeTrainingBundle(t, filepath.Join(work, "structured"), strings.TrimSpace(structuredLine))
+
+	blend, err := LoadTrainingBlend(files, []string{bundle}, 7)
+	require.NoError(t, err)
+	require.Len(t, blend.Rows, 1)
+	require.Len(t, blend.Rows[0].Tools, 1)
+	assert.Equal(t, "read_file", blend.Rows[0].Tools[0].Function.Name)
+
+	set, err := WriteTrainingSet(ctx, files, filepath.Join(work, "out"), blend, TrainingManifest{
+		VariantID: "gemma-4", ServedModelTag: "gemma-4", ModelDigest: "abc", ProviderClass: constants.InferenceProviderLlamaCpp,
+	})
+	require.NoError(t, err)
+	rawTrain, err := os.ReadFile(set.TrainPath)
+	require.NoError(t, err)
+	var decoded CuratedConversationJSONLRow
+	require.NoError(t, json.Unmarshal(bytes.TrimSpace(rawTrain), &decoded))
+	require.Len(t, decoded.Tools, 1)
+	assert.Equal(t, curatedRoleTool, decoded.Messages[3].Role)
 }

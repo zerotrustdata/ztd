@@ -44,8 +44,15 @@ type ModelInventoryOptions struct {
 	CapabilityProbeRunner GovernedCapabilityProbeRunner
 	// HostedVariants are the hosted models the registry already holds. A
 	// freeze keeps each one, re-resolved against the live inventory so it
-	// binds the provider's current model version.
+	// binds the provider's current model version (or preserved verbatim when
+	// LocalOnly is true).
 	HostedVariants []*evalv1.ModelVariant
+	// LocalOnly freezes only the local provider inventory, keeping
+	// HostedVariants in the registry as-is without querying their hosted
+	// providers. When LocalProviderClass is set, the inventory request is
+	// scoped to that local provider class alone.
+	LocalOnly          bool
+	LocalProviderClass string
 }
 
 // GovernedCapabilityProbeRunner executes bounded non-scored capability probes
@@ -71,7 +78,11 @@ func FreezeModelInventoryFromProvider(
 	if campaignID == "" {
 		return nil, fmt.Errorf("evaluation: freeze model inventory: %w", constants.ErrMissingRequiredField)
 	}
-	listed, err := ListOllamaProviderInventory(ctx, dispatcher, maintenance, nil)
+	var providerClasses []string
+	if opts.LocalOnly && opts.LocalProviderClass != "" {
+		providerClasses = []string{opts.LocalProviderClass}
+	}
+	listed, err := ListOllamaProviderInventory(ctx, dispatcher, maintenance, providerClasses)
 	if err != nil {
 		return nil, fmt.Errorf("evaluation: freeze model inventory: %w", err)
 	}
@@ -81,16 +92,24 @@ func FreezeModelInventoryFromProvider(
 			entries = append(entries, entry)
 		}
 	}
-	for _, hosted := range opts.HostedVariants {
-		entry, err := hostedInventoryEntry(listed, hosted.GetProviderClass(), hosted.GetServedModelTag())
-		if err != nil {
-			return nil, fmt.Errorf("evaluation: freeze model inventory: %w", err)
+	if !opts.LocalOnly {
+		for _, hosted := range opts.HostedVariants {
+			entry, err := hostedInventoryEntry(listed, hosted.GetProviderClass(), hosted.GetServedModelTag())
+			if err != nil {
+				return nil, fmt.Errorf("evaluation: freeze model inventory: %w", err)
+			}
+			entries = append(entries, entry)
 		}
-		entries = append(entries, entry)
 	}
 	variants, err := BuildModelVariantsFromProviderInventory(ctx, entries, opts)
 	if err != nil {
 		return nil, err
+	}
+	if opts.LocalOnly && len(opts.HostedVariants) > 0 {
+		variants = append(variants, opts.HostedVariants...)
+		sort.Slice(variants, func(i, j int) bool {
+			return variants[i].GetServedModelTag() < variants[j].GetServedModelTag()
+		})
 	}
 	registry, err := MaterializeModelRegistry(campaignID, variants)
 	if err != nil {

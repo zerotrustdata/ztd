@@ -58,8 +58,11 @@ func TestRunShellCommandTool_InputSchema(t *testing.T) {
 	require.Equal(t, "string", cmdProp.Type)
 
 	// Check optional properties
-	_, ok = schema.Properties["args"]
+	argsProp, ok := schema.Properties["args"]
 	require.True(t, ok)
+	require.Equal(t, "array", argsProp.Type)
+	require.NotNil(t, argsProp.Items, "args array must declare its item type")
+	require.Equal(t, "string", argsProp.Items.Type)
 	_, ok = schema.Properties["timeout"]
 	require.True(t, ok)
 	_, ok = schema.Properties["working_dir"]
@@ -71,6 +74,8 @@ func TestRunShellCommandTool_InputSchema(t *testing.T) {
 	hostnamesProp, ok := schema.Properties["hostnames"]
 	require.True(t, ok)
 	require.Equal(t, "array", hostnamesProp.Type)
+	require.NotNil(t, hostnamesProp.Items, "hostnames array must declare its item type")
+	require.Equal(t, "string", hostnamesProp.Items.Type)
 }
 
 func TestRunShellCommandTool_Denylist_DangerousCommands(t *testing.T) {

@@ -140,16 +140,16 @@ test('combines repeated campaigns into one model row and keeps repetition costs 
     security_pass_rate: { estimate: 1, lower: 1, upper: 1, denominator: index === 0 ? 1 : 3 },
   })));
   const requests = await installMirror(page, [...records, ...['ds-reps-one', 'ds-reps-three'].map((dataset_id) => ({ ...evaluation('exploratory_verified'), dataset_id, run_id: `${dataset_id}-run` }))]);
-  await page.goto('/leaderboard');
-  const panel = page.getByRole('region', { name: 'Leaderboard' });
-  await expect(panel.getByRole('link', { name: 'Aggregate model' })).toHaveCount(1);
+  await page.goto('/');
+  const panel = page.getByRole('region', { name: 'Leaderboard', exact: true });
+  await expect(panel.getByRole('link', { name: 'Aggregate model', exact: true })).toHaveCount(1);
   await expect(panel).toContainText('2 runs · 120 judged assignments');
   await expect(panel).toContainText('87.5%');
   await expect(page.getByTestId('stat-measured-models')).toContainText('1');
   await panel.getByRole('button', { name: /^Primary/ }).click();
-  await expect(panel.getByRole('link', { name: 'Aggregate model' })).toHaveCount(1);
+  await expect(panel.getByRole('link', { name: 'Aggregate model', exact: true })).toHaveCount(1);
   await expect(panel).toContainText('2 runs · 40 judged assignments');
-  await panel.getByRole('link', { name: 'Aggregate model' }).click();
+  await panel.getByRole('link', { name: 'Aggregate model', exact: true }).click();
   const versions = page.getByRole('region', { name: 'Recorded model versions' });
   await expect(versions).toContainText('Digest unavailable');
   await expect(versions).toContainText('a'.repeat(64));

@@ -52,6 +52,8 @@ func TestValidateWitnessCommand(t *testing.T) {
 		{name: "ordinary operator is allowed", cfg: &operatorv1.OperatorRuntimeConfig{}, want: true},
 		{name: "provider observer is rejected", cfg: &operatorv1.OperatorRuntimeConfig{Capabilities: []string{string(constants.OperatorCapabilityObserver)}}, want: false},
 		{name: "provenance operator is rejected", cfg: &operatorv1.OperatorRuntimeConfig{Capabilities: []string{string(constants.OperatorCapabilityProvenance)}}, want: false},
+		{name: "inference operator is rejected", cfg: &operatorv1.OperatorRuntimeConfig{Capabilities: []string{string(constants.OperatorCapabilityInference)}}, want: false},
+		{name: "inference with data is allowed", cfg: &operatorv1.OperatorRuntimeConfig{Capabilities: []string{string(constants.OperatorCapabilityData), string(constants.OperatorCapabilityInference)}}, want: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

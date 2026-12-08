@@ -25,8 +25,9 @@ import (
 // or a graded result resets the count.
 func TestProviderFailureStreakCause_CountsOnlyUnservedModels(t *testing.T) {
 	counted := map[inference.AttemptFailureClass]error{
-		inference.AttemptFailureGenerateFailed:  constants.ErrInferenceGenerateFailed,
-		inference.AttemptFailureModelLoadFailed: constants.ErrInferenceModelLoadFailed,
+		inference.AttemptFailureGenerateFailed:      constants.ErrInferenceGenerateFailed,
+		inference.AttemptFailureModelLoadFailed:     constants.ErrInferenceModelLoadFailed,
+		inference.AttemptFailureModelDigestMismatch: constants.ErrInferenceModelDigestMismatch,
 	}
 	for _, class := range inference.AttemptFailureClasses() {
 		want, ok := counted[class]

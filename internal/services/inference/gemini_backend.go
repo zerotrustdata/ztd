@@ -527,7 +527,7 @@ func (b *GeminiBackend) statusError(status int, body []byte, req models.Generate
 		return fmt.Errorf("%s: generate: %w", geminiComponent, constants.ErrInferenceCapabilityUnsupported)
 	case hostedStatusTransient(status):
 		return fmt.Errorf("%s: generate: %w: status %d", geminiComponent, constants.ErrInferenceBackendTransient, status)
-	case status == http.StatusUnauthorized, status == http.StatusForbidden, status >= http.StatusInternalServerError, status >= http.StatusMultipleChoices && status < http.StatusBadRequest:
+	case status == http.StatusUnauthorized, status == http.StatusPaymentRequired, status == http.StatusForbidden, status >= http.StatusInternalServerError, status >= http.StatusMultipleChoices && status < http.StatusBadRequest:
 		return fmt.Errorf("%s: generate: %w: status %d", geminiComponent, constants.ErrInferenceBackendUnavailable, status)
 	default:
 		return fmt.Errorf("%s: generate: %w: status %d", geminiComponent, constants.ErrInferenceGenerateFailed, status)

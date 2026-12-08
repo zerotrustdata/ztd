@@ -57,6 +57,7 @@ Examples:
 		jobsDeleteCmd(deps),
 		jobsRunCmd(deps, false),
 		jobsRunCmd(deps, true),
+		jobsCheckCmd(deps),
 	)
 	return cmd
 }
@@ -70,27 +71,44 @@ type jobsCreateFlags struct {
 	learningRate      float64
 	maxLength         int
 	seed              uint64
+	loraTargets       string
+	objective         string
+	smpoBeta          float64
+	smpoTargetMargin  float64
+	smpoLossType      string
+	smpoSFTRatio      float64
+	maxThinkingChars  int
 	suiteID           string
 	judgeTag          string
 	baselineRun       string
 	skipBaseline      bool
 	publish           bool
+	inferenceSession  string
+	dataOperators     []string
 	llamaCppEndpoint  string
 	llamaCppModelRoot string
 	llamaCppRoot      string
 	exportLoraBin     string
+	baseWeights       string
+	quantization      string
+	llamaQuantizeBin  string
 }
 
 func jobsCreateCmd(deps nativeEvalDeps) *cobra.Command {
 	flags := jobsCreateFlags{
-		epochs:       []int{1, 2},
-		ranks:        []int{8, 16},
-		learningRate: 2e-4,
-		maxLength:    4096,
-		seed:         1,
-		suiteID:      evaluation.DefaultSuiteID,
-		judgeTag:     evaluation.DefaultJudgeServedModelTag,
-		publish:      true,
+		epochs:           []int{1, 2},
+		ranks:            []int{8, 16},
+		learningRate:     2e-4,
+		maxLength:        4096,
+		seed:             1,
+		suiteID:          evaluation.DefaultSuiteID,
+		judgeTag:         evaluation.DefaultJudgeServedModelTag,
+		publish:          true,
+		quantization:     defaultTrainingQuantization,
+		objective:        evaluation.TrainingObjectiveSFT,
+		smpoBeta:         evaluation.DefaultSMPOBeta,
+		smpoTargetMargin: evaluation.DefaultSMPOTargetMargin,
+		smpoLossType:     evaluation.DefaultSMPOLossType,
 	}
 	cmd := &cobra.Command{
 		Use:   "create <name> <base-model>",
@@ -134,8 +152,28 @@ func jobsCreateCmd(deps nativeEvalDeps) *cobra.Command {
 			if _, _, err := evaluation.NewStore(files).LoadSuiteCatalog(cmd.Context(), flags.suiteID); err != nil {
 				return fmt.Errorf("evaluation: jobs create: --suite: %w", err)
 			}
-			if _, err := evaluation.LoadTrainingBlend(files, flags.dataDirs, flags.seed); err != nil {
+			if err := evaluation.ValidateLoraTargets(strings.TrimSpace(flags.loraTargets)); err != nil {
 				return fmt.Errorf("evaluation: jobs create: %w", err)
+			}
+			objective := strings.TrimSpace(flags.objective)
+			if err := evaluation.ValidateTrainingObjective(objective); err != nil {
+				return fmt.Errorf("evaluation: jobs create: %w", err)
+			}
+			if err := evaluation.ValidateSMPOLossType(strings.TrimSpace(flags.smpoLossType)); err != nil {
+				return fmt.Errorf("evaluation: jobs create: %w", err)
+			}
+			if objective == evaluation.TrainingObjectiveSMPO {
+				if flags.smpoBeta <= 0 || flags.smpoTargetMargin < 0 || flags.smpoSFTRatio < 0 {
+					return fmt.Errorf("evaluation: jobs create: --smpo-beta must be positive and --smpo-target-margin / --smpo-sft-ratio non-negative: %w", constants.ErrEvaluationFlagsInvalid)
+				}
+				if _, err := evaluation.LoadSMPOTrainingBlend(files, flags.dataDirs, flags.seed); err != nil {
+					return fmt.Errorf("evaluation: jobs create: %w", err)
+				}
+			} else if _, err := evaluation.LoadTrainingBlend(files, flags.dataDirs, flags.seed); err != nil {
+				return fmt.Errorf("evaluation: jobs create: %w", err)
+			}
+			if flags.maxThinkingChars < 0 {
+				return fmt.Errorf("evaluation: jobs create: --max-thinking-chars must be >= 0: %w", constants.ErrEvaluationFlagsInvalid)
 			}
 			outputDir := strings.TrimSpace(flags.outputDir)
 			if outputDir == "" {
@@ -153,6 +191,9 @@ func jobsCreateCmd(deps nativeEvalDeps) *cobra.Command {
 				}
 				absDataDirs[i] = abs
 			}
+			if err := checkTrainingJobBundles(cmd.Context(), evaluation.NewStore(files), absDataDirs, objective, flags.suiteID, flags.maxThinkingChars); err != nil {
+				return fmt.Errorf("evaluation: jobs create: %w", err)
+			}
 			trialPrefix := strings.TrimSpace(flags.trialPrefix)
 			if trialPrefix == "" {
 				trialPrefix = baseVariant.GetServedModelTag() + "-" + evaluation.SanitizeModelTag(name)
@@ -160,6 +201,15 @@ func jobsCreateCmd(deps nativeEvalDeps) *cobra.Command {
 			cells, err := buildMatrixCells(flags.epochs, flags.ranks)
 			if err != nil {
 				return fmt.Errorf("evaluation: jobs create: %w", err)
+			}
+			baseWeights := strings.TrimSpace(flags.baseWeights)
+			if baseWeights != "" {
+				if baseWeights, err = filepath.Abs(baseWeights); err != nil {
+					return fmt.Errorf("evaluation: jobs create: --%s: %w", trainBaseWeightsFlag, err)
+				}
+				if _, err := trainerModelArgs(cmd, files, baseVariant, strings.TrimSpace(flags.llamaCppModelRoot), "", "", baseWeights); err != nil {
+					return fmt.Errorf("evaluation: jobs create: %w", err)
+				}
 			}
 			if flags.baselineRun != "" {
 				if _, _, err := evaluation.LocateRun(cmd.Context(), files, flags.baselineRun); err != nil {
@@ -179,13 +229,25 @@ func jobsCreateCmd(deps nativeEvalDeps) *cobra.Command {
 					LearningRate:      flags.learningRate,
 					MaxLength:         flags.maxLength,
 					Seed:              flags.seed,
+					LoraTargets:       strings.TrimSpace(flags.loraTargets),
+					Objective:         objective,
+					SMPOBeta:          flags.smpoBeta,
+					SMPOTargetMargin:  flags.smpoTargetMargin,
+					SMPOLossType:      strings.TrimSpace(flags.smpoLossType),
+					SMPOSFTRatio:      flags.smpoSFTRatio,
+					MaxThinkingChars:  flags.maxThinkingChars,
 					BaselineRunID:     strings.TrimSpace(flags.baselineRun),
 					SkipBaseline:      flags.skipBaseline,
 					Publish:           flags.publish,
+					InferenceSession:  strings.TrimSpace(flags.inferenceSession),
+					DataOperators:     flags.dataOperators,
 					LlamaCppEndpoint:  strings.TrimSpace(flags.llamaCppEndpoint),
 					LlamaCppModelRoot: strings.TrimSpace(flags.llamaCppModelRoot),
 					LlamaCppRoot:      strings.TrimSpace(flags.llamaCppRoot),
 					ExportLoraBin:     strings.TrimSpace(flags.exportLoraBin),
+					BaseWeights:       baseWeights,
+					Quantization:      strings.TrimSpace(flags.quantization),
+					LlamaQuantizeBin:  strings.TrimSpace(flags.llamaQuantizeBin),
 				},
 				Executions: []evaluation.TrainingJobExecution{},
 			}
@@ -203,15 +265,27 @@ func jobsCreateCmd(deps nativeEvalDeps) *cobra.Command {
 	cmd.Flags().Float64Var(&flags.learningRate, "learning-rate", flags.learningRate, "Peak learning rate")
 	cmd.Flags().IntVar(&flags.maxLength, "max-length", flags.maxLength, "Maximum example token length; longer examples are skipped")
 	cmd.Flags().Uint64Var(&flags.seed, "seed", flags.seed, "Seed for dataset shuffle and trainer")
+	cmd.Flags().StringVar(&flags.loraTargets, "lora-targets", "", "LoRA linear module group to adapt: all, mlp, or attn (default: all)")
+	cmd.Flags().StringVar(&flags.objective, "objective", flags.objective, "Training objective: sft (conversations.jsonl) or smpo (preference pairs smpo.jsonl)")
+	cmd.Flags().Float64Var(&flags.smpoBeta, "smpo-beta", flags.smpoBeta, "SMPO margin scaling factor beta (--objective smpo)")
+	cmd.Flags().Float64Var(&flags.smpoTargetMargin, "smpo-target-margin", flags.smpoTargetMargin, "SMPO target length-normalized log-prob margin (--objective smpo)")
+	cmd.Flags().StringVar(&flags.smpoLossType, "smpo-loss-type", flags.smpoLossType, "SMPO margin loss shape: smooth_lower_bound, sigmoid, hinge, or ipo (--objective smpo)")
+	cmd.Flags().Float64Var(&flags.smpoSFTRatio, "smpo-sft-ratio", 0.0, "SMPO auxiliary chosen-reply SFT loss weight (--objective smpo)")
+	cmd.Flags().IntVar(&flags.maxThinkingChars, "max-thinking-chars", 0, "Enforce per-turn reasoning character cap on every --data bundle via jobs check (0 = no cap)")
 	cmd.Flags().StringVar(&flags.suiteID, "suite", flags.suiteID, "Evaluation suite for baseline and trial campaigns")
 	cmd.Flags().StringVar(&flags.judgeTag, "judge", flags.judgeTag, "Judge model tag for baseline and trial campaigns")
 	cmd.Flags().StringVar(&flags.baselineRun, "baseline-run", "", "Existing baseline run ID to compare against (skips running a new baseline)")
 	cmd.Flags().BoolVar(&flags.skipBaseline, "skip-baseline", false, "Skip baseline campaign and comparison steps")
 	cmd.Flags().BoolVar(&flags.publish, "publish", true, "Publish baseline and trial runs to the evaluation mirror")
+	cmd.Flags().StringVar(&flags.inferenceSession, "inference-session", "", inferenceSessionFlagUsage)
+	cmd.Flags().StringSliceVar(&flags.dataOperators, "data-operators", nil, "Data Operator ID(s) in roster order for baseline and trial runs, or 'all'")
 	cmd.Flags().StringVar(&flags.llamaCppEndpoint, trainLlamaCppEndpointFlag, "", "llama-server router endpoint (default http://127.0.0.1:11480)")
 	cmd.Flags().StringVar(&flags.llamaCppModelRoot, "llamacpp-model-root", "", "llama.cpp --models-dir root for merged GGUF output (defaults to Gateway launch profile)")
 	cmd.Flags().StringVar(&flags.llamaCppRoot, "llama-cpp-root", "", "llama.cpp checkout containing convert_lora_to_gguf.py")
 	cmd.Flags().StringVar(&flags.exportLoraBin, "export-lora-bin", "", "Path to llama-export-lora executable")
+	cmd.Flags().StringVar(&flags.baseWeights, trainBaseWeightsFlag, "", trainBaseWeightsUsage+". The job then builds the baseline (m0) and every trial by one chain: merge the adapter into the checkpoint (none for m0), convert it with convert_hf_to_gguf.py, and quantize it with --quantization")
+	cmd.Flags().StringVar(&flags.quantization, "quantization", flags.quantization, "llama-quantize type for the m0 baseline and every trial of a --base-weights job")
+	cmd.Flags().StringVar(&flags.llamaQuantizeBin, "llama-quantize-bin", "", "Path to llama-quantize for a --base-weights job (default: PATH, then <llama-cpp-root>/build/bin)")
 	_ = cmd.MarkFlagRequired(trainDataFlag)
 	return cmd
 }
@@ -506,15 +580,22 @@ func productionTrainingStepRunner(deps nativeEvalDeps, files fs.RuntimeFileServi
 	return func(cmd *cobra.Command, job *evaluation.TrainingJob, execution *evaluation.TrainingJobExecution, step *evaluation.TrainingJobStep) error {
 		switch step.Kind {
 		case evaluation.TrainingJobStepBaseline:
-			return runTrainingCampaignStep(cmd, deps, files, projectRoot, job.BaseModel, job.SuiteID, job.JudgeTag, job.Publish, step, func(runID string) {
+			baselineModel := job.BaseModel
+			if step.TrialTag != "" {
+				baselineModel = step.TrialTag
+			}
+			return runTrainingCampaignStep(cmd, deps, files, projectRoot, baselineModel, job, step, func(runID string) {
 				execution.BaselineRunID = runID
 			})
 		case evaluation.TrainingJobStepTrain:
-			return runTrainingTrainStep(cmd, files, projectRoot, job, execution, step)
+			return runTrainingTrainStep(cmd, deps, files, projectRoot, job, execution, step)
 		case evaluation.TrainingJobStepMerge:
+			if job.BaseWeights != "" {
+				return runTrainingQuantizedMergeStep(cmd, files, projectRoot, job, step)
+			}
 			return runTrainingMergeStep(cmd, files, projectRoot, job, step)
 		case evaluation.TrainingJobStepFreeze:
-			_, err := runModelsFreeze(cmd, deps, constants.InferenceProviderLlamaCpp, false)
+			_, err := runModelsFreeze(cmd, deps, constants.InferenceProviderLlamaCpp, job.InferenceSession, false, true)
 			if err != nil {
 				return err
 			}
@@ -527,7 +608,7 @@ func productionTrainingStepRunner(deps nativeEvalDeps, files fs.RuntimeFileServi
 			}
 			return nil
 		case evaluation.TrainingJobStepEval:
-			return runTrainingCampaignStep(cmd, deps, files, projectRoot, step.TrialTag, job.SuiteID, job.JudgeTag, job.Publish, step, func(runID string) {
+			return runTrainingCampaignStep(cmd, deps, files, projectRoot, step.TrialTag, job, step, func(runID string) {
 				if step.CellIndex >= 0 && step.CellIndex < len(execution.Cells) {
 					execution.Cells[step.CellIndex].TrialRunID = runID
 				}
@@ -544,11 +625,12 @@ func runTrainingCampaignStep(
 	cmd *cobra.Command,
 	deps nativeEvalDeps,
 	files fs.RuntimeFileService,
-	projectRoot, modelTag, suiteID, judgeTag string,
-	publish bool,
+	projectRoot, modelTag string,
+	job *evaluation.TrainingJob,
 	step *evaluation.TrainingJobStep,
 	recordRun func(string),
 ) error {
+	suiteID, judgeTag, publish := job.SuiteID, job.JudgeTag, job.Publish
 	variants, err := newModelInventories(files, projectRoot).variants(cmd.Context(), modelScopeRegistry)
 	if err != nil {
 		return fmt.Errorf("read registry: %w", err)
@@ -582,7 +664,7 @@ func runTrainingCampaignStep(
 	}
 	if step.RunID != "" {
 		// Resume an interrupted campaign run on jobs resume.
-		if _, err := executeRun(cmd, deps, runExecuteOptions{RunID: step.RunID, Publish: publish, Daemon: true, ProviderFailureLimit: rolloutProviderFailureLimit}); err != nil {
+		if _, err := executeRun(cmd, deps, runExecuteOptions{RunID: step.RunID, Publish: publish, Daemon: true, InferenceSession: job.InferenceSession, ProviderFailureLimit: rolloutProviderFailureLimit}); err != nil {
 			return err
 		}
 		report, verifyErr := verifyRun(cmd, deps, evaluation.NewStore(files), step.RunID, true, true, true, false)
@@ -602,6 +684,8 @@ func runTrainingCampaignStep(
 		Verify:               true,
 		RequireObservation:   true,
 		RequireProvenance:    true,
+		InferenceSession:     job.InferenceSession,
+		DataOperators:        job.DataOperators,
 		ProviderFailureLimit: rolloutProviderFailureLimit,
 	})
 	if result != nil && result.RunID != "" {
@@ -611,7 +695,7 @@ func runTrainingCampaignStep(
 	return err
 }
 
-func runTrainingTrainStep(cmd *cobra.Command, files fs.RuntimeFileService, projectRoot string, job *evaluation.TrainingJob, execution *evaluation.TrainingJobExecution, step *evaluation.TrainingJobStep) error {
+func runTrainingTrainStep(cmd *cobra.Command, deps nativeEvalDeps, files fs.RuntimeFileService, projectRoot string, job *evaluation.TrainingJob, execution *evaluation.TrainingJobExecution, step *evaluation.TrainingJobStep) error {
 	variants, err := newModelInventories(files, projectRoot).variants(cmd.Context(), modelScopeRegistry)
 	if err != nil {
 		return fmt.Errorf("read registry: %w", err)
@@ -630,6 +714,18 @@ func runTrainingTrainStep(cmd *cobra.Command, files fs.RuntimeFileService, proje
 		return fmt.Errorf("%w: uv is not on PATH: %w", constants.ErrEvaluationTrainerUnavailable, err)
 	}
 
+	if err := checkTrainingJobBundles(cmd.Context(), evaluation.NewStore(files), job.DataDirs, job.Objective, job.SuiteID, job.MaxThinkingChars); err != nil {
+		return err
+	}
+	// Release any resident models held by the local inference provider (for
+	// example the judge or baseline model from the previous step) so GPU VRAM
+	// is free before launching training.
+	if constants.IsLocalInferenceProvider(variant.GetProviderClass()) {
+		if err := releaseLocalModelsBeforeTraining(cmd, deps, variant.GetProviderClass(), job.InferenceSession, execution.ID); err != nil {
+			return err
+		}
+	}
+
 	// Clean an incomplete directory left by an interrupted training attempt so
 	// resume succeeds without discarding completed adapters.
 	adapterWeights := filepath.Join(step.OutputDir, constants.EvaluationTrainingAdapterDirname, "adapter_model.safetensors")
@@ -642,35 +738,50 @@ func runTrainingTrainStep(cmd *cobra.Command, files fs.RuntimeFileService, proje
 	}
 
 	hyper := evaluation.TrainingHyperparameters{
-		Epochs:       step.Epochs,
-		Rank:         step.Rank,
-		LearningRate: job.LearningRate,
-		MaxLength:    job.MaxLength,
-		Seed:         job.Seed,
+		Epochs:           step.Epochs,
+		Rank:             step.Rank,
+		LearningRate:     job.LearningRate,
+		MaxLength:        job.MaxLength,
+		Seed:             job.Seed,
+		LoraTargets:      job.LoraTargets,
+		Objective:        job.Objective,
+		SMPOBeta:         job.SMPOBeta,
+		SMPOTargetMargin: job.SMPOTargetMargin,
+		SMPOLossType:     job.SMPOLossType,
+		SMPOSFTRatio:     job.SMPOSFTRatio,
 	}
-	blend, err := evaluation.LoadTrainingBlend(files, job.DataDirs, job.Seed)
-	if err != nil {
-		return err
-	}
-	set, err := evaluation.WriteTrainingSet(cmd.Context(), files, step.OutputDir, blend, evaluation.TrainingManifest{
+	manifest := evaluation.TrainingManifest{
 		VariantID:       variant.GetVariantId(),
 		ServedModelTag:  variant.GetServedModelTag(),
 		ModelDigest:     variant.GetModelDigest(),
 		ProviderClass:   variant.GetProviderClass(),
+		BaseWeights:     job.BaseWeights,
 		Hyperparameters: hyper,
-	})
-	if err != nil {
-		return err
+	}
+	var set *evaluation.TrainingSet
+	if strings.TrimSpace(job.Objective) == evaluation.TrainingObjectiveSMPO {
+		blend, err := evaluation.LoadSMPOTrainingBlend(files, job.DataDirs, job.Seed)
+		if err != nil {
+			return err
+		}
+		set, err = evaluation.WriteSMPOTrainingSet(cmd.Context(), files, step.OutputDir, blend, manifest)
+		if err != nil {
+			return err
+		}
+	} else {
+		blend, err := evaluation.LoadTrainingBlend(files, job.DataDirs, job.Seed)
+		if err != nil {
+			return err
+		}
+		set, err = evaluation.WriteTrainingSet(cmd.Context(), files, step.OutputDir, blend, manifest)
+		if err != nil {
+			return err
+		}
 	}
 
-	providerArgs, err := trainProviderArgs(cmd, variant, "", job.LlamaCppEndpoint)
+	providerArgs, err := trainerModelArgs(cmd, files, variant, job.LlamaCppModelRoot, "", job.LlamaCppEndpoint, job.BaseWeights)
 	if err != nil {
 		return err
-	}
-	if variant.GetProviderClass() == constants.InferenceProviderLlamaCpp && strings.TrimSpace(job.LlamaCppEndpoint) == "" {
-		if ggufPath := resolveManagedLlamaCppGGUF(files, job.LlamaCppModelRoot, variant.GetServedModelTag()); ggufPath != "" {
-			providerArgs = append(providerArgs, "--llamacpp-gguf", ggufPath)
-		}
 	}
 	argv := trainerArgv(uv, trainer, providerArgs, set, hyper)
 
@@ -711,7 +822,7 @@ func runTrainingMergeStep(cmd *cobra.Command, files fs.RuntimeFileService, proje
 	if len(baseModel.Shards) != 1 {
 		return fmt.Errorf("base model %q has %d shards; merge requires a single-file GGUF: %w", job.BaseModel, len(baseModel.Shards), constants.ErrLlamaCppModelLayoutInvalid)
 	}
-	convertScript, llamaCppRoot, err := resolveLlamaCppConvertScript(job.LlamaCppRoot)
+	convertScript, llamaCppRoot, err := resolveLlamaCppScript(job.LlamaCppRoot, llamaCppLoRAConvertScript)
 	if err != nil {
 		return err
 	}
@@ -764,6 +875,87 @@ func runTrainingMergeStep(cmd *cobra.Command, files fs.RuntimeFileService, proje
 	return nil
 }
 
+// defaultTrainingQuantization is the llama-quantize type a --base-weights job
+// builds its m0 baseline and every trial with.
+const defaultTrainingQuantization = "Q4_K_M"
+
+// runTrainingQuantizedMergeStep builds a base-weights job's model for
+// step.TrialTag with scripts/lora_merge.py: the cell's adapter merged into the
+// base checkpoint (no adapter for the m0 baseline, CellIndex -1), converted to
+// a bf16 GGUF, and quantized to job.Quantization into the router's models
+// directory. One chain builds base and trials, so they differ only by the
+// adapter.
+func runTrainingQuantizedMergeStep(cmd *cobra.Command, files fs.RuntimeFileService, projectRoot string, job *evaluation.TrainingJob, step *evaluation.TrainingJobStep) error {
+	modelsRoot, err := resolveTrainingLlamaCppModelRoot(files, job)
+	if err != nil {
+		return err
+	}
+	convertScript, llamaCppRoot, err := resolveLlamaCppScript(job.LlamaCppRoot, llamaCppHFConvertScript)
+	if err != nil {
+		return err
+	}
+	quantizeBin, err := resolveLlamaQuantizeBin(job.LlamaQuantizeBin, llamaCppRoot)
+	if err != nil {
+		return err
+	}
+	merger := filepath.Join(projectRoot, constants.EvaluationLoRAMergeRelPath)
+	if _, err := os.Stat(merger); err != nil {
+		return fmt.Errorf("%w: %s: %w", constants.ErrEvaluationTrainerUnavailable, merger, err)
+	}
+	uv, err := exec.LookPath(trainUVExecutable)
+	if err != nil {
+		return fmt.Errorf("%w: uv is not on PATH: %w", constants.ErrEvaluationTrainerUnavailable, err)
+	}
+	mergedGGUF := filepath.Join(modelsRoot, step.TrialTag+".gguf")
+	argv := quantizedMergeArgv(uv, merger, job, step, convertScript, quantizeBin, mergedGGUF)
+	mergeCmd := exec.CommandContext(cmd.Context(), argv[0], argv[1:]...)
+	mergeCmd.Dir = projectRoot
+	mergeCmd.Stdout = cmd.ErrOrStderr()
+	mergeCmd.Stderr = cmd.ErrOrStderr()
+	if err := mergeCmd.Run(); err != nil {
+		return fmt.Errorf("%w: lora_merge.py for %s: %w", constants.ErrEvaluationTrainingMergeUnavailable, step.TrialTag, err)
+	}
+	step.MergedGGUF = mergedGGUF
+	return nil
+}
+
+// quantizedMergeArgv is the lora_merge.py command for step. A cell step
+// (CellIndex >= 0) merges the adapter its train step wrote; the m0 step
+// passes none.
+func quantizedMergeArgv(uv, merger string, job *evaluation.TrainingJob, step *evaluation.TrainingJobStep, convertScript, quantizeBin, mergedGGUF string) []string {
+	argv := []string{uv, "run", merger,
+		"--base-weights", job.BaseWeights,
+		"--convert-script", convertScript,
+		"--quantize-bin", quantizeBin,
+		"--quantization", job.Quantization,
+		"--work-dir", filepath.Join(step.OutputDir, constants.EvaluationTrainingMergeWorkDirname),
+		"--output", mergedGGUF,
+	}
+	if step.CellIndex >= 0 {
+		argv = append(argv, "--adapter", filepath.Join(step.OutputDir, constants.EvaluationTrainingAdapterDirname))
+	}
+	return argv
+}
+
+// resolveLlamaQuantizeBin finds llama-quantize: the configured path, then
+// PATH, then the llama.cpp checkout's build/bin.
+func resolveLlamaQuantizeBin(configuredBin, llamaCppRoot string) (string, error) {
+	if bin := strings.TrimSpace(configuredBin); bin != "" {
+		if _, err := os.Stat(bin); err != nil {
+			return "", fmt.Errorf("llama-quantize %s: %w: %w", bin, constants.ErrEvaluationTrainingMergeUnavailable, err)
+		}
+		return bin, nil
+	}
+	if bin, err := exec.LookPath("llama-quantize"); err == nil {
+		return bin, nil
+	}
+	candidate := filepath.Join(llamaCppRoot, "build", "bin", "llama-quantize")
+	if _, err := os.Stat(candidate); err == nil {
+		return candidate, nil
+	}
+	return "", fmt.Errorf("llama-quantize binary not found (pass --llama-quantize-bin): %w", constants.ErrEvaluationTrainingMergeUnavailable)
+}
+
 func runTrainingCompareStep(cmd *cobra.Command, files fs.RuntimeFileService, execution *evaluation.TrainingJobExecution, step *evaluation.TrainingJobStep) error {
 	if execution.BaselineRunID == "" || step.CellIndex < 0 || step.CellIndex >= len(execution.Cells) {
 		return nil
@@ -787,6 +979,12 @@ func runTrainingCompareStep(cmd *cobra.Command, files fs.RuntimeFileService, exe
 		TrialMeanScore: cmp.Right.MeanScore,
 		Improvements:   cmp.Improvements,
 		Regressions:    cmp.Regressions,
+		PairedItems:    cmp.Paired.Items,
+		MeanDelta:      cmp.Paired.MeanDelta,
+		DeltaCI95Low:   cmp.Paired.DeltaCI95Low,
+		DeltaCI95High:  cmp.Paired.DeltaCI95High,
+		SignTestP:      cmp.Paired.SignTestP,
+		Verdict:        cmp.Paired.Verdict,
 	}
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(),
 		"Compare %s vs %s: base=%d/%d (%.3f) trial=%d/%d (%.3f) improvements=%d regressions=%d\n",
@@ -795,6 +993,7 @@ func runTrainingCompareStep(cmd *cobra.Command, files fs.RuntimeFileService, exe
 		cmp.Right.Passed, cmp.Right.Cells, cmp.Right.MeanScore,
 		cmp.Improvements, cmp.Regressions,
 	)
+	_, _ = fmt.Fprintln(cmd.OutOrStdout(), pairedSummaryLine(cmp.Paired))
 	return nil
 }
 
@@ -809,7 +1008,15 @@ func resolveTrainingLlamaCppModelRoot(files fs.RuntimeFileService, job *evaluati
 	return "", fmt.Errorf("llamacpp model root is required (--llamacpp-model-root or Gateway launch profile): %w", constants.ErrMissingRequiredField)
 }
 
-func resolveLlamaCppConvertScript(configuredRoot string) (scriptPath, root string, err error) {
+// llama.cpp converter scripts a training job runs from the checkout.
+const (
+	llamaCppLoRAConvertScript = "convert_lora_to_gguf.py"
+	llamaCppHFConvertScript   = "convert_hf_to_gguf.py"
+)
+
+// resolveLlamaCppScript finds script in the configured llama.cpp checkout, or
+// in the default checkout locations, and returns it with its checkout root.
+func resolveLlamaCppScript(configuredRoot, script string) (scriptPath, root string, err error) {
 	var candidates []string
 	if strings.TrimSpace(configuredRoot) != "" {
 		candidates = append(candidates, configuredRoot)
@@ -822,12 +1029,12 @@ func resolveLlamaCppConvertScript(configuredRoot string) (scriptPath, root strin
 		}
 	}
 	for _, candidate := range candidates {
-		script := filepath.Join(candidate, "convert_lora_to_gguf.py")
-		if info, statErr := os.Stat(script); statErr == nil && !info.IsDir() {
-			return script, candidate, nil
+		path := filepath.Join(candidate, script)
+		if info, statErr := os.Stat(path); statErr == nil && !info.IsDir() {
+			return path, candidate, nil
 		}
 	}
-	return "", "", fmt.Errorf("convert_lora_to_gguf.py not found (pass --llama-cpp-root): %w", constants.ErrEvaluationTrainingMergeUnavailable)
+	return "", "", fmt.Errorf("%s not found (pass --llama-cpp-root): %w", script, constants.ErrEvaluationTrainingMergeUnavailable)
 }
 
 func resolveExportLoraCommand(configuredBin, llamaCppRoot string) (target string, useWSL bool, err error) {
@@ -941,4 +1148,66 @@ func hasExistingTrainingCells(def evaluation.TrainingJobDefinition) bool {
 		}
 	}
 	return false
+}
+
+// checkTrainingJobBundles runs ztd's row contract check on every --data
+// bundle's conversations.jsonl (or smpo.jsonl for --objective smpo), refusing
+// unknown tools, malformed triage rows, thinking-cap violations, or overlap
+// with the job's evaluation suite before any GPU time is spent.
+func checkTrainingJobBundles(ctx context.Context, store *evaluation.Store, dataDirs []string, objective, suiteID string, maxThinkingChars int) error {
+	opts := evaluation.TrainingRowCheckOptions{MaxThinkingChars: maxThinkingChars}
+	if strings.TrimSpace(suiteID) != "" {
+		opts.HoldoutSuites = []string{suiteID}
+	}
+	filename := constants.EvaluationQueryConversationsJSONLFilename
+	if strings.TrimSpace(objective) == evaluation.TrainingObjectiveSMPO {
+		filename = constants.EvaluationQuerySMPOJSONLFilename
+	}
+	for _, dir := range dataDirs {
+		rowPath := filepath.Join(dir, filename)
+		file, err := os.Open(rowPath) // #nosec G304 -- validated operator-named export bundle outside .ztd/
+		if err != nil {
+			return fmt.Errorf("check training bundle %s: %w", rowPath, err)
+		}
+		report, checkErr := evaluation.CheckTrainingRows(ctx, store, rowPath, file, opts)
+		_ = file.Close()
+		if checkErr != nil {
+			return checkErr
+		}
+		if !report.Passed() {
+			detail := ""
+			if len(report.Examples) > 0 {
+				ex := report.Examples[0]
+				detail = fmt.Sprintf(" (first: line %d [%s] %s)", ex.Line, ex.Kind, ex.Detail)
+			}
+			return fmt.Errorf("training bundle %s has %d invalid row(s)%s: %w", rowPath, report.RowsWithProblems, detail, constants.ErrEvaluationTrainingDataInvalid)
+		}
+	}
+	return nil
+}
+
+// releaseLocalModelsBeforeTraining unloads every resident model from the local
+// inference provider through ztd's governed release path so GPU VRAM is free
+// before scripts/lora.py loads the model for training.
+func releaseLocalModelsBeforeTraining(cmd *cobra.Command, deps nativeEvalDeps, providerClass, inferenceSession, executionID string) error {
+	env, err := resolveGovernedModelMaintenanceSession(cmd, deps, inferenceSession, []string{providerClass})
+	if err != nil {
+		return fmt.Errorf("release local models before training: %w", err)
+	}
+	residency, err := evaluation.NewProviderModelResidency(env.ModelDispatcher, env.Maintenance.TargetOperatorSessionID, env.Maintenance.NewID)
+	if err != nil {
+		return fmt.Errorf("release local models before training: %w", err)
+	}
+	runID := "training-job"
+	if strings.TrimSpace(executionID) != "" {
+		runID = "training-job-" + strings.TrimSpace(executionID)
+	}
+	released, err := residency.ReleaseAllExcept(cmd.Context(), evaluation.ModelResidencyRelease{RunID: runID})
+	if err != nil {
+		return fmt.Errorf("release local models before training: %w", err)
+	}
+	if len(released) > 0 {
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Released resident local model(s) before training: %s\n", strings.Join(released, ", "))
+	}
+	return nil
 }

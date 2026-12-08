@@ -196,7 +196,7 @@ func gatesInferenceEvalCmd(deps nativeEvalDeps) *cobra.Command {
 	return cmd
 }
 
-const probeProviderFlagUsage = "Provider class serving the model: a local class (ollama, llamacpp) selects the Inference Operator configured for it; a hosted class (gemini, anthropic, openai) selects one that serves it and routes the request there; omit for the default Inference Operator's local provider"
+const probeProviderFlagUsage = "Provider class serving the model: a local class (ollama, llamacpp) selects the Inference Operator configured for it; a hosted class (gemini, anthropic, openai, baseten, nebius, openrouter, mistral, meta) selects one that serves it and routes the request there; omit for the default Inference Operator's local provider"
 
 // probeProviderClasses is the class a probe's Inference Operator must serve:
 // none for the default Operator's local provider.
@@ -221,7 +221,7 @@ func probeRequestProviderClass(providerClass string) string {
 // local provider), a local provider class, or a hosted provider class.
 func validateProbeProviderClass(providerClass string) error {
 	if providerClass != "" && !constants.IsHostedInferenceProvider(providerClass) && !constants.IsLocalInferenceProvider(providerClass) {
-		return fmt.Errorf("--provider %q must be ollama, llamacpp, gemini, anthropic, or openai: %w", providerClass, constants.ErrInferenceProviderInvalid)
+		return fmt.Errorf("--provider %q must be ollama, llamacpp, gemini, anthropic, openai, baseten, nebius, openrouter, mistral, or meta: %w", providerClass, constants.ErrInferenceProviderInvalid)
 	}
 	return nil
 }

@@ -30,8 +30,8 @@ func ValidateServedModelTag(modelTag string) error {
 	return nil
 }
 
-// ValidateWitnessCommand rejects generic command execution on read-only witness
-// operators. Their narrowly scoped observation handlers remain available.
+// ValidateWitnessCommand rejects generic command execution on Operators
+// without the data capability. Their narrowly scoped handlers remain available.
 func ValidateWitnessCommand(capabilities constants.OperatorCapabilities, command string) error {
 	if runsGenericWork(capabilities) {
 		return nil
