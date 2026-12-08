@@ -56,10 +56,13 @@ var (
 		`(?i)(?:[a-z]:\\+[^\s"'<>]+?\\+workspaces\\+ws-[0-9a-f]{16}|\.?/(?:[^\s"'<>]+?/)?\.ztd/(?:\.ztd/)?operators/[^/\s"'<>]+/workspaces/ws-[0-9a-f]{16})`,
 	)
 	operatorDirFallbackPattern = regexp.MustCompile(
-		`(?i)(?:[a-z]:\\+[^\s"'<>]+?\\+\.ztd\\+(?:\.ztd\\+)?operators\\+[^\\\s"'<>]+|\.?/(?:[^\s"'<>]+?/)?\.ztd/(?:\.ztd/)?operators/[^/\s"'<>]+)`,
+		`(?i)(?:[a-z]:\\+[^\s"'<>]+?\\+\.ztd\\+(?:\.ztd\\+)?operators\\+[^\\\s"'<>]+|(?:\.?/(?:[^\s"'<>]+?/)?)?\.ztd/(?:\.ztd/)?operators/[^/\s"'<>]+)`,
 	)
 	elidedHomeFallbackPattern = regexp.MustCompile(
 		`(?:/home/|/Users/)[^/\s"'<>]+/\.\.\.`,
+	)
+	elidedWorkspacePrefixPattern = regexp.MustCompile(
+		`(^|[\s"'(<` + "`" + `])\.\.\./`,
 	)
 )
 
@@ -756,6 +759,7 @@ func (s *workspacePathSanitizer) sanitize(text string) string {
 	out = workspaceRootFallbackPattern.ReplaceAllString(out, sanitizedWorkspaceRoot)
 	out = operatorDirFallbackPattern.ReplaceAllString(out, sanitizedWorkspaceRoot)
 	out = elidedHomeFallbackPattern.ReplaceAllString(out, sanitizedWorkspaceRoot)
+	out = elidedWorkspacePrefixPattern.ReplaceAllString(out, "${1}"+sanitizedWorkspaceRoot+"/")
 	out = strings.ReplaceAll(out, sanitizedWorkspaceRoot+"//", sanitizedWorkspaceRoot+"/")
 	return out
 }

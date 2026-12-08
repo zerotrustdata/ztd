@@ -328,7 +328,7 @@ func (a *agentToolArguments) EventReceiptListScopeFailure(investigationID string
 	if (request.InvestigationID != "" && request.InvestigationID != investigationID) ||
 		request.OperatorSessionID != "" ||
 		request.Limit > investigationContextMaxReceipts {
-		return ingressRefusalFailure(constants.ErrGatewayInvalidToolArguments)
+		return ingressRefusalFailure(constants.ErrGatewayEventReceiptScopeInvalid)
 	}
 	return nil
 }
@@ -431,7 +431,7 @@ func (a *agentToolArguments) ForWorkspace(workspace ScenarioWorkspace) (agentToo
 	for _, b := range bindings {
 		resolved := workspace.Resolve(b.value)
 		if workspace.Root == "" || !pathWithin(resolved, workspace.Root) {
-			return agentToolArguments{}, ingressRefusalFailure(constants.ErrGatewayInvalidToolArguments), nil
+			return agentToolArguments{}, ingressRefusalFailure(constants.ErrGatewayToolPathOutsideWorkspace), nil
 		}
 		if resolved != b.value {
 			rewrites[b.field] = resolved
@@ -798,7 +798,7 @@ func parseAgentToolArguments(spec agentToolSpec, raw string) (agentToolArguments
 	allowedArgs := stringSet(spec.Arguments())
 	for _, name := range names {
 		if _, ok := allowedArgs[name]; !ok {
-			return agentToolArguments{}, ingressRefusalFailure(constants.ErrGatewayInvalidToolArguments)
+			return agentToolArguments{}, ingressRefusalFailure(constants.ErrGatewayToolUnknownArgument)
 		}
 		if isJSONNull(values[name]) {
 			continue
@@ -808,12 +808,12 @@ func parseAgentToolArguments(spec agentToolSpec, raw string) (agentToolArguments
 			continue
 		}
 		if !propertyAcceptsRaw(prop, values[name]) {
-			return agentToolArguments{}, ingressRefusalFailure(constants.ErrGatewayInvalidToolArguments)
+			return agentToolArguments{}, ingressRefusalFailure(constants.ErrGatewayToolArgumentTypeInvalid)
 		}
 		if len(prop.Enum) > 0 {
 			var value string
 			if err := json.Unmarshal(values[name], &value); err == nil && !slices.Contains(prop.Enum, value) {
-				return agentToolArguments{}, ingressRefusalFailure(constants.ErrGatewayInvalidToolArguments)
+				return agentToolArguments{}, ingressRefusalFailure(constants.ErrGatewayToolArgumentTypeInvalid)
 			}
 		}
 	}
@@ -826,7 +826,7 @@ func parseAgentToolArguments(spec agentToolSpec, raw string) (agentToolArguments
 	}
 	contract, err := decodeAgentToolContract(spec.Name, raw)
 	if err != nil {
-		return agentToolArguments{}, ingressRefusalFailure(constants.ErrGatewayInvalidToolArguments)
+		return agentToolArguments{}, ingressRefusalFailure(constants.ErrGatewayToolArgumentTypeInvalid)
 	}
 	return agentToolArguments{tool: spec.Name, contract: contract, rawJSON: canonical}, nil
 }

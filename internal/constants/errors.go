@@ -495,6 +495,10 @@ var (
 	// Gateway service errors
 	ErrGatewayToolNameRequired                 = errors.New("tool name required")
 	ErrGatewayInvalidToolArguments             = errors.New("invalid tool arguments: must be a valid JSON object")
+	ErrGatewayToolPathOutsideWorkspace         = errors.New("invalid tool arguments: path must be inside the investigation workspace")
+	ErrGatewayToolUnknownArgument              = errors.New("invalid tool arguments: unknown argument")
+	ErrGatewayToolArgumentTypeInvalid          = errors.New("invalid tool arguments: argument type or value does not match schema")
+	ErrGatewayEventReceiptScopeInvalid         = errors.New("invalid tool arguments: event_receipt_list query outside investigation scope")
 	ErrGatewayFieldPathRegistryNotInit         = errors.New("field path registry not initialized")
 	ErrGatewayDatabaseServiceNotConfigured     = errors.New("database service not configured")
 	ErrGatewayCollectionRequired               = errors.New("collection required")

@@ -124,7 +124,7 @@ func TestWorkspacePathFailure_ConfinesFileToolsToTheAttemptWorkspace(t *testing.
 			require.NotNil(t, failure)
 			assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST.String(), failure.ErrorType)
 			assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST, failure.IngressRefusalCode)
-			assert.Equal(t, constants.ErrGatewayInvalidToolArguments.Error(), failure.Error)
+			assert.Equal(t, constants.ErrGatewayToolPathOutsideWorkspace.Error(), failure.Error)
 			assert.NotContains(t, failure.Error, workspace.Root, "ingress refusals must not leak host workspace paths")
 		})
 	}

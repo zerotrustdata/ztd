@@ -577,7 +577,7 @@ func TestBuildCuratedConversation_ContinuesThroughAnsweredClarification(t *testi
 	conv, err := BuildCuratedConversation(trace, CuratedConversationOptions{StripSystemInstructions: true})
 	require.NoError(t, err)
 	require.Len(t, conv.Messages, 6)
-	assert.Equal(t, "<think>\nAmbiguous.\n</think>\n\nWhich config file should I inspect?", conv.Messages[1].Content)
+	assert.Equal(t, "Which config file should I inspect?", conv.Messages[1].Content)
 	assert.True(t, strings.HasPrefix(conv.Messages[2].Content, "app.conf"), conv.Messages[2].Content)
 	assert.Contains(t, conv.Messages[3].Content, "<tool_call>")
 	assert.Equal(t, "It is ok.", conv.Messages[5].Content)

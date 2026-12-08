@@ -100,6 +100,8 @@ func providerFailureStreakCause(class inference.AttemptFailureClass) error {
 		return constants.ErrInferenceGenerateFailed
 	case inference.AttemptFailureModelLoadFailed:
 		return constants.ErrInferenceModelLoadFailed
+	case inference.AttemptFailureModelDigestMismatch:
+		return constants.ErrInferenceModelDigestMismatch
 	default:
 		return nil
 	}

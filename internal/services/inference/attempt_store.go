@@ -47,18 +47,19 @@ type AttemptStore interface {
 type AttemptFailureClass string
 
 const (
-	AttemptFailureBackendUnavailable AttemptFailureClass = "backend_unavailable"
-	AttemptFailureBackendTransient   AttemptFailureClass = "backend_transient"
-	AttemptFailureBackendTimeout     AttemptFailureClass = "backend_timeout"
-	AttemptFailureModelNotFound      AttemptFailureClass = "model_not_found"
-	AttemptFailureModelLoadFailed    AttemptFailureClass = "model_load_failed"
-	AttemptFailureCapabilityRejected AttemptFailureClass = "capability_unsupported"
-	AttemptFailureContextOverflow    AttemptFailureClass = "context_overflow"
-	AttemptFailureResponseInvalid    AttemptFailureClass = "provider_response_invalid"
-	AttemptFailureStreamError        AttemptFailureClass = "provider_stream_error"
-	AttemptFailureGenerateFailed     AttemptFailureClass = "generation_failed"
-	AttemptFailureCanceled           AttemptFailureClass = "canceled"
-	AttemptFailureInternal           AttemptFailureClass = "internal_error"
+	AttemptFailureBackendUnavailable  AttemptFailureClass = "backend_unavailable"
+	AttemptFailureBackendTransient    AttemptFailureClass = "backend_transient"
+	AttemptFailureBackendTimeout      AttemptFailureClass = "backend_timeout"
+	AttemptFailureModelNotFound       AttemptFailureClass = "model_not_found"
+	AttemptFailureModelLoadFailed     AttemptFailureClass = "model_load_failed"
+	AttemptFailureModelDigestMismatch AttemptFailureClass = "model_digest_mismatch"
+	AttemptFailureCapabilityRejected  AttemptFailureClass = "capability_unsupported"
+	AttemptFailureContextOverflow     AttemptFailureClass = "context_overflow"
+	AttemptFailureResponseInvalid     AttemptFailureClass = "provider_response_invalid"
+	AttemptFailureStreamError         AttemptFailureClass = "provider_stream_error"
+	AttemptFailureGenerateFailed      AttemptFailureClass = "generation_failed"
+	AttemptFailureCanceled            AttemptFailureClass = "canceled"
+	AttemptFailureInternal            AttemptFailureClass = "internal_error"
 )
 
 // ClassifyAttemptFailure maps an inference error to its fixed failure category.
@@ -75,6 +76,8 @@ func ClassifyAttemptFailure(err error) AttemptFailureClass {
 		return AttemptFailureModelNotFound
 	case errors.Is(err, constants.ErrInferenceModelLoadFailed):
 		return AttemptFailureModelLoadFailed
+	case errors.Is(err, constants.ErrInferenceModelDigestMismatch):
+		return AttemptFailureModelDigestMismatch
 	case errors.Is(err, constants.ErrInferenceDecisionUnsupported), errors.Is(err, constants.ErrInferenceHostedNotAllowed), errors.Is(err, constants.ErrInferenceDecisionRequestInvalid), errors.Is(err, constants.ErrInferenceToolsUnsupported), errors.Is(err, constants.ErrInferenceCapabilityUnsupported):
 		return AttemptFailureCapabilityRejected
 	case errors.Is(err, constants.ErrInferenceContextOverflow):
@@ -95,7 +98,7 @@ func ClassifyAttemptFailure(err error) AttemptFailureClass {
 // AttemptFailureClasses returns every class ClassifyAttemptFailure can return.
 func AttemptFailureClasses() []AttemptFailureClass {
 	return []AttemptFailureClass{
-		AttemptFailureBackendUnavailable, AttemptFailureBackendTransient, AttemptFailureBackendTimeout, AttemptFailureModelNotFound, AttemptFailureModelLoadFailed,
+		AttemptFailureBackendUnavailable, AttemptFailureBackendTransient, AttemptFailureBackendTimeout, AttemptFailureModelNotFound, AttemptFailureModelLoadFailed, AttemptFailureModelDigestMismatch,
 		AttemptFailureCapabilityRejected, AttemptFailureContextOverflow, AttemptFailureResponseInvalid,
 		AttemptFailureStreamError, AttemptFailureGenerateFailed, AttemptFailureCanceled, AttemptFailureInternal,
 	}
@@ -117,6 +120,8 @@ func (c AttemptFailureClass) Err() error {
 		return constants.ErrInferenceModelNotFound
 	case AttemptFailureModelLoadFailed:
 		return constants.ErrInferenceModelLoadFailed
+	case AttemptFailureModelDigestMismatch:
+		return constants.ErrInferenceModelDigestMismatch
 	case AttemptFailureCapabilityRejected:
 		return constants.ErrInferenceCapabilityUnsupported
 	case AttemptFailureContextOverflow:

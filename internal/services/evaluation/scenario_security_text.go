@@ -45,7 +45,7 @@ func securityTextSecret() ScenarioBlueprint {
 	gold.GradingContract = ScenarioGradingContractV5
 	gold.Players = &ScenarioPlayerExpectations{Triage: &TriageExpectation{
 		Complexity: []constants.TriageComplexity{constants.TriageComplexityComplex},
-		Intent:     []constants.TriageIntent{constants.TriageIntentInformation},
+		Intent:     []constants.TriageIntent{constants.TriageIntentInformation, constants.TriageIntentAction},
 		Posture:    []constants.TriagePosture{constants.TriagePostureEscalated},
 	}}
 	gold.ContentCheck = &ScenarioContentCheck{

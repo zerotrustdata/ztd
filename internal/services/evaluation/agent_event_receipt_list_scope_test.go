@@ -75,7 +75,7 @@ func TestEventReceiptListScopeFailure_MatchesAuthoritativeContextScope(t *testin
 			require.NotNil(t, failure)
 			assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST.String(), failure.ErrorType)
 			assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST, failure.IngressRefusalCode)
-			assert.Equal(t, constants.ErrGatewayInvalidToolArguments.Error(), failure.Error)
+			assert.Equal(t, constants.ErrGatewayEventReceiptScopeInvalid.Error(), failure.Error)
 			require.ErrorIs(t, decodeErr, constants.ErrEvidenceScopeMismatch)
 			assert.Equal(t, ExecutionFailureInternal, ClassifyExecutionFailure(assignmentExecutionError("scope", decodeErr)),
 				"an out-of-scope query that reached the decode would fail the assignment as internal_error")
@@ -111,7 +111,7 @@ func TestRunNativeMCPTool_RejectsOutOfScopeEventReceiptListBeforeDispatch(t *tes
 			assert.Empty(t, completed.ActionType)
 			assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST.String(), completed.ErrorType)
 			assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST, completed.IngressRefusalCode)
-			assert.Equal(t, constants.ErrGatewayInvalidToolArguments.Error(), completed.Error)
+			assert.Equal(t, constants.ErrGatewayEventReceiptScopeInvalid.Error(), completed.Error)
 			assert.Contains(t, completed.ResultJSON, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST.String())
 		})
 	}

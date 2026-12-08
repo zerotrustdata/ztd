@@ -302,7 +302,7 @@ func modelsShowCmd(deps nativeEvalDeps) *cobra.Command {
 }
 
 func modelsAddCmd(deps nativeEvalDeps) *cobra.Command {
-	var family, parametersRaw, quant, digest, providerClass string
+	var family, parametersRaw, quant, digest, providerClass, inferenceSessionID string
 	var contextLimit uint32
 	var catalog bool
 	cmd := &cobra.Command{
@@ -330,7 +330,7 @@ Examples:
 			}
 			var variant *evalv1.ModelVariant
 			if constants.IsHostedInferenceProvider(providerClass) {
-				env, err := resolveGovernedModelMaintenance(cmd, deps, []string{providerClass})
+				env, err := resolveGovernedModelMaintenanceSession(cmd, deps, inferenceSessionID, []string{providerClass})
 				if err != nil {
 					return fmt.Errorf("evaluation: models add: %w", err)
 				}
@@ -396,6 +396,7 @@ Examples:
 	cmd.Flags().StringVar(&digest, "digest", "", "SHA-256 model digest (derived from provider and tag when omitted)")
 	cmd.Flags().Uint32Var(&contextLimit, "context", 0, "Model context token limit")
 	cmd.Flags().StringVar(&providerClass, "provider", constants.InferenceProviderOllama, "Inference provider class: ollama, llamacpp, or a hosted class (gemini, anthropic, openai, baseten, nebius, openrouter, mistral, meta)")
+	cmd.Flags().StringVar(&inferenceSessionID, "inference-session", "", "Inference Operator session ID to query hosted inventory from (default: the active Inference Operator serving the requested provider, embedded first)")
 	cmd.Flags().BoolVar(&catalog, flagCatalog, false, "Target the checked-in catalog instead of the registry")
 	return cmd
 }

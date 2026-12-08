@@ -65,7 +65,7 @@ func TestDecodeAgentToolRequest_ValidatesTypedArrayItems(t *testing.T) {
 			require.NotNil(t, request.Failure)
 			assert.Nil(t, request.Shell)
 			assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST, request.Failure.IngressRefusalCode)
-			assert.Equal(t, constants.ErrGatewayInvalidToolArguments.Error(), request.Failure.Error)
+			assert.Equal(t, constants.ErrGatewayToolArgumentTypeInvalid.Error(), request.Failure.Error)
 		})
 	}
 }
@@ -83,10 +83,12 @@ func TestParseAgentToolArguments_PreservesSchemaNullAndUnknownFieldBehavior(t *t
 	_, failure = parseAgentToolArguments(spec, `{"path":"logs","pattern":"ERROR","unexpected":true}`)
 	require.NotNil(t, failure)
 	assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST, failure.IngressRefusalCode)
+	assert.Equal(t, constants.ErrGatewayToolUnknownArgument.Error(), failure.Error)
 
 	_, failure = parseAgentToolArguments(spec, `{"path":"logs","pattern":"ERROR"} {"path":"ignored"}`)
 	require.NotNil(t, failure)
 	assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST, failure.IngressRefusalCode)
+	assert.Equal(t, constants.ErrGatewayInvalidToolArguments.Error(), failure.Error)
 }
 
 func TestParseAgentToolArguments_RejectsValuesOutsideDeclaredEnum(t *testing.T) {
@@ -98,6 +100,7 @@ func TestParseAgentToolArguments_RejectsValuesOutsideDeclaredEnum(t *testing.T) 
 	_, failure := parseAgentToolArguments(spec, `{"operation":"metadata"}`)
 	require.NotNil(t, failure)
 	assert.Equal(t, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST, failure.IngressRefusalCode)
+	assert.Equal(t, constants.ErrGatewayToolArgumentTypeInvalid.Error(), failure.Error)
 }
 
 func TestParseAgentToolArguments_RejectsMissingNullAndCoercedArguments(t *testing.T) {

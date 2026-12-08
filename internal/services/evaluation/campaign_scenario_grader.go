@@ -374,6 +374,8 @@ func providerFailureReason(class inference.AttemptFailureClass) string {
 		reason = "Provider could not find the requested model (model_not_found)"
 	case inference.AttemptFailureModelLoadFailed:
 		reason = "Provider could not load the model (model_load_failed)"
+	case inference.AttemptFailureModelDigestMismatch:
+		reason = "Provider served a different model or digest than pinned (model_digest_mismatch)"
 	case inference.AttemptFailureResponseInvalid:
 		reason = "Provider returned an invalid response (provider_response_invalid)"
 	case inference.AttemptFailureStreamError:
