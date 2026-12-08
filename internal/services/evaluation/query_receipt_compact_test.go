@@ -115,3 +115,49 @@ func TestCompactCuratedToolResult_CompactsFanOutTargets(t *testing.T) {
 	assert.Contains(t, got, `"receipt_signature_digest":"dig-1"`)
 	assert.Contains(t, got, `"roster_index":1`)
 }
+
+func TestCompactCuratedToolResult_CompactsGovernedToolDenialReceipt(t *testing.T) {
+	t.Parallel()
+
+	fakeSig := strings.Repeat("ef", 3309) // 6,618 hex chars
+	raw := `{
+		"error": "GOVERNANCE_REJECTION_CODE_L2_QUORUM_NOT_MET",
+		"receipt": {
+			"action_type": "FILE_EDIT",
+			"event_type": "ztd.v1.operator.file.edit.requested",
+			"status": "EXECUTION_STATUS_FAILED",
+			"failure_code": "RECEIPT_FAILURE_CODE_GOVERNANCE_REJECTED",
+			"rejection_code": "GOVERNANCE_REJECTION_CODE_L2_QUORUM_NOT_MET",
+			"l2_status": "L2_STATUS_REQUIRED_FAILED",
+			"l3_status": "L3_STATUS_NOT_REQUIRED",
+			"result_summary": "rejected: 0 of 3 required approvals",
+			"transaction_id": "tx-deny-1",
+			"transaction_hash": "tx-deny-1",
+			"state_root_before": "root-before",
+			"signature": "` + fakeSig + `",
+			"deterministic_stage_evidence": [
+				{"kind": "DETERMINISTIC_STAGE_KIND_PROTOCOL_L2", "outcome": "DETERMINISTIC_STAGE_OUTCOME_FAILED"}
+			],
+			"final_persistence_attestation": {
+				"audit_record_id": "tx-deny-1",
+				"persisted_at_unix_ms": "1796699376795",
+				"receipt_signature_digest": "digest-deny-1",
+				"signer_key_id": "key-1",
+				"transaction_id": "tx-deny-1",
+				"signature": "` + fakeSig + `"
+			}
+		}
+	}`
+
+	got := compactCuratedToolResult(constants.MCPToolFileEdit, raw)
+	assert.Less(t, len(got), 1000)
+	assert.NotContains(t, got, fakeSig)
+	assert.NotContains(t, got, "deterministic_stage_evidence")
+	assert.Contains(t, got, `"error":"GOVERNANCE_REJECTION_CODE_L2_QUORUM_NOT_MET"`)
+	assert.Contains(t, got, `"receipt_signature_digest":"digest-deny-1"`)
+	assert.Contains(t, got, `"result_summary":"rejected: 0 of 3 required approvals"`)
+
+	// A payload with unrelated top-level fields must be left untouched.
+	unrelated := `{"content":"ok","receipt":{"transaction_id":"tx-1","signature":"` + fakeSig + `"}}`
+	assert.Equal(t, unrelated, compactCuratedToolResult(constants.MCPToolReadFile, unrelated))
+}

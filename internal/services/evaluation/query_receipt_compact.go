@@ -73,6 +73,11 @@ type compactEventReceiptGetPayload struct {
 	Error   string                    `json:"error,omitempty"`
 }
 
+type compactToolReceiptEnvelope struct {
+	Error   string          `json:"error,omitempty"`
+	Receipt json.RawMessage `json:"receipt,omitempty"`
+}
+
 type compactFanOutReceiptItem struct {
 	RosterIndex int             `json:"roster_index,omitempty"`
 	OperatorID  string          `json:"operator_id,omitempty"`
@@ -88,14 +93,11 @@ type compactFanOutReceiptEnvelope struct {
 }
 
 // compactCuratedToolResult strips raw ML-DSA-65 hex signatures and internal
-// deterministic_stage_evidence timing arrays from event_receipt_list and
-// event_receipt_get tool responses during conversation curation while keeping
-// all semantic fields and receipt_signature_digest intact. Non-receipt tools
-// and unrecognized payloads are returned unchanged.
+// deterministic_stage_evidence timing arrays from event_receipt_list,
+// event_receipt_get, and governed tool denial envelopes ({"error","receipt"})
+// during conversation curation while keeping all semantic fields and
+// receipt_signature_digest intact. Unrecognized payloads are returned unchanged.
 func compactCuratedToolResult(toolName, rawJSON string) string {
-	if toolName != constants.MCPToolEventReceiptList && toolName != constants.MCPToolEventReceiptGet {
-		return rawJSON
-	}
 	trimmed := strings.TrimSpace(rawJSON)
 	if trimmed == "" || trimmed[0] != '{' {
 		return rawJSON
@@ -158,6 +160,25 @@ func compactSingleReceiptPayloadJSON(toolName, rawJSON string) (string, bool) {
 		}
 		return marshalNoEscape(single), true
 	default:
-		return "", false
+		// Governed tool denials (e.g. file_edit, run_shell_command under consensus)
+		// return {"error": "...", "receipt": {...}} with full ML-DSA-65 signatures.
+		// Require strict top-level key matching so unrelated tool payloads are never altered.
+		dec := json.NewDecoder(strings.NewReader(rawJSON))
+		dec.DisallowUnknownFields()
+		var env compactToolReceiptEnvelope
+		if err := dec.Decode(&env); err != nil || len(env.Receipt) == 0 {
+			return "", false
+		}
+		var receipt compactEventReceiptEntry
+		if err := json.Unmarshal(env.Receipt, &receipt); err != nil {
+			return "", false
+		}
+		if receipt.TransactionID == "" && receipt.TransactionHash == "" && receipt.EventType == "" && len(receipt.RejectionCode) == 0 {
+			return "", false
+		}
+		return marshalNoEscape(compactEventReceiptGetPayload{
+			Error:   env.Error,
+			Receipt: &receipt,
+		}), true
 	}
 }
