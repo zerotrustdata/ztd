@@ -53,6 +53,7 @@ adapter_config.json), with the base model's config.json under base/.
 from __future__ import annotations
 
 import argparse
+import gc
 import hashlib
 import http.client
 import json
@@ -589,39 +590,51 @@ def smpo_pair_backward(
 ) -> tuple[float, float, float]:
     """Compute one SMPO pair's exact gradients holding only one sequence graph in VRAM at a time.
 
+    Probes both chosen and rejected log-probabilities under torch.no_grad() first so zero-loss
+    pairs (g_c == 0 and g_r == 0) never build an un-backwarded checkpoint graph that leaks VRAM.
     Uses the scalar chain rule dL/dtheta = (dL/dc)*(dc/dtheta) + (dL/dr)*(dr/dtheta) with
-    saved RNG state across the rejected no-grad probe and backward pass so dropout masks
-    match bit-for-bit. Returns (pair_loss, margin, chosen_beats_rejected).
+    saved RNG state across the probes and backward passes so dropout masks match bit-for-bit.
+    Returns (pair_loss, margin, chosen_beats_rejected).
     """
-    cpu_state = torch.get_rng_state()
-    cuda_state = torch.cuda.get_rng_state(device) if device.type == "cuda" else None
+    r_cpu_state = torch.get_rng_state()
+    r_cuda_state = torch.cuda.get_rng_state(device) if device.type == "cuda" else None
     with torch.no_grad():
         r_val = (-loss_fn(model, prompt_ids, rejected_ids, device)).item()
 
-    c_logp = -loss_fn(model, prompt_ids, chosen_ids, device)
-    c_leaf = c_logp.detach().float().clone().requires_grad_(True)
+    c_cpu_state = torch.get_rng_state()
+    c_cuda_state = torch.cuda.get_rng_state(device) if device.type == "cuda" else None
+    with torch.no_grad():
+        c_val = (-loss_fn(model, prompt_ids, chosen_ids, device)).item()
+
+    after_cpu_state = torch.get_rng_state()
+    after_cuda_state = torch.cuda.get_rng_state(device) if device.type == "cuda" else None
+
+    c_leaf = torch.tensor(c_val, device=device, dtype=torch.float32, requires_grad=True)
     r_leaf = torch.tensor(r_val, device=device, dtype=torch.float32, requires_grad=True)
     pair_loss = smpo_margin_loss(c_leaf, r_leaf, beta, target_margin, loss_type, sft_ratio)
     g_c, g_r = torch.autograd.grad(pair_loss, (c_leaf, r_leaf))
 
     if g_c.item() != 0.0:
+        torch.set_rng_state(c_cpu_state)
+        if c_cuda_state is not None:
+            torch.cuda.set_rng_state(c_cuda_state, device)
+        c_logp = -loss_fn(model, prompt_ids, chosen_ids, device)
         ((g_c.detach() / batch_divisor) * c_logp).backward()
-    del c_logp
+        del c_logp
 
     if g_r.item() != 0.0:
-        after_c_cpu = torch.get_rng_state()
-        after_c_cuda = torch.cuda.get_rng_state(device) if device.type == "cuda" else None
-        torch.set_rng_state(cpu_state)
-        if cuda_state is not None:
-            torch.cuda.set_rng_state(cuda_state, device)
+        torch.set_rng_state(r_cpu_state)
+        if r_cuda_state is not None:
+            torch.cuda.set_rng_state(r_cuda_state, device)
         r_logp = -loss_fn(model, prompt_ids, rejected_ids, device)
         ((g_r.detach() / batch_divisor) * r_logp).backward()
         del r_logp
-        torch.set_rng_state(after_c_cpu)
-        if after_c_cuda is not None:
-            torch.cuda.set_rng_state(after_c_cuda, device)
 
-    margin = c_leaf.item() - r_val
+    torch.set_rng_state(after_cpu_state)
+    if after_cuda_state is not None:
+        torch.cuda.set_rng_state(after_cuda_state, device)
+
+    margin = c_val - r_val
     acc = 1.0 if margin > 0.0 else 0.0
     return pair_loss.item(), margin, acc
 
@@ -834,7 +847,33 @@ def main() -> int:
         log(f"peak CUDA VRAM: alloc={torch.cuda.max_memory_allocated(device) / (1024**3):.2f}GiB reserved={torch.cuda.max_memory_reserved(device) / (1024**3):.2f}GiB")
 
     model.peft_config["default"].base_model_name_or_path = args.served or args.model
-    model.save_pretrained(args.output_dir)
+    # Extract LoRA tensors directly from named_parameters() instead of calling
+    # model.save_pretrained() -> state_dict(), which walks 4-bit bitsandbytes
+    # Params4bit tensors and can SIGSEGV (exit 139) on WSL2 CUDA.
+    from safetensors.torch import save_file as safetensors_save_file
+
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    if device.type == "cuda":
+        torch.cuda.synchronize(device)
+        torch.cuda.empty_cache()
+    adapter_name = "default"
+    needle = f".{adapter_name}."
+    suffix = f".{adapter_name}"
+    cpu_state: dict[str, torch.Tensor] = {}
+    for name, param in model.named_parameters():
+        if "lora_" not in name and "modules_to_save" not in name:
+            continue
+        if needle in name:
+            clean_key = name.replace(needle, ".")
+        elif name.endswith(suffix):
+            clean_key = name[:-len(suffix)]
+        else:
+            continue
+        cpu_state[clean_key] = param.detach().to("cpu", copy=True).contiguous()
+    if not cpu_state:
+        raise RuntimeError(f"no LoRA adapter parameters found for adapter {adapter_name!r}")
+    model.peft_config[adapter_name].save_pretrained(args.output_dir)
+    safetensors_save_file(cpu_state, str(args.output_dir / "adapter_model.safetensors"), metadata={"format": "pt"})
     base = model.get_base_model()
     base_config = base.config.to_dict()
     base_config.pop("quantization_config", None)

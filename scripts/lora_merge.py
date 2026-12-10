@@ -182,7 +182,18 @@ def main() -> int:
         gc.collect()
 
     bf16 = args.work_dir / "model-bf16.gguf"
-    run([sys.executable, str(args.convert_script), str(source), "--outtype", "bf16", "--outfile", str(bf16)])
+    convert_cmd = [sys.executable, str(args.convert_script), str(source), "--outtype", "bf16", "--outfile", str(bf16)]
+    for attempt in range(1, 4):
+        try:
+            run(convert_cmd)
+            break
+        except subprocess.CalledProcessError:
+            if bf16.exists():
+                bf16.unlink()
+            if attempt == 3:
+                raise
+            log(f"convert_hf_to_gguf attempt {attempt}/3 failed; retrying")
+            time.sleep(2)
     quantized = args.work_dir / "model-quantized.gguf"
     run([str(args.quantize_bin), str(bf16), str(quantized), args.quantization])
 
