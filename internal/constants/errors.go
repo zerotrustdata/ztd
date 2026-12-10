@@ -1561,6 +1561,7 @@ var (
 	ErrEvaluationNotArchived               = errors.New("evaluation: campaign or run is not archived")
 	ErrEvaluationRunRunning                = errors.New("evaluation: run is running; cancel it first")
 	ErrEvaluationRunLeaseHeld              = errors.New("evaluation: run lease is held by a live process")
+	ErrEvaluationRunUnpublished            = errors.New("evaluation: run was unpublished from the public mirror and is never published again")
 	ErrEvaluationSelectionEmpty            = errors.New("evaluation: model selection is empty")
 	ErrEvaluationExportDirNotRelative      = errors.New("evaluation: export output directory must be runtime-relative")
 	ErrEvaluationExportDirSealed           = errors.New("evaluation: export output directory must be outside the encrypted evaluation and report trees")

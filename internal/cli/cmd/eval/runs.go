@@ -41,7 +41,8 @@ func runsEvalCmd(deps nativeEvalDeps) *cobra.Command {
 		Use:   "runs",
 		Short: "Start, follow, verify, and publish campaign runs",
 		Long: `A run is one execution of a campaign. Runs have a lifecycle: start, resume,
-cancel, verify, publish, and export, and they can be archived.`,
+cancel, verify, publish, and export; they can be unpublished from the public
+mirror, and they can be archived.`,
 	}
 	addLeaves(cmd,
 		runsListCmd(deps),
@@ -53,6 +54,7 @@ cancel, verify, publish, and export, and they can be archived.`,
 		runsCancelCmd(deps),
 		runsVerifyCmd(deps),
 		runsPublishCmd(deps),
+		runsUnpublishCmd(deps),
 		runsExportCmd(deps),
 		runsRepairCmd(deps),
 		runsCompareCmd(deps),
@@ -347,7 +349,8 @@ func runsPublishCmd(deps nativeEvalDeps) *cobra.Command {
 With --all, republish every run that is not archived. Each run's host
 publication idempotency is cleared first, as --force does, so a run that was
 already published is published again. A run a live process holds is skipped,
-because that process publishes it. A run that fails to publish does not stop
+because that process publishes it, and so is a run that was unpublished. An
+unpublished run is never published again. A run that fails to publish does not stop
 the others; the command reports each failure and exits with an error.`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if !all {
@@ -398,6 +401,13 @@ the others; the command reports each failure and exits with an error.`,
 // verification. With force, the run's host publication idempotency is cleared
 // first, so every projection is published again.
 func publishRun(ctx context.Context, fileSvc fs.RuntimeFileService, publication *evaluation.CampaignPublicationCoordinator, runID string, force bool) (int, error) {
+	unpublished, err := publication.RunUnpublished(ctx, runID)
+	if err != nil {
+		return 0, err
+	}
+	if unpublished {
+		return 0, fmt.Errorf("run %s: %w", runID, constants.ErrEvaluationRunUnpublished)
+	}
 	report, err := evaluation.NewStore(fileSvc).LoadCampaignVerification(ctx, runID)
 	if err != nil && !isMissingRecord(err) {
 		return 0, fmt.Errorf("load verification report: %w", err)
@@ -455,6 +465,21 @@ func publishAllRuns(cmd *cobra.Command, deps nativeEvalDeps, fileSvc fs.RuntimeF
 			continue
 		case err != nil && !isMissingRecord(err):
 			fail(runID, err)
+			continue
+		}
+		unpublished, err := publication.RunUnpublished(ctx, runID)
+		if err != nil {
+			fail(runID, err)
+			continue
+		}
+		if unpublished {
+			skip := runPublishSkipJSON{RunID: runID, Reason: "unpublished"}
+			payload.Skipped = append(payload.Skipped, skip)
+			if !jsonOut {
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Skipped run %s: %s\n", runID, skip.Reason); err != nil {
+					return err
+				}
+			}
 			continue
 		}
 		count, err := publishRun(ctx, fileSvc, publication, runID, true)

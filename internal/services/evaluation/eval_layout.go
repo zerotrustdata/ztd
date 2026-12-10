@@ -149,3 +149,7 @@ func (l evalLayout) campaignVerificationPath(runID string) string {
 func (l evalLayout) runLeasePath(runID string) string {
 	return path.Join(l.runDir(runID), constants.EvaluationRunLeaseFilename)
 }
+
+func (l evalLayout) runUnpublishedPath(runID string) string {
+	return path.Join(l.runDir(runID), constants.EvaluationRunUnpublishedFilename)
+}

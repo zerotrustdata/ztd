@@ -57,7 +57,15 @@ To republish every run that is not archived, run:
 ./ztd eval runs publish --all
 ```
 
-`--all` clears each run's host publication idempotency first, as `--force` does, so runs already published are published again. A run a live process holds is skipped, because that process publishes it. A run that fails to publish does not stop the others; the command lists each failure and exits with an error.
+`--all` clears each run's host publication idempotency first, as `--force` does, so runs already published are published again. A run a live process holds is skipped, because that process publishes it, and so is an unpublished run. A run that fails to publish does not stop the others; the command lists each failure and exits with an error.
+
+To withdraw a published run from the public mirror and keep its evidence, run:
+
+```bash
+./ztd eval runs unpublish "$RUN_ID"
+```
+
+The Gateway withdraws the run's dataset from anonymous mirror reads and prunes its proof artifacts; signed batches are not rewritten. Unpublishing is permanent: the run is marked in its own directory, and every publish path refuses it afterwards, including `--force` and `--all`. A running run must be cancelled first.
 
 The mirror is a visibility boundary, not a Policy Decision Point or Policy Execution Point. The executing Operator retains authoritative local execution evidence in its Local-First Events Store.
 

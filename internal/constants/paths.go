@@ -762,6 +762,7 @@ const (
 	EvaluationArchiveDirname                      = "archive"
 	EvaluationArchiveManifestSuffix               = ".archive.json"
 	EvaluationRunLeaseFilename                    = "lease.json"
+	EvaluationRunUnpublishedFilename              = "unpublished.json"
 	EvaluationAssignmentsDirname                  = "assignments"
 	EvaluationActiveRunFilename                   = "active-run.json"
 	EvaluationDataPath                            = DataDirname + "/" + EvaluationDirname

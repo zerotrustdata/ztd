@@ -183,6 +183,16 @@ func (c *CampaignPublicationCoordinator) ingestAssignmentAuditProofs(ctx context
 	if c == nil || c.proofPublisher == nil {
 		return nil, fmt.Errorf("evaluation: ingest assignment audit proofs: %w", constants.ErrMissingRequiredField)
 	}
+	checked := make(map[string]bool, 1)
+	for _, input := range inputs {
+		if checked[input.RunID] {
+			continue
+		}
+		checked[input.RunID] = true
+		if err := c.rejectUnpublishedRun(ctx, input.RunID); err != nil {
+			return nil, err
+		}
+	}
 	answers, err := c.proofPublisher.IngestAssignmentAuditSlices(ctx, inputs, c.deferProofMirrorPush)
 	if err != nil {
 		return nil, fmt.Errorf("evaluation: ingest assignment audit proofs: %w", err)
