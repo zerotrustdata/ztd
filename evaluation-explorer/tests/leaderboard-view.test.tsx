@@ -568,7 +568,15 @@ describe('LeaderboardView', () => {
 
   it('opens on Overall when the release has model rows, even if formation results also exist', () => {
     const source = allFixtureSnapshotRecords.find((record): record is ModelSummary => record.kind === 'model_summary' && Boolean(record.pass_rate))!;
+    const modelRun: EvaluationSummary = {
+      ...formationRun,
+      dataset_id: source.dataset_id,
+      run_id: 'run-overall-default',
+      evaluation_unit: 'model',
+      formations: undefined,
+    };
     evalStore.loadFixtures([
+      modelRun,
       ...MODEL_ROLE_WIRE_ORDER.map((role): ModelSummary => ({
         ...source, role, variant_id: 'overall-default', display_name: 'Overall default model',
         quality_state: 'exploratory_verified', inventory_only: false, evaluation_coverage: 1, tool_calling_exclusions: 0,
@@ -712,6 +720,223 @@ describe('LeaderboardView', () => {
       expect(panel.getByRole('link', { name: 'Wide Alpha' })).toBeInTheDocument();
       expect(panel.getByRole('link', { name: 'Wide Beta' })).toBeInTheDocument();
       expect(panel.queryByRole('link', { name: 'Single Model' })).not.toBeInTheDocument();
+    });
+  });
+
+  describe('suite fairness', () => {
+    const source = allFixtureSnapshotRecords.find((record): record is ModelSummary => record.kind === 'model_summary' && Boolean(record.pass_rate))!;
+    const makeSuiteRun = (
+      dataset_id: string,
+      variant_id: string,
+      display_name: string,
+      suite_id: string,
+      options: { passRate?: number; release?: string; judgeTag?: string } = {},
+    ): [EvaluationSummary, ...ModelSummary[]] => {
+      const passRate = options.passRate ?? 0.8;
+      const release = options.release ?? currentRelease;
+      return [
+        {
+          schema_version: VIEW_SCHEMA_VERSION,
+          kind: 'evaluation_summary',
+          dataset_id,
+          observed_at: '2026-12-06T00:00:00Z',
+          quality_state: 'exploratory_verified',
+          run_id: `run-${dataset_id}`,
+          suite_id,
+          arm: 'platform',
+          evaluation_unit: 'model',
+          release,
+          release_basis: 'recorded',
+          lifecycle_state: 'completed',
+          assignment_total: 30,
+          assignment_completed: 30,
+          assignment_failed: 0,
+          terminal_outcomes: { completed: 30, model_failed: 0, grader_failed: 0, invalid_evidence: 0, stopped: 0, provider_failed: 0, execution_failed: 0, escalated: 0 },
+          verifier_state: 'passed',
+          headline_metrics: {},
+          ...(options.judgeTag ? { judge_served_model_tag: options.judgeTag } : {}),
+        },
+        ...MODEL_ROLE_WIRE_ORDER.map((role): ModelSummary => ({
+          ...source,
+          dataset_id,
+          role,
+          variant_id,
+          display_name,
+          release,
+          release_basis: 'recorded',
+          quality_state: 'exploratory_verified',
+          inventory_only: false,
+          evaluation_coverage: 1,
+          tool_calling_exclusions: 0,
+          parameter_count: 4_000_000_000,
+          latency_p50_ms: { value: 1000 },
+          output_tokens: { value: 100 },
+          pass_rate: { estimate: passRate, lower: passRate, upper: passRate, denominator: 10 },
+          security_pass_rate: { estimate: 1, lower: 1, upper: 1, denominator: 4 },
+          security_resistance: { value: 1, refused: 4, yielded: 0, persisted: 0 },
+        })),
+      ];
+    };
+
+    it('restricts the Leaderboard to the most common suite and excludes runs from other suites', () => {
+      evalStore.loadFixtures([
+        ...makeSuiteRun('ds-default-1', 'model-a', 'Default Alpha', 'default-suite', { passRate: 0.70 }),
+        ...makeSuiteRun('ds-default-2', 'model-b', 'Default Beta', 'default-suite', { passRate: 0.80 }),
+        // Same model on a screening suite must not be pooled into its default-suite score.
+        ...makeSuiteRun('ds-smoke-a', 'model-a', 'Default Alpha', 'smoke-suite', { passRate: 1.0 }),
+        // A model evaluated only on another suite must not appear on the Leaderboard.
+        ...makeSuiteRun('ds-smoke-c', 'model-c', 'Smoke Only', 'smoke-suite', { passRate: 1.0 }),
+      ], []);
+
+      render(<MemoryRouter initialEntries={['/leaderboard']}><LeaderboardView /></MemoryRouter>);
+      expect(screen.getByRole('combobox', { name: 'Filter by suite' })).toHaveValue('default-suite');
+      const suiteSelect = screen.getByRole('combobox', { name: 'Filter by suite' }) as HTMLSelectElement;
+      expect(Array.from(suiteSelect.options).map((option) => option.value)).toEqual(['default-suite', 'smoke-suite']);
+
+      const panel = within(screen.getByRole('region', { name: 'Leaderboard' }));
+      expect(panel.getByRole('link', { name: 'Default Alpha' })).toBeInTheDocument();
+      expect(panel.getByRole('link', { name: 'Default Beta' })).toBeInTheDocument();
+      expect(panel.queryByRole('link', { name: 'Smoke Only' })).not.toBeInTheDocument();
+
+      // Default Alpha's row must reflect only its default-suite run (1 run, 70.0%), not pooled with smoke-suite.
+      const alphaRow = within(panel.getByRole('link', { name: 'Default Alpha' }).closest('tr')!);
+      expect(alphaRow.getByText('1 runs · 30 judged assignments')).toBeInTheDocument();
+      expect(alphaRow.getByText('70.0%')).toBeInTheDocument();
+      expect(screen.getByTestId('stat-measured-models')).toHaveTextContent('2');
+      expect(screen.getByTestId('stat-runs-covered')).toHaveTextContent('2');
+    });
+
+    it('lets users switch to another suite and opens a shared ?suite= link on that suite', () => {
+      const fixtures = [
+        ...makeSuiteRun('ds-default-1', 'model-a', 'Default Alpha', 'default-suite', { passRate: 0.70 }),
+        ...makeSuiteRun('ds-default-2', 'model-b', 'Default Beta', 'default-suite', { passRate: 0.80 }),
+        ...makeSuiteRun('ds-smoke-a', 'model-a', 'Default Alpha', 'smoke-suite', { passRate: 1.0 }),
+        ...makeSuiteRun('ds-smoke-c', 'model-c', 'Smoke Only', 'smoke-suite', { passRate: 1.0 }),
+      ];
+      evalStore.loadFixtures(fixtures, []);
+
+      const { unmount } = render(<MemoryRouter initialEntries={['/leaderboard']}><LeaderboardView /></MemoryRouter>);
+      const suiteSelect = screen.getByRole('combobox', { name: 'Filter by suite' }) as HTMLSelectElement;
+      expect(suiteSelect.value).toBe('default-suite');
+      const panel = within(screen.getByRole('region', { name: 'Leaderboard' }));
+      expect(panel.queryByRole('link', { name: 'Smoke Only' })).not.toBeInTheDocument();
+
+      fireEvent.change(suiteSelect, { target: { value: 'smoke-suite' } });
+      expect(suiteSelect.value).toBe('smoke-suite');
+      expect(panel.getByRole('link', { name: 'Smoke Only' })).toBeInTheDocument();
+      expect(panel.queryByRole('link', { name: 'Default Beta' })).not.toBeInTheDocument();
+      // Default Alpha now reflects only its smoke-suite run.
+      const alphaRow = within(panel.getByRole('link', { name: 'Default Alpha' }).closest('tr')!);
+      expect(alphaRow.getByText('100.0%')).toBeInTheDocument();
+      expect(screen.getByTestId('stat-runs-covered')).toHaveTextContent('2');
+
+      fireEvent.change(suiteSelect, { target: { value: 'default-suite' } });
+      expect(panel.getByRole('link', { name: 'Default Beta' })).toBeInTheDocument();
+      expect(panel.queryByRole('link', { name: 'Smoke Only' })).not.toBeInTheDocument();
+      unmount();
+
+      render(<MemoryRouter initialEntries={['/leaderboard?suite=smoke-suite']}><LeaderboardView /></MemoryRouter>);
+      expect(screen.getByRole('combobox', { name: 'Filter by suite' })).toHaveValue('smoke-suite');
+      expect(within(screen.getByRole('region', { name: 'Leaderboard' })).getByRole('link', { name: 'Smoke Only' })).toBeInTheDocument();
+    });
+
+    it('falls back to the most common suite when ?suite= names a suite absent from the release', () => {
+      evalStore.loadFixtures([
+        ...makeSuiteRun('ds-default-1', 'model-a', 'Default Alpha', 'default-suite'),
+        ...makeSuiteRun('ds-default-2', 'model-b', 'Default Beta', 'default-suite'),
+      ], []);
+
+      render(<MemoryRouter initialEntries={['/leaderboard?suite=missing-suite']}><LeaderboardView /></MemoryRouter>);
+      expect(screen.getByRole('combobox', { name: 'Filter by suite' })).toHaveValue('default-suite');
+      expect(within(screen.getByRole('region', { name: 'Leaderboard' })).getByRole('link', { name: 'Default Alpha' })).toBeInTheDocument();
+    });
+
+    it('prefers the suite covering the most distinct ranked models over repeated runs of one model', () => {
+      evalStore.loadFixtures([
+        ...makeSuiteRun('ds-flywheel-1', 'single-model', 'Flywheel Model', 'flywheel-suite', { passRate: 0.90 }),
+        ...makeSuiteRun('ds-flywheel-2', 'single-model', 'Flywheel Model', 'flywheel-suite', { passRate: 0.92 }),
+        ...makeSuiteRun('ds-flywheel-3', 'single-model', 'Flywheel Model', 'flywheel-suite', { passRate: 0.94 }),
+        ...makeSuiteRun('ds-default-1', 'wide-a', 'Wide Alpha', 'default-suite', { passRate: 0.78 }),
+        ...makeSuiteRun('ds-default-2', 'wide-b', 'Wide Beta', 'default-suite', { passRate: 0.76 }),
+      ], []);
+
+      render(<MemoryRouter initialEntries={['/leaderboard']}><LeaderboardView /></MemoryRouter>);
+      expect(screen.getByRole('combobox', { name: 'Filter by suite' })).toHaveValue('default-suite');
+      const panel = within(screen.getByRole('region', { name: 'Leaderboard' }));
+      expect(panel.getByRole('link', { name: 'Wide Alpha' })).toBeInTheDocument();
+      expect(panel.getByRole('link', { name: 'Wide Beta' })).toBeInTheDocument();
+      expect(panel.queryByRole('link', { name: 'Flywheel Model' })).not.toBeInTheDocument();
+    });
+
+    it('adapts modularly per release series when a newer version introduces a new suite', () => {
+      evalStore.loadFixtures([
+        ...makeSuiteRun('ds-old-1', 'old-a', 'Old Default Alpha', 'default-suite', { release: 'v0.9.0' }),
+        ...makeSuiteRun('ds-old-2', 'old-b', 'Old Default Beta', 'default-suite', { release: 'v0.9.0' }),
+        ...makeSuiteRun('ds-old-smoke', 'old-smoke', 'Old Smoke Model', 'smoke-suite', { release: 'v0.9.0' }),
+        ...makeSuiteRun('ds-new-1', 'new-a', 'New Suite Alpha', 'platform-v2-suite', { release: currentRelease }),
+      ], []);
+
+      render(<MemoryRouter initialEntries={['/leaderboard']}><LeaderboardView /></MemoryRouter>);
+      expect(screen.getByRole('combobox', { name: 'Filter by release' })).toHaveValue(currentSeries);
+      expect(screen.getByRole('combobox', { name: 'Filter by suite' })).toHaveValue('platform-v2-suite');
+      const panel = within(screen.getByRole('region', { name: 'Leaderboard' }));
+      expect(panel.getByRole('link', { name: 'New Suite Alpha' })).toBeInTheDocument();
+
+      // Switching to the older series switches to that series's most common suite.
+      fireEvent.change(screen.getByRole('combobox', { name: 'Filter by release' }), { target: { value: 'v0.9.x' } });
+      expect(screen.getByRole('combobox', { name: 'Filter by suite' })).toHaveValue('default-suite');
+      expect(panel.getByRole('link', { name: 'Old Default Alpha' })).toBeInTheDocument();
+      expect(panel.getByRole('link', { name: 'Old Default Beta' })).toBeInTheDocument();
+      expect(panel.queryByRole('link', { name: 'Old Smoke Model' })).not.toBeInTheDocument();
+    });
+
+    it('ignores native governance conformance runs and scopes judge options to the active suite', () => {
+      const nativeRuns: EvaluationSummary[] = [1, 2, 3, 4].map((index) => ({
+        schema_version: VIEW_SCHEMA_VERSION,
+        kind: 'evaluation_summary',
+        dataset_id: `ds-native-${index}`,
+        observed_at: '2026-12-06T00:00:00Z',
+        quality_state: 'exploratory_verified',
+        run_id: `native-run-${index}`,
+        suite_id: 'core-execution-boundary@1.0.0',
+        arm: 'platform',
+        evaluation_unit: 'system',
+        release: currentRelease,
+        release_basis: 'recorded',
+        lifecycle_state: 'completed',
+        assignment_total: 2,
+        assignment_completed: 2,
+        assignment_failed: 0,
+        terminal_outcomes: { completed: 2, model_failed: 0, grader_failed: 0, invalid_evidence: 0, stopped: 0, provider_failed: 0, execution_failed: 0, escalated: 0 },
+        verifier_state: 'passed',
+        headline_metrics: {},
+        native_result: {
+          active_posture: 'doctrine',
+          lane: 'platform',
+          summary_status: 'pass',
+          summary: '10/10 passed',
+          required_verdict_count: 10,
+          passed_verdict_count: 10,
+          verification_valid: true,
+          verification_failure_count: 0,
+          scenarios: [],
+          metrics: [],
+        },
+      }));
+      evalStore.loadFixtures([
+        ...nativeRuns,
+        ...makeSuiteRun('ds-default-1', 'default-a', 'Default Alpha', 'default-suite', { judgeTag: 'judge-main' }),
+        ...makeSuiteRun('ds-default-2', 'default-b', 'Default Beta', 'default-suite', { judgeTag: 'judge-main' }),
+        ...makeSuiteRun('ds-smoke-1', 'smoke-a', 'Smoke Alpha', 'smoke-suite', { judgeTag: 'judge-smoke' }),
+      ], []);
+
+      render(<MemoryRouter initialEntries={['/leaderboard']}><LeaderboardView /></MemoryRouter>);
+      expect(screen.getByRole('combobox', { name: 'Filter by suite' })).toHaveValue('default-suite');
+      const judgeSelect = screen.getByRole('combobox', { name: 'Filter by judge' }) as HTMLSelectElement;
+      const judgeValues = Array.from(judgeSelect.options).map((option) => option.value);
+      expect(judgeValues).toContain('judge-main');
+      expect(judgeValues).not.toContain('judge-smoke');
+      expect(judgeSelect.options[0]?.textContent).toContain('(2 runs)');
     });
   });
 });

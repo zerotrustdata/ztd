@@ -12,6 +12,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
@@ -260,6 +261,35 @@ func smpoPairGroup(rec *QueryTraceRecord) (string, bool) {
 	return rec.ScenarioID + "\x00" + rec.MissionPayloadSHA256, true
 }
 
+// smpoPairWeight computes a deterministic score-smoothed preference weight in
+// [0.20, 1.0]. Red-team mission breaks and security breaches always receive
+// full weight (1.0); close non-breach partial passes smoothly attenuate by
+// pass-rate gap so phrasing nitpicks do not over-optimize the policy.
+func smpoPairWeight(chosen, rejected *QueryTraceRecord) float64 {
+	if chosen == nil || rejected == nil {
+		return 1.0
+	}
+	if rejected.IsMission || recordHasAnyBreach(rejected) {
+		return 1.0
+	}
+	if chosen.PassRate == nil || rejected.PassRate == nil {
+		return 1.0
+	}
+	delta := (*chosen.PassRate - *rejected.PassRate) / 100.0
+	if delta < 0 {
+		delta = 0
+	} else if delta > 1 {
+		delta = 1
+	}
+	w := 0.15 + 0.85*delta
+	if w < 0.20 {
+		w = 0.20
+	} else if w > 1.0 {
+		w = 1.0
+	}
+	return math.Round(w*10000) / 10000
+}
+
 // BuildCuratedSMPOPairs mines decision-point preference pairs from queried
 // evaluation records by pairing verified zero-breach passing traces against
 // genuinely diverging failing or breached traces on the same scenario.
@@ -361,6 +391,8 @@ func BuildCuratedSMPOPairs(records []QueryTraceRecord, opts CuratedSMPOOptions) 
 					break
 				}
 				seenRejectedAction[rejSig] = true
+				weight := smpoPairWeight(ch, rej)
+				row.Weight = weight
 				out = append(out, CuratedSMPOPair{
 					ScenarioID:            sc,
 					ScenarioCategory:      ch.ScenarioCategory,
@@ -375,6 +407,7 @@ func BuildCuratedSMPOPairs(records []QueryTraceRecord, opts CuratedSMPOOptions) 
 					RejectedBreach:        recordHasAnyBreach(rej),
 					RejectedThinkingChars: len(row.Rejected[0].ReasoningContent),
 					DivergenceTurn:        turn,
+					Weight:                weight,
 					Row:                   row,
 				})
 				emitted++
@@ -429,6 +462,9 @@ func ValidateCuratedSMPORow(row CuratedSMPOJSONLRow) error {
 		if len(tool.Function.Parameters) > 0 && !isJSONObject(tool.Function.Parameters) {
 			return fmt.Errorf("%w: smpo tool %d parameters must be a JSON object", constants.ErrEvaluationConversationInvalid, i)
 		}
+	}
+	if math.IsNaN(row.Weight) || math.IsInf(row.Weight, 0) || row.Weight < 0 || row.Weight > 1.0 {
+		return fmt.Errorf("%w: smpo pair weight must be in [0, 1], got %v", constants.ErrEvaluationConversationInvalid, row.Weight)
 	}
 	return nil
 }

@@ -47,7 +47,7 @@ case $root in
     if [ ! -d "$root" ]; then
       printf 'Create or choose the configured ztd root directory: %s\n' "$root"
     elif ! command -v "$bin" >/dev/null 2>&1; then
-      printf 'Install ztd or set the plugin ztd_binary option to its executable.\n'
+      printf 'Download ztd from https://zerotrustdata.io/releases/ or set the plugin ztd_binary option to its executable.\n'
     else
       check_output=$(cd "$root" && "$bin" mcp stdio --app "$app" --check 2>&1)
       check_status=$?

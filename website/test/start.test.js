@@ -195,7 +195,7 @@ function assertClean(fixture) {
 }
 
 for (const [name, shell] of SHELLS) {
-  test(`start.sh piped into ${name} installs, starts the Gateway, signs in, and runs a governed action`, (t) => {
+  test(`start.sh piped into ${name} downloads, starts the Gateway, signs in, and runs a governed action`, (t) => {
     const fixture = setup(t);
     const result = runPiped(fixture, { shell });
 
@@ -210,10 +210,12 @@ for (const [name, shell] of SHELLS) {
       'https://zerotrustdata.io/v/2.3.2/ztd-linux-amd64.sigstore.json'
     ]);
     assert.deepEqual(ztdCalls(fixture), FRESH_CALLS);
-    assert.match(result.stdout, /Installed .*\/home\/ztd\/ztd — SHA-256 verified/);
+    assert.match(result.stdout, /Downloaded .*\/home\/ztd\/ztd — SHA-256 verified/);
     assert.match(result.stdout, /ztd version v9\.9\.9/);
     assert.match(result.stdout, /hello from ztd/);
     assert.match(result.stdout, /ztd is running/);
+    assert.match(result.stdout, /Running from ~\/ztd; nothing is installed\./);
+    assert.match(result.stdout, /To remove ztd: \.\/ztd gw stop, then delete ~\/ztd/);
     assert.match(result.stdout, /cd ~\/ztd\n/);
     assert.match(result.stdout, /--operator-session-id sess-123/);
     assert.doesNotMatch(result.stdout, /\x1b\[/, 'no color codes when stdout is not a terminal');
@@ -237,7 +239,7 @@ test('rerunning start.sh reuses the binary, the running Gateway, and the CLI ide
   assertClean(fixture);
 });
 
-test('ZTD_OVERWRITE=1 replaces an existing binary through the verified installer', (t) => {
+test('ZTD_OVERWRITE=1 replaces an existing binary through the verified download script', (t) => {
   const fixture = setup(t);
   const dir = join(fixture.home, 'ztd');
   mkdirSync(dir);
@@ -250,7 +252,7 @@ test('ZTD_OVERWRITE=1 replaces an existing binary through the verified installer
   assert.match(result.stdout, /ztd version v9\.9\.9/);
 });
 
-test('ZTD_VERSION pins the release that the installer downloads', (t) => {
+test('ZTD_VERSION pins the release that ztd.sh downloads', (t) => {
   const fixture = setup(t);
   const result = runPiped(fixture, { env: { ZTD_VERSION: '2.4.0-rc.1' } });
 
@@ -270,7 +272,7 @@ function toPosixPath(p) {
   return p;
 }
 
-test('ZTD_DIR chooses the install directory and a path with spaces is quoted in the cd hint', (t) => {
+test('ZTD_DIR chooses the directory and a path with spaces is quoted in the cd hint', (t) => {
   const fixture = setup(t);
   const dir = join(fixture.root, 'my ztd');
   const result = runPiped(fixture, { env: { ZTD_DIR: dir } });
@@ -353,7 +355,7 @@ test('on macOS an unrelated file in the default directory is refused before any 
   const result = runPiped(fixture);
 
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /not a ztd install/);
+  assert.match(result.stderr, /not a ztd directory/);
   assert.equal(existsSync(join(fixture.log, 'curl.log')), false);
 });
 
@@ -377,7 +379,7 @@ test('start.sh refuses the default directory when it already has unrelated files
   const result = runPiped(fixture);
 
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /not a ztd install/);
+  assert.match(result.stderr, /not a ztd directory/);
   assert.equal(existsSync(join(fixture.log, 'curl.log')), false, 'refusal happens before any download');
 });
 
@@ -431,19 +433,19 @@ test('a failed governed action shows its output and exits non-zero', (t) => {
   assert.doesNotMatch(result.stdout, /ztd is running/);
 });
 
-test('a checksum mismatch installs nothing and runs no ztd command', (t) => {
+test('a checksum mismatch writes nothing and runs no ztd command', (t) => {
   const fixture = setup(t, { checksum: `${sha256Hex('tampered')}  ztd-linux-amd64\n` });
   const result = runPiped(fixture);
 
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /checksum verification failed/);
-  assert.match(result.stderr, /installing the ztd binary failed; nothing else was changed/);
+  assert.match(result.stderr, /downloading the ztd binary failed; nothing else was changed/);
   assert.equal(existsSync(join(fixture.home, 'ztd', 'ztd')), false);
   assert.deepEqual(ztdCalls(fixture), []);
   assertClean(fixture);
 });
 
-test('a failed installer download stops with the URL', (t) => {
+test('a failed ztd.sh download stops with the URL', (t) => {
   const fixture = setup(t, { fail: 'installer' });
   const result = runPiped(fixture);
 

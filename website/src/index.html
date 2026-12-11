@@ -270,6 +270,7 @@ table.pm td:first-child{color:var(--text);font-weight:700}
 .copy{position:absolute;top:14px;right:14px}
 .req{margin-top:22px;font-size:14px;color:var(--muted)}
 .req code{color:var(--text);font-size:13px}
+.req strong{color:var(--text);font-weight:600}
 .pk{margin-top:28px;display:grid;gap:10px}
 .pk div{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:12px 14px;border:1px solid var(--line2);background:rgba(0,0,0,.35);font:400 13px/1.3 var(--mono);color:var(--text);overflow-x:auto}
 .pk div span{color:var(--dim);font-size:11px;letter-spacing:.14em;text-transform:uppercase;flex:none}
@@ -452,7 +453,7 @@ footer{border-top:1px solid var(--line2);padding:48px 0 40px;background:rgba(0,0
     <nav aria-label="Primary">
       <ul>
         <li><a href="#how">Platform</a></li>
-        <li><a href="#start">Install</a></li>
+        <li><a href="#start">Quick start</a></li>
         <li class="nav-keep"><a href="#proofs">Proofs</a></li>
         <li><a href="#status">Record</a></li>
         <li class="nav-keep"><a href="/releases/">Releases</a></li>
@@ -499,7 +500,7 @@ footer{border-top:1px solid var(--line2);padding:48px 0 40px;background:rgba(0,0
 
       <div class="persona-jumps" aria-label="Select your track">
         <span class="lbl">// Jump to your track:</span>
-        <a href="#start">01 · Install</a>
+        <a href="#start">01 · Quick start</a>
         <a class="p-acid" href="#proofs">02 · Signed evidence</a>
         <a class="p-mag" href="#pipeline">03 · Five layers</a>
         <a href="https://feed.opendevops.ai/pointer.json" rel="noopener">04 · Public catalog</a>
@@ -751,15 +752,15 @@ footer{border-top:1px solid var(--line2);padding:48px 0 40px;background:rgba(0,0
     <div class="rv">
       <p class="eyebrow">07 / Quick start</p>
       <h2 id="start-title">First governed action in <em>one command</em></h2>
-      <p class="lede">Install the signed <code>ztd</code> binary, start a Gateway, sign in, and run a first governed action. Safe to rerun. Evaluation and other non-production use are free under BSL 1.1. Production use needs a commercial license plan below.</p>
-      <p class="req">No root, no admin, no toolchain. Checksums verified before install. Binaries and Sigstore bundles: <a href="/releases/">Releases</a>.</p>
+      <p class="lede">Download the signed <code>ztd</code> binary, start a Gateway, sign in, and run a first governed action. Safe to rerun. Evaluation and other non-production use are free under BSL 1.1. Production use needs a commercial license plan below.</p>
+      <p class="req"><strong>Nothing is installed.</strong> One binary runs in place from a folder you choose. To remove it, delete the folder and the <code>ztd-platform</code> key-store item, if one was created. No root, no admin, no toolchain, no package or service. Checksum verified before the binary is written. Binaries and Sigstore bundles: <a href="/releases/">Releases</a>.</p>
       <div class="pk">
         <div><code>./ztd tui</code><span>Watch live governance envelopes</span></div>
         <div><code>./ztd login web</code><span>Open the console</span></div>
       </div>
     </div>
     <div class="panel rv">
-      <div class="tabs" role="tablist" aria-label="Install paths">
+      <div class="tabs" role="tablist" aria-label="Ways to get ztd">
         <button role="tab" aria-selected="true" aria-controls="tp-mac" id="tb-mac">macOS</button>
         <button role="tab" aria-selected="false" aria-controls="tp-0" id="tb-0" tabindex="-1">Linux</button>
         <button role="tab" aria-selected="false" aria-controls="tp-w" id="tb-w" tabindex="-1">Windows</button>
@@ -784,7 +785,7 @@ footer{border-top:1px solid var(--line2);padding:48px 0 40px;background:rgba(0,0
         <button class="btn sm ghost copy" type="button" data-copy="curl -fsSL https://zerotrustdata.io/start.sh -o /tmp/ztd-start.sh&#10;sh /tmp/ztd-start.sh">Copy</button>
       </div>
       <div class="code" role="tabpanel" id="tp-w" aria-labelledby="tb-w" hidden>
-<pre><span class="c"># install, start a Gateway, sign in, run a first governed action</span>
+<pre><span class="c"># download, start a Gateway, sign in, run a first governed action</span>
 <span class="p">PS&gt; </span>irm https://zerotrustdata.io/start.ps1 | iex
 <span class="c"># binary only: irm https://zerotrustdata.io/ztd.ps1 | iex</span></pre>
         <button class="btn sm ghost copy" type="button" data-copy="irm https://zerotrustdata.io/start.ps1 | iex">Copy</button>

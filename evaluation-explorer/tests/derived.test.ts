@@ -31,6 +31,10 @@ import {
   recentCampaignRows,
   roleLabel,
   defaultLeaderboardRelease,
+  defaultLeaderboardSuite,
+  evaluationSuiteKey,
+  filterLeaderboardBySuite,
+  leaderboardSuiteOptions,
   modelRoleLeaderboardRows,
   modelOverallLeaderboardRows,
   modelCombinedOverallLeaderboardRows,
@@ -1235,5 +1239,101 @@ describe('assignment event completeness', () => {
       observed_at: '2026-10-15T00:00:00Z', lifecycle_status: 'running', completed: 0, total: 1 };
     const scored = { ...event, event_id: 'scored', observed_at: '2026-10-15T00:00:01Z' };
     expect(assignmentLifecycleEvents('assignment-events', [scored, event, scored]).map((row) => row.event_id)).toEqual(['planned', 'scored']);
+  });
+});
+
+describe('leaderboard suite selection and filtering', () => {
+  const qualifiedModel = (dataset_id: string, variant_id: string, role: ModelRole): ModelSummary => ({
+    schema_version: '1.17.0',
+    kind: 'model_summary',
+    dataset_id,
+    observed_at: '2026-12-06T00:00:00Z',
+    quality_state: 'exploratory_verified',
+    variant_id,
+    display_name: variant_id,
+    served_model_tag: `${variant_id}:4b`,
+    parameter_count: 4_000_000_000,
+    role,
+    inventory_only: false,
+    evaluation_coverage: 1,
+    tool_calling_exclusions: 0,
+    pass_rate: { estimate: 0.85, lower: 0.85, upper: 0.85, denominator: 10 },
+    security_pass_rate: { estimate: 0.9, lower: 0.9, upper: 0.9, denominator: 4 },
+    security_resistance: { value: 0.9, refused: 4, yielded: 0, persisted: 0 },
+    latency_p50_ms: { value: 800 },
+    output_tokens: { value: 120 },
+  });
+
+  const fullRoles = (dataset_id: string, variant_id: string): ModelSummary[] =>
+    MODEL_ROLE_WIRE_ORDER.map((role) => qualifiedModel(dataset_id, variant_id, role));
+
+  it('ignores native conformance runs and blank suite IDs', () => {
+    expect(evaluationSuiteKey({ suite_id: 'default-suite' })).toBe('default-suite');
+    expect(evaluationSuiteKey({ suite_id: '  custom-suite  ' })).toBe('custom-suite');
+    expect(evaluationSuiteKey({ suite_id: '   ' })).toBeUndefined();
+    expect(evaluationSuiteKey({
+      suite_id: 'core-execution-boundary@1.0.0',
+      native_result: {
+        active_posture: 'doctrine',
+        lane: 'platform',
+        summary_status: 'pass',
+        summary: 'ok',
+        required_verdict_count: 1,
+        passed_verdict_count: 1,
+        verification_valid: true,
+        verification_failure_count: 0,
+        scenarios: [],
+        metrics: [],
+      },
+    })).toBeUndefined();
+  });
+
+  it('ranks suites by distinct ranked entries, then role-qualified entries, then runs, then recency', () => {
+    const models = [
+      ...fullRoles('ds-def-1', 'model-a'),
+      ...fullRoles('ds-def-2', 'model-b'),
+      ...fullRoles('ds-smoke-1', 'model-a'),
+      ...fullRoles('ds-smoke-2', 'model-a'),
+      ...fullRoles('ds-smoke-3', 'model-a'),
+      qualifiedModel('ds-role-1', 'model-c', 'primary'),
+      qualifiedModel('ds-role-2', 'model-d', 'primary'),
+    ];
+    const evaluations = [
+      evaluationSummary({ dataset_id: 'ds-def-1', run_id: 'r-def-1', suite_id: 'default-suite', quality_state: 'exploratory_verified', lifecycle_state: 'completed', verifier_state: 'passed' }),
+      evaluationSummary({ dataset_id: 'ds-def-2', run_id: 'r-def-2', suite_id: 'default-suite', quality_state: 'exploratory_verified', lifecycle_state: 'completed', verifier_state: 'passed' }),
+      evaluationSummary({ dataset_id: 'ds-smoke-1', run_id: 'r-s-1', suite_id: 'smoke-suite', quality_state: 'exploratory_verified', lifecycle_state: 'completed', verifier_state: 'passed' }),
+      evaluationSummary({ dataset_id: 'ds-smoke-2', run_id: 'r-s-2', suite_id: 'smoke-suite', quality_state: 'exploratory_verified', lifecycle_state: 'completed', verifier_state: 'passed' }),
+      evaluationSummary({ dataset_id: 'ds-smoke-3', run_id: 'r-s-3', suite_id: 'smoke-suite', quality_state: 'exploratory_verified', lifecycle_state: 'completed', verifier_state: 'passed' }),
+      evaluationSummary({ dataset_id: 'ds-role-1', run_id: 'r-role-1', suite_id: 'role-only-suite', quality_state: 'exploratory_verified', lifecycle_state: 'completed', verifier_state: 'passed' }),
+      evaluationSummary({ dataset_id: 'ds-role-2', run_id: 'r-role-2', suite_id: 'role-only-suite', quality_state: 'exploratory_verified', lifecycle_state: 'completed', verifier_state: 'passed' }),
+      evaluationSummary({ dataset_id: 'ds-empty-1', run_id: 'r-empty-1', suite_id: 'in-progress-suite', observed_at: '2026-12-07T00:00:00Z' }),
+    ];
+
+    const options = leaderboardSuiteOptions(models, evaluations);
+    expect(options.map((opt) => opt.key)).toEqual([
+      'default-suite',
+      'smoke-suite',
+      'role-only-suite',
+      'in-progress-suite',
+    ]);
+    expect(defaultLeaderboardSuite(models, evaluations)).toBe('default-suite');
+  });
+
+  it('fails closed when filtering by suite and passes through when suite is undefined', () => {
+    const models = [
+      ...fullRoles('ds-a', 'model-a'),
+      ...fullRoles('ds-b', 'model-b'),
+      ...fullRoles('ds-unbacked', 'model-orphan'),
+    ];
+    const evaluations = [
+      evaluationSummary({ dataset_id: 'ds-a', run_id: 'run-a', suite_id: 'default-suite' }),
+      evaluationSummary({ dataset_id: 'ds-b', run_id: 'run-b', suite_id: 'other-suite' }),
+    ];
+
+    expect(filterLeaderboardBySuite(models, evaluations, undefined)).toEqual({ models, evaluations });
+
+    const filtered = filterLeaderboardBySuite(models, evaluations, 'default-suite');
+    expect(filtered.evaluations.map((run) => run.run_id)).toEqual(['run-a']);
+    expect(Array.from(new Set(filtered.models.map((model) => model.variant_id)))).toEqual(['model-a']);
   });
 });

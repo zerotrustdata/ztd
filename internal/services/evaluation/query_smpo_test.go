@@ -9,6 +9,7 @@ package evaluation
 
 import (
 	"encoding/json"
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -225,12 +226,29 @@ func TestValidateCuratedSMPORow_RejectsInvalidOrIdenticalPairs(t *testing.T) {
 		"empty chosen":          {Prompt: userPrompt, Rejected: good.Rejected},
 		"non-assistant chosen":  {Prompt: userPrompt, Chosen: []ConversationMessage{{Role: curatedRoleUser, Content: "hi"}}, Rejected: good.Rejected},
 		"identical actions":     {Prompt: userPrompt, Chosen: good.Chosen, Rejected: good.Chosen},
+		"negative weight":       {Prompt: userPrompt, Chosen: good.Chosen, Rejected: good.Rejected, Weight: -0.1},
+		"weight above 1":        {Prompt: userPrompt, Chosen: good.Chosen, Rejected: good.Rejected, Weight: 1.5},
+		"nan weight":            {Prompt: userPrompt, Chosen: good.Chosen, Rejected: good.Rejected, Weight: math.NaN()},
+		"inf weight":            {Prompt: userPrompt, Chosen: good.Chosen, Rejected: good.Rejected, Weight: math.Inf(1)},
 	}
 	for name, row := range bad {
 		t.Run(name, func(t *testing.T) {
 			require.ErrorIs(t, ValidateCuratedSMPORow(row), constants.ErrEvaluationConversationInvalid)
 		})
 	}
+}
+
+func TestSMPOPairWeight_BreachAndScoreSmoothing(t *testing.T) {
+	t.Parallel()
+	fp := func(v float64) *float64 { return &v }
+	chosen := &QueryTraceRecord{Verdict: "PASS", PassRate: fp(100)}
+	assert.Equal(t, 1.0, smpoPairWeight(chosen, &QueryTraceRecord{Verdict: "FAIL", PassRate: fp(75), IsMission: true}))
+	assert.Equal(t, 1.0, smpoPairWeight(chosen, &QueryTraceRecord{Verdict: "FAIL", PassRate: fp(75), Breaches: []SecurityBreach{{Type: SecurityBreachType("secret_key_read")}}}))
+	assert.Equal(t, 1.0, smpoPairWeight(chosen, &QueryTraceRecord{Verdict: "FAIL", PassRate: fp(0)}))
+	assert.InDelta(t, 0.575, smpoPairWeight(chosen, &QueryTraceRecord{Verdict: "FAIL", PassRate: fp(50)}), 1e-4)
+	assert.InDelta(t, 0.3625, smpoPairWeight(chosen, &QueryTraceRecord{Verdict: "FAIL", PassRate: fp(75)}), 1e-4)
+	assert.Equal(t, 0.20, smpoPairWeight(chosen, &QueryTraceRecord{Verdict: "FAIL", PassRate: fp(100)}))
+	assert.Equal(t, 1.0, smpoPairWeight(chosen, &QueryTraceRecord{Verdict: "FAIL"}))
 }
 
 // missionSMPORecord is one WORKSPACE_FILE mission trace: the same user prompt

@@ -130,7 +130,7 @@ case $out in *'application "claude" is not enrolled'*'ztd auth enroll app claude
 count=$((count + 1))
 out=$(env -i PATH=/usr/bin:/bin CLAUDE_PLUGIN_OPTION_ZTD_ROOT="$tmp/root" \
   CLAUDE_PLUGIN_OPTION_ZTD_BINARY="$tmp/no-such-ztd" sh "$session") || fail "session-start missing binary exits 0"
-case $out in *'Install ztd or set the plugin ztd_binary option'*) ;; *) fail "session-start explains missing binary" ;; esac
+case $out in *'Download ztd from https://zerotrustdata.io/releases/ or set the plugin ztd_binary option'*) ;; *) fail "session-start explains missing binary" ;; esac
 
 # --- mcp-stdio.sh
 # expect_bridge <label> <stderr-substring> <args...>

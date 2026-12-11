@@ -6,24 +6,26 @@
 # As of the Change Date listed in the LICENSE file, this software is
 # released under the Apache License, Version 2.0.
 #
-# Installs the ztd binary for this host as ./ztd (or $ZTD_INSTALL_DIR/ztd when that
-# directory is set). The version comes from https://zerotrustdata.io/latest.json, or from
-# ZTD_VERSION when that is set; the binary and its checksum are then both fetched from that
-# one pinned version. Set ZTD_OVERWRITE=1 to replace an existing regular file at that
-# path; symbolic links and directories are never replaced. Requires curl, install,
-# mktemp, awk, tr, and either sha256sum or shasum. Never requires root and never
-# invokes sudo. On Windows, use ztd.ps1 instead.
+# Downloads the ztd binary for this host as ./ztd (or $ZTD_DOWNLOAD_DIR/ztd when that
+# directory is set). Nothing is installed: no package, service, PATH entry, or system
+# directory is touched, and deleting the file removes it. The version comes from
+# https://zerotrustdata.io/latest.json, or from ZTD_VERSION when that is set; the binary and
+# its checksum are then both fetched from that one pinned version. Set ZTD_OVERWRITE=1 to
+# replace an existing regular file at that path; symbolic links and directories are never
+# replaced. Requires curl, install (the coreutils file copier), mktemp, awk, tr, and either
+# sha256sum or shasum. Never requires root and never invokes sudo. On Windows, use ztd.ps1
+# instead.
 #
 # After the checksum matches, the signature bundle is downloaded. When cosign is
 # on PATH the bundle is verified against the release workflow identity for that
-# version. ZTD_REQUIRE_SIGSTORE=1 refuses the install when cosign is missing or
-# the bundle does not verify. On macOS, com.apple.quarantine is removed only
-# after that verification.
+# version. ZTD_REQUIRE_SIGSTORE=1 refuses the download when cosign is missing or
+# the bundle does not verify; nothing is written. On macOS, com.apple.quarantine
+# is removed only after that verification.
 
 set -eu
 
 fail() {
-  echo "ztd install: $*" >&2
+  echo "ztd download: $*" >&2
   exit 1
 }
 
@@ -40,7 +42,7 @@ valid_version() {
   ZTD_CANDIDATE="$1" awk 'BEGIN { v = ENVIRON["ZTD_CANDIDATE"]; exit !(v ~ /^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$/) }'
 }
 
-# The whole install runs from main, which is called on the last line, so a truncated download never executes a
+# The whole download runs from main, which is called on the last line, so a truncated download never executes a
 # partial script when piped into sh.
 main() {
   for required in curl install mktemp awk tr; do
@@ -72,12 +74,12 @@ main() {
     *) fail "no published ztd build for $os/$arch" ;;
   esac
 
-  install_dir="${ZTD_INSTALL_DIR:-.}"
-  [ -d "$install_dir" ] || fail "install directory not found: $install_dir"
-  [ -w "$install_dir" ] || fail "install directory is not writable: $install_dir (no sudo is attempted; choose a writable ZTD_INSTALL_DIR)"
-  target="$install_dir/ztd"
+  download_dir="${ZTD_DOWNLOAD_DIR:-.}"
+  [ -d "$download_dir" ] || fail "download directory not found: $download_dir"
+  [ -w "$download_dir" ] || fail "download directory is not writable: $download_dir (no sudo is attempted; choose a writable ZTD_DOWNLOAD_DIR)"
+  target="$download_dir/ztd"
   if [ -L "$target" ]; then
-    fail "$target is a symbolic link; remove it first (the installer never writes through links)"
+    fail "$target is a symbolic link; remove it first (the download never writes through links)"
   fi
   if [ -d "$target" ]; then
     fail "$target is a directory; refusing to replace it"
@@ -102,9 +104,9 @@ main() {
     curl -fsSL "$base_url/latest.json" -o "$pointer_path" \
       || fail "download failed: $base_url/latest.json"
     version=$(awk -F'"' '{ for (i = 1; i < NF; i++) if ($i == "version") { print $(i + 2); exit } }' "$pointer_path")
-    valid_version "$version" || fail "latest.json does not name a valid release version; nothing was installed"
+    valid_version "$version" || fail "latest.json does not name a valid release version; nothing was written"
   fi
-  echo "Installing ztd $version"
+  echo "Downloading ztd $version"
 
   binary="ztd-${os}-${arch}"
   binary_path="$tmp_dir/$binary"
@@ -128,7 +130,7 @@ main() {
   digest_output=$(sha256_digest "$binary_path") || fail "could not compute the SHA-256 of $binary"
   actual=$(echo "${digest_output%% *}" | tr '[:upper:]' '[:lower:]')
   if [ "$expected" != "$actual" ]; then
-    fail "checksum verification failed for $binary; nothing was installed"
+    fail "checksum verification failed for $binary; nothing was written"
   fi
 
   # The checksum proves the bytes match what this host published. Sigstore
@@ -145,7 +147,7 @@ main() {
         --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
         "$binary_path" >"$tmp_dir/cosign.out" 2>&1; then
         cat "$tmp_dir/cosign.out" >&2
-        fail "Sigstore verification failed for $binary; nothing was installed"
+        fail "Sigstore verification failed for $binary; nothing was written"
       fi
       verified="SHA-256 verified and Sigstore signature verified"
     elif [ "${ZTD_REQUIRE_SIGSTORE:-}" = 1 ]; then
@@ -169,7 +171,7 @@ main() {
   esac
 
   if [ -n "$replacing" ]; then
-    echo "ztd install: replacing existing $target (ZTD_OVERWRITE=1); it was not checked as a previous ztd install" >&2
+    echo "ztd download: replacing existing $target (ZTD_OVERWRITE=1); it was not checked as a previous ztd download" >&2
   fi
   install -m 0755 "$binary_path" "$target" || fail "could not write $target"
   case "$(uname -s)" in
@@ -179,7 +181,8 @@ main() {
       fi
       ;;
   esac
-  echo "Installed $target"
+  echo "Downloaded $target"
+  echo "Nothing was installed. Run it in place; delete the file to remove it."
 }
 
 main "$@"

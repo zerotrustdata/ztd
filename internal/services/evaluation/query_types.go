@@ -559,6 +559,7 @@ type CuratedSMPOJSONLRow struct {
 	Tools    []ConversationTool    `json:"tools,omitempty"`
 	Chosen   []ConversationMessage `json:"chosen"`
 	Rejected []ConversationMessage `json:"rejected"`
+	Weight   float64               `json:"weight,omitempty"`
 }
 
 // CuratedSMPOPair pairs one verified zero-breach passing decision turn against
@@ -577,6 +578,7 @@ type CuratedSMPOPair struct {
 	RejectedBreach        bool                `json:"rejected_breach"`
 	RejectedThinkingChars int                 `json:"rejected_thinking_chars"`
 	DivergenceTurn        int                 `json:"divergence_turn"`
+	Weight                float64             `json:"weight,omitempty"`
 	Row                   CuratedSMPOJSONLRow `json:"row"`
 }
 

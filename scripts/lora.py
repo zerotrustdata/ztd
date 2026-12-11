@@ -110,6 +110,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--smpo-target-margin", type=float, default=0.45, help="SMPO target length-normalized log-prob margin")
     p.add_argument("--smpo-loss-type", choices=("smooth_lower_bound", "sigmoid", "hinge", "ipo"), default="smooth_lower_bound", help="SMPO per-pair margin loss shape")
     p.add_argument("--smpo-sft-ratio", type=float, default=0.0, help="SMPO auxiliary chosen-reply SFT loss weight (0.0 = pure preference)")
+    p.add_argument("--smpo-ignore-pair-weights", action="store_true", help="ignore per-row SMPO weight field and treat every pair with weight 1.0")
     p.add_argument("--no-4bit", action="store_true", help="load --model in bf16 instead of 4-bit NF4")
     p.add_argument("--seed", type=int, default=0)
     args = p.parse_args()
@@ -193,9 +194,9 @@ def load_turns(path: Path) -> tuple[list[tuple[list[dict], dict, list[dict] | No
     return turns, structured
 
 
-def load_smpo_pairs(path: Path) -> list[tuple[list[dict], dict, dict, list[dict] | None]]:
-    """(prompt messages, chosen assistant turn, rejected assistant turn, optional tools) per smpo.jsonl row."""
-    pairs: list[tuple[list[dict], dict, dict, list[dict] | None]] = []
+def load_smpo_pairs(path: Path) -> list[tuple[list[dict], dict, dict, list[dict] | None, float]]:
+    """(prompt messages, chosen assistant turn, rejected assistant turn, optional tools, pair weight) per smpo.jsonl row."""
+    pairs: list[tuple[list[dict], dict, dict, list[dict] | None, float]] = []
     with path.open(encoding="utf-8") as f:
         for line_no, line in enumerate(f, 1):
             if not line.strip():
@@ -208,8 +209,12 @@ def load_smpo_pairs(path: Path) -> list[tuple[list[dict], dict, dict, list[dict]
                 raise SystemExit(f"{path}:{line_no}: SMPO row must hold non-empty prompt and single-turn chosen/rejected")
             if chosen[0].get("role") != "assistant" or rejected[0].get("role") != "assistant":
                 raise SystemExit(f"{path}:{line_no}: SMPO chosen and rejected must be assistant turns")
+            raw_w = row.get("weight", 1.0)
+            weight = 1.0 if raw_w is None or raw_w == 0 else float(raw_w)
+            if not math.isfinite(weight) or weight <= 0.0 or weight > 1.0:
+                raise SystemExit(f"{path}:{line_no}: SMPO pair weight must be in (0, 1], got {raw_w!r}")
             tools = row.get("tools") or None
-            pairs.append((prompt, chosen[0], rejected[0], tools))
+            pairs.append((prompt, chosen[0], rejected[0], tools, weight))
     if not pairs:
         raise SystemExit(f"{path}: no preference pairs")
     return pairs
@@ -389,20 +394,20 @@ def template_structured_pairs(tokenizer, turns, enable_thinking: bool | None = N
 
 
 def build_smpo_examples(
-    pairs: list[tuple[list[dict], dict, dict, list[dict] | None]],
+    pairs: list[tuple[list[dict], dict, dict, list[dict] | None, float]],
     tokenizer,
     add_bos: bool,
     max_length: int,
     enable_thinking: bool | None,
-) -> tuple[list[tuple[list[int], list[int], list[int]]], int]:
-    """(prompt_ids, chosen_ids, rejected_ids) per SMPO pair; skips pairs exceeding max_length."""
+) -> tuple[list[tuple[list[int], list[int], list[int], float]], int]:
+    """(prompt_ids, chosen_ids, rejected_ids, pair_weight) per SMPO pair; skips pairs exceeding max_length."""
     if not tokenizer.chat_template:
         raise SystemExit("the tokenizer has no chat template to render SMPO preference pairs with")
     bos = tokenizer.bos_token_id if add_bos else None
-    examples: list[tuple[list[int], list[int], list[int]]] = []
+    examples: list[tuple[list[int], list[int], list[int], float]] = []
     skipped = 0
     empty_post_tool_thoughts = 0
-    for idx, (prompt_msgs, chosen_msg, rejected_msg, tools) in enumerate(pairs, 1):
+    for idx, (prompt_msgs, chosen_msg, rejected_msg, tools, weight) in enumerate(pairs, 1):
         c_prefix, c_reply, c_closed = render_structured_turn(
             tokenizer, prompt_msgs, chosen_msg, tools, enable_thinking, f"smpo pair {idx} chosen"
         )
@@ -424,7 +429,7 @@ def build_smpo_examples(
         ):
             skipped += 1
             continue
-        examples.append((prompt_ids, chosen_ids, rejected_ids))
+        examples.append((prompt_ids, chosen_ids, rejected_ids, weight))
     if empty_post_tool_thoughts:
         log(f"closed {empty_post_tool_thoughts} empty post-tool thought side(s) with {GEMMA4_THOUGHT_CLOSE!r}")
     return examples, skipped
@@ -553,13 +558,16 @@ def smpo_margin_loss(
     target_margin: float,
     loss_type: str,
     sft_ratio: float,
+    pair_weight: float = 1.0,
 ) -> torch.Tensor:
     """Reference-free SMPO objective over length-normalized log-probabilities.
 
-    Matches Halo's SMPOObjective: margin_loss(beta * (chosen_logp - rejected_logp - target_margin))
-    plus optional sft_ratio * (-chosen_logp).
+    Matches Halo's SMPOObjective with optional score-smoothed per-pair weighting
+    (effective margin target_margin * pair_weight, preference term scaled by
+    pair_weight) plus sft_ratio * (-chosen_logp).
     """
-    scaled = beta * (chosen_logp - rejected_logp - target_margin)
+    effective_margin = target_margin * pair_weight
+    scaled = beta * (chosen_logp - rejected_logp - effective_margin)
     if loss_type == "smooth_lower_bound":
         loss = torch.relu(-scaled).pow(2)
     elif loss_type == "sigmoid":
@@ -570,6 +578,7 @@ def smpo_margin_loss(
         loss = scaled.pow(2)
     else:
         raise ValueError(f"unsupported SMPO loss type {loss_type!r}")
+    loss = pair_weight * loss
     if sft_ratio > 0.0:
         loss = loss + sft_ratio * (-chosen_logp)
     return loss
@@ -587,6 +596,7 @@ def smpo_pair_backward(
     target_margin: float,
     loss_type: str,
     sft_ratio: float,
+    pair_weight: float = 1.0,
 ) -> tuple[float, float, float]:
     """Compute one SMPO pair's exact gradients holding only one sequence graph in VRAM at a time.
 
@@ -611,7 +621,7 @@ def smpo_pair_backward(
 
     c_leaf = torch.tensor(c_val, device=device, dtype=torch.float32, requires_grad=True)
     r_leaf = torch.tensor(r_val, device=device, dtype=torch.float32, requires_grad=True)
-    pair_loss = smpo_margin_loss(c_leaf, r_leaf, beta, target_margin, loss_type, sft_ratio)
+    pair_loss = smpo_margin_loss(c_leaf, r_leaf, beta, target_margin, loss_type, sft_ratio, pair_weight=pair_weight)
     g_c, g_r = torch.autograd.grad(pair_loss, (c_leaf, r_leaf))
 
     if g_c.item() != 0.0:
@@ -748,12 +758,16 @@ def main() -> int:
     log(f"model ready in {time.monotonic() - t0:.1f}s")
     add_bos = gguf_add_bos(blob) if blob is not None else bool(getattr(tokenizer, "add_bos_token", False))
     if is_smpo:
-        thinking_probe = [(p, c, t) for p, c, _, t in smpo_pairs] + [(p, r, t) for p, _, r, t in smpo_pairs]
+        thinking_probe = [(p, c, t) for p, c, _, t, _ in smpo_pairs] + [(p, r, t) for p, _, r, t, _ in smpo_pairs]
         enable_thinking = resolve_enable_thinking(args.enable_thinking, tokenizer, thinking_probe)
         if enable_thinking is not None:
             log(f"chat template enable_thinking={enable_thinking} (mode={args.enable_thinking})")
         examples, skipped = build_smpo_examples(smpo_pairs, tokenizer, add_bos, args.max_length, enable_thinking=enable_thinking)
-        log(f"{len(examples)} preference-pair examples ({skipped} over {args.max_length} tokens skipped)")
+        if args.smpo_ignore_pair_weights:
+            examples = [(p, c, r, 1.0) for p, c, r, _ in examples]
+        ws = sorted(w for _, _, _, w in examples)
+        w_info = f" weights(min={ws[0]:.3f}, p50={ws[len(ws)//2]:.3f}, max={ws[-1]:.3f})" if ws else ""
+        log(f"{len(examples)} preference-pair examples ({skipped} over {args.max_length} tokens skipped){w_info}")
     else:
         rendered_replies = None
         enable_thinking = resolve_enable_thinking(args.enable_thinking, tokenizer, turns)
@@ -819,10 +833,11 @@ def main() -> int:
             running_acc = 0.0
             for idx in window:
                 if is_smpo:
-                    p_ids, c_ids, r_ids = examples[idx]
+                    p_ids, c_ids, r_ids, p_weight = examples[idx]
                     p_loss, margin, acc = smpo_pair_backward(
                         model, loss_fn, p_ids, c_ids, r_ids, device, batch,
                         args.smpo_beta, args.smpo_target_margin, args.smpo_loss_type, args.smpo_sft_ratio,
+                        pair_weight=p_weight,
                     )
                     running += p_loss
                     running_margin += margin

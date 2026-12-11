@@ -130,11 +130,13 @@ Beyond runtime execution control, ztd ships a full evidence-backed evaluation an
 
 ## Quickstart
 
-ztd runs natively as a static binary on macOS, Linux, and Windows—no Docker daemon, no hypervisor, and no `sudo` during installation.
+ztd runs natively as a static binary on macOS, Linux, and Windows—no Docker daemon, no hypervisor, and no `sudo`.
+
+**Nothing is installed.** The start script downloads one binary into a folder and starts it there. It touches no package manager, service, `PATH` entry, or system directory. To remove ztd, run `./ztd gw stop` and delete the folder. Two things can outlive the folder: the Gateway's vault master key (the `ztd-platform` item in the macOS Keychain or the Linux Secret Service, when one is used) and a Gateway CA you accepted with `./ztd login web`.
 
 ### macOS
 
-Inspect the installer, then run it. `start.sh` installs into `~/Library/Application Support/ztd` (override with `ZTD_DIR`), verifies the binary's SHA-256 checksum, and verifies the Sigstore bundle automatically when `cosign` is on `PATH` (set `ZTD_REQUIRE_SIGSTORE=1` to require Sigstore verification).
+Inspect the script, then run it. `start.sh` downloads into `~/Library/Application Support/ztd` (override with `ZTD_DIR`), verifies the binary's SHA-256 checksum, and verifies the Sigstore bundle automatically when `cosign` is on `PATH` (set `ZTD_REQUIRE_SIGSTORE=1` to require Sigstore verification).
 
 ```bash
 curl -fsSL https://zerotrustdata.io/start.sh -o /tmp/ztd-start.sh
@@ -148,13 +150,13 @@ One-liner after inspecting the script:
 curl -fsSL https://zerotrustdata.io/start.sh | sh
 ```
 
-If `ZTD_DIR` already exists and is not a previous ztd install, the installer stops without touching it.
+If `ZTD_DIR` already exists and is not a previous ztd directory, the script stops without touching it.
 
 What macOS prompts for on first run:
 
 1. **Keychain (first Gateway start):** macOS prompts for your **Mac login password** to protect the `ztd-platform` vault master key item in the login keychain. Choose **Always Allow** (requires a GUI session; rebuilt/upgraded binaries prompt again when the code signature changes).
-2. **Local HTTPS CA trust (optional):** `./ztd login web` prints the Gateway CA fingerprint and asks before adding it to your **login keychain** for your user account only. Decline or pass `--no-system-trust` to skip. `sudo` is never requested unless you opt to remove a legacy System keychain CA from an older install.
-3. **Gatekeeper:** The installer clears `com.apple.quarantine` only after the SHA-256 checksum matches. If you download a binary manually, verify its checksum first, then run `xattr -d com.apple.quarantine ./ztd`.
+2. **Local HTTPS CA trust (optional):** `./ztd login web` prints the Gateway CA fingerprint and asks before adding it to your **login keychain** for your user account only. Decline or pass `--no-system-trust` to skip. `sudo` is never requested unless you opt to remove a legacy System keychain CA from an older ztd version.
+3. **Gatekeeper:** The script clears `com.apple.quarantine` only after the SHA-256 checksum matches. If you download a binary manually, verify its checksum first, then run `xattr -d com.apple.quarantine ./ztd`.
 
 ### Linux
 
@@ -171,7 +173,7 @@ Or `curl -fsSL https://zerotrustdata.io/start.sh | sh`. Same checksum verificati
 irm https://zerotrustdata.io/start.ps1 | iex
 ```
 
-This installs a checksum-verified `ztd.exe` into `~\ztd`, starts a Gateway on `https://localhost:8443`, enrolls a CLI identity, and runs an initial governed action through an embedded Operator. Run subsequent commands as `.\ztd.exe`.
+This downloads a checksum-verified `ztd.exe` into `~\ztd`, starts a Gateway on `https://localhost:8443`, enrolls a CLI identity, and runs an initial governed action through an embedded Operator. Run subsequent commands as `.\ztd.exe`.
 
 ### Build from source
 
@@ -295,7 +297,7 @@ make console-test          # Browser console Vitest suite
 make explorer-test         # Evaluation Explorer Vitest suite
 make adapter-test          # Audited observe adapter tests
 make protocol-test         # Node protocol bindings and Go hash-parity vectors
-make website-test          # Static website, installer script, and Cloudflare Worker checks
+make website-test          # Static website, download scripts, and Cloudflare Worker checks
 make demos-test            # Fictional business sandbox tests
 ```
 

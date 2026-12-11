@@ -2,12 +2,12 @@
 // Licensed under the Business Source License 1.1 — see LICENSE for details.
 
 // Releases pages, rendered by the Worker from the ztd-releases R2 bucket: the same immutable v<version>/ sets the
-// install scripts download. A version is listed only when its ztd-binaries.json manifest exists (release-r2.sh
+// download scripts fetch. A version is listed only when its ztd-binaries.json manifest exists (release-r2.sh
 // uploads the manifest last, after every other object is verified) and it is not newer than latest.json, so an
 // uploaded but unpromoted set never appears as a release. Release notes are rendered at build time from
 // docs/release_notes/ into /_release-notes/<version>.html fragments (src/release-notes.js).
 // Versions older than DOWNLOAD_FLOOR stay listed with their dates and release notes, but their binaries are no
-// longer offered: their pages carry no downloads or pinned install commands, and the Worker answers /v/<version>/
+// longer offered: their pages carry no downloads or pinned download commands, and the Worker answers /v/<version>/
 // with 404 (downloadable).
 // This module must stay free of Node.js imports because worker.js bundles it.
 
@@ -19,7 +19,7 @@ const MANIFEST = 'ztd-binaries.json';
 const MANIFEST_KEY = /^v([^/]+)\/ztd-binaries\.json$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 const CERTIFICATE_ISSUER = 'https://token.actions.githubusercontent.com';
-const DESCRIPTION = 'Download signed ztd release binaries, checksums, and Sigstore bundles, or install and start a Gateway with one command.';
+const DESCRIPTION = 'Download signed ztd release binaries, checksums, and Sigstore bundles, or download one and start a Gateway with one command. Nothing is installed.';
 const PLATFORMS = {
   'linux/amd64': 'Linux x86-64',
   'linux/arm64': 'Linux ARM64',
@@ -34,9 +34,9 @@ const PLATFORM_ORDER = Object.keys(PLATFORMS);
 const DOWNLOAD_FLOOR = [1, 10];
 
 export const startCommand = version => `curl -fsSL ${ORIGIN}/start.sh | ${version ? `ZTD_VERSION=${version} ` : ''}sh`;
-export const installCommand = version => `curl -fsSL ${ORIGIN}/ztd.sh | ${version ? `ZTD_VERSION=${version} ` : ''}sh`;
+export const downloadCommand = version => `curl -fsSL ${ORIGIN}/ztd.sh | ${version ? `ZTD_VERSION=${version} ` : ''}sh`;
 export const windowsStartCommand = version => `${version ? `$env:ZTD_VERSION='${version}'; ` : ''}irm ${ORIGIN}/start.ps1 | iex`;
-export const windowsInstallCommand = version => `${version ? `$env:ZTD_VERSION='${version}'; ` : ''}irm ${ORIGIN}/ztd.ps1 | iex`;
+export const windowsDownloadCommand = version => `${version ? `$env:ZTD_VERSION='${version}'; ` : ''}irm ${ORIGIN}/ztd.ps1 | iex`;
 export const releasePath = version => `${RELEASES_PATH}v${version}/`;
 const downloadPath = (version, file) => `/v/${version}/${file}`;
 const tagUrl = version => `${REPOSITORY_URL}/releases/tag/v${version}`;
@@ -142,13 +142,14 @@ function downloadTable(manifest) {
 <p class="release-files">Whole set: <a href="${downloadPath(version, 'checksums-sha256.txt')}">checksums-sha256.txt</a><a href="${downloadPath(version, MANIFEST)}">${MANIFEST}</a><a href="${tagUrl(version)}">GitHub release ↗</a></p>`;
 }
 
-function installSection(version, pinned) {
-  return `<section class="install" aria-labelledby="install-title"><h2 id="install-title" class="label">${pinned ? `INSTALL ${escape(version)}` : 'ONE COMMAND'}</h2>
-${command(startCommand(pinned ? version : ''), 'Install, start a Gateway, and sign in — Linux and macOS')}
-${command(windowsStartCommand(pinned ? version : ''), 'Install, start a Gateway, and sign in — Windows PowerShell')}
-${command(installCommand(pinned ? version : ''), 'Install the binary only — Linux and macOS')}
-${command(windowsInstallCommand(pinned ? version : ''), 'Install the binary only — Windows PowerShell')}
-<p class="install-note">The installers match each binary to its published SHA-256 before writing it. With <code>cosign</code> on PATH they also verify the Sigstore bundle; <code>ZTD_REQUIRE_SIGSTORE=1</code> refuses a checksum-only install. They never use sudo or Administrator. On macOS, read <code>start.sh</code> before running it, and expect a Keychain prompt for <code>ztd-platform</code> (your Mac login password). <a href="${REPOSITORY_URL}/blob/main/docs/guides/getting_started.md">Getting started ↗</a></p></section>`;
+function getSection(version, pinned) {
+  return `<section class="install" aria-labelledby="install-title"><h2 id="install-title" class="label">${pinned ? `GET ${escape(version)}` : 'ONE COMMAND'}</h2>
+<p class="install-lede"><strong>Nothing is installed.</strong> ztd is one static binary that runs in place. These commands download it into a folder, and the first two also start it there. No package, service, PATH entry, or system directory is touched. To remove ztd, stop the Gateway and delete the folder and the <code>ztd-platform</code> item in your OS key store, if one was created.</p>
+${command(startCommand(pinned ? version : ''), 'Download, start a Gateway, and sign in — Linux and macOS')}
+${command(windowsStartCommand(pinned ? version : ''), 'Download, start a Gateway, and sign in — Windows PowerShell')}
+${command(downloadCommand(pinned ? version : ''), 'Download the binary only — Linux and macOS')}
+${command(windowsDownloadCommand(pinned ? version : ''), 'Download the binary only — Windows PowerShell')}
+<p class="install-note">The scripts match each binary to its published SHA-256 before writing it. With <code>cosign</code> on PATH they also verify the Sigstore bundle; <code>ZTD_REQUIRE_SIGSTORE=1</code> refuses a checksum-only download. They never use sudo or Administrator. On macOS, read <code>start.sh</code> before running it, and expect a Keychain prompt for <code>ztd-platform</code> (your Mac login password). <a href="${REPOSITORY_URL}/blob/main/docs/guides/getting_started.md">Getting started ↗</a></p></section>`;
 }
 
 export function renderReleasesIndex({ releases, latest, manifest }) {
@@ -166,7 +167,7 @@ export function renderReleasesIndex({ releases, latest, manifest }) {
 <section class="journal-hero releases-hero" aria-labelledby="releases-title"><div class="hero-kicker"><span class="status-dot" aria-hidden="true"></span>SIGNED RELEASES<span class="hero-edition">LATEST / v${escape(latest)}</span></div>
 <h1 id="releases-title">Get <span>ztd.</span></h1>
 <div class="hero-bottom"><p>One static binary for the Gateway, Operators, CLI, and TUI.<br><span>Every release is checksummed, signed with Sigstore, and published under an immutable version path.</span></p><a class="text-link" href="${releasePath(latest)}">v${escape(latest)} release notes <span aria-hidden="true">↗</span><small>Downloads, checksums, and verification</small></a></div></section>
-${installSection(latest, false)}
+${getSection(latest, false)}
 <section class="release-latest" aria-labelledby="latest-title"><div class="section-topline"><h2 id="latest-title">Latest release <span>v${escape(latest)}</span></h2><span>${time(manifest.built)}</span></div>${downloadTable(manifest)}</section>
 <section class="release-history" aria-labelledby="history-title"><div class="section-topline"><h2 id="history-title">All releases <span>${String(releases.length).padStart(2, '0')}</span></h2><span>NEWEST FIRST ↓</span></div><ol class="release-list">${items}</ol></section>`
   });
@@ -186,13 +187,13 @@ export function renderReleasePage({ manifest, latest, published, notes }) {
 <div class="article-breadcrumb"><a href="${RELEASES_PATH}">← All releases</a><span>RELEASES / v${escape(version)}</span></div>
 <header class="release-header"><h1>ztd <span>v${escape(version)}</span>${version === latest ? '<span class="badge latest">Latest</span>' : ''}</h1>
 <p class="post-meta">Published ${time(published)}${manifest.revision ? `<span aria-hidden="true">/</span><span>Source <a href="${REPOSITORY_URL}/commit/${manifest.revision}"><code>${manifest.revision.slice(0, 12)}</code></a></span>` : ''}<span aria-hidden="true">/</span><a href="${tagUrl(version)}">GitHub release ↗</a></p></header>
-${offered ? `${installSection(version, true)}
+${offered ? `${getSection(version, true)}
 <section aria-labelledby="downloads-title"><div class="section-topline"><h2 id="downloads-title">Downloads <span>${String(manifest.targets.length).padStart(2, '0')}</span></h2><span>IMMUTABLE / v${escape(version)}</span></div>${downloadTable(manifest)}</section>
 <section class="verify" aria-labelledby="verify-title"><h2 id="verify-title" class="label">VERIFY A DOWNLOAD</h2>
 ${command(`sha256sum -c ${example}.sha256`, 'Checksum (macOS: shasum -a 256 -c)')}
 ${command(`cosign verify-blob --bundle ${example}.sigstore.json --certificate-identity '${identity}' --certificate-oidc-issuer ${CERTIFICATE_ISSUER} ${example}`, 'Sigstore signature')}</section>
 ` : `<section class="install" aria-labelledby="archived-title"><h2 id="archived-title" class="label">ARCHIVED</h2>
-<p class="install-note">v${escape(version)} is kept here for its date and release notes; its binaries are no longer offered for download. <a href="${releasePath(latest)}">Install v${escape(latest)} <span aria-hidden="true">→</span></a></p></section>
+<p class="install-note">v${escape(version)} is kept here for its date and release notes; its binaries are no longer offered for download. <a href="${releasePath(latest)}">Get v${escape(latest)} <span aria-hidden="true">→</span></a></p></section>
 `}<section class="release-notes" aria-labelledby="notes-title"><div class="section-topline"><h2 id="notes-title">Release notes</h2><span>v${escape(version)}</span></div>
 ${notes ? `<div class="article-body">${notes}</div>` : `<p>The release notes for this version are on <a href="${tagUrl(version)}">GitHub ↗</a>.</p>`}</section>`
   });

@@ -10,7 +10,12 @@
 #
 #   curl -fsSL https://zerotrustdata.io/start.sh | sh
 #
-# 1. Installs ztd into $ZTD_DIR (default ~/ztd) with the checksum-verified installer, ztd.sh.
+# Nothing is installed. ztd is one static binary that runs in place: this script downloads it into one folder
+# and, from there, starts it. No package, service, PATH entry, or system directory is touched. To remove ztd,
+# run ./ztd gw stop and delete the folder; the Gateway's vault key is the ztd-platform item in the OS key store
+# (macOS Keychain or the Linux Secret Service, when one is used).
+#
+# 1. Downloads ztd into $ZTD_DIR (default ~/ztd) with the checksum-verified download script, ztd.sh.
 # 2. Starts a Gateway there on https://localhost:8443 (doctrine posture, embedded data Operator, loopback only).
 # 3. Signs the CLI in headless as the Gateway owner (ztd login).
 # 4. Runs a first governed action through the Gateway and the Operator.
@@ -19,13 +24,13 @@
 # state lives in $ZTD_DIR/.ztd/. Never requires root and never invokes sudo.
 #
 # Environment:
-#   ZTD_DIR              Install and runtime directory. Default: ~/Library/Application Support/ztd on macOS,
+#   ZTD_DIR              Binary and runtime directory. Default: ~/Library/Application Support/ztd on macOS,
 #                        ~/ztd on Linux. The default is refused when that directory already has files and is
-#                        not an existing ztd install. Finder metadata (.DS_Store) does not count.
-#   ZTD_VERSION          Install this X.Y.Z release instead of the latest.
+#                        not an existing ztd directory. Finder metadata (.DS_Store) does not count.
+#   ZTD_VERSION          Download this X.Y.Z release instead of the latest.
 #   ZTD_OVERWRITE=1      Replace an existing $ZTD_DIR/ztd binary (upgrade). A running Gateway keeps its version
 #                        until it is restarted (./ztd gw restart).
-#   ZTD_REQUIRE_SIGSTORE Passed through to ztd.sh. 1 refuses the install unless cosign verifies the bundle.
+#   ZTD_REQUIRE_SIGSTORE Passed through to ztd.sh. 1 refuses the download unless cosign verifies the bundle.
 
 set -eu
 
@@ -147,7 +152,7 @@ main() {
   if [ -n "${ZTD_DIR:-}" ]; then
     dir=$ZTD_DIR
   else
-    [ -n "${HOME:-}" ] || fail "HOME is not set; set ZTD_DIR to choose an install directory"
+    [ -n "${HOME:-}" ] || fail "HOME is not set; set ZTD_DIR to choose a directory"
     # macOS keeps the runtime out of ~/ztd, which is where a checkout often lives.
     # Application Support is per-user and does not need sudo to create.
     if [ "$(uname -s)" = Darwin ]; then
@@ -165,13 +170,13 @@ main() {
   esac
 
   # An explicit ZTD_DIR is the user's choice. The default is refused when it
-  # is already a checkout or any other non-install directory.
+  # is already a checkout or any other directory that ztd did not create.
   if [ -z "${ZTD_DIR:-}" ] && [ ! -e ./ztd ]; then
     if [ -d .git ] || [ -f go.mod ]; then
       fail "$display_dir is a source checkout. Refusing to put a Gateway runtime in it. Set ZTD_DIR to an empty directory."
     fi
     if dir_occupied; then
-      fail "$display_dir already has files and is not a ztd install. Set ZTD_DIR to an empty directory."
+      fail "$display_dir already has files and is not a ztd directory. Set ZTD_DIR to an empty directory."
     fi
   fi
 
@@ -181,7 +186,7 @@ main() {
   tmp_dir=$(mktemp -d) || fail "could not create a temporary directory"
   log="$tmp_dir/step.log"
 
-  printf '%sztd%s — zero-trust execution for AI agents. Installing into %s\n' "$bold" "$reset" "$display_dir"
+  printf '%sztd%s — zero-trust execution for AI agents. Running from %s; nothing is installed.\n' "$bold" "$reset" "$display_dir"
 
   # 1. Binary ----------------------------------------------------------------
   step 1 "ztd binary"
@@ -190,12 +195,12 @@ main() {
     ok "reusing $display_dir/ztd (rerun with ZTD_OVERWRITE=1 to upgrade)"
   else
     curl -fsSL "$base_url/ztd.sh" -o "$tmp_dir/ztd.sh" || fail "download failed: $base_url/ztd.sh"
-    if ! ZTD_INSTALL_DIR="$dir" sh "$tmp_dir/ztd.sh" </dev/null >"$log" 2>&1; then
+    if ! ZTD_DOWNLOAD_DIR="$dir" sh "$tmp_dir/ztd.sh" </dev/null >"$log" 2>&1; then
       show_log
-      fail "installing the ztd binary failed; nothing else was changed"
+      fail "downloading the ztd binary failed; nothing else was changed"
     fi
     verified=$(awk '/^Verified: / { sub(/^Verified: /, ""); print; exit }' "$log")
-    ok "$(awk '/^Installed /' "$log") — ${verified:-SHA-256 verified}"
+    ok "$(awk '/^Downloaded /' "$log") — ${verified:-SHA-256 verified}"
   fi
   if ./ztd --version </dev/null >"$log" 2>&1; then
     info "$(head -n 1 "$log")"
@@ -265,6 +270,13 @@ main() {
   next_step "./ztd mcp agent run claude" "put an AI agent behind the Gateway"
   next_step "./ztd gw stop" "stop the Gateway; state in .ztd/ is kept"
   echo
+  printf '  %sTo remove ztd: ./ztd gw stop, then delete %s' "$dim" "$display_dir"
+  if [ "$(uname -s)" = Darwin ]; then
+    printf ' and the ztd-platform item in Keychain Access'
+  else
+    printf ' (and the ztd-platform item, if a desktop keyring holds it)'
+  fi
+  printf '.%s\n' "$reset"
   printf '  %sDocs: https://github.com/zerotrustdata/ztd/blob/main/docs/guides/getting_started.md%s\n' "$dim" "$reset"
 }
 
