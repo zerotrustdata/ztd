@@ -117,7 +117,6 @@ func (identity *ClientIdentity) InstallCLIRuntime(t *testing.T, f *GatewayFixtur
 		UserID:            identity.UserID,
 	}))
 
-	config.SetHTTPEndpointOverride(network.LocalhostHTTPURL(f.Service.GetHTTPPort()))
 	config.SetHTTPSEndpointOverride(network.LocalhostHTTPSURL(f.Service.GetHTTPSPort()))
 	t.Cleanup(func() { config.SetEndpointOverride("") })
 }

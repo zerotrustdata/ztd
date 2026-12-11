@@ -79,17 +79,11 @@
       "category": "test",
       "description": "Path for the fleet restart E2E JSON report"
     },
-    "E2EGatewayHTTPPort": {
-      "_go_const": "EnvVar.E2EGatewayHTTPPort",
-      "value": "ZTD_E2E_GATEWAY_HTTP_PORT",
-      "category": "test",
-      "description": "HTTP discovery port of the isolated Gateway the E2E suite dials; set together with ZTD_E2E_GATEWAY_HTTPS_PORT"
-    },
     "E2EGatewayHTTPSPort": {
       "_go_const": "EnvVar.E2EGatewayHTTPSPort",
       "value": "ZTD_E2E_GATEWAY_HTTPS_PORT",
       "category": "test",
-      "description": "HTTPS/mTLS port of the isolated Gateway the E2E suite dials; set together with ZTD_E2E_GATEWAY_HTTP_PORT"
+      "description": "HTTPS/mTLS port of the isolated Gateway the E2E suite dials"
     },
     "Shell": {
       "_go_const": "EnvVar.Shell",

@@ -211,7 +211,7 @@ func nativeEvalEnvironment(cmd *cobra.Command, deps nativeEvalDeps) (*config.Con
 
 func nativeEvalClientConfig(cfg *config.Config, authContext *auth.ClientAuthContext) harnessconfig.Config {
 	credentials := harnessconfig.Auth{ClientCert: authContext.ClientCert, ClientKey: authContext.ClientKey, GetClientCertificate: authContext.GetClientCertificate, CABundle: cfg.ResolvedTrustBundlePath()}
-	return harnessconfig.Config{MTLSBaseURL: cfg.OperatorHTTPURL(), PublicBaseURL: cfg.OperatorDiscoveryURL(), Auth: credentials, CLIAuth: credentials, UseCLIConfig: true, UserID: authContext.UserID, CLISessionID: authContext.CLISessionID, OperatorSessionID: authContext.OperatorSessionID}
+	return harnessconfig.Config{MTLSBaseURL: cfg.OperatorHTTPURL(), PublicBaseURL: cfg.OperatorPublicURL(), Auth: credentials, CLIAuth: credentials, UseCLIConfig: true, UserID: authContext.UserID, CLISessionID: authContext.CLISessionID, OperatorSessionID: authContext.OperatorSessionID}
 }
 
 func nativeEvalDeployment(cfg *config.Config, authContext *auth.ClientAuthContext, runID, target string) *evalv1.EvaluationDeploymentIdentity {

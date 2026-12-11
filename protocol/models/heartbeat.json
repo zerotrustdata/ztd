@@ -64,15 +64,10 @@
 
   "heartbeat_network_info": {
     "_description": "Network configuration and connectivity status.",
-    "http_port": {
-      "type": "integer",
-      "required": true,
-      "description": "HTTP port the Operator listens on"
-    },
     "https_port": {
       "type": "integer",
       "required": true,
-      "description": "HTTPS port the Operator listens on"
+      "description": "Gateway HTTPS port the Operator dials"
     },
     "interfaces": {
       "type": "array",

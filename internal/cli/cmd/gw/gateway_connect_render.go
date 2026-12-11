@@ -154,10 +154,6 @@ func connectAPIBaseURL(httpsPort int) string {
 	return network.LocalhostHTTPSURL(port)
 }
 
-func connectDiscoveryURL(httpPort int) string {
-	port := httpPort
-	if port == 0 {
-		port = constants.Ports.OperatorHttp
-	}
-	return network.LocalhostHTTPURL(port) + constants.APIPaths.WellKnownPKICABundle
+func connectDiscoveryURL(httpsPort int) string {
+	return connectAPIBaseURL(httpsPort) + constants.APIPaths.WellKnownPKICABundle
 }

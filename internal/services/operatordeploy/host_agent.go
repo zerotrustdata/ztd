@@ -381,38 +381,34 @@ func ExecuteDeployHostStart(ctx context.Context, workingDir, binary string, args
 
 // ParseGatewayPreflightArgs parses and validates gateway-preflight flags and
 // target host without opening any network connection.
-func ParseGatewayPreflightArgs(preflightArgs []string) (host string, httpPort, httpsPort int, err error) {
+func ParseGatewayPreflightArgs(preflightArgs []string) (host string, httpsPort int, err error) {
 	fs := pflag.NewFlagSet("gateway-preflight", pflag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	fs.IntVar(&httpPort, "gateway-http-port", 0, "")
 	fs.IntVar(&httpsPort, "gateway-https-port", 0, "")
 	if err := fs.Parse(preflightArgs); err != nil {
-		return "", 0, 0, err
+		return "", 0, err
 	}
 	args := fs.Args()
 	if len(args) != 1 {
-		return "", 0, 0, fmt.Errorf("gateway-preflight requires 1 argument (got %d): %w", len(args), constants.ErrMissingRequiredField)
+		return "", 0, fmt.Errorf("gateway-preflight requires 1 argument (got %d): %w", len(args), constants.ErrMissingRequiredField)
 	}
 	if !EndpointPattern.MatchString(args[0]) {
-		return "", 0, 0, fmt.Errorf("%w: gateway host %q must match %s", constants.ErrPathValidation, args[0], EndpointPattern)
-	}
-	if err := ValidateGatewayPort("gateway-http-port", httpPort); err != nil {
-		return "", 0, 0, err
+		return "", 0, fmt.Errorf("%w: gateway host %q must match %s", constants.ErrPathValidation, args[0], EndpointPattern)
 	}
 	if err := ValidateGatewayPort("gateway-https-port", httpsPort); err != nil {
-		return "", 0, 0, err
+		return "", 0, err
 	}
-	return args[0], httpPort, httpsPort, nil
+	return args[0], httpsPort, nil
 }
 
 // ExecuteDeployHostPreflight parses gateway-preflight flags and verifies the
-// Gateway bootstrap websocket and mTLS port are reachable.
+// Gateway TLS bootstrap websocket is reachable.
 func ExecuteDeployHostPreflight(ctx context.Context, preflightArgs []string) error {
-	host, httpPort, httpsPort, err := ParseGatewayPreflightArgs(preflightArgs)
+	host, httpsPort, err := ParseGatewayPreflightArgs(preflightArgs)
 	if err != nil {
 		return err
 	}
-	return RunGatewayPreflight(ctx, host, httpPort, httpsPort)
+	return RunGatewayPreflight(ctx, host, httpsPort)
 }
 
 // ExecuteDeployHostStop stops every worker under destDir or matching workingDir concurrently.

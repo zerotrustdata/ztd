@@ -19,9 +19,7 @@ package constants
 const DefaultEndpoint = "localhost"
 
 const (
-	GatewayHTTPPort  = "8080"
 	GatewayHTTPSPort = "8443"
-	GatewayHTTPBase  = "http://" + DefaultEndpoint + ":" + GatewayHTTPPort
 	GatewayHTTPSBase = "https://" + DefaultEndpoint + ":" + GatewayHTTPSPort
 )
 

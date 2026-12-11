@@ -47,7 +47,6 @@ func TestValidateRequestedPosture(t *testing.T) {
 func TestResolveGatewayLaunchConfig(t *testing.T) {
 	existing := serve.GatewayConfig{
 		Posture:          constants.PostureConsensus,
-		HTTPPort:         8080,
 		HTTPSPort:        8443,
 		LogLevel:         "debug",
 		CertIdentityMode: "full",

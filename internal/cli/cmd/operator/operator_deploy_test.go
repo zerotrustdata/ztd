@@ -234,14 +234,63 @@ func runOperatorDeployWithFactory(t *testing.T, client authcmd.APIClient, connec
 	return runOperatorDeployWithEnrollTimeout(t, client, connect, remoteFactory, constants.OperatorDeployEnrollTimeout, args...)
 }
 
+// deployLinkKeyShimClient answers POST /api/v1/auth/device-link-keys with
+// unique one-time keys so existing deploy tests can assert directly on the
+// underlying client's approval GetCalls/PostCalls without scripting link keys.
+type deployLinkKeyShimClient struct {
+	authcmd.APIClient
+	mu     sync.Mutex
+	minted []string
+}
+
+func wrapDeployTestClient(client authcmd.APIClient) *deployLinkKeyShimClient {
+	if shim, ok := client.(*deployLinkKeyShimClient); ok {
+		return shim
+	}
+	return &deployLinkKeyShimClient{APIClient: client}
+}
+
+func (s *deployLinkKeyShimClient) Post(path string, body interface{}) ([]byte, error) {
+	if path == constants.APIPaths.AuthDeviceLinkKeys {
+		req, _ := body.(models.DeviceLinkKeyCreateRequest)
+		count := req.Count
+		if count <= 0 {
+			count = 1
+		}
+		s.mu.Lock()
+		keys := make([]models.DeviceLinkKeyIssued, 0, count)
+		exp := time.Now().Add(constants.DeviceLinkKeyDefaultTTL).UTC()
+		for range count {
+			n := len(s.minted) + 1
+			key := fmt.Sprintf("ztd_dlk_mock_%04d", n)
+			s.minted = append(s.minted, key)
+			keys = append(keys, models.DeviceLinkKeyIssued{
+				KeyID:     fmt.Sprintf("keyid%011d", n),
+				LinkKey:   key,
+				ExpiresAt: exp,
+			})
+		}
+		s.mu.Unlock()
+		return json.Marshal(models.DeviceLinkKeyCreateResponse{
+			Key:        keys[0].LinkKey,
+			KeyID:      keys[0].KeyID,
+			ExpiresAt:  exp,
+			TTLSeconds: int(constants.DeviceLinkKeyDefaultTTL / time.Second),
+			Keys:       keys,
+		})
+	}
+	return s.APIClient.Post(path, body)
+}
+
 func runOperatorDeployWithEnrollTimeout(t *testing.T, client authcmd.APIClient, connect deploymentEventsConnector, remoteFactory operatordeploy.RemoteDeployClientFactory, enrollTimeout time.Duration, args ...string) (string, error) {
 	t.Helper()
 	fileSvc, cfg := cmdtest.NewCmdTestEnv(t)
 	saveTestCredentials(t, fileSvc, cfg, "user-001")
+	wrapped := wrapDeployTestClient(client)
 
 	cmd := operatorDeployCmdWithConfig(
 		func(string) (*config.Config, error) { return cfg, nil },
-		func(fs.RuntimeFileService, *config.Config) (authcmd.APIClient, error) { return client, nil },
+		func(fs.RuntimeFileService, *config.Config) (authcmd.APIClient, error) { return wrapped, nil },
 		cmdtest.FileSvcFactoryFor(fileSvc),
 		connect,
 		enrollTimeout,
@@ -284,7 +333,6 @@ func TestOperatorDeployRejectsInvalidFlagCombinations(t *testing.T) {
 		args []string
 	}{
 		{"approve requires background", []string{"--hosts", "h", "--approve"}},
-		{"approve requires the gateway trust bundle", []string{"--hosts", "h", "--background", "--endpoint", "localhost", "--operator-endpoint", "192.168.1.50", "--approve"}},
 		{"count must be positive", []string{"--hosts", "h", "--count", "0"}},
 		{"background requires endpoint", []string{"--hosts", "h", "--background"}},
 		{"hosts are required", []string{"--count", "2"}},
@@ -539,7 +587,7 @@ func TestOperatorDeploySeparatesOwnerAndWorkerEndpoints(t *testing.T) {
 		func(string) (*config.Config, error) { return cfg, nil },
 		func(_ fs.RuntimeFileService, got *config.Config) (authcmd.APIClient, error) {
 			ownerURL = got.OperatorPublicURL()
-			return &cmdtest.MockAPIClient{}, nil
+			return wrapDeployTestClient(&cmdtest.MockAPIClient{}), nil
 		},
 		cmdtest.FileSvcFactoryFor(fileSvc),
 		scriptedConnector(true, constants.OperatorStatusActive),
@@ -568,10 +616,11 @@ func TestOperatorDeployForwardsGatewayPortsToTheWorker(t *testing.T) {
 	root := deployTestRoot(t)
 	fileSvc, cfg := cmdtest.NewCmdTestEnv(t)
 	saveTestCredentials(t, fileSvc, cfg, "user-001")
+	shim := wrapDeployTestClient(&cmdtest.MockAPIClient{})
 	cmd := operatorDeployCmdWithConfig(
 		func(string) (*config.Config, error) { return cfg, nil },
 		func(fs.RuntimeFileService, *config.Config) (authcmd.APIClient, error) {
-			return &cmdtest.MockAPIClient{}, nil
+			return shim, nil
 		},
 		cmdtest.FileSvcFactoryFor(fileSvc),
 		scriptedConnector(true, constants.OperatorStatusActive),
@@ -579,7 +628,7 @@ func TestOperatorDeployForwardsGatewayPortsToTheWorker(t *testing.T) {
 		defaultTestRemoteFactory(t),
 	)
 	cmd.Flags().StringP("endpoint", "e", "", "")
-	cmd.SetArgs([]string{"--hosts", "host", "--dest-dir", root, "--background", "--endpoint", "gateway", "--operator-endpoint", "192.168.1.50", "--gateway-http-port", "9080", "--gateway-https-port", "9443"})
+	cmd.SetArgs([]string{"--hosts", "host", "--dest-dir", root, "--background", "--endpoint", "gateway", "--operator-endpoint", "192.168.1.50", "--gateway-https-port", "9443"})
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 	_ = cmd.ExecuteContext(ctx)
@@ -589,8 +638,38 @@ func TestOperatorDeployForwardsGatewayPortsToTheWorker(t *testing.T) {
 		data, err = os.ReadFile(filepath.Join(root, "args.txt"))
 		return err == nil && len(data) > 0
 	}, 5*time.Second, 20*time.Millisecond)
-	assert.Contains(t, string(data), "--gateway-http-port=9080\n")
 	assert.Contains(t, string(data), "--gateway-https-port=9443\n")
+	assert.Contains(t, string(data), "--link-key=ztd_dlk_mock_0001\n")
+}
+
+func TestOperatorDeployBackgroundMintsUniqueDeviceLinkKeyPerWorkerWithoutTrustBundle(t *testing.T) {
+	remoteDir := deployTestRoot(t)
+	dirs := operatordeploy.OperatorDeployDirs(remoteDir, 2)
+
+	pending := models.PlatformEnrollmentPendingResponse{}
+	response := models.PlatformEnrollmentBatchDecisionResponse{ReceiptID: "batch-receipt"}
+	for i := range dirs {
+		id := fmt.Sprintf("req-%d", i+1)
+		pending.Requests = append(pending.Requests, models.PlatformEnrollmentPendingRequest{RequestID: id, Fingerprints: testWorkerFingerprints})
+		response.Requests = append(response.Requests, models.PlatformEnrollmentDecisionResponse{RequestID: id, State: models.PlatformEnrollmentStateApproved})
+	}
+	listBody, err := json.Marshal(pending)
+	require.NoError(t, err)
+	decisionBody, err := json.Marshal(response)
+	require.NoError(t, err)
+	rawClient := &cmdtest.MockAPIClient{GetResp: listBody, PostResp: decisionBody}
+	shim := wrapDeployTestClient(rawClient)
+
+	out, err := runOperatorDeploy(t, shim, "--hosts", "host", "--dest-dir", remoteDir,
+		"--count", "2", "--background", "--endpoint", "localhost", "--operator-endpoint", "192.168.1.50", "--approve")
+	require.NoError(t, err, out)
+	require.Equal(t, []string{"ztd_dlk_mock_0001", "ztd_dlk_mock_0002"}, shim.minted)
+	for i, dir := range dirs {
+		data, readErr := os.ReadFile(filepath.Join(dir, "args.txt"))
+		require.NoError(t, readErr)
+		assert.Contains(t, string(data), "--link-key="+shim.minted[i]+"\n")
+		assert.NotContains(t, string(data), "--trust-bundle")
+	}
 }
 
 func TestOperatorDeployApprovalClientDialsTheWorkerGatewayPorts(t *testing.T) {
@@ -599,13 +678,12 @@ func TestOperatorDeployApprovalClientDialsTheWorkerGatewayPorts(t *testing.T) {
 	tests := []struct {
 		name      string
 		args      []string
-		wantHTTP  string
 		wantHTTPS string
 	}{
-		{"defaults untouched", []string{"--endpoint", "localhost"}, "http://localhost:8080", "https://localhost:8443"},
-		{"endpoint host with ports", []string{"--endpoint", "localhost", "--gateway-http-port", "18080", "--gateway-https-port", "18443"}, "http://localhost:18080", "https://localhost:18443"},
-		{"endpoint port replaced", []string{"--endpoint", "gw.example:9080", "--gateway-https-port", "9443"}, "http://gw.example:9080", "https://gw.example:9443"},
-		{"no owner endpoint", []string{"--gateway-https-port", "9443"}, "http://localhost:8080", "https://localhost:9443"},
+		{"defaults untouched", []string{"--endpoint", "localhost"}, "https://localhost:8443"},
+		{"endpoint host with https port", []string{"--endpoint", "localhost", "--gateway-https-port", "18443"}, "https://localhost:18443"},
+		{"endpoint port replaced", []string{"--endpoint", "gw.example:9080", "--gateway-https-port", "9443"}, "https://gw.example:9443"},
+		{"no owner endpoint", []string{"--gateway-https-port", "9443"}, "https://localhost:9443"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -617,7 +695,6 @@ func TestOperatorDeployApprovalClientDialsTheWorkerGatewayPorts(t *testing.T) {
 				config.SetEndpointOverride(endpoint) // as the root PersistentPreRunE does without -p
 			}
 			useDeployGatewayPorts(cmd)
-			assert.Equal(t, tt.wantHTTP, cfg.OperatorDiscoveryURL())
 			assert.Equal(t, tt.wantHTTPS, cfg.OperatorHTTPURL())
 		})
 	}
@@ -643,11 +720,9 @@ func TestOperatorDeployStopsBeforeStartingWorkersWhenTheGatewayIsUnreachable(t *
 }
 
 func TestOperatorDeployRejectsGatewayPortsOutOfRange(t *testing.T) {
-	for _, flag := range []string{"--gateway-http-port", "--gateway-https-port"} {
-		for _, port := range []string{"-1", "65536"} {
-			_, err := runOperatorDeploy(t, &cmdtest.MockAPIClient{}, "--hosts", "host", "--background", "--endpoint", "gateway", "--operator-endpoint", "192.168.1.50", flag, port)
-			require.ErrorIs(t, err, constants.ErrOperatorGatewayPortInvalid, flag+" "+port)
-		}
+	for _, port := range []string{"-1", "65536"} {
+		_, err := runOperatorDeploy(t, &cmdtest.MockAPIClient{}, "--hosts", "host", "--background", "--endpoint", "gateway", "--operator-endpoint", "192.168.1.50", "--gateway-https-port", port)
+		require.ErrorIs(t, err, constants.ErrOperatorGatewayPortInvalid, "--gateway-https-port "+port)
 	}
 }
 

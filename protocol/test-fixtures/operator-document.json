@@ -37,7 +37,6 @@
   "operator_session_id": "session-golden-1",
   "operator_type": "remote",
   "organization_id": "org-golden-1",
-  "port": 8080,
   "runtime_config": {
     "account": "user@example.com",
     "capabilities": [
@@ -49,7 +48,6 @@
     "cloud_mode": false,
     "cloud_provider": "aws",
     "heartbeat_interval_ms": 30000,
-    "http_port": 8080,
     "inference_allow_hosted_decision": false,
     "inference_decision_backend": "",
     "inference_decision_models": [],

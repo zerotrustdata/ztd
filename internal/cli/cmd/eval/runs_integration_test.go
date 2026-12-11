@@ -667,7 +667,6 @@ func TestRunsResume_GatewayOutageReleasesLeaseWithoutExecuting(t *testing.T) {
 	env, run := newGatewayRunEnvWithPosture(t, constants.PostureDoctrine)
 	env.prepareRun(t)
 	gatewayEvalAppClient(t, env, run)
-	config.SetHTTPEndpointOverride("http://127.0.0.1:1")
 	config.SetHTTPSEndpointOverride("https://127.0.0.1:1")
 
 	_, err := env.run(t, "runs", "resume", "run-a-1", "--no-auto-bind")
@@ -907,7 +906,6 @@ func TestRunsPublish_IgnoresPersistedPassingReportThatDoesNotApplyToUnsettledRun
 func TestRunsPublish_RejectsWhenGatewayUnhealthy(t *testing.T) {
 	env := newPublicationRunEnv(t)
 	env.prepareRun(t)
-	config.SetHTTPEndpointOverride("http://127.0.0.1:1")
 	config.SetHTTPSEndpointOverride("https://127.0.0.1:1")
 
 	_, err := env.run(t, "runs", "publish", "run-a-1")

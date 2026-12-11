@@ -114,8 +114,8 @@ func TestNewInferenceConfig_ManagedLlamaCppDecisionTable(t *testing.T) {
 		"server bin without managed or inference":  {nil, config.LoadOptions{InferenceLlamaCppServerBin: bin}, constants.ErrInferenceLlamaCppManagedFlagRequired},
 		"port below range":                         {inferenceCapability, withManaged(func(o *config.LoadOptions) { o.InferenceLlamaCppPort = -1 }), constants.ErrInferenceLlamaCppPortInvalid},
 		"port above range":                         {inferenceCapability, withManaged(func(o *config.LoadOptions) { o.InferenceLlamaCppPort = 65536 }), constants.ErrInferenceLlamaCppPortInvalid},
-		"port on the default Gateway HTTP port": {inferenceCapability, withManaged(func(o *config.LoadOptions) {
-			o.InferenceLlamaCppPort = constants.Ports.OperatorHttp
+		"port on the default Gateway HTTPS port": {inferenceCapability, withManaged(func(o *config.LoadOptions) {
+			o.InferenceLlamaCppPort = constants.Ports.OperatorHttps
 		}), constants.ErrInferenceLlamaCppPortInvalid},
 		"port on the configured Gateway HTTPS port": {inferenceCapability, withManaged(func(o *config.LoadOptions) {
 			o.HTTPSPort = 9443

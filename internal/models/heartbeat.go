@@ -36,7 +36,6 @@ type HeartbeatNetworkInterface struct {
 }
 
 type HeartbeatNetworkInfo struct {
-	HTTPPort           int                         `json:"http_port"`
 	HTTPSPort          int                         `json:"https_port"`
 	Interfaces         []string                    `json:"interfaces"`
 	ConnectivityStatus []HeartbeatNetworkInterface `json:"connectivity_status"`

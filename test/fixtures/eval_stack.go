@@ -139,9 +139,11 @@ func NewEvalStack(t *testing.T, opts EvalStackOptions) *EvalStack {
 					}
 					deployLaunched = true
 					deploymentID := operatordeploy.OperatorArgValue(args, "--deployment-id")
+					deviceLinkKey := operatordeploy.OperatorArgValue(args, "--"+constants.Flag.LinkKey)
 					witness.LaunchOperator(t, deployHost, OperatorProcessOptions{
-						DeploymentID: deploymentID,
-						Capabilities: constants.OperatorCapabilities{constants.OperatorCapabilityData},
+						DeploymentID:  deploymentID,
+						DeviceLinkKey: deviceLinkKey,
+						Capabilities:  constants.OperatorCapabilities{constants.OperatorCapabilityData},
 					})
 					return os.Getpid(), nil
 				},

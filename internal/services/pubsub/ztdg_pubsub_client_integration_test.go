@@ -74,7 +74,7 @@ func TestPublish(t *testing.T) {
 	tlsCfg := newTestCertsTLSConfig(t)
 
 	t.Run("fails when client is closed", func(t *testing.T) {
-		client, err := NewOperatorPubSubClient(fmt.Sprintf("wss://localhost:%d", constants.Ports.OperatorHttp), "", logger, tlsCfg)
+		client, err := NewOperatorPubSubClient(fmt.Sprintf("wss://localhost:%d", constants.Ports.OperatorHttps), "", logger, tlsCfg)
 		require.NoError(t, err)
 		client.Close()
 
@@ -134,7 +134,7 @@ func TestClose(t *testing.T) {
 	tlsCfg := newTestCertsTLSConfig(t)
 
 	t.Run("closes nil pubWs gracefully", func(t *testing.T) {
-		client, err := NewOperatorPubSubClient(fmt.Sprintf("wss://localhost:%d", constants.Ports.OperatorHttp), "", logger, tlsCfg)
+		client, err := NewOperatorPubSubClient(fmt.Sprintf("wss://localhost:%d", constants.Ports.OperatorHttps), "", logger, tlsCfg)
 		require.NoError(t, err)
 		assert.NotPanics(t, func() {
 			client.Close()

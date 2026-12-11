@@ -4341,7 +4341,6 @@ type OperatorRuntimeConfig struct {
 	CloudMode     bool                   `protobuf:"varint,1,opt,name=cloud_mode,json=cloudMode,proto3" json:"cloud_mode,omitempty"`
 	CloudProvider string                 `protobuf:"bytes,2,opt,name=cloud_provider,json=cloudProvider,proto3" json:"cloud_provider,omitempty"`
 	LogLevel      string                 `protobuf:"bytes,5,opt,name=log_level,json=logLevel,proto3" json:"log_level,omitempty"`
-	HttpPort      int32                  `protobuf:"varint,6,opt,name=http_port,json=httpPort,proto3" json:"http_port,omitempty"`
 	// Enabled capabilities (data, inference, provenance, observer). Deployment
 	// shape is OperatorDocument.operator_type, never a capability.
 	Capabilities []string `protobuf:"bytes,7,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
@@ -4440,13 +4439,6 @@ func (x *OperatorRuntimeConfig) GetLogLevel() string {
 		return x.LogLevel
 	}
 	return ""
-}
-
-func (x *OperatorRuntimeConfig) GetHttpPort() int32 {
-	if x != nil {
-		return x.HttpPort
-	}
-	return 0
 }
 
 func (x *OperatorRuntimeConfig) GetCapabilities() []string {
@@ -4701,7 +4693,6 @@ type OperatorDocument struct {
 	OperatorCapabilities    []string               `protobuf:"bytes,24,rep,name=operator_capabilities,json=operatorCapabilities,proto3" json:"operator_capabilities,omitempty"`
 	LocalDir                string                 `protobuf:"bytes,25,opt,name=local_dir,json=localDir,proto3" json:"local_dir,omitempty"`
 	Account                 string                 `protobuf:"bytes,26,opt,name=account,proto3" json:"account,omitempty"`
-	Port                    int32                  `protobuf:"varint,27,opt,name=port,proto3" json:"port,omitempty"`
 	StopReason              string                 `protobuf:"bytes,28,opt,name=stop_reason,json=stopReason,proto3" json:"stop_reason,omitempty"`
 	LatestHeartbeatSnapshot *HeartbeatResult       `protobuf:"bytes,29,opt,name=latest_heartbeat_snapshot,json=latestHeartbeatSnapshot,proto3" json:"latest_heartbeat_snapshot,omitempty"`
 	CurrentHostname         string                 `protobuf:"bytes,30,opt,name=current_hostname,json=currentHostname,proto3" json:"current_hostname,omitempty"`
@@ -4921,13 +4912,6 @@ func (x *OperatorDocument) GetAccount() string {
 		return x.Account
 	}
 	return ""
-}
-
-func (x *OperatorDocument) GetPort() int32 {
-	if x != nil {
-		return x.Port
-	}
-	return 0
 }
 
 func (x *OperatorDocument) GetStopReason() string {
@@ -15689,13 +15673,12 @@ const file_ztd_operator_v1_operator_proto_rawDesc = "" +
 	"\asuccess\x18\x01 \x01(\bR\asuccess\x12\x1f\n" +
 	"\voperator_id\x18\x02 \x01(\tR\n" +
 	"operatorId\x12\x14\n" +
-	"\x05error\x18\x03 \x01(\tR\x05error\"\xbb\v\n" +
+	"\x05error\x18\x03 \x01(\tR\x05error\"\xaf\v\n" +
 	"\x15OperatorRuntimeConfig\x12\x1d\n" +
 	"\n" +
 	"cloud_mode\x18\x01 \x01(\bR\tcloudMode\x12%\n" +
 	"\x0ecloud_provider\x18\x02 \x01(\tR\rcloudProvider\x12\x1b\n" +
-	"\tlog_level\x18\x05 \x01(\tR\blogLevel\x12\x1b\n" +
-	"\thttp_port\x18\x06 \x01(\x05R\bhttpPort\x12\"\n" +
+	"\tlog_level\x18\x05 \x01(\tR\blogLevel\x12\"\n" +
 	"\fcapabilities\x18\a \x03(\tR\fcapabilities\x12\x1b\n" +
 	"\tlocal_dir\x18\b \x01(\tR\blocalDir\x12\x18\n" +
 	"\aaccount\x18\t \x01(\tR\aaccount\x12:\n" +
@@ -15715,8 +15698,8 @@ const file_ztd_operator_v1_operator_proto_rawDesc = "" +
 	"(provenance_operator_model_storage_format\x18\x1a \x01(\tR$provenanceOperatorModelStorageFormat\x12<\n" +
 	"\x1ainference_hosted_providers\x18\x1b \x03(\tR\x18inferenceHostedProviders\x12<\n" +
 	"\x1ainference_llamacpp_managed\x18\x1c \x01(\bR\x18inferenceLlamacppManaged\x12[\n" +
-	"\x19inference_llamacpp_tuning\x18\x1d \x01(\v2\x1f.ztd.operator.v1.LlamaCppTuningR\x17inferenceLlamacppTuningJ\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\n" +
-	"\x10\vJ\x04\b\f\x10\rJ\x04\b\r\x10\x0eR\x15local_storage_enabledR\x11inference_enabledR\"provider_boundary_observer_enabledR\x1bprovenance_operator_enabledR\x06no_git\"\x9d\x01\n" +
+	"\x19inference_llamacpp_tuning\x18\x1d \x01(\v2\x1f.ztd.operator.v1.LlamaCppTuningR\x17inferenceLlamacppTuningJ\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\x06\x10\aJ\x04\b\n" +
+	"\x10\vJ\x04\b\f\x10\rJ\x04\b\r\x10\x0eR\x15local_storage_enabledR\x11inference_enabledR\thttp_portR\"provider_boundary_observer_enabledR\x1bprovenance_operator_enabledR\x06no_git\"\x9d\x01\n" +
 	"\x0eLlamaCppTuning\x12\x19\n" +
 	"\bctx_size\x18\x01 \x01(\x05R\actxSize\x12\x1d\n" +
 	"\n" +
@@ -15724,7 +15707,7 @@ const file_ztd_operator_v1_operator_proto_rawDesc = "" +
 	"\bparallel\x18\x03 \x01(\x05R\bparallel\x12\x16\n" +
 	"\x06device\x18\x04 \x01(\tR\x06device\x12\x1d\n" +
 	"\n" +
-	"models_max\x18\x05 \x01(\x05R\tmodelsMax\"\xfd\f\n" +
+	"models_max\x18\x05 \x01(\x05R\tmodelsMax\"\xf5\f\n" +
 	"\x10OperatorDocument\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x17\n" +
 	"\auser_id\x18\x02 \x01(\tR\x06userId\x12'\n" +
@@ -15754,8 +15737,7 @@ const file_ztd_operator_v1_operator_proto_rawDesc = "" +
 	"\x11last_heartbeat_at\x18\x17 \x01(\v2\x1a.google.protobuf.TimestampR\x0flastHeartbeatAt\x123\n" +
 	"\x15operator_capabilities\x18\x18 \x03(\tR\x14operatorCapabilities\x12\x1b\n" +
 	"\tlocal_dir\x18\x19 \x01(\tR\blocalDir\x12\x18\n" +
-	"\aaccount\x18\x1a \x01(\tR\aaccount\x12\x12\n" +
-	"\x04port\x18\x1b \x01(\x05R\x04port\x12\x1f\n" +
+	"\aaccount\x18\x1a \x01(\tR\aaccount\x12\x1f\n" +
 	"\vstop_reason\x18\x1c \x01(\tR\n" +
 	"stopReason\x12\\\n" +
 	"\x19latest_heartbeat_snapshot\x18\x1d \x01(\v2 .ztd.operator.v1.HeartbeatResultR\x17latestHeartbeatSnapshot\x12)\n" +
@@ -15768,7 +15750,7 @@ const file_ztd_operator_v1_operator_proto_rawDesc = "" +
 	"\x13actuator_public_key\x18$ \x01(\tR\x11actuatorPublicKey\x12&\n" +
 	"\x0factuator_key_id\x18% \x01(\tR\ractuatorKeyId\x12,\n" +
 	"\x12auditor_public_key\x18& \x01(\tR\x10auditorPublicKey\x12$\n" +
-	"\x0eauditor_key_id\x18' \x01(\tR\fauditorKeyIdJ\x04\b\x0f\x10\x10J\x04\b\x11\x10\x12J\x04\b\x12\x10\x13R\rcloud_subtypeR\x12created_at_unix_msR\x12updated_at_unix_ms\"+\n" +
+	"\x0eauditor_key_id\x18' \x01(\tR\fauditorKeyIdJ\x04\b\x0f\x10\x10J\x04\b\x11\x10\x12J\x04\b\x12\x10\x13J\x04\b\x1b\x10\x1cR\rcloud_subtypeR\x12created_at_unix_msR\x12updated_at_unix_msR\x04port\"+\n" +
 	"\x11ShutdownRequested\x12\x16\n" +
 	"\x06reason\x18\x01 \x01(\tR\x06reason\"~\n" +
 	"\x13EvalAnswerRequested\x12\x1b\n" +

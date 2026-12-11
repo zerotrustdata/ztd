@@ -553,6 +553,7 @@ type StageOptions struct {
 	Endpoint         string
 	Background       bool
 	StartArgs        []string
+	MintLinkKey      func(ctx context.Context) (string, error)
 	Preflight        []string
 	PreflightFunc    func(ctx context.Context, args []string) error
 	ReadFingerprints bool
@@ -731,6 +732,15 @@ func DeployOperator(ctx context.Context, out io.Writer, s HostTransport, sourceB
 	if opts.Events != nil {
 		// Watch before starting: the stream delivers only live events.
 		op.Watch = opts.Events.Watch(s.LaunchID)
+	}
+	if opts.MintLinkKey != nil {
+		linkKey, mintErr := opts.MintLinkKey(ctx)
+		if mintErr != nil {
+			return DeployedOperator{}, fmt.Errorf("mint device link key for %s:%s: %w", s.Host, absDir, mintErr)
+		}
+		if linkKey != "" {
+			startArgs = append(startArgs, "--"+constants.Flag.LinkKey+"="+linkKey)
+		}
 	}
 	if err := s.StartOperator(ctx, absDir, opts.Endpoint, startArgs...); err != nil {
 		return DeployedOperator{}, err

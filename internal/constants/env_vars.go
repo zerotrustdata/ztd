@@ -24,7 +24,6 @@ var EnvVar = struct {
 	E2EFleetRounds        EnvVarKey
 	E2EFleetReport        EnvVarKey
 	E2EFleetRestartReport EnvVarKey
-	E2EGatewayHTTPPort    EnvVarKey
 	E2EGatewayHTTPSPort   EnvVarKey
 	Shell                 EnvVarKey
 	Lang                  EnvVarKey
@@ -70,7 +69,6 @@ var EnvVar = struct {
 	E2EFleetRounds:        EnvVarKey("ZTD_E2E_FLEET_ROUNDS"),
 	E2EFleetReport:        EnvVarKey("ZTD_E2E_FLEET_REPORT"),
 	E2EFleetRestartReport: EnvVarKey("ZTD_E2E_FLEET_RESTART_REPORT"),
-	E2EGatewayHTTPPort:    EnvVarKey("ZTD_E2E_GATEWAY_HTTP_PORT"),
 	E2EGatewayHTTPSPort:   EnvVarKey("ZTD_E2E_GATEWAY_HTTPS_PORT"),
 	Shell:                 EnvVarKey("SHELL"),
 	Lang:                  EnvVarKey("LANG"),

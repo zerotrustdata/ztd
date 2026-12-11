@@ -17,25 +17,22 @@ func TestOperatorURLs_IPv6Overrides(t *testing.T) {
 	tests := []struct {
 		name      string
 		override  string
-		wantHTTP  string
 		wantHTTPS string
 	}{
-		{"bare ipv6 gets brackets and default port", "fd00::1", "http://[fd00::1]:8080", "https://[fd00::1]:8443"},
-		{"bracketed ipv6 gets default port", "[fd00::1]", "http://[fd00::1]:8080", "https://[fd00::1]:8443"},
-		{"bracketed ipv6 keeps explicit port", "[fd00::1]:9000", "http://[fd00::1]:9000", "https://[fd00::1]:9000"},
-		{"hostname gets default port", "gateway.local", "http://gateway.local:8080", "https://gateway.local:8443"},
+		{"bare ipv6 gets brackets and default port", "fd00::1", "https://[fd00::1]:8443"},
+		{"bracketed ipv6 gets default port", "[fd00::1]", "https://[fd00::1]:8443"},
+		{"bracketed ipv6 keeps explicit port", "[fd00::1]:9000", "https://[fd00::1]:9000"},
+		{"hostname gets default port", "gateway.local", "https://gateway.local:8443"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			SetHTTPEndpointOverride(tt.override)
 			SetHTTPSEndpointOverride(tt.override)
 			t.Cleanup(func() {
-				SetHTTPEndpointOverride("")
 				SetHTTPSEndpointOverride("")
 			})
 			cfg := &Config{}
-			assert.Equal(t, tt.wantHTTP, cfg.OperatorDiscoveryURL())
 			assert.Equal(t, tt.wantHTTPS, cfg.OperatorHTTPURL())
+			assert.Equal(t, tt.wantHTTPS, cfg.OperatorPublicURL())
 		})
 	}
 }

@@ -112,4 +112,12 @@ func TestPlatformEnrollmentRouteAuth_NewRoutesClassified(t *testing.T) {
 		"platform enrollment revoke is RouteAuthDual (owner: web session or mTLS)")
 	assert.Equal(t, RouteAuthDual, registry.AuthMode(constants.APIPaths.AuthPlatformEnrollmentReceipts),
 		"platform enrollment receipts is RouteAuthDual (owner: web session or mTLS)")
+	assert.Equal(t, RouteAuthDual, registry.AuthMode(constants.APIPaths.AuthDeviceLinkKeys),
+		"device link key minting is RouteAuthDual (owner: web session or mTLS)")
+	assert.Equal(t, RouteAuthMTLS, registry.AuthMode(constants.APIPaths.OperatorsDeployLinkKeys),
+		"operator deploy link key minting is RouteAuthMTLS")
+	assert.Equal(t, RouteAuthMTLS, registry.AuthMode("/ztd-deploy.sh"),
+		"removed Linux deploy script fails closed to RouteAuthMTLS")
+	assert.Equal(t, RouteAuthMTLS, registry.AuthMode("/ztd-deploy.ps1"),
+		"removed Windows deploy script fails closed to RouteAuthMTLS")
 }

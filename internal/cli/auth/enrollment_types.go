@@ -274,6 +274,12 @@ type EnrollmentOptions struct {
 	// bundle against it before committing.
 	CAFingerprint string
 
+	// DeviceLinkKey, when non-empty, pins the Gateway Root CA SHA-256
+	// fingerprint during TLS 1.3 handshake verification and authorizes
+	// pre-mTLS CLI recovery request creation on a remote host that does not
+	// already possess the Gateway CA bundle.
+	DeviceLinkKey string
+
 	// PasskeyTimeout, when zero, uses the registrar's default. Allows
 	// callers (e.g., demos) to shorten or extend the browser ceremony
 	// wait.

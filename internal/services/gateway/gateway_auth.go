@@ -79,10 +79,6 @@ func NewRouteAuthRegistry(jwksEnabled bool) *RouteAuthRegistry {
 	r.addPrefix(constants.APIPaths.WellKnownPKIPrefix, RouteAuthNone)
 	r.addPrefix(constants.APIPaths.WellKnownBinPrefix, RouteAuthNone)
 
-	// Deploy script endpoints (public for initial deployment)
-	r.addExact(constants.APIPaths.DeployScriptLinux, RouteAuthNone)
-	r.addExact(constants.APIPaths.DeployScriptWindows, RouteAuthNone)
-
 	// Protocol entry points (CSR enrollment, bootstrap)
 	// PKICSRSign signs privileged platform leaf types (operator, CLI, app,
 	// gateway-peer); it requires a validated mTLS identity (operator/CLI
@@ -178,6 +174,7 @@ func NewRouteAuthRegistry(jwksEnabled bool) *RouteAuthRegistry {
 	// mTLS-only operator sub-paths (must precede the browser-capable prefix).
 	r.addExact(constants.APIPaths.OperatorsValidate, RouteAuthMTLS)
 	r.addExact(constants.APIPaths.OperatorsTarget, RouteAuthMTLS)
+	r.addExact(constants.APIPaths.OperatorsDeployLinkKeys, RouteAuthMTLS)
 	r.addExact(constants.APIPaths.OperatorsCommands, RouteAuthMTLS)
 	r.addExact(constants.APIPaths.GovernanceDeliberations, RouteAuthMTLS)
 	r.addExact(constants.APIPaths.OperatorsIntents, RouteAuthMTLS)
@@ -222,6 +219,7 @@ func NewRouteAuthRegistry(jwksEnabled bool) *RouteAuthRegistry {
 	r.addExact(constants.APIPaths.AuthPlatformEnrollmentRevoke, RouteAuthDual)
 	r.addExact(constants.APIPaths.AuthPlatformEnrollmentReceipts, RouteAuthDual)
 	r.addExact(constants.APIPaths.AuthPlatformEnrollmentConsensus, RouteAuthDual)
+	r.addExact(constants.APIPaths.AuthDeviceLinkKeys, RouteAuthDual)
 
 	// --- RouteAuthMTLS: mTLS-protected sub-paths under WebSession prefixes ---
 	// These exact paths must be checked before the WebSession prefix matches.
@@ -368,7 +366,7 @@ func mtlsIdentityRouteAllowed(identity mtlsIdentityClass, method, path string) b
 		}
 	case mtlsIdentityOperator:
 		switch {
-		case method == http.MethodPost && (path == constants.APIPaths.OperatorsValidate || path == constants.APIPaths.OperatorsTarget):
+		case method == http.MethodPost && (path == constants.APIPaths.OperatorsValidate || path == constants.APIPaths.OperatorsTarget || path == constants.APIPaths.OperatorsDeployLinkKeys):
 			return true
 		case method == http.MethodGet && path == constants.APIPaths.PubSubStream:
 			return true

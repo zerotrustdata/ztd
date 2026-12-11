@@ -52,7 +52,7 @@ func TestLoad_Defaults(t *testing.T) {
 	assert.Equal(t, 25, cfg.MaxConcurrentTasks)
 	assert.Equal(t, 2048, cfg.MaxMemoryMB)
 	assert.Equal(t, 30*time.Second, cfg.HeartbeatInterval)
-	assert.Equal(t, constants.Ports.OperatorHttp, cfg.HTTPPort)
+	assert.Equal(t, constants.Ports.OperatorHttps, cfg.HTTPSPort)
 
 	// WorkDir defaults to the project root when --working-dir is not supplied
 	assert.Equal(t, wantWorkDir, cfg.WorkDir)
@@ -80,13 +80,13 @@ func TestLoad_FieldPassthrough(t *testing.T) {
 	assert.Equal(t, constants.DefaultEndpoint, cfg.Endpoint)
 }
 
-func TestLoad_HTTPPortOverride(t *testing.T) {
+func TestLoad_HTTPSPortOverride(t *testing.T) {
 	cfg, err := Load(LoadOptions{
 		OperatorEndpoint: constants.DefaultEndpoint,
-		HTTPPort:         constants.Ports.OperatorHttps,
+		HTTPSPort:        9443,
 	})
 	require.NoError(t, err)
-	assert.Equal(t, constants.Ports.OperatorHttps, cfg.HTTPPort)
+	assert.Equal(t, 9443, cfg.HTTPSPort)
 }
 
 func TestLoad_TLSServerName(t *testing.T) {
@@ -170,7 +170,7 @@ func TestLoadGateway_Defaults(t *testing.T) {
 
 	assert.True(t, cfg.Gateway.Enabled)
 
-	assert.Equal(t, 0, cfg.Gateway.HTTPPort)
+	assert.Equal(t, 0, cfg.Gateway.HTTPSPort)
 	assert.Equal(t, filepath.Join(wantWorkDir, ".ztd", "data"), cfg.Gateway.DataDir)
 	assert.True(t, filepath.IsAbs(cfg.Gateway.DataDir))
 	assert.Equal(t, constants.ComponentNameZTDOGateway, cfg.ComponentName)
@@ -178,7 +178,6 @@ func TestLoadGateway_Defaults(t *testing.T) {
 
 func TestLoadGateway_ExplicitValues(t *testing.T) {
 	cfg, err := LoadGateway(GatewayOptions{
-		HTTPPort:          443,
 		HTTPSPort:         constants.Ports.OperatorHttps,
 		DataDir:           "/var/data",
 		PKIDir:            "/var/pki",
@@ -189,7 +188,6 @@ func TestLoadGateway_ExplicitValues(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	assert.Equal(t, 443, cfg.Gateway.HTTPPort)
 	assert.Equal(t, constants.Ports.OperatorHttps, cfg.Gateway.HTTPSPort)
 	assert.Equal(t, "/var/data", cfg.Gateway.DataDir)
 	assert.Equal(t, "/var/pki", cfg.Gateway.PKIDir)
@@ -262,35 +260,31 @@ func TestValidateOperatorLeafCertTTL(t *testing.T) {
 	}
 }
 
-func TestLoadGateway_RejectsPortZeroInProduction(t *testing.T) {
-
-	t.Run("reject httpPort 0", func(t *testing.T) {
-		_, err := LoadGateway(GatewayOptions{
-			HTTPPort:          0,
-			HTTPSPort:         constants.Ports.OperatorHttps,
-			AllowTestPortZero: false,
-		})
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "httpPort cannot be 0 in production")
-	})
-
-	t.Run("reject httpsPort 0", func(t *testing.T) {
-		_, err := LoadGateway(GatewayOptions{
-			HTTPPort:          constants.Ports.OperatorHttp,
+func TestLoadGateway_PortSelectionInProduction(t *testing.T) {
+	t.Run("zero httpsPort defaults to OperatorHttps in production", func(t *testing.T) {
+		cfg, err := LoadGateway(GatewayOptions{
 			HTTPSPort:         0,
 			AllowTestPortZero: false,
 		})
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "httpsPort cannot be 0 in production")
+		require.NoError(t, err)
+		assert.Equal(t, constants.Ports.OperatorHttps, cfg.Gateway.HTTPSPort)
 	})
 
-	t.Run("accept all non-zero ports in production", func(t *testing.T) {
+	t.Run("reject negative httpsPort", func(t *testing.T) {
 		_, err := LoadGateway(GatewayOptions{
-			HTTPPort:          constants.Ports.OperatorHttp,
-			HTTPSPort:         constants.Ports.OperatorHttps,
+			HTTPSPort:         -1,
+			AllowTestPortZero: false,
+		})
+		require.ErrorIs(t, err, constants.ErrConfigHTTPSPortZero)
+	})
+
+	t.Run("accept explicit non-zero port in production", func(t *testing.T) {
+		cfg, err := LoadGateway(GatewayOptions{
+			HTTPSPort:         9443,
 			AllowTestPortZero: false,
 		})
 		require.NoError(t, err)
+		assert.Equal(t, 9443, cfg.Gateway.HTTPSPort)
 	})
 }
 
@@ -346,23 +340,22 @@ func TestHeartbeatIntervalOrDefault(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// httpPortOrDefault
+// httpsPortOrDefault
 // ---------------------------------------------------------------------------
 
-func TestHTTPPortOrDefault(t *testing.T) {
+func TestHTTPSPortOrDefault(t *testing.T) {
 	tests := []struct {
 		input int
 		want  int
 	}{
-		{0, constants.Ports.OperatorHttp},
-		{-1, constants.Ports.OperatorHttp},
+		{0, constants.Ports.OperatorHttps},
+		{-1, constants.Ports.OperatorHttps},
 		{1, 1},
-		{constants.Ports.OperatorHttp, constants.Ports.OperatorHttp},
 		{constants.Ports.OperatorHttps, constants.Ports.OperatorHttps},
 	}
 
 	for _, tt := range tests {
-		assert.Equal(t, tt.want, httpPortOrDefault(tt.input), "input=%d", tt.input)
+		assert.Equal(t, tt.want, httpsPortOrDefault(tt.input), "input=%d", tt.input)
 	}
 }
 
@@ -402,10 +395,10 @@ func TestGatewayDialHost_PassesThroughOtherEndpoints(t *testing.T) {
 
 func TestBuildPubSubURL(t *testing.T) {
 	tests := []struct {
-		name     string
-		endpoint string
-		httpPort int
-		want     string
+		name      string
+		endpoint  string
+		httpsPort int
+		want      string
 	}{
 		{"hostname", "localhost", 0, "wss://localhost:8443"},
 		{"IPv4", "192.168.1.1", 0, "wss://192.168.1.1:8443"},
@@ -415,7 +408,7 @@ func TestBuildPubSubURL(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, buildPubSubURL(tt.endpoint, tt.httpPort))
+			assert.Equal(t, tt.want, buildPubSubURL(tt.endpoint, tt.httpsPort))
 		})
 	}
 }

@@ -17,8 +17,10 @@ import (
 	"log/slog"
 	"net/url"
 	"runtime"
+	"strings"
 	"time"
 
+	"github.com/zerotrustdata/ztd/internal/certs"
 	"github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/cli/platform"
 	"github.com/zerotrustdata/ztd/internal/constants"
@@ -233,7 +235,7 @@ func NewEnrollmentCoordinator(deps EnrollmentCoordinatorDeps) (*EnrollmentCoordi
 	}
 	gateway := deps.Gateway
 	if gateway == nil {
-		gateway = NewEnrollmentClient(deps.Cfg, nil)
+		gateway = NewEnrollmentClientWithTrust(deps.FileSvc, deps.Cfg, "", nil)
 	}
 	keys := deps.Keys
 	if keys == nil {
@@ -334,6 +336,23 @@ type EnrollmentResult struct {
 // ceremony. The command layer should pass cmd.Context() so user
 // cancellation (Ctrl-C) aborts every phase.
 func (c *EnrollmentCoordinator) Enroll(ctx context.Context, opts EnrollmentOptions) (*EnrollmentResult, error) {
+	if linkKey := strings.TrimSpace(opts.DeviceLinkKey); linkKey != "" {
+		parsed, err := certs.ParseDeviceLinkKey(linkKey)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", constants.ErrEnrollmentFailed, err)
+		}
+		keyFP := parsed.RootCAFingerprintHex()
+		if opts.CAFingerprint != "" && !strings.EqualFold(strings.TrimSpace(opts.CAFingerprint), keyFP) {
+			return nil, fmt.Errorf("%w: --ca-fingerprint does not match --link-key root CA fingerprint", constants.ErrValidationFailed)
+		}
+		opts.CAFingerprint = keyFP
+		if client, ok := c.gateway.(*EnrollmentClient); ok {
+			copied := *c
+			copied.gateway = client.WithDeviceLinkKey(linkKey)
+			c = &copied
+		}
+	}
+
 	local, err := c.store.Inspect(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", constants.ErrEnrollmentFailed, err)

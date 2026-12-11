@@ -18,7 +18,6 @@ import (
 	"github.com/zerotrustdata/ztd/internal/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/response"
-	"github.com/zerotrustdata/ztd/internal/services/gateway/scripts"
 	"github.com/zerotrustdata/ztd/internal/services/mcp"
 )
 
@@ -42,6 +41,7 @@ type HTTPHandlerDependencies struct {
 	CLIRefreshControllerDeps              CLIRefreshControllerDeps
 	CLISessionControllerDeps              CLISessionControllerDeps
 	EnrollmentTokenControllerDeps         EnrollmentTokenControllerDeps
+	DeviceLinkKeyControllerDeps           DeviceLinkKeyControllerDeps
 	UserControllerDeps                    UserControllerDeps
 	WebSessionControllerDeps              WebSessionControllerDeps
 	OperatorControllerDeps                OperatorControllerDeps
@@ -84,6 +84,7 @@ type HTTPHandler struct {
 	cliRefreshController              *CLIRefreshController
 	cliSessionController              *CLISessionController
 	enrollmentTokenController         *EnrollmentTokenController
+	deviceLinkKeyController           *DeviceLinkKeyController
 	userController                    *UserController
 	webSessionController              *WebSessionController
 	operatorController                *OperatorController
@@ -116,15 +117,42 @@ type HTTPHandler struct {
 }
 
 func newHTTPHandler(deps HTTPHandlerDependencies) (*HTTPHandler, error) {
-	// Initialize script templates
-	if err := scripts.Init(deps.Logger); err != nil {
-		return nil, fmt.Errorf("gateway: failed to initialize script templates: %w", err)
-	}
-
 	// Derive the responder from any controller Deps that carry it. All
 	// controllers share the same responder instance, so we can read it
 	// from any one. PKIControllerDeps is first in the struct.
 	responder := deps.PKIControllerDeps.Responder
+
+	// Initialize device link key service (shared dependency across minting and
+	// enrollment admission controllers). Reuse caller-provided instance when set.
+	deviceLinkKeySvc := deps.DeviceLinkKeyControllerDeps.DeviceLinkKeySvc
+	if deviceLinkKeySvc == nil {
+		deviceLinkKeySvc = deps.PlatformEnrollmentControllerDeps.DeviceLinkKeySvc
+	}
+	if deviceLinkKeySvc == nil && deps.BootstrapControllerDeps.DocStore != nil && deps.BootstrapControllerDeps.PKI != nil {
+		deviceLinkKeySvc = NewDeviceLinkKeyService(deps.BootstrapControllerDeps.DocStore, deps.BootstrapControllerDeps.PKI, deps.Logger)
+	}
+	deps.DeviceLinkKeyControllerDeps.DeviceLinkKeySvc = deviceLinkKeySvc
+	if deps.DeviceLinkKeyControllerDeps.Cfg == nil {
+		deps.DeviceLinkKeyControllerDeps.Cfg = deps.Cfg
+	}
+	if deps.DeviceLinkKeyControllerDeps.Logger == nil {
+		deps.DeviceLinkKeyControllerDeps.Logger = deps.Logger
+	}
+	if deps.DeviceLinkKeyControllerDeps.UserSvc == nil {
+		deps.DeviceLinkKeyControllerDeps.UserSvc = deps.BootstrapControllerDeps.UserSvc
+		if deps.DeviceLinkKeyControllerDeps.UserSvc == nil {
+			deps.DeviceLinkKeyControllerDeps.UserSvc = deps.PlatformEnrollmentControllerDeps.UserSvc
+		}
+	}
+	if deps.DeviceLinkKeyControllerDeps.Responder == nil {
+		deps.DeviceLinkKeyControllerDeps.Responder = responder
+	}
+	if deps.PlatformEnrollmentControllerDeps.DeviceLinkKeySvc == nil {
+		deps.PlatformEnrollmentControllerDeps.DeviceLinkKeySvc = deviceLinkKeySvc
+	}
+	if deps.CLIRecoveryControllerDeps.DeviceLinkKeySvc == nil {
+		deps.CLIRecoveryControllerDeps.DeviceLinkKeySvc = deviceLinkKeySvc
+	}
 
 	// Initialize enrollment token service (shared dependency, not a controller).
 	// If the caller already provided one (e.g., GatewayModeService shares the
@@ -242,6 +270,7 @@ func newHTTPHandler(deps HTTPHandlerDependencies) (*HTTPHandler, error) {
 		cliRefreshController:              newCLIRefreshController(deps.CLIRefreshControllerDeps),
 		cliSessionController:              newCLISessionController(deps.CLISessionControllerDeps),
 		enrollmentTokenController:         newEnrollmentTokenController(deps.EnrollmentTokenControllerDeps),
+		deviceLinkKeyController:           newDeviceLinkKeyController(deps.DeviceLinkKeyControllerDeps),
 		userController:                    newUserController(deps.UserControllerDeps),
 		webSessionController:              newWebSessionController(deps.WebSessionControllerDeps),
 		operatorController:                newOperatorController(deps.OperatorControllerDeps),

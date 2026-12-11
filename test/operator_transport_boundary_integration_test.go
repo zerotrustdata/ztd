@@ -412,20 +412,26 @@ func TestOperatorTransportBoundary_HTTPEnrollmentRejectsOperators(t *testing.T) 
 	}
 }
 
-// postEnrollmentRequest submits req with a fresh token to the Gateway HTTP
-// port and returns the status code.
+// postEnrollmentRequest submits req with a fresh token and JIT Device Link Key
+// to the Gateway HTTPS port and returns the status code.
 func postEnrollmentRequest(t *testing.T, ctx context.Context, f *fixtures.GatewayFixture, req models.PlatformEnrollmentCreateRequest) int {
 	t.Helper()
 	token, err := models.NewPlatformEnrollmentToken()
 	require.NoError(t, err)
 	req.TokenHash = models.PlatformEnrollmentTokenHash(token)
+	if req.DeviceLinkKey == "" {
+		issued, err := f.Service.GetDeviceLinkKeyService().Generate(ctx, "", 0, 1)
+		require.NoError(t, err)
+		req.DeviceLinkKey = issued.Key
+	}
 	body, err := json.Marshal(req)
 	require.NoError(t, err)
-	url := network.LocalhostHTTPURL(f.Service.GetHTTPPort()) + constants.APIPaths.AuthPlatformEnrollmentRequest
+	url := network.LocalhostHTTPSURL(f.Service.GetHTTPSPort()) + constants.APIPaths.AuthPlatformEnrollmentRequest
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	require.NoError(t, err)
 	httpReq.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(httpReq)
+	client := fixtures.CreateNoCertClient(t, f)
+	resp, err := client.Do(httpReq)
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, resp.Body)

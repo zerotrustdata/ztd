@@ -52,7 +52,7 @@ func TestPlatformEnrollmentStatusWait_DecisionAndCancellation(t *testing.T) {
 				<-done
 			}()
 			go func() {
-				env.httpRouter.ServeHTTP(rr, req)
+				env.httpsRouter.ServeHTTP(rr, req)
 				close(done)
 			}()
 			select {

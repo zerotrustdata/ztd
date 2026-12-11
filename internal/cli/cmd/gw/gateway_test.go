@@ -47,7 +47,6 @@ func TestResolveStartConfig(t *testing.T) {
 	t.Run("uses CLI flag values when no environment variables set", func(t *testing.T) {
 		cfg := resolveGatewayFlags(GatewayFlags{
 			Posture:          "doctrine",
-			HTTPPort:         8080,
 			HTTPSPort:        8443,
 			DataDir:          "/data",
 			PKIDir:           "/pki",
@@ -62,7 +61,6 @@ func TestResolveStartConfig(t *testing.T) {
 		})
 
 		assert.Equal(t, string(constants.PostureDoctrine), cfg.Posture)
-		assert.Equal(t, 8080, cfg.HTTPPort)
 		assert.Equal(t, 8443, cfg.HTTPSPort)
 		assert.Equal(t, "/data", cfg.DataDir)
 		assert.Equal(t, "/pki", cfg.PKIDir)
@@ -115,7 +113,6 @@ func TestReExecArgsMatchStartCmdFlags(t *testing.T) {
 			ProvenanceOperatorModelStorageFormat: "llamacpp",
 
 			Posture:                           constants.Posture("doctrine"),
-			HTTPPort:                          8080,
 			HTTPSPort:                         8443,
 			DataDir:                           "/data",
 			PKIDir:                            "/pki",
@@ -203,7 +200,7 @@ func TestReExecArgs_ManagedLlamaCppFlagsRoundTrip(t *testing.T) {
 	pm, err := platform.NewProcessManager(fileSvc)
 	require.NoError(t, err)
 
-	base := serve.GatewayConfig{Posture: constants.Posture("doctrine"), HTTPPort: 8080, HTTPSPort: 8443, LogLevel: "info", InferenceLlamaCppManaged: true, InferenceLlamaCppModelRoot: "/gguf", InferenceLlamaCppServerBin: "/opt/llama/llama-server"}
+	base := serve.GatewayConfig{Posture: constants.Posture("doctrine"), HTTPSPort: 8443, LogLevel: "info", InferenceLlamaCppManaged: true, InferenceLlamaCppModelRoot: "/gguf", InferenceLlamaCppServerBin: "/opt/llama/llama-server"}
 	args, err := pm.BuildReExecArgs(platform.OperatorStartOptions{GatewayConfig: base})
 	require.NoError(t, err)
 	joined := strings.Join(args, " ")

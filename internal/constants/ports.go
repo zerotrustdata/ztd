@@ -10,10 +10,8 @@ package constants
 // Ports defines canonical ZTD networking ports.
 // These values are generated from protocol/constants/ports.json (SSOT).
 var Ports = struct {
-	OperatorHttp  int `json:"OperatorHttp"`
 	OperatorHttps int `json:"OperatorHttps"`
 }{
-	OperatorHttp:  8080,
 	OperatorHttps: 8443,
 }
 
@@ -49,8 +47,8 @@ const (
 const LlamaCppServerExecutable = "llama-server"
 
 // GatewayReservedLoopbackPorts are ports the gateway process binds for its own
-// auxiliary listeners. HTTP/HTTPS port fallback must skip them, or a busy 8080
-// falls back to 8081 and collides with the public spectator ingest listener.
+// auxiliary listeners. HTTPS port fallback must skip them so dynamic port
+// selection never collides with a loopback auxiliary listener.
 var GatewayReservedLoopbackPorts = map[int]struct{}{
 	PublicSpectatorPrivatePort: {},
 	PublicSpectatorPublicPort:  {},

@@ -47,8 +47,8 @@ func TestGatewayModeService_Getters(t *testing.T) {
 		assert.NotNil(t, ls.GetReplayStore())
 	})
 
-	t.Run("GetHTTPPort returns 0 when not started", func(t *testing.T) {
-		assert.Equal(t, 0, ls.GetHTTPPort())
+	t.Run("GetDeviceLinkKeyService returns non-nil", func(t *testing.T) {
+		assert.NotNil(t, ls.GetDeviceLinkKeyService())
 	})
 
 	t.Run("GetHTTPSPort returns 0 when not started", func(t *testing.T) {

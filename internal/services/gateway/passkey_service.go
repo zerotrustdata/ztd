@@ -83,7 +83,6 @@ type PasskeyConfig struct {
 	RpID      string
 	RpName    string
 	RpOrigins []string
-	HTTPPort  int
 	HTTPSPort int
 }
 
@@ -226,10 +225,6 @@ func (c *realWebauthnClient) ValidateLogin(user webauthn.User, session webauthn.
 // It is extracted as a pure function so tests can verify the origins list
 // without constructing a full PasskeyService or depending on webauthn internals.
 func buildRPOrigins(cfg *PasskeyConfig) []string {
-	httpPort := cfg.HTTPPort
-	if httpPort == 0 {
-		httpPort = constants.Ports.OperatorHttp
-	}
 	httpsPort := cfg.HTTPSPort
 	if httpsPort == 0 {
 		httpsPort = constants.Ports.OperatorHttps
@@ -238,8 +233,6 @@ func buildRPOrigins(cfg *PasskeyConfig) []string {
 	var rpOrigins []string
 	if cfg.RpID == "localhost" || cfg.RpID == "127.0.0.1" {
 		rpOrigins = []string{cfg.RpID,
-			"http://localhost", fmt.Sprintf("http://localhost:%d", httpPort),
-			"http://127.0.0.1", fmt.Sprintf("http://127.0.0.1:%d", httpPort),
 			"https://localhost", fmt.Sprintf("https://localhost:%d", httpsPort),
 			"https://127.0.0.1", fmt.Sprintf("https://127.0.0.1:%d", httpsPort),
 		}

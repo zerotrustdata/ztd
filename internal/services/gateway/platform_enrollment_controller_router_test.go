@@ -62,7 +62,6 @@ type platformEnrollmentRouterEnv struct {
 	svc         *GatewayModeService
 	testEnv     *platformEnrollmentTestEnv
 	httpsRouter http.Handler
-	httpRouter  http.Handler
 	enrollSvc   *PlatformEnrollmentService
 	userSvc     *UserService
 	webSession  *WebSessionService
@@ -71,8 +70,8 @@ type platformEnrollmentRouterEnv struct {
 
 // setupPlatformEnrollmentRouterEnv constructs a full GatewayModeService with
 // the in-process OperatorPubSubService wired with PlatformEnrollmentDeps,
-// creates the first user (the owner), and pre-builds both routers. The
-// gateway is NOT started (no port binding); the routers are exercised
+// creates the first user (the owner), and pre-builds the HTTPS router. The
+// gateway is NOT started (no port binding); the router is exercised
 // directly via httptest.
 func setupPlatformEnrollmentRouterEnv(t *testing.T) *platformEnrollmentRouterEnv {
 	t.Helper()
@@ -85,7 +84,6 @@ func setupPlatformEnrollmentRouterEnv(t *testing.T) *platformEnrollmentRouterEnv
 		svc:         env.svc,
 		testEnv:     env,
 		httpsRouter: h.buildPublicRouter(),
-		httpRouter:  h.buildHTTPRouter(),
 		enrollSvc:   env.enrollSvc,
 		userSvc:     env.userSvc,
 		webSession:  env.svc.webSessionSvc,
@@ -188,117 +186,6 @@ func TestPlatformEnrollmentRouter_PublicRoutesReachableOnHTTPS(t *testing.T) {
 				"HTTPS router must not block the %s route with auth (RouteAuthNone)", tc.name)
 			assert.NotEqual(t, http.StatusForbidden, rr.Code,
 				"HTTPS router must not block the %s route with auth (RouteAuthNone)", tc.name)
-		})
-	}
-}
-
-// TestPlatformEnrollmentRouter_PublicRoutesReachableOnPlainHTTP proves
-// that request, status, and complete are registered on the plain HTTP
-// discovery router (buildHTTPRouter) and reachable without authentication.
-// An unenrolled workload has no client certificate, so the discovery
-// surface must be available over plain HTTP.
-func TestPlatformEnrollmentRouter_PublicRoutesReachableOnPlainHTTP(t *testing.T) {
-	env := setupPlatformEnrollmentRouterEnv(t)
-
-	cases := []struct {
-		name   string
-		method string
-		path   string
-		body   string
-	}{
-		{
-			name:   "request",
-			method: http.MethodPost,
-			path:   constants.APIPaths.AuthPlatformEnrollmentRequest,
-			body:   `{}`,
-		},
-		{
-			name:   "status",
-			method: http.MethodGet,
-			path:   constants.APIPaths.AuthPlatformEnrollmentStatus,
-			body:   "",
-		},
-		{
-			name:   "complete",
-			method: http.MethodPost,
-			path:   constants.APIPaths.AuthPlatformEnrollmentComplete,
-			body:   `{}`,
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			var bodyReader *bytes.Reader
-			if tc.body != "" {
-				bodyReader = bytes.NewReader([]byte(tc.body))
-			} else {
-				bodyReader = bytes.NewReader(nil)
-			}
-			req := httptest.NewRequest(tc.method, tc.path, bodyReader)
-			req.Header.Set("Content-Type", "application/json")
-			req.TLS = nil
-			rr := httptest.NewRecorder()
-
-			env.httpRouter.ServeHTTP(rr, req)
-
-			assert.NotEqual(t, http.StatusNotFound, rr.Code,
-				"plain HTTP router must register the %s route (got 404)", tc.name)
-			assert.NotEqual(t, http.StatusUnauthorized, rr.Code,
-				"plain HTTP router must not block the %s route with auth", tc.name)
-		})
-	}
-}
-
-// TestPlatformEnrollmentRouter_OwnerRoutesNotOnPlainHTTP proves that
-// pending and decision are NOT registered on the plain HTTP discovery
-// router. They require owner authentication (web session or mTLS), which is
-// only available over HTTPS. A 404 (or redirect) proves the route is not
-// registered on plain HTTP — this is the "denial of approval over plain
-// HTTP" requirement.
-func TestPlatformEnrollmentRouter_OwnerRoutesNotOnPlainHTTP(t *testing.T) {
-	env := setupPlatformEnrollmentRouterEnv(t)
-
-	cases := []struct {
-		name   string
-		method string
-		path   string
-		body   string
-	}{
-		{
-			name:   "pending",
-			method: http.MethodGet,
-			path:   constants.APIPaths.AuthPlatformEnrollmentPending,
-			body:   "",
-		},
-		{name: "batch decision", method: http.MethodPost, path: constants.APIPaths.AuthPlatformEnrollmentBatchDecision, body: `{"requests":[{"request_id":"missing"}],"decision":"approve"}`},
-		{
-			name:   "decision",
-			method: http.MethodPost,
-			path:   constants.APIPaths.AuthPlatformEnrollmentDecision,
-			body:   `{"request_id":"nonexistent","decision":"approve"}`,
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			var bodyReader *bytes.Reader
-			if tc.body != "" {
-				bodyReader = bytes.NewReader([]byte(tc.body))
-			} else {
-				bodyReader = bytes.NewReader(nil)
-			}
-			req := httptest.NewRequest(tc.method, tc.path, bodyReader)
-			req.Header.Set("Content-Type", "application/json")
-			req.TLS = nil
-			rr := httptest.NewRecorder()
-
-			env.httpRouter.ServeHTTP(rr, req)
-
-			// The plain HTTP router either returns 404 (route not registered)
-			// or redirects to HTTPS (catch-all). Either way, the handler is
-			// NOT reached, so no approval action is possible over plain HTTP.
-			assert.True(t, rr.Code == http.StatusNotFound || rr.Code == http.StatusMovedPermanently || rr.Code == http.StatusTemporaryRedirect,
-				"plain HTTP router must NOT reach the %s handler (got %d; expected 404 or redirect)", tc.name, rr.Code)
 		})
 	}
 }

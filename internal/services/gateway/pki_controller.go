@@ -15,18 +15,15 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/zerotrustdata/ztd/internal/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/response"
-	"github.com/zerotrustdata/ztd/internal/services/gateway/scripts"
 	"github.com/zerotrustdata/ztd/internal/services/ztdbinaries"
 )
 
@@ -63,13 +60,6 @@ func newPKIController(d PKIControllerDeps) *PKIController {
 		responder:    d.Responder,
 		ztdReader:    d.ZtdReader,
 	}
-}
-
-func (c *PKIController) gatewayHTTPPort() string {
-	if c.cfg != nil && c.cfg.Gateway.HTTPPort != 0 {
-		return strconv.Itoa(c.cfg.Gateway.HTTPPort)
-	}
-	return strconv.Itoa(constants.Ports.OperatorHttp)
 }
 
 func (c *PKIController) readBody(r *http.Request) ([]byte, error) {
@@ -367,110 +357,4 @@ func (c *PKIController) handleZtdBinaryDownload(w http.ResponseWriter, r *http.R
 	w.Header().Set(constants.HeaderXContentTypeOptions, constants.HeaderValueNoSniff)
 	w.Header().Set(constants.HeaderXFrameOptions, constants.HeaderValueDeny)
 	http.ServeContent(w, r, filename, info.ModTime(), file)
-}
-
-// @Summary		Deploy script Linux
-// @Description	Returns the Linux operator deployment script
-// @Tags			deploy
-// @Produce		text/plain
-// @Success		200	{string}	string
-// @Router			/ztd-deploy.sh [get]
-func (c *PKIController) handleDeployScriptLinux(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		c.responder.Error(w, http.StatusMethodNotAllowed, constants.ErrMethodNotAllowed.Error())
-		return
-	}
-
-	gatewayHost := c.extractGatewayHost(r.Host)
-	data := scripts.TemplateData{
-		GatewayHost: gatewayHost,
-		GatewayPort: c.gatewayHTTPPort(),
-	}
-
-	script, err := scripts.RenderLinuxDeployScript(data)
-	if err != nil {
-		c.logger.Error("Failed to render Linux deploy script", "error", err)
-		c.responder.Error(w, http.StatusInternalServerError, fmt.Errorf("%w: %v", constants.ErrInternal, err).Error())
-		return
-	}
-
-	w.Header().Set(constants.HeaderContentType, constants.HeaderValueShell)
-	w.Header().Set(constants.HeaderXContentTypeOptions, constants.HeaderValueNoSniff)
-	w.Header().Set(constants.HeaderXFrameOptions, constants.HeaderValueDeny)
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(script))
-}
-
-// @Summary		Deploy script Windows
-// @Description	Returns the Windows operator deployment script
-// @Tags			deploy
-// @Produce		text/plain
-// @Success		200	{string}	string
-// @Router			/ztd-deploy.ps1 [get]
-func (c *PKIController) handleDeployScriptWindows(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		c.responder.Error(w, http.StatusMethodNotAllowed, constants.ErrMethodNotAllowed.Error())
-		return
-	}
-
-	// Log what we're getting
-	c.logger.Info("Deploy script request", "r.Host", r.Host, "RemoteAddr", r.RemoteAddr)
-
-	// Try to get the host from the Host header or X-Forwarded-Host
-	gatewayHost := r.Header.Get("X-Forwarded-Host")
-	if gatewayHost == "" {
-		gatewayHost = r.Host
-	}
-
-	// Remove port if present
-	if h, _, err := net.SplitHostPort(gatewayHost); err == nil {
-		gatewayHost = h
-	}
-
-	// If we still have localhost or empty, try to use the server's own IP address
-	// but only if it's not a loopback request.
-	if gatewayHost == "" || gatewayHost == "localhost" || gatewayHost == "127.0.0.1" || gatewayHost == "::1" {
-		// If it's a loopback request, we might still want to use the actual IP if possible
-		// so other nodes can use the same script.
-		if ip, _, err := net.SplitHostPort(r.Context().Value(http.LocalAddrContextKey).(net.Addr).String()); err == nil {
-			if ip != "" && ip != "127.0.0.1" && ip != "::1" && ip != "0.0.0.0" {
-				gatewayHost = ip
-			}
-		}
-	}
-
-	// Final fallback to constants if we really can't find anything
-	if gatewayHost == "" {
-		gatewayHost = constants.DefaultEndpoint
-	}
-
-	c.logger.Info("Using gateway host for script", "gatewayHost", gatewayHost)
-
-	data := scripts.TemplateData{
-		GatewayHost: gatewayHost,
-		GatewayPort: c.gatewayHTTPPort(),
-	}
-
-	script, err := scripts.RenderWindowsDeployScript(data)
-	if err != nil {
-		c.logger.Error("Failed to render Windows deploy script", "error", err)
-		c.responder.Error(w, http.StatusInternalServerError, fmt.Errorf("%w: %v", constants.ErrInternal, err).Error())
-		return
-	}
-
-	w.Header().Set(constants.HeaderContentType, constants.HeaderValuePowerShell)
-	w.Header().Set(constants.HeaderXContentTypeOptions, constants.HeaderValueNoSniff)
-	w.Header().Set(constants.HeaderXFrameOptions, constants.HeaderValueDeny)
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(script))
-}
-
-func (c *PKIController) extractGatewayHost(host string) string {
-	if host == "" {
-		return constants.DefaultEndpoint
-	}
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		return h
-	}
-	return host
 }

@@ -21,44 +21,36 @@ func TestBuildRPOrigins_LocalhostDefaults(t *testing.T) {
 	origins := buildRPOrigins(cfg)
 
 	assert.Contains(t, origins, "localhost")
-	assert.Contains(t, origins, "http://localhost")
-	assert.Contains(t, origins, "http://localhost:8080")
-	assert.Contains(t, origins, "http://127.0.0.1")
-	assert.Contains(t, origins, "http://127.0.0.1:8080")
 	assert.Contains(t, origins, "https://localhost")
 	assert.Contains(t, origins, "https://localhost:8443")
 	assert.Contains(t, origins, "https://127.0.0.1")
 	assert.Contains(t, origins, "https://127.0.0.1:8443")
+	assert.NotContains(t, origins, "http://localhost")
+	assert.NotContains(t, origins, "http://localhost:8080")
 }
 
 func TestBuildRPOrigins_LocalhostWithCustomPorts(t *testing.T) {
 	cfg := &PasskeyConfig{
 		RpID:      "localhost",
-		HTTPPort:  8087,
 		HTTPSPort: 8450,
 	}
 
 	origins := buildRPOrigins(cfg)
 
-	assert.Contains(t, origins, "http://localhost:8087")
 	assert.Contains(t, origins, "https://localhost:8450")
-	assert.NotContains(t, origins, "http://localhost:8080")
 	assert.NotContains(t, origins, "https://localhost:8443")
 }
 
 func TestBuildRPOrigins_LocalhostWithInjectedOrigins(t *testing.T) {
 	cfg := &PasskeyConfig{
 		RpID:      "localhost",
-		HTTPPort:  8080,
 		HTTPSPort: 8443,
-		RpOrigins: []string{"http://localhost:8087", "https://localhost:8450"},
+		RpOrigins: []string{"https://localhost:8450"},
 	}
 
 	origins := buildRPOrigins(cfg)
 
-	assert.Contains(t, origins, "http://localhost:8087", "injected origin should be present")
 	assert.Contains(t, origins, "https://localhost:8450", "injected origin should be present")
-	assert.Contains(t, origins, "http://localhost:8080", "default origin should be preserved")
 	assert.Contains(t, origins, "https://localhost:8443", "default origin should be preserved")
 }
 
@@ -88,7 +80,7 @@ func TestBuildRPOrigins_EmptyRpOriginsBackCompat(t *testing.T) {
 
 	origins := buildRPOrigins(cfg)
 
-	assert.Len(t, origins, 9)
+	assert.Len(t, origins, 5)
 	assert.NotContains(t, origins, "")
 }
 
@@ -98,7 +90,7 @@ func TestBuildRPOrigins_127001Defaults(t *testing.T) {
 	origins := buildRPOrigins(cfg)
 
 	assert.Contains(t, origins, "127.0.0.1")
-	assert.Contains(t, origins, "http://localhost")
+	assert.Contains(t, origins, "https://localhost")
 	assert.Contains(t, origins, "https://127.0.0.1:8443")
 }
 
@@ -107,6 +99,5 @@ func TestBuildRPOrigins_DefaultPortsUseConstants(t *testing.T) {
 
 	origins := buildRPOrigins(cfg)
 
-	assert.Contains(t, origins, "http://localhost:"+strconv.Itoa(constants.Ports.OperatorHttp))
 	assert.Contains(t, origins, "https://localhost:"+strconv.Itoa(constants.Ports.OperatorHttps))
 }

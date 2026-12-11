@@ -44,8 +44,8 @@ type fakeScaleDeps struct {
 	verifyCalls  []string
 }
 
-// fakeScalePorts are deliberately not the default Gateway ports.
-var fakeScalePorts = scalePorts{HTTP: 18080, HTTPS: 18443}
+// fakeScalePorts is deliberately not the default Gateway HTTPS port.
+var fakeScalePorts = scalePorts{HTTPS: 18443}
 
 func (f *fakeScaleDeps) deps() scaleDeps {
 	return scaleDeps{
@@ -110,9 +110,9 @@ func TestRunScale_RunsPhasesInOrderAndTearsDown(t *testing.T) {
 	argvs := fake.argvs()
 	require.Len(t, argvs, 7)
 	assert.True(t, strings.HasPrefix(argvs[0], "gw start --listen-host 127.0.0.1 --cert-mode localhost --posture doctrine"))
-	assert.Contains(t, argvs[0], "--http-port 18080 --https-port 18443")
+	assert.Contains(t, argvs[0], "--https-port 18443")
 	assert.NotContains(t, argvs[0], "--quiet", "gw start output must be logged for diagnostics")
-	assert.Equal(t, "auth enroll user -e 127.0.0.1:18080 -p 18443 --headless", argvs[1])
+	assert.Equal(t, "auth enroll user -e 127.0.0.1 -p 18443 --headless", argvs[1])
 	assert.True(t, strings.HasPrefix(argvs[2], "operator deploy --hosts local "))
 	for _, argv := range argvs {
 		assert.NotContains(t, argv, "--master-key-file")
@@ -124,7 +124,7 @@ func TestRunScale_RunsPhasesInOrderAndTearsDown(t *testing.T) {
 			assert.Contains(t, call.Env, string(constants.EnvVar.SSHAuthSock)+"="+agentSock, "every child seals under the run's ephemeral ssh-agent")
 		}
 	}
-	assert.Contains(t, argvs[2], "-e 127.0.0.1 --gateway-http-port 18080 --gateway-https-port 18443")
+	assert.Contains(t, argvs[2], "-e 127.0.0.1 --gateway-https-port 18443")
 	assert.Contains(t, argvs[2], "--count 100 --start-index 1 ")
 	assert.Contains(t, argvs[3], "--count 50 --start-index 101 ")
 	assert.Contains(t, argvs[3], "--parallel 25")
@@ -140,7 +140,6 @@ func TestRunScale_RunsPhasesInOrderAndTearsDown(t *testing.T) {
 	assert.Contains(t, fake.calls[4].Env, string(constants.EnvVar.E2EFleetDir)+"="+layout.Fleet)
 	assert.Contains(t, fake.calls[4].Env, "HOME="+layout.Home)
 	assert.Contains(t, fake.calls[4].Env, "USERPROFILE="+layout.Home)
-	assert.Contains(t, fake.calls[4].Env, string(constants.EnvVar.E2EGatewayHTTPPort)+"=18080")
 	assert.Contains(t, fake.calls[4].Env, string(constants.EnvVar.E2EGatewayHTTPSPort)+"=18443")
 	assert.Contains(t, fake.calls[5].Env, string(constants.EnvVar.E2EFleetRestartReport)+"="+filepath.Join(layout.Out, "restart-report.json"))
 	assert.FileExists(t, filepath.Join(layout.Out, "scale-summary.json"))
@@ -205,15 +204,12 @@ func TestRunScale_FailedPortReservationStartsNothing(t *testing.T) {
 	assert.NoDirExists(t, cfg.Root, "no scratch root is created without Gateway ports")
 }
 
-func TestReserveScalePorts_ReturnsDistinctNonDefaultPorts(t *testing.T) {
+func TestReserveScalePorts_ReturnsNonReservedHTTPSPort(t *testing.T) {
 	ports, err := reserveScalePorts()
 	require.NoError(t, err)
-	assert.NotEqual(t, ports.HTTP, ports.HTTPS)
-	for _, port := range []int{ports.HTTP, ports.HTTPS} {
-		assert.Positive(t, port)
-		assert.NotContains(t, constants.GatewayReservedLoopbackPorts, port)
-		require.NoError(t, netutil.CheckTCPPortAvailable(port), "reserved ports are released before return")
-	}
+	assert.Positive(t, ports.HTTPS)
+	assert.NotContains(t, constants.GatewayReservedLoopbackPorts, ports.HTTPS)
+	require.NoError(t, netutil.CheckTCPPortAvailable(ports.HTTPS), "reserved port is released before return")
 }
 
 func TestPrepareScaleRoot_RefusesNonEmptyRootUnlessClean(t *testing.T) {
@@ -272,7 +268,7 @@ func TestVerifyScaleGatewayOwnership(t *testing.T) {
 	runDir := filepath.Join(root, "run")
 	require.NoError(t, os.MkdirAll(runDir, 0o700))
 
-	ports := scalePorts{HTTP: 18080, HTTPS: 18443}
+	ports := scalePorts{HTTPS: 18443}
 
 	// Case 1: no runtime files -> fails on missing PID
 	err := verifyScaleGatewayOwnership(runDir, ports)
@@ -292,9 +288,8 @@ func TestVerifyScaleGatewayOwnership(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "read gateway launch profile")
 
-	// Case 3: launch profile with mismatched ports
+	// Case 3: launch profile with mismatched port
 	mismatchedCfg := serve.GatewayConfig{
-		HTTPPort:  19080,
 		HTTPSPort: 19443,
 		Posture:   constants.PostureDoctrine,
 		LogLevel:  constants.LogLevelInfo,
@@ -305,9 +300,8 @@ func TestVerifyScaleGatewayOwnership(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "does not match reserved port")
 
-	// Case 4: launch profile matching reserved ports
+	// Case 4: launch profile matching reserved port
 	matchingCfg := serve.GatewayConfig{
-		HTTPPort:  ports.HTTP,
 		HTTPSPort: ports.HTTPS,
 		Posture:   constants.PostureDoctrine,
 		LogLevel:  constants.LogLevelInfo,

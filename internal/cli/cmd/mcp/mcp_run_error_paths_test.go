@@ -88,8 +88,8 @@ func TestBuildGatewayConn_ErrorPaths(t *testing.T) {
 	// command addresses: the ports the local Gateway bound, not the protocol default.
 	t.Run("default gateway URL follows the local Gateway ports", func(t *testing.T) {
 		config.SetEndpointOverride("")
-		config.SetLocalGatewayPorts(8087, 8450)
-		t.Cleanup(func() { config.SetLocalGatewayPorts(0, 0) })
+		config.SetLocalGatewayPort(8450)
+		t.Cleanup(func() { config.SetLocalGatewayPort(0) })
 
 		certPath, keyPath, caPath := generateTestCerts(t)
 		tempDir := testutil.TempDir(t)

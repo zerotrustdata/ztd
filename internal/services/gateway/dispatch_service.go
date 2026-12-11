@@ -387,6 +387,7 @@ type DispatchService struct {
 	doctrine          *governance.L1Doctrine
 	l2Deliberator     L2ConsensusDeliberator
 	signerStore       ReceiptSignerResolver
+	deviceLinkKeys    *DeviceLinkKeyService
 }
 
 // NewDispatchService creates a DispatchService wired to the gateway's in-process
@@ -414,6 +415,13 @@ func NewDispatchService(logger *slog.Logger, pubsubHandler *GatewayWebSocketHand
 		l2Deliberator:     l2Deliberator,
 		signerStore:       signerStore,
 	}
+}
+
+// SetDeviceLinkKeyService wires the Gateway's DeviceLinkKeyService so
+// in-flight background OPERATOR_DEPLOY dispatches authorize the executing
+// Operator to mint the target cohort's JIT one-time device link keys.
+func (d *DispatchService) SetDeviceLinkKeyService(svc *DeviceLinkKeyService) {
+	d.deviceLinkKeys = svc
 }
 
 // Dispatch sends a signed command to the target operator and waits for the result.
@@ -600,6 +608,15 @@ func (d *DispatchService) dispatchEnvelope(ctx context.Context, op *operatorv1.O
 	operatorID, operatorSessionID := op.GetId(), op.GetOperatorSessionId()
 	txHash := env.GetId()
 	actionType := constants.ActionType(env.GetActionType())
+
+	if actionType == constants.ActionTypeOperatorDeploy && d.deviceLinkKeys != nil {
+		if decoded, decodeErr := governance.DecodePayloadForAction(actionType, env.GetPayload()); decodeErr == nil {
+			if deployReq, ok := decoded.(*operatorv1.OperatorDeployRequested); ok {
+				release := d.deviceLinkKeys.AuthorizeOperatorDeploy(txHash, operatorID, operatorSessionID, env.GetRequestorUserId(), len(deployReq.GetHostnames()))
+				defer release()
+			}
+		}
+	}
 
 	// 6. Register an in-process handler on the operator's results channel to
 	//    correlate the result by transaction ID.

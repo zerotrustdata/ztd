@@ -46,7 +46,10 @@ func enrollAppCmdWithConfig(
 	fileSvcFactory func(string, *slog.Logger) (fs.RuntimeFileService, error),
 	enrollerFactory AppEnrollerFactory,
 ) *cobra.Command {
-	var signingKey bool
+	var (
+		signingKey bool
+		linkKey    string
+	)
 	cmd := &cobra.Command{
 		Use:   "app <name>",
 		Short: "Enroll an application workload with the running Gateway via owner-approved platform enrollment",
@@ -73,7 +76,10 @@ sealed in managed runtime storage, including interrupted attempts.`,
 				return fmt.Errorf("%w: %w", constants.ErrFileServiceInit, err)
 			}
 
-			opt := auth.AppEnrollmentOptions{GenerateSigningKey: signingKey}
+			opt := auth.AppEnrollmentOptions{
+				GenerateSigningKey: signingKey,
+				DeviceLinkKey:      strings.TrimSpace(linkKey),
+			}
 			if client, clientErr := DefaultAPIClientFactory(fileSvc, cfg); clientErr == nil {
 				opt.Approver = auth.OwnerAppEnrollmentApprover(client, "ztd auth enroll app: enrolled by the authenticated owner")
 			}
@@ -89,5 +95,6 @@ sealed in managed runtime storage, including interrupted attempts.`,
 	}
 
 	cmd.Flags().BoolVar(&signingKey, "signing-key", false, "Generate and enroll a separate sealed ML-DSA-65 L2 signing identity")
+	cmd.Flags().StringVar(&linkKey, constants.Flag.LinkKey, "", "One-time Device Link Key minted on the Gateway for remote TLS 1.3 handshake pinning without a pre-installed CA bundle")
 	return cmd
 }

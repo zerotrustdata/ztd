@@ -185,7 +185,7 @@ func (st *conformanceLoopState) startBridge(ctx context.Context, r *releaseSmoke
 	}
 	// The child holds its own descriptor once started.
 	defer func() { _ = stderr.Close() }()
-	cmd := exec.Command(r.opts.ZtdBin, "-e", fmt.Sprintf("127.0.0.1:%d", r.ports.http), "-p", strconv.Itoa(r.ports.https), "mcp", "stdio")
+	cmd := exec.Command(r.opts.ZtdBin, "-e", "127.0.0.1", "-p", strconv.Itoa(r.ports.https), "mcp", "stdio")
 	cmd.Dir = r.gwRoot
 	cmd.Env = append(cliconfig.WithoutUserEnv(os.Environ()), r.childEnv...)
 	cmd.Stderr = stderr

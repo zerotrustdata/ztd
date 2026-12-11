@@ -1,15 +1,10 @@
 {
   "description": "Canonical ZTD networking ports for the gateway.",
   "ports": {
-    "OperatorHttp": {
-      "_go_const": "Ports.OperatorHttp",
-      "value": 8080,
-      "description": "Gateway HTTP port (plaintext): health, PKI bootstrap and discovery, CLI recovery and platform enrollment discovery, and deploy script distribution; all other paths redirect to HTTPS"
-    },
     "OperatorHttps": {
       "_go_const": "Ports.OperatorHttps",
       "value": 8443,
-      "description": "Gateway HTTPS port (mTLS, for all operator traffic)"
+      "description": "Gateway HTTPS port (TLS 1.3 and mTLS for all gateway, console, bootstrap, and operator traffic)"
     }
   }
 }

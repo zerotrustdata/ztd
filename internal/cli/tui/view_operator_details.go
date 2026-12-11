@@ -132,10 +132,10 @@ func operatorDetailsLines(op *operatorv1.OperatorDocument, identity Identity) []
 			detailRow("Type", view.HeartbeatType),
 		)
 	}
-	if len(view.NetworkInfo.ConnectivityStatus) > 0 || len(view.NetworkInfo.Interfaces) > 0 || view.NetworkInfo.HTTPPort > 0 || view.NetworkInfo.HTTPSPort > 0 {
+	if len(view.NetworkInfo.ConnectivityStatus) > 0 || len(view.NetworkInfo.Interfaces) > 0 || view.NetworkInfo.HTTPSPort > 0 {
 		lines = append(lines, "", paneHeaderStyle.Render("NETWORK"))
-		if view.NetworkInfo.HTTPPort > 0 || view.NetworkInfo.HTTPSPort > 0 {
-			lines = append(lines, detailRow("Ports", fmt.Sprintf("HTTP %d, HTTPS %d", view.NetworkInfo.HTTPPort, view.NetworkInfo.HTTPSPort)))
+		if view.NetworkInfo.HTTPSPort > 0 {
+			lines = append(lines, detailRow("Ports", fmt.Sprintf("HTTPS %d", view.NetworkInfo.HTTPSPort)))
 		}
 		for _, iface := range view.NetworkInfo.ConnectivityStatus {
 			if iface.Name != "" || iface.IP != "" {

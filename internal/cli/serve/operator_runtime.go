@@ -88,16 +88,16 @@ func StartOperator(ctx context.Context, opts ServeOperatorOptions, vi VersionInf
 	logger = logger.With(logging.ComponentKey, logging.ComponentOperator)
 	clientIdentity := deps.ClientIdentity
 
-	gatewayHost, httpPort, err := resolveOperatorGateway(opts.Endpoint, opts.HTTPPort)
+	gatewayHost, httpsPort, err := resolveOperatorGateway(opts.Endpoint, opts.HTTPSPort)
 	if err != nil {
 		logger.Error("Invalid Gateway endpoint", string(constants.ConnectionStateError), err)
 		return nil, startFailure(constants.ExitConfigError, err)
 	}
-	opts.HTTPPort = httpPort
+	opts.HTTPSPort = httpsPort
 	operatorEndpoint := config.GatewayDialHost(gatewayHost)
-	probePort := httpPort
+	probePort := httpsPort
 	if probePort == 0 {
-		probePort = constants.Ports.OperatorHttp
+		probePort = constants.Ports.OperatorHttps
 	}
 	operatorEndpoint = defaultGatewayDiscovery().discoverImplicitGatewayHost(ctx, opts.Endpoint != "", operatorEndpoint, probePort, logger)
 	if opts.Endpoint != "" {
@@ -342,13 +342,14 @@ func enrollOperator(ctx context.Context, opts ServeOperatorOptions, cfg *config.
 		return nil, err
 	}
 	client, err := NewOperatorBootstrapClient(OperatorBootstrapClientConfig{
-		URL:                operatorBootstrapDialURL(cfg, endpoint, opts.HTTPPort, explicitTrust != nil),
+		URL:                operatorBootstrapDialURL(cfg, endpoint, opts.HTTPSPort),
 		InstanceID:         operatorInstanceID(hostname, operatorCapabilities(opts), workDir),
 		Hostname:           hostname,
 		RuntimeConfig:      runtimeConfig,
 		FingerprintOptions: operatorFingerprintOptions(workDir, auth.ResolveCurrentAccount()),
 		ActuatorPublicKey:  actuatorPublicKeyHex,
 		AuditorPublicKey:   auditorPublicKeyHex,
+		DeviceLinkKey:      strings.TrimSpace(opts.DeviceLinkKey),
 		TrustBundlePEM:     explicitTrust,
 		TLSServerName:      cfg.TLSServerName,
 		Deployment:         deployment,
@@ -356,6 +357,9 @@ func enrollOperator(ctx context.Context, opts ServeOperatorOptions, cfg *config.
 	})
 	if err != nil {
 		return nil, err
+	}
+	if strings.TrimSpace(opts.DeviceLinkKey) == "" {
+		return nil, constants.ErrDeviceLinkKeyRequired
 	}
 	logger.Info("Enrolling Operator over the bootstrap websocket", "endpoint", endpoint, "pinned_trust", explicitTrust != nil)
 	return client.Enroll(ctx)

@@ -290,6 +290,33 @@ func (s *PlatformEnrollmentService) CreateRequest(ctx context.Context, req model
 	return createResponse(persistedReq, approvalURLBase), nil
 }
 
+// HasResumableRequest reports whether req.TokenHash already owns an existing
+// enrollment request for the same component kind, instance ID, and CSR/key
+// fingerprints so a redialing client can resume its in-flight enrollment
+// without consuming a second one-time Device Link Key. If the token hash exists
+// with different component, instance, or key fingerprints,
+// ErrPlatformEnrollmentTokenConflict is returned.
+func (s *PlatformEnrollmentService) HasResumableRequest(ctx context.Context, req models.PlatformEnrollmentCreateRequest) (bool, error) {
+	fingerprints, err := validatePlatformEnrollmentRequest(req)
+	if err != nil {
+		return false, err
+	}
+	existing, err := s.loadByTokenHash(ctx, req.TokenHash)
+	if errors.Is(err, constants.ErrPlatformEnrollmentRequestNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if existing.ComponentKind != req.ComponentKind ||
+		!constantTimeEqual(existing.InstanceID, req.InstanceID) ||
+		!fingerprintsMatch(existing.Fingerprints, fingerprints) ||
+		!constantTimeEqual(existing.Fingerprints.AuditorKey, fingerprints.AuditorKey) {
+		return false, constants.ErrPlatformEnrollmentTokenConflict
+	}
+	return true, nil
+}
+
 // ResumeRequest returns the creation response of the request the token
 // owns, in any state. A requester that lost its connection after the request
 // left the live states (so creation reports a token conflict) resumes it here

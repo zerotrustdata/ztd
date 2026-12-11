@@ -426,7 +426,6 @@ func (v *securityValidator) checkPorts() {
 		port int
 		name string
 	}{
-		{constants.Ports.OperatorHttp, "HTTP"},
 		{constants.Ports.OperatorHttps, "HTTPS/mTLS"},
 	}
 

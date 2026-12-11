@@ -20,7 +20,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 )
 
-func TestResolveGatewayPorts(t *testing.T) {
+func TestResolveGatewayPort(t *testing.T) {
 	// Try to bind to a port to make it unavailable
 	ln, err := net.Listen("tcp", net.JoinHostPort(constants.LocalhostIP, "0"))
 	require.NoError(t, err)
@@ -30,27 +30,21 @@ func TestResolveGatewayPorts(t *testing.T) {
 	takenPort, _ := strconv.Atoi(portStr)
 
 	t.Run("resolves when port is taken", func(t *testing.T) {
-		h, s := ResolveGatewayPorts(takenPort, takenPort+1)
-		assert.NotEqual(t, takenPort, h)
-		assert.Greater(t, h, takenPort)
-		assert.Equal(t, s, h+1)
+		s := ResolveGatewayPort(takenPort)
+		assert.NotEqual(t, takenPort, s)
+		assert.Greater(t, s, takenPort)
 	})
 
-	t.Run("resolves when all are available", func(t *testing.T) {
-		// Use very high ports that are likely free
-		h, s := ResolveGatewayPorts(55000, 55001)
-		// Verify ports are sequential and >= requested values
-		assert.GreaterOrEqual(t, h, 55000)
+	t.Run("resolves when port is available", func(t *testing.T) {
+		s := ResolveGatewayPort(55001)
 		assert.GreaterOrEqual(t, s, 55001)
-		assert.Equal(t, s, h+1)
 	})
 }
 
 // TestLoadGateway_NeverProbesPorts verifies that loading configuration keeps a
 // taken port as configured. Free-port resolution belongs to Gateway start
-// (ResolveGatewayPorts), so config loading opens no socket.
+// (ResolveGatewayPort), so config loading opens no socket.
 func TestLoadGateway_NeverProbesPorts(t *testing.T) {
-	// Try to find a port to block
 	basePort := 56000
 	var ln net.Listener
 	var err error
@@ -67,25 +61,18 @@ func TestLoadGateway_NeverProbesPorts(t *testing.T) {
 	}
 	defer ln.Close()
 
-	// Now try to load gateway with that base port
 	cfg, err := LoadGateway(GatewayOptions{
-		HTTPPort:          basePort,
-		HTTPSPort:         basePort + 10,
+		HTTPSPort:         basePort,
 		AllowTestPortZero: false,
 	})
 	require.NoError(t, err)
-	assert.Equal(t, basePort, cfg.Gateway.HTTPPort)
-	assert.Equal(t, basePort+10, cfg.Gateway.HTTPSPort)
+	assert.Equal(t, basePort, cfg.Gateway.HTTPSPort)
 }
 
 // The embedded Operator's managed llama-server router owns its default port,
-// so the Gateway's HTTP/HTTPS fallback walk never lands on it.
-func TestResolveGatewayPorts_SkipsManagedLlamaCppPort(t *testing.T) {
+// so the Gateway's HTTPS fallback walk never lands on it.
+func TestResolveGatewayPort_SkipsManagedLlamaCppPort(t *testing.T) {
 	managed := constants.InferenceLlamaCppManagedDefaultPort
-	for _, start := range [][2]int{{managed, managed + 1}, {managed - 1, managed}} {
-		h, s := ResolveGatewayPorts(start[0], start[1])
-		assert.NotEqual(t, managed, h)
-		assert.NotEqual(t, managed, s)
-		assert.Equal(t, s, h+1)
-	}
+	s := ResolveGatewayPort(managed)
+	assert.NotEqual(t, managed, s)
 }

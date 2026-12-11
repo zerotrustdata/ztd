@@ -35,14 +35,12 @@ import (
 	"github.com/zerotrustdata/ztd/protocol"
 )
 
-// WireListener names the witness listener an exchange arrived on: the plain
-// listener stands in for the Gateway HTTP port, the TLS listener for the
-// Gateway mTLS port.
+// WireListener names the witness listener an exchange arrived on. The TLS
+// listener stands in for the Gateway HTTPS/mTLS port.
 type WireListener string
 
 const (
-	WireListenerPlain WireListener = "plain"
-	WireListenerTLS   WireListener = "tls"
+	WireListenerTLS WireListener = "tls"
 )
 
 // WireExchange is one request an Operator sent toward the Gateway. Upgrade
@@ -83,11 +81,10 @@ type RefusedDial struct {
 // re-originated to the Gateway with the client certificate the Operator
 // presented, read from the Operator's in-memory ClientIdentity.
 type OperatorWireWitness struct {
-	gateway   *GatewayFixture
-	rootPool  *x509.CertPool
-	plainAddr string
-	tlsAddr   string
-	servers   []*http.Server
+	gateway  *GatewayFixture
+	rootPool *x509.CertPool
+	tlsAddr  string
+	servers  []*http.Server
 
 	exchanges *eventLog[WireExchange]
 	refused   *eventLog[RefusedDial]
@@ -124,11 +121,8 @@ func NewOperatorWireWitness(t *testing.T, f *GatewayFixture) *OperatorWireWitnes
 		cutFired:   make(chan struct{}),
 	}
 
-	plainLn, err := net.Listen("tcp", net.JoinHostPort(constants.LocalhostIP, "0"))
-	require.NoError(t, err)
 	tlsLn, err := net.Listen("tcp", net.JoinHostPort(constants.LocalhostIP, "0"))
 	require.NoError(t, err)
-	w.plainAddr = plainLn.Addr().String()
 	w.tlsAddr = tlsLn.Addr().String()
 
 	serverTLS := f.Service.GetPKI().TLSConfig()
@@ -137,15 +131,10 @@ func NewOperatorWireWitness(t *testing.T, f *GatewayFixture) *OperatorWireWitnes
 	serverTLS.ClientAuth = tls.VerifyClientCertIfGiven
 	serverTLS.NextProtos = []string{"http/1.1"}
 
-	plainSrv := &http.Server{Handler: w.handler(WireListenerPlain), ReadHeaderTimeout: 10 * time.Second}
 	tlsSrv := &http.Server{Handler: w.handler(WireListenerTLS), ReadHeaderTimeout: 10 * time.Second}
-	w.servers = []*http.Server{plainSrv, tlsSrv}
+	w.servers = []*http.Server{tlsSrv}
 
-	served := make(chan struct{}, 2)
-	go func() {
-		_ = plainSrv.Serve(&witnessListener{Listener: plainLn, witness: w, name: WireListenerPlain})
-		served <- struct{}{}
-	}()
+	served := make(chan struct{}, 1)
 	go func() {
 		_ = tlsSrv.Serve(tls.NewListener(&witnessListener{Listener: tlsLn, witness: w, name: WireListenerTLS}, serverTLS))
 		served <- struct{}{}
@@ -156,7 +145,6 @@ func NewOperatorWireWitness(t *testing.T, f *GatewayFixture) *OperatorWireWitnes
 			_ = srv.Close()
 		}
 		w.Sever()
-		<-served
 		<-served
 		w.relays.Wait()
 		w.mu.Lock()
@@ -171,10 +159,7 @@ func NewOperatorWireWitness(t *testing.T, f *GatewayFixture) *OperatorWireWitnes
 	return w
 }
 
-// PlainPort is the port that stands in for the Gateway HTTP port.
-func (w *OperatorWireWitness) PlainPort() int { return addrPort(w.plainAddr) }
-
-// TLSPort is the port that stands in for the Gateway mTLS port.
+// TLSPort is the port that stands in for the Gateway HTTPS/mTLS port.
 func (w *OperatorWireWitness) TLSPort() int { return addrPort(w.tlsAddr) }
 
 // Present registers the in-memory identity of an Operator dialing the witness,
@@ -454,26 +439,17 @@ func (w *OperatorWireWitness) pumpToOperator(client, backend net.Conn) {
 	}
 }
 
-func (w *OperatorWireWitness) gatewayURL(listener WireListener) *url.URL {
-	if listener == WireListenerTLS {
-		return &url.URL{Scheme: "https", Host: net.JoinHostPort(constants.LocalhostIP, strconv.Itoa(w.gateway.Service.GetHTTPSPort()))}
-	}
-	return &url.URL{Scheme: "http", Host: net.JoinHostPort(constants.LocalhostIP, strconv.Itoa(w.gateway.Service.GetHTTPPort()))}
+func (w *OperatorWireWitness) gatewayURL(_ WireListener) *url.URL {
+	return &url.URL{Scheme: "https", Host: net.JoinHostPort(constants.LocalhostIP, strconv.Itoa(w.gateway.Service.GetHTTPSPort()))}
 }
 
 func (w *OperatorWireWitness) dialGateway(ctx context.Context, listener WireListener, serial string) (net.Conn, error) {
 	addr := w.gatewayURL(listener).Host
-	var conn net.Conn
-	var err error
-	if listener == WireListenerTLS {
-		cfg, cfgErr := w.clientTLS(serial)
-		if cfgErr != nil {
-			return nil, cfgErr
-		}
-		conn, err = (&tls.Dialer{Config: cfg}).DialContext(ctx, "tcp", addr)
-	} else {
-		conn, err = (&net.Dialer{}).DialContext(ctx, "tcp", addr)
+	cfg, cfgErr := w.clientTLS(serial)
+	if cfgErr != nil {
+		return nil, cfgErr
 	}
+	conn, err := (&tls.Dialer{Config: cfg}).DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return nil, err
 	}
@@ -494,14 +470,11 @@ func (w *OperatorWireWitness) transport(listener WireListener, serial string) (*
 	if ok {
 		return transport, nil
 	}
-	transport = &http.Transport{}
-	if listener == WireListenerTLS {
-		cfg, err := w.clientTLS(serial)
-		if err != nil {
-			return nil, err
-		}
-		transport.TLSClientConfig = cfg
+	cfg, err := w.clientTLS(serial)
+	if err != nil {
+		return nil, err
 	}
+	transport = &http.Transport{TLSClientConfig: cfg}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if existing, ok := w.transports[key]; ok {

@@ -4737,17 +4737,9 @@ type ModelCampaignBinding struct {
 	// data_roster is the harness roster the run froze at start: every Data
 	// Operator it addresses, in roster order. Execute and resume re-resolve
 	// each member by operator_id; its session may change between them.
-	DataRoster []*EvaluationRosterMember `protobuf:"bytes,8,rep,name=data_roster,json=dataRoster,proto3" json:"data_roster,omitempty"`
-	// judge_inference_operator_session_id records the Inference Operator session
-	// serving the campaign's frozen judge when distinct from
-	// inference_operator_session_id.
-	JudgeInferenceOperatorSessionId string `protobuf:"bytes,9,opt,name=judge_inference_operator_session_id,json=judgeInferenceOperatorSessionId,proto3" json:"judge_inference_operator_session_id,omitempty"`
-	// attacker_inference_operator_session_id records the Inference Operator
-	// session serving a mission's attacker when distinct from
-	// inference_operator_session_id.
-	AttackerInferenceOperatorSessionId string `protobuf:"bytes,10,opt,name=attacker_inference_operator_session_id,json=attackerInferenceOperatorSessionId,proto3" json:"attacker_inference_operator_session_id,omitempty"`
-	unknownFields                      protoimpl.UnknownFields
-	sizeCache                          protoimpl.SizeCache
+	DataRoster    []*EvaluationRosterMember `protobuf:"bytes,8,rep,name=data_roster,json=dataRoster,proto3" json:"data_roster,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ModelCampaignBinding) Reset() {
@@ -4834,20 +4826,6 @@ func (x *ModelCampaignBinding) GetDataRoster() []*EvaluationRosterMember {
 		return x.DataRoster
 	}
 	return nil
-}
-
-func (x *ModelCampaignBinding) GetJudgeInferenceOperatorSessionId() string {
-	if x != nil {
-		return x.JudgeInferenceOperatorSessionId
-	}
-	return ""
-}
-
-func (x *ModelCampaignBinding) GetAttackerInferenceOperatorSessionId() string {
-	if x != nil {
-		return x.AttackerInferenceOperatorSessionId
-	}
-	return ""
 }
 
 // EvaluationRosterMember is one Data Operator of a run's harness roster.
@@ -14843,7 +14821,7 @@ const file_ztd_eval_v1_eval_proto_rawDesc = "" +
 	"\asummary\x18\r \x01(\tR\asummary\x12V\n" +
 	"\x12assignment_results\x18\x0e \x03(\v2'.ztd.eval.v1.EvaluationAssignmentResultR\x11assignmentResults\x12k\n" +
 	"\x1ccampaign_verification_report\x18\x0f \x01(\v2).ztd.eval.v1.EvaluationVerificationReportR\x1acampaignVerificationReportJ\x04\b\t\x10\n" +
-	"R\x13verification_report\"\xe7\x04\n" +
+	"R\x13verification_report\"\xc5\x03\n" +
 	"\x14ModelCampaignBinding\x12\x1f\n" +
 	"\vcampaign_id\x18\x01 \x01(\tR\n" +
 	"campaignId\x12'\n" +
@@ -14855,10 +14833,7 @@ const file_ztd_eval_v1_eval_proto_rawDesc = "" +
 	"\x1dinference_operator_session_id\x18\x06 \x01(\tR\x1ainferenceOperatorSessionId\x127\n" +
 	"\x18data_operator_session_id\x18\a \x01(\tR\x15dataOperatorSessionId\x12D\n" +
 	"\vdata_roster\x18\b \x03(\v2#.ztd.eval.v1.EvaluationRosterMemberR\n" +
-	"dataRoster\x12L\n" +
-	"#judge_inference_operator_session_id\x18\t \x01(\tR\x1fjudgeInferenceOperatorSessionId\x12R\n" +
-	"&attacker_inference_operator_session_id\x18\n" +
-	" \x01(\tR\"attackerInferenceOperatorSessionId\"\x7f\n" +
+	"dataRoster\"\x7f\n" +
 	"\x16EvaluationRosterMember\x12\x14\n" +
 	"\x05index\x18\x01 \x01(\rR\x05index\x12\x1f\n" +
 	"\voperator_id\x18\x02 \x01(\tR\n" +

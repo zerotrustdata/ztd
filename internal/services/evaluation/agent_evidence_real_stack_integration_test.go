@@ -294,7 +294,7 @@ func newRealStackAgentRun(t *testing.T, opts realStackOptions) *realStackAgentRu
 	require.NoError(t, err)
 	cliCredentials := harnessconfig.Auth{ClientCert: authContext.ClientCert, ClientKey: authContext.ClientKey, GetClientCertificate: authContext.GetClientCertificate, CABundle: cfg.ResolvedTrustBundlePath()}
 	gateway, err := harnessclient.New(harnessconfig.Config{
-		MTLSBaseURL: cfg.OperatorHTTPURL(), PublicBaseURL: cfg.OperatorDiscoveryURL(),
+		MTLSBaseURL: cfg.OperatorHTTPURL(), PublicBaseURL: cfg.OperatorPublicURL(),
 		Auth: cliCredentials, CLIAuth: cliCredentials, UseCLIConfig: true,
 		UserID: authContext.UserID, CLISessionID: authContext.CLISessionID, OperatorSessionID: authContext.OperatorSessionID,
 	})

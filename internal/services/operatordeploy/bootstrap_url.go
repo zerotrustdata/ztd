@@ -11,6 +11,7 @@ package operatordeploy
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"net"
 	"strconv"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"github.com/zerotrustdata/ztd/internal/certs"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/httpclient"
 	"github.com/zerotrustdata/ztd/internal/netutil"
@@ -27,10 +29,10 @@ import (
 // GatewayPreflightTimeout bounds each Gateway preflight dial.
 const GatewayPreflightTimeout = 10 * time.Second
 
-// OperatorBootstrapURL returns the Gateway bootstrap websocket URL for an
-// endpoint flag value. An http(s) scheme maps to ws(s); an endpoint port wins,
-// otherwise httpPort (or the Operator HTTP default when zero) is used.
-func OperatorBootstrapURL(endpoint string, httpPort int) string {
+// OperatorBootstrapURL returns the Gateway bootstrap websocket URL (wss://) for
+// an endpoint flag value. An http(s) scheme maps to ws(s); an endpoint port
+// wins, otherwise httpsPort (or the Operator HTTPS default when zero) is used.
+func OperatorBootstrapURL(endpoint string, httpsPort int) string {
 	endpoint = strings.TrimSpace(endpoint)
 	if endpoint == "" {
 		return ""
@@ -45,17 +47,17 @@ func OperatorBootstrapURL(endpoint string, httpPort int) string {
 		base = endpoint
 	default:
 		if host, port, err := netutil.SplitEndpoint(endpoint); err == nil && port == 0 {
-			if httpPort == 0 {
-				httpPort = constants.Ports.OperatorHttp
+			if httpsPort == 0 {
+				httpsPort = constants.Ports.OperatorHttps
 			}
-			endpoint = net.JoinHostPort(host, strconv.Itoa(httpPort))
+			endpoint = net.JoinHostPort(host, strconv.Itoa(httpsPort))
 		}
-		base = "ws://" + endpoint
+		base = "wss://" + endpoint
 	}
 	return strings.TrimRight(base, "/") + constants.APIPaths.AuthOperatorBootstrapWebSocket
 }
 
-// ValidateGatewayPort reports whether a Gateway HTTP or HTTPS port value is valid.
+// ValidateGatewayPort reports whether a Gateway port value is valid.
 func ValidateGatewayPort(flag string, port int) error {
 	if port < 0 || port > 65535 {
 		return fmt.Errorf("--%s %d: %w", flag, port, constants.ErrOperatorGatewayPortInvalid)
@@ -63,21 +65,25 @@ func ValidateGatewayPort(flag string, port int) error {
 	return nil
 }
 
-// RunGatewayPreflight opens the bootstrap websocket a worker enrolls over and
-// closes it before sending a request frame, so no enrollment request is
-// created, then opens a TCP connection to the mTLS port the enrolled worker
-// dials. The worker verifies that port's certificate against the trust its
-// enrollment delivers; the preflight has no trust to check it against and
-// proves reachability only.
-func RunGatewayPreflight(ctx context.Context, host string, httpPort, httpsPort int) error {
+// RunGatewayPreflight opens the TLS 1.3 bootstrap websocket a worker enrolls
+// over and closes it before sending a request frame, so no enrollment request
+// is created and no device link key is consumed. The worker itself verifies the
+// Gateway's Root CA via its device link key; preflight checks TLS 1.3 + route
+// reachability only.
+func RunGatewayPreflight(ctx context.Context, host string, httpsPort int) error {
 	if httpsPort == 0 {
 		httpsPort = constants.Ports.OperatorHttps
 	}
 	ctx, cancel := context.WithTimeout(ctx, GatewayPreflightTimeout)
 	defer cancel()
 
-	bootstrapURL := OperatorBootstrapURL(host, httpPort)
-	conn, resp, err := httpclient.WebSocketDialerWithTLS(nil).DialContext(ctx, bootstrapURL, nil)
+	bootstrapURL := OperatorBootstrapURL(host, httpsPort)
+	tlsCfg := &tls.Config{
+		MinVersion:         tls.VersionTLS13,
+		CurvePreferences:   certs.FIPSCurvePreferences(),
+		InsecureSkipVerify: true, // #nosec G402 -- preflight probes reachability of /ws/operator/bootstrap without sending credentials; workers enforce pinned Root CA verification
+	}
+	conn, resp, err := httpclient.WebSocketDialerWithTLS(tlsCfg).DialContext(ctx, bootstrapURL, nil)
 	if resp != nil {
 		_ = resp.Body.Close()
 	}
@@ -89,11 +95,5 @@ func RunGatewayPreflight(ctx context.Context, host string, httpPort, httpsPort i
 	if err := conn.Close(); err != nil {
 		return fmt.Errorf("gateway preflight: close bootstrap websocket: %w", err)
 	}
-
-	mtlsAddr := net.JoinHostPort(host, strconv.Itoa(httpsPort))
-	tcp, err := (&net.Dialer{}).DialContext(ctx, "tcp", mtlsAddr)
-	if err != nil {
-		return fmt.Errorf("%w: gateway preflight: mTLS port %s: %w", constants.ErrGatewayNotReachable, mtlsAddr, err)
-	}
-	return tcp.Close()
+	return nil
 }

@@ -52,7 +52,7 @@ func TestReexecHealthServer_ReportsListenerFailure(t *testing.T) {
 	executable, err := os.Executable()
 	require.NoError(t, err)
 	port := listener.Addr().(*net.TCPAddr).Port
-	child := exec.CommandContext(testutil.Context(t), executable, "gw", "start", "--http-port", strconv.Itoa(port))
+	child := exec.CommandContext(testutil.Context(t), executable, "gw", "start", "--https-port", strconv.Itoa(port))
 	output, err := child.CombinedOutput()
 	var exitErr *exec.ExitError
 	require.ErrorAs(t, err, &exitErr)
@@ -265,35 +265,25 @@ func TestConnectStoppedGateway_PersistsResolvedPorts(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = ln.Close() })
-	requestedHTTPPort := ln.Addr().(*net.TCPAddr).Port
+	requestedHTTPSPort := ln.Addr().(*net.TCPAddr).Port
 
-	// Reserve the first available HTTP candidate while selecting the HTTPS
-	// port. The HTTPS availability check in StartOperator uses the shifted
-	// port, so probing the requested HTTPS port would leave that unchecked.
-	var httpProbe net.Listener
-	var httpOffset int
-	for httpOffset = 1; httpOffset < platform.MaxPortAttempts; httpOffset++ {
-		candidate := requestedHTTPPort + httpOffset
+	// Reserve the first available HTTPS candidate after requestedHTTPSPort.
+	var httpsProbe net.Listener
+	for offset := 1; offset < platform.MaxPortAttempts; offset++ {
+		candidate := requestedHTTPSPort + offset
 		if _, reserved := constants.GatewayReservedLoopbackPorts[candidate]; reserved {
 			continue
 		}
-		httpProbe, err = net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", candidate))
+		httpsProbe, err = net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", candidate))
 		if err == nil {
 			break
 		}
 	}
-	require.NotNil(t, httpProbe, "no available HTTP candidate after port %d: %v", requestedHTTPPort, err)
-	t.Cleanup(func() { _ = httpProbe.Close() })
-	resolvedHTTPPort := httpProbe.Addr().(*net.TCPAddr).Port
-
-	httpsProbe, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
+	require.NotNil(t, httpsProbe, "no available HTTPS candidate after port %d: %v", requestedHTTPSPort, err)
 	t.Cleanup(func() { _ = httpsProbe.Close() })
 	resolvedHTTPSPort := httpsProbe.Addr().(*net.TCPAddr).Port
-	requestedHTTPSPort := resolvedHTTPSPort - httpOffset
 
 	baseCfg := defaultServeConfig()
-	baseCfg.HTTPPort = requestedHTTPPort
 	baseCfg.HTTPSPort = requestedHTTPSPort
 	require.NoError(t, serve.WriteLaunchProfile(fileSvc, baseCfg))
 
@@ -318,13 +308,12 @@ func TestConnectStoppedGateway_PersistsResolvedPorts(t *testing.T) {
 	cmd.SetOut(&buf)
 	cmd.SetErr(&buf)
 
-	// Release the resolved ports immediately before startup, keeping the
-	// requested HTTP port occupied to force the offset.
-	require.NoError(t, httpProbe.Close())
+	// Release the resolved HTTPS port immediately before startup, keeping the
+	// requested HTTPS port occupied to force the shift.
 	require.NoError(t, httpsProbe.Close())
 	err = cmd.RunE(cmd, []string{"https://your-app.lovable.app"})
-	// The command may fail at trust/verify because the subprocess doesn't
-	// serve HTTPS. That's expected — the profile is already persisted.
+	// The verifier uses an untrusted plain HTTP client so CORS/cert verification
+	// fails after StartOperator and WriteLaunchProfile succeed.
 	require.Error(t, err)
 	require.NotErrorIs(t, err, constants.ErrProcessStartFailed, "Gateway must start before checking the profile: %s", buf.String())
 	pm, pmErr := platform.NewProcessManager(fileSvc)
@@ -334,17 +323,11 @@ func TestConnectStoppedGateway_PersistsResolvedPorts(t *testing.T) {
 	require.True(t, running, "Gateway must still be running after trust/verify failure")
 	require.NotZero(t, pid)
 
-	// Read the persisted launch profile and assert the ports were resolved
-	// after the requested HTTP port collision.
+	// Read the persisted launch profile and assert the HTTPS port was resolved
+	// after the requested HTTPS port collision.
 	profile, readErr := serve.ReadLaunchProfile(fileSvc)
 	require.NoError(t, readErr, "launch profile should be persisted after successful start")
 
-	assert.Equal(t, resolvedHTTPPort, profile.Config.HTTPPort,
-		"HTTP port should be shifted from requested port %d", requestedHTTPPort)
 	assert.Equal(t, resolvedHTTPSPort, profile.Config.HTTPSPort,
 		"HTTPS port should be shifted from requested port %d", requestedHTTPSPort)
-
-	// The offset between HTTP and HTTPS should be preserved.
-	assert.Equal(t, profile.Config.HTTPPort-requestedHTTPPort, profile.Config.HTTPSPort-requestedHTTPSPort,
-		"HTTPS port should maintain the same offset from the requested port as HTTP port")
 }

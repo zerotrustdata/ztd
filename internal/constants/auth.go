@@ -312,3 +312,16 @@ const (
 	// DefaultBindingPersona is the fallback persona when role mapping fails.
 	DefaultBindingPersona = "default"
 )
+
+// Device link key constants define the JIT one-time enrollment key format and
+// lifetime bounds. Each key pins the Gateway Root CA SHA-256 fingerprint for
+// TLS 1.3 handshake verification and carries a 256-bit one-time secret.
+const (
+	DeviceLinkKeyPrefix          = "ztd_dlk_"
+	DeviceLinkKeyVersion         = byte(1)
+	DeviceLinkKeySecretBytes     = 32
+	DeviceLinkKeyDefaultTTL      = 2 * time.Minute
+	DeviceLinkKeyMinTTL          = time.Second
+	DeviceLinkKeyMaxTTL          = 5 * time.Minute
+	DeviceLinkKeyCleanupInterval = 2 * time.Minute
+)

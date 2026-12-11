@@ -173,7 +173,6 @@ func TestGatewayRestart_LockedSealLeavesRunningProcessAlone(t *testing.T) {
 		Posture:    constants.PostureConsensus,
 		LogLevel:   constants.LogLevelInfo,
 		ListenHost: constants.LocalhostIP,
-		HTTPPort:   constants.Ports.OperatorHttp,
 		HTTPSPort:  constants.Ports.OperatorHttps,
 	}))
 	require.NoError(t, files.WriteFile(ctx, constants.MasterKeySSHAgentRelPath, []byte("corrupt seal"), constants.PermFilePrivate))

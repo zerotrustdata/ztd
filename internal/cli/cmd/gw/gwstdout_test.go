@@ -38,7 +38,8 @@ func TestPrintNextSteps_LoopbackOffersOnlyLocalEndpoints(t *testing.T) {
 	assert.Contains(t, out, "Console  https://localhost:8443/console/")
 	assert.Contains(t, out, bin+" login ")
 	assert.Contains(t, out, bin+" login web")
-	assert.Contains(t, out, bin+" operator start --endpoint localhost --working-dir ~/.ztd-operator")
+	assert.Contains(t, out, bin+" operator link-key")
+	assert.Contains(t, out, bin+" operator start --endpoint localhost --link-key <key> --working-dir ~/.ztd-operator")
 	assert.Contains(t, out, bin+" auth enroll pending")
 	assert.Contains(t, out, bin+" gw status")
 	// A loopback Gateway is unreachable from the LAN, so no LAN address is offered.
@@ -53,7 +54,8 @@ func TestPrintNextSteps_PublicOffersRemoteEnrollment(t *testing.T) {
 			cmd, buf := newOutputCmd()
 			printNextSteps(cmd, constants.PostureDoctrine, serve.GatewayConfig{ListenHost: host}, "192.168.1.100")
 			out := buf.String()
-			assert.Contains(t, out, getBinaryName()+" operator start -e 192.168.1.100 --working-dir ~/.ztd-operator")
+			assert.Contains(t, out, getBinaryName()+" operator link-key")
+			assert.Contains(t, out, getBinaryName()+" operator start -e 192.168.1.100 --link-key <key> --working-dir ~/.ztd-operator")
 			assert.NotContains(t, out, "--endpoint localhost")
 		})
 	}
@@ -108,7 +110,7 @@ func TestPrintNextSteps_ConsensusBindLeadsUnderL2Postures(t *testing.T) {
 // A Gateway that shifted off busy default ports must advertise the ports it
 // bound, or every printed command dials a port nothing listens on.
 func TestPrintNextSteps_ShiftedPortsAreSpelledOut(t *testing.T) {
-	shifted := serve.GatewayConfig{HTTPPort: 8087, HTTPSPort: 8450}
+	shifted := serve.GatewayConfig{HTTPSPort: 8450}
 
 	cmd, buf := newOutputCmd()
 	loopback := shifted
@@ -116,13 +118,13 @@ func TestPrintNextSteps_ShiftedPortsAreSpelledOut(t *testing.T) {
 	printNextSteps(cmd, constants.PostureDoctrine, loopback, "192.168.1.100")
 	out := buf.String()
 	assert.Contains(t, out, "Console  https://localhost:8450/console/")
-	assert.Contains(t, out, getBinaryName()+" operator start --endpoint localhost:8087 --port 8450 --working-dir ~/.ztd-operator")
+	assert.Contains(t, out, getBinaryName()+" operator start --endpoint localhost --port 8450 --link-key <key> --working-dir ~/.ztd-operator")
 
 	cmd, buf = newOutputCmd()
 	public := shifted
 	public.ListenHost = "0.0.0.0"
 	printNextSteps(cmd, constants.PostureDoctrine, public, "192.168.1.100")
-	assert.Contains(t, buf.String(), getBinaryName()+" operator start -e 192.168.1.100:8087 --port 8450 --working-dir ~/.ztd-operator")
+	assert.Contains(t, buf.String(), getBinaryName()+" operator start -e 192.168.1.100 --port 8450 --link-key <key> --working-dir ~/.ztd-operator")
 }
 
 func TestConsoleOriginFor(t *testing.T) {

@@ -11,20 +11,10 @@
       "value": "ztd.local",
       "description": "Internal hostname for Gateway TLS connections; certificate is issued to this name"
     },
-    "GatewayHTTPPort": {
-      "_go_const": "GatewayHTTPPort",
-      "value": "8080",
-      "description": "Gateway HTTP port (plaintext): health, PKI bootstrap and discovery, CLI recovery and platform enrollment discovery, and deploy script distribution; all other paths redirect to HTTPS"
-    },
     "GatewayHTTPSPort": {
       "_go_const": "GatewayHTTPSPort",
       "value": "8443",
-      "description": "Gateway HTTPS port (mTLS, for all operator traffic)"
-    },
-    "GatewayHTTPBase": {
-      "_go_const": "GatewayHTTPBase",
-      "value": "http://localhost:8080",
-      "description": "Base URL for gateway HTTP endpoint"
+      "description": "Gateway HTTPS port (TLS 1.3 and mTLS for all gateway, console, bootstrap, and operator traffic)"
     },
     "GatewayHTTPSBase": {
       "_go_const": "GatewayHTTPSBase",

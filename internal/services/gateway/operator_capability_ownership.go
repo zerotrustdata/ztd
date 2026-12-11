@@ -84,7 +84,7 @@ func (s *DocumentStoreService) SetOperatorRuntimeConfig(ctx context.Context, id 
 		}
 		op.RuntimeConfig = cfg
 		op.OperatorCapabilities = models.OperatorCapabilitiesToProto(operatorcapability.ResolveOperatorCapabilities(cfg))
-		op.LocalDir, op.Account, op.Port = cfg.GetLocalDir(), cfg.GetAccount(), cfg.GetHttpPort()
+		op.LocalDir, op.Account = cfg.GetLocalDir(), cfg.GetAccount()
 		if err := validateOperatorClaims(ctx, conn, op); err != nil {
 			return err
 		}

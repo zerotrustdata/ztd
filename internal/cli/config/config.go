@@ -193,21 +193,13 @@ func (c *Config) AppSigningKeyFile(name string) string {
 }
 
 // OperatorHTTPSPort returns the HTTPS/mTLS port of the Gateway on this host:
-// the port it actually bound when SetLocalGatewayPorts recorded one, otherwise
+// the port it actually bound when SetLocalGatewayPort recorded one, otherwise
 // the protocol default.
 func (c *Config) OperatorHTTPSPort() int {
-	_, https := LocalGatewayPorts()
-	return https
+	return LocalGatewayPort()
 }
 
-// OperatorHTTPPort returns the plain HTTP discovery port of the Gateway on this
-// host, following SetLocalGatewayPorts like OperatorHTTPSPort.
-func (c *Config) OperatorHTTPPort() int {
-	http, _ := LocalGatewayPorts()
-	return http
-}
-
-// OperatorHTTPURL returns the HTTPS URL for the operator API.
+// OperatorHTTPURL returns the HTTPS URL for the Gateway API.
 // When cfg.Paths.Host is a full URL (contains "://"), it is returned directly.
 // This allows tests to override the URL by setting cfg.Paths.Host to the test server URL.
 func (c *Config) OperatorHTTPURL() string {
@@ -229,68 +221,47 @@ func (c *Config) OperatorHTTPURL() string {
 	return network.LocalhostHTTPSURL(c.OperatorHTTPSPort())
 }
 
-// endpointMu guards httpEndpointOverride and httpsEndpointOverride against
+// endpointMu guards httpsEndpointOverride and localGatewayHTTPSPort against
 // concurrent read/write races between enrollment (which sets and clears
 // overrides) and request handlers (which read them via OperatorHTTPURL etc).
 var endpointMu sync.RWMutex
 
-// httpEndpointOverride is set by the -e/--endpoint flag to allow
-// connecting to a remote gateway HTTP discovery endpoint instead of localhost.
-var httpEndpointOverride string
-
-// httpsEndpointOverride is set by the --port flag (combined with --endpoint host)
-// to allow connecting to a remote gateway HTTPS/mTLS endpoint on a different port.
+// httpsEndpointOverride is set by the -e/--endpoint and -p/--port flags to
+// connect to a remote Gateway HTTPS/mTLS endpoint instead of localhost.
 var httpsEndpointOverride string
 
-// localGatewayHTTPPort and localGatewayHTTPSPort are the ports the Gateway
-// launched from this runtime root actually bound. `gw start` moves both by the
-// same offset when the requested HTTP port is busy, and persists the result in
-// the launch profile; the root command records them here so a CLI without
-// --endpoint reaches that Gateway instead of the protocol defaults. Zero
-// selects the protocol default.
-var localGatewayHTTPPort, localGatewayHTTPSPort int
+// localGatewayHTTPSPort is the HTTPS port the Gateway launched from this
+// runtime root actually bound. `gw start` shifts the HTTPS port when busy and
+// persists the result in the launch profile; the root command records it here
+// so a CLI without --endpoint reaches that Gateway instead of the protocol
+// default. Zero selects the protocol default.
+var localGatewayHTTPSPort int
 
-// SetLocalGatewayPorts records the ports the local Gateway bound. Explicit
+// SetLocalGatewayPort records the HTTPS port the local Gateway bound. Explicit
 // --endpoint/--port overrides still take precedence.
-func SetLocalGatewayPorts(httpPort, httpsPort int) {
+func SetLocalGatewayPort(httpsPort int) {
 	endpointMu.Lock()
 	defer endpointMu.Unlock()
-	localGatewayHTTPPort = httpPort
 	localGatewayHTTPSPort = httpsPort
 }
 
-// LocalGatewayPorts returns the HTTP and HTTPS ports of the Gateway on this
-// host, falling back to the protocol defaults for any port not recorded.
-func LocalGatewayPorts() (httpPort, httpsPort int) {
+// LocalGatewayPort returns the HTTPS port of the Gateway on this host, falling
+// back to the protocol default when not recorded.
+func LocalGatewayPort() int {
 	endpointMu.RLock()
 	defer endpointMu.RUnlock()
-	httpPort, httpsPort = localGatewayHTTPPort, localGatewayHTTPSPort
-	if httpPort == 0 {
-		httpPort = constants.Ports.OperatorHttp
+	if localGatewayHTTPSPort == 0 {
+		return constants.Ports.OperatorHttps
 	}
-	if httpsPort == 0 {
-		httpsPort = constants.Ports.OperatorHttps
-	}
-	return httpPort, httpsPort
+	return localGatewayHTTPSPort
 }
 
-// SetEndpointOverride sets both HTTP and HTTPS endpoint overrides to the same value.
-// Tests with one URL use this to keep both discovery paths in agreement.
+// SetEndpointOverride sets the Gateway HTTPS endpoint override.
 func SetEndpointOverride(endpoint string) {
-	endpointMu.Lock()
-	defer endpointMu.Unlock()
-	httpEndpointOverride = endpoint
-	httpsEndpointOverride = endpoint
+	SetHTTPSEndpointOverride(endpoint)
 }
 
-// SetHTTPEndpointOverride sets only the HTTP discovery override.
-func SetHTTPEndpointOverride(endpoint string) {
-	endpointMu.Lock()
-	defer endpointMu.Unlock()
-	httpEndpointOverride = endpoint
-}
-
-// SetHTTPSEndpointOverride sets only the HTTPS/mTLS override.
+// SetHTTPSEndpointOverride sets the Gateway HTTPS/mTLS override.
 func SetHTTPSEndpointOverride(endpoint string) {
 	endpointMu.Lock()
 	defer endpointMu.Unlock()
@@ -313,26 +284,4 @@ func HasHTTPSEndpointOverride() bool {
 // matching OperatorHTTPURL behavior for test overrides.
 func (c *Config) OperatorPublicURL() string {
 	return c.OperatorHTTPURL()
-}
-
-// OperatorDiscoveryURL returns the HTTP URL for CA download and bootstrap routes.
-// When cfg.Paths.Host is a full URL (contains "://"), it is returned directly,
-// allowing tests to override the discovery URL via cfg.Paths.Host.
-func (c *Config) OperatorDiscoveryURL() string {
-	endpointMu.RLock()
-	override := httpEndpointOverride
-	endpointMu.RUnlock()
-	if override != "" {
-		if strings.Contains(override, "://") {
-			return override
-		}
-		if host, port, err := netutil.SplitEndpoint(override); err == nil && port == 0 {
-			return fmt.Sprintf("http://%s", net.JoinHostPort(host, strconv.Itoa(constants.Ports.OperatorHttp)))
-		}
-		return fmt.Sprintf("http://%s", override)
-	}
-	if c.Paths != nil && strings.Contains(c.Paths.Host, "://") {
-		return c.Paths.Host
-	}
-	return network.LocalhostHTTPURL(c.OperatorHTTPPort())
 }

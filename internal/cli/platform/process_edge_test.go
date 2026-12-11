@@ -36,7 +36,6 @@ func TestBuildReExecArgs(t *testing.T) {
 			opts: OperatorStartOptions{
 				GatewayConfig: serve.GatewayConfig{
 					Posture:    constants.Posture("consensus"),
-					HTTPPort:   8080,
 					HTTPSPort:  8443,
 					DataDir:    "/data",
 					PKIDir:     "/pki",
@@ -49,7 +48,6 @@ func TestBuildReExecArgs(t *testing.T) {
 				"--data-dir /data",
 				"--pki-dir /pki",
 				"--secrets-dir /secrets",
-				"--http-port 8080",
 				"--https-port 8443",
 				"--log info",
 			},
@@ -59,7 +57,6 @@ func TestBuildReExecArgs(t *testing.T) {
 			opts: OperatorStartOptions{
 				GatewayConfig: serve.GatewayConfig{
 					Posture:          constants.Posture("notary"),
-					HTTPPort:         9000,
 					HTTPSPort:        9443,
 					DataDir:          "/data",
 					PKIDir:           "/pki",

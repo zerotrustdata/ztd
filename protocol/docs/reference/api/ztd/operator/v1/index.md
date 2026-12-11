@@ -2843,7 +2843,6 @@ persists it; every other component reads it through this contract.
 | operator_capabilities | [string](#string) | repeated |  |
 | local_dir | [string](#string) |  |  |
 | account | [string](#string) |  |  |
-| port | [int32](#int32) |  |  |
 | stop_reason | [string](#string) |  |  |
 | latest_heartbeat_snapshot | [HeartbeatResult](#ztd-operator-v1-HeartbeatResult) |  |  |
 | current_hostname | [string](#string) |  |  |
@@ -2875,7 +2874,6 @@ OperatorDocument.runtime_config.
 | cloud_mode | [bool](#bool) |  |  |
 | cloud_provider | [string](#string) |  |  |
 | log_level | [string](#string) |  |  |
-| http_port | [int32](#int32) |  |  |
 | capabilities | [string](#string) | repeated | Enabled capabilities (data, inference, provenance, observer). Deployment shape is OperatorDocument.operator_type, never a capability. |
 | local_dir | [string](#string) |  |  |
 | account | [string](#string) |  |  |

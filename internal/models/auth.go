@@ -35,7 +35,6 @@ type OperatorRegistrationRequest struct {
 	IPAddress            string                         `json:"ip_address,omitempty"`
 	LocalDir             string                         `json:"local_dir,omitempty"`
 	Account              string                         `json:"account,omitempty"`
-	Port                 int                            `json:"port,omitempty"`
 	OperatorCapabilities constants.OperatorCapabilities `json:"operator_capabilities,omitempty"`
 }
 
@@ -710,6 +709,7 @@ type CLIRecoveryRequest struct {
 // CLIRecoveryRequestRequest is the wire request for POST /api/v1/auth/cli/recovery/request.
 type CLIRecoveryRequestRequest struct {
 	CLICSRPEM         string       `json:"cli_csr_pem"`
+	DeviceLinkKey     string       `json:"device_link_key,omitempty"`
 	SystemFingerprint string       `json:"system_fingerprint,omitempty"`
 	LocalOSUser       *LocalOSUser `json:"local_os_user,omitempty"`
 }

@@ -203,23 +203,23 @@ func TestSignTranscript_ProducesVerifiableMLDSA65Signature(t *testing.T) {
 func TestOperatorBootstrapURL(t *testing.T) {
 	path := constants.APIPaths.AuthOperatorBootstrapWebSocket
 	tests := []struct {
-		name     string
-		endpoint string
-		httpPort int
-		want     string
+		name      string
+		endpoint  string
+		httpsPort int
+		want      string
 	}{
-		{"bare host uses the Operator HTTP default", "ztd.local", 0, "ws://ztd.local:" + strconv.Itoa(constants.Ports.OperatorHttp) + path},
-		{"bare host uses the given port", "10.0.0.5", 9000, "ws://10.0.0.5:9000" + path},
-		{"endpoint port wins", "10.0.0.5:7000", 9000, "ws://10.0.0.5:7000" + path},
+		{"bare host uses the Operator HTTPS default", "ztd.local", 0, "wss://ztd.local:" + strconv.Itoa(constants.Ports.OperatorHttps) + path},
+		{"bare host uses the given port", "10.0.0.5", 9443, "wss://10.0.0.5:9443" + path},
+		{"endpoint port wins", "10.0.0.5:7443", 9443, "wss://10.0.0.5:7443" + path},
 		{"http maps to ws", "http://ztd.local:8080/", 0, "ws://ztd.local:8080" + path},
 		{"https maps to wss", "https://ztd.example.com", 0, "wss://ztd.example.com" + path},
 		{"ws scheme is kept", "wss://ztd.example.com:8443", 0, "wss://ztd.example.com:8443" + path},
-		{"surrounding whitespace is trimmed", "  ztd.local:8080\n", 0, "ws://ztd.local:8080" + path},
+		{"surrounding whitespace is trimmed", "  ztd.local:8443\n", 0, "wss://ztd.local:8443" + path},
 		{"empty endpoint", "", 0, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, OperatorBootstrapURL(tt.endpoint, tt.httpPort))
+			assert.Equal(t, tt.want, OperatorBootstrapURL(tt.endpoint, tt.httpsPort))
 		})
 	}
 }
@@ -227,11 +227,11 @@ func TestOperatorBootstrapURL(t *testing.T) {
 func TestOperatorBootstrapDialURL(t *testing.T) {
 	path := constants.APIPaths.AuthOperatorBootstrapWebSocket
 	cfg := &config.Config{PubSubURL: "wss://10.0.0.5:9443"}
-	t.Run("a pinned trust bundle dials wss on the Gateway HTTPS port", func(t *testing.T) {
-		assert.Equal(t, "wss://10.0.0.5:9443"+path, operatorBootstrapDialURL(cfg, "10.0.0.5", 9080, true))
+	t.Run("production endpoint dials wss on the Gateway HTTPS port", func(t *testing.T) {
+		assert.Equal(t, "wss://10.0.0.5:9443"+path, operatorBootstrapDialURL(cfg, "10.0.0.5", 9443))
 	})
-	t.Run("without one it dials the plain-HTTP bootstrap", func(t *testing.T) {
-		assert.Equal(t, "ws://10.0.0.5:9080"+path, operatorBootstrapDialURL(cfg, "10.0.0.5", 9080, false))
+	t.Run("scheme-qualified test server URL maps directly", func(t *testing.T) {
+		assert.Equal(t, "ws://127.0.0.1:19000"+path, operatorBootstrapDialURL(cfg, "http://127.0.0.1:19000", 0))
 	})
 }
 

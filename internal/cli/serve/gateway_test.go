@@ -24,7 +24,6 @@ func TestGatewayConfig_ZeroValue(t *testing.T) {
 	var cfg GatewayConfig
 
 	assert.Equal(t, constants.Posture(""), cfg.Posture)
-	assert.Equal(t, 0, cfg.HTTPPort)
 	assert.Equal(t, 0, cfg.HTTPSPort)
 	assert.Empty(t, cfg.DataDir)
 	assert.Empty(t, cfg.PKIDir)
@@ -44,7 +43,6 @@ func TestGatewayConfig_ZeroValue(t *testing.T) {
 func TestGatewayConfig_FullAssignment(t *testing.T) {
 	cfg := GatewayConfig{
 		Posture:             constants.PostureConsensus,
-		HTTPPort:            8080,
 		HTTPSPort:           8443,
 		DataDir:             constants.TestPathVarLibDataDir,
 		PKIDir:              constants.TestPathVarLibPKIDir,
@@ -62,7 +60,6 @@ func TestGatewayConfig_FullAssignment(t *testing.T) {
 	}
 
 	assert.Equal(t, constants.PostureConsensus, cfg.Posture)
-	assert.Equal(t, 8080, cfg.HTTPPort)
 	assert.Equal(t, 8443, cfg.HTTPSPort)
 	assert.Equal(t, constants.TestPathVarLibDataDir, cfg.DataDir)
 	assert.Equal(t, constants.TestPathVarLibPKIDir, cfg.PKIDir)
@@ -82,7 +79,6 @@ func TestGatewayConfig_FullAssignment(t *testing.T) {
 func TestGatewayConfig_Equality(t *testing.T) {
 	a := GatewayConfig{
 		Posture:        constants.PostureDoctrine,
-		HTTPPort:       8080,
 		HTTPSPort:      8443,
 		DataDir:        constants.TestPathShortData,
 		PKIDir:         constants.TestPathShortPKI,
@@ -93,7 +89,7 @@ func TestGatewayConfig_Equality(t *testing.T) {
 	}
 	b := a
 	c := a
-	c.HTTPPort = 9090
+	c.HTTPSPort = 9443
 
 	assert.Equal(t, a, b, "structs with identical fields should be equal")
 	assert.NotEqual(t, a, c, "structs differing in any field should not be equal")
@@ -102,12 +98,10 @@ func TestGatewayConfig_Equality(t *testing.T) {
 func TestGatewayConfig_PartialAssignment(t *testing.T) {
 	cfg := GatewayConfig{
 		Posture:  constants.PostureNotary,
-		HTTPPort: 8080,
 		LogLevel: "error",
 	}
 
 	assert.Equal(t, constants.PostureNotary, cfg.Posture)
-	assert.Equal(t, 8080, cfg.HTTPPort)
 	assert.Equal(t, "error", cfg.LogLevel)
 	assert.Equal(t, 0, cfg.HTTPSPort, "unassigned HTTPSPort should be zero value")
 	assert.Empty(t, cfg.DataDir, "unassigned DataDir should be zero value")
@@ -121,7 +115,6 @@ func TestGatewayConfig_AllFieldsExported(t *testing.T) {
 	cfg := GatewayConfig{}
 
 	cfg.Posture = constants.PostureConsensus
-	cfg.HTTPPort = 8080
 	cfg.HTTPSPort = 8443
 	cfg.DataDir = constants.TestPathShortData
 	cfg.PKIDir = constants.TestPathShortPKI
@@ -138,7 +131,6 @@ func TestGatewayConfig_AllFieldsExported(t *testing.T) {
 	cfg.A2ADownstreamURL = "http://a2a.example.com"
 
 	assert.Equal(t, constants.PostureConsensus, cfg.Posture)
-	assert.Equal(t, 8080, cfg.HTTPPort)
 	assert.Equal(t, 8443, cfg.HTTPSPort)
 	assert.Equal(t, constants.TestPathShortData, cfg.DataDir)
 	assert.Equal(t, constants.TestPathShortPKI, cfg.PKIDir)
@@ -158,16 +150,13 @@ func TestGatewayConfig_AllFieldsExported(t *testing.T) {
 func TestGatewayConfig_Mutation(t *testing.T) {
 	cfg := GatewayConfig{
 		Posture:   constants.PostureDoctrine,
-		HTTPPort:  8080,
 		HTTPSPort: 8443,
 		LogLevel:  "info",
 	}
 
 	cfg.Posture = constants.PostureConsensus
-	cfg.HTTPPort = 9090
 
 	assert.Equal(t, constants.PostureConsensus, cfg.Posture)
-	assert.Equal(t, 9090, cfg.HTTPPort)
 	assert.Equal(t, 8443, cfg.HTTPSPort, "unmodified fields should retain original values")
 	assert.Equal(t, "info", cfg.LogLevel, "unmodified fields should retain original values")
 }
@@ -214,7 +203,6 @@ func TestGatewayConfig_PostureStringConversion(t *testing.T) {
 func gatewayConfigToOptions(cfg GatewayConfig) config.GatewayOptions {
 	return config.GatewayOptions{
 		Posture:             cfg.Posture,
-		HTTPPort:            cfg.HTTPPort,
 		HTTPSPort:           cfg.HTTPSPort,
 		DataDir:             cfg.DataDir,
 		PKIDir:              cfg.PKIDir,
@@ -236,7 +224,6 @@ func gatewayConfigToOptions(cfg GatewayConfig) config.GatewayOptions {
 func TestGatewayConfigToOptions_FullMapping(t *testing.T) {
 	cfg := GatewayConfig{
 		Posture:             constants.PostureConsensus,
-		HTTPPort:            8080,
 		HTTPSPort:           8443,
 		DataDir:             constants.TestPathShortData,
 		PKIDir:              constants.TestPathShortPKI,
@@ -255,7 +242,6 @@ func TestGatewayConfigToOptions_FullMapping(t *testing.T) {
 	opts := gatewayConfigToOptions(cfg)
 
 	assert.Equal(t, cfg.Posture, opts.Posture)
-	assert.Equal(t, cfg.HTTPPort, opts.HTTPPort)
 	assert.Equal(t, cfg.HTTPSPort, opts.HTTPSPort)
 	assert.Equal(t, cfg.DataDir, opts.DataDir)
 	assert.Equal(t, cfg.PKIDir, opts.PKIDir)
@@ -278,7 +264,6 @@ func TestGatewayConfigToOptions_EmptyConfig(t *testing.T) {
 	opts := gatewayConfigToOptions(cfg)
 
 	assert.Equal(t, constants.Posture(""), opts.Posture)
-	assert.Equal(t, 0, opts.HTTPPort)
 	assert.Equal(t, 0, opts.HTTPSPort)
 	assert.Empty(t, opts.DataDir)
 	assert.Empty(t, opts.PKIDir)
@@ -357,7 +342,6 @@ func TestGatewayConfigToOptions_VaultFieldsNotMapped(t *testing.T) {
 func TestGatewayConfig_FieldCount(t *testing.T) {
 	cfg := GatewayConfig{
 		Posture:             constants.PostureDoctrine,
-		HTTPPort:            8080,
 		HTTPSPort:           8443,
 		DataDir:             constants.TestPathShortData,
 		PKIDir:              constants.TestPathShortPKI,
@@ -376,9 +360,6 @@ func TestGatewayConfig_FieldCount(t *testing.T) {
 
 	nonZero := 0
 	if cfg.Posture != "" {
-		nonZero++
-	}
-	if cfg.HTTPPort != 0 {
 		nonZero++
 	}
 	if cfg.HTTPSPort != 0 {
@@ -424,7 +405,7 @@ func TestGatewayConfig_FieldCount(t *testing.T) {
 		nonZero++
 	}
 
-	assert.Equal(t, 16, nonZero, "all 16 fields should be set and non-zero")
+	assert.Equal(t, 15, nonZero, "all 15 fields should be set and non-zero")
 }
 
 // ---------------------------------------------------------------------------
@@ -434,7 +415,6 @@ func TestGatewayConfig_FieldCount(t *testing.T) {
 func TestGatewayConfig_DoctrinePostureScenario(t *testing.T) {
 	cfg := GatewayConfig{
 		Posture:       constants.PostureDoctrine,
-		HTTPPort:      8080,
 		HTTPSPort:     8443,
 		DataDir:       constants.TestPathVarLibDataDir,
 		PKIDir:        constants.TestPathVarLibPKIDir,
@@ -453,7 +433,6 @@ func TestGatewayConfig_DoctrinePostureScenario(t *testing.T) {
 func TestGatewayConfig_NotaryPostureScenario(t *testing.T) {
 	cfg := GatewayConfig{
 		Posture:       constants.PostureNotary,
-		HTTPPort:      8080,
 		HTTPSPort:     8443,
 		DataDir:       constants.TestPathVarLibDataDir,
 		PKIDir:        constants.TestPathVarLibPKIDir,
@@ -476,39 +455,31 @@ func TestGatewayConfig_NotaryPostureScenario(t *testing.T) {
 func TestGatewayConfig_PortBoundaries(t *testing.T) {
 	tests := []struct {
 		name      string
-		httpPort  int
 		httpsPort int
 	}{
-		{"zero ports", 0, 0},
-		{"privileged HTTP", 80, 0},
-		{"privileged HTTPS", 0, 443},
-		{"standard HTTP", 8080, 0},
-		{"standard HTTPS", 0, 8443},
-		{"both standard", 8080, 8443},
-		{"max port", 65535, 65535},
-		{"high ports", 18080, 18443},
+		{"zero port", 0},
+		{"privileged HTTPS", 443},
+		{"standard HTTPS", 8443},
+		{"max port", 65535},
+		{"high port", 18443},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := GatewayConfig{HTTPPort: tt.httpPort, HTTPSPort: tt.httpsPort}
-			assert.Equal(t, tt.httpPort, cfg.HTTPPort)
+			cfg := GatewayConfig{HTTPSPort: tt.httpsPort}
 			assert.Equal(t, tt.httpsPort, cfg.HTTPSPort)
 
 			opts := gatewayConfigToOptions(cfg)
-			assert.Equal(t, tt.httpPort, opts.HTTPPort)
 			assert.Equal(t, tt.httpsPort, opts.HTTPSPort)
 		})
 	}
 }
 
 func TestGatewayConfig_NegativePorts(t *testing.T) {
-	cfg := GatewayConfig{HTTPPort: -1, HTTPSPort: -1}
-	assert.Equal(t, -1, cfg.HTTPPort)
+	cfg := GatewayConfig{HTTPSPort: -1}
 	assert.Equal(t, -1, cfg.HTTPSPort)
 
 	opts := gatewayConfigToOptions(cfg)
-	assert.Equal(t, -1, opts.HTTPPort, "mapping should preserve negative values without validation")
 	assert.Equal(t, -1, opts.HTTPSPort)
 }
 
@@ -619,10 +590,9 @@ func TestGatewayConfigToOptions_AllowTestPortZeroAlwaysFalse(t *testing.T) {
 		{"empty config", GatewayConfig{}},
 		{"full config", GatewayConfig{
 			Posture:   constants.PostureConsensus,
-			HTTPPort:  8080,
 			HTTPSPort: 8443,
 		}},
-		{"zero ports", GatewayConfig{HTTPPort: 0, HTTPSPort: 0}},
+		{"zero ports", GatewayConfig{HTTPSPort: 0}},
 	}
 
 	for _, tt := range tests {
@@ -722,14 +692,13 @@ func TestGatewayConfigToOptions_DownstreamWithPosture(t *testing.T) {
 func TestGatewayConfigToOptions_RoundTripIntegrity(t *testing.T) {
 	original := GatewayConfig{
 		Posture:             constants.PostureNotary,
-		HTTPPort:            8080,
 		HTTPSPort:           8443,
 		DataDir:             constants.TestPathShortData,
 		PKIDir:              constants.TestPathShortPKI,
 		SecretsDir:          constants.TestPathShortSecrets,
 		PasskeyRpID:         "localhost",
 		PasskeyRpName:       "ztd",
-		PasskeyRpOrigins:    []string{"http://localhost:8087", "https://localhost:8450"},
+		PasskeyRpOrigins:    []string{"https://localhost:8450"},
 		RateLimitRPS:        10.0,
 		RateLimitBurst:      20,
 		CertIdentityMode:    "full",
@@ -741,7 +710,6 @@ func TestGatewayConfigToOptions_RoundTripIntegrity(t *testing.T) {
 	opts := gatewayConfigToOptions(original)
 
 	assert.Equal(t, original.Posture, opts.Posture)
-	assert.Equal(t, original.HTTPPort, opts.HTTPPort)
 	assert.Equal(t, original.HTTPSPort, opts.HTTPSPort)
 	assert.Equal(t, original.DataDir, opts.DataDir)
 	assert.Equal(t, original.PKIDir, opts.PKIDir)
@@ -763,21 +731,17 @@ func TestGatewayConfigToOptions_RoundTripIntegrity(t *testing.T) {
 
 func TestGatewayConfig_StandardPortValues(t *testing.T) {
 	cfg := GatewayConfig{
-		HTTPPort:  constants.Ports.OperatorHttp,
 		HTTPSPort: constants.Ports.OperatorHttps,
 	}
 
-	assert.Equal(t, 8080, cfg.HTTPPort, "HTTP port should match standard gateway HTTP port")
 	assert.Equal(t, 8443, cfg.HTTPSPort, "HTTPS port should match standard gateway HTTPS port")
 }
 
 func TestGatewayConfigToOptions_StandardPortsPreserved(t *testing.T) {
 	cfg := GatewayConfig{
-		HTTPPort:  constants.Ports.OperatorHttp,
 		HTTPSPort: constants.Ports.OperatorHttps,
 	}
 	opts := gatewayConfigToOptions(cfg)
 
-	assert.Equal(t, constants.Ports.OperatorHttp, opts.HTTPPort)
 	assert.Equal(t, constants.Ports.OperatorHttps, opts.HTTPSPort)
 }

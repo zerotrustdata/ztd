@@ -220,6 +220,57 @@ func (vs *ZtdoService) validateOperatorSession(ctx context.Context, sessionID st
 	return nil
 }
 
+// mintDeployLinkKeys requests one-time JIT device link keys from the Gateway
+// for an active ACTION_TYPE_OPERATOR_DEPLOY transaction assigned to this Operator.
+func (vs *ZtdoService) mintDeployLinkKeys(ctx context.Context, txID string, count int) ([]string, error) {
+	if txID == "" || count <= 0 {
+		return nil, constants.ErrDeviceLinkKeyDeployUnauthorized
+	}
+	endpoint, err := url.Parse(vs.config.PubSubURL)
+	if err != nil || endpoint.Host == "" || (endpoint.Scheme != "wss" && endpoint.Scheme != "https") {
+		return nil, fmt.Errorf("operator deploy link keys: invalid Gateway endpoint %q: %w", vs.config.PubSubURL, constants.ErrValidationFailed)
+	}
+	endpoint.Scheme = "https"
+	endpoint.Path = constants.APIPaths.OperatorsDeployLinkKeys
+	endpoint.RawQuery = ""
+	endpoint.Fragment = ""
+	body, err := json.Marshal(models.OperatorDeployLinkKeysRequest{
+		TransactionID: txID,
+		Count:         count,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("operator deploy link keys: encode request: %w", err)
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), bytes.NewReader(body))
+	if err != nil {
+		return nil, fmt.Errorf("operator deploy link keys: create request: %w", err)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	if vs.sessionValidationHTTPClient == nil {
+		return nil, fmt.Errorf("operator deploy link keys: HTTP client unavailable: %w", constants.ErrServiceUnavailable)
+	}
+	response, err := vs.sessionValidationHTTPClient.Do(request)
+	if err != nil {
+		return nil, fmt.Errorf("operator deploy link keys: Gateway request: %w", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusCreated && response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("operator deploy link keys: Gateway returned HTTP %d: %w", response.StatusCode, constants.ErrDeviceLinkKeyDeployUnauthorized)
+	}
+	var minted models.DeviceLinkKeyCreateResponse
+	if err := json.NewDecoder(response.Body).Decode(&minted); err != nil {
+		return nil, fmt.Errorf("operator deploy link keys: decode response: %w", err)
+	}
+	if len(minted.Keys) != count {
+		return nil, fmt.Errorf("operator deploy link keys: expected %d keys, got %d: %w", count, len(minted.Keys), constants.ErrDeviceLinkKeyCountInvalid)
+	}
+	out := make([]string, count)
+	for i, k := range minted.Keys {
+		out[i] = k.LinkKey
+	}
+	return out, nil
+}
+
 func (vs *ZtdoService) configureSessionValidationClient() error {
 	tlsCfg, err := vs.tlsConfig.GetTLSConfig()
 	if err != nil {
@@ -436,8 +487,9 @@ func (vs *ZtdoService) Start(ctx context.Context) (err error) {
 		LlamaCppServer:             vs.llamaCppServer,
 		ProviderBoundaryObserver:   handlers.ProviderBoundaryObserver,
 		ModelProvenanceOperator:    handlers.ModelProvenanceOperator,
-		OperatorDeployLocalTargets: vs.deployTargets,
-		ActuatorSigningKey:         actuatorPriv,
+		OperatorDeployLocalTargets:  vs.deployTargets,
+		OperatorDeployLinkKeyIssuer: vs.mintDeployLinkKeys,
+		ActuatorSigningKey:          actuatorPriv,
 		ActuatorKeyID:              actuatorKeyID,
 		AuditorSigningKey:          auditorPriv,
 		AuditorKeyID:               auditorKeyID,

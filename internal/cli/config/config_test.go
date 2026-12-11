@@ -317,17 +317,6 @@ func TestConfig_OperatorPublicURL(t *testing.T) {
 	})
 }
 
-func TestConfig_OperatorDiscoveryURL(t *testing.T) {
-	t.Run("returns Operator discovery URL for CA download over plain HTTP", func(t *testing.T) {
-		config := &Config{
-			Paths: &PathsConfig{},
-		}
-
-		result := config.OperatorDiscoveryURL()
-		assert.Equal(t, network.LocalhostHTTPURL(constants.Ports.OperatorHttp), result)
-	})
-}
-
 func TestDefaultConstants(t *testing.T) {
 	t.Run("default runtime dir constant", func(t *testing.T) {
 		assert.Equal(t, ".ztd", DefaultRuntimeDir)
@@ -514,20 +503,7 @@ func TestLoadIntegration(t *testing.T) {
 	})
 }
 
-func TestSetHTTPEndpointOverride_OnlyAffectsDiscoveryURL(t *testing.T) {
-	SetEndpointOverride("")
-	t.Cleanup(func() { SetEndpointOverride("") })
-
-	SetHTTPEndpointOverride("remote.example.com")
-
-	cfg := &Config{Paths: &PathsConfig{}}
-	assert.Contains(t, cfg.OperatorDiscoveryURL(), "remote.example.com")
-	assert.Contains(t, cfg.OperatorDiscoveryURL(), "http://")
-	assert.NotContains(t, cfg.OperatorPublicURL(), "remote.example.com")
-	assert.NotContains(t, cfg.OperatorHTTPURL(), "remote.example.com")
-}
-
-func TestSetHTTPSEndpointOverride_OnlyAffectsPublicAndHTTPURL(t *testing.T) {
+func TestSetHTTPSEndpointOverride_AffectsPublicAndHTTPURL(t *testing.T) {
 	SetEndpointOverride("")
 	t.Cleanup(func() { SetEndpointOverride("") })
 
@@ -538,17 +514,15 @@ func TestSetHTTPSEndpointOverride_OnlyAffectsPublicAndHTTPURL(t *testing.T) {
 	assert.Contains(t, cfg.OperatorPublicURL(), "https://")
 	assert.Contains(t, cfg.OperatorHTTPURL(), "remote.example.com")
 	assert.Contains(t, cfg.OperatorHTTPURL(), "https://")
-	assert.NotContains(t, cfg.OperatorDiscoveryURL(), "remote.example.com")
 }
 
-func TestSetEndpointOverride_AffectsBoth(t *testing.T) {
+func TestSetEndpointOverride_AffectsAllURLs(t *testing.T) {
 	SetEndpointOverride("")
 	t.Cleanup(func() { SetEndpointOverride("") })
 
 	SetEndpointOverride("remote.example.com")
 
 	cfg := &Config{Paths: &PathsConfig{}}
-	assert.Contains(t, cfg.OperatorDiscoveryURL(), "remote.example.com")
 	assert.Contains(t, cfg.OperatorPublicURL(), "remote.example.com")
 	assert.Contains(t, cfg.OperatorHTTPURL(), "remote.example.com")
 }
@@ -561,7 +535,6 @@ func TestSetEndpointOverride_FullURLReturnedAsIs(t *testing.T) {
 	SetEndpointOverride(fullURL)
 
 	cfg := &Config{Paths: &PathsConfig{}}
-	assert.Equal(t, fullURL, cfg.OperatorDiscoveryURL())
 	assert.Equal(t, fullURL, cfg.OperatorPublicURL())
 	assert.Equal(t, fullURL, cfg.OperatorHTTPURL())
 }
@@ -600,25 +573,23 @@ func TestOperatorPublicURL_HostFullURL(t *testing.T) {
 	})
 }
 
-// A Gateway that shifted off busy default ports records the ports it bound;
-// the default (no --endpoint) URLs must follow them, while explicit overrides
+// A Gateway that shifted off a busy default port records the port it bound;
+// the default (no --endpoint) URLs must follow it, while explicit overrides
 // still win.
-func TestSetLocalGatewayPorts_DefaultURLsFollowBoundPorts(t *testing.T) {
+func TestSetLocalGatewayPort_DefaultURLsFollowBoundPort(t *testing.T) {
 	SetEndpointOverride("")
-	SetLocalGatewayPorts(0, 0)
+	SetLocalGatewayPort(0)
 	t.Cleanup(func() {
 		SetEndpointOverride("")
-		SetLocalGatewayPorts(0, 0)
+		SetLocalGatewayPort(0)
 	})
 
-	SetLocalGatewayPorts(8087, 8450)
+	SetLocalGatewayPort(8450)
 
 	cfg := &Config{Paths: &PathsConfig{}}
 	assert.Equal(t, 8450, cfg.OperatorHTTPSPort())
 	assert.Equal(t, network.LocalhostHTTPSURL(8450), cfg.OperatorHTTPURL())
-	assert.Equal(t, network.LocalhostHTTPURL(8087), cfg.OperatorDiscoveryURL())
 
 	SetEndpointOverride("remote.example.com:9000")
 	assert.Equal(t, "https://remote.example.com:9000", cfg.OperatorHTTPURL())
-	assert.Equal(t, "http://remote.example.com:9000", cfg.OperatorDiscoveryURL())
 }

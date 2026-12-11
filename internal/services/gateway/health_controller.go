@@ -127,31 +127,6 @@ func (c *HealthController) handleHealth(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
-// @Summary		Bootstrap health check
-// @Description	Returns the current health status during bootstrap (no state root check)
-// @Tags			health
-// @Accept			json
-// @Produce		json
-// @Success		200	{object}	models.HealthResponse
-// @Router			/health/bootstrap [get]
-func (c *HealthController) handleBootstrapHealth(w http.ResponseWriter, r *http.Request) {
-	if c.isReady != nil && !c.isReady() {
-		c.responder.Error(w, http.StatusServiceUnavailable, "service initializing")
-		return
-	}
-
-	c.responder.JSON(w, http.StatusOK, models.HealthResponse{
-		Status:          constants.GatewayModeStatusOK,
-		Mode:            constants.GatewayModeGateway,
-		Version:         c.cfg.Version,
-		PID:             os.Getpid(),
-		GovernanceReady: c.isGovernanceReady != nil && c.isGovernanceReady(r.Context()),
-		Posture:         c.cfg.Gateway.Posture,
-		A2AIngress:      c.cfg.Gateway.A2AIngressEnabled(),
-		Consensus:       c.consensusSummary(r.Context()),
-	})
-}
-
 // @Summary		State root
 // @Description	Returns the current state merkle root for envelope binding
 // @Tags			state

@@ -21,9 +21,15 @@ package platform
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"log/slog"
+	"math/big"
 	"net"
 	"net/http"
 	"os"
@@ -34,8 +40,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/zerotrustdata/ztd/internal/certs"
 	"github.com/zerotrustdata/ztd/internal/cli/serve"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
@@ -249,12 +257,46 @@ func freeTCPPort(t *testing.T) int {
 	return port
 }
 
-// bindForeignHealthServer binds a minimal health endpoint on port that
+// bindForeignHealthServer binds a minimal HTTPS health endpoint on port that
 // reports a real but wrong PID, emulating a colliding process that answers
 // ztd-shaped health checks (for example a re-executed test binary from
 // another package that claimed the same free port).
-func bindForeignHealthServer(t *testing.T, port int) {
+func bindForeignHealthServer(t *testing.T, fileSvc fs.RuntimeFileService, port int) {
 	t.Helper()
+	caKey, err := pqcrypto.GenerateKey()
+	require.NoError(t, err)
+	now := time.Now()
+	caTmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "foreign CA"},
+		NotBefore:             now.Add(-time.Minute),
+		NotAfter:              now.Add(time.Hour),
+		KeyUsage:              x509.KeyUsageCertSign,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+		SignatureAlgorithm:    x509.MLDSA65,
+	}
+	caDER, err := x509.CreateCertificate(rand.Reader, caTmpl, caTmpl, caKey.PublicKey(), caKey)
+	require.NoError(t, err)
+	caCert, err := x509.ParseCertificate(caDER)
+	require.NoError(t, err)
+	leafKey, err := pqcrypto.GenerateKey()
+	require.NoError(t, err)
+	leafTmpl := &x509.Certificate{
+		SerialNumber:       big.NewInt(2),
+		Subject:            pkix.Name{CommonName: "127.0.0.1"},
+		IPAddresses:        []net.IP{net.ParseIP("127.0.0.1")},
+		NotBefore:          now.Add(-time.Minute),
+		NotAfter:           now.Add(time.Hour),
+		KeyUsage:           x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:        []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		SignatureAlgorithm: x509.MLDSA65,
+	}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, caCert, leafKey.PublicKey(), caKey)
+	require.NoError(t, err)
+	bundleRel := filepath.Join(constants.PkiDirname, constants.PkiSubdirTrust, constants.PkiFileGatewayBundle)
+	require.NoError(t, fileSvc.WriteFile(context.Background(), bundleRel, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER}), constants.PermFilePublic))
+
 	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
 	require.NoError(t, err)
 	mux := http.NewServeMux()
@@ -263,8 +305,13 @@ func bindForeignHealthServer(t *testing.T, port int) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = fmt.Fprintf(w, `{"status":"ok","mode":"gateway","posture":"doctrine","pid":%d}`, os.Getpid())
 	})
+	tlsConfig := &tls.Config{
+		Certificates:     []tls.Certificate{{Certificate: [][]byte{leafDER, caDER}, PrivateKey: leafKey}},
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: certs.FIPSCurvePreferences(),
+	}
 	srv := &http.Server{Handler: mux}
-	go func() { _ = srv.Serve(ln) }()
+	go func() { _ = srv.Serve(tls.NewListener(ln, tlsConfig)) }()
 	t.Cleanup(func() { _ = srv.Close() })
 }
 
@@ -288,19 +335,18 @@ func bindForeignHealthServerAfterPIDWrite(t *testing.T, fileSvc fs.RuntimeFileSe
 			return
 		}
 		if exists {
-			bindForeignHealthServer(t, port)
+			bindForeignHealthServer(t, fileSvc, port)
 			return
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
 }
 
-// startOptsOnFreePorts returns OperatorStartOptions pinned to currently free
-// ports so the test knows in advance which port StartOperator will select.
+// startOptsOnFreePorts returns OperatorStartOptions pinned to a currently free
+// HTTPS port so the test knows in advance which port StartOperator will select.
 func startOptsOnFreePorts(t *testing.T) *OperatorStartOptions {
 	t.Helper()
 	opts := minimalStartOpts()
-	opts.HTTPPort = freeTCPPort(t)
 	opts.HTTPSPort = freeTCPPort(t)
 	return opts
 }
@@ -313,7 +359,7 @@ func startOptsOnFreePorts(t *testing.T) *OperatorStartOptions {
 func TestStartOperator_ForeignHealthServerAfterChildExitIsRejected(t *testing.T) {
 	fileSvc := newStartFailureFileSvc(t)
 	opts := startOptsOnFreePorts(t)
-	httpPort := opts.HTTPPort
+	httpsPort := opts.HTTPSPort
 
 	pm, err := NewProcessManager(fileSvc)
 	require.NoError(t, err)
@@ -322,7 +368,7 @@ func TestStartOperator_ForeignHealthServerAfterChildExitIsRejected(t *testing.T)
 	defer close(done)
 	startErrCh := make(chan error, 1)
 	go func() { startErrCh <- pm.StartOperator(t.Context(), opts) }()
-	go bindForeignHealthServerAfterPIDWrite(t, fileSvc, httpPort, done) //nolint:testifylint // shared helper keeps require for the test goroutine
+	go bindForeignHealthServerAfterPIDWrite(t, fileSvc, httpsPort, done) //nolint:testifylint // shared helper keeps require for the test goroutine
 
 	select {
 	case startErr := <-startErrCh:
@@ -345,7 +391,7 @@ func TestStartOperator_ForeignHealthServerWhileChildAliveIsRejected(t *testing.T
 	t.Setenv(string(constants.EnvVar.TestReexec), "hold")
 	fileSvc := newStartFailureFileSvc(t)
 	opts := startOptsOnFreePorts(t)
-	httpPort := opts.HTTPPort
+	httpsPort := opts.HTTPSPort
 
 	pm, err := NewProcessManager(fileSvc)
 	require.NoError(t, err)
@@ -355,7 +401,7 @@ func TestStartOperator_ForeignHealthServerWhileChildAliveIsRejected(t *testing.T
 	defer close(done)
 	startErrCh := make(chan error, 1)
 	go func() { startErrCh <- pm.StartOperator(t.Context(), opts) }()
-	go bindForeignHealthServerAfterPIDWrite(t, fileSvc, httpPort, done) //nolint:testifylint // shared helper keeps require for the test goroutine
+	go bindForeignHealthServerAfterPIDWrite(t, fileSvc, httpsPort, done) //nolint:testifylint // shared helper keeps require for the test goroutine
 
 	select {
 	case startErr := <-startErrCh:

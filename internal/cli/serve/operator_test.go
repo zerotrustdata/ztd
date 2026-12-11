@@ -113,7 +113,7 @@ func TestOperatorFingerprintOptions_IncludesRuntimePort(t *testing.T) {
 	assert.Equal(t, auth.FingerprintOptions{
 		LocalDir: "/var/lib/ollama/models",
 		Account:  "operator-user",
-		Port:     constants.Ports.OperatorHttp,
+		Port:     constants.Ports.OperatorHttps,
 	}, got)
 }
 
@@ -386,7 +386,6 @@ func TestBuildOperatorLoadOptions_BasicMapping(t *testing.T) {
 	loadOpts := buildOperatorLoadOptions(opts, "10.0.0.1", "/work/dir")
 
 	assert.Equal(t, "10.0.0.1", loadOpts.OperatorEndpoint)
-	assert.Equal(t, 0, loadOpts.HTTPPort)
 	assert.Equal(t, 0, loadOpts.HTTPSPort)
 	assert.True(t, loadOpts.CloudMode)
 	assert.Equal(t, "aws", loadOpts.CloudProvider)
@@ -430,11 +429,9 @@ func TestBuildOperatorLoadOptions_EnvVarsPropagated(t *testing.T) {
 
 func TestBuildOperatorLoadOptions_GatewayPortsDefaultToZeroAndPassThroughWhenSet(t *testing.T) {
 	loadOpts := buildOperatorLoadOptions(ServeOperatorOptions{}, "10.0.0.1", "/work")
-	assert.Equal(t, 0, loadOpts.HTTPPort)
 	assert.Equal(t, 0, loadOpts.HTTPSPort)
 
-	loadOpts = buildOperatorLoadOptions(ServeOperatorOptions{HTTPPort: 9080, HTTPSPort: 9443}, "10.0.0.1", "/work")
-	assert.Equal(t, 9080, loadOpts.HTTPPort)
+	loadOpts = buildOperatorLoadOptions(ServeOperatorOptions{HTTPSPort: 9443}, "10.0.0.1", "/work")
 	assert.Equal(t, 9443, loadOpts.HTTPSPort)
 }
 
@@ -461,7 +458,6 @@ func TestBuildOperatorLoadOptions_AllFieldsPopulated(t *testing.T) {
 	loadOpts := buildOperatorLoadOptions(opts, "operator.internal:8443", "/custom/work")
 
 	assert.Equal(t, "operator.internal:8443", loadOpts.OperatorEndpoint)
-	assert.Equal(t, 0, loadOpts.HTTPPort)
 	assert.Equal(t, 0, loadOpts.HTTPSPort)
 	assert.True(t, loadOpts.CloudMode)
 	assert.Equal(t, "gcp", loadOpts.CloudProvider)

@@ -84,7 +84,6 @@ type operatorStatus struct {
 	Status       string
 	Host         string
 	Dir          string
-	Port         int
 	Capabilities constants.OperatorCapabilities
 
 	// reported maps a start flag to its value. A missing key means the source
@@ -106,7 +105,6 @@ func operatorStatusFromDocument(op *operatorv1.OperatorDocument) operatorStatus 
 		Status:       op.Status,
 		Host:         operatorHostnameDisplay(op),
 		Dir:          op.LocalDir,
-		Port:         int(op.Port),
 		Capabilities: operatorcapability.GetOperatorCapabilities(op),
 		reported:     map[string]string{},
 	}
@@ -116,9 +114,6 @@ func operatorStatusFromDocument(op *operatorv1.OperatorDocument) operatorStatus 
 	}
 	if row.Dir == "" {
 		row.Dir = rc.LocalDir
-	}
-	if row.Port == 0 {
-		row.Port = int(rc.HttpPort)
 	}
 	row.reportCustom(rc.LogLevel, rc.CloudMode, rc.CloudProvider)
 	// An Inference Operator serves exactly one local provider; list only its
@@ -210,9 +205,6 @@ func (o *operatorStatus) reportCustom(logLevel string, cloud bool, provider stri
 // fillFromProfile adds the values the Gateway launched its embedded Operator
 // with. Values the registry already reported are kept.
 func (o *operatorStatus) fillFromProfile(cfg serve.GatewayConfig) {
-	if o.Port == 0 {
-		o.Port = cfg.HTTPPort
-	}
 	if _, ok := o.reported[flagLog]; !ok {
 		o.reportCustom(cfg.LogLevel, false, "")
 	}
@@ -382,14 +374,14 @@ func printOperatorTables(w io.Writer, inv operatorInventory) {
 	}
 	fmt.Fprintln(w, "Operators")
 	table := tabwriter.NewWriter(w, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(table, "  OPERATOR ID\tTYPE\tSTATUS\tHOST\tHTTP PORT\tCAPABILITIES\tDIRECTORY")
+	fmt.Fprintln(table, "  OPERATOR ID\tTYPE\tSTATUS\tHOST\tCAPABILITIES\tDIRECTORY")
 	for _, op := range inv.Operators {
 		capabilities := op.Capabilities.String()
 		if len(op.Capabilities) == 0 {
 			capabilities = "unknown"
 		}
-		fmt.Fprintf(table, "  %s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			op.ID, op.Type, op.Status, op.Host, portDisplay(op.Port), capabilities, valueOrUnknown(op.Dir))
+		fmt.Fprintf(table, "  %s\t%s\t%s\t%s\t%s\t%s\n",
+			op.ID, op.Type, op.Status, op.Host, capabilities, valueOrUnknown(op.Dir))
 	}
 	_ = table.Flush()
 
@@ -410,13 +402,6 @@ func printOperatorTables(w io.Writer, inv operatorInventory) {
 	if inv.Unavailable != "" {
 		fmt.Fprintf(w, "\nRemote Operators  unavailable (%s)\n", inv.Unavailable)
 	}
-}
-
-func portDisplay(port int) string {
-	if port <= 0 {
-		return cellUnknown
-	}
-	return strconv.Itoa(port)
 }
 
 func valueOrUnknown(value string) string {

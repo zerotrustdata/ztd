@@ -83,7 +83,6 @@ func TestGatewayRestartCmd_RestoresCompleteConfigFromProfile_AfterFix(t *testing
 	// Write a complete launch profile with browser-relevant fields.
 	profileCfg := serve.GatewayConfig{
 		Posture:          constants.PostureConsensus,
-		HTTPPort:         8080,
 		HTTPSPort:        8443,
 		LogLevel:         "info",
 		CertIdentityMode: "full",
@@ -130,7 +129,6 @@ func TestGatewayRestartCmd_RestoresCompleteConfigFromProfile_AfterFix(t *testing
 	assert.Equal(t, "your-app.lovable.app", profile.Config.PasskeyRpID, cmdtest.RegressionMarkerAfterFix)
 	assert.Equal(t, []string{"https://your-app.lovable.app"}, profile.Config.AllowedOrigins, cmdtest.RegressionMarkerAfterFix)
 	assert.Equal(t, "https://your-app.lovable.app", profile.Config.PublicBaseURL, cmdtest.RegressionMarkerAfterFix)
-	assert.Equal(t, 8080, profile.Config.HTTPPort, cmdtest.RegressionMarkerAfterFix)
 	assert.Equal(t, 8443, profile.Config.HTTPSPort, cmdtest.RegressionMarkerAfterFix)
 
 	_ = cmdtest.RegressionMarkerIssue
@@ -148,7 +146,6 @@ func TestGatewayRestartCmd_PreservesCompleteConfigFields_AfterFix(t *testing.T) 
 	// would persist to the launch profile.
 	restartCfg := serve.GatewayConfig{
 		Posture:          constants.PostureConsensus,
-		HTTPPort:         8080,
 		HTTPSPort:        8443,
 		LogLevel:         "info",
 		CertIdentityMode: "full",
@@ -169,7 +166,6 @@ func TestGatewayRestartCmd_PreservesCompleteConfigFields_AfterFix(t *testing.T) 
 	assert.NotEmpty(t, restartCfg.PasskeyRpName, cmdtest.RegressionMarkerAfterFix)
 	assert.NotEmpty(t, restartCfg.PasskeyRpOrigins, cmdtest.RegressionMarkerAfterFix)
 	assert.NotEmpty(t, restartCfg.PublicBaseURL, cmdtest.RegressionMarkerAfterFix)
-	assert.NotZero(t, restartCfg.HTTPPort, cmdtest.RegressionMarkerAfterFix)
 	assert.NotZero(t, restartCfg.HTTPSPort, cmdtest.RegressionMarkerAfterFix)
 	assert.NotEmpty(t, restartCfg.CertIdentityMode, cmdtest.RegressionMarkerAfterFix)
 	assert.NotEmpty(t, restartCfg.MCPDownstreamURL, cmdtest.RegressionMarkerAfterFix)

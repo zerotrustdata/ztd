@@ -20,7 +20,6 @@ import (
 func TestGatewayFlagsToServeConfig_AllFieldsTransferred(t *testing.T) {
 	flags := GatewayFlags{
 		Posture:          "consensus",
-		HTTPPort:         8080,
 		HTTPSPort:        8443,
 		DataDir:          "/data",
 		PKIDir:           "/pki",
@@ -43,7 +42,6 @@ func TestGatewayFlagsToServeConfig_AllFieldsTransferred(t *testing.T) {
 	cfg := gatewayFlagsToServeConfig(flags)
 
 	assert.Equal(t, constants.Posture("consensus"), cfg.Posture)
-	assert.Equal(t, 8080, cfg.HTTPPort)
 	assert.Equal(t, 8443, cfg.HTTPSPort)
 	assert.Equal(t, "/data", cfg.DataDir)
 	assert.Equal(t, "/pki", cfg.PKIDir)
@@ -69,7 +67,6 @@ func TestGatewayFlagsToServeConfig_EmptyFlags(t *testing.T) {
 	cfg := gatewayFlagsToServeConfig(flags)
 
 	assert.Equal(t, constants.Posture(""), cfg.Posture)
-	assert.Equal(t, 0, cfg.HTTPPort)
 	assert.Equal(t, 0, cfg.HTTPSPort)
 	assert.Empty(t, cfg.DataDir)
 	assert.Empty(t, cfg.PKIDir)
@@ -99,7 +96,6 @@ func TestAddGatewayFlags_RegistersAllFlags(t *testing.T) {
 		defValue string
 	}{
 		{"posture", "doctrine"},
-		{"http-port", "0"},
 		{"https-port", "0"},
 		{"data-dir", ""},
 		{"pki-dir", ""},

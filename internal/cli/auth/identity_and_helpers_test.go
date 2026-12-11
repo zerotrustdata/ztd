@@ -306,18 +306,18 @@ func TestAppEnrollment_ParseRetryAfter(t *testing.T) {
 	}
 }
 
-func TestAppEnrollment_UsesConfigDiscoveryEndpoint(t *testing.T) {
+func TestAppEnrollment_UsesConfigHTTPSEndpoint(t *testing.T) {
 	config.SetEndpointOverride("")
 	t.Cleanup(func() { config.SetEndpointOverride("") })
-	defaultURL := fmt.Sprintf("http://localhost:%d", constants.Ports.OperatorHttp)
+	defaultURL := fmt.Sprintf("https://localhost:%d", constants.Ports.OperatorHttps)
 	tests := []struct {
 		name string
 		host string
 		want string
 	}{
-		{"full URL is used verbatim minus trailing slashes", "http://gw.example:9000//", "http://gw.example:9000"},
-		{"host:port uses the canonical local discovery endpoint", "gw.example:9000", defaultURL},
-		{"bare host uses the canonical local discovery endpoint", "gw.example", defaultURL},
+		{"full URL is used verbatim minus trailing slashes", "https://gw.example:9443//", "https://gw.example:9443"},
+		{"host:port uses the canonical local HTTPS endpoint", "gw.example:9000", defaultURL},
+		{"bare host uses the canonical local HTTPS endpoint", "gw.example", defaultURL},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

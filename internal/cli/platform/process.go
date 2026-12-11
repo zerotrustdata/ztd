@@ -11,6 +11,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,6 +29,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/zerotrustdata/ztd/internal/certs"
 	cliconfig "github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/cli/serve"
 	"github.com/zerotrustdata/ztd/internal/constants"
@@ -128,6 +131,14 @@ func (pm *ProcessManager) WriteNetworkIdentityFile(identityData []byte) (string,
 		return "", fmt.Errorf("%w: %w", constants.ErrFileWriteFailed, err)
 	}
 	return pm.fileSvc.Resolve(relPath), nil
+}
+
+func (pm *ProcessManager) readGatewayTrustBundle(effectivePKIDir string) ([]byte, error) {
+	bundlePath := filepath.Join(effectivePKIDir, constants.PkiSubdirTrust, constants.PkiFileGatewayBundle)
+	if rel, err := pm.fileSvc.RelFromAbs(bundlePath); err == nil {
+		return pm.fileSvc.ReadFile(context.Background(), rel)
+	}
+	return os.ReadFile(bundlePath)
 }
 
 func (pm *ProcessManager) checkPortAvailable(port int, name string) error {
@@ -277,7 +288,6 @@ func (pm *ProcessManager) BuildReExecArgs(opts OperatorStartOptions) ([]string, 
 		"--data-dir", opts.DataDir,
 		"--pki-dir", opts.PKIDir,
 		"--secrets-dir", opts.SecretsDir,
-		"--http-port", strconv.Itoa(opts.HTTPPort),
 		"--https-port", strconv.Itoa(opts.HTTPSPort),
 		"--log", opts.LogLevel,
 	}
@@ -446,7 +456,6 @@ func (pm *ProcessManager) StartOperator(ctx context.Context, opts *OperatorStart
 	}
 
 	// Use provided values or defaults
-	effectiveHTTPPort := opts.HTTPPort
 	effectiveHTTPSPort := opts.HTTPSPort
 	effectiveDataDir := opts.DataDir
 	effectivePKIDir := opts.PKIDir
@@ -465,9 +474,6 @@ func (pm *ProcessManager) StartOperator(ctx context.Context, opts *OperatorStart
 	effectiveLogLevel := opts.LogLevel
 
 	// Use defaults if not provided
-	if effectiveHTTPPort == 0 {
-		effectiveHTTPPort = constants.Ports.OperatorHttp
-	}
 	if effectiveHTTPSPort == 0 {
 		effectiveHTTPSPort = constants.Ports.OperatorHttps
 	}
@@ -484,29 +490,20 @@ func (pm *ProcessManager) StartOperator(ctx context.Context, opts *OperatorStart
 		effectiveLogLevel = constants.LogLevelDefault
 	}
 
-	// Find the first available port starting from httpPort
-	availableHTTPPort, err := pm.findAvailablePort(effectiveHTTPPort, "Operator HTTP")
+	// Find the first available port starting from httpsPort
+	availableHTTPSPort, err := pm.findAvailablePort(effectiveHTTPSPort, "Operator HTTPS")
 	if err != nil {
-		return fmt.Errorf("%w: HTTP port: %w", constants.ErrPortUnavailable, err)
+		return fmt.Errorf("%w: HTTPS port: %w", constants.ErrPortUnavailable, err)
 	}
-
-	// Calculate offset from original httpPort to maintain port spacing
-	offset := availableHTTPPort - effectiveHTTPPort
-	availableHTTPSPort := effectiveHTTPSPort + offset
-
-	// Verify the calculated HTTPS port is available
-	if err := pm.checkPortAvailable(availableHTTPSPort, "Operator HTTPS"); err != nil {
-		return fmt.Errorf("%w: HTTPS port %d: %w", constants.ErrPortUnavailable, availableHTTPSPort, err)
-	}
-	if offset != 0 && opts.Notices != nil {
+	if availableHTTPSPort != effectiveHTTPSPort && opts.Notices != nil {
 		holder := "another process"
-		if holderPID := pm.findProcessOnPort(effectiveHTTPPort); holderPID > 0 {
+		if holderPID := pm.findProcessOnPort(effectiveHTTPSPort); holderPID > 0 {
 			holder = fmt.Sprintf("PID %d", holderPID)
 		}
 		_, _ = fmt.Fprintf(opts.Notices,
-			"[ztd] Port %d is held by %s; the Gateway listens on HTTP %d and HTTPS %d instead.\n"+
-				"[ztd] CLI commands run from this directory follow these ports; Operators on other hosts need -e <host>:%d --port %d.\n",
-			effectiveHTTPPort, holder, availableHTTPPort, availableHTTPSPort, availableHTTPPort, availableHTTPSPort)
+			"[ztd] Port %d is held by %s; the Gateway listens on HTTPS %d instead.\n"+
+				"[ztd] CLI commands run from this directory follow this port; Operators on other hosts need -e <host> --port %d.\n",
+			effectiveHTTPSPort, holder, availableHTTPSPort, availableHTTPSPort)
 	}
 	if err := pm.checkSpectatorListenersFree(opts.GatewayConfig); err != nil {
 		return err
@@ -533,7 +530,6 @@ func (pm *ProcessManager) StartOperator(ctx context.Context, opts *OperatorStart
 		return fmt.Errorf("%w: seek log: %w", constants.ErrProcessStartFailed, err)
 	}
 
-	opts.HTTPPort = availableHTTPPort
 	opts.HTTPSPort = availableHTTPSPort
 	opts.DataDir = effectiveDataDir
 	opts.PKIDir = effectivePKIDir
@@ -632,11 +628,11 @@ func (pm *ProcessManager) StartOperator(ctx context.Context, opts *OperatorStart
 		maxChecks = pm.maxHealthChecks
 	}
 
-	healthURL := fmt.Sprintf("http://%s:%d%s", constants.LocalhostIP, availableHTTPPort, constants.APIPaths.Health)
-	client := &http.Client{
-		Transport: httpclient.NewIPv4Transport(nil),
-		Timeout:   checkInterval,
-	}
+	healthURL := fmt.Sprintf("https://%s:%d%s", constants.LocalhostIP, availableHTTPSPort, constants.APIPaths.Health)
+	var (
+		loadedBundle []byte
+		client       *http.Client
+	)
 	budget := checkInterval * time.Duration(maxChecks)
 	if opts.EvalExplorerEnabled && pm.maxHealthChecks <= 0 {
 		budget += constants.PublicMirrorVerificationTimeout
@@ -658,18 +654,34 @@ healthLoop:
 			break healthLoop
 		default:
 		}
-		req, err := http.NewRequestWithContext(healthCtx, http.MethodGet, healthURL, nil)
-		if err != nil {
-			cleanupErr := errors.Join(stopChild(false), pm.deletePID(constants.OperatorPIDFilename))
-			return fmt.Errorf("%w: health request: %w", constants.ErrProcessStartFailed, errors.Join(err, cleanupErr))
+		if bundlePEM, bErr := pm.readGatewayTrustBundle(effectivePKIDir); bErr == nil && len(bundlePEM) > 0 && !bytes.Equal(bundlePEM, loadedBundle) {
+			pool := x509.NewCertPool()
+			if pool.AppendCertsFromPEM(bundlePEM) {
+				loadedBundle = bundlePEM
+				client = &http.Client{
+					Transport: httpclient.NewIPv4Transport(&tls.Config{
+						RootCAs:          pool,
+						MinVersion:       tls.VersionTLS13,
+						CurvePreferences: certs.FIPSCurvePreferences(),
+					}),
+					Timeout: checkInterval,
+				}
+			}
 		}
-		resp, err := client.Do(req)
-		if err == nil {
-			healthy := resp.StatusCode == http.StatusOK &&
-				healthResponseIsFromChild(resp.Body, cmd.Process.Pid)
-			_ = resp.Body.Close()
-			if healthy && healthCtx.Err() == nil {
-				return nil
+		if client != nil {
+			req, err := http.NewRequestWithContext(healthCtx, http.MethodGet, healthURL, nil)
+			if err != nil {
+				cleanupErr := errors.Join(stopChild(false), pm.deletePID(constants.OperatorPIDFilename))
+				return fmt.Errorf("%w: health request: %w", constants.ErrProcessStartFailed, errors.Join(err, cleanupErr))
+			}
+			resp, err := client.Do(req)
+			if err == nil {
+				healthy := resp.StatusCode == http.StatusOK &&
+					healthResponseIsFromChild(resp.Body, cmd.Process.Pid)
+				_ = resp.Body.Close()
+				if healthy && healthCtx.Err() == nil {
+					return nil
+				}
 			}
 		}
 		// Key store approval has its own bounded allowance, followed by

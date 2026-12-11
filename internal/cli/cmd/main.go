@@ -43,15 +43,13 @@ import (
 
 var osExit = os.Exit
 
-// recordLocalGatewayPorts points a CLI without --endpoint/--port at the ports
-// the Gateway managed from this runtime root actually bound. `gw start` shifts
-// both ports when the requested HTTP port is busy and persists the result in
-// the launch profile; without this the CLI would keep dialing the protocol
-// defaults. The profile is trusted only while its Gateway is running, so a
-// stale profile never redirects the CLI away from a Gateway started another
-// way. Any read failure leaves the protocol defaults in place: `gw restart`
-// and `gw status` own reporting a damaged profile.
-func recordLocalGatewayPorts() {
+// recordLocalGatewayPort points a CLI without --endpoint/--port at the HTTPS
+// port the Gateway managed from this runtime root actually bound. `gw start`
+// shifts the HTTPS port when busy and persists the result in the launch
+// profile; without this the CLI would keep dialing the protocol default. The
+// profile is trusted only while its Gateway is running, so a stale profile
+// never redirects the CLI away from a Gateway started another way.
+func recordLocalGatewayPort() {
 	fileSvc, err := shared.NewFileSvc("", slog.Default())
 	if err != nil {
 		return
@@ -68,7 +66,7 @@ func recordLocalGatewayPorts() {
 	if err != nil || pid == 0 || !pm.IsProcessRunning(pid) {
 		return
 	}
-	config.SetLocalGatewayPorts(profile.Config.HTTPPort, profile.Config.HTTPSPort)
+	config.SetLocalGatewayPort(profile.Config.HTTPSPort)
 }
 
 func NewRootCmd(cliVersion string, vi serve.VersionInfo) *cobra.Command {
@@ -107,17 +105,15 @@ ztd tui`,
 						if h, _, err := net.SplitHostPort(host); err == nil {
 							host = h
 						}
-						config.SetHTTPEndpointOverride(endpoint)
-						config.SetHTTPSEndpointOverride(fmt.Sprintf("%s:%d", host, port))
+						config.SetHTTPSEndpointOverride(net.JoinHostPort(host, fmt.Sprintf("%d", port)))
 					}
 				} else {
 					config.SetEndpointOverride(endpoint)
 				}
 			} else if port > 0 {
-				config.SetHTTPEndpointOverride("localhost")
 				config.SetHTTPSEndpointOverride(fmt.Sprintf("localhost:%d", port))
 			} else if shared.NeedsLaunchProfile(cmd) {
-				recordLocalGatewayPorts()
+				recordLocalGatewayPort()
 			}
 			// Load the working-directory .env only after every pre-run gate has
 			// passed, so a refused command never has its environment populated.
@@ -135,7 +131,7 @@ ztd tui`,
 	}
 	rootCmd.SetContext(shared.ContextWithVersionInfo(ctx, vi))
 
-	rootCmd.PersistentFlags().StringP("endpoint", "e", "", "Gateway HTTP discovery endpoint (host or host:port) for remote enrollment")
+	rootCmd.PersistentFlags().StringP("endpoint", "e", "", "Gateway HTTPS endpoint (host or host:port)")
 	rootCmd.PersistentFlags().IntP("port", "p", 0, "Gateway HTTPS/mTLS port (overrides default 8443; use with --endpoint)")
 	rootCmd.PersistentFlags().Bool("json", false, "Emit machine-readable JSON output (pretty-printed)")
 

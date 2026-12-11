@@ -41,7 +41,8 @@ var APIPaths = struct {
 	OperatorsUnbind   string `json:"operators_unbind"`
 	OperatorsTarget   string `json:"operators_target"`
 	OperatorsSession  string `json:"operators_session"`
-	OperatorsCommands string `json:"operators_commands"`
+	OperatorsCommands       string `json:"operators_commands"`
+	OperatorsDeployLinkKeys string `json:"operators_deploy_link_keys"`
 	// OperatorsIntents is the Tribunal intent ingress: the Gateway deliberates
 	// a command intent through governed inference, then dispatches the audited
 	// arguments as a governed MCP_CALL run_shell_command.
@@ -147,6 +148,7 @@ var APIPaths = struct {
 	AuthPasskeysEnrollmentRegisterVerify     string `json:"auth_passkeys_enrollment_register_verify"`
 	AuthPasskeysEnrollmentPrefix             string `json:"auth_passkeys_enrollment_prefix"`
 	AuthSessionsMe                           string `json:"auth_sessions_me"`
+	AuthDeviceLinkKeys                       string `json:"auth_device_link_keys"`
 	AuthEnrollmentTokenGenerate              string `json:"auth_enrollment_token_generate"`
 	AuthEnrollmentTokenValidate              string `json:"auth_enrollment_token_validate"`
 	// Approval routes
@@ -164,9 +166,6 @@ var APIPaths = struct {
 	WellKnownPKIFingerprint string `json:"well_known_pki_fingerprint"`
 	WellKnownBinPrefix      string `json:"well_known_bin_prefix"`
 	WellKnownPKIPrefix      string `json:"well_known_pki_prefix"`
-	// Deploy scripts
-	DeployScriptLinux   string `json:"deploy_script_linux"`
-	DeployScriptWindows string `json:"deploy_script_windows"`
 	// Console SPA
 	ConsolePrefix string `json:"console_prefix"`
 	// Observe API routes (passkey-scoped, read-only observability surface)
@@ -227,6 +226,7 @@ var APIPaths = struct {
 	OperatorsTarget:                      "/api/v1/operators/target",
 	OperatorsSession:                     "/api/v1/operators/session/",
 	OperatorsCommands:                    "/api/v1/operators/commands",
+	OperatorsDeployLinkKeys:              "/api/v1/operators/deploy-link-keys",
 	OperatorsIntents:                     "/api/v1/operators/intents",
 	OperatorsStop:                        "/api/v1/operators/stop",
 	InferenceDispatch:                    "/api/v1/inference/dispatch",
@@ -325,6 +325,7 @@ var APIPaths = struct {
 	AuthPasskeysEnrollmentRegisterVerify:     "/api/v1/auth/passkeys/enrollment/register/verify",
 	AuthPasskeysEnrollmentPrefix:             "/api/v1/auth/passkeys/enrollment/",
 	AuthSessionsMe:                           "/api/v1/auth/sessions/me",
+	AuthDeviceLinkKeys:                       "/api/v1/auth/device-link-keys",
 	AuthEnrollmentTokenGenerate:              "/api/v1/auth/enrollment-token/generate",
 	AuthEnrollmentTokenValidate:              "/api/v1/auth/enrollment-token/validate",
 	// Approval routes
@@ -342,9 +343,6 @@ var APIPaths = struct {
 	WellKnownPKIFingerprint: "/.well-known/ztd/pki/fingerprint",
 	WellKnownBinPrefix:      "/.well-known/ztd/bin/",
 	WellKnownPKIPrefix:      "/.well-known/ztd/pki/",
-	// Deploy scripts
-	DeployScriptLinux:   "/" + DeployScriptFilenameLinux,
-	DeployScriptWindows: "/" + DeployScriptFilenameWindows,
 	// Console SPA
 	ConsolePrefix: "/console/",
 	// Observe API routes (passkey-scoped, read-only observability surface)

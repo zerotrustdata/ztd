@@ -20,10 +20,12 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
 
+	"github.com/zerotrustdata/ztd/internal/certs"
 	"github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/httpclient"
@@ -53,25 +55,87 @@ import (
 type EnrollmentClient struct {
 	httpClient        *http.Client
 	cfg               *config.Config
+	fileSvc           fs.RuntimeFileService
+	deviceLinkKey     string
 	systemFingerprint func() (string, error)
 }
 
-// NewEnrollmentClient returns an enrollment client using a plain HTTP
-// client (no mTLS) for bootstrap, recovery, and remote operator
-// enrollment. The CLI rotation method builds its own mTLS client from the
-// local identity via BuildMTLSClient.
+// NewEnrollmentClient returns an enrollment client for bootstrap, recovery,
+// and mTLS CLI lifecycle operations. The CLI rotation/renewal methods build
+// their own mTLS client from the local identity via BuildMTLSClient.
 //
 // systemFingerprint, when nil, defaults to the production fingerprint
 // generator. It is injectable for tests.
 func NewEnrollmentClient(cfg *config.Config, systemFingerprint func() (string, error)) *EnrollmentClient {
+	return NewEnrollmentClientWithTrust(nil, cfg, "", systemFingerprint)
+}
+
+// NewEnrollmentClientWithTrust returns an enrollment client configured with
+// fileSvc (for same-host runtime trust-bundle discovery) and an optional JIT
+// Device Link Key (for remote pre-mTLS TLS 1.3 handshake pinning and recovery).
+func NewEnrollmentClientWithTrust(fileSvc fs.RuntimeFileService, cfg *config.Config, deviceLinkKey string, systemFingerprint func() (string, error)) *EnrollmentClient {
 	if systemFingerprint == nil {
 		systemFingerprint = defaultSystemFingerprint
 	}
 	return &EnrollmentClient{
 		httpClient:        &http.Client{Timeout: httpTimeout, Transport: httpclient.NewIPv4Transport(nil)},
 		cfg:               cfg,
+		fileSvc:           fileSvc,
+		deviceLinkKey:     strings.TrimSpace(deviceLinkKey),
 		systemFingerprint: systemFingerprint,
 	}
+}
+
+// WithDeviceLinkKey returns a shallow copy of c bound to deviceLinkKey.
+func (c *EnrollmentClient) WithDeviceLinkKey(deviceLinkKey string) *EnrollmentClient {
+	copied := *c
+	copied.deviceLinkKey = strings.TrimSpace(deviceLinkKey)
+	return &copied
+}
+
+func tlsServerNameForURL(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return "localhost"
+	}
+	host := strings.TrimSpace(u.Hostname())
+	if host == "" {
+		return "localhost"
+	}
+	return host
+}
+
+// preMTLSClient returns the HTTP client for pre-mTLS enrollment endpoints
+// (bootstrap, bootstrap status, CA bundle discovery, and CLI recovery).
+// Plain http:// URLs (test mocks) use c.httpClient directly; https:// URLs
+// authenticate the Gateway either via a JIT Device Link Key (TLS 1.3 handshake
+// Root CA fingerprint pin) or via the local runtime/custom trust bundle.
+func (c *EnrollmentClient) preMTLSClient(targetURL string) (*http.Client, error) {
+	linkKey := strings.TrimSpace(c.deviceLinkKey)
+	if strings.HasPrefix(strings.ToLower(targetURL), "http://") {
+		if linkKey != "" {
+			if _, err := certs.ParseDeviceLinkKey(linkKey); err != nil {
+				return nil, err
+			}
+		}
+		return c.httpClient, nil
+	}
+	if linkKey != "" {
+		parsed, err := certs.ParseDeviceLinkKey(linkKey)
+		if err != nil {
+			return nil, err
+		}
+		return &http.Client{
+			Timeout:   httpTimeout,
+			Transport: httpclient.NewIPv4Transport(certs.DeviceLinkTLSConfig(parsed.RootCAFingerprint, tlsServerNameForURL(targetURL))),
+		}, nil
+	}
+	if c.cfg != nil {
+		if bundleBytes, err := ReadTrustBundle(c.fileSvc, c.cfg); err == nil && len(bundleBytes) > 0 {
+			return BuildTrustedClient(c.fileSvc, c.cfg, httpTimeout)
+		}
+	}
+	return nil, fmt.Errorf("%w: pass --link-key <key> (minted on the Gateway via 'ztd operator link-key' or the Console) or --ca-cert <bundle.pem>", constants.ErrDeviceLinkKeyRequired)
 }
 
 // defaultSystemFingerprint generates the host system fingerprint used by
@@ -113,13 +177,17 @@ func (c *EnrollmentClient) Bootstrap(ctx context.Context, cliCSR string, cliKey 
 		LocalOSUser:       getLocalOSUser(),
 	}
 
-	discoveryURL := c.cfg.OperatorDiscoveryURL()
+	discoveryURL := c.cfg.OperatorHTTPURL()
 	if baseURL != "" {
 		discoveryURL = baseURL
 	}
+	httpClient, err := c.preMTLSClient(discoveryURL)
+	if err != nil {
+		return EnrollmentArtifacts{}, err
+	}
 
 	var resp models.BootstrapResponse
-	if err := postJSON(ctx, c.httpClient, discoveryURL+constants.APIPaths.AuthBootstrap, req, &resp); err != nil {
+	if err := postJSON(ctx, httpClient, discoveryURL+constants.APIPaths.AuthBootstrap, req, &resp); err != nil {
 		return EnrollmentArtifacts{}, err
 	}
 	if !resp.Success {
@@ -161,15 +229,20 @@ func (c *EnrollmentClient) CreateRecoveryRequest(ctx context.Context, cliCSR, ba
 		CLICSRPEM:         cliCSR,
 		SystemFingerprint: systemFp,
 		LocalOSUser:       getLocalOSUser(),
+		DeviceLinkKey:     strings.TrimSpace(c.deviceLinkKey),
 	}
 
-	discoveryURL := c.cfg.OperatorDiscoveryURL()
+	discoveryURL := c.cfg.OperatorHTTPURL()
 	if baseURL != "" {
 		discoveryURL = baseURL
 	}
+	httpClient, err := c.preMTLSClient(discoveryURL)
+	if err != nil {
+		return "", "", "", time.Time{}, err
+	}
 
 	var resp models.CLIRecoveryRequestResponse
-	if err = postJSON(ctx, c.httpClient, discoveryURL+constants.APIPaths.AuthCLIRecoveryRequest, req, &resp); err != nil {
+	if err = postJSON(ctx, httpClient, discoveryURL+constants.APIPaths.AuthCLIRecoveryRequest, req, &resp); err != nil {
 		return "", "", "", time.Time{}, err
 	}
 	if !resp.Success {
@@ -185,9 +258,13 @@ func (c *EnrollmentClient) CreateRecoveryRequest(ctx context.Context, cliCSR, ba
 // (GET /api/v1/auth/cli/recovery/status?token=...). Returns the current
 // lifecycle state. Used by the coordinator's bounded-backoff poll loop.
 func (c *EnrollmentClient) RecoveryStatus(ctx context.Context, token, baseURL string) (models.CLIRecoveryState, error) {
-	discoveryURL := c.cfg.OperatorDiscoveryURL()
+	discoveryURL := c.cfg.OperatorHTTPURL()
 	if baseURL != "" {
 		discoveryURL = baseURL
+	}
+	httpClient, err := c.preMTLSClient(discoveryURL)
+	if err != nil {
+		return "", err
 	}
 
 	url := discoveryURL + constants.APIPaths.AuthCLIRecoveryStatus + "?token=" + token
@@ -195,7 +272,7 @@ func (c *EnrollmentClient) RecoveryStatus(ctx context.Context, token, baseURL st
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", constants.ErrHTTPRequestCreateFailed, err)
 	}
-	resp, err := c.httpClient.Do(httpReq)
+	resp, err := httpClient.Do(httpReq)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", constants.ErrHTTPRequestExecuteFailed, err)
 	}
@@ -234,13 +311,17 @@ func (c *EnrollmentClient) CompleteRecovery(ctx context.Context, requestID, toke
 		Signature: sig,
 	}
 
-	discoveryURL := c.cfg.OperatorDiscoveryURL()
+	discoveryURL := c.cfg.OperatorHTTPURL()
 	if baseURL != "" {
 		discoveryURL = baseURL
 	}
+	httpClient, err := c.preMTLSClient(discoveryURL)
+	if err != nil {
+		return EnrollmentArtifacts{}, err
+	}
 
 	var resp models.CLIRecoveryCompleteResponse
-	if err := postJSON(ctx, c.httpClient, discoveryURL+constants.APIPaths.AuthCLIRecoveryComplete, req, &resp); err != nil {
+	if err := postJSON(ctx, httpClient, discoveryURL+constants.APIPaths.AuthCLIRecoveryComplete, req, &resp); err != nil {
 		return EnrollmentArtifacts{}, err
 	}
 	if !resp.Success {
@@ -664,9 +745,13 @@ func (c *EnrollmentClient) ProbeCLISession(ctx context.Context, fileSvc fs.Runti
 //
 // baseURL, when non-empty, overrides the discovery URL.
 func (c *EnrollmentClient) CheckBootstrapStatus(ctx context.Context, baseURL string) (bool, error) {
-	discoveryURL := c.cfg.OperatorDiscoveryURL()
+	discoveryURL := c.cfg.OperatorHTTPURL()
 	if baseURL != "" {
 		discoveryURL = baseURL
+	}
+	httpClient, err := c.preMTLSClient(discoveryURL)
+	if err != nil {
+		return false, err
 	}
 
 	url := discoveryURL + constants.APIPaths.AuthBootstrapStatus
@@ -674,7 +759,7 @@ func (c *EnrollmentClient) CheckBootstrapStatus(ctx context.Context, baseURL str
 	if err != nil {
 		return false, fmt.Errorf("%w: %w", constants.ErrHTTPRequestCreateFailed, err)
 	}
-	resp, err := c.httpClient.Do(httpReq)
+	resp, err := httpClient.Do(httpReq)
 	if err != nil {
 		return false, fmt.Errorf("%w: %w", constants.ErrServiceUnavailable, err)
 	}
@@ -706,10 +791,14 @@ func (c *EnrollmentClient) CheckBootstrapStatus(ctx context.Context, baseURL str
 //
 // See EnrollmentGateway.DiscoverGatewayCA for the contract.
 func (c *EnrollmentClient) DiscoverGatewayCA(ctx context.Context) ([]byte, string, error) {
-	discoveryURL := c.cfg.OperatorDiscoveryURL()
+	discoveryURL := c.cfg.OperatorHTTPURL()
+	httpClient, err := c.preMTLSClient(discoveryURL)
+	if err != nil {
+		return nil, "", err
+	}
 	caURL := discoveryURL + constants.APIPaths.WellKnownPKICABundle
 
-	result, err := DiscoverLiveTrustBundle(ctx, caURL, time.Now)
+	result, err := DiscoverLiveTrustBundleWithClient(ctx, caURL, httpClient, time.Now)
 	if err != nil {
 		return nil, "", err
 	}

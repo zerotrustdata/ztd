@@ -178,12 +178,7 @@ func evalLoopPhases(t *testing.T, r *releaseSmokeRun, endpoint string, st *evalL
 }
 
 func (r *releaseSmokeRun) deployEvalInference(ctx context.Context, root, endpoint string) (string, string, error) {
-	cfg, err := cliconfig.Load(r.gwRoot)
-	if err != nil {
-		return "", "", err
-	}
-	trust := cfg.ResolvedTrustBundlePath()
-	out, err := r.ztd(ctx, "deploy-inference", r.gwRoot, "-e", "127.0.0.1", "operator", "deploy", "--local", "--dest-dir", root, "--background", "--approve", "--capabilities", "inference,observer", "--inference-ollama-endpoint", endpoint, "--trust-bundle", trust, "--gateway-http-port", strconv.Itoa(r.ports.http), "--gateway-https-port", strconv.Itoa(r.ports.https), "--accept-unrecoverable")
+	out, err := r.ztd(ctx, "deploy-inference", r.gwRoot, "-e", "127.0.0.1", "operator", "deploy", "--local", "--dest-dir", root, "--background", "--approve", "--capabilities", "inference,observer", "--inference-ollama-endpoint", endpoint, "--gateway-https-port", strconv.Itoa(r.ports.https), "--accept-unrecoverable")
 	if err != nil {
 		return "", "", err
 	}

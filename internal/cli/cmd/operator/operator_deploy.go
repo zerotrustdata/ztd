@@ -17,6 +17,7 @@ import (
 	"net"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -88,8 +89,9 @@ Operators dialing a non-loopback host need a Gateway started with --listen-host 
 the authenticated owner after every Operator is staged, in waves that keep a bounded number
 of Operators between approval and an established command subscription, refilled as Operators
 come online, and verifies every Operator has established its command subscription. Without --approve, Operators remain pending. Repeating a deployment replaces only its own Operators.
---approve requires --trust-bundle, the Gateway CA path on each Operator host. Operators then enroll over wss:// on the
-Gateway HTTPS port, and deploy approves only requests carrying the keys each Operator recorded.`,
+Each started Operator receives a one-time Device Link Key that pins the Gateway Root CA SHA-256
+fingerprint over TLS 1.3 (wss://) without requiring a pre-staged CA bundle, and deploy approves
+only requests carrying the keys each Operator recorded.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := configLoader("")
 			if err != nil {
@@ -130,7 +132,7 @@ Gateway HTTPS port, and deploy approves only requests carrying the keys each Ope
 				return err
 			}
 			var apiClient authcmd.APIClient
-			if approve {
+			if background {
 				useDeployGatewayPorts(cmd)
 				apiClient, err = clientFactory(fileSvc, cfg)
 				if err != nil {
@@ -167,6 +169,7 @@ Gateway HTTPS port, and deploy approves only requests carrying the keys each Ope
 			if background {
 				stageOpts.Preflight = operatorDeployPreflightArgs(cmd, workerEndpoint)
 				stageOpts.PreflightFunc = operatordeploy.ExecuteDeployHostPreflight
+				stageOpts.MintLinkKey = newDeployLinkKeyPool(apiClient, len(hostList)*len(dirs)).Next
 				events, stopEvents, err := connectEvents(ctx, fileSvc, cfg)
 				if err != nil {
 					return err
@@ -367,27 +370,25 @@ var operatorDeployForwardFlags = append([]string{
 	"inference-llamacpp-managed", "inference-llamacpp-server-bin", "inference-llamacpp-port",
 	"inference-keep-alive", "allow-hosted-decision", "decision-model", "decision-only",
 	"provider-boundary-observer-id", "provenance-operator-id", "model-storage-root", "model-storage-format",
-	"gateway-http-port", "gateway-https-port",
+	"gateway-https-port",
 	"heartbeat-interval", "log", "trust-bundle",
 	shared.FlagAcceptUnrecoverable,
 }, config.LlamaCppTuningFlags...)
 
 // operatorDeployPreflightArgs returns the gateway-preflight arguments that probe
-// the same host and ports the workers will dial.
+// the same host and HTTPS port the workers will dial.
 func operatorDeployPreflightArgs(cmd *cobra.Command, endpoint string) []string {
 	args := []string{endpoint}
-	for _, name := range []string{"gateway-http-port", "gateway-https-port"} {
-		if flag := cmd.Flags().Lookup(name); flag.Changed {
-			args = append(args, "--"+name+"="+flag.Value.String())
-		}
+	if flag := cmd.Flags().Lookup("gateway-https-port"); flag.Changed {
+		args = append(args, "--gateway-https-port="+flag.Value.String())
 	}
 	return args
 }
 
-// useDeployGatewayPorts points this CLI's own Gateway calls (cohort approval)
-// at the Gateway ports the workers dial. Deploy's SSH --port shadows the root
-// -p flag, so --gateway-http-port and --gateway-https-port are the only way to
-// name a non-default Gateway port here. An explicit URL endpoint is kept.
+// useDeployGatewayPorts points this CLI's own Gateway calls (link-key minting
+// and cohort approval) at the Gateway HTTPS port the workers dial. Deploy's SSH
+// --port shadows the root -p flag, so --gateway-https-port is the way to name a
+// non-default Gateway port here. An explicit URL endpoint is kept.
 func useDeployGatewayPorts(cmd *cobra.Command) {
 	endpoint, _ := cmd.Flags().GetString("endpoint")
 	host := strings.TrimSpace(endpoint)
@@ -400,9 +401,6 @@ func useDeployGatewayPorts(cmd *cobra.Command) {
 	}
 	if host == "" {
 		host = constants.LocalhostHostname
-	}
-	if flag := cmd.Flags().Lookup("gateway-http-port"); flag.Changed {
-		config.SetHTTPEndpointOverride(net.JoinHostPort(host, flag.Value.String()))
 	}
 	if flag := cmd.Flags().Lookup("gateway-https-port"); flag.Changed {
 		config.SetHTTPSEndpointOverride(net.JoinHostPort(host, flag.Value.String()))
@@ -421,13 +419,57 @@ func operatorDeployStartArgs(cmd *cobra.Command) ([]string, error) {
 	if err := validateHeartbeatInterval(heartbeat); err != nil {
 		return nil, err
 	}
-	for _, name := range []string{"gateway-http-port", "gateway-https-port"} {
-		value, _ := cmd.Flags().GetInt(name)
-		if err := operatordeploy.ValidateGatewayPort(name, value); err != nil {
-			return nil, err
-		}
+	value, _ := cmd.Flags().GetInt("gateway-https-port")
+	if err := operatordeploy.ValidateGatewayPort("gateway-https-port", value); err != nil {
+		return nil, err
 	}
 	return args, nil
+}
+
+type deployLinkKeyPool struct {
+	mu        sync.Mutex
+	client    authcmd.APIClient
+	remaining int
+	buffered  []string
+}
+
+func newDeployLinkKeyPool(client authcmd.APIClient, total int) *deployLinkKeyPool {
+	return &deployLinkKeyPool{client: client, remaining: total}
+}
+
+func (p *deployLinkKeyPool) Next(_ context.Context) (string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.buffered) == 0 {
+		batch := min(max(p.remaining, 1), constants.PlatformEnrollmentMaxLiveOperatorRequests)
+		respBytes, err := p.client.Post(constants.APIPaths.AuthDeviceLinkKeys, models.DeviceLinkKeyCreateRequest{
+			Count: batch,
+		})
+		if err != nil {
+			return "", fmt.Errorf("operator deploy: mint device link keys: %w", err)
+		}
+		var resp models.DeviceLinkKeyCreateResponse
+		if err := json.Unmarshal(respBytes, &resp); err != nil {
+			return "", fmt.Errorf("operator deploy: decode device link keys: %w", err)
+		}
+		if len(resp.Keys) < batch {
+			return "", fmt.Errorf("operator deploy: %w: expected %d keys, got %d", constants.ErrDeviceLinkKeyGenerationFailed, batch, len(resp.Keys))
+		}
+		for _, issued := range resp.Keys {
+			if strings.TrimSpace(issued.LinkKey) == "" {
+				return "", constants.ErrDeviceLinkKeyGenerationFailed
+			}
+			p.buffered = append(p.buffered, issued.LinkKey)
+		}
+		if p.remaining >= batch {
+			p.remaining -= batch
+		} else {
+			p.remaining = 0
+		}
+	}
+	key := p.buffered[0]
+	p.buffered = p.buffered[1:]
+	return key, nil
 }
 
 func validateOperatorDeployFlags(
@@ -511,11 +553,6 @@ func validateOperatorDeployFlags(
 	}
 	if approve && !background {
 		return "", "", fmt.Errorf("%w: --approve requires --background", constants.ErrMissingRequiredField)
-	}
-	// Approving by launch ID is safe only when workers authenticate the
-	// Gateway before announcing a request (wss:// against the pinned CA).
-	if trustBundle, _ := cmd.Flags().GetString("trust-bundle"); approve && strings.TrimSpace(trustBundle) == "" {
-		return "", "", fmt.Errorf("%w: --approve requires --trust-bundle (the Gateway CA on each Operator host)", constants.ErrMissingRequiredField)
 	}
 
 	return effectiveHosts, workerEndpoint, nil

@@ -41,6 +41,9 @@ func ReadTrustBundle(fileSvc fs.RuntimeFileService, cfg *config.Config) ([]byte,
 	if custom := cfg.CustomTrustBundlePath(); custom != "" {
 		return os.ReadFile(custom)
 	}
+	if fileSvc == nil {
+		return nil, constants.ErrNotFound
+	}
 	return fileSvc.ReadFile(context.Background(), cfg.DefaultTrustBundleRelPath())
 }
 
@@ -210,7 +213,7 @@ func LoadCredentials(fileSvc fs.RuntimeFileService, cfg *config.Config) (*Creden
 }
 
 func CheckOperatorRunning(cfg *config.Config) error {
-	return CheckOperatorRunningAtURL(cfg.OperatorDiscoveryURL())
+	return CheckOperatorRunningAtURL(cfg.OperatorHTTPURL())
 }
 
 func CheckOperatorRunningAtURL(operatorURL string) error {

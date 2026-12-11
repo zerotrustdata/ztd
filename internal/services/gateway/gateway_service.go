@@ -86,6 +86,7 @@ type GatewayModeService struct {
 	reg                      *RegistrationService
 	passkey                  *PasskeyHandler
 	enrollmentTokenSvc       *EnrollmentTokenService
+	deviceLinkKeySvc         *DeviceLinkKeyService
 	userSvc                  *UserService
 	cliSessionSvc            *CLISessionService
 	operatorSessionSvc       *OperatorSessionService
@@ -109,7 +110,6 @@ type GatewayModeService struct {
 	observeProducer          *ObserveProducerService
 	responder                *response.Writer
 	scrubbingService         *scrubbing.ScrubbingService
-	server                   *http.Server
 	publicServer             *http.Server
 	publicSpectator          *PublicSpectatorRuntime
 
@@ -276,7 +276,7 @@ func (b *gatewayServiceBuilder) build() (*GatewayModeService, error) {
 		return nil, fmt.Errorf("gateway: create embedded operator working directory: %w", err)
 	}
 	reg := NewRegistrationService(docStore, kvStore, pki, logger, userSvc, cliSessionSvc, operatorSessionSvc, &cfg.Gateway)
-	if err := reg.UpdateOperatorRuntimeConfig(ctx, string(constants.DocIDEmbeddedOperator), &operatorv1.OperatorRuntimeConfig{Capabilities: models.OperatorCapabilitiesToProto(cfg.EffectiveOperatorCapabilities()), HttpPort: int32(cfg.HTTPPort), LocalDir: cfg.WorkDir, InferenceOllamaEndpoint: cfg.Inference.OllamaEndpoint, InferenceLlamacppEndpoint: cfg.Inference.LlamaCppEndpoint, InferenceLlamacppModelRoot: cfg.Inference.LlamaCppModelRoot, InferenceLlamacppManaged: cfg.Inference.LlamaCppManaged, InferenceLlamacppTuning: models.LlamaCppTuningToProto(cfg.Inference.LlamaCppTuning), InferenceKeepAlive: cfg.Inference.KeepAlive, InferenceHostedProviders: cfg.Inference.HostedProviders, ProvenanceOperatorId: cfg.ProvenanceOperator.OperatorID, ProvenanceOperatorModelStorageRoot: cfg.ProvenanceOperator.ModelStorageRoot, ProvenanceOperatorModelStorageFormat: cfg.ProvenanceOperator.ModelStorageFormat, ProviderBoundaryObserverId: cfg.ProviderBoundaryObserver.ObserverID}); err != nil {
+	if err := reg.UpdateOperatorRuntimeConfig(ctx, string(constants.DocIDEmbeddedOperator), &operatorv1.OperatorRuntimeConfig{Capabilities: models.OperatorCapabilitiesToProto(cfg.EffectiveOperatorCapabilities()), LocalDir: cfg.WorkDir, InferenceOllamaEndpoint: cfg.Inference.OllamaEndpoint, InferenceLlamacppEndpoint: cfg.Inference.LlamaCppEndpoint, InferenceLlamacppModelRoot: cfg.Inference.LlamaCppModelRoot, InferenceLlamacppManaged: cfg.Inference.LlamaCppManaged, InferenceLlamacppTuning: models.LlamaCppTuningToProto(cfg.Inference.LlamaCppTuning), InferenceKeepAlive: cfg.Inference.KeepAlive, InferenceHostedProviders: cfg.Inference.HostedProviders, ProvenanceOperatorId: cfg.ProvenanceOperator.OperatorID, ProvenanceOperatorModelStorageRoot: cfg.ProvenanceOperator.ModelStorageRoot, ProvenanceOperatorModelStorageFormat: cfg.ProvenanceOperator.ModelStorageFormat, ProviderBoundaryObserverId: cfg.ProviderBoundaryObserver.ObserverID}); err != nil {
 		return nil, fmt.Errorf("gateway: embedded runtime config: %w", err)
 	}
 
@@ -302,12 +302,13 @@ func (b *gatewayServiceBuilder) build() (*GatewayModeService, error) {
 		}
 	}
 
+	deviceLinkKeySvc := NewDeviceLinkKeyService(docStore, pki, logger)
+
 	// --- Passkey ---
 	passkeyCfg := &PasskeyConfig{
 		RpID:      cfg.Gateway.PasskeyRpID,
 		RpName:    cfg.Gateway.PasskeyRpName,
 		RpOrigins: cfg.Gateway.PasskeyRpOrigins,
-		HTTPPort:  cfg.Gateway.HTTPPort,
 		HTTPSPort: cfg.Gateway.HTTPSPort,
 	}
 	passkey, err := NewPasskeyService(docStore, logger, passkeyCfg)
@@ -469,6 +470,17 @@ func (b *gatewayServiceBuilder) build() (*GatewayModeService, error) {
 				ActuatorKeyID:            actuatorKeyID,
 				AuditorSigningKey:        auditorPriv,
 				AuditorKeyID:             auditorKeyID,
+				OperatorDeployLinkKeyIssuer: func(deployCtx context.Context, _ string, count int) ([]string, error) {
+					resp, mintErr := deviceLinkKeySvc.Generate(deployCtx, "", constants.DeviceLinkKeyDefaultTTL, count)
+					if mintErr != nil {
+						return nil, mintErr
+					}
+					keys := make([]string, 0, len(resp.Keys))
+					for _, k := range resp.Keys {
+						keys = append(keys, k.LinkKey)
+					}
+					return keys, nil
+				},
 			},
 			GovDeps: govModeDeps,
 		})
@@ -488,6 +500,7 @@ func (b *gatewayServiceBuilder) build() (*GatewayModeService, error) {
 		return nil, fmt.Errorf("gateway: dispatch approvals: %w", err)
 	}
 	dispatchSvc := NewDispatchService(logger, wsHandler, stateRootSvc, auth, cfg.Gateway.Posture, doctrine, l2Deliberator, signerStore, cmdSvc, dispatchApprovals)
+	dispatchSvc.SetDeviceLinkKeyService(deviceLinkKeySvc)
 
 	// --- MCP gateway (C2: concrete cmdSvc, auditLogger, l2Deliberator injected) ---
 	var auditLogger mcp.AuditLogger
@@ -616,6 +629,7 @@ func (b *gatewayServiceBuilder) build() (*GatewayModeService, error) {
 		reg:                      reg,
 		passkey:                  passkeyHandler,
 		enrollmentTokenSvc:       enrollmentTokenSvc,
+		deviceLinkKeySvc:         deviceLinkKeySvc,
 		userSvc:                  userSvc,
 		cliSessionSvc:            cliSessionSvc,
 		operatorSessionSvc:       operatorSessionSvc,
@@ -881,6 +895,7 @@ func (ls *GatewayModeService) initHTTPHandler() error {
 		CLIRecoveryControllerDeps: CLIRecoveryControllerDeps{
 			Cfg:                cfg,
 			Logger:             logger,
+			DeviceLinkKeySvc:   ls.deviceLinkKeySvc,
 			UserSvc:            userSvc,
 			PKI:                pki,
 			CLISessionSvc:      cliSessionSvc,
@@ -923,6 +938,13 @@ func (ls *GatewayModeService) initHTTPHandler() error {
 			Logger:             logger,
 			EnrollmentTokenSvc: ls.enrollmentTokenSvc,
 			Responder:          ls.responder,
+		},
+		DeviceLinkKeyControllerDeps: DeviceLinkKeyControllerDeps{
+			Cfg:              cfg,
+			Logger:           logger,
+			DeviceLinkKeySvc: ls.deviceLinkKeySvc,
+			UserSvc:          userSvc,
+			Responder:        ls.responder,
 		},
 		UserControllerDeps: UserControllerDeps{
 			Cfg:       cfg,
@@ -1002,14 +1024,15 @@ func (ls *GatewayModeService) initHTTPHandler() error {
 			Handler: passkey,
 		},
 		PlatformEnrollmentControllerDeps: PlatformEnrollmentControllerDeps{
-			Cfg:         cfg,
-			Logger:      logger,
-			EnrollSvc:   ls.platformEnrollmentSvc,
-			UserSvc:     userSvc,
-			Reg:         reg,
-			Responder:   ls.responder,
-			Consensus:   ls.consensusStore,
-			EventsStore: ls.eventsStore,
+			Cfg:              cfg,
+			Logger:           logger,
+			EnrollSvc:        ls.platformEnrollmentSvc,
+			DeviceLinkKeySvc: ls.deviceLinkKeySvc,
+			UserSvc:          userSvc,
+			Reg:              reg,
+			Responder:        ls.responder,
+			Consensus:        ls.consensusStore,
+			EventsStore:      ls.eventsStore,
 		},
 		ObserveControllerDeps: ObserveControllerDeps{
 			Cfg:              cfg,
@@ -1057,47 +1080,20 @@ func (ls *GatewayModeService) initHTTPHandler() error {
 		}
 	})
 
-	// Build a map of ports to identify port assignments.
-	// HTTP port uses plain HTTP for bootstrap, PKI discovery and enrollment.
-	// HTTPS port uses mTLS for all other surfaces.
-	portUsage := make(map[int][]string)
-	portUsage[cfg.Gateway.HTTPPort] = append(portUsage[cfg.Gateway.HTTPPort], "HTTP")
-	portUsage[cfg.Gateway.HTTPSPort] = append(portUsage[cfg.Gateway.HTTPSPort], "HTTPS")
-
-	// Validate up front so collisions fail during init.
-	// Port 0 is reserved for tests (net.Listen picks a random free port per server).
-	for port, usage := range portUsage {
-		if port == 0 {
-			continue
-		}
-		if len(usage) > 1 {
-			return fmt.Errorf("gateway: listen: port %d has multiple surface assignments %v; assign distinct ports", port, usage)
-		}
-	}
-
 	// TLS verification: client certs are accepted and verified when present, but not required.
 	// mTLS enforcement for protected routes happens at the application layer via auth.Middleware(),
 	// which uses RouteAuthRegistry to classify routes by auth mode (RouteAuthNone, RouteAuthMTLS,
 	// RouteAuthWebSession, RouteAuthDual) and enforces the appropriate authentication.
-	// Browser clients (console, WebAuthn flows) reach public routes without a client cert.
+	// Browser clients (console, WebAuthn flows) and Device Link Key enrollments reach public routes
+	// over TLS 1.3 without a client cert.
 	tlsConfig := pki.TLSConfig()
 	tlsConfig.ClientAuth = tls.VerifyClientCertIfGiven
 	listenHost := cfg.Gateway.ListenHost
 	if listenHost == "" {
 		listenHost = constants.LocalhostIP
 	}
-	ls.server = &http.Server{
-		ErrorLog:          slog.NewLogLogger(ls.logger.With("server", "http").Handler(), slog.LevelError),
-		Addr:              net.JoinHostPort(listenHost, strconv.Itoa(cfg.Gateway.HTTPPort)),
-		Handler:           ls.handler.buildHTTPRouter(),
-		ReadHeaderTimeout: cfg.Gateway.ReadHeaderTimeout,
-		ReadTimeout:       cfg.Gateway.ReadTimeout,
-		WriteTimeout:      cfg.Gateway.WriteTimeout,
-		IdleTimeout:       cfg.Gateway.IdleTimeout,
-		MaxHeaderBytes:    cfg.Gateway.MaxHeaderBytes,
-	}
 
-	// HTTPS server: mTLS for all routes (API, public, enrollment)
+	// Single primary HTTPS server: TLS 1.3 / mTLS for all routes (API, Console, enrollment, bootstrap).
 	ls.publicServer = &http.Server{
 		ErrorLog:          slog.NewLogLogger(ls.logger.With("server", "https").Handler(), slog.LevelError),
 		Addr:              net.JoinHostPort(listenHost, strconv.Itoa(cfg.Gateway.HTTPSPort)),
@@ -1203,6 +1199,11 @@ func (ls *GatewayModeService) GetPlatformEnrollmentService() *PlatformEnrollment
 	return ls.platformEnrollmentSvc
 }
 
+// GetDeviceLinkKeyService returns the JIT one-time device link key service.
+func (ls *GatewayModeService) GetDeviceLinkKeyService() *DeviceLinkKeyService {
+	return ls.deviceLinkKeySvc
+}
+
 // GetHTTPHandler returns the HTTP handler. The handler is built during
 // NewGatewayModeService construction; this returns nil only if construction
 // failed before the handler was initialized.
@@ -1239,17 +1240,6 @@ func (ls *GatewayModeService) GetInferenceDispatchService() *dispatch.DispatchSe
 // through the persist-before-publish ordering.
 func (ls *GatewayModeService) GetObserveProducerService() *ObserveProducerService {
 	return ls.observeProducer
-}
-
-// GetHTTPPort returns the actual HTTP port the server is listening on.
-// After Start(), this reflects the dynamically assigned port when configured as 0.
-func (ls *GatewayModeService) GetHTTPPort() int {
-	if ls.server == nil {
-		return 0
-	}
-	_, portStr, _ := net.SplitHostPort(ls.server.Addr)
-	port, _ := strconv.Atoi(portStr)
-	return port
 }
 
 // GetHTTPSPort returns the actual HTTPS port the server is listening on.
@@ -1345,11 +1335,10 @@ func (ls *GatewayModeService) Start(ctx context.Context) error {
 
 	ls.logger.Info("operator Gateway Mode ready",
 		"posture", ls.cfg.Gateway.Posture,
-		"http_port", ls.cfg.Gateway.HTTPPort,
 		"https_port", ls.cfg.Gateway.HTTPSPort,
 		"data_dir", ls.cfg.Gateway.DataDir)
 
-	ls.logger.Info("Gateway servers starting", "http_port", ls.cfg.Gateway.HTTPPort, "https_port", ls.cfg.Gateway.HTTPSPort)
+	ls.logger.Info("Gateway server starting", "https_port", ls.cfg.Gateway.HTTPSPort)
 
 	// The managed router starts first so its readiness overlaps startup.
 	// closeResources closes it after the provider, so its lifetime is not
@@ -1386,19 +1375,17 @@ func (ls *GatewayModeService) Start(ctx context.Context) error {
 	// Start managed cleanup for platform enrollment (expired lease
 	// reconciliation and terminal request retention cleanup).
 	ls.platformEnrollmentSvc.StartCleanup(ctx)
+	if ls.deviceLinkKeySvc != nil {
+		ls.deviceLinkKeySvc.StartCleanup(ctx)
+	}
 
 	errChan := make(chan error, 5)
 	readyChan := make(chan struct{}, 5)
 
 	// Identify unique servers to start
 	uniqueServers := make(map[*http.Server]string)
-	if ls.server != nil {
-		uniqueServers[ls.server] = "HTTP"
-	}
 	if ls.publicServer != nil {
-		if _, ok := uniqueServers[ls.publicServer]; !ok {
-			uniqueServers[ls.publicServer] = "HTTPS"
-		}
+		uniqueServers[ls.publicServer] = "HTTPS"
 	}
 
 	startServer := func(s *http.Server, name string) {
@@ -1469,11 +1456,6 @@ func (ls *GatewayModeService) Start(ctx context.Context) error {
 		ls.logger.Info("Context cancelled, initiating server shutdown")
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if ls.server != nil {
-			if err := ls.server.Shutdown(shutdownCtx); err != nil {
-				ls.logger.Error("Failed to shutdown server", "error", err)
-			}
-		}
 		if ls.publicServer != nil {
 			if err := ls.publicServer.Shutdown(shutdownCtx); err != nil {
 				ls.logger.Error("Failed to shutdown public server", "error", err)
@@ -1524,13 +1506,6 @@ func (ls *GatewayModeService) Stop(ctx context.Context) error {
 		}
 	}
 
-	if err := ls.server.Shutdown(shutdownCtx); err != nil {
-		if shutdownCtx.Err() == context.DeadlineExceeded {
-			ls.logger.Error("HTTP server shutdown timeout - forcing exit to prevent zombie process")
-			return constants.ErrGatewayShutdownTimeout
-		}
-		ls.logger.Error("HTTP server shutdown error", "state", string(constants.ConnectionStateError), "error", err)
-	}
 	if err := ls.publicServer.Shutdown(shutdownCtx); err != nil {
 		if shutdownCtx.Err() == context.DeadlineExceeded {
 			ls.logger.Error("HTTPS server shutdown timeout - forcing exit to prevent zombie process")
@@ -1560,6 +1535,9 @@ func (ls *GatewayModeService) closeResources() {
 	}
 	if ls.platformEnrollmentSvc != nil {
 		ls.platformEnrollmentSvc.StopCleanup()
+	}
+	if ls.deviceLinkKeySvc != nil {
+		ls.deviceLinkKeySvc.StopCleanup()
 	}
 	if ls.pubsub != nil {
 		ls.pubsub.Close()

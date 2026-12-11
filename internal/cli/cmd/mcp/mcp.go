@@ -1157,7 +1157,7 @@ func startGatewayIfNeeded(fileSvcFactory func(string, *slog.Logger) (fs.RuntimeF
 		return "", err
 	}
 
-	_, err := shared.LoadConfig("")
+	cfg, err := shared.LoadConfig("")
 	if err != nil {
 		return "", fmt.Errorf("mcp: load config: %w", err)
 	}
@@ -1188,7 +1188,7 @@ func startGatewayIfNeeded(fileSvcFactory func(string, *slog.Logger) (fs.RuntimeF
 		// them again so a profile written by an earlier start in this process
 		// is what enrollment dials.
 		if profile, perr := serve.ReadLaunchProfile(fileSvc); perr == nil {
-			config.SetLocalGatewayPorts(profile.Config.HTTPPort, profile.Config.HTTPSPort)
+			config.SetLocalGatewayPort(profile.Config.HTTPSPort)
 		}
 	} else {
 		gatewayCfg, err := resolveGatewayLaunchConfig(fileSvc, requestedPosture)
@@ -1207,27 +1207,22 @@ func startGatewayIfNeeded(fileSvcFactory func(string, *slog.Logger) (fs.RuntimeF
 			}
 			return "", fmt.Errorf("%w: persist launch profile: %w", constants.ErrInternal, err)
 		}
-		// gw start may move both listeners when the requested HTTP port is busy.
-		// The root command already chose ports from the profile that existed at
-		// process start, which did not include this Gateway. Enrollment has to
-		// dial the listeners just bound, not the protocol defaults (which may
-		// be a different Gateway).
-		config.SetLocalGatewayPorts(startOpts.HTTPPort, startOpts.HTTPSPort)
+		// gw start may shift the HTTPS listener when busy. Record the port just
+		// bound so enrollment dials this Gateway rather than the protocol default.
+		config.SetLocalGatewayPort(startOpts.HTTPSPort)
 
-		// Poll plain HTTP health until the gateway is ready.
-		// mTLS certs do not exist yet at this stage, so HTTP is the only
-		// option. HTTP is only ever used here for this bootstrap health check.
-		healthURL := network.LocalhostHTTPURL(startOpts.HTTPPort) + constants.APIPaths.Health
-		plainClient := &http.Client{
-			Transport: httpclient.NewIPv4Transport(nil),
-			Timeout:   2 * time.Second,
+		// Poll HTTPS health against the Gateway trust bundle written at startup.
+		healthURL := network.LocalhostHTTPSURL(startOpts.HTTPSPort) + constants.APIPaths.Health
+		trustedClient, err := auth.BuildTrustedClient(fileSvc, cfg, 2*time.Second)
+		if err != nil {
+			return "", fmt.Errorf("%w: build trusted health client: %w", constants.ErrGatewayNotReady, err)
 		}
 		const (
 			maxAttempts  = 30
 			pollInterval = 500 * time.Millisecond
 		)
 		for i := 0; i < maxAttempts; i++ {
-			resp, err := plainClient.Get(healthURL) //nolint:gosec,noctx
+			resp, err := trustedClient.Get(healthURL) //nolint:gosec,noctx
 			if err == nil {
 				resp.Body.Close()
 				if resp.StatusCode == http.StatusOK {

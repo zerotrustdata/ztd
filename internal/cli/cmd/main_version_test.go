@@ -100,7 +100,7 @@ func TestNewRootCmd_PersistentPreRunE_SetsEndpointOverride(t *testing.T) {
 
 		cfg, err := config.Load("")
 		require.NoError(t, err)
-		assert.Contains(t, cfg.OperatorDiscoveryURL(), "remote.example.com")
+		assert.Contains(t, cfg.OperatorHTTPURL(), "remote.example.com")
 		assert.Contains(t, cfg.OperatorPublicURL(), "remote.example.com")
 	})
 
@@ -119,8 +119,7 @@ func TestNewRootCmd_PersistentPreRunE_SetsEndpointOverride(t *testing.T) {
 
 		cfg, err := config.Load("")
 		require.NoError(t, err)
-		assert.Contains(t, cfg.OperatorDiscoveryURL(), "remote.example.com")
-		assert.NotContains(t, cfg.OperatorDiscoveryURL(), "9999")
+		assert.Contains(t, cfg.OperatorHTTPURL(), "remote.example.com:9999")
 		assert.Contains(t, cfg.OperatorPublicURL(), "remote.example.com")
 		assert.Contains(t, cfg.OperatorPublicURL(), "9999")
 	})
@@ -140,8 +139,8 @@ func TestNewRootCmd_PersistentPreRunE_SetsEndpointOverride(t *testing.T) {
 
 		cfg, err := config.Load("")
 		require.NoError(t, err)
-		assert.Contains(t, cfg.OperatorDiscoveryURL(), "remote.example.com:8085")
-		assert.NotContains(t, cfg.OperatorDiscoveryURL(), "9999")
+		assert.Contains(t, cfg.OperatorHTTPURL(), "remote.example.com:9999")
+		assert.NotContains(t, cfg.OperatorHTTPURL(), "8085")
 		assert.Contains(t, cfg.OperatorPublicURL(), "remote.example.com:9999")
 		assert.NotContains(t, cfg.OperatorPublicURL(), "8085")
 	})
@@ -161,8 +160,7 @@ func TestNewRootCmd_PersistentPreRunE_SetsEndpointOverride(t *testing.T) {
 
 		cfg, err := config.Load("")
 		require.NoError(t, err)
-		assert.Contains(t, cfg.OperatorDiscoveryURL(), "localhost")
-		assert.NotContains(t, cfg.OperatorDiscoveryURL(), "9090")
+		assert.Contains(t, cfg.OperatorHTTPURL(), "localhost:9090")
 		assert.Contains(t, cfg.OperatorPublicURL(), "localhost")
 		assert.Contains(t, cfg.OperatorPublicURL(), "9090")
 	})

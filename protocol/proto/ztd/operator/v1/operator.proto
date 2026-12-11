@@ -411,12 +411,11 @@ message SetTargetContextResult {
 // when the Operator started. Sent to the Gateway at bootstrap and stored in
 // OperatorDocument.runtime_config.
 message OperatorRuntimeConfig {
-  reserved 3, 4, 10, 12, 13;
-  reserved "local_storage_enabled", "inference_enabled", "provider_boundary_observer_enabled", "provenance_operator_enabled", "no_git";
+  reserved 3, 4, 6, 10, 12, 13;
+  reserved "local_storage_enabled", "inference_enabled", "http_port", "provider_boundary_observer_enabled", "provenance_operator_enabled", "no_git";
   bool cloud_mode = 1;
   string cloud_provider = 2;
   string log_level = 5;
-  int32 http_port = 6;
   // Enabled capabilities (data, inference, provenance, observer). Deployment
   // shape is OperatorDocument.operator_type, never a capability.
   repeated string capabilities = 7;
@@ -514,7 +513,10 @@ message OperatorDocument {
   repeated string operator_capabilities = 24;
   string local_dir = 25;
   string account = 26;
-  int32 port = 27;
+  // Field 27 and the name port are reserved: Operators open no inbound listener
+  // and the Gateway no longer exposes a plain-HTTP bootstrap port.
+  reserved 27;
+  reserved "port";
   string stop_reason = 28;
   HeartbeatResult latest_heartbeat_snapshot = 29;
   string current_hostname = 30;

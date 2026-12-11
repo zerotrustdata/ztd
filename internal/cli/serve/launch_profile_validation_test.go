@@ -42,29 +42,12 @@ func validProfile() GatewayLaunchProfile {
 	return GatewayLaunchProfile{Version: LaunchProfileVersion, Config: cfg}
 }
 
-func TestValidateLaunchProfile_HTTPPortExceeds65535ReturnsErrLaunchProfileInvalid(t *testing.T) {
-	p := validProfile()
-	p.Config.HTTPPort = 65536
-	err := ValidateLaunchProfile(p)
-	require.ErrorIs(t, err, constants.ErrLaunchProfileInvalid)
-	assert.Contains(t, err.Error(), "exceeds 65535")
-}
-
 func TestValidateLaunchProfile_HTTPSPortExceeds65535ReturnsErrLaunchProfileInvalid(t *testing.T) {
 	p := validProfile()
 	p.Config.HTTPSPort = 70000
 	err := ValidateLaunchProfile(p)
 	require.ErrorIs(t, err, constants.ErrLaunchProfileInvalid)
 	assert.Contains(t, err.Error(), "exceeds 65535")
-}
-
-func TestValidateLaunchProfile_PortCollisionReturnsErrLaunchProfileInvalid(t *testing.T) {
-	p := validProfile()
-	p.Config.HTTPPort = 9000
-	p.Config.HTTPSPort = 9000
-	err := ValidateLaunchProfile(p)
-	require.ErrorIs(t, err, constants.ErrLaunchProfileInvalid)
-	assert.Contains(t, err.Error(), "must differ")
 }
 
 func TestValidateLaunchProfile_InvalidLogLevelReturnsErrLaunchProfileInvalid(t *testing.T) {
@@ -209,10 +192,9 @@ func TestWriteLaunchProfile_RejectsInvalidConfigWithoutWriting(t *testing.T) {
 			},
 		},
 		{
-			name: "port collision",
+			name: "https port exceeds 65535",
 			mutate: func(cfg *GatewayConfig) {
-				cfg.HTTPPort = 9000
-				cfg.HTTPSPort = 9000
+				cfg.HTTPSPort = 70000
 			},
 		},
 	}

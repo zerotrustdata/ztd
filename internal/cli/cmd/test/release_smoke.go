@@ -105,7 +105,6 @@ type releaseSmokeSource struct {
 }
 type releaseSmokeGateway struct {
 	Root      string `json:"root"`
-	HTTPPort  int    `json:"http_port"`
 	HTTPSPort int    `json:"https_port"`
 }
 type releaseSmokeWorker struct {
@@ -140,7 +139,7 @@ type releaseSmokeRun struct {
 	logDir, gwRoot, workerRoot, reportsDir                string
 	agent                                                 *keystore.EphemeralAgent
 	childEnv                                              []string // agent env every child ztd inherits
-	ports                                                 struct{ http, https int }
+	ports                                                 struct{ https int }
 	cleanups                                              []smokeCleanup
 	workerSession                                         string
 	workerOperatorID, embeddedOperatorID, embeddedSession string
@@ -355,11 +354,9 @@ func (r *releaseSmokeRun) prepare(ctx context.Context) error {
 		string(constants.EnvVar.WaylandDisplay)+"=",
 		string(constants.EnvVar.Browser)+"=true",
 	)
-	for _, p := range []*int{&r.ports.http, &r.ports.https} {
-		*p, err = freeSmokePort()
-		if err != nil {
-			return err
-		}
+	r.ports.https, err = freeSmokePort()
+	if err != nil {
+		return err
 	}
 	sum, err := smokeFileSHA256(r.opts.ZtdBin)
 	if err != nil {
@@ -375,12 +372,12 @@ func (r *releaseSmokeRun) prepare(ctx context.Context) error {
 	r.summary.BuildVersion = "sha256:" + sum
 	r.summary.Posture = string(r.opts.Posture)
 	r.summary.Ingress = []string{"governed HTTP dispatch: POST /api/v1/operators/commands", "embedded governed document update: POST /api/v1/governance/envelopes"}
-	r.summary.Gateway = releaseSmokeGateway{r.gwRoot, r.ports.http, r.ports.https}
+	r.summary.Gateway = releaseSmokeGateway{r.gwRoot, r.ports.https}
 	return nil
 }
 func (r *releaseSmokeRun) startGateway(ctx context.Context) error {
 	r.addCleanup("Gateway", func(ctx context.Context) error { _, err := r.ztdGateway(ctx, "gateway-stop", "gw", "stop"); return err })
-	args := []string{"gw", "start", "--http-port", strconv.Itoa(r.ports.http), "--https-port", strconv.Itoa(r.ports.https), "--listen-host", "127.0.0.1", "--cert-mode", "localhost", "--posture", string(r.opts.Posture), "--eval-explorer=false", "--accept-unrecoverable"}
+	args := []string{"gw", "start", "--https-port", strconv.Itoa(r.ports.https), "--listen-host", "127.0.0.1", "--cert-mode", "localhost", "--posture", string(r.opts.Posture), "--eval-explorer=false", "--accept-unrecoverable"}
 	_, err := r.ztd(ctx, "gateway-start", r.gwRoot, append(args, r.opts.GatewayArgs...)...)
 	if err != nil {
 		return err
@@ -423,12 +420,7 @@ func (r *releaseSmokeRun) loginCLI(ctx context.Context) error {
 	return nil
 }
 func (r *releaseSmokeRun) deployWorker(ctx context.Context) error {
-	cfg, err := cliconfig.Load(r.gwRoot)
-	if err != nil {
-		return err
-	}
-	trust := cfg.ResolvedTrustBundlePath()
-	out, err := r.ztd(ctx, "deploy-worker", r.gwRoot, "-e", "127.0.0.1", "operator", "deploy", "--local", "--dest-dir", r.workerRoot, "--background", "--approve", "--capabilities", "data", "--trust-bundle", trust, "--gateway-http-port", strconv.Itoa(r.ports.http), "--gateway-https-port", strconv.Itoa(r.ports.https), "--accept-unrecoverable")
+	out, err := r.ztd(ctx, "deploy-worker", r.gwRoot, "-e", "127.0.0.1", "operator", "deploy", "--local", "--dest-dir", r.workerRoot, "--background", "--approve", "--capabilities", "data", "--gateway-https-port", strconv.Itoa(r.ports.https), "--accept-unrecoverable")
 	if err != nil {
 		return err
 	}
@@ -781,7 +773,7 @@ func (r *releaseSmokeRun) ztdGateway(ctx context.Context, name string, args ...s
 
 // ztdGatewayTee is ztdGateway with the child's stderr also streamed to stderrTee.
 func (r *releaseSmokeRun) ztdGatewayTee(ctx context.Context, name string, stderrTee io.Writer, args ...string) (string, error) {
-	return r.ztdTee(ctx, name, r.gwRoot, stderrTee, append([]string{"-e", fmt.Sprintf("127.0.0.1:%d", r.ports.http), "-p", strconv.Itoa(r.ports.https)}, args...)...)
+	return r.ztdTee(ctx, name, r.gwRoot, stderrTee, append([]string{"-e", "127.0.0.1", "-p", strconv.Itoa(r.ports.https)}, args...)...)
 }
 func (r *releaseSmokeRun) ztd(ctx context.Context, name, dir string, args ...string) (string, error) {
 	return r.ztdTee(ctx, name, dir, nil, args...)

@@ -72,25 +72,24 @@ func ValidateTrustBundle(bundlePEM []byte, now func() time.Time) (TrustDiscovery
 }
 
 // DiscoverLiveTrustBundle fetches the live gateway root CA bundle from
-// the unauthenticated discovery endpoint (plain-HTTP
-// /.well-known/ztd/pki/ca-bundle), validates it via ValidateTrustBundle,
-// and returns the result. The discoveryURL must be the full URL including
-// the well-known path.
-//
-// The fetch uses an IPv4-only transport so localhost resolves to
-// 127.0.0.1 on Windows (where the OS resolver returns ::1 first and the
-// IDE port-forward only listens on IPv4). The discovery surface is plain
-// HTTP, so no TLS config is needed.
-//
-// A network failure returns a non-nil error with empty result. The
-// caller decides whether to abort; discovery failure on a reuse path
-// prints a diagnostic warning and proceeds (the user may be intentionally
-// offline).
+// the unauthenticated well-known PKI endpoint (/.well-known/ztd/pki/ca-bundle),
+// validates it via ValidateTrustBundle, and returns the result. The
+// discoveryURL must be the full URL including the well-known path.
 func DiscoverLiveTrustBundle(ctx context.Context, discoveryURL string, now func() time.Time) (TrustDiscoveryResult, error) {
-	bundlePEM, err := certs.FetchTrustBundle(ctx, discoveryURL, "", &http.Client{
-		Timeout:   15 * time.Second,
-		Transport: httpclient.NewIPv4Transport(nil),
-	})
+	return DiscoverLiveTrustBundleWithClient(ctx, discoveryURL, nil, now)
+}
+
+// DiscoverLiveTrustBundleWithClient fetches the live gateway root CA bundle
+// from discoveryURL using httpClient (defaulting to an IPv4 HTTP client when
+// nil), validates it via ValidateTrustBundle, and returns the result.
+func DiscoverLiveTrustBundleWithClient(ctx context.Context, discoveryURL string, httpClient *http.Client, now func() time.Time) (TrustDiscoveryResult, error) {
+	if httpClient == nil {
+		httpClient = &http.Client{
+			Timeout:   15 * time.Second,
+			Transport: httpclient.NewIPv4Transport(nil),
+		}
+	}
+	bundlePEM, err := certs.FetchTrustBundle(ctx, discoveryURL, "", httpClient)
 	if err != nil {
 		return TrustDiscoveryResult{}, err
 	}

@@ -323,7 +323,7 @@ func (a *releaseSmokeCLIApprovalResponder) answer(ctx context.Context, hash, fla
 	approvalCtx, cancel := context.WithTimeout(ctx, releaseSmokeApprovalCommandTimeout)
 	defer cancel()
 	args := []string{
-		"-e", fmt.Sprintf("127.0.0.1:%d", r.ports.http),
+		"-e", "127.0.0.1",
 		"-p", strconv.Itoa(r.ports.https),
 		"auth", "approve", flag, hash,
 	}

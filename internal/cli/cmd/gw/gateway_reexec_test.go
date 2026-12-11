@@ -30,7 +30,6 @@ func TestGatewayReExecArgs_PreserveSpectatorAndFollowingFlags(t *testing.T) {
 			// booleans are checked in each direction.
 			cfg := serve.GatewayConfig{
 				Posture:                    constants.PostureDoctrine,
-				HTTPPort:                   18080,
 				HTTPSPort:                  18443,
 				EvalExplorerEnabled:        enabled,
 				PublicSpectatorEnabled:     !enabled,

@@ -11,7 +11,6 @@ package gateway
 
 import (
 	"bytes"
-	"context"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -19,7 +18,6 @@ import (
 	"encoding/json"
 	"io"
 	"math/big"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -34,7 +32,6 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/response"
-	"github.com/zerotrustdata/ztd/internal/services/gateway/scripts"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
 
@@ -79,11 +76,6 @@ func setupTestPKIController(t *testing.T) (*PKIController, *CanonicalDBService) 
 
 	resp := response.NewWriter(logger)
 
-	// Initialize script templates
-	if err := scripts.Init(logger); err != nil {
-		t.Fatalf("Failed to initialize script templates: %v", err)
-	}
-
 	// Create minimal registration service for tests that need it
 	userSvc := NewUserService(db.GetDocStore(), logger)
 	cliSessionSvc := NewCLISessionService(db.GetDocStore(), logger)
@@ -92,23 +84,6 @@ func setupTestPKIController(t *testing.T) (*PKIController, *CanonicalDBService) 
 
 	controller := newPKIController(PKIControllerDeps{Cfg: cfg, Logger: logger, PKI: pki, Registration: reg, Responder: resp})
 	return controller, db
-}
-
-// setupMinimalPKIController creates a PKIController with only config, logger,
-// and responder — no database, no PKI authority, no enrollment or registration
-// services. Use this for handler tests that do not touch the database (e.g.
-// deploy script rendering). Avoiding OpenCanonicalDBService eliminates the
-// two-SQLite-DB teardown whose WAL-checkpoint fsync can block indefinitely
-// under CI I/O contention.
-func setupMinimalPKIController(t *testing.T) *PKIController {
-	t.Helper()
-	cfg := testutil.NewTestConfig(t)
-	logger := testutil.NewTestLogger()
-	resp := response.NewWriter(logger)
-	if err := scripts.Init(logger); err != nil {
-		t.Fatalf("Failed to initialize script templates: %v", err)
-	}
-	return newPKIController(PKIControllerDeps{Cfg: cfg, Logger: logger, Responder: resp})
 }
 
 func runHTTPTest(t *testing.T, tc httpTestCase, handler func(*httptest.ResponseRecorder, *http.Request)) {
@@ -618,70 +593,6 @@ func TestPKIController_HandleZtdBinaryDownload_InvalidName(t *testing.T) {
 			assert.Equal(t, http.StatusBadRequest, rr.Code)
 		})
 	}
-}
-
-func TestPKIController_HandleDeployScriptLinux(t *testing.T) {
-
-	t.Run("Failure - POST method not allowed", func(t *testing.T) {
-		c := setupMinimalPKIController(t)
-		req := httptest.NewRequest(http.MethodPost, "/ztd-deploy.sh", nil)
-		rr := httptest.NewRecorder()
-		c.handleDeployScriptLinux(rr, req)
-		assert.Equal(t, http.StatusMethodNotAllowed, rr.Code)
-	})
-
-	t.Run("Success - GET returns Linux deploy script with GATEWAY_HOST", func(t *testing.T) {
-		c := setupMinimalPKIController(t)
-		req := httptest.NewRequest(http.MethodGet, "/ztd-deploy.sh", nil)
-		req.Host = "test.example.com"
-		rr := httptest.NewRecorder()
-		c.handleDeployScriptLinux(rr, req)
-		assert.Equal(t, http.StatusOK, rr.Code)
-		assert.Equal(t, "application/x-sh", rr.Header().Get("Content-Type"))
-		assert.NotEmpty(t, rr.Body.Bytes())
-		script := rr.Body.String()
-		assert.Contains(t, script, "GATEWAY_HOST")
-		assert.Contains(t, script, "test.example.com")
-	})
-}
-
-func TestPKIController_HandleDeployScriptWindows(t *testing.T) {
-
-	t.Run("Failure - POST method not allowed", func(t *testing.T) {
-		c := setupMinimalPKIController(t)
-		req := httptest.NewRequest(http.MethodPost, "/ztd-deploy.ps1", nil)
-		rr := httptest.NewRecorder()
-		c.handleDeployScriptWindows(rr, req)
-		assert.Equal(t, http.StatusMethodNotAllowed, rr.Code)
-	})
-
-	t.Run("Success - GET with X-Forwarded-Host uses external host", func(t *testing.T) {
-		c := setupMinimalPKIController(t)
-		req := httptest.NewRequest(http.MethodGet, "/ztd-deploy.ps1", nil)
-		req.Header.Set("X-Forwarded-Host", "external.host")
-		rr := httptest.NewRecorder()
-		c.handleDeployScriptWindows(rr, req)
-		assert.Equal(t, http.StatusOK, rr.Code)
-		assert.Equal(t, "application/x-powershell", rr.Header().Get("Content-Type"))
-		script := rr.Body.String()
-		assert.Contains(t, script, "external.host")
-	})
-
-	t.Run("Success - GET with localhost uses LocalAddrContextKey IP", func(t *testing.T) {
-		c := setupMinimalPKIController(t)
-		req := httptest.NewRequest(http.MethodGet, "/ztd-deploy.ps1", nil)
-		req.Host = "localhost:8080"
-		// Set LocalAddrContextKey to simulate a non-loopback server address
-		localAddr := &net.TCPAddr{IP: net.ParseIP("10.0.0.1"), Port: 8080}
-		ctx := context.WithValue(req.Context(), http.LocalAddrContextKey, localAddr)
-		req = req.WithContext(ctx)
-		rr := httptest.NewRecorder()
-		c.handleDeployScriptWindows(rr, req)
-		assert.Equal(t, http.StatusOK, rr.Code)
-		assert.Equal(t, "application/x-powershell", rr.Header().Get("Content-Type"))
-		script := rr.Body.String()
-		assert.Contains(t, script, "10.0.0.1")
-	})
 }
 
 func TestPKIController_HandlePKIDevicesEnroll(t *testing.T) {

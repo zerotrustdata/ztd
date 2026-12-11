@@ -82,13 +82,12 @@ type connectDeps struct {
 func defaultConnectDeps() connectDeps {
 	logger, _ := logging.NewLogger(constants.LogLevelInfo, os.Stderr)
 	return connectDeps{
-		discoveryFetcher: auth.DiscoverLiveTrustBundle,
-		verifier:         frontendverify.NewVerifier(frontendverify.VerifierDeps{}),
-		browserOpener:    platform.OpenBrowser,
-		confirm:          func(string) bool { return true },
-		continueFn:       func(string) bool { return true },
-		now:              time.Now,
-		logger:           logger,
+		verifier:      frontendverify.NewVerifier(frontendverify.VerifierDeps{}),
+		browserOpener: platform.OpenBrowser,
+		confirm:       func(string) bool { return true },
+		continueFn:    func(string) bool { return true },
+		now:           time.Now,
+		logger:        logger,
 	}
 }
 
@@ -167,11 +166,8 @@ func runGatewayConnect(
 	fileSvcFactory func(string, *slog.Logger) (fs.RuntimeFileService, error),
 	deps connectDeps,
 ) error {
-	// Fill nil deps with production defaults. The trust installer default
-	// needs the runtime file service and is filled once it exists.
-	if deps.discoveryFetcher == nil {
-		deps.discoveryFetcher = auth.DiscoverLiveTrustBundle
-	}
+	// Fill nil deps with production defaults. The trust installer and discovery
+	// fetcher defaults need the runtime file service and are filled once it exists.
 	if deps.verifier == nil {
 		deps.verifier = frontendverify.NewVerifier(frontendverify.VerifierDeps{})
 	}
@@ -211,13 +207,23 @@ func runGatewayConnect(
 	}
 
 	// 3. Load config and create file service.
-	if _, err := configLoader(""); err != nil {
+	cfg, err := configLoader("")
+	if err != nil {
 		return fmt.Errorf("gateway: load config: %w", err)
 	}
 
 	fileSvc, err := fileSvcFactory("", deps.logger)
 	if err != nil {
 		return fmt.Errorf("%w: %w", constants.ErrFileServiceInit, err)
+	}
+	if deps.discoveryFetcher == nil {
+		deps.discoveryFetcher = func(ctx context.Context, discoveryURL string, now func() time.Time) (auth.TrustDiscoveryResult, error) {
+			client, cErr := auth.BuildTrustedClient(fileSvc, cfg, 15*time.Second)
+			if cErr != nil {
+				return auth.TrustDiscoveryResult{}, cErr
+			}
+			return auth.DiscoverLiveTrustBundleWithClient(ctx, discoveryURL, client, now)
+		}
 	}
 	if deps.trustInstaller == nil {
 		deps.trustInstaller = platform.NewSystemTrustInstaller(fileSvc)
@@ -254,7 +260,7 @@ func runGatewayConnect(
 	}
 
 	apiURL := connectAPIBaseURL(profile.Config.HTTPSPort)
-	discoveryURL := connectDiscoveryURL(profile.Config.HTTPPort)
+	discoveryURL := connectDiscoveryURL(profile.Config.HTTPSPort)
 	matches, deltas := browserConfigMatches(profile.Config, origin, rpID, rpName)
 	if matches {
 		renderConnectReview(cmd, origin, rpID, rpName, apiURL, gatewayStateMatching)
@@ -347,7 +353,7 @@ func connectStoppedGateway(
 	cmd.Println()
 
 	apiURL = connectAPIBaseURL(connectCfg.HTTPSPort)
-	return connectTrustAndVerify(cmd, origin, apiURL, connectDiscoveryURL(connectCfg.HTTPPort), deps, noSystemTrust, noOpen)
+	return connectTrustAndVerify(cmd, origin, apiURL, connectDiscoveryURL(connectCfg.HTTPSPort), deps, noSystemTrust, noOpen)
 }
 
 // connectRestartGateway handles the state where a running Gateway's
@@ -421,7 +427,7 @@ func connectRestartGateway(
 	cmd.Println()
 
 	apiURL := connectAPIBaseURL(connectCfg.HTTPSPort)
-	return connectTrustAndVerify(cmd, origin, apiURL, connectDiscoveryURL(connectCfg.HTTPPort), deps, noSystemTrust, noOpen)
+	return connectTrustAndVerify(cmd, origin, apiURL, connectDiscoveryURL(connectCfg.HTTPSPort), deps, noSystemTrust, noOpen)
 }
 
 // connectTrustAndVerify runs the trust discovery, trust installation, HTTPS
