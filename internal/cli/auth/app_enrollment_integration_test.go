@@ -12,6 +12,7 @@ package auth
 import (
 	"bytes"
 	"context"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -39,30 +40,11 @@ import (
 	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 )
 
-func startTLSEnrollServer(t *testing.T, cfg *config.Config, handler http.HandlerFunc) *httptest.Server {
+// startMLDSATLSServer starts a TLS 1.3 server whose ML-DSA-65 leaf (valid for
+// localhost and 127.0.0.1) is issued by caKey/caCert.
+func startMLDSATLSServer(t *testing.T, caKey *mldsa.PrivateKey, caCert *x509.Certificate, handler http.Handler) *httptest.Server {
 	t.Helper()
 
-	// Generate a test CA.
-	caKey, err := pqcrypto.GenerateKey()
-	require.NoError(t, err)
-	caSerial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
-	require.NoError(t, err)
-	caTemplate := &x509.Certificate{
-		SerialNumber:          caSerial,
-		Subject:               pkix.Name{CommonName: "test-ca"},
-		NotBefore:             time.Now(),
-		NotAfter:              time.Now().Add(time.Hour),
-		IsCA:                  true,
-		BasicConstraintsValid: true,
-		KeyUsage:              x509.KeyUsageCertSign,
-		SignatureAlgorithm:    x509.MLDSA65,
-	}
-	caDER, err := x509.CreateCertificate(rand.Reader, caTemplate, caTemplate, caKey.PublicKey(), caKey)
-	require.NoError(t, err)
-	caCert, err := x509.ParseCertificate(caDER)
-	require.NoError(t, err)
-
-	// Generate server cert signed by CA, valid for localhost / 127.0.0.1.
 	serverKey, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	serverSerial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
@@ -91,13 +73,30 @@ func startTLSEnrollServer(t *testing.T, cfg *config.Config, handler http.Handler
 	}
 	server.StartTLS()
 	t.Cleanup(server.Close)
+	return server
+}
+
+// startTLSEnrollServer starts an ML-DSA Gateway stand-in under a fresh test
+// root; see startTLSEnrollServerWithCA.
+func startTLSEnrollServer(t *testing.T, cfg *config.Config, handler http.HandlerFunc) *httptest.Server {
+	t.Helper()
+	caKey, caCert := generateTestCAWithKey(t, "test-ca")
+	return startTLSEnrollServerWithCA(t, cfg, caKey, caCert, handler)
+}
+
+// startTLSEnrollServerWithCA starts an ML-DSA Gateway stand-in issued by
+// caKey/caCert and points cfg at it, with caCert installed as the custom trust
+// bundle. Tests that also mint identity certificates pass their own root so the
+// server chain and the issued leaf share one anchor.
+func startTLSEnrollServerWithCA(t *testing.T, cfg *config.Config, caKey *mldsa.PrivateKey, caCert *x509.Certificate, handler http.HandlerFunc) *httptest.Server {
+	t.Helper()
+	server := startMLDSATLSServer(t, caKey, caCert, handler)
 
 	// Write CA cert as trust bundle so callers can verify the server.
-	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER})
 	caPath := filepath.Join(cfg.RuntimeDir, "test-ca.pem")
-	require.NoError(t, os.WriteFile(caPath, caPEM, constants.PermFilePrivate))
+	require.NoError(t, os.WriteFile(caPath, []byte(pemEncode("CERTIFICATE", caCert.Raw)), constants.PermFilePrivate))
 	cfg.Paths.Infra.CACertPath = caPath // absolute — CustomTrustBundlePath() returns it directly
-	cfg.Paths.Host = server.URL         // full URL — OperatorHTTPURL() returns it directly
+	cfg.Paths.Host = server.URL         // full URL — OperatorPublicURL() returns it directly
 
 	return server
 }
@@ -106,22 +105,7 @@ func TestAppPlatformEnrollmentClient_FullFlow(t *testing.T) {
 	fileSvc, cfg := newAuthTestEnv(t)
 	appName := "test-app"
 
-	caKey, err := pqcrypto.GenerateKey()
-	require.NoError(t, err)
-	caTemplate := x509.Certificate{
-		SerialNumber:          big.NewInt(1),
-		Subject:               pkix.Name{CommonName: "Test CA"},
-		NotBefore:             time.Now().Add(-time.Hour),
-		NotAfter:              time.Now().Add(24 * time.Hour),
-		IsCA:                  true,
-		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
-		BasicConstraintsValid: true,
-		SignatureAlgorithm:    x509.MLDSA65,
-	}
-	caDER, err := x509.CreateCertificate(rand.Reader, &caTemplate, &caTemplate, caKey.PublicKey(), caKey)
-	require.NoError(t, err)
-	caCert, err := x509.ParseCertificate(caDER)
-	require.NoError(t, err)
+	caKey, caCert := generateTestCAWithKey(t, "Test CA")
 
 	var (
 		requestReceived  int32
@@ -131,7 +115,7 @@ func TestAppPlatformEnrollmentClient_FullFlow(t *testing.T) {
 		tokenHash        string
 	)
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	startTLSEnrollServerWithCA(t, cfg, caKey, caCert, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case constants.APIPaths.AuthPlatformEnrollmentRequest:
 			atomic.AddInt32(&requestReceived, 1)
@@ -213,16 +197,13 @@ func TestAppPlatformEnrollmentClient_FullFlow(t *testing.T) {
 		default:
 			http.NotFound(w, r)
 		}
-	}))
-	defer server.Close()
-
-	client, err := NewAppPlatformEnrollmentClient(appName, fileSvc, cfg, nil, AppEnrollmentOptions{
-		GatewayHTTPURL: server.URL,
 	})
+
+	client, err := NewAppPlatformEnrollmentClient(appName, fileSvc, cfg, nil)
 	require.NoError(t, err)
 
 	outBuf := &bytes.Buffer{}
-	resp, err := client.Enroll(context.Background(), outBuf)
+	resp, err := client.Enroll(t.Context(), outBuf)
 	require.NoError(t, err)
 	require.NotNil(t, resp)
 	assert.Equal(t, "spiffe://ztd.local/app/"+appName, resp.App.AppID)
@@ -238,13 +219,13 @@ func TestAppPlatformEnrollmentClient_FullFlow(t *testing.T) {
 	assert.NotNil(t, cert)
 
 	// Verify pending state was cleared
-	pendingExists, _ := fileSvc.FileExists(context.Background(), client.pendingStatePath())
+	pendingExists, _ := fileSvc.FileExists(t.Context(), client.pendingStatePath())
 	assert.False(t, pendingExists)
 
 	// The app key is sealed at rest, never PEM.
 	keyRel, err := fileSvc.RelFromAbs(cfg.AppKeyFile(appName))
 	require.NoError(t, err)
-	rawKey, err := fileSvc.ReadFile(context.Background(), keyRel)
+	rawKey, err := fileSvc.ReadFile(t.Context(), keyRel)
 	require.NoError(t, err)
 	block, _ := pem.Decode(rawKey)
 	assert.Nil(t, block, "app key must be sealed, not plaintext PEM")
@@ -254,7 +235,7 @@ func TestAppPlatformEnrollmentClient_LostCreateResponseResumesSameRequest(t *tes
 	fileSvc, cfg := newAuthTestEnv(t)
 	var requestHits int32
 	var submitted []models.PlatformEnrollmentCreateRequest
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	startTLSEnrollServer(t, cfg, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case constants.APIPaths.AuthPlatformEnrollmentRequest:
 			var req models.PlatformEnrollmentCreateRequest
@@ -274,9 +255,8 @@ func TestAppPlatformEnrollmentClient_LostCreateResponseResumesSameRequest(t *tes
 		default:
 			http.NotFound(w, r)
 		}
-	}))
-	defer server.Close()
-	client, err := NewAppPlatformEnrollmentClient("lost-response-app", fileSvc, cfg, nil, AppEnrollmentOptions{GatewayHTTPURL: server.URL})
+	})
+	client, err := NewAppPlatformEnrollmentClient("lost-response-app", fileSvc, cfg, nil)
 	require.NoError(t, err)
 
 	firstCtx, cancelFirst := context.WithTimeout(t.Context(), 100*time.Millisecond)
@@ -301,15 +281,14 @@ func TestAppPlatformEnrollmentClient_LostCreateResponseResumesSameRequest(t *tes
 
 func TestAppPlatformEnrollmentClient_ConflictClearsPendingForFreshStart(t *testing.T) {
 	fileSvc, cfg := newAuthTestEnv(t)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	startTLSEnrollServer(t, cfg, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == constants.APIPaths.AuthPlatformEnrollmentRequest {
 			w.WriteHeader(http.StatusConflict)
 			return
 		}
 		http.NotFound(w, r)
-	}))
-	defer server.Close()
-	client, err := NewAppPlatformEnrollmentClient("conflict-app", fileSvc, cfg, nil, AppEnrollmentOptions{GatewayHTTPURL: server.URL})
+	})
+	client, err := NewAppPlatformEnrollmentClient("conflict-app", fileSvc, cfg, nil)
 	require.NoError(t, err)
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -329,7 +308,7 @@ func TestAppPlatformEnrollmentClient_TerminalStatesClearPendingState(t *testing.
 	} {
 		t.Run(name, func(t *testing.T) {
 			fileSvc, cfg := newAuthTestEnv(t)
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			startTLSEnrollServer(t, cfg, func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case constants.APIPaths.AuthPlatformEnrollmentRequest:
 					w.WriteHeader(http.StatusCreated)
@@ -340,9 +319,8 @@ func TestAppPlatformEnrollmentClient_TerminalStatesClearPendingState(t *testing.
 				default:
 					http.NotFound(w, r)
 				}
-			}))
-			defer server.Close()
-			client, err := NewAppPlatformEnrollmentClient("terminal-app", fileSvc, cfg, nil, AppEnrollmentOptions{GatewayHTTPURL: server.URL})
+			})
+			client, err := NewAppPlatformEnrollmentClient("terminal-app", fileSvc, cfg, nil)
 			require.NoError(t, err)
 
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)

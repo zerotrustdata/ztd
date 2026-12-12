@@ -213,7 +213,7 @@ func LoadCredentials(fileSvc fs.RuntimeFileService, cfg *config.Config) (*Creden
 }
 
 func CheckOperatorRunning(cfg *config.Config) error {
-	return CheckOperatorRunningAtURL(cfg.OperatorHTTPURL())
+	return CheckOperatorRunningAtURL(cfg.OperatorPublicURL())
 }
 
 func CheckOperatorRunningAtURL(operatorURL string) error {

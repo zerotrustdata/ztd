@@ -20,8 +20,8 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/zerotrustdata/ztd/internal/cli/api"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/httpclient"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
@@ -219,7 +219,7 @@ func RunOnce(client CommandPoster, target Target, command, executionID, cliSessi
 	raw, err := client.Post(constants.APIPaths.OperatorsCommands, request)
 	if err != nil {
 		result.Error = err.Error()
-		var statusErr *api.StatusError
+		var statusErr *httpclient.StatusError
 		if !errors.As(err, &statusErr) {
 			result.TransportErr = err
 			return result

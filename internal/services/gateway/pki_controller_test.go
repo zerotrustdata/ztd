@@ -231,7 +231,7 @@ func TestPKIController_HandlePKIFingerprint(t *testing.T) {
 			setup: func(t *testing.T, c *PKIController, _ *CanonicalDBService) {
 				t.Helper()
 				relPath := filepath.Join(constants.PkiDirname, constants.PkiSubdirRoot, constants.PkiFileRootCA)
-				err := c.pki.fileSvc.WriteFile(context.Background(), relPath, []byte("invalid pem data"), constants.PermFilePublic)
+				err := c.pki.fileSvc.WriteFile(testutil.Context(t), relPath, []byte("invalid pem data"), constants.PermFilePublic)
 				require.NoError(t, err, "failed to write invalid PEM data")
 			},
 			expectedStatus: http.StatusInternalServerError,
@@ -469,11 +469,6 @@ func TestPKIController_ReadBody(t *testing.T) {
 func TestNewPKIController(t *testing.T) {
 	cfg := testutil.NewTestConfig(t)
 	logger := testutil.NewTestLogger()
-
-	// Initialize script templates
-	if err := scripts.Init(logger); err != nil {
-		t.Fatalf("Failed to initialize script templates: %v", err)
-	}
 
 	pki := &PKIAuthority{}
 	registration := &RegistrationService{}

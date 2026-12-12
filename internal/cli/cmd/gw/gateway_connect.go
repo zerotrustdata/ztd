@@ -222,7 +222,7 @@ func runGatewayConnect(
 			if cErr != nil {
 				return auth.TrustDiscoveryResult{}, cErr
 			}
-			return auth.DiscoverLiveTrustBundleWithClient(ctx, discoveryURL, client, now)
+			return auth.DiscoverLiveTrustBundle(ctx, discoveryURL, client, now)
 		}
 	}
 	if deps.trustInstaller == nil {

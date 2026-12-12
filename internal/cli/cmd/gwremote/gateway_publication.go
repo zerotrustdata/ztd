@@ -207,7 +207,7 @@ func ResolvePublicMirrorOrigin(cfg *config.Config, mirrorOriginOverride string) 
 		return PublicMirrorOrigin, nil
 	}
 	if cfg != nil {
-		if rawURL := cfg.OperatorHTTPURL(); rawURL != "" {
+		if rawURL := cfg.OperatorPublicURL(); rawURL != "" {
 			if parsed, err := url.Parse(rawURL); err == nil && parsed.Hostname() != "" {
 				host := parsed.Hostname()
 				if !isLoopbackHost(host) {

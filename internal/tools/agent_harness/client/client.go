@@ -348,7 +348,7 @@ func (c *Client) stateRoot(ctx context.Context, baseURL string) (string, error) 
 func (c *Client) EnrollSignerApplication(ctx context.Context, appName string, fileSvc fs.RuntimeFileService, cfg *cliconfig.Config, approver auth.AppEnrollmentApprover) (*models.PlatformEnrollmentCompleteResponse, error) {
 	enroller, err := auth.NewAppPlatformEnrollmentClient(appName, fileSvc, cfg, slog.Default(), auth.AppEnrollmentOptions{
 		GenerateSigningKey: true,
-		GatewayHTTPURL:     c.cfg.MTLSBaseURL,
+		GatewayURL:         c.cfg.MTLSBaseURL,
 		Approver:           approver,
 	})
 	if err != nil {

@@ -120,7 +120,7 @@ type LocalIdentity struct {
 	// When true on a LocalStateComplete identity, the local CLI cert was
 	// issued by the old CA and cannot authenticate to the new gateway via
 	// mTLS, so rotation is impossible. The coordinator routes through
-	// recovery (human-approved, plain-HTTP, token-scoped), which issues a
+	// recovery (human-approved, pre-mTLS HTTPS, token-scoped), which issues a
 	// fresh cert signed by the new CA.
 	BundleStale bool
 }

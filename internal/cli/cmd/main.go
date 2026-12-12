@@ -97,21 +97,16 @@ ztd tui`,
 				return fmt.Errorf("root: get port flag: %w", err)
 			}
 			if endpoint != "" {
-				if port > 0 {
-					if strings.Contains(endpoint, "://") {
-						config.SetEndpointOverride(endpoint)
-					} else {
-						host := endpoint
-						if h, _, err := net.SplitHostPort(host); err == nil {
-							host = h
-						}
-						config.SetHTTPSEndpointOverride(net.JoinHostPort(host, fmt.Sprintf("%d", port)))
+				if port > 0 && !strings.Contains(endpoint, "://") {
+					host := endpoint
+					if h, _, err := net.SplitHostPort(host); err == nil {
+						host = h
 					}
-				} else {
-					config.SetEndpointOverride(endpoint)
+					endpoint = net.JoinHostPort(host, fmt.Sprintf("%d", port))
 				}
+				config.SetEndpointOverride(endpoint)
 			} else if port > 0 {
-				config.SetHTTPSEndpointOverride(fmt.Sprintf("localhost:%d", port))
+				config.SetEndpointOverride(fmt.Sprintf("localhost:%d", port))
 			} else if shared.NeedsLaunchProfile(cmd) {
 				recordLocalGatewayPort()
 			}

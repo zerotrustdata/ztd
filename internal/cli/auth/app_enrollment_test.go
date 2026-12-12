@@ -373,8 +373,8 @@ func TestAppPlatformEnrollmentClient_Enroll_ApproverL3RequiredPrintsSuspensionAn
 	})
 
 	client, err := NewAppPlatformEnrollmentClient(appName, fileSvc, cfg, nil, AppEnrollmentOptions{
-		GatewayHTTPURL: "https://localhost:8443",
-		HTTPClient:     &http.Client{Transport: mockTransport},
+		GatewayURL: "https://localhost:8443",
+		HTTPClient: &http.Client{Transport: mockTransport},
 		Approver: func(_ context.Context, target models.PlatformEnrollmentDecisionTarget) error {
 			approverCalled = true
 			assert.Equal(t, "req-l3-1", target.RequestID)
@@ -418,8 +418,8 @@ func TestAppPlatformEnrollmentClient_SubmitRequest_RejectsUnrelated403Containing
 	})
 
 	client, err := NewAppPlatformEnrollmentClient("claude", fileSvc, cfg, nil, AppEnrollmentOptions{
-		GatewayHTTPURL: "https://localhost:8443",
-		HTTPClient:     &http.Client{Transport: mockTransport},
+		GatewayURL: "https://localhost:8443",
+		HTTPClient: &http.Client{Transport: mockTransport},
 	})
 	require.NoError(t, err)
 
@@ -433,10 +433,10 @@ func TestAppPlatformEnrollmentClient_SubmitRequest_RejectsUnrelated403Containing
 func TestNewAppPlatformEnrollmentClient_UsesConfiguredGatewayHTTPSEndpoint(t *testing.T) {
 	fileSvc, cfg := newAuthTestEnv(t)
 	cfg.Paths.Host = "localhost"
-	config.SetHTTPSEndpointOverride("https://gateway-fixture.example:19443")
+	config.SetEndpointOverride("https://gateway-fixture.example:19443")
 	t.Cleanup(func() { config.SetEndpointOverride("") })
 
 	client, err := NewAppPlatformEnrollmentClient("ztd-eval", fileSvc, cfg, nil)
 	require.NoError(t, err)
-	assert.Equal(t, "https://gateway-fixture.example:19443", client.gatewayHTTPURL)
+	assert.Equal(t, "https://gateway-fixture.example:19443", client.gatewayURL)
 }

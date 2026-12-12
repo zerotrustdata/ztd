@@ -15,6 +15,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -294,20 +295,8 @@ func TestConfig_OperatorHTTPSPort(t *testing.T) {
 	})
 }
 
-func TestConfig_OperatorHTTPURL(t *testing.T) {
-	t.Run("returns Operator HTTPS URL from constants", func(t *testing.T) {
-		config := &Config{
-			Paths: &PathsConfig{},
-		}
-
-		result := config.OperatorHTTPURL()
-		assert.Equal(t, network.LocalhostHTTPSURL(constants.Ports.OperatorHttps), result)
-	})
-
-}
-
 func TestConfig_OperatorPublicURL(t *testing.T) {
-	t.Run("returns Operator public TLS URL for CSR-based enrollment", func(t *testing.T) {
+	t.Run("returns Operator HTTPS URL from constants", func(t *testing.T) {
 		config := &Config{
 			Paths: &PathsConfig{},
 		}
@@ -376,7 +365,7 @@ func TestConfig_AppKeyFile(t *testing.T) {
 	})
 }
 
-func TestConfig_OperatorHTTPURL_Override(t *testing.T) {
+func TestConfig_OperatorPublicURL_Override(t *testing.T) {
 	t.Run("returns custom URL when Host contains protocol", func(t *testing.T) {
 		customURL := "https://custom-test-server:8443"
 		config := &Config{
@@ -385,7 +374,7 @@ func TestConfig_OperatorHTTPURL_Override(t *testing.T) {
 			},
 		}
 
-		result := config.OperatorHTTPURL()
+		result := config.OperatorPublicURL()
 		assert.Equal(t, customURL, result)
 	})
 
@@ -396,7 +385,7 @@ func TestConfig_OperatorHTTPURL_Override(t *testing.T) {
 			},
 		}
 
-		result := config.OperatorHTTPURL()
+		result := config.OperatorPublicURL()
 		assert.Equal(t, network.LocalhostHTTPSURL(constants.Ports.OperatorHttps), result)
 	})
 
@@ -407,7 +396,7 @@ func TestConfig_OperatorHTTPURL_Override(t *testing.T) {
 			},
 		}
 
-		result := config.OperatorHTTPURL()
+		result := config.OperatorPublicURL()
 		assert.Equal(t, network.LocalhostHTTPSURL(constants.Ports.OperatorHttps), result)
 	})
 
@@ -416,7 +405,7 @@ func TestConfig_OperatorHTTPURL_Override(t *testing.T) {
 			Paths: nil,
 		}
 
-		result := config.OperatorHTTPURL()
+		result := config.OperatorPublicURL()
 		assert.Equal(t, network.LocalhostHTTPSURL(constants.Ports.OperatorHttps), result)
 	})
 
@@ -428,7 +417,7 @@ func TestConfig_OperatorHTTPURL_Override(t *testing.T) {
 			},
 		}
 
-		result := config.OperatorHTTPURL()
+		result := config.OperatorPublicURL()
 		assert.Equal(t, customURL, result)
 	})
 }
@@ -503,28 +492,18 @@ func TestLoadIntegration(t *testing.T) {
 	})
 }
 
-func TestSetHTTPSEndpointOverride_AffectsPublicAndHTTPURL(t *testing.T) {
-	SetEndpointOverride("")
-	t.Cleanup(func() { SetEndpointOverride("") })
-
-	SetHTTPSEndpointOverride("remote.example.com")
-
-	cfg := &Config{Paths: &PathsConfig{}}
-	assert.Contains(t, cfg.OperatorPublicURL(), "remote.example.com")
-	assert.Contains(t, cfg.OperatorPublicURL(), "https://")
-	assert.Contains(t, cfg.OperatorHTTPURL(), "remote.example.com")
-	assert.Contains(t, cfg.OperatorHTTPURL(), "https://")
-}
-
-func TestSetEndpointOverride_AffectsAllURLs(t *testing.T) {
+func TestSetEndpointOverride_HostWithoutPortUsesDefaultHTTPSPort(t *testing.T) {
 	SetEndpointOverride("")
 	t.Cleanup(func() { SetEndpointOverride("") })
 
 	SetEndpointOverride("remote.example.com")
 
 	cfg := &Config{Paths: &PathsConfig{}}
-	assert.Contains(t, cfg.OperatorPublicURL(), "remote.example.com")
-	assert.Contains(t, cfg.OperatorHTTPURL(), "remote.example.com")
+	assert.True(t, HasEndpointOverride())
+	assert.Equal(t, "https://remote.example.com:"+strconv.Itoa(constants.Ports.OperatorHttps), cfg.OperatorPublicURL())
+
+	SetEndpointOverride("")
+	assert.False(t, HasEndpointOverride())
 }
 
 func TestSetEndpointOverride_FullURLReturnedAsIs(t *testing.T) {
@@ -536,7 +515,7 @@ func TestSetEndpointOverride_FullURLReturnedAsIs(t *testing.T) {
 
 	cfg := &Config{Paths: &PathsConfig{}}
 	assert.Equal(t, fullURL, cfg.OperatorPublicURL())
-	assert.Equal(t, fullURL, cfg.OperatorHTTPURL())
+	assert.Equal(t, fullURL, cfg.OperatorPublicURL())
 }
 
 func TestOperatorPublicURL_HostFullURL(t *testing.T) {
@@ -588,8 +567,8 @@ func TestSetLocalGatewayPort_DefaultURLsFollowBoundPort(t *testing.T) {
 
 	cfg := &Config{Paths: &PathsConfig{}}
 	assert.Equal(t, 8450, cfg.OperatorHTTPSPort())
-	assert.Equal(t, network.LocalhostHTTPSURL(8450), cfg.OperatorHTTPURL())
+	assert.Equal(t, network.LocalhostHTTPSURL(8450), cfg.OperatorPublicURL())
 
 	SetEndpointOverride("remote.example.com:9000")
-	assert.Equal(t, "https://remote.example.com:9000", cfg.OperatorHTTPURL())
+	assert.Equal(t, "https://remote.example.com:9000", cfg.OperatorPublicURL())
 }

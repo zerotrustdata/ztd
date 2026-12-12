@@ -269,7 +269,7 @@ func isCLICredentialTier(tierName string) bool {
 // only the --client-cert/--client-key tier reads operator-supplied PEM files.
 // Cert and key are resolved as pairs per tier; supplying only one half fails closed.
 // CA bundle resolves: --ca-bundle flag → auth.ReadTrustBundle.
-// Gateway URL resolves: --gateway-url flag → cfg.OperatorHTTPURL() + "/mcp".
+// Gateway URL resolves: --gateway-url flag → cfg.OperatorPublicURL() + "/mcp".
 func buildGatewayConn(fileSvc fs.RuntimeFileService, cfg *config.Config, flags stdioCredentialFlags, loggers ...*slog.Logger) (*gatewayConn, error) {
 	var appCert, appKey string
 	if flags.App != "" {
@@ -303,7 +303,7 @@ func buildGatewayConn(fileSvc fs.RuntimeFileService, cfg *config.Config, flags s
 	// ports the local Gateway bound, the same URL every other CLI command uses.
 	gatewayURL := flags.GatewayURL
 	if gatewayURL == "" {
-		gatewayURL = strings.TrimSuffix(cfg.OperatorHTTPURL(), "/") + "/mcp"
+		gatewayURL = strings.TrimSuffix(cfg.OperatorPublicURL(), "/") + "/mcp"
 	}
 	gatewayAddr, err := url.Parse(gatewayURL)
 	switch {

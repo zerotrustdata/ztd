@@ -18,9 +18,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/zerotrustdata/ztd/internal/cli/api"
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/cmdtest"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/httpclient"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation"
 )
@@ -130,7 +130,7 @@ func TestIsPublicFeedOutboxPublicationError(t *testing.T) {
 		{name: "outbox equivocation", err: constants.ErrPublicFeedOutboxEquivocation, want: true},
 		{name: "outbox corrupt", err: constants.ErrPublicFeedOutboxCorrupt, want: true},
 		{name: "hash chain mismatch", err: constants.ErrPublicFeedHashChainMismatch, want: true},
-		{name: "sentinel survives wrapping and HTTP body embedding", err: fmt.Errorf("gateway publication: %w", api.DecodeGatewayError(http.StatusConflict, []byte(fmt.Sprintf(`{"error":%q}`, constants.ErrPublicFeedOutboxCorrupt.Error())))), want: true},
+		{name: "sentinel survives wrapping and HTTP body embedding", err: fmt.Errorf("gateway publication: %w", httpclient.DecodeGatewayError(http.StatusConflict, []byte(fmt.Sprintf(`{"error":%q}`, constants.ErrPublicFeedOutboxCorrupt.Error())))), want: true},
 		{name: "outbox empty is not a publication fault", err: constants.ErrPublicFeedOutboxEmpty, want: false},
 		{name: "unrelated error", err: errors.New("connection reset"), want: false},
 	}

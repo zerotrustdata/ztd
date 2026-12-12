@@ -16,8 +16,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/zerotrustdata/ztd/internal/cli/api"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/httpclient"
 	"github.com/zerotrustdata/ztd/internal/models"
 )
 
@@ -132,7 +132,7 @@ func TestConsensusStatus_NamesTheHostedClassNoOperatorServes(t *testing.T) {
 
 func TestConsensusStatus_UnboundWithL2PostureFails(t *testing.T) {
 	client := &routedClient{
-		errs: map[string]error{constants.APIPaths.AuthPlatformEnrollmentConsensus: &api.StatusError{StatusCode: http.StatusNotFound, Body: "not bound"}},
+		errs: map[string]error{constants.APIPaths.AuthPlatformEnrollmentConsensus: &httpclient.StatusError{StatusCode: http.StatusNotFound, Body: "not bound"}},
 		bodies: map[string][]byte{
 			constants.APIPaths.Health: healthBody(t, models.HealthResponse{Posture: constants.PostureNotary}),
 		},
@@ -149,7 +149,7 @@ func TestConsensusStatus_UnboundWithL2PostureFails(t *testing.T) {
 
 func TestConsensusStatus_UnboundDoctrinePostureSucceeds(t *testing.T) {
 	client := &routedClient{
-		errs: map[string]error{constants.APIPaths.AuthPlatformEnrollmentConsensus: &api.StatusError{StatusCode: http.StatusNotFound, Body: "not bound"}},
+		errs: map[string]error{constants.APIPaths.AuthPlatformEnrollmentConsensus: &httpclient.StatusError{StatusCode: http.StatusNotFound, Body: "not bound"}},
 		bodies: map[string][]byte{
 			constants.APIPaths.Health: healthBody(t, models.HealthResponse{Posture: constants.PostureDoctrine}),
 		},

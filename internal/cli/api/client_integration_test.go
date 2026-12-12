@@ -29,6 +29,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/certs"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/httpclient"
 	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 )
 
@@ -198,8 +199,8 @@ func TestDoRequest_UnauthorizedIsTypedStatus(t *testing.T) {
 	_, err := client.DoRequest("GET", "/api/test", nil)
 	require.Error(t, err)
 	require.ErrorIs(t, err, constants.ErrHTTPStatusError)
-	assert.True(t, IsUnauthorized(err))
-	var statusErr *StatusError
+	assert.True(t, httpclient.IsUnauthorized(err))
+	var statusErr *httpclient.StatusError
 	require.ErrorAs(t, err, &statusErr)
 	assert.Equal(t, http.StatusUnauthorized, statusErr.StatusCode)
 }

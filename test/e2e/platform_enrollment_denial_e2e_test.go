@@ -83,7 +83,7 @@ func TestPlatformEnrollment_Denial(t *testing.T) {
 
 	// The gateway must remain healthy after the denial. A denial is a
 	// routine owner decision; it must not destabilize the gateway.
-	health, err := e2eClient.GetHealth(ctx, e2eCfg.gatewayHTTPURL)
+	health, err := e2eClient.GetHealth(ctx)
 	require.NoError(t, err, "gateway health must succeed after denial")
 	assert.Equal(t, constants.GatewayModeStatusOK, health.Status,
 		"gateway must remain healthy after denying an enrollment request")

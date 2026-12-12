@@ -19,8 +19,8 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/zerotrustdata/ztd/internal/cli/api"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/httpclient"
 	"github.com/zerotrustdata/ztd/internal/models"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
@@ -246,7 +246,7 @@ func TestRunOnce_DecodesEveryOutcome(t *testing.T) {
 		},
 		{
 			name:              "signed L4 rejection",
-			err:               &api.StatusError{StatusCode: http.StatusForbidden, Body: string(marshalDispatchBody(t, signedRejection))},
+			err:               &httpclient.StatusError{StatusCode: http.StatusForbidden, Body: string(marshalDispatchBody(t, signedRejection))},
 			wantTransaction:   "tx-2",
 			wantError:         "denied by doctrine",
 			wantRejection:     true,
@@ -254,13 +254,13 @@ func TestRunOnce_DecodesEveryOutcome(t *testing.T) {
 		},
 		{
 			name:            "typed refusal before L4",
-			err:             &api.StatusError{StatusCode: http.StatusForbidden, Body: string(marshalDispatchBody(t, &operatorv1.IngressRefusal{Code: operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_METHOD_NOT_ALLOWED, Error: "method refused"}))},
+			err:             &httpclient.StatusError{StatusCode: http.StatusForbidden, Body: string(marshalDispatchBody(t, &operatorv1.IngressRefusal{Code: operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_METHOD_NOT_ALLOWED, Error: "method refused"}))},
 			wantError:       "method refused",
 			wantRefusalCode: "INGRESS_REFUSAL_CODE_METHOD_NOT_ALLOWED",
 		},
 		{
 			name:      "untyped non-2xx body keeps the transport error",
-			err:       &api.StatusError{StatusCode: http.StatusBadGateway, Body: "<html>502 Bad Gateway</html>"},
+			err:       &httpclient.StatusError{StatusCode: http.StatusBadGateway, Body: "<html>502 Bad Gateway</html>"},
 			wantError: "status 502",
 		},
 		{

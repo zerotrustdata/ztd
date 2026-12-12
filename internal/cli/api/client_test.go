@@ -15,7 +15,6 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
-	"fmt"
 	"log/slog"
 	"math/big"
 	"net/http"
@@ -293,51 +292,4 @@ func assertPresentsCLICertificate(t *testing.T, tlsConfig *tls.Config) {
 	presented, err := tlsConfig.GetClientCertificate(&tls.CertificateRequestInfo{})
 	require.NoError(t, err)
 	assert.Len(t, presented.Certificate, 1)
-}
-
-func TestStatusError(t *testing.T) {
-	err := fmt.Errorf("list approvals: %w", &StatusError{StatusCode: http.StatusUnauthorized, Body: "expired"})
-	require.ErrorIs(t, err, constants.ErrHTTPStatusError)
-	assert.True(t, IsUnauthorized(err))
-	assert.Equal(t, "list approvals: HTTP status error: status 401: expired", err.Error())
-
-	forbidden := &StatusError{StatusCode: http.StatusForbidden}
-	require.ErrorIs(t, forbidden, constants.ErrHTTPStatusError)
-	assert.False(t, IsUnauthorized(forbidden))
-	assert.False(t, IsUnauthorized(constants.ErrHTTPStatusError))
-}
-
-func TestDecodeGatewayError_PreservesRecoveryErrorIdentity(t *testing.T) {
-	for _, sentinel := range []error{
-		constants.ErrOperatorBindingMismatch,
-		constants.ErrPublicFeedSequenceOutOfOrder,
-		constants.ErrPublicFeedSnapshotNotFound,
-		constants.ErrPublicFeedOutboxEquivocation,
-		constants.ErrPublicFeedOutboxCorrupt,
-		constants.ErrPublicFeedHashChainMismatch,
-		constants.ErrCLISessionExpired,
-		constants.ErrCLISessionInvalid,
-		constants.ErrMTLSCertRevoked,
-	} {
-		t.Run(sentinel.Error(), func(t *testing.T) {
-			body := []byte(fmt.Sprintf(`{"error":%q}`, sentinel.Error()+": details"))
-			err := fmt.Errorf("gateway operation: %w", DecodeGatewayError(http.StatusConflict, body))
-			require.ErrorIs(t, err, constants.ErrHTTPStatusError)
-			require.ErrorIs(t, err, sentinel)
-			assert.NotErrorIs(t, DecodeGatewayError(http.StatusConflict, []byte(fmt.Sprintf(`{"error":%q}`, "unrelated: "+sentinel.Error()))), sentinel)
-		})
-	}
-	require.ErrorIs(t, DecodeGatewayError(http.StatusNotFound, nil), constants.ErrNotFound)
-	assert.NotErrorIs(t, DecodeGatewayError(http.StatusServiceUnavailable, []byte(`{"error":"status 404"}`)), constants.ErrNotFound)
-}
-
-func TestDecodeGatewayError_PlatformEnrollmentRequiresBootstrap(t *testing.T) {
-	body := []byte(fmt.Sprintf(`{"error":%q}`, constants.ErrPlatformEnrollmentRequiresBootstrap.Error()))
-	err := DecodeGatewayError(http.StatusForbidden, body)
-	require.Error(t, err)
-	require.ErrorIs(t, err, constants.ErrHTTPStatusError)
-	require.ErrorIs(t, err, constants.ErrPlatformEnrollmentRequiresBootstrap)
-
-	statusErr := &StatusError{StatusCode: http.StatusForbidden, Body: string(body)}
-	assert.ErrorIs(t, statusErr, constants.ErrPlatformEnrollmentRequiresBootstrap)
 }

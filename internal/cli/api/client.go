@@ -13,11 +13,9 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/zerotrustdata/ztd/internal/certs"
@@ -65,7 +63,7 @@ func NewClientWithOptions(fileSvc fs.RuntimeFileService, cfg *config.Config, opt
 }
 
 // NewClientWithURL creates a client with an optional base URL override for testing.
-// If baseURL is empty, it uses cfg.OperatorHTTPURL().
+// If baseURL is empty, it uses cfg.OperatorPublicURL().
 func NewClientWithURL(fileSvc fs.RuntimeFileService, cfg *config.Config, baseURL string) (*Client, error) {
 	return newClient(fileSvc, cfg, baseURL, ClientOptions{})
 }
@@ -124,82 +122,6 @@ func newClient(fileSvc fs.RuntimeFileService, cfg *config.Config, baseURL string
 	}, nil
 }
 
-// StatusError is a Gateway response with an HTTP error status. It matches
-// constants.ErrHTTPStatusError with errors.Is; use errors.As (or
-// IsUnauthorized) to branch on the status code instead of the rendered text.
-type StatusError struct {
-	StatusCode int
-	Body       string
-}
-
-func (e *StatusError) Error() string {
-	return fmt.Sprintf("%s: status %d: %s", constants.ErrHTTPStatusError, e.StatusCode, e.Body)
-}
-
-// Is reports whether target is constants.ErrHTTPStatusError or a recognized gateway error.
-func (e *StatusError) Is(target error) bool {
-	if e == nil {
-		return false
-	}
-	if target == constants.ErrHTTPStatusError {
-		return true
-	}
-	if target == constants.ErrNotFound && e.StatusCode == http.StatusNotFound {
-		return true
-	}
-	if e.Body == "" {
-		return false
-	}
-	var gwErr struct {
-		Error  string `json:"error"`
-		Status string `json:"status"`
-	}
-	if err := json.Unmarshal([]byte(e.Body), &gwErr); err != nil {
-		return false
-	}
-	// The HTTP contract carries the failure in the error field. Decode only
-	// recognized leading sentinels here so callers can use errors.Is without
-	// mistaking a mention in response details for the failure itself.
-	switch target {
-	case constants.ErrPlatformEnrollmentRequiresBootstrap,
-		constants.ErrDeviceLinkKeyRequired,
-		constants.ErrDeviceLinkKeyInvalid,
-		constants.ErrDeviceLinkKeyExpired,
-		constants.ErrDeviceLinkKeyConsumed,
-		constants.ErrDeviceLinkKeyCAMismatch,
-		constants.ErrDeviceLinkKeyTTLInvalid,
-		constants.ErrDeviceLinkKeyCountInvalid,
-		constants.ErrDeviceLinkKeyDeployUnauthorized,
-		constants.ErrOperatorBindingMismatch,
-		constants.ErrMTLSCertRevoked,
-		constants.ErrCLISessionExpired,
-		constants.ErrCLISessionInvalid,
-		constants.ErrPublicFeedSequenceOutOfOrder,
-		constants.ErrPublicFeedSnapshotNotFound,
-		constants.ErrPublicFeedOutboxEquivocation,
-		constants.ErrPublicFeedOutboxCorrupt,
-		constants.ErrPublicFeedHashChainMismatch:
-		return gwErr.Error == target.Error() || strings.HasPrefix(gwErr.Error, target.Error()+": ")
-	}
-	return false
-}
-
-// DecodeGatewayError decodes an HTTP status and body into an error matching
-// constants.ErrHTTPStatusError and any recognized gateway sentinel errors.
-func DecodeGatewayError(statusCode int, body []byte) error {
-	return &StatusError{
-		StatusCode: statusCode,
-		Body:       string(body),
-	}
-}
-
-// IsUnauthorized reports whether err carries a Gateway 401: the CLI session
-// is expired or invalid and 'ztd auth refresh' is the recovery path.
-func IsUnauthorized(err error) bool {
-	var statusErr *StatusError
-	return errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusUnauthorized
-}
-
 func (c *Client) DoRequest(method, path string, body interface{}) ([]byte, error) {
 	return c.DoRequestContext(context.Background(), method, path, body)
 }
@@ -216,7 +138,7 @@ func (c *Client) DoRequestContext(ctx context.Context, method, path string, body
 
 	baseURL := c.baseURL
 	if baseURL == "" {
-		baseURL = c.cfg.OperatorHTTPURL()
+		baseURL = c.cfg.OperatorPublicURL()
 	}
 	url := baseURL + path
 	req, err := http.NewRequestWithContext(ctx, method, url, bodyReader)
@@ -245,7 +167,7 @@ func (c *Client) DoRequestContext(ctx context.Context, method, path string, body
 	}
 
 	if resp.StatusCode >= 400 {
-		return nil, &StatusError{StatusCode: resp.StatusCode, Body: string(respBody)}
+		return nil, httpclient.DecodeGatewayError(resp.StatusCode, respBody)
 	}
 
 	// Validate response is valid JSON
@@ -280,7 +202,7 @@ func (c *Client) NewSSEClient() *sse.Client {
 	streamHTTP.Timeout = 0
 	baseURL := c.baseURL
 	if baseURL == "" {
-		baseURL = c.cfg.OperatorHTTPURL()
+		baseURL = c.cfg.OperatorPublicURL()
 	}
 	stream := sse.NewClient(baseURL+constants.APIPaths.SSEStream+"?since_id=0", &streamHTTP)
 	stream.SetHeader(constants.HeaderCLISessionID, c.creds.CLISessionID)

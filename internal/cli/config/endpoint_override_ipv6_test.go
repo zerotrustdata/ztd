@@ -26,12 +26,12 @@ func TestOperatorURLs_IPv6Overrides(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			SetHTTPSEndpointOverride(tt.override)
+			SetEndpointOverride(tt.override)
 			t.Cleanup(func() {
-				SetHTTPSEndpointOverride("")
+				SetEndpointOverride("")
 			})
 			cfg := &Config{}
-			assert.Equal(t, tt.wantHTTPS, cfg.OperatorHTTPURL())
+			assert.Equal(t, tt.wantHTTPS, cfg.OperatorPublicURL())
 			assert.Equal(t, tt.wantHTTPS, cfg.OperatorPublicURL())
 		})
 	}

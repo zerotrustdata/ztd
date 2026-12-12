@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -254,6 +255,35 @@ func TestQueryEvalCmd_UnionRejectsInvalidClauses(t *testing.T) {
 	}
 }
 
+// An outer --clean-conversation is a shared gate: it must not become an
+// unlimited Branch 1 that exports every clean conversation in the store, and
+// every branch inherits it unless the branch sets its own.
+func TestBuildUnionQueryOptions_CleanConversationIsSharedNotBranchOne(t *testing.T) {
+	var flags queryCLIFlags
+	cmd := &cobra.Command{Use: "query"}
+	registerQueryFlags(cmd.Flags(), &flags)
+	require.NoError(t, cmd.Flags().Parse([]string{
+		"--archived", "--clean-conversation",
+		"--union", "--breach any --exclude-missions=false --limit 100",
+		"--union", "--exclude-missions=true --limit 50",
+		"--union", "--clean-conversation=false --limit 5",
+		"--union", "--preset clean-sft --limit 7",
+	}))
+
+	opts, _, _, err := buildUnionQueryOptionsFromFlags(cmd, &flags)
+	require.NoError(t, err)
+	require.Len(t, opts.Branches, 4)
+	for _, b := range opts.Branches[:2] {
+		assert.True(t, b.Options.Filter.CleanConversationOnly, b.Query)
+		assert.True(t, b.Options.Filter.IncludeArchived, b.Query)
+	}
+	assert.Equal(t, 100, opts.Branches[0].Options.Limit)
+	assert.Equal(t, 50, opts.Branches[1].Options.Limit)
+	assert.False(t, opts.Branches[2].Options.Filter.CleanConversationOnly, "branch override wins")
+	assert.True(t, opts.Branches[3].Options.Filter.CleanConversationOnly)
+	assert.Equal(t, 7, opts.Branches[3].Options.Limit)
+}
+
 func TestQueryUnionFlagClassification_CoversAllRegisteredFlags(t *testing.T) {
 	t.Parallel()
 	var flags queryCLIFlags
@@ -261,12 +291,13 @@ func TestQueryUnionFlagClassification_CoversAllRegisteredFlags(t *testing.T) {
 	registerQueryFlags(fs, &flags)
 
 	sharedOrWindow := map[string]bool{
-		"archived":      true,
-		"archived-only": true,
-		"exclude-suite": true,
-		"sort":          true,
-		"limit":         true,
-		"offset":        true,
+		"archived":           true,
+		"archived-only":      true,
+		"clean-conversation": true,
+		"exclude-suite":      true,
+		"sort":               true,
+		"limit":              true,
+		"offset":             true,
 	}
 
 	fs.VisitAll(func(f *pflag.Flag) {

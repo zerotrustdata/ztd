@@ -17,7 +17,6 @@ import (
 	"github.com/zerotrustdata/ztd/internal/certs"
 	"github.com/zerotrustdata/ztd/internal/cli/platform"
 	"github.com/zerotrustdata/ztd/internal/constants"
-	"github.com/zerotrustdata/ztd/internal/httpclient"
 )
 
 // TrustDiscoveryResult carries the validated live CA bundle and derived
@@ -71,24 +70,13 @@ func ValidateTrustBundle(bundlePEM []byte, now func() time.Time) (TrustDiscovery
 	}, nil
 }
 
-// DiscoverLiveTrustBundle fetches the live gateway root CA bundle from
-// the unauthenticated well-known PKI endpoint (/.well-known/ztd/pki/ca-bundle),
-// validates it via ValidateTrustBundle, and returns the result. The
-// discoveryURL must be the full URL including the well-known path.
-func DiscoverLiveTrustBundle(ctx context.Context, discoveryURL string, now func() time.Time) (TrustDiscoveryResult, error) {
-	return DiscoverLiveTrustBundleWithClient(ctx, discoveryURL, nil, now)
-}
-
-// DiscoverLiveTrustBundleWithClient fetches the live gateway root CA bundle
-// from discoveryURL using httpClient (defaulting to an IPv4 HTTP client when
-// nil), validates it via ValidateTrustBundle, and returns the result.
-func DiscoverLiveTrustBundleWithClient(ctx context.Context, discoveryURL string, httpClient *http.Client, now func() time.Time) (TrustDiscoveryResult, error) {
-	if httpClient == nil {
-		httpClient = &http.Client{
-			Timeout:   15 * time.Second,
-			Transport: httpclient.NewIPv4Transport(nil),
-		}
-	}
+// DiscoverLiveTrustBundle fetches the live gateway root CA bundle from the
+// well-known PKI endpoint (/.well-known/ztd/pki/ca-bundle) over HTTPS using
+// httpClient, which must already authenticate the Gateway (runtime trust
+// bundle or Device Link Key pin), validates it via ValidateTrustBundle, and
+// returns the result. The discoveryURL must be the full URL including the
+// well-known path.
+func DiscoverLiveTrustBundle(ctx context.Context, discoveryURL string, httpClient *http.Client, now func() time.Time) (TrustDiscoveryResult, error) {
 	bundlePEM, err := certs.FetchTrustBundle(ctx, discoveryURL, "", httpClient)
 	if err != nil {
 		return TrustDiscoveryResult{}, err

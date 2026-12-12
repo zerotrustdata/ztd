@@ -695,7 +695,7 @@ func TestOperatorDeployApprovalClientDialsTheWorkerGatewayPorts(t *testing.T) {
 				config.SetEndpointOverride(endpoint) // as the root PersistentPreRunE does without -p
 			}
 			useDeployGatewayPorts(cmd)
-			assert.Equal(t, tt.wantHTTPS, cfg.OperatorHTTPURL())
+			assert.Equal(t, tt.wantHTTPS, cfg.OperatorPublicURL())
 		})
 	}
 }

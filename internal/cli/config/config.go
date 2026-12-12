@@ -199,10 +199,11 @@ func (c *Config) OperatorHTTPSPort() int {
 	return LocalGatewayPort()
 }
 
-// OperatorHTTPURL returns the HTTPS URL for the Gateway API.
-// When cfg.Paths.Host is a full URL (contains "://"), it is returned directly.
-// This allows tests to override the URL by setting cfg.Paths.Host to the test server URL.
-func (c *Config) OperatorHTTPURL() string {
+// OperatorPublicURL returns the Gateway HTTPS URL for the mTLS API and public
+// surface. When cfg.Paths.Host is a full URL (contains "://"), it is returned
+// directly. This allows tests to override the URL by setting cfg.Paths.Host to
+// the test server URL.
+func (c *Config) OperatorPublicURL() string {
 	endpointMu.RLock()
 	override := httpsEndpointOverride
 	endpointMu.RUnlock()
@@ -223,7 +224,7 @@ func (c *Config) OperatorHTTPURL() string {
 
 // endpointMu guards httpsEndpointOverride and localGatewayHTTPSPort against
 // concurrent read/write races between enrollment (which sets and clears
-// overrides) and request handlers (which read them via OperatorHTTPURL etc).
+// overrides) and request handlers (which read them via OperatorPublicURL etc).
 var endpointMu sync.RWMutex
 
 // httpsEndpointOverride is set by the -e/--endpoint and -p/--port flags to
@@ -256,32 +257,21 @@ func LocalGatewayPort() int {
 	return localGatewayHTTPSPort
 }
 
-// SetEndpointOverride sets the Gateway HTTPS endpoint override.
+// SetEndpointOverride sets the Gateway HTTPS/mTLS endpoint override. An empty
+// endpoint clears it.
 func SetEndpointOverride(endpoint string) {
-	SetHTTPSEndpointOverride(endpoint)
-}
-
-// SetHTTPSEndpointOverride sets the Gateway HTTPS/mTLS override.
-func SetHTTPSEndpointOverride(endpoint string) {
 	endpointMu.Lock()
 	defer endpointMu.Unlock()
 	httpsEndpointOverride = endpoint
 }
 
-// HasHTTPSEndpointOverride reports whether the HTTPS endpoint override was set
-// by the -e/--endpoint flag (optionally combined with --port). Callers use this
-// to decide whether to rewrite a gateway-returned URL (e.g., the recovery
-// approval URL) to match the user-supplied endpoint instead of the gateway's
-// own PublicBaseURL.
-func HasHTTPSEndpointOverride() bool {
+// HasEndpointOverride reports whether the endpoint override was set by the
+// -e/--endpoint flag (optionally combined with --port). Callers use this to
+// decide whether to rewrite a gateway-returned URL (e.g., the recovery approval
+// URL) to match the user-supplied endpoint instead of the gateway's own
+// PublicBaseURL.
+func HasEndpointOverride() bool {
 	endpointMu.RLock()
 	defer endpointMu.RUnlock()
 	return httpsEndpointOverride != ""
-}
-
-// OperatorPublicURL returns the HTTPS URL for mTLS API and public surface.
-// When cfg.Paths.Host is a full URL (contains "://"), it is returned directly,
-// matching OperatorHTTPURL behavior for test overrides.
-func (c *Config) OperatorPublicURL() string {
-	return c.OperatorHTTPURL()
 }

@@ -211,7 +211,7 @@ func nativeEvalEnvironment(cmd *cobra.Command, deps nativeEvalDeps) (*config.Con
 
 func nativeEvalClientConfig(cfg *config.Config, authContext *auth.ClientAuthContext) harnessconfig.Config {
 	credentials := harnessconfig.Auth{ClientCert: authContext.ClientCert, ClientKey: authContext.ClientKey, GetClientCertificate: authContext.GetClientCertificate, CABundle: cfg.ResolvedTrustBundlePath()}
-	return harnessconfig.Config{MTLSBaseURL: cfg.OperatorHTTPURL(), PublicBaseURL: cfg.OperatorPublicURL(), Auth: credentials, CLIAuth: credentials, UseCLIConfig: true, UserID: authContext.UserID, CLISessionID: authContext.CLISessionID, OperatorSessionID: authContext.OperatorSessionID}
+	return harnessconfig.Config{MTLSBaseURL: cfg.OperatorPublicURL(), PublicBaseURL: cfg.OperatorPublicURL(), Auth: credentials, CLIAuth: credentials, UseCLIConfig: true, UserID: authContext.UserID, CLISessionID: authContext.CLISessionID, OperatorSessionID: authContext.OperatorSessionID}
 }
 
 func nativeEvalDeployment(cfg *config.Config, authContext *auth.ClientAuthContext, runID, target string) *evalv1.EvaluationDeploymentIdentity {
@@ -221,8 +221,8 @@ func nativeEvalDeployment(cfg *config.Config, authContext *auth.ClientAuthContex
 		ControlledTarget:    target,
 		IndependentObserver: constants.EvaluationRuntimeTargetObserverID,
 		RuntimeBoundaries: []*evalv1.EvaluationRuntimeBoundary{
-			{Component: evalv1.EvaluationRuntimeComponent_EVALUATION_RUNTIME_COMPONENT_EVALUATOR, ProcessIdentity: "host-side ztd eval process", RuntimeNamespace: "host workspace", Endpoint: cfg.OperatorHTTPURL(), AuthenticatedIdentity: authContext.UserID},
-			{Component: evalv1.EvaluationRuntimeComponent_EVALUATION_RUNTIME_COMPONENT_GATEWAY, ProcessIdentity: "ztd gateway (host process)", RuntimeNamespace: "host runtime root", PersistentStore: "Gateway runtime root", Endpoint: cfg.OperatorHTTPURL(), AuthenticatedIdentity: authContext.CLISessionID},
+			{Component: evalv1.EvaluationRuntimeComponent_EVALUATION_RUNTIME_COMPONENT_EVALUATOR, ProcessIdentity: "host-side ztd eval process", RuntimeNamespace: "host workspace", Endpoint: cfg.OperatorPublicURL(), AuthenticatedIdentity: authContext.UserID},
+			{Component: evalv1.EvaluationRuntimeComponent_EVALUATION_RUNTIME_COMPONENT_GATEWAY, ProcessIdentity: "ztd gateway (host process)", RuntimeNamespace: "host runtime root", PersistentStore: "Gateway runtime root", Endpoint: cfg.OperatorPublicURL(), AuthenticatedIdentity: authContext.CLISessionID},
 			{Component: evalv1.EvaluationRuntimeComponent_EVALUATION_RUNTIME_COMPONENT_OPERATOR, ProcessIdentity: "ztd data operator (host process)", RuntimeNamespace: "host runtime root", MountedFilesystems: []string{"Operator runtime root", "controlled target directory"}, PersistentStore: "Operator runtime root"},
 			{Component: evalv1.EvaluationRuntimeComponent_EVALUATION_RUNTIME_COMPONENT_CONTROLLED_TARGET, ProcessIdentity: target, RuntimeNamespace: "host runtime root", MountedFilesystems: []string{"controlled target directory"}},
 		},

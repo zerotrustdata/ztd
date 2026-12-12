@@ -84,7 +84,7 @@ func TestOperatorDeploy_LocalLifecycle(t *testing.T) {
 	before, err := e2eClient.ListOperators(ctx)
 	require.NoError(t, err)
 	decisions := deploymentDecisionCount(t)
-	httpPort, httpsPort, err := e2eGatewayPorts()
+	httpsPort, err := e2eGatewayPort()
 	require.NoError(t, err)
 
 	deploy := func(phase string, count, start int, approve bool) []models.OperatorDeploymentState {
@@ -94,8 +94,8 @@ func TestOperatorDeploy_LocalLifecycle(t *testing.T) {
 			"--parallel", strconv.Itoa(min(count, 100)), "--background", "--capabilities", "data",
 			"--accept-unrecoverable",
 			"--endpoint", e2eCfg.gatewayHTTPSURL, "--operator-endpoint", e2eCfg.cfg.Paths.Host}
-		if httpPort != 0 {
-			args = append(args, "--gateway-http-port", strconv.Itoa(httpPort), "--gateway-https-port", strconv.Itoa(httpsPort))
+		if httpsPort != 0 {
+			args = append(args, "--gateway-https-port", strconv.Itoa(httpsPort))
 		}
 		if approve {
 			args = append(args, "--approve", "--trust-bundle", e2eCfg.cfg.ResolvedTrustBundlePath())
@@ -252,9 +252,6 @@ func TestOperatorDeploy_LocalLifecycle(t *testing.T) {
 			"--trust-bundle", e2eCfg.cfg.ResolvedTrustBundlePath(),
 			"--operator-endpoint", "127.0.0.1", "--gateway-https-port", bootstrapPort,
 			"--endpoint", e2eCfg.gatewayHTTPSURL}
-		if httpPort != 0 {
-			args = append(args, "--gateway-http-port", strconv.Itoa(httpPort))
-		}
 		output, err := deploymentCLI(canceledCtx, bin, args...)
 		canceled <- canceledResult{output, err}
 	}()
@@ -291,7 +288,8 @@ func TestOperatorDeploy_LocalLifecycle(t *testing.T) {
 		assert.Equal(t, original.OperatorSessionId, found.OperatorSessionId)
 		assert.Equal(t, original.Status, found.Status, "scoped cleanup cannot stop unrelated Operators")
 	}
-	require.NoError(t, preflightHealthCheck(ctx, e2eCfg), "Gateway must remain healthy after the lifecycle")
+	_, err = e2eClient.GetHealth(ctx)
+	require.NoError(t, err, "Gateway must remain healthy after the lifecycle")
 }
 
 func deploymentCLI(ctx context.Context, bin string, args ...string) (string, error) {

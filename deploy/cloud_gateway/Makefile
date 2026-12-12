@@ -50,8 +50,8 @@ deploy:
 	@echo "[deploy] Verifying health probe..."
 	@sleep 2
 	@IP=$$(gcloud compute instances describe $(INSTANCE_NAME) --zone=$(ZONE) --project=$(PROJECT_ID) --format='get(networkInterfaces[0].accessConfigs[0].natIP)'); \
-	echo "Probing http://$$IP:8080/healthz ..."; \
-	curl -sI -m 5 http://$$IP:8080/healthz | head -n 1 || echo "Warning: Direct HTTP probe timed out (check firewall rules if traffic is blocked)."
+	echo "Probing https://$$IP:8443/health (liveness only; clients pin the Gateway CA at login) ..."; \
+	curl -skI -m 5 https://$$IP:8443/health | head -n 1 || echo "Warning: HTTPS probe timed out (check firewall rules if traffic is blocked)."
 
 status:
 	gcloud compute ssh $(INSTANCE_NAME) \

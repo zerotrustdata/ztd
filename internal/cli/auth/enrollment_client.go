@@ -53,7 +53,6 @@ import (
 //
 // The client is safe for concurrent use (it holds no mutable state).
 type EnrollmentClient struct {
-	httpClient        *http.Client
 	cfg               *config.Config
 	fileSvc           fs.RuntimeFileService
 	deviceLinkKey     string
@@ -78,7 +77,6 @@ func NewEnrollmentClientWithTrust(fileSvc fs.RuntimeFileService, cfg *config.Con
 		systemFingerprint = defaultSystemFingerprint
 	}
 	return &EnrollmentClient{
-		httpClient:        &http.Client{Timeout: httpTimeout, Transport: httpclient.NewIPv4Transport(nil)},
 		cfg:               cfg,
 		fileSvc:           fileSvc,
 		deviceLinkKey:     strings.TrimSpace(deviceLinkKey),
@@ -106,20 +104,12 @@ func tlsServerNameForURL(rawURL string) string {
 }
 
 // preMTLSClient returns the HTTP client for pre-mTLS enrollment endpoints
-// (bootstrap, bootstrap status, CA bundle discovery, and CLI recovery).
-// Plain http:// URLs (test mocks) use c.httpClient directly; https:// URLs
-// authenticate the Gateway either via a JIT Device Link Key (TLS 1.3 handshake
-// Root CA fingerprint pin) or via the local runtime/custom trust bundle.
+// (bootstrap, bootstrap status, CA bundle discovery, and CLI recovery). The
+// Gateway is authenticated either via a JIT Device Link Key (TLS 1.3 handshake
+// Root CA fingerprint pin) or via the local runtime/custom trust bundle; there
+// is no unauthenticated transport.
 func (c *EnrollmentClient) preMTLSClient(targetURL string) (*http.Client, error) {
 	linkKey := strings.TrimSpace(c.deviceLinkKey)
-	if strings.HasPrefix(strings.ToLower(targetURL), "http://") {
-		if linkKey != "" {
-			if _, err := certs.ParseDeviceLinkKey(linkKey); err != nil {
-				return nil, err
-			}
-		}
-		return c.httpClient, nil
-	}
 	if linkKey != "" {
 		parsed, err := certs.ParseDeviceLinkKey(linkKey)
 		if err != nil {
@@ -154,7 +144,7 @@ func defaultSystemFingerprint() (string, error) {
 // Reuses the package-level getLocalOSUser helper.
 
 // Bootstrap performs the initial unbootstrapped-gateway CLI enrollment
-// (POST /api/v1/auth/bootstrap over the discovery/plain-HTTP surface).
+// (POST /api/v1/auth/bootstrap over the pre-mTLS HTTPS surface).
 // The caller supplies the CLI CSR (and its private key, for staging). The
 // gateway claims its pending embedded operator as part of the same
 // explicit first-user enrollment act and returns the first user/session,
@@ -177,7 +167,7 @@ func (c *EnrollmentClient) Bootstrap(ctx context.Context, cliCSR string, cliKey 
 		LocalOSUser:       getLocalOSUser(),
 	}
 
-	discoveryURL := c.cfg.OperatorHTTPURL()
+	discoveryURL := c.cfg.OperatorPublicURL()
 	if baseURL != "" {
 		discoveryURL = baseURL
 	}
@@ -232,7 +222,7 @@ func (c *EnrollmentClient) CreateRecoveryRequest(ctx context.Context, cliCSR, ba
 		DeviceLinkKey:     strings.TrimSpace(c.deviceLinkKey),
 	}
 
-	discoveryURL := c.cfg.OperatorHTTPURL()
+	discoveryURL := c.cfg.OperatorPublicURL()
 	if baseURL != "" {
 		discoveryURL = baseURL
 	}
@@ -258,7 +248,7 @@ func (c *EnrollmentClient) CreateRecoveryRequest(ctx context.Context, cliCSR, ba
 // (GET /api/v1/auth/cli/recovery/status?token=...). Returns the current
 // lifecycle state. Used by the coordinator's bounded-backoff poll loop.
 func (c *EnrollmentClient) RecoveryStatus(ctx context.Context, token, baseURL string) (models.CLIRecoveryState, error) {
-	discoveryURL := c.cfg.OperatorHTTPURL()
+	discoveryURL := c.cfg.OperatorPublicURL()
 	if baseURL != "" {
 		discoveryURL = baseURL
 	}
@@ -278,7 +268,7 @@ func (c *EnrollmentClient) RecoveryStatus(ctx context.Context, token, baseURL st
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return "", fmt.Errorf("%w: HTTP %d", constants.ErrHTTPStatusError, resp.StatusCode)
+		return "", httpclient.ResponseError(resp)
 	}
 	var status models.CLIRecoveryStatusResponse
 	if err := json.NewDecoder(resp.Body).Decode(&status); err != nil {
@@ -311,7 +301,7 @@ func (c *EnrollmentClient) CompleteRecovery(ctx context.Context, requestID, toke
 		Signature: sig,
 	}
 
-	discoveryURL := c.cfg.OperatorHTTPURL()
+	discoveryURL := c.cfg.OperatorPublicURL()
 	if baseURL != "" {
 		discoveryURL = baseURL
 	}
@@ -386,7 +376,7 @@ func (c *EnrollmentClient) reissueCLICertificate(ctx context.Context, fileSvc fs
 
 	var resp models.CLIRotationResponse
 	if err := postJSON(ctx, mtlsClient, publicURL+path, req, &resp, headers); err != nil {
-		var status *HTTPStatusError
+		var status *httpclient.StatusError
 		if source == EnrollmentSourceRenewal && errors.As(err, &status) && status.StatusCode == http.StatusNotFound {
 			return EnrollmentArtifacts{}, fmt.Errorf("%w: %w", constants.ErrCLIRenewalUnavailable, err)
 		}
@@ -463,7 +453,7 @@ func (c *EnrollmentClient) Reinstate(ctx context.Context, fileSvc fs.RuntimeFile
 	}
 	var resp models.CLIRotationResponse
 	if err := postJSON(ctx, client, c.cfg.OperatorPublicURL()+constants.APIPaths.AuthCLIReinstate, req, &resp); err != nil {
-		var status *HTTPStatusError
+		var status *httpclient.StatusError
 		if errors.As(err, &status) && status.StatusCode == http.StatusNotFound {
 			return EnrollmentArtifacts{}, fmt.Errorf("%w: %w", constants.ErrCLIReinstateUnavailable, err)
 		}
@@ -630,7 +620,7 @@ func (c *EnrollmentClient) SessionInfo(ctx context.Context, fileSvc fs.RuntimeFi
 		return CLISessionInfo{}, fmt.Errorf("%w: %w", constants.ErrHTTPResponseReadFailed, err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return CLISessionInfo{}, fmt.Errorf("%w: status %d: %s", constants.ErrHTTPStatusError, resp.StatusCode, string(body))
+		return CLISessionInfo{}, httpclient.DecodeGatewayError(resp.StatusCode, body)
 	}
 
 	var info models.CLISessionInfoResponse
@@ -736,7 +726,7 @@ func (c *EnrollmentClient) ProbeCLISession(ctx context.Context, fileSvc fs.Runti
 		}
 		return constants.ErrCLISessionInvalid
 	}
-	return fmt.Errorf("%w: HTTP %d", constants.ErrHTTPStatusError, resp.StatusCode)
+	return httpclient.ResponseError(resp)
 }
 
 // CheckBootstrapStatus reports whether the gateway has been bootstrapped
@@ -745,7 +735,7 @@ func (c *EnrollmentClient) ProbeCLISession(ctx context.Context, fileSvc fs.Runti
 //
 // baseURL, when non-empty, overrides the discovery URL.
 func (c *EnrollmentClient) CheckBootstrapStatus(ctx context.Context, baseURL string) (bool, error) {
-	discoveryURL := c.cfg.OperatorHTTPURL()
+	discoveryURL := c.cfg.OperatorPublicURL()
 	if baseURL != "" {
 		discoveryURL = baseURL
 	}
@@ -765,7 +755,7 @@ func (c *EnrollmentClient) CheckBootstrapStatus(ctx context.Context, baseURL str
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return false, fmt.Errorf("%w: HTTP %d", constants.ErrHTTPStatusError, resp.StatusCode)
+		return false, httpclient.ResponseError(resp)
 	}
 	var status models.BootstrapStatusResponse
 	if err := json.NewDecoder(resp.Body).Decode(&status); err != nil {
@@ -775,8 +765,8 @@ func (c *EnrollmentClient) CheckBootstrapStatus(ctx context.Context, baseURL str
 }
 
 // DiscoverGatewayCA fetches the live gateway root CA bundle from the
-// unauthenticated discovery surface (plain-HTTP
-// /.well-known/ztd/pki/ca-bundle). It returns the raw PEM bundle and the
+// pre-mTLS HTTPS discovery surface (/.well-known/ztd/pki/ca-bundle, with the
+// Gateway authenticated by a Device Link Key pin or trust bundle). It returns the raw PEM bundle and the
 // SHA-256 fingerprint of the primary root anchor (the first self-signed CA
 // in the bundle).
 //
@@ -791,14 +781,14 @@ func (c *EnrollmentClient) CheckBootstrapStatus(ctx context.Context, baseURL str
 //
 // See EnrollmentGateway.DiscoverGatewayCA for the contract.
 func (c *EnrollmentClient) DiscoverGatewayCA(ctx context.Context) ([]byte, string, error) {
-	discoveryURL := c.cfg.OperatorHTTPURL()
+	discoveryURL := c.cfg.OperatorPublicURL()
 	httpClient, err := c.preMTLSClient(discoveryURL)
 	if err != nil {
 		return nil, "", err
 	}
 	caURL := discoveryURL + constants.APIPaths.WellKnownPKICABundle
 
-	result, err := DiscoverLiveTrustBundleWithClient(ctx, caURL, httpClient, time.Now)
+	result, err := DiscoverLiveTrustBundle(ctx, caURL, httpClient, time.Now)
 	if err != nil {
 		return nil, "", err
 	}
@@ -837,28 +827,12 @@ func postJSON(ctx context.Context, httpClient *http.Client, url string, reqBody 
 		return fmt.Errorf("%w: %w", constants.ErrHTTPResponseReadFailed, err)
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return &HTTPStatusError{StatusCode: resp.StatusCode}
+		return httpclient.DecodeGatewayError(resp.StatusCode, respBytes)
 	}
 	if err := json.Unmarshal(respBytes, respBody); err != nil {
 		return fmt.Errorf("%w: %w", constants.ErrInvalidJSONResponse, err)
 	}
 	return nil
-}
-
-// HTTPStatusError is a Gateway response with a non-2xx status on the
-// enrollment client's JSON routes. It matches constants.ErrHTTPStatusError
-// with errors.Is; use errors.As to branch on the status code.
-type HTTPStatusError struct {
-	StatusCode int
-}
-
-func (e *HTTPStatusError) Error() string {
-	return fmt.Sprintf("%s: HTTP %d", constants.ErrHTTPStatusError, e.StatusCode)
-}
-
-// Is reports whether target is constants.ErrHTTPStatusError.
-func (e *HTTPStatusError) Is(target error) bool {
-	return target == constants.ErrHTTPStatusError
 }
 
 // validateLocalCLI centralizes the post-response validation for local CLI

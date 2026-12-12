@@ -538,6 +538,66 @@
                 }
             }
         },
+        "/api/v1/auth/device-link-keys": {
+            "post": {
+                "description": "Mints short-TTL, single-use device link keys embedding the Gateway Root CA SHA-256 fingerprint for zero-bundle TLS 1.3 enrollment.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Platform enrollment"
+                ],
+                "summary": "Generate JIT one-time device link key(s)",
+                "parameters": [
+                    {
+                        "description": "Optional TTL and count",
+                        "name": "request",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/models.DeviceLinkKeyCreateRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/models.DeviceLinkKeyCreateResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/auth/logout": {
             "post": {
                 "description": "Clears the web session cookie and deletes the session from the database.",
@@ -2126,6 +2186,67 @@
                 }
             }
         },
+        "/api/v1/operators/deploy-link-keys": {
+            "post": {
+                "description": "Mints one-time device link keys scoped to an in-flight governed OPERATOR_DEPLOY transaction assigned to the calling Operator.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Operators"
+                ],
+                "summary": "Mint device link keys for an active OPERATOR_DEPLOY dispatch",
+                "parameters": [
+                    {
+                        "description": "Active OPERATOR_DEPLOY transaction binding",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/models.OperatorDeployLinkKeysRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/models.DeviceLinkKeyCreateResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/operators/intents": {
             "post": {
                 "description": "Platform-internal endpoint (mTLS, app workload). The Gateway's Tribunal turns a\nplain-language command intent into one audited shell command through governed\ninference, then dispatches it to the target Operator as an ordinary governed\nMCP_CALL run_shell_command. Under ratify or notary posture the command dispatch is suspended\nuntil a human approves or denies it. The Gateway never mints the approval proof.",
@@ -2905,29 +3026,6 @@
                 }
             }
         },
-        "/health/bootstrap": {
-            "get": {
-                "description": "Returns the current health status during bootstrap (no state root check)",
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "health"
-                ],
-                "summary": "Bootstrap health check",
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/models.HealthResponse"
-                        }
-                    }
-                }
-            }
-        },
         "/state": {
             "get": {
                 "description": "Returns the current state merkle root for envelope binding",
@@ -2964,46 +3062,6 @@
                 "responses": {
                     "101": {
                         "description": "WebSocket Upgrade",
-                        "schema": {
-                            "type": "string"
-                        }
-                    }
-                }
-            }
-        },
-        "/ztd-deploy.ps1": {
-            "get": {
-                "description": "Returns the Windows operator deployment script",
-                "produces": [
-                    "text/plain"
-                ],
-                "tags": [
-                    "deploy"
-                ],
-                "summary": "Deploy script Windows",
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "type": "string"
-                        }
-                    }
-                }
-            }
-        },
-        "/ztd-deploy.sh": {
-            "get": {
-                "description": "Returns the Linux operator deployment script",
-                "produces": [
-                    "text/plain"
-                ],
-                "tags": [
-                    "deploy"
-                ],
-                "summary": "Deploy script Linux",
-                "responses": {
-                    "200": {
-                        "description": "OK",
                         "schema": {
                             "type": "string"
                         }
@@ -4331,6 +4389,57 @@
                 }
             }
         },
+        "models.DeviceLinkKeyCreateRequest": {
+            "type": "object",
+            "properties": {
+                "count": {
+                    "type": "integer"
+                },
+                "ttl_seconds": {
+                    "type": "integer"
+                }
+            }
+        },
+        "models.DeviceLinkKeyCreateResponse": {
+            "type": "object",
+            "properties": {
+                "expires_at": {
+                    "type": "string"
+                },
+                "key": {
+                    "type": "string"
+                },
+                "key_id": {
+                    "type": "string"
+                },
+                "keys": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.DeviceLinkKeyIssued"
+                    }
+                },
+                "root_ca_fingerprint": {
+                    "type": "string"
+                },
+                "ttl_seconds": {
+                    "type": "integer"
+                }
+            }
+        },
+        "models.DeviceLinkKeyIssued": {
+            "type": "object",
+            "properties": {
+                "expires_at": {
+                    "type": "string"
+                },
+                "key_id": {
+                    "type": "string"
+                },
+                "link_key": {
+                    "type": "string"
+                }
+            }
+        },
         "models.DocFilter": {
             "type": "object",
             "properties": {
@@ -5336,6 +5445,17 @@
                 }
             }
         },
+        "models.OperatorDeployLinkKeysRequest": {
+            "type": "object",
+            "properties": {
+                "count": {
+                    "type": "integer"
+                },
+                "transaction_id": {
+                    "type": "string"
+                }
+            }
+        },
         "models.OperatorL2Trust": {
             "type": "object",
             "properties": {
@@ -5662,6 +5782,10 @@
                     "$ref": "#/definitions/models.PlatformComponentKind"
                 },
                 "deployment_id": {
+                    "type": "string"
+                },
+                "device_link_key": {
+                    "description": "Optional JIT one-time device link key for unenrolled remote workloads.",
                     "type": "string"
                 },
                 "hostname": {

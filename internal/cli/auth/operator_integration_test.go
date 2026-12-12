@@ -70,7 +70,7 @@ func TestCheckOperatorRunning_InvalidURL(t *testing.T) {
 }
 
 func TestCheckOperatorRunning_URLWithoutProtocol(t *testing.T) {
-	err := CheckOperatorRunningAtURL("localhost:" + strconv.Itoa(constants.Ports.OperatorHttp))
+	err := CheckOperatorRunningAtURL("localhost:" + strconv.Itoa(constants.Ports.OperatorHttps))
 	require.Error(t, err)
 	assert.ErrorIs(t, err, constants.ErrGatewayURLRequired)
 }

@@ -15,15 +15,15 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
-	"github.com/zerotrustdata/ztd/internal/cli/api"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/httpclient"
 )
 
 func TestIsGatewayEvidenceNotFound(t *testing.T) {
 	t.Parallel()
 	assert.True(t, isGatewayEvidenceNotFound(constants.ErrNotFound))
 	assert.True(t, isGatewayEvidenceNotFound(os.ErrNotExist))
-	assert.True(t, isGatewayEvidenceNotFound(fmt.Errorf("provider observation: gateway read: %w", api.DecodeGatewayError(http.StatusNotFound, nil))))
-	assert.False(t, isGatewayEvidenceNotFound(api.DecodeGatewayError(http.StatusServiceUnavailable, []byte(`{"error":"status 404"}`))))
+	assert.True(t, isGatewayEvidenceNotFound(fmt.Errorf("provider observation: gateway read: %w", httpclient.DecodeGatewayError(http.StatusNotFound, nil))))
+	assert.False(t, isGatewayEvidenceNotFound(httpclient.DecodeGatewayError(http.StatusServiceUnavailable, []byte(`{"error":"status 404"}`))))
 	assert.False(t, isGatewayEvidenceNotFound(fmt.Errorf("%w: status 404", constants.ErrHTTPStatusError)))
 }

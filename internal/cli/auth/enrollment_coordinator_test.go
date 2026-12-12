@@ -593,7 +593,7 @@ func TestEnroll_AbsentBootstrapped_PerformsRecovery(t *testing.T) {
 // localhost). Without this, a remote user who passed -e dev.ztd.local would
 // receive an approval URL pointing at localhost and be unable to open it.
 //
-// Not parallel: mutates the global config.SetHTTPSEndpointOverride, which
+// Not parallel: mutates the global config.SetEndpointOverride, which
 // leaks to other tests via the process-wide config singleton.
 func TestEnroll_Recovery_RewritesApprovalURLWithEndpointOverride(t *testing.T) {
 	coord, gw, keys, _, browser, _, _, _, _ := setupCoordinatorTest(t)
@@ -609,8 +609,8 @@ func TestEnroll_Recovery_RewritesApprovalURLWithEndpointOverride(t *testing.T) {
 	keys.csr, keys.key = "test-csr", artifacts.CLIKey
 
 	// Simulate -e dev.ztd.local --port 8443 from the root PersistentPreRunE.
-	config.SetHTTPSEndpointOverride("dev.ztd.local:8443")
-	t.Cleanup(func() { config.SetHTTPSEndpointOverride("") })
+	config.SetEndpointOverride("dev.ztd.local:8443")
+	t.Cleanup(func() { config.SetEndpointOverride("") })
 
 	_, err := coord.Enroll(context.Background(), EnrollmentOptions{})
 	require.NoError(t, err)
@@ -629,7 +629,7 @@ func TestEnroll_Recovery_RewritesApprovalURLWithEndpointOverride(t *testing.T) {
 // approval URL through unchanged, respecting the gateway's PublicBaseURL config.
 //
 // Not parallel: the companion RewritesApprovalURLWithEndpointOverride test
-// mutates the global config.SetHTTPSEndpointOverride; running in parallel
+// mutates the global config.SetEndpointOverride; running in parallel
 // would leak that override into this test.
 func TestEnroll_Recovery_PreservesApprovalURLWithoutOverride(t *testing.T) {
 	coord, gw, keys, _, browser, _, _, _, _ := setupCoordinatorTest(t)

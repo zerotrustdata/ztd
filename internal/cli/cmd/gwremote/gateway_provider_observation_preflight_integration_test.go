@@ -16,9 +16,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/zerotrustdata/ztd/internal/cli/api"
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/cmdtest"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/httpclient"
 	"github.com/zerotrustdata/ztd/internal/netutil"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation"
 	"github.com/zerotrustdata/ztd/internal/services/network"
@@ -53,7 +53,7 @@ func TestPreflightProviderObservationDelivery_AgainstGateway(t *testing.T) {
 		require.Error(t, err)
 		require.ErrorContains(t, err, "provider observation preflight")
 		require.ErrorIs(t, err, constants.ErrHTTPStatusError)
-		var statusErr *api.StatusError
+		var statusErr *httpclient.StatusError
 		require.ErrorAs(t, err, &statusErr)
 		assert.Equal(t, http.StatusServiceUnavailable, statusErr.StatusCode)
 		assert.Contains(t, statusErr.Body, constants.ErrProviderBoundaryObserverNotFound.Error())

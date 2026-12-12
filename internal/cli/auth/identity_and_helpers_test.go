@@ -325,7 +325,7 @@ func TestAppEnrollment_UsesConfigHTTPSEndpoint(t *testing.T) {
 			cfg.Paths.Host = tt.host
 			client, err := NewAppPlatformEnrollmentClient("test-app", fileSvc, cfg, nil)
 			require.NoError(t, err)
-			assert.Equal(t, tt.want, client.gatewayHTTPURL)
+			assert.Equal(t, tt.want, client.gatewayURL)
 		})
 	}
 }
@@ -334,7 +334,7 @@ func TestAppEnrollment_PendingStateLoading(t *testing.T) {
 	newClient := func(t *testing.T) *AppPlatformEnrollmentClient {
 		t.Helper()
 		fileSvc, cfg := newAuthTestEnv(t)
-		client, err := NewAppPlatformEnrollmentClient("pending-app", fileSvc, cfg, testutil.NewTestLogger(), AppEnrollmentOptions{GatewayHTTPURL: "http://gw:8080"})
+		client, err := NewAppPlatformEnrollmentClient("pending-app", fileSvc, cfg, testutil.NewTestLogger(), AppEnrollmentOptions{GatewayURL: "https://gw:8443"})
 		require.NoError(t, err)
 		return client
 	}

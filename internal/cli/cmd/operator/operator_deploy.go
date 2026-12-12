@@ -403,7 +403,7 @@ func useDeployGatewayPorts(cmd *cobra.Command) {
 		host = constants.LocalhostHostname
 	}
 	if flag := cmd.Flags().Lookup("gateway-https-port"); flag.Changed {
-		config.SetHTTPSEndpointOverride(net.JoinHostPort(host, flag.Value.String()))
+		config.SetEndpointOverride(net.JoinHostPort(host, flag.Value.String()))
 	}
 }
 

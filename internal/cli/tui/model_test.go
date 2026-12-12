@@ -19,8 +19,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/zerotrustdata/ztd/internal/cli/api"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/httpclient"
 	"github.com/zerotrustdata/ztd/internal/models"
 )
 
@@ -450,7 +450,7 @@ func TestApplyHealthMsg(t *testing.T) {
 }
 
 func TestSessionExpiry(t *testing.T) {
-	expired := &api.StatusError{StatusCode: http.StatusUnauthorized, Body: "CLI session expired"}
+	expired := &httpclient.StatusError{StatusCode: http.StatusUnauthorized, Body: "CLI session expired"}
 	for name, msg := range map[string]tea.Msg{
 		"pending approvals": PendingApprovalsMsg{Err: expired},
 		"operators":         OperatorsMsg{Err: expired},
@@ -467,7 +467,7 @@ func TestSessionExpiry(t *testing.T) {
 	t.Run("other errors leave the connection state alone", func(t *testing.T) {
 		m := NewModel(Options{})
 		m.connStatus = ConnConnected
-		model, _ := m.Update(PendingApprovalsMsg{Err: &api.StatusError{StatusCode: http.StatusInternalServerError}})
+		model, _ := m.Update(PendingApprovalsMsg{Err: &httpclient.StatusError{StatusCode: http.StatusInternalServerError}})
 		assert.Equal(t, ConnConnected, model.(Model).connStatus)
 	})
 }

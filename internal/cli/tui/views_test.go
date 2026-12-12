@@ -21,8 +21,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/zerotrustdata/ztd/internal/cli/api"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/httpclient"
 	"github.com/zerotrustdata/ztd/internal/models"
 )
 
@@ -306,7 +306,7 @@ func TestEnrollmentsView(t *testing.T) {
 	})
 
 	t.Run("a listing error is shown in place of the lists", func(t *testing.T) {
-		m := NewModel(Options{}).applyEnrollmentsMsg(EnrollmentsMsg{Err: &api.StatusError{StatusCode: http.StatusForbidden, Body: "owner only"}})
+		m := NewModel(Options{}).applyEnrollmentsMsg(EnrollmentsMsg{Err: &httpclient.StatusError{StatusCode: http.StatusForbidden, Body: "owner only"}})
 		m, _ = press(t, m, runeKey('6'))
 		assert.Contains(t, m.View(), "unavailable:")
 		assert.Equal(t, ConnIdle, m.connStatus, "a 403 is not a session expiry")
@@ -392,7 +392,7 @@ func TestEnrollmentDecision(t *testing.T) {
 
 	t.Run("a failed decision is reported and re-lists", func(t *testing.T) {
 		m, session := setup(t)
-		session.postErr = &api.StatusError{StatusCode: http.StatusUnauthorized}
+		session.postErr = &httpclient.StatusError{StatusCode: http.StatusUnauthorized}
 		m, _ = press(t, m, runeKey('a'))
 		_, cmd := press(t, m, runeKey('y'))
 		model, cmd := m.Update(cmd())
@@ -504,7 +504,7 @@ func TestOperatorStop(t *testing.T) {
 
 	t.Run("a failed stop is reported and a 401 marks the session expired", func(t *testing.T) {
 		m, session := setup(t)
-		session.postErr = &api.StatusError{StatusCode: http.StatusUnauthorized}
+		session.postErr = &httpclient.StatusError{StatusCode: http.StatusUnauthorized}
 		m, _ = press(t, m, runeKey('j'))
 		m, _ = press(t, m, runeKey('s'))
 		_, cmd := press(t, m, runeKey('y'))

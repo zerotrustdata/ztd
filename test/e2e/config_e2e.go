@@ -29,7 +29,6 @@ import (
 // and shared across all E2E test functions via the package-level e2eCfg
 // variable set in TestMain.
 type e2eConfig struct {
-	gatewayHTTPURL    string
 	gatewayHTTPSURL   string
 	cliSessionID      string
 	userID            string
@@ -44,49 +43,39 @@ type e2eConfig struct {
 // window or the suite fails closed.
 const healthCheckTimeout = 10 * time.Second
 
-// e2eGatewayPorts returns the Gateway ports named by ZTD_E2E_GATEWAY_HTTP_PORT
-// and ZTD_E2E_GATEWAY_HTTPS_PORT, or zeros when neither is set. Setting only
-// one of them is an error. Scenarios whose isolated Gateway listens on
-// non-default ports (ztd test scale) set them; the suite and the CLI processes
-// it starts then dial those ports on IPv4 loopback, using the literal IP
-// because the isolated Gateway does not listen on IPv6 loopback.
-func e2eGatewayPorts() (httpPort, httpsPort int, err error) {
-	rawHTTP := strings.TrimSpace(os.Getenv(string(constants.EnvVar.E2EGatewayHTTPPort)))
-	rawHTTPS := strings.TrimSpace(os.Getenv(string(constants.EnvVar.E2EGatewayHTTPSPort)))
-	if rawHTTP == "" && rawHTTPS == "" {
-		return 0, 0, nil
+// e2eGatewayPort returns the Gateway HTTPS port named by
+// ZTD_E2E_GATEWAY_HTTPS_PORT, or zero when it is unset. Scenarios whose
+// isolated Gateway listens on a non-default port (ztd test scale) set it; the
+// suite and the CLI processes it starts then dial that port on IPv4 loopback,
+// using the literal IP because the isolated Gateway does not listen on IPv6
+// loopback.
+func e2eGatewayPort() (int, error) {
+	raw := strings.TrimSpace(os.Getenv(string(constants.EnvVar.E2EGatewayHTTPSPort)))
+	if raw == "" {
+		return 0, nil
 	}
-	parse := func(name, raw string) (int, error) {
-		port, err := strconv.Atoi(raw)
-		if err != nil || port < 1 || port > 65535 {
-			return 0, fmt.Errorf("%s must be a TCP port, got %q", name, raw)
-		}
-		return port, nil
+	port, err := strconv.Atoi(raw)
+	if err != nil || port < 1 || port > 65535 {
+		return 0, fmt.Errorf("%s must be a TCP port, got %q", constants.EnvVar.E2EGatewayHTTPSPort, raw)
 	}
-	if httpPort, err = parse(string(constants.EnvVar.E2EGatewayHTTPPort), rawHTTP); err != nil {
-		return 0, 0, err
-	}
-	if httpsPort, err = parse(string(constants.EnvVar.E2EGatewayHTTPSPort), rawHTTPS); err != nil {
-		return 0, 0, err
-	}
-	return httpPort, httpsPort, nil
+	return port, nil
 }
 
 // e2eGatewayEndpointArgs returns the global CLI flags that point a child ztd
-// process at the environment's Gateway ports, or nil for the defaults.
+// process at the environment's Gateway port, or nil for the default.
 func e2eGatewayEndpointArgs() ([]string, error) {
-	httpPort, httpsPort, err := e2eGatewayPorts()
-	if err != nil || httpPort == 0 {
+	httpsPort, err := e2eGatewayPort()
+	if err != nil || httpsPort == 0 {
 		return nil, err
 	}
-	return []string{"-e", net.JoinHostPort(constants.LocalhostIP, strconv.Itoa(httpPort)), "-p", strconv.Itoa(httpsPort)}, nil
+	return []string{"-e", constants.LocalhostIP, "-p", strconv.Itoa(httpsPort)}, nil
 }
 
 // loadE2EConfig resolves the repository root, loads CLI configuration from the
 // local .ztd/ runtime tree, and reads the owner CLI session ID from stored
 // credentials. It returns an error if any step fails — callers (TestMain) fail
-// closed on error rather than skipping. The gateway HTTP/HTTPS URLs are
-// derived from CLI config.
+// closed on error rather than skipping. The gateway HTTPS URL is derived
+// from CLI config.
 func loadE2EConfig() (*e2eConfig, error) {
 	repoRoot, err := resolveRuntimeRoot()
 	if err != nil {
@@ -111,21 +100,16 @@ func loadE2EConfig() (*e2eConfig, error) {
 		return nil, fmt.Errorf("e2e: %w", err)
 	}
 
-	httpPort, httpsPort, err := e2eGatewayPorts()
+	httpsPort, err := e2eGatewayPort()
 	if err != nil {
 		return nil, fmt.Errorf("e2e: %w", err)
 	}
-	if httpPort != 0 {
-		config.SetHTTPEndpointOverride(net.JoinHostPort(constants.LocalhostIP, strconv.Itoa(httpPort)))
-		config.SetHTTPSEndpointOverride(net.JoinHostPort(constants.LocalhostIP, strconv.Itoa(httpsPort)))
+	if httpsPort != 0 {
+		config.SetEndpointOverride(net.JoinHostPort(constants.LocalhostIP, strconv.Itoa(httpsPort)))
 	}
 
-	gatewayHTTPURL := cfg.OperatorDiscoveryURL()
-	gatewayHTTPSURL := cfg.OperatorPublicURL()
-
 	return &e2eConfig{
-		gatewayHTTPURL:    gatewayHTTPURL,
-		gatewayHTTPSURL:   gatewayHTTPSURL,
+		gatewayHTTPSURL:   cfg.OperatorPublicURL(),
 		cliSessionID:      creds.CLISessionID,
 		userID:            creds.UserID,
 		operatorID:        creds.OperatorID,

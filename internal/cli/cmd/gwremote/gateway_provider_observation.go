@@ -22,6 +22,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/cli/sse"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/httpclient"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
@@ -154,7 +155,7 @@ func PreflightProviderObservationDelivery(fileSvc fs.RuntimeFileService, cfg *co
 	if err != nil {
 		// The Gateway answers 503 only when no provider-boundary observer is
 		// enrolled, selectable, or deliverable.
-		var statusErr *api.StatusError
+		var statusErr *httpclient.StatusError
 		if errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusServiceUnavailable {
 			return fmt.Errorf("provider observation preflight: %w: %w", constants.ErrEvaluationObservationUnavailable, err)
 		}

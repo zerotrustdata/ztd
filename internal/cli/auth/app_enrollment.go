@@ -68,7 +68,7 @@ type AppEnrollmentApprover func(ctx context.Context, target models.PlatformEnrol
 // AppEnrollmentOptions provides optional overrides for app platform enrollment.
 type AppEnrollmentOptions struct {
 	GenerateSigningKey bool
-	GatewayHTTPURL     string
+	GatewayURL         string
 	DeviceLinkKey      string
 	InstanceID         string
 	Hostname           string
@@ -100,7 +100,7 @@ type appPendingState struct {
 type AppPlatformEnrollmentClient struct {
 	generateSigningKey bool
 	appName            string
-	gatewayHTTPURL     string
+	gatewayURL         string
 	deviceLinkKey      string
 	rootCAFingerprint  string
 	instanceID         string
@@ -157,16 +157,16 @@ func NewAppPlatformEnrollmentClient(appName string, fileSvc fs.RuntimeFileServic
 		rootCAFingerprint = parsed.RootCAFingerprintHex()
 	}
 
-	gatewayHTTPURL := opt.GatewayHTTPURL
-	if gatewayHTTPURL == "" {
-		gatewayHTTPURL = cfg.OperatorHTTPURL()
+	gatewayURL := opt.GatewayURL
+	if gatewayURL == "" {
+		gatewayURL = cfg.OperatorPublicURL()
 	}
-	gatewayHTTPURL = strings.TrimRight(gatewayHTTPURL, "/")
+	gatewayURL = strings.TrimRight(gatewayURL, "/")
 
 	return &AppPlatformEnrollmentClient{
 		generateSigningKey: opt.GenerateSigningKey,
 		appName:            appName,
-		gatewayHTTPURL:     gatewayHTTPURL,
+		gatewayURL:         gatewayURL,
 		deviceLinkKey:      deviceLinkKey,
 		rootCAFingerprint:  rootCAFingerprint,
 		instanceID:         instanceID,
@@ -622,7 +622,7 @@ func (c *AppPlatformEnrollmentClient) removePendingState(relPath string) error {
 }
 
 func (c *AppPlatformEnrollmentClient) submitRequest(ctx context.Context, pending *appPendingState, token string) (*models.PlatformEnrollmentCreateResponse, error) {
-	endpoint := c.gatewayHTTPURL + constants.APIPaths.AuthPlatformEnrollmentRequest
+	endpoint := c.gatewayURL + constants.APIPaths.AuthPlatformEnrollmentRequest
 	payload := models.PlatformEnrollmentCreateRequest{
 		ComponentKind: models.PlatformComponentApplication,
 		AppName:       c.appName,
@@ -670,9 +670,18 @@ func (c *AppPlatformEnrollmentClient) submitRequest(ctx context.Context, pending
 			return nil, fmt.Errorf("app enrollment: read request response: %w", err)
 		}
 
-		if resp.StatusCode == http.StatusForbidden && isGatewayRequiresBootstrap(respBody) {
+		if resp.StatusCode == http.StatusCreated || resp.StatusCode == http.StatusOK {
+			var createResp models.PlatformEnrollmentCreateResponse
+			if err := json.Unmarshal(respBody, &createResp); err != nil {
+				return nil, fmt.Errorf("app enrollment: parse create response: %w", err)
+			}
+			return &createResp, nil
+		}
+
+		gwErr := httpclient.DecodeGatewayError(resp.StatusCode, respBody)
+		if errors.Is(gwErr, constants.ErrPlatformEnrollmentRequiresBootstrap) {
 			if time.Now().After(deadline) {
-				return nil, fmt.Errorf("app enrollment: timed out waiting for gateway bootstrap: %s", string(respBody))
+				return nil, fmt.Errorf("app enrollment: timed out waiting for gateway bootstrap: %w", gwErr)
 			}
 			if waitErr := c.sleep(ctx, delay, appEnrollSubmitJitter); waitErr != nil {
 				return nil, waitErr
@@ -681,19 +690,16 @@ func (c *AppPlatformEnrollmentClient) submitRequest(ctx context.Context, pending
 			continue
 		}
 
-		if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
-			if resp.StatusCode == http.StatusConflict {
-				_ = c.removePendingState(c.pendingStatePath())
-				return nil, fmt.Errorf("app enrollment: pending request conflicts with gateway state (HTTP 409); pending state cleared, start enrollment again to create a fresh request")
-			}
-			return nil, fmt.Errorf("app enrollment: request rejected: HTTP %d: %s", resp.StatusCode, string(respBody))
+		if resp.StatusCode != http.StatusConflict {
+			return nil, fmt.Errorf("app enrollment: request rejected: %w", gwErr)
 		}
-
-		var createResp models.PlatformEnrollmentCreateResponse
-		if err := json.Unmarshal(respBody, &createResp); err != nil {
-			return nil, fmt.Errorf("app enrollment: parse create response: %w", err)
+		_ = c.removePendingState(c.pendingStatePath())
+		if errors.Is(gwErr, constants.ErrDeviceLinkKeyConsumed) {
+			// Starting again with the same key cannot succeed; the owner must
+			// mint a new Device Link Key.
+			return nil, fmt.Errorf("app enrollment: pending state cleared: %w", gwErr)
 		}
-		return &createResp, nil
+		return nil, fmt.Errorf("app enrollment: pending request conflicts with gateway state; pending state cleared, start enrollment again to create a fresh request: %w", gwErr)
 	}
 }
 
@@ -703,7 +709,7 @@ func (c *AppPlatformEnrollmentClient) submitRequest(ctx context.Context, pending
 // instead of polling for it. A dropped connection or a rate-limited response
 // redials after a bounded delay.
 func (c *AppPlatformEnrollmentClient) awaitDecision(ctx context.Context, token string, deadline time.Duration) error {
-	endpoint := fmt.Sprintf("%s%s?token=%s&wait=true", c.gatewayHTTPURL, constants.APIPaths.AuthPlatformEnrollmentStatus, url.QueryEscape(token))
+	endpoint := fmt.Sprintf("%s%s?token=%s&wait=true", c.gatewayURL, constants.APIPaths.AuthPlatformEnrollmentStatus, url.QueryEscape(token))
 	holdCtx, cancelHold := context.WithTimeout(ctx, deadline)
 	defer cancelHold()
 
@@ -748,7 +754,7 @@ func (c *AppPlatformEnrollmentClient) awaitDecision(ctx context.Context, token s
 		}
 
 		if resp.StatusCode != http.StatusOK {
-			return fmt.Errorf("app enrollment: status query failed: HTTP %d: %s", resp.StatusCode, string(respBody))
+			return fmt.Errorf("app enrollment: status query failed: %w", httpclient.DecodeGatewayError(resp.StatusCode, respBody))
 		}
 
 		var statusResp models.PlatformEnrollmentStatusResponse
@@ -775,7 +781,7 @@ func (c *AppPlatformEnrollmentClient) awaitDecision(ctx context.Context, token s
 }
 
 func (c *AppPlatformEnrollmentClient) submitCompletion(ctx context.Context, token string, proofs models.PlatformEnrollmentProofs) (*models.PlatformEnrollmentCompleteResponse, error) {
-	endpoint := c.gatewayHTTPURL + constants.APIPaths.AuthPlatformEnrollmentComplete
+	endpoint := c.gatewayURL + constants.APIPaths.AuthPlatformEnrollmentComplete
 	payload := models.PlatformEnrollmentCompleteRequest{
 		Token:  token,
 		Proofs: proofs,
@@ -805,7 +811,7 @@ func (c *AppPlatformEnrollmentClient) submitCompletion(ctx context.Context, toke
 		return nil, fmt.Errorf("app enrollment: read completion response: %w", err)
 	}
 	if resp.StatusCode != http.StatusCreated {
-		return nil, fmt.Errorf("app enrollment: completion rejected: HTTP %d: %s", resp.StatusCode, string(respBody))
+		return nil, fmt.Errorf("app enrollment: completion rejected: %w", httpclient.DecodeGatewayError(resp.StatusCode, respBody))
 	}
 
 	var completionResp models.PlatformEnrollmentCompleteResponse
@@ -916,12 +922,6 @@ func (c *AppPlatformEnrollmentClient) resolveHTTPClient(pending *appPendingState
 	if c.httpClient != nil {
 		return c.httpClient, nil
 	}
-	if strings.HasPrefix(strings.ToLower(c.gatewayHTTPURL), "http://") {
-		return &http.Client{
-			Timeout:   httpclient.DefaultTimeout,
-			Transport: httpclient.NewIPv4Transport(nil),
-		}, nil
-	}
 	fpHex := c.rootCAFingerprint
 	if fpHex == "" && pending != nil {
 		fpHex = strings.TrimSpace(pending.RootCAFingerprint)
@@ -933,7 +933,7 @@ func (c *AppPlatformEnrollmentClient) resolveHTTPClient(pending *appPendingState
 		}
 		return &http.Client{
 			Timeout:   httpclient.DefaultTimeout,
-			Transport: httpclient.NewIPv4Transport(certs.DeviceLinkTLSConfig(fp, tlsServerNameForURL(c.gatewayHTTPURL))),
+			Transport: httpclient.NewIPv4Transport(certs.DeviceLinkTLSConfig(fp, tlsServerNameForURL(c.gatewayURL))),
 		}, nil
 	}
 	if bundleBytes, err := ReadTrustBundle(c.fileSvc, c.cfg); err == nil && len(bundleBytes) > 0 {
@@ -963,14 +963,4 @@ func parseRetryAfter(value string) time.Duration {
 		return 0
 	}
 	return time.Duration(seconds) * time.Second
-}
-
-func isGatewayRequiresBootstrap(body []byte) bool {
-	var gwErr struct {
-		Error string `json:"error"`
-	}
-	if err := json.Unmarshal(body, &gwErr); err == nil {
-		return gwErr.Error == constants.ErrPlatformEnrollmentRequiresBootstrap.Error()
-	}
-	return false
 }

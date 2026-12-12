@@ -16,9 +16,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/zerotrustdata/ztd/internal/cli/api"
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/cmdtest"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/httpclient"
 	"github.com/zerotrustdata/ztd/test/fixtures"
 )
 
@@ -39,7 +39,7 @@ func TestProviderObservationGatewayRead_UnknownAttemptIsNotFound(t *testing.T) {
 
 	_, _, err = remote.Load(t.Context(), "missing-attempt-integration-test")
 	require.ErrorIs(t, err, constants.ErrHTTPStatusError)
-	var statusErr *api.StatusError
+	var statusErr *httpclient.StatusError
 	require.ErrorAs(t, err, &statusErr)
 	require.Equal(t, http.StatusNotFound, statusErr.StatusCode)
 }

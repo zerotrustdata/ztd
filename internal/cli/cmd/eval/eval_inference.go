@@ -334,7 +334,7 @@ func inferenceEvalAppClient(ctx context.Context, out io.Writer, deps nativeEvalD
 	}
 	trustBundle := cfg.ResolvedTrustBundlePath()
 	appConfig := harnessconfig.Config{
-		MTLSBaseURL: cfg.OperatorHTTPURL(),
+		MTLSBaseURL: cfg.OperatorPublicURL(),
 		Auth: harnessconfig.Auth{
 			GetClientCertificate: harnessconfig.StaticClientCertificate(appCert),
 			CABundle:             trustBundle,

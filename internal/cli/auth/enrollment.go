@@ -53,8 +53,8 @@ type EnrollmentGateway interface {
 	CheckBootstrapStatus(ctx context.Context, baseURL string) (bool, error)
 
 	// DiscoverGatewayCA fetches the live gateway root CA bundle from the
-	// unauthenticated discovery surface (plain-HTTP
-	// /.well-known/ztd/pki/ca-bundle). It returns the PEM bundle and the
+	// pre-mTLS HTTPS discovery surface (/.well-known/ztd/pki/ca-bundle, with
+	// the Gateway authenticated by a Device Link Key pin or trust bundle). It returns the PEM bundle and the
 	// SHA-256 fingerprint of the primary root anchor. The coordinator uses
 	// this BEFORE the reuse decision to detect a stale local trust bundle
 	// (e.g., after `gw clean` regenerated the gateway PKI).
@@ -209,7 +209,7 @@ type EnrollmentCoordinatorDeps struct {
 // It returns an error wrapping constants.ErrInternal when a required
 // dependency (FileSvc, Cfg) is nil; all other nil fields get production
 // defaults (INV-CODE-06, INV-CODE-16):
-//   - Gateway: a new *EnrollmentClient (plain HTTP, no mTLS).
+//   - Gateway: a new *EnrollmentClient (pre-mTLS HTTPS, no client cert).
 //   - Store: a new *CredentialStore over FileSvc/Cfg.
 //   - Keys: a FileKeyProvider (file-backed ML-DSA-65 on all platforms).
 //   - Trust: a new *platform.SystemTrustInstaller (real os/exec).
@@ -453,7 +453,7 @@ func (c *EnrollmentCoordinator) Enroll(ctx context.Context, opts EnrollmentOptio
 			// the old gateway CA and cannot authenticate to the new
 			// gateway via mTLS, so rotation is impossible (rotation uses
 			// mTLS). The only valid path on a bootstrapped gateway is
-			// recovery (human-approved, plain-HTTP, token-scoped), which
+			// recovery (human-approved, pre-mTLS HTTPS, token-scoped), which
 			// issues a fresh cert signed by the new CA. On a fresh
 			// gateway (no users), the recovery endpoint returns 403, so
 			// we must bootstrap instead. This mirrors the CertExpired →
@@ -760,7 +760,7 @@ func (c *EnrollmentCoordinator) handleRecovery(ctx context.Context, opts Enrollm
 // the approval URL is returned unchanged so the gateway's own PublicBaseURL
 // configuration is respected.
 func (c *EnrollmentCoordinator) rewriteApprovalURLBase(approvalURL string) string {
-	if !config.HasHTTPSEndpointOverride() {
+	if !config.HasEndpointOverride() {
 		return approvalURL
 	}
 	parsed, err := url.Parse(approvalURL)

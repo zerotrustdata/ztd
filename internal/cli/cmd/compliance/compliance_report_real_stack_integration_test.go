@@ -125,7 +125,7 @@ func newComplianceRealRun(t *testing.T) *complianceRealRun {
 	require.NoError(t, err)
 	cliCredentials := harnessconfig.Auth{ClientCert: authContext.ClientCert, ClientKey: authContext.ClientKey, GetClientCertificate: authContext.GetClientCertificate, CABundle: cfg.ResolvedTrustBundlePath()}
 	gateway, err := harnessclient.New(harnessconfig.Config{
-		MTLSBaseURL: cfg.OperatorHTTPURL(), PublicBaseURL: cfg.OperatorPublicURL(),
+		MTLSBaseURL: cfg.OperatorPublicURL(), PublicBaseURL: cfg.OperatorPublicURL(),
 		Auth: cliCredentials, CLIAuth: cliCredentials, UseCLIConfig: true,
 		UserID: authContext.UserID, CLISessionID: authContext.CLISessionID, OperatorSessionID: authContext.OperatorSessionID,
 	})
@@ -133,7 +133,7 @@ func newComplianceRealRun(t *testing.T) *complianceRealRun {
 	appCertificate, err := auth.LoadAppIdentity(plain, cfg, constants.EvaluationAppName)
 	require.NoError(t, err)
 	appClient, err := harnessclient.New(harnessconfig.Config{
-		MTLSBaseURL: cfg.OperatorHTTPURL(),
+		MTLSBaseURL: cfg.OperatorPublicURL(),
 		Auth:        harnessconfig.Auth{GetClientCertificate: harnessconfig.StaticClientCertificate(appCertificate), CABundle: cfg.ResolvedTrustBundlePath()},
 		UserID:      authContext.UserID,
 	})

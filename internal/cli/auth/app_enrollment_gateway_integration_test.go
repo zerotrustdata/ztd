@@ -42,7 +42,6 @@ func TestPlatformEnrollment_CLISigningIdentityAndConsensusAcrossPostures(t *test
 			require.NoError(t, gatewayFS.CreateRuntimeTree(t.Context()))
 			gatewayConfig := testutil.NewTestConfig(t)
 			gatewayConfig.Gateway.Posture = posture
-			gatewayConfig.Gateway.HTTPPort = 0
 			gatewayConfig.Gateway.HTTPSPort = 0
 			gatewayConfig.Gateway.DataDir = gatewayFS.Resolve(constants.DataDirname)
 			gatewayConfig.Gateway.PKIDir = gatewayFS.Resolve(constants.PkiDirname)
@@ -99,7 +98,7 @@ func TestPlatformEnrollment_CLISigningIdentityAndConsensusAcrossPostures(t *test
 			require.NoError(t, fileSvc.CreateRuntimeTree(t.Context()))
 			cfg := &cliconfig.Config{RuntimeDir: fileSvc.Resolve(""), Paths: &cliconfig.PathsConfig{Host: server.URL}, Keyring: keystoretest.NewMemoryKeyring()}
 			client, err := cliauth.NewAppPlatformEnrollmentClient("cli-reviewer", fileSvc, cfg, logger, cliauth.AppEnrollmentOptions{
-				GenerateSigningKey: true, GatewayHTTPURL: server.URL, HTTPClient: server.Client(),
+				GenerateSigningKey: true, GatewayURL: server.URL, HTTPClient: server.Client(),
 				Approver: func(ctx context.Context, target models.PlatformEnrollmentDecisionTarget) error {
 					_, err := ls.GetPlatformEnrollmentService().DecideBatch(ctx, owner.ID, models.PlatformEnrollmentBatchDecisionRequest{
 						Requests: []models.PlatformEnrollmentDecisionTarget{target}, Decision: models.PlatformEnrollmentDecisionApprove,

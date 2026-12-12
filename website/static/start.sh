@@ -128,14 +128,14 @@ gateway_start_hint() {
     echo >&2
     warn "A port the Gateway needs is in use, usually by a Gateway started from another directory."
     echo "    Stop it from its own directory with ./ztd gw stop, then rerun the start command." >&2
-    echo "    On macOS, find the holder with: lsof -nP -iTCP:8080 -sTCP:LISTEN" >&2
+    echo "    On macOS, find the holder with: lsof -nP -iTCP:8443 -sTCP:LISTEN" >&2
   fi
 }
 
 # Surfaces Gateway notices (Keychain wait, shifted ports) that a captured
 # start would otherwise swallow on the success path.
 gateway_start_notices() {
-  grep -E 'Waiting for access|listens on HTTP|Port [0-9]+ is held' "$log" 2>/dev/null | sed 's/^/  /' || true
+  grep -E 'Waiting for access|Port [0-9]+ is held' "$log" 2>/dev/null | sed 's/^/  /' || true
 }
 
 main() {

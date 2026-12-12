@@ -9,6 +9,7 @@ package eval
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -72,7 +73,6 @@ var outerBranchTriggerFlags = map[string]bool{
 	"breach":                true,
 	"zero-breach":           true,
 	"no-tool-errors":        true,
-	"clean-conversation":    true,
 	"since":                 true,
 	"until":                 true,
 	"dedup":                 true,
@@ -180,7 +180,7 @@ func buildUnionQueryOptionsFromFlags(
 
 	for idx, rawClause := range flags.unions {
 		branchNum := len(unionOpts.Branches) + 1
-		branchOpts, err := parseUnionBranchClause(rawClause, flags, altSystem)
+		branchOpts, err := parseUnionBranchClause(rawClause, cmd.Flags(), flags, altSystem)
 		if err != nil {
 			return evaluation.QueryUnionOptions{}, "", nil, fmt.Errorf("evaluation: query --union #%d (branch %d): %w", idx+1, branchNum, err)
 		}
@@ -220,7 +220,7 @@ func formatOuterBranchQuery(fs *pflag.FlagSet) string {
 	return strings.Join(parts, " ")
 }
 
-func parseUnionBranchClause(raw string, outer *queryCLIFlags, altSystem string) (evaluation.QueryOptions, error) {
+func parseUnionBranchClause(raw string, outerFS *pflag.FlagSet, outer *queryCLIFlags, altSystem string) (evaluation.QueryOptions, error) {
 	args, err := splitQueryArgs(raw)
 	if err != nil {
 		return evaluation.QueryOptions{}, err
@@ -250,6 +250,14 @@ func parseUnionBranchClause(raw string, outer *queryCLIFlags, altSystem string) 
 	if !fs.Changed("archived") && !fs.Changed("archived-only") {
 		bFlags.archived = outer.archived
 		bFlags.archivedOnly = outer.archivedOnly
+	}
+	// An outer --clean-conversation is a shared export gate, not a Branch 1
+	// filter: every branch inherits it unless the branch sets its own. It is
+	// set through the branch flag set so a branch preset sees it as explicit.
+	if outerFS.Changed("clean-conversation") && !fs.Changed("clean-conversation") {
+		if err := fs.Set("clean-conversation", strconv.FormatBool(outer.cleanConversation)); err != nil {
+			return evaluation.QueryOptions{}, fmt.Errorf("inherit --clean-conversation: %w: %w", err, constants.ErrEvaluationFlagsInvalid)
+		}
 	}
 	bFlags.stripSystem = outer.stripSystem
 	bFlags.conversationFormat = outer.conversationFormat

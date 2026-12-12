@@ -248,9 +248,10 @@ func TestOperatorBootstrapWebSocket_EnforcesDeviceLinkKeyAndAllowsTokenResume(t 
 				Hostname:          "op-dlk.local",
 				SystemFingerprint: "fp-" + tokenHash[:12],
 				Operator: &models.PlatformOperatorCSRPayload{
-					OperatorCSRPEM:       opCSR,
-					ActuatorPublicKeyHex: pqcrypto.EncodePublicKeyHex(actPriv.PublicKey()),
-					AuditorPublicKeyHex:  pqcrypto.EncodePublicKeyHex(audPriv.PublicKey()),
+					OperatorCSRPEM:    opCSR,
+					ActuatorPublicKey: pqcrypto.EncodePublicKeyHex(actPriv.PublicKey()),
+					AuditorPublicKey:  pqcrypto.EncodePublicKeyHex(audPriv.PublicKey()),
+					AuditorKeyID:      pqcrypto.KeyID(audPriv.PublicKey()),
 				},
 			},
 			RuntimeConfig: json.RawMessage(`{"capabilities":["data"]}`),

@@ -17,11 +17,11 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/zerotrustdata/ztd/internal/cli/api"
 	authcmd "github.com/zerotrustdata/ztd/internal/cli/cmd/auth"
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/shared"
 	"github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/httpclient"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 )
@@ -73,7 +73,7 @@ including the primary app, with --member-app.`,
 func fetchBinding(client authcmd.APIClient) (*models.ConsensusPolicy, error) {
 	body, err := client.Get(constants.APIPaths.AuthPlatformEnrollmentConsensus)
 	if err != nil {
-		var statusErr *api.StatusError
+		var statusErr *httpclient.StatusError
 		if errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusNotFound {
 			return nil, nil
 		}
