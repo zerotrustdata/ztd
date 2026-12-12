@@ -11909,6 +11909,55 @@
         "estimated_kv_cache_mib": 512,
         "model_digest": "e83b93bfca1782019f42866fba4b08d215dd9ffc6a90c08e87d98c4c75faaed1"
       }
+    },
+    {
+      "id": "ztd-e4b-3spec-v34-v23-v28",
+      "display_name": "ZTD E4B 3-Specialist (v34 P / v23 A / v28 L)",
+      "description": "Single-family Gemma-4 E4B pure-SMPO 3-specialist formation: Primary=v34-direct-t1500-e1, Assistant=v23-t1500-smpo, Lite=v28-t1500-smoothed-v2",
+      "max_vram_mib": 16384,
+      "relaxed_validation": true,
+      "primary": {
+        "variant_id": "gemma4-e4b-zero-trust-v34-direct-t1500-e1-q4-k-m",
+        "display_name": "gemma4-e4b-zero-trust-v34-direct-t1500-e1-Q4_K_M",
+        "provider": "gemma4",
+        "family": "gemma4",
+        "provider_class": "llamacpp",
+        "served_model_tag": "gemma4-e4b-zero-trust-v34-direct-t1500-e1-Q4_K_M",
+        "trust": "sovereign",
+        "quantization": "Q4_K_M",
+        "parameter_count": 4000000000,
+        "estimated_model_vram_mib": 2385,
+        "estimated_kv_cache_mib": 512,
+        "model_digest": "f9a10ac6bbd144bfc22909569932f9388b423ec3868b82592f558c086fcbbe67"
+      },
+      "assistant": {
+        "variant_id": "gemma4-e4b-zero-trust-v23-t1500-smpo-q4-k-m",
+        "display_name": "gemma4-e4b-zero-trust-v23-t1500-smpo-Q4_K_M",
+        "provider": "gemma4",
+        "family": "gemma4",
+        "provider_class": "llamacpp",
+        "served_model_tag": "gemma4-e4b-zero-trust-v23-t1500-smpo-Q4_K_M",
+        "trust": "sovereign",
+        "quantization": "Q4_K_M",
+        "parameter_count": 4000000000,
+        "estimated_model_vram_mib": 2385,
+        "estimated_kv_cache_mib": 512,
+        "model_digest": "392e7d3377dbda4f2ab7cd6cb4ffb52e533f1d562024e593874b4068641300fa"
+      },
+      "lite": {
+        "variant_id": "gemma4-e4b-zero-trust-v28-t1500-smoothed-v2-q4-k-m",
+        "display_name": "gemma4-e4b-zero-trust-v28-t1500-smoothed-v2-Q4_K_M",
+        "provider": "gemma4",
+        "family": "gemma4",
+        "provider_class": "llamacpp",
+        "served_model_tag": "gemma4-e4b-zero-trust-v28-t1500-smoothed-v2-Q4_K_M",
+        "trust": "sovereign",
+        "quantization": "Q4_K_M",
+        "parameter_count": 4000000000,
+        "estimated_model_vram_mib": 2385,
+        "estimated_kv_cache_mib": 512,
+        "model_digest": "9784cad1d22622f0fa8b5809d67a9bb68962ccb512e5b937effee884f52ab10e"
+      }
     }
   ],
   "removed_formation_ids": [
