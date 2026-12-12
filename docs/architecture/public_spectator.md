@@ -436,7 +436,7 @@ The pointer authenticates a captured state; it does not prove that a capture is 
 - **Conflating observe modes**: Attempting to use public mirror endpoints for owner-local control, or vice versa (`INV-SPEC-ISO-01`).
 - **Redacting or summarizing published evaluation text**: Screening, truncating, or reconstructing published model responses, tool results, or grader detail instead of preserving it verbatim within the size bounds (`INV-SPEC-DATA-03`). Full traces and audit databases are offered separately under agreement, with public digest bindings.
 - **Free text in structural fields**: Routing prose through identifiers or labels instead of a verbatim carrier, which bypasses the bounds the structural screen relies on (`INV-SPEC-DATA-02`).
-- **Direct public exposure of Gateway**: Pointing external tunnels directly at Gateway port 8443 or 8080 instead of the mirror loopback port 8082.
+- **Direct public exposure of Gateway**: Pointing external tunnels directly at Gateway port 8443 instead of the mirror loopback port 8082.
 - **Treating mirror uptime as proof validity**: Relying on mirror availability rather than verifying signed proof artifacts offline.
 
 ## Links out

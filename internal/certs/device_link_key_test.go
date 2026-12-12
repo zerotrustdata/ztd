@@ -38,7 +38,7 @@ type testMLDSAChain struct {
 	tlsCert   tls.Certificate
 }
 
-func buildTestMLDSAChain(t *testing.T, dnsName string) testMLDSAChain {
+func buildTestMLDSAChain(t *testing.T) testMLDSAChain {
 	t.Helper()
 	now := time.Now().UTC()
 
@@ -86,7 +86,7 @@ func buildTestMLDSAChain(t *testing.T, dnsName string) testMLDSAChain {
 		NotAfter:              now.Add(time.Hour),
 		KeyUsage:              x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		DNSNames:              []string{dnsName, "localhost"},
+		DNSNames:              []string{constants.GatewayInternalHostname, "localhost"},
 		IPAddresses:           []net.IP{net.ParseIP("127.0.0.1")},
 		BasicConstraintsValid: true,
 		SignatureAlgorithm:    x509.MLDSA65,
@@ -110,7 +110,7 @@ func buildTestMLDSAChain(t *testing.T, dnsName string) testMLDSAChain {
 }
 
 func TestDeviceLinkKey_RoundTripAndValidation(t *testing.T) {
-	chain := buildTestMLDSAChain(t, constants.GatewayInternalHostname)
+	chain := buildTestMLDSAChain(t)
 	raw, minted, err := NewDeviceLinkKey(chain.rootPEM)
 	require.NoError(t, err)
 	assert.Contains(t, raw, constants.DeviceLinkKeyPrefix)
@@ -141,8 +141,8 @@ func TestDeviceLinkKey_RoundTripAndValidation(t *testing.T) {
 }
 
 func TestVerifyPeerChainAgainstRootFingerprint_EnforcesPinnedRootAndMLDSA65(t *testing.T) {
-	trusted := buildTestMLDSAChain(t, constants.GatewayInternalHostname)
-	foreign := buildTestMLDSAChain(t, constants.GatewayInternalHostname)
+	trusted := buildTestMLDSAChain(t)
+	foreign := buildTestMLDSAChain(t)
 	_, key, err := NewDeviceLinkKey(trusted.rootPEM)
 	require.NoError(t, err)
 
@@ -185,8 +185,8 @@ func TestVerifyPeerChainAgainstRootFingerprint_EnforcesPinnedRootAndMLDSA65(t *t
 }
 
 func TestDeviceLinkTLSConfig_AuthenticatesLiveTLS13HandshakeWithoutCABundle(t *testing.T) {
-	trusted := buildTestMLDSAChain(t, constants.GatewayInternalHostname)
-	foreign := buildTestMLDSAChain(t, constants.GatewayInternalHostname)
+	trusted := buildTestMLDSAChain(t)
+	foreign := buildTestMLDSAChain(t)
 
 	rawKey, _, err := NewDeviceLinkKey(trusted.rootPEM)
 	require.NoError(t, err)

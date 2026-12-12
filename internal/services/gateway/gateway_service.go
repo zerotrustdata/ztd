@@ -1404,7 +1404,8 @@ func (ls *GatewayModeService) Start(ctx context.Context) error {
 
 		tlsMode := "plain"
 		if s.TLSConfig != nil {
-			// All servers now use mTLS (RequireAndVerifyClientCert)
+			// The Gateway HTTPS listener verifies client certificates when
+			// given; route policy, not the handshake, requires mTLS.
 			if s.TLSConfig.ClientAuth == tls.RequireAndVerifyClientCert {
 				tlsMode = "mTLS"
 			} else {

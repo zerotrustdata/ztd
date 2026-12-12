@@ -125,7 +125,7 @@ func (c *EnrollmentClient) preMTLSClient(targetURL string) (*http.Client, error)
 			return BuildTrustedClient(c.fileSvc, c.cfg, httpTimeout)
 		}
 	}
-	return nil, fmt.Errorf("%w: pass --link-key <key> (minted on the Gateway via 'ztd operator link-key' or the Console) or --ca-cert <bundle.pem>", constants.ErrDeviceLinkKeyRequired)
+	return nil, fmt.Errorf("%w: pass --link-key <key> (minted on the Gateway via 'ztd operator link-key' or the Console), or run from a directory holding the Gateway trust bundle", constants.ErrDeviceLinkKeyRequired)
 }
 
 // defaultSystemFingerprint generates the host system fingerprint used by

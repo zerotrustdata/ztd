@@ -145,7 +145,7 @@ For ratify and notary, the stack's owner answers the existing transaction-approv
 
 `make test` runs the full suite that does not require reconfiguring your current Gateway. It formats Go sources first, then sequences the groups below, a 100-Operator fleet smoke, and the Docker onboarding matrix, including under `make -j`. Failures stop the aggregate and return nonzero. Tests that use the current Gateway or a selected live provider are explicit targets.
 
-The full suite requires a Linux host, a running Docker daemon, the development tools checked by `make dev-check`, Python 3, and Playwright Chromium with its system dependencies. The existing isolated deployment lifecycle needs ports 8080 and 8443 free and refuses to stop an existing Gateway. Install workspace dependencies with `make dev-node`, and install Chromium with `cd evaluation-explorer && npx playwright install --with-deps chromium`. Missing prerequisites fail their owning gate.
+The full suite requires a Linux host, a running Docker daemon, the development tools checked by `make dev-check`, Python 3, and Playwright Chromium with its system dependencies. The existing isolated deployment lifecycle needs port 8443 free and refuses to stop an existing Gateway. Install workspace dependencies with `make dev-node`, and install Chromium with `cd evaluation-explorer && npx playwright install --with-deps chromium`. Missing prerequisites fail their owning gate.
 
 | Target | Scope |
 | :--- | :--- |
@@ -333,7 +333,7 @@ The enrollment burst deadline contract (`TestPlatformEnrollmentBurst`) runs only
 
 `TestHandleInternalSSEStream_FirstFlushCanDeliverDeploymentAnnouncements` proves listeners exist before HTTP 200, write deadlines are cleared, announcements arrive once, and cancellation unregisters listeners.
 
-On Linux, `make test-operator-deploy` starts a fresh doctrine Gateway and invokes `TestOperatorDeploy_LocalLifecycle` through `ztd test e2e`. When another Gateway occupies the default ports, select two unused ports with `OPERATOR_DEPLOY_ARGS='--http-port 18080 --https-port 18443'`. The runner checks those ports before starting and passes them to enrollment and the E2E scenario; it preserves other Gateways.
+On Linux, `make test-operator-deploy` starts a fresh doctrine Gateway and invokes `TestOperatorDeploy_LocalLifecycle` through `ztd test e2e`. When another Gateway occupies the default ports, select an unused port with `OPERATOR_DEPLOY_ARGS='--https-port 18443'`. The runner checks that port before starting and passes them to enrollment and the E2E scenario; it preserves other Gateways.
 
 ### Run the Release Smoke
 
@@ -345,7 +345,7 @@ Use `./ztd test integration -v --pkg <pkg> --run <regexp>` to stream individual 
 
 ### Scale-Test Cohorts
 
-`./ztd test scale` configures fleet scenario inputs (`ZTD_E2E_RUNTIME_ROOT`, `ZTD_E2E_GATEWAY_HTTP_PORT`, `ZTD_E2E_GATEWAY_HTTPS_PORT`, `ZTD_E2E_FLEET_*` except `ZTD_E2E_FLEET_SESSIONS`) and removes `ZTD_E2E_FLEET_SESSIONS` from the inherited environment, so the runner never selects a session cohort. `TestOperatorFleet_HoldsUnderFanOut` accepts `ZTD_E2E_FLEET_SESSIONS` (comma-separated session UUIDs matching `ZTD_E2E_FLEET_SIZE`). When specified, registry health checks and CLI fan-out target exactly those remote sessions.
+`./ztd test scale` configures fleet scenario inputs (`ZTD_E2E_RUNTIME_ROOT`, `ZTD_E2E_GATEWAY_HTTPS_PORT`, `ZTD_E2E_FLEET_*` except `ZTD_E2E_FLEET_SESSIONS`) and removes `ZTD_E2E_FLEET_SESSIONS` from the inherited environment, so the runner never selects a session cohort. `TestOperatorFleet_HoldsUnderFanOut` accepts `ZTD_E2E_FLEET_SESSIONS` (comma-separated session UUIDs matching `ZTD_E2E_FLEET_SIZE`). When specified, registry health checks and CLI fan-out target exactly those remote sessions.
 
 ### Write a behavior test
 

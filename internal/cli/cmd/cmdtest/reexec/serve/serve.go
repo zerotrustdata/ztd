@@ -138,13 +138,18 @@ func generateReexecCertificate() (tls.Certificate, []byte, error) {
 	}, bundlePEM, nil
 }
 
+// writeReexecTrustBundle writes the bundle where the parent's health check
+// reads it: <pkiDir>/trust/ztdg-ca-bundle.pem. pkiDir is <base>/.ztd/pki, and
+// RuntimeFileService takes <base> and appends .ztd itself.
 func writeReexecTrustBundle(pkiDir string, bundlePEM []byte) error {
-	runtimeRoot := filepath.Dir(pkiDir)
-	fileSvc, err := fs.NewRuntimeFileService(runtimeRoot, slog.New(slog.DiscardHandler))
+	fileSvc, err := fs.NewRuntimeFileService(filepath.Dir(filepath.Dir(pkiDir)), slog.New(slog.DiscardHandler))
 	if err != nil {
 		return err
 	}
-	rel := filepath.Join(filepath.Base(pkiDir), constants.PkiSubdirTrust, constants.PkiFileGatewayBundle)
+	rel, err := fileSvc.RelFromAbs(filepath.Join(pkiDir, constants.PkiSubdirTrust, constants.PkiFileGatewayBundle))
+	if err != nil {
+		return err
+	}
 	return fileSvc.WriteFile(context.Background(), rel, bundlePEM, constants.PermFilePublic)
 }
 

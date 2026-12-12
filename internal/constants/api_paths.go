@@ -34,13 +34,13 @@ var APIPaths = struct {
 	// Gateway identity routes
 	GatewayReputationSign string `json:"gateway_reputation_sign"`
 	// Operator routes
-	Operators         string `json:"operators"`
-	OperatorsByID     string `json:"operators_by_id"`
-	OperatorsValidate string `json:"operators_validate"`
-	OperatorsBind     string `json:"operators_bind"`
-	OperatorsUnbind   string `json:"operators_unbind"`
-	OperatorsTarget   string `json:"operators_target"`
-	OperatorsSession  string `json:"operators_session"`
+	Operators               string `json:"operators"`
+	OperatorsByID           string `json:"operators_by_id"`
+	OperatorsValidate       string `json:"operators_validate"`
+	OperatorsBind           string `json:"operators_bind"`
+	OperatorsUnbind         string `json:"operators_unbind"`
+	OperatorsTarget         string `json:"operators_target"`
+	OperatorsSession        string `json:"operators_session"`
 	OperatorsCommands       string `json:"operators_commands"`
 	OperatorsDeployLinkKeys string `json:"operators_deploy_link_keys"`
 	// OperatorsIntents is the Tribunal intent ingress: the Gateway deliberates

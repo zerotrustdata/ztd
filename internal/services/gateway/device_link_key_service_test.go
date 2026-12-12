@@ -258,17 +258,23 @@ func TestOperatorBootstrapWebSocket_EnforcesDeviceLinkKeyAndAllowsTokenResume(t 
 		}
 	}
 
+	exchange := func(t *testing.T, req models.OperatorBootstrapRequest) models.OperatorBootstrapFrame {
+		t.Helper()
+		conn, resp, err := dialer.Dial(wsURL, nil)
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+		defer func() { _ = conn.Close() }()
+		require.NoError(t, conn.WriteJSON(models.OperatorBootstrapFrame{
+			Type:    models.OperatorBootstrapFrameRequest,
+			Request: &req,
+		}))
+		var reply models.OperatorBootstrapFrame
+		require.NoError(t, conn.ReadJSON(&reply))
+		return reply
+	}
+
 	// 1. Missing Device Link Key fails closed with non-retryable ErrDeviceLinkKeyRequired.
-	conn, _, err := dialer.Dial(wsURL, nil)
-	require.NoError(t, err)
-	missingReq := buildBootstrapReq(t, "")
-	require.NoError(t, conn.WriteJSON(models.OperatorBootstrapFrame{
-		Type:    models.OperatorBootstrapFrameRequest,
-		Request: &missingReq,
-	}))
-	var reply models.OperatorBootstrapFrame
-	require.NoError(t, conn.ReadJSON(&reply))
-	_ = conn.Close()
+	reply := exchange(t, buildBootstrapReq(t, ""))
 	require.Equal(t, models.OperatorBootstrapFrameError, reply.Type)
 	require.NotNil(t, reply.Error)
 	assert.False(t, reply.Error.Retryable)
@@ -278,29 +284,14 @@ func TestOperatorBootstrapWebSocket_EnforcesDeviceLinkKeyAndAllowsTokenResume(t 
 	minted, err := env.svc.GetDeviceLinkKeyService().Generate(t.Context(), env.ownerID, constants.DeviceLinkKeyDefaultTTL, 1)
 	require.NoError(t, err)
 
-	conn, _, err = dialer.Dial(wsURL, nil)
-	require.NoError(t, err)
 	validReq := buildBootstrapReq(t, minted.Key)
-	require.NoError(t, conn.WriteJSON(models.OperatorBootstrapFrame{
-		Type:    models.OperatorBootstrapFrameRequest,
-		Request: &validReq,
-	}))
-	require.NoError(t, conn.ReadJSON(&reply))
-	_ = conn.Close()
+	reply = exchange(t, validReq)
 	require.Equal(t, models.OperatorBootstrapFrameCreated, reply.Type)
 	require.NotNil(t, reply.Created)
 	createdID := reply.Created.RequestID
 
 	// 3. Replaying the consumed Device Link Key from a second Operator fails with ErrDeviceLinkKeyConsumed.
-	conn, _, err = dialer.Dial(wsURL, nil)
-	require.NoError(t, err)
-	replayReq := buildBootstrapReq(t, minted.Key)
-	require.NoError(t, conn.WriteJSON(models.OperatorBootstrapFrame{
-		Type:    models.OperatorBootstrapFrameRequest,
-		Request: &replayReq,
-	}))
-	require.NoError(t, conn.ReadJSON(&reply))
-	_ = conn.Close()
+	reply = exchange(t, buildBootstrapReq(t, minted.Key))
 	require.Equal(t, models.OperatorBootstrapFrameError, reply.Type)
 	require.NotNil(t, reply.Error)
 	assert.False(t, reply.Error.Retryable)
@@ -308,16 +299,9 @@ func TestOperatorBootstrapWebSocket_EnforcesDeviceLinkKeyAndAllowsTokenResume(t 
 
 	// 4. Original Operator redialing with its own token resumes the existing request
 	// even after its one-time Device Link Key was already consumed (and even if cleared).
-	conn, _, err = dialer.Dial(wsURL, nil)
-	require.NoError(t, err)
 	resumedReq := validReq
 	resumedReq.DeviceLinkKey = ""
-	require.NoError(t, conn.WriteJSON(models.OperatorBootstrapFrame{
-		Type:    models.OperatorBootstrapFrameRequest,
-		Request: &resumedReq,
-	}))
-	require.NoError(t, conn.ReadJSON(&reply))
-	_ = conn.Close()
+	reply = exchange(t, resumedReq)
 	require.Equal(t, models.OperatorBootstrapFrameCreated, reply.Type)
 	require.NotNil(t, reply.Created)
 	assert.Equal(t, createdID, reply.Created.RequestID)

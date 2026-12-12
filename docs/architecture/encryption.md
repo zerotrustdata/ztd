@@ -271,7 +271,7 @@ Network transport encryption relies on TLS 1.3 and SPIFFE identity binding manag
 - **CA Hierarchy**: ML-DSA-65 (FIPS 204) Root CA (`pki/root/root_ca.crt`), separate Hub CA, Operator CA, and Gateway Peer CA (`pki/authorities/`). CA private keys are stored exclusively in the platform keystore.
 - **Serving Certificate**: Gateway issues a 90-day ML-DSA-65 serving certificate (`pki/issued/hub/operator-gateway.crt`, chain in `pki/issued/hub/operator-gateway.chain.pem`) with DNS SANs including `localhost`, `ztd.local`, and configured IPs. Serving private keys are stored in the platform keystore.
 - **Mutual TLS (mTLS)**: Workload and Operator connections on port 8443 enforce TLS 1.3 with post-quantum-only key exchange (`MLKEM1024`, `SecP384r1MLKEM1024`, `SecP256r1MLKEM768`, `X25519MLKEM768`) and validate SPIFFE URI SANs (`spiffe://ztd.local/...`) against server-side OperatorSession and CLISession records.
-- **Plain HTTP Surface**: Port 8080 serves a restricted plain-HTTP bootstrap and discovery surface.
+- **No Plain HTTP Surface**: Bootstrap and discovery routes are served on the same TLS 1.3 listener; clients without a Gateway certificate pin the Root CA with a Device Link Key or the runtime trust bundle.
 
 See [Network Architecture](network.md) for PKI hierarchy details and [Authentication & Authorization Architecture](auth.md) for route authentication modes.
 

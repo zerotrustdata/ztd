@@ -2,7 +2,8 @@
 // Licensed under the Business Source License 1.1 — see LICENSE for details.
 
 // Wire shapes consumed by the console. Sources of truth:
-//   internal/models/auth.go, internal/models/gateway.go
+//   internal/models/auth.go, internal/models/gateway.go,
+//   internal/models/device_link_key.go
 
 export interface User {
   id: string;
@@ -108,5 +109,15 @@ export function isPlatformEnrollmentL3Suspension(
   if (!v || typeof v !== 'object') return false;
   const r = v as Record<string, unknown>;
   return r.status === 'l3_required' && typeof r.tx_hash === 'string' && r.tx_hash.length > 0;
+}
+
+/** POST /api/v1/auth/device-link-keys response (internal/models/device_link_key.go). */
+export interface DeviceLinkKeyCreateResponse {
+  key?: string;
+  key_id?: string;
+  expires_at: string;
+  ttl_seconds: number;
+  root_ca_fingerprint: string;
+  keys: { key_id: string; link_key: string; expires_at: string }[];
 }
 

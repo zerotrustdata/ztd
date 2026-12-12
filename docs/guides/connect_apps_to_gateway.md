@@ -34,22 +34,19 @@ For architectural patterns and state models, see [Build Applications](./build_ap
 - Enrolled CLI or application credentials with trust in the Gateway CA bundle at `.ztd/pki/trust/ztdg-ca-bundle.pem`.
 - Enrolled identities held by `ztd`. The Gateway issues certificates but never possesses client private keys, and the client keys that `ztd` generates are sealed (see the note under Connectivity Methods).
 
-By default the Gateway binds to `127.0.0.1` (`--listen-host`), serving HTTP on port 8080 (`--http-port`) and HTTPS on port 8443 (`--https-port`). When a default port is already in use, startup selects a nearby free port (`ResolveGatewayPorts` in `internal/config/config.go`).
+By default the Gateway binds to `127.0.0.1` (`--listen-host`) and serves HTTPS on port 8443 (`--https-port`); it has no plain-HTTP listener. When the default port is already in use, startup selects a nearby free port (`ResolveGatewayPort` in `internal/config/config.go`).
 
 ---
 
 ## Gateway Surfaces and Ports
 
-The Gateway exposes two protocol surfaces:
+The Gateway exposes one protocol surface:
 
 | Surface | Port (default) | Purpose |
 | :--- | :--- | :--- |
-| **HTTP Surface** | 8080 (`--http-port`) | Plain HTTP router: health, PKI discovery, bootstrap, CLI recovery, and platform enrollment routes |
-| **HTTPS Surface** | 8443 (`--https-port`) | API routes for governance, MCP/A2A, document store, and WebSocket pub/sub. Each route has an auth mode (public, mTLS, web session, dual, or JWT) |
+| **HTTPS Surface** | 8443 (`--https-port`) | Health, PKI discovery, binary downloads, bootstrap, CLI recovery, platform enrollment, and API routes for governance, MCP/A2A, document store, and WebSocket pub/sub. Each route has an auth mode (public, mTLS, web session, dual, or JWT) |
 
-The HTTPS auth mode for each route is set by the route classification in `internal/services/gateway/gateway_auth.go`. Unclassified routes default to mTLS.
-
-Port mixing is prohibited. The Gateway fails startup if the HTTP and HTTPS surfaces share a port.
+The TLS handshake requests but does not require a client certificate; the auth mode for each route is set by the route classification in `internal/services/gateway/gateway_auth.go`. Unclassified routes default to mTLS.
 
 ---
 
@@ -198,7 +195,7 @@ Enroll an application workload using owner-approved platform enrollment:
 ./ztd auth enroll app etl-service
 ```
 
-This generates an ML-DSA-65 private key and CSR locally, then submits an enrollment request to the Gateway. Under `doctrine` and `consensus`, an authenticated owner approves inline. Under `ratify` and `notary`, approval requires a passkey at the printed URL. Without an owner CLI identity, the command prints the approval command. The platform owner runs it with the request ID that enrollment printed (shown here as `REQUEST_ID`):
+This generates an ML-DSA-65 private key and CSR locally, then submits an enrollment request to the Gateway. From the Gateway working directory the request trusts the local Gateway CA bundle. A remote workload without that bundle passes `--link-key <key>`, a one-time Device Link Key the owner mints with `./ztd operator link-key` or the Console Deploy panel; the key pins the Gateway Root CA during the TLS 1.3 handshake, and only its Root CA fingerprint (not the secret) is kept for resuming a pending request. A reused key fails with `ErrDeviceLinkKeyConsumed` and clears the pending request; mint a new key and run enrollment again. Under `doctrine` and `consensus`, an authenticated owner approves inline. Under `ratify` and `notary`, approval requires a passkey at the printed URL. Without an owner CLI identity, the command prints the approval command. The platform owner runs it with the request ID that enrollment printed (shown here as `REQUEST_ID`):
 
 ```bash
 ./ztd auth enroll approve "$REQUEST_ID" --yes

@@ -163,9 +163,8 @@ func (pm *ProcessManager) findAvailablePort(startPort int, name string) (int, er
 	for attempt := 0; attempt < MaxPortAttempts; attempt++ {
 		port := startPort + attempt
 		// The gateway child binds these itself after start; probing them now
-		// would succeed and then collide (e.g. 8080 busy -> 8081, which is the
-		// public spectator ingest listener) and the health check would hit
-		// the wrong listener.
+		// would succeed and then collide (e.g. 8081, the public spectator
+		// ingest listener) and the health check would hit the wrong listener.
 		if _, reserved := constants.GatewayReservedLoopbackPorts[port]; reserved {
 			continue
 		}
@@ -447,6 +446,31 @@ func healthResponseIsFromChild(body io.Reader, childPID int) bool {
 	return hr.PID != 0 && hr.PID == childPID
 }
 
+// withOperatorStartDefaults returns opts with unset ports, directories, and log
+// level filled from runtime defaults. A 127.0.0.1 passkey RP ID becomes
+// localhost because WebAuthn requires a domain, not an IP address.
+func (pm *ProcessManager) withOperatorStartDefaults(opts OperatorStartOptions) OperatorStartOptions {
+	if opts.PasskeyRpID == constants.LocalhostIP {
+		opts.PasskeyRpID = constants.LocalhostHostname
+	}
+	if opts.HTTPSPort == 0 {
+		opts.HTTPSPort = constants.Ports.OperatorHttps
+	}
+	if opts.DataDir == "" {
+		opts.DataDir = pm.fileSvc.Resolve(constants.DataDirname)
+	}
+	if opts.PKIDir == "" {
+		opts.PKIDir = pm.fileSvc.Resolve(constants.PkiDirname)
+	}
+	if opts.SecretsDir == "" {
+		opts.SecretsDir = pm.fileSvc.Resolve(constants.SecretsDirname)
+	}
+	if opts.LogLevel == "" {
+		opts.LogLevel = constants.LogLevelDefault
+	}
+	return opts
+}
+
 func (pm *ProcessManager) StartOperator(ctx context.Context, opts *OperatorStartOptions) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("%w: %w", constants.ErrProcessStartFailed, err)
@@ -455,40 +479,9 @@ func (pm *ProcessManager) StartOperator(ctx context.Context, opts *OperatorStart
 		return err
 	}
 
-	// Use provided values or defaults
-	effectiveHTTPSPort := opts.HTTPSPort
-	effectiveDataDir := opts.DataDir
-	effectivePKIDir := opts.PKIDir
-	effectiveSecretsDir := opts.SecretsDir
-	effectiveVaultDir := opts.VaultDir
-	effectivePasskeyRpID := opts.PasskeyRpID
-	effectivePasskeyRpName := opts.PasskeyRpName
-
-	// Normalize 127.0.0.1 to localhost for passkey RP ID
-	// WebAuthn requires RP ID to be a valid domain, not an IP address
-	if effectivePasskeyRpID == constants.LocalhostIP {
-		effectivePasskeyRpID = constants.LocalhostHostname
-	}
-	effectiveRateLimitRPS := opts.RateLimitRPS
-	effectiveRateLimitBurst := opts.RateLimitBurst
-	effectiveLogLevel := opts.LogLevel
-
-	// Use defaults if not provided
-	if effectiveHTTPSPort == 0 {
-		effectiveHTTPSPort = constants.Ports.OperatorHttps
-	}
-	if effectiveDataDir == "" {
-		effectiveDataDir = pm.fileSvc.Resolve(constants.DataDirname)
-	}
-	if effectivePKIDir == "" {
-		effectivePKIDir = pm.fileSvc.Resolve(constants.PkiDirname)
-	}
-	if effectiveSecretsDir == "" {
-		effectiveSecretsDir = pm.fileSvc.Resolve(constants.SecretsDirname)
-	}
-	if effectiveLogLevel == "" {
-		effectiveLogLevel = constants.LogLevelDefault
-	}
+	resolved := pm.withOperatorStartDefaults(*opts)
+	effectiveHTTPSPort := resolved.HTTPSPort
+	effectivePKIDir := resolved.PKIDir
 
 	// Find the first available port starting from httpsPort
 	availableHTTPSPort, err := pm.findAvailablePort(effectiveHTTPSPort, "Operator HTTPS")
@@ -530,16 +523,8 @@ func (pm *ProcessManager) StartOperator(ctx context.Context, opts *OperatorStart
 		return fmt.Errorf("%w: seek log: %w", constants.ErrProcessStartFailed, err)
 	}
 
-	opts.HTTPSPort = availableHTTPSPort
-	opts.DataDir = effectiveDataDir
-	opts.PKIDir = effectivePKIDir
-	opts.SecretsDir = effectiveSecretsDir
-	opts.VaultDir = effectiveVaultDir
-	opts.PasskeyRpID = effectivePasskeyRpID
-	opts.PasskeyRpName = effectivePasskeyRpName
-	opts.RateLimitRPS = effectiveRateLimitRPS
-	opts.RateLimitBurst = effectiveRateLimitBurst
-	opts.LogLevel = effectiveLogLevel
+	resolved.HTTPSPort = availableHTTPSPort
+	*opts = resolved
 
 	args, err := pm.BuildReExecArgs(*opts)
 	if err != nil {

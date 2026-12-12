@@ -64,7 +64,7 @@ Documents how to stage ztd for deployment in network-isolated environments using
 
 | ID | Rule |
 | :--- | :--- |
-| INV-AIR-RUNTIME-01 | The Gateway listens on default HTTP port 8080 (bootstrap, CA discovery, token-scoped enrollment) and default HTTPS port 8443 (authenticated APIs, console, WebSocket pub/sub). When either default port is busy, the Gateway selects the next free port pair. Unhandled HTTP paths redirect to HTTPS. |
+| INV-AIR-RUNTIME-01 | The Gateway listens on a single HTTPS port, default 8443 (health, CA discovery, binary downloads, Device Link Key enrollment, authenticated APIs, console, WebSocket pub/sub). A background `gw start` selects the next free port when the default is busy. There is no plain-HTTP listener. |
 | INV-AIR-RUNTIME-02 | The Operator opens no inbound service port. It initiates an outbound-only mTLS WebSocket connection to the Gateway's pub/sub endpoint. |
 | INV-AIR-RUNTIME-03 | The platform does not send telemetry or error reports to any hosted service. Operational events, SSE events, and audit records remain host-local. |
 | INV-AIR-RUNTIME-04 | Gateway and Operator each maintain separate `.ztd/` runtime trees on their respective hosts. Operator state is local and authoritative to that host. |
@@ -75,8 +75,8 @@ Documents how to stage ztd for deployment in network-isolated environments using
 | :--- | :--- | :--- |
 | Makefile air-gap target | `Makefile` | `make test-airgap` |
 | Go vendor build support | `go.mod`, `vendor/` | `go build -mod=vendor ./...` |
-| Gateway port defaults | `internal/constants/ports.go` | HTTP 8080, HTTPS 8443 |
-| Port registry entries | `protocol/constants/ports.json` | Lists the HTTP 8080 and HTTPS 8443 values |
+| Gateway port default | `internal/constants/ports.go` | HTTPS 8443 |
+| Port registry entries | `protocol/constants/ports.json` | Lists the HTTPS 8443 value |
 
 ## Procedures
 
@@ -87,14 +87,11 @@ Documents how to stage ztd for deployment in network-isolated environments using
 
 ### Runtime network behavior in air-gap
 
-The Gateway exposes two network-facing ports. Both bind to `127.0.0.1` by default; `--listen-host` sets the bind address for hosts that reach the Gateway over the air-gapped network.
-
-- **HTTP port 8080**: Health checks, initial bootstrap, CA bundle discovery, token-scoped CLI recovery, enrollment, and binary downloads.
-- **HTTPS port 8443**: Authenticated APIs, embedded browser console, WebAuthn ceremonies, governance envelopes, MCP/A2A ingress, WebSocket pub/sub, SSE, and audit services.
+The Gateway exposes one network-facing port, HTTPS 8443. It binds to `127.0.0.1` by default; `--listen-host` sets the bind address for hosts that reach the Gateway over the air-gapped network. It serves health checks, CA bundle discovery, binary downloads, Device Link Key CLI recovery and enrollment, authenticated APIs, the embedded browser console, WebAuthn ceremonies, governance envelopes, MCP/A2A ingress, WebSocket pub/sub, SSE, and audit services.
 
 The `--eval-explorer` flag (default `true`) starts the loopback feed listeners: `127.0.0.1:8081` (authenticated ingest), `127.0.0.1:8082` (anonymous reads, bound only when `--public-spectator` is true), and `127.0.0.1:5173` (explorer); pass `--eval-explorer=false` to start none of them. `--public-spectator=false` binds no `127.0.0.1:8082` listener and starts no bucket publisher, while the feed store, private ingest, publisher, and explorer listener still run. Private ingest stays loopback-only; `--public-spectator-allow-container-bind` lets the public read and explorer listeners bind `0.0.0.0` in a container or direct VM deployment.
 
-The Operator connects outbound to ports 8080 and 8443 and exposes no inbound ports. All communication between Gateway, Operator, and CLI stays within the air-gapped network perimeter.
+The Operator connects outbound to port 8443 and exposes no inbound ports. All communication between Gateway, Operator, and CLI stays within the air-gapped network perimeter.
 
 ### Local assets and persistence
 

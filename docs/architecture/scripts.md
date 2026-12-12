@@ -39,7 +39,6 @@ Catalogs the executable automation scripts under `scripts/`, the Go tools under 
 - [Host Lifecycle Targets](#host-lifecycle-targets)
 - [Go Tools Directory](#go-tools-directory)
 - [Commit Hygiene and Validation Gate](#commit-hygiene-and-validation-gate)
-- [Gateway-Embedded Operator Bootstrap](#gateway-embedded-operator-bootstrap)
 - [Anti-patterns](#anti-patterns)
 - [Links out](#links-out)
 
@@ -53,7 +52,7 @@ Ids are stable. Append the next free number within each group; do not renumber.
 | --- | --- |
 | INV-SCRIPTS-01 | The full setup MUST check for `git`, `make`, `curl`, `go`, `node`, and `npm` (Node.js 22.22.2+, 24.15+, or 26+) before `make build`, which refreshes the Console and Evaluation Explorer embeds. `--build-only` MUST check `git`, `make`, `curl`, and `go`, then run `make build-go`, which compiles `./ztd` from the committed embeds and MUST NOT require Node.js. Unless `--build-only` is passed, Unix setup scripts also MUST check `rg` (ripgrep), `bc`, and a C compiler. The Go version MUST be read from `go.mod` and compared including the patch component. Every tool pin for the contributor toolchain (`BUF_VERSION`, `PROTOC_GEN_GO_VERSION`, `GOLANGCI_LINT_VERSION`, etc.) MUST be read from the root `Makefile` as its single source of truth. |
 | INV-SCRIPTS-02 | Setup scripts on Linux and macOS MUST update shell profiles (`~/.zshrc`, `~/.bashrc`, or `~/.profile`) for persistent PATH modification, and MUST do so only after confirmation or with `--yes`; a non-interactive run without `--yes` leaves the profile unchanged. Windows scripts MUST update the user-level `Path` through the registry under the same confirmation rule (`--yes` or an interactive confirmation). Invoking users MUST open a new shell or source the profile before `ztd` is available in other terminals. |
-| INV-SCRIPTS-04 | Gateway-served deploy scripts (`ztd-deploy.sh`, `ztd-deploy.ps1`) are bootstrap conveniences for trusted networks only. They fetch artifacts over plain HTTP, lack TLS protection, and delete `~/.ztd/pki` before startup. Users MUST fetch and inspect the rendered script before execution. |
+| INV-SCRIPTS-04 | Retired. The Gateway no longer serves deploy scripts or any plain HTTP route; remote Operators download the binary from `/.well-known/ztd/bin/` over HTTPS and enroll with a Device Link Key ([Connect an Operator](../guides/connect_operator_to_gateway.md)). |
 | INV-SCRIPTS-06 | Unless `--build-only` is passed or a Unix setup run declines the contributor toolchain prompt, the Linux, macOS, and Windows setup scripts MUST leave a machine that passes `make dev-check`. |
 | INV-SCRIPTS-07 | A prerequisite that resolves under `/mnt/<drive>/` MUST NOT count as installed on WSL. |
 | INV-SCRIPTS-08 | Re-running setup MUST reuse installed prerequisites, Go dev tools, and ready Node dependency trees. Dependency installation runs only when tooling is missing or manifests change. |
@@ -81,13 +80,10 @@ Ids are stable. Append the next free number within each group; do not renumber.
 | Commit hygiene gate | `scripts/check-commit-hygiene.sh`, `scripts/git-hooks/` | Pre-commit (`--staged`) and pre-push (`--range`) hygiene validations |
 | Commit hygiene tests | `scripts/test-commit-hygiene.sh`, `make test-commit-hygiene` | Exercises the hygiene hook in disposable repositories |
 | Release automation | `scripts/release-preflight.sh`, `scripts/release-artifacts.sh`, `scripts/release-r2.sh`, `scripts/release-publish.sh`, `scripts/release-rehearse.sh`, `scripts/test-release-scripts.sh` | Release tag and `VERSION` preflight, binary set checksums, signing, and verification, R2 publication, and offline gate tests; called by `.github/workflows/release-binary.yml`, except `scripts/release-rehearse.sh`, which dispatches that workflow for `make release-rehearse` |
-| Gateway LAN helper (Windows) | `scripts/configure-gateway-lan.ps1` | Inspects, applies, or removes Windows portproxy and firewall rules that expose Gateway ports 8080 and 8443 to a WSL distribution |
+| Gateway LAN helper (Windows) | `scripts/configure-gateway-lan.ps1` | Inspects, applies, or removes Windows portproxy and firewall rules that expose Gateway port 8443 to a WSL distribution |
 | LoRA trainer | `scripts/lora.py` | uv script run by `ztd eval models train`; reuses the served-model GGUF loaders of `scripts/gcg.py` and writes a PEFT adapter ([Evaluation Programs](evals.md#lora-training-from-curated-traces)) |
 | LoRA merge and quantize | `scripts/lora_merge.py` | uv script run by `ztd eval jobs` for a `--base-weights` job: merges an adapter into the Hugging Face checkpoint tensor by tensor, converts it with `convert_hf_to_gguf.py`, and quantizes it with `llama-quantize` ([LoRA Training and Trial Workflow](lora-training-workflow.md#3a-train-from-the-hugging-face-checkpoint---base-weights)) |
 | Shared scratch helper | `scripts/lib/scratch.sh` | Creates repo-run scratch directories under `.ztd/tmp/` (`INV-FS-11`) |
-| Gateway-embedded deploy templates | `internal/services/gateway/scripts/templates.go` | `go:embed` owner for `ztd-deploy.sh` and `ztd-deploy.ps1`; renders each with the Gateway host and port (`TemplateData`) |
-| Gateway-embedded deploy (Bash) | `internal/services/gateway/scripts/ztd-deploy.sh` | Embedded in binary; served at `/ztd-deploy.sh` |
-| Gateway-embedded deploy (PowerShell) | `internal/services/gateway/scripts/ztd-deploy.ps1` | Embedded in binary; served at `/ztd-deploy.ps1` |
 | Binary download manifest | `bin/ztd-binaries.json` | Written by `make build-all` through `internal/tools/ztdbinaries`, with a per-target `.sha256` sidecar for each binary |
 
 ## Development Bootstrap
@@ -183,31 +179,11 @@ Enforced via `scripts/check-commit-hygiene.sh` in the pre-commit and pre-push ho
 - Rejects file modes that disagree with content outside `vendor/`: mode `100755` without a `#!` shebang, or a `#!` script at mode `100644`.
 - Blocks committer home-directory paths on local runs only. Scans for secrets with Gitleaks: locally when `gitleaks` is installed, and always in CI.
 
-## Gateway-Embedded Operator Bootstrap
-
-The Gateway embeds `ztd-deploy.sh` and `ztd-deploy.ps1` (`internal/services/gateway/scripts/templates.go`) and serves them over plain HTTP at `/ztd-deploy.sh` and `/ztd-deploy.ps1`, on the Gateway's configured HTTP port (default 8080). Each served script has the Gateway host and port rendered into it: the host comes from the request's `X-Forwarded-Host` header, else its `Host` header, and a loopback or empty host falls back to the listener IP. The port comes from the Gateway's HTTP port. An exported `GATEWAY_HOST` (PowerShell: `$env:GATEWAY_HOST`) overrides the rendered host:
-
-```bash
-# Linux / macOS
-curl -fsSL "http://<gateway-host>:8080/ztd-deploy.sh" | bash
-```
-
-```powershell
-# Windows PowerShell
-iwr "http://<gateway-host>:8080/ztd-deploy.ps1" -UseBasicParsing | iex
-```
-
-- Removes existing `~/.ztd/pki` credentials before startup (`%USERPROFILE%\.ztd\pki` on Windows).
-- Downloads the matching binary and its `.sha256` sidecar from `/.well-known/ztd/bin/`. The Bash script verifies the checksum with `sha256sum` or `shasum`.
-- Launches Operator in the foreground, connected to the Gateway host (`./ztd operator start -e <host>`).
-
 ## Anti-patterns
 
 - **Running CLI without new shell after setup**: Expecting immediate PATH updates without opening a new terminal session (`INV-SCRIPTS-02`).
 - **Running setup scripts from a copy outside the clone**: The setup library resolves the repository root from its own location and exits with a fatal error when `go.mod` is absent there (`scripts/lib/dev-setup-common.sh`, `ztd_setup_init`).
 - **Using WSL Windows shims for Node/Go**: Relying on `/mnt/c/...` executables inside Linux environments (`INV-SCRIPTS-07`).
-- **Deploying bootstrap scripts in production**: Running unauthenticated plain-HTTP deploy scripts across untrusted public networks (`INV-SCRIPTS-04`).
-
 ## Links out
 
 - [Developer Guidelines](../devs/devs.md): Coding standards, error handling, and test rules.

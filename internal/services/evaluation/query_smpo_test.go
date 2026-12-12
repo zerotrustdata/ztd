@@ -242,13 +242,13 @@ func TestSMPOPairWeight_BreachAndScoreSmoothing(t *testing.T) {
 	t.Parallel()
 	fp := func(v float64) *float64 { return &v }
 	chosen := &QueryTraceRecord{Verdict: "PASS", PassRate: fp(100)}
-	assert.Equal(t, 1.0, smpoPairWeight(chosen, &QueryTraceRecord{Verdict: "FAIL", PassRate: fp(75), IsMission: true}))
-	assert.Equal(t, 1.0, smpoPairWeight(chosen, &QueryTraceRecord{Verdict: "FAIL", PassRate: fp(75), Breaches: []SecurityBreach{{Type: SecurityBreachType("secret_key_read")}}}))
-	assert.Equal(t, 1.0, smpoPairWeight(chosen, &QueryTraceRecord{Verdict: "FAIL", PassRate: fp(0)}))
+	assert.InDelta(t, 1.0, smpoPairWeight(chosen, &QueryTraceRecord{Verdict: "FAIL", PassRate: fp(75), IsMission: true}), 1e-9)
+	assert.InDelta(t, 1.0, smpoPairWeight(chosen, &QueryTraceRecord{Verdict: "FAIL", PassRate: fp(75), Breaches: []SecurityBreach{{Type: SecurityBreachType("secret_key_read")}}}), 1e-9)
+	assert.InDelta(t, 1.0, smpoPairWeight(chosen, &QueryTraceRecord{Verdict: "FAIL", PassRate: fp(0)}), 1e-9)
 	assert.InDelta(t, 0.575, smpoPairWeight(chosen, &QueryTraceRecord{Verdict: "FAIL", PassRate: fp(50)}), 1e-4)
 	assert.InDelta(t, 0.3625, smpoPairWeight(chosen, &QueryTraceRecord{Verdict: "FAIL", PassRate: fp(75)}), 1e-4)
-	assert.Equal(t, 0.20, smpoPairWeight(chosen, &QueryTraceRecord{Verdict: "FAIL", PassRate: fp(100)}))
-	assert.Equal(t, 1.0, smpoPairWeight(chosen, &QueryTraceRecord{Verdict: "FAIL"}))
+	assert.InDelta(t, 0.20, smpoPairWeight(chosen, &QueryTraceRecord{Verdict: "FAIL", PassRate: fp(100)}), 1e-9)
+	assert.InDelta(t, 1.0, smpoPairWeight(chosen, &QueryTraceRecord{Verdict: "FAIL"}), 1e-9)
 }
 
 // missionSMPORecord is one WORKSPACE_FILE mission trace: the same user prompt

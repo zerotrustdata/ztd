@@ -47,8 +47,8 @@ export const Paths = {
   // classified RouteAuthDual, so the session cookie is accepted.
   apiSpec: '/swagger/doc.json',
 
-  // Served on the Gateway's plain-HTTP bootstrap port, not the HTTPS console port.
+  // Unauthenticated binary download on the Gateway's HTTPS origin.
   operatorBinary: (filename: string) => `/.well-known/ztd/bin/${filename}`,
-  deployScriptLinux: '/ztd-deploy.sh',
-  deployScriptWindows: '/ztd-deploy.ps1',
+  // Owner-only: mints a one-time Device Link Key pinning the Gateway root CA.
+  deviceLinkKeys: '/api/v1/auth/device-link-keys',
 } as const;

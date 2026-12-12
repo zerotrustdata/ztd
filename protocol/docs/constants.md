@@ -225,7 +225,7 @@ Production Go code accesses the environment solely via typed constants defined o
 - **Host Facts**: `EnvVar.Shell` (`SHELL`), `EnvVar.Lang` (`LANG`), `EnvVar.Term` (`TERM`), `EnvVar.TZ` (`TZ`), `EnvVar.Home` (`HOME`), `EnvVar.User` (`USER`), `EnvVar.SSHAuthSock` (`SSH_AUTH_SOCK`), `EnvVar.XDGRuntimeDir` (`XDG_RUNTIME_DIR`), `EnvVar.DBusSessionBusAddress` (`DBUS_SESSION_BUS_ADDRESS`), `EnvVar.Display` (`DISPLAY`), `EnvVar.WaylandDisplay` (`WAYLAND_DISPLAY`), `EnvVar.Browser` (`BROWSER`).
 - **Secrets**: `EnvVar.CloudflareAPIToken` (`CLOUDFLARE_API_TOKEN`), `EnvVar.GeminiAPIKey` (`GEMINI_API_KEY`), `EnvVar.AnthropicAPIKey` (`ANTHROPIC_API_KEY`), and `EnvVar.OpenAIAPIKey` (`OPENAI_API_KEY`). The three provider keys enable the hosted inference providers an Inference Operator serves when they are set at its start.
 - **User Endpoints**: `EnvVar.OllamaEndpoint` (`ZTD_OLLAMA_ENDPOINT`), the environment fallback for `--inference-ollama-endpoint`. The flag wins when set; otherwise the built-in default is `http://127.0.0.1:11434`.
-- **Test Harness**: `EnvVar.TestReexec` (`ZTD_TEST_REEXEC`) selects test-binary Gateway-child behavior in process-lifecycle tests. The `EnvVar.E2E*` keys (`ZTD_E2E_RUNTIME_ROOT`, `ZTD_E2E_GATEWAY_HTTP_PORT`, `ZTD_E2E_GATEWAY_HTTPS_PORT`, and the `ZTD_E2E_FLEET_*` keys), set by `ztd test scale` and read by the E2E suite under `test/e2e/`.
+- **Test Harness**: `EnvVar.TestReexec` (`ZTD_TEST_REEXEC`) selects test-binary Gateway-child behavior in process-lifecycle tests. The `EnvVar.E2E*` keys (`ZTD_E2E_RUNTIME_ROOT`, `ZTD_E2E_GATEWAY_HTTPS_PORT`, and the `ZTD_E2E_FLEET_*` keys), set by `ztd test scale` and read by the E2E suite under `test/e2e/`.
 
 Raw `os.Getenv("...")` calls with hardcoded strings or locally declared string constants are prohibited, in production Go code and in the `test/` harness; `TestProductionGoEnvReads_UseRegistryKeys` enforces this. Every `ZTD_TEST_*` key must be registered and accessed through its typed key. `config.LoadEnvFile` (`internal/cli/config/env_file.go`) loads secret and user_endpoint keys from `.env` in the working directory (`constants.EnvFilename`) into the process environment. The root command runs it after its pre-run gates pass, so a refused command does not populate the environment. A variable that is already set wins.
 
@@ -242,8 +242,7 @@ Pub/Sub channels enforce structured naming conventions:
 - **Additional Prefixes**: `receipts`, `audit`, and `renewal` (`ChannelPrefixReceipts`, `ChannelPrefixAudit`, `ChannelPrefixRenewal`); SSE channels `sse:cli` and `sse:web` (`ChannelPrefixSSECLI`, `ChannelPrefixSSEWeb`)
 
 ### 7.2 Network Ports (`ports.json` / `ports.go`)
-- `OperatorHttp` (`8080`): Gateway HTTP port (plaintext): health, PKI bootstrap and discovery, CLI recovery and platform enrollment discovery, and deploy script distribution; all other paths redirect to HTTPS.
-- `OperatorHttps` (`8443`): Gateway HTTPS port (mTLS, for all operator traffic).
+- `OperatorHttps` (`8443`): Gateway HTTPS port (TLS 1.3 and mTLS for all Gateway, Console, bootstrap, and Operator traffic). The Gateway has no plaintext HTTP listener.
 
 `ports.go` also declares Gateway-owned deployment defaults that are not in `ports.json` and are not protocol ports: the public spectator ingest and read listeners (`8081`, `8082`), the evaluation explorer (`5173`), a suggested pprof port (`6060`), and Ollama's loopback API default (`11434`).
 

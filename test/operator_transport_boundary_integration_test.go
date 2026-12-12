@@ -10,10 +10,12 @@
 package tests
 
 // Operator transport boundary contracts. An Operator reaches the Gateway over
-// websockets only: one bootstrap socket delivers its identity once, its
-// identity lives in process memory only, and every later exchange rides the
-// mTLS pub/sub socket, which the Operator redials with that in-memory identity
-// whenever the network drops it. A stopped Operator has no identity and must
+// websockets plus one mTLS HTTPS call: one bootstrap socket delivers its
+// identity once, its identity lives in process memory only, and every later
+// exchange rides the mTLS pub/sub socket, which the Operator redials with that
+// in-memory identity whenever the network drops it. The one HTTP request is
+// session validation (POST /api/v1/operators/validate), authenticated with
+// the issued certificate. A stopped Operator has no identity and must
 // enroll again. Each test drives a real Gateway, the real enrollment service,
 // and a real Operator runtime through an OperatorWireWitness that records the
 // wire and models network loss.
@@ -29,6 +31,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -112,19 +115,27 @@ func pubsubRedial(serial string) func(fixtures.WireExchange) bool {
 	}
 }
 
-// httpRequestsAfter returns the HTTP requests recorded at or after mark.
-func httpRequestsAfter(exchanges []fixtures.WireExchange, mark int) []fixtures.WireExchange {
+// unsanctionedHTTPAfter returns the HTTP requests recorded at or after mark,
+// except session validation authenticated with one of the Operator's issued
+// certificates (serials).
+func unsanctionedHTTPAfter(exchanges []fixtures.WireExchange, mark int, serials ...string) []fixtures.WireExchange {
 	var requests []fixtures.WireExchange
 	for i := mark; i < len(exchanges); i++ {
-		if !exchanges[i].Upgrade {
-			requests = append(requests, exchanges[i])
+		e := exchanges[i]
+		if e.Upgrade {
+			continue
 		}
+		if e.Method == http.MethodPost && e.Path == constants.APIPaths.OperatorsValidate && e.Listener == fixtures.WireListenerTLS && slices.Contains(serials, e.ClientCertSerial) {
+			continue
+		}
+		requests = append(requests, e)
 	}
 	return requests
 }
 
-// T1: an Operator enrolling and starting against a real Gateway makes zero
-// HTTP requests. Its only exchanges are websocket handshakes.
+// T1: an Operator enrolling and starting against a real Gateway makes no HTTP
+// request other than mTLS session validation with its issued certificate.
+// Enrollment rides websocket handshakes.
 func TestOperatorTransportBoundary_EnrollAndStartMakeNoHTTPRequests(t *testing.T) {
 	rig := newBoundaryRig(t, fixtures.OwnerApprovesEach)
 	ctx, cancel := context.WithTimeout(t.Context(), boundaryTimeout)
@@ -134,7 +145,7 @@ func TestOperatorTransportBoundary_EnrollAndStartMakeNoHTTPRequests(t *testing.T
 	leaf, err := op.Leaf()
 	require.NoError(t, err)
 
-	assert.Empty(t, rig.witness.HTTPRequests(), "the Operator made HTTP requests; it may only open websockets")
+	assert.Empty(t, unsanctionedHTTPAfter(rig.witness.Exchanges(), 0, leaf.SerialNumber.String()), "the Operator made HTTP requests beyond mTLS session validation")
 	_, err = rig.witness.AwaitExchangeAfter(ctx, 0, pubsubRedial(leaf.SerialNumber.String()))
 	assert.NoError(t, err, "the Operator never opened its mTLS pub/sub socket with its issued certificate")
 }
@@ -150,10 +161,14 @@ func TestOperatorTransportBoundary_IdentityNeverTouchesDisk(t *testing.T) {
 	leaf, err := op.Leaf()
 	require.NoError(t, err)
 
-	// The identity and its L2 signer trust live in memory only. The one file
-	// under pki/ is the Actuator public-key export (INV-OP-ACT-06), which the
-	// conformance oracle pins to verify receipts; it carries no identity.
-	actuatorExport := filepath.Join(constants.RuntimeDirname, constants.PkiDirname, constants.ActuatorPubJSONFilename)
+	// The identity and its L2 signer trust live in memory only. The files under
+	// pki/ are the Actuator and Auditor public-key exports (INV-OP-ACT-06,
+	// INV-OP-ACT-07), which verifiers pin to check receipts and evidence; they
+	// carry no identity.
+	publicKeyExports := []string{
+		filepath.Join(constants.RuntimeDirname, constants.PkiDirname, constants.ActuatorPubJSONFilename),
+		filepath.Join(constants.RuntimeDirname, constants.PkiDirname, constants.AuditorPubJSONFilename),
+	}
 	pemMarker := []byte("-----BEGIN ")
 	var violations []string
 	err = filepath.WalkDir(host.WorkingDir, func(path string, d fs.DirEntry, walkErr error) error {
@@ -167,7 +182,7 @@ func TestOperatorTransportBoundary_IdentityNeverTouchesDisk(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if rel != actuatorExport && strings.Contains("/"+filepath.ToSlash(rel), "/"+constants.PkiDirname+"/") {
+		if !slices.Contains(publicKeyExports, rel) && strings.Contains("/"+filepath.ToSlash(rel), "/"+constants.PkiDirname+"/") {
 			violations = append(violations, rel+": file under pki/")
 		}
 		data, err := os.ReadFile(path)
@@ -248,7 +263,7 @@ func TestOperatorTransportBoundary_PubSubRedialsWithInMemoryIdentity(t *testing.
 	})
 
 	assert.Equal(t, constants.OperatorStatusActive, rig.operatorStatus(t, ctx, workload.OperatorID))
-	assert.Empty(t, httpRequestsAfter(rig.witness.Exchanges(), started), "reconnecting must not make HTTP requests")
+	assert.Empty(t, unsanctionedHTTPAfter(rig.witness.Exchanges(), started, serial), "reconnecting must not make HTTP requests beyond mTLS session validation")
 	assert.Len(t, rig.owner.EnrollmentRequests(), 1, "reconnecting must not re-enroll")
 }
 
@@ -301,7 +316,7 @@ func TestOperatorTransportBoundary_RenewalOverPubSub(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, constants.OperatorStatusActive, rig.operatorStatus(t, ctx, renewedWorkload.OperatorID))
-	assert.Empty(t, httpRequestsAfter(rig.witness.Exchanges(), started), "renewal must not make HTTP requests")
+	assert.Empty(t, unsanctionedHTTPAfter(rig.witness.Exchanges(), started, issued.SerialNumber.String(), renewed.SerialNumber.String()), "renewal must not make HTTP requests beyond mTLS session validation")
 	assert.Len(t, rig.owner.EnrollmentRequests(), 1, "renewal must not re-enroll")
 }
 

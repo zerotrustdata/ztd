@@ -176,18 +176,6 @@ func (w *OperatorWireWitness) Exchanges() []WireExchange {
 	return w.exchanges.snapshot()
 }
 
-// HTTPRequests returns every recorded exchange that is not a websocket
-// handshake.
-func (w *OperatorWireWitness) HTTPRequests() []WireExchange {
-	var requests []WireExchange
-	for _, exchange := range w.exchanges.snapshot() {
-		if !exchange.Upgrade {
-			requests = append(requests, exchange)
-		}
-	}
-	return requests
-}
-
 // Mark returns a position in the exchange record; AwaitExchangeAfter only
 // considers exchanges recorded at or after it.
 func (w *OperatorWireWitness) Mark() int {

@@ -939,7 +939,7 @@ func (c *AppPlatformEnrollmentClient) resolveHTTPClient(pending *appPendingState
 	if bundleBytes, err := ReadTrustBundle(c.fileSvc, c.cfg); err == nil && len(bundleBytes) > 0 {
 		return BuildTrustedClient(c.fileSvc, c.cfg, httpclient.DefaultTimeout)
 	}
-	return nil, fmt.Errorf("app enrollment: %w: pass --link-key <key> (minted on the Gateway via 'ztd operator link-key' or the Console) or --ca-cert <bundle.pem>", constants.ErrDeviceLinkKeyRequired)
+	return nil, fmt.Errorf("app enrollment: %w: pass --link-key <key> (minted on the Gateway via 'ztd operator link-key' or the Console), or run from a directory holding the Gateway trust bundle", constants.ErrDeviceLinkKeyRequired)
 }
 
 func (c *AppPlatformEnrollmentClient) doHTTPRequest(ctx context.Context, req *http.Request) (*http.Response, error) {

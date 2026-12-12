@@ -43,7 +43,7 @@ The reference Gateway and Operator compile into the same static `ztd` binary. `.
 | ID | Rule |
 | :--- | :--- |
 | INV-BUILD-OP-01 | `make build` compiles the host platform into `bin/ztd-<os>-<arch>` and copies the binary to `./ztd`. Cross-platform builds use `make build-target GOOS=<os> GOARCH=<arch>`, `make build-linux`, `make build-darwin`, `make build-windows`, or `make build-all`. Standard `make build` refreshes and embeds the Console and Evaluation Explorer SPA assets (while `make build-go` builds from the committed embeds without Node), and binaries carry provenance stamps (version, build ID, build time, source revision, source tree hash, platform). |
-| INV-BUILD-OP-02 | The `operator start` command accepts connection parameters (`--endpoint`, `--trust-bundle`) and capability flags (`--capabilities`). Unknown flags are rejected before startup. |
+| INV-BUILD-OP-02 | The `operator start` command accepts connection parameters (`--endpoint`, `--port`, `--link-key`, `--trust-bundle`) and capability flags (`--capabilities`). Unknown flags are rejected before startup. |
 | INV-BUILD-OP-03 | Multiple Operators on the same host MUST use distinct working directories to prevent fingerprint collisions. They share a Gateway endpoint and expose no inbound ports. The Gateway differentiates instances by SHA-256 composite fingerprint. |
 | INV-BUILD-OP-04 | The `.ztd/` runtime state tree is created by `CreateRuntimeTree` (`internal/services/fs/bootstrap.go`) and contains `pki/` (with its `root/`, `authorities/`, `issued/`, `trust/`, `revocation/`, `binaries/`, and `client/` subdirectories), `data/` (with `data/ledger/` and `data/ledger/files/`), `vault/`, `secrets/`, `logs/`, `pids/`, `bin/`, `public-feed/`, and `public-mirror/`. It never stores the Operator's enrollment identity on disk; credentials live only in process memory. Auto-initialization occurs on first `operator start`. |
 | INV-BUILD-OP-05 | L1 Doctrine re-execution, L2/L3 posture verification, replay and expiry checks, transaction hash equality, and state-root binding MUST be performed in L4 Warden before L5 Actuator execution. L5 Actuator signs the event receipts. |
@@ -103,12 +103,21 @@ The Operator requires a reachable Gateway for enrollment, pub/sub, and receipt p
 
 #### Start and Enroll the Operator
 
-On the target host, set `GATEWAY_HOST` to the Gateway's host name or address, then start the Operator with the Gateway discovery endpoint:
+On the Gateway host, mint a one-time Device Link Key. It pins the Operator's TLS 1.3 handshake to the Gateway Root CA and expires after 2 minutes by default (`--ttl`, 1s to 5m):
+
+```bash
+./ztd operator link-key
+```
+
+On the target host, set `GATEWAY_HOST` to the Gateway's host name or address and `LINK_KEY` to the minted `ztd_dlk_...` value, then start the Operator on the Gateway HTTPS endpoint:
 
 ```bash
 GATEWAY_HOST=gateway.example.com
-./ztd operator start --endpoint "$GATEWAY_HOST"
+LINK_KEY=ztd_dlk_...
+./ztd operator start --endpoint "$GATEWAY_HOST" --link-key "$LINK_KEY"
 ```
+
+A new enrollment request consumes the key, and the Gateway rejects a consumed key; mint a fresh one to retry. Resuming the same pending request does not consume a second key.
 
 Every start runs the owner-approved platform enrollment protocol over one bootstrap websocket to the Gateway. The Operator creates keys and certificate requests in memory, holds the socket, proves possession of both keys, and receives its certificate, trust bundle, session, posture, runtime limits, and L2 signer trust. The enrollment identity is held in process memory only and is never written to disk; `operator deploy` records only non-secret deployment progress (launch ID, phase, request ID, key fingerprints, and session ID). The L2 signer trust comes from the Gateway's bound consensus and reaches an Operator at enrollment or certificate renewal, so restart running Operators after `./ztd consensus enroll` to pick up a new binding.
 
@@ -125,7 +134,8 @@ Run `./ztd operator start --help` for the complete flag set. The options below g
 
 | Option | Behavior |
 | :--- | :--- |
-| `-e, --endpoint <host[:port]>` | Gateway host for bootstrap websocket and pub/sub. A port names the Gateway HTTP discovery port and must match `--gateway-http-port` when both are set; the pub/sub port comes from `--gateway-https-port`. URL schemes are rejected. Default: `localhost`. |
+| `-e, --endpoint <host[:port]>` | Gateway host for the `wss://` bootstrap websocket and pub/sub, both on the Gateway HTTPS port. A port names that HTTPS port and must match `--gateway-https-port` when both are set. URL schemes are rejected. Default: `localhost`. |
+| `--link-key <key>` | One-time Device Link Key minted by the owner with `ztd operator link-key` or the Console. Required for enrollment; it pins the Gateway Root CA during the TLS 1.3 handshake and admits the enrollment request. |
 | `--trust-bundle <path>` | Explicit CA trust bundle, read-only. It overrides the bundle delivered at enrollment and pins Gateway identity. |
 | `--working-dir <path>` | Sets command execution directory and `.ztd/` runtime root. Defaults to current directory. Start refuses a directory that holds a Gateway runtime or places the runtime tree inside `--model-storage-root` or `--inference-llamacpp-model-root`. |
 | `--capabilities <list>` | Enables comma-separated set of `data`, `inference`, `provenance`, `observer`. Default: `data`. |

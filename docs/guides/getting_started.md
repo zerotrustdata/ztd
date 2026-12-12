@@ -259,14 +259,14 @@ make build-target GOOS=windows GOARCH=amd64
 
 ztd is built and distributed natively; container execution is not maintained or supported as a distribution image.
 
-Or download the binary from a running Gateway's bootstrap endpoint. The endpoint serves only binaries listed in `bin/ztd-binaries.json`, which `make build-all` writes on the Gateway host; it returns 404 after a plain `make build`:
+Or download the binary from a running Gateway's unauthenticated `/.well-known/ztd/bin/` route on its HTTPS listener. The route serves only binaries listed in `bin/ztd-binaries.json`, which `make build-all` writes on the Gateway host; it returns 404 after a plain `make build`. On the Gateway host, trust the Gateway CA bundle written at startup:
 
 ```bash
-curl -fSLO http://localhost:8080/.well-known/ztd/bin/ztd-linux-amd64
+curl --cacert .ztd/pki/trust/ztdg-ca-bundle.pem -fSLO https://localhost:8443/.well-known/ztd/bin/ztd-linux-amd64
 chmod +x ztd-linux-amd64
 ```
 
-The bootstrap endpoint does not verify signatures. For production use, verify a release binary from the release set as described below.
+The download route does not verify signatures. For production use, verify a release binary from the release set as described below.
 
 ### Verify a release binary
 
@@ -353,8 +353,8 @@ Capabilities are fixed when the Gateway starts. Run `make down` before `make gw`
 Gateway  online (PID 29424)
 
 Operators
-  OPERATOR ID        TYPE      STATUS  HOST   HTTP PORT  CAPABILITIES                        DIRECTORY
-  embedded-operator  embedded  active  local  8080       data,inference,provenance,observer  /home/you/ztd
+  OPERATOR ID        TYPE      STATUS  HOST   CAPABILITIES                        DIRECTORY
+  embedded-operator  embedded  active  local  data,inference,provenance,observer  /home/you/ztd
 
 Operator flags
   OPERATOR ID        CAPABILITY  FLAG                             VALUE
@@ -375,7 +375,7 @@ Console  https://localhost:8443/console/
 
 ### Local or LAN-reachable Gateway
 
-The Gateway HTTP (8080) and HTTPS (8443) listeners bind `127.0.0.1` by default, so only processes on the Gateway host can reach it. Operators on other hosts cannot reach the Gateway until it listens on a reachable interface.
+The Gateway HTTPS listener (8443) binds `127.0.0.1` by default, so only processes on the Gateway host can reach it. Operators on other hosts cannot reach the Gateway until it listens on a reachable interface.
 
 | Target | Listens on | Use when |
 | :--- | :--- | :--- |
@@ -384,7 +384,7 @@ The Gateway HTTP (8080) and HTTPS (8443) listeners bind `127.0.0.1` by default, 
 | `make up-public` | `0.0.0.0` | Operators on other hosts enroll against this Gateway |
 | `make gw-public` | `0.0.0.0` | Embedded Operator plus Operators on other hosts |
 
-The `-public` targets pass `--listen-host 0.0.0.0` to `./ztd gw start` and otherwise behave exactly like `make up` and `make gw`, including `GW_ARGS`, `GW_CAPABILITIES`, and `MODEL_STORAGE_ROOT`. Remote Operators also need ports 8080 and 8443 open through any host firewall. Capabilities and listen host are fixed when the Gateway starts; run `make down` before switching between local and public.
+The `-public` targets pass `--listen-host 0.0.0.0` to `./ztd gw start` and otherwise behave exactly like `make up` and `make gw`, including `GW_ARGS`, `GW_CAPABILITIES`, and `MODEL_STORAGE_ROOT`. Remote Operators also need port 8443 open through any host firewall and a Device Link Key (`./ztd operator link-key`) for first enrollment. Capabilities and listen host are fixed when the Gateway starts; run `make down` before switching between local and public.
 
 ### Gateway configuration
 
@@ -405,7 +405,7 @@ For example, to require human authorization:
 
 Under `consensus` and `notary`, L2 also needs a bound consensus before the Gateway is ready. See [Governance Postures](#governance-postures) for the binding and vote rules.
 
-The default plain-HTTP port is `8080` and the default HTTPS port is `8443`; both defaults are defined in [`internal/constants/ports.go`](../../internal/constants/ports.go).
+The Gateway has a single HTTPS listener, default port `8443` (`--https-port`), defined in [`internal/constants/ports.go`](../../internal/constants/ports.go); there is no plain-HTTP listener.
 
 ### Monitor the Gateway
 

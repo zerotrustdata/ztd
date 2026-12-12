@@ -293,7 +293,7 @@ Startup order in `StartOperator`:
 
 `ztd operator start` executes a zero-disk credential enrollment:
 1. Generates an Operator ML-DSA-65 key pair, its certificate signing request (CSR), and a requester token in process memory. Enrollment issues no CLI certificate or CLISession: an enrolled Operator holds no owner identity.
-2. Connects to the Gateway bootstrap WebSocket at `/ws/operator/bootstrap`: `ws://` on the HTTP port (default 8080), or `wss://` when the endpoint uses `https://` (default HTTPS port 8443). `--trust-bundle` supplies the CA that a `wss://` bootstrap verifies against.
+2. Connects to the Gateway bootstrap WebSocket at `wss://<host>:<https-port>/ws/operator/bootstrap` (default HTTPS port 8443). The TLS 1.3 handshake pins the Gateway Root CA from the required `--link-key` Device Link Key; `--trust-bundle` optionally supplies the CA to verify against. A missing key fails with `ErrDeviceLinkKeyRequired`, a reused key with `ErrDeviceLinkKeyConsumed`, and a key minted by another Gateway with `ErrDeviceLinkKeyCAMismatch`.
 3. Sends a `request` frame with the Operator CSR, Actuator and Auditor public keys, token hash, system fingerprint, and runtime configuration.
 4. On the Gateway's `created` frame, sends a `complete` frame carrying the Operator key's signature over the completion transcript (request ID, token hash, instance ID, Operator and Auditor key fingerprints) as proof of possession.
 5. Awaits owner approval. Upon approval, the Gateway sends a `decision` frame, issues the Operator X.509 certificate, and replies with a `bundle` frame containing the certificate, SPIFFE identity, CA roots, and L2 consensus signer public keys.

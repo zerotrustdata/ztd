@@ -56,8 +56,7 @@ A2A skill invocations enter the platform through two interchangeable HTTPS inter
 2. **Unified MCP Router**: `POST /mcp` with method `"a2a/call"`
 
 ### 2.1 Transport & Authentication
-- **HTTPS Port (`8443`)**: The only listener that serves A2A routes. The HTTPS listener requires client certificates (`RequireAndVerifyClientCert`). Route policy marks the A2A prefix `RouteAuthNone` when JWKS is enabled, so JWT middleware authenticates those calls instead (`internal/services/gateway/gateway_auth.go`).
-- **HTTP Port (`8080`)**: Does not register `/api/v1/a2a/call` or `/mcp`. Its catch-all handler redirects other paths to the HTTPS listener with `301`.
+- **HTTPS Port (`8443`)**: The Gateway's only API listener. The TLS handshake verifies a client certificate when one is presented (`VerifyClientCertIfGiven`); route policy then requires mTLS for the A2A prefix. When JWKS is enabled, route policy marks the A2A prefix `RouteAuthNone` so JWT middleware authenticates those calls instead (`internal/services/gateway/gateway_auth.go`).
 
 ### 2.2 Wire Request Schema
 Requests use standard JSON-RPC 2.0 framing:
@@ -305,5 +304,4 @@ A2A integration parameters are configured through Gateway CLI flags (confirm wit
 - **`--a2a-downstream-url <url>`**: Target HTTP endpoint of the downstream A2A executor (default: none). Setting it mounts A2A ingress. Leaving it unset mounts no A2A route.
 - **`--public-base-url <url>`**: Canonical public base URL utilized to generate human passkey approval links in `GovernedSuspension` (e.g., `https://ztd.local:8443`).
 - **`--posture <mode>`**: Gateway governance posture (`doctrine`, `consensus`, `ratify`, `notary`; default `doctrine`).
-- **`--http-port <port>`**: Plain HTTP port for bootstrap and enrollment routes (effective default: `8080`). It does not serve A2A or MCP routes.
 - **`--https-port <port>`**: HTTPS port for mTLS production ingress (effective default: `8443`).

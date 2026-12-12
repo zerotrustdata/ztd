@@ -68,7 +68,7 @@ func TestDecodeGatewayError_PreservesGatewayErrorIdentity(t *testing.T) {
 
 func TestDecodeGatewayError_StatusOnlyIdentity(t *testing.T) {
 	require.ErrorIs(t, DecodeGatewayError(http.StatusNotFound, nil), constants.ErrNotFound)
-	assert.NotErrorIs(t, DecodeGatewayError(http.StatusServiceUnavailable, []byte(`{"error":"status 404"}`)), constants.ErrNotFound)
-	assert.NotErrorIs(t, DecodeGatewayError(http.StatusConflict, []byte("not json")), constants.ErrDeviceLinkKeyConsumed)
+	require.NotErrorIs(t, DecodeGatewayError(http.StatusServiceUnavailable, []byte(`{"error":"status 404"}`)), constants.ErrNotFound)
+	require.NotErrorIs(t, DecodeGatewayError(http.StatusConflict, []byte("not json")), constants.ErrDeviceLinkKeyConsumed)
 	assert.NotErrorIs(t, DecodeGatewayError(http.StatusConflict, nil), constants.ErrDeviceLinkKeyConsumed)
 }

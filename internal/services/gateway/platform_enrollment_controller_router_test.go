@@ -11,12 +11,8 @@
 // These tests prove the auth mode and transport availability of every
 // platform enrollment route, satisfying the Phase 3 exit criterion:
 //
-//   - request, status, and complete are reachable on both the HTTPS router
-//     (buildPublicRouter) and the plain HTTP discovery router
-//     (buildHTTPRouter) without authentication (RouteAuthNone).
-//   - pending and decision are reachable on the HTTPS router but NOT
-//     registered on the plain HTTP router (denial of approval over plain
-//     HTTP).
+//   - request, status, and complete are reachable on the HTTPS router
+//     (buildPublicRouter) without authentication (RouteAuthNone).
 //   - pending and decision require authentication (denial by missing
 //     identity).
 //   - pending and decision deny non-owner identities (active second user).
@@ -55,9 +51,8 @@ import (
 )
 
 // platformEnrollmentRouterEnv bundles the services needed by the
-// router-level integration tests. The HTTPS and plain HTTP routers are
-// pre-built from the full HTTPHandler so every test exercises the real
-// middleware chain.
+// router-level integration tests. The HTTPS router is pre-built from the
+// full HTTPHandler so every test exercises the real middleware chain.
 type platformEnrollmentRouterEnv struct {
 	svc         *GatewayModeService
 	testEnv     *platformEnrollmentTestEnv

@@ -202,9 +202,9 @@ type CommandServiceConfig struct {
 	FileService fs.RuntimeFileService
 	// OperatorDeployLocalTargets stages named deploy hosts on this machine;
 	// only test fixtures set it.
-	OperatorDeployLocalTargets   operatordeploy.LocalTargets
-	OperatorDeployRemoteFactory  operatordeploy.RemoteDeployClientFactory
-	OperatorDeployLinkKeyIssuer  OperatorDeployLinkKeyIssuer
+	OperatorDeployLocalTargets  operatordeploy.LocalTargets
+	OperatorDeployRemoteFactory operatordeploy.RemoteDeployClientFactory
+	OperatorDeployLinkKeyIssuer OperatorDeployLinkKeyIssuer
 
 	// Actuator configuration
 	ActuatorSigningKey *mldsa.PrivateKey

@@ -238,8 +238,7 @@ The network topology strictly isolates management, application, observation, and
 
 | Port | Protocol | Listener | Authentication Policy | Purpose |
 | :--- | :--- | :--- | :--- | :--- |
-| **8080 default** | HTTP | Gateway | Public / Token Bootstrap | Plaintext discovery (`/.well-known/ztd/pki/*`), health, bootstrap WebSocket, and redirects to the resolved HTTPS listener |
-| **8443 default** | HTTPS | Gateway | Route-Gated (`RouteAuthNone`, `RouteAuthMTLS`, `RouteAuthWebSession`, `RouteAuthDual`) | Authenticated API, Console SPA, MCP, A2A, WebSocket pub/sub command channels, and governance routes |
+| **8443 default** | HTTPS | Gateway | Route-Gated (`RouteAuthNone`, `RouteAuthMTLS`, `RouteAuthWebSession`, `RouteAuthDual`) | Public discovery (`/.well-known/ztd/pki/*`, `/.well-known/ztd/bin/`), health, token bootstrap, Operator bootstrap WebSocket, authenticated API, Console SPA, MCP, A2A, WebSocket pub/sub command channels, and governance routes |
 | **8081** | HTTP | Gateway | Loopback Only | Private ingest listener for exporting public spectator mirror feeds |
 | **8082** | HTTP | Public Mirror | Anonymous / Public (loopback by default; `0.0.0.0` with `--public-spectator-allow-container-bind`) | Public spectator mirror serving sanitized feeds, SSE, and content-addressed proofs; bound unless `--public-spectator=false` |
 | **5173 default** | HTTP | Gateway Explorer | Loopback Only (or `0.0.0.0` with `--public-spectator-allow-container-bind`) | Evaluation Explorer SPA and the feed's anonymous read routes when `--eval-explorer` is enabled (default `true`) |

@@ -68,7 +68,7 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 
 | ID | Rule |
 | :--- | :--- |
-| INV-DEPLOY-NET-01 | Cloud VM firewall rules MUST allow inbound ingress on TCP port 8080 (HTTP discovery, health probes, PKI bootstrap), TCP port 8443 (HTTPS API, Console web UI, MCP, and mTLS pub/sub streams), and TCP port 8082 (anonymous public mirror read and Evaluation Explorer SPA when direct ingress is enabled). Port 22 (SSH) MUST be restricted or protected according to organizational security policy. |
+| INV-DEPLOY-NET-01 | Cloud VM firewall rules MUST allow inbound ingress on TCP port 8443 (the single HTTPS listener: discovery, health probes, enrollment bootstrap, API, Console web UI, MCP, and mTLS pub/sub streams), and TCP port 8082 (anonymous public mirror read and Evaluation Explorer SPA when direct ingress is enabled). Port 22 (SSH) MUST be restricted or protected according to organizational security policy. |
 | INV-DEPLOY-NET-02 | When using third-party DNS management (such as Cloudflare DNS), the Gateway record MUST be configured in DNS-only mode (unproxied / grey cloud). Upstream TLS-terminating reverse proxies MUST NOT terminate client connections on port 8443, as this strips the client certificates required for mutual TLS (mTLS) authentication between Governed Operators and the Gateway. |
 | INV-DEPLOY-NET-03 | When deploying with a public IP or custom domain, `ztd gw start` MUST be invoked with `--listen-host 0.0.0.0` and `--cert-mode full` (or an explicit `--public-base-url`) to guarantee that the Gateway's serving certificate includes all routable public IP and DNS Subject Alternative Names (SANs). |
 | INV-DEPLOY-NET-04 | When hosting the public spectator mirror on a cloud VM, the private ingest listener (`127.0.0.1:8081`) MUST remain unconditionally loopback-isolated (`INV-SPEC-ISO-03`), while the public read listener (`:8082`) MAY be exposed directly via direct network ingress (`0.0.0.0:8082` with `--public-spectator-allow-container-bind`) or proxied via an edge tunnel (such as `cloudflared`) to provide CDN caching and DDoS mitigation without compromising the Gateway's direct unproxied mTLS port (`8443`). |
@@ -102,16 +102,16 @@ The recommended production approach defines infrastructure declaratively in `dep
    ```
    This automatically creates:
    - Reserved static external IPv4 address (prevents SAN and DNS drift).
-   - Firewall rules allowing SSH (22), HTTP (8080), HTTPS (8443), and Public Mirror Read (8082).
+   - Firewall rules allowing SSH (22), HTTPS (8443), and Public Mirror Read (8082).
    - Compute Engine Debian 12 instance configured with a startup script (`startup.sh`).
    - Automated systemd service configuration with self-healing keystore SSH agent initialization.
-   - The startup script records the GCP metadata external IP in `/etc/hosts` as `ztd-gateway-public` and passes `--public-base-url https://<ip>:8443`. Compute Engine NAT addresses are not on a local interface, so `cert-mode full` would otherwise omit the public IP from the serving certificate and HTTP redirects would fall back to localhost.
+   - The startup script records the GCP metadata external IP in `/etc/hosts` as `ztd-gateway-public` and passes `--public-base-url https://<ip>:8443`. Compute Engine NAT addresses are not on a local interface, so `cert-mode full` would otherwise omit the public IP from the serving certificate and approval links would fall back to localhost.
 
 3. **Deploy the Gateway Binary**:
    ```bash
    make deploy
    ```
-   The `deploy` target in `deploy/cloud_gateway/Makefile` builds the binary from source (`make -C ../.. build`), transfers `bin/ztd-linux-amd64` to `/usr/local/bin/ztd`, restarts `ztd-gateway`, and sends an HTTP probe to port `8080` (the Makefile probes `/healthz`, which redirects to HTTPS; the Gateway health route is `/api/v1/health`).
+   The `deploy` target in `deploy/cloud_gateway/Makefile` builds the binary from source (`make -C ../.. build`), transfers `bin/ztd-linux-amd64` to `/usr/local/bin/ztd`, restarts `ztd-gateway`, and probes `https://<ip>:8443/api/v1/health` without verifying the certificate (a liveness check only; clients pin the Gateway Root CA when they connect).
 
 ### Manual Cloud VM Provisioning (GCP CLI Example)
 
@@ -136,16 +136,16 @@ gcloud compute instances create "${INSTANCE_NAME}" \
 
 ### Firewall and Ingress Port Configuration
 
-The Gateway exposes HTTP port `8080` and HTTPS port `8443`, plus public mirror read port `8082` when direct public spectator ingress is enabled. Configure network firewall rules to permit inbound traffic:
+The Gateway exposes one HTTPS port, `8443`, plus public mirror read port `8082` when direct public spectator ingress is enabled. There is no plain HTTP listener. Configure network firewall rules to permit inbound traffic:
 
 ```bash
 gcloud compute firewall-rules create allow-ztd-gateway \
     --project="${PROJECT_ID}" \
     --network=default \
-    --allow=tcp:22,tcp:8080,tcp:8443,tcp:8082,icmp \
+    --allow=tcp:22,tcp:8443,tcp:8082,icmp \
     --source-ranges=0.0.0.0/0 \
     --target-tags=ztd-gateway \
-    --description="Allow SSH, ztd Gateway discovery/mTLS (8080, 8443), and Public Mirror Read (8082)"
+    --description="Allow SSH, ztd Gateway HTTPS/mTLS (8443), and Public Mirror Read (8082)"
 ```
 
 ### Headless Linux Keystore and Master Key Initialization
@@ -218,7 +218,6 @@ ExecStart=/usr/local/bin/ztd gw start \
     --follow \
     --accept-unrecoverable \
     --listen-host 0.0.0.0 \
-    --http-port 8080 \
     --https-port 8443 \
     --public-base-url https://<GATEWAY_DOMAIN_OR_PUBLIC_IP>:8443 \
     --cert-mode full \
@@ -253,11 +252,8 @@ sudo journalctl -u ztd-gateway -f
 Verify service responsiveness:
 
 ```bash
-# HTTP bootstrap health probe
-curl -fsS http://<GATEWAY_DOMAIN_OR_PUBLIC_IP>:8080/api/v1/health
-
-# HTTPS health probe
-curl -kfsS https://<GATEWAY_DOMAIN_OR_PUBLIC_IP>:8443/api/v1/health
+# HTTPS health probe, pinned to the Gateway Root CA (on the VM)
+curl -fsS --cacert /root/.ztd/pki/trust/ztdg-ca-bundle.pem https://<GATEWAY_DOMAIN_OR_PUBLIC_IP>:8443/api/v1/health
 ```
 
 ### Public Mirror and Spectator Ingress

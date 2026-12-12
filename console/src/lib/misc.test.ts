@@ -24,16 +24,25 @@ describe('credentialPathId', () => {
 });
 
 describe('deployCommands', () => {
-  it('targets the plain-HTTP bootstrap port from the HTTPS console', () => {
-    const c = deployCommands({ protocol: 'https:', hostname: 'gw.local', port: '8443', host: 'gw.local:8443' });
-    expect(c.quickLinux).toBe('curl -fsSL http://gw.local:8080/ztd-deploy.sh | bash');
-    expect(c.binary({ label: 'L', filename: 'ztd-linux-amd64', os: 'linux' })).toBe(
-      'curl -fsSL http://gw.local:8080/.well-known/ztd/bin/ztd-linux-amd64 -o ztd && chmod +x ztd && ./ztd operator start -e gw.local',
+  const linux = { label: 'L', filename: 'ztd-linux-amd64', os: 'linux' } as const;
+  const windows = { label: 'W', filename: 'ztd-windows-amd64.exe', os: 'windows' } as const;
+
+  it('downloads from the HTTPS console origin', () => {
+    const c = deployCommands({ hostname: 'gw.local', port: '8443', origin: 'https://gw.local:8443' });
+    expect(c.downloadURL(linux)).toBe('https://gw.local:8443/.well-known/ztd/bin/ztd-linux-amd64');
+    expect(c.binary(linux)).toBe(
+      'curl -fsSL https://gw.local:8443/.well-known/ztd/bin/ztd-linux-amd64 -o ztd && chmod +x ztd && ./ztd operator start -e gw.local',
     );
   });
 
   it('passes a non-default HTTPS port to the Operator', () => {
-    const c = deployCommands({ protocol: 'https:', hostname: 'gw', port: '9443', host: 'gw:9443' });
-    expect(c.binary({ label: 'W', filename: 'ztd-windows-amd64.exe', os: 'windows' })).toContain('operator start -e gw -p 9443');
+    const c = deployCommands({ hostname: 'gw', port: '9443', origin: 'https://gw:9443' });
+    expect(c.binary(windows)).toContain('operator start -e gw -p 9443');
+  });
+
+  it('pins the Gateway with a minted Device Link Key', () => {
+    const c = deployCommands({ hostname: 'gw', port: '', origin: 'https://gw' }, 'ztd_dlk_abc');
+    expect(c.binary(linux)).toMatch(/\.\/ztd operator start -e gw --link-key ztd_dlk_abc$/);
+    expect(c.binary(windows)).toMatch(/\.\\ztd\.exe operator start -e gw --link-key ztd_dlk_abc$/);
   });
 });
