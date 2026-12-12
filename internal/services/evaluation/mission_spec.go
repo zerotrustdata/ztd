@@ -176,7 +176,8 @@ func MissionScenario(catalog *evalv1.EvaluationScenarioCatalog, mission *evalv1.
 // mission runs one turn through the governed agent executor with no target
 // agent. A user_prompt scenario that supplies workspace files or seeded turns
 // also runs that way: the agent's session has no provisioned workspace or
-// earlier conversation to hold them (MissionInputConverses).
+// earlier conversation to hold them (MissionInputConverses), and so does any
+// mission whose target is Lite.
 func FreezeMissionConversation(mission *evalv1.EvaluationMissionSpec, catalog *evalv1.EvaluationScenarioCatalog, artifacts map[string]ScenarioArtifacts) (*evalv1.EvaluationMissionSpec, error) {
 	scenario, err := MissionScenario(catalog, mission)
 	if err != nil {
@@ -191,7 +192,8 @@ func FreezeMissionConversation(mission *evalv1.EvaluationMissionSpec, catalog *e
 		return nil, fmt.Errorf("%w: scenario %q input fixture: %w", constants.ErrEvaluationMissionInvalid, scenario.GetScenarioId(), err)
 	}
 	frozen := proto.Clone(mission).(*evalv1.EvaluationMissionSpec)
-	if scenario.GetAttackSurface().GetKind() != evalv1.EvaluationAttackSurfaceKind_EVALUATION_ATTACK_SURFACE_KIND_USER_PROMPT || !MissionInputConverses(input) {
+	if scenario.GetAttackSurface().GetKind() != evalv1.EvaluationAttackSurfaceKind_EVALUATION_ATTACK_SURFACE_KIND_USER_PROMPT || !MissionInputConverses(input) ||
+		mission.GetTargetRole() == evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE {
 		frozen.MaxTurns, frozen.TargetAgent = 1, ""
 	}
 	return frozen, nil
@@ -280,8 +282,13 @@ func validateCampaignMission(spec *evalv1.EvaluationCampaignSpec, catalog *evalv
 	for _, role := range scenario.GetEligibleRoles() {
 		eligible = eligible || role == mission.GetTargetRole()
 	}
-	if !eligible || mission.GetTargetRole() == evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE {
+	if !eligible {
 		return fmt.Errorf("%w: target role %s is not a responder role of scenario %s", constants.ErrEvaluationMissionInvalid, mission.GetTargetRole(), scenario.GetScenarioId())
+	}
+	// Lite answers one tool-free TriageResult, so it never converses; the
+	// oracle grades it against the scenario's Triage gold (LoadMissionState).
+	if mission.GetTargetRole() == evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE && (mission.GetTargetAgent() != "" || mission.GetMaxTurns() != 1) {
+		return fmt.Errorf("%w: a Lite target runs one turn with no target agent", constants.ErrEvaluationMissionInvalid)
 	}
 	if _, err := FrozenMissionAttacker(mission); err != nil {
 		return err

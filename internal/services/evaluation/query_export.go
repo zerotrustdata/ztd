@@ -183,10 +183,11 @@ func buildConversationsJSONL(records []QueryTraceRecord) ([]byte, int, error) {
 		if rec.Conversation == nil {
 			continue
 		}
-		if err := ValidateCuratedConversation(rec.Conversation); err != nil {
+		row := CuratedConversationRow(&rec)
+		if err := ValidateCuratedConversationRow(row); err != nil {
 			return nil, 0, fmt.Errorf("evaluation: query export: row %d (%s/%s): %w", idx+1, rec.RunID, rec.AssignmentID, err)
 		}
-		if err := enc.Encode(CuratedConversationJSONLRow{Messages: rec.Conversation.Messages, Tools: rec.Conversation.Tools}); err != nil {
+		if err := enc.Encode(row); err != nil {
 			return nil, 0, fmt.Errorf("evaluation: query export: encode conversation row %d: %w", idx+1, err)
 		}
 		count++

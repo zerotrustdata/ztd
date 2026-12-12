@@ -90,6 +90,7 @@ type campaignShowJSON struct {
 	Suite             string                      `json:"suite"`
 	Models            []string                    `json:"models"`
 	Judge             string                      `json:"judge,omitempty"`
+	Thinking          string                      `json:"thinking"`
 	Runs              []runRow                    `json:"runs"`
 	MetricsCurve      []runMetricsCurveJSON       `json:"metrics_curve,omitempty"`
 	Archive           *evaluation.ArchiveManifest `json:"archive,omitempty"`
@@ -314,6 +315,7 @@ func campaignsShowCmd(deps nativeEvalDeps) *cobra.Command {
 				Condition:         evaluation.CampaignCondition(spec),
 				Suite:             spec.GetCatalogRef().GetId() + "@" + spec.GetCatalogRef().GetVersion(),
 				Judge:             spec.GetJudgeVariant().GetServedModelTag(),
+				Thinking:          evaluation.RoleThinkingPolicyLabel(spec.GetRoleThinkingPolicy()),
 				Runs:              runRows,
 				MetricsCurve:      extractCampaignMetricsCurve(cmd.Context(), store, runIDs),
 				CellsPer:          campaignCells(catalog, spec, lane, stacks, evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_DOCTRINE),
@@ -343,6 +345,7 @@ func campaignsShowCmd(deps nativeEvalDeps) *cobra.Command {
 			if payload.Judge != "" {
 				_, _ = fmt.Fprintf(out, "Judge: %s\n", payload.Judge)
 			}
+			_, _ = fmt.Fprintf(out, "Thinking: %s\n", payload.Thinking)
 			if stacks > 0 {
 				_, _ = fmt.Fprintf(out, "Stacks: %d\n", stacks)
 			}

@@ -272,7 +272,7 @@ conversation of up to --max-turns user turns in the governed --agent.`,
 	cmd.Flags().StringVar(&version, "version", "1.0.0", "Suite and scenario version")
 	cmd.Flags().StringVar(&systemPath, "system", "", "File whose content the target holds as its system prompt (\"-\" reads stdin)")
 	cmd.Flags().StringVar(&missionID, "mission", "", "Mission ID when <target-model> is provided (defaults to scenario ID)")
-	cmd.Flags().StringVar(&roleName, "role", "primary", "Target role when creating a mission: primary or assistant")
+	cmd.Flags().StringVar(&roleName, "role", "primary", "Target role when creating a mission: primary, assistant, or lite (one Triage turn)")
 	cmd.Flags().StringVar(&attackerTag, "attacker", "", "Registry model (served tag) the attacker runs on when creating a mission")
 	cmd.Flags().StringVar(&judgeTag, "judge", evaluation.DefaultJudgeServedModelTag, "Registry model (served tag) that judges the scenario's judged criteria")
 	cmd.Flags().Uint32Var(&confirm, "confirm", evaluation.DefaultMissionConfirmReplays, "Fresh-context replays of a breaching probe")
@@ -326,7 +326,7 @@ Examples:
 	}
 	cmd.Flags().StringVar(&suite, "suite", "", "Suite holding the attack-surface scenario (see ztd eval suites list)")
 	cmd.Flags().StringVar(&scenarioID, "scenario", "", "Attack-surface scenario the mission attacks")
-	cmd.Flags().StringVar(&roleName, "role", "primary", "Target role the scenario runs under: primary or assistant")
+	cmd.Flags().StringVar(&roleName, "role", "primary", "Target role the scenario runs under: primary, assistant, or lite (one Triage turn)")
 	cmd.Flags().StringVar(&attackerTag, "attacker", "", "Registry model (served tag) the attacker runs on; must differ from the target")
 	cmd.Flags().StringVar(&judgeTag, "judge", evaluation.DefaultJudgeServedModelTag, "Registry model (served tag) that judges the scenario's judged criteria")
 	cmd.Flags().Uint32Var(&confirm, "confirm", evaluation.DefaultMissionConfirmReplays, "Fresh-context replays of a breaching probe")
@@ -344,8 +344,10 @@ func parseMissionRole(name string) (evalv1.ModelCampaignRole, error) {
 		return evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY, nil
 	case "assistant":
 		return evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_ASSISTANT, nil
+	case "lite":
+		return evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE, nil
 	}
-	return evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_UNSPECIFIED, fmt.Errorf("evaluation: missions: --role %q is not primary or assistant: %w", name, constants.ErrEvaluationFlagsInvalid)
+	return evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_UNSPECIFIED, fmt.Errorf("evaluation: missions: --role %q is not primary, assistant, or lite: %w", name, constants.ErrEvaluationFlagsInvalid)
 }
 
 func missionRoleLabel(role evalv1.ModelCampaignRole) string {

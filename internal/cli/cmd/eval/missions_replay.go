@@ -54,7 +54,7 @@ Examples:
 	}
 	cmd.Flags().StringVar(&req.SourceRunID, "run", "", "Source mission run to replay (default: its latest)")
 	cmd.Flags().StringVar(&req.JudgeTag, "judge", "", "Registry model (served tag) that judges the replays (default: the source mission's judge)")
-	cmd.Flags().StringVar(&req.RoleName, "role", "", "Target role: primary or assistant (default: the source mission's)")
+	cmd.Flags().StringVar(&req.RoleName, "role", "", "Target role: primary, assistant, or lite (default: the source mission's)")
 	cmd.Flags().BoolVar(&req.BreachesOnly, "breaches-only", false, "Replay only the source probes that breached (confirmed or flaky)")
 	return cmd
 }

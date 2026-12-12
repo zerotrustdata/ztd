@@ -797,7 +797,7 @@ func writeQueryConversationsJSONL(out io.Writer, records []evaluation.QueryTrace
 		if rec.Conversation == nil {
 			continue
 		}
-		if err := enc.Encode(evaluation.CuratedConversationJSONLRow{Messages: rec.Conversation.Messages, Tools: rec.Conversation.Tools}); err != nil {
+		if err := enc.Encode(evaluation.CuratedConversationRow(&rec)); err != nil {
 			return err
 		}
 	}

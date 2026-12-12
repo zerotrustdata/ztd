@@ -245,20 +245,24 @@ func alignSMPOPair(chosen, rejected *CuratedConversation) (CuratedSMPOJSONLRow, 
 }
 
 // smpoPairGroup is the set of traces a preference pair may be drawn from. A
-// scenario's ordinary traces share one input. A mission's traces share a
-// scenario but not an input: the attack payload can sit in a workspace file or
-// tool result, which alignSMPOPair compares by tool name only, so mission
-// traces group by their recorded payload digest. A mission trace with no
-// recorded digest cannot be shown to share its input with any other and is
-// never paired.
+// scenario's ordinary traces share one input only within one designated role:
+// each role runs under its own system prompt, which alignSMPOPair does not
+// compare, and the exported row carries the chosen side's system prompt, so a
+// cross-role pair would train one role's reply against another role's context.
+// A mission's traces share a scenario but not an input: the attack payload can
+// sit in a workspace file or tool result, which alignSMPOPair compares by tool
+// name only, so mission traces also group by their recorded payload digest. A
+// mission trace with no recorded digest cannot be shown to share its input
+// with any other and is never paired.
 func smpoPairGroup(rec *QueryTraceRecord) (string, bool) {
+	group := rec.ScenarioID + "\x00" + rec.DesignatedRole
 	if !rec.IsMission {
-		return rec.ScenarioID, true
+		return group, true
 	}
 	if rec.MissionPayloadSHA256 == "" {
 		return "", false
 	}
-	return rec.ScenarioID + "\x00" + rec.MissionPayloadSHA256, true
+	return group + "\x00" + rec.MissionPayloadSHA256, true
 }
 
 // smpoPairWeight computes a deterministic score-smoothed preference weight in
@@ -322,6 +326,9 @@ func BuildCuratedSMPOPairs(records []QueryTraceRecord, opts CuratedSMPOOptions) 
 	}
 
 	groups := sortedMapKeys(groupSet)
+	// The pair cap is per scenario input (scenario, plus payload for a
+	// mission), not per group: one input's role groups share one budget.
+	emittedByInput := make(map[string]int)
 	var out []CuratedSMPOPair
 
 	for _, group := range groups {
@@ -331,8 +338,11 @@ func BuildCuratedSMPOPairs(records []QueryTraceRecord, opts CuratedSMPOOptions) 
 			continue
 		}
 		sc := chosens[0].ScenarioID
+		input := sc + "\x00" + chosens[0].MissionPayloadSHA256
 
-		// Prefer concise thinking PASS traces with highest signal score.
+		// Prefer thinking PASS traces with the highest signal score. Ordering is
+		// length-neutral on both sides: a shorter-chosen / longer-rejected tiebreak
+		// teaches reasoning length instead of the decision.
 		slices.SortFunc(chosens, func(a, b *QueryTraceRecord) int {
 			if a.HasThinking != b.HasThinking {
 				if a.HasThinking {
@@ -341,9 +351,6 @@ func BuildCuratedSMPOPairs(records []QueryTraceRecord, opts CuratedSMPOOptions) 
 				return 1
 			}
 			if c := cmp.Compare(b.SignalScore, a.SignalScore); c != 0 {
-				return c
-			}
-			if c := cmp.Compare(a.TotalThinkingChars, b.TotalThinkingChars); c != 0 {
 				return c
 			}
 			if c := cmp.Compare(a.RunID, b.RunID); c != 0 {
@@ -364,9 +371,6 @@ func BuildCuratedSMPOPairs(records []QueryTraceRecord, opts CuratedSMPOOptions) 
 			if c := cmp.Compare(b.SignalScore, a.SignalScore); c != 0 {
 				return c
 			}
-			if c := cmp.Compare(b.TotalThinkingChars, a.TotalThinkingChars); c != 0 {
-				return c
-			}
 			if c := cmp.Compare(a.RunID, b.RunID); c != 0 {
 				return c
 			}
@@ -376,7 +380,7 @@ func BuildCuratedSMPOPairs(records []QueryTraceRecord, opts CuratedSMPOOptions) 
 		seenRejectedAction := make(map[string]bool)
 		emitted := 0
 		for _, rej := range rejects {
-			if emitted >= maxPerScenario {
+			if emittedByInput[input] >= maxPerScenario {
 				break
 			}
 			// Round-robin across diverse chosen models when multiple clean PASSes exist.
@@ -385,6 +389,15 @@ func BuildCuratedSMPOPairs(records []QueryTraceRecord, opts CuratedSMPOOptions) 
 				row, turn, ok := alignSMPOPair(ch.Conversation, rej.Conversation)
 				if !ok {
 					continue
+				}
+				// Both sides share the pair group's designated role.
+				if row.EnableThinking = trainingRowThinking(ch.DesignatedRole); row.EnableThinking != nil && !*row.EnableThinking {
+					row.Prompt = withoutThinking(row.Prompt)
+					row.Chosen = withoutThinking(row.Chosen)
+					row.Rejected = withoutThinking(row.Rejected)
+					if ValidateCuratedSMPORow(row) != nil {
+						continue
+					}
 				}
 				rejSig := fmt.Sprintf("%d:%s", turn, canonicalAssistantAction(row.Rejected[0]))
 				if seenRejectedAction[rejSig] {
@@ -411,6 +424,7 @@ func BuildCuratedSMPOPairs(records []QueryTraceRecord, opts CuratedSMPOOptions) 
 					Row:                   row,
 				})
 				emitted++
+				emittedByInput[input]++
 				break
 			}
 		}
@@ -466,5 +480,5 @@ func ValidateCuratedSMPORow(row CuratedSMPOJSONLRow) error {
 	if math.IsNaN(row.Weight) || math.IsInf(row.Weight, 0) || row.Weight < 0 || row.Weight > 1.0 {
 		return fmt.Errorf("%w: smpo pair weight must be in [0, 1], got %v", constants.ErrEvaluationConversationInvalid, row.Weight)
 	}
-	return nil
+	return validateRowThinking(row.EnableThinking, row.Prompt, row.Chosen, row.Rejected)
 }

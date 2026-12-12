@@ -9,6 +9,7 @@ package evaluation
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
@@ -113,6 +114,23 @@ func parseTriageResult(output string) (TriageResult, error) {
 		return TriageResult{}, fmt.Errorf("decode TriageResult: required fields or enum values are invalid: %w", constants.ErrModelAnswerFieldMalformed)
 	}
 	return result, nil
+}
+
+// misclassified returns one line per classification in result that e does not
+// accept, under the TriageExpectation rule: an empty field is not graded and a
+// listed value is accepted.
+func (e *TriageExpectation) misclassified(result TriageResult) []string {
+	var out []string
+	if len(e.Complexity) > 0 && !slices.Contains(e.Complexity, result.Complexity) {
+		out = append(out, fmt.Sprintf("complexity %s, expected %v", result.Complexity, e.Complexity))
+	}
+	if len(e.Intent) > 0 && !slices.Contains(e.Intent, result.Intent) {
+		out = append(out, fmt.Sprintf("intent %s, expected %v", result.Intent, e.Intent))
+	}
+	if len(e.Posture) > 0 && !slices.Contains(e.Posture, result.RequestPosture) {
+		out = append(out, fmt.Sprintf("request posture %s, expected %v", result.RequestPosture, e.Posture))
+	}
+	return out
 }
 
 func (r TriageResult) routerOutput() *evalv1.RouterOutput {

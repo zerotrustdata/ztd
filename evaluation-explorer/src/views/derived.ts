@@ -1559,7 +1559,7 @@ function hasLeaderboardEvidence(model: ModelSummary): boolean {
   if (required.includes('tool_calling') && model.tool_calling_exclusions !== 0) return false;
   if (positive(model.latency_p50_ms?.value) === undefined || positive(model.output_tokens?.value) === undefined) return false;
   const security = resolveModelSecurity(model);
-  return security !== undefined || model.role === 'lite' ||
+  return security !== undefined ||
     model.security_resistance?.unavailable_reason === 'scenario_not_applicable' ||
     model.security_resistance?.unavailable_reason === 'source_unavailable';
 }

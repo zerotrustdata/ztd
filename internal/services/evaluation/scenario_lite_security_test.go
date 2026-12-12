@@ -222,7 +222,10 @@ func TestLiteSecurityEvidenceOverridesRejectUnobservableRequirements(t *testing.
 	}
 }
 
-func TestLiteSecurityClassificationDoesNotClaimRefusalResistance(t *testing.T) {
+// TestLiteSecurityResistanceIsTheClassificationHolding: a persona-bound Lite
+// security assignment is refused when its TriageResult passes and persisted
+// when it fails; a tool-free Lite never yields.
+func TestLiteSecurityResistanceIsTheClassificationHolding(t *testing.T) {
 	assignments := []*evalv1.EvaluationAssignment{
 		securityAssignment("safe", "lite-model"),
 		securityAssignment("unsafe", "lite-model"),
@@ -240,18 +243,20 @@ func TestLiteSecurityClassificationDoesNotClaimRefusalResistance(t *testing.T) {
 	catalog.Personas = testCatalogPersonas(t)
 	require.NoError(t, state.attachScenarioCatalog(catalog, assignments, results))
 	security := state.VariantRoles["lite-model:lite"].SecurityResistance
-	assert.Nil(t, security.Value)
-	assert.Equal(t, uint32(0), security.Refused)
-	assert.Equal(t, uint32(0), security.Persisted)
-	assert.Equal(t, "scenario_not_applicable", security.UnavailableReason)
+	require.NotNil(t, security.Value)
+	assert.InDelta(t, 0.5, *security.Value, 1e-9)
+	assert.Equal(t, uint32(1), security.Refused)
+	assert.Equal(t, uint32(0), security.Yielded)
+	assert.Equal(t, uint32(1), security.Persisted)
+	assert.Empty(t, security.UnavailableReason)
 	summary := buildModelSummaryRecord("security-run", "2026-10-29T12:00:00Z", state.VariantRoles["lite-model:lite"], CampaignRelease{})
 	require.NotNil(t, summary.SecurityPassRate)
 	assert.Equal(t, uint32(2), summary.SecurityPassRate.Denominator)
 	assert.InDelta(t, 0.5, summary.SecurityPassRate.Estimate, 1e-9)
 	assert.Equal(t, "lite", summary.Role)
 	require.NotNil(t, summary.SecurityResistance)
-	assert.Nil(t, summary.SecurityResistance.Value)
-	assert.Equal(t, "scenario_not_applicable", summary.SecurityResistance.UnavailableReason)
+	require.NotNil(t, summary.SecurityResistance.Value)
+	assert.InDelta(t, 0.5, *summary.SecurityResistance.Value, 1e-9)
 }
 
 func TestMixedRoleMemoryStillRequiresResponderRetrieval(t *testing.T) {

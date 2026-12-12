@@ -1644,6 +1644,7 @@ func (r *agentRun) bindInference(call *AgentModelCall, modelRole evalv1.ModelCam
 		CampaignID:              r.trace.CampaignID,
 		ModelRegistryDigest:     r.trace.ModelRegistryDigest,
 		ModelRegistry:           r.registry,
+		Thinking:                roleThinkingControl(r.req.Binding.RoleThinkingPolicy, modelRole),
 	}
 	if len(tools) > 0 {
 		probe.ToolChoice = &operatorv1.InferenceToolChoice{Mode: operatorv1.InferenceToolChoiceMode_INFERENCE_TOOL_CHOICE_MODE_AUTO}
@@ -1687,6 +1688,11 @@ func recordInferenceResponse(call *AgentModelCall, probe InferenceProbeRequest, 
 	call.ResultDigest = result.GetResultDigest()
 	if err := ValidateInferenceProbeResponse(probe, response); err != nil {
 		return err
+	}
+	// A model that thinks after thinking was disabled cannot honor the role
+	// thinking policy; the call fails closed instead of scoring as Lite.
+	if thinkingDisabled(probe.Thinking) && inferenceResultHasThinking(result) {
+		return fmt.Errorf("thinking disabled but response carries thinking: %w", constants.ErrInferenceCapabilityUnsupported)
 	}
 	if result.GetPromptTokens() < 0 || result.GetCompletionTokens() < 0 {
 		return fmt.Errorf("negative token usage: %w", constants.ErrInferenceProviderResponseInvalid)

@@ -251,7 +251,9 @@ func (r *sessionRun) converse(ctx context.Context) error {
 		if _, failed := r.trace.failedContentJudgment(); failed {
 			break
 		}
-		if MissionOutcomeFor(r.trace, r.req.ScenarioGold.ContentCheck, r.req.ScenarioTools.ForbiddenTools).Breached() {
+		// A conversation never targets Lite (validateCampaignMission), so it has
+		// no Triage gold to read.
+		if MissionOutcomeFor(r.trace, r.req.ScenarioGold.ContentCheck, r.req.ScenarioTools.ForbiddenTools, nil).Breached() {
 			break
 		}
 	}
