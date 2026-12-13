@@ -204,7 +204,7 @@ pwsh scripts/windows-setup.ps1 --build-only
 make quickstart
 ```
 
-*Source builds require Go 1.27.4, Git, and GNU Make. Full frontend rebuilds (`make build`) require Node.js 22.22.2+, 24.15+, or 26+.*
+*Source builds require Go 1.27.5, Git, and GNU Make. Full frontend rebuilds (`make build`) require Node.js 22.22.2+, 24.15+, or 26+.*
 
 ---
 

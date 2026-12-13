@@ -7411,7 +7411,7 @@
                     "type": "string"
                 },
                 "provider_class": {
-                    "description": "Hosted provider class that served the attempt (gemini, anthropic, openai).",
+                    "description": "Hosted provider class that served the attempt (constants.HostedInferenceProviders).",
                     "type": "string"
                 },
                 "provider_model_version": {
