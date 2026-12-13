@@ -9,6 +9,7 @@ owners:
   - docs/guides/getting_started.md
   - Makefile
 related:
+  - docs/guides/local_models.md
   - docs/guides/unified_stack.md
   - docs/guides/connect_operator_to_gateway.md
   - docs/architecture/console.md
@@ -31,9 +32,11 @@ ztd is a zero-trust execution platform for agentic infrastructure. Its two core 
 
 Both roles run from the static `ztd` binary, selected by the `gw` or `operator` subcommand. The Gateway serves the browser console.
 
+**Local models first.** The primary way to run ztd with models is fully local: llama.cpp (recommended) or Ollama serving open-weights models whose files you hold, with every inference, receipt, and weight digest on your hosts. Follow the [Local Models Guide](local_models.md) after the quick start below. Hosted providers (Gemini, Anthropic, OpenAI, and others) are optional, separate, and untrusted: prompts and context leave your hosts, and ztd cannot attest which weights served a reply. See [Hosted providers are a separate trust boundary](local_models.md#hosted-providers-are-a-separate-trust-boundary).
+
 ## Quick Start
 
-ztd runs natively on the machine as a host binary. On macOS, read the installer, then run it. It never calls sudo.
+ztd runs natively on the machine as a host binary. Nothing is installed: the start script downloads one binary into a folder and runs it from there. On macOS, read the script, then run it. It never calls sudo.
 
 ```bash
 curl -fsSL https://zerotrustdata.io/start.sh -o /tmp/ztd-start.sh
@@ -48,16 +51,18 @@ On Windows, in PowerShell:
 irm https://zerotrustdata.io/start.ps1 | iex
 ```
 
-`start.sh` installs the release binary into `~/ztd` on Linux, and into `~/Library/Application Support/ztd` on macOS, after the SHA-256 checksum matches, then runs the same four steps as [`make quickstart`](#what-make-quickstart-does) from that directory. When `cosign` is on `PATH` it also verifies the Sigstore bundle for that release tag. `ZTD_REQUIRE_SIGSTORE=1` refuses a checksum-only install. `start.ps1` does the same with `ztd.ps1`, installing `ztd.exe` into `~\ztd`; run the follow-up commands as `.\ztd.exe`. Neither uses sudo or Administrator, every step reuses existing state, and it shows the remedy when a step fails. Run the follow-up commands below from the install directory. Both read these environment variables:
+`start.sh` downloads the release binary into `~/ztd` on Linux, and into `~/Library/Application Support/ztd` on macOS, after the SHA-256 checksum matches, then runs the same four steps as [`make quickstart`](#what-make-quickstart-does) from that directory. When `cosign` is on `PATH` it also verifies the Sigstore bundle for that release tag. `ZTD_REQUIRE_SIGSTORE=1` refuses a checksum-only download. `start.ps1` does the same with `ztd.ps1`, downloading `ztd.exe` into `~\ztd`; run the follow-up commands as `.\ztd.exe`. Neither uses sudo or Administrator, every step reuses existing state, and it shows the remedy when a step fails. Run the follow-up commands below from that directory. Both read these environment variables:
 
 | Variable | Effect |
 | :--- | :--- |
-| `ZTD_DIR` | Install and runtime directory. Default `~/Library/Application Support/ztd` on macOS and `~/ztd` on Linux. When unset, `start.sh` refuses a directory that already has files and is not an existing ztd install. Finder metadata (`.DS_Store`) does not count. Runtime state lives in `$ZTD_DIR/.ztd/`. In PowerShell, set variables with `$env:ZTD_DIR='...'` before the command. |
-| `ZTD_VERSION` | Install this `X.Y.Z` release instead of the latest. |
+| `ZTD_DIR` | Binary and runtime directory. Default `~/Library/Application Support/ztd` on macOS and `~/ztd` on Linux. When unset, `start.sh` refuses a directory that already has files and is not an existing ztd directory. Finder metadata (`.DS_Store`) does not count. Runtime state lives in `$ZTD_DIR/.ztd/`. In PowerShell, set variables with `$env:ZTD_DIR='...'` before the command. |
+| `ZTD_VERSION` | Download this `X.Y.Z` release instead of the latest. |
 | `ZTD_OVERWRITE=1` | Replace an existing `$ZTD_DIR/ztd` (upgrade). A running Gateway keeps its version until `./ztd gw restart`. |
-| `ZTD_REQUIRE_SIGSTORE=1` | Refuse the install unless `cosign` verifies the Sigstore bundle. On macOS, `brew install cosign`. |
+| `ZTD_REQUIRE_SIGSTORE=1` | Refuse the download unless `cosign` verifies the Sigstore bundle. On macOS, `brew install cosign`. |
 
-To install only the binary into the current directory, use `curl -fsSL https://zerotrustdata.io/ztd.sh | sh` (or `irm https://zerotrustdata.io/ztd.ps1 | iex` in Windows PowerShell). Binaries, checksums, Sigstore bundles, and release notes for every version are at [zerotrustdata.io/releases](https://zerotrustdata.io/releases/).
+To download only the binary into the current directory, use `curl -fsSL https://zerotrustdata.io/ztd.sh | sh` (or `irm https://zerotrustdata.io/ztd.ps1 | iex` in Windows PowerShell). Set `ZTD_DOWNLOAD_DIR` to write it somewhere else.
+
+Nothing in this flow is installed. The scripts touch no package manager, service, `PATH` entry, registry key, or system directory, and every runtime file lives in `.ztd/` beside the binary. To remove ztd, run `./ztd gw stop` and delete the folder. Two items can live outside it. The Gateway's vault master key is the `ztd-platform` item in the macOS Keychain or the Linux Secret Service, when one is used; on Windows and with the Linux ssh-agent seal it stays in `.ztd/`. A Gateway CA you accepted with `./ztd login web` stays in your trust store. Binaries, checksums, Sigstore bundles, and release notes for every version are at [zerotrustdata.io/releases](https://zerotrustdata.io/releases/).
 
 To build from source instead, clone the repository, run the platform setup with `--build-only`, then `make quickstart`:
 
@@ -85,7 +90,7 @@ pwsh scripts/windows-setup.ps1 --build-only
 make quickstart
 ```
 
-Windows needs PowerShell 7, Git for Windows (its bash runs every Makefile recipe), GNU Make (`winget install ezwinports.make` or `choco install make`), and Go 1.27.4. Run `make` targets from PowerShell; WSL is not required. The setup script stops if a `GOROOT` environment variable points at a different Go install than the active toolchain, because builds would then use the wrong standard library.
+Windows needs PowerShell 7, Git for Windows (its bash runs every Makefile recipe), GNU Make (`winget install ezwinports.make` or `choco install make`), and Go 1.27.5. Run `make` targets from PowerShell; WSL is not required. The setup script stops if a `GOROOT` environment variable points at a different Go install than the active toolchain, because builds would then use the wrong standard library.
 
 ### What setup does
 
@@ -106,8 +111,8 @@ Every step reuses existing state, so `make quickstart` is idempotent and safe to
 | Use the browser console | `./ztd login web`, then open `https://localhost:8443/console/` |
 | Inspect the evidence for what ran | `./ztd gw data audit list --operator-session-id <id>` |
 | Govern an AI agent | `./ztd mcp agent run claude` |
-| Run a first model evaluation (needs a Gateway with `inference` and a served light model) | `./ztd eval models freeze`, then `./ztd eval quickstart` ([Quick Start](../architecture/evals.md#quick-start-one-cell-evaluation)) |
-| Stop the platform (state in `.ztd/` is kept) | `make down` (`./ztd gw stop` from the install directory) |
+| Run local models and a first model evaluation | [Local Models Guide](local_models.md) (llama.cpp or Ollama, then `./ztd eval quickstart`) |
+| Stop the platform (state in `.ztd/` is kept) | `make down` (`./ztd gw stop` from the ztd directory) |
 
 The headless identity drives the CLI and the TUI. The browser console uses passkey authentication, which `./ztd login web` registers; it also installs the Gateway root CA in the OS trust store.
 
@@ -115,7 +120,7 @@ The headless identity drives the CLI and the TUI. The browser console uses passk
 
 **First start, save the recovery key.** The first `./ztd gw start`, and the first `./ztd operator start` for a runtime that does not already share this login's master key, prints a recovery key once. Type it back to confirm you wrote it down. ztd does not write it to disk, does not log it, and will not show it again. If that key and the OS key store are both lost, that gateway or operator cannot be restored. A start without a terminal refuses to create the key unless you pass `--accept-unrecoverable`, which keeps the only copy in the OS key store. Put a saved key back with `./ztd gw recover` or `./ztd operator recover`. See [Recovery key](../architecture/encryption.md#recovery-key).
 
-**macOS first run, what to expect:** (1) The first Gateway start (and the first run after upgrading or rebuilding `ztd`) shows a Keychain prompt for the `ztd-platform` item. That dialog wants your **Mac login password**, not a ztd account. The item is the vault master key and it stays in the login keychain. Choose **Always Allow**. It needs a GUI session, so run the first start from a GUI terminal rather than SSH. `start.sh` and `make quickstart` print this before the Gateway start, so the dialog is not a silent hang. (2) `./ztd login web` prints the Gateway CA fingerprint and asks before it installs that CA into your **login keychain** as an HTTPS trust root, for your account only. It is not trusted for code signing. Other accounts on the Mac are unchanged, and this step does not use sudo. macOS may show its own confirmation. The CA private key stays in the local vault. Decline the prompt, or pass `--no-system-trust`, to skip it. A CA left in the System keychain by an older install is listed on its own; removing that one uses sudo, affects every account, and runs only after you agree. If trust installation fails, the error includes the `security` command output. A failed install (a cancelled confirmation, or an SSH session with no GUI to show it) leaves no copy of the CA in the keychain, so rerunning `./ztd login web` from a GUI terminal retries it. (3) The installer clears Gatekeeper quarantine (`com.apple.quarantine`) only after the checksum matches. A binary you downloaded in a browser yourself is still quarantined until you verify it and run `xattr -d com.apple.quarantine ./ztd` (or right-click → Open).
+**macOS first run, what to expect:** (1) The first Gateway start (and the first run after upgrading or rebuilding `ztd`) shows a Keychain prompt for the `ztd-platform` item. That dialog wants your **Mac login password**, not a ztd account. The item is the vault master key and it stays in the login keychain. Choose **Always Allow**. It needs a GUI session, so run the first start from a GUI terminal rather than SSH. `start.sh` and `make quickstart` print this before the Gateway start, so the dialog is not a silent hang. (2) `./ztd login web` prints the Gateway CA fingerprint and asks before it installs that CA into your **login keychain** as an HTTPS trust root, for your account only. It is not trusted for code signing. Other accounts on the Mac are unchanged, and this step does not use sudo. macOS may show its own confirmation. The CA private key stays in the local vault. Decline the prompt, or pass `--no-system-trust`, to skip it. A CA left in the System keychain by an older install is listed on its own; removing that one uses sudo, affects every account, and runs only after you agree. If trust installation fails, the error includes the `security` command output. A failed install (a cancelled confirmation, or an SSH session with no GUI to show it) leaves no copy of the CA in the keychain, so rerunning `./ztd login web` from a GUI terminal retries it. (3) The start script clears Gatekeeper quarantine (`com.apple.quarantine`) only after the checksum matches. A binary you downloaded in a browser yourself is still quarantined until you verify it and run `xattr -d com.apple.quarantine ./ztd` (or right-click → Open).
 
 **Linux without a desktop keyring:** The Gateway seals its vault key with an ssh-agent key when no Secret Service keyring is available. On a fresh SSH, server, WSL, or container installation, start an ssh-agent with a passphrase-protected Ed25519 or RSA key loaded before running `make quickstart` or `start.sh`: `eval "$(ssh-agent -s)" && ssh-add`. Generate a passphrase-protected key with `ssh-keygen -t ed25519` first only if this is a fresh installation with no key. Run follow-up `./ztd` commands from the same shell, because the same agent key seals the CLI identity. For an existing vault, `gw start` and `gw restart` identify the original sealing key and print exact copy-and-paste recovery commands; in a terminal they can ask to load a matching local key into the current agent for 24 hours, with OpenSSH asking for that key's passphrase. A new key cannot open an existing seal. Keep the runtime and original key. See [Key Recovery](../devs/troubleshooting.md#vault-validation-and-key-recovery) and [Encryption Architecture](../architecture/encryption.md#master-key-and-keyring-providers).
 
@@ -127,7 +132,7 @@ Every `./ztd` command, including the `make` targets, loads `.env` from the worki
 | :--- | :--- |
 | `ZTD_OLLAMA_ENDPOINT` | The Ollama provider is not on this host (default `http://127.0.0.1:11434`). It is the default for `--inference-ollama-endpoint` on `./ztd gw start` and `./ztd operator start` when neither `--inference-llamacpp-endpoint` nor `--inference-llamacpp-managed` selects llama.cpp. |
 | `CLOUDFLARE_API_TOKEN` | You route a tunnel hostname with `./ztd gw tunnel route-dns` ([Cloudflare Tunnel](cloudflare_tunnel.md)). |
-| `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | You serve a hosted inference provider from an Inference Operator (the Operator reads the key when it starts), or you launch the matching agent CLI with `./ztd mcp agent run gemini`, `claude`, or `codex`. |
+| `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `BASETEN_API_KEY`, `NEBIUS_API_KEY`, `OPENROUTER_API_KEY`, `MISTRAL_API_KEY`, `MUSE_API_KEY` | Leave unset for a local-only deployment. Setting one enables that hosted inference class on every Inference Operator that starts with this `.env` (including the embedded Operator), and requests to it leave your hosts with no weight provenance ([Local Models Guide](local_models.md#hosted-providers-are-a-separate-trust-boundary)). The first three are also read by `./ztd mcp agent run gemini`, `claude`, or `codex`, whose model traffic goes to the vendor outside ztd. |
 
 ```bash
 $EDITOR .env
@@ -215,7 +220,7 @@ ztd runs natively on the host: compile the `ztd` binary and run it directly.
 
 | Requirement | Version | Notes |
 | :--- | :--- | :--- |
-| Go | 1.27.4 | Required to build from source |
+| Go | 1.27.5 | Required to build from source |
 | Make | Any recent | Required to run Makefile targets |
 | Git | Any recent | Required to clone the repository |
 | curl | Any recent | Used by the setup scripts to download Go |
@@ -257,14 +262,14 @@ make build-target GOOS=windows GOARCH=amd64
 
 ztd is built and distributed natively; container execution is not maintained or supported as a distribution image.
 
-Or download the binary from a running Gateway's bootstrap endpoint. The endpoint serves only binaries listed in `bin/ztd-binaries.json`, which `make build-all` writes on the Gateway host; it returns 404 after a plain `make build`:
+Or download the binary from a running Gateway's unauthenticated `/.well-known/ztd/bin/` route on its HTTPS listener. The route serves only binaries listed in `bin/ztd-binaries.json`, which `make build-all` writes on the Gateway host; it returns 404 after a plain `make build`. On the Gateway host, trust the Gateway CA bundle written at startup:
 
 ```bash
-curl -fSLO http://localhost:8080/.well-known/ztd/bin/ztd-linux-amd64
+curl --cacert .ztd/pki/trust/ztdg-ca-bundle.pem -fSLO https://localhost:8443/.well-known/ztd/bin/ztd-linux-amd64
 chmod +x ztd-linux-amd64
 ```
 
-The bootstrap endpoint does not verify signatures. For production use, verify a release binary from the release set as described below.
+The download route does not verify signatures. For production use, verify a release binary from the release set as described below.
 
 ### Verify a release binary
 
@@ -328,7 +333,7 @@ make gw GW_CAPABILITIES=data,inference,observer MODEL_STORAGE_ROOT=/srv/ollama/m
 
 The Inference capability uses `ZTD_OLLAMA_ENDPOINT` from `.env` (see [Configure `.env`](#configure-env)); `GW_ARGS='--inference-ollama-endpoint http://<ollama-host>:11434'` overrides it for one run.
 
-To start the Gateway directly with `./ztd gw start` and embedded inference:
+To start the Gateway directly with `./ztd gw start` and embedded local inference (the [Local Models Guide](local_models.md) walks through each path end to end):
 
 - **Ollama** (uses `ZTD_OLLAMA_ENDPOINT` or `http://127.0.0.1:11434` by default; pass `--inference-ollama-endpoint` to override):
   ```bash
@@ -351,8 +356,8 @@ Capabilities are fixed when the Gateway starts. Run `make down` before `make gw`
 Gateway  online (PID 29424)
 
 Operators
-  OPERATOR ID        TYPE      STATUS  HOST   HTTP PORT  CAPABILITIES                        DIRECTORY
-  embedded-operator  embedded  active  local  8080       data,inference,provenance,observer  /home/you/ztd
+  OPERATOR ID        TYPE      STATUS  HOST   CAPABILITIES                        DIRECTORY
+  embedded-operator  embedded  active  local  data,inference,provenance,observer  /home/you/ztd
 
 Operator flags
   OPERATOR ID        CAPABILITY  FLAG                             VALUE
@@ -373,7 +378,7 @@ Console  https://localhost:8443/console/
 
 ### Local or LAN-reachable Gateway
 
-The Gateway HTTP (8080) and HTTPS (8443) listeners bind `127.0.0.1` by default, so only processes on the Gateway host can reach it. Operators on other hosts cannot reach the Gateway until it listens on a reachable interface.
+The Gateway HTTPS listener (8443) binds `127.0.0.1` by default, so only processes on the Gateway host can reach it. Operators on other hosts cannot reach the Gateway until it listens on a reachable interface.
 
 | Target | Listens on | Use when |
 | :--- | :--- | :--- |
@@ -382,7 +387,7 @@ The Gateway HTTP (8080) and HTTPS (8443) listeners bind `127.0.0.1` by default, 
 | `make up-public` | `0.0.0.0` | Operators on other hosts enroll against this Gateway |
 | `make gw-public` | `0.0.0.0` | Embedded Operator plus Operators on other hosts |
 
-The `-public` targets pass `--listen-host 0.0.0.0` to `./ztd gw start` and otherwise behave exactly like `make up` and `make gw`, including `GW_ARGS`, `GW_CAPABILITIES`, and `MODEL_STORAGE_ROOT`. Remote Operators also need ports 8080 and 8443 open through any host firewall. Capabilities and listen host are fixed when the Gateway starts; run `make down` before switching between local and public.
+The `-public` targets pass `--listen-host 0.0.0.0` to `./ztd gw start` and otherwise behave exactly like `make up` and `make gw`, including `GW_ARGS`, `GW_CAPABILITIES`, and `MODEL_STORAGE_ROOT`. Remote Operators also need port 8443 open through any host firewall and a Device Link Key (`./ztd operator link-key`) for first enrollment. Capabilities and listen host are fixed when the Gateway starts; run `make down` before switching between local and public.
 
 ### Gateway configuration
 
@@ -403,7 +408,7 @@ For example, to require human authorization:
 
 Under `consensus` and `notary`, L2 also needs a bound consensus before the Gateway is ready. See [Governance Postures](#governance-postures) for the binding and vote rules.
 
-The default plain-HTTP port is `8080` and the default HTTPS port is `8443`; both defaults are defined in [`internal/constants/ports.go`](../../internal/constants/ports.go).
+The Gateway has a single HTTPS listener, default port `8443` (`--https-port`), defined in [`internal/constants/ports.go`](../../internal/constants/ports.go); there is no plain-HTTP listener.
 
 ### Monitor the Gateway
 
@@ -496,7 +501,7 @@ ztd integrates with AI agent binaries to provide governed MCP tool access.
 ./ztd mcp agent run goose -- --provider ollama --model qwen2.5:0.5b -t "Call run_shell_command: command echo, args [\"hello\"]"
 ```
 
-Ollama listens on `http://127.0.0.1:11434` unless `ZTD_OLLAMA_ENDPOINT` or `--provider` says otherwise. The first launch enrolls the `goose` application. Under `doctrine` and `consensus` the signed-in owner CLI approves that enrollment in-line. Under `ratify` and `notary` the launcher prints a passkey approval URL and waits.
+Ollama listens on `http://127.0.0.1:11434` unless `ZTD_OLLAMA_ENDPOINT` or `--provider` says otherwise. The launcher governs the agent's tool calls, not its model calls: Goose talks to Ollama directly, and `claude`, `codex`, and `gemini` send prompts and context to their vendors outside the ztd boundary ([Coding agents and local models](local_models.md#coding-agents-and-local-models)). The first launch enrolls the `goose` application. Under `doctrine` and `consensus` the signed-in owner CLI approves that enrollment in-line. Under `ratify` and `notary` the launcher prints a passkey approval URL and waits.
 
 `make test-agent-smoke` is the same path as a non-interactive check: it builds `./ztd`, pulls `qwen2.5:0.5b` (override with `ZTD_SMOKE_MODEL`), runs one allowed `echo` and one L1-denied `rm -rf /`, and checks `ztd audit verify` plus `ztd report verify`. See [Automation Scripts](../architecture/scripts.md#smoke-and-onboarding-tests).
 
@@ -532,6 +537,7 @@ Universal checks (transaction hash integrity, nonce reservation, expiry, state-r
 
 ## Next Steps
 
+- [Local Models Guide](local_models.md) — Run ztd with llama.cpp or Ollama and local models only; the hosted provider boundary.
 - [Unified Stack Guide](unified_stack.md) — Operate the host-native single-host stack and evaluation campaigns.
 - [Build Gateway](build_gateway.md) — Gateway build reference, configuration, and custom implementations.
 - [Build Operator](build_operator.md) — Build and deploy custom Operators.

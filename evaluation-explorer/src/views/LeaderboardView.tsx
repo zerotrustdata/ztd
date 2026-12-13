@@ -18,12 +18,15 @@ import { SectionHeading } from '../components/shared';
 import {
   defaultLeaderboardJudge,
   defaultLeaderboardRelease,
+  defaultLeaderboardSuite,
   filterLeaderboardByJudge,
+  filterLeaderboardBySuite,
   LEADERBOARD_JUDGE_ALL,
   LEADERBOARD_ACCURACY_DESCRIPTION,
   LEADERBOARD_SCORE_FORMULA,
   LEADERBOARD_SECURITY_SCORING_DESCRIPTION,
   leaderboardJudgeOptions,
+  leaderboardSuiteOptions,
 } from './derived';
 
 interface LeaderboardFilterPrefs {
@@ -45,13 +48,33 @@ export function LeaderboardView() {
   const releaseModels = useMemo(() => allModels.filter((record) => matchesRelease(record, release)), [allModels, release]);
   const releaseEvaluations = useMemo(() => allEvaluations.filter((record) => matchesRelease(record, release)), [allEvaluations, release]);
 
-  const judgeOptions = useMemo(
-    () => leaderboardJudgeOptions(releaseModels, releaseEvaluations),
+  const suiteOptions = useMemo(
+    () => leaderboardSuiteOptions(releaseModels, releaseEvaluations),
     [releaseModels, releaseEvaluations],
   );
-  const defaultJudge = useMemo(
-    () => defaultLeaderboardJudge(releaseModels, releaseEvaluations),
+  const defaultSuite = useMemo(
+    () => defaultLeaderboardSuite(releaseModels, releaseEvaluations),
     [releaseModels, releaseEvaluations],
+  );
+  const requestedSuite = params.get('suite');
+  const activeSuite = useMemo(() => {
+    if (requestedSuite && suiteOptions.some((option) => option.key === requestedSuite)) {
+      return requestedSuite;
+    }
+    return defaultSuite;
+  }, [requestedSuite, suiteOptions, defaultSuite]);
+  const { models: suiteModels, evaluations: suiteEvaluations } = useMemo(
+    () => filterLeaderboardBySuite(releaseModels, releaseEvaluations, activeSuite),
+    [releaseModels, releaseEvaluations, activeSuite],
+  );
+
+  const judgeOptions = useMemo(
+    () => leaderboardJudgeOptions(suiteModels, suiteEvaluations),
+    [suiteModels, suiteEvaluations],
+  );
+  const defaultJudge = useMemo(
+    () => defaultLeaderboardJudge(suiteModels, suiteEvaluations),
+    [suiteModels, suiteEvaluations],
   );
   const requestedJudge = params.get('judge');
   const selectedJudge = useMemo(() => {
@@ -64,8 +87,8 @@ export function LeaderboardView() {
   }, [requestedJudge, judgeOptions, defaultJudge]);
 
   const { models, evaluations } = useMemo(
-    () => filterLeaderboardByJudge(releaseModels, releaseEvaluations, selectedJudge),
-    [releaseModels, releaseEvaluations, selectedJudge],
+    () => filterLeaderboardByJudge(suiteModels, suiteEvaluations, selectedJudge),
+    [suiteModels, suiteEvaluations, selectedJudge],
   );
 
   const artifactBudgetGiB = Number(filters.maxArtifactGiB);
@@ -142,6 +165,7 @@ export function LeaderboardView() {
         <li>Speed and tokens are best-in-role ÷ model; lower latency and fewer tokens score higher.</li>
         <li>Specifications describe the frozen provider variant. Artifact size is storage, not runtime memory.</li>
         <li>Formations overall compares self-hosted and remote-hosted formations side by side using the size-free score, normalized within each suite. Formations self-hosted ranks only all-local formations with the size factor, using whole-stack accuracy and security and total parameters across unique member variants, and hosted formations never change its scores. Formations remote-hosted ranks formations with a hosted member, normalized among themselves only.</li>
+        <li>Suite fairness: rankings include one evaluation suite at a time so every ranked entry is scored on the same scenario set. Each release series defaults to its most common suite; use the Suite filter to rank runs of another suite.</li>
         <li>Semantic judge fairness: each release series defaults to its most common recorded judge so rankings compare models scored under the same rubric and strictness. Use the Judge filter to compare runs under another judge or view all judges together.</li>
         <li>In Primary, Assistant, and Lite, hosted models (Gemini, Anthropic, OpenAI) are listed unranked because hosted providers do not disclose parameter counts and the size factor cannot be computed; their measurements never change size-adjusted ranked scores. A hosted call&apos;s latency is the Inference Operator&apos;s span from sending the request to the last response byte, so it includes prompt processing and network transfer; a local call&apos;s latency is the provider&apos;s reported generation time.</li>
       </ul>
@@ -160,6 +184,29 @@ export function LeaderboardView() {
 
       <div className="table-toolbar">
         <ReleaseSelector defaultRelease={defaultRelease} seriesOnly />
+        {activeSuite && (
+          <select
+            aria-label="Filter by suite"
+            title="Models are only directly comparable when scored on the same scenario set. Defaults to the most common suite in this release."
+            value={activeSuite}
+            onChange={(event) => {
+              const next = new URLSearchParams(params);
+              const chosen = event.target.value;
+              if (chosen === defaultSuite) {
+                next.delete('suite');
+              } else {
+                next.set('suite', chosen);
+              }
+              setParams(next);
+            }}
+          >
+            {suiteOptions.map((option) => (
+              <option key={option.key} value={option.key}>
+                Suite: {option.label} ({option.runCount} {option.runCount === 1 ? 'run' : 'runs'})
+              </option>
+            ))}
+          </select>
+        )}
         {judgeOptions.length > 0 && (
           <select
             aria-label="Filter by judge"

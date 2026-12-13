@@ -7,10 +7,10 @@
 
 //go:build integration
 
-// These tests exercise DiscoverLiveTrustBundle against real httptest
-// HTTP servers. They use network listeners and therefore belong in
-// Tier 2 (integration), not Tier 1. Pure ValidateTrustBundle tests
-// (no network) live in trust_discovery_test.go.
+// These tests exercise DiscoverLiveTrustBundle against real httptest TLS
+// servers. They use network listeners and therefore belong in Tier 2
+// (integration), not Tier 1. Pure ValidateTrustBundle tests (no network)
+// live in trust_discovery_test.go.
 
 package auth
 
@@ -28,98 +28,75 @@ import (
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
 
+// serveTrustBundle starts a TLS server returning body. Its Client() trusts
+// only that server, standing in for the caller's already-authenticated
+// Gateway client.
+func serveTrustBundle(t *testing.T, body []byte) *httptest.Server {
+	t.Helper()
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set(constants.HeaderContentType, "application/x-pem-file")
+		_, _ = w.Write(body)
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
 func TestDiscoverLiveTrustBundle_FetchesAndValidatesBundle(t *testing.T) {
 	caKey, caCert := generateTestCAWithKey(t, "discovery-root")
 	caPEM := pemEncode("CERTIFICATE", caCert.Raw)
 	leafPEM, _ := testutil.GenerateTestSignedCert(t, "discovery-leaf", caCert, caKey)
 	bundlePEM := []byte(caPEM + leafPEM)
+	server := serveTrustBundle(t, bundlePEM)
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/x-pem-file")
-		_, _ = w.Write(bundlePEM)
-	}))
-	defer server.Close()
+	result, err := DiscoverLiveTrustBundle(t.Context(), server.URL, server.Client(), time.Now)
 
-	result, err := DiscoverLiveTrustBundle(t.Context(), server.URL, time.Now)
 	require.NoError(t, err)
 	assert.Equal(t, bundlePEM, result.BundlePEM)
 	require.Len(t, result.RootAnchors, 1)
+	assert.True(t, result.RootAnchors[0].IsCA)
 	assert.Equal(t, "discovery-root", result.PrimaryRoot.Subject.CommonName)
 	assert.Equal(t, platform.CertFingerprint(caCert), result.Fingerprint)
 }
 
-func TestDiscoverLiveTrustBundle_NetworkFailureReturnsError(t *testing.T) {
-	// Use a closed server to simulate a network failure.
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("ok"))
-	}))
-	server.Close()
+func TestDiscoverLiveTrustBundle_RequiresAuthenticatedClient(t *testing.T) {
+	caKey, caCert := generateTestCAWithKey(t, "untrusted-root")
+	leafPEM, _ := testutil.GenerateTestSignedCert(t, "untrusted-leaf", caCert, caKey)
+	server := serveTrustBundle(t, []byte(pemEncode("CERTIFICATE", caCert.Raw)+leafPEM))
 
-	_, err := DiscoverLiveTrustBundle(t.Context(), server.URL, time.Now)
-	require.Error(t, err)
+	t.Run("nil client", func(t *testing.T) {
+		_, err := DiscoverLiveTrustBundle(t.Context(), server.URL, nil, time.Now)
+		require.ErrorIs(t, err, constants.ErrHTTPRequestCreateFailed)
+	})
+	t.Run("client that does not trust the Gateway", func(t *testing.T) {
+		_, err := DiscoverLiveTrustBundle(t.Context(), server.URL, &http.Client{Timeout: time.Second}, time.Now)
+		require.ErrorIs(t, err, constants.ErrHTTPRequestExecuteFailed)
+	})
 }
 
-func TestDiscoverLiveTrustBundle_InvalidBundleReturnsFetchError(t *testing.T) {
-	// Non-PEM content is rejected by certs.FetchTrustBundle before
-	// ValidateTrustBundle is called, so the error is a fetch/parse
-	// error, not ErrSystemTrustInvalidAnchor.
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("not a certificate bundle"))
-	}))
-	defer server.Close()
+func TestDiscoverLiveTrustBundle_NetworkFailureReturnsError(t *testing.T) {
+	server := serveTrustBundle(t, []byte("ok"))
+	client := server.Client()
+	server.Close()
 
-	_, err := DiscoverLiveTrustBundle(t.Context(), server.URL, time.Now)
+	_, err := DiscoverLiveTrustBundle(t.Context(), server.URL, client, time.Now)
+	require.ErrorIs(t, err, constants.ErrHTTPRequestExecuteFailed)
+}
+
+func TestDiscoverLiveTrustBundle_NonPEMContentReturnsFetchError(t *testing.T) {
+	// certs.FetchTrustBundle rejects non-PEM content before
+	// ValidateTrustBundle runs, so this is not ErrSystemTrustInvalidAnchor.
+	server := serveTrustBundle(t, []byte("not a certificate bundle"))
+
+	_, err := DiscoverLiveTrustBundle(t.Context(), server.URL, server.Client(), time.Now)
 	require.Error(t, err)
+	assert.NotErrorIs(t, err, constants.ErrSystemTrustInvalidAnchor)
 }
 
 func TestDiscoverLiveTrustBundle_RootOnlyNoLeafReturnsErrSystemTrustNoChainToAnchor(t *testing.T) {
-	// A bundle with only a root CA and no non-root cert that chains to
-	// it. VerifyRootUsable fails because there is no non-root cert to
-	// verify.
+	// A root with no non-root certificate chaining to it is not usable.
 	_, caCert := generateTestCAWithKey(t, "lonely-root")
-	caPEM := pemEncode("CERTIFICATE", caCert.Raw)
+	server := serveTrustBundle(t, []byte(pemEncode("CERTIFICATE", caCert.Raw)))
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(caPEM))
-	}))
-	defer server.Close()
-
-	_, err := DiscoverLiveTrustBundle(t.Context(), server.URL, time.Now)
-	require.Error(t, err)
-	assert.ErrorIs(t, err, constants.ErrSystemTrustNoChainToAnchor)
-}
-
-// Ensure DiscoverLiveTrustBundle does not use InsecureSkipVerify by
-// verifying the returned result's root anchors are real x509
-// certificates (not nil placeholders).
-func TestDiscoverLiveTrustBundle_RootAnchorsAreParsedCertificates(t *testing.T) {
-	caKey, caCert := generateTestCAWithKey(t, "parsed-root")
-	caPEM := pemEncode("CERTIFICATE", caCert.Raw)
-	leafPEM, _ := testutil.GenerateTestSignedCert(t, "parsed-leaf", caCert, caKey)
-	bundlePEM := []byte(caPEM + leafPEM)
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write(bundlePEM)
-	}))
-	defer server.Close()
-
-	result, err := DiscoverLiveTrustBundle(t.Context(), server.URL, time.Now)
-	require.NoError(t, err)
-	for _, anchor := range result.RootAnchors {
-		assert.NotNil(t, anchor.Raw, "root anchor must have parsed DER bytes")
-		assert.True(t, anchor.IsCA, "root anchor must be a CA")
-	}
-}
-
-// Ensure the error from DiscoverLiveTrustBundle on a server returning
-// non-PEM content is a fetch/parse error (certs.FetchTrustBundle
-// validates PEM content before ValidateTrustBundle runs).
-func TestDiscoverLiveTrustBundle_NonPEMContentReturnsFetchError(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("plain text, not PEM"))
-	}))
-	defer server.Close()
-
-	_, err := DiscoverLiveTrustBundle(t.Context(), server.URL, time.Now)
-	require.Error(t, err)
+	_, err := DiscoverLiveTrustBundle(t.Context(), server.URL, server.Client(), time.Now)
+	require.ErrorIs(t, err, constants.ErrSystemTrustNoChainToAnchor)
 }

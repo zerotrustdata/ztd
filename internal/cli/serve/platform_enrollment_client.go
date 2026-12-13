@@ -80,8 +80,13 @@ type OperatorBootstrapClientConfig struct {
 	// AuditorPublicKey is the hex ML-DSA-65 public key of this Operator's
 	// Auditor. The Gateway binds it to the Operator at enrollment.
 	AuditorPublicKey string
+	// DeviceLinkKey is the JIT one-time device link key minted by the Gateway.
+	// It pins the Gateway Root CA SHA-256 fingerprint for zero-bundle TLS 1.3
+	// handshake verification and gates request creation on the Gateway.
+	DeviceLinkKey string
 	// TrustBundlePEM, when set, is the owner-supplied CA a wss:// bootstrap
-	// URL must chain to; otherwise the system roots apply.
+	// URL must chain to; when unset and DeviceLinkKey is set, TLS verifies
+	// against the Root CA fingerprint embedded in DeviceLinkKey.
 	TrustBundlePEM []byte
 	// TLSServerName is the name the Gateway certificate is verified against
 	// when TrustBundlePEM is set (config.TLSServerName for the endpoint).
@@ -114,6 +119,15 @@ func NewOperatorBootstrapClient(cfg OperatorBootstrapClientConfig) (*OperatorBoo
 		MinVersion:       tls.VersionTLS13,
 		CurvePreferences: certs.FIPSCurvePreferences(),
 	}
+	var parsedLinkKey certs.DeviceLinkKey
+	hasLinkKey := strings.TrimSpace(cfg.DeviceLinkKey) != ""
+	if hasLinkKey {
+		var err error
+		parsedLinkKey, err = certs.ParseDeviceLinkKey(cfg.DeviceLinkKey)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if len(cfg.TrustBundlePEM) > 0 {
 		pool := x509.NewCertPool()
 		if !pool.AppendCertsFromPEM(cfg.TrustBundlePEM) {
@@ -121,6 +135,8 @@ func NewOperatorBootstrapClient(cfg OperatorBootstrapClientConfig) (*OperatorBoo
 		}
 		tlsCfg.RootCAs = pool
 		tlsCfg.ServerName = cfg.TLSServerName
+	} else if hasLinkKey {
+		tlsCfg = certs.DeviceLinkTLSConfig(parsedLinkKey.RootCAFingerprint, cfg.TLSServerName)
 	}
 	return &OperatorBootstrapClient{cfg: cfg, dialer: httpclient.WebSocketDialerWithTLS(tlsCfg)}, nil
 }
@@ -203,7 +219,8 @@ func (c *OperatorBootstrapClient) newAttempt() (*operatorBootstrapAttempt, error
 	auditorKeyID := pqcrypto.KeyID(auditorKey)
 	return &operatorBootstrapAttempt{
 		request: models.OperatorBootstrapRequest{
-			Token: token,
+			Token:         token,
+			DeviceLinkKey: strings.TrimSpace(c.cfg.DeviceLinkKey),
 			Enrollment: models.PlatformEnrollmentCreateRequest{
 				ComponentKind:     models.PlatformComponentOperator,
 				InstanceID:        c.cfg.InstanceID,
@@ -426,7 +443,6 @@ func operatorRuntimeConfig(cfg *config.Config) (json.RawMessage, error) {
 		CloudProvider: cfg.CloudProvider,
 		LogLevel:      cfg.LogLevel,
 
-		HttpPort:     int32(cfg.HTTPPort),
 		Capabilities: models.OperatorCapabilitiesToProto(cfg.EffectiveOperatorCapabilities()),
 		LocalDir:     cfg.WorkDir,
 		Account:      auth.ResolveCurrentAccount(),
@@ -455,22 +471,22 @@ func operatorRuntimeConfig(cfg *config.Config) (json.RawMessage, error) {
 	return data, nil
 }
 
-// operatorBootstrapDialURL returns where enrollment dials. With an
-// owner-pinned Gateway CA the bootstrap runs over wss:// on the Gateway HTTPS
-// port (the pub/sub listener), so the Gateway is authenticated before the
-// request is announced; otherwise it is the plain HTTP bootstrap URL.
-func operatorBootstrapDialURL(cfg *config.Config, endpoint string, httpPort int, pinned bool) string {
-	if pinned {
-		return strings.TrimRight(cfg.PubSubURL, "/") + constants.APIPaths.AuthOperatorBootstrapWebSocket
+// operatorBootstrapDialURL returns where enrollment dials. Production
+// enrollments dial wss:// on the Gateway HTTPS listener (cfg.PubSubURL);
+// scheme-qualified test server URLs (http:// or https://) map via
+// OperatorBootstrapURL.
+func operatorBootstrapDialURL(cfg *config.Config, endpoint string, httpsPort int) string {
+	if strings.Contains(endpoint, "://") {
+		return OperatorBootstrapURL(endpoint, httpsPort)
 	}
-	return OperatorBootstrapURL(endpoint, httpPort)
+	return strings.TrimRight(cfg.PubSubURL, "/") + constants.APIPaths.AuthOperatorBootstrapWebSocket
 }
 
 // OperatorBootstrapURL returns the Gateway bootstrap websocket URL for an
 // endpoint flag value. An http(s) scheme maps to ws(s); an endpoint port wins,
-// otherwise httpPort (or the Operator HTTP default when zero) is used.
-func OperatorBootstrapURL(endpoint string, httpPort int) string {
-	return operatordeploy.OperatorBootstrapURL(endpoint, httpPort)
+// otherwise httpsPort (or the Operator HTTPS default when zero) is used.
+func OperatorBootstrapURL(endpoint string, httpsPort int) string {
+	return operatordeploy.OperatorBootstrapURL(endpoint, httpsPort)
 }
 
 // buildOperatorCompletionTranscript constructs the canonical

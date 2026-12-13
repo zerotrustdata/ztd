@@ -55,7 +55,7 @@ func TestPlatformEnrollment_Headless(t *testing.T) {
 
 	// Gateway health must succeed in headless mode. The gateway is the only
 	// running service and must be reachable on its HTTP port.
-	health, err := e2eClient.GetHealth(ctx, e2eCfg.gatewayHTTPURL)
+	health, err := e2eClient.GetHealth(ctx)
 	require.NoError(t, err, "gateway health must succeed in headless mode")
 	assert.Equal(t, constants.GatewayModeStatusOK, health.Status,
 		"gateway must report ok status in headless mode")
@@ -64,7 +64,7 @@ func TestPlatformEnrollment_Headless(t *testing.T) {
 	// CA bundle must be available in headless mode. The gateway serves the
 	// trust bundle from the well-known PKI endpoint regardless of workload
 	// state.
-	bundle, err := e2eClient.GetCABundle(ctx, e2eCfg.gatewayHTTPURL)
+	bundle, err := e2eClient.GetCABundle(ctx)
 	require.NoError(t, err, "CA bundle endpoint must succeed in headless mode")
 	require.NotEmpty(t, bundle, "CA bundle must not be empty in headless mode")
 	assert.Contains(t, string(bundle), "BEGIN CERTIFICATE",

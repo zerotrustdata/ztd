@@ -115,7 +115,7 @@ func enrollDelegatedApp(t *testing.T, f *fixtures.GatewayFixture, owner *fixture
 	t.Cleanup(bootstrapClient.CloseIdleConnections)
 	enroller, err := cliauth.NewAppPlatformEnrollmentClient(appName, fileSvc, cfg, logger, cliauth.AppEnrollmentOptions{
 		GenerateSigningKey: true,
-		GatewayHTTPURL:     network.LocalhostHTTPSURL(f.Service.GetHTTPSPort()),
+		GatewayURL:         network.LocalhostHTTPSURL(f.Service.GetHTTPSPort()),
 		HTTPClient:         bootstrapClient,
 		Approver: func(ctx context.Context, target models.PlatformEnrollmentDecisionTarget) error {
 			_, err := f.Service.GetPlatformEnrollmentService().DecideBatch(ctx, owner.UserID, models.PlatformEnrollmentBatchDecisionRequest{

@@ -52,7 +52,6 @@ var startupSettings = []startupSetting{
 		}
 		return c.ListenHost
 	}},
-	{flag: "http-port", value: func(c serve.GatewayConfig) string { return portOrDefault(c.HTTPPort, constants.Ports.OperatorHttp) }},
 	{flag: "https-port", value: func(c serve.GatewayConfig) string { return portOrDefault(c.HTTPSPort, constants.Ports.OperatorHttps) }},
 	{flag: "model-storage-root", value: func(c serve.GatewayConfig) string { return c.ProvenanceOperatorModelStorageRoot }},
 	{flag: "model-storage-format", value: func(c serve.GatewayConfig) string { return c.ProvenanceOperatorModelStorageFormat }},

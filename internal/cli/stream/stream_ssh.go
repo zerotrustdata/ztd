@@ -30,8 +30,8 @@ import (
 // StreamHostOptions defines configuration for streaming the binary to a host.
 type StreamHostOptions struct {
 	BinaryData        []byte
-	GatewayHTTPPort   int
 	GatewayHTTPSPort  int
+	MintLinkKey       func(context.Context) (string, error)
 	SSHConfigPath     string
 	SSHKnownHostsPath string
 	DialTimeout       time.Duration
@@ -332,9 +332,6 @@ func streamToHost(
 	default:
 	}
 
-	if opts.GatewayHTTPPort == 0 {
-		opts.GatewayHTTPPort = constants.Ports.OperatorHttp
-	}
 	if opts.GatewayHTTPSPort == 0 {
 		opts.GatewayHTTPSPort = constants.Ports.OperatorHttps
 	}
@@ -423,11 +420,8 @@ func streamToHost(
 		}
 
 		var remotePath string
-		cleanup := func(httpFwd, httpsFwd *tunnelForwarder) {
+		cleanup := func(httpsFwd *tunnelForwarder) {
 			stopKeepalive()
-			if httpFwd != nil {
-				httpFwd.Close()
-			}
 			if httpsFwd != nil {
 				httpsFwd.Close()
 			}
@@ -439,7 +433,7 @@ func streamToHost(
 		remotePath, err = uploadBinaryViaSFTP(client, opts.BinaryData, remoteName)
 		if err != nil {
 			lastErr = err
-			cleanup(nil, nil)
+			cleanup(nil)
 			if retryCount < constants.SSHMaxRetries && isTransientError(err) {
 				continue
 			}
@@ -447,22 +441,11 @@ func streamToHost(
 			return
 		}
 
-		// Setup tunnels for HTTP and HTTPS Gateway ports
-		httpFwd, err := startTunnelForwarder(ctx, client, opts.GatewayHTTPPort)
-		if err != nil {
-			lastErr = err
-			cleanup(nil, nil)
-			if retryCount < constants.SSHMaxRetries && isTransientError(err) {
-				continue
-			}
-			emit(constants.StreamStatusFailed, fmt.Errorf("ssh: start http tunnel: %w", err))
-			return
-		}
-
+		// Setup tunnel for HTTPS Gateway port
 		httpsFwd, err := startTunnelForwarder(ctx, client, opts.GatewayHTTPSPort)
 		if err != nil {
 			lastErr = err
-			cleanup(httpFwd, nil)
+			cleanup(nil)
 			if retryCount < constants.SSHMaxRetries && isTransientError(err) {
 				continue
 			}
@@ -470,10 +453,20 @@ func streamToHost(
 			return
 		}
 
+		var linkKey string
+		if opts.MintLinkKey != nil {
+			linkKey, err = opts.MintLinkKey(ctx)
+			if err != nil {
+				cleanup(httpsFwd)
+				emit(constants.StreamStatusFailed, fmt.Errorf("ssh: mint device link key: %w", err))
+				return
+			}
+		}
+
 		session, err := client.NewSession()
 		if err != nil {
 			lastErr = err
-			cleanup(httpFwd, httpsFwd)
+			cleanup(httpsFwd)
 			if retryCount < constants.SSHMaxRetries && isTransientError(err) {
 				continue
 			}
@@ -489,7 +482,7 @@ func streamToHost(
 		session.Stderr = stderrBuf
 		session.Stdout = stdoutBuf
 
-		remoteCmd := buildOperatorCommand(remotePath, httpFwd.assignedPort, httpsFwd.assignedPort)
+		remoteCmd := buildOperatorCommand(remotePath, httpsFwd.assignedPort, linkKey)
 
 		var runWg sync.WaitGroup
 		runDone := make(chan struct{})
@@ -509,7 +502,7 @@ func streamToHost(
 		runWg.Wait()
 		_ = session.Close()
 
-		cleanup(httpFwd, httpsFwd)
+		cleanup(httpsFwd)
 
 		if ctx.Err() != nil {
 			emit(constants.StreamStatusCancelled, constants.ErrSSHContextCancelled)

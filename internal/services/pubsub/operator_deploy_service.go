@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"google.golang.org/protobuf/proto"
 
@@ -32,6 +33,10 @@ import (
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
+// OperatorDeployLinkKeyIssuer mints one-time JIT device link keys for an
+// active ACTION_TYPE_OPERATOR_DEPLOY transaction.
+type OperatorDeployLinkKeyIssuer func(ctx context.Context, txID string, count int) ([]string, error)
+
 // OperatorDeployService executes governed OPERATOR_DEPLOY actions at L5.
 // It stages and starts Operators in the background with deterministic
 // deployment IDs, and never approves enrollment.
@@ -42,6 +47,7 @@ type OperatorDeployService struct {
 	files         fs.RuntimeFileService
 	localTargets  operatordeploy.LocalTargets
 	remoteFactory operatordeploy.RemoteDeployClientFactory
+	linkKeyIssuer OperatorDeployLinkKeyIssuer
 	eventsStore   *storage.LocalFirstEventsStore
 	externalIP    func() string
 }
@@ -58,6 +64,7 @@ func NewOperatorDeployService(
 	localTargets operatordeploy.LocalTargets,
 	remoteFactory operatordeploy.RemoteDeployClientFactory,
 	eventsStore *storage.LocalFirstEventsStore,
+	linkKeyIssuer ...OperatorDeployLinkKeyIssuer,
 ) (*OperatorDeployService, error) {
 	if cfg == nil || logger == nil {
 		return nil, fmt.Errorf("operator deploy service: %w", constants.ErrMissingRequiredField)
@@ -71,6 +78,10 @@ func NewOperatorDeployService(
 	if err := requireEventsStore("operator deploy service", eventsStore); err != nil {
 		return nil, err
 	}
+	var issuer OperatorDeployLinkKeyIssuer
+	if len(linkKeyIssuer) > 0 {
+		issuer = linkKeyIssuer[0]
+	}
 	return &OperatorDeployService{
 		config:        cfg,
 		logger:        logger,
@@ -78,6 +89,7 @@ func NewOperatorDeployService(
 		files:         files,
 		localTargets:  localTargets,
 		remoteFactory: remoteFactory,
+		linkKeyIssuer: issuer,
 		eventsStore:   eventsStore,
 		externalIP:    network.GetExternalInterfaceIP,
 	}, nil
@@ -146,13 +158,10 @@ func (s *OperatorDeployService) deployEndpointForHosts(hostnames []string) (stri
 }
 
 // deployStartArgs are the arguments every deployed Operator starts with: the
-// runtime's reported Gateway ports and trust bundle, non-interactive recovery
-// acceptance, and the data capability.
+// runtime's reported Gateway HTTPS port and optional trust bundle,
+// non-interactive recovery acceptance, and the data capability.
 func (s *OperatorDeployService) deployStartArgs() []string {
 	var args []string
-	if port := s.config.ReportedHTTPPort(); port > 0 {
-		args = append(args, fmt.Sprintf("--gateway-http-port=%d", port))
-	}
 	if port := s.config.ReportedHTTPSPort(); port > 0 {
 		args = append(args, fmt.Sprintf("--gateway-https-port=%d", port))
 	}
@@ -222,10 +231,6 @@ func (s *OperatorDeployService) HandleDeployRequest(ctx context.Context, msg *Pu
 		pubErr := s.publishFailureResult(ctx, msg, executionID, err)
 		return "", errors.Join(err, pubErr)
 	}
-	if err := operatordeploy.ValidateGatewayPort("gateway-http-port", s.config.ReportedHTTPPort()); err != nil {
-		pubErr := s.publishFailureResult(ctx, msg, executionID, err)
-		return "", errors.Join(err, pubErr)
-	}
 	if err := operatordeploy.ValidateGatewayPort("gateway-https-port", s.config.ReportedHTTPSPort()); err != nil {
 		pubErr := s.publishFailureResult(ctx, msg, executionID, err)
 		return "", errors.Join(err, pubErr)
@@ -243,6 +248,27 @@ func (s *OperatorDeployService) HandleDeployRequest(ctx context.Context, msg *Pu
 		return "", errors.Join(err, pubErr)
 	}
 
+	var mintLinkKey func(context.Context) (string, error)
+	if s.linkKeyIssuer != nil {
+		mintedKeys, mintErr := s.linkKeyIssuer(runCtx, msg.ID, len(hostnames))
+		if mintErr != nil {
+			pubErr := s.publishFailureResult(ctx, msg, executionID, mintErr)
+			return "", errors.Join(mintErr, pubErr)
+		}
+		var keyMu sync.Mutex
+		nextKey := 0
+		mintLinkKey = func(_ context.Context) (string, error) {
+			keyMu.Lock()
+			defer keyMu.Unlock()
+			if nextKey >= len(mintedKeys) {
+				return "", constants.ErrDeviceLinkKeyCountInvalid
+			}
+			k := mintedKeys[nextKey]
+			nextKey++
+			return k, nil
+		}
+	}
+
 	s.logger.Info("Operator deploy requested", "execution_id", executionID, "host_count", len(hostnames))
 
 	var deployOut bytes.Buffer
@@ -256,6 +282,7 @@ func (s *OperatorDeployService) HandleDeployRequest(ctx context.Context, msg *Pu
 			Background:       true,
 			Endpoint:         endpoint,
 			StartArgs:        s.deployStartArgs(),
+			MintLinkKey:      mintLinkKey,
 			ReadFingerprints: true,
 		},
 	})

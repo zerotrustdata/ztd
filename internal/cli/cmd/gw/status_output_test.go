@@ -158,7 +158,7 @@ func TestLocalEmbeddedOperatorOmitsStoppedRuntimeAndMarksInvalidProfileUnknown(t
 			printOperatorTables(&buf, inv)
 			require.NotContains(t, buf.String(), "inference")
 			if tc.want {
-				require.Equal(t, []string{string(constants.DocIDEmbeddedOperator), "embedded", "running", "local", "-", "unknown", filepath.Join(fileSvc.Resolve(""), constants.OperatorsDirname, constants.EmbeddedOperatorDirname)}, tableRow(t, buf.String(), string(constants.DocIDEmbeddedOperator)))
+				require.Equal(t, []string{string(constants.DocIDEmbeddedOperator), "embedded", "running", "local", "unknown", filepath.Join(fileSvc.Resolve(""), constants.OperatorsDirname, constants.EmbeddedOperatorDirname)}, tableRow(t, buf.String(), string(constants.DocIDEmbeddedOperator)))
 			}
 		})
 	}
@@ -276,7 +276,7 @@ func TestGatewayStatusListsEveryOperatorWithTypeCapabilitiesAndStartValues(t *te
 			Id: "op-prov", OperatorType: string(constants.OperatorTypeRemote), Status: string(constants.OperatorStatusActive), CurrentHostname: "store-host",
 			RuntimeConfig: &operatorv1.OperatorRuntimeConfig{
 				Capabilities:                       []string{string(constants.OperatorCapabilityProvenance)},
-				ProvenanceOperatorModelStorageRoot: "/srv/models", LocalDir: "/srv/ztd/provenance", HttpPort: 8080,
+				ProvenanceOperatorModelStorageRoot: "/srv/models", LocalDir: "/srv/ztd/provenance",
 				// Reported by every Operator, but only meaningful with the inference capability.
 				InferenceOllamaEndpoint: "http://ignored:11434",
 			},
@@ -285,7 +285,7 @@ func TestGatewayStatusListsEveryOperatorWithTypeCapabilitiesAndStartValues(t *te
 			Id: "op-inf", OperatorType: string(constants.OperatorTypeRemote), Status: string(constants.OperatorStatusStale), CurrentHostname: "gpu-host",
 			RuntimeConfig: &operatorv1.OperatorRuntimeConfig{
 				Capabilities:            []string{string(constants.OperatorCapabilityInference)},
-				InferenceOllamaEndpoint: "http://gpu-host:11434", LocalDir: "/srv/ztd/inference", HttpPort: 8080,
+				InferenceOllamaEndpoint: "http://gpu-host:11434", LocalDir: "/srv/ztd/inference",
 				LogLevel: "debug",
 				// Discovered from the API keys set when it enrolled.
 				InferenceHostedProviders: []string{constants.InferenceProviderGemini, constants.InferenceProviderOpenAI},
@@ -298,7 +298,7 @@ func TestGatewayStatusListsEveryOperatorWithTypeCapabilitiesAndStartValues(t *te
 				Capabilities:              []string{string(constants.OperatorCapabilityInference), string(constants.OperatorCapabilityProvenance)},
 				InferenceLlamacppEndpoint: "http://gguf-host:8080", InferenceLlamacppModelRoot: "/srv/gguf",
 				ProvenanceOperatorModelStorageRoot: "/srv/gguf", ProvenanceOperatorModelStorageFormat: constants.ModelStorageFormatLlamaCpp,
-				LocalDir: "/srv/ztd/gguf", HttpPort: 8080,
+				LocalDir: "/srv/ztd/gguf",
 			},
 		},
 		{
@@ -307,7 +307,7 @@ func TestGatewayStatusListsEveryOperatorWithTypeCapabilitiesAndStartValues(t *te
 			RuntimeConfig: &operatorv1.OperatorRuntimeConfig{
 				Capabilities:                       []string{string(constants.OperatorCapabilityObserver), string(constants.OperatorCapabilityProvenance)},
 				ProvenanceOperatorModelStorageRoot: `D:\models`, ProvenanceOperatorId: "beepboop-provenance",
-				ProviderBoundaryObserverId: "beepboop-observer", LocalDir: `D:\models`, HttpPort: 8080,
+				ProviderBoundaryObserverId: "beepboop-observer", LocalDir: `D:\models`,
 			},
 		},
 		{
@@ -316,7 +316,7 @@ func TestGatewayStatusListsEveryOperatorWithTypeCapabilitiesAndStartValues(t *te
 				Capabilities:                       []string{string(constants.OperatorCapabilityInference), string(constants.OperatorCapabilityProvenance)},
 				InferenceOllamaEndpoint:            "http://192.168.1.2:11434",
 				InferenceHostedProviders:           []string{constants.InferenceProviderGemini},
-				ProvenanceOperatorModelStorageRoot: "/mnt/models", LocalDir: "/home/me/ztd", HttpPort: 8081,
+				ProvenanceOperatorModelStorageRoot: "/mnt/models", LocalDir: "/home/me/ztd",
 			},
 		},
 	}})
@@ -328,10 +328,10 @@ func TestGatewayStatusListsEveryOperatorWithTypeCapabilitiesAndStartValues(t *te
 	out := buf.String()
 
 	require.Contains(t, out, "\n  OPERATOR ID ")
-	require.Equal(t, []string{"OPERATOR", "ID", "TYPE", "STATUS", "HOST", "HTTP", "PORT", "CAPABILITIES", "DIRECTORY"}, strings.Fields(lineStartingWith(out, "  OPERATOR ID")))
-	require.Equal(t, []string{"embedded-operator", "embedded", "active", "local", "8081", "inference,provenance", "/home/me/ztd"}, tableRow(t, out, "embedded-operator"))
-	require.Equal(t, []string{"op-inf", "remote", "stale", "gpu-host", "8080", "inference", "/srv/ztd/inference"}, tableRow(t, out, "op-inf"))
-	require.Equal(t, []string{"op-prov", "remote", "active", "store-host", "8080", "provenance", "/srv/ztd/provenance"}, tableRow(t, out, "op-prov"))
+	require.Equal(t, []string{"OPERATOR", "ID", "TYPE", "STATUS", "HOST", "CAPABILITIES", "DIRECTORY"}, strings.Fields(lineStartingWith(out, "  OPERATOR ID")))
+	require.Equal(t, []string{"embedded-operator", "embedded", "active", "local", "inference,provenance", "/home/me/ztd"}, tableRow(t, out, "embedded-operator"))
+	require.Equal(t, []string{"op-inf", "remote", "stale", "gpu-host", "inference", "/srv/ztd/inference"}, tableRow(t, out, "op-inf"))
+	require.Equal(t, []string{"op-prov", "remote", "active", "store-host", "provenance", "/srv/ztd/provenance"}, tableRow(t, out, "op-prov"))
 	require.Less(t, strings.Index(out, "embedded-operator"), strings.Index(out, "op-inf"), "embedded Operator is listed first, then by ID")
 
 	// The embedded Operator's own launch profile adds values the registry lacks.
@@ -361,7 +361,7 @@ func TestGatewayStatusListsEveryOperatorWithTypeCapabilitiesAndStartValues(t *te
 		{"provenance", "--model-storage-root", "/srv/gguf"},
 		{"provenance", "--model-storage-format", "llamacpp"},
 	}, flagRowsFor(out, "op-gguf"))
-	require.Equal(t, []string{"op-witness", "remote", "active", "beepboop", "8080", "provenance,observer", `D:\models`}, tableRow(t, out, "op-witness"))
+	require.Equal(t, []string{"op-witness", "remote", "active", "beepboop", "provenance,observer", `D:\models`}, tableRow(t, out, "op-witness"))
 	require.Equal(t, [][]string{
 		{"provenance", "--model-storage-root", `D:\models`},
 		{"provenance", "--provenance-operator-id", "beepboop-provenance"},
@@ -378,13 +378,12 @@ func TestGatewayStatusLocalFlagsComeFromLaunchProfileWithoutEnrollment(t *testin
 		OperatorCapabilities:               constants.OperatorCapabilities{constants.OperatorCapabilityData, constants.OperatorCapabilityProvenance, constants.OperatorCapabilityObserver},
 		ProvenanceOperatorModelStorageRoot: "/mnt/d/ai/Ollama/models",
 		ProviderBoundaryObserverID:         "ztd-observer",
-		HTTPPort:                           8080,
 		Posture:                            "doctrine",
 		LogLevel:                           constants.LogLevelInfo,
 	}))
 	var buf bytes.Buffer
 	printOperatorTables(&buf, collectOperatorInventory(nil, fileSvc, cfg))
-	require.Equal(t, []string{"embedded-operator", "embedded", "running", "local", "8080", "data,provenance,observer", filepath.Join(fileSvc.Resolve(""), constants.OperatorsDirname, constants.EmbeddedOperatorDirname)}, tableRow(t, buf.String(), "embedded-operator"))
+	require.Equal(t, []string{"embedded-operator", "embedded", "running", "local", "data,provenance,observer", filepath.Join(fileSvc.Resolve(""), constants.OperatorsDirname, constants.EmbeddedOperatorDirname)}, tableRow(t, buf.String(), "embedded-operator"))
 	require.Equal(t, [][]string{
 		{"provenance", "--model-storage-root", "/mnt/d/ai/Ollama/models"},
 		{"provenance", "--model-storage-format", "(default)"},
@@ -424,7 +423,7 @@ func TestGatewayStatus_ManagedOperatorReportsManagedFlags(t *testing.T) {
 				Capabilities:             []string{string(constants.OperatorCapabilityInference)},
 				InferenceLlamacppManaged: true, InferenceLlamacppEndpoint: "http://127.0.0.1:18080", InferenceLlamacppModelRoot: "/models",
 				InferenceLlamacppTuning: &operatorv1.LlamaCppTuning{CtxSize: 65536, Parallel: 1},
-				InferenceKeepAlive:      "-1", LocalDir: "/srv/ztd/inference", HttpPort: 8080,
+				InferenceKeepAlive:      "-1", LocalDir: "/srv/ztd/inference",
 			},
 		},
 		{
@@ -432,7 +431,7 @@ func TestGatewayStatus_ManagedOperatorReportsManagedFlags(t *testing.T) {
 			RuntimeConfig: &operatorv1.OperatorRuntimeConfig{
 				Capabilities:             []string{string(constants.OperatorCapabilityInference)},
 				InferenceLlamacppManaged: true, InferenceLlamacppEndpoint: "http://127.0.0.1:11480", InferenceLlamacppModelRoot: "/srv/gguf",
-				LocalDir: "/home/me/ztd", HttpPort: 8080,
+				LocalDir: "/home/me/ztd",
 			},
 		},
 	}})

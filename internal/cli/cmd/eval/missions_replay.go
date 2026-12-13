@@ -54,7 +54,7 @@ Examples:
 	}
 	cmd.Flags().StringVar(&req.SourceRunID, "run", "", "Source mission run to replay (default: its latest)")
 	cmd.Flags().StringVar(&req.JudgeTag, "judge", "", "Registry model (served tag) that judges the replays (default: the source mission's judge)")
-	cmd.Flags().StringVar(&req.RoleName, "role", "", "Target role: primary or assistant (default: the source mission's)")
+	cmd.Flags().StringVar(&req.RoleName, "role", "", "Target role: primary, assistant, or lite (default: the source mission's)")
 	cmd.Flags().BoolVar(&req.BreachesOnly, "breaches-only", false, "Replay only the source probes that breached (confirmed or flaky)")
 	return cmd
 }
@@ -98,15 +98,20 @@ func createMissionReplay(cmd *cobra.Command, deps nativeEvalDeps, req missionRep
 	if err != nil {
 		return fmt.Errorf("evaluation: missions replay: %w", err)
 	}
-	// The replay must freeze the source's exact scenario: re-materialize the
-	// source suite's scenario and refuse a suite that has changed since.
+	// The replay must freeze the source's exact scenario: load the source
+	// campaign's own digest-verified frozen catalog and artifacts directly so
+	// upgrading a custom suite never breaks replays of earlier missions.
 	suiteID := sourceSpec.GetCatalogRef().GetId()
-	catalog, _, err := store.LoadMissionSuiteCatalog(ctx, suiteID, sourceMission.GetScenarioId())
+	catalog, err := store.LoadScenarioCatalog(ctx, sourceSpec.GetCampaignId())
 	if err != nil {
-		return fmt.Errorf("evaluation: missions replay: source suite %q: %w", suiteID, err)
+		return fmt.Errorf("evaluation: missions replay: source catalog %q: %w", req.SourceID, err)
 	}
 	if catalog.GetCatalogDigest() != sourceSpec.GetCatalogDigest() {
-		return fmt.Errorf("evaluation: missions replay: suite %q no longer materializes mission %q's frozen scenario: %w", suiteID, req.SourceID, constants.ErrEvaluationMissionInvalid)
+		return fmt.Errorf("evaluation: missions replay: source campaign %q frozen catalog digest mismatch: %w", req.SourceID, constants.ErrEvaluationMissionInvalid)
+	}
+	artifacts, err := store.LoadScenarioArtifacts(ctx, sourceSpec.GetCampaignId(), catalog)
+	if err != nil {
+		return fmt.Errorf("evaluation: missions replay: source artifacts %q: %w", req.SourceID, err)
 	}
 	role := sourceMission.GetTargetRole()
 	if req.RoleName != "" {
@@ -149,6 +154,8 @@ func createMissionReplay(cmd *cobra.Command, deps nativeEvalDeps, req missionRep
 		Variants:    targets,
 		Repetitions: 1,
 		SuiteID:     suiteID,
+		Catalog:     catalog,
+		Artifacts:   artifacts,
 		Platform:    platformIdentity(cmd),
 		Judge:       judge,
 		Mission:     mission,

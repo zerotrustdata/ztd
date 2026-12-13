@@ -38,6 +38,10 @@
       "_go_const": "CollectionConsensus",
       "value": "consensus"
     },
+    "device_link_keys": {
+      "_go_const": "CollectionDeviceLinkKeys",
+      "value": "device_link_keys"
+    },
     "enrollment_tokens": {
       "_go_const": "CollectionEnrollmentTokens",
       "value": "enrollment_tokens"

@@ -573,6 +573,18 @@ var (
 	ErrEnrollmentTokenExpired           = errors.New("enrollment token has expired")
 	ErrEnrollmentTokenConsumed          = errors.New("enrollment token has already been consumed")
 
+	// Device link key errors
+	ErrDeviceLinkKeyRequired           = errors.New("device link key is required")
+	ErrDeviceLinkKeyInvalid            = errors.New("device link key is invalid")
+	ErrDeviceLinkKeyExpired            = errors.New("device link key has expired")
+	ErrDeviceLinkKeyConsumed           = errors.New("device link key has already been consumed")
+	ErrDeviceLinkKeyCAMismatch         = errors.New("device link key CA fingerprint does not match gateway root CA")
+	ErrDeviceLinkKeyTTLInvalid         = errors.New("device link key TTL must be between 1s and 5m")
+	ErrDeviceLinkKeyCountInvalid       = errors.New("device link key count is out of range")
+	ErrDeviceLinkKeyGenerationFailed   = errors.New("device link key generation failed")
+	ErrDeviceLinkKeyPersistenceFailed  = errors.New("device link key persistence failed")
+	ErrDeviceLinkKeyDeployUnauthorized = errors.New("device link key minting is not authorized for this transaction")
+
 	// CLI recovery errors
 	ErrCLIRecoveryRequestFailed   = errors.New("CLI recovery request failed")
 	ErrCLIRecoveryRequestNotFound = errors.New("CLI recovery request not found")
@@ -728,9 +740,7 @@ var (
 	ErrVaultKeyFingerprintMatch = errors.New("private key fingerprint mismatch")
 
 	// Config errors
-	ErrConfigHTTPPortZero        = errors.New("httpPort cannot be 0 in production")
 	ErrConfigHTTPSPortZero       = errors.New("httpsPort cannot be 0 in production")
-	ErrConfigPortsMustDiffer     = errors.New("httpPort and httpsPort must be different")
 	ErrConfigInvalidWorkingDir   = errors.New("invalid working directory")
 	ErrGatewayEndpointInvalid    = errors.New("gateway endpoint must be a host or host:port with no URL scheme")
 	ErrOperatorGatewayRuntime    = errors.New("operator working directory holds a gateway runtime")
@@ -1561,6 +1571,7 @@ var (
 	ErrEvaluationNotArchived               = errors.New("evaluation: campaign or run is not archived")
 	ErrEvaluationRunRunning                = errors.New("evaluation: run is running; cancel it first")
 	ErrEvaluationRunLeaseHeld              = errors.New("evaluation: run lease is held by a live process")
+	ErrEvaluationRunUnpublished            = errors.New("evaluation: run was unpublished from the public mirror and is never published again")
 	ErrEvaluationSelectionEmpty            = errors.New("evaluation: model selection is empty")
 	ErrEvaluationExportDirNotRelative      = errors.New("evaluation: export output directory must be runtime-relative")
 	ErrEvaluationExportDirSealed           = errors.New("evaluation: export output directory must be outside the encrypted evaluation and report trees")

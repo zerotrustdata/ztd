@@ -43,6 +43,38 @@ type CampaignExecutionBinding struct {
 	// ToolCallingProbeRequired is the frozen catalog's capability gate. False
 	// preserves execution behavior for catalogs authored before the gate.
 	ToolCallingProbeRequired bool
+	// RoleThinkingPolicy is the campaign's frozen per-role thinking rule
+	// (roleThinkingControl). UNSPECIFIED sends no thinking control.
+	RoleThinkingPolicy evalv1.EvaluationRoleThinkingPolicy
+}
+
+// CurrentRoleThinkingPolicy is the role thinking rule every new campaign
+// freezes: Lite is a quick decision with thinking disabled; Primary and
+// Assistant think at their model default.
+const CurrentRoleThinkingPolicy = evalv1.EvaluationRoleThinkingPolicy_EVALUATION_ROLE_THINKING_POLICY_LITE_DISABLED
+
+// roleThinkingControl returns the thinking control policy assigns modelRole's
+// inference, or nil to leave the model default.
+func roleThinkingControl(policy evalv1.EvaluationRoleThinkingPolicy, modelRole evalv1.ModelCampaignRole) *operatorv1.InferenceThinkingControl {
+	if policy == evalv1.EvaluationRoleThinkingPolicy_EVALUATION_ROLE_THINKING_POLICY_LITE_DISABLED && modelRole == evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE {
+		return &operatorv1.InferenceThinkingControl{Mode: &operatorv1.InferenceThinkingControl_Enabled{Enabled: false}}
+	}
+	return nil
+}
+
+// RoleThinkingPolicyLabel renders a campaign's frozen role thinking rule.
+// Campaigns frozen before the policy read as "model default".
+func RoleThinkingPolicyLabel(policy evalv1.EvaluationRoleThinkingPolicy) string {
+	if policy == evalv1.EvaluationRoleThinkingPolicy_EVALUATION_ROLE_THINKING_POLICY_LITE_DISABLED {
+		return "lite off; primary and assistant model default"
+	}
+	return "model default"
+}
+
+// thinkingDisabled reports whether control explicitly disables thinking.
+func thinkingDisabled(control *operatorv1.InferenceThinkingControl) bool {
+	enabled, ok := control.GetMode().(*operatorv1.InferenceThinkingControl_Enabled)
+	return ok && !enabled.Enabled
 }
 
 func modelCampaignRoleLabel(role evalv1.ModelCampaignRole) (string, error) {

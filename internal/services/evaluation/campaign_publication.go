@@ -947,11 +947,38 @@ func (c *CampaignPublicationCoordinator) publishRunBundle(ctx context.Context, r
 	if err := input.validate(); err != nil {
 		return "", err
 	}
+	if err := c.rejectUnpublishedRun(ctx, runID); err != nil {
+		return "", err
+	}
 	digest, err := c.proofPublisher.PublishRunBundle(ctx, input)
 	if err != nil {
 		return "", fmt.Errorf("evaluation: publish run assignment bundle: %w", err)
 	}
 	return digest, nil
+}
+
+// RunUnpublished reports whether the owner unpublished a run. Publication
+// reads the active run tree; an archived run is never published.
+func (c *CampaignPublicationCoordinator) RunUnpublished(ctx context.Context, runID string) (bool, error) {
+	if c == nil || c.files == nil || runID == "" {
+		return false, fmt.Errorf("evaluation: check run unpublication: %w", constants.ErrMissingRequiredField)
+	}
+	return NewStore(c.files).RunUnpublished(ctx, runID)
+}
+
+// rejectUnpublishedRun refuses every outbound publication of an unpublished
+// run. The Gateway's withdrawal is permanent, so a run sent again would only
+// grow the signed feed with records the mirror hides, and its proof artifacts
+// would be refused as equivocation.
+func (c *CampaignPublicationCoordinator) rejectUnpublishedRun(ctx context.Context, runID string) error {
+	unpublished, err := c.RunUnpublished(ctx, runID)
+	if err != nil {
+		return err
+	}
+	if unpublished {
+		return fmt.Errorf("evaluation: publish run %s: %w", runID, constants.ErrEvaluationRunUnpublished)
+	}
+	return nil
 }
 
 func (c *CampaignPublicationCoordinator) PruneRunProofCatalog(ctx context.Context, runID string) error {
@@ -1296,6 +1323,9 @@ func (c *CampaignPublicationCoordinator) exportFeedRecords(ctx context.Context, 
 	}
 	if len(pending) == 0 {
 		return 0, nil
+	}
+	if err := c.rejectUnpublishedRun(ctx, runID); err != nil {
+		return 0, err
 	}
 	// Each accepted batch is recorded before the next is sent, so a retry
 	// after a refused batch resends only the records the feed does not hold.

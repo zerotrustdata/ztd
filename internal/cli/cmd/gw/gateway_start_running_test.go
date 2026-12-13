@@ -51,7 +51,6 @@ func writeRunningProfile(t *testing.T, fileSvc fs.RuntimeFileService, capabiliti
 	require.NoError(t, serve.WriteLaunchProfile(fileSvc, serve.GatewayConfig{
 		OperatorCapabilities: capabilities,
 		Posture:              constants.PostureDoctrine,
-		HTTPPort:             constants.Ports.OperatorHttp,
 		HTTPSPort:            constants.Ports.OperatorHttps,
 		ListenHost:           constants.LocalhostIP,
 		LogLevel:             "info",

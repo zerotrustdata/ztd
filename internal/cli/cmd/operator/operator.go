@@ -71,6 +71,7 @@ func Cmd() *cobra.Command {
 		operatorListCmd(),
 		operatorShowCmd(),
 		operatorBindCmd(),
+		operatorLinkKeyCmd(),
 		operatorRunCmd(),
 		operatorStopCmd(),
 		shared.DeclareNoCLIRenewal(operatorResetIdentityCmd()),
@@ -87,6 +88,18 @@ func Cmd() *cobra.Command {
 	)
 
 	return cmd
+}
+
+func operatorLinkKeyCmd() *cobra.Command {
+	return authcmd.LinkKeyCmd()
+}
+
+func operatorLinkKeyCmdWithConfig(
+	configLoader func(string) (*config.Config, error),
+	clientFactory authcmd.APIClientFactory,
+	fileSvcFactory func(string, *slog.Logger) (fs.RuntimeFileService, error),
+) *cobra.Command {
+	return authcmd.LinkKeyCmdWithConfig(configLoader, clientFactory, fileSvcFactory)
 }
 
 func operatorListCmd() *cobra.Command {
@@ -200,13 +213,13 @@ func operatorStartCmdWithConfig(
 	fileSvcFactory func(string, *slog.Logger) (fs.RuntimeFileService, error),
 ) *cobra.Command {
 	var trustBundle string
+	var linkKey string
 	var workingDir string
 	var deploymentID string
 	var cloud bool
 	var provider string
 	var logLevel string
 	var heartbeatInterval int
-	var gatewayHTTPPort int
 	var gatewayHTTPSPort int
 	var capabilities constants.OperatorCapabilities
 	var inferenceOllamaEndpoint string
@@ -239,9 +252,6 @@ The first start that creates a master key prints a recovery key once and stores 
 			if err := validateHeartbeatInterval(heartbeatInterval); err != nil {
 				return err
 			}
-			if err := operatordeploy.ValidateGatewayPort("gateway-http-port", gatewayHTTPPort); err != nil {
-				return err
-			}
 			if err := operatordeploy.ValidateGatewayPort("gateway-https-port", gatewayHTTPSPort); err != nil {
 				return err
 			}
@@ -254,9 +264,9 @@ The first start that creates a master key prints a recovery key once and stores 
 				OperatorCapabilities:         capabilities,
 				LogLevel:                     logLevel,
 				Endpoint:                     endpoint,
-				HTTPPort:                     gatewayHTTPPort,
 				HTTPSPort:                    gatewayHTTPSPort,
 				TrustBundlePath:              trustBundle,
+				DeviceLinkKey:                strings.TrimSpace(linkKey),
 				WorkingDir:                   workingDir,
 				DeploymentID:                 deploymentID,
 				LaunchDir:                    workingDir,
@@ -299,6 +309,7 @@ The first start that creates a master key prints a recovery key once and stores 
 	}
 
 	cmd.Flags().StringVar(&trustBundle, "trust-bundle", "", "Path to an explicit CA trust bundle (read-only; overrides the bundle delivered at enrollment)")
+	cmd.Flags().StringVar(&linkKey, constants.Flag.LinkKey, "", "One-time Device Link Key minted on the Gateway for TLS 1.3 handshake pinning and enrollment without a prior CA bundle pull")
 	cmd.Flags().BoolVar(&acceptUnrecoverable, shared.FlagAcceptUnrecoverable, false, shared.AcceptUnrecoverableHelp)
 	cmd.Flags().StringVar(&workingDir, "working-dir", "", "Working directory for command execution")
 	cmd.Flags().StringVar(&deploymentID, "deployment-id", "", "Launch identifier for structured deployment progress")
@@ -307,7 +318,6 @@ The first start that creates a master key prints a recovery key once and stores 
 	cmd.Flags().StringVar(&provider, "provider", "", "Cloud provider (aws, gcp, azure)")
 	cmd.Flags().StringVarP(&logLevel, "log", "l", "info", "Log level: info, error, debug")
 	cmd.Flags().IntVar(&heartbeatInterval, "heartbeat-interval", 30, "Heartbeat send interval in seconds (0-300; 0 selects 30; declared to the Gateway at session start, which marks the Operator stale after twice this interval, minimum 60 seconds)")
-	cmd.Flags().IntVar(&gatewayHTTPPort, "gateway-http-port", 0, "Gateway HTTP discovery port to dial (default: platform default)")
 	cmd.Flags().IntVar(&gatewayHTTPSPort, "gateway-https-port", 0, "Gateway HTTPS/mTLS port to dial (default: platform default)")
 
 	// Inference (ztdllama) flags. Enable when the operator runs as an
@@ -577,8 +587,8 @@ func operatorStreamCmd() *cobra.Command {
 	cmd.Flags().Int("concurrency", 50, "Max parallel SSH sessions")
 	cmd.Flags().Int("timeout", 60, "Per-host dial+inject timeout in seconds")
 	cmd.Flags().StringP("endpoint", "e", "", "Platform endpoint: if set, starts Operator on each remote host")
-	cmd.Flags().Int("gateway-http-port", constants.Ports.OperatorHttp, "Gateway HTTP discovery port to forward")
 	cmd.Flags().Int("gateway-https-port", constants.Ports.OperatorHttps, "Gateway HTTPS/mTLS port to forward")
+	cmd.Flags().String(constants.Flag.LinkKey, "", "One-time Device Link Key (for single-host stream; multi-host streams mint per-host keys automatically)")
 	cmd.Flags().String("ssh-config", "", "Path to SSH config file (default: ~/.ssh/config)")
 	cmd.Flags().String("known-hosts", "", "Path to SSH known_hosts file (default: ~/.ssh/known_hosts)")
 	cmd.Flags().String("binary-dir", "", "Directory containing arch-specific Operator builds")

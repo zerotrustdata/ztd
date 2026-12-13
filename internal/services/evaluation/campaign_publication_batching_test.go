@@ -78,7 +78,7 @@ func TestExportFeedRecords_RecordsEachAcceptedBatchBeforeTheNext(t *testing.T) {
 	requests := quoteDenseFeedRequests(t, runID, 60, 20_000)
 	exporter := &refusingAfterFirstBatchExporter{refuse: true}
 	state := NewMemoryCampaignPublicationStateStore()
-	coordinator := NewCampaignPublicationCoordinator(nil, nil, state, exporter)
+	coordinator := NewCampaignPublicationCoordinator(nil, newCampaignRuntimeFileService(t), state, exporter)
 
 	_, err := coordinator.exportFeedRecords(ctx, runID, requests)
 	require.ErrorIs(t, err, constants.ErrGatewayUnhealthy)

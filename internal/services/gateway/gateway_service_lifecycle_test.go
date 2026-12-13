@@ -16,7 +16,6 @@ import (
 	"crypto/x509"
 	"fmt"
 	"net"
-	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -52,17 +51,15 @@ func TestGatewayModeService_StartStop(t *testing.T) {
 	baseLogger, err := logging.NewLogger("info", &logBuf)
 	require.NoError(t, err)
 	ls := newTestGatewayService(t, testGatewayOpts{
-		httpPort: 0,
-		logger:   baseLogger.With(logging.ComponentKey, logging.ComponentGateway),
+		httpsPort: 0,
+		logger:    baseLogger.With(logging.ComponentKey, logging.ComponentGateway),
 	})
 	// Test configuration must keep real listeners on loopback so Windows does
 	// not request firewall access for the test binary.
-	for _, server := range []*http.Server{ls.server, ls.publicServer} {
-		assert.NotNil(t, server.ErrorLog, "HTTP diagnostics must use the injected platform logger")
-		host, _, err := net.SplitHostPort(server.Addr)
-		require.NoError(t, err)
-		assert.Equal(t, constants.LocalhostIP, host)
-	}
+	assert.NotNil(t, ls.publicServer.ErrorLog, "HTTP diagnostics must use the injected platform logger")
+	host, _, err := net.SplitHostPort(ls.publicServer.Addr)
+	require.NoError(t, err)
+	assert.Equal(t, constants.LocalhostIP, host)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -85,9 +82,7 @@ func TestGatewayModeService_StartStop(t *testing.T) {
 	}
 	assert.True(t, ls.IsReady())
 
-	httpPort := ls.GetHTTPPort()
 	httpsPort := ls.GetHTTPSPort()
-	assert.NotZero(t, httpPort, "HTTP port should be assigned")
 	assert.NotZero(t, httpsPort, "HTTPS port should be assigned")
 	assert.True(t, ls.running)
 
@@ -136,8 +131,8 @@ func TestGatewayModeService_ListenFailurePreservesCause(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = listener.Close() })
-	service := newTestGatewayService(t, testGatewayOpts{httpPort: 0})
-	service.server.Addr = listener.Addr().String()
+	service := newTestGatewayService(t, testGatewayOpts{httpsPort: 0})
+	service.publicServer.Addr = listener.Addr().String()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	err = service.Start(ctx)

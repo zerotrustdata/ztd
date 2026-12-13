@@ -44,7 +44,7 @@ const operatorBootstrapCloseWait = 5 * time.Second
 // creation recovers the live request, a pending decision is waited on again,
 // and completion returns the stored issuance.
 //
-// GET /ws/operator/bootstrap  (RouteAuthNone; plain HTTP and HTTPS)
+// GET /ws/operator/bootstrap  (RouteAuthNone; HTTPS TLS 1.3 only)
 func (c *PlatformEnrollmentController) handleOperatorBootstrap(w http.ResponseWriter, r *http.Request) {
 	conn, err := wsUpgrader.Upgrade(w, r, nil)
 	if err != nil {
@@ -132,6 +132,23 @@ func (e operatorBootstrapExchange) run(ctx context.Context) error {
 	// Operator will serve.
 	enrollment.Operator.Capabilities = models.OperatorCapabilitiesFromProto(runtimeConfig.GetCapabilities()).WithDefault()
 	enrollment.Operator.HostedProviders = slices.Clone(runtimeConfig.GetInferenceHostedProviders())
+
+	// Require and atomically consume a JIT one-time Device Link Key before
+	// creating a new enrollment request. A peer redialing an already-created
+	// request with its matching token hash and CSR/key fingerprints resumes it
+	// without consuming a second link key.
+	resumable, err := e.c.enrollSvc.HasResumableRequest(ctx, enrollment)
+	if err != nil {
+		return err
+	}
+	if !resumable {
+		if e.c.deviceLinkKeySvc == nil {
+			return constants.ErrServiceUnavailable
+		}
+		if _, err := e.c.deviceLinkKeySvc.ValidateAndConsume(ctx, frame.Request.DeviceLinkKey, string(models.PlatformComponentOperator), enrollment.TokenHash); err != nil {
+			return err
+		}
+	}
 
 	// Request creation is rejected before bootstrap; an Operator started
 	// ahead of the owner holds here until the first user exists.

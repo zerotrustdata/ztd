@@ -31,87 +31,6 @@ import (
 	"github.com/zerotrustdata/ztd/protocol"
 )
 
-func TestCatchAllRedirect(t *testing.T) {
-
-	h, cfg, _ := setupTestHTTPHandler(t)
-	cfg.Gateway.HTTPSPort = 8443
-
-	router := h.buildHTTPRouter()
-
-	cases := []struct {
-		name           string
-		reqHost        string
-		reqPath        string
-		expectedStatus int
-		expectedLoc    string
-	}{
-		{
-			name:           "Redirect safe host localhost",
-			reqHost:        "localhost",
-			reqPath:        "/some/path?foo=bar",
-			expectedStatus: http.StatusMovedPermanently,
-			expectedLoc:    "https://localhost:8443/some/path?foo=bar",
-		},
-		{
-			name:           "Redirect safe host with port",
-			reqHost:        "localhost:8080",
-			reqPath:        "/some/path",
-			expectedStatus: http.StatusMovedPermanently,
-			expectedLoc:    "https://localhost:8443/some/path",
-		},
-		{
-			name:           "Fallback for unsafe host",
-			reqHost:        "evil.com",
-			reqPath:        "/some/path",
-			expectedStatus: http.StatusMovedPermanently,
-			expectedLoc:    "https://localhost:8443/some/path",
-		},
-		{
-			name:           "Prevent path injection redirect",
-			reqHost:        "localhost",
-			reqPath:        "//evil.com/some/path",
-			expectedStatus: http.StatusTemporaryRedirect, // Go's ServeMux intercepts and cleans double slashes with a 307
-			expectedLoc:    "/evil.com/some/path",
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "http://"+tc.reqHost+tc.reqPath, nil)
-			req.Host = tc.reqHost
-			rr := httptest.NewRecorder()
-
-			router.ServeHTTP(rr, req)
-
-			assert.Equal(t, tc.expectedStatus, rr.Code)
-			assert.Equal(t, tc.expectedLoc, rr.Header().Get("Location"))
-		})
-	}
-}
-
-// TestPlainHTTPRouter_RedirectsCLICertificateReissueRoutes verifies that the
-// routes reissuing a CLI certificate are served only on HTTPS: renewal and
-// rotation need mTLS, and reinstatement carries a certificate and proof of
-// possession. The plain HTTP listener redirects them unhandled.
-func TestPlainHTTPRouter_RedirectsCLICertificateReissueRoutes(t *testing.T) {
-	h, cfg, _ := setupTestHTTPHandler(t)
-	cfg.Gateway.HTTPSPort = 8443
-	router := h.buildHTTPRouter()
-
-	for _, path := range []string{constants.APIPaths.AuthCLIRotate, constants.APIPaths.AuthCLIRenew, constants.APIPaths.AuthCLIReinstate} {
-		t.Run(path, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodPost, "http://localhost"+path, bytes.NewReader([]byte(`{}`)))
-			req.Host = "localhost"
-			rr := httptest.NewRecorder()
-
-			router.ServeHTTP(rr, req)
-
-			assert.Equal(t, http.StatusMovedPermanently, rr.Code)
-			assert.Equal(t, "https://localhost:8443"+path, rr.Header().Get("Location"))
-		})
-	}
-}
-
 func setupTestHTTPHandler(t *testing.T) (*HTTPHandler, *config.Config, *TestInfrastructure) {
 	t.Helper()
 	infra := setupTestInfrastructure(t, false)
@@ -305,37 +224,6 @@ func TestHandleHealth_StateRootFailure(t *testing.T) {
 	assert.JSONEq(t, `{"error":"state root calculation failed"}`, rr.Body.String())
 }
 
-func TestHandleBootstrapHealth(t *testing.T) {
-	h, _, _ := setupTestHTTPHandler(t)
-
-	t.Run("Returns 503 when not ready", func(t *testing.T) {
-		h.healthController.isReady = func() bool { return false }
-		req := httptest.NewRequest(http.MethodGet, constants.APIPaths.Health, nil)
-		rr := httptest.NewRecorder()
-
-		h.healthController.handleBootstrapHealth(rr, req)
-		assert.Equal(t, http.StatusServiceUnavailable, rr.Code)
-		assert.JSONEq(t, `{"error":"service initializing"}`, rr.Body.String())
-	})
-
-	t.Run("Returns 200 when ready", func(t *testing.T) {
-		h.healthController.isReady = func() bool { return true }
-		req := httptest.NewRequest(http.MethodGet, constants.APIPaths.Health, nil)
-		rr := httptest.NewRecorder()
-
-		h.healthController.handleBootstrapHealth(rr, req)
-		assert.Equal(t, http.StatusOK, rr.Code)
-
-		var resp models.HealthResponse
-		err := json.Unmarshal(rr.Body.Bytes(), &resp)
-		require.NoError(t, err)
-		assert.Equal(t, constants.GatewayModeStatusOK, resp.Status)
-		assert.Equal(t, constants.GatewayModeGateway, resp.Mode)
-		// Bootstrap health does not include governance_ready or state_merkle_root
-		assert.Empty(t, resp.StateMerkleRoot)
-	})
-}
-
 func TestNewHTTPHandler(t *testing.T) {
 	h, cfg, _ := setupTestHTTPHandler(t)
 
@@ -461,6 +349,8 @@ func TestRemovedTrustScriptRoutes(t *testing.T) {
 	scriptPaths := []string{
 		"/web-cert.sh",
 		"/web-cert.ps1",
+		"/ztd-deploy.sh",
+		"/ztd-deploy.ps1",
 	}
 	for _, path := range scriptPaths {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
@@ -521,19 +411,6 @@ func TestRemovedCLIEnrollRoute(t *testing.T) {
 	assert.NotEqual(t, http.StatusOK, rr.Code, "enroll must not return 200 on public router")
 	assert.NotContains(t, rr.Body.String(), "cli_cert", "enroll must not issue a CLI certificate on public router")
 	assert.NotContains(t, rr.Body.String(), "BEGIN CERTIFICATE", "enroll must not return any certificate on public router")
-
-	// Plain HTTP router: the handler was never registered here either, so
-	// the path is a 404 (or fail-closed). Either way, never 200 with a cert.
-	// Literal path: see note above (AuthCLIEnroll constant removed in
-	// Section 9).
-	httpRouter := h.buildHTTPRouter()
-	req = httptest.NewRequest(http.MethodPost, "/api/v1/auth/cli/enroll", bytes.NewReader([]byte(enrollBody)))
-	req.Header.Set("Content-Type", "application/json")
-	rr = httptest.NewRecorder()
-	httpRouter.ServeHTTP(rr, req)
-	assert.NotEqual(t, http.StatusOK, rr.Code, "enroll must not return 200 on plain HTTP router")
-	assert.NotContains(t, rr.Body.String(), "cli_cert", "enroll must not issue a CLI certificate on plain HTTP router")
-	assert.NotContains(t, rr.Body.String(), "BEGIN CERTIFICATE", "enroll must not return any certificate on plain HTTP router")
 }
 
 // TestCLICertBoundToOperator is a regression test for the auth path used by

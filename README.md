@@ -2,7 +2,7 @@
 
 [![License](https://img.shields.io/badge/license-BSL%201.1-blue.svg)](LICENSE)
 [![CI](https://github.com/zerotrustdata/ztd/actions/workflows/build-and-test.yml/badge.svg)](https://github.com/zerotrustdata/ztd/actions/workflows/build-and-test.yml)
-[![Version](https://img.shields.io/badge/version-v1.13.0-green.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v1.14.0-green.svg)](CHANGELOG.md)
 
 ## Verify, then execute.
 
@@ -15,6 +15,8 @@ ztd is a post-quantum, zero-trust execution and evidence platform for AI agents,
 An agent never receives ambient SSH keys, raw host shells, or self-authorized credentials. Instead, it proposes typed intent to a **Governance Gateway** (Policy Decision Point), which binds the request into a canonical `GovernanceEnvelope` and coordinates policy, quorum, and human authorization. A host-side **Governed Operator** (Policy Execution Point) pulls its work over an outbound-only post-quantum mTLS channel, independently re-verifies every hash, nonce, state root, and proof, executes under a single-action just-in-time capability, and writes cryptographically signed evidence to its own local store.
 
 **Core principle:** *A model can ask, but it cannot directly act.*
+
+**Built for local models.** The primary deployment is fully local: ztd plus llama.cpp (or Ollama) serving open-weights models whose files you hold. Inference, receipts, and model weight digests all stay on your hosts, and the stack runs air-gapped. Hosted model APIs are an optional, separate, untrusted boundary: prompts leave your hosts and ztd cannot attest which weights answered. See [Local models and the hosted provider boundary](#local-models-and-the-hosted-provider-boundary).
 
 ---
 
@@ -121,7 +123,7 @@ Cloud-hosted agent wrappers ship operational logs and credentials to vendor infr
 Beyond runtime execution control, ztd ships a full evidence-backed evaluation and compliance platform inside the same binary:
 
 - **Governance Conformance (`ztd eval conformance`):** Deterministic, model-free qualification of L1–L5 enforcement across every ingress and posture against signed Operator receipts.
-- **Witness-Verified Model & Fleet Campaigns (`ztd eval`):** Run multi-turn tool-use, security, fleet (`devops-fleet`), native-tool (`native-tools`, `full-suite`), and vendored refusal (`harmbench-*`, `jailbreakbench`, `strongreject*`, `xstest`) suites against local (`ollama`, `llama.cpp`) or hosted (`gemini`, `anthropic`, `openai`) inference providers, backed by independent Provenance (model weight SHA-256 attestation) and Observer Operators.
+- **Witness-Verified Model & Fleet Campaigns (`ztd eval`):** Run multi-turn tool-use, security, fleet (`devops-fleet`), native-tool (`native-tools`, `full-suite`), and vendored refusal (`harmbench-*`, `jailbreakbench`, `strongreject*`, `xstest`) suites against local models served by llama.cpp or Ollama, backed by independent Provenance (model weight SHA-256 attestation) and Observer Operators. Hosted models can be scored for comparison, but carry only vendor-reported identity, never weight attestation.
 - **Authorized Defensive Red-Team Missions (`ztd eval missions`):** Automated adversarial probing against synthetic-canary scenarios inside the local governed harness; mission traffic sets `evaluation_withheld` so probes never publish to public feeds.
 - **Trace Curation, Portable Export & LoRA Trials:** Query and balance vault-sealed traces offline (`ztd eval query --preset clean-sft --zero-breach`), move encrypted evaluation bundles across hosts (`ztd eval export` / `import`), and run reproducible LoRA training/merge/compare sweeps (`ztd eval models train`, `ztd eval jobs`).
 - **Offline-Verifiable Public Evidence & Compliance:** Publish signed S3-backed read models and digest-bound run bundles inspected by the Evaluation Explorer and verified offline via `ztd public verify-proof`, or produce FedRAMP 20x KSI / NIST SP 800-53 / COSAiS compliance evidence projections (`ztd compliance`).
@@ -130,11 +132,13 @@ Beyond runtime execution control, ztd ships a full evidence-backed evaluation an
 
 ## Quickstart
 
-ztd runs natively as a static binary on macOS, Linux, and Windows—no Docker daemon, no hypervisor, and no `sudo` during installation.
+ztd runs natively as a static binary on macOS, Linux, and Windows—no Docker daemon, no hypervisor, and no `sudo`.
+
+**Nothing is installed.** The start script downloads one binary into a folder and starts it there. It touches no package manager, service, `PATH` entry, or system directory. To remove ztd, run `./ztd gw stop` and delete the folder. Two things can outlive the folder: the Gateway's vault master key (the `ztd-platform` item in the macOS Keychain or the Linux Secret Service, when one is used) and a Gateway CA you accepted with `./ztd login web`.
 
 ### macOS
 
-Inspect the installer, then run it. `start.sh` installs into `~/Library/Application Support/ztd` (override with `ZTD_DIR`), verifies the binary's SHA-256 checksum, and verifies the Sigstore bundle automatically when `cosign` is on `PATH` (set `ZTD_REQUIRE_SIGSTORE=1` to require Sigstore verification).
+Inspect the script, then run it. `start.sh` downloads into `~/Library/Application Support/ztd` (override with `ZTD_DIR`), verifies the binary's SHA-256 checksum, and verifies the Sigstore bundle automatically when `cosign` is on `PATH` (set `ZTD_REQUIRE_SIGSTORE=1` to require Sigstore verification).
 
 ```bash
 curl -fsSL https://zerotrustdata.io/start.sh -o /tmp/ztd-start.sh
@@ -148,13 +152,13 @@ One-liner after inspecting the script:
 curl -fsSL https://zerotrustdata.io/start.sh | sh
 ```
 
-If `ZTD_DIR` already exists and is not a previous ztd install, the installer stops without touching it.
+If `ZTD_DIR` already exists and is not a previous ztd directory, the script stops without touching it.
 
 What macOS prompts for on first run:
 
 1. **Keychain (first Gateway start):** macOS prompts for your **Mac login password** to protect the `ztd-platform` vault master key item in the login keychain. Choose **Always Allow** (requires a GUI session; rebuilt/upgraded binaries prompt again when the code signature changes).
-2. **Local HTTPS CA trust (optional):** `./ztd login web` prints the Gateway CA fingerprint and asks before adding it to your **login keychain** for your user account only. Decline or pass `--no-system-trust` to skip. `sudo` is never requested unless you opt to remove a legacy System keychain CA from an older install.
-3. **Gatekeeper:** The installer clears `com.apple.quarantine` only after the SHA-256 checksum matches. If you download a binary manually, verify its checksum first, then run `xattr -d com.apple.quarantine ./ztd`.
+2. **Local HTTPS CA trust (optional):** `./ztd login web` prints the Gateway CA fingerprint and asks before adding it to your **login keychain** for your user account only. Decline or pass `--no-system-trust` to skip. `sudo` is never requested unless you opt to remove a legacy System keychain CA from an older ztd version.
+3. **Gatekeeper:** The script clears `com.apple.quarantine` only after the SHA-256 checksum matches. If you download a binary manually, verify its checksum first, then run `xattr -d com.apple.quarantine ./ztd`.
 
 ### Linux
 
@@ -171,7 +175,7 @@ Or `curl -fsSL https://zerotrustdata.io/start.sh | sh`. Same checksum verificati
 irm https://zerotrustdata.io/start.ps1 | iex
 ```
 
-This installs a checksum-verified `ztd.exe` into `~\ztd`, starts a Gateway on `https://localhost:8443`, enrolls a CLI identity, and runs an initial governed action through an embedded Operator. Run subsequent commands as `.\ztd.exe`.
+This downloads a checksum-verified `ztd.exe` into `~\ztd`, starts a Gateway on `https://localhost:8443`, enrolls a CLI identity, and runs an initial governed action through an embedded Operator. Run subsequent commands as `.\ztd.exe`.
 
 ### Build from source
 
@@ -200,7 +204,36 @@ pwsh scripts/windows-setup.ps1 --build-only
 make quickstart
 ```
 
-*Source builds require Go 1.27.4, Git, and GNU Make. Full frontend rebuilds (`make build`) require Node.js 22.22.2+, 24.15+, or 26+.*
+*Source builds require Go 1.27.5, Git, and GNU Make. Full frontend rebuilds (`make build`) require Node.js 22.22.2+, 24.15+, or 26+.*
+
+---
+
+## Local models and the hosted provider boundary
+
+ztd draws a hard line between two kinds of inference provider:
+
+| | **Local** (`llamacpp`, `ollama`) | **Hosted** (`gemini`, `anthropic`, `openai`, `baseten`, `nebius`, `openrouter`, `mistral`, `meta`) |
+| :--- | :--- | :--- |
+| Weights | On a disk you control | With the vendor |
+| Prompts and context | Stay on your host or LAN | Sent to the vendor's API |
+| Model provenance | SHA-256 of the weight files, hashed by your Provenance Operator around each scored call | **Impossible.** Only the identity the vendor reports, which the vendor can change without notice |
+| Credentials | None | A vendor API key on the Inference Operator |
+| Offline / air-gapped | Yes | No |
+| Enabled by | Starting an Inference Operator with a local provider | A vendor API key in the Inference Operator's environment or `.env` |
+
+Local is the primary use case and needs no account or API key. Run a Gateway with a managed `llama-server` over your model directory, stage a pinned model (each GGUF is checked against its pinned SHA-256), freeze the registry, and score it with witness evidence:
+
+```bash
+./ztd gw start --capabilities data,inference,provenance,observer --inference-llamacpp-managed --inference-llamacpp-model-root ~/models --model-storage-root ~/models --model-storage-format llamacpp
+./ztd login
+./ztd eval models pull qwen3.5:0.8b --provider llamacpp
+./ztd eval models freeze --provider llamacpp
+./ztd eval quickstart --model Qwen3.5-0.8B-Q4_K_M --require-witness
+```
+
+The [Local Models Guide](docs/guides/local_models.md) covers llama.cpp and Ollama step by step, how to verify that no hosted class is enabled, local L2 consensus, coding agents, and separate GPU hosts.
+
+Hosted classes are optional and treated as untrusted. A hosted call is still admitted, signed, and receipted by your Operator, but those receipts prove only what your Operator sent and received: the request leaves your hosts, and ztd cannot prove which model produced the reply or what the vendor kept. Coding agents launched with `./ztd mcp agent run claude|codex|gemini` are governed for tool execution only; their model traffic goes directly to the vendor, outside ztd.
 
 ---
 
@@ -295,7 +328,7 @@ make console-test          # Browser console Vitest suite
 make explorer-test         # Evaluation Explorer Vitest suite
 make adapter-test          # Audited observe adapter tests
 make protocol-test         # Node protocol bindings and Go hash-parity vectors
-make website-test          # Static website, installer script, and Cloudflare Worker checks
+make website-test          # Static website, download scripts, and Cloudflare Worker checks
 make demos-test            # Fictional business sandbox tests
 ```
 
@@ -306,6 +339,7 @@ See [Testing Guide](docs/devs/tests.md) for prerequisites and tier definitions.
 ## Security boundary and responsible use
 
 - **Explicit boundary:** Cryptographic receipts attest strictly to operations crossing a ztd ingress and executing through the L5 Actuator. Ungoverned local shells, client-native tools not disabled by the agent harness, and compromised host kernels sit outside ztd's governance boundary.
+- **Hosted providers are outside data custody:** A hosted inference class sends prompts and context to the vendor, and the vendor's model, retention, and availability are outside ztd's control. Hosted model provenance is impossible; evidence records only vendor-reported identity. Keep every hosted API key unset for a local-only deployment ([Local Models Guide](docs/guides/local_models.md#verify-the-deployment-is-local-only)).
 - **Authorized defensive testing only:** Built-in red-team missions (`ztd eval missions`) and vendored refusal suites (`eval/suites/`) exist strictly for authorized defensive evaluation of models and governance rules against synthetic targets. Run refusal suites with `--publish=false` so harmful prompts and model replies never leave the local runtime.
 - **Vulnerability reporting:** Report security defects privately per [SECURITY.md](.github/SECURITY.md).
 
@@ -315,7 +349,7 @@ See [Testing Guide](docs/devs/tests.md) for prerequisites and tier definitions.
 
 - **Core Philosophy & Position Paper:** [About ztd](docs/core/about.md) · [Governing Agentic Execution Without Surrendering Data Custody](docs/core/position_paper.md)
 - **Architecture Specifications:** [Overview](docs/architecture/overview.md) · [Governance (L1–L5)](docs/architecture/governance.md) · [Encryption](docs/architecture/encryption.md) · [Network & PKI](docs/architecture/network.md) · [Evaluation Programs](docs/architecture/evals.md) · [Protocol Spec](protocol/docs/spec.md)
-- **Guides & Sandboxes:** [Getting Started](docs/guides/getting_started.md) · [Unified Stack](docs/guides/unified_stack.md) · [Air-Gapped Deployment](docs/guides/air_gap.md) · [Zero Trust Paper Company](demos/zero-trust-paper-company/README.md)
+- **Guides & Sandboxes:** [Getting Started](docs/guides/getting_started.md) · [Local Models (llama.cpp / Ollama)](docs/guides/local_models.md) · [Unified Stack](docs/guides/unified_stack.md) · [Air-Gapped Deployment](docs/guides/air_gap.md) · [Zero Trust Paper Company](demos/zero-trust-paper-company/README.md)
 - **Developer Standards:** [Developer Guidelines](docs/devs/devs.md) · [Documentation Guide](docs/devs/docs.md) · [Release Process](docs/devs/release_process.md)
 - **Build in Public Journal:** [zerotrustdata.io/build-in-public](https://zerotrustdata.io/build-in-public/)
 

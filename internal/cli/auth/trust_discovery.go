@@ -17,7 +17,6 @@ import (
 	"github.com/zerotrustdata/ztd/internal/certs"
 	"github.com/zerotrustdata/ztd/internal/cli/platform"
 	"github.com/zerotrustdata/ztd/internal/constants"
-	"github.com/zerotrustdata/ztd/internal/httpclient"
 )
 
 // TrustDiscoveryResult carries the validated live CA bundle and derived
@@ -71,26 +70,14 @@ func ValidateTrustBundle(bundlePEM []byte, now func() time.Time) (TrustDiscovery
 	}, nil
 }
 
-// DiscoverLiveTrustBundle fetches the live gateway root CA bundle from
-// the unauthenticated discovery endpoint (plain-HTTP
-// /.well-known/ztd/pki/ca-bundle), validates it via ValidateTrustBundle,
-// and returns the result. The discoveryURL must be the full URL including
-// the well-known path.
-//
-// The fetch uses an IPv4-only transport so localhost resolves to
-// 127.0.0.1 on Windows (where the OS resolver returns ::1 first and the
-// IDE port-forward only listens on IPv4). The discovery surface is plain
-// HTTP, so no TLS config is needed.
-//
-// A network failure returns a non-nil error with empty result. The
-// caller decides whether to abort; discovery failure on a reuse path
-// prints a diagnostic warning and proceeds (the user may be intentionally
-// offline).
-func DiscoverLiveTrustBundle(ctx context.Context, discoveryURL string, now func() time.Time) (TrustDiscoveryResult, error) {
-	bundlePEM, err := certs.FetchTrustBundle(ctx, discoveryURL, "", &http.Client{
-		Timeout:   15 * time.Second,
-		Transport: httpclient.NewIPv4Transport(nil),
-	})
+// DiscoverLiveTrustBundle fetches the live gateway root CA bundle from the
+// well-known PKI endpoint (/.well-known/ztd/pki/ca-bundle) over HTTPS using
+// httpClient, which must already authenticate the Gateway (runtime trust
+// bundle or Device Link Key pin), validates it via ValidateTrustBundle, and
+// returns the result. The discoveryURL must be the full URL including the
+// well-known path.
+func DiscoverLiveTrustBundle(ctx context.Context, discoveryURL string, httpClient *http.Client, now func() time.Time) (TrustDiscoveryResult, error) {
+	bundlePEM, err := certs.FetchTrustBundle(ctx, discoveryURL, "", httpClient)
 	if err != nil {
 		return TrustDiscoveryResult{}, err
 	}

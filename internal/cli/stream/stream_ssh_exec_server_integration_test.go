@@ -113,11 +113,11 @@ func TestStreamToHost_DeliversBinaryViaSFTPAndExecutesDirectly(t *testing.T) {
 	_, err := os.Stat(localUploadedPath)
 	assert.True(t, os.IsNotExist(err), "remote binary must be cleaned up on session exit, but still exists: %v", err)
 
-	// Verify command format: "<remotePath> operator start --endpoint 127.0.0.1 --gateway-http-port <p1> --gateway-https-port <p2>"
+	// Verify command format: "<remotePath> operator start --endpoint 127.0.0.1 --gateway-https-port <p>"
 	fwdPorts := server.getForwardedPorts()
-	require.Len(t, fwdPorts, 2, "must have forwarded HTTP and HTTPS ports")
-	wantCommand := fmt.Sprintf("%s operator start --endpoint 127.0.0.1 --gateway-http-port %d --gateway-https-port %d",
-		remoteUploadedPath, fwdPorts[0], fwdPorts[1])
+	require.Len(t, fwdPorts, 1, "must have forwarded HTTPS port")
+	wantCommand := fmt.Sprintf("%s operator start --endpoint 127.0.0.1 --gateway-https-port %d",
+		remoteUploadedPath, fwdPorts[0])
 	assert.Equal(t, wantCommand, executedCommand)
 
 	// Verify stdin is empty (binary is not sent over stdin)
@@ -466,11 +466,11 @@ func TestStreamToHost_ReachesHostThroughProxyCommandFromSSHConfig(t *testing.T) 
 }
 
 func TestStreamToHost_ForwardsTunnelTrafficToLocalGateway(t *testing.T) {
-	// Start a local TCP listener to represent the local Gateway HTTP service
+	// Start a local TCP listener to represent the local Gateway HTTPS service
 	localListener, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = localListener.Close() })
-	localHTTPPort := localListener.Addr().(*net.TCPAddr).Port
+	localHTTPSPort := localListener.Addr().(*net.TCPAddr).Port
 
 	// Echo server on the local listener
 	go func() {
@@ -516,7 +516,7 @@ func TestStreamToHost_ForwardsTunnelTrafficToLocalGateway(t *testing.T) {
 	fixture := newStreamFixture(t, server)
 
 	res := fixture.stream(context.Background(), fixture.target(), []byte("bin"), func(o *StreamHostOptions) {
-		o.GatewayHTTPPort = localHTTPPort
+		o.GatewayHTTPSPort = localHTTPSPort
 	})
 
 	require.NoError(t, res.Error)

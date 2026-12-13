@@ -577,6 +577,21 @@ message EvaluationCampaignSpec {
   // mission is set only on a red-team mission campaign; see
   // EvaluationMissionSpec.
   EvaluationMissionSpec mission = 17;
+  // role_thinking_policy freezes how every agent, interrogator, and tribunal
+  // inference of the campaign controls provider thinking by formation role.
+  // UNSPECIFIED only on campaigns frozen before the policy; they send no
+  // thinking control, so every role runs at its model default.
+  EvaluationRoleThinkingPolicy role_thinking_policy = 18;
+}
+
+// EvaluationRoleThinkingPolicy is a campaign's frozen per-role thinking rule.
+enum EvaluationRoleThinkingPolicy {
+  EVALUATION_ROLE_THINKING_POLICY_UNSPECIFIED = 0;
+  // LITE_DISABLED dispatches every Lite inference with thinking disabled, so
+  // Lite is a quick decision; Primary and Assistant keep their model default.
+  // A provider that cannot disable thinking, or a Lite response that still
+  // carries thinking, fails the call closed as capability_unsupported.
+  EVALUATION_ROLE_THINKING_POLICY_LITE_DISABLED = 1;
 }
 
 // EvaluationInvestigation declares the campaign's scored investigation scope.

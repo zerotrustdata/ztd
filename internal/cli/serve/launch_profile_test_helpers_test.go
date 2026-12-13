@@ -18,7 +18,6 @@ import (
 func validTestGatewayConfig() GatewayConfig {
 	return GatewayConfig{
 		Posture:             constants.PostureConsensus,
-		HTTPPort:            8080,
 		HTTPSPort:           8443,
 		DataDir:             "/data",
 		PKIDir:              "/pki",

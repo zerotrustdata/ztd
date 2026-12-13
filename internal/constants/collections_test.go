@@ -105,6 +105,7 @@ func TestCollectionIsGovernedDocumentExcludesPlatformAuthority(t *testing.T) {
 		CollectionWebSessions,
 		CollectionSettings,
 		CollectionConsensus,
+		CollectionDeviceLinkKeys,
 		CollectionEnrollmentTokens,
 	} {
 		assert.False(t, c.IsGovernedDocument(), "%s must not be writable through DOCUMENT_UPDATE or DOCUMENT_DELETE", c)

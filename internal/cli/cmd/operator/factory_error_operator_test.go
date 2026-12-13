@@ -146,3 +146,15 @@ func TestOperatorDeployCmdWithConfig_FileSvcFactoryError(t *testing.T) {
 	require.ErrorIs(t, err, constants.ErrFileServiceInit)
 	assert.ErrorIs(t, err, errFactory)
 }
+
+func TestOperatorLinkKeyCmdWithConfig_FileSvcFactoryError(t *testing.T) {
+	_, cfg := cmdtest.NewCmdTestEnv(t)
+	cmd := operatorLinkKeyCmdWithConfig(cmdtest.ConfigLoaderFor(cfg), authcmd.PanickingClientFactory(), cmdtest.FailingFileSvcFactory(errFactory))
+	var buf bytes.Buffer
+	cmd.SetOut(&buf)
+	cmd.SetErr(&buf)
+	err := cmd.RunE(cmd, nil)
+	require.Error(t, err)
+	require.ErrorIs(t, err, constants.ErrFileServiceInit)
+	assert.ErrorIs(t, err, errFactory)
+}

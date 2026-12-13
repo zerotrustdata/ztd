@@ -25,11 +25,10 @@ import (
 	"github.com/zerotrustdata/ztd/internal/services/operatordeploy"
 )
 
-// preflightGateway serves the Operator bootstrap websocket and listens on an
-// mTLS stand-in port. bootstrapFrames receives, for each bootstrap socket, the
-// number of data frames the peer sent before closing it.
+// preflightGateway serves the Operator bootstrap websocket over TLS on a single
+// HTTPS port. bootstrapFrames receives, for each bootstrap socket, the number
+// of data frames the peer sent before closing it.
 type preflightGateway struct {
-	httpPort        int
 	httpsPort       int
 	bootstrapFrames chan int
 }
@@ -38,7 +37,7 @@ func startPreflightGateway(t *testing.T) *preflightGateway {
 	t.Helper()
 	gw := &preflightGateway{bootstrapFrames: make(chan int, 1)}
 	var upgrader websocket.Upgrader
-	bootstrap := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	bootstrap := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != constants.APIPaths.AuthOperatorBootstrapWebSocket {
 			http.NotFound(w, r)
 			return
@@ -58,21 +57,7 @@ func startPreflightGateway(t *testing.T) *preflightGateway {
 		}
 	}))
 	t.Cleanup(bootstrap.Close)
-	gw.httpPort = listenerPort(t, bootstrap.Listener)
-
-	mtls, err := net.Listen("tcp", net.JoinHostPort(constants.LocalhostIP, "0"))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = mtls.Close() })
-	go func() {
-		for {
-			conn, err := mtls.Accept()
-			if err != nil {
-				return
-			}
-			_ = conn.Close()
-		}
-	}()
-	gw.httpsPort = listenerPort(t, mtls)
+	gw.httpsPort = listenerPort(t, bootstrap.Listener)
 	return gw
 }
 
@@ -96,29 +81,20 @@ func unusedPort(t *testing.T) int {
 
 func TestGatewayPreflightOpensTheBootstrapWebsocketWithoutEnrolling(t *testing.T) {
 	gw := startPreflightGateway(t)
-	require.NoError(t, operatordeploy.RunGatewayPreflight(context.Background(), constants.LocalhostIP, gw.httpPort, gw.httpsPort))
+	require.NoError(t, operatordeploy.RunGatewayPreflight(context.Background(), constants.LocalhostIP, gw.httpsPort))
 	assert.Zero(t, <-gw.bootstrapFrames, "preflight must not send a bootstrap request frame")
 }
 
 func TestGatewayPreflightFailsWhenTheBootstrapWebsocketIsUnreachable(t *testing.T) {
-	gw := startPreflightGateway(t)
-	err := operatordeploy.RunGatewayPreflight(context.Background(), constants.LocalhostIP, unusedPort(t), gw.httpsPort)
-	require.ErrorIs(t, err, constants.ErrGatewayNotReachable)
-	assert.Contains(t, err.Error(), "bootstrap websocket")
-}
-
-func TestGatewayPreflightFailsWhenTheHTTPPortServesNoBootstrapWebsocket(t *testing.T) {
-	gw := startPreflightGateway(t)
-	plain := httptest.NewServer(http.NotFoundHandler())
-	t.Cleanup(plain.Close)
-	err := operatordeploy.RunGatewayPreflight(context.Background(), constants.LocalhostIP, listenerPort(t, plain.Listener), gw.httpsPort)
-	require.ErrorIs(t, err, constants.ErrGatewayNotReachable)
-	assert.ErrorIs(t, err, websocket.ErrBadHandshake)
-}
-
-func TestGatewayPreflightFailsWhenTheMTLSPortIsUnreachable(t *testing.T) {
-	gw := startPreflightGateway(t)
-	err := operatordeploy.RunGatewayPreflight(context.Background(), constants.LocalhostIP, gw.httpPort, unusedPort(t))
+	err := operatordeploy.RunGatewayPreflight(context.Background(), constants.LocalhostIP, unusedPort(t))
 	require.ErrorIs(t, err, constants.ErrGatewayNotReachable)
 	assert.Contains(t, err.Error(), "mTLS port")
+}
+
+func TestGatewayPreflightFailsWhenTheHTTPSPortServesNoBootstrapWebsocket(t *testing.T) {
+	tlsServer := httptest.NewTLSServer(http.NotFoundHandler())
+	t.Cleanup(tlsServer.Close)
+	err := operatordeploy.RunGatewayPreflight(context.Background(), constants.LocalhostIP, listenerPort(t, tlsServer.Listener))
+	require.ErrorIs(t, err, constants.ErrGatewayNotReachable)
+	assert.ErrorIs(t, err, websocket.ErrBadHandshake)
 }

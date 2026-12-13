@@ -31,6 +31,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zerotrustdata/ztd/internal/certs"
 	"github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/httpclient"
@@ -67,7 +68,8 @@ type AppEnrollmentApprover func(ctx context.Context, target models.PlatformEnrol
 // AppEnrollmentOptions provides optional overrides for app platform enrollment.
 type AppEnrollmentOptions struct {
 	GenerateSigningKey bool
-	GatewayHTTPURL     string
+	GatewayURL         string
+	DeviceLinkKey      string
 	InstanceID         string
 	Hostname           string
 	Approver           AppEnrollmentApprover
@@ -77,18 +79,20 @@ type AppEnrollmentOptions struct {
 // appPendingState is the resumable pending enrollment attempt,
 // sealed under the keystore master key at pki/pending-enrollment/app_<name>.json
 // (the key and bearer token never touch disk in the clear) and removed on
-// completion, denial, or expiry.
+// completion, denial, or expiry. Only the non-secret RootCAFingerprint is
+// persisted for resumed status/completion handshakes, never the raw link key.
 type appPendingState struct {
-	SigningSeed    []byte    `json:"signing_seed,omitempty"`
-	RequestID      string    `json:"request_id"`
-	Token          string    `json:"token"`
-	AppFingerprint string    `json:"app_fingerprint"`
-	KeyPEM         string    `json:"key_pem"`
-	ExpiresAt      time.Time `json:"expires_at"`
-	AppName        string    `json:"app_name"`
-	InstanceID     string    `json:"instance_id"`
-	Hostname       string    `json:"hostname"`
-	CSRPEM         string    `json:"csr_pem"`
+	SigningSeed       []byte    `json:"signing_seed,omitempty"`
+	RequestID         string    `json:"request_id"`
+	Token             string    `json:"token"`
+	AppFingerprint    string    `json:"app_fingerprint"`
+	RootCAFingerprint string    `json:"root_ca_fingerprint,omitempty"`
+	KeyPEM            string    `json:"key_pem"`
+	ExpiresAt         time.Time `json:"expires_at"`
+	AppName           string    `json:"app_name"`
+	InstanceID        string    `json:"instance_id"`
+	Hostname          string    `json:"hostname"`
+	CSRPEM            string    `json:"csr_pem"`
 }
 
 // AppPlatformEnrollmentClient drives the owner-approved platform
@@ -96,7 +100,9 @@ type appPendingState struct {
 type AppPlatformEnrollmentClient struct {
 	generateSigningKey bool
 	appName            string
-	gatewayHTTPURL     string
+	gatewayURL         string
+	deviceLinkKey      string
+	rootCAFingerprint  string
 	instanceID         string
 	hostname           string
 	approver           AppEnrollmentApprover
@@ -141,31 +147,35 @@ func NewAppPlatformEnrollmentClient(appName string, fileSvc fs.RuntimeFileServic
 		instanceID = fmt.Sprintf("app-%s-%s", appName, hostname)
 	}
 
-	gatewayHTTPURL := opt.GatewayHTTPURL
-	if gatewayHTTPURL == "" {
-		gatewayHTTPURL = cfg.OperatorDiscoveryURL()
-	}
-	gatewayHTTPURL = strings.TrimRight(gatewayHTTPURL, "/")
-
-	httpClient := opt.HTTPClient
-	if httpClient == nil {
-		httpClient = &http.Client{
-			Timeout:   httpclient.DefaultTimeout,
-			Transport: httpclient.NewIPv4Transport(nil),
+	deviceLinkKey := strings.TrimSpace(opt.DeviceLinkKey)
+	var rootCAFingerprint string
+	if deviceLinkKey != "" {
+		parsed, err := certs.ParseDeviceLinkKey(deviceLinkKey)
+		if err != nil {
+			return nil, err
 		}
+		rootCAFingerprint = parsed.RootCAFingerprintHex()
 	}
+
+	gatewayURL := opt.GatewayURL
+	if gatewayURL == "" {
+		gatewayURL = cfg.OperatorPublicURL()
+	}
+	gatewayURL = strings.TrimRight(gatewayURL, "/")
 
 	return &AppPlatformEnrollmentClient{
 		generateSigningKey: opt.GenerateSigningKey,
 		appName:            appName,
-		gatewayHTTPURL:     gatewayHTTPURL,
+		gatewayURL:         gatewayURL,
+		deviceLinkKey:      deviceLinkKey,
+		rootCAFingerprint:  rootCAFingerprint,
 		instanceID:         instanceID,
 		hostname:           hostname,
 		approver:           opt.Approver,
 		fileSvc:            fileSvc,
 		cfg:                cfg,
 		logger:             logger,
-		httpClient:         httpClient,
+		httpClient:         opt.HTTPClient,
 	}, nil
 }
 
@@ -204,8 +214,25 @@ func (c *AppPlatformEnrollmentClient) Enroll(ctx context.Context, out io.Writer)
 			return nil, fmt.Errorf("app enrollment: resume private key: %w", err)
 		}
 		if requestID != "" {
+			resolvedClient, rErr := c.resolveHTTPClient(pending)
+			if rErr != nil {
+				return nil, rErr
+			}
+			copied := *c
+			copied.httpClient = resolvedClient
+			c = &copied
 			c.logger.Info("app enrollment: resuming pending attempt", "app_name", c.appName, "request_id", requestID)
 		} else {
+			if c.rootCAFingerprint != "" && pending.RootCAFingerprint == "" {
+				pending.RootCAFingerprint = c.rootCAFingerprint
+			}
+			resolvedClient, rErr := c.resolveHTTPClient(pending)
+			if rErr != nil {
+				return nil, rErr
+			}
+			copied := *c
+			copied.httpClient = resolvedClient
+			c = &copied
 			createResp, submitErr := c.submitRequest(ctx, pending, token)
 			if submitErr != nil {
 				return nil, submitErr
@@ -243,15 +270,23 @@ func (c *AppPlatformEnrollmentClient) Enroll(ctx context.Context, out io.Writer)
 
 		// Persist pending state with 0600 permissions.
 		pending = &appPendingState{
-			RequestID:      requestID,
-			Token:          token,
-			AppFingerprint: appFP,
-			KeyPEM:         appKeyPEM,
-			AppName:        c.appName,
-			InstanceID:     c.instanceID,
-			Hostname:       c.hostname,
-			CSRPEM:         csrPEM,
+			RequestID:         requestID,
+			Token:             token,
+			AppFingerprint:    appFP,
+			RootCAFingerprint: c.rootCAFingerprint,
+			KeyPEM:            appKeyPEM,
+			AppName:           c.appName,
+			InstanceID:        c.instanceID,
+			Hostname:          c.hostname,
+			CSRPEM:            csrPEM,
 		}
+		resolvedClient, rErr := c.resolveHTTPClient(pending)
+		if rErr != nil {
+			return nil, rErr
+		}
+		copied := *c
+		copied.httpClient = resolvedClient
+		c = &copied
 		if c.generateSigningKey {
 			pending.SigningSeed = make([]byte, pqcrypto.SeedSize)
 			if _, err := rand.Read(pending.SigningSeed); err != nil {
@@ -374,7 +409,7 @@ func (c *AppPlatformEnrollmentClient) Enroll(ctx context.Context, out io.Writer)
 			return nil, fmt.Errorf("app enrollment: seal signing key: %w", err)
 		}
 	}
-	if err := c.writeCredentials(completionResp.App, appKeyPEM); err != nil {
+	if err := c.writeCredentials(completionResp.App, appKeyPEM, pending); err != nil {
 		return nil, err
 	}
 	if err := c.removePendingState(pendingPath); err != nil && !isNotFound(err) {
@@ -587,13 +622,14 @@ func (c *AppPlatformEnrollmentClient) removePendingState(relPath string) error {
 }
 
 func (c *AppPlatformEnrollmentClient) submitRequest(ctx context.Context, pending *appPendingState, token string) (*models.PlatformEnrollmentCreateResponse, error) {
-	endpoint := c.gatewayHTTPURL + constants.APIPaths.AuthPlatformEnrollmentRequest
+	endpoint := c.gatewayURL + constants.APIPaths.AuthPlatformEnrollmentRequest
 	payload := models.PlatformEnrollmentCreateRequest{
 		ComponentKind: models.PlatformComponentApplication,
 		AppName:       c.appName,
 		InstanceID:    c.instanceID,
 		Hostname:      c.hostname,
 		TokenHash:     models.PlatformEnrollmentTokenHash(token),
+		DeviceLinkKey: c.deviceLinkKey,
 		App: &models.PlatformAppCSRPayload{
 			CSRPEM: pending.CSRPEM,
 		},
@@ -634,9 +670,18 @@ func (c *AppPlatformEnrollmentClient) submitRequest(ctx context.Context, pending
 			return nil, fmt.Errorf("app enrollment: read request response: %w", err)
 		}
 
-		if resp.StatusCode == http.StatusForbidden && isGatewayRequiresBootstrap(respBody) {
+		if resp.StatusCode == http.StatusCreated || resp.StatusCode == http.StatusOK {
+			var createResp models.PlatformEnrollmentCreateResponse
+			if err := json.Unmarshal(respBody, &createResp); err != nil {
+				return nil, fmt.Errorf("app enrollment: parse create response: %w", err)
+			}
+			return &createResp, nil
+		}
+
+		gwErr := httpclient.DecodeGatewayError(resp.StatusCode, respBody)
+		if errors.Is(gwErr, constants.ErrPlatformEnrollmentRequiresBootstrap) {
 			if time.Now().After(deadline) {
-				return nil, fmt.Errorf("app enrollment: timed out waiting for gateway bootstrap: %s", string(respBody))
+				return nil, fmt.Errorf("app enrollment: timed out waiting for gateway bootstrap: %w", gwErr)
 			}
 			if waitErr := c.sleep(ctx, delay, appEnrollSubmitJitter); waitErr != nil {
 				return nil, waitErr
@@ -645,19 +690,16 @@ func (c *AppPlatformEnrollmentClient) submitRequest(ctx context.Context, pending
 			continue
 		}
 
-		if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
-			if resp.StatusCode == http.StatusConflict {
-				_ = c.removePendingState(c.pendingStatePath())
-				return nil, fmt.Errorf("app enrollment: pending request conflicts with gateway state (HTTP 409); pending state cleared, start enrollment again to create a fresh request")
-			}
-			return nil, fmt.Errorf("app enrollment: request rejected: HTTP %d: %s", resp.StatusCode, string(respBody))
+		if resp.StatusCode != http.StatusConflict {
+			return nil, fmt.Errorf("app enrollment: request rejected: %w", gwErr)
 		}
-
-		var createResp models.PlatformEnrollmentCreateResponse
-		if err := json.Unmarshal(respBody, &createResp); err != nil {
-			return nil, fmt.Errorf("app enrollment: parse create response: %w", err)
+		_ = c.removePendingState(c.pendingStatePath())
+		if errors.Is(gwErr, constants.ErrDeviceLinkKeyConsumed) {
+			// Starting again with the same key cannot succeed; the owner must
+			// mint a new Device Link Key.
+			return nil, fmt.Errorf("app enrollment: pending state cleared: %w", gwErr)
 		}
-		return &createResp, nil
+		return nil, fmt.Errorf("app enrollment: pending request conflicts with gateway state; pending state cleared, start enrollment again to create a fresh request: %w", gwErr)
 	}
 }
 
@@ -667,7 +709,7 @@ func (c *AppPlatformEnrollmentClient) submitRequest(ctx context.Context, pending
 // instead of polling for it. A dropped connection or a rate-limited response
 // redials after a bounded delay.
 func (c *AppPlatformEnrollmentClient) awaitDecision(ctx context.Context, token string, deadline time.Duration) error {
-	endpoint := fmt.Sprintf("%s%s?token=%s&wait=true", c.gatewayHTTPURL, constants.APIPaths.AuthPlatformEnrollmentStatus, url.QueryEscape(token))
+	endpoint := fmt.Sprintf("%s%s?token=%s&wait=true", c.gatewayURL, constants.APIPaths.AuthPlatformEnrollmentStatus, url.QueryEscape(token))
 	holdCtx, cancelHold := context.WithTimeout(ctx, deadline)
 	defer cancelHold()
 
@@ -712,7 +754,7 @@ func (c *AppPlatformEnrollmentClient) awaitDecision(ctx context.Context, token s
 		}
 
 		if resp.StatusCode != http.StatusOK {
-			return fmt.Errorf("app enrollment: status query failed: HTTP %d: %s", resp.StatusCode, string(respBody))
+			return fmt.Errorf("app enrollment: status query failed: %w", httpclient.DecodeGatewayError(resp.StatusCode, respBody))
 		}
 
 		var statusResp models.PlatformEnrollmentStatusResponse
@@ -739,7 +781,7 @@ func (c *AppPlatformEnrollmentClient) awaitDecision(ctx context.Context, token s
 }
 
 func (c *AppPlatformEnrollmentClient) submitCompletion(ctx context.Context, token string, proofs models.PlatformEnrollmentProofs) (*models.PlatformEnrollmentCompleteResponse, error) {
-	endpoint := c.gatewayHTTPURL + constants.APIPaths.AuthPlatformEnrollmentComplete
+	endpoint := c.gatewayURL + constants.APIPaths.AuthPlatformEnrollmentComplete
 	payload := models.PlatformEnrollmentCompleteRequest{
 		Token:  token,
 		Proofs: proofs,
@@ -769,7 +811,7 @@ func (c *AppPlatformEnrollmentClient) submitCompletion(ctx context.Context, toke
 		return nil, fmt.Errorf("app enrollment: read completion response: %w", err)
 	}
 	if resp.StatusCode != http.StatusCreated {
-		return nil, fmt.Errorf("app enrollment: completion rejected: HTTP %d: %s", resp.StatusCode, string(respBody))
+		return nil, fmt.Errorf("app enrollment: completion rejected: %w", httpclient.DecodeGatewayError(resp.StatusCode, respBody))
 	}
 
 	var completionResp models.PlatformEnrollmentCompleteResponse
@@ -779,7 +821,24 @@ func (c *AppPlatformEnrollmentClient) submitCompletion(ctx context.Context, toke
 	return &completionResp, nil
 }
 
-func (c *AppPlatformEnrollmentClient) writeCredentials(creds *models.PlatformEnrollmentAppCredentials, keyPEM string) error {
+func (c *AppPlatformEnrollmentClient) writeCredentials(creds *models.PlatformEnrollmentAppCredentials, keyPEM string, pending *appPendingState) error {
+	expectedFP := c.rootCAFingerprint
+	if expectedFP == "" && pending != nil {
+		expectedFP = pending.RootCAFingerprint
+	}
+	if creds.TrustBundle != "" && expectedFP != "" {
+		bundleFP, err := certs.RootCAFingerprintFromPEM([]byte(creds.TrustBundle))
+		if err != nil {
+			return fmt.Errorf("app enrollment: verify returned trust bundle: %w", err)
+		}
+		pinnedFP, err := certs.ParseRootCAFingerprintHex(expectedFP)
+		if err != nil {
+			return fmt.Errorf("app enrollment: invalid pinned root CA fingerprint: %w", err)
+		}
+		if bundleFP != pinnedFP {
+			return fmt.Errorf("app enrollment: %w: returned trust bundle root CA does not match device link key", constants.ErrDeviceLinkKeyCAMismatch)
+		}
+	}
 	certRel, err := c.fileSvc.RelFromAbs(c.cfg.AppCertFile(c.appName))
 	if err != nil {
 		certRel = c.cfg.AppCertFile(c.appName)
@@ -859,12 +918,37 @@ func csrFingerprint(csrPEM string) (string, error) {
 	return serviceauth.CSRFingerprint(csrPEM)
 }
 
+func (c *AppPlatformEnrollmentClient) resolveHTTPClient(pending *appPendingState) (*http.Client, error) {
+	if c.httpClient != nil {
+		return c.httpClient, nil
+	}
+	fpHex := c.rootCAFingerprint
+	if fpHex == "" && pending != nil {
+		fpHex = strings.TrimSpace(pending.RootCAFingerprint)
+	}
+	if fpHex != "" {
+		fp, err := certs.ParseRootCAFingerprintHex(fpHex)
+		if err != nil {
+			return nil, fmt.Errorf("app enrollment: %w", err)
+		}
+		return &http.Client{
+			Timeout:   httpclient.DefaultTimeout,
+			Transport: httpclient.NewIPv4Transport(certs.DeviceLinkTLSConfig(fp, tlsServerNameForURL(c.gatewayURL))),
+		}, nil
+	}
+	if bundleBytes, err := ReadTrustBundle(c.fileSvc, c.cfg); err == nil && len(bundleBytes) > 0 {
+		return BuildTrustedClient(c.fileSvc, c.cfg, httpclient.DefaultTimeout)
+	}
+	return nil, fmt.Errorf("app enrollment: %w: pass --link-key <key> (minted on the Gateway via 'ztd operator link-key' or the Console), or run from a directory holding the Gateway trust bundle", constants.ErrDeviceLinkKeyRequired)
+}
+
 func (c *AppPlatformEnrollmentClient) doHTTPRequest(ctx context.Context, req *http.Request) (*http.Response, error) {
 	client := c.httpClient
 	if client == nil {
-		client = &http.Client{
-			Timeout:   httpclient.DefaultTimeout,
-			Transport: httpclient.NewIPv4Transport(nil),
+		var err error
+		client, err = c.resolveHTTPClient(nil)
+		if err != nil {
+			return nil, err
 		}
 	}
 	return client.Do(req.WithContext(ctx))
@@ -879,14 +963,4 @@ func parseRetryAfter(value string) time.Duration {
 		return 0
 	}
 	return time.Duration(seconds) * time.Second
-}
-
-func isGatewayRequiresBootstrap(body []byte) bool {
-	var gwErr struct {
-		Error string `json:"error"`
-	}
-	if err := json.Unmarshal(body, &gwErr); err == nil {
-		return gwErr.Error == constants.ErrPlatformEnrollmentRequiresBootstrap.Error()
-	}
-	return false
 }

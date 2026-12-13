@@ -285,12 +285,11 @@ Mutations that traverse a ztd ingress use a typed `GovernanceEnvelope` (`INV-BOU
 
 ### Gateway HTTP boundary
 
-`gateway.HTTPHandler` in `internal/services/gateway/gateway_http.go` is the routing shell. `initHTTPHandler` in `gateway_service.go` builds two listeners, both bound to `Gateway.ListenHost` (`--listen-host`, default `127.0.0.1`; `0.0.0.0` must be requested explicitly):
+`gateway.HTTPHandler` in `internal/services/gateway/gateway_http.go` is the routing shell. `initHTTPHandler` in `gateway_service.go` builds the single Gateway listener, bound to `Gateway.ListenHost` (`--listen-host`, default `127.0.0.1`; `0.0.0.0` must be requested explicitly). There is no plain HTTP listener:
 
 | Field | Listener | Handler | Role |
 | :--- | :--- | :--- | :--- |
-| `server` | `Gateway.HTTPPort` | `buildHTTPRouter` | Plain HTTP: bootstrap health, state, bootstrap, CA bundle and fingerprint, CLI recovery request/status/complete, platform enrollment request/status/complete, Operator bootstrap websocket, `/.well-known/ztd/bin/`, deploy scripts. Other paths redirect to HTTPS. Path-traversal guard and rate limit wrap mux. |
-| `publicServer` | `Gateway.HTTPSPort` | `HTTPHandler` (`buildPublicRouter`) | Full API. TLS `ClientAuth` is `VerifyClientCertIfGiven`. `AuthService.Middleware` classifies routes. `RouteAuthRegistry.AuthMode` defaults unknown paths to `RouteAuthMTLS`. CORS and path-traversal guard wrap handler. |
+| `publicServer` | `Gateway.HTTPSPort` | `HTTPHandler` (`buildPublicRouter`) | Full API, including public discovery, bootstrap, enrollment, and `/.well-known/ztd/bin/` downloads. TLS `ClientAuth` is `VerifyClientCertIfGiven`. `AuthService.Middleware` classifies routes. `RouteAuthRegistry.AuthMode` defaults unknown paths to `RouteAuthMTLS`. CORS and path-traversal guard wrap handler. |
 
 Controller domains registered on HTTPS router (`HTTPHandlerDependencies`):
 

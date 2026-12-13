@@ -33,9 +33,9 @@ import (
 // An unset posture selects doctrine, the Gateway's startup default; the Gateway
 // itself rejects an empty posture.
 type testGatewayOpts struct {
-	posture  constants.Posture
-	httpPort int
-	logger   *slog.Logger
+	posture   constants.Posture
+	httpsPort int
+	logger    *slog.Logger
 	// inference is the Gateway's inference config; the zero value disables it.
 	inference config.InferenceConfig
 }
@@ -56,7 +56,7 @@ func newTestGatewayService(t *testing.T, opts testGatewayOpts) *GatewayModeServi
 	cfg.Gateway.PKIDir = testutil.TempDir(t)
 	cfg.Gateway.SecretsDir = fileSvc.Resolve(constants.SecretsDirname)
 	cfg.Gateway.VaultDir = fileSvc.Resolve(constants.VaultDirname)
-	cfg.Gateway.HTTPPort = opts.httpPort
+	cfg.Gateway.HTTPSPort = opts.httpsPort
 	cfg.Gateway.Posture = constants.PostureDoctrine
 	if opts.posture != "" {
 		cfg.Gateway.Posture = opts.posture
@@ -80,7 +80,7 @@ func TestNewGatewayModeService(t *testing.T) {
 	ls := newTestGatewayService(t, testGatewayOpts{})
 
 	assert.NotNil(t, ls)
-	assert.NotNil(t, ls.server)
+	assert.NotNil(t, ls.publicServer)
 	assert.NotNil(t, ls.pki)
 	assert.False(t, ls.running)
 }
@@ -112,7 +112,7 @@ func TestGateway_NoPlaintextOnDiskAfterBoot(t *testing.T) {
 	cfg.Gateway.PKIDir = testutil.TempDir(t)
 	cfg.Gateway.SecretsDir = fileSvc.Resolve(constants.SecretsDirname)
 	cfg.Gateway.VaultDir = fileSvc.Resolve(constants.VaultDirname)
-	cfg.Gateway.HTTPPort = 0
+	cfg.Gateway.HTTPSPort = 0
 	cfg.Gateway.Posture = constants.PostureDoctrine
 
 	ks, err := keystore.NewWithKeyringAndFS(logger, keystoretest.NewMemoryKeyring(), fileSvc)

@@ -45,7 +45,6 @@ type GatewayConfig struct {
 	// ProvenanceOperatorModelStorageFormat is the model store layout.
 	ProvenanceOperatorModelStorageFormat string            `json:"provenance_operator_model_storage_format,omitempty"`
 	Posture                              constants.Posture `json:"posture"`
-	HTTPPort                             int               `json:"http_port"`
 	HTTPSPort                            int               `json:"https_port"`
 	ListenHost                           string            `json:"listen_host,omitempty"`
 	DataDir                              string            `json:"data_dir,omitempty"`
@@ -167,7 +166,6 @@ func RunGateway(cfg GatewayConfig, vi VersionInfo) error {
 		ProvenanceOperatorModelStorageRoot:   cfg.ProvenanceOperatorModelStorageRoot,
 		ProvenanceOperatorModelStorageFormat: cfg.ProvenanceOperatorModelStorageFormat,
 		Posture:                              cfg.Posture,
-		HTTPPort:                             cfg.HTTPPort,
 		HTTPSPort:                            cfg.HTTPSPort,
 		ListenHost:                           cfg.ListenHost,
 		DataDir:                              cfg.DataDir,
@@ -193,7 +191,7 @@ func RunGateway(cfg GatewayConfig, vi VersionInfo) error {
 	if err != nil {
 		return fmt.Errorf("gateway: load configuration: %w", err)
 	}
-	gatewayCfg.Gateway.HTTPPort, gatewayCfg.Gateway.HTTPSPort = config.ResolveGatewayPorts(gatewayCfg.Gateway.HTTPPort, gatewayCfg.Gateway.HTTPSPort)
+	gatewayCfg.Gateway.HTTPSPort = config.ResolveGatewayPort(gatewayCfg.Gateway.HTTPSPort)
 	gatewayCfg.Gateway.EvalExplorerEnabled = cfg.EvalExplorerEnabled
 	gatewayCfg.Gateway.PublicSpectatorEnabled = cfg.PublicSpectatorEnabled
 	gatewayCfg.Gateway.PublicSpectatorPrivateAddr = cfg.PublicSpectatorPrivateAddr

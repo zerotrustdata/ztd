@@ -13,8 +13,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/zerotrustdata/ztd/internal/cli/api"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/httpclient"
 )
 
 // requestTimeout bounds each Gateway request issued from a key press.
@@ -288,7 +288,7 @@ func withDeadline[T tea.Msg](timeout time.Duration, fetch func(context.Context) 
 // noteSessionError marks the connection failed when err is a Gateway 401, so
 // an expired CLI session shows the same recovery as the rest of the CLI.
 func (m Model) noteSessionError(err error) Model {
-	if api.IsUnauthorized(err) {
+	if httpclient.IsUnauthorized(err) {
 		m.connStatus = ConnFailed
 		m.connDetail = sessionExpiredDetail
 	}

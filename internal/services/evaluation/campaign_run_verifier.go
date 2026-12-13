@@ -113,6 +113,7 @@ func (v *CampaignRunVerifier) VerifyRun(ctx context.Context, store *Store, runID
 		JudgeVariant:             spec.GetJudgeVariant(),
 		Personas:                 catalog.GetPersonas(),
 		ToolCallingProbeRequired: catalog.GetToolCallingProbeRequired(),
+		RoleThinkingPolicy:       spec.GetRoleThinkingPolicy(),
 	}
 	switch run.GetLane() {
 	case evalv1.EvaluationLane_EVALUATION_LANE_SYSTEM:

@@ -62,7 +62,6 @@ func TestGatewayStart_StoppedGatewayStartsWithoutContactingOllama(t *testing.T) 
 	cmd.SetContext(t.Context())
 	cmd.SetArgs([]string{
 		"--posture", string(constants.PostureDoctrine),
-		"--http-port", strconv.Itoa(unusedLoopbackPort(t)),
 		"--https-port", strconv.Itoa(unusedLoopbackPort(t)),
 		"--inference-ollama-endpoint", ollama.URL,
 		// The evaluation feed listens on fixed loopback ports a developer

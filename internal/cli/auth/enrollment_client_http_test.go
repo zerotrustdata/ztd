@@ -42,10 +42,11 @@ func writeJSONResponse(t *testing.T, w http.ResponseWriter, status int, v any) {
 	require.NoError(t, json.NewEncoder(w).Encode(v))
 }
 
-// discoveryStub serves the plain-HTTP discovery surface the unauthenticated
+// discoveryStub serves the pre-mTLS HTTPS surface the unauthenticated
 // enrollment calls use. A nil handler for a path answers 404.
 type discoveryStub struct {
 	server *httptest.Server
+	caPEM  []byte
 	mu     sync.Mutex
 	hits   map[string]int
 }
@@ -56,10 +57,13 @@ func (s *discoveryStub) hitCount(path string) int {
 	return s.hits[path]
 }
 
-func newDiscoveryClient(t *testing.T) (*EnrollmentClient, *config.Config) {
+// newDiscoveryClient returns an enrollment client whose runtime trust bundle
+// authenticates stub, as `ztd login` on the Gateway host does.
+func newDiscoveryClient(t *testing.T, stub *discoveryStub) (*EnrollmentClient, *config.Config) {
 	t.Helper()
-	_, cfg := newAuthTestEnv(t)
-	return NewEnrollmentClient(cfg, fixedFingerprint), cfg
+	fileSvc, cfg := newAuthTestEnv(t)
+	require.NoError(t, WriteTrustBundleFS(fileSvc, cfg, stub.caPEM, constants.PermFilePrivate))
+	return NewEnrollmentClientWithTrust(fileSvc, cfg, "", fixedFingerprint), cfg
 }
 
 func bootstrapResponseFrom(a EnrollmentArtifacts) models.BootstrapResponse {
@@ -89,7 +93,6 @@ func TestNewEnrollmentClient_DefaultsFingerprintGeneratorWhenNotInjected(t *test
 	fp, err := injected.systemFingerprint()
 	require.NoError(t, err)
 	assert.Equal(t, testSystemFingerprint, fp)
-	assert.Equal(t, httpTimeout, injected.httpClient.Timeout)
 }
 
 // ---------------------------------------------------------------------------

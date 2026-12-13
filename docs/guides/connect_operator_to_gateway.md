@@ -32,7 +32,7 @@ Connecting a new Operator follows five steps:
 
 1. Start the Gateway.
 2. Enroll the first Gateway owner if not already bootstrapped.
-3. Start the Operator with the Gateway endpoint. The Operator submits a platform enrollment request and waits for approval.
+3. Mint a one-time Device Link Key and start the Operator with the Gateway endpoint and that key. The Operator submits a platform enrollment request and waits for approval.
 4. Approve the request from an enrolled owner CLI.
 5. The Operator receives its issued credentials and connects to the pub/sub channel automatically.
 
@@ -45,23 +45,23 @@ The reference Gateway and Operator are subcommands in the same static `ztd` bina
 **Gateway host requirements:**
 
 - A running `ztd` Gateway, started with `./ztd gw start`.
-- TCP ports 8080 and 8443 (the defaults) reachable from the Operator host; see [Endpoint Requirements](#endpoint-requirements) for the bind host and shifted ports. Port 8080 serves the Operator bootstrap websocket (`/ws/operator/bootstrap`) for enrollment. Port 8443 serves authenticated APIs and the mTLS WebSocket pub/sub connection for active Operators.
+- TCP port 8443 (the default) reachable from the Operator host; see [Endpoint Requirements](#endpoint-requirements) for the bind host and shifted ports. The HTTPS listener serves the Operator bootstrap websocket (`/ws/operator/bootstrap`) for enrollment, authenticated APIs, and the mTLS WebSocket pub/sub connection for active Operators.
 - A certificate identity that matches the hostname the Operator uses to reach it. The default certificate mode detects hostnames and IP addresses at Gateway startup.
-- An enrolled owner CLI identity to approve Operator enrollment requests.
+- An enrolled owner CLI identity to mint Device Link Keys and approve Operator enrollment requests.
 
 **Operator host requirements:**
 
 - The `ztd` binary and a writable working directory. The Operator creates its `.ztd/` runtime tree (`vault/`, `secrets/`, `data/ztd.db`, and `data/ledger/`) under `--working-dir`, or under the launch directory when the flag is omitted. Enrollment keys, certificates, and session credentials are held only in process memory.
-- Outbound access to the Gateway on ports 8080 (bootstrap websocket) and 8443 (mTLS pub/sub).
+- Outbound access to the Gateway on port 8443 (bootstrap websocket and mTLS pub/sub).
 - A working directory of its own. `--working-dir` selects both where commands run and where the runtime tree lives. Operator start refuses a directory that already holds a Gateway runtime.
 
 No inbound port is required on the Operator host.
 
 ### Endpoint Requirements
 
-Use a hostname with `ztd operator start --endpoint`, without an `http://` or `https://` scheme. The Operator uses Gateway port 8080 for enrollment and port 8443 for mTLS WebSocket pub/sub channels carrying commands, heartbeats, results, and receipts. A `host:port` endpoint sets the enrollment port; set the pub/sub port with `--gateway-https-port`. The Operator uses WebSocket connections for bootstrap and active pub/sub; it does not call the Gateway's ordinary HTTP APIs. Command verification uses the admission snapshot already bound into the envelope; receipt state roots come from the Operator's local store.
+Use a hostname with `ztd operator start --endpoint`, without an `http://` or `https://` scheme. The Operator uses Gateway HTTPS port 8443 both for enrollment over `wss://` and for the mTLS WebSocket pub/sub channels carrying commands, heartbeats, results, and receipts. A `host:port` endpoint or `--gateway-https-port` sets that port. The Operator uses WebSocket connections for bootstrap and active pub/sub; it does not call the Gateway's ordinary HTTP APIs. Command verification uses the admission snapshot already bound into the envelope; receipt state roots come from the Operator's local store.
 
-The Gateway HTTP and HTTPS listeners bind `127.0.0.1` by default. Start the Gateway with `make up-public` or `make gw-public` (or `./ztd gw start --listen-host 0.0.0.0`) before connecting Operators from other hosts. If a default HTTP port is busy, background `./ztd gw start` probes offsets 0 to 99 (skipping Gateway-reserved loopback ports `8081`, `8082`, and `5173`) for the first free HTTP port, shifts the HTTPS port by that same offset, and prints the bound ports; give the Operator `--endpoint <gateway-host>:<http-port> --gateway-https-port <https-port>` with those ports.
+The Gateway HTTPS listener binds `127.0.0.1` by default. Start the Gateway with `make up-public` or `make gw-public` (or `./ztd gw start --listen-host 0.0.0.0`) before connecting Operators from other hosts. If the default HTTPS port is busy, background `./ztd gw start` probes offsets 0 to 99 (skipping Gateway-reserved loopback ports `8081`, `8082`, and `5173`) for the first free port and prints it; give the Operator `--endpoint <gateway-host>:<https-port>` (or `--gateway-https-port <https-port>`) with that port.
 
 ---
 
@@ -85,33 +85,43 @@ Verify the Gateway process is running:
 
 ### 2. Enroll the Gateway Owner
 
-On the Gateway host or on an owner workstation with network access, set the shell variable `GATEWAY_HOST` to the Gateway hostname (for example, `export GATEWAY_HOST=gw.example.internal`), then run:
+On the Gateway host, set the shell variable `GATEWAY_HOST` to the Gateway hostname (for example, `export GATEWAY_HOST=gw.example.internal`), then run from the Gateway working directory:
 
 ```bash
 ./ztd auth enroll user --endpoint "$GATEWAY_HOST"
 ```
 
-Enrollment creates the first user and CLI session on an unbootstrapped Gateway, installs the Gateway root CA into the operating system trust store, and runs the browser passkey ceremony. Use `--no-system-trust` if an administrator has installed the root CA separately. Use `--headless` for an mTLS-only CLI identity.
+The pre-mTLS enrollment client trusts the Gateway through the CA bundle the Gateway writes to `.ztd/pki/trust/ztdg-ca-bundle.pem` at startup. A host without that bundle passes `--link-key <key>`, a Device Link Key the owner mints on the Gateway; without either, enrollment fails closed with `ErrDeviceLinkKeyRequired`. Enrollment creates the first user and CLI session on an unbootstrapped Gateway, installs the Gateway root CA into the operating system trust store, and runs the browser passkey ceremony. Use `--no-system-trust` if an administrator has installed the root CA separately. Use `--headless` for an mTLS-only CLI identity.
 
 ### 3. Start the Operator
 
-On the Operator host, set `GATEWAY_HOST` to the Gateway hostname as in step 2, then start the Operator in the foreground:
+On the Gateway host, mint a one-time Device Link Key as the owner:
 
 ```bash
-./ztd operator start --endpoint "$GATEWAY_HOST"
+./ztd operator link-key
+```
+
+The key (`ztd_dlk_...`) embeds the Gateway Root CA SHA-256 fingerprint and a 256-bit one-time secret. It expires after 2 minutes by default (`--ttl`, 1s to 5m); `--count` mints several, and `-q` prints only the keys. The Console's Deploy panel mints the same key. Set the shell variable `LINK_KEY` to the printed key.
+
+On the Operator host, set `GATEWAY_HOST` to the Gateway hostname as in step 2 and `LINK_KEY` to the minted key, then start the Operator in the foreground before the key expires:
+
+```bash
+./ztd operator start --endpoint "$GATEWAY_HOST" --link-key "$LINK_KEY"
 ```
 
 For a same-host deployment, give the Operator its own working directory so it does not share the Gateway's `.ztd/`:
 
 ```bash
-./ztd operator start --endpoint localhost --working-dir ~/.ztd-operator
+./ztd operator start --endpoint localhost --link-key "$LINK_KEY" --working-dir ~/.ztd-operator
 ```
+
+`operator start` without `--link-key` fails with `ErrDeviceLinkKeyRequired`. A key that was already used fails with `ErrDeviceLinkKeyConsumed`, and a key minted on a different Gateway fails the TLS handshake with `ErrDeviceLinkKeyCAMismatch`; mint a new key in either case. `ztd operator deploy --background` mints one key per started Operator automatically.
 
 The first start of a new Operator runtime prints a recovery key once and waits for you to type it back. That key is the only offline copy of this Operator's master key. Lose it and the OS key store, and this Operator cannot be restored. `operator deploy` from a terminal on this machine shows the key before it starts a local worker. A remote deploy has no terminal on the far host, so pass `--accept-unrecoverable` or run `operator start` in a terminal on that host first. Install a saved key with `./ztd operator recover`. See [Recovery key](../architecture/encryption.md#recovery-key).
 
 The Operator executes:
 1. Generates an Operator ML-DSA-65 key, its certificate signing request (CSR), and a request token in memory.
-2. Opens a websocket to `ws://<gateway-host>:8080/ws/operator/bootstrap` and sends the enrollment request.
+2. Opens a websocket to `wss://<gateway-host>:8443/ws/operator/bootstrap` over TLS 1.3, pins the presented ML-DSA-65 chain to the Root CA fingerprint in the Device Link Key, and sends the enrollment request with the key's secret. The Gateway consumes the key when it admits the request.
 3. Prints the request ID and approval command (`Approve on the Gateway host with:` followed by `./ztd auth enroll approve <request-id>` on its own line), signs the completion transcript with the Operator private key as proof of possession, enters `pending_approval`, and holds the socket open.
 
 ### 4. Inspect and Approve the Request
@@ -142,15 +152,13 @@ A successful connection logs `Channel established - Ready to receive`. The Opera
 
 ## Pin the Gateway CA
 
-To pin the Gateway CA explicitly, with `GATEWAY_HOST` set as in step 2, copy the Gateway's `.ztd/pki/trust/ztdg-ca-bundle.pem` to this host and set `TRUST_BUNDLE` to the copied file's path:
+The Device Link Key already pins the Gateway Root CA during enrollment. To verify the Gateway against an explicit CA bundle instead, with `GATEWAY_HOST` and `LINK_KEY` set as in step 3, copy the Gateway's `.ztd/pki/trust/ztdg-ca-bundle.pem` to this host and set `TRUST_BUNDLE` to the copied file's path:
 
 ```bash
-./ztd operator start \
-  --endpoint "$GATEWAY_HOST" \
-  --trust-bundle "$TRUST_BUNDLE"
+./ztd operator start --endpoint "$GATEWAY_HOST" --link-key "$LINK_KEY" --trust-bundle "$TRUST_BUNDLE"
 ```
 
-With `--trust-bundle`, the Operator enrolls over `wss://` on the Gateway HTTPS port (8443 by default), verifying the Gateway certificate against this CA before sending its request.
+With `--trust-bundle`, the Operator verifies the Gateway certificate on the `wss://` bootstrap against this CA, and the bundle overrides the one delivered at enrollment. The Device Link Key is still required to admit the enrollment request.
 
 ---
 
@@ -185,16 +193,16 @@ Deploy and start Operators over SSH, with `GATEWAY_HOST` set as in step 2. Remot
 Deploy several Operators in one run with `--count`; `--count` and `--start-index` must select Operators within 1 to 5000. With `--local` alone, the Operators land in `.ztd/operators/op-00001` onward under the project runtime tree:
 
 ```bash
-./ztd operator deploy --local --endpoint localhost --count 10 \
-  --capabilities data --trust-bundle "$PWD/.ztd/pki/trust/ztdg-ca-bundle.pem" --background --approve
+./ztd operator deploy --local --endpoint localhost --count 10 --capabilities data --background --approve
 ```
 
 Add more Operators without replacing existing instances:
 
 ```bash
-./ztd operator deploy --local --endpoint localhost --start-index 11 --count 100 \
-  --capabilities data --trust-bundle "$PWD/.ztd/pki/trust/ztdg-ca-bundle.pem" --background --approve
+./ztd operator deploy --local --endpoint localhost --start-index 11 --count 100 --capabilities data --background --approve
 ```
+
+`operator deploy --background` mints one Device Link Key per started Operator through the owner CLI, so no CA bundle needs to be staged.
 
 ---
 
@@ -247,7 +255,7 @@ To stop all local Operators running under the current user (Linux, macOS, and Wi
 ./ztd operator stop
 ```
 
-This discovers `ztd operator start` processes owned by the current user and targets only those Operators; it does not stop the Gateway or unrelated `ztd` commands. It first requests governed shutdown where an active Gateway connection is available, then waits for exit and escalates to the platform process termination mechanism if needed. On Windows, both escalation signals terminate the process because Windows has no catchable `TERM` signal. Processes owned by another user, or that cannot be inspected due to permissions or bitness, are skipped. Local stop does not revoke enrollment; because Operator credentials are memory-only, the next start performs enrollment again and needs owner approval.
+This discovers `ztd operator start` processes owned by the current user and targets only those Operators; it does not stop the Gateway or unrelated `ztd` commands. It first requests governed shutdown where an active Gateway connection is available, then waits for exit and escalates to the platform process termination mechanism if needed. On Windows, both escalation signals terminate the process because Windows has no catchable `TERM` signal. Processes owned by another user, or that cannot be inspected due to permissions or bitness, are skipped. Local stop does not revoke enrollment; because Operator credentials are memory-only, the next start performs enrollment again with a fresh Device Link Key and needs owner approval.
 
 Enrolling again with the same system fingerprint or Actuator key supersedes the prior lease. The fingerprint covers the OS, architecture, CPU count, machine ID, hostname, working directory, account, and port. Capabilities are not part of it, so restarting an Operator with a capability added or removed (for example `--capabilities data,inference,provenance,observer`) replaces its prior lease. The Gateway terminates the earlier Operator record for that runtime identity and deactivates its session. Multiple Operators in distinct working directories or on distinct hosts can be enrolled with any mixture of capabilities.
 
@@ -269,7 +277,7 @@ A new Gateway holds the bootstrap socket until an owner exists. Run `./ztd auth 
 
 ### Bootstrap Websocket Does Not Connect
 
-Confirm port 8080 is reachable. `connection refused` from a remote host means the Gateway is not running or listens on loopback only; restart it with `make up-public` or `make gw-public` (`--listen-host 0.0.0.0`).
+Confirm port 8443 is reachable. `connection refused` from a remote host means the Gateway is not running or listens on loopback only; restart it with `make up-public` or `make gw-public` (`--listen-host 0.0.0.0`). `ErrDeviceLinkKeyCAMismatch` means the key was minted on a different Gateway; `ErrDeviceLinkKeyConsumed` or an expired key means it was already used or outlived its TTL. Mint a new key with `./ztd operator link-key`.
 
 ### Pub/Sub Connection Fails After Enrollment
 

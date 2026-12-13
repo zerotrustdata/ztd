@@ -175,13 +175,14 @@ function requestedUrls(fixture) {
 
 const hasSha256sum = Boolean(hostTool('sha256sum'));
 
-test('installer installs ./ztd when the download and checksum match', { skip: !hasSha256sum }, (t) => {
+test('ztd.sh downloads ./ztd when the download and checksum match', { skip: !hasSha256sum }, (t) => {
   const fixture = setup(t, { sha256sum: true });
   const result = runInstaller(fixture);
 
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /Installing ztd 2\.3\.2/);
-  assert.match(result.stdout, /Installed \.\/ztd/);
+  assert.match(result.stdout, /Downloading ztd 2\.3\.2/);
+  assert.match(result.stdout, /Downloaded \.\/ztd/);
+  assert.match(result.stdout, /Nothing was installed\. Run it in place; delete the file to remove it\./);
   assert.equal(readFileSync(join(fixture.work, 'ztd'), 'utf8'), '#!/bin/sh\necho ztd\n');
   assert.deepEqual(requestedUrls(fixture), [
     'https://zerotrustdata.io/latest.json',
@@ -203,12 +204,12 @@ test('ZTD_REQUIRE_SIGSTORE=1 fails closed when cosign is not installed', (t) => 
   assertNoLeftovers(fixture);
 });
 
-test('installer accepts a pretty-printed latest.json', (t) => {
+test('ztd.sh accepts a pretty-printed latest.json', (t) => {
   const fixture = setup(t, { shasum: true, latest: '{\n  "version": "2.3.2-rc.1"\n}\n' });
   const result = runInstaller(fixture);
 
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /Installing ztd 2\.3\.2-rc\.1/);
+  assert.match(result.stdout, /Downloading ztd 2\.3\.2-rc\.1/);
   assert.match(requestedUrls(fixture)[1], /\/v\/2\.3\.2-rc\.1\/ztd-linux-amd64$/);
 });
 
@@ -223,7 +224,7 @@ const MALFORMED_POINTERS = {
 };
 
 for (const [name, latest] of Object.entries(MALFORMED_POINTERS)) {
-  test(`installer fails closed on a malformed latest.json (${name}) and installs nothing`, (t) => {
+  test(`ztd.sh fails closed on a malformed latest.json (${name}) and writes nothing`, (t) => {
     const fixture = setup(t, { shasum: true, latest });
     const result = runInstaller(fixture);
 
@@ -235,7 +236,7 @@ for (const [name, latest] of Object.entries(MALFORMED_POINTERS)) {
   });
 }
 
-test('installer fails before any binary download when latest.json is missing', (t) => {
+test('ztd.sh fails before any binary download when latest.json is missing', (t) => {
   const fixture = setup(t, { shasum: true, latest: null });
   const result = runInstaller(fixture);
 
@@ -251,7 +252,7 @@ test('ZTD_VERSION pins the version and skips latest.json', (t) => {
   const result = runInstaller(fixture, { ZTD_VERSION: '2.4.0-rc.1' });
 
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /Installing ztd 2\.4\.0-rc\.1/);
+  assert.match(result.stdout, /Downloading ztd 2\.4\.0-rc\.1/);
   assert.deepEqual(requestedUrls(fixture), [
     'https://zerotrustdata.io/v/2.4.0-rc.1/ztd-linux-amd64',
     'https://zerotrustdata.io/v/2.4.0-rc.1/ztd-linux-amd64.sha256',
@@ -262,7 +263,7 @@ test('ZTD_VERSION pins the version and skips latest.json', (t) => {
 });
 
 for (const version of ['latest', '2.3', 'v2.3.2', '2.3.2/../../x', '2.3.2 ', '2.3.2\n']) {
-  test(`installer rejects an invalid ZTD_VERSION (${JSON.stringify(version)}) before any download`, (t) => {
+  test(`ztd.sh rejects an invalid ZTD_VERSION (${JSON.stringify(version)}) before any download`, (t) => {
     const fixture = setup(t, { shasum: true });
     const result = runInstaller(fixture, { ZTD_VERSION: version });
 
@@ -274,7 +275,7 @@ for (const version of ['latest', '2.3', 'v2.3.2', '2.3.2/../../x', '2.3.2 ', '2.
   });
 }
 
-test('installer falls back to shasum -a 256 when sha256sum is absent', (t) => {
+test('ztd.sh falls back to shasum -a 256 when sha256sum is absent', (t) => {
   const fixture = setup(t, { shasum: true, sha256sum: false });
   const result = runInstaller(fixture);
 
@@ -284,7 +285,7 @@ test('installer falls back to shasum -a 256 when sha256sum is absent', (t) => {
   assertNoLeftovers(fixture);
 });
 
-test('installer fails clearly when neither sha256sum nor shasum exists', (t) => {
+test('ztd.sh fails clearly when neither sha256sum nor shasum exists', (t) => {
   const fixture = setup(t, { shasum: false, sha256sum: false });
   const result = runInstaller(fixture);
 
@@ -293,7 +294,7 @@ test('installer fails clearly when neither sha256sum nor shasum exists', (t) => 
   assert.equal(existsSync(join(fixture.work, 'ztd')), false);
 });
 
-test('installer rejects a checksum mismatch and installs nothing', (t) => {
+test('ztd.sh rejects a checksum mismatch and writes nothing', (t) => {
   const fixture = setup(t, {
     shasum: true,
     checksum: `${sha256Hex('tampered binary')}  ztd-linux-amd64\n`
@@ -317,7 +318,7 @@ const MALFORMED_CHECKSUMS = {
 };
 
 for (const [name, checksum] of Object.entries(MALFORMED_CHECKSUMS)) {
-  test(`installer rejects a malformed checksum file (${name})`, (t) => {
+  test(`ztd.sh rejects a malformed checksum file (${name})`, (t) => {
     const fixture = setup(t, { shasum: true, checksum });
     const result = runInstaller(fixture);
 
@@ -328,7 +329,7 @@ for (const [name, checksum] of Object.entries(MALFORMED_CHECKSUMS)) {
   });
 }
 
-test('installer fails when the binary download fails (curl -f)', (t) => {
+test('ztd.sh fails when the binary download fails (curl -f)', (t) => {
   const fixture = setup(t, { shasum: true, fail: 'binary' });
   const result = runInstaller(fixture);
 
@@ -338,7 +339,7 @@ test('installer fails when the binary download fails (curl -f)', (t) => {
   assertNoLeftovers(fixture);
 });
 
-test('installer fails when the checksum download fails (curl -f)', (t) => {
+test('ztd.sh fails when the checksum download fails (curl -f)', (t) => {
   const fixture = setup(t, { shasum: true, fail: 'checksum' });
   const result = runInstaller(fixture);
 
@@ -348,7 +349,7 @@ test('installer fails when the checksum download fails (curl -f)', (t) => {
   assertNoLeftovers(fixture);
 });
 
-test('installer rejects an empty binary download', (t) => {
+test('ztd.sh rejects an empty binary download', (t) => {
   const fixture = setup(t, { shasum: true, binary: Buffer.alloc(0), checksum: `${sha256Hex('')}  ztd-linux-amd64\n` });
   const result = runInstaller(fixture);
 
@@ -358,7 +359,7 @@ test('installer rejects an empty binary download', (t) => {
   assertNoLeftovers(fixture);
 });
 
-test('installer rejects unsupported operating systems before any download', (t) => {
+test('ztd.sh rejects unsupported operating systems before any download', (t) => {
   const fixture = setup(t, { shasum: true, os: 'SunOS' });
   const result = runInstaller(fixture);
 
@@ -367,7 +368,7 @@ test('installer rejects unsupported operating systems before any download', (t) 
   assert.equal(existsSync(join(fixture.log, 'curl.log')), false);
 });
 
-test('installer rejects unsupported architectures before any download', (t) => {
+test('ztd.sh rejects unsupported architectures before any download', (t) => {
   const fixture = setup(t, { shasum: true, arch: 'riscv64' });
   const result = runInstaller(fixture);
 
@@ -376,7 +377,7 @@ test('installer rejects unsupported architectures before any download', (t) => {
   assert.equal(existsSync(join(fixture.log, 'curl.log')), false);
 });
 
-test('installer rejects combinations that have no published build', (t) => {
+test('ztd.sh rejects combinations that have no published build', (t) => {
   const fixture = setup(t, { shasum: true, os: 'Darwin', arch: 'i686' });
   const result = runInstaller(fixture);
 
@@ -385,7 +386,7 @@ test('installer rejects combinations that have no published build', (t) => {
   assert.equal(existsSync(join(fixture.log, 'curl.log')), false);
 });
 
-test('installer maps aarch64 to the arm64 artifact', (t) => {
+test('ztd.sh maps aarch64 to the arm64 artifact', (t) => {
   const fixture = setup(t, { shasum: true, arch: 'aarch64' });
   const result = runInstaller(fixture);
 
@@ -393,7 +394,7 @@ test('installer maps aarch64 to the arm64 artifact', (t) => {
   assert.match(readFileSync(join(fixture.log, 'curl.log'), 'utf8'), /ztd-linux-arm64/);
 });
 
-test('installer does not overwrite an existing ./ztd unless ZTD_OVERWRITE=1', (t) => {
+test('ztd.sh does not overwrite an existing ./ztd unless ZTD_OVERWRITE=1', (t) => {
   const fixture = setup(t, { shasum: true });
   writeFileSync(join(fixture.work, 'ztd'), 'operator-owned file\n');
 
@@ -408,7 +409,7 @@ test('installer does not overwrite an existing ./ztd unless ZTD_OVERWRITE=1', (t
   assert.equal(readFileSync(join(fixture.work, 'ztd'), 'utf8'), '#!/bin/sh\necho ztd\n');
 });
 
-test('installer works when the working directory and TMPDIR contain spaces', (t) => {
+test('ztd.sh works when the working directory and TMPDIR contain spaces', (t) => {
   const fixture = setup(t, { shasum: true });
   assert.match(fixture.work, / /);
   assert.match(fixture.scratch, / /);
@@ -419,7 +420,7 @@ test('installer works when the working directory and TMPDIR contain spaces', (t)
   assertNoLeftovers(fixture);
 });
 
-test('installer removes temporary files when terminated by SIGTERM mid-download', (t) => {
+test('ztd.sh removes temporary files when terminated by SIGTERM mid-download', (t) => {
   const fixture = setup(t, { shasum: true });
   // Replace the curl stub: it signals the installer shell (its parent) as a kill would, then blocks.
   const curl = join(fixture.env.PATH, 'curl');
@@ -434,7 +435,7 @@ kill -TERM "$PPID"
   assertNoLeftovers(fixture);
 });
 
-test('installer fails when no temporary directory can be created, before any download', (t) => {
+test('ztd.sh fails when no temporary directory can be created, before any download', (t) => {
   const fixture = setup(t, { shasum: true, env: { TMPDIR: join(tmpdir(), 'ztd-missing-' + process.pid, 'nope') } });
   const result = runInstaller(fixture);
 
@@ -444,7 +445,7 @@ test('installer fails when no temporary directory can be created, before any dow
   assert.equal(existsSync(join(fixture.work, 'ztd')), false);
 });
 
-test('installer removes temporary files when interrupted by SIGINT mid-download', (t) => {
+test('ztd.sh removes temporary files when interrupted by SIGINT mid-download', (t) => {
   const fixture = setup(t, { shasum: true });
   const curl = join(fixture.env.PATH, 'curl');
   writeFileSync(curl, `#!/bin/sh
@@ -458,7 +459,7 @@ kill -INT "$PPID"
   assertNoLeftovers(fixture);
 });
 
-test('installer refuses to write through a symbolic link, even with ZTD_OVERWRITE=1', (t) => {
+test('ztd.sh refuses to write through a symbolic link, even with ZTD_OVERWRITE=1', (t) => {
   const fixture = setup(t, { shasum: true });
   const outside = join(fixture.work, '..', 'outside-target');
   try {
@@ -478,7 +479,7 @@ test('installer refuses to write through a symbolic link, even with ZTD_OVERWRIT
   assert.equal(existsSync(join(fixture.log, 'curl.log')), false, 'refusal must happen before any download');
 });
 
-test('installer refuses to replace a directory named ztd, even with ZTD_OVERWRITE=1', (t) => {
+test('ztd.sh refuses to replace a directory named ztd, even with ZTD_OVERWRITE=1', (t) => {
   const fixture = setup(t, { shasum: true });
   mkdirSync(join(fixture.work, 'ztd'));
 
@@ -488,17 +489,17 @@ test('installer refuses to replace a directory named ztd, even with ZTD_OVERWRIT
   assert.equal(existsSync(join(fixture.log, 'curl.log')), false);
 });
 
-test('installer announces when it replaces an existing ./ztd with ZTD_OVERWRITE=1', (t) => {
+test('ztd.sh announces when it replaces an existing ./ztd with ZTD_OVERWRITE=1', (t) => {
   const fixture = setup(t, { shasum: true });
   writeFileSync(join(fixture.work, 'ztd'), 'older file\n');
 
   const result = runInstaller(fixture, { ZTD_OVERWRITE: '1' });
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stderr, /replacing existing \.\/ztd \(ZTD_OVERWRITE=1\); it was not checked as a previous ztd install/);
+  assert.match(result.stderr, /replacing existing \.\/ztd \(ZTD_OVERWRITE=1\); it was not checked as a previous ztd download/);
   assert.equal(readFileSync(join(fixture.work, 'ztd'), 'utf8'), '#!/bin/sh\necho ztd\n');
 });
 
-test('installer does not announce a replacement on a fresh install', (t) => {
+test('ztd.sh does not announce a replacement on a fresh download', (t) => {
   const fixture = setup(t, { shasum: true });
   const result = runInstaller(fixture);
 
@@ -506,30 +507,30 @@ test('installer does not announce a replacement on a fresh install', (t) => {
   assert.doesNotMatch(result.stderr, /replacing existing/);
 });
 
-test('installer installs into ZTD_INSTALL_DIR when it contains spaces, without sudo', (t) => {
+test('ztd.sh downloads into ZTD_DOWNLOAD_DIR when it contains spaces, without sudo', (t) => {
   const fixture = setup(t, { shasum: true });
   const installDir = join(fixture.work, 'user bin dir');
   mkdirSync(installDir);
 
-  const result = runInstaller(fixture, { ZTD_INSTALL_DIR: installDir });
+  const result = runInstaller(fixture, { ZTD_DOWNLOAD_DIR: installDir });
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /Installed .*user bin dir\/ztd/);
+  assert.match(result.stdout, /Downloaded .*user bin dir\/ztd/);
   assert.equal(readFileSync(join(installDir, 'ztd'), 'utf8'), '#!/bin/sh\necho ztd\n');
   assert.equal(existsSync(join(fixture.work, 'ztd')), false, 'the working directory must not be used');
   assert.equal(existsSync(join(fixture.log, 'sudo.log')), false, 'sudo must never be invoked');
   assertNoLeftovers(fixture);
 });
 
-test('installer fails before any download when ZTD_INSTALL_DIR does not exist', (t) => {
+test('ztd.sh fails before any download when ZTD_DOWNLOAD_DIR does not exist', (t) => {
   const fixture = setup(t, { shasum: true });
-  const result = runInstaller(fixture, { ZTD_INSTALL_DIR: join(fixture.work, 'missing') });
+  const result = runInstaller(fixture, { ZTD_DOWNLOAD_DIR: join(fixture.work, 'missing') });
 
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /install directory not found/);
+  assert.match(result.stderr, /download directory not found/);
   assert.equal(existsSync(join(fixture.log, 'curl.log')), false);
 });
 
-test('installer never invokes sudo when the install directory is not writable', (t) => {
+test('ztd.sh never invokes sudo when the download directory is not writable', (t) => {
   if (process.platform === 'win32') {
     t.skip('chmod does not enforce read-only directories on Windows');
     return;
@@ -544,17 +545,17 @@ test('installer never invokes sudo when the install directory is not writable', 
   chmodSync(installDir, 0o555);
   let result;
   try {
-    result = runInstaller(fixture, { ZTD_INSTALL_DIR: installDir });
+    result = runInstaller(fixture, { ZTD_DOWNLOAD_DIR: installDir });
   } finally {
     chmodSync(installDir, 0o755);
   }
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /install directory is not writable.*no sudo is attempted/);
+  assert.match(result.stderr, /download directory is not writable.*no sudo is attempted/);
   assert.equal(existsSync(join(fixture.log, 'sudo.log')), false, 'sudo must never be invoked');
   assert.equal(existsSync(join(fixture.log, 'curl.log')), false);
 });
 
-test('installer points Windows shells at ztd.ps1', (t) => {
+test('ztd.sh points Windows shells at ztd.ps1', (t) => {
   const fixture = setup(t, { shasum: true, os: 'MINGW64_NT-10.0-19045' });
   const result = runInstaller(fixture);
 
@@ -563,7 +564,7 @@ test('installer points Windows shells at ztd.ps1', (t) => {
   assert.equal(existsSync(join(fixture.log, 'curl.log')), false);
 });
 
-test('installer script is POSIX sh with no bashisms in its shebang', () => {
+test('ztd.sh script is POSIX sh with no bashisms in its shebang', () => {
   const source = readFileSync(installer, 'utf8');
   assert.equal(source.split('\n')[0], '#!/bin/sh');
   assert.doesNotMatch(source, /\[\[|\bfunction\s|\bpipefail\b/);

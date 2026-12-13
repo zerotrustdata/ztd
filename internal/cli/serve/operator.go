@@ -40,10 +40,10 @@ type ServeOperatorOptions struct {
 	OperatorCapabilities constants.OperatorCapabilities
 	LogLevel             string
 	Endpoint             string
-	// HTTPPort and HTTPSPort override the Gateway discovery and mTLS ports the
-	// Operator dials; zero selects the platform defaults.
-	HTTPPort          int
+	// HTTPSPort overrides the Gateway HTTPS/mTLS port the Operator dials; zero
+	// selects the platform default.
 	HTTPSPort         int
+	DeviceLinkKey     string
 	TrustBundlePath   string
 	WorkingDir        string
 	DeploymentID      string
@@ -82,13 +82,13 @@ type ServeOperatorOptions struct {
 
 // resolveOperatorGateway splits the --endpoint value (host or host:port,
 // default constants.DefaultEndpoint) into the Gateway host to dial and the
-// HTTP discovery port. An endpoint port is the HTTP discovery port and must
-// agree with a non-zero --gateway-http-port. The Operator derives its own
-// http/ws/wss URLs from the host, so a URL scheme is rejected.
-func resolveOperatorGateway(endpoint string, httpPort int) (string, int, error) {
+// HTTPS port. An endpoint port is the HTTPS port and must agree with a non-zero
+// --gateway-https-port. The Operator derives its own wss URLs from the host,
+// so a URL scheme is rejected.
+func resolveOperatorGateway(endpoint string, httpsPort int) (string, int, error) {
 	endpoint = strings.TrimSpace(endpoint)
 	if endpoint == "" {
-		return constants.DefaultEndpoint, httpPort, nil
+		return constants.DefaultEndpoint, httpsPort, nil
 	}
 	if strings.Contains(endpoint, "://") {
 		return "", 0, fmt.Errorf("%w: %q", constants.ErrGatewayEndpointInvalid, endpoint)
@@ -98,10 +98,10 @@ func resolveOperatorGateway(endpoint string, httpPort int) (string, int, error) 
 		return "", 0, err
 	}
 	if port == 0 {
-		return host, httpPort, nil
+		return host, httpsPort, nil
 	}
-	if httpPort != 0 && httpPort != port {
-		return "", 0, fmt.Errorf("%w: endpoint port %d conflicts with --gateway-http-port %d", constants.ErrGatewayEndpointInvalid, port, httpPort)
+	if httpsPort != 0 && httpsPort != port {
+		return "", 0, fmt.Errorf("%w: endpoint port %d conflicts with --gateway-https-port %d", constants.ErrGatewayEndpointInvalid, port, httpsPort)
 	}
 	return host, port, nil
 }
@@ -130,7 +130,6 @@ func buildOperatorLoadOptions(opts ServeOperatorOptions, operatorEndpoint, effec
 	return config.LoadOptions{
 		OperatorCapabilities: opts.OperatorCapabilities,
 		OperatorEndpoint:     operatorEndpoint,
-		HTTPPort:             opts.HTTPPort,
 		HTTPSPort:            opts.HTTPSPort,
 		TrustBundlePath:      opts.TrustBundlePath,
 		CloudMode:            opts.CloudMode,
@@ -221,7 +220,7 @@ func operatorFingerprintOptions(localDir, account string) auth.FingerprintOption
 	return auth.FingerprintOptions{
 		LocalDir: localDir,
 		Account:  account,
-		Port:     constants.Ports.OperatorHttp,
+		Port:     constants.Ports.OperatorHttps,
 	}
 }
 

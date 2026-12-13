@@ -34,7 +34,7 @@ graph TD
 
         subgraph GWStack ["Gateway Service Stack"]
             direction TB
-            Surfaces["Protocol Surfaces<br/>HTTP :8080 Discovery · HTTPS :8443 mTLS"]
+            Surfaces["Protocol Surfaces<br/>Single HTTPS :8443 · Discovery · mTLS"]
             Services["Core Services<br/>PKI · Auth · Registration · Passkeys"]
             Persistence["Persistence<br/>SQLite Stores · Audit · Merkle Roots"]
             Broker["Pub/Sub Broker<br/>WebSocket Fan-out · cmd:* · receipts:*"]

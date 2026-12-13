@@ -41,9 +41,10 @@ func TestBootstrapStatusWait_ReleasesOnFirstUserCreated(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	url := network.LocalhostHTTPURL(fixture.Service.GetHTTPPort()) + constants.APIPaths.AuthBootstrapStatus + "?wait=true"
+	url := network.LocalhostHTTPSURL(fixture.Service.GetHTTPSPort()) + constants.APIPaths.AuthBootstrapStatus + "?wait=true"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	require.NoError(t, err)
+	client := fixtures.CreateNoCertClient(t, fixture)
 
 	type result struct {
 		status models.BootstrapStatusResponse
@@ -52,7 +53,7 @@ func TestBootstrapStatusWait_ReleasesOnFirstUserCreated(t *testing.T) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := client.Do(req)
 		if err != nil {
 			done <- result{err: err}
 			return

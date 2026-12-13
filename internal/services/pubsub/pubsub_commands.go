@@ -204,6 +204,7 @@ type CommandServiceConfig struct {
 	// only test fixtures set it.
 	OperatorDeployLocalTargets  operatordeploy.LocalTargets
 	OperatorDeployRemoteFactory operatordeploy.RemoteDeployClientFactory
+	OperatorDeployLinkKeyIssuer OperatorDeployLinkKeyIssuer
 
 	// Actuator configuration
 	ActuatorSigningKey *mldsa.PrivateKey
@@ -282,7 +283,7 @@ func newOperatorPubSubServiceInternal(c CommandServiceConfig, core GovernanceCor
 	}
 	rs.llamacpp = llamacppMaintenance
 
-	operatorDeploy, err := NewOperatorDeployService(c.Config, c.Logger, c.ResultsService, c.FileService, c.OperatorDeployLocalTargets, c.OperatorDeployRemoteFactory, c.EventsStore)
+	operatorDeploy, err := NewOperatorDeployService(c.Config, c.Logger, c.ResultsService, c.FileService, c.OperatorDeployLocalTargets, c.OperatorDeployRemoteFactory, c.EventsStore, c.OperatorDeployLinkKeyIssuer)
 	if err != nil {
 		cancel()
 		return nil, fmt.Errorf("pubsub: operator deploy: %w", err)

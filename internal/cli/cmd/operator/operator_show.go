@@ -205,7 +205,7 @@ func heartbeatViewOutput(view *clioperator.HeartbeatView) *operatorHeartbeatOutp
 	if view.PerformanceMetrics.CPUPercent != 0 || view.PerformanceMetrics.MemoryPercent != 0 || view.PerformanceMetrics.DiskPercent != 0 {
 		result.PerformanceMetrics = &view.PerformanceMetrics
 	}
-	if len(view.NetworkInfo.Interfaces) > 0 || len(view.NetworkInfo.ConnectivityStatus) > 0 || view.NetworkInfo.HTTPPort != 0 || view.NetworkInfo.HTTPSPort != 0 {
+	if len(view.NetworkInfo.Interfaces) > 0 || len(view.NetworkInfo.ConnectivityStatus) > 0 || view.NetworkInfo.HTTPSPort != 0 {
 		result.NetworkInfo = &view.NetworkInfo
 	}
 	if view.UptimeInfo.Uptime != "" || view.UptimeInfo.UptimeSeconds != 0 {
@@ -366,8 +366,8 @@ func printOperatorShow(cmd *cobra.Command, op *operatorv1.OperatorDocument) {
 		cmd.Println()
 		cmd.Println("Network")
 		cmd.Println(strings.Repeat("-", 40))
-		if view.NetworkInfo.HTTPPort > 0 || view.NetworkInfo.HTTPSPort > 0 {
-			cmd.Printf("  Ports: HTTP %d, HTTPS %d\n", view.NetworkInfo.HTTPPort, view.NetworkInfo.HTTPSPort)
+		if view.NetworkInfo.HTTPSPort > 0 {
+			cmd.Printf("  Ports: HTTPS %d\n", view.NetworkInfo.HTTPSPort)
 		}
 		for _, iface := range view.NetworkInfo.ConnectivityStatus {
 			if iface.Name == "" && iface.IP == "" {

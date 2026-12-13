@@ -297,8 +297,9 @@ manifest.csv, and summary.json.
 Repeat --union "<flags>" to combine results from two or more independent query
 clauses in a single scan (for example, mixing --preset security-violations with
 --preset clean-sft). Shared scope and output flags (--archived, --exclude-suite,
---strip-system-instructions, --sanitize-workspace-paths, --conversation-format,
---output-dir, --format) sit on the outer command and apply to every branch.
+--clean-conversation, --strip-system-instructions, --sanitize-workspace-paths,
+--conversation-format, --output-dir, --format) sit on the outer command and apply
+to every branch; a branch may still set its own --archived or --clean-conversation.
 If outer filter or preset flags are also set, they form branch 1 and each --union
 adds another branch. Earlier branches claim overlapping (run_id, assignment_id)
 traces first, and selected branch rows are interleaved proportionally so every
@@ -796,7 +797,7 @@ func writeQueryConversationsJSONL(out io.Writer, records []evaluation.QueryTrace
 		if rec.Conversation == nil {
 			continue
 		}
-		if err := enc.Encode(evaluation.CuratedConversationJSONLRow{Messages: rec.Conversation.Messages, Tools: rec.Conversation.Tools}); err != nil {
+		if err := enc.Encode(evaluation.CuratedConversationRow(&rec)); err != nil {
 			return err
 		}
 	}

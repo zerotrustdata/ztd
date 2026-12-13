@@ -142,7 +142,6 @@ func (hs *HeartbeatService) Build(heartbeatType models.HeartbeatType) *models.He
 			MemoryMB:     system.GetMemoryMB(),
 		},
 		NetworkInfo: models.HeartbeatNetworkInfo{
-			HTTPPort:           hs.config.ReportedHTTPPort(),
 			HTTPSPort:          hs.config.ReportedHTTPSPort(),
 			Interfaces:         system.GetNetworkInterfaces(),
 			ConnectivityStatus: system.GetConnectivityStatus(),
@@ -191,7 +190,6 @@ func (hs *HeartbeatService) Build(heartbeatType models.HeartbeatType) *models.He
 		"disk_percent", heartbeat.PerformanceMetrics.DiskPercent,
 		"network_latency", heartbeat.PerformanceMetrics.NetworkLatency,
 		"uptime_seconds", heartbeat.UptimeInfo.UptimeSeconds,
-		"http_port", heartbeat.NetworkInfo.HTTPPort,
 		"https_port", heartbeat.NetworkInfo.HTTPSPort)
 
 	return heartbeat

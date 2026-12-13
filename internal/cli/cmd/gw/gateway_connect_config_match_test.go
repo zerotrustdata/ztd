@@ -27,7 +27,6 @@ func TestDeriveConnectConfig_AppliesBrowserFieldsToBaseConfig(t *testing.T) {
 
 	base := serve.GatewayConfig{
 		Posture:          constants.PostureConsensus,
-		HTTPPort:         8080,
 		HTTPSPort:        8443,
 		LogLevel:         "info",
 		CertIdentityMode: "full",
@@ -46,7 +45,6 @@ func TestDeriveConnectConfig_AppliesBrowserFieldsToBaseConfig(t *testing.T) {
 
 	// Non-browser fields are preserved from the base.
 	assert.Equal(t, constants.PostureConsensus, result.Posture)
-	assert.Equal(t, 8080, result.HTTPPort)
 	assert.Equal(t, 8443, result.HTTPSPort)
 	assert.Equal(t, "info", result.LogLevel)
 	assert.Equal(t, "full", result.CertIdentityMode)

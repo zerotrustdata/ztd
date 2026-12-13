@@ -58,7 +58,6 @@ func TestNewOperatorDeployService_Validation(t *testing.T) {
 func TestOperatorDeployService_HandleDeployRequest_LocalOverridesAndDeterministicIDs(t *testing.T) {
 	cfg := testutil.NewTestConfig(t)
 	cfg.Endpoint = "127.0.0.1"
-	cfg.HTTPPort = 18080
 	cfg.HTTPSPort = 18443
 	cfg.TrustBundlePath = "/etc/ztd/ca.pem"
 
@@ -149,7 +148,6 @@ func TestOperatorDeployService_HandleDeployRequest_LocalOverridesAndDeterministi
 
 	assert.Contains(t, starts["host-a"].args, "--endpoint")
 	assert.Contains(t, starts["host-a"].args, "127.0.0.1")
-	assert.Contains(t, starts["host-a"].args, "--gateway-http-port=18080")
 	assert.Contains(t, starts["host-a"].args, "--gateway-https-port=18443")
 	assert.Contains(t, starts["host-a"].args, "--trust-bundle=/etc/ztd/ca.pem")
 	assert.Contains(t, starts["host-a"].args, "--capabilities=data")
@@ -237,7 +235,6 @@ func (f *fakeRemoteDeployClient) Close() error {
 func TestOperatorDeployService_HandleDeployRequest_RemoteAndFailure(t *testing.T) {
 	cfg := testutil.NewTestConfig(t)
 	cfg.Endpoint = "gw.example.internal"
-	cfg.HTTPPort = 8080
 	cfg.HTTPSPort = 8443
 
 	t.Run("remote success", func(t *testing.T) {

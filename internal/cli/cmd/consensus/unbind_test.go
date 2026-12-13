@@ -16,9 +16,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/zerotrustdata/ztd/internal/cli/api"
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/cmdtest"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/httpclient"
 	"github.com/zerotrustdata/ztd/internal/models"
 )
 
@@ -41,7 +41,7 @@ func TestConsensusUnbind_ClearsBindingJSON(t *testing.T) {
 }
 
 func TestConsensusUnbind_GatewayErrorIsReturned(t *testing.T) {
-	statusErr := &api.StatusError{StatusCode: http.StatusNotFound, Body: constants.ErrConsensusBindingNotFound.Error()}
+	statusErr := &httpclient.StatusError{StatusCode: http.StatusNotFound, Body: constants.ErrConsensusBindingNotFound.Error()}
 	client := &cmdtest.MockAPIClient{DeleteErr: statusErr}
 	cmd := testCmd(t, client)
 	cmd.SetOut(&bytes.Buffer{})
@@ -49,7 +49,7 @@ func TestConsensusUnbind_GatewayErrorIsReturned(t *testing.T) {
 	cmd.SetArgs([]string{"unbind"})
 	err := cmd.Execute()
 	require.Error(t, err)
-	var got *api.StatusError
+	var got *httpclient.StatusError
 	require.ErrorAs(t, err, &got)
 	require.Equal(t, http.StatusNotFound, got.StatusCode)
 	require.Len(t, client.DeleteCalls, 1)

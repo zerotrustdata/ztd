@@ -87,27 +87,27 @@ func TestNewOperatorPubSubClient(t *testing.T) {
 	})
 
 	t.Run("rejects ws:// URL", func(t *testing.T) {
-		client, err := NewOperatorPubSubClient(fmt.Sprintf("ws://localhost:%d", constants.Ports.OperatorHttp), "", logger, tlsCfg)
+		client, err := NewOperatorPubSubClient(fmt.Sprintf("ws://localhost:%d", constants.Ports.OperatorHttps), "", logger, tlsCfg)
 		require.Error(t, err)
 		assert.Nil(t, client)
 	})
 
 	t.Run("rejects nil certsTLSConfig", func(t *testing.T) {
-		client, err := NewOperatorPubSubClient(fmt.Sprintf("wss://localhost:%d", constants.Ports.OperatorHttp), "", logger, nil)
+		client, err := NewOperatorPubSubClient(fmt.Sprintf("wss://localhost:%d", constants.Ports.OperatorHttps), "", logger, nil)
 		require.Error(t, err)
 		assert.Nil(t, client)
 	})
 
 	t.Run("accepts wss:// URL", func(t *testing.T) {
-		client, err := NewOperatorPubSubClient(fmt.Sprintf("wss://localhost:%d", constants.Ports.OperatorHttp), "", logger, tlsCfg)
+		client, err := NewOperatorPubSubClient(fmt.Sprintf("wss://localhost:%d", constants.Ports.OperatorHttps), "", logger, tlsCfg)
 		require.NoError(t, err)
 		assert.NotNil(t, client)
-		assert.Equal(t, fmt.Sprintf("wss://localhost:%d", constants.Ports.OperatorHttp), client.baseURL)
+		assert.Equal(t, fmt.Sprintf("wss://localhost:%d", constants.Ports.OperatorHttps), client.baseURL)
 		assert.NotNil(t, client.tlsConfig)
 	})
 
 	t.Run("sets serverName for TLS SNI override", func(t *testing.T) {
-		client, err := NewOperatorPubSubClient(fmt.Sprintf("wss://192.168.1.1:%d", constants.Ports.OperatorHttp), "gateway.local", logger, tlsCfg)
+		client, err := NewOperatorPubSubClient(fmt.Sprintf("wss://192.168.1.1:%d", constants.Ports.OperatorHttps), "gateway.local", logger, tlsCfg)
 		require.NoError(t, err)
 		assert.NotNil(t, client)
 		assert.Equal(t, "gateway.local", client.serverName)
@@ -120,8 +120,8 @@ func TestPubSubWSURL(t *testing.T) {
 	tlsCfg := newTestCertsTLSConfig(t)
 
 	t.Run("returns correct URL for wss://", func(t *testing.T) {
-		client, err := NewOperatorPubSubClient(fmt.Sprintf("wss://localhost:%d", constants.Ports.OperatorHttp), "", logger, tlsCfg)
+		client, err := NewOperatorPubSubClient(fmt.Sprintf("wss://localhost:%d", constants.Ports.OperatorHttps), "", logger, tlsCfg)
 		require.NoError(t, err)
-		assert.Equal(t, fmt.Sprintf("wss://localhost:%d/api/v1/pubsub/stream", constants.Ports.OperatorHttp), client.pubSubWSURL())
+		assert.Equal(t, fmt.Sprintf("wss://localhost:%d/api/v1/pubsub/stream", constants.Ports.OperatorHttps), client.pubSubWSURL())
 	})
 }

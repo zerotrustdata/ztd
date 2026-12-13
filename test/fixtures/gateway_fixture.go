@@ -436,10 +436,11 @@ func (f *GatewayFixture) WaitForReady(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("Gateway listeners did not become ready: ", ctx.Err())
 	}
-	client := &http.Client{Timeout: 2 * time.Second}
+	client := CreateNoCertClient(t, f)
+	client.Timeout = 2 * time.Second
 	defer client.CloseIdleConnections()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
-		network.LocalhostHTTPURL(f.Service.GetHTTPPort())+constants.APIPaths.Health, nil)
+		network.LocalhostHTTPSURL(f.Service.GetHTTPSPort())+constants.APIPaths.Health, nil)
 	require.NoError(t, err)
 	resp, err := client.Do(req)
 	require.NoError(t, err)

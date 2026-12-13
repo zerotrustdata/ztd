@@ -343,12 +343,6 @@ const (
 	ZtdBinaryChecksumSuffix     = ".sha256"
 )
 
-// Deploy script filenames served by the gateway.
-const (
-	DeployScriptFilenameLinux   = "ztd-deploy.sh"
-	DeployScriptFilenameWindows = "ztd-deploy.ps1"
-)
-
 // Gateway-served API reference routes. The spec route is read by the Console
 // API view, so it is classified for web-session or mTLS callers in
 // gateway_auth.go.
@@ -762,6 +756,7 @@ const (
 	EvaluationArchiveDirname                      = "archive"
 	EvaluationArchiveManifestSuffix               = ".archive.json"
 	EvaluationRunLeaseFilename                    = "lease.json"
+	EvaluationRunUnpublishedFilename              = "unpublished.json"
 	EvaluationAssignmentsDirname                  = "assignments"
 	EvaluationActiveRunFilename                   = "active-run.json"
 	EvaluationDataPath                            = DataDirname + "/" + EvaluationDirname

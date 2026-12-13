@@ -120,7 +120,7 @@ type LocalIdentity struct {
 	// When true on a LocalStateComplete identity, the local CLI cert was
 	// issued by the old CA and cannot authenticate to the new gateway via
 	// mTLS, so rotation is impossible. The coordinator routes through
-	// recovery (human-approved, plain-HTTP, token-scoped), which issues a
+	// recovery (human-approved, pre-mTLS HTTPS, token-scoped), which issues a
 	// fresh cert signed by the new CA.
 	BundleStale bool
 }
@@ -273,6 +273,12 @@ type EnrollmentOptions struct {
 	// of the gateway root CA. The coordinator verifies any received trust
 	// bundle against it before committing.
 	CAFingerprint string
+
+	// DeviceLinkKey, when non-empty, pins the Gateway Root CA SHA-256
+	// fingerprint during TLS 1.3 handshake verification and authorizes
+	// pre-mTLS CLI recovery request creation on a remote host that does not
+	// already possess the Gateway CA bundle.
+	DeviceLinkKey string
 
 	// PasskeyTimeout, when zero, uses the registrar's default. Allows
 	// callers (e.g., demos) to shorten or extend the browser ceremony

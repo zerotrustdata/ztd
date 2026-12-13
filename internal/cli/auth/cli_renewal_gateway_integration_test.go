@@ -57,8 +57,8 @@ func TestCLIRenewal_CLICommitsAndExistingClientReloadsAgainstGateway(t *testing.
 	server.TLS.Certificates = []tls.Certificate{*servingCert}
 	server.StartTLS()
 	t.Cleanup(server.Close)
-	config.SetHTTPSEndpointOverride(server.URL)
-	t.Cleanup(func() { config.SetHTTPSEndpointOverride("") })
+	config.SetEndpointOverride(server.URL)
+	t.Cleanup(func() { config.SetEndpointOverride("") })
 
 	client, err := cliauth.BuildMTLSClient(fileSvc, cfg, 10*time.Second)
 	require.NoError(t, err)
@@ -144,8 +144,8 @@ func TestCLIReinstatement_ReissuesAnExpiredCertificateWithoutMTLSAgainstGateway(
 	server.TLS.Certificates = []tls.Certificate{*servingCert}
 	server.StartTLS()
 	t.Cleanup(server.Close)
-	config.SetHTTPSEndpointOverride(server.URL)
-	t.Cleanup(func() { config.SetHTTPSEndpointOverride("") })
+	config.SetEndpointOverride(server.URL)
+	t.Cleanup(func() { config.SetEndpointOverride("") })
 
 	block, _ := pem.Decode([]byte(identity.CLICertificate))
 	require.NotNil(t, block)

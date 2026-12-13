@@ -193,6 +193,7 @@ func (c *CampaignController) CreateCampaign(ctx context.Context, req CampaignCre
 		return nil, err
 	}
 	spec.JudgeVariant = proto.Clone(req.Judge).(*evalv1.ModelVariant)
+	spec.RoleThinkingPolicy = CurrentRoleThinkingPolicy
 	if req.Mission != nil {
 		spec.Mission = proto.Clone(req.Mission).(*evalv1.EvaluationMissionSpec)
 	}
@@ -240,6 +241,7 @@ func (c *CampaignController) CreateCampaign(ctx context.Context, req CampaignCre
 			!proto.Equal(existing.GetInvestigation(), spec.GetInvestigation()) ||
 			!proto.Equal(existing.GetJudgeVariant(), spec.GetJudgeVariant()) ||
 			!proto.Equal(existing.GetMission(), spec.GetMission()) ||
+			(existing.GetRoleThinkingPolicy() != evalv1.EvaluationRoleThinkingPolicy_EVALUATION_ROLE_THINKING_POLICY_UNSPECIFIED && existing.GetRoleThinkingPolicy() != spec.GetRoleThinkingPolicy()) ||
 			(existing.GetPlatformRelease() != "" && existing.GetPlatformRelease() != spec.GetPlatformRelease()) {
 			return nil, fmt.Errorf("evaluation: create campaign %q: %w", req.CampaignID, constants.ErrEvaluationCampaignConflict)
 		}
@@ -837,6 +839,7 @@ func (c *CampaignController) frozenAssignmentRequest(ctx context.Context, spec *
 	req.Binding.Personas = catalog.GetPersonas()
 	req.Binding.ToolCallingProbeRequired = catalog.GetToolCallingProbeRequired()
 	req.Binding.JudgeVariant = spec.GetJudgeVariant()
+	req.Binding.RoleThinkingPolicy = spec.GetRoleThinkingPolicy()
 	return req, nil
 }
 

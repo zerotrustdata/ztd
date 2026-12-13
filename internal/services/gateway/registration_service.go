@@ -414,7 +414,6 @@ func (s *RegistrationService) completeRegistration(ctx context.Context, operator
 		OperatorCapabilities constants.OperatorCapabilities `json:"operator_capabilities,omitempty"`
 		LocalDir             string                         `json:"local_dir,omitempty"`
 		Account              string                         `json:"account,omitempty"`
-		Port                 int                            `json:"port,omitempty"`
 		Claimed              bool                           `json:"claimed"`
 		ClaimedAt            time.Time                      `json:"claimed_at"`
 		OperatorCert         string                         `json:"operator_cert,omitempty"`
@@ -431,7 +430,6 @@ func (s *RegistrationService) completeRegistration(ctx context.Context, operator
 		OperatorCapabilities: req.OperatorCapabilities,
 		LocalDir:             req.LocalDir,
 		Account:              req.Account,
-		Port:                 req.Port,
 		Claimed:              true,
 		ClaimedAt:            time.Now().UTC(),
 	}

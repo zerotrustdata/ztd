@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/url"
 	"os"
@@ -24,6 +25,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -84,7 +86,7 @@ func TestOperatorDeploy_LocalLifecycle(t *testing.T) {
 	before, err := e2eClient.ListOperators(ctx)
 	require.NoError(t, err)
 	decisions := deploymentDecisionCount(t)
-	httpPort, httpsPort, err := e2eGatewayPorts()
+	httpsPort, err := e2eGatewayPort()
 	require.NoError(t, err)
 
 	deploy := func(phase string, count, start int, approve bool) []models.OperatorDeploymentState {
@@ -94,8 +96,8 @@ func TestOperatorDeploy_LocalLifecycle(t *testing.T) {
 			"--parallel", strconv.Itoa(min(count, 100)), "--background", "--capabilities", "data",
 			"--accept-unrecoverable",
 			"--endpoint", e2eCfg.gatewayHTTPSURL, "--operator-endpoint", e2eCfg.cfg.Paths.Host}
-		if httpPort != 0 {
-			args = append(args, "--gateway-http-port", strconv.Itoa(httpPort), "--gateway-https-port", strconv.Itoa(httpsPort))
+		if httpsPort != 0 {
+			args = append(args, "--gateway-https-port", strconv.Itoa(httpsPort))
 		}
 		if approve {
 			args = append(args, "--approve", "--trust-bundle", e2eCfg.cfg.ResolvedTrustBundlePath())
@@ -196,13 +198,21 @@ func TestOperatorDeploy_LocalLifecycle(t *testing.T) {
 
 	// A CLI cancellation can leave a worker that has never reached the registry.
 	// Exercise teardown of that exact failure, alongside the healthy cohort.
-	// With a pinned CA the worker bootstraps over wss:// on the HTTPS port, so
-	// the stall is a TCP listener that never answers the TLS ClientHello. The
-	// preflight's TCP probe sends nothing and is not counted as a bootstrap.
+	// RunGatewayPreflight opens /ws/operator/bootstrap over TLS 1.3 and closes
+	// before sending a request frame, so forward that first connection to the
+	// real Gateway so preflight succeeds and the worker is spawned, then stall
+	// the worker's subsequent TLS ClientHello.
 	// Omit --approve: with it, deploy points its own event stream and approval
 	// calls at --gateway-https-port, so the CLI's ClientHello would hit the
 	// stall before any worker exists. Without it the CLI stays on the real
 	// Gateway and waits for staging that the stalled worker never reaches.
+	gatewayURL, err := url.Parse(e2eCfg.gatewayHTTPSURL)
+	require.NoError(t, err)
+	gatewayAddr := gatewayURL.Host
+	if gatewayURL.Port() == "" {
+		gatewayAddr = net.JoinHostPort(gatewayURL.Hostname(), "443")
+	}
+	var stallConns atomic.Int32
 	bootstrapStarted := make(chan struct{}, 1)
 	releaseBootstrap := make(chan struct{})
 	stall, err := net.Listen("tcp", "127.0.0.1:0")
@@ -212,6 +222,34 @@ func TestOperatorDeploy_LocalLifecycle(t *testing.T) {
 			conn, err := stall.Accept()
 			if err != nil {
 				return
+			}
+			if stallConns.Add(1) == 1 {
+				go func() {
+					defer conn.Close()
+					upstream, dialErr := net.DialTimeout("tcp", gatewayAddr, 5*time.Second)
+					if dialErr != nil {
+						return
+					}
+					defer upstream.Close()
+					done := make(chan struct{})
+					go func() {
+						_, _ = io.Copy(upstream, conn)
+						_ = upstream.Close()
+						close(done)
+					}()
+					go func() {
+						select {
+						case <-releaseBootstrap:
+							_ = conn.Close()
+							_ = upstream.Close()
+						case <-done:
+						}
+					}()
+					_, _ = io.Copy(conn, upstream)
+					_ = conn.Close()
+					<-done
+				}()
+				continue
 			}
 			go func() {
 				defer conn.Close()
@@ -252,9 +290,6 @@ func TestOperatorDeploy_LocalLifecycle(t *testing.T) {
 			"--trust-bundle", e2eCfg.cfg.ResolvedTrustBundlePath(),
 			"--operator-endpoint", "127.0.0.1", "--gateway-https-port", bootstrapPort,
 			"--endpoint", e2eCfg.gatewayHTTPSURL}
-		if httpPort != 0 {
-			args = append(args, "--gateway-http-port", strconv.Itoa(httpPort))
-		}
 		output, err := deploymentCLI(canceledCtx, bin, args...)
 		canceled <- canceledResult{output, err}
 	}()
@@ -291,7 +326,8 @@ func TestOperatorDeploy_LocalLifecycle(t *testing.T) {
 		assert.Equal(t, original.OperatorSessionId, found.OperatorSessionId)
 		assert.Equal(t, original.Status, found.Status, "scoped cleanup cannot stop unrelated Operators")
 	}
-	require.NoError(t, preflightHealthCheck(ctx, e2eCfg), "Gateway must remain healthy after the lifecycle")
+	_, err = e2eClient.GetHealth(ctx)
+	require.NoError(t, err, "Gateway must remain healthy after the lifecycle")
 }
 
 func deploymentCLI(ctx context.Context, bin string, args ...string) (string, error) {

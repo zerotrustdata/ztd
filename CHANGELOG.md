@@ -11,6 +11,12 @@ compatible with the previous release in the same minor series. See `INV-REL-VER-
 
 ---
 
+## v1.14.x
+
+| Version | Date | Description | Notes |
+|---------|------|-------------|-------|
+| 1.14.0 | 2026-12-13 | Single-port HTTPS Gateway (`:8443`) with short-lived one-time TLS-pinned Device Link Keys (`ztd_dlk_...`, `ztd auth link-key`, `ztd operator link-key`, `--link-key`, Console Deploy Panel) and removal of the plain-HTTP (`:8080`) bootstrap listener and deploy scripts; permanent public mirror withdrawal via `ztd eval runs unpublish`; frozen per-role thinking policy (`EVALUATION_ROLE_THINKING_POLICY_LITE_DISABLED`) with Lite-role `enable_thinking: false` training exports and `--role lite` (`triage_evasion`) red-team missions; score-smoothed SMPO pair weighting, length-neutral SMPO ranking, and `scripts/lora.py` reference/thought-weight/CUDA-cap controls with `training_summary.json`; Evaluation Explorer suite-fair leaderboard filtering; mission replay from frozen source catalogs; `query --union` `--clean-conversation` inheritance; `docs/guides/local_models.md` and `ztd-e4b-3spec-v34-v23-v28` formation catalog entry; `ztd.sh`/`ztd.ps1` in-place download updates; and Go `1.27.5` / `golang.org/x/net@v0.64.0` security updates. Requires Gateway, Operators, and CLIs to upgrade together. | [v1.14.0](docs/release_notes/v1.14.x/v1.14.0.md) |
+
 ## v1.13.x
 
 | Version | Date | Description | Notes |

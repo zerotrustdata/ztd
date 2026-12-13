@@ -76,7 +76,7 @@ test('the hero grid animates without reduced motion', () => {
   assert.equal(frames.length, 1);
 });
 
-test('Windows visitors land on the Windows install tab', () => {
+test('Windows visitors land on the Windows tab', () => {
   const windows = run({ platform: 'Win32' }).tabs;
   assert.deepEqual(windows.map(tab => tab.getAttribute('aria-selected')), ['false', 'true', 'false']);
   const linux = run().tabs;

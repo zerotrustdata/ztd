@@ -48,11 +48,13 @@ type OperatorBootstrapFrame struct {
 
 // OperatorBootstrapRequest opens the exchange. Token is the requester's raw
 // token; Enrollment.TokenHash must be its hash. The token scopes the whole
-// socket, so a redial resumes the request it owns. RuntimeConfig is the
-// canonical JSON OperatorRuntimeConfig (MarshalOperatorRuntimeConfig) the
-// Gateway records for the issued Operator.
+// socket, so a redial resumes the request it owns. DeviceLinkKey is the
+// one-time JIT link key required when creating a new enrollment request.
+// RuntimeConfig is the canonical JSON OperatorRuntimeConfig
+// (MarshalOperatorRuntimeConfig) the Gateway records for the issued Operator.
 type OperatorBootstrapRequest struct {
 	Token         string                          `json:"token"`
+	DeviceLinkKey string                          `json:"device_link_key,omitempty"`
 	Enrollment    PlatformEnrollmentCreateRequest `json:"enrollment"`
 	RuntimeConfig json.RawMessage                 `json:"runtime_config"`
 }

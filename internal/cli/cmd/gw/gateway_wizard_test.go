@@ -97,7 +97,7 @@ func TestGatewayStartCmd_InteractivePreservesExplicitFlags(t *testing.T) {
 	cmd := gatewayStartCmdWithConfig(cmdtest.ConfigLoaderFor(cfg), cmdtest.FailingFileSvcFactory(errFactory), fakeRunner)
 	cmd.Flags().Set("interactive", "true")
 	cmd.Flags().Set("posture", "doctrine")
-	cmd.Flags().Set("http-port", "9090")
+	cmd.Flags().Set("https-port", "9443")
 	var buf bytes.Buffer
 	cmd.SetOut(&buf)
 	cmd.SetErr(&buf)
@@ -106,7 +106,7 @@ func TestGatewayStartCmd_InteractivePreservesExplicitFlags(t *testing.T) {
 
 	// InitialConfig should reflect the explicit CLI posture
 	assert.Equal(t, "doctrine", capturedOpts.InitialConfig.Posture)
-	// The wizard result overrides posture to consensus, but http-port (not wizard-owned) is preserved
+	// The wizard result overrides posture to consensus, but https-port (not wizard-owned) is preserved
 	// We can't easily inspect the resolved flags after merge without deeper hooks,
 	// but the wizard runner receiving the correct initial config is the key test.
 }

@@ -14,6 +14,8 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"strings"
@@ -21,9 +23,13 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/zerotrustdata/ztd/internal/cli/api"
+	cliconfig "github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/paths"
 	"github.com/zerotrustdata/ztd/internal/pathutil"
+	rfs "github.com/zerotrustdata/ztd/internal/services/fs"
 )
 
 const (
@@ -71,8 +77,8 @@ func RunStream(args []string) {
 		concurrency      int
 		timeoutSec       int
 		endpoint         string
-		gatewayHTTPPort  int
 		gatewayHTTPSPort int
+		linkKey          string
 		sshConfigArg     string
 		sshKnownHosts    string
 		binaryDir        string
@@ -88,8 +94,8 @@ func RunStream(args []string) {
 	fs.IntVar(&timeoutSec, "timeout", int(defaultTimeout.Seconds()), "Per-host dial+inject timeout in seconds")
 	fs.StringVar(&endpoint, "endpoint", "", "Platform endpoint - if set, starts Operator on each remote host")
 	fs.StringVar(&endpoint, "e", "", "Platform endpoint (shorthand)")
-	fs.IntVar(&gatewayHTTPPort, "gateway-http-port", constants.Ports.OperatorHttp, "Gateway HTTP port to forward")
 	fs.IntVar(&gatewayHTTPSPort, "gateway-https-port", constants.Ports.OperatorHttps, "Gateway HTTPS port to forward")
+	fs.StringVar(&linkKey, constants.Flag.LinkKey, "", "One-time Device Link Key (for single-host stream; multi-host streams mint per-host keys automatically)")
 	fs.StringVar(&sshConfigArg, "ssh-config", "", "Path to SSH config file (default: ~/.ssh/config)")
 	fs.StringVar(&sshKnownHosts, "known-hosts", "", "Path to SSH known_hosts file (default: ~/.ssh/known_hosts)")
 	fs.StringVar(&binaryDir, "binary-dir", getDefaultZtdBinaryDir(), "Directory containing arch-specific Operator builds")
@@ -168,10 +174,38 @@ func RunStream(args []string) {
 	}
 	fmt.Fprintln(os.Stderr, "[stream] streaming...")
 
+	var mintLinkKey func(context.Context) (string, error)
+	if trimmedKey := strings.TrimSpace(linkKey); trimmedKey != "" {
+		if len(hosts) > 1 {
+			fmt.Fprintln(os.Stderr, "[stream] --link-key is one-time-use and cannot be shared across multiple hosts; omit --link-key to mint per-host keys automatically")
+			os.Exit(constants.ExitConfigError)
+		}
+		mintLinkKey = func(context.Context) (string, error) { return trimmedKey, nil }
+	} else if fileSvc, fErr := rfs.NewRuntimeFileService(paths.Infra.RuntimeDir, slog.New(slog.DiscardHandler)); fErr == nil {
+		if cfg, cErr := cliconfig.Load(""); cErr == nil {
+			if apiClient, aErr := api.NewClient(fileSvc, cfg); aErr == nil {
+				mintLinkKey = func(reqCtx context.Context) (string, error) {
+					respBytes, err := apiClient.DoRequestContext(reqCtx, http.MethodPost, constants.APIPaths.AuthDeviceLinkKeys, models.DeviceLinkKeyCreateRequest{Count: 1})
+					if err != nil {
+						return "", err
+					}
+					var resp models.DeviceLinkKeyCreateResponse
+					if err := json.Unmarshal(respBytes, &resp); err != nil {
+						return "", err
+					}
+					if len(resp.Keys) == 0 || strings.TrimSpace(resp.Keys[0].LinkKey) == "" {
+						return "", constants.ErrDeviceLinkKeyGenerationFailed
+					}
+					return resp.Keys[0].LinkKey, nil
+				}
+			}
+		}
+	}
+
 	opts := StreamHostOptions{
 		BinaryData:        binaryData,
-		GatewayHTTPPort:   gatewayHTTPPort,
 		GatewayHTTPSPort:  gatewayHTTPSPort,
+		MintLinkKey:       mintLinkKey,
 		SSHConfigPath:     sshConfigArg,
 		SSHKnownHostsPath: sshKnownHosts,
 		DialTimeout:       dialTimeout,
@@ -350,10 +384,13 @@ func collectHosts(positional []string, hostsFile string) (hosts []string, err er
 }
 
 // buildOperatorCommand constructs the direct execution command for the remote
-// Operator invocation, binding to loopback through the SSH forwarded tunnels.
-func buildOperatorCommand(remotePath string, fwdHTTPPort, fwdHTTPSPort int) string {
-	cmd := fmt.Sprintf("%s operator start --endpoint %s --gateway-http-port %d --gateway-https-port %d",
-		remotePath, constants.LocalhostIP, fwdHTTPPort, fwdHTTPSPort)
+// Operator invocation, binding to loopback through the SSH forwarded HTTPS tunnel.
+func buildOperatorCommand(remotePath string, fwdHTTPSPort int, linkKey string) string {
+	cmd := fmt.Sprintf("%s operator start --endpoint %s --gateway-https-port %d",
+		remotePath, constants.LocalhostIP, fwdHTTPSPort)
+	if trimmed := strings.TrimSpace(linkKey); trimmed != "" {
+		cmd += " --" + constants.Flag.LinkKey + " " + trimmed
+	}
 	return cmd
 }
 
@@ -404,8 +441,8 @@ FLAGS
   --concurrency <N>             Max parallel SSH sessions (default: 50)
   --timeout <secs>              Per-host dial+inject timeout (default: 60)
   --endpoint, -e <host>         Platform endpoint: starts Operator if set
-  --gateway-http-port <port>    Gateway HTTP discovery port to forward (default: 8080)
   --gateway-https-port <port>   Gateway HTTPS/mTLS port to forward (default: 8443)
+  --link-key <key>              One-time Device Link Key (single host)
   --ssh-config <path>           SSH config path (default: ~/.ssh/config)
   --known-hosts <path>          SSH known_hosts path (default: ~/.ssh/known_hosts)
   --binary-dir <path>           Operator build dir (default: <project-root>/bin)

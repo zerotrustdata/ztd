@@ -57,7 +57,6 @@ func TestWriteLaunchProfile_RoundTripPreservesAllFields(t *testing.T) {
 
 	// Every other field must round-trip exactly.
 	assert.Equal(t, cfg.Posture, profile.Config.Posture)
-	assert.Equal(t, cfg.HTTPPort, profile.Config.HTTPPort)
 	assert.Equal(t, cfg.HTTPSPort, profile.Config.HTTPSPort)
 	assert.Equal(t, cfg.DataDir, profile.Config.DataDir)
 	assert.Equal(t, cfg.PKIDir, profile.Config.PKIDir)
@@ -116,7 +115,7 @@ func TestReadLaunchProfile_UnknownFieldReturnsErrLaunchProfileCorrupted(t *testi
 	fileSvc := newTestFileSvc(t)
 
 	relPath := filepath.Join(constants.PidDirname, constants.OperatorLaunchProfileFilename)
-	data := []byte(`{"version":1,"config":{"Posture":"doctrine"},"unexpected":true}`)
+	data := []byte(`{"version":2,"config":{"Posture":"doctrine"},"unexpected":true}`)
 	require.NoError(t, fileSvc.WriteFile(context.Background(), relPath, data, constants.PermFilePrivate))
 
 	_, err := ReadLaunchProfile(fileSvc)
@@ -159,18 +158,6 @@ func TestReadLaunchProfile_EmptyPostureReturnsErrLaunchProfileInvalid(t *testing
 
 	cfg := validTestGatewayConfig()
 	cfg.Posture = ""
-	writeTestLaunchProfile(t, fileSvc, cfg)
-
-	_, err := ReadLaunchProfile(fileSvc)
-	require.Error(t, err)
-	assert.ErrorIs(t, err, constants.ErrLaunchProfileInvalid)
-}
-
-func TestReadLaunchProfile_NegativeHTTPPortReturnsErrLaunchProfileInvalid(t *testing.T) {
-	fileSvc := newTestFileSvc(t)
-
-	cfg := validTestGatewayConfig()
-	cfg.HTTPPort = -1
 	writeTestLaunchProfile(t, fileSvc, cfg)
 
 	_, err := ReadLaunchProfile(fileSvc)
@@ -240,7 +227,6 @@ func TestReadLaunchProfile_StaleNetworkIdentityFileReturnsErrLaunchProfileInvali
 func TestValidateLaunchProfile_AcceptsZeroPorts(t *testing.T) {
 	fileSvc := newTestFileSvc(t)
 	cfg := validTestGatewayConfig()
-	cfg.HTTPPort = 0
 	cfg.HTTPSPort = 0
 	cfg.RateLimitRPS = 0
 	cfg.RateLimitBurst = 0

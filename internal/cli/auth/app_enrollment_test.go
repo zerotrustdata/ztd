@@ -373,8 +373,8 @@ func TestAppPlatformEnrollmentClient_Enroll_ApproverL3RequiredPrintsSuspensionAn
 	})
 
 	client, err := NewAppPlatformEnrollmentClient(appName, fileSvc, cfg, nil, AppEnrollmentOptions{
-		GatewayHTTPURL: "http://localhost:8080",
-		HTTPClient:     &http.Client{Transport: mockTransport},
+		GatewayURL: "https://localhost:8443",
+		HTTPClient: &http.Client{Transport: mockTransport},
 		Approver: func(_ context.Context, target models.PlatformEnrollmentDecisionTarget) error {
 			approverCalled = true
 			assert.Equal(t, "req-l3-1", target.RequestID)
@@ -418,8 +418,8 @@ func TestAppPlatformEnrollmentClient_SubmitRequest_RejectsUnrelated403Containing
 	})
 
 	client, err := NewAppPlatformEnrollmentClient("claude", fileSvc, cfg, nil, AppEnrollmentOptions{
-		GatewayHTTPURL: "http://localhost:8080",
-		HTTPClient:     &http.Client{Transport: mockTransport},
+		GatewayURL: "https://localhost:8443",
+		HTTPClient: &http.Client{Transport: mockTransport},
 	})
 	require.NoError(t, err)
 
@@ -430,13 +430,13 @@ func TestAppPlatformEnrollmentClient_SubmitRequest_RejectsUnrelated403Containing
 	assert.Equal(t, 1, hits, "unrelated 403 containing 'bootstrapped' substring must not trigger bootstrap retry loop")
 }
 
-func TestNewAppPlatformEnrollmentClient_UsesConfiguredGatewayDiscoveryEndpoint(t *testing.T) {
+func TestNewAppPlatformEnrollmentClient_UsesConfiguredGatewayHTTPSEndpoint(t *testing.T) {
 	fileSvc, cfg := newAuthTestEnv(t)
 	cfg.Paths.Host = "localhost"
-	config.SetHTTPEndpointOverride("http://gateway-fixture.example:19080")
+	config.SetEndpointOverride("https://gateway-fixture.example:19443")
 	t.Cleanup(func() { config.SetEndpointOverride("") })
 
 	client, err := NewAppPlatformEnrollmentClient("ztd-eval", fileSvc, cfg, nil)
 	require.NoError(t, err)
-	assert.Equal(t, "http://gateway-fixture.example:19080", client.gatewayHTTPURL)
+	assert.Equal(t, "https://gateway-fixture.example:19443", client.gatewayURL)
 }

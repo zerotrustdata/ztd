@@ -143,6 +143,5 @@ func TestSecurityValidateCmd_API_PortCheckOutput(t *testing.T) {
 	require.NoError(t, err)
 	output := buf.String()
 	assert.Contains(t, output, "Port Availability")
-	assert.Contains(t, output, fmt.Sprintf("Port %d", constants.Ports.OperatorHttp))
 	assert.Contains(t, output, fmt.Sprintf("Port %d", constants.Ports.OperatorHttps))
 }

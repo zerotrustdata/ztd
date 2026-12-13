@@ -89,6 +89,8 @@ type trainingRow struct {
 	Chosen   []ConversationMessage `json:"chosen"`
 	Rejected []ConversationMessage `json:"rejected"`
 	Tools    []ConversationTool    `json:"tools"`
+	// EnableThinking false marks a row trained with thinking disabled.
+	EnableThinking *bool `json:"enable_thinking"`
 }
 
 // triageMenu is one triage label and the only values its parser accepts.
@@ -252,6 +254,9 @@ func (c *trainingRowChecker) checkRow(raw string) (problems []TrainingRowProblem
 			add(TrainingRowProblemStructure, "%v", err)
 		}
 		context, trained = row.Messages, row.Messages
+	}
+	if err := validateRowThinking(row.EnableThinking, row.Prompt, row.Chosen, row.Rejected, row.Messages); err != nil {
+		add(TrainingRowProblemStructure, "%v", err)
 	}
 
 	declared := make(map[string]struct{}, len(row.Tools))

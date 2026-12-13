@@ -31,7 +31,7 @@ graph TD
         Browser["Browser<br/>(Console SPA served by Gateway)"]
     end
 
-    GW["Governance Gateway (PDP)<br/>HTTP :8080 plaintext discovery · HTTPS :8443 TLS 1.3<br/>PKI · L1–L3 · Pub/Sub Broker · SSE"]
+    GW["Governance Gateway (PDP)<br/>Single HTTPS :8443 listener · TLS 1.3<br/>PKI · L1–L3 · Pub/Sub Broker · SSE"]
 
     subgraph Fleet ["Sovereign Hosts — Outbound-Only PEP"]
         O1["Governed Operator · data<br/>cmd:&lt;operator_id&gt;:&lt;operator_session_id&gt;"]

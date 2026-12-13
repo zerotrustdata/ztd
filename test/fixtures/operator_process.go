@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/zerotrustdata/ztd/internal/certs"
 	"github.com/zerotrustdata/ztd/internal/cli/serve"
 	"github.com/zerotrustdata/ztd/internal/constants"
@@ -62,6 +64,9 @@ type OperatorProcessOptions struct {
 	ProvenanceModelStorageRoot string
 	// DeploymentID records the deployment launch ID for staged Operators.
 	DeploymentID string
+	// DeviceLinkKey overrides the one-time Device Link Key minted automatically
+	// from the Gateway fixture when empty.
+	DeviceLinkKey string
 	// OperatorDeployLocalTargets redirects named deploy target hosts to local
 	// directories and in-process starters for test fixtures without SSH.
 	OperatorDeployLocalTargets operatordeploy.LocalTargets
@@ -128,11 +133,18 @@ func (w *OperatorWireWitness) LaunchOperator(t *testing.T, host *OperatorHost, o
 		heartbeats: newEventLog[OperatorHeartbeat](),
 	}
 
+	deviceLinkKey := opts.DeviceLinkKey
+	if deviceLinkKey == "" {
+		issued, err := w.gateway.Service.GetDeviceLinkKeyService().Generate(context.Background(), "", 0, 1)
+		require.NoError(t, err, "mint device link key for operator fixture")
+		deviceLinkKey = issued.Key
+	}
+
 	serveOpts := serve.ServeOperatorOptions{
 		OperatorCapabilities:               opts.Capabilities,
 		Endpoint:                           constants.LocalhostIP,
-		HTTPPort:                           w.PlainPort(),
 		HTTPSPort:                          w.TLSPort(),
+		DeviceLinkKey:                      deviceLinkKey,
 		WorkingDir:                         host.WorkingDir,
 		DeploymentID:                       opts.DeploymentID,
 		LaunchDir:                          host.WorkingDir,

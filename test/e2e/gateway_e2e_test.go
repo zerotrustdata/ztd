@@ -32,13 +32,13 @@ func TestGateway_HealthAndCA(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), defaultClientTimeout)
 	defer cancel()
 
-	health, err := e2eClient.GetHealth(ctx, e2eCfg.gatewayHTTPURL)
+	health, err := e2eClient.GetHealth(ctx)
 	require.NoError(t, err, "gateway health request must succeed against a running platform")
 	assert.Equal(t, constants.GatewayModeStatusOK, health.Status, "health status must be ok")
 	t.Logf("gateway health: status=%s mode=%s version=%s governance_ready=%v",
 		health.Status, health.Mode, health.Version, health.GovernanceReady)
 
-	bundle, err := e2eClient.GetCABundle(ctx, e2eCfg.gatewayHTTPURL)
+	bundle, err := e2eClient.GetCABundle(ctx)
 	require.NoError(t, err, "CA bundle endpoint must succeed against a running platform")
 	require.NotEmpty(t, bundle, "CA bundle must not be empty")
 	assert.Contains(t, string(bundle), "BEGIN CERTIFICATE",
@@ -57,13 +57,13 @@ func TestGateway_HealthStable(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	first, err := e2eClient.GetHealth(ctx, e2eCfg.gatewayHTTPURL)
+	first, err := e2eClient.GetHealth(ctx)
 	require.NoError(t, err, "first health probe must succeed")
 	require.Equal(t, constants.GatewayModeStatusOK, first.Status, "first health probe must report ok")
 
 	time.Sleep(time.Second)
 
-	second, err := e2eClient.GetHealth(ctx, e2eCfg.gatewayHTTPURL)
+	second, err := e2eClient.GetHealth(ctx)
 	require.NoError(t, err, "second health probe must succeed")
 	assert.Equal(t, constants.GatewayModeStatusOK, second.Status, "second health probe must report ok")
 	assert.Equal(t, first.Version, second.Version, "gateway version must be stable across probes")

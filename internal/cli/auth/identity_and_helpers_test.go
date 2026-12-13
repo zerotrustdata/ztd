@@ -306,18 +306,18 @@ func TestAppEnrollment_ParseRetryAfter(t *testing.T) {
 	}
 }
 
-func TestAppEnrollment_UsesConfigDiscoveryEndpoint(t *testing.T) {
+func TestAppEnrollment_UsesConfigHTTPSEndpoint(t *testing.T) {
 	config.SetEndpointOverride("")
 	t.Cleanup(func() { config.SetEndpointOverride("") })
-	defaultURL := fmt.Sprintf("http://localhost:%d", constants.Ports.OperatorHttp)
+	defaultURL := fmt.Sprintf("https://localhost:%d", constants.Ports.OperatorHttps)
 	tests := []struct {
 		name string
 		host string
 		want string
 	}{
-		{"full URL is used verbatim minus trailing slashes", "http://gw.example:9000//", "http://gw.example:9000"},
-		{"host:port uses the canonical local discovery endpoint", "gw.example:9000", defaultURL},
-		{"bare host uses the canonical local discovery endpoint", "gw.example", defaultURL},
+		{"full URL is used verbatim minus trailing slashes", "https://gw.example:9443//", "https://gw.example:9443"},
+		{"host:port uses the canonical local HTTPS endpoint", "gw.example:9000", defaultURL},
+		{"bare host uses the canonical local HTTPS endpoint", "gw.example", defaultURL},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -325,7 +325,7 @@ func TestAppEnrollment_UsesConfigDiscoveryEndpoint(t *testing.T) {
 			cfg.Paths.Host = tt.host
 			client, err := NewAppPlatformEnrollmentClient("test-app", fileSvc, cfg, nil)
 			require.NoError(t, err)
-			assert.Equal(t, tt.want, client.gatewayHTTPURL)
+			assert.Equal(t, tt.want, client.gatewayURL)
 		})
 	}
 }
@@ -334,7 +334,7 @@ func TestAppEnrollment_PendingStateLoading(t *testing.T) {
 	newClient := func(t *testing.T) *AppPlatformEnrollmentClient {
 		t.Helper()
 		fileSvc, cfg := newAuthTestEnv(t)
-		client, err := NewAppPlatformEnrollmentClient("pending-app", fileSvc, cfg, testutil.NewTestLogger(), AppEnrollmentOptions{GatewayHTTPURL: "http://gw:8080"})
+		client, err := NewAppPlatformEnrollmentClient("pending-app", fileSvc, cfg, testutil.NewTestLogger(), AppEnrollmentOptions{GatewayURL: "https://gw:8443"})
 		require.NoError(t, err)
 		return client
 	}

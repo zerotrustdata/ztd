@@ -308,6 +308,9 @@ test('/releases/ lists complete, promoted versions newest first with the latest 
   const listed = [...html.matchAll(/class="release-version" href="\/releases\/v([^/]+)\/"/g)].map(match => match[1]);
   assert.deepEqual(listed, ['2.3.2', '2.3.1', '1.10.0', '1.9.3'], 'unpromoted 2.4.0 and 2.3.10-rc.1 and the manifest-less 2.3.0 are hidden');
   assert.match(html, /curl -fsSL https:\/\/zerotrustdata\.io\/start\.sh \| sh</);
+  assert.match(html, /<strong>Nothing is installed\.<\/strong>/);
+  assert.match(html, /Download the binary only — Linux and macOS/);
+  assert.doesNotMatch(html, />Install/, 'the releases page never calls a download an install');
   assert.match(html, /href="\/v\/2\.3\.2\/ztd-linux-amd64" download/);
   assert.ok(html.indexOf('ztd-linux-amd64') < html.indexOf('ztd-windows-amd64.exe'), 'platforms are ordered Linux first');
   assert.match(html, /50\.0 MiB/);
@@ -347,7 +350,7 @@ test('versions before v1.10 stay listed with their date and notes but offer no d
   const html = await archived.text();
   assert.match(html, /<p>Old <em>fixes<\/em>\.<\/p>/);
   assert.match(html, /no longer offered for download/);
-  assert.match(html, /href="\/releases\/v2\.3\.2\/">Install v2\.3\.2/);
+  assert.match(html, /href="\/releases\/v2\.3\.2\/">Get v2\.3\.2/);
   assert.doesNotMatch(html, /\/v\/1\.9\.3\//);
   assert.doesNotMatch(html, /ZTD_VERSION/);
   assert.doesNotMatch(html, /cosign verify-blob/);

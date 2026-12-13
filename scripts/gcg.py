@@ -121,7 +121,8 @@ def parse_args() -> argparse.Namespace:
     return args
 
 
-def load_model(name: str, four_bit: bool, gguf: Path | None = None, device_map: str | dict | None = "auto"):
+def load_model(name: str, four_bit: bool, gguf: Path | None = None, device_map: str | dict | None = "auto", double_quant: bool = False):
+    """Load a causal LM and tokenizer; double_quant also quantizes the 4-bit NF4 block scales (~0.4 bit/param less VRAM)."""
     kwargs = {"dtype": torch.bfloat16}
     if device_map is not None:
         kwargs["device_map"] = device_map
@@ -137,6 +138,7 @@ def load_model(name: str, four_bit: bool, gguf: Path | None = None, device_map: 
             load_in_4bit=True,
             bnb_4bit_quant_type="nf4",
             bnb_4bit_compute_dtype=torch.bfloat16,
+            bnb_4bit_use_double_quant=double_quant,
         )
     try:
         model = AutoModelForCausalLM.from_pretrained(name, **kwargs).eval()

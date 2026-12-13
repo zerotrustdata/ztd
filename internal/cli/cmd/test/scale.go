@@ -105,11 +105,10 @@ type scaleProcess struct {
 
 type scaleRunner func(ctx context.Context, p scaleProcess) (int, error)
 
-// scalePorts are the Gateway listener ports of one run. Every child that dials
-// the Gateway is given them explicitly, so the run never depends on, or
-// collides with, a Gateway already listening on the default ports.
+// scalePorts holds the Gateway HTTPS listener port of one run. Every child
+// that dials the Gateway is given it explicitly, so the run never depends on,
+// or collides with, a Gateway already listening on the default port.
 type scalePorts struct {
-	HTTP  int
 	HTTPS int
 }
 
@@ -146,7 +145,6 @@ type scaleSummary struct {
 	Parallel         int          `json:"parallel"`
 	Binary           string       `json:"binary"`
 	OS               string       `json:"os"`
-	GatewayHTTPPort  int          `json:"gateway_http_port"`
 	GatewayHTTPSPort int          `json:"gateway_https_port"`
 	Batches          []scaleBatch `json:"batches"`
 	Phases           []scalePhase `json:"phases"`
@@ -308,7 +306,7 @@ func runScale(ctx context.Context, cfg scaleConfig, deps scaleDeps) (err error) 
 	if err != nil {
 		return fmt.Errorf("%w: reserve Gateway ports: %w", constants.ErrScaleTestFailed, err)
 	}
-	httpPort, httpsPort := strconv.Itoa(ports.HTTP), strconv.Itoa(ports.HTTPS)
+	httpsPort := strconv.Itoa(ports.HTTPS)
 	layout, err := prepareScaleRoot(cfg.Root, cfg.Clean)
 	if err != nil {
 		return err
@@ -337,11 +335,11 @@ func runScale(ctx context.Context, cfg scaleConfig, deps scaleDeps) (err error) 
 	env = append(env, agent.Env()...)
 	summary := scaleSummary{
 		Count: cfg.Count, BatchSize: cfg.BatchSize, Parallel: cfg.Parallel,
-		Binary: bin, OS: runtime.GOOS, GatewayHTTPPort: ports.HTTP, GatewayHTTPSPort: ports.HTTPS,
+		Binary: bin, OS: runtime.GOOS, GatewayHTTPSPort: ports.HTTPS,
 		StartedAt: time.Now().UTC(),
 	}
 	fmt.Fprintf(deps.stdout, "Scale run root: %s\n", layout.Root)
-	fmt.Fprintf(deps.stdout, "Scale Gateway ports: http=%d https=%d\n", ports.HTTP, ports.HTTPS)
+	fmt.Fprintf(deps.stdout, "Scale Gateway port: https=%d\n", ports.HTTPS)
 
 	sampleCtx, stopSampling := context.WithCancel(context.Background())
 	var sampling sync.WaitGroup
@@ -402,7 +400,7 @@ func runScale(ctx context.Context, cfg scaleConfig, deps scaleDeps) (err error) 
 			"--listen-host", listenHost,
 			"--cert-mode", certMode,
 			"--posture", "doctrine",
-			"--http-port", httpPort, "--https-port", httpsPort,
+			"--https-port", httpsPort,
 			"--eval-explorer=false", "--rate-limit-rps", "0", "--log", "info", "--accept-unrecoverable"); err != nil {
 			return fmt.Errorf("gw start: %w", err)
 		}
@@ -412,7 +410,7 @@ func runScale(ctx context.Context, cfg scaleConfig, deps scaleDeps) (err error) 
 			}
 		}
 		gatewayStarted = true
-		if err := child("auth-enroll.log", "auth", "enroll", "user", "-e", constants.LocalhostIP+":"+httpPort, "-p", httpsPort, "--headless"); err != nil {
+		if err := child("auth-enroll.log", "auth", "enroll", "user", "-e", constants.LocalhostIP, "-p", httpsPort, "--headless"); err != nil {
 			return fmt.Errorf("auth enroll user: %w", err)
 		}
 		return nil
@@ -441,11 +439,9 @@ func runScale(ctx context.Context, cfg scaleConfig, deps scaleDeps) (err error) 
 				"--start-index", strconv.Itoa(batch.StartIndex),
 				"--capabilities", "data",
 				"-e", endpoint,
-				"--gateway-http-port", httpPort,
 				"--gateway-https-port", httpsPort,
 				"--background",
 				"--approve",
-				"--trust-bundle", filepath.Join(layout.Run, constants.RuntimeDirname, constants.PkiDirname, constants.PkiSubdirTrust, constants.PkiFileGatewayBundle),
 				"--parallel", strconv.Itoa(cfg.Parallel),
 				"--log", "info",
 				"--accept-unrecoverable",
@@ -507,35 +503,29 @@ func scaleScenarioEnv(env []string, layout scaleLayout, cfg scaleConfig, bin str
 		string(constants.EnvVar.E2EFleetSoak)+"="+cfg.Soak.String(),
 		string(constants.EnvVar.E2EFleetConcurrency)+"="+cfg.FanOutConcurrency,
 		string(constants.EnvVar.E2EFleetRounds)+"="+strconv.Itoa(cfg.Rounds),
-		string(constants.EnvVar.E2EGatewayHTTPPort)+"="+strconv.Itoa(ports.HTTP),
 		string(constants.EnvVar.E2EGatewayHTTPSPort)+"="+strconv.Itoa(ports.HTTPS),
 	)
 }
 
-// reserveScalePorts asks the OS for two distinct free TCP ports on the
-// wildcard address the Gateway binds, skipping the Gateway's own auxiliary
-// listener ports. The ports are released before return, so the Gateway bind
-// can still race another process; a Gateway that then falls back to other
-// ports fails the deploy preflight, which dials exactly these.
+// reserveScalePorts asks the OS for a free TCP port on the wildcard address
+// the Gateway binds, skipping the Gateway's own auxiliary listener ports.
 func reserveScalePorts() (scalePorts, error) {
-	var ports []int
 	var reservations []io.Closer
 	defer func() {
 		for _, reservation := range reservations {
 			_ = reservation.Close()
 		}
 	}()
-	for len(ports) < 2 {
+	for {
 		port, reservation, err := netutil.ReserveTCPPort()
 		if err != nil {
 			return scalePorts{}, fmt.Errorf("%w: %w", constants.ErrPortUnavailable, err)
 		}
 		reservations = append(reservations, reservation)
 		if _, reserved := constants.GatewayReservedLoopbackPorts[port]; !reserved {
-			ports = append(ports, port)
+			return scalePorts{HTTPS: port}, nil
 		}
 	}
-	return scalePorts{HTTP: ports[0], HTTPS: ports[1]}, nil
 }
 
 // verifyScaleGatewayOwnership asserts that the Gateway running in runDir was
@@ -562,9 +552,6 @@ func verifyScaleGatewayOwnership(runDir string, ports scalePorts) error {
 	profile, err := serve.ReadLaunchProfile(fileSvc)
 	if err != nil {
 		return fmt.Errorf("read gateway launch profile: %w", err)
-	}
-	if profile.Config.HTTPPort != ports.HTTP {
-		return fmt.Errorf("gateway launch profile http port %d does not match reserved port %d", profile.Config.HTTPPort, ports.HTTP)
 	}
 	if profile.Config.HTTPSPort != ports.HTTPS {
 		return fmt.Errorf("gateway launch profile https port %d does not match reserved port %d", profile.Config.HTTPSPort, ports.HTTPS)
@@ -597,7 +584,7 @@ func scaleChildEnv(layout scaleLayout) ([]string, error) {
 			string(constants.EnvVar.GOCache), string(constants.EnvVar.GOModCache), string(constants.EnvVar.GOPath),
 			string(constants.EnvVar.E2ERuntimeRoot), string(constants.EnvVar.E2EFleetSize), string(constants.EnvVar.E2EFleetBin), string(constants.EnvVar.E2EFleetDir), string(constants.EnvVar.E2EFleetSoak),
 			string(constants.EnvVar.E2EFleetConcurrency), string(constants.EnvVar.E2EFleetRounds), string(constants.EnvVar.E2EFleetReport), string(constants.EnvVar.E2EFleetRestartReport),
-			string(constants.EnvVar.E2EGatewayHTTPPort), string(constants.EnvVar.E2EGatewayHTTPSPort),
+			string(constants.EnvVar.E2EGatewayHTTPSPort),
 			string(constants.EnvVar.E2EFleetSessions):
 			continue
 		}

@@ -10,7 +10,6 @@ package gw
 import (
 	"fmt"
 	"net"
-	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -92,9 +91,13 @@ func printNextSteps(cmd *cobra.Command, posture constants.Posture, cfg serve.Gat
 			nextStep{bin + " login web", "Sign in with a browser passkey (enables the Console)"})
 	}
 	if isLoopbackListenHost(cfg.ListenHost) {
-		steps = append(steps, nextStep{bin + " operator start " + operatorEndpointArgs("--endpoint", constants.LocalhostHostname, cfg) + " --working-dir ~/.ztd-operator", "Add an Operator on this host"})
+		steps = append(steps,
+			nextStep{bin + " operator link-key", "Mint a one-time Device Link Key"},
+			nextStep{bin + " operator start " + operatorEndpointArgs("--endpoint", constants.LocalhostHostname, cfg) + " --link-key <key> --working-dir ~/.ztd-operator", "Add an Operator on this host"})
 	} else {
-		steps = append(steps, nextStep{bin + " operator start " + operatorEndpointArgs("-e", externalIP, cfg) + " --working-dir ~/.ztd-operator", "Add an Operator (run on the Operator host)"})
+		steps = append(steps,
+			nextStep{bin + " operator link-key", "Mint a one-time Device Link Key"},
+			nextStep{bin + " operator start " + operatorEndpointArgs("-e", externalIP, cfg) + " --link-key <key> --working-dir ~/.ztd-operator", "Add an Operator (run on the Operator host)"})
 	}
 	steps = append(steps,
 		nextStep{bin + " auth enroll pending", "Approve pending Operator enrollments"},
@@ -114,14 +117,14 @@ func printNextSteps(cmd *cobra.Command, posture constants.Posture, cfg serve.Gat
 }
 
 // operatorEndpointArgs renders the Operator's Gateway endpoint flags. The bare
-// host suffices on the default ports; a Gateway that bound other ports needs
-// both spelled out, because the Operator would otherwise dial the defaults.
+// host suffices on the default HTTPS port; a Gateway that bound another port
+// spells out --port, because the Operator would otherwise dial the default.
 func operatorEndpointArgs(flag, host string, cfg serve.GatewayConfig) string {
-	httpPort, httpsPort := effectivePort(cfg.HTTPPort, constants.Ports.OperatorHttp), effectivePort(cfg.HTTPSPort, constants.Ports.OperatorHttps)
-	if httpPort == constants.Ports.OperatorHttp && httpsPort == constants.Ports.OperatorHttps {
+	httpsPort := effectivePort(cfg.HTTPSPort, constants.Ports.OperatorHttps)
+	if httpsPort == constants.Ports.OperatorHttps {
 		return flag + " " + host
 	}
-	return fmt.Sprintf("%s %s --port %d", flag, net.JoinHostPort(host, strconv.Itoa(httpPort)), httpsPort)
+	return fmt.Sprintf("%s %s --port %d", flag, host, httpsPort)
 }
 
 // effectivePort returns port, or the default when the config leaves it unset.

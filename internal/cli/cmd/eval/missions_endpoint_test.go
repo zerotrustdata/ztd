@@ -17,6 +17,30 @@ import (
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 )
 
+// --role names every campaign role a mission can target, Lite included, and
+// refuses anything else.
+func TestParseMissionRole_NamesEveryTargetRole(t *testing.T) {
+	for name, want := range map[string]evalv1.ModelCampaignRole{
+		"primary":   evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY,
+		"Assistant": evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_ASSISTANT,
+		" lite ":    evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE,
+	} {
+		role, err := parseMissionRole(name)
+		require.NoError(t, err, name)
+		assert.Equal(t, want, role, name)
+		assert.Equal(t, role, mustParseMissionRole(t, missionRoleLabel(role)))
+	}
+	_, err := parseMissionRole("tribunal")
+	require.ErrorIs(t, err, constants.ErrEvaluationFlagsInvalid)
+}
+
+func mustParseMissionRole(t *testing.T, name string) evalv1.ModelCampaignRole {
+	t.Helper()
+	role, err := parseMissionRole(name)
+	require.NoError(t, err)
+	return role
+}
+
 // An endpoint flag naming a model server the mission's target never runs on
 // fails before anything runs, instead of being silently ignored. The Ollama
 // flag's environment default never counts.

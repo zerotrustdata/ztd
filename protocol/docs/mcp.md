@@ -1,7 +1,7 @@
 # Model Context Protocol (MCP) Integration
 
 Last Updated: 2026-10-23
-Version: v1.13.0
+Version: v1.14.0
 
 The ztd Gateway implements native support for the **Model Context Protocol (MCP)**. Autonomous AI agents and coding assistants connect to the Gateway via standardized JSON-RPC 2.0 interfaces. The Gateway acts as a Policy Decision Point (PDP), intercepting every tool invocation, encapsulating it into a strongly typed `GovernanceEnvelope`, subjecting it to the 5-layer governance sequence (L1–L5), and executing it either via host-native tools or by proxying to an authorized downstream MCP server.
 
@@ -13,8 +13,7 @@ The ztd Gateway implements native support for the **Model Context Protocol (MCP)
 
 ### 1.1 Ingress Topology
 The Gateway exposes a unified MCP interface at `/mcp`:
-- **HTTPS Port (`8443`)**: The only listener that serves `/mcp`. It requires mutual TLS (`RequireAndVerifyClientCert`); clients authenticate with certificates issued by the Gateway PKI. When JWKS is configured, JWT authentication wraps the endpoint.
-- **HTTP Port (`8080`)**: Does not register `/mcp`. Its catch-all handler redirects other paths to the HTTPS listener with `301`.
+- **HTTPS Port (`8443`)**: The Gateway's only API listener. The TLS handshake verifies a client certificate when one is presented (`VerifyClientCertIfGiven`), and route policy requires mTLS for `/mcp`; clients authenticate with certificates issued by the Gateway PKI. When JWKS is configured, JWT authentication wraps the endpoint instead.
 
 ```text
 ┌────────────────────────────────────────────────────────┐
@@ -232,7 +231,7 @@ Downstream connections (MCP and A2A share the same breaker) are protected by a s
 
 ### 7.2 Client Configuration
 
-Print the client configuration for a supported agent with `ztd mcp agent show <agent>`, and list supported agents with `ztd mcp agent list`. Client configuration MUST point at the HTTPS endpoint or the stdio bridge; the plain HTTP listener does not serve `/mcp`.
+Print the client configuration for a supported agent with `ztd mcp agent show <agent>`, and list supported agents with `ztd mcp agent list`. Client configuration MUST point at the HTTPS endpoint or the stdio bridge.
 
 ---
 

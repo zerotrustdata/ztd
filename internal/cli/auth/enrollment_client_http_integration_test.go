@@ -33,6 +33,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/certs"
 	"github.com/zerotrustdata/ztd/internal/cli/platform"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/httpclient"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/testutil"
@@ -50,8 +51,9 @@ func newDiscoveryStub(t *testing.T, routes map[string]http.HandlerFunc) *discove
 			handler(w, r)
 		})
 	}
-	stub.server = httptest.NewServer(mux)
-	t.Cleanup(stub.server.Close)
+	caKey, caCert := generateTestCAWithKey(t, "discovery-stub-root")
+	stub.server = startMLDSATLSServer(t, caKey, caCert, mux)
+	stub.caPEM = []byte(pemEncode("CERTIFICATE", caCert.Raw))
 	return stub
 }
 
@@ -66,7 +68,7 @@ func TestEnrollmentClient_Bootstrap_ReturnsValidatedArtifactsAndSendsTypedReques
 			writeJSONResponse(t, w, http.StatusOK, bootstrapResponseFrom(artifacts))
 		},
 	})
-	client, _ := newDiscoveryClient(t)
+	client, _ := newDiscoveryClient(t, stub)
 
 	result, err := client.Bootstrap(t.Context(), "cli-csr-pem", artifacts.CLIKey, "", stub.server.URL)
 
@@ -90,7 +92,7 @@ func TestEnrollmentClient_Bootstrap_UsesConfiguredDiscoveryURLWhenNoOverrideIsGi
 			writeJSONResponse(t, w, http.StatusOK, bootstrapResponseFrom(artifacts))
 		},
 	})
-	client, cfg := newDiscoveryClient(t)
+	client, cfg := newDiscoveryClient(t, stub)
 	cfg.Paths.Host = stub.server.URL
 
 	_, err := client.Bootstrap(t.Context(), "csr", artifacts.CLIKey, "", "")
@@ -173,7 +175,7 @@ func TestEnrollmentClient_Bootstrap_RejectsInvalidGatewayAnswers(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			stub := newDiscoveryStub(t, map[string]http.HandlerFunc{constants.APIPaths.AuthBootstrap: tt.handler})
-			client, _ := newDiscoveryClient(t)
+			client, _ := newDiscoveryClient(t, stub)
 
 			result, err := client.Bootstrap(t.Context(), "csr", tt.key, tt.caFingerprint, stub.server.URL)
 
@@ -200,7 +202,7 @@ func TestEnrollmentClient_Bootstrap_ReportsUnreachableGateway(t *testing.T) {
 	stub := newDiscoveryStub(t, nil)
 	url := stub.server.URL
 	stub.server.Close()
-	client, _ := newDiscoveryClient(t)
+	client, _ := newDiscoveryClient(t, stub)
 
 	_, err := client.Bootstrap(t.Context(), "csr", nil, "", url)
 
@@ -218,7 +220,7 @@ func TestEnrollmentClient_CreateRecoveryRequest_ReturnsTokenAndApprovalDetails(t
 			})
 		},
 	})
-	client, _ := newDiscoveryClient(t)
+	client, _ := newDiscoveryClient(t, stub)
 
 	requestID, token, approvalURL, expiresAt, err := client.CreateRecoveryRequest(t.Context(), "cli-csr", stub.server.URL)
 
@@ -251,7 +253,7 @@ func TestEnrollmentClient_CreateRecoveryRequest_RejectsInvalidAnswers(t *testing
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			stub := newDiscoveryStub(t, map[string]http.HandlerFunc{constants.APIPaths.AuthCLIRecoveryRequest: tt.handler})
-			client, _ := newDiscoveryClient(t)
+			client, _ := newDiscoveryClient(t, stub)
 
 			requestID, token, approvalURL, expiresAt, err := client.CreateRecoveryRequest(t.Context(), "csr", stub.server.URL)
 
@@ -282,7 +284,7 @@ func TestEnrollmentClient_RecoveryStatus(t *testing.T) {
 				writeJSONResponse(t, w, http.StatusOK, models.CLIRecoveryStatusResponse{Success: true, State: models.CLIRecoveryStateApproved})
 			},
 		})
-		client, _ := newDiscoveryClient(t)
+		client, _ := newDiscoveryClient(t, stub)
 
 		state, err := client.RecoveryStatus(t.Context(), "tok-abc_123-xyz", stub.server.URL)
 
@@ -302,7 +304,7 @@ func TestEnrollmentClient_RecoveryStatus(t *testing.T) {
 	for _, tt := range failures {
 		t.Run(tt.name, func(t *testing.T) {
 			stub := newDiscoveryStub(t, map[string]http.HandlerFunc{constants.APIPaths.AuthCLIRecoveryStatus: tt.handler})
-			client, _ := newDiscoveryClient(t)
+			client, _ := newDiscoveryClient(t, stub)
 
 			state, err := client.RecoveryStatus(t.Context(), "tok", stub.server.URL)
 
@@ -315,7 +317,7 @@ func TestEnrollmentClient_RecoveryStatus(t *testing.T) {
 		stub := newDiscoveryStub(t, nil)
 		url := stub.server.URL
 		stub.server.Close()
-		client, _ := newDiscoveryClient(t)
+		client, _ := newDiscoveryClient(t, stub)
 
 		_, err := client.RecoveryStatus(t.Context(), "tok", url)
 
@@ -336,7 +338,7 @@ func TestEnrollmentClient_CompleteRecovery_ProvesPossessionOfTheCSRKey(t *testin
 			})
 		},
 	})
-	client, _ := newDiscoveryClient(t)
+	client, _ := newDiscoveryClient(t, stub)
 
 	result, err := client.CompleteRecovery(t.Context(), "rec-77", "tok-77", "csr", artifacts.CLIKey, "", stub.server.URL)
 
@@ -367,7 +369,7 @@ func TestEnrollmentClient_CompleteRecovery_RejectsMissingProofInputsWithoutConta
 			stub := newDiscoveryStub(t, map[string]http.HandlerFunc{
 				constants.APIPaths.AuthCLIRecoveryComplete: func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) },
 			})
-			client, _ := newDiscoveryClient(t)
+			client, _ := newDiscoveryClient(t, stub)
 
 			_, err := client.CompleteRecovery(t.Context(), tt.requestID, "tok", "csr", tt.key, "", stub.server.URL)
 
@@ -398,7 +400,7 @@ func TestEnrollmentClient_CompleteRecovery_RejectsInvalidGatewayAnswers(t *testi
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			stub := newDiscoveryStub(t, map[string]http.HandlerFunc{constants.APIPaths.AuthCLIRecoveryComplete: tt.handler})
-			client, _ := newDiscoveryClient(t)
+			client, _ := newDiscoveryClient(t, stub)
 
 			result, err := client.CompleteRecovery(t.Context(), "rec", "tok", "csr", artifacts.CLIKey, "", stub.server.URL)
 
@@ -416,7 +418,7 @@ func TestEnrollmentClient_CheckBootstrapStatus(t *testing.T) {
 					writeJSONResponse(t, w, http.StatusOK, models.BootstrapStatusResponse{Bootstrapped: bootstrapped})
 				},
 			})
-			client, _ := newDiscoveryClient(t)
+			client, _ := newDiscoveryClient(t, stub)
 
 			got, err := client.CheckBootstrapStatus(t.Context(), stub.server.URL)
 
@@ -436,7 +438,7 @@ func TestEnrollmentClient_CheckBootstrapStatus(t *testing.T) {
 	for _, tt := range failures {
 		t.Run(tt.name, func(t *testing.T) {
 			stub := newDiscoveryStub(t, map[string]http.HandlerFunc{constants.APIPaths.AuthBootstrapStatus: tt.handler})
-			client, _ := newDiscoveryClient(t)
+			client, _ := newDiscoveryClient(t, stub)
 
 			got, err := client.CheckBootstrapStatus(t.Context(), stub.server.URL)
 
@@ -449,7 +451,7 @@ func TestEnrollmentClient_CheckBootstrapStatus(t *testing.T) {
 		stub := newDiscoveryStub(t, nil)
 		url := stub.server.URL
 		stub.server.Close()
-		client, _ := newDiscoveryClient(t)
+		client, _ := newDiscoveryClient(t, stub)
 
 		got, err := client.CheckBootstrapStatus(t.Context(), url)
 
@@ -471,7 +473,7 @@ func TestEnrollmentClient_DiscoverGatewayCA(t *testing.T) {
 				_, _ = io.WriteString(w, artifacts.TrustBundlePEM)
 			},
 		})
-		client, cfg := newDiscoveryClient(t)
+		client, cfg := newDiscoveryClient(t, stub)
 		cfg.Paths.Host = stub.server.URL
 
 		bundle, fingerprint, err := client.DiscoverGatewayCA(t.Context())
@@ -483,7 +485,7 @@ func TestEnrollmentClient_DiscoverGatewayCA(t *testing.T) {
 
 	t.Run("an unavailable gateway yields no bundle", func(t *testing.T) {
 		stub := newDiscoveryStub(t, nil)
-		client, cfg := newDiscoveryClient(t)
+		client, cfg := newDiscoveryClient(t, stub)
 		cfg.Paths.Host = stub.server.URL
 
 		bundle, fingerprint, err := client.DiscoverGatewayCA(t.Context())
@@ -497,7 +499,7 @@ func TestEnrollmentClient_DiscoverGatewayCA(t *testing.T) {
 		stub := newDiscoveryStub(t, map[string]http.HandlerFunc{
 			constants.WellKnownPKICABundle: func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "not a bundle") },
 		})
-		client, cfg := newDiscoveryClient(t)
+		client, cfg := newDiscoveryClient(t, stub)
 		cfg.Paths.Host = stub.server.URL
 
 		bundle, fingerprint, err := client.DiscoverGatewayCA(t.Context())
@@ -674,7 +676,7 @@ func TestEnrollmentClient_Renew_OtherGatewayErrorsStayHTTPErrors(t *testing.T) {
 
 	_, err := gw.client.Renew(t.Context(), gw.fileSvc, "csr", artifacts.CLIKey, "")
 
-	var status *HTTPStatusError
+	var status *httpclient.StatusError
 	require.ErrorAs(t, err, &status)
 	assert.Equal(t, http.StatusConflict, status.StatusCode)
 	require.ErrorIs(t, err, constants.ErrHTTPStatusError)

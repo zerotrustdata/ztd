@@ -342,13 +342,13 @@ func TestExecuteDeployHostState(t *testing.T) {
 
 func TestParseGatewayPreflightArgs(t *testing.T) {
 	t.Run("invalid host fails validation", func(t *testing.T) {
-		_, _, _, err := operatordeploy.ParseGatewayPreflightArgs([]string{"invalid$$host"})
+		_, _, err := operatordeploy.ParseGatewayPreflightArgs([]string{"invalid$$host"})
 		require.Error(t, err)
 		require.ErrorIs(t, err, constants.ErrPathValidation)
 	})
 
 	t.Run("no args fails validation", func(t *testing.T) {
-		_, _, _, err := operatordeploy.ParseGatewayPreflightArgs([]string{})
+		_, _, err := operatordeploy.ParseGatewayPreflightArgs([]string{})
 		require.Error(t, err)
 		require.ErrorIs(t, err, constants.ErrMissingRequiredField)
 		require.Contains(t, err.Error(), "requires 1 argument")

@@ -48,7 +48,7 @@ func TestGatewayStartCmdFlags(t *testing.T) {
 		require.NotNil(t, cmd)
 
 		expectedFlags := []string{
-			"posture", "http-port", "https-port", "data-dir", "pki-dir", "secrets-dir",
+			"posture", "https-port", "data-dir", "pki-dir", "secrets-dir",
 			"vault-dir",
 			"passkey-rp-id", "passkey-rp-name",
 			"rate-limit-rps", "rate-limit-burst",

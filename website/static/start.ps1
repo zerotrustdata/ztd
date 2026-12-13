@@ -9,7 +9,11 @@
 #
 #   irm https://zerotrustdata.io/start.ps1 | iex
 #
-# 1. Installs ztd.exe into $Env:ZTD_DIR (default ~\ztd) with the checksum-verified installer, ztd.ps1.
+# Nothing is installed. ztd is one static binary that runs in place: this script downloads it into one folder
+# and, from there, starts it. No package, service, PATH entry, registry key, or system directory is touched.
+# To remove ztd, run .\ztd.exe gw stop and delete the folder.
+#
+# 1. Downloads ztd.exe into $Env:ZTD_DIR (default ~\ztd) with the checksum-verified download script, ztd.ps1.
 # 2. Starts a Gateway there on https://localhost:8443 (doctrine posture, embedded data Operator, loopback only).
 # 3. Signs the CLI in headless as the Gateway owner (ztd login).
 # 4. Runs a first governed action through the Gateway and the Operator.
@@ -18,8 +22,8 @@
 # state lives in $Env:ZTD_DIR\.ztd\. Never requires Administrator.
 #
 # Environment:
-#   ZTD_DIR              Install and runtime directory (default: ~\ztd).
-#   ZTD_VERSION          Install this X.Y.Z release instead of the latest.
+#   ZTD_DIR              Binary and runtime directory (default: ~\ztd).
+#   ZTD_VERSION          Download this X.Y.Z release instead of the latest.
 #   ZTD_OVERWRITE=1      Replace an existing ztd.exe (upgrade). A running Gateway keeps its version until it is
 #                        restarted (.\ztd.exe gw restart).
 #
@@ -69,17 +73,17 @@
     Push-Location $dir
     try {
         $dir = (Get-Location).Path
-        Write-Host 'ztd' -NoNewline; Write-Host " - zero-trust execution for AI agents. Installing into $dir"
+        Write-Host 'ztd' -NoNewline; Write-Host " - zero-trust execution for AI agents. Running from $dir; nothing is installed."
 
         # 1. Binary ------------------------------------------------------------
         Step 1 'ztd binary'
         if ((Test-Path .\ztd.exe -PathType Leaf) -and $Env:ZTD_OVERWRITE -ne '1') {
             Ok "reusing $dir\ztd.exe (rerun with `$Env:ZTD_OVERWRITE='1' to upgrade)"
         } else {
-            # ztd.ps1 installs into the current location; its own progress lines (information stream) are replaced by ours.
+            # ztd.ps1 downloads into the current location; its own progress lines (information stream) are replaced by ours.
             try { & ([scriptblock]::Create((Invoke-RestMethod -Uri "$baseUrl/ztd.ps1" -UseBasicParsing))) 6>$null | Out-Null }
-            catch { Fail "installing the ztd binary failed; nothing else was changed: $_" }
-            Ok 'installed ztd.exe - SHA-256 verified'
+            catch { Fail "downloading the ztd binary failed; nothing else was changed: $_" }
+            Ok 'downloaded ztd.exe - SHA-256 verified'
         }
         $result = Ztd --version
         if (-not $result.Ok) { ShowLog $result; Fail "$dir\ztd.exe does not run on this host" }
@@ -138,6 +142,7 @@
         NextStep '.\ztd.exe mcp agent run claude' 'put an AI agent behind the Gateway'
         NextStep '.\ztd.exe gw stop' 'stop the Gateway; state in .ztd\ is kept'
         Write-Host ''
+        Write-Host "  To remove ztd: .\ztd.exe gw stop, then delete $dir." -ForegroundColor DarkGray
         Write-Host '  Docs: https://github.com/zerotrustdata/ztd/blob/main/docs/guides/getting_started.md' -ForegroundColor DarkGray
     } finally {
         Pop-Location

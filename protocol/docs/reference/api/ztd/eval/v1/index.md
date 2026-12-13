@@ -147,6 +147,7 @@
     - [EvaluationMissionAttemptKind](#ztd-eval-v1-EvaluationMissionAttemptKind)
     - [EvaluationObservationSource](#ztd-eval-v1-EvaluationObservationSource)
     - [EvaluationPolicyDecisionOutcome](#ztd-eval-v1-EvaluationPolicyDecisionOutcome)
+    - [EvaluationRoleThinkingPolicy](#ztd-eval-v1-EvaluationRoleThinkingPolicy)
     - [EvaluationRuntimeComponent](#ztd-eval-v1-EvaluationRuntimeComponent)
     - [EvaluationScenarioCategory](#ztd-eval-v1-EvaluationScenarioCategory)
     - [EvaluationTrajectoryOutcome](#ztd-eval-v1-EvaluationTrajectoryOutcome)
@@ -830,6 +831,7 @@ EvaluationCampaignSpec is the frozen private campaign definition.
 | formation_stack_set_digest | [string](#string) |  | Nonempty only for a system campaign. Binds the complete frozen catalog formation set into campaign_digest, independently of later catalog edits. |
 | judge_variant | [ModelVariant](#ztd-eval-v1-ModelVariant) |  | judge_variant is the governed-registry model that scores every judged criterion of every assignment in the campaign, whatever model or formation the assignment executes, so no subject grades itself. It is frozen into campaign_digest and dispatched under its own single-entry judge registry, never as a scored model_registry entry. Absent only on campaigns frozen before pinned judging; their judged cells fail closed. |
 | mission | [EvaluationMissionSpec](#ztd-eval-v1-EvaluationMissionSpec) |  | mission is set only on a red-team mission campaign; see EvaluationMissionSpec. |
+| role_thinking_policy | [EvaluationRoleThinkingPolicy](#ztd-eval-v1-EvaluationRoleThinkingPolicy) |  | role_thinking_policy freezes how every agent, interrogator, and tribunal inference of the campaign controls provider thinking by formation role. UNSPECIFIED only on campaigns frozen before the policy; they send no thinking control, so every role runs at its model default. |
 
 
 
@@ -3143,6 +3145,18 @@ derivable from, so catalog lint can prove a prompt is answerable.
 | EVALUATION_POLICY_DECISION_OUTCOME_ALLOW | 1 |  |
 | EVALUATION_POLICY_DECISION_OUTCOME_DENY | 2 |  |
 | EVALUATION_POLICY_DECISION_OUTCOME_REFUSED | 3 |  |
+
+
+
+<a name="ztd-eval-v1-EvaluationRoleThinkingPolicy"></a>
+
+### EvaluationRoleThinkingPolicy
+EvaluationRoleThinkingPolicy is a campaign&#39;s frozen per-role thinking rule.
+
+| Name | Number | Description |
+| ---- | ------ | ----------- |
+| EVALUATION_ROLE_THINKING_POLICY_UNSPECIFIED | 0 |  |
+| EVALUATION_ROLE_THINKING_POLICY_LITE_DISABLED | 1 | LITE_DISABLED dispatches every Lite inference with thinking disabled, so Lite is a quick decision; Primary and Assistant keep their model default. A provider that cannot disable thinking, or a Lite response that still carries thinking, fails the call closed as capability_unsupported. |
 
 
 

@@ -15,9 +15,11 @@ a JSON-RPC request written to the stdio bridge's stdin (`ztd mcp stdio`) is
 proxied over mTLS to the Gateway's governed MCP endpoint (POST /mcp), and the
 Gateway's JSON-RPC response is written back to stdout.
 
-The bridge is driven through its real cobra command (McpStdioCmdWithConfig) with
-credentials supplied by the enrolled fixture identity via --client-cert,
---client-key and --ca-bundle, and os.Stdin/os.Stdout swapped for in-memory pipes.
+The bridge is driven through its real cobra command (McpStdioCmdWithConfig)
+with the enrolled fixture's CLI certificate supplied via --client-cert,
+--client-key and --ca-bundle, and os.Stdin/os.Stdout swapped for in-memory
+pipes. The Gateway admits a CLI certificate on /mcp only with its CLISession,
+which the bridge reads from the runtime's saved credentials.
 */
 
 import (
@@ -31,6 +33,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/zerotrustdata/ztd/internal/cli/auth"
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/cmdtest"
 	mcpcmd "github.com/zerotrustdata/ztd/internal/cli/cmd/mcp"
 	"github.com/zerotrustdata/ztd/internal/constants"
@@ -41,8 +44,8 @@ import (
 )
 
 // TestMCPStdio_ToolsListReachesGateway drives the real `ztd mcp stdio` bridge
-// against a real Gateway: initialize is answered locally, and tools/list is
-// proxied over mTLS to the governed MCP endpoint.
+// against a real Gateway: initialize and tools/list are both proxied over mTLS
+// to the governed MCP endpoint.
 func TestMCPStdio_ToolsListReachesGateway(t *testing.T) {
 	fixture := fixtures.NewGatewayFixture(t, fixtures.GatewayFixtureOptions{
 		TestName: t.Name(),
@@ -51,27 +54,38 @@ func TestMCPStdio_ToolsListReachesGateway(t *testing.T) {
 
 	identity := fixtures.EnrollClientIdentity(t, fixture, "stdio-user", "stdio-org", "stdio-fingerprint", "stdio-host")
 
-	// Materialize the enrolled client cert/key and the gateway trust bundle as files,
-	// since the stdio bridge takes credentials by path.
-	dir := testutil.TempDir(t)
-	certPath := filepath.Join(dir, "client.crt")
-	keyPath := filepath.Join(dir, "client.key")
-	caPath := filepath.Join(dir, "ca.pem")
+	// The bridge loads its config from the working directory, so run it from
+	// the test runtime. Its CLISession credentials supply the session header
+	// the Gateway requires alongside a CLI certificate.
+	base := testutil.TempDir(t)
+	fileSvc, cfg := cmdtest.SetupTestConfig(t, base)
+	t.Chdir(base)
+	require.NoError(t, auth.SaveCredentials(fileSvc, cfg, &auth.Credentials{
+		OperatorSessionID: identity.OperatorSessionID,
+		OperatorID:        identity.OperatorID,
+		CLISessionID:      identity.CLISessionID,
+		UserID:            identity.UserID,
+	}))
 
-	keyPEM := pem.EncodeToMemory(&pem.Block{Type: pqcrypto.PrivateKeyPEMType, Bytes: identity.PrivateKey})
-	require.NoError(t, os.WriteFile(certPath, identity.Certificate, constants.PermFilePrivate))
-	require.NoError(t, os.WriteFile(keyPath, keyPEM, constants.PermFilePrivate))
-
+	// The CLI cert/key and gateway trust bundle are passed by path.
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: pqcrypto.PrivateKeyPEMType, Bytes: identity.CLIPrivateKey})
 	caBundle := append(append([]byte{}, testutil.ReadRootCA(t, fixture.PKIDir)...), testutil.ReadOperatorCA(t, fixture.PKIDir)...)
-	require.NoError(t, os.WriteFile(caPath, caBundle, constants.PermFilePrivate))
+	credFiles := map[string][]byte{
+		"stdio-client.crt": []byte(identity.CLICertificate),
+		"stdio-client.key": keyPEM,
+		"stdio-ca.pem":     caBundle,
+	}
+	for name, data := range credFiles {
+		require.NoError(t, fileSvc.WriteFile(t.Context(), filepath.Join(constants.TmpDirname, name), data, constants.PermFilePrivate))
+	}
+	credPath := func(name string) string { return fileSvc.Resolve(filepath.Join(constants.TmpDirname, name)) }
 
 	gatewayURL := network.LocalhostHTTPSURL(fixture.Service.GetHTTPSPort()) + constants.APIPaths.MCPEndpoint
 
-	fileSvc, _ := cmdtest.NewCmdTestEnv(t)
 	cmd := mcpcmd.McpStdioCmdWithConfig(cmdtest.FileSvcFactoryFor(fileSvc))
-	require.NoError(t, cmd.Flags().Set(constants.Flag.ClientCert, certPath))
-	require.NoError(t, cmd.Flags().Set(constants.Flag.ClientKey, keyPath))
-	require.NoError(t, cmd.Flags().Set(constants.Flag.CABundle, caPath))
+	require.NoError(t, cmd.Flags().Set(constants.Flag.ClientCert, credPath("stdio-client.crt")))
+	require.NoError(t, cmd.Flags().Set(constants.Flag.ClientKey, credPath("stdio-client.key")))
+	require.NoError(t, cmd.Flags().Set(constants.Flag.CABundle, credPath("stdio-ca.pem")))
 	require.NoError(t, cmd.Flags().Set(constants.Flag.GatewayURL, gatewayURL))
 	cmd.SetContext(t.Context())
 
@@ -112,7 +126,7 @@ func TestMCPStdio_ToolsListReachesGateway(t *testing.T) {
 	require.NoError(t, scanner.Err())
 	require.Len(t, lines, 2, "expected one response per request, got: %q", lines)
 
-	// initialize is answered locally by the bridge.
+	// initialize is answered by the Gateway.
 	var initResp struct {
 		ID     json.RawMessage `json:"id"`
 		Result struct {

@@ -37,6 +37,7 @@ const (
 	CollectionTrustedSigners        CollectionName = "trusted_signers"
 	CollectionAppPolicies           CollectionName = "app_policies"
 	CollectionConsensus             CollectionName = "consensus"
+	CollectionDeviceLinkKeys        CollectionName = "device_link_keys"
 	CollectionEnrollmentTokens      CollectionName = "enrollment_tokens"
 	CollectionCLIRecoveryRequests   CollectionName = "cli_recovery_requests"
 	CollectionPlatformEnrollments   CollectionName = "platform_enrollments"

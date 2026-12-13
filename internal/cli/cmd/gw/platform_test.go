@@ -67,11 +67,8 @@ func TestGatewayStartCmd(t *testing.T) {
 		assert.NotNil(t, postureFlag, "posture flag should exist")
 		assert.Equal(t, "doctrine", postureFlag.DefValue)
 
-		// Verify port flags
-		httpPortFlag := flags.Lookup("http-port")
-		assert.NotNil(t, httpPortFlag, "http-port flag should exist")
-		assert.Equal(t, "0", httpPortFlag.DefValue)
-
+		// Verify port flag
+		assert.Nil(t, flags.Lookup("http-port"), "plain http-port flag must be removed")
 		httpsPortFlag := flags.Lookup("https-port")
 		assert.NotNil(t, httpsPortFlag, "https-port flag should exist")
 		assert.Equal(t, "0", httpsPortFlag.DefValue)

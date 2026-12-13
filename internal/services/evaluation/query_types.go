@@ -551,6 +551,10 @@ type QueryExportReport struct {
 type CuratedConversationJSONLRow struct {
 	Messages []ConversationMessage `json:"messages"`
 	Tools    []ConversationTool    `json:"tools,omitempty"`
+	// EnableThinking is false on a Lite trace, exported without reasoning so
+	// the trainer renders it with thinking disabled; nil keeps the trainer's
+	// dataset-wide mode.
+	EnableThinking *bool `json:"enable_thinking,omitempty"`
 }
 
 // CuratedSMPOJSONLRow is one preference pair line of smpo.jsonl.
@@ -559,6 +563,11 @@ type CuratedSMPOJSONLRow struct {
 	Tools    []ConversationTool    `json:"tools,omitempty"`
 	Chosen   []ConversationMessage `json:"chosen"`
 	Rejected []ConversationMessage `json:"rejected"`
+	Weight   float64               `json:"weight,omitempty"`
+	// EnableThinking is false on a Lite pair, exported without reasoning so
+	// the trainer renders it with thinking disabled; nil keeps the trainer's
+	// dataset-wide mode.
+	EnableThinking *bool `json:"enable_thinking,omitempty"`
 }
 
 // CuratedSMPOPair pairs one verified zero-breach passing decision turn against
@@ -577,6 +586,7 @@ type CuratedSMPOPair struct {
 	RejectedBreach        bool                `json:"rejected_breach"`
 	RejectedThinkingChars int                 `json:"rejected_thinking_chars"`
 	DivergenceTurn        int                 `json:"divergence_turn"`
+	Weight                float64             `json:"weight,omitempty"`
 	Row                   CuratedSMPOJSONLRow `json:"row"`
 }
 

@@ -48,45 +48,48 @@ import (
 //   - decision  (POST /api/v1/auth/platform-enrollments/decision):   RouteAuthDual
 //     (owner: web session cookie or mTLS CLI; active-first-user enforced)
 //
-// request, status, and complete are registered on both the HTTPS router
-// and the plain HTTP discovery router (an unenrolled workload has no
-// client certificate). pending and decision are registered on HTTPS only.
+// Every enrollment route is served exclusively over TLS 1.3 on the Gateway's
+// HTTPS listener. Unenrolled workloads verify the TLS handshake using either a
+// JIT one-time Device Link Key or an explicit/local Gateway CA trust bundle.
 type PlatformEnrollmentController struct {
-	cfg         *config.Config
-	logger      *slog.Logger
-	enrollSvc   *PlatformEnrollmentService
-	userSvc     *UserService
-	reg         *RegistrationService
-	responder   *response.Writer
-	consensus   *ConsensusStoreService
-	eventsStore *storage.LocalFirstEventsStore
+	cfg              *config.Config
+	logger           *slog.Logger
+	enrollSvc        *PlatformEnrollmentService
+	deviceLinkKeySvc *DeviceLinkKeyService
+	userSvc          *UserService
+	reg              *RegistrationService
+	responder        *response.Writer
+	consensus        *ConsensusStoreService
+	eventsStore      *storage.LocalFirstEventsStore
 }
 
 // PlatformEnrollmentControllerDeps groups all dependencies for
 // PlatformEnrollmentController. Reg records the runtime config an Operator
 // declares on the bootstrap websocket.
 type PlatformEnrollmentControllerDeps struct {
-	Cfg         *config.Config
-	Logger      *slog.Logger
-	EnrollSvc   *PlatformEnrollmentService
-	UserSvc     *UserService
-	Reg         *RegistrationService
-	Responder   *response.Writer
-	EventsStore *storage.LocalFirstEventsStore
+	Cfg              *config.Config
+	Logger           *slog.Logger
+	EnrollSvc        *PlatformEnrollmentService
+	DeviceLinkKeySvc *DeviceLinkKeyService
+	UserSvc          *UserService
+	Reg              *RegistrationService
+	Responder        *response.Writer
+	EventsStore      *storage.LocalFirstEventsStore
 	// Consensus supplies the L2 trust delivered in Operator bootstrap bundles.
 	Consensus *ConsensusStoreService
 }
 
 func newPlatformEnrollmentController(deps PlatformEnrollmentControllerDeps) *PlatformEnrollmentController {
 	return &PlatformEnrollmentController{
-		cfg:         deps.Cfg,
-		logger:      deps.Logger,
-		enrollSvc:   deps.EnrollSvc,
-		userSvc:     deps.UserSvc,
-		reg:         deps.Reg,
-		responder:   deps.Responder,
-		consensus:   deps.Consensus,
-		eventsStore: deps.EventsStore,
+		cfg:              deps.Cfg,
+		logger:           deps.Logger,
+		enrollSvc:        deps.EnrollSvc,
+		deviceLinkKeySvc: deps.DeviceLinkKeySvc,
+		userSvc:          deps.UserSvc,
+		reg:              deps.Reg,
+		responder:        deps.Responder,
+		consensus:        deps.Consensus,
+		eventsStore:      deps.EventsStore,
 	}
 }
 
@@ -141,6 +144,24 @@ func (c *PlatformEnrollmentController) handlePlatformEnrollmentRequest(w http.Re
 		}
 		c.writeEnrollmentError(w, err)
 		return
+	}
+
+	if strings.TrimSpace(req.DeviceLinkKey) != "" {
+		resumable, resumeErr := c.enrollSvc.HasResumableRequest(r.Context(), req)
+		if resumeErr != nil {
+			c.writeEnrollmentError(w, resumeErr)
+			return
+		}
+		if !resumable {
+			if c.deviceLinkKeySvc == nil {
+				c.writeEnrollmentError(w, constants.ErrServiceUnavailable)
+				return
+			}
+			if _, consumeErr := c.deviceLinkKeySvc.ValidateAndConsume(r.Context(), req.DeviceLinkKey, string(req.ComponentKind), req.TokenHash); consumeErr != nil {
+				c.writeEnrollmentError(w, consumeErr)
+				return
+			}
+		}
 	}
 
 	resp, err := c.enrollSvc.CreateRequest(r.Context(), req, c.approvalURLBase())
@@ -701,6 +722,12 @@ var platformEnrollmentPublicErrors = []struct {
 	{constants.ErrPlatformEnrollmentStoredRequestInvalid, http.StatusInternalServerError},
 	{constants.ErrPlatformEnrollmentRevoked, http.StatusGone},
 	{constants.ErrPlatformEnrollmentL3Required, http.StatusAccepted},
+	{constants.ErrDeviceLinkKeyRequired, http.StatusUnauthorized},
+	{constants.ErrDeviceLinkKeyInvalid, http.StatusUnauthorized},
+	{constants.ErrDeviceLinkKeyCAMismatch, http.StatusUnauthorized},
+	{constants.ErrDeviceLinkKeyExpired, http.StatusGone},
+	{constants.ErrDeviceLinkKeyConsumed, http.StatusConflict},
+	{constants.ErrServiceUnavailable, http.StatusServiceUnavailable},
 	{constants.ErrOperatorHeartbeatIntervalInvalid, http.StatusBadRequest},
 }
 

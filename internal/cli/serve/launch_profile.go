@@ -26,7 +26,7 @@ import (
 // LaunchProfileVersion is the schema version for the persisted launch
 // profile. Read validation rejects any other version so that an older
 // profile never silently restarts with an incompatible schema.
-const LaunchProfileVersion = 1
+const LaunchProfileVersion = 2
 
 // GatewayLaunchProfile is the versioned, typed configuration persisted
 // after every successful managed background `gw start`. `gw restart`
@@ -129,21 +129,12 @@ func ValidateLaunchProfile(profile GatewayLaunchProfile) error {
 		return fmt.Errorf("%w: posture %q is not recognized", constants.ErrLaunchProfileInvalid, cfg.Posture)
 	}
 
-	// Ports must be non-negative (0 means "use default").
-	if cfg.HTTPPort < 0 {
-		return fmt.Errorf("%w: http_port %d is negative", constants.ErrLaunchProfileInvalid, cfg.HTTPPort)
-	}
+	// HTTPS port must be non-negative (0 means "use default").
 	if cfg.HTTPSPort < 0 {
 		return fmt.Errorf("%w: https_port %d is negative", constants.ErrLaunchProfileInvalid, cfg.HTTPSPort)
 	}
-	if cfg.HTTPPort > 65535 {
-		return fmt.Errorf("%w: http_port %d exceeds 65535", constants.ErrLaunchProfileInvalid, cfg.HTTPPort)
-	}
 	if cfg.HTTPSPort > 65535 {
 		return fmt.Errorf("%w: https_port %d exceeds 65535", constants.ErrLaunchProfileInvalid, cfg.HTTPSPort)
-	}
-	if cfg.HTTPPort != 0 && cfg.HTTPPort == cfg.HTTPSPort {
-		return fmt.Errorf("%w: http_port and https_port must differ", constants.ErrLaunchProfileInvalid)
 	}
 
 	// Rate limits must be non-negative.

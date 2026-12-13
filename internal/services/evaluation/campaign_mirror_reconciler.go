@@ -250,6 +250,9 @@ func (r *CampaignMirrorReconciler) ReconcileRun(ctx context.Context, runID strin
 	if r == nil || r.publication == nil || r.store == nil || runID == "" {
 		return 0, fmt.Errorf("evaluation: reconcile run: dependencies: %w", constants.ErrMissingRequiredField)
 	}
+	if err := r.publication.rejectUnpublishedRun(ctx, runID); err != nil {
+		return 0, err
+	}
 	eligible, err := r.completedAndVerified(ctx, runID)
 	if err != nil {
 		return 0, err
@@ -269,7 +272,13 @@ func (r *CampaignMirrorReconciler) ReconcileRun(ctx context.Context, runID strin
 	return r.restoreRun(ctx, runID, force)
 }
 
+// completedAndVerified reports whether a run may be restored to the mirror: it
+// completed, passed verification, and was not unpublished.
 func (r *CampaignMirrorReconciler) completedAndVerified(ctx context.Context, runID string) (bool, error) {
+	unpublished, err := r.publication.RunUnpublished(ctx, runID)
+	if err != nil || unpublished {
+		return false, err
+	}
 	summary, err := NewCampaignController(r.store, nil, nil, nil).RunSummary(ctx, runID)
 	if err != nil {
 		return false, err

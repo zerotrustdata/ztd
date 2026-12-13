@@ -10,6 +10,7 @@ owners:
   - docs/guides/
 related:
   - docs/guides/getting_started.md
+  - docs/guides/local_models.md
   - docs/guides/build_operator.md
   - docs/guides/connect_operator_to_gateway.md
   - docs/architecture/evals.md
@@ -71,8 +72,8 @@ This guide covers the unified evaluation stack on one host: how to start it, enr
 - An approved inference backend reachable from the Inference Operator host:
   - **Ollama**: default `http://127.0.0.1:11434` (verify with `curl -fsS http://127.0.0.1:11434/api/version`; set `ZTD_OLLAMA_ENDPOINT` in `.env` or `--inference-ollama-endpoint` when remote).
   - **llama.cpp (`llama-server` router)**: either managed by ztd (`--inference-llamacpp-managed` with `--inference-llamacpp-model-root`, supervising `llama-server` from `PATH` or `--inference-llamacpp-server-bin` on loopback port `11480` by default) or an external `llama-server --models-dir` router (`--inference-llamacpp-endpoint` with `--inference-llamacpp-model-root`).
-  - **Hosted providers**: API keys (`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, or `OPENAI_API_KEY`) in `.env` or the process environment. A hosted-only campaign needs no local provider or Observer Operator.
-- Host ports available: **8080** (HTTP discovery) and **8443** (HTTPS/mTLS API and console). The public spectator listens on loopback **8081** (private ingest) and **8082** (public read, bound unless `--public-spectator=false`) by default, and the evaluation explorer uses **5173**, which also serves the feed.
+  - **Hosted providers (optional, untrusted)**: a hosted class's API key in `.env` or the process environment (full list in `INV-OP-CAP-05`). Hosted calls are governed and receipted, but the vendor is outside the trust boundary and no weight provenance is possible. A hosted-only campaign needs no local provider or Observer Operator. For a local-only stack, use the [Local Models Guide](local_models.md) instead.
+- Host port available: **8443** (HTTPS/mTLS API, console, and Device Link Key enrollment). The public spectator listens on loopback **8081** (private ingest) and **8082** (public read, bound unless `--public-spectator=false`) by default, and the evaluation explorer uses **5173**, which also serves the feed.
 - A browser with WebAuthn support for the owner passkey, or headless enrollment.
 
 `./ztd` loads `.env` from the working directory (the repo root; template: `.env.example`; the file must be owned by the user or root with mode `0600` or `0400`) before each command runs; it accepts only the secret and user_endpoint keys in `protocol/constants/env_vars.json`. Pass every other start flag through the `GW_ARGS` and `OPERATOR_ARGS` make variables, or directly to `./ztd`.
@@ -161,7 +162,7 @@ The embedded Operator defaults to `--capabilities data`. Include `inference` to 
 - Passing `--inference-ollama-endpoint` or `--inference-llamacpp-endpoint` without `inference` in `--capabilities` leaves embedded inference disabled; passing `--inference-llamacpp-managed` without `inference` fails with `ErrInferenceLlamaCppManagedRequiresInference`.
 - `--inference-llamacpp-server-bin`, `--inference-llamacpp-port`, and the five managed tuning flags require `--inference-llamacpp-managed` (`ErrInferenceLlamaCppManagedFlagRequired`).
 - Under llama.cpp, `--inference-keep-alive` accepts only `-1` (resident, default) or `0` (unload after request); duration strings such as `5m` fail with `ErrInferenceLlamaCppKeepAliveInvalid`.
-- Hosted provider classes (`gemini`, `anthropic`, `openai`) join whichever local provider is configured when `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, or `OPENAI_API_KEY` is set in `.env` or the Gateway environment (`INV-OP-CAP-05`).
+- A hosted provider class joins whichever local provider is configured when its API key (`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `BASETEN_API_KEY`, `NEBIUS_API_KEY`, `OPENROUTER_API_KEY`, `MISTRAL_API_KEY`, or `MUSE_API_KEY`) is set in `.env` or the Gateway environment (`INV-OP-CAP-05`). Hosted classes are outside the trust boundary: prompts leave the deployment and no weight provenance is possible. Leave every hosted key unset for a local-only stack, and confirm with `./ztd gw status` that no `hosted-providers` row appears (see the [Local Models Guide](local_models.md)).
 - Capabilities, provider endpoints, and tuning flags are fixed while the Gateway runs; run `./ztd gw stop` or `make down` before changing them (`ErrGatewayAlreadyRunning`).
 
 #### Option B: Separate Gateway and outbound Operators (`make up` + `make operator`)
@@ -181,17 +182,19 @@ make operator OPERATOR_ARGS='--endpoint localhost --capabilities data --working-
 Inference Operator terminal (Ollama):
 
 ```bash
-make operator OPERATOR_ARGS='--endpoint localhost --capabilities inference --inference-ollama-endpoint http://192.168.1.2:11434 --working-dir ~/.ztd-inference'
+make operator OPERATOR_ARGS='--endpoint localhost --link-key <key> --capabilities inference --inference-ollama-endpoint http://192.168.1.2:11434 --working-dir ~/.ztd-inference'
 ```
+
+Every `operator start` enrolls with a one-time Device Link Key. Mint `<key>` on the Gateway host as the owner with `./ztd operator link-key` immediately before starting the Operator; the key expires after 2 minutes by default (`--ttl`, at most 5 minutes) and a reused key fails with `ErrDeviceLinkKeyConsumed`.
 
 To serve llama.cpp on an outbound Inference Operator instead of Ollama, pass either `--inference-llamacpp-managed --inference-llamacpp-model-root ~/models` (for a locally supervised `llama-server` router) or `--inference-llamacpp-endpoint ... --inference-llamacpp-model-root ~/models` (for an external router):
 
 ```bash
-make operator OPERATOR_ARGS='--endpoint localhost --capabilities inference --inference-llamacpp-managed --inference-llamacpp-model-root ~/models --working-dir ~/.ztd-inference'
+make operator OPERATOR_ARGS='--endpoint localhost --link-key <key> --capabilities inference --inference-llamacpp-managed --inference-llamacpp-model-root ~/models --working-dir ~/.ztd-inference'
 ```
 
 ```bash
-make operator OPERATOR_ARGS='--endpoint localhost --capabilities inference --inference-llamacpp-endpoint http://192.168.1.2:8080 --inference-llamacpp-model-root ~/models --working-dir ~/.ztd-inference'
+make operator OPERATOR_ARGS='--endpoint localhost --link-key <key> --capabilities inference --inference-llamacpp-endpoint http://192.168.1.2:8080 --inference-llamacpp-model-root ~/models --working-dir ~/.ztd-inference'
 ```
 
 A shared runtime (such as the embedded Operator serving both Data and Inference) is allowed under generative Tribunal consensus. Under `consensus` or `notary` with a **decision-vote** Tribunal binding (`--vote-kind decision`), preflight requires provider isolation: if the campaign selects the same Inference Operator ID or provider endpoint as the consensus binding's `--inference-operator` (or shares the Operator with `--allow-hosted`), `runs start` refuses before creating a run. Enroll and select a dedicated Inference Operator on a separate endpoint, or keep separate Data and Inference Operators.
@@ -235,7 +238,7 @@ Expect two remote Operators (data and inference) plus the embedded Gateway Opera
 
 ### Stop or revoke an enrolled workload
 
-Use the Operator session ID from `operator list` for a reversible process stop: `./ztd operator stop <operator-session-id> --reason "planned maintenance"`. The command targets one active remote Operator owned by the authenticated user. The Gateway records `stopped` only after the governed shutdown request dispatches successfully; the embedded Gateway Operator is refused as a target. The enrollment is not revoked, but the Operator identity is held in memory only, so the next `./ztd operator start` submits a new enrollment request that needs owner approval.
+Use the Operator session ID from `operator list` for a reversible process stop: `./ztd operator stop <operator-session-id> --reason "planned maintenance"`. The command targets one active remote Operator owned by the authenticated user. The Gateway records `stopped` only after the governed shutdown request dispatches successfully; the embedded Gateway Operator is refused as a target. The enrollment is not revoked, but the Operator identity is held in memory only, so the next `./ztd operator start` needs a fresh Device Link Key and submits a new enrollment request that needs owner approval.
 
 Use the completed platform enrollment request ID for permanent identity revocation: `./ztd auth enroll revoke <request-id> --reason "host retired" --yes`. Operator revocation invalidates the Operator certificate, deactivates its session, marks the Operator `terminated`, and disconnects established pub/sub connections. The workload must submit a new enrollment request and receive owner approval before it can authenticate again.
 
@@ -246,7 +249,7 @@ Deploy this on the machine that runs Ollama (e.g. `192.168.1.2`), not on the cam
 #### Prerequisites on the provider host
 
 - `ztd.exe` built for Windows (`make build-windows` or copy `bin/ztd-windows-amd64.exe`).
-- Outbound TCP to the campaign Gateway on **8080** and **8443**.
+- Outbound TCP to the campaign Gateway on **8443**.
 - `nvidia-smi` on PATH (GPU telemetry). Host RAM is read by the observer's host RAM collector.
 - A hosts-file mapping so the Gateway certificate SAN matches, for example: `192.168.1.10 ztd.local`.
 
@@ -257,6 +260,7 @@ In a dedicated working directory on the Windows provider host:
 ```powershell
 .\ztd.exe operator start `
   --endpoint ztd.local `
+  --link-key <key> `
   --capabilities observer `
   --provider-boundary-observer-id ztd-provider-boundary-observer
 ```
@@ -279,7 +283,7 @@ Deploy this at the model storage site — the directory that holds Ollama manife
 
 #### Prerequisites
 
-- Same network and enrollment prerequisites as the Observer Operator (outbound TCP to Gateway **8080**/**8443**, `ztd.local` hosts mapping).
+- Same network and enrollment prerequisites as the Observer Operator (outbound TCP to Gateway **8443**, `ztd.local` hosts mapping).
 - Read access to the Ollama models directory (e.g. `C:\Users\<you>\.ollama\models` on Windows or `~/.ollama/models` on Linux).
 
 #### Start and enroll the Provenance Operator
@@ -289,6 +293,7 @@ In a second dedicated working directory on the provider host:
 ```powershell
 .\ztd.exe operator start `
   --endpoint ztd.local `
+  --link-key <key> `
   --capabilities provenance `
   --provenance-operator-id ztd-model-provenance-operator `
   --model-storage-root "$env:USERPROFILE\.ollama\models"

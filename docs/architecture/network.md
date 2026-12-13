@@ -83,9 +83,9 @@ Ids are stable. Append the next free number within each group; do not renumber.
 
 | ID | Rule |
 | --- | --- |
-| INV-NET-PORT-01 | The Gateway MUST expose a consolidated two-port topology: HTTP Discovery/Bootstrap (`8080` default) and HTTPS Merged API/Console (`8443` default). Startup MUST fail when the HTTP and HTTPS listeners share a port, and the evaluation explorer listener MUST NOT duplicate the authenticated public mirror ingest address. |
-| INV-NET-PORT-02 | The plain HTTP router (`buildHTTPRouter`) MUST serve only health, state root, token-scoped bootstrap, PKI discovery (CA bundle and fingerprint), CLI recovery and platform enrollment initiation (request, status, complete), the Operator bootstrap WebSocket, and binary and deploy script downloads. All unhandled paths MUST redirect with HTTP 301 to HTTPS, validating the `Host` header against `isSafeHost`. |
-| INV-NET-PORT-03 | Privileged CSR signing (`/api/v1/pki/csr/sign`), CLI rotation, CLI refresh, CLI session query, and enrollment approval routes MUST NOT be registered on the plain HTTP router. |
+| INV-NET-PORT-01 | The Gateway MUST expose a single TLS 1.3 HTTPS listener (`8443` default, `--https-port`) for discovery, bootstrap, API, Console, and Operator traffic. The evaluation explorer listener MUST NOT duplicate the authenticated public mirror ingest address. |
+| INV-NET-PORT-02 | The Gateway MUST NOT open a plain HTTP listener. Discovery and bootstrap routes (health, state root, token-scoped bootstrap, PKI discovery, CLI recovery and platform enrollment initiation, the Operator bootstrap WebSocket, and binary downloads) are served as `RouteAuthNone` on the HTTPS listener. |
+| INV-NET-PORT-03 | Clients without a Gateway-issued certificate MUST pin the Gateway Root CA before sending any request, through a Device Link Key (`--link-key`) or the runtime trust bundle; no client path falls back to plaintext HTTP. |
 | INV-NET-PORT-04 | Gateway port selection MUST reject wildcard and loopback conflicts in either available TCP address family. Probes MUST release their sockets before returning; availability is a check, not a reservation for the eventual listener. |
 
 ### Communication Patterns (`INV-NET-COMM`)
@@ -172,40 +172,39 @@ The Gateway enforces TLS 1.3 with post-quantum-only key exchange (`MLKEM1024`, `
 
 ## Port Topology and Router Classification
 
-The Gateway exposes a strict two-port topology:
+The Gateway exposes a single HTTPS port:
 
 ```text
          +---------------------------------------------------------------+
          |                     ztd Governance Gateway                     |
          +---------------------------------------------------------------+
-                             │                              │
-                 HTTP listener: 8080                 HTTPS listener: 8443
-                             │                              │
-                 +---------------------+         +------------------------+
-                 | Public Bootstrap    |         | Browser + API + mTLS   |
-                 | - /health           |         | - /console/            |
-                 | - /state            |         | - Passkey WebAuthn     |
-                 | - CA discovery      |         | - SSE streams          |
-                 | - Token enrollment  |         | - WebSocket pub/sub    |
-                 | - Deploy scripts    |         | - Governance envelopes |
-                 | - 301 safe redirect |         | - Observe API          |
-                 |   catch-all         |         | - MCP / A2A ingress    |
-                 +---------------------+         +------------------------+
+                                         │
+                              HTTPS listener: 8443
+                     (TLS 1.3, client certificate if given)
+                                         │
+                 +---------------------------------------------------+
+                 | RouteAuthNone            | mTLS / WebSession     |
+                 | - /api/v1/health         | - /console/ APIs      |
+                 | - /api/v1/state          | - Passkey WebAuthn    |
+                 | - PKI discovery          | - SSE streams         |
+                 | - Binary downloads       | - WebSocket pub/sub   |
+                 | - Token enrollment       | - Governance envelopes|
+                 | - Operator bootstrap WS  | - MCP / A2A ingress   |
+                 +---------------------------------------------------+
 ```
 
-1. **HTTP Listener (`8080` default)**: Plain HTTP router (`buildHTTPRouter`) serves health checks, state discovery, token-scoped bootstrap, PKI discovery, binary and deploy script downloads, and CLI and platform enrollment initiation. All other paths return an HTTP 301 redirect to HTTPS, validating the host header against `isSafeHost`.
-2. **HTTPS Listener (`8443` default)**: Primary authenticated surface. Negotiates HTTP/2 (`GatewayHTTP2MaxConcurrentStreams = 8192`) via ALPN while supporting HTTP/1.1 for WebSocket connections.
-3. **Loopback Auxiliary Ports**: `8081` (authenticated public mirror ingest), `8082` (anonymous public mirror reads and SSE), `5173` (evaluation explorer SPA). Defaults are `127.0.0.1:8081`, `127.0.0.1:8082`, and `127.0.0.1:5173`, overridden with `--public-spectator-private-listen`, `--public-spectator-public-listen`, and `--eval-explorer-listen` (`internal/cli/cmd/gw/gateway.go`). `--eval-explorer=false` starts none of the three (`internal/services/gateway/gateway_service.go`). `--public-spectator=false` disables only the `8082` public read listener and bucket publishing; the private ingest listener, the publisher, and the explorer listener keep running. The private ingest listener MUST bind loopback. The public read and explorer listeners bind loopback by default; `--public-spectator-allow-container-bind` additionally permits `0.0.0.0` for them (`ValidatePublicMirrorListenAddresses` and `ValidatePublicExplorerListenAddress` in `internal/services/gateway/public_feed_runtime.go`). An optional Go pprof listener (`--pprof-listen`, disabled by default; suggested port `6060` in `constants.ProfilingSuggestedPort`) is validated loopback-only by `profiling.ValidateListenAddress` (`internal/services/profiling/profiling.go`).
+1. **HTTPS Listener (`8443` default)**: The only Gateway listener reachable off-host. The TLS handshake requests but does not require a client certificate (`tls.VerifyClientCertIfGiven`); `RouteAuthRegistry` then enforces each route's mode (`INV-AUTH-ROUTE-01`). Negotiates HTTP/2 (`GatewayHTTP2MaxConcurrentStreams = 8192`) via ALPN while supporting HTTP/1.1 for WebSocket connections. Clients without a Gateway certificate pin the Root CA with a Device Link Key or the runtime trust bundle (`INV-NET-PORT-03`).
+2. **Loopback Auxiliary Ports**: `8081` (authenticated public mirror ingest), `8082` (anonymous public mirror reads and SSE), `5173` (evaluation explorer SPA). Defaults are `127.0.0.1:8081`, `127.0.0.1:8082`, and `127.0.0.1:5173`, overridden with `--public-spectator-private-listen`, `--public-spectator-public-listen`, and `--eval-explorer-listen` (`internal/cli/cmd/gw/gateway.go`). `--eval-explorer=false` starts none of the three (`internal/services/gateway/gateway_service.go`). `--public-spectator=false` disables only the `8082` public read listener and bucket publishing; the private ingest listener, the publisher, and the explorer listener keep running. The private ingest listener MUST bind loopback. The public read and explorer listeners bind loopback by default; `--public-spectator-allow-container-bind` additionally permits `0.0.0.0` for them (`ValidatePublicMirrorListenAddresses` and `ValidatePublicExplorerListenAddress` in `internal/services/gateway/public_feed_runtime.go`). An optional Go pprof listener (`--pprof-listen`, disabled by default; suggested port `6060` in `constants.ProfilingSuggestedPort`) is validated loopback-only by `profiling.ValidateListenAddress` (`internal/services/profiling/profiling.go`).
 
-The HTTP and HTTPS listeners bind `127.0.0.1` by default. `--listen-host` (default `127.0.0.1`) sets the bind host for both. Its help text documents `0.0.0.0` as listening on all interfaces (`internal/cli/cmd/gw/gateway.go`, `listenHostOrDefault` in `internal/config/config.go`).
+The HTTPS listener binds `127.0.0.1` by default. `--listen-host` (default `127.0.0.1`) sets its bind host. Its help text documents `0.0.0.0` as listening on all interfaces (`internal/cli/cmd/gw/gateway.go`, `listenHostOrDefault` in `internal/config/config.go`).
 
 Gateway startup resolves occupied ports through `netutil.CheckTCPPortAvailable` (`internal/netutil/port_probe.go`). On Unix, it probes IPv4 and IPv6 wildcard sockets separately (`port_probe_other.go`). Outside Linux, the probe disables address reuse, so macOS and BSD cannot report a loopback listener's port as free. Linux keeps Go's default address reuse, so `TIME_WAIT` sockets from a stopped Gateway do not block a restart. An IPv6 stack that reports the family unavailable leaves the IPv4 probe authoritative. Windows uses an exclusive bind without listening (`port_probe_windows.go`). Every probe releases the port before returning, so another process can still claim it before Gateway startup.
 
-Background `ztd gw start` (the default) first checks whether the HTTP port is occupied. `findAvailablePort` in `internal/cli/platform/process.go` scans upward from the requested HTTP port, up to `MaxPortAttempts` (100) candidates, skipping `GatewayReservedLoopbackPorts`. The HTTPS port is shifted by the same offset and checked; startup fails if it is also occupied. When the HTTP port moved, the parent prints `[ztd] Port N is held by ...; the Gateway listens on HTTP X and HTTPS Y instead.` (`process.go`). The background child is `gw start --follow` with the resolved `--http-port` and `--https-port` (`process.go`). After start, the parent prints next steps with the Console origin and the Operator `--endpoint <host>:<http> --port <https>` form on the bound ports (`printNextSteps` and `operatorEndpointArgs` in `internal/cli/cmd/gw/gwstdout.go`).
+Background `ztd gw start` (the default) first checks whether the HTTPS port is occupied. `findAvailablePort` in `internal/cli/platform/process.go` scans upward from the requested HTTPS port, up to `MaxPortAttempts` (100) candidates, skipping `GatewayReservedLoopbackPorts`. When the port moved, the parent prints `[ztd] Port N is held by ...; the Gateway listens on HTTPS X instead.` (`process.go`). The background child is `gw start --follow` with the resolved `--https-port` (`process.go`). After start, the parent prints next steps with the Console origin, `operator link-key`, and the Operator `--endpoint <host> --port <https> --link-key <key>` form on the bound port (`printNextSteps` and `operatorEndpointArgs` in `internal/cli/cmd/gw/gwstdout.go`); `--port` is omitted on the default port.
 
-The Gateway run path (`serve.RunGateway` in `internal/cli/serve/gateway.go`, reached by the foreground `--follow` mode and by the background child) calls `config.ResolveGatewayPorts` (`internal/config/config.go`). It tests the HTTP and HTTPS pair together over offsets 0 to 99, skips the reserved ports, and returns the original pair if no block is free, leaving the bind to fail. It prints no shift notice.
+The Gateway run path (`serve.RunGateway` in `internal/cli/serve/gateway.go`, reached by the foreground `--follow` mode and by the background child) calls `config.ResolveGatewayPort` (`internal/config/config.go`). It tests the HTTPS port over offsets 0 to 99, skips the reserved ports, and returns the original port if none is free, leaving the bind to fail. It prints no shift notice.
 
-Before the child is spawned, `checkSpectatorListenersFree` (`internal/cli/platform/process.go`) checks each fixed spectator listener when `--eval-explorer` is true and checks none when it is false: the mirror ingest, the mirror read (only when `--public-spectator` is true), and the evaluation explorer (default `127.0.0.1:5173`, or `--eval-explorer-listen`). A bound listener fails the start with the holder's PID when one can be found. These listeners are not part of the HTTP fallback search, so this pre-check is what reports a conflict on them before the child runs.
+Before the child is spawned, `checkSpectatorListenersFree` (`internal/cli/platform/process.go`) checks each fixed spectator listener when `--eval-explorer` is true and checks none when it is false: the mirror ingest, the mirror read (only when `--public-spectator` is true), and the evaluation explorer (default `127.0.0.1:5173`, or `--eval-explorer-listen`). A bound listener fails the start with the holder's PID when one can be found. These listeners are not part of the HTTPS fallback search, so this pre-check is what reports a conflict on them before the child runs.
 
 ## Listener Isolation: Outbound-Only Operators
 
@@ -242,29 +241,29 @@ SSH deployment and streaming use `internal/pkg/ssh.DialSSH`. Its dial timeout co
 
 ### Inspecting Gateway CA Bundle
 
-Fetch the public trust bundle from the plain HTTP discovery surface. The examples use the default HTTP port; if startup moved the HTTP port, use the port printed at startup:
+Run these from the Gateway's runtime directory, which holds the trust bundle. The examples use the default HTTPS port; if startup moved it, use the port printed at startup:
 
 ```bash
-curl -s http://localhost:8080/.well-known/ztd/pki/ca-bundle
+curl -s --cacert .ztd/pki/trust/ztdg-ca-bundle.pem https://localhost:8443/.well-known/ztd/pki/ca-bundle
 ```
 
 ### Validating Gateway Health
 
 ```bash
-curl -s http://localhost:8080/api/v1/health
+curl -s --cacert .ztd/pki/trust/ztdg-ca-bundle.pem https://localhost:8443/api/v1/health
 ```
 
 ### Checking Serving Certificate Fingerprint
 
 ```bash
-curl -s http://localhost:8080/.well-known/ztd/pki/fingerprint
+curl -s --cacert .ztd/pki/trust/ztdg-ca-bundle.pem https://localhost:8443/.well-known/ztd/pki/fingerprint
 ```
 
 ## Anti-patterns
 
 - **Opening inbound listening ports on Operators**: Running HTTP or gRPC listeners on remote Operator hosts instead of utilizing outbound-only mTLS WebSockets (`INV-NET-COMM-01`). The managed loopback llama.cpp router is not such a listener.
 - **Connecting by IP without SNI**: Dialing Gateway IPs directly without specifying `ServerName: ztd.local`, which fails TLS certificate verification (`INV-NET-TLS-03`).
-- **Registering privileged endpoints on plain HTTP**: Exposing CSR signing, session manipulation, or approvals on port 8080 (`INV-NET-PORT-03`).
+- **Adding a plaintext listener or client fallback**: Serving any route over plain HTTP, or retrying a failed TLS pin over `http://` (`INV-NET-PORT-02`, `INV-NET-PORT-03`).
 - **Relying on transport TLS alone for auth**: Failing to verify SPIFFE URI SANs and session bindings in application-layer middleware (`INV-NET-TLS-02`).
 - **Using non-ML-DSA-65 keys for platform PKI**: Generating RSA, ECDSA P-256, or Ed25519 keys for platform CAs or client CSRs (`INV-NET-PKI-01`).
 

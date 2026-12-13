@@ -159,15 +159,15 @@ func TestOperatorStreamCmdExtraFlags(t *testing.T) {
 		assert.Nil(t, operatorStartCmd().Flags().Lookup("no-git"), "the file ledger is required, so there is no flag to disable it")
 	})
 
-	t.Run("stream command has gateway tunnel port flags", func(t *testing.T) {
+	t.Run("stream command has gateway tunnel port and link-key flags", func(t *testing.T) {
 		cmd := operatorStreamCmd()
-		httpPortFlag := cmd.Flags().Lookup("gateway-http-port")
+		assert.Nil(t, cmd.Flags().Lookup("gateway-http-port"))
 		httpsPortFlag := cmd.Flags().Lookup("gateway-https-port")
+		linkKeyFlag := cmd.Flags().Lookup(constants.Flag.LinkKey)
 		endpointFlag := cmd.Flags().Lookup("endpoint")
-		assert.NotNil(t, httpPortFlag)
 		assert.NotNil(t, httpsPortFlag)
+		assert.NotNil(t, linkKeyFlag)
 		assert.NotNil(t, endpointFlag)
-		assert.Equal(t, "8080", httpPortFlag.DefValue)
 		assert.Equal(t, "8443", httpsPortFlag.DefValue)
 		assert.Equal(t, "e", endpointFlag.Shorthand)
 	})

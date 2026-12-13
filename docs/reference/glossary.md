@@ -279,7 +279,7 @@ The model digest of a hosted model: lowercase hex SHA-256 over a domain-separate
 
 ## Hosted Provider Class
 
-The provider class of a model served by a hosted provider API: `gemini`, `anthropic`, or `openai` (`constants.HostedInferenceProviders`, `internal/constants/inference.go`). Each class has one fixed API origin that is never configured. An Inference Operator with the `inference` capability serves a hosted class only when its API key was set at startup and the owner's enrollment approval bound that class to it. The local classes are `ollama` and `llamacpp`. The Gateway routes a governed inference with a non-empty provider class only to an Operator that serves that class. See [Operator Architecture](../architecture/operator.md) (`INV-OP-CAP-05`).
+The provider class of a model served by a hosted provider API: `gemini`, `anthropic`, `openai`, `baseten`, `nebius`, `openrouter`, `mistral`, or `meta` (`constants.HostedInferenceProviders`, `internal/constants/inference.go`). Each class has one fixed API origin that is never configured. A hosted class is outside the trust boundary: prompts and outputs leave the deployment, and its provenance is the vendor's reported model identity only, never a weight digest (see [Model Provenance](../architecture/model-provenance.md#hosted-provider-provenance)). An Inference Operator with the `inference` capability serves a hosted class only when its API key was set at startup and the owner's enrollment approval bound that class to it. The local classes are `ollama` and `llamacpp`. The Gateway routes a governed inference with a non-empty provider class only to an Operator that serves that class. See [Operator Architecture](../architecture/operator.md) (`INV-OP-CAP-05`).
 
 ---
 

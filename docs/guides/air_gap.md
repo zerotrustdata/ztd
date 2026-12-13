@@ -10,6 +10,7 @@ owners:
   - Makefile
   - go.mod
 related:
+  - docs/guides/local_models.md
   - docs/guides/unified_stack.md
   - docs/guides/connect_operator_to_gateway.md
   - docs/architecture/network.md
@@ -38,6 +39,7 @@ Documents how to stage ztd for deployment in network-isolated environments using
   - [Runtime network behavior in air-gap](#runtime-network-behavior-in-air-gap)
   - [Local assets and persistence](#local-assets-and-persistence)
   - [Prepare a native binary](#prepare-a-native-binary)
+  - [Stage local models for the air gap](#stage-local-models-for-the-air-gap)
   - [Verification and isolation checklist](#verification-and-isolation-checklist)
 - [Anti-patterns](#anti-patterns)
 - [Links out](#links-out)
@@ -56,7 +58,7 @@ Documents how to stage ztd for deployment in network-isolated environments using
 
 | ID | Rule |
 | :--- | :--- |
-| INV-AIR-BUILD-01 | Native binary builds MUST use `GOTOOLCHAIN=local GOFLAGS=-mod=vendor` to ensure the checked-in vendor tree provides all dependencies. Go 1.27.4 MUST already be installed; automatic toolchain downloading is prohibited. |
+| INV-AIR-BUILD-01 | Native binary builds MUST use `GOTOOLCHAIN=local GOFLAGS=-mod=vendor` to ensure the checked-in vendor tree provides all dependencies. Go 1.27.5 MUST already be installed; automatic toolchain downloading is prohibited. |
 | INV-AIR-BUILD-02 | A source archive MUST include the committed Gateway frontend embeds under `internal/services/gateway/console/static/` and `internal/services/gateway/explorer/static/`. `make build-go` compiles those embeds into `./ztd` without Node.js or rebuilding frontend `dist/` trees (`make build` refreshes them with `npm`). |
 | INV-AIR-BUILD-03 | `make test-airgap` verifies vendor tree presence and a vendored Go build, but does NOT verify runtime egress blocking or endpoint configuration. |
 
@@ -64,7 +66,7 @@ Documents how to stage ztd for deployment in network-isolated environments using
 
 | ID | Rule |
 | :--- | :--- |
-| INV-AIR-RUNTIME-01 | The Gateway listens on default HTTP port 8080 (bootstrap, CA discovery, token-scoped enrollment) and default HTTPS port 8443 (authenticated APIs, console, WebSocket pub/sub). When either default port is busy, the Gateway selects the next free port pair. Unhandled HTTP paths redirect to HTTPS. |
+| INV-AIR-RUNTIME-01 | The Gateway listens on a single HTTPS port, default 8443 (health, CA discovery, binary downloads, Device Link Key enrollment, authenticated APIs, console, WebSocket pub/sub). A background `gw start` selects the next free port when the default is busy. There is no plain-HTTP listener. |
 | INV-AIR-RUNTIME-02 | The Operator opens no inbound service port. It initiates an outbound-only mTLS WebSocket connection to the Gateway's pub/sub endpoint. |
 | INV-AIR-RUNTIME-03 | The platform does not send telemetry or error reports to any hosted service. Operational events, SSE events, and audit records remain host-local. |
 | INV-AIR-RUNTIME-04 | Gateway and Operator each maintain separate `.ztd/` runtime trees on their respective hosts. Operator state is local and authoritative to that host. |
@@ -75,26 +77,23 @@ Documents how to stage ztd for deployment in network-isolated environments using
 | :--- | :--- | :--- |
 | Makefile air-gap target | `Makefile` | `make test-airgap` |
 | Go vendor build support | `go.mod`, `vendor/` | `go build -mod=vendor ./...` |
-| Gateway port defaults | `internal/constants/ports.go` | HTTP 8080, HTTPS 8443 |
-| Port registry entries | `protocol/constants/ports.json` | Lists the HTTP 8080 and HTTPS 8443 values |
+| Gateway port default | `internal/constants/ports.go` | HTTPS 8443 |
+| Port registry entries | `protocol/constants/ports.json` | Lists the HTTPS 8443 value |
 
 ## Procedures
 
 ### Supported deployment forms
 
 1. **Native binary**: Transfer a prebuilt static `ztd` binary and its `.sha256` checksum sidecar for the target OS and architecture. No runtime compiler or toolchain is required on the target host.
-2. **Offline source build**: Transfer the complete source tree including `vendor/`, the committed evaluation-explorer and console embeds, and a build host with Go 1.27.4 pre-installed.
+2. **Offline source build**: Transfer the complete source tree including `vendor/`, the committed evaluation-explorer and console embeds, and a build host with Go 1.27.5 pre-installed.
 
 ### Runtime network behavior in air-gap
 
-The Gateway exposes two network-facing ports. Both bind to `127.0.0.1` by default; `--listen-host` sets the bind address for hosts that reach the Gateway over the air-gapped network.
-
-- **HTTP port 8080**: Health checks, initial bootstrap, CA bundle discovery, token-scoped CLI recovery, enrollment, and binary downloads.
-- **HTTPS port 8443**: Authenticated APIs, embedded browser console, WebAuthn ceremonies, governance envelopes, MCP/A2A ingress, WebSocket pub/sub, SSE, and audit services.
+The Gateway exposes one network-facing port, HTTPS 8443. It binds to `127.0.0.1` by default; `--listen-host` sets the bind address for hosts that reach the Gateway over the air-gapped network. It serves health checks, CA bundle discovery, binary downloads, Device Link Key CLI recovery and enrollment, authenticated APIs, the embedded browser console, WebAuthn ceremonies, governance envelopes, MCP/A2A ingress, WebSocket pub/sub, SSE, and audit services.
 
 The `--eval-explorer` flag (default `true`) starts the loopback feed listeners: `127.0.0.1:8081` (authenticated ingest), `127.0.0.1:8082` (anonymous reads, bound only when `--public-spectator` is true), and `127.0.0.1:5173` (explorer); pass `--eval-explorer=false` to start none of them. `--public-spectator=false` binds no `127.0.0.1:8082` listener and starts no bucket publisher, while the feed store, private ingest, publisher, and explorer listener still run. Private ingest stays loopback-only; `--public-spectator-allow-container-bind` lets the public read and explorer listeners bind `0.0.0.0` in a container or direct VM deployment.
 
-The Operator connects outbound to ports 8080 and 8443 and exposes no inbound ports. All communication between Gateway, Operator, and CLI stays within the air-gapped network perimeter.
+The Operator connects outbound to port 8443 and exposes no inbound ports. All communication between Gateway, Operator, and CLI stays within the air-gapped network perimeter.
 
 ### Local assets and persistence
 
@@ -150,6 +149,29 @@ ztd auth enroll user --headless
 
 The `--headless` identity is mTLS-only and cannot authenticate to the console. Another enrolled CLI approves its recovery request with `ztd auth approve-recovery <token>`.
 
+### Stage local models for the air gap
+
+Inference inside the air gap uses a local provider only: llama.cpp (recommended) or Ollama. Hosted provider classes need internet access to a vendor API and cannot run here; see [Local Models Guide](local_models.md#hosted-providers-are-a-separate-trust-boundary).
+
+On a connected host running a managed llama.cpp Gateway ([Local Models Guide](local_models.md#path-a-managed-llamacpp-recommended)), stage the models you need. Each file is downloaded from its pinned Hugging Face revision and checked against its pinned SHA-256:
+
+```bash
+./ztd eval models pull qwen3.5:0.8b --provider llamacpp
+```
+
+Record a digest for each staged GGUF file in the model root, transfer the files and digests through the approved media-transfer process, and check them on the target before copying them into its model root:
+
+```bash
+sha256sum *.gguf > models.sha256
+sha256sum -c models.sha256
+```
+
+Start the target Gateway or Inference Operator with the same managed llama.cpp and model storage flags, then bind the registry to the files on disk:
+
+```bash
+ztd eval models freeze --provider llamacpp
+```
+
 ### Verification and isolation checklist
 
 Run `make test-airgap` in the staged source tree before transfer to verify:
@@ -160,7 +182,7 @@ On the air-gapped target host:
 - Block outbound internet traffic at host firewall and network perimeter.
 - Do not configure any endpoint outside the air gap (INV-AIR-ISO-02).
 - Point consensus application endpoints at internal `https://` hosts. `ValidateConsensusEndpoint` (`internal/models/consensus_endpoint.go`) rejects any other scheme, empty host, userinfo, or fragment.
-- For Tribunal consensus (`./ztd consensus enroll tribunal --model <tag>`), bind a local registry model tag. A hosted registry model sends scrubbed vote prompts to its provider, so an air-gapped Gateway binds a local model. Hosted Jev access is disabled by default, so leave it off; the bind command rejects hosted Jev use unless `--allow-hosted` is given. With no hosted API key set (`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, or `OPENAI_API_KEY`) on any Inference Operator, no hosted class is available.
+- For Tribunal consensus (`./ztd consensus enroll tribunal --model <tag>`), bind a local registry model tag. A hosted registry model sends scrubbed vote prompts to its provider, so an air-gapped Gateway binds a local model. Hosted Jev access is disabled by default, so leave it off; the bind command rejects hosted Jev use unless `--allow-hosted` is given. With no hosted API key set (`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `BASETEN_API_KEY`, `NEBIUS_API_KEY`, `OPENROUTER_API_KEY`, `MISTRAL_API_KEY`, or `MUSE_API_KEY`) on any Inference Operator, no hosted class is available; `./ztd gw status` then shows no `hosted-providers` row.
 - Restrict permissions on `.ztd/` (directory mode 0700, sensitive files 0600).
 
 ## Anti-patterns
@@ -172,6 +194,7 @@ On the air-gapped target host:
 
 ## Links out
 
+- [Local Models Guide](local_models.md) — llama.cpp and Ollama setup, local-only verification, and the hosted provider boundary.
 - [Unified Stack Guide](unified_stack.md) — Host-native stack lifecycle and evaluation topology.
 - [Connect Operator to Gateway](connect_operator_to_gateway.md) — Operator enrollment and connectivity.
 - [Network Architecture](../architecture/network.md) — PKI hierarchy, TLS boundaries, and port topology.

@@ -9,12 +9,14 @@ package authcmd
 
 import (
 	"log/slog"
+	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/zerotrustdata/ztd/internal/cli/auth"
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/shared"
 	"github.com/zerotrustdata/ztd/internal/cli/config"
+	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 )
 
@@ -73,6 +75,7 @@ func newWebLoginCmd(use string, deps userEnrollmentDeps) *cobra.Command {
 	var (
 		noSystemTrust bool
 		rotateCLI     bool
+		linkKey       string
 	)
 	cmd := &cobra.Command{
 		Use:   use,
@@ -84,6 +87,7 @@ the OS trust store, and register or confirm a passkey.`,
 			return runUserEnrollment(cmd, deps, auth.EnrollmentOptions{
 				NoSystemTrust: noSystemTrust,
 				RotateCLI:     rotateCLI,
+				DeviceLinkKey: strings.TrimSpace(linkKey),
 			})
 		},
 	}
@@ -91,12 +95,17 @@ the OS trust store, and register or confirm a passkey.`,
 		"Skip OS trust installation (administrator must have pre-installed the gateway root CA). The passkey ceremony still runs.")
 	cmd.Flags().BoolVar(&rotateCLI, "rotate-cli", false,
 		"Rotate the CLI certificate and CLI session over mTLS; the previous session is ended and its certificates revoked.")
+	cmd.Flags().StringVar(&linkKey, constants.Flag.LinkKey, "",
+		"One-time Device Link Key minted on the Gateway for remote TLS 1.3 handshake pinning and recovery without a pre-installed CA bundle.")
 	return cmd
 }
 
 // newCLILoginCmd builds the headless login form under the given name.
 func newCLILoginCmd(use string, deps userEnrollmentDeps) *cobra.Command {
-	var rotateCLI bool
+	var (
+		rotateCLI bool
+		linkKey   string
+	)
 	cmd := &cobra.Command{
 		Use:   use,
 		Short: "Log in headless, without a browser (CLI-only identity)",
@@ -106,11 +115,15 @@ already-enrolled CLI via ztd auth approve-recovery <token>. The resulting
 identity is mTLS-only and cannot authenticate to the Console.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runUserEnrollment(cmd, deps, auth.CLILoginOptions(rotateCLI))
+			opts := auth.CLILoginOptions(rotateCLI)
+			opts.DeviceLinkKey = strings.TrimSpace(linkKey)
+			return runUserEnrollment(cmd, deps, opts)
 		},
 	}
 	cmd.Flags().BoolVar(&rotateCLI, "rotate-cli", false,
 		"Rotate the CLI certificate and CLI session over mTLS; the previous session is ended and its certificates revoked.")
+	cmd.Flags().StringVar(&linkKey, constants.Flag.LinkKey, "",
+		"One-time Device Link Key minted on the Gateway for remote TLS 1.3 handshake pinning and recovery without a pre-installed CA bundle.")
 	if use == "cli" {
 		cmd.Aliases = []string{"headless"}
 	}

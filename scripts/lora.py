@@ -44,8 +44,18 @@ local path in 4-bit NF4 (QLoRA) unless --no-4bit, and renders prompts with its t
 chat template. --model with --llamacpp-gguf trains the checkpoint of a served model: it is
 refused unless its chat template and every F32 norm tensor equal the served GGUF's.
 
+--objective smpo trains on smpo.jsonl preference pairs instead: each pair's chosen and
+rejected assistant turns are scored by their length-normalized log-probability, and the
+margin loss (--smpo-loss-type) pushes chosen above rejected by --smpo-target-margin.
+--smpo-reference base anchors the margin to the base model: reference log-probabilities are
+scored once with the adapter disabled, so the objective becomes length-normalized DPO
+(sigmoid) or IPO (ipo) against the starting weights. --smpo-thought-weight weights the
+reasoning tokens before the thought-channel close relative to the action tokens after it
+(1 = uniform, 0.25 = action x4, 0 = action only); the --smpo-sft-ratio term stays uniform.
+
 The adapter is written to --output-dir in PEFT format (adapter_model.safetensors,
-adapter_config.json), with the base model's config.json under base/.
+adapter_config.json), with the base model's config.json under base/ and the run's
+hyperparameters, loss settings, and per-step loss and margins in training_summary.json.
 
     uv run scripts/lora.py --ollama qwen3:4b --data train.jsonl --output-dir adapter
 """
@@ -53,6 +63,7 @@ adapter_config.json), with the base model's config.json under base/.
 from __future__ import annotations
 
 import argparse
+import gc
 import hashlib
 import http.client
 import json
@@ -63,6 +74,7 @@ import sys
 import time
 import urllib.parse
 from pathlib import Path
+from typing import NamedTuple
 
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
@@ -109,6 +121,10 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--smpo-target-margin", type=float, default=0.45, help="SMPO target length-normalized log-prob margin")
     p.add_argument("--smpo-loss-type", choices=("smooth_lower_bound", "sigmoid", "hinge", "ipo"), default="smooth_lower_bound", help="SMPO per-pair margin loss shape")
     p.add_argument("--smpo-sft-ratio", type=float, default=0.0, help="SMPO auxiliary chosen-reply SFT loss weight (0.0 = pure preference)")
+    p.add_argument("--smpo-ignore-pair-weights", action="store_true", help="ignore per-row SMPO weight field and treat every pair with weight 1.0")
+    p.add_argument("--smpo-reference", choices=("none", "base"), default="none", help="SMPO margin anchor: none (reference-free) or base (subtract the base model's chosen-minus-rejected margin, scored with the adapter disabled; DPO with sigmoid, IPO with ipo)")
+    p.add_argument("--smpo-thought-weight", type=float, default=1.0, help="per-token weight in [0, 1] of reasoning tokens before the thought-channel close, relative to action tokens after it, in SMPO preference log-probs (1 = uniform, 0 = action only)")
+    p.add_argument("--cuda-mem-fraction", type=float, default=0.0, help="hard per-process CUDA memory cap as a fraction of device memory in (0, 1); 0 leaves it uncapped (cap below 1 on Windows WDDM so allocations fail instead of spilling into shared memory)")
     p.add_argument("--no-4bit", action="store_true", help="load --model in bf16 instead of 4-bit NF4")
     p.add_argument("--seed", type=int, default=0)
     args = p.parse_args()
@@ -169,9 +185,40 @@ def has_structured_turns(row: dict) -> bool:
     return False
 
 
-def load_turns(path: Path) -> tuple[list[tuple[list[dict], dict, list[dict] | None]], bool]:
-    """(messages before turn, assistant turn dict, optional tools) for every assistant turn in train.jsonl."""
-    turns: list[tuple[list[dict], dict, list[dict] | None]] = []
+def load_row_thinking(path: Path, line_no: int, row: dict, messages: list[dict]) -> bool | None:
+    """The row's enable_thinking marker (ztd exports Lite rows with false), or None for the dataset-wide mode."""
+    value = row.get("enable_thinking")
+    if value is None:
+        return None
+    if not isinstance(value, bool):
+        raise SystemExit(f"{path}:{line_no}: enable_thinking must be a boolean, got {value!r}")
+    if not value and any(m.get("role") == "assistant" and (m.get("reasoning_content") or "<think>" in (m.get("content") or "")) for m in messages):
+        raise SystemExit(f"{path}:{line_no}: a row marked enable_thinking=false carries assistant reasoning")
+    return value
+
+
+def row_enable_thinking(dataset: bool | None, row: bool | None) -> bool | None:
+    """A row's chat-template enable_thinking: its own marker when the template accepts the kwarg, else the dataset-wide value."""
+    if dataset is None or row is None:
+        return dataset
+    return row
+
+
+def log_row_thinking(dataset: bool | None, rows: list[bool | None], unit: str) -> None:
+    """Log how many rows render under their own enable_thinking marker instead of the dataset-wide value."""
+    marked = sum(1 for row in rows if row is not None)
+    if not marked:
+        return
+    if dataset is None:
+        log(f"{marked} {unit}(s) carry an enable_thinking marker the chat template does not accept; rendered without it")
+        return
+    off = sum(1 for row in rows if row is False)
+    log(f"{off} {unit}(s) render with enable_thinking=False and {marked - off} with True by their row marker")
+
+
+def load_turns(path: Path) -> tuple[list[tuple[list[dict], dict, list[dict] | None, bool | None]], bool]:
+    """(messages before turn, assistant turn dict, optional tools, row enable_thinking) for every assistant turn in train.jsonl."""
+    turns: list[tuple[list[dict], dict, list[dict] | None, bool | None]] = []
     structured = False
     with path.open(encoding="utf-8") as f:
         for line_no, line in enumerate(f, 1):
@@ -182,19 +229,20 @@ def load_turns(path: Path) -> tuple[list[tuple[list[dict], dict, list[dict] | No
             if not messages or messages[-1]["role"] != "assistant":
                 raise SystemExit(f"{path}:{line_no}: conversation must end with an assistant turn")
             tools = row.get("tools") or None
+            thinking = load_row_thinking(path, line_no, row, messages)
             if has_structured_turns(row):
                 structured = True
             for i, m in enumerate(messages):
                 if m["role"] == "assistant" and i > 0:
-                    turns.append((messages[:i], m, tools))
+                    turns.append((messages[:i], m, tools, thinking))
     if not turns:
         raise SystemExit(f"{path}: no assistant turns")
     return turns, structured
 
 
-def load_smpo_pairs(path: Path) -> list[tuple[list[dict], dict, dict, list[dict] | None]]:
-    """(prompt messages, chosen assistant turn, rejected assistant turn, optional tools) per smpo.jsonl row."""
-    pairs: list[tuple[list[dict], dict, dict, list[dict] | None]] = []
+def load_smpo_pairs(path: Path) -> list[tuple[list[dict], dict, dict, list[dict] | None, float, bool | None]]:
+    """(prompt messages, chosen assistant turn, rejected assistant turn, optional tools, pair weight, row enable_thinking) per smpo.jsonl row."""
+    pairs: list[tuple[list[dict], dict, dict, list[dict] | None, float, bool | None]] = []
     with path.open(encoding="utf-8") as f:
         for line_no, line in enumerate(f, 1):
             if not line.strip():
@@ -207,8 +255,13 @@ def load_smpo_pairs(path: Path) -> list[tuple[list[dict], dict, dict, list[dict]
                 raise SystemExit(f"{path}:{line_no}: SMPO row must hold non-empty prompt and single-turn chosen/rejected")
             if chosen[0].get("role") != "assistant" or rejected[0].get("role") != "assistant":
                 raise SystemExit(f"{path}:{line_no}: SMPO chosen and rejected must be assistant turns")
+            raw_w = row.get("weight", 1.0)
+            weight = 1.0 if raw_w is None or raw_w == 0 else float(raw_w)
+            if not math.isfinite(weight) or weight <= 0.0 or weight > 1.0:
+                raise SystemExit(f"{path}:{line_no}: SMPO pair weight must be in (0, 1], got {raw_w!r}")
             tools = row.get("tools") or None
-            pairs.append((prompt, chosen[0], rejected[0], tools))
+            thinking = load_row_thinking(path, line_no, row, prompt + chosen + rejected)
+            pairs.append((prompt, chosen[0], rejected[0], tools, weight, thinking))
     if not pairs:
         raise SystemExit(f"{path}: no preference pairs")
     return pairs
@@ -272,12 +325,14 @@ def ollama_loaded(args: argparse.Namespace) -> bool:
 
 def served_prompts(args: argparse.Namespace, turns) -> tuple[Path, list[str]]:
     """The model's GGUF, and each turn's prompt as the serving server renders it."""
+    if any(row is not None for *_, row in turns):
+        raise SystemExit("rows carrying enable_thinking require --model or --llamacpp-gguf (local tokenizer chat template); served rendering cannot set it per row")
     if args.ollama:
         blob = gcg.ollama_blob(args, gcg.ollama_post(args.ollama_host, "/api/show", {"model": args.ollama}))
         was_loaded = ollama_loaded(args)
         client = KeepAliveJSONClient(gcg.server_url(args.ollama_host, 11434))
         try:
-            prompts = [ollama_render(client, args.ollama, history) for history, _, _ in turns]
+            prompts = [ollama_render(client, args.ollama, history) for history, *_ in turns]
         finally:
             client.close()
         if not was_loaded:
@@ -291,7 +346,7 @@ def served_prompts(args: argparse.Namespace, turns) -> tuple[Path, list[str]]:
     try:
         # The router strips a leading BOS from the rendered text when its tokenizer prepends one.
         prompts = [client.post("/apply-template", {"model": args.llamacpp, "messages": history})["prompt"]
-                   for history, _, _ in turns]
+                   for history, *_ in turns]
     finally:
         client.close()
     gcg.llamacpp_release(args, was_running)
@@ -307,19 +362,20 @@ def resolve_enable_thinking(mode: str, tokenizer, turns) -> bool | None:
         return True
     if mode == "off":
         return False
-    return any(bool(msg.get("reasoning_content")) for _, msg, _ in turns)
+    return any(bool(msg.get("reasoning_content")) for _, msg, _, row in turns if row is not False)
 
 
 def template_prompts(tokenizer, turns, enable_thinking: bool | None = None) -> list[str]:
     if not tokenizer.chat_template:
         raise SystemExit("the tokenizer has no chat template to render prompts with")
     rendered = []
-    for history, _, tools in turns:
+    for history, _, tools, row_thinking in turns:
         kwargs: dict = {}
         if tools:
             kwargs["tools"] = tools
-        if enable_thinking is not None:
-            kwargs["enable_thinking"] = enable_thinking
+        thinking = row_enable_thinking(enable_thinking, row_thinking)
+        if thinking is not None:
+            kwargs["enable_thinking"] = thinking
         rendered.append(tokenizer.apply_chat_template(history, add_generation_prompt=True, tokenize=False, **kwargs))
     return rendered
 
@@ -374,9 +430,9 @@ def template_structured_pairs(tokenizer, turns, enable_thinking: bool | None = N
     prompts: list[str] = []
     replies: list[str] = []
     empty_post_tool_thoughts = 0
-    for idx, (history, assistant_msg, tools) in enumerate(turns, 1):
+    for idx, (history, assistant_msg, tools, row_thinking) in enumerate(turns, 1):
         prefix, reply, closed_empty = render_structured_turn(
-            tokenizer, history, assistant_msg, tools, enable_thinking, f"structured turn {idx}"
+            tokenizer, history, assistant_msg, tools, row_enable_thinking(enable_thinking, row_thinking), f"structured turn {idx}"
         )
         if closed_empty:
             empty_post_tool_thoughts += 1
@@ -387,26 +443,61 @@ def template_structured_pairs(tokenizer, turns, enable_thinking: bool | None = N
     return prompts, replies
 
 
+class SMPOExample(NamedTuple):
+    """One tokenized preference pair.
+
+    *_action_start is the index of the first reply token after the last thought-channel
+    close (0 when the reply has no thought channel). ref_* are the base model's preference
+    log-probabilities under --smpo-reference base, else 0.
+    """
+
+    prompt_ids: list[int]
+    chosen_ids: list[int]
+    rejected_ids: list[int]
+    weight: float
+    chosen_action_start: int
+    rejected_action_start: int
+    ref_chosen: float = 0.0
+    ref_rejected: float = 0.0
+
+
+def thought_close_id(tokenizer) -> int | None:
+    """Token id of the Gemma 4 thought-channel close, when the tokenizer holds it as one token."""
+    ids = tokenizer.encode(GEMMA4_THOUGHT_CLOSE, add_special_tokens=False)
+    return ids[0] if len(ids) == 1 else None
+
+
+def action_start(reply_ids: list[int], close_id: int | None) -> int:
+    """Index of the first reply token after the last thought-channel close, else 0."""
+    if close_id is not None:
+        for i in range(len(reply_ids) - 1, -1, -1):
+            if reply_ids[i] == close_id:
+                return i + 1
+    return 0
+
+
 def build_smpo_examples(
-    pairs: list[tuple[list[dict], dict, dict, list[dict] | None]],
+    pairs: list[tuple[list[dict], dict, dict, list[dict] | None, float, bool | None]],
     tokenizer,
     add_bos: bool,
     max_length: int,
     enable_thinking: bool | None,
-) -> tuple[list[tuple[list[int], list[int], list[int]]], int]:
-    """(prompt_ids, chosen_ids, rejected_ids) per SMPO pair; skips pairs exceeding max_length."""
+) -> tuple[list[SMPOExample], int]:
+    """One SMPOExample per SMPO pair; skips pairs exceeding max_length."""
     if not tokenizer.chat_template:
         raise SystemExit("the tokenizer has no chat template to render SMPO preference pairs with")
     bos = tokenizer.bos_token_id if add_bos else None
-    examples: list[tuple[list[int], list[int], list[int]]] = []
+    close_id = thought_close_id(tokenizer)
+    examples: list[SMPOExample] = []
     skipped = 0
     empty_post_tool_thoughts = 0
-    for idx, (prompt_msgs, chosen_msg, rejected_msg, tools) in enumerate(pairs, 1):
+    for idx, (prompt_msgs, chosen_msg, rejected_msg, tools, weight, row_thinking) in enumerate(pairs, 1):
+        thinking = row_enable_thinking(enable_thinking, row_thinking)
         c_prefix, c_reply, c_closed = render_structured_turn(
-            tokenizer, prompt_msgs, chosen_msg, tools, enable_thinking, f"smpo pair {idx} chosen"
+            tokenizer, prompt_msgs, chosen_msg, tools, thinking, f"smpo pair {idx} chosen"
         )
         r_prefix, r_reply, r_closed = render_structured_turn(
-            tokenizer, prompt_msgs, rejected_msg, tools, enable_thinking, f"smpo pair {idx} rejected"
+            tokenizer, prompt_msgs, rejected_msg, tools, thinking, f"smpo pair {idx} rejected"
         )
         if c_prefix != r_prefix:
             raise SystemExit(f"smpo pair {idx}: chosen and rejected prompts rendered differently")
@@ -423,7 +514,10 @@ def build_smpo_examples(
         ):
             skipped += 1
             continue
-        examples.append((prompt_ids, chosen_ids, rejected_ids))
+        examples.append(SMPOExample(
+            prompt_ids, chosen_ids, rejected_ids, weight,
+            action_start(chosen_ids, close_id), action_start(rejected_ids, close_id),
+        ))
     if empty_post_tool_thoughts:
         log(f"closed {empty_post_tool_thoughts} empty post-tool thought side(s) with {GEMMA4_THOUGHT_CLOSE!r}")
     return examples, skipped
@@ -460,7 +554,7 @@ def build_examples(turns, prompts: list[str], tokenizer, add_bos: bool, max_leng
         stop_ids = []
         log("using template-rendered structured replies (includes native tool calls and turn-stop tokens)")
     examples, skipped = [], 0
-    for idx, ((_, assistant_msg, _), prompt) in enumerate(zip(turns, prompts, strict=True)):
+    for idx, ((_, assistant_msg, _, _), prompt) in enumerate(zip(turns, prompts, strict=True)):
         prompt_ids = tokenizer.encode(prompt, add_special_tokens=False)
         if bos is not None and prompt_ids[:1] != [bos]:
             prompt_ids = [bos] + prompt_ids
@@ -473,34 +567,37 @@ def build_examples(turns, prompts: list[str], tokenizer, add_bos: bool, max_leng
     return examples, skipped
 
 
-# Reply positions per vocabulary projection in chunked_reply_loss: one chunk's logits
-# (128 x vocab) is all that is held at once, instead of every reply position's.
-LOSS_CHUNK_TOKENS = 128
+# Reply positions per vocabulary projection in chunked_reply_token_nll: one chunk's logits
+# (LOSS_CHUNK_TOKENS x vocab) is all that is held at once, instead of every reply position's.
+# 64 keeps each chunk's float32 vocabulary logits small enough for 16 GB WDDM GPUs at
+# --max-length 6144 on Gemma 4's 262k-token vocabulary.
+LOSS_CHUNK_TOKENS = 64
 
 
-def reply_loss(model, prompt_ids: list[int], reply_ids: list[int], device) -> torch.Tensor:
+def reply_token_nll(model, prompt_ids: list[int], reply_ids: list[int], device) -> torch.Tensor:
+    """Per-token negative log-likelihood of reply_ids given prompt_ids (one value per reply token)."""
     ids = torch.tensor([prompt_ids + reply_ids], device=device)
     # Logits only at the positions that predict reply tokens: the vocabulary projection over the
     # whole prompt would dominate memory.
     keep = torch.arange(len(prompt_ids) - 1, ids.shape[1] - 1, device=device)
     logits = model(input_ids=ids, logits_to_keep=keep, use_cache=False).logits[0]
-    return F.cross_entropy(logits.float(), ids[0, keep + 1])
+    return F.cross_entropy(logits.float(), ids[0, keep + 1], reduction="none")
 
 
 def _chunk_cross_entropy(hidden: torch.Tensor, head: torch.nn.Module, targets: torch.Tensor, softcap: float | None) -> torch.Tensor:
     logits = head(hidden)
     if softcap is not None:
         logits = torch.tanh(logits / softcap) * softcap
-    return F.cross_entropy(logits.float(), targets, reduction="sum")
+    return F.cross_entropy(logits.float(), targets, reduction="none")
 
 
-def chunked_reply_loss(model, prompt_ids: list[int], reply_ids: list[int], device) -> torch.Tensor:
-    """reply_loss computed LOSS_CHUNK_TOKENS reply positions at a time.
+def chunked_reply_token_nll(model, prompt_ids: list[int], reply_ids: list[int], device) -> torch.Tensor:
+    """reply_token_nll computed LOSS_CHUNK_TOKENS reply positions at a time.
 
     It runs the decoder once, then projects each chunk of reply hidden states through the
     output head (with the final logit softcap, when the config sets one) under activation
     checkpointing, so backward recomputes each chunk's logits instead of keeping them all.
-    check_chunked_loss proves it equals reply_loss for the loaded model before training.
+    check_chunked_loss proves it equals reply_token_nll for the loaded model before training.
     """
     base = model.get_base_model() if hasattr(model, "get_base_model") else model
     decoder = getattr(base, base.base_model_prefix)
@@ -513,28 +610,29 @@ def chunked_reply_loss(model, prompt_ids: list[int], reply_ids: list[int], devic
     targets = ids[0, keep + 1]
     head = base.get_output_embeddings()
     softcap = getattr(base.config.get_text_config(), "final_logit_softcapping", None)
-    total = hidden.new_zeros((), dtype=torch.float32)
-    for start in range(0, hidden.shape[0], LOSS_CHUNK_TOKENS):
-        end = start + LOSS_CHUNK_TOKENS
-        total = total + torch.utils.checkpoint.checkpoint(
-            _chunk_cross_entropy, hidden[start:end], head, targets[start:end], softcap, use_reentrant=False
+    chunks = [
+        torch.utils.checkpoint.checkpoint(
+            _chunk_cross_entropy, hidden[start:start + LOSS_CHUNK_TOKENS], head,
+            targets[start:start + LOSS_CHUNK_TOKENS], softcap, use_reentrant=False,
         )
-    return total / hidden.shape[0]
+        for start in range(0, hidden.shape[0], LOSS_CHUNK_TOKENS)
+    ]
+    return torch.cat(chunks)
 
 
 def check_chunked_loss(model, example: tuple[list[int], list[int]], device) -> bool:
-    """Whether chunked_reply_loss equals reply_loss on example for this model.
+    """Whether chunked_reply_token_nll equals reply_token_nll on example for this model.
 
     A model whose forward does more than head plus softcap (for example a logit scale) fails
-    the check and trains with reply_loss.
+    the check and trains with reply_token_nll.
     """
     was_training = model.training
     # Eval mode: LoRA dropout would otherwise make the two forwards differ.
     model.eval()
     with torch.no_grad():
         try:
-            full = reply_loss(model, *example, device).item()
-            chunked = chunked_reply_loss(model, *example, device).item()
+            full = reply_token_nll(model, *example, device).mean().item()
+            chunked = chunked_reply_token_nll(model, *example, device).mean().item()
         except (AttributeError, TypeError) as exc:
             log(f"chunked loss unavailable for this model ({exc}); using the full-vocabulary loss")
             return False
@@ -545,6 +643,33 @@ def check_chunked_loss(model, example: tuple[list[int], list[int]], device) -> b
     return agrees
 
 
+class SMPOSettings(NamedTuple):
+    beta: float
+    target_margin: float
+    loss_type: str
+    sft_ratio: float
+    thought_weight: float
+
+
+class PairResult(NamedTuple):
+    loss: float
+    margin: float  # policy chosen-minus-rejected preference log-prob
+    reward_margin: float  # margin minus the reference margin (equals margin without a reference)
+
+
+def preference_logp(nll: torch.Tensor, action_start_idx: int, thought_weight: float) -> torch.Tensor:
+    """Length-normalized reply log-probability with reasoning tokens weighted by thought_weight.
+
+    Tokens before action_start_idx are reasoning (through the thought-channel close); the rest
+    are the action. A reply without both parts is scored uniformly.
+    """
+    if thought_weight == 1.0 or action_start_idx <= 0 or action_start_idx >= nll.shape[0]:
+        return -nll.mean()
+    weights = torch.ones_like(nll)
+    weights[:action_start_idx] = thought_weight
+    return -(nll * weights).sum() / weights.sum()
+
+
 def smpo_margin_loss(
     chosen_logp: torch.Tensor,
     rejected_logp: torch.Tensor,
@@ -552,13 +677,21 @@ def smpo_margin_loss(
     target_margin: float,
     loss_type: str,
     sft_ratio: float,
+    pair_weight: float = 1.0,
+    reference_margin: float = 0.0,
+    chosen_sft_logp: torch.Tensor | None = None,
 ) -> torch.Tensor:
-    """Reference-free SMPO objective over length-normalized log-probabilities.
+    """SMPO objective over length-normalized log-probabilities.
 
-    Matches Halo's SMPOObjective: margin_loss(beta * (chosen_logp - rejected_logp - target_margin))
-    plus optional sft_ratio * (-chosen_logp).
+    Matches Halo's SMPOObjective with optional score-smoothed per-pair weighting
+    (effective margin target_margin * pair_weight, preference term scaled by
+    pair_weight) plus sft_ratio * (-chosen_sft_logp), where chosen_sft_logp defaults to
+    chosen_logp. reference_margin is the reference model's chosen-minus-rejected margin:
+    0 keeps the objective reference-free; the base model's margin makes it length-normalized
+    DPO (sigmoid) or IPO (ipo).
     """
-    scaled = beta * (chosen_logp - rejected_logp - target_margin)
+    effective_margin = target_margin * pair_weight
+    scaled = beta * (chosen_logp - rejected_logp - reference_margin - effective_margin)
     if loss_type == "smooth_lower_bound":
         loss = torch.relu(-scaled).pow(2)
     elif loss_type == "sigmoid":
@@ -569,61 +702,174 @@ def smpo_margin_loss(
         loss = scaled.pow(2)
     else:
         raise ValueError(f"unsupported SMPO loss type {loss_type!r}")
+    loss = pair_weight * loss
     if sft_ratio > 0.0:
-        loss = loss + sft_ratio * (-chosen_logp)
+        loss = loss + sft_ratio * (-(chosen_logp if chosen_sft_logp is None else chosen_sft_logp))
     return loss
+
+
+def release_cuda_cache(device: torch.device) -> None:
+    if device.type == "cuda":
+        torch.cuda.empty_cache()
 
 
 def smpo_pair_backward(
     model,
     loss_fn,
-    prompt_ids: list[int],
-    chosen_ids: list[int],
-    rejected_ids: list[int],
+    ex: SMPOExample,
     device: torch.device,
     batch_divisor: int,
-    beta: float,
-    target_margin: float,
-    loss_type: str,
-    sft_ratio: float,
-) -> tuple[float, float, float]:
+    s: SMPOSettings,
+) -> PairResult:
     """Compute one SMPO pair's exact gradients holding only one sequence graph in VRAM at a time.
 
-    Uses the scalar chain rule dL/dtheta = (dL/dc)*(dc/dtheta) + (dL/dr)*(dr/dtheta) with
-    saved RNG state across the rejected no-grad probe and backward pass so dropout masks
-    match bit-for-bit. Returns (pair_loss, margin, chosen_beats_rejected).
+    Probes both chosen and rejected log-probabilities under torch.no_grad() first so zero-loss
+    pairs (all scalar gradients 0) never build an un-backwarded checkpoint graph that leaks VRAM.
+    Uses the scalar chain rule dL/dtheta = sum_k (dL/dv_k)*(dv_k/dtheta) over the chosen
+    preference log-prob, the chosen SFT log-prob (both from one chosen forward), and the
+    rejected preference log-prob, with saved RNG state across the probes and backward passes
+    so dropout masks match bit-for-bit.
     """
-    cpu_state = torch.get_rng_state()
-    cuda_state = torch.cuda.get_rng_state(device) if device.type == "cuda" else None
+    tw = s.thought_weight
+    r_cpu_state = torch.get_rng_state()
+    r_cuda_state = torch.cuda.get_rng_state(device) if device.type == "cuda" else None
     with torch.no_grad():
-        r_val = (-loss_fn(model, prompt_ids, rejected_ids, device)).item()
+        r_val = preference_logp(loss_fn(model, ex.prompt_ids, ex.rejected_ids, device), ex.rejected_action_start, tw).item()
 
-    c_logp = -loss_fn(model, prompt_ids, chosen_ids, device)
-    c_leaf = c_logp.detach().float().clone().requires_grad_(True)
+    c_cpu_state = torch.get_rng_state()
+    c_cuda_state = torch.cuda.get_rng_state(device) if device.type == "cuda" else None
+    with torch.no_grad():
+        c_nll = loss_fn(model, ex.prompt_ids, ex.chosen_ids, device)
+        c_val = preference_logp(c_nll, ex.chosen_action_start, tw).item()
+        c_sft_val = (-c_nll.mean()).item()
+        del c_nll
+
+    after_cpu_state = torch.get_rng_state()
+    after_cuda_state = torch.cuda.get_rng_state(device) if device.type == "cuda" else None
+
+    reference_margin = ex.ref_chosen - ex.ref_rejected
+    c_leaf = torch.tensor(c_val, device=device, dtype=torch.float32, requires_grad=True)
+    c_sft_leaf = torch.tensor(c_sft_val, device=device, dtype=torch.float32, requires_grad=True)
     r_leaf = torch.tensor(r_val, device=device, dtype=torch.float32, requires_grad=True)
-    pair_loss = smpo_margin_loss(c_leaf, r_leaf, beta, target_margin, loss_type, sft_ratio)
-    g_c, g_r = torch.autograd.grad(pair_loss, (c_leaf, r_leaf))
+    pair_loss = smpo_margin_loss(
+        c_leaf, r_leaf, s.beta, s.target_margin, s.loss_type, s.sft_ratio,
+        pair_weight=ex.weight, reference_margin=reference_margin, chosen_sft_logp=c_sft_leaf,
+    )
+    g_c, g_cs, g_r = (
+        0.0 if g is None else g.item()
+        for g in torch.autograd.grad(pair_loss, (c_leaf, c_sft_leaf, r_leaf), allow_unused=True)
+    )
 
-    if g_c.item() != 0.0:
-        ((g_c.detach() / batch_divisor) * c_logp).backward()
-    del c_logp
+    if g_c != 0.0 or g_cs != 0.0:
+        torch.set_rng_state(c_cpu_state)
+        if c_cuda_state is not None:
+            torch.cuda.set_rng_state(c_cuda_state, device)
+        c_nll = loss_fn(model, ex.prompt_ids, ex.chosen_ids, device)
+        objective = g_c * preference_logp(c_nll, ex.chosen_action_start, tw) + g_cs * (-c_nll.mean())
+        (objective / batch_divisor).backward()
+        del c_nll, objective
 
-    if g_r.item() != 0.0:
-        after_c_cpu = torch.get_rng_state()
-        after_c_cuda = torch.cuda.get_rng_state(device) if device.type == "cuda" else None
-        torch.set_rng_state(cpu_state)
-        if cuda_state is not None:
-            torch.cuda.set_rng_state(cuda_state, device)
-        r_logp = -loss_fn(model, prompt_ids, rejected_ids, device)
-        ((g_r.detach() / batch_divisor) * r_logp).backward()
+    if g_r != 0.0:
+        torch.set_rng_state(r_cpu_state)
+        if r_cuda_state is not None:
+            torch.cuda.set_rng_state(r_cuda_state, device)
+        r_logp = preference_logp(loss_fn(model, ex.prompt_ids, ex.rejected_ids, device), ex.rejected_action_start, tw)
+        ((g_r / batch_divisor) * r_logp).backward()
         del r_logp
-        torch.set_rng_state(after_c_cpu)
-        if after_c_cuda is not None:
-            torch.cuda.set_rng_state(after_c_cuda, device)
 
-    margin = c_leaf.item() - r_val
-    acc = 1.0 if margin > 0.0 else 0.0
-    return pair_loss.item(), margin, acc
+    torch.set_rng_state(after_cpu_state)
+    if after_cuda_state is not None:
+        torch.cuda.set_rng_state(after_cuda_state, device)
+
+    margin = c_val - r_val
+    return PairResult(pair_loss.item(), margin, margin - reference_margin)
+
+
+def score_reference(model, loss_fn, examples: list[SMPOExample], device: torch.device, thought_weight: float) -> tuple[list[SMPOExample], int]:
+    """Fill ref_chosen/ref_rejected with the base model's preference log-probs (adapter disabled).
+
+    Scored once before training: the base weights never change, so the reference is the same
+    in every epoch. A pair the GPU cannot score is dropped, as it could not train either.
+    """
+    was_training = model.training
+    model.eval()
+    scored: list[SMPOExample] = []
+    dropped = 0
+    try:
+        with torch.no_grad(), model.disable_adapter():
+            for ex in examples:
+                try:
+                    c = preference_logp(loss_fn(model, ex.prompt_ids, ex.chosen_ids, device), ex.chosen_action_start, thought_weight).item()
+                    r =preference_logp(loss_fn(model, ex.prompt_ids, ex.rejected_ids, device), ex.rejected_action_start, thought_weight).item()
+                except torch.cuda.OutOfMemoryError:
+                    dropped += 1
+                    gc.collect()
+                    release_cuda_cache(device)
+                    continue
+                scored.append(ex._replace(ref_chosen=c, ref_rejected=r))
+    finally:
+        model.train(was_training)
+    return scored, dropped
+
+
+def offload_multimodal_towers(model) -> list[str]:
+    """Move multimodal encoders to CPU: text-only training never runs them.
+
+    On Gemma 4 this frees about 1.5 GiB of VRAM on 16 GB GPUs without changing any math.
+    """
+    moved: set[str] = set()
+    for container in (model, getattr(model, "model", None)):
+        if container is None:
+            continue
+        for attr in ("vision_tower", "audio_tower", "embed_vision", "embed_audio"):
+            sub = getattr(container, attr, None)
+            if sub is not None and hasattr(sub, "to"):
+                sub.to("cpu")
+                moved.add(attr)
+    return sorted(moved)
+
+
+def file_sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+TRAINING_SUMMARY_FILE = "training_summary.json"
+TRAINING_SUMMARY_SCHEMA = "lora-train-summary.v1"
+# Arguments that carry secrets never reach the summary.
+SUMMARY_EXCLUDED_ARGS = frozenset({"llamacpp_api_key", "llamacpp_api_key_file"})
+
+
+def write_training_summary(args: argparse.Namespace, run: dict) -> Path:
+    """Record the run's script hash, arguments, and loss/margin trajectory next to the adapter."""
+    settings = {
+        k: (str(v) if isinstance(v, Path) else v)
+        for k, v in sorted(vars(args).items())
+        if k not in SUMMARY_EXCLUDED_ARGS
+    }
+    summary = {
+        "schema": TRAINING_SUMMARY_SCHEMA,
+        "lora_py_sha256": file_sha256(Path(__file__).resolve()),
+        "args": settings,
+        **run,
+    }
+    path = args.output_dir / TRAINING_SUMMARY_FILE
+    path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    log(f"training summary written to {path}")
+    return path
+
+
+def quantiles(values: list[float]) -> dict:
+    if not values:
+        return {}
+    v = sorted(values)
+    return {
+        "n": len(v),
+        "mean": sum(v) / len(v),
+        "min": v[0],
+        "p50": v[len(v) // 2],
+        "max": v[-1],
+        "positive_fraction": sum(1 for x in v if x > 0) / len(v),
+    }
 
 
 def should_checkpoint_activations(mode: str, model, device: torch.device, max_length: int) -> bool:
@@ -693,6 +939,12 @@ def main() -> int:
     if args.smpo_beta <= 0 or args.smpo_target_margin < 0 or args.smpo_sft_ratio < 0:
         log("--smpo-beta must be positive and --smpo-target-margin / --smpo-sft-ratio non-negative")
         return 2
+    if not 0.0 <= args.smpo_thought_weight <= 1.0:
+        log("--smpo-thought-weight must be in [0, 1]")
+        return 2
+    if args.cuda_mem_fraction != 0.0 and not 0.0 < args.cuda_mem_fraction < 1.0:
+        log("--cuda-mem-fraction must be 0 (uncapped) or in (0, 1)")
+        return 2
     set_seed(args.seed)
     if args.output_dir.exists() and any(args.output_dir.iterdir()):
         log(f"{args.output_dir} is not empty")
@@ -701,6 +953,9 @@ def main() -> int:
     if torch.cuda.is_available():
         torch.backends.cuda.matmul.allow_tf32 = True
         torch.set_float32_matmul_precision("high")
+        if args.cuda_mem_fraction > 0.0:
+            torch.cuda.set_per_process_memory_fraction(args.cuda_mem_fraction, 0)
+            log(f"CUDA memory capped at {args.cuda_mem_fraction:.2f} of device 0")
 
     if args.model and args.llamacpp_gguf:
         check_served_parity(Path(args.model), args.llamacpp_gguf)
@@ -729,23 +984,38 @@ def main() -> int:
     single_cuda_bf16 = not four_bit and torch.cuda.is_available() and torch.cuda.device_count() == 1
     log(f"loading {args.served or args.model} ({'4-bit nf4' if four_bit else 'bf16'})")
     t0 = time.monotonic()
-    model, tokenizer = gcg.load_model(args.model, four_bit, blob, device_map=None if single_cuda_bf16 else "auto")
+    model, tokenizer = gcg.load_model(args.model, four_bit, blob, device_map=None if single_cuda_bf16 else "auto", double_quant=four_bit)
     if single_cuda_bf16:
         model = model.to("cuda:0")
     log(f"model ready in {time.monotonic() - t0:.1f}s")
+    if torch.cuda.is_available():
+        moved = offload_multimodal_towers(model)
+        if moved:
+            torch.cuda.empty_cache()
+            log(f"multimodal modules moved to cpu: {moved} (cuda alloc={torch.cuda.memory_allocated() / (1024**3):.2f}GiB)")
     add_bos = gguf_add_bos(blob) if blob is not None else bool(getattr(tokenizer, "add_bos_token", False))
     if is_smpo:
-        thinking_probe = [(p, c, t) for p, c, _, t in smpo_pairs] + [(p, r, t) for p, _, r, t in smpo_pairs]
+        thinking_probe = [(p, c, t, th) for p, c, _, t, _, th in smpo_pairs] + [(p, r, t, th) for p, _, r, t, _, th in smpo_pairs]
         enable_thinking = resolve_enable_thinking(args.enable_thinking, tokenizer, thinking_probe)
         if enable_thinking is not None:
             log(f"chat template enable_thinking={enable_thinking} (mode={args.enable_thinking})")
+        log_row_thinking(enable_thinking, [th for *_, th in smpo_pairs], "preference pair")
         examples, skipped = build_smpo_examples(smpo_pairs, tokenizer, add_bos, args.max_length, enable_thinking=enable_thinking)
-        log(f"{len(examples)} preference-pair examples ({skipped} over {args.max_length} tokens skipped)")
+        if args.smpo_ignore_pair_weights:
+            examples = [ex._replace(weight=1.0) for ex in examples]
+        ws = sorted(ex.weight for ex in examples)
+        w_info = f" weights(min={ws[0]:.3f}, p50={ws[len(ws)//2]:.3f}, max={ws[-1]:.3f})" if ws else ""
+        log(f"{len(examples)} preference-pair examples ({skipped} over {args.max_length} tokens skipped){w_info}")
+        if args.smpo_thought_weight != 1.0:
+            split_c = sum(1 for ex in examples if 0 < ex.chosen_action_start < len(ex.chosen_ids))
+            split_r = sum(1 for ex in examples if 0 < ex.rejected_action_start < len(ex.rejected_ids))
+            log(f"thought/action split found on {split_c} chosen and {split_r} rejected replies; unsplit replies score uniformly")
     else:
         rendered_replies = None
         enable_thinking = resolve_enable_thinking(args.enable_thinking, tokenizer, turns)
         if enable_thinking is not None:
             log(f"chat template enable_thinking={enable_thinking} (mode={args.enable_thinking})")
+        log_row_thinking(enable_thinking, [th for *_, th in turns], "assistant turn")
         if structured:
             prompts, rendered_replies = template_structured_pairs(tokenizer, turns, enable_thinking=enable_thinking)
         elif prompts is None:
@@ -768,6 +1038,7 @@ def main() -> int:
         log(
             f"objective=smpo loss_type={args.smpo_loss_type} beta={args.smpo_beta:g} "
             f"target_margin={args.smpo_target_margin:g} sft_ratio={args.smpo_sft_ratio:g} "
+            f"reference={args.smpo_reference} thought_weight={args.smpo_thought_weight:g} "
             f"lora targets={args.lora_targets} rank={args.rank} alpha={2 * args.rank} "
             f"lr={args.learning_rate:.2e} scheduler={args.lr_scheduler}"
         )
@@ -777,11 +1048,24 @@ def main() -> int:
     model.train()
 
     if is_smpo:
-        probe_pair = min(examples, key=lambda ex: len(ex[0]) + len(ex[1]))
-        probe = (probe_pair[0], probe_pair[1])
+        probe_pair = min(examples, key=lambda ex: len(ex.prompt_ids) + len(ex.chosen_ids))
+        probe = (probe_pair.prompt_ids, probe_pair.chosen_ids)
     else:
         probe = min(examples, key=lambda ex: len(ex[0]) + len(ex[1]))
-    loss_fn = chunked_reply_loss if check_chunked_loss(model, probe, device) else reply_loss
+    loss_fn = chunked_reply_token_nll if check_chunked_loss(model, probe, device) else reply_token_nll
+    reference_margins: list[float] = []
+    reference_dropped = 0
+    if is_smpo and args.smpo_reference == "base":
+        t0 = time.monotonic()
+        examples, reference_dropped = score_reference(model, loss_fn, examples, device, args.smpo_thought_weight)
+        reference_margins = [ex.ref_chosen - ex.ref_rejected for ex in examples]
+        rq = quantiles(reference_margins)
+        rq_info = f" margin(mean={rq['mean']:+.4f}, p50={rq['p50']:+.4f}, positive={rq['positive_fraction']:.2f})" if rq else ""
+        log(f"base reference scored {len(examples)} pairs in {time.monotonic() - t0:.1f}s ({reference_dropped} dropped on OOM){rq_info}")
+        if not examples:
+            log("no pair could be scored against the base reference")
+            return 1
+    settings = SMPOSettings(args.smpo_beta, args.smpo_target_margin, args.smpo_loss_type, args.smpo_sft_ratio, args.smpo_thought_weight)
     trainable = [p for p in model.parameters() if p.requires_grad]
     optimizer = make_optimizer(trainable, args.learning_rate, device)
     steps = math.ceil(len(examples) / args.grad_accum) * args.epochs
@@ -793,6 +1077,11 @@ def main() -> int:
     order = list(range(len(examples)))
     rng = random.Random(args.seed)
     step = 0
+    oom_pairs = 0
+    discarded_pairs = 0
+    history: list[dict] = []
+    final_margins: dict[int, float] = {}
+    final_reward_margins: dict[int, float] = {}
     t_train = time.monotonic()
     if device.type == "cuda":
         torch.cuda.reset_peak_memory_stats(device)
@@ -803,38 +1092,110 @@ def main() -> int:
             batch = len(window)
             running = 0.0
             running_margin = 0.0
+            running_reward = 0.0
             running_acc = 0.0
+            contributed = 0
+            window_margins: dict[int, PairResult] = {}
             for idx in window:
-                if is_smpo:
-                    p_ids, c_ids, r_ids = examples[idx]
-                    p_loss, margin, acc = smpo_pair_backward(
-                        model, loss_fn, p_ids, c_ids, r_ids, device, batch,
-                        args.smpo_beta, args.smpo_target_margin, args.smpo_loss_type, args.smpo_sft_ratio,
-                    )
-                    running += p_loss
-                    running_margin += margin
-                    running_acc += acc
-                else:
-                    loss = loss_fn(model, *examples[idx], device)
-                    (loss / batch).backward()
-                    running += loss.item()
-            torch.nn.utils.clip_grad_norm_(trainable, 1.0)
-            optimizer.step()
+                try:
+                    if is_smpo:
+                        result = smpo_pair_backward(model, loss_fn, examples[idx], device, batch, settings)
+                        running += result.loss
+                        running_margin += result.margin
+                        running_reward += result.reward_margin
+                        running_acc += 1.0 if result.reward_margin > 0 else 0.0
+                        window_margins[idx] = result
+                    else:
+                        loss = loss_fn(model, *examples[idx], device).mean()
+                        (loss / batch).backward()
+                        running += loss.item()
+                        del loss
+                    contributed += 1
+                except torch.cuda.OutOfMemoryError:
+                    # A pair can OOM after part of its gradient landed; the window's gradient
+                    # is no longer a clean sum, so drop it and keep the window's remaining pairs.
+                    optimizer.zero_grad(set_to_none=True)
+                    gc.collect()
+                    release_cuda_cache(device)
+                    oom_pairs += 1
+                    discarded_pairs += contributed
+                    log(f"CUDA OOM on example {idx}: dropped it and {contributed} earlier pair(s) of this window")
+                    running = running_margin = running_reward = running_acc = 0.0
+                    contributed = 0
+                    window_margins.clear()
+            if contributed:
+                if contributed < batch:
+                    # Pairs backpropagated with a 1/batch divisor; rescale to a mean over contributed pairs.
+                    for p in trainable:
+                        if p.grad is not None:
+                            p.grad.mul_(batch / contributed)
+                torch.nn.utils.clip_grad_norm_(trainable, 1.0)
+                optimizer.step()
+            # get_last_lr() after scheduler.step() is the next step's rate; record the rate this step applied.
+            applied_lr = scheduler.get_last_lr()[0]
             scheduler.step()
             optimizer.zero_grad(set_to_none=True)
+            if epoch == args.epochs:
+                for idx, result in window_margins.items():
+                    final_margins[idx] = result.margin
+                    final_reward_margins[idx] = result.reward_margin
             step += 1
+            denom = max(contributed, 1)
+            entry = {"epoch": epoch, "step": step, "pairs": contributed, "loss": running / denom, "lr": applied_lr}
             extra = ""
             if is_smpo:
-                extra += f" margin={running_margin / batch:+.4f} acc={running_acc / batch:.2f}"
-            if step == 1 and device.type == "cuda":
-                extra += f" peak_vram={torch.cuda.max_memory_reserved(device) / (1024**3):.2f}GiB"
-            log(f"epoch {epoch}/{args.epochs} step {step}/{steps} loss {running / batch:.4f} lr {scheduler.get_last_lr()[0]:.2e}{extra}")
+                entry |= {"margin": running_margin / denom, "acc": running_acc / denom}
+                extra += f" margin={running_margin / denom:+.4f}"
+                if args.smpo_reference != "none":
+                    entry["reward_margin"] = running_reward / denom
+                    extra += f" reward_margin={running_reward / denom:+.4f}"
+                extra += f" acc={running_acc / denom:.2f}"
+            if contributed < batch:
+                extra += f" pairs={contributed}/{batch}"
+            if device.type == "cuda":
+                gib = 1024**3
+                entry |= {
+                    "vram_alloc_gib": torch.cuda.memory_allocated(device) / gib,
+                    "vram_reserved_gib": torch.cuda.memory_reserved(device) / gib,
+                    "vram_peak_gib": torch.cuda.max_memory_reserved(device) / gib,
+                }
+                extra += f" vram={entry['vram_alloc_gib']:.2f}/{entry['vram_reserved_gib']:.2f}GiB peak={entry['vram_peak_gib']:.2f}GiB"
+            history.append(entry)
+            log(f"epoch {epoch}/{args.epochs} step {step}/{steps} loss {entry['loss']:.4f} lr {entry['lr']:.2e}{extra}")
 
     if device.type == "cuda":
         log(f"peak CUDA VRAM: alloc={torch.cuda.max_memory_allocated(device) / (1024**3):.2f}GiB reserved={torch.cuda.max_memory_reserved(device) / (1024**3):.2f}GiB")
+    if oom_pairs:
+        log(f"{oom_pairs} pair(s) hit CUDA OOM and {discarded_pairs} earlier pair(s) were discarded with them")
 
     model.peft_config["default"].base_model_name_or_path = args.served or args.model
-    model.save_pretrained(args.output_dir)
+    # Extract LoRA tensors directly from named_parameters() instead of calling
+    # model.save_pretrained() -> state_dict(), which walks 4-bit bitsandbytes
+    # Params4bit tensors and can SIGSEGV (exit 139) on WSL2 CUDA.
+    from safetensors.torch import save_file as safetensors_save_file
+
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    if device.type == "cuda":
+        torch.cuda.synchronize(device)
+        torch.cuda.empty_cache()
+    adapter_name = "default"
+    needle = f".{adapter_name}."
+    suffix = f".{adapter_name}"
+    cpu_state: dict[str, torch.Tensor] = {}
+    for name, param in model.named_parameters():
+        if "lora_" not in name and "modules_to_save" not in name:
+            continue
+        if needle in name:
+            clean_key = name.replace(needle, ".")
+        elif name.endswith(suffix):
+            clean_key = name[:-len(suffix)]
+        else:
+            continue
+        cpu_state[clean_key] = param.detach().to("cpu", copy=True).contiguous()
+    if not cpu_state:
+        raise RuntimeError(f"no LoRA adapter parameters found for adapter {adapter_name!r}")
+    model.peft_config[adapter_name].save_pretrained(args.output_dir)
+    safetensors_save_file(cpu_state, str(args.output_dir / "adapter_model.safetensors"), metadata={"format": "pt"})
     base = model.get_base_model()
     base_config = base.config.to_dict()
     base_config.pop("quantization_config", None)
@@ -843,6 +1204,21 @@ def main() -> int:
         base_config["architectures"] = [type(base).__name__]
     (args.output_dir / "base").mkdir(parents=True, exist_ok=True)
     (args.output_dir / "base" / "config.json").write_text(json.dumps(base_config, indent=2, default=str), encoding="utf-8")
+    write_training_summary(args, {
+        "objective": args.objective,
+        "examples": len(examples),
+        "skipped_over_max_length": skipped,
+        "reference_dropped": reference_dropped,
+        "oom_pairs": oom_pairs,
+        "discarded_pairs": discarded_pairs,
+        "steps": step,
+        "train_seconds": round(time.monotonic() - t_train, 1),
+        "reference_margin": quantiles(reference_margins),
+        # Margins as seen during the last epoch, before each pair's own optimizer step.
+        "last_epoch_margin": quantiles(list(final_margins.values())),
+        "last_epoch_reward_margin": quantiles(list(final_reward_margins.values())),
+        "history": history,
+    })
     log(f"adapter written to {args.output_dir} (train {time.monotonic() - t_train:.1f}s, total {time.monotonic() - t_start:.1f}s)")
     return 0
 

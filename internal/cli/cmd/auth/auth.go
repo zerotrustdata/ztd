@@ -52,6 +52,7 @@ ztd logout`,
 
 	cmd.AddCommand(
 		enrollCmd(),
+		linkKeyCmd(),
 		approveCmd(),
 		approveRecoveryCmd(),
 		refreshCmd(),
@@ -164,6 +165,7 @@ func enrollUserCmdWithConfig(
 		noSystemTrust bool
 		rotateCLI     bool
 		headless      bool
+		linkKey       string
 	)
 	cmd := &cobra.Command{
 		Use:   "user",
@@ -199,6 +201,7 @@ The Gateway must already be running. Start it with:
 				NoSystemTrust: noSystemTrust || headless,
 				RotateCLI:     rotateCLI,
 				Headless:      headless,
+				DeviceLinkKey: strings.TrimSpace(linkKey),
 			})
 		},
 	}
@@ -209,6 +212,8 @@ The Gateway must already be running. Start it with:
 		"Rotate the CLI certificate and CLI session over mTLS; the previous session is ended and its certificates revoked.")
 	cmd.Flags().BoolVar(&headless, "headless", false,
 		"Enroll a CLI-only identity without a browser. Skips passkey registration and OS trust installation; recovery approval is delegated to an already-enrolled CLI by running ztd auth approve-recovery <token>. The resulting identity is mTLS-only and cannot authenticate to the Console SPA.")
+	cmd.Flags().StringVar(&linkKey, constants.Flag.LinkKey, "",
+		"One-time Device Link Key minted on the Gateway for remote TLS 1.3 handshake pinning and recovery without a pre-installed CA bundle.")
 	return cmd
 }
 

@@ -1172,7 +1172,8 @@ gw-public: gw
 
 # Outbound Operator in the foreground (Ctrl+C stops it). OPERATOR_ARGS carries
 # the capability and endpoint flags, for example
-#   make operator OPERATOR_ARGS='--endpoint localhost --capabilities inference --working-dir ~/.ztd-inference'
+#   make operator OPERATOR_ARGS='--endpoint localhost --link-key <key> --capabilities inference --working-dir ~/.ztd-inference'
+# where <key> comes from `./ztd operator link-key` (one-time, 2m default TTL).
 .PHONY: operator
 operator: build
 	@./ztd operator start $(ZTD_ARGS) $(OPERATOR_ARGS)

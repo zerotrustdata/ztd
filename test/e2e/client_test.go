@@ -29,10 +29,10 @@ import (
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
-// GetHealth fetches the gateway health endpoint over HTTP (no mTLS) and
-// returns the typed HealthResponse.
-func (c *E2EClient) GetHealth(ctx context.Context, httpURL string) (models.HealthResponse, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, httpURL+constants.APIPaths.Health, nil)
+// GetHealth fetches the gateway health endpoint over server-authenticated
+// HTTPS (no client certificate) and returns the typed HealthResponse.
+func (c *E2EClient) GetHealth(ctx context.Context) (models.HealthResponse, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.gatewayHTTPS+constants.APIPaths.Health, nil)
 	if err != nil {
 		return models.HealthResponse{}, fmt.Errorf("build health request: %w", err)
 	}
@@ -44,9 +44,10 @@ func (c *E2EClient) GetHealth(ctx context.Context, httpURL string) (models.Healt
 }
 
 // GetCABundle fetches the CA bundle from the gateway's well-known PKI endpoint
-// over HTTP (no mTLS). Returns the raw PEM bytes.
-func (c *E2EClient) GetCABundle(ctx context.Context, httpURL string) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, httpURL+constants.APIPaths.WellKnownPKICABundle, nil)
+// over server-authenticated HTTPS (no client certificate). Returns the raw PEM
+// bytes.
+func (c *E2EClient) GetCABundle(ctx context.Context) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.gatewayHTTPS+constants.APIPaths.WellKnownPKICABundle, nil)
 	if err != nil {
 		return nil, fmt.Errorf("build CA bundle request: %w", err)
 	}

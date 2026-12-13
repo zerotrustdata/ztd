@@ -153,7 +153,7 @@ func TestScaleBatches_SplitsCountIntoAppendingStartIndexes(t *testing.T) {
 func TestScaleScenarioEnv_SetsFleetContract(t *testing.T) {
 	cfg := validScaleConfig()
 	layout := newScaleLayout("root")
-	env := scaleScenarioEnv([]string{"A=1"}, layout, cfg, "bin", scalePorts{HTTP: 18080, HTTPS: 18443})
+	env := scaleScenarioEnv([]string{"A=1"}, layout, cfg, "bin", scalePorts{HTTPS: 18443})
 	assert.Equal(t, []string{
 		"A=1",
 		string(constants.EnvVar.E2ERuntimeRoot) + "=" + layout.Run,
@@ -163,7 +163,6 @@ func TestScaleScenarioEnv_SetsFleetContract(t *testing.T) {
 		string(constants.EnvVar.E2EFleetSoak) + "=1m0s",
 		string(constants.EnvVar.E2EFleetConcurrency) + "=16,64",
 		string(constants.EnvVar.E2EFleetRounds) + "=1",
-		string(constants.EnvVar.E2EGatewayHTTPPort) + "=18080",
 		string(constants.EnvVar.E2EGatewayHTTPSPort) + "=18443",
 	}, env)
 }

@@ -72,7 +72,6 @@ type GatewayFlags struct {
 	ProvenanceOperatorModelStorageFormat string
 
 	Posture           string
-	HTTPPort          int
 	HTTPSPort         int
 	DataDir           string
 	PKIDir            string
@@ -124,9 +123,8 @@ func addGatewayFlags(cmd *cobra.Command, f *GatewayFlags) {
 	cmd.Flags().StringVar(&f.ProvenanceOperatorModelStorageFormat, "model-storage-format", "", "Model store layout under --model-storage-root: ollama (default) or llamacpp")
 
 	cmd.Flags().StringVar(&f.Posture, "posture", string(constants.DefaultPosture), postureFlagHelp())
-	cmd.Flags().IntVar(&f.HTTPPort, "http-port", 0, "Plain HTTP port for bootstrap, PKI discovery and enrollment (default: from constants.Ports.OperatorHttp)")
-	cmd.Flags().IntVar(&f.HTTPSPort, "https-port", 0, "HTTPS port for mTLS API (default: from constants.Ports.OperatorHttps)")
-	cmd.Flags().StringVar(&f.ListenHost, "listen-host", constants.LocalhostIP, "Bind host for the HTTP and HTTPS listeners (use 0.0.0.0 to listen on all interfaces, e.g. for container or LAN access)")
+	cmd.Flags().IntVar(&f.HTTPSPort, "https-port", 0, "HTTPS port for mTLS API, Console, and TLS-pinned enrollment (default: from constants.Ports.OperatorHttps)")
+	cmd.Flags().StringVar(&f.ListenHost, "listen-host", constants.LocalhostIP, "Bind host for the HTTPS listener (use 0.0.0.0 to listen on all interfaces, e.g. for container or LAN access)")
 	cmd.Flags().StringVar(&f.DataDir, "data-dir", "", fmt.Sprintf("Data directory for SQLite database (default: %s in working directory)", constants.DefaultDataDir))
 	cmd.Flags().StringVar(&f.PKIDir, "pki-dir", "", fmt.Sprintf("Directory for TLS certificates (default: %s)", constants.DefaultPKIDir))
 	cmd.Flags().StringVar(&f.SecretsDir, "secrets-dir", "", fmt.Sprintf("Directory for platform secrets (default: %s)", constants.DefaultSecretsDir))
@@ -219,7 +217,6 @@ func gatewayFlagsToServeConfig(f GatewayFlags) serve.GatewayConfig {
 		ProvenanceOperatorModelStorageRoot:   f.ProvenanceOperatorModelStorageRoot,
 		ProvenanceOperatorModelStorageFormat: f.ProvenanceOperatorModelStorageFormat,
 		Posture:                              constants.Posture(f.Posture),
-		HTTPPort:                             f.HTTPPort,
 		HTTPSPort:                            f.HTTPSPort,
 		ListenHost:                           f.ListenHost,
 		DataDir:                              f.DataDir,

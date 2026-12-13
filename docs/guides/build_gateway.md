@@ -12,6 +12,7 @@ owners:
   - internal/cli/cmd/gw
 related:
   - docs/guides/unified_stack.md
+  - docs/guides/local_models.md
   - docs/guides/connect_apps_to_gateway.md
   - docs/guides/build_operator.md
   - docs/architecture/protocol.md
@@ -28,7 +29,7 @@ do_not_use_for:
 - [Overview](#overview)
 - [Reference Implementation](#reference-implementation) — Prerequisites, build from source, build targets, cross-compilation, running the Gateway
 - [Protocol Library Dependencies](#protocol-library-dependencies) — Go module setup
-- [Custom Gateway Implementation](#custom-gateway-implementation) — Required capabilities, protocol invariants, two-port architecture
+- [Custom Gateway Implementation](#custom-gateway-implementation) — Required capabilities, protocol invariants, single-port architecture
 - [Testing](#testing) — Test suite tiers and test commands
 - [Manage](#manage) — Gateway lifecycle commands (stop, restart, settings, reset, clean, setup, security validation)
 - [Monitor](#monitor) — Status, logs, data queries, and Cloudflare Tunnel
@@ -48,7 +49,7 @@ The reference implementation is the static `ztd` binary running in Gateway mode.
 
 ### Prerequisites
 
-- **Go 1.27.4+** — Required for building the reference Gateway. The root `go.mod` is authoritative; the Makefile sets `GOTOOLCHAIN=auto` so the toolchain is selected from it.
+- **Go 1.27.5+** — Required for building the reference Gateway. The root `go.mod` is authoritative; the Makefile sets `GOTOOLCHAIN=auto` so the toolchain is selected from it.
 - **Make** — Required to run the root build targets.
 - **Node.js `^22.22.2 || ^24.15.0 || >=26.0.0` and npm** — Required to build Console and Evaluation Explorer embeds (see the `engines` field in `console/package.json`), which `make build` compiles automatically.
 
@@ -108,7 +109,7 @@ Use `--follow` to run in the foreground:
 ./ztd gw start --follow
 ```
 
-On first start, the Gateway creates the `.ztd/` runtime tree and PKI hierarchy. The Gateway defaults to plain HTTP on port 8080 and HTTPS on port 8443; use `--http-port` and `--https-port` flags to override defaults. When a requested HTTP port is busy during a background start, the CLI probes offsets from 0 to 99 (skipping Gateway-reserved loopback ports `8081`, `8082`, and `5173`) to find the first free HTTP port, shifts the HTTPS port by that same offset, and checks that the shifted HTTPS port is free; if no HTTP port is free within 100 attempts or the shifted HTTPS port is busy, startup fails before launching the Gateway. Both listeners bind `127.0.0.1` unless `--listen-host` names another address; pass `--listen-host 0.0.0.0` when Operators or workstations on other hosts must reach the Gateway. Confirm endpoints, then enroll the first owner:
+On first start, the Gateway creates the `.ztd/` runtime tree and PKI hierarchy. The Gateway serves a single HTTPS listener on port 8443; use `--https-port` to override the default. There is no plain-HTTP listener. When the requested HTTPS port is busy during a background start, the CLI probes offsets from 0 to 99 (skipping Gateway-reserved loopback ports `8081`, `8082`, and `5173`) to find the first free port and prints it; if no port is free within 100 attempts, startup fails before launching the Gateway. The listener binds `127.0.0.1` unless `--listen-host` names another address; pass `--listen-host 0.0.0.0` when Operators or workstations on other hosts must reach the Gateway. Confirm endpoints, then enroll the first owner:
 
 ```bash
 ./ztd gw status
@@ -127,7 +128,7 @@ Choose a stricter posture only after configuring required proofs. `consensus` en
 
 Under `consensus` and `notary`, L2 consensus is required. If the Gateway starts without a bound consensus, it logs a warning and continues; L2-gated transactions are rejected until a consensus is bound.
 
-The Gateway-hosted Tribunal panel is one provider. `./ztd consensus enroll tribunal --model <tag>` resolves the registry model tag through the frozen model registry, local or hosted, pins it by digest, and enrolls the five `tribunal-*` member applications. For a hosted model, the binding also records its provider class (`gemini`, `anthropic`, or `openai`), and the Inference Operator that serves the votes must serve that class: its API key (`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, or `OPENAI_API_KEY`) must be set in its environment or `.env` when it starts, and the enrollment approval must bind that class to the Operator. `--model` is required. Each member gets a sealed signing key unless its key already exists locally, so a re-run resumes. `--quorum` accepts 3 to 5 and defaults to 3. Then run `./ztd consensus status` to confirm the binding:
+The Gateway-hosted Tribunal panel is one provider. `./ztd consensus enroll tribunal --model <tag>` resolves the registry model tag through the frozen model registry, local or hosted, pins it by digest, and enrolls the five `tribunal-*` member applications. A local model is the recommended Tribunal model: its votes carry weight provenance and never leave the deployment ([Local Models Guide](local_models.md#use-a-local-model-for-l2-consensus)). For a hosted model, which sends every deliberation to the vendor and carries only vendor-reported identity, the binding also records its provider class, and the Inference Operator that serves the votes must serve that class: its API key (see [Operator Architecture](../architecture/operator.md) `INV-OP-CAP-05`) must be set in its environment or `.env` when it starts, and the enrollment approval must bind that class to the Operator. `--model` is required. Each member gets a sealed signing key unless its key already exists locally, so a re-run resumes. `--quorum` accepts 3 to 5 and defaults to 3. Then run `./ztd consensus status` to confirm the binding:
 
 ```bash
 ./ztd consensus enroll tribunal --model <tag>
@@ -152,7 +153,7 @@ System One decision voting is an opt-in feature for evaluation. It requires `--v
 
 Posture, capabilities, provider endpoints, llama.cpp tuning, ports, listen host, and the other startup settings are fixed while the Gateway runs. Running `./ztd gw start` against a Gateway that is already running compares the startup flags you pass explicitly with the running Gateway's launch profile. If they differ, it reports that the startup configuration differs and returns an error without changing the running Gateway. Run `./ztd gw stop` first to apply different settings.
 
-To enable embedded inference on the Gateway (`--capabilities` defaults to `data`), include `inference` and select one local provider (`--inference-ollama-endpoint` / `ZTD_OLLAMA_ENDPOINT` defaulting to `http://127.0.0.1:11434`, `--inference-llamacpp-endpoint` with `--inference-llamacpp-model-root`, or `--inference-llamacpp-managed` with `--inference-llamacpp-model-root`); hosted provider classes (`gemini`, `anthropic`, `openai`) join when their API keys are present in `.env` or the Gateway environment. See [Unified Stack Guide](unified_stack.md#start-the-gateway-and-operators) for Ollama and llama.cpp startup workflows and [Gateway Architecture](../architecture/gateway.md#configuration-startup-and-launch-profiles) for launch profile comparison rules.
+To enable embedded inference on the Gateway (`--capabilities` defaults to `data`), include `inference` and select one local provider (`--inference-ollama-endpoint` / `ZTD_OLLAMA_ENDPOINT` defaulting to `http://127.0.0.1:11434`, `--inference-llamacpp-endpoint` with `--inference-llamacpp-model-root`, or `--inference-llamacpp-managed` with `--inference-llamacpp-model-root`); hosted provider classes (`INV-OP-CAP-05`) join when their API keys are present in `.env` or the Gateway environment. Hosted classes are outside the trust boundary and carry no weight provenance; leave every hosted key unset for a local-only Gateway ([Local Models Guide](local_models.md)). See [Unified Stack Guide](unified_stack.md#start-the-gateway-and-operators) for Ollama and llama.cpp startup workflows and [Gateway Architecture](../architecture/gateway.md#configuration-startup-and-launch-profiles) for launch profile comparison rules.
 
 Use `./ztd gw start --help` for current startup flags and defaults. Global `-e, --endpoint` and `-p, --port` flags select remote discovery and HTTPS endpoints for client enrollment; they do not configure Gateway listening ports.
 
@@ -196,14 +197,13 @@ The fail-closed rules are defined in the [ztd Protocol specification](../../prot
 6. **Execution boundary**: Only L5 dispatches admitted mutations with signed receipts.
 7. **Fail-closed behavior**: Any malformed envelope, unknown session, stale state, or failed proof halts execution with a typed rejection.
 
-### Two-Port Architecture
+### Single-Port Architecture
 
 | Port | Transport | Client Cert | Purpose |
 | :--- | :--- | :--- | :--- |
-| **HTTP 8080** | Plain HTTP | None | Plain-HTTP bootstrap router for CA discovery, bootstrap, and routes that do not require mTLS; other paths redirect to HTTPS |
-| **HTTPS 8443** | TLS | Required only on routes that need mTLS | Console and WebAuthn, public TLS routes, authenticated API and PKI management, pub/sub, MCP/A2A, governance, audit |
+| **HTTPS 8443** | TLS | Verified when presented; required only on routes that need mTLS | Health and CA discovery, binary downloads, Device Link Key enrollment and CLI recovery, Console and WebAuthn, authenticated API and PKI management, pub/sub, MCP/A2A, governance, audit |
 
-The Gateway rejects a launch profile whose HTTP and HTTPS ports are equal.
+Unenrolled Operators, remote CLIs, and application workloads trust the listener through a one-time Device Link Key that pins the Gateway Root CA during the TLS 1.3 handshake; same-host clients use the runtime CA bundle at `.ztd/pki/trust/ztdg-ca-bundle.pem`.
 
 ---
 

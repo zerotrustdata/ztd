@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -25,7 +26,9 @@ import (
 	"time"
 
 	"github.com/zerotrustdata/ztd/internal/cli/api"
+	"github.com/zerotrustdata/ztd/internal/cli/auth"
 	authcmd "github.com/zerotrustdata/ztd/internal/cli/cmd/auth"
+	"github.com/zerotrustdata/ztd/internal/cli/cmd/shared"
 	"github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/httpclient"
@@ -157,8 +160,19 @@ func IsGatewayHealthy() bool {
 	if GatewayHealthCheck != nil {
 		return GatewayHealthCheck()
 	}
-	healthURL := fmt.Sprintf("http://127.0.0.1:%d/api/v1/health", constants.Ports.OperatorHttp)
-	client := newMirrorHTTPClient(2 * time.Second)
+	cfg, err := shared.LoadConfig("")
+	if err != nil {
+		return false
+	}
+	fileSvc, err := shared.NewFileSvc("", slog.New(slog.DiscardHandler))
+	if err != nil {
+		return false
+	}
+	client, err := auth.BuildTrustedClient(fileSvc, cfg, 2*time.Second)
+	if err != nil {
+		return false
+	}
+	healthURL := fmt.Sprintf("https://127.0.0.1:%d%s", config.LocalGatewayPort(), constants.APIPaths.Health)
 	resp, err := client.Get(healthURL) //nolint:noctx
 	if err != nil {
 		return false
@@ -193,7 +207,7 @@ func ResolvePublicMirrorOrigin(cfg *config.Config, mirrorOriginOverride string) 
 		return PublicMirrorOrigin, nil
 	}
 	if cfg != nil {
-		if rawURL := cfg.OperatorHTTPURL(); rawURL != "" {
+		if rawURL := cfg.OperatorPublicURL(); rawURL != "" {
 			if parsed, err := url.Parse(rawURL); err == nil && parsed.Hostname() != "" {
 				host := parsed.Hostname()
 				if !isLoopbackHost(host) {

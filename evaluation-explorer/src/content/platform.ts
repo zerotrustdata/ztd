@@ -8,13 +8,6 @@ export const ZTD_REPO_URL = 'https://github.com/zerotrustdata/ztd';
 
 export const SPONSOR_URL = 'https://buy.stripe.com/5kQ14p0iA7NZ7fK1wg7EQ07';
 
-export const RUNPOD_AFFILIATE_URL = 'https://runpod.io?ref=ahsyg0np';
-
-export const RUNPOD_AFFILIATE_PERK = '$5–500 GPU credit';
-
-export const RUNPOD_AFFILIATE_DETAIL =
-  'RunPod affiliate link: sign up and add $10 for the first time to get a one-time $5–500 credit';
-
 export const AMAZON_GPU_AFFILIATE_URL = 'https://link.amazon/B01aypzUc';
 
 export const AMAZON_GPU_AFFILIATE_LABEL = 'NVIDIA GeForce RTX 4070 Ti SUPER (16 GB)';

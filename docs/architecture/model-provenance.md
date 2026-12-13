@@ -25,7 +25,7 @@ do_not_use_for:
 
 Campaign verification compares each scored inference record's model variant digest against the attestation window stored for its `provider_attempt_id`. Local inference dispatch sends governed BEGIN and FINALIZE commands to a **Provenance Operator** at the model storage host when a request carries both a served model tag and a model digest. That Operator resolves the served tag in its local model store, hashes weights locally, and returns a typed attestation window bound to the inference `provider_attempt_id`. The store is an Ollama model directory (manifest and content-addressed blobs) or a llama.cpp `--models-dir` (GGUF files), selected by `--model-storage-format`.
 
-A hosted provider attempt (`gemini`, `anthropic`, `openai`) sends no BEGIN or FINALIZE. Its weights are not on any host the platform reaches. The Gateway instead records a hosted window built from the Inference Operator's signed egress attestation, carrying a provider-reported identity digest in place of weight hashes (see [Hosted Provider Provenance](#hosted-provider-provenance)).
+A hosted provider attempt (any class in `constants.HostedInferenceProviders`, listed in [Operator Architecture](operator.md) `INV-OP-CAP-05`) sends no BEGIN or FINALIZE. Its weights are not on any host the platform reaches, so weight provenance is impossible for a hosted model. The Gateway instead records a hosted window built from the Inference Operator's signed egress attestation, carrying a provider-reported identity digest in place of weight hashes (see [Hosted Provider Provenance](#hosted-provider-provenance)). Only the local providers (`ollama`, `llamacpp`) produce weight-level provenance; the [Local Models Guide](../guides/local_models.md) sets one up.
 
 This represents evaluation witness evidence, not an authorization gate. The Provenance Operator does not run inference, inspect prompts, sample provider hardware, or authorize execution. The Inference Operator remains the sole execution path to the configured model provider endpoint (Ollama, llama.cpp, or a hosted provider class).
 
@@ -116,7 +116,7 @@ Campaign Gateway
                                   • AttestationWindow output
 ```
 
-- **Inference Operator**: The execution path that invokes the configured provider (Ollama or llama.cpp), or a hosted provider class (`gemini`, `anthropic`, `openai`). Capabilities are listed in [Operator Architecture](operator.md).
+- **Inference Operator**: The execution path that invokes the configured local provider (Ollama or llama.cpp), or a hosted provider class (`INV-OP-CAP-05`). Capabilities are listed in [Operator Architecture](operator.md).
 - **Provenance Operator**: An independent witness that reads the model storage directory configured with `--model-storage-root`. Under the default `--model-storage-format ollama` that is an Ollama model directory (for example `~/.ollama/models`). Under `--model-storage-format llamacpp` it is a llama-server `--models-dir`. It attests that the served model tag maps to the weights named by the expected digest.
 - **Observer Operator**: Runs with the `observer` capability. Provenance Operator selection does not consider it.
 
@@ -169,10 +169,12 @@ The Gateway persists attestation windows as canonical protojson files under `.zt
 
 ## Hosted Provider Provenance
 
-A hosted attempt has no model storage root, so no Provenance Operator reads its weights. Its evidence is the provider's reported identity, bound to the signed result. Hosted classes are `gemini`, `anthropic`, and `openai` (`operator.md`, `INV-OP-CAP-05`).
+A hosted attempt has no model storage root, so no Provenance Operator reads its weights. Its evidence is the provider's reported identity, bound to the signed result. The hosted classes are `gemini`, `anthropic`, `openai`, `baseten`, `nebius`, `openrouter`, `mistral`, and `meta` (`constants.HostedInferenceProviders`; [Operator Architecture](operator.md), `INV-OP-CAP-05`).
+
+The hosted window is a claim made by the vendor, not a measurement. No ztd component can read, hash, or pin the weights a hosted vendor runs, and the vendor can change, quantize, or reroute the model behind an unchanged identity. A matching hosted window proves that the governed exchange happened and that the vendor reported the expected identity. It never proves which weights produced the output. Treat hosted models as outside the trust boundary, and use a local provider wherever model provenance matters.
 
 ```text
-1. Inference Operator (hosted client) re-reads model metadata (Gemini: GET /v1beta/models/{model} -> version; Anthropic: GET /v1/models/{model} -> created_at; OpenAI: GET /v1/models/{model} -> created) -> provider_model_version
+1. Inference Operator (hosted client) re-reads model metadata (for example Gemini: GET /v1beta/models/{model} -> version; Anthropic: GET /v1/models/{model} -> created_at; OpenAI and Meta: GET /v1/models/{model} -> created; Chat Completions classes: the class's model listing) -> provider_model_version
 2. Inference Operator computes model_identity_digest; pinned digest mismatch -> ErrInferenceModelDigestMismatch
 3. Inference Operator signs InferenceHostedEgressAttestation in InferenceResult (covered by result_digest)
 4. Gateway dispatch and dispatch service run models.ValidateHostedEgress

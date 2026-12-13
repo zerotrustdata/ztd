@@ -12,7 +12,6 @@ package e2e
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"os"
 	"testing"
 )
@@ -29,7 +28,7 @@ var e2eCfg *e2eConfig
 var e2eClient *E2EClient
 
 // TestMain loads configuration from the local .ztd/ runtime tree, performs a
-// bounded HTTP health check against the running gateway, and fails immediately
+// bounded HTTPS health check against the running gateway, and fails immediately
 // if the platform is not reachable. It does not start, stop, restart, or
 // inspect any processes. The user starts the production platform (./ztd gw start
 // and ./ztd operator start) before running ./ztd test e2e.
@@ -46,14 +45,6 @@ func TestMain(m *testing.M) {
 	}
 	e2eCfg = cfg
 
-	ctx, cancel := context.WithTimeout(context.Background(), healthCheckTimeout)
-	if err := preflightHealthCheck(ctx, cfg); err != nil {
-		cancel()
-		fmt.Fprintf(os.Stderr, "FATAL: E2E preflight failed — platform not reachable: %v\n", err)
-		os.Exit(1)
-	}
-	cancel()
-
 	client, err := newE2EClient(cfg)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "FATAL: E2E client construction failed: %v\n", err)
@@ -61,27 +52,13 @@ func TestMain(m *testing.M) {
 	}
 	e2eClient = client
 
+	ctx, cancel := context.WithTimeout(context.Background(), healthCheckTimeout)
+	if _, err := client.GetHealth(ctx); err != nil {
+		cancel()
+		fmt.Fprintf(os.Stderr, "FATAL: E2E preflight failed — gateway not reachable at %s: %v\n", cfg.gatewayHTTPSURL, err)
+		os.Exit(1)
+	}
+	cancel()
+
 	os.Exit(m.Run())
-}
-
-// preflightHealthCheck performs a bounded HTTP GET check against the gateway.
-// Individual tests check the additional services required by their topology. It
-// returns an error if the gateway is unreachable or does not return 200.
-func preflightHealthCheck(ctx context.Context, cfg *e2eConfig) error {
-	client := &http.Client{Timeout: healthCheckTimeout}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, cfg.gatewayHTTPURL+"/api/v1/health", nil)
-	if err != nil {
-		return fmt.Errorf("build gateway health request: %w", err)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return fmt.Errorf("gateway not reachable at %s: %w", cfg.gatewayHTTPURL, err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("gateway health endpoint returned status %d, expected 200", resp.StatusCode)
-	}
-
-	return nil
 }

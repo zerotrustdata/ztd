@@ -30,7 +30,7 @@ func TestPlatform_FullBootstrap(t *testing.T) {
 	defer cancel()
 
 	t.Run("GatewayHealth", func(t *testing.T) {
-		health, err := e2eClient.GetHealth(ctx, e2eCfg.gatewayHTTPURL)
+		health, err := e2eClient.GetHealth(ctx)
 		require.NoError(t, err, "gateway health check must succeed")
 		assert.Equal(t, constants.GatewayModeStatusOK, health.Status, "gateway must report status ok")
 	})

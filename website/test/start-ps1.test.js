@@ -66,7 +66,7 @@ esac
 `;
 
 // Stub release host. Function definitions shadow the cmdlets of the same name for every script in the session,
-// including ztd.ps1 run by start.ps1. Copy-Item marks the installed binary executable, as Windows needs no mode bit.
+// including ztd.ps1 run by start.ps1. Copy-Item marks the downloaded binary executable, as Windows needs no mode bit.
 const PRELUDE = `
 $ErrorActionPreference = 'Stop'
 function global:Get-ZtdTestKind($Uri) {
@@ -158,7 +158,7 @@ function assertSessionIntact(fixture, result) {
   assert.match(result.stdout, new RegExp(`SESSION-ALIVE ${fixture.cwd.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\n`));
 }
 
-test('start.ps1 via irm | iex installs, starts the Gateway, signs in, and runs a governed action', { skip }, (t) => {
+test('start.ps1 via irm | iex downloads, starts the Gateway, signs in, and runs a governed action', { skip }, (t) => {
   const fixture = setup(t);
   const result = run(fixture);
 
@@ -168,8 +168,8 @@ test('start.ps1 via irm | iex installs, starts the Gateway, signs in, and runs a
   assert.equal(readFileSync(join(dir, 'ztd.exe'), 'utf8'), FAKE_ZTD);
   assert.deepEqual(requests(fixture), INSTALL_REQUESTS);
   assert.deepEqual(ztdCalls(fixture), FRESH_CALLS);
-  assert.match(result.stdout, /installed ztd\.exe - SHA-256 verified/);
-  assert.doesNotMatch(result.stdout, /Installing ztd 2\.3\.2|Installed \.\\ztd\.exe/, "ztd.ps1's own progress lines are replaced");
+  assert.match(result.stdout, /downloaded ztd\.exe - SHA-256 verified/);
+  assert.doesNotMatch(result.stdout, /Downloading ztd 2\.3\.2|Downloaded \.\\ztd\.exe/, "ztd.ps1's own progress lines are replaced");
   assert.match(result.stdout, /ztd version v9\.9\.9/);
   assert.match(result.stdout, /Gateway online/);
   assert.match(result.stdout, /hello from ztd/);
@@ -195,7 +195,7 @@ test('rerunning start.ps1 reuses the binary, the running Gateway, and the CLI id
   assert.match(result.stdout, /CLI already signed in - reusing the identity/);
 });
 
-test("ZTD_OVERWRITE=1 replaces an existing ztd.exe through the verified installer", { skip }, (t) => {
+test("ZTD_OVERWRITE=1 replaces an existing ztd.exe through the verified download script", { skip }, (t) => {
   const fixture = setup(t);
   const dir = join(fixture.home, 'ztd');
   mkdirSync(dir);
@@ -235,22 +235,22 @@ test('an unsupported architecture fails before any download', { skip }, (t) => {
   assert.deepEqual(requests(fixture), [START]);
 });
 
-test('a checksum mismatch installs nothing and runs nothing', { skip }, (t) => {
+test('a checksum mismatch writes nothing and runs nothing', { skip }, (t) => {
   const fixture = setup(t, { checksum: `${'0'.repeat(64)}  ztd-windows-amd64.exe\n` });
   const result = run(fixture);
 
   assertSessionIntact(fixture, result);
-  assert.match(result.stdout, /FAILED: ztd start: installing the ztd binary failed; nothing else was changed: Checksum verification failed/);
+  assert.match(result.stdout, /FAILED: ztd start: downloading the ztd binary failed; nothing else was changed: Checksum verification failed/);
   assert.equal(existsSync(join(fixture.home, 'ztd', 'ztd.exe')), false);
   assert.deepEqual(ztdCalls(fixture), []);
 });
 
-test('a failed installer download is reported and runs nothing', { skip }, (t) => {
+test('a failed ztd.ps1 download is reported and runs nothing', { skip }, (t) => {
   const fixture = setup(t, { fail: 'installer' });
   const result = run(fixture);
 
   assertSessionIntact(fixture, result);
-  assert.match(result.stdout, /FAILED: ztd start: installing the ztd binary failed/);
+  assert.match(result.stdout, /FAILED: ztd start: downloading the ztd binary failed/);
   assert.deepEqual(ztdCalls(fixture), []);
 });
 
@@ -292,7 +292,7 @@ test('a truncated start.ps1 download has no side effects', { skip }, (t) => {
     assertSessionIntact(fixture, result);
     assert.match(result.stdout, /FAILED: /, `prefix of ${cut} bytes did not fail to parse`);
     assert.deepEqual(requests(fixture), [START], `prefix of ${cut} bytes made a request`);
-    assert.equal(existsSync(join(fixture.home, 'ztd')), false, `prefix of ${cut} bytes created the install directory`);
+    assert.equal(existsSync(join(fixture.home, 'ztd')), false, `prefix of ${cut} bytes created the ztd directory`);
     assert.deepEqual(ztdCalls(fixture), []);
   }
 });

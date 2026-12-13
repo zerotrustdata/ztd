@@ -168,6 +168,7 @@ func (t PlatformEnrollmentTransition) Validate() error {
 // that launched the worker.
 type PlatformEnrollmentCreateRequest struct {
 	TokenHash         string                      `json:"token_hash" binding:"required"` // SHA-256 hex of the requester-generated token.
+	DeviceLinkKey     string                      `json:"device_link_key,omitempty"`     // Optional JIT one-time device link key for unenrolled remote workloads.
 	ComponentKind     PlatformComponentKind       `json:"component_kind"`
 	AppName           string                      `json:"app_name,omitempty"`
 	InstanceID        string                      `json:"instance_id"`

@@ -31,8 +31,7 @@ type LoadOptions struct {
 
 	// OperatorEndpoint is required
 	OperatorEndpoint string
-	HTTPPort         int // HTTP port to dial on Operator for bootstrap and trust bundle fetch (default: from paths.json)
-	HTTPSPort        int // HTTPS port to dial on Operator for auth proxy (default: from paths.json)
+	HTTPSPort        int // HTTPS port to dial on Gateway (default: constants.Ports.OperatorHttps)
 	TrustBundlePath  string
 
 	// Cloud Operator mode
@@ -96,9 +95,8 @@ type GatewayConfig struct {
 	Enabled bool
 	// Governance enforcement posture, immutable for the Gateway's lifetime
 	Posture           constants.Posture
-	HTTPPort          int             // Plain HTTP port for bootstrap, PKI discovery and enrollment (default: constants.Ports.OperatorHttp)
-	HTTPSPort         int             // HTTPS port for mTLS API (default: constants.Ports.OperatorHttps)
-	ListenHost        string          // Bind host for HTTP and HTTPS (default: constants.LocalhostIP; 0.0.0.0 must be requested explicitly)
+	HTTPSPort         int             // HTTPS port for TLS 1.3 and mTLS API (default: constants.Ports.OperatorHttps)
+	ListenHost        string          // Bind host for HTTPS (default: constants.LocalhostIP; 0.0.0.0 must be requested explicitly)
 	DataDir           string          // Root directory for SQLite database (default: .ztd/data in working directory)
 	PKIDir            string          // Directory for TLS certificates (default: .ztd/pki)
 	SecretsDir        string          // Directory for platform secrets (default: .ztd/secrets)
@@ -298,9 +296,8 @@ type Config struct {
 	TLSServerName string
 
 	// Operator connection ports (operator dials these on the remote host)
-	PubSubURL       string // WebSocket base URL for Operator pub/sub (e.g., wss://192.168.1.10:443) - no path; client appends /ws/pubsub
-	HTTPPort        int    // HTTP port for bootstrap and trust bundle fetch (default: from paths.json)
-	HTTPSPort       int    // HTTPS port for auth/bootstrap requests via Operator proxy (default: from paths.json)
+	PubSubURL       string // WebSocket base URL for Operator pub/sub (e.g., wss://192.168.1.10:8443) - no path; client appends /api/v1/pubsub/stream
+	HTTPSPort       int    // HTTPS port for Gateway bootstrap and mTLS traffic (default: constants.Ports.OperatorHttps)
 	TrustBundlePath string
 
 	// Logging
@@ -386,7 +383,6 @@ type GatewayOptions struct {
 	OperatorCapabilities constants.OperatorCapabilities
 
 	Posture           constants.Posture
-	HTTPPort          int
 	HTTPSPort         int
 	ListenHost        string
 	DataDir           string
@@ -427,60 +423,40 @@ type GatewayOptions struct {
 	AllowTestPortZero bool
 }
 
-// ResolveGatewayPorts finds two available ports incrementally, starting from the
-// requested ports. This allows multiple operators to run on the same host.
-func ResolveGatewayPorts(httpPort, httpsPort int) (int, int) {
-	if httpPort <= 0 {
-		httpPort = constants.Ports.OperatorHttp
-	}
+// ResolveGatewayPort finds an available HTTPS port incrementally, starting from
+// the requested port and skipping reserved loopback auxiliary ports.
+func ResolveGatewayPort(httpsPort int) int {
 	if httpsPort <= 0 {
 		httpsPort = constants.Ports.OperatorHttps
 	}
 
 	// Try up to 100 offsets
 	for offset := 0; offset < 100; offset++ {
-		h := httpPort + offset
 		s := httpsPort + offset
-		if _, r := constants.GatewayReservedLoopbackPorts[h]; r {
-			continue
-		}
 		if _, r := constants.GatewayReservedLoopbackPorts[s]; r {
 			continue
 		}
-
-		if netutil.CheckTCPPortAvailable(h) == nil && netutil.CheckTCPPortAvailable(s) == nil {
-			return h, s
+		if netutil.CheckTCPPortAvailable(s) == nil {
+			return s
 		}
 	}
 
-	// Fallback to original if we can't find a free block (let it fail during bind)
-	return httpPort, httpsPort
+	// Fallback to original if we can't find a free port (let it fail during bind)
+	return httpsPort
 }
 
-// validateGatewayPorts validates the gateway port configuration. It rejects an
-// explicit zero port in production unless both ports are zero, which selects the
-// defaults. It never probes the host: the Gateway start path resolves free ports
-// with ResolveGatewayPorts after loading.
-func validateGatewayPorts(httpPort, httpsPort int, allowTestPortZero bool) (int, int, error) {
-	if !allowTestPortZero {
-		switch {
-		case httpPort == 0 && httpsPort == 0:
-			httpPort, httpsPort = constants.Ports.OperatorHttp, constants.Ports.OperatorHttps
-		case httpPort == 0:
-			return 0, 0, constants.ErrConfigHTTPPortZero
-		case httpsPort == 0:
-			return 0, 0, constants.ErrConfigHTTPSPortZero
-		}
+// validateGatewayPort validates the gateway HTTPS port configuration. A zero
+// port selects constants.Ports.OperatorHttps in production (or remains 0 when
+// allowTestPortZero is true for dynamic test listeners); negative values fail
+// closed with ErrConfigHTTPSPortZero.
+func validateGatewayPort(httpsPort int, allowTestPortZero bool) (int, error) {
+	if httpsPort < 0 {
+		return 0, constants.ErrConfigHTTPSPortZero
 	}
-
-	// Validate that all ports are unique to prevent conflicts.
-	// Zero-valued ports are ignored so test/default configurations can leave
-	// optional ports unset without tripping false conflicts.
-	if httpPort > 0 && httpsPort > 0 && httpPort == httpsPort {
-		return 0, 0, constants.ErrConfigPortsMustDiffer
+	if !allowTestPortZero && httpsPort == 0 {
+		httpsPort = constants.Ports.OperatorHttps
 	}
-
-	return httpPort, httpsPort, nil
+	return httpsPort, nil
 }
 
 // ValidateOperatorLeafCertTTL fails closed unless ttl is positive and no longer
@@ -507,7 +483,7 @@ func LoadGateway(opts GatewayOptions) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	inference, err := newInferenceConfig(capabilities.Has(constants.OperatorCapabilityInference), LoadOptions{InferenceOllamaEndpoint: opts.InferenceOllamaEndpoint, InferenceLlamaCppEndpoint: opts.InferenceLlamaCppEndpoint, InferenceLlamaCppModelRoot: opts.InferenceLlamaCppModelRoot, InferenceLlamaCppManaged: opts.InferenceLlamaCppManaged, InferenceLlamaCppServerBin: opts.InferenceLlamaCppServerBin, InferenceLlamaCppPort: opts.InferenceLlamaCppPort, InferenceLlamaCppTuning: opts.InferenceLlamaCppTuning, InferenceKeepAlive: opts.InferenceKeepAlive, InferenceAllowHostedDecision: opts.InferenceAllowHostedDecision, InferenceDecisionModels: opts.InferenceDecisionModels, InferenceDecisionOnly: opts.InferenceDecisionOnly, HTTPPort: opts.HTTPPort, HTTPSPort: opts.HTTPSPort})
+	inference, err := newInferenceConfig(capabilities.Has(constants.OperatorCapabilityInference), LoadOptions{InferenceOllamaEndpoint: opts.InferenceOllamaEndpoint, InferenceLlamaCppEndpoint: opts.InferenceLlamaCppEndpoint, InferenceLlamaCppModelRoot: opts.InferenceLlamaCppModelRoot, InferenceLlamaCppManaged: opts.InferenceLlamaCppManaged, InferenceLlamaCppServerBin: opts.InferenceLlamaCppServerBin, InferenceLlamaCppPort: opts.InferenceLlamaCppPort, InferenceLlamaCppTuning: opts.InferenceLlamaCppTuning, InferenceKeepAlive: opts.InferenceKeepAlive, InferenceAllowHostedDecision: opts.InferenceAllowHostedDecision, InferenceDecisionModels: opts.InferenceDecisionModels, InferenceDecisionOnly: opts.InferenceDecisionOnly, HTTPSPort: opts.HTTPSPort})
 	if err != nil {
 		return nil, err
 	}
@@ -548,8 +524,7 @@ func LoadGateway(opts GatewayOptions) (*Config, error) {
 		vaultDir = paths.Infra.VaultDir
 	}
 
-	httpPort, httpsPort, err := validateGatewayPorts(
-		opts.HTTPPort,
+	httpsPort, err := validateGatewayPort(
 		opts.HTTPSPort,
 		opts.AllowTestPortZero,
 	)
@@ -614,7 +589,6 @@ func LoadGateway(opts GatewayOptions) (*Config, error) {
 			Enabled: true,
 			Posture: posture,
 
-			HTTPPort:          httpPort,
 			HTTPSPort:         httpsPort,
 			ListenHost:        listenHostOrDefault(opts.ListenHost),
 			DataDir:           dataDir,
@@ -715,7 +689,6 @@ func Load(opts LoadOptions) (*Config, error) {
 		Endpoint:  opts.OperatorEndpoint,
 		PubSubURL: buildPubSubURL(opts.OperatorEndpoint, opts.HTTPSPort),
 
-		HTTPPort:        httpPortOrDefault(opts.HTTPPort),
 		HTTPSPort:       httpsPortOrDefault(opts.HTTPSPort),
 		TrustBundlePath: opts.TrustBundlePath,
 		LogLevel:        opts.LogLevel,
@@ -844,7 +817,7 @@ func newManagedLlamaCppConfig(cfg InferenceConfig, enabled bool, serverBin strin
 		return InferenceConfig{}, fmt.Errorf("config: inference keep-alive %q: %w", cfg.KeepAlive, constants.ErrInferenceLlamaCppKeepAliveInvalid)
 	}
 	port := cmp.Or(opts.InferenceLlamaCppPort, constants.InferenceLlamaCppManagedDefaultPort)
-	if err := validateManagedLlamaCppPort(port, httpPortOrDefault(opts.HTTPPort), httpsPortOrDefault(opts.HTTPSPort)); err != nil {
+	if err := validateManagedLlamaCppPort(port, httpsPortOrDefault(opts.HTTPSPort)); err != nil {
 		return InferenceConfig{}, err
 	}
 	if err := opts.InferenceLlamaCppTuning.Validate(); err != nil {
@@ -865,11 +838,11 @@ func newManagedLlamaCppConfig(cfg InferenceConfig, enabled bool, serverBin strin
 
 // validateManagedLlamaCppPort rejects a managed router port outside 1-65535 or
 // on a port the Gateway or its auxiliary listeners own.
-func validateManagedLlamaCppPort(port, httpPort, httpsPort int) error {
+func validateManagedLlamaCppPort(port, httpsPort int) error {
 	if port < 1 || port > 65535 {
 		return fmt.Errorf("config: --inference-llamacpp-port %d: %w", port, constants.ErrInferenceLlamaCppPortInvalid)
 	}
-	for _, taken := range []int{httpPort, httpsPort, constants.PublicSpectatorPrivatePort, constants.PublicSpectatorPublicPort, constants.EvalExplorerDefaultPort, constants.ProfilingSuggestedPort} {
+	for _, taken := range []int{httpsPort, constants.PublicSpectatorPrivatePort, constants.PublicSpectatorPublicPort, constants.EvalExplorerDefaultPort, constants.ProfilingSuggestedPort} {
 		if port == taken {
 			return fmt.Errorf("config: --inference-llamacpp-port %d is already in use by the Gateway: %w", port, constants.ErrInferenceLlamaCppPortInvalid)
 		}
@@ -990,14 +963,6 @@ func buildPubSubURL(endpoint string, httpsPort int) string {
 	return "wss://" + net.JoinHostPort(endpoint, strconv.Itoa(port))
 }
 
-// httpPortOrDefault returns p if non-zero, otherwise the default from paths.json.
-func httpPortOrDefault(p int) int {
-	if p > 0 {
-		return p
-	}
-	return constants.Ports.OperatorHttp
-}
-
 // listenHostOrDefault returns host if non-empty, otherwise loopback. Binding
 // all interfaces is opt-in via an explicit host (for example 0.0.0.0).
 func listenHostOrDefault(host string) string {
@@ -1013,16 +978,6 @@ func httpsPortOrDefault(p int) int {
 		return p
 	}
 	return constants.Ports.OperatorHttps
-}
-
-// ReportedHTTPPort returns the HTTP port for heartbeat reporting and logging.
-// Gateway mode uses Gateway.HTTPPort; remote operator mode uses the dial port
-// on Config.HTTPPort (defaults applied at load time).
-func (c *Config) ReportedHTTPPort() int {
-	if c.Gateway.HTTPPort > 0 {
-		return c.Gateway.HTTPPort
-	}
-	return c.HTTPPort
 }
 
 // ReportedHTTPSPort returns the HTTPS port for heartbeat reporting and logging.

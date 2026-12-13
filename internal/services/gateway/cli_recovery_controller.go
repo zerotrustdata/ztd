@@ -9,8 +9,11 @@ package gateway
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -34,6 +37,7 @@ type CLIRecoveryControllerDeps struct {
 	Cfg                *config.Config
 	Logger             *slog.Logger
 	RecoverySvc        *CLIRecoveryService
+	DeviceLinkKeySvc   *DeviceLinkKeyService
 	UserSvc            *UserService
 	PKI                *PKIAuthority
 	CLISessionSvc      *CLISessionService
@@ -63,6 +67,7 @@ type CLIRecoveryController struct {
 	cfg                *config.Config
 	logger             *slog.Logger
 	recoverySvc        *CLIRecoveryService
+	deviceLinkKeySvc   *DeviceLinkKeyService
 	userSvc            *UserService
 	pki                *PKIAuthority
 	cliSessionSvc      *CLISessionService
@@ -76,6 +81,7 @@ func newCLIRecoveryController(deps CLIRecoveryControllerDeps) *CLIRecoveryContro
 		cfg:                deps.Cfg,
 		logger:             deps.Logger,
 		recoverySvc:        deps.RecoverySvc,
+		deviceLinkKeySvc:   deps.DeviceLinkKeySvc,
 		userSvc:            deps.UserSvc,
 		pki:                deps.PKI,
 		cliSessionSvc:      deps.CLISessionSvc,
@@ -125,6 +131,18 @@ func (c *CLIRecoveryController) handleRecoveryRequest(w http.ResponseWriter, r *
 	if !hasUsers {
 		c.responder.Error(w, http.StatusForbidden, "CLI recovery only available after bootstrap")
 		return
+	}
+
+	if strings.TrimSpace(req.DeviceLinkKey) != "" {
+		if c.deviceLinkKeySvc == nil {
+			c.responder.Error(w, http.StatusServiceUnavailable, constants.ErrServiceUnavailable.Error())
+			return
+		}
+		csrSum := sha256.Sum256([]byte(strings.TrimSpace(req.CLICSRPEM)))
+		if _, consumeErr := c.deviceLinkKeySvc.ValidateAndConsume(r.Context(), req.DeviceLinkKey, "cli_recovery", hex.EncodeToString(csrSum[:])); consumeErr != nil {
+			c.writeRecoveryError(w, consumeErr)
+			return
+		}
 	}
 
 	requestID, token, expiresAt, err := c.recoverySvc.CreateRequest(r.Context(), req.CLICSRPEM, req.SystemFingerprint, req.LocalOSUser)
@@ -595,23 +613,31 @@ func (c *CLIRecoveryController) writeRecoveryError(w http.ResponseWriter, err er
 	if err == nil {
 		return
 	}
-	switch err {
-	case constants.ErrCLIRecoveryRequestNotFound:
-		c.responder.Error(w, http.StatusNotFound, err.Error())
-	case constants.ErrCLIRecoveryRequestExpired:
-		c.responder.Error(w, http.StatusGone, err.Error())
-	case constants.ErrCLIRecoveryRequestConsumed:
-		c.responder.Error(w, http.StatusConflict, err.Error())
-	case constants.ErrCLIRecoveryRequestDenied:
-		c.responder.Error(w, http.StatusForbidden, err.Error())
-	case constants.ErrCLIRecoveryNotApproved:
-		c.responder.Error(w, http.StatusForbidden, err.Error())
-	case constants.ErrCLIRecoveryProofInvalid:
+	switch {
+	case errors.Is(err, constants.ErrCLIRecoveryRequestNotFound):
+		c.responder.Error(w, http.StatusNotFound, constants.ErrCLIRecoveryRequestNotFound.Error())
+	case errors.Is(err, constants.ErrCLIRecoveryRequestExpired):
+		c.responder.Error(w, http.StatusGone, constants.ErrCLIRecoveryRequestExpired.Error())
+	case errors.Is(err, constants.ErrCLIRecoveryRequestConsumed):
+		c.responder.Error(w, http.StatusConflict, constants.ErrCLIRecoveryRequestConsumed.Error())
+	case errors.Is(err, constants.ErrCLIRecoveryRequestDenied):
+		c.responder.Error(w, http.StatusForbidden, constants.ErrCLIRecoveryRequestDenied.Error())
+	case errors.Is(err, constants.ErrCLIRecoveryNotApproved):
+		c.responder.Error(w, http.StatusForbidden, constants.ErrCLIRecoveryNotApproved.Error())
+	case errors.Is(err, constants.ErrCLIRecoveryProofInvalid):
+		c.responder.Error(w, http.StatusUnauthorized, constants.ErrCLIRecoveryProofInvalid.Error())
+	case errors.Is(err, constants.ErrCLIRecoveryCSRMismatch):
+		c.responder.Error(w, http.StatusBadRequest, constants.ErrCLIRecoveryCSRMismatch.Error())
+	case errors.Is(err, constants.ErrDeviceLinkKeyRequired),
+		errors.Is(err, constants.ErrDeviceLinkKeyInvalid),
+		errors.Is(err, constants.ErrDeviceLinkKeyCAMismatch):
 		c.responder.Error(w, http.StatusUnauthorized, err.Error())
-	case constants.ErrCLIRecoveryCSRMismatch:
-		c.responder.Error(w, http.StatusBadRequest, err.Error())
-	case constants.ErrCLIRecoveryRequestFailed:
-		c.responder.Error(w, http.StatusInternalServerError, err.Error())
+	case errors.Is(err, constants.ErrDeviceLinkKeyExpired):
+		c.responder.Error(w, http.StatusGone, constants.ErrDeviceLinkKeyExpired.Error())
+	case errors.Is(err, constants.ErrDeviceLinkKeyConsumed):
+		c.responder.Error(w, http.StatusConflict, constants.ErrDeviceLinkKeyConsumed.Error())
+	case errors.Is(err, constants.ErrCLIRecoveryRequestFailed):
+		c.responder.Error(w, http.StatusInternalServerError, constants.ErrCLIRecoveryRequestFailed.Error())
 	default:
 		c.logger.Error("CLI recovery: unhandled error", "error", err)
 		c.responder.Error(w, http.StatusInternalServerError, "internal error")

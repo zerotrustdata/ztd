@@ -19,7 +19,6 @@ import (
 	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/json"
-	"encoding/pem"
 	"math/big"
 	"net"
 	"net/http"
@@ -105,12 +104,12 @@ func newMockBootstrapGatewayTLS(t *testing.T) *mockBootstrapGateway {
 		IPAddresses:        []net.IP{net.ParseIP("127.0.0.1")},
 		SignatureAlgorithm: x509.MLDSA65,
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, srvKey.PublicKey(), srvKey)
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, mg.caCert, srvKey.PublicKey(), mg.caKey)
 	require.NoError(t, err)
 	mg.server.TLS = &tls.Config{
 		MinVersion:       tls.VersionTLS13,
 		CurvePreferences: certs.FIPSCurvePreferences(),
-		Certificates:     []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: srvKey}},
+		Certificates:     []tls.Certificate{{Certificate: [][]byte{der, mg.caCert.Raw}, PrivateKey: srvKey}},
 	}
 	mg.server.StartTLS()
 	return mg
@@ -434,7 +433,7 @@ func TestOperatorBootstrap_WSSVerifiesTheGatewayAgainstThePinnedBundle(t *testin
 			InstanceID:        "op-test-instance",
 			Hostname:          "op-test-host",
 			RuntimeConfig:     json.RawMessage(`{"platform":"linux"}`),
-			TrustBundlePEM:    pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: mg.server.Certificate().Raw}),
+			TrustBundlePEM:    []byte(mg.caPEM),
 			TLSServerName:     serverName,
 			Deployment:        deployment,
 			Logger:            testLogger(),
@@ -463,6 +462,72 @@ func TestOperatorBootstrap_WSSVerifiesTheGatewayAgainstThePinnedBundle(t *testin
 		_, err := newClient(t, mg, constants.GatewayInternalHostname).Enroll(ctx)
 		require.Error(t, err)
 		assert.Zero(t, mg.dials(), "no request may reach a Gateway the pinned bundle does not verify")
+	})
+
+	t.Run("a Device Link Key verifies TLS 1.3 without pulling down the CA bundle first", func(t *testing.T) {
+		mg := newMockBootstrapGatewayTLS(t)
+		close(mg.approve)
+		linkKey, _, err := certs.NewDeviceLinkKey([]byte(mg.caPEM))
+		require.NoError(t, err)
+
+		deployment, err := NewOperatorDeploymentRecorder(newTestFileSvc(t), "")
+		require.NoError(t, err)
+		actuatorPriv, err := pqcrypto.GenerateKey()
+		require.NoError(t, err)
+		auditorPriv, err := pqcrypto.GenerateKey()
+		require.NoError(t, err)
+
+		client, err := NewOperatorBootstrapClient(OperatorBootstrapClientConfig{
+			URL:               mg.url(),
+			InstanceID:        "op-dlk-instance",
+			Hostname:          "op-dlk-host",
+			RuntimeConfig:     json.RawMessage(`{"platform":"linux"}`),
+			DeviceLinkKey:     linkKey,
+			TLSServerName:     "example.com",
+			Deployment:        deployment,
+			Logger:            testLogger(),
+			ActuatorPublicKey: pqcrypto.EncodePublicKeyHex(actuatorPriv.PublicKey()),
+			AuditorPublicKey:  pqcrypto.EncodePublicKeyHex(auditorPriv.PublicKey()),
+		})
+		require.NoError(t, err)
+		identity, err := client.Enroll(enrollContext(t))
+		require.NoError(t, err)
+		assert.Equal(t, "op-1", identity.OperatorID)
+		assert.Equal(t, linkKey, mg.received()[0].DeviceLinkKey)
+	})
+
+	t.Run("a Device Link Key from a foreign CA refuses the TLS 1.3 handshake before any frame", func(t *testing.T) {
+		mg := newMockBootstrapGatewayTLS(t)
+		close(mg.approve)
+		foreignCAPEM, _, _ := generateTestCA(t)
+		foreignKey, _, err := certs.NewDeviceLinkKey([]byte(foreignCAPEM))
+		require.NoError(t, err)
+
+		deployment, err := NewOperatorDeploymentRecorder(newTestFileSvc(t), "")
+		require.NoError(t, err)
+		actuatorPriv, err := pqcrypto.GenerateKey()
+		require.NoError(t, err)
+		auditorPriv, err := pqcrypto.GenerateKey()
+		require.NoError(t, err)
+
+		client, err := NewOperatorBootstrapClient(OperatorBootstrapClientConfig{
+			URL:               mg.url(),
+			InstanceID:        "op-foreign-dlk",
+			Hostname:          "op-foreign-host",
+			RuntimeConfig:     json.RawMessage(`{"platform":"linux"}`),
+			DeviceLinkKey:     foreignKey,
+			TLSServerName:     "example.com",
+			Deployment:        deployment,
+			Logger:            testLogger(),
+			ActuatorPublicKey: pqcrypto.EncodePublicKeyHex(actuatorPriv.PublicKey()),
+			AuditorPublicKey:  pqcrypto.EncodePublicKeyHex(auditorPriv.PublicKey()),
+		})
+		require.NoError(t, err)
+		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+		defer cancel()
+		_, err = client.Enroll(ctx)
+		require.Error(t, err)
+		assert.Zero(t, mg.dials(), "no request frame may reach an unverified Gateway")
 	})
 }
 

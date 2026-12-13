@@ -30,8 +30,7 @@ graph TD
 
         subgraph Edge ["1 — Protocol Surfaces"]
             direction LR
-            HTTP["HTTP :8080<br/>Bootstrap · CA discovery · Health · Enrollment"]
-            HTTPS["HTTPS :8443<br/>mTLS · Web session · Dual auth"]
+            HTTPS["HTTPS :8443 (single listener)<br/>CA discovery · Health · Link-key enrollment<br/>mTLS · Web session · Dual auth"]
         end
 
         subgraph Core ["2 — Core Services"]
@@ -74,7 +73,7 @@ graph TD
             StateRoot["State Root Service<br/>Merkle root tracking"]
         end
 
-        HTTP --> PKI
+        HTTPS --> PKI
         HTTPS --> Auth
         Reg --> DocStore
 
@@ -114,8 +113,7 @@ graph TD
 The Gateway coordinates policy decisions through five structured tiers:
 
 1. **Protocol Surfaces**:
-   - Plain HTTP on port `8080` serves health, bootstrap and CA discovery, deploy scripts, and platform enrollment routes. It redirects all other requests to HTTPS with `301`.
-   - HTTPS on port `8443` serves authenticated APIs, the Console SPA, passkey challenges, WebSocket pub/sub streams, and mTLS endpoints.
+   - A single HTTPS listener on port `8443` serves health, CA discovery, device-link-key enrollment, authenticated APIs, the Console SPA, passkey challenges, WebSocket pub/sub streams, and mTLS endpoints. There is no plain-HTTP listener.
 2. **Core Security Services**:
    - `PKIAuthority`: Manages Root, Hub, Operator, and Peer CAs, signing CSRs with SPIFFE URI SANs under `ztd.local`.
    - `AuthService.Middleware`: Evaluates routes against `RouteAuthRegistry` (`RouteAuthNone`, `RouteAuthMTLS`, `RouteAuthWebSession`, `RouteAuthDual`).
