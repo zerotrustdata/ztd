@@ -13337,7 +13337,7 @@ type InferenceRequested struct {
 	Seed *int32 `protobuf:"varint,29,opt,name=seed,proto3,oneof" json:"seed,omitempty"`
 	// Exclusive with messages, tools, streaming and generation controls.
 	Decision *InferenceDecisionRequest `protobuf:"bytes,30,opt,name=decision,proto3" json:"decision,omitempty"`
-	// Hosted provider class (gemini, anthropic, openai) that serves model. Empty
+	// Hosted provider class (constants.HostedInferenceProviders) that serves model. Empty
 	// selects the Operator's local provider (Ollama or llama.cpp). A hosted
 	// class is the envelope's explicit consent to hosted egress: the Operator
 	// serves it only when its runtime config lists that class, discovered from
@@ -14894,7 +14894,7 @@ type InferenceHostedEgressAttestation struct {
 	Provenance            string `protobuf:"bytes,3,opt,name=provenance,proto3" json:"provenance,omitempty"`
 	NormalizedRequestHash string `protobuf:"bytes,4,opt,name=normalized_request_hash,json=normalizedRequestHash,proto3" json:"normalized_request_hash,omitempty"`
 	ExplicitConsent       bool   `protobuf:"varint,5,opt,name=explicit_consent,json=explicitConsent,proto3" json:"explicit_consent,omitempty"`
-	// Hosted provider class that served the attempt (gemini, anthropic, openai).
+	// Hosted provider class that served the attempt (constants.HostedInferenceProviders).
 	ProviderClass string `protobuf:"bytes,6,opt,name=provider_class,json=providerClass,proto3" json:"provider_class,omitempty"`
 	// Model the governed request named.
 	RequestedModel string `protobuf:"bytes,7,opt,name=requested_model,json=requestedModel,proto3" json:"requested_model,omitempty"`

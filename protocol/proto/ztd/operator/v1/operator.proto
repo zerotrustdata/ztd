@@ -1876,7 +1876,7 @@ message InferenceRequested {
   // Exclusive with messages, tools, streaming and generation controls.
   InferenceDecisionRequest decision = 30;
 
-  // Hosted provider class (gemini, anthropic, openai) that serves model. Empty
+  // Hosted provider class (constants.HostedInferenceProviders) that serves model. Empty
   // selects the Operator's local provider (Ollama or llama.cpp). A hosted
   // class is the envelope's explicit consent to hosted egress: the Operator
   // serves it only when its runtime config lists that class, discovered from
@@ -2259,7 +2259,7 @@ message InferenceHostedEgressAttestation {
  string provenance = 3;
  string normalized_request_hash = 4;
  bool explicit_consent = 5;
- // Hosted provider class that served the attempt (gemini, anthropic, openai).
+ // Hosted provider class that served the attempt (constants.HostedInferenceProviders).
  string provider_class = 6;
  // Model the governed request named.
  string requested_model = 7;

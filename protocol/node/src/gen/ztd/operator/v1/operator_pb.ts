@@ -6305,7 +6305,7 @@ export type InferenceRequested = Message<"ztd.operator.v1.InferenceRequested"> &
   decision?: InferenceDecisionRequest | undefined;
 
   /**
-   * Hosted provider class (gemini, anthropic, openai) that serves model. Empty
+   * Hosted provider class (constants.HostedInferenceProviders) that serves model. Empty
    * selects the Operator's local provider (Ollama or llama.cpp). A hosted
    * class is the envelope's explicit consent to hosted egress: the Operator
    * serves it only when its runtime config lists that class, discovered from
@@ -7147,7 +7147,7 @@ export type InferenceHostedEgressAttestation = Message<"ztd.operator.v1.Inferenc
   explicitConsent: boolean;
 
   /**
-   * Hosted provider class that served the attempt (gemini, anthropic, openai).
+   * Hosted provider class that served the attempt (constants.HostedInferenceProviders).
    *
    * @generated from field: string provider_class = 6;
    */

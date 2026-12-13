@@ -1814,7 +1814,7 @@ reported serving and the exact bytes it received.
 | provenance | [string](#string) |  |  |
 | normalized_request_hash | [string](#string) |  |  |
 | explicit_consent | [bool](#bool) |  |  |
-| provider_class | [string](#string) |  | Hosted provider class that served the attempt (gemini, anthropic, openai). |
+| provider_class | [string](#string) |  | Hosted provider class that served the attempt (constants.HostedInferenceProviders). |
 | requested_model | [string](#string) |  | Model the governed request named. |
 | provider_model_version | [string](#string) |  | Provider metadata version of requested_model, read immediately before the call. |
 | model_identity_digest | [string](#string) |  | Hosted model identity digest of (provider_class, provider_origin, requested_model, provider_model_version); models.ComputeHostedModelIdentityDigest. |
@@ -2001,7 +2001,7 @@ covers it.
 | retry_count | [uint32](#uint32) |  | Zero-based retry ordinal for this provider attempt. Each retry uses a distinct provider_attempt_id and is durably retained. |
 | seed | [int32](#int32) | optional | Optional deterministic generation seed forwarded to the provider when supported. Absent means use the provider default. |
 | decision | [InferenceDecisionRequest](#ztd-operator-v1-InferenceDecisionRequest) |  | Exclusive with messages, tools, streaming and generation controls. |
-| provider_class | [string](#string) |  | Hosted provider class (gemini, anthropic, openai) that serves model. Empty selects the Operator&#39;s local provider (Ollama or llama.cpp). A hosted class is the envelope&#39;s explicit consent to hosted egress: the Operator serves it only when its runtime config lists that class, discovered from the class&#39;s API key when the Operator started. |
+| provider_class | [string](#string) |  | Hosted provider class (constants.HostedInferenceProviders) that serves model. Empty selects the Operator&#39;s local provider (Ollama or llama.cpp). A hosted class is the envelope&#39;s explicit consent to hosted egress: the Operator serves it only when its runtime config lists that class, discovered from the class&#39;s API key when the Operator started. |
 
 
 

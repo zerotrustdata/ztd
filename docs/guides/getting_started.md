@@ -9,6 +9,7 @@ owners:
   - docs/guides/getting_started.md
   - Makefile
 related:
+  - docs/guides/local_models.md
   - docs/guides/unified_stack.md
   - docs/guides/connect_operator_to_gateway.md
   - docs/architecture/console.md
@@ -30,6 +31,8 @@ ztd is a zero-trust execution platform for agentic infrastructure. Its two core 
 - **ztd Operator**, the Policy Execution Point (PEP) for the runtime where that Operator process runs: an outbound-only mTLS connection to the Gateway, local audit vault, and governed tool execution.
 
 Both roles run from the static `ztd` binary, selected by the `gw` or `operator` subcommand. The Gateway serves the browser console.
+
+**Local models first.** The primary way to run ztd with models is fully local: llama.cpp (recommended) or Ollama serving open-weights models whose files you hold, with every inference, receipt, and weight digest on your hosts. Follow the [Local Models Guide](local_models.md) after the quick start below. Hosted providers (Gemini, Anthropic, OpenAI, and others) are optional, separate, and untrusted: prompts and context leave your hosts, and ztd cannot attest which weights served a reply. See [Hosted providers are a separate trust boundary](local_models.md#hosted-providers-are-a-separate-trust-boundary).
 
 ## Quick Start
 
@@ -108,7 +111,7 @@ Every step reuses existing state, so `make quickstart` is idempotent and safe to
 | Use the browser console | `./ztd login web`, then open `https://localhost:8443/console/` |
 | Inspect the evidence for what ran | `./ztd gw data audit list --operator-session-id <id>` |
 | Govern an AI agent | `./ztd mcp agent run claude` |
-| Run a first model evaluation (needs a Gateway with `inference` and a served light model) | `./ztd eval models freeze`, then `./ztd eval quickstart` ([Quick Start](../architecture/evals.md#quick-start-one-cell-evaluation)) |
+| Run local models and a first model evaluation | [Local Models Guide](local_models.md) (llama.cpp or Ollama, then `./ztd eval quickstart`) |
 | Stop the platform (state in `.ztd/` is kept) | `make down` (`./ztd gw stop` from the ztd directory) |
 
 The headless identity drives the CLI and the TUI. The browser console uses passkey authentication, which `./ztd login web` registers; it also installs the Gateway root CA in the OS trust store.
@@ -129,7 +132,7 @@ Every `./ztd` command, including the `make` targets, loads `.env` from the worki
 | :--- | :--- |
 | `ZTD_OLLAMA_ENDPOINT` | The Ollama provider is not on this host (default `http://127.0.0.1:11434`). It is the default for `--inference-ollama-endpoint` on `./ztd gw start` and `./ztd operator start` when neither `--inference-llamacpp-endpoint` nor `--inference-llamacpp-managed` selects llama.cpp. |
 | `CLOUDFLARE_API_TOKEN` | You route a tunnel hostname with `./ztd gw tunnel route-dns` ([Cloudflare Tunnel](cloudflare_tunnel.md)). |
-| `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` | You serve a hosted inference provider from an Inference Operator (the Operator reads the key when it starts), or you launch the matching agent CLI with `./ztd mcp agent run gemini`, `claude`, or `codex`. |
+| `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `BASETEN_API_KEY`, `NEBIUS_API_KEY`, `OPENROUTER_API_KEY`, `MISTRAL_API_KEY`, `MUSE_API_KEY` | Leave unset for a local-only deployment. Setting one enables that hosted inference class on every Inference Operator that starts with this `.env` (including the embedded Operator), and requests to it leave your hosts with no weight provenance ([Local Models Guide](local_models.md#hosted-providers-are-a-separate-trust-boundary)). The first three are also read by `./ztd mcp agent run gemini`, `claude`, or `codex`, whose model traffic goes to the vendor outside ztd. |
 
 ```bash
 $EDITOR .env
@@ -330,7 +333,7 @@ make gw GW_CAPABILITIES=data,inference,observer MODEL_STORAGE_ROOT=/srv/ollama/m
 
 The Inference capability uses `ZTD_OLLAMA_ENDPOINT` from `.env` (see [Configure `.env`](#configure-env)); `GW_ARGS='--inference-ollama-endpoint http://<ollama-host>:11434'` overrides it for one run.
 
-To start the Gateway directly with `./ztd gw start` and embedded inference:
+To start the Gateway directly with `./ztd gw start` and embedded local inference (the [Local Models Guide](local_models.md) walks through each path end to end):
 
 - **Ollama** (uses `ZTD_OLLAMA_ENDPOINT` or `http://127.0.0.1:11434` by default; pass `--inference-ollama-endpoint` to override):
   ```bash
@@ -498,7 +501,7 @@ ztd integrates with AI agent binaries to provide governed MCP tool access.
 ./ztd mcp agent run goose -- --provider ollama --model qwen2.5:0.5b -t "Call run_shell_command: command echo, args [\"hello\"]"
 ```
 
-Ollama listens on `http://127.0.0.1:11434` unless `ZTD_OLLAMA_ENDPOINT` or `--provider` says otherwise. The first launch enrolls the `goose` application. Under `doctrine` and `consensus` the signed-in owner CLI approves that enrollment in-line. Under `ratify` and `notary` the launcher prints a passkey approval URL and waits.
+Ollama listens on `http://127.0.0.1:11434` unless `ZTD_OLLAMA_ENDPOINT` or `--provider` says otherwise. The launcher governs the agent's tool calls, not its model calls: Goose talks to Ollama directly, and `claude`, `codex`, and `gemini` send prompts and context to their vendors outside the ztd boundary ([Coding agents and local models](local_models.md#coding-agents-and-local-models)). The first launch enrolls the `goose` application. Under `doctrine` and `consensus` the signed-in owner CLI approves that enrollment in-line. Under `ratify` and `notary` the launcher prints a passkey approval URL and waits.
 
 `make test-agent-smoke` is the same path as a non-interactive check: it builds `./ztd`, pulls `qwen2.5:0.5b` (override with `ZTD_SMOKE_MODEL`), runs one allowed `echo` and one L1-denied `rm -rf /`, and checks `ztd audit verify` plus `ztd report verify`. See [Automation Scripts](../architecture/scripts.md#smoke-and-onboarding-tests).
 
@@ -534,6 +537,7 @@ Universal checks (transaction hash integrity, nonce reservation, expiry, state-r
 
 ## Next Steps
 
+- [Local Models Guide](local_models.md) — Run ztd with llama.cpp or Ollama and local models only; the hosted provider boundary.
 - [Unified Stack Guide](unified_stack.md) — Operate the host-native single-host stack and evaluation campaigns.
 - [Build Gateway](build_gateway.md) — Gateway build reference, configuration, and custom implementations.
 - [Build Operator](build_operator.md) — Build and deploy custom Operators.

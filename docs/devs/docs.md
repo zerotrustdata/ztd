@@ -209,6 +209,7 @@ This catalog provides the authoritative inventory of all first-party documentati
 #### Operator and deployment guides (`docs/guides/`)
 
 - [Getting Started](../guides/getting_started.md): End-to-end local platform installation, onboarding, and first execution.
+- [Local Models Guide](../guides/local_models.md): Primary local-only deployment with llama.cpp or Ollama, local-only verification, and the hosted provider trust boundary.
 - [Air-Gapped Deployment](../guides/air_gap.md): Air-gapped and disconnected deployment guide and local caching procedures.
 - [Unified Stack Guide](../guides/unified_stack.md): Host-native single-host stack run as `ztd` processes (Gateway, Operators, witness Operators), evaluation campaign topology, and lifecycle management.
 - [Build Gateway](../guides/build_gateway.md): Compiling and packaging the Gateway binary from source.

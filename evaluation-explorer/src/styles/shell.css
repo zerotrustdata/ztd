@@ -83,8 +83,7 @@
 }
 @media (forced-colors: active) {
   .header-brand-wordmark,
-  .header-brand-logo,
-  .header-affiliate-logo { background: CanvasText; forced-color-adjust: none; }
+  .header-brand-logo { background: CanvasText; forced-color-adjust: none; }
 }
 .header-campaign-slot {
   display: flex;
@@ -238,12 +237,12 @@
   background: var(--accent);
   transition: width 160ms ease;
 }
-/* RunPod affiliate: the last cell of the campaign slot, present with or without a live run. */
-.header-affiliate {
+/* Powered by ztd: the last cell of the campaign slot, present with or without a live run. */
+.header-powered-by {
   display: flex;
   flex: none;
-  align-items: center;
-  gap: 10px;
+  align-items: baseline;
+  gap: 8px;
   margin-left: auto;
   padding: 0 12px;
   border-left: 1px solid var(--border);
@@ -251,26 +250,22 @@
   white-space: nowrap;
   transition: background-color 100ms;
 }
-.header-campaign-slot > .header-affiliate:first-child { border-left: 0; }
-.header-affiliate:hover {
+.header-campaign-slot > .header-powered-by:first-child { border-left: 0; }
+.header-powered-by:hover {
   background: var(--bg-elev);
   text-decoration: none;
 }
-.header-affiliate:focus-visible { outline-offset: -2px; }
-.header-affiliate-logo {
-  flex: none;
-  width: 62px;
-  height: 14px;
-  background: currentColor;
-  mask: url('../assets/brand/runpod-logo-mask.png') center / contain no-repeat;
-  -webkit-mask: url('../assets/brand/runpod-logo-mask.png') center / contain no-repeat;
-}
-.header-affiliate-perk {
+.header-powered-by:focus-visible { outline-offset: -2px; }
+.header-powered-by-label {
   color: var(--fg-muted);
   font-family: var(--mono);
   font-size: var(--fs-label);
   letter-spacing: var(--tracking-label);
   text-transform: uppercase;
+}
+.header-powered-by-name {
+  font-family: var(--mono);
+  font-weight: 600;
 }
 
 /* Navigation drawer */
@@ -450,7 +445,7 @@
     z-index: 20;
     width: min(var(--drawer-width), calc(100% - 44px));
   }
-  .header-affiliate-perk { display: none; }
+  .header-powered-by-label { display: none; }
   .header-campaign-role-model { font-size: var(--text-xs); }
 }
 @media (max-width: 320px) {

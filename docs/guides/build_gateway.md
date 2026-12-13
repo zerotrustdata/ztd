@@ -12,6 +12,7 @@ owners:
   - internal/cli/cmd/gw
 related:
   - docs/guides/unified_stack.md
+  - docs/guides/local_models.md
   - docs/guides/connect_apps_to_gateway.md
   - docs/guides/build_operator.md
   - docs/architecture/protocol.md
@@ -127,7 +128,7 @@ Choose a stricter posture only after configuring required proofs. `consensus` en
 
 Under `consensus` and `notary`, L2 consensus is required. If the Gateway starts without a bound consensus, it logs a warning and continues; L2-gated transactions are rejected until a consensus is bound.
 
-The Gateway-hosted Tribunal panel is one provider. `./ztd consensus enroll tribunal --model <tag>` resolves the registry model tag through the frozen model registry, local or hosted, pins it by digest, and enrolls the five `tribunal-*` member applications. For a hosted model, the binding also records its provider class (`gemini`, `anthropic`, or `openai`), and the Inference Operator that serves the votes must serve that class: its API key (`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, or `OPENAI_API_KEY`) must be set in its environment or `.env` when it starts, and the enrollment approval must bind that class to the Operator. `--model` is required. Each member gets a sealed signing key unless its key already exists locally, so a re-run resumes. `--quorum` accepts 3 to 5 and defaults to 3. Then run `./ztd consensus status` to confirm the binding:
+The Gateway-hosted Tribunal panel is one provider. `./ztd consensus enroll tribunal --model <tag>` resolves the registry model tag through the frozen model registry, local or hosted, pins it by digest, and enrolls the five `tribunal-*` member applications. A local model is the recommended Tribunal model: its votes carry weight provenance and never leave the deployment ([Local Models Guide](local_models.md#use-a-local-model-for-l2-consensus)). For a hosted model, which sends every deliberation to the vendor and carries only vendor-reported identity, the binding also records its provider class, and the Inference Operator that serves the votes must serve that class: its API key (see [Operator Architecture](../architecture/operator.md) `INV-OP-CAP-05`) must be set in its environment or `.env` when it starts, and the enrollment approval must bind that class to the Operator. `--model` is required. Each member gets a sealed signing key unless its key already exists locally, so a re-run resumes. `--quorum` accepts 3 to 5 and defaults to 3. Then run `./ztd consensus status` to confirm the binding:
 
 ```bash
 ./ztd consensus enroll tribunal --model <tag>
@@ -152,7 +153,7 @@ System One decision voting is an opt-in feature for evaluation. It requires `--v
 
 Posture, capabilities, provider endpoints, llama.cpp tuning, ports, listen host, and the other startup settings are fixed while the Gateway runs. Running `./ztd gw start` against a Gateway that is already running compares the startup flags you pass explicitly with the running Gateway's launch profile. If they differ, it reports that the startup configuration differs and returns an error without changing the running Gateway. Run `./ztd gw stop` first to apply different settings.
 
-To enable embedded inference on the Gateway (`--capabilities` defaults to `data`), include `inference` and select one local provider (`--inference-ollama-endpoint` / `ZTD_OLLAMA_ENDPOINT` defaulting to `http://127.0.0.1:11434`, `--inference-llamacpp-endpoint` with `--inference-llamacpp-model-root`, or `--inference-llamacpp-managed` with `--inference-llamacpp-model-root`); hosted provider classes (`gemini`, `anthropic`, `openai`) join when their API keys are present in `.env` or the Gateway environment. See [Unified Stack Guide](unified_stack.md#start-the-gateway-and-operators) for Ollama and llama.cpp startup workflows and [Gateway Architecture](../architecture/gateway.md#configuration-startup-and-launch-profiles) for launch profile comparison rules.
+To enable embedded inference on the Gateway (`--capabilities` defaults to `data`), include `inference` and select one local provider (`--inference-ollama-endpoint` / `ZTD_OLLAMA_ENDPOINT` defaulting to `http://127.0.0.1:11434`, `--inference-llamacpp-endpoint` with `--inference-llamacpp-model-root`, or `--inference-llamacpp-managed` with `--inference-llamacpp-model-root`); hosted provider classes (`INV-OP-CAP-05`) join when their API keys are present in `.env` or the Gateway environment. Hosted classes are outside the trust boundary and carry no weight provenance; leave every hosted key unset for a local-only Gateway ([Local Models Guide](local_models.md)). See [Unified Stack Guide](unified_stack.md#start-the-gateway-and-operators) for Ollama and llama.cpp startup workflows and [Gateway Architecture](../architecture/gateway.md#configuration-startup-and-launch-profiles) for launch profile comparison rules.
 
 Use `./ztd gw start --help` for current startup flags and defaults. Global `-e, --endpoint` and `-p, --port` flags select remote discovery and HTTPS endpoints for client enrollment; they do not configure Gateway listening ports.
 

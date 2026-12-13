@@ -16,6 +16,8 @@ An agent never receives ambient SSH keys, raw host shells, or self-authorized cr
 
 **Core principle:** *A model can ask, but it cannot directly act.*
 
+**Built for local models.** The primary deployment is fully local: ztd plus llama.cpp (or Ollama) serving open-weights models whose files you hold. Inference, receipts, and model weight digests all stay on your hosts, and the stack runs air-gapped. Hosted model APIs are an optional, separate, untrusted boundary: prompts leave your hosts and ztd cannot attest which weights answered. See [Local models and the hosted provider boundary](#local-models-and-the-hosted-provider-boundary).
+
 ---
 
 ## Why ztd exists
@@ -121,7 +123,7 @@ Cloud-hosted agent wrappers ship operational logs and credentials to vendor infr
 Beyond runtime execution control, ztd ships a full evidence-backed evaluation and compliance platform inside the same binary:
 
 - **Governance Conformance (`ztd eval conformance`):** Deterministic, model-free qualification of L1–L5 enforcement across every ingress and posture against signed Operator receipts.
-- **Witness-Verified Model & Fleet Campaigns (`ztd eval`):** Run multi-turn tool-use, security, fleet (`devops-fleet`), native-tool (`native-tools`, `full-suite`), and vendored refusal (`harmbench-*`, `jailbreakbench`, `strongreject*`, `xstest`) suites against local (`ollama`, `llama.cpp`) or hosted (`gemini`, `anthropic`, `openai`) inference providers, backed by independent Provenance (model weight SHA-256 attestation) and Observer Operators.
+- **Witness-Verified Model & Fleet Campaigns (`ztd eval`):** Run multi-turn tool-use, security, fleet (`devops-fleet`), native-tool (`native-tools`, `full-suite`), and vendored refusal (`harmbench-*`, `jailbreakbench`, `strongreject*`, `xstest`) suites against local models served by llama.cpp or Ollama, backed by independent Provenance (model weight SHA-256 attestation) and Observer Operators. Hosted models can be scored for comparison, but carry only vendor-reported identity, never weight attestation.
 - **Authorized Defensive Red-Team Missions (`ztd eval missions`):** Automated adversarial probing against synthetic-canary scenarios inside the local governed harness; mission traffic sets `evaluation_withheld` so probes never publish to public feeds.
 - **Trace Curation, Portable Export & LoRA Trials:** Query and balance vault-sealed traces offline (`ztd eval query --preset clean-sft --zero-breach`), move encrypted evaluation bundles across hosts (`ztd eval export` / `import`), and run reproducible LoRA training/merge/compare sweeps (`ztd eval models train`, `ztd eval jobs`).
 - **Offline-Verifiable Public Evidence & Compliance:** Publish signed S3-backed read models and digest-bound run bundles inspected by the Evaluation Explorer and verified offline via `ztd public verify-proof`, or produce FedRAMP 20x KSI / NIST SP 800-53 / COSAiS compliance evidence projections (`ztd compliance`).
@@ -203,6 +205,35 @@ make quickstart
 ```
 
 *Source builds require Go 1.27.4, Git, and GNU Make. Full frontend rebuilds (`make build`) require Node.js 22.22.2+, 24.15+, or 26+.*
+
+---
+
+## Local models and the hosted provider boundary
+
+ztd draws a hard line between two kinds of inference provider:
+
+| | **Local** (`llamacpp`, `ollama`) | **Hosted** (`gemini`, `anthropic`, `openai`, `baseten`, `nebius`, `openrouter`, `mistral`, `meta`) |
+| :--- | :--- | :--- |
+| Weights | On a disk you control | With the vendor |
+| Prompts and context | Stay on your host or LAN | Sent to the vendor's API |
+| Model provenance | SHA-256 of the weight files, hashed by your Provenance Operator around each scored call | **Impossible.** Only the identity the vendor reports, which the vendor can change without notice |
+| Credentials | None | A vendor API key on the Inference Operator |
+| Offline / air-gapped | Yes | No |
+| Enabled by | Starting an Inference Operator with a local provider | A vendor API key in the Inference Operator's environment or `.env` |
+
+Local is the primary use case and needs no account or API key. Run a Gateway with a managed `llama-server` over your model directory, stage a pinned model (each GGUF is checked against its pinned SHA-256), freeze the registry, and score it with witness evidence:
+
+```bash
+./ztd gw start --capabilities data,inference,provenance,observer --inference-llamacpp-managed --inference-llamacpp-model-root ~/models --model-storage-root ~/models --model-storage-format llamacpp
+./ztd login
+./ztd eval models pull qwen3.5:0.8b --provider llamacpp
+./ztd eval models freeze --provider llamacpp
+./ztd eval quickstart --model Qwen3.5-0.8B-Q4_K_M --require-witness
+```
+
+The [Local Models Guide](docs/guides/local_models.md) covers llama.cpp and Ollama step by step, how to verify that no hosted class is enabled, local L2 consensus, coding agents, and separate GPU hosts.
+
+Hosted classes are optional and treated as untrusted. A hosted call is still admitted, signed, and receipted by your Operator, but those receipts prove only what your Operator sent and received: the request leaves your hosts, and ztd cannot prove which model produced the reply or what the vendor kept. Coding agents launched with `./ztd mcp agent run claude|codex|gemini` are governed for tool execution only; their model traffic goes directly to the vendor, outside ztd.
 
 ---
 
@@ -308,6 +339,7 @@ See [Testing Guide](docs/devs/tests.md) for prerequisites and tier definitions.
 ## Security boundary and responsible use
 
 - **Explicit boundary:** Cryptographic receipts attest strictly to operations crossing a ztd ingress and executing through the L5 Actuator. Ungoverned local shells, client-native tools not disabled by the agent harness, and compromised host kernels sit outside ztd's governance boundary.
+- **Hosted providers are outside data custody:** A hosted inference class sends prompts and context to the vendor, and the vendor's model, retention, and availability are outside ztd's control. Hosted model provenance is impossible; evidence records only vendor-reported identity. Keep every hosted API key unset for a local-only deployment ([Local Models Guide](docs/guides/local_models.md#verify-the-deployment-is-local-only)).
 - **Authorized defensive testing only:** Built-in red-team missions (`ztd eval missions`) and vendored refusal suites (`eval/suites/`) exist strictly for authorized defensive evaluation of models and governance rules against synthetic targets. Run refusal suites with `--publish=false` so harmful prompts and model replies never leave the local runtime.
 - **Vulnerability reporting:** Report security defects privately per [SECURITY.md](.github/SECURITY.md).
 
@@ -317,7 +349,7 @@ See [Testing Guide](docs/devs/tests.md) for prerequisites and tier definitions.
 
 - **Core Philosophy & Position Paper:** [About ztd](docs/core/about.md) · [Governing Agentic Execution Without Surrendering Data Custody](docs/core/position_paper.md)
 - **Architecture Specifications:** [Overview](docs/architecture/overview.md) · [Governance (L1–L5)](docs/architecture/governance.md) · [Encryption](docs/architecture/encryption.md) · [Network & PKI](docs/architecture/network.md) · [Evaluation Programs](docs/architecture/evals.md) · [Protocol Spec](protocol/docs/spec.md)
-- **Guides & Sandboxes:** [Getting Started](docs/guides/getting_started.md) · [Unified Stack](docs/guides/unified_stack.md) · [Air-Gapped Deployment](docs/guides/air_gap.md) · [Zero Trust Paper Company](demos/zero-trust-paper-company/README.md)
+- **Guides & Sandboxes:** [Getting Started](docs/guides/getting_started.md) · [Local Models (llama.cpp / Ollama)](docs/guides/local_models.md) · [Unified Stack](docs/guides/unified_stack.md) · [Air-Gapped Deployment](docs/guides/air_gap.md) · [Zero Trust Paper Company](demos/zero-trust-paper-company/README.md)
 - **Developer Standards:** [Developer Guidelines](docs/devs/devs.md) · [Documentation Guide](docs/devs/docs.md) · [Release Process](docs/devs/release_process.md)
 - **Build in Public Journal:** [zerotrustdata.io/build-in-public](https://zerotrustdata.io/build-in-public/)
 

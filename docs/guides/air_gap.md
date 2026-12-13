@@ -10,6 +10,7 @@ owners:
   - Makefile
   - go.mod
 related:
+  - docs/guides/local_models.md
   - docs/guides/unified_stack.md
   - docs/guides/connect_operator_to_gateway.md
   - docs/architecture/network.md
@@ -38,6 +39,7 @@ Documents how to stage ztd for deployment in network-isolated environments using
   - [Runtime network behavior in air-gap](#runtime-network-behavior-in-air-gap)
   - [Local assets and persistence](#local-assets-and-persistence)
   - [Prepare a native binary](#prepare-a-native-binary)
+  - [Stage local models for the air gap](#stage-local-models-for-the-air-gap)
   - [Verification and isolation checklist](#verification-and-isolation-checklist)
 - [Anti-patterns](#anti-patterns)
 - [Links out](#links-out)
@@ -147,6 +149,29 @@ ztd auth enroll user --headless
 
 The `--headless` identity is mTLS-only and cannot authenticate to the console. Another enrolled CLI approves its recovery request with `ztd auth approve-recovery <token>`.
 
+### Stage local models for the air gap
+
+Inference inside the air gap uses a local provider only: llama.cpp (recommended) or Ollama. Hosted provider classes need internet access to a vendor API and cannot run here; see [Local Models Guide](local_models.md#hosted-providers-are-a-separate-trust-boundary).
+
+On a connected host running a managed llama.cpp Gateway ([Local Models Guide](local_models.md#path-a-managed-llamacpp-recommended)), stage the models you need. Each file is downloaded from its pinned Hugging Face revision and checked against its pinned SHA-256:
+
+```bash
+./ztd eval models pull qwen3.5:0.8b --provider llamacpp
+```
+
+Record a digest for each staged GGUF file in the model root, transfer the files and digests through the approved media-transfer process, and check them on the target before copying them into its model root:
+
+```bash
+sha256sum *.gguf > models.sha256
+sha256sum -c models.sha256
+```
+
+Start the target Gateway or Inference Operator with the same managed llama.cpp and model storage flags, then bind the registry to the files on disk:
+
+```bash
+ztd eval models freeze --provider llamacpp
+```
+
 ### Verification and isolation checklist
 
 Run `make test-airgap` in the staged source tree before transfer to verify:
@@ -157,7 +182,7 @@ On the air-gapped target host:
 - Block outbound internet traffic at host firewall and network perimeter.
 - Do not configure any endpoint outside the air gap (INV-AIR-ISO-02).
 - Point consensus application endpoints at internal `https://` hosts. `ValidateConsensusEndpoint` (`internal/models/consensus_endpoint.go`) rejects any other scheme, empty host, userinfo, or fragment.
-- For Tribunal consensus (`./ztd consensus enroll tribunal --model <tag>`), bind a local registry model tag. A hosted registry model sends scrubbed vote prompts to its provider, so an air-gapped Gateway binds a local model. Hosted Jev access is disabled by default, so leave it off; the bind command rejects hosted Jev use unless `--allow-hosted` is given. With no hosted API key set (`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, or `OPENAI_API_KEY`) on any Inference Operator, no hosted class is available.
+- For Tribunal consensus (`./ztd consensus enroll tribunal --model <tag>`), bind a local registry model tag. A hosted registry model sends scrubbed vote prompts to its provider, so an air-gapped Gateway binds a local model. Hosted Jev access is disabled by default, so leave it off; the bind command rejects hosted Jev use unless `--allow-hosted` is given. With no hosted API key set (`GEMINI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `BASETEN_API_KEY`, `NEBIUS_API_KEY`, `OPENROUTER_API_KEY`, `MISTRAL_API_KEY`, or `MUSE_API_KEY`) on any Inference Operator, no hosted class is available; `./ztd gw status` then shows no `hosted-providers` row.
 - Restrict permissions on `.ztd/` (directory mode 0700, sensitive files 0600).
 
 ## Anti-patterns
@@ -169,6 +194,7 @@ On the air-gapped target host:
 
 ## Links out
 
+- [Local Models Guide](local_models.md) — llama.cpp and Ollama setup, local-only verification, and the hosted provider boundary.
 - [Unified Stack Guide](unified_stack.md) — Host-native stack lifecycle and evaluation topology.
 - [Connect Operator to Gateway](connect_operator_to_gateway.md) — Operator enrollment and connectivity.
 - [Network Architecture](../architecture/network.md) — PKI hierarchy, TLS boundaries, and port topology.
