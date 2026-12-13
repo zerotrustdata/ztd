@@ -456,6 +456,11 @@ type campaignCreateSpec struct {
 	HoldContext bool
 	// SuiteID names the suite the campaign freezes; empty means the default suite.
 	SuiteID string
+	// Catalog and Artifacts, when provided (e.g. by missions replay), freeze that
+	// exact digest-verified scenario catalog and its artifacts instead of
+	// re-materializing SuiteID from the mutable suite registry.
+	Catalog   *evalv1.EvaluationScenarioCatalog
+	Artifacts map[string]evaluation.ScenarioArtifacts
 	// VersionOnCatalogChange freezes a new campaign, under CampaignID plus the
 	// catalog digest, when CampaignID already froze a different catalog. Without
 	// it that case is a frozen-spec conflict. The resolved ID is on the result's
@@ -493,7 +498,12 @@ func createCampaign(ctx context.Context, deps nativeEvalDeps, fileSvc fs.Runtime
 	var catalog *evalv1.EvaluationScenarioCatalog
 	var artifacts map[string]evaluation.ScenarioArtifacts
 	var err error
-	if spec.Mission != nil {
+	if spec.Catalog != nil {
+		catalog, artifacts = spec.Catalog, spec.Artifacts
+		if spec.Mission != nil {
+			spec.Mission, err = evaluation.FreezeMissionConversation(spec.Mission, catalog, artifacts)
+		}
+	} else if spec.Mission != nil {
 		catalog, artifacts, err = store.LoadMissionSuiteCatalog(ctx, suiteID, spec.Mission.GetScenarioId())
 		if err == nil {
 			spec.Mission, err = evaluation.FreezeMissionConversation(spec.Mission, catalog, artifacts)
