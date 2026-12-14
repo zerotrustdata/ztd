@@ -10,7 +10,7 @@
   },
   "devDependencies": {
     "marked": "18.4.0",
-    "wrangler": "4.171.0"
+    "wrangler": "4.173.1"
   },
   "engines": {
     "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
