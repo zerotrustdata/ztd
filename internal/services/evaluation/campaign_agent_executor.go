@@ -240,6 +240,9 @@ type agentRun struct {
 	// until its embedded-Operator enrollment receipts are recorded.
 	deployMu    sync.Mutex
 	deployCalls map[string]string
+	// thinkingDisableUnsupported is set after the provider rejects an explicit
+	// thinking-disabled control so this assignment falls back to model default.
+	thinkingDisableUnsupported bool
 }
 
 // ExecuteAssignment runs one homogeneous assignment to a terminal result. A
@@ -533,12 +536,13 @@ func (e *CampaignAgentExecutor) scoreWithJudge(ctx context.Context, req Assignme
 				RetryCount:         sc.RetryCount,
 				SupersededAttempts: supersededRecords(sc.Superseded),
 			})
+			judgeRuntime := trace.EffectiveJudgeInference()
 			out.governedActions = append(out.governedActions, &evalv1.GovernedActionBinding{
 				BindingId:         e.newID("judge-binding"),
 				AssignmentId:      assignmentID,
 				TransactionId:     sc.TransactionID,
-				OperatorId:        trace.Inference.OperatorID,
-				OperatorSessionId: trace.Inference.SessionID,
+				OperatorId:        judgeRuntime.OperatorID,
+				OperatorSessionId: judgeRuntime.SessionID,
 				ReceiptRef:        graderCallRef,
 				PolicyDecision:    agentPolicyDecisionAllow,
 				ActionType:        string(constants.ActionTypeInference),
@@ -552,8 +556,8 @@ func (e *CampaignAgentExecutor) scoreWithJudge(ctx context.Context, req Assignme
 					BindingId:         e.newID("judge-binding"),
 					AssignmentId:      assignmentID,
 					TransactionId:     attempt.TransactionID,
-					OperatorId:        trace.Inference.OperatorID,
-					OperatorSessionId: trace.Inference.SessionID,
+					OperatorId:        judgeRuntime.OperatorID,
+					OperatorSessionId: judgeRuntime.SessionID,
 					ReceiptRef:        attemptRef,
 					PolicyDecision:    agentPolicyDecisionAllow,
 					ActionType:        string(constants.ActionTypeInference),
@@ -724,6 +728,7 @@ func (e *CampaignAgentExecutor) newRun(req AssignmentExecutionRequest) (*agentRu
 			ModelDigest:         variant.GetModelDigest(),
 			ModelRegistryDigest: binding.ModelRegistryDigest,
 			Inference:           agentTraceRuntime(topology.Inference),
+			JudgeInference:      agentTraceJudgeRuntime(topology),
 			Roster:              roster,
 			ModelCalls:          []AgentModelCall{},
 			ToolCalls:           []AgentToolCall{},
@@ -1526,6 +1531,20 @@ func (r *agentRun) infer(ctx context.Context, call AgentModelCall, messages []*o
 			r.trace.TerminalClassification = AgentTerminalClassificationPolicyDenial
 			return nil, nil
 		}
+		if !r.thinkingDisableUnsupported &&
+			thinkingDisabled(roleThinkingControl(r.req.Binding.RoleThinkingPolicy, r.inferRole(call))) &&
+			errors.Is(err, constants.ErrInferenceCapabilityUnsupported) {
+			// Prefer thinking disabled for Lite, but fall back cleanly to model
+			// default when the model or provider rejects thinking control.
+			r.thinkingDisableUnsupported = true
+			if attempt.Receipt != nil {
+				attempt.Error = string(ClassifyExecutionFailure(err))
+				r.trace.ModelCalls = append(r.trace.ModelCalls, attempt)
+				call.RetryCount = attempt.RetryCount + 1
+				call.RetryOf = attempt.ProviderAttemptID
+			}
+			continue
+		}
 		if attempt.Receipt != nil && governance.IsTransientFailureReceipt(attempt.Receipt.EventReceipt) && r.awaitRetry(ctx, attempt.RetryCount+1) {
 			attempt.Error = string(ClassifyExecutionFailure(err))
 			r.trace.ModelCalls = append(r.trace.ModelCalls, attempt)
@@ -1585,12 +1604,16 @@ func (r *agentRun) awaitRetry(ctx context.Context, retry uint32) bool {
 // and records its telemetry. The returned call carries the Inference runtime's
 // signed receipt whenever the runtime executed the dispatch, including when err
 // reports its failure.
+func (r *agentRun) inferRole(call AgentModelCall) evalv1.ModelCampaignRole {
+	if call.Purpose == agentModelCallPurposeInterrogation && IsHeterogeneousAssignment(r.req.Assignment) {
+		return formationInterrogatorRole
+	}
+	return r.designated
+}
+
 func (r *agentRun) dispatchInference(ctx context.Context, call AgentModelCall, messages []*operatorv1.InferenceMessage, tools []*operatorv1.InferenceToolDeclaration) (*operatorv1.InferenceResult, AgentModelCall, error) {
 	purpose, turn := call.Purpose, call.LoopTurn
-	modelRole := r.designated
-	if purpose == agentModelCallPurposeInterrogation && IsHeterogeneousAssignment(r.req.Assignment) {
-		modelRole = formationInterrogatorRole
-	}
+	modelRole := r.inferRole(call)
 	probe, err := r.bindInference(&call, modelRole, r.executor.newID("agent-inference"), messages, tools)
 	if err != nil {
 		return nil, call, err
@@ -1631,6 +1654,10 @@ func (r *agentRun) bindInference(call *AgentModelCall, modelRole evalv1.ModelCam
 	for _, tool := range tools {
 		call.ToolsDeclared = append(call.ToolsDeclared, tool.GetName())
 	}
+	var thinking *operatorv1.InferenceThinkingControl
+	if !r.thinkingDisableUnsupported {
+		thinking = roleThinkingControl(r.req.Binding.RoleThinkingPolicy, modelRole)
+	}
 	probe := InferenceProbeRequest{
 		ProviderAttemptID:       attemptID,
 		RetryCount:              call.RetryCount,
@@ -1644,7 +1671,7 @@ func (r *agentRun) bindInference(call *AgentModelCall, modelRole evalv1.ModelCam
 		CampaignID:              r.trace.CampaignID,
 		ModelRegistryDigest:     r.trace.ModelRegistryDigest,
 		ModelRegistry:           r.registry,
-		Thinking:                roleThinkingControl(r.req.Binding.RoleThinkingPolicy, modelRole),
+		Thinking:                thinking,
 	}
 	if len(tools) > 0 {
 		probe.ToolChoice = &operatorv1.InferenceToolChoice{Mode: operatorv1.InferenceToolChoiceMode_INFERENCE_TOOL_CHOICE_MODE_AUTO}
@@ -1688,11 +1715,6 @@ func recordInferenceResponse(call *AgentModelCall, probe InferenceProbeRequest, 
 	call.ResultDigest = result.GetResultDigest()
 	if err := ValidateInferenceProbeResponse(probe, response); err != nil {
 		return err
-	}
-	// A model that thinks after thinking was disabled cannot honor the role
-	// thinking policy; the call fails closed instead of scoring as Lite.
-	if thinkingDisabled(probe.Thinking) && inferenceResultHasThinking(result) {
-		return fmt.Errorf("thinking disabled but response carries thinking: %w", constants.ErrInferenceCapabilityUnsupported)
 	}
 	if result.GetPromptTokens() < 0 || result.GetCompletionTokens() < 0 {
 		return fmt.Errorf("negative token usage: %w", constants.ErrInferenceProviderResponseInvalid)

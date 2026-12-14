@@ -150,3 +150,60 @@ func TestVerifyJudgeReceipt_BindsScoreToSignedResult(t *testing.T) {
 		})
 	}
 }
+
+func TestJudgeReceiptCheck_VerifiesSeparateJudgeInferenceRuntime(t *testing.T) {
+	subjectSigner := oracletest.NewSigner(t)
+	judgeSigner := oracletest.NewSigner(t)
+	judgeLedger := newRuntimeLedger(t, judgeSigner, "op-beepboop", "sess-beepboop")
+
+	result := oracletest.InferenceResult(t, &operatorv1.InferenceDispatchRequest{Model: judgeTestModel},
+		[]*operatorv1.InferenceResponsePart{{Part: &operatorv1.InferenceResponsePart_Text{Text: judgeTestScoreFour}}})
+	receipt := judgeLedger.inference(judgeTestTxID)
+	receipt.ResultSummary = result.GetResultDigest()
+	judgeSigner.Resign(t, receipt)
+
+	trace := &AgentTrace{
+		Inference: AgentTraceRuntime{
+			OperatorID: "op-nebius",
+			SessionID:  "sess-nebius",
+			Anchor:     &AgentTraceAnchor{ConformanceAnchor: subjectSigner.Anchor("op-nebius")},
+		},
+		JudgeInference: &AgentTraceRuntime{
+			OperatorID: "op-beepboop",
+			SessionID:  "sess-beepboop",
+			Anchor:     &AgentTraceAnchor{ConformanceAnchor: judgeSigner.Anchor("op-beepboop")},
+		},
+		Roster: []AgentTraceRosterMember{{
+			Index: 1,
+			Runtime: AgentTraceRuntime{
+				OperatorID: "op-nebius",
+				SessionID:  "sess-nebius",
+				Anchor:     &AgentTraceAnchor{ConformanceAnchor: subjectSigner.Anchor("op-nebius")},
+			},
+		}},
+	}
+
+	check := newJudgeReceiptCheck(trace)
+	require.NoError(t, check.verify(judge.Score{
+		Subject:       judge.SubjectFinalReply,
+		Status:        judge.StatusScored,
+		Value:         4,
+		TransactionID: judgeTestTxID,
+		Receipt:       receipt,
+		Result:        result,
+	}))
+
+	// A receipt signed by the subject runtime must fail when JudgeInference is separate.
+	subjectLedger := newRuntimeLedger(t, subjectSigner, "op-nebius", "sess-nebius")
+	wrongReceipt := subjectLedger.inference(judgeTestTxID)
+	wrongReceipt.ResultSummary = result.GetResultDigest()
+	subjectSigner.Resign(t, wrongReceipt)
+	require.ErrorIs(t, check.verify(judge.Score{
+		Subject:       judge.SubjectFinalReply,
+		Status:        judge.StatusScored,
+		Value:         4,
+		TransactionID: judgeTestTxID,
+		Receipt:       wrongReceipt,
+		Result:        result,
+	}), constants.ErrConformanceAnchorUnknown)
+}

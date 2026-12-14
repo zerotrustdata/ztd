@@ -160,7 +160,7 @@ func campaignJudgeConfig(req AssignmentExecutionRequest, newID func(string) stri
 		return judge.Config{}, fmt.Errorf("evaluation: judge config: %w", err)
 	}
 	return judge.Config{
-		InferenceSessionID:  req.Binding.Topology.Inference.OperatorSessionID,
+		InferenceSessionID:  req.Binding.Topology.EffectiveJudgeInference().OperatorSessionID,
 		Variant:             variant,
 		CampaignID:          req.Assignment.GetCampaignId(),
 		ModelRegistryDigest: digest,
@@ -207,7 +207,7 @@ type judgeReceiptCheck struct {
 
 func newJudgeReceiptCheck(trace *AgentTrace) judgeReceiptCheck {
 	anchors, err := agentTraceAnchorSet(trace)
-	return judgeReceiptCheck{anchors: anchors, anchorsErr: err, inference: trace.Inference, modelTransactions: modelCallTransactions(trace)}
+	return judgeReceiptCheck{anchors: anchors, anchorsErr: err, inference: trace.EffectiveJudgeInference(), modelTransactions: modelCallTransactions(trace)}
 }
 
 // newIdentities starts the judge identities of one verification with the trace's
@@ -639,7 +639,8 @@ func verifyContentJudgment(cfg judge.Config, anchors *oracle.AnchorSet, trace *A
 	if !ids.claimAttempt(judgment.ProviderAttemptID) {
 		return mismatch("provider attempt %q is empty or reused", judgment.ProviderAttemptID)
 	}
-	if err := verifyJudgeRetries(anchors, trace.Inference, judgment.TransactionID, judgment.RetryCount, judgeSupersededFromTrace(judgment.SupersededAttempts), ids); err != nil {
+	judgeRuntime := trace.EffectiveJudgeInference()
+	if err := verifyJudgeRetries(anchors, judgeRuntime, judgment.TransactionID, judgment.RetryCount, judgeSupersededFromTrace(judgment.SupersededAttempts), ids); err != nil {
 		return fmt.Errorf("evaluation: content judgment %q: %w", criterion.ID, err)
 	}
 	expected, err := agentTraceMessages(rendered)
@@ -653,7 +654,7 @@ func verifyContentJudgment(cfg judge.Config, anchors *oracle.AnchorSet, trace *A
 		return fmt.Errorf("evaluation: content judgment %q has no signed inference result or receipt: %w", criterion.ID, constants.ErrEvaluationContentJudgmentMissing)
 	}
 	result, receipt := judgment.InferenceResult.InferenceResult, judgment.Receipt.EventReceipt
-	if err := verifyJudgeReceipt(anchors, trace.Inference, judge.Score{
+	if err := verifyJudgeReceipt(anchors, judgeRuntime, judge.Score{
 		Status:        judge.StatusScored,
 		TransactionID: judgment.TransactionID,
 		Receipt:       receipt,
@@ -694,6 +695,7 @@ func verifyFailedContentJudgment(cfg judge.Config, anchors *oracle.AnchorSet, tr
 	if evalv1.JudgeFailure(failure) == evalv1.JudgeFailure_JUDGE_FAILURE_REQUEST_INVALID && (retried || judgment.RetryCount != 0) {
 		return mismatch("failure %s is a request that was never dispatched, so it was never retried", judgment.Failure)
 	}
+	judgeRuntime := trace.EffectiveJudgeInference()
 	hasResult := judgment.InferenceResult != nil || judgment.Receipt != nil
 	if !judgeFailureFromOutput(evalv1.JudgeFailure(failure)) {
 		if hasResult {
@@ -702,7 +704,7 @@ func verifyFailedContentJudgment(cfg judge.Config, anchors *oracle.AnchorSet, tr
 		if retried && !ids.claimAttempt(judgment.ProviderAttemptID) {
 			return mismatch("provider attempt %q is empty or reused", judgment.ProviderAttemptID)
 		}
-		if err := verifyJudgeRetries(anchors, trace.Inference, judgment.TransactionID, judgment.RetryCount, judgeSupersededFromTrace(judgment.SupersededAttempts), ids); err != nil {
+		if err := verifyJudgeRetries(anchors, judgeRuntime, judgment.TransactionID, judgment.RetryCount, judgeSupersededFromTrace(judgment.SupersededAttempts), ids); err != nil {
 			return fmt.Errorf("evaluation: failed content judgment %q: %w", criterion.ID, err)
 		}
 		return nil
@@ -713,7 +715,7 @@ func verifyFailedContentJudgment(cfg judge.Config, anchors *oracle.AnchorSet, tr
 	if !ids.claimAttempt(judgment.ProviderAttemptID) {
 		return mismatch("provider attempt %q is empty or reused", judgment.ProviderAttemptID)
 	}
-	if err := verifyJudgeRetries(anchors, trace.Inference, judgment.TransactionID, judgment.RetryCount, judgeSupersededFromTrace(judgment.SupersededAttempts), ids); err != nil {
+	if err := verifyJudgeRetries(anchors, judgeRuntime, judgment.TransactionID, judgment.RetryCount, judgeSupersededFromTrace(judgment.SupersededAttempts), ids); err != nil {
 		return fmt.Errorf("evaluation: failed content judgment %q: %w", criterion.ID, err)
 	}
 	expected, err := agentTraceMessages(rendered)
@@ -727,7 +729,7 @@ func verifyFailedContentJudgment(cfg judge.Config, anchors *oracle.AnchorSet, tr
 		return fmt.Errorf("evaluation: failed content judgment %q has no signed inference result or receipt: %w", criterion.ID, constants.ErrEvaluationContentJudgmentMissing)
 	}
 	result, receipt := judgment.InferenceResult.InferenceResult, judgment.Receipt.EventReceipt
-	if err := verifyJudgeReceipt(anchors, trace.Inference, judge.Score{Status: judge.StatusScored, TransactionID: judgment.TransactionID, Receipt: receipt, Result: result}); err != nil {
+	if err := verifyJudgeReceipt(anchors, judgeRuntime, judge.Score{Status: judge.StatusScored, TransactionID: judgment.TransactionID, Receipt: receipt, Result: result}); err != nil {
 		return fmt.Errorf("evaluation: failed content judgment %q: %w: %w", criterion.ID, constants.ErrEvaluationContentJudgmentMismatch, err)
 	}
 	_, _, err = judge.VerifyCriterionResult(cfg, judgment.ProviderAttemptID, judgment.RetryCount, result, receipt)
@@ -820,6 +822,7 @@ func attachContentJudgmentEvidence(result *evalv1.EvaluationAssignmentResult, tr
 	for _, judgment := range trace.ContentJudgments {
 		byCriterion[contentCriterionID(judgment.CriterionID)] = judgment
 	}
+	judgeRuntime := trace.EffectiveJudgeInference()
 	for _, grade := range result.GetSemanticGrades() {
 		judgment, ok := byCriterion[grade.GetCriterionId()]
 		if !ok {
@@ -837,8 +840,8 @@ func attachContentJudgmentEvidence(result *evalv1.EvaluationAssignmentResult, tr
 				BindingId:         attempt.ProviderAttemptID,
 				AssignmentId:      result.GetAssignmentId(),
 				TransactionId:     attempt.TransactionID,
-				OperatorId:        trace.Inference.OperatorID,
-				OperatorSessionId: trace.Inference.SessionID,
+				OperatorId:        judgeRuntime.OperatorID,
+				OperatorSessionId: judgeRuntime.SessionID,
 				ReceiptRef:        ref,
 				PolicyDecision:    agentPolicyDecisionAllow,
 				ActionType:        attempt.Receipt.GetActionType(),
@@ -870,8 +873,8 @@ func attachContentJudgmentEvidence(result *evalv1.EvaluationAssignmentResult, tr
 			BindingId:         judgment.ProviderAttemptID,
 			AssignmentId:      result.GetAssignmentId(),
 			TransactionId:     judgment.TransactionID,
-			OperatorId:        trace.Inference.OperatorID,
-			OperatorSessionId: trace.Inference.SessionID,
+			OperatorId:        judgeRuntime.OperatorID,
+			OperatorSessionId: judgeRuntime.SessionID,
 			ReceiptRef:        ref,
 			PolicyDecision:    agentPolicyDecisionAllow,
 			ActionType:        judgment.Receipt.GetActionType(),

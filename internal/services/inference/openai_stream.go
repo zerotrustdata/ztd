@@ -590,11 +590,12 @@ func (b *OpenAIBackend) statusError(status int, body []byte, model, attemptID st
 		switch {
 		case strings.Contains(message, "context length") || strings.Contains(message, "context window"):
 			kind = constants.ErrInferenceContextOverflow
-		case apiErr.Param == "temperature" || apiErr.Param == "top_p" || apiErr.Param == "reasoning" ||
+		case apiErr.Param == "temperature" || apiErr.Param == "top_p" ||
+			apiErr.Param == "reasoning" || strings.HasPrefix(apiErr.Param, "reasoning.") || apiErr.Param == "reasoning_effort" ||
 			apiErr.Param == "text" || apiErr.Param == "text.format" || apiErr.Param == "seed" || apiErr.Param == "stop" || apiErr.Param == "top_k" ||
 			apiErr.Code == "unsupported_parameter" || apiErr.Code == "invalid_json_schema" ||
 			strings.Contains(message, "temperature") || strings.Contains(message, "top_p") ||
-			strings.Contains(message, "reasoning") || strings.Contains(message, "schema"):
+			strings.Contains(message, "reasoning") || strings.Contains(message, "thinking") || strings.Contains(message, "schema"):
 			kind = constants.ErrInferenceCapabilityUnsupported
 		case apiErr.Param == "tools" || apiErr.Param == "tool_choice" || apiErr.Param == "parallel_tool_calls" ||
 			strings.Contains(message, "tool"):

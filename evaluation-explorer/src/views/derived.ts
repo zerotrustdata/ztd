@@ -1836,7 +1836,7 @@ export function modelCombinedOverallLeaderboardRows(
   return aggregateOverallRows(buildSizeFreeRoleRows(models, evaluations, 'all'), false);
 }
 
-/** Remote-hosted Overall leaderboard (Gemini, Anthropic, OpenAI): size-free scoring normalized
+/** Remote-hosted Overall leaderboard: size-free scoring normalized
  *  within the remote-hosted population across all three roles. */
 export function modelRemoteHostedLeaderboardRows(
   models: ModelSummary[],

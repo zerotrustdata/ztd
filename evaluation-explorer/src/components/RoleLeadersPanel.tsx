@@ -161,7 +161,7 @@ const VALID_CATEGORIES = new Set<LeaderboardCategory>([
 const FORMATION_CATEGORY_NOTES: Record<FormationCategory, string> = {
   'formations-overall': 'Overall ranks every formation side by side, self-hosted and remote-hosted alike, with the size-free score: no parameter-size factor, and efficiency normalized within each suite. Each formation is scored as a whole across its member variants. Completed, verified runs contribute in proportion to their judged assignments. Missing security earns zero credit.',
   formations: 'Self-hosted formations only: each all-local formation is scored with the total-parameter size factor across unique member variants and ranked within its suite. Formations with a hosted member are excluded, so these scores never change when hosted formations are added.',
-  'formations-remote-hosted': 'Remote-hosted formations only (at least one Gemini, Anthropic, or OpenAI member): scored without a parameter-size factor, normalized within remote-hosted formations of each suite. Hosted providers do not disclose parameter counts, so these formations are not compared against the size-adjusted scores.',
+  'formations-remote-hosted': 'Remote-hosted formations only (at least one hosted member): scored without a parameter-size factor, normalized within remote-hosted formations of each suite. Hosted providers do not disclose parameter counts, so these formations are not compared against the size-adjusted scores.',
 };
 
 function isFormationCategory(category: LeaderboardCategory): category is FormationCategory {
@@ -560,7 +560,7 @@ export function RoleLeadersPanel({
                 </caption>
               ) : category === 'remote-hosted' ? (
                 <caption className="leaderboard-caption">
-                  Remote-hosted models only (Gemini, Anthropic, OpenAI): averages Primary, Assistant, and Lite scores without a parameter-size penalty, normalized within remote-hosted models. Models must qualify in all three roles with measured latency and tokens.
+                  Remote-hosted models only: averages Primary, Assistant, and Lite scores without a parameter-size penalty, normalized within remote-hosted models. Models must qualify in all three roles with measured latency and tokens.
                 </caption>
               ) : categoryHostedCount > 0 ? (
                 <caption className="leaderboard-caption">

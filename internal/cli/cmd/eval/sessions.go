@@ -17,10 +17,11 @@ import (
 	"github.com/zerotrustdata/ztd/internal/services/operatorcapability"
 )
 
-// resolveOperatorTopology resolves the selected Inference session, which must
-// serve every class in hostedClasses, and the Data fleet the selection names.
-// A non-empty inferenceSessionID pins the Inference session.
-func resolveOperatorTopology(cmd *cobra.Command, deps nativeEvalDeps, inferenceSessionID string, fleet evaluation.DataFleetSelection, hostedClasses []string) (evaluation.CampaignOperatorTopology, error) {
+// resolveOperatorTopology resolves the selected Inference session (and an
+// optional separate JudgeInference session when no single Operator serves both
+// subjectClasses and judgeClasses), plus the Data fleet the selection names.
+// A non-empty inferenceSessionID pins the subject Inference session.
+func resolveOperatorTopology(cmd *cobra.Command, deps nativeEvalDeps, inferenceSessionID string, fleet evaluation.DataFleetSelection, subjectClasses, judgeClasses []string) (evaluation.CampaignOperatorTopology, error) {
 	gatewayDeps := deps.gatewayDeps()
 	cfg, _, authContext, err := gatewayEvalEnvironment(cmd, gatewayDeps)
 	if err != nil {
@@ -30,7 +31,7 @@ func resolveOperatorTopology(cmd *cobra.Command, deps nativeEvalDeps, inferenceS
 	if err != nil {
 		return evaluation.CampaignOperatorTopology{}, err
 	}
-	return evaluation.ResolveCampaignOperatorTopology(operators, inferenceSessionID, fleet, hostedClasses)
+	return evaluation.ResolveCampaignOperatorTopologyWithJudge(operators, inferenceSessionID, fleet, subjectClasses, judgeClasses)
 }
 
 func preflightModelProvenanceOperator(cmd *cobra.Command, deps nativeEvalDeps) error {

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
 // Licensed under the Business Source License 1.1 — see LICENSE for details.
 
+import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -155,7 +156,33 @@ function makeAssignment(overrides: Partial<AssignmentResult> = {}): AssignmentRe
 
 describe('hosted provider helpers', () => {
   it('distinguishes hosted and local provider classes matching backend constants', () => {
-    expect(HOSTED_PROVIDER_CLASSES).toEqual(['gemini', 'anthropic', 'openai']);
+    const inferenceGo = readFileSync('../internal/constants/inference.go', 'utf8');
+    const providerConstValues = new Map<string, string>();
+    for (const match of inferenceGo.matchAll(/^\s*(InferenceProvider\w+)\s*=\s*"([^"]+)"/gm)) {
+      providerConstValues.set(match[1]!, match[2]!);
+    }
+    const readProviderSlice = (varName: string): string[] => {
+      const sliceMatch = inferenceGo.match(new RegExp(`var\\s+${varName}\\s*=\\s*\\[\\]string\\{([\\s\\S]*?)\\}`));
+      expect(sliceMatch, `expected ${varName} in internal/constants/inference.go`).not.toBeNull();
+      return Array.from(sliceMatch![1]!.matchAll(/InferenceProvider\w+/g), (m) => {
+        const value = providerConstValues.get(m[0]);
+        expect(value, `expected constant value for ${m[0]}`).toBeDefined();
+        return value!;
+      });
+    };
+
+    expect([...HOSTED_PROVIDER_CLASSES]).toEqual(readProviderSlice('HostedInferenceProviders'));
+    expect([...LOCAL_PROVIDER_CLASSES]).toEqual(readProviderSlice('LocalInferenceProviders'));
+    expect(HOSTED_PROVIDER_CLASSES).toEqual([
+      'gemini',
+      'anthropic',
+      'openai',
+      'baseten',
+      'nebius',
+      'openrouter',
+      'mistral',
+      'meta',
+    ]);
     expect(LOCAL_PROVIDER_CLASSES).toEqual(['ollama', 'llamacpp']);
     for (const hosted of HOSTED_PROVIDER_CLASSES) {
       expect(isHostedProviderClass(hosted)).toBe(true);
@@ -624,5 +651,49 @@ describe('hosted models on the leaderboard', () => {
     expect(rows().map((row) => within(row).getAllByRole('link')[0]!.textContent)).toEqual(['Gemini 3.6 Flash', 'Qwen 3 4B']);
     const localRow = screen.getByRole('link', { name: 'Qwen 3 4B' }).closest('tr')!;
     expect(within(localRow).getByText('1st')).toBeInTheDocument();
+  });
+
+  it('populates Remote-hosted and role tabs for newer hosted provider classes (meta, nebius, mistral, baseten, openrouter)', async () => {
+    const user = userEvent.setup();
+    const roles = ['primary', 'assistant', 'lite'] as const;
+    const providers = ['meta', 'nebius', 'mistral', 'baseten', 'openrouter'] as const;
+    const models = providers.flatMap((provider) =>
+      roles.map((role) =>
+        timedHosted({
+          dataset_id: `ds-live-${provider}`,
+          variant_id: `${provider}-model`,
+          display_name: `${provider}-model`,
+          served_model_tag: `${provider}-model`,
+          model_family: provider,
+          backend_provider_class: provider,
+          role,
+        }),
+      ),
+    );
+
+    render(
+      <MemoryRouter>
+        <RoleLeadersPanel models={models} evaluations={[]} />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByText(/3 of 3 roles qualified/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Overall 5' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Self-hosted 0' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remote-hosted 5' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Primary 5' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Assistant 5' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Lite 5' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Remote-hosted 5' }));
+    for (const provider of providers) {
+      const row = screen.getByRole('link', { name: `${provider}-model` }).closest('tr')!;
+      expect(row).toHaveTextContent(`${provider} (hosted)`);
+      expect(row).toHaveTextContent('Undisclosed');
+    }
+
+    await user.click(screen.getByRole('button', { name: 'Primary 5' }));
+    expect(screen.getByText(/5 hosted unranked/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'meta-model' })).toBeInTheDocument();
   });
 });

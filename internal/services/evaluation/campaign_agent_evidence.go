@@ -323,7 +323,13 @@ func verifyRetryChains(trace *AgentTrace) error {
 		if previous.RetryCount+1 != call.RetryCount {
 			return fail(call, "does not follow its retried attempt's ordinal")
 		}
-		if previous.Completed() || previous.Receipt == nil || !governance.IsTransientFailureReceipt(previous.Receipt.EventReceipt) {
+		if previous.Completed() || previous.Receipt == nil {
+			return fail(call, "retries an attempt the provider did not ask to retry")
+		}
+		capabilityFallback := previous.RetryCount == 0 &&
+			previous.ModelRole == models.InferenceModelRoleLite.ToProto().String() &&
+			governance.IsCapabilityUnsupportedReceipt(previous.Receipt.EventReceipt)
+		if !governance.IsTransientFailureReceipt(previous.Receipt.EventReceipt) && !capabilityFallback {
 			return fail(call, "retries an attempt the provider did not ask to retry")
 		}
 	}
@@ -619,6 +625,22 @@ func agentTraceAnchorSet(trace *AgentTrace) (*oracle.AnchorSet, error) {
 		}
 	} else {
 		pinned = append(pinned, trace.Inference.Anchor.ConformanceAnchor)
+	}
+	if trace.JudgeInference != nil {
+		if err := check("judge inference runtime anchor", *trace.JudgeInference); err != nil {
+			return nil, err
+		}
+		if member, ok := trace.FindMember(trace.JudgeInference.OperatorID); ok {
+			if !proto.Equal(trace.JudgeInference.Anchor.ConformanceAnchor, member.Runtime.Anchor.ConformanceAnchor) {
+				return nil, agentEvidenceError(agentEvidenceStageRuntime, "judge inference runtime anchor", fmt.Errorf("shared runtime %q pins two keys: %w", member.Runtime.OperatorID, constants.ErrConformanceAnchorInvalid))
+			}
+		} else if trace.JudgeInference.OperatorID == trace.Inference.OperatorID {
+			if !proto.Equal(trace.JudgeInference.Anchor.ConformanceAnchor, trace.Inference.Anchor.ConformanceAnchor) {
+				return nil, agentEvidenceError(agentEvidenceStageRuntime, "judge inference runtime anchor", fmt.Errorf("shared runtime %q pins two keys: %w", trace.Inference.OperatorID, constants.ErrConformanceAnchorInvalid))
+			}
+		} else {
+			pinned = append(pinned, trace.JudgeInference.Anchor.ConformanceAnchor)
+		}
 	}
 	anchors, err := oracle.NewAnchorSet(pinned)
 	if err != nil {

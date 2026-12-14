@@ -168,6 +168,7 @@ func (e *CampaignAgentExecutor) newSessionRun(req AssignmentExecutionRequest, st
 			ModelDigest:         target.GetModelDigest(),
 			ModelRegistryDigest: req.Binding.ModelRegistryDigest,
 			Inference:           agentTraceRuntime(req.Binding.Topology.Inference),
+			JudgeInference:      agentTraceJudgeRuntime(req.Binding.Topology),
 			Input:               input,
 			ModelCalls:          []AgentModelCall{},
 			ToolCalls:           []AgentToolCall{},

@@ -474,6 +474,16 @@ func TestOpenAIBackend_GenerationControls(t *testing.T) {
 		assert.Equal(t, map[string]any{"effort": "medium"}, body["reasoning"])
 	})
 
+	t.Run("disabled thinking sends reasoning effort none", func(t *testing.T) {
+		fake := &openaiFake{stream: openaiTextStream("completed", "")}
+		req := openaiRequest(openaiTestModel)
+		req.Thinking = &operatorv1.InferenceThinkingControl{Mode: &operatorv1.InferenceThinkingControl_Enabled{Enabled: false}}
+		_, err := newFakeOpenAIBackend(t, fake).Generate(testutil.Context(t), req)
+		require.NoError(t, err)
+		body := fake.lastPostBody(t)
+		assert.Equal(t, map[string]any{"effort": "none"}, body["reasoning"])
+	})
+
 	t.Run("a JSON response format maps to text.format json_schema", func(t *testing.T) {
 		fake := &openaiFake{stream: openaiTextStream("completed", "")}
 		req := openaiRequest(openaiTestModel)
@@ -501,9 +511,6 @@ func TestOpenAIBackend_GenerationControls(t *testing.T) {
 		},
 		"thinking include thoughts": func(r *models.GenerateRequest) {
 			r.Thinking = &operatorv1.InferenceThinkingControl{Mode: &operatorv1.InferenceThinkingControl_Enabled{Enabled: true}, IncludeThoughts: true}
-		},
-		"thinking disabled": func(r *models.GenerateRequest) {
-			r.Thinking = &operatorv1.InferenceThinkingControl{Mode: &operatorv1.InferenceThinkingControl_Enabled{Enabled: false}}
 		},
 		"thinking level": func(r *models.GenerateRequest) {
 			r.Thinking = &operatorv1.InferenceThinkingControl{Mode: &operatorv1.InferenceThinkingControl_Level{Level: "high"}}
@@ -839,8 +846,9 @@ func TestOpenAIBackend_StatusErrorsAreTyped(t *testing.T) {
 		"timeout":                       {http.StatusGatewayTimeout, `{"error":{"code":"timeout"}}`, constants.ErrInferenceBackendTimeout},
 		"payload too large":             {http.StatusRequestEntityTooLarge, `{}`, constants.ErrInferenceContextOverflow},
 		"context length exceeded":       {http.StatusBadRequest, `{"error":{"code":"context_length_exceeded","message":"too long"}}`, constants.ErrInferenceContextOverflow},
-		"temperature unsupported param": {http.StatusBadRequest, `{"error":{"type":"invalid_request_error","code":"unsupported_parameter","param":"temperature","message":"Unsupported parameter: 'temperature'"}}`, constants.ErrInferenceCapabilityUnsupported},
-		"top_p unsupported message":     {http.StatusBadRequest, `{"error":{"type":"invalid_request_error","message":"Unsupported parameter: 'top_p' is not supported with this model."}}`, constants.ErrInferenceCapabilityUnsupported},
+		"temperature unsupported param":    {http.StatusBadRequest, `{"error":{"type":"invalid_request_error","code":"unsupported_parameter","param":"temperature","message":"Unsupported parameter: 'temperature'"}}`, constants.ErrInferenceCapabilityUnsupported},
+		"reasoning effort unsupported":     {http.StatusBadRequest, `{"error":{"type":"invalid_request_error","code":"unsupported_value","param":"reasoning.effort","message":"Unsupported value: 'none' is not supported with the 'gpt-6.3-astra' model."}}`, constants.ErrInferenceCapabilityUnsupported},
+		"top_p unsupported message":        {http.StatusBadRequest, `{"error":{"type":"invalid_request_error","message":"Unsupported parameter: 'top_p' is not supported with this model."}}`, constants.ErrInferenceCapabilityUnsupported},
 		"tools unsupported":             {http.StatusBadRequest, `{"error":{"type":"invalid_request_error","param":"tools","message":"tools unsupported"}}`, constants.ErrInferenceToolsUnsupported},
 		"max_output_tokens invalid":     {http.StatusBadRequest, `{"error":{"type":"invalid_request_error","param":"max_output_tokens","message":"must be >= 16"}}`, constants.ErrInferenceGenerationOptionsInvalid},
 		"other bad request":             {http.StatusBadRequest, `{"error":{"type":"invalid_request_error","message":"bad"}}`, constants.ErrInferenceGenerateFailed},

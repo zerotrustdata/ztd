@@ -299,3 +299,51 @@ func TestCampaignOperatorTopology_ForScenarioRunsAFleetScenarioOnItsOwnPositions
 	_, err = run.ForScenario(ScenarioFleet{MinOperators: 4})
 	require.ErrorIs(t, err, constants.ErrHarnessRosterTooSmall)
 }
+
+func TestResolveCampaignOperatorTopologyWithJudge_SplitsSubjectAndJudgeOperators(t *testing.T) {
+	subjectSigner := oracletest.NewSigner(t)
+	judgeSigner := oracletest.NewSigner(t)
+
+	nebiusOp := anchoredOperator(topologyOperator("op-nebius", "sess-nebius", constants.OperatorCapabilityData, constants.OperatorCapabilityInference), subjectSigner)
+	nebiusOp.RuntimeConfig.InferenceHostedProviders = []string{constants.InferenceProviderNebius}
+
+	llamaOp := anchoredOperator(topologyOperator("op-beepboop", "sess-beepboop", constants.OperatorCapabilityData, constants.OperatorCapabilityInference), judgeSigner)
+	llamaOp.RuntimeConfig.InferenceLlamacppEndpoint = "http://127.0.0.1:11481"
+
+	operators := []*operatorv1.OperatorDocument{nebiusOp, llamaOp}
+
+	topology, err := ResolveCampaignOperatorTopologyWithJudge(
+		operators,
+		"sess-nebius",
+		DataFleetSelection{OperatorIDs: []string{"op-nebius"}},
+		[]string{constants.InferenceProviderNebius},
+		[]string{constants.InferenceProviderLlamaCpp},
+	)
+	require.NoError(t, err)
+	assert.Equal(t, "op-nebius", topology.Inference.OperatorID)
+	assert.Equal(t, "sess-nebius", topology.Inference.OperatorSessionID)
+	assert.True(t, topology.HasSeparateJudgeInference())
+	assert.Equal(t, "op-beepboop", topology.EffectiveJudgeInference().OperatorID)
+	assert.Equal(t, "sess-beepboop", topology.EffectiveJudgeInference().OperatorSessionID)
+
+	anchored, err := topology.WithAnchors(operators)
+	require.NoError(t, err)
+	require.NoError(t, anchored.ValidateAnchored())
+	assert.Equal(t, subjectSigner.KeyID, anchored.Inference.Anchor.GetKeyId())
+	assert.Equal(t, judgeSigner.KeyID, anchored.JudgeInference.Anchor.GetKeyId())
+
+	// When one operator serves both subject and judge, JudgeInference stays empty.
+	llamaWithNebius := anchoredOperator(topologyOperator("op-beepboop", "sess-beepboop", constants.OperatorCapabilityData, constants.OperatorCapabilityInference), judgeSigner)
+	llamaWithNebius.RuntimeConfig.InferenceLlamacppEndpoint = "http://127.0.0.1:11481"
+	llamaWithNebius.RuntimeConfig.InferenceHostedProviders = []string{constants.InferenceProviderNebius}
+	combined, err := ResolveCampaignOperatorTopologyWithJudge(
+		[]*operatorv1.OperatorDocument{llamaWithNebius},
+		"",
+		DataFleetSelection{OperatorIDs: []string{"op-beepboop"}},
+		[]string{constants.InferenceProviderNebius},
+		[]string{constants.InferenceProviderLlamaCpp},
+	)
+	require.NoError(t, err)
+	assert.False(t, combined.HasSeparateJudgeInference())
+	assert.Equal(t, "op-beepboop", combined.EffectiveJudgeInference().OperatorID)
+}

@@ -310,6 +310,7 @@ type AgentTrace struct {
 	// names a roster member's runtime, whose bracket must then account for
 	// both roles' executions.
 	Inference         AgentTraceRuntime            `json:"inference"`
+	JudgeInference    *AgentTraceRuntime           `json:"judge_inference,omitempty"`
 	Roster            []AgentTraceRosterMember     `json:"roster"`
 	RosterJoins       []AgentTraceRosterJoin       `json:"roster_joins,omitempty"`
 	DeployEnrollments []AgentTraceDeployEnrollment `json:"deploy_enrollments,omitempty"`
@@ -670,6 +671,28 @@ func agentTraceRuntime(runtime CampaignOperatorRuntime) AgentTraceRuntime {
 		traced.Anchor = &AgentTraceAnchor{ConformanceAnchor: runtime.Anchor}
 	}
 	return traced
+}
+
+// agentTraceJudgeRuntime records a separate judge Inference runtime when the
+// topology routes pinned-judge calls to a different runtime than Inference.
+func agentTraceJudgeRuntime(topology CampaignOperatorTopology) *AgentTraceRuntime {
+	if !topology.HasSeparateJudgeInference() {
+		return nil
+	}
+	traced := agentTraceRuntime(topology.JudgeInference)
+	return &traced
+}
+
+// EffectiveJudgeInference returns the runtime that signed judge receipts:
+// JudgeInference when a separate runtime served the judge, otherwise Inference.
+func (t *AgentTrace) EffectiveJudgeInference() AgentTraceRuntime {
+	if t != nil && t.JudgeInference != nil {
+		return *t.JudgeInference
+	}
+	if t == nil {
+		return AgentTraceRuntime{}
+	}
+	return t.Inference
 }
 
 // interrogatorAsked reports whether text is a completed Interrogator call's

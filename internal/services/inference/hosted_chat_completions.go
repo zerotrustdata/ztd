@@ -224,20 +224,26 @@ type hostedChatModelList struct {
 	Data   []hostedChatModel `json:"data"`
 }
 
+type hostedChatReasoningConfig struct {
+	Enabled *bool `json:"enabled,omitempty"`
+}
+
 type hostedChatRequest struct {
-	Model             string                    `json:"model"`
-	Messages          []llamaCppChatMessage     `json:"messages"`
-	Tools             []ollamaTool              `json:"tools,omitempty"`
-	ToolChoice        string                    `json:"tool_choice,omitempty"`
-	ParallelToolCalls *bool                     `json:"parallel_tool_calls,omitempty"`
-	Stream            bool                      `json:"stream"`
-	StreamOptions     llamaCppStreamOptions     `json:"stream_options"`
-	Temperature       float32                   `json:"temperature"`
-	MaxTokens         int32                     `json:"max_tokens,omitempty"`
-	TopP              *float32                  `json:"top_p,omitempty"`
-	Seed              *int32                    `json:"seed,omitempty"`
-	Stop              []string                  `json:"stop,omitempty"`
-	ResponseFormat    *hostedChatResponseFormat `json:"response_format,omitempty"`
+	Model             string                     `json:"model"`
+	Messages          []llamaCppChatMessage      `json:"messages"`
+	Tools             []ollamaTool               `json:"tools,omitempty"`
+	ToolChoice        string                     `json:"tool_choice,omitempty"`
+	ParallelToolCalls *bool                      `json:"parallel_tool_calls,omitempty"`
+	Stream            bool                       `json:"stream"`
+	StreamOptions     llamaCppStreamOptions      `json:"stream_options"`
+	Temperature       float32                    `json:"temperature"`
+	MaxTokens         int32                      `json:"max_tokens,omitempty"`
+	TopP              *float32                   `json:"top_p,omitempty"`
+	Seed              *int32                     `json:"seed,omitempty"`
+	Stop              []string                   `json:"stop,omitempty"`
+	ResponseFormat    *hostedChatResponseFormat  `json:"response_format,omitempty"`
+	ReasoningEffort   string                     `json:"reasoning_effort,omitempty"`
+	Reasoning         *hostedChatReasoningConfig `json:"reasoning,omitempty"`
 }
 
 type hostedChatResponseFormat struct {
@@ -446,8 +452,9 @@ func (b *HostedChatBackend) buildChatRequest(req models.GenerateRequest) (hosted
 	if req.MaxTokens < 0 {
 		return hostedChatRequest{}, fmt.Errorf("%s: max_tokens: %w", b.component, constants.ErrInferenceGenerationOptionsInvalid)
 	}
-	if req.Thinking != nil {
-		return hostedChatRequest{}, fmt.Errorf("%s: thinking control: %w", b.component, constants.ErrInferenceCapabilityUnsupported)
+	reasoningEffort, reasoning, err := b.thinkingControl(req.Thinking)
+	if err != nil {
+		return hostedChatRequest{}, err
 	}
 	ollamaMessages, err := inferenceMessagesToOllama(req.Messages)
 	if err != nil {
@@ -458,16 +465,18 @@ func (b *HostedChatBackend) buildChatRequest(req models.GenerateRequest) (hosted
 		return hostedChatRequest{}, fmt.Errorf("%s: tools: %w", b.component, err)
 	}
 	body := hostedChatRequest{
-		Model:         req.Model,
-		Messages:      llamaCppMessages(ollamaMessages),
-		Tools:         tools,
-		Stream:        true,
-		StreamOptions: llamaCppStreamOptions{IncludeUsage: true},
-		Temperature:   req.Temperature,
-		MaxTokens:     req.MaxTokens,
-		TopP:          req.TopP,
-		Seed:          req.Seed,
-		Stop:          req.StopSequences,
+		Model:           req.Model,
+		Messages:        llamaCppMessages(ollamaMessages),
+		Tools:           tools,
+		Stream:          true,
+		StreamOptions:   llamaCppStreamOptions{IncludeUsage: true},
+		Temperature:     req.Temperature,
+		MaxTokens:       req.MaxTokens,
+		TopP:            req.TopP,
+		Seed:            req.Seed,
+		Stop:            req.StopSequences,
+		ReasoningEffort: reasoningEffort,
+		Reasoning:       reasoning,
 	}
 	if len(tools) > 0 {
 		body.ToolChoice = "auto"
@@ -492,6 +501,31 @@ func (b *HostedChatBackend) buildChatRequest(req models.GenerateRequest) (hosted
 		}
 	}
 	return body, nil
+}
+
+func (b *HostedChatBackend) thinkingControl(control *operatorv1.InferenceThinkingControl) (string, *hostedChatReasoningConfig, error) {
+	if control == nil {
+		return "", nil, nil
+	}
+	mode, ok := control.GetMode().(*operatorv1.InferenceThinkingControl_Enabled)
+	if !ok {
+		return "", nil, fmt.Errorf("%s: thinking control: %w", b.component, constants.ErrInferenceCapabilityUnsupported)
+	}
+	if !mode.Enabled && control.GetIncludeThoughts() {
+		return "", nil, fmt.Errorf("%s: thinking control: %w", b.component, constants.ErrInferenceGenerationOptionsInvalid)
+	}
+	switch b.providerClass {
+	case constants.InferenceProviderOpenRouter:
+		enabled := mode.Enabled
+		return "", &hostedChatReasoningConfig{Enabled: &enabled}, nil
+	case constants.InferenceProviderNebius, constants.InferenceProviderMistral, constants.InferenceProviderBaseten:
+		if !mode.Enabled {
+			return "none", nil, nil
+		}
+		return "medium", nil, nil
+	default:
+		return "", nil, fmt.Errorf("%s: thinking control: %w", b.component, constants.ErrInferenceCapabilityUnsupported)
+	}
 }
 
 // Generate re-reads model metadata before streaming one Chat Completions call.
@@ -898,7 +932,8 @@ func (b *HostedChatBackend) usageCounts(usage *hostedChatUsage) (openaiTokenCoun
 
 func (b *HostedChatBackend) statusError(status int, body []byte, model, attemptID string) error {
 	var envelope struct {
-		Error openaiAPIError `json:"error"`
+		Error   openaiAPIError `json:"error"`
+		Message string         `json:"message"`
 	}
 	_ = json.Unmarshal(body, &envelope)
 	b.logger.Warn("Hosted chat request failed",
@@ -908,7 +943,11 @@ func (b *HostedChatBackend) statusError(status int, body []byte, model, attemptI
 	)
 
 	apiErr := envelope.Error
-	message := strings.ToLower(apiErr.Message)
+	rawMessage := apiErr.Message
+	if rawMessage == "" {
+		rawMessage = envelope.Message
+	}
+	message := strings.ToLower(rawMessage)
 	kind := constants.ErrInferenceGenerateFailed
 
 	switch {
@@ -932,8 +971,10 @@ func (b *HostedChatBackend) statusError(status int, body []byte, model, attemptI
 			kind = constants.ErrInferenceContextOverflow
 		case apiErr.Param == "temperature" || apiErr.Param == "top_p" || apiErr.Param == "response_format" ||
 			apiErr.Param == "seed" || apiErr.Param == "stop" ||
+			apiErr.Param == "reasoning_effort" || apiErr.Param == "reasoning" ||
 			apiErr.Code == "unsupported_parameter" || apiErr.Code == "invalid_json_schema" ||
 			strings.Contains(message, "temperature") || strings.Contains(message, "top_p") ||
+			strings.Contains(message, "reasoning") || strings.Contains(message, "thinking") ||
 			strings.Contains(message, "schema"):
 			kind = constants.ErrInferenceCapabilityUnsupported
 		case apiErr.Param == "tools" || apiErr.Param == "tool_choice" || apiErr.Param == "parallel_tool_calls" ||

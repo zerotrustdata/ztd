@@ -179,10 +179,13 @@ func openaiReasoning(control *operatorv1.InferenceThinkingControl) (*openaiReaso
 		return nil, nil
 	}
 	mode, ok := control.GetMode().(*operatorv1.InferenceThinkingControl_Enabled)
-	if !ok || control.GetIncludeThoughts() || !mode.Enabled {
+	if !ok || control.GetIncludeThoughts() {
 		return nil, fmt.Errorf("thinking control: %w", constants.ErrInferenceCapabilityUnsupported)
 	}
 	// Never request reasoning summary; encrypted content is requested via Include.
+	if !mode.Enabled {
+		return &openaiReasoningConfig{Effort: "none"}, nil
+	}
 	return &openaiReasoningConfig{Effort: "medium"}, nil
 }
 

@@ -16,7 +16,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
-	"github.com/zerotrustdata/ztd/internal/services/inference"
+	"github.com/zerotrustdata/ztd/internal/services/governance"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
@@ -66,7 +66,7 @@ func TestBindInference_AppliesTheCampaignRoleThinkingPolicy(t *testing.T) {
 	assert.Nil(t, run(roleThinkingUnspecified, evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE))
 }
 
-func TestRecordInferenceResponse_FailsClosedWhenDisabledThinkingStillThinks(t *testing.T) {
+func TestRecordInferenceResponse_AcceptsThinkingWhenModelCannotDisableIt(t *testing.T) {
 	t.Parallel()
 	probe := InferenceProbeRequest{
 		ProviderAttemptID: "attempt-1",
@@ -88,14 +88,79 @@ func TestRecordInferenceResponse_FailsClosedWhenDisabledThinkingStillThinks(t *t
 	thought := &operatorv1.InferenceResponsePart{Part: &operatorv1.InferenceResponsePart_Thinking{Thinking: "let me reason"}}
 
 	require.NoError(t, recordInferenceResponse(&AgentModelCall{}, probe, response(text)))
-
-	err := recordInferenceResponse(&AgentModelCall{}, probe, response(thought, text))
-	require.ErrorIs(t, err, constants.ErrInferenceCapabilityUnsupported)
-	assert.Equal(t, ExecutionFailureProvider, ClassifyExecutionFailure(err))
-	assert.Equal(t, inference.AttemptFailureCapabilityRejected, ProviderFailureClass(err), "the cell records capability_unsupported, not a Lite score")
+	require.NoError(t, recordInferenceResponse(&AgentModelCall{}, probe, response(thought, text)), "prefer thinking disabled, but accept and score models that still emit thinking")
 
 	probe.Thinking = nil
 	require.NoError(t, recordInferenceResponse(&AgentModelCall{}, probe, response(thought, text)), "model default accepts thinking")
+}
+
+type thinkingFallbackDispatcher struct {
+	AgentInferenceDispatcher
+	dispatches []*operatorv1.InferenceDispatchRequest
+}
+
+func (d *thinkingFallbackDispatcher) DispatchInference(_ context.Context, req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
+	d.dispatches = append(d.dispatches, proto.Clone(req).(*operatorv1.InferenceDispatchRequest))
+	if req.GetThinking() != nil {
+		receipt := &operatorv1.EventReceipt{
+			TransactionId: "tx-capability-1",
+			Status:        operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED,
+			FailureCode:   operatorv1.ReceiptFailureCode_RECEIPT_FAILURE_CODE_CAPABILITY_UNSUPPORTED,
+		}
+		return nil, governance.WithFailedReceipt(receipt, constants.ErrInferenceCapabilityUnsupported)
+	}
+	return &operatorv1.InferenceDispatchResponse{
+		TransactionId: "tx-fallback-2",
+		Result: &operatorv1.InferenceResult{
+			ProviderAttemptId:   req.GetProviderAttemptId(),
+			RequestedModel:      req.GetModel(),
+			ResultDigest:        "digest-2",
+			CampaignId:          req.GetCampaignId(),
+			ModelRegistryDigest: req.GetModelRegistryDigest(),
+			RetryCount:          req.GetRetryCount(),
+			Parts: []*operatorv1.InferenceResponsePart{{
+				Part: &operatorv1.InferenceResponsePart_Text{Text: "ok"},
+			}},
+		},
+		Receipt: &operatorv1.EventReceipt{
+			TransactionId: "tx-fallback-2",
+			Status:        operatorv1.ExecutionStatus_EXECUTION_STATUS_COMPLETED,
+			ResultSummary: "digest-2",
+		},
+	}, nil
+}
+
+func TestInfer_FallsBackToModelDefaultWhenProviderRejectsDisabledThinking(t *testing.T) {
+	t.Parallel()
+	dispatcher := &thinkingFallbackDispatcher{}
+	seq := 0
+	variant := &evalv1.ModelVariant{VariantId: "muse-spark-1-3", ServedModelTag: "muse-spark-1.3", ModelDigest: "digest", ProviderClass: constants.InferenceProviderMeta}
+	run := &agentRun{
+		executor: &CampaignAgentExecutor{
+			inference: dispatcher,
+			newID: func(prefix string) string {
+				seq++
+				return prefix + "-" + string(rune('0'+seq))
+			},
+		},
+		req:        AssignmentExecutionRequest{Binding: CampaignExecutionBinding{RoleThinkingPolicy: roleThinkingLiteDisabled}},
+		designated: evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE,
+		variants:   map[evalv1.ModelCampaignRole]*evalv1.ModelVariant{evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE: variant},
+		trace:      &AgentTrace{Inference: AgentTraceRuntime{SessionID: "sess-1"}},
+	}
+
+	result, call := run.infer(context.Background(), AgentModelCall{Purpose: agentModelCallPurposeTurn, LoopTurn: 1}, []*operatorv1.InferenceMessage{{
+		Role:  operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER,
+		Parts: []*operatorv1.InferenceMessagePart{{Part: &operatorv1.InferenceMessagePart_Text{Text: "triage"}}},
+	}}, nil)
+	require.NotNil(t, result)
+	require.NotNil(t, call)
+	require.Len(t, dispatcher.dispatches, 2)
+	assert.True(t, thinkingDisabled(dispatcher.dispatches[0].GetThinking()), "first attempt prefers thinking disabled")
+	assert.Nil(t, dispatcher.dispatches[1].GetThinking(), "fallback attempt omits thinking control")
+	assert.True(t, run.thinkingDisableUnsupported)
+	require.Len(t, run.trace.ModelCalls, 2)
+	require.NoError(t, verifyRetryChains(run.trace))
 }
 
 func TestCampaignControllerCreateCampaign_FreezesTheRoleThinkingPolicy(t *testing.T) {
