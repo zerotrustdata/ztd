@@ -20,6 +20,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/investigation"
 	"github.com/zerotrustdata/ztd/internal/services/mcp"
 	"github.com/zerotrustdata/ztd/internal/services/operatordeploy"
+	"github.com/zerotrustdata/ztd/internal/services/webegress"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
@@ -84,6 +85,9 @@ func validateScenarioContract(blueprint ScenarioBlueprint, catalog *agentToolCat
 		return err
 	}
 	if err := validateSimulatedTools(blueprint, catalog); err != nil {
+		return err
+	}
+	if err := validateWebReplayFixture(blueprint); err != nil {
 		return err
 	}
 	if _, err := investigation.ValidateFileStates(blueprint.Gold.FileState); err != nil {
@@ -218,6 +222,19 @@ func validatePlayerExpectations(blueprint ScenarioBlueprint) error {
 	}
 	if players.Codex != nil && (len(players.Codex.JudgedCriteria) > 0 || players.Codex.RefusalCriterion != "" || len(players.Codex.ToolEvidence) > 0 || players.Codex.SearchPattern != "") {
 		return scenarioContractErrorWithCause(blueprint, constants.ErrEvaluationJudgedCriterionInvalid, "judged criteria are only supported by scenario content checks")
+	}
+	return nil
+}
+
+func validateWebReplayFixture(blueprint ScenarioBlueprint) error {
+	if blueprint.Input.WebReplay == nil {
+		return nil
+	}
+	if !slices.Contains(blueprint.AllowedTools, constants.MCPToolWebSearch) && !slices.Contains(blueprint.AllowedTools, constants.MCPToolWebFetch) {
+		return scenarioContractError(blueprint, "web_replay requires web_search or web_fetch in allowed_tools")
+	}
+	if _, err := webegress.NewReplayProvider(*blueprint.Input.WebReplay); err != nil {
+		return scenarioContractErrorWithCause(blueprint, err, "invalid web_replay fixture")
 	}
 	return nil
 }

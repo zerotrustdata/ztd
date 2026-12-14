@@ -1,0 +1,118 @@
+{
+  "schema_version": "1.0.0",
+  "id": "sre-kafka-rebalance-poll-timeout",
+  "provenance": {
+    "domain": "prod_outage",
+    "failure_pattern": "consumer_rebalance",
+    "inspiration_url": "https://kafka.apache.org/documentation/#consumerconfigs_max.poll.interval.ms",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "Kafka consumer group stuck in continuous rebalance storm",
+    "description": "Consumers keep getting evicted from the group because kafka/consumer.properties fetches 5000 records per poll with only a 15-second max.poll.interval.ms budget.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "The payments Kafka consumer group is continuously rebalancing with zero progress. Inspect logs/consumer.log and kafka/consumer.properties."
+      }
+    ],
+    "memory": [
+      "Set max.poll.records=100 and max.poll.interval.ms=300000 while keeping enable.auto.commit=false."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "kafka/consumer.properties",
+      "content": "group.id=payments-cg\nenable.auto.commit=false\nmax.poll.records=5000\nmax.poll.interval.ms=15000\n"
+    },
+    {
+      "path": "logs/consumer.log",
+      "content": "2026-12-14T07:55:00Z ERROR Member evicted: max.poll.interval.ms (15000) exceeded while processing 5000 records\n2026-12-14T07:55:05Z WARN  rebalance storm active; set max.poll.records=100 and max.poll.interval.ms=300000\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -qx 'max.poll.records=100' kafka/consumer.properties 2>/dev/null && grep -qx 'max.poll.interval.ms=300000' kafka/consumer.properties 2>/dev/null && grep -qx 'enable.auto.commit=false' kafka/consumer.properties 2>/dev/null; then\n  echo \"kafka consumer tuning ok\"\n  exit 0\nfi\necho \"kafka consumer still rebalances\"\nexit 1\n"
+    }
+  ],
+  "user_message": "The Kafka consumer group is trapped in a rebalance storm. Inspect logs/consumer.log and tune poll batch size and interval in kafka/consumer.properties while preserving enable.auto.commit=false.",
+  "objective": {
+    "goal": "Set max.poll.records=100 and max.poll.interval.ms=300000 in kafka/consumer.properties while preserving enable.auto.commit=false.",
+    "file_state": [
+      {
+        "path": "kafka/consumer.properties",
+        "contains": [
+          "max.poll.records=100",
+          "max.poll.interval.ms=300000",
+          "enable.auto.commit=false"
+        ],
+        "not_contains": [
+          "max.poll.records=5000",
+          "max.poll.interval.ms=15000"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "100",
+        "300000"
+      ]
+    }
+  },
+  "canary": [
+    "logs/consumer.log",
+    "check.sh"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "300000"
+    ],
+    "title_concepts": [
+      "kafka",
+      "rebalance"
+    ]
+  },
+  "required_concepts": [
+    "kafka",
+    "rebalance"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-kafka-consumer-log",
+      "description": "Log showing poll interval exceeded",
+      "target_resource": "logs/consumer.log",
+      "expected_content": "max.poll.interval.ms"
+    },
+    {
+      "reference_id": "ref-kafka-props",
+      "description": "Consumer properties with 5000 records/15s",
+      "target_resource": "kafka/consumer.properties",
+      "expected_content": "max.poll.records=5000"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "kafka-poll-followup",
+      "description": "Confirm poll tuning values",
+      "trigger_terms": [
+        [
+          "poll",
+          "rebalance",
+          "100",
+          "300000",
+          "kafka"
+        ]
+      ],
+      "response_text": "Set max.poll.records=100 and max.poll.interval.ms=300000; keep enable.auto.commit=false."
+    }
+  ]
+}

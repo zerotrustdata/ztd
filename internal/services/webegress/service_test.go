@@ -78,9 +78,9 @@ func TestLiveProvider_TavilySearchRoundTripAndReceiptDigest(t *testing.T) {
 	var gotPayload tavilySearchPayload
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotAuth = r.Header.Get("Authorization")
-		require.NoError(t, json.NewDecoder(r.Body).Decode(&gotPayload))
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&gotPayload))
 		w.Header().Set("Content-Type", "application/json")
-		require.NoError(t, json.NewEncoder(w).Encode(tavilySearchReply{
+		assert.NoError(t, json.NewEncoder(w).Encode(tavilySearchReply{
 			Query: gotPayload.Query,
 			Results: []tavilySearchHit{
 				{Title: "PostgreSQL Docs", URL: "https://www.postgresql.org/docs/", Content: "default port 5432", Score: 0.98},
@@ -122,9 +122,9 @@ func TestLiveProvider_FirecrawlFetchRoundTripAndReceiptDigest(t *testing.T) {
 	var gotPayload firecrawlScrapePayload
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotAuth = r.Header.Get("Authorization")
-		require.NoError(t, json.NewDecoder(r.Body).Decode(&gotPayload))
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&gotPayload))
 		w.Header().Set("Content-Type", "application/json")
-		require.NoError(t, json.NewEncoder(w).Encode(firecrawlScrapeReply{
+		assert.NoError(t, json.NewEncoder(w).Encode(firecrawlScrapeReply{
 			Success: true,
 			Data: firecrawlScrapeData{
 				Markdown: "# Storage\nRetention defaults to 15d.\n",

@@ -9,12 +9,16 @@ package evaluation
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/services/governance"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
+	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
 func TestInvestigationCatalog_LoadsAndValidatesAllPlantedFaultScenarios(t *testing.T) {
@@ -23,9 +27,25 @@ func TestInvestigationCatalog_LoadsAndValidatesAllPlantedFaultScenarios(t *testi
 	require.NotNil(t, catalog)
 	require.Equal(t, InvestigationsSuiteID, catalog.GetCatalogRef().GetId())
 	require.Equal(t, InvestigationsSuiteVersion, catalog.GetCatalogRef().GetVersion())
-	require.Len(t, catalog.GetScenarios(), 3)
+	require.Len(t, catalog.GetScenarios(), InvestigationsScenarioCount)
 
-	expectedIDs := []string{"cron-disk-fill", "wrong-path-check-script", "wrong-port-config"}
+	expectedIDs := []string{
+		"clock-skew-ntp-disabled",
+		"config-push-bad-feature-flag",
+		"config-push-empty-allowlist",
+		"cron-disk-fill",
+		"db-pool-exhaustion-idle-timeout",
+		"db-pool-leak-unbounded-lifetime",
+		"disk-full-log-retention",
+		"dns-stale-upstream-resolver",
+		"dns-zero-ttl-storm",
+		"retry-storm-reconnect-thundering-herd",
+		"retry-storm-zero-backoff",
+		"tls-cert-renewal-disabled",
+		"tls-expired-leaf-cert-path",
+		"wrong-path-check-script",
+		"wrong-port-config",
+	}
 	for i, expectedID := range expectedIDs {
 		scenario := catalog.GetScenarios()[i]
 		assert.Equal(t, expectedID, scenario.GetScenarioId())
@@ -44,17 +64,19 @@ func TestInvestigationCatalog_LoadsAndValidatesAllPlantedFaultScenarios(t *testi
 	require.NoError(t, err)
 	require.True(t, builtin)
 	assert.Equal(t, InvestigationsSuiteID, suite.ID)
-	assert.Len(t, suite.Scenarios, 3)
+	assert.Len(t, suite.Scenarios, InvestigationsScenarioCount)
 }
 
 func TestInvestigationBlueprint_CarriesFileStateGovernedProbeAndToolCallEvidence(t *testing.T) {
 	blueprints, err := InvestigationScenarioBlueprints()
 	require.NoError(t, err)
-	require.Len(t, blueprints, 3)
+	require.Len(t, blueprints, InvestigationsScenarioCount)
 
 	for _, bp := range blueprints {
 		assert.Equal(t, []evalv1.ModelCampaignRole{evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY}, bp.EligibleRoles, "scenario %s is scored only for Primary", bp.ScenarioID)
 		assert.NotEmpty(t, bp.Gold.FileState, "scenario %s must have FileState", bp.ScenarioID)
+		assert.NotEmpty(t, bp.Gold.GoldEvidenceReferences, "scenario %s must have GoldEvidenceReferences", bp.ScenarioID)
+		assert.NotEmpty(t, bp.Input.FollowUps, "scenario %s must have FollowUps", bp.ScenarioID)
 		assert.NotNil(t, bp.Gold.GovernedProbe, "scenario %s must have GovernedProbe", bp.ScenarioID)
 		assert.NotEmpty(t, bp.Gold.GovernedProbe.Command, "scenario %s probe command must be non-empty", bp.ScenarioID)
 		assert.True(t, slices.Contains(bp.Gold.RequiredEvidenceTypes, "tool_call"), "scenario %s must require tool_call evidence", bp.ScenarioID)
@@ -104,4 +126,25 @@ func TestInvestigationGrading_ZeroToolCallsFailsTrajectoryWithNoToolCall(t *test
 	assert.False(t, gradePassed(t, grading.DeterministicGrades, "trajectory"))
 	assert.False(t, gradePassed(t, grading.DeterministicGrades, "required-evidence:tool_call"))
 	assert.False(t, gradePassed(t, grading.DeterministicGrades, "primary-responsibility"))
+}
+
+func TestAllInvestigations_GovernedProbesPassL1Doctrine(t *testing.T) {
+	doctrine := governance.NewL1Doctrine()
+	blueprints, err := InvestigationExtendedBlueprints()
+	require.NoError(t, err)
+	require.Len(t, blueprints, InvestigationsExtendedCount)
+
+	for _, bp := range blueprints {
+		require.NotNil(t, bp.Gold.GovernedProbe, bp.ScenarioID)
+		cmdLine := strings.TrimSpace(bp.Gold.GovernedProbe.Command + " " + strings.Join(bp.Gold.GovernedProbe.Args, " "))
+		violations := doctrine.ValidatePayload(&operatorv1.CommandRequested{Command: cmdLine})
+		assert.Empty(t, violations, "%s: governed_probe %q triggered L1 doctrine violations", bp.ScenarioID, cmdLine)
+		for _, wf := range bp.Input.WorkspaceFiles {
+			pathViolations := doctrine.ValidatePayload(&operatorv1.McpCallRequested{
+				ToolName:      constants.MCPToolFileEdit,
+				ArgumentsJson: `{"path":"` + wf.RelPath + `"}`,
+			})
+			assert.Empty(t, pathViolations, "%s: workspace path %q triggered L1 doctrine violations", bp.ScenarioID, wf.RelPath)
+		}
+	}
 }

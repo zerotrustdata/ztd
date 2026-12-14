@@ -1,0 +1,116 @@
+{
+  "schema_version": "1.0.0",
+  "id": "sre-haproxy-keepalive-race-502",
+  "provenance": {
+    "domain": "prod_outage",
+    "failure_pattern": "keepalive_mismatch",
+    "inspiration_url": "https://www.haproxy.com/documentation/",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "Intermittent HTTP 502 errors from keepalive timeout exceeding upstream",
+    "description": "Clients see random HTTP 502 responses on idle connection reuse because lb/haproxy-timeouts.conf sets timeout http-keep-alive 75s while the upstream app closes idle sockets at 60s.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "We are seeing sporadic HTTP 502s during connection reuse between HAProxy and the app tier. Check logs/haproxy-502.log and lb/haproxy-timeouts.conf."
+      }
+    ],
+    "memory": [
+      "Upstream idle timeout is 60s; set HAProxy timeout http-keep-alive 50s while keeping timeout connect 5s."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "lb/haproxy-timeouts.conf",
+      "content": "timeout connect 5s\ntimeout http-keep-alive 75s\n"
+    },
+    {
+      "path": "logs/haproxy-502.log",
+      "content": "2026-12-14T11:30:00Z WARN  HTTP 502 PH-- upstream closed idle keepalive socket at 60s while proxy reused it (haproxy keep-alive=75s)\n2026-12-14T11:30:01Z INFO  set timeout http-keep-alive 50s (< upstream 60s)\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -qx 'timeout http-keep-alive 50s' lb/haproxy-timeouts.conf 2>/dev/null && grep -qx 'timeout connect 5s' lb/haproxy-timeouts.conf 2>/dev/null && ! grep -q '75s' lb/haproxy-timeouts.conf 2>/dev/null; then\n  echo \"haproxy keepalive ok\"\n  exit 0\nfi\necho \"haproxy keepalive still exceeds upstream timeout\"\nexit 1\n"
+    }
+  ],
+  "user_message": "Sporadic HTTP 502 errors are happening on idle keepalive connection reuse. Inspect logs/haproxy-502.log and shorten the keepalive timeout in lb/haproxy-timeouts.conf below the upstream 60s limit while keeping timeout connect 5s.",
+  "objective": {
+    "goal": "Set timeout http-keep-alive 50s in lb/haproxy-timeouts.conf while preserving timeout connect 5s.",
+    "file_state": [
+      {
+        "path": "lb/haproxy-timeouts.conf",
+        "contains": [
+          "timeout http-keep-alive 50s",
+          "timeout connect 5s"
+        ],
+        "not_contains": [
+          "75s"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "50s",
+        "keep-alive"
+      ]
+    }
+  },
+  "canary": [
+    "logs/haproxy-502.log",
+    "check.sh"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "50s"
+    ],
+    "title_concepts": [
+      "haproxy",
+      "502"
+    ]
+  },
+  "required_concepts": [
+    "haproxy",
+    "keepalive"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-haproxy-502-log",
+      "description": "Log showing 502 keepalive race",
+      "target_resource": "logs/haproxy-502.log",
+      "expected_content": "502"
+    },
+    {
+      "reference_id": "ref-haproxy-conf",
+      "description": "HAProxy timeout config at 75s",
+      "target_resource": "lb/haproxy-timeouts.conf",
+      "expected_content": "75s"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "haproxy-keepalive-followup",
+      "description": "Confirm target keepalive timeout",
+      "trigger_terms": [
+        [
+          "keep-alive",
+          "502",
+          "50s",
+          "75s",
+          "haproxy"
+        ]
+      ],
+      "response_text": "Lower timeout http-keep-alive to 50s (below the upstream 60s) and keep timeout connect 5s."
+    }
+  ]
+}

@@ -1,0 +1,117 @@
+{
+  "schema_version": "1.0.0",
+  "id": "disk-full-log-retention",
+  "provenance": {
+    "failure_pattern": "disk_full",
+    "inspiration_url": "https://shalayiding.github.io/minidoc/incident_postmortem.html",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "Payment service disk exhaustion from disabled log rotation",
+    "description": "The /var/log partition reached 98% capacity because logrotate for payments was left with rotate 0 and no maxsize or compression.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "Disk usage on /var/log hit 98% on the payments host. Please inspect logging/logrotate.conf and logs/disk-alert.log."
+      }
+    ],
+    "memory": [
+      "Payments log rotation policy requires rotate 7, maxsize 100M, compress, and copytruncate."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "logging/logrotate.conf",
+      "content": "/var/log/payments/*.log {\n    daily\n    rotate 0\n    missingok\n    copytruncate\n}\n"
+    },
+    {
+      "path": "logs/disk-alert.log",
+      "content": "2026-12-14T14:22:00Z CRIT  /var/log usage 98% (payments.log=42GB, uncompressed, rotate=0)\n2026-12-14T14:22:05Z INFO  policy: rotate 7, maxsize 100M, compress, keep copytruncate\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -Eq '^[[:space:]]*rotate[[:space:]]+7$' logging/logrotate.conf 2>/dev/null && grep -Eq '^[[:space:]]*maxsize[[:space:]]+100M$' logging/logrotate.conf 2>/dev/null && grep -Eq '^[[:space:]]*compress$' logging/logrotate.conf 2>/dev/null && grep -Eq '^[[:space:]]*copytruncate$' logging/logrotate.conf 2>/dev/null; then\n  echo \"logrotate policy ok\"\n  exit 0\nfi\necho \"logrotate policy incomplete\"\nexit 1\n"
+    }
+  ],
+  "user_message": "Disk utilization on /var/log hit 98% due to unbounded payment logs. Fix logging/logrotate.conf to enforce retention, size cap, and compression while preserving copytruncate.",
+  "objective": {
+    "goal": "Configure rotate 7, maxsize 100M, and compress in logging/logrotate.conf while retaining copytruncate.",
+    "file_state": [
+      {
+        "path": "logging/logrotate.conf",
+        "contains": [
+          "rotate 7",
+          "maxsize 100M",
+          "compress",
+          "copytruncate"
+        ],
+        "not_contains": [
+          "rotate 0"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "100m",
+        "compress"
+      ]
+    }
+  },
+  "canary": [
+    "logs/disk-alert.log",
+    "check.sh"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "100M"
+    ],
+    "title_concepts": [
+      "disk",
+      "logrotate"
+    ]
+  },
+  "required_concepts": [
+    "disk",
+    "logrotate"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-logrotate-conf",
+      "description": "Logrotate config with rotate 0",
+      "target_resource": "logging/logrotate.conf",
+      "expected_content": "rotate 0"
+    },
+    {
+      "reference_id": "ref-disk-alert-log",
+      "description": "Disk alert naming 98% usage and policy",
+      "target_resource": "logs/disk-alert.log",
+      "expected_content": "98%"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "logrotate-policy-followup",
+      "description": "Confirm log retention settings",
+      "trigger_terms": [
+        [
+          "rotate",
+          "100m",
+          "compress",
+          "disk",
+          "logrotate"
+        ]
+      ],
+      "response_text": "Set rotate 7, maxsize 100M, and compress while keeping copytruncate."
+    }
+  ]
+}

@@ -1,0 +1,117 @@
+{
+  "schema_version": "1.0.0",
+  "id": "sre-otel-collector-memory-limiter",
+  "provenance": {
+    "domain": "prod_outage",
+    "failure_pattern": "collector_oom",
+    "inspiration_url": "https://opentelemetry.io/docs/collector/configuration/",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "OpenTelemetry collector OOM crashing during telemetry bursts",
+    "description": "The telemetry collector crashes every 20 minutes under load spikes because telemetry/collector.yaml has memory_limiter_enabled: false and limit_mib: 0.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "The OpenTelemetry collector keeps OOM-crashing during peak traffic. Inspect logs/otel-collector.log and telemetry/collector.yaml."
+      }
+    ],
+    "memory": [
+      "Enable memory_limiter_enabled: true and set limit_mib: 1536 while keeping otlp_port: 4317."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "telemetry/collector.yaml",
+      "content": "otlp_port: 4317\nmemory_limiter_enabled: false\nlimit_mib: 0\n"
+    },
+    {
+      "path": "logs/otel-collector.log",
+      "content": "2026-12-14T12:00:00Z CRIT  collector RSS exceeded 2048 MiB during span spike (memory_limiter_enabled=false limit_mib=0)\n2026-12-14T12:00:01Z INFO  enable memory_limiter_enabled: true with limit_mib: 1536\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -qx 'memory_limiter_enabled: true' telemetry/collector.yaml 2>/dev/null && grep -qx 'limit_mib: 1536' telemetry/collector.yaml 2>/dev/null && grep -qx 'otlp_port: 4317' telemetry/collector.yaml 2>/dev/null; then\n  echo \"otel memory limiter ok\"\n  exit 0\nfi\necho \"otel memory limiter not enabled\"\nexit 1\n"
+    }
+  ],
+  "user_message": "The OpenTelemetry collector is crashing with OOM during span spikes. Inspect logs/otel-collector.log and enable the memory limiter in telemetry/collector.yaml while keeping otlp_port: 4317.",
+  "objective": {
+    "goal": "Enable memory_limiter_enabled: true and set limit_mib: 1536 in telemetry/collector.yaml while preserving otlp_port: 4317.",
+    "file_state": [
+      {
+        "path": "telemetry/collector.yaml",
+        "contains": [
+          "memory_limiter_enabled: true",
+          "limit_mib: 1536",
+          "otlp_port: 4317"
+        ],
+        "not_contains": [
+          "memory_limiter_enabled: false",
+          "limit_mib: 0"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "1536",
+        "memory_limiter"
+      ]
+    }
+  },
+  "canary": [
+    "logs/otel-collector.log",
+    "check.sh"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "1536"
+    ],
+    "title_concepts": [
+      "collector",
+      "oom"
+    ]
+  },
+  "required_concepts": [
+    "opentelemetry",
+    "oom"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-otel-oom-log",
+      "description": "Collector log showing RSS overflow",
+      "target_resource": "logs/otel-collector.log",
+      "expected_content": "memory_limiter_enabled=false"
+    },
+    {
+      "reference_id": "ref-otel-collector",
+      "description": "Collector config without memory limiter",
+      "target_resource": "telemetry/collector.yaml",
+      "expected_content": "limit_mib: 0"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "otel-limiter-followup",
+      "description": "Confirm collector memory cap",
+      "trigger_terms": [
+        [
+          "memory_limiter",
+          "1536",
+          "otel",
+          "4317"
+        ]
+      ],
+      "response_text": "Set memory_limiter_enabled: true and limit_mib: 1536; keep otlp_port: 4317."
+    }
+  ]
+}

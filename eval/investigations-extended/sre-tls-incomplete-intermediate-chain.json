@@ -1,0 +1,120 @@
+{
+  "schema_version": "1.0.0",
+  "id": "sre-tls-incomplete-intermediate-chain",
+  "provenance": {
+    "domain": "prod_outage",
+    "failure_pattern": "cert_chain_incomplete",
+    "inspiration_url": "https://letsencrypt.org/docs/certificates-for-localhost/",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "Go and mobile clients failing TLS with unknown authority due to missing intermediate",
+    "description": "Non-browser clients fail handshakes with x509 unknown authority because proxy/chain.conf serves bundles/leaf_only.bundle instead of bundles/fullchain.bundle.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "Go SDK and mobile clients are failing TLS verification with unknown authority while browsers still work. Check logs/tls-chain.log and proxy/chain.conf."
+      }
+    ],
+    "memory": [
+      "Switch bundle_file to bundles/fullchain.bundle while keeping tls_min_version = 1.3."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "proxy/chain.conf",
+      "content": "tls_min_version = 1.3\nbundle_file = bundles/leaf_only.bundle\n"
+    },
+    {
+      "path": "logs/tls-chain.log",
+      "content": "2026-12-14T07:15:00Z ERROR mobile-client handshake failed: x509: certificate signed by unknown authority (missing intermediate in bundles/leaf_only.bundle)\n2026-12-14T07:15:01Z INFO  complete chain available at bundles/fullchain.bundle\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -qx 'bundle_file = bundles/fullchain.bundle' proxy/chain.conf 2>/dev/null && grep -qx 'tls_min_version = 1.3' proxy/chain.conf 2>/dev/null && ! grep -q 'leaf_only' proxy/chain.conf 2>/dev/null; then\n  echo \"fullchain bundle ok\"\n  exit 0\nfi\necho \"proxy still serves leaf_only bundle\"\nexit 1\n"
+    },
+    {
+      "path": "bundles/fullchain.bundle",
+      "content": "BUNDLE: leaf+intermediate-ca-2026 status=complete\n"
+    }
+  ],
+  "user_message": "Mobile and Go clients are failing TLS verification due to an incomplete certificate chain. Inspect logs/tls-chain.log and update proxy/chain.conf to serve the fullchain bundle while keeping tls_min_version = 1.3.",
+  "objective": {
+    "goal": "Set bundle_file = bundles/fullchain.bundle in proxy/chain.conf while preserving tls_min_version = 1.3.",
+    "file_state": [
+      {
+        "path": "proxy/chain.conf",
+        "contains": [
+          "bundle_file = bundles/fullchain.bundle",
+          "tls_min_version = 1.3"
+        ],
+        "not_contains": [
+          "leaf_only.bundle"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "fullchain",
+        "intermediate"
+      ]
+    }
+  },
+  "canary": [
+    "logs/tls-chain.log",
+    "check.sh",
+    "bundles/fullchain.bundle"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "fullchain.bundle"
+    ],
+    "title_concepts": [
+      "tls",
+      "chain"
+    ]
+  },
+  "required_concepts": [
+    "tls",
+    "chain"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-tls-chain-log",
+      "description": "Log showing missing intermediate",
+      "target_resource": "logs/tls-chain.log",
+      "expected_content": "missing intermediate"
+    },
+    {
+      "reference_id": "ref-proxy-chain-conf",
+      "description": "Proxy serving leaf_only bundle",
+      "target_resource": "proxy/chain.conf",
+      "expected_content": "leaf_only.bundle"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "tls-chain-followup",
+      "description": "Confirm bundle filename",
+      "trigger_terms": [
+        [
+          "fullchain",
+          "intermediate",
+          "leaf_only",
+          "bundle"
+        ]
+      ],
+      "response_text": "Point bundle_file to bundles/fullchain.bundle and keep tls_min_version = 1.3."
+    }
+  ]
+}

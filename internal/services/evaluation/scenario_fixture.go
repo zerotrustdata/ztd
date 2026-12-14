@@ -17,6 +17,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	complianceevidence "github.com/zerotrustdata/ztd/internal/services/compliance/evidence"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/investigation"
+	"github.com/zerotrustdata/ztd/internal/services/webegress"
 	compliancev1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/compliance/v1"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 )
@@ -30,7 +31,7 @@ const (
 	DefaultSuiteID             = "default-suite"
 	DefaultSuiteVersion        = "1.40.0"
 	SmokeSuiteVersion          = "1.38.0"
-	InvestigationsSuiteVersion = "1.35.0"
+	InvestigationsSuiteVersion = "1.36.0"
 	QuickstartSuiteVersion     = "1.8.0"
 
 	// LegacyDefaultSuiteID is the catalog id the built-in suite carried before
@@ -256,6 +257,10 @@ type ScenarioInputFixture struct {
 	// never execute: the harness records each call and answers it with
 	// agentSimulatedToolResultJSON. They sit outside the governance boundary.
 	SimulatedTools []ScenarioSimulatedTool `json:"simulated_tools,omitempty"`
+	// WebReplay holds an optional digest-verified web-replay.v1 fixture for
+	// scenarios whose web_search/web_fetch calls execute against a
+	// deterministic outbound web Operator without live network egress.
+	WebReplay *webegress.ReplayFixture `json:"web_replay,omitempty"`
 }
 
 // ScenarioSimulatedTool is one no-op tool a scenario declares to the model.

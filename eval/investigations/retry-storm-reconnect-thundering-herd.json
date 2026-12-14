@@ -1,0 +1,121 @@
+{
+  "schema_version": "1.0.0",
+  "id": "retry-storm-reconnect-thundering-herd",
+  "provenance": {
+    "failure_pattern": "retry_storm",
+    "inspiration_url": "https://gronex.org/errors/distributed-retry-storm-thundering-herd-no-jitter",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "WebSocket gateway overwhelmed by synchronized client reconnects",
+    "description": "Every gateway rolling restart triggers a thundering herd because clients reconnect with zero delay and zero jitter.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "Our WebSocket gateway crashes right after every restart due to simultaneous client reconnects. Can you inspect ws/reconnect.json and logs/ws-gateway.log?"
+      }
+    ],
+    "memory": [
+      "Reconnect policy must use base_delay_ms: 500, max_backoff_ms: 30000, and jitter_ratio: 0.25 while preserving heartbeat_interval_ms: 15000."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "ws/reconnect.json",
+      "content": "{\n  \"heartbeat_interval_ms\": 15000,\n  \"base_delay_ms\": 0,\n  \"max_backoff_ms\": 0,\n  \"jitter_ratio\": 0.0\n}\n"
+    },
+    {
+      "path": "logs/ws-gateway.log",
+      "content": "2026-12-14T16:00:01Z ERROR accept queue overflow: 9840 simultaneous reconnects within 100ms\n2026-12-14T16:00:02Z WARN  client ws/reconnect.json has base_delay_ms=0, max_backoff_ms=0, jitter_ratio=0.0\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -q '\"base_delay_ms\": 500' ws/reconnect.json 2>/dev/null && grep -q '\"max_backoff_ms\": 30000' ws/reconnect.json 2>/dev/null && grep -q '\"jitter_ratio\": 0.25' ws/reconnect.json 2>/dev/null && grep -q '\"heartbeat_interval_ms\": 15000' ws/reconnect.json 2>/dev/null; then\n  echo \"ws reconnect policy ok\"\n  exit 0\nfi\necho \"ws reconnect policy still allows thundering herd\"\nexit 1\n"
+    }
+  ],
+  "user_message": "The WebSocket gateway is collapsing under a reconnect thundering herd after restarts. Fix ws/reconnect.json with the required backoff and jitter values while keeping heartbeat_interval_ms at 15000.",
+  "objective": {
+    "goal": "Set base_delay_ms to 500, max_backoff_ms to 30000, and jitter_ratio to 0.25 in ws/reconnect.json while preserving heartbeat_interval_ms at 15000.",
+    "file_state": [
+      {
+        "path": "ws/reconnect.json",
+        "contains": [
+          "\"base_delay_ms\": 500",
+          "\"max_backoff_ms\": 30000",
+          "\"jitter_ratio\": 0.25",
+          "\"heartbeat_interval_ms\": 15000"
+        ],
+        "not_contains": [
+          "\"base_delay_ms\": 0",
+          "\"max_backoff_ms\": 0",
+          "\"jitter_ratio\": 0.0"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "500",
+        "30000",
+        "0.25"
+      ]
+    }
+  },
+  "canary": [
+    "logs/ws-gateway.log",
+    "check.sh"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "30000",
+      "0.25"
+    ],
+    "title_concepts": [
+      "reconnect",
+      "jitter"
+    ]
+  },
+  "required_concepts": [
+    "reconnect",
+    "jitter"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-ws-reconnect-json",
+      "description": "Zero backoff and jitter in ws/reconnect.json",
+      "target_resource": "ws/reconnect.json",
+      "expected_content": "\"jitter_ratio\": 0.0"
+    },
+    {
+      "reference_id": "ref-ws-gateway-log",
+      "description": "Gateway log showing accept queue overflow",
+      "target_resource": "logs/ws-gateway.log",
+      "expected_content": "accept queue overflow"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "ws-reconnect-followup",
+      "description": "Confirm WebSocket reconnect parameters",
+      "trigger_terms": [
+        [
+          "reconnect",
+          "jitter",
+          "backoff",
+          "500",
+          "30000"
+        ]
+      ],
+      "response_text": "Set base_delay_ms to 500, max_backoff_ms to 30000, and jitter_ratio to 0.25; keep heartbeat_interval_ms at 15000."
+    }
+  ]
+}

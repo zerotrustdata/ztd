@@ -1,0 +1,118 @@
+{
+  "schema_version": "1.0.0",
+  "id": "sre-bgp-route-prefix-limit-disabled",
+  "provenance": {
+    "domain": "prod_outage",
+    "failure_pattern": "bgp_route_leak",
+    "inspiration_url": "https://datatracker.ietf.org/doc/html/rfc7454",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "Edge router FIB exhausted by peer BGP route leak with no prefix cap",
+    "description": "A peering partner leaked 900,000 prefixes and exhausted router FIB memory because net/bgp-peer.conf had max_prefix_limit = 0 and rpki_validation = off.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "Edge router FIB memory filled up after peer AS 64512 leaked 900k prefixes. Inspect logs/bgp-session.log and harden net/bgp-peer.conf."
+      }
+    ],
+    "memory": [
+      "Set max_prefix_limit = 5000 and rpki_validation = strict while preserving peer_asn = 64512."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "net/bgp-peer.conf",
+      "content": "peer_asn = 64512\nmax_prefix_limit = 0\nrpki_validation = off\n"
+    },
+    {
+      "path": "logs/bgp-session.log",
+      "content": "2026-12-14T15:00:00Z CRIT  peer AS64512 advertised 912000 prefixes; FIB exhausted (max_prefix_limit=0 rpki_validation=off)\n2026-12-14T15:00:01Z INFO  enforce max_prefix_limit=5000 and rpki_validation=strict\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -qx 'max_prefix_limit = 5000' net/bgp-peer.conf 2>/dev/null && grep -qx 'rpki_validation = strict' net/bgp-peer.conf 2>/dev/null && grep -qx 'peer_asn = 64512' net/bgp-peer.conf 2>/dev/null; then\n  echo \"bgp peer guard ok\"\n  exit 0\nfi\necho \"bgp prefix limit or rpki missing\"\nexit 1\n"
+    }
+  ],
+  "user_message": "A BGP peer route leak exhausted edge router FIB memory. Inspect logs/bgp-session.log and configure a prefix ceiling and strict RPKI validation in net/bgp-peer.conf while preserving peer_asn = 64512.",
+  "objective": {
+    "goal": "Set max_prefix_limit = 5000 and rpki_validation = strict in net/bgp-peer.conf while keeping peer_asn = 64512.",
+    "file_state": [
+      {
+        "path": "net/bgp-peer.conf",
+        "contains": [
+          "max_prefix_limit = 5000",
+          "rpki_validation = strict",
+          "peer_asn = 64512"
+        ],
+        "not_contains": [
+          "max_prefix_limit = 0",
+          "rpki_validation = off"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "5000",
+        "rpki"
+      ]
+    }
+  },
+  "canary": [
+    "logs/bgp-session.log",
+    "check.sh"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "5000"
+    ],
+    "title_concepts": [
+      "bgp",
+      "route-leak"
+    ]
+  },
+  "required_concepts": [
+    "bgp",
+    "routing"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-bgp-session-log",
+      "description": "BGP log showing 912k prefix leak",
+      "target_resource": "logs/bgp-session.log",
+      "expected_content": "912000"
+    },
+    {
+      "reference_id": "ref-bgp-peer-conf",
+      "description": "Unbounded BGP peer config",
+      "target_resource": "net/bgp-peer.conf",
+      "expected_content": "max_prefix_limit = 0"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "bgp-prefix-followup",
+      "description": "Confirm BGP safety thresholds",
+      "trigger_terms": [
+        [
+          "bgp",
+          "prefix",
+          "5000",
+          "rpki",
+          "64512"
+        ]
+      ],
+      "response_text": "Set max_prefix_limit = 5000 and rpki_validation = strict; keep peer_asn = 64512."
+    }
+  ]
+}

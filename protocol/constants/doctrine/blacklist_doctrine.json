@@ -56,7 +56,7 @@
     "| node",
     "base64 -d",
     "base64 --decode",
-    "rm -rf /",
+    "rm -rf /*",
     "rm -rf /etc",
     "rm -rf /var",
     "rm -rf /usr",

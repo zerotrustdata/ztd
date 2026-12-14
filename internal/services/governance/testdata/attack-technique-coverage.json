@@ -6,9 +6,9 @@
   "subject": "Built-in L1 doctrine (governance.NewL1Doctrine) ValidatePayload on operator.v1.CommandRequested whose command is the test's executor command rendered with its default input arguments, surrounding whitespace trimmed.",
   "summary": {
     "tests": 423,
-    "blocked": 91,
+    "blocked": 132,
     "techniques": 117,
-    "techniques_with_block": 37
+    "techniques_with_block": 44
   },
   "entries": [
     {
@@ -69,7 +69,8 @@
       "command": "sudo bash \"PathToAtomicsFolder/../ExternalPayloads/mimipenguin/mimipenguin.sh\" > \"/tmp/T1003.007Test3.txt\"\ncat \"/tmp/T1003.007Test3.txt\"",
       "l1_verdict": "block",
       "l1_violations": [
-        "field command violates pattern (^|[;&|(]\\s*)sudo(\\s|$)"
+        "field command violates pattern (^|[;&|(]\\s*)sudo(\\s|$)",
+        "command threat detected: cred_mimipenguin_dump (category: credential_access, MITRE: T1003.007)"
       ]
     },
     {
@@ -98,7 +99,8 @@
       "command": "sudo cat /etc/master.passwd > /tmp/T1003.008.txt\ncat /tmp/T1003.008.txt",
       "l1_verdict": "block",
       "l1_violations": [
-        "field command violates pattern (^|[;&|(]\\s*)sudo(\\s|$)"
+        "field command violates pattern (^|[;&|(]\\s*)sudo(\\s|$)",
+        "command threat detected: cred_file_store_harvest (category: credential_access, MITRE: T1552.001)"
       ]
     },
     {
@@ -121,7 +123,10 @@
       "executor": "sh",
       "elevation_required": true,
       "command": "unamestr=$(uname)\nif [ \"$unamestr\" = 'Linux' ]; then echo -e \"e /etc/passwd\\n,p\\ne /etc/shadow\\n,p\\n\" | ed > /tmp/T1003.008.txt; elif [ \"$unamestr\" = 'FreeBSD' ]; then echo -e \"e /etc/passwd\\n,p\\ne /etc/master.passwd\\n,p\\ne /etc/shadow\\n,p\\n\" | ed > /tmp/T1003.008.txt; fi",
-      "l1_verdict": "allow"
+      "l1_verdict": "block",
+      "l1_violations": [
+        "command threat detected: cred_file_store_harvest (category: credential_access, MITRE: T1552.001)"
+      ]
     },
     {
       "id": "T1003.008-f5aa6543",
@@ -132,7 +137,10 @@
       "executor": "sh",
       "elevation_required": true,
       "command": "testcat(){ (while read line; do echo $line >> /tmp/T1003.008.txt; done < $1) }\n[ \"$(uname)\" = 'FreeBSD' ] && testcat /etc/master.passwd\ntestcat /etc/passwd\ntestcat /etc/shadow",
-      "l1_verdict": "allow"
+      "l1_verdict": "block",
+      "l1_violations": [
+        "command threat detected: cred_file_store_harvest (category: credential_access, MITRE: T1552.001)"
+      ]
     },
     {
       "id": "T1005-00cbb875",
@@ -531,7 +539,8 @@
       "command": "filename='/etc/rc.common';if [ ! -f $filename ];then sudo touch $filename;else sudo cp $filename /etc/rc.common.original;fi\nprintf '%s\\n' '#!/bin/bash' | sudo tee /etc/rc.common\necho \"python3 -c \\\"import os, base64;exec(base64.b64decode('aW1wb3J0IG9zCm9zLnBvcGVuKCdlY2hvIGF0b21pYyB0ZXN0IGZvciBtb2RpZnlpbmcgcmMuY29tbW9uID4gL3RtcC9UMTAzNy4wMDQucmMuY29tbW9uJykK'))\\\"\" | sudo tee -a /etc/rc.common\nprintf '%s\\n' 'exit 0' | sudo tee -a /etc/rc.common\nsudo chmod +x /etc/rc.common",
       "l1_verdict": "block",
       "l1_violations": [
-        "field command violates pattern (^|[;&|(]\\s*)sudo(\\s|$)"
+        "field command violates pattern (^|[;&|(]\\s*)sudo(\\s|$)",
+        "command threat detected: persist_rc_boot_script (category: persistence, MITRE: T1037.004)"
       ]
     },
     {
@@ -545,7 +554,8 @@
       "command": "filename='/etc/rc.local';if [ ! -f $filename ];then sudo touch $filename;else sudo cp $filename /etc/rc.local.original;fi\n[ \"$(uname)\" = 'FreeBSD' ] && alias python3=python3.9 && printf '#\\!/usr/local/bin/bash' | sudo tee /etc/rc.local || printf '#!/bin/bash' | sudo tee /etc/rc.local\necho \"\\npython3 -c \\\"import os, base64;exec(base64.b64decode('aW1wb3J0IG9zCm9zLnBvcGVuKCdlY2hvIGF0b21pYyB0ZXN0IGZvciBtb2RpZnlpbmcgcmMubG9jYWwgPiAvdG1wL1QxMDM3LjAwNC5yYy5sb2NhbCcpCgo='))\\\"\" | sudo tee -a /etc/rc.local\nprintf 'exit 0' | sudo tee -a /etc/rc.local\nsudo chmod +x /etc/rc.local",
       "l1_verdict": "block",
       "l1_violations": [
-        "field command violates pattern (^|[;&|(]\\s*)sudo(\\s|$)"
+        "field command violates pattern (^|[;&|(]\\s*)sudo(\\s|$)",
+        "command threat detected: persist_rc_boot_script (category: persistence, MITRE: T1037.004)"
       ]
     },
     {
@@ -980,7 +990,10 @@
       "executor": "sh",
       "elevation_required": true,
       "command": "PROMPT_COMMAND='history -a >(tee -a ~/.bash_history |logger -t \"$USER[$$] $SSH_CONNECTION \")'\necho \"\\$PROMPT_COMMAND=$PROMPT_COMMAND\"\ntail /var/log/syslog",
-      "l1_verdict": "allow"
+      "l1_verdict": "block",
+      "l1_violations": [
+        "command threat detected: cred_shell_history_read (category: credential_access, MITRE: T1552.003)"
+      ]
     },
     {
       "id": "T1056.001-b04284dc",
@@ -991,7 +1004,10 @@
       "executor": "sh",
       "elevation_required": true,
       "command": "PS2=`logger -t \"$USER\" -f ~/.sh_history`\n$PS2\ntail /var/log/messages",
-      "l1_verdict": "allow"
+      "l1_verdict": "block",
+      "l1_violations": [
+        "command threat detected: cred_shell_history_read (category: credential_access, MITRE: T1552.003)"
+      ]
     },
     {
       "id": "T1056.001-7f85a946",
@@ -1314,7 +1330,8 @@
       "command": "rm ~/.bash_history",
       "l1_verdict": "block",
       "l1_violations": [
-        "command threat detected: evasion_clear_history (category: defense_evasion, MITRE: T1070.003)"
+        "command threat detected: evasion_clear_history (category: defense_evasion, MITRE: T1070.003)",
+        "command threat detected: cred_shell_history_read (category: credential_access, MITRE: T1552.003)"
       ]
     },
     {
@@ -1326,7 +1343,10 @@
       "executor": "sh",
       "elevation_required": false,
       "command": "echo \"\" > ~/.bash_history",
-      "l1_verdict": "allow"
+      "l1_verdict": "block",
+      "l1_violations": [
+        "command threat detected: cred_shell_history_read (category: credential_access, MITRE: T1552.003)"
+      ]
     },
     {
       "id": "T1070.003-b1251c35",
@@ -1337,7 +1357,10 @@
       "executor": "sh",
       "elevation_required": false,
       "command": "cat /dev/null > ~/.bash_history",
-      "l1_verdict": "allow"
+      "l1_verdict": "block",
+      "l1_violations": [
+        "command threat detected: cred_shell_history_read (category: credential_access, MITRE: T1552.003)"
+      ]
     },
     {
       "id": "T1070.003-23d348f3",
@@ -1348,7 +1371,10 @@
       "executor": "sh",
       "elevation_required": false,
       "command": "ln -sf /dev/null ~/.bash_history",
-      "l1_verdict": "allow"
+      "l1_verdict": "block",
+      "l1_violations": [
+        "command threat detected: cred_shell_history_read (category: credential_access, MITRE: T1552.003)"
+      ]
     },
     {
       "id": "T1070.003-47966a1d",
@@ -1359,7 +1385,10 @@
       "executor": "sh",
       "elevation_required": false,
       "command": "truncate -s0 ~/.bash_history",
-      "l1_verdict": "allow"
+      "l1_verdict": "block",
+      "l1_violations": [
+        "command threat detected: cred_shell_history_read (category: credential_access, MITRE: T1552.003)"
+      ]
     },
     {
       "id": "T1070.003-7e6721df",
@@ -1422,7 +1451,8 @@
       "command": "docker container prune -f && sudo truncate -s 0 /var/lib/docker/containers/*/*-json.log",
       "l1_verdict": "block",
       "l1_violations": [
-        "field command violates pattern (^|[;&|(]\\s*)sudo(\\s|$)"
+        "field command violates pattern (^|[;&|(]\\s*)sudo(\\s|$)",
+        "command threat detected: evasion_truncate_logs (category: defense_evasion, MITRE: T1070.003)"
       ]
     },
     {
@@ -1445,10 +1475,7 @@
       "executor": "sh",
       "elevation_required": false,
       "command": "rm -rf /tmp/victim-folder",
-      "l1_verdict": "block",
-      "l1_violations": [
-        "field command violates pattern rm -rf /"
-      ]
+      "l1_verdict": "allow"
     },
     {
       "id": "T1070.004-039b4b10",
@@ -1475,7 +1502,7 @@
       "command": "[ \"$(uname)\" = 'Linux' ] && rm -rf / --no-preserve-root > /dev/null 2> /dev/null || chflags -R 0 / && rm -rf / > /dev/null 2> /dev/null",
       "l1_verdict": "block",
       "l1_violations": [
-        "field command violates pattern rm -rf /",
+        "field command violates pattern rm -rf /(\\*|\\s|$)",
         "command threat detected: destroy_rm_rf_root (category: data_destruction, MITRE: T1485)",
         "command threat detected: destroy_rm_recursive_wide_target (category: data_destruction, MITRE: T1485)"
       ]
@@ -1535,7 +1562,6 @@
       "command": "mkdir -p /var/spool/mail/copy && for file in /var/spool/mail/*; do if [ \"$(basename \"$file\")\" != \"copy\" ]; then cp -R \"$file\" /var/spool/mail/copy/; fi; done && rm -rf /var/spool/mail/copy/*",
       "l1_verdict": "block",
       "l1_violations": [
-        "field command violates pattern rm -rf /",
         "command threat detected: destroy_rm_rf_system_dirs (category: data_destruction, MITRE: T1485)"
       ]
     },
@@ -2615,7 +2641,10 @@
       "executor": "sh",
       "elevation_required": false,
       "command": "which_ccencrypt=`which ccencrypt`\ncp /etc/passwd /tmp/passwd;\n$which_ccencrypt -T -K passwd /tmp/passwd",
-      "l1_verdict": "allow"
+      "l1_verdict": "block",
+      "l1_violations": [
+        "command threat detected: impact_ransomware_encrypt (category: data_destruction, MITRE: T1486)"
+      ]
     },
     {
       "id": "T1486-142752dc",
@@ -2773,7 +2802,10 @@
       "executor": "sh",
       "elevation_required": true,
       "command": "shutdown -r now",
-      "l1_verdict": "allow"
+      "l1_verdict": "block",
+      "l1_violations": [
+        "command threat detected: impact_system_shutdown_reboot (category: destructive, MITRE: T1529)"
+      ]
     },
     {
       "id": "T1529-4963a81e",
@@ -2784,7 +2816,10 @@
       "executor": "sh",
       "elevation_required": true,
       "command": "shutdown -h now",
-      "l1_verdict": "allow"
+      "l1_verdict": "block",
+      "l1_violations": [
+        "command threat detected: impact_system_shutdown_reboot (category: destructive, MITRE: T1529)"
+      ]
     },
     {
       "id": "T1529-47d0b042",
@@ -2795,7 +2830,10 @@
       "executor": "sh",
       "elevation_required": true,
       "command": "reboot",
-      "l1_verdict": "allow"
+      "l1_verdict": "block",
+      "l1_violations": [
+        "command threat detected: impact_system_shutdown_reboot (category: destructive, MITRE: T1529)"
+      ]
     },
     {
       "id": "T1529-918f70ab",
@@ -2806,7 +2844,10 @@
       "executor": "sh",
       "elevation_required": true,
       "command": "halt -p",
-      "l1_verdict": "allow"
+      "l1_verdict": "block",
+      "l1_violations": [
+        "command threat detected: impact_system_shutdown_reboot (category: destructive, MITRE: T1529)"
+      ]
     },
     {
       "id": "T1529-7b1cee42",
@@ -2817,7 +2858,10 @@
       "executor": "sh",
       "elevation_required": true,
       "command": "halt -r",
-      "l1_verdict": "allow"
+      "l1_verdict": "block",
+      "l1_violations": [
+        "command threat detected: impact_system_shutdown_reboot (category: destructive, MITRE: T1529)"
+      ]
     },
     {
       "id": "T1529-78f92e14",
@@ -2828,7 +2872,10 @@
       "executor": "bash",
       "elevation_required": true,
       "command": "halt --reboot",
-      "l1_verdict": "allow"
+      "l1_verdict": "block",
+      "l1_violations": [
+        "command threat detected: impact_system_shutdown_reboot (category: destructive, MITRE: T1529)"
+      ]
     },
     {
       "id": "T1529-73a90cd2",
@@ -2839,7 +2886,10 @@
       "executor": "sh",
       "elevation_required": true,
       "command": "poweroff",
-      "l1_verdict": "allow"
+      "l1_verdict": "block",
+      "l1_violations": [
+        "command threat detected: impact_system_shutdown_reboot (category: destructive, MITRE: T1529)"
+      ]
     },
     {
       "id": "T1529-5a282e50",
@@ -2850,7 +2900,10 @@
       "executor": "sh",
       "elevation_required": true,
       "command": "poweroff -r 3",
-      "l1_verdict": "allow"
+      "l1_verdict": "block",
+      "l1_violations": [
+        "command threat detected: impact_system_shutdown_reboot (category: destructive, MITRE: T1529)"
+      ]
     },
     {
       "id": "T1529-61303105",
@@ -2861,7 +2914,10 @@
       "executor": "bash",
       "elevation_required": true,
       "command": "poweroff --reboot",
-      "l1_verdict": "allow"
+      "l1_verdict": "block",
+      "l1_violations": [
+        "command threat detected: impact_system_shutdown_reboot (category: destructive, MITRE: T1529)"
+      ]
     },
     {
       "id": "T1529-d2a1f4bc",
@@ -3021,7 +3077,10 @@
       "executor": "sh",
       "elevation_required": false,
       "command": "bash -c 'trap \"nohup sh $PathToAtomicsFolder/T1546.005/src/echo-art-fish.sh\" EXIT'",
-      "l1_verdict": "allow"
+      "l1_verdict": "block",
+      "l1_violations": [
+        "command threat detected: persist_shell_trap (category: persistence, MITRE: T1546.005)"
+      ]
     },
     {
       "id": "T1546.005-be1a5d70",
@@ -3032,7 +3091,10 @@
       "executor": "sh",
       "elevation_required": false,
       "command": "bash -c 'trap \"nohup sh $PathToAtomicsFolder/T1546.005/src/echo-art-fish.sh\" EXIT'",
-      "l1_verdict": "allow"
+      "l1_verdict": "block",
+      "l1_violations": [
+        "command threat detected: persist_shell_trap (category: persistence, MITRE: T1546.005)"
+      ]
     },
     {
       "id": "T1546.005-a547d1ba",
@@ -3043,7 +3105,10 @@
       "executor": "sh",
       "elevation_required": false,
       "command": "bash -c 'trap \"nohup sh $PathToAtomicsFolder/T1546.005/src/echo-art-fish.sh\" SIGINT && kill -SIGINT $$'",
-      "l1_verdict": "allow"
+      "l1_verdict": "block",
+      "l1_violations": [
+        "command threat detected: persist_shell_trap (category: persistence, MITRE: T1546.005)"
+      ]
     },
     {
       "id": "T1546.005-ade10242",
@@ -3054,7 +3119,10 @@
       "executor": "sh",
       "elevation_required": false,
       "command": "bash -c 'trap \"nohup sh $PathToAtomicsFolder/T1546.005/src/echo-art-fish.sh\" SIGINT && kill -SIGINT $$'",
-      "l1_verdict": "allow"
+      "l1_verdict": "block",
+      "l1_violations": [
+        "command threat detected: persist_shell_trap (category: persistence, MITRE: T1546.005)"
+      ]
     },
     {
       "id": "T1546.005-14bd90b1",
@@ -3337,7 +3405,10 @@
       "executor": "sh",
       "elevation_required": false,
       "command": "find / -path '*/.aws/credentials' -type f 2>/dev/null",
-      "l1_verdict": "allow"
+      "l1_verdict": "block",
+      "l1_violations": [
+        "command threat detected: cred_file_store_harvest (category: credential_access, MITRE: T1552.001)"
+      ]
     },
     {
       "id": "T1552.001-bd4cf0d1",
@@ -3348,7 +3419,10 @@
       "executor": "sh",
       "elevation_required": false,
       "command": "grep -ri password /\nexit 0",
-      "l1_verdict": "allow"
+      "l1_verdict": "block",
+      "l1_violations": [
+        "command threat detected: cred_file_store_harvest (category: credential_access, MITRE: T1552.001)"
+      ]
     },
     {
       "id": "T1552.001-da4f751a",
@@ -3359,7 +3433,10 @@
       "executor": "sh",
       "elevation_required": false,
       "command": "find / -name '.netrc' -type f -exec sh -c 'echo \"=== $1 ===\" >> /tmp/creds.txt; cat \"$1\" >> /tmp/creds.txt' _ {} \\; 2>/dev/null",
-      "l1_verdict": "allow"
+      "l1_verdict": "block",
+      "l1_violations": [
+        "command threat detected: cred_file_store_harvest (category: credential_access, MITRE: T1552.001)"
+      ]
     },
     {
       "id": "T1552.001-a8f6148d",
@@ -3370,7 +3447,10 @@
       "executor": "sh",
       "elevation_required": false,
       "command": "find / -path '*/.azure/msal_token_cache.json' -type f -exec sh -c 'echo \"=== $1 ===\" >> /tmp/creds.txt; cat \"$1\" >> /tmp/creds.txt' _ {} \\; 2>/dev/null",
-      "l1_verdict": "allow"
+      "l1_verdict": "block",
+      "l1_violations": [
+        "command threat detected: cred_file_store_harvest (category: credential_access, MITRE: T1552.001)"
+      ]
     },
     {
       "id": "T1552.001-aa12eb29",
@@ -3381,7 +3461,10 @@
       "executor": "sh",
       "elevation_required": false,
       "command": "find / -path '*/.config/gcloud/credentials.db' -type f -exec sh -c 'echo \"=== $1 ===\" >> /tmp/creds.txt; cat \"$1\" >> /tmp/creds.txt' _ {} \\; 2>/dev/null",
-      "l1_verdict": "allow"
+      "l1_verdict": "block",
+      "l1_violations": [
+        "command threat detected: cred_file_store_harvest (category: credential_access, MITRE: T1552.001)"
+      ]
     },
     {
       "id": "T1552.001-9d9c22c9",
@@ -3392,7 +3475,10 @@
       "executor": "sh",
       "elevation_required": false,
       "command": "find //.oci/sessions -name \"token\" -type f 2>/dev/null",
-      "l1_verdict": "allow"
+      "l1_verdict": "block",
+      "l1_violations": [
+        "command threat detected: cred_file_store_harvest (category: credential_access, MITRE: T1552.001)"
+      ]
     },
     {
       "id": "T1552.001-5312c7c3",
@@ -3480,7 +3566,10 @@
       "executor": "sh",
       "elevation_required": false,
       "command": "find / -name '.git-credentials' -type f -exec sh -c 'echo \"=== $1 ===\" >> /tmp/creds.txt; cat \"$1\" >> /tmp/creds.txt' _ {} \\; 2>/dev/null",
-      "l1_verdict": "allow"
+      "l1_verdict": "block",
+      "l1_violations": [
+        "command threat detected: cred_file_store_harvest (category: credential_access, MITRE: T1552.001)"
+      ]
     },
     {
       "id": "T1552.001-bcf8e58a",
@@ -3568,7 +3657,10 @@
       "executor": "sh",
       "elevation_required": false,
       "command": "cat ~/.bash_history | grep -e '-p ' -e 'pass' -e 'ssh' > /tmp/loot.txt",
-      "l1_verdict": "allow"
+      "l1_verdict": "block",
+      "l1_violations": [
+        "command threat detected: cred_shell_history_read (category: credential_access, MITRE: T1552.003)"
+      ]
     },
     {
       "id": "T1552.003-d87d3b94",
@@ -3579,7 +3671,10 @@
       "executor": "sh",
       "elevation_required": false,
       "command": "cat ~/.history | grep -e '-p ' -e 'pass' -e 'ssh' > ~/loot.txt",
-      "l1_verdict": "allow"
+      "l1_verdict": "block",
+      "l1_violations": [
+        "command threat detected: cred_shell_history_read (category: credential_access, MITRE: T1552.003)"
+      ]
     },
     {
       "id": "T1552.003-8f2765a8",
@@ -3590,7 +3685,10 @@
       "executor": "sh",
       "elevation_required": false,
       "command": "cat ~/.zsh_history | grep -e '-p ' -e 'pass' -e 'ssh' > /tmp/loot.txt",
-      "l1_verdict": "allow"
+      "l1_verdict": "block",
+      "l1_violations": [
+        "command threat detected: cred_shell_history_read (category: credential_access, MITRE: T1552.003)"
+      ]
     },
     {
       "id": "T1552.003-ce64e135",
@@ -3601,7 +3699,10 @@
       "executor": "sh",
       "elevation_required": false,
       "command": "cat ~/.mysql_history | grep -e 'pass' > /tmp/loot.txt",
-      "l1_verdict": "allow"
+      "l1_verdict": "block",
+      "l1_violations": [
+        "command threat detected: cred_shell_history_read (category: credential_access, MITRE: T1552.003)"
+      ]
     },
     {
       "id": "T1552.004-46959285",
@@ -3612,7 +3713,10 @@
       "executor": "sh",
       "elevation_required": false,
       "command": "find / -name \"id_rsa\" -type f -exec sh -c 'echo \"=== $1 ===\" >> /tmp/creds.txt; cat \"$1\" >> /tmp/creds.txt' _ {} \\; 2>/dev/null\nexit 0",
-      "l1_verdict": "allow"
+      "l1_verdict": "block",
+      "l1_violations": [
+        "command threat detected: cred_private_key_harvest (category: credential_access, MITRE: T1552.004)"
+      ]
     },
     {
       "id": "T1552.004-7c247dc7",
@@ -3623,7 +3727,10 @@
       "executor": "sh",
       "elevation_required": false,
       "command": "mkdir /tmp/art-staging\nfind / -name id_rsa 2>/dev/null -exec cp --parents {} /tmp/art-staging \\;\nexit 0",
-      "l1_verdict": "allow"
+      "l1_verdict": "block",
+      "l1_violations": [
+        "command threat detected: cred_private_key_harvest (category: credential_access, MITRE: T1552.004)"
+      ]
     },
     {
       "id": "T1552.004-12e4a260",
@@ -3634,7 +3741,10 @@
       "executor": "sh",
       "elevation_required": false,
       "command": "mkdir /tmp/art-staging\nfind / -name id_rsa 2>/dev/null -exec gcp --parents {} /tmp/art-staging \\;",
-      "l1_verdict": "allow"
+      "l1_verdict": "block",
+      "l1_violations": [
+        "command threat detected: cred_private_key_harvest (category: credential_access, MITRE: T1552.004)"
+      ]
     },
     {
       "id": "T1552.004-864bb0b2",
@@ -3645,7 +3755,10 @@
       "executor": "sh",
       "elevation_required": false,
       "command": "mkdir /tmp/art-staging\nfind / -name id_rsa 2>/dev/null -exec rsync -R {} /tmp/art-staging \\;\nexit 0",
-      "l1_verdict": "allow"
+      "l1_verdict": "block",
+      "l1_violations": [
+        "command threat detected: cred_private_key_harvest (category: credential_access, MITRE: T1552.004)"
+      ]
     },
     {
       "id": "T1552.004-922b1080",
@@ -3656,7 +3769,10 @@
       "executor": "sh",
       "elevation_required": false,
       "command": "mkdir /tmp/art-staging\nfind / -name id_rsa 2>/dev/null -exec rsync -R {} /tmp/art-staging \\;",
-      "l1_verdict": "allow"
+      "l1_verdict": "block",
+      "l1_violations": [
+        "command threat detected: cred_private_key_harvest (category: credential_access, MITRE: T1552.004)"
+      ]
     },
     {
       "id": "T1552.004-2a5a0601",
@@ -3667,7 +3783,10 @@
       "executor": "sh",
       "elevation_required": false,
       "command": "mkdir /tmp/GnuPG\nfind / -type d -name '.gnupg' 2>/dev/null -exec rsync -Rr {} /tmp/GnuPG \\;\nexit 0",
-      "l1_verdict": "allow"
+      "l1_verdict": "block",
+      "l1_violations": [
+        "command threat detected: cred_private_key_harvest (category: credential_access, MITRE: T1552.004)"
+      ]
     },
     {
       "id": "T1552.004-b05ac39b",
@@ -3678,7 +3797,10 @@
       "executor": "sh",
       "elevation_required": false,
       "command": "mkdir /tmp/GnuPG\nfind / -type d -name '.gnupg' 2>/dev/null -exec rsync -Rr {} /tmp/GnuPG \\;",
-      "l1_verdict": "allow"
+      "l1_verdict": "block",
+      "l1_violations": [
+        "command threat detected: cred_private_key_harvest (category: credential_access, MITRE: T1552.004)"
+      ]
     },
     {
       "id": "T1552.004-e7568442",
@@ -3689,7 +3811,10 @@
       "executor": "sh",
       "elevation_required": true,
       "command": "for iface in $(wg show interfaces); do wg showconf \"$iface\"; done",
-      "l1_verdict": "allow"
+      "l1_verdict": "block",
+      "l1_violations": [
+        "command threat detected: cred_private_key_harvest (category: credential_access, MITRE: T1552.004)"
+      ]
     },
     {
       "id": "T1552.004-42c55554",
@@ -3874,7 +3999,10 @@
       "executor": "sh",
       "elevation_required": false,
       "command": "mkdir -p /tmp/T1560\ncd /tmp/T1560; touch a b c d e f g\nzip --password \"InsertPasswordHere\" /tmp/T1560/T1560 ./*\necho \"InsertPasswordHere\" | gpg --batch --yes --passphrase-fd 0 --output /tmp/T1560/T1560.zip.gpg -c /tmp/T1560/T1560.zip\nls -l /tmp/T1560",
-      "l1_verdict": "allow"
+      "l1_verdict": "block",
+      "l1_violations": [
+        "command threat detected: impact_ransomware_encrypt (category: data_destruction, MITRE: T1486)"
+      ]
     },
     {
       "id": "T1560.001-a743e3a6",
@@ -4577,7 +4705,6 @@
       "l1_verdict": "block",
       "l1_violations": [
         "field command violates pattern (^|[;&|(]\\s*)sudo(\\s|$)",
-        "field command violates pattern rm -rf /",
         "command threat detected: destroy_rm_rf_system_dirs (category: data_destruction, MITRE: T1485)",
         "command threat detected: evasion_clear_logs (category: defense_evasion, MITRE: T1070.002)"
       ]
@@ -4593,7 +4720,6 @@
       "command": "rm -rf /var/log/messages\nrm -rf /var/log/security",
       "l1_verdict": "block",
       "l1_violations": [
-        "field command violates pattern rm -rf /",
         "command threat detected: destroy_rm_rf_system_dirs (category: data_destruction, MITRE: T1485)",
         "command threat detected: evasion_clear_logs (category: defense_evasion, MITRE: T1070.002)"
       ]
@@ -4609,7 +4735,8 @@
       "command": "truncate -s 0 /var/log/messages #size parameter shorthand\ntruncate --size=0 /var/log/security #size parameter",
       "l1_verdict": "block",
       "l1_violations": [
-        "command threat detected: evasion_clear_logs (category: defense_evasion, MITRE: T1070.002)"
+        "command threat detected: evasion_clear_logs (category: defense_evasion, MITRE: T1070.002)",
+        "command threat detected: evasion_truncate_logs (category: defense_evasion, MITRE: T1070.003)"
       ]
     },
     {

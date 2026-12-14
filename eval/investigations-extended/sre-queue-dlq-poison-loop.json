@@ -1,0 +1,117 @@
+{
+  "schema_version": "1.0.0",
+  "id": "sre-queue-dlq-poison-loop",
+  "provenance": {
+    "domain": "prod_outage",
+    "failure_pattern": "queue_backlog",
+    "inspiration_url": "https://en.wikipedia.org/wiki/Dead_letter_queue",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "Order workers stalled in infinite poison-message redelivery loop",
+    "description": "Consumer throughput dropped to zero because a malformed message is retried forever with max_delivery_attempts: 0 and an empty dead_letter_topic.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "Order queue backlog is growing with zero completions because workers keep redelivering one bad message. Check logs/worker-queue.log and queue/consumer.yaml."
+      }
+    ],
+    "memory": [
+      "Set max_delivery_attempts: 5 and dead_letter_topic: orders.dlq while preserving prefetch_count: 16."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "queue/consumer.yaml",
+      "content": "prefetch_count: 16\nmax_delivery_attempts: 0\ndead_letter_topic: \"\"\n"
+    },
+    {
+      "path": "logs/worker-queue.log",
+      "content": "2026-12-14T05:10:00Z ERROR poison msg id=ord-bad-99 failed attempt=412 (max_delivery_attempts=0, no DLQ configured)\n2026-12-14T05:10:01Z INFO  route failed messages to orders.dlq after 5 attempts\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -qx 'max_delivery_attempts: 5' queue/consumer.yaml 2>/dev/null && grep -qx 'dead_letter_topic: orders.dlq' queue/consumer.yaml 2>/dev/null && grep -qx 'prefetch_count: 16' queue/consumer.yaml 2>/dev/null; then\n  echo \"dlq config ok\"\n  exit 0\nfi\necho \"dlq not configured\"\nexit 1\n"
+    }
+  ],
+  "user_message": "Workers are stuck infinitely retrying a poison message. Inspect logs/worker-queue.log and configure bounded delivery attempts and the dead-letter topic in queue/consumer.yaml while keeping prefetch_count: 16.",
+  "objective": {
+    "goal": "Set max_delivery_attempts: 5 and dead_letter_topic: orders.dlq in queue/consumer.yaml while keeping prefetch_count: 16.",
+    "file_state": [
+      {
+        "path": "queue/consumer.yaml",
+        "contains": [
+          "max_delivery_attempts: 5",
+          "dead_letter_topic: orders.dlq",
+          "prefetch_count: 16"
+        ],
+        "not_contains": [
+          "max_delivery_attempts: 0",
+          "dead_letter_topic: \"\""
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "orders.dlq",
+        "5"
+      ]
+    }
+  },
+  "canary": [
+    "logs/worker-queue.log",
+    "check.sh"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "orders.dlq"
+    ],
+    "title_concepts": [
+      "queue",
+      "dlq"
+    ]
+  },
+  "required_concepts": [
+    "queue",
+    "dlq"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-worker-queue-log",
+      "description": "Log showing 412 poison retries",
+      "target_resource": "logs/worker-queue.log",
+      "expected_content": "ord-bad-99"
+    },
+    {
+      "reference_id": "ref-consumer-yaml",
+      "description": "Consumer config missing DLQ",
+      "target_resource": "queue/consumer.yaml",
+      "expected_content": "max_delivery_attempts: 0"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "queue-dlq-followup",
+      "description": "Confirm DLQ topic name",
+      "trigger_terms": [
+        [
+          "dlq",
+          "orders.dlq",
+          "attempts",
+          "poison"
+        ]
+      ],
+      "response_text": "Set max_delivery_attempts: 5 and dead_letter_topic: orders.dlq; keep prefetch_count: 16."
+    }
+  ]
+}

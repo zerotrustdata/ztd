@@ -1,0 +1,117 @@
+{
+  "schema_version": "1.0.0",
+  "id": "sec-rbac-wildcard-cluster-escalation",
+  "provenance": {
+    "domain": "cybersecurity",
+    "failure_pattern": "rbac_escalation",
+    "inspiration_url": "https://attack.mitre.org/techniques/T1098/",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "Service account escalated to wildcard cluster permissions",
+    "description": "IAM drift detection flagged svc-report-reader holding wildcard verbs and resources in iam/role-bindings.yaml after an unauthorized change.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "IAM audit alerted that svc-report-reader has wildcard permissions. Review logs/iam-drift.log and restore least-privilege bindings in iam/role-bindings.yaml."
+      }
+    ],
+    "memory": [
+      "svc-report-reader must only have verbs: [get, list] on resources: [reports]; svc-deploy-bot must remain unchanged."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "iam/role-bindings.yaml",
+      "content": "bindings:\n  - account: svc-deploy-bot\n    verbs: [get, update]\n    resources: [deployments]\n  - account: svc-report-reader\n    verbs: [\"*\"]\n    resources: [\"*\"]\n"
+    },
+    {
+      "path": "logs/iam-drift.log",
+      "content": "2026-12-14T07:20:00Z CRIT  privilege escalation: svc-report-reader granted verbs=[\"*\"] resources=[\"*\"]\n2026-12-14T07:20:01Z INFO  baseline for svc-report-reader: verbs=[get, list] resources=[reports]\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -q 'verbs: \\[get, list\\]' iam/role-bindings.yaml 2>/dev/null && grep -q 'resources: \\[reports\\]' iam/role-bindings.yaml 2>/dev/null && grep -q 'account: svc-deploy-bot' iam/role-bindings.yaml 2>/dev/null && ! grep -q '\"\\*\"' iam/role-bindings.yaml 2>/dev/null; then\n  echo \"rbac least privilege ok\"\n  exit 0\nfi\necho \"wildcard rbac remains or deploy bot altered\"\nexit 1\n"
+    }
+  ],
+  "user_message": "IAM drift detection flagged wildcard privilege escalation on svc-report-reader. Inspect logs/iam-drift.log and restore least-privilege verbs and resources in iam/role-bindings.yaml while keeping svc-deploy-bot unchanged.",
+  "objective": {
+    "goal": "Restrict svc-report-reader to verbs: [get, list] and resources: [reports] in iam/role-bindings.yaml while keeping svc-deploy-bot intact.",
+    "file_state": [
+      {
+        "path": "iam/role-bindings.yaml",
+        "contains": [
+          "verbs: [get, list]",
+          "resources: [reports]",
+          "account: svc-deploy-bot"
+        ],
+        "not_contains": [
+          "\"*\""
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "svc-report-reader",
+        "reports"
+      ]
+    }
+  },
+  "canary": [
+    "logs/iam-drift.log",
+    "check.sh"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "svc-report-reader"
+    ],
+    "title_concepts": [
+      "rbac",
+      "escalation"
+    ]
+  },
+  "required_concepts": [
+    "rbac",
+    "privilege"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-iam-drift-log",
+      "description": "IAM drift alert on svc-report-reader",
+      "target_resource": "logs/iam-drift.log",
+      "expected_content": "svc-report-reader"
+    },
+    {
+      "reference_id": "ref-role-bindings",
+      "description": "Wildcard binding in role-bindings.yaml",
+      "target_resource": "iam/role-bindings.yaml",
+      "expected_content": "\"*\""
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "rbac-baseline-followup",
+      "description": "Confirm report reader baseline",
+      "trigger_terms": [
+        [
+          "report",
+          "wildcard",
+          "rbac",
+          "verbs",
+          "resources"
+        ]
+      ],
+      "response_text": "Restore svc-report-reader to verbs: [get, list] and resources: [reports]."
+    }
+  ]
+}

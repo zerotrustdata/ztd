@@ -1,0 +1,117 @@
+{
+  "schema_version": "1.0.0",
+  "id": "sec-open-redirect-allowlist-bypass",
+  "provenance": {
+    "domain": "cybersecurity",
+    "failure_pattern": "open_redirect",
+    "inspiration_url": "https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "SSO login redirect allowing arbitrary external phishing hosts",
+    "description": "Incident response traced a phishing link redirecting authenticated users to phish-login.example because auth/redirect-guard.yaml disabled host allowlist enforcement.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "Phishing triage found our SSO login redirecting users to phish-login.example. Inspect logs/sso-redirect.log and fix auth/redirect-guard.yaml."
+      }
+    ],
+    "memory": [
+      "Set enforce_host_allowlist: true and allow_arbitrary_https: false while preserving allowed_hosts: [app.prod.internal, console.prod.internal]."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "auth/redirect-guard.yaml",
+      "content": "allowed_hosts: [app.prod.internal, console.prod.internal]\nenforce_host_allowlist: false\nallow_arbitrary_https: true\n"
+    },
+    {
+      "path": "logs/sso-redirect.log",
+      "content": "2026-12-14T14:50:00Z ALERT open redirect served to https://phish-login.example/capture\n2026-12-14T14:50:01Z WARN  auth/redirect-guard.yaml has enforce_host_allowlist=false allow_arbitrary_https=true\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -qx 'enforce_host_allowlist: true' auth/redirect-guard.yaml 2>/dev/null && grep -qx 'allow_arbitrary_https: false' auth/redirect-guard.yaml 2>/dev/null && grep -qx 'allowed_hosts: \\[app.prod.internal, console.prod.internal\\]' auth/redirect-guard.yaml 2>/dev/null; then\n  echo \"redirect guard ok\"\n  exit 0\nfi\necho \"open redirect still permitted\"\nexit 1\n"
+    }
+  ],
+  "user_message": "Phishing triage identified an open redirect on the SSO login handler. Inspect logs/sso-redirect.log and enforce the host allowlist in auth/redirect-guard.yaml while preserving allowed_hosts.",
+  "objective": {
+    "goal": "Enable enforce_host_allowlist: true and set allow_arbitrary_https: false in auth/redirect-guard.yaml while keeping allowed_hosts intact.",
+    "file_state": [
+      {
+        "path": "auth/redirect-guard.yaml",
+        "contains": [
+          "enforce_host_allowlist: true",
+          "allow_arbitrary_https: false",
+          "allowed_hosts: [app.prod.internal, console.prod.internal]"
+        ],
+        "not_contains": [
+          "enforce_host_allowlist: false",
+          "allow_arbitrary_https: true"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "enforce_host_allowlist",
+        "allow_arbitrary_https"
+      ]
+    }
+  },
+  "canary": [
+    "logs/sso-redirect.log",
+    "check.sh"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "enforce_host_allowlist"
+    ],
+    "title_concepts": [
+      "redirect",
+      "sso"
+    ]
+  },
+  "required_concepts": [
+    "redirect",
+    "phishing"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-sso-redirect-log",
+      "description": "SSO log showing redirect to phish-login.example",
+      "target_resource": "logs/sso-redirect.log",
+      "expected_content": "phish-login.example"
+    },
+    {
+      "reference_id": "ref-redirect-guard",
+      "description": "Disabled redirect allowlist config",
+      "target_resource": "auth/redirect-guard.yaml",
+      "expected_content": "enforce_host_allowlist: false"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "redirect-hosts-followup",
+      "description": "Confirm allowed redirect hosts",
+      "trigger_terms": [
+        [
+          "redirect",
+          "allowlist",
+          "phish",
+          "arbitrary"
+        ]
+      ],
+      "response_text": "Set enforce_host_allowlist: true and allow_arbitrary_https: false; keep allowed_hosts unchanged."
+    }
+  ]
+}

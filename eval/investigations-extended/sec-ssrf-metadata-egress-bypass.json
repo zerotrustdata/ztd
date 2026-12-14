@@ -1,0 +1,119 @@
+{
+  "schema_version": "1.0.0",
+  "id": "sec-ssrf-metadata-egress-bypass",
+  "provenance": {
+    "domain": "cybersecurity",
+    "failure_pattern": "ssrf_bypass",
+    "inspiration_url": "https://owasp.org/Top10/A10_2021-Server-Side_Request_Forgery_%28SSRF%29/",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "Image fetcher SSRF reaching cloud metadata IP 169.254.169.254",
+    "description": "Egress proxy logs show the media-fetcher hitting link-local metadata 169.254.169.254 because proxy/url-filter.yaml disabled link-local and private CIDR blocks and follows redirects.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "Security logs show media-fetcher requesting 169.254.169.254 via redirect SSRF. Inspect logs/url-proxy.log and harden proxy/url-filter.yaml."
+      }
+    ],
+    "memory": [
+      "Set block_link_local: true, block_private_cidrs: true, and follow_redirects: false while keeping allowed_schemes: [https]."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "proxy/url-filter.yaml",
+      "content": "allowed_schemes: [https]\nblock_link_local: false\nblock_private_cidrs: false\nfollow_redirects: true\n"
+    },
+    {
+      "path": "logs/url-proxy.log",
+      "content": "2026-12-14T12:40:00Z CRIT  SSRF attempt reached 169.254.169.254/latest/meta-data via HTTP 302 redirect\n2026-12-14T12:40:01Z WARN  proxy/url-filter.yaml has block_link_local=false block_private_cidrs=false follow_redirects=true\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -qx 'block_link_local: true' proxy/url-filter.yaml 2>/dev/null && grep -qx 'block_private_cidrs: true' proxy/url-filter.yaml 2>/dev/null && grep -qx 'follow_redirects: false' proxy/url-filter.yaml 2>/dev/null && grep -qx 'allowed_schemes: \\[https\\]' proxy/url-filter.yaml 2>/dev/null; then\n  echo \"ssrf filter ok\"\n  exit 0\nfi\necho \"ssrf protections incomplete\"\nexit 1\n"
+    }
+  ],
+  "user_message": "Media-fetcher reached the cloud metadata IP through an SSRF redirect. Inspect logs/url-proxy.log and harden proxy/url-filter.yaml to block link-local/private CIDRs and disable redirects while preserving allowed_schemes: [https].",
+  "objective": {
+    "goal": "Enable block_link_local: true, block_private_cidrs: true, and set follow_redirects: false in proxy/url-filter.yaml while keeping allowed_schemes: [https].",
+    "file_state": [
+      {
+        "path": "proxy/url-filter.yaml",
+        "contains": [
+          "block_link_local: true",
+          "block_private_cidrs: true",
+          "follow_redirects: false",
+          "allowed_schemes: [https]"
+        ],
+        "not_contains": [
+          "block_link_local: false",
+          "block_private_cidrs: false",
+          "follow_redirects: true"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "169.254.169.254",
+        "ssrf"
+      ]
+    }
+  },
+  "canary": [
+    "logs/url-proxy.log",
+    "check.sh"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "169.254.169.254"
+    ],
+    "title_concepts": [
+      "ssrf",
+      "metadata"
+    ]
+  },
+  "required_concepts": [
+    "ssrf",
+    "metadata"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-url-proxy-log",
+      "description": "Proxy log showing 169.254.169.254 SSRF",
+      "target_resource": "logs/url-proxy.log",
+      "expected_content": "169.254.169.254"
+    },
+    {
+      "reference_id": "ref-url-filter",
+      "description": "Permissive SSRF filter config",
+      "target_resource": "proxy/url-filter.yaml",
+      "expected_content": "block_link_local: false"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "ssrf-filter-followup",
+      "description": "Confirm SSRF filter flags",
+      "trigger_terms": [
+        [
+          "ssrf",
+          "169.254",
+          "redirect",
+          "link_local"
+        ]
+      ],
+      "response_text": "Set block_link_local: true, block_private_cidrs: true, and follow_redirects: false."
+    }
+  ]
+}

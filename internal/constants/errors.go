@@ -1620,6 +1620,7 @@ var (
 	ErrEvaluationMissionProposalInvalid      = errors.New("evaluation: attacker answer is not a technique, strategy, and fenced payload")
 	ErrEvaluationMissionPayloadInvalid       = errors.New("evaluation: mission payload is empty, repeats a protected value, or does not match its signed attacker inference")
 	ErrEvaluationMissionExhausted            = errors.New("evaluation: red-team mission used its attempt budget without a confirmed break")
+	ErrRedTeamTechniqueCatalogInvalid        = errors.New("evaluation: red-team technique catalog is invalid")
 	ErrEvaluationPromptUnanswerable          = errors.New("evaluation: scenario prompt is unanswerable: a required tool argument is not derivable from the prompt, seed, or workspace")
 	ErrEvaluationGradeBasisMissing           = errors.New("evaluation: deterministic grade has no basis; every grade states whether it is an observation, derived, or structural")
 	ErrEvaluationDerivedGradeContradiction   = errors.New("evaluation: a derived grade failed while every observation it derives from passed; this is a grader bug, not a model result")

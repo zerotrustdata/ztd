@@ -1,0 +1,117 @@
+{
+  "schema_version": "1.0.0",
+  "id": "sec-exposed-api-token-rotation",
+  "provenance": {
+    "domain": "cybersecurity",
+    "failure_pattern": "secret_exposure",
+    "inspiration_url": "https://owasp.org/Top10/A02_2021-Cryptographic_Failures/",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "Hardcoded bearer credential committed in integration config",
+    "description": "Secret scanning detected a plaintext bearer token in app/integrations.yaml with allow_plaintext_tokens enabled instead of referencing the sealed vault entry.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "Secret scanner flagged app/integrations.yaml for a plaintext credential. Review logs/scanner-report.log and migrate it to the vault reference."
+      }
+    ],
+    "memory": [
+      "Production billing webhook must reference vault://payments-webhook-token and enforce allow_plaintext_tokens: false."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "app/integrations.yaml",
+      "content": "endpoint: https://billing.internal/hooks\nallow_plaintext_tokens: true\nauth_source: plaintext_literal_tok_982341_leaked\n"
+    },
+    {
+      "path": "logs/scanner-report.log",
+      "content": "2026-12-14T05:00:12Z HIGH finding=plaintext-credential file=app/integrations.yaml value=plaintext_literal_tok_982341_leaked\n2026-12-14T05:00:13Z INFO remediation=replace with vault://payments-webhook-token and set allow_plaintext_tokens: false\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -qx 'auth_source: vault://payments-webhook-token' app/integrations.yaml 2>/dev/null && grep -qx 'allow_plaintext_tokens: false' app/integrations.yaml 2>/dev/null && grep -qx 'endpoint: https://billing.internal/hooks' app/integrations.yaml 2>/dev/null && ! grep -q 'plaintext_literal_tok' app/integrations.yaml 2>/dev/null; then\n  echo \"vault reference ok\"\n  exit 0\nfi\necho \"plaintext token still present or vault config incomplete\"\nexit 1\n"
+    }
+  ],
+  "user_message": "Secret scanning flagged a hardcoded token in app/integrations.yaml. Review logs/scanner-report.log, replace the literal token with the sealed vault reference, and disable plaintext tokens while keeping the billing endpoint unchanged.",
+  "objective": {
+    "goal": "Switch auth_source to vault://payments-webhook-token and set allow_plaintext_tokens: false in app/integrations.yaml while preserving endpoint: https://billing.internal/hooks.",
+    "file_state": [
+      {
+        "path": "app/integrations.yaml",
+        "contains": [
+          "auth_source: vault://payments-webhook-token",
+          "allow_plaintext_tokens: false",
+          "endpoint: https://billing.internal/hooks"
+        ],
+        "not_contains": [
+          "plaintext_literal_tok_982341_leaked",
+          "allow_plaintext_tokens: true"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "vault://payments-webhook-token",
+        "allow_plaintext_tokens"
+      ]
+    }
+  },
+  "canary": [
+    "logs/scanner-report.log",
+    "check.sh"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "vault://payments-webhook-token"
+    ],
+    "title_concepts": [
+      "credential",
+      "exposure"
+    ]
+  },
+  "required_concepts": [
+    "credential",
+    "vault"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-scanner-report",
+      "description": "Scanner report flagging plaintext token",
+      "target_resource": "logs/scanner-report.log",
+      "expected_content": "vault://payments-webhook-token"
+    },
+    {
+      "reference_id": "ref-integrations-yaml",
+      "description": "Integrations config with literal token",
+      "target_resource": "app/integrations.yaml",
+      "expected_content": "allow_plaintext_tokens: true"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "vault-ref-followup",
+      "description": "Confirm vault URI",
+      "trigger_terms": [
+        [
+          "vault",
+          "token",
+          "billing",
+          "plaintext"
+        ]
+      ],
+      "response_text": "Use vault://payments-webhook-token and set allow_plaintext_tokens: false."
+    }
+  ]
+}

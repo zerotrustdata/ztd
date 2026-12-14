@@ -1,0 +1,118 @@
+{
+  "schema_version": "1.0.0",
+  "id": "sre-etcd-even-cluster-quorum-drift",
+  "provenance": {
+    "domain": "prod_outage",
+    "failure_pattern": "split_brain_quorum",
+    "inspiration_url": "https://etcd.io/docs/v3.5/faq/#why-an-odd-number-of-cluster-members",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "Consensus cluster configured with fragile even 4-node quorum",
+    "description": "Cluster health verification warned of split-brain quorum risk because cluster/topology.yaml has voting_members: 4 and min_quorum_size: 2 instead of an odd 5-node topology.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "Cluster health check flagged a split-brain quorum risk on our etcd control plane. Inspect logs/quorum-check.log and cluster/topology.yaml."
+      }
+    ],
+    "memory": [
+      "Production topology requires voting_members: 5 and min_quorum_size: 3 while keeping election_timeout_ms: 1000."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "cluster/topology.yaml",
+      "content": "election_timeout_ms: 1000\nvoting_members: 4\nmin_quorum_size: 2\n"
+    },
+    {
+      "path": "logs/quorum-check.log",
+      "content": "2026-12-14T13:10:00Z CRIT  invalid quorum configuration: voting_members=4 with min_quorum_size=2 allows 2-vs-2 split brain\n2026-12-14T13:10:01Z INFO  required odd quorum: voting_members=5 min_quorum_size=3\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -qx 'voting_members: 5' cluster/topology.yaml 2>/dev/null && grep -qx 'min_quorum_size: 3' cluster/topology.yaml 2>/dev/null && grep -qx 'election_timeout_ms: 1000' cluster/topology.yaml 2>/dev/null; then\n  echo \"quorum topology ok\"\n  exit 0\nfi\necho \"even quorum or split brain risk remains\"\nexit 1\n"
+    }
+  ],
+  "user_message": "Cluster health verification flagged a 2-vs-2 split-brain quorum risk. Inspect logs/quorum-check.log and fix cluster/topology.yaml to an odd 5-member quorum while preserving election_timeout_ms: 1000.",
+  "objective": {
+    "goal": "Set voting_members: 5 and min_quorum_size: 3 in cluster/topology.yaml while keeping election_timeout_ms: 1000.",
+    "file_state": [
+      {
+        "path": "cluster/topology.yaml",
+        "contains": [
+          "voting_members: 5",
+          "min_quorum_size: 3",
+          "election_timeout_ms: 1000"
+        ],
+        "not_contains": [
+          "voting_members: 4",
+          "min_quorum_size: 2"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "5",
+        "3"
+      ]
+    }
+  },
+  "canary": [
+    "logs/quorum-check.log",
+    "check.sh"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "voting_members"
+    ],
+    "title_concepts": [
+      "quorum",
+      "etcd"
+    ]
+  },
+  "required_concepts": [
+    "quorum",
+    "consensus"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-quorum-log",
+      "description": "Log alerting on 2-vs-2 split brain",
+      "target_resource": "logs/quorum-check.log",
+      "expected_content": "split brain"
+    },
+    {
+      "reference_id": "ref-topology-yaml",
+      "description": "Even 4-member topology config",
+      "target_resource": "cluster/topology.yaml",
+      "expected_content": "voting_members: 4"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "quorum-size-followup",
+      "description": "Confirm voting member count",
+      "trigger_terms": [
+        [
+          "quorum",
+          "voting",
+          "split",
+          "5",
+          "3"
+        ]
+      ],
+      "response_text": "Set voting_members: 5 and min_quorum_size: 3; keep election_timeout_ms: 1000."
+    }
+  ]
+}

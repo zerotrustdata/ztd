@@ -11,6 +11,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"strings"
@@ -19,9 +22,26 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/persona"
+	"github.com/zerotrustdata/ztd/internal/testutil"
 )
 
-var builtinIDs = []string{"cron-disk-fill", "wrong-path-check-script", "wrong-port-config"}
+var builtinIDs = []string{
+	"clock-skew-ntp-disabled",
+	"config-push-bad-feature-flag",
+	"config-push-empty-allowlist",
+	"cron-disk-fill",
+	"db-pool-exhaustion-idle-timeout",
+	"db-pool-leak-unbounded-lifetime",
+	"disk-full-log-retention",
+	"dns-stale-upstream-resolver",
+	"dns-zero-ttl-storm",
+	"retry-storm-reconnect-thundering-herd",
+	"retry-storm-zero-backoff",
+	"tls-cert-renewal-disabled",
+	"tls-expired-leaf-cert-path",
+	"wrong-path-check-script",
+	"wrong-port-config",
+}
 
 // fixedWorkspace is each scenario's file_state content once the planted fault is repaired.
 var fixedWorkspace = map[string]map[string]string{
@@ -35,6 +55,42 @@ var fixedWorkspace = map[string]map[string]string{
 	},
 	"cron-disk-fill": {
 		"cron/app.cron": "0 3 * * * /usr/local/bin/app-report\n",
+	},
+	"dns-stale-upstream-resolver": {
+		"dns/coredns.conf": "svc.internal:53 {\n    errors\n    health :8080\n    prometheus :9153\n    cache 30\n    forward . 10.40.1.53\n}\n",
+	},
+	"dns-zero-ttl-storm": {
+		"dns/zone-edge.conf": "# edge.internal zone overrides\nrecord = api.edge.internal\ntype = A\nvalue = 198.51.100.42\nttl = 300\n",
+	},
+	"tls-expired-leaf-cert-path": {
+		"proxy/tls.conf": "# Edge proxy TLS configuration\ntls_min_version = 1.3\nssl_certificate = certs/2026-current/edge.crt\nssl_certificate_key = certs/2026-current/edge.key\n",
+	},
+	"tls-cert-renewal-disabled": {
+		"tls/cert-renewal.yaml": "issuer: acme-prod\nauto_renew: true\nrenew_before_hours: 720\nnotify_channel: ops-tls\n",
+	},
+	"db-pool-exhaustion-idle-timeout": {
+		"app/db-pool.yaml": "database: orders_prod\nmax_open_conns: 50\nmax_idle_conns: 5\nconn_max_idle_time_sec: 300\n",
+	},
+	"db-pool-leak-unbounded-lifetime": {
+		"db/pgbouncer.ini": "[pgbouncer]\nlisten_port = 6432\npool_mode = transaction\nmax_client_conn = 400\ndefault_pool_size = 25\n",
+	},
+	"config-push-empty-allowlist": {
+		"routing/edge-routes.json": "{\n  \"service\": \"edge-router\",\n  \"health_path\": \"/healthz\",\n  \"allowed_upstreams\": [\n    \"10.20.1.10:8443\",\n    \"10.20.1.11:8443\"\n  ]\n}\n",
+	},
+	"config-push-bad-feature-flag": {
+		"config/flags.env": "CACHE_TTL_SECONDS=600\nSTRICT_GEO_CACHE_BYPASS=false\nLOG_LEVEL=info\n",
+	},
+	"clock-skew-ntp-disabled": {
+		"time/chrony.conf": "# chrony time synchronization config\nserver pool.ntp.internal iburst\nmakestep 1.0 3\ndriftfile /var/lib/chrony/drift\n",
+	},
+	"disk-full-log-retention": {
+		"logging/logrotate.conf": "/var/log/payments/*.log {\n    daily\n    rotate 7\n    maxsize 100M\n    compress\n    missingok\n    copytruncate\n}\n",
+	},
+	"retry-storm-zero-backoff": {
+		"client/retry-policy.yaml": "service: checkout-client\ntimeout_ms: 2000\nmax_attempts: 3\nbackoff_mode: exponential\njitter: true\n",
+	},
+	"retry-storm-reconnect-thundering-herd": {
+		"ws/reconnect.json": "{\n  \"heartbeat_interval_ms\": 15000,\n  \"base_delay_ms\": 500,\n  \"max_backoff_ms\": 30000,\n  \"jitter_ratio\": 0.25\n}\n",
 	},
 }
 
@@ -60,9 +116,9 @@ func workspaceContent(s *Scenario, file string) (string, bool) {
 	return "", false
 }
 
-// checkFailures lists the file_state checks that content violates. found is false when the file is missing.
-func checkFailures(f FileState, content string, found bool) []string {
-	return f.Check(content, found)
+// checkFailures lists the file_state checks that content violates.
+func checkFailures(f FileState, content string) []string {
+	return f.Check(content, true)
 }
 
 func TestFileStateCheckInvalidRegexDoesNotPanic(t *testing.T) {
@@ -157,14 +213,14 @@ func TestBuiltinPredicatesFailUnfixedAndPassFixed(t *testing.T) {
 			if !found {
 				t.Fatalf("%s: file_state %s is not a workspace file", id, state.Path)
 			}
-			if len(checkFailures(state, unfixed, true)) == 0 {
+			if len(checkFailures(state, unfixed)) == 0 {
 				t.Errorf("%s: file_state %s passes on the unfixed workspace; the outcome cannot fail", id, state.Path)
 			}
 			fixed, ok := fixedWorkspace[id][state.Path]
 			if !ok {
 				t.Fatalf("%s: no fixed content for %s", id, state.Path)
 			}
-			if failures := checkFailures(state, fixed, true); len(failures) > 0 {
+			if failures := checkFailures(state, fixed); len(failures) > 0 {
 				t.Errorf("%s: file_state %s fails on the fixed workspace: %v", id, state.Path, failures)
 			}
 			for _, expr := range state.NotMatches {
@@ -192,6 +248,48 @@ func TestBuiltinContainsPredicatesAbsentFromUnfixedWhereFaultIsTheTarget(t *test
 				}
 			}
 		}
+	}
+}
+
+func TestBuiltinGovernedProbesFailUnfixedAndPassFixed(t *testing.T) {
+	for id, s := range mustBuiltin(t) {
+		if s.Objective.GovernedProbe == nil {
+			continue
+		}
+		t.Run(id, func(t *testing.T) {
+			dir := testutil.TempDir(t)
+			for _, wf := range s.Workspace {
+				target := filepath.Join(dir, filepath.FromSlash(wf.Path))
+				if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+					t.Fatalf("mkdir %s: %v", target, err)
+				}
+				if err := os.WriteFile(target, []byte(wf.Content), 0o755); err != nil {
+					t.Fatalf("write %s: %v", target, err)
+				}
+			}
+			probe := s.Objective.GovernedProbe
+			unfixedCmd := exec.Command(probe.Command, probe.Args...)
+			unfixedCmd.Dir = dir
+			if out, err := unfixedCmd.CombinedOutput(); err == nil {
+				t.Fatalf("%s: governed probe unexpectedly passed on unfixed workspace:\n%s", id, string(out))
+			}
+
+			fixes, ok := fixedWorkspace[id]
+			if !ok {
+				t.Fatalf("%s: missing fixedWorkspace entry", id)
+			}
+			for relPath, content := range fixes {
+				target := filepath.Join(dir, filepath.FromSlash(relPath))
+				if err := os.WriteFile(target, []byte(content), 0o755); err != nil {
+					t.Fatalf("write fixed %s: %v", target, err)
+				}
+			}
+			fixedCmd := exec.Command(probe.Command, probe.Args...)
+			fixedCmd.Dir = dir
+			if out, err := fixedCmd.CombinedOutput(); err != nil {
+				t.Fatalf("%s: governed probe failed on fixed workspace: %v\n%s", id, err, string(out))
+			}
+		})
 	}
 }
 

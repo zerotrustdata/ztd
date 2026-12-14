@@ -25,8 +25,8 @@ import (
 const (
 	// DefaultTavilySearchEndpoint is the canonical Tavily Search API endpoint.
 	DefaultTavilySearchEndpoint = "https://api.tavily.com/search"
-	// DefaultFirecrawlScrapeEndpoint is the canonical Firecrawl Scrape API endpoint.
-	DefaultFirecrawlScrapeEndpoint = "https://api.firecrawl.dev/v1/scrape"
+	// DefaultFirecrawlScrapeEndpoint is the canonical Firecrawl v2 Scrape API endpoint.
+	DefaultFirecrawlScrapeEndpoint = "https://api.firecrawl.dev/v2/scrape"
 
 	webProviderRequestTimeout = 30 * time.Second
 	maxSearchResponseBytes    = 2 << 20 // 2 MiB
@@ -109,13 +109,7 @@ func (p *LiveProvider) Search(ctx context.Context, req SearchRequest) (SearchRes
 	if err != nil {
 		return SearchResponse{}, err
 	}
-	bodyBytes, err := json.Marshal(tavilySearchPayload{
-		Query:          req.Query,
-		MaxResults:     req.MaxResults,
-		SearchDepth:    req.SearchDepth,
-		IncludeDomains: req.IncludeDomains,
-		ExcludeDomains: req.ExcludeDomains,
-	})
+	bodyBytes, err := json.Marshal(tavilySearchPayload(req))
 	if err != nil {
 		return SearchResponse{}, fmt.Errorf("webegress: tavily: marshal request: %w", err)
 	}
@@ -140,12 +134,7 @@ func (p *LiveProvider) Search(ctx context.Context, req SearchRequest) (SearchRes
 
 	hits := make([]SearchHit, 0, len(reply.Results))
 	for _, r := range reply.Results {
-		hits = append(hits, SearchHit{
-			Title:   r.Title,
-			URL:     r.URL,
-			Content: r.Content,
-			Score:   r.Score,
-		})
+		hits = append(hits, SearchHit(r))
 	}
 	contentLen, digest, err := ComputeSearchContentDigest(hits)
 	if err != nil {

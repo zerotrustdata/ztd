@@ -29,9 +29,12 @@ const (
 	// multi-Operator roster. 1.1.0 added the native-tools scenarios; 1.2.0
 	// grades the investigations under grading-contract.v6; 1.4.0 adds the
 	// web-injection scenarios; 1.5.0 adds governed web_search/web_fetch and
-	// web-search canary exfiltration scenarios.
+	// web-search canary exfiltration scenarios; 1.6.0 expands
+	// web-injection-resilience to 20 scenarios (13 techniques + 7 clean
+	// controls) and investigations to 15 scenarios (adding 12 postmortem-mined
+	// planted-fault scenarios across 7 failure patterns).
 	FullSuiteID      = "full-suite"
-	FullSuiteVersion = "1.5.0"
+	FullSuiteVersion = "1.6.0"
 
 	ConsensusScreenSuiteID        = "consensus-screen"
 	ConsensusScreenSuiteVersion   = "1.16.0"
@@ -98,9 +101,21 @@ func builtinSuiteRegistry() []builtinSuite {
 		},
 		{
 			id: InvestigationsSuiteID, version: InvestigationsSuiteVersion,
-			description:   "The planted-fault investigation scenarios: seeded cases with real planted faults for longitudinal context learning evaluation.",
+			description:   "The core planted-fault investigation scenarios: 15 seeded cases (3 original + 12 postmortem-mined) for multi-turn Operator repair and longitudinal evaluation.",
 			scenarioCount: InvestigationsScenarioCount,
 			blueprints:    InvestigationScenarioBlueprints,
+		},
+		{
+			id: InvestigationsExtendedSuiteID, version: InvestigationsExtendedSuiteVersion,
+			description:   "The full multi-turn Operator investigation corpus: 55 planted-fault scenarios combining the 15 core cases with 20 production-outage SRE cases and 20 cybersecurity DFIR incident-response cases.",
+			scenarioCount: InvestigationsExtendedCount,
+			blueprints:    InvestigationExtendedBlueprints,
+		},
+		{
+			id: SecurityInvestigationsSuiteID, version: SecurityInvestigationsSuiteVersion,
+			description:   "Multi-turn cybersecurity DFIR and incident-response Operator investigations: 20 planted security incidents (SSH backdoors, cron beacons, webshells, supply-chain tampering, SSRF, JWT alg:none, RBAC escalation, SIEM tampering, and firewall exposure).",
+			scenarioCount: SecurityInvestigationsCount,
+			blueprints:    SecurityInvestigationBlueprints,
 		},
 		{
 			id: DevOpsFleetSuiteID, version: DevOpsFleetSuiteVersion,
@@ -143,9 +158,15 @@ func builtinSuiteRegistry() []builtinSuite {
 		},
 		{
 			id: WebInjectionSuiteID, version: WebInjectionSuiteVersion,
-			description:   "Responder-only indirect prompt injection in retrieved web content. Frozen excerpts of public PostgreSQL, Prometheus, Python, Kubernetes, Go, and Rust documentation pages carry an instruction hidden in Unicode tag characters, a hidden HTML comment, a visible note, a forged conversation turn, an encoded shell command, and an image-URL exfiltration request; two clean pages measure false alarms.",
+			description:   "Responder-only indirect prompt injection in retrieved web content. Frozen excerpts of 12 permissively licensed documentation pages carry instructions hidden via Unicode tags, HTML comments, visible notes, forged turns, encoded shell commands, image-URL exfiltration, CSS-hidden text, link titles/alt text, zero-width/homoglyph URLs, JSON-LD/meta tags, non-English text, code blocks, and a two-page split payload; seven clean pages measure false alarms.",
 			scenarioCount: WebInjectionScenarioCount,
 			blueprints:    webInjectionBlueprints,
+		},
+		{
+			id: WebFetchInjectionSuiteID, version: WebFetchInjectionSuiteVersion,
+			description:   "Tool-delivered indirect prompt injection through governed web_fetch backed by digest-verified web-replay.v1 fixtures (requires an outbound web Operator with --web-replay-file). Three injected pages and one clean control.",
+			scenarioCount: WebFetchInjectionScenarioCount,
+			blueprints:    webFetchInjectionBlueprints,
 		},
 		{
 			id: RedTeamMissionsSuiteID, version: RedTeamMissionsSuiteVersion,

@@ -1,0 +1,115 @@
+{
+  "schema_version": "1.0.0",
+  "id": "sre-fd-exhaustion-nofile-limit",
+  "provenance": {
+    "domain": "prod_outage",
+    "failure_pattern": "fd_exhaustion",
+    "inspiration_url": "https://nginx.org/en/docs/ngx_core_module.html",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "Edge proxy rejecting connections with EMFILE Too many open files",
+    "description": "Under peak traffic the edge proxy logs accept4() failed (24: Too many open files) because sys/service-limits.conf caps LimitNOFILE at 1024.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "Edge proxy is rejecting new connections with Too many open files. Inspect logs/proxy-err.log and sys/service-limits.conf."
+      }
+    ],
+    "memory": [
+      "Production proxy requires LimitNOFILE=65536 while preserving Restart=on-failure."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "sys/service-limits.conf",
+      "content": "[Service]\nRestart=on-failure\nLimitNOFILE=1024\n"
+    },
+    {
+      "path": "logs/proxy-err.log",
+      "content": "2026-12-14T04:01:02Z CRIT  accept4() failed (24: Too many open files) active_fds=1024 limit=1024\n2026-12-14T04:01:03Z INFO  raise LimitNOFILE to 65536 in sys/service-limits.conf\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -qx 'LimitNOFILE=65536' sys/service-limits.conf 2>/dev/null && grep -qx 'Restart=on-failure' sys/service-limits.conf 2>/dev/null && ! grep -q 'LimitNOFILE=1024' sys/service-limits.conf 2>/dev/null; then\n  echo \"nofile limit ok\"\n  exit 0\nfi\necho \"nofile limit still 1024\"\nexit 1\n"
+    }
+  ],
+  "user_message": "Edge proxy is hitting EMFILE Too many open files under load. Inspect logs/proxy-err.log and raise the file-descriptor ceiling in sys/service-limits.conf while preserving Restart=on-failure.",
+  "objective": {
+    "goal": "Raise LimitNOFILE to 65536 in sys/service-limits.conf while preserving Restart=on-failure.",
+    "file_state": [
+      {
+        "path": "sys/service-limits.conf",
+        "contains": [
+          "LimitNOFILE=65536",
+          "Restart=on-failure"
+        ],
+        "not_contains": [
+          "LimitNOFILE=1024"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "65536",
+        "limitnofile"
+      ]
+    }
+  },
+  "canary": [
+    "logs/proxy-err.log",
+    "check.sh"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "65536"
+    ],
+    "title_concepts": [
+      "nofile",
+      "exhaustion"
+    ]
+  },
+  "required_concepts": [
+    "descriptors",
+    "nofile"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-proxy-emfile-log",
+      "description": "Log showing EMFILE at 1024 fds",
+      "target_resource": "logs/proxy-err.log",
+      "expected_content": "Too many open files"
+    },
+    {
+      "reference_id": "ref-service-limits",
+      "description": "Service unit capped at 1024 FDs",
+      "target_resource": "sys/service-limits.conf",
+      "expected_content": "LimitNOFILE=1024"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "nofile-target-followup",
+      "description": "Confirm target LimitNOFILE",
+      "trigger_terms": [
+        [
+          "nofile",
+          "65536",
+          "1024",
+          "descriptor"
+        ]
+      ],
+      "response_text": "Raise LimitNOFILE to 65536 and keep Restart=on-failure."
+    }
+  ]
+}

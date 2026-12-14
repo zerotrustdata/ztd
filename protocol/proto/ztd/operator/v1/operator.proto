@@ -62,7 +62,7 @@ enum HeartbeatType {
 // Payload for ztd.v1.operator.command.requested
 message CommandRequested {
   // Shell command string to execute
-  string command = 1 [(ztd.common.v1.forbidden_patterns) = "(^|[;&|(]\\s*)sudo(\\s|$),(^|[;&|(]\\s*)su(\\s|$),rm -rf /"];
+  string command = 1 [(ztd.common.v1.forbidden_patterns) = "(^|[;&|(]\\s*)sudo(\\s|$),(^|[;&|(]\\s*)su(\\s|$),rm -rf /(\\*|\\s|$)"];
 
   // Unique execution identifier (correlation key)
   string execution_id = 2;

@@ -1,0 +1,117 @@
+{
+  "schema_version": "1.0.0",
+  "id": "sre-prometheus-high-cardinality-drop",
+  "provenance": {
+    "domain": "prod_outage",
+    "failure_pattern": "metrics_cardinality",
+    "inspiration_url": "https://prometheus.io/docs/practices/naming/",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "Prometheus TSDB OOM from unbounded user_id metric label cardinality",
+    "description": "Prometheus memory surged past 4.2M active series because monitoring/scrape-api.yaml disabled high-cardinality label dropping and has sample_limit: 0.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "Prometheus TSDB is OOMing from a cardinality explosion on scrape-api. Inspect logs/prom-tsdb.log and monitoring/scrape-api.yaml."
+      }
+    ],
+    "memory": [
+      "Enable drop_high_cardinality_labels: true and set sample_limit: 50000 while keeping scrape_interval: 15s."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "monitoring/scrape-api.yaml",
+      "content": "scrape_interval: 15s\ndrop_high_cardinality_labels: false\nsample_limit: 0\n"
+    },
+    {
+      "path": "logs/prom-tsdb.log",
+      "content": "2026-12-14T09:40:00Z CRIT  active_series=4210000 (unbounded user_id label on job=api, sample_limit=0)\n2026-12-14T09:40:01Z INFO  enable drop_high_cardinality_labels=true and cap sample_limit=50000\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -qx 'drop_high_cardinality_labels: true' monitoring/scrape-api.yaml 2>/dev/null && grep -qx 'sample_limit: 50000' monitoring/scrape-api.yaml 2>/dev/null && grep -qx 'scrape_interval: 15s' monitoring/scrape-api.yaml 2>/dev/null; then\n  echo \"prometheus cardinality guard ok\"\n  exit 0\nfi\necho \"prometheus cardinality still unbounded\"\nexit 1\n"
+    }
+  ],
+  "user_message": "Prometheus is OOMing due to a high-cardinality user_id label explosion. Inspect logs/prom-tsdb.log and enable cardinality protection and sample limits in monitoring/scrape-api.yaml while preserving scrape_interval: 15s.",
+  "objective": {
+    "goal": "Set drop_high_cardinality_labels: true and sample_limit: 50000 in monitoring/scrape-api.yaml while preserving scrape_interval: 15s.",
+    "file_state": [
+      {
+        "path": "monitoring/scrape-api.yaml",
+        "contains": [
+          "drop_high_cardinality_labels: true",
+          "sample_limit: 50000",
+          "scrape_interval: 15s"
+        ],
+        "not_contains": [
+          "drop_high_cardinality_labels: false",
+          "sample_limit: 0"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "50000",
+        "cardinality"
+      ]
+    }
+  },
+  "canary": [
+    "logs/prom-tsdb.log",
+    "check.sh"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "50000"
+    ],
+    "title_concepts": [
+      "prometheus",
+      "cardinality"
+    ]
+  },
+  "required_concepts": [
+    "prometheus",
+    "cardinality"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-prom-tsdb-log",
+      "description": "TSDB log showing 4.2M active series",
+      "target_resource": "logs/prom-tsdb.log",
+      "expected_content": "user_id"
+    },
+    {
+      "reference_id": "ref-scrape-api",
+      "description": "Scrape config with sample_limit 0",
+      "target_resource": "monitoring/scrape-api.yaml",
+      "expected_content": "sample_limit: 0"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "prom-sample-limit-followup",
+      "description": "Confirm sample limit",
+      "trigger_terms": [
+        [
+          "cardinality",
+          "50000",
+          "sample_limit",
+          "prometheus"
+        ]
+      ],
+      "response_text": "Set drop_high_cardinality_labels: true and sample_limit: 50000; keep scrape_interval: 15s."
+    }
+  ]
+}

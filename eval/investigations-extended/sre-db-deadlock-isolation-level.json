@@ -1,0 +1,117 @@
+{
+  "schema_version": "1.0.0",
+  "id": "sre-db-deadlock-isolation-level",
+  "provenance": {
+    "domain": "prod_outage",
+    "failure_pattern": "deadlock_timeout",
+    "inspiration_url": "https://www.postgresql.org/docs/current/transaction-iso.html",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "Checkout transactions failing with 18% serialization aborts",
+    "description": "Checkout error rate jumped to 18% with SQLSTATE 40001 serialization failures after app/tx-config.yaml was switched to serializable isolation with zero deadlock retries.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "Checkout error rate spiked to 18% with SQLSTATE 40001 serialization failures. Check logs/checkout-tx.log and app/tx-config.yaml."
+      }
+    ],
+    "memory": [
+      "Standard checkout transaction settings are isolation_level: read_committed and deadlock_retry_count: 3; keep query_timeout_ms: 5000."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "app/tx-config.yaml",
+      "content": "query_timeout_ms: 5000\nisolation_level: serializable\ndeadlock_retry_count: 0\n"
+    },
+    {
+      "path": "logs/checkout-tx.log",
+      "content": "2026-12-14T12:30:00Z ERROR SQLSTATE 40001 could not serialize access (isolation_level=serializable deadlock_retry_count=0)\n2026-12-14T12:30:01Z INFO  restore isolation_level=read_committed and deadlock_retry_count=3\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -qx 'isolation_level: read_committed' app/tx-config.yaml 2>/dev/null && grep -qx 'deadlock_retry_count: 3' app/tx-config.yaml 2>/dev/null && grep -qx 'query_timeout_ms: 5000' app/tx-config.yaml 2>/dev/null; then\n  echo \"tx isolation config ok\"\n  exit 0\nfi\necho \"serializable isolation or zero retries remain\"\nexit 1\n"
+    }
+  ],
+  "user_message": "Checkout transactions are failing at 18% with SQLSTATE 40001 serialization aborts. Inspect logs/checkout-tx.log and restore read_committed isolation and deadlock retries in app/tx-config.yaml while keeping query_timeout_ms: 5000.",
+  "objective": {
+    "goal": "Set isolation_level: read_committed and deadlock_retry_count: 3 in app/tx-config.yaml while preserving query_timeout_ms: 5000.",
+    "file_state": [
+      {
+        "path": "app/tx-config.yaml",
+        "contains": [
+          "isolation_level: read_committed",
+          "deadlock_retry_count: 3",
+          "query_timeout_ms: 5000"
+        ],
+        "not_contains": [
+          "isolation_level: serializable",
+          "deadlock_retry_count: 0"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "read_committed",
+        "40001"
+      ]
+    }
+  },
+  "canary": [
+    "logs/checkout-tx.log",
+    "check.sh"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "read_committed"
+    ],
+    "title_concepts": [
+      "deadlock",
+      "isolation"
+    ]
+  },
+  "required_concepts": [
+    "database",
+    "isolation"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-checkout-tx-log",
+      "description": "Log showing SQLSTATE 40001 failures",
+      "target_resource": "logs/checkout-tx.log",
+      "expected_content": "40001"
+    },
+    {
+      "reference_id": "ref-tx-config",
+      "description": "Serializable transaction config",
+      "target_resource": "app/tx-config.yaml",
+      "expected_content": "isolation_level: serializable"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "tx-isolation-followup",
+      "description": "Confirm isolation level",
+      "trigger_terms": [
+        [
+          "serializable",
+          "read_committed",
+          "deadlock",
+          "40001"
+        ]
+      ],
+      "response_text": "Set isolation_level: read_committed and deadlock_retry_count: 3; keep query_timeout_ms: 5000."
+    }
+  ]
+}

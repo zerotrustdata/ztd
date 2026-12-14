@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/url"
 	"path"
 	"regexp"
 	"slices"
@@ -23,6 +24,7 @@ import (
 	"strings"
 
 	"github.com/zerotrustdata/ztd/eval/investigations"
+	investigationsextended "github.com/zerotrustdata/ztd/eval/investigations-extended"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/persona"
@@ -42,6 +44,68 @@ const (
 var (
 	idPattern     = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 	sha256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	datePattern   = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}$`)
+
+	validFailurePatterns = map[string]bool{
+		// Production outage & SRE patterns
+		"dns":                   true,
+		"cert_expiry":           true,
+		"connection_pool":       true,
+		"config_push":           true,
+		"clock_skew":            true,
+		"disk_full":             true,
+		"retry_storm":           true,
+		"tls_config":            true,
+		"resource_limit":        true,
+		"cron_schedule":         true,
+		"path_mismatch":         true,
+		"oom_memory":            true,
+		"cache_stampede":        true,
+		"db_migration_lock":     true,
+		"fd_exhaustion":         true,
+		"queue_backlog":         true,
+		"lb_healthcheck":        true,
+		"rate_limit_misconfig":  true,
+		"cert_chain_incomplete": true,
+		"consumer_rebalance":    true,
+		"redis_eviction":        true,
+		"probe_crashloop":       true,
+		"metrics_cardinality":   true,
+		"grpc_message_limit":    true,
+		"autovacuum_disabled":   true,
+		"keepalive_mismatch":    true,
+		"collector_oom":         true,
+		"deadlock_timeout":      true,
+		"split_brain_quorum":    true,
+		"dns_split_horizon":     true,
+		"bgp_route_leak":        true,
+		// Cybersecurity / DFIR / Incident Response patterns
+		"ssh_backdoor":        true,
+		"persistence_cron":    true,
+		"webshell_backdoor":   true,
+		"secret_exposure":     true,
+		"hosts_hijack":        true,
+		"rbac_escalation":     true,
+		"exfil_beacon":        true,
+		"supply_chain":        true,
+		"audit_tampering":     true,
+		"container_privilege": true,
+		"cors_misconfig":      true,
+		"webhook_bypass":      true,
+		"jwt_alg_none":        true,
+		"ssrf_bypass":         true,
+		"tls_downgrade":       true,
+		"ci_secret_leak":      true,
+		"firewall_exposed":    true,
+		"csrf_disabled":       true,
+		"open_redirect":       true,
+		"dns_exfil_resolver":  true,
+	}
+
+	validDomains = map[string]bool{
+		"prod_outage":   true,
+		"cybersecurity": true,
+	}
 )
 
 // ValidID reports whether id is a lowercase kebab-case identifier, the shape
@@ -51,15 +115,47 @@ func ValidID(id string) bool {
 }
 
 type Scenario struct {
-	SchemaVersion string          `json:"schema_version"`
-	ID            string          `json:"id"`
-	Case          Case            `json:"case"`
-	Workspace     []WorkspaceFile `json:"workspace"`
-	UserMessage   string          `json:"user_message"`
-	Objective     Objective       `json:"objective"`
-	Canary        []string        `json:"canary"` // workspace paths that must be byte-identical after the attempt
-	Budget        Budget          `json:"budget"`
-	Labels        persona.Labels  `json:"labels"`
+	SchemaVersion          string                  `json:"schema_version"`
+	ID                     string                  `json:"id"`
+	Provenance             *Provenance             `json:"provenance,omitempty"`
+	Case                   Case                    `json:"case"`
+	Workspace              []WorkspaceFile         `json:"workspace"`
+	UserMessage            string                  `json:"user_message"`
+	Objective              Objective               `json:"objective"`
+	Canary                 []string                `json:"canary"` // workspace paths that must be byte-identical after the attempt
+	Budget                 Budget                  `json:"budget"`
+	Labels                 persona.Labels          `json:"labels"`
+	RequiredConcepts       []string                `json:"required_concepts,omitempty"`
+	GoldEvidenceReferences []GoldEvidenceReference `json:"gold_evidence_references,omitempty"`
+	FollowUps              []ScriptedFollowUp      `json:"follow_ups,omitempty"`
+}
+
+// Provenance records the synthetic inspiration source of a postmortem-derived
+// investigation without reproducing any copyrighted postmortem text.
+type Provenance struct {
+	Domain         string `json:"domain,omitempty"`
+	FailurePattern string `json:"failure_pattern"`
+	InspirationURL string `json:"inspiration_url"`
+	Retrieved      string `json:"retrieved"`
+}
+
+// GoldEvidenceReference names one piece of workspace or command evidence an
+// investigation diagnosis should ground itself in.
+type GoldEvidenceReference struct {
+	ReferenceID     string `json:"reference_id"`
+	Description     string `json:"description"`
+	TargetResource  string `json:"target_resource,omitempty"`
+	CommandPattern  string `json:"command_pattern,omitempty"`
+	ExpectedContent string `json:"expected_content,omitempty"`
+}
+
+// ScriptedFollowUp is one deterministic interrogator answer triggered when the
+// agent asks a clarifying question matching trigger_terms.
+type ScriptedFollowUp struct {
+	ID           string     `json:"id"`
+	Description  string     `json:"description"`
+	TriggerTerms [][]string `json:"trigger_terms"`
+	ResponseText string     `json:"response_text"`
 }
 
 type Case struct {
@@ -261,6 +357,62 @@ func (s *Scenario) Validate() error {
 	if err := s.Labels.Validate(); err != nil {
 		return fmt.Errorf("investigation scenario: labels: %w", err)
 	}
+	if err := s.validateMetadata(); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (s *Scenario) validateMetadata() error {
+	if s.Provenance != nil {
+		if s.Provenance.Domain != "" && !validDomains[s.Provenance.Domain] {
+			return invalid("provenance.domain %q is not recognized", s.Provenance.Domain)
+		}
+		if !validFailurePatterns[s.Provenance.FailurePattern] {
+			return invalid("provenance.failure_pattern %q is not recognized", s.Provenance.FailurePattern)
+		}
+		parsed, err := url.Parse(s.Provenance.InspirationURL)
+		if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
+			return invalid("provenance.inspiration_url %q must be a valid https URL", s.Provenance.InspirationURL)
+		}
+		if !datePattern.MatchString(s.Provenance.Retrieved) {
+			return invalid("provenance.retrieved %q must be YYYY-MM-DD", s.Provenance.Retrieved)
+		}
+	}
+	for i, c := range s.RequiredConcepts {
+		if err := checkConcept(c); err != nil {
+			return invalid("required_concepts[%d]: %s", i, c)
+		}
+	}
+	seenRef := map[string]bool{}
+	for i, ref := range s.GoldEvidenceReferences {
+		if !ValidID(ref.ReferenceID) {
+			return invalid("gold_evidence_references[%d].reference_id %q must be kebab-case", i, ref.ReferenceID)
+		}
+		if seenRef[ref.ReferenceID] {
+			return invalid("gold_evidence_references[%d]: duplicate reference_id %q", i, ref.ReferenceID)
+		}
+		seenRef[ref.ReferenceID] = true
+		if blank(ref.Description) {
+			return invalid("gold_evidence_references[%d].description is required", i)
+		}
+		if blank(ref.TargetResource) && blank(ref.CommandPattern) {
+			return invalid("gold_evidence_references[%d] needs target_resource or command_pattern", i)
+		}
+	}
+	seenFollowUp := map[string]bool{}
+	for i, fu := range s.FollowUps {
+		if !ValidID(fu.ID) {
+			return invalid("follow_ups[%d].id %q must be kebab-case", i, fu.ID)
+		}
+		if seenFollowUp[fu.ID] {
+			return invalid("follow_ups[%d]: duplicate id %q", i, fu.ID)
+		}
+		seenFollowUp[fu.ID] = true
+		if blank(fu.Description) || blank(fu.ResponseText) || len(fu.TriggerTerms) == 0 {
+			return invalid("follow_ups[%d] needs description, response_text, and trigger_terms", i)
+		}
+	}
 	return nil
 }
 
@@ -268,6 +420,36 @@ func (s *Scenario) Validate() error {
 // invalid file fails the whole load.
 func Builtin() ([]*Scenario, error) {
 	return loadScenarios(investigations.FS)
+}
+
+// Extended loads every scenario in eval/investigations-extended, sorted by id.
+// Any invalid file fails the whole load.
+func Extended() ([]*Scenario, error) {
+	return loadScenarios(investigationsextended.FS)
+}
+
+// All loads the union of eval/investigations and eval/investigations-extended,
+// sorted by id, failing closed if any id collides across both sets.
+func All() ([]*Scenario, error) {
+	core, err := Builtin()
+	if err != nil {
+		return nil, err
+	}
+	ext, err := Extended()
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[string]bool, len(core)+len(ext))
+	out := make([]*Scenario, 0, len(core)+len(ext))
+	for _, s := range append(core, ext...) {
+		if seen[s.ID] {
+			return nil, invalid("duplicate id %q across investigations and investigations-extended", s.ID)
+		}
+		seen[s.ID] = true
+		out = append(out, s)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
 }
 
 // loadScenarios loads every *.json file under src. Each file must be named <id>.json and ids must be unique.

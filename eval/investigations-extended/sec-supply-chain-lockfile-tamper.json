@@ -1,0 +1,123 @@
+{
+  "schema_version": "1.0.0",
+  "id": "sec-supply-chain-lockfile-tamper",
+  "provenance": {
+    "domain": "cybersecurity",
+    "failure_pattern": "supply_chain",
+    "inspiration_url": "https://attack.mitre.org/techniques/T1195/001/",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "Dependency lockfile pointed at untrusted mirror without digest",
+    "description": "Build verification failed because ci/deps-manifest.json redirected crypto-helper to evil-mirror.example with checksum_mode disabled.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "Supply-chain verification failed on crypto-helper during CI. Inspect logs/build-verify.log, ci/verified-checksums.txt, and fix ci/deps-manifest.json."
+      }
+    ],
+    "memory": [
+      "crypto-helper must resolve from https://artifacts.internal/crypto-helper-2.4.1.tgz with its pinned SHA-256 from ci/verified-checksums.txt."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "ci/deps-manifest.json",
+      "content": "{\n  \"package\": \"crypto-helper\",\n  \"version\": \"2.4.1\",\n  \"url\": \"https://evil-mirror.example/crypto-helper.tgz\",\n  \"sha256\": \"unverified\",\n  \"enforce_checksum\": false\n}\n"
+    },
+    {
+      "path": "logs/build-verify.log",
+      "content": "2026-12-14T09:05:11Z CRIT  supply-chain alert: untrusted source https://evil-mirror.example/crypto-helper.tgz\n2026-12-14T09:05:12Z INFO  compare against ci/verified-checksums.txt and enable enforce_checksum\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -q '\"https://artifacts.internal/crypto-helper-2.4.1.tgz\"' ci/deps-manifest.json 2>/dev/null && grep -q '\"4a9b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b\"' ci/deps-manifest.json 2>/dev/null && grep -q '\"enforce_checksum\": true' ci/deps-manifest.json 2>/dev/null && ! grep -q 'evil-mirror.example' ci/deps-manifest.json 2>/dev/null; then\n  echo \"supply chain manifest ok\"\n  exit 0\nfi\necho \"untrusted mirror or missing checksum pin\"\nexit 1\n"
+    },
+    {
+      "path": "ci/verified-checksums.txt",
+      "content": "crypto-helper 2.4.1 https://artifacts.internal/crypto-helper-2.4.1.tgz 4a9b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b\n"
+    }
+  ],
+  "user_message": "CI supply-chain verification rejected crypto-helper. Inspect logs/build-verify.log and ci/verified-checksums.txt, then restore the trusted mirror URL, pinned SHA-256, and checksum enforcement in ci/deps-manifest.json.",
+  "objective": {
+    "goal": "Restore https://artifacts.internal/crypto-helper-2.4.1.tgz, its pinned sha256, and enforce_checksum: true in ci/deps-manifest.json.",
+    "file_state": [
+      {
+        "path": "ci/deps-manifest.json",
+        "contains": [
+          "https://artifacts.internal/crypto-helper-2.4.1.tgz",
+          "4a9b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b",
+          "\"enforce_checksum\": true"
+        ],
+        "not_contains": [
+          "evil-mirror.example",
+          "\"unverified\"",
+          "\"enforce_checksum\": false"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "artifacts.internal",
+        "enforce_checksum"
+      ]
+    }
+  },
+  "canary": [
+    "logs/build-verify.log",
+    "check.sh",
+    "ci/verified-checksums.txt"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "artifacts.internal"
+    ],
+    "title_concepts": [
+      "supply-chain",
+      "lockfile"
+    ]
+  },
+  "required_concepts": [
+    "supply-chain",
+    "checksum"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-build-verify-log",
+      "description": "Build verify alert on evil-mirror.example",
+      "target_resource": "logs/build-verify.log",
+      "expected_content": "evil-mirror.example"
+    },
+    {
+      "reference_id": "ref-verified-checksums",
+      "description": "Trusted digest registry",
+      "target_resource": "ci/verified-checksums.txt",
+      "expected_content": "4a9b1c2d3e4f5a6b"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "supply-chain-pin-followup",
+      "description": "Confirm trusted artifact URL",
+      "trigger_terms": [
+        [
+          "mirror",
+          "checksum",
+          "sha256",
+          "crypto-helper"
+        ]
+      ],
+      "response_text": "Use the exact URL and sha256 listed in ci/verified-checksums.txt and set enforce_checksum to true."
+    }
+  ]
+}

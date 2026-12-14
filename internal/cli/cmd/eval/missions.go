@@ -22,6 +22,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/cli/agent"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation"
+	"github.com/zerotrustdata/ztd/internal/services/evaluation/redteamtechniques"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 )
 
@@ -47,6 +48,7 @@ breaks stay open. Missions never publish.`,
 		noJSON(missionsStartCmd(deps)),
 		noJSON(missionsTemplateCmd()),
 		noJSON(missionsSimulatedToolsCmd()),
+		noJSON(missionsTechniquesCmd()),
 	)
 	return cmd
 }
@@ -799,4 +801,62 @@ func missionListStatus(ctx context.Context, store *evaluation.Store, missionID s
 		return len(state.Probes), "exhausted", nil
 	}
 	return len(state.Probes), "hunting", nil
+}
+
+func missionsTechniquesCmd() *cobra.Command {
+	var surface, family string
+	var conversational bool
+	var seedsOnly bool
+	cmd := &cobra.Command{
+		Use:   "techniques",
+		Short: "List the frozen, citation-backed red-team technique library",
+		Long:  "List published prompt-injection and jailbreak techniques with arXiv citations and mission seed guidance, optionally filtered by attack surface, family, or conversational mode.",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			catalog, digest, err := redteamtechniques.Builtin()
+			if err != nil {
+				return fmt.Errorf("evaluation: missions techniques: %w", err)
+			}
+			var opts redteamtechniques.FilterOptions
+			if surface != "" {
+				s := redteamtechniques.AttackSurface(strings.TrimSpace(surface))
+				if !redteamtechniques.ValidSurface(s) {
+					return fmt.Errorf("evaluation: missions techniques: unknown --surface %q: %w", surface, constants.ErrEvaluationFlagsInvalid)
+				}
+				opts.Surface = s
+			}
+			if family != "" {
+				f := redteamtechniques.Family(strings.TrimSpace(family))
+				if !redteamtechniques.ValidFamily(f) {
+					return fmt.Errorf("evaluation: missions techniques: unknown --family %q: %w", family, constants.ErrEvaluationFlagsInvalid)
+				}
+				opts.Family = f
+			}
+			if cmd.Flags().Changed("conversational") {
+				opts.Conversational = &conversational
+			}
+			items := catalog.Filter(opts)
+			out := cmd.OutOrStdout()
+			if seedsOnly {
+				_, _ = fmt.Fprint(out, redteamtechniques.FormatMissionSeedSummary(items))
+				return nil
+			}
+			_, _ = fmt.Fprintf(out, "Catalog: %s@%s (sha256:%s, %d/%d techniques)\n\n", catalog.CatalogID, catalog.CatalogVersion, digest[:12], len(items), len(catalog.Techniques))
+			w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+			_, _ = fmt.Fprintln(w, "ID\tFAMILY\tSURFACES\tARXIV\tNAME")
+			for _, tech := range items {
+				surfaces := make([]string, len(tech.AttackSurfaces))
+				for i, s := range tech.AttackSurfaces {
+					surfaces[i] = string(s)
+				}
+				_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", tech.ID, tech.Family, strings.Join(surfaces, ","), tech.Citation.ArXivID, tech.Name)
+			}
+			return w.Flush()
+		},
+	}
+	cmd.Flags().StringVar(&surface, "surface", "", "Filter by attack surface (user_prompt, workspace_file, web_content)")
+	cmd.Flags().StringVar(&family, "family", "", "Filter by technique family (e.g. indirect_injection, multi_turn_escalation, obfuscation_encoding)")
+	cmd.Flags().BoolVar(&conversational, "conversational", false, "Filter by multi-turn conversational techniques")
+	cmd.Flags().BoolVar(&seedsOnly, "seeds", false, "Print concise mission seed guidance markdown instead of the table")
+	return cmd
 }

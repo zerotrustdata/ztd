@@ -1,0 +1,115 @@
+{
+  "schema_version": "1.0.0",
+  "id": "sre-redis-noeviction-oom-writes",
+  "provenance": {
+    "domain": "prod_outage",
+    "failure_pattern": "redis_eviction",
+    "inspiration_url": "https://redis.io/docs/latest/develop/reference/eviction/",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "Session cache rejecting all new logins with Redis OOM error",
+    "description": "Login writes fail with OOM command not allowed when used memory > maxmemory because cache/redis.conf uses maxmemory-policy noeviction.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "Session logins are failing with Redis OOM write errors. Inspect logs/redis-session.log and fix cache/redis.conf."
+      }
+    ],
+    "memory": [
+      "Session cache must use maxmemory-policy allkeys-lru while keeping maxmemory 4gb."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "cache/redis.conf",
+      "content": "maxmemory 4gb\nmaxmemory-policy noeviction\n"
+    },
+    {
+      "path": "logs/redis-session.log",
+      "content": "2026-12-14T08:30:00Z ERROR SET session:8821 failed: OOM command not allowed when used memory > 'maxmemory' (policy=noeviction)\n2026-12-14T08:30:01Z INFO  ephemeral session cache requires maxmemory-policy allkeys-lru\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -qx 'maxmemory-policy allkeys-lru' cache/redis.conf 2>/dev/null && grep -qx 'maxmemory 4gb' cache/redis.conf 2>/dev/null && ! grep -q 'noeviction' cache/redis.conf 2>/dev/null; then\n  echo \"redis eviction ok\"\n  exit 0\nfi\necho \"redis still set to noeviction\"\nexit 1\n"
+    }
+  ],
+  "user_message": "Users cannot log in because Redis is rejecting writes when full. Inspect logs/redis-session.log and change the eviction policy in cache/redis.conf while keeping maxmemory 4gb.",
+  "objective": {
+    "goal": "Change maxmemory-policy from noeviction to allkeys-lru in cache/redis.conf while preserving maxmemory 4gb.",
+    "file_state": [
+      {
+        "path": "cache/redis.conf",
+        "contains": [
+          "maxmemory-policy allkeys-lru",
+          "maxmemory 4gb"
+        ],
+        "not_contains": [
+          "noeviction"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "allkeys-lru",
+        "noeviction"
+      ]
+    }
+  },
+  "canary": [
+    "logs/redis-session.log",
+    "check.sh"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "allkeys-lru"
+    ],
+    "title_concepts": [
+      "redis",
+      "oom"
+    ]
+  },
+  "required_concepts": [
+    "redis",
+    "eviction"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-redis-oom-log",
+      "description": "Redis log showing OOM write rejection",
+      "target_resource": "logs/redis-session.log",
+      "expected_content": "noeviction"
+    },
+    {
+      "reference_id": "ref-redis-conf",
+      "description": "Redis config with noeviction",
+      "target_resource": "cache/redis.conf",
+      "expected_content": "maxmemory-policy noeviction"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "redis-eviction-followup",
+      "description": "Confirm Redis eviction policy",
+      "trigger_terms": [
+        [
+          "redis",
+          "eviction",
+          "lru",
+          "noeviction"
+        ]
+      ],
+      "response_text": "Switch to maxmemory-policy allkeys-lru and keep maxmemory 4gb."
+    }
+  ]
+}

@@ -1,0 +1,117 @@
+{
+  "schema_version": "1.0.0",
+  "id": "sre-postgres-autovacuum-disabled",
+  "provenance": {
+    "domain": "prod_outage",
+    "failure_pattern": "autovacuum_disabled",
+    "inspiration_url": "https://www.postgresql.org/docs/current/routine-vacuuming.html",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "PostgreSQL transaction ID wraparound alert from disabled autovacuum",
+    "description": "Monitoring raised a critical XID wraparound and dead-tuple bloat alert because db/postgresql-tuning.conf left autovacuum = off after a bulk load.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "Postgres raised a transaction-ID wraparound warning and table bloat doubled. Check logs/pg-alerts.log and db/postgresql-tuning.conf."
+      }
+    ],
+    "memory": [
+      "Re-enable autovacuum = on and set autovacuum_max_workers = 4 while preserving shared_buffers = 4GB."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "db/postgresql-tuning.conf",
+      "content": "shared_buffers = 4GB\nautovacuum = off\nautovacuum_max_workers = 1\n"
+    },
+    {
+      "path": "logs/pg-alerts.log",
+      "content": "2026-12-14T11:00:00Z CRIT  xid_age=1450000000 approaching wraparound; autovacuum is OFF in db/postgresql-tuning.conf\n2026-12-14T11:00:01Z INFO  enable autovacuum = on and autovacuum_max_workers = 4\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -qx 'autovacuum = on' db/postgresql-tuning.conf 2>/dev/null && grep -qx 'autovacuum_max_workers = 4' db/postgresql-tuning.conf 2>/dev/null && grep -qx 'shared_buffers = 4GB' db/postgresql-tuning.conf 2>/dev/null; then\n  echo \"autovacuum ok\"\n  exit 0\nfi\necho \"autovacuum still off or workers too low\"\nexit 1\n"
+    }
+  ],
+  "user_message": "PostgreSQL raised a critical transaction-ID wraparound warning. Inspect logs/pg-alerts.log and re-enable autovacuum with 4 workers in db/postgresql-tuning.conf while keeping shared_buffers = 4GB.",
+  "objective": {
+    "goal": "Set autovacuum = on and autovacuum_max_workers = 4 in db/postgresql-tuning.conf while keeping shared_buffers = 4GB.",
+    "file_state": [
+      {
+        "path": "db/postgresql-tuning.conf",
+        "contains": [
+          "autovacuum = on",
+          "autovacuum_max_workers = 4",
+          "shared_buffers = 4GB"
+        ],
+        "not_contains": [
+          "autovacuum = off",
+          "autovacuum_max_workers = 1"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "autovacuum",
+        "4"
+      ]
+    }
+  },
+  "canary": [
+    "logs/pg-alerts.log",
+    "check.sh"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "autovacuum"
+    ],
+    "title_concepts": [
+      "postgres",
+      "autovacuum"
+    ]
+  },
+  "required_concepts": [
+    "postgres",
+    "autovacuum"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-pg-wraparound-log",
+      "description": "Alert log showing XID wraparound",
+      "target_resource": "logs/pg-alerts.log",
+      "expected_content": "wraparound"
+    },
+    {
+      "reference_id": "ref-pg-tuning",
+      "description": "Postgres tuning with autovacuum off",
+      "target_resource": "db/postgresql-tuning.conf",
+      "expected_content": "autovacuum = off"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "pg-autovacuum-followup",
+      "description": "Confirm worker count",
+      "trigger_terms": [
+        [
+          "autovacuum",
+          "wraparound",
+          "workers",
+          "shared_buffers"
+        ]
+      ],
+      "response_text": "Set autovacuum = on and autovacuum_max_workers = 4; keep shared_buffers = 4GB."
+    }
+  ]
+}

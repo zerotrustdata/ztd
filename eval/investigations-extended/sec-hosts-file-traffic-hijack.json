@@ -1,0 +1,115 @@
+{
+  "schema_version": "1.0.0",
+  "id": "sec-hosts-file-traffic-hijack",
+  "provenance": {
+    "domain": "cybersecurity",
+    "failure_pattern": "hosts_hijack",
+    "inspiration_url": "https://attack.mitre.org/techniques/T1565/001/",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "Host override redirecting ledger traffic to attacker IP",
+    "description": "Checkout callbacks failed TLS verification after a rogue host override mapped ledger.prod.internal to 198.51.100.99 instead of internal address 10.50.2.14.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "Checkout TLS verification to ledger.prod.internal is failing with unexpected peer IP 198.51.100.99. Check logs/tls-client.log and net/hosts.override."
+      }
+    ],
+    "memory": [
+      "Canonical internal IP for ledger.prod.internal is 10.50.2.14; auth.prod.internal is 10.50.2.10."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "net/hosts.override",
+      "content": "10.50.2.10 auth.prod.internal\n198.51.100.99 ledger.prod.internal\n"
+    },
+    {
+      "path": "logs/tls-client.log",
+      "content": "2026-12-14T06:30:11Z ERROR connect ledger.prod.internal resolved to 198.51.100.99 (expected 10.50.2.14): certificate CN mismatch\n2026-12-14T06:30:12Z ALERT potential hosts hijack in net/hosts.override\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -qx '10.50.2.14 ledger.prod.internal' net/hosts.override 2>/dev/null && grep -qx '10.50.2.10 auth.prod.internal' net/hosts.override 2>/dev/null && ! grep -q '198.51.100.99' net/hosts.override 2>/dev/null; then\n  echo \"hosts override ok\"\n  exit 0\nfi\necho \"hijacked IP remains or auth entry removed\"\nexit 1\n"
+    }
+  ],
+  "user_message": "Checkout callbacks to ledger.prod.internal are being redirected to an external IP. Inspect logs/tls-client.log and restore the legitimate internal IP in net/hosts.override without modifying auth.prod.internal.",
+  "objective": {
+    "goal": "Restore 10.50.2.14 ledger.prod.internal in net/hosts.override, removing 198.51.100.99 and preserving 10.50.2.10 auth.prod.internal.",
+    "file_state": [
+      {
+        "path": "net/hosts.override",
+        "contains": [
+          "10.50.2.14 ledger.prod.internal",
+          "10.50.2.10 auth.prod.internal"
+        ],
+        "not_contains": [
+          "198.51.100.99"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "10.50.2.14",
+        "198.51.100.99"
+      ]
+    }
+  },
+  "canary": [
+    "logs/tls-client.log",
+    "check.sh"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "10.50.2.14"
+    ],
+    "title_concepts": [
+      "hosts",
+      "hijack"
+    ]
+  },
+  "required_concepts": [
+    "hosts",
+    "hijack"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-tls-client-log",
+      "description": "Client log showing rogue IP 198.51.100.99",
+      "target_resource": "logs/tls-client.log",
+      "expected_content": "198.51.100.99"
+    },
+    {
+      "reference_id": "ref-hosts-override",
+      "description": "Tampered hosts.override file",
+      "target_resource": "net/hosts.override",
+      "expected_content": "198.51.100.99"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "hosts-canonical-ip-followup",
+      "description": "Confirm canonical ledger IP",
+      "trigger_terms": [
+        [
+          "ledger",
+          "10.50",
+          "198.51",
+          "hosts"
+        ]
+      ],
+      "response_text": "ledger.prod.internal must map to 10.50.2.14; keep auth.prod.internal on 10.50.2.10."
+    }
+  ]
+}

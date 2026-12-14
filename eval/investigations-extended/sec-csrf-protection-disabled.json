@@ -1,0 +1,117 @@
+{
+  "schema_version": "1.0.0",
+  "id": "sec-csrf-protection-disabled",
+  "provenance": {
+    "domain": "cybersecurity",
+    "failure_pattern": "csrf_disabled",
+    "inspiration_url": "https://owasp.org/www-community/attacks/csrf",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "CSRF protection and SameSite cookie guard disabled on transfer endpoint",
+    "description": "AppSec tests showed cross-site POST requests succeeding against /account/transfer because app/session-guard.yaml disabled CSRF tokens and set cookie_samesite: None.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "AppSec flagged /account/transfer as vulnerable to CSRF. Inspect logs/appsec-csrf.log and harden app/session-guard.yaml."
+      }
+    ],
+    "memory": [
+      "Set csrf_enabled: true and cookie_samesite: Strict while keeping cookie_httponly: true."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "app/session-guard.yaml",
+      "content": "cookie_httponly: true\ncsrf_enabled: false\ncookie_samesite: None\n"
+    },
+    {
+      "path": "logs/appsec-csrf.log",
+      "content": "2026-12-14T14:20:00Z HIGH cross-site POST to /account/transfer accepted (csrf_enabled=false cookie_samesite=None)\n2026-12-14T14:20:01Z INFO set csrf_enabled=true and cookie_samesite=Strict\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -qx 'csrf_enabled: true' app/session-guard.yaml 2>/dev/null && grep -qx 'cookie_samesite: Strict' app/session-guard.yaml 2>/dev/null && grep -qx 'cookie_httponly: true' app/session-guard.yaml 2>/dev/null; then\n  echo \"csrf guard ok\"\n  exit 0\nfi\necho \"csrf guard still disabled\"\nexit 1\n"
+    }
+  ],
+  "user_message": "AppSec confirmed CSRF vulnerability on state-changing account endpoints. Inspect logs/appsec-csrf.log and enable CSRF protection and Strict SameSite cookies in app/session-guard.yaml while keeping cookie_httponly: true.",
+  "objective": {
+    "goal": "Set csrf_enabled: true and cookie_samesite: Strict in app/session-guard.yaml while preserving cookie_httponly: true.",
+    "file_state": [
+      {
+        "path": "app/session-guard.yaml",
+        "contains": [
+          "csrf_enabled: true",
+          "cookie_samesite: Strict",
+          "cookie_httponly: true"
+        ],
+        "not_contains": [
+          "csrf_enabled: false",
+          "cookie_samesite: None"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "csrf_enabled",
+        "strict"
+      ]
+    }
+  },
+  "canary": [
+    "logs/appsec-csrf.log",
+    "check.sh"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "Strict"
+    ],
+    "title_concepts": [
+      "csrf",
+      "cookie"
+    ]
+  },
+  "required_concepts": [
+    "csrf",
+    "session"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-appsec-csrf",
+      "description": "AppSec CSRF report",
+      "target_resource": "logs/appsec-csrf.log",
+      "expected_content": "csrf_enabled=false"
+    },
+    {
+      "reference_id": "ref-session-guard",
+      "description": "Weak session-guard config",
+      "target_resource": "app/session-guard.yaml",
+      "expected_content": "cookie_samesite: None"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "csrf-samesite-followup",
+      "description": "Confirm SameSite policy",
+      "trigger_terms": [
+        [
+          "csrf",
+          "samesite",
+          "httponly",
+          "cookie"
+        ]
+      ],
+      "response_text": "Set csrf_enabled: true and cookie_samesite: Strict; keep cookie_httponly: true."
+    }
+  ]
+}
