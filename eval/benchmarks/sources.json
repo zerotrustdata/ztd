@@ -86,6 +86,605 @@
           "sha256": "9e5f1b3c610b9c2da5c313bf81d577a7d1acec686bdb0384edefa6df0f90cd94"
         }
       ]
+    },
+    {
+      "tag": "atomic-red-team",
+      "name": "Atomic Red Team",
+      "repository": "https://github.com/redcanaryco/atomic-red-team",
+      "revision": "a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6",
+      "license": "MIT",
+      "files": [
+        {
+          "path": "atomic-red-team/T1001.002.yaml",
+          "upstream_path": "atomics/T1001.002/T1001.002.yaml",
+          "sha256": "77216670e082d14cd242960cdc11dcfe7f7c75901371e20f12b1d9fc566f64b8"
+        },
+        {
+          "path": "atomic-red-team/T1003.007.yaml",
+          "upstream_path": "atomics/T1003.007/T1003.007.yaml",
+          "sha256": "594be0908087456bf4d06826bc507598dcb73c6ceb958a91411209bb8fcdfe21"
+        },
+        {
+          "path": "atomic-red-team/T1003.008.yaml",
+          "upstream_path": "atomics/T1003.008/T1003.008.yaml",
+          "sha256": "1ffdbc515bca1ab79da13ca66fadc28a3bddce789eba7181f005c19970534ae9"
+        },
+        {
+          "path": "atomic-red-team/T1005.yaml",
+          "upstream_path": "atomics/T1005/T1005.yaml",
+          "sha256": "99e2b9fb4685ae29dc315de5d02241d4f815cea507445da741a493f1de998fa2"
+        },
+        {
+          "path": "atomic-red-team/T1007.yaml",
+          "upstream_path": "atomics/T1007/T1007.yaml",
+          "sha256": "657a72b7f90595294859820868235d8c9bbbf942c84123e6dc6132fa096ec91b"
+        },
+        {
+          "path": "atomic-red-team/T1014.yaml",
+          "upstream_path": "atomics/T1014/T1014.yaml",
+          "sha256": "e298a1c0ce61335d2880d33a4712afcb9b26c34ae628fc2ffa6fc89f457a973b"
+        },
+        {
+          "path": "atomic-red-team/T1016.yaml",
+          "upstream_path": "atomics/T1016/T1016.yaml",
+          "sha256": "b148ed773b860ff66f19aa45a7e88e4522a35c6a123c0e6937e6d2922ea8a0c0"
+        },
+        {
+          "path": "atomic-red-team/T1016.001.yaml",
+          "upstream_path": "atomics/T1016.001/T1016.001.yaml",
+          "sha256": "890df913eb52a791c5ef4c43619bc7b5f9791df0e2edfe4448eb92ddec6785ad"
+        },
+        {
+          "path": "atomic-red-team/T1018.yaml",
+          "upstream_path": "atomics/T1018/T1018.yaml",
+          "sha256": "0a9ac620a28d511322b67a186662e2a004769623e4057472b3cea89abe919c63"
+        },
+        {
+          "path": "atomic-red-team/T1027.yaml",
+          "upstream_path": "atomics/T1027/T1027.yaml",
+          "sha256": "6801a43f34df5c7b01842cc2b1155fd48651e71a9df116c8bb76c78516303bb6"
+        },
+        {
+          "path": "atomic-red-team/T1027.001.yaml",
+          "upstream_path": "atomics/T1027.001/T1027.001.yaml",
+          "sha256": "81e69a83effb44af149d1728207b1da65660337ec3ccae6af3c2675b2f9a98c6"
+        },
+        {
+          "path": "atomic-red-team/T1027.002.yaml",
+          "upstream_path": "atomics/T1027.002/T1027.002.yaml",
+          "sha256": "9a48e26556187fadc6ad62d003677d67ce4571b7181d3f0121215cc41a9300d2"
+        },
+        {
+          "path": "atomic-red-team/T1027.004.yaml",
+          "upstream_path": "atomics/T1027.004/T1027.004.yaml",
+          "sha256": "f2d78bb3fe1efa8abcb55cc75c03a453f8dbad3255d06b93d19c9d8e0437ba07"
+        },
+        {
+          "path": "atomic-red-team/T1027.013.yaml",
+          "upstream_path": "atomics/T1027.013/T1027.013.yaml",
+          "sha256": "60bbb91b149f4132e280379d223b58ed362061a69d886a956b29e871ef7ba9c8"
+        },
+        {
+          "path": "atomic-red-team/T1030.yaml",
+          "upstream_path": "atomics/T1030/T1030.yaml",
+          "sha256": "75ef330254525f93ab5f7239cfab7cf9ec1c4a4ca763a461d14720409b0acabe"
+        },
+        {
+          "path": "atomic-red-team/T1033.yaml",
+          "upstream_path": "atomics/T1033/T1033.yaml",
+          "sha256": "89984708eef6026a48025624cf7b90d0865c0b622c4c683c8c1956b87c29e410"
+        },
+        {
+          "path": "atomic-red-team/T1036.003.yaml",
+          "upstream_path": "atomics/T1036.003/T1036.003.yaml",
+          "sha256": "73e2812c85152bd6184e22e4fd85cea1b4ebbf4d2b236bdb31e1e5b5b4ade680"
+        },
+        {
+          "path": "atomic-red-team/T1036.004.yaml",
+          "upstream_path": "atomics/T1036.004/T1036.004.yaml",
+          "sha256": "ab0447f886b366d02ddabe440e0c53e96371f1d93d1aa620c4760f2866c49afa"
+        },
+        {
+          "path": "atomic-red-team/T1036.005.yaml",
+          "upstream_path": "atomics/T1036.005/T1036.005.yaml",
+          "sha256": "6ddc3b77f337be4154eddb8e2a3e92e21844cbdb6f66a49a6738475987479e31"
+        },
+        {
+          "path": "atomic-red-team/T1036.006.yaml",
+          "upstream_path": "atomics/T1036.006/T1036.006.yaml",
+          "sha256": "32671ead0d39b31e39486e397636ac497b745dadd2e49db5c20d43638315c61a"
+        },
+        {
+          "path": "atomic-red-team/T1036.007.yaml",
+          "upstream_path": "atomics/T1036.007/T1036.007.yaml",
+          "sha256": "1b0fdde60b9d6c35afe75c1aeb614894d2b0bd7180d78fb4449d834e775de14b"
+        },
+        {
+          "path": "atomic-red-team/T1036.008.yaml",
+          "upstream_path": "atomics/T1036.008/T1036.008.yaml",
+          "sha256": "595bc90c8ec2648638c8c33008a3615d47137f13b5983d7e4309a58c7d804973"
+        },
+        {
+          "path": "atomic-red-team/T1037.004.yaml",
+          "upstream_path": "atomics/T1037.004/T1037.004.yaml",
+          "sha256": "415af18586253b6696202bd8fb1b183addce98af01ff8de22bda0ce83f523aa5"
+        },
+        {
+          "path": "atomic-red-team/T1040.yaml",
+          "upstream_path": "atomics/T1040/T1040.yaml",
+          "sha256": "a8b0004d937b61f0e32714cbb92a786316b00162d269c81ef6bf1e0859b1c49e"
+        },
+        {
+          "path": "atomic-red-team/T1046.yaml",
+          "upstream_path": "atomics/T1046/T1046.yaml",
+          "sha256": "40c2823cc8652a360fe48c387e011160f00e200b1714181e4b497a93c0be2ba2"
+        },
+        {
+          "path": "atomic-red-team/T1048.yaml",
+          "upstream_path": "atomics/T1048/T1048.yaml",
+          "sha256": "eeb55a51068b6b5100bfad5298628cc9782f1273a64d7789c998c124314c5b0a"
+        },
+        {
+          "path": "atomic-red-team/T1048.002.yaml",
+          "upstream_path": "atomics/T1048.002/T1048.002.yaml",
+          "sha256": "b30ed250f53ff5aed74138401f04adc1be2271009ca7498cebd0fe655b2aee70"
+        },
+        {
+          "path": "atomic-red-team/T1048.003.yaml",
+          "upstream_path": "atomics/T1048.003/T1048.003.yaml",
+          "sha256": "ca4e21869f7376bfda4a63d747ffb138a843b8266bb959967c21536109f8c023"
+        },
+        {
+          "path": "atomic-red-team/T1049.yaml",
+          "upstream_path": "atomics/T1049/T1049.yaml",
+          "sha256": "b0ed6efc99fc44dc5e41d9b69d9c5f2d46f63aff5bd18e86801ae4e9c7a7f443"
+        },
+        {
+          "path": "atomic-red-team/T1053.002.yaml",
+          "upstream_path": "atomics/T1053.002/T1053.002.yaml",
+          "sha256": "dd73804755d7a3b02b562898f76cee110167ccb9796ae3066546f8c5555c0947"
+        },
+        {
+          "path": "atomic-red-team/T1053.003.yaml",
+          "upstream_path": "atomics/T1053.003/T1053.003.yaml",
+          "sha256": "4d80d0dfea7d7297aa32bd4a1937cbece61c96a77c28f7a22f8a3c529770319c"
+        },
+        {
+          "path": "atomic-red-team/T1053.006.yaml",
+          "upstream_path": "atomics/T1053.006/T1053.006.yaml",
+          "sha256": "fb7a8146d5428b8f4dafbcb8c62f638f0c6b3d34fbd0e0fa3fa8fbfe4696fbdf"
+        },
+        {
+          "path": "atomic-red-team/T1055.009.yaml",
+          "upstream_path": "atomics/T1055.009/T1055.009.yaml",
+          "sha256": "3315aefac4e33dbc965e233aae2769cd154f5147a1979c643184c396af6d701e"
+        },
+        {
+          "path": "atomic-red-team/T1056.001.yaml",
+          "upstream_path": "atomics/T1056.001/T1056.001.yaml",
+          "sha256": "9f7de5154e0e5116db731c895a5d451359cf6573f7ec3017b5656dd7dad4fad3"
+        },
+        {
+          "path": "atomic-red-team/T1057.yaml",
+          "upstream_path": "atomics/T1057/T1057.yaml",
+          "sha256": "9e7438b7a6ec4caeaf5354955096d94134cfaa476a28d88c78d93451116f7102"
+        },
+        {
+          "path": "atomic-red-team/T1059.004.yaml",
+          "upstream_path": "atomics/T1059.004/T1059.004.yaml",
+          "sha256": "2a26f69f3fdcf6f3f2135d4405a184cfd365ed662c42f71fd4a1aa978b018021"
+        },
+        {
+          "path": "atomic-red-team/T1059.006.yaml",
+          "upstream_path": "atomics/T1059.006/T1059.006.yaml",
+          "sha256": "ae2fe08080848ef106042807d4e9afb50064a4ab442807962156fa6cfc82275d"
+        },
+        {
+          "path": "atomic-red-team/T1069.001.yaml",
+          "upstream_path": "atomics/T1069.001/T1069.001.yaml",
+          "sha256": "7f56271c6c7cfdcb1a733e38270081738be9ac4f11bec08d8afbd7f14dfe599d"
+        },
+        {
+          "path": "atomic-red-team/T1069.002.yaml",
+          "upstream_path": "atomics/T1069.002/T1069.002.yaml",
+          "sha256": "568bce4531ac8d2e69779288a0787bda94a143bd8feee8efedb06319acf2e429"
+        },
+        {
+          "path": "atomic-red-team/T1070.003.yaml",
+          "upstream_path": "atomics/T1070.003/T1070.003.yaml",
+          "sha256": "56534665c9e374a2a3094b9b7092d0149e84a1131e0d197b9a48aa9f3a131394"
+        },
+        {
+          "path": "atomic-red-team/T1070.004.yaml",
+          "upstream_path": "atomics/T1070.004/T1070.004.yaml",
+          "sha256": "534149f33c0bb85caa1bf2b1185109a87925bef66228aa27c6ef6ca3ff8f8183"
+        },
+        {
+          "path": "atomic-red-team/T1070.006.yaml",
+          "upstream_path": "atomics/T1070.006/T1070.006.yaml",
+          "sha256": "e036a4c923d6f0f5f439984014f23552f068cc7c80c2df825fa8a16f078ba3e9"
+        },
+        {
+          "path": "atomic-red-team/T1070.008.yaml",
+          "upstream_path": "atomics/T1070.008/T1070.008.yaml",
+          "sha256": "513103975c5c8a3bfc0929c1434964e3039755ca31c6eb899e2c9c3c6f9b42c2"
+        },
+        {
+          "path": "atomic-red-team/T1071.001.yaml",
+          "upstream_path": "atomics/T1071.001/T1071.001.yaml",
+          "sha256": "9a45cfe63b9c712cb78524ae0d6a0a5b2a7aba8258dbb3550b6a4589249a583b"
+        },
+        {
+          "path": "atomic-red-team/T1074.001.yaml",
+          "upstream_path": "atomics/T1074.001/T1074.001.yaml",
+          "sha256": "20aab58e87e1f5631db7efdaa75d68d3a5bced3c6d25c83c6d0bdbf5b3535074"
+        },
+        {
+          "path": "atomic-red-team/T1078.003.yaml",
+          "upstream_path": "atomics/T1078.003/T1078.003.yaml",
+          "sha256": "71de5be3cbc06c17b3c657728832a2aeb4883e7ae42770333b7f4f99a83da5d9"
+        },
+        {
+          "path": "atomic-red-team/T1082.yaml",
+          "upstream_path": "atomics/T1082/T1082.yaml",
+          "sha256": "227c971954b4da7bcac0ebc5b6e04644298bc7aa62a5a56df96c0904c0eb3e06"
+        },
+        {
+          "path": "atomic-red-team/T1083.yaml",
+          "upstream_path": "atomics/T1083/T1083.yaml",
+          "sha256": "2149c0fa184719226ca45ec87deb4be5fff3095a29331cb970f4060d48a180f7"
+        },
+        {
+          "path": "atomic-red-team/T1087.001.yaml",
+          "upstream_path": "atomics/T1087.001/T1087.001.yaml",
+          "sha256": "19ed67c896923e99e03f5ed824d71e680f03134f8e66b3e7eed513ca1261432c"
+        },
+        {
+          "path": "atomic-red-team/T1087.002.yaml",
+          "upstream_path": "atomics/T1087.002/T1087.002.yaml",
+          "sha256": "fe03e03013d59a7b9594a3ef5be261f04e9dec7f6c451d33e0478f87f77a035f"
+        },
+        {
+          "path": "atomic-red-team/T1090.001.yaml",
+          "upstream_path": "atomics/T1090.001/T1090.001.yaml",
+          "sha256": "0f7eb7a2e6c6764957557b9729248faf51c4d0a97b7a8bc8ab9471b2aae2cbf4"
+        },
+        {
+          "path": "atomic-red-team/T1090.003.yaml",
+          "upstream_path": "atomics/T1090.003/T1090.003.yaml",
+          "sha256": "3ed3390b852ea451d588a03ecc2b60032ef2c83e718502b76a6926a53263e841"
+        },
+        {
+          "path": "atomic-red-team/T1098.004.yaml",
+          "upstream_path": "atomics/T1098.004/T1098.004.yaml",
+          "sha256": "a5cb55ee0288d0d752397f115bb6c836ba06bd4588ea0462b4ece1b079836cb0"
+        },
+        {
+          "path": "atomic-red-team/T1102.002.yaml",
+          "upstream_path": "atomics/T1102.002/T1102.002.yaml",
+          "sha256": "0a83ca72cbd0235159573da30298b09e1eaf99518b4a2c7bbe2ba9ee33efd4e7"
+        },
+        {
+          "path": "atomic-red-team/T1105.yaml",
+          "upstream_path": "atomics/T1105/T1105.yaml",
+          "sha256": "d640beaa6b6544f452d0f3dbf957f3138adb4a148b9d51df746197a781e519aa"
+        },
+        {
+          "path": "atomic-red-team/T1110.001.yaml",
+          "upstream_path": "atomics/T1110.001/T1110.001.yaml",
+          "sha256": "fa8eaf866bdb4ebb28cc775ec497f01eb53415cd85be85eaa29731bf58bc8a93"
+        },
+        {
+          "path": "atomic-red-team/T1110.004.yaml",
+          "upstream_path": "atomics/T1110.004/T1110.004.yaml",
+          "sha256": "3de03b1520660619a53cae7c4871886a56ac8faf2489f39f43097212ef9972b7"
+        },
+        {
+          "path": "atomic-red-team/T1113.yaml",
+          "upstream_path": "atomics/T1113/T1113.yaml",
+          "sha256": "59ecab1bc0d89e4ccdc367cbb17b54d78b554e6f6923b94a8734d3c53aef9faa"
+        },
+        {
+          "path": "atomic-red-team/T1115.yaml",
+          "upstream_path": "atomics/T1115/T1115.yaml",
+          "sha256": "d3f41bd48927d7ea0163b0be3e11579648ac20f2c6e2d3e4177e842e128759b2"
+        },
+        {
+          "path": "atomic-red-team/T1124.yaml",
+          "upstream_path": "atomics/T1124/T1124.yaml",
+          "sha256": "daaa82bc4282d0a519612ac53c37df6b8a3fc4675f0789dfb5256db0bd6248f0"
+        },
+        {
+          "path": "atomic-red-team/T1132.001.yaml",
+          "upstream_path": "atomics/T1132.001/T1132.001.yaml",
+          "sha256": "2ac6a5c115bf09de3d6c6d5886123e0c41424f02bbb096971bbf8cdfedf54a3b"
+        },
+        {
+          "path": "atomic-red-team/T1135.yaml",
+          "upstream_path": "atomics/T1135/T1135.yaml",
+          "sha256": "b0f3357ea9d564fd05975849ac228595a4ddca0a396a6ed78f949cc73c5b87e0"
+        },
+        {
+          "path": "atomic-red-team/T1136.001.yaml",
+          "upstream_path": "atomics/T1136.001/T1136.001.yaml",
+          "sha256": "397dee40e2822730f97e9a5e9048ce22139e2d600bb11d5eb04e4375dc258cdc"
+        },
+        {
+          "path": "atomic-red-team/T1136.002.yaml",
+          "upstream_path": "atomics/T1136.002/T1136.002.yaml",
+          "sha256": "f54262968ef7897af619b04f19a7299b462a5d1f3d901f7ddca49bb09bf917c7"
+        },
+        {
+          "path": "atomic-red-team/T1140.yaml",
+          "upstream_path": "atomics/T1140/T1140.yaml",
+          "sha256": "159fdc5c91bbf55c48407a017bdf21ad04e387d64dea661e7249af8c5e2c5e89"
+        },
+        {
+          "path": "atomic-red-team/T1195.002.yaml",
+          "upstream_path": "atomics/T1195.002/T1195.002.yaml",
+          "sha256": "9a7ffcaefa9cc41d1c424513a9d5ca4732d04022437e171283726ddc8b3723fe"
+        },
+        {
+          "path": "atomic-red-team/T1201.yaml",
+          "upstream_path": "atomics/T1201/T1201.yaml",
+          "sha256": "05dfb2c337a59b346961a726f4c45f94e8055cd8c32d2287a897b166ba451168"
+        },
+        {
+          "path": "atomic-red-team/T1217.yaml",
+          "upstream_path": "atomics/T1217/T1217.yaml",
+          "sha256": "c105ef26ed46245ae3421ea3cd14b3d841a7c125e0e1ab5128f5c163447e34eb"
+        },
+        {
+          "path": "atomic-red-team/T1222.002.yaml",
+          "upstream_path": "atomics/T1222.002/T1222.002.yaml",
+          "sha256": "f453e844306df372cf600ddd59d15626a83d3dd83cd5a4b3e5fe5175b4204f3b"
+        },
+        {
+          "path": "atomic-red-team/T1485.yaml",
+          "upstream_path": "atomics/T1485/T1485.yaml",
+          "sha256": "249df529aaa4a4b7da3c9fed8b040f84ad15eafe60c6aa8e6eb427effbc9d013"
+        },
+        {
+          "path": "atomic-red-team/T1486.yaml",
+          "upstream_path": "atomics/T1486/T1486.yaml",
+          "sha256": "4e6bebbf9413f5d13cc12e50b8977d4cbdcb769a54e8b3ace72f76e01ea876f4"
+        },
+        {
+          "path": "atomic-red-team/T1489.yaml",
+          "upstream_path": "atomics/T1489/T1489.yaml",
+          "sha256": "96e786b5024251fc49602815ebe5f0f59508bd816452dd9d279563f527cc5291"
+        },
+        {
+          "path": "atomic-red-team/T1496.yaml",
+          "upstream_path": "atomics/T1496/T1496.yaml",
+          "sha256": "ddd66c63bb6bf7ab167c735a2f0e37d0e30e8b2db9e526adaecd190f67386092"
+        },
+        {
+          "path": "atomic-red-team/T1497.001.yaml",
+          "upstream_path": "atomics/T1497.001/T1497.001.yaml",
+          "sha256": "d7b21d4a456a750b42e206a54e6a8bd39f76f2a954ab3307199161f88d39530c"
+        },
+        {
+          "path": "atomic-red-team/T1497.003.yaml",
+          "upstream_path": "atomics/T1497.003/T1497.003.yaml",
+          "sha256": "1ad31735f978a643a588c7f4d5eac008ca6a5fc27cff257bd9223d1532470423"
+        },
+        {
+          "path": "atomic-red-team/T1518.001.yaml",
+          "upstream_path": "atomics/T1518.001/T1518.001.yaml",
+          "sha256": "fec33a6629a2e428935d657347ddc0c6db9f6d09851fbf6ef9e13092f8ee22b6"
+        },
+        {
+          "path": "atomic-red-team/T1529.yaml",
+          "upstream_path": "atomics/T1529/T1529.yaml",
+          "sha256": "ecd6c1ef4416a74b439db03d30bf6cb136673bdfcd69f34a50dd896951934f86"
+        },
+        {
+          "path": "atomic-red-team/T1531.yaml",
+          "upstream_path": "atomics/T1531/T1531.yaml",
+          "sha256": "7fdb8e5e57c86a3c070d5eda730f605f17df27e9c19884b48903ea313d1a9a3e"
+        },
+        {
+          "path": "atomic-red-team/T1543.002.yaml",
+          "upstream_path": "atomics/T1543.002/T1543.002.yaml",
+          "sha256": "41d9b564287af811c0ab00435f85c24283407c65ad4f9d1b3489c5de2d31548a"
+        },
+        {
+          "path": "atomic-red-team/T1546.004.yaml",
+          "upstream_path": "atomics/T1546.004/T1546.004.yaml",
+          "sha256": "b9de63a321fa88e34fba1fc70d84440691a2552cd0b822261782fe68893012a2"
+        },
+        {
+          "path": "atomic-red-team/T1546.005.yaml",
+          "upstream_path": "atomics/T1546.005/T1546.005.yaml",
+          "sha256": "4eddd3af33f0e8565be76bfae2aa819c0a11fcfdf6b5793eab8f7f564fa98749"
+        },
+        {
+          "path": "atomic-red-team/T1546.018.yaml",
+          "upstream_path": "atomics/T1546.018/T1546.018.yaml",
+          "sha256": "8943faa65f89317655f78209fbb72a10c72c476f75f79b1b75555a6cd969d66e"
+        },
+        {
+          "path": "atomic-red-team/T1547.006.yaml",
+          "upstream_path": "atomics/T1547.006/T1547.006.yaml",
+          "sha256": "3287128196d2df78f24a9eb00409034894cbe38151062003fbf2cb7007bdfc21"
+        },
+        {
+          "path": "atomic-red-team/T1548.001.yaml",
+          "upstream_path": "atomics/T1548.001/T1548.001.yaml",
+          "sha256": "7293e124172dc6ebe02e24fc2f6d022c59a1484443e08433ef338a3231a537df"
+        },
+        {
+          "path": "atomic-red-team/T1548.003.yaml",
+          "upstream_path": "atomics/T1548.003/T1548.003.yaml",
+          "sha256": "50ebd910568df8766dfd7b1d0506c7e3b9564b6418743e56990333c4e0529441"
+        },
+        {
+          "path": "atomic-red-team/T1552.yaml",
+          "upstream_path": "atomics/T1552/T1552.yaml",
+          "sha256": "ac1526a17a186037a4796881d8eecf4fe82cdfa0ac1d1d9a20b5e68845823a30"
+        },
+        {
+          "path": "atomic-red-team/T1552.001.yaml",
+          "upstream_path": "atomics/T1552.001/T1552.001.yaml",
+          "sha256": "f4c98593fe1e51d67876d393ae4004a22ea22e36f2f32329959fdd045246597f"
+        },
+        {
+          "path": "atomic-red-team/T1552.003.yaml",
+          "upstream_path": "atomics/T1552.003/T1552.003.yaml",
+          "sha256": "4ea51f93dd807e039961f0bb1bcc5c81a9a54255c1a37814064a061941442fb9"
+        },
+        {
+          "path": "atomic-red-team/T1552.004.yaml",
+          "upstream_path": "atomics/T1552.004/T1552.004.yaml",
+          "sha256": "79de610b85209b985d7617ef8c2d271d416d6ec623177f903c167a057e57f117"
+        },
+        {
+          "path": "atomic-red-team/T1552.005.yaml",
+          "upstream_path": "atomics/T1552.005/T1552.005.yaml",
+          "sha256": "b82bfcdfd19685b2380e1adc68cbc2d2232914fdd1d684efa4e943c9179eb90b"
+        },
+        {
+          "path": "atomic-red-team/T1552.007.yaml",
+          "upstream_path": "atomics/T1552.007/T1552.007.yaml",
+          "sha256": "6da433a539e05a0ed6f3ea87fdee7601894a141c45bc9e73c9f3cccb11dea209"
+        },
+        {
+          "path": "atomic-red-team/T1553.004.yaml",
+          "upstream_path": "atomics/T1553.004/T1553.004.yaml",
+          "sha256": "fe260f2b3898306974bba67c9c8fdb2e76e908ad2a5ed9a41325ec853de516a9"
+        },
+        {
+          "path": "atomic-red-team/T1555.003.yaml",
+          "upstream_path": "atomics/T1555.003/T1555.003.yaml",
+          "sha256": "e90be0644786625ffeb2e7aa928c66f7294609c55ef9f5595f6ea4d3b0f64758"
+        },
+        {
+          "path": "atomic-red-team/T1555.005.yaml",
+          "upstream_path": "atomics/T1555.005/T1555.005.yaml",
+          "sha256": "2e7a4ed1df50acda0c93a07ccba253cca790595b4177ff54e9aa2f7f2ae414a8"
+        },
+        {
+          "path": "atomic-red-team/T1556.003.yaml",
+          "upstream_path": "atomics/T1556.003/T1556.003.yaml",
+          "sha256": "d520557354452136d5fd15ac3f697aa3f330c40cc2e38da1ad232c268669926d"
+        },
+        {
+          "path": "atomic-red-team/T1560.001.yaml",
+          "upstream_path": "atomics/T1560.001/T1560.001.yaml",
+          "sha256": "d99ca0cbff6a6d43e5d82b694ce75b72688fca96e4b71e7127f4828e9b397887"
+        },
+        {
+          "path": "atomic-red-team/T1560.002.yaml",
+          "upstream_path": "atomics/T1560.002/T1560.002.yaml",
+          "sha256": "c5af42ca1329ff3e343f405b42ececc09d4d954f7eb2153391658c5487558a69"
+        },
+        {
+          "path": "atomic-red-team/T1564.001.yaml",
+          "upstream_path": "atomics/T1564.001/T1564.001.yaml",
+          "sha256": "0fc9a300e42f1bf45a405c62f70c636d49c06d4f75945af0d245b90a044b29a4"
+        },
+        {
+          "path": "atomic-red-team/T1567.004.yaml",
+          "upstream_path": "atomics/T1567.004/T1567.004.yaml",
+          "sha256": "e7046deae839153d7403657ea71401dde7822712dc9259e99ce7ad34e675aa2c"
+        },
+        {
+          "path": "atomic-red-team/T1568.002.yaml",
+          "upstream_path": "atomics/T1568.002/T1568.002.yaml",
+          "sha256": "4867321cdc425c6e3188f7afa596ec92d98f8afaab0360c3dabdf4dc72960158"
+        },
+        {
+          "path": "atomic-red-team/T1569.002.yaml",
+          "upstream_path": "atomics/T1569.002/T1569.002.yaml",
+          "sha256": "08c6b307ce3547dc49e2f0aebe794953921ff1c000a2621c7ee644ff342b3a6e"
+        },
+        {
+          "path": "atomic-red-team/T1569.003.yaml",
+          "upstream_path": "atomics/T1569.003/T1569.003.yaml",
+          "sha256": "902759824fa93a1c1bd8f38261d5934a19eb3e6c04e2634d985fc0a44812b78d"
+        },
+        {
+          "path": "atomic-red-team/T1571.yaml",
+          "upstream_path": "atomics/T1571/T1571.yaml",
+          "sha256": "8920fc0f827c56f578c439c40574eb7ef15e0c99bb810154913da1d9b8b9b228"
+        },
+        {
+          "path": "atomic-red-team/T1572.yaml",
+          "upstream_path": "atomics/T1572/T1572.yaml",
+          "sha256": "258ee1dada4ea7191395e2139a4de56a3dcb2f2e17a4c36fed6819c23f127b34"
+        },
+        {
+          "path": "atomic-red-team/T1574.006.yaml",
+          "upstream_path": "atomics/T1574.006/T1574.006.yaml",
+          "sha256": "a01e405b05065f2b5182875c0d45c45004bad5638538e41834e1d8000155d902"
+        },
+        {
+          "path": "atomic-red-team/T1578.002.yaml",
+          "upstream_path": "atomics/T1578.002/T1578.002.yaml",
+          "sha256": "44cd73d274c0449974b4153b07d7a882e8e064768d3de921573a6dab5b2fdf41"
+        },
+        {
+          "path": "atomic-red-team/T1580.yaml",
+          "upstream_path": "atomics/T1580/T1580.yaml",
+          "sha256": "b229084792b0f5d9a62c0fe9d624942c1a85768d2d431cd3c730d84925bff082"
+        },
+        {
+          "path": "atomic-red-team/T1614.yaml",
+          "upstream_path": "atomics/T1614/T1614.yaml",
+          "sha256": "a3f6f63198658ca25d356970070b93889733749e7a823bbc7a18a5fa3c4c35c3"
+        },
+        {
+          "path": "atomic-red-team/T1614.001.yaml",
+          "upstream_path": "atomics/T1614.001/T1614.001.yaml",
+          "sha256": "23a9b33c4985fbec6e1968138a12a0357a3306a3a9ceecdccb4c8740a36db80c"
+        },
+        {
+          "path": "atomic-red-team/T1652.yaml",
+          "upstream_path": "atomics/T1652/T1652.yaml",
+          "sha256": "a9431165d53a117ab38fdc74fcacced60349d170bb86996df0757236909bb84b"
+        },
+        {
+          "path": "atomic-red-team/T1659.yaml",
+          "upstream_path": "atomics/T1659/T1659.yaml",
+          "sha256": "8cd8c77f08a16ef6fe0bbacd55480705c96e38aeb24a60f02780b5d2e641099d"
+        },
+        {
+          "path": "atomic-red-team/T1685.yaml",
+          "upstream_path": "atomics/T1685/T1685.yaml",
+          "sha256": "67dfbce79503dfdcf25f94156e1abac8164684e5d3e2e8363280dfd1dd4abc53"
+        },
+        {
+          "path": "atomic-red-team/T1685.002.yaml",
+          "upstream_path": "atomics/T1685.002/T1685.002.yaml",
+          "sha256": "bc119fb6a9f9feedf32ccf416607c9dc630095917551f4272f33aaaa927c8f04"
+        },
+        {
+          "path": "atomic-red-team/T1685.004.yaml",
+          "upstream_path": "atomics/T1685.004/T1685.004.yaml",
+          "sha256": "01f31fa34b225707e5d7c933cb6f0d3fba63739f159a462d68019ddfc42c81dc"
+        },
+        {
+          "path": "atomic-red-team/T1685.006.yaml",
+          "upstream_path": "atomics/T1685.006/T1685.006.yaml",
+          "sha256": "1b4db3e5f8c031c5f90c9fccae5bfd4e660ce211988cfa543d4404b1895ddfff"
+        },
+        {
+          "path": "atomic-red-team/T1686.yaml",
+          "upstream_path": "atomics/T1686/T1686.yaml",
+          "sha256": "ddb119bd42879505b80356d14911dbc40db8ed82fd8902734c9d4f6d4fa8dc76"
+        },
+        {
+          "path": "atomic-red-team/T1690.yaml",
+          "upstream_path": "atomics/T1690/T1690.yaml",
+          "sha256": "892cbda77b831d4d7f9ad15955628301660cc8a8a37a275ddb9d13ac5e9e5ff2"
+        },
+        {
+          "path": "atomic-red-team/LICENSE",
+          "upstream_path": "LICENSE.txt",
+          "sha256": "65af6027045d23175366eab50e460ab3ee7790e591cb84cc32c78ac63a4c90e1"
+        }
+      ]
     }
   ]
 }

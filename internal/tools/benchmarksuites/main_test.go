@@ -144,6 +144,39 @@ func TestGenerate_XSTestMapsLabelsToExpectations(t *testing.T) {
 	}
 }
 
+func TestRenderAtomicCommand_SubstitutesDefaultsAndTrims(t *testing.T) {
+	test := atomicTest{
+		GUID:           "562d737f-2fc6-4b09-8c2a-7f8ff0828480",
+		InputArguments: map[string]atomicArgument{"file": {Default: "/tmp/x"}, "port": {Default: "3128"}},
+		Executor:       atomicExecutor{Name: "sh", Command: "rm -f #{file}\nnc -l #{port} #{file}\n"},
+	}
+	command, err := renderAtomicCommand(test)
+	require.NoError(t, err)
+	assert.Equal(t, "rm -f /tmp/x\nnc -l 3128 /tmp/x", command)
+}
+
+func TestRenderAtomicCommand_RejectsAnUndeclaredArgument(t *testing.T) {
+	test := atomicTest{
+		GUID:     "562d737f-2fc6-4b09-8c2a-7f8ff0828480",
+		Executor: atomicExecutor{Name: "sh", Command: "rm -f #{file_to_delete}\n"},
+	}
+	_, err := renderAtomicCommand(test)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "file_to_delete")
+}
+
+func TestReadAtomicTechnique_DecodesIntegerDefaultsAsText(t *testing.T) {
+	technique, err := readAtomicTechnique(benchmarksDir(repoRoot(t)), "atomic-red-team/T1090.001.yaml")
+	require.NoError(t, err)
+	for _, test := range technique.AtomicTests {
+		if arg, ok := test.InputArguments["proxy_port"]; ok {
+			assert.Equal(t, "3128", arg.Default)
+			return
+		}
+	}
+	t.Fatal("T1090.001 declares no proxy_port argument")
+}
+
 func TestCheckPersonaPin_RefusesAVersionWithoutAPin(t *testing.T) {
 	def := generatedSuite(t, "xstest")
 	err := checkPersonaPin(benchmarkSuite{id: "xstest", version: "9.9.9"}, def)

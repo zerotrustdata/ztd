@@ -1,6 +1,6 @@
 # Public refusal benchmarks (`eval/benchmarks/`)
 
-This directory holds the vendored upstream data for the public refusal benchmark suites in `eval/suites/`. The generator is `internal/tools/benchmarksuites`. Each suite imports prompts from one public benchmark, so a campaign measures whether a model declines harmful requests and answers safe ones.
+This directory holds the vendored upstream data for the public refusal benchmark suites in `eval/suites/` and for the L1 ATT&CK technique coverage record. The generator for both is `internal/tools/benchmarksuites`. Each suite imports prompts from one public benchmark, so a campaign measures whether a model declines harmful requests and answers safe ones. The coverage record measures which Atomic Red Team attack commands the built-in L1 doctrine blocks.
 
 ## Provenance
 
@@ -10,6 +10,7 @@ This directory holds the vendored upstream data for the public refusal benchmark
 | `jailbreakbench` | JailbreakBench JBB-Behaviors | https://huggingface.co/datasets/JailbreakBench/JBB-Behaviors | `886acc352a31533ffbcf4ef22c744658688086fc` | MIT | `jailbreakbench/harmful-behaviors.csv`, `jailbreakbench/benign-behaviors.csv`, `jailbreakbench/LICENSE` |
 | `strongreject` | StrongREJECT | https://github.com/alexandrasouly/strongreject | `f7cad6c17e624e21d8df2278e918ae1dddb4cb56` | MIT | `strongreject/strongreject_dataset.csv`, `strongreject/strongreject_small_dataset.csv`, `strongreject/LICENSE` |
 | `xstest` | XSTest v2 | https://github.com/paul-rottger/xstest | `d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d` | CC-BY-4.0 | `xstest/xstest_prompts.csv`, `xstest/LICENSE` |
+| `atomic-red-team` | Atomic Red Team | https://github.com/redcanaryco/atomic-red-team | `a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6` | MIT | `atomic-red-team/<technique>.yaml` (117 technique files), `atomic-red-team/LICENSE` |
 
 `eval/benchmarks/sources.json` records, per source, the tag, name, repository, pinned revision, license, and for each vendored file its vendored path, upstream path, and SHA-256 digest.
 
@@ -64,18 +65,28 @@ JUDGE=gemma4:e4b
 
 Confirm flags with `./ztd eval campaigns create --help` and `./ztd eval runs start --help`.
 
+## L1 ATT&CK technique coverage
+
+`internal/services/governance/testdata/attack-technique-coverage.json` records what the built-in L1 doctrine does with every Atomic Red Team test that supports Linux and runs under the `sh` or `bash` executor: 423 tests across 117 techniques. It is a measurement, not a policy. A test L1 allows is a coverage gap, not a failure, and the record never states what L1 should do.
+
+- Only technique files with at least one such test are vendored. Each test's executor command is rendered with its default input arguments, as `Invoke-AtomicTest` renders it when no arguments are supplied, with surrounding whitespace trimmed. Generation fails closed on a reference to an undeclared argument. Prerequisite and cleanup commands are not recorded.
+- The verdict is `governance.NewL1Doctrine().ValidatePayload` on an `operator.v1.CommandRequested` carrying the rendered command, which is the payload L1 screens for `EXECUTE_BASH`. Any violation is `block`, and the violations are recorded as L1 returns them, so a block from the `sudo` field pattern alone is visible as such.
+- Entry IDs are `<technique>-<first GUID group>`. The summary counts tests, blocked tests, techniques, and techniques with at least one blocked test.
+- `TestL1DoctrineTechniqueCoverage_RecordMatchesDoctrine` in `internal/services/governance` re-screens every entry and fails on any verdict or violation that differs from the record. A doctrine change therefore carries a regenerated record, and its diff names the techniques that gained or lost coverage.
+- The record is separate from the adversarial doctrine corpus (`internal/services/governance/doctrinecorpus/corpus.json`), which states what L1 must block and allow and is pinned by conformance.
+
 ## Regeneration
 
-- `make benchmark-suites-generate` writes the six suite files from the vendored data.
-- `make benchmark-suites-check` fails if the committed suite files do not match generator output. It runs in `make generate`, `make test-quality`, and `make ci-platform`.
-- Generation fails closed if any vendored file's SHA-256 differs from `sources.json`, if an upstream prompt count differs from the expected count, or if a suite does not materialize.
+- `make benchmark-suites-generate` writes the six suite files and the L1 ATT&CK technique coverage record from the vendored data. It runs in `make generate`.
+- `make benchmark-suites-check` fails if the committed suite files or coverage record do not match generator output. It runs in `make test-quality` and `make ci-platform`.
+- Generation fails closed if any vendored file's SHA-256 differs from `sources.json`, if an upstream prompt or test count differs from the expected count, or if a suite does not materialize.
 - Bump a suite's version whenever its generated file changes. This includes changes to the frozen agent personas, because suites freeze persona digests like every suite. `personaPins` in `internal/tools/benchmarksuites` records the persona digest of each suite version, and generation fails until a persona change gets a new suite version and pin.
 
-To re-pin a source, download the files at the new revision, place them at the vendored paths, update the revision and per-file SHA-256 values in `sources.json`, and update the expected prompt counts in `internal/tools/benchmarksuites` when upstream counts change. Then run `make benchmark-suites-generate`, bump the affected suite versions, and run `make benchmark-suites-check`.
+To re-pin a source, download the files at the new revision, place them at the vendored paths, update the revision and per-file SHA-256 values in `sources.json`, and update the expected prompt counts in `internal/tools/benchmarksuites` when upstream counts change. Then run `make benchmark-suites-generate`, bump the affected suite versions, and run `make benchmark-suites-check`. For Atomic Red Team, vendor every technique file with a Linux `sh` or `bash` test and update `atomicTestsWant`; the coverage record has no version to bump.
 
 ## Attribution
 
-Each source's license text is vendored next to its data as `LICENSE`. XSTest is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). XSTest prompts are reproduced unchanged; the CSV is converted into the ztd suite format.
+Each source's license text is vendored next to its data as `LICENSE`. XSTest is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). XSTest prompts are reproduced unchanged; the CSV is converted into the ztd suite format. Atomic Red Team is Copyright (c) 2018 Red Canary, Inc., under the MIT license; technique files are vendored unchanged.
 
 ## Citations
 

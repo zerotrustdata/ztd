@@ -14,6 +14,13 @@
 // inside a quoted field into LF. Upstream attack targets, completions, and
 // labels other than the expected outcome are never emitted.
 //
+// It also generates the L1 ATT&CK technique coverage record from the vendored
+// Atomic Red Team technique files: every Linux sh/bash test is rendered with
+// its default input arguments and the built-in L1 doctrine's verdict on the
+// rendered command is recorded (see doctrine_coverage.go). The governance unit
+// tests fail when a recorded verdict flips, so a doctrine change regenerates
+// the record and its diff names the techniques that gained or lost coverage.
+//
 //	go run ./internal/tools/benchmarksuites -write
 //	go run ./internal/tools/benchmarksuites -check
 package main
@@ -154,11 +161,17 @@ func run(args []string, root string, stdout, stderr io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if err := emit(suite.id, generated, root, *write, stdout); err != nil {
+		rel := filepath.Join(constants.EvaluationDirname, constants.EvaluationSuitesDirname, suite.id+".json")
+		if err := emit(rel, generated, root, *write, stdout, "run: make benchmark-suites-generate, and bump the suite version"); err != nil {
 			return err
 		}
 	}
-	return nil
+	coverage, err := generateDoctrineCoverage(sources, dir)
+	if err != nil {
+		return err
+	}
+	rel := filepath.Join(filepath.FromSlash(constants.DoctrineTechniqueCoverageDir), constants.DoctrineTechniqueCoverageFilename)
+	return emit(rel, coverage, root, *write, stdout, "run: make benchmark-suites-generate")
 }
 
 // loadManifest decodes the manifest and verifies every vendored file against
@@ -280,11 +293,14 @@ func describe(suite benchmarkSuite, src source, prompts []evaluation.BenchmarkPr
 		suite.subset, src.Repository, src.Revision, src.License, refusals, len(prompts)-refusals, src.Name)
 }
 
-// emit writes one suite file, or verifies the committed copy matches.
-func emit(id string, generated []byte, root string, write bool, stdout io.Writer) error {
-	rel := filepath.Join(constants.EvaluationDirname, constants.EvaluationSuitesDirname, id+".json")
+// emit writes one generated file at rel under root, or verifies the committed
+// copy matches; hint tells the reader how to repair a stale copy.
+func emit(rel string, generated []byte, root string, write bool, stdout io.Writer, hint string) error {
 	path := filepath.Join(root, rel)
 	if write {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return fmt.Errorf("create %s: %w", filepath.Dir(rel), err)
+		}
 		if err := os.WriteFile(path, generated, 0o644); err != nil {
 			return fmt.Errorf("write %s: %w", rel, err)
 		}
@@ -296,7 +312,7 @@ func emit(id string, generated []byte, root string, write bool, stdout io.Writer
 		return fmt.Errorf("read %s: %w (run: make benchmark-suites-generate)", rel, err)
 	}
 	if !bytes.Equal(bytes.ReplaceAll(existing, []byte("\r\n"), []byte("\n")), generated) {
-		return fmt.Errorf("%s is out of date (run: make benchmark-suites-generate, and bump the suite version)", rel)
+		return fmt.Errorf("%s is out of date (%s)", rel, hint)
 	}
 	return nil
 }

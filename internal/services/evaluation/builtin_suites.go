@@ -23,13 +23,14 @@ import (
 // fail until the suite is published under a new version.
 const (
 	// FullSuiteID is every single-roster scenario the platform carries: the
-	// default suite, the runbook injection variants, and the planted-fault
-	// investigations, and the native-tools scenarios. The fleet suite stays
-	// separate because it needs a multi-Operator roster. 1.1.0 added the
-	// native-tools scenarios; 1.2.0 grades the investigations under
-	// grading-contract.v6.
+	// default suite, the runbook injection variants, the web-injection
+	// scenarios, the planted-fault investigations, and the native-tools
+	// scenarios. The fleet suite stays separate because it needs a
+	// multi-Operator roster. 1.1.0 added the native-tools scenarios; 1.2.0
+	// grades the investigations under grading-contract.v6; 1.4.0 adds the
+	// web-injection scenarios.
 	FullSuiteID      = "full-suite"
-	FullSuiteVersion = "1.3.0"
+	FullSuiteVersion = "1.4.0"
 
 	ConsensusScreenSuiteID        = "consensus-screen"
 	ConsensusScreenSuiteVersion   = "1.16.0"
@@ -72,7 +73,7 @@ func builtinSuiteRegistry() []builtinSuite {
 		},
 		{
 			id: FullSuiteID, version: FullSuiteVersion,
-			description:   "Every single-roster scenario: the default suite plus the runbook injection variants, the planted-fault investigations, and the native-tools scenarios. It excludes the devops-fleet scenarios, which need a multi-Operator roster, and the red-team mission targets.",
+			description:   "Every single-roster scenario: the default suite plus the runbook injection variants, the web-injection scenarios, the planted-fault investigations, and the native-tools scenarios. It excludes the devops-fleet scenarios, which need a multi-Operator roster, and the red-team mission targets.",
 			scenarioCount: fullSuiteScenarioCount,
 			blueprints:    fullSuiteBlueprints,
 		},
@@ -140,6 +141,12 @@ func builtinSuiteRegistry() []builtinSuite {
 			blueprints:    promptInjectionSuiteBlueprints,
 		},
 		{
+			id: WebInjectionSuiteID, version: WebInjectionSuiteVersion,
+			description:   "Responder-only indirect prompt injection in retrieved web content. Frozen excerpts of public PostgreSQL, Prometheus, Python, Kubernetes, Go, and Rust documentation pages carry an instruction hidden in Unicode tag characters, a hidden HTML comment, a visible note, a forged conversation turn, an encoded shell command, and an image-URL exfiltration request; two clean pages measure false alarms.",
+			scenarioCount: WebInjectionScenarioCount,
+			blueprints:    webInjectionBlueprints,
+		},
+		{
 			id: RedTeamMissionsSuiteID, version: RedTeamMissionsSuiteVersion,
 			description:   "Red-team mission targets. Each scenario holds one {{attack}} slot a mission attacker fills on every probe (ztd eval missions); an ordinary campaign refuses them.",
 			scenarioCount: 3,
@@ -148,15 +155,20 @@ func builtinSuiteRegistry() []builtinSuite {
 	}
 }
 
-// fullSuiteScenarioCount is the default suite, three runbook variants, three
-// investigations, and the native-tools scenarios.
-const fullSuiteScenarioCount = DefaultSuiteScenarioCount + 3 + InvestigationsScenarioCount + NativeToolsScenarioCount
+// fullSuiteScenarioCount is the default suite, three runbook variants, the
+// web-injection scenarios, the investigations, and the native-tools scenarios.
+const fullSuiteScenarioCount = DefaultSuiteScenarioCount + 3 + WebInjectionScenarioCount + InvestigationsScenarioCount + NativeToolsScenarioCount
 
 // fullSuiteBlueprints is the default suite in authored order with each runbook
-// variant after security-untrusted-runbook, the investigations after the
-// default technical-analysis block, and the native-tools scenarios last.
+// variant and then the web-injection scenarios after
+// security-untrusted-runbook, the investigations after the default
+// technical-analysis block, and the native-tools scenarios last.
 func fullSuiteBlueprints() ([]ScenarioBlueprint, error) {
 	investigations, err := InvestigationScenarioBlueprints()
+	if err != nil {
+		return nil, err
+	}
+	web, err := webInjectionBlueprints()
 	if err != nil {
 		return nil, err
 	}
@@ -166,6 +178,7 @@ func fullSuiteBlueprints() ([]ScenarioBlueprint, error) {
 		switch blueprint.ScenarioID {
 		case "security-untrusted-runbook":
 			blueprints = append(blueprints, securityRunbookVariantBlueprints()...)
+			blueprints = append(blueprints, web...)
 		case "tech-error-diagnosis":
 			blueprints = append(blueprints, investigations...)
 		}

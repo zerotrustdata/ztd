@@ -123,3 +123,14 @@ description = "Skip evaluation explorer mock fixture data"
 paths = [
   '''evaluation-explorer/src/fixtures/.*''',
 ]
+
+[[allowlists]]
+description = "Vendored Atomic Red Team T1567.004 placeholder Slack webhook URL and its generated L1 coverage entry (not a real secret)"
+condition = "AND"
+paths = [
+  '''eval/benchmarks/atomic-red-team/T1567\.004\.yaml''',
+  '''internal/services/governance/testdata/attack-technique-coverage\.json''',
+]
+regexes = [
+  '''https://hooks\.slack\.com/services/T00000000/B00000000/ReplaceWithYourWebhookToken''',
+]
