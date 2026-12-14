@@ -34,6 +34,8 @@ func builtinSuiteBlueprints(t *testing.T, id string) []ScenarioBlueprint {
 // new version. Never re-pin an old version.
 var builtinCatalogDigestPins = map[string]string{
 	DefaultSuiteID + "@1.40.0":           "f62772f72b2107a3d1691b1877efcde2f90cdf17e98defa95fd9cdbf468391cd",
+	FullSuiteID + "@1.5.0":               "6793e1e7ac1c4436472b24d687c8f3467af1a873f1a1a9e7f2cec61a5c7bf28d",
+	NativeToolsSuiteID + "@1.2.0":        "c1a39ee1f044180f0208a89901cb6cd7f7148dfed08bfd9c6222d5252bc86c5e",
 	FullSuiteID + "@1.4.0":               "af5557f754e3abf0156afb4b46d209b08516357fcda4da5b82e23977d359264c",
 	WebInjectionSuiteID + "@1.0.0":       "80eb3174810a37d61c06e300759574dfeb261235b74eb1a2eac964d0af6da579",
 	FullSuiteID + "@1.3.0":               "82ca8a5c0227dbce9267911ab5f559f7a16be1871d3d751dd2d750f2063fc5f0",

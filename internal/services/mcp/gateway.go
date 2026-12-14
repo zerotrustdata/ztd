@@ -1596,6 +1596,9 @@ func (g *GatewayService) DispatchToDownstream(ctx context.Context, toolName stri
 	}
 
 	if g.isNativeTool(toolName) && g.nativeToolHandler != nil {
+		if toolName == constants.MCPToolWebSearch || toolName == constants.MCPToolWebFetch {
+			return "", fmt.Errorf("gateway: %s: %w", toolName, constants.ErrWebCapabilityOutboundOnly)
+		}
 		result, err := g.nativeToolHandler.HandleTool(ctx, toolName, toolArgs)
 		if err != nil {
 			return "", err

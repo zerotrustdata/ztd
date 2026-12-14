@@ -952,6 +952,10 @@ func decodeAgentToolContract(tool, raw string) (agentToolContract, error) {
 		return decodeTypedAgentToolContract[mcp.FileDiffRequest](raw)
 	case constants.MCPToolRestoreFile:
 		return decodeTypedAgentToolContract[mcp.RestoreFileToolRequest](raw)
+	case constants.MCPToolWebSearch:
+		return decodeTypedAgentToolContract[mcp.WebSearchRequest](raw)
+	case constants.MCPToolWebFetch:
+		return decodeTypedAgentToolContract[mcp.WebFetchRequest](raw)
 	default:
 		return nil, fmt.Errorf("evaluation: decode agent tool contract %q: %w", tool, constants.ErrMCPNativeToolUnknown)
 	}

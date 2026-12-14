@@ -36,6 +36,9 @@ func validateWitnessDispatch(op *operatorv1.OperatorDocument, actionType string,
 	case *operatorv1.CommandRequested:
 		return operatorcapability.ValidateWitnessCommand(capabilities, request.GetCommand())
 	case *operatorv1.McpCallRequested:
+		if operatorcapability.IsWebNativeTool(request.GetToolName()) && constants.OperatorType(op.GetOperatorType()) == constants.OperatorTypeEmbedded {
+			return fmt.Errorf("dispatch: native tool %q: %w", request.GetToolName(), constants.ErrWebCapabilityOutboundOnly)
+		}
 		return operatorcapability.ValidateWitnessNativeTool(capabilities, request.GetToolName())
 	}
 	return nil

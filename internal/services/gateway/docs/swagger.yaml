@@ -832,12 +832,14 @@ definitions:
     - inference
     - provenance
     - observer
+    - web
     type: string
     x-enum-varnames:
     - OperatorCapabilityData
     - OperatorCapabilityInference
     - OperatorCapabilityProvenance
     - OperatorCapabilityObserver
+    - OperatorCapabilityWeb
   constants.Posture:
     enum:
     - doctrine

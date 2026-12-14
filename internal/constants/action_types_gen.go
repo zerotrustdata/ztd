@@ -238,7 +238,9 @@ func (a ActionType) readOnlyTarget(targetResource string) bool {
 			MCPToolSysOOMDetect,
 			MCPToolSysServiceStatus,
 			MCPToolSysTimeClock,
-			MCPToolTLSCertInspect:
+			MCPToolTLSCertInspect,
+			MCPToolWebFetch,
+			MCPToolWebSearch:
 			return true
 		}
 	}

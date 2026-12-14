@@ -34,6 +34,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/services/operatordeploy"
 	"github.com/zerotrustdata/ztd/internal/services/scrubbing"
 	storage "github.com/zerotrustdata/ztd/internal/services/storage"
+	"github.com/zerotrustdata/ztd/internal/services/webegress"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -189,6 +190,10 @@ type CommandServiceConfig struct {
 	// set it.
 	ModelStageSource ModelStageSource
 
+	// WebEgress serves governed web_search and web_fetch on web-capable
+	// outbound Operators. Gateway mode fails closed if this is non-nil.
+	WebEgress webegress.Executor
+
 	// ProviderBoundaryObserver handles pubsub observation commands on the
 	// remote provider host. Nil when provider-boundary observation is disabled.
 	ProviderBoundaryObserver *provider_observer.Handler
@@ -298,11 +303,18 @@ func newOperatorPubSubServiceInternal(c CommandServiceConfig, core GovernanceCor
 	if gatewayMode {
 		nativeOperatorID = string(constants.DocIDEmbeddedOperator)
 	}
+	if gatewayMode && c.WebEgress != nil {
+		cancel()
+		return nil, fmt.Errorf("pubsub: %w", constants.ErrWebCapabilityOutboundOnly)
+	}
 	if nativeOperatorID != "" && c.EventsStore != nil {
 		rs.localNativeTools, err = mcp.NewOperatorNativeToolHandler(c.Logger, nativeOperatorID, c.EventsStore, rs.fileOps.fsGrep)
 		if err != nil {
 			cancel()
 			return nil, fmt.Errorf("pubsub: local native tool handler: %w", err)
+		}
+		if c.WebEgress != nil {
+			rs.localNativeTools.SetWebEgressExecutor(c.WebEgress)
 		}
 	}
 
@@ -1114,11 +1126,17 @@ func (rs *OperatorPubSubService) executeLocalNativeTool(ctx context.Context, msg
 	if rs.localNativeTools == nil {
 		return "", fmt.Errorf("mcp call %q: %w", toolName, constants.ErrMCPNativeToolHostMissing)
 	}
+	if rs.gatewayMode && operatorcapability.IsWebNativeTool(toolName) {
+		return "", fmt.Errorf("mcp call %q: %w", toolName, constants.ErrWebCapabilityOutboundOnly)
+	}
 	if err := operatorcapability.ValidateWitnessNativeTool(rs.config.EffectiveOperatorCapabilities(), toolName); err != nil {
 		return "", fmt.Errorf("mcp call: %w", err)
 	}
 	if rs.scrubbing == nil || !rs.scrubbing.IsEnabled() {
 		return "", constants.ErrEgressScrubberUnavailable
+	}
+	if msg != nil && msg.InvestigationID != "" {
+		ctx = mcp.WithWebBudgetScope(ctx, msg.InvestigationID)
 	}
 	rs.logger.Info("Executing verified MCP call on local native tool host",
 		"tool", toolName,

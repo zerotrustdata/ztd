@@ -182,9 +182,9 @@ func TestNativeToolHandler_HandleTool_Integration(t *testing.T) {
 		require.Equal(t, customRegistry, customHandler.registry, "expected handler to use provided registry")
 	})
 
-	t.Run("all 39 tools registered", func(t *testing.T) {
+	t.Run("all 41 tools registered", func(t *testing.T) {
 		tools := handler.ListTools()
-		require.Len(t, tools, 39, "expected 39 registered tools")
+		require.Len(t, tools, 41, "expected 41 registered tools")
 
 		expectedTools := []string{
 			"db_discover_topology",
@@ -221,6 +221,8 @@ func TestNativeToolHandler_HandleTool_Integration(t *testing.T) {
 			"operator_deploy",
 			"event_receipt_list",
 			"event_receipt_get",
+			constants.MCPToolWebSearch,
+			constants.MCPToolWebFetch,
 		}
 
 		toolNames := make(map[string]bool)
@@ -1277,8 +1279,8 @@ func TestNativeTools(t *testing.T) {
 	require.NoError(t, err)
 	nativeTools := handler.ListTools()
 
-	if len(nativeTools) != 39 {
-		t.Errorf("expected 39 native tools, got %d", len(nativeTools))
+	if len(nativeTools) != 41 {
+		t.Errorf("expected 41 native tools, got %d", len(nativeTools))
 	}
 
 	expectedTools := []string{
@@ -1316,6 +1318,8 @@ func TestNativeTools(t *testing.T) {
 		"operator_deploy",
 		"event_receipt_list",
 		"event_receipt_get",
+		constants.MCPToolWebSearch,
+		constants.MCPToolWebFetch,
 	}
 
 	toolNames := make(map[string]bool)

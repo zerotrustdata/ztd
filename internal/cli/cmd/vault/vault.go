@@ -10,7 +10,9 @@ package vaultcmd
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -41,6 +43,7 @@ store. It is never written or printed in the clear.`,
 		vaultRekeyCmd(),
 		vaultStatusCmd(),
 		vaultResetCmd(),
+		vaultSetSecretCmd(),
 	)
 
 	return cmd
@@ -289,5 +292,52 @@ func vaultResetCmdWithConfig(newFileSvc fileSvcFactory) *cobra.Command {
 
 	cmd.Flags().BoolVar(&confirm, "confirm", false, "Skip interactive confirmation (dangerous)")
 
+	return cmd
+}
+
+func vaultSetSecretCmd() *cobra.Command {
+	return vaultSetSecretCmdWithConfig(shared.NewFileSvc, openKeystore)
+}
+
+func vaultSetSecretCmdWithConfig(newFileSvc fileSvcFactory, newKeystore keystoreFactory) *cobra.Command {
+	var workingDir string
+
+	cmd := &cobra.Command{
+		Use:   "set-secret <name>",
+		Short: "Seal a secret into the runtime keystore from stdin",
+		Long: `Encrypt and store a named secret (for example api_key_tavily or api_key_firecrawl) in the runtime keystore.
+
+The secret value is read from standard input and is never accepted as a command-line argument or printed back.`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			name := strings.TrimSpace(args[0])
+			if name == "" || strings.ContainsAny(name, "/\\") || strings.Contains(name, "..") {
+				return fmt.Errorf("vault set-secret: invalid secret name %q: %w", name, constants.ErrValidationFailed)
+			}
+			fileSvc, err := newFileSvc(workingDir, slog.Default())
+			if err != nil {
+				return fmt.Errorf("%w: %w", constants.ErrFileServiceInit, err)
+			}
+			ks, err := newKeystore(fileSvc, false)
+			if err != nil {
+				return fmt.Errorf("vault set-secret: %w", err)
+			}
+			raw, err := io.ReadAll(io.LimitReader(cmd.InOrStdin(), 64*1024))
+			if err != nil && !errors.Is(err, io.EOF) {
+				return fmt.Errorf("vault set-secret: %w: %w", constants.ErrVaultStdinReadFailed, err)
+			}
+			secretValue := strings.TrimRight(string(raw), "\r\n")
+			if strings.TrimSpace(secretValue) == "" || strings.ContainsAny(secretValue, "\r\n") {
+				return fmt.Errorf("vault set-secret: %w", constants.ErrWebCredentialInvalid)
+			}
+			if err := ks.EncryptSecret(name, secretValue); err != nil {
+				return fmt.Errorf("vault set-secret: %w", err)
+			}
+			cmd.Printf("Secret %q sealed in runtime keystore\n", name)
+			return nil
+		},
+	}
+
+	cmd.Flags().StringVar(&workingDir, "working-dir", "", "Runtime working directory whose .ztd/ keystore holds the secret")
 	return cmd
 }

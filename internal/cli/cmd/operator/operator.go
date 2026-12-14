@@ -237,6 +237,8 @@ func operatorStartCmdWithConfig(
 	var provenanceOperatorID string
 	var provenanceOperatorModelStorageRoot string
 	var provenanceOperatorModelStorageFormat string
+	var webEgressBudget int
+	var webEgressReplayFile string
 	var acceptUnrecoverable bool
 
 	cmd := &cobra.Command{
@@ -288,6 +290,8 @@ The first start that creates a master key prints a recovery key once and stores 
 				ProvenanceOperatorID:                 provenanceOperatorID,
 				ProvenanceOperatorModelStorageRoot:   provenanceOperatorModelStorageRoot,
 				ProvenanceOperatorModelStorageFormat: provenanceOperatorModelStorageFormat,
+				WebEgressBudget:                      webEgressBudget,
+				WebEgressReplayFile:                  webEgressReplayFile,
 			}
 
 			cfg, err := configLoader("")
@@ -322,7 +326,7 @@ The first start that creates a master key prints a recovery key once and stores 
 
 	// Inference (ztdllama) flags. Enable when the operator runs as an
 	// Inference Node calling the configured Ollama or llama.cpp provider.
-	cmd.Flags().Var(&capabilities, "capabilities", "Comma-separated operator capabilities: data,inference,provenance,observer (repeatable; default: data)")
+	cmd.Flags().Var(&capabilities, "capabilities", "Comma-separated operator capabilities: data,inference,provenance,observer,web (repeatable; default: data)")
 	cmd.Flags().StringVar(&inferenceOllamaEndpoint, "inference-ollama-endpoint", "", "Remote Ollama provider endpoint (default: ZTD_OLLAMA_ENDPOINT, else http://127.0.0.1:11434)")
 	cmd.Flags().StringVar(&inferenceLlamaCppEndpoint, "inference-llamacpp-endpoint", "", "llama.cpp llama-server router endpoint; selects the llama.cpp provider instead of Ollama")
 	cmd.Flags().StringVar(&inferenceLlamaCppModelRoot, "inference-llamacpp-model-root", "", "llama-server --models-dir as seen by this Operator; served GGUF files are hashed from it (required with --inference-llamacpp-endpoint or --inference-llamacpp-managed)")
@@ -338,6 +342,8 @@ The first start that creates a master key prints a recovery key once and stores 
 	cmd.Flags().StringVar(&provenanceOperatorID, "provenance-operator-id", "", "Stable provenance operator identity pseudonym")
 	cmd.Flags().StringVar(&provenanceOperatorModelStorageRoot, "model-storage-root", "", "Root directory of the model weight store (for example ~/.ollama/models or a llama-server --models-dir)")
 	cmd.Flags().StringVar(&provenanceOperatorModelStorageFormat, "model-storage-format", "", "Model store layout under --model-storage-root: ollama (default) or llamacpp")
+	cmd.Flags().IntVar(&webEgressBudget, "web-budget", constants.DefaultWebEgressBudget, "Maximum governed web_search/web_fetch calls per run/investigation on a web-capable Operator")
+	cmd.Flags().StringVar(&webEgressReplayFile, "web-replay-file", "", "Path to a frozen web-replay.v1 JSON fixture for deterministic web_search/web_fetch evaluation without live network calls")
 
 	return cmd
 }

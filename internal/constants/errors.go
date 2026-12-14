@@ -1742,3 +1742,18 @@ var (
 	// ErrPersonaDigestMismatch: a persona differs from the campaign's frozen binding.
 	ErrPersonaDigestMismatch = errors.New("agentpersona: persona does not match the frozen binding")
 )
+
+// Governed web egress errors.
+var (
+	ErrWebCapabilityOutboundOnly  = errors.New("web capability is restricted to outbound operators")
+	ErrWebProviderNotConfigured   = errors.New("web egress provider is not configured")
+	ErrWebEgressBudgetExceeded    = errors.New("web egress budget exceeded")
+	ErrWebEgressBudgetInvalid     = errors.New("web egress budget must be a positive integer")
+	ErrWebEgressBlocked           = errors.New("web egress blocked by egress security screen")
+	ErrWebReplayMiss              = errors.New("web replay fixture has no entry for request")
+	ErrWebReplayInvalid           = errors.New("web replay fixture is invalid or failed integrity check")
+	ErrWebProviderRequestFailed   = errors.New("web provider request failed")
+	ErrWebProviderResponseInvalid = errors.New("web provider response is invalid")
+	ErrWebCredentialMissing       = errors.New("web provider credential missing from vault")
+	ErrWebCredentialInvalid       = errors.New("web provider credential is blank or malformed")
+)

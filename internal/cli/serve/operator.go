@@ -75,6 +75,9 @@ type ServeOperatorOptions struct {
 	ProvenanceOperatorModelStorageRoot   string
 	ProvenanceOperatorModelStorageFormat string
 
+	WebEgressBudget     int
+	WebEgressReplayFile string
+
 	// OperatorDeployLocalTargets stages named OPERATOR_DEPLOY hosts on this
 	// machine without SSH. Only test fixtures set it.
 	OperatorDeployLocalTargets operatordeploy.LocalTargets
@@ -157,6 +160,8 @@ func buildOperatorLoadOptions(opts ServeOperatorOptions, operatorEndpoint, effec
 		InferenceDecisionModels:      opts.InferenceDecisionModels, InferenceDecisionOnly: opts.InferenceDecisionOnly,
 
 		ProviderBoundaryObserverID: opts.ProviderBoundaryObserverID,
+		WebEgressBudget:            opts.WebEgressBudget,
+		WebEgressReplayFile:        opts.WebEgressReplayFile,
 
 		ProvenanceOperatorID:                 opts.ProvenanceOperatorID,
 		ProvenanceOperatorModelStorageRoot:   opts.ProvenanceOperatorModelStorageRoot,

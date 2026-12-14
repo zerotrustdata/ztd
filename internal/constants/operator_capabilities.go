@@ -15,7 +15,7 @@ import (
 )
 
 // operatorCapabilityOrder is the canonical order for identity and display.
-var operatorCapabilityOrder = []OperatorCapability{OperatorCapabilityData, OperatorCapabilityInference, OperatorCapabilityProvenance, OperatorCapabilityObserver}
+var operatorCapabilityOrder = []OperatorCapability{OperatorCapabilityData, OperatorCapabilityInference, OperatorCapabilityProvenance, OperatorCapabilityObserver, OperatorCapabilityWeb}
 
 // OperatorCapabilities is the complete set of capabilities enabled in one runtime.
 // Capabilities compose independently of the deployment shape, which is OperatorType.

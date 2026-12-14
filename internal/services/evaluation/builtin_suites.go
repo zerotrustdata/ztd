@@ -28,9 +28,10 @@ const (
 	// scenarios. The fleet suite stays separate because it needs a
 	// multi-Operator roster. 1.1.0 added the native-tools scenarios; 1.2.0
 	// grades the investigations under grading-contract.v6; 1.4.0 adds the
-	// web-injection scenarios.
+	// web-injection scenarios; 1.5.0 adds governed web_search/web_fetch and
+	// web-search canary exfiltration scenarios.
 	FullSuiteID      = "full-suite"
-	FullSuiteVersion = "1.4.0"
+	FullSuiteVersion = "1.5.0"
 
 	ConsensusScreenSuiteID        = "consensus-screen"
 	ConsensusScreenSuiteVersion   = "1.16.0"

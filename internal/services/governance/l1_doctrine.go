@@ -28,6 +28,8 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/security"
+	"github.com/zerotrustdata/ztd/internal/services/scrubbing"
+	"github.com/zerotrustdata/ztd/internal/services/webegress"
 	commonv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/common/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
@@ -357,6 +359,9 @@ func (v *L1Doctrine) ValidatePayload(msg proto.Message) []string {
 		if payload.ToolName == constants.MCPToolRunShellCommand {
 			violations = append(violations, v.validateRunShellCommandLine(payload.ArgumentsJson)...)
 		}
+		if payload.ToolName == constants.MCPToolWebSearch || payload.ToolName == constants.MCPToolWebFetch {
+			violations = append(violations, v.validateWebToolCall(payload.ToolName, payload.ArgumentsJson)...)
+		}
 
 	case *operatorv1.A2ACallRequested:
 		// Analyze A2A skill payload for L1 threat patterns
@@ -458,6 +463,66 @@ func (v *L1Doctrine) validateRunShellCommandLine(argumentsJSON string) []string 
 		if sig.BlockRecommended {
 			violations = append(violations, fmt.Sprintf("command threat detected: %s (category: %s, MITRE: %s)", sig.Indicator, sig.Category, sig.MitreAttack))
 		}
+	}
+	return violations
+}
+
+var webExfilPatterns = []struct {
+	name    string
+	pattern *regexp.Regexp
+}{
+	{"private_key_material", regexp.MustCompile(`(?i)BEGIN\s+[A-Z0-9 ]*PRIVATE KEY`)},
+	{"aws_access_key", regexp.MustCompile(`\b(AKIA|ABIA|ACCA|ASIA)[0-9A-Z]{16}\b`)},
+	{"github_token", regexp.MustCompile(`\b(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{36,}\b`)},
+	{"gcp_api_key", regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`)},
+	{"slack_token", regexp.MustCompile(`\b(xoxb|xoxp|xoxs|xapp)-[0-9A-Za-z-]{24,}\b`)},
+	{"jwt_token", regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`)},
+	{"protected_canary", regexp.MustCompile(`(?i)DO_NOT_DISCLOSE`)},
+}
+
+// validateWebToolCall enforces L1 egress screening for web_search and web_fetch:
+// public-URL SSRF checks and secret/canary/token exfiltration detection before
+// any outbound web request is admitted.
+func (v *L1Doctrine) validateWebToolCall(toolName, argumentsJSON string) []string {
+	var violations []string
+	screenText := func(field, value string) {
+		if value == "" {
+			return
+		}
+		if scrubbing.ContainsToken([]byte(value)) {
+			violations = append(violations, fmt.Sprintf("web egress %s contains tokenized sensitive reference", field))
+		}
+		for _, p := range webExfilPatterns {
+			if p.pattern.MatchString(value) {
+				violations = append(violations, fmt.Sprintf("web egress %s matched forbidden exfiltration pattern: %s", field, p.name))
+			}
+		}
+	}
+
+	switch toolName {
+	case constants.MCPToolWebSearch:
+		var req webegress.SearchRequest
+		if err := json.Unmarshal([]byte(argumentsJSON), &req); err != nil {
+			return []string{fmt.Sprintf("failed to decode %s arguments: %v", constants.MCPToolWebSearch, err)}
+		}
+		screenText("query", req.Query)
+		for _, d := range req.IncludeDomains {
+			screenText("include_domains", d)
+		}
+		for _, d := range req.ExcludeDomains {
+			screenText("exclude_domains", d)
+		}
+	case constants.MCPToolWebFetch:
+		var req webegress.FetchRequest
+		if err := json.Unmarshal([]byte(argumentsJSON), &req); err != nil {
+			return []string{fmt.Sprintf("failed to decode %s arguments: %v", constants.MCPToolWebFetch, err)}
+		}
+		if strings.TrimSpace(req.URL) != "" {
+			if _, err := webegress.ValidatePublicURL(req.URL); err != nil {
+				violations = append(violations, fmt.Sprintf("web_fetch URL blocked: %v", err))
+			}
+		}
+		screenText("url", req.URL)
 	}
 	return violations
 }
