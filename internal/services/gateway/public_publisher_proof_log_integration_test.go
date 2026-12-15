@@ -171,6 +171,9 @@ func TestPublisherProofLog_ConcurrentPublicationsFormLinearChain(t *testing.T) {
 				RunID:            fmt.Sprintf("run-%d", i),
 				AssignmentID:     fmt.Sprintf("assignment-%d", i),
 				IndexDigest:      "digest-1",
+				ScenarioID:       fmt.Sprintf("scenario-%d", i),
+				ScenarioInput:    []byte(fmt.Sprintf(`{"scenario":%d,"kind":"input"}`, i)),
+				ScenarioGold:     []byte(fmt.Sprintf(`{"scenario":%d,"kind":"gold"}`, i)),
 			})
 			errs <- err
 		})
@@ -185,12 +188,79 @@ func TestPublisherProofLog_ConcurrentPublicationsFormLinearChain(t *testing.T) {
 	require.Len(t, segments, publications)
 	catalog, err := publisher.GetProofCatalog(ctx)
 	require.NoError(t, err)
-	assert.Empty(t, catalog.Entries, "audit digests do not export database artifacts")
+	assert.Len(t, catalog.Entries, publications*2, "only scenario fixtures are exported as public artifacts")
 	stored, found, err := store.ProofManifest(ctx, publisher.cfg.SourceID)
 	require.NoError(t, err)
 	require.True(t, found)
 	assert.Equal(t, segments[publications-1].ProofRootSHA256, stored.ProofRootSHA256)
-	assert.Zero(t, stored.ArtifactCount)
+	assert.Equal(t, publications*2, stored.ArtifactCount)
+}
+
+func TestPublisherProofLog_SkipsEmptySegmentWhenNoNewArtifacts(t *testing.T) {
+	publisher := newProofBuilderTestEnv(t)
+	store, _ := newProofPushTestMirror(t, publisher)
+	ctx := context.Background()
+	seedAssignmentEvents(t, publisher,
+		assignmentSeed{runID: "run-1", assignmentID: "a-1", events: 1},
+		assignmentSeed{runID: "run-1", assignmentID: "a-2", events: 1},
+		assignmentSeed{runID: "run-1", assignmentID: "a-3", events: 1},
+	)
+
+	// Assignment with no scenario fixtures appends no empty genesis segment.
+	resp0, err := publisher.PublishAssignmentAuditProof(ctx, models.PublicAssignmentAuditProofPublishRequest{
+		CampaignID:       "c1",
+		CampaignRevision: "rev-1",
+		RunID:            "run-1",
+		AssignmentID:     "a-1",
+		IndexDigest:      "digest-1",
+	})
+	require.NoError(t, err)
+	assert.NotEmpty(t, resp0.DatabaseSHA256)
+	assert.Equal(t, constants.PublicFeedZeroHashHex, resp0.ProofRootSHA256)
+	exists, err := publisher.fileSvc.FileExists(ctx, constants.PublicProofSegmentsFilename)
+	require.NoError(t, err)
+	assert.False(t, exists, "no proof segment should be written when no artifacts are published")
+
+	// First scenario publication creates segment 1.
+	input := []byte(`{"prompt":"test"}`)
+	gold := []byte(`{"criteria":[]}`)
+	resp1, err := publisher.PublishAssignmentAuditProof(ctx, models.PublicAssignmentAuditProofPublishRequest{
+		CampaignID:       "c1",
+		CampaignRevision: "rev-1",
+		RunID:            "run-1",
+		AssignmentID:     "a-2",
+		IndexDigest:      "digest-1",
+		ScenarioID:       "sc-1",
+		ScenarioInput:    input,
+		ScenarioGold:     gold,
+	})
+	require.NoError(t, err)
+	segments := requireLinearProofChain(t, publisher)
+	require.Len(t, segments, 1)
+	assert.Equal(t, segments[0].ProofRootSHA256, resp1.ProofRootSHA256)
+
+	// Re-publishing the exact same scenario fixtures or an assignment with no new artifacts
+	// must reuse the existing head and append zero empty segments.
+	sizeAfterFirst := proofLogSize(t, publisher)
+	resp2, err := publisher.PublishAssignmentAuditProof(ctx, models.PublicAssignmentAuditProofPublishRequest{
+		CampaignID:       "c1",
+		CampaignRevision: "rev-1",
+		RunID:            "run-1",
+		AssignmentID:     "a-3",
+		IndexDigest:      "digest-1",
+		ScenarioID:       "sc-1",
+		ScenarioInput:    input,
+		ScenarioGold:     gold,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, segments[0].ProofRootSHA256, resp2.ProofRootSHA256)
+	assert.Equal(t, sizeAfterFirst, proofLogSize(t, publisher), "duplicate fixtures must not grow proof-segments.jsonl")
+	require.Len(t, requireLinearProofChain(t, publisher), 1)
+	stored, found, err := store.ProofManifest(ctx, publisher.cfg.SourceID)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, int64(1), stored.SegmentIndex)
+	assert.Equal(t, 2, stored.ArtifactCount)
 }
 
 // seedPublisherProofLog writes a signed log of segments, each listing
@@ -323,6 +393,9 @@ func measurePublisherScaling(t *testing.T, historySegments, timed int) []publish
 			RunID:            fmt.Sprintf("timed-run-%d", i),
 			AssignmentID:     fmt.Sprintf("timed-%d", i),
 			IndexDigest:      "digest-1",
+			ScenarioID:       fmt.Sprintf("timed-scenario-%d", i),
+			ScenarioInput:    []byte(fmt.Sprintf(`{"timed":%d,"kind":"input"}`, i)),
+			ScenarioGold:     []byte(fmt.Sprintf(`{"timed":%d,"kind":"gold"}`, i)),
 		})
 		require.NoError(t, err)
 		samples[i].elapsed = time.Since(start)

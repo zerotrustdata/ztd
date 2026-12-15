@@ -25,7 +25,10 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
+	"github.com/zerotrustdata/ztd/internal/services/inference/model_provenance"
+	"github.com/zerotrustdata/ztd/internal/services/inference/provider_observer"
 	"github.com/zerotrustdata/ztd/internal/services/keystore"
+	"github.com/zerotrustdata/ztd/internal/services/logging"
 	"github.com/zerotrustdata/ztd/internal/services/sqliteutil"
 	"github.com/zerotrustdata/ztd/internal/services/storage"
 	"github.com/zerotrustdata/ztd/internal/services/vault"
@@ -66,10 +69,12 @@ type stores struct {
 // This service is used in both gateway mode (full database service) and
 // outbound mode (state root calculation only).
 type CanonicalDBService struct {
-	db     *sqliteutil.DB
-	logger *slog.Logger
-	vault  *vault.Vault
-	sm     *SecretManager
+	db                 *sqliteutil.DB
+	logger             *slog.Logger
+	fileSvc            fs.RuntimeFileService
+	auditRetentionDays int
+	vault              *vault.Vault
+	sm                 *SecretManager
 
 	// stores holds the extracted services for lifecycle management (maintenance, close).
 	stores *stores
@@ -82,11 +87,24 @@ type CanonicalDBService struct {
 	cancel  context.CancelFunc
 }
 
+// CanonicalDBOptions configures optional persistence tuning for CanonicalDBService.
+type CanonicalDBOptions struct {
+	// AuditRetentionDays overrides the default audit-event retention period (90 days)
+	// when greater than zero.
+	AuditRetentionDays int
+}
+
 // OpenCanonicalDBService opens (or creates) the unified SQLite database.
 // ks is the initialized keystore holding the master key (see keystore.Open);
 // it encrypts the vault key and every platform secret at rest. Close zeroes
 // the master key ks holds in memory.
 func OpenCanonicalDBService(logger *slog.Logger, ks *keystore.Keystore, fileSvc fs.RuntimeFileService) (*CanonicalDBService, error) {
+	return OpenCanonicalDBServiceWithOptions(logger, ks, fileSvc, CanonicalDBOptions{})
+}
+
+// OpenCanonicalDBServiceWithOptions opens (or creates) the unified SQLite database
+// with explicit persistence options.
+func OpenCanonicalDBServiceWithOptions(logger *slog.Logger, ks *keystore.Keystore, fileSvc fs.RuntimeFileService, opts CanonicalDBOptions) (*CanonicalDBService, error) {
 	if fileSvc == nil {
 		return nil, fmt.Errorf("%w: runtime file service", constants.ErrMissingRequiredField)
 	}
@@ -156,6 +174,9 @@ func OpenCanonicalDBService(logger *slog.Logger, ks *keystore.Keystore, fileSvc 
 	// Initialize LocalFirstEventsStore for transaction-native audit recording. It
 	// shares this pool, so every ztd.db writer queues on one writer gate.
 	eventsStoreConfig := storage.DefaultLocalFirstEventsStoreConfig()
+	if opts.AuditRetentionDays > 0 {
+		eventsStoreConfig.RetentionDays = opts.AuditRetentionDays
+	}
 	eventsStoreConfig.EncryptionVault = encryptionVault
 	eventsStore, err := storage.NewLocalFirstEventsStore(eventsStoreConfig, db, logger, fileSvc)
 	if err != nil {
@@ -189,12 +210,14 @@ func OpenCanonicalDBService(logger *slog.Logger, ks *keystore.Keystore, fileSvc 
 
 	ctx, cancel := context.WithCancel(context.Background())
 	svc := &CanonicalDBService{
-		db:      db,
-		logger:  logger,
-		vault:   encryptionVault,
-		ctx:     ctx,
-		cancel:  cancel,
-		running: true,
+		db:                 db,
+		logger:             logger,
+		fileSvc:            fileSvc,
+		auditRetentionDays: eventsStoreConfig.RetentionDays,
+		vault:              encryptionVault,
+		ctx:                ctx,
+		cancel:             cancel,
+		running:            true,
 	}
 
 	// The schema and Actuator key come first: the SignerStore binds the
@@ -283,6 +306,8 @@ func (s *CanonicalDBService) RunMaintenance(ctx context.Context) {
 	defer s.wg.Done()
 	ticker := time.NewTicker(30 * time.Second)
 	defer ticker.Stop()
+	windowPruneTicker := time.NewTicker(time.Hour)
+	defer windowPruneTicker.Stop()
 
 	for {
 		select {
@@ -301,7 +326,30 @@ func (s *CanonicalDBService) RunMaintenance(ctx context.Context) {
 			if _, err := s.stores.SSEStore.SSEEventsCleanup(time.Hour); err != nil {
 				s.logger.Warn("SSE event cleanup error", "error", err)
 			}
+		case <-windowPruneTicker.C:
+			s.pruneInferenceWindows(ctx)
 		}
+	}
+}
+
+func (s *CanonicalDBService) pruneInferenceWindows(ctx context.Context) {
+	if s.fileSvc == nil {
+		return
+	}
+	retentionDays := s.auditRetentionDays
+	if retentionDays <= 0 {
+		retentionDays = storage.DefaultAuditRetentionDays
+	}
+	cutoff := time.Now().AddDate(0, 0, -retentionDays)
+	if removed, err := provider_observer.PruneWindowsOlderThan(ctx, s.fileSvc, cutoff); err != nil {
+		s.logger.Warn("Provider observer window prune failed", "error_kind", logging.ErrorKind(err))
+	} else if removed > 0 {
+		s.logger.Info("Pruned expired provider observer windows", "removed", removed)
+	}
+	if removed, err := model_provenance.PruneWindowsOlderThan(ctx, s.fileSvc, cutoff); err != nil {
+		s.logger.Warn("Model provenance window prune failed", "error_kind", logging.ErrorKind(err))
+	} else if removed > 0 {
+		s.logger.Info("Pruned expired model provenance windows", "removed", removed)
 	}
 }
 

@@ -175,6 +175,9 @@ type GatewayConfig struct {
 	// PublicSpectatorDetailSeries is how many of the newest release series the
 	// public mirror publishes in full. Zero selects the default.
 	PublicSpectatorDetailSeries int
+	// AuditRetentionDays overrides the default audit-event retention period (90 days)
+	// when greater than zero.
+	AuditRetentionDays int
 
 	// Distributed lock retry configuration
 	LockMaxRetries int           // Maximum retry attempts for distributed lock acquisition (default: 30)

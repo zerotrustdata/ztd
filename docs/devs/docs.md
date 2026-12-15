@@ -225,6 +225,7 @@ This catalog provides the authoritative inventory of all first-party documentati
 - [Reset Workload Identity](../guides/reset_workload_identity.md): Resetting and re-enrolling workload identity credentials.
 - [Run an Autochthon](../guides/autochthon.md): Running Gateway-less `ztd autochthon`, reading status reports, anchoring and recovering tallies.
 - [Sovereignty Gauntlet](../guides/sovereignty_gauntlet.md): Step-by-step verification procedures for sovereignty and governance controls.
+- [Red-Team Flywheel Data and Training Pipeline](../guides/redteam_flywheel_training.md): End-to-end guide for running Nemesis red-team missions, teacher replays, holdout-safe SMPO curation, local consumer-GPU QLoRA training, imatrix quantization parity, orthogonal souping, and witnessed gate verification.
 - [Connect a Lovable App to the Gateway](../guides/lovable.md): Connecting a Lovable.dev frontend to the Gateway with origin registration and certificate trust.
 - [Host-Native Headless UX Smoke Test](../guides/ux_smoke_test.md): Release smoke runbook for `./ztd test release-smoke`: options, scenarios, evidence, and acceptance criteria.
 

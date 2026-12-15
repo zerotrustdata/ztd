@@ -117,6 +117,9 @@ func TestEvalCmdWithConfig_FileSvcFactoryError(t *testing.T) {
 
 		// query
 		{name: "query", args: []string{"query"}},
+
+		// compact
+		{name: "compact", args: []string{"compact"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

@@ -45,3 +45,50 @@ func Decompress(data []byte) ([]byte, error) {
 	}
 	return decompressed, nil
 }
+
+// gzipFrameMagic prefixes gzip-compressed payloads inside stores that hold
+// both newly compressed payloads and existing uncompressed payloads (such as
+// vault-sealed evaluation files and audit content columns). Starting with NUL
+// prevents collisions with UTF-8 JSON and text records.
+var gzipFrameMagic = []byte{0x00, 'Z', 'T', 'D', 'G', '1'}
+
+const compressFramedMinBytes = 256
+
+// IsFramedCompressed reports whether data carries the CompressFramed header.
+func IsFramedCompressed(data []byte) bool {
+	return bytes.HasPrefix(data, gzipFrameMagic)
+}
+
+// CompressFramed gzip-compresses data with a leading frame magic when doing so
+// shrinks the payload (or when data already starts with the magic, so the
+// round-trip is an exact bijection for every byte slice).
+func CompressFramed(data []byte) ([]byte, error) {
+	if len(data) == 0 {
+		return data, nil
+	}
+	mustFrame := bytes.HasPrefix(data, gzipFrameMagic)
+	if !mustFrame && len(data) < compressFramedMinBytes {
+		return data, nil
+	}
+	compressed, err := Compress(data)
+	if err != nil {
+		return nil, err
+	}
+	if !mustFrame && len(gzipFrameMagic)+len(compressed) >= len(data) {
+		return data, nil
+	}
+	framed := make([]byte, len(gzipFrameMagic)+len(compressed))
+	copy(framed, gzipFrameMagic)
+	copy(framed[len(gzipFrameMagic):], compressed)
+	return framed, nil
+}
+
+// DecompressFramed reverses CompressFramed. Payloads without the frame magic
+// are returned unchanged, preserving readability of pre-existing uncompressed
+// records.
+func DecompressFramed(data []byte) ([]byte, error) {
+	if !bytes.HasPrefix(data, gzipFrameMagic) {
+		return data, nil
+	}
+	return Decompress(data[len(gzipFrameMagic):])
+}

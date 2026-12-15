@@ -206,15 +206,17 @@ func (r *agentRun) runTribunal(ctx context.Context, record AgentToolCall, propos
 }
 
 // dispatchTribunalIntent sends one Tribunal intent with the scenario budget
-// held, on every path. The Gateway retries a member call the provider asked to
-// retry later and waits between attempts; those waits are known only when the
-// intent returns, so the budget's expiry is deferred meanwhile and the waits
-// the Gateway actually took are credited on release.
+// held, on every path. The Gateway's Tribunal authoring and L2 consensus
+// deliberation (plus any transient provider retries) happen on the platform's
+// behalf, not the subject model's; the budget's expiry is deferred meanwhile
+// and the Gateway wait is credited on release.
 func (r *agentRun) dispatchTribunalIntent(ctx context.Context, req *tribunalv1.TribunalIntentRequest) (*tribunalv1.TribunalIntentResult, error) {
+	started := time.Now()
 	r.budget.hold()
 	var result *tribunalv1.TribunalIntentResult
 	defer func() {
-		r.budget.release(memberRetryWait(result.GetMemberCalls()) + voteRetryWait(result.GetConsensusInferences()))
+		retryWait := memberRetryWait(result.GetMemberCalls()) + voteRetryWait(result.GetConsensusInferences())
+		r.budget.release(tribunalDeliberationWait(result, retryWait, time.Since(started)))
 	}()
 	var err error
 	result, err = r.executor.inference.DispatchIntent(ctx, req)
@@ -263,6 +265,94 @@ func voteRetryWait(votes []*operatorv1.ConsensusVoteInference) time.Duration {
 		wait += chain
 	}
 	return wait
+}
+
+func inferenceResultMeasuredDuration(res *operatorv1.InferenceResult) time.Duration {
+	if res == nil {
+		return 0
+	}
+	ns := max(res.GetLoadDurationNs(), 0) + max(res.GetPromptEvalDurationNs(), 0) + max(res.GetGenerationDurationNs(), 0)
+	return time.Duration(ns)
+}
+
+func hasMeasuredVoteExecution(votes []*operatorv1.ConsensusVoteInference) bool {
+	for _, vote := range votes {
+		if vote == nil {
+			continue
+		}
+		if vote.GetReceipt().GetExecutedAtUnixMs() > 0 || inferenceResultMeasuredDuration(vote.GetResult()) > 0 {
+			return true
+		}
+		if hasMeasuredVoteExecution(vote.GetSupersededAttempts()) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasMeasuredMemberExecution(calls []*tribunalv1.TribunalMemberCall) bool {
+	for _, call := range calls {
+		if call == nil {
+			continue
+		}
+		if call.GetReceipt().GetExecutedAtUnixMs() > 0 || inferenceResultMeasuredDuration(call.GetResult()) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// tribunalDeliberationWait returns the budget credit for one Tribunal intent
+// round. When the result records real executed member calls or L2 consensus
+// votes, the full deliberation wall time (at least retryWait) is credited so
+// platform Tribunal/L2 latency is never charged against the subject model's
+// scenario budget. Unmeasured synthetic retry-only records credit retryWait.
+func tribunalDeliberationWait(result *tribunalv1.TribunalIntentResult, retryWait, elapsed time.Duration) time.Duration {
+	if result == nil || (!hasMeasuredMemberExecution(result.GetMemberCalls()) && !hasMeasuredVoteExecution(result.GetConsensusInferences())) {
+		return retryWait
+	}
+	if elapsed < 0 {
+		elapsed = 0
+	}
+	return max(retryWait, elapsed)
+}
+
+type receiptDurationSummary struct {
+	DurationSeconds float64 `json:"duration_seconds"`
+}
+
+func receiptExecutionDuration(outcome *client.GovernedOutcome) time.Duration {
+	receipt := answerReceipt(outcome)
+	if receipt == nil {
+		return 0
+	}
+	raw := strings.TrimSpace(receipt.GetResultSummary())
+	if raw == "" || !strings.HasPrefix(raw, "{") {
+		return 0
+	}
+	var parsed receiptDurationSummary
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil || parsed.DurationSeconds <= 0 {
+		return 0
+	}
+	return time.Duration(parsed.DurationSeconds * float64(time.Second))
+}
+
+// voteDeliberationWait returns the budget credit for one governed tool
+// dispatch. When the dispatch carried measured L2 consensus votes, the wall
+// time spent in L2 deliberation (elapsed minus the Actuator's execution
+// duration) is credited so shared-GPU Tribunal queuing never exhausts the
+// subject model's wall-clock budget. Unmeasured synthetic votes credit only
+// their retry policy delays.
+func voteDeliberationWait(votes []*operatorv1.ConsensusVoteInference, outcome *client.GovernedOutcome, elapsed time.Duration) time.Duration {
+	retryWait := voteRetryWait(votes)
+	if !hasMeasuredVoteExecution(votes) {
+		return retryWait
+	}
+	delib := elapsed - receiptExecutionDuration(outcome)
+	if delib < 0 {
+		delib = 0
+	}
+	return max(retryWait, delib)
 }
 
 // memberRetryChainError rejects member calls whose retries are not a Gateway's

@@ -91,6 +91,7 @@ type GatewayModeService struct {
 	cliSessionSvc            *CLISessionService
 	operatorSessionSvc       *OperatorSessionService
 	embeddedOperator         *embedded.Service
+	embeddedLedger           *storage.GitLedgerService
 	webSessionSvc            *WebSessionService
 	suspendedTxService       *storage.SuspendedTransactionService
 	suspendedStore           storage.SuspendedTransactionStore
@@ -176,7 +177,9 @@ func (b *gatewayServiceBuilder) build() (*GatewayModeService, error) {
 		if ksErr != nil {
 			return nil, fmt.Errorf("gateway: open keystore: %w", ksErr)
 		}
-		db, err = OpenCanonicalDBService(logger, ks, b.fileSvc)
+		db, err = OpenCanonicalDBServiceWithOptions(logger, ks, b.fileSvc, CanonicalDBOptions{
+			AuditRetentionDays: cfg.Gateway.AuditRetentionDays,
+		})
 		if err != nil {
 			return nil, fmt.Errorf("gateway: failed to initialize database: %w", err)
 		}
@@ -634,6 +637,7 @@ func (b *gatewayServiceBuilder) build() (*GatewayModeService, error) {
 		cliSessionSvc:            cliSessionSvc,
 		operatorSessionSvc:       operatorSessionSvc,
 		embeddedOperator:         embeddedOperator,
+		embeddedLedger:           localEvidenceLedger(localEvidence),
 		webSessionSvc:            webSessionSvc,
 		suspendedTxService:       suspendedTxService,
 		suspendedStore:           newNotifyingSuspendedStore(suspendedTxService, approvalsPublisher),
@@ -1372,6 +1376,10 @@ func (ls *GatewayModeService) Start(ctx context.Context) error {
 	// Start background enrollment token cleanup
 	go ls.runEnrollmentTokenCleanup(ctx)
 
+	if ls.embeddedLedger != nil {
+		go ls.runLedgerRepackLoop(ctx)
+	}
+
 	// Start managed cleanup for platform enrollment (expired lease
 	// reconciliation and terminal request retention cleanup).
 	ls.platformEnrollmentSvc.StartCleanup(ctx)
@@ -1582,6 +1590,31 @@ func (ls *GatewayModeService) runEnrollmentTokenCleanup(ctx context.Context) {
 			}
 			if err := ls.handler.enrollmentTokenController.enrollmentTokenSvc.CleanupExpiredTokens(ctx); err != nil {
 				ls.logger.Warn("Enrollment token cleanup error", "error", err)
+			}
+		}
+	}
+}
+
+func localEvidenceLedger(ev *storage.LocalExecutionEvidence) *storage.GitLedgerService {
+	if ev == nil {
+		return nil
+	}
+	return ev.Ledger
+}
+
+func (ls *GatewayModeService) runLedgerRepackLoop(ctx context.Context) {
+	ticker := time.NewTicker(time.Hour)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if repacked, err := ls.embeddedLedger.RepackIfNeeded(ctx, storage.DefaultLedgerRepackLooseThreshold); err != nil {
+				ls.logger.Warn("Ledger repack failed", "error_kind", logging.ErrorKind(err))
+			} else if repacked > 0 {
+				ls.logger.Info("Repacked ledger repositories", "count", repacked)
 			}
 		}
 	}

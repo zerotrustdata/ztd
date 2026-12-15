@@ -19,6 +19,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
+	"github.com/zerotrustdata/ztd/internal/services/sqliteutil"
 )
 
 // EvidenceVault is the runtime vault surface evaluation records need. The
@@ -192,6 +193,26 @@ func (f *evidenceFiles) sealed(relPath string) bool {
 	return sealed
 }
 
+func sealEvidencePayload(v EvidenceVault, data, aad []byte) ([]byte, error) {
+	framed, err := sqliteutil.CompressFramed(data)
+	if err != nil {
+		return nil, fmt.Errorf("compress evidence payload: %w", err)
+	}
+	return v.EncryptWithAAD(framed, aad)
+}
+
+func unsealEvidencePayload(v EvidenceVault, ciphertext, aad []byte) ([]byte, error) {
+	decrypted, err := v.DecryptWithAAD(ciphertext, aad)
+	if err != nil {
+		return nil, err
+	}
+	plaintext, err := sqliteutil.DecompressFramed(decrypted)
+	if err != nil {
+		return nil, fmt.Errorf("decompress evidence payload: %w", err)
+	}
+	return plaintext, nil
+}
+
 func (f *evidenceFiles) ReadFile(ctx context.Context, relPath string) ([]byte, error) {
 	data, err := f.RuntimeFileService.ReadFile(ctx, relPath)
 	if err != nil {
@@ -205,7 +226,7 @@ func (f *evidenceFiles) ReadFile(ctx context.Context, relPath string) ([]byte, e
 	if err != nil {
 		return nil, err
 	}
-	plaintext, err := v.DecryptWithAAD(data, aad)
+	plaintext, err := unsealEvidencePayload(v, data, aad)
 	if errors.Is(err, constants.ErrVaultLocked) {
 		// A locked vault says nothing about the stored bytes; only an
 		// authentication failure under an open vault is a decrypt failure.
@@ -226,7 +247,7 @@ func (f *evidenceFiles) WriteFile(ctx context.Context, relPath string, data []by
 	if err != nil {
 		return err
 	}
-	ciphertext, err := v.EncryptWithAAD(data, aad)
+	ciphertext, err := sealEvidencePayload(v, data, aad)
 	if err != nil {
 		return fmt.Errorf("evaluation: encrypt evidence %s: %w", filepath.ToSlash(relPath), err)
 	}

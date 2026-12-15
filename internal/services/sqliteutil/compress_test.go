@@ -171,3 +171,59 @@ func TestCompress_OutputIsValidGzip(t *testing.T) {
 	assert.Equal(t, byte(0x1f), compressed[0], "gzip magic byte 0")
 	assert.Equal(t, byte(0x8b), compressed[1], "gzip magic byte 1")
 }
+
+func TestCompressFramed_RoundTripAndCompatibility(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name           string
+		input          []byte
+		wantCompressed bool
+	}{
+		{
+			name:           "empty",
+			input:          nil,
+			wantCompressed: false,
+		},
+		{
+			name:           "small json stays unframed",
+			input:          []byte(`{"small":"payload"}`),
+			wantCompressed: false,
+		},
+		{
+			name:           "compressible json shrinks with frame",
+			input:          []byte(strings.Repeat(`{"kind":"evaluation_summary","status":"completed"},`, 40)),
+			wantCompressed: true,
+		},
+		{
+			name:           "literal magic prefix is still bijection",
+			input:          append(append([]byte{}, gzipFrameMagic...), []byte("raw-bytes")...),
+			wantCompressed: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			encoded, err := CompressFramed(tc.input)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantCompressed, IsFramedCompressed(encoded))
+			if tc.wantCompressed && !strings.HasPrefix(tc.name, "literal") {
+				assert.Less(t, len(encoded), len(tc.input))
+			}
+			decoded, err := DecompressFramed(encoded)
+			require.NoError(t, err)
+			assert.Equal(t, tc.input, decoded)
+		})
+	}
+
+	// Pre-existing uncompressed data passes through DecompressFramed unchanged.
+	legacy := []byte(`{"legacy":true}`)
+	decoded, err := DecompressFramed(legacy)
+	require.NoError(t, err)
+	assert.Equal(t, legacy, decoded)
+
+	// Corrupt framed payload fails closed.
+	corrupt := append(append([]byte{}, gzipFrameMagic...), []byte("not-gzip")...)
+	_, err = DecompressFramed(corrupt)
+	require.Error(t, err)
+}

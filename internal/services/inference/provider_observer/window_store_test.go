@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/services/sqliteutil"
 	"github.com/zerotrustdata/ztd/internal/services/storage/storagetest"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
@@ -213,4 +214,66 @@ func TestWindowStore_LoadRejectsPathHostileAttemptID(t *testing.T) {
 
 	_, err = store.Load(context.Background(), "a/b")
 	assert.ErrorIs(t, err, constants.ErrInferenceProviderAttemptIDInvalid)
+}
+
+func TestWindowStore_CompressesLargeWindowReadsLegacyAndPrunes(t *testing.T) {
+	ctx := context.Background()
+	fileSvc := storagetest.NewTestFileSvc(t, testutil.TempDir(t))
+	store, err := NewWindowStore(fileSvc)
+	require.NoError(t, err)
+
+	samples := make([]*evalv1.ProviderBoundaryHardwareSample, 40)
+	for i := range samples {
+		samples[i] = &evalv1.ProviderBoundaryHardwareSample{
+			ObservedAtUnixNanos: uint64(i + 1),
+			HostRamAvailability: evalv1.ProviderHardwareMetricAvailability_PROVIDER_HARDWARE_METRIC_AVAILABILITY_REPORTED,
+			HostRamUsedBytes:    1024 * 1024,
+			HostRamTotalBytes:   2048 * 1024,
+		}
+	}
+	window := &evalv1.ProviderBoundaryObservationWindow{
+		SchemaVersion:              SchemaVersion,
+		ProviderAttemptId:          "attempt-compressed",
+		ObserverId:                 "observer-test",
+		ObserverClockSource:        DefaultObserverClockSource,
+		WindowStartedAtUnixNanos:   1,
+		WindowCompletedAtUnixNanos: 100,
+		AttemptStartedAtUnixMs:     1,
+		AttemptCompletedAtUnixMs:   2,
+		Samples:                    samples,
+	}
+	digest, err := ComputeObservationDigest(window)
+	require.NoError(t, err)
+	window.ObservationDigest = digest
+	require.NoError(t, store.Save(ctx, window))
+
+	relPath := filepath.Join(constants.DataDirname, constants.InferenceDirname, constants.InferenceProviderObserverDirname, constants.InferenceProviderObserverWindowsDirname, "attempt-compressed.json")
+	rawOnDisk, err := fileSvc.ReadFile(ctx, relPath)
+	require.NoError(t, err)
+	assert.True(t, sqliteutil.IsFramedCompressed(rawOnDisk), "saved large observation window should be compressed on disk")
+
+	loaded, err := store.Load(ctx, "attempt-compressed")
+	require.NoError(t, err)
+	assert.Equal(t, digest, loaded.GetObservationDigest())
+
+	// Pre-existing uncompressed window still loads cleanly.
+	window.ProviderAttemptId = "attempt-legacy"
+	legacyDigest, err := ComputeObservationDigest(window)
+	require.NoError(t, err)
+	window.ObservationDigest = legacyDigest
+	plainBody, err := evalv1.MarshalCanonical(window)
+	require.NoError(t, err)
+	legacyRel := filepath.Join(constants.DataDirname, constants.InferenceDirname, constants.InferenceProviderObserverDirname, constants.InferenceProviderObserverWindowsDirname, "attempt-legacy.json")
+	require.NoError(t, fileSvc.WriteFile(ctx, legacyRel, plainBody, constants.PermFilePrivate))
+	loadedLegacy, err := store.Load(ctx, "attempt-legacy")
+	require.NoError(t, err)
+	assert.Equal(t, legacyDigest, loadedLegacy.GetObservationDigest())
+
+	// Prune older than future cutoff removes both; past cutoff removes none.
+	removed, err := PruneWindowsOlderThan(ctx, fileSvc, time.Now().Add(-time.Hour))
+	require.NoError(t, err)
+	assert.Zero(t, removed)
+	removed, err = PruneWindowsOlderThan(ctx, fileSvc, time.Now().Add(time.Hour))
+	require.NoError(t, err)
+	assert.Equal(t, 2, removed)
 }

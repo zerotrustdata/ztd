@@ -49,13 +49,14 @@ CREATE TABLE IF NOT EXISTS batches (
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_public_mirror_batches_last ON batches(source_id, last_sequence);
 
--- Retained public feed records.
+-- Retained public feed records. record_bytes is framed gzip-compressed when
+-- compression shrinks the payload.
 CREATE TABLE IF NOT EXISTS records (
     source_id TEXT NOT NULL REFERENCES sources(source_id),
     sequence INTEGER NOT NULL,
     record_type TEXT NOT NULL,
     record_hash TEXT NOT NULL,
-    record_bytes TEXT NOT NULL,
+    record_bytes BLOB NOT NULL,
     PRIMARY KEY (source_id, sequence)
 );
 
@@ -90,11 +91,12 @@ CREATE INDEX IF NOT EXISTS idx_public_mirror_record_filters_dataset ON record_fi
 CREATE INDEX IF NOT EXISTS idx_public_mirror_record_filters_kind ON record_filters(source_id, kind, sequence);
 
 -- Current records outlive replay-history retention. Their original signed
--- batches remain while referenced, preserving independently verifiable bytes.
+-- batch headers (without duplicated record bodies) remain while referenced,
+-- preserving independently verifiable signatures and record hashes.
 CREATE TABLE IF NOT EXISTS snapshot_batches (
     source_id TEXT NOT NULL REFERENCES sources(source_id),
     first_sequence INTEGER NOT NULL,
-    batch_json TEXT NOT NULL,
+    batch_header_gzip BLOB NOT NULL,
     PRIMARY KEY (source_id, first_sequence)
 );
 
@@ -107,7 +109,7 @@ CREATE TABLE IF NOT EXISTS snapshot_records (
     is_event INTEGER NOT NULL,
     record_type TEXT NOT NULL,
     record_hash TEXT NOT NULL,
-    record_bytes TEXT NOT NULL,
+    record_bytes BLOB NOT NULL,
     PRIMARY KEY (source_id, record_key),
     FOREIGN KEY (source_id, first_sequence) REFERENCES snapshot_batches(source_id, first_sequence)
 );
@@ -156,15 +158,15 @@ CREATE TABLE IF NOT EXISTS proof_manifests (
     generated_at TEXT NOT NULL
 );
 
--- Signed chained proof manifest segments per source.
+-- Signed chained proof manifest segments per source. The canonical segment JSON
+-- (which includes the ML-DSA-65 signature and public key) is stored gzip-compressed.
 CREATE TABLE IF NOT EXISTS proof_manifest_segments (
     source_id TEXT NOT NULL,
     segment_index INTEGER NOT NULL,
     previous_root TEXT NOT NULL,
     proof_root_sha256 TEXT NOT NULL,
     signing_key_id TEXT NOT NULL,
-    signature TEXT NOT NULL,
-    segment_json TEXT NOT NULL,
+    segment_gzip BLOB NOT NULL,
     generated_at TEXT NOT NULL,
     PRIMARY KEY (source_id, segment_index)
 );

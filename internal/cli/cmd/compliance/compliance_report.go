@@ -686,6 +686,41 @@ func buildCampaignReportSource(ctx context.Context, fileSvc fs.RuntimeFileServic
 			artifacts = append(artifacts, artifact)
 		}
 	}
+	// Capture shared content-addressed frozen scenario artifacts referenced by the campaign catalog.
+	catalog, err := store.LoadScenarioCatalog(ctx, campaignID)
+	if err != nil {
+		return compliancereport.GenerationSource{}, nil, fmt.Errorf("%w: load campaign scenario catalog %s: %w", constants.ErrEvalRunVerificationFailed, campaignID, err)
+	}
+	seenShared := make(map[string]struct{})
+	for _, scenario := range catalog.GetScenarios() {
+		for _, ref := range []*compliancev1.ComplianceEvidenceReference{scenario.GetInputFixtureRef(), scenario.GetGoldCriteriaRef()} {
+			if ref == nil || ref.GetSha256() == "" {
+				continue
+			}
+			sharedRel := path.Join(constants.EvaluationScenarioArtifactsPath, ref.GetSha256()+constants.FileExtJSON)
+			if _, ok := seenShared[sharedRel]; ok {
+				continue
+			}
+			seenShared[sharedRel] = struct{}{}
+			exists, existsErr := fileSvc.FileExists(ctx, sharedRel)
+			if existsErr != nil {
+				return compliancereport.GenerationSource{}, nil, fmt.Errorf("%w: stat shared scenario artifact %s: %w", constants.ErrEvalRunVerificationFailed, ref.GetSha256(), existsErr)
+			}
+			if !exists {
+				continue
+			}
+			body, readErr := fileSvc.ReadFile(ctx, sharedRel)
+			if readErr != nil {
+				return compliancereport.GenerationSource{}, nil, fmt.Errorf("%w: read shared scenario artifact %s: %w", constants.ErrEvalRunVerificationFailed, ref.GetSha256(), readErr)
+			}
+			bodies[filepath.ToSlash(sharedRel)] = append([]byte(nil), body...)
+			artifacts = append(artifacts, compliancereport.SourceArtifact{
+				BundlePath: path.Join(runtimeBundleRoot, sharedRel),
+				MediaType:  constants.MediaTypeJSON,
+				Body:       body,
+			})
+		}
+	}
 	assignments, err := store.ListAssignments(ctx, runID)
 	if err != nil {
 		return compliancereport.GenerationSource{}, nil, err

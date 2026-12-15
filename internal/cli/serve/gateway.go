@@ -75,6 +75,7 @@ type GatewayConfig struct {
 	EvalExplorerRoot                     string            `json:"eval_explorer_root,omitempty"`
 	PublicSpectatorTrustedProxyCIDRs     []string          `json:"public_spectator_trusted_proxy_cidrs,omitempty"`
 	PublicSpectatorDetailSeries          int               `json:"public_spectator_detail_release_series,omitempty"`
+	AuditRetentionDays                   int               `json:"audit_retention_days,omitempty"`
 	PprofListenAddr                      string            `json:"pprof_listen_addr,omitempty"`
 	// ConsensusMemberSignerFactory builds the signer for the Gateway-hosted
 	// Tribunal consensus members. It is a process dependency, never part of
@@ -201,6 +202,7 @@ func RunGateway(cfg GatewayConfig, vi VersionInfo) error {
 	gatewayCfg.Gateway.EvalExplorerRoot = cfg.EvalExplorerRoot
 	gatewayCfg.Gateway.PublicSpectatorTrustedProxyCIDRs = cfg.PublicSpectatorTrustedProxyCIDRs
 	gatewayCfg.Gateway.PublicSpectatorDetailSeries = cfg.PublicSpectatorDetailSeries
+	gatewayCfg.Gateway.AuditRetentionDays = cfg.AuditRetentionDays
 	gatewayCfg.Version = vi.Version
 
 	svc, err := gateway.NewGatewayModeService(gatewayCfg, fileSvc, logger)

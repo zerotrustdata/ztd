@@ -402,6 +402,9 @@ func (pm *ProcessManager) BuildReExecArgs(opts OperatorStartOptions) ([]string, 
 	if opts.PublicSpectatorDetailSeries != 0 {
 		args = append(args, "--public-spectator-detail-release-series", strconv.Itoa(opts.PublicSpectatorDetailSeries))
 	}
+	if opts.AuditRetentionDays != 0 {
+		args = append(args, "--audit-retention-days", strconv.Itoa(opts.AuditRetentionDays))
+	}
 	if opts.PprofListenAddr != "" {
 		args = append(args, "--pprof-listen", opts.PprofListenAddr)
 	}

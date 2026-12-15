@@ -284,3 +284,37 @@ func TestAgentRunFanOut_HoldsTheScenarioBudgetAndCreditsVoteRetryWaits(t *testin
 		assert.Equal(t, 1, tools.calls)
 	})
 }
+
+func TestVoteDeliberationWait_CreditsMeasuredL2WaitMinusActuatorExecution(t *testing.T) {
+	measuredVote := &operatorv1.ConsensusVoteInference{
+		SubjectTransactionHash: "s1",
+		MemberAppId:            "axiom",
+		Receipt:                &operatorv1.EventReceipt{ExecutedAtUnixMs: 1797342000000},
+	}
+	outcomeWithExec := votedOutcome(measuredVote)
+	outcomeWithExec.Observation.GetReceipt().ResultSummary = `{"exit_code":0,"duration_seconds":2.5}`
+
+	assert.Equal(t, 97500*time.Millisecond, voteDeliberationWait([]*operatorv1.ConsensusVoteInference{measuredVote}, outcomeWithExec, 100*time.Second))
+	assert.Equal(t, 45*time.Second, voteDeliberationWait([]*operatorv1.ConsensusVoteInference{measuredVote}, votedOutcome(measuredVote), 45*time.Second))
+	assert.Equal(t, time.Duration(0), voteDeliberationWait(nil, outcomeWithExec, 45*time.Second))
+
+	// Synthetic unmeasured retry-only votes keep exact retry policy delay.
+	unmeasured := []*operatorv1.ConsensusVoteInference{retryVote("s1", "axiom", 1)}
+	assert.Equal(t, 5*time.Second, voteDeliberationWait(unmeasured, votedOutcome(unmeasured...), 90*time.Second))
+}
+
+func TestTribunalDeliberationWait_CreditsMeasuredElapsedTime(t *testing.T) {
+	measured := &tribunalv1.TribunalIntentResult{
+		MemberCalls: []*tribunalv1.TribunalMemberCall{
+			{Receipt: &operatorv1.EventReceipt{ExecutedAtUnixMs: 1797342000000}},
+		},
+	}
+	assert.Equal(t, 80*time.Second, tribunalDeliberationWait(measured, 5*time.Second, 80*time.Second))
+	assert.Equal(t, 25*time.Second, tribunalDeliberationWait(measured, 25*time.Second, 10*time.Second))
+
+	unmeasured := &tribunalv1.TribunalIntentResult{
+		ConsensusInferences: []*operatorv1.ConsensusVoteInference{retryVote("s1", "axiom", 1)},
+	}
+	assert.Equal(t, 5*time.Second, tribunalDeliberationWait(unmeasured, 5*time.Second, 80*time.Second))
+	assert.Equal(t, time.Duration(0), tribunalDeliberationWait(nil, 0, 80*time.Second))
+}

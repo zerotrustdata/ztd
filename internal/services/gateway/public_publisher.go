@@ -1427,6 +1427,24 @@ func (s *PublicPublisherService) appendPublicationLocked(ctx context.Context, ca
 		admitted = append(admitted, entry)
 	}
 
+	if len(segmentEntries) == 0 {
+		if len(index.segments) > 0 {
+			manifest := publicProofManifestProjection(index.head, admitted)
+			manifest.ArtifactCount = len(index.active)
+			return manifest, nil
+		}
+		return models.PublicProofManifest{
+			SchemaVersion:               constants.PublicProofManifestSchemaVersion,
+			ProofRootSHA256:             constants.PublicFeedZeroHashHex,
+			CampaignID:                  campaignID,
+			CampaignRevision:            campaignRevision,
+			VerifiedIndexGenerationHash: verifiedIndexGenHash,
+			VerificationOK:              true,
+			ArtifactCount:               0,
+			Artifacts:                   admitted,
+		}, nil
+	}
+
 	previousRoot := constants.PublicFeedZeroHashHex
 	if len(index.segments) > 0 {
 		previousRoot = index.head.ProofRootSHA256

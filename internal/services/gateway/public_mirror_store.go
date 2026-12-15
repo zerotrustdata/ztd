@@ -44,9 +44,7 @@ const (
 	// publicMirrorVerifyPageBatches bounds how many batch headers startup
 	// verification holds at once.
 	publicMirrorVerifyPageBatches = 1000
-	// Signed snapshot pages include payloads, so use a smaller bound.
-	publicMirrorVerifySnapshotPageBatches = 8
-	publicMirrorHashBufferBytes           = 32 * 1024
+	publicMirrorHashBufferBytes   = 32 * 1024
 	// publicMirrorQueryChunk bounds the parameters of one IN (...) lookup.
 	publicMirrorQueryChunk = 500
 )
@@ -485,7 +483,11 @@ func insertPublicMirrorRecords(ctx context.Context, tx *sql.Tx, sourceID string,
 	}
 	defer stmt.Close()
 	for _, record := range records {
-		if _, err := stmt.ExecContext(ctx, sourceID, record.Sequence, string(record.RecordType), record.RecordHash, record.RecordBytes); err != nil {
+		encoded, err := sqliteutil.CompressFramed([]byte(record.RecordBytes))
+		if err != nil {
+			return fmt.Errorf("compress record %s@%d: %w", sourceID, record.Sequence, err)
+		}
+		if _, err := stmt.ExecContext(ctx, sourceID, record.Sequence, string(record.RecordType), record.RecordHash, encoded); err != nil {
 			return fmt.Errorf("insert record %s@%d: %w", sourceID, record.Sequence, err)
 		}
 	}
@@ -549,8 +551,16 @@ func (s *PublicMirrorStore) indexRecordFilters(ctx context.Context) error {
 			ORDER BY r.source_id, r.sequence LIMIT ?`,
 			[]interface{}{sourceID, after, publicMirrorQueryChunk}, func(rows *sql.Rows) (unindexed, error) {
 				var row unindexed
-				err := rows.Scan(&row.sourceID, &row.record.Sequence, &row.record.RecordBytes)
-				return row, err
+				var raw []byte
+				if err := rows.Scan(&row.sourceID, &row.record.Sequence, &raw); err != nil {
+					return row, err
+				}
+				decoded, err := sqliteutil.DecompressFramed(raw)
+				if err != nil {
+					return row, fmt.Errorf("decompress record %s@%d: %w", row.sourceID, row.record.Sequence, err)
+				}
+				row.record.RecordBytes = string(decoded)
+				return row, nil
 			})
 		if err != nil {
 			return fmt.Errorf("public mirror store: read unindexed records: %w", err)
@@ -780,9 +790,15 @@ func (s *PublicMirrorStore) batchAnchor(ctx context.Context, sourceID string, la
 func scanPublicMirrorRecord(rows *sql.Rows) (models.PublicFeedRecord, error) {
 	var record models.PublicFeedRecord
 	var recordType string
-	if err := rows.Scan(&record.Sequence, &recordType, &record.RecordHash, &record.RecordBytes); err != nil {
+	var raw []byte
+	if err := rows.Scan(&record.Sequence, &recordType, &record.RecordHash, &raw); err != nil {
 		return models.PublicFeedRecord{}, err
 	}
+	decoded, err := sqliteutil.DecompressFramed(raw)
+	if err != nil {
+		return models.PublicFeedRecord{}, fmt.Errorf("decompress record sequence %d: %w", record.Sequence, err)
+	}
+	record.RecordBytes = string(decoded)
 	record.RecordType = models.PublicFeedRecordType(recordType)
 	return record, nil
 }
@@ -961,19 +977,24 @@ func (s *PublicMirrorStore) ProofSegments(ctx context.Context, sourceID string) 
 // proofSegmentsInRange returns the signed segments of one source whose index
 // lies in [first, lastExclusive), in chain order.
 func (s *PublicMirrorStore) proofSegmentsInRange(ctx context.Context, sourceID string, first, lastExclusive int64) ([]models.PublicProofManifestSegment, error) {
-	segments, err := sqliteutil.MaterializeRows(ctx, s.db, `SELECT segment_index, previous_root, proof_root_sha256, signing_key_id, signature, generated_at, segment_json FROM proof_manifest_segments WHERE source_id = ? AND segment_index >= ? AND segment_index < ? ORDER BY segment_index`,
+	segments, err := sqliteutil.MaterializeRows(ctx, s.db, `SELECT segment_index, previous_root, proof_root_sha256, signing_key_id, generated_at, segment_gzip FROM proof_manifest_segments WHERE source_id = ? AND segment_index >= ? AND segment_index < ? ORDER BY segment_index`,
 		[]interface{}{sourceID, first, lastExclusive}, func(rows *sql.Rows) (models.PublicProofManifestSegment, error) {
 			var seg models.PublicProofManifestSegment
 			var index int64
-			var previousRoot, root, keyID, signature, generatedAt, raw string
-			if err := rows.Scan(&index, &previousRoot, &root, &keyID, &signature, &generatedAt, &raw); err != nil {
+			var previousRoot, root, keyID, generatedAt string
+			var compressed []byte
+			if err := rows.Scan(&index, &previousRoot, &root, &keyID, &generatedAt, &compressed); err != nil {
 				return seg, err
 			}
-			if err := decodePublicMirrorJSON(raw, &seg); err != nil {
+			raw, err := sqliteutil.Decompress(compressed)
+			if err != nil {
+				return seg, publicMirrorCorrupt("decompress proof segment %s #%d: %v", sourceID, index, err)
+			}
+			if err := decodePublicMirrorJSON(string(raw), &seg); err != nil {
 				return seg, publicMirrorCorrupt("decode proof segment %s #%d: %v", sourceID, index, err)
 			}
 			if seg.SourceID != sourceID || seg.SegmentIndex != index || seg.PreviousRoot != previousRoot ||
-				seg.ProofRootSHA256 != root || seg.SigningKeyID != keyID || seg.Signature != signature || formatPublicMirrorTime(seg.GeneratedAt) != generatedAt {
+				seg.ProofRootSHA256 != root || seg.SigningKeyID != keyID || formatPublicMirrorTime(seg.GeneratedAt) != generatedAt {
 				return seg, publicMirrorCorrupt("proof segment columns differ from signed data for %s #%d", sourceID, index)
 			}
 			return seg, nil
@@ -1153,6 +1174,10 @@ func (s *PublicMirrorStore) putProofSegment(ctx context.Context, sourceID string
 	if err != nil {
 		return fmt.Errorf("%w: encode proof segment: %w", constants.ErrPublicFeedMirrorStoreWrite, err)
 	}
+	segmentGzip, err := sqliteutil.Compress(segmentJSON)
+	if err != nil {
+		return fmt.Errorf("%w: compress proof segment: %w", constants.ErrPublicFeedMirrorStoreWrite, err)
+	}
 
 	entryJSON := make([]string, len(segment.Entries))
 	for index, entry := range segment.Entries {
@@ -1173,9 +1198,9 @@ func (s *PublicMirrorStore) putProofSegment(ctx context.Context, sourceID string
 		}
 
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO proof_manifest_segments (source_id, segment_index, previous_root, proof_root_sha256, signing_key_id, signature, segment_json, generated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			sourceID, segment.SegmentIndex, segment.PreviousRoot, segment.ProofRootSHA256, segment.SigningKeyID, segment.Signature, string(segmentJSON), formatPublicMirrorTime(segment.GeneratedAt)); err != nil {
+			INSERT INTO proof_manifest_segments (source_id, segment_index, previous_root, proof_root_sha256, signing_key_id, segment_gzip, generated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			sourceID, segment.SegmentIndex, segment.PreviousRoot, segment.ProofRootSHA256, segment.SigningKeyID, segmentGzip, formatPublicMirrorTime(segment.GeneratedAt)); err != nil {
 			return fmt.Errorf("upsert proof manifest segment: %w", err)
 		}
 

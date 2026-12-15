@@ -285,14 +285,11 @@ func (e *CampaignAgentExecutor) ExecuteAssignment(ctx context.Context, req Assig
 	if err := run.seedObservations(ctx); err != nil {
 		return nil, assignmentExecutionError("evaluation: seed investigation observations", err)
 	}
-	loopCtx := ctx
-	if budget := req.ScenarioInput.Budget; budget != nil {
-		var cancel context.CancelFunc
-		run.budget, cancel = newScenarioBudget(ctx, time.Duration(budget.WallClockLimitMS)*time.Millisecond)
-		loopCtx = run.budget
-		defer cancel()
-	}
-	if err := run.endLoop(ctx, loopCtx, run.loop(loopCtx)); err != nil {
+	// Assignments carry no automatic overall wall-clock cutoff (see evals.md):
+	// tool_turn_limit, Tribunal bounds, and per-stage inference/dispatch
+	// deadlines bound each loop, and callers opt into a wall-clock cap via
+	// --assignment-timeout (which sets ctx's deadline).
+	if err := run.endLoop(ctx, ctx, run.loop(ctx)); err != nil {
 		return nil, err
 	}
 	persistCtx := assignmentPersistContext(ctx)
@@ -2052,18 +2049,19 @@ type agentToolTextResult struct {
 }
 
 // dispatch submits one governed action to target and records its policy
-// decision. It returns the L2 vote-retry wait the dispatch spent on the
-// provider's behalf; the caller credits the scenario budget, which it holds
-// for the whole fan-out. It returns denied=true with the record already
-// completed for a governance rejection or an ingress refusal.
+// decision. It returns the L2 consensus deliberation (and vote-retry) wait the
+// dispatch spent on governance's behalf; the caller credits the scenario budget,
+// which it holds for the whole fan-out. It returns denied=true with the record
+// already completed for a governance rejection or an ingress refusal.
 func (r *agentRun) dispatch(ctx context.Context, record *AgentToolCall, target Target, action constants.ActionType, resource string, payload []byte) (GovernedToolDispatch, time.Duration, bool, error) {
 	assignment := r.req.Assignment
+	started := time.Now()
 	dispatched, err := r.executor.tools.DispatchAgentTool(ctx, target, assignment.GetRunId(), assignment.GetAssignmentId(), r.trace.InvestigationID, r.req.AttemptID, action, resource, payload)
 	var votes []*operatorv1.ConsensusVoteInference
 	if dispatched.Outcome != nil {
 		votes = dispatched.Outcome.ConsensusInferences
 	}
-	wait := voteRetryWait(votes)
+	wait := voteDeliberationWait(votes, dispatched.Outcome, time.Since(started))
 	if err != nil {
 		return GovernedToolDispatch{}, wait, false, fmt.Errorf("tool %s on %s: %w", record.ToolName, target.OperatorID, err)
 	}

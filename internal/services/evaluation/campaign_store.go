@@ -143,9 +143,16 @@ func (s *Store) SaveScenarioArtifacts(ctx context.Context, campaignID string, ca
 			if err := validateFrozenScenarioArtifact(artifact.Reference, artifact.Body); err != nil {
 				return fmt.Errorf("%w: scenario %s: %w", constants.ErrEvaluationReportPersistFailed, scenarioID, err)
 			}
-			artifactPath, err := s.layout.scenarioArtifactPath(campaignID, artifact.Reference)
+			artifactPath, err := s.layout.sharedScenarioArtifactPath(artifact.Reference)
 			if err != nil {
 				return fmt.Errorf("%w: scenario %s: %w", constants.ErrEvaluationReportPersistFailed, scenarioID, err)
+			}
+			exists, err := s.files.FileExists(ctx, artifactPath)
+			if err != nil {
+				return fmt.Errorf("%w: stat frozen scenario artifact: %w", constants.ErrEvaluationReportPersistFailed, err)
+			}
+			if exists {
+				continue
 			}
 			if err := s.files.WriteFile(ctx, artifactPath, artifact.Body, constants.PermFileReadOnly); err != nil {
 				return fmt.Errorf("%w: write frozen scenario artifact: %w", constants.ErrEvaluationReportPersistFailed, err)
@@ -229,11 +236,18 @@ func validateFrozenScenarioIdentity(scenario *evalv1.EvaluationScenarioDefinitio
 }
 
 func (s *Store) loadScenarioArtifact(ctx context.Context, campaignID string, reference *compliancev1.ComplianceEvidenceReference) (ScenarioArtifactPair, error) {
-	artifactPath, err := s.layout.scenarioArtifactPath(campaignID, reference)
+	sharedPath, err := s.layout.sharedScenarioArtifactPath(reference)
 	if err != nil {
 		return ScenarioArtifactPair{}, err
 	}
-	body, err := s.files.ReadFile(ctx, artifactPath)
+	body, err := s.files.ReadFile(ctx, sharedPath)
+	if errors.Is(err, constants.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
+		legacyPath, legacyErr := s.layout.scenarioArtifactPath(campaignID, reference)
+		if legacyErr != nil {
+			return ScenarioArtifactPair{}, legacyErr
+		}
+		body, err = s.files.ReadFile(ctx, legacyPath)
+	}
 	if err != nil {
 		return ScenarioArtifactPair{}, err
 	}

@@ -762,6 +762,7 @@ const (
 	EvaluationActiveRunFilename                   = "active-run.json"
 	EvaluationDataPath                            = DataDirname + "/" + EvaluationDirname
 	EvaluationCampaignsPath                       = EvaluationDataPath + "/" + EvaluationCampaignsDirname
+	EvaluationScenarioArtifactsPath               = EvaluationDataPath + "/" + EvaluationScenarioArtifactsDirname
 	EvaluationSuitesPath                          = EvaluationDataPath + "/" + EvaluationSuitesDirname
 	EvaluationRunsPath                            = EvaluationDataPath + "/" + EvaluationRunsDirname
 	EvaluationRolloutsPath                        = EvaluationDataPath + "/" + EvaluationRolloutsDirname
