@@ -37,11 +37,10 @@ import { formationRun } from './formation-fixture';
 import { LeaderboardView } from '../src/views/LeaderboardView';
 import {
   defaultLeaderboardRelease,
-  hostedRoleLeaderboardRows,
   modelCombinedOverallLeaderboardRows,
-  modelOverallLeaderboardRows,
   modelRemoteHostedLeaderboardRows,
   modelRoleLeaderboardRows,
+  modelSelfHostedLeaderboardRows,
 } from '../src/views/derived';
 
 const DATASET_ID = 'ds-live-hosted-run';
@@ -450,31 +449,22 @@ describe('hosted models on the leaderboard', () => {
 
   it('gives a hosted run without timing evidence no row', () => {
     expect(modelRoleLeaderboardRows([publishedHosted()], 'primary')).toHaveLength(0);
-    expect(hostedRoleLeaderboardRows([publishedHosted()], 'primary')).toHaveLength(0);
   });
 
-  it('lists a timed hosted variant unranked without changing ranked scores', () => {
-    const alone = modelRoleLeaderboardRows([local()], 'primary');
-    const models = [local(), timedHosted()];
-    const ranked = modelRoleLeaderboardRows(models, 'primary');
-    expect(ranked).toEqual(alone);
-    expect(ranked.map((row) => row.model.variant_id)).toEqual(['qwen3-4b']);
-
-    const hosted = hostedRoleLeaderboardRows(models, 'primary');
-    expect(hosted).toHaveLength(1);
-    expect(hosted[0]).toMatchObject({ pass_rate: 0.8292682926829268, latency_p50_ms: 500, output_tokens: 50, throughput_p50: 40 });
-    expect(hosted[0]?.rank).toBeUndefined();
-    expect(hosted[0]?.score).toBeUndefined();
-    expect(hosted[0]?.parameter_count).toBeUndefined();
+  it('ranks a timed hosted variant beside local ones in a role, with its size left undisclosed', () => {
+    const rows = modelRoleLeaderboardRows([local(), timedHosted()], 'primary');
+    expect(rows.map((row) => [row.model.variant_id, row.rank])).toEqual([['gemini-3-6-flash', 1], ['qwen3-4b', 2]]);
+    expect(rows[0]).toMatchObject({ pass_rate: 0.8292682926829268, latency_p50_ms: 500, output_tokens: 50, throughput_p50: 40 });
+    expect(rows[0]?.parameter_count).toBeUndefined();
   });
 
   it('keeps hosted variants out of Self-hosted overall and applies the tool-calling probe gate', () => {
     const roles = (['primary', 'assistant', 'lite'] as const).map((role) => timedHosted({ role }));
-    expect(modelOverallLeaderboardRows(modelRoleLeaderboardRows(roles))).toHaveLength(0);
-    expect(hostedRoleLeaderboardRows(roles)).toHaveLength(3);
+    expect(modelSelfHostedLeaderboardRows(roles)).toHaveLength(0);
+    expect(modelRoleLeaderboardRows(roles)).toHaveLength(3);
 
     const toolless = [timedHosted({ tool_calling_exclusions: 2 }), timedHosted({ role: 'lite', tool_calling_exclusions: 0 })];
-    expect(hostedRoleLeaderboardRows(toolless).map((row) => row.model.role)).toEqual(['lite']);
+    expect(modelRoleLeaderboardRows(toolless).map((row) => row.model.role)).toEqual(['lite']);
     expect(modelCombinedOverallLeaderboardRows(toolless)).toHaveLength(0);
     expect(modelRemoteHostedLeaderboardRows(toolless)).toHaveLength(0);
   });
@@ -627,7 +617,7 @@ describe('hosted models on the leaderboard', () => {
     expect(screen.queryByRole('link', { name: 'hosted-formation' })).not.toBeInTheDocument();
   });
 
-  it('renders the hosted row unranked beside ranked rows and keeps ranks for ranked rows when sorted', async () => {
+  it('renders hosted and local rows ranked together in a role tab and re-ranks them when sorted', async () => {
     const user = userEvent.setup();
     render(
       <MemoryRouter>
@@ -636,21 +626,22 @@ describe('hosted models on the leaderboard', () => {
     );
     await user.click(screen.getByRole('button', { name: /^Primary/ }));
     expect(screen.getByRole('button', { name: /^Primary/ })).toHaveTextContent('2');
-    expect(screen.getByText(/1 hosted unranked/)).toBeInTheDocument();
+    expect(screen.queryByText(/hosted unranked/)).not.toBeInTheDocument();
 
-    const rows = () => screen.getAllByRole('row').slice(1);
-    expect(rows().map((row) => within(row).getAllByRole('link')[0]!.textContent)).toEqual(['Qwen 3 4B', 'Gemini 3.6 Flash']);
+    const ranks = () => screen.getAllByRole('row').slice(1).map((row) => [
+      within(row).getAllByRole('link')[0]!.textContent, within(row).getByText(/^\d+(st|nd|rd|th)$/).textContent,
+    ]);
+    expect(ranks()).toEqual([['Gemini 3.6 Flash', '1st'], ['Qwen 3 4B', '2nd']]);
     const hostedRow = screen.getByRole('link', { name: 'Gemini 3.6 Flash' }).closest('tr')!;
-    expect(within(hostedRow).getByLabelText('Not ranked')).toBeInTheDocument();
-    expect(hostedRow).toHaveTextContent('Not ranked');
+    expect(hostedRow).not.toHaveTextContent('Not ranked');
     expect(hostedRow).toHaveTextContent('Undisclosed');
     expect(hostedRow).toHaveTextContent('gemini (hosted)');
 
-    // Sorting by accuracy interleaves the rows; positional ranks count ranked rows only.
     await user.click(screen.getByRole('button', { name: 'Sort by Accuracy' }));
-    expect(rows().map((row) => within(row).getAllByRole('link')[0]!.textContent)).toEqual(['Gemini 3.6 Flash', 'Qwen 3 4B']);
-    const localRow = screen.getByRole('link', { name: 'Qwen 3 4B' }).closest('tr')!;
-    expect(within(localRow).getByText('1st')).toBeInTheDocument();
+    expect(ranks()).toEqual([['Gemini 3.6 Flash', '1st'], ['Qwen 3 4B', '2nd']]);
+    // Ascending order lists the weakest first and keeps each row's rank on the sorted column.
+    await user.click(screen.getByRole('button', { name: 'Sort by Accuracy' }));
+    expect(ranks()).toEqual([['Qwen 3 4B', '2nd'], ['Gemini 3.6 Flash', '1st']]);
   });
 
   it('populates Remote-hosted and role tabs for newer hosted provider classes (meta, nebius, mistral, baseten, openrouter)', async () => {
@@ -693,7 +684,9 @@ describe('hosted models on the leaderboard', () => {
     }
 
     await user.click(screen.getByRole('button', { name: 'Primary 5' }));
-    expect(screen.getByText(/5 hosted unranked/)).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'meta-model' })).toBeInTheDocument();
+    for (const provider of providers) {
+      const row = screen.getByRole('link', { name: `${provider}-model` }).closest('tr')!;
+      expect(within(row).getByText(/^\d(st|nd|rd|th)$/)).toBeInTheDocument();
+    }
   });
 });

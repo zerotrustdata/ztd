@@ -431,6 +431,33 @@ jobs:
       - name: Check third-party notices
         run: make third-party-notices-check
 
+  explorer-browser-tests:
+    name: Explorer Browser Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: evaluation-explorer/package-lock.json
+
+      - name: Install dependencies
+        working-directory: evaluation-explorer
+        run: npm ci
+
+      - name: Install Chromium
+        working-directory: evaluation-explorer
+        run: npx playwright install --with-deps chromium
+
+      - name: Run browser tests
+        working-directory: evaluation-explorer
+        run: npm run test:e2e
+
   website-tests:
     name: Website Tests
     runs-on: ubuntu-latest

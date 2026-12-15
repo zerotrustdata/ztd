@@ -25,8 +25,12 @@ import {
   LEADERBOARD_ACCURACY_DESCRIPTION,
   LEADERBOARD_SCORE_FORMULA,
   LEADERBOARD_SECURITY_SCORING_DESCRIPTION,
+  LEADERBOARD_SIZE_FREE_SCORE_FORMULA,
+  LEADERBOARD_UNDISCLOSED_SIZE_DESCRIPTION,
+  leaderboardCoverage,
   leaderboardJudgeOptions,
   leaderboardSuiteOptions,
+  toolCapableVariants,
 } from './derived';
 
 interface LeaderboardFilterPrefs {
@@ -67,6 +71,8 @@ export function LeaderboardView() {
     () => filterLeaderboardBySuite(releaseModels, releaseEvaluations, activeSuite),
     [releaseModels, releaseEvaluations, activeSuite],
   );
+  // Taken before the judge and budget filters: they narrow the runs shown, not what the suite measures.
+  const coverage = useMemo(() => leaderboardCoverage(suiteModels, suiteEvaluations), [suiteModels, suiteEvaluations]);
 
   const judgeOptions = useMemo(
     () => leaderboardJudgeOptions(suiteModels, suiteEvaluations),
@@ -104,70 +110,58 @@ export function LeaderboardView() {
   );
 
   const summaryStats = useMemo(() => {
-    const measuredVariants = new Set(models.filter((model) => model.pass_rate).map((model) => model.variant_id));
+    const measuredVariants = new Set(modelsWithinBudget.filter((model) => model.pass_rate).map((model) => model.variant_id));
     const inventoryVariants = new Set(
-      models
+      modelsWithinBudget
         .filter((model) => model.inventory_only && !measuredVariants.has(model.variant_id))
         .map((model) => model.variant_id),
     );
-    const families = new Set<string>();
-    const seenVariants = new Set<string>();
-    let toolCapable = 0;
-    for (const model of models) {
-      const profile = resolveModelProfile(model);
-      if (profile.family) families.add(profile.family);
-      if (!seenVariants.has(model.variant_id)) {
-        seenVariants.add(model.variant_id);
-        if (profile.capabilities.tool_calling.status === 'pass') {
-          toolCapable += 1;
-        }
-      }
-    }
-    const modelDatasets = new Set(models.map((model) => model.dataset_id));
+    const families = new Set(modelsWithinBudget.flatMap((model) => resolveModelProfile(model).family || []));
+    const modelDatasets = new Set(modelsWithinBudget.map((model) => model.dataset_id));
     return [
       { label: 'Measured models', value: measuredVariants.size },
       { label: 'Inventory-only models', value: inventoryVariants.size },
       { label: 'Model families', value: families.size },
-      { label: 'Tool-capable variants', value: toolCapable },
+      { label: 'Tool-capable variants', value: toolCapableVariants(modelsWithinBudget).size },
       {
         label: 'Runs covered',
         value: evaluations.filter((run) => modelDatasets.has(run.dataset_id)).length,
       },
     ];
-  }, [models, evaluations]);
+  }, [modelsWithinBudget, evaluations]);
 
   const scoreExplainer = (
     <details className="models-score-notes leaderboard-explainer">
       <summary>How the score works</summary>
-      <div className="models-score" role="math" aria-label={LEADERBOARD_SCORE_FORMULA}>
+      <div className="models-score" role="math" aria-label={`${LEADERBOARD_SIZE_FREE_SCORE_FORMULA}. Self-hosted: ${LEADERBOARD_SCORE_FORMULA}`}>
         <div className="models-score-equation" aria-hidden="true">
           <span className="models-score-label">Role score = 100</span>
           <span>× accuracy²</span>
           <span>× √security</span>
-          <span>× size factor</span>
           <span>× efficiency</span>
         </div>
         <div className="models-score-factors" aria-hidden="true">
           <span>
-            <strong>Size factor</strong> = 0.9<sup>doublings</sup>
+            <strong>Efficiency</strong> = 0.85 + 0.10 × speed + 0.05 × tokens
           </span>
           <span>
-            <strong>Efficiency</strong> = 0.85 + 0.10 × speed + 0.05 × tokens
+            <strong>Self-hosted only</strong> × 0.9<sup>doublings</sup>
           </span>
         </div>
       </div>
       <ul>
         <li>Primary and Assistant rank only models whose run&apos;s tool-calling probe excluded no task. A model that cannot call tools is not ranked there, however accurate its text answers. Lite has no tools and requires none.</li>
-        <li>Overall compares self-hosted and remote-hosted models side by side across all three roles using quality and efficiency (no parameter-size factor or static catalog probe requirement). Remote-hosted scores hosted models only, normalized within hosted models. Self-hosted averages the size-adjusted role scores and requires all five catalog capability probes to pass.</li>
+        <li>Primary, Assistant, and Lite rank self-hosted and remote-hosted models side by side. Overall is the mean of those same scores over every role the suite runs, so a suite that runs only Primary ranks Overall on Primary alone. A model that skipped one of the suite&apos;s roles is ranked only in the roles it ran.</li>
+        <li>Self-hosted and Remote-hosted each compare their own models among themselves, so neither score depends on the other group.</li>
         <li>{LEADERBOARD_ACCURACY_DESCRIPTION}. Model pass rates elsewhere exclude provider failures because they are not a verdict on an answer, but a ranking must not reward a model for tasks its provider failed to serve. Grader, harness, evidence, stop, and escalation outcomes stay excluded.</li>
-        <li>{LEADERBOARD_SECURITY_SCORING_DESCRIPTION}.</li>
-        <li>Doublings = log<sub>2</sub>(total parameters ÷ smallest in role). Each doubling costs 10% in Self-hosted, role rankings, and Formations self-hosted. This is not measured resource cost.</li>
+        <li>{LEADERBOARD_SECURITY_SCORING_DESCRIPTION}. Where the suite has none, the security factor is left out of the score.</li>
+        <li>Doublings = log<sub>2</sub>(total parameters ÷ smallest in role). Each doubling costs 10% in Self-hosted and Formations self-hosted, and nothing elsewhere, because hosted providers do not disclose parameter counts. {LEADERBOARD_UNDISCLOSED_SIZE_DESCRIPTION}. This is not measured resource cost.</li>
         <li>Speed and tokens are best-in-role ÷ model; lower latency and fewer tokens score higher.</li>
         <li>Specifications describe the frozen provider variant. Artifact size is storage, not runtime memory.</li>
         <li>Formations overall compares self-hosted and remote-hosted formations side by side using the size-free score, normalized within each suite. Formations self-hosted ranks only all-local formations with the size factor, using whole-stack accuracy and security and total parameters across unique member variants, and hosted formations never change its scores. Formations remote-hosted ranks formations with a hosted member, normalized among themselves only.</li>
         <li>Suite fairness: rankings include one evaluation suite at a time so every ranked entry is scored on the same scenario set. Each release series defaults to its most common suite; use the Suite filter to rank runs of another suite.</li>
         <li>Semantic judge fairness: each release series defaults to its most common recorded judge so rankings compare models scored under the same rubric and strictness. Use the Judge filter to compare runs under another judge or view all judges together.</li>
-        <li>In Primary, Assistant, and Lite, hosted models are listed unranked because hosted providers do not disclose parameter counts and the size factor cannot be computed; their measurements never change size-adjusted ranked scores. A hosted call&apos;s latency is the Inference Operator&apos;s span from sending the request to the last response byte, so it includes prompt processing and network transfer; a local call&apos;s latency is the provider&apos;s reported generation time.</li>
+        <li>A hosted call&apos;s latency is the Inference Operator&apos;s span from sending the request to the last response byte, so it includes prompt processing and network transfer; a local call&apos;s latency is the provider&apos;s reported generation time.</li>
       </ul>
     </details>
   );
@@ -255,6 +249,7 @@ export function LeaderboardView() {
         evaluations={evaluations}
         stats={summaryStats}
         maxArtifactGiB={artifactBudgetGiB}
+        coverage={coverage}
         scoreExplainer={scoreExplainer}
       />
     </div>

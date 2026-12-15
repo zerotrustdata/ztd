@@ -2,10 +2,7 @@
 // Licensed under the Business Source License 1.1 — see LICENSE for details.
 
 import { readFileSync } from 'node:fs';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-
-vi.mock('../src/content/framework-catalog', async (importOriginal) =>
-  (await import('./uncatalogued-probes')).withPassingProbesForUncatalogued(await importOriginal()));
+import { beforeEach, describe, expect, it } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { allFixtureSnapshotRecords, fixtureLiveEvents } from '../src/fixtures/fixtures';
@@ -109,7 +106,7 @@ describe('LeaderboardView', () => {
     );
     const panel = within(screen.getByRole('region', { name: 'Leaderboard' }));
     expect(panel.getByRole('button', { name: 'Overall 0' })).toBeInTheDocument();
-    expect(panel.getByText('No models have qualified results in all three roles yet.')).toBeInTheDocument();
+    expect(panel.getByText('No models have qualified results in Primary, Assistant, and Lite yet.')).toBeInTheDocument();
     fireEvent.click(panel.getByRole('button', { name: /^Assistant/ }));
     expect(panel.getByRole('link', { name: 'Qualified model' })).toBeInTheDocument();
     expect(panel.queryByRole('link', { name: 'Unverified model' })).not.toBeInTheDocument();

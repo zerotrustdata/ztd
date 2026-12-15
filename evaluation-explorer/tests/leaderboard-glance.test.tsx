@@ -1,10 +1,7 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
 // Licensed under the Business Source License 1.1 — see LICENSE for details.
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-
-vi.mock('../src/content/framework-catalog', async (importOriginal) =>
-  (await import('./uncatalogued-probes')).withPassingProbesForUncatalogued(await importOriginal()));
+import { beforeEach, describe, expect, it } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import type { ModelSummary } from '../src/contract/types';
@@ -111,7 +108,7 @@ describe('LeaderboardGlance', () => {
     expect(screen.queryByRole('article', { name: 'Score by model size' })).not.toBeInTheDocument();
   });
 
-  it('names the size frontier, smallest first, and counts hosted models it cannot place', () => {
+  it('names the size frontier, smallest first, and counts models it cannot place', () => {
     renderGlance([
       row(1, 50, { parameterCount: 8e9 }),
       row(2, 40, { parameterCount: 2e9 }),
@@ -122,7 +119,7 @@ describe('LeaderboardGlance', () => {
     expect(frontier.getByRole('img').getAttribute('aria-label')).toBe(
       'Score against total parameters for 3 models. Size frontier, smallest first: Model 2 (2B, 40.0); Model 1 (8B, 50.0).',
     );
-    expect(frontier.getByText('1 hosted model with undisclosed size not plotted.')).toBeInTheDocument();
+    expect(frontier.getByText('1 model with undisclosed size not plotted.')).toBeInTheDocument();
   });
 });
 

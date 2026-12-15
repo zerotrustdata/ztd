@@ -1,10 +1,7 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
 // Licensed under the Business Source License 1.1 — see LICENSE for details.
 
-import { describe, expect, it, vi } from 'vitest';
-
-vi.mock('../src/content/framework-catalog', async (importOriginal) =>
-  (await import('./uncatalogued-probes')).withPassingProbesForUncatalogued(await importOriginal()));
+import { describe, expect, it } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import type { EvaluationSummary } from '../src/contract/types';
@@ -105,14 +102,32 @@ describe('published formations', () => {
       withSummary({}, { verifier_state: 'not_run' }),
       withSummary({}, { lifecycle_state: 'running' }),
       withSummary({ assignment_total: 5 }),
-      withSummary({ parameter_count: undefined }),
       withSummary({ output_tokens: { unavailable_reason: 'source_unavailable' } }),
     ];
-    expect(formationLeaderboardRows(runs, noHostedMembers)).toHaveLength(1);
+    const [only, ...rest] = formationLeaderboardRows(runs, noHostedMembers);
+    expect(rest).toHaveLength(0);
+    expect(only!.sources).toHaveLength(1);
     expect(formationLeaderboardRows([formationRun], noHostedMembers, 6)).toHaveLength(1);
     expect(formationLeaderboardRows([formationRun], noHostedMembers, 5.99)).toHaveLength(0);
     expect(formationLeaderboardRows([withSummary({ artifact_size_bytes: undefined })], noHostedMembers, 6)).toHaveLength(0);
-    expect(formationLeaderboardRows([withSummary({ security_pass_rate: undefined })], noHostedMembers)[0]!.score).toBe(0);
+  });
+
+  it('ranks an all-local formation whose size is undisclosed, charged as the largest known one', () => {
+    const unsized = withSummary({ stack_id: 'unsized', stack_digest: 'b'.repeat(64), parameter_count: undefined });
+    const larger = withSummary({ stack_id: 'larger', stack_digest: 'c'.repeat(64),
+      parameter_count: 2 * formationRun.formations![0]!.parameter_count! });
+    const rows = formationLeaderboardRows([unsized, larger, formationRun], noHostedMembers);
+    expect(rows.map((row) => row.summary.stack_id)).toEqual(['current-project-formation', 'larger', 'unsized']);
+    expect(rows[1]!.score).toBeCloseTo(56.25 * 0.9, 6);
+    expect(rows[2]!.score).toBe(rows[1]!.score);
+  });
+
+  it('charges missing security only when the suite has security tasks', () => {
+    const unrated = withSummary({ stack_id: 'unrated', stack_digest: 'b'.repeat(64), security_pass_rate: undefined });
+    expect(formationLeaderboardRows([unrated], noHostedMembers)[0]!.score).toBeCloseTo(56.25, 6);
+    const beside = formationLeaderboardRows([unrated, formationRun], noHostedMembers);
+    expect(beside.map((row) => row.summary.stack_id)).toEqual(['current-project-formation', 'unrated']);
+    expect(beside[1]!.score).toBe(0);
   });
 
   it('validates the typed formation boundary and rejects corrupt counts, identity, and nested fields', () => {

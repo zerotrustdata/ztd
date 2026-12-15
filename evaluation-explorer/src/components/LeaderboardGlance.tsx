@@ -24,8 +24,8 @@ export interface GlanceRow {
   security?: number;
   latencyMs: number;
   parameterCount?: number;
-  /** Per-role scores whose mean is `score`; present for overall categories only. */
-  roleScores?: Record<ModelRole, number>;
+  /** Scores of the roles the suite covers, whose mean is `score`; present for overall categories only. */
+  roleScores?: Partial<Record<ModelRole, number>>;
   runs: number;
   judged: number;
 }
@@ -33,6 +33,14 @@ export interface GlanceRow {
 const LADDER_TOP = 10;
 const ROLE_LETTER: Record<ModelRole, string> = { primary: 'P', assistant: 'A', lite: 'L' };
 const AXIS_TICKS = [0, 25, 50, 75, 100];
+
+/** A row's role scores in wire order, for the roles it has. */
+function roleScoreEntries(scores: Partial<Record<ModelRole, number>>): Array<{ role: ModelRole; score: number }> {
+  return MODEL_ROLE_WIRE_ORDER.flatMap((role) => {
+    const score = scores[role];
+    return score === undefined ? [] : [{ role, score }];
+  });
+}
 
 function useElementWidth<T extends HTMLElement>(fallback: number) {
   const ref = useRef<T>(null);
@@ -120,8 +128,8 @@ function Spotlight({ rows, subject }: { rows: GlanceRow[]; subject: string }) {
 }
 
 /** Role score letters, nudged apart so they never overlap; each tick stays at its true score. */
-function RoleTicks({ scores, minGapPct }: { scores: Record<ModelRole, number>; minGapPct: number }) {
-  const ticks = MODEL_ROLE_WIRE_ORDER.map((role) => ({ role, at: Math.max(0, Math.min(100, scores[role])) }))
+function RoleTicks({ scores, minGapPct }: { scores: Partial<Record<ModelRole, number>>; minGapPct: number }) {
+  const ticks = roleScoreEntries(scores).map(({ role, score }) => ({ role, at: Math.max(0, Math.min(100, score)) }))
     .sort((a, b) => a.at - b.at);
   const labels = ticks.map((tick) => tick.at);
   for (let index = 1; index < labels.length; index += 1) labels[index] = Math.max(labels[index]!, labels[index - 1]! + minGapPct);
@@ -165,17 +173,17 @@ function ScoreLadder({
   }, []);
   const shown = expanded ? rows : rows.slice(0, LADDER_TOP);
   const rest = expanded ? [] : rows.slice(LADDER_TOP);
-  const hasRoles = rows.some((row) => row.roleScores);
+  const scoredRoles = MODEL_ROLE_WIRE_ORDER.filter((role) => rows.some((row) => row.roleScores?.[role] !== undefined));
   const minGapPct = (11 / Math.max(trackWidth, 1)) * 100;
 
   return (
     <article className="glance-card glance-ladder" aria-label="Score ladder">
       <div className="glance-card-head">
         <p className="glance-kicker">Score ladder · {expanded ? `all ${formatNumber(rows.length)}` : `top ${Math.min(LADDER_TOP, rows.length)}`}</p>
-        {hasRoles ? (
+        {scoredRoles.length > 0 ? (
           <p className="glance-legend">
             <span className="glance-legend-bar" aria-hidden="true" /> Overall score, the average of its role scores
-            <span className="glance-legend-roles" aria-hidden="true">P A L</span> Primary · Assistant · Lite
+            <span className="glance-legend-roles" aria-hidden="true">{scoredRoles.map((role) => ROLE_LETTER[role]).join(' ')}</span> {scoredRoles.map(roleLabel).join(' · ')}
           </p>
         ) : null}
       </div>
@@ -212,7 +220,7 @@ function ScoreLadder({
             </div>
             {row.roleScores ? (
               <span className="sr-only">
-                {MODEL_ROLE_WIRE_ORDER.map((role) => `${roleLabel(role)} ${formatNumber(row.roleScores![role], 1)}`).join(', ')}
+                {roleScoreEntries(row.roleScores).map(({ role, score }) => `${roleLabel(role)} ${formatNumber(score, 1)}`).join(', ')}
               </span>
             ) : null}
             <span className="glance-score">{formatNumber(row.score, 1)}</span>
@@ -433,7 +441,7 @@ function SizeFrontier({
         ) : null}
       </div>
       {unsized > 0 ? (
-        <p className="glance-footnote">{formatNumber(unsized)} hosted {unsized === 1 ? 'model' : 'models'} with undisclosed size not plotted.</p>
+        <p className="glance-footnote">{formatNumber(unsized)} {unsized === 1 ? 'model' : 'models'} with undisclosed size not plotted.</p>
       ) : null}
     </article>
   );
