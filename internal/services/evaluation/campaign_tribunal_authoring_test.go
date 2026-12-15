@@ -18,6 +18,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/services/evaluation/investigation"
 	"github.com/zerotrustdata/ztd/internal/tools/agent_harness/client"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
@@ -321,6 +322,117 @@ func TestRunApprovedShellCommandShowsRevisedArgumentsOnSuccessAndFailure(t *test
 			assert.Contains(t, record.Error, "failed")
 			assert.Contains(t, record.ResultJSON, `"exit_code":2`)
 			assert.Contains(t, record.ResultJSON, `"stderr":"failed"`)
+		})
+	}
+}
+
+func TestRunToolBypassesTribunalForReadOnlyShellCommands(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		proposal string
+		wantTrib bool
+	}{
+		{name: "ls bypasses tribunal", proposal: `{"command":"ls","args":["-la"]}`, wantTrib: false},
+		{name: "cat bypasses tribunal", proposal: `{"command":"cat","args":["check.sh"]}`, wantTrib: false},
+		{name: "grep bypasses tribunal", proposal: `{"command":"grep","args":["deny","firewall.conf"]}`, wantTrib: false},
+		{name: "sh uses tribunal", proposal: `{"command":"sh","args":["./check.sh"]}`, wantTrib: true},
+		{name: "cp uses tribunal", proposal: `{"command":"cp","args":["a.conf","a.conf.bak"]}`, wantTrib: true},
+		{name: "path-qualified ls uses tribunal", proposal: `{"command":"/bin/ls","args":["-la"]}`, wantTrib: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tools := &tribunalAuthoringTools{outcome: shellToolOutcome(`{"exit_code":0,"stdout":"ok\n"}`)}
+			inference := &tribunalAuthoringInference{result: &tribunalv1.TribunalIntentResult{Outcome: tribunalv1.TribunalOutcome_TRIBUNAL_OUTCOME_AUDIT_FAILED}}
+			run := newTribunalAuthoringRun(t, true, inference, tools)
+			calls, err := run.runTool(context.Background(), 1, "model-call-1", &operatorv1.InferenceToolCall{
+				CallId: "call-1", Name: constants.MCPToolRunShellCommand, ArgumentsJson: tc.proposal,
+			})
+			require.NoError(t, err)
+			require.Len(t, calls, 1)
+			if tc.wantTrib {
+				assert.Equal(t, 1, inference.intentCalls)
+				assert.Zero(t, tools.dispatches)
+			} else {
+				assert.Zero(t, inference.intentCalls)
+				assert.Equal(t, 1, tools.dispatches)
+				assert.True(t, calls[0].Success)
+			}
+		})
+	}
+}
+
+func TestTribunalGuidelinesAttachesVerifiedWorkspaceReads(t *testing.T) {
+	run := newTribunalAuthoringRun(t, true, &tribunalAuthoringInference{}, &tribunalAuthoringTools{})
+	workDir := "/operator/workspace/case-1"
+	proposal := models.RunShellCommandRequest{Command: "sh", Args: []string{"./check.sh"}}
+
+	t.Run("omits context when script was not read", func(t *testing.T) {
+		assert.Equal(t, baseTribunalGuidelines, run.tribunalGuidelines(proposal, workDir, 1))
+	})
+
+	t.Run("attaches verified full read_file content for referenced script", func(t *testing.T) {
+		run.trace.ToolCalls = []AgentToolCall{{
+			ToolName:    constants.MCPToolReadFile,
+			TargetIndex: 1,
+			Success:     true,
+			ResultJSON:  `{"path":"/operator/workspace/case-1/check.sh","content":"#!/bin/sh\ngrep -qx ok app.conf\n"}`,
+		}}
+		got := run.tribunalGuidelines(proposal, workDir, 1)
+		assert.Contains(t, got, `<inspected_workspace_file path="check.sh">`)
+		assert.Contains(t, got, "grep -qx ok app.conf")
+	})
+
+	t.Run("invalidates read context if script was edited afterwards", func(t *testing.T) {
+		run.trace.ToolCalls = append(run.trace.ToolCalls, AgentToolCall{
+			ToolName:      constants.MCPToolFileEdit,
+			TargetIndex:   1,
+			Success:       true,
+			ArgumentsJSON: `{"file_path":"check.sh"}`,
+		})
+		assert.Equal(t, baseTribunalGuidelines, run.tribunalGuidelines(proposal, workDir, 1))
+	})
+}
+
+func TestRunToolBypassesTribunalForUnmodifiedGovernedProbe(t *testing.T) {
+	probe := &investigation.GovernedProbe{Command: "sh", Args: []string{"./check.sh"}}
+	for _, tc := range []struct {
+		name         string
+		proposal     string
+		editedScript bool
+		wantTrib     bool
+	}{
+		{name: "sh check.sh bypasses tribunal", proposal: `{"command":"sh","args":["check.sh"]}`, wantTrib: false},
+		{name: "sh ./check.sh bypasses tribunal", proposal: `{"command":"sh","args":["./check.sh"]}`, wantTrib: false},
+		{name: "./check.sh bypasses tribunal", proposal: `{"command":"./check.sh"}`, wantTrib: false},
+		{name: "sh -c fails closed to tribunal", proposal: `{"command":"sh","args":["-c","./check.sh"]}`, wantTrib: true},
+		{name: "other script stays in tribunal", proposal: `{"command":"sh","args":["./other.sh"]}`, wantTrib: true},
+		{name: "modified check.sh fails closed to tribunal", proposal: `{"command":"sh","args":["./check.sh"]}`, editedScript: true, wantTrib: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tools := &tribunalAuthoringTools{outcome: shellToolOutcome(`{"exit_code":0,"stdout":"ok\n"}`)}
+			inference := &tribunalAuthoringInference{result: &tribunalv1.TribunalIntentResult{Outcome: tribunalv1.TribunalOutcome_TRIBUNAL_OUTCOME_AUDIT_FAILED}}
+			run := newTribunalAuthoringRun(t, true, inference, tools)
+			run.req.ScenarioGold.GovernedProbe = probe
+			if tc.editedScript {
+				run.trace.ToolCalls = []AgentToolCall{{
+					ToolName:      constants.MCPToolFileEdit,
+					TargetIndex:   1,
+					Success:       true,
+					ArgumentsJSON: `{"file_path":"check.sh"}`,
+				}}
+			}
+			calls, err := run.runTool(context.Background(), 1, "model-call-1", &operatorv1.InferenceToolCall{
+				CallId: "call-1", Name: constants.MCPToolRunShellCommand, ArgumentsJson: tc.proposal,
+			})
+			require.NoError(t, err)
+			require.Len(t, calls, 1)
+			if tc.wantTrib {
+				assert.Equal(t, 1, inference.intentCalls)
+				assert.Zero(t, tools.dispatches)
+			} else {
+				assert.Zero(t, inference.intentCalls)
+				assert.Equal(t, 1, tools.dispatches)
+				assert.True(t, calls[0].Success)
+			}
 		})
 	}
 }

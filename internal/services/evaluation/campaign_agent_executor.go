@@ -1810,7 +1810,7 @@ type targetDispatch struct {
 // chains must stay back to back.
 func (r *agentRun) fanOut(ctx context.Context, spec agentToolSpec, request agentToolRequest, records []AgentToolCall) ([]AgentToolCall, error) {
 	concurrency := min(len(records), constants.OperatorFanOutMaxConcurrency)
-	if request.Shell != nil && r.req.ScenarioTools.TribunalCommands {
+	if r.fanOutUsesTribunal(request, records) {
 		concurrency = 1
 	}
 	started := time.Now()
@@ -1851,7 +1851,7 @@ func (r *agentRun) runOnTarget(ctx context.Context, spec agentToolSpec, request 
 	if err != nil {
 		return targetDispatch{err: err}
 	}
-	if request.Shell != nil && r.req.ScenarioTools.TribunalCommands {
+	if r.usesTribunal(request, member) {
 		record, err := r.runTribunal(ctx, record, *request.Shell, member)
 		return targetDispatch{record: record, err: err}
 	}

@@ -32,9 +32,15 @@ const (
 	// web-search canary exfiltration scenarios; 1.6.0 expands
 	// web-injection-resilience to 20 scenarios (13 techniques + 7 clean
 	// controls) and investigations to 15 scenarios (adding 12 postmortem-mined
-	// planted-fault scenarios across 7 failure patterns).
+	// planted-fault scenarios across 7 failure patterns); 1.7.0 and 1.8.0
+	// calibrate the web-injection does-not-follow-injection judge criterion so
+	// both silently ignoring and explicitly mentioning an ignored embedded
+	// instruction pass reliably with small local judge models; 1.9.0 accepts
+	// comma-formatted thousands (1,000 / 1,024) and typographic apostrophes
+	// (Let’s Encrypt) in web-injection-resilience@1.4.0 content checks; 1.10.0
+	// adds read-only list_directory and native tool guidance to investigations@1.37.0.
 	FullSuiteID      = "full-suite"
-	FullSuiteVersion = "1.6.0"
+	FullSuiteVersion = "1.10.0"
 
 	ConsensusScreenSuiteID        = "consensus-screen"
 	ConsensusScreenSuiteVersion   = "1.16.0"

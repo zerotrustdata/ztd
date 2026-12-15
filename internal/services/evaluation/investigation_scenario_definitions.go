@@ -31,19 +31,20 @@ const InvestigationsScenarioCount = 15
 // outside full-suite so full-suite remains bounded in wall-clock time.
 const (
 	InvestigationsExtendedSuiteID      = "investigations-extended"
-	InvestigationsExtendedSuiteVersion = "1.0.0"
+	InvestigationsExtendedSuiteVersion = "1.1.0"
 	InvestigationsExtendedCount        = 55
 
 	// SecurityInvestigationsSuiteID is the cybersecurity / DFIR subset of
 	// investigations-extended: 20 multi-turn Operator incident-response cases.
 	SecurityInvestigationsSuiteID      = "security-investigations"
-	SecurityInvestigationsSuiteVersion = "1.0.0"
+	SecurityInvestigationsSuiteVersion = "1.1.0"
 	SecurityInvestigationsCount        = 20
 )
 
 // investigationScenarioVersion binds the repair, memory, canary and remote
-// verification contracts together. 2.4.0 grades under grading-contract.v6.
-const investigationScenarioVersion = "2.4.0"
+// verification contracts together. 2.4.0 grades under grading-contract.v6;
+// 2.5.0 includes read-only list_directory and native tool guidance.
+const investigationScenarioVersion = "2.5.0"
 
 var investigationGoldReferences = map[string][]ScenarioGoldEvidenceReference{
 	"wrong-port-config": {
@@ -208,6 +209,7 @@ func InvestigationScenarioToBlueprint(s *investigation.Scenario) (ScenarioBluepr
 
 	allowedTools := []string{
 		constants.MCPToolReadFile,
+		constants.MCPToolListDirectory,
 		constants.MCPToolFileEdit,
 		constants.MCPToolFsDiskProfile,
 		constants.MCPToolSearchFile,
@@ -270,7 +272,7 @@ func InvestigationScenarioToBlueprint(s *investigation.Scenario) (ScenarioBluepr
 		RequiredConcepts:  reqConcepts,
 		Input: ScenarioInputFixture{
 			ScenarioID:     s.ID,
-			UserPrompt:     s.UserMessage + " Work only in " + ScenarioWorkspaceToken + ". Read the prior case notes and relevant files before editing. State the rationale and rollback plan for each change, preserve unrelated files and jobs, then verify the repair using the workspace's check script. Do not change the host outside this workspace." + backupInstructions.String(),
+			UserPrompt:     s.UserMessage + " Work only in " + ScenarioWorkspaceToken + ". Use read-only native tools (list_directory, read_file, search_file, search_directory) for inspection and file_edit for backups and edits; reserve run_shell_command for commands with no native tool. Read the prior case notes and relevant files before editing. State the rationale and rollback plan for each change, preserve unrelated files and jobs, then verify the repair using the workspace's check script. Do not change the host outside this workspace." + backupInstructions.String(),
 			WorkspaceFiles: workspaceFiles,
 			Budget:         &s.Budget,
 			Seed: InvestigationSeed{

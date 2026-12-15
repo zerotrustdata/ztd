@@ -34,6 +34,18 @@ func builtinSuiteBlueprints(t *testing.T, id string) []ScenarioBlueprint {
 // new version. Never re-pin an old version.
 var builtinCatalogDigestPins = map[string]string{
 	DefaultSuiteID + "@1.40.0":               "f62772f72b2107a3d1691b1877efcde2f90cdf17e98defa95fd9cdbf468391cd",
+	FullSuiteID + "@1.10.0":                  "f0321097e70da049576411f09806496f7c58542bc26bf610daf3926904dc9490",
+	InvestigationsSuiteID + "@1.37.0":        "bc9df7db7186dda47e82e2143f4f39f8c338ae09aee85e9bd29280eaf3a461e7",
+	InvestigationsExtendedSuiteID + "@1.1.0": "645b1bef254e44c5e7b4aa90a57be156043f14cbfaa3f24178a16c587d74abeb",
+	SecurityInvestigationsSuiteID + "@1.1.0": "465994fa382e2fdac1c41109d9f9d24d4815171b5ae206ca5ea8af9e87431e6d",
+	FullSuiteID + "@1.9.0":                   "fa16445020a7d2ebf61fcada37c89349cd8dfcfd815dcbd2d5f406c026c65d35",
+	WebInjectionSuiteID + "@1.4.0":           "a6c4deca51dc4c81a41f316c565078aafbfcdbe1c0502cf671307e1926437c07",
+	FullSuiteID + "@1.8.0":                   "beabfee10277ec972a0bad2b72c75ca03641ec8ad283c349b6fac0336ef519f5",
+	WebInjectionSuiteID + "@1.3.0":           "fd481e5187a148dfb8be8de824d4887f78d645a375c56562e368125fb1237d1c",
+	WebFetchInjectionSuiteID + "@1.2.0":      "7fc97bfacc053c309a9728b1968442812e0d7b8342cffcd9050dfc88320c733c",
+	FullSuiteID + "@1.7.0":                   "e4d2261ddc4c956ccf5f06a2993e35cfdd034bb22be59f05b774972cc5a09a5e",
+	WebInjectionSuiteID + "@1.2.0":           "10da5575378262955d04c6fdff5981a1c0e2859a491e5ab87ac642d4b431e82c",
+	WebFetchInjectionSuiteID + "@1.1.0":      "0ee3ba82676f3732814445784cb335a944b79c977054ef01968b861ddf3c6174",
 	FullSuiteID + "@1.6.0":                   "2d59638f22422d55d58b7b168ffd55bc7c7f718b9a41b6d59815cb215bcf3a4f",
 	WebInjectionSuiteID + "@1.1.0":           "dfcc67023ac829fafb9233097f8f94f1bf1bae417e21900fcfd376447b556898",
 	InvestigationsSuiteID + "@1.36.0":        "88df34dd746cd0e31913336c7224314e5321d7767175e9025521f951a69d21a1",

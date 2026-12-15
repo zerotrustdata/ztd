@@ -161,17 +161,24 @@ type openaiStreamState struct {
 	toolIDs         map[string]struct{}
 	providerClass   string
 	parallel        bool
+	invalidReason   string
+}
+
+func (s *openaiStreamState) reject(reason string) error {
+	if s.invalidReason == "" {
+		s.invalidReason = reason
+	}
+	return constants.ErrInferenceProviderResponseInvalid
 }
 
 func (s *openaiStreamState) consume(event openaiStreamEvent) ([]*operatorv1.InferenceResponsePart, error) {
-	invalid := constants.ErrInferenceProviderResponseInvalid
 	if s.terminal {
-		return nil, invalid
+		return nil, s.reject("event_after_terminal")
 	}
 	if event.Type == "error" {
 		if event.SequenceNumber != nil {
 			if s.hasSeq && *event.SequenceNumber <= s.lastSeq {
-				return nil, invalid
+				return nil, s.reject("sequence_not_monotonic")
 			}
 			s.hasSeq = true
 			s.lastSeq = *event.SequenceNumber
@@ -182,10 +189,10 @@ func (s *openaiStreamState) consume(event openaiStreamEvent) ([]*operatorv1.Infe
 		return nil, constants.ErrInferenceProviderStreamError
 	}
 	if event.SequenceNumber == nil {
-		return nil, invalid
+		return nil, s.reject("missing_sequence_number")
 	}
 	if s.hasSeq && *event.SequenceNumber <= s.lastSeq {
-		return nil, invalid
+		return nil, s.reject("sequence_not_monotonic")
 	}
 	s.hasSeq = true
 	s.lastSeq = *event.SequenceNumber
@@ -193,7 +200,7 @@ func (s *openaiStreamState) consume(event openaiStreamEvent) ([]*operatorv1.Infe
 	if event.Type == "response.created" {
 		r := event.Response
 		if s.started || r == nil || r.ID == "" || validateHostedModelID(r.Model) != nil {
-			return nil, invalid
+			return nil, s.reject("invalid_response_created")
 		}
 		s.started = true
 		s.result.responseID = r.ID
@@ -201,17 +208,20 @@ func (s *openaiStreamState) consume(event openaiStreamEvent) ([]*operatorv1.Infe
 		return nil, nil
 	}
 	if !s.started {
-		return nil, invalid
+		return nil, s.reject("event_before_created")
 	}
 
 	switch event.Type {
-	case "response.in_progress":
+	case "response.in_progress", "response.queued":
 		if r := event.Response; r != nil {
 			if (r.ID != "" && r.ID != s.result.responseID) || (r.Model != "" && r.Model != s.result.servedModel) {
-				return nil, invalid
+				return nil, s.reject("in_progress_identity_mismatch")
 			}
 		}
 		return nil, nil
+
+	case "keepalive", "response.keepalive", "ping":
+		return nil, s.validateKeepalive(event)
 
 	case "response.output_item.added":
 		return nil, s.addItem(event)
@@ -219,7 +229,7 @@ func (s *openaiStreamState) consume(event openaiStreamEvent) ([]*operatorv1.Infe
 	case "response.content_part.added", "response.content_part.done":
 		item, err := s.openItem(event.OutputIndex, "message")
 		if err != nil || event.Part == nil || event.Part.Type != "output_text" {
-			return nil, invalid
+			return nil, s.reject("invalid_content_part")
 		}
 		_ = item
 		return nil, nil
@@ -227,10 +237,10 @@ func (s *openaiStreamState) consume(event openaiStreamEvent) ([]*operatorv1.Infe
 	case "response.output_text.delta":
 		item, err := s.openItem(event.OutputIndex, "message")
 		if err != nil || event.Delta == nil {
-			return nil, invalid
+			return nil, s.reject("invalid_text_delta")
 		}
 		if item.text.Len()+len(*event.Delta) > maxInferenceResponsePartTextBytes {
-			return nil, invalid
+			return nil, s.reject("text_size_limit")
 		}
 		item.text.WriteString(*event.Delta)
 		return openaiTextParts(*event.Delta), nil
@@ -238,17 +248,17 @@ func (s *openaiStreamState) consume(event openaiStreamEvent) ([]*operatorv1.Infe
 	case "response.output_text.done":
 		item, err := s.openItem(event.OutputIndex, "message")
 		if err != nil || event.Text == nil || item.text.String() != *event.Text {
-			return nil, invalid
+			return nil, s.reject("text_done_mismatch")
 		}
 		return nil, nil
 
 	case "response.function_call_arguments.delta":
 		item, err := s.openItem(event.OutputIndex, "function_call")
 		if err != nil || event.Delta == nil {
-			return nil, invalid
+			return nil, s.reject("invalid_arg_delta")
 		}
 		if item.arguments.Len()+len(*event.Delta) > maxInferenceToolJSONBytes {
-			return nil, invalid
+			return nil, s.reject("arg_size_limit")
 		}
 		item.arguments.WriteString(*event.Delta)
 		item.sawArgDelta = true
@@ -257,15 +267,15 @@ func (s *openaiStreamState) consume(event openaiStreamEvent) ([]*operatorv1.Infe
 	case "response.function_call_arguments.done":
 		item, err := s.openItem(event.OutputIndex, "function_call")
 		if err != nil || event.Arguments == nil {
-			return nil, invalid
+			return nil, s.reject("invalid_arg_done")
 		}
 		if item.sawArgDelta {
 			if item.arguments.String() != *event.Arguments {
-				return nil, invalid
+				return nil, s.reject("arg_done_mismatch")
 			}
 		} else {
 			if len(*event.Arguments) > maxInferenceToolJSONBytes {
-				return nil, invalid
+				return nil, s.reject("arg_size_limit")
 			}
 			item.arguments.WriteString(*event.Arguments)
 		}
@@ -280,7 +290,7 @@ func (s *openaiStreamState) consume(event openaiStreamEvent) ([]*operatorv1.Infe
 	case "response.failed":
 		r := event.Response
 		if r == nil || r.ID != s.result.responseID || (r.Model != "" && r.Model != s.result.servedModel) {
-			return nil, invalid
+			return nil, s.reject("failed_identity_mismatch")
 		}
 		if r.Error != nil && openaiErrorTransient(*r.Error) {
 			return nil, constants.ErrInferenceBackendTransient
@@ -288,7 +298,29 @@ func (s *openaiStreamState) consume(event openaiStreamEvent) ([]*operatorv1.Infe
 		return nil, constants.ErrInferenceProviderStreamError
 
 	default:
-		return nil, invalid
+		return nil, s.reject(classifyUnexpectedEventType(event.Type))
+	}
+}
+
+func (s *openaiStreamState) validateKeepalive(event openaiStreamEvent) error {
+	if len(event.Item) > 0 || event.Part != nil || event.Delta != nil || event.Text != nil || event.Arguments != nil || event.Error != nil {
+		return s.reject("invalid_keepalive")
+	}
+	return nil
+}
+
+// classifyUnexpectedEventType maps an unsupported SSE event type onto a fixed
+// static diagnostic reason without echoing provider strings (INV-STOR-LOG-01).
+func classifyUnexpectedEventType(eventType string) string {
+	switch {
+	case strings.HasPrefix(eventType, "response.reasoning"):
+		return "unexpected_event_type_reasoning"
+	case strings.HasPrefix(eventType, "response.refusal"):
+		return "unexpected_event_type_refusal"
+	case strings.Contains(eventType, "annotation"):
+		return "unexpected_event_type_annotation"
+	default:
+		return "unexpected_event_type"
 	}
 }
 
@@ -304,36 +336,35 @@ func (s *openaiStreamState) openItem(outputIndex *int, wantKind string) (*openai
 }
 
 func (s *openaiStreamState) addItem(event openaiStreamEvent) error {
-	invalid := constants.ErrInferenceProviderResponseInvalid
 	if event.OutputIndex == nil || *event.OutputIndex != s.nextOutputIndex || len(event.Item) == 0 {
-		return invalid
+		return s.reject("add_item_index")
 	}
 	var item openaiStreamItem
 	if json.Unmarshal(event.Item, &item) != nil {
-		return invalid
+		return s.reject("add_item_json")
 	}
 	active := &openaiActiveItem{kind: item.Type, id: item.ID}
 	switch item.Type {
 	case "reasoning":
 		if item.ID == "" || len(item.Summary) > 0 || len(item.Content) > 0 {
-			return invalid
+			return s.reject("add_reasoning_nonempty_or_no_id")
 		}
 	case "message":
 		if item.Role != "" && item.Role != "assistant" {
-			return invalid
+			return s.reject("add_message_role")
 		}
 	case "function_call":
 		if item.CallID == "" || !validOpenAIToolName(item.Name) {
-			return invalid
+			return s.reject("add_tool_invalid")
 		}
 		if _, duplicate := s.toolIDs[item.CallID]; duplicate || (!s.parallel && len(s.toolIDs) > 0) {
-			return invalid
+			return s.reject("add_tool_duplicate_or_parallel")
 		}
 		s.toolIDs[item.CallID] = struct{}{}
 		active.callID = item.CallID
 		active.name = item.Name
 	default:
-		return invalid
+		return s.reject("add_item_unknown_type")
 	}
 	s.items[*event.OutputIndex] = active
 	s.nextOutputIndex++
@@ -341,37 +372,36 @@ func (s *openaiStreamState) addItem(event openaiStreamEvent) error {
 }
 
 func (s *openaiStreamState) finishItem(event openaiStreamEvent) ([]*operatorv1.InferenceResponsePart, error) {
-	invalid := constants.ErrInferenceProviderResponseInvalid
 	if event.OutputIndex == nil || len(event.Item) == 0 {
-		return nil, invalid
+		return nil, s.reject("finish_item_missing")
 	}
 	active, ok := s.items[*event.OutputIndex]
 	if !ok || active.done {
-		return nil, invalid
+		return nil, s.reject("finish_item_not_open")
 	}
 	var item openaiStreamItem
 	if json.Unmarshal(event.Item, &item) != nil || item.Type != active.kind {
-		return nil, invalid
+		return nil, s.reject("finish_item_type_mismatch")
 	}
 	active.done = true
 	switch active.kind {
 	case "reasoning":
 		if item.ID != active.id {
-			return nil, invalid
+			return nil, s.reject("finish_reasoning_id_mismatch")
 		}
 		part, err := openaiReasoningPart(s.providerClass, event.Item)
 		if err != nil {
-			return nil, err
+			return nil, s.reject("finish_reasoning_part_invalid")
 		}
 		return []*operatorv1.InferenceResponsePart{part}, nil
 
 	case "function_call":
 		if item.CallID != active.callID || item.Name != active.name {
-			return nil, invalid
+			return nil, s.reject("finish_tool_identity_mismatch")
 		}
 		args := active.arguments.String()
 		if args != "" && item.Arguments != "" && args != item.Arguments {
-			return nil, invalid
+			return nil, s.reject("finish_tool_args_mismatch")
 		}
 		if args == "" {
 			args = item.Arguments
@@ -381,7 +411,7 @@ func (s *openaiStreamState) finishItem(event openaiStreamEvent) ([]*operatorv1.I
 		}
 		canonical, err := canonicalizeJSON(args, true, nil)
 		if err != nil {
-			return nil, invalid
+			return nil, s.reject("finish_tool_args_json")
 		}
 		return []*operatorv1.InferenceResponsePart{{
 			Part: &operatorv1.InferenceResponsePart_ToolCall{
@@ -395,35 +425,34 @@ func (s *openaiStreamState) finishItem(event openaiStreamEvent) ([]*operatorv1.I
 
 	case "message":
 		if item.Role != "" && item.Role != "assistant" {
-			return nil, invalid
+			return nil, s.reject("finish_message_role")
 		}
 		return nil, nil
 
 	default:
-		return nil, invalid
+		return nil, s.reject("finish_item_unknown_type")
 	}
 }
 
 func (s *openaiStreamState) finishResponse(event openaiStreamEvent) error {
-	invalid := constants.ErrInferenceProviderResponseInvalid
 	r := event.Response
 	if r == nil || r.ID != s.result.responseID || validateHostedModelID(r.Model) != nil || r.Model != s.result.servedModel {
-		return invalid
+		return s.reject("finish_response_identity_mismatch")
 	}
 	for _, active := range s.items {
 		if !active.done {
-			return invalid
+			return s.reject("finish_response_unclosed_item")
 		}
 	}
 	switch event.Type {
 	case "response.completed":
 		if r.Status != "completed" {
-			return invalid
+			return s.reject("finish_response_status_mismatch")
 		}
 		s.result.finishReason = "stop"
 	case "response.incomplete":
 		if r.Status != "incomplete" {
-			return invalid
+			return s.reject("finish_response_incomplete_status_mismatch")
 		}
 		reason := ""
 		if r.IncompleteDetails != nil {
@@ -431,7 +460,7 @@ func (s *openaiStreamState) finishResponse(event openaiStreamEvent) error {
 		}
 		s.result.finishReason = openaiFinishReason(r.Status, reason)
 	default:
-		return invalid
+		return s.reject("finish_response_unexpected_type")
 	}
 	s.result.usage = r.Usage
 	s.terminal = true
@@ -489,9 +518,11 @@ func (b *OpenAIBackend) decodeStream(
 			break
 		}
 		if err != nil {
+			b.logInvalidStream(attemptID, "sse_read_error")
 			return fail(constants.ErrInferenceProviderResponseInvalid)
 		}
 		if sawDone {
+			b.logInvalidStream(attemptID, "event_after_done")
 			return fail(constants.ErrInferenceProviderResponseInvalid)
 		}
 		if b.providerClass == constants.InferenceProviderMeta && state.terminal && strings.TrimSpace(string(data)) == "[DONE]" {
@@ -500,6 +531,7 @@ func (b *OpenAIBackend) decodeStream(
 		}
 		var event openaiStreamEvent
 		if json.Unmarshal(data, &event) != nil {
+			b.logInvalidStream(attemptID, "json_decode_error")
 			return fail(constants.ErrInferenceProviderResponseInvalid)
 		}
 		eventParts, err := state.consume(event)
@@ -508,6 +540,12 @@ func (b *OpenAIBackend) decodeStream(
 				b.logger.Warn("OpenAI ended the response stream with an error",
 					slog.String("provider_attempt_id", attemptID),
 				)
+			} else if errors.Is(err, constants.ErrInferenceProviderResponseInvalid) {
+				reason := state.invalidReason
+				if reason == "" {
+					reason = "item_or_terminal_invalid"
+				}
+				b.logInvalidStream(attemptID, reason)
 			}
 			return fail(err)
 		}
@@ -531,6 +569,7 @@ func (b *OpenAIBackend) decodeStream(
 		}
 	}
 	if !state.terminal && state.result.finishReason != constants.InferenceFinishReasonRepetition {
+		b.logInvalidStream(attemptID, "missing_terminal_event")
 		return fail(constants.ErrInferenceProviderResponseInvalid)
 	}
 	if stream != nil {
@@ -541,6 +580,19 @@ func (b *OpenAIBackend) decodeStream(
 		parts = append(parts, tail...)
 	}
 	return state.result, parts, ttft, nil
+}
+
+// logInvalidStream records a fixed static diagnostic reason without quoting
+// provider payloads or prompt text (INV-STOR-LOG-01).
+func (b *OpenAIBackend) logInvalidStream(attemptID, reason string) {
+	if b.logger == nil {
+		return
+	}
+	b.logger.Warn("OpenAI response stream rejected",
+		slog.String("provider_attempt_id", attemptID),
+		slog.String("provider_class", b.providerClass),
+		slog.String("reason", reason),
+	)
 }
 
 // statusError classifies a non-200 response by HTTP status first, then

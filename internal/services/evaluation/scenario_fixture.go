@@ -31,7 +31,7 @@ const (
 	DefaultSuiteID             = "default-suite"
 	DefaultSuiteVersion        = "1.40.0"
 	SmokeSuiteVersion          = "1.38.0"
-	InvestigationsSuiteVersion = "1.36.0"
+	InvestigationsSuiteVersion = "1.37.0"
 	QuickstartSuiteVersion     = "1.8.0"
 
 	// LegacyDefaultSuiteID is the catalog id the built-in suite carried before
