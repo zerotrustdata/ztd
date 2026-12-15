@@ -99,20 +99,16 @@ func TestPublicAssignmentTranscriptFailsClosed(t *testing.T) {
 	}
 }
 
-// A transcript past the transcript or record bounds is omitted from the feed
+// A transcript past the 512 KiB record byte bound is omitted from the feed
 // record, which still publishes; the agent trace proof artifact carries it.
+// Tool-call count alone does not omit a transcript that fits under 512 KiB.
 func TestAssignmentPublicationOmitsOversizedTranscript(t *testing.T) {
-	manyCalls := make([]AgentToolCall, 129)
-	for i := range manyCalls {
-		manyCalls[i] = AgentToolCall{ToolName: "inspect", ArgumentsJSON: `{}`, ResultJSON: `{}`, Success: true, LoopTurn: 1}
-	}
 	for _, tc := range []struct {
 		name     string
 		response string
 		calls    []AgentToolCall
 	}{
 		{name: "transcript over bound", response: strings.Repeat("a", constants.PublicFeedRecordMaxBytes)},
-		{name: "too many tool calls", response: "done", calls: manyCalls},
 		{name: "record over bound", response: strings.Repeat("a", constants.PublicFeedRecordMaxBytes-1024)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -146,6 +142,46 @@ func TestAssignmentPublicationOmitsOversizedTranscript(t *testing.T) {
 			require.NotContains(t, envelope.Record, "role_transcripts")
 		})
 	}
+}
+
+func TestAssignmentPublicationKeepsManyToolCallsWithinByteBound(t *testing.T) {
+	manyCalls := make([]AgentToolCall, 160)
+	for i := range manyCalls {
+		manyCalls[i] = AgentToolCall{ToolName: "inspect", ArgumentsJSON: `{}`, ResultJSON: `{}`, Success: true, LoopTurn: 1}
+	}
+	ctx := context.Background()
+	files := newCampaignRuntimeFileService(t)
+	store := NewStore(files)
+	coordinator := NewCampaignPublicationCoordinator(store, files, NewMemoryCampaignPublicationStateStore(), &recordingCampaignFeedExporter{})
+	controller := NewCampaignController(store, &stubCampaignExecutor{}, nil, nil)
+	req := testCampaignInitRequest(t)
+	run, err := controller.InitializeCampaign(ctx, req)
+	require.NoError(t, err)
+	_, err = controller.ScheduleRun(ctx, run.GetRunId())
+	require.NoError(t, err)
+	assignments, err := store.ListAssignments(ctx, run.GetRunId())
+	require.NoError(t, err)
+	assignment := assignments[0]
+	trace := &AgentTrace{RunID: run.GetRunId(), AssignmentID: assignment.GetAssignmentId(), EvaluationAttemptID: "attempt-1", DesignatedRole: "primary", Roster: rosterOfOne(AgentTraceRuntime{OperatorID: "data-op", SessionID: "data-session"}, AgentTraceWorkspace{}), Input: testAgentTraceInput(), FinalOutput: "done", ToolCalls: manyCalls}
+	withRosterPrompt(trace)
+	body, err := SealAgentTrace(trace)
+	require.NoError(t, err)
+	require.NoError(t, store.SaveAssignmentAgentTrace(ctx, run.GetRunId(), assignment.GetAssignmentId(), body))
+	result := &evalv1.EvaluationAssignmentResult{RunId: run.GetRunId(), AssignmentId: assignment.GetAssignmentId(), LifecycleStatus: evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_COMPLETED}
+	category, err := ScenarioCategoryForAssignment(req.Catalog, assignment)
+	require.NoError(t, err)
+	request, err := coordinator.buildAssignmentResultPublishRequest(ctx, run, req.Catalog, req.ScenarioArtifacts, assignment, result, category, "unverified", "transcript-many-calls", nil)
+	require.NoError(t, err)
+	var envelope struct {
+		Record struct {
+			Transcripts []struct {
+				ToolCalls []json.RawMessage `json:"tool_calls"`
+			} `json:"role_transcripts"`
+		} `json:"record"`
+	}
+	require.NoError(t, json.Unmarshal(request.Body, &envelope))
+	require.Len(t, envelope.Record.Transcripts, 1)
+	require.Len(t, envelope.Record.Transcripts[0].ToolCalls, 160)
 }
 
 func TestPublicAssignmentTranscriptPublishesModelAndToolTextVerbatim(t *testing.T) {

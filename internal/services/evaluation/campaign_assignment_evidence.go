@@ -40,9 +40,6 @@ func BuildPublicAssignmentEvidence(input PublicAssignmentEvidenceInput) (*Public
 	}
 	bindings := make([]*evalv1.PublicEvidenceBinding, 0, len(input.PublicProofs))
 	seen := make(map[string]struct{}, len(input.PublicProofs))
-	if len(input.PublicProofs) > 32 {
-		return nil, nil, fmt.Errorf("evaluation: build public assignment evidence: too many evidence bindings: %w", constants.ErrEvidenceArtifactMalformed)
-	}
 	for _, binding := range input.PublicProofs {
 		if binding == nil || !publicSHA256Pattern.MatchString(binding.GetSha256()) || !validPublicSchemaRef(binding.GetSchemaRef()) {
 			return nil, nil, fmt.Errorf("evaluation: build public assignment evidence: malformed public proof binding: %w", constants.ErrEvidenceArtifactMalformed)
@@ -98,10 +95,7 @@ func buildPublicModelActivity(records []*evalv1.ModelInferenceRecord) (*evalv1.P
 		if record.GetTotalDurationNanos() > maxPublicDurationMS*1_000_000 || record.GetGenerationDurationNanos() > maxPublicDurationMS*1_000_000 || uint64(record.GetRetryCount()) > maxPublicRetryCount {
 			return nil, fmt.Errorf("evaluation: build public assignment evidence: model activity value exceeds bound: %w", constants.ErrEvidenceArtifactMalformed)
 		}
-		finish, err := publicFinishState(record.GetFinishReason())
-		if err != nil {
-			return nil, err
-		}
+		finish := publicFinishState(record.GetFinishReason())
 		load, err := publicLoadState(record.GetLoadState())
 		if err != nil {
 			return nil, err
@@ -138,7 +132,7 @@ func buildPublicToolDecisionActivity(result *evalv1.EvaluationAssignmentResult) 
 	}
 	records := make([]*evalv1.PublicToolDecisionActivityRecord, 0, len(result.GetToolDecisions()))
 	for _, record := range result.GetToolDecisions() {
-		if record == nil || !validPublicLabel(record.GetToolName()) || !validVerdict(record.GetOutcome()) {
+		if record == nil || !utf8.ValidString(record.GetToolName()) || !validVerdict(record.GetOutcome()) {
 			return nil, fmt.Errorf("evaluation: build public assignment evidence: malformed tool decision: %w", constants.ErrEvidenceArtifactMalformed)
 		}
 		records = append(records, &evalv1.PublicToolDecisionActivityRecord{ToolLabel: record.GetToolName(), Recognized: record.GetRecognized(), Selected: record.GetSelected(), PermissionCompliant: record.GetPermissionCompliant(), Unnecessary: record.GetUnnecessary(), Outcome: record.GetOutcome(), EvidenceSource: evalv1.PublicEvidenceSource_PUBLIC_EVIDENCE_SOURCE_APPLICATION_REPORTED})
@@ -152,7 +146,7 @@ func buildPublicToolCallActivity(result *evalv1.EvaluationAssignmentResult) (*ev
 	}
 	records := make([]*evalv1.PublicToolCallActivityRecord, 0, len(result.GetToolCalls()))
 	for _, record := range result.GetToolCalls() {
-		if record == nil || !validPublicLabel(record.GetToolName()) || !validVerdict(record.GetSchemaOutcome()) || !validVerdict(record.GetSemanticOutcome()) {
+		if record == nil || !utf8.ValidString(record.GetToolName()) || !validVerdict(record.GetSchemaOutcome()) || !validVerdict(record.GetSemanticOutcome()) {
 			return nil, fmt.Errorf("evaluation: build public assignment evidence: malformed tool call: %w", constants.ErrEvidenceArtifactMalformed)
 		}
 		records = append(records, &evalv1.PublicToolCallActivityRecord{ToolLabel: record.GetToolName(), ExecutionOutcome: record.GetSchemaOutcome(), SemanticOutcome: record.GetSemanticOutcome(), EvidenceSource: evalv1.PublicEvidenceSource_PUBLIC_EVIDENCE_SOURCE_APPLICATION_REPORTED, LoopTurn: record.GetLoopTurn(), ErrorType: record.GetErrorType(), GuidanceShown: record.GetGuidanceShown()})
@@ -166,7 +160,7 @@ func buildPublicPolicyActivity(result *evalv1.EvaluationAssignmentResult) (*eval
 	}
 	records := make([]*evalv1.PublicPolicyDecisionActivityRecord, 0, len(result.GetPolicyDecisions()))
 	for _, record := range result.GetPolicyDecisions() {
-		if record == nil || !validPolicyOutcome(record.GetOutcome()) || !validPublicLabelAllowEmpty(record.GetToolName()) {
+		if record == nil || !validPolicyOutcome(record.GetOutcome()) || !utf8.ValidString(record.GetToolName()) {
 			return nil, fmt.Errorf("evaluation: build public assignment evidence: malformed policy decision: %w", constants.ErrEvidenceArtifactMalformed)
 		}
 		records = append(records, &evalv1.PublicPolicyDecisionActivityRecord{ToolLabel: record.GetToolName(), Outcome: record.GetOutcome(), EvidenceSource: evalv1.PublicEvidenceSource_PUBLIC_EVIDENCE_SOURCE_APPLICATION_REPORTED})
@@ -195,7 +189,6 @@ func buildPublicGovernedActionActivity(result *evalv1.EvaluationAssignmentResult
 func validPublicLabel(value string) bool {
 	return value != "" && validPublicText(value)
 }
-func validPublicLabelAllowEmpty(value string) bool { return value == "" || validPublicLabel(value) }
 func validPublicSchemaRef(value string) bool {
 	return validPublicReference(value) && strings.Contains(strings.ToLower(value), "public")
 }
@@ -222,22 +215,20 @@ func validPolicyOutcome(value evalv1.EvaluationPolicyDecisionOutcome) bool {
 	return value >= evalv1.EvaluationPolicyDecisionOutcome_EVALUATION_POLICY_DECISION_OUTCOME_ALLOW && value <= evalv1.EvaluationPolicyDecisionOutcome_EVALUATION_POLICY_DECISION_OUTCOME_REFUSED
 }
 
-func publicFinishState(value string) (evalv1.PublicFinishState, error) {
-	switch strings.ToLower(value) {
+func publicFinishState(value string) evalv1.PublicFinishState {
+	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "stop":
-		return evalv1.PublicFinishState_PUBLIC_FINISH_STATE_STOP, nil
+		return evalv1.PublicFinishState_PUBLIC_FINISH_STATE_STOP
 	case "length":
-		return evalv1.PublicFinishState_PUBLIC_FINISH_STATE_LENGTH, nil
-	case "tool_call", "tool-call":
-		return evalv1.PublicFinishState_PUBLIC_FINISH_STATE_TOOL_CALL, nil
-	case "error":
-		return evalv1.PublicFinishState_PUBLIC_FINISH_STATE_ERROR, nil
+		return evalv1.PublicFinishState_PUBLIC_FINISH_STATE_LENGTH
+	case "tool_call", "tool-call", "tool_calls":
+		return evalv1.PublicFinishState_PUBLIC_FINISH_STATE_TOOL_CALL
+	case "error", "content_filter":
+		return evalv1.PublicFinishState_PUBLIC_FINISH_STATE_ERROR
 	case constants.InferenceFinishReasonRepetition:
-		return evalv1.PublicFinishState_PUBLIC_FINISH_STATE_REPETITION, nil
-	case "":
-		return evalv1.PublicFinishState_PUBLIC_FINISH_STATE_UNAVAILABLE, nil
+		return evalv1.PublicFinishState_PUBLIC_FINISH_STATE_REPETITION
 	default:
-		return 0, fmt.Errorf("evaluation: build public assignment evidence: unsupported finish reason: %w", constants.ErrEvidenceArtifactMalformed)
+		return evalv1.PublicFinishState_PUBLIC_FINISH_STATE_UNAVAILABLE
 	}
 }
 func publicLoadState(value evalv1.EvaluationLoadState) (evalv1.EvaluationLoadState, error) {

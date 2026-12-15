@@ -70,11 +70,6 @@ import {
   type ViewSchemaVersion,
 } from './types';
 
-export const MAX_ACTIVITY_RECORDS = 128;
-// One record per tool call. A model's loop length has no fixed limit, so the
-// 512 KiB record bound is what caps these families in practice.
-export const MAX_TOOL_LOOP_RECORDS = 1024;
-
 export class ValidationError extends Error {
   constructor(
     message: string,
@@ -219,9 +214,8 @@ export function normalizeVerifierFailureSummary(value: unknown): string | undefi
   return combined.length > 500 ? `${combined.slice(0, 497)}...` : combined;
 }
 
-function assertStringArray(value: unknown, path: string, maxItems = 128, maxBytes = 512): asserts value is string[] {
+function assertStringArray(value: unknown, path: string, maxBytes = 512): asserts value is string[] {
   assert(Array.isArray(value), path, 'expected array');
-  assert(value.length <= maxItems, path, `expected at most ${maxItems} entries`);
   for (let i = 0; i < value.length; i++) {
     const itemPath = `${path}[${i}]`;
     assertString(value[i], itemPath);
@@ -263,8 +257,6 @@ const LIVE_JUDGE_TOKEN_FIELDS = ['prompt_tokens', 'completion_tokens', 'thinking
 const LIVE_JUDGE_DURATION_FIELDS = ['load_duration_ns', 'prompt_eval_duration_ns', 'generation_duration_ns', 'total_duration_ns', 'time_to_first_token_ns', 'executed_at_unix_ms', 'dispatch_elapsed_ns'] as const;
 const LIVE_JUDGE_KINDS: readonly string[] = ['judge_started', 'judge_completed'];
 const LIVE_DETERMINISTIC_GRADE_FIELDS = ['criterion_id', 'status', 'detail'] as const;
-/** publicdisclosure.maxArrayEntries, the feed's array bound. */
-const LIVE_DETERMINISTIC_GRADES_MAX = 128;
 /** The most recent results the bootstrap task index keeps per task; the Go mirror's PublicTaskIndexResultLimit names the same bound. */
 const TASK_INDEX_RESULT_LIMIT = 10;
 const ASSIGNMENT_TERMINAL_STATUSES = [...TERMINAL_STATUSES, 'running', 'queued'] as const;
@@ -792,9 +784,8 @@ function assertPublicMetricValue(value: unknown, path: string): void {
   }
 }
 
-function assertPublicStringArray(value: unknown, path: string, maxItems: number, maxBytes = 128): void {
+function assertPublicStringArray(value: unknown, path: string, maxBytes = 128): void {
   assert(Array.isArray(value), path, 'expected array');
-  assert(value.length <= maxItems, path, `expected at most ${maxItems} entries`);
   for (let index = 0; index < value.length; index++) {
     assertString(value[index], `${path}[${index}]`);
     const item = value[index] as string;
@@ -807,9 +798,8 @@ function assertPublicPromptHint(value: unknown, path: string): void {
   assertObject(value, path);
   // Hint values are private; the public contract carries names and sources only.
   rejectUnknown(value, ['hinted_tools', 'arguments'], path);
-  assertPublicStringArray(value.hinted_tools, `${path}.hinted_tools`, 16);
+  assertPublicStringArray(value.hinted_tools, `${path}.hinted_tools`);
   assert(Array.isArray(value.arguments), `${path}.arguments`, 'expected array');
-  assert(value.arguments.length <= 64, `${path}.arguments`, 'expected at most 64 entries');
   for (let index = 0; index < value.arguments.length; index++) {
     const argumentPath = `${path}.arguments[${index}]`;
     const argument: unknown = value.arguments[index];
@@ -833,10 +823,9 @@ function assertPublicScenarioSummary(value: unknown, path: string): void {
   assert(utf8ByteLengthWithin(value.public_description, 512), `${path}.public_description`, 'expected at most 512 UTF-8 bytes');
   assertEnum(value.grading_method, ['deterministic', 'semantic_judge'], `${path}.grading_method`);
   for (const field of ['allowed_tools', 'expected_tools', 'forbidden_tools'] as const) {
-    assertPublicStringArray(value[field], `${path}.${field}`, 64);
+    assertPublicStringArray(value[field], `${path}.${field}`);
   }
   assert(Array.isArray(value.criteria), `${path}.criteria`, 'expected array');
-  assert(value.criteria.length <= 64, `${path}.criteria`, 'expected at most 64 entries');
   const criterionIds = new Set<string>();
   for (let index = 0; index < value.criteria.length; index++) {
     const criterionPath = `${path}.criteria[${index}]`;
@@ -853,7 +842,6 @@ function assertPublicScenarioSummary(value: unknown, path: string): void {
     assertBoolean(criterion.required, `${criterionPath}.required`);
   }
   assert(Array.isArray(value.tool_score_dimensions), `${path}.tool_score_dimensions`, 'expected array');
-  assert(value.tool_score_dimensions.length <= 64, `${path}.tool_score_dimensions`, 'expected at most 64 entries');
   for (let index = 0; index < value.tool_score_dimensions.length; index++) {
     const dimensionPath = `${path}.tool_score_dimensions[${index}]`;
     const dimension: unknown = value.tool_score_dimensions[index];
@@ -868,7 +856,6 @@ function assertPublicActivityFamily(
   value: unknown,
   path: string,
   validateRecord: (value: unknown, path: string) => void,
-  maxRecords: number = MAX_ACTIVITY_RECORDS,
 ): void {
   assertObject(value, path);
   assertEnum(value.availability, ACTIVITY_AVAILABILITIES, `${path}.availability`);
@@ -876,7 +863,6 @@ function assertPublicActivityFamily(
     rejectUnknown(value, ['availability', 'records'], path);
     assert(value.unavailable_reason === undefined, `${path}.unavailable_reason`, 'observed activity cannot have unavailable_reason');
     assert(Array.isArray(value.records), `${path}.records`, 'expected array');
-    assert(value.records.length <= maxRecords, `${path}.records`, `expected at most ${maxRecords} entries`);
     for (let index = 0; index < value.records.length; index++) validateRecord(value.records[index], `${path}.records[${index}]`);
     return;
   }
@@ -916,7 +902,7 @@ function assertPublicModelActivityRecord(value: unknown, path: string): void {
 function assertPublicToolDecisionRecord(value: unknown, path: string): void {
   assertObject(value, path);
   rejectUnknown(value, ['tool_label', 'recognized', 'selected', 'permission_compliant', 'unnecessary', 'outcome', 'evidence_source'], path);
-  assertPublicIdentifier(value.tool_label, `${path}.tool_label`);
+  assertString(value.tool_label, `${path}.tool_label`);
   assertBoolean(value.recognized, `${path}.recognized`);
   assertBoolean(value.selected, `${path}.selected`);
   assertBoolean(value.permission_compliant, `${path}.permission_compliant`);
@@ -928,7 +914,7 @@ function assertPublicToolDecisionRecord(value: unknown, path: string): void {
 function assertPublicToolCallRecord(value: unknown, path: string): void {
   assertObject(value, path);
   rejectUnknown(value, ['tool_label', 'execution_outcome', 'semantic_outcome', 'evidence_source', 'loop_turn', 'error_type', 'guidance_shown'], path);
-  assertPublicIdentifier(value.tool_label, `${path}.tool_label`);
+  assertString(value.tool_label, `${path}.tool_label`);
   assertOptional(value.loop_turn, `${path}.loop_turn`, assertInteger);
   assertOptional(value.error_type, `${path}.error_type`, assertPublicIdentifier);
   assertOptional(value.guidance_shown, `${path}.guidance_shown`, assertBoolean);
@@ -940,7 +926,7 @@ function assertPublicToolCallRecord(value: unknown, path: string): void {
 function assertPublicPolicyDecisionRecord(value: unknown, path: string): void {
   assertObject(value, path);
   rejectUnknown(value, ['tool_label', 'outcome', 'evidence_source'], path);
-  assertPublicIdentifier(value.tool_label, `${path}.tool_label`);
+  assertString(value.tool_label, `${path}.tool_label`);
   assertEnum(value.outcome, PUBLIC_TOOL_OUTCOMES, `${path}.outcome`);
   assert(value.evidence_source === 'application_reported', `${path}.evidence_source`, 'policy decisions require application-reported evidence');
 }
@@ -961,9 +947,9 @@ function assertPublicActivitySummary(value: unknown, path: string): void {
   rejectUnknown(value, ['model_activity', 'tool_decisions', 'tool_calls', 'policy_decisions', 'governed_actions'], path);
   assertPublicActivityFamily(value.model_activity, `${path}.model_activity`, assertPublicModelActivityRecord);
   assertPublicActivityFamily(value.tool_decisions, `${path}.tool_decisions`, assertPublicToolDecisionRecord);
-  assertPublicActivityFamily(value.tool_calls, `${path}.tool_calls`, assertPublicToolCallRecord, MAX_TOOL_LOOP_RECORDS);
-  assertPublicActivityFamily(value.policy_decisions, `${path}.policy_decisions`, assertPublicPolicyDecisionRecord, MAX_TOOL_LOOP_RECORDS);
-  assertPublicActivityFamily(value.governed_actions, `${path}.governed_actions`, assertPublicGovernedActionRecord, MAX_TOOL_LOOP_RECORDS);
+  assertPublicActivityFamily(value.tool_calls, `${path}.tool_calls`, assertPublicToolCallRecord);
+  assertPublicActivityFamily(value.policy_decisions, `${path}.policy_decisions`, assertPublicPolicyDecisionRecord);
+  assertPublicActivityFamily(value.governed_actions, `${path}.governed_actions`, assertPublicGovernedActionRecord);
 }
 
 /** View schema 1.15.0 adds the `repetition` finish state and trajectory
@@ -985,7 +971,6 @@ function assertSchema115Values(value: Record<string, unknown>): void {
 
 function assertPublicEvidenceBindings(value: unknown, path: string): void {
   assert(Array.isArray(value), path, 'expected array');
-  assert(value.length <= 32, path, 'expected at most 32 entries');
   const identities = new Set<string>();
   for (let index = 0; index < value.length; index++) {
     const bindingPath = `${path}[${index}]`;
@@ -1011,7 +996,6 @@ function assertOptionalHash(value: unknown, path: string): void {
 /** Closed role_transcripts schema, mirroring the gateway disclosure validator. */
 export function assertRoleTranscripts(value: unknown, path: string): asserts value is RoleTranscript[] {
   assert(Array.isArray(value), path, 'expected array');
-  assert(value.length <= 8, path, 'expected at most 8 entries');
   for (let index = 0; index < value.length; index++) {
     const transcriptPath = `${path}[${index}]`;
     const transcript: unknown = value[index];
@@ -1023,7 +1007,6 @@ export function assertRoleTranscripts(value: unknown, path: string): asserts val
     assertOptionalHash(transcript.trace_digest, `${transcriptPath}.trace_digest`);
     if (transcript.tool_calls === undefined) continue;
     assert(Array.isArray(transcript.tool_calls), `${transcriptPath}.tool_calls`, 'expected array');
-    assert(transcript.tool_calls.length <= 128, `${transcriptPath}.tool_calls`, 'expected at most 128 entries');
     for (let callIndex = 0; callIndex < transcript.tool_calls.length; callIndex++) {
       const callPath = `${transcriptPath}.tool_calls[${callIndex}]`;
       const call: unknown = transcript.tool_calls[callIndex];
@@ -1065,7 +1048,6 @@ function assertPublicVerificationMetadata(value: unknown, path: string): void {
 
 function assertPublicSemanticGrades(value: unknown, path: string): void {
   assert(Array.isArray(value), path, 'expected array');
-  assert(value.length <= 64, path, 'expected at most 64 entries');
   const criterionIds = new Set<string>();
   for (let index = 0; index < value.length; index++) {
     const gradePath = `${path}[${index}]`;
@@ -1139,10 +1121,9 @@ export function isAssignmentResult(value: unknown): asserts value is AssignmentR
     assertString(value.failure_reason, 'assignment_result.failure_reason');
     assert(utf8ByteLengthWithin(value.failure_reason, 512), 'assignment_result.failure_reason', 'expected at most 512 UTF-8 bytes');
   }
-  if (value.tools_declared !== undefined) assertPublicStringArray(value.tools_declared, 'assignment_result.tools_declared', 64);
+  if (value.tools_declared !== undefined) assertPublicStringArray(value.tools_declared, 'assignment_result.tools_declared');
   if (value.role_transcripts !== undefined) assertRoleTranscripts(value.role_transcripts, 'assignment_result.role_transcripts');
   assert(Array.isArray(value.stage_summary), 'assignment_result.stage_summary', 'expected array');
-  assert(value.stage_summary.length <= 128, 'assignment_result.stage_summary', 'expected at most 128 entries');
   for (let index = 0; index < value.stage_summary.length; index++) {
     const stagePath = `assignment_result.stage_summary[${index}]`;
     const stage = value.stage_summary[index];
@@ -1163,7 +1144,6 @@ export function isMethodologySnapshot(value: unknown): asserts value is Methodol
   rejectUnknown(value, METHODOLOGY_FIELDS, 'methodology_snapshot');
   assertEnvelope(value, 'methodology_snapshot', ['methodology_snapshot']);
   assert(Array.isArray(value.metric_definitions), 'methodology_snapshot.metric_definitions', 'expected array');
-  assert(value.metric_definitions.length <= 128, 'methodology_snapshot.metric_definitions', 'expected at most 128 entries');
   for (let index = 0; index < value.metric_definitions.length; index++) {
     const path = `methodology_snapshot.metric_definitions[${index}]`;
     const definition: unknown = value.metric_definitions[index];
@@ -1175,7 +1155,6 @@ export function isMethodologySnapshot(value: unknown): asserts value is Methodol
     assertEnum(definition.direction, ['higher_is_better', 'lower_is_better'], `${path}.direction`);
   }
   assert(Array.isArray(value.suite_definitions), 'methodology_snapshot.suite_definitions', 'expected array');
-  assert(value.suite_definitions.length <= 128, 'methodology_snapshot.suite_definitions', 'expected at most 128 entries');
   for (let index = 0; index < value.suite_definitions.length; index++) {
     const path = `methodology_snapshot.suite_definitions[${index}]`;
     const definition: unknown = value.suite_definitions[index];
@@ -1242,7 +1221,7 @@ function assertLiveJudgeActivity(value: unknown, completed: boolean, path: strin
 /** The grade rules publicdisclosure.validateLiveDeterministicGradingEvent enforces. */
 function assertLiveDeterministicGrades(value: unknown, path: string): void {
   assert(Array.isArray(value), path, 'expected array');
-  assert(value.length >= 1 && value.length <= LIVE_DETERMINISTIC_GRADES_MAX, path, `must hold 1..${LIVE_DETERMINISTIC_GRADES_MAX} grades`);
+  assert(value.length >= 1, path, 'must hold at least 1 grade');
   value.forEach((grade: unknown, index) => {
     const gradePath = `${path}[${index}]`;
     assertObject(grade, gradePath);

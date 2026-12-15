@@ -29,7 +29,7 @@ import {
   PUBLIC_TOOL_SCORE_DIMENSION_VALUES,
   type PublicReleaseBasis,
 } from './proto-enums.generated';
-import { MAX_TOOL_LOOP_RECORDS, assertReleaseProvenance, assertRoleTranscripts, assertString as assertVerbatimText, hasControlCharacters, utf8ByteLengthWithin, ValidationError } from './validators';
+import { assertReleaseProvenance, assertRoleTranscripts, assertString as assertVerbatimText, hasControlCharacters, utf8ByteLengthWithin, ValidationError } from './validators';
 
 export const CAMPAIGN_LIFECYCLE_SCHEMA_VERSION = '1.0.0' as const;
 export const CAMPAIGN_RESULT_SCHEMA_VERSIONS = ['1.0.0', '1.1.0', '1.2.0'] as const;
@@ -420,9 +420,8 @@ function assertMetric(value: unknown, path: string): asserts value is WireMetric
   if (hasReason) assertEnum(value.unavailable_reason, ALL_WIRE_UNAVAILABLE_REASONS, `${path}.unavailable_reason`);
 }
 
-function assertStringArray(value: unknown, path: string, maxItems: number, maxBytes = 128): asserts value is string[] {
+function assertStringArray(value: unknown, path: string, maxBytes = 128): asserts value is string[] {
   assert(Array.isArray(value), path, 'expected array');
-  assert(value.length <= maxItems, path, `expected at most ${maxItems} entries`);
   for (let index = 0; index < value.length; index++) assertString(value[index], `${path}[${index}]`, maxBytes);
 }
 
@@ -469,10 +468,9 @@ function assertPromptHint(value: unknown, path: string): void {
   assertObject(value, path);
   // Hint values are private; only names and sources are part of the contract.
   rejectUnknown(value, ['hinted_tools', 'arguments'], path);
-  if (value.hinted_tools !== undefined) assertStringArray(value.hinted_tools, `${path}.hinted_tools`, 16);
+  if (value.hinted_tools !== undefined) assertStringArray(value.hinted_tools, `${path}.hinted_tools`);
   if (value.arguments === undefined) return;
   assert(Array.isArray(value.arguments), `${path}.arguments`, 'expected array');
-  assert(value.arguments.length <= 64, `${path}.arguments`, 'expected at most 64 entries');
   for (let index = 0; index < value.arguments.length; index++) {
     const argumentPath = `${path}.arguments[${index}]`;
     const argument: unknown = value.arguments[index];
@@ -496,11 +494,10 @@ function assertScenarioSummary(value: unknown, path: string): void {
   assertEnum(value.grading_method, GRADING_METHODS, `${path}.grading_method`);
   // protojson omits empty repeated fields, so absence means an empty list.
   for (const field of ['allowed_tools', 'expected_tools', 'forbidden_tools'] as const) {
-    if (value[field] !== undefined) assertStringArray(value[field], `${path}.${field}`, 64);
+    if (value[field] !== undefined) assertStringArray(value[field], `${path}.${field}`);
   }
   const criteria: unknown = value.criteria ?? [];
   assert(Array.isArray(criteria), `${path}.criteria`, 'expected array');
-  assert(criteria.length <= 64, `${path}.criteria`, 'expected at most 64 entries');
   const criterionIds = new Set<string>();
   for (let index = 0; index < criteria.length; index++) {
     const criterionPath = `${path}.criteria[${index}]`;
@@ -517,7 +514,6 @@ function assertScenarioSummary(value: unknown, path: string): void {
   }
   const dimensions: unknown = value.tool_score_dimensions ?? [];
   assert(Array.isArray(dimensions), `${path}.tool_score_dimensions`, 'expected array');
-  assert(dimensions.length <= 64, `${path}.tool_score_dimensions`, 'expected at most 64 entries');
   for (let index = 0; index < dimensions.length; index++) {
     const dimensionPath = `${path}.tool_score_dimensions[${index}]`;
     const dimension: unknown = dimensions[index];
@@ -530,7 +526,6 @@ function assertScenarioSummary(value: unknown, path: string): void {
 
 function assertGradeSummaries(value: unknown, path: string): void {
   assert(Array.isArray(value), path, 'expected array');
-  assert(value.length <= 64, path, 'expected at most 64 entries');
   for (let index = 0; index < value.length; index++) {
     const gradePath = `${path}[${index}]`;
     const grade: unknown = value[index];
@@ -556,9 +551,9 @@ function assertActivitySummary(value: unknown, path: string): void {
   rejectUnknown(value, ['model_activity', 'tool_decisions', 'tool_calls', 'policy_decisions', 'governed_actions'], path);
   parseWireActivityFamily(value.model_activity, `${path}.model_activity`, assertModelActivityRecord);
   parseWireActivityFamily(value.tool_decisions, `${path}.tool_decisions`, assertToolDecisionRecord);
-  parseWireActivityFamily(value.tool_calls, `${path}.tool_calls`, assertToolCallRecord, MAX_TOOL_LOOP_RECORDS);
-  parseWireActivityFamily(value.policy_decisions, `${path}.policy_decisions`, assertPolicyDecisionRecord, MAX_TOOL_LOOP_RECORDS);
-  parseWireActivityFamily(value.governed_actions, `${path}.governed_actions`, assertGovernedActionRecord, MAX_TOOL_LOOP_RECORDS);
+  parseWireActivityFamily(value.tool_calls, `${path}.tool_calls`, assertToolCallRecord);
+  parseWireActivityFamily(value.policy_decisions, `${path}.policy_decisions`, assertPolicyDecisionRecord);
+  parseWireActivityFamily(value.governed_actions, `${path}.governed_actions`, assertGovernedActionRecord);
 }
 
 function assertModelActivityRecord(value: unknown, path: string): void {
@@ -579,7 +574,7 @@ function assertModelActivityRecord(value: unknown, path: string): void {
 function assertToolDecisionRecord(value: unknown, path: string): void {
   assertObject(value, path);
   rejectUnknown(value, ['tool_label', 'recognized', 'selected', 'permission_compliant', 'unnecessary', 'outcome', 'evidence_source'], path);
-  assertString(value.tool_label, `${path}.tool_label`);
+  assertVerbatimText(value.tool_label, `${path}.tool_label`);
   assertOptionalBoolean(value.recognized, `${path}.recognized`);
   assertOptionalBoolean(value.selected, `${path}.selected`);
   assertOptionalBoolean(value.permission_compliant, `${path}.permission_compliant`);
@@ -591,8 +586,8 @@ function assertToolDecisionRecord(value: unknown, path: string): void {
 function assertToolCallRecord(value: unknown, path: string): void {
   assertObject(value, path);
   rejectUnknown(value, ['tool_label', 'execution_outcome', 'semantic_outcome', 'evidence_source', 'loop_turn', 'error_type', 'guidance_shown'], path);
-  assertString(value.tool_label, `${path}.tool_label`);
-  if (value.loop_turn !== undefined) assertInteger(value.loop_turn, `${path}.loop_turn`, 1000);
+  assertVerbatimText(value.tool_label, `${path}.tool_label`);
+  if (value.loop_turn !== undefined) assertInteger(value.loop_turn, `${path}.loop_turn`);
   assertOptionalString(value.error_type, `${path}.error_type`);
   assertOptionalBoolean(value.guidance_shown, `${path}.guidance_shown`);
   assertEnum(value.execution_outcome, EXECUTION_OUTCOMES, `${path}.execution_outcome`);
@@ -603,7 +598,7 @@ function assertToolCallRecord(value: unknown, path: string): void {
 function assertPolicyDecisionRecord(value: unknown, path: string): void {
   assertObject(value, path);
   rejectUnknown(value, ['tool_label', 'outcome', 'evidence_source'], path);
-  assertString(value.tool_label, `${path}.tool_label`);
+  assertVerbatimText(value.tool_label, `${path}.tool_label`);
   assertEnum(value.outcome, POLICY_OUTCOMES, `${path}.outcome`);
   assert(value.evidence_source === 'PUBLIC_EVIDENCE_SOURCE_APPLICATION_REPORTED', `${path}.evidence_source`, 'policy decisions require application-reported evidence');
 }
@@ -620,7 +615,6 @@ function assertGovernedActionRecord(value: unknown, path: string): void {
 
 function assertEvidenceBindings(value: unknown, path: string): void {
   assert(Array.isArray(value), path, 'expected array');
-  assert(value.length <= 32, path, 'expected at most 32 entries');
   const hashes = new Set<string>();
   for (let index = 0; index < value.length; index++) {
     const bindingPath = `${path}[${index}]`;
@@ -658,7 +652,6 @@ function assertBenchmarkObservations(value: unknown, path: string): void {
   rejectUnknown(value, ['grade_summaries', 'tool_scorecard', 'security_privacy_events', 'timing', 'gpu', 'unavailable_reasons'], path);
   if (value.grade_summaries !== undefined) {
     assert(Array.isArray(value.grade_summaries), `${path}.grade_summaries`, 'expected array');
-    assert(value.grade_summaries.length <= 64, `${path}.grade_summaries`, 'expected at most 64 entries');
     for (let index = 0; index < value.grade_summaries.length; index++) {
       const gradePath = `${path}.grade_summaries[${index}]`;
       const grade: unknown = value.grade_summaries[index];
@@ -688,7 +681,7 @@ function assertBenchmarkObservations(value: unknown, path: string): void {
     rejectUnknown(value[family], fields, `${path}.${family}`);
     for (const [key, metric] of Object.entries(value[family])) assertMetric(metric, `${path}.${family}.${key}`);
   }
-  if (value.unavailable_reasons !== undefined && value.unavailable_reasons !== null) assertStringArray(value.unavailable_reasons, `${path}.unavailable_reasons`, 16, 512);
+  if (value.unavailable_reasons !== undefined && value.unavailable_reasons !== null) assertStringArray(value.unavailable_reasons, `${path}.unavailable_reasons`, 512);
 }
 
 function assertExtensions(value: Record<string, unknown>, path: string): void {
@@ -723,12 +716,11 @@ function assertResultRecord(value: unknown, path: string, version: CampaignEnvel
   assertEnum(value.summary_status, VERDICT_STATUSES, `${path}.summary_status`);
   if (value.decomposed_scores !== undefined) {
     assert(Array.isArray(value.decomposed_scores), `${path}.decomposed_scores`, 'expected array');
-    assert(value.decomposed_scores.length <= 64, `${path}.decomposed_scores`, 'expected at most 64 entries');
     for (let index = 0; index < value.decomposed_scores.length; index++) assertScore(value.decomposed_scores[index], `${path}.decomposed_scores[${index}]`);
   }
   assertHash(value.result_digest, `${path}.result_digest`);
   assertEnum(value.verification_status, VERIFICATION_STATUSES, `${path}.verification_status`);
-  if (value.unavailable_metric_reasons !== undefined) assertStringArray(value.unavailable_metric_reasons, `${path}.unavailable_metric_reasons`, 16);
+  if (value.unavailable_metric_reasons !== undefined) assertStringArray(value.unavailable_metric_reasons, `${path}.unavailable_metric_reasons`);
   assertTimestamp(value.completed_at, `${path}.completed_at`);
   if (version === '1.0.0') {
     for (const field of ['scenario_summary', 'semantic_grade_summaries', 'activity_summary', 'evidence_bindings', 'verification_metadata', 'benchmark_observations', 'resource_summary', 'model_response', 'failure_output', 'role_transcripts'] as const) {
@@ -741,7 +733,7 @@ function assertResultRecord(value: unknown, path: string, version: CampaignEnvel
   if (value.guided_retry_count !== undefined) assertInteger(value.guided_retry_count, `${path}.guided_retry_count`, 1000);
   // failure_reason is the bounded public sentence; the private one never reaches this record.
   assertOptionalString(value.failure_reason, `${path}.failure_reason`, 512);
-  if (value.tools_declared !== undefined) assertStringArray(value.tools_declared, `${path}.tools_declared`, 64);
+  if (value.tools_declared !== undefined) assertStringArray(value.tools_declared, `${path}.tools_declared`);
   if (version !== '1.2.0') {
     assert(!hasTrajectoryFields(value), path, 'trajectory fields require campaign envelope 1.2.0');
   }

@@ -130,3 +130,40 @@ func TestBuildPublicAssignmentEvidence_RejectsUnknownActivityEnum(t *testing.T) 
 	}})
 	assert.ErrorIs(t, err, constants.ErrEvidenceArtifactMalformed)
 }
+
+func TestBuildPublicAssignmentEvidence_PreservesModelWrittenToolNamesAndProviderFinishReasons(t *testing.T) {
+	longMultiline := ".\n\nWait, maybe retry against \".\"\n" + "more model output exceeding the old 128-byte structural label cap by a wide margin so it is carried verbatim."
+	result := &evalv1.EvaluationAssignmentResult{
+		ModelInferences: []*evalv1.ModelInferenceRecord{
+			{
+				Classification:    evalv1.EvaluationCallClassification_EVALUATION_CALL_CLASSIFICATION_SCORED_CHAIN,
+				ModelRole:         evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY,
+				AgentPersona:      "primary",
+				ModelVariant:      &evalv1.ModelVariant{VariantId: "variant-a"},
+				UsageAvailability: evalv1.EvaluationUsageAvailability_EVALUATION_USAGE_AVAILABILITY_REPORTED,
+				FinishReason:      "content_filter",
+			},
+			{
+				Classification:    evalv1.EvaluationCallClassification_EVALUATION_CALL_CLASSIFICATION_SCORED_CHAIN,
+				ModelRole:         evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY,
+				AgentPersona:      "primary",
+				ModelVariant:      &evalv1.ModelVariant{VariantId: "variant-a"},
+				UsageAvailability: evalv1.EvaluationUsageAvailability_EVALUATION_USAGE_AVAILABILITY_REPORTED,
+				FinishReason:      "novel_provider_reason",
+			},
+		},
+		ToolDecisionsCaptured:   true,
+		ToolDecisions:           []*evalv1.ToolDecisionRecord{{ToolName: longMultiline, Outcome: evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_FAIL}},
+		ToolCallsCaptured:       true,
+		ToolCalls:               []*evalv1.ToolCallRecord{{ToolName: longMultiline, SchemaOutcome: evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_FAIL, SemanticOutcome: evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_UNAVAILABLE}},
+		PolicyDecisionsCaptured: true,
+		PolicyDecisions:         []*evalv1.PolicyDecisionRecord{{ToolName: longMultiline, Outcome: evalv1.EvaluationPolicyDecisionOutcome_EVALUATION_POLICY_DECISION_OUTCOME_DENY}},
+	}
+	activity, _, err := BuildPublicAssignmentEvidence(PublicAssignmentEvidenceInput{Result: result})
+	require.NoError(t, err)
+	assert.Equal(t, evalv1.PublicFinishState_PUBLIC_FINISH_STATE_ERROR, activity.Summary.ModelActivity.Records[0].GetFinishState())
+	assert.Equal(t, evalv1.PublicFinishState_PUBLIC_FINISH_STATE_UNAVAILABLE, activity.Summary.ModelActivity.Records[1].GetFinishState())
+	assert.Equal(t, longMultiline, activity.Summary.ToolDecisions.Records[0].GetToolLabel())
+	assert.Equal(t, longMultiline, activity.Summary.ToolCalls.Records[0].GetToolLabel())
+	assert.Equal(t, longMultiline, activity.Summary.PolicyDecisions.Records[0].GetToolLabel())
+}

@@ -79,30 +79,47 @@ func BuildPublicAssignmentProjection(ctx context.Context, input PublicAssignment
 // body, combining canonical protobuf JSON with its named public extensions.
 // A record over its byte bound omits carriers whole, in a fixed order, until it
 // fits: first the embedded role transcripts, then the per-tool-call activity
-// families, which become unavailable under record_bound_exceeded. The sealed
-// agent trace, bound by digest in the result's assignment_agent_trace evidence
-// binding, holds both in full. The caller's record is not modified.
+// families (tool_calls, policy_decisions, governed_actions), then the remaining
+// activity families (model_activity, tool_decisions) — each omitted family
+// becomes unavailable under record_bound_exceeded. The sealed agent trace,
+// bound by digest in the result's assignment_agent_trace evidence binding,
+// holds everything in full. The caller's record is not modified.
 func MarshalPublicAssignmentRecord(record *PublicAssignmentRecord) ([]byte, error) {
-	body, err := marshalPublicAssignmentRecord(record)
+	return marshalBoundedPublicAssignmentRecord(record, "canonical-record-validation")
+}
+
+func marshalBoundedPublicAssignmentRecord(record *PublicAssignmentRecord, idempotencyKey string) ([]byte, error) {
+	body, err := marshalPublicAssignmentRecordWithKey(record, idempotencyKey)
 	if !errors.Is(err, constants.ErrEvidenceArtifactTooLarge) {
 		return body, err
 	}
 	bounded := *record
 	if len(bounded.Extensions.RoleTranscripts) > 0 {
 		bounded.Extensions.RoleTranscripts = nil
-		body, err = marshalPublicAssignmentRecord(&bounded)
+		body, err = marshalPublicAssignmentRecordWithKey(&bounded, idempotencyKey)
 		if !errors.Is(err, constants.ErrEvidenceArtifactTooLarge) {
 			return body, err
 		}
 	}
 	if projection, omitted := withPerCallActivityOverRecordBound(bounded.Projection); omitted {
 		bounded.Projection = projection
-		return marshalPublicAssignmentRecord(&bounded)
+		body, err = marshalPublicAssignmentRecordWithKey(&bounded, idempotencyKey)
+		if !errors.Is(err, constants.ErrEvidenceArtifactTooLarge) {
+			return body, err
+		}
+	}
+	if projection, omitted := withRemainingActivityOverRecordBound(bounded.Projection); omitted {
+		bounded.Projection = projection
+		return marshalPublicAssignmentRecordWithKey(&bounded, idempotencyKey)
 	}
 	return body, err
 }
 
 func marshalPublicAssignmentRecord(record *PublicAssignmentRecord) ([]byte, error) {
+	return marshalPublicAssignmentRecordWithKey(record, "canonical-record-validation")
+}
+
+func marshalPublicAssignmentRecordWithKey(record *PublicAssignmentRecord, idempotencyKey string) ([]byte, error) {
 	if record == nil || record.Projection == nil {
 		return nil, fmt.Errorf("evaluation: marshal public assignment record: %w", constants.ErrMissingRequiredField)
 	}
@@ -146,7 +163,7 @@ func marshalPublicAssignmentRecord(record *PublicAssignmentRecord) ([]byte, erro
 	validationEnvelope, err := json.Marshal(CampaignProjectionEnvelope{
 		SchemaVersion:  campaignProjectionEnvelopeEnrichedVersion,
 		MessageType:    publicMessageTypeAssignmentResult,
-		IdempotencyKey: "canonical-record-validation",
+		IdempotencyKey: idempotencyKey,
 		Record:         body,
 	})
 	if err != nil {
@@ -162,7 +179,7 @@ func marshalPublicAssignmentEnvelope(idempotencyKey string, record *PublicAssign
 	if idempotencyKey == "" {
 		return nil, fmt.Errorf("evaluation: marshal public assignment envelope: %w", constants.ErrMissingRequiredField)
 	}
-	recordBody, err := MarshalPublicAssignmentRecord(record)
+	recordBody, err := marshalBoundedPublicAssignmentRecord(record, idempotencyKey)
 	if err != nil {
 		return nil, err
 	}

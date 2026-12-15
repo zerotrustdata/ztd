@@ -168,9 +168,17 @@ describe('decodeLiveEventWire deterministic grading events', () => {
     ['no assignment row', { assignment_id: undefined }],
     ['a stage label', { stage_label: 'grading' }],
     ['a metric', { metric_delta: { pass: { value: 1 } } }],
-    ['grades over the feed bound', { deterministic_grades: Array.from({ length: 129 }, (_, index) => ({ criterion_id: `c-${index}`, status: 'EVALUATION_VERDICT_STATUS_PASS' })) }],
   ])('rejects a grading event with %s', (_name, patch) => {
     expect(() => decodeLiveEventWire({ ...deterministicWire(), ...patch })).toThrow();
+  });
+
+  it('accepts more than 128 deterministic grades when bounded by the feed record size', () => {
+    const manyGrades = Array.from({ length: 160 }, (_, index) => ({
+      criterion_id: `c-${index}`,
+      status: 'EVALUATION_VERDICT_STATUS_PASS',
+    }));
+    const event = decodeLiveEventWire({ ...deterministicWire(), deterministic_grades: manyGrades });
+    expect(event.deterministic_grades).toHaveLength(160);
   });
 
   it('rejects grades on any other kind', () => {
