@@ -26,7 +26,7 @@ import (
 )
 
 func main() {
-	// Operator ML-DSA-65 key used for the CLI/mTLS L3 notary proof.
+	// CLI ML-DSA-65 identity key used for the CLI/mTLS L3 notary proof.
 	opPriv, err := pqcrypto.GenerateKey()
 	if err != nil {
 		log.Fatalf("Failed to generate operator key: %v", err)
@@ -59,7 +59,7 @@ func main() {
 		TargetResource:    "/home/user",
 		StateMerkleRoot:   "root-hash-abc",
 		Nonce:             "nonce-xyz",
-		ProtocolVersion:   "1.0",
+		ProtocolVersion:   "2",
 		CaseId:            "case-456",
 		InvestigationId:   "inv-789",
 		TaskId:            "task-abc",

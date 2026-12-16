@@ -16,7 +16,7 @@ It is a polyglot monorepo:
 - **`protocol/`** — canonical Protobuf contracts (`protocol/proto/ztd/`) plus generated Go and TypeScript
   bindings and JSON constant registries. Shared wire contract for every service.
 - **`console/`** — the browser frontend: React + TypeScript (Vite) SPA, embedded in the binary and served by the
-  Gateway at `/console/`. Passkey auth, approvals, and Operator inventory/binding. The browser talks only to the
+  Gateway at `/console/`. Passkey auth, approvals, Operator inventory/binding, and evaluation management. The browser talks only to the
   Gateway.
 - **`ztd-adapter/`** and **`evaluation-explorer/`** — audited adapter + contract pack for generated observe
   frontends, and the evaluation explorer SPA (`make build` compiles its committed embed; `make explorer-embed`

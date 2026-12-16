@@ -11,6 +11,12 @@ compatible with the previous release in the same minor series. See `INV-REL-VER-
 
 ---
 
+## v1.15.x
+
+| Version | Date | Description | Notes |
+|---------|------|-------------|-------|
+| 1.15.0 | 2026-12-16 | Gateway Console Evaluations control plane (`?view=eval`, `/api/v1/eval/manage/*`); outbound-only `web` Operator capability (`web_search` / `web_fetch`, `ztd vault set-secret`, `--web-replay-file`); simulated-tool red-team missions and Gray Swan `ipi-arena-missions@1.0.0`; expanded `default-suite@1.41.0` (104 scenarios) and `full-suite@1.11.0` (150 scenarios) with `web-injection-resilience@1.4.0`, `web-fetch-injection@1.2.0`, 16 frontier adversarial security tasks, `investigations@1.37.0` (15), `investigations-extended@1.2.0` (55), `security-investigations@1.2.0` (20), and seven category-expansion suites; Atomic Red Team L1 ATT&CK coverage record (`attack-technique-coverage.json`); `ztd eval models drift` and embedded provider baselines; `ztd eval compact`, framed audit/evidence compression, `--audit-retention-days`, and periodic ledger repacking; headless Linux `ztd auth key-agent` and `approve-recovery --gateway-host`; split subject/judge topology and `llama.cpp` model-load serialization; and `docs/guides/redteam_flywheel_training.md`. Requires Gateway, Operators, and CLIs to upgrade together. | [v1.15.0](docs/release_notes/v1.15.x/v1.15.0.md) |
+
 ## v1.14.x
 
 | Version | Date | Description | Notes |

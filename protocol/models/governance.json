@@ -210,8 +210,8 @@
     "protocol_version": {
       "type": "string",
       "required": false,
-      "default": "1.0",
-      "description": "UAP-compatible protocol version"
+      "default": "2",
+      "description": "Canonical envelope hash protocol version (\"2\" required for all new ingress; \"1.0\" retained only for historical record verification)"
     },
     "governance": {
       "type": "object",

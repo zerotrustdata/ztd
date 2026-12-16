@@ -3,8 +3,8 @@ doc_id: governance
 title: Governance Architecture
 audience: maintainers and coding agents
 status: current
-version: v1.12.0
-last_updated: 2026-12-05
+version: v1.15.0
+last_updated: 2026-12-16
 owners:
   - internal/constants/posture.go
   - internal/services/governance/
@@ -238,7 +238,7 @@ Non-empty fields are terminated with `|`. Empty optional fields and their delimi
 
 L1 Doctrine performs static verification on raw intent without network dependencies:
 1. **Protobuf Field Option Screening**: Scans fields of decoded messages for the `(ztd.common.v1).forbidden_patterns` custom extension, evaluating regular expressions against string values.
-2. **Payload Threat Detection**: Analyzes command lines, MCP arguments, A2A skill payloads, and file edits against built-in MITRE ATT&CK detectors and directory-loaded doctrine rules (`internal/services/governance/l1_doctrine.go`). MCP arguments are screened value by value. A `run_shell_command` call is also decoded into `models.RunShellCommandRequest`, and its joined command line (`CommandLine()`) is screened exactly as an `EXECUTE_BASH` command, so a threat split across `command` and `args` is still caught. Arguments that do not decode are a violation.
+2. **Payload Threat Detection**: Analyzes command lines, MCP arguments, A2A skill payloads, and file edits against built-in MITRE ATT&CK detectors and directory-loaded doctrine rules (`internal/services/governance/l1_doctrine.go`). MCP arguments are screened value by value. A `run_shell_command` call is also decoded into `models.RunShellCommandRequest`, and its joined command line (`CommandLine()`) is screened exactly as an `EXECUTE_BASH` command, so a threat split across `command` and `args` is still caught. Arguments that do not decode are a violation. Governed `web_search` and `web_fetch` calls additionally run `validateWebToolCall`, rejecting non-public SSRF URLs, UEI scrubbing tokens, and secret/canary exfiltration patterns before dispatch.
 3. **Directory Doctrine Files**: `NewL1DoctrineFromDir` loads external JSON catalogs (e.g. `blacklist_doctrine.json`, `gitleaks_doctrine.json`, `owasp_crs_doctrine.json`).
 4. **Doctrine Bundle Identity**: Records a deterministic `doctrine_bundle_hash` and `doctrine_bundle_version` (`ztd-l1-doctrine-v1+<source@version>`) in stage evidence.
 

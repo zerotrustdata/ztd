@@ -3,8 +3,8 @@ doc_id: docs
 title: Documentation Guide
 audience: maintainers and coding agents
 status: current
-version: v1.12.0
-last_updated: 2026-12-05
+version: v1.15.0
+last_updated: 2026-12-16
 owners:
   - docs/
   - protocol/docs/
@@ -346,6 +346,9 @@ This catalog provides the authoritative inventory of all first-party documentati
 - [v1.11.1 Release Notes](../release_notes/v1.11.x/v1.11.1.md): Public mirror detail-window validation and bundle purging, fleet harness hardening, `embedded-operator` deploy enrollment sealing, worker CSR fingerprint verification, `devops-fleet@1.5.0`, `--data-operators` rollout pinning, SSH/keystore fixes, and `gorilla/websocket` `GO-2026-6278` fix.
 - [v1.11.2 Release Notes](../release_notes/v1.11.x/v1.11.2.md): Red-team missions (`ztd eval missions`), `ztd eval query` and sealed query index, `ztd eval models train`, encrypted `ztd eval export`/`import`, the Evaluation Explorer Datasets page with Stripe-delivered export bundles, vendored public refusal benchmark suites, independent Gateway explorer listener, and managed llama.cpp router fixes.
 - [v1.12.0 Release Notes](../release_notes/v1.12.x/v1.12.0.md): End-to-end post-quantum cryptography (FIPS 203 ML-KEM TLS 1.3, FIPS 204 ML-DSA-65 PKI and signatures, `GOFIPS140=v1.26.0`), L1 `FileEdit`/`FileRestore` path doctrine and `halo_mitre_doctrine.json`, `fs_file_match` and `agent-trace.v15`, `native-tools@1.0.0` and `full-suite@1.1.0`, `ztd eval query` clean-SFT filters, and Gemma 4 structured tool LoRA support.
+- [v1.13.0 Release Notes](../release_notes/v1.13.x/v1.13.0.md): Five native hosted inference providers, public platform enrollment without owner CLI credentials, strict `data`-only capability enforcement, Explorer view schema `1.17.0`, mission replay, `ztd eval query --union` and SMPO export, `ztd eval jobs check`, SMPO LoRA training with `scripts/lora_merge.py`, and `grading-contract.v6`.
+- [v1.14.0 Release Notes](../release_notes/v1.14.x/v1.14.0.md): Single-port HTTPS Gateway (`:8443`) with Device Link Keys (`ztd_dlk_...`), permanent run withdrawal (`ztd eval runs unpublish`), frozen Lite thinking policy and `--role lite` missions, score-smoothed SMPO pair weighting, suite-fair Explorer leaderboards, and Go `1.27.5` security updates.
+- [v1.15.0 Release Notes](../release_notes/v1.15.x/v1.15.0.md): Gateway Console Evaluations control plane (`?view=eval`, `/api/v1/eval/manage/*`), governed `web` capability (`web_search`/`web_fetch`, `web-injection-resilience`, `web-fetch-injection`), expanded `default-suite@1.41.0` (104 scenarios) and `investigations-extended@1.2.0`, seven category-expansion suites, `ipi-arena-missions@1.0.0` simulated-tool missions, Atomic Red Team L1 coverage record, `ztd eval models drift`, `ztd eval compact` and `--audit-retention-days`, headless Linux `ztd auth key-agent`, and llama.cpp model-load serialization.
 
 ## Procedures
 

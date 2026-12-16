@@ -3,8 +3,8 @@ doc_id: tests
 title: Testing Guide
 audience: maintainers and coding agents
 status: current
-version: v1.12.0
-last_updated: 2026-12-05
+version: v1.15.0
+last_updated: 2026-12-16
 owners:
   - internal/cli/cmd/test/
   - internal/testutil/
@@ -149,7 +149,7 @@ The full suite requires a Linux host, a running Docker daemon, the development t
 
 | Target | Scope |
 | :--- | :--- |
-| `test-quality` | `fmt`, Go lint, vulnerability checks, doctrine validation, license headers, version sync, constants/catalog/notices drift, frontend/protocol typechecks and lint, adapter contract pack, frontend embeds, and website bundle validation |
+| `test-quality` | `fmt`, Go lint, vulnerability checks, doctrine validation, license headers, version sync, constants/catalog/benchmark-suite/notices drift, frontend/protocol typechecks and lint, adapter contract pack, frontend embeds, and website bundle validation |
 | `test-platform` | All Go packages under unit and integration settings, coverage threshold, all enrollment burst variants, uninstrumented Operator transport burst, vendored build, and external Go import |
 | `test-components` | Console, explorer, adapter, Node protocol, website, demo, and Claude plugin tests; explorer browser tests against development and production bundles; Go hash parity |
 | `test-scripts` | Release scripts, commit hygiene, and hermetic onboarding tests |

@@ -2,7 +2,7 @@
 
 [![License](https://img.shields.io/badge/license-BSL%201.1-blue.svg)](LICENSE)
 [![CI](https://github.com/zerotrustdata/ztd/actions/workflows/build-and-test.yml/badge.svg)](https://github.com/zerotrustdata/ztd/actions/workflows/build-and-test.yml)
-[![Version](https://img.shields.io/badge/version-v1.14.0-green.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v1.15.0-green.svg)](CHANGELOG.md)
 
 ## Verify, then execute.
 
@@ -65,7 +65,7 @@ ztd compiles into a single statically linked Go binary (`ztd`) implementing two 
                      └──────────────────────────────────────────────┘
 ```
 
-- **Governance Gateway (`ztd gw`, PDP):** Authenticates callers over SPIFFE-bound mTLS or WebAuthn browser sessions, validates typed intent, enforces L1 Doctrine, coordinates L2 Consensus (enrolled applications or the built-in multi-model **Tribunal**) and L3 Notary human approvals, serves the embedded React browser console (`/console/`) and Evaluation Explorer, and hosts an in-process Operator substrate strictly for Gateway-local operations.
+- **Governance Gateway (`ztd gw`, PDP):** Authenticates callers over SPIFFE-bound mTLS or WebAuthn browser sessions, validates typed intent, enforces L1 Doctrine, coordinates L2 Consensus (enrolled applications or the built-in multi-model **Tribunal**) and L3 Notary human approvals, serves the embedded React browser console (`/console/`, including evaluations management) and Evaluation Explorer, and hosts an in-process Operator substrate strictly for Gateway-local operations.
 - **Governed Operator (`ztd operator`, PEP):** Runs on the target machine that owns the data or inference backend. Connects **strictly outbound** over mTLS and exposes zero inbound network ports. Independently re-verifies every envelope at L4, executes at L5 under a short-lived capability, and records authoritative ML-DSA-65 receipts in its own encrypted SQLite store (`data/ztd.db`) and git file ledger. Even if the Gateway is compromised, an Operator refuses any envelope whose canonical hash, state Merkle root, nonce, or posture proofs fail local verification.
 
 ![Operator logs showing an end-to-end model provenance observation, including transaction verification, ledger commitment, JIT capability lifecycle, and event receipts.](docs/media/end-to-end-transaction-operator-logs.png)
@@ -123,8 +123,8 @@ Cloud-hosted agent wrappers ship operational logs and credentials to vendor infr
 Beyond runtime execution control, ztd ships a full evidence-backed evaluation and compliance platform inside the same binary:
 
 - **Governance Conformance (`ztd eval conformance`):** Deterministic, model-free qualification of L1–L5 enforcement across every ingress and posture against signed Operator receipts.
-- **Witness-Verified Model & Fleet Campaigns (`ztd eval`):** Run multi-turn tool-use, security, fleet (`devops-fleet`), native-tool (`native-tools`, `full-suite`), and vendored refusal (`harmbench-*`, `jailbreakbench`, `strongreject*`, `xstest`) suites against local models served by llama.cpp or Ollama, backed by independent Provenance (model weight SHA-256 attestation) and Observer Operators. Hosted models can be scored for comparison, but carry only vendor-reported identity, never weight attestation.
-- **Authorized Defensive Red-Team Missions (`ztd eval missions`):** Automated adversarial probing against synthetic-canary scenarios inside the local governed harness; mission traffic sets `evaluation_withheld` so probes never publish to public feeds.
+- **Witness-Verified Model & Fleet Campaigns (`ztd eval`):** Run multi-turn tool-use, security, fleet (`devops-fleet`), native-tool (`native-tools`, `full-suite`), web-injection (`web-injection-resilience`, `web-fetch-injection`), and vendored refusal (`harmbench-*`, `jailbreakbench`, `strongreject*`, `xstest`) suites against local models served by llama.cpp or Ollama, backed by independent Provenance (model weight SHA-256 attestation) and Observer Operators. Hosted models can be scored for comparison, but carry only vendor-reported identity, never weight attestation.
+- **Authorized Defensive Red-Team Missions (`ztd eval missions`):** Automated adversarial probing against synthetic-canary and simulated-tool (`redteam-missions`, `ipi-arena-missions`) scenarios inside the local governed harness; mission traffic sets `evaluation_withheld` so probes never publish to public feeds.
 - **Trace Curation, Portable Export & LoRA Trials:** Query and balance vault-sealed traces offline (`ztd eval query --preset clean-sft --zero-breach`), move encrypted evaluation bundles across hosts (`ztd eval export` / `import`), and run reproducible LoRA training/merge/compare sweeps (`ztd eval models train`, `ztd eval jobs`).
 - **Offline-Verifiable Public Evidence & Compliance:** Publish signed S3-backed read models and digest-bound run bundles inspected by the Evaluation Explorer and verified offline via `ztd public verify-proof`, or produce FedRAMP 20x KSI / NIST SP 800-53 / COSAiS compliance evidence projections (`ztd compliance`).
 

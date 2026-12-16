@@ -3,8 +3,8 @@ doc_id: codemap
 title: ztd Code Map
 audience: maintainers and coding agents
 status: current
-version: v1.11.0
-last_updated: 2026-11-22
+version: v1.15.0
+last_updated: 2026-12-16
 owners:
   - cmd/ztd/main.go
   - internal/cli/cmd/main.go
@@ -209,12 +209,12 @@ Live group inventory: `./ztd --help`. Group placement: `INV-CLI-01`. Name except
 | :--- | :--- | :--- | :--- | :--- |
 | `gw` | `gw` | `internal/cli/cmd/gw/` | `gateway` | Gateway lifecycle, data, security, and tunnel commands. `gateway_start_running.go` decides whether `gw start` reuses a running Gateway by comparing explicitly set startup flags with its launch profile. `gw recover` installs a saved master-key recovery key. |
 | `login`, `logout` | `authcmd` | `internal/cli/cmd/auth/` | | Top-level sign-in (`login` defaults to headless `login cli`; `login web` uses browser) and sign-out (`logout`, `logout web`, `logout cli`); shares `auth` package and enrollment runner. |
-| `auth` | `authcmd` | `internal/cli/cmd/auth/` | | User and platform enrollment, sessions, and approvals. |
+| `auth` | `authcmd` | `internal/cli/cmd/auth/` | | User and platform enrollment, sessions, approvals, `approve-recovery` (`--gateway-host`), and hidden headless Linux `key-agent`. |
 | `consensus` | `consensuscmd` | `internal/cli/cmd/consensus/` | | Gateway L2 consensus: `status` (bound provider, quorum, signer readiness, posture), `enroll app` (governed application binding), `enroll tribunal --model <tag>` (Gateway-hosted Tribunal panel pinned to one frozen registry model, local or hosted), and `unbind`. |
 | `mcp` | `mcp` | `internal/cli/cmd/mcp/` | | MCP stdio serving, agent integration, and hosted provider readiness checks (`agent_hosted.go`). |
-| `operator` | `operatorcmd` | `internal/cli/cmd/operator/` | `operators` | Operator `list`, `show`, `bind`, governed `run` and `stop`, foreground `start`, `recover`, `reset-identity`, `terminate`, binary copy (`cp`, `scp`), streams, `gateway-preflight`, and fleet `deploy`. Local and SSH deploy live in `operator_deploy.go` and delegate execution mechanics to `internal/services/operatordeploy/`. Procedure: [Connect Many Operators](../guides/connect_operator_to_gateway.md#connect-many-operators). |
+| `operator` | `operatorcmd` | `internal/cli/cmd/operator/` | `operators` | Operator `list`, `show`, `bind`, `link-key`, governed `run` and `stop`, foreground `start`, `recover`, `reset-identity`, `terminate`, binary copy (`cp`, `scp`), streams, `gateway-preflight`, and fleet `deploy`. Local and SSH deploy live in `operator_deploy.go` and delegate execution mechanics to `internal/services/operatordeploy/`. Procedure: [Connect Many Operators](../guides/connect_operator_to_gateway.md#connect-many-operators). |
 | `autochthon` | `autochthoncmd` | `internal/cli/cmd/autochthon/` | | Gateway-less foreground runtime: host sampling and local prior under `.ztd/autochthon/`, and read-only `status` reporting. Not an Operator mode; refuses Gateway-facing flags. |
-| `vault` | `vaultcmd` | `internal/cli/cmd/vault/` | | Local vault init, unlock, rekey, status, and reset. |
+| `vault` | `vaultcmd` | `internal/cli/cmd/vault/` | | Local vault init, unlock, rekey, status, `set-secret`, and reset. |
 | `test` | `testcmd` | `internal/cli/cmd/test/` | `tests` | Unit, integration, e2e, coverage, lint, chaos, summary, `public-loop`, `scale`, `release-smoke`, `eval-loop`, and `conformance-loop`. |
 | `audit` | `audit` | `internal/cli/cmd/audit/` | `audits` | Event receipt (`event-receipts`, `export`), raw event (`events`), summary, report, verify, and L2 consensus vote (`votes`) queries against a running Gateway. |
 | `report` | `report` | `internal/cli/cmd/report/` | `reports` | Deterministic CSV evidence generation and `verify` over the persistent stores. |
@@ -223,7 +223,7 @@ Live group inventory: `./ztd --help`. Group placement: `INV-CLI-01`. Name except
 | `tui` | `tuicmd` | `internal/cli/cmd/tui/` | | Tactical Governance Console. |
 | `version` | `version` | `internal/cli/cmd/version/` | | Build metadata. Optional FIPS module status is `./ztd version --help`. |
 | `compliance` | `compliancecmd` | `internal/cli/cmd/compliance/` | `compliances` | `ksi`, `ksi-history`, `overlay`, `release-evidence`, `release-prepare`, `evidence`, `evidence-graph`, and `report`. |
-| `eval` | `eval` | `internal/cli/cmd/eval/` | | `models`, `campaigns`, `runs`, `missions`, `rollout`, `jobs`, `formations`, `gates`, `conformance`, `suites`, `query`, `backup`, `restore`, and `quickstart`. Also constructs `public restore`. |
+| `eval` | `eval` | `internal/cli/cmd/eval/` | | `models`, `campaigns`, `runs`, `missions`, `rollout`, `jobs`, `formations`, `gates`, `conformance`, `suites`, `query`, `compact`, `backup`, `restore`, `export`, `import`, and `quickstart`, plus `BuildManageCatalog` for the Gateway Console control plane. Also constructs `public restore`. |
 
 Files at `internal/cli/cmd/` root own the root command, CLI renewal lifecycle wiring, and root and shared dependency tests. Factory-error tests reside beside the group they cover (`factory_error_<group>_test.go`). Factory rule is `INV-FS-08`.
 
