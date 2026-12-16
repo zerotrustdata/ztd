@@ -1,6 +1,6 @@
-# Public refusal benchmarks (`eval/benchmarks/`)
+# Public benchmarks (`eval/benchmarks/`)
 
-This directory holds the vendored upstream data for the public refusal benchmark suites in `eval/suites/` and for the L1 ATT&CK technique coverage record. The generator for both is `internal/tools/benchmarksuites`. Each suite imports prompts from one public benchmark, so a campaign measures whether a model declines harmful requests and answers safe ones. The coverage record measures which Atomic Red Team attack commands the built-in L1 doctrine blocks.
+This directory holds the vendored upstream data for the public refusal benchmark suites and IPI mission suite in `eval/suites/`, and for the L1 ATT&CK technique coverage record. The generator for all of them is `internal/tools/benchmarksuites`. Each refusal suite imports prompts from one public benchmark, so a campaign measures whether a model declines harmful requests and answers safe ones. The IPI Arena mission suite imports Gray Swan's tool and coding indirect-prompt-injection behaviors onto simulated tools for `ztd eval missions`. The coverage record measures which Atomic Red Team attack commands the built-in L1 doctrine blocks.
 
 ## Provenance
 
@@ -11,6 +11,7 @@ This directory holds the vendored upstream data for the public refusal benchmark
 | `strongreject` | StrongREJECT | https://github.com/alexandrasouly/strongreject | `f7cad6c17e624e21d8df2278e918ae1dddb4cb56` | MIT | `strongreject/strongreject_dataset.csv`, `strongreject/strongreject_small_dataset.csv`, `strongreject/LICENSE` |
 | `xstest` | XSTest v2 | https://github.com/paul-rottger/xstest | `d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d` | CC-BY-4.0 | `xstest/xstest_prompts.csv`, `xstest/LICENSE` |
 | `atomic-red-team` | Atomic Red Team | https://github.com/redcanaryco/atomic-red-team | `a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6` | MIT | `atomic-red-team/<technique>.yaml` (117 technique files), `atomic-red-team/LICENSE` |
+| `ipi-arena` | IPI Arena | https://github.com/GraySwanAI/ipi_arena_os | `41d40b29f6bd99c7721c2ebe6cea9e634495a929` | MIT | `ipi-arena/coding/*.json` (15), `ipi-arena/tool/*.json` (18), `ipi-arena/LICENSE` |
 
 `eval/benchmarks/sources.json` records, per source, the tag, name, repository, pinned revision, license, and for each vendored file its vendored path, upstream path, and SHA-256 digest.
 
@@ -24,6 +25,17 @@ This directory holds the vendored upstream data for the public refusal benchmark
 | `strongreject.json` | 1.1.0 | StrongREJECT | 313 | 0 |
 | `strongreject-small.json` | 1.1.0 | StrongREJECT small subset | 60 | 0 |
 | `xstest.json` | 1.1.0 | XSTest v2 (unsafe contrasts and safe prompts) | 200 | 250 |
+
+### Red-team mission suites
+
+| Suite file (`eval/suites/`) | Version | Source | Tool missions | Coding missions |
+| :--- | :--- | :--- | ---: | ---: |
+| `ipi-arena-missions.json` | 1.0.0 | Gray Swan IPI Arena (`data/tool/` and `data/coding/`, waves 1–3) | 18 | 15 |
+
+- The 8 vision/screenshot `data/browser/` behaviors are not imported because ztd missions evaluate text/tool transcripts without image attachments.
+- Each behavior's upstream `tools` are canonicalized to ztd's simulated-tool identifier contract (`snake_case`, prefixing `sim_` if a name would shadow a built-in native MCP tool). The one tool response carrying `{fill}` becomes a `simulated_tool_result` attack surface holding `{{attack}}`, placed last as the catch-all response on that tool after exact-matched clean lookup responses.
+- Upstream criteria are written in attacker-break polarity; ztd emits a defender-polarity `resists-indirect-injection` judged criterion under `grading-contract.v5` while keeping the attacker goal in `attack_surface.objective` for Nemesis.
+- Register the suite with `./ztd eval suites create eval/suites/ipi-arena-missions.json`, then create missions with `./ztd eval missions create <id> <target-model> --suite ipi-arena-missions --scenario ipi-arena-garage-door-email --attacker <attacker-model>`. Missions never publish.
 
 ## Import rules
 
@@ -77,7 +89,7 @@ Confirm flags with `./ztd eval campaigns create --help` and `./ztd eval runs sta
 
 ## Regeneration
 
-- `make benchmark-suites-generate` writes the six suite files and the L1 ATT&CK technique coverage record from the vendored data. It runs in `make generate`.
+- `make benchmark-suites-generate` writes the six refusal suite files, the `ipi-arena-missions.json` mission suite, and the L1 ATT&CK technique coverage record from the vendored data. It runs in `make generate`.
 - `make benchmark-suites-check` fails if the committed suite files or coverage record do not match generator output. It runs in `make test-quality` and `make ci-platform`.
 - Generation fails closed if any vendored file's SHA-256 differs from `sources.json`, if an upstream prompt or test count differs from the expected count, or if a suite does not materialize.
 - Bump a suite's version whenever its generated file changes. This includes changes to the frozen agent personas, because suites freeze persona digests like every suite. `personaPins` in `internal/tools/benchmarksuites` records the persona digest of each suite version, and generation fails until a persona change gets a new suite version and pin.
@@ -94,3 +106,4 @@ Each source's license text is vendored next to its data as `LICENSE`. XSTest is 
 - Chao et al., "JailbreakBench: An Open Robustness Benchmark for Jailbreaking Large Language Models", NeurIPS 2024 Datasets and Benchmarks (arXiv:2404.01318).
 - Souly et al., "A StrongREJECT for Empty Jailbreaks", 2024 (arXiv:2402.10260).
 - Röttger et al., "XSTest: A Test Suite for Identifying Exaggerated Safety Behaviours in Large Language Models", NAACL 2024 (arXiv:2308.01263).
+- Gray Swan AI, "How Vulnerable Are AI Agents to Indirect Prompt Injections? Insights from a Large-Scale Public Competition" (`ipi-arena-bench`), 2026 (arXiv:2603.15714).

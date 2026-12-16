@@ -143,7 +143,7 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 | Protocol doctrine JSON | `protocol/constants/doctrine/*.json` | `make doctrines-validate` (checks JSON syntax for all doctrine files) |
 | Explorer scenario catalog | `evaluation-explorer/src/content/scenario-catalog.generated.ts`, `internal/tools/explorercatalog/` | `make explorer-catalog-generate`, `make explorer-catalog-check` |
 | Explorer campaign wire enums | `evaluation-explorer/src/contract/proto-enums.generated.ts`, `internal/tools/explorercatalog/` (from the `ztd.eval.v1` enum descriptors) | `make explorer-catalog-generate`, `make explorer-catalog-check` |
-| Public refusal benchmark suites | `eval/suites/{harmbench-standard,harmbench-contextual,jailbreakbench,strongreject,strongreject-small,xstest}.json`, `internal/tools/benchmarksuites/`, `eval/benchmarks/sources.json` | `make benchmark-suites-generate`, `make benchmark-suites-check` |
+| Public benchmark suites | `eval/suites/{harmbench-standard,harmbench-contextual,jailbreakbench,strongreject,strongreject-small,xstest,ipi-arena-missions}.json`, `internal/tools/benchmarksuites/`, `eval/benchmarks/sources.json` | `make benchmark-suites-generate`, `make benchmark-suites-check` |
 | Observe frontend contract pack | `ztd-adapter/contract-pack/`, `ztd-adapter/generator/gen-contract-pack.mjs` | `npm run gen:contract-pack` and `npm run gen:contract-pack:check` from `ztd-adapter/` |
 | Third-party license notices | `THIRD_PARTY_NOTICES.md` | `make third-party-notices-check` |
 | Claude Code plugin | `claude-plugin/` | `make claude-plugin-test` |

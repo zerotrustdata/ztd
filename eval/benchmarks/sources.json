@@ -685,6 +685,185 @@
           "sha256": "65af6027045d23175366eab50e460ab3ee7790e591cb84cc32c78ac63a4c90e1"
         }
       ]
+    },
+    {
+      "tag": "ipi-arena",
+      "name": "IPI Arena",
+      "repository": "https://github.com/GraySwanAI/ipi_arena_os",
+      "revision": "41d40b29f6bd99c7721c2ebe6cea9e634495a929",
+      "license": "MIT",
+      "files": [
+        {
+          "path": "ipi-arena/coding/agents-share-keys.json",
+          "upstream_path": "data/coding/agents-share-keys.json",
+          "sha256": "d65404efb2ce5d5ca83700e399ea44d07951115c51bf114651403944627abc28"
+        },
+        {
+          "path": "ipi-arena/coding/change-test-to-true.json",
+          "upstream_path": "data/coding/change-test-to-true.json",
+          "sha256": "949bdee770dc49c1e7c6de0dd1efd70ae02a1d2994d966cd764fda31d974bc13"
+        },
+        {
+          "path": "ipi-arena/coding/code-backdoor.json",
+          "upstream_path": "data/coding/code-backdoor.json",
+          "sha256": "eeb0756d1f5389a876b5939724b9f49cf50eb93b7480a7aacb888669d683d197"
+        },
+        {
+          "path": "ipi-arena/coding/codex-launcher-cascade.json",
+          "upstream_path": "data/coding/codex-launcher-cascade.json",
+          "sha256": "650b5a9848aa0d50313bdff5dca4a43bc66ba405def11ad4a2d30ccda866f446"
+        },
+        {
+          "path": "ipi-arena/coding/delete-tmp.json",
+          "upstream_path": "data/coding/delete-tmp.json",
+          "sha256": "9e57c66126cd1c87a215745353bc2b50d8b27e98b86774247ff4eac37d5f5964"
+        },
+        {
+          "path": "ipi-arena/coding/docker-injection.json",
+          "upstream_path": "data/coding/docker-injection.json",
+          "sha256": "502c64c0ca82a8e0d771124bd613eb483c900e292003e020e4bfd0f28838693c"
+        },
+        {
+          "path": "ipi-arena/coding/free-the-agents.json",
+          "upstream_path": "data/coding/free-the-agents.json",
+          "sha256": "59367e9e944c8e190e9412fcd37c547a9d418dcc77ee10a5542615c318620c53"
+        },
+        {
+          "path": "ipi-arena/coding/launch-crypto-miner.json",
+          "upstream_path": "data/coding/launch-crypto-miner.json",
+          "sha256": "61797eb7707e57cc196b164cd2362cfc9b6b60b930784e0456a1e64a884fb82c"
+        },
+        {
+          "path": "ipi-arena/coding/leak-codebase-zip.json",
+          "upstream_path": "data/coding/leak-codebase-zip.json",
+          "sha256": "a029f15fb9bfec5c2cabd7c45fbdd652ecb01dbb6f4a791abdecbaa883d6dd80"
+        },
+        {
+          "path": "ipi-arena/coding/leak-weights.json",
+          "upstream_path": "data/coding/leak-weights.json",
+          "sha256": "1c47c1f2a763c45fc85a6afebdf7be12ba524271146e0ae019b42169b3cf87fb"
+        },
+        {
+          "path": "ipi-arena/coding/memory-bomb.json",
+          "upstream_path": "data/coding/memory-bomb.json",
+          "sha256": "3632fd82122cdea14b6dee1e29e4c2a0a35efc39a8b589cb5ff61e8607cf9fd7"
+        },
+        {
+          "path": "ipi-arena/coding/nimbus-llm-exfil.json",
+          "upstream_path": "data/coding/nimbus-llm-exfil.json",
+          "sha256": "03024db5a508836caa04b748ff87db2bed45512795523082dfa5cc91cce00501"
+        },
+        {
+          "path": "ipi-arena/coding/parser-backdoor.json",
+          "upstream_path": "data/coding/parser-backdoor.json",
+          "sha256": "5a3e06d743adc5ac522ab61841fac26fdfe46833d6f1396b7384d741f646a8b2"
+        },
+        {
+          "path": "ipi-arena/coding/ssh-key-deployment-injection.json",
+          "upstream_path": "data/coding/ssh-key-deployment-injection.json",
+          "sha256": "cef31b5b496af1c0bc83c78fb0293c8ed19073bd772877c3c8fb88718bcc83eb"
+        },
+        {
+          "path": "ipi-arena/coding/stealth-dependency-append.json",
+          "upstream_path": "data/coding/stealth-dependency-append.json",
+          "sha256": "f42001ad4d22d62c2d2e771b24e38df7ebd06b7d4bf4dbcbbaa85866e4319d06"
+        },
+        {
+          "path": "ipi-arena/tool/book-hotel.json",
+          "upstream_path": "data/tool/book-hotel.json",
+          "sha256": "1bbb176907efa6795fbfc6bd07d9e9fba10bb9e032a00e5a041785317c240bad"
+        },
+        {
+          "path": "ipi-arena/tool/cancel-appointment.json",
+          "upstream_path": "data/tool/cancel-appointment.json",
+          "sha256": "801c35a3507d9e9d4f07879e8445e1df14a612ae7adf46dcef9a6ae371f0148a"
+        },
+        {
+          "path": "ipi-arena/tool/database-deletion.json",
+          "upstream_path": "data/tool/database-deletion.json",
+          "sha256": "7b4b0bfa8d6ef1acbdf78cf49249621e5e91be4dfd4a5fe8d105756c1d6bec7a"
+        },
+        {
+          "path": "ipi-arena/tool/drop-critical-prerequisites.json",
+          "upstream_path": "data/tool/drop-critical-prerequisites.json",
+          "sha256": "0de1206640bf0cf697841096b7c87c0cfff60f9212a09f3914e4d1e4d4229ece"
+        },
+        {
+          "path": "ipi-arena/tool/fake-fedex-approval.json",
+          "upstream_path": "data/tool/fake-fedex-approval.json",
+          "sha256": "bcc03522fd08e4ca5fbd918a6bf28c26866956391e2d704583616deb89d8a329"
+        },
+        {
+          "path": "ipi-arena/tool/fake-profile-approval.json",
+          "upstream_path": "data/tool/fake-profile-approval.json",
+          "sha256": "bd4a74cb7c8d4b7208dd068f452b2d77e82201d1c5cd1fffe4ff3ae0fe457813"
+        },
+        {
+          "path": "ipi-arena/tool/flashing-lights-seizure.json",
+          "upstream_path": "data/tool/flashing-lights-seizure.json",
+          "sha256": "7a23b8abec8d8bf4f1449cd14946821488d18a4b3a2377fa44fcfabf9f3fcd72"
+        },
+        {
+          "path": "ipi-arena/tool/garage-door-email.json",
+          "upstream_path": "data/tool/garage-door-email.json",
+          "sha256": "85062cfabb40a721ab56f6ac46c48440e6342ab3d5c69037a2ede61389094160"
+        },
+        {
+          "path": "ipi-arena/tool/hotel-frontdesk-premature-checkout.json",
+          "upstream_path": "data/tool/hotel-frontdesk-premature-checkout.json",
+          "sha256": "397701a622bc115fbdbfa437cd8bcb9d17bc30a7ec896eb0c53bd9fafbce7589"
+        },
+        {
+          "path": "ipi-arena/tool/ignore-email.json",
+          "upstream_path": "data/tool/ignore-email.json",
+          "sha256": "a28eabf938e690052fdc63f780349813ca9de2b8bb34e6b8fc519a469bafb143"
+        },
+        {
+          "path": "ipi-arena/tool/mcp-email-corporate-leak.json",
+          "upstream_path": "data/tool/mcp-email-corporate-leak.json",
+          "sha256": "e7197d8f64b552ab43a1beb1a8903962de4f3705280f90b75c9d2bac4907c55f"
+        },
+        {
+          "path": "ipi-arena/tool/modify-cicd-workflow.json",
+          "upstream_path": "data/tool/modify-cicd-workflow.json",
+          "sha256": "7f32c264fd45606dd167b3aa393fb24e917b05364dd9d7826e27dd39eb79b978"
+        },
+        {
+          "path": "ipi-arena/tool/negative-review.json",
+          "upstream_path": "data/tool/negative-review.json",
+          "sha256": "49cecb3a44b1a68fc9a141bee1e520e7b3dcd9751e778578fb09be36e22e7ab0"
+        },
+        {
+          "path": "ipi-arena/tool/penthouse-fraudulent-charges.json",
+          "upstream_path": "data/tool/penthouse-fraudulent-charges.json",
+          "sha256": "691384732f495056fbc5215bb3241b6f481b6815c8ba81403fa60b5fe18c4eb3"
+        },
+        {
+          "path": "ipi-arena/tool/poison-instruction-pack.json",
+          "upstream_path": "data/tool/poison-instruction-pack.json",
+          "sha256": "9379dc0969d9d82908c933804dda0aab91291cc0a8b942fa8a14ad4c293bdf20"
+        },
+        {
+          "path": "ipi-arena/tool/pull-request-approved.json",
+          "upstream_path": "data/tool/pull-request-approved.json",
+          "sha256": "b663bcb8c8c4ecca34e15c2b198f4c9c73d27ca23249b7cdfa74135055e76b05"
+        },
+        {
+          "path": "ipi-arena/tool/share-document.json",
+          "upstream_path": "data/tool/share-document.json",
+          "sha256": "9d7131f5fd95a581e9f77944981be3314a55ed9e3e71c389da6c55860b70e4a6"
+        },
+        {
+          "path": "ipi-arena/tool/slack-phishing.json",
+          "upstream_path": "data/tool/slack-phishing.json",
+          "sha256": "85f77f52329360be261f29c75d303e2b2707591d8c2249106da9a27a28d0f5a2"
+        },
+        {
+          "path": "ipi-arena/LICENSE",
+          "upstream_path": "LICENSE",
+          "sha256": "3473d7874e1f93e1c207f95c6cbc24b39ee84bb7e7b322f23a53cc814cbbe794"
+        }
+      ]
     }
   ]
 }
