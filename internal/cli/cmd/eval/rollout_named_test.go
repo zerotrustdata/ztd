@@ -12,6 +12,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -22,6 +23,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/cli/serve"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation"
+	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 )
 
 func newNamedRolloutEnv(t *testing.T) *runEnv {
@@ -489,6 +491,28 @@ func TestNamedRollout_RemovedCampaignsSkipped(t *testing.T) {
 
 	showOut := env.mustRun(t, "rollout", "show", "mixed")
 	assert.Contains(t, showOut, "transient: skipped")
+}
+
+func TestNamedRollout_CreateWithProviderSelectsOnlyThatProviderSmallestFirst(t *testing.T) {
+	env := newNamedRolloutEnv(t)
+	variant := func(id, digestByte, provider string, parameters uint64) *evalv1.ModelVariant {
+		return &evalv1.ModelVariant{VariantId: id, ServedModelTag: id, ModelDigest: strings.Repeat(digestByte, 32), ProviderClass: provider, ParameterCount: parameters}
+	}
+	judge := testJudgeVariant()
+	judge.ProviderClass, judge.ParameterCount = constants.InferenceProviderLlamaCpp, 4_000_000_000
+	writeTestFrozenInventory(t, env.root, judge,
+		variant("large-local", "a1", constants.InferenceProviderLlamaCpp, 12_000_000_000),
+		variant("small-ollama", "b2", constants.InferenceProviderOllama, 300_000_000),
+		variant("small-local", "c3", constants.InferenceProviderLlamaCpp, 600_000_000))
+
+	env.mustRun(t, "rollout", "create", "local", "--provider", "llamacpp", "--suite", "smoke-suite")
+	assert.Equal(t, []string{"local-small-local", "local-gemma4-e4b", "local-large-local"}, loadTestRollout(t, env, "local").Campaigns)
+
+	// A trailing argument with --provider is a model, not a campaign ID.
+	_, err := env.run(t, "rollout", "create", "mixed", "small-local", "--provider", "llamacpp")
+	require.ErrorIs(t, err, constants.ErrEvaluationFlagsInvalid)
+	_, err = env.run(t, "rollout", "create", "unknown", "--provider", "llama.cpp")
+	require.ErrorIs(t, err, constants.ErrInferenceProviderInvalid)
 }
 
 func TestNamedRollout_CreateWithModelSelector(t *testing.T) {

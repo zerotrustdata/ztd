@@ -454,6 +454,40 @@ for (const viewport of [
   });
 }
 
+for (const width of [1920, 2440]) {
+  test(`Live activity shows whole task and model names at ${width}px`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 1000 });
+    const row = {
+      dataset_id: 'ds-live-widths', run_id: 'live-widths-run', assignment_id: 'wide-assignment', task_id: 'sec-rbac-wildcard-cluster-escalation',
+      variant_id: 'gemini-3.1-flash-lite-preview', role: 'primary', quality_state: 'live_in_progress', lifecycle_status: 'running', completed: 0, total: 75,
+      ...FIXTURE_RELEASE, release_basis: 'PUBLIC_RELEASE_BASIS_RECORDED', schema_version: '1.12.0',
+    };
+    const run = { ...fixtureEvaluationSummaries[0]!, dataset_id: row.dataset_id, run_id: row.run_id, model_role_mapping: { primary: row.variant_id } };
+    await installMirror(page, [run,
+      { ...row, kind: 'assignment_started', event_id: 'wide-started', observed_at: '2026-10-16T14:58:00.000Z' },
+      {
+        ...row, kind: 'stage_updated', event_id: 'wide-vote', observed_at: '2026-10-16T14:58:02.000Z',
+        stage_label: `tribunal vote\n${JSON.stringify({ member_app_id: 'tribunal-axiom', outcome: 'approve', transaction_id: 'tx-1' })}`,
+      },
+    ]);
+    await page.goto('/live?release=all');
+
+    const live = page.getByRole('region', { name: 'Live activity', exact: true });
+    await expect(live.locator('tbody tr')).toHaveCount(1);
+    for (const name of ['.stream-task-link > span:first-child', '.stream-model-link']) {
+      expect(await live.locator(`tbody ${name}`).evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    }
+    const [taskWidth, modelWidth] = await live.locator('tbody .stream-task-cell, tbody .stream-model-cell')
+      .evaluateAll((cells) => cells.map((cell) => cell.getBoundingClientRect().width));
+    expect(Math.abs(taskWidth! - modelWidth!)).toBeLessThan(2);
+    const seatTops = await live.locator('.tribunal-seat').evaluateAll((seats) => seats.map((seat) => seat.getBoundingClientRect().top));
+    expect(seatTops).toHaveLength(5);
+    if (width > 2400) expect(new Set(seatTops).size).toBe(1);
+    expect(await live.locator('.stream-scroll').evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath(`live-widths-${width}.png`) });
+  });
+}
+
 test('Evals tables keep sortable detail columns at desktop and mobile widths', async ({ page }) => {
   const records = [
     { ...formationRun, run_id: 'alpha-run', campaign_id: 'Alpha campaign' },

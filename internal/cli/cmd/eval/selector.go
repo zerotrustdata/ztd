@@ -20,13 +20,14 @@ import (
 
 // ModelSelector is the one model selection grammar shared by every eval
 // command that operates on a set of models: positional served tags or variant
-// IDs, or the --family, --max-params, and --all filters.
+// IDs, or the --provider, --family, --max-params, and --all filters.
 //
 // Positional IDs are mutually exclusive with every filter flag. --all is
-// mutually exclusive with --family and --max-params. --max-params may narrow
-// --family and may also stand alone.
+// mutually exclusive with the other filters. --provider, --family, and
+// --max-params each stand alone and narrow one another when combined.
 type ModelSelector struct {
 	IDs       []string
+	Provider  []string
 	Family    []string
 	MaxParams string
 	All       bool
@@ -34,6 +35,13 @@ type ModelSelector struct {
 
 // bindFlags registers the filter flags on cmd.
 func (s *ModelSelector) bindFlags(cmd *cobra.Command) {
+	cmd.Flags().StringSliceVar(&s.Provider, "provider", nil, "Select models by exact provider class (for example llamacpp, openai); comma-separated or repeat the flag for multiple")
+	s.bindModelFlags(cmd)
+}
+
+// bindModelFlags registers every filter flag except --provider, for a command
+// whose own --provider names the Inference Operator's provider.
+func (s *ModelSelector) bindModelFlags(cmd *cobra.Command) {
 	cmd.Flags().StringSliceVar(&s.Family, "family", nil, "Select models by family (for example gemma4, granite); comma-separated or repeat the flag for multiple")
 	cmd.Flags().StringVar(&s.MaxParams, "max-params", "", "Select models with at most this many parameters (for example 12b, 1.5B, 350m)")
 	cmd.Flags().BoolVar(&s.All, "all", false, "Select every model in scope")
@@ -54,19 +62,42 @@ func (s *ModelSelector) IsSet() bool {
 	if s == nil {
 		return false
 	}
-	return len(s.IDs) > 0 || len(s.Family) > 0 || s.MaxParams != "" || s.All
+	return len(s.IDs) > 0 || len(s.narrowingFlags()) > 0 || s.All
+}
+
+// narrowingFlags names the set filter flags other than --all.
+func (s *ModelSelector) narrowingFlags() []string {
+	var flags []string
+	if len(s.Provider) > 0 {
+		flags = append(flags, "--provider")
+	}
+	if len(s.Family) > 0 {
+		flags = append(flags, "--family")
+	}
+	if s.MaxParams != "" {
+		flags = append(flags, "--max-params")
+	}
+	return flags
 }
 
 func (s *ModelSelector) validate() error {
 	if s == nil {
 		return nil
 	}
-	hasFilter := len(s.Family) > 0 || s.MaxParams != ""
-	if len(s.IDs) > 0 && (hasFilter || s.All) {
-		return fmt.Errorf("evaluation: model selector: positional models cannot be combined with --family, --max-params, or --all: %w", constants.ErrEvaluationFlagsInvalid)
+	narrowing := s.narrowingFlags()
+	if s.All && len(narrowing) > 0 {
+		return fmt.Errorf("evaluation: model selector: --all cannot be combined with %s: %w", strings.Join(narrowing, ", "), constants.ErrEvaluationFlagsInvalid)
 	}
-	if s.All && hasFilter {
-		return fmt.Errorf("evaluation: model selector: --all cannot be combined with --family or --max-params: %w", constants.ErrEvaluationFlagsInvalid)
+	if s.All {
+		narrowing = append(narrowing, "--all")
+	}
+	if len(s.IDs) > 0 && len(narrowing) > 0 {
+		return fmt.Errorf("evaluation: model selector: positional models cannot be combined with %s: %w", strings.Join(narrowing, ", "), constants.ErrEvaluationFlagsInvalid)
+	}
+	for _, class := range s.Provider {
+		if err := validateProviderClass(class); err != nil {
+			return fmt.Errorf("evaluation: model selector: %w", err)
+		}
 	}
 	return nil
 }
@@ -97,7 +128,7 @@ func (s *ModelSelector) Resolve(variants []*evalv1.ModelVariant) ([]*evalv1.Mode
 		return nil, err
 	}
 	if !s.IsSet() {
-		return nil, fmt.Errorf("evaluation: model selector: name models or pass --family, --max-params, or --all: %w", constants.ErrEvaluationSelectionEmpty)
+		return nil, fmt.Errorf("evaluation: model selector: name models, or pass --all or a filter such as --family or --max-params: %w", constants.ErrEvaluationSelectionEmpty)
 	}
 	selected, err := s.apply(variants)
 	if err != nil {
@@ -130,6 +161,9 @@ func (s *ModelSelector) apply(variants []*evalv1.ModelVariant) ([]*evalv1.ModelV
 		return nil, err
 	}
 	selected := append([]*evalv1.ModelVariant(nil), variants...)
+	if len(s.Provider) > 0 {
+		selected = evaluation.FilterVariantsByProviderClass(selected, s.Provider)
+	}
 	if len(s.Family) > 0 {
 		selected = filterVariantsByFamilies(selected, s.Family)
 	}

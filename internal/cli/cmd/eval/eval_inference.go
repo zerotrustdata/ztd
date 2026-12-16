@@ -220,7 +220,15 @@ func probeRequestProviderClass(providerClass string) string {
 // validateProbeProviderClass admits an empty class (the default Operator's
 // local provider), a local provider class, or a hosted provider class.
 func validateProbeProviderClass(providerClass string) error {
-	if providerClass != "" && !constants.IsHostedInferenceProvider(providerClass) && !constants.IsLocalInferenceProvider(providerClass) {
+	if providerClass == "" {
+		return nil
+	}
+	return validateProviderClass(providerClass)
+}
+
+// validateProviderClass admits a local or hosted provider class.
+func validateProviderClass(providerClass string) error {
+	if !constants.IsHostedInferenceProvider(providerClass) && !constants.IsLocalInferenceProvider(providerClass) {
 		return fmt.Errorf("--provider %q must be ollama, llamacpp, gemini, anthropic, openai, baseten, nebius, openrouter, mistral, or meta: %w", providerClass, constants.ErrInferenceProviderInvalid)
 	}
 	return nil

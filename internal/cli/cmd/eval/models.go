@@ -166,6 +166,7 @@ func modelsListCmd(deps nativeEvalDeps) *cobra.Command {
 Examples:
   ztd eval models list
   ztd eval models list --scope registry --max-params 12b
+  ztd eval models list --scope registry --provider llamacpp
   ztd eval models list --family gemma4 --detailed`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {

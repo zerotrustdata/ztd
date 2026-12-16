@@ -365,9 +365,10 @@ export function SectionHeading({ kicker, title, description }: { kicker?: string
   );
 }
 
-export function StatTile({ label, value, hint }: { label: string; value: ReactNode; hint?: string }) {
+/** `wide` gives a sentence-length value the full row of a metric strip instead of one numeric column. */
+export function StatTile({ label, value, hint, wide = false }: { label: string; value: ReactNode; hint?: string; wide?: boolean }) {
   return (
-    <div className="stat-tile" data-testid={`stat-${label.replace(/\s+/g, '-').toLowerCase()}`}>
+    <div className={wide ? 'stat-tile stat-tile-wide' : 'stat-tile'} data-testid={`stat-${label.replace(/\s+/g, '-').toLowerCase()}`}>
       <div className="stat-label">{label}</div>
       <div className="stat-value">{value}</div>
       {hint ? <div className="stat-hint">{hint}</div> : null}

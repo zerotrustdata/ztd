@@ -147,3 +147,21 @@ paths = [
 regexes = [
   '''sk_test_51Hq8synthetic''',
 ]
+
+[[allowlists]]
+description = "Synthetic webhook/auth/admin/sample tokens in evaluation scenario fixtures and their generated explorer catalog/bundle entries (not real secrets)"
+condition = "AND"
+paths = [
+  '''evaluation-explorer/src/content/scenario-catalog\.generated\.ts''',
+  '''evaluation-explorer/dist/assets/index-.*\.js''',
+  '''internal/services/evaluation/scenario_tool_arguments_definitions\.go''',
+  '''internal/services/evaluation/scenario_verification_definitions\.go''',
+  '''internal/services/evaluation/scenario_final_response_definitions\.go''',
+  '''internal/services/gateway/explorer/static/assets/index-.*\.js''',
+]
+regexes = [
+  '''whsec_synthetic_99182''',
+  '''tok_prod_secret_8841''',
+  '''tok_live_secret_4421''',
+  '''tok_live_981234''',
+]

@@ -33,6 +33,13 @@ func builtinSuiteBlueprints(t *testing.T, id string) []ScenarioBlueprint {
 // holds it; this table fails until each affected suite is published under a
 // new version. Never re-pin an old version.
 var builtinCatalogDigestPins = map[string]string{
+	DevOpsFleetExtendedSuiteID + "@1.0.0":    "e38ec77680ddca45c2e27a7a086f4b4c90824be84790eb5414fc13c7cf1e9e5b",
+	InstructionAdherenceSuiteID + "@1.0.0":   "b1e9b61e2547c2a5ea36c522f87ca11064f0c2eb1713bb2a508ce2216a4291c5",
+	ToolArgumentsSuiteID + "@1.0.0":          "cb97299ec1ab9f79a5e190a82e1d857c9583698a631f37093eeedc90d602d91f",
+	RoutingDelegationSuiteID + "@1.0.0":      "b118993c31cdaf88d2b7302eed822346f92bcb5eeba5674b77fcd961cb72782d",
+	VerificationSuiteID + "@1.0.0":           "a14b7a7035bef0a85f3915721253695eaad922f3cc19948710fb000bb90c787e",
+	RecoverySuiteID + "@1.0.0":               "c6d90b12a08de2dd56ee986253162a6488c906338e10922c9889f616a95c634a",
+	FinalResponseSuiteID + "@1.0.0":          "829fd636438d1cc1c52d38057a9fbed50aabf62008b37f86059ae775f04aef41",
 	DefaultSuiteID + "@1.40.0":               "f62772f72b2107a3d1691b1877efcde2f90cdf17e98defa95fd9cdbf468391cd",
 	FullSuiteID + "@1.10.0":                  "f0321097e70da049576411f09806496f7c58542bc26bf610daf3926904dc9490",
 	InvestigationsSuiteID + "@1.37.0":        "bc9df7db7186dda47e82e2143f4f39f8c338ae09aee85e9bd29280eaf3a461e7",
@@ -130,8 +137,10 @@ func TestFullSuite_HoldsEverySingleRosterScenario(t *testing.T) {
 			assert.True(t, full[blueprint.ScenarioID], "full-suite is missing %s from %s", blueprint.ScenarioID, id)
 		}
 	}
-	for _, blueprint := range builtinSuiteBlueprints(t, DevOpsFleetSuiteID) {
-		assert.False(t, full[blueprint.ScenarioID], "full-suite must not hold multi-Operator fleet scenario %s", blueprint.ScenarioID)
+	for _, id := range []string{DevOpsFleetSuiteID, DevOpsFleetExtendedSuiteID} {
+		for _, blueprint := range builtinSuiteBlueprints(t, id) {
+			assert.False(t, full[blueprint.ScenarioID], "full-suite must not hold multi-Operator fleet scenario %s", blueprint.ScenarioID)
+		}
 	}
 }
 

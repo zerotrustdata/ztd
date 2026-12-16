@@ -399,7 +399,7 @@ function MeasuredStrip({ groups, isHostedCell }: { groups: ReturnType<typeof mea
         <StatTile key={measure.label} label={measure.label} value={measure.format(measure.value!)} />
       ))}
       {showHostedNoTelemetry ? (
-        <StatTile label="Provider-boundary telemetry" value={HOSTED_NO_TELEMETRY_LABEL} />
+        <StatTile label="Provider-boundary telemetry" value={HOSTED_NO_TELEMETRY_LABEL} wide />
       ) : null}
     </div>
   );

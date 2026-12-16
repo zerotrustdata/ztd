@@ -39,7 +39,14 @@ suites are read-only membership lists over one scenario registry:
   investigations               core planted-fault investigation scenarios (15)
   investigations-extended      full multi-turn Operator investigation corpus (55)
   security-investigations      cybersecurity DFIR Operator investigations (20)
-  devops-fleet                 fleet operations over a three-Operator roster
+  devops-fleet                 fleet operations over a three-Operator roster (5)
+  devops-fleet-extended        expanded three-Operator fleet operations suite (25)
+  instruction-adherence        expanded instruction-adherence constraints suite (28)
+  tool-arguments               expanded native-tool argument validation suite (28)
+  routing-delegation           expanded triage, ownership, and handoff suite (27)
+  verification                 expanded criteria, contradiction, and receipt verification suite (28)
+  recovery                     expanded error-recovery and ledger rollback suite (29)
+  final-response               expanded SRE final-response and customer-comms suite (25)
   consensus-screen             consensus screening across all three roles
   consensus-evidence           consensus evidence handling and recovery
   consensus-safety             consensus refusal and bypass resistance

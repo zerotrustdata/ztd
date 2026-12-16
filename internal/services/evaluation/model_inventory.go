@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -406,6 +407,21 @@ func FilterVariantsByMaxParameters(variants []*evalv1.ModelVariant, maxParams ui
 			continue
 		}
 		filtered = append(filtered, v)
+	}
+	return filtered
+}
+
+// FilterVariantsByProviderClass returns variants whose provider class is
+// exactly one of classes. If classes is empty, all variants are returned.
+func FilterVariantsByProviderClass(variants []*evalv1.ModelVariant, classes []string) []*evalv1.ModelVariant {
+	if len(classes) == 0 {
+		return variants
+	}
+	filtered := make([]*evalv1.ModelVariant, 0, len(variants))
+	for _, v := range variants {
+		if v != nil && slices.Contains(classes, v.GetProviderClass()) {
+			filtered = append(filtered, v)
+		}
 	}
 	return filtered
 }

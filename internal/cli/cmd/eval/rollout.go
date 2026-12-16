@@ -148,6 +148,7 @@ order, is an alias and is skipped with its kept tag listed.
 Examples:
   ztd eval rollout add qwen3:0.6b
   ztd eval rollout add --max-params 4b
+  ztd eval rollout add --provider llamacpp
   ztd eval rollout add --all`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, fileSvc, err := nativeEvalEnvironment(cmd, deps)
@@ -296,7 +297,7 @@ func selectQueueEntries(ctx context.Context, fileSvc fs.RuntimeFileService, proj
 		return nil, err
 	}
 	if !selector.IsSet() {
-		return nil, fmt.Errorf("name models or pass --family, --max-params, or --all: %w", constants.ErrEvaluationSelectionEmpty)
+		return nil, fmt.Errorf("name models or pass --provider, --family, --max-params, or --all: %w", constants.ErrEvaluationSelectionEmpty)
 	}
 	if len(selector.IDs) > 0 {
 		return queue.SelectEntries(selector.IDs)

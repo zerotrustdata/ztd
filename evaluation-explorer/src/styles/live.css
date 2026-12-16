@@ -519,6 +519,7 @@ details.tribunal-seat[open] .tribunal-office {
   scrollbar-gutter: stable;
 }
 
+/* Task and Model set no width, so the fixed layout splits the spare width evenly between them. */
 .stream-table {
   table-layout: fixed;
 }
@@ -572,14 +573,6 @@ details.tribunal-seat[open] .tribunal-office {
 
 .stream-table .stream-judge-header {
   width: 14%;
-}
-
-.stream-table .stream-model-header {
-  width: 15%;
-}
-
-.stream-table:has(.stream-tribunal-header) .stream-model-header {
-  width: 118px;
 }
 
 .stream-table .stream-metric-header {
@@ -749,6 +742,13 @@ details.tribunal-seat[open] .tribunal-office {
 
 .stream-metric-value.unavailable {
   color: var(--fg-muted);
+}
+
+/* Wide enough to seat all five Tribunal members on one line. */
+@container (min-width: 1900px) {
+  .stream-table .stream-tribunal-header {
+    width: 420px;
+  }
 }
 
 @container (max-width: 1100px) and (min-width: 701px) {

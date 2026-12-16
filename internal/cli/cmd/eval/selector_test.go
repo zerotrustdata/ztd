@@ -20,9 +20,9 @@ import (
 
 func selectorFixture() []*evalv1.ModelVariant {
 	return []*evalv1.ModelVariant{
-		{VariantId: "qwen3-0-6b", ServedModelTag: "qwen3:0.6b", ModelFamily: "qwen3", ParameterCount: 600_000_000},
-		{VariantId: "qwen3-4b", ServedModelTag: "qwen3:4b", ModelFamily: "qwen3", ParameterCount: 4_000_000_000},
-		{VariantId: "gemma3-12b", ServedModelTag: "gemma3:12b", ModelFamily: "gemma3", ParameterCount: 12_000_000_000},
+		{VariantId: "qwen3-0-6b", ServedModelTag: "qwen3:0.6b", ModelFamily: "qwen3", ParameterCount: 600_000_000, ProviderClass: constants.InferenceProviderLlamaCpp},
+		{VariantId: "qwen3-4b", ServedModelTag: "qwen3:4b", ModelFamily: "qwen3", ParameterCount: 4_000_000_000, ProviderClass: constants.InferenceProviderNebius},
+		{VariantId: "gemma3-12b", ServedModelTag: "gemma3:12b", ModelFamily: "gemma3", ParameterCount: 12_000_000_000, ProviderClass: constants.InferenceProviderLlamaCpp},
 		{VariantId: "mystery", ServedModelTag: "mystery:latest", ModelFamily: "mystery"},
 	}
 }
@@ -54,6 +54,15 @@ func TestModelSelectorResolve(t *testing.T) {
 		{name: "max params alone keeps unknown size", selector: ModelSelector{MaxParams: "4b"}, want: []string{"qwen3:0.6b", "qwen3:4b", "mystery:latest"}},
 		{name: "max params fractional", selector: ModelSelector{MaxParams: "1.5B"}, want: []string{"qwen3:0.6b", "mystery:latest"}},
 		{name: "max params millions narrows to nothing", selector: ModelSelector{MaxParams: "350m", Family: []string{"qwen3"}}, wantErr: constants.ErrEvaluationSelectionEmpty},
+		{name: "provider", selector: ModelSelector{Provider: []string{"llamacpp"}}, want: []string{"qwen3:0.6b", "gemma3:12b"}},
+		{name: "multiple providers", selector: ModelSelector{Provider: []string{"nebius", "llamacpp"}}, want: []string{"qwen3:0.6b", "qwen3:4b", "gemma3:12b"}},
+		{name: "provider narrowed by family", selector: ModelSelector{Provider: []string{"llamacpp"}, Family: []string{"qwen3"}}, want: []string{"qwen3:0.6b"}},
+		{name: "provider narrowed by max params", selector: ModelSelector{Provider: []string{"llamacpp"}, MaxParams: "8b"}, want: []string{"qwen3:0.6b"}},
+		{name: "provider without models", selector: ModelSelector{Provider: []string{"openai"}}, wantErr: constants.ErrEvaluationSelectionEmpty},
+		{name: "unknown provider", selector: ModelSelector{Provider: []string{"llama"}}, wantErr: constants.ErrInferenceProviderInvalid},
+		{name: "blank provider", selector: ModelSelector{Provider: []string{"llamacpp", ""}}, wantErr: constants.ErrInferenceProviderInvalid},
+		{name: "positional with provider", selector: ModelSelector{IDs: []string{"qwen3:4b"}, Provider: []string{"nebius"}}, wantMsg: "cannot be combined with --provider"},
+		{name: "all with provider", selector: ModelSelector{All: true, Provider: []string{"llamacpp"}}, wantMsg: "--all cannot be combined with --provider"},
 		{name: "all", selector: ModelSelector{All: true}, want: []string{"qwen3:0.6b", "qwen3:4b", "gemma3:12b", "mystery:latest"}},
 		{name: "empty selector", selector: ModelSelector{}, wantErr: constants.ErrEvaluationSelectionEmpty},
 		{name: "no match is an error", selector: ModelSelector{Family: []string{"llama"}}, wantErr: constants.ErrEvaluationSelectionEmpty},
@@ -106,8 +115,9 @@ func TestModelSelectorBindFlags(t *testing.T) {
 	var selector ModelSelector
 	cmd := &cobra.Command{Use: "x", RunE: func(*cobra.Command, []string) error { return nil }}
 	selector.bindFlags(cmd)
-	cmd.SetArgs([]string{"--family", "qwen3", "--max-params", "8b"})
+	cmd.SetArgs([]string{"--provider", "llamacpp,nebius", "--family", "qwen3", "--max-params", "8b"})
 	require.NoError(t, cmd.Execute())
+	assert.Equal(t, []string{"llamacpp", "nebius"}, selector.Provider)
 	assert.Equal(t, []string{"qwen3"}, selector.Family)
 	assert.Equal(t, "8b", selector.MaxParams)
 	assert.False(t, selector.All)

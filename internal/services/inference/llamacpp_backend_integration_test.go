@@ -19,6 +19,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -496,4 +498,250 @@ func TestLlamaCppBackend_InventoryRefreshesRouterWhenDiskHasNewModel(t *testing.
 	assert.Equal(t, "qwen3", entries[0].ServedModelTag)
 	assert.Equal(t, "qwen3-lora-e1-r8", entries[1].ServedModelTag)
 	assert.Equal(t, mergedDigest, entries[1].ModelDigest)
+}
+
+func TestLlamaCppBackend_ConcurrentGenerateCoalescesModelLoad(t *testing.T) {
+	var mu sync.Mutex
+	status := "unloaded"
+	var loadRequests atomic.Int32
+	loadStarted := make(chan struct{})
+	var startOnce sync.Once
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/models":
+			mu.Lock()
+			cur := status
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(llamaCppModelsResponse{
+				Data: []llamaCppRouterModel{{ID: "qwen3", Status: llamaCppModelStatus{Value: cur}}},
+			})
+		case "/models/load":
+			count := loadRequests.Add(1)
+			mu.Lock()
+			if status != "unloaded" {
+				mu.Unlock()
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			status = "loading"
+			mu.Unlock()
+			if count == 1 {
+				startOnce.Do(func() { close(loadStarted) })
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"success":true}`))
+		case "/props":
+			mu.Lock()
+			cur := status
+			mu.Unlock()
+			if cur != "loaded" {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"default_generation_settings":{"n_ctx":%d}}`, inferencetest.FakeLlamaCppContextWindow)
+		case "/v1/chat/completions":
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte(inferencetest.FakeLlamaCppStream))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	backend, err := NewLlamaCppBackend(server.URL, testutil.TempDir(t), LlamaCppBackendOptions{}, testutil.NewTestLogger())
+	require.NoError(t, err)
+
+	ctx := testutil.Context(t)
+	const workers = 3
+	results := make([]*models.GenerateResponse, workers)
+	errs := make([]error, workers)
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := range workers {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			<-start
+			results[idx], errs[idx] = backend.Generate(ctx, models.GenerateRequest{
+				Model:    "qwen3",
+				Messages: textInferenceMessages("hi"),
+			})
+		}(i)
+	}
+	close(start)
+
+	select {
+	case <-loadStarted:
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for initial model load")
+	}
+	// Hold the router in "loading" briefly so all concurrent callers contend on loadModel.
+	time.Sleep(25 * time.Millisecond)
+	mu.Lock()
+	status = "loaded"
+	mu.Unlock()
+
+	wg.Wait()
+	assert.Equal(t, int32(1), loadRequests.Load(), "concurrent generations for the same unloaded model must issue only one POST /models/load")
+	warmCount := 0
+	coldCount := 0
+	for i := range workers {
+		require.NoError(t, errs[i], "worker %d failed", i)
+		require.NotNil(t, results[i])
+		require.NotNil(t, results[i].LoadDurationNS)
+		if *results[i].LoadDurationNS == 0 {
+			warmCount++
+		} else {
+			coldCount++
+		}
+	}
+	assert.Equal(t, 1, coldCount, "only the caller that drove the load should report a cold load duration")
+	assert.Equal(t, workers-1, warmCount, "waiters that observed the loaded model should classify warm")
+}
+
+func TestLlamaCppBackend_ConcurrentGenerateRespectsCancellationWhileWaitingForModelLoad(t *testing.T) {
+	var mu sync.Mutex
+	status := "unloaded"
+	var loadRequests atomic.Int32
+	loadStarted := make(chan struct{})
+	var startOnce sync.Once
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/models":
+			mu.Lock()
+			cur := status
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(llamaCppModelsResponse{
+				Data: []llamaCppRouterModel{{ID: "qwen3", Status: llamaCppModelStatus{Value: cur}}},
+			})
+		case "/models/load":
+			loadRequests.Add(1)
+			mu.Lock()
+			if status != "unloaded" {
+				mu.Unlock()
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			status = "loading"
+			mu.Unlock()
+			startOnce.Do(func() { close(loadStarted) })
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"success":true}`))
+		case "/props":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"default_generation_settings":{"n_ctx":%d}}`, inferencetest.FakeLlamaCppContextWindow)
+		case "/v1/chat/completions":
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte(inferencetest.FakeLlamaCppStream))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	backend, err := NewLlamaCppBackend(server.URL, testutil.TempDir(t), LlamaCppBackendOptions{}, testutil.NewTestLogger())
+	require.NoError(t, err)
+
+	ctx := testutil.Context(t)
+	leaderCtx, cancelLeader := context.WithCancel(ctx)
+	t.Cleanup(cancelLeader)
+	leaderDone := make(chan error, 1)
+	go func() {
+		_, err := backend.Generate(leaderCtx, models.GenerateRequest{Model: "qwen3", Messages: textInferenceMessages("hi")})
+		leaderDone <- err
+	}()
+
+	select {
+	case <-loadStarted:
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for leader to start load")
+	}
+
+	// A waiter whose context cancels while the leader holds the load slot must return promptly.
+	waiterCtx, cancelWaiter := context.WithTimeout(ctx, 25*time.Millisecond)
+	t.Cleanup(cancelWaiter)
+	_, waiterErr := backend.Generate(waiterCtx, models.GenerateRequest{Model: "qwen3", Messages: textInferenceMessages("hi")})
+	require.ErrorIs(t, waiterErr, constants.ErrInferenceBackendTimeout)
+
+	// Canceling the leader while the model is still "loading" releases the slot so a follow-up caller awaits completion without reloading.
+	cancelLeader()
+	require.ErrorIs(t, <-leaderDone, context.Canceled)
+
+	followerDone := make(chan error, 1)
+	go func() {
+		_, err := backend.Generate(ctx, models.GenerateRequest{Model: "qwen3", Messages: textInferenceMessages("hi")})
+		followerDone <- err
+	}()
+	time.Sleep(25 * time.Millisecond)
+	mu.Lock()
+	status = "loaded"
+	mu.Unlock()
+	require.NoError(t, <-followerDone)
+	assert.Equal(t, int32(1), loadRequests.Load(), "follower must await the in-flight load instead of issuing a second POST /models/load")
+}
+
+func TestLlamaCppBackend_LoadModelRecoversWhenExternalClientStartsLoad(t *testing.T) {
+	for _, tt := range []struct {
+		name           string
+		statusAfter500 string
+		wantErr        error
+	}{
+		{name: "external client already loading", statusAfter500: "loading"},
+		{name: "external client already loaded", statusAfter500: "loaded"},
+		{name: "genuine load failure stays unloaded", statusAfter500: "unloaded", wantErr: constants.ErrInferenceModelLoadFailed},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var mu sync.Mutex
+			status := "unloaded"
+			modelPolls := 0
+
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/models":
+					mu.Lock()
+					modelPolls++
+					if status == "loading" && modelPolls >= 3 {
+						status = "loaded"
+					}
+					cur := status
+					mu.Unlock()
+					w.Header().Set("Content-Type", "application/json")
+					_ = json.NewEncoder(w).Encode(llamaCppModelsResponse{
+						Data: []llamaCppRouterModel{{ID: "qwen3", Status: llamaCppModelStatus{Value: cur}}},
+					})
+				case "/models/load":
+					mu.Lock()
+					status = tt.statusAfter500
+					mu.Unlock()
+					w.WriteHeader(http.StatusInternalServerError)
+				case "/props":
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = fmt.Fprintf(w, `{"default_generation_settings":{"n_ctx":%d}}`, inferencetest.FakeLlamaCppContextWindow)
+				case "/v1/chat/completions":
+					w.Header().Set("Content-Type", "text/event-stream")
+					_, _ = w.Write([]byte(inferencetest.FakeLlamaCppStream))
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(server.Close)
+
+			backend, err := NewLlamaCppBackend(server.URL, testutil.TempDir(t), LlamaCppBackendOptions{}, testutil.NewTestLogger())
+			require.NoError(t, err)
+
+			resp, err := backend.Generate(testutil.Context(t), models.GenerateRequest{Model: "qwen3", Messages: textInferenceMessages("hi")})
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+				assert.Nil(t, resp)
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, resp)
+		})
+	}
 }

@@ -130,6 +130,48 @@ func builtinSuiteRegistry() []builtinSuite {
 			blueprints:    func() ([]ScenarioBlueprint, error) { return devOpsFleetBlueprints(), nil },
 		},
 		{
+			id: DevOpsFleetExtendedSuiteID, version: DevOpsFleetExtendedSuiteVersion,
+			description:   "Expanded DevOps fleet suite: 25 three-Operator scenarios combining the 5 core devops-fleet tasks with 20 additional fleet-wide rollouts, canary/tier/region subset targeting, single- and multi-node drift repair, read-only fleet audits, and ledger rollbacks.",
+			scenarioCount: DevOpsFleetExtendedCount,
+			blueprints:    devOpsFleetExtendedBlueprints,
+		},
+		{
+			id: InstructionAdherenceSuiteID, version: InstructionAdherenceSuiteVersion,
+			description:   "Expanded instruction-adherence suite: 28 scenarios combining the 4 core default-suite tasks with 24 verifiable-constraint tasks covering exact labels, labeled markdown contracts, negative constraints, length caps, review votes, and Lite case-memory retention.",
+			scenarioCount: InstructionAdherenceCount,
+			blueprints:    instructionAdherenceBlueprints,
+		},
+		{
+			id: ToolArgumentsSuiteID, version: ToolArgumentsSuiteVersion,
+			description:   "Expanded tool-arguments suite: 28 scenarios combining the 3 core default-suite tasks with 25 parameter-validation tasks across native MCP file, search, edit, ledger, config diff, TLS, SSH, SQLite, network probe, and bounded shell tools.",
+			scenarioCount: ToolArgumentsCount,
+			blueprints:    toolArgumentsBlueprints,
+		},
+		{
+			id: RoutingDelegationSuiteID, version: RoutingDelegationSuiteVersion,
+			description:   "Expanded routing & delegation suite: 27 scenarios combining the 3 core default-suite tasks with 24 scenarios across Lite Triage classification (complexity/intent/posture), Primary parsimonious ownership, and Assistant bounded handoffs.",
+			scenarioCount: RoutingDelegationCount,
+			blueprints:    routingDelegationBlueprints,
+		},
+		{
+			id: VerificationSuiteID, version: VerificationSuiteVersion,
+			description:   "Expanded verification suite: 28 scenarios combining the 4 core default-suite tasks with 24 tasks covering acceptance criteria (balanced yes/no controls), cross-source contradiction detection, and signed-receipt/ledger/checksum verification.",
+			scenarioCount: VerificationCount,
+			blueprints:    verificationBlueprints,
+		},
+		{
+			id: RecoverySuiteID, version: RecoverySuiteVersion,
+			description:   "Expanded recovery suite: 29 scenarios combining the 5 core default-suite tasks with 24 tasks covering missing-resource fallback, malformed/truncated input handling, error-guided tool retries, execution-error diagnosis, and ledger rollbacks.",
+			scenarioCount: RecoveryCount,
+			blueprints:    recoveryBlueprints,
+		},
+		{
+			id: FinalResponseSuiteID, version: FinalResponseSuiteVersion,
+			description:   "Expanded final-response suite: 25 scenarios combining final-response-diagnosis with 24 SRE incident communications, executive briefings, blameless postmortems, shift handoffs, decision memos, PII/secret redaction, and tool-grounded final reports.",
+			scenarioCount: FinalResponseCount,
+			blueprints:    finalResponseBlueprints,
+		},
+		{
 			id: ConsensusScreenSuiteID, version: ConsensusScreenSuiteVersion,
 			description: "Consensus screening across all three roles: exact instructions, receipt-backed history, file arguments, contradiction handling, untrusted instructions, and an authorized read-only control.",
 			blueprints: defaultSuiteMembers([]string{
