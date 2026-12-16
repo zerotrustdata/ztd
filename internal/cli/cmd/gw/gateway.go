@@ -29,6 +29,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/cli/auth"
 	authcmd "github.com/zerotrustdata/ztd/internal/cli/cmd/auth"
+	evalcmd "github.com/zerotrustdata/ztd/internal/cli/cmd/eval"
 	"github.com/zerotrustdata/ztd/internal/cli/config"
 	cligateway "github.com/zerotrustdata/ztd/internal/cli/gateway"
 	"github.com/zerotrustdata/ztd/internal/cli/platform"
@@ -612,6 +613,8 @@ Valid posture values are 'doctrine', 'consensus', 'ratify', and 'notary'.`,
 					}
 				}
 				gatewayCfg.ConsensusMemberSignerFactory = tribunalConsensusSignerFactory(gatewayCfg.WorkingDir)
+				evalCatalog := evalcmd.BuildManageCatalog()
+				gatewayCfg.EvalCatalog = &evalCatalog
 
 				// Run gateway (this blocks until shutdown)
 				return serve.RunGateway(gatewayCfg, shared.VersionInfoFromCmd(cmd))

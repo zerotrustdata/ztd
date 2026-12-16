@@ -59,6 +59,7 @@ type HTTPHandlerDependencies struct {
 	ObserveProducerControllerDeps         ObserveProducerControllerDeps
 	PublicFeedControllerDeps              PublicFeedControllerDeps
 	EvalCampaignPublicationControllerDeps EvalCampaignPublicationControllerDeps
+	EvalManageControllerDeps              EvalManageControllerDeps
 	ProviderObservationControllerDeps     ProviderObservationControllerDeps
 	ModelProvenanceControllerDeps         ModelProvenanceControllerDeps
 }
@@ -98,6 +99,7 @@ type HTTPHandler struct {
 	observeProducerController         *ObserveProducerController
 	publicFeedController              *PublicFeedController
 	evalCampaignPublicationController *EvalCampaignPublicationController
+	evalManageController              *EvalManageController
 	providerObservationController     *ProviderObservationController
 	modelProvenanceController         *ModelProvenanceController
 
@@ -244,6 +246,18 @@ func newHTTPHandler(deps HTTPHandlerDependencies) (*HTTPHandler, error) {
 	if deps.CLISessionControllerDeps.Responder == nil {
 		deps.CLISessionControllerDeps.Responder = responder
 	}
+	if deps.EvalManageControllerDeps.Cfg == nil {
+		deps.EvalManageControllerDeps.Cfg = deps.Cfg
+	}
+	if deps.EvalManageControllerDeps.Logger == nil {
+		deps.EvalManageControllerDeps.Logger = deps.Logger
+	}
+	if deps.EvalManageControllerDeps.UserSvc == nil {
+		deps.EvalManageControllerDeps.UserSvc = deps.BootstrapControllerDeps.UserSvc
+	}
+	if deps.EvalManageControllerDeps.Responder == nil {
+		deps.EvalManageControllerDeps.Responder = responder
+	}
 
 	auditController, err := newAuditController(deps.AuditControllerDeps)
 	if err != nil {
@@ -284,6 +298,7 @@ func newHTTPHandler(deps HTTPHandlerDependencies) (*HTTPHandler, error) {
 		observeProducerController:         newObserveProducerController(deps.ObserveProducerControllerDeps),
 		publicFeedController:              newPublicFeedController(deps.PublicFeedControllerDeps),
 		evalCampaignPublicationController: newEvalCampaignPublicationController(deps.EvalCampaignPublicationControllerDeps),
+		evalManageController:              newEvalManageController(deps.EvalManageControllerDeps),
 		providerObservationController:     newProviderObservationController(deps.ProviderObservationControllerDeps),
 		modelProvenanceController:         newModelProvenanceController(deps.ModelProvenanceControllerDeps),
 		mcpController:                     newMCPController(deps.MCPControllerDeps),

@@ -109,6 +109,7 @@ type GatewayModeService struct {
 	providerObservationCoord *ProviderBoundaryObservationCoordinator
 	modelProvenanceCoord     *ModelProvenanceObservationCoordinator
 	observeProducer          *ObserveProducerService
+	evalManageSvc            *EvalManageService
 	responder                *response.Writer
 	scrubbingService         *scrubbing.ScrubbingService
 	publicServer             *http.Server
@@ -835,6 +836,15 @@ func (ls *GatewayModeService) initHTTPHandler() error {
 	if err != nil {
 		return fmt.Errorf("gateway: %w", err)
 	}
+	evalManageSvc, err := NewEvalManageService(EvalManageServiceDeps{
+		Cfg:     cfg,
+		FileSvc: ls.fileSvc,
+		Logger:  logger,
+	})
+	if err != nil {
+		return fmt.Errorf("gateway: initialize eval manage service: %w", err)
+	}
+	ls.evalManageSvc = evalManageSvc
 
 	ztdReader, err := ztdbinaries.OpenReader(constants.ZtdBinariesDir)
 	if err != nil {
@@ -1062,6 +1072,13 @@ func (ls *GatewayModeService) initHTTPHandler() error {
 			Responder: ls.responder,
 			Service:   evalCampaignPublicationSvc,
 		},
+		EvalManageControllerDeps: EvalManageControllerDeps{
+			Cfg:       cfg,
+			Logger:    logger,
+			ManageSvc: evalManageSvc,
+			UserSvc:   userSvc,
+			Responder: ls.responder,
+		},
 		ProviderObservationControllerDeps: providerObservationDeps,
 		ModelProvenanceControllerDeps:     modelProvenanceDeps,
 	})
@@ -1160,6 +1177,14 @@ func (ls *GatewayModeService) GetConsensusStore() *ConsensusStoreService {
 func (ls *GatewayModeService) SetConsensusMemberSigner(signer ConsensusMemberSigner) {
 	ls.consensusSigner = signer
 	ls.tribunalConsensus.signer = signer
+}
+
+// SetEvalCatalog installs the allowlisted `ztd eval` command catalog served by
+// the eval management API. The host calls it once, before Start.
+func (ls *GatewayModeService) SetEvalCatalog(cat models.EvalCommandCatalog) {
+	if ls.evalManageSvc != nil {
+		ls.evalManageSvc.SetCatalog(cat)
+	}
 }
 
 // GetSignerStore returns the signer store service.
@@ -1536,6 +1561,11 @@ func (ls *GatewayModeService) Stop(ctx context.Context) error {
 // All close methods are idempotent, so this is safe to call even if some
 // resources have already been closed.
 func (ls *GatewayModeService) closeResources() {
+	if ls.evalManageSvc != nil {
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ls.evalManageSvc.Stop(stopCtx)
+		stopCancel()
+	}
 	if ls.providerObservationCoord != nil {
 		ls.providerObservationCoord.Stop()
 	}

@@ -101,6 +101,12 @@ var APIPaths = struct {
 	PublicFeedProofsRunBundle string `json:"public_feed_proofs_run_bundle"`
 	// Native eval campaign publication state (gateway-owned idempotency)
 	EvalCampaignPublicationStateByRun string `json:"eval_campaign_publication_state_by_run"`
+	// Eval management control plane (console & owner CLI)
+	EvalManagePrefix    string `json:"eval_manage_prefix"`
+	EvalManageCatalog   string `json:"eval_manage_catalog"`
+	EvalManageExec      string `json:"eval_manage_exec"`
+	EvalManageTasks     string `json:"eval_manage_tasks"`
+	EvalManageTasksByID string `json:"eval_manage_tasks_by_id"`
 	// User routes
 	Users   string `json:"users"`
 	UsersMe string `json:"users_me"`
@@ -279,6 +285,12 @@ var APIPaths = struct {
 	PublicFeedProofsRunBundle: "/api/v1/public-feed/proofs/run-bundle",
 	// Native eval campaign publication state
 	EvalCampaignPublicationStateByRun: "/api/v1/eval/campaign/runs/",
+	// Eval management control plane
+	EvalManagePrefix:    "/api/v1/eval/manage/",
+	EvalManageCatalog:   "/api/v1/eval/manage/catalog",
+	EvalManageExec:      "/api/v1/eval/manage/exec",
+	EvalManageTasks:     "/api/v1/eval/manage/tasks",
+	EvalManageTasksByID: "/api/v1/eval/manage/tasks/",
 	// User routes
 	Users:   "/api/v1/users",
 	UsersMe: "/api/v1/users/me",

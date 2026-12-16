@@ -222,6 +222,11 @@ func NewRouteAuthRegistry(jwksEnabled bool) *RouteAuthRegistry {
 	r.addExact(constants.APIPaths.AuthPlatformEnrollmentConsensus, RouteAuthDual)
 	r.addExact(constants.APIPaths.AuthDeviceLinkKeys, RouteAuthDual)
 
+	// Eval management control plane — dual auth (web session cookie for browser
+	// console, mTLS CLI for owner). App/operator certs are denied by
+	// mtlsIdentityRouteAllowed; controller enforces active-first-user ownership.
+	r.addPrefix(constants.APIPaths.EvalManagePrefix, RouteAuthDual)
+
 	// --- RouteAuthMTLS: mTLS-protected sub-paths under WebSession prefixes ---
 	// These exact paths must be checked before the WebSession prefix matches.
 	r.addExact(constants.APIPaths.AuthPasskeysCLIStatus, RouteAuthMTLS)

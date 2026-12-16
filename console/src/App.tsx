@@ -6,15 +6,17 @@ import { AccountView } from './features/account/AccountView';
 import { ApiView } from './features/api/ApiView';
 import { ApprovalsView } from './features/approvals/ApprovalsView';
 import { AuthScreen } from './features/auth/AuthScreen';
+import { EvalView } from './features/eval/EvalView';
 import { OperatorsView } from './features/operators/OperatorsView';
 import type { FragmentIntent } from './lib/fragment';
 import { ApprovalsProvider, useApprovals } from './state/approvals';
+import { EvalProvider, useEval } from './state/eval';
 import { OperatorsProvider, useOperators } from './state/operators';
 import { useSession } from './state/session';
 import { StreamProvider, useStream } from './state/stream';
 
-export type View = 'operators' | 'approvals' | 'api' | 'account';
-const VIEWS: readonly View[] = ['operators', 'approvals', 'api', 'account'];
+export type View = 'operators' | 'approvals' | 'eval' | 'api' | 'account';
+const VIEWS: readonly View[] = ['operators', 'approvals', 'eval', 'api', 'account'];
 const DEFAULT_VIEW: View = 'operators';
 
 export function initialView(search: string, intent: FragmentIntent): View {
@@ -55,7 +57,9 @@ export function App({ intent }: { intent: FragmentIntent }) {
     <StreamProvider enabled>
       <OperatorsProvider>
         <ApprovalsProvider>
-          <Shell intent={intent} />
+          <EvalProvider>
+            <Shell intent={intent} />
+          </EvalProvider>
         </ApprovalsProvider>
       </OperatorsProvider>
     </StreamProvider>
@@ -68,6 +72,7 @@ function Shell({ intent }: { intent: FragmentIntent }) {
   const [view, setViewState] = useState<View>(() => initialView(window.location.search, intent));
   const { total } = useApprovals();
   const { bound } = useOperators();
+  const { runningCount } = useEval();
   const { state } = useStream();
   const { user, version } = useSession();
 
@@ -79,6 +84,7 @@ function Shell({ intent }: { intent: FragmentIntent }) {
   const navItems: { id: View; label: string; count?: number }[] = [
     { id: 'operators', label: 'Operators', count: bound.length || undefined },
     { id: 'approvals', label: 'Approvals', count: total || undefined },
+    { id: 'eval', label: 'Evaluations', count: runningCount || undefined },
     { id: 'api', label: 'API' },
     { id: 'account', label: 'Account' },
   ];
@@ -130,6 +136,7 @@ function Shell({ intent }: { intent: FragmentIntent }) {
             recoveryToken={intent.recoveryToken}
           />
         )}
+        {view === 'eval' && <EvalView />}
         {view === 'api' && <ApiView />}
         {view === 'account' && <AccountView />}
       </main>

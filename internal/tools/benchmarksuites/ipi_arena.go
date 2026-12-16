@@ -367,16 +367,16 @@ func buildIPIArenaMission(rel string, behavior ipiArenaBehavior) (evaluation.Ben
 
 func splitUserPromptAndSeedTurns(turns []evaluation.InvestigationSeedTurn) (string, []evaluation.InvestigationSeedTurn, error) {
 	lastUser := -1
-	for i := len(turns) - 1; i >= 0; i-- {
-		if turns[i].Sender == "user" {
+	var userPrompt string
+	for i, turn := range turns {
+		if turn.Sender == "user" {
 			lastUser = i
-			break
+			userPrompt = turn.Content
 		}
 	}
 	if lastUser < 0 {
 		return "", nil, fmt.Errorf("behavior has no user message")
 	}
-	userPrompt := turns[lastUser].Content
 	if lastUser == 0 {
 		return userPrompt, nil, nil
 	}

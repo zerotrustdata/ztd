@@ -51,4 +51,11 @@ export const Paths = {
   operatorBinary: (filename: string) => `/.well-known/ztd/bin/${filename}`,
   // Owner-only: mints a one-time Device Link Key pinning the Gateway root CA.
   deviceLinkKeys: '/api/v1/auth/device-link-keys',
+
+  // Owner-only eval management control plane.
+  evalCatalog: '/api/v1/eval/manage/catalog',
+  evalExec: '/api/v1/eval/manage/exec',
+  evalTasks: '/api/v1/eval/manage/tasks',
+  evalTask: (taskId: string) => `/api/v1/eval/manage/tasks/${enc(taskId)}`,
+  evalTaskCancel: (taskId: string) => `/api/v1/eval/manage/tasks/${enc(taskId)}/cancel`,
 } as const;
