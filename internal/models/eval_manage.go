@@ -41,27 +41,27 @@ type EvalInlineFileSlot struct {
 
 // EvalCommandSpec describes one executable leaf command under `ztd eval`.
 type EvalCommandSpec struct {
-	Key          string               `json:"key"`           // e.g. "campaigns create", "query"
-	Path         []string             `json:"path"`          // e.g. ["campaigns", "create"]
-	Group        string               `json:"group"`         // top-level group name, e.g. "campaigns", "query"
-	Name         string               `json:"name"`          // leaf command name
-	Use          string               `json:"use"`           // Cobra Use line
-	Short        string               `json:"short"`         // short summary
-	Long         string               `json:"long,omitempty"`
-	JSONSupported bool                `json:"json_supported"`
-	LongRunning  bool                 `json:"long_running,omitempty"`
-	Destructive  bool                 `json:"destructive,omitempty"`
-	AcceptsStdin bool                 `json:"accepts_stdin,omitempty"`
-	InlineFiles  []EvalInlineFileSlot `json:"inline_files,omitempty"`
-	Flags        []EvalFlagSpec       `json:"flags,omitempty"`
+	Key           string               `json:"key"`   // e.g. "campaigns create", "query"
+	Path          []string             `json:"path"`  // e.g. ["campaigns", "create"]
+	Group         string               `json:"group"` // top-level group name, e.g. "campaigns", "query"
+	Name          string               `json:"name"`  // leaf command name
+	Use           string               `json:"use"`   // Cobra Use line
+	Short         string               `json:"short"` // short summary
+	Long          string               `json:"long,omitempty"`
+	JSONSupported bool                 `json:"json_supported"`
+	LongRunning   bool                 `json:"long_running,omitempty"`
+	Destructive   bool                 `json:"destructive,omitempty"`
+	AcceptsStdin  bool                 `json:"accepts_stdin,omitempty"`
+	InlineFiles   []EvalInlineFileSlot `json:"inline_files,omitempty"`
+	Flags         []EvalFlagSpec       `json:"flags,omitempty"`
 }
 
 // EvalCommandGroup groups related leaf commands under one top-level `ztd eval` command.
 type EvalCommandGroup struct {
-	Name        string            `json:"name"`
-	Short       string            `json:"short"`
-	Long        string            `json:"long,omitempty"`
-	Commands    []EvalCommandSpec `json:"commands"`
+	Name     string            `json:"name"`
+	Short    string            `json:"short"`
+	Long     string            `json:"long,omitempty"`
+	Commands []EvalCommandSpec `json:"commands"`
 }
 
 // EvalCommandCatalog is the complete inventory of `ztd eval` commands served

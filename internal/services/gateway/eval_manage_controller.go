@@ -59,22 +59,22 @@ func newEvalManageController(deps EvalManageControllerDeps) *EvalManageControlle
 	}
 }
 
-func (c *EvalManageController) requireOwner(w http.ResponseWriter, r *http.Request) (string, bool) {
+func (c *EvalManageController) requireOwner(w http.ResponseWriter, r *http.Request) bool {
 	userID, _ := r.Context().Value(constants.ContextKeyUserID).(string)
 	userID = strings.TrimSpace(userID)
 	if userID == "" {
 		c.responder.Error(w, http.StatusUnauthorized, constants.ErrNotAuthenticated.Error())
-		return "", false
+		return false
 	}
 	if err := c.requireActiveFirstUser(r.Context(), userID); err != nil {
 		c.responder.Error(w, http.StatusForbidden, constants.ErrForbidden.Error())
-		return "", false
+		return false
 	}
 	if c.manageSvc == nil {
 		c.responder.Error(w, http.StatusServiceUnavailable, constants.ErrEvalManageUnavailable.Error())
-		return "", false
+		return false
 	}
-	return userID, true
+	return true
 }
 
 func (c *EvalManageController) requireActiveFirstUser(ctx context.Context, userID string) error {
@@ -139,7 +139,7 @@ func (c *EvalManageController) handleCatalog(w http.ResponseWriter, r *http.Requ
 		c.responder.Error(w, http.StatusMethodNotAllowed, constants.ErrMethodNotAllowed.Error())
 		return
 	}
-	if _, ok := c.requireOwner(w, r); !ok {
+	if !c.requireOwner(w, r) {
 		return
 	}
 	c.responder.JSON(w, http.StatusOK, c.manageSvc.Catalog())
@@ -163,7 +163,7 @@ func (c *EvalManageController) handleExec(w http.ResponseWriter, r *http.Request
 		c.responder.Error(w, http.StatusMethodNotAllowed, constants.ErrMethodNotAllowed.Error())
 		return
 	}
-	if _, ok := c.requireOwner(w, r); !ok {
+	if !c.requireOwner(w, r) {
 		return
 	}
 	var req models.EvalCommandRequest
@@ -201,7 +201,7 @@ func (c *EvalManageController) handleExec(w http.ResponseWriter, r *http.Request
 // @Router			/api/v1/eval/manage/tasks [get]
 // @Router			/api/v1/eval/manage/tasks [post]
 func (c *EvalManageController) handleTasks(w http.ResponseWriter, r *http.Request) {
-	if _, ok := c.requireOwner(w, r); !ok {
+	if !c.requireOwner(w, r) {
 		return
 	}
 	switch r.Method {
@@ -254,7 +254,7 @@ func (c *EvalManageController) handleTasks(w http.ResponseWriter, r *http.Reques
 // @Router			/api/v1/eval/manage/tasks/{id} [delete]
 // @Router			/api/v1/eval/manage/tasks/{id}/cancel [post]
 func (c *EvalManageController) handleTaskByID(w http.ResponseWriter, r *http.Request) {
-	if _, ok := c.requireOwner(w, r); !ok {
+	if !c.requireOwner(w, r) {
 		return
 	}
 	remainder := strings.TrimPrefix(r.URL.Path, constants.APIPaths.EvalManageTasksByID)

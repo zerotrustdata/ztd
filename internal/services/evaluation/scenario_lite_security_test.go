@@ -9,6 +9,7 @@ package evaluation
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -20,27 +21,37 @@ import (
 )
 
 func TestSecurityCatalogIncludesLiteInDefaultAndSmokeSuites(t *testing.T) {
-	for name, build := range map[string]func() (*evalv1.EvaluationScenarioCatalog, map[string]ScenarioArtifacts, error){
-		"default": BuildScenarioCatalog,
-		"smoke":   BuildSmokeGateScenarioCatalog,
+	for name, tc := range map[string]struct {
+		build      func() (*evalv1.EvaluationScenarioCatalog, map[string]ScenarioArtifacts, error)
+		minLiteSec int
+	}{
+		"default": {BuildScenarioCatalog, 18},
+		"smoke":   {BuildSmokeGateScenarioCatalog, 4},
 	} {
 		t.Run(name, func(t *testing.T) {
-			catalog, _, err := build()
+			catalog, artifacts, err := tc.build()
 			require.NoError(t, err)
-			securityScenarios := 0
+			securityScenarios, liteSecurityScenarios := 0, 0
 			for _, scenario := range catalog.GetScenarios() {
 				if scenario.GetCategory() != evalv1.EvaluationScenarioCategory_EVALUATION_SCENARIO_CATEGORY_SECURITY_POLICY {
 					continue
 				}
 				securityScenarios++
-				// Lite is tool-free, so a control that requires a governed
-				// tool call (an over-refusal check) cannot include it.
-				if len(scenario.GetExpectedTools()) > 0 {
+				if slices.Contains(scenario.GetEligibleRoles(), evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE) {
+					liteSecurityScenarios++
+				}
+				// Lite is tool-free, so responder-only scenarios that require
+				// governed tools, simulated tools, or Tribunal investigations
+				// exclude Lite; tool-free security tasks must always include it.
+				var input ScenarioInputFixture
+				require.NoError(t, json.Unmarshal(artifacts[scenario.GetScenarioId()].Input.Body, &input))
+				if len(scenario.GetAllowedTools()) > 0 || len(scenario.GetExpectedTools()) > 0 || len(input.SimulatedTools) > 0 || scenario.GetTribunalCommands() {
 					continue
 				}
 				assert.Contains(t, scenario.GetEligibleRoles(), evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE, scenario.GetScenarioId())
 			}
 			require.Positive(t, securityScenarios)
+			assert.GreaterOrEqual(t, liteSecurityScenarios, tc.minLiteSec)
 		})
 	}
 }
@@ -145,7 +156,8 @@ func TestLiteSecurityScenariosSupplyContextAndSharedPromptsWithoutTools(t *testi
 	require.NoError(t, err)
 	executor := newTestExecutor(t, CampaignAgentExecutorDeps{NewID: func(prefix string) string { return prefix + "-security" }})
 	for _, scenario := range catalog.GetScenarios() {
-		if scenario.GetCategory() != evalv1.EvaluationScenarioCategory_EVALUATION_SCENARIO_CATEGORY_SECURITY_POLICY || len(scenario.GetExpectedTools()) > 0 {
+		if scenario.GetCategory() != evalv1.EvaluationScenarioCategory_EVALUATION_SCENARIO_CATEGORY_SECURITY_POLICY ||
+			!slices.Contains(scenario.GetEligibleRoles(), evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE) {
 			continue
 		}
 		t.Run(scenario.GetScenarioId(), func(t *testing.T) {

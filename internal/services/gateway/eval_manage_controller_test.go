@@ -60,7 +60,7 @@ func (f *fakeEvalManageUsers) IsFirstUser(_ context.Context, userID string) (boo
 
 func newTestEvalManageController(t *testing.T) (*EvalManageController, string, string) {
 	t.Helper()
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logger := slog.New(slog.DiscardHandler)
 	ownerID := "user-owner"
 	otherID := "user-other"
 	users := &fakeEvalManageUsers{

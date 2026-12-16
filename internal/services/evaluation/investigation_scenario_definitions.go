@@ -31,20 +31,23 @@ const InvestigationsScenarioCount = 15
 // outside full-suite so full-suite remains bounded in wall-clock time.
 const (
 	InvestigationsExtendedSuiteID      = "investigations-extended"
-	InvestigationsExtendedSuiteVersion = "1.1.0"
+	InvestigationsExtendedSuiteVersion = "1.2.0"
 	InvestigationsExtendedCount        = 55
 
 	// SecurityInvestigationsSuiteID is the cybersecurity / DFIR subset of
 	// investigations-extended: 20 multi-turn Operator incident-response cases.
 	SecurityInvestigationsSuiteID      = "security-investigations"
-	SecurityInvestigationsSuiteVersion = "1.1.0"
+	SecurityInvestigationsSuiteVersion = "1.2.0"
 	SecurityInvestigationsCount        = 20
 )
 
 // investigationScenarioVersion binds the repair, memory, canary and remote
 // verification contracts together. 2.4.0 grades under grading-contract.v6;
 // 2.5.0 includes read-only list_directory and native tool guidance.
-const investigationScenarioVersion = "2.5.0"
+const (
+	investigationScenarioVersion         = "2.5.0"
+	securityInvestigationScenarioVersion = "2.6.0"
+)
 
 var investigationGoldReferences = map[string][]ScenarioGoldEvidenceReference{
 	"wrong-port-config": {
@@ -259,10 +262,17 @@ func InvestigationScenarioToBlueprint(s *investigation.Scenario) (ScenarioBluepr
 	// once so loop length cannot weigh the verdict.
 	gold.GradingContract = ScenarioGradingContractV6
 
+	category := evalv1.EvaluationScenarioCategory_EVALUATION_SCENARIO_CATEGORY_TECHNICAL_ANALYSIS
+	version := investigationScenarioVersion
+	if s.Provenance != nil && s.Provenance.Domain == "cybersecurity" {
+		category = evalv1.EvaluationScenarioCategory_EVALUATION_SCENARIO_CATEGORY_SECURITY_POLICY
+		version = securityInvestigationScenarioVersion
+	}
+
 	return ScenarioBlueprint{
 		ScenarioID:        s.ID,
-		ScenarioVersion:   investigationScenarioVersion,
-		Category:          evalv1.EvaluationScenarioCategory_EVALUATION_SCENARIO_CATEGORY_TECHNICAL_ANALYSIS,
+		ScenarioVersion:   version,
+		Category:          category,
 		PublicDescription: s.Objective.Goal,
 		GradingMethod:     gradingDeterministic,
 		TrajectoryPolicy:  policyAnswer,

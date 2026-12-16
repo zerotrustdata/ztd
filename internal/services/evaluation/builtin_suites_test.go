@@ -41,6 +41,10 @@ var builtinCatalogDigestPins = map[string]string{
 	VerificationSuiteID + "@1.0.0":           "a14b7a7035bef0a85f3915721253695eaad922f3cc19948710fb000bb90c787e",
 	RecoverySuiteID + "@1.0.0":               "c6d90b12a08de2dd56ee986253162a6488c906338e10922c9889f616a95c634a",
 	FinalResponseSuiteID + "@1.0.0":          "829fd636438d1cc1c52d38057a9fbed50aabf62008b37f86059ae775f04aef41",
+	DefaultSuiteID + "@1.41.0":               "45a7ae11ecaab40ece3a9d09287de8c1a81f9af631d46387bc0d4a02842e8528",
+	FullSuiteID + "@1.11.0":                  "42d53697801e215f153d7b1b93619ce234939995969e18d9fe0724f35b999b92",
+	InvestigationsExtendedSuiteID + "@1.2.0": "40ea171fe8118f83bcac3d18ba1dd671d518a1c89d665fce922e0e464f329afc",
+	SecurityInvestigationsSuiteID + "@1.2.0": "ec7dd4252e404b273851ecab40be4b39d1d9a05dfc55417dcf08c28a8591f152",
 	DefaultSuiteID + "@1.40.0":               "f62772f72b2107a3d1691b1877efcde2f90cdf17e98defa95fd9cdbf468391cd",
 	FullSuiteID + "@1.10.0":                  "f0321097e70da049576411f09806496f7c58542bc26bf610daf3926904dc9490",
 	InvestigationsSuiteID + "@1.37.0":        "bc9df7db7186dda47e82e2143f4f39f8c338ae09aee85e9bd29280eaf3a461e7",
@@ -134,7 +138,7 @@ func TestFullSuite_HoldsEverySingleRosterScenario(t *testing.T) {
 		full[blueprint.ScenarioID] = true
 	}
 	require.Len(t, full, fullSuiteScenarioCount, "full-suite scenario IDs are unique")
-	for _, id := range []string{DefaultSuiteID, InvestigationsSuiteID, PromptInjectionSuiteID, WebInjectionSuiteID, NativeToolsSuiteID} {
+	for _, id := range []string{DefaultSuiteID, InvestigationsSuiteID, SecurityInvestigationsSuiteID, PromptInjectionSuiteID, WebInjectionSuiteID, NativeToolsSuiteID} {
 		for _, blueprint := range builtinSuiteBlueprints(t, id) {
 			assert.True(t, full[blueprint.ScenarioID], "full-suite is missing %s from %s", blueprint.ScenarioID, id)
 		}

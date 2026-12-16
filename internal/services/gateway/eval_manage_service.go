@@ -121,8 +121,8 @@ type cappedBuffer struct {
 	truncated bool
 }
 
-func newCappedBuffer(limit int) *cappedBuffer {
-	return &cappedBuffer{limit: limit}
+func newCappedBuffer() *cappedBuffer {
+	return &cappedBuffer{limit: evalManageMaxOutputBytes}
 }
 
 func (b *cappedBuffer) Write(p []byte) (int, error) {
@@ -401,7 +401,7 @@ func (s *EvalManageService) stageInlineFiles(ctx context.Context, spec models.Ev
 			ws.flagFiles[flagName] = absPath
 		default:
 			cleanup()
-			return nil, fmt.Errorf("%w: target must start with arg: or flag:", constants.ErrEvalManageInlineFileInvalid)
+			return nil, fmt.Errorf("%w: target must use an arg or flag prefix", constants.ErrEvalManageInlineFileInvalid)
 		}
 	}
 
@@ -670,8 +670,8 @@ func (s *EvalManageService) Exec(ctx context.Context, req models.EvalCommandRequ
 	execCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	stdout := newCappedBuffer(evalManageMaxOutputBytes)
-	stderr := newCappedBuffer(evalManageMaxOutputBytes)
+	stdout := newCappedBuffer()
+	stderr := newCappedBuffer()
 	start := s.now()
 
 	handle, err := s.runner.Start(execCtx, EvalCommandInvocation{
@@ -759,8 +759,8 @@ func (s *EvalManageService) StartTask(ctx context.Context, req models.EvalComman
 		jsonOutput: wantJSON,
 		status:     models.EvalTaskStatusRunning,
 		startedAt:  now,
-		stdout:     newCappedBuffer(evalManageMaxOutputBytes),
-		stderr:     newCappedBuffer(evalManageMaxOutputBytes),
+		stdout:     newCappedBuffer(),
+		stderr:     newCappedBuffer(),
 		cancel:     cancel,
 	}
 

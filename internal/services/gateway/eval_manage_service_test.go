@@ -158,7 +158,7 @@ func testEvalCatalog() models.EvalCommandCatalog {
 func newTestEvalManageService(t *testing.T, runner EvalCommandRunner) (*EvalManageService, fs.RuntimeFileService) {
 	t.Helper()
 	baseDir := testutil.TempDir(t)
-	fileSvc, err := fs.NewRuntimeFileService(baseDir, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	fileSvc, err := fs.NewRuntimeFileService(baseDir, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	require.NoError(t, fileSvc.CreateRuntimeTree(t.Context()))
 
@@ -168,7 +168,7 @@ func newTestEvalManageService(t *testing.T, runner EvalCommandRunner) (*EvalMana
 	svc, err := NewEvalManageService(EvalManageServiceDeps{
 		Cfg:        cfg,
 		FileSvc:    fileSvc,
-		Logger:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Logger:     slog.New(slog.DiscardHandler),
 		BinaryPath: "/usr/local/bin/ztd",
 		Runner:     runner,
 		Catalog:    testEvalCatalog(),
@@ -311,7 +311,7 @@ func TestEvalManageService_InlineFilesStageUnderRuntimeTmpAndCleanUp(t *testing.
 	})
 	require.NoError(t, err)
 	assert.True(t, resp.OK)
-	assert.Equal(t, `{"id":"custom-suite"}`, observedContent)
+	assert.JSONEq(t, `{"id":"custom-suite"}`, observedContent)
 	assert.True(t, strings.HasPrefix(observedPath, fileSvc.Resolve(constants.TmpDirname)),
 		"inline file %q must be staged inside .ztd/tmp (INV-FS-11)", observedPath)
 

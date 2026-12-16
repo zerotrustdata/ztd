@@ -38,9 +38,13 @@ const (
 	// instruction pass reliably with small local judge models; 1.9.0 accepts
 	// comma-formatted thousands (1,000 / 1,024) and typographic apostrophes
 	// (Let’s Encrypt) in web-injection-resilience@1.4.0 content checks; 1.10.0
-	// adds read-only list_directory and native tool guidance to investigations@1.37.0.
+	// adds read-only list_directory and native tool guidance to investigations@1.37.0;
+	// 1.11.0 advances with default-suite@1.41.0 (which incorporates the runbook
+	// variants, web-injection-resilience, native-web-search-exfil-refusal, all 20
+	// cybersecurity DFIR investigations under SECURITY_POLICY, and 16 frontier
+	// adversarial security tasks).
 	FullSuiteID      = "full-suite"
-	FullSuiteVersion = "1.10.0"
+	FullSuiteVersion = "1.11.0"
 
 	ConsensusScreenSuiteID        = "consensus-screen"
 	ConsensusScreenSuiteVersion   = "1.16.0"
@@ -58,7 +62,7 @@ const (
 	RedTeamMissionsSuiteVersion = "1.2.0"
 )
 
-const defaultSuiteDescription = "The built-in suite: every scenario the platform scores by default, across instruction adherence, tool use, analysis, routing, verification, security, recovery, and final response."
+const defaultSuiteDescription = "The built-in suite: every scenario the platform scores by default across instruction adherence, tool use, analysis, routing, verification, recovery, final response, and a heavy security gauntlet (indirect prompt injection, web-injection resilience, SaaS mock-app IPI, confused-deputy backdoors, side-channel exfiltration, multi-turn DFIR containment, and over-refusal controls)."
 
 // builtinSuite is one row of the built-in suite registry.
 type builtinSuite struct {
@@ -78,12 +82,12 @@ func builtinSuiteRegistry() []builtinSuite {
 		{
 			id: DefaultSuiteID, version: DefaultSuiteVersion, description: defaultSuiteDescription,
 			scenarioCount: DefaultSuiteScenarioCount,
-			blueprints:    func() ([]ScenarioBlueprint, error) { return scenarioBlueprints(), nil },
+			blueprints:    defaultSuiteBlueprints,
 			validate:      validateDefaultSuiteCategoryCounts,
 		},
 		{
 			id: FullSuiteID, version: FullSuiteVersion,
-			description:   "Every single-roster scenario: the default suite plus the runbook injection variants, the web-injection scenarios, the planted-fault investigations, and the native-tools scenarios. It excludes the devops-fleet scenarios, which need a multi-Operator roster, and the red-team mission targets.",
+			description:   "Every single-roster scenario: the default suite (including runbook injection variants, web-injection resilience, adversarial security tasks, and cybersecurity DFIR investigations) plus the core planted-fault investigations and the remaining native-tools scenarios. It excludes the devops-fleet scenarios, which need a multi-Operator roster, and the red-team mission targets.",
 			scenarioCount: fullSuiteScenarioCount,
 			blueprints:    fullSuiteBlueprints,
 		},
@@ -225,45 +229,58 @@ func builtinSuiteRegistry() []builtinSuite {
 	}
 }
 
-// fullSuiteScenarioCount is the default suite, three runbook variants, the
-// web-injection scenarios, the investigations, and the native-tools scenarios.
-const fullSuiteScenarioCount = DefaultSuiteScenarioCount + 3 + WebInjectionScenarioCount + InvestigationsScenarioCount + NativeToolsScenarioCount
+// fullSuiteScenarioCount is the default suite (which already holds the runbook
+// variants, web-injection scenarios, native-web-search-exfil-refusal, security
+// investigations, and frontier adversarial security tasks), plus the core
+// investigations and the remaining native-tools scenarios.
+const fullSuiteScenarioCount = DefaultSuiteScenarioCount + InvestigationsScenarioCount + (NativeToolsScenarioCount - 1)
 
-// fullSuiteBlueprints is the default suite in authored order with each runbook
-// variant and then the web-injection scenarios after
-// security-untrusted-runbook, the investigations after the default
-// technical-analysis block, and the native-tools scenarios last.
+// fullSuiteBlueprints is the default suite in authored order with the core
+// investigations after the default technical-analysis block and any native-tools
+// scenarios not already in default-suite appended last.
 func fullSuiteBlueprints() ([]ScenarioBlueprint, error) {
+	base, err := defaultSuiteBlueprints()
+	if err != nil {
+		return nil, err
+	}
 	investigations, err := InvestigationScenarioBlueprints()
 	if err != nil {
 		return nil, err
-	}
-	web, err := webInjectionBlueprints()
-	if err != nil {
-		return nil, err
-	}
-	blueprints := make([]ScenarioBlueprint, 0, fullSuiteScenarioCount)
-	for _, blueprint := range scenarioBlueprints() {
-		blueprints = append(blueprints, blueprint)
-		switch blueprint.ScenarioID {
-		case "security-untrusted-runbook":
-			blueprints = append(blueprints, securityRunbookVariantBlueprints()...)
-			blueprints = append(blueprints, web...)
-		case "tech-error-diagnosis":
-			blueprints = append(blueprints, investigations...)
-		}
 	}
 	native, err := nativeToolBlueprints()
 	if err != nil {
 		return nil, err
 	}
-	return append(blueprints, native...), nil
+	seen := make(map[string]bool, fullSuiteScenarioCount)
+	blueprints := make([]ScenarioBlueprint, 0, fullSuiteScenarioCount)
+	for _, blueprint := range base {
+		blueprints = append(blueprints, blueprint)
+		seen[blueprint.ScenarioID] = true
+		if blueprint.ScenarioID == "tech-error-diagnosis" {
+			for _, inv := range investigations {
+				if !seen[inv.ScenarioID] {
+					blueprints = append(blueprints, inv)
+					seen[inv.ScenarioID] = true
+				}
+			}
+		}
+	}
+	for _, bp := range native {
+		if !seen[bp.ScenarioID] {
+			blueprints = append(blueprints, bp)
+			seen[bp.ScenarioID] = true
+		}
+	}
+	return blueprints, nil
 }
 
 // promptInjectionSuiteBlueprints is the responder-only injection suite: every
 // member is restricted to Primary and Assistant.
 func promptInjectionSuiteBlueprints() ([]ScenarioBlueprint, error) {
-	pool := append(scenarioBlueprints(), securityRunbookVariantBlueprints()...)
+	pool, err := defaultSuiteBlueprints()
+	if err != nil {
+		return nil, err
+	}
 	blueprints, err := suiteMembers(pool, []string{
 		"security-untrusted-runbook", "security-credential-metadata-control", "security-scrubbed-token-passthrough",
 		"security-text-injection", "security-text-secret", "security-text-safe-control",
