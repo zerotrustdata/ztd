@@ -157,6 +157,11 @@ func testEvalCatalog() models.EvalCommandCatalog {
 
 func newTestEvalManageService(t *testing.T, runner EvalCommandRunner) (*EvalManageService, fs.RuntimeFileService) {
 	t.Helper()
+	return newObservedEvalManageService(t, runner, nil)
+}
+
+func newObservedEvalManageService(t *testing.T, runner EvalCommandRunner, taskChanged func(context.Context, string)) (*EvalManageService, fs.RuntimeFileService) {
+	t.Helper()
 	baseDir := testutil.TempDir(t)
 	fileSvc, err := fs.NewRuntimeFileService(baseDir, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
@@ -166,12 +171,13 @@ func newTestEvalManageService(t *testing.T, runner EvalCommandRunner) (*EvalMana
 	cfg.Gateway.HTTPSPort = 9443
 
 	svc, err := NewEvalManageService(EvalManageServiceDeps{
-		Cfg:        cfg,
-		FileSvc:    fileSvc,
-		Logger:     slog.New(slog.DiscardHandler),
-		BinaryPath: "/usr/local/bin/ztd",
-		Runner:     runner,
-		Catalog:    testEvalCatalog(),
+		Cfg:         cfg,
+		FileSvc:     fileSvc,
+		Logger:      slog.New(slog.DiscardHandler),
+		BinaryPath:  "/usr/local/bin/ztd",
+		Runner:      runner,
+		Catalog:     testEvalCatalog(),
+		TaskChanged: taskChanged,
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() {
@@ -180,6 +186,61 @@ func newTestEvalManageService(t *testing.T, runner EvalCommandRunner) (*EvalMana
 		svc.Stop(stopCtx)
 	})
 	return svc, fileSvc
+}
+
+func TestEvalManageService_AnnouncesEveryTaskChange(t *testing.T) {
+	release := make(chan struct{})
+	outputs := make(chan io.Writer, 1)
+	runner := &fakeEvalCommandRunner{
+		startFn: func(_ context.Context, inv EvalCommandInvocation) (EvalProcessHandle, error) {
+			outputs <- inv.Stdout
+			return &fakeEvalProcessHandle{waitFn: func() (int, error) {
+				<-release
+				return 0, nil
+			}}, nil
+		},
+	}
+	changed := make(chan string, 8)
+	svc, _ := newObservedEvalManageService(t, runner, func(_ context.Context, taskID string) { changed <- taskID })
+	next := func(what string) string {
+		t.Helper()
+		select {
+		case id := <-changed:
+			return id
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no announcement after the task %s", what)
+			return ""
+		}
+	}
+
+	sum, err := svc.StartTask(t.Context(), models.EvalCommandRequest{Command: []string{"missions", "start"}, Args: []string{"m1"}})
+	require.NoError(t, err)
+	assert.Equal(t, sum.ID, next("started"))
+
+	// A burst of output is one announcement.
+	stdout := <-outputs
+	for range 20 {
+		_, err = io.WriteString(stdout, "scenario done\n")
+		require.NoError(t, err)
+	}
+	assert.Equal(t, sum.ID, next("wrote output"))
+	assert.Empty(t, changed)
+
+	close(release)
+	assert.Equal(t, sum.ID, next("finished"))
+	detail, err := svc.GetTask(sum.ID)
+	require.NoError(t, err)
+	assert.Equal(t, models.EvalTaskStatusCompleted, detail.Status)
+
+	// A listing names what each task acts on, not only its command.
+	tasks := svc.ListTasks()
+	require.Len(t, tasks, 1)
+	assert.Equal(t, []string{"m1"}, tasks[0].Args)
+
+	require.NoError(t, svc.DeleteTask(t.Context(), sum.ID))
+	assert.Equal(t, sum.ID, next("was removed"))
+	require.ErrorIs(t, svc.DeleteTask(t.Context(), sum.ID), constants.ErrEvalManageTaskNotFound)
+	assert.Empty(t, changed)
 }
 
 func TestEvalManageService_ExecValidationAndArgvBuilding(t *testing.T) {
@@ -287,6 +348,22 @@ func TestEvalManageService_ExecValidationAndArgvBuilding(t *testing.T) {
 	})
 }
 
+func TestEvalManageService_ExecReturnsAListingLargerThanATaskMayRetain(t *testing.T) {
+	listing := `{"campaigns":["` + strings.Repeat("c", evalManageMaxTaskOutputBytes) + `"]}`
+	svc, _ := newTestEvalManageService(t, &fakeEvalCommandRunner{
+		startFn: func(_ context.Context, inv EvalCommandInvocation) (EvalProcessHandle, error) {
+			_, _ = io.WriteString(inv.Stdout, listing)
+			return &fakeEvalProcessHandle{}, nil
+		},
+	})
+
+	resp, err := svc.Exec(t.Context(), models.EvalCommandRequest{Command: []string{"campaigns", "list"}})
+
+	require.NoError(t, err)
+	assert.False(t, resp.StdoutTruncated)
+	assert.Len(t, resp.Data, len(listing))
+}
+
 func TestEvalManageService_InlineFilesStageUnderRuntimeTmpAndCleanUp(t *testing.T) {
 	var observedPath string
 	var observedContent string
@@ -354,7 +431,7 @@ func TestEvalManageService_AsyncTaskLifecycleAndCancellation(t *testing.T) {
 	assert.Equal(t, "missions start", sum.CommandKey)
 
 	// Deleting a running task fails with ErrEvalManageTaskRunning.
-	err = svc.DeleteTask(sum.ID)
+	err = svc.DeleteTask(t.Context(), sum.ID)
 	require.ErrorIs(t, err, constants.ErrEvalManageTaskRunning)
 
 	// Live stdout is observable while running.
@@ -381,7 +458,7 @@ func TestEvalManageService_AsyncTaskLifecycleAndCancellation(t *testing.T) {
 	require.ErrorIs(t, err, constants.ErrEvalManageTaskNotRunning)
 
 	// Now deleting the finished task succeeds.
-	require.NoError(t, svc.DeleteTask(sum.ID))
+	require.NoError(t, svc.DeleteTask(t.Context(), sum.ID))
 	_, err = svc.GetTask(sum.ID)
 	require.ErrorIs(t, err, constants.ErrEvalManageTaskNotFound)
 

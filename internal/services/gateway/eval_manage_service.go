@@ -36,10 +36,20 @@ import (
 const (
 	evalManageDefaultExecTimeout = 90 * time.Second
 	evalManageMaxExecTimeout     = 5 * time.Minute
-	evalManageMaxOutputBytes     = 2 * 1024 * 1024 // 2 MiB per stream
 	evalManageMaxInlineFileBytes = 4 * 1024 * 1024 // 4 MiB per inline file
 	evalManageMaxInlineFiles     = 8
 	evalManageMaxRetainedTasks   = 100
+
+	// evalManageMaxExecOutputBytes bounds each stream of a synchronous command,
+	// held only until its response is written: a full run or campaign listing
+	// must fit. evalManageMaxTaskOutputBytes bounds each stream of a background
+	// task, held for every retained task.
+	evalManageMaxExecOutputBytes = 16 * 1024 * 1024
+	evalManageMaxTaskOutputBytes = 2 * 1024 * 1024
+
+	// evalManageOutputNotifyInterval coalesces a running task's output into at
+	// most one change announcement per interval.
+	evalManageOutputNotifyInterval = time.Second
 )
 
 // EvalProcessHandle represents one started eval command execution.
@@ -119,13 +129,17 @@ type cappedBuffer struct {
 	buf       bytes.Buffer
 	limit     int
 	truncated bool
+	onWrite   func()
 }
 
-func newCappedBuffer() *cappedBuffer {
-	return &cappedBuffer{limit: evalManageMaxOutputBytes}
+func newCappedBuffer(limit int, onWrite func()) *cappedBuffer {
+	return &cappedBuffer{limit: limit, onWrite: onWrite}
 }
 
 func (b *cappedBuffer) Write(p []byte) (int, error) {
+	if b.onWrite != nil {
+		defer b.onWrite()
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	n := len(p)
@@ -167,6 +181,38 @@ type managedEvalTask struct {
 	cancel     context.CancelFunc
 	handle     EvalProcessHandle
 	canceled   bool
+
+	// outputNotify is the pending output announcement, nil when none is due.
+	outputNotify *time.Timer
+}
+
+// scheduleOutputNotify arranges one announce call for the output written
+// since the last one. It does nothing once the task finished, whose own
+// announcement covers the remaining output.
+func (t *managedEvalTask) scheduleOutputNotify(announce func()) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.outputNotify != nil || t.status != models.EvalTaskStatusRunning {
+		return
+	}
+	t.outputNotify = time.AfterFunc(evalManageOutputNotifyInterval, func() {
+		t.mu.Lock()
+		t.outputNotify = nil
+		running := t.status == models.EvalTaskStatusRunning
+		t.mu.Unlock()
+		if running {
+			announce()
+		}
+	})
+}
+
+// stopOutputNotifyLocked drops a pending output announcement. The caller
+// holds t.mu.
+func (t *managedEvalTask) stopOutputNotifyLocked() {
+	if t.outputNotify != nil {
+		t.outputNotify.Stop()
+		t.outputNotify = nil
+	}
 }
 
 func (t *managedEvalTask) summary(now time.Time) models.EvalTaskSummary {
@@ -180,6 +226,7 @@ func (t *managedEvalTask) summary(now time.Time) models.EvalTaskSummary {
 		ID:         t.id,
 		CommandKey: t.commandKey,
 		Command:    append([]string(nil), t.command...),
+		Args:       append([]string(nil), t.args...),
 		Status:     t.status,
 		ExitCode:   t.exitCode,
 		StartedAt:  t.startedAt.UTC().Format(time.RFC3339),
@@ -204,7 +251,6 @@ func (t *managedEvalTask) detail(now time.Time) models.EvalTaskDetail {
 	}
 	return models.EvalTaskDetail{
 		EvalTaskSummary: sum,
-		Args:            append([]string(nil), t.args...),
 		JSONOutput:      t.jsonOutput,
 		Data:            dataCopy,
 		Stdout:          stdout,
@@ -224,19 +270,23 @@ type EvalManageServiceDeps struct {
 	Catalog    models.EvalCommandCatalog
 	Now        func() time.Time
 	NewID      func() (string, error)
+	// TaskChanged is told when a background task starts, writes output,
+	// finishes, or is removed. Nil announces nothing.
+	TaskChanged func(ctx context.Context, taskID string)
 }
 
 // EvalManageService validates and executes allowlisted `ztd eval` commands for
 // the Gateway web console and owner CLI, managing both synchronous queries and
 // long-running background evaluation tasks.
 type EvalManageService struct {
-	cfg        *config.Config
-	fileSvc    fs.RuntimeFileService
-	logger     *slog.Logger
-	binaryPath string
-	runner     EvalCommandRunner
-	now        func() time.Time
-	newID      func() (string, error)
+	cfg         *config.Config
+	fileSvc     fs.RuntimeFileService
+	logger      *slog.Logger
+	binaryPath  string
+	runner      EvalCommandRunner
+	now         func() time.Time
+	newID       func() (string, error)
+	taskChanged func(ctx context.Context, taskID string)
 
 	mu        sync.RWMutex
 	catalog   models.EvalCommandCatalog
@@ -262,6 +312,9 @@ func NewEvalManageService(deps EvalManageServiceDeps) (*EvalManageService, error
 	if deps.NewID == nil {
 		deps.NewID = uuid.NewString
 	}
+	if deps.TaskChanged == nil {
+		deps.TaskChanged = func(context.Context, string) {}
+	}
 	bin := strings.TrimSpace(deps.BinaryPath)
 	if bin == "" {
 		if exe, err := os.Executable(); err == nil {
@@ -269,15 +322,16 @@ func NewEvalManageService(deps EvalManageServiceDeps) (*EvalManageService, error
 		}
 	}
 	s := &EvalManageService{
-		cfg:        deps.Cfg,
-		fileSvc:    deps.FileSvc,
-		logger:     deps.Logger,
-		binaryPath: bin,
-		runner:     deps.Runner,
-		now:        deps.Now,
-		newID:      deps.NewID,
-		byKey:      make(map[string]models.EvalCommandSpec),
-		tasks:      make(map[string]*managedEvalTask),
+		cfg:         deps.Cfg,
+		fileSvc:     deps.FileSvc,
+		logger:      deps.Logger,
+		binaryPath:  bin,
+		runner:      deps.Runner,
+		now:         deps.Now,
+		newID:       deps.NewID,
+		taskChanged: deps.TaskChanged,
+		byKey:       make(map[string]models.EvalCommandSpec),
+		tasks:       make(map[string]*managedEvalTask),
 	}
 	if len(deps.Catalog.Groups) > 0 {
 		s.SetCatalog(deps.Catalog)
@@ -670,8 +724,8 @@ func (s *EvalManageService) Exec(ctx context.Context, req models.EvalCommandRequ
 	execCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	stdout := newCappedBuffer()
-	stderr := newCappedBuffer()
+	stdout := newCappedBuffer(evalManageMaxExecOutputBytes, nil)
+	stderr := newCappedBuffer(evalManageMaxExecOutputBytes, nil)
 	start := s.now()
 
 	handle, err := s.runner.Start(execCtx, EvalCommandInvocation{
@@ -759,10 +813,13 @@ func (s *EvalManageService) StartTask(ctx context.Context, req models.EvalComman
 		jsonOutput: wantJSON,
 		status:     models.EvalTaskStatusRunning,
 		startedAt:  now,
-		stdout:     newCappedBuffer(),
-		stderr:     newCappedBuffer(),
 		cancel:     cancel,
 	}
+	// Announcements outlive the request that started the task.
+	announce := func() { s.taskChanged(context.WithoutCancel(ctx), taskID) }
+	onOutput := func() { task.scheduleOutputNotify(announce) }
+	task.stdout = newCappedBuffer(evalManageMaxTaskOutputBytes, onOutput)
+	task.stderr = newCappedBuffer(evalManageMaxTaskOutputBytes, onOutput)
 
 	s.mu.Lock()
 	if s.stopped {
@@ -830,6 +887,7 @@ func (s *EvalManageService) StartTask(ctx context.Context, req models.EvalComman
 			}
 		}
 		status := task.status
+		task.stopOutputNotifyLocked()
 		task.mu.Unlock()
 
 		s.logger.Info("eval manage: task finished",
@@ -839,8 +897,10 @@ func (s *EvalManageService) StartTask(ctx context.Context, req models.EvalComman
 			"exit_code", exitCode,
 			"duration_ms", finished.Sub(task.startedAt).Milliseconds(),
 		)
+		announce()
 	}()
 
+	announce()
 	sum := task.summary(now)
 	return &sum, nil
 }
@@ -917,8 +977,16 @@ func (s *EvalManageService) CancelTask(taskID string, force bool) (*models.EvalT
 }
 
 // DeleteTask removes a non-running task from retained history.
-func (s *EvalManageService) DeleteTask(taskID string) error {
+func (s *EvalManageService) DeleteTask(ctx context.Context, taskID string) error {
 	id := strings.TrimSpace(taskID)
+	if err := s.removeFinishedTask(id); err != nil {
+		return err
+	}
+	s.taskChanged(ctx, id)
+	return nil
+}
+
+func (s *EvalManageService) removeFinishedTask(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	task, ok := s.tasks[id]

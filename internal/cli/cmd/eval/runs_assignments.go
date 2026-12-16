@@ -26,6 +26,7 @@ import (
 // canonical protojson from the one protocol encoder; `verdict`, `pass_rate`, and
 // `outcome` state what the platform's own verdict and scoring say, so a zero rate
 // is a stated 0 and an absent score is a stated null, never a dropped field.
+// `--brief` leaves the two protojson bodies out.
 type runAssignmentJSON struct {
 	AssignmentID  string          `json:"assignment_id"`
 	ScenarioID    string          `json:"scenario_id"`
@@ -37,7 +38,7 @@ type runAssignmentJSON struct {
 	PassRate      *float64        `json:"pass_rate"`
 	DurationMs    *int64          `json:"duration_ms"`
 	Outcome       string          `json:"outcome,omitempty"`
-	Assignment    json.RawMessage `json:"assignment"`
+	Assignment    json.RawMessage `json:"assignment,omitempty"`
 	Result        json.RawMessage `json:"result,omitempty"`
 }
 
@@ -92,11 +93,25 @@ func selectRunAssignments(views []runAssignmentView, failedOnly bool, assignment
 	return selected, nil
 }
 
+// toJSON returns the row with its canonical assignment and result.
 func (v runAssignmentView) toJSON() (runAssignmentJSON, error) {
-	assignmentBody, err := evalv1.MarshalCanonical(v.assignment)
-	if err != nil {
+	row := v.summaryJSON()
+	var err error
+	if row.Assignment, err = evalv1.MarshalCanonical(v.assignment); err != nil {
 		return runAssignmentJSON{}, err
 	}
+	if v.result == nil {
+		return row, nil
+	}
+	if row.Result, err = evalv1.MarshalCanonical(v.result); err != nil {
+		return runAssignmentJSON{}, err
+	}
+	return row, nil
+}
+
+// summaryJSON returns what the platform says about the assignment, without its
+// canonical records.
+func (v runAssignmentView) summaryJSON() runAssignmentJSON {
 	row := runAssignmentJSON{
 		AssignmentID:  v.assignment.GetAssignmentId(),
 		ScenarioID:    v.assignment.GetScenarioId(),
@@ -104,16 +119,10 @@ func (v runAssignmentView) toJSON() (runAssignmentJSON, error) {
 		Target:        assignmentTarget(v.assignment),
 		Repetition:    v.assignment.GetRepetition(),
 		Lifecycle:     strings.ToLower(strings.TrimPrefix(v.assignment.GetLifecycleStatus().String(), "EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_")),
-		Assignment:    assignmentBody,
 	}
 	if v.result == nil {
-		return row, nil
+		return row
 	}
-	resultBody, err := evalv1.MarshalCanonical(v.result)
-	if err != nil {
-		return runAssignmentJSON{}, err
-	}
-	row.Result = resultBody
 	row.Verdict = strings.ToLower(strings.TrimPrefix(evaluation.DerivePublicSummaryStatus(v.result).String(), verdictStatusPrefix))
 	row.Outcome = evaluation.AssignmentOutcomeSummary(v.result)
 	if rate, ok := evaluation.DeterministicPassRate(v.result); ok {
@@ -123,7 +132,7 @@ func (v runAssignmentView) toJSON() (runAssignmentJSON, error) {
 		millis := elapsed.Milliseconds()
 		row.DurationMs = &millis
 	}
-	return row, nil
+	return row
 }
 
 // loadRunAssignmentViews pairs every assignment of a run with its result.
@@ -236,7 +245,7 @@ func writeAssignmentGrades(cmd *cobra.Command, result *evalv1.EvaluationAssignme
 }
 
 func runsAssignmentsCmd(deps nativeEvalDeps) *cobra.Command {
-	var failedOnly bool
+	var failedOnly, brief bool
 	var assignmentID string
 	cmd := &cobra.Command{
 		Use:   "assignments <run>",
@@ -251,7 +260,8 @@ evidence was invalid and was not counted against the model.
 
 --assignment shows one assignment with every grade and its basis (observation,
 derived, structural). With --json the assignment and its result are canonical
-protojson, with the verdict and pass rate stated beside them.`,
+protojson, with the verdict and pass rate stated beside them; --brief leaves
+those two records out and keeps one short row per assignment.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			runID := args[0]
@@ -274,6 +284,10 @@ protojson, with the verdict and pass rate stated beside them.`,
 			if output.JSONEnabled(cmd) {
 				payload := runAssignmentsJSON{RunID: runID, Assignments: make([]runAssignmentJSON, 0, len(selected))}
 				for _, view := range selected {
+					if brief {
+						payload.Assignments = append(payload.Assignments, view.summaryJSON())
+						continue
+					}
 					row, err := view.toJSON()
 					if err != nil {
 						return fmt.Errorf("evaluation: runs assignments: %w", err)
@@ -287,5 +301,6 @@ protojson, with the verdict and pass rate stated beside them.`,
 	}
 	cmd.Flags().BoolVar(&failedOnly, "failed", false, "Only assignments that did not pass")
 	cmd.Flags().StringVar(&assignmentID, "assignment", "", "Only this assignment, with every grade and its basis")
+	cmd.Flags().BoolVar(&brief, "brief", false, "With --json, leave out each assignment's and result's canonical record")
 	return cmd
 }

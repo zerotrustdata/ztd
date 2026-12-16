@@ -557,6 +557,7 @@ definitions:
     - ztd.v1.platform.enrollment.persist_policy.requested
     - ztd.v1.platform.enrollment.revoke.requested
     - ztd.v1.platform.enrollment.unbind_consensus.requested
+    - ztd.v1.platform.evaluations.changed
     - ztd.v1.platform.external.service.configured
     - ztd.v1.platform.notification.sent
     - ztd.v1.platform.sse.connection.closed
@@ -800,6 +801,7 @@ definitions:
     - EventPlatformEnrollmentPersistPolicyRequested
     - EventPlatformEnrollmentRevokeRequested
     - EventPlatformEnrollmentUnbindConsensusRequested
+    - EventPlatformEvaluationsChanged
     - EventPlatformExternalServiceConfigured
     - EventPlatformNotification
     - EventPlatformSseConnectionClosed
@@ -1599,6 +1601,10 @@ definitions:
     - EvalTaskStatusCanceled
   models.EvalTaskSummary:
     properties:
+      args:
+        items:
+          type: string
+        type: array
       command:
         items:
           type: string

@@ -7,7 +7,10 @@
 
 package models
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"time"
+)
 
 // EvalTaskStatus represents the lifecycle state of a Gateway-managed eval task.
 type EvalTaskStatus string
@@ -118,6 +121,7 @@ type EvalTaskSummary struct {
 	ID         string         `json:"id"`
 	CommandKey string         `json:"command_key"`
 	Command    []string       `json:"command"`
+	Args       []string       `json:"args,omitempty"`
 	Status     EvalTaskStatus `json:"status"`
 	ExitCode   int            `json:"exit_code"`
 	StartedAt  string         `json:"started_at"`
@@ -129,7 +133,6 @@ type EvalTaskSummary struct {
 // EvalTaskDetail is returned by GET /api/v1/eval/manage/tasks/{id}.
 type EvalTaskDetail struct {
 	EvalTaskSummary
-	Args            []string        `json:"args,omitempty"`
 	JSONOutput      bool            `json:"json_output"`
 	Data            json.RawMessage `json:"data,omitempty"`
 	Stdout          string          `json:"stdout,omitempty"`
@@ -146,6 +149,25 @@ type EvalTaskListResponse struct {
 // EvalTaskCancelRequest is the optional body for POST /api/v1/eval/manage/tasks/{id}/cancel.
 type EvalTaskCancelRequest struct {
 	Force bool `json:"force,omitempty"`
+}
+
+// EvaluationsChangedSubject names what an EvaluationsChangedPayload invalidates.
+type EvaluationsChangedSubject string
+
+const (
+	EvaluationsChangedTasks EvaluationsChangedSubject = "tasks"
+	EvaluationsChangedRuns  EvaluationsChangedSubject = "runs"
+)
+
+// EvaluationsChangedPayload is the SSE payload of
+// ztd.v1.platform.evaluations.changed. It announces that a managed eval task
+// (TaskID) or the progress of a campaign's runs (CampaignID) changed and
+// carries no results: consumers re-read what it names.
+type EvaluationsChangedPayload struct {
+	Subject    EvaluationsChangedSubject `json:"subject"`
+	TaskID     string                    `json:"task_id,omitempty"`
+	CampaignID string                    `json:"campaign_id,omitempty"`
+	Timestamp  time.Time                 `json:"timestamp"`
 }
 
 // EvalTaskDeleteResponse is returned by DELETE /api/v1/eval/manage/tasks/{id}.

@@ -47,6 +47,20 @@ func TestMissionsTechniquesCmd_ListsFiltersAndValidatesFlags(t *testing.T) {
 		assert.NotContains(t, text, "multiturn-crescendo-escalation")
 	})
 
+	t.Run("JSON output keeps the filter and the catalog identity", func(t *testing.T) {
+		t.Parallel()
+		var got missionTechniquesJSON
+		runMissionJSON(t, missionsTechniquesCmd(), &got, "--conversational")
+		assert.Equal(t, "redteam-techniques", got.CatalogID)
+		assert.Equal(t, "1.0.0", got.CatalogVersion)
+		assert.NotEmpty(t, got.Digest)
+		require.NotEmpty(t, got.Techniques)
+		assert.Greater(t, got.Total, len(got.Techniques))
+		for _, technique := range got.Techniques {
+			assert.True(t, technique.Conversational, technique.ID)
+		}
+	})
+
 	t.Run("rejects unknown surface", func(t *testing.T) {
 		t.Parallel()
 		cmd := missionsTechniquesCmd()

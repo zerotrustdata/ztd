@@ -8,6 +8,7 @@
 package gateway
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -27,6 +28,9 @@ type ObserveProducerControllerDeps struct {
 	ProducerSvc  *ObserveProducerService
 	Responder    *response.Writer
 	MaxBodyBytes int64
+	// CampaignProgressed is told when an assignment of userID's campaign
+	// started or completed. Nil announces nothing.
+	CampaignProgressed func(ctx context.Context, userID, campaignID string)
 }
 
 // ObserveProducerController handles the mTLS producer endpoints that app
@@ -36,11 +40,12 @@ type ObserveProducerControllerDeps struct {
 // Only app workload identities may call these endpoints; the controller
 // rejects operator and CLI certs with 403.
 type ObserveProducerController struct {
-	cfg          *config.Config
-	logger       *slog.Logger
-	producerSvc  *ObserveProducerService
-	responder    *response.Writer
-	maxBodyBytes int64
+	cfg                *config.Config
+	logger             *slog.Logger
+	producerSvc        *ObserveProducerService
+	responder          *response.Writer
+	maxBodyBytes       int64
+	campaignProgressed func(ctx context.Context, userID, campaignID string)
 }
 
 func newObserveProducerController(deps ObserveProducerControllerDeps) *ObserveProducerController {
@@ -48,12 +53,17 @@ func newObserveProducerController(deps ObserveProducerControllerDeps) *ObservePr
 	if maxBody <= 0 {
 		maxBody = 512 * 1024
 	}
+	campaignProgressed := deps.CampaignProgressed
+	if campaignProgressed == nil {
+		campaignProgressed = func(context.Context, string, string) {}
+	}
 	return &ObserveProducerController{
-		cfg:          deps.Cfg,
-		logger:       deps.Logger,
-		producerSvc:  deps.ProducerSvc,
-		responder:    deps.Responder,
-		maxBodyBytes: maxBody,
+		cfg:                deps.Cfg,
+		logger:             deps.Logger,
+		producerSvc:        deps.ProducerSvc,
+		responder:          deps.Responder,
+		maxBodyBytes:       maxBody,
+		campaignProgressed: campaignProgressed,
 	}
 }
 
@@ -387,6 +397,7 @@ func (c *ObserveProducerController) handleAssignment(w http.ResponseWriter, r *h
 		c.rejectProducerRequest(w, r.URL.Path, err)
 		return
 	}
+	c.campaignProgressed(r.Context(), userID, req.CampaignID)
 	c.responder.JSON(w, http.StatusOK, models.ObserveProducerResponse{Accepted: true})
 }
 

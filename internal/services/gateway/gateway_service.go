@@ -109,6 +109,7 @@ type GatewayModeService struct {
 	providerObservationCoord *ProviderBoundaryObservationCoordinator
 	modelProvenanceCoord     *ModelProvenanceObservationCoordinator
 	observeProducer          *ObserveProducerService
+	evaluationsPublisher     *EvaluationsChangePublisher
 	evalManageSvc            *EvalManageService
 	responder                *response.Writer
 	scrubbingService         *scrubbing.ScrubbingService
@@ -656,6 +657,7 @@ func (b *gatewayServiceBuilder) build() (*GatewayModeService, error) {
 		providerObservationCoord: providerObservationCoord,
 		modelProvenanceCoord:     modelProvenanceCoord,
 		observeProducer:          NewObserveProducerService(docStore, sseStore, wsHandler, b.fileSvc, logger),
+		evaluationsPublisher:     NewEvaluationsChangePublisher(docStore, userSvc, NewSSEEventPublisher(sseStore, wsHandler), logger),
 		responder:                res,
 		scrubbingService:         scrubbingService,
 		readyCh:                  make(chan struct{}),
@@ -837,9 +839,10 @@ func (ls *GatewayModeService) initHTTPHandler() error {
 		return fmt.Errorf("gateway: %w", err)
 	}
 	evalManageSvc, err := NewEvalManageService(EvalManageServiceDeps{
-		Cfg:     cfg,
-		FileSvc: ls.fileSvc,
-		Logger:  logger,
+		Cfg:         cfg,
+		FileSvc:     ls.fileSvc,
+		Logger:      logger,
+		TaskChanged: ls.evaluationsPublisher.TaskChanged,
 	})
 	if err != nil {
 		return fmt.Errorf("gateway: initialize eval manage service: %w", err)
@@ -1056,11 +1059,12 @@ func (ls *GatewayModeService) initHTTPHandler() error {
 			Responder:        ls.responder,
 		},
 		ObserveProducerControllerDeps: ObserveProducerControllerDeps{
-			Cfg:          cfg,
-			Logger:       logger,
-			ProducerSvc:  ls.GetObserveProducerService(),
-			Responder:    ls.responder,
-			MaxBodyBytes: cfg.Gateway.MaxPayloadBytes,
+			Cfg:                cfg,
+			Logger:             logger,
+			ProducerSvc:        ls.GetObserveProducerService(),
+			Responder:          ls.responder,
+			MaxBodyBytes:       cfg.Gateway.MaxPayloadBytes,
+			CampaignProgressed: ls.evaluationsPublisher.CampaignProgressed,
 		},
 		PublicFeedControllerDeps: PublicFeedControllerDeps{
 			Logger:    logger,

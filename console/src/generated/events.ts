@@ -227,6 +227,7 @@ export const EventType = Object.freeze({
     PLATFORM_ENROLLMENT_PERSIST_POLICY_REQUESTED: 'ztd.v1.platform.enrollment.persist_policy.requested',
     PLATFORM_ENROLLMENT_REVOKE_REQUESTED: 'ztd.v1.platform.enrollment.revoke.requested',
     PLATFORM_ENROLLMENT_UNBIND_CONSENSUS_REQUESTED: 'ztd.v1.platform.enrollment.unbind_consensus.requested',
+    PLATFORM_EVALUATIONS_CHANGED: 'ztd.v1.platform.evaluations.changed',
     PLATFORM_EXTERNAL_SERVICE_CONFIGURED: 'ztd.v1.platform.external.service.configured',
     PLATFORM_NOTIFICATION: 'ztd.v1.platform.notification.sent',
     PLATFORM_SSE_CONNECTION_CLOSED: 'ztd.v1.platform.sse.connection.closed',
@@ -1758,6 +1759,12 @@ export const EventRegistry = Object.freeze({
         persistence: 'gateway.docstore',
         actionType: 'PLATFORM_ENROLLMENT_UNBIND_CONSENSUS',
         payload: 'ztd.common.v1.PlatformEnrollmentGovernancePayload',
+    }),
+    PLATFORM_EVALUATIONS_CHANGED: Object.freeze({
+        kind: 'fact',
+        transport: ['sse'],
+        producers: ['gateway'],
+        persistence: 'ephemeral',
     }),
     PLATFORM_EXTERNAL_SERVICE_CONFIGURED: Object.freeze({
         kind: 'outcome',

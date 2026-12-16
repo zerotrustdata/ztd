@@ -51,20 +51,32 @@ func tapWebSession(t *testing.T, ws *GatewayWebSocketHandler, webSessionID strin
 // returns the subjects in arrival order.
 func (l *liveTap) subjects(t *testing.T) []models.ApprovalsChangedSubject {
 	t.Helper()
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	out := make([]models.ApprovalsChangedSubject, 0, len(l.events))
-	for _, ev := range l.events {
-		assert.Zero(t, ev.ID, "approvals.changed is ephemeral and must not carry a row id")
+	payloads := ephemeralPayloads[models.ApprovalsChangedPayload](t, l, constants.EventPlatformApprovalsChanged)
+	out := make([]models.ApprovalsChangedSubject, 0, len(payloads))
+	for _, payload := range payloads {
+		assert.False(t, payload.Timestamp.IsZero())
+		out = append(out, payload.Subject)
+	}
+	return out
+}
+
+// ephemeralPayloads decodes every event tap recorded as an ephemeral
+// eventType event and returns the payloads in arrival order.
+func ephemeralPayloads[T any](t *testing.T, tap *liveTap, eventType constants.EventType) []T {
+	t.Helper()
+	tap.mu.Lock()
+	defer tap.mu.Unlock()
+	out := make([]T, 0, len(tap.events))
+	for _, ev := range tap.events {
+		assert.Zero(t, ev.ID, "%s is ephemeral and must not carry a row id", eventType)
 		var push models.SSEPushPayload
 		require.NoError(t, json.Unmarshal(ev.Payload, &push))
 		var envelope sseEventEnvelope
 		require.NoError(t, json.Unmarshal(push.Event, &envelope))
-		assert.Equal(t, string(constants.EventPlatformApprovalsChanged), envelope.Type)
-		var payload models.ApprovalsChangedPayload
+		assert.Equal(t, string(eventType), envelope.Type)
+		var payload T
 		require.NoError(t, json.Unmarshal(envelope.Data, &payload))
-		assert.False(t, payload.Timestamp.IsZero())
-		out = append(out, payload.Subject)
+		out = append(out, payload)
 	}
 	return out
 }

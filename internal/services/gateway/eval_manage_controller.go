@@ -281,7 +281,7 @@ func (c *EvalManageController) handleTaskByID(w http.ResponseWriter, r *http.Req
 		c.responder.JSON(w, http.StatusOK, detail)
 
 	case len(parts) == 1 && r.Method == http.MethodDelete:
-		if err := c.manageSvc.DeleteTask(taskID); err != nil {
+		if err := c.manageSvc.DeleteTask(r.Context(), taskID); err != nil {
 			c.writeError(w, err)
 			return
 		}

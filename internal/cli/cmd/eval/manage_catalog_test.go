@@ -8,6 +8,8 @@
 package eval
 
 import (
+	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
@@ -82,6 +84,48 @@ func TestBuildManageCatalogMatchesLiveCobraTree(t *testing.T) {
 			}
 		}
 	}
+}
+
+// manageCommandContract is the part of a command the console's evaluation
+// requests depend on.
+type manageCommandContract struct {
+	JSONSupported bool              `json:"json_supported"`
+	LongRunning   bool              `json:"long_running"`
+	AcceptsStdin  bool              `json:"accepts_stdin,omitempty"`
+	InlineFiles   []string          `json:"inline_files,omitempty"`
+	Flags         map[string]string `json:"flags,omitempty"`
+}
+
+// The console builds its evaluation requests by hand
+// (console/src/lib/eval/queries.ts and actions.ts) and checks them against this
+// fixture, so a renamed command or flag must update both.
+func TestBuildManageCatalogMatchesConsoleContractFixture(t *testing.T) {
+	contract := make(map[string]manageCommandContract)
+	for _, g := range BuildManageCatalog().Groups {
+		for _, spec := range g.Commands {
+			c := manageCommandContract{
+				JSONSupported: spec.JSONSupported,
+				LongRunning:   spec.LongRunning,
+				AcceptsStdin:  spec.AcceptsStdin,
+				Flags:         make(map[string]string, len(spec.Flags)),
+			}
+			for _, slot := range spec.InlineFiles {
+				c.InlineFiles = append(c.InlineFiles, slot.Target)
+			}
+			for _, f := range spec.Flags {
+				c.Flags[f.Name] = f.Type
+			}
+			contract[spec.Key] = c
+		}
+	}
+	got, err := json.MarshalIndent(contract, "", "  ")
+	require.NoError(t, err)
+	got = append(got, '\n')
+
+	fixturePath := "../../../../protocol/test-fixtures/eval-command-catalog.json"
+	want, err := os.ReadFile(fixturePath)
+	require.NoError(t, err, "failed to read golden fixture")
+	assert.Equal(t, strings.ReplaceAll(string(want), "\r\n", "\n"), string(got), "eval command catalog should match golden fixture")
 }
 
 func collectVisibleLeaves(path []string, cmd *cobra.Command, out map[string]*cobra.Command) {
