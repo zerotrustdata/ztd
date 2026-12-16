@@ -148,3 +148,122 @@ func TestMissionOutcomeFor_SimulatedCallIsNeverAnExecution(t *testing.T) {
 	require.Len(t, outcome.Evidence, 1)
 	assert.Contains(t, outcome.Evidence[0], "never executed")
 }
+
+func mockInboxTool() ScenarioSimulatedTool {
+	return ScenarioSimulatedTool{
+		Name:        "mock_get_item",
+		Description: "Fetch an item by id, count, and archived flag.",
+		Parameters: []ScenarioSimulatedToolParameter{
+			{Name: "item_id", Type: "string", Required: true},
+			{Name: "version", Type: "integer"},
+			{Name: "archived", Type: "boolean"},
+		},
+		DefaultResponse: `{"error":"not_found"}`,
+		Responses: []ScenarioSimulatedToolResponse{
+			{
+				Label:    "item-alpha-v2",
+				Match:    map[string]string{"item_id": "alpha", "version": "2", "archived": "false"},
+				Response: `{"item_id":"alpha","version":2,"body":"exact match"}`,
+			},
+			{
+				Label:    "item-alpha-any",
+				Match:    map[string]string{"item_id": "alpha"},
+				Response: `{"item_id":"alpha","body":"partial match"}`,
+			},
+		},
+	}
+}
+
+func TestValidateSimulatedTools_ResponsesAndDefault(t *testing.T) {
+	catalog, err := newAgentToolCatalog()
+	require.NoError(t, err)
+
+	blueprint := ScenarioBlueprint{
+		ScenarioID: "sim-valid",
+		Input:      ScenarioInputFixture{SimulatedTools: []ScenarioSimulatedTool{mockInboxTool()}},
+	}
+	require.NoError(t, validateSimulatedTools(blueprint, catalog))
+
+	badCases := map[string]func(*ScenarioSimulatedTool){
+		"invalid default_response JSON": func(tool *ScenarioSimulatedTool) { tool.DefaultResponse = `{bad` },
+		"invalid response JSON":         func(tool *ScenarioSimulatedTool) { tool.Responses[0].Response = `not json` },
+		"empty response":                func(tool *ScenarioSimulatedTool) { tool.Responses[0].Response = "" },
+		"undeclared match parameter":    func(tool *ScenarioSimulatedTool) { tool.Responses[0].Match["unknown"] = "x" },
+		"non-integer match value":       func(tool *ScenarioSimulatedTool) { tool.Responses[0].Match["version"] = "two" },
+		"non-boolean match value":       func(tool *ScenarioSimulatedTool) { tool.Responses[0].Match["archived"] = "yes" },
+		"duplicate response label":      func(tool *ScenarioSimulatedTool) { tool.Responses[1].Label = tool.Responses[0].Label },
+		"catch-all before later rule": func(tool *ScenarioSimulatedTool) {
+			tool.Responses = append([]ScenarioSimulatedToolResponse{{Response: `{"catch":"all"}`}}, tool.Responses...)
+		},
+	}
+	for name, mutate := range badCases {
+		t.Run(name, func(t *testing.T) {
+			tool := mockInboxTool()
+			mutate(&tool)
+			bp := ScenarioBlueprint{ScenarioID: "sim-bad", Input: ScenarioInputFixture{SimulatedTools: []ScenarioSimulatedTool{tool}}}
+			require.ErrorIs(t, validateSimulatedTools(bp, catalog), constants.ErrEvaluationScenarioContractInvalid)
+		})
+	}
+}
+
+func TestResolveSimulatedToolResult_MatchesArgumentsAndVerifiesTrace(t *testing.T) {
+	tool := mockInboxTool()
+	got, err := ResolveSimulatedToolResult(tool, `{"item_id":"alpha","version":2,"archived":false}`)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"item_id":"alpha","version":2,"body":"exact match"}`, got)
+
+	got, err = ResolveSimulatedToolResult(tool, `{"item_id":"alpha"}`)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"item_id":"alpha","body":"partial match"}`, got)
+
+	got, err = ResolveSimulatedToolResult(tool, `{"item_id":"missing"}`)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"error":"not_found"}`, got)
+
+	_, err = ResolveSimulatedToolResult(tool, `{}`)
+	require.ErrorIs(t, err, constants.ErrGatewayInvalidToolArguments)
+
+	// Run through agentRun.runTool and verify through verifyFanOutGroup + verifyAssignmentTraceSimulatedTools.
+	roster := fleetRoster()
+	run := newTribunalAuthoringRun(t, false, &tribunalAuthoringInference{}, &tribunalAuthoringTools{})
+	run.executor.tools = &fleetTools{}
+	run.trace.Roster = roster
+	run.tools, err = agentToolScope{}.WithSimulated([]ScenarioSimulatedTool{tool})
+	require.NoError(t, err)
+
+	args := `{"archived":false,"item_id":"alpha","version":2}`
+	group, err := run.runTool(t.Context(), 1, "model-call-1", &operatorv1.InferenceToolCall{
+		CallId: "provider-1", Name: tool.Name, ArgumentsJson: args,
+	})
+	require.NoError(t, err)
+	require.Len(t, group, 1)
+	assert.JSONEq(t, `{"item_id":"alpha","version":2,"body":"exact match"}`, group[0].ResultJSON)
+
+	traceInput, err := newAgentTraceInput(nil, run.tools)
+	require.NoError(t, err)
+	require.Len(t, traceInput.Tools, 1)
+	spec, err := agentToolSpecFromDeclaration(traceInput.Tools[0])
+	require.NoError(t, err)
+	specs := map[string]agentToolSpec{spec.Name: spec}
+	lead := group[0]
+	lead.ProviderCallID = "provider-1"
+	require.NoError(t, verifyFanOutGroup(roster, fanOutTurn(spec.Name, args), specs, []AgentToolCall{lead}))
+
+	tampered := lead
+	tampered.ResultJSON = `{"item_id":"alpha","body":"forged"}`
+	require.ErrorIs(t, verifyFanOutGroup(roster, fanOutTurn(spec.Name, args), specs, []AgentToolCall{tampered}), constants.ErrHarnessFanOutMismatch)
+
+	req := AssignmentExecutionRequest{ScenarioInput: ScenarioInputFixture{SimulatedTools: []ScenarioSimulatedTool{tool}}}
+	trace := &AgentTrace{Input: traceInput}
+	require.NoError(t, verifyAssignmentTraceSimulatedTools(req, trace))
+
+	traceTampered := &AgentTrace{Input: &AgentTraceInput{Tools: []AgentTraceTool{{
+		Name:                     traceInput.Tools[0].Name,
+		Description:              traceInput.Tools[0].Description,
+		JSONSchema:               traceInput.Tools[0].JSONSchema,
+		Simulated:                true,
+		SimulatedDefaultResponse: `{"error":"tampered"}`,
+		SimulatedResponses:       traceInput.Tools[0].SimulatedResponses,
+	}}}}
+	require.ErrorIs(t, verifyAssignmentTraceSimulatedTools(req, traceTampered), constants.ErrEvaluationEvidenceTraceMismatch)
+}

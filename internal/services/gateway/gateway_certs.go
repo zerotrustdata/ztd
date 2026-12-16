@@ -223,6 +223,21 @@ func (pki *PKIAuthority) RootCAPEM() ([]byte, error) {
 	return pki.fileSvc.ReadFile(context.Background(), filepath.Join(constants.PkiDirname, constants.PkiSubdirRoot, constants.PkiFileRootCA))
 }
 
+// RootCAPublicKey returns the Gateway Root CA's ML-DSA-65 public key.
+func (pki *PKIAuthority) RootCAPublicKey() (*mldsa.PublicKey, error) {
+	pki.mu.RLock()
+	cert := pki.rootCert
+	pki.mu.RUnlock()
+	if cert == nil {
+		return nil, fmt.Errorf("%w: root CA not loaded", constants.ErrPKILoadRootCA)
+	}
+	pub, ok := pqcrypto.IsMLDSA65PublicKey(cert.PublicKey)
+	if !ok {
+		return nil, fmt.Errorf("%w: root CA public key is not ML-DSA-65", constants.ErrPKILoadRootCA)
+	}
+	return pub, nil
+}
+
 // ─── PKI hierarchy management ─────────────────────────────────────────────
 
 func (pki *PKIAuthority) loadOrGenerateRootCA() error {

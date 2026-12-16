@@ -110,6 +110,7 @@ func NewRouteAuthRegistry(jwksEnabled bool) *RouteAuthRegistry {
 	// signature provide the authorization context; no mTLS or cookie required.
 	r.addExact(constants.APIPaths.AuthCLIRecoveryRequest, RouteAuthNone)
 	r.addExact(constants.APIPaths.AuthCLIRecoveryStatus, RouteAuthNone)
+	r.addExact(constants.APIPaths.AuthCLIRecoveryApproveHost, RouteAuthNone)
 	r.addExact(constants.APIPaths.AuthCLIRecoveryComplete, RouteAuthNone)
 
 	// CLI reinstatement — public, proof-of-possession scoped. An expired CLI

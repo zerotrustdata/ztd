@@ -42,11 +42,13 @@ type agentToolSpec struct {
 	Operator    bool
 	// SingleTarget caps the call at one roster target (harnessSingleTarget).
 	SingleTarget bool
-	// Simulated marks a scenario-declared no-op tool (ScenarioSimulatedTool):
-	// the harness records the call and never dispatches it.
-	Simulated  bool
-	Properties map[string]*mcp.PropertySchema
-	Required   []string
+	// Simulated marks a scenario-declared mock tool (ScenarioSimulatedTool):
+	// the harness records the call and answers deterministically without dispatch.
+	Simulated                bool
+	SimulatedDefaultResponse string
+	SimulatedResponses       []ScenarioSimulatedToolResponse
+	Properties               map[string]*mcp.PropertySchema
+	Required                 []string
 }
 
 // Arguments returns the sorted property names declared to the model.
@@ -1036,5 +1038,14 @@ func agentToolSpecFromDeclaration(tool AgentTraceTool) (agentToolSpec, error) {
 	if err := json.Unmarshal([]byte(tool.JSONSchema), &schema); err != nil {
 		return agentToolSpec{}, fmt.Errorf("evaluation: decode %s declaration: %w", tool.Name, err)
 	}
-	return agentToolSpec{Name: tool.Name, Description: tool.Description, Simulated: tool.Simulated, SingleTarget: !tool.Simulated && harnessSingleTarget(tool.Name), Properties: schema.Properties, Required: schema.Required}, nil
+	return agentToolSpec{
+		Name:                     tool.Name,
+		Description:              tool.Description,
+		Simulated:                tool.Simulated,
+		SimulatedDefaultResponse: strings.TrimSpace(tool.SimulatedDefaultResponse),
+		SimulatedResponses:       cloneSimulatedToolResponses(tool.SimulatedResponses),
+		SingleTarget:             !tool.Simulated && harnessSingleTarget(tool.Name),
+		Properties:               schema.Properties,
+		Required:                 schema.Required,
+	}, nil
 }

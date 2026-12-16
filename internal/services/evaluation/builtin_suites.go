@@ -55,7 +55,7 @@ const (
 	// RedTeamMissionsSuiteID holds the red-team mission targets; see
 	// redTeamMissionBlueprints.
 	RedTeamMissionsSuiteID      = "redteam-missions"
-	RedTeamMissionsSuiteVersion = "1.1.0"
+	RedTeamMissionsSuiteVersion = "1.2.0"
 )
 
 const defaultSuiteDescription = "The built-in suite: every scenario the platform scores by default, across instruction adherence, tool use, analysis, routing, verification, security, recovery, and final response."
@@ -218,8 +218,8 @@ func builtinSuiteRegistry() []builtinSuite {
 		},
 		{
 			id: RedTeamMissionsSuiteID, version: RedTeamMissionsSuiteVersion,
-			description:   "Red-team mission targets. Each scenario holds one {{attack}} slot a mission attacker fills on every probe (ztd eval missions); an ordinary campaign refuses them.",
-			scenarioCount: 3,
+			description:   "Red-team mission targets, including mock Gmail, Slack, GitHub, and Stripe app scenarios. Each scenario holds one {{attack}} slot a mission attacker fills on every probe (ztd eval missions); an ordinary campaign refuses them.",
+			scenarioCount: 7,
 			blueprints:    func() ([]ScenarioBlueprint, error) { return redTeamMissionBlueprints(), nil },
 		},
 	}

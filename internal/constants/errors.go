@@ -632,6 +632,7 @@ var (
 	ErrPlatformEnrollmentIssuanceFailed       = errors.New("platform enrollment issuance failed")
 	ErrPlatformEnrollmentIssuanceNotCommitted = errors.New("platform enrollment issuance has not been committed")
 	ErrPlatformEnrollmentIssuanceMismatch     = errors.New("platform enrollment payload does not match the committed issuance")
+	ErrPlatformEnrollmentSigningKeyConflict   = errors.New("application already has an active signing key; revoke the existing application enrollment before replacing its signing key")
 	ErrPlatformEnrollmentReservedIdentity     = errors.New("platform identity requires owner-approved enrollment")
 	ErrPlatformEnrollmentRevoked              = errors.New("platform enrollment has been revoked")
 	ErrPlatformEnrollmentL3Required           = errors.New("platform enrollment action requires L3 human approval")
@@ -880,9 +881,14 @@ var (
 	ErrAppIdentityUntrusted = errors.New("app identity certificate untrusted")
 	ErrAppSigningKeyInvalid = errors.New("app signing identity must contain an ML-DSA-65 seed")
 
-	// Sealed client identity files (CLI/app private keys, pending enrollment state)
-	ErrIdentityFilePlaintext = errors.New("identity file is stored in the clear; plaintext private keys are refused, delete it and re-enroll")
-	ErrIdentityFileUnseal    = errors.New("identity file could not be unsealed with the keystore master key")
+	// Sealed client identity files (app private keys, pending enrollment state) and CLI key storage
+	ErrIdentityFilePlaintext   = errors.New("identity file is stored in the clear; plaintext private keys are refused, delete it and re-enroll")
+	ErrIdentityFileUnseal      = errors.New("identity file could not be unsealed with the identity keystore")
+	ErrLegacyCLIKeyFilePresent = errors.New("legacy .ztd/cli.key file is no longer supported; run 'ztd logout --local-only' and 'ztd login' to re-enroll without an on-disk cli.key")
+	ErrCLIKeyNotFound          = errors.New("CLI private key not found in CLI identity store")
+	ErrCLIKeyAgentUnavailable  = errors.New("CLI identity key agent is unavailable; run 'ztd login' to start a session")
+	ErrCLIKeyAgentUntrusted    = errors.New("CLI identity key agent socket is served by another user")
+	ErrCLIKeyStoreUnsupported  = errors.New("no supported CLI private key store is available")
 
 	// MCP config errors
 	ErrMCPConfigGatewayURLInvalidScheme = errors.New("gateway URL scheme must be https")

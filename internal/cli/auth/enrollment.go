@@ -336,6 +336,14 @@ type EnrollmentResult struct {
 // ceremony. The command layer should pass cmd.Context() so user
 // cancellation (Ctrl-C) aborts every phase.
 func (c *EnrollmentCoordinator) Enroll(ctx context.Context, opts EnrollmentOptions) (*EnrollmentResult, error) {
+	if opts.PersistCLIKey && !c.cfg.PersistCLIKey {
+		cfgCopy := *c.cfg
+		cfgCopy.PersistCLIKey = true
+		copied := *c
+		copied.cfg = &cfgCopy
+		copied.store = NewCredentialStore(c.fileSvc, &cfgCopy)
+		c = &copied
+	}
 	if linkKey := strings.TrimSpace(opts.DeviceLinkKey); linkKey != "" {
 		parsed, err := certs.ParseDeviceLinkKey(linkKey)
 		if err != nil {
@@ -729,11 +737,13 @@ func (c *EnrollmentCoordinator) handleRecovery(ctx context.Context, opts Enrollm
 	approvalURL = c.rewriteApprovalURLBase(approvalURL)
 
 	if opts.Headless {
-		// Headless path: do not open a browser. Print the approve-recovery
-		// command for an already-enrolled CLI to run via mTLS. The polling
-		// loop below waits for that approval to land.
+		// Headless path: do not open a browser or print a browser URL. Print
+		// the CLI approve-recovery commands (from another enrolled CLI, or
+		// locally on the Gateway host using the Gateway keystore).
 		c.out("From an already-enrolled CLI, run:")
 		c.out("ztd auth approve-recovery %s", token)
+		c.out("Or on the Gateway host itself (using the Gateway keystore):")
+		c.out("ztd auth approve-recovery --%s %s", constants.Flag.GatewayHost, token)
 		c.out("Then wait for this command to complete.")
 	} else {
 		c.out("Approval URL: %s", approvalURL)

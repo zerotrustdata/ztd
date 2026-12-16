@@ -81,10 +81,9 @@ type CLICertificateSource struct {
 	cert    tls.Certificate
 }
 
-// cliIdentityPaths names one CLI identity: its certificate and sealed key.
+// cliIdentityPaths names one CLI identity by its certificate path.
 type cliIdentityPaths struct {
 	cert string
-	key  string
 }
 
 // heldCLICertificateSources holds the certificate source each CLI identity
@@ -105,7 +104,7 @@ func NewCLICertificateSource(fileSvc fs.RuntimeFileService, cfg *config.Config) 
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", constants.ErrFailedToLoadClientCertificate, err)
 	}
-	paths := cliIdentityPaths{cert: cfg.CLICertFile(), key: cfg.CLIKeyFile()}
+	paths := cliIdentityPaths{cert: cfg.CLICertFile()}
 	if held, ok := heldCLICertificateSources.Load(paths); ok {
 		source := held.(*CLICertificateSource)
 		if leaf, holds := source.holds(certPEM); holds {

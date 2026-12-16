@@ -80,6 +80,12 @@ func cliReissueDue(cert *x509.Certificate, now time.Time) cliReissue {
 // now controls the reissue decision; transport and artifact validation retain
 // the real clock. Production callers pass time.Now.
 func RenewCLIIdentityIfDue(ctx context.Context, fileSvc fs.RuntimeFileService, cfg *config.Config, gateway CLIRenewer, keys KeyProvider, now func() time.Time) (bool, error) {
+	// Preserve explicit --persist-cli-key storage mode across automatic renewals.
+	if cfg != nil && !cfg.PersistCLIKey && hasPersistedSealedCLIKey(ctx, fileSvc) {
+		copied := *cfg
+		copied.PersistCLIKey = true
+		cfg = &copied
+	}
 	store := NewCredentialStore(fileSvc, cfg)
 	// Most commands run with a certificate that is not due. Decide that from
 	// the certificate alone: a full Inspect unseals the key.

@@ -264,7 +264,7 @@ The launcher defines exact tool lockdown levels across registered agents (INV-AG
 1. Resolves credentials in strict order (first complete pair wins):
    - `--app <name>`: Managed application certificates (`.ztd/apps/<name>.crt`, `.ztd/apps/<name>.key`; the key is sealed and unsealed in memory).
    - `--client-cert` and `--client-key`: Explicit CLI flags.
-   - Default CLI credentials on disk (`.ztd/cli.crt`, `.ztd/cli.key`; the key is sealed and unsealed in memory).
+   - Default enrolled CLI identity (`.ztd/cli.crt` paired with the CLI key store: OS keyring, in-memory CLI session agent, or isolated identity keystore; legacy `.ztd/cli.key` is refused).
 2. Fails closed immediately if a certificate or private key is missing (`ErrIncompleteCredentialPair`, INV-AGT-04).
 3. Proxies tool calls over TLS 1.3 mTLS. A suspended call returns a typed `suspension` (`GovernedSuspension`) in its `tools/call` result. The bridge reads `suspension.tx_hash` and `suspension.approval_url`, opens the approval URL, and waits for the `approval.completed` event over the Gateway SSE stream. The event carries the signed receipt of the resumed transaction, and the bridge returns it as the `tools/call` result. The bridge never re-sends the original request, because a re-send would open a new envelope and transaction.
 4. Proxies every request, `initialize` included, to the Gateway's `/mcp` route: the Gateway negotiates the protocol version and advertises the served tools, so the bridge answers no MCP method locally. The default endpoint is the Gateway the CLI addresses (`-e/--endpoint` and `--port`, else the ports the local Gateway bound) with `/mcp` appended; `--gateway-url` overrides it and accepts only `https`.

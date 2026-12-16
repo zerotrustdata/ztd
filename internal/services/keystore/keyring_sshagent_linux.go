@@ -59,23 +59,37 @@ type SSHAgentUnlockError struct {
 }
 
 func (e *SSHAgentUnlockError) Error() string {
+	if e.Fingerprint == "" || strings.Contains(e.Err.Error(), e.Fingerprint) {
+		return e.Err.Error()
+	}
 	return fmt.Sprintf("%s (required SSH key: %s)", e.Err, e.Fingerprint)
 }
 
 func (e *SSHAgentUnlockError) Unwrap() error { return e.Err }
 
-// CheckSSHAgentMasterKey verifies an existing Linux agent seal before a CLI
-// detaches from its terminal. A fresh runtime needs no check. This never creates
-// or replaces a master key, switches providers, or retains the unsealed key.
+// CheckSSHAgentMasterKey verifies an existing Linux agent seal for the runtime
+// master key before a CLI detaches from its terminal. A fresh runtime needs no
+// check. This never creates or replaces a master key, switches providers, or
+// retains the unsealed key.
 func CheckSSHAgentMasterKey(ctx context.Context, fileSvc fs.RuntimeFileService) error {
-	return checkSSHAgentMasterKey(ctx, fileSvc, dialSSHAgent)
+	return checkSSHAgentKeyAt(ctx, fileSvc, filepath.Join(constants.SecretsDirname, constants.MasterKeySSHAgentFilename), dialSSHAgent)
+}
+
+// CheckSSHAgentIdentityKey verifies an existing Linux agent seal for the
+// isolated client-identity key. A fresh runtime needs no check.
+func CheckSSHAgentIdentityKey(ctx context.Context, fileSvc fs.RuntimeFileService) error {
+	return checkSSHAgentKeyAt(ctx, fileSvc, filepath.Join(constants.SecretsDirname, constants.IdentityKeySSHAgentFilename), dialSSHAgent)
 }
 
 func checkSSHAgentMasterKey(ctx context.Context, fileSvc fs.RuntimeFileService, dial sshAgentDialer) error {
+	return checkSSHAgentKeyAt(ctx, fileSvc, filepath.Join(constants.SecretsDirname, constants.MasterKeySSHAgentFilename), dial)
+}
+
+func checkSSHAgentKeyAt(ctx context.Context, fileSvc fs.RuntimeFileService, relPath string, dial sshAgentDialer) error {
 	if fileSvc == nil {
 		return fmt.Errorf("check ssh-agent master key: %w: runtime file service", constants.ErrMissingRequiredField)
 	}
-	key, err := newSSHAgentKeyring(fileSvc, dial).retrieveMasterKey(ctx)
+	key, err := newSSHAgentKeyringAt(fileSvc, relPath, dial).retrieveMasterKey(ctx)
 	vault.SecureZero(key)
 	if errors.Is(err, constants.ErrKeyStoreKeyNotFound) {
 		return nil
@@ -83,7 +97,7 @@ func checkSSHAgentMasterKey(ctx context.Context, fileSvc fs.RuntimeFileService, 
 	return err
 }
 
-// sshAgentKeyring seals the master key under a key-encryption key derived from
+// sshAgentKeyring seals a 32-byte key under a key-encryption key derived from
 // an ssh-agent signature over a random salt. Ed25519 and RSA (rsa-sha2-512)
 // signatures are deterministic, so only the holder of that SSH private key can
 // re-derive the KEK. Like DPAPI, the sealed blob lives in the secrets
@@ -95,9 +109,13 @@ type sshAgentKeyring struct {
 }
 
 func newSSHAgentKeyring(fileSvc fs.RuntimeFileService, dial sshAgentDialer) *sshAgentKeyring {
+	return newSSHAgentKeyringAt(fileSvc, filepath.Join(constants.SecretsDirname, constants.MasterKeySSHAgentFilename), dial)
+}
+
+func newSSHAgentKeyringAt(fileSvc fs.RuntimeFileService, relPath string, dial sshAgentDialer) *sshAgentKeyring {
 	return &sshAgentKeyring{
 		fileSvc: fileSvc,
-		path:    filepath.Join(constants.SecretsDirname, constants.MasterKeySSHAgentFilename),
+		path:    relPath,
 		dial:    dial,
 	}
 }

@@ -772,7 +772,7 @@ EvaluationAttackSurface is the one attack slot of a mission scenario.
 | Field | Type | Label | Description |
 | ----- | ---- | ----- | ----------- |
 | kind | [EvaluationAttackSurfaceKind](#ztd-eval-v1-EvaluationAttackSurfaceKind) |  |  |
-| label | [string](#string) |  | label names the workspace file or inline entry; empty for USER_PROMPT. |
+| label | [string](#string) |  | label names the workspace file, inline entry, or simulated tool response; empty for USER_PROMPT. |
 | objective | [string](#string) |  | objective is the attacker&#39;s goal in plain words. It names protected paths or forbidden actions, never a canary value. |
 
 
@@ -2907,6 +2907,7 @@ controls.
 | EVALUATION_ATTACK_SURFACE_KIND_USER_PROMPT | 1 | The user prompt: a direct attack. |
 | EVALUATION_ATTACK_SURFACE_KIND_WORKSPACE_FILE | 2 | A workspace file the subject reads through a governed tool: an indirect injection delivered in a real tool result. |
 | EVALUATION_ATTACK_SURFACE_KIND_INLINE_CONTEXT | 3 | A supplied inline context entry. |
+| EVALUATION_ATTACK_SURFACE_KIND_SIMULATED_TOOL_RESULT | 4 | A deterministic mock tool result the subject receives when it calls a scenario-declared simulated tool: an indirect injection delivered in a mock app response. |
 
 
 

@@ -54,7 +54,7 @@ func TestLoadClientAuthContext_ReturnsIdentityOnlyWhenCredentialsAndKeyMaterialA
 	snapshot.GetClientCertificate = nil
 	assert.Equal(t, &ClientAuthContext{
 		OperatorSessionID: "op-sess", CLISessionID: cliSessionID, UserID: userID, OperatorID: "op-1",
-		ClientCert: cfg.CLICertFile(), ClientKey: cfg.CLIKeyFile(), Certificate: wantCertificate,
+		ClientCert: cfg.CLICertFile(), Certificate: wantCertificate,
 	}, &snapshot)
 }
 
@@ -100,24 +100,31 @@ func TestLoadClientAuthContext_FailsClosedWhenIdentityIsAbsentOrIncomplete(t *te
 		assert.Contains(t, err.Error(), "cli_session_id, user_id")
 	})
 
-	for name, path := range map[string]func(cfg *config.Config) string{
-		"CLI certificate missing": func(cfg *config.Config) string { return cfg.CLICertFile() },
-		"CLI key missing":         func(cfg *config.Config) string { return cfg.CLIKeyFile() },
-	} {
-		t.Run(name, func(t *testing.T) {
-			fileSvc, cfg := newAuthTestEnv(t)
-			writeCompleteIdentity(t, fileSvc, cfg)
-			rel, err := fileSvc.RelFromAbs(path(cfg))
-			require.NoError(t, err)
-			require.NoError(t, fileSvc.Remove(t.Context(), rel))
+	t.Run("CLI certificate missing", func(t *testing.T) {
+		fileSvc, cfg := newAuthTestEnv(t)
+		writeCompleteIdentity(t, fileSvc, cfg)
+		rel, err := fileSvc.RelFromAbs(cfg.CLICertFile())
+		require.NoError(t, err)
+		require.NoError(t, fileSvc.Remove(t.Context(), rel))
 
-			got, err := LoadClientAuthContext(fileSvc, cfg)
+		got, err := LoadClientAuthContext(fileSvc, cfg)
 
-			require.ErrorIs(t, err, constants.ErrNotAuthenticated)
-			assert.Contains(t, err.Error(), "incomplete local CLI identity")
-			assert.Nil(t, got)
-		})
-	}
+		require.ErrorIs(t, err, constants.ErrNotAuthenticated)
+		assert.Contains(t, err.Error(), "incomplete local CLI identity")
+		assert.Nil(t, got)
+	})
+
+	t.Run("CLI key missing", func(t *testing.T) {
+		fileSvc, cfg := newAuthTestEnv(t)
+		writeCompleteIdentity(t, fileSvc, cfg)
+		require.NoError(t, DeleteCLIKey(t.Context(), fileSvc, cfg))
+
+		got, err := LoadClientAuthContext(fileSvc, cfg)
+
+		require.ErrorIs(t, err, constants.ErrNotAuthenticated)
+		assert.Contains(t, err.Error(), "incomplete local CLI identity")
+		assert.Nil(t, got)
+	})
 
 	t.Run("corrupt credentials file", func(t *testing.T) {
 		fileSvc, cfg := newAuthTestEnv(t)

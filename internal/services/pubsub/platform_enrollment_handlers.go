@@ -682,7 +682,7 @@ func (h *PlatformEnrollmentHandler) persistAppSigningKey(ctx context.Context, re
 			return fmt.Errorf("platform enrollment: decode existing signing key: %w", err)
 		}
 		if signer.PublicKey != keyHex || !signer.Enabled {
-			return fmt.Errorf("%w: revoke the existing application enrollment before replacing its signing key", constants.ErrPlatformEnrollmentIssuanceMismatch)
+			return fmt.Errorf("%w: %w", constants.ErrPlatformEnrollmentIssuanceMismatch, constants.ErrPlatformEnrollmentSigningKeyConflict)
 		}
 		return nil
 	}

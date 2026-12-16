@@ -130,11 +130,11 @@ func setupTestCredentials(t *testing.T, fileSvc fs.RuntimeFileService, cfg *conf
 
 	require.NoError(t, auth.SaveCredentials(fileSvc, cfg, creds))
 
-	certPEM, keyPEM, _ := generateTestCert(t)
+	certPEM, _, privKey := generateTestCert(t)
 	certRel, err := fileSvc.RelFromAbs(cfg.CLICertFile())
 	require.NoError(t, err)
 	require.NoError(t, fileSvc.WriteFile(context.Background(), certRel, certPEM, constants.PermFilePrivate))
-	require.NoError(t, auth.SealIdentityKey(context.Background(), fileSvc, cfg, cfg.CLIKeyFile(), keyPEM))
+	require.NoError(t, auth.StoreCLIKey(context.Background(), fileSvc, cfg, privKey, time.Now().Add(time.Hour)))
 }
 
 func setupTLSClient(t *testing.T, fileSvc fs.RuntimeFileService, cfg *config.Config, server *httptest.Server) *Client {
@@ -216,7 +216,7 @@ func TestNewClient_MissingKeyFile(t *testing.T) {
 	cfg, fileSvc := setupTestConfig(t)
 	setupTestCredentials(t, fileSvc, cfg)
 
-	require.NoError(t, os.Remove(cfg.CLIKeyFile()))
+	require.NoError(t, auth.DeleteCLIKey(context.Background(), fileSvc, cfg))
 
 	client, err := NewClient(fileSvc, cfg)
 	require.Error(t, err)

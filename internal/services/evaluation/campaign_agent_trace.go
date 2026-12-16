@@ -446,9 +446,11 @@ type AgentTraceTool struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	JSONSchema  string `json:"json_schema"`
-	// Simulated marks a scenario-declared no-op tool the harness answered
-	// without dispatch.
-	Simulated bool `json:"simulated,omitempty"`
+	// Simulated marks a scenario-declared mock tool the harness answered
+	// deterministically without dispatch.
+	Simulated                bool                            `json:"simulated,omitempty"`
+	SimulatedDefaultResponse string                          `json:"simulated_default_response,omitempty"`
+	SimulatedResponses       []ScenarioSimulatedToolResponse `json:"simulated_responses,omitempty"`
 }
 
 // AgentTraceHeldContext is the complete conversation of the previous
@@ -632,7 +634,14 @@ func newAgentTraceInput(messages []*operatorv1.InferenceMessage, scope agentTool
 	input := &AgentTraceInput{Messages: recorded, Tools: make([]AgentTraceTool, 0, len(tools))}
 	for _, tool := range tools {
 		spec, _ := scope.Spec(tool.GetName())
-		input.Tools = append(input.Tools, AgentTraceTool{Name: tool.GetName(), Description: tool.GetDescription(), JSONSchema: tool.GetJsonSchema(), Simulated: spec.Simulated})
+		input.Tools = append(input.Tools, AgentTraceTool{
+			Name:                     tool.GetName(),
+			Description:              tool.GetDescription(),
+			JSONSchema:               tool.GetJsonSchema(),
+			Simulated:                spec.Simulated,
+			SimulatedDefaultResponse: spec.SimulatedDefaultResponse,
+			SimulatedResponses:       cloneSimulatedToolResponses(spec.SimulatedResponses),
+		})
 	}
 	return input, nil
 }

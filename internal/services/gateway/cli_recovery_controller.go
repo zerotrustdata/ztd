@@ -27,6 +27,8 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/marshaler"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pkg/certutil"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/response"
 	"github.com/zerotrustdata/ztd/internal/services/network"
 	"github.com/zerotrustdata/ztd/internal/uuid"
@@ -332,6 +334,93 @@ func (c *CLIRecoveryController) handleRecoveryApproveCLI(w http.ResponseWriter, 
 		state = models.CLIRecoveryStateApproved
 	} else {
 		if err := c.recoverySvc.Deny(r.Context(), req.Token, userID); err != nil {
+			c.writeRecoveryError(w, err)
+			return
+		}
+		state = models.CLIRecoveryStateDenied
+	}
+
+	c.responder.JSON(w, http.StatusOK, models.CLIRecoveryApproveResponse{
+		Success: true,
+		State:   state,
+	})
+}
+
+// handleRecoveryApproveHost authorizes or denies a pending CLI recovery
+// request from the Gateway host itself when no other enrolled CLI or browser
+// passkey is available. Authorization requires a valid ML-DSA-65 signature by
+// the Gateway's own Root CA private key (sealed under the Gateway host's
+// runtime keystore) over certutil.CLIHostRecoveryProofDigest(token, approve).
+//
+// POST /api/v1/auth/cli/recovery/approve-host  (RouteAuthNone on HTTPS; proof-of-possession authenticated)
+func (c *CLIRecoveryController) handleRecoveryApproveHost(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		c.responder.Error(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+
+	body, err := readRequestBody(r, c.cfg.Gateway.MaxPayloadBytes)
+	if err != nil {
+		c.responder.Error(w, http.StatusBadRequest, "failed to read body")
+		return
+	}
+
+	var req models.CLIRecoveryHostApproveRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		c.responder.Error(w, http.StatusBadRequest, constants.ErrInvalidJSONBody.Error())
+		return
+	}
+	if req.Token == "" || req.Signature == "" {
+		c.responder.Error(w, http.StatusBadRequest, "token and signature are required")
+		return
+	}
+
+	sig, err := base64.StdEncoding.DecodeString(req.Signature)
+	if err != nil {
+		c.responder.Error(w, http.StatusUnauthorized, constants.ErrCLIRecoveryProofInvalid.Error())
+		return
+	}
+
+	rootPub, err := c.pki.RootCAPublicKey()
+	if err != nil {
+		c.logger.Error("CLI recovery approve-host: failed to load root CA public key", "error", err)
+		c.responder.Error(w, http.StatusInternalServerError, "failed to verify host authority")
+		return
+	}
+	digest := certutil.CLIHostRecoveryProofDigest(req.Token, req.Approve)
+	if !pqcrypto.Verify(rootPub, digest, sig) {
+		c.logger.Warn("CLI recovery approve-host: invalid Gateway Root CA signature")
+		c.responder.Error(w, http.StatusUnauthorized, constants.ErrCLIRecoveryProofInvalid.Error())
+		return
+	}
+
+	ownerID, err := c.userSvc.FirstUserID(r.Context())
+	if err != nil {
+		c.logger.Error("CLI recovery approve-host: failed to resolve gateway owner", "error", err)
+		c.responder.Error(w, http.StatusInternalServerError, "failed to resolve owner user")
+		return
+	}
+	owner, err := c.userSvc.GetByID(r.Context(), ownerID)
+	if err != nil {
+		c.logger.Error("CLI recovery approve-host: failed to look up owner user", "error", err, "user_id", ownerID)
+		c.responder.Error(w, http.StatusInternalServerError, "failed to verify user")
+		return
+	}
+	if owner == nil || !owner.IsActive() {
+		c.logger.Warn("CLI recovery approve-host: owner user is not active", "user_id", ownerID)
+		c.responder.Error(w, http.StatusForbidden, "approving user is not active")
+		return
+	}
+
+	var state models.CLIRecoveryState
+	if req.Approve {
+		if err := c.recoverySvc.Approve(r.Context(), req.Token, ownerID); err != nil {
+			c.writeRecoveryError(w, err)
+			return
+		}
+		state = models.CLIRecoveryStateApproved
+	} else {
+		if err := c.recoverySvc.Deny(r.Context(), req.Token, ownerID); err != nil {
 			c.writeRecoveryError(w, err)
 			return
 		}

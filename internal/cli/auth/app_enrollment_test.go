@@ -440,3 +440,64 @@ func TestNewAppPlatformEnrollmentClient_UsesConfiguredGatewayHTTPSEndpoint(t *te
 	require.NoError(t, err)
 	assert.Equal(t, "https://gateway-fixture.example:19443", client.gatewayURL)
 }
+
+func TestAppPlatformEnrollmentClient_SigningKeyConflictClearsPendingState(t *testing.T) {
+	fileSvc, cfg := newAuthTestEnv(t)
+	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		rec := httptest.NewRecorder()
+		rec.Header().Set("Content-Type", "application/json")
+		rec.WriteHeader(http.StatusConflict)
+		require.NoError(t, json.NewEncoder(rec).Encode(map[string]string{
+			"error": constants.ErrPlatformEnrollmentSigningKeyConflict.Error(),
+		}))
+		return rec.Result(), nil
+	})
+	client, err := NewAppPlatformEnrollmentClient("tribunal-axiom", fileSvc, cfg, nil, AppEnrollmentOptions{
+		GenerateSigningKey: true,
+		GatewayURL:         "https://localhost:8443",
+		HTTPClient:         &http.Client{Transport: transport},
+	})
+	require.NoError(t, err)
+
+	_, err = client.Enroll(t.Context(), nil)
+	require.ErrorIs(t, err, constants.ErrPlatformEnrollmentSigningKeyConflict)
+	exists, statErr := fileSvc.FileExists(t.Context(), client.pendingStatePath())
+	require.NoError(t, statErr)
+	assert.False(t, exists, "signing key conflict must clear pending state")
+}
+
+func TestAppPlatformEnrollmentClient_RevokedStatusClearsPendingState(t *testing.T) {
+	fileSvc, cfg := newAuthTestEnv(t)
+	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		rec := httptest.NewRecorder()
+		rec.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case constants.APIPaths.AuthPlatformEnrollmentRequest:
+			rec.WriteHeader(http.StatusCreated)
+			require.NoError(t, json.NewEncoder(rec).Encode(models.PlatformEnrollmentCreateResponse{
+				RequestID: "req-revoked",
+				ExpiresAt: time.Now().Add(time.Hour),
+			}))
+		case constants.APIPaths.AuthPlatformEnrollmentStatus:
+			rec.WriteHeader(http.StatusOK)
+			require.NoError(t, json.NewEncoder(rec).Encode(models.PlatformEnrollmentStatusResponse{
+				RequestID: "req-revoked",
+				State:     models.PlatformEnrollmentStateRevoked,
+			}))
+		default:
+			t.Fatalf("unexpected path %s", r.URL.Path)
+		}
+		return rec.Result(), nil
+	})
+	client, err := NewAppPlatformEnrollmentClient("tribunal-axiom", fileSvc, cfg, nil, AppEnrollmentOptions{
+		GatewayURL: "https://localhost:8443",
+		HTTPClient: &http.Client{Transport: transport},
+	})
+	require.NoError(t, err)
+
+	_, err = client.Enroll(t.Context(), nil)
+	require.ErrorIs(t, err, constants.ErrPlatformEnrollmentRevoked)
+	exists, statErr := fileSvc.FileExists(t.Context(), client.pendingStatePath())
+	require.NoError(t, statErr)
+	assert.False(t, exists, "revoked enrollment must clear dead pending state")
+}

@@ -263,6 +263,11 @@ const (
 	// other purpose (certutil.CLIReinstateProofDigest).
 	CLIReinstateProofDomain = "ztd-cli-reinstate-v1"
 
+	// CLIHostRecoveryProofDomain prefixes the Gateway-host CLI recovery
+	// approval proof signed by the Gateway's Root CA ML-DSA-65 private key
+	// (certutil.CLIHostRecoveryProofDigest).
+	CLIHostRecoveryProofDomain = "ztd-cli-recovery-host-v1"
+
 	// CLIBindMaxOperators caps how many operator sessions one bind call may
 	// target. 5000 UUIDs stay well inside the gateway's 512KB request limit.
 	CLIBindMaxOperators = 5000

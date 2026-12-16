@@ -302,6 +302,16 @@ The first start that creates a master key prints a recovery key once and stores 
 			if err != nil {
 				return fmt.Errorf("%w: %w", constants.ErrFileServiceInit, err)
 			}
+			if cfg.Keyring == nil {
+				if err := shared.PrepareSSHAgentKeystore(cmd, fileSvc, shared.SSHAgentUnlockOptions{
+					Subject:         "operator vault",
+					RecoveryCommand: "./ztd operator recover",
+					ContinueMessage: "[ztd] Master key unlocked; continuing Operator startup.",
+					AfterUnlockNote: fmt.Sprintf("Enter the SSH key's passphrase if asked. The key expires from the agent after %s; the running Operator keeps its unlocked key until it stops.", constants.KeyStoreSSHAgentKeyLifetime),
+				}); err != nil {
+					return err
+				}
+			}
 			if err := shared.EnsureRecoveryKey(cmd.InOrStdin(), cmd.ErrOrStderr(), fileSvc, cfg.Keyring, keystore.RecoveryRoleOperator, acceptUnrecoverable); err != nil {
 				return err
 			}

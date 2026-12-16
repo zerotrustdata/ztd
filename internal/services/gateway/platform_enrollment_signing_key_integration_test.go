@@ -88,6 +88,20 @@ func TestPlatformEnrollment_OrdinaryApplicationEnrollsSigningKeyAndBindsConsensu
 	registered, err := env.svc.GetSignerStore().GetTrustedSigner(t.Context(), "ordinary-consensus")
 	require.NoError(t, err)
 	require.Equal(t, publicKey.Bytes(), registered.Bytes())
+
+	// Re-enrolling a different signing key while the existing trusted signer is active must fail fast at CreateRequest.
+	replacementKey, err := pqcrypto.GenerateKey()
+	require.NoError(t, err)
+	replacementCSR, _ := generateAppCSRAndKey(t)
+	_, err = env.enrollSvc.CreateRequest(t.Context(), models.PlatformEnrollmentCreateRequest{
+		TokenHash:     models.PlatformEnrollmentTokenHash("replacement-signing-key-token"),
+		ComponentKind: models.PlatformComponentApplication,
+		AppName:       "ordinary-consensus",
+		InstanceID:    "ordinary-consensus-2",
+		Hostname:      "consensus.local",
+		App:           &models.PlatformAppCSRPayload{CSRPEM: replacementCSR, SigningPublicKey: pqcrypto.EncodePublicKeyHex(replacementKey.PublicKey())},
+	}, "https://localhost")
+	require.ErrorIs(t, err, constants.ErrPlatformEnrollmentSigningKeyConflict)
 	endpointHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.Header.Get("Content-Type") != "application/x-protobuf" {
 			w.WriteHeader(http.StatusBadRequest)

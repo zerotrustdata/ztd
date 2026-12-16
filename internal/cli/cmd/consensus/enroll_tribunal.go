@@ -10,9 +10,11 @@ package consensuscmd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -29,6 +31,14 @@ import (
 	"github.com/zerotrustdata/ztd/internal/services/tribunal"
 )
 
+type tribunalMemberKeyState int
+
+const (
+	tribunalMemberKeyAbsent tribunalMemberKeyState = iota
+	tribunalMemberKeyUsable
+	tribunalMemberKeyUnopenable
+)
+
 // tribunalEnrollDeps are the seams `enroll tribunal` composes. Production wires
 // the real config loader, runtime file service, sealed-key check, and app
 // enroller; tests substitute fakes.
@@ -36,19 +46,32 @@ type tribunalEnrollDeps struct {
 	configLoader    func(string) (*config.Config, error)
 	fileSvcFactory  func(string, *slog.Logger) (fs.RuntimeFileService, error)
 	enrollerFactory authcmd.AppEnrollerFactory
-	// memberEnrolled reports whether appID's sealed signing key already exists.
-	memberEnrolled func(ctx context.Context, fileSvc fs.RuntimeFileService, cfg *config.Config, appID string) bool
+	// inspectMemberKey inspects appID's local sealed signing key and separates
+	// usable, absent, and unopenable keys from locked/unavailable keystore errors.
+	inspectMemberKey func(ctx context.Context, fileSvc fs.RuntimeFileService, cfg *config.Config, appID string) (tribunalMemberKeyState, error)
 }
 
 func defaultTribunalEnrollDeps() tribunalEnrollDeps {
 	return tribunalEnrollDeps{
-		configLoader:    shared.LoadConfig,
-		fileSvcFactory:  shared.NewFileSvc,
-		enrollerFactory: authcmd.DefaultAppEnrollerFactory,
-		memberEnrolled: func(ctx context.Context, fileSvc fs.RuntimeFileService, cfg *config.Config, appID string) bool {
-			return auth.NewTribunalConsensusSigner(ctx, fileSvc, cfg).HasKey(appID)
-		},
+		configLoader:     shared.LoadConfig,
+		fileSvcFactory:   shared.NewFileSvc,
+		enrollerFactory:  authcmd.DefaultAppEnrollerFactory,
+		inspectMemberKey: inspectTribunalMemberKey,
 	}
+}
+
+func inspectTribunalMemberKey(ctx context.Context, fileSvc fs.RuntimeFileService, cfg *config.Config, appID string) (tribunalMemberKeyState, error) {
+	_, err := auth.LoadAppSigningKey(ctx, fileSvc, cfg, appID)
+	if err == nil {
+		return tribunalMemberKeyUsable, nil
+	}
+	if errors.Is(err, constants.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
+		return tribunalMemberKeyAbsent, nil
+	}
+	if auth.IdentityFileNeedsReenrollment(err) || errors.Is(err, constants.ErrAppSigningKeyInvalid) {
+		return tribunalMemberKeyUnopenable, nil
+	}
+	return tribunalMemberKeyAbsent, fmt.Errorf("consensus enroll tribunal member %s: unlock signing key: %w", appID, err)
 }
 
 func enrollTribunalCmd(newClient func() (authcmd.APIClient, error), deps tribunalEnrollDeps) *cobra.Command {
@@ -127,10 +150,38 @@ A pending binding prints its approval URL and transaction; use ztd consensus sta
 				return err
 			}
 			for _, appID := range memberAppIDs {
-				if deps.memberEnrolled(ctx, fileSvc, cfg, appID) {
+				keyState, err := deps.inspectMemberKey(ctx, fileSvc, cfg, appID)
+				if err != nil {
+					return err
+				}
+				if keyState == tribunalMemberKeyUsable {
 					continue
 				}
+				if keyState == tribunalMemberKeyUnopenable {
+					_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Tribunal member %q signing key cannot be unsealed with the isolated client-identity keystore; revoking prior enrollment and re-enrolling...\n", appID)
+					suspended, err := revokeStaleTribunalMemberEnrollments(cmd, client, fileSvc, cfg, appID)
+					if err != nil {
+						return err
+					}
+					if suspended {
+						return nil
+					}
+				}
 				if err := enrollTribunalMember(ctx, cmd.OutOrStdout(), client, fileSvc, cfg, deps.enrollerFactory, appID); err != nil {
+					if keyState != tribunalMemberKeyUnopenable && errors.Is(err, constants.ErrPlatformEnrollmentSigningKeyConflict) {
+						_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Tribunal member %q already has an active Gateway signing key; revoking prior enrollment and re-enrolling...\n", appID)
+						suspended, revErr := revokeStaleTribunalMemberEnrollments(cmd, client, fileSvc, cfg, appID)
+						if revErr != nil {
+							return revErr
+						}
+						if suspended {
+							return nil
+						}
+						if retryErr := enrollTribunalMember(ctx, cmd.OutOrStdout(), client, fileSvc, cfg, deps.enrollerFactory, appID); retryErr != nil {
+							return retryErr
+						}
+						continue
+					}
 					return err
 				}
 			}
@@ -210,6 +261,58 @@ func enrollTribunalMember(ctx context.Context, out io.Writer, client authcmd.API
 		return fmt.Errorf("consensus enroll tribunal member %s: %w", appID, err)
 	}
 	return nil
+}
+
+// revokeStaleTribunalMemberEnrollments revokes prior completed Gateway
+// enrollments for appID so a fresh signing key can be persisted under
+// persistAppSigningKey's create-only invariant. Any request matching appID's
+// local pending attempt is preserved so an interrupted completion can finish.
+// Returns suspended=true when the Gateway suspends revocation for L3 passkey
+// approval under ratify/notary.
+func revokeStaleTribunalMemberEnrollments(cmd *cobra.Command, client authcmd.APIClient, fileSvc fs.RuntimeFileService, cfg *config.Config, appID string) (bool, error) {
+	pendingRequestID, err := auth.PendingAppEnrollmentRequestID(fileSvc, cfg, appID)
+	if err != nil && !auth.IdentityFileNeedsReenrollment(err) {
+		return false, fmt.Errorf("consensus enroll tribunal member %s: inspect pending enrollment: %w", appID, err)
+	}
+
+	respBody, err := client.Get(constants.APIPaths.AuthPlatformEnrollmentEnrolled)
+	if err != nil {
+		return false, fmt.Errorf("consensus enroll tribunal member %s: list existing enrollments: %w", appID, err)
+	}
+	var enrolled models.PlatformEnrollmentEnrolledResponse
+	if err := json.Unmarshal(respBody, &enrolled); err != nil {
+		return false, fmt.Errorf("consensus enroll tribunal member %s: parse existing enrollments: %w", appID, err)
+	}
+
+	for _, item := range enrolled.Enrollments {
+		if item.ComponentKind != models.PlatformComponentApplication ||
+			item.ComponentName != appID ||
+			item.State != models.PlatformEnrollmentStateCompleted ||
+			item.RequestID == "" ||
+			item.RequestID == pendingRequestID {
+			continue
+		}
+		revokeReq := models.PlatformEnrollmentRevokeRequest{
+			RequestID: item.RequestID,
+			Reason:    "ztd consensus enroll tribunal: replacing unreadable local signing key",
+		}
+		body, err := client.Post(constants.APIPaths.AuthPlatformEnrollmentRevoke, revokeReq)
+		if err != nil {
+			return false, fmt.Errorf("consensus enroll tribunal member %s: revoke prior enrollment %s: %w", appID, item.RequestID, err)
+		}
+		var suspension models.PlatformEnrollmentL3SuspensionResponse
+		if json.Unmarshal(body, &suspension) == nil && suspension.Status == models.PlatformEnrollmentStatusL3Required {
+			if output.JSONEnabled(cmd) {
+				return true, output.WriteJSON(cmd.OutOrStdout(), suspension)
+			}
+			return true, auth.WritePlatformEnrollmentSuspension(cmd.OutOrStdout(), suspension)
+		}
+		if _, err := auth.DecodePlatformEnrollmentRevoke(body); err != nil {
+			return false, fmt.Errorf("consensus enroll tribunal member %s: revoke prior enrollment %s: %w", appID, item.RequestID, err)
+		}
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Revoked prior enrollment %s for %s.\n", item.RequestID, appID)
+	}
+	return false, nil
 }
 
 // verifyTribunalBinding confirms the Gateway stored the binding that was

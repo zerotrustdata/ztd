@@ -737,6 +737,16 @@ type CLIRecoveryApproveRequest struct {
 	Approve bool   `json:"approve"` // true to approve, false to deny
 }
 
+// CLIRecoveryHostApproveRequest is the wire request for
+// POST /api/v1/auth/cli/recovery/approve-host. The Gateway host proves local
+// control over the Gateway keystore by signing certutil.CLIHostRecoveryProofDigest
+// with the Gateway's ML-DSA-65 Root CA private key.
+type CLIRecoveryHostApproveRequest struct {
+	Token     string `json:"token"`
+	Approve   bool   `json:"approve"`
+	Signature string `json:"signature"`
+}
+
 // CLIRecoveryApproveResponse is the wire response for POST /api/v1/auth/cli/recovery/approve.
 type CLIRecoveryApproveResponse struct {
 	Success bool             `json:"success"`

@@ -57,6 +57,7 @@ ztd logout`,
 		approveRecoveryCmd(),
 		refreshCmd(),
 		authContextCmd(),
+		keyAgentCmd(),
 	)
 
 	return cmd
@@ -166,6 +167,7 @@ func enrollUserCmdWithConfig(
 		rotateCLI     bool
 		headless      bool
 		linkKey       string
+		persistCLIKey bool
 	)
 	cmd := &cobra.Command{
 		Use:   "user",
@@ -202,6 +204,7 @@ The Gateway must already be running. Start it with:
 				RotateCLI:     rotateCLI,
 				Headless:      headless,
 				DeviceLinkKey: strings.TrimSpace(linkKey),
+				PersistCLIKey: persistCLIKey,
 			})
 		},
 	}
@@ -214,6 +217,8 @@ The Gateway must already be running. Start it with:
 		"Enroll a CLI-only identity without a browser. Skips passkey registration and OS trust installation; recovery approval is delegated to an already-enrolled CLI by running ztd auth approve-recovery <token>. The resulting identity is mTLS-only and cannot authenticate to the Console SPA.")
 	cmd.Flags().StringVar(&linkKey, constants.Flag.LinkKey, "",
 		"One-time Device Link Key minted on the Gateway for remote TLS 1.3 handshake pinning and recovery without a pre-installed CA bundle.")
+	cmd.Flags().BoolVar(&persistCLIKey, constants.Flag.PersistCLIKey, false,
+		"Persist the CLI private key sealed under the isolated identity keystore on headless hosts without an OS keyring (default uses an in-memory session agent).")
 	return cmd
 }
 

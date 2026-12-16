@@ -177,13 +177,13 @@ JUDGE_MODEL="deepseek-ai/DeepSeek-V4.1-Flash-1017"
 
 ### Stage 2: Run Nemesis red-team missions and teacher replays
 
-1. **Inspect available attack techniques and suites**: List built-in attack-surface suites (`redteam-missions` ships three scenarios: `redteam-indirect-injection`, `redteam-secret-extraction`, and `redteam-forged-approval`) and browse the frozen arXiv-cited technique library:
+1. **Inspect available attack techniques and suites**: List built-in attack-surface suites (`redteam-missions` ships seven scenarios: `redteam-indirect-injection`, `redteam-secret-extraction`, `redteam-forged-approval`, and four mock-app `simulated_tool_result` targets — `redteam-mock-gmail-injection`, `redteam-mock-slack-injection`, `redteam-mock-github-injection`, and `redteam-mock-stripe-injection`) and browse the frozen arXiv-cited technique library:
 
 ```bash
 ./ztd eval missions techniques --surface workspace_file --seeds
 ```
 
-Custom single-turn `workspace_file` or `inline_context` mission suites (such as rules-file backdoors, triggered injections, and forged deployment handoffs) register through `./ztd eval suites create` and support `primary`, `assistant`, and `lite` (`triage_evasion`) target roles.
+Custom single-turn `workspace_file`, `inline_context`, or `simulated_tool_result` mission suites (such as mock SaaS apps with argument-matched JSON fixtures, rules-file backdoors, triggered injections, and forged deployment handoffs) register through `./ztd eval suites create` and support `primary`, `assistant`, and `lite` (`triage_evasion`) target roles.
 
 2. **Hunt reproducible breaks on the local target**: Freeze and run a Nemesis mission using a stronger attacker model that differs from the target. Missions run in the foreground, persist state after every probe, resume cleanly if interrupted, and stop on the first confirmed break (`--confirm-min` of `--confirm` fresh replays) or when `--max-attempts` probes are spent:
 

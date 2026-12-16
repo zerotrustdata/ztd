@@ -212,10 +212,12 @@ func newAuthTestEnv(t *testing.T) (fs.RuntimeFileService, *config.Config) {
 	fileSvc := newAuthTestFileSvc(t)
 	runtimeDir := fileSvc.Resolve("")
 	cfg := &config.Config{
-		ProjectRoot: runtimeDir,
-		RuntimeDir:  runtimeDir,
-		Paths:       &config.PathsConfig{Host: "localhost"},
-		Keyring:     keystoretest.NewMemoryKeyring(),
+		ProjectRoot:     runtimeDir,
+		RuntimeDir:      runtimeDir,
+		Paths:           &config.PathsConfig{Host: "localhost"},
+		Keyring:         keystoretest.NewMemoryKeyring(),
+		IdentityKeyring: keystoretest.NewMemoryKeyring(),
+		CLISeedKeyring:  keystoretest.NewMemoryKeyring(),
 	}
 	return fileSvc, cfg
 }

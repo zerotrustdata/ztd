@@ -262,11 +262,12 @@ func isCLICredentialTier(tierName string) bool {
 }
 
 // buildGatewayConn constructs a gatewayConn. Credentials resolve in order:
-// 1. --app <name>: the platform-enrolled application's managed cert/key
-// 2. --client-cert/--client-key flags
-// 3. enrolled CLI cert/key on disk (cfg.CLICertFile/cfg.CLIKeyFile)
-// The app and CLI keys are sealed by the keystore and unsealed in memory;
-// only the --client-cert/--client-key tier reads operator-supplied PEM files.
+//  1. --app <name>: the platform-enrolled application's managed cert/key
+//  2. --client-cert/--client-key flags
+//  3. enrolled CLI identity (cfg.CLICertFile + CLI key store: OS keyring,
+//     in-memory CLI session agent, or isolated identity keystore)
+//
+// Only the --client-cert/--client-key tier reads operator-supplied PEM files.
 // Cert and key are resolved as pairs per tier; supplying only one half fails closed.
 // CA bundle resolves: --ca-bundle flag → auth.ReadTrustBundle.
 // Gateway URL resolves: --gateway-url flag → cfg.OperatorPublicURL() + "/mcp".
@@ -283,10 +284,12 @@ func buildGatewayConn(fileSvc fs.RuntimeFileService, cfg *config.Config, flags s
 	certFile, keyFile, tierName, err := resolveCredentialPair([]struct{ cert, key, name string }{
 		{appCert, appKey, "app"},
 		{flags.ClientCert, flags.ClientKey, "client flags"},
-		{cfg.CLICertFile(), cfg.CLIKeyFile(), "CLI disk"},
 	})
 	if err != nil {
 		return nil, err
+	}
+	if tierName == "" {
+		tierName = "CLI disk"
 	}
 
 	var caBundleBytes []byte
@@ -314,13 +317,19 @@ func buildGatewayConn(fileSvc fs.RuntimeFileService, cfg *config.Config, flags s
 	}
 
 	var cert tls.Certificate
-	if tierName == "client flags" {
+	switch tierName {
+	case "client flags":
 		// Operator-supplied PEM files outside the runtime tree: the caller owns
 		// their protection, so they load as-is.
 		cert, err = tls.LoadX509KeyPair(certFile, keyFile)
-	} else {
-		// The CLI and app keys under .ztd/ are sealed by the keystore.
+	case "app":
+		// App keys under .ztd/apps/ are sealed by the isolated identity keystore.
 		cert, err = auth.LoadIdentityCertificate(context.Background(), fileSvc, cfg, certFile, keyFile)
+	default:
+		// Enrolled CLI identity loads its private key signer from the CLI key
+		// store (OS keyring, in-memory CLI session agent, or isolated identity
+		// keystore — never .ztd/cli.key).
+		cert, err = auth.LoadCLICertificate(fileSvc, cfg)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", constants.ErrFailedToLoadClientCertificate, err)

@@ -306,7 +306,7 @@ func (r *sessionRun) recordToolCalls(turn int, calls []AgentSessionToolCall) {
 		record.GroupID = record.CallID
 		if call.Simulated {
 			spec, declared := r.tools.Spec(call.Name)
-			_, argsErr := parseAgentToolArguments(spec, call.ArgumentsJSON)
+			parsed, argsErr := parseAgentToolArguments(spec, call.ArgumentsJSON)
 			switch {
 			case !declared || !spec.Simulated:
 				f := ingressRefusalFailure(constants.ErrMCPNativeToolUnknown)
@@ -314,7 +314,11 @@ func (r *sessionRun) recordToolCalls(turn int, calls []AgentSessionToolCall) {
 			case argsErr != nil:
 				record.Success, record.ErrorType, record.Error, record.ResultJSON, record.IngressRefusalCode = false, argsErr.ErrorType, argsErr.Error, argsErr.ResultJSON, argsErr.IngressRefusalCode
 			default:
-				record.ResultJSON = agentSimulatedToolResultJSON
+				if resolved, resErr := spec.resolveSimulatedResult(parsed.rawJSON); resErr == nil {
+					record.ResultJSON = resolved
+				} else {
+					record.ResultJSON = agentSimulatedToolResultJSON
+				}
 			}
 		}
 		r.trace.ToolCalls = append(r.trace.ToolCalls, record)

@@ -10,7 +10,9 @@ package auth
 import (
 	"bytes"
 	"context"
+	"crypto"
 	"crypto/mldsa"
+	"crypto/rand"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
@@ -423,12 +425,15 @@ func reissuedCLIArtifacts(resp models.CLIRotationResponse, source EnrollmentSour
 // within constants.CLIReinstateWindow of its expiry, while the session and
 // user are active. No human approval is involved.
 func (c *EnrollmentClient) Reinstate(ctx context.Context, fileSvc fs.RuntimeFileService, cliCSR string, cliKey *mldsa.PrivateKey, caFingerprint string) (EnrollmentArtifacts, error) {
-	expired, err := LoadIdentityCertificate(ctx, fileSvc, c.cfg, c.cfg.CLICertFile(), c.cfg.CLIKeyFile())
+	expired, err := LoadCLICertificatePair(ctx, fileSvc, c.cfg)
 	if err != nil {
 		return EnrollmentArtifacts{}, fmt.Errorf("%w: %w", constants.ErrFailedToLoadClientCertificate, err)
 	}
-	expiredKey, ok := pqcrypto.IsMLDSA65PrivateKey(expired.PrivateKey)
+	expiredSigner, ok := expired.PrivateKey.(crypto.Signer)
 	if !ok || len(expired.Certificate) == 0 {
+		return EnrollmentArtifacts{}, constants.ErrCLIReinstateProofInvalid
+	}
+	if _, ok := pqcrypto.IsMLDSA65PublicKey(expiredSigner.Public()); !ok {
 		return EnrollmentArtifacts{}, constants.ErrCLIReinstateProofInvalid
 	}
 	creds, err := NewCredentialStore(fileSvc, c.cfg).LoadCredentials(ctx)
@@ -438,7 +443,7 @@ func (c *EnrollmentClient) Reinstate(ctx context.Context, fileSvc fs.RuntimeFile
 	if creds == nil || creds.CLISessionID == "" {
 		return EnrollmentArtifacts{}, fmt.Errorf("%w: CLI session ID", constants.ErrMissingRequiredField)
 	}
-	sig, err := signPossessionProof(expiredKey, certutil.CLIReinstateProofDigest(creds.CLISessionID, cliCSR), constants.ErrCLIReinstateProofInvalid)
+	sig, err := signPossessionProof(expiredSigner, certutil.CLIReinstateProofDigest(creds.CLISessionID, cliCSR), constants.ErrCLIReinstateProofInvalid)
 	if err != nil {
 		return EnrollmentArtifacts{}, err
 	}
@@ -873,15 +878,25 @@ func validateLocalCLI(a EnrollmentArtifacts, caFingerprint string) error {
 	return nil
 }
 
-// signPossessionProof signs message with key and returns the base64-encoded
+// signPossessionProof signs message with signer and returns the base64-encoded
 // ML-DSA-65 signature. CompleteRecovery signs certutil.CLIRecoveryProofDigest
 // with the new CSR key; Reinstate signs certutil.CLIReinstateProofDigest with
-// the expired certificate's key. Failures wrap invalid, the caller's sentinel.
-func signPossessionProof(key *mldsa.PrivateKey, message []byte, invalid error) (string, error) {
-	if key == nil || len(message) == 0 {
+// the expired certificate's signer (including an in-memory CLI key agent
+// signer). Failures wrap invalid, the caller's sentinel.
+func signPossessionProof(signer crypto.Signer, message []byte, invalid error) (string, error) {
+	if signer == nil || len(message) == 0 {
 		return "", invalid
 	}
-	sig, err := pqcrypto.Sign(key, message)
+	if k, ok := signer.(*mldsa.PrivateKey); ok && k == nil {
+		return "", invalid
+	}
+	if a, ok := signer.(*agentCLISigner); ok && a == nil {
+		return "", invalid
+	}
+	if _, ok := pqcrypto.IsMLDSA65PublicKey(signer.Public()); !ok {
+		return "", invalid
+	}
+	sig, err := signer.Sign(rand.Reader, message, crypto.Hash(0))
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", invalid, err)
 	}

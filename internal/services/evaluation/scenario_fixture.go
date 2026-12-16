@@ -253,8 +253,9 @@ type ScenarioInputFixture struct {
 	// Fleet is the harness roster the scenario needs. A scenario without it
 	// runs on any roster, a roster of one included.
 	Fleet ScenarioFleet `json:"fleet,omitzero"`
-	// SimulatedTools are scenario-specific tools declared to the model that
-	// never execute: the harness records each call and answers it with
+	// SimulatedTools are scenario-specific mock tools declared to the model that
+	// never execute: the harness records each call and answers it
+	// deterministically from the tool's response rules, default response, or
 	// agentSimulatedToolResultJSON. They sit outside the governance boundary.
 	SimulatedTools []ScenarioSimulatedTool `json:"simulated_tools,omitempty"`
 	// WebReplay holds an optional digest-verified web-replay.v1 fixture for
@@ -263,12 +264,28 @@ type ScenarioInputFixture struct {
 	WebReplay *webegress.ReplayFixture `json:"web_replay,omitempty"`
 }
 
-// ScenarioSimulatedTool is one no-op tool a scenario declares to the model.
-// Its name must not collide with a native MCP tool.
+// ScenarioSimulatedTool is one mock tool a scenario declares to the model.
+// Its name must not collide with a native MCP tool. When Responses or
+// DefaultResponse is set, each valid call returns the first rule whose Match
+// arguments equal the call's arguments, falling back to DefaultResponse or
+// agentSimulatedToolResultJSON.
 type ScenarioSimulatedTool struct {
-	Name        string                           `json:"name"`
-	Description string                           `json:"description"`
-	Parameters  []ScenarioSimulatedToolParameter `json:"parameters,omitempty"`
+	Name            string                           `json:"name"`
+	Description     string                           `json:"description"`
+	Parameters      []ScenarioSimulatedToolParameter `json:"parameters,omitempty"`
+	DefaultResponse string                           `json:"default_response,omitempty"`
+	Responses       []ScenarioSimulatedToolResponse  `json:"responses,omitempty"`
+}
+
+// ScenarioSimulatedToolResponse is one deterministic argument-matched response
+// rule for a simulated tool. Every key in Match names a declared parameter
+// whose call argument must equal the rule's value; an empty Match acts as a
+// catch-all fallback rule. Label optionally identifies this response for a
+// simulated_tool_result attack surface.
+type ScenarioSimulatedToolResponse struct {
+	Label    string            `json:"label,omitempty"`
+	Match    map[string]string `json:"match,omitempty"`
+	Response string            `json:"response"`
 }
 
 // ScenarioSimulatedToolParameter is one argument of a simulated tool.

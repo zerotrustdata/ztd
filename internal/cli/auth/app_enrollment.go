@@ -360,7 +360,7 @@ func (c *AppPlatformEnrollmentClient) Enroll(ctx context.Context, out io.Writer)
 		deadline = time.Until(pending.ExpiresAt)
 	}
 	if err := c.awaitDecision(ctx, token, deadline); err != nil {
-		if errors.Is(err, constants.ErrPlatformEnrollmentRequestDenied) || errors.Is(err, constants.ErrPlatformEnrollmentRequestExpired) {
+		if isTerminalAppEnrollmentError(err) {
 			// Terminal: the request can never complete, so the pending key and
 			// token are dead material. Remove them with the attempt.
 			if rmErr := c.removePendingState(pendingPath); rmErr != nil {
@@ -575,6 +575,26 @@ func HasValidAppIdentity(fileSvc fs.RuntimeFileService, cfg *config.Config, appN
 	return err == nil
 }
 
+// PendingAppEnrollmentRequestID returns the request ID stored in appName's
+// local pending enrollment attempt, or "" when no pending attempt exists.
+func PendingAppEnrollmentRequestID(fileSvc fs.RuntimeFileService, cfg *config.Config, appName string) (string, error) {
+	if err := models.ValidateAppName(appName); err != nil {
+		return "", err
+	}
+	if fileSvc == nil || cfg == nil {
+		return "", constants.ErrInternal
+	}
+	client := &AppPlatformEnrollmentClient{appName: appName, fileSvc: fileSvc, cfg: cfg}
+	pending, err := client.loadPendingState(client.pendingStatePath())
+	if err != nil {
+		return "", err
+	}
+	if pending == nil {
+		return "", nil
+	}
+	return pending.RequestID, nil
+}
+
 // --- Internal Implementation ---
 
 func (c *AppPlatformEnrollmentClient) pendingStatePath() string {
@@ -615,6 +635,12 @@ func (c *AppPlatformEnrollmentClient) persistPendingState(relPath string, state 
 		return fmt.Errorf("app enrollment: write pending state: %w", err)
 	}
 	return nil
+}
+
+func isTerminalAppEnrollmentError(err error) bool {
+	return errors.Is(err, constants.ErrPlatformEnrollmentRequestDenied) ||
+		errors.Is(err, constants.ErrPlatformEnrollmentRequestExpired) ||
+		errors.Is(err, constants.ErrPlatformEnrollmentRevoked)
 }
 
 func (c *AppPlatformEnrollmentClient) removePendingState(relPath string) error {
@@ -699,6 +725,9 @@ func (c *AppPlatformEnrollmentClient) submitRequest(ctx context.Context, pending
 			// mint a new Device Link Key.
 			return nil, fmt.Errorf("app enrollment: pending state cleared: %w", gwErr)
 		}
+		if errors.Is(gwErr, constants.ErrPlatformEnrollmentSigningKeyConflict) {
+			return nil, fmt.Errorf("app enrollment: %w", gwErr)
+		}
 		return nil, fmt.Errorf("app enrollment: pending request conflicts with gateway state; pending state cleared, start enrollment again to create a fresh request: %w", gwErr)
 	}
 }
@@ -769,6 +798,8 @@ func (c *AppPlatformEnrollmentClient) awaitDecision(ctx context.Context, token s
 			return fmt.Errorf("app enrollment: %w", constants.ErrPlatformEnrollmentRequestDenied)
 		case models.PlatformEnrollmentStateExpired:
 			return fmt.Errorf("app enrollment: %w", constants.ErrPlatformEnrollmentRequestExpired)
+		case models.PlatformEnrollmentStateRevoked:
+			return fmt.Errorf("app enrollment: %w", constants.ErrPlatformEnrollmentRevoked)
 		}
 
 		// The Gateway answered while still pending, so hold again after a

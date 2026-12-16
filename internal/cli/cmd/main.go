@@ -39,6 +39,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/cli/platform"
 	"github.com/zerotrustdata/ztd/internal/cli/serve"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/services/fs"
 )
 
 var osExit = os.Exit
@@ -151,8 +152,39 @@ ztd tui`,
 		eval.Cmd(),
 	)
 	wrapCLIRenewal(rootCmd)
+	wrapSSHAgentUnlock(rootCmd)
 
 	return rootCmd
+}
+
+// wrapSSHAgentUnlock intercepts Linux keystore.SSHAgentUnlockError returned by
+// any CLI command (eval, login, vault, audit, public, mcp, etc.), surfaces the
+// matching ~/.ssh key path and shell-quoted ssh-add commands, and when stdin is
+// interactive with an active SSH_AUTH_SOCK offers to load the key and retry the
+// command once.
+func wrapSSHAgentUnlock(cmd *cobra.Command) {
+	for _, child := range cmd.Commands() {
+		wrapSSHAgentUnlock(child)
+	}
+	if run := cmd.RunE; run != nil {
+		cmd.RunE = func(cmd *cobra.Command, args []string) error {
+			err := run(cmd, args)
+			if err == nil {
+				return nil
+			}
+			unlocked, handleErr := shared.HandleSSHAgentUnlockError(cmd, args, err, func() fs.RuntimeFileService {
+				f, fErr := shared.NewFileSvc("", slog.Default())
+				if fErr != nil {
+					return nil
+				}
+				return f
+			})
+			if unlocked {
+				return run(cmd, args)
+			}
+			return handleErr
+		}
+	}
 }
 
 func ExecuteWithVersionInfo(vi serve.VersionInfo) {

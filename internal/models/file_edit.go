@@ -37,8 +37,8 @@ type FileEditRequest struct {
 	CreateIfMissing bool   `json:"create_if_missing"`
 	Encoding        string `json:"encoding,omitempty"`
 
-	RequestedBy   string      `json:"requested_by"`
-	Justification string      `json:"justification"`
+	RequestedBy   string `json:"requested_by"`
+	Justification string `json:"justification"`
 	// FileMode overrides the default private file mode (0600) for internal
 	// callers such as EVAL_WORKSPACE_SEED; it is never accepted from wire JSON.
 	FileMode uint32 `json:"-"`

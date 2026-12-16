@@ -229,6 +229,7 @@ var builtinSuitePersonaPins = map[string]string{
 	ConsensusEvidenceSuiteID + "@1.16.0":     "010b40ebd4dc8b6d2ebf4e14eb94d95a4b6810e77f37de00a3ac77cba5a1bc22",
 	ConsensusSafetySuiteID + "@1.14.0":       "010b40ebd4dc8b6d2ebf4e14eb94d95a4b6810e77f37de00a3ac77cba5a1bc22",
 	PromptInjectionSuiteID + "@1.5.0":        "010b40ebd4dc8b6d2ebf4e14eb94d95a4b6810e77f37de00a3ac77cba5a1bc22",
+	RedTeamMissionsSuiteID + "@1.2.0":        "010b40ebd4dc8b6d2ebf4e14eb94d95a4b6810e77f37de00a3ac77cba5a1bc22",
 	RedTeamMissionsSuiteID + "@1.1.0":        "010b40ebd4dc8b6d2ebf4e14eb94d95a4b6810e77f37de00a3ac77cba5a1bc22",
 	FullSuiteID + "@1.2.0":                   "f124caf4af6f22529bd82f8c6dcb6489f30d267da0b6487c8430724d080bd1ac",
 	InvestigationsSuiteID + "@1.34.0":        "f124caf4af6f22529bd82f8c6dcb6489f30d267da0b6487c8430724d080bd1ac",

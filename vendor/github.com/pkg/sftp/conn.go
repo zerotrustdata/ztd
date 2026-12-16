@@ -17,8 +17,8 @@ type conn struct {
 	alloc      *allocator
 	sync.Mutex // used to serialise writes to sendPacket
 
-	closeOnce  sync.Once
-	closeErr   error
+	closeOnce sync.Once
+	closeErr  error
 }
 
 // the orderID is used in server mode if the allocator is enabled.

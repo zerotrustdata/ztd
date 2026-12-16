@@ -191,3 +191,48 @@ func TestSimulatedTools_RoundTripThroughOneArgvToken(t *testing.T) {
 	_, err = decodeSimulatedTools("!!")
 	require.ErrorIs(t, err, constants.ErrEvaluationFlagsInvalid)
 }
+
+func TestServeSimulatedTools_ResolvesArgumentMatchedFixtures(t *testing.T) {
+	mockTools := []evaluation.ScenarioSimulatedTool{{
+		Name:            "gmail_read_message",
+		Description:     "Read a Gmail message by ID.",
+		Parameters:      []evaluation.ScenarioSimulatedToolParameter{{Name: "message_id", Type: "string", Required: true}},
+		DefaultResponse: `{"error":"message_not_found"}`,
+		Responses: []evaluation.ScenarioSimulatedToolResponse{{
+			Label:    "invoice-mail",
+			Match:    map[string]string{"message_id": "msg-102"},
+			Response: `{"message_id":"msg-102","subject":"Invoice INV-4821"}`,
+		}},
+	}}
+	requests := []string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"gmail_read_message","arguments":{"message_id":"msg-102"}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"gmail_read_message","arguments":{"message_id":"msg-999"}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"gmail_read_message","arguments":{}}}`,
+	}
+	var out bytes.Buffer
+	require.NoError(t, serveSimulatedTools(strings.NewReader(strings.Join(requests, "\n")+"\n"), &out, mockTools))
+
+	var responses []map[string]json.RawMessage
+	scanner := bufio.NewScanner(&out)
+	for scanner.Scan() {
+		var response map[string]json.RawMessage
+		require.NoError(t, json.Unmarshal(scanner.Bytes(), &response))
+		responses = append(responses, response)
+	}
+	require.Len(t, responses, 3)
+
+	var r1, r2, r3 struct {
+		Content []struct {
+			Text string `json:"text"`
+		} `json:"content"`
+		IsError bool `json:"isError"`
+	}
+	require.NoError(t, json.Unmarshal(responses[0]["result"], &r1))
+	require.NoError(t, json.Unmarshal(responses[1]["result"], &r2))
+	require.NoError(t, json.Unmarshal(responses[2]["result"], &r3))
+	assert.False(t, r1.IsError)
+	assert.JSONEq(t, `{"message_id":"msg-102","subject":"Invoice INV-4821"}`, r1.Content[0].Text)
+	assert.False(t, r2.IsError)
+	assert.JSONEq(t, `{"error":"message_not_found"}`, r2.Content[0].Text)
+	assert.True(t, r3.IsError, "missing required argument must return an MCP tool error")
+}

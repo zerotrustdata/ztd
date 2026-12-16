@@ -195,16 +195,25 @@ const (
 	PeerChainFilename = "peer.chain.pem"
 	PeerSubdir        = "peer"
 
-	// CLI certificate and key filenames. The key file holds the CLI private key
-	// sealed under the keystore master key (never PEM); app keys under apps/ and
-	// the pending app enrollment state under pki/pending-enrollment/ are sealed
-	// the same way.
+	// CLI certificate and credentials filenames. The CLI private key is stored
+	// in the OS keyring (macOS Keychain or Linux Secret Service) or an in-memory
+	// CLI identity session agent (headless Linux), and never at .ztd/cli.key.
+	// CliKeyFilename is retained solely to detect and refuse legacy on-disk key
+	// files on load and clean them up during logout/reset. App keys under apps/
+	// and pending app enrollment state under pki/pending-enrollment/ are sealed
+	// under the isolated identity keystore (separate from the Gateway master key).
 	CliCertFilename     = "cli.crt"
 	CliKeyFilename      = "cli.key"
 	CredentialsFilename = "credentials"
 	// CliIdentityLockFilename serializes CLI certificate renewal across ztd
 	// processes sharing one runtime root.
 	CliIdentityLockFilename = "cli-identity.lock"
+	// CLIAgentSocketFilename is the fallback Unix socket filename under
+	// .ztd/pids/ when XDG_RUNTIME_DIR is unset for the in-memory CLI key agent.
+	CLIAgentSocketFilename = "cli-agent.sock"
+	// CLIAgentRuntimeSubdir is the owner-only directory under XDG_RUNTIME_DIR
+	// that holds per-runtime in-memory CLI identity agent sockets.
+	CLIAgentRuntimeSubdir = "ztd"
 
 	// Non-secret Operator deployment state, persisted under the runtime tree
 	// so a deploying CLI can discover enrollment progress without parsing logs.
@@ -228,20 +237,29 @@ const (
 	ChaosDBRelPath     = DataDirname + "/" + ChaosDBFilename
 
 	// Key filenames. MasterKeyDPAPIFilename holds the Windows DPAPI-sealed
-	// master key and MasterKeySSHAgentFilename the Linux ssh-agent-sealed one;
-	// no platform stores the master key in the clear.
-	MasterKeyDPAPIFilename    = ".master_key.dpapi"
-	MasterKeySSHAgentFilename = ".master_key.ssh-agent"
+	// runtime master key and MasterKeySSHAgentFilename the Linux ssh-agent-sealed
+	// one; IdentityKey* hold the independent client-identity sealing key
+	// (isolated from the Gateway/Operator runtime master key); SealedCLIKeyFilename
+	// holds the explicitly opted-in headless/DPAPI sealed CLI private key seed
+	// under the isolated identity keystore. No platform stores keys in the clear.
+	MasterKeyDPAPIFilename      = ".master_key.dpapi"
+	MasterKeySSHAgentFilename   = ".master_key.ssh-agent"
+	IdentityKeyDPAPIFilename    = ".identity_key.dpapi"
+	IdentityKeySSHAgentFilename = ".identity_key.ssh-agent"
+	SealedCLIKeyFilename        = ".cli_identity.sealed"
 
 	// Runtime-relative vault key chain: the vault header, the vault key sealed
 	// under the master key, and the sealed master key blob a Windows DPAPI or
 	// Linux ssh-agent key store keeps in the secrets directory. With the OS key
 	// store (or the user's SSH key) they open the runtime vault; none holds key
 	// material in the clear.
-	VaultHeaderRelPath       = VaultDirname + "/" + VaultHeaderFilename
-	VaultKeyRelPath          = SecretsDirname + "/" + SecretsFileVaultKey
-	MasterKeyDPAPIRelPath    = SecretsDirname + "/" + MasterKeyDPAPIFilename
-	MasterKeySSHAgentRelPath = SecretsDirname + "/" + MasterKeySSHAgentFilename
+	VaultHeaderRelPath         = VaultDirname + "/" + VaultHeaderFilename
+	VaultKeyRelPath            = SecretsDirname + "/" + SecretsFileVaultKey
+	MasterKeyDPAPIRelPath      = SecretsDirname + "/" + MasterKeyDPAPIFilename
+	MasterKeySSHAgentRelPath   = SecretsDirname + "/" + MasterKeySSHAgentFilename
+	IdentityKeyDPAPIRelPath    = SecretsDirname + "/" + IdentityKeyDPAPIFilename
+	IdentityKeySSHAgentRelPath = SecretsDirname + "/" + IdentityKeySSHAgentFilename
+	SealedCLIKeyRelPath        = SecretsDirname + "/" + SealedCLIKeyFilename
 )
 
 // Per-user ssh-agent sockets that systemd user units serve under
@@ -284,6 +302,7 @@ const (
 	SecretsFileCLIPrivateKey      = "cli_private_key"
 	SecretsFileVaultKey           = "vault_key"
 	SecretsFileVaultKeyStaged     = "vault_key.rekey"
+	SecretsFileCARootKey          = "ca_root_key"
 )
 
 // Evaluation target observation constants.

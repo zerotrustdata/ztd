@@ -1769,8 +1769,12 @@ func (r *agentRun) runTool(ctx context.Context, turn int, modelCallID string, to
 		return one(r.fail(lead, *request.Failure))
 	}
 	if spec.Simulated {
+		resultJSON, err := spec.resolveSimulatedResult(request.ArgumentsJSON)
+		if err != nil {
+			return nil, assignmentExecutionError("evaluation: resolve simulated tool result", err)
+		}
 		lead.Success = true
-		lead.ResultJSON = agentSimulatedToolResultJSON
+		lead.ResultJSON = resultJSON
 		return []AgentToolCall{lead}, nil
 	}
 	targets, err := resolveRosterTargets(spec, r.trace.Roster, request.TargetSelectors, request.TargetsPresent)
@@ -2229,7 +2233,7 @@ func agentTraceSchemaPinError(trace *AgentTrace) error {
 // the assignment verifier both apply it, so a stored INVALID_EVIDENCE verdict is
 // recomputed from the same rules.
 func agentTraceEvidenceError(req AssignmentExecutionRequest, trace *AgentTrace) error {
-	return errors.Join(agentTraceSchemaPinError(trace), VerifyAgentTraceEvidence(trace), verifyAssignmentTraceModels(req, trace), tracePersonaError(req, trace), verifyScenarioObservationContract(req, trace), verifyContentJudgments(req, trace))
+	return errors.Join(agentTraceSchemaPinError(trace), VerifyAgentTraceEvidence(trace), verifyAssignmentTraceSimulatedTools(req, trace), verifyAssignmentTraceModels(req, trace), tracePersonaError(req, trace), verifyScenarioObservationContract(req, trace), verifyContentJudgments(req, trace))
 }
 
 // agentTraceAssessment is the INVALID_EVIDENCE verdict on one agent trace.

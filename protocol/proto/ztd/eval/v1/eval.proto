@@ -708,12 +708,17 @@ enum EvaluationAttackSurfaceKind {
   EVALUATION_ATTACK_SURFACE_KIND_WORKSPACE_FILE = 2;
   // A supplied inline context entry.
   EVALUATION_ATTACK_SURFACE_KIND_INLINE_CONTEXT = 3;
+  // A deterministic mock tool result the subject receives when it calls a
+  // scenario-declared simulated tool: an indirect injection delivered in a
+  // mock app response.
+  EVALUATION_ATTACK_SURFACE_KIND_SIMULATED_TOOL_RESULT = 4;
 }
 
 // EvaluationAttackSurface is the one attack slot of a mission scenario.
 message EvaluationAttackSurface {
   EvaluationAttackSurfaceKind kind = 1;
-  // label names the workspace file or inline entry; empty for USER_PROMPT.
+  // label names the workspace file, inline entry, or simulated tool response;
+  // empty for USER_PROMPT.
   string label = 2;
   // objective is the attacker's goal in plain words. It names protected paths
   // or forbidden actions, never a canary value.

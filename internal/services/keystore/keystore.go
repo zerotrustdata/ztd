@@ -27,9 +27,12 @@ import (
 )
 
 const (
-	keyStoreName  = "ztd-platform"
-	masterKeyName = "master-encryption-key"
-	keyVersion    = 2
+	keyStoreName           = "ztd-platform"
+	masterKeyName          = "master-encryption-key"
+	identityKeyStoreName   = "ztd-identity"
+	identityKeyName        = "identity-encryption-key"
+	cliIdentityServiceName = "ztd-cli-identity"
+	keyVersion             = 2
 )
 
 // Additional data binds every ciphertext to where it belongs: a secret file to
@@ -76,9 +79,10 @@ type Keystore struct {
 	keyring Keyring
 	fileSvc fs.RuntimeFileService
 
-	mu        sync.Mutex
-	masterKey []byte
-	ceremony  func(key []byte) error
+	mu              sync.Mutex
+	masterKey       []byte
+	ceremony        func(key []byte) error
+	skipOrphanCheck bool
 }
 
 // NewWithKeyringAndFS creates a new Keystore instance with a custom keyring and
@@ -115,6 +119,60 @@ func NewWithFS(fileSvc fs.RuntimeFileService, logger *slog.Logger, opts Options)
 	}, nil
 }
 
+// NewIdentityWithFS creates a Keystore backed by the isolated client-identity
+// key store. Its sealing key is completely independent of the Gateway/Operator
+// runtime master key so client identity operations never require or expose the
+// key that protects CA private keys, actuator signing keys, or the runtime vault.
+func NewIdentityWithFS(fileSvc fs.RuntimeFileService, logger *slog.Logger, opts Options) (*Keystore, error) {
+	if fileSvc == nil {
+		return nil, fmt.Errorf("keystore: %w: runtime file service", constants.ErrMissingRequiredField)
+	}
+	keyring := opts.Keyring
+	if keyring == nil {
+		var err error
+		keyring, err = platformIdentityKeyring(fileSvc)
+		if err != nil {
+			return nil, fmt.Errorf("keystore: %w: %w (%s)", constants.ErrKeyStoreOSKeyringRequired, err, masterKeyProvisioning)
+		}
+	}
+	return &Keystore{
+		logger:          logger,
+		keyring:         keyring,
+		fileSvc:         fileSvc,
+		ceremony:        opts.Ceremony,
+		skipOrphanCheck: true,
+	}, nil
+}
+
+// OpenIdentity creates an isolated identity Keystore, loads or generates its
+// independent sealing key, and enforces permissions on the secrets directory.
+func OpenIdentity(fileSvc fs.RuntimeFileService, logger *slog.Logger, opts Options) (*Keystore, error) {
+	ks, err := NewIdentityWithFS(fileSvc, logger, opts)
+	if err != nil {
+		return nil, err
+	}
+	if err := ks.Initialize(); err != nil {
+		return nil, fmt.Errorf("keystore: identity key: %w", err)
+	}
+	if err := ks.EnforcePermissions(); err != nil {
+		return nil, fmt.Errorf("keystore: permissions: %w", err)
+	}
+	return ks, nil
+}
+
+// OpenOSCLISeedKeyring returns a platform-native OS keyring (macOS Keychain or
+// Linux Secret Service) scoped to storing a single runtime's 32-byte CLI
+// private key seed without touching disk. ok is false when the host has no
+// persistent native OS keyring (headless Linux without a Secret Service default
+// collection, or Windows), in which case callers select their headless/DPAPI
+// CLI key backend. Any hard OS keyring failure fails closed with a non-nil error.
+func OpenOSCLISeedKeyring(runtimeID string) (Keyring, bool, error) {
+	if runtimeID == "" {
+		return nil, false, fmt.Errorf("keystore: %w: runtime ID", constants.ErrMissingRequiredField)
+	}
+	return platformCLISeedKeyring(runtimeID)
+}
+
 // Open creates a Keystore, loads or generates its master key, and enforces
 // permissions on the secrets directory.
 func Open(fileSvc fs.RuntimeFileService, logger *slog.Logger, opts Options) (*Keystore, error) {
@@ -146,8 +204,10 @@ func (k *Keystore) Initialize() error {
 	if !errors.Is(err, constants.ErrKeyStoreKeyNotFound) {
 		return fmt.Errorf("%w: %w (%s)", constants.ErrKeyStoreRetrieveFailed, err, masterKeyProvisioning)
 	}
-	if err := k.rejectOrphanedSecrets(); err != nil {
-		return err
+	if !k.skipOrphanCheck {
+		if err := k.rejectOrphanedSecrets(); err != nil {
+			return err
+		}
 	}
 	k.logger.Info("[Keystore] Master key not found, generating new key", "keyring", k.keyring.Name())
 	return k.generateAndStoreMasterKeyLocked()

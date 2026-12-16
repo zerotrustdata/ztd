@@ -49,8 +49,8 @@ func TestConsensusEnrollTribunalCmd_FileSvcFactoryError(t *testing.T) {
 		enrollerFactory: func(string, fs.RuntimeFileService, *config.Config, *slog.Logger, ...auth.AppEnrollmentOptions) (authcmd.AppEnroller, error) {
 			panic("enrollerFactory should not be called when fileSvcFactory fails")
 		},
-		memberEnrolled: func(context.Context, fs.RuntimeFileService, *config.Config, string) bool {
-			panic("memberEnrolled should not be called when fileSvcFactory fails")
+		inspectMemberKey: func(context.Context, fs.RuntimeFileService, *config.Config, string) (tribunalMemberKeyState, error) {
+			panic("inspectMemberKey should not be called when fileSvcFactory fails")
 		},
 	}
 	panickingClient := func() (authcmd.APIClient, error) {

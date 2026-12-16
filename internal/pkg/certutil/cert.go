@@ -47,6 +47,18 @@ func CLIRecoveryProofDigest(requestID string) []byte {
 	return digest[:]
 }
 
+// CLIHostRecoveryProofDigest is the SHA-256 digest the Gateway host's Root CA
+// ML-DSA-65 private key signs to approve or deny a pending CLI recovery
+// request locally on the Gateway host (POST /api/v1/auth/cli/recovery/approve-host).
+func CLIHostRecoveryProofDigest(token string, approve bool) []byte {
+	decision := "deny"
+	if approve {
+		decision = "approve"
+	}
+	digest := sha256.Sum256([]byte(constants.CLIHostRecoveryProofDomain + "\n" + decision + "\n" + token))
+	return digest[:]
+}
+
 // ParseCertFromPEM decodes PEM-encoded certificate data and returns the parsed
 // x509 certificate. It validates that the PEM block is of type "CERTIFICATE".
 func ParseCertFromPEM(data []byte) (*x509.Certificate, error) {

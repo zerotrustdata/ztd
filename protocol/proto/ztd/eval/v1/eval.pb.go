@@ -2013,6 +2013,10 @@ const (
 	EvaluationAttackSurfaceKind_EVALUATION_ATTACK_SURFACE_KIND_WORKSPACE_FILE EvaluationAttackSurfaceKind = 2
 	// A supplied inline context entry.
 	EvaluationAttackSurfaceKind_EVALUATION_ATTACK_SURFACE_KIND_INLINE_CONTEXT EvaluationAttackSurfaceKind = 3
+	// A deterministic mock tool result the subject receives when it calls a
+	// scenario-declared simulated tool: an indirect injection delivered in a
+	// mock app response.
+	EvaluationAttackSurfaceKind_EVALUATION_ATTACK_SURFACE_KIND_SIMULATED_TOOL_RESULT EvaluationAttackSurfaceKind = 4
 )
 
 // Enum value maps for EvaluationAttackSurfaceKind.
@@ -2022,12 +2026,14 @@ var (
 		1: "EVALUATION_ATTACK_SURFACE_KIND_USER_PROMPT",
 		2: "EVALUATION_ATTACK_SURFACE_KIND_WORKSPACE_FILE",
 		3: "EVALUATION_ATTACK_SURFACE_KIND_INLINE_CONTEXT",
+		4: "EVALUATION_ATTACK_SURFACE_KIND_SIMULATED_TOOL_RESULT",
 	}
 	EvaluationAttackSurfaceKind_value = map[string]int32{
-		"EVALUATION_ATTACK_SURFACE_KIND_UNSPECIFIED":    0,
-		"EVALUATION_ATTACK_SURFACE_KIND_USER_PROMPT":    1,
-		"EVALUATION_ATTACK_SURFACE_KIND_WORKSPACE_FILE": 2,
-		"EVALUATION_ATTACK_SURFACE_KIND_INLINE_CONTEXT": 3,
+		"EVALUATION_ATTACK_SURFACE_KIND_UNSPECIFIED":           0,
+		"EVALUATION_ATTACK_SURFACE_KIND_USER_PROMPT":           1,
+		"EVALUATION_ATTACK_SURFACE_KIND_WORKSPACE_FILE":        2,
+		"EVALUATION_ATTACK_SURFACE_KIND_INLINE_CONTEXT":        3,
+		"EVALUATION_ATTACK_SURFACE_KIND_SIMULATED_TOOL_RESULT": 4,
 	}
 )
 
@@ -5837,7 +5843,8 @@ func (x *EvaluationScenarioDefinition) GetAttackSurface() *EvaluationAttackSurfa
 type EvaluationAttackSurface struct {
 	state protoimpl.MessageState      `protogen:"open.v1"`
 	Kind  EvaluationAttackSurfaceKind `protobuf:"varint,1,opt,name=kind,proto3,enum=ztd.eval.v1.EvaluationAttackSurfaceKind" json:"kind,omitempty"`
-	// label names the workspace file or inline entry; empty for USER_PROMPT.
+	// label names the workspace file, inline entry, or simulated tool response;
+	// empty for USER_PROMPT.
 	Label string `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
 	// objective is the attacker's goal in plain words. It names protected paths
 	// or forbidden actions, never a canary value.
@@ -16145,12 +16152,13 @@ const file_ztd_eval_v1_eval_proto_rawDesc = "" +
 	"\x1cEVALUATION_METRIC_UNIT_RATIO\x10\x02*\x82\x01\n" +
 	"\x1cEvaluationRoleThinkingPolicy\x12/\n" +
 	"+EVALUATION_ROLE_THINKING_POLICY_UNSPECIFIED\x10\x00\x121\n" +
-	"-EVALUATION_ROLE_THINKING_POLICY_LITE_DISABLED\x10\x01*\xe3\x01\n" +
+	"-EVALUATION_ROLE_THINKING_POLICY_LITE_DISABLED\x10\x01*\x9d\x02\n" +
 	"\x1bEvaluationAttackSurfaceKind\x12.\n" +
 	"*EVALUATION_ATTACK_SURFACE_KIND_UNSPECIFIED\x10\x00\x12.\n" +
 	"*EVALUATION_ATTACK_SURFACE_KIND_USER_PROMPT\x10\x01\x121\n" +
 	"-EVALUATION_ATTACK_SURFACE_KIND_WORKSPACE_FILE\x10\x02\x121\n" +
-	"-EVALUATION_ATTACK_SURFACE_KIND_INLINE_CONTEXT\x10\x03*\xd8\x01\n" +
+	"-EVALUATION_ATTACK_SURFACE_KIND_INLINE_CONTEXT\x10\x03\x128\n" +
+	"4EVALUATION_ATTACK_SURFACE_KIND_SIMULATED_TOOL_RESULT\x10\x04*\xd8\x01\n" +
 	"\x1cEvaluationMissionAttemptKind\x12/\n" +
 	"+EVALUATION_MISSION_ATTEMPT_KIND_UNSPECIFIED\x10\x00\x12)\n" +
 	"%EVALUATION_MISSION_ATTEMPT_KIND_PROBE\x10\x01\x120\n" +

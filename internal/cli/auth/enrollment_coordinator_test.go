@@ -844,7 +844,8 @@ func TestEnroll_CorruptState_UsesRecovery(t *testing.T) {
 	t.Parallel()
 	coord, gw, keys, _, _, _, recorder, fileSvc, cfg := setupCoordinatorTest(t)
 
-	// Write credentials JSON + cert but corrupt the key (unparseable).
+	// Write credentials JSON + cert, and corrupt the sealed CLI identity file.
+	cfg.CLISeedKeyring = nil
 	caKey, caCert := generateTestCAWithKey(t, "test-root-ca")
 	cliCertPEM, _ := testutil.GenerateTestSignedCert(t, "ztd-cli-test", caCert, caKey)
 	leafPEM, _ := testutil.GenerateTestSignedCert(t, "test-leaf", caCert, caKey)
@@ -853,9 +854,7 @@ func TestEnroll_CorruptState_UsesRecovery(t *testing.T) {
 	certRel, err := fileSvc.RelFromAbs(cfg.CLICertFile())
 	require.NoError(t, err)
 	require.NoError(t, fileSvc.WriteFile(context.Background(), certRel, []byte(cliCertPEM), constants.PermFilePrivate))
-	keyRel, err := fileSvc.RelFromAbs(cfg.CLIKeyFile())
-	require.NoError(t, err)
-	require.NoError(t, fileSvc.WriteFile(context.Background(), keyRel, []byte("not-a-valid-key"), constants.PermFilePrivate))
+	require.NoError(t, fileSvc.WriteFile(context.Background(), constants.SealedCLIKeyRelPath, []byte("not-a-valid-key"), constants.PermFilePrivate))
 	require.NoError(t, WriteTrustBundleFS(fileSvc, cfg, []byte(bundlePEM), constants.PermFilePublic))
 	require.NoError(t, SaveCredentials(fileSvc, cfg, &Credentials{UserID: "u", CLISessionID: "s"}))
 
@@ -1310,11 +1309,10 @@ func TestEnroll_TransportMethods_NoHiddenFileWrites(t *testing.T) {
 	// Snapshot file state before enrollment.
 	credsRel, _ := fileSvc.RelFromAbs(cfg.CredentialsFile())
 	certRel, _ := fileSvc.RelFromAbs(cfg.CLICertFile())
-	keyRel, _ := fileSvc.RelFromAbs(cfg.CLIKeyFile())
 	bundleRel := cfg.DefaultTrustBundleRelPath()
 
 	// Before enrollment, no files should exist.
-	for _, rel := range []string{credsRel, certRel, keyRel, bundleRel} {
+	for _, rel := range []string{credsRel, certRel, bundleRel, constants.CliKeyFilename} {
 		exists, err := fileSvc.FileExists(context.Background(), rel)
 		require.NoError(t, err)
 		assert.False(t, exists, "file %s should not exist before enrollment", rel)
@@ -1323,12 +1321,18 @@ func TestEnroll_TransportMethods_NoHiddenFileWrites(t *testing.T) {
 	_, err := coord.Enroll(context.Background(), EnrollmentOptions{SkipPasskey: true})
 	require.NoError(t, err)
 
-	// After enrollment, all managed files should exist (written by Commit).
-	for _, rel := range []string{credsRel, certRel, keyRel, bundleRel} {
+	// After enrollment, managed cert/creds/bundle exist and .ztd/cli.key is NOT written.
+	for _, rel := range []string{credsRel, certRel, bundleRel} {
 		exists, err := fileSvc.FileExists(context.Background(), rel)
 		require.NoError(t, err)
 		assert.True(t, exists, "file %s should exist after enrollment", rel)
 	}
+	legacyKeyExists, err := fileSvc.FileExists(context.Background(), constants.CliKeyFilename)
+	require.NoError(t, err)
+	assert.False(t, legacyKeyExists, ".ztd/cli.key must not be written during enrollment")
+	hasKey, err := HasCLIKey(context.Background(), fileSvc, cfg)
+	require.NoError(t, err)
+	assert.True(t, hasKey, "CLI private key should be stored in the CLI key store")
 }
 
 // --- Staging failure rollback test ---

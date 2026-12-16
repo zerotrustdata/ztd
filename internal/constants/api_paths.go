@@ -123,6 +123,7 @@ var APIPaths = struct {
 	AuthCLIRecoveryStatus                    string `json:"auth_cli_recovery_status"`
 	AuthCLIRecoveryApprove                   string `json:"auth_cli_recovery_approve"`
 	AuthCLIRecoveryApproveCLI                string `json:"auth_cli_recovery_approve_cli"`
+	AuthCLIRecoveryApproveHost               string `json:"auth_cli_recovery_approve_host"`
 	AuthCLIRecoveryComplete                  string `json:"auth_cli_recovery_complete"`
 	AuthCLIRotate                            string `json:"auth_cli_rotate"`
 	AuthCLIRenew                             string `json:"auth_cli_renew"`
@@ -300,6 +301,7 @@ var APIPaths = struct {
 	AuthCLIRecoveryStatus:                    "/api/v1/auth/cli/recovery/status",
 	AuthCLIRecoveryApprove:                   "/api/v1/auth/cli/recovery/approve",
 	AuthCLIRecoveryApproveCLI:                "/api/v1/auth/cli/recovery/approve-cli",
+	AuthCLIRecoveryApproveHost:               "/api/v1/auth/cli/recovery/approve-host",
 	AuthCLIRecoveryComplete:                  "/api/v1/auth/cli/recovery/complete",
 	AuthCLIRotate:                            "/api/v1/auth/cli/rotate",
 	AuthCLIRenew:                             "/api/v1/auth/cli/renew",

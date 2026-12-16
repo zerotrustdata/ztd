@@ -375,9 +375,11 @@ func TestNewCLICertificateSource_ReusesTheLoadedIdentityAfterTheMasterKeyIsGone(
 	first, err := NewCLICertificateSource(fileSvc, cfg)
 	require.NoError(t, err)
 
-	// The ssh-agent key that seals the master key expires while the process
-	// runs: the identity it already unsealed stays usable.
+	// The CLI key store becomes unavailable while the process runs: the
+	// identity it already loaded stays usable.
 	cfg.Keyring = keystoretest.NewMemoryKeyring()
+	cfg.IdentityKeyring = keystoretest.NewMemoryKeyring()
+	cfg.CLISeedKeyring = keystoretest.NewMemoryKeyring()
 	second, err := NewCLICertificateSource(fileSvc, cfg)
 	require.NoError(t, err)
 	assert.Same(t, first, second)
@@ -396,6 +398,8 @@ func TestNewCLICertificateSource_UnsealsAChangedIdentityAgain(t *testing.T) {
 	require.NoError(t, err)
 
 	cfg.Keyring = keystoretest.NewMemoryKeyring()
+	cfg.IdentityKeyring = keystoretest.NewMemoryKeyring()
+	cfg.CLISeedKeyring = keystoretest.NewMemoryKeyring()
 	_, err = NewCLICertificateSource(fileSvc, cfg)
 	require.ErrorIs(t, err, constants.ErrFailedToLoadClientCertificate, "a new identity is never presented without unsealing its key")
 }

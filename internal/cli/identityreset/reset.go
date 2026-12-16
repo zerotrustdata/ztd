@@ -27,6 +27,7 @@ var identityFiles = []string{
 	runtimepaths.CredentialsFilename,
 	runtimepaths.CliCertFilename,
 	runtimepaths.CliKeyFilename,
+	runtimepaths.SealedCLIKeyRelPath,
 	path.Join(runtimepaths.PkiDirname, runtimepaths.PkiSubdirTrust, runtimepaths.PkiFileGatewayBundle),
 }
 
