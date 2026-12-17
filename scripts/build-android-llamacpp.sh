@@ -132,5 +132,16 @@ if [[ -n "$TRIPLE" ]]; then
   fi
 fi
 
+LLVM_STRIP="$(find "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt" -maxdepth 4 \( -type f -o -type l \) -name 'llvm-strip' | head -n 1 || true)"
+if [[ -n "$LLVM_STRIP" && -x "$LLVM_STRIP" ]]; then
+  for lib in "$JNILIBS_DIR"/lib*.so; do
+    if [[ "$(basename "$lib")" == "libllama_server.so" ]]; then
+      "$LLVM_STRIP" --strip-all "$lib" || true
+    else
+      "$LLVM_STRIP" --strip-unneeded "$lib" || true
+    fi
+  done
+fi
+
 echo "Staged Android llama-server native libraries into $JNILIBS_DIR:"
 ls -lh "$JNILIBS_DIR"

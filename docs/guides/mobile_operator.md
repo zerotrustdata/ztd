@@ -1,78 +1,90 @@
 # Mobile Operator Guide (Android)
 
-Run a sovereign, outbound-only ztd Operator on an Android device that executes workspace-confined `data` tools and on-device `llama.cpp` `inference` for a remote ztd Gateway. Canonical architecture and invariants live in [Operator Architecture](../architecture/operator.md).
+Run a sovereign, outbound-only ztd Operator on an Android device that executes workspace-confined `data` tools and ztd's native managed `llamacpp` `inference` runtime for a remote ztd Gateway. Canonical architecture and invariants live in [Operator Architecture](../architecture/operator.md) (`INV-OP-CAP-07`).
 
-## Trust Boundary and Security Model
+## How the Mobile Operator Runs
 
-- **Outbound-only mTLS (`INV-OP-CONN-01`)**: The Android app opens zero off-host listening ports. It dials the remote Gateway over TLS 1.3 mTLS WebSocket and exposes only an optional loopback (`127.0.0.1`), per-start key-gated `llama-server` router. Cleartext HTTP is disabled globally in `mobile/android/app/src/main/res/xml/network_security_config.xml` except `127.0.0.1` / `localhost`.
-- **Hardware-backed key sealing (`INV-STOR-ENC-01`, `INV-OP-STOR-02`)**: `AndroidKeystoreKeyring` wraps the 32-byte ZTD master encryption key with an `AndroidKeyStore` AES-256-GCM key (StrongBox preferred, TEE fallback) and stores only versioned ciphertext in `filesDir/keystore/master_key.enc`. Cloud backup is disabled (`android:allowBackup="false"`). Operator mTLS private keys and certificates remain strictly in Go process memory.
-- **`WORKSPACE_ONLY` execution profile (`INV-OP-CAP-07`)**: Mobile Operators register with `OperatorExecutionProfile = WORKSPACE_ONLY`. Both the Gateway (up-front HTTP 422 refusal) and the Operator (L5 boundary) admit only workspace-confined file/audit operations (`read_file`, `file_edit`, `list_directory`, `search_file`, `search_directory`, `file_history`, `file_diff`, `restore_file`, `fs_file_checksum`, `fs_file_match`, `fs_disk_usage`, `event_receipt_list`, `event_receipt_get`, and typed file/inference actions) and fail closed on `EXECUTE_BASH`, `OPERATOR_DEPLOY`, `PORT_CHECK`, `run_shell_command`, and host-admin tools.
-- **Directory isolation (`INV-OP-STOR-03`, `INV-OP-STOR-04`)**:
+- **Same Go Operator core**: `mobile/ztdmobile/` embeds `services.ZtdoService` (`L4Warden`, `L5Actuator`, egress scrubbing, Local-First Events Store, Git file ledger, and `LlamaCppBackend` / `LlamaCppServer`) into `mobile/android/app/libs/ztdmobile.aar` (`libgojni.so`).
+- **Native managed `llamacpp` inference**: The mobile Operator uses ztd's own managed `llamacpp` Inference Operator (`LlamaCppServer` + `LlamaCppBackend`). Because Android 10+ W^X permits executing native ELF binaries only from `applicationInfo.nativeLibraryDir`, `make mobile-android-llamacpp` cross-compiles `llama.cpp`'s `llama-server` and companion shared libraries (`libllama.so`, `libllama-common.so`, `libllama-server-impl.so`, `libggml*.so`, `libmtmd.so`, `libc++_shared.so`), strips them with NDK `llvm-strip`, and stages `libllama_server.so` into `mobile/android/app/src/main/jniLibs/<ABI>/`. At runtime, `LlamaCppServer` launches `libllama_server.so` on key-gated loopback `127.0.0.1` with `LD_LIBRARY_PATH` pinned to `nativeLibraryDir`. An external loopback endpoint mode is also available when a separate local `llama-server` is already running.
+- **Governed workspace `data` execution**: Mobile Operators always register with `OperatorExecutionProfile = WORKSPACE_ONLY` (`INV-OP-CAP-07`). Both Gateway dispatch (HTTP 422 up front) and the executing Operator (L5 boundary) admit only workspace-confined file/audit tools and fail closed on `EXECUTE_BASH`, `OPERATOR_DEPLOY`, `PORT_CHECK`, `run_shell_command`, and host-admin native tools.
+
+## Trust Boundary, Identity, and Limitations
+
+- **Governance posture and ingress**: Every mutation and inference request arrives from the remote Gateway as a canonical `GovernanceEnvelope` over outbound-only TLS 1.3 mTLS WebSocket (`INV-OP-CONN-01`). The mobile Operator enforces the posture carried by each envelope (`doctrine`, `consensus`, `ratify`, or `notary`) identically to host Operators. Cleartext HTTP is blocked globally in `mobile/android/app/src/main/res/xml/network_security_config.xml` except `127.0.0.1` and `localhost` for the key-gated local `llama-server`.
+- **Identity and key custody**: Enrollment requires a Gateway-minted one-time Device Link Key (`./ztd operator link-key`) and explicit owner approval (`./ztd auth enroll approve`). `DeviceIdentityStore` persists an app-scoped `device_id` (`android-<uuid>`) so distinct devices never collide on `system_fingerprint` (`INV-OP-FPR-01`). `AndroidKeystoreKeyring` wraps the 32-byte ZTD master encryption key with an `AndroidKeyStore` AES-256-GCM key (StrongBox preferred, TEE fallback) stored as versioned ciphertext in `filesDir/keystore/master_key.enc`; cloud backup is disabled (`android:allowBackup="false"`), and Operator mTLS keys stay in process memory (`INV-OP-STOR-02`).
+- **Directory separation (`INV-OP-STOR-03`, `INV-OP-STOR-04`)**:
   - `filesDir/runtime/.ztd/` holds the Local-First Events Store (`ztd.db`), Git file ledger, and sealed secrets (`RuntimeBaseDir`).
-  - `filesDir/workspace/` holds user-imported files visible to governed workspace tools (`WorkDir`); `security.ConfinePathToWorkspace` blocks parent traversal, symlink escapes, and `.ztd/` access.
-  - `filesDir/models/` holds local `.gguf` weights strictly outside `.ztd/`.
-- **Device identity (`INV-OP-FPR-01`)**: `DeviceIdentityStore` persists a stable app-scoped `device_id` (`android-<uuid>`) so distinct phones whose OS reports `localhost` never collide on `system_fingerprint`.
+  - `filesDir/workspace/` holds user-imported files visible to governed workspace tools (`WorkDir`); `security.ConfinePathToWorkspace` rejects traversal, symlink escapes, and `.ztd/` access.
+  - `filesDir/models/` holds local `.gguf` model weights outside `.ztd/`.
+- **Explicit limitations**: Governance covers only files explicitly imported into `filesDir/workspace/` and actions traversing the ztd Gateway ingress; files outside the app workspace and client-side Android apps remain outside the governance boundary (`INV-BOUND-02`). Local SQLite and keystore integrity detects tampering inside the app boundary and does not protect against a rooted or OS-compromised Android device (`INV-OP-ACT-07`). Long on-device inference runs are bounded by device RAM and thermal throttling (monitored in `OperatorForegroundService`).
 
 ## Prerequisites
 
-- Go 1.27.5+ and `gomobile` (`go install golang.org/x/mobile/cmd/gomobile@latest && gomobile init`)
-- Android SDK (API 35) and Android NDK (`ANDROID_HOME` and `ANDROID_NDK_HOME`)
-- JDK 17+ and Gradle 8.11+ (or Android Studio)
-- Optional (for managed on-device `llama.cpp` inference): local `llama.cpp` source checkout and `cmake`
-- A reachable remote ztd Gateway listening on a non-loopback interface (`--listen-host 0.0.0.0`, see [Connect Operator to Gateway](connect_operator_to_gateway.md))
+- Go 1.27.5+ (`go.mod` `INV-ENV-01`) with `gomobile` and `gobind` (`go install golang.org/x/mobile/cmd/gomobile@latest && go install golang.org/x/mobile/cmd/gobind@latest && gomobile init`; `golang.org/x/mobile/cmd/gobind` is recorded as a `tool` dependency in `go.mod`).
+- JDK 17+ (`javac` required by `gomobile bind` and Gradle) and Gradle 8.11+.
+- Android SDK (API 35, `platform-tools`, `platforms;android-35`, `build-tools;35.0.0`) and Android NDK (`ndk;27.2.12479018`).
+- `cmake`, `ninja`, and a local `llama.cpp` checkout (`git clone --depth 1 https://github.com/ggml-org/llama.cpp.git "$HOME/.local/src/llama.cpp"`) for managed on-device `llama-server`.
+- A remote ztd Gateway reachable from the mobile device (`./ztd gw start --listen-host 0.0.0.0`; inspect flags via `./ztd gw start --help`).
 
-## Build Artifacts
+`scripts/build-android-aar.sh` and `scripts/build-android-llamacpp.sh` auto-detect `$HOME/Android/Sdk`, `$HOME/.local/opt/jdk-17`, and `$HOME/.local/src/llama.cpp` when `ANDROID_HOME`, `JAVA_HOME`, or `LLAMACPP_DIR` are unset, and `build-android-aar.sh` sets `GOFLAGS="-mod=readonly"` so `gomobile bind` resolves modules cleanly in this vendored repository.
 
-Run these commands from the repository root:
+## Build and Install
+
+Run from the repository root:
 
 ```bash
-# 1. Cross-compile mobile/ztdmobile into mobile/android/app/libs/ztdmobile.aar
+# 1. Build the Go Operator AAR (mobile/android/app/libs/ztdmobile.aar)
 make mobile-android-aar
 
-# Optional: include x86_64 alongside arm64 for Android Emulator testing
-ANDROID_TARGETS=android/arm64,android/amd64 make mobile-android-aar
-
-# 2. Optional: cross-compile llama-server into mobile/android/app/src/main/jniLibs/arm64-v8a/
-LLAMACPP_DIR=/path/to/llama.cpp make mobile-android-llamacpp
-
-# Optional: enable Vulkan GPU acceleration on supported Android GPUs
-LLAMACPP_DIR=/path/to/llama.cpp LLAMACPP_VULKAN=1 make mobile-android-llamacpp
+# 2. Cross-compile and strip llama-server for arm64-v8a into mobile/android/app/src/main/jniLibs/arm64-v8a/
+make mobile-android-llamacpp
 ```
 
-Then build and install the Android APK from `mobile/android/`:
+Optional overrides:
+
+```bash
+# Include x86_64 alongside arm64 for Android Emulator testing
+ANDROID_TARGETS=android/arm64,android/amd64 make mobile-android-aar
+
+# Build llama-server from a custom checkout or with Vulkan GPU acceleration
+LLAMACPP_DIR="$HOME/.local/src/llama.cpp" LLAMACPP_VULKAN=1 make mobile-android-llamacpp
+```
+
+Build the Android APK, run Kotlin JVM unit tests, and install to a USB-connected `arm64-v8a` device:
 
 ```bash
 cd mobile/android
-gradle :app:testDebugUnitTest :app:assembleDebug
+gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
 ## Enroll With a Remote Gateway
 
-1. On the Gateway host, ensure the Gateway listens on a LAN or tunnel interface reachable from the mobile device (`./ztd gw start --listen-host 0.0.0.0 --posture <posture>`). Confirm flags with `./ztd gw start --help`.
-2. Mint a single-use Device Link Key for the mobile device:
+1. Start the Gateway on a LAN or tunnel interface reachable from the mobile device (confirm flags with `./ztd gw start --help` and see [Connect Operator to Gateway](connect_operator_to_gateway.md)).
+2. Mint a short-lived one-time Device Link Key on the Gateway host (confirm flags with `./ztd operator link-key --help`):
 
 ```bash
-./ztd auth link-key create --max-uses 1
+./ztd operator link-key
 ```
 
 3. On the Android device, open **ZTD Operator**:
-   - In the **Storage** tab, import one or more `.gguf` models (if enabling local inference) and any files you want accessible inside the governed workspace.
-   - In the **Connect** tab, enter the Gateway host (IP or DNS name, no URL scheme), HTTPS port, Device Link Key, optional pinned Gateway CA PEM, and desired capabilities (`Workspace Data`, `On-Device Inference`).
-   - Tap **Enroll & Start Operator**. The app starts `OperatorForegroundService` with a persistent status notification.
-4. On the Gateway host (or in the Gateway Console), approve the pending Operator enrollment request:
+   - In the **Storage** tab, import one or more `.gguf` models into `filesDir/models/` and any files you want accessible in `filesDir/workspace/`.
+   - In the **Connect** tab, enter the Gateway host (IP or hostname, no URL scheme), HTTPS port (`8443` default), the Device Link Key, optional pinned Gateway CA PEM, and capabilities (`Workspace Data`, `On-Device Inference` with `Managed libllama_server.so`).
+   - Tap **Enroll & Start Operator**. `OperatorForegroundService` starts with a persistent notification.
+4. Approve the pending Operator enrollment on the Gateway host (or in the Gateway Console; confirm flags with `./ztd auth enroll --help`):
 
 ```bash
-./ztd auth enroll list
-./ztd auth enroll approve <request-id>
+./ztd auth enroll pending
+./ztd auth enroll approve
 ```
 
-5. Confirm the mobile Operator transitions to `active` in the **Dashboard** tab and appears in `./ztd operator list` with `execution_profile: WORKSPACE_ONLY`.
+5. Verify the Operator reports `active` in the **Dashboard** tab and appears in `./ztd operator list` with `execution_profile: WORKSPACE_ONLY`.
 
 ## Qualification Checklist
 
-### Automated Go Core Qualification (Host Linux/macOS/Windows)
+### Host Go Qualification (Real In-Process Gateway Fixture)
 
-Before installing on hardware, run the Tier 1 and Tier 2 suites against the real in-process Gateway fixture:
+Run Tier 1 unit tests, Tier 2 real-Gateway integration tests, and `android/arm64` compilation check:
 
 ```bash
 ./ztd test unit --pkg ./mobile/ztdmobile
@@ -80,10 +92,10 @@ Before installing on hardware, run the Tier 1 and Tier 2 suites against the real
 CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -tags netgo,osusergo -o /dev/null ./mobile/ztdmobile
 ```
 
-### Real Device End-to-End Qualification
+### Real Android Device Qualification
 
-1. **Governed workspace tools**: Dispatch `read_file`, `list_directory`, and `file_edit` targeting a file inside `filesDir/workspace/`; confirm `COMPLETED` signed L5 receipts and verify edits on-device in the **Storage** tab.
-2. **Fail-closed shell & host refusal**: Dispatch `EXECUTE_BASH` (`ztd operator run`) and `run_shell_command` against the mobile Operator session; confirm immediate Gateway HTTP 422 refusal (`ErrOperatorWorkspaceOnlyActionDenied`).
-3. **Fail-closed workspace confinement**: Dispatch `read_file` targeting `../runtime/.ztd/data/ztd.db` or `/etc/hosts`; confirm fail-closed `FAILED` receipt with zero leaked content.
-4. **On-device `llama.cpp` inference**: Dispatch a governed inference request targeting the mobile Operator session and an imported GGUF model; verify the response and signed L5 receipt.
-5. **Background & network resilience**: Switch the device from Wi-Fi to cellular (or toggle airplane mode briefly); confirm `OperatorForegroundService` remains alive, transitions `reconnecting` -> `active`, and records events in the **Audit** tab (`AuditSummaryJSON`).
+1. **Governed workspace tools**: Dispatch `read_file`, `list_directory`, and `file_edit` targeting a file inside `filesDir/workspace/`; confirm `COMPLETED` signed L5 receipts and inspect edits in the **Storage** tab.
+2. **Fail-closed shell and host refusal**: Dispatch `EXECUTE_BASH` (`./ztd operator run`) and `run_shell_command` against the mobile Operator session; confirm immediate Gateway HTTP 422 refusal (`ErrOperatorWorkspaceOnlyActionDenied`).
+3. **Fail-closed workspace confinement**: Dispatch `read_file` targeting `../runtime/.ztd/data/ztd.db` or `/etc/hosts`; confirm a signed `FAILED` receipt with zero leaked content.
+4. **On-device managed `llamacpp` inference**: Dispatch a governed inference request targeting the mobile Operator session and an imported GGUF model; confirm `libllama_server.so` serves the completion on key-gated `127.0.0.1` and L5 signs a `COMPLETED` receipt.
+5. **Network handoff and local audit inspection**: Switch between Wi-Fi and cellular; confirm `OperatorForegroundService` transitions `reconnecting` to `active` and the **Audit** tab displays the local LFEA chain head and recent event metadata.

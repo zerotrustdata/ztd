@@ -1,38 +1,17 @@
 # ZTD Mobile Operator (Android)
 
-Native Kotlin + Jetpack Compose Android app embedding the sovereign outbound Go Operator (`mobile/ztdmobile`) with hardware-backed Android Keystore master-key sealing, strictly workspace-confined `data` tools (`WORKSPACE_ONLY` execution profile), and on-device `llama.cpp` inference.
+Native Kotlin and Jetpack Compose Android host app embedding the sovereign outbound Go Operator (`mobile/ztdmobile` compiled as `ztdmobile.aar`) together with ztd's native managed `llamacpp` Inference Operator (`libllama_server.so`).
 
-## Prerequisites
+Canonical architecture, invariants (`INV-OP-CAP-07`), trust boundaries, enrollment, and qualification procedures live in [Operator Architecture](../../docs/architecture/operator.md#mobile-operators-android) and [Mobile Operator Guide](../../docs/guides/mobile_operator.md).
 
-- Go 1.27.5+ and `gomobile` (`go install golang.org/x/mobile/cmd/gomobile@latest && gomobile init`)
-- Android SDK (API 35) and Android NDK (`ANDROID_HOME` and `ANDROID_NDK_HOME`)
-- JDK 17+ and Gradle 8.11+ (or Android Studio)
-- Optional (for managed on-device inference): local `llama.cpp` checkout + `cmake`
+## Quick Build
 
-## Build Steps
-
-Run from the repository root:
+Run from the repository root (requires Go 1.27.5+, `gomobile`/`gobind`, JDK 17+, Gradle 8.11+, Android SDK 35, Android NDK r27c, `cmake`, `ninja`, and a `llama.cpp` checkout at `$HOME/.local/src/llama.cpp` or `LLAMACPP_DIR`):
 
 ```bash
-# 1. Build the Go Operator AAR into mobile/android/app/libs/ztdmobile.aar
 make mobile-android-aar
-# For emulator + device builds:
-# ANDROID_TARGETS=android/arm64,android/amd64 make mobile-android-aar
-
-# 2. (Optional) Cross-compile llama-server into mobile/android/app/src/main/jniLibs/arm64-v8a/
-LLAMACPP_DIR=/path/to/llama.cpp make mobile-android-llamacpp
-# Enable Vulkan GPU acceleration:
-# LLAMACPP_DIR=/path/to/llama.cpp LLAMACPP_VULKAN=1 make mobile-android-llamacpp
-
-# 3. Build & install the Android APK (or open mobile/android/ in Android Studio)
+make mobile-android-llamacpp
 cd mobile/android
-gradle :app:testDebugUnitTest :app:assembleDebug
+gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
-
-## Security & Directory Layout
-
-- `filesDir/keystore/master_key.enc`: 32-byte ZTD master key wrapped by an `AndroidKeyStore` AES-256-GCM key (StrongBox preferred, TEE fallback).
-- `filesDir/runtime/.ztd/`: Local-First Events Architecture SQLite audit DB, Git file ledger, and sealed runtime secrets.
-- `filesDir/workspace/`: Governed workspace directory; file tools cannot escape this root or access `.ztd/`.
-- `filesDir/models/`: GGUF weights root (strictly outside `.ztd/` per `INV-OP-STOR-04`).
-- Outbound-only mTLS to the remote ztd Gateway; cleartext HTTP is disabled globally except `127.0.0.1` for the key-gated loopback `llama-server`.
