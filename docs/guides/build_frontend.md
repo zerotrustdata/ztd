@@ -3,8 +3,8 @@ doc_id: build_frontend
 title: Build a ztd-Compatible Frontend
 audience: frontend developers, web application builders
 status: current
-version: v1.11.0
-last_updated: 2026-11-22
+version: v1.15.0
+last_updated: 2026-12-17
 owners:
   - docs/guides/build_frontend.md
   - docs/guides/build_observe_frontend.md
@@ -37,6 +37,7 @@ For minimal local Lovable setup with guided one-command configuration, see [Conn
 
 - [Purpose](#purpose)
 - [Quick index](#quick-index)
+- [Zero-Friction Same-Origin UI Apps](#zero-friction-same-origin-ui-apps)
 - [Prerequisites](#prerequisites)
 - [Gateway-Side Configuration](#gateway-side-configuration)
 - [API Reference](#api-reference)
@@ -49,6 +50,37 @@ For minimal local Lovable setup with guided one-command configuration, see [Conn
 The browser SPA communicates with the ztd Gateway over HTTPS at the configured origin. Authentication uses WebAuthn passkeys (no passwords, no API keys). The Gateway issues an HttpOnly, Secure session cookie after successful passkey verification. All authenticated API calls include `credentials: 'include'` to send the session cookie cross-origin. Real-time telemetry arrives via Server-Sent Events (SSE), not WebSockets (the WebSocket endpoint at `/api/v1/pubsub/stream` requires mTLS and is not browser-accessible).
 
 The Gateway ships with an embedded console at `/console/` (React and TypeScript, source in `console/`) that implements passkey registration and authentication, transaction approvals, CLI recovery approval, platform workload enrollment approval, and Operator inventory and binding.
+
+## Zero-Friction Same-Origin UI Apps
+
+For the fastest path from binary download to a live, passkey-authenticated UI (including model-built UIs), the Gateway serves both an **embedded browser SDK** and **same-origin static UI hosting** out of the box—with zero CORS configuration, zero third-party cookie friction, and no bundler required:
+
+1. **Start the Gateway**: `./ztd gw start --posture ratify`
+2. **Generate a model-ready prompt**: `./ztd gw ui prompt my-app` (paste into your AI coding model to have it generate a CSP-compliant app importing `/.well-known/ztd/client.js`).
+3. **Install or write static assets**: `./ztd gw ui install my-app ./my-app-dir` (copies allowlisted static assets into `.ztd/ui-apps/my-app/` via `RuntimeFileService`).
+4. **Open in your browser**: `https://localhost:8443/apps/my-app/`
+
+### Embedded Browser SDK (`/.well-known/ztd/client.js`)
+
+Built directly from the Console's `console/src/lib/` modules (`webauthn.ts`, `sse.ts`, `api.ts`, `liveness.ts`, `paths.ts`), the standalone ES module exports `createZtdClient` and operator liveness helpers:
+
+```js
+import { createZtdClient, operatorStatusAt } from '/.well-known/ztd/client.js';
+
+const ztd = createZtdClient(); // same-origin default; pass { baseUrl } for cross-origin apps
+const boot = await ztd.bootstrapStatus();
+const user = await ztd.me();
+const approvals = await ztd.approvals();
+const verify = await ztd.auditVerify();
+const stream = ztd.stream((ev) => console.log(ev.type, ev.data));
+```
+
+### Static Hosting Rules (`/apps/<name>/`)
+
+- Served read-only (`GET`/`HEAD`) from `.ztd/ui-apps/<name>/` (`GET /apps/` lists installed apps as JSON).
+- Strict CSP (`default-src 'self'; script-src 'self'; connect-src 'self' http://127.0.0.1:* http://localhost:*; object-src 'none'; frame-ancestors 'none'`)—no inline `<script>` tags or inline event handlers.
+- Allowlisted static extensions only (`.html`, `.js`, `.mjs`, `.css`, `.json`, `.svg`, `.png`, `.ico`, `.webp`, `.txt`); dotfiles and symlinks are rejected.
+- Reference zero-dependency app: `demos/zero-trust-paper-company/ztd-app/` (install via `make paper-ztd-app`).
 
 ## Prerequisites
 

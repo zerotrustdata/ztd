@@ -22,11 +22,14 @@ Common commands:
 
 ```bash
 make paper-ui                              # Browse the Office Hub UI locally at http://127.0.0.1:9100/ui/
+make paper-ztd-app                         # Install the ztd-connected Paper Company UI at https://localhost:8443/apps/paper-co/
 make demos-dry-run                         # Validate all 8 episodes and generate VHS tapes without recording
 make demos-record                          # Record all 8 episodes against an isolated ephemeral Gateway
 make demos-record ONLY="priya-finance"     # Record one episode
 make demos-stage                           # Record and stage MP4s, posters, and demos-manifest.json
 ```
+
+Episode 05 (`drew-notary-dispatch`) also automatically drives `demos/zero-trust-paper-company/ztd-app/` in headless Chromium via `scripts/demo-browser-record.mjs` (CDP virtual CTAP2 WebAuthn authenticator) against an ephemeral `--posture ratify` Gateway, recording live passkey enrollment, SSE-pushed L3 Notary approval, live SQLite dispatch updates, and in-browser cryptographic audit chain verification.
 
 ## Recording a live Claude Code demo video
 

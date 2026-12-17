@@ -35,6 +35,9 @@ BUILD_DIR="${BUILD_DIR:-$ROOT_DIR/.ztd/tmp/llamacpp-android-${ANDROID_ABI}}"
 JNILIBS_DIR="${JNILIBS_DIR:-$ROOT_DIR/mobile/android/app/src/main/jniLibs/${ANDROID_ABI}}"
 JOBS="${JOBS:-$(nproc 2>/dev/null || echo 4)}"
 
+if [[ -z "${LLAMACPP_DIR:-}" && -f "$HOME/.local/src/llama.cpp/CMakeLists.txt" ]]; then
+  LLAMACPP_DIR="$HOME/.local/src/llama.cpp"
+fi
 if [[ -z "${LLAMACPP_DIR:-}" || ! -f "$LLAMACPP_DIR/CMakeLists.txt" ]]; then
   echo "error: LLAMACPP_DIR must point to a local llama.cpp checkout containing CMakeLists.txt" >&2
   exit 1
@@ -75,10 +78,16 @@ CMAKE_ARGS=(
   -DLLAMA_BUILD_TESTS=OFF
   -DLLAMA_BUILD_EXAMPLES=OFF
   -DLLAMA_BUILD_TOOLS=ON
+  -DLLAMA_CURL=OFF
+  -DLLAMA_OPENSSL=OFF
   -DGGML_OPENMP=OFF
 )
 
 if [[ "$LLAMACPP_VULKAN" == "1" ]]; then
+  SHADER_TOOLS_DIR="$(find "$ANDROID_NDK_HOME/shader-tools" -maxdepth 2 -type f -name 'glslc' -printf '%h\n' 2>/dev/null | head -n 1 || true)"
+  if [[ -n "$SHADER_TOOLS_DIR" ]]; then
+    export PATH="$SHADER_TOOLS_DIR:$PATH"
+  fi
   CMAKE_ARGS+=(-DGGML_VULKAN=ON)
 else
   CMAKE_ARGS+=(-DGGML_VULKAN=OFF)
