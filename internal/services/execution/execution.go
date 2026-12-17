@@ -29,13 +29,13 @@ import (
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/proctree"
 	"github.com/zerotrustdata/ztd/internal/security"
+	"github.com/zerotrustdata/ztd/internal/services/execution/sandbox"
 	"github.com/zerotrustdata/ztd/internal/services/logging"
 	system "github.com/zerotrustdata/ztd/internal/services/system"
 )
 
-// ExecutionService handles command execution with security controls.
-// The ztdo Operator should be run with sudo/root privileges for full system access.
-// Commands are executed directly without sandboxing or user isolation.
+// ExecutionService handles command execution with security controls,
+// including optional kernel-enforced Landlock + seccomp-BPF sandboxing.
 type ExecutionService struct {
 	config *config.Config
 	logger *slog.Logger
@@ -43,6 +43,7 @@ type ExecutionService struct {
 	// Configuration from bootstrap
 	maxConcurrentTasks int
 	maxMemoryMB        int
+	sandboxProfile     *sandbox.Profile
 
 	// Active executions tracking
 	activeExecutions map[string]*ExecutionContext
@@ -135,6 +136,18 @@ func (sw *streamingWriter) Write(p []byte) (n int, err error) {
 		return 0, err
 	}
 	return n, nil
+}
+
+// SetSandboxProfile binds a kernel sandbox profile to ExecutionService.
+func (es *ExecutionService) SetSandboxProfile(profile *sandbox.Profile) {
+	es.executionsMutex.Lock()
+	defer es.executionsMutex.Unlock()
+	if profile == nil {
+		es.sandboxProfile = nil
+		return
+	}
+	copyProfile := *profile
+	es.sandboxProfile = &copyProfile
 }
 
 // NewExecutionService creates a new execution service
@@ -438,6 +451,20 @@ func (es *ExecutionService) executeCommandInternal(ctx context.Context, execCtx 
 	// CRITICAL: Close stdin to prevent commands from hanging waiting for input
 	// Commands that attempt to read from stdin will get EOF and fail fast
 	cmd.Stdin = nil
+
+	// Apply kernel sandbox confinement when configured on ExecutionService.
+	if es.sandboxProfile != nil {
+		prof := *es.sandboxProfile
+		if strings.TrimSpace(prof.WorkspaceDir) == "" {
+			prof.WorkspaceDir = cmd.Dir
+		}
+		wrapped, cleanup, wrapErr := sandbox.WrapCmd(ctx, cmd, prof)
+		if wrapErr != nil {
+			return fmt.Errorf("execution: sandbox confinement: %w", wrapErr)
+		}
+		defer cleanup()
+		cmd = wrapped
+	}
 
 	// Cancellation kills the whole command tree. It can fire before the tree
 	// is contained, when only the root process can be killed.

@@ -42,6 +42,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/httpclient"
 	"github.com/zerotrustdata/ztd/internal/response"
+	"github.com/zerotrustdata/ztd/internal/services/execution/sandbox"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/gateway"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
@@ -998,6 +999,8 @@ func agentRunCmdWithConfig(
 ) *cobra.Command {
 	var verify bool
 	var posture string
+	var enableSandbox bool
+	var sandboxNet string
 
 	cmd := &cobra.Command{
 		Use:   "run <agent> [-- <args...>]",
@@ -1089,12 +1092,20 @@ ztd mcp stdio`,
 		SilenceErrors: true,
 		SilenceUsage:  true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runMCPAgentRun(args, verify, constants.Posture(posture), fileSvcFactory, enrollerFactory)
+			opts := agentRunOptions{
+				Verify:        verify,
+				Posture:       constants.Posture(posture),
+				Sandbox:       enableSandbox,
+				SandboxNetRaw: sandboxNet,
+			}
+			return runMCPAgentRunWithOptions(args, opts, fileSvcFactory, enrollerFactory)
 		},
 	}
 
 	cmd.Flags().BoolVar(&verify, "verify", true, "Verify tool interception config before launching agent (use --verify=false to skip)")
 	cmd.Flags().StringVar(&posture, "posture", "", "Governance posture for a gateway the launcher starts: doctrine, consensus, ratify, or notary (default: the previous managed gateway's posture, else doctrine). A running gateway keeps its posture; an explicit value that differs fails closed")
+	cmd.Flags().BoolVar(&enableSandbox, "sandbox", false, "Confine the launched external agent process inside ztd's OS/kernel sandbox (Linux Landlock + seccomp-BPF / macOS Seatbelt), blocking writes outside the workspace and hiding .ztd/ secrets")
+	cmd.Flags().StringVar(&sandboxNet, "sandbox-net", string(sandbox.NetworkHost), "Network mode when --sandbox is enabled: none (air-gapped), loopback, or host")
 	return cmd
 }
 
@@ -1250,11 +1261,27 @@ func startGatewayIfNeeded(fileSvcFactory func(string, *slog.Logger) (fs.RuntimeF
 	return posture, nil
 }
 
+type agentRunOptions struct {
+	Verify        bool
+	Posture       constants.Posture
+	Sandbox       bool
+	SandboxNetRaw string
+}
+
 // launchAgentWithGovernance starts the gateway if needed, performs CLI auth,
 // then launches the requested agent with 'ztd mcp stdio --app <agent>' as its sole
 // MCP server. The stdio bridge loads the agent's managed application credentials by
 // name; no credential material or paths are passed through the environment.
 func launchAgentWithGovernance(agentID string, extraArgs []string, verify bool, posture constants.Posture, fileSvcFactory func(string, *slog.Logger) (fs.RuntimeFileService, error), enrollerFactory authcmd.EnrollerFactory) error {
+	return launchAgentWithOptions(agentID, extraArgs, agentRunOptions{
+		Verify:  verify,
+		Posture: posture,
+	}, fileSvcFactory, enrollerFactory)
+}
+
+func launchAgentWithOptions(agentID string, extraArgs []string, opts agentRunOptions, fileSvcFactory func(string, *slog.Logger) (fs.RuntimeFileService, error), enrollerFactory authcmd.EnrollerFactory) error {
+	verify := opts.Verify
+	posture := opts.Posture
 	integration, err := agent.Lookup(agentID)
 	if err != nil {
 		return fmt.Errorf("mcp: launch agent: %w", err)
@@ -1304,14 +1331,14 @@ func launchAgentWithGovernance(agentID string, extraArgs []string, verify bool, 
 		return err
 	}
 
-	_, cleanup, launchArgs, err := prepareAgentLaunch(context.Background(), fileSvc, agentID, agentAppName, verify)
+	configPath, cleanup, launchArgs, err := prepareAgentLaunch(context.Background(), fileSvc, agentID, agentAppName, verify)
 	if err != nil {
 		return err
 	}
 	if cleanup != nil {
 		defer cleanup()
 	}
-	return launchAgentProcess(integration, extraArgs, launchArgs)
+	return launchAgentProcessWithSandbox(integration, extraArgs, launchArgs, configPath, opts)
 }
 
 // prepareAgentLaunch validates the agent binary, writes the agent config, computes launch
@@ -1348,13 +1375,21 @@ func prepareAgentLaunch(ctx context.Context, fileSvc fs.RuntimeFileService, agen
 // launchAgentProcess spawns the agent binary. The agent inherits the caller's
 // environment unchanged; governance identity is carried by the generated MCP config.
 func launchAgentProcess(integration agent.Integration, extraArgs, launchArgs []string) error {
+	return launchAgentProcessWithSandbox(integration, extraArgs, launchArgs, "", agentRunOptions{})
+}
+
+func launchAgentProcessWithSandbox(integration agent.Integration, extraArgs, launchArgs []string, configPath string, opts agentRunOptions) error {
 	agentBin, err := exec.LookPath(integration.BinaryName)
 	if err != nil {
 		return fmt.Errorf("%w: %q not found in PATH — is it installed?", constants.ErrAgentNotInPath, integration.BinaryName)
 	}
 
 	if integration.ToolLockdown == agent.LockdownPartial {
-		fmt.Fprintf(os.Stderr, "[ztd] WARNING: %s cannot disable its native tools; actions it takes without MCP bypass ztd governance\n", integration.ID)
+		if opts.Sandbox {
+			fmt.Fprintf(os.Stderr, "[ztd] Kernel sandbox active (%s): %s native filesystem/syscall side channels are confined to workspace\n", sandbox.ProbeCapabilities().Backend, integration.ID)
+		} else {
+			fmt.Fprintf(os.Stderr, "[ztd] WARNING: %s cannot disable its native tools; actions it takes without MCP bypass ztd governance (pass --sandbox for kernel confinement)\n", integration.ID)
+		}
 	}
 	launchArgs = agent.RewriteGooseLaunch(launchArgs, extraArgs)
 	fmt.Fprintf(os.Stderr, "[ztd] Launching %s with L1-L5 governance via gateway\n", integration.ID)
@@ -1363,12 +1398,40 @@ func launchAgentProcess(integration agent.Integration, extraArgs, launchArgs []s
 	agentCmd.Stdin = os.Stdin
 	agentCmd.Stdout = os.Stdout
 	agentCmd.Stderr = os.Stderr
-	// Don't set process group for interactive agents - it breaks terminal handling
+
+	if opts.Sandbox {
+		netModeRaw := opts.SandboxNetRaw
+		if strings.TrimSpace(netModeRaw) == "" {
+			netModeRaw = string(sandbox.NetworkHost)
+		}
+		netMode, err := sandbox.ParseNetworkMode(netModeRaw)
+		if err != nil {
+			return fmt.Errorf("mcp: agent sandbox: %w", err)
+		}
+		workDir, err := os.Getwd()
+		if err != nil {
+			return fmt.Errorf("mcp: agent sandbox: resolve cwd: %w", err)
+		}
+		prof := sandbox.ExternalAgentProfile(workDir, configPath, "", netMode)
+		wrapped, cleanup, err := sandbox.WrapCmd(context.Background(), agentCmd, prof)
+		if err != nil {
+			return fmt.Errorf("mcp: agent sandbox: %w", err)
+		}
+		defer cleanup()
+		agentCmd = wrapped
+	}
 
 	return agentCmd.Run()
 }
 
 func runMCPAgentRun(args []string, verify bool, posture constants.Posture, fileSvcFactory func(string, *slog.Logger) (fs.RuntimeFileService, error), enrollerFactory authcmd.EnrollerFactory) error {
+	return runMCPAgentRunWithOptions(args, agentRunOptions{
+		Verify:  verify,
+		Posture: posture,
+	}, fileSvcFactory, enrollerFactory)
+}
+
+func runMCPAgentRunWithOptions(args []string, opts agentRunOptions, fileSvcFactory func(string, *slog.Logger) (fs.RuntimeFileService, error), enrollerFactory authcmd.EnrollerFactory) error {
 	if len(args) == 0 {
 		return fmt.Errorf("%w: specify an agent name to launch with ztd governance\n\nUsage:\n  ztd mcp agent run <agent> [-- <args...>]\n\nList supported agents with:\nztd mcp agent list", constants.ErrAgentNotFound)
 	}
@@ -1377,5 +1440,5 @@ func runMCPAgentRun(args []string, verify bool, posture constants.Posture, fileS
 	if err != nil {
 		return fmt.Errorf("mcp: agent run: %w", err)
 	}
-	return launchAgentWithGovernance(string(integration.ID), args[1:], verify, posture, fileSvcFactory, enrollerFactory)
+	return launchAgentWithOptions(string(integration.ID), args[1:], opts, fileSvcFactory, enrollerFactory)
 }

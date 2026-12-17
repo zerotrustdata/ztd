@@ -1793,4 +1793,10 @@ var (
 	ErrTxCapabilityScopeViolation = errors.New("TX_CAPABILITY_SCOPE_VIOLATION: tool call exceeds pre-taint task capability scope")
 	ErrTxSecretHandleUnauthorized = errors.New("TX_SECRET_HANDLE_UNAUTHORIZED: opaque secret handle cannot be resolved for this tool or destination")
 	ErrPolicyBundleInvalid        = errors.New("governance policy: invalid policy bundle or expression")
+
+	// Phase 3 kernel sandbox and workspace snapshot errors.
+	ErrSandboxUnsupported    = errors.New("execution sandbox: kernel sandbox backend unsupported on this platform")
+	ErrSandboxProfileInvalid = errors.New("execution sandbox: invalid sandbox profile")
+	ErrSandboxApplyFailed    = errors.New("execution sandbox: failed to apply kernel confinement")
+	ErrSandboxSnapshotFailed = errors.New("execution sandbox: workspace snapshot or rollback failed")
 )

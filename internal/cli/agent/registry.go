@@ -56,6 +56,9 @@ const (
 type ToolLockdown string
 
 const (
+	// LockdownHermetic means OS/kernel sandboxing confines the agent process
+	// in addition to MCP tool configuration, closing native-tool side channels.
+	LockdownHermetic ToolLockdown = "hermetic"
 	// LockdownStrict means every built-in tool is disabled by the launcher.
 	LockdownStrict ToolLockdown = "strict"
 	// LockdownPartial means ztd is the only configured MCP server but the agent
