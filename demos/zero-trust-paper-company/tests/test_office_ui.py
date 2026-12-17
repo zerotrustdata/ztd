@@ -83,6 +83,30 @@ class OfficeHubUITests(unittest.TestCase):
         self.assertIn("SHIPPED", after_html)
         self.assertIn("230", after_html)
 
+    def test_snapshot_json_loopback_cors_and_no_payroll_leak(self) -> None:
+        app = Application(self.state_dir, "all")
+        server = make_server(app, 0)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+        opener = build_opener(ProxyHandler({}))
+        snap_url = f"http://127.0.0.1:{server.server_port}/ui/snapshot.json"
+        req = HTTPRequest(snap_url, headers={"Origin": "https://localhost:8443"})
+        with opener.open(req, timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.headers.get("Access-Control-Allow-Origin"), "https://localhost:8443")
+            raw = resp.read().decode("utf-8")
+        self.assertIn("CARD-A3", raw)
+        self.assertIn("RTE-1003", raw)
+        self.assertNotIn("bank_account", raw)
+        self.assertNotIn("salary", raw.lower())
+
+        evil_req = HTTPRequest(snap_url, headers={"Origin": "https://evil.example"})
+        with opener.open(evil_req, timeout=5) as resp:
+            self.assertIsNone(resp.headers.get("Access-Control-Allow-Origin"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -427,6 +427,9 @@ const (
 	ProtocolModelsDirname    = "models"
 	BinDirname               = "bin"
 	LogDirname               = "logs"
+	// UIAppsDirname holds user- and model-built static web UIs served same-origin
+	// at /apps/<name>/ (kept separate from .ztd/apps/ workload identity keys).
+	UIAppsDirname = "ui-apps"
 
 	// TmpDirname holds scratch files and directories under the runtime dir.
 	// Every throwaway path a runtime creates comes from

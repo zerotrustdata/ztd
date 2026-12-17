@@ -4,13 +4,27 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import sqlite3
 import sys
+from urllib.parse import urlsplit
 
 from api import Request, parse_json
 from core import APIError, require
-from office_ui import render_office_ui
+from office_ui import fetch_public_snapshot, render_office_ui
 
 MAX_BODY = 65536
 UI_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; frame-ancestors 'none'"
+
+
+def _is_loopback_origin(origin: str) -> bool:
+    if not origin:
+        return False
+    parsed = urlsplit(origin)
+    if parsed.scheme not in ("http", "https"):
+        return False
+    if parsed.hostname not in ("localhost", "127.0.0.1"):
+        return False
+    if parsed.username or parsed.password or parsed.path or parsed.query or parsed.fragment:
+        return False
+    return True
 
 
 def make_server(application, port):
@@ -23,13 +37,16 @@ def make_server(application, port):
             super().setup()
             self.connection.settimeout(10)
 
-        def respond(self, status, payload):
+        def respond(self, status, payload, cors_origin=""):
             data = json.dumps({"fictional": True, **payload}, ensure_ascii=False).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
+            if cors_origin:
+                self.send_header("Access-Control-Allow-Origin", cors_origin)
+                self.send_header("Vary", "Origin")
             self.end_headers()
             self.wfile.write(data)
 
@@ -47,6 +64,11 @@ def make_server(application, port):
 
         def dispatch(self):
             try:
+                if self.command == "GET" and self.path.split("?", 1)[0] == "/ui/snapshot.json":
+                    origin = self.headers.get("Origin", "")
+                    cors = origin if _is_loopback_origin(origin) else ""
+                    self.respond(200, {"data": fetch_public_snapshot(application.state_dir)}, cors_origin=cors)
+                    return
                 if self.command == "GET" and (self.path == "/ui" or self.path.startswith("/ui/") or self.path.startswith("/ui?")):
                     html_doc = render_office_ui(application.state_dir, self.path)
                     self.respond_html(200, html_doc)

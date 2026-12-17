@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Zero Trust Paper Company — ztd Governed Console</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo-mark" aria-hidden="true">ZTP</div>
+      <div>
+        <h1>Zero Trust Paper Company</h1>
+        <p class="subtitle">Model-Built Operations UI · Connected via <code>/.well-known/ztd/client.js</code></p>
+      </div>
+    </div>
+
+    <div class="status-bar">
+      <span id="posture-pill" class="pill pill-cyan">POSTURE: …</span>
+      <span id="sse-pill" class="pill pill-muted">SSE: IDLE</span>
+      <span id="ops-pill" class="pill pill-muted">OPERATORS: 0</span>
+      <span id="user-pill" class="pill pill-paper hidden"></span>
+      <button id="auth-action-btn" class="btn btn-primary" type="button">Connecting…</button>
+      <button id="logout-btn" class="btn btn-ghost hidden" type="button">Sign Out</button>
+    </div>
+  </header>
+
+  <section id="banner" class="banner hidden" role="status" aria-live="polite"></section>
+
+  <main class="layout">
+    <section class="workspace">
+      <div class="section-head">
+        <div>
+          <h2 id="view-title">Dispatch &amp; Delivery Routes</h2>
+          <p id="view-subtitle" class="muted">Live read-only operational state — mutations require ztd governance approval</p>
+        </div>
+        <button id="refresh-paper-btn" class="btn btn-ghost" type="button">Refresh Data</button>
+      </div>
+
+      <nav class="tabs" aria-label="Company departments">
+        <button class="tab active" data-view="dispatch" type="button">Dispatch</button>
+        <button class="tab" data-view="warehouse" type="button">Warehouse</button>
+        <button class="tab" data-view="finance" type="button">Finance</button>
+        <button class="tab" data-view="support" type="button">Support</button>
+        <button class="tab" data-view="procurement" type="button">Procurement</button>
+        <button class="tab" data-view="activity" type="button">Activity Log</button>
+      </nav>
+
+      <div id="kpi-row" class="kpi-row"></div>
+
+      <div class="card table-card">
+        <div class="card-head">
+          <h3 id="table-title">Routes &amp; Orders</h3>
+          <span id="paper-status" class="pill pill-muted">PAPER API: …</span>
+        </div>
+        <div id="table-host" class="table-host"></div>
+      </div>
+
+      <div id="secondary-card" class="card table-card hidden">
+        <div class="card-head">
+          <h3 id="secondary-title">Warehouse Stock Impact</h3>
+          <span class="pill pill-paper">LIVE SQLITE</span>
+        </div>
+        <div id="secondary-host" class="table-host"></div>
+      </div>
+    </section>
+
+    <aside class="rail">
+      <div class="card rail-card" id="approvals-card">
+        <div class="card-head">
+          <h3>L3 Notary Passkey Approvals</h3>
+          <span id="approval-count" class="pill pill-amber">0 PENDING</span>
+        </div>
+        <p class="card-desc">
+          High-impact agent mutations suspend at L4 Warden until a human signs the exact transaction hash with WebAuthn.
+        </p>
+        <div id="approvals-list" class="approvals-list">
+          <div class="empty-state">Sign in with your passkey to view and ratify pending approvals.</div>
+        </div>
+      </div>
+
+      <div class="card rail-card" id="audit-card">
+        <div class="card-head">
+          <h3>Cryptographic Audit Chain</h3>
+          <button id="verify-audit-btn" class="btn btn-acid btn-sm" type="button">Verify Chain</button>
+        </div>
+        <div id="audit-result" class="audit-result">
+          <span class="muted">Click Verify Chain to validate local SQLite hash linkage and encrypted event digests.</span>
+        </div>
+      </div>
+
+      <div class="card rail-card" id="stream-card">
+        <div class="card-head">
+          <h3>Live Governance Stream (SSE)</h3>
+          <span id="event-count" class="pill pill-muted">0 EVENTS</span>
+        </div>
+        <ul id="stream-list" class="stream-list">
+          <li class="stream-empty">Waiting for live Gateway events…</li>
+        </ul>
+      </div>
+    </aside>
+  </main>
+
+  <dialog id="auth-dialog" class="dialog">
+    <form id="auth-form" method="dialog">
+      <h3 id="auth-dialog-title">Register Passkey</h3>
+      <p id="auth-dialog-desc" class="muted">Create your first passkey directly with this ztd Gateway.</p>
+      <label class="field">
+        <span id="auth-field-label">Display Name</span>
+        <input id="auth-input" type="text" value="Morgan Reed" autocomplete="username" required>
+      </label>
+      <div class="dialog-actions">
+        <button id="auth-cancel-btn" class="btn btn-ghost" type="button">Cancel</button>
+        <button id="auth-submit-btn" class="btn btn-primary" type="submit">Continue with Passkey</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

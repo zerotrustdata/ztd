@@ -303,6 +303,7 @@ help:
 		'  protocol-lint             Typecheck the Node protocol bindings' \
 		'  demos-test                Test the fictional business simulation' \
 		'  paper-ui                  Start Zero Trust Paper Company + Office Hub UI at http://127.0.0.1:9100/ui/' \
+		'  paper-ztd-app             Install ztd-connected Paper Company UI at https://localhost:8443/apps/paper-co/' \
 		'  demos-record              Record the 8 guided Zero Trust Paper Company videos: make demos-record [ONLY="id ..."]' \
 		'  demos-stage               Record and stage website/R2 demo bundle: make demos-stage [STAGE_DIR=build/demos/staged]' \
 		'  demos-dry-run             Validate guided demo catalog and generate VHS tapes without recording' \
@@ -1015,7 +1016,7 @@ vhs-scenarios:
 
 # Guided release-cycle demo video pipeline (Zero Trust Paper Company Office Hub UI + VHS).
 # Self-contained by default (GATEWAY=isolated); pass GATEWAY=live to use an existing Gateway.
-.PHONY: demos-record demos-stage demos-dry-run paper-ui
+.PHONY: demos-record demos-stage demos-dry-run paper-ui paper-ztd-app
 demos-record:
 	@python3 scripts/demo-pipeline.py --gateway "$(or $(GATEWAY),isolated)" $(if $(ONLY),--only "$(ONLY)",) $(if $(SKIP_UI),--skip-ui,)
 
@@ -1029,6 +1030,9 @@ paper-ui:
 	@test -f demos/zero-trust-paper-company/.demo-state/company.sqlite3 || python3 demos/zero-trust-paper-company/paper.py init
 	@echo "Opening Zero Trust Paper Company Office Hub at http://127.0.0.1:9100/ui/"
 	@python3 demos/zero-trust-paper-company/paper.py serve
+
+paper-ztd-app:
+	@./ztd gw ui install paper-co demos/zero-trust-paper-company/ztd-app
 
 .PHONY: explorer-lint
 explorer-lint:

@@ -51,6 +51,34 @@ func Handler() (http.Handler, error) {
 	}), nil
 }
 
+// ClientJSHandler serves the standalone ztd browser SDK ES module at
+// /.well-known/ztd/client.js. It is compiled from console/src/sdk/client.ts
+// alongside the Console SPA so user- and model-built UIs can import audited
+// WebAuthn, L3 approval, SSE, and audit helpers directly from the Gateway.
+func ClientJSHandler() (http.Handler, error) {
+	data, err := fs.ReadFile(staticFS, "static/ztd-client.js")
+	if err != nil {
+		return nil, fmt.Errorf("console: read embedded ztd-client.js: %w", err)
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.Header().Set("Allow", "GET, HEAD")
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		h := w.Header()
+		h.Set("Content-Type", "text/javascript; charset=utf-8")
+		h.Set(constants.HeaderXContentTypeOptions, constants.HeaderValueNoSniff)
+		h.Set(constants.HeaderCacheControl, constants.HeaderValueNoCache)
+		h.Set("Referrer-Policy", "no-referrer")
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		_, _ = w.Write(data)
+	}), nil
+}
+
 func setSecurityHeaders(w http.ResponseWriter, path string) {
 	h := w.Header()
 	h.Set(constants.HeaderContentSecurityPolicy, contentSecurityPolicy)

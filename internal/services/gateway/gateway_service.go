@@ -864,9 +864,10 @@ func (ls *GatewayModeService) initHTTPHandler() error {
 	}
 
 	handler, err := newHTTPHandler(HTTPHandlerDependencies{
-		Cfg:    cfg,
-		Logger: logger,
-		Auth:   auth,
+		Cfg:     cfg,
+		Logger:  logger,
+		Auth:    auth,
+		FileSvc: ls.fileSvc,
 		PKIControllerDeps: PKIControllerDeps{
 			Cfg:          cfg,
 			Logger:       logger,

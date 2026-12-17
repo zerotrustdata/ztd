@@ -105,3 +105,19 @@ func TestEmbeddedBuild_IndexReferencesEmbeddedAssets(t *testing.T) {
 		assert.Equal(t, "public, max-age=31536000, immutable", rr.Header().Get("Cache-Control"), match[1])
 	}
 }
+
+func TestClientJSHandler_ServesEmbeddedSDK(t *testing.T) {
+	handler, err := ClientJSHandler()
+	require.NoError(t, err)
+
+	rr := httptest.NewRecorder()
+	handler.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/.well-known/ztd/client.js", nil))
+	assert.Equal(t, http.StatusOK, rr.Code)
+	assert.Contains(t, rr.Header().Get("Content-Type"), "text/javascript")
+	assert.Equal(t, "nosniff", rr.Header().Get("X-Content-Type-Options"))
+	assert.Contains(t, rr.Body.String(), "createZtdClient")
+
+	post := httptest.NewRecorder()
+	handler.ServeHTTP(post, httptest.NewRequest(http.MethodPost, "/.well-known/ztd/client.js", nil))
+	assert.Equal(t, http.StatusMethodNotAllowed, post.Code)
+}

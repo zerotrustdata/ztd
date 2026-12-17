@@ -175,9 +175,11 @@ var APIPaths = struct {
 	WellKnownPKICABundle    string `json:"well_known_pki_ca_bundle"`
 	WellKnownPKIFingerprint string `json:"well_known_pki_fingerprint"`
 	WellKnownBinPrefix      string `json:"well_known_bin_prefix"`
+	WellKnownClientJS       string `json:"well_known_client_js"`
 	WellKnownPKIPrefix      string `json:"well_known_pki_prefix"`
-	// Console SPA
+	// Console SPA and same-origin user/model-built UI apps
 	ConsolePrefix string `json:"console_prefix"`
+	AppsPrefix    string `json:"apps_prefix"`
 	// Observe API routes (passkey-scoped, read-only observability surface)
 	ObservePrefix        string `json:"observe_prefix"`
 	ObserveBootstrap     string `json:"observe_bootstrap"`
@@ -362,9 +364,11 @@ var APIPaths = struct {
 	WellKnownPKICABundle:    "/.well-known/ztd/pki/ca-bundle",
 	WellKnownPKIFingerprint: "/.well-known/ztd/pki/fingerprint",
 	WellKnownBinPrefix:      "/.well-known/ztd/bin/",
+	WellKnownClientJS:       "/.well-known/ztd/client.js",
 	WellKnownPKIPrefix:      "/.well-known/ztd/pki/",
-	// Console SPA
+	// Console SPA and same-origin user/model-built UI apps
 	ConsolePrefix: "/console/",
+	AppsPrefix:    "/apps/",
 	// Observe API routes (passkey-scoped, read-only observability surface)
 	ObservePrefix:        "/api/v1/observe/",
 	ObserveBootstrap:     "/api/v1/observe/bootstrap",

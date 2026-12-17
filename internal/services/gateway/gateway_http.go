@@ -18,6 +18,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/response"
+	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/mcp"
 )
 
@@ -27,9 +28,10 @@ import (
 // Responder) is kept as top-level fields because they are cross-cutting,
 // not domain-specific.
 type HTTPHandlerDependencies struct {
-	Cfg    *config.Config
-	Logger *slog.Logger
-	Auth   *AuthService
+	Cfg     *config.Config
+	Logger  *slog.Logger
+	Auth    *AuthService
+	FileSvc fs.RuntimeFileService
 
 	PKIControllerDeps                     PKIControllerDeps
 	AuditControllerDeps                   AuditControllerDeps
@@ -70,6 +72,7 @@ type HTTPHandler struct {
 	cfg                          *config.Config
 	logger                       *slog.Logger
 	authMiddleware               *AuthService
+	fileSvc                      fs.RuntimeFileService
 	responder                    *response.Writer
 	mcpController                *MCPController
 	pubsubController             *PubSubController
@@ -274,6 +277,7 @@ func newHTTPHandler(deps HTTPHandlerDependencies) (*HTTPHandler, error) {
 	h := &HTTPHandler{
 		cfg:                               deps.Cfg,
 		logger:                            deps.Logger,
+		fileSvc:                           deps.FileSvc,
 		authMiddleware:                    deps.Auth,
 		responder:                         responder,
 		pkiController:                     newPKIController(deps.PKIControllerDeps),

@@ -399,6 +399,11 @@ def parse_ui_params(target: str) -> UIParams:
     )
 
 
+def fetch_public_snapshot(state_dir: Path) -> dict[str, Any]:
+    """Return the safe, non-payroll operational snapshot for browser UIs."""
+    return _fetch_snapshot(state_dir)
+
+
 def _fetch_snapshot(state_dir: Path) -> dict[str, Any]:
     with connect(state_dir) as db:
         products = [dict(r) for r in db.execute("SELECT sku, name, unit, price_cents, on_hand, reserved, reorder_point, location FROM products ORDER BY sku").fetchall()]

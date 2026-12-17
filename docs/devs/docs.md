@@ -217,6 +217,7 @@ This catalog provides the authoritative inventory of all first-party documentati
 - [Build Gateway](../guides/build_gateway.md): Compiling and packaging the Gateway binary from source.
 - [Build Operator](../guides/build_operator.md): Building the unified `ztd` binary and running its outbound Operator mode.
 - [Connect Operator to Gateway](../guides/connect_operator_to_gateway.md): Operator enrollment and mTLS connection to the Gateway.
+- [Mobile Operator Guide](../guides/mobile_operator.md): Building, enrolling, and qualifying the embeddable Go Operator (`mobile/ztdmobile`) and native Android Kotlin app (`mobile/android`) with `WORKSPACE_ONLY` data tools and local `llama.cpp` inference.
 - [Connect Applications to Gateway](../guides/connect_apps_to_gateway.md): Connecting client applications and SDKs to the Gateway.
 - [Connect Frontend to Gateway](../guides/connect_frontend_to_gateway.md): Connecting custom frontend applications to Gateway APIs.
 - [Build Frontend](../guides/build_frontend.md): Building and deploying frontend user interfaces.
@@ -297,6 +298,7 @@ This catalog provides the authoritative inventory of all first-party documentati
 - [Fictional Organizations](../../demos/README.md): Maintained business sandbox index and conventions for adding organizations.
 - [Zero Trust Paper Company](../../demos/zero-trust-paper-company/README.md): Python/SQLite business services, demo identities, retrieval, lifecycle and ztd invocation boundary.
 - [Paper Company Scenarios](../../demos/zero-trust-paper-company/SCENARIOS.md): Repeatable cross-system operational exercises and expected outcomes.
+- [Android Mobile Operator README](../../mobile/android/README.md): Quick-start build instructions and directory layout for the native Android Kotlin + Jetpack Compose Operator app.
 
 #### Release notes and evidence projections (`docs/release_notes/`)
 

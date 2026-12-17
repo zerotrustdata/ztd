@@ -241,7 +241,7 @@
 .header-powered-by {
   display: flex;
   flex: none;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
   margin-left: auto;
   padding: 0 12px;
