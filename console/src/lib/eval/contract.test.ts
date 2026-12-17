@@ -291,6 +291,14 @@ const everyAction: Record<string, EvalAction> = {
   importBundle: actions.importBundle({ bundle: 'b', key: 'k', overwrite: true, verifyOnly: true }),
   importBundleFromKeyFile: actions.importBundle({ bundle: 'b', keyFile: 'k' }),
   compactStorage: actions.compactStorage({ dryRun: true }),
+  runPareto: actions.runPareto({
+    runId: 'p1',
+    suites: 'all',
+    profiles: 'baseline-ungoverned',
+    driver: 'adversarial',
+    governedMcpUrl: 'https://127.0.0.1:8443/mcp',
+    maxTasks: 3,
+  }),
 };
 
 const everyQuery: Record<string, EvalQuery<unknown>> = {
@@ -326,6 +334,10 @@ const everyQuery: Record<string, EvalQuery<unknown>> = {
   backupStatus: queries.backupStatusQuery,
   conformanceReport: queries.conformanceReportQuery(['a', 'b']),
   conformanceVerification: queries.conformanceVerificationQuery('r'),
+  paretoSuites: queries.paretoSuitesQuery,
+  paretoRuns: queries.paretoRunsQuery,
+  paretoRun: queries.paretoRunQuery('p1'),
+  paretoVerification: queries.paretoVerificationQuery('p1'),
 };
 
 // Reads of commands that only print a document.
@@ -392,8 +404,9 @@ describe('evaluation requests against the Gateway command catalog', () => {
 
   it('reaches every evaluation capability', () => {
     const reached = new Set([...Object.values(everyAction), ...Object.values(everyQuery)].map((x) => commandKey(x.request)));
-    // The queue is listed in running order, which is all `rollout next` answers.
-    expect(Object.keys(catalog).filter((key) => !reached.has(key))).toEqual(['rollout next']);
+    // `pareto serve` is an interactive stdio/HTTP MCP server process;
+    // `rollout next` is redundant with the ordered queue listing.
+    expect(Object.keys(catalog).filter((key) => !reached.has(key))).toEqual(['pareto serve', 'rollout next']);
   });
 
   it('describes every kind of long-running work', () => {

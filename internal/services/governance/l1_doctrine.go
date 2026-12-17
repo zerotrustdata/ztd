@@ -44,6 +44,7 @@ type L1Doctrine struct {
 	inputThreatDetectors  []ThreatDetector
 	doctrineBundleHash    string
 	doctrineBundleVersion string
+	policyGuard           *DataFlowPolicyGuard
 }
 
 const builtInDoctrineVersion = "ztd-l1-doctrine-v1"
@@ -62,6 +63,51 @@ func (v *L1Doctrine) DoctrineBundleHash() string {
 
 func (v *L1Doctrine) DoctrineBundleVersion() string {
 	return v.doctrineBundleVersion
+}
+
+// AttachPolicyGuard binds a Phase 2 DataFlowPolicyGuard (taint tracker,
+// capability scope registry, CEL policy engine, and secret-handle vault) to
+// this L1Doctrine instance and pins the policy bundle digest into the L1
+// doctrine identity.
+func (v *L1Doctrine) AttachPolicyGuard(guard *DataFlowPolicyGuard) {
+	v.policyGuard = guard
+	if guard == nil {
+		return
+	}
+	payload := appendDoctrineIdentityValue(nil, v.doctrineBundleHash)
+	payload = appendDoctrineIdentityValue(payload, guard.PolicyBundleDigest())
+	sum := sha256.Sum256(payload)
+	v.doctrineBundleHash = hex.EncodeToString(sum[:])
+	v.doctrineBundleVersion = v.doctrineBundleVersion + "+" + guard.Policy().BundleVersion()
+}
+
+// PolicyGuard returns the attached DataFlowPolicyGuard, or nil when inactive.
+func (v *L1Doctrine) PolicyGuard() *DataFlowPolicyGuard {
+	return v.policyGuard
+}
+
+// RecordSignedReceipt feeds a completed signed L5 EventReceipt into the
+// attached DataFlowPolicyGuard's taint tracker.
+func (v *L1Doctrine) RecordSignedReceipt(investigationID, toolName, argsJSON string, receipt *operatorv1.EventReceipt) {
+	if v == nil || v.policyGuard == nil {
+		return
+	}
+	v.policyGuard.RecordSignedReceipt(investigationID, toolName, argsJSON, receipt)
+}
+
+// ValidateEnvelope evaluates both static L1 Doctrine payload rules and, when a
+// DataFlowPolicyGuard is attached, data-flow taint, capability scope, secret
+// handles, and CEL policy rules. Every rejection wraps ErrTxL1ValidationFailed.
+func (v *L1Doctrine) ValidateEnvelope(envelope *commonv1.GovernanceEnvelope, decodedPayload proto.Message) error {
+	if violations := v.ValidatePayload(decodedPayload); len(violations) > 0 {
+		return fmt.Errorf("%w: %s", constants.ErrTxL1ValidationFailed, strings.Join(violations, ", "))
+	}
+	if v.policyGuard != nil {
+		if err := v.policyGuard.EvaluateEnvelope(envelope, decodedPayload); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func appendDoctrineIdentityValue(payload []byte, value string) []byte {

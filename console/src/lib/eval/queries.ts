@@ -323,3 +323,31 @@ export const conformanceVerificationQuery = (runId: string) =>
     command('conformance verify', { flags: { run: runId }, timeoutSeconds: SCAN_TIMEOUT_SECONDS }),
     (res) => res.data ?? res.stdout ?? '',
   );
+
+// ---------- pareto ----------
+
+export const paretoSuitesQuery = query<unknown[]>(
+  [],
+  command('pareto suites'),
+  (res) => (Array.isArray(res.data) ? res.data : []),
+);
+
+export const paretoRunsQuery = query<string[]>(
+  [],
+  command('pareto list'),
+  (res) => (Array.isArray(res.data) ? (res.data as string[]) : []),
+);
+
+export const paretoRunQuery = (runId: string) =>
+  query<unknown>(
+    [],
+    command('pareto show', { args: [runId], timeoutSeconds: SCAN_TIMEOUT_SECONDS }),
+    (res) => res.data ?? res.stdout ?? '',
+  );
+
+export const paretoVerificationQuery = (runId: string) =>
+  query<unknown>(
+    [],
+    command('pareto verify', { args: [runId], timeoutSeconds: SCAN_TIMEOUT_SECONDS }),
+    (res) => res.data ?? res.stdout ?? '',
+  );

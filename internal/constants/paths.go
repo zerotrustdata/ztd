@@ -773,6 +773,9 @@ const (
 	EvaluationRunsDirname                         = "runs"
 	EvaluationRolloutsDirname                     = "rollouts"
 	EvaluationTrainingJobsDirname                 = "training-jobs"
+	EvaluationParetoDirname                       = "pareto"
+	EvaluationParetoBundleFilename                = "bundle.json"
+	EvaluationParetoDigestFilename                = "bundle.sha256"
 	EvaluationArchiveDirname                      = "archive"
 	EvaluationArchiveManifestSuffix               = ".archive.json"
 	EvaluationRunLeaseFilename                    = "lease.json"
@@ -786,6 +789,7 @@ const (
 	EvaluationRunsPath                            = EvaluationDataPath + "/" + EvaluationRunsDirname
 	EvaluationRolloutsPath                        = EvaluationDataPath + "/" + EvaluationRolloutsDirname
 	EvaluationTrainingJobsPath                    = EvaluationDataPath + "/" + EvaluationTrainingJobsDirname
+	EvaluationParetoPath                          = EvaluationDataPath + "/" + EvaluationParetoDirname
 	EvaluationArchivePath                         = EvaluationDataPath + "/" + EvaluationArchiveDirname
 	EvaluationArchiveCampaignsPath                = EvaluationArchivePath + "/" + EvaluationCampaignsDirname
 	EvaluationArchiveRunsPath                     = EvaluationArchivePath + "/" + EvaluationRunsDirname

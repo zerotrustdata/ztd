@@ -1249,6 +1249,12 @@ func (ls *GatewayModeService) GetMCPGateway() *mcp.GatewayService {
 	return ls.mcpGateway
 }
 
+// GetDoctrine returns the Gateway's shared L1Doctrine instance (used by both
+// L4Warden and MCP receipt taint tracking).
+func (ls *GatewayModeService) GetDoctrine() *governance.L1Doctrine {
+	return ls.doctrine
+}
+
 // GetGatewayWebSocketHandler returns the pub/sub websocket handler.
 func (ls *GatewayModeService) GetGatewayWebSocketHandler() *GatewayWebSocketHandler {
 	return ls.pubsub

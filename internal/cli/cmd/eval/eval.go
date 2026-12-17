@@ -224,6 +224,7 @@ func evalCmdWithConfig(deps nativeEvalDeps) *cobra.Command {
 		shared.DeclareNoCLIRenewal(formationsEvalCmd(deps)),
 		gatesEvalCmd(deps),
 		conformanceEvalCmd(deps),
+		paretoEvalCmd(deps),
 		jsonLeaf(backupEvalCmd(deps)),
 		jsonLeaf(restoreEvalCmd(deps)),
 		jsonLeaf(exportEvalCmd(deps)),

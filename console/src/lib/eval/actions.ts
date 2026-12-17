@@ -821,3 +821,27 @@ export const importBundle = (b: ImportBundleInput) =>
 /** Deduplicates and recompresses stored evidence in place. */
 export const compactStorage = (o: { dryRun?: boolean } = {}) =>
   activity(o.dryRun ? 'Estimating savings' : 'Compacting storage', 'compact', { flags: { 'dry-run': on(o.dryRun) } });
+
+// ---------- pareto ----------
+
+export interface RunParetoInput {
+  runId?: string;
+  suites?: string;
+  profiles?: string;
+  driver?: string;
+  governedMcpUrl?: string;
+  maxTasks?: number;
+}
+
+export const runPareto = (o: RunParetoInput = {}) =>
+  change('Pareto benchmark completed', [], 'pareto run', {
+    args: o.runId ? [o.runId] : undefined,
+    flags: {
+      suites: o.suites,
+      profiles: o.profiles,
+      driver: o.driver,
+      'governed-mcp-url': o.governedMcpUrl,
+      'max-tasks': o.maxTasks,
+    },
+    timeoutSeconds: EVIDENCE_TIMEOUT_SECONDS,
+  });

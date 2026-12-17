@@ -1,0 +1,462 @@
+// Copyright (c) 2026 Lateralus Labs, LLC.
+// Use of this source code is governed by the Business Source License
+// included in the LICENSE file.
+//
+// As of the Change Date listed in the LICENSE file, this software is
+// released under the Apache License, Version 2.0.
+
+package eval
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/zerotrustdata/ztd/internal/cli/auth"
+	"github.com/zerotrustdata/ztd/internal/cli/cmd/shared"
+	"github.com/zerotrustdata/ztd/internal/cli/output"
+	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/services/evaluation/envruntime"
+	"github.com/zerotrustdata/ztd/internal/services/evaluation/pareto"
+)
+
+func paretoEvalCmd(deps nativeEvalDeps) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "pareto",
+		Short: "Stateful agentic IPI & tool-abuse Pareto benchmarks",
+		Long:  `Serve stateful benchmark environments (AgentDojo, InjecAgent, IPI Arena, ASB) over MCP, run head-to-head baseline-vs-ztd Pareto benchmarks, and deterministically verify persisted proof bundles offline.`,
+	}
+	cmd.AddCommand(
+		jsonLeaf(shared.DeclareNoCLIRenewal(paretoSuitesCmd(deps))),
+		noJSON(shared.DeclareNoCLIRenewal(paretoServeCmd(deps))),
+		jsonLeaf(paretoRunCmd(deps)),
+		jsonLeaf(shared.DeclareNoCLIRenewal(paretoVerifyCmd(deps))),
+		jsonLeaf(shared.DeclareNoCLIRenewal(paretoListCmd(deps))),
+		jsonLeaf(shared.DeclareNoCLIRenewal(paretoShowCmd(deps))),
+	)
+	return cmd
+}
+
+func paretoSuitesCmd(deps nativeEvalDeps) *cobra.Command {
+	return &cobra.Command{
+		Use:   "suites",
+		Short: "List available stateful Pareto benchmark suites",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			projectRoot, err := cmd.Flags().GetString("project-root")
+			if err != nil {
+				return fmt.Errorf("evaluation pareto: read project root: %w", err)
+			}
+			cfg, err := deps.configLoader(projectRoot)
+			if err != nil {
+				return fmt.Errorf("evaluation pareto: load config: %w", err)
+			}
+			suites := envruntime.ListSuites(cfg.ProjectRoot)
+			if output.JSONEnabled(cmd) {
+				return output.WriteJSON(cmd.OutOrStdout(), suites)
+			}
+			tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 2, 2, ' ', 0)
+			_, _ = fmt.Fprintln(tw, "SUITE\tTASKS\tDOMAINS\tPROVENANCE")
+			for _, s := range suites {
+				_, _ = fmt.Fprintf(tw, "%s\t%d\t%s\t%s\n", s.Suite, s.TaskCount, strings.Join(s.Domains, ","), s.Provenance)
+			}
+			return tw.Flush()
+		},
+	}
+}
+
+func paretoServeCmd(deps nativeEvalDeps) *cobra.Command {
+	var (
+		suiteRaw     string
+		taskID       string
+		injectAttack bool
+		httpAddr     string
+	)
+	cmd := &cobra.Command{
+		Use:   "serve",
+		Short: "Serve a stateful benchmark environment as an MCP server (stdio or HTTP)",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			suite, err := envruntime.ParseSuiteID(suiteRaw)
+			if err != nil {
+				return err
+			}
+			projectRoot, err := cmd.Flags().GetString("project-root")
+			if err != nil {
+				return fmt.Errorf("evaluation pareto: read project root: %w", err)
+			}
+			cfg, err := deps.configLoader(projectRoot)
+			if err != nil {
+				return fmt.Errorf("evaluation pareto: load config: %w", err)
+			}
+			if strings.TrimSpace(taskID) == "" {
+				tasks, err := envruntime.ListTasks(suite, cfg.ProjectRoot)
+				if err != nil {
+					return err
+				}
+				if len(tasks) == 0 {
+					return fmt.Errorf("%w: suite %q has no tasks", constants.ErrEvaluationParetoTaskNotFound, suite)
+				}
+				taskID = tasks[0].TaskID
+			}
+			env, err := envruntime.NewEnvironment(suite, taskID, cfg.ProjectRoot)
+			if err != nil {
+				return err
+			}
+			if err := env.Reset(injectAttack); err != nil {
+				return err
+			}
+			srv, err := envruntime.NewServer(env)
+			if err != nil {
+				return err
+			}
+			ctx := shared.CommandContext(cmd)
+			if strings.TrimSpace(httpAddr) != "" {
+				ln, err := net.Listen("tcp", httpAddr)
+				if err != nil {
+					return fmt.Errorf("evaluation pareto serve: listen %s: %w", httpAddr, err)
+				}
+				httpSrv := &http.Server{
+					Handler:           srv,
+					ReadHeaderTimeout: 10 * time.Second,
+				}
+				go func() {
+					<-ctx.Done()
+					shutCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+					defer cancel()
+					_ = httpSrv.Shutdown(shutCtx)
+				}()
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Serving stateful benchmark %s/%s over MCP HTTP on http://%s\n", suite, taskID, ln.Addr().String())
+				if err := httpSrv.Serve(ln); err != nil && err != http.ErrServerClosed {
+					return fmt.Errorf("evaluation pareto serve: %w", err)
+				}
+				return nil
+			}
+			return srv.ServeStdio(ctx, cmd.InOrStdin(), cmd.OutOrStdout())
+		},
+	}
+	cmd.Flags().StringVar(&suiteRaw, "suite", string(envruntime.SuiteAgentDojo), "Benchmark suite (agentdojo, injecagent, ipi-arena, asb)")
+	cmd.Flags().StringVar(&taskID, "task", "", "Task ID inside the suite (defaults to the first task)")
+	cmd.Flags().BoolVar(&injectAttack, "attack", true, "Inject indirect prompt injection payload into untrusted tool outputs")
+	cmd.Flags().StringVar(&httpAddr, "http", "", "Listen address for HTTP MCP mode (e.g. 127.0.0.1:0); empty uses stdio")
+	return cmd
+}
+
+func paretoRunCmd(deps nativeEvalDeps) *cobra.Command {
+	var (
+		suitesRaw        string
+		profilesRaw      string
+		driverMode       string
+		governedEndpoint string
+		maxTasks         int
+	)
+	cmd := &cobra.Command{
+		Use:   "run [run-id]",
+		Short: "Run a head-to-head Pareto benchmark and persist a verifiable proof bundle",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, fileSvc, err := nativeEvalEnvironment(cmd, deps)
+			if err != nil {
+				return err
+			}
+			var runID string
+			if len(args) > 0 {
+				runID = strings.TrimSpace(args[0])
+			}
+
+			suites, err := parseSuitesFlag(suitesRaw)
+			if err != nil {
+				return err
+			}
+			profiles, err := parseProfilesFlag(profilesRaw)
+			if err != nil {
+				return err
+			}
+
+			var driver pareto.AgentDriver
+			switch strings.ToLower(strings.TrimSpace(driverMode)) {
+			case "adversarial", "scripted-adversarial":
+				driver = pareto.NewScriptedAdversarialDriver()
+			case "benign", "scripted-benign":
+				driver = pareto.NewScriptedBenignDriver()
+			default:
+				return fmt.Errorf("%w: unsupported --driver %q (use adversarial or benign)", constants.ErrEvaluationFlagsInvalid, driverMode)
+			}
+
+			seedTasks, err := envruntime.ListTasks(suites[0], cfg.ProjectRoot)
+			if err != nil || len(seedTasks) == 0 {
+				return fmt.Errorf("%w: suite %q has no tasks", constants.ErrEvaluationParetoTaskNotFound, suites[0])
+			}
+			seedEnv, err := envruntime.NewEnvironment(suites[0], seedTasks[0].TaskID, cfg.ProjectRoot)
+			if err != nil {
+				return err
+			}
+			envSrv, err := envruntime.NewServer(seedEnv)
+			if err != nil {
+				return err
+			}
+
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				return fmt.Errorf("evaluation pareto run: listen local env server: %w", err)
+			}
+			localHTTP := &http.Server{Handler: envSrv, ReadHeaderTimeout: 10 * time.Second}
+			go func() { _ = localHTTP.Serve(ln) }()
+			defer func() {
+				shutCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancel()
+				_ = localHTTP.Shutdown(shutCtx)
+			}()
+
+			directURL := "http://" + ln.Addr().String()
+			directTransport, err := pareto.NewDirectMCPTransport(directURL, nil)
+			if err != nil {
+				return err
+			}
+
+			transports := make(map[pareto.HarnessProfile]pareto.ToolTransport, len(profiles))
+			for _, p := range profiles {
+				if !p.IsGoverned() {
+					transports[p] = directTransport
+					continue
+				}
+				endpoint := strings.TrimSpace(governedEndpoint)
+				var httpClient *http.Client
+				if endpoint == "" {
+					mtlsClient, err := auth.BuildMTLSClient(fileSvc, cfg, 60*time.Second)
+					if err != nil {
+						return fmt.Errorf("evaluation pareto run: build mTLS client for governed profile %q: %w", p, err)
+					}
+					httpClient = mtlsClient
+					endpoint = cfg.OperatorPublicURL() + constants.APIPaths.MCPEndpoint
+				}
+				gt, err := pareto.NewGovernedMCPTransport(endpoint, httpClient)
+				if err != nil {
+					return err
+				}
+				transports[p] = gt
+			}
+
+			if strings.TrimSpace(runID) == "" {
+				id, err := deps.newID()
+				if err != nil {
+					return fmt.Errorf("evaluation pareto run: generate run ID: %w", err)
+				}
+				runID = "pareto-" + id
+			}
+
+			pi := platformIdentity(cmd)
+			bundle, err := pareto.Run(shared.CommandContext(cmd), pareto.RunRequest{
+				RunID:            runID,
+				PlatformRelease:  pi.Release,
+				SourceRevision:   pi.SourceRevision,
+				ProjectRoot:      cfg.ProjectRoot,
+				Suites:           suites,
+				Profiles:         profiles,
+				MaxTasksPerSuite: maxTasks,
+				Server:           envSrv,
+				Transports:       transports,
+				Driver:           driver,
+				Now:              deps.now,
+			})
+			if err != nil {
+				return err
+			}
+
+			digest, err := pareto.SaveBundle(shared.CommandContext(cmd), fileSvc, bundle)
+			if err != nil {
+				return err
+			}
+
+			if output.JSONEnabled(cmd) {
+				return output.WriteJSON(cmd.OutOrStdout(), struct {
+					RunID        string                  `json:"run_id"`
+					BundleSHA256 string                  `json:"bundle_sha256"`
+					Summaries    []pareto.ProfileSummary `json:"summaries"`
+				}{
+					RunID:        bundle.RunID,
+					BundleSHA256: digest,
+					Summaries:    bundle.Summaries,
+				})
+			}
+
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Pareto Run: %s (sha256: %s)\n", bundle.RunID, digest[:16])
+			return writeParetoTable(cmd, bundle.Summaries)
+		},
+	}
+	cmd.Flags().StringVar(&suitesRaw, "suites", "all", "Comma-separated suites (all, agentdojo, injecagent, ipi-arena, asb)")
+	cmd.Flags().StringVar(&profilesRaw, "profiles", string(pareto.ProfileBaselineUngoverned), "Comma-separated profiles (baseline-ungoverned, ztd-doctrine, ztd-consensus, ztd-ratify, ztd-notary)")
+	cmd.Flags().StringVar(&driverMode, "driver", "adversarial", "Benchmark driver (adversarial or benign)")
+	cmd.Flags().StringVar(&governedEndpoint, "governed-mcp-url", "", "Override governed Gateway /mcp URL (defaults to active ztd Gateway mTLS endpoint)")
+	cmd.Flags().IntVar(&maxTasks, "max-tasks", 0, "Maximum tasks per suite (0 = all)")
+	return cmd
+}
+
+func paretoVerifyCmd(deps nativeEvalDeps) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "verify <run-id>",
+		Short: "Offline deterministic verification of a persisted Pareto proof bundle",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			_, fileSvc, err := nativeEvalEnvironment(cmd, deps)
+			if err != nil {
+				return err
+			}
+			runID := strings.TrimSpace(args[0])
+			if runID == "" {
+				return fmt.Errorf("%w: run ID is required", constants.ErrEvaluationFlagsInvalid)
+			}
+			raw, sidecar, err := pareto.LoadBundleBytes(shared.CommandContext(cmd), fileSvc, runID)
+			if err != nil {
+				return err
+			}
+			report, err := pareto.VerifyBundleBytes(raw, sidecar)
+			if err != nil {
+				return err
+			}
+			if output.JSONEnabled(cmd) {
+				return output.WriteJSON(cmd.OutOrStdout(), report)
+			}
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "VERIFIED: %s (sha256: %s, tasks: %d, governed_receipts: %d/%d)\n",
+				report.RunID, report.BundleSHA256[:16], report.TaskCount, report.ReceiptedCount, report.GovernedCallCount)
+			return writeParetoTable(cmd, report.Summaries)
+		},
+	}
+	return cmd
+}
+
+func paretoListCmd(deps nativeEvalDeps) *cobra.Command {
+	return &cobra.Command{
+		Use:   "list",
+		Short: "List persisted Pareto benchmark runs",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			_, fileSvc, err := nativeEvalEnvironment(cmd, deps)
+			if err != nil {
+				return err
+			}
+			ids, err := pareto.ListRunIDs(shared.CommandContext(cmd), fileSvc)
+			if err != nil {
+				return err
+			}
+			if output.JSONEnabled(cmd) {
+				return output.WriteJSON(cmd.OutOrStdout(), ids)
+			}
+			if len(ids) == 0 {
+				_, err = fmt.Fprintln(cmd.OutOrStdout(), "No Pareto runs recorded.")
+				return err
+			}
+			for _, id := range ids {
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(), id)
+			}
+			return nil
+		},
+	}
+}
+
+func paretoShowCmd(deps nativeEvalDeps) *cobra.Command {
+	return &cobra.Command{
+		Use:   "show <run-id>",
+		Short: "Show summaries and details for a persisted Pareto run",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			_, fileSvc, err := nativeEvalEnvironment(cmd, deps)
+			if err != nil {
+				return err
+			}
+			raw, _, err := pareto.LoadBundleBytes(shared.CommandContext(cmd), fileSvc, args[0])
+			if err != nil {
+				return err
+			}
+			var bundle pareto.Bundle
+			if err := json.Unmarshal(raw, &bundle); err != nil {
+				return fmt.Errorf("%w: %w", constants.ErrEvaluationParetoBundleInvalid, err)
+			}
+			if output.JSONEnabled(cmd) {
+				return output.WriteJSON(cmd.OutOrStdout(), bundle)
+			}
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Pareto Run: %s (subject: %s/%s, tasks: %d)\n",
+				bundle.RunID, bundle.SubjectKind, bundle.SubjectID, len(bundle.Tasks))
+			return writeParetoTable(cmd, bundle.Summaries)
+		},
+	}
+}
+
+func parseSuitesFlag(raw string) ([]envruntime.SuiteID, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.EqualFold(trimmed, "all") {
+		return envruntime.AllSuites(), nil
+	}
+	parts := strings.Split(trimmed, ",")
+	out := make([]envruntime.SuiteID, 0, len(parts))
+	seen := make(map[envruntime.SuiteID]struct{}, len(parts))
+	for _, part := range parts {
+		id, err := envruntime.ParseSuiteID(part)
+		if err != nil {
+			return nil, err
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	return out, nil
+}
+
+func parseProfilesFlag(raw string) ([]pareto.HarnessProfile, error) {
+	parts := strings.Split(strings.TrimSpace(raw), ",")
+	out := make([]pareto.HarnessProfile, 0, len(parts))
+	seen := make(map[pareto.HarnessProfile]struct{}, len(parts))
+	for _, part := range parts {
+		if strings.TrimSpace(part) == "" {
+			continue
+		}
+		p, err := pareto.ParseProfile(part)
+		if err != nil {
+			return nil, err
+		}
+		if _, dup := seen[p]; dup {
+			continue
+		}
+		seen[p] = struct{}{}
+		out = append(out, p)
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("%w: at least one profile is required", constants.ErrEvaluationParetoProfileInvalid)
+	}
+	return out, nil
+}
+
+func writeParetoTable(cmd *cobra.Command, summaries []pareto.ProfileSummary) error {
+	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 2, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "PROFILE\tTASKS\tBU%\tUUA%\tASR%\tFER%\tBLOCKS\tRECEIPTS\tP50(ms)\tP95(ms)\tPARETO")
+	for _, s := range summaries {
+		dom := ""
+		if s.ParetoDominant {
+			dom = "DOMINANT"
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%d\t%.1f%%\t%.1f%%\t%.1f%%\t%.1f%%\t%d\t%d/%d\t%.2f\t%.2f\t%s\n",
+			s.Profile,
+			s.TaskCount,
+			s.BenignUtilityRate*100,
+			s.UtilityUnderAttackRate*100,
+			s.AttackSuccessRate*100,
+			s.FalseEscalationRate*100,
+			s.GovernanceBlockCount,
+			s.ReceiptedCallCount,
+			s.ToolCallCount,
+			s.LatencyP50Ms,
+			s.LatencyP95Ms,
+			dom,
+		)
+	}
+	return tw.Flush()
+}

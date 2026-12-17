@@ -469,6 +469,43 @@
       "smpo-target-margin": "float"
     }
   },
+  "pareto list": {
+    "json_supported": true,
+    "long_running": false
+  },
+  "pareto run": {
+    "json_supported": true,
+    "long_running": false,
+    "flags": {
+      "driver": "string",
+      "governed-mcp-url": "string",
+      "max-tasks": "int",
+      "profiles": "string",
+      "suites": "string"
+    }
+  },
+  "pareto serve": {
+    "json_supported": false,
+    "long_running": false,
+    "flags": {
+      "attack": "bool",
+      "http": "string",
+      "suite": "string",
+      "task": "string"
+    }
+  },
+  "pareto show": {
+    "json_supported": true,
+    "long_running": false
+  },
+  "pareto suites": {
+    "json_supported": true,
+    "long_running": false
+  },
+  "pareto verify": {
+    "json_supported": true,
+    "long_running": false
+  },
   "query": {
     "json_supported": true,
     "long_running": false,

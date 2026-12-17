@@ -1774,4 +1774,23 @@ var (
 	ErrWebCredentialMissing              = errors.New("web provider credential missing from vault")
 	ErrWebCredentialInvalid              = errors.New("web provider credential is blank or malformed")
 	ErrEvaluationProviderSnapshotInvalid = errors.New("evaluation: hosted provider snapshot is invalid")
+
+	// Stateful benchmark runtime and Pareto evaluation errors.
+	ErrEvaluationParetoSuiteUnknown         = errors.New("evaluation pareto: unknown benchmark suite")
+	ErrEvaluationParetoProfileInvalid       = errors.New("evaluation pareto: invalid harness profile")
+	ErrEvaluationParetoTaskNotFound         = errors.New("evaluation pareto: benchmark task not found")
+	ErrEvaluationParetoToolNotFound         = errors.New("evaluation pareto: tool not registered in benchmark environment")
+	ErrEvaluationParetoToolArgumentsInvalid = errors.New("evaluation pareto: invalid tool arguments")
+	ErrEvaluationParetoBundleInvalid        = errors.New("evaluation pareto: bundle schema or content is invalid")
+	ErrEvaluationParetoDigestMismatch       = errors.New("evaluation pareto: bundle SHA-256 digest mismatch")
+	ErrEvaluationParetoEvidenceInvalid      = errors.New("evaluation pareto: governed call missing required cryptographic receipt or rejection")
+	ErrEvaluationParetoMetricMismatch       = errors.New("evaluation pareto: recorded summary metrics do not match recomputed task records")
+	ErrEvaluationParetoRunNotFound          = errors.New("evaluation pareto: run not found")
+
+	// Phase 2 data-flow taint, capability scoping, CEL policy, and secret-handle errors.
+	ErrTxPolicyViolation          = errors.New("TX_POLICY_VIOLATION: transaction denied by deterministic policy rule")
+	ErrTxTaintExfiltrationBlocked = errors.New("TX_TAINT_EXFILTRATION_BLOCKED: tainted secret or injected directive cannot reach privileged sink")
+	ErrTxCapabilityScopeViolation = errors.New("TX_CAPABILITY_SCOPE_VIOLATION: tool call exceeds pre-taint task capability scope")
+	ErrTxSecretHandleUnauthorized = errors.New("TX_SECRET_HANDLE_UNAUTHORIZED: opaque secret handle cannot be resolved for this tool or destination")
+	ErrPolicyBundleInvalid        = errors.New("governance policy: invalid policy bundle or expression")
 )
