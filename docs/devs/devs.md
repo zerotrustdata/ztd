@@ -24,6 +24,7 @@ owners:
   - internal/services/mcp/native_tool_registry.go
   - internal/services/modelanswer/modelanswer.go
 related:
+  - docs/devs/python.md
   - docs/devs/codemap.md
   - docs/devs/tests.md
   - docs/devs/docs.md
@@ -365,6 +366,7 @@ make lint
 
 ## Links out
 
+- [Python Developer Guidelines](python.md): Python coding invariants, PEP 723 packaging, network/filesystem security, typed contracts, and testing standards.
 - [Code Map](codemap.md): package ownership, runtime modes, and CLI group inventory.
 - [Testing Guide](tests.md): tiers, fixtures, `testutil` path rules, selection, race, coverage, and CI.
 - [Documentation Guide](docs.md): audit, catalog, style, generation, and format standards.

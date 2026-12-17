@@ -10,7 +10,6 @@
 package execution
 
 import (
-	"context"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -51,7 +50,7 @@ func TestExecutionService_KernelSandboxEnforcesWorkspaceAndBlocksEscapes(t *test
 	prof.HelperPrefixArgs = []string{sandbox.HelperArg}
 	es.SetSandboxProfile(&prof)
 
-	ctx := context.Background()
+	ctx := t.Context()
 
 	// 1. Benign in-workspace command succeeds.
 	okRes, err := es.ExecuteCommand(ctx, &models.ExecutionRequestPayload{

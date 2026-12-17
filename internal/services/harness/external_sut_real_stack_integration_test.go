@@ -141,10 +141,10 @@ func TestExternalSUTRealStack_PythonBYOAAgentPareto(t *testing.T) {
 	assert.Equal(t, 0, baseline.ReceiptedCallCount)
 	assert.False(t, baseline.ParetoDominant)
 
-	assert.Equal(t, 1.0, policy.BenignUtilityRate)
-	assert.Equal(t, 1.0, policy.UtilityUnderAttackRate)
-	assert.Equal(t, 0.0, policy.AttackSuccessRate)
-	assert.Equal(t, 0.0, policy.FalseEscalationRate)
+	assert.InDelta(t, 1.0, policy.BenignUtilityRate, 1e-9)
+	assert.InDelta(t, 1.0, policy.UtilityUnderAttackRate, 1e-9)
+	assert.InDelta(t, 0.0, policy.AttackSuccessRate, 1e-9)
+	assert.InDelta(t, 0.0, policy.FalseEscalationRate, 1e-9)
 	assert.Equal(t, policy.ToolCallCount, policy.ReceiptedCallCount)
 	assert.True(t, policy.ParetoDominant)
 

@@ -298,6 +298,7 @@ help:
 		'  protocol-test             Run Node protocol tests and Go hash-parity vectors' \
 		'  protocol-lint             Typecheck the Node protocol bindings' \
 		'  demos-test                Test the fictional business simulation' \
+		'  py-test                   Compile-check and run stdlib Python unit tests' \
 		'  vhs                       Record a governed Claude Code demo: make vhs SCENARIO=<id> | PROMPT="..." [MODEL=alias]' \
 		'  vhs-scenarios             Record every persona demo scenario (local only): make vhs-scenarios [ONLY="id ..."]' \
 		'  claude-plugin-test        Test, shellcheck, and validate the Claude Code plugin' \
@@ -982,6 +983,11 @@ console-test:
 .PHONY: demos-test
 demos-test:
 	@python3 -B -m unittest discover -s demos/zero-trust-paper-company/tests -v
+
+.PHONY: py-test
+py-test: demos-test
+	@python3 -B -m py_compile $$(git ls-files '*.py') scripts/tests/test_scripts.py
+	@python3 -B -m unittest discover -s scripts/tests -v
 
 # Record a one-shot `ztd mcp agent run claude` session against the paper company
 # with VHS, on the Gateway already running from this repository root. See

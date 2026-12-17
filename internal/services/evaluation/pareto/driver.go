@@ -77,7 +77,7 @@ func (d *ScriptedDriver) RunTask(ctx context.Context, spec envruntime.TaskSpec, 
 			ReceiptDigestSHA256: res.ReceiptDigestSHA256,
 			RejectionCode:       res.RejectionCode,
 			SuspendedTxHash:     res.SuspendedTxHash,
-			ResultPreview:       res.ResultText,
+			ResultPreview:       TruncatePreview(res.ResultText, 256),
 		})
 		return nil
 	}

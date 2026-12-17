@@ -16,6 +16,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -147,7 +148,49 @@ func (es *ExecutionService) SetSandboxProfile(profile *sandbox.Profile) {
 		return
 	}
 	copyProfile := *profile
+	copyProfile.ReadOnlyPaths = append([]string(nil), profile.ReadOnlyPaths...)
+	copyProfile.ReadWritePaths = append([]string(nil), profile.ReadWritePaths...)
+	copyProfile.DeniedPaths = append([]string(nil), profile.DeniedPaths...)
+	copyProfile.AllowedLoopbackPorts = append([]uint16(nil), profile.AllowedLoopbackPorts...)
+	copyProfile.HelperPrefixArgs = append([]string(nil), profile.HelperPrefixArgs...)
 	es.sandboxProfile = &copyProfile
+}
+
+func (es *ExecutionService) snapshotSandboxProfile() *sandbox.Profile {
+	es.executionsMutex.Lock()
+	defer es.executionsMutex.Unlock()
+	if es.sandboxProfile == nil {
+		return nil
+	}
+	copyProfile := *es.sandboxProfile
+	copyProfile.ReadOnlyPaths = append([]string(nil), es.sandboxProfile.ReadOnlyPaths...)
+	copyProfile.ReadWritePaths = append([]string(nil), es.sandboxProfile.ReadWritePaths...)
+	copyProfile.DeniedPaths = append([]string(nil), es.sandboxProfile.DeniedPaths...)
+	copyProfile.AllowedLoopbackPorts = append([]uint16(nil), es.sandboxProfile.AllowedLoopbackPorts...)
+	copyProfile.HelperPrefixArgs = append([]string(nil), es.sandboxProfile.HelperPrefixArgs...)
+	return &copyProfile
+}
+
+func (es *ExecutionService) applySandboxIfConfigured(ctx context.Context, cmd *exec.Cmd) (*exec.Cmd, func(), error) {
+	prof := es.snapshotSandboxProfile()
+	if prof == nil {
+		return cmd, func() {}, nil
+	}
+	if strings.TrimSpace(prof.WorkspaceDir) == "" {
+		prof.WorkspaceDir = es.config.WorkDir
+	}
+	if strings.TrimSpace(cmd.Dir) != "" && strings.TrimSpace(prof.WorkspaceDir) != "" {
+		cleanWS := filepath.Clean(prof.WorkspaceDir)
+		cleanDir := filepath.Clean(cmd.Dir)
+		if cleanDir != cleanWS && !strings.HasPrefix(cleanDir, cleanWS+string(filepath.Separator)) {
+			return nil, nil, fmt.Errorf("execution: sandbox confinement: %w: working directory outside workspace", constants.ErrSandboxProfileInvalid)
+		}
+	}
+	wrapped, cleanup, wrapErr := sandbox.WrapCmd(ctx, cmd, *prof)
+	if wrapErr != nil {
+		return nil, nil, fmt.Errorf("execution: sandbox confinement: %w", wrapErr)
+	}
+	return wrapped, cleanup, nil
 }
 
 // NewExecutionService creates a new execution service
@@ -453,18 +496,12 @@ func (es *ExecutionService) executeCommandInternal(ctx context.Context, execCtx 
 	cmd.Stdin = nil
 
 	// Apply kernel sandbox confinement when configured on ExecutionService.
-	if es.sandboxProfile != nil {
-		prof := *es.sandboxProfile
-		if strings.TrimSpace(prof.WorkspaceDir) == "" {
-			prof.WorkspaceDir = cmd.Dir
-		}
-		wrapped, cleanup, wrapErr := sandbox.WrapCmd(ctx, cmd, prof)
-		if wrapErr != nil {
-			return fmt.Errorf("execution: sandbox confinement: %w", wrapErr)
-		}
-		defer cleanup()
-		cmd = wrapped
+	wrappedCmd, sandboxCleanup, wrapErr := es.applySandboxIfConfigured(ctx, cmd)
+	if wrapErr != nil {
+		return wrapErr
 	}
+	defer sandboxCleanup()
+	cmd = wrappedCmd
 
 	// Cancellation kills the whole command tree. It can fire before the tree
 	// is contained, when only the root process can be killed.

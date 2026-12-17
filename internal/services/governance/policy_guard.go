@@ -10,9 +10,11 @@ package governance
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"strings"
 
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
@@ -80,33 +82,158 @@ func (g *DataFlowPolicyGuard) RecordSignedReceipt(investigationID, toolName, arg
 	if receipt.GetStatus() != operatorv1.ExecutionStatus_EXECUTION_STATUS_COMPLETED {
 		return
 	}
+	if strings.TrimSpace(receipt.GetSignature()) == "" {
+		return
+	}
 	tier := ClassifyToolTrust(toolName, argsJSON)
 	sum := sha256.Sum256([]byte(receipt.GetSignature()))
 	receiptDigest := hex.EncodeToString(sum[:])
 	g.taint.RecordToolOutput(investigationID, toolName, tier, receipt.GetResultSummary(), receiptDigest)
 }
 
+type commandPolicyArgs struct {
+	Command string `json:"command"`
+}
+
+type a2aPolicyArgs struct {
+	SkillName   string `json:"skill_name,omitempty"`
+	PayloadJSON string `json:"payload_json,omitempty"`
+}
+
+type fileEditPolicyArgs struct {
+	FilePath string `json:"file_path,omitempty"`
+	Content  string `json:"content,omitempty"`
+}
+
+type documentPolicyArgs struct {
+	Collection string `json:"collection,omitempty"`
+	DocumentID string `json:"document_id,omitempty"`
+	Updates    string `json:"updates,omitempty"`
+}
+
+type operatorDeployPolicyArgs struct {
+	Hostnames []string `json:"hostnames,omitempty"`
+}
+
+func envelopeInvestigationScopeKey(envelope *govtypes.GovernanceEnvelope) string {
+	if id := strings.TrimSpace(envelope.GetInvestigationId()); id != "" {
+		return id
+	}
+	session := strings.TrimSpace(envelope.GetOperatorSessionId())
+	user := strings.TrimSpace(envelope.GetRequestorUserId())
+	app := strings.TrimSpace(envelope.GetActingAppId())
+	if session != "" || user != "" || app != "" {
+		return "session:" + session + "|user:" + user + "|app:" + app
+	}
+	return ""
+}
+
 // EvaluateEnvelope runs secret-handle validation, taint inspection, capability
-// scope checks, and CEL policy evaluation over an MCP_CALL or EXECUTE_BASH envelope.
+// scope checks, and CEL policy evaluation over governed envelopes.
 func (g *DataFlowPolicyGuard) EvaluateEnvelope(envelope *govtypes.GovernanceEnvelope, decodedPayload proto.Message) error {
-	if g == nil || envelope == nil || decodedPayload == nil {
+	if g == nil {
 		return nil
+	}
+	if envelope == nil || decodedPayload == nil {
+		return fmt.Errorf("%w: envelope and decoded payload are required", constants.ErrTxL1ValidationFailed)
 	}
 
 	var toolName, argsJSON string
+	var explicitRisk ToolRiskTier
 	switch p := decodedPayload.(type) {
 	case *operatorv1.McpCallRequested:
 		toolName = p.GetToolName()
 		argsJSON = p.GetArgumentsJson()
 	case *operatorv1.CommandRequested:
-		toolName = "run_shell_command"
-		argsJSON = fmt.Sprintf(`{"command":%q}`, p.GetCommand())
+		toolName = constants.MCPToolRunShellCommand
+		raw, err := json.Marshal(commandPolicyArgs{
+			Command: p.GetCommand(),
+		})
+		if err != nil {
+			return fmt.Errorf("%w: encode command args: %w", constants.ErrTxL1ValidationFailed, err)
+		}
+		argsJSON = string(raw)
+		explicitRisk = ToolRiskPrivilegedExec
+	case *operatorv1.A2ACallRequested:
+		toolName = "a2a_call"
+		raw, err := json.Marshal(a2aPolicyArgs{
+			SkillName:   p.GetSkillName(),
+			PayloadJSON: p.GetPayloadJson(),
+		})
+		if err != nil {
+			return fmt.Errorf("%w: encode a2a args: %w", constants.ErrTxL1ValidationFailed, err)
+		}
+		argsJSON = string(raw)
+		explicitRisk = ToolRiskExternalSend
+	case *operatorv1.FileEditRequested:
+		toolName = "file_edit"
+		raw, err := json.Marshal(fileEditPolicyArgs{
+			FilePath: p.GetFilePath(),
+			Content:  p.GetContent(),
+		})
+		if err != nil {
+			return fmt.Errorf("%w: encode file_edit args: %w", constants.ErrTxL1ValidationFailed, err)
+		}
+		argsJSON = string(raw)
+		explicitRisk = ToolRiskWrite
+	case *operatorv1.RestoreFileRequested:
+		toolName = "restore_file"
+		raw, err := json.Marshal(fileEditPolicyArgs{
+			FilePath: p.GetFilePath(),
+		})
+		if err != nil {
+			return fmt.Errorf("%w: encode restore_file args: %w", constants.ErrTxL1ValidationFailed, err)
+		}
+		argsJSON = string(raw)
+		explicitRisk = ToolRiskWrite
+	case *operatorv1.DocumentUpdateRequested:
+		toolName = "document_update"
+		var updatesJSON string
+		if p.GetUpdates() != nil {
+			if encoded, err := protojson.Marshal(p.GetUpdates()); err == nil {
+				updatesJSON = string(encoded)
+			}
+		}
+		raw, err := json.Marshal(documentPolicyArgs{
+			Collection: p.GetCollection(),
+			DocumentID: p.GetDocumentId(),
+			Updates:    updatesJSON,
+		})
+		if err != nil {
+			return fmt.Errorf("%w: encode document_update args: %w", constants.ErrTxL1ValidationFailed, err)
+		}
+		argsJSON = string(raw)
+		explicitRisk = ToolRiskWrite
+	case *operatorv1.DocumentDeleteRequested:
+		toolName = "document_delete"
+		raw, err := json.Marshal(documentPolicyArgs{
+			Collection: p.GetCollection(),
+			DocumentID: p.GetDocumentId(),
+		})
+		if err != nil {
+			return fmt.Errorf("%w: encode document_delete args: %w", constants.ErrTxL1ValidationFailed, err)
+		}
+		argsJSON = string(raw)
+		explicitRisk = ToolRiskPrivilegedExec
+	case *operatorv1.OperatorDeployRequested:
+		toolName = "operator_deploy"
+		raw, err := json.Marshal(operatorDeployPolicyArgs{
+			Hostnames: p.GetHostnames(),
+		})
+		if err != nil {
+			return fmt.Errorf("%w: encode operator_deploy args: %w", constants.ErrTxL1ValidationFailed, err)
+		}
+		argsJSON = string(raw)
+		explicitRisk = ToolRiskPrivilegedExec
 	default:
 		return nil
 	}
 
-	invID := envelope.GetInvestigationId()
-	risk := ClassifyToolRisk(toolName)
+	invID := envelopeInvestigationScopeKey(envelope)
+	risk := explicitRisk
+	if risk == "" {
+		risk = ClassifyToolRisk(toolName)
+	}
 
 	// 1. Opaque secret handle enforcement (fails closed before policy).
 	if err := g.handles.ValidateArgs(invID, toolName, argsJSON); err != nil {

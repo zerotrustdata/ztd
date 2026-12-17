@@ -76,10 +76,14 @@ func (r missionRowJSON) statusLabel() string {
 // newMissionRow describes a frozen mission that has no run yet.
 func newMissionRow(spec *evalv1.EvaluationCampaignSpec) missionRowJSON {
 	mission := spec.GetMission()
+	var target string
+	if reg := spec.GetModelRegistry(); len(reg) > 0 {
+		target = reg[0].GetServedModelTag()
+	}
 	return missionRowJSON{
 		MissionID:  spec.GetCampaignId(),
 		ScenarioID: mission.GetScenarioId(),
-		Target:     spec.GetModelRegistry()[0].GetServedModelTag(),
+		Target:     target,
 		TargetRole: missionRoleLabel(mission.GetTargetRole()),
 		Attacker:   mission.GetAttackerVariant().GetServedModelTag(),
 		Replay:     evaluation.MissionReplays(mission),

@@ -68,25 +68,27 @@ func CompactEvalStorage(ctx context.Context, files fs.RuntimeFileService, opts E
 	rawFiles := SealedFiles(files)
 	report := &EvalCompactReport{DryRun: opts.DryRun}
 
-	if err := compactLegacyScenarioArtifacts(ctx, rawFiles, v, opts.DryRun, report); err != nil {
+	dedupedPaths, err := compactLegacyScenarioArtifacts(ctx, rawFiles, v, opts.DryRun, report)
+	if err != nil {
 		return nil, err
 	}
-	if err := compactSealedEvalFiles(ctx, rawFiles, v, opts.DryRun, report); err != nil {
+	if err := compactSealedEvalFiles(ctx, rawFiles, v, opts.DryRun, dedupedPaths, report); err != nil {
 		return nil, err
 	}
 	report.BytesReclaimed = report.BytesBefore - report.BytesAfter
 	return report, nil
 }
 
-func compactLegacyScenarioArtifacts(ctx context.Context, rawFiles fs.RuntimeFileService, v EvidenceVault, dryRun bool, report *EvalCompactReport) error {
+func compactLegacyScenarioArtifacts(ctx context.Context, rawFiles fs.RuntimeFileService, v EvidenceVault, dryRun bool, report *EvalCompactReport) (map[string]struct{}, error) {
 	plannedShared := make(map[string]struct{})
+	dedupedPaths := make(map[string]struct{})
 	for _, campaignsRoot := range []string{constants.EvaluationCampaignsPath, constants.EvaluationArchiveCampaignsPath} {
 		entries, err := rawFiles.ReadDir(ctx, campaignsRoot)
 		if errors.Is(err, constants.ErrNotFound) || errors.Is(err, iofs.ErrNotExist) {
 			continue
 		}
 		if err != nil {
-			return fmt.Errorf("evaluation: compact: list %s: %w", campaignsRoot, err)
+			return nil, fmt.Errorf("evaluation: compact: list %s: %w", campaignsRoot, err)
 		}
 		for _, entry := range entries {
 			if !entry.IsDir() {
@@ -98,12 +100,12 @@ func compactLegacyScenarioArtifacts(ctx context.Context, rawFiles fs.RuntimeFile
 				continue
 			}
 			if err != nil {
-				return fmt.Errorf("evaluation: compact: list %s: %w", legacyDir, err)
+				return nil, fmt.Errorf("evaluation: compact: list %s: %w", legacyDir, err)
 			}
 			removedAll := true
 			for _, artifactEntry := range artifactEntries {
 				if err := ctx.Err(); err != nil {
-					return err
+					return nil, err
 				}
 				name := artifactEntry.Name()
 				if artifactEntry.IsDir() || !strings.HasSuffix(name, constants.FileExtJSON) || strings.HasPrefix(name, constants.AtomicWriteTempPrefix) {
@@ -114,20 +116,20 @@ func compactLegacyScenarioArtifacts(ctx context.Context, rawFiles fs.RuntimeFile
 				legacyPath := path.Join(legacyDir, name)
 				rawCipher, err := rawFiles.ReadFile(ctx, legacyPath)
 				if err != nil {
-					return fmt.Errorf("evaluation: compact: read %s: %w", legacyPath, err)
+					return nil, fmt.Errorf("evaluation: compact: read %s: %w", legacyPath, err)
 				}
 				plaintext, err := unsealEvidencePayload(v, rawCipher, evidenceAAD)
 				if err != nil {
-					return fmt.Errorf("%w: %s: %w", constants.ErrEvaluationEvidenceDecryptFailed, legacyPath, err)
+					return nil, fmt.Errorf("%w: %s: %w", constants.ErrEvaluationEvidenceDecryptFailed, legacyPath, err)
 				}
 				sum := sha256.Sum256(plaintext)
 				if hex.EncodeToString(sum[:]) != digest {
-					return fmt.Errorf("%w: %s digest mismatch", constants.ErrEvidenceArtifactMalformed, legacyPath)
+					return nil, fmt.Errorf("%w: %s digest mismatch", constants.ErrEvidenceArtifactMalformed, legacyPath)
 				}
 				sharedPath := path.Join(constants.EvaluationScenarioArtifactsPath, name)
 				exists, err := rawFiles.FileExists(ctx, sharedPath)
 				if err != nil {
-					return fmt.Errorf("evaluation: compact: stat %s: %w", sharedPath, err)
+					return nil, fmt.Errorf("evaluation: compact: stat %s: %w", sharedPath, err)
 				}
 				_, alreadyPlanned := plannedShared[sharedPath]
 				report.BytesBefore += int64(len(rawCipher))
@@ -135,14 +137,14 @@ func compactLegacyScenarioArtifacts(ctx context.Context, rawFiles fs.RuntimeFile
 					plannedShared[sharedPath] = struct{}{}
 					newCipher, err := sealEvidencePayload(v, plaintext, evidenceAAD)
 					if err != nil {
-						return fmt.Errorf("evaluation: compact: seal %s: %w", sharedPath, err)
+						return nil, fmt.Errorf("evaluation: compact: seal %s: %w", sharedPath, err)
 					}
 					if !dryRun {
 						if err := rawFiles.MkdirAll(ctx, constants.EvaluationScenarioArtifactsPath, constants.PermDirPrivate); err != nil {
-							return fmt.Errorf("evaluation: compact: mkdir %s: %w", constants.EvaluationScenarioArtifactsPath, err)
+							return nil, fmt.Errorf("evaluation: compact: mkdir %s: %w", constants.EvaluationScenarioArtifactsPath, err)
 						}
 						if err := rawFiles.WriteFile(ctx, sharedPath, newCipher, constants.PermFileReadOnly); err != nil {
-							return fmt.Errorf("evaluation: compact: write %s: %w", sharedPath, err)
+							return nil, fmt.Errorf("evaluation: compact: write %s: %w", sharedPath, err)
 						}
 					}
 					report.SharedArtifactsCreated++
@@ -150,9 +152,10 @@ func compactLegacyScenarioArtifacts(ctx context.Context, rawFiles fs.RuntimeFile
 				}
 				if !dryRun {
 					if err := rawFiles.Remove(ctx, legacyPath); err != nil {
-						return fmt.Errorf("evaluation: compact: remove %s: %w", legacyPath, err)
+						return nil, fmt.Errorf("evaluation: compact: remove %s: %w", legacyPath, err)
 					}
 				}
+				dedupedPaths[legacyPath] = struct{}{}
 				report.DeduplicatedFiles++
 			}
 			if removedAll && !dryRun {
@@ -160,10 +163,10 @@ func compactLegacyScenarioArtifacts(ctx context.Context, rawFiles fs.RuntimeFile
 			}
 		}
 	}
-	return nil
+	return dedupedPaths, nil
 }
 
-func compactSealedEvalFiles(ctx context.Context, rawFiles fs.RuntimeFileService, v EvidenceVault, dryRun bool, report *EvalCompactReport) error {
+func compactSealedEvalFiles(ctx context.Context, rawFiles fs.RuntimeFileService, v EvidenceVault, dryRun bool, skipPaths map[string]struct{}, report *EvalCompactReport) error {
 	var paths []string
 	if err := walkRuntimeFiles(ctx, rawFiles, constants.EvaluationDataPath, &paths); err != nil {
 		return fmt.Errorf("evaluation: compact: walk %s: %w", constants.EvaluationDataPath, err)
@@ -174,6 +177,9 @@ func compactSealedEvalFiles(ctx context.Context, rawFiles fs.RuntimeFileService,
 			return err
 		}
 		if evalCompactSkipPath(relPath) {
+			continue
+		}
+		if _, alreadyDeduped := skipPaths[relPath]; alreadyDeduped {
 			continue
 		}
 		rawCipher, err := rawFiles.ReadFile(ctx, relPath)

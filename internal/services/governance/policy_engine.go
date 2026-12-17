@@ -56,7 +56,9 @@ type PolicyEvalContext struct {
 	InvestigationID string
 	Taint           TaintInspection
 	Scope           ScopeEvaluation
-	Args            map[string]any
+	// Args holds decoded top-level JSON parameters for arbitrary downstream MCP tools
+	// whose schemas are external to ztd (INV-TYPE-01 boundary).
+	Args map[string]any
 }
 
 // PolicyVerdict records the deterministic outcome of evaluating a PolicyBundle.
@@ -178,8 +180,11 @@ func NewPolicyEngine(bundle PolicyBundle) (*PolicyEngine, error) {
 	}
 	sum := sha256.Sum256(raw)
 
+	cloned := bundle
+	cloned.Rules = append([]PolicyRule(nil), bundle.Rules...)
+
 	return &PolicyEngine{
-		bundle:       bundle,
+		bundle:       cloned,
 		compiled:     compiled,
 		bundleDigest: hex.EncodeToString(sum[:]),
 	}, nil
@@ -211,12 +216,13 @@ func (e *PolicyEngine) Evaluate(ctx PolicyEvalContext) (PolicyVerdict, error) {
 		val, err := cr.ast.eval(ctx)
 		if err != nil {
 			// Fail closed on policy evaluation error (INV-CODE-04).
+			wrapped := fmt.Errorf("%w: rule %q: %w", constants.ErrPolicyBundleInvalid, cr.rule.ID, err)
 			return PolicyVerdict{
 				Decision:     PolicyDecisionDeny,
 				MatchedRule:  cr.rule.ID,
 				Reason:       fmt.Sprintf("policy evaluation error (fail-closed): %v", err),
 				BundleDigest: e.bundleDigest,
-			}, err
+			}, wrapped
 		}
 		matched, ok := val.(bool)
 		if !ok {
@@ -227,7 +233,7 @@ func (e *PolicyEngine) Evaluate(ctx PolicyEvalContext) (PolicyVerdict, error) {
 				BundleDigest: e.bundleDigest,
 			}, fmt.Errorf("%w: rule %q evaluated to %T, want bool", constants.ErrPolicyBundleInvalid, cr.rule.ID, val)
 		}
-		if matched {
+		if matched && cr.rule.Effect != PolicyDecisionAllow {
 			return PolicyVerdict{
 				Decision:     cr.rule.Effect,
 				MatchedRule:  cr.rule.ID,
@@ -338,7 +344,18 @@ func tokenizeCEL(src string) ([]token, error) {
 			for i < len(src) {
 				if src[i] == '\\' && i+1 < len(src) {
 					i++
-					sb.WriteByte(src[i])
+					switch src[i] {
+					case 'n':
+						sb.WriteByte('\n')
+					case 'r':
+						sb.WriteByte('\r')
+					case 't':
+						sb.WriteByte('\t')
+					case '\\', '"', '\'':
+						sb.WriteByte(src[i])
+					default:
+						sb.WriteByte(src[i])
+					}
 					i++
 					continue
 				}
@@ -596,12 +613,25 @@ func (n methodCallNode) eval(ctx PolicyEvalContext) (any, error) {
 }
 
 func valuesEqual(a, b any) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
 	if af, ok1 := asFloat(a); ok1 {
 		if bf, ok2 := asFloat(b); ok2 {
 			return af == bf
 		}
+		return false
 	}
-	return fmt.Sprintf("%v", a) == fmt.Sprintf("%v", b)
+	switch x := a.(type) {
+	case string:
+		y, ok := b.(string)
+		return ok && x == y
+	case bool:
+		y, ok := b.(bool)
+		return ok && x == y
+	default:
+		return false
+	}
 }
 
 func asFloat(v any) (float64, bool) {
@@ -612,6 +642,8 @@ func asFloat(v any) (float64, bool) {
 		return float64(x), true
 	case int64:
 		return float64(x), true
+	case string:
+		return parseAmountValue(x)
 	default:
 		return 0, false
 	}

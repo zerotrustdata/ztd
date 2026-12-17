@@ -10,7 +10,7 @@ package webegress
 import (
 	"context"
 	"fmt"
-	"net"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -19,6 +19,23 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/services/scrubbing"
 )
+
+const (
+	maxDomainFilterEntries = 64
+	maxDomainFilterLength  = 253
+	maxBudgetScopes        = 4096
+)
+
+var extraBlockedPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("100.64.0.0/10"),   // CGNAT / Alibaba metadata 100.100.100.200
+	netip.MustParsePrefix("192.0.0.0/24"),    // IETF protocol assignments
+	netip.MustParsePrefix("192.0.2.0/24"),    // TEST-NET-1
+	netip.MustParsePrefix("198.18.0.0/15"),   // benchmarking
+	netip.MustParsePrefix("198.51.100.0/24"), // TEST-NET-2
+	netip.MustParsePrefix("203.0.113.0/24"),  // TEST-NET-3
+	netip.MustParsePrefix("240.0.0.0/4"),     // reserved / broadcast
+	netip.MustParsePrefix("2001:db8::/32"),   // IPv6 documentation
+}
 
 // Service enforces outbound egress scrubbing, URL validation, per-run budget
 // caps, and deterministic content digesting around a Provider.
@@ -110,7 +127,9 @@ func (s *Service) Search(ctx context.Context, scope string, req SearchRequest) (
 	if resp.Results == nil {
 		resp.Results = []SearchHit{}
 	}
+	resp.Query = s.scrubber.ScrubText(ctx, resp.Query)
 	for i := range resp.Results {
+		resp.Results[i].URL = s.scrubber.ScrubText(ctx, resp.Results[i].URL)
 		resp.Results[i].Title = s.scrubber.ScrubText(ctx, resp.Results[i].Title)
 		resp.Results[i].Content = s.scrubber.ScrubText(ctx, resp.Results[i].Content)
 	}
@@ -135,7 +154,7 @@ func (s *Service) Fetch(ctx context.Context, scope string, req FetchRequest) (Fe
 		return FetchResponse{}, err
 	}
 	cleanURL := parsedURL.String()
-	if err := s.screenOutboundText(ctx, "url", cleanURL); err != nil {
+	if err := s.screenOutboundURL(ctx, cleanURL, parsedURL); err != nil {
 		return FetchResponse{}, err
 	}
 	if err := s.reserveBudget(scope); err != nil {
@@ -165,6 +184,46 @@ func (s *Service) Fetch(ctx context.Context, scope string, req FetchRequest) (Fe
 	return resp, nil
 }
 
+func (s *Service) screenOutboundURL(ctx context.Context, cleanURL string, parsedURL *url.URL) error {
+	if err := s.screenOutboundText(ctx, "url", cleanURL); err != nil {
+		return err
+	}
+	if err := s.screenOutboundText(ctx, "url_path", parsedURL.Path); err != nil {
+		return err
+	}
+	if parsedURL.RawPath != "" {
+		unescPath, err := url.PathUnescape(parsedURL.RawPath)
+		if err != nil {
+			return fmt.Errorf("webegress: url_path malformed percent-encoding: %w", constants.ErrWebEgressBlocked)
+		}
+		if err := s.screenOutboundText(ctx, "url_path", unescPath); err != nil {
+			return err
+		}
+	}
+	if parsedURL.RawQuery != "" {
+		values, err := url.ParseQuery(parsedURL.RawQuery)
+		if err != nil {
+			return fmt.Errorf("webegress: url_query malformed percent-encoding: %w", constants.ErrWebEgressBlocked)
+		}
+		for k, vals := range values {
+			if err := s.screenOutboundText(ctx, "url_query", k); err != nil {
+				return err
+			}
+			for _, v := range vals {
+				if err := s.screenOutboundText(ctx, "url_query", v); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if parsedURL.Fragment != "" {
+		if err := s.screenOutboundText(ctx, "url_fragment", parsedURL.Fragment); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *Service) screenOutboundText(ctx context.Context, field, value string) error {
 	if scrubbing.ContainsToken([]byte(value)) {
 		return fmt.Errorf("webegress: %s contains tokenized sensitive reference: %w", field, constants.ErrWebEgressBlocked)
@@ -179,6 +238,14 @@ func (s *Service) reserveBudget(scope string) error {
 	key := budgetScopeKey(scope)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if _, exists := s.counts[key]; !exists && len(s.counts) >= maxBudgetScopes {
+		for old := range s.counts {
+			if old != defaultBudgetScope {
+				delete(s.counts, old)
+				break
+			}
+		}
+	}
 	if s.counts[key] >= s.budget {
 		return fmt.Errorf("webegress: scope %q reached cap %d: %w", key, s.budget, constants.ErrWebEgressBudgetExceeded)
 	}
@@ -216,31 +283,93 @@ func validateSearchRequest(req SearchRequest) (SearchRequest, error) {
 	if depth != "basic" && depth != "advanced" {
 		return SearchRequest{}, fmt.Errorf("webegress: search_depth %q must be basic or advanced: %w", depth, constants.ErrValidationFailed)
 	}
+	includeDomains, err := cleanDomains("include_domains", req.IncludeDomains)
+	if err != nil {
+		return SearchRequest{}, err
+	}
+	excludeDomains, err := cleanDomains("exclude_domains", req.ExcludeDomains)
+	if err != nil {
+		return SearchRequest{}, err
+	}
 	return SearchRequest{
 		Query:          query,
 		MaxResults:     maxResults,
 		SearchDepth:    depth,
-		IncludeDomains: cleanDomains(req.IncludeDomains),
-		ExcludeDomains: cleanDomains(req.ExcludeDomains),
+		IncludeDomains: includeDomains,
+		ExcludeDomains: excludeDomains,
 	}, nil
 }
 
-func cleanDomains(in []string) []string {
+func cleanDomains(field string, in []string) ([]string, error) {
 	if len(in) == 0 {
-		return nil
+		return nil, nil
+	}
+	if len(in) > maxDomainFilterEntries {
+		return nil, fmt.Errorf("webegress: %s exceeds %d entries: %w", field, maxDomainFilterEntries, constants.ErrValidationFailed)
 	}
 	out := make([]string, 0, len(in))
 	for _, d := range in {
-		if trimmed := strings.TrimSpace(d); trimmed != "" {
-			out = append(out, trimmed)
+		trimmed := strings.TrimSpace(d)
+		if trimmed == "" {
+			continue
+		}
+		if len(trimmed) > maxDomainFilterLength {
+			return nil, fmt.Errorf("webegress: %s entry exceeds %d bytes: %w", field, maxDomainFilterLength, constants.ErrValidationFailed)
+		}
+		out = append(out, trimmed)
+	}
+	return out, nil
+}
+
+func isNumericHostLabel(host string) bool {
+	if host == "" {
+		return false
+	}
+	allDigits := true
+	for i := 0; i < len(host); i++ {
+		if host[i] < '0' || host[i] > '9' {
+			allDigits = false
+			break
 		}
 	}
-	return out
+	if allDigits {
+		return true
+	}
+	if strings.HasPrefix(host, "0x") || strings.HasPrefix(host, "0X") {
+		return true
+	}
+	// Reject dotted octal/hex IP forms (e.g. 0177.0.0.1).
+	parts := strings.Split(host, ".")
+	if len(parts) >= 2 && len(parts) <= 4 {
+		allNum := true
+		for _, p := range parts {
+			if p == "" {
+				allNum = false
+				break
+			}
+			if strings.HasPrefix(p, "0x") || strings.HasPrefix(p, "0X") {
+				continue
+			}
+			for i := 0; i < len(p); i++ {
+				if p[i] < '0' || p[i] > '9' {
+					allNum = false
+					break
+				}
+			}
+			if !allNum {
+				break
+			}
+		}
+		if allNum {
+			return true
+		}
+	}
+	return false
 }
 
 // ValidatePublicURL enforces that rawURL is a public http/https URL with no
-// embedded credentials and no loopback, private, link-local, or cloud metadata
-// host.
+// embedded credentials and no loopback, private, link-local, CGNAT, reserved,
+// or cloud metadata host.
 func ValidatePublicURL(rawURL string) (*url.URL, error) {
 	trimmed := normalizeURLKey(rawURL)
 	if trimmed == "" {
@@ -260,19 +389,30 @@ func ValidatePublicURL(rawURL string) (*url.URL, error) {
 		return nil, fmt.Errorf("webegress: embedded credentials rejected: %w", constants.ErrWebEgressBlocked)
 	}
 	host := strings.ToLower(strings.TrimSuffix(parsed.Hostname(), "."))
+	if strings.Contains(host, "%") {
+		return nil, fmt.Errorf("webegress: zoned IPv6 host %q rejected: %w", host, constants.ErrMCPValidateURLPrivateAddress)
+	}
 	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
 		return nil, fmt.Errorf("webegress: host %q: %w", host, constants.ErrMCPValidateURLLoopbackAddress)
 	}
 	if host == "metadata.google.internal" || host == "metadata" || strings.HasSuffix(host, ".internal") {
 		return nil, fmt.Errorf("webegress: host %q: %w", host, constants.ErrMCPValidateURLPrivateAddress)
 	}
-	if ip := net.ParseIP(host); ip != nil {
-		if ip.IsLoopback() {
+	if addr, err := netip.ParseAddr(host); err == nil {
+		addr = addr.Unmap()
+		if addr.IsLoopback() {
 			return nil, fmt.Errorf("webegress: ip %q: %w", host, constants.ErrMCPValidateURLLoopbackAddress)
 		}
-		if ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() {
+		if addr.IsPrivate() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsUnspecified() || addr.IsMulticast() {
 			return nil, fmt.Errorf("webegress: ip %q: %w", host, constants.ErrMCPValidateURLPrivateAddress)
 		}
+		for _, prefix := range extraBlockedPrefixes {
+			if prefix.Contains(addr) {
+				return nil, fmt.Errorf("webegress: reserved ip %q: %w", host, constants.ErrMCPValidateURLPrivateAddress)
+			}
+		}
+	} else if isNumericHostLabel(host) {
+		return nil, fmt.Errorf("webegress: non-canonical numeric host %q: %w", host, constants.ErrMCPValidateURLPrivateAddress)
 	}
 	return parsed, nil
 }

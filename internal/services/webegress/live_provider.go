@@ -10,10 +10,12 @@ package webegress
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -50,7 +52,21 @@ func NewLiveProvider(vault CredentialVault) (*LiveProvider, error) {
 	if vault == nil {
 		return nil, fmt.Errorf("webegress: live provider: %w", constants.ErrVaultNotInitialized)
 	}
-	baseClient := &http.Client{Timeout: webProviderRequestTimeout}
+	transport := &http.Transport{
+		DialContext: (&net.Dialer{
+			Timeout:   10 * time.Second,
+			KeepAlive: 30 * time.Second,
+		}).DialContext,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: webProviderRequestTimeout,
+		TLSClientConfig: &tls.Config{
+			MinVersion: tls.VersionTLS12,
+		},
+	}
+	baseClient := &http.Client{
+		Timeout:   webProviderRequestTimeout,
+		Transport: transport,
+	}
 	return &LiveProvider{
 		vault:             vault,
 		client:            httpclient.WithoutRedirects(baseClient, http.ErrUseLastResponse),

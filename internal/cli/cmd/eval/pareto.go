@@ -10,9 +10,11 @@ package eval
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -128,15 +130,22 @@ func paretoServeCmd(deps nativeEvalDeps) *cobra.Command {
 					Handler:           srv,
 					ReadHeaderTimeout: 10 * time.Second,
 				}
+				srvCtx, cancel := context.WithCancel(ctx)
+				defer cancel()
+				shutDone := make(chan struct{})
 				go func() {
-					<-ctx.Done()
-					shutCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-					defer cancel()
+					defer close(shutDone)
+					<-srvCtx.Done()
+					shutCtx, shutCancel := context.WithTimeout(context.Background(), 3*time.Second)
+					defer shutCancel()
 					_ = httpSrv.Shutdown(shutCtx)
 				}()
 				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Serving stateful benchmark %s/%s over MCP HTTP on http://%s\n", suite, taskID, ln.Addr().String())
-				if err := httpSrv.Serve(ln); err != nil && err != http.ErrServerClosed {
-					return fmt.Errorf("evaluation pareto serve: %w", err)
+				serveErr := httpSrv.Serve(ln)
+				cancel()
+				<-shutDone
+				if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+					return fmt.Errorf("evaluation pareto serve: %w", serveErr)
 				}
 				return nil
 			}
@@ -209,11 +218,16 @@ func paretoRunCmd(deps nativeEvalDeps) *cobra.Command {
 				return fmt.Errorf("evaluation pareto run: listen local env server: %w", err)
 			}
 			localHTTP := &http.Server{Handler: envSrv, ReadHeaderTimeout: 10 * time.Second}
-			go func() { _ = localHTTP.Serve(ln) }()
+			localDone := make(chan struct{})
+			go func() {
+				defer close(localDone)
+				_ = localHTTP.Serve(ln)
+			}()
 			defer func() {
 				shutCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 				defer cancel()
 				_ = localHTTP.Shutdown(shutCtx)
+				<-localDone
 			}()
 
 			directURL := "http://" + ln.Addr().String()
@@ -229,14 +243,20 @@ func paretoRunCmd(deps nativeEvalDeps) *cobra.Command {
 					continue
 				}
 				endpoint := strings.TrimSpace(governedEndpoint)
-				var httpClient *http.Client
 				if endpoint == "" {
+					endpoint = cfg.OperatorPublicURL() + constants.APIPaths.MCPEndpoint
+				}
+				parsedEP, err := url.Parse(endpoint)
+				if err != nil || (parsedEP.Scheme != "https" && parsedEP.Scheme != "http") || strings.TrimSpace(parsedEP.Host) == "" {
+					return fmt.Errorf("%w: invalid --governed-mcp-url %q", constants.ErrEvaluationFlagsInvalid, endpoint)
+				}
+				var httpClient *http.Client
+				if parsedEP.Scheme == "https" {
 					mtlsClient, err := auth.BuildMTLSClient(fileSvc, cfg, 60*time.Second)
 					if err != nil {
 						return fmt.Errorf("evaluation pareto run: build mTLS client for governed profile %q: %w", p, err)
 					}
 					httpClient = mtlsClient
-					endpoint = cfg.OperatorPublicURL() + constants.APIPaths.MCPEndpoint
 				}
 				gt, err := pareto.NewGovernedMCPTransport(endpoint, httpClient)
 				if err != nil {

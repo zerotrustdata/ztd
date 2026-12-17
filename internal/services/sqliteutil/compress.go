@@ -12,7 +12,11 @@ import (
 	"compress/gzip"
 	"fmt"
 	"io"
+
+	"github.com/zerotrustdata/ztd/internal/constants"
 )
+
+const maxDecompressedBytes = 128 * 1024 * 1024
 
 func Compress(data []byte) ([]byte, error) {
 	if len(data) == 0 {
@@ -39,9 +43,12 @@ func Decompress(data []byte) ([]byte, error) {
 	}
 	defer reader.Close()
 
-	decompressed, err := io.ReadAll(reader)
+	decompressed, err := io.ReadAll(io.LimitReader(reader, maxDecompressedBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("decompress: gzip read: %w", err)
+	}
+	if len(decompressed) > maxDecompressedBytes {
+		return nil, fmt.Errorf("decompress: payload exceeds %d byte limit: %w", maxDecompressedBytes, constants.ErrValidationFailed)
 	}
 	return decompressed, nil
 }

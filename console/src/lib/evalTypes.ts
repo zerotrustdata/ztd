@@ -102,6 +102,7 @@ export interface EvalTaskSummary {
   id: string;
   command_key: string;
   command: string[];
+  args?: string[];
   status: EvalTaskStatus;
   exit_code: number;
   started_at: string;

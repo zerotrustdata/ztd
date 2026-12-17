@@ -111,7 +111,7 @@ Each executing runtime (Gateway, each Operator) is strictly authoritative for it
 ```text
 cmd/ztd/              Binary entry point
 internal/cli/cmd/     Cobra CLI command groups (gw, auth, consensus, mcp, operator, autochthon, vault,
-                      test, audit, report, public, swagger, tui, version, compliance, eval)
+                      test, audit, report, public, swagger, tui, version, compliance, eval, harness)
 internal/services/    Gateway, outbound Operator, governance (L1–L5), consensus, storage, network,
                       vault, SSE, pubsub, MCP native tools, evaluation, compliance
 protocol/             Canonical Protobuf contracts, constants registries, generated Go/TypeScript bindings
@@ -130,6 +130,7 @@ docs/                 Full platform documentation and developer invariant specif
 `docs/devs/` is written specifically for maintainers and coding agents, enforcing concrete invariant IDs (`INV-*`). Review the corresponding guide before editing code in that area:
 
 - **`docs/devs/devs.md`** — Coding invariants: error handling conventions (`internal/constants/errors.go`), typed-contract requirements, `.ztd/` filesystem rules, dependency construction order, doctrine loading, and native MCP tool registration.
+- **`docs/devs/python.md`** — Python coding invariants: PEP 723 packaging, network/filesystem security, typed contracts, CLI stream discipline, and deterministic `unittest` coverage.
 - **`docs/devs/codemap.md`** — Package architecture map detailing runtime modes, CLI groups, and persistence store ownership.
 - **`docs/devs/tests.md`** — Four-tier test model, test isolation rules, fixture lifecycle (`t.Cleanup`, banning `t.Parallel()` in Tier 2/3, avoiding double teardown of `NewGatewayFixture`), and `testutil` helpers.
 - **`docs/architecture/console.md`** — Console frontend architecture, routing, API client, and embed lifecycle.

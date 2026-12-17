@@ -1338,7 +1338,7 @@ func launchAgentWithOptions(agentID string, extraArgs []string, opts agentRunOpt
 	if cleanup != nil {
 		defer cleanup()
 	}
-	return launchAgentProcessWithSandbox(integration, extraArgs, launchArgs, configPath, opts)
+	return launchAgentProcessWithSandbox(context.Background(), integration, extraArgs, launchArgs, configPath, opts)
 }
 
 // prepareAgentLaunch validates the agent binary, writes the agent config, computes launch
@@ -1372,29 +1372,15 @@ func prepareAgentLaunch(ctx context.Context, fileSvc fs.RuntimeFileService, agen
 	return prepared.ConfigPath, prepared.Cleanup, prepared.LaunchArgs, nil
 }
 
-// launchAgentProcess spawns the agent binary. The agent inherits the caller's
-// environment unchanged; governance identity is carried by the generated MCP config.
-func launchAgentProcess(integration agent.Integration, extraArgs, launchArgs []string) error {
-	return launchAgentProcessWithSandbox(integration, extraArgs, launchArgs, "", agentRunOptions{})
-}
-
-func launchAgentProcessWithSandbox(integration agent.Integration, extraArgs, launchArgs []string, configPath string, opts agentRunOptions) error {
+func launchAgentProcessWithSandbox(ctx context.Context, integration agent.Integration, extraArgs, launchArgs []string, configPath string, opts agentRunOptions) error {
 	agentBin, err := exec.LookPath(integration.BinaryName)
 	if err != nil {
 		return fmt.Errorf("%w: %q not found in PATH — is it installed?", constants.ErrAgentNotInPath, integration.BinaryName)
 	}
 
-	if integration.ToolLockdown == agent.LockdownPartial {
-		if opts.Sandbox {
-			fmt.Fprintf(os.Stderr, "[ztd] Kernel sandbox active (%s): %s native filesystem/syscall side channels are confined to workspace\n", sandbox.ProbeCapabilities().Backend, integration.ID)
-		} else {
-			fmt.Fprintf(os.Stderr, "[ztd] WARNING: %s cannot disable its native tools; actions it takes without MCP bypass ztd governance (pass --sandbox for kernel confinement)\n", integration.ID)
-		}
-	}
 	launchArgs = agent.RewriteGooseLaunch(launchArgs, extraArgs)
-	fmt.Fprintf(os.Stderr, "[ztd] Launching %s with L1-L5 governance via gateway\n", integration.ID)
 
-	agentCmd := exec.Command(agentBin, append(launchArgs, extraArgs...)...) //nolint:gosec
+	agentCmd := exec.CommandContext(ctx, agentBin, append(launchArgs, extraArgs...)...) //nolint:gosec
 	agentCmd.Stdin = os.Stdin
 	agentCmd.Stdout = os.Stdout
 	agentCmd.Stderr = os.Stderr
@@ -1413,22 +1399,21 @@ func launchAgentProcessWithSandbox(integration agent.Integration, extraArgs, lau
 			return fmt.Errorf("mcp: agent sandbox: resolve cwd: %w", err)
 		}
 		prof := sandbox.ExternalAgentProfile(workDir, configPath, "", netMode)
-		wrapped, cleanup, err := sandbox.WrapCmd(context.Background(), agentCmd, prof)
+		wrapped, cleanup, err := sandbox.WrapCmd(ctx, agentCmd, prof)
 		if err != nil {
 			return fmt.Errorf("mcp: agent sandbox: %w", err)
 		}
 		defer cleanup()
 		agentCmd = wrapped
+		if integration.ToolLockdown == agent.LockdownPartial {
+			fmt.Fprintf(os.Stderr, "[ztd] Kernel sandbox active (%s): %s native filesystem/syscall side channels are confined to workspace\n", sandbox.ProbeCapabilities().Backend, integration.ID)
+		}
+	} else if integration.ToolLockdown == agent.LockdownPartial {
+		fmt.Fprintf(os.Stderr, "[ztd] WARNING: %s cannot disable its native tools; actions it takes without MCP bypass ztd governance (pass --sandbox for kernel confinement)\n", integration.ID)
 	}
+	fmt.Fprintf(os.Stderr, "[ztd] Launching %s with L1-L5 governance via gateway\n", integration.ID)
 
 	return agentCmd.Run()
-}
-
-func runMCPAgentRun(args []string, verify bool, posture constants.Posture, fileSvcFactory func(string, *slog.Logger) (fs.RuntimeFileService, error), enrollerFactory authcmd.EnrollerFactory) error {
-	return runMCPAgentRunWithOptions(args, agentRunOptions{
-		Verify:  verify,
-		Posture: posture,
-	}, fileSvcFactory, enrollerFactory)
 }
 
 func runMCPAgentRunWithOptions(args []string, opts agentRunOptions, fileSvcFactory func(string, *slog.Logger) (fs.RuntimeFileService, error), enrollerFactory authcmd.EnrollerFactory) error {

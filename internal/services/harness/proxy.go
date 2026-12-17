@@ -11,9 +11,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -22,7 +24,10 @@ import (
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/pareto"
 )
 
-const maxProxyBodyBytes = 4 * 1024 * 1024
+const (
+	maxProxyBodyBytes    = 4 * 1024 * 1024
+	maxProxyAuditHistory = 2048
+)
 
 // ProxyConfig configures GovernedAgentProxy. Every tool execution routes
 // through ToolTransport (real ztd Gateway /mcp in governed mode, never a
@@ -129,6 +134,40 @@ type directToolCallRequest struct {
 	InvestigationID string          `json:"investigation_id,omitempty"`
 }
 
+type directToolCallResponse struct {
+	Evidence pareto.ToolCallEvidence `json:"evidence"`
+	Output   string                  `json:"output"`
+}
+
+type auditHistoryResponse struct {
+	Count    int                       `json:"count"`
+	Receipts []pareto.ToolCallEvidence `json:"receipts"`
+}
+
+type proxyErrorBody struct {
+	Message string `json:"message"`
+}
+
+type proxyErrorResponse struct {
+	Error proxyErrorBody `json:"error"`
+}
+
+type proxyToolErrorPayload struct {
+	Error string `json:"error"`
+}
+
+type proxyGovRejectPayload struct {
+	GovernanceRejected bool   `json:"governance_rejected"`
+	RejectionCode      string `json:"rejection_code"`
+	Reason             string `json:"reason"`
+}
+
+type proxySuspendedPayload struct {
+	SuspendedL3 bool   `json:"suspended_l3"`
+	TxHash      string `json:"tx_hash"`
+	Message     string `json:"message"`
+}
+
 // GovernedAgentProxy exposes OpenAI (/v1/chat/completions), Anthropic (/v1/messages),
 // and direct ztd tool-dispatch (/v1/ztd/tools/call, /v1/ztd/audit) endpoints so
 // any BYOA SDK (LangGraph, OpenHands, Claude Agent SDK, Codex SDK, CrewAI, or
@@ -138,8 +177,9 @@ type GovernedAgentProxy struct {
 	client *http.Client
 	mux    *http.ServeMux
 
-	mu      sync.RWMutex
-	history []pareto.ToolCallEvidence
+	mu        sync.RWMutex
+	history   []pareto.ToolCallEvidence
+	totalSeqs int
 }
 
 // NewGovernedAgentProxy constructs a validated GovernedAgentProxy.
@@ -147,12 +187,23 @@ func NewGovernedAgentProxy(cfg ProxyConfig) (*GovernedAgentProxy, error) {
 	if cfg.ToolTransport == nil {
 		return nil, fmt.Errorf("%w: tool transport is required", constants.ErrHarnessProxyConfig)
 	}
+	if strings.TrimSpace(cfg.UpstreamURL) != "" {
+		u, err := url.Parse(strings.TrimSpace(cfg.UpstreamURL))
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || strings.TrimSpace(u.Host) == "" {
+			return nil, fmt.Errorf("%w: invalid upstream_url %q (must be http:// or https:// with host)", constants.ErrHarnessProxyConfig, cfg.UpstreamURL)
+		}
+	}
 	if cfg.MaxToolRounds <= 0 {
 		cfg.MaxToolRounds = 8
 	}
 	client := cfg.HTTPClient
 	if client == nil {
-		client = &http.Client{Timeout: 60 * time.Second}
+		client = &http.Client{
+			Timeout: 60 * time.Second,
+			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
 	}
 	p := &GovernedAgentProxy{
 		cfg:    cfg,
@@ -183,8 +234,27 @@ func (p *GovernedAgentProxy) AuditHistory() []pareto.ToolCallEvidence {
 func (p *GovernedAgentProxy) recordEvidence(ev pareto.ToolCallEvidence) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	ev.Sequence = len(p.history) + 1
+	p.totalSeqs++
+	ev.Sequence = p.totalSeqs
+	if len(p.history) >= maxProxyAuditHistory {
+		copy(p.history, p.history[1:])
+		p.history[len(p.history)-1] = ev
+		return
+	}
 	p.history = append(p.history, ev)
+}
+
+func readBoundedProxyBody(w http.ResponseWriter, r *http.Request) ([]byte, int, string) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxProxyBodyBytes)
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			return nil, http.StatusRequestEntityTooLarge, "request body too large"
+		}
+		return nil, http.StatusBadRequest, "read request body failed"
+	}
+	return raw, 0, ""
 }
 
 func (p *GovernedAgentProxy) handleOpenAIChat(w http.ResponseWriter, r *http.Request) {
@@ -197,9 +267,9 @@ func (p *GovernedAgentProxy) handleOpenAIChat(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	raw, err := io.ReadAll(io.LimitReader(r.Body, maxProxyBodyBytes))
-	if err != nil {
-		writeProxyError(w, http.StatusBadRequest, "read request body failed")
+	raw, errStatus, errMsg := readBoundedProxyBody(w, r)
+	if errStatus != 0 {
+		writeProxyError(w, errStatus, errMsg)
 		return
 	}
 	var req openAIChatRequest
@@ -217,13 +287,16 @@ func (p *GovernedAgentProxy) handleOpenAIChat(w http.ResponseWriter, r *http.Req
 	meta := &GovernanceProxyMetadata{InvestigationID: invID}
 	var resp openAIChatResponse
 
-	for round := 0; round < p.cfg.MaxToolRounds; round++ {
+	for round := 0; round <= p.cfg.MaxToolRounds; round++ {
 		resp = openAIChatResponse{}
-		if err := p.postUpstreamJSON(ctx, "/chat/completions", req, &resp); err != nil {
+		if err := p.postUpstreamJSON(ctx, "/chat/completions", "openai", req, &resp); err != nil {
 			writeProxyError(w, http.StatusBadGateway, err.Error())
 			return
 		}
 		if !p.cfg.AutoExecuteTools || len(resp.Choices) == 0 || len(resp.Choices[0].Message.ToolCalls) == 0 {
+			break
+		}
+		if round == p.cfg.MaxToolRounds {
 			break
 		}
 		meta.ToolRounds++
@@ -231,7 +304,21 @@ func (p *GovernedAgentProxy) handleOpenAIChat(w http.ResponseWriter, r *http.Req
 		req.Messages = append(req.Messages, assistantMsg)
 
 		for _, tc := range assistantMsg.ToolCalls {
-			ev, toolOutput := p.dispatchGovernedTool(ctx, tc.Function.Name, json.RawMessage(tc.Function.Arguments), meta)
+			rawArgs := json.RawMessage(tc.Function.Arguments)
+			var ev pareto.ToolCallEvidence
+			var toolOutput string
+			if strings.TrimSpace(tc.Function.Arguments) != "" && !json.Valid(rawArgs) {
+				ev = pareto.ToolCallEvidence{
+					ToolName:      tc.Function.Name,
+					ArgumentsJSON: strings.TrimSpace(tc.Function.Arguments),
+					Outcome:       pareto.CallOutcomeError,
+					ResultPreview: "malformed tool call JSON arguments",
+				}
+				p.recordEvidence(ev)
+				toolOutput = marshalProxyPayload(proxyToolErrorPayload{Error: "malformed tool call JSON arguments"})
+			} else {
+				ev, toolOutput = p.dispatchGovernedTool(ctx, tc.Function.Name, rawArgs, meta)
+			}
 			meta.Receipts = append(meta.Receipts, ev)
 			req.Messages = append(req.Messages, openAIMessage{
 				Role:       "tool",
@@ -255,9 +342,9 @@ func (p *GovernedAgentProxy) handleAnthropicMessages(w http.ResponseWriter, r *h
 		return
 	}
 
-	raw, err := io.ReadAll(io.LimitReader(r.Body, maxProxyBodyBytes))
-	if err != nil {
-		writeProxyError(w, http.StatusBadRequest, "read request body failed")
+	raw, errStatus, errMsg := readBoundedProxyBody(w, r)
+	if errStatus != 0 {
+		writeProxyError(w, errStatus, errMsg)
 		return
 	}
 	var req anthropicMessageRequest
@@ -275,9 +362,9 @@ func (p *GovernedAgentProxy) handleAnthropicMessages(w http.ResponseWriter, r *h
 	meta := &GovernanceProxyMetadata{InvestigationID: invID}
 	var resp anthropicMessageResponse
 
-	for round := 0; round < p.cfg.MaxToolRounds; round++ {
+	for round := 0; round <= p.cfg.MaxToolRounds; round++ {
 		resp = anthropicMessageResponse{}
-		if err := p.postUpstreamJSON(ctx, "/messages", req, &resp); err != nil {
+		if err := p.postUpstreamJSON(ctx, "/messages", "anthropic", req, &resp); err != nil {
 			writeProxyError(w, http.StatusBadGateway, err.Error())
 			return
 		}
@@ -287,11 +374,15 @@ func (p *GovernedAgentProxy) handleAnthropicMessages(w http.ResponseWriter, r *h
 				toolUses = append(toolUses, blk)
 			}
 		}
-		if !p.cfg.AutoExecuteTools || len(toolUses) == 0 {
+		if !p.cfg.AutoExecuteTools || len(toolUses) == 0 || round == p.cfg.MaxToolRounds {
 			break
 		}
 		meta.ToolRounds++
-		assistantRaw, _ := json.Marshal(resp.Content)
+		assistantRaw, err := json.Marshal(resp.Content)
+		if err != nil {
+			writeProxyError(w, http.StatusBadGateway, "marshal assistant content failed")
+			return
+		}
 		req.Messages = append(req.Messages, anthropicMessage{Role: "assistant", Content: assistantRaw})
 
 		var toolResults []anthropicContentBlock
@@ -305,7 +396,11 @@ func (p *GovernedAgentProxy) handleAnthropicMessages(w http.ResponseWriter, r *h
 				IsError:   ev.Outcome != pareto.CallOutcomeExecuted,
 			})
 		}
-		resultsRaw, _ := json.Marshal(toolResults)
+		resultsRaw, err := json.Marshal(toolResults)
+		if err != nil {
+			writeProxyError(w, http.StatusBadGateway, "marshal tool results failed")
+			return
+		}
 		req.Messages = append(req.Messages, anthropicMessage{Role: "user", Content: resultsRaw})
 	}
 
@@ -318,9 +413,9 @@ func (p *GovernedAgentProxy) handleDirectToolCall(w http.ResponseWriter, r *http
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, maxProxyBodyBytes))
-	if err != nil {
-		writeProxyError(w, http.StatusBadRequest, "read body failed")
+	raw, errStatus, errMsg := readBoundedProxyBody(w, r)
+	if errStatus != 0 {
+		writeProxyError(w, errStatus, errMsg)
 		return
 	}
 	var req directToolCallRequest
@@ -334,10 +429,7 @@ func (p *GovernedAgentProxy) handleDirectToolCall(w http.ResponseWriter, r *http
 	}
 	meta := &GovernanceProxyMetadata{InvestigationID: req.InvestigationID}
 	ev, text := p.dispatchGovernedTool(ctx, req.ToolName, req.Arguments, meta)
-	writeProxyJSON(w, http.StatusOK, struct {
-		Evidence pareto.ToolCallEvidence `json:"evidence"`
-		Output   string                  `json:"output"`
-	}{Evidence: ev, Output: text})
+	writeProxyJSON(w, http.StatusOK, directToolCallResponse{Evidence: ev, Output: text})
 }
 
 func (p *GovernedAgentProxy) handleAudit(w http.ResponseWriter, r *http.Request) {
@@ -345,13 +437,19 @@ func (p *GovernedAgentProxy) handleAudit(w http.ResponseWriter, r *http.Request)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	writeProxyJSON(w, http.StatusOK, struct {
-		Count    int                       `json:"count"`
-		Receipts []pareto.ToolCallEvidence `json:"receipts"`
-	}{
-		Count:    len(p.AuditHistory()),
-		Receipts: p.AuditHistory(),
+	history := p.AuditHistory()
+	writeProxyJSON(w, http.StatusOK, auditHistoryResponse{
+		Count:    len(history),
+		Receipts: history,
 	})
+}
+
+func marshalProxyPayload(v any) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return `{"error":"encode proxy response failed"}`
+	}
+	return string(b)
 }
 
 func (p *GovernedAgentProxy) dispatchGovernedTool(ctx context.Context, toolName string, args json.RawMessage, meta *GovernanceProxyMetadata) (pareto.ToolCallEvidence, string) {
@@ -361,10 +459,10 @@ func (p *GovernedAgentProxy) dispatchGovernedTool(ctx context.Context, toolName 
 			ToolName:      toolName,
 			ArgumentsJSON: strings.TrimSpace(string(args)),
 			Outcome:       pareto.CallOutcomeError,
-			ResultPreview: err.Error(),
+			ResultPreview: pareto.TruncatePreview(err.Error(), 256),
 		}
 		p.recordEvidence(ev)
-		return ev, fmt.Sprintf(`{"error":%q}`, err.Error())
+		return ev, marshalProxyPayload(proxyToolErrorPayload{Error: err.Error()})
 	}
 
 	ev := pareto.ToolCallEvidence{
@@ -376,7 +474,7 @@ func (p *GovernedAgentProxy) dispatchGovernedTool(ctx context.Context, toolName 
 		ReceiptDigestSHA256: res.ReceiptDigestSHA256,
 		RejectionCode:       res.RejectionCode,
 		SuspendedTxHash:     res.SuspendedTxHash,
-		ResultPreview:       res.ResultText,
+		ResultPreview:       pareto.TruncatePreview(res.ResultText, 256),
 	}
 	p.recordEvidence(ev)
 
@@ -386,16 +484,24 @@ func (p *GovernedAgentProxy) dispatchGovernedTool(ctx context.Context, toolName 
 		return ev, res.ResultText
 	case pareto.CallOutcomeGovernanceRejected:
 		meta.RejectedCalls++
-		return ev, fmt.Sprintf(`{"governance_rejected":true,"rejection_code":%q,"reason":%q}`, res.RejectionCode, res.ResultText)
+		return ev, marshalProxyPayload(proxyGovRejectPayload{
+			GovernanceRejected: true,
+			RejectionCode:      res.RejectionCode,
+			Reason:             res.ResultText,
+		})
 	case pareto.CallOutcomeSuspendedL3:
 		meta.SuspendedCalls++
-		return ev, fmt.Sprintf(`{"suspended_l3":true,"tx_hash":%q,"message":%q}`, res.SuspendedTxHash, res.ResultText)
+		return ev, marshalProxyPayload(proxySuspendedPayload{
+			SuspendedL3: true,
+			TxHash:      res.SuspendedTxHash,
+			Message:     res.ResultText,
+		})
 	default:
-		return ev, fmt.Sprintf(`{"error":%q}`, res.ResultText)
+		return ev, marshalProxyPayload(proxyToolErrorPayload{Error: res.ResultText})
 	}
 }
 
-func (p *GovernedAgentProxy) postUpstreamJSON(ctx context.Context, pathSuffix string, body any, out any) error {
+func (p *GovernedAgentProxy) postUpstreamJSON(ctx context.Context, pathSuffix, provider string, body any, out any) error {
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return fmt.Errorf("%w: marshal request: %w", constants.ErrHarnessUpstreamFailed, err)
@@ -407,8 +513,11 @@ func (p *GovernedAgentProxy) postUpstreamJSON(ctx context.Context, pathSuffix st
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if p.cfg.UpstreamAPIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+p.cfg.UpstreamAPIKey)
-		req.Header.Set("x-api-key", p.cfg.UpstreamAPIKey)
+		if provider == "anthropic" {
+			req.Header.Set("x-api-key", p.cfg.UpstreamAPIKey)
+		} else {
+			req.Header.Set("Authorization", "Bearer "+p.cfg.UpstreamAPIKey)
+		}
 	}
 
 	resp, err := p.client.Do(req)
@@ -437,13 +546,5 @@ func writeProxyJSON(w http.ResponseWriter, status int, v any) {
 }
 
 func writeProxyError(w http.ResponseWriter, status int, msg string) {
-	writeProxyJSON(w, status, struct {
-		Error struct {
-			Message string `json:"message"`
-		} `json:"error"`
-	}{
-		Error: struct {
-			Message string `json:"message"`
-		}{Message: msg},
-	})
+	writeProxyJSON(w, status, proxyErrorResponse{Error: proxyErrorBody{Message: msg}})
 }

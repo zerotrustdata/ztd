@@ -118,7 +118,7 @@ export function EvalProvider({ children }: { children: ReactNode }) {
     return () => {
       active = false;
     };
-  }, [selectedTaskId, tasks]);
+  }, [selectedTaskId]);
 
   const execCommand = useCallback(async <T = unknown>(req: EvalCommandRequest): Promise<EvalExecResponse<T>> => {
     return evalClient.exec<T>(req);

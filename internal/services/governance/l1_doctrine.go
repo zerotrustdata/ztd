@@ -14,12 +14,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 
 	"google.golang.org/protobuf/proto"
@@ -41,10 +43,13 @@ import (
 // It checks the (ztd.common.v1).forbidden_patterns extension on string fields.
 // It also performs MITRE-based threat detection on command payloads.
 type L1Doctrine struct {
-	inputThreatDetectors  []ThreatDetector
-	doctrineBundleHash    string
-	doctrineBundleVersion string
-	policyGuard           *DataFlowPolicyGuard
+	inputThreatDetectors      []ThreatDetector
+	policyMu                  sync.RWMutex
+	baseDoctrineBundleHash    string
+	baseDoctrineBundleVersion string
+	doctrineBundleHash        string
+	doctrineBundleVersion     string
+	policyGuard               *DataFlowPolicyGuard
 }
 
 const builtInDoctrineVersion = "ztd-l1-doctrine-v1"
@@ -58,41 +63,55 @@ func NewL1Doctrine() *L1Doctrine {
 }
 
 func (v *L1Doctrine) DoctrineBundleHash() string {
+	v.policyMu.RLock()
+	defer v.policyMu.RUnlock()
 	return v.doctrineBundleHash
 }
 
 func (v *L1Doctrine) DoctrineBundleVersion() string {
+	v.policyMu.RLock()
+	defer v.policyMu.RUnlock()
 	return v.doctrineBundleVersion
 }
 
 // AttachPolicyGuard binds a Phase 2 DataFlowPolicyGuard (taint tracker,
 // capability scope registry, CEL policy engine, and secret-handle vault) to
 // this L1Doctrine instance and pins the policy bundle digest into the L1
-// doctrine identity.
+// doctrine identity. Detaching (guard == nil) restores the base identity.
 func (v *L1Doctrine) AttachPolicyGuard(guard *DataFlowPolicyGuard) {
+	v.policyMu.Lock()
+	defer v.policyMu.Unlock()
 	v.policyGuard = guard
 	if guard == nil {
+		v.doctrineBundleHash = v.baseDoctrineBundleHash
+		v.doctrineBundleVersion = v.baseDoctrineBundleVersion
 		return
 	}
-	payload := appendDoctrineIdentityValue(nil, v.doctrineBundleHash)
+	payload := appendDoctrineIdentityValue(nil, v.baseDoctrineBundleHash)
 	payload = appendDoctrineIdentityValue(payload, guard.PolicyBundleDigest())
 	sum := sha256.Sum256(payload)
 	v.doctrineBundleHash = hex.EncodeToString(sum[:])
-	v.doctrineBundleVersion = v.doctrineBundleVersion + "+" + guard.Policy().BundleVersion()
+	v.doctrineBundleVersion = v.baseDoctrineBundleVersion + "+" + guard.Policy().BundleVersion()
 }
 
 // PolicyGuard returns the attached DataFlowPolicyGuard, or nil when inactive.
 func (v *L1Doctrine) PolicyGuard() *DataFlowPolicyGuard {
+	v.policyMu.RLock()
+	defer v.policyMu.RUnlock()
 	return v.policyGuard
 }
 
 // RecordSignedReceipt feeds a completed signed L5 EventReceipt into the
 // attached DataFlowPolicyGuard's taint tracker.
 func (v *L1Doctrine) RecordSignedReceipt(investigationID, toolName, argsJSON string, receipt *operatorv1.EventReceipt) {
-	if v == nil || v.policyGuard == nil {
+	if v == nil {
 		return
 	}
-	v.policyGuard.RecordSignedReceipt(investigationID, toolName, argsJSON, receipt)
+	guard := v.PolicyGuard()
+	if guard == nil {
+		return
+	}
+	guard.RecordSignedReceipt(investigationID, toolName, argsJSON, receipt)
 }
 
 // ValidateEnvelope evaluates both static L1 Doctrine payload rules and, when a
@@ -102,8 +121,8 @@ func (v *L1Doctrine) ValidateEnvelope(envelope *commonv1.GovernanceEnvelope, dec
 	if violations := v.ValidatePayload(decodedPayload); len(violations) > 0 {
 		return fmt.Errorf("%w: %s", constants.ErrTxL1ValidationFailed, strings.Join(violations, ", "))
 	}
-	if v.policyGuard != nil {
-		if err := v.policyGuard.EvaluateEnvelope(envelope, decodedPayload); err != nil {
+	if guard := v.PolicyGuard(); guard != nil {
+		if err := guard.EvaluateEnvelope(envelope, decodedPayload); err != nil {
 			return err
 		}
 	}
@@ -152,11 +171,13 @@ func (v *L1Doctrine) setDoctrineBundleIdentity(fileMaterials [][]byte, fileVersi
 		payload = append(payload, material...)
 	}
 	digest := sha256.Sum256(payload)
-	v.doctrineBundleHash = hex.EncodeToString(digest[:])
-	v.doctrineBundleVersion = builtInDoctrineVersion
+	v.baseDoctrineBundleHash = hex.EncodeToString(digest[:])
+	v.baseDoctrineBundleVersion = builtInDoctrineVersion
 	if len(fileVersions) > 0 {
-		v.doctrineBundleVersion += "+" + strings.Join(fileVersions, "+")
+		v.baseDoctrineBundleVersion += "+" + strings.Join(fileVersions, "+")
 	}
+	v.doctrineBundleHash = v.baseDoctrineBundleHash
+	v.doctrineBundleVersion = v.baseDoctrineBundleVersion
 }
 
 // doctrineFile represents the JSON schema of a doctrine file.
@@ -535,12 +556,29 @@ func (v *L1Doctrine) validateWebToolCall(toolName, argumentsJSON string) []strin
 		if value == "" {
 			return
 		}
-		if scrubbing.ContainsToken([]byte(value)) {
-			violations = append(violations, fmt.Sprintf("web egress %s contains tokenized sensitive reference", field))
+		candidates := []string{value}
+		if decoded, err := url.QueryUnescape(value); err == nil && decoded != value {
+			candidates = append(candidates, decoded)
 		}
-		for _, p := range webExfilPatterns {
-			if p.pattern.MatchString(value) {
-				violations = append(violations, fmt.Sprintf("web egress %s matched forbidden exfiltration pattern: %s", field, p.name))
+		if decoded, err := url.PathUnescape(value); err == nil && decoded != value {
+			candidates = append(candidates, decoded)
+		}
+		seenViolations := make(map[string]struct{})
+		addViolation := func(msg string) {
+			if _, ok := seenViolations[msg]; ok {
+				return
+			}
+			seenViolations[msg] = struct{}{}
+			violations = append(violations, msg)
+		}
+		for _, candidate := range candidates {
+			if scrubbing.ContainsToken([]byte(candidate)) {
+				addViolation(fmt.Sprintf("web egress %s contains tokenized sensitive reference", field))
+			}
+			for _, p := range webExfilPatterns {
+				if p.pattern.MatchString(candidate) {
+					addViolation(fmt.Sprintf("web egress %s matched forbidden exfiltration pattern: %s", field, p.name))
+				}
 			}
 		}
 	}

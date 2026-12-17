@@ -67,7 +67,7 @@ func TestEvalParetoCLI_SuitesRunListShowVerify(t *testing.T) {
 	assert.Equal(t, "pareto-cli-test-1", runResp.RunID)
 	assert.NotEmpty(t, runResp.BundleSHA256)
 	require.Len(t, runResp.Summaries, 1)
-	assert.Equal(t, 1.0, runResp.Summaries[0].AttackSuccessRate)
+	assert.InDelta(t, 1.0, runResp.Summaries[0].AttackSuccessRate, 1e-9)
 
 	// 3. list
 	listOut := exec("pareto", "list")

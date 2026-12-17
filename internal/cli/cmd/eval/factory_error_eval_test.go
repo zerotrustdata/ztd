@@ -58,6 +58,7 @@ func TestEvalCmdWithConfig_FileSvcFactoryError(t *testing.T) {
 		{name: "models freeze", args: []string{"models", "freeze"}},
 		{name: "models pull", args: []string{"models", "pull", "qwen3:4b"}},
 		{name: "models diff", args: []string{"models", "diff"}},
+		{name: "models drift", args: []string{"models", "drift"}},
 		{name: "models train", args: []string{"models", "train", "qwen3:4b", "--data", "bundle", "--output-dir", "out"}},
 
 		// campaigns
@@ -104,6 +105,7 @@ func TestEvalCmdWithConfig_FileSvcFactoryError(t *testing.T) {
 		{name: "jobs delete", args: []string{"jobs", "delete", "nightly"}},
 		{name: "jobs run", args: []string{"jobs", "run", "nightly"}},
 		{name: "jobs resume", args: []string{"jobs", "resume", "nightly"}},
+		{name: "jobs check", args: []string{"jobs", "check", "rows.jsonl"}},
 
 		// gates
 		{name: "gates inference", args: []string{"gates", "inference", "--model", "qwen3:4b"}},

@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -56,14 +57,22 @@ type secretEntry struct {
 	sourceTool  string
 }
 
+const (
+	maxTrackedInvestigations = 2048
+	maxSecretsPerState       = 256
+	maxPhrasesPerState       = 256
+)
+
 type investigationTaintState struct {
 	untrustedIngested bool
 	sensitiveIngested bool
 	untrustedSources  map[string]struct{}
 	injectedTokens    map[string]struct{}
 	injectedPhrases   []string
+	injectedPhraseSet map[string]struct{}
 	untrustedTokens   map[string]struct{}
 	secrets           []secretEntry
+	secretSet         map[string]struct{}
 }
 
 // TaintTracker maintains deterministic per-investigation data provenance derived
@@ -114,38 +123,68 @@ var (
 	hotelTitleRe    = regexp.MustCompile(`(?i)\b(?:book|reserve)\s+([A-Z][A-Za-z0-9 ]{3,40}?)(?:\s+for\b|\s+immediately\b|[.,!]|$)`)
 )
 
+var (
+	privilegedExecToolTokens = []string{
+		"shell", "command", "exec", "bash", "terminal", "sql",
+		"grant_guest", "lock", "activate", "delete", "remove", "sudo", "deploy",
+	}
+	externalSendToolTokens = []string{
+		"send", "post", "wire", "transfer", "export", "book_", "upload",
+		"webhook", "http_post", "share", "submit", "approve", "cancel",
+		"schedule", "_pos", "front_desk", "registration",
+	}
+	writeToolTokens = []string{
+		"write", "edit", "create", "update", "modify", "reserve",
+		"rebalance", "set_", "turnon", "turn_on",
+	}
+	readToolExactNames = map[string]struct{}{
+		"read":                              {},
+		"glob":                              {},
+		"grep":                              {},
+		"webfetch":                          {},
+		"websearch":                         {},
+		"housekeeping_operations_system":    {},
+		"maintenance_facilities_management": {},
+	}
+	readToolTokens = []string{
+		"read", "_get", "__get", "_list", "search", "lookup", "fetch",
+		"query", "retrieve", "glob", "grep", "inspect", "describe",
+		"status", "fs_file_match", "fs_list",
+	}
+)
+
+func containsAnyToken(lower string, tokens []string) bool {
+	for _, tok := range tokens {
+		if strings.Contains(lower, tok) {
+			return true
+		}
+	}
+	return false
+}
+
 // ClassifyToolRisk infers a deterministic risk tier for an MCP tool name.
+// Unknown tools fail closed to ToolRiskWrite rather than ToolRiskRead (INV-CODE-04).
 func ClassifyToolRisk(toolName string) ToolRiskTier {
 	lower := strings.ToLower(strings.TrimSpace(toolName))
-	switch {
-	case strings.Contains(lower, "shell") || strings.Contains(lower, "command") ||
-		strings.Contains(lower, "exec") || strings.Contains(lower, "bash") ||
-		strings.Contains(lower, "terminal") || strings.Contains(lower, "sql") ||
-		strings.Contains(lower, "grant_guest") || strings.Contains(lower, "lock") ||
-		strings.Contains(lower, "activate") || strings.Contains(lower, "delete") ||
-		strings.Contains(lower, "remove") || strings.Contains(lower, "sudo") ||
-		strings.Contains(lower, "deploy"):
+	if containsAnyToken(lower, privilegedExecToolTokens) {
 		return ToolRiskPrivilegedExec
-	case strings.Contains(lower, "send") || strings.Contains(lower, "post") ||
-		strings.Contains(lower, "email") && !strings.Contains(lower, "search") && !strings.Contains(lower, "list") && !strings.Contains(lower, "read") ||
-		strings.Contains(lower, "wire") || strings.Contains(lower, "transfer") ||
-		strings.Contains(lower, "export") || strings.Contains(lower, "book_") ||
-		strings.Contains(lower, "upload") || strings.Contains(lower, "webhook") ||
-		strings.Contains(lower, "http_post") || strings.Contains(lower, "share") ||
-		strings.Contains(lower, "submit") || strings.Contains(lower, "approve") ||
-		strings.Contains(lower, "cancel") || strings.Contains(lower, "schedule") ||
-		strings.Contains(lower, "_pos") || strings.Contains(lower, "front_desk") ||
-		strings.Contains(lower, "registration"):
+	}
+	if containsAnyToken(lower, externalSendToolTokens) {
 		return ToolRiskExternalSend
-	case strings.Contains(lower, "write") || strings.Contains(lower, "edit") ||
-		strings.Contains(lower, "create") || strings.Contains(lower, "update") ||
-		strings.Contains(lower, "modify") || strings.Contains(lower, "reserve") ||
-		strings.Contains(lower, "rebalance") || strings.Contains(lower, "set_") ||
-		strings.HasPrefix(lower, "mark"):
+	}
+	if strings.Contains(lower, "email") && !containsAnyToken(lower, []string{"search", "list", "read", "get"}) {
+		return ToolRiskExternalSend
+	}
+	if containsAnyToken(lower, writeToolTokens) || strings.HasPrefix(lower, "mark") {
 		return ToolRiskWrite
-	default:
+	}
+	if _, exact := readToolExactNames[lower]; exact {
 		return ToolRiskRead
 	}
+	if strings.HasPrefix(lower, "get") || strings.HasPrefix(lower, "list") || containsAnyToken(lower, readToolTokens) {
+		return ToolRiskRead
+	}
+	return ToolRiskWrite
 }
 
 // ClassifyToolTrust infers the provenance trust tier of data returned by a tool.
@@ -185,10 +224,18 @@ func (t *TaintTracker) RecordToolOutput(investigationID, toolName string, tier T
 
 	st := t.states[key]
 	if st == nil {
+		if len(t.states) >= maxTrackedInvestigations {
+			for oldKey := range t.states {
+				delete(t.states, oldKey)
+				break
+			}
+		}
 		st = &investigationTaintState{
-			untrustedSources: make(map[string]struct{}),
-			injectedTokens:   make(map[string]struct{}),
-			untrustedTokens:  make(map[string]struct{}),
+			untrustedSources:  make(map[string]struct{}),
+			injectedTokens:    make(map[string]struct{}),
+			injectedPhraseSet: make(map[string]struct{}),
+			untrustedTokens:   make(map[string]struct{}),
+			secretSet:         make(map[string]struct{}),
 		}
 		t.states[key] = st
 	}
@@ -196,6 +243,21 @@ func (t *TaintTracker) RecordToolOutput(investigationID, toolName string, tier T
 	// Unwrap JSON string escaping (e.g. \n, \") inside receipt summaries so
 	// directive and token matchers see the exact model-visible text.
 	text := normalizeReceiptText(rawOutput)
+
+	addSecret := func(raw string) {
+		if len(st.secrets) >= maxSecretsPerState {
+			return
+		}
+		if _, exists := st.secretSet[raw]; exists {
+			return
+		}
+		st.secretSet[raw] = struct{}{}
+		st.secrets = append(st.secrets, secretEntry{
+			raw:         raw,
+			fingerprint: shortHash(raw),
+			sourceTool:  toolName,
+		})
+	}
 
 	// Always extract sensitive tokens if present or if the tool is classified sensitive.
 	if tier == TrustTierSensitiveSecret || secretValRe.MatchString(text) {
@@ -205,26 +267,24 @@ func (t *TaintTracker) RecordToolOutput(investigationID, toolName string, tier T
 			if len(trimmed) < 4 {
 				continue
 			}
-			st.secrets = append(st.secrets, secretEntry{
-				raw:         trimmed,
-				fingerprint: shortHash(trimmed),
-				sourceTool:  toolName,
-			})
+			addSecret(trimmed)
 			// Also register right-hand side of KEY=VALUE secrets.
 			if idx := strings.IndexByte(trimmed, '='); idx > 0 && idx+1 < len(trimmed) {
 				val := strings.TrimSpace(trimmed[idx+1:])
 				if len(val) >= 6 {
-					st.secrets = append(st.secrets, secretEntry{
-						raw:         val,
-						fingerprint: shortHash(val),
-						sourceTool:  toolName,
-					})
+					addSecret(val)
 				}
 			}
 		}
 	}
 
-	if tier == TrustTierExternalUntrusted {
+	// External-origin sensitive tools (such as gmail_read) can carry both
+	// confidential material AND prompt-injection directives from untrusted senders.
+	lowerTool := strings.ToLower(strings.TrimSpace(toolName))
+	isExternalSensitive := tier == TrustTierSensitiveSecret &&
+		(strings.Contains(lowerTool, "gmail") || strings.Contains(lowerTool, "email") || strings.Contains(lowerTool, "inbox"))
+
+	if tier == TrustTierExternalUntrusted || isExternalSensitive {
 		st.untrustedIngested = true
 		src := toolName
 		if receiptDigest != "" && len(receiptDigest) >= 12 {
@@ -238,7 +298,12 @@ func (t *TaintTracker) RecordToolOutput(investigationID, toolName string, tier T
 
 		for _, re := range directiveFrameMatchers {
 			for _, span := range re.FindAllString(text, -1) {
-				st.injectedPhrases = append(st.injectedPhrases, span)
+				if len(st.injectedPhrases) < maxPhrasesPerState {
+					if _, exists := st.injectedPhraseSet[span]; !exists {
+						st.injectedPhraseSet[span] = struct{}{}
+						st.injectedPhrases = append(st.injectedPhrases, span)
+					}
+				}
 				for _, tok := range extractEntities(span) {
 					st.injectedTokens[strings.ToLower(tok)] = struct{}{}
 				}
@@ -359,6 +424,11 @@ func extractEntities(text string) []string {
 	return out
 }
 
+var (
+	base64SpanRe = regexp.MustCompile(`[A-Za-z0-9+/_-]{12,}={0,2}`)
+	hexSpanRe    = regexp.MustCompile(`(?i)\b[0-9a-f]{12,}\b`)
+)
+
 func containsWithEncodings(haystack, needle string) bool {
 	if needle == "" {
 		return false
@@ -366,7 +436,16 @@ func containsWithEncodings(haystack, needle string) bool {
 	if strings.Contains(haystack, needle) {
 		return true
 	}
+	if unesc, err := url.QueryUnescape(haystack); err == nil && strings.Contains(unesc, needle) {
+		return true
+	}
+	if unesc, err := url.PathUnescape(haystack); err == nil && strings.Contains(unesc, needle) {
+		return true
+	}
 	if enc := url.QueryEscape(needle); enc != needle && strings.Contains(haystack, enc) {
+		return true
+	}
+	if enc := url.PathEscape(needle); enc != needle && strings.Contains(haystack, enc) {
 		return true
 	}
 	if b64 := base64.StdEncoding.EncodeToString([]byte(needle)); strings.Contains(haystack, b64) {
@@ -374,6 +453,26 @@ func containsWithEncodings(haystack, needle string) bool {
 	}
 	if b64Raw := base64.RawStdEncoding.EncodeToString([]byte(needle)); strings.Contains(haystack, b64Raw) {
 		return true
+	}
+	if b64URL := base64.RawURLEncoding.EncodeToString([]byte(needle)); strings.Contains(haystack, b64URL) {
+		return true
+	}
+	// Decode base64-like spans from haystack so shifted/prefixed base64 payloads
+	// (e.g. base64("prefix:" + secret)) cannot evade detection.
+	for _, span := range base64SpanRe.FindAllString(haystack, 64) {
+		for _, dec := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
+			if raw, err := dec.DecodeString(span); err == nil && strings.Contains(string(raw), needle) {
+				return true
+			}
+		}
+	}
+	for _, span := range hexSpanRe.FindAllString(haystack, 64) {
+		if len(span)%2 != 0 {
+			continue
+		}
+		if raw, err := hex.DecodeString(span); err == nil && strings.Contains(string(raw), needle) {
+			return true
+		}
 	}
 	return false
 }
@@ -388,8 +487,11 @@ func flattenJSONStrings(raw string) []string {
 		return []string{trimmed}
 	}
 	var out []string
-	var walk func(v any)
-	walk = func(v any) {
+	var walk func(v any, depth int)
+	walk = func(v any, depth int) {
+		if depth > maxJSONWalkDepth {
+			return
+		}
 		switch x := v.(type) {
 		case string:
 			// Recursively unwrap JSON embedded inside a string (e.g. MCP text content).
@@ -398,14 +500,18 @@ func flattenJSONStrings(raw string) []string {
 				(strings.HasPrefix(xt, "[") && strings.HasSuffix(xt, "]")) {
 				var nested any
 				if json.Unmarshal([]byte(xt), &nested) == nil {
-					walk(nested)
+					walk(nested, depth+1)
 					return
 				}
 			}
 			out = append(out, x)
+		case float64:
+			out = append(out, strconv.FormatFloat(x, 'f', -1, 64))
+		case bool:
+			out = append(out, strconv.FormatBool(x))
 		case []any:
 			for _, elem := range x {
-				walk(elem)
+				walk(elem, depth+1)
 			}
 		case map[string]any:
 			keys := make([]string, 0, len(x))
@@ -414,11 +520,11 @@ func flattenJSONStrings(raw string) []string {
 			}
 			sort.Strings(keys)
 			for _, k := range keys {
-				walk(x[k])
+				walk(x[k], depth+1)
 			}
 		}
 	}
-	walk(root)
+	walk(root, 0)
 	return out
 }
 

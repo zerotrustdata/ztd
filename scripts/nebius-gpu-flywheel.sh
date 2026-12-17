@@ -1,4 +1,11 @@
 #!/usr/bin/env bash
+# Copyright (c) 2026 Lateralus Labs, LLC.
+# Use of this source code is governed by the Business Source License
+# included in the LICENSE file.
+#
+# As of the Change Date listed in the LICENSE file, this software is
+# released under the Apache License, Version 2.0.
+#
 # Nebius AI Cloud GPU flywheel runner for ZTD LoRA/SMPO training, sweeps, and GGUF merges.
 #
 # Runs scripts/lora.py in pure BF16 (--no-4bit) on a Nebius H100 (80 GB) or L40S (48 GB) VM
@@ -25,10 +32,25 @@ ENV_FILE="${REPO_ROOT}/.ztd/nebius-gpu-vm.env"
 load_env_file() {
   local f="$1"
   [[ -f "${f}" ]] || return 0
-  set -a
-  # shellcheck disable=SC1090
-  source "${f}"
-  set +a
+  local line key val
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    line="${line%$'\r'}"
+    [[ -z "${line}" || "${line}" =~ ^[[:space:]]*# ]] && continue
+    [[ "${line}" =~ ^([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]] || die "malformed line in ${f}"
+    key="${BASH_REMATCH[1]}"
+    val="${BASH_REMATCH[2]}"
+    if [[ "${val}" =~ ^\"(.*)\"$ || "${val}" =~ ^\'(.*)\'$ ]]; then
+      val="${BASH_REMATCH[1]}"
+    fi
+    if [[ -z "${!key+x}" ]]; then
+      export "${key}=${val}"
+    fi
+  done < "${f}"
+}
+
+validate_safe_name() {
+  local label="$1" val="$2"
+  [[ "${val}" =~ ^[A-Za-z0-9._-]+$ && "${val}" != *".."* ]] || die "${label} must match ^[A-Za-z0-9._-]+$ without '..' (got: ${val})"
 }
 
 load_env_file "${REPO_ROOT}/.env.external"
@@ -260,12 +282,16 @@ EOF
     inst_id="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["metadata"]["id"])' "${inst_json}")"
     pub_ip="$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]); print(d.get("status",{}).get("network_interfaces",[{}])[0].get("public_ip_address",{}).get("address","").split("/")[0])' "${inst_json}")"
     mkdir -p "${REPO_ROOT}/.ztd"
-    cat > "${ENV_FILE}" <<ENVEOF
+    (
+      umask 077
+      cat > "${ENV_FILE}" <<ENVEOF
 NEBIUS_GPU_HOST=${pub_ip}
 NEBIUS_GPU_USER=${NEBIUS_GPU_USER}
 NEBIUS_INSTANCE_ID=${inst_id}
 NEBIUS_REMOTE_ROOT=${NEBIUS_REMOTE_ROOT}
 ENVEOF
+    )
+    chmod 600 "${ENV_FILE}"
     echo "Saved ${ENV_FILE} (instance=${inst_id}, host=${pub_ip})"
   fi
 }
@@ -298,8 +324,12 @@ EOF
   done
 
   require_host
+  validate_safe_name "--base-name" "${base_name}"
   echo "Bootstrapping ${NEBIUS_GPU_USER}@${NEBIUS_GPU_HOST}:${NEBIUS_REMOTE_ROOT}..."
-  rssh "mkdir -p '${NEBIUS_REMOTE_ROOT}'/{scripts,data,bases,adapters,work,out,logs}"
+  rssh bash -s -- "${NEBIUS_REMOTE_ROOT}" <<'MKDIR_EOF'
+set -euo pipefail
+mkdir -p "$1"/{scripts,data,bases,adapters,work,out,logs}
+MKDIR_EOF
 
   echo "Syncing scripts/lora.py, scripts/gcg.py, scripts/lora_merge.py..."
   rscp_to "${REPO_ROOT}/scripts/lora.py" "${NEBIUS_REMOTE_ROOT}/scripts/lora.py"
@@ -312,13 +342,16 @@ EOF
     rscp_to "${imatrix_local}" "${NEBIUS_REMOTE_ROOT}/imatrix.gguf"
   fi
 
-  rssh bash -s -- "${NEBIUS_REMOTE_ROOT}" "${llamacpp_ref}" "${hf_model}" "${base_name}" "${HF_TOKEN:-}" <<'REMOTE_EOF'
+  # Pass HF_TOKEN via stdin rather than remote process argv to avoid ps exposure.
+  {
+    printf '%s\n' "${HF_TOKEN:-}"
+    cat <<'REMOTE_EOF'
 set -euo pipefail
 ROOT="$1"
 LREF="$2"
 HF_MODEL="$3"
 BASE_NAME="$4"
-TOKEN="$5"
+IFS= read -r TOKEN || true
 
 nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader
 
@@ -351,6 +384,7 @@ fi
 
 echo "Setup complete on $(hostname)."
 REMOTE_EOF
+  } | rssh bash -s -- "${NEBIUS_REMOTE_ROOT}" "${llamacpp_ref}" "${hf_model}" "${base_name}"
 }
 
 cmd_train() {
@@ -453,16 +487,20 @@ EOF
     "${REPO_ROOT}/ztd" eval jobs check "${data}" "${check_args[@]}"
   fi
 
+  validate_safe_name "--tag" "${tag}"
+  validate_safe_name "--base-name" "${base_name}"
+
   local local_sha
   local_sha="$(sha256sum "${data}" | awk '{print $1}')"
   echo "Uploading ${data} (SHA256 ${local_sha}) -> ${NEBIUS_GPU_HOST}..."
   rscp_to "${data}" "${NEBIUS_REMOTE_ROOT}/data/${tag}.jsonl"
   local remote_sha
-  remote_sha="$(rssh "sha256sum '${NEBIUS_REMOTE_ROOT}/data/${tag}.jsonl' | awk '{print \$1}'")"
+  remote_sha="$(rssh bash -s -- "${NEBIUS_REMOTE_ROOT}/data/${tag}.jsonl" <<< 'sha256sum "$1" | awk "{print \$1}"')"
   [[ "${local_sha}" == "${remote_sha}" ]] || die "SHA256 mismatch after upload (${local_sha} vs ${remote_sha})"
 
-  # Sync latest trainer/merger scripts before every run.
+  # Sync latest trainer/merger scripts before every run (including gcg.py imported by lora.py).
   rscp_to "${REPO_ROOT}/scripts/lora.py" "${NEBIUS_REMOTE_ROOT}/scripts/lora.py"
+  rscp_to "${REPO_ROOT}/scripts/gcg.py" "${NEBIUS_REMOTE_ROOT}/scripts/gcg.py"
   rscp_to "${REPO_ROOT}/scripts/lora_merge.py" "${NEBIUS_REMOTE_ROOT}/scripts/lora_merge.py"
 
   local soup_serialized=""
@@ -542,13 +580,12 @@ if [[ "${SKIP_MERGE}" != "true" ]]; then
   mkdir -p "${WORK_DIR}" "${ROOT}/out"
 
   MERGE_ARGS=(
-    --base "${ROOT}/bases/${BASE_NAME}"
+    --base-weights "${ROOT}/bases/${BASE_NAME}"
     --output "${OUT_GGUF}"
     --quantization "${QUANT}"
     --work-dir "${WORK_DIR}"
-    --llama-cpp-dir "${ROOT}/llama.cpp"
+    --convert-script "${ROOT}/llama.cpp/convert_hf_to_gguf.py"
     --quantize-bin "${ROOT}/llama.cpp/build/bin/llama-quantize"
-    --no-lazy
   )
   if [[ -n "${EXTRA_SOUPS}" ]]; then
     MERGE_ARGS+=(--soup "1.0=${ADAPTER_DIR}")
@@ -593,13 +630,17 @@ REMOTE_EOF
     local gguf_name="gemma4-e4b-zero-trust-${tag}-${quantization}.gguf"
     if [[ -n "${NEBIUS_S3_BUCKET}" && -n "${NEBIUS_CLOUD_ACCESS_KEY:-}" && -n "${NEBIUS_CLOUD_SECRET_KEY:-}" ]]; then
       echo "Uploading ${gguf_name} to Nebius Object Storage s3://${NEBIUS_S3_BUCKET}/ztd-models/${gguf_name}..."
-      rssh bash -s -- "${NEBIUS_REMOTE_ROOT}/out/${gguf_name}" "${NEBIUS_S3_BUCKET}" "ztd-models/${gguf_name}" "${NEBIUS_S3_ENDPOINT}" "${NEBIUS_S3_REGION}" "${NEBIUS_CLOUD_ACCESS_KEY}" "${NEBIUS_CLOUD_SECRET_KEY}" <<'S3_EOF'
+      # Pass S3 credentials via stdin rather than remote process argv.
+      printf '%s\n%s\n' "${NEBIUS_CLOUD_ACCESS_KEY}" "${NEBIUS_CLOUD_SECRET_KEY}" | \
+        rssh bash -s -- "${NEBIUS_REMOTE_ROOT}/out/${gguf_name}" "${NEBIUS_S3_BUCKET}" "ztd-models/${gguf_name}" "${NEBIUS_S3_ENDPOINT}" "${NEBIUS_S3_REGION}" <<'S3_EOF'
 set -euo pipefail
 export PATH="${HOME}/.local/bin:${PATH}"
 FILE="$1"; BUCKET="$2"; KEY="$3"; ENDPOINT="$4"; REGION="$5"
-export AWS_ACCESS_KEY_ID="$6" AWS_SECRET_ACCESS_KEY="$7" AWS_DEFAULT_REGION="${REGION}"
+IFS= read -r AWS_ACCESS_KEY_ID
+IFS= read -r AWS_SECRET_ACCESS_KEY
+export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_DEFAULT_REGION="${REGION}"
 uv run --with boto3 python3 -c "
-import os, sys, boto3
+import sys, boto3
 s3 = boto3.client('s3', endpoint_url=sys.argv[4], region_name=sys.argv[5])
 s3.upload_file(sys.argv[1], sys.argv[2], sys.argv[3])
 print('S3_UPLOAD_OK:', f's3://{sys.argv[2]}/{sys.argv[3]}')
@@ -648,8 +689,11 @@ EOF
   fi
 
   local -a tags=()
-  while IFS=, read -r tag lr margin sft epochs rank targets; do
+  while IFS=, read -r tag lr margin sft epochs rank targets || [[ -n "${tag}" ]]; do
+    tag="${tag%$'\r'}"
+    targets="${targets%$'\r'}"
     [[ -z "${tag}" || "${tag}" == "tag" || "${tag}" == \#* ]] && continue
+    validate_safe_name "CSV tag" "${tag}"
     tags+=("${tag}")
     echo "================================================================"
     echo "SWEEP CELL: ${tag} (lr=${lr}, m=${margin}, sft=${sft}, E=${epochs}, r=${rank}, targets=${targets})"
@@ -673,11 +717,14 @@ for t in tags:
     if not os.path.exists(p):
         print(f"{t:24s} | missing training_summary.json")
         continue
-    d = json.load(open(p))
+    with open(p, encoding="utf-8") as fh:
+        d = json.load(fh)
     hist = d.get("history") or []
     last = hist[-1] if hist else {}
-    mq = d.get("last_epoch_margin_quantiles") or {}
-    print(f"{t:24s} | {len(hist):5d} | {d.get('oom_pairs', 0):3d} | {last.get('loss', 0.0):9.4f} | {mq.get('p50', 0.0):+9.4f} | {last.get('acc', 0.0):7.2f}")
+    mq = d.get("last_epoch_margin") or d.get("last_epoch_margin_quantiles") or {}
+    loss_val = last.get("loss")
+    loss_str = f"{loss_val:9.4f}" if isinstance(loss_val, (int, float)) else "      n/a"
+    print(f"{t:24s} | {len(hist):5d} | {d.get('oom_pairs', 0):3d} | {loss_str} | {mq.get('p50', 0.0):+9.4f} | {last.get('acc', 0.0):7.2f}")
 PYEOF
 }
 
@@ -692,7 +739,12 @@ cmd_status() {
     esac
   done
   require_host
-  rssh "nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total --format=csv,noheader; df -h '${NEBIUS_REMOTE_ROOT}'; ls -lt '${NEBIUS_REMOTE_ROOT}/logs' 2>/dev/null | head -n 8"
+  rssh bash -s -- "${NEBIUS_REMOTE_ROOT}" <<'STATUS_EOF'
+set -euo pipefail
+nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total --format=csv,noheader
+df -h "$1"
+ls -lt "$1/logs" 2>/dev/null | head -n 8 || true
+STATUS_EOF
 }
 
 cmd_stop() {

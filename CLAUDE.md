@@ -116,7 +116,7 @@ source of truth over an Operator's local store. All `.ztd/` I/O must go through 
 ```text
 cmd/ztd/              Binary entry point
 internal/cli/cmd/     Cobra CLI groups (gw, auth, consensus, mcp, operator, autochthon, vault, test,
-                       audit, report, public, swagger, tui, version, compliance, eval)
+                       audit, report, public, swagger, tui, version, compliance, eval, harness)
 internal/services/    Gateway, outbound Operator, governance (L1-L5), consensus, storage, network,
                        vault, sse, pubsub, mcp (native tool registry), evaluation, compliance
 protocol/             Protobuf contracts, constants registries, generated Go/TypeScript bindings
@@ -136,6 +136,8 @@ current than any summary here:
 
 - **`docs/devs/devs.md`** — coding invariants: error handling (`internal/constants/errors.go`), typed-contract
   rules, `.ztd/` filesystem rules, dependency construction order, doctrine loading, native MCP tool registration.
+- **`docs/devs/python.md`** — Python coding invariants: PEP 723 packaging, network/filesystem security, typed
+  contracts, CLI stream discipline, and deterministic `unittest` coverage.
 - **`docs/devs/codemap.md`** — which package owns which runtime mode / CLI group / persistence store.
 - **`docs/devs/tests.md`** — the four-tier test model, fixture/cleanup rules (`t.Cleanup`, no `t.Parallel()` in
   Tier 2/3, no double-closing `NewGatewayFixture`), `testutil` isolation helpers.

@@ -11,10 +11,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 )
+
+const maxReplayFixtureBytes = 32 * 1024 * 1024
 
 // ReplayFixture is the frozen record-and-replay bundle used by deterministic
 // evaluation cells so eval runs never touch the live web.
@@ -118,9 +121,17 @@ func LoadReplayProvider(path string) (*ReplayProvider, error) {
 	if path == "" {
 		return nil, fmt.Errorf("webegress: replay path is empty: %w", constants.ErrWebReplayInvalid)
 	}
-	data, err := os.ReadFile(path)
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("webegress: open replay file: %w: %w", constants.ErrWebReplayInvalid, err)
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, maxReplayFixtureBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("webegress: read replay file: %w: %w", constants.ErrWebReplayInvalid, err)
+	}
+	if len(data) > maxReplayFixtureBytes {
+		return nil, fmt.Errorf("webegress: replay file exceeds %d bytes: %w", maxReplayFixtureBytes, constants.ErrWebReplayInvalid)
 	}
 	var fixture ReplayFixture
 	if err := json.Unmarshal(data, &fixture); err != nil {

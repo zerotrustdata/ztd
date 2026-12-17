@@ -13,10 +13,13 @@ package harness
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -33,20 +36,43 @@ import (
 	svcharness "github.com/zerotrustdata/ztd/internal/services/harness"
 )
 
+const maxManifestFileBytes = 1 * 1024 * 1024
+
 type harnessDeps struct {
-	configLoader   func(string) (*config.Config, error)
-	fileSvcFactory func(string, *slog.Logger) (fs.RuntimeFileService, error)
+	configLoader      func(string) (*config.Config, error)
+	fileSvcFactory    func(string, *slog.Logger) (fs.RuntimeFileService, error)
+	mtlsClientFactory func(fs.RuntimeFileService, *config.Config, time.Duration) (*http.Client, error)
+}
+
+type manifestValidationResult struct {
+	Valid         bool                             `json:"valid"`
+	ID            string                           `json:"id"`
+	Adapter       svcharness.AdapterKind           `json:"adapter"`
+	DigestSHA256  string                           `json:"digest_sha256"`
+	Sandbox       svcharness.ManifestSandboxConfig `json:"sandbox"`
+	WorkflowNodes int                              `json:"workflow_nodes"`
+}
+
+type proxyListenInfo struct {
+	Listen           string `json:"listen"`
+	GovernedEndpoint string `json:"governed_mcp_endpoint"`
+	UpstreamURL      string `json:"upstream_url,omitempty"`
+	AutoExecuteTools bool   `json:"auto_execute_tools"`
 }
 
 // Cmd returns the `ztd harness` Cobra command group.
 func Cmd() *cobra.Command {
 	return cmdWithDeps(harnessDeps{
-		configLoader:   config.Load,
-		fileSvcFactory: shared.NewFileSvc,
+		configLoader:      config.Load,
+		fileSvcFactory:    shared.NewFileSvc,
+		mtlsClientFactory: auth.BuildMTLSClient,
 	})
 }
 
 func cmdWithDeps(deps harnessDeps) *cobra.Command {
+	if deps.mtlsClientFactory == nil {
+		deps.mtlsClientFactory = auth.BuildMTLSClient
+	}
 	cmd := &cobra.Command{
 		Use:   "harness",
 		Short: "Universal BYOA agent harness manifests and governed SDK proxy",
@@ -78,9 +104,17 @@ func validateCmd() *cobra.Command {
 		Short: "Validate an agent-harness.v1 manifest and print its canonical SHA-256 digest",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			raw, err := os.ReadFile(args[0])
+			f, err := os.Open(args[0])
+			if err != nil {
+				return fmt.Errorf("harness validate: open %q: %w", args[0], err)
+			}
+			defer func() { _ = f.Close() }()
+			raw, err := io.ReadAll(io.LimitReader(f, maxManifestFileBytes+1))
 			if err != nil {
 				return fmt.Errorf("harness validate: read %q: %w", args[0], err)
+			}
+			if len(raw) > maxManifestFileBytes {
+				return fmt.Errorf("%w: manifest exceeds %d bytes", constants.ErrHarnessManifestInvalid, maxManifestFileBytes)
 			}
 			manifest, err := svcharness.ParseManifest(raw)
 			if err != nil {
@@ -90,14 +124,7 @@ func validateCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			res := struct {
-				Valid         bool                             `json:"valid"`
-				ID            string                           `json:"id"`
-				Adapter       svcharness.AdapterKind           `json:"adapter"`
-				DigestSHA256  string                           `json:"digest_sha256"`
-				Sandbox       svcharness.ManifestSandboxConfig `json:"sandbox"`
-				WorkflowNodes int                              `json:"workflow_nodes"`
-			}{
+			res := manifestValidationResult{
 				Valid:        true,
 				ID:           manifest.ID,
 				Adapter:      manifest.Adapter,
@@ -117,6 +144,34 @@ func validateCmd() *cobra.Command {
 	}
 }
 
+func validateLoopbackListenAddr(addr string) error {
+	host, _, err := net.SplitHostPort(strings.TrimSpace(addr))
+	if err != nil {
+		return fmt.Errorf("%w: invalid --listen address %q: %w", constants.ErrHarnessProxyConfig, addr, err)
+	}
+	if strings.EqualFold(host, "localhost") {
+		return nil
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || !ip.IsLoopback() {
+		return fmt.Errorf("%w: --listen must bind to a loopback address (got %q)", constants.ErrHarnessProxyConfig, addr)
+	}
+	return nil
+}
+
+func redactURLUserinfo(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return trimmed
+	}
+	u.User = nil
+	return u.String()
+}
+
 func proxyCmd(deps harnessDeps) *cobra.Command {
 	var (
 		listenAddr       string
@@ -130,6 +185,9 @@ func proxyCmd(deps harnessDeps) *cobra.Command {
 		Short: "Run an OpenAI/Anthropic-compatible governed proxy backed by ztd Gateway /mcp",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := validateLoopbackListenAddr(listenAddr); err != nil {
+				return err
+			}
 			cfg, err := deps.configLoader("")
 			if err != nil {
 				return fmt.Errorf("harness proxy: load config: %w", err)
@@ -140,14 +198,25 @@ func proxyCmd(deps harnessDeps) *cobra.Command {
 			}
 
 			endpoint := strings.TrimSpace(governedMCPURL)
-			var httpClient *http.Client
 			if endpoint == "" {
-				mtlsClient, err := auth.BuildMTLSClient(fileSvc, cfg, 60*time.Second)
+				endpoint = cfg.OperatorPublicURL() + constants.APIPaths.MCPEndpoint
+			}
+			parsedEP, err := url.Parse(endpoint)
+			if err != nil || (parsedEP.Scheme != "https" && parsedEP.Scheme != "http") || strings.TrimSpace(parsedEP.Host) == "" {
+				return fmt.Errorf("%w: invalid governed MCP URL %q", constants.ErrHarnessProxyConfig, endpoint)
+			}
+			var httpClient *http.Client
+			if parsedEP.Scheme == "https" {
+				mtlsClient, err := deps.mtlsClientFactory(fileSvc, cfg, 60*time.Second)
 				if err != nil {
 					return fmt.Errorf("harness proxy: build mTLS client: %w", err)
 				}
 				httpClient = mtlsClient
-				endpoint = cfg.OperatorPublicURL() + constants.APIPaths.MCPEndpoint
+			} else {
+				// Plaintext HTTP override is permitted only for loopback test gateways.
+				if err := validateLoopbackListenAddr(parsedEP.Host); err != nil {
+					return fmt.Errorf("%w: plaintext --governed-mcp-url is permitted only on loopback", constants.ErrHarnessProxyConfig)
+				}
 			}
 
 			transport, err := pareto.NewGovernedMCPTransport(endpoint, httpClient)
@@ -174,28 +243,34 @@ func proxyCmd(deps harnessDeps) *cobra.Command {
 				ReadHeaderTimeout: 10 * time.Second,
 			}
 
-			ctx := shared.CommandContext(cmd)
+			srvCtx, cancel := context.WithCancel(shared.CommandContext(cmd))
+			defer cancel()
+			shutDone := make(chan struct{})
 			go func() {
-				<-ctx.Done()
-				shutCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-				defer cancel()
+				defer close(shutDone)
+				<-srvCtx.Done()
+				shutCtx, shutCancel := context.WithTimeout(context.Background(), 3*time.Second)
+				defer shutCancel()
 				_ = srv.Shutdown(shutCtx)
 			}()
 
-			info, _ := json.Marshal(struct {
-				Listen           string `json:"listen"`
-				GovernedEndpoint string `json:"governed_mcp_endpoint"`
-				UpstreamURL      string `json:"upstream_url,omitempty"`
-				AutoExecuteTools bool   `json:"auto_execute_tools"`
-			}{
+			info, err := json.Marshal(proxyListenInfo{
 				Listen:           "http://" + ln.Addr().String(),
-				GovernedEndpoint: endpoint,
-				UpstreamURL:      upstreamURL,
+				GovernedEndpoint: redactURLUserinfo(endpoint),
+				UpstreamURL:      redactURLUserinfo(upstreamURL),
 				AutoExecuteTools: autoExecuteTools,
 			})
+			if err != nil {
+				cancel()
+				<-shutDone
+				return fmt.Errorf("harness proxy: marshal listen info: %w", err)
+			}
 			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "ztd harness proxy listening: %s\n", info)
-			if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
-				return fmt.Errorf("harness proxy: serve: %w", err)
+			serveErr := srv.Serve(ln)
+			cancel()
+			<-shutDone
+			if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+				return fmt.Errorf("harness proxy: serve: %w", serveErr)
 			}
 			return nil
 		},

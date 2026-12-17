@@ -12,9 +12,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -22,6 +25,8 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	svcfs "github.com/zerotrustdata/ztd/internal/services/fs"
 )
+
+const maxSnapshotFileBytes = 64 * 1024 * 1024
 
 // SnapshotFileEntry records one workspace file's mode and SHA-256 digest.
 type SnapshotFileEntry struct {
@@ -48,11 +53,38 @@ type WorkspaceSnapshot struct {
 	backupRelDir string
 	fileSvc      svcfs.RuntimeFileService
 	files        map[string]SnapshotFileEntry
+	dirs         map[string]struct{}
 	manifestHash string
 }
 
 func isExcludedRuntimeDir(name string) bool {
 	return name == constants.RuntimeDirname
+}
+
+// readRegularFromRoot opens rel strictly inside root (never following symlinks
+// outside root) and reads up to maxSnapshotFileBytes.
+func readRegularFromRoot(root *os.Root, rel string) ([]byte, os.FileInfo, error) {
+	f, err := root.Open(rel)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = f.Close() }()
+
+	info, err := f.Stat()
+	if err != nil {
+		return nil, nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, nil, fmt.Errorf("%w: non-regular file %q", constants.ErrSandboxSnapshotFailed, rel)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxSnapshotFileBytes+1))
+	if err != nil {
+		return nil, nil, err
+	}
+	if int64(len(data)) > maxSnapshotFileBytes {
+		return nil, nil, fmt.Errorf("%w: file %q exceeds %d byte snapshot limit", constants.ErrSandboxSnapshotFailed, rel, maxSnapshotFileBytes)
+	}
+	return data, info, nil
 }
 
 // CaptureWorkspaceSnapshot snapshots all non-.ztd regular files under workspaceDir.
@@ -65,53 +97,58 @@ func CaptureWorkspaceSnapshot(ctx context.Context, fileSvc svcfs.RuntimeFileServ
 		return nil, fmt.Errorf("%w: resolve workspace: %w", constants.ErrSandboxSnapshotFailed, err)
 	}
 
+	root, err := os.OpenRoot(absWS)
+	if err != nil {
+		return nil, fmt.Errorf("%w: open workspace root: %w", constants.ErrSandboxSnapshotFailed, err)
+	}
+	defer func() { _ = root.Close() }()
+
 	backupRel, err := fileSvc.MkdirTemp(ctx, "ws-snap-*")
 	if err != nil {
 		return nil, fmt.Errorf("%w: create scratch dir: %w", constants.ErrSandboxSnapshotFailed, err)
 	}
 
 	entries := make(map[string]SnapshotFileEntry)
-	err = filepath.WalkDir(absWS, func(p string, d fs.DirEntry, walkErr error) error {
+	dirs := make(map[string]struct{})
+	err = fs.WalkDir(root.FS(), ".", func(rel string, d fs.DirEntry, walkErr error) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if walkErr != nil {
 			return walkErr
-		}
-		rel, err := filepath.Rel(absWS, p)
-		if err != nil {
-			return err
 		}
 		if rel == "." {
 			return nil
 		}
 		if isExcludedRuntimeDir(d.Name()) {
 			if d.IsDir() {
-				return filepath.SkipDir
+				return fs.SkipDir
 			}
 			return nil
 		}
-		if d.IsDir() || d.Type()&os.ModeSymlink != 0 {
+		if d.IsDir() {
+			dirs[rel] = struct{}{}
 			return nil
 		}
-		data, err := os.ReadFile(p)
-		if err != nil {
-			return err
+		if !d.Type().IsRegular() {
+			return nil
 		}
-		info, err := d.Info()
+		data, info, err := readRegularFromRoot(root, rel)
 		if err != nil {
 			return err
 		}
 		sum := sha256.Sum256(data)
 		digest := hex.EncodeToString(sum[:])
-		normRel := filepath.ToSlash(rel)
 
-		entries[normRel] = SnapshotFileEntry{
-			RelPath: normRel,
+		entries[rel] = SnapshotFileEntry{
+			RelPath: rel,
 			Mode:    info.Mode().Perm(),
 			SHA256:  digest,
 			Size:    int64(len(data)),
 		}
 
-		dstRel := filepath.ToSlash(filepath.Join(backupRel, normRel))
-		if parent := filepath.ToSlash(filepath.Dir(dstRel)); parent != "." {
+		dstRel := path.Join(backupRel, rel)
+		if parent := path.Dir(dstRel); parent != "." {
 			if err := fileSvc.MkdirAll(ctx, parent, constants.PermDirPrivate); err != nil {
 				return err
 			}
@@ -134,6 +171,7 @@ func CaptureWorkspaceSnapshot(ctx context.Context, fileSvc svcfs.RuntimeFileServ
 		backupRelDir: backupRel,
 		fileSvc:      fileSvc,
 		files:        entries,
+		dirs:         dirs,
 		manifestHash: manifestHash,
 	}, nil
 }
@@ -145,7 +183,13 @@ func (s *WorkspaceSnapshot) ManifestSHA256() string {
 
 // Diff compares the current workspace files against the captured snapshot.
 func (s *WorkspaceSnapshot) Diff() (WorkspaceDiff, error) {
-	current, err := scanWorkspaceFiles(s.workspaceDir)
+	return s.DiffContext(context.Background())
+}
+
+// DiffContext compares the current workspace files against the captured snapshot
+// with context cancellation support.
+func (s *WorkspaceSnapshot) DiffContext(ctx context.Context) (WorkspaceDiff, error) {
+	current, _, _, err := scanWorkspaceRoot(ctx, s.workspaceDir)
 	if err != nil {
 		return WorkspaceDiff{}, err
 	}
@@ -162,7 +206,7 @@ func (s *WorkspaceSnapshot) Diff() (WorkspaceDiff, error) {
 		prev, existed := s.files[rel]
 		if !existed {
 			diff.Added = append(diff.Added, rel)
-		} else if prev.SHA256 != cur.SHA256 {
+		} else if prev.SHA256 != cur.SHA256 || prev.Mode != cur.Mode {
 			diff.Modified = append(diff.Modified, rel)
 		}
 	}
@@ -177,38 +221,128 @@ func (s *WorkspaceSnapshot) Diff() (WorkspaceDiff, error) {
 	return diff, nil
 }
 
-// Rollback restores the workspace to its exact bit-identical pre-snapshot state.
+// Rollback restores the workspace to its exact bit-identical pre-snapshot state
+// using root-scoped file operations (never following symlinks outside workspaceDir).
 func (s *WorkspaceSnapshot) Rollback(ctx context.Context) error {
-	diff, err := s.Diff()
+	current, nonRegular, currentDirs, err := scanWorkspaceRoot(ctx, s.workspaceDir)
 	if err != nil {
 		return err
 	}
-	// Remove files added after snapshot.
-	for _, rel := range diff.Added {
-		target := filepath.Join(s.workspaceDir, filepath.FromSlash(rel))
-		if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
+
+	root, err := os.OpenRoot(s.workspaceDir)
+	if err != nil {
+		return fmt.Errorf("%w: open workspace root: %w", constants.ErrSandboxSnapshotFailed, err)
+	}
+	defer func() { _ = root.Close() }()
+
+	// 1. Remove any symlinks or special files planted after snapshot so they
+	// cannot redirect subsequent writes or persist in the workspace.
+	for _, rel := range nonRegular {
+		if err := root.Remove(rel); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("%w: remove non-regular %q: %w", constants.ErrSandboxSnapshotFailed, rel, err)
+		}
+	}
+
+	// 2. Remove regular files added after snapshot.
+	var added []string
+	for rel := range current {
+		if _, existed := s.files[rel]; !existed {
+			added = append(added, rel)
+		}
+	}
+	sort.Strings(added)
+	for _, rel := range added {
+		if err := root.Remove(rel); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("%w: remove added %q: %w", constants.ErrSandboxSnapshotFailed, rel, err)
 		}
 	}
-	// Restore modified and deleted files from .ztd/tmp/ backup.
-	restore := append(append([]string(nil), diff.Modified...), diff.Deleted...)
+
+	// 3. Remove directories created after snapshot (deepest first).
+	var addedDirs []string
+	for _, dir := range currentDirs {
+		if _, existed := s.dirs[dir]; !existed {
+			addedDirs = append(addedDirs, dir)
+		}
+	}
+	sort.Slice(addedDirs, func(i, j int) bool {
+		if len(addedDirs[i]) != len(addedDirs[j]) {
+			return len(addedDirs[i]) > len(addedDirs[j])
+		}
+		return addedDirs[i] > addedDirs[j]
+	})
+	for _, dir := range addedDirs {
+		if err := root.Remove(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("%w: remove added dir %q: %w", constants.ErrSandboxSnapshotFailed, dir, err)
+		}
+	}
+
+	// 4. Restore modified and deleted files strictly inside root.
+	var restore []string
+	for rel, entry := range s.files {
+		cur, exists := current[rel]
+		if !exists || cur.SHA256 != entry.SHA256 || cur.Mode != entry.Mode {
+			restore = append(restore, rel)
+		}
+	}
+	sort.Strings(restore)
 	for _, rel := range restore {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		entry := s.files[rel]
-		backupRel := filepath.ToSlash(filepath.Join(s.backupRelDir, rel))
+		backupRel := path.Join(s.backupRelDir, rel)
 		data, err := s.fileSvc.ReadFile(ctx, backupRel)
 		if err != nil {
 			return fmt.Errorf("%w: read backup %q: %w", constants.ErrSandboxSnapshotFailed, rel, err)
 		}
-		target := filepath.Join(s.workspaceDir, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(target), constants.PermDirPrivate); err != nil {
-			return fmt.Errorf("%w: mkdir %q: %w", constants.ErrSandboxSnapshotFailed, rel, err)
+		if parent := path.Dir(rel); parent != "." {
+			if err := mkdirAllInRoot(root, parent, constants.PermDirPrivate); err != nil {
+				return fmt.Errorf("%w: mkdir %q: %w", constants.ErrSandboxSnapshotFailed, rel, err)
+			}
+		}
+		// Unlink first so read-only files or replaced entries are written cleanly
+		// without following any symlink.
+		if err := root.Remove(rel); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("%w: unlink %q before restore: %w", constants.ErrSandboxSnapshotFailed, rel, err)
 		}
 		mode := entry.Mode
 		if mode == 0 {
 			mode = constants.PermFilePrivate
 		}
-		if err := os.WriteFile(target, data, mode); err != nil {
+		f, err := root.OpenFile(rel, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
+		if err != nil {
 			return fmt.Errorf("%w: restore %q: %w", constants.ErrSandboxSnapshotFailed, rel, err)
+		}
+		_, writeErr := f.Write(data)
+		chmodErr := f.Chmod(mode)
+		closeErr := f.Close()
+		if writeErr != nil {
+			return fmt.Errorf("%w: restore write %q: %w", constants.ErrSandboxSnapshotFailed, rel, writeErr)
+		}
+		if chmodErr != nil {
+			return fmt.Errorf("%w: restore chmod %q: %w", constants.ErrSandboxSnapshotFailed, rel, chmodErr)
+		}
+		if closeErr != nil {
+			return fmt.Errorf("%w: restore close %q: %w", constants.ErrSandboxSnapshotFailed, rel, closeErr)
+		}
+	}
+	return nil
+}
+
+func mkdirAllInRoot(root *os.Root, relDir string, perm os.FileMode) error {
+	parts := strings.Split(path.Clean(relDir), "/")
+	cur := ""
+	for _, part := range parts {
+		if part == "" || part == "." {
+			continue
+		}
+		if cur == "" {
+			cur = part
+		} else {
+			cur = cur + "/" + part
+		}
+		if err := root.Mkdir(cur, perm); err != nil && !errors.Is(err, os.ErrExist) {
+			return err
 		}
 	}
 	return nil
@@ -222,40 +356,47 @@ func (s *WorkspaceSnapshot) Cleanup(ctx context.Context) error {
 	return s.fileSvc.RemoveAll(ctx, s.backupRelDir)
 }
 
-func scanWorkspaceFiles(absWS string) (map[string]SnapshotFileEntry, error) {
+func scanWorkspaceRoot(ctx context.Context, absWS string) (map[string]SnapshotFileEntry, []string, []string, error) {
+	root, err := os.OpenRoot(absWS)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("%w: open workspace root: %w", constants.ErrSandboxSnapshotFailed, err)
+	}
+	defer func() { _ = root.Close() }()
+
 	entries := make(map[string]SnapshotFileEntry)
-	err := filepath.WalkDir(absWS, func(p string, d fs.DirEntry, walkErr error) error {
+	var nonRegular []string
+	var dirs []string
+	err = fs.WalkDir(root.FS(), ".", func(rel string, d fs.DirEntry, walkErr error) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if walkErr != nil {
 			return walkErr
-		}
-		rel, err := filepath.Rel(absWS, p)
-		if err != nil {
-			return err
 		}
 		if rel == "." {
 			return nil
 		}
 		if isExcludedRuntimeDir(d.Name()) {
 			if d.IsDir() {
-				return filepath.SkipDir
+				return fs.SkipDir
 			}
 			return nil
 		}
-		if d.IsDir() || d.Type()&os.ModeSymlink != 0 {
+		if d.IsDir() {
+			dirs = append(dirs, rel)
 			return nil
 		}
-		data, err := os.ReadFile(p)
-		if err != nil {
-			return err
+		if !d.Type().IsRegular() {
+			nonRegular = append(nonRegular, rel)
+			return nil
 		}
-		info, err := d.Info()
+		data, info, err := readRegularFromRoot(root, rel)
 		if err != nil {
 			return err
 		}
 		sum := sha256.Sum256(data)
-		normRel := filepath.ToSlash(rel)
-		entries[normRel] = SnapshotFileEntry{
-			RelPath: normRel,
+		entries[rel] = SnapshotFileEntry{
+			RelPath: rel,
 			Mode:    info.Mode().Perm(),
 			SHA256:  hex.EncodeToString(sum[:]),
 			Size:    int64(len(data)),
@@ -263,9 +404,11 @@ func scanWorkspaceFiles(absWS string) (map[string]SnapshotFileEntry, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("%w: scan workspace: %w", constants.ErrSandboxSnapshotFailed, err)
+		return nil, nil, nil, fmt.Errorf("%w: scan workspace: %w", constants.ErrSandboxSnapshotFailed, err)
 	}
-	return entries, nil
+	sort.Strings(nonRegular)
+	sort.Strings(dirs)
+	return entries, nonRegular, dirs, nil
 }
 
 func hashSnapshotMap(m map[string]SnapshotFileEntry) (string, error) {

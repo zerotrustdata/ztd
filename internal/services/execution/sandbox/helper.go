@@ -24,7 +24,10 @@ import (
 // MaybeRunHelperMain in cmd/ztd/main.go before Cobra or goroutines start.
 // Using a positional marker + inherited pipe FD avoids adding any environment
 // variables (INV-ENV-04) or temporary files (INV-FS-11).
-const HelperArg = "__ztd-sandbox-exec"
+const (
+	HelperArg          = "__ztd-sandbox-exec"
+	maxHelperSpecBytes = 60 * 1024 // stays below Linux 64 KiB pipe buffer to prevent write deadlock
+)
 
 type helperSpec struct {
 	Profile    Profile  `json:"profile"`
@@ -73,10 +76,15 @@ func wrapReexecCmd(ctx context.Context, cmd *exec.Cmd, profile Profile) (*exec.C
 		}
 		targetPath = resolved
 	}
+	if strings.TrimSpace(targetPath) == "" {
+		return nil, nil, fmt.Errorf("%w: target executable path is empty", constants.ErrSandboxProfileInvalid)
+	}
 	if !filepath.IsAbs(targetPath) {
-		if abs, err := filepath.Abs(targetPath); err == nil {
-			targetPath = abs
+		abs, err := filepath.Abs(targetPath)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%w: resolve target absolute path: %w", constants.ErrSandboxApplyFailed, err)
 		}
+		targetPath = abs
 	}
 
 	workDir := cmd.Dir
@@ -98,6 +106,9 @@ func wrapReexecCmd(ctx context.Context, cmd *exec.Cmd, profile Profile) (*exec.C
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: marshal helper spec: %w", constants.ErrSandboxApplyFailed, err)
 	}
+	if len(specBytes) > maxHelperSpecBytes {
+		return nil, nil, fmt.Errorf("%w: helper spec size %d exceeds %d-byte pipe limit", constants.ErrSandboxProfileInvalid, len(specBytes), maxHelperSpecBytes)
+	}
 
 	pr, pw, err := os.Pipe()
 	if err != nil {
@@ -116,6 +127,9 @@ func wrapReexecCmd(ctx context.Context, cmd *exec.Cmd, profile Profile) (*exec.C
 	wrapped.Stdin = cmd.Stdin
 	wrapped.Stdout = cmd.Stdout
 	wrapped.Stderr = cmd.Stderr
+	wrapped.SysProcAttr = cmd.SysProcAttr
+	wrapped.Cancel = cmd.Cancel
+	wrapped.WaitDelay = cmd.WaitDelay
 	wrapped.ExtraFiles = append([]*os.File{pr}, cmd.ExtraFiles...)
 
 	cleanup := func() {
@@ -124,19 +138,13 @@ func wrapReexecCmd(ctx context.Context, cmd *exec.Cmd, profile Profile) (*exec.C
 	return wrapped, cleanup, nil
 }
 
-// MaybeRunHelperMain checks os.Args for HelperArg. If present, it reads the
-// sandbox helperSpec from FD 3, applies kernel Landlock/seccomp/rlimits, and
-// replaces the process via execve. It exits the process on error (fail-closed)
-// and returns false only when not invoked in helper mode.
+// MaybeRunHelperMain checks whether the process was re-execed strictly as the
+// sandbox helper (`<exe> __ztd-sandbox-exec`). If so, it reads helperSpec from
+// FD 3, applies kernel Landlock/seccomp/rlimits, and replaces the process via
+// execve. Matching only os.Args[1] with exact arity avoids intercepting normal
+// CLI invocations that happen to mention HelperArg as a user argument.
 func MaybeRunHelperMain() bool {
-	found := false
-	for _, arg := range os.Args[1:] {
-		if arg == HelperArg {
-			found = true
-			break
-		}
-	}
-	if !found {
+	if len(os.Args) != 2 || os.Args[1] != HelperArg {
 		return false
 	}
 

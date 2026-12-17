@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -47,11 +48,15 @@ const (
 // falls back to .ztd/pids/cli-agent.sock.
 func CLIAgentSocketPath(fileSvc fs.RuntimeFileService) (string, error) {
 	runtimeID := runtimeIdentityID(fileSvc)
-	if xdg := os.Getenv(string(constants.EnvVar.XDGRuntimeDir)); xdg != "" {
-		dir := filepath.Join(xdg, constants.CLIAgentRuntimeSubdir)
-		sock := filepath.Join(dir, "cli-agent-"+runtimeID+".sock")
-		if len(sock) <= constants.UnixSocketPathMax {
-			return sock, nil
+	if xdg := os.Getenv(string(constants.EnvVar.XDGRuntimeDir)); xdg != "" && filepath.IsAbs(xdg) {
+		if info, err := os.Lstat(xdg); err == nil && info.IsDir() {
+			if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) == os.Geteuid() && info.Mode().Perm()&0o077 == 0 {
+				dir := filepath.Join(xdg, constants.CLIAgentRuntimeSubdir)
+				sock := filepath.Join(dir, "cli-agent-"+runtimeID+".sock")
+				if len(sock) <= constants.UnixSocketPathMax {
+					return sock, nil
+				}
+			}
 		}
 	}
 	sock := fileSvc.Resolve(filepath.Join(constants.PidDirname, constants.CLIAgentSocketFilename))
@@ -79,10 +84,18 @@ func ServeCLIKeyAgent(ctx context.Context, sockPath string) error {
 	}
 
 	// If another live agent already owns this socket, refuse to clobber it.
+	// If another UID owns the socket, fail closed rather than removing it (INV-CODE-04).
 	if resp, err := newCLIKeyAgentClient(sockPath, dialCLIKeyAgentSocket).send(cliAgentRequest{Op: cliAgentOpPing}); err == nil && resp.OK {
 		return nil
+	} else if errors.Is(err, constants.ErrCLIKeyAgentUntrusted) {
+		return err
 	}
-	_ = os.Remove(sockPath)
+	if fi, err := os.Lstat(sockPath); err == nil {
+		if fi.Mode()&os.ModeSocket == 0 {
+			return fmt.Errorf("%w: refuse to remove non-socket path %s", constants.ErrCLIKeyAgentUntrusted, sockPath)
+		}
+		_ = os.Remove(sockPath)
+	}
 
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: sockPath, Net: "unix"})
 	if err != nil {
@@ -108,12 +121,14 @@ func ServeCLIKeyAgent(ctx context.Context, sockPath string) error {
 		_ = os.Remove(sockPath)
 	}()
 
+	var wg sync.WaitGroup
+	wg.Add(1)
 	go func() {
+		defer wg.Done()
 		<-srvCtx.Done()
 		_ = listener.Close()
 	}()
 
-	var wg sync.WaitGroup
 	for {
 		conn, err := listener.AcceptUnix()
 		if err != nil {
@@ -133,6 +148,7 @@ func ServeCLIKeyAgent(ctx context.Context, sockPath string) error {
 			srv.handleConn(conn)
 		}()
 	}
+	cancel()
 	wg.Wait()
 	return nil
 }
@@ -170,7 +186,8 @@ func (s *cliKeyAgentServer) clearKeyLocked() {
 
 func (s *cliKeyAgentServer) handleConn(conn *net.UnixConn) {
 	_ = conn.SetDeadline(time.Now().Add(cliKeyAgentIOTimeout))
-	reader := bufio.NewReaderSize(conn, 64*1024)
+	const maxAgentFrameBytes = 64 * 1024
+	reader := bufio.NewReaderSize(io.LimitReader(conn, maxAgentFrameBytes), maxAgentFrameBytes)
 	line, err := reader.ReadBytes('\n')
 	if err != nil {
 		return
@@ -203,7 +220,7 @@ func (s *cliKeyAgentServer) dispatch(req cliAgentRequest) (cliAgentResponse, boo
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if s.key != nil && !s.expiresAt.IsZero() && !time.Now().Before(s.expiresAt) {
+	if s.key != nil && !s.expiresAt.IsZero() && !time.Now().Before(s.expiresAt.Add(constants.CLIReinstateWindow)) {
 		s.clearKeyLocked()
 	}
 
@@ -365,7 +382,8 @@ func (c *cliKeyAgentClient) send(req cliAgentRequest) (cliAgentResponse, error) 
 		return cliAgentResponse{}, fmt.Errorf("%w: write: %w", constants.ErrCLIKeyAgentUnavailable, err)
 	}
 
-	reader := bufio.NewReaderSize(conn, 64*1024)
+	const maxAgentFrameBytes = 64 * 1024
+	reader := bufio.NewReaderSize(io.LimitReader(conn, maxAgentFrameBytes), maxAgentFrameBytes)
 	line, err := reader.ReadBytes('\n')
 	if err != nil {
 		return cliAgentResponse{}, fmt.Errorf("%w: read: %w", constants.ErrCLIKeyAgentUnavailable, err)
@@ -394,7 +412,7 @@ func StartDetachedCLIKeyAgent(ctx context.Context, sockPath string) error {
 	}
 	defer devNull.Close()
 
-	cmd := exec.Command(exe, "auth", "key-agent", "--socket", sockPath)
+	cmd := exec.Command(exe, "auth", "key-agent", "--socket="+sockPath)
 	cmd.Stdin = devNull
 	cmd.Stdout = devNull
 	cmd.Stderr = devNull
@@ -406,6 +424,8 @@ func StartDetachedCLIKeyAgent(ctx context.Context, sockPath string) error {
 	_ = cmd.Process.Release()
 
 	deadline := time.Now().Add(cliKeyAgentStartTimeout)
+	timer := time.NewTimer(cliKeyAgentPollInterval)
+	defer timer.Stop()
 	for time.Now().Before(deadline) {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -413,7 +433,12 @@ func StartDetachedCLIKeyAgent(ctx context.Context, sockPath string) error {
 		if resp, err := client.send(cliAgentRequest{Op: cliAgentOpPing}); err == nil && resp.OK {
 			return nil
 		}
-		time.Sleep(cliKeyAgentPollInterval)
+		timer.Reset(cliKeyAgentPollInterval)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+		}
 	}
 	return fmt.Errorf("%w: background agent did not start at %s", constants.ErrCLIKeyAgentUnavailable, sockPath)
 }

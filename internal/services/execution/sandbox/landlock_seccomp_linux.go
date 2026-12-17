@@ -30,6 +30,7 @@ const (
 	landlockCreateRulesetVersion = 1 << 0
 
 	landlockRulePathBeneath = 1
+	landlockRuleNetPort     = 2
 
 	landlockAccessFSExecute    uint64 = 1 << 0
 	landlockAccessFSWriteFile  uint64 = 1 << 1
@@ -62,15 +63,25 @@ type landlockPathBeneathAttr struct {
 	_             int32
 }
 
+type landlockNetPortAttr struct {
+	AllowedAccess uint64
+	Port          uint64
+}
+
+func seccompArchSupported() bool {
+	return runtime.GOARCH == "amd64" || runtime.GOARCH == "arm64"
+}
+
 // ProbeCapabilities inspects the running Linux kernel for Landlock ABI and seccomp support.
 func ProbeCapabilities() Capabilities {
 	abi := queryLandlockABI()
+	seccompOK := seccompArchSupported()
 	return Capabilities{
 		OS:              runtime.GOOS,
-		Supported:       abi >= 1,
+		Supported:       abi >= 1 && seccompOK,
 		LandlockABI:     abi,
-		SeccompEnabled:  true,
-		NetworkBlocking: true,
+		SeccompEnabled:  seccompOK,
+		NetworkBlocking: seccompOK,
 		Backend:         fmt.Sprintf("linux-landlock-v%d+seccomp-bpf", abi),
 	}
 }
@@ -119,27 +130,35 @@ func applyAndExec(spec helperSpec) error {
 	return nil
 }
 
+func clampAndSetRlimit(resource int, want uint64, name string) error {
+	var cur unix.Rlimit
+	if err := unix.Getrlimit(resource, &cur); err != nil {
+		return fmt.Errorf("%w: getrlimit %s: %w", constants.ErrSandboxApplyFailed, name, err)
+	}
+	target := want
+	if cur.Max > 0 && target > cur.Max {
+		target = cur.Max
+	}
+	if err := unix.Setrlimit(resource, &unix.Rlimit{Cur: target, Max: target}); err != nil {
+		return fmt.Errorf("%w: setrlimit %s: %w", constants.ErrSandboxApplyFailed, name, err)
+	}
+	return nil
+}
+
 func applyRlimits(p Profile) error {
 	if p.MaxCPUSeconds > 0 {
-		rl := &unix.Rlimit{Cur: p.MaxCPUSeconds, Max: p.MaxCPUSeconds}
-		if err := unix.Setrlimit(unix.RLIMIT_CPU, rl); err != nil {
-			return fmt.Errorf("%w: setrlimit CPU: %w", constants.ErrSandboxApplyFailed, err)
+		if err := clampAndSetRlimit(unix.RLIMIT_CPU, p.MaxCPUSeconds, "CPU"); err != nil {
+			return err
 		}
 	}
 	if p.MaxFileBytes > 0 {
-		rl := &unix.Rlimit{Cur: p.MaxFileBytes, Max: p.MaxFileBytes}
-		if err := unix.Setrlimit(unix.RLIMIT_FSIZE, rl); err != nil {
-			return fmt.Errorf("%w: setrlimit FSIZE: %w", constants.ErrSandboxApplyFailed, err)
+		if err := clampAndSetRlimit(unix.RLIMIT_FSIZE, p.MaxFileBytes, "FSIZE"); err != nil {
+			return err
 		}
 	}
 	if p.MaxOpenFiles > 0 {
-		var cur unix.Rlimit
-		if err := unix.Getrlimit(unix.RLIMIT_NOFILE, &cur); err == nil {
-			target := p.MaxOpenFiles
-			if cur.Max > 0 && target > cur.Max {
-				target = cur.Max
-			}
-			_ = unix.Setrlimit(unix.RLIMIT_NOFILE, &unix.Rlimit{Cur: target, Max: target})
+		if err := clampAndSetRlimit(unix.RLIMIT_NOFILE, p.MaxOpenFiles, "NOFILE"); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -172,7 +191,7 @@ func applyLandlock(p Profile, targetPath string) error {
 	}
 
 	var handledNet uint64
-	if abi >= 4 && p.Network == NetworkNone {
+	if abi >= 4 && (p.Network == NetworkNone || (p.Network == NetworkLoopback && len(p.AllowedLoopbackPorts) > 0)) {
 		handledNet = landlockAccessNetBindTCP | landlockAccessNetConnectTCP
 	}
 
@@ -180,7 +199,7 @@ func applyLandlock(p Profile, targetPath string) error {
 		HandledAccessFS:  handledFS,
 		HandledAccessNet: handledNet,
 	}
-	attrSize := uintptr(unsafe.Sizeof(attr))
+	attrSize := unsafe.Sizeof(attr)
 	if abi < 4 {
 		attrSize = unsafe.Sizeof(attr.HandledAccessFS)
 	}
@@ -209,7 +228,7 @@ func applyLandlock(p Profile, targetPath string) error {
 		"/proc/self",
 	}
 	for _, dir := range sysRODirs {
-		_ = addLandlockPathRule(rulesetFD, dir, readOnlyAccess)
+		_ = addLandlockPathRule(rulesetFD, dir, readOnlyAccess, false)
 	}
 
 	sysROFiles := []string{
@@ -221,15 +240,14 @@ func applyLandlock(p Profile, targetPath string) error {
 		sysROFiles = append(sysROFiles, "/etc/resolv.conf", "/etc/services", "/etc/protocols")
 	}
 	for _, f := range sysROFiles {
-		_ = addLandlockPathRule(rulesetFD, f, readFileOnly)
+		_ = addLandlockPathRule(rulesetFD, f, readFileOnly, false)
 	}
-	// /dev/null and /dev/tty require write access for shell redirections.
-	_ = addLandlockPathRule(rulesetFD, "/dev/null", rwFileAccess)
-	_ = addLandlockPathRule(rulesetFD, "/dev/tty", rwFileAccess)
+	// /dev/null requires write access for shell redirections; omit /dev/tty to prevent TIOCSTI injection.
+	_ = addLandlockPathRule(rulesetFD, "/dev/null", rwFileAccess, false)
 
 	// Allow executing the target binary itself.
 	if targetPath != "" {
-		_ = addLandlockPathRule(rulesetFD, targetPath, readFileOnly)
+		_ = addLandlockPathRule(rulesetFD, targetPath, readFileOnly, false)
 	}
 
 	// Extra caller-specified read-only paths.
@@ -239,9 +257,9 @@ func applyLandlock(p Profile, targetPath string) error {
 		}
 		if fi, err := os.Stat(ro); err == nil {
 			if fi.IsDir() {
-				_ = addLandlockPathRule(rulesetFD, ro, readOnlyAccess)
+				_ = addLandlockPathRule(rulesetFD, ro, readOnlyAccess, false)
 			} else {
-				_ = addLandlockPathRule(rulesetFD, ro, readFileOnly)
+				_ = addLandlockPathRule(rulesetFD, ro, readFileOnly, false)
 			}
 		}
 	}
@@ -251,13 +269,50 @@ func applyLandlock(p Profile, targetPath string) error {
 		return err
 	}
 
-	// Extra caller-specified RW scratch dirs.
+	// Extra caller-specified RW scratch dirs/files.
+	deniedAbs := make([]string, 0, len(p.DeniedPaths))
+	cleanWS := filepath.Clean(p.WorkspaceDir)
+	for _, d := range p.DeniedPaths {
+		if trimmed := strings.TrimSpace(d); trimmed != "" {
+			deniedAbs = append(deniedAbs, filepath.Clean(filepath.Join(cleanWS, trimmed)))
+		}
+	}
 	for _, rw := range p.ReadWritePaths {
 		if strings.TrimSpace(rw) == "" {
 			continue
 		}
-		if err := addLandlockPathRule(rulesetFD, rw, rwDirAccess); err != nil {
+		cleanRW := filepath.Clean(rw)
+		for _, da := range deniedAbs {
+			if cleanRW == da || strings.HasPrefix(cleanRW, da+string(filepath.Separator)) {
+				return fmt.Errorf("%w: rw path %q overlaps denied path", constants.ErrSandboxProfileInvalid, rw)
+			}
+		}
+		fi, err := os.Lstat(cleanRW)
+		if err != nil {
+			return fmt.Errorf("%w: stat rw path %q: %w", constants.ErrSandboxApplyFailed, rw, err)
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("%w: rw path %q cannot be a symlink", constants.ErrSandboxProfileInvalid, rw)
+		}
+		access := rwFileAccess
+		if fi.IsDir() {
+			access = rwDirAccess
+		}
+		if err := addLandlockPathRule(rulesetFD, cleanRW, access, true); err != nil {
 			return fmt.Errorf("%w: allow rw path %q: %w", constants.ErrSandboxApplyFailed, rw, err)
+		}
+	}
+
+	// When NetworkLoopback pins specific local ports on Landlock ABI v4+, allow
+	// CONNECT_TCP strictly to those ports and deny all other TCP ports at the kernel.
+	if abi >= 4 && p.Network == NetworkLoopback && len(p.AllowedLoopbackPorts) > 0 {
+		for _, port := range p.AllowedLoopbackPorts {
+			if port == 0 {
+				continue
+			}
+			if err := addLandlockNetPortRule(rulesetFD, port, landlockAccessNetConnectTCP); err != nil {
+				return fmt.Errorf("%w: allow loopback port %d: %w", constants.ErrSandboxApplyFailed, port, err)
+			}
 		}
 	}
 
@@ -265,6 +320,27 @@ func applyLandlock(p Profile, targetPath string) error {
 		return fmt.Errorf("%w: landlock_restrict_self: %w", constants.ErrSandboxApplyFailed, errno)
 	}
 	return nil
+}
+
+func containsDeniedName(dir string, deniedSet map[string]bool, depth int) bool {
+	if depth > 6 {
+		return false
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, ent := range entries {
+		if deniedSet[ent.Name()] {
+			return true
+		}
+		if ent.IsDir() && ent.Type()&os.ModeSymlink == 0 {
+			if containsDeniedName(filepath.Join(dir, ent.Name()), deniedSet, depth+1) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func addWorkspaceLandlockRules(rulesetFD int, workspaceDir string, denied []string, rwDirAccess, rwFileAccess uint64) error {
@@ -276,44 +352,61 @@ func addWorkspaceLandlockRules(rulesetFD int, workspaceDir string, denied []stri
 		}
 	}
 
-	// Check if any denied directory (e.g. .ztd) exists directly inside WorkspaceDir.
-	hasDeniedChild := false
-	entries, err := os.ReadDir(cleanWS)
+	return addWorkspaceSubtreeRules(rulesetFD, cleanWS, deniedSet, rwDirAccess, rwFileAccess, 0)
+}
+
+func addWorkspaceSubtreeRules(rulesetFD int, dir string, deniedSet map[string]bool, rwDirAccess, rwFileAccess uint64, depth int) error {
+	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return fmt.Errorf("%w: read workspace dir %q: %w", constants.ErrSandboxApplyFailed, cleanWS, err)
+		return fmt.Errorf("%w: read workspace dir %q: %w", constants.ErrSandboxApplyFailed, dir, err)
 	}
+	hasDenied := false
 	for _, ent := range entries {
 		if deniedSet[ent.Name()] {
-			hasDeniedChild = true
+			hasDenied = true
+			break
+		}
+		if ent.IsDir() && ent.Type()&os.ModeSymlink == 0 && containsDeniedName(filepath.Join(dir, ent.Name()), deniedSet, depth+1) {
+			hasDenied = true
 			break
 		}
 	}
 
-	if !hasDeniedChild {
-		if err := addLandlockPathRule(rulesetFD, cleanWS, rwDirAccess); err != nil {
-			return fmt.Errorf("%w: allow workspace %q: %w", constants.ErrSandboxApplyFailed, cleanWS, err)
+	if !hasDenied {
+		if err := addLandlockPathRule(rulesetFD, dir, rwDirAccess, true); err != nil {
+			return fmt.Errorf("%w: allow workspace %q: %w", constants.ErrSandboxApplyFailed, dir, err)
 		}
 		return nil
 	}
 
-	// Because Landlock is an allowlist, when .ztd sits inside WorkspaceDir we
-	// allow non-denied children explicitly and never grant access to .ztd.
+	// Because Landlock is an allowlist, when a denied directory (e.g. .ztd) sits
+	// inside dir we allow non-denied children explicitly with O_NOFOLLOW (skipping
+	// symlinks so a planted link cannot expose .ztd or host paths outside workspace).
 	for _, ent := range entries {
 		if deniedSet[ent.Name()] {
 			continue
 		}
-		childPath := filepath.Join(cleanWS, ent.Name())
+		if ent.Type()&os.ModeSymlink != 0 {
+			continue
+		}
+		childPath := filepath.Join(dir, ent.Name())
 		if ent.IsDir() {
-			_ = addLandlockPathRule(rulesetFD, childPath, rwDirAccess)
+			if err := addWorkspaceSubtreeRules(rulesetFD, childPath, deniedSet, rwDirAccess, rwFileAccess, depth+1); err != nil {
+				return err
+			}
 		} else {
-			_ = addLandlockPathRule(rulesetFD, childPath, rwFileAccess)
+			_ = addLandlockPathRule(rulesetFD, childPath, rwFileAccess, true)
 		}
 	}
 	return nil
 }
 
-func addLandlockPathRule(rulesetFD int, targetPath string, access uint64) error {
-	fd, err := unix.Open(targetPath, unix.O_PATH|unix.O_CLOEXEC, 0)
+func addLandlockPathRule(rulesetFD int, targetPath string, access uint64, noFollow bool) error {
+	flags := unix.O_PATH | unix.O_CLOEXEC
+	if noFollow {
+		flags |= unix.O_NOFOLLOW
+	}
+	fd, err := unix.Open(targetPath, flags, 0)
 	if err != nil {
 		return err
 	}
@@ -327,6 +420,24 @@ func addLandlockPathRule(rulesetFD int, targetPath string, access uint64) error 
 		unix.SYS_LANDLOCK_ADD_RULE,
 		uintptr(rulesetFD),
 		landlockRulePathBeneath,
+		uintptr(unsafe.Pointer(&attr)),
+		0, 0, 0,
+	)
+	if errno != 0 {
+		return errno
+	}
+	return nil
+}
+
+func addLandlockNetPortRule(rulesetFD int, port uint16, access uint64) error {
+	attr := landlockNetPortAttr{
+		AllowedAccess: access,
+		Port:          uint64(port),
+	}
+	_, _, errno := unix.Syscall6(
+		unix.SYS_LANDLOCK_ADD_RULE,
+		uintptr(rulesetFD),
+		landlockRuleNetPort,
 		uintptr(unsafe.Pointer(&attr)),
 		0, 0, 0,
 	)
@@ -356,13 +467,18 @@ func applySeccompBPF(p Profile) error {
 			166, // umount2
 			169, // reboot
 			175, // init_module
+			176, // delete_module
 			246, // kexec_load
 			272, // unshare
+			304, // open_by_handle_at
 			308, // setns
 			310, // process_vm_readv
 			311, // process_vm_writev
 			313, // finit_module
+			320, // kexec_file_load
 			321, // bpf
+			323, // userfaultfd
+			425, // io_uring_setup
 		}
 	case "arm64":
 		auditArch = 0xc00000b7 // AUDIT_ARCH_AARCH64
@@ -375,16 +491,21 @@ func applySeccompBPF(p Profile) error {
 			39,  // umount2
 			142, // reboot
 			105, // init_module
+			106, // delete_module
 			104, // kexec_load
 			97,  // unshare
+			265, // open_by_handle_at
 			268, // setns
 			270, // process_vm_readv
 			271, // process_vm_writev
 			273, // finit_module
+			294, // kexec_file_load
 			280, // bpf
+			282, // userfaultfd
+			425, // io_uring_setup
 		}
 	default:
-		return nil
+		return fmt.Errorf("%w: seccomp-BPF filter unsupported on linux/%s", constants.ErrSandboxUnsupported, runtime.GOARCH)
 	}
 
 	const (
@@ -396,8 +517,8 @@ func applySeccompBPF(p Profile) error {
 		offsetArg0            = 16
 	)
 
-	retEPERM := uint32(seccompRetErrno | uint32(unix.EPERM))
-	retEACCES := uint32(seccompRetErrno | uint32(unix.EACCES))
+	retEPERM := seccompRetErrno | uint32(unix.EPERM)
+	retEACCES := seccompRetErrno | uint32(unix.EACCES)
 
 	var prog []unix.SockFilter
 	emit := func(code uint16, jt, jf uint8, k uint32) {

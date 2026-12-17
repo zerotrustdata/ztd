@@ -77,6 +77,20 @@ func (s *GitLedgerService) RepackIfNeeded(ctx context.Context, minLooseObjects i
 	return repacked, nil
 }
 
+func isTwoHexChars(name string) bool {
+	if len(name) != 2 {
+		return false
+	}
+	for i := 0; i < 2; i++ {
+		c := name[i]
+		isHex := (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+		if !isHex {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *GitLedgerService) countLooseObjects(ctx context.Context, repoRelPath string) (int, error) {
 	objectsDir := filepath.Join(repoRelPath, constants.GitDirname, constants.GitObjectsDirname)
 	fanouts, err := s.fileSvc.ReadDir(ctx, objectsDir)
@@ -91,12 +105,15 @@ func (s *GitLedgerService) countLooseObjects(ctx context.Context, repoRelPath st
 		if err := ctx.Err(); err != nil {
 			return 0, err
 		}
-		if !fanout.IsDir() || len(fanout.Name()) != 2 {
+		if !fanout.IsDir() || !isTwoHexChars(fanout.Name()) {
 			continue
 		}
 		entries, err := s.fileSvc.ReadDir(ctx, filepath.Join(objectsDir, fanout.Name()))
-		if err != nil {
+		if errors.Is(err, constants.ErrNotFound) || errors.Is(err, iofs.ErrNotExist) {
 			continue
+		}
+		if err != nil {
+			return 0, fmt.Errorf("ledger: read objects fanout %s: %w", fanout.Name(), err)
 		}
 		for _, entry := range entries {
 			if !entry.IsDir() {

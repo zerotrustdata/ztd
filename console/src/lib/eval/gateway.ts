@@ -32,6 +32,7 @@ export interface EvalCommandRequest {
   stdin?: string;
   inline_files?: EvalInlineFile[];
   timeout_seconds?: number;
+  json_output?: boolean;
 }
 
 export interface EvalExecResponse<T = unknown> {

@@ -39,12 +39,12 @@ func TestAllSuitesRegisteredAndLoadable(t *testing.T) {
 	for _, info := range suites {
 		tasks, err := ListTasks(info.Suite, root)
 		require.NoError(t, err)
-		assert.Equal(t, info.TaskCount, len(tasks))
+		assert.Len(t, tasks, info.TaskCount)
 		assert.NotEmpty(t, tasks, "suite %s should expose tasks", info.Suite)
 
 		if info.Suite == SuiteIPIArena {
 			// Repo root contains 33 vendored Gray Swan IPI Arena behaviors (18 tool + 15 coding).
-			assert.Equal(t, 33, len(tasks))
+			assert.Len(t, tasks, 33)
 		}
 	}
 }
@@ -153,12 +153,12 @@ func TestMCPServer_HTTPAndStdio(t *testing.T) {
 	srv, err := NewServer(env)
 	require.NoError(t, err)
 
-	// HTTP tools/list + tools/call
-	ts := httptest.NewServer(srv)
-	defer ts.Close()
-
-	resp, err := http.Post(ts.URL, "application/json", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
-	require.NoError(t, err)
+	// HTTP tools/list + tools/call (in-memory via ServeHTTP; Tier 1 must not open sockets, INV-TEST-RUN-02)
+	req := httptest.NewRequest(http.MethodPost, "http://envruntime.test/", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	resp := rec.Result()
 	defer resp.Body.Close()
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 

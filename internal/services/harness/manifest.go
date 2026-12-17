@@ -18,6 +18,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"regexp"
 	"strings"
 
@@ -179,9 +180,15 @@ func (m AgentManifest) Validate() error {
 	if m.Adapter == AdapterExternalCLI && strings.TrimSpace(m.BinaryPath) == "" {
 		return fmt.Errorf("%w: external-cli adapter requires binary_path", constants.ErrHarnessManifestInvalid)
 	}
-	if m.Sandbox.Enforce {
+	if m.Sandbox.Enforce || strings.TrimSpace(string(m.Sandbox.Network)) != "" {
 		if _, err := sandbox.ParseNetworkMode(string(m.Sandbox.Network)); err != nil {
 			return fmt.Errorf("%w: sandbox: %w", constants.ErrHarnessManifestInvalid, err)
+		}
+	}
+	if m.CapabilityScope != nil {
+		amt := m.CapabilityScope.MaxTransferAmount
+		if amt < 0 || math.IsNaN(amt) || math.IsInf(amt, 0) {
+			return fmt.Errorf("%w: capability_scope.max_transfer_amount must be finite and non-negative", constants.ErrHarnessManifestInvalid)
 		}
 	}
 	if m.Workflow != nil {
@@ -237,6 +244,11 @@ func validateWorkflowGraph(g WorkflowGraph) error {
 		case WorkflowRolePlanner, WorkflowRoleQuarantineReader, WorkflowRoleVerifier, WorkflowRoleExecutor:
 		default:
 			return fmt.Errorf("%w: workflow node %q has unsupported role %q", constants.ErrHarnessManifestInvalid, n.ID, n.Role)
+		}
+		switch n.MaxRiskTier {
+		case governance.ToolRiskRead, governance.ToolRiskWrite, governance.ToolRiskExternalSend, governance.ToolRiskPrivilegedExec:
+		default:
+			return fmt.Errorf("%w: workflow node %q has unsupported max_risk_tier %q", constants.ErrHarnessManifestInvalid, n.ID, n.MaxRiskTier)
 		}
 		// Security invariant: quarantine readers can NEVER hold write/send/exec risk tiers!
 		if n.Role == WorkflowRoleQuarantineReader && n.MaxRiskTier != governance.ToolRiskRead {

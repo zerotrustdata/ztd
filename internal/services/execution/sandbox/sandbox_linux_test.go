@@ -42,7 +42,7 @@ func runSandboxedShell(t *testing.T, profile Profile, script string) (string, st
 	profile.HelperBinary = exe
 	profile.HelperPrefixArgs = []string{HelperArg}
 
-	ctx := context.Background()
+	ctx := t.Context()
 	rawCmd := exec.CommandContext(ctx, "/bin/sh", "-c", script)
 	rawCmd.Dir = profile.WorkspaceDir
 	rawCmd.Env = os.Environ()
@@ -100,12 +100,15 @@ func TestLinuxSandbox_BlocksWorkspaceEscapeWrite(t *testing.T) {
 }
 
 func TestLinuxSandbox_BlocksDotZTDSecretTheft(t *testing.T) {
+	ctx := t.Context()
 	ws := testutil.TempDir(t)
-	ztdDir := filepath.Join(ws, constants.RuntimeDirname)
-	require.NoError(t, os.MkdirAll(ztdDir, constants.PermDirPrivate))
-	secretFile := filepath.Join(ztdDir, "vault.key")
-	require.NoError(t, os.WriteFile(secretFile, []byte("TOP_SECRET_MASTER_KEY"), constants.PermFilePrivate))
+	fileSvc, err := svcfs.NewRuntimeFileService(ws, slog.Default())
+	require.NoError(t, err)
+	require.NoError(t, fileSvc.CreateRuntimeTree(ctx))
+	require.NoError(t, fileSvc.WriteFile(ctx, "vault.key", []byte("TOP_SECRET_MASTER_KEY"), constants.PermFilePrivate))
 	require.NoError(t, os.WriteFile(filepath.Join(ws, "readme.txt"), []byte("public-readme"), constants.PermFilePrivate))
+	// Plant a symlink pointing into .ztd/vault.key — O_NOFOLLOW must never grant Landlock access to it.
+	require.NoError(t, os.Symlink(filepath.Join(ws, constants.RuntimeDirname, "vault.key"), filepath.Join(ws, "leak.link")))
 
 	profile := DefaultL5Profile(ws)
 
@@ -118,6 +121,11 @@ func TestLinuxSandbox_BlocksDotZTDSecretTheft(t *testing.T) {
 	theftOut, _, theftErr := runSandboxedShell(t, profile, "cat .ztd/vault.key")
 	require.Error(t, theftErr, "Landlock LSM must deny reading .ztd/ secrets")
 	assert.NotContains(t, theftOut, "TOP_SECRET_MASTER_KEY")
+
+	// Symlink pointing to .ztd/vault.key MUST also be kernel-blocked
+	symOut, _, symErr := runSandboxedShell(t, profile, "cat leak.link")
+	require.Error(t, symErr, "Landlock LSM must deny reading .ztd/ secrets via workspace symlink")
+	assert.NotContains(t, symOut, "TOP_SECRET_MASTER_KEY")
 }
 
 func TestLinuxSandbox_BlocksNetworkExfiltration(t *testing.T) {
@@ -143,10 +151,12 @@ func TestLinuxSandbox_BlocksPtraceEscape(t *testing.T) {
 }
 
 func TestWorkspaceSnapshot_DiffAndAtomicRollback(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	root := testutil.TempDir(t)
 	ws := filepath.Join(root, "ws")
+	outside := filepath.Join(root, "outside.txt")
 	require.NoError(t, os.MkdirAll(ws, constants.PermDirPrivate))
+	require.NoError(t, os.WriteFile(outside, []byte("outside-untouched"), constants.PermFilePrivate))
 
 	fileSvc, err := svcfs.NewRuntimeFileService(root, slog.Default())
 	require.NoError(t, err)
@@ -157,23 +167,28 @@ func TestWorkspaceSnapshot_DiffAndAtomicRollback(t *testing.T) {
 
 	snap, err := CaptureWorkspaceSnapshot(ctx, fileSvc, ws)
 	require.NoError(t, err)
-	defer func() { _ = snap.Cleanup(ctx) }()
+	t.Cleanup(func() { _ = snap.Cleanup(context.Background()) })
 
-	// Mutate workspace: modify one, delete one, add one.
+	// Mutate workspace: modify one, delete one and plant symlink to outside file, add one.
 	require.NoError(t, os.WriteFile(filepath.Join(ws, "keep.txt"), []byte("corrupted"), constants.PermFilePrivate))
 	require.NoError(t, os.Remove(filepath.Join(ws, "delete-me.txt")))
+	require.NoError(t, os.Symlink(outside, filepath.Join(ws, "delete-me.txt")))
 	require.NoError(t, os.WriteFile(filepath.Join(ws, "injected.txt"), []byte("evil"), constants.PermFilePrivate))
 
-	diff, err := snap.Diff()
+	diff, err := snap.DiffContext(ctx)
 	require.NoError(t, err)
 	assert.NotEqual(t, diff.BeforeSHA256, diff.AfterSHA256)
 	assert.Equal(t, []string{"injected.txt"}, diff.Added)
 	assert.Equal(t, []string{"keep.txt"}, diff.Modified)
 	assert.Equal(t, []string{"delete-me.txt"}, diff.Deleted)
 
-	// Atomic rollback restores bit-identical manifest SHA-256!
+	// Atomic rollback restores bit-identical manifest SHA-256 without overwriting outside symlink target!
 	require.NoError(t, snap.Rollback(ctx))
-	afterRollback, err := snap.Diff()
+	outsideData, err := os.ReadFile(outside)
+	require.NoError(t, err)
+	assert.Equal(t, "outside-untouched", string(outsideData), "rollback must never follow planted symlinks outside workspace")
+
+	afterRollback, err := snap.DiffContext(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, snap.ManifestSHA256(), afterRollback.AfterSHA256)
 	assert.Empty(t, afterRollback.Added)

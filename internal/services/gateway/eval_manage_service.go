@@ -529,6 +529,9 @@ func (s *EvalManageService) buildArgv(spec models.EvalCommandSpec, req models.Ev
 		if !ok {
 			return nil, false, fmt.Errorf("%w: --%s", constants.ErrEvalManageFlagUnknown, name)
 		}
+		if seenFlags[name] && !flagSpec.Repeatable {
+			return nil, false, fmt.Errorf("%w: duplicate non-repeatable flag --%s", constants.ErrEvalManageFlagInvalid, name)
+		}
 		// Inline file overrides this flag if staged.
 		if ws != nil {
 			if _, overridden := ws.flagFiles[name]; overridden {

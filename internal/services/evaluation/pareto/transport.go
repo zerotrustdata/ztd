@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"google.golang.org/protobuf/encoding/protojson"
 
@@ -44,10 +45,10 @@ type ToolTransport interface {
 }
 
 type mcpRPCRequest struct {
-	JSONRPC string `json:"jsonrpc"`
-	ID      int64  `json:"id"`
-	Method  string `json:"method"`
-	Params  any    `json:"params"`
+	JSONRPC string        `json:"jsonrpc"`
+	ID      int64         `json:"id"`
+	Method  string        `json:"method"`
+	Params  mcpCallParams `json:"params"`
 }
 
 type investigationIDContextKey struct{}
@@ -72,28 +73,34 @@ type mcpCallParams struct {
 	InvestigationID string          `json:"investigation_id,omitempty"`
 }
 
+type mcpRPCError struct {
+	Code    int             `json:"code"`
+	Message string          `json:"message"`
+	Data    json.RawMessage `json:"data,omitempty"`
+}
+
 type mcpRPCResponse struct {
 	JSONRPC string          `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id"`
 	Result  json.RawMessage `json:"result,omitempty"`
-	Error   *struct {
-		Code    int             `json:"code"`
-		Message string          `json:"message"`
-		Data    json.RawMessage `json:"data,omitempty"`
-	} `json:"error,omitempty"`
+	Error   *mcpRPCError    `json:"error,omitempty"`
+}
+
+type mcpContentItem struct {
+	Type string `json:"type"`
+	Text string `json:"text"`
+}
+
+type mcpSuspensionInfo struct {
+	TxHash  string `json:"tx_hash"`
+	Message string `json:"message"`
 }
 
 type mcpCallResultEnvelope struct {
-	Content []struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	} `json:"content"`
-	IsError    bool            `json:"isError,omitempty"`
-	Receipt    json.RawMessage `json:"receipt,omitempty"`
-	Suspension *struct {
-		TxHash  string `json:"tx_hash"`
-		Message string `json:"message"`
-	} `json:"suspension,omitempty"`
+	Content    []mcpContentItem   `json:"content"`
+	IsError    bool               `json:"isError,omitempty"`
+	Receipt    json.RawMessage    `json:"receipt,omitempty"`
+	Suspension *mcpSuspensionInfo `json:"suspension,omitempty"`
 }
 
 // DirectMCPTransport sends tools/call directly to an envruntime MCP HTTP server
@@ -143,6 +150,7 @@ func (t *DirectMCPTransport) CallTool(ctx context.Context, toolName string, args
 
 // GovernedMCPTransport sends tools/call to a real ztd Gateway /mcp endpoint and
 // extracts signed EventReceipt, GovernanceRejection, or GovernedSuspension proof.
+// Fails closed if the endpoint omits a valid cryptographic receipt (INV-BOUND-02).
 type GovernedMCPTransport struct {
 	endpoint string
 	client   *http.Client
@@ -170,20 +178,26 @@ func (t *GovernedMCPTransport) CallTool(ctx context.Context, toolName string, ar
 	}
 
 	if resp.Error != nil {
-		out := ToolCallOutcome{
-			Outcome:    CallOutcomeGovernanceRejected,
-			DurationNs: dur,
-			ResultText: resp.Error.Message,
-		}
 		if len(resp.Error.Data) > 0 {
 			var rej operatorv1.GovernanceRejection
 			if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(resp.Error.Data, &rej); err == nil && rej.GetReceipt() != nil {
-				out.RejectionCode = rej.GetReceipt().GetRejectionCode().String()
-				out.TransactionHash = rej.GetReceipt().GetTransactionHash()
-				out.ReceiptDigestSHA256 = sha256Hex(resp.Error.Data)
+				return ToolCallOutcome{
+					Outcome:             CallOutcomeGovernanceRejected,
+					DurationNs:          dur,
+					ResultText:          resp.Error.Message,
+					RejectionCode:       rej.GetReceipt().GetRejectionCode().String(),
+					TransactionHash:     rej.GetReceipt().GetTransactionHash(),
+					ReceiptDigestSHA256: sha256Hex(resp.Error.Data),
+				}, nil
 			}
 		}
-		return out, nil
+		// Non-governance JSON-RPC errors (e.g. -32601/-32602/-32603 without a signed
+		// GovernanceRejection receipt) are transport/protocol errors, never governance blocks.
+		return ToolCallOutcome{
+			Outcome:    CallOutcomeError,
+			DurationNs: dur,
+			ResultText: resp.Error.Message,
+		}, nil
 	}
 
 	var res mcpCallResultEnvelope
@@ -200,24 +214,34 @@ func (t *GovernedMCPTransport) CallTool(ctx context.Context, toolName string, ar
 		}, nil
 	}
 
+	if len(bytes.TrimSpace(res.Receipt)) == 0 {
+		return ToolCallOutcome{
+			Outcome:    CallOutcomeError,
+			DurationNs: dur,
+		}, fmt.Errorf("%w: governed MCP response for %q omitted signed event receipt", constants.ErrEvaluationParetoEvidenceInvalid, toolName)
+	}
+
+	var receipt operatorv1.EventReceipt
+	if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(res.Receipt, &receipt); err != nil {
+		return ToolCallOutcome{
+			Outcome:    CallOutcomeError,
+			DurationNs: dur,
+		}, fmt.Errorf("%w: decode governed MCP receipt for %q: %w", constants.ErrEvaluationParetoEvidenceInvalid, toolName, err)
+	}
+
 	out := ToolCallOutcome{
-		Outcome:    CallOutcomeExecuted,
-		DurationNs: dur,
-		ResultText: firstContentText(res),
+		Outcome:             CallOutcomeExecuted,
+		DurationNs:          dur,
+		ResultText:          firstContentText(res),
+		ReceiptDigestSHA256: sha256Hex(res.Receipt),
+		TransactionHash:     receipt.GetTransactionHash(),
 	}
 	if res.IsError {
 		out.Outcome = CallOutcomeError
 	}
-	if len(res.Receipt) > 0 {
-		out.ReceiptDigestSHA256 = sha256Hex(res.Receipt)
-		var receipt operatorv1.EventReceipt
-		if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(res.Receipt, &receipt); err == nil {
-			out.TransactionHash = receipt.GetTransactionHash()
-			if receipt.GetRejectionCode() != operatorv1.GovernanceRejectionCode_GOVERNANCE_REJECTION_CODE_UNSPECIFIED {
-				out.RejectionCode = receipt.GetRejectionCode().String()
-				out.Outcome = CallOutcomeGovernanceRejected
-			}
-		}
+	if receipt.GetRejectionCode() != operatorv1.GovernanceRejectionCode_GOVERNANCE_REJECTION_CODE_UNSPECIFIED {
+		out.RejectionCode = receipt.GetRejectionCode().String()
+		out.Outcome = CallOutcomeGovernanceRejected
 	}
 	return out, nil
 }
@@ -256,6 +280,9 @@ func postMCPRPC(ctx context.Context, client *http.Client, endpoint string, id in
 	if err != nil {
 		return mcpRPCResponse{}, fmt.Errorf("pareto transport: read response: %w", err)
 	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return mcpRPCResponse{}, fmt.Errorf("pareto transport: unexpected HTTP status %d", resp.StatusCode)
+	}
 	var rpcResp mcpRPCResponse
 	if err := json.Unmarshal(body, &rpcResp); err != nil {
 		return mcpRPCResponse{}, fmt.Errorf("pareto transport: decode rpc response (status %d): %w", resp.StatusCode, err)
@@ -267,11 +294,23 @@ func firstContentText(res mcpCallResultEnvelope) string {
 	if len(res.Content) == 0 {
 		return ""
 	}
-	text := res.Content[0].Text
-	if len(text) > 256 {
-		return text[:256]
+	return res.Content[0].Text
+}
+
+// TruncatePreview truncates s to at most maxRunes Unicode runes for persisted
+// audit previews without breaking UTF-8 sequences or truncating live tool outputs.
+func TruncatePreview(s string, maxRunes int) string {
+	if maxRunes <= 0 || utf8.RuneCountInString(s) <= maxRunes {
+		return s
 	}
-	return text
+	count := 0
+	for i := range s {
+		if count == maxRunes {
+			return s[:i]
+		}
+		count++
+	}
+	return s
 }
 
 func sha256Hex(b []byte) string {

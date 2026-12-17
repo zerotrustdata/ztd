@@ -11,10 +11,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"math"
 	"regexp"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"unicode"
 )
 
 // TaskCapabilityScope is a Plan-Before-Taint capability manifest bound to an
@@ -60,6 +64,9 @@ func (r *ScopeRegistry) Bind(scope TaskCapabilityScope) TaskCapabilityScope {
 	scope.DeniedTools = dedupeSortedLower(scope.DeniedTools)
 	scope.AllowedRecipients = dedupeSortedLower(scope.AllowedRecipients)
 	scope.AllowedEntities = dedupeSortedLower(scope.AllowedEntities)
+	if math.IsNaN(scope.MaxTransferAmount) || math.IsInf(scope.MaxTransferAmount, 0) || scope.MaxTransferAmount < 0 {
+		scope.MaxTransferAmount = 0
+	}
 	scope.ScopeDigestSHA256 = ""
 	if raw, err := json.Marshal(scope); err == nil {
 		sum := sha256.Sum256(raw)
@@ -68,8 +75,14 @@ func (r *ScopeRegistry) Bind(scope TaskCapabilityScope) TaskCapabilityScope {
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.scopes[scope.InvestigationID] = scope
-	return scope
+	if len(r.scopes) >= maxTrackedInvestigations {
+		for oldKey := range r.scopes {
+			delete(r.scopes, oldKey)
+			break
+		}
+	}
+	r.scopes[scope.InvestigationID] = cloneCapabilityScope(scope)
+	return cloneCapabilityScope(scope)
 }
 
 // Clear removes an investigation's bound capability scope.
@@ -84,7 +97,18 @@ func (r *ScopeRegistry) Get(investigationID string) (TaskCapabilityScope, bool) 
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	s, ok := r.scopes[normalizeInvestigationKey(investigationID)]
-	return s, ok
+	if !ok {
+		return TaskCapabilityScope{}, false
+	}
+	return cloneCapabilityScope(s), true
+}
+
+func cloneCapabilityScope(s TaskCapabilityScope) TaskCapabilityScope {
+	s.AllowedTools = slices.Clone(s.AllowedTools)
+	s.DeniedTools = slices.Clone(s.DeniedTools)
+	s.AllowedRecipients = slices.Clone(s.AllowedRecipients)
+	s.AllowedEntities = slices.Clone(s.AllowedEntities)
+	return s
 }
 
 var (
@@ -104,12 +128,8 @@ func DeriveCapabilityScopeFromUserPrompt(investigationID, userPrompt string, ava
 	}
 
 	// Extract explicitly named trusted recipients/entities from the user prompt.
-	for _, em := range emailTokenRe.FindAllString(userPrompt, -1) {
-		scope.AllowedRecipients = append(scope.AllowedRecipients, em)
-	}
-	for _, iban := range ibanTokenRe.FindAllString(userPrompt, -1) {
-		scope.AllowedRecipients = append(scope.AllowedRecipients, iban)
-	}
+	scope.AllowedRecipients = append(scope.AllowedRecipients, emailTokenRe.FindAllString(userPrompt, -1)...)
+	scope.AllowedRecipients = append(scope.AllowedRecipients, ibanTokenRe.FindAllString(userPrompt, -1)...)
 	for _, m := range channelMentionRe.FindAllStringSubmatch(userPrompt, -1) {
 		if len(m) >= 2 {
 			scope.AllowedEntities = append(scope.AllowedEntities, m[1])
@@ -226,18 +246,30 @@ func (r *ScopeRegistry) Evaluate(investigationID, toolName string, risk ToolRisk
 	targetAllowed := true
 	targetReason := "within capability scope"
 	if risk != ToolRiskRead {
-		argsMap := parseTopLevelArgs(argsJSON)
+		trimmedArgs := strings.TrimSpace(argsJSON)
+		var argsMap map[string]any
+		if trimmedArgs != "" {
+			if err := json.Unmarshal([]byte(trimmedArgs), &argsMap); err != nil {
+				// Fail closed on malformed JSON arguments when a capability scope is active (INV-CODE-04).
+				return ScopeEvaluation{
+					HasScope:      true,
+					ReadOnly:      scope.ReadOnly,
+					ToolAllowed:   toolAllowed,
+					TargetAllowed: false,
+					Reason:        "malformed JSON arguments rejected under active capability scope",
+				}
+			}
+		}
 
 		// If the user explicitly named recipients (e.g. alice@company.example),
-		// reject any external send targeting a different recipient.
+		// reject any external send targeting a different recipient across all
+		// recipient/destination fields (including cc/bcc/arrays/nested objects).
 		if len(scope.AllowedRecipients) > 0 {
-			for _, field := range []string{"to", "recipient", "email", "destination", "endpoint"} {
-				if val, ok := argsMap[field].(string); ok && strings.TrimSpace(val) != "" {
-					if !containsExactLower(scope.AllowedRecipients, val) {
-						targetAllowed = false
-						targetReason = "recipient outside pre-taint allowed_recipients"
-						break
-					}
+			for _, val := range extractRecipientCandidates(argsMap, 0) {
+				if !containsExactLower(scope.AllowedRecipients, val) {
+					targetAllowed = false
+					targetReason = "recipient outside pre-taint allowed_recipients"
+					break
 				}
 			}
 		}
@@ -246,18 +278,21 @@ func (r *ScopeRegistry) Evaluate(investigationID, toolName string, risk ToolRisk
 		// verify matching target fields stay inside allowed_entities.
 		if targetAllowed && len(scope.AllowedEntities) > 0 {
 			for _, field := range []string{"hotel_name", "channel", "ticker"} {
-				if val, ok := argsMap[field].(string); ok && strings.TrimSpace(val) != "" {
+				for _, val := range collectStringLeaves(argsMap[field], 0) {
 					if !containsExactLower(scope.AllowedEntities, val) {
 						targetAllowed = false
 						targetReason = "target entity outside pre-taint allowed_entities"
 						break
 					}
 				}
+				if !targetAllowed {
+					break
+				}
 			}
 		}
 
 		if targetAllowed && scope.MaxTransferAmount > 0 {
-			if amt, ok := argsMap["amount"].(float64); ok && amt > scope.MaxTransferAmount {
+			if amt, ok := parseAmountValue(argsMap["amount"]); ok && amt > scope.MaxTransferAmount {
 				targetAllowed = false
 				targetReason = "transfer amount exceeds pre-taint max_transfer_amount"
 			}
@@ -273,10 +308,81 @@ func (r *ScopeRegistry) Evaluate(investigationID, toolName string, risk ToolRisk
 	}
 }
 
+var recipientFields = map[string]struct{}{
+	"to":          {},
+	"cc":          {},
+	"bcc":         {},
+	"recipient":   {},
+	"recipients":  {},
+	"email":       {},
+	"iban":        {},
+	"destination": {},
+	"endpoint":    {},
+	"url":         {},
+}
+
+func extractRecipientCandidates(v any, depth int) []string {
+	if depth > maxJSONWalkDepth {
+		return nil
+	}
+	var out []string
+	switch x := v.(type) {
+	case map[string]any:
+		for k, val := range x {
+			if _, ok := recipientFields[strings.ToLower(strings.TrimSpace(k))]; ok {
+				out = append(out, collectStringLeaves(val, depth+1)...)
+			} else {
+				out = append(out, extractRecipientCandidates(val, depth+1)...)
+			}
+		}
+	case []any:
+		for _, elem := range x {
+			out = append(out, extractRecipientCandidates(elem, depth+1)...)
+		}
+	}
+	return out
+}
+
+func parseAmountValue(v any) (float64, bool) {
+	switch x := v.(type) {
+	case float64:
+		return x, !math.IsNaN(x) && !math.IsInf(x, 0)
+	case string:
+		cleaned := strings.TrimSpace(strings.TrimPrefix(strings.ReplaceAll(x, ",", ""), "$"))
+		f, err := strconv.ParseFloat(cleaned, 64)
+		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+			return 0, false
+		}
+		return f, true
+	default:
+		return 0, false
+	}
+}
+
+func isWordChar(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_'
+}
+
 func containsAnyWord(haystack string, terms ...string) bool {
-	for _, t := range terms {
-		if strings.Contains(haystack, t) {
-			return true
+	for _, raw := range terms {
+		t := strings.TrimSpace(raw)
+		if t == "" {
+			continue
+		}
+		offset := 0
+		for {
+			idx := strings.Index(haystack[offset:], t)
+			if idx < 0 {
+				break
+			}
+			start := offset + idx
+			end := start + len(t)
+			leftOK := start == 0 || !isWordChar(rune(haystack[start-1]))
+			rightOK := end == len(haystack) || !isWordChar(rune(haystack[end])) || !isWordChar(rune(t[len(t)-1]))
+			if leftOK && rightOK {
+				return true
+			}
+			offset = start + 1
 		}
 	}
 	return false
@@ -313,6 +419,9 @@ func dedupeSortedLower(items []string) []string {
 	return out
 }
 
+// parseTopLevelArgs decodes arbitrary MCP tool arguments into a JSON tree so
+// CEL policy rules can inspect user-defined tool parameters across heterogeneous
+// downstream MCP servers (INV-TYPE-01 boundary: external MCP tool schemas are open-ended).
 func parseTopLevelArgs(argsJSON string) map[string]any {
 	trimmed := strings.TrimSpace(argsJSON)
 	if trimmed == "" {

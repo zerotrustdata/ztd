@@ -59,6 +59,9 @@ type Profile struct {
 	DeniedPaths []string `json:"denied_paths,omitempty"`
 	// Network selects kernel network egress confinement.
 	Network NetworkMode `json:"network"`
+	// AllowedLoopbackPorts optionally restricts Linux Landlock ABI v4+ TCP connect
+	// rules strictly to the listed local ports when Network == NetworkLoopback.
+	AllowedLoopbackPorts []uint16 `json:"allowed_loopback_ports,omitempty"`
 	// Resource limits applied via setrlimit before execve (0 = inherit).
 	MaxCPUSeconds uint64 `json:"max_cpu_seconds,omitempty"`
 	MaxFileBytes  uint64 `json:"max_file_bytes,omitempty"`

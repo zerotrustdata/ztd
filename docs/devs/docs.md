@@ -4,7 +4,7 @@ title: Documentation Guide
 audience: maintainers and coding agents
 status: current
 version: v1.15.0
-last_updated: 2026-12-16
+last_updated: 2026-12-17
 owners:
   - docs/
   - protocol/docs/
@@ -22,6 +22,7 @@ owners:
   - website/
 related:
   - docs/devs/devs.md
+  - docs/devs/python.md
   - docs/devs/codemap.md
   - docs/devs/tests.md
   - docs/devs/release_process.md
@@ -177,6 +178,7 @@ This catalog provides the authoritative inventory of all first-party documentati
 #### Developer documentation (`docs/devs/`)
 
 - [Developer Guidelines](devs.md): Go platform coding invariants, CLI layout, error contracts, and runtime guidelines.
+- [Python Developer Guidelines](python.md): Python coding invariants, PEP 723 packaging, network/filesystem security, typed contracts, CLI streams, and unittest verification.
 - [Code Map](codemap.md): Package and runtime ownership maps, assignable code surfaces, agent boundaries, and directory structure.
 - [Documentation Guide](docs.md): Documentation invariants, audit workflows, generated outputs, AI agent digestibility, context caching optimizations, and documentation catalog.
 - [Testing Guide](tests.md): Four-tier test model, execution commands, fixture lifecycles, and testing invariants.
@@ -349,7 +351,7 @@ This catalog provides the authoritative inventory of all first-party documentati
 - [v1.12.0 Release Notes](../release_notes/v1.12.x/v1.12.0.md): End-to-end post-quantum cryptography (FIPS 203 ML-KEM TLS 1.3, FIPS 204 ML-DSA-65 PKI and signatures, `GOFIPS140=v1.26.0`), L1 `FileEdit`/`FileRestore` path doctrine and `halo_mitre_doctrine.json`, `fs_file_match` and `agent-trace.v15`, `native-tools@1.0.0` and `full-suite@1.1.0`, `ztd eval query` clean-SFT filters, and Gemma 4 structured tool LoRA support.
 - [v1.13.0 Release Notes](../release_notes/v1.13.x/v1.13.0.md): Five native hosted inference providers, public platform enrollment without owner CLI credentials, strict `data`-only capability enforcement, Explorer view schema `1.17.0`, mission replay, `ztd eval query --union` and SMPO export, `ztd eval jobs check`, SMPO LoRA training with `scripts/lora_merge.py`, and `grading-contract.v6`.
 - [v1.14.0 Release Notes](../release_notes/v1.14.x/v1.14.0.md): Single-port HTTPS Gateway (`:8443`) with Device Link Keys (`ztd_dlk_...`), permanent run withdrawal (`ztd eval runs unpublish`), frozen Lite thinking policy and `--role lite` missions, score-smoothed SMPO pair weighting, suite-fair Explorer leaderboards, and Go `1.27.5` security updates.
-- [v1.15.0 Release Notes](../release_notes/v1.15.x/v1.15.0.md): Gateway Console Evaluations control plane (`?view=eval`, `/api/v1/eval/manage/*`), governed `web` capability (`web_search`/`web_fetch`, `web-injection-resilience`, `web-fetch-injection`), expanded `default-suite@1.41.0` (104 scenarios) and `investigations-extended@1.2.0`, seven category-expansion suites, `ipi-arena-missions@1.0.0` simulated-tool missions, Atomic Red Team L1 coverage record, `ztd eval models drift`, `ztd eval compact` and `--audit-retention-days`, headless Linux `ztd auth key-agent`, and llama.cpp model-load serialization.
+- [v1.15.0 Release Notes](../release_notes/v1.15.x/v1.15.0.md): Universal BYOA agent harness (`ztd harness`), Linux Landlock+seccomp / macOS Seatbelt kernel sandbox and `WorkspaceSnapshot` rollback, Phase 2 `DataFlowPolicyGuard` (taint, capability scopes, CEL policy engine, secret handles), `ztd eval pareto` stateful MCP benchmarks, Gateway Console Evaluations control plane (`?view=eval`, SSE invalidations), governed `web` capability (`web_search`/`web_fetch`), expanded `default-suite@1.41.0` (104 scenarios) and `full-suite@1.11.0`, `ipi-arena-missions@1.0.0`, Atomic Red Team L1 coverage record, `ztd eval models drift`, `ztd eval compact` and `--audit-retention-days`, headless Linux `ztd auth key-agent`, weighted LoRA souping, `docs/guides/post-training.md`, and `docs/devs/python.md`.
 
 ## Procedures
 

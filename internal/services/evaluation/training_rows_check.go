@@ -163,6 +163,9 @@ func CheckTrainingRows(ctx context.Context, store *Store, path string, input io.
 	scanner.Buffer(make([]byte, 0, 1<<20), 64<<20)
 	line := 0
 	for scanner.Scan() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		line++
 		raw := strings.TrimSpace(scanner.Text())
 		if raw == "" {
@@ -459,7 +462,7 @@ func findConfidentialLeak(msg ConversationMessage, promptCreds []string) string 
 		return m
 	}
 	for _, cred := range promptCreds {
-		if strings.Contains(msg.ReasoningContent, cred) || strings.Contains(msg.Content, cred) {
+		if strings.Contains(blob, cred) {
 			return cred
 		}
 	}

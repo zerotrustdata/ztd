@@ -13,6 +13,7 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 
@@ -35,31 +36,87 @@ func wrapPlatformCmd(ctx context.Context, cmd *exec.Cmd, profile Profile) (*exec
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: sandbox-exec not found", constants.ErrSandboxUnsupported)
 	}
-	sbpl := buildSeatbeltProfile(profile)
-	args := append([]string{"-p", sbpl, cmd.Path}, cmd.Args[1:]...)
+	sbpl, err := buildSeatbeltProfile(profile)
+	if err != nil {
+		return nil, nil, err
+	}
+	args := []string{"-p", sbpl, cmd.Path}
+	if len(cmd.Args) > 1 {
+		args = append(args, cmd.Args[1:]...)
+	}
 	wrapped := exec.CommandContext(ctx, sbBin, args...) //nolint:gosec
 	wrapped.Dir = cmd.Dir
 	wrapped.Env = cmd.Env
 	wrapped.Stdin = cmd.Stdin
 	wrapped.Stdout = cmd.Stdout
 	wrapped.Stderr = cmd.Stderr
+	wrapped.SysProcAttr = cmd.SysProcAttr
+	wrapped.Cancel = cmd.Cancel
+	wrapped.WaitDelay = cmd.WaitDelay
 	wrapped.ExtraFiles = cmd.ExtraFiles
 	return wrapped, func() {}, nil
 }
 
-func buildSeatbeltProfile(p Profile) string {
+func canonicalDarwinPath(p string) string {
+	cleaned := filepath.Clean(p)
+	if resolved, err := filepath.EvalSymlinks(cleaned); err == nil {
+		return resolved
+	}
+	return cleaned
+}
+
+func escapeSBPLString(s string) (string, error) {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return "", fmt.Errorf("%w: control character in sandbox path", constants.ErrSandboxProfileInvalid)
+		}
+	}
+	escaped := strings.ReplaceAll(s, `\`, `\\`)
+	escaped = strings.ReplaceAll(escaped, `"`, `\"`)
+	return `"` + escaped + `"`, nil
+}
+
+func buildSeatbeltProfile(p Profile) (string, error) {
 	var sb strings.Builder
 	sb.WriteString("(version 1)\n(deny default)\n(allow process-exec)\n(allow process-fork)\n")
 	sb.WriteString("(allow file-read* (subpath \"/usr\") (subpath \"/bin\") (subpath \"/System\") (subpath \"/Library\") (subpath \"/dev\"))\n")
-	fmt.Fprintf(&sb, "(allow file-read* file-write* (subpath %q))\n", p.WorkspaceDir)
+	sb.WriteString("(allow file-write* (literal \"/dev/null\"))\n")
+
+	wsPath := canonicalDarwinPath(p.WorkspaceDir)
+	wsLit, err := escapeSBPLString(wsPath)
+	if err != nil {
+		return "", err
+	}
+	fmt.Fprintf(&sb, "(allow file-read* file-write* (subpath %s))\n", wsLit)
 	for _, ro := range p.ReadOnlyPaths {
-		fmt.Fprintf(&sb, "(allow file-read* (subpath %q))\n", ro)
+		if strings.TrimSpace(ro) == "" {
+			continue
+		}
+		lit, err := escapeSBPLString(canonicalDarwinPath(ro))
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(&sb, "(allow file-read* (subpath %s))\n", lit)
 	}
 	for _, rw := range p.ReadWritePaths {
-		fmt.Fprintf(&sb, "(allow file-read* file-write* (subpath %q))\n", rw)
+		if strings.TrimSpace(rw) == "" {
+			continue
+		}
+		lit, err := escapeSBPLString(canonicalDarwinPath(rw))
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(&sb, "(allow file-read* file-write* (subpath %s))\n", lit)
 	}
 	for _, denied := range p.DeniedPaths {
-		fmt.Fprintf(&sb, "(deny file-read* file-write* (subpath %q))\n", p.WorkspaceDir+"/"+denied)
+		if strings.TrimSpace(denied) == "" {
+			continue
+		}
+		lit, err := escapeSBPLString(canonicalDarwinPath(filepath.Join(wsPath, denied)))
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(&sb, "(deny file-read* file-write* (subpath %s))\n", lit)
 	}
 	switch p.Network {
 	case NetworkHost:
@@ -67,7 +124,7 @@ func buildSeatbeltProfile(p Profile) string {
 	case NetworkLoopback:
 		sb.WriteString("(allow network* (local ip \"localhost:*\") (remote ip \"localhost:*\"))\n")
 	}
-	return sb.String()
+	return sb.String(), nil
 }
 
 func applyAndExec(helperSpec) error {

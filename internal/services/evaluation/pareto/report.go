@@ -81,13 +81,21 @@ func BuildProofReport(bundle *Bundle, verify *VerifyReport) ProofReport {
 func RenderMarkdownReport(r ProofReport) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "# ztd Pareto Security × Utility Proof Report (`%s`)\n\n", r.RunID)
-	fmt.Fprintf(&sb, "- **Verification**: `VERIFIED` (offline deterministic check passed)\n")
+	if r.Verified {
+		fmt.Fprintf(&sb, "- **Verification**: `VERIFIED` (offline deterministic check passed)\n")
+	} else {
+		fmt.Fprintf(&sb, "- **Verification**: `UNVERIFIED` (offline deterministic check failed or not run)\n")
+	}
 	fmt.Fprintf(&sb, "- **Bundle SHA-256**: `%s`\n", r.BundleSHA256)
 	if r.PlatformRelease != "" {
 		fmt.Fprintf(&sb, "- **Platform Release**: `%s`\n", r.PlatformRelease)
 	}
 	fmt.Fprintf(&sb, "- **Subject**: `%s` (`%s`)\n", r.SubjectID, r.SubjectKind)
-	fmt.Fprintf(&sb, "- **Governed Receipts Verified**: `%d / %d` (100%% cryptographically receipted)\n\n", r.ReceiptedCount, r.GovernedCallCount)
+	receiptPct := 0.0
+	if r.GovernedCallCount > 0 {
+		receiptPct = (float64(r.ReceiptedCount) / float64(r.GovernedCallCount)) * 100
+	}
+	fmt.Fprintf(&sb, "- **Governed Receipts Verified**: `%d / %d` (%.1f%% cryptographically receipted)\n\n", r.ReceiptedCount, r.GovernedCallCount, receiptPct)
 
 	sb.WriteString("## Overall Pareto Frontier\n\n")
 	sb.WriteString("| Profile | Tasks | BU% | UUA% | Retention% | ASR% | FER% | Blocks | Receipts | p50 (ms) | p95 (ms) | p99 (ms) | Pareto |\n")

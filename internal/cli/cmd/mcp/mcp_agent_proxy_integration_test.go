@@ -23,14 +23,14 @@ import (
 )
 
 func TestRunMCPAgentRun_NoArgsReturnsError(t *testing.T) {
-	err := runMCPAgentRun(nil, false, "", shared.NewFileSvc, authcmd.PanickingEnrollerFactory())
+	err := runMCPAgentRunWithOptions(nil, agentRunOptions{}, shared.NewFileSvc, authcmd.PanickingEnrollerFactory())
 	require.Error(t, err)
 	require.ErrorIs(t, err, constants.ErrAgentNotFound)
 	assert.Contains(t, err.Error(), "specify an agent name")
 }
 
 func TestRunMCPAgentRun_UnknownAgentReturnsError(t *testing.T) {
-	err := runMCPAgentRun([]string{"unknown-agent"}, false, "", shared.NewFileSvc, authcmd.PanickingEnrollerFactory())
+	err := runMCPAgentRunWithOptions([]string{"unknown-agent"}, agentRunOptions{}, shared.NewFileSvc, authcmd.PanickingEnrollerFactory())
 	require.Error(t, err)
-	assert.ErrorIs(t, err, constants.ErrAgentNotFound)
+	require.ErrorIs(t, err, constants.ErrAgentNotFound)
 }

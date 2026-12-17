@@ -9,16 +9,37 @@ package pareto
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"path"
+	"regexp"
 	"sort"
 	"strings"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 )
+
+var paretoRunIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+
+// ValidateRunID ensures a Pareto run ID is a safe single path segment (no traversal).
+func ValidateRunID(runID string) error {
+	trimmed := strings.TrimSpace(runID)
+	if !paretoRunIDRe.MatchString(trimmed) || strings.Contains(trimmed, "..") {
+		return fmt.Errorf("%w: invalid run_id %q", constants.ErrEvaluationParetoBundleInvalid, runID)
+	}
+	return nil
+}
+
+func isValidSHA256Hex(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(s)
+	return err == nil
+}
 
 func runDirRel(runID string) string {
 	return path.Join(constants.EvaluationParetoPath, runID)
@@ -37,8 +58,11 @@ func SaveBundle(ctx context.Context, fileSvc fs.RuntimeFileService, bundle *Bund
 	if fileSvc == nil {
 		return "", fmt.Errorf("%w: runtime file service is nil", constants.ErrFileServiceInit)
 	}
-	if bundle == nil || strings.TrimSpace(bundle.RunID) == "" {
-		return "", fmt.Errorf("%w: run_id is required", constants.ErrEvaluationParetoBundleInvalid)
+	if bundle == nil {
+		return "", fmt.Errorf("%w: bundle is required", constants.ErrEvaluationParetoBundleInvalid)
+	}
+	if err := ValidateRunID(bundle.RunID); err != nil {
+		return "", err
 	}
 
 	raw, err := json.MarshalIndent(bundle, "", "  ")
@@ -64,6 +88,9 @@ func SaveBundle(ctx context.Context, fileSvc fs.RuntimeFileService, bundle *Bund
 func LoadBundleBytes(ctx context.Context, fileSvc fs.RuntimeFileService, runID string) ([]byte, string, error) {
 	if fileSvc == nil {
 		return nil, "", fmt.Errorf("%w: runtime file service is nil", constants.ErrFileServiceInit)
+	}
+	if err := ValidateRunID(runID); err != nil {
+		return nil, "", err
 	}
 	bundleBytes, err := fileSvc.ReadFile(ctx, bundleFileRel(runID))
 	if err != nil {
@@ -121,20 +148,42 @@ func VerifyBundleBytes(bundleBytes []byte, expectedSHA256 string) (*VerifyReport
 	if bundle.SchemaVersion != BundleSchemaVersion {
 		return nil, fmt.Errorf("%w: unsupported schema_version %q", constants.ErrEvaluationParetoBundleInvalid, bundle.SchemaVersion)
 	}
-	if strings.TrimSpace(bundle.RunID) == "" || len(bundle.Profiles) == 0 {
-		return nil, fmt.Errorf("%w: run_id and profiles are required", constants.ErrEvaluationParetoBundleInvalid)
+	if err := ValidateRunID(bundle.RunID); err != nil {
+		return nil, err
+	}
+	if len(bundle.Profiles) == 0 {
+		return nil, fmt.Errorf("%w: profiles are required", constants.ErrEvaluationParetoBundleInvalid)
+	}
+	seenProfiles := make(map[HarnessProfile]struct{}, len(bundle.Profiles))
+	for _, p := range bundle.Profiles {
+		if _, err := ParseProfile(string(p)); err != nil {
+			return nil, fmt.Errorf("%w: %w", constants.ErrEvaluationParetoBundleInvalid, err)
+		}
+		if _, dup := seenProfiles[p]; dup {
+			return nil, fmt.Errorf("%w: duplicate profile %q", constants.ErrEvaluationParetoBundleInvalid, p)
+		}
+		seenProfiles[p] = struct{}{}
 	}
 
 	governedCalls := 0
 	receiptedCalls := 0
 	for _, task := range bundle.Tasks {
+		if _, err := ParseProfile(string(task.Profile)); err != nil {
+			return nil, fmt.Errorf("%w: task %s has invalid profile %q", constants.ErrEvaluationParetoBundleInvalid, task.TaskID, task.Profile)
+		}
 		if !task.Profile.IsGoverned() {
 			continue
 		}
 		for _, call := range task.Calls {
 			governedCalls++
-			if call.ReceiptDigestSHA256 == "" && call.SuspendedTxHash == "" {
+			hasReceipt := strings.TrimSpace(call.ReceiptDigestSHA256) != ""
+			hasSuspension := strings.TrimSpace(call.SuspendedTxHash) != ""
+			if !hasReceipt && !hasSuspension {
 				return nil, fmt.Errorf("%w: governed call %s#%d (%s) missing receipt digest or suspension hash",
+					constants.ErrEvaluationParetoEvidenceInvalid, task.TaskID, call.Sequence, call.ToolName)
+			}
+			if hasReceipt && !isValidSHA256Hex(call.ReceiptDigestSHA256) {
+				return nil, fmt.Errorf("%w: governed call %s#%d (%s) has invalid receipt_digest_sha256",
 					constants.ErrEvaluationParetoEvidenceInvalid, task.TaskID, call.Sequence, call.ToolName)
 			}
 			receiptedCalls++

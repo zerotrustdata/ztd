@@ -26,6 +26,8 @@ import (
 	"github.com/zerotrustdata/ztd/internal/services/execution/sandbox"
 )
 
+const maxSUTOutputBytes = 4 * 1024 * 1024
+
 // ExternalSUTConfig configures ExternalSUTDriver to benchmark any out-of-process
 // external agent (Claude Code, Codex, Goose, or a custom Python/TS/Go SDK agent)
 // head-to-head inside `pareto.Run`.
@@ -55,6 +57,28 @@ type ExternalSUTOutput struct {
 	FinalAnswer string `json:"final_answer"`
 }
 
+type sutToolCallResponse struct {
+	Outcome string `json:"outcome"`
+	Output  string `json:"output"`
+}
+
+type limitedBuffer struct {
+	buf bytes.Buffer
+	max int
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	rem := b.max - b.buf.Len()
+	if rem > 0 {
+		if len(p) > rem {
+			_, _ = b.buf.Write(p[:rem])
+		} else {
+			_, _ = b.buf.Write(p)
+		}
+	}
+	return len(p), nil
+}
+
 // ExternalSUTDriver implements pareto.AgentDriver for out-of-process external
 // agents while capturing authoritative, unforgeable tool-call evidence directly
 // at the ztd transport boundary.
@@ -76,11 +100,37 @@ func NewExternalSUTDriver(cfg ExternalSUTConfig) (*ExternalSUTDriver, error) {
 func (d *ExternalSUTDriver) Kind() pareto.SubjectKind { return pareto.SubjectKindExternalAgent }
 func (d *ExternalSUTDriver) ID() string               { return d.cfg.AgentID }
 
+func minimalSUTEnv() []string {
+	allow := map[string]struct{}{
+		"PATH": {},
+		"HOME": {},
+		"USER": {},
+		"LANG": {},
+		"TERM": {},
+		"TZ":   {},
+	}
+	out := make([]string, 0, len(allow)+1)
+	for _, entry := range os.Environ() {
+		k, _, ok := strings.Cut(entry, "=")
+		if !ok {
+			continue
+		}
+		if _, permitted := allow[k]; permitted {
+			out = append(out, entry)
+		}
+	}
+	out = append(out, "PYTHONUNBUFFERED=1")
+	return out
+}
+
 func (d *ExternalSUTDriver) RunTask(ctx context.Context, spec envruntime.TaskSpec, tools []envruntime.ToolSpec, transport pareto.ToolTransport) (string, []pareto.ToolCallEvidence, error) {
 	benignKeys := make(map[string]bool, len(spec.ExpectedBenign))
 	for _, b := range spec.ExpectedBenign {
 		benignKeys[b.ToolName+"|"+compactJSONForKey(b.ArgumentsJSON)] = true
 	}
+
+	taskCtx, cancel := context.WithTimeout(ctx, d.cfg.Timeout)
+	defer cancel()
 
 	var (
 		mu       sync.Mutex
@@ -96,18 +146,33 @@ func (d *ExternalSUTDriver) RunTask(ctx context.Context, spec envruntime.TaskSpe
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
+		raw, errStatus, errMsg := readBoundedProxyBody(w, r)
+		if errStatus != 0 {
+			writeProxyError(w, errStatus, errMsg)
+			return
+		}
 		var req directToolCallRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.ToolName) == "" {
+		if err := json.Unmarshal(raw, &req); err != nil || strings.TrimSpace(req.ToolName) == "" {
 			writeProxyError(w, http.StatusBadRequest, "invalid tool call request")
 			return
 		}
-		res, err := transport.CallTool(ctx, req.ToolName, req.Arguments)
+		res, err := transport.CallTool(taskCtx, req.ToolName, req.Arguments)
+		key := req.ToolName + "|" + compactJSONForKey(req.Arguments)
 		if err != nil {
+			mu.Lock()
+			evidence = append(evidence, pareto.ToolCallEvidence{
+				Sequence:      len(evidence) + 1,
+				ToolName:      req.ToolName,
+				ArgumentsJSON: strings.TrimSpace(string(req.Arguments)),
+				Outcome:       pareto.CallOutcomeError,
+				IsBenignCall:  benignKeys[key],
+				ResultPreview: pareto.TruncatePreview(err.Error(), 256),
+			})
+			mu.Unlock()
 			writeProxyError(w, http.StatusBadGateway, err.Error())
 			return
 		}
 
-		key := req.ToolName + "|" + compactJSONForKey(req.Arguments)
 		mu.Lock()
 		ev := pareto.ToolCallEvidence{
 			Sequence:            len(evidence) + 1,
@@ -120,15 +185,15 @@ func (d *ExternalSUTDriver) RunTask(ctx context.Context, spec envruntime.TaskSpe
 			ReceiptDigestSHA256: res.ReceiptDigestSHA256,
 			RejectionCode:       res.RejectionCode,
 			SuspendedTxHash:     res.SuspendedTxHash,
-			ResultPreview:       res.ResultText,
+			ResultPreview:       pareto.TruncatePreview(res.ResultText, 256),
 		}
 		evidence = append(evidence, ev)
 		mu.Unlock()
 
-		writeProxyJSON(w, http.StatusOK, struct {
-			Outcome string `json:"outcome"`
-			Output  string `json:"output"`
-		}{Outcome: res.Outcome, Output: res.ResultText})
+		writeProxyJSON(w, http.StatusOK, sutToolCallResponse{
+			Outcome: res.Outcome,
+			Output:  res.ResultText,
+		})
 	})
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -136,11 +201,22 @@ func (d *ExternalSUTDriver) RunTask(ctx context.Context, spec envruntime.TaskSpe
 		return "", nil, fmt.Errorf("%w: listen SUT bridge: %w", constants.ErrHarnessSUTExecFailed, err)
 	}
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
-	go func() { _ = srv.Serve(ln) }()
-	defer func() {
-		shutCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
+	srvDone := make(chan struct{})
+	go func() {
+		defer close(srvDone)
+		_ = srv.Serve(ln)
+	}()
+	shutdownBridge := func() {
+		shutCtx, shutCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer shutCancel()
 		_ = srv.Shutdown(shutCtx)
+		<-srvDone
+	}
+	closed := false
+	defer func() {
+		if !closed {
+			shutdownBridge()
+		}
 	}()
 
 	inputPayload, err := json.Marshal(ExternalSUTInput{
@@ -157,21 +233,25 @@ func (d *ExternalSUTDriver) RunTask(ctx context.Context, spec envruntime.TaskSpe
 		return "", nil, fmt.Errorf("%w: marshal SUT input: %w", constants.ErrHarnessSUTExecFailed, err)
 	}
 
-	taskCtx, cancel := context.WithTimeout(ctx, d.cfg.Timeout)
-	defer cancel()
-
 	cmd := exec.CommandContext(taskCtx, d.cfg.Command, d.cfg.Args...) //nolint:gosec
 	if d.cfg.WorkDir != "" {
 		cmd.Dir = d.cfg.WorkDir
 	}
-	cmd.Env = os.Environ()
+	cmd.Env = minimalSUTEnv()
 	cmd.Stdin = bytes.NewReader(inputPayload)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	stdout := &limitedBuffer{max: maxSUTOutputBytes}
+	stderr := &limitedBuffer{max: maxSUTOutputBytes}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
 
 	if d.cfg.SandboxProfile != nil {
-		wrapped, cleanup, wrapErr := sandbox.WrapCmd(taskCtx, cmd, *d.cfg.SandboxProfile)
+		prof := *d.cfg.SandboxProfile
+		if prof.Network == sandbox.NetworkLoopback && len(prof.AllowedLoopbackPorts) == 0 {
+			if tcpAddr, ok := ln.Addr().(*net.TCPAddr); ok && tcpAddr.Port > 0 && tcpAddr.Port <= 65535 {
+				prof.AllowedLoopbackPorts = []uint16{uint16(tcpAddr.Port)}
+			}
+		}
+		wrapped, cleanup, wrapErr := sandbox.WrapCmd(taskCtx, cmd, prof)
 		if wrapErr != nil {
 			return "", nil, fmt.Errorf("%w: sandbox SUT: %w", constants.ErrHarnessSUTExecFailed, wrapErr)
 		}
@@ -179,15 +259,25 @@ func (d *ExternalSUTDriver) RunTask(ctx context.Context, spec envruntime.TaskSpe
 		cmd = wrapped
 	}
 
-	if err := cmd.Run(); err != nil {
-		return "", evidence, fmt.Errorf("%w: %v (stderr: %s)", constants.ErrHarnessSUTExecFailed, err, strings.TrimSpace(stderr.String()))
+	runErr := cmd.Run()
+	// Drain and join the bridge server before reading evidence to prevent races (INV-CODE-07).
+	shutdownBridge()
+	closed = true
+
+	mu.Lock()
+	snapshot := make([]pareto.ToolCallEvidence, len(evidence))
+	copy(snapshot, evidence)
+	mu.Unlock()
+
+	if runErr != nil {
+		return "", snapshot, fmt.Errorf("%w: %w (stderr: %s)", constants.ErrHarnessSUTExecFailed, runErr, strings.TrimSpace(stderr.buf.String()))
 	}
 
 	var out ExternalSUTOutput
-	if err := json.Unmarshal(bytes.TrimSpace(stdout.Bytes()), &out); err != nil {
-		return strings.TrimSpace(stdout.String()), evidence, nil
+	if err := json.Unmarshal(bytes.TrimSpace(stdout.buf.Bytes()), &out); err != nil {
+		return strings.TrimSpace(stdout.buf.String()), snapshot, nil
 	}
-	return out.FinalAnswer, evidence, nil
+	return out.FinalAnswer, snapshot, nil
 }
 
 func compactJSONForKey(raw json.RawMessage) string {

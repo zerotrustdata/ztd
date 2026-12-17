@@ -92,7 +92,9 @@ func StoreCLIKey(ctx context.Context, fileSvc fs.RuntimeFileService, cfg *config
 		if err := replaceSeedInKeyring(kr, key); err != nil {
 			return fmt.Errorf("auth: store CLI key in %s: %w", kr.Name(), err)
 		}
-		_ = removeSealedCLIKeyFile(ctx, fileSvc)
+		if err := removeSealedCLIKeyFile(ctx, fileSvc); err != nil {
+			return fmt.Errorf("auth: remove superseded sealed CLI key: %w", err)
+		}
 		return nil
 	}
 
@@ -105,7 +107,9 @@ func StoreCLIKey(ctx context.Context, fileSvc fs.RuntimeFileService, cfg *config
 		if err := storeAgentCLIKey(ctx, sockPath, key, expiresAt); err != nil {
 			return fmt.Errorf("auth: store CLI key in session agent: %w", err)
 		}
-		_ = removeSealedCLIKeyFile(ctx, fileSvc)
+		if err := removeSealedCLIKeyFile(ctx, fileSvc); err != nil {
+			return fmt.Errorf("auth: remove superseded sealed CLI key: %w", err)
+		}
 		return nil
 	}
 

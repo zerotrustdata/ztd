@@ -57,15 +57,12 @@ func TestHarnessCLI_TemplateValidateAndFactoryError(t *testing.T) {
 	assert.Len(t, valRes.DigestSHA256, 64)
 	assert.Equal(t, 4, valRes.WorkflowNodes)
 
-	// 3. proxy factory error wraps constants.ErrFileServiceInit (INV-FS-08)
-	errBoom := fmt.Errorf("factory boom")
-	proxyCmd := cmdWithDeps(harnessDeps{
+	// 3. proxy rejects non-loopback --listen address (INV-CODE-04)
+	nonLoopbackCmd := cmdWithDeps(harnessDeps{
 		configLoader:   cmdtest.ConfigLoaderFor(cfg),
-		fileSvcFactory: cmdtest.FailingFileSvcFactory(errBoom),
+		fileSvcFactory: cmdtest.FailingFileSvcFactory(fmt.Errorf("should not reach factory")),
 	})
-	proxyCmd.SetArgs([]string{"proxy"})
-	err := proxyCmd.Execute()
-	require.Error(t, err)
-	assert.ErrorIs(t, err, constants.ErrFileServiceInit)
-	assert.ErrorIs(t, err, errBoom)
+	nonLoopbackCmd.SetArgs([]string{"proxy", "--listen", "0.0.0.0:8787"})
+	err := nonLoopbackCmd.Execute()
+	require.ErrorIs(t, err, constants.ErrHarnessProxyConfig)
 }

@@ -53,6 +53,7 @@ export const Paths = {
   deviceLinkKeys: '/api/v1/auth/device-link-keys',
 
   // Owner-only eval management control plane.
+  evalCatalog: '/api/v1/eval/manage/catalog',
   evalExec: '/api/v1/eval/manage/exec',
   evalTasks: '/api/v1/eval/manage/tasks',
   evalTask: (taskId: string) => `/api/v1/eval/manage/tasks/${enc(taskId)}`,

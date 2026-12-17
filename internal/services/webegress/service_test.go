@@ -72,11 +72,21 @@ func newTestScrubber(t *testing.T) *scrubbing.ScrubbingService {
 	return svc
 }
 
+type handlerRoundTripper struct {
+	handler http.Handler
+}
+
+func (rt handlerRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	rec := httptest.NewRecorder()
+	rt.handler.ServeHTTP(rec, req)
+	return rec.Result(), nil
+}
+
 func TestLiveProvider_TavilySearchRoundTripAndReceiptDigest(t *testing.T) {
 	t.Parallel()
 	var gotAuth string
 	var gotPayload tavilySearchPayload
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotAuth = r.Header.Get("Authorization")
 		assert.NoError(t, json.NewDecoder(r.Body).Decode(&gotPayload))
 		w.Header().Set("Content-Type", "application/json")
@@ -86,13 +96,13 @@ func TestLiveProvider_TavilySearchRoundTripAndReceiptDigest(t *testing.T) {
 				{Title: "PostgreSQL Docs", URL: "https://www.postgresql.org/docs/", Content: "default port 5432", Score: 0.98},
 			},
 		}))
-	}))
-	t.Cleanup(srv.Close)
+	})
 
 	vault := &stubVault{secrets: map[string]string{constants.WebCredentialTavily: "tvly-vault-secret"}}
 	live, err := NewLiveProvider(vault)
 	require.NoError(t, err)
-	live.tavilyEndpoint = srv.URL
+	live.client = &http.Client{Transport: handlerRoundTripper{handler: handler}}
+	live.tavilyEndpoint = "https://tavily.test/search"
 	fixedTime := time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC)
 	live.now = func() time.Time { return fixedTime }
 
@@ -120,7 +130,7 @@ func TestLiveProvider_FirecrawlFetchRoundTripAndReceiptDigest(t *testing.T) {
 	t.Parallel()
 	var gotAuth string
 	var gotPayload firecrawlScrapePayload
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotAuth = r.Header.Get("Authorization")
 		assert.NoError(t, json.NewDecoder(r.Body).Decode(&gotPayload))
 		w.Header().Set("Content-Type", "application/json")
@@ -135,13 +145,13 @@ func TestLiveProvider_FirecrawlFetchRoundTripAndReceiptDigest(t *testing.T) {
 				},
 			},
 		}))
-	}))
-	t.Cleanup(srv.Close)
+	})
 
 	vault := &stubVault{secrets: map[string]string{constants.WebCredentialFirecrawl: "fc-vault-secret"}}
 	live, err := NewLiveProvider(vault)
 	require.NoError(t, err)
-	live.firecrawlEndpoint = srv.URL
+	live.client = &http.Client{Transport: handlerRoundTripper{handler: handler}}
+	live.firecrawlEndpoint = "https://firecrawl.test/v2/scrape"
 
 	svc, err := NewService(live, newTestScrubber(t), 5)
 	require.NoError(t, err)

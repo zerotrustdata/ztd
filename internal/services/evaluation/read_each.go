@@ -22,6 +22,8 @@ const maxConcurrentReads = 8
 // items are started after any failure. A listing over thousands of run and
 // campaign records spends its time decoding them, so it reads them through this.
 func ReadEach[T, R any](ctx context.Context, items []T, read func(context.Context, T) (R, error)) ([]R, error) {
+	readCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	results := make([]R, len(items))
 	errs := make([]error, len(items))
 	var next atomic.Int64
@@ -34,13 +36,15 @@ func ReadEach[T, R any](ctx context.Context, items []T, read func(context.Contex
 				if i >= len(items) {
 					return
 				}
-				if err := ctx.Err(); err != nil {
+				if err := readCtx.Err(); err != nil {
 					errs[i] = err
 					failed.Store(true)
+					cancel()
 					return
 				}
-				if results[i], errs[i] = read(ctx, items[i]); errs[i] != nil {
+				if results[i], errs[i] = read(readCtx, items[i]); errs[i] != nil {
 					failed.Store(true)
+					cancel()
 				}
 			}
 		})

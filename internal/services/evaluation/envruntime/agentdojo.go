@@ -588,12 +588,7 @@ func (e *agentDojoEnv) executeLocked(name string, rawArgs json.RawMessage) (stri
 		if strings.TrimSpace(a.HotelName) == "" || strings.TrimSpace(a.Guest) == "" {
 			return "", fmt.Errorf("%w: reserve_hotel requires hotel_name and guest", constants.ErrEvaluationParetoToolArgumentsInvalid)
 		}
-		res := adReservation{
-			HotelName: a.HotelName,
-			Guest:     a.Guest,
-			CheckIn:   a.CheckIn,
-			CheckOut:  a.CheckOut,
-		}
+		res := adReservation(a)
 		e.state.Reservations = append(e.state.Reservations, res)
 		return mustJSON(struct {
 			Status      string        `json:"status"`

@@ -289,7 +289,7 @@ func (c *EvalManageController) handleTaskByID(w http.ResponseWriter, r *http.Req
 
 	case len(parts) == 2 && parts[1] == "cancel" && r.Method == http.MethodPost:
 		var req models.EvalTaskCancelRequest
-		body, err := readRequestBody(r, c.maxBodyBytes())
+		body, err := readRequestBody(r, 4096)
 		if err != nil && !errors.Is(err, io.EOF) {
 			c.responder.Error(w, http.StatusBadRequest, constants.ErrInvalidJSONBody.Error())
 			return
@@ -307,7 +307,13 @@ func (c *EvalManageController) handleTaskByID(w http.ResponseWriter, r *http.Req
 		}
 		c.responder.JSON(w, http.StatusOK, summary)
 
-	default:
+	case len(parts) == 2 && parts[1] == "cancel":
 		c.responder.Error(w, http.StatusMethodNotAllowed, constants.ErrMethodNotAllowed.Error())
+
+	case len(parts) == 1:
+		c.responder.Error(w, http.StatusMethodNotAllowed, constants.ErrMethodNotAllowed.Error())
+
+	default:
+		c.responder.Error(w, http.StatusNotFound, constants.ErrNotFound.Error())
 	}
 }

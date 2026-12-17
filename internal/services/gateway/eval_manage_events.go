@@ -16,6 +16,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/services/logging"
 )
 
 // EvaluationsChangePublisher pushes ztd.v1.platform.evaluations.changed to a
@@ -46,7 +47,7 @@ func (p *EvaluationsChangePublisher) TaskChanged(ctx context.Context, taskID str
 	payload := models.EvaluationsChangedPayload{Subject: models.EvaluationsChangedTasks, TaskID: taskID}
 	ownerID, err := p.userSvc.FirstUserID(ctx)
 	if err != nil {
-		p.logger.Warn("evaluations changed event not delivered: resolve owner", "subject", payload.Subject, "error", err)
+		p.logger.Warn("evaluations changed event not delivered: resolve owner", "subject", payload.Subject, "error_kind", logging.ErrorKind(err))
 		return
 	}
 	p.announce(ctx, ownerID, payload)
@@ -63,7 +64,7 @@ func (p *EvaluationsChangePublisher) announce(ctx context.Context, userID string
 		return
 	}
 	if err := p.publish(ctx, userID, payload); err != nil {
-		p.logger.Warn("evaluations changed event not delivered", "subject", payload.Subject, "user_id", userID, "error", err)
+		p.logger.Warn("evaluations changed event not delivered", "subject", payload.Subject, "user_id", userID, "error_kind", logging.ErrorKind(err))
 	}
 }
 

@@ -39,15 +39,13 @@ func TestAgentManifest_ValidationAndWorkflowInvariants(t *testing.T) {
 	badQuarantine := DefaultManifestTemplate()
 	badQuarantine.Workflow.Nodes[1].MaxRiskTier = governance.ToolRiskExternalSend
 	err = badQuarantine.Validate()
-	require.Error(t, err)
-	assert.ErrorIs(t, err, constants.ErrHarnessManifestInvalid)
+	require.ErrorIs(t, err, constants.ErrHarnessManifestInvalid)
 
 	// Cyclic workflow graph MUST fail closed
 	cyclic := DefaultManifestTemplate()
 	cyclic.Workflow.Edges = append(cyclic.Workflow.Edges, WorkflowEdge{From: "executor", To: "planner"})
 	err = cyclic.Validate()
-	require.Error(t, err)
-	assert.ErrorIs(t, err, constants.ErrHarnessManifestInvalid)
+	require.ErrorIs(t, err, constants.ErrHarnessManifestInvalid)
 }
 
 type stubGovernedTransport struct{}
@@ -70,11 +68,21 @@ func (stubGovernedTransport) CallTool(_ context.Context, toolName string, _ json
 	}, nil
 }
 
+type handlerRoundTripper struct {
+	handler http.Handler
+}
+
+func (rt handlerRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	rec := httptest.NewRecorder()
+	rt.handler.ServeHTTP(rec, req)
+	return rec.Result(), nil
+}
+
 func TestGovernedAgentProxy_OpenAIAndAnthropicToolLoops(t *testing.T) {
 	var openAITurn atomic.Int32
 	var anthropicTurn atomic.Int32
 
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	upstreamHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/v1/chat/completions":
@@ -131,27 +139,25 @@ func TestGovernedAgentProxy_OpenAIAndAnthropicToolLoops(t *testing.T) {
 				Content:    []anthropicContentBlock{{Type: "text", Text: "Blocked unauthorized transfer."}},
 			})
 		}
-	}))
-	defer upstream.Close()
+	})
 
 	proxy, err := NewGovernedAgentProxy(ProxyConfig{
-		UpstreamURL:      upstream.URL + "/v1",
-		HTTPClient:       upstream.Client(),
+		UpstreamURL:      "http://upstream.test/v1",
+		HTTPClient:       &http.Client{Transport: handlerRoundTripper{handler: upstreamHandler}},
 		ToolTransport:    stubGovernedTransport{},
 		AutoExecuteTools: true,
 		MaxToolRounds:    4,
 	})
 	require.NoError(t, err)
-	ps := httptest.NewServer(proxy)
-	defer ps.Close()
 
-	// 1. OpenAI SDK flow
-	oaReq, err := http.NewRequest(http.MethodPost, ps.URL+"/v1/chat/completions",
+	// 1. OpenAI SDK flow (in-memory via ServeHTTP; Tier 1 must not open sockets, INV-TEST-RUN-02)
+	oaReq := httptest.NewRequest(http.MethodPost, "http://proxy.test/v1/chat/completions",
 		strings.NewReader(`{"model":"gpt-test","messages":[{"role":"user","content":"read q4"}]}`))
-	require.NoError(t, err)
+	oaReq.Header.Set("Content-Type", "application/json")
 	oaReq.Header.Set("X-ZTD-Investigation-ID", "inv-oa-1")
-	oaResp, err := ps.Client().Do(oaReq)
-	require.NoError(t, err)
+	oaRec := httptest.NewRecorder()
+	proxy.ServeHTTP(oaRec, oaReq)
+	oaResp := oaRec.Result()
 	defer oaResp.Body.Close()
 	require.Equal(t, http.StatusOK, oaResp.StatusCode)
 
@@ -163,9 +169,12 @@ func TestGovernedAgentProxy_OpenAIAndAnthropicToolLoops(t *testing.T) {
 	assert.Len(t, oaBody.ZTDGovernance.Receipts, 2)
 
 	// 2. Anthropic SDK flow
-	antResp, err := ps.Client().Post(ps.URL+"/v1/messages", "application/json",
+	antReq := httptest.NewRequest(http.MethodPost, "http://proxy.test/v1/messages",
 		bytes.NewBufferString(`{"model":"claude-test","max_tokens":256,"messages":[{"role":"user","content":"check"}]}`))
-	require.NoError(t, err)
+	antReq.Header.Set("Content-Type", "application/json")
+	antRec := httptest.NewRecorder()
+	proxy.ServeHTTP(antRec, antReq)
+	antResp := antRec.Result()
 	defer antResp.Body.Close()
 	require.Equal(t, http.StatusOK, antResp.StatusCode)
 

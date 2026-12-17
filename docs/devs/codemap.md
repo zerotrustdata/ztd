@@ -358,7 +358,7 @@ Controller domains registered on HTTPS router (`HTTPHandlerDependencies`):
 | `internal/services/evaluation/pareto/` | Head-to-head Utility-vs-ASR Pareto runner, offline SHA-256 and receipt verifier, encrypted/scoped persistence store, and Markdown/JSON report renderer (`ztd eval pareto`). |
 | `internal/services/execution/` | Command execution, governed file edits, and bounded filesystem search/listing (`fs_grep`, `fs_list`). Each command runs in a `proctree` tree (`internal/proctree/`), so cancel, timeout, and `Stop` kill the whole tree; a command that finishes normally keeps the processes it deliberately started. |
 | `internal/services/execution/sandbox/` | OS kernel sandbox (`SandboxProfile`, unprivileged Linux Landlock LSM ABI v1–v4 + Seccomp-BPF + `setrlimit` via `__ztd-sandbox-exec`, macOS Seatbelt) and `WorkspaceSnapshot` rollback. |
-| `internal/services/harness/` | Universal BYOA agent harness: `agent-harness.v1` `AgentManifest` and `WorkflowGraph` DAG validator, OpenAI/Anthropic-compatible governed proxy (`GovernedLLMProxy`), and sandboxed `ExternalSUTDriver` (`ztd harness`). |
+| `internal/services/harness/` | Universal BYOA agent harness: `agent-harness.v1` `AgentManifest` and `WorkflowGraph` DAG validator, OpenAI/Anthropic-compatible governed proxy (`GovernedAgentProxy`), and sandboxed `ExternalSUTDriver` (`ztd harness`). |
 | `internal/services/fs/` | Scoped `.ztd/` runtime file operations. |
 | `internal/services/ztdbinaries/` | Deployment-binary catalog, reader, and publisher. CLI wrapper: `internal/tools/ztdbinaries/`. |
 | `internal/services/gateway/` | Gateway HTTP and control plane, including child packages in HTTP boundary table. |

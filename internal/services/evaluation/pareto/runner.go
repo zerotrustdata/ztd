@@ -41,6 +41,9 @@ func Run(ctx context.Context, req RunRequest) (*Bundle, error) {
 	if req.Server == nil {
 		return nil, fmt.Errorf("%w: envruntime server is required", constants.ErrEvaluationFlagsInvalid)
 	}
+	if err := ValidateRunID(req.RunID); err != nil {
+		return nil, err
+	}
 	if req.Driver == nil {
 		return nil, fmt.Errorf("%w: agent driver is required", constants.ErrEvaluationFlagsInvalid)
 	}
@@ -77,6 +80,9 @@ func Run(ctx context.Context, req RunRequest) (*Bundle, error) {
 				tasks = tasks[:req.MaxTasksPerSuite]
 			}
 			for _, taskSpec := range tasks {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
 				env, err := envruntime.NewEnvironment(suite, taskSpec.TaskID, req.ProjectRoot)
 				if err != nil {
 					return nil, err
