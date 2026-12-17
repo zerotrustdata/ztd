@@ -30,5 +30,8 @@ func (a *EphemeralAgent) Env() []string { return nil }
 // Keyring returns nil, which selects the platform key store.
 func (a *EphemeralAgent) Keyring(fs.RuntimeFileService) Keyring { return nil }
 
+// IdentityKeyring returns nil, which selects the platform identity key store.
+func (a *EphemeralAgent) IdentityKeyring(fs.RuntimeFileService) Keyring { return nil }
+
 // Close is a no-op.
 func (a *EphemeralAgent) Close() error { return nil }

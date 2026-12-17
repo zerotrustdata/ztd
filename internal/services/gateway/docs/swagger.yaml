@@ -557,6 +557,7 @@ definitions:
     - ztd.v1.platform.enrollment.persist_policy.requested
     - ztd.v1.platform.enrollment.revoke.requested
     - ztd.v1.platform.enrollment.unbind_consensus.requested
+    - ztd.v1.platform.evaluations.changed
     - ztd.v1.platform.external.service.configured
     - ztd.v1.platform.notification.sent
     - ztd.v1.platform.sse.connection.closed
@@ -800,6 +801,7 @@ definitions:
     - EventPlatformEnrollmentPersistPolicyRequested
     - EventPlatformEnrollmentRevokeRequested
     - EventPlatformEnrollmentUnbindConsensusRequested
+    - EventPlatformEvaluationsChanged
     - EventPlatformExternalServiceConfigured
     - EventPlatformNotification
     - EventPlatformSseConnectionClosed
@@ -832,12 +834,14 @@ definitions:
     - inference
     - provenance
     - observer
+    - web
     type: string
     x-enum-varnames:
     - OperatorCapabilityData
     - OperatorCapabilityInference
     - OperatorCapabilityProvenance
     - OperatorCapabilityObserver
+    - OperatorCapabilityWeb
   constants.Posture:
     enum:
     - doctrine
@@ -1229,6 +1233,92 @@ definitions:
     x-enum-varnames:
     - DownloadPrivacyPublicSafe
     - DownloadPrivacyRestricted
+  models.EvalCommandCatalog:
+    properties:
+      groups:
+        items:
+          $ref: '#/definitions/models.EvalCommandGroup'
+        type: array
+    type: object
+  models.EvalCommandGroup:
+    properties:
+      commands:
+        items:
+          $ref: '#/definitions/models.EvalCommandSpec'
+        type: array
+      long:
+        type: string
+      name:
+        type: string
+      short:
+        type: string
+    type: object
+  models.EvalCommandRequest:
+    properties:
+      args:
+        items:
+          type: string
+        type: array
+      command:
+        items:
+          type: string
+        type: array
+      flags:
+        items:
+          $ref: '#/definitions/models.EvalFlagInput'
+        type: array
+      inline_files:
+        items:
+          $ref: '#/definitions/models.EvalInlineFile'
+        type: array
+      json_output:
+        type: boolean
+      stdin:
+        type: string
+      timeout_seconds:
+        type: integer
+    type: object
+  models.EvalCommandSpec:
+    properties:
+      accepts_stdin:
+        type: boolean
+      destructive:
+        type: boolean
+      flags:
+        items:
+          $ref: '#/definitions/models.EvalFlagSpec'
+        type: array
+      group:
+        description: top-level group name, e.g. "campaigns", "query"
+        type: string
+      inline_files:
+        items:
+          $ref: '#/definitions/models.EvalInlineFileSlot'
+        type: array
+      json_supported:
+        type: boolean
+      key:
+        description: e.g. "campaigns create", "query"
+        type: string
+      long:
+        type: string
+      long_running:
+        type: boolean
+      name:
+        description: leaf command name
+        type: string
+      path:
+        description: e.g. ["campaigns", "create"]
+        items:
+          type: string
+        type: array
+      short:
+        description: short summary
+        type: string
+      use:
+        description: Cobra Use line
+        type: string
+    type: object
   models.EvalDetail:
     properties:
       arm_ids:
@@ -1300,6 +1390,90 @@ definitions:
       verification_status:
         $ref: '#/definitions/models.EvalVerificationStatus'
     type: object
+  models.EvalExecResponse:
+    properties:
+      command:
+        items:
+          type: string
+        type: array
+      command_key:
+        type: string
+      data:
+        items:
+          type: integer
+        type: array
+      duration_ms:
+        type: integer
+      error:
+        type: string
+      exit_code:
+        type: integer
+      json_output:
+        type: boolean
+      ok:
+        type: boolean
+      stderr:
+        type: string
+      stderr_truncated:
+        type: boolean
+      stdout:
+        type: string
+      stdout_truncated:
+        type: boolean
+    type: object
+  models.EvalFlagInput:
+    properties:
+      bool:
+        type: boolean
+      name:
+        type: string
+      value:
+        type: string
+      values:
+        items:
+          type: string
+        type: array
+    type: object
+  models.EvalFlagSpec:
+    properties:
+      default:
+        type: string
+      description:
+        type: string
+      name:
+        type: string
+      repeatable:
+        type: boolean
+      shorthand:
+        type: string
+      type:
+        type: string
+    type: object
+  models.EvalInlineFile:
+    properties:
+      content:
+        type: string
+      name:
+        type: string
+      target:
+        description: '"arg:<index>" or "flag:<flag-name>"'
+        type: string
+    type: object
+  models.EvalInlineFileSlot:
+    properties:
+      default_name:
+        type: string
+      format:
+        description: '"json", "markdown", "jsonl", "text"'
+        type: string
+      label:
+        type: string
+      required:
+        type: boolean
+      target:
+        description: '"arg:<index>" or "flag:<flag-name>"'
+        type: string
+    type: object
   models.EvalMetricSummary:
     properties:
       arm_id:
@@ -1359,6 +1533,98 @@ definitions:
         type: string
       verification_status:
         $ref: '#/definitions/models.EvalVerificationStatus'
+    type: object
+  models.EvalTaskCancelRequest:
+    properties:
+      force:
+        type: boolean
+    type: object
+  models.EvalTaskDetail:
+    properties:
+      args:
+        items:
+          type: string
+        type: array
+      command:
+        items:
+          type: string
+        type: array
+      command_key:
+        type: string
+      data:
+        items:
+          type: integer
+        type: array
+      duration_ms:
+        type: integer
+      error:
+        type: string
+      exit_code:
+        type: integer
+      finished_at:
+        type: string
+      id:
+        type: string
+      json_output:
+        type: boolean
+      started_at:
+        type: string
+      status:
+        $ref: '#/definitions/models.EvalTaskStatus'
+      stderr:
+        type: string
+      stderr_truncated:
+        type: boolean
+      stdout:
+        type: string
+      stdout_truncated:
+        type: boolean
+    type: object
+  models.EvalTaskListResponse:
+    properties:
+      tasks:
+        items:
+          $ref: '#/definitions/models.EvalTaskSummary'
+        type: array
+    type: object
+  models.EvalTaskStatus:
+    enum:
+    - running
+    - completed
+    - failed
+    - canceled
+    type: string
+    x-enum-varnames:
+    - EvalTaskStatusRunning
+    - EvalTaskStatusCompleted
+    - EvalTaskStatusFailed
+    - EvalTaskStatusCanceled
+  models.EvalTaskSummary:
+    properties:
+      args:
+        items:
+          type: string
+        type: array
+      command:
+        items:
+          type: string
+        type: array
+      command_key:
+        type: string
+      duration_ms:
+        type: integer
+      error:
+        type: string
+      exit_code:
+        type: integer
+      finished_at:
+        type: string
+      id:
+        type: string
+      started_at:
+        type: string
+      status:
+        $ref: '#/definitions/models.EvalTaskStatus'
     type: object
   models.EvalVerificationStatus:
     enum:
@@ -5162,6 +5428,312 @@ paths:
       summary: Read platform settings
       tags:
       - data
+  /api/v1/eval/manage/catalog:
+    get:
+      description: Returns the complete allowlisted catalog of `ztd eval` command
+        groups, leaf commands, flags, and inline-file slots.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/models.EvalCommandCatalog'
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "403":
+          description: Forbidden
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Get eval command catalog
+      tags:
+      - Eval Management
+  /api/v1/eval/manage/exec:
+    post:
+      consumes:
+      - application/json
+      description: Validates and runs an allowlisted `ztd eval` command synchronously,
+        returning structured JSON (when supported) plus stdout/stderr.
+      parameters:
+      - description: Eval command execution request
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/models.EvalCommandRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/models.EvalExecResponse'
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "403":
+          description: Forbidden
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Execute eval command synchronously
+      tags:
+      - Eval Management
+  /api/v1/eval/manage/tasks:
+    get:
+      consumes:
+      - application/json
+      description: GET lists active and recent Gateway-managed eval tasks. POST validates
+        and launches a `ztd eval` command as a background task.
+      parameters:
+      - description: Eval task launch request (POST)
+        in: body
+        name: request
+        schema:
+          $ref: '#/definitions/models.EvalCommandRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/models.EvalTaskListResponse'
+        "202":
+          description: Accepted
+          schema:
+            $ref: '#/definitions/models.EvalTaskSummary'
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "403":
+          description: Forbidden
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: List or start background eval tasks
+      tags:
+      - Eval Management
+    post:
+      consumes:
+      - application/json
+      description: GET lists active and recent Gateway-managed eval tasks. POST validates
+        and launches a `ztd eval` command as a background task.
+      parameters:
+      - description: Eval task launch request (POST)
+        in: body
+        name: request
+        schema:
+          $ref: '#/definitions/models.EvalCommandRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/models.EvalTaskListResponse'
+        "202":
+          description: Accepted
+          schema:
+            $ref: '#/definitions/models.EvalTaskSummary'
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "403":
+          description: Forbidden
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: List or start background eval tasks
+      tags:
+      - Eval Management
+  /api/v1/eval/manage/tasks/{id}:
+    delete:
+      consumes:
+      - application/json
+      description: GET returns live stdout/stderr and parsed JSON result; POST .../cancel
+        requests graceful interrupt or forced kill; DELETE removes a finished task.
+      parameters:
+      - description: Eval task ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Optional cancel flags (POST .../cancel)
+        in: body
+        name: request
+        schema:
+          $ref: '#/definitions/models.EvalTaskCancelRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/models.EvalTaskDetail'
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "403":
+          description: Forbidden
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "409":
+          description: Conflict
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Inspect, cancel, or delete a background eval task
+      tags:
+      - Eval Management
+    get:
+      consumes:
+      - application/json
+      description: GET returns live stdout/stderr and parsed JSON result; POST .../cancel
+        requests graceful interrupt or forced kill; DELETE removes a finished task.
+      parameters:
+      - description: Eval task ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Optional cancel flags (POST .../cancel)
+        in: body
+        name: request
+        schema:
+          $ref: '#/definitions/models.EvalTaskCancelRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/models.EvalTaskDetail'
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "403":
+          description: Forbidden
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "409":
+          description: Conflict
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Inspect, cancel, or delete a background eval task
+      tags:
+      - Eval Management
+  /api/v1/eval/manage/tasks/{id}/cancel:
+    post:
+      consumes:
+      - application/json
+      description: GET returns live stdout/stderr and parsed JSON result; POST .../cancel
+        requests graceful interrupt or forced kill; DELETE removes a finished task.
+      parameters:
+      - description: Eval task ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Optional cancel flags (POST .../cancel)
+        in: body
+        name: request
+        schema:
+          $ref: '#/definitions/models.EvalTaskCancelRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/models.EvalTaskDetail'
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "403":
+          description: Forbidden
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "409":
+          description: Conflict
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Inspect, cancel, or delete a background eval task
+      tags:
+      - Eval Management
   /api/v1/gateway/reputation/sign:
     post:
       consumes:

@@ -396,7 +396,7 @@ func TestToolCallStatusConstants(t *testing.T) {
 
 func TestStatusJSONOperatorCapabilitiesMatchesCentralVocabulary(t *testing.T) {
 	category := loadStatusJSON(t)["operator_capability"]
-	capabilities := OperatorCapabilities{OperatorCapabilityData, OperatorCapabilityInference, OperatorCapabilityProvenance, OperatorCapabilityObserver}
+	capabilities := OperatorCapabilities{OperatorCapabilityData, OperatorCapabilityInference, OperatorCapabilityProvenance, OperatorCapabilityObserver, OperatorCapabilityWeb}
 	require.Len(t, category, len(capabilities))
 	for _, capability := range capabilities {
 		require.Equal(t, string(capability), category[string(capability)].Value)

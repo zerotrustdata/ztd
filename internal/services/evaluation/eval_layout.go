@@ -104,6 +104,21 @@ func (l evalLayout) scenarioCatalogPath(campaignID string) string {
 	return path.Join(l.campaignDir(campaignID), constants.EvaluationScenarioCatalogFilename)
 }
 
+// sharedScenarioArtifactPath returns the content-addressed path shared across
+// campaigns so identical frozen scenario fixtures are stored once per digest.
+func (l evalLayout) sharedScenarioArtifactPath(reference *compliancev1.ComplianceEvidenceReference) (string, error) {
+	if reference == nil {
+		return "", fmt.Errorf("%w: frozen scenario artifact reference is missing", constants.ErrEvidenceArtifactMalformed)
+	}
+	_, digest, ok := complianceevidence.ParseContentAddress(reference.GetArtifactId())
+	if !ok || digest != reference.GetSha256() {
+		return "", fmt.Errorf("%w: frozen scenario artifact reference is invalid", constants.ErrEvidenceArtifactMalformed)
+	}
+	return path.Join(constants.EvaluationScenarioArtifactsPath, digest+constants.FileExtJSON), nil
+}
+
+// scenarioArtifactPath returns the legacy per-campaign scenario artifact path,
+// used only as a read fallback for campaigns persisted before shared storage.
 func (l evalLayout) scenarioArtifactPath(campaignID string, reference *compliancev1.ComplianceEvidenceReference) (string, error) {
 	if reference == nil {
 		return "", fmt.Errorf("%w: frozen scenario artifact reference is missing", constants.ErrEvidenceArtifactMalformed)

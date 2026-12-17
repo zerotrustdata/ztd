@@ -3,8 +3,8 @@ doc_id: build_operator
 title: Build and Run an Operator
 audience: developers, deployers, independent implementations
 status: current
-version: v1.11.1
-last_updated: 2026-11-29
+version: v1.15.0
+last_updated: 2026-12-16
 owners:
   - docs/guides/
   - cmd/ztd
@@ -138,7 +138,7 @@ Run `./ztd operator start --help` for the complete flag set. The options below g
 | `--link-key <key>` | One-time Device Link Key minted by the owner with `ztd operator link-key` or the Console. Required for enrollment; it pins the Gateway Root CA during the TLS 1.3 handshake and admits the enrollment request. |
 | `--trust-bundle <path>` | Explicit CA trust bundle, read-only. It overrides the bundle delivered at enrollment and pins Gateway identity. |
 | `--working-dir <path>` | Sets command execution directory and `.ztd/` runtime root. Defaults to current directory. Start refuses a directory that holds a Gateway runtime or places the runtime tree inside `--model-storage-root` or `--inference-llamacpp-model-root`. |
-| `--capabilities <list>` | Enables comma-separated set of `data`, `inference`, `provenance`, `observer`. Default: `data`. |
+| `--capabilities <list>` | Enables comma-separated set of `data`, `inference`, `provenance`, `observer`, `web` (`web` is outbound-only). Default: `data`. |
 
 #### Running Multiple Operators on the Same System
 
@@ -150,6 +150,7 @@ Run `./ztd operator start --help` for the complete flag set. The options below g
    - Inference and Provenance Operator (managed llama.cpp router): `--capabilities inference,provenance --inference-llamacpp-managed --inference-llamacpp-model-root <models-dir> --model-storage-root <models-dir> --model-storage-format llamacpp`. Supervises a key-gated loopback `llama-server` router (default `127.0.0.1:11480`) and accepts `--inference-llamacpp-port`, `--inference-llamacpp-server-bin`, and router tuning flags; see [Managed llama.cpp runtime](../architecture/operator.md#managed-llamacpp-runtime).
    - Provenance Operator: `--capabilities provenance --model-storage-root <path>`
    - Observer Operator: `--capabilities observer --provider-boundary-observer-id <id>`
+   - Web Operator (outbound-only): `--capabilities data,web` (with `api_key_tavily`/`api_key_firecrawl` sealed via `ztd vault set-secret`, or `--web-replay-file <fixture>`)
    - Data Operator: `--capabilities data`
 4. **Composite Fingerprint**: The Operator automatically computes a SHA-256 composite `system_fingerprint` incorporating system properties, local directory, user account, and port to avoid collisions on the Gateway. Capabilities are not part of the fingerprint, so changing them re-enrolls the same Operator.
 
@@ -196,7 +197,7 @@ Set `OPERATOR_SESSION_ID` to the Operator session to stop and `REQUEST_ID` to th
 
 `ztd operator cp <target>` copies the running `ztd` binary to a local file or directory. `ztd operator scp <user@host:path>` copies it to a remote host via `scp`.
 
-`ztd operator deploy --local --count N --capabilities data --background --approve --trust-bundle <gateway-ca.pem> --endpoint <gateway-host>` deploys isolated Operators on this system under `.ztd/operators/` (pass `--dest-dir <dir>` to place them elsewhere). Replace `--local` with `--hosts <host[,host...]>` (optionally with `--dest-dir <dir>`, defaulting to `~`) and a non-loopback `--operator-endpoint <gateway-host>` for SSH deployment with `--background`; combining `--local` with `--hosts` requires `--dest-dir`. `--approve` requires `--background` and `--trust-bundle`.
+`ztd operator deploy --local --count N --capabilities data --background --approve --endpoint <gateway-host>` deploys isolated Operators on this system under `.ztd/operators/` (pass `--dest-dir <dir>` to place them elsewhere). Replace `--local` with `--hosts <host[,host...]>` (optionally with `--dest-dir <dir>`, defaulting to `~`) and a non-loopback `--operator-endpoint <gateway-host>` for SSH deployment with `--background`; combining `--local` with `--hosts` requires `--dest-dir`. `--approve` requires `--background`.
 
 ## Anti-patterns
 

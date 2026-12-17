@@ -414,3 +414,81 @@ func TestHostedChatBackend_OpenRouterAndMistralWireQuirks(t *testing.T) {
 		require.NoError(t, models.ValidateHostedEgress(constants.InferenceProviderMistral, modelID, wantDigest, resp.ToProtoInferenceResult()))
 	})
 }
+
+func TestHostedChatBackend_ThinkingControlAndStatusErrors(t *testing.T) {
+	t.Parallel()
+
+	baseReq := func(class string) models.GenerateRequest {
+		return models.GenerateRequest{
+			ProviderClass: class,
+			Model:         hostedChatTestModel,
+			Messages: []*operatorv1.InferenceMessage{{
+				Role:  operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER,
+				Parts: []*operatorv1.InferenceMessagePart{{Part: &operatorv1.InferenceMessagePart_Text{Text: "Say ok"}}},
+			}},
+		}
+	}
+
+	for _, class := range []string{constants.InferenceProviderNebius, constants.InferenceProviderMistral, constants.InferenceProviderBaseten} {
+		t.Run(class+" maps thinking enabled and disabled to reasoning_effort", func(t *testing.T) {
+			t.Parallel()
+			backend := newTestHostedChatBackend(t, class, http.NewServeMux())
+
+			reqOff := baseReq(class)
+			reqOff.Thinking = &operatorv1.InferenceThinkingControl{Mode: &operatorv1.InferenceThinkingControl_Enabled{Enabled: false}}
+			bodyOff, err := backend.buildChatRequest(reqOff)
+			require.NoError(t, err)
+			assert.Equal(t, "none", bodyOff.ReasoningEffort)
+			assert.Nil(t, bodyOff.Reasoning)
+
+			reqOn := baseReq(class)
+			reqOn.Thinking = &operatorv1.InferenceThinkingControl{Mode: &operatorv1.InferenceThinkingControl_Enabled{Enabled: true}}
+			bodyOn, err := backend.buildChatRequest(reqOn)
+			require.NoError(t, err)
+			assert.Equal(t, "medium", bodyOn.ReasoningEffort)
+			assert.Nil(t, bodyOn.Reasoning)
+		})
+	}
+
+	t.Run("openrouter maps thinking enabled and disabled to reasoning object", func(t *testing.T) {
+		t.Parallel()
+		backend := newTestHostedChatBackend(t, constants.InferenceProviderOpenRouter, http.NewServeMux())
+
+		reqOff := baseReq(constants.InferenceProviderOpenRouter)
+		reqOff.Thinking = &operatorv1.InferenceThinkingControl{Mode: &operatorv1.InferenceThinkingControl_Enabled{Enabled: false}}
+		bodyOff, err := backend.buildChatRequest(reqOff)
+		require.NoError(t, err)
+		assert.Empty(t, bodyOff.ReasoningEffort)
+		require.NotNil(t, bodyOff.Reasoning)
+		require.NotNil(t, bodyOff.Reasoning.Enabled)
+		assert.False(t, *bodyOff.Reasoning.Enabled)
+
+		reqOn := baseReq(constants.InferenceProviderOpenRouter)
+		reqOn.Thinking = &operatorv1.InferenceThinkingControl{Mode: &operatorv1.InferenceThinkingControl_Enabled{Enabled: true}}
+		bodyOn, err := backend.buildChatRequest(reqOn)
+		require.NoError(t, err)
+		require.NotNil(t, bodyOn.Reasoning)
+		require.NotNil(t, bodyOn.Reasoning.Enabled)
+		assert.True(t, *bodyOn.Reasoning.Enabled)
+	})
+
+	t.Run("thinking level is refused as capability unsupported", func(t *testing.T) {
+		t.Parallel()
+		backend := newTestHostedChatBackend(t, constants.InferenceProviderNebius, http.NewServeMux())
+		req := baseReq(constants.InferenceProviderNebius)
+		req.Thinking = &operatorv1.InferenceThinkingControl{Mode: &operatorv1.InferenceThinkingControl_Level{Level: "high"}}
+		_, err := backend.buildChatRequest(req)
+		require.ErrorIs(t, err, constants.ErrInferenceCapabilityUnsupported)
+	})
+
+	t.Run("provider 400 rejecting reasoning_effort classifies as capability unsupported", func(t *testing.T) {
+		t.Parallel()
+		nebiusBackend := newTestHostedChatBackend(t, constants.InferenceProviderNebius, http.NewServeMux())
+		err := nebiusBackend.statusError(http.StatusBadRequest, []byte(`{"error":{"type":"BadRequestError","message":"Unsupported reasoning_effort: none. Expected one of: low, medium, high, xhigh.","param":null}}`), "meta-models/muse-spark-open", "attempt-1")
+		require.ErrorIs(t, err, constants.ErrInferenceCapabilityUnsupported)
+
+		mistralBackend := newTestHostedChatBackend(t, constants.InferenceProviderMistral, http.NewServeMux())
+		err = mistralBackend.statusError(http.StatusBadRequest, []byte(`{"object":"error","message":"reasoning_effort none is not supported for this model"}`), "mistral-large-4", "attempt-2")
+		require.ErrorIs(t, err, constants.ErrInferenceCapabilityUnsupported)
+	})
+}

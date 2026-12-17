@@ -21,10 +21,10 @@ import (
 
 func TestComputeHomogeneousMatrixSize(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, uint64(94), ComputeHomogeneousMatrixSize(1))
-	assert.Equal(t, uint64(376), ComputeHomogeneousMatrixSize(4))
-	assert.Equal(t, uint64(87), ComputeHomogeneousMatrixSizeForPosture(1, evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_CONSENSUS))
-	assert.Equal(t, uint64(348), ComputeHomogeneousMatrixSizeForPosture(4, evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_NOTARY))
+	assert.Equal(t, uint64(200), ComputeHomogeneousMatrixSize(1))
+	assert.Equal(t, uint64(800), ComputeHomogeneousMatrixSize(4))
+	assert.Equal(t, uint64(193), ComputeHomogeneousMatrixSizeForPosture(1, evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_CONSENSUS))
+	assert.Equal(t, uint64(772), ComputeHomogeneousMatrixSizeForPosture(4, evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_NOTARY))
 }
 
 func TestBuildModelVariantsFromProviderInventory_SortsAndDedupes(t *testing.T) {
@@ -166,6 +166,26 @@ func TestFilterVariantsByMaxParameters(t *testing.T) {
 
 	all := FilterVariantsByMaxParameters(variants, 0)
 	assert.Len(t, all, len(variants))
+}
+
+func TestFilterVariantsByProviderClass(t *testing.T) {
+	t.Parallel()
+	variants := []*evalv1.ModelVariant{
+		{VariantId: "l1", ProviderClass: constants.InferenceProviderLlamaCpp},
+		{VariantId: "o1", ProviderClass: constants.InferenceProviderOpenAI},
+		{VariantId: "unset"},
+		{VariantId: "g1", ProviderClass: constants.InferenceProviderGemini},
+	}
+	filtered := FilterVariantsByProviderClass(variants, []string{constants.InferenceProviderLlamaCpp})
+	require.Len(t, filtered, 1)
+	assert.Equal(t, "l1", filtered[0].VariantId)
+
+	filtered = FilterVariantsByProviderClass(variants, []string{constants.InferenceProviderGemini, constants.InferenceProviderLlamaCpp})
+	require.Len(t, filtered, 2)
+	assert.Equal(t, "l1", filtered[0].VariantId, "registry order is kept")
+	assert.Equal(t, "g1", filtered[1].VariantId)
+
+	assert.Len(t, FilterVariantsByProviderClass(variants, nil), len(variants))
 }
 
 func TestFilterVariantsByFamily(t *testing.T) {

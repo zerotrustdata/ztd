@@ -91,6 +91,7 @@ type GatewayModeService struct {
 	cliSessionSvc            *CLISessionService
 	operatorSessionSvc       *OperatorSessionService
 	embeddedOperator         *embedded.Service
+	embeddedLedger           *storage.GitLedgerService
 	webSessionSvc            *WebSessionService
 	suspendedTxService       *storage.SuspendedTransactionService
 	suspendedStore           storage.SuspendedTransactionStore
@@ -108,6 +109,8 @@ type GatewayModeService struct {
 	providerObservationCoord *ProviderBoundaryObservationCoordinator
 	modelProvenanceCoord     *ModelProvenanceObservationCoordinator
 	observeProducer          *ObserveProducerService
+	evaluationsPublisher     *EvaluationsChangePublisher
+	evalManageSvc            *EvalManageService
 	responder                *response.Writer
 	scrubbingService         *scrubbing.ScrubbingService
 	publicServer             *http.Server
@@ -176,7 +179,9 @@ func (b *gatewayServiceBuilder) build() (*GatewayModeService, error) {
 		if ksErr != nil {
 			return nil, fmt.Errorf("gateway: open keystore: %w", ksErr)
 		}
-		db, err = OpenCanonicalDBService(logger, ks, b.fileSvc)
+		db, err = OpenCanonicalDBServiceWithOptions(logger, ks, b.fileSvc, CanonicalDBOptions{
+			AuditRetentionDays: cfg.Gateway.AuditRetentionDays,
+		})
 		if err != nil {
 			return nil, fmt.Errorf("gateway: failed to initialize database: %w", err)
 		}
@@ -634,6 +639,7 @@ func (b *gatewayServiceBuilder) build() (*GatewayModeService, error) {
 		cliSessionSvc:            cliSessionSvc,
 		operatorSessionSvc:       operatorSessionSvc,
 		embeddedOperator:         embeddedOperator,
+		embeddedLedger:           localEvidenceLedger(localEvidence),
 		webSessionSvc:            webSessionSvc,
 		suspendedTxService:       suspendedTxService,
 		suspendedStore:           newNotifyingSuspendedStore(suspendedTxService, approvalsPublisher),
@@ -651,6 +657,7 @@ func (b *gatewayServiceBuilder) build() (*GatewayModeService, error) {
 		providerObservationCoord: providerObservationCoord,
 		modelProvenanceCoord:     modelProvenanceCoord,
 		observeProducer:          NewObserveProducerService(docStore, sseStore, wsHandler, b.fileSvc, logger),
+		evaluationsPublisher:     NewEvaluationsChangePublisher(docStore, userSvc, NewSSEEventPublisher(sseStore, wsHandler), logger),
 		responder:                res,
 		scrubbingService:         scrubbingService,
 		readyCh:                  make(chan struct{}),
@@ -831,6 +838,16 @@ func (ls *GatewayModeService) initHTTPHandler() error {
 	if err != nil {
 		return fmt.Errorf("gateway: %w", err)
 	}
+	evalManageSvc, err := NewEvalManageService(EvalManageServiceDeps{
+		Cfg:         cfg,
+		FileSvc:     ls.fileSvc,
+		Logger:      logger,
+		TaskChanged: ls.evaluationsPublisher.TaskChanged,
+	})
+	if err != nil {
+		return fmt.Errorf("gateway: initialize eval manage service: %w", err)
+	}
+	ls.evalManageSvc = evalManageSvc
 
 	ztdReader, err := ztdbinaries.OpenReader(constants.ZtdBinariesDir)
 	if err != nil {
@@ -1042,11 +1059,12 @@ func (ls *GatewayModeService) initHTTPHandler() error {
 			Responder:        ls.responder,
 		},
 		ObserveProducerControllerDeps: ObserveProducerControllerDeps{
-			Cfg:          cfg,
-			Logger:       logger,
-			ProducerSvc:  ls.GetObserveProducerService(),
-			Responder:    ls.responder,
-			MaxBodyBytes: cfg.Gateway.MaxPayloadBytes,
+			Cfg:                cfg,
+			Logger:             logger,
+			ProducerSvc:        ls.GetObserveProducerService(),
+			Responder:          ls.responder,
+			MaxBodyBytes:       cfg.Gateway.MaxPayloadBytes,
+			CampaignProgressed: ls.evaluationsPublisher.CampaignProgressed,
 		},
 		PublicFeedControllerDeps: PublicFeedControllerDeps{
 			Logger:    logger,
@@ -1057,6 +1075,13 @@ func (ls *GatewayModeService) initHTTPHandler() error {
 			Logger:    logger,
 			Responder: ls.responder,
 			Service:   evalCampaignPublicationSvc,
+		},
+		EvalManageControllerDeps: EvalManageControllerDeps{
+			Cfg:       cfg,
+			Logger:    logger,
+			ManageSvc: evalManageSvc,
+			UserSvc:   userSvc,
+			Responder: ls.responder,
 		},
 		ProviderObservationControllerDeps: providerObservationDeps,
 		ModelProvenanceControllerDeps:     modelProvenanceDeps,
@@ -1158,6 +1183,14 @@ func (ls *GatewayModeService) SetConsensusMemberSigner(signer ConsensusMemberSig
 	ls.tribunalConsensus.signer = signer
 }
 
+// SetEvalCatalog installs the allowlisted `ztd eval` command catalog served by
+// the eval management API. The host calls it once, before Start.
+func (ls *GatewayModeService) SetEvalCatalog(cat models.EvalCommandCatalog) {
+	if ls.evalManageSvc != nil {
+		ls.evalManageSvc.SetCatalog(cat)
+	}
+}
+
 // GetSignerStore returns the signer store service.
 func (ls *GatewayModeService) GetSignerStore() *SignerStoreService {
 	return ls.signerStore
@@ -1214,6 +1247,12 @@ func (ls *GatewayModeService) GetHTTPHandler() *HTTPHandler {
 // GetMCPGateway returns the MCP gateway service.
 func (ls *GatewayModeService) GetMCPGateway() *mcp.GatewayService {
 	return ls.mcpGateway
+}
+
+// GetDoctrine returns the Gateway's shared L1Doctrine instance (used by both
+// L4Warden and MCP receipt taint tracking).
+func (ls *GatewayModeService) GetDoctrine() *governance.L1Doctrine {
+	return ls.doctrine
 }
 
 // GetGatewayWebSocketHandler returns the pub/sub websocket handler.
@@ -1372,6 +1411,10 @@ func (ls *GatewayModeService) Start(ctx context.Context) error {
 	// Start background enrollment token cleanup
 	go ls.runEnrollmentTokenCleanup(ctx)
 
+	if ls.embeddedLedger != nil {
+		go ls.runLedgerRepackLoop(ctx)
+	}
+
 	// Start managed cleanup for platform enrollment (expired lease
 	// reconciliation and terminal request retention cleanup).
 	ls.platformEnrollmentSvc.StartCleanup(ctx)
@@ -1528,6 +1571,11 @@ func (ls *GatewayModeService) Stop(ctx context.Context) error {
 // All close methods are idempotent, so this is safe to call even if some
 // resources have already been closed.
 func (ls *GatewayModeService) closeResources() {
+	if ls.evalManageSvc != nil {
+		stopCtx, stopCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ls.evalManageSvc.Stop(stopCtx)
+		stopCancel()
+	}
 	if ls.providerObservationCoord != nil {
 		ls.providerObservationCoord.Stop()
 	}
@@ -1582,6 +1630,31 @@ func (ls *GatewayModeService) runEnrollmentTokenCleanup(ctx context.Context) {
 			}
 			if err := ls.handler.enrollmentTokenController.enrollmentTokenSvc.CleanupExpiredTokens(ctx); err != nil {
 				ls.logger.Warn("Enrollment token cleanup error", "error", err)
+			}
+		}
+	}
+}
+
+func localEvidenceLedger(ev *storage.LocalExecutionEvidence) *storage.GitLedgerService {
+	if ev == nil {
+		return nil
+	}
+	return ev.Ledger
+}
+
+func (ls *GatewayModeService) runLedgerRepackLoop(ctx context.Context) {
+	ticker := time.NewTicker(time.Hour)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if repacked, err := ls.embeddedLedger.RepackIfNeeded(ctx, storage.DefaultLedgerRepackLooseThreshold); err != nil {
+				ls.logger.Warn("Ledger repack failed", "error_kind", logging.ErrorKind(err))
+			} else if repacked > 0 {
+				ls.logger.Info("Repacked ledger repositories", "count", repacked)
 			}
 		}
 	}

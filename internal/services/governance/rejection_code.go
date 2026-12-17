@@ -181,6 +181,15 @@ func IsTransientFailureReceipt(receipt *operatorv1.EventReceipt) bool {
 		receipt.GetFailureCode() == operatorv1.ReceiptFailureCode_RECEIPT_FAILURE_CODE_BACKEND_TRANSIENT
 }
 
+// IsCapabilityUnsupportedReceipt reports whether receipt is a signed FAILED
+// execution whose provider rejected an optional capability request
+// (RECEIPT_FAILURE_CODE_CAPABILITY_UNSUPPORTED).
+func IsCapabilityUnsupportedReceipt(receipt *operatorv1.EventReceipt) bool {
+	return receipt != nil &&
+		receipt.GetStatus() == operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED &&
+		receipt.GetFailureCode() == operatorv1.ReceiptFailureCode_RECEIPT_FAILURE_CODE_CAPABILITY_UNSUPPORTED
+}
+
 // RejectionResponse returns the typed client body for err when it carries a
 // signed rejection receipt, and nil otherwise. error renders only the
 // governance sentinel, never the wrapped chain; an unmapped error renders the

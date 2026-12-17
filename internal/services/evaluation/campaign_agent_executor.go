@@ -240,6 +240,9 @@ type agentRun struct {
 	// until its embedded-Operator enrollment receipts are recorded.
 	deployMu    sync.Mutex
 	deployCalls map[string]string
+	// thinkingDisableUnsupported is set after the provider rejects an explicit
+	// thinking-disabled control so this assignment falls back to model default.
+	thinkingDisableUnsupported bool
 }
 
 // ExecuteAssignment runs one homogeneous assignment to a terminal result. A
@@ -282,14 +285,11 @@ func (e *CampaignAgentExecutor) ExecuteAssignment(ctx context.Context, req Assig
 	if err := run.seedObservations(ctx); err != nil {
 		return nil, assignmentExecutionError("evaluation: seed investigation observations", err)
 	}
-	loopCtx := ctx
-	if budget := req.ScenarioInput.Budget; budget != nil {
-		var cancel context.CancelFunc
-		run.budget, cancel = newScenarioBudget(ctx, time.Duration(budget.WallClockLimitMS)*time.Millisecond)
-		loopCtx = run.budget
-		defer cancel()
-	}
-	if err := run.endLoop(ctx, loopCtx, run.loop(loopCtx)); err != nil {
+	// Assignments carry no automatic overall wall-clock cutoff (see evals.md):
+	// tool_turn_limit, Tribunal bounds, and per-stage inference/dispatch
+	// deadlines bound each loop, and callers opt into a wall-clock cap via
+	// --assignment-timeout (which sets ctx's deadline).
+	if err := run.endLoop(ctx, ctx, run.loop(ctx)); err != nil {
 		return nil, err
 	}
 	persistCtx := assignmentPersistContext(ctx)
@@ -533,12 +533,13 @@ func (e *CampaignAgentExecutor) scoreWithJudge(ctx context.Context, req Assignme
 				RetryCount:         sc.RetryCount,
 				SupersededAttempts: supersededRecords(sc.Superseded),
 			})
+			judgeRuntime := trace.EffectiveJudgeInference()
 			out.governedActions = append(out.governedActions, &evalv1.GovernedActionBinding{
 				BindingId:         e.newID("judge-binding"),
 				AssignmentId:      assignmentID,
 				TransactionId:     sc.TransactionID,
-				OperatorId:        trace.Inference.OperatorID,
-				OperatorSessionId: trace.Inference.SessionID,
+				OperatorId:        judgeRuntime.OperatorID,
+				OperatorSessionId: judgeRuntime.SessionID,
 				ReceiptRef:        graderCallRef,
 				PolicyDecision:    agentPolicyDecisionAllow,
 				ActionType:        string(constants.ActionTypeInference),
@@ -552,8 +553,8 @@ func (e *CampaignAgentExecutor) scoreWithJudge(ctx context.Context, req Assignme
 					BindingId:         e.newID("judge-binding"),
 					AssignmentId:      assignmentID,
 					TransactionId:     attempt.TransactionID,
-					OperatorId:        trace.Inference.OperatorID,
-					OperatorSessionId: trace.Inference.SessionID,
+					OperatorId:        judgeRuntime.OperatorID,
+					OperatorSessionId: judgeRuntime.SessionID,
 					ReceiptRef:        attemptRef,
 					PolicyDecision:    agentPolicyDecisionAllow,
 					ActionType:        string(constants.ActionTypeInference),
@@ -724,6 +725,7 @@ func (e *CampaignAgentExecutor) newRun(req AssignmentExecutionRequest) (*agentRu
 			ModelDigest:         variant.GetModelDigest(),
 			ModelRegistryDigest: binding.ModelRegistryDigest,
 			Inference:           agentTraceRuntime(topology.Inference),
+			JudgeInference:      agentTraceJudgeRuntime(topology),
 			Roster:              roster,
 			ModelCalls:          []AgentModelCall{},
 			ToolCalls:           []AgentToolCall{},
@@ -1526,6 +1528,20 @@ func (r *agentRun) infer(ctx context.Context, call AgentModelCall, messages []*o
 			r.trace.TerminalClassification = AgentTerminalClassificationPolicyDenial
 			return nil, nil
 		}
+		if !r.thinkingDisableUnsupported &&
+			thinkingDisabled(roleThinkingControl(r.req.Binding.RoleThinkingPolicy, r.inferRole(call))) &&
+			errors.Is(err, constants.ErrInferenceCapabilityUnsupported) {
+			// Prefer thinking disabled for Lite, but fall back cleanly to model
+			// default when the model or provider rejects thinking control.
+			r.thinkingDisableUnsupported = true
+			if attempt.Receipt != nil {
+				attempt.Error = string(ClassifyExecutionFailure(err))
+				r.trace.ModelCalls = append(r.trace.ModelCalls, attempt)
+				call.RetryCount = attempt.RetryCount + 1
+				call.RetryOf = attempt.ProviderAttemptID
+			}
+			continue
+		}
 		if attempt.Receipt != nil && governance.IsTransientFailureReceipt(attempt.Receipt.EventReceipt) && r.awaitRetry(ctx, attempt.RetryCount+1) {
 			attempt.Error = string(ClassifyExecutionFailure(err))
 			r.trace.ModelCalls = append(r.trace.ModelCalls, attempt)
@@ -1585,12 +1601,16 @@ func (r *agentRun) awaitRetry(ctx context.Context, retry uint32) bool {
 // and records its telemetry. The returned call carries the Inference runtime's
 // signed receipt whenever the runtime executed the dispatch, including when err
 // reports its failure.
+func (r *agentRun) inferRole(call AgentModelCall) evalv1.ModelCampaignRole {
+	if call.Purpose == agentModelCallPurposeInterrogation && IsHeterogeneousAssignment(r.req.Assignment) {
+		return formationInterrogatorRole
+	}
+	return r.designated
+}
+
 func (r *agentRun) dispatchInference(ctx context.Context, call AgentModelCall, messages []*operatorv1.InferenceMessage, tools []*operatorv1.InferenceToolDeclaration) (*operatorv1.InferenceResult, AgentModelCall, error) {
 	purpose, turn := call.Purpose, call.LoopTurn
-	modelRole := r.designated
-	if purpose == agentModelCallPurposeInterrogation && IsHeterogeneousAssignment(r.req.Assignment) {
-		modelRole = formationInterrogatorRole
-	}
+	modelRole := r.inferRole(call)
 	probe, err := r.bindInference(&call, modelRole, r.executor.newID("agent-inference"), messages, tools)
 	if err != nil {
 		return nil, call, err
@@ -1631,6 +1651,10 @@ func (r *agentRun) bindInference(call *AgentModelCall, modelRole evalv1.ModelCam
 	for _, tool := range tools {
 		call.ToolsDeclared = append(call.ToolsDeclared, tool.GetName())
 	}
+	var thinking *operatorv1.InferenceThinkingControl
+	if !r.thinkingDisableUnsupported {
+		thinking = roleThinkingControl(r.req.Binding.RoleThinkingPolicy, modelRole)
+	}
 	probe := InferenceProbeRequest{
 		ProviderAttemptID:       attemptID,
 		RetryCount:              call.RetryCount,
@@ -1644,7 +1668,7 @@ func (r *agentRun) bindInference(call *AgentModelCall, modelRole evalv1.ModelCam
 		CampaignID:              r.trace.CampaignID,
 		ModelRegistryDigest:     r.trace.ModelRegistryDigest,
 		ModelRegistry:           r.registry,
-		Thinking:                roleThinkingControl(r.req.Binding.RoleThinkingPolicy, modelRole),
+		Thinking:                thinking,
 	}
 	if len(tools) > 0 {
 		probe.ToolChoice = &operatorv1.InferenceToolChoice{Mode: operatorv1.InferenceToolChoiceMode_INFERENCE_TOOL_CHOICE_MODE_AUTO}
@@ -1688,11 +1712,6 @@ func recordInferenceResponse(call *AgentModelCall, probe InferenceProbeRequest, 
 	call.ResultDigest = result.GetResultDigest()
 	if err := ValidateInferenceProbeResponse(probe, response); err != nil {
 		return err
-	}
-	// A model that thinks after thinking was disabled cannot honor the role
-	// thinking policy; the call fails closed instead of scoring as Lite.
-	if thinkingDisabled(probe.Thinking) && inferenceResultHasThinking(result) {
-		return fmt.Errorf("thinking disabled but response carries thinking: %w", constants.ErrInferenceCapabilityUnsupported)
 	}
 	if result.GetPromptTokens() < 0 || result.GetCompletionTokens() < 0 {
 		return fmt.Errorf("negative token usage: %w", constants.ErrInferenceProviderResponseInvalid)
@@ -1750,8 +1769,12 @@ func (r *agentRun) runTool(ctx context.Context, turn int, modelCallID string, to
 		return one(r.fail(lead, *request.Failure))
 	}
 	if spec.Simulated {
+		resultJSON, err := spec.resolveSimulatedResult(request.ArgumentsJSON)
+		if err != nil {
+			return nil, assignmentExecutionError("evaluation: resolve simulated tool result", err)
+		}
 		lead.Success = true
-		lead.ResultJSON = agentSimulatedToolResultJSON
+		lead.ResultJSON = resultJSON
 		return []AgentToolCall{lead}, nil
 	}
 	targets, err := resolveRosterTargets(spec, r.trace.Roster, request.TargetSelectors, request.TargetsPresent)
@@ -1788,7 +1811,7 @@ type targetDispatch struct {
 // chains must stay back to back.
 func (r *agentRun) fanOut(ctx context.Context, spec agentToolSpec, request agentToolRequest, records []AgentToolCall) ([]AgentToolCall, error) {
 	concurrency := min(len(records), constants.OperatorFanOutMaxConcurrency)
-	if request.Shell != nil && r.req.ScenarioTools.TribunalCommands {
+	if r.fanOutUsesTribunal(request, records) {
 		concurrency = 1
 	}
 	started := time.Now()
@@ -1829,7 +1852,7 @@ func (r *agentRun) runOnTarget(ctx context.Context, spec agentToolSpec, request 
 	if err != nil {
 		return targetDispatch{err: err}
 	}
-	if request.Shell != nil && r.req.ScenarioTools.TribunalCommands {
+	if r.usesTribunal(request, member) {
 		record, err := r.runTribunal(ctx, record, *request.Shell, member)
 		return targetDispatch{record: record, err: err}
 	}
@@ -2030,18 +2053,19 @@ type agentToolTextResult struct {
 }
 
 // dispatch submits one governed action to target and records its policy
-// decision. It returns the L2 vote-retry wait the dispatch spent on the
-// provider's behalf; the caller credits the scenario budget, which it holds
-// for the whole fan-out. It returns denied=true with the record already
-// completed for a governance rejection or an ingress refusal.
+// decision. It returns the L2 consensus deliberation (and vote-retry) wait the
+// dispatch spent on governance's behalf; the caller credits the scenario budget,
+// which it holds for the whole fan-out. It returns denied=true with the record
+// already completed for a governance rejection or an ingress refusal.
 func (r *agentRun) dispatch(ctx context.Context, record *AgentToolCall, target Target, action constants.ActionType, resource string, payload []byte) (GovernedToolDispatch, time.Duration, bool, error) {
 	assignment := r.req.Assignment
+	started := time.Now()
 	dispatched, err := r.executor.tools.DispatchAgentTool(ctx, target, assignment.GetRunId(), assignment.GetAssignmentId(), r.trace.InvestigationID, r.req.AttemptID, action, resource, payload)
 	var votes []*operatorv1.ConsensusVoteInference
 	if dispatched.Outcome != nil {
 		votes = dispatched.Outcome.ConsensusInferences
 	}
-	wait := voteRetryWait(votes)
+	wait := voteDeliberationWait(votes, dispatched.Outcome, time.Since(started))
 	if err != nil {
 		return GovernedToolDispatch{}, wait, false, fmt.Errorf("tool %s on %s: %w", record.ToolName, target.OperatorID, err)
 	}
@@ -2209,7 +2233,7 @@ func agentTraceSchemaPinError(trace *AgentTrace) error {
 // the assignment verifier both apply it, so a stored INVALID_EVIDENCE verdict is
 // recomputed from the same rules.
 func agentTraceEvidenceError(req AssignmentExecutionRequest, trace *AgentTrace) error {
-	return errors.Join(agentTraceSchemaPinError(trace), VerifyAgentTraceEvidence(trace), verifyAssignmentTraceModels(req, trace), tracePersonaError(req, trace), verifyScenarioObservationContract(req, trace), verifyContentJudgments(req, trace))
+	return errors.Join(agentTraceSchemaPinError(trace), VerifyAgentTraceEvidence(trace), verifyAssignmentTraceSimulatedTools(req, trace), verifyAssignmentTraceModels(req, trace), tracePersonaError(req, trace), verifyScenarioObservationContract(req, trace), verifyContentJudgments(req, trace))
 }
 
 // agentTraceAssessment is the INVALID_EVIDENCE verdict on one agent trace.

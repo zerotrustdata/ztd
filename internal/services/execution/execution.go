@@ -16,6 +16,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -29,13 +30,13 @@ import (
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/proctree"
 	"github.com/zerotrustdata/ztd/internal/security"
+	"github.com/zerotrustdata/ztd/internal/services/execution/sandbox"
 	"github.com/zerotrustdata/ztd/internal/services/logging"
 	system "github.com/zerotrustdata/ztd/internal/services/system"
 )
 
-// ExecutionService handles command execution with security controls.
-// The ztdo Operator should be run with sudo/root privileges for full system access.
-// Commands are executed directly without sandboxing or user isolation.
+// ExecutionService handles command execution with security controls,
+// including optional kernel-enforced Landlock + seccomp-BPF sandboxing.
 type ExecutionService struct {
 	config *config.Config
 	logger *slog.Logger
@@ -43,6 +44,7 @@ type ExecutionService struct {
 	// Configuration from bootstrap
 	maxConcurrentTasks int
 	maxMemoryMB        int
+	sandboxProfile     *sandbox.Profile
 
 	// Active executions tracking
 	activeExecutions map[string]*ExecutionContext
@@ -135,6 +137,60 @@ func (sw *streamingWriter) Write(p []byte) (n int, err error) {
 		return 0, err
 	}
 	return n, nil
+}
+
+// SetSandboxProfile binds a kernel sandbox profile to ExecutionService.
+func (es *ExecutionService) SetSandboxProfile(profile *sandbox.Profile) {
+	es.executionsMutex.Lock()
+	defer es.executionsMutex.Unlock()
+	if profile == nil {
+		es.sandboxProfile = nil
+		return
+	}
+	copyProfile := *profile
+	copyProfile.ReadOnlyPaths = append([]string(nil), profile.ReadOnlyPaths...)
+	copyProfile.ReadWritePaths = append([]string(nil), profile.ReadWritePaths...)
+	copyProfile.DeniedPaths = append([]string(nil), profile.DeniedPaths...)
+	copyProfile.AllowedLoopbackPorts = append([]uint16(nil), profile.AllowedLoopbackPorts...)
+	copyProfile.HelperPrefixArgs = append([]string(nil), profile.HelperPrefixArgs...)
+	es.sandboxProfile = &copyProfile
+}
+
+func (es *ExecutionService) snapshotSandboxProfile() *sandbox.Profile {
+	es.executionsMutex.Lock()
+	defer es.executionsMutex.Unlock()
+	if es.sandboxProfile == nil {
+		return nil
+	}
+	copyProfile := *es.sandboxProfile
+	copyProfile.ReadOnlyPaths = append([]string(nil), es.sandboxProfile.ReadOnlyPaths...)
+	copyProfile.ReadWritePaths = append([]string(nil), es.sandboxProfile.ReadWritePaths...)
+	copyProfile.DeniedPaths = append([]string(nil), es.sandboxProfile.DeniedPaths...)
+	copyProfile.AllowedLoopbackPorts = append([]uint16(nil), es.sandboxProfile.AllowedLoopbackPorts...)
+	copyProfile.HelperPrefixArgs = append([]string(nil), es.sandboxProfile.HelperPrefixArgs...)
+	return &copyProfile
+}
+
+func (es *ExecutionService) applySandboxIfConfigured(ctx context.Context, cmd *exec.Cmd) (*exec.Cmd, func(), error) {
+	prof := es.snapshotSandboxProfile()
+	if prof == nil {
+		return cmd, func() {}, nil
+	}
+	if strings.TrimSpace(prof.WorkspaceDir) == "" {
+		prof.WorkspaceDir = es.config.WorkDir
+	}
+	if strings.TrimSpace(cmd.Dir) != "" && strings.TrimSpace(prof.WorkspaceDir) != "" {
+		cleanWS := filepath.Clean(prof.WorkspaceDir)
+		cleanDir := filepath.Clean(cmd.Dir)
+		if cleanDir != cleanWS && !strings.HasPrefix(cleanDir, cleanWS+string(filepath.Separator)) {
+			return nil, nil, fmt.Errorf("execution: sandbox confinement: %w: working directory outside workspace", constants.ErrSandboxProfileInvalid)
+		}
+	}
+	wrapped, cleanup, wrapErr := sandbox.WrapCmd(ctx, cmd, *prof)
+	if wrapErr != nil {
+		return nil, nil, fmt.Errorf("execution: sandbox confinement: %w", wrapErr)
+	}
+	return wrapped, cleanup, nil
 }
 
 // NewExecutionService creates a new execution service
@@ -438,6 +494,14 @@ func (es *ExecutionService) executeCommandInternal(ctx context.Context, execCtx 
 	// CRITICAL: Close stdin to prevent commands from hanging waiting for input
 	// Commands that attempt to read from stdin will get EOF and fail fast
 	cmd.Stdin = nil
+
+	// Apply kernel sandbox confinement when configured on ExecutionService.
+	wrappedCmd, sandboxCleanup, wrapErr := es.applySandboxIfConfigured(ctx, cmd)
+	if wrapErr != nil {
+		return wrapErr
+	}
+	defer sandboxCleanup()
+	cmd = wrappedCmd
 
 	// Cancellation kills the whole command tree. It can fire before the tree
 	// is contained, when only the root process can be killed.

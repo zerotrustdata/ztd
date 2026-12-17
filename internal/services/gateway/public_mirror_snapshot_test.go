@@ -21,6 +21,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/services/sqliteutil"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
 
@@ -75,7 +76,7 @@ func TestMirror_SnapshotUpgradeAndCorruption(t *testing.T) {
 		{"bytes", `UPDATE snapshot_records SET record_bytes = '{}'`},
 		{"missing current record", `DELETE FROM snapshot_records`},
 		{"cursor", `UPDATE snapshot_heads SET high_water_sequence = 999`},
-		{"signature", `UPDATE snapshot_batches SET batch_json = json_set(batch_json, '$.signature', '00')`},
+		{"signature", `UPDATE snapshot_batches SET batch_header_gzip = X'1f8b0800'`},
 		{"missing initialization marker", `DELETE FROM snapshot_heads`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -179,7 +180,9 @@ func TestPublicMirrorStore_VerifiesFeedAcrossPages(t *testing.T) {
 		require.NoError(t, err)
 		require.ErrorIs(t, env.store.verify(ctx), constants.ErrPublicFeedMirrorStoreCorrupt)
 		r := records[0]
-		_, err = env.store.db.ExecWithRetry(ctx, `INSERT INTO records (source_id, sequence, record_type, record_hash, record_bytes) VALUES (?, ?, ?, ?, ?)`, env.sourceID, r.Sequence, r.RecordType, r.RecordHash, r.RecordBytes)
+		encoded, err := sqliteutil.CompressFramed([]byte(r.RecordBytes))
+		require.NoError(t, err)
+		_, err = env.store.db.ExecWithRetry(ctx, `INSERT INTO records (source_id, sequence, record_type, record_hash, record_bytes) VALUES (?, ?, ?, ?, ?)`, env.sourceID, r.Sequence, r.RecordType, r.RecordHash, encoded)
 		require.NoError(t, err)
 	}
 }
@@ -224,4 +227,49 @@ func TestMirror_SnapshotDatasetLookupOutlivesHistoryRetention(t *testing.T) {
 		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &snapshot))
 		assert.Equal(t, datasetID, snapshot.DatasetID)
 	}
+}
+
+func TestMirror_SnapshotBatchesStripRecordBodiesAndCompressRecords(t *testing.T) {
+	env := newMirrorTestEnv(t)
+	ctx := context.Background()
+	largeText := ""
+	for range 60 {
+		largeText += "repeated diagnostic output for compression test; "
+	}
+	rec := env.makeRecord(1, models.NewPublicFeedObject(map[string]string{
+		"kind":       "catalog_snapshot",
+		"dataset_id": "run-compress",
+		"detail":     largeText,
+	}))
+	batch := env.buildBatch([]models.PublicFeedRecord{rec}, constants.PublicFeedZeroHashHex)
+	require.NoError(t, env.mirror.acceptBatch(ctx, batch))
+
+	var headerGzip []byte
+	require.NoError(t, env.store.db.QueryRowWithRetry(ctx, `SELECT batch_header_gzip FROM snapshot_batches WHERE source_id = ? AND first_sequence = 1`, env.sourceID).Scan(&headerGzip))
+	headerJSON, err := sqliteutil.Decompress(headerGzip)
+	require.NoError(t, err)
+	var storedHeader models.PublicFeedBatch
+	require.NoError(t, json.Unmarshal(headerJSON, &storedHeader))
+	assert.Empty(t, storedHeader.Records, "snapshot_batches must not duplicate record bodies")
+	assert.Equal(t, batch.RecordHashes, storedHeader.RecordHashes)
+
+	var storedRecord []byte
+	require.NoError(t, env.store.db.QueryRowWithRetry(ctx, `SELECT record_bytes FROM snapshot_records WHERE source_id = ? AND sequence = 1`, env.sourceID).Scan(&storedRecord))
+	assert.True(t, sqliteutil.IsFramedCompressed(storedRecord), "large snapshot_records must be compressed")
+	assert.Less(t, len(storedRecord), len(rec.RecordBytes))
+
+	// Tampering with the signature inside a valid gzipped batch header must fail closed on reopen.
+	storedHeader.Signature = "00"
+	tamperedJSON, err := json.Marshal(storedHeader)
+	require.NoError(t, err)
+	tamperedGzip, err := sqliteutil.Compress(tamperedJSON)
+	require.NoError(t, err)
+	_, err = env.store.db.ExecWithRetry(ctx, `UPDATE snapshot_batches SET batch_header_gzip = ? WHERE source_id = ? AND first_sequence = 1`, tamperedGzip, env.sourceID)
+	require.NoError(t, err)
+	require.NoError(t, env.store.Close())
+	reopened, err := OpenPublicMirrorStore(ctx, env.fileSvc, testutil.NewTestLogger())
+	if reopened != nil {
+		_ = reopened.Close()
+	}
+	require.ErrorIs(t, err, constants.ErrPublicFeedMirrorStoreCorrupt)
 }

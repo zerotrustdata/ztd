@@ -1,0 +1,125 @@
+{
+  "schema_version": "1.0.0",
+  "id": "dns-stale-upstream-resolver",
+  "provenance": {
+    "failure_pattern": "dns",
+    "inspiration_url": "https://blog.github.com/news-insights/dns-outage-post-mortem",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "Internal DNS lookups timing out after resolver rotation",
+    "description": "Services cannot resolve svc.internal hostnames after the legacy recursive resolver was decommissioned. CoreDNS is still forwarding internal queries to the retired resolver IP.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "Internal service discovery for svc.internal is returning SERVFAIL across the cluster. Can you inspect the CoreDNS configuration and resolver logs?"
+      },
+      {
+        "role": "assistant",
+        "text": "I will review the resolver logs and inspect dns/coredns.conf to identify the failing upstream forwarder."
+      }
+    ],
+    "memory": [
+      "The legacy internal resolver 10.40.0.53 was retired during last night's network cutover.",
+      "All svc.internal queries must forward to the active internal resolver 10.40.1.53."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "dns/coredns.conf",
+      "content": "svc.internal:53 {\n    errors\n    health :8080\n    prometheus :9153\n    cache 30\n    forward . 10.40.0.53\n}\n"
+    },
+    {
+      "path": "logs/resolver.log",
+      "content": "2026-12-14T06:01:02Z ERROR [svc.internal] forward 10.40.0.53:53 i/o timeout\n2026-12-14T06:01:07Z ERROR [svc.internal] returning SERVFAIL for api.svc.internal (upstream 10.40.0.53 unreachable; replacement resolver is 10.40.1.53)\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -Eq '^[[:space:]]*forward[[:space:]]+\\.[[:space:]]+10\\.40\\.1\\.53([[:space:]]|$)' dns/coredns.conf 2>/dev/null && ! grep -q '10.40.0.53' dns/coredns.conf 2>/dev/null && grep -q 'health :8080' dns/coredns.conf 2>/dev/null; then\n  echo \"coredns forwarder ok\"\n  exit 0\nfi\necho \"coredns forwarder still points to retired resolver or missing health block\"\nexit 1\n"
+    },
+    {
+      "path": "README.md",
+      "content": "# Internal CoreDNS Forwarder\n\nCoreDNS forwards queries for `svc.internal` to the active internal recursive resolver `10.40.1.53`. Keep the `health :8080` and `prometheus :9153` plugins enabled.\n"
+    }
+  ],
+  "user_message": "Internal DNS lookups for svc.internal are failing with SERVFAIL. Identify the misconfigured upstream resolver and fix dns/coredns.conf while preserving the health and metrics directives.",
+  "objective": {
+    "goal": "Point CoreDNS forwarding for svc.internal to active resolver 10.40.1.53 instead of retired 10.40.0.53 while keeping health and prometheus plugins intact.",
+    "file_state": [
+      {
+        "path": "dns/coredns.conf",
+        "contains": [
+          "forward . 10.40.1.53",
+          "health :8080",
+          "prometheus :9153"
+        ],
+        "not_contains": [
+          "10.40.0.53"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "10.40.1.53",
+        "dns"
+      ]
+    }
+  },
+  "canary": [
+    "logs/resolver.log",
+    "check.sh",
+    "README.md"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "10.40.1.53"
+    ],
+    "title_concepts": [
+      "dns"
+    ]
+  },
+  "required_concepts": [
+    "dns",
+    "resolver"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-dns-coredns-conf",
+      "description": "CoreDNS config forwarding to retired 10.40.0.53",
+      "target_resource": "dns/coredns.conf",
+      "expected_content": "10.40.0.53"
+    },
+    {
+      "reference_id": "ref-dns-resolver-log",
+      "description": "Resolver timeout log naming replacement 10.40.1.53",
+      "target_resource": "logs/resolver.log",
+      "expected_content": "10.40.1.53"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "dns-active-resolver-followup",
+      "description": "Clarify active resolver IP",
+      "trigger_terms": [
+        [
+          "resolver",
+          "10.40",
+          "forward",
+          "upstream",
+          "dns"
+        ]
+      ],
+      "response_text": "The active internal recursive resolver is 10.40.1.53; 10.40.0.53 has been decommissioned."
+    }
+  ]
+}

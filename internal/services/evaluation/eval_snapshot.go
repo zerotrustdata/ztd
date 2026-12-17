@@ -146,6 +146,7 @@ func SummarizeEvalSnapshotFiles(files, keyChain []EvalBackupFile) EvalSnapshotCo
 	runSet := make(map[string]struct{})
 
 	campaignsPrefix := filepath.ToSlash(constants.EvaluationCampaignsPath) + "/"
+	sharedScenarioArtifactsPrefix := filepath.ToSlash(constants.EvaluationScenarioArtifactsPath) + "/"
 	runsPrefix := filepath.ToSlash(constants.EvaluationRunsPath) + "/"
 	rolloutsPrefix := filepath.ToSlash(constants.EvaluationRolloutsPath) + "/"
 	inventoriesPrefix := path.Join(constants.EvaluationDirname, constants.EvaluationInventoriesDirname) + "/"
@@ -156,6 +157,10 @@ func SummarizeEvalSnapshotFiles(files, keyChain []EvalBackupFile) EvalSnapshotCo
 		summary.TotalBytes += file.Size
 
 		switch {
+		case strings.HasPrefix(p, sharedScenarioArtifactsPrefix):
+			summary.Campaigns.Files++
+			summary.Campaigns.Bytes += file.Size
+
 		case strings.HasPrefix(p, campaignsPrefix):
 			summary.Campaigns.Files++
 			summary.Campaigns.Bytes += file.Size

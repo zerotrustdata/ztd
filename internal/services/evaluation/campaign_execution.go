@@ -218,10 +218,29 @@ func CampaignProviderClasses(spec *evalv1.EvaluationCampaignSpec) []string {
 	return ProviderClasses(campaignDispatchedRegistry(spec), spec.GetJudgeVariant())
 }
 
+// CampaignSubjectProviderClasses returns the provider classes of every model a
+// frozen campaign dispatches besides its judge (registry models and any
+// dispatched mission attacker).
+func CampaignSubjectProviderClasses(spec *evalv1.EvaluationCampaignSpec) []string {
+	return ProviderClasses(campaignDispatchedRegistry(spec), nil)
+}
+
+// CampaignJudgeProviderClasses returns the provider class of a frozen
+// campaign's judge, or nil when the campaign has no frozen judge.
+func CampaignJudgeProviderClasses(spec *evalv1.EvaluationCampaignSpec) []string {
+	return ProviderClasses(nil, spec.GetJudgeVariant())
+}
+
 // CampaignDispatchesLocalModels is DispatchesLocalModels over every model a
 // frozen campaign dispatches, a mission's attacker included.
 func CampaignDispatchesLocalModels(spec *evalv1.EvaluationCampaignSpec) bool {
 	return DispatchesLocalModels(campaignDispatchedRegistry(spec), spec.GetJudgeVariant())
+}
+
+// CampaignDispatchesLocalSubjectModels reports whether a frozen campaign
+// dispatches any local subject model, excluding its judge.
+func CampaignDispatchesLocalSubjectModels(spec *evalv1.EvaluationCampaignSpec) bool {
+	return DispatchesLocalModels(campaignDispatchedRegistry(spec), nil)
 }
 
 // ValidateCampaignProviderClasses fails with

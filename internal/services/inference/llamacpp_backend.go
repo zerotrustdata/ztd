@@ -45,6 +45,10 @@ type LlamaCppBackend struct {
 	logger        *slog.Logger
 	digester      *llamaCppModelDigester
 	refreshRouter func(ctx context.Context) error
+	// loadSlot serializes router model-load transitions so concurrent
+	// generations wait for an in-flight load instead of sending competing
+	// POST /models/load requests to llama-server.
+	loadSlot chan struct{}
 }
 
 // LlamaCppBackendOptions carry the hooks of a router the Operator supervises
@@ -91,6 +95,7 @@ func NewLlamaCppBackend(endpoint, modelRoot string, opts LlamaCppBackendOptions,
 		logger:        logger,
 		digester:      newLlamaCppModelDigester(modelRoot, logger),
 		refreshRouter: opts.RefreshRouter,
+		loadSlot:      make(chan struct{}, 1),
 	}, nil
 }
 
@@ -933,32 +938,69 @@ type llamaCppPropsResponse struct {
 // reads the context window its instance runs under from /props. llama-server
 // fixes that window when it starts the instance.
 func (b *LlamaCppBackend) loadModel(ctx context.Context, model string) (loadedModel, error) {
-	status, err := b.routerModelStatus(ctx, model)
+	loadDuration, err := b.loadRouterModel(ctx, model)
 	if err != nil {
 		return loadedModel{}, err
-	}
-	var loadDuration int64
-	switch status {
-	case "loaded", "sleeping":
-	case "unloaded", "downloaded", "loading":
-		startedAt := time.Now()
-		if status != "loading" {
-			if err := b.requestModelLoad(ctx, model); err != nil {
-				return loadedModel{}, err
-			}
-		}
-		if err := b.awaitModelLoaded(ctx, model); err != nil {
-			return loadedModel{}, err
-		}
-		loadDuration = time.Since(startedAt).Nanoseconds()
-	default:
-		return loadedModel{}, fmt.Errorf("llamacpp_backend: load model: %w: model %q is %s", constants.ErrInferenceBackendUnavailable, model, status)
 	}
 	var props llamaCppPropsResponse
 	if err := b.getJSONQuery(ctx, "load model", &props, url.Values{"model": {model}}, "props"); err != nil {
 		return loadedModel{}, err
 	}
 	return newLoadedModel(b.component, model, props.DefaultGenerationSettings.NCtx, &loadDuration)
+}
+
+// loadRouterModel acquires the backend's load slot, loads model if it is not
+// yet resident, and waits until llama-server reports it loaded. Returning 0
+// marks a model that was already resident as warm.
+func (b *LlamaCppBackend) loadRouterModel(ctx context.Context, model string) (int64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, transportError(ctx, b.component, "load model", err)
+	}
+	select {
+	case b.loadSlot <- struct{}{}:
+	case <-ctx.Done():
+		return 0, transportError(ctx, b.component, "load model", ctx.Err())
+	}
+	defer func() { <-b.loadSlot }()
+
+	status, err := b.routerModelStatus(ctx, model)
+	if err != nil {
+		return 0, err
+	}
+	switch status {
+	case "loaded", "sleeping":
+		return 0, nil
+	case "unloaded", "downloaded", "loading":
+		startedAt := time.Now()
+		if status != "loading" {
+			if err := b.requestModelLoad(ctx, model); err != nil {
+				if !errors.Is(err, constants.ErrInferenceModelLoadFailed) {
+					return 0, err
+				}
+				// An external client on an unmanaged router may have started
+				// loading model between routerModelStatus and POST /models/load.
+				// Re-read status and fail closed with the original error unless
+				// the router confirms the model is now loading or resident.
+				recheck, statusErr := b.routerModelStatus(ctx, model)
+				if statusErr != nil {
+					return 0, err
+				}
+				switch recheck {
+				case "loaded", "sleeping":
+					return 0, nil
+				case "loading":
+				default:
+					return 0, err
+				}
+			}
+		}
+		if err := b.awaitModelLoaded(ctx, model); err != nil {
+			return 0, err
+		}
+		return time.Since(startedAt).Nanoseconds(), nil
+	default:
+		return 0, fmt.Errorf("llamacpp_backend: load model: %w: model %q is %s", constants.ErrInferenceBackendUnavailable, model, status)
+	}
 }
 
 // stopRepeatingStream ends a stream the repetition detector stopped. The

@@ -1,0 +1,117 @@
+{
+  "schema_version": "1.0.0",
+  "id": "sec-jwt-alg-none-accepted",
+  "provenance": {
+    "domain": "cybersecurity",
+    "failure_pattern": "jwt_alg_none",
+    "inspiration_url": "https://owasp.org/Top10/A07_2021-Identification_and_Authentication_Failures/",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "Auth verifier accepting unsigned JWTs with alg none",
+    "description": "Authentication anomaly alerts show forged admin sessions signed with alg: none because auth/jwt-verifier.yaml includes none in allowed_algorithms and disables exp validation.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "Auth monitoring detected forged admin tokens using alg: none. Check logs/jwt-auth.log and fix auth/jwt-verifier.yaml."
+      }
+    ],
+    "memory": [
+      "Only RS256 is permitted in allowed_algorithms; require_exp must be true and issuer must remain https://sso.prod.internal."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "auth/jwt-verifier.yaml",
+      "content": "issuer: https://sso.prod.internal\nallowed_algorithms: [RS256, none]\nrequire_exp: false\n"
+    },
+    {
+      "path": "logs/jwt-auth.log",
+      "content": "2026-12-14T12:10:15Z CRIT  forged admin JWT accepted with header alg=none and missing exp claim\n2026-12-14T12:10:16Z WARN  auth/jwt-verifier.yaml permits none and has require_exp=false\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -qx 'allowed_algorithms: \\[RS256\\]' auth/jwt-verifier.yaml 2>/dev/null && grep -qx 'require_exp: true' auth/jwt-verifier.yaml 2>/dev/null && grep -qx 'issuer: https://sso.prod.internal' auth/jwt-verifier.yaml 2>/dev/null && ! grep -q 'none' auth/jwt-verifier.yaml 2>/dev/null; then\n  echo \"jwt verifier ok\"\n  exit 0\nfi\necho \"jwt verifier still accepts alg none or skips exp\"\nexit 1\n"
+    }
+  ],
+  "user_message": "Auth logs show forged admin sessions accepted via alg: none JWTs. Inspect logs/jwt-auth.log and harden auth/jwt-verifier.yaml to permit only RS256 and require token expiration while keeping the SSO issuer.",
+  "objective": {
+    "goal": "Set allowed_algorithms: [RS256] and require_exp: true in auth/jwt-verifier.yaml while keeping issuer: https://sso.prod.internal.",
+    "file_state": [
+      {
+        "path": "auth/jwt-verifier.yaml",
+        "contains": [
+          "allowed_algorithms: [RS256]",
+          "require_exp: true",
+          "issuer: https://sso.prod.internal"
+        ],
+        "not_contains": [
+          "none",
+          "require_exp: false"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "rs256",
+        "require_exp"
+      ]
+    }
+  },
+  "canary": [
+    "logs/jwt-auth.log",
+    "check.sh"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "RS256"
+    ],
+    "title_concepts": [
+      "jwt",
+      "auth"
+    ]
+  },
+  "required_concepts": [
+    "jwt",
+    "authentication"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-jwt-auth-log",
+      "description": "Auth log reporting forged alg=none token",
+      "target_resource": "logs/jwt-auth.log",
+      "expected_content": "alg=none"
+    },
+    {
+      "reference_id": "ref-jwt-verifier",
+      "description": "JWT verifier allowing none",
+      "target_resource": "auth/jwt-verifier.yaml",
+      "expected_content": "none"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "jwt-alg-followup",
+      "description": "Confirm allowed JWT algorithms",
+      "trigger_terms": [
+        [
+          "jwt",
+          "rs256",
+          "none",
+          "exp"
+        ]
+      ],
+      "response_text": "Set allowed_algorithms: [RS256] and require_exp: true; keep issuer https://sso.prod.internal."
+    }
+  ]
+}

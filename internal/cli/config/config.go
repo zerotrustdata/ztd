@@ -82,10 +82,23 @@ type Config struct {
 	PKIDir      string
 	SecretsDir  string
 	Paths       *PathsConfig
-	// Keyring holds the master key that seals the client identity keys under
-	// the runtime tree. Nil selects the OS key store; tests inject an isolated
-	// in-memory keyring. There is no plaintext fallback.
+	// Keyring holds the runtime master key (injected in tests). Production
+	// leaves it nil so each store selects its platform key store.
 	Keyring keyring.Keyring
+	// IdentityKeyring holds the isolated client-identity sealing key (injected
+	// in tests). Production leaves it nil so app identity files and opted-in
+	// persistent headless CLI keys use the isolated identity keystore, never
+	// the Gateway/Operator runtime master key.
+	IdentityKeyring keyring.Keyring
+	// CLISeedKeyring holds a direct 32-byte CLI private key seed store
+	// (injected in tests so unit tests never touch host keyrings or spawn an
+	// in-memory session agent).
+	CLISeedKeyring keyring.Keyring
+	// PersistCLIKey opts into persistent sealed storage
+	// (.ztd/secrets/.cli_identity.sealed under the isolated identity keystore)
+	// on headless hosts without an OS keyring, instead of the default in-memory
+	// CLI identity session agent.
+	PersistCLIKey bool
 }
 
 // Load initializes CLI configuration from the current working directory.

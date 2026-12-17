@@ -117,7 +117,7 @@ Managed startup failures include the latest bounded child diagnostic from the cu
 | Gateway launch profile | `internal/cli/serve/launch_profile.go` | `.ztd/pids/operator-launch-profile.json` |
 | Vault key path | `internal/constants/paths.go` | `SecretsDirname`/`SecretsFileVaultKey` (`secrets/vault_key`) |
 | CA trust bundle | `internal/constants/paths.go` | `PkiDirname`/`PkiSubdirTrust`/`PkiFileGatewayBundle` (`pki/trust/ztdg-ca-bundle.pem`) |
-| CLI session credentials | `internal/cli/config/config.go`, `internal/constants/paths.go` | `CredentialsFilename`, `CliCertFilename`, `CliKeyFilename` (`.ztd/credentials`, `.ztd/cli.crt`, `.ztd/cli.key`) |
+| CLI session credentials | `internal/cli/config/config.go`, `internal/cli/auth/cli_key_store.go`, `internal/constants/paths.go` | `CredentialsFilename`, `CliCertFilename` (`.ztd/credentials`, `.ztd/cli.crt`) plus OS keyring / in-memory CLI session agent (or `.ztd/secrets/.cli_identity.sealed` with `--persist-cli-key`) |
 | Operator enrollment identity files | `internal/cli/identityreset/reset.go` | `ztd operator reset-identity --help` |
 
 ## Procedures
@@ -196,7 +196,7 @@ go tool trace .ztd/tmp/pprof/gw.trace
 ./ztd gw start
 ```
 
-When the original sealing key is missing, `gw start` and `gw restart` print its SHA-256 fingerprint, the matching local key path when found, and exact copy-and-paste commands. Copy those commands into the same terminal. They include `ssh-add -t 24h` for that specific key, `eval "$(ssh-agent -s)"` if a new agent is needed, and a retry command preserving explicit Gateway flags. In a terminal, a reachable current agent can be loaded after a default-no confirmation; OpenSSH asks for the SSH key's passphrase, then ztd verifies that the existing master key decrypts before continuing. `--quiet` still shows recovery instructions. A restart that cannot unlock leaves the running Gateway alone.
+When the original sealing key is missing, `gw start`, `gw restart`, `operator start`, and any other CLI command that hits a locked ssh-agent seal (`eval`, `login`, `vault`, `audit`, `public`, `mcp`, etc.) print its SHA-256 fingerprint, the matching local key path when found, and exact copy-and-paste commands. Copy those commands into the same terminal. They include `ssh-add -t 24h` for that specific key, `eval "$(ssh-agent -s)"` if a new agent is needed, and a retry command preserving the invoked subcommand, explicit flags, and positional arguments. In a terminal, a reachable current agent can be loaded after a default-no confirmation; OpenSSH asks for the SSH key's passphrase, then ztd verifies that the existing seal decrypts before continuing (or retrying the command once). `--quiet` still shows recovery instructions. A restart that cannot unlock leaves the running Gateway alone.
 
 If the key is not found under `~/.ssh`, compare public fingerprints:
 

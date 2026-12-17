@@ -85,6 +85,15 @@ func TestRunsAssignments_JSONStatesVerdictAndRateBesideCanonicalProtojson(t *tes
 	assert.Empty(t, queued.Result)
 	assert.Nil(t, queued.PassRate)
 	assert.Nil(t, queued.DurationMs)
+
+	var brief runAssignmentsJSON
+	require.NoError(t, env.runJSON(t, &brief, "runs", "assignments", "run-a-1", "--brief"))
+	require.Len(t, brief.Assignments, len(payload.Assignments))
+	for i, row := range brief.Assignments {
+		want := payload.Assignments[i]
+		want.Assignment, want.Result = nil, nil
+		assert.Equal(t, want, row, "--brief drops only the two canonical records")
+	}
 }
 
 func TestRunsAssignments_LabelsShellCommandFromFrozenCatalogInTableAndJSON(t *testing.T) {

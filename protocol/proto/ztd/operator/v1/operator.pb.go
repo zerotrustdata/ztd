@@ -15432,9 +15432,9 @@ const file_ztd_operator_v1_operator_proto_rawDesc = "" +
 	"\x04args\x18\x02 \x03(\tR\x04args\x12\x18\n" +
 	"\atimeout\x18\x03 \x01(\x05R\atimeout\x12\x1f\n" +
 	"\vworking_dir\x18\x04 \x01(\tR\n" +
-	"workingDir\"\xc7\x03\n" +
-	"\x10CommandRequested\x12T\n" +
-	"\acommand\x18\x01 \x01(\tB:\x8a\xb5\x186(^|[;&|(]\\s*)sudo(\\s|$),(^|[;&|(]\\s*)su(\\s|$),rm -rf /R\acommand\x12!\n" +
+	"workingDir\"\xd0\x03\n" +
+	"\x10CommandRequested\x12]\n" +
+	"\acommand\x18\x01 \x01(\tBC\x8a\xb5\x18?(^|[;&|(]\\s*)sudo(\\s|$),(^|[;&|(]\\s*)su(\\s|$),rm -rf /(\\*|\\s|$)R\acommand\x12!\n" +
 	"\fexecution_id\x18\x02 \x01(\tR\vexecutionId\x12$\n" +
 	"\rjustification\x18\x03 \x01(\tR\rjustification\x12'\n" +
 	"\x0ftimeout_seconds\x18\x05 \x01(\x05R\x0etimeoutSeconds\x12\x16\n" +

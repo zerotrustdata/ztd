@@ -309,6 +309,12 @@ type EnrollmentOptions struct {
 	// governed action needs a passkey approval. Mutually exclusive with
 	// Headless and SkipPasskey; PostureLoginOptions builds it.
 	PasskeyIfMissing bool
+
+	// PersistCLIKey opts into persistent sealed storage
+	// (.ztd/secrets/.cli_identity.sealed under the isolated identity keystore)
+	// on headless hosts without an OS keyring, instead of the default in-memory
+	// CLI identity session agent.
+	PersistCLIKey bool
 }
 
 // CLILoginOptions returns the options for a headless CLI session: no OS

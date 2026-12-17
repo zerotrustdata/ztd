@@ -9,14 +9,14 @@ package auth
 
 import (
 	"context"
-	"crypto/mldsa"
 	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"sync"
 	"time"
+
+	"crypto/mldsa"
 
 	"github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
@@ -82,7 +82,8 @@ type stagedIdentity struct {
 // The managed artifact set is:
 //   - credentials JSON (cfg.CredentialsFile)
 //   - CLI cert PEM (cfg.CLICertFile)
-//   - CLI key PEM, sealed under the keystore master key (cfg.CLIKeyFile)
+//   - CLI private key in the CLI key store (OS keyring, in-memory CLI session
+//     agent, or isolated identity keystore; never .ztd/cli.key)
 //   - runtime trust bundle (cfg.DefaultTrustBundleRelPath or custom)
 //
 // A complete identity requires all four to be present, parseable, and
@@ -240,19 +241,20 @@ func (s *CredentialStore) Commit(ctx context.Context, staged *stagedIdentity) er
 	if err != nil {
 		return fmt.Errorf("%w: %w", constants.ErrCertSaveFailed, err)
 	}
-	cliKeyRel, err := s.fileSvc.RelFromAbs(s.cfg.CLIKeyFile())
-	if err != nil {
-		return fmt.Errorf("%w: %w", constants.ErrCertSaveFailed, err)
-	}
 
-	// 1. CLI key (only for local CLI enrollment where we own the key).
+	// 1. CLI key (stored in OS keyring / in-memory session agent / isolated
+	// identity store — never written to .ztd/cli.key) and CLI certificate.
 	if a.CLIKey != nil {
+		leafCert, err := certutil.ParseCertFromPEM([]byte(a.CLICertPEM))
+		if err != nil {
+			return fmt.Errorf("%w: %w", constants.ErrCertSaveFailed, err)
+		}
 		certBytes, keyBytes, err := certutil.EncodeCertAndKey(a.CLICertPEM, a.CLICertChainPEM, a.CLIKey)
 		if err != nil {
 			return fmt.Errorf("%w: %w", constants.ErrCertSaveFailed, err)
 		}
-		defer vault.SecureZero(keyBytes)
-		if err := sealIdentityFile(ctx, s.fileSvc, s.cfg, filepath.ToSlash(cliKeyRel), keyBytes); err != nil {
+		vault.SecureZero(keyBytes)
+		if err := StoreCLIKey(ctx, s.fileSvc, s.cfg, a.CLIKey, leafCert.NotAfter); err != nil {
 			return fmt.Errorf("%w: %w", constants.ErrCertSaveFailed, err)
 		}
 		if err := s.fileSvc.WriteFile(ctx, cliCertRel, certBytes, constants.PermFilePrivate); err != nil {
@@ -333,12 +335,8 @@ func (s *CredentialStore) Clear(ctx context.Context) error {
 		return fmt.Errorf("%w: %w", constants.ErrFileRemoveFailed, err)
 	}
 
-	cliKeyRel, err := s.fileSvc.RelFromAbs(s.cfg.CLIKeyFile())
-	if err != nil {
-		return fmt.Errorf("%w: %w", constants.ErrFileRemoveFailed, err)
-	}
-	if err := s.fileSvc.Remove(ctx, cliKeyRel); err != nil && !isNotFound(err) {
-		return fmt.Errorf("%w: %w", constants.ErrFileRemoveFailed, err)
+	if err := DeleteCLIKey(ctx, s.fileSvc, s.cfg); err != nil {
+		return err
 	}
 
 	return nil
@@ -393,16 +391,16 @@ func (s *CredentialStore) loadCLICert(ctx context.Context) (cert *x509.Certifica
 	return c, true, false
 }
 
-// loadCLIKeyPub unseals the CLI key and returns its public key. Returns
-// (false, false, nil, nil) when absent and (true, true, nil, nil) when the file
-// is present but is plaintext, not a valid sealed value, or not an EC key. A
-// missing or locked master key is an error, not corruption: the sealed key is
-// intact and re-enrolling over it would destroy a recoverable identity.
+// loadCLIKeyPub inspects the CLI key store and returns the enrolled key's
+// public key. Returns (false, false, nil, nil) when absent and
+// (true, true, nil, nil) when present but corrupt/plaintext. A locked key store
+// or retired legacy .ztd/cli.key file is returned as an error (not corruption)
+// so enrollment fails closed instead of silently overwriting a recoverable state.
 func (s *CredentialStore) loadCLIKeyPub(ctx context.Context) (present, corrupt bool, pub *mldsa.PublicKey, err error) {
-	data, err := UnsealIdentityKey(ctx, s.fileSvc, s.cfg, s.cfg.CLIKeyFile())
+	signer, err := LoadCLISigner(ctx, s.fileSvc, s.cfg)
 	if err != nil {
 		switch {
-		case isNotFound(err):
+		case errors.Is(err, constants.ErrCLIKeyNotFound) || isNotFound(err):
 			return false, false, nil, nil
 		case errors.Is(err, constants.ErrIdentityFilePlaintext),
 			errors.Is(err, constants.ErrInvalidCiphertext),
@@ -414,12 +412,11 @@ func (s *CredentialStore) loadCLIKeyPub(ctx context.Context) (present, corrupt b
 			return true, false, nil, err
 		}
 	}
-	defer vault.SecureZero(data)
-	privKey, perr := pqcrypto.ParsePrivateKeyPEM(data)
-	if perr != nil {
+	mldsaPub, ok := pqcrypto.IsMLDSA65PublicKey(signer.Public())
+	if !ok {
 		return true, true, nil, nil
 	}
-	return true, false, privKey.PublicKey(), nil
+	return true, false, mldsaPub, nil
 }
 
 // pubKeysMatch reports whether the CLI cert's public key matches the

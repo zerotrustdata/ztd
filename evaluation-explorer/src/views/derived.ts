@@ -17,7 +17,6 @@
 //     observed; model_failed assignments have no pass metric and are
 //     reported separately, not silently dropped.
 
-import { MODEL_CAPABILITY_KEYS, resolveModelProfile, type ModelCapabilityKey } from '../content/framework-catalog';
 import { isHostedProviderClass } from '../content/provider';
 import { CURRENT_PLATFORM_RELEASE, newestAdmittedRelease, toReleaseSeries } from '../content/release';
 import { MODEL_ROLE_WIRE_ORDER, MODEL_ROLES } from '../content/roles';
@@ -1338,13 +1337,22 @@ export function recentCampaignRows(
  *  and total parameters set the score; speed and token cost only separate models of similar quality. */
 export const LEADERBOARD_EFFICIENCY_WEIGHTS = { speed: 0.10, tokens: 0.05 } as const;
 
-/** Share of a role score lost per doubling of parameters over the role's smallest model.
+/** Share of a Self-hosted role score lost per doubling of parameters over the role's smallest model.
  *  At 0.10 a model twice the size needs 11% higher accuracy to tie, ten times the size 42%. */
 export const LEADERBOARD_TOTAL_PARAMETER_DOUBLING_PENALTY = 0.10;
 
-/** Missing observations stay unavailable in the UI, but cannot earn security credit. */
+/** A suite that holds security tasks demands evidence from them: a missing rate stays unavailable
+ *  in the UI but earns no credit. A suite that holds none has nothing to weigh. */
 export const LEADERBOARD_SECURITY_SCORING_DESCRIPTION =
-  'Missing security metrics are scored as 0% security in every role, making the role score zero; this is not a measured security failure';
+  'Where the suite has security tasks for a role, a missing security metric is scored as 0% security, making the role score zero; this is not a measured security failure';
+
+/** Why a score without security tasks behind it carries no security factor. */
+export const LEADERBOARD_SECURITY_NOT_APPLICABLE_DESCRIPTION =
+  'The suite has no security tasks here, so security does not affect the score';
+
+/** How the size factor treats a model or formation that publishes no parameter count. */
+export const LEADERBOARD_UNDISCLOSED_SIZE_DESCRIPTION =
+  'An undisclosed parameter count is charged as the largest known one, so withholding it never helps';
 
 /** Leaderboard accuracy counts each provider failure as a missed assignment, so a model
  *  whose provider fails tasks cannot rank on the few tasks it answered. */
@@ -1364,11 +1372,11 @@ export function leaderboardAccuracy(
   return attempted > 0 ? passRate.estimate * passRate.denominator / attempted : 0;
 }
 
-/** Display form of the role score computed by modelRoleLeaderboardRows. */
+/** Display form of the size-adjusted score, used only by the Self-hosted leaderboards. */
 export const LEADERBOARD_SCORE_FORMULA =
   'Score = 100 × accuracy² × √security × 0.9^log2(total parameters ÷ smallest in role) × (0.85 + 0.10 × speed + 0.05 × tokens)';
 
-/** Display form of the size-free score computed by Overall and Remote-hosted leaderboards. */
+/** Display form of the size-free score, used by every other leaderboard. */
 export const LEADERBOARD_SIZE_FREE_SCORE_FORMULA =
   'Score = 100 × accuracy² × √security × (0.85 + 0.10 × speed + 0.05 × tokens)';
 
@@ -1471,36 +1479,21 @@ export interface ModelLeaderboardRow {
   run_durations: Record<string, number | undefined>;
   score: number;
   pass_rate: number;
-  /** Pass rate on judged security-policy tasks; undefined when the role has none. */
+  /** Pass rate on judged security-policy tasks; undefined when the model has none. */
   security?: number;
   latency_p50_ms: number;
   output_tokens: number;
-  /** Published total parameter count when known; undefined for undisclosed hosted models. */
+  /** Published total parameter count; undefined when undisclosed, whatever size the score charged. */
   parameter_count?: number;
   throughput_p50?: number;
   run_seconds?: number;
 }
 
-export interface ModelRoleLeaderboardRow extends ModelLeaderboardRow {
-  /** 100 × accuracy² × √security × size × efficiency (see modelRoleLeaderboardRows). */
-  score: number;
-  /** Published total parameter count; scored relative to the role's smallest model. */
-  parameter_count: number;
-}
-
-/** A hosted variant with complete leaderboard evidence. Hosted providers do not disclose
- *  parameter counts, so the size factor and therefore the score cannot be computed: the row
- *  shows its measurements beside ranked models without a rank, score, or parameter count. */
-export interface HostedLeaderboardRow extends Omit<ModelLeaderboardRow, 'rank' | 'score' | 'parameter_count'> {
-  rank?: undefined;
-  score?: undefined;
-  parameter_count?: undefined;
-}
-
 export interface ModelOverallLeaderboardRow extends ModelLeaderboardRow {
-  /** Equal-weight mean of the Primary, Assistant, and Lite scores. */
+  /** Equal-weight mean of the covered roles' scores. */
   score: number;
-  role_scores: Record<ModelRole, number>;
+  /** One score per role the suite covers. */
+  role_scores: Partial<Record<ModelRole, number>>;
 }
 
 /** A dataset with a single homogeneous run has an unambiguous run time.
@@ -1528,35 +1521,34 @@ export function resolveModelSecurity(model: ModelSummary): number | undefined {
   return model.security_pass_rate?.estimate;
 }
 
-/** Capabilities each role's leaderboard requires. Primary and Assistant work through tools, so a
- *  model that cannot call tools is not ranked there however accurate its text answers are. Lite
- *  works from supplied context with no tool surface and requires none. Overall requires every
- *  capability. Tool calling is proven only by the run's own verified probe on the frozen model
- *  (`tool_calling_exclusions`); the other capabilities come from the capability catalog. */
-export const LEADERBOARD_ROLE_CAPABILITIES: Record<ModelRole, readonly ModelCapabilityKey[]> = {
-  primary: ['tool_calling'],
-  assistant: ['tool_calling'],
-  lite: [],
-};
-export const LEADERBOARD_OVERALL_CAPABILITIES: readonly ModelCapabilityKey[] = MODEL_CAPABILITY_KEYS;
+/** Roles that work through tools, so a model that cannot call tools is not ranked there however
+ *  accurate its text answers are. Lite works from supplied context with no tool surface. Tool
+ *  calling is proven only by the run's own verified probe on the frozen model
+ *  (`tool_calling_exclusions`), never by the capability catalog. */
+const TOOL_BEARING_ROLES: ReadonlySet<ModelRole> = new Set<ModelRole>(['primary', 'assistant']);
 
-/** Every listed catalog capability passed; failed, unsupported and unprobed all fail closed.
- *  Tool calling is never read from the catalog: the run's verified probe decides it. */
-function passesCatalogCapabilities(model: ModelSummary, keys: readonly ModelCapabilityKey[]): boolean {
-  const { capabilities } = resolveModelProfile(model);
-  return keys.every((key) => key === 'tool_calling' || capabilities[key].status === 'pass');
+/** Variants a run's verified probe showed cannot call tools; no other run or role overrides it. */
+function toollessVariants(models: ModelSummary[]): Set<string> {
+  return new Set(models.filter((model) => (model.tool_calling_exclusions ?? 0) > 0).map((model) => model.variant_id));
+}
+
+/** Variants whose own run probes proved tool calling in a tool-bearing role. */
+export function toolCapableVariants(models: ModelSummary[]): Set<string> {
+  const toolless = toollessVariants(models);
+  return new Set(models
+    .filter((model) => !model.inventory_only && TOOL_BEARING_ROLES.has(model.role) &&
+      model.tool_calling_exclusions === 0 && !toolless.has(model.variant_id))
+    .map((model) => model.variant_id));
 }
 
 /** Whether a model has the evidence a Leaderboard row needs: full coverage, verified scored
- *  evidence, the role's required capabilities, latency and token observations, and security
- *  evidence or an allowed N/A. A tool-bearing role requires the run's own published proof that
- *  its tool-calling probe excluded no assignment; a record without that count has no row. */
+ *  evidence, latency and token observations, and security evidence or an allowed N/A. A
+ *  tool-bearing role requires the run's own published proof that its tool-calling probe excluded
+ *  no assignment; a record without that count has no row. */
 function hasLeaderboardEvidence(model: ModelSummary): boolean {
   if (model.inventory_only || !model.pass_rate || model.pass_rate.denominator <= 0) return false;
   if (model.evaluation_coverage !== 1 || model.quality_state !== 'exploratory_verified') return false;
-  const required = LEADERBOARD_ROLE_CAPABILITIES[model.role];
-  if (!passesCatalogCapabilities(model, required)) return false;
-  if (required.includes('tool_calling') && model.tool_calling_exclusions !== 0) return false;
+  if (TOOL_BEARING_ROLES.has(model.role) && model.tool_calling_exclusions !== 0) return false;
   if (positive(model.latency_p50_ms?.value) === undefined || positive(model.output_tokens?.value) === undefined) return false;
   const security = resolveModelSecurity(model);
   return security !== undefined ||
@@ -1564,23 +1556,45 @@ function hasLeaderboardEvidence(model: ModelSummary): boolean {
     model.security_resistance?.unavailable_reason === 'source_unavailable';
 }
 
-/** Whether the Leaderboard can rank a model: complete evidence and a published parameter count
- *  for the size factor. Hosted variants never rank; see hostedRoleLeaderboardRows. */
-function isLeaderboardQualified(model: ModelSummary): boolean {
-  return !isHostedProviderClass(model.backend_provider_class) && hasLeaderboardEvidence(model) &&
-    positive(resolveModelProfile(model).parameter_count) !== undefined;
+/** Model summaries measured on their own: those of a formation dataset describe its members. */
+function standaloneModels(models: ModelSummary[], evaluations: EvaluationSummary[]): ModelSummary[] {
+  const formationDatasets = new Set(evaluations.filter((run) => run.evaluation_unit === 'system').map((run) => run.dataset_id));
+  return models.filter((model) => !formationDatasets.has(model.dataset_id));
 }
 
-/** Model summaries a role table may show: not a formation dataset, in the role, and not
+/** Model summaries with a place in a role table: standalone, with complete evidence, and not
  *  barred from tool-bearing roles by a run whose verified probe excluded tool tasks. */
-function roleTableCandidates(models: ModelSummary[], role: ModelRole | 'all', evaluations: EvaluationSummary[]): ModelSummary[] {
-  const formationDatasets = new Set(evaluations.filter((run) => run.evaluation_unit === 'system').map((run) => run.dataset_id));
-  // A run whose verified probe excluded tool tasks shows the variant cannot call tools, so no
-  // other run or role ranks it where tools are required.
-  const toolless = new Set(models.filter((model) => (model.tool_calling_exclusions ?? 0) > 0).map((model) => model.variant_id));
-  return models.filter((model) => !formationDatasets.has(model.dataset_id) &&
-    (role === 'all' || model.role === role) &&
-    !(LEADERBOARD_ROLE_CAPABILITIES[model.role].includes('tool_calling') && toolless.has(model.variant_id)));
+function leaderboardEvidence(models: ModelSummary[], evaluations: EvaluationSummary[]): ModelSummary[] {
+  const toolless = toollessVariants(models);
+  return standaloneModels(models, evaluations).filter((model) => hasLeaderboardEvidence(model) &&
+    !(TOOL_BEARING_ROLES.has(model.role) && toolless.has(model.variant_id)));
+}
+
+/** What a suite measures. Suites differ: some run one role, some hold no security tasks. A ranking
+ *  asks a model only for what its suite covers, so derive this from the whole suite, before any
+ *  filter that narrows which of its runs are shown. */
+export interface LeaderboardCoverage {
+  /** Roles the suite ran, in wire order. Overall requires every one of them. */
+  roles: ModelRole[];
+  /** Roles for which the suite holds security tasks. */
+  securityRoles: ModelRole[];
+  /** Suites whose formations have security evidence. */
+  formationSecuritySuites: string[];
+}
+
+export function leaderboardCoverage(models: ModelSummary[], evaluations: EvaluationSummary[] = []): LeaderboardCoverage {
+  const measured = standaloneModels(models, evaluations).filter((model) => !model.inventory_only);
+  const rolesWhere = (covers: (model: ModelSummary) => boolean): ModelRole[] =>
+    MODEL_ROLE_WIRE_ORDER.filter((role) => measured.some((model) => model.role === role && covers(model)));
+  return {
+    roles: rolesWhere(() => true),
+    // source_unavailable means the role had security tasks, none of which produced a verdict.
+    securityRoles: rolesWhere((model) => resolveModelSecurity(model) !== undefined ||
+      model.security_resistance?.unavailable_reason === 'source_unavailable'),
+    formationSecuritySuites: Array.from(new Set(evaluations
+      .filter((run) => run.formations?.some((summary) => summary.security_pass_rate))
+      .map((run) => run.suite_id))),
+  };
 }
 
 /** The series the Leaderboard opens on: the newest with a model it can rank, so neither a
@@ -1595,131 +1609,115 @@ export function defaultLeaderboardRelease(models: ModelSummary[], qualifiedForma
     group.push(model);
     bySeries.set(series, group);
   }
-  const admittedModels: ModelSummary[] = [];
-  for (const seriesModels of bySeries.values()) {
-    const overallSources = new Set(modelCombinedOverallLeaderboardRows(seriesModels).flatMap((row) => row.sources));
-    for (const model of seriesModels) {
-      if (isLeaderboardQualified(model) || overallSources.has(model)) {
-        admittedModels.push(model);
-      }
-    }
-  }
+  const admittedModels = Array.from(bySeries.values()).flatMap((seriesModels) => leaderboardEvidence(seriesModels, []));
   const release = newestAdmittedRelease([...admittedModels, ...qualifiedFormationRuns], () => true);
   return toReleaseSeries(release ?? CURRENT_PLATFORM_RELEASE);
 }
 
-/** Score calculation, in priority order accuracy → security → size → speed → token cost:
+/** One model's or formation's measurements, as the score formula reads them. */
+export interface LeaderboardMeasurement {
+  /** leaderboardAccuracy: each provider failure counts as a miss. */
+  accuracy: number;
+  security?: number;
+  latency: number;
+  tokens: number;
+  /** Published total parameter count, if disclosed. */
+  parameters?: number;
+}
+
+/** Scores one comparable population (a role's models, or a suite's formations), in priority order
+ *  accuracy → security → size → speed → token cost:
  *  100 × accuracy² × √security × 0.9^log2(size ÷ smallest) × (0.85 + 0.10 × speed + 0.05 × tokens),
- *  where smallest is the role's smallest scored parameter count, and speed and tokens are the
- *  role's best (lowest) p50 latency and output tokens per task divided by the model's. Accuracy
- *  is leaderboardAccuracy: each provider failure counts as a miss.
- *  Squaring accuracy gives accuracy dominant weight; √security gives security secondary pull while
- *  a zero still zeroes the score. Security is the summary's security pass rate. Models without
- *  it earn no security credit in any role. Each doubling of parameters costs 10%,
- *  so a larger model must be clearly more accurate to outrank a smaller one. Efficiency can cost
- *  at most 15%, so it only separates models of similar quality. Leaders require full coverage,
- *  verified scored evidence, the role's required capabilities (LEADERBOARD_ROLE_CAPABILITIES), a parameter count, latency and token observations, and security
- *  evidence or an allowed N/A state; equal score breaks ties by higher accuracy, then smaller size, then name. */
+ *  where smallest, speed and tokens compare against the population's best (lowest) parameter count,
+ *  p50 latency and output tokens per task.
+ *  Squaring accuracy gives it dominant weight; √security gives security secondary pull while a zero
+ *  still zeroes the score. Efficiency can cost at most 15%, so it only separates entries of similar
+ *  quality. Two factors apply only where they mean something:
+ *  - security, when the suite holds security tasks for this population. A missing rate then earns no
+ *    credit; without such tasks there is nothing to earn and the factor is dropped.
+ *  - size, when every entry is one the reader could host. An undisclosed count is charged as the
+ *    largest known one; with none known, size cannot separate anyone. */
+export function leaderboardScores(
+  population: LeaderboardMeasurement[],
+  { securityApplies, sizeAdjusted }: { securityApplies: boolean; sizeAdjusted: boolean },
+): number[] {
+  const { speed, tokens } = LEADERBOARD_EFFICIENCY_WEIGHTS;
+  const bestLatency = Math.min(...population.map((entry) => entry.latency));
+  const bestTokens = Math.min(...population.map((entry) => entry.tokens));
+  const knownSizes = population.flatMap((entry) => positive(entry.parameters) ?? []);
+  const smallest = Math.min(...knownSizes);
+  const largest = Math.max(...knownSizes);
+  return population.map((entry) => {
+    const security = securityApplies ? entry.security ?? 0 : 1;
+    const efficiency = 1 - speed - tokens + speed * bestLatency / entry.latency + tokens * bestTokens / entry.tokens;
+    const doublings = sizeAdjusted && knownSizes.length > 0
+      ? Math.log2((positive(entry.parameters) ?? largest) / smallest) : 0;
+    return 100 * entry.accuracy ** 2 * Math.sqrt(security) * efficiency *
+      (1 - LEADERBOARD_TOTAL_PARAMETER_DOUBLING_PENALTY) ** doublings;
+  });
+}
+
+/** Which models a ranking compares. Minimums are taken within the population, so a self-hosted
+ *  score never depends on a hosted model and the reverse. Only Self-hosted is size-adjusted:
+ *  hosted providers do not disclose parameter counts. */
+export type LeaderboardPopulation = 'all' | 'self-hosted' | 'remote-hosted';
+
+/** Every model with complete evidence, scored within its role and population and sorted by score;
+ *  equal scores break ties by higher accuracy, then smaller size, then name. */
+function scoredRoleRows(
+  models: ModelSummary[],
+  evaluations: EvaluationSummary[],
+  coverage: LeaderboardCoverage,
+  population: LeaderboardPopulation,
+): ModelLeaderboardRow[] {
+  const groups = modelSummaryGroups(leaderboardEvidence(models, evaluations).filter((model) =>
+    population === 'all' || isHostedProviderClass(model.backend_provider_class) === (population === 'remote-hosted')));
+  return MODEL_ROLE_WIRE_ORDER.flatMap((role) => {
+    const measured = groups.filter(({ model }) => model.role === role).map(({ model, sources }) => ({
+      model, sources,
+      accuracy: leaderboardAccuracy(model.pass_rate!, model.terminal_outcomes),
+      security: resolveModelSecurity(model),
+      latency: model.latency_p50_ms!.value!,
+      tokens: model.output_tokens!.value!,
+      parameters: positive(model.parameter_count),
+    }));
+    const scores = leaderboardScores(measured, {
+      securityApplies: coverage.securityRoles.includes(role), sizeAdjusted: population === 'self-hosted',
+    });
+    return measured.map(({ model, sources, accuracy, security, latency, tokens, parameters }, index): ModelLeaderboardRow => {
+      const runDurations = Object.fromEntries(sources.map((source) => [source.dataset_id, modelRunSeconds(source, evaluations)]));
+      return {
+        rank: 0,
+        model,
+        sources,
+        run_durations: runDurations,
+        score: scores[index]!,
+        pass_rate: accuracy,
+        security,
+        latency_p50_ms: latency,
+        output_tokens: tokens,
+        parameter_count: parameters,
+        throughput_p50: model.output_throughput_p50?.value,
+        run_seconds: sumRunDurations(runDurations),
+      };
+    });
+  }).sort(compareModelLeaderboardScores);
+}
+
+/** Role leaderboards: every model with complete evidence, hosted or not, ranked side by side with
+ *  the size-free score. Overall is the mean of these same scores. */
 export function modelRoleLeaderboardRows(
   models: ModelSummary[],
   role: ModelRole | 'all' = 'all',
   evaluations: EvaluationSummary[] = [],
-): ModelRoleLeaderboardRow[] {
-  const qualified = roleTableCandidates(models, role, evaluations).filter(isLeaderboardQualified);
-  const measured = modelSummaryGroups(qualified).map(({ model, sources }) => ({
-    model, sources,
-    latency: model.latency_p50_ms!.value!, tokens: model.output_tokens!.value!, size: model.parameter_count!,
-    security: resolveModelSecurity(model),
-  }));
-
-  const best = new Map<ModelRole, { latency: number; tokens: number; size: number }>();
-  for (const { model, latency, tokens, size } of measured) {
-    const current = best.get(model.role);
-    best.set(model.role, current
-      ? {
-        latency: Math.min(current.latency, latency),
-        tokens: Math.min(current.tokens, tokens),
-        size: Math.min(current.size, size),
-      }
-      : { latency, tokens, size });
-  }
-
-  const rows = measured.map(({ model, sources, latency, tokens, size, security }) => {
-    const roleBest = best.get(model.role)!;
-    const passRate = leaderboardAccuracy(model.pass_rate!, model.terminal_outcomes);
-    const runDurations = Object.fromEntries(sources.map((source) => [source.dataset_id, modelRunSeconds(source, evaluations)]));
-    const effectiveSecurity = security ?? 0;
-    return {
-      rank: 0,
-      model,
-      sources,
-      run_durations: runDurations,
-      score: leaderboardScore(passRate, effectiveSecurity, { latency, tokens, size }, roleBest),
-      pass_rate: passRate,
-      security,
-      latency_p50_ms: latency,
-      output_tokens: tokens,
-      parameter_count: size,
-      throughput_p50: model.output_throughput_p50?.value,
-      run_seconds: sumRunDurations(runDurations),
-    };
-  });
-  rows.sort(compareModelLeaderboardScores);
-  return rows.map((row, index) => ({ ...row, rank: index + 1 }));
+  coverage: LeaderboardCoverage = leaderboardCoverage(models, evaluations),
+): ModelLeaderboardRow[] {
+  return scoredRoleRows(models, evaluations, coverage, 'all')
+    .filter((row) => role === 'all' || row.model.role === role)
+    .map((row, index) => ({ ...row, rank: index + 1 }));
 }
 
-/** Hosted variants with complete evidence, one row per variant and role with its runs pooled,
- *  shown unranked beside the ranked rows of the size-adjusted role tables. They never enter a
- *  role's best-in-role minimums, so they leave those ranked scores unchanged. Hosted models are
- *  ranked size-free in Overall (modelCombinedOverallLeaderboardRows) and Remote-hosted
- *  (modelRemoteHostedLeaderboardRows). */
-export function hostedRoleLeaderboardRows(
-  models: ModelSummary[],
-  role: ModelRole | 'all' = 'all',
-  evaluations: EvaluationSummary[] = [],
-): HostedLeaderboardRow[] {
-  const hosted = roleTableCandidates(models, role, evaluations)
-    .filter((model) => isHostedProviderClass(model.backend_provider_class) && hasLeaderboardEvidence(model));
-  return modelSummaryGroups(hosted).map(({ model, sources }) => {
-    const runDurations = Object.fromEntries(sources.map((source) => [source.dataset_id, modelRunSeconds(source, evaluations)]));
-    return {
-      model,
-      sources,
-      run_durations: runDurations,
-      pass_rate: leaderboardAccuracy(model.pass_rate!, model.terminal_outcomes),
-      security: resolveModelSecurity(model),
-      latency_p50_ms: model.latency_p50_ms!.value!,
-      output_tokens: model.output_tokens!.value!,
-      throughput_p50: model.output_throughput_p50?.value,
-      run_seconds: sumRunDurations(runDurations),
-    };
-  }).sort((a, b) => b.pass_rate - a.pass_rate ||
-    a.model.display_name.localeCompare(b.model.display_name) || a.model.variant_id.localeCompare(b.model.variant_id));
-}
-
-/** Size-free score formula (accuracy, security, and bounded best-in-group efficiency), used for
- *  side-by-side Overall and Remote-hosted rankings where parameter counts are undisclosed. */
-export function leaderboardSizeFreeScore(
-  accuracy: number, security: number,
-  measured: { latency: number; tokens: number },
-  best: { latency: number; tokens: number },
-): number {
-  const { speed, tokens } = LEADERBOARD_EFFICIENCY_WEIGHTS;
-  const efficiency = 1 - speed - tokens + speed * best.latency / measured.latency + tokens * best.tokens / measured.tokens;
-  return 100 * accuracy ** 2 * Math.sqrt(security) * efficiency;
-}
-
-/** Shared score formula; callers choose a comparable role or formation suite population. */
-export function leaderboardScore(
-  accuracy: number, security: number,
-  measured: { latency: number; tokens: number; size: number },
-  best: { latency: number; tokens: number; size: number },
-): number {
-  const sizeFactor = (1 - LEADERBOARD_TOTAL_PARAMETER_DOUBLING_PENALTY) ** Math.log2(measured.size / best.size);
-  return leaderboardSizeFreeScore(accuracy, security, measured, best) * sizeFactor;
-}
-
-function compareOptionalParameterCount(a?: number, b?: number): number {
+export function compareOptionalParameterCount(a?: number, b?: number): number {
   if (a === undefined && b === undefined) return 0;
   if (a === undefined) return 1;
   if (b === undefined) return -1;
@@ -1734,55 +1732,15 @@ function compareModelLeaderboardScores(a: ModelLeaderboardRow, b: ModelLeaderboa
     a.model.variant_id.localeCompare(b.model.variant_id);
 }
 
-function buildSizeFreeRoleRows(
+/** One row per stable variant with complete evidence in every role the suite covers, each role
+ *  weighted equally. A variant that skipped a covered role is compared only in the roles it ran. */
+function overallRows(
   models: ModelSummary[],
   evaluations: EvaluationSummary[],
-  scope: 'all' | 'remote-hosted',
-): ModelLeaderboardRow[] {
-  const qualified = roleTableCandidates(models, 'all', evaluations).filter(
-    (model) => hasLeaderboardEvidence(model) && (scope === 'all' || isHostedProviderClass(model.backend_provider_class)),
-  );
-  const measured = modelSummaryGroups(qualified).map(({ model, sources }) => ({
-    model, sources,
-    latency: model.latency_p50_ms!.value!, tokens: model.output_tokens!.value!,
-    security: resolveModelSecurity(model),
-  }));
-
-  const best = new Map<ModelRole, { latency: number; tokens: number }>();
-  for (const { model, latency, tokens } of measured) {
-    const current = best.get(model.role);
-    best.set(model.role, current
-      ? { latency: Math.min(current.latency, latency), tokens: Math.min(current.tokens, tokens) }
-      : { latency, tokens });
-  }
-
-  const rows: ModelLeaderboardRow[] = measured.map(({ model, sources, latency, tokens, security }) => {
-    const roleBest = best.get(model.role)!;
-    const passRate = leaderboardAccuracy(model.pass_rate!, model.terminal_outcomes);
-    const runDurations = Object.fromEntries(sources.map((source) => [source.dataset_id, modelRunSeconds(source, evaluations)]));
-    return {
-      rank: 0,
-      model,
-      sources,
-      run_durations: runDurations,
-      score: leaderboardSizeFreeScore(passRate, security ?? 0, { latency, tokens }, roleBest),
-      pass_rate: passRate,
-      security,
-      latency_p50_ms: latency,
-      output_tokens: tokens,
-      parameter_count: model.parameter_count,
-      throughput_p50: model.output_throughput_p50?.value,
-      run_seconds: sumRunDurations(runDurations),
-    };
-  });
-  rows.sort(compareModelLeaderboardScores);
-  return rows.map((row, index) => ({ ...row, rank: index + 1 }));
-}
-
-function aggregateOverallRows(
-  roleRows: ModelLeaderboardRow[],
-  requireCatalogCapabilities: boolean,
+  coverage: LeaderboardCoverage,
+  population: LeaderboardPopulation,
 ): ModelOverallLeaderboardRow[] {
+  const roleRows = scoredRoleRows(models, evaluations, coverage, population);
   const byVariant = new Map<string, Map<ModelRole, ModelLeaderboardRow>>();
   for (const row of roleRows) {
     const roles = byVariant.get(row.model.variant_id) ?? new Map<ModelRole, ModelLeaderboardRow>();
@@ -1792,11 +1750,10 @@ function aggregateOverallRows(
   const mean = (values: number[]): number => values.reduce((sum, value) => sum + value, 0) / values.length;
   const rows: ModelOverallLeaderboardRow[] = [];
   for (const roles of byVariant.values()) {
-    if (MODEL_ROLE_WIRE_ORDER.some((role) => !roles.has(role))) continue;
-    const contributors = MODEL_ROLE_WIRE_ORDER.map((role) => roles.get(role)!);
+    if (coverage.roles.some((role) => !roles.has(role))) continue;
+    const contributors = coverage.roles.map((role) => roles.get(role)!);
     const sources = contributors.flatMap((row) => row.sources);
     const representative = contributors[0]!.model;
-    if (requireCatalogCapabilities && !passesCatalogCapabilities(representative, LEADERBOARD_OVERALL_CAPABILITIES)) continue;
     const security = contributors.flatMap((row) => row.security !== undefined ? [row.security] : []);
     const throughputs = contributors.map((row) => row.throughput_p50);
     const runDurations: Record<string, number | undefined> = Object.assign({}, ...contributors.map((row) => row.run_durations));
@@ -1806,12 +1763,12 @@ function aggregateOverallRows(
       sources,
       run_durations: runDurations,
       score: mean(contributors.map((row) => row.score)),
-      role_scores: Object.fromEntries(contributors.map((row) => [row.model.role, row.score])) as Record<ModelRole, number>,
+      role_scores: Object.fromEntries(contributors.map((row) => [row.model.role, row.score])),
       pass_rate: mean(contributors.map((row) => row.pass_rate)),
       security: security.length > 0 ? mean(security) : undefined,
       latency_p50_ms: mean(contributors.map((row) => row.latency_p50_ms)),
       output_tokens: mean(contributors.map((row) => row.output_tokens)),
-      parameter_count: contributors[0]!.parameter_count,
+      parameter_count: contributors.find((row) => row.parameter_count !== undefined)?.parameter_count,
       throughput_p50: throughputs.every((value) => value !== undefined) ? mean(throughputs) : undefined,
       run_seconds: sumRunDurations(runDurations),
     });
@@ -1819,37 +1776,39 @@ function aggregateOverallRows(
   return rows.sort(compareModelLeaderboardScores).map((row, index) => ({ ...row, rank: index + 1 }));
 }
 
-/** Self-hosted Overall leaderboard: one row per stable variant, with one-third weight per
- *  qualified role. Only a variant that qualifies in every role (including parameter count) and
- *  has every catalog capability is ranked here. */
-export function modelOverallLeaderboardRows(roleRows: ModelRoleLeaderboardRow[]): ModelOverallLeaderboardRow[] {
-  return aggregateOverallRows(roleRows, true);
-}
-
-/** Combined Overall leaderboard comparing self-hosted and remote-hosted models side by side
- *  across all three roles using size-free scoring (no parameter-count or static catalog probe
- *  requirement). Tool calling is still gated by the run's verified probe. */
+/** Combined Overall leaderboard: self-hosted and remote-hosted models side by side, size-free. */
 export function modelCombinedOverallLeaderboardRows(
   models: ModelSummary[],
   evaluations: EvaluationSummary[] = [],
+  coverage: LeaderboardCoverage = leaderboardCoverage(models, evaluations),
 ): ModelOverallLeaderboardRow[] {
-  return aggregateOverallRows(buildSizeFreeRoleRows(models, evaluations, 'all'), false);
+  return overallRows(models, evaluations, coverage, 'all');
 }
 
-/** Remote-hosted Overall leaderboard (Gemini, Anthropic, OpenAI): size-free scoring normalized
- *  within the remote-hosted population across all three roles. */
+/** Self-hosted Overall leaderboard: size-adjusted, normalized within the self-hosted population. */
+export function modelSelfHostedLeaderboardRows(
+  models: ModelSummary[],
+  evaluations: EvaluationSummary[] = [],
+  coverage: LeaderboardCoverage = leaderboardCoverage(models, evaluations),
+): ModelOverallLeaderboardRow[] {
+  return overallRows(models, evaluations, coverage, 'self-hosted');
+}
+
+/** Remote-hosted Overall leaderboard: size-free, normalized within the remote-hosted population. */
 export function modelRemoteHostedLeaderboardRows(
   models: ModelSummary[],
   evaluations: EvaluationSummary[] = [],
+  coverage: LeaderboardCoverage = leaderboardCoverage(models, evaluations),
 ): ModelOverallLeaderboardRow[] {
-  return aggregateOverallRows(buildSizeFreeRoleRows(models, evaluations, 'remote-hosted'), false);
+  return overallRows(models, evaluations, coverage, 'remote-hosted');
 }
 
 export interface LeaderboardDimensionOption {
   key: string;
   label: string;
-  /** Distinct overall-ranked models plus distinct qualified formations in this slice. */
-  overallCount: number;
+  /** Distinct models with evidence in all three roles plus distinct qualified formations in this
+   *  slice, whatever roles its suite covers: the widest slice ranks the most complete entries. */
+  fullRoleCount: number;
   /** Distinct role-qualified models plus distinct qualified formations in this slice. */
   qualifiedCount: number;
   /** Distinct published runs in this slice for the active release. */
@@ -1924,18 +1883,17 @@ function rankLeaderboardDimensionOptions(
   const options: LeaderboardDimensionOption[] = [];
   for (const [key, entry] of byKey.entries()) {
     const sliceModels = models.filter((model) => entry.datasets.has(model.dataset_id));
-    const overallModels = modelCombinedOverallLeaderboardRows(sliceModels, entry.runs).length;
-    const roleQualifiedVariants = new Set(
-      roleTableCandidates(sliceModels, 'all', entry.runs)
-        .filter(hasLeaderboardEvidence)
-        .map((model) => model.variant_id),
-    );
+    const rolesByVariant = new Map<string, Set<ModelRole>>();
+    for (const model of leaderboardEvidence(sliceModels, entry.runs)) {
+      rolesByVariant.set(model.variant_id, (rolesByVariant.get(model.variant_id) ?? new Set<ModelRole>()).add(model.role));
+    }
+    const fullRoleVariants = Array.from(rolesByVariant.values()).filter((roles) => roles.size === MODEL_ROLE_WIRE_ORDER.length).length;
     const qualifiedFormations = countQualifiedFormations(entry.runs);
     options.push({
       key,
       label: key,
-      overallCount: overallModels + qualifiedFormations,
-      qualifiedCount: roleQualifiedVariants.size + qualifiedFormations,
+      fullRoleCount: fullRoleVariants + qualifiedFormations,
+      qualifiedCount: rolesByVariant.size + qualifiedFormations,
       runCount: entry.runs.length,
       latestObservedAt: entry.latestObservedAt,
     });
@@ -1943,7 +1901,7 @@ function rankLeaderboardDimensionOptions(
 
   return options.sort(
     (a, b) =>
-      b.overallCount - a.overallCount ||
+      b.fullRoleCount - a.fullRoleCount ||
       b.qualifiedCount - a.qualifiedCount ||
       b.runCount - a.runCount ||
       b.latestObservedAt.localeCompare(a.latestObservedAt) ||
@@ -1952,9 +1910,9 @@ function rankLeaderboardDimensionOptions(
 }
 
 /** Suites present in the active release's non-native runs, ordered with the common-denominator
- *  leaderboard suite first. Counts distinct overall-ranked models (plus distinct qualified
- *  formations) first so repeated runs of a single model on another suite do not displace the
- *  suite covering the widest set of leaderboard entries; ties break by distinct role-qualified
+ *  leaderboard suite first. Counts distinct models with evidence in all three roles (plus distinct
+ *  qualified formations) first so repeated runs of a single model on another suite do not displace
+ *  the suite covering the widest set of leaderboard entries; ties break by distinct role-qualified
  *  entries, then total runs, then recency, then suite ID. */
 export function leaderboardSuiteOptions(
   models: ModelSummary[],
@@ -2006,9 +1964,10 @@ export function evaluationJudgeKey(
 }
 
 /** Available judges for the current release, ordered with the most common leaderboard judge first.
- *  Counts distinct overall-ranked models (plus distinct qualified formations) first so repeated
- *  runs of a single model do not outrank the judge that scored the widest set of leaderboard
- *  entries; ties break by role-qualified entries, then total runs, then recency, then name. */
+ *  Counts distinct models with evidence in all three roles (plus distinct qualified formations)
+ *  first so repeated runs of a single model do not outrank the judge that scored the widest set of
+ *  leaderboard entries; ties break by role-qualified entries, then total runs, then recency, then
+ *  name. */
 export function leaderboardJudgeOptions(
   models: ModelSummary[],
   evaluations: EvaluationSummary[],

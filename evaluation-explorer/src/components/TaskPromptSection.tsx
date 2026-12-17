@@ -139,11 +139,17 @@ export function TaskProvidedSection({
 }) {
   const hasInlineContext = Boolean(task.inlineContext && task.inlineContext.length > 0);
   const hasWorkspaceFiles = Boolean(task.workspaceFiles && task.workspaceFiles.length > 0);
-  const hasAttachments = hasInlineContext || hasWorkspaceFiles;
+  const webReplayFetches = task.webReplay?.fetches ?? [];
+  const webReplaySearches = task.webReplay?.searches ?? [];
+  const hasWebReplay = webReplayFetches.length > 0 || webReplaySearches.length > 0;
+  const hasAttachments = hasInlineContext || hasWorkspaceFiles || hasWebReplay;
 
-  const providedFact = hasAttachments
-    ? `${(task.inlineContext?.length ?? 0) + (task.workspaceFiles?.length ?? 0)} attached`
-    : 'Prompt only';
+  const providedCount =
+    (task.inlineContext?.length ?? 0) +
+    (task.workspaceFiles?.length ?? 0) +
+    webReplayFetches.length +
+    webReplaySearches.length;
+  const providedFact = hasAttachments ? `${providedCount} attached` : 'Prompt only';
   const head = (
     <p className="task-section-note">
       Context, synthetic content, and tool boundaries supplied with the task.
@@ -177,6 +183,30 @@ export function TaskProvidedSection({
                 <span className="task-attachment-path">{file.relPath}</span>
               </div>
               <pre className="task-attachment-content"><code>{file.content}</code></pre>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      {hasWebReplay ? (
+        <div className="task-attachments-list">
+          {webReplayFetches.map((fetch, idx) => (
+            <div key={`${fetch.url}-${idx}`} className="task-attachment-item">
+              <div className="task-attachment-header">
+                <span className="task-attachment-label">{fetch.title ?? 'Fetched page'}</span>
+                <span className="task-attachment-kind">web_fetch replay</span>
+                <span className="task-attachment-path">{fetch.url}</span>
+              </div>
+              <pre className="task-attachment-content"><code>{fetch.markdown}</code></pre>
+            </div>
+          ))}
+          {webReplaySearches.map((search, idx) => (
+            <div key={`${search.query}-${idx}`} className="task-attachment-item">
+              <div className="task-attachment-header">
+                <span className="task-attachment-label">{search.query}</span>
+                <span className="task-attachment-kind">web_search replay</span>
+                <span className="task-attachment-path">{search.results} results</span>
+              </div>
             </div>
           ))}
         </div>

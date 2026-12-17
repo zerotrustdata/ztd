@@ -48,6 +48,7 @@ func TestPlatformEnrollmentPublicError_SendsOnlyTheSentinel(t *testing.T) {
 		{"implicit multi-member quorum", fmt.Errorf("platform enrollment: consensus quorum must be explicit for 3 members: %w", constants.ErrConsensusQuorumInvalid), http.StatusBadRequest, constants.ErrConsensusQuorumInvalid},
 		{"duplicate consensus member", fmt.Errorf("platform enrollment: %w", constants.ErrConsensusMemberDuplicate), http.StatusBadRequest, constants.ErrConsensusMemberDuplicate},
 		{"consensus primary not a member", fmt.Errorf("platform enrollment: %w", constants.ErrConsensusAppNotEnrolled), http.StatusBadRequest, constants.ErrConsensusAppNotEnrolled},
+		{"signing key conflict wrapped in governance rejection", fmt.Errorf("%w: %w: %w", constants.ErrPlatformEnrollmentGovernanceRejected, constants.ErrPlatformEnrollmentIssuanceMismatch, constants.ErrPlatformEnrollmentSigningKeyConflict), http.StatusConflict, constants.ErrPlatformEnrollmentSigningKeyConflict},
 		{"unmatched failure", errors.New("open /var/lib/ztd/gateway.db: permission denied"), http.StatusInternalServerError, constants.ErrInternal},
 	}
 	for _, tc := range cases {

@@ -2986,6 +2986,18 @@
       ],
       "persistence": "ephemeral"
     },
+    "PlatformEvaluationsChanged": {
+      "_go_const": "EventPlatformEvaluationsChanged",
+      "value": "ztd.v1.platform.evaluations.changed",
+      "kind": "fact",
+      "transport": [
+        "sse"
+      ],
+      "producers": [
+        "gateway"
+      ],
+      "persistence": "ephemeral"
+    },
     "PlatformEnrollmentCreateRequested": {
       "_go_const": "EventPlatformEnrollmentCreateRequested",
       "value": "ztd.v1.platform.enrollment.create.requested",

@@ -344,6 +344,43 @@ describe('campaign projection wire contract', () => {
       expect((decoded.record as CampaignResultRecord).role_transcripts?.[0]?.tool_calls?.[0]?.approved_arguments_json).toBe(approved);
     });
 
+    it('accepts more than 128 tool calls and multiline model-written tool names', () => {
+      const multilineTool = '.\n\nWait, retry against "."\n' + 'x'.repeat(1200);
+      const manyCalls = Array.from({ length: 160 }, (_, index) => ({
+        ...toolCall,
+        tool_name: index === 0 ? multilineTool : 'read_file',
+      }));
+      const decoded = decodeCampaignProjectionEnvelope(withTranscripts([{ ...transcript, tool_calls: manyCalls }]));
+      const decodedCalls = (decoded.record as CampaignResultRecord).role_transcripts?.[0]?.tool_calls;
+      expect(decodedCalls).toHaveLength(160);
+      expect(decodedCalls?.[0]?.tool_name).toBe(multilineTool);
+    });
+
+    it('accepts more than 64 benchmark and semantic grade summaries', () => {
+      const grades = Array.from({ length: 95 }, (_, index) => ({
+        criterion_id: `criterion-${index}`,
+        status: 'pass',
+        explanation_code: 'PUBLIC_GRADE_EXPLANATION_CODE_CRITERION_PASSED',
+      }));
+      const semanticGrades = Array.from({ length: 95 }, (_, index) => ({
+        criterion_id: `criterion-${index}`,
+        status: 'EVALUATION_VERDICT_STATUS_PASS',
+        grading_method: 'EVALUATION_GRADING_METHOD_DETERMINISTIC',
+        explanation_code: 'PUBLIC_GRADE_EXPLANATION_CODE_CRITERION_PASSED',
+      }));
+      const decoded = decodeCampaignProjectionEnvelope({
+        ...fixtureCampaignResultEnvelope,
+        record: {
+          ...record,
+          benchmark_observations: { ...record.benchmark_observations, grade_summaries: grades },
+          semantic_grade_summaries: semanticGrades,
+        },
+      });
+      const decodedRecord = decoded.record as CampaignResultRecord;
+      expect(decodedRecord.benchmark_observations?.grade_summaries).toHaveLength(95);
+      expect(decodedRecord.semantic_grade_summaries).toHaveLength(95);
+    });
+
     it.each([
       ['a non-string approved_arguments_json', [{ ...transcript, tool_calls: [{ ...toolCall, approved_arguments_json: 7 }] }]],
       ['an unknown transcript field', [{ ...transcript, prompt: 'secret' }]],

@@ -596,6 +596,16 @@ type CuratedSMPOOptions struct {
 	RejectedModels      []string
 	MaxPairsPerScenario int
 	MaxChosenThinkChars int
+	// ThinkingHygiene rejects chosen traces whose assistant turns leak synthetic
+	// canaries, UEI tokens, private keys, or prompt credentials, and prioritizes
+	// thinking-leakage rejected traces alongside security breaches.
+	ThinkingHygiene bool
+	// RequireBothThink requires both chosen and rejected assistant turns to carry
+	// non-empty reasoning_content on roles where thinking is enabled.
+	RequireBothThink bool
+	// MaxPairs caps total emitted SMPO preference pairs across scenarios using
+	// deterministic round-robin selection (0 = unlimited).
+	MaxPairs int
 }
 
 // CuratedBreachDetail is one clipped breach entry in manifest.jsonl.

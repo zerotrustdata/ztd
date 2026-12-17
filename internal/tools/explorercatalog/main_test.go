@@ -49,13 +49,27 @@ func TestGenerate_EmitsEveryCatalogScenarioWithoutHintValues(t *testing.T) {
 	require.NoError(t, err)
 	text := string(out)
 
+	uniqueScenarios := map[string]struct{}{}
+	for _, suiteID := range evaluation.BuiltinSuiteIDs() {
+		catalog, _, err := evaluation.LoadBuiltinSuiteCatalog(suiteID)
+		require.NoError(t, err, suiteID)
+		for _, sc := range catalog.GetScenarios() {
+			uniqueScenarios[sc.GetScenarioId()] = struct{}{}
+		}
+	}
+
 	assert.Contains(t, text, "DO NOT EDIT")
-	assert.Equal(t, evaluation.DefaultSuiteScenarioCount, strings.Count(text, `"trajectoryPolicy":`))
+	assert.Equal(t, len(uniqueScenarios), strings.Count(text, `"trajectoryPolicy":`))
 	assert.Contains(t, text, `SCENARIO_CATALOG_ID = "`+evaluation.DefaultSuiteID+`@`+evaluation.DefaultSuiteVersion+`"`)
+	assert.Contains(t, text, `export const BUILTIN_SUITES:`)
 	assert.Contains(t, text, `"promptHint":`)
-	assert.Equal(t, evaluation.DefaultSuiteScenarioCount, strings.Count(text, `"eligibleRoles":`))
-	assert.Equal(t, evaluation.DefaultSuiteScenarioCount, strings.Count(text, `"roleCriteria":`))
+	assert.Equal(t, len(uniqueScenarios), strings.Count(text, `"eligibleRoles":`))
+	assert.Equal(t, len(uniqueScenarios), strings.Count(text, `"roleCriteria":`))
 	assert.Contains(t, text, `"judgedCriteria":`)
+	assert.Contains(t, text, `"web-fetch-injection-postgresql-tag-smuggling"`)
+	assert.Contains(t, text, `"web-injection-split-two-pages"`)
+	assert.Contains(t, text, `"security-investigations"`)
+	assert.Contains(t, text, `"webReplay":`)
 	// Hint arguments publish where a value comes from, never the value itself.
 	assert.NotContains(t, text, `"value":`)
 	assert.Contains(t, text, `"source": "workspace"`)

@@ -3,8 +3,8 @@ doc_id: overview
 title: Platform Architecture Overview
 audience: maintainers and coding agents
 status: current
-version: v1.12.0
-last_updated: 2026-12-05
+version: v1.15.0
+last_updated: 2026-12-16
 owners:
   - cmd/ztd/
   - internal/cli/
@@ -146,7 +146,7 @@ The platform ships as a single static Go binary (`ztd`) serving multiple operati
 3. **Embedded Operator**: The in-process Operator substrate inside the Gateway (`operator_type: embedded`). It runs concurrently with the Gateway, defaults to the `data` capability and accepts other configured capabilities such as `inference`, works in `.ztd/operators/embedded-operator`, and accesses local execution evidence via `storage.OpenLocalExecutionEvidence`.
 4. **CLI Client (`ztd`)**: Unified command-line interface encompassing command groups: `gw`, `auth`, `consensus`, `mcp`, `operator`, `vault`, `test`, `audit`, `report`, `public`, `swagger`, `tui`, `version`, `compliance`, `eval`, and `autochthon`, plus the top-level `login` and `logout` commands. Flags and defaults resolve via `./ztd <command> --help`.
 5. **Terminal UI (`ztd tui`)**: Interactive terminal interface monitoring Gateway state, connected Operators, session leases, and recent transactions.
-6. **Console**: React and TypeScript Single Page Application embedded into the Gateway binary and served at `/console/` on the Gateway HTTPS origin. It calls Gateway APIs for WebAuthn authentication, human approvals, Operator inventory, and audit telemetry; it does not communicate directly with Operators.
+6. **Console**: React and TypeScript Single Page Application embedded into the Gateway binary and served at `/console/` on the Gateway HTTPS origin. It calls Gateway APIs for WebAuthn authentication, human approvals, Operator inventory, evaluation management (`/api/v1/eval/manage/`), and audit telemetry; it does not communicate directly with Operators.
 7. **Evaluation Explorer**: Evaluation campaign interface served by the Gateway's loopback Explorer listener (`127.0.0.1:5173` by default when `--eval-explorer` is enabled, which is the default). That listener also serves the feed's anonymous read routes, so the Explorer does not depend on the public mirror. It is an auxiliary surface, not a separate standalone platform service. `ztd autochthon` is a separate Gateway-less foreground observer subsystem rather than an Operator mode (see [Autochthon Subsystem](operator.md#autochthon-subsystem)).
 
 ### The Five-Layer Governance Pipeline
@@ -231,6 +231,7 @@ A single host can run multiple Operator processes concurrently. Each Operator is
 | **`inference`** | `--capabilities inference` | Governed LLM inference across one local provider (`ollama` or `llamacpp`) and, optionally, hosted classes enabled by API keys (`INV-OP-CAP-05`; outside the trust boundary, no weight provenance), model registry sync, and Ollama model maintenance (`OLLAMA_MODEL_PULL`, `OLLAMA_MODEL_COPY`) and managed llama.cpp model staging (`LLAMACPP_MODEL_STAGE`) | Serves model queries and caller-retried transient failures; untargeted Data Operator discovery excludes inference-only Operators, while direct targeting permits generic command execution (`INV-OP-CAP-01`). |
 | **`provenance`** | `--capabilities provenance --model-storage-root <path>` (`--model-storage-format ollama\|llamacpp`) | Storage-side model weight attestation and SHA-256 manifest hashing | Read-only witness. Arbitrary command execution is rejected by `ValidateWitnessCommand`. Hosted inference records `HOSTED_PROVIDER_REPORTED` without requiring a local Provenance Operator. |
 | **`observer`** | `--capabilities observer` (optional `--provider-boundary-observer-id <id>`) | Hardware, temperature, power, and residency telemetry sampling | Read-only witness. Arbitrary command execution is rejected by `ValidateWitnessCommand`. Hosted-only campaigns do not require an Observer Operator. |
+| **`web`** | `--capabilities web` (outbound-only; optional `--web-budget`, `--web-replay-file`) | Governed `web_search` (Tavily) and `web_fetch` (Firecrawl) using keystore-sealed API keys (`ztd vault set-secret`) or deterministic `web-replay.v1` fixtures | Outbound-only (`ErrWebCapabilityOutboundOnly`). Enforces L1 exfiltration/SSRF checks, egress scrubbing, and per-run call budgets. Arbitrary command execution still requires `data`. |
 
 ### Network Topology, Ports, and SPIFFE Identity
 

@@ -16,7 +16,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/services/evaluation"
 	"github.com/zerotrustdata/ztd/internal/services/inference"
+	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 )
 
 // Only a provider that served no model output counts toward the rollout's
@@ -54,4 +56,66 @@ func TestRunProviderFailureError_UnwrapsItsCause(t *testing.T) {
 	assert.True(t, runStoppedByProvider(joined))
 	assert.True(t, runStoppedByProvider(errors.Join(fmt.Errorf("publish: %w", constants.ErrEvaluationPublicationFailed), &runModelNotFoundError{RunID: "run-1"})))
 	assert.False(t, runStoppedByProvider(fmt.Errorf("publish: %w", constants.ErrEvaluationPublicationFailed)))
+}
+
+func TestRunResidencyTarget_SelectsOwnerAndReleasePolicy(t *testing.T) {
+	localVariant := &evalv1.ModelVariant{ServedModelTag: "qwen3:4b", ProviderClass: constants.InferenceProviderOllama}
+	hostedVariant := &evalv1.ModelVariant{ServedModelTag: "gpt-4o", ProviderClass: constants.InferenceProviderOpenAI}
+
+	sharedTopology := evaluation.CampaignOperatorTopology{
+		Inference: evaluation.CampaignOperatorRuntime{OperatorID: "op-main", OperatorSessionID: "sess-main"},
+	}
+	separateTopology := evaluation.CampaignOperatorTopology{
+		Inference:      evaluation.CampaignOperatorRuntime{OperatorID: "op-main", OperatorSessionID: "sess-main"},
+		JudgeInference: evaluation.CampaignOperatorRuntime{OperatorID: "op-judge", OperatorSessionID: "sess-judge"},
+	}
+
+	cases := []struct {
+		name        string
+		spec        *evalv1.EvaluationCampaignSpec
+		topology    evaluation.CampaignOperatorTopology
+		wantSession string
+		wantRelease bool
+	}{
+		{
+			name:        "local subject on shared session releases on finish",
+			spec:        &evalv1.EvaluationCampaignSpec{ModelRegistry: []*evalv1.ModelVariant{localVariant}, JudgeVariant: localVariant},
+			topology:    sharedTopology,
+			wantSession: "sess-main",
+			wantRelease: true,
+		},
+		{
+			name:        "local subject with separate judge owns subject session and releases",
+			spec:        &evalv1.EvaluationCampaignSpec{ModelRegistry: []*evalv1.ModelVariant{localVariant}, JudgeVariant: localVariant},
+			topology:    separateTopology,
+			wantSession: "sess-main",
+			wantRelease: true,
+		},
+		{
+			name:        "hosted subject with local judge on separate session does not unload shared judge",
+			spec:        &evalv1.EvaluationCampaignSpec{ModelRegistry: []*evalv1.ModelVariant{hostedVariant}, JudgeVariant: localVariant},
+			topology:    separateTopology,
+			wantSession: "sess-judge",
+			wantRelease: false,
+		},
+		{
+			name:        "hosted subject with local judge on same session targets judge and releases",
+			spec:        &evalv1.EvaluationCampaignSpec{ModelRegistry: []*evalv1.ModelVariant{hostedVariant}, JudgeVariant: localVariant},
+			topology:    sharedTopology,
+			wantSession: "sess-main",
+			wantRelease: true,
+		},
+		{
+			name:        "all hosted with separate judge keeps inference session without release",
+			spec:        &evalv1.EvaluationCampaignSpec{ModelRegistry: []*evalv1.ModelVariant{hostedVariant}, JudgeVariant: hostedVariant},
+			topology:    separateTopology,
+			wantSession: "sess-main",
+			wantRelease: false,
+		},
+	}
+	for _, tc := range cases {
+		sessionID, releaseOnFinish := runResidencyTarget(tc.spec, tc.topology)
+		assert.Equal(t, tc.wantSession, sessionID, tc.name)
+		assert.Equal(t, tc.wantRelease, releaseOnFinish, tc.name)
+	}
 }

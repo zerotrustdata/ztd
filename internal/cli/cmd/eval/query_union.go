@@ -39,6 +39,9 @@ var outerOnlyQueryFlags = map[string]bool{
 	"rejected-model":            true,
 	"max-pairs-per-scenario":    true,
 	"max-chosen-thinking-chars": true,
+	"thinking-hygiene":          true,
+	"require-both-think":        true,
+	"smpo-limit":                true,
 }
 
 // outerBranchTriggerFlags lists flags that turn the outer command's own

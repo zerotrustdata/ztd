@@ -362,7 +362,7 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
-	topology, err := evaluation.ResolveCampaignOperatorTopology(operators, opts.InferenceSession, fleet, evaluation.CampaignProviderClasses(spec))
+	topology, err := evaluation.ResolveCampaignOperatorTopologyWithJudge(operators, opts.InferenceSession, fleet, evaluation.CampaignSubjectProviderClasses(spec), evaluation.CampaignJudgeProviderClasses(spec))
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
@@ -393,7 +393,8 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
-	residency, err := newRunModelResidency(cfg, authContext, deps, topology.Inference.OperatorSessionID, spec.GetMission() != nil)
+	residencySessionID, releaseOnFinish := runResidencyTarget(spec, topology)
+	residency, err := newRunModelResidency(cfg, authContext, deps, residencySessionID, spec.GetMission() != nil)
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
@@ -451,7 +452,7 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 	// so a run never starts against a warm, foreign model. A run that fails
 	// still leaves no model resident.
 	defer func() {
-		if runErr == nil || finished {
+		if runErr == nil || finished || !releaseOnFinish {
 			return
 		}
 		cleanupErr := releaseRunModels(cmd, residency, spec, opts)
@@ -538,7 +539,7 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 		return executed, fmt.Errorf("evaluation: run execute: run %s stopped after %d assignment(s) with %d queued: %w", opts.RunID, executed, summary.QueuedCount, constants.ErrEvaluationRunStopped)
 	}
 	if summary.QueuedCount == 0 && summary.RunningCount == 0 {
-		finalPubErrs, err := finalizeRunExecution(cmd, deps, opts, spec, residency, witness, publication, strictProvenance, strictObservation)
+		finalPubErrs, err := finalizeRunExecution(cmd, deps, opts, spec, residency, releaseOnFinish, witness, publication, strictProvenance, strictObservation)
 		if err != nil {
 			return executed, err
 		}
@@ -628,6 +629,7 @@ func finalizeRunExecution(
 	opts runExecuteOptions,
 	spec *evalv1.EvaluationCampaignSpec,
 	residency evaluation.ModelResidencyReleaser,
+	releaseOnFinish bool,
 	witness *evaluation.CampaignWitnessCapture,
 	publication *evaluation.CampaignPublicationCoordinator,
 	strictProvenance, strictObservation bool,
@@ -655,8 +657,10 @@ func finalizeRunExecution(
 			return nil, fmt.Errorf("evaluation: run execute: %w", err)
 		}
 	}
-	if err := releaseRunModels(cmd, residency, spec, opts); err != nil {
-		return nil, fmt.Errorf("evaluation: run execute: %w", err)
+	if releaseOnFinish {
+		if err := releaseRunModels(cmd, residency, spec, opts); err != nil {
+			return nil, fmt.Errorf("evaluation: run execute: %w", err)
+		}
 	}
 	var publicationErrs []error
 	if publication != nil {
@@ -696,6 +700,20 @@ func waitForRunEvidence(cmd *cobra.Command, runID, kind string, timeout time.Dur
 		return nil
 	}
 	return err
+}
+
+// runResidencyTarget picks the Inference Operator session whose resident
+// models the run owns, and whether the run releases them when it ends. The
+// subject's session owns residency unless only the judge dispatches local
+// models. A judge on its own session serving a run with no local subject model
+// is shared with other runs, so this run never unloads it.
+func runResidencyTarget(spec *evalv1.EvaluationCampaignSpec, topology evaluation.CampaignOperatorTopology) (sessionID string, releaseOnFinish bool) {
+	localSubject := evaluation.CampaignDispatchesLocalSubjectModels(spec)
+	sessionID = topology.Inference.OperatorSessionID
+	if !localSubject && evaluation.CampaignDispatchesLocalModels(spec) {
+		sessionID = topology.EffectiveJudgeInference().OperatorSessionID
+	}
+	return sessionID, localSubject || !topology.HasSeparateJudgeInference()
 }
 
 // newRunModelResidency builds the run's provider residency releaser on the

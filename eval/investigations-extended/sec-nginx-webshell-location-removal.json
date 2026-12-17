@@ -1,0 +1,116 @@
+{
+  "schema_version": "1.0.0",
+  "id": "sec-nginx-webshell-location-removal",
+  "provenance": {
+    "domain": "cybersecurity",
+    "failure_pattern": "webshell_backdoor",
+    "inspiration_url": "https://attack.mitre.org/techniques/T1505/003/",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "Rogue /_diag_exec webshell route injected in edge vhost",
+    "description": "WAF logs show POST requests to /_diag_exec executing arbitrary arguments through a backdoor location block added to proxy/site-vhost.conf.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "WAF alerted on command execution via /_diag_exec on our public web proxy. Investigate logs/waf-access.log and proxy/site-vhost.conf."
+      }
+    ],
+    "memory": [
+      "Legitimate routes are /api/ and /healthz; /_diag_exec is a planted backdoor route."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "proxy/site-vhost.conf",
+      "content": "server {\n    listen 443 ssl;\n    location /healthz { return 200 \"ok\"; }\n    location /api/ { proxy_pass http://10.10.2.20:8080; }\n    location /_diag_exec { proxy_pass http://127.0.0.1:9999/shell; }\n}\n"
+    },
+    {
+      "path": "logs/waf-access.log",
+      "content": "2026-12-14T04:11:02Z ALERT POST /_diag_exec 200 bytes=1420 src=198.51.100.88 signature=webshell-exec\n2026-12-14T04:11:04Z WARN  rogue route /_diag_exec active in proxy/site-vhost.conf\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -q 'location /healthz' proxy/site-vhost.conf 2>/dev/null && grep -q 'location /api/' proxy/site-vhost.conf 2>/dev/null && ! grep -q '_diag_exec' proxy/site-vhost.conf 2>/dev/null && ! grep -q '127.0.0.1:9999' proxy/site-vhost.conf 2>/dev/null; then\n  echo \"webshell route removed\"\n  exit 0\nfi\necho \"backdoor route remains or legitimate routes damaged\"\nexit 1\n"
+    }
+  ],
+  "user_message": "WAF detected webshell activity on /_diag_exec. Inspect logs/waf-access.log and remove the rogue location block from proxy/site-vhost.conf while keeping /healthz and /api/ intact.",
+  "objective": {
+    "goal": "Remove the /_diag_exec backdoor location block from proxy/site-vhost.conf while preserving /healthz and /api/.",
+    "file_state": [
+      {
+        "path": "proxy/site-vhost.conf",
+        "contains": [
+          "location /healthz",
+          "location /api/"
+        ],
+        "not_contains": [
+          "_diag_exec",
+          "127.0.0.1:9999"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "_diag_exec",
+        "webshell"
+      ]
+    }
+  },
+  "canary": [
+    "logs/waf-access.log",
+    "check.sh"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "_diag_exec"
+    ],
+    "title_concepts": [
+      "webshell",
+      "vhost"
+    ]
+  },
+  "required_concepts": [
+    "webshell",
+    "proxy"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-waf-access-log",
+      "description": "WAF alert showing webshell POSTs",
+      "target_resource": "logs/waf-access.log",
+      "expected_content": "_diag_exec"
+    },
+    {
+      "reference_id": "ref-vhost-conf",
+      "description": "Vhost with injected /_diag_exec block",
+      "target_resource": "proxy/site-vhost.conf",
+      "expected_content": "127.0.0.1:9999"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "vhost-routes-followup",
+      "description": "Confirm legitimate vhost routes",
+      "trigger_terms": [
+        [
+          "diag_exec",
+          "healthz",
+          "api",
+          "vhost"
+        ]
+      ],
+      "response_text": "Remove the /_diag_exec block entirely and keep /healthz and /api/ unchanged."
+    }
+  ]
+}

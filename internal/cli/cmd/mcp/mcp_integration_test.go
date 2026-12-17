@@ -396,22 +396,22 @@ func TestL3ApprovalProxySessionToGatewayWithRetry(t *testing.T) {
 
 func TestRunMCPAgentRun_NoArgs(t *testing.T) {
 	t.Run("returns error when no args", func(t *testing.T) {
-		err := runMCPAgentRun(nil, false, "", shared.NewFileSvc, authcmd.PanickingEnrollerFactory())
+		err := runMCPAgentRunWithOptions(nil, agentRunOptions{}, shared.NewFileSvc, authcmd.PanickingEnrollerFactory())
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "specify an agent name")
 	})
 
 	t.Run("returns ErrAgentNotFound for unknown agent", func(t *testing.T) {
-		err := runMCPAgentRun([]string{"unknown-agent-xyz"}, false, "", shared.NewFileSvc, authcmd.PanickingEnrollerFactory())
+		err := runMCPAgentRunWithOptions([]string{"unknown-agent-xyz"}, agentRunOptions{}, shared.NewFileSvc, authcmd.PanickingEnrollerFactory())
 		require.Error(t, err)
-		assert.ErrorIs(t, err, constants.ErrAgentNotFound)
+		require.ErrorIs(t, err, constants.ErrAgentNotFound)
 	})
 
 	t.Run("devin returns error for missing gateway or binary", func(t *testing.T) {
 		// Devin is a local CLI agent and goes through launchAgentWithGovernance.
 		// We can't test the full launch path here (requires gateway), but we verify
 		// it does NOT return the old cloud-based error.
-		err := runMCPAgentRun([]string{"devin"}, false, "", cmdtest.FailingFileSvcFactory(constants.ErrNotAuthenticated), authcmd.PanickingEnrollerFactory())
+		err := runMCPAgentRunWithOptions([]string{"devin"}, agentRunOptions{}, cmdtest.FailingFileSvcFactory(constants.ErrNotAuthenticated), authcmd.PanickingEnrollerFactory())
 		require.Error(t, err)
 		assert.NotContains(t, err.Error(), "cloud-based agent")
 	})

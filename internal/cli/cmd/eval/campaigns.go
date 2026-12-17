@@ -140,17 +140,19 @@ func isMissingRecord(err error) bool {
 }
 
 func campaignRunRows(ctx context.Context, fileSvc fs.RuntimeFileService, runIDs []string, live evaluation.LeaseLiveness, deps nativeEvalDeps) ([]runRow, error) {
-	rows := make([]runRow, 0, len(runIDs))
-	for _, runID := range runIDs {
+	rows, err := evaluation.ReadEach(ctx, runIDs, func(ctx context.Context, runID string) (runRow, error) {
 		store, archived, err := evaluation.LocateRun(ctx, fileSvc, runID)
 		if err != nil {
-			return nil, err
+			return runRow{}, err
 		}
 		row, _, err := summarizeRun(ctx, store, archived, runID, live, deps.now, adaptNewID(deps.newID))
 		if err != nil {
-			return nil, err
+			return runRow{}, err
 		}
-		rows = append(rows, *row)
+		return *row, nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].StartedAt < rows[j].StartedAt })
 	return rows, nil
@@ -197,24 +199,20 @@ Archived campaigns are hidden unless --archived is given.`,
 				if err != nil {
 					return fmt.Errorf("evaluation: campaigns list: %w", err)
 				}
-				for _, entry := range entries {
-					lane, stacks, err := campaignLane(cmd.Context(), src.store, entry.CampaignID)
+				listed, err := evaluation.ReadEach(cmd.Context(), entries, func(ctx context.Context, entry evaluation.CampaignListEntry) (campaignRowJSON, error) {
+					lane, stacks, err := campaignLane(ctx, src.store, entry.CampaignID)
 					if err != nil {
-						return fmt.Errorf("evaluation: campaigns list: %w", err)
+						return campaignRowJSON{}, err
 					}
-					runRows, err := campaignRunRows(cmd.Context(), fileSvc, entry.RunIDs, live, deps)
+					runRows, err := campaignRunRows(ctx, fileSvc, entry.RunIDs, live, deps)
 					if err != nil {
-						return fmt.Errorf("evaluation: campaigns list: %w", err)
+						return campaignRowJSON{}, err
 					}
-					release, err := src.store.LoadCampaignRelease(cmd.Context(), entry.CampaignID)
+					release, err := src.store.LoadCampaignRelease(ctx, entry.CampaignID)
 					if err != nil {
-						return fmt.Errorf("evaluation: campaigns list: %w", err)
+						return campaignRowJSON{}, err
 					}
-					status := latestRunStatus(runRows)
-					if statusFilter != "" && status != statusFilter {
-						continue
-					}
-					rows = append(rows, campaignRowJSON{
+					return campaignRowJSON{
 						CampaignID:          entry.CampaignID,
 						Lane:                lane,
 						ModelCount:          entry.ModelCount,
@@ -226,9 +224,17 @@ Archived campaigns are hidden unless --archived is given.`,
 						ReleaseBasis:        string(release.Basis),
 						StackCount:          stacks,
 						Archived:            src.archived,
-						Status:              status,
+						Status:              latestRunStatus(runRows),
 						RunIDs:              append([]string{}, entry.RunIDs...),
-					})
+					}, nil
+				})
+				if err != nil {
+					return fmt.Errorf("evaluation: campaigns list: %w", err)
+				}
+				for _, row := range listed {
+					if statusFilter == "" || row.Status == statusFilter {
+						rows = append(rows, row)
+					}
 				}
 			}
 			if output.JSONEnabled(cmd) {

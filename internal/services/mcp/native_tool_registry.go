@@ -60,6 +60,8 @@ func RegisterNativeTools(registry *ToolRegistry) error {
 		&FileHistoryTool{},
 		&FileDiffTool{},
 		&RestoreFileTool{},
+		&WebSearchTool{},
+		&WebFetchTool{},
 	}
 
 	for _, tool := range tools {

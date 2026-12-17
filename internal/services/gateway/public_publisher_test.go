@@ -1338,8 +1338,8 @@ func TestAssignmentAuditProof_ExistingRootReusesDatabaseDigestWithoutExport(t *t
 	assert.Equal(t, hashBytes(request.AgentTrace), response.AgentTraceSHA256)
 	assert.Zero(t, counter.calls, "an existing database digest needs no reconstruction")
 	segments := requireLinearProofChain(t, restarted)
-	require.Len(t, segments, 2)
-	assert.Empty(t, segments[1].Entries, "neither private artifact is exported again")
+	require.Len(t, segments, 1, "reusing existing digests must not append an empty proof segment")
+	assert.Equal(t, old.ProofRootSHA256, response.ProofRootSHA256)
 	catalog, err := restarted.GetProofCatalog(ctx)
 	require.NoError(t, err)
 	assert.ElementsMatch(t, old.Artifacts, catalog.Entries, "old catalog state remains readable")
@@ -1382,11 +1382,12 @@ func TestAssignmentAuditProof_BuiltDatabasePassesVerifyDatabase(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, catalog.Entries)
 
-	// The result's evidence binding carries the database digest; the artifact
-	// log does not list the database.
-	segments := requireLinearProofChain(t, publisher)
-	last := segments[len(segments)-1]
-	assert.Empty(t, last.Entries)
+	// The result's evidence binding carries the database digest; without public
+	// scenario fixtures, no empty proof segment is written to proof-segments.jsonl.
+	assert.Equal(t, constants.PublicFeedZeroHashHex, response.ProofRootSHA256)
+	exists, err := publisher.fileSvc.FileExists(ctx, constants.PublicProofSegmentsFilename)
+	require.NoError(t, err)
+	assert.False(t, exists, "no proof segment should be written when no public artifacts are exported")
 }
 
 func TestAssignmentAuditProofBatch_ReturnsEachProofsDigestsInRequestOrder(t *testing.T) {

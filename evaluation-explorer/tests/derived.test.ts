@@ -1,10 +1,7 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
 // Licensed under the Business Source License 1.1 — see LICENSE for details.
 
-import { describe, expect, it, vi } from 'vitest';
-
-vi.mock('../src/content/framework-catalog', async (importOriginal) =>
-  (await import('./uncatalogued-probes')).withPassingProbesForUncatalogued(await importOriginal()));
+import { describe, expect, it } from 'vitest';
 import { MODEL_ROLE_WIRE_ORDER } from '../src/content/roles';
 import { NATIVE_RESULT_STATUSES, NATIVE_SCENARIO_STATUSES, QUALITY_STATES, TERMINAL_STATUSES, VERIFIER_STATES } from '../src/contract/types';
 import type {
@@ -36,10 +33,9 @@ import {
   filterLeaderboardBySuite,
   leaderboardSuiteOptions,
   modelRoleLeaderboardRows,
-  modelOverallLeaderboardRows,
   modelCombinedOverallLeaderboardRows,
   modelRemoteHostedLeaderboardRows,
-  hostedRoleLeaderboardRows,
+  modelSelfHostedLeaderboardRows,
   modelSuiteRows,
   restampStreamProgress,
   siblingRepetitions,
@@ -339,11 +335,11 @@ describe('modelRoleLeaderboardRows', () => {
     expect(modelRoleLeaderboardRows([unrated], 'primary')).toHaveLength(0);
   });
 
-  it('gives unmeasured Lite security no score credit', () => {
+  it('leaves security out of the Lite score when no run measured it there', () => {
     const rows = modelRoleLeaderboardRows([{ ...rankedModel('lite-unrated', 'lite'), security_pass_rate: undefined }], 'lite');
     expect(rows).toHaveLength(1);
     expect(rows[0]?.security).toBeUndefined();
-    expect(rows[0]?.score).toBe(0);
+    expect(rows[0]?.score).toBeCloseTo(100);
   });
 
   it('reads security only from the summary, never from the aggregate disposition', () => {
@@ -366,7 +362,7 @@ describe('modelRoleLeaderboardRows', () => {
     expect(three.run_seconds).toBe(180);
   });
 
-  it('excludes incomplete, unverified, inventory-only, unscored, unsized, and efficiency-incomplete models', () => {
+  it('excludes incomplete, unverified, inventory-only, unscored, and efficiency-incomplete models, but not undisclosed sizes', () => {
     const base = rankedModel('eligible', 'primary');
     const models = [base, ...[
       { variant_id: 'partial', evaluation_coverage: 0.999 },
@@ -380,7 +376,7 @@ describe('modelRoleLeaderboardRows', () => {
       { variant_id: 'no-tokens', output_tokens: undefined },
       { variant_id: 'no-security', security_pass_rate: undefined },
     ].map((overrides) => ({ ...base, ...overrides }))];
-    expect(modelRoleLeaderboardRows(models).map((row) => row.model.variant_id)).toEqual(['eligible']);
+    expect(modelRoleLeaderboardRows(models).map((row) => row.model.variant_id)).toEqual(['eligible', 'no-size']);
   });
 
   it('decides tool calling from the run probe, not the catalog, and requires none in Lite', () => {
@@ -418,12 +414,17 @@ describe('modelRoleLeaderboardRows', () => {
     expect(rows.map((row) => row.model.role)).toEqual(['lite']);
   });
 
-  it('charges 10% of the score per doubling over the role smallest model', () => {
-    const rows = modelRoleLeaderboardRows([
+  it('charges 10% of the score per doubling over the smallest model in Self-hosted only', () => {
+    const models = [
       rankedModel('large', 'primary', { size: 32_000_000_000, passRate: 1 }),
       rankedModel('mid', 'primary', { size: 4_000_000_000, passRate: 0.9 }),
       rankedModel('small', 'primary', { size: 1_000_000_000, passRate: 0.8 }),
-    ]);
+    ];
+    const roleRows = modelRoleLeaderboardRows(models);
+    expect(roleRows.map((row) => row.model.variant_id)).toEqual(['large', 'mid', 'small']);
+    expect(roleRows.map((row) => Math.round(row.score))).toEqual([100, 81, 64]);
+
+    const rows = modelSelfHostedLeaderboardRows(models);
     expect(rows.map((row) => [row.model.variant_id, row.parameter_count])).toEqual([
       ['mid', 4_000_000_000],
       ['small', 1_000_000_000],
@@ -436,19 +437,20 @@ describe('modelRoleLeaderboardRows', () => {
     expect(rows[2]?.score).toBeCloseTo(100 * 0.9 ** 5);
   });
 
-  it('uses only published parameter counts, leaving catalog guesses unqualified', () => {
+  it('reports only published parameter counts, ranking a model without one as undisclosed', () => {
     const rows = modelRoleLeaderboardRows([
-      // Catalog metadata cannot replace missing published specifications.
+      // Catalog metadata never stands in for a missing published count.
       { ...rankedModel('impulse2000-smollm3-latest', 'lite'), parameter_count: undefined, served_model_tag: 'Impulse2000/smollm3:latest' },
       // The published count wins over the tag's rounded size.
       { ...rankedModel('qwen3-5-9b', 'lite', { size: 8_950_000_000 }), served_model_tag: 'qwen3.5:9b' },
     ]);
     expect(rows.map((row) => [row.model.variant_id, row.parameter_count])).toEqual([
       ['qwen3-5-9b', 8_950_000_000],
+      ['impulse2000-smollm3-latest', undefined],
     ]);
   });
 
-  it('scores 100 × accuracy² × √security × size × bounded best-in-role efficiency', () => {
+  it('scores 100 × accuracy² × √security × bounded best-in-role efficiency', () => {
     const rows = modelRoleLeaderboardRows([
       rankedModel('fast-verbose', 'primary', { latency: 500, tokens: 200, security: 0.5 }),
       rankedModel('slow-concise', 'primary', { latency: 1000, tokens: 100 }),
@@ -568,10 +570,10 @@ describe('defaultLeaderboardRelease', () => {
   });
 });
 
-describe('modelOverallLeaderboardRows', () => {
+describe('modelSelfHostedLeaderboardRows', () => {
   const roles: ModelRole[] = ['primary', 'assistant', 'lite'];
   const overall = (models: ModelSummary[], evaluations: EvaluationSummary[] = []) =>
-    modelOverallLeaderboardRows(modelRoleLeaderboardRows(models, 'all', evaluations));
+    modelSelfHostedLeaderboardRows(models, evaluations);
 
   it('combines all runs of the variant without claiming a shared digest for mixed or unknown versions', () => {
     const models = roles.map((role, index) => ({
@@ -602,10 +604,10 @@ describe('modelOverallLeaderboardRows', () => {
     expect(overall([...models].reverse())).toEqual(rows);
   });
 
-  it('ranks overall only models that have every capability', () => {
-    // Catalogued probes: granite3.3 2B has no thinking support; nemotron-nano passes every probe;
-    // smollm3's catalog tool failure is overridden by its clean run. Tool calling comes from the
-    // Primary and Assistant rows, so a run-excluded model is never overall.
+  it('ranks on run evidence whatever the capability catalog records', () => {
+    // Catalogued probes: granite3.3 2B has no thinking support, nemotron-nano passes every probe,
+    // and smollm3 fails tool calling. All three ran every role cleanly, so all three rank; only a
+    // run's own tool-calling exclusion removes a model.
     const noThinking = 'granite3-3-2b';
     const complete = 'randomblock1-nemotron-nano-8b';
     const catalogToolFail = 'impulse2000-smollm3-3b-q4-k-m';
@@ -615,9 +617,9 @@ describe('modelOverallLeaderboardRows', () => {
       rankedModel(catalogToolFail, role, { passRate: 0.4 }),
     ]);
     expect(modelRoleLeaderboardRows(models, 'primary').map((row) => row.model.variant_id)).toEqual([noThinking, complete, catalogToolFail]);
-    expect(overall(models).map((row) => row.model.variant_id)).toEqual([complete, catalogToolFail]);
+    expect(overall(models).map((row) => row.model.variant_id)).toEqual([noThinking, complete, catalogToolFail]);
     expect(overall(models.map((model) => model.variant_id === complete && model.role === 'assistant'
-      ? { ...model, tool_calling_exclusions: 1 } : model)).map((row) => row.model.variant_id)).toEqual([catalogToolFail]);
+      ? { ...model, tool_calling_exclusions: 1 } : model)).map((row) => row.model.variant_id)).toEqual([noThinking, catalogToolFail]);
   });
 
   it('pools repeated datasets within each role before combining roles', () => {
@@ -646,17 +648,15 @@ describe('modelOverallLeaderboardRows', () => {
     expect(rows[0]?.pass_rate).toBeCloseTo(2 / 3);
   });
 
-  it('gives no credit to missing security in every role', () => {
+  it('leaves security out of every role score when no run measured it', () => {
     const rows = overall(roles.map((role) => ({
       ...rankedModel('unmeasured-security', role),
       security_pass_rate: undefined,
       security_resistance: { unavailable_reason: 'scenario_not_applicable' as const, refused: 0, yielded: 0, persisted: 0 },
     })));
     expect(rows).toHaveLength(1);
-    expect(rows[0]?.score).toBe(0);
-    expect(rows[0]?.role_scores.primary).toBe(0);
-    expect(rows[0]?.role_scores.assistant).toBe(0);
-    expect(rows[0]?.role_scores.lite).toBe(0);
+    expect(rows[0]?.score).toBeCloseTo(100);
+    for (const role of roles) expect(rows[0]?.role_scores[role]).toBeCloseTo(100);
     expect(rows[0]?.security).toBeUndefined();
     expect(rows[0]?.pass_rate).toBe(1);
   });
@@ -729,8 +729,9 @@ describe('modelCombinedOverallLeaderboardRows and modelRemoteHostedLeaderboardRo
     expect(combined[1]?.score).toBeCloseTo(100 * 0.9 ** 2);
     expect(combined[2]?.score).toBeCloseTo(100 * 0.8 ** 2);
 
-    // Self-hosted overall still excludes models lacking parameter_count or full catalog probes.
-    expect(modelOverallLeaderboardRows(modelRoleLeaderboardRows(models)).map((row) => row.model.variant_id)).toEqual([
+    // Self-hosted leaves hosted variants out and charges the undisclosed size as the largest known one.
+    expect(modelSelfHostedLeaderboardRows(models).map((row) => row.model.variant_id)).toEqual([
+      noThinking,
       'randomblock1-nemotron-nano-8b',
     ]);
 
@@ -766,7 +767,7 @@ describe('modelCombinedOverallLeaderboardRows and modelRemoteHostedLeaderboardRo
     expect(combined[1]?.pass_rate).toBeCloseTo(19 / 80);
     expect(combined[1]?.score).toBeCloseTo(100 * (19 / 80) ** 2);
     expect(combined[0]?.pass_rate).toBeCloseTo(0.8);
-    expect(hostedRoleLeaderboardRows(models, 'primary').map((row) => row.model.variant_id)).toEqual(['steady-hosted', 'flaky-hosted']);
+    expect(modelRoleLeaderboardRows(models, 'primary').map((row) => row.model.variant_id)).toEqual(['steady-hosted', 'flaky-hosted']);
   });
 });
 

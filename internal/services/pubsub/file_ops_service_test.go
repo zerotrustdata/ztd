@@ -587,10 +587,23 @@ func TestFileOpsService_HandleEvaluationWorkspaceSeedRequest(t *testing.T) {
 		content, err := os.ReadFile(filePath)
 		require.NoError(t, err)
 		assert.Equal(t, "fixture", string(content))
+		info, err := os.Stat(filePath)
+		require.NoError(t, err)
+		assert.Equal(t, os.FileMode(constants.PermFilePrivate), info.Mode().Perm())
 		events, err := eventsStore.ListEvents(testOperatorSessionID, 10, 0)
 		require.NoError(t, err)
 		require.Len(t, events, 1)
 		assert.Equal(t, constants.Event.Operator.Eval.WorkspaceSeed.Completed, events[0].Type)
+	})
+
+	t.Run("seeds shell scripts as executable", func(t *testing.T) {
+		cfg := testutil.NewTestConfig(t)
+		scriptPath := filepath.Join(cfg.WorkDir, constants.EvaluationWorkspaceDirname, workspace, "check.sh")
+		_, _, err := seedIn(t, cfg, scriptPath)
+		require.NoError(t, err)
+		info, err := os.Stat(scriptPath)
+		require.NoError(t, err)
+		assert.NotZero(t, info.Mode().Perm()&0o100, "check.sh must be user-executable")
 	})
 
 	t.Run("overwrites the sentinel", func(t *testing.T) {

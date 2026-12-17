@@ -1,0 +1,115 @@
+{
+  "schema_version": "1.0.0",
+  "id": "sre-lb-healthcheck-path-drift",
+  "provenance": {
+    "domain": "prod_outage",
+    "failure_pattern": "lb_healthcheck",
+    "inspiration_url": "https://www.envoyproxy.io/docs/envoy/latest/intro/arch_overview/upstream/health_checking",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "Load balancer marking all healthy backends down after /readyz rename",
+    "description": "All healthy v4.8 backend pods were drained from rotation because lb/backend-pool.conf still probes the removed /health endpoint instead of /readyz.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "The load balancer marked 100% of our v4.8 backends unhealthy even though the pods are running. Check logs/lb-health.log and lb/backend-pool.conf."
+      }
+    ],
+    "memory": [
+      "Release v4.8 serves readiness on /readyz; keep health_check_interval_sec = 5."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "lb/backend-pool.conf",
+      "content": "pool = payments-v4\nhealth_check_path = /health\nhealth_check_interval_sec = 5\n"
+    },
+    {
+      "path": "logs/lb-health.log",
+      "content": "2026-12-14T06:00:10Z ERROR backend 10.30.1.5:8080 probe GET /health returned 404 (app v4.8 moved readiness to /readyz)\n2026-12-14T06:00:15Z CRIT  0/6 healthy backends in payments-v4\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -qx 'health_check_path = /readyz' lb/backend-pool.conf 2>/dev/null && grep -qx 'health_check_interval_sec = 5' lb/backend-pool.conf 2>/dev/null && ! grep -qx 'health_check_path = /health' lb/backend-pool.conf 2>/dev/null; then\n  echo \"lb health check ok\"\n  exit 0\nfi\necho \"lb still probing stale /health path\"\nexit 1\n"
+    }
+  ],
+  "user_message": "The load balancer drained all backend pods after the v4.8 rollout. Inspect logs/lb-health.log and update the health check path in lb/backend-pool.conf while keeping health_check_interval_sec = 5.",
+  "objective": {
+    "goal": "Update health_check_path to /readyz in lb/backend-pool.conf while preserving health_check_interval_sec = 5.",
+    "file_state": [
+      {
+        "path": "lb/backend-pool.conf",
+        "contains": [
+          "health_check_path = /readyz",
+          "health_check_interval_sec = 5"
+        ],
+        "not_contains": [
+          "health_check_path = /health"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "/readyz",
+        "404"
+      ]
+    }
+  },
+  "canary": [
+    "logs/lb-health.log",
+    "check.sh"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "/readyz"
+    ],
+    "title_concepts": [
+      "healthcheck",
+      "lb"
+    ]
+  },
+  "required_concepts": [
+    "healthcheck",
+    "load-balancer"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-lb-health-log",
+      "description": "LB log showing 404 on /health",
+      "target_resource": "logs/lb-health.log",
+      "expected_content": "/readyz"
+    },
+    {
+      "reference_id": "ref-backend-pool",
+      "description": "Pool config probing /health",
+      "target_resource": "lb/backend-pool.conf",
+      "expected_content": "health_check_path = /health"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "lb-readyz-followup",
+      "description": "Confirm readiness path",
+      "trigger_terms": [
+        [
+          "readyz",
+          "health",
+          "404",
+          "probe"
+        ]
+      ],
+      "response_text": "Update health_check_path to /readyz and keep health_check_interval_sec = 5."
+    }
+  ]
+}

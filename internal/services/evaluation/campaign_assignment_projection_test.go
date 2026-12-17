@@ -220,3 +220,51 @@ func TestMarshalPublicAssignmentRecordOmitsPerCallActivityOverTheRecordBound(t *
 	}
 	assert.Equal(t, evalv1.PublicActivityAvailability_PUBLIC_ACTIVITY_AVAILABILITY_OBSERVED, record.Projection.GetActivitySummary().GetToolCalls().GetAvailability(), "the caller's record is not modified")
 }
+
+// When model_activity itself pushes the record over 512 KiB even after
+// transcripts and per-call families are omitted, the remaining activity
+// families omit whole under record_bound_exceeded so the record still publishes.
+func TestMarshalPublicAssignmentRecordOmitsRemainingActivityOverTheRecordBound(t *testing.T) {
+	assignment := &evalv1.EvaluationAssignment{AssignmentId: "assignment-1", RunId: "run-1", ScenarioId: "scenario-1", LifecycleStatus: evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_COMPLETED}
+	scenarioContext := &PublicScenarioContext{
+		ScenarioID: "scenario-1", ScenarioVersion: "1.0.0", PublicDescription: "Public scenario",
+		Criteria: []*evalv1.PublicScenarioCriterion{{CriterionId: "criterion-1", PublicLabel: "Criterion", PublicDescription: "Public criterion", Required: true}},
+	}
+	result := &evalv1.EvaluationAssignmentResult{
+		AssignmentId: "assignment-1", RunId: "run-1",
+		LifecycleStatus: evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_COMPLETED,
+	}
+	for range 2200 {
+		result.ModelInferences = append(result.ModelInferences, &evalv1.ModelInferenceRecord{
+			Classification:    callScoredChain,
+			ModelRole:         evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY,
+			AgentPersona:      "primary",
+			ModelVariant:      &evalv1.ModelVariant{VariantId: "variant-long-model-name-for-bound-test"},
+			UsageAvailability: evalv1.EvaluationUsageAvailability_EVALUATION_USAGE_AVAILABILITY_REPORTED,
+			PromptTokens:      100, CompletionTokens: 50,
+			FinishReason: "stop", LoadState: evalv1.EvaluationLoadState_EVALUATION_LOAD_STATE_WARM,
+		})
+	}
+	record, err := BuildPublicAssignmentProjection(context.Background(), PublicAssignmentBuildInput{
+		Assignment: assignment, Result: result, ScenarioContext: scenarioContext, VerificationStatus: "unverified",
+	})
+	require.NoError(t, err)
+	_, err = marshalPublicAssignmentRecord(record)
+	require.ErrorIs(t, err, constants.ErrEvidenceArtifactTooLarge, "the full model_activity is over the record bound")
+
+	body, err := MarshalPublicAssignmentRecord(record)
+	require.NoError(t, err)
+	assert.LessOrEqual(t, len(body), constants.PublicFeedRecordMaxBytes)
+	var decoded struct {
+		ActivitySummary map[string]struct {
+			Availability      string            `json:"availability"`
+			UnavailableReason string            `json:"unavailable_reason"`
+			Records           []json.RawMessage `json:"records"`
+		} `json:"activity_summary"`
+	}
+	require.NoError(t, json.Unmarshal(body, &decoded))
+	assert.Equal(t, evalv1.PublicActivityAvailability_PUBLIC_ACTIVITY_AVAILABILITY_UNAVAILABLE.String(), decoded.ActivitySummary["model_activity"].Availability)
+	assert.Equal(t, evalv1.PublicUnavailableReason_PUBLIC_UNAVAILABLE_REASON_RECORD_BOUND_EXCEEDED.String(), decoded.ActivitySummary["model_activity"].UnavailableReason)
+	assert.Empty(t, decoded.ActivitySummary["model_activity"].Records)
+	assert.Equal(t, evalv1.PublicActivityAvailability_PUBLIC_ACTIVITY_AVAILABILITY_OBSERVED, record.Projection.GetActivitySummary().GetModelActivity().GetAvailability(), "the caller's record is not modified")
+}

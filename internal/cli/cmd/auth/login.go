@@ -76,6 +76,7 @@ func newWebLoginCmd(use string, deps userEnrollmentDeps) *cobra.Command {
 		noSystemTrust bool
 		rotateCLI     bool
 		linkKey       string
+		persistCLIKey bool
 	)
 	cmd := &cobra.Command{
 		Use:   use,
@@ -88,6 +89,7 @@ the OS trust store, and register or confirm a passkey.`,
 				NoSystemTrust: noSystemTrust,
 				RotateCLI:     rotateCLI,
 				DeviceLinkKey: strings.TrimSpace(linkKey),
+				PersistCLIKey: persistCLIKey,
 			})
 		},
 	}
@@ -97,14 +99,17 @@ the OS trust store, and register or confirm a passkey.`,
 		"Rotate the CLI certificate and CLI session over mTLS; the previous session is ended and its certificates revoked.")
 	cmd.Flags().StringVar(&linkKey, constants.Flag.LinkKey, "",
 		"One-time Device Link Key minted on the Gateway for remote TLS 1.3 handshake pinning and recovery without a pre-installed CA bundle.")
+	cmd.Flags().BoolVar(&persistCLIKey, constants.Flag.PersistCLIKey, false,
+		"Persist the CLI private key sealed under the isolated identity keystore on headless hosts without an OS keyring (default uses an in-memory session agent).")
 	return cmd
 }
 
 // newCLILoginCmd builds the headless login form under the given name.
 func newCLILoginCmd(use string, deps userEnrollmentDeps) *cobra.Command {
 	var (
-		rotateCLI bool
-		linkKey   string
+		rotateCLI     bool
+		linkKey       string
+		persistCLIKey bool
 	)
 	cmd := &cobra.Command{
 		Use:   use,
@@ -117,6 +122,7 @@ identity is mTLS-only and cannot authenticate to the Console.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			opts := auth.CLILoginOptions(rotateCLI)
 			opts.DeviceLinkKey = strings.TrimSpace(linkKey)
+			opts.PersistCLIKey = persistCLIKey
 			return runUserEnrollment(cmd, deps, opts)
 		},
 	}
@@ -124,6 +130,8 @@ identity is mTLS-only and cannot authenticate to the Console.`,
 		"Rotate the CLI certificate and CLI session over mTLS; the previous session is ended and its certificates revoked.")
 	cmd.Flags().StringVar(&linkKey, constants.Flag.LinkKey, "",
 		"One-time Device Link Key minted on the Gateway for remote TLS 1.3 handshake pinning and recovery without a pre-installed CA bundle.")
+	cmd.Flags().BoolVar(&persistCLIKey, constants.Flag.PersistCLIKey, false,
+		"Persist the CLI private key sealed under the isolated identity keystore on headless hosts without an OS keyring (default uses an in-memory session agent).")
 	if use == "cli" {
 		cmd.Aliases = []string{"headless"}
 	}

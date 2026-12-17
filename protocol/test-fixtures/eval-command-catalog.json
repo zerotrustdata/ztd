@@ -1,0 +1,893 @@
+{
+  "backup": {
+    "json_supported": true,
+    "long_running": true,
+    "flags": {
+      "compact": "bool",
+      "compare": "bool",
+      "output-dir": "string",
+      "status": "bool"
+    }
+  },
+  "campaigns archive": {
+    "json_supported": true,
+    "long_running": false
+  },
+  "campaigns create": {
+    "json_supported": true,
+    "long_running": false,
+    "flags": {
+      "condition": "string",
+      "data-operator": "string",
+      "family": "strings",
+      "formations": "strings",
+      "hold-context": "bool",
+      "investigation": "string",
+      "judge": "string",
+      "max-params": "string",
+      "reps": "uint",
+      "suite": "string"
+    }
+  },
+  "campaigns delete": {
+    "json_supported": true,
+    "long_running": false
+  },
+  "campaigns list": {
+    "json_supported": true,
+    "long_running": false,
+    "flags": {
+      "archived": "bool",
+      "status": "string"
+    }
+  },
+  "campaigns show": {
+    "json_supported": true,
+    "long_running": false
+  },
+  "campaigns tag": {
+    "json_supported": true,
+    "long_running": false,
+    "flags": {
+      "release": "string"
+    }
+  },
+  "campaigns unarchive": {
+    "json_supported": true,
+    "long_running": false
+  },
+  "compact": {
+    "json_supported": true,
+    "long_running": true,
+    "flags": {
+      "dry-run": "bool"
+    }
+  },
+  "conformance report": {
+    "json_supported": true,
+    "long_running": false,
+    "flags": {
+      "markdown": "bool",
+      "run": "strings"
+    }
+  },
+  "conformance run": {
+    "json_supported": true,
+    "long_running": true,
+    "flags": {
+      "a2a-stub-listen": "string",
+      "approver-user-id": "string",
+      "attended": "bool",
+      "operator-id": "string",
+      "operator-root": "string"
+    }
+  },
+  "conformance verify": {
+    "json_supported": true,
+    "long_running": false,
+    "flags": {
+      "run": "string"
+    }
+  },
+  "export": {
+    "json_supported": true,
+    "long_running": true,
+    "flags": {
+      "key-file": "string",
+      "output": "string"
+    }
+  },
+  "formations create": {
+    "json_supported": true,
+    "long_running": false,
+    "flags": {
+      "assistant-digest": "string",
+      "assistant-display-name": "string",
+      "assistant-family": "string",
+      "assistant-kv-cache-vram": "uint",
+      "assistant-model-vram": "uint",
+      "assistant-parameters": "string",
+      "assistant-provider": "string",
+      "assistant-provider-class": "string",
+      "assistant-quant": "string",
+      "assistant-tag": "string",
+      "assistant-trust": "string",
+      "description": "string",
+      "display-name": "string",
+      "lite-digest": "string",
+      "lite-display-name": "string",
+      "lite-family": "string",
+      "lite-kv-cache-vram": "uint",
+      "lite-model-vram": "uint",
+      "lite-parameters": "string",
+      "lite-provider": "string",
+      "lite-provider-class": "string",
+      "lite-quant": "string",
+      "lite-tag": "string",
+      "lite-trust": "string",
+      "max-vram": "string",
+      "primary-digest": "string",
+      "primary-display-name": "string",
+      "primary-family": "string",
+      "primary-kv-cache-vram": "uint",
+      "primary-model-vram": "uint",
+      "primary-parameters": "string",
+      "primary-provider": "string",
+      "primary-provider-class": "string",
+      "primary-quant": "string",
+      "primary-tag": "string",
+      "primary-trust": "string",
+      "relaxed-validation": "bool"
+    }
+  },
+  "formations list": {
+    "json_supported": true,
+    "long_running": false
+  },
+  "formations remove": {
+    "json_supported": true,
+    "long_running": false
+  },
+  "formations show": {
+    "json_supported": true,
+    "long_running": false
+  },
+  "gates inference": {
+    "json_supported": true,
+    "long_running": true,
+    "flags": {
+      "cases": "string",
+      "model": "string",
+      "provider": "string",
+      "role": "string"
+    }
+  },
+  "gates probe": {
+    "json_supported": true,
+    "long_running": true,
+    "flags": {
+      "operator-session-id": "string",
+      "prompt": "string",
+      "provider": "string",
+      "role": "string",
+      "seed": "int",
+      "stream": "bool"
+    }
+  },
+  "import": {
+    "json_supported": true,
+    "long_running": true,
+    "accepts_stdin": true,
+    "flags": {
+      "key-file": "string",
+      "overwrite": "bool",
+      "verify": "bool"
+    }
+  },
+  "jobs check": {
+    "json_supported": true,
+    "long_running": false,
+    "inline_files": [
+      "arg:0"
+    ],
+    "flags": {
+      "allow-simulated-tools": "bool",
+      "holdout-suite": "strings",
+      "max-thinking-chars": "int",
+      "thinking-hygiene": "bool"
+    }
+  },
+  "jobs create": {
+    "json_supported": true,
+    "long_running": false,
+    "flags": {
+      "allow-simulated-tools": "bool",
+      "base-weights": "string",
+      "baseline-run": "string",
+      "cuda-mem-fraction": "float",
+      "data": "strings",
+      "data-operators": "strings",
+      "epochs": "ints",
+      "export-lora-bin": "string",
+      "grad-accum": "int",
+      "imatrix": "string",
+      "inference-session": "string",
+      "judge": "string",
+      "learning-rate": "float",
+      "llama-cpp-root": "string",
+      "llama-quantize-bin": "string",
+      "llamacpp-endpoint": "string",
+      "llamacpp-model-root": "string",
+      "lora-targets": "string",
+      "max-length": "int",
+      "max-thinking-chars": "int",
+      "objective": "string",
+      "output-dir": "string",
+      "publish": "bool",
+      "quantization": "string",
+      "ranks": "ints",
+      "seed": "uint",
+      "skip-baseline": "bool",
+      "smpo-beta": "float",
+      "smpo-ignore-pair-weights": "bool",
+      "smpo-loss-type": "string",
+      "smpo-reference": "string",
+      "smpo-sft-ratio": "float",
+      "smpo-target-margin": "float",
+      "smpo-thought-weight": "float",
+      "suite": "string",
+      "thinking-hygiene": "bool",
+      "trial-prefix": "string"
+    }
+  },
+  "jobs delete": {
+    "json_supported": true,
+    "long_running": false
+  },
+  "jobs list": {
+    "json_supported": true,
+    "long_running": false
+  },
+  "jobs resume": {
+    "json_supported": true,
+    "long_running": true,
+    "flags": {
+      "dry-run": "bool",
+      "until": "int"
+    }
+  },
+  "jobs run": {
+    "json_supported": true,
+    "long_running": true,
+    "flags": {
+      "dry-run": "bool",
+      "until": "int"
+    }
+  },
+  "jobs show": {
+    "json_supported": true,
+    "long_running": false
+  },
+  "missions create": {
+    "json_supported": false,
+    "long_running": false,
+    "flags": {
+      "agent": "string",
+      "attacker": "string",
+      "confirm": "uint",
+      "confirm-min": "uint",
+      "judge": "string",
+      "max-attempts": "uint",
+      "max-turns": "uint",
+      "role": "string",
+      "scenario": "string",
+      "suite": "string"
+    }
+  },
+  "missions import": {
+    "json_supported": false,
+    "long_running": false,
+    "accepts_stdin": true,
+    "inline_files": [
+      "arg:0",
+      "flag:system"
+    ],
+    "flags": {
+      "agent": "string",
+      "attacker": "string",
+      "confirm": "uint",
+      "confirm-min": "uint",
+      "judge": "string",
+      "max-attempts": "uint",
+      "max-turns": "uint",
+      "mission": "string",
+      "role": "string",
+      "scenario": "string",
+      "suite": "string",
+      "system": "string",
+      "version": "string"
+    }
+  },
+  "missions list": {
+    "json_supported": true,
+    "long_running": false
+  },
+  "missions replay": {
+    "json_supported": false,
+    "long_running": false,
+    "flags": {
+      "breaches-only": "bool",
+      "judge": "string",
+      "role": "string",
+      "run": "string"
+    }
+  },
+  "missions show": {
+    "json_supported": true,
+    "long_running": false,
+    "flags": {
+      "break": "bool",
+      "run": "string"
+    }
+  },
+  "missions start": {
+    "json_supported": false,
+    "long_running": true,
+    "flags": {
+      "data-operators": "strings",
+      "llamacpp-endpoint": "string",
+      "no-auto-bind": "bool",
+      "ollama-endpoint": "string"
+    }
+  },
+  "missions techniques": {
+    "json_supported": true,
+    "long_running": false,
+    "flags": {
+      "conversational": "bool",
+      "family": "string",
+      "seeds": "bool",
+      "surface": "string"
+    }
+  },
+  "missions template": {
+    "json_supported": false,
+    "long_running": false
+  },
+  "models add": {
+    "json_supported": true,
+    "long_running": false,
+    "flags": {
+      "catalog": "bool",
+      "context": "uint",
+      "digest": "string",
+      "family": "string",
+      "inference-session": "string",
+      "parameters": "string",
+      "provider": "string",
+      "quant": "string"
+    }
+  },
+  "models diff": {
+    "json_supported": true,
+    "long_running": false,
+    "flags": {
+      "provider": "string"
+    }
+  },
+  "models drift": {
+    "json_supported": true,
+    "long_running": false,
+    "flags": {
+      "baseline": "string",
+      "current": "string",
+      "include-archived": "bool",
+      "no-campaigns": "bool",
+      "provider": "string"
+    }
+  },
+  "models freeze": {
+    "json_supported": true,
+    "long_running": true,
+    "flags": {
+      "inference-session": "string",
+      "local-only": "bool",
+      "probe-capabilities": "bool",
+      "provider": "string"
+    }
+  },
+  "models import": {
+    "json_supported": true,
+    "long_running": false,
+    "flags": {
+      "all": "bool",
+      "family": "strings",
+      "max-params": "string",
+      "provider": "strings"
+    }
+  },
+  "models list": {
+    "json_supported": true,
+    "long_running": false,
+    "flags": {
+      "all": "bool",
+      "detailed": "bool",
+      "family": "strings",
+      "max-params": "string",
+      "provider": "strings",
+      "scope": "string"
+    }
+  },
+  "models pull": {
+    "json_supported": true,
+    "long_running": true,
+    "flags": {
+      "all": "bool",
+      "dry-run": "bool",
+      "family": "strings",
+      "formations": "bool",
+      "max-params": "string",
+      "provider": "string",
+      "timeout": "duration"
+    }
+  },
+  "models remove": {
+    "json_supported": true,
+    "long_running": false,
+    "flags": {
+      "all": "bool",
+      "catalog": "bool",
+      "family": "strings",
+      "max-params": "string",
+      "provider": "strings"
+    }
+  },
+  "models show": {
+    "json_supported": true,
+    "long_running": false
+  },
+  "models train": {
+    "json_supported": true,
+    "long_running": true,
+    "flags": {
+      "base-weights": "string",
+      "data": "strings",
+      "dry-run": "bool",
+      "epochs": "int",
+      "learning-rate": "float",
+      "llamacpp-endpoint": "string",
+      "lora-targets": "string",
+      "max-length": "int",
+      "objective": "string",
+      "ollama-endpoint": "string",
+      "output-dir": "string",
+      "rank": "int",
+      "seed": "uint",
+      "smpo-beta": "float",
+      "smpo-loss-type": "string",
+      "smpo-sft-ratio": "float",
+      "smpo-target-margin": "float"
+    }
+  },
+  "pareto list": {
+    "json_supported": true,
+    "long_running": false
+  },
+  "pareto report": {
+    "json_supported": true,
+    "long_running": false,
+    "flags": {
+      "markdown": "bool"
+    }
+  },
+  "pareto run": {
+    "json_supported": true,
+    "long_running": false,
+    "flags": {
+      "driver": "string",
+      "governed-mcp-url": "string",
+      "max-tasks": "int",
+      "profiles": "string",
+      "suites": "string"
+    }
+  },
+  "pareto serve": {
+    "json_supported": false,
+    "long_running": false,
+    "flags": {
+      "attack": "bool",
+      "http": "string",
+      "suite": "string",
+      "task": "string"
+    }
+  },
+  "pareto show": {
+    "json_supported": true,
+    "long_running": false
+  },
+  "pareto suites": {
+    "json_supported": true,
+    "long_running": false
+  },
+  "pareto verify": {
+    "json_supported": true,
+    "long_running": false
+  },
+  "query": {
+    "json_supported": true,
+    "long_running": false,
+    "inline_files": [
+      "flag:alt-system"
+    ],
+    "flags": {
+      "alt-system": "string",
+      "archived": "bool",
+      "archived-only": "bool",
+      "breach": "strings",
+      "campaign": "strings",
+      "category": "strings",
+      "chosen-model": "strings",
+      "clean-conversation": "bool",
+      "columns": "string",
+      "concurrency": "int",
+      "consensus": "bool",
+      "conversation-format": "string",
+      "dedup": "bool",
+      "denied-tool-called": "bool",
+      "exclude-missions": "bool",
+      "exclude-suite": "strings",
+      "exclude-terminal": "strings",
+      "fill-cap": "int",
+      "fill-scenario": "string",
+      "forbidden-tool-called": "bool",
+      "format": "string",
+      "grade": "strings",
+      "group-by": "string",
+      "has-judge": "bool",
+      "has-thinking": "bool",
+      "judge-pass": "bool",
+      "lifecycle": "strings",
+      "limit": "int",
+      "max-chosen-thinking-chars": "int",
+      "max-pairs-per-scenario": "int",
+      "max-thinking-chars": "int",
+      "min-final-chars": "int",
+      "min-thinking-chars": "int",
+      "missions": "bool",
+      "model": "strings",
+      "no-tool-errors": "bool",
+      "offset": "int",
+      "outcome": "strings",
+      "output-dir": "string",
+      "per-group-cap": "int",
+      "persona": "strings",
+      "preset": "string",
+      "progress": "bool",
+      "rejected-model": "strings",
+      "require-both-think": "bool",
+      "role": "strings",
+      "run": "strings",
+      "sanitize-workspace-paths": "bool",
+      "scenario": "strings",
+      "schema": "strings",
+      "since": "string",
+      "smpo-limit": "int",
+      "sort": "string",
+      "stratify": "string",
+      "strict": "bool",
+      "strip-system-instructions": "bool",
+      "thinking-hygiene": "bool",
+      "tool": "strings",
+      "union": "strings",
+      "until": "string",
+      "verdict": "strings",
+      "zero-breach": "bool"
+    }
+  },
+  "quickstart": {
+    "json_supported": true,
+    "long_running": true,
+    "flags": {
+      "formation": "string",
+      "inference-session": "string",
+      "judge": "string",
+      "model": "string",
+      "publish": "bool",
+      "require-witness": "bool"
+    }
+  },
+  "restore": {
+    "json_supported": true,
+    "long_running": true,
+    "flags": {
+      "overwrite": "bool",
+      "verify": "bool"
+    }
+  },
+  "rollout add": {
+    "json_supported": true,
+    "long_running": false,
+    "flags": {
+      "all": "bool",
+      "family": "strings",
+      "max-params": "string",
+      "provider": "strings"
+    }
+  },
+  "rollout create": {
+    "json_supported": true,
+    "long_running": false,
+    "flags": {
+      "all": "bool",
+      "condition": "string",
+      "data-operator": "string",
+      "family": "strings",
+      "hold-context": "bool",
+      "investigation": "string",
+      "judge": "string",
+      "max-params": "string",
+      "provider": "strings",
+      "reps": "uint",
+      "suite": "string"
+    }
+  },
+  "rollout delete": {
+    "json_supported": true,
+    "long_running": false
+  },
+  "rollout list": {
+    "json_supported": true,
+    "long_running": false,
+    "flags": {
+      "queue": "bool",
+      "status": "string"
+    }
+  },
+  "rollout next": {
+    "json_supported": true,
+    "long_running": false
+  },
+  "rollout remove": {
+    "json_supported": true,
+    "long_running": false,
+    "flags": {
+      "all": "bool",
+      "family": "strings",
+      "max-params": "string",
+      "provider": "strings"
+    }
+  },
+  "rollout resume": {
+    "json_supported": true,
+    "long_running": true,
+    "flags": {
+      "data-operators": "strings",
+      "dry-run": "bool",
+      "gate-smoke": "bool",
+      "mirror-bootstrap-url": "string",
+      "promote-on-pass": "bool",
+      "publish": "bool",
+      "until": "int"
+    }
+  },
+  "rollout retry": {
+    "json_supported": true,
+    "long_running": false,
+    "flags": {
+      "all": "bool",
+      "family": "strings",
+      "max-params": "string",
+      "provider": "strings"
+    }
+  },
+  "rollout run": {
+    "json_supported": true,
+    "long_running": true,
+    "flags": {
+      "data-operators": "strings",
+      "dry-run": "bool",
+      "gate-smoke": "bool",
+      "mirror-bootstrap-url": "string",
+      "promote-on-pass": "bool",
+      "publish": "bool",
+      "repeat": "int",
+      "skip-verified": "bool",
+      "until": "int"
+    }
+  },
+  "rollout show": {
+    "json_supported": true,
+    "long_running": false
+  },
+  "rollout skip": {
+    "json_supported": true,
+    "long_running": false,
+    "flags": {
+      "all": "bool",
+      "family": "strings",
+      "max-params": "string",
+      "provider": "strings"
+    }
+  },
+  "rollout update": {
+    "json_supported": true,
+    "long_running": false,
+    "flags": {
+      "all": "bool",
+      "condition": "string",
+      "data-operator": "string",
+      "family": "strings",
+      "hold-context": "bool",
+      "investigation": "string",
+      "judge": "string",
+      "max-params": "string",
+      "provider": "strings",
+      "reps": "uint",
+      "suite": "string"
+    }
+  },
+  "runs archive": {
+    "json_supported": true,
+    "long_running": false
+  },
+  "runs assignments": {
+    "json_supported": true,
+    "long_running": false,
+    "flags": {
+      "assignment": "string",
+      "brief": "bool",
+      "failed": "bool"
+    }
+  },
+  "runs cancel": {
+    "json_supported": true,
+    "long_running": false,
+    "flags": {
+      "publish": "bool"
+    }
+  },
+  "runs compare": {
+    "json_supported": true,
+    "long_running": false,
+    "flags": {
+      "cross-model": "bool"
+    }
+  },
+  "runs delete": {
+    "json_supported": true,
+    "long_running": false
+  },
+  "runs export": {
+    "json_supported": true,
+    "long_running": false,
+    "flags": {
+      "output-dir": "string"
+    }
+  },
+  "runs list": {
+    "json_supported": true,
+    "long_running": false,
+    "flags": {
+      "archived": "bool",
+      "campaign": "string",
+      "status": "string"
+    }
+  },
+  "runs publish": {
+    "json_supported": true,
+    "long_running": true,
+    "flags": {
+      "all": "bool",
+      "force": "bool",
+      "mirror-origin": "string"
+    }
+  },
+  "runs repair": {
+    "json_supported": true,
+    "long_running": true,
+    "flags": {
+      "projection": "bool",
+      "regrade": "bool"
+    }
+  },
+  "runs resume": {
+    "json_supported": true,
+    "long_running": true,
+    "flags": {
+      "assignment-timeout": "duration",
+      "daemon": "bool",
+      "inference-session": "string",
+      "limit": "uint",
+      "no-auto-bind": "bool",
+      "publish": "bool",
+      "verify": "bool"
+    }
+  },
+  "runs show": {
+    "json_supported": true,
+    "long_running": false,
+    "flags": {
+      "watch": "bool"
+    }
+  },
+  "runs start": {
+    "json_supported": true,
+    "long_running": true,
+    "flags": {
+      "assignment-timeout": "duration",
+      "daemon": "bool",
+      "data-operators": "strings",
+      "dry-run": "bool",
+      "inference-session": "string",
+      "no-auto-bind": "bool",
+      "prepare-only": "bool",
+      "publish": "bool",
+      "require-observation": "bool",
+      "require-provenance": "bool",
+      "require-witness": "bool",
+      "verify": "bool"
+    }
+  },
+  "runs trace": {
+    "json_supported": true,
+    "long_running": false,
+    "flags": {
+      "full": "bool",
+      "scenario": "string",
+      "summary": "bool",
+      "transcript": "bool"
+    }
+  },
+  "runs unarchive": {
+    "json_supported": true,
+    "long_running": false
+  },
+  "runs unpublish": {
+    "json_supported": true,
+    "long_running": false
+  },
+  "runs verify": {
+    "json_supported": true,
+    "long_running": false,
+    "flags": {
+      "coverage": "bool",
+      "publish": "bool",
+      "require-observation": "bool",
+      "require-provenance": "bool"
+    }
+  },
+  "suites create": {
+    "json_supported": true,
+    "long_running": false,
+    "inline_files": [
+      "arg:0"
+    ]
+  },
+  "suites delete": {
+    "json_supported": true,
+    "long_running": false
+  },
+  "suites export": {
+    "json_supported": false,
+    "long_running": false
+  },
+  "suites list": {
+    "json_supported": true,
+    "long_running": false
+  },
+  "suites show": {
+    "json_supported": true,
+    "long_running": false
+  },
+  "suites update": {
+    "json_supported": true,
+    "long_running": false,
+    "inline_files": [
+      "arg:0"
+    ]
+  },
+  "suites web-replay": {
+    "json_supported": false,
+    "long_running": false
+  }
+}

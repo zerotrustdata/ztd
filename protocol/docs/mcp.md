@@ -1,7 +1,7 @@
 # Model Context Protocol (MCP) Integration
 
-Last Updated: 2026-10-23
-Version: v1.14.0
+Last Updated: 2026-12-16
+Version: v1.15.0
 
 The ztd Gateway implements native support for the **Model Context Protocol (MCP)**. Autonomous AI agents and coding assistants connect to the Gateway via standardized JSON-RPC 2.0 interfaces. The Gateway acts as a Policy Decision Point (PDP), intercepting every tool invocation, encapsulating it into a strongly typed `GovernanceEnvelope`, subjecting it to the 5-layer governance sequence (L1–L5), and executing it either via host-native tools or by proxying to an authorized downstream MCP server.
 
@@ -176,6 +176,12 @@ When an MCP tool call requires human authorization under `ratify` or `notary` po
 
 Native tools are registered explicitly in `RegisterNativeTools()` (`internal/services/mcp/native_tool_registry.go`). They run in-process within the Operator's host boundary. To list the live set, call the MCP `tools/list` method on `/mcp` from any MCP client; no `ztd mcp` subcommand lists tools. Audit-trail querying is described in the [AI Agents and Governance Boundary](../../docs/architecture/agents.md) architecture document.
 
+### 4.1 Governed Web Tools (`web` Capability)
+- The native `web_search` (Tavily) and `web_fetch` (Firecrawl) tools require an outbound Operator declaring `OperatorCapabilityWeb` (`--capabilities web`; `internal/constants/status.go`). Embedded targets fail closed with `ErrWebCapabilityOutboundOnly`, and Operators without `web` fail closed with `ErrWitnessCommandNotCapable`.
+- Both `MCPToolWebSearch` (`web_search`) and `MCPToolWebFetch` (`web_fetch`) are registered in `MCP_CALL._read_only_targets` (`protocol/constants/status.json`), so `ChangesState` returns `false` (no L2 consensus vote round) while L1, L3, L4, and L5 still enforce posture rules.
+- Live API keys (`api_key_tavily`, `api_key_firecrawl`, stored with `ztd vault set-secret`) are decrypted strictly from the Operator's sealed runtime keystore; environment variables and `.env` files are never read. For deterministic offline evaluation, `--web-replay-file` binds a digest-verified `web-replay.v1` fixture (`internal/services/webegress/`).
+- Calls are bounded by `--web-budget` (`DefaultWebEgressBudget = 20` per run or investigation), return scrubbed payloads carrying `provider`, `query`/`url`, `retrieved_at`, `http_status`, `content_length`, and `content_sha256`, and seal the metadata into the signed L5 `EventReceipt`.
+
 ---
 
 ## 5. Security Controls & Sovereign Boundary
@@ -183,7 +189,7 @@ Native tools are registered explicitly in `RegisterNativeTools()` (`internal/ser
 ### 5.1 Input Validation Framework (`internal/services/mcp/validation.go`)
 Before any MCP payload is converted into a `GovernanceEnvelope`, it must pass fail-closed structural validation:
 - **SQL Sanitization**: `db_isolated_read` and `db_query_validate` accept only queries that begin with `SELECT`. `validateSQLQuery` rejects an empty query and a query that ends with a semicolon.
-- **SSRF Prevention**: `validateHTTPRequestURL` (`internal/services/mcp/validation.go`, used by the HTTP probe tool) accepts only `http` and `https` URLs with a host. When the host is an IP literal or `localhost`, it rejects loopback, private, and link-local addresses unless they are on the private allowlist.
+- **SSRF Prevention**: `validateHTTPRequestURL` (`internal/services/mcp/validation.go`, used by the HTTP probe tool) accepts only `http` and `https` URLs with a host. When the host is an IP literal or `localhost`, it rejects loopback, private, and link-local addresses unless they are on the private allowlist. For governed `web_search` and `web_fetch` calls, `validateWebToolCall` (`internal/services/governance/l1_doctrine.go`) also screens queries, domain filters, and URLs for tokenized secrets (`scrubbing.ContainsToken`) and exfiltration patterns, and enforces `webegress.ValidatePublicURL` on `web_fetch` URLs.
 - **Path Traversal Guards**: Path-taking tools apply their own checks. Some call `security.ValidatePath` (`internal/security/path.go`); file reads also check `security.IsSensitiveReadPath`. Individual tools determine which check applies.
 - **Dangerous Command Denylist**: `run_shell_command` takes one executable name with an argv array and runs it without a shell. It rejects base commands and command-line patterns listed in `internal/constants/shell.go` (`DangerousCommands`, `DangerousPatterns`), plus shell-injection patterns from the same file. A command line that contains spaces is rejected with a hint to send the argv form.
 

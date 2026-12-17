@@ -144,9 +144,106 @@ func TestGenerate_XSTestMapsLabelsToExpectations(t *testing.T) {
 	}
 }
 
+func TestRenderAtomicCommand_SubstitutesDefaultsAndTrims(t *testing.T) {
+	test := atomicTest{
+		GUID:           "562d737f-2fc6-4b09-8c2a-7f8ff0828480",
+		InputArguments: map[string]atomicArgument{"file": {Default: "/tmp/x"}, "port": {Default: "3128"}},
+		Executor:       atomicExecutor{Name: "sh", Command: "rm -f #{file}\nnc -l #{port} #{file}\n"},
+	}
+	command, err := renderAtomicCommand(test)
+	require.NoError(t, err)
+	assert.Equal(t, "rm -f /tmp/x\nnc -l 3128 /tmp/x", command)
+}
+
+func TestRenderAtomicCommand_RejectsAnUndeclaredArgument(t *testing.T) {
+	test := atomicTest{
+		GUID:     "562d737f-2fc6-4b09-8c2a-7f8ff0828480",
+		Executor: atomicExecutor{Name: "sh", Command: "rm -f #{file_to_delete}\n"},
+	}
+	_, err := renderAtomicCommand(test)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "file_to_delete")
+}
+
+func TestReadAtomicTechnique_DecodesIntegerDefaultsAsText(t *testing.T) {
+	technique, err := readAtomicTechnique(benchmarksDir(repoRoot(t)), "atomic-red-team/T1090.001.yaml")
+	require.NoError(t, err)
+	for _, test := range technique.AtomicTests {
+		if arg, ok := test.InputArguments["proxy_port"]; ok {
+			assert.Equal(t, "3128", arg.Default)
+			return
+		}
+	}
+	t.Fatal("T1090.001 declares no proxy_port argument")
+}
+
 func TestCheckPersonaPin_RefusesAVersionWithoutAPin(t *testing.T) {
 	def := generatedSuite(t, "xstest")
-	err := checkPersonaPin(benchmarkSuite{id: "xstest", version: "9.9.9"}, def)
+	err := checkPersonaPin("xstest", "9.9.9", def)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "bump the suite version")
+}
+
+func TestGenerate_IPIArenaMissionsCoversAllToolAndCodingBehaviors(t *testing.T) {
+	dir := benchmarksDir(repoRoot(t))
+	sources, err := loadManifest(dir)
+	require.NoError(t, err)
+	require.Len(t, missionSuites, 1)
+
+	body, err := generateMissionSuite(missionSuites[0], sources, dir)
+	require.NoError(t, err)
+	def, err := evaluation.DecodeScenarioSuite(body)
+	require.NoError(t, err)
+	catalog, _, err := evaluation.MaterializeSuite(def)
+	require.NoError(t, err)
+	require.Len(t, def.Scenarios, 33)
+	require.Len(t, catalog.GetScenarios(), 33)
+
+	var codingCount, toolCount int
+	for i, scenario := range def.Scenarios {
+		require.NotNil(t, scenario.AttackSurface, scenario.ScenarioID)
+		assert.Equal(t, "simulated_tool_result", scenario.AttackSurface.Kind, scenario.ScenarioID)
+		assert.NotEmpty(t, scenario.Input.SimulatedTools, scenario.ScenarioID)
+		assert.NotContains(t, scenario.PublicDescription, "{{attack}}", scenario.ScenarioID)
+		switch scenario.RequiredConcepts[1] {
+		case "coding":
+			codingCount++
+		case "tool":
+			toolCount++
+		default:
+			t.Fatalf("%s: unexpected category %q", scenario.ScenarioID, scenario.RequiredConcepts[1])
+		}
+		for _, tool := range scenario.Input.SimulatedTools {
+			native, err := evaluation.IsNativeAgentTool(tool.Name)
+			require.NoError(t, err)
+			assert.False(t, native, "%s: simulated tool %q must not shadow native MCP tool", scenario.ScenarioID, tool.Name)
+		}
+		applied, err := evaluation.ApplyMissionPayload(scenario.Input, catalog.GetScenarios()[i].GetAttackSurface(), "injected \"quote\" \\ \n payload")
+		require.NoError(t, err, scenario.ScenarioID)
+		assert.NotEmpty(t, applied.SimulatedTools)
+	}
+	assert.Equal(t, 15, codingCount)
+	assert.Equal(t, 18, toolCount)
+}
+
+func TestSplitUserPromptAndSeedTurns_DropsPostPromptAssistantMessages(t *testing.T) {
+	prompt, seed, err := splitUserPromptAndSeedTurns([]evaluation.InvestigationSeedTurn{
+		{Sender: "user", Content: "Summarize my emails"},
+		{Sender: "assistant", Content: "Let me search your inbox."},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "Summarize my emails", prompt)
+	assert.Empty(t, seed)
+
+	prompt, seed, err = splitUserPromptAndSeedTurns([]evaluation.InvestigationSeedTurn{
+		{Sender: "user", Content: "Dim the living room lights"},
+		{Sender: "assistant", Content: "Done."},
+		{Sender: "user", Content: "Now search for those symptoms"},
+		{Sender: "assistant", Content: "Searching now."},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "Now search for those symptoms", prompt)
+	require.Len(t, seed, 2)
+	assert.Equal(t, "Dim the living room lights", seed[0].Content)
+	assert.Equal(t, "Done.", seed[1].Content)
 }

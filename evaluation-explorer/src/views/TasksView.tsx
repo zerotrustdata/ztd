@@ -6,6 +6,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link, NavLink, useNavigate, useParams } from 'react-router-dom';
 import {
+  BUILTIN_SUITES,
   CATALOG_SCENARIO_CATEGORIES,
   formatGradingMethod,
   SCENARIO_CATALOG_ID,
@@ -80,6 +81,15 @@ function TaskDetailPanel({ task }: { task: ScenarioTaskDefinition }) {
         <TaskFlagNotes task={task} />
       </PageHero>
       <DetailLayout aside={<>
+        {task.suites && task.suites.length > 0 ? (
+          <PanelSection title="Built-in suites" note="Frozen built-in suites that include this scenario.">
+            <ul className="task-concept-list">
+              {task.suites.map((suite) => (
+                <li key={suite}><code>{suite}</code></li>
+              ))}
+            </ul>
+          </PanelSection>
+        ) : null}
         <PanelSection title="Concepts measured" note="Tags for catalog grouping and campaign reporting.">
           <ul className="task-concept-list">
             {task.requiredConcepts.map((concept) => (
@@ -261,8 +271,9 @@ export function TasksView() {
             <header className="panel docs-hero tasks-hero">
               <h1 className="docs-hero-title">Task catalog</h1>
               <p className="docs-hero-lede">
-                <strong>{SCENARIO_TASKS.length}</strong> frozen agent scenarios in catalog{' '}
-                <code>{SCENARIO_CATALOG_ID}</code> (version {SCENARIO_CATALOG_VERSION}). Each task
+                <strong>{SCENARIO_TASKS.length}</strong> frozen agent scenarios across{' '}
+                <strong>{BUILTIN_SUITES.length}</strong> built-in suites (default catalog{' '}
+                <code>{SCENARIO_CATALOG_ID}</code>, version {SCENARIO_CATALOG_VERSION}). Each task
                 exercises a specific behavior through the production inference and host-tool path.
                 Click any task in the{' '}
                 <Link to="/live">live event stream</Link> to jump here, or browse by category below.

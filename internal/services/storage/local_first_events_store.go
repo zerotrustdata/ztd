@@ -90,10 +90,14 @@ type LocalFirstEventsStoreConfig struct {
 	PinnedAuditorPublicKey *mldsa.PublicKey
 }
 
+// DefaultAuditRetentionDays is the default number of days chained audit events
+// are retained before checkpointing and pruning.
+const DefaultAuditRetentionDays = 90
+
 // DefaultLocalFirstEventsStoreConfig returns the default configuration for the events store.
 func DefaultLocalFirstEventsStoreConfig() *LocalFirstEventsStoreConfig {
 	return &LocalFirstEventsStoreConfig{
-		RetentionDays:        90,
+		RetentionDays:        DefaultAuditRetentionDays,
 		PruneIntervalMinutes: 60,
 	}
 }
@@ -1712,10 +1716,11 @@ func newFileMutationUID() (string, error) {
 	return hex.EncodeToString(raw), nil
 }
 
-// encryptEventsContent encrypts content with the runtime vault, binding the "table.column"
-// and row identity as AEAD associated data. It is the single content-encryption path for
-// every store that writes encrypted columns (the events store, the commitment ledger, and
-// the suspended transaction store). A nil or locked vault returns
+// encryptEventsContent compresses (when smaller) and encrypts content with the
+// runtime vault, binding the "table.column" and row identity as AEAD associated
+// data. It is the single content-encryption path for every store that writes
+// encrypted columns (the events store, the commitment ledger, and the suspended
+// transaction store). A nil or locked vault returns
 // ErrLocalFirstEventsStoreVaultLocked; there is no plaintext branch.
 func encryptEventsContent(v *vault.Vault, column, rowID, content string) ([]byte, error) {
 	if v == nil || !v.IsUnlocked() {
@@ -1724,7 +1729,11 @@ func encryptEventsContent(v *vault.Vault, column, rowID, content string) ([]byte
 	if content == "" {
 		return nil, nil
 	}
-	encrypted, err := v.EncryptWithAAD([]byte(content), EventsContentAAD(column, rowID))
+	framed, err := sqliteutil.CompressFramed([]byte(content))
+	if err != nil {
+		return nil, fmt.Errorf("%w: compress: %w", constants.ErrLocalFirstEventsStoreEncryptFailed, err)
+	}
+	encrypted, err := v.EncryptWithAAD(framed, EventsContentAAD(column, rowID))
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", constants.ErrLocalFirstEventsStoreEncryptFailed, err)
 	}
@@ -1746,7 +1755,11 @@ func decryptEventsContent(v *vault.Vault, column, rowID string, data []byte) (st
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", constants.ErrLocalFirstEventsStoreDecryptFailed, err)
 	}
-	return string(decrypted), nil
+	plain, err := sqliteutil.DecompressFramed(decrypted)
+	if err != nil {
+		return "", fmt.Errorf("%w: decompress: %w", constants.ErrLocalFirstEventsStoreDecryptFailed, err)
+	}
+	return string(plain), nil
 }
 
 // encryptColumn encrypts one named content column value for one row. Fail-closed: a

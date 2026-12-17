@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 	"sync"
 	"time"
 
@@ -275,7 +274,7 @@ func (tv *L4Warden) VerifyEnvelope(ctx context.Context, envelope *govtypes.Gover
 	}
 
 	doctrineStart := governanceMonotonicNow()
-	doctrineErr := tv.evaluateDoctrine(decodedPayload)
+	doctrineErr := tv.evaluateDoctrine(envelope, decodedPayload)
 	l1Outcome := operatorv1.DeterministicStageOutcome_DETERMINISTIC_STAGE_OUTCOME_VERIFIED
 	if doctrineErr != nil {
 		l1Outcome = operatorv1.DeterministicStageOutcome_DETERMINISTIC_STAGE_OUTCOME_FAILED
@@ -491,13 +490,12 @@ func (tv *L4Warden) verifyPreDoctrine(ctx context.Context, envelope *govtypes.Go
 	return decodedPayload, nil
 }
 
-// evaluateDoctrine runs L1 Doctrine over the decoded payload. The only error it
-// returns is one wrapping constants.ErrTxL1ValidationFailed, so a non-nil result
-// means doctrine ran and rejected the payload.
-func (tv *L4Warden) evaluateDoctrine(decodedPayload proto.Message) error {
-	if violations := tv.doctrine.ValidatePayload(decodedPayload); len(violations) > 0 {
-		tv.logger.Error("Doctrine (L1Doctrine) validation failed", "violation_count", len(violations))
-		return fmt.Errorf("%w: %s", constants.ErrTxL1ValidationFailed, strings.Join(violations, ", "))
+// evaluateDoctrine runs L1 Doctrine (and attached DataFlowPolicyGuard) over the
+// envelope and decoded payload. Every rejection wraps constants.ErrTxL1ValidationFailed.
+func (tv *L4Warden) evaluateDoctrine(envelope *govtypes.GovernanceEnvelope, decodedPayload proto.Message) error {
+	if err := tv.doctrine.ValidateEnvelope(envelope, decodedPayload); err != nil {
+		tv.logger.Error("Doctrine (L1Doctrine) validation failed", logging.ErrorKind(err))
+		return err
 	}
 	return nil
 }

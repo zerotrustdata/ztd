@@ -57,6 +57,7 @@ func (e *StatusError) Is(target error) bool {
 	// mistaking a mention in response details for the failure itself.
 	switch target {
 	case constants.ErrPlatformEnrollmentRequiresBootstrap,
+		constants.ErrPlatformEnrollmentSigningKeyConflict,
 		constants.ErrDeviceLinkKeyRequired,
 		constants.ErrDeviceLinkKeyInvalid,
 		constants.ErrDeviceLinkKeyExpired,

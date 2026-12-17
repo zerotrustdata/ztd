@@ -24,13 +24,13 @@ func TestIdentityKey_SealedOnDiskAndUnsealsToPEM(t *testing.T) {
 	fileSvc, cfg := newAuthTestEnv(t)
 	_, keyPEM := generateTestCertificateWithSPIFFE(t, "sealed-app", time.Now().Add(time.Hour))
 
-	require.NoError(t, SealIdentityKey(context.Background(), fileSvc, cfg, cfg.CLIKeyFile(), []byte(keyPEM)))
+	require.NoError(t, SealIdentityKey(context.Background(), fileSvc, cfg, cfg.AppKeyFile("sealed-app"), []byte(keyPEM)))
 
-	raw, err := fileSvc.ReadFile(context.Background(), "cli.key")
+	raw, err := fileSvc.ReadFile(context.Background(), "apps/sealed-app.key")
 	require.NoError(t, err)
 	assert.NotContains(t, string(raw), "PRIVATE KEY", "the on-disk key must not be PEM")
 
-	got, err := UnsealIdentityKey(context.Background(), fileSvc, cfg, cfg.CLIKeyFile())
+	got, err := UnsealIdentityKey(context.Background(), fileSvc, cfg, cfg.AppKeyFile("sealed-app"))
 	require.NoError(t, err)
 	assert.Equal(t, keyPEM, string(got))
 }
@@ -38,39 +38,48 @@ func TestIdentityKey_SealedOnDiskAndUnsealsToPEM(t *testing.T) {
 func TestIdentityKey_PlaintextPEMFailsClosed(t *testing.T) {
 	fileSvc, cfg := newAuthTestEnv(t)
 	_, keyPEM := generateTestCertificateWithSPIFFE(t, "plain-app", time.Now().Add(time.Hour))
-	require.NoError(t, fileSvc.WriteFile(context.Background(), "cli.key", []byte(keyPEM), constants.PermFilePrivate))
+	require.NoError(t, fileSvc.WriteFile(context.Background(), "apps/plain-app.key", []byte(keyPEM), constants.PermFilePrivate))
 
-	got, err := UnsealIdentityKey(context.Background(), fileSvc, cfg, cfg.CLIKeyFile())
+	got, err := UnsealIdentityKey(context.Background(), fileSvc, cfg, cfg.AppKeyFile("plain-app"))
 
 	require.ErrorIs(t, err, constants.ErrIdentityFilePlaintext)
 	assert.Nil(t, got)
 }
 
-func TestIdentityKey_WrongMasterKeyFailsClosed(t *testing.T) {
+func TestIdentityKey_WrongIdentityKeyFailsClosedAndIsIsolatedFromGatewayMasterKey(t *testing.T) {
 	fileSvc, cfg := newAuthTestEnv(t)
 	_, keyPEM := generateTestCertificateWithSPIFFE(t, "sealed-app", time.Now().Add(time.Hour))
-	require.NoError(t, SealIdentityKey(context.Background(), fileSvc, cfg, cfg.CLIKeyFile(), []byte(keyPEM)))
+	require.NoError(t, SealIdentityKey(context.Background(), fileSvc, cfg, cfg.AppKeyFile("sealed-app"), []byte(keyPEM)))
 
+	// Swapping the Gateway master keyring must NOT break app identity unsealing.
 	cfg.Keyring = keystoretest.NewMemoryKeyring()
-	require.NoError(t, cfg.Keyring.StoreMasterKey(bytes.Repeat([]byte{0x5a}, 32)))
-	got, err := UnsealIdentityKey(context.Background(), fileSvc, cfg, cfg.CLIKeyFile())
+	require.NoError(t, cfg.Keyring.StoreMasterKey(bytes.Repeat([]byte{0x11}, 32)))
+	got, err := UnsealIdentityKey(context.Background(), fileSvc, cfg, cfg.AppKeyFile("sealed-app"))
+	require.NoError(t, err)
+	assert.Equal(t, keyPEM, string(got))
+
+	// Swapping the isolated IdentityKeyring MUST fail closed.
+	cfg.IdentityKeyring = keystoretest.NewMemoryKeyring()
+	require.NoError(t, cfg.IdentityKeyring.StoreMasterKey(bytes.Repeat([]byte{0x5a}, 32)))
+	got, err = UnsealIdentityKey(context.Background(), fileSvc, cfg, cfg.AppKeyFile("sealed-app"))
 
 	require.ErrorIs(t, err, constants.ErrIdentityFileUnseal)
 	require.ErrorIs(t, err, constants.ErrInvalidCiphertext)
 	assert.Nil(t, got)
 }
 
-func TestIdentityKey_MissingMasterKeyFailsClosed(t *testing.T) {
+func TestIdentityKey_MissingIdentityKeyFailsClosed(t *testing.T) {
 	fileSvc, cfg := newAuthTestEnv(t)
 	_, keyPEM := generateTestCertificateWithSPIFFE(t, "sealed-app", time.Now().Add(time.Hour))
-	require.NoError(t, SealIdentityKey(context.Background(), fileSvc, cfg, cfg.CLIKeyFile(), []byte(keyPEM)))
+	require.NoError(t, SealIdentityKey(context.Background(), fileSvc, cfg, cfg.AppKeyFile("sealed-app"), []byte(keyPEM)))
 
-	cfg.Keyring = keystoretest.NewMemoryKeyring()
-	got, err := UnsealIdentityKey(context.Background(), fileSvc, cfg, cfg.CLIKeyFile())
+	cfg.IdentityKeyring = keystoretest.NewMemoryKeyring()
+	got, err := UnsealIdentityKey(context.Background(), fileSvc, cfg, cfg.AppKeyFile("sealed-app"))
 
 	require.ErrorIs(t, err, constants.ErrIdentityFileUnseal)
 	assert.Nil(t, got)
 
+	cfg.CLISeedKeyring = keystoretest.NewMemoryKeyring()
 	_, err = LoadCLICertificate(fileSvc, cfg)
 	require.ErrorIs(t, err, constants.ErrFailedToLoadClientCertificate)
 }
@@ -78,9 +87,9 @@ func TestIdentityKey_MissingMasterKeyFailsClosed(t *testing.T) {
 func TestIdentityKey_SealIsBoundToItsPath(t *testing.T) {
 	fileSvc, cfg := newAuthTestEnv(t)
 	_, keyPEM := generateTestCertificateWithSPIFFE(t, "sealed-app", time.Now().Add(time.Hour))
-	require.NoError(t, SealIdentityKey(context.Background(), fileSvc, cfg, cfg.CLIKeyFile(), []byte(keyPEM)))
+	require.NoError(t, SealIdentityKey(context.Background(), fileSvc, cfg, cfg.AppKeyFile("first"), []byte(keyPEM)))
 
-	sealed, err := fileSvc.ReadFile(context.Background(), "cli.key")
+	sealed, err := fileSvc.ReadFile(context.Background(), "apps/first.key")
 	require.NoError(t, err)
 	require.NoError(t, fileSvc.WriteFile(context.Background(), "apps/other.key", sealed, constants.PermFilePrivate))
 
@@ -101,17 +110,14 @@ func TestLoadCLICertificate_UnsealsKeyForTLS(t *testing.T) {
 	assert.NotNil(t, cert.PrivateKey)
 }
 
-func TestLoadCLICertificate_PlaintextKeyRefused(t *testing.T) {
+func TestLoadCLICertificate_LegacyCLIKeyFileRefused(t *testing.T) {
 	fileSvc, cfg := newAuthTestEnv(t)
 	writeTestCLICert(t, fileSvc, cfg)
-	plain, err := fileSvc.ReadFile(context.Background(), "cli.crt")
-	require.NoError(t, err)
 	_, keyPEM := generateTestCertificateWithSPIFFE(t, "plain", time.Now().Add(time.Hour))
 	require.NoError(t, fileSvc.WriteFile(context.Background(), "cli.key", []byte(keyPEM), constants.PermFilePrivate))
-	require.NotEmpty(t, plain)
 
-	_, err = LoadCLICertificate(fileSvc, cfg)
+	_, err := LoadCLICertificate(fileSvc, cfg)
 
 	require.ErrorIs(t, err, constants.ErrFailedToLoadClientCertificate)
-	require.ErrorIs(t, err, constants.ErrIdentityFilePlaintext)
+	require.ErrorIs(t, err, constants.ErrLegacyCLIKeyFilePresent)
 }

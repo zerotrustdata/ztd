@@ -31,6 +31,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/services/compliance/catalog"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
+	"github.com/zerotrustdata/ztd/internal/services/sqliteutil"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 	compliancev1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/compliance/v1"
 )
@@ -340,14 +341,18 @@ func TestPersistBundle_SealsExactProtectedBodiesBeforeCanonicalDescriptor(t *tes
 	assert.Equal(t, expectedDescriptorPath, store.writes[len(store.writes)-1])
 	for _, artifact := range result.ArtifactBodies {
 		bodyPath := path.Join(bundleDir, artifact.BundlePath)
-		assert.Equal(t, sealedBundleBody(complianceReportTestAAD, artifact.Body), store.files[bodyPath])
+		framed, err := sqliteutil.CompressFramed(artifact.Body)
+		require.NoError(t, err)
+		assert.Equal(t, sealedBundleBody(complianceReportTestAAD, framed), store.files[bodyPath])
 		opened, err := fileSvc.ReadFile(context.Background(), bodyPath)
 		require.NoError(t, err)
 		assert.Equal(t, artifact.Body, opened)
 	}
 	descriptorBytes, err := compliancev1.MarshalCanonical(result.Bundle)
 	require.NoError(t, err)
-	assert.Equal(t, sealedBundleBody(complianceReportTestAAD, descriptorBytes), store.files[expectedDescriptorPath])
+	framedDescriptor, err := sqliteutil.CompressFramed(descriptorBytes)
+	require.NoError(t, err)
+	assert.Equal(t, sealedBundleBody(complianceReportTestAAD, framedDescriptor), store.files[expectedDescriptorPath])
 }
 
 func TestPersistBundle_RefusesFileServiceThatDoesNotSeal(t *testing.T) {

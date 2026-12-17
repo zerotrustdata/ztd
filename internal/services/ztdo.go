@@ -33,6 +33,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/services/pubsub"
 	"github.com/zerotrustdata/ztd/internal/services/scrubbing"
 	"github.com/zerotrustdata/ztd/internal/services/storage"
+	"github.com/zerotrustdata/ztd/internal/services/webegress"
 )
 
 // ExecutesFor binds outbound execution to this runtime's enrolled Operator ID.
@@ -464,6 +465,26 @@ func (vs *ZtdoService) Start(ctx context.Context) (err error) {
 		}
 	}
 
+	var webEgressExecutor webegress.Executor
+	if vs.config.WebEgress.Enabled {
+		var webProvider webegress.Provider
+		if vs.config.WebEgress.ReplayFile != "" {
+			webProvider, err = webegress.LoadReplayProvider(vs.config.WebEgress.ReplayFile)
+		} else {
+			webProvider, err = webegress.NewLiveProvider(vs.secretManager.GetKeystore())
+		}
+		if err != nil {
+			return fmt.Errorf("ztdo: web egress provider: %w", err)
+		}
+		webEgressExecutor, err = webegress.NewService(webProvider, scrubbingService, vs.config.WebEgress.BudgetPerRun)
+		if err != nil {
+			return fmt.Errorf("ztdo: web egress service: %w", err)
+		}
+		vs.logger.Info("Governed web egress capability initialized",
+			"budget_per_run", vs.config.WebEgress.BudgetPerRun,
+			"replay_mode", vs.config.WebEgress.ReplayFile != "")
+	}
+
 	// OperatorPubSubService Construction
 	psConfig := pubsub.CommandServiceConfig{
 		Config:                      vs.config,
@@ -487,6 +508,7 @@ func (vs *ZtdoService) Start(ctx context.Context) (err error) {
 		LlamaCppServer:              vs.llamaCppServer,
 		ProviderBoundaryObserver:    handlers.ProviderBoundaryObserver,
 		ModelProvenanceOperator:     handlers.ModelProvenanceOperator,
+		WebEgress:                   webEgressExecutor,
 		OperatorDeployLocalTargets:  vs.deployTargets,
 		OperatorDeployLinkKeyIssuer: vs.mintDeployLinkKeys,
 		ActuatorSigningKey:          actuatorPriv,

@@ -29,6 +29,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/cli/auth"
 	authcmd "github.com/zerotrustdata/ztd/internal/cli/cmd/auth"
+	evalcmd "github.com/zerotrustdata/ztd/internal/cli/cmd/eval"
 	"github.com/zerotrustdata/ztd/internal/cli/config"
 	cligateway "github.com/zerotrustdata/ztd/internal/cli/gateway"
 	"github.com/zerotrustdata/ztd/internal/cli/platform"
@@ -44,6 +45,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/services/logging"
 	"github.com/zerotrustdata/ztd/internal/services/network"
 	"github.com/zerotrustdata/ztd/internal/services/profiling"
+	"github.com/zerotrustdata/ztd/internal/services/storage"
 )
 
 func getBinaryName() string {
@@ -102,6 +104,7 @@ type GatewayFlags struct {
 	EvalExplorerRoot                  string
 	PublicSpectatorTrustedProxyCIDRs  []string
 	PublicSpectatorDetailSeries       int
+	AuditRetentionDays                int
 	PprofListenAddr                   string
 }
 
@@ -152,7 +155,15 @@ func addGatewayFlags(cmd *cobra.Command, f *GatewayFlags) {
 	cmd.Flags().StringVar(&f.EvalExplorerRoot, "eval-explorer-root", "", "Directory containing the built evaluation explorer dist assets")
 	cmd.Flags().StringArrayVar(&f.PublicSpectatorTrustedProxyCIDRs, "public-spectator-trusted-proxy-cidr", nil, "Trusted proxy CIDR allowed to provide exactly one CF-Connecting-IP address (repeatable)")
 	cmd.Flags().IntVar(&f.PublicSpectatorDetailSeries, "public-spectator-detail-release-series", constants.PublicDetailReleaseSeriesDefault, "Newest release series (vMAJOR.MINOR.x) whose runs the evaluation feed publishes in full; older runs keep only their run and model summaries")
+	cmd.Flags().IntVar(&f.AuditRetentionDays, "audit-retention-days", storage.DefaultAuditRetentionDays, "Days to retain chained audit events in ztd.db before signed checkpoint pruning")
 	cmd.Flags().StringVar(&f.PprofListenAddr, "pprof-listen", "", fmt.Sprintf("Loopback address serving Go pprof profiles at /debug/pprof/, e.g. 127.0.0.1:%d (default: disabled)", constants.ProfilingSuggestedPort))
+}
+
+func validateAuditRetentionDays(days int) error {
+	if days < 1 {
+		return fmt.Errorf("gateway: --audit-retention-days %d must be >= 1: %w", days, constants.ErrValidationFailed)
+	}
+	return nil
 }
 
 // validateDetailReleaseSeries rejects a public mirror detail window below one
@@ -246,6 +257,7 @@ func gatewayFlagsToServeConfig(f GatewayFlags) serve.GatewayConfig {
 		EvalExplorerRoot:                     f.EvalExplorerRoot,
 		PublicSpectatorTrustedProxyCIDRs:     f.PublicSpectatorTrustedProxyCIDRs,
 		PublicSpectatorDetailSeries:          f.PublicSpectatorDetailSeries,
+		AuditRetentionDays:                   f.AuditRetentionDays,
 		PprofListenAddr:                      f.PprofListenAddr,
 	}
 }
@@ -395,6 +407,9 @@ Any flags provided on the command line are used as initial values in the wizard.
 			if err := validateDetailReleaseSeries(flags.PublicSpectatorDetailSeries); err != nil {
 				return err
 			}
+			if err := validateAuditRetentionDays(flags.AuditRetentionDays); err != nil {
+				return err
+			}
 			resolved := resolveGatewayFlags(flags)
 
 			result, err := runWizard(wizard.Options{
@@ -531,6 +546,9 @@ Valid posture values are 'doctrine', 'consensus', 'ratify', and 'notary'.`,
 			if err := validateDetailReleaseSeries(resolved.PublicSpectatorDetailSeries); err != nil {
 				return err
 			}
+			if err := validateAuditRetentionDays(resolved.AuditRetentionDays); err != nil {
+				return err
+			}
 			if resolved.PprofListenAddr != "" {
 				if err := profiling.ValidateListenAddress(resolved.PprofListenAddr); err != nil {
 					return err
@@ -595,6 +613,8 @@ Valid posture values are 'doctrine', 'consensus', 'ratify', and 'notary'.`,
 					}
 				}
 				gatewayCfg.ConsensusMemberSignerFactory = tribunalConsensusSignerFactory(gatewayCfg.WorkingDir)
+				evalCatalog := evalcmd.BuildManageCatalog()
+				gatewayCfg.EvalCatalog = &evalCatalog
 
 				// Run gateway (this blocks until shutdown)
 				return serve.RunGateway(gatewayCfg, shared.VersionInfoFromCmd(cmd))

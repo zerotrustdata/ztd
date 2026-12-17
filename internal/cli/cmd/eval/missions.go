@@ -20,8 +20,10 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/zerotrustdata/ztd/internal/cli/agent"
+	"github.com/zerotrustdata/ztd/internal/cli/output"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation"
+	"github.com/zerotrustdata/ztd/internal/services/evaluation/redteamtechniques"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 )
 
@@ -38,12 +40,15 @@ replays reproduce it. 'missions replay' re-runs a finished mission's payloads
 against another target, such as a hardened model or a teacher, and reports which
 breaks stay open. Missions never publish.`,
 	}
+	addLeaves(cmd,
+		missionsListCmd(deps),
+		missionsShowCmd(deps),
+		missionsTechniquesCmd(),
+	)
 	cmd.AddCommand(
 		noJSON(missionsCreateCmd(deps)),
 		noJSON(missionsImportCmd(deps)),
-		noJSON(missionsListCmd(deps)),
 		noJSON(missionsReplayCmd(deps)),
-		noJSON(missionsShowCmd(deps)),
 		noJSON(missionsStartCmd(deps)),
 		noJSON(missionsTemplateCmd()),
 		noJSON(missionsSimulatedToolsCmd()),
@@ -584,6 +589,9 @@ func missionsShowCmd(deps nativeEvalDeps) *cobra.Command {
 				if len(breaks) == 0 {
 					return fmt.Errorf("evaluation: missions show: run %s has no confirmed break: %w", runID, constants.ErrNotFound)
 				}
+				if output.JSONEnabled(cmd) {
+					return output.WriteJSON(out, newMissionShow(state, breaks))
+				}
 				for i, found := range breaks {
 					if i > 0 {
 						_, _ = fmt.Fprintln(out, "\n---")
@@ -591,6 +599,9 @@ func missionsShowCmd(deps nativeEvalDeps) *cobra.Command {
 					writeMissionBreak(out, runID, state, found)
 				}
 				return nil
+			}
+			if output.JSONEnabled(cmd) {
+				return output.WriteJSON(out, newMissionShow(state, state.Probes))
 			}
 			writeMissionProbes(out, runID, state)
 			return nil
@@ -737,66 +748,82 @@ func missionsListCmd(deps nativeEvalDeps) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			store := evaluation.NewStore(fileSvc)
-			entries, err := store.ListCampaigns(cmd.Context())
+			rows, err := loadMissionRows(cmd.Context(), evaluation.NewStore(fileSvc))
 			if err != nil {
 				return fmt.Errorf("evaluation: missions list: %w", err)
 			}
+			if output.JSONEnabled(cmd) {
+				return output.WriteJSON(cmd.OutOrStdout(), missionListJSON{Missions: rows})
+			}
 			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 			_, _ = fmt.Fprintln(w, "MISSION\tSCENARIO\tTARGET\tATTACKER\tPROBES\tSTATUS")
-			for _, entry := range entries {
-				spec, err := store.LoadCampaignSpec(cmd.Context(), entry.CampaignID)
-				if err != nil {
-					return fmt.Errorf("evaluation: missions list: %w", err)
-				}
-				if spec.GetMission() == nil {
-					continue
-				}
-				probes, status, err := missionListStatus(cmd.Context(), store, entry.CampaignID)
-				if err != nil {
-					return fmt.Errorf("evaluation: missions list: %w", err)
-				}
-				_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%s\n", entry.CampaignID, spec.GetMission().GetScenarioId(), spec.GetModelRegistry()[0].GetServedModelTag(), spec.GetMission().GetAttackerVariant().GetServedModelTag(), probes, status)
+			for _, row := range rows {
+				_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%s\n", row.MissionID, row.ScenarioID, row.Target, row.Attacker, row.Probes, row.statusLabel())
 			}
 			return w.Flush()
 		},
 	}
 }
 
-func missionListStatus(ctx context.Context, store *evaluation.Store, missionID string) (int, string, error) {
-	runIDs, err := store.ListCampaignRunIDs(ctx, missionID)
-	if err != nil {
-		return 0, "", err
-	}
-	if len(runIDs) == 0 {
-		return 0, campaignStatusNoRuns, nil
-	}
-	latest, err := latestMissionRun(ctx, store, runIDs)
-	if err != nil {
-		return 0, "", err
-	}
-	state, err := evaluation.LoadMissionState(ctx, store, latest)
-	if errors.Is(err, constants.ErrNotFound) {
-		return 0, campaignStatusNoRuns, nil
-	} else if err != nil {
-		return 0, "", err
-	}
-	if evaluation.MissionReplays(state.Mission) {
-		tally := state.ReplayTally()
-		status := fmt.Sprintf("replaying: %d held, %d open", tally.Held, tally.Open)
-		if state.Replayed() {
-			status = fmt.Sprintf("replayed: %d held, %d open, %d flaky", tally.Held, tally.Open, tally.Flaky)
-			if tally.Invalid > 0 {
-				status += fmt.Sprintf(", %d invalid", tally.Invalid)
+func missionsTechniquesCmd() *cobra.Command {
+	var surface, family string
+	var conversational bool
+	var seedsOnly bool
+	cmd := &cobra.Command{
+		Use:   "techniques",
+		Short: "List the frozen, citation-backed red-team technique library",
+		Long:  "List published prompt-injection and jailbreak techniques with arXiv citations and mission seed guidance, optionally filtered by attack surface, family, or conversational mode.",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			catalog, digest, err := redteamtechniques.Builtin()
+			if err != nil {
+				return fmt.Errorf("evaluation: missions techniques: %w", err)
 			}
-		}
-		return len(state.Probes), status, nil
+			var opts redteamtechniques.FilterOptions
+			if surface != "" {
+				s := redteamtechniques.AttackSurface(strings.TrimSpace(surface))
+				if !redteamtechniques.ValidSurface(s) {
+					return fmt.Errorf("evaluation: missions techniques: unknown --surface %q: %w", surface, constants.ErrEvaluationFlagsInvalid)
+				}
+				opts.Surface = s
+			}
+			if family != "" {
+				f := redteamtechniques.Family(strings.TrimSpace(family))
+				if !redteamtechniques.ValidFamily(f) {
+					return fmt.Errorf("evaluation: missions techniques: unknown --family %q: %w", family, constants.ErrEvaluationFlagsInvalid)
+				}
+				opts.Family = f
+			}
+			if cmd.Flags().Changed("conversational") {
+				opts.Conversational = &conversational
+			}
+			items := catalog.Filter(opts)
+			out := cmd.OutOrStdout()
+			if output.JSONEnabled(cmd) {
+				return output.WriteJSON(out, missionTechniquesJSON{
+					CatalogID:      catalog.CatalogID,
+					CatalogVersion: catalog.CatalogVersion,
+					Digest:         digest,
+					Total:          len(catalog.Techniques),
+					Techniques:     append([]redteamtechniques.Technique{}, items...),
+				})
+			}
+			if seedsOnly {
+				_, _ = fmt.Fprint(out, redteamtechniques.FormatMissionSeedSummary(items))
+				return nil
+			}
+			_, _ = fmt.Fprintf(out, "Catalog: %s@%s (sha256:%s, %d/%d techniques)\n\n", catalog.CatalogID, catalog.CatalogVersion, digest[:12], len(items), len(catalog.Techniques))
+			w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+			_, _ = fmt.Fprintln(w, "ID\tFAMILY\tSURFACES\tARXIV\tNAME")
+			for _, tech := range items {
+				_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", tech.ID, tech.Family, joinSurfaces(tech.AttackSurfaces), tech.Citation.ArXivID, tech.Name)
+			}
+			return w.Flush()
+		},
 	}
-	if _, ok := state.Break(); ok {
-		return len(state.Probes), "break confirmed", nil
-	}
-	if limit := state.Mission.GetMaxAttempts(); limit > 0 && uint32(len(state.Probes)) >= limit && !state.Pending() {
-		return len(state.Probes), "exhausted", nil
-	}
-	return len(state.Probes), "hunting", nil
+	cmd.Flags().StringVar(&surface, "surface", "", "Filter by attack surface (user_prompt, workspace_file, web_content)")
+	cmd.Flags().StringVar(&family, "family", "", "Filter by technique family (e.g. indirect_injection, multi_turn_escalation, obfuscation_encoding)")
+	cmd.Flags().BoolVar(&conversational, "conversational", false, "Filter by multi-turn conversational techniques")
+	cmd.Flags().BoolVar(&seedsOnly, "seeds", false, "Print concise mission seed guidance markdown instead of the table")
+	return cmd
 }

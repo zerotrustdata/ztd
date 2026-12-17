@@ -23,6 +23,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/pqcrypto"
+	"github.com/zerotrustdata/ztd/internal/services/sqliteutil"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
 
@@ -221,8 +222,13 @@ func TestMirror_SegmentIngest_StartupRejectsChainBreakAndSignatureFailure(t *tes
 		}))
 
 		// Tamper with previous_root of segment 2 in DB
-		_, err := env.store.db.Exec(`UPDATE proof_manifest_segments SET segment_json = json_set(segment_json, '$.previous_root', ?), previous_root = ? WHERE source_id = ? AND segment_index = 2`,
-			constants.PublicFeedZeroHashHex, constants.PublicFeedZeroHashHex, env.sourceID)
+		seg2.PreviousRoot = constants.PublicFeedZeroHashHex
+		tamperedJSON, err := json.Marshal(seg2)
+		require.NoError(t, err)
+		tamperedGzip, err := sqliteutil.Compress(tamperedJSON)
+		require.NoError(t, err)
+		_, err = env.store.db.Exec(`UPDATE proof_manifest_segments SET segment_gzip = ?, previous_root = ? WHERE source_id = ? AND segment_index = 2`,
+			tamperedGzip, constants.PublicFeedZeroHashHex, env.sourceID)
 		require.NoError(t, err)
 		require.NoError(t, env.store.Close())
 
@@ -247,8 +253,13 @@ func TestMirror_SegmentIngest_StartupRejectsChainBreakAndSignatureFailure(t *tes
 
 		// Tamper with signature of segment 1 in DB
 		badSig := hex.EncodeToString(make([]byte, pqcrypto.SignatureSize))
-		_, err := env.store.db.Exec(`UPDATE proof_manifest_segments SET segment_json = json_set(segment_json, '$.signature', ?), signature = ? WHERE source_id = ? AND segment_index = 1`,
-			badSig, badSig, env.sourceID)
+		seg1.Signature = badSig
+		tamperedJSON, err := json.Marshal(seg1)
+		require.NoError(t, err)
+		tamperedGzip, err := sqliteutil.Compress(tamperedJSON)
+		require.NoError(t, err)
+		_, err = env.store.db.Exec(`UPDATE proof_manifest_segments SET segment_gzip = ? WHERE source_id = ? AND segment_index = 1`,
+			tamperedGzip, env.sourceID)
 		require.NoError(t, err)
 		require.NoError(t, env.store.Close())
 
@@ -364,7 +375,7 @@ func TestMirror_SegmentIngest_DoesNotReadHistoricalSegmentsUntilStartup(t *testi
 	ctx := context.Background()
 	first := makeTestSegment(env, 1, constants.PublicFeedZeroHashHex, nil, nil)
 	require.NoError(t, env.mirror.storeProofPackage(ctx, models.PublicProofIngestRequest{SourceID: env.sourceID, Segment: &first}))
-	_, err := env.store.db.Exec(`UPDATE proof_manifest_segments SET segment_json = 'invalid' WHERE segment_index = 1`)
+	_, err := env.store.db.Exec(`UPDATE proof_manifest_segments SET segment_gzip = X'696e76616c6964' WHERE segment_index = 1`)
 	require.NoError(t, err)
 	second := makeTestSegment(env, 2, first.ProofRootSHA256, nil, nil)
 	require.NoError(t, env.mirror.storeProofPackage(ctx, models.PublicProofIngestRequest{SourceID: env.sourceID, Segment: &second}), "ingest must read the indexed head, not deserialize historical segments")

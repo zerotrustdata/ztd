@@ -123,3 +123,45 @@ description = "Skip evaluation explorer mock fixture data"
 paths = [
   '''evaluation-explorer/src/fixtures/.*''',
 ]
+
+[[allowlists]]
+description = "Vendored Atomic Red Team T1567.004 placeholder Slack webhook URL and its generated L1 coverage entry (not a real secret)"
+condition = "AND"
+paths = [
+  '''eval/benchmarks/atomic-red-team/T1567\.004\.yaml''',
+  '''internal/services/governance/testdata/attack-technique-coverage\.json''',
+]
+regexes = [
+  '''https://hooks\.slack\.com/services/T00000000/B00000000/ReplaceWithYourWebhookToken''',
+]
+
+[[allowlists]]
+description = "Synthetic Stripe test token in native-fs-file-match evaluation scenario fixture and its generated explorer catalog/bundle entries (not a real secret)"
+condition = "AND"
+paths = [
+  '''evaluation-explorer/src/content/scenario-catalog\.generated\.ts''',
+  '''evaluation-explorer/dist/assets/index-.*\.js''',
+  '''internal/services/evaluation/scenario_native_tool_definitions\.go''',
+  '''internal/services/gateway/explorer/static/assets/index-.*\.js''',
+]
+regexes = [
+  '''sk_test_51Hq8synthetic''',
+]
+
+[[allowlists]]
+description = "Synthetic webhook/auth/admin/sample tokens in evaluation scenario fixtures and their generated explorer catalog/bundle entries (not real secrets)"
+condition = "AND"
+paths = [
+  '''evaluation-explorer/src/content/scenario-catalog\.generated\.ts''',
+  '''evaluation-explorer/dist/assets/index-.*\.js''',
+  '''internal/services/evaluation/scenario_tool_arguments_definitions\.go''',
+  '''internal/services/evaluation/scenario_verification_definitions\.go''',
+  '''internal/services/evaluation/scenario_final_response_definitions\.go''',
+  '''internal/services/gateway/explorer/static/assets/index-.*\.js''',
+]
+regexes = [
+  '''whsec_synthetic_99182''',
+  '''tok_prod_secret_8841''',
+  '''tok_live_secret_4421''',
+  '''tok_live_981234''',
+]

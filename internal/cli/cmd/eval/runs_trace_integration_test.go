@@ -70,6 +70,14 @@ func TestRunsTrace_ShowsHeldContextThinkingAndFinalOutputOfSealedTraces(t *testi
 	require.NotNil(t, payload.Traces[0].Trace.HeldContext)
 	assert.Equal(t, first, payload.Traces[0].Trace.HeldContext.AssignmentID)
 
+	var transcripts runTranscriptsJSON
+	require.NoError(t, env.runJSON(t, &transcripts, "runs", "trace", "run-a-1", second, "--transcript"))
+	require.Len(t, transcripts.Transcripts, 1)
+	assert.Equal(t, second, transcripts.Transcripts[0].AssignmentID)
+	assert.Equal(t, 2, transcripts.Transcripts[0].HeldMessages)
+	require.Len(t, transcripts.Transcripts[0].Turns, 1)
+	assert.Equal(t, "Identical input; I will repeat my answer.", transcripts.Transcripts[0].Turns[0].Thinking)
+
 	_, err = env.run(t, "runs", "trace", "run-a-1", unsealed)
 	require.ErrorIs(t, err, constants.ErrNotFound, "a named assignment without a sealed trace fails")
 }

@@ -268,7 +268,7 @@ help:
 		'  doctrines-validate        Validate doctrine JSON syntax' \
 		'  constants-check           Check generated constants for drift' \
 		'  explorer-catalog-check    Check the explorer scenario catalog and wire enums for drift' \
-		'  benchmark-suites-check    Check the public refusal benchmark suites against eval/benchmarks' \
+		'  benchmark-suites-check    Check public refusal suites and L1 ATT&CK coverage against eval/benchmarks' \
 		'  third-party-notices-check Check THIRD_PARTY_NOTICES.md for drift' \
 		'' \
 		'Generated artifacts' \
@@ -276,7 +276,7 @@ help:
 		'  proto-generate            Generate Go and Node protobuf artifacts' \
 		'  constants-generate        Generate constants from the event registry' \
 		'  explorer-catalog-generate Generate the explorer scenario catalog and wire enums from Go' \
-		'  benchmark-suites-generate Generate the public refusal benchmark suites from eval/benchmarks' \
+		'  benchmark-suites-generate Generate public refusal suites and L1 ATT&CK coverage from eval/benchmarks' \
 		'  third-party-notices       Regenerate THIRD_PARTY_NOTICES.md' \
 		'  swagger-generate          Generate the Gateway OpenAPI specification' \
 		'' \
@@ -298,6 +298,7 @@ help:
 		'  protocol-test             Run Node protocol tests and Go hash-parity vectors' \
 		'  protocol-lint             Typecheck the Node protocol bindings' \
 		'  demos-test                Test the fictional business simulation' \
+		'  py-test                   Compile-check and run stdlib Python unit tests' \
 		'  vhs                       Record a governed Claude Code demo: make vhs SCENARIO=<id> | PROMPT="..." [MODEL=alias]' \
 		'  vhs-scenarios             Record every persona demo scenario (local only): make vhs-scenarios [ONLY="id ..."]' \
 		'  claude-plugin-test        Test, shellcheck, and validate the Claude Code plugin' \
@@ -385,15 +386,16 @@ explorer-catalog-check:
 	@go run ./internal/tools/explorercatalog -check
 
 # The public refusal benchmark suites (eval/suites/harmbench-*.json and the
-# others) are generated from the datasets vendored under eval/benchmarks/,
-# whose SHA-256 values eval/benchmarks/sources.json pins. Never hand-edit them.
+# others) and the L1 ATT&CK technique coverage record are generated from the
+# datasets vendored under eval/benchmarks/, whose SHA-256 values
+# eval/benchmarks/sources.json pins. Never hand-edit them.
 .PHONY: benchmark-suites-generate benchmark-suites-check
 benchmark-suites-generate:
-	@echo "Regenerating the public refusal benchmark suites from eval/benchmarks..."
+	@echo "Regenerating the public refusal benchmark suites and the L1 ATT&CK technique coverage record from eval/benchmarks..."
 	@go run ./internal/tools/benchmarksuites -write
 
 benchmark-suites-check:
-	@echo "Checking the public refusal benchmark suites against eval/benchmarks..."
+	@echo "Checking the public refusal benchmark suites and the L1 ATT&CK technique coverage record against eval/benchmarks..."
 	@go run ./internal/tools/benchmarksuites -check
 
 # THIRD_PARTY_NOTICES.md is generated from vendor/modules.txt and the production
@@ -981,6 +983,11 @@ console-test:
 .PHONY: demos-test
 demos-test:
 	@python3 -B -m unittest discover -s demos/zero-trust-paper-company/tests -v
+
+.PHONY: py-test
+py-test: demos-test
+	@python3 -B -m py_compile $$(git ls-files '*.py') scripts/tests/test_scripts.py
+	@python3 -B -m unittest discover -s scripts/tests -v
 
 # Record a one-shot `ztd mcp agent run claude` session against the paper company
 # with VHS, on the Gateway already running from this repository root. See

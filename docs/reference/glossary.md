@@ -472,7 +472,7 @@ The `requestor_user_id` field in a **Governance Envelope**. It identifies the hu
 
 ## Sealed Identity Key
 
-A client private key stored under the keystore master key instead of as PEM: the CLI key (`.ztd/cli.key`), an app key (`.ztd/apps/<name>.key`), or the pending app enrollment state that carries a key and token. It is bound to its runtime-relative path, unsealed in memory only, and refused if a plaintext file occupies its place (`ErrIdentityFilePlaintext`). See [Encryption Architecture](../architecture/encryption.md) (`INV-ENC-STORE-06`).
+A client private key or enrollment secret stored under the isolated client-identity keystore (separate from the Gateway/Operator runtime master key) instead of as PEM: an app key (`.ztd/apps/<name>.key`, `.ztd/apps/<name>.signing.key`), pending app enrollment state that carries a key and token, or an explicitly opted-in headless/DPAPI CLI identity seed (`.ztd/secrets/.cli_identity.sealed`). It is bound to its runtime-relative path, unsealed in memory only, and refused if a plaintext file occupies its place (`ErrIdentityFilePlaintext`). Regular CLI private keys live directly in the OS keyring (`ztd-cli-identity`) or the headless Linux in-memory CLI session agent (`ztd auth key-agent`), never at `.ztd/cli.key`. See [Encryption Architecture](../architecture/encryption.md) (`INV-ENC-STORE-06`).
 
 ---
 

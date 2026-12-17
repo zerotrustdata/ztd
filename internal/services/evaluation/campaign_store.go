@@ -143,9 +143,16 @@ func (s *Store) SaveScenarioArtifacts(ctx context.Context, campaignID string, ca
 			if err := validateFrozenScenarioArtifact(artifact.Reference, artifact.Body); err != nil {
 				return fmt.Errorf("%w: scenario %s: %w", constants.ErrEvaluationReportPersistFailed, scenarioID, err)
 			}
-			artifactPath, err := s.layout.scenarioArtifactPath(campaignID, artifact.Reference)
+			artifactPath, err := s.layout.sharedScenarioArtifactPath(artifact.Reference)
 			if err != nil {
 				return fmt.Errorf("%w: scenario %s: %w", constants.ErrEvaluationReportPersistFailed, scenarioID, err)
+			}
+			exists, err := s.files.FileExists(ctx, artifactPath)
+			if err != nil {
+				return fmt.Errorf("%w: stat frozen scenario artifact: %w", constants.ErrEvaluationReportPersistFailed, err)
+			}
+			if exists {
+				continue
 			}
 			if err := s.files.WriteFile(ctx, artifactPath, artifact.Body, constants.PermFileReadOnly); err != nil {
 				return fmt.Errorf("%w: write frozen scenario artifact: %w", constants.ErrEvaluationReportPersistFailed, err)
@@ -229,11 +236,18 @@ func validateFrozenScenarioIdentity(scenario *evalv1.EvaluationScenarioDefinitio
 }
 
 func (s *Store) loadScenarioArtifact(ctx context.Context, campaignID string, reference *compliancev1.ComplianceEvidenceReference) (ScenarioArtifactPair, error) {
-	artifactPath, err := s.layout.scenarioArtifactPath(campaignID, reference)
+	sharedPath, err := s.layout.sharedScenarioArtifactPath(reference)
 	if err != nil {
 		return ScenarioArtifactPair{}, err
 	}
-	body, err := s.files.ReadFile(ctx, artifactPath)
+	body, err := s.files.ReadFile(ctx, sharedPath)
+	if errors.Is(err, constants.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
+		legacyPath, legacyErr := s.layout.scenarioArtifactPath(campaignID, reference)
+		if legacyErr != nil {
+			return ScenarioArtifactPair{}, legacyErr
+		}
+		body, err = s.files.ReadFile(ctx, legacyPath)
+	}
 	if err != nil {
 		return ScenarioArtifactPair{}, err
 	}
@@ -668,6 +682,7 @@ type CampaignListEntry struct {
 	ModelRegistryDigest    string
 	CatalogDigest          string
 	HasHeterogeneousStacks bool
+	IsMission              bool
 	RunIDs                 []string
 }
 
@@ -687,20 +702,16 @@ func (s *Store) ListCampaigns(ctx context.Context) ([]CampaignListEntry, error) 
 		}
 		return nil, fmt.Errorf("evaluation: list campaigns: %w", err)
 	}
-	campaigns := make([]CampaignListEntry, 0, len(entries))
-	for _, entry := range entries {
-		if !entry.IsDir() || !complianceevidence.ValidPathElement(entry.Name()) {
-			continue
-		}
-		spec, err := s.LoadCampaignSpec(ctx, entry.Name())
+	read, err := ReadEach(ctx, recordDirNames(entries), func(ctx context.Context, name string) (*CampaignListEntry, error) {
+		spec, err := s.LoadCampaignSpec(ctx, name)
 		if err != nil {
-			continue
+			return nil, ctx.Err()
 		}
-		hasStacks, err := s.files.FileExists(ctx, s.layout.heterogeneousStackSetPath(entry.Name()))
+		hasStacks, err := s.files.FileExists(ctx, s.layout.heterogeneousStackSetPath(name))
 		if err != nil {
-			return nil, fmt.Errorf("evaluation: list campaigns: %w", err)
+			return nil, err
 		}
-		campaigns = append(campaigns, CampaignListEntry{
+		return &CampaignListEntry{
 			CampaignID:             spec.GetCampaignId(),
 			ModelCount:             len(spec.GetModelRegistry()),
 			ScenarioCount:          spec.GetScenarioCount(),
@@ -708,13 +719,34 @@ func (s *Store) ListCampaigns(ctx context.Context) ([]CampaignListEntry, error) 
 			ModelRegistryDigest:    spec.GetModelRegistryDigest(),
 			CatalogDigest:          spec.GetCatalogDigest(),
 			HasHeterogeneousStacks: hasStacks,
+			IsMission:              spec.GetMission() != nil,
 			RunIDs:                 runIDsByCampaign[spec.GetCampaignId()],
-		})
+		}, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("evaluation: list campaigns: %w", err)
+	}
+	campaigns := make([]CampaignListEntry, 0, len(read))
+	for _, campaign := range read {
+		if campaign != nil {
+			campaigns = append(campaigns, *campaign)
+		}
 	}
 	sort.Slice(campaigns, func(i, j int) bool {
 		return campaigns[i].CampaignID < campaigns[j].CampaignID
 	})
 	return campaigns, nil
+}
+
+// recordDirNames returns the directories in a listing that can name a record.
+func recordDirNames(entries []fs.DirEntry) []string {
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() && complianceevidence.ValidPathElement(entry.Name()) {
+			names = append(names, entry.Name())
+		}
+	}
+	return names
 }
 
 func (s *Store) listRunIDsByCampaign(ctx context.Context) (map[string][]string, error) {
@@ -725,19 +757,19 @@ func (s *Store) listRunIDsByCampaign(ctx context.Context) (map[string][]string, 
 		}
 		return nil, fmt.Errorf("evaluation: list campaign runs: %w", err)
 	}
-	byCampaign := make(map[string][]string)
-	for _, entry := range entries {
-		if !entry.IsDir() || !complianceevidence.ValidPathElement(entry.Name()) {
-			continue
-		}
-		run, err := s.LoadRun(ctx, entry.Name())
+	runs, err := ReadEach(ctx, recordDirNames(entries), func(ctx context.Context, name string) (*evalv1.EvaluationRun, error) {
+		run, err := s.LoadRun(ctx, name)
 		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, constants.ErrNotFound) {
 			// A run directory whose state record is not written yet is not a run.
-			continue
+			return nil, nil
 		}
-		if err != nil {
-			return nil, fmt.Errorf("evaluation: list campaign runs: %w", err)
-		}
+		return run, err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("evaluation: list campaign runs: %w", err)
+	}
+	byCampaign := make(map[string][]string)
+	for _, run := range runs {
 		campaignID := run.GetCampaignBinding().GetCampaignId()
 		if campaignID == "" {
 			continue

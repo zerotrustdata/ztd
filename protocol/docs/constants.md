@@ -1,7 +1,7 @@
 # Protocol Constants System
 
-Last Updated: 2026-10-23
-Version: v1.14.0
+Last Updated: 2026-12-16
+Version: v1.15.0
 
 The ztd platform maintains a centralized, cryptographically verified constant management architecture. The JSON specifications located in `protocol/constants/` represent the **Single Source of Truth (SSOT)** for the registries they cover (collections, status and action types, events, API paths, ports, channels, senders, and env vars). Some constants are hand-maintained Go with no JSON source; section 7 marks them.
 
@@ -65,6 +65,7 @@ The storage architecture defines canonical collection identifiers used across th
 | `trusted_signers` | `CollectionTrustedSigners` | `"trusted_signers"` | No | L2 Consensus Store |
 | `app_policies` | `CollectionAppPolicies` | `"app_policies"` | No | Governance Engine |
 | `consensus` | `CollectionConsensus` | `"consensus"` | No | L2 Consensus Store |
+| `device_link_keys` | `CollectionDeviceLinkKeys` | `"device_link_keys"` | No | Device PKI Linking |
 | `enrollment_tokens`| `CollectionEnrollmentTokens`| `"enrollment_tokens"` | No | PKI Enrollment |
 | `cli_recovery_requests` | `CollectionCLIRecoveryRequests` | `"cli_recovery_requests"` | No | Gateway Auth |
 | `platform_enrollments` | `CollectionPlatformEnrollments` | `"platform_enrollments"` | No | Workload PKI Enrollment |
@@ -168,7 +169,7 @@ The loader in `internal/tools/constgen/generate_actions.go` rejects any classifi
 ### 4.3 State-Change Gating
 `ChangesState(targetResource)` is consumed by `governance.L2Enforced` (`internal/services/governance/l2_consensus.go`), the single L2 gate, together with `IsBootstrapAction()`. Under postures that require L2 (see `RequiresL2` in `internal/constants/posture.go`), only a non-bootstrap action for which `ChangesState` holds is voted on. `ChangesState` holds for a `_state_change` action against every target except its `_read_only_targets`, so an empty or unknown target is a state change.
 
-Governed inference (`INFERENCE`) and Ollama model release (`OLLAMA_MODEL_RELEASE`) are `_mutation` without `_state_change`: L3 gates them and L2 does not.
+Governed inference (`INFERENCE`), evaluation workspace seeding (`EVAL_WORKSPACE_SEED`), and Ollama model release (`OLLAMA_MODEL_RELEASE`) are `_mutation` without `_state_change`: L3 gates them and L2 does not. Registered read-only `MCP_CALL` targets under `_read_only_targets` (including `MCPToolWebSearch` and `MCPToolWebFetch`) also return `ChangesState(target) == false` so L2 does not vote on them.
 
 ---
 
@@ -187,9 +188,12 @@ Route values are defined in `protocol/constants/api_paths.json`. The `APIPaths` 
 - **Session & Identity**:
   - `AuthPasskeys*`: Passkey registration, verification, and authentication routes
   - `AuthCLISession`: `/api/v1/auth/cli/session`
+  - `AuthCLIRecovery*`: `/api/v1/auth/cli/recovery/{request,status,approve,approve-cli,approve-host,complete}`
   - `AuthPlatformEnrollment*`: Workload PKI enrollment routes
   - `Approvals`: `/api/v1/approvals`
   - `ApprovePage`: `/api/v1/approve/`
+- **Evaluation Management**:
+  - `EvalManage*`: `/api/v1/eval/manage/{catalog,exec,tasks,tasks/}`
 - **Observe Read Models (User-Scoped, WebSession Authenticated)**:
   - `ObservePrefix`: `/api/v1/observe/`
   - `ObserveBootstrap`: `/api/v1/observe/bootstrap`
@@ -222,8 +226,8 @@ The platform explicitly declares all recognized environment variables in `protoc
 Environment variables MUST be read only through typed keys in `protocol/constants/env_vars.json`, each declared with one `category`: `host`, `secret`, `test`, or `user_endpoint`. Platform configuration (ports, postures, directory locations, and timeouts) MUST NOT be read from environment variables. It is supplied by explicit CLI command flags or strongly typed code defaults.
 
 Production Go code accesses the environment solely via typed constants defined on `constants.EnvVar`:
-- **Host Facts**: `EnvVar.Shell` (`SHELL`), `EnvVar.Lang` (`LANG`), `EnvVar.Term` (`TERM`), `EnvVar.TZ` (`TZ`), `EnvVar.Home` (`HOME`), `EnvVar.User` (`USER`), `EnvVar.SSHAuthSock` (`SSH_AUTH_SOCK`), `EnvVar.XDGRuntimeDir` (`XDG_RUNTIME_DIR`), `EnvVar.DBusSessionBusAddress` (`DBUS_SESSION_BUS_ADDRESS`), `EnvVar.Display` (`DISPLAY`), `EnvVar.WaylandDisplay` (`WAYLAND_DISPLAY`), `EnvVar.Browser` (`BROWSER`).
-- **Secrets**: `EnvVar.CloudflareAPIToken` (`CLOUDFLARE_API_TOKEN`), `EnvVar.GeminiAPIKey` (`GEMINI_API_KEY`), `EnvVar.AnthropicAPIKey` (`ANTHROPIC_API_KEY`), and `EnvVar.OpenAIAPIKey` (`OPENAI_API_KEY`). The three provider keys enable the hosted inference providers an Inference Operator serves when they are set at its start.
+- **Host Facts**: `EnvVar.Shell` (`SHELL`), `EnvVar.Lang` (`LANG`), `EnvVar.Term` (`TERM`), `EnvVar.TZ` (`TZ`), `EnvVar.Home` (`HOME`), `EnvVar.User` (`USER`), `EnvVar.SSHAuthSock` (`SSH_AUTH_SOCK`), `EnvVar.XDGRuntimeDir` (`XDG_RUNTIME_DIR`), `EnvVar.DBusSessionBusAddress` (`DBUS_SESSION_BUS_ADDRESS`), `EnvVar.Display` (`DISPLAY`), `EnvVar.WaylandDisplay` (`WAYLAND_DISPLAY`), `EnvVar.Browser` (`BROWSER`), `EnvVar.UserProfile` (`USERPROFILE`), `EnvVar.SystemRoot` (`SYSTEMROOT`), `EnvVar.Path` (`PATH`), `EnvVar.Tmp` (`TMP`), `EnvVar.Temp` (`TEMP`), `EnvVar.TmpDir` (`TMPDIR`), `EnvVar.LlamaCache` (`LLAMA_CACHE`), `EnvVar.GOCache` (`GOCACHE`), `EnvVar.GOModCache` (`GOMODCACHE`), `EnvVar.GOPath` (`GOPATH`).
+- **Secrets**: `EnvVar.CloudflareAPIToken` (`CLOUDFLARE_API_TOKEN`), `EnvVar.GeminiAPIKey` (`GEMINI_API_KEY`), `EnvVar.AnthropicAPIKey` (`ANTHROPIC_API_KEY`), `EnvVar.OpenAIAPIKey` (`OPENAI_API_KEY`), `EnvVar.BasetenAPIKey` (`BASETEN_API_KEY`), `EnvVar.NebiusAPIKey` (`NEBIUS_API_KEY`), `EnvVar.OpenRouterAPIKey` (`OPENROUTER_API_KEY`), `EnvVar.MistralAPIKey` (`MISTRAL_API_KEY`), `EnvVar.MuseAPIKey` (`MUSE_API_KEY`). The hosted provider keys enable the hosted inference providers an Inference Operator serves when they are set at its start.
 - **User Endpoints**: `EnvVar.OllamaEndpoint` (`ZTD_OLLAMA_ENDPOINT`), the environment fallback for `--inference-ollama-endpoint`. The flag wins when set; otherwise the built-in default is `http://127.0.0.1:11434`.
 - **Test Harness**: `EnvVar.TestReexec` (`ZTD_TEST_REEXEC`) selects test-binary Gateway-child behavior in process-lifecycle tests. The `EnvVar.E2E*` keys (`ZTD_E2E_RUNTIME_ROOT`, `ZTD_E2E_GATEWAY_HTTPS_PORT`, and the `ZTD_E2E_FLEET_*` keys), set by `ztd test scale` and read by the E2E suite under `test/e2e/`.
 

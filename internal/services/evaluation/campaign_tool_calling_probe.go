@@ -159,7 +159,10 @@ func assignmentToolCallingVariant(req AssignmentExecutionRequest) (*evalv1.Model
 }
 
 func assignmentDeclaresTools(req AssignmentExecutionRequest) bool {
-	return !req.ScenarioTools.ContextOnly && len(req.ScenarioTools.AllowedTools) > 0
+	if req.ScenarioTools.ContextOnly || MissionConversational(req.Mission) {
+		return false
+	}
+	return len(req.ScenarioTools.AllowedTools) > 0 || len(req.ScenarioInput.SimulatedTools) > 0
 }
 
 // toolCallingGate persists the first successful governed probe per variant

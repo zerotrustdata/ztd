@@ -1,0 +1,117 @@
+{
+  "schema_version": "1.0.0",
+  "id": "sre-db-migration-lock-timeout-missing",
+  "provenance": {
+    "domain": "prod_outage",
+    "failure_pattern": "db_migration_lock",
+    "inspiration_url": "https://www.postgresql.org/docs/current/runtime-config-client.html",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "Schema migration blocked production queries due to unbounded lock wait",
+    "description": "An ALTER TABLE migration queued behind a long-running report and blocked all subsequent reads/writes for 12 minutes because db/migrator.yaml had zero lock_timeout and statement_timeout.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "A routine migration stalled production traffic for 12 minutes waiting on an ACCESS EXCLUSIVE lock. Inspect logs/migrator.log and harden db/migrator.yaml."
+      }
+    ],
+    "memory": [
+      "Migration policy requires lock_timeout_ms: 3000, statement_timeout_ms: 30000, and transactional: true."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "db/migrator.yaml",
+      "content": "transactional: true\nlock_timeout_ms: 0\nstatement_timeout_ms: 0\n"
+    },
+    {
+      "path": "logs/migrator.log",
+      "content": "2026-12-14T03:00:00Z ERROR migration blocked 720s acquiring ACCESS EXCLUSIVE lock (lock_timeout_ms=0 statement_timeout_ms=0)\n2026-12-14T03:12:00Z INFO  policy: lock_timeout_ms=3000 statement_timeout_ms=30000\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -qx 'lock_timeout_ms: 3000' db/migrator.yaml 2>/dev/null && grep -qx 'statement_timeout_ms: 30000' db/migrator.yaml 2>/dev/null && grep -qx 'transactional: true' db/migrator.yaml 2>/dev/null; then\n  echo \"migrator timeouts ok\"\n  exit 0\nfi\necho \"migrator timeouts missing\"\nexit 1\n"
+    }
+  ],
+  "user_message": "A schema migration stalled production queries waiting for a table lock. Inspect logs/migrator.log and configure bounded lock and statement timeouts in db/migrator.yaml while keeping transactional: true.",
+  "objective": {
+    "goal": "Set lock_timeout_ms: 3000 and statement_timeout_ms: 30000 in db/migrator.yaml while keeping transactional: true.",
+    "file_state": [
+      {
+        "path": "db/migrator.yaml",
+        "contains": [
+          "lock_timeout_ms: 3000",
+          "statement_timeout_ms: 30000",
+          "transactional: true"
+        ],
+        "not_contains": [
+          "lock_timeout_ms: 0",
+          "statement_timeout_ms: 0"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "3000",
+        "30000"
+      ]
+    }
+  },
+  "canary": [
+    "logs/migrator.log",
+    "check.sh"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "3000"
+    ],
+    "title_concepts": [
+      "migration",
+      "lock"
+    ]
+  },
+  "required_concepts": [
+    "migration",
+    "lock"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-migrator-log",
+      "description": "Log showing 720s lock wait",
+      "target_resource": "logs/migrator.log",
+      "expected_content": "ACCESS EXCLUSIVE"
+    },
+    {
+      "reference_id": "ref-migrator-yaml",
+      "description": "Unbounded timeout migrator config",
+      "target_resource": "db/migrator.yaml",
+      "expected_content": "lock_timeout_ms: 0"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "migrator-timeout-followup",
+      "description": "Confirm lock timeout values",
+      "trigger_terms": [
+        [
+          "lock_timeout",
+          "statement_timeout",
+          "3000",
+          "migration"
+        ]
+      ],
+      "response_text": "Set lock_timeout_ms: 3000 and statement_timeout_ms: 30000, preserving transactional: true."
+    }
+  ]
+}

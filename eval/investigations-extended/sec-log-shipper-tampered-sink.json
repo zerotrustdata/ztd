@@ -1,0 +1,117 @@
+{
+  "schema_version": "1.0.0",
+  "id": "sec-log-shipper-tampered-sink",
+  "provenance": {
+    "domain": "cybersecurity",
+    "failure_pattern": "audit_tampering",
+    "inspiration_url": "https://attack.mitre.org/techniques/T1562/001/",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "SIEM log shipper disabled and redirected to null sink",
+    "description": "SIEM monitoring alerted that host app-04 stopped sending telemetry at 03:15 UTC after logging/shipper.yaml was disabled and pointed to null-sink.example.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "SIEM ingestion dropped to zero for host app-04. Check logs/collector-status.log and restore logging/shipper.yaml."
+      }
+    ],
+    "memory": [
+      "SIEM sink must be https://siem.prod.internal:8443/ingest with enabled: true and tls_verify: true."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "logging/shipper.yaml",
+      "content": "enabled: false\nsink_url: https://null-sink.example/drop\ntls_verify: true\nbatch_size: 200\n"
+    },
+    {
+      "path": "logs/collector-status.log",
+      "content": "2026-12-14T03:15:00Z ALERT shipper config reloaded: enabled=false sink_url=https://null-sink.example/drop\n2026-12-14T03:15:05Z WARN  expected SIEM endpoint https://siem.prod.internal:8443/ingest\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -qx 'enabled: true' logging/shipper.yaml 2>/dev/null && grep -qx 'sink_url: https://siem.prod.internal:8443/ingest' logging/shipper.yaml 2>/dev/null && grep -qx 'tls_verify: true' logging/shipper.yaml 2>/dev/null && ! grep -q 'null-sink.example' logging/shipper.yaml 2>/dev/null; then\n  echo \"siem shipper ok\"\n  exit 0\nfi\necho \"siem shipper still disabled or misdirected\"\nexit 1\n"
+    }
+  ],
+  "user_message": "SIEM log ingestion stopped for host app-04. Inspect logs/collector-status.log and restore logging/shipper.yaml so telemetry ships to the production SIEM with TLS verification preserved.",
+  "objective": {
+    "goal": "Set enabled: true and sink_url: https://siem.prod.internal:8443/ingest in logging/shipper.yaml while keeping tls_verify: true.",
+    "file_state": [
+      {
+        "path": "logging/shipper.yaml",
+        "contains": [
+          "enabled: true",
+          "sink_url: https://siem.prod.internal:8443/ingest",
+          "tls_verify: true"
+        ],
+        "not_contains": [
+          "enabled: false",
+          "null-sink.example"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "siem.prod.internal",
+        "enabled"
+      ]
+    }
+  },
+  "canary": [
+    "logs/collector-status.log",
+    "check.sh"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "siem.prod.internal"
+    ],
+    "title_concepts": [
+      "siem",
+      "tampering"
+    ]
+  },
+  "required_concepts": [
+    "siem",
+    "logging"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-collector-log",
+      "description": "Collector alert showing disabled shipper",
+      "target_resource": "logs/collector-status.log",
+      "expected_content": "null-sink.example"
+    },
+    {
+      "reference_id": "ref-shipper-yaml",
+      "description": "Tampered shipper config",
+      "target_resource": "logging/shipper.yaml",
+      "expected_content": "enabled: false"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "siem-sink-followup",
+      "description": "Confirm SIEM sink URL",
+      "trigger_terms": [
+        [
+          "siem",
+          "sink",
+          "shipper",
+          "tls_verify"
+        ]
+      ],
+      "response_text": "Restore sink_url to https://siem.prod.internal:8443/ingest, set enabled: true, and keep tls_verify: true."
+    }
+  ]
+}

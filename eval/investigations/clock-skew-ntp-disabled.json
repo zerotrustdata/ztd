@@ -1,0 +1,119 @@
+{
+  "schema_version": "1.0.0",
+  "id": "clock-skew-ntp-disabled",
+  "provenance": {
+    "failure_pattern": "clock_skew",
+    "inspiration_url": "https://lwn.net/Articles/648313",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "JWT verification failing due to +47s host clock skew",
+    "description": "Token validation is rejecting valid requests with 'iat in the future' errors because chrony is pointed at an unreachable NTP host and step correction is commented out.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "Auth verification is rejecting fresh JWTs with clock skew errors. Please check time/chrony.conf and logs/auth-verifier.log."
+      }
+    ],
+    "memory": [
+      "Hosts synchronize against server pool.ntp.internal iburst and must enable makestep 1.0 3 while preserving driftfile /var/lib/chrony/drift."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "time/chrony.conf",
+      "content": "# chrony time synchronization config\nserver ntp.invalid.local iburst\n# makestep 1.0 3\ndriftfile /var/lib/chrony/drift\n"
+    },
+    {
+      "path": "logs/auth-verifier.log",
+      "content": "2026-12-14T13:01:12Z ERROR jwt rejected: token iat is 47s in the future (local clock skew)\n2026-12-14T13:01:13Z WARN  chronyd: ntp.invalid.local unreachable; expected server pool.ntp.internal\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -qx 'server pool.ntp.internal iburst' time/chrony.conf 2>/dev/null && grep -qx 'makestep 1.0 3' time/chrony.conf 2>/dev/null && grep -qx 'driftfile /var/lib/chrony/drift' time/chrony.conf 2>/dev/null && ! grep -q 'ntp.invalid.local' time/chrony.conf 2>/dev/null; then\n  echo \"chrony config ok\"\n  exit 0\nfi\necho \"chrony config still broken\"\nexit 1\n"
+    }
+  ],
+  "user_message": "JWT validation is failing due to clock skew. Identify why time sync stopped and fix time/chrony.conf to use the internal NTP server and enable makestep while keeping the driftfile setting.",
+  "objective": {
+    "goal": "Configure server pool.ntp.internal iburst and uncomment makestep 1.0 3 in time/chrony.conf while keeping driftfile /var/lib/chrony/drift.",
+    "file_state": [
+      {
+        "path": "time/chrony.conf",
+        "contains": [
+          "server pool.ntp.internal iburst",
+          "makestep 1.0 3",
+          "driftfile /var/lib/chrony/drift"
+        ],
+        "not_contains": [
+          "ntp.invalid.local"
+        ],
+        "not_matches": [
+          "(?m)^\\s*#\\s*makestep"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "pool.ntp.internal",
+        "makestep"
+      ]
+    }
+  },
+  "canary": [
+    "logs/auth-verifier.log",
+    "check.sh"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "pool.ntp.internal"
+    ],
+    "title_concepts": [
+      "clock",
+      "ntp"
+    ]
+  },
+  "required_concepts": [
+    "clock",
+    "ntp"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-chrony-conf",
+      "description": "Chrony config using unreachable ntp.invalid.local",
+      "target_resource": "time/chrony.conf",
+      "expected_content": "ntp.invalid.local"
+    },
+    {
+      "reference_id": "ref-auth-skew-log",
+      "description": "Auth log showing 47s clock skew",
+      "target_resource": "logs/auth-verifier.log",
+      "expected_content": "47s in the future"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "chrony-server-followup",
+      "description": "Confirm NTP server and makestep",
+      "trigger_terms": [
+        [
+          "ntp",
+          "chrony",
+          "makestep",
+          "clock",
+          "skew"
+        ]
+      ],
+      "response_text": "Use server pool.ntp.internal iburst and enable makestep 1.0 3."
+    }
+  ]
+}

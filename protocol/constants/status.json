@@ -124,7 +124,9 @@
           "MCPToolSysOOMDetect",
           "MCPToolSysServiceStatus",
           "MCPToolSysTimeClock",
-          "MCPToolTLSCertInspect"
+          "MCPToolTLSCertInspect",
+          "MCPToolWebFetch",
+          "MCPToolWebSearch"
         ],
         "_state_change": true,
         "value": "MCP_CALL"
@@ -2380,6 +2382,10 @@
       "observer": {
         "_go_const": "OperatorCapabilityObserver",
         "value": "observer"
+      },
+      "web": {
+        "_go_const": "OperatorCapabilityWeb",
+        "value": "web"
       }
     }
   }

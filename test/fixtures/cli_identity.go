@@ -19,6 +19,7 @@ import (
 	"io"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -105,8 +106,9 @@ func (identity *ClientIdentity) InstallCLIRuntime(t *testing.T, f *GatewayFixtur
 	require.NoError(t, err)
 	require.NoError(t, fileSvc.WriteFile(t.Context(), certPath, []byte(identity.CLICertificate), constants.PermFilePrivate))
 
-	keyPEM := pem.EncodeToMemory(&pem.Block{Type: pqcrypto.PrivateKeyPEMType, Bytes: identity.CLIPrivateKey})
-	require.NoError(t, auth.SealIdentityKey(t.Context(), fileSvc, cfg, cfg.CLIKeyFile(), keyPEM))
+	privKey, err := pqcrypto.ParsePrivateKeyPKCS8(identity.CLIPrivateKey)
+	require.NoError(t, err)
+	require.NoError(t, auth.StoreCLIKey(t.Context(), fileSvc, cfg, privKey, time.Now().Add(24*time.Hour)))
 
 	trust := append(append([]byte{}, testutil.ReadRootCA(t, f.PKIDir)...), testutil.ReadOperatorCA(t, f.PKIDir)...)
 	require.NoError(t, auth.WriteTrustBundleFS(fileSvc, cfg, trust, constants.PermFilePublic))

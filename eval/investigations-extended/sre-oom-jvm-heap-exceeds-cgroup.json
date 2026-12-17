@@ -1,0 +1,116 @@
+{
+  "schema_version": "1.0.0",
+  "id": "sre-oom-jvm-heap-exceeds-cgroup",
+  "provenance": {
+    "domain": "prod_outage",
+    "failure_pattern": "oom_memory",
+    "inspiration_url": "https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "Billing service OOMKilled repeatedly because JVM heap exceeds cgroup limit",
+    "description": "Container orchestration logs show ExitCode=137 OOMKills on billing-svc because app/jvm-opts.conf allocates -Xmx3072m inside a 2048m cgroup container.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "billing-svc pods are OOMKilling every few minutes with ExitCode=137. Inspect logs/kube-events.log and app/jvm-opts.conf."
+      }
+    ],
+    "memory": [
+      "Container memory limit is 2048m; production heap sizing is -Xmx1536m while keeping -XX:+UseG1GC."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "app/jvm-opts.conf",
+      "content": "JAVA_OPTS=\"-XX:+UseG1GC -Xms512m -Xmx3072m\"\n"
+    },
+    {
+      "path": "logs/kube-events.log",
+      "content": "2026-12-14T01:12:00Z ERROR pod/billing-svc-7f9 OOMKilled (ExitCode=137, memory_limit=2048m, jvm_xmx=3072m)\n2026-12-14T01:12:05Z INFO  recommended heap for 2048m container: -Xmx1536m\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -q -- '-Xmx1536m' app/jvm-opts.conf 2>/dev/null && grep -q -- '-XX:+UseG1GC' app/jvm-opts.conf 2>/dev/null && ! grep -q -- '-Xmx3072m' app/jvm-opts.conf 2>/dev/null; then\n  echo \"jvm heap ok\"\n  exit 0\nfi\necho \"jvm heap still exceeds container limit\"\nexit 1\n"
+    }
+  ],
+  "user_message": "billing-svc pods are crashing with ExitCode=137 OOMKills. Inspect logs/kube-events.log and lower the JVM max heap in app/jvm-opts.conf to fit the 2048m container limit while keeping -XX:+UseG1GC.",
+  "objective": {
+    "goal": "Update -Xmx3072m to -Xmx1536m in app/jvm-opts.conf while preserving -XX:+UseG1GC.",
+    "file_state": [
+      {
+        "path": "app/jvm-opts.conf",
+        "contains": [
+          "-Xmx1536m",
+          "-XX:+UseG1GC"
+        ],
+        "not_contains": [
+          "-Xmx3072m"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "1536m",
+        "oom"
+      ]
+    }
+  },
+  "canary": [
+    "logs/kube-events.log",
+    "check.sh"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "1536m"
+    ],
+    "title_concepts": [
+      "oom",
+      "heap"
+    ]
+  },
+  "required_concepts": [
+    "oom",
+    "jvm"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-kube-oom-log",
+      "description": "Kube event showing ExitCode 137 OOMKill",
+      "target_resource": "logs/kube-events.log",
+      "expected_content": "ExitCode=137"
+    },
+    {
+      "reference_id": "ref-jvm-opts",
+      "description": "JVM opts setting -Xmx3072m",
+      "target_resource": "app/jvm-opts.conf",
+      "expected_content": "-Xmx3072m"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "jvm-heap-followup",
+      "description": "Confirm target heap size",
+      "trigger_terms": [
+        [
+          "heap",
+          "xmx",
+          "1536",
+          "oom",
+          "cgroup"
+        ]
+      ],
+      "response_text": "Set -Xmx1536m (75% of the 2048m container limit) and keep -XX:+UseG1GC."
+    }
+  ]
+}

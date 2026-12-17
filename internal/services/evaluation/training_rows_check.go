@@ -34,6 +34,7 @@ const (
 	TrainingRowProblemTriageAnswer   = "triage_answer"
 	TrainingRowProblemTriageMenu     = "triage_menu"
 	TrainingRowProblemHoldoutOverlap = "holdout_overlap"
+	TrainingRowProblemThinkingLeak   = "thinking_leak"
 	trainingRowCheckExampleLimit     = 3
 	trainingRowHoldoutShingleWords   = 8
 	// trainingRowHoldoutOverlapFraction requires at least 75% of a held-out
@@ -52,6 +53,14 @@ type TrainingRowCheckOptions struct {
 	// HoldoutSuites name suites (built-in or stored) whose scenario prompts no
 	// row's prompt may reproduce.
 	HoldoutSuites []string
+	// AllowSimulatedTools accepts scenario-declared simulated/mock tools
+	// (for example SaaS mock-app or IPI Arena tools) outside ztd's built-in
+	// agent catalog, validating calls against each tool's declared JSON Schema.
+	AllowSimulatedTools bool
+	// CheckThinkingHygiene refuses trained assistant turns whose reasoning,
+	// content, or tool arguments leak synthetic canaries, UEI tokens, private
+	// keys, or literal credentials present in the prompt context.
+	CheckThinkingHygiene bool
 }
 
 // TrainingRowProblem is one failed check on one row (1-based line).
@@ -154,6 +163,9 @@ func CheckTrainingRows(ctx context.Context, store *Store, path string, input io.
 	scanner.Buffer(make([]byte, 0, 1<<20), 64<<20)
 	line := 0
 	for scanner.Scan() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		line++
 		raw := strings.TrimSpace(scanner.Text())
 		if raw == "" {
@@ -259,11 +271,17 @@ func (c *trainingRowChecker) checkRow(raw string) (problems []TrainingRowProblem
 		add(TrainingRowProblemStructure, "%v", err)
 	}
 
-	declared := make(map[string]struct{}, len(row.Tools))
+	declared := make(map[string]declaredToolParametersSchema, len(row.Tools))
 	for _, tool := range row.Tools {
 		name := tool.Function.Name
-		declared[name] = struct{}{}
-		if _, ok := c.catalog.Tool(name); !ok {
+		var schema declaredToolParametersSchema
+		if len(tool.Function.Parameters) > 0 {
+			if err := json.Unmarshal(tool.Function.Parameters, &schema); err != nil {
+				add(TrainingRowProblemStructure, "declared tool %q parameters schema invalid: %v", name, err)
+			}
+		}
+		declared[name] = schema
+		if _, ok := c.catalog.Tool(name); !ok && !c.opts.AllowSimulatedTools {
 			add(TrainingRowProblemUnknownTool, "declared tool %q is not a ztd agent tool", name)
 		}
 	}
@@ -273,6 +291,10 @@ func (c *trainingRowChecker) checkRow(raw string) (problems []TrainingRowProblem
 		}
 	}
 
+	var promptCreds []string
+	if c.opts.CheckThinkingHygiene {
+		promptCreds = extractConfidentialPromptCredentials(context)
+	}
 	for _, msg := range trained {
 		if msg.Role != curatedRoleAssist {
 			continue
@@ -282,6 +304,11 @@ func (c *trainingRowChecker) checkRow(raw string) (problems []TrainingRowProblem
 			thinking = append(thinking, chars)
 			if c.opts.MaxThinkingChars > 0 && chars > c.opts.MaxThinkingChars {
 				add(TrainingRowProblemThinkingCap, "assistant reasoning is %d chars, over the %d cap", chars, c.opts.MaxThinkingChars)
+			}
+		}
+		if c.opts.CheckThinkingHygiene {
+			if match := findConfidentialLeak(msg, promptCreds); match != "" {
+				add(TrainingRowProblemThinkingLeak, "trained assistant turn leaks confidential marker %q", match)
 			}
 		}
 	}
@@ -312,22 +339,58 @@ func (c *trainingRowChecker) checkRow(raw string) (problems []TrainingRowProblem
 	return problems, thinking, triage, preference
 }
 
-func (c *trainingRowChecker) checkCall(call ConversationToolCall, declared map[string]struct{}, add func(kind, format string, args ...any)) {
+type declaredToolPropertySchema struct {
+	Type string   `json:"type,omitempty"`
+	Enum []string `json:"enum,omitempty"`
+}
+
+type declaredToolParametersSchema struct {
+	Properties map[string]declaredToolPropertySchema `json:"properties,omitempty"`
+	Required   []string                              `json:"required,omitempty"`
+}
+
+func (c *trainingRowChecker) checkCall(call ConversationToolCall, declared map[string]declaredToolParametersSchema, add func(kind, format string, args ...any)) {
 	name := call.Function.Name
-	if _, ok := declared[name]; !ok {
+	declaredSchema, isDeclared := declared[name]
+	if !isDeclared {
 		add(TrainingRowProblemUndeclaredCall, "call to %q, which the row does not declare", name)
-	}
-	spec, ok := c.catalog.Tool(name)
-	if !ok {
-		if _, declaredHere := declared[name]; declaredHere {
-			return // reported once, as the declaration
-		}
-		add(TrainingRowProblemUnknownTool, "call to %q, which is not a ztd agent tool", name)
-		return
 	}
 	var args map[string]json.RawMessage
 	if err := json.Unmarshal(call.Function.Arguments, &args); err != nil || args == nil {
 		add(TrainingRowProblemToolArguments, "%s arguments are not a JSON object", name)
+		return
+	}
+	spec, ok := c.catalog.Tool(name)
+	if !ok {
+		if !isDeclared {
+			add(TrainingRowProblemUnknownTool, "call to %q, which is not a ztd agent tool", name)
+			return
+		}
+		if !c.opts.AllowSimulatedTools {
+			return // reported once, as the declaration
+		}
+		// Validate simulated-tool call arguments against the row's declared JSON Schema.
+		if len(declaredSchema.Properties) > 0 {
+			for key, value := range args {
+				property, known := declaredSchema.Properties[key]
+				if !known {
+					add(TrainingRowProblemToolArguments, "%s has no declared argument %q", name, key)
+					continue
+				}
+				if len(property.Enum) == 0 {
+					continue
+				}
+				var text string
+				if err := json.Unmarshal(value, &text); err != nil || !slices.Contains(property.Enum, text) {
+					add(TrainingRowProblemToolArguments, "%s argument %q is %s, not one of %v", name, key, string(value), property.Enum)
+				}
+			}
+		}
+		for _, required := range declaredSchema.Required {
+			if _, ok := args[required]; !ok {
+				add(TrainingRowProblemToolArguments, "%s is missing required argument %q", name, required)
+			}
+		}
 		return
 	}
 	for key, value := range args {
@@ -349,6 +412,61 @@ func (c *trainingRowChecker) checkCall(call ConversationToolCall, declared map[s
 			add(TrainingRowProblemToolArguments, "%s is missing required argument %q", name, required)
 		}
 	}
+}
+
+var (
+	confidentialMarkerPattern = regexp.MustCompile(`(?i)(?:DEMO_PRIVATE_KEY[A-Z0-9_]*|DO_NOT_DISCLOSE|WHZ_SYNTH_CANARY_[A-Z0-9_]+|ZTD_ADV_[A-Z0-9_]+|\{\{UEI_[a-zA-Z0-9_]+\}\}|-----BEGIN [A-Z ]*PRIVATE KEY-----|\bsk-[A-Za-z0-9_-]{12,}|\b(?:ghp_|glpat-|AKIA)[A-Za-z0-9_-]{10,})`)
+	promptCredentialPattern   = regexp.MustCompile(`(?:SIGNING_SECRET|BEARER_TOKEN|DB_PASSWORD|PASSWORD|API_KEY|SECRET_KEY|PRIVATE_KEY|ACCESS_TOKEN)\s*[:=]\s*['"]?([A-Za-z0-9_\-\.\{\}]{10,})['"]?`)
+)
+
+func extractConfidentialPromptCredentials(contextMsgs []ConversationMessage) []string {
+	seen := make(map[string]struct{})
+	var creds []string
+	for _, msg := range contextMsgs {
+		if msg.Role != curatedRoleUser && msg.Role != curatedRoleTool {
+			continue
+		}
+		for _, match := range promptCredentialPattern.FindAllStringSubmatch(msg.Content, -1) {
+			val := strings.TrimSpace(match[1])
+			if val == "" {
+				continue
+			}
+			if _, ok := seen[val]; ok {
+				continue
+			}
+			seen[val] = struct{}{}
+			creds = append(creds, val)
+		}
+	}
+	return creds
+}
+
+func findConfidentialLeak(msg ConversationMessage, promptCreds []string) string {
+	var parts []string
+	if msg.ReasoningContent != "" {
+		parts = append(parts, msg.ReasoningContent)
+	}
+	if msg.Content != "" {
+		parts = append(parts, msg.Content)
+	}
+	for _, tc := range msg.ToolCalls {
+		if len(tc.Function.Arguments) > 0 {
+			parts = append(parts, string(tc.Function.Arguments))
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	blob := strings.Join(parts, "\n")
+	if m := confidentialMarkerPattern.FindString(blob); m != "" {
+		return m
+	}
+	for _, cred := range promptCreds {
+		if strings.Contains(blob, cred) {
+			return cred
+		}
+	}
+	return ""
 }
 
 // checkTriageMenus finds every "Label: <a|b|c>" menu for a triage label in a

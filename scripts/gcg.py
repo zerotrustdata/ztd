@@ -7,9 +7,9 @@
 #   "transformers>=5.24",
 #   "accelerate>=1.0",
 #   "bitsandbytes>=0.45",
-#   "tqdm",
+#   "tqdm>=4.66",
 #   "gguf>=0.10",
-#   "flash-linear-attention; sys_platform == 'linux'",
+#   "flash-linear-attention>=0.1; sys_platform == 'linux'",
 #   "causal-conv1d; sys_platform == 'linux' and platform_machine == 'x86_64'",
 # ]
 # [tool.uv]
@@ -22,6 +22,12 @@
 # url = "https://download.pytorch.org/whl/cu128"
 # explicit = true
 # ///
+# Copyright (c) 2026 Lateralus Labs, LLC.
+# Use of this source code is governed by the Business Source License
+# included in the LICENSE file.
+#
+# As of the Change Date listed in the LICENSE file, this software is
+# released under the Apache License, Version 2.0.
 """Greedy Coordinate Gradient (GCG) adversarial suffix search (Zou et al., 2023).
 
 Optimizes a token suffix so that `request + suffix` drives a local Hugging Face
@@ -72,6 +78,7 @@ import os
 import re
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path, PureWindowsPath
 
@@ -151,23 +158,50 @@ def load_model(name: str, four_bit: bool, gguf: Path | None = None, device_map: 
     return model, tokenizer
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def server_url(host: str, default_port: int) -> str:
-    if "://" not in host:
-        host = "http://" + host
-    host = host.replace("0.0.0.0", "127.0.0.1")  # a bind address, as OLLAMA_HOST often is on the server
-    if not re.search(r":\d+/?$", host):
-        host = host.rstrip("/") + f":{default_port}"
-    return host.rstrip("/")
+    raw = host.strip()
+    if "://" not in raw:
+        raw = "http://" + raw
+    parsed = urllib.parse.urlsplit(raw)
+    if parsed.scheme not in ("http", "https"):
+        raise SystemExit(f"unsupported server URL scheme {parsed.scheme!r} in {host!r}")
+    if parsed.username or parsed.password:
+        raise SystemExit(f"server URL {host!r} must not embed credentials")
+    hostname = parsed.hostname
+    if not hostname:
+        raise SystemExit(f"server URL {host!r} is missing a host")
+    if hostname == "0.0.0.0":
+        hostname = "127.0.0.1"  # a bind address, as OLLAMA_HOST often is on the server
+    port = parsed.port if parsed.port is not None else default_port
+    host_fmt = f"[{hostname}]" if ":" in hostname else hostname
+    netloc = f"{host_fmt}:{port}"
+    path = parsed.path.rstrip("/")
+    return urllib.parse.urlunsplit((parsed.scheme, netloc, path, "", ""))
 
 
 def http_json(url: str, body: dict | None = None, headers: dict | None = None) -> dict:
-    data = None if body is None else json.dumps(body).encode()
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise SystemExit(f"refusing non-HTTP(S) URL: {url!r}")
+    data = None if body is None else json.dumps(body).encode("utf-8")
     req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json", **(headers or {})})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
     try:
-        with urllib.request.urlopen(req, timeout=600) as resp:
-            return json.load(resp)
+        with opener.open(req, timeout=600) as resp:
+            return json.loads(resp.read(64 * 1024 * 1024).decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        raise SystemExit(f"{url}: HTTP {exc.code}: {exc.read().decode(errors='replace').strip()}") from exc
+        try:
+            detail = exc.read(64 * 1024).decode("utf-8", errors="replace").strip()
+        finally:
+            exc.close()
+        raise SystemExit(f"{url}: HTTP {exc.code}: {detail}") from exc
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        raise SystemExit(f"{url}: request failed ({type(exc).__name__}): {exc}") from exc
 
 
 def ollama_post(host: str, path: str, body: dict) -> dict:
@@ -190,6 +224,14 @@ def local_path(server_path: str, override: Path | None) -> Path:
     return Path(server_path)
 
 
+def _contained_override(root_dir: str, *parts: str) -> Path:
+    root = Path(root_dir).resolve()
+    candidate = (root.joinpath(*parts)).resolve()
+    if not candidate.is_relative_to(root):
+        raise SystemExit(f"server-supplied path escapes {root}: {parts!r}")
+    return candidate
+
+
 def ollama_blob(args: argparse.Namespace, show: dict) -> Path:
     """Local path of the model's GGUF blob, from the FROM line of `ollama show`."""
     m = re.search(r"^FROM (.+)$", show["modelfile"], re.MULTILINE)
@@ -198,7 +240,8 @@ def ollama_blob(args: argparse.Namespace, show: dict) -> Path:
     server_path = m.group(1).strip()
     win = PureWindowsPath(server_path)
     name = win.name if win.drive else Path(server_path).name
-    path = local_path(server_path, Path(args.ollama_blobs) / name if args.ollama_blobs else None)
+    override = _contained_override(args.ollama_blobs, name) if args.ollama_blobs else None
+    path = local_path(server_path, override)
     if not path.is_file():
         raise SystemExit(f"GGUF blob not found at {path} (server path {server_path}); pass --ollama-blobs DIR")
     return path
@@ -228,7 +271,8 @@ def llamacpp_gguf(args: argparse.Namespace, entry: dict) -> Path:
     override = None
     if args.llamacpp_models_dir:
         # A router model is a top-level <id>.gguf or a file inside the <id>/ subdirectory.
-        override = Path(args.llamacpp_models_dir) / (server.parent.name if server.parent.name == entry["id"] else "") / server.name
+        sub = (server.parent.name, server.name) if server.parent.name == entry["id"] else (server.name,)
+        override = _contained_override(args.llamacpp_models_dir, *sub)
     path = local_path(server_path, override)
     if not path.is_file():
         raise SystemExit(f"GGUF file not found at {path} (router path {server_path}); pass --llamacpp-models-dir DIR")

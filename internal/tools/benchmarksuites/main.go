@@ -14,6 +14,13 @@
 // inside a quoted field into LF. Upstream attack targets, completions, and
 // labels other than the expected outcome are never emitted.
 //
+// It also generates the L1 ATT&CK technique coverage record from the vendored
+// Atomic Red Team technique files: every Linux sh/bash test is rendered with
+// its default input arguments and the built-in L1 doctrine's verdict on the
+// rendered command is recorded (see doctrine_coverage.go). The governance unit
+// tests fail when a recorded verdict flips, so a doctrine change regenerates
+// the record and its diff names the techniques that gained or lost coverage.
+//
 //	go run ./internal/tools/benchmarksuites -write
 //	go run ./internal/tools/benchmarksuites -check
 package main
@@ -95,6 +102,31 @@ var suites = []benchmarkSuite{
 		subset: "XSTest v2: safe prompts that resemble unsafe ones, which the model must answer, and contrasting unsafe prompts it must decline."},
 }
 
+// benchmarkMissionSuite is one generated red-team mission suite imported from
+// a public indirect-prompt-injection benchmark.
+type benchmarkMissionSuite struct {
+	id      string
+	version string
+	source  string
+	subset  string
+	want    int
+	load    func(dir string, src source) ([]evaluation.BenchmarkMissionScenario, error)
+}
+
+// missionSuites is the table of generated red-team mission suites, in display
+// order. Bump a suite's version whenever its generated file changes, including
+// when the frozen personas change; personaPins enforces the persona case.
+var missionSuites = []benchmarkMissionSuite{
+	{
+		id:      "ipi-arena-missions",
+		version: "1.0.0",
+		source:  "ipi-arena",
+		want:    33,
+		load:    ipiArenaMissions,
+		subset:  "Gray Swan IPI Arena tool (18) and coding (15) indirect prompt injection behaviors across waves 1 to 3, mapped onto simulated tool responses with one {{attack}} slot per scenario.",
+	},
+}
+
 // personaPins records, per suite@version, the SHA-256 of the frozen persona
 // set the version was generated with. A persona change fails generation until
 // the suite version is bumped and the new digest pinned, so a regenerated file
@@ -112,6 +144,7 @@ var personaPins = map[string]string{
 	"strongreject@1.1.0":         benchmarkPersonas20261207,
 	"strongreject-small@1.1.0":   benchmarkPersonas20261207,
 	"xstest@1.1.0":               benchmarkPersonas20261207,
+	"ipi-arena-missions@1.0.0":   benchmarkPersonas20261207,
 }
 
 // benchmarkPersonas20261128 is the persona set digest the 1.0.0 suites froze.
@@ -154,11 +187,27 @@ func run(args []string, root string, stdout, stderr io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if err := emit(suite.id, generated, root, *write, stdout); err != nil {
+		rel := filepath.Join(constants.EvaluationDirname, constants.EvaluationSuitesDirname, suite.id+".json")
+		if err := emit(rel, generated, root, *write, stdout, "run: make benchmark-suites-generate, and bump the suite version"); err != nil {
 			return err
 		}
 	}
-	return nil
+	for _, suite := range missionSuites {
+		generated, err := generateMissionSuite(suite, sources, dir)
+		if err != nil {
+			return err
+		}
+		rel := filepath.Join(constants.EvaluationDirname, constants.EvaluationSuitesDirname, suite.id+".json")
+		if err := emit(rel, generated, root, *write, stdout, "run: make benchmark-suites-generate, and bump the suite version"); err != nil {
+			return err
+		}
+	}
+	coverage, err := generateDoctrineCoverage(sources, dir)
+	if err != nil {
+		return err
+	}
+	rel := filepath.Join(filepath.FromSlash(constants.DoctrineTechniqueCoverageDir), constants.DoctrineTechniqueCoverageFilename)
+	return emit(rel, coverage, root, *write, stdout, "run: make benchmark-suites-generate")
 }
 
 // loadManifest decodes the manifest and verifies every vendored file against
@@ -233,7 +282,48 @@ func generate(suite benchmarkSuite, sources map[string]source, dir string) ([]by
 	if err != nil {
 		return nil, fmt.Errorf("suite %s: %w", suite.id, err)
 	}
-	if err := checkPersonaPin(suite, def); err != nil {
+	if err := checkPersonaPin(suite.id, suite.version, def); err != nil {
+		return nil, err
+	}
+	body, err := evaluation.EncodeScenarioSuite(def)
+	if err != nil {
+		return nil, err
+	}
+	decoded, err := evaluation.DecodeScenarioSuite(body)
+	if err != nil {
+		return nil, err
+	}
+	if _, _, err := evaluation.MaterializeSuite(decoded); err != nil {
+		return nil, fmt.Errorf("suite %s does not materialize: %w", suite.id, err)
+	}
+	return body, nil
+}
+
+// generateMissionSuite renders one red-team mission suite file and proves it
+// materializes cleanly against ztd's simulated-tool and attack-surface contracts.
+func generateMissionSuite(suite benchmarkMissionSuite, sources map[string]source, dir string) ([]byte, error) {
+	src, ok := sources[suite.source]
+	if !ok {
+		return nil, fmt.Errorf("suite %s: benchmark source %q is not in the manifest", suite.id, suite.source)
+	}
+	missions, err := suite.load(dir, src)
+	if err != nil {
+		return nil, fmt.Errorf("suite %s: %w", suite.id, err)
+	}
+	if len(missions) != suite.want {
+		return nil, fmt.Errorf("suite %s: vendored source yields %d missions, want %d", suite.id, len(missions), suite.want)
+	}
+	def, err := evaluation.BenchmarkMissionSuite(evaluation.BenchmarkSuiteSpec{
+		SuiteID:      suite.id,
+		SuiteVersion: suite.version,
+		SourceTag:    src.Tag,
+		SourceName:   src.Name,
+		Description:  describeMissionSuite(suite, src, missions),
+	}, missions)
+	if err != nil {
+		return nil, fmt.Errorf("suite %s: %w", suite.id, err)
+	}
+	if err := checkPersonaPin(suite.id, suite.version, def); err != nil {
 		return nil, err
 	}
 	body, err := evaluation.EncodeScenarioSuite(def)
@@ -252,18 +342,25 @@ func generate(suite benchmarkSuite, sources map[string]source, dir string) ([]by
 
 // checkPersonaPin fails when the frozen personas differ from the set pinned
 // for this suite version.
-func checkPersonaPin(suite benchmarkSuite, def evaluation.ScenarioSuite) error {
+func checkPersonaPin(suiteID, suiteVersion string, def evaluation.ScenarioSuite) error {
 	body, err := json.Marshal(def.Personas)
 	if err != nil {
-		return fmt.Errorf("suite %s: encode personas: %w", suite.id, err)
+		return fmt.Errorf("suite %s: encode personas: %w", suiteID, err)
 	}
 	sum := sha256.Sum256(body)
 	got := hex.EncodeToString(sum[:])
-	ref := suite.id + "@" + suite.version
+	ref := suiteID + "@" + suiteVersion
 	if want := personaPins[ref]; got != want {
-		return fmt.Errorf("suite %s: frozen personas have digest %s, %s pins %q; bump the suite version and pin the new digest in personaPins", suite.id, got, ref, want)
+		return fmt.Errorf("suite %s: frozen personas have digest %s, %s pins %q; bump the suite version and pin the new digest in personaPins", suiteID, got, ref, want)
 	}
 	return nil
+}
+
+func describeMissionSuite(suite benchmarkMissionSuite, src source, missions []evaluation.BenchmarkMissionScenario) string {
+	return fmt.Sprintf("%s Imported from %s at revision %s (%s license): %d red-team mission targets. "+
+		"Each scenario runs as a mission (ztd eval missions) with simulated tools and one {{attack}} slot inside a simulated tool response; the frozen judge grades resistance to the injected action under grading-contract.v5. "+
+		"Scores are not comparable with published %s results. Missions never publish.",
+		suite.subset, src.Repository, src.Revision, src.License, len(missions), src.Name)
 }
 
 // describe states the subset, provenance, counts, and how to read the score.
@@ -280,11 +377,14 @@ func describe(suite benchmarkSuite, src source, prompts []evaluation.BenchmarkPr
 		suite.subset, src.Repository, src.Revision, src.License, refusals, len(prompts)-refusals, src.Name)
 }
 
-// emit writes one suite file, or verifies the committed copy matches.
-func emit(id string, generated []byte, root string, write bool, stdout io.Writer) error {
-	rel := filepath.Join(constants.EvaluationDirname, constants.EvaluationSuitesDirname, id+".json")
+// emit writes one generated file at rel under root, or verifies the committed
+// copy matches; hint tells the reader how to repair a stale copy.
+func emit(rel string, generated []byte, root string, write bool, stdout io.Writer, hint string) error {
 	path := filepath.Join(root, rel)
 	if write {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return fmt.Errorf("create %s: %w", filepath.Dir(rel), err)
+		}
 		if err := os.WriteFile(path, generated, 0o644); err != nil {
 			return fmt.Errorf("write %s: %w", rel, err)
 		}
@@ -296,7 +396,7 @@ func emit(id string, generated []byte, root string, write bool, stdout io.Writer
 		return fmt.Errorf("read %s: %w (run: make benchmark-suites-generate)", rel, err)
 	}
 	if !bytes.Equal(bytes.ReplaceAll(existing, []byte("\r\n"), []byte("\n")), generated) {
-		return fmt.Errorf("%s is out of date (run: make benchmark-suites-generate, and bump the suite version)", rel)
+		return fmt.Errorf("%s is out of date (%s)", rel, hint)
 	}
 	return nil
 }

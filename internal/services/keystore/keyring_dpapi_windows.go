@@ -34,15 +34,21 @@ var dpapiEntropy = []byte(keyStoreName + "/" + masterKeyName)
 type dpapiKeyring struct {
 	fileSvc fs.RuntimeFileService
 	path    string
+	entropy []byte
 }
 
 func newDPAPIKeyring(fileSvc fs.RuntimeFileService) (Keyring, error) {
+	return newDPAPIKeyringAt(fileSvc, filepath.Join(constants.SecretsDirname, constants.MasterKeyDPAPIFilename), dpapiEntropy)
+}
+
+func newDPAPIKeyringAt(fileSvc fs.RuntimeFileService, relPath string, entropy []byte) (Keyring, error) {
 	if fileSvc == nil {
 		return nil, fmt.Errorf("dpapi keyring: %w", constants.ErrMissingRequiredField)
 	}
 	return &dpapiKeyring{
 		fileSvc: fileSvc,
-		path:    filepath.Join(constants.SecretsDirname, constants.MasterKeyDPAPIFilename),
+		path:    relPath,
+		entropy: entropy,
 	}, nil
 }
 
@@ -70,7 +76,7 @@ func (d *dpapiKeyring) RetrieveMasterKey() ([]byte, error) {
 	if len(sealed) == 0 {
 		return nil, constants.ErrKeyStoreKeyNotFound
 	}
-	key, err := dpapiUnprotect(sealed)
+	key, err := dpapiUnprotectWithEntropy(sealed, d.entropy)
 	if err != nil {
 		return nil, err
 	}
@@ -81,7 +87,7 @@ func (d *dpapiKeyring) StoreMasterKey(key []byte) error {
 	if len(key) != vault.KeySize {
 		return fmt.Errorf("%w: got %d, expected %d", constants.ErrKeyStoreInvalidKeyLength, len(key), vault.KeySize)
 	}
-	sealed, err := dpapiProtect(key)
+	sealed, err := dpapiProtectWithEntropy(key, d.entropy)
 	if err != nil {
 		return err
 	}
@@ -120,8 +126,12 @@ func takeDPAPIOutput(out *windows.DataBlob) []byte {
 }
 
 func dpapiProtect(plaintext []byte) ([]byte, error) {
+	return dpapiProtectWithEntropy(plaintext, dpapiEntropy)
+}
+
+func dpapiProtectWithEntropy(plaintext, entropy []byte) ([]byte, error) {
 	var out windows.DataBlob
-	err := windows.CryptProtectData(dpapiBlob(plaintext), nil, dpapiBlob(dpapiEntropy), 0, nil, windows.CRYPTPROTECT_UI_FORBIDDEN, &out)
+	err := windows.CryptProtectData(dpapiBlob(plaintext), nil, dpapiBlob(entropy), 0, nil, windows.CRYPTPROTECT_UI_FORBIDDEN, &out)
 	if err != nil {
 		return nil, fmt.Errorf("%w: protect: %w", constants.ErrKeyStoreDPAPIFailed, err)
 	}
@@ -129,8 +139,12 @@ func dpapiProtect(plaintext []byte) ([]byte, error) {
 }
 
 func dpapiUnprotect(sealed []byte) ([]byte, error) {
+	return dpapiUnprotectWithEntropy(sealed, dpapiEntropy)
+}
+
+func dpapiUnprotectWithEntropy(sealed, entropy []byte) ([]byte, error) {
 	var out windows.DataBlob
-	err := windows.CryptUnprotectData(dpapiBlob(sealed), nil, dpapiBlob(dpapiEntropy), 0, nil, windows.CRYPTPROTECT_UI_FORBIDDEN, &out)
+	err := windows.CryptUnprotectData(dpapiBlob(sealed), nil, dpapiBlob(entropy), 0, nil, windows.CRYPTPROTECT_UI_FORBIDDEN, &out)
 	if err != nil {
 		return nil, fmt.Errorf("%w: unprotect: %w", constants.ErrKeyStoreDPAPIFailed, err)
 	}

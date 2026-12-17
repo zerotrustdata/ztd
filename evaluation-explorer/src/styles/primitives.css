@@ -519,7 +519,7 @@ select option { background: var(--bg-elev); color: var(--fg); }
   border-bottom: 1px solid var(--border);
 }
 .detail-row dt { color: var(--fg-dim); font-size: var(--fs-body); }
-.detail-row dd { margin: 0; font-size: var(--fs-body); }
+.detail-row dd { margin: 0; min-width: 0; overflow-wrap: anywhere; font-size: var(--fs-body); }
 
 .role-mapping {
   display: flex;

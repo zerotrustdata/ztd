@@ -245,6 +245,8 @@ func TestL2Enforced_ScopesTribunalToStateChanges(t *testing.T) {
 		{"read_file tool", constants.ActionTypeMcpCall, constants.MCPToolReadFile, false},
 		{"search_directory tool", constants.ActionTypeMcpCall, constants.MCPToolSearchDirectory, false},
 		{"git_ops tool", constants.ActionTypeMcpCall, constants.MCPToolGitOps, false},
+		{"web_search tool", constants.ActionTypeMcpCall, constants.MCPToolWebSearch, false},
+		{"web_fetch tool", constants.ActionTypeMcpCall, constants.MCPToolWebFetch, false},
 		{"run_shell_command tool", constants.ActionTypeMcpCall, constants.MCPToolRunShellCommand, true},
 		{"unknown tool", constants.ActionTypeMcpCall, "proc_signal_safe", true},
 		{"empty tool", constants.ActionTypeMcpCall, "", true},

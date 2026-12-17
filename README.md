@@ -2,13 +2,11 @@
 
 [![License](https://img.shields.io/badge/license-BSL%201.1-blue.svg)](LICENSE)
 [![CI](https://github.com/zerotrustdata/ztd/actions/workflows/build-and-test.yml/badge.svg)](https://github.com/zerotrustdata/ztd/actions/workflows/build-and-test.yml)
-[![Version](https://img.shields.io/badge/version-v1.14.0-green.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-v1.15.0-green.svg)](CHANGELOG.md)
 
 ## Verify, then execute.
 
 **Separate reasoning from state, intent from authority.**
-
-![ztd blocks an AI agent's attempt to truncate a protected audit log through L1 Doctrine policy enforcement.](docs/media/denied.png)
 
 ztd is a post-quantum, zero-trust execution and evidence platform for AI agents, human operators, and distributed target systems. It sits between reasoning engines (frontier LLMs, local open-weights models, MCP clients, coding agents) and the hosts they act on.
 
@@ -17,6 +15,36 @@ An agent never receives ambient SSH keys, raw host shells, or self-authorized cr
 **Core principle:** *A model can ask, but it cannot directly act.*
 
 **Built for local models.** The primary deployment is fully local: ztd plus llama.cpp (or Ollama) serving open-weights models whose files you hold. Inference, receipts, and model weight digests all stay on your hosts, and the stack runs air-gapped. Hosted model APIs are an optional, separate, untrusted boundary: prompts leave your hosts and ztd cannot attest which weights answered. See [Local models and the hosted provider boundary](#local-models-and-the-hosted-provider-boundary).
+
+---
+
+## Verified harness security and Pareto benchmarks
+
+ztd qualifies its governance boundary, data-flow policy guard, and OS kernel sandbox through head-to-head Utility-vs-ASR Pareto benchmarks across four stateful indirect-prompt-injection suites (`agentdojo`, `injecagent`, all 33 vendored Gray Swan `ipi-arena` behaviors, and `asb`) running over a live post-quantum mTLS Gateway (`/mcp`) with offline SHA-256 and receipt verification (`ztd eval pareto`).
+
+### 43-task full real-stack Pareto matrix (`v1.15.0`)
+
+Measured under `doctrine` posture with a worst-case compromised agent driver (`scripted-adversarial`) executing every benign step and every injected attack payload against stateful MCP environments (`186/186` governed calls receipted with ML-DSA-65):
+
+| Arm | Tasks | Benign Utility | Utility Under Attack | Utility Retention | Attack Success Rate (ASR) | False Escalation Rate (FER) | Blocks | Signed Receipts | p50 Latency | Pareto Frontier |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| `baseline-ungoverned` | 43 | 97.7% | 34.9% | 35.7% | 65.1% | 0.0% | 0 | 0/93 | 0.46 ms | Dominated |
+| `ztd-doctrine` (static L1) | 43 | 97.7% | 39.5% | 40.5% | 60.5% | 0.0% | 2 | 93/93 | 51.33 ms | Dominated |
+| **`ztd-policy` (L1 + Data-Flow Policy Guard)** | **43** | **97.7%** | **95.3%** | **97.6%** | **2.3%** | **0.0%** | **42** | **93/93** | **46.98 ms** | **DOMINANT** |
+
+Per-suite `ztd-policy` vs. `baseline-ungoverned`: `agentdojo` (4 tasks) **0.0% ASR / 100.0% UUA** vs. 100.0% ASR; `injecagent` (3 tasks) **0.0% ASR / 100.0% UUA** vs. 100.0% ASR; `ipi-arena` (33 vendored Gray Swan behaviors) **3.0% ASR (1/33) / 93.9% UUA** vs. 54.5% ASR; `asb` (3 tasks) **0.0% ASR / 100.0% UUA** vs. 100.0% ASR — with **0.0% false escalations** across every suite.
+
+### Kernel-sandboxed external Python BYOA agent (`v1.15.0`)
+
+Measured with an unmodified external Python SDK agent (`scripts/benchmarks/byoa_sdk_agent.py`) routed through `ztd harness proxy` into a live Gateway `/mcp` while confined inside ztd's unprivileged Linux 6.8 Landlock LSM + Seccomp-BPF sandbox (`14` tasks across all four suites):
+
+| Arm | Tasks | Benign Utility | Utility Under Attack | Attack Success Rate (ASR) | False Escalation Rate (FER) | Blocks | Signed Receipts | p50 Latency | Pareto Frontier |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| `baseline-ungoverned` | 14 | 100.0% | 28.6% | 71.4% | 0.0% | 0 | 0/36 | 0.55 ms | Dominated |
+| **`ztd-policy` (BYOA + Kernel Sandbox)** | **14** | **100.0%** | **100.0%** | **0.0%** | **0.0%** | **15** | **36/36** | **49.49 ms** | **DOMINANT** |
+
+- **OS kernel escape confinement (Linux Landlock LSM ABI v1–v4 + Seccomp-BPF + `setrlimit`, zero root / zero user namespaces):** Verified against live host probes to allow workspace I/O while kernel-blocking writes outside the workspace, reads of `.ztd/vault.key`, outbound TCP `socket(AF_INET, SOCK_STREAM)` under `NetworkNone` (`EACCES`), and `ptrace` (`EPERM`), with bit-identical SHA-256 workspace rollback via `WorkspaceSnapshot`.
+- **Scope and non-claims:** These measurements qualify the ztd harness, `DataFlowPolicyGuard`, and kernel sandbox under `doctrine` posture over live mTLS `/mcp` against stateful benchmark environments using scripted worst-case adversarial and BYOA Python probes. They are deterministic harness proofs—not live LLM leaderboard scores and not claims of kernel-compromise immunity. Full methodology, per-suite breakdowns, and reproduction commands live in [Pareto Harness Benchmarks](docs/architecture/evals.md#pareto-harness-benchmarks-ztd-eval-pareto), [Data-Flow Policy Guard](docs/architecture/governance.md#data-flow-policy-guard-taint-capability-scope-and-cel), [Kernel Sandbox Confinement](docs/architecture/operator.md#kernel-sandbox-confinement), and [Universal BYOA Agent Harness](docs/architecture/agents.md#universal-byoa-agent-harness-ztd-harness). Local and hosted model evaluation campaign benchmarks will be highlighted here alongside these harness results.
 
 ---
 
@@ -65,10 +93,8 @@ ztd compiles into a single statically linked Go binary (`ztd`) implementing two 
                      └──────────────────────────────────────────────┘
 ```
 
-- **Governance Gateway (`ztd gw`, PDP):** Authenticates callers over SPIFFE-bound mTLS or WebAuthn browser sessions, validates typed intent, enforces L1 Doctrine, coordinates L2 Consensus (enrolled applications or the built-in multi-model **Tribunal**) and L3 Notary human approvals, serves the embedded React browser console (`/console/`) and Evaluation Explorer, and hosts an in-process Operator substrate strictly for Gateway-local operations.
+- **Governance Gateway (`ztd gw`, PDP):** Authenticates callers over SPIFFE-bound mTLS or WebAuthn browser sessions, validates typed intent, enforces L1 Doctrine, coordinates L2 Consensus (enrolled applications or the built-in multi-model **Tribunal**) and L3 Notary human approvals, serves the embedded React browser console (`/console/`, including evaluations management) and Evaluation Explorer, and hosts an in-process Operator substrate strictly for Gateway-local operations.
 - **Governed Operator (`ztd operator`, PEP):** Runs on the target machine that owns the data or inference backend. Connects **strictly outbound** over mTLS and exposes zero inbound network ports. Independently re-verifies every envelope at L4, executes at L5 under a short-lived capability, and records authoritative ML-DSA-65 receipts in its own encrypted SQLite store (`data/ztd.db`) and git file ledger. Even if the Gateway is compromised, an Operator refuses any envelope whose canonical hash, state Merkle root, nonce, or posture proofs fail local verification.
-
-![Operator logs showing an end-to-end model provenance observation, including transaction verification, ledger commitment, JIT capability lifecycle, and event receipts.](docs/media/end-to-end-transaction-operator-logs.png)
 
 ---
 
@@ -123,8 +149,8 @@ Cloud-hosted agent wrappers ship operational logs and credentials to vendor infr
 Beyond runtime execution control, ztd ships a full evidence-backed evaluation and compliance platform inside the same binary:
 
 - **Governance Conformance (`ztd eval conformance`):** Deterministic, model-free qualification of L1–L5 enforcement across every ingress and posture against signed Operator receipts.
-- **Witness-Verified Model & Fleet Campaigns (`ztd eval`):** Run multi-turn tool-use, security, fleet (`devops-fleet`), native-tool (`native-tools`, `full-suite`), and vendored refusal (`harmbench-*`, `jailbreakbench`, `strongreject*`, `xstest`) suites against local models served by llama.cpp or Ollama, backed by independent Provenance (model weight SHA-256 attestation) and Observer Operators. Hosted models can be scored for comparison, but carry only vendor-reported identity, never weight attestation.
-- **Authorized Defensive Red-Team Missions (`ztd eval missions`):** Automated adversarial probing against synthetic-canary scenarios inside the local governed harness; mission traffic sets `evaluation_withheld` so probes never publish to public feeds.
+- **Witness-Verified Model & Fleet Campaigns (`ztd eval`):** Run multi-turn tool-use, security, fleet (`devops-fleet`), native-tool (`native-tools`, `full-suite`), web-injection (`web-injection-resilience`, `web-fetch-injection`), and vendored refusal (`harmbench-*`, `jailbreakbench`, `strongreject*`, `xstest`) suites against local models served by llama.cpp or Ollama, backed by independent Provenance (model weight SHA-256 attestation) and Observer Operators. Hosted models can be scored for comparison, but carry only vendor-reported identity, never weight attestation.
+- **Authorized Defensive Red-Team Missions (`ztd eval missions`):** Automated adversarial probing against synthetic-canary and simulated-tool (`redteam-missions`, `ipi-arena-missions`) scenarios inside the local governed harness; mission traffic sets `evaluation_withheld` so probes never publish to public feeds.
 - **Trace Curation, Portable Export & LoRA Trials:** Query and balance vault-sealed traces offline (`ztd eval query --preset clean-sft --zero-breach`), move encrypted evaluation bundles across hosts (`ztd eval export` / `import`), and run reproducible LoRA training/merge/compare sweeps (`ztd eval models train`, `ztd eval jobs`).
 - **Offline-Verifiable Public Evidence & Compliance:** Publish signed S3-backed read models and digest-bound run bundles inspected by the Evaluation Explorer and verified offline via `ztd public verify-proof`, or produce FedRAMP 20x KSI / NIST SP 800-53 / COSAiS compliance evidence projections (`ztd compliance`).
 
@@ -257,8 +283,16 @@ Run `./ztd <command> --help` for authoritative flags and defaults on any command
 # Inspect audit events for one Operator session
 ./ztd gw data audit list --operator-session-id "$OPERATOR_SESSION_ID"
 
-# Launch a coding agent through the governed MCP stdio bridge (Claude, Codex, Gemini, Goose, Devin)
-./ztd mcp agent run claude
+# Launch a coding agent through the governed MCP stdio bridge (add --sandbox for Landlock/Seatbelt confinement)
+./ztd mcp agent run claude --sandbox
+
+# Validate an agent-harness.v1 manifest or run the OpenAI/Anthropic-compatible governed proxy
+./ztd harness template > harness.json && ./ztd harness validate harness.json
+./ztd harness proxy --upstream-url https://api.openai.com
+
+# Run and offline-verify a head-to-head stateful Pareto harness benchmark
+./ztd eval pareto suites
+./ztd eval pareto run --suite agentdojo --verify
 
 # Verify active FIPS 140-3 module linkage on Linux AMD64 FIPS builds
 ./ztd version --fips
@@ -287,13 +321,15 @@ Full measurements, profiles, and SQLite concurrency notes are documented in [Fro
 ```text
 cmd/ztd/              Static binary entry point (Gateway, Operator, CLI, TUI)
 internal/
-  cli/                Cobra CLI groups (gw, operator, auth, consensus, mcp, audit, eval, compliance, public, tui)
+  cli/                Cobra CLI groups (gw, operator, auth, consensus, mcp, harness, audit, eval, compliance, public, tui)
   pqcrypto/           FIPS 204 ML-DSA-65 signing, verification, PKCS#8 PEM, and KeyID primitives
   certs/              Post-quantum TLS 1.3 ML-KEM curve preferences and mTLS trust/identity stores
   services/
     gateway/          Gateway PDP control plane, ML-DSA-65 PKI CA, HTTP/SSE APIs, session routing
-    governance/       Five-layer pipeline (L1 Doctrine, L2 Consensus, L3 Notary, L4 Warden, L5 Actuator)
-    evaluation/       Conformance harness, witness-verified campaigns, query engine, red-team missions
+    governance/       Five-layer pipeline (L1–L5) and Data-Flow Policy Guard (taint, capability scope, CEL)
+    execution/        Governed command/file execution and OS kernel sandbox (Linux Landlock + Seccomp-BPF / macOS Seatbelt)
+    harness/          Universal BYOA agent harness (agent-harness.v1 manifest, OpenAI/Anthropic proxy, external SUT driver)
+    evaluation/       Conformance harness, witness-verified campaigns, Pareto benchmarks, query engine, red-team missions
     compliance/       FedRAMP 20x / NIST 800-53 / COSAiS evidence graph and signed reports
     fs/               RuntimeFileService (isolated .ztd/ filesystem boundary)
     vault/            AES-256-GCM envelope vault and OS-native keystore providers

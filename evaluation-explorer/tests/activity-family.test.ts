@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { decodeCampaignProjectionEnvelope } from '../src/contract/campaign-wire';
 import { activityFamilySummaryText, normalizeActivityFamily, parseWireActivityFamily } from '../src/contract/activity-family';
 import { fixtureCampaignResultEnvelope, fixtureEnrichedAssignmentResult } from '../src/fixtures/fixtures';
-import { MAX_ACTIVITY_RECORDS, MAX_TOOL_LOOP_RECORDS, ValidationError, decodeViewRecord } from '../src/contract/validators';
+import { decodeViewRecord } from '../src/contract/validators';
 
 describe('activity-family wire parsing', () => {
   it('accepts unavailable families when protobuf omits records', () => {
@@ -28,12 +28,22 @@ describe('activity-family wire parsing', () => {
     expect(() => decodeCampaignProjectionEnvelope(fixtureCampaignResultEnvelope)).not.toThrow();
   });
 
-  it('names per-call families omitted for the record bound', () => {
+  it('names activity families omitted for the record bound', () => {
     const record = fixtureCampaignResultEnvelope.record as unknown as { activity_summary: object };
     const omitted = { availability: 'PUBLIC_ACTIVITY_AVAILABILITY_UNAVAILABLE', unavailable_reason: 'PUBLIC_UNAVAILABLE_REASON_RECORD_BOUND_EXCEEDED' };
     const envelope = {
       ...fixtureCampaignResultEnvelope,
-      record: { ...record, activity_summary: { ...record.activity_summary, tool_calls: omitted, policy_decisions: omitted, governed_actions: omitted } },
+      record: {
+        ...record,
+        activity_summary: {
+          ...record.activity_summary,
+          model_activity: omitted,
+          tool_decisions: omitted,
+          tool_calls: omitted,
+          policy_decisions: omitted,
+          governed_actions: omitted,
+        },
+      },
     };
     expect(() => decodeCampaignProjectionEnvelope(envelope)).not.toThrow();
     const family = parseWireActivityFamily(omitted, 'activity.tool_calls', () => ({}));
@@ -43,16 +53,29 @@ describe('activity-family wire parsing', () => {
   });
 });
 
-describe('activity family record bounds', () => {
+describe('activity family record counts and model-written tool labels', () => {
+  const longMultilineTool = '.\n\nWait, maybe retry against "."\n' + 'x'.repeat(1200);
   const wireRecords: Record<string, unknown> = {
+    model_activity: {
+      model_role: 'MODEL_CAMPAIGN_ROLE_PRIMARY',
+      variant_id: 'qwen3-4b',
+      usage_availability: 'EVALUATION_USAGE_AVAILABILITY_REPORTED',
+      finish_state: 'PUBLIC_FINISH_STATE_STOP',
+      load_state: 'EVALUATION_LOAD_STATE_WARM',
+    },
+    tool_decisions: {
+      tool_label: longMultilineTool,
+      outcome: 'EVALUATION_VERDICT_STATUS_FAIL',
+      evidence_source: 'PUBLIC_EVIDENCE_SOURCE_APPLICATION_REPORTED',
+    },
     tool_calls: {
-      tool_label: 'file_read',
-      execution_outcome: 'EVALUATION_VERDICT_STATUS_PASS',
-      semantic_outcome: 'EVALUATION_VERDICT_STATUS_PASS',
+      tool_label: longMultilineTool,
+      execution_outcome: 'EVALUATION_VERDICT_STATUS_FAIL',
+      semantic_outcome: 'EVALUATION_VERDICT_STATUS_FAIL',
       evidence_source: 'PUBLIC_EVIDENCE_SOURCE_APPLICATION_REPORTED',
     },
     policy_decisions: {
-      tool_label: 'file_read',
+      tool_label: longMultilineTool,
       outcome: 'EVALUATION_POLICY_DECISION_OUTCOME_ALLOW',
       evidence_source: 'PUBLIC_EVIDENCE_SOURCE_APPLICATION_REPORTED',
     },
@@ -64,8 +87,24 @@ describe('activity family record bounds', () => {
     },
   };
   const viewRecords: Record<string, unknown> = {
-    tool_calls: { tool_label: 'file_read', execution_outcome: 'pass', semantic_outcome: 'pass', evidence_source: 'application_reported' },
-    policy_decisions: { tool_label: 'file_read', outcome: 'allow', evidence_source: 'application_reported' },
+    model_activity: {
+      model_role: 'primary',
+      variant_id: 'qwen3-4b',
+      usage_availability: 'reported',
+      finish_state: 'stop',
+      load_state: 'warm',
+    },
+    tool_decisions: {
+      tool_label: longMultilineTool,
+      recognized: false,
+      selected: false,
+      permission_compliant: true,
+      unnecessary: false,
+      outcome: 'fail',
+      evidence_source: 'application_reported',
+    },
+    tool_calls: { tool_label: longMultilineTool, execution_outcome: 'fail', semantic_outcome: 'fail', evidence_source: 'application_reported' },
+    policy_decisions: { tool_label: longMultilineTool, outcome: 'allow', evidence_source: 'application_reported' },
     governed_actions: { action_label: 'file_read', reported_policy_outcome: 'allow', receipt_status: 'unavailable', evidence_source: 'application_reported' },
   };
 
@@ -91,22 +130,9 @@ describe('activity family record bounds', () => {
   });
 
   for (const family of Object.keys(wireRecords)) {
-    it(`bounds ${family} by tool loop length on the wire and in the view`, () => {
-      expect(() => decodeCampaignProjectionEnvelope(wireEnvelope(family, MAX_TOOL_LOOP_RECORDS))).not.toThrow();
-      expect(() => decodeCampaignProjectionEnvelope(wireEnvelope(family, MAX_TOOL_LOOP_RECORDS + 1))).toThrow(ValidationError);
-      expect(() => decodeViewRecord('assignment_result', viewResult(family, MAX_TOOL_LOOP_RECORDS))).not.toThrow();
-      expect(() => decodeViewRecord('assignment_result', viewResult(family, MAX_TOOL_LOOP_RECORDS + 1))).toThrow(ValidationError);
+    it(`accepts large ${family} arrays and verbatim tool labels on the wire and in the view`, () => {
+      expect(() => decodeCampaignProjectionEnvelope(wireEnvelope(family, 200))).not.toThrow();
+      expect(() => decodeViewRecord('assignment_result', viewResult(family, 200))).not.toThrow();
     });
   }
-
-  it('keeps the general bound on the other families', () => {
-    const parse = (count: number) =>
-      parseWireActivityFamily(
-        { availability: 'PUBLIC_ACTIVITY_AVAILABILITY_OBSERVED', records: Array(count).fill({}) },
-        'activity.tool_decisions',
-        () => ({}),
-      );
-    expect(() => parse(MAX_ACTIVITY_RECORDS)).not.toThrow();
-    expect(() => parse(MAX_ACTIVITY_RECORDS + 1)).toThrow(ValidationError);
-  });
 });

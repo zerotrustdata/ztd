@@ -303,7 +303,11 @@ func (fes *FileEditService) executeWrite(target *fs.FileEditTarget, request *mod
 
 	// Write content to file, creating missing parent directories
 	bytesWritten := int64(len(request.Content))
-	if err := target.WriteFile([]byte(request.Content), constants.PermFilePrivate); err != nil {
+	mode := os.FileMode(request.FileMode)
+	if mode == 0 {
+		mode = constants.PermFilePrivate
+	}
+	if err := target.WriteFile([]byte(request.Content), mode); err != nil {
 		return fmt.Errorf("file edit: write file: %w", err)
 	}
 

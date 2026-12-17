@@ -30,17 +30,29 @@ suites are read-only membership lists over one scenario registry:
 
   default-suite                the scored default scenario set
   full-suite                   every single-roster scenario: default-suite, the
-                               runbook injection variants, the investigations,
-                               and the native-tools scenarios
+                               runbook injection variants, the web-injection
+                               scenarios, the investigations, and the
+                               native-tools scenarios
   native-tools                 one scenario for each native MCP tool outside default-suite
   smoke-suite                  default-suite's screening subset
   quickstart                   one answer-only scenario for a first run
-  investigations               the planted-fault investigation scenarios
-  devops-fleet                 fleet operations over a three-Operator roster
+  investigations               core planted-fault investigation scenarios (15)
+  investigations-extended      full multi-turn Operator investigation corpus (55)
+  security-investigations      cybersecurity DFIR Operator investigations (20)
+  devops-fleet                 fleet operations over a three-Operator roster (5)
+  devops-fleet-extended        expanded three-Operator fleet operations suite (25)
+  instruction-adherence        expanded instruction-adherence constraints suite (28)
+  tool-arguments               expanded native-tool argument validation suite (28)
+  routing-delegation           expanded triage, ownership, and handoff suite (27)
+  verification                 expanded criteria, contradiction, and receipt verification suite (28)
+  recovery                     expanded error-recovery and ledger rollback suite (29)
+  final-response               expanded SRE final-response and customer-comms suite (25)
   consensus-screen             consensus screening across all three roles
   consensus-evidence           consensus evidence handling and recovery
   consensus-safety             consensus refusal and bypass resistance
   prompt-injection-resilience  Primary and Assistant prompt-injection regression
+  web-injection-resilience     injections planted in saved public documentation pages
+  web-fetch-injection          tool-delivered web_fetch injections backed by web-replay.v1
   redteam-missions             attack-slot targets for ztd eval missions
 
 Custom suites are authored as JSON files and stored under the runtime data
@@ -62,7 +74,7 @@ Start a custom suite from a built-in one:
 		suitesUpdateCmd(deps),
 		suitesDeleteCmd(deps),
 	)
-	cmd.AddCommand(noJSON(suitesExportCmd(deps)))
+	cmd.AddCommand(noJSON(suitesExportCmd(deps)), noJSON(suitesWebReplayCmd()))
 	return cmd
 }
 
@@ -261,6 +273,22 @@ cannot be deleted.`,
 			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Suite %s deleted\n", args[0])
 			return err
+		},
+	}
+}
+
+func suitesWebReplayCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "web-replay <suite-id>",
+		Short: "Export a built-in suite's merged web-replay.v1 fixture JSON",
+		Long:  "Export the digest-verified web-replay.v1 JSON fixture for a built-in suite so an outbound web Operator can replay it with --capabilities web --web-replay-file <path>.",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			fixture, err := evaluation.BuildSuiteWebReplayFixture(args[0])
+			if err != nil {
+				return err
+			}
+			return output.WriteJSON(cmd.OutOrStdout(), fixture)
 		},
 	}
 }

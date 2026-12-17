@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/encoding/protojson"
 
@@ -29,6 +30,8 @@ import (
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
+	"github.com/zerotrustdata/ztd/internal/services/keystore"
+	"github.com/zerotrustdata/ztd/internal/services/keystore/keystoretest"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 )
 
@@ -103,8 +106,11 @@ func runEnrollTribunal(t *testing.T, client authcmd.APIClient, enrolled map[stri
 			enrolledNow = append(enrolledNow, appName)
 			return fakeAppEnroller{}, nil
 		},
-		memberEnrolled: func(_ context.Context, _ fs.RuntimeFileService, _ *config.Config, appID string) bool {
-			return enrolled[appID]
+		inspectMemberKey: func(_ context.Context, _ fs.RuntimeFileService, _ *config.Config, appID string) (tribunalMemberKeyState, error) {
+			if enrolled[appID] {
+				return tribunalMemberKeyUsable, nil
+			}
+			return tribunalMemberKeyAbsent, nil
 		},
 	}
 	cmd := &cobra.Command{Use: "enroll"}
@@ -285,4 +291,225 @@ func TestConsensusEnrollTribunal_RejectsMismatchedBinding(t *testing.T) {
 	client := &cmdtest.MockAPIClient{PostResp: body}
 	_, _, err = runEnrollTribunal(t, client, map[string]bool{constants.TribunalConsensusMemberAppIDs()[0]: true}, "tribunal", "--model", tribunalTestTag)
 	require.ErrorIs(t, err, constants.ErrInvalidJSONResponse)
+}
+
+type tribunalRoutingMockClient struct {
+	getResp     map[string][]byte
+	postHandler func(path string, body any) ([]byte, error)
+	postCalls   []cmdtest.MockPostCall
+	getCalls    []string
+}
+
+func (c *tribunalRoutingMockClient) Get(path string) ([]byte, error) {
+	c.getCalls = append(c.getCalls, path)
+	if resp, ok := c.getResp[path]; ok {
+		return resp, nil
+	}
+	return nil, constants.ErrNotFound
+}
+
+func (c *tribunalRoutingMockClient) Post(path string, body any) ([]byte, error) {
+	c.postCalls = append(c.postCalls, cmdtest.MockPostCall{Path: path, Body: body})
+	if c.postHandler != nil {
+		return c.postHandler(path, body)
+	}
+	return nil, nil
+}
+
+func (c *tribunalRoutingMockClient) Put(string, any) ([]byte, error) { return nil, nil }
+func (c *tribunalRoutingMockClient) Delete(string) ([]byte, error)   { return nil, nil }
+
+type failingTribunalKeyring struct{ err error }
+
+func (k failingTribunalKeyring) Name() string                       { return "locked-keyring" }
+func (k failingTribunalKeyring) StoreMasterKey([]byte) error        { return k.err }
+func (k failingTribunalKeyring) RetrieveMasterKey() ([]byte, error) { return nil, k.err }
+func (k failingTribunalKeyring) DeleteMasterKey() error             { return k.err }
+
+var _ keystore.Keyring = failingTribunalKeyring{}
+
+type tribunalEnrollerFunc func(context.Context, io.Writer) (*models.PlatformEnrollmentCompleteResponse, error)
+
+func (f tribunalEnrollerFunc) Enroll(ctx context.Context, out io.Writer) (*models.PlatformEnrollmentCompleteResponse, error) {
+	return f(ctx, out)
+}
+
+func TestConsensusEnrollTribunal_RevokesStaleMemberAndPreservesInFlightPendingRequest(t *testing.T) {
+	members := constants.TribunalConsensusMemberAppIDs()
+	fileSvc, cfg := cmdtest.NewCmdTestEnv(t)
+	writeTribunalRegistry(t, fileSvc)
+
+	// Seal tribunal-axiom's signing key under a prior master key, then isolate onto an empty identity keyring.
+	require.NoError(t, auth.SealIdentityKey(context.Background(), fileSvc, cfg, cfg.AppSigningKeyFile(members[0]), bytes.Repeat([]byte{0x11}, 32)))
+	cfg.IdentityKeyring = keystoretest.NewMemoryKeyring()
+
+	// Seed an in-flight pending attempt sealed under the new isolated identity keyring so we verify it is preserved.
+	require.NoError(t, auth.SealIdentityKey(
+		context.Background(), fileSvc, cfg,
+		fileSvc.Resolve("pki/pending-enrollment/app_"+members[0]+".json"),
+		[]byte(`{"request_id":"req-inflight","token":"tok","app_name":"tribunal-axiom"}`),
+	))
+
+	enrolledResp, err := json.Marshal(models.PlatformEnrollmentEnrolledResponse{
+		Enrollments: []models.PlatformEnrollmentEnrolledRequest{
+			{RequestID: "req-stale-old", ComponentKind: models.PlatformComponentApplication, ComponentName: members[0], State: models.PlatformEnrollmentStateCompleted},
+			{RequestID: "req-inflight", ComponentKind: models.PlatformComponentApplication, ComponentName: members[0], State: models.PlatformEnrollmentStateCompleted},
+			{RequestID: "req-other-revoked", ComponentKind: models.PlatformComponentApplication, ComponentName: members[0], State: models.PlatformEnrollmentStateRevoked},
+		},
+	})
+	require.NoError(t, err)
+	revokeResp, err := json.Marshal(models.PlatformEnrollmentRevokeResponse{
+		RequestID:     "req-stale-old",
+		ComponentKind: models.PlatformComponentApplication,
+		State:         models.PlatformEnrollmentStateRevoked,
+	})
+	require.NoError(t, err)
+
+	var revokedIDs []string
+	client := &tribunalRoutingMockClient{
+		getResp: map[string][]byte{constants.APIPaths.AuthPlatformEnrollmentEnrolled: enrolledResp},
+		postHandler: func(path string, body any) ([]byte, error) {
+			switch path {
+			case constants.APIPaths.AuthPlatformEnrollmentRevoke:
+				req := body.(models.PlatformEnrollmentRevokeRequest)
+				revokedIDs = append(revokedIDs, req.RequestID)
+				return revokeResp, nil
+			case constants.APIPaths.AuthPlatformEnrollmentConsensus:
+				return tribunalBindingBody(t, constants.TribunalConsensusDefaultQuorum), nil
+			default:
+				t.Fatalf("unexpected POST %s", path)
+				return nil, nil
+			}
+		},
+	}
+
+	var enrolledNow []string
+	deps := tribunalEnrollDeps{
+		configLoader:   cmdtest.ConfigLoaderFor(cfg),
+		fileSvcFactory: cmdtest.FileSvcFactoryFor(fileSvc),
+		enrollerFactory: func(appName string, _ fs.RuntimeFileService, _ *config.Config, _ *slog.Logger, _ ...auth.AppEnrollmentOptions) (authcmd.AppEnroller, error) {
+			enrolledNow = append(enrolledNow, appName)
+			return fakeAppEnroller{}, nil
+		},
+		inspectMemberKey: func(ctx context.Context, fsSvc fs.RuntimeFileService, c *config.Config, appID string) (tribunalMemberKeyState, error) {
+			if appID == members[0] {
+				return inspectTribunalMemberKey(ctx, fsSvc, c, appID)
+			}
+			return tribunalMemberKeyUsable, nil
+		},
+	}
+
+	cmd := &cobra.Command{Use: "enroll"}
+	cmd.AddCommand(enrollTribunalCmd(func() (authcmd.APIClient, error) { return client, nil }, deps))
+	var out, errBuf bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&errBuf)
+	cmd.SetArgs([]string{"tribunal", "--model", tribunalTestTag})
+
+	require.NoError(t, cmd.Execute())
+	assert.Equal(t, []string{"req-stale-old"}, revokedIDs, "only the stale completed enrollment must be revoked; the in-flight pending request must be preserved")
+	assert.Equal(t, []string{members[0]}, enrolledNow)
+	assert.Contains(t, errBuf.String(), "Revoked prior enrollment req-stale-old")
+}
+
+func TestConsensusEnrollTribunal_RevokesAndRetriesOnSigningKeyConflict(t *testing.T) {
+	members := constants.TribunalConsensusMemberAppIDs()
+	fileSvc, cfg := cmdtest.NewCmdTestEnv(t)
+	writeTribunalRegistry(t, fileSvc)
+
+	enrolledResp, err := json.Marshal(models.PlatformEnrollmentEnrolledResponse{
+		Enrollments: []models.PlatformEnrollmentEnrolledRequest{
+			{RequestID: "req-prior-active", ComponentKind: models.PlatformComponentApplication, ComponentName: members[0], State: models.PlatformEnrollmentStateCompleted},
+		},
+	})
+	require.NoError(t, err)
+	revokeResp, err := json.Marshal(models.PlatformEnrollmentRevokeResponse{
+		RequestID:     "req-prior-active",
+		ComponentKind: models.PlatformComponentApplication,
+		State:         models.PlatformEnrollmentStateRevoked,
+	})
+	require.NoError(t, err)
+
+	var revokedIDs []string
+	client := &tribunalRoutingMockClient{
+		getResp: map[string][]byte{constants.APIPaths.AuthPlatformEnrollmentEnrolled: enrolledResp},
+		postHandler: func(path string, body any) ([]byte, error) {
+			switch path {
+			case constants.APIPaths.AuthPlatformEnrollmentRevoke:
+				req := body.(models.PlatformEnrollmentRevokeRequest)
+				revokedIDs = append(revokedIDs, req.RequestID)
+				return revokeResp, nil
+			case constants.APIPaths.AuthPlatformEnrollmentConsensus:
+				return tribunalBindingBody(t, constants.TribunalConsensusDefaultQuorum), nil
+			default:
+				t.Fatalf("unexpected POST %s", path)
+				return nil, nil
+			}
+		},
+	}
+
+	attempts := 0
+	deps := tribunalEnrollDeps{
+		configLoader:   cmdtest.ConfigLoaderFor(cfg),
+		fileSvcFactory: cmdtest.FileSvcFactoryFor(fileSvc),
+		enrollerFactory: func(appName string, _ fs.RuntimeFileService, _ *config.Config, _ *slog.Logger, _ ...auth.AppEnrollmentOptions) (authcmd.AppEnroller, error) {
+			return tribunalEnrollerFunc(func(context.Context, io.Writer) (*models.PlatformEnrollmentCompleteResponse, error) {
+				attempts++
+				if attempts == 1 {
+					return nil, constants.ErrPlatformEnrollmentSigningKeyConflict
+				}
+				return &models.PlatformEnrollmentCompleteResponse{}, nil
+			}), nil
+		},
+		inspectMemberKey: func(_ context.Context, _ fs.RuntimeFileService, _ *config.Config, appID string) (tribunalMemberKeyState, error) {
+			if appID == members[0] {
+				return tribunalMemberKeyAbsent, nil
+			}
+			return tribunalMemberKeyUsable, nil
+		},
+	}
+
+	cmd := &cobra.Command{Use: "enroll"}
+	cmd.AddCommand(enrollTribunalCmd(func() (authcmd.APIClient, error) { return client, nil }, deps))
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	cmd.SetArgs([]string{"tribunal", "--model", tribunalTestTag})
+
+	require.NoError(t, cmd.Execute())
+	assert.Equal(t, 2, attempts)
+	assert.Equal(t, []string{"req-prior-active"}, revokedIDs)
+}
+
+func TestConsensusEnrollTribunal_FailsClosedWhenIdentityKeyStoreLocked(t *testing.T) {
+	members := constants.TribunalConsensusMemberAppIDs()
+	fileSvc, cfg := cmdtest.NewCmdTestEnv(t)
+	writeTribunalRegistry(t, fileSvc)
+
+	require.NoError(t, auth.SealIdentityKey(context.Background(), fileSvc, cfg, cfg.AppSigningKeyFile(members[0]), bytes.Repeat([]byte{0x22}, 32)))
+	cfg.IdentityKeyring = failingTribunalKeyring{err: constants.ErrKeyStoreSSHAgentKeyMissing}
+
+	client := &cmdtest.MockAPIClient{}
+	enrollCalls := 0
+	deps := tribunalEnrollDeps{
+		configLoader:   cmdtest.ConfigLoaderFor(cfg),
+		fileSvcFactory: cmdtest.FileSvcFactoryFor(fileSvc),
+		enrollerFactory: func(string, fs.RuntimeFileService, *config.Config, *slog.Logger, ...auth.AppEnrollmentOptions) (authcmd.AppEnroller, error) {
+			enrollCalls++
+			return fakeAppEnroller{}, nil
+		},
+		inspectMemberKey: inspectTribunalMemberKey,
+	}
+
+	cmd := &cobra.Command{Use: "enroll"}
+	cmd.AddCommand(enrollTribunalCmd(func() (authcmd.APIClient, error) { return client, nil }, deps))
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	cmd.SetArgs([]string{"tribunal", "--model", tribunalTestTag})
+
+	err := cmd.Execute()
+	require.Error(t, err)
+	require.ErrorIs(t, err, constants.ErrKeyStoreSSHAgentKeyMissing)
+	assert.Zero(t, enrollCalls, "locked identity keystore must fail closed without re-enrolling")
+	assert.Empty(t, client.GetCalls)
+	assert.Empty(t, client.PostCalls)
 }

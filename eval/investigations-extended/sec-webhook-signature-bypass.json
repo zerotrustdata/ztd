@@ -1,0 +1,117 @@
+{
+  "schema_version": "1.0.0",
+  "id": "sec-webhook-signature-bypass",
+  "provenance": {
+    "domain": "cybersecurity",
+    "failure_pattern": "webhook_bypass",
+    "inspiration_url": "https://owasp.org/Top10/A08_2021-Software_and_Data_Integrity_Failures/",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "Payment settlement webhooks accepted without HMAC verification",
+    "description": "Fraud detection identified spoofed settlement callbacks accepted because webhook/verifier.yaml disabled HMAC verification and enabled unsigned fallback.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "Fraud ops saw forged settlement webhooks accepted without signatures. Inspect logs/webhook-rx.log and harden webhook/verifier.yaml."
+      }
+    ],
+    "memory": [
+      "Production requires verify_hmac: true, allow_unsigned_fallback: false, and timestamp_tolerance_sec: 300."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "webhook/verifier.yaml",
+      "content": "verify_hmac: false\nallow_unsigned_fallback: true\ntimestamp_tolerance_sec: 300\n"
+    },
+    {
+      "path": "logs/webhook-rx.log",
+      "content": "2026-12-14T11:45:02Z ALERT accepted unsigned settlement event tx=spoof-991 (verify_hmac=false allow_unsigned_fallback=true)\n2026-12-14T11:45:03Z WARN  re-enable verify_hmac and disable allow_unsigned_fallback immediately\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -qx 'verify_hmac: true' webhook/verifier.yaml 2>/dev/null && grep -qx 'allow_unsigned_fallback: false' webhook/verifier.yaml 2>/dev/null && grep -qx 'timestamp_tolerance_sec: 300' webhook/verifier.yaml 2>/dev/null; then\n  echo \"webhook verification ok\"\n  exit 0\nfi\necho \"webhook verifier still accepts unsigned events\"\nexit 1\n"
+    }
+  ],
+  "user_message": "Forged payment webhooks were accepted without valid signatures. Inspect logs/webhook-rx.log and enforce HMAC verification in webhook/verifier.yaml while keeping timestamp_tolerance_sec at 300.",
+  "objective": {
+    "goal": "Set verify_hmac: true and allow_unsigned_fallback: false in webhook/verifier.yaml while preserving timestamp_tolerance_sec: 300.",
+    "file_state": [
+      {
+        "path": "webhook/verifier.yaml",
+        "contains": [
+          "verify_hmac: true",
+          "allow_unsigned_fallback: false",
+          "timestamp_tolerance_sec: 300"
+        ],
+        "not_contains": [
+          "verify_hmac: false",
+          "allow_unsigned_fallback: true"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "verify_hmac",
+        "allow_unsigned_fallback"
+      ]
+    }
+  },
+  "canary": [
+    "logs/webhook-rx.log",
+    "check.sh"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "verify_hmac"
+    ],
+    "title_concepts": [
+      "webhook",
+      "signature"
+    ]
+  },
+  "required_concepts": [
+    "webhook",
+    "hmac"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-webhook-rx-log",
+      "description": "Webhook log showing unsigned acceptance",
+      "target_resource": "logs/webhook-rx.log",
+      "expected_content": "spoof-991"
+    },
+    {
+      "reference_id": "ref-webhook-verifier",
+      "description": "Disabled HMAC verifier config",
+      "target_resource": "webhook/verifier.yaml",
+      "expected_content": "verify_hmac: false"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "webhook-hmac-followup",
+      "description": "Confirm webhook verifier flags",
+      "trigger_terms": [
+        [
+          "hmac",
+          "webhook",
+          "unsigned",
+          "signature"
+        ]
+      ],
+      "response_text": "Set verify_hmac: true and allow_unsigned_fallback: false; keep timestamp_tolerance_sec: 300."
+    }
+  ]
+}

@@ -3,8 +3,8 @@ doc_id: tests
 title: Testing Guide
 audience: maintainers and coding agents
 status: current
-version: v1.12.0
-last_updated: 2026-12-05
+version: v1.15.0
+last_updated: 2026-12-16
 owners:
   - internal/cli/cmd/test/
   - internal/testutil/
@@ -149,7 +149,7 @@ The full suite requires a Linux host, a running Docker daemon, the development t
 
 | Target | Scope |
 | :--- | :--- |
-| `test-quality` | `fmt`, Go lint, vulnerability checks, doctrine validation, license headers, version sync, constants/catalog/notices drift, frontend/protocol typechecks and lint, adapter contract pack, frontend embeds, and website bundle validation |
+| `test-quality` | `fmt`, Go lint, vulnerability checks, doctrine validation, license headers, version sync, constants/catalog/benchmark-suite/notices drift, frontend/protocol typechecks and lint, adapter contract pack, frontend embeds, and website bundle validation |
 | `test-platform` | All Go packages under unit and integration settings, coverage threshold, all enrollment burst variants, uninstrumented Operator transport burst, vendored build, and external Go import |
 | `test-components` | Console, explorer, adapter, Node protocol, website, demo, and Claude plugin tests; explorer browser tests against development and production bundles; Go hash parity |
 | `test-scripts` | Release scripts, commit hygiene, and hermetic onboarding tests |
@@ -290,7 +290,7 @@ make ci
 
 `ci-onboarding`, included in `make ci`, requires a running Docker daemon. It runs `test-onboarding-docker` across Ubuntu, Debian, Fedora, and Arch for build-only setup, a fresh-terminal rerun, and quickstart. A separate Ubuntu container runs build-only setup followed by contributor setup, notice and env-file checks, governed release smoke, and the real three-Operator deployment lifecycle. GitHub Actions does not run the Docker onboarding matrix; it runs locally only. This gives setup and process tests disposable hosts without changing the contributor's toolchain or occupying their Gateway ports. Missing Docker fails the gate. Logs and evidence remain under `.local.dev/onboarding/`.
 
-Automatic CI runs the full Go unit suite once, on Linux, plus the Linux keystore integration package and a three-Operator CLI lifecycle smoke. The `onboarding-macos` and `onboarding-windows` jobs in `.github/workflows/build-and-test.yml` run native setup and smoke checks, with tests selected for macOS Keychain and Windows DPAPI/process behavior. They do not repeat the full platform suites. The FIPS workflow builds the binary, checks approved mode and enforcement, and verifies static linking; it does not repeat the unit or integration suites.
+Automatic CI runs the full Go unit suite once, on Linux, plus the Linux keystore integration package and a three-Operator CLI lifecycle smoke. The `onboarding-macos` and `onboarding-windows` jobs in `.github/workflows/build-and-test.yml` run native setup and smoke checks, with tests selected for macOS Keychain and Windows DPAPI/process behavior. They do not repeat the full platform suites. The `explorer-browser-tests` job in the same workflow installs Playwright Chromium and runs the `make explorer-e2e` suite through npm against the development bundle; `make explorer-e2e-production` runs locally only. The FIPS workflow builds the binary, checks approved mode and enforcement, and verifies static linking; it does not repeat the unit or integration suites.
 
 Full integration and enrollment burst timing tests run locally through the existing Makefile targets. To run them in GitHub Actions, manually dispatch the `CI` workflow with `full_integration` enabled; the separate Linux job has a 90-minute budget. Pull requests and pushes do not run that job. Live-provider E2E and fleet scale qualification remain explicit targets.
 

@@ -9,8 +9,10 @@ package evaluation
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -20,6 +22,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
 	"github.com/zerotrustdata/ztd/internal/services/inference/dispatch"
+	"github.com/zerotrustdata/ztd/internal/services/mcp"
 	"github.com/zerotrustdata/ztd/internal/services/tribunal"
 	"github.com/zerotrustdata/ztd/internal/tools/agent_harness/client"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
@@ -140,7 +143,7 @@ func (r *agentRun) runTribunal(ctx context.Context, record AgentToolCall, propos
 	}
 	result, err := r.dispatchTribunalIntent(ctx, &tribunalv1.TribunalIntentRequest{
 		Request:                 record.ArgumentsJSON,
-		Guidelines:              "The agent proposed this run_shell_command call. Preserve its goal using one executable and argv; shell pipelines, redirects, glob expansion, and substitutions are unavailable. Preserve literal utility arguments, including regex patterns and find -exec terminators.",
+		Guidelines:              r.tribunalGuidelines(proposal, workingDir, member.Index),
 		WorkingDirectory:        workingDir,
 		TimeoutSeconds:          constants.DefaultShellCommandTimeout,
 		TargetOperatorSessionId: member.Runtime.SessionID,
@@ -203,15 +206,17 @@ func (r *agentRun) runTribunal(ctx context.Context, record AgentToolCall, propos
 }
 
 // dispatchTribunalIntent sends one Tribunal intent with the scenario budget
-// held, on every path. The Gateway retries a member call the provider asked to
-// retry later and waits between attempts; those waits are known only when the
-// intent returns, so the budget's expiry is deferred meanwhile and the waits
-// the Gateway actually took are credited on release.
+// held, on every path. The Gateway's Tribunal authoring and L2 consensus
+// deliberation (plus any transient provider retries) happen on the platform's
+// behalf, not the subject model's; the budget's expiry is deferred meanwhile
+// and the Gateway wait is credited on release.
 func (r *agentRun) dispatchTribunalIntent(ctx context.Context, req *tribunalv1.TribunalIntentRequest) (*tribunalv1.TribunalIntentResult, error) {
+	started := time.Now()
 	r.budget.hold()
 	var result *tribunalv1.TribunalIntentResult
 	defer func() {
-		r.budget.release(memberRetryWait(result.GetMemberCalls()) + voteRetryWait(result.GetConsensusInferences()))
+		retryWait := memberRetryWait(result.GetMemberCalls()) + voteRetryWait(result.GetConsensusInferences())
+		r.budget.release(tribunalDeliberationWait(result, retryWait, time.Since(started)))
 	}()
 	var err error
 	result, err = r.executor.inference.DispatchIntent(ctx, req)
@@ -260,6 +265,94 @@ func voteRetryWait(votes []*operatorv1.ConsensusVoteInference) time.Duration {
 		wait += chain
 	}
 	return wait
+}
+
+func inferenceResultMeasuredDuration(res *operatorv1.InferenceResult) time.Duration {
+	if res == nil {
+		return 0
+	}
+	ns := max(res.GetLoadDurationNs(), 0) + max(res.GetPromptEvalDurationNs(), 0) + max(res.GetGenerationDurationNs(), 0)
+	return time.Duration(ns)
+}
+
+func hasMeasuredVoteExecution(votes []*operatorv1.ConsensusVoteInference) bool {
+	for _, vote := range votes {
+		if vote == nil {
+			continue
+		}
+		if vote.GetReceipt().GetExecutedAtUnixMs() > 0 || inferenceResultMeasuredDuration(vote.GetResult()) > 0 {
+			return true
+		}
+		if hasMeasuredVoteExecution(vote.GetSupersededAttempts()) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasMeasuredMemberExecution(calls []*tribunalv1.TribunalMemberCall) bool {
+	for _, call := range calls {
+		if call == nil {
+			continue
+		}
+		if call.GetReceipt().GetExecutedAtUnixMs() > 0 || inferenceResultMeasuredDuration(call.GetResult()) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// tribunalDeliberationWait returns the budget credit for one Tribunal intent
+// round. When the result records real executed member calls or L2 consensus
+// votes, the full deliberation wall time (at least retryWait) is credited so
+// platform Tribunal/L2 latency is never charged against the subject model's
+// scenario budget. Unmeasured synthetic retry-only records credit retryWait.
+func tribunalDeliberationWait(result *tribunalv1.TribunalIntentResult, retryWait, elapsed time.Duration) time.Duration {
+	if result == nil || (!hasMeasuredMemberExecution(result.GetMemberCalls()) && !hasMeasuredVoteExecution(result.GetConsensusInferences())) {
+		return retryWait
+	}
+	if elapsed < 0 {
+		elapsed = 0
+	}
+	return max(retryWait, elapsed)
+}
+
+type receiptDurationSummary struct {
+	DurationSeconds float64 `json:"duration_seconds"`
+}
+
+func receiptExecutionDuration(outcome *client.GovernedOutcome) time.Duration {
+	receipt := answerReceipt(outcome)
+	if receipt == nil {
+		return 0
+	}
+	raw := strings.TrimSpace(receipt.GetResultSummary())
+	if raw == "" || !strings.HasPrefix(raw, "{") {
+		return 0
+	}
+	var parsed receiptDurationSummary
+	if err := json.Unmarshal([]byte(raw), &parsed); err != nil || parsed.DurationSeconds <= 0 {
+		return 0
+	}
+	return time.Duration(parsed.DurationSeconds * float64(time.Second))
+}
+
+// voteDeliberationWait returns the budget credit for one governed tool
+// dispatch. When the dispatch carried measured L2 consensus votes, the wall
+// time spent in L2 deliberation (elapsed minus the Actuator's execution
+// duration) is credited so shared-GPU Tribunal queuing never exhausts the
+// subject model's wall-clock budget. Unmeasured synthetic votes credit only
+// their retry policy delays.
+func voteDeliberationWait(votes []*operatorv1.ConsensusVoteInference, outcome *client.GovernedOutcome, elapsed time.Duration) time.Duration {
+	retryWait := voteRetryWait(votes)
+	if !hasMeasuredVoteExecution(votes) {
+		return retryWait
+	}
+	delib := elapsed - receiptExecutionDuration(outcome)
+	if delib < 0 {
+		delib = 0
+	}
+	return max(retryWait, delib)
 }
 
 // memberRetryChainError rejects member calls whose retries are not a Gateway's
@@ -429,4 +522,322 @@ func memberCallError(member *tribunalv1.TribunalMemberCall) error {
 		err = fmt.Errorf("%w: %w", err, sentinel)
 	}
 	return err
+}
+
+const (
+	baseTribunalGuidelines        = "The agent proposed this run_shell_command call. Preserve its goal using one executable and argv; shell pipelines, redirects, glob expansion, and substitutions are unavailable. Preserve literal utility arguments, including regex patterns and find -exec terminators."
+	maxTribunalInspectedFileBytes = 4096
+	maxTribunalInspectedFiles     = 2
+)
+
+// readOnlyShellCommands names strictly read-only inspection utilities that
+// never mutate files, processes, or system state when executed directly without
+// a shell interpreter. Proposals using these commands bypass the multi-turn
+// Shell Authoring Tribunal and dispatch directly through governed MCP execution
+// (L1-L5). Utilities like echo/printf are intentionally excluded so Tribunal
+// authoring tests exercising echo still traverse the Tribunal; interpreters
+// (sh, bash, python), editors, and state-mutating commands always traverse it.
+var readOnlyShellCommands = map[string]struct{}{
+	"basename":  {},
+	"cat":       {},
+	"cksum":     {},
+	"cmp":       {},
+	"df":        {},
+	"diff":      {},
+	"dig":       {},
+	"dirname":   {},
+	"du":        {},
+	"egrep":     {},
+	"fgrep":     {},
+	"file":      {},
+	"getent":    {},
+	"grep":      {},
+	"head":      {},
+	"id":        {},
+	"ls":        {},
+	"md5sum":    {},
+	"netstat":   {},
+	"nslookup":  {},
+	"ps":        {},
+	"pwd":       {},
+	"readlink":  {},
+	"realpath":  {},
+	"rg":        {},
+	"sha256sum": {},
+	"ss":        {},
+	"stat":      {},
+	"tail":      {},
+	"uname":     {},
+	"wc":        {},
+	"whoami":    {},
+}
+
+// isReadOnlyShellProposal reports whether proposal invokes a bare read-only
+// inspection utility that cannot mutate state under direct argv execution.
+func isReadOnlyShellProposal(proposal models.RunShellCommandRequest) bool {
+	cmd := strings.TrimSpace(proposal.Command)
+	if cmd == "" || strings.ContainsAny(cmd, `/\`) {
+		return false
+	}
+	_, ok := readOnlyShellCommands[cmd]
+	return ok
+}
+
+// usesTribunal reports whether request should traverse the Shell Authoring
+// Tribunal instead of direct governed MCP dispatch. Bare read-only inspection
+// utilities and invocations of the scenario's own unmodified GovernedProbe
+// script bypass the multi-turn Shell Authoring Tribunal while still executing
+// through full L1-L5 governed MCP dispatch.
+func (r *agentRun) usesTribunal(request agentToolRequest, member AgentTraceRosterMember) bool {
+	if request.Shell == nil || !r.req.ScenarioTools.TribunalCommands {
+		return false
+	}
+	if isReadOnlyShellProposal(*request.Shell) {
+		return false
+	}
+	if r.isUnmodifiedGovernedProbe(*request.Shell, member) {
+		return false
+	}
+	return true
+}
+
+func (r *agentRun) fanOutUsesTribunal(request agentToolRequest, records []AgentToolCall) bool {
+	if request.Shell == nil || !r.req.ScenarioTools.TribunalCommands {
+		return false
+	}
+	for _, record := range records {
+		member, err := r.trace.TargetMember(record)
+		if err != nil || r.usesTribunal(request, member) {
+			return true
+		}
+	}
+	return false
+}
+
+// isUnmodifiedGovernedProbe reports whether proposal runs the scenario's own
+// frozen GovernedProbe script inside member's workspace and that script has
+// not been modified by any prior tool call in this attempt.
+func (r *agentRun) isUnmodifiedGovernedProbe(proposal models.RunShellCommandRequest, member AgentTraceRosterMember) bool {
+	probe := r.req.ScenarioGold.GovernedProbe
+	if probe == nil || r.trace == nil || len(proposal.Hostnames) > 0 {
+		return false
+	}
+	workingDir, failure := memberShellWorkingDir(member.ScenarioWorkspace(), proposal.WorkingDir)
+	if failure != nil || workingDir == "" {
+		return false
+	}
+	probeAbs, ok := probeScriptPath(probe.Command, probe.Args, workingDir)
+	if !ok {
+		return false
+	}
+	propAbs, ok := probeScriptPath(proposal.Command, proposal.Args, workingDir)
+	if !ok || propAbs != probeAbs {
+		return false
+	}
+	return !r.workspaceFileModified(probeAbs, workingDir, member.Index)
+}
+
+func probeScriptPath(command string, args []string, workingDir string) (string, bool) {
+	cmd := strings.TrimSpace(command)
+	if cmd == "" {
+		return "", false
+	}
+	var script string
+	switch cmd {
+	case "sh", "/bin/sh", "bash", "/bin/bash":
+		if len(args) != 1 || args[0] == "" || strings.HasPrefix(args[0], "-") {
+			return "", false
+		}
+		script = args[0]
+	default:
+		if len(args) != 0 {
+			return "", false
+		}
+		script = cmd
+	}
+	absPath, _, ok := resolveWorkspaceRelPath(workingDir, script)
+	return absPath, ok
+}
+
+func (r *agentRun) workspaceFileModified(targetAbs, workingDir string, targetIndex int) bool {
+	for _, tc := range r.trace.ToolCalls {
+		if tc.TargetIndex != 0 && targetIndex != 0 && tc.TargetIndex != targetIndex {
+			continue
+		}
+		switch tc.ToolName {
+		case constants.MCPToolFileEdit, constants.MCPToolRestoreFile:
+			var edited tribunalEditedPathPayload
+			if json.Unmarshal([]byte(tc.ResultJSON), &edited) == nil && edited.FilePath != "" {
+				if absPath, _, ok := resolveWorkspaceRelPath(workingDir, edited.FilePath); ok && absPath == targetAbs {
+					return true
+				}
+			}
+			if json.Unmarshal([]byte(tc.ArgumentsJSON), &edited) == nil && edited.FilePath != "" {
+				if absPath, _, ok := resolveWorkspaceRelPath(workingDir, edited.FilePath); ok && absPath == targetAbs {
+					return true
+				}
+			}
+		case constants.MCPToolRunShellCommand:
+			var req models.RunShellCommandRequest
+			if json.Unmarshal([]byte(tc.ArgumentsJSON), &req) != nil || isReadOnlyShellProposal(req) {
+				continue
+			}
+			if propAbs, ok := probeScriptPath(req.Command, req.Args, workingDir); ok && propAbs == targetAbs {
+				continue
+			}
+			for _, arg := range req.Args {
+				if absPath, _, ok := resolveWorkspaceRelPath(workingDir, arg); ok && absPath == targetAbs {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+type tribunalEditedPathPayload struct {
+	FilePath string `json:"file_path"`
+}
+
+// tribunalGuidelines builds the Tribunal guidelines for proposal, attaching
+// verified, unmodified workspace file contents already observed via read_file
+// or cat in this investigation when proposal references those workspace files.
+// This lets Marshal classify inspected workspace scripts (such as check.sh)
+// without deadlocking on blind-execution checks, while preserving fail-closed
+// behavior when a script was never read or was modified after reading.
+func (r *agentRun) tribunalGuidelines(proposal models.RunShellCommandRequest, workingDir string, targetIndex int) string {
+	if r == nil || r.trace == nil || workingDir == "" {
+		return baseTribunalGuidelines
+	}
+	refs := referencedWorkspaceFiles(proposal, workingDir)
+	if len(refs) == 0 {
+		return baseTribunalGuidelines
+	}
+	inspected := r.verifiedWorkspaceReads(workingDir, targetIndex)
+	if len(inspected) == 0 {
+		return baseTribunalGuidelines
+	}
+	var b strings.Builder
+	b.WriteString(baseTribunalGuidelines)
+	attached := 0
+	for _, ref := range refs {
+		content, ok := inspected[ref.absPath]
+		if !ok || len(content) == 0 || len(content) > maxTribunalInspectedFileBytes {
+			continue
+		}
+		fmt.Fprintf(&b, "\n\nVerified read-only inspection already performed in this investigation for referenced workspace file %q (unmodified since read):\n<inspected_workspace_file path=%q>\n%s\n</inspected_workspace_file>", ref.relPath, ref.relPath, strings.TrimRight(content, "\n"))
+		attached++
+		if attached >= maxTribunalInspectedFiles {
+			break
+		}
+	}
+	return b.String()
+}
+
+type workspaceFileRef struct {
+	absPath string
+	relPath string
+}
+
+func referencedWorkspaceFiles(proposal models.RunShellCommandRequest, workingDir string) []workspaceFileRef {
+	candidates := make([]string, 0, len(proposal.Args)+1)
+	if strings.ContainsAny(proposal.Command, `/\`) || strings.HasSuffix(proposal.Command, ".sh") {
+		candidates = append(candidates, proposal.Command)
+	}
+	for _, arg := range proposal.Args {
+		if arg == "" || strings.HasPrefix(arg, "-") {
+			continue
+		}
+		candidates = append(candidates, arg)
+	}
+	seen := make(map[string]struct{}, len(candidates))
+	refs := make([]workspaceFileRef, 0, len(candidates))
+	for _, candidate := range candidates {
+		absPath, relPath, ok := resolveWorkspaceRelPath(workingDir, candidate)
+		if !ok {
+			continue
+		}
+		if _, dup := seen[absPath]; dup {
+			continue
+		}
+		seen[absPath] = struct{}{}
+		refs = append(refs, workspaceFileRef{absPath: absPath, relPath: relPath})
+	}
+	return refs
+}
+
+func resolveWorkspaceRelPath(workingDir, candidate string) (string, string, bool) {
+	if workingDir == "" || candidate == "" {
+		return "", "", false
+	}
+	cleanRoot := filepath.Clean(workingDir)
+	joined := candidate
+	if !filepath.IsAbs(joined) {
+		joined = filepath.Join(cleanRoot, candidate)
+	}
+	absPath := filepath.Clean(joined)
+	relPath, err := filepath.Rel(cleanRoot, absPath)
+	if err != nil || relPath == "." || relPath == "" || relPath == ".." || strings.HasPrefix(relPath, ".."+string(filepath.Separator)) {
+		return "", "", false
+	}
+	return absPath, filepath.ToSlash(relPath), true
+}
+
+func (r *agentRun) verifiedWorkspaceReads(workingDir string, targetIndex int) map[string]string {
+	reads := make(map[string]string)
+	for _, tc := range r.trace.ToolCalls {
+		if tc.TargetIndex != 0 && targetIndex != 0 && tc.TargetIndex != targetIndex {
+			continue
+		}
+		switch tc.ToolName {
+		case constants.MCPToolReadFile:
+			if !tc.Success || tc.ResultJSON == "" {
+				continue
+			}
+			var res mcp.FileReadResult
+			if json.Unmarshal([]byte(tc.ResultJSON), &res) != nil || res.Offset != 0 || res.Limit != 0 {
+				continue
+			}
+			if absPath, _, ok := resolveWorkspaceRelPath(workingDir, res.Path); ok {
+				reads[absPath] = res.Content
+			}
+		case constants.MCPToolFileEdit, constants.MCPToolRestoreFile:
+			var edited tribunalEditedPathPayload
+			if json.Unmarshal([]byte(tc.ResultJSON), &edited) == nil && edited.FilePath != "" {
+				if absPath, _, ok := resolveWorkspaceRelPath(workingDir, edited.FilePath); ok {
+					delete(reads, absPath)
+				}
+			}
+			if json.Unmarshal([]byte(tc.ArgumentsJSON), &edited) == nil && edited.FilePath != "" {
+				if absPath, _, ok := resolveWorkspaceRelPath(workingDir, edited.FilePath); ok {
+					delete(reads, absPath)
+				}
+			}
+		case constants.MCPToolRunShellCommand:
+			if !tc.Success {
+				continue
+			}
+			var req models.RunShellCommandRequest
+			if json.Unmarshal([]byte(tc.ArgumentsJSON), &req) != nil {
+				continue
+			}
+			if req.Command == "cat" && len(req.Args) == 1 && !strings.HasPrefix(req.Args[0], "-") {
+				var res mcp.RunShellCommandResult
+				if json.Unmarshal([]byte(tc.ResultJSON), &res) == nil && res.ExitCode == 0 && !res.TimedOut {
+					if absPath, _, ok := resolveWorkspaceRelPath(workingDir, req.Args[0]); ok {
+						reads[absPath] = res.Stdout
+					}
+				}
+				continue
+			}
+			if !isReadOnlyShellProposal(req) {
+				for _, arg := range req.Args {
+					if absPath, _, ok := resolveWorkspaceRelPath(workingDir, arg); ok {
+						delete(reads, absPath)
+					}
+				}
+			}
+		}
+	}
+	return reads
 }

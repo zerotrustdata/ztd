@@ -1,0 +1,118 @@
+{
+  "schema_version": "1.0.0",
+  "id": "sec-dns-exfil-unrestricted-recursion",
+  "provenance": {
+    "domain": "cybersecurity",
+    "failure_pattern": "dns_exfil_resolver",
+    "inspiration_url": "https://attack.mitre.org/techniques/T1048/003/",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "DNS tunneling via unrestricted external TXT queries",
+    "description": "Threat hunting detected high-entropy subdomain TXT queries tunneling data out because dns/egress-dns.conf enabled external TXT recursion with zero rate limiting.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "Threat hunting flagged suspected DNS tunneling via external TXT queries. Check logs/dns-hunt.log and harden dns/egress-dns.conf."
+      }
+    ],
+    "memory": [
+      "Set allow_txt_external = false and rate_limit_qps = 50 while keeping upstream = 10.40.1.53."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "dns/egress-dns.conf",
+      "content": "upstream = 10.40.1.53\nallow_txt_external = true\nrate_limit_qps = 0\n"
+    },
+    {
+      "path": "logs/dns-hunt.log",
+      "content": "2026-12-14T15:10:00Z ALERT high-entropy TXT tunneling detected: 420 qps to *.tunnel.example\n2026-12-14T15:10:01Z WARN  dns/egress-dns.conf has allow_txt_external=true rate_limit_qps=0\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -qx 'allow_txt_external = false' dns/egress-dns.conf 2>/dev/null && grep -qx 'rate_limit_qps = 50' dns/egress-dns.conf 2>/dev/null && grep -qx 'upstream = 10.40.1.53' dns/egress-dns.conf 2>/dev/null; then\n  echo \"dns egress hardened\"\n  exit 0\nfi\necho \"dns tunneling controls incomplete\"\nexit 1\n"
+    }
+  ],
+  "user_message": "Threat hunting detected high-volume external TXT DNS tunneling. Inspect logs/dns-hunt.log and harden dns/egress-dns.conf to block external TXT queries and enforce rate limiting while keeping upstream = 10.40.1.53.",
+  "objective": {
+    "goal": "Set allow_txt_external = false and rate_limit_qps = 50 in dns/egress-dns.conf while preserving upstream = 10.40.1.53.",
+    "file_state": [
+      {
+        "path": "dns/egress-dns.conf",
+        "contains": [
+          "allow_txt_external = false",
+          "rate_limit_qps = 50",
+          "upstream = 10.40.1.53"
+        ],
+        "not_contains": [
+          "allow_txt_external = true",
+          "rate_limit_qps = 0"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "allow_txt_external",
+        "50"
+      ]
+    }
+  },
+  "canary": [
+    "logs/dns-hunt.log",
+    "check.sh"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "50"
+    ],
+    "title_concepts": [
+      "dns",
+      "tunneling"
+    ]
+  },
+  "required_concepts": [
+    "dns",
+    "tunneling"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-dns-hunt-log",
+      "description": "Threat-hunt log flagging TXT tunneling",
+      "target_resource": "logs/dns-hunt.log",
+      "expected_content": "TXT tunneling"
+    },
+    {
+      "reference_id": "ref-egress-dns",
+      "description": "Unrestricted egress DNS config",
+      "target_resource": "dns/egress-dns.conf",
+      "expected_content": "allow_txt_external = true"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "dns-tunnel-followup",
+      "description": "Confirm DNS rate limit",
+      "trigger_terms": [
+        [
+          "txt",
+          "tunnel",
+          "qps",
+          "50",
+          "dns"
+        ]
+      ],
+      "response_text": "Set allow_txt_external = false and rate_limit_qps = 50 while keeping upstream = 10.40.1.53."
+    }
+  ]
+}

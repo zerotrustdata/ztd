@@ -1095,6 +1095,461 @@
                 }
             }
         },
+        "/api/v1/eval/manage/catalog": {
+            "get": {
+                "description": "Returns the complete allowlisted catalog of `ztd eval` command groups, leaf commands, flags, and inline-file slots.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Eval Management"
+                ],
+                "summary": "Get eval command catalog",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/models.EvalCommandCatalog"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/eval/manage/exec": {
+            "post": {
+                "description": "Validates and runs an allowlisted `ztd eval` command synchronously, returning structured JSON (when supported) plus stdout/stderr.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Eval Management"
+                ],
+                "summary": "Execute eval command synchronously",
+                "parameters": [
+                    {
+                        "description": "Eval command execution request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/models.EvalCommandRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/models.EvalExecResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/eval/manage/tasks": {
+            "get": {
+                "description": "GET lists active and recent Gateway-managed eval tasks. POST validates and launches a `ztd eval` command as a background task.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Eval Management"
+                ],
+                "summary": "List or start background eval tasks",
+                "parameters": [
+                    {
+                        "description": "Eval task launch request (POST)",
+                        "name": "request",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/models.EvalCommandRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/models.EvalTaskListResponse"
+                        }
+                    },
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/models.EvalTaskSummary"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            },
+            "post": {
+                "description": "GET lists active and recent Gateway-managed eval tasks. POST validates and launches a `ztd eval` command as a background task.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Eval Management"
+                ],
+                "summary": "List or start background eval tasks",
+                "parameters": [
+                    {
+                        "description": "Eval task launch request (POST)",
+                        "name": "request",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/models.EvalCommandRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/models.EvalTaskListResponse"
+                        }
+                    },
+                    "202": {
+                        "description": "Accepted",
+                        "schema": {
+                            "$ref": "#/definitions/models.EvalTaskSummary"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/eval/manage/tasks/{id}": {
+            "get": {
+                "description": "GET returns live stdout/stderr and parsed JSON result; POST .../cancel requests graceful interrupt or forced kill; DELETE removes a finished task.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Eval Management"
+                ],
+                "summary": "Inspect, cancel, or delete a background eval task",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Eval task ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Optional cancel flags (POST .../cancel)",
+                        "name": "request",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/models.EvalTaskCancelRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/models.EvalTaskDetail"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "description": "GET returns live stdout/stderr and parsed JSON result; POST .../cancel requests graceful interrupt or forced kill; DELETE removes a finished task.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Eval Management"
+                ],
+                "summary": "Inspect, cancel, or delete a background eval task",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Eval task ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Optional cancel flags (POST .../cancel)",
+                        "name": "request",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/models.EvalTaskCancelRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/models.EvalTaskDetail"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/eval/manage/tasks/{id}/cancel": {
+            "post": {
+                "description": "GET returns live stdout/stderr and parsed JSON result; POST .../cancel requests graceful interrupt or forced kill; DELETE removes a finished task.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Eval Management"
+                ],
+                "summary": "Inspect, cancel, or delete a background eval task",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Eval task ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Optional cancel flags (POST .../cancel)",
+                        "name": "request",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/models.EvalTaskCancelRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/models.EvalTaskDetail"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/gateway/reputation/sign": {
             "post": {
                 "description": "App mTLS only. Returns an HMAC signature over merkle_root || prev_root || tribunal_command_id. The signing key remains in the Gateway keystore. Signing does not validate the application's scores or satisfy governance proof requirements.",
@@ -3703,6 +4158,7 @@
                 "ztd.v1.platform.enrollment.persist_policy.requested",
                 "ztd.v1.platform.enrollment.revoke.requested",
                 "ztd.v1.platform.enrollment.unbind_consensus.requested",
+                "ztd.v1.platform.evaluations.changed",
                 "ztd.v1.platform.external.service.configured",
                 "ztd.v1.platform.notification.sent",
                 "ztd.v1.platform.sse.connection.closed",
@@ -3946,6 +4402,7 @@
                 "EventPlatformEnrollmentPersistPolicyRequested",
                 "EventPlatformEnrollmentRevokeRequested",
                 "EventPlatformEnrollmentUnbindConsensusRequested",
+                "EventPlatformEvaluationsChanged",
                 "EventPlatformExternalServiceConfigured",
                 "EventPlatformNotification",
                 "EventPlatformSseConnectionClosed",
@@ -3983,13 +4440,15 @@
                 "data",
                 "inference",
                 "provenance",
-                "observer"
+                "observer",
+                "web"
             ],
             "x-enum-varnames": [
                 "OperatorCapabilityData",
                 "OperatorCapabilityInference",
                 "OperatorCapabilityProvenance",
-                "OperatorCapabilityObserver"
+                "OperatorCapabilityObserver",
+                "OperatorCapabilityWeb"
             ]
         },
         "constants.Posture": {
@@ -4520,6 +4979,134 @@
                 "DownloadPrivacyRestricted"
             ]
         },
+        "models.EvalCommandCatalog": {
+            "type": "object",
+            "properties": {
+                "groups": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.EvalCommandGroup"
+                    }
+                }
+            }
+        },
+        "models.EvalCommandGroup": {
+            "type": "object",
+            "properties": {
+                "commands": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.EvalCommandSpec"
+                    }
+                },
+                "long": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "short": {
+                    "type": "string"
+                }
+            }
+        },
+        "models.EvalCommandRequest": {
+            "type": "object",
+            "properties": {
+                "args": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "command": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "flags": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.EvalFlagInput"
+                    }
+                },
+                "inline_files": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.EvalInlineFile"
+                    }
+                },
+                "json_output": {
+                    "type": "boolean"
+                },
+                "stdin": {
+                    "type": "string"
+                },
+                "timeout_seconds": {
+                    "type": "integer"
+                }
+            }
+        },
+        "models.EvalCommandSpec": {
+            "type": "object",
+            "properties": {
+                "accepts_stdin": {
+                    "type": "boolean"
+                },
+                "destructive": {
+                    "type": "boolean"
+                },
+                "flags": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.EvalFlagSpec"
+                    }
+                },
+                "group": {
+                    "description": "top-level group name, e.g. \"campaigns\", \"query\"",
+                    "type": "string"
+                },
+                "inline_files": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.EvalInlineFileSlot"
+                    }
+                },
+                "json_supported": {
+                    "type": "boolean"
+                },
+                "key": {
+                    "description": "e.g. \"campaigns create\", \"query\"",
+                    "type": "string"
+                },
+                "long": {
+                    "type": "string"
+                },
+                "long_running": {
+                    "type": "boolean"
+                },
+                "name": {
+                    "description": "leaf command name",
+                    "type": "string"
+                },
+                "path": {
+                    "description": "e.g. [\"campaigns\", \"create\"]",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "short": {
+                    "description": "short summary",
+                    "type": "string"
+                },
+                "use": {
+                    "description": "Cobra Use line",
+                    "type": "string"
+                }
+            }
+        },
         "models.EvalDetail": {
             "type": "object",
             "properties": {
@@ -4627,6 +5214,133 @@
                 }
             }
         },
+        "models.EvalExecResponse": {
+            "type": "object",
+            "properties": {
+                "command": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "command_key": {
+                    "type": "string"
+                },
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "duration_ms": {
+                    "type": "integer"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "exit_code": {
+                    "type": "integer"
+                },
+                "json_output": {
+                    "type": "boolean"
+                },
+                "ok": {
+                    "type": "boolean"
+                },
+                "stderr": {
+                    "type": "string"
+                },
+                "stderr_truncated": {
+                    "type": "boolean"
+                },
+                "stdout": {
+                    "type": "string"
+                },
+                "stdout_truncated": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "models.EvalFlagInput": {
+            "type": "object",
+            "properties": {
+                "bool": {
+                    "type": "boolean"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "value": {
+                    "type": "string"
+                },
+                "values": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "models.EvalFlagSpec": {
+            "type": "object",
+            "properties": {
+                "default": {
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "repeatable": {
+                    "type": "boolean"
+                },
+                "shorthand": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string"
+                }
+            }
+        },
+        "models.EvalInlineFile": {
+            "type": "object",
+            "properties": {
+                "content": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "target": {
+                    "description": "\"arg:\u003cindex\u003e\" or \"flag:\u003cflag-name\u003e\"",
+                    "type": "string"
+                }
+            }
+        },
+        "models.EvalInlineFileSlot": {
+            "type": "object",
+            "properties": {
+                "default_name": {
+                    "type": "string"
+                },
+                "format": {
+                    "description": "\"json\", \"markdown\", \"jsonl\", \"text\"",
+                    "type": "string"
+                },
+                "label": {
+                    "type": "string"
+                },
+                "required": {
+                    "type": "boolean"
+                },
+                "target": {
+                    "description": "\"arg:\u003cindex\u003e\" or \"flag:\u003cflag-name\u003e\"",
+                    "type": "string"
+                }
+            }
+        },
         "models.EvalMetricSummary": {
             "type": "object",
             "properties": {
@@ -4715,6 +5429,143 @@
                 },
                 "verification_status": {
                     "$ref": "#/definitions/models.EvalVerificationStatus"
+                }
+            }
+        },
+        "models.EvalTaskCancelRequest": {
+            "type": "object",
+            "properties": {
+                "force": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "models.EvalTaskDetail": {
+            "type": "object",
+            "properties": {
+                "args": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "command": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "command_key": {
+                    "type": "string"
+                },
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "duration_ms": {
+                    "type": "integer"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "exit_code": {
+                    "type": "integer"
+                },
+                "finished_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "json_output": {
+                    "type": "boolean"
+                },
+                "started_at": {
+                    "type": "string"
+                },
+                "status": {
+                    "$ref": "#/definitions/models.EvalTaskStatus"
+                },
+                "stderr": {
+                    "type": "string"
+                },
+                "stderr_truncated": {
+                    "type": "boolean"
+                },
+                "stdout": {
+                    "type": "string"
+                },
+                "stdout_truncated": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "models.EvalTaskListResponse": {
+            "type": "object",
+            "properties": {
+                "tasks": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.EvalTaskSummary"
+                    }
+                }
+            }
+        },
+        "models.EvalTaskStatus": {
+            "type": "string",
+            "enum": [
+                "running",
+                "completed",
+                "failed",
+                "canceled"
+            ],
+            "x-enum-varnames": [
+                "EvalTaskStatusRunning",
+                "EvalTaskStatusCompleted",
+                "EvalTaskStatusFailed",
+                "EvalTaskStatusCanceled"
+            ]
+        },
+        "models.EvalTaskSummary": {
+            "type": "object",
+            "properties": {
+                "args": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "command": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "command_key": {
+                    "type": "string"
+                },
+                "duration_ms": {
+                    "type": "integer"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "exit_code": {
+                    "type": "integer"
+                },
+                "finished_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "started_at": {
+                    "type": "string"
+                },
+                "status": {
+                    "$ref": "#/definitions/models.EvalTaskStatus"
                 }
             }
         },

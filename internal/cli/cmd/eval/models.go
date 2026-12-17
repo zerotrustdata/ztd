@@ -42,6 +42,7 @@ Typical flow:
   ztd eval models freeze                 provider -> registry
   ztd eval models import qwen3:4b        catalog -> registry
   ztd eval models diff                   compare catalog, registry, and provider
+  ztd eval models drift                  compare frozen hosted-provider snapshots against active campaigns
   ztd eval models train qwen3:4b --data ./bundle --output-dir ./lora
                                          LoRA on ztd eval query conversations`,
 	}
@@ -55,6 +56,7 @@ Typical flow:
 		modelsPullCmd(deps),
 		modelsTrainCmd(deps),
 		modelsDiffCmd(deps),
+		modelsDriftCmd(deps),
 	)
 	return cmd
 }
@@ -164,6 +166,7 @@ func modelsListCmd(deps nativeEvalDeps) *cobra.Command {
 Examples:
   ztd eval models list
   ztd eval models list --scope registry --max-params 12b
+  ztd eval models list --scope registry --provider llamacpp
   ztd eval models list --family gemma4 --detailed`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {

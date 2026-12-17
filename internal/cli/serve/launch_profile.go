@@ -184,6 +184,9 @@ func ValidateLaunchProfile(profile GatewayLaunchProfile) error {
 	if cfg.PublicSpectatorDetailSeries < 0 {
 		return fmt.Errorf("%w: public_spectator_detail_release_series: %w", constants.ErrLaunchProfileInvalid, constants.ErrPublicFeedDetailWindowConfig)
 	}
+	if cfg.AuditRetentionDays < 0 {
+		return fmt.Errorf("%w: audit_retention_days must be >= 1: %w", constants.ErrLaunchProfileInvalid, constants.ErrValidationFailed)
+	}
 	if cfg.EvalExplorerEnabled {
 		privateAddr := cfg.PublicSpectatorPrivateAddr
 		publicAddr := cfg.PublicSpectatorPublicAddr

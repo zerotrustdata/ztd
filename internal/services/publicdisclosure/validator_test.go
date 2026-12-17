@@ -122,6 +122,18 @@ func TestValidateRoleTranscriptsAcceptsApprovedArguments(t *testing.T) {
 	require.NoError(t, ValidateRoleTranscripts(raw))
 }
 
+func TestValidateRoleTranscriptsAcceptsVerbatimToolNamesAndLargeCallCounts(t *testing.T) {
+	longMultilineName := ".\n\nWait, maybe retry against \".\" " + strings.Repeat("x", 1200)
+	calls := make([]RoleTranscriptToolCall, 160)
+	for i := range calls {
+		calls[i] = RoleTranscriptToolCall{ToolName: "inspect", Success: true}
+	}
+	calls[0].ToolName = longMultilineName
+	raw, err := json.Marshal([]RoleTranscript{{Role: "primary", FinishReason: "content_filter", ToolCalls: calls}})
+	require.NoError(t, err)
+	require.NoError(t, ValidateRoleTranscripts(raw))
+}
+
 func TestValidateAssignmentRecordTrajectoryFieldsRequireEnvelope120(t *testing.T) {
 	record := func(version, extra string) []byte {
 		return []byte(`{"schema_version":"` + version + `","message_type":"PublicAssignmentResultProjection","idempotency_key":"run-1:assignment-1:result","record":{"assignment_id":"assignment-1","run_id":"run-1","scenario_id":"scenario-1","result_digest":"` + strings.Repeat("a", 64) + `"` + extra + `}}`)
@@ -157,25 +169,33 @@ func TestValidateAssignmentRecordActivityFamilyBounds(t *testing.T) {
 		records := strings.TrimSuffix(strings.Repeat(body+",", entries), ",")
 		return []byte(`{"schema_version":"1.2.0","message_type":"PublicAssignmentResultProjection","idempotency_key":"run-1:assignment-1:result","record":{"assignment_id":"assignment-1","run_id":"run-1","scenario_id":"scenario-1","result_digest":"` + strings.Repeat("a", 64) + `","activity_summary":{"` + family + `":{"availability":"PUBLIC_ACTIVITY_AVAILABILITY_OBSERVED","records":[` + records + `]}}}}`)
 	}
-	for _, family := range []string{"tool_calls", "policy_decisions", "governed_actions"} {
-		t.Run(family, func(t *testing.T) {
-			require.NoError(t, ValidateAssignmentRecord("1.2.0", record(family, maxToolLoopRecords, `{}`)))
-			assert.ErrorIs(t, ValidateAssignmentRecord("1.2.0", record(family, maxToolLoopRecords+1, `{}`)), constants.ErrEvidenceArtifactTooLarge)
+	for _, family := range []string{"model_activity", "tool_decisions", "tool_calls", "policy_decisions", "governed_actions"} {
+		t.Run(family+" unbounded by entry count within byte bound", func(t *testing.T) {
+			require.NoError(t, ValidateAssignmentRecord("1.2.0", record(family, 1200, `{}`)))
 		})
 	}
-	for _, family := range []string{"model_activity", "tool_decisions"} {
-		t.Run(family, func(t *testing.T) {
-			require.NoError(t, ValidateAssignmentRecord("1.2.0", record(family, maxArrayEntries, `{}`)))
-			assert.ErrorIs(t, ValidateAssignmentRecord("1.2.0", record(family, maxArrayEntries+1, `{}`)), constants.ErrEvidenceArtifactTooLarge)
+	for _, family := range []string{"tool_calls", "tool_decisions", "policy_decisions"} {
+		t.Run(family+" carries model-written tool_label verbatim", func(t *testing.T) {
+			longLabel, err := json.Marshal("line1\n" + strings.Repeat("x", 1200))
+			require.NoError(t, err)
+			require.NoError(t, ValidateAssignmentRecord("1.2.0", record(family, 1, `{"tool_label":`+string(longLabel)+`}`)))
 		})
 	}
-	t.Run("record strings stay structural", func(t *testing.T) {
-		long := `{"tool_label":"` + strings.Repeat("x", maxStringBytes+1) + `"}`
-		assert.ErrorIs(t, ValidateAssignmentRecord("1.2.0", record("tool_calls", 1, long)), constants.ErrEvidenceArtifactTooLarge)
+	t.Run("non-tool-label activity strings stay structural", func(t *testing.T) {
+		longErr := `{"error_type":"` + strings.Repeat("x", maxStringBytes+1) + `"}`
+		require.ErrorIs(t, ValidateAssignmentRecord("1.2.0", record("tool_calls", 1, longErr)), constants.ErrEvidenceArtifactTooLarge)
+		longAction := `{"action_label":"` + strings.Repeat("x", maxStringBytes+1) + `"}`
+		require.ErrorIs(t, ValidateAssignmentRecord("1.2.0", record("governed_actions", 1, longAction)), constants.ErrEvidenceArtifactTooLarge)
 	})
 	t.Run("record byte bound still applies", func(t *testing.T) {
 		wide := `{"tool_label":"` + strings.Repeat("x", maxStringBytes) + `"}`
-		assert.ErrorIs(t, ValidateAssignmentRecord("1.2.0", record("tool_calls", maxToolLoopRecords, wide)), constants.ErrEvidenceArtifactTooLarge)
+		assert.ErrorIs(t, ValidateAssignmentRecord("1.2.0", record("tool_calls", 1100, wide)), constants.ErrEvidenceArtifactTooLarge)
+	})
+	t.Run("benchmark grade summaries unbounded by entry count within byte bound", func(t *testing.T) {
+		grade := `{"criterion_id":"c","status":"pass"}`
+		grades := strings.TrimSuffix(strings.Repeat(grade+",", 100), ",")
+		body := []byte(`{"schema_version":"1.2.0","message_type":"PublicAssignmentResultProjection","idempotency_key":"run-1:assignment-1:result","record":{"assignment_id":"assignment-1","run_id":"run-1","scenario_id":"scenario-1","result_digest":"` + strings.Repeat("a", 64) + `","benchmark_observations":{"grade_summaries":[` + grades + `],"unavailable_reasons":[]}}}`)
+		require.NoError(t, ValidateAssignmentRecord("1.2.0", body))
 	})
 }
 
@@ -224,18 +244,20 @@ func TestValidatePublicLiveDeterministicGradingEventsKeepTheirShape(t *testing.T
 	const row = envelope + `,"assignment_id":"a-1","task_id":"tool-select-constraints","variant_id":"gemma4-e2b","role":"primary"`
 	const pass = `{"criterion_id":"role-invoked","status":"EVALUATION_VERDICT_STATUS_PASS"}`
 	const grading = `"kind":"deterministic_grading_completed"`
-	tooMany := strings.TrimSuffix(strings.Repeat(pass+",", maxArrayEntries+1), ",")
+	manyGrades := strings.TrimSuffix(strings.Repeat(pass+",", 160), ",")
+	oversizedDetail := `{"criterion_id":"role-invoked","status":"EVALUATION_VERDICT_STATUS_FAIL","detail":"` + strings.Repeat("x", maxRecordBytes) + `"}`
 	tests := []struct {
 		name string
 		body string
 		ok   bool
 	}{
 		{name: "every status with a detail", ok: true, body: `{` + row + `,` + grading + `,"deterministic_grades":[` + pass + `,{"criterion_id":"trajectory","status":"EVALUATION_VERDICT_STATUS_FAIL","detail":"wrong tool"},{"criterion_id":"a","status":"EVALUATION_VERDICT_STATUS_UNAVAILABLE"},{"criterion_id":"b","status":"EVALUATION_VERDICT_STATUS_UNSUPPORTED"},{"criterion_id":"c","status":"EVALUATION_VERDICT_STATUS_INVALID_EVIDENCE"}]}`},
+		{name: "many grades within record byte bound", ok: true, body: `{` + row + `,` + grading + `,"deterministic_grades":[` + manyGrades + `]}`},
 		{name: "no grades", body: `{` + row + `,` + grading + `}`},
 		{name: "no assignment row", body: `{` + envelope + `,` + grading + `,"deterministic_grades":[` + pass + `]}`},
 		{name: "status unspecified", body: `{` + row + `,` + grading + `,"deterministic_grades":[{"criterion_id":"role-invoked"}]}`},
 		{name: "criterion missing", body: `{` + row + `,` + grading + `,"deterministic_grades":[{"status":"EVALUATION_VERDICT_STATUS_PASS"}]}`},
-		{name: "grades over the array bound", body: `{` + row + `,` + grading + `,"deterministic_grades":[` + tooMany + `]}`},
+		{name: "event over the record byte bound", body: `{` + row + `,` + grading + `,"deterministic_grades":[` + oversizedDetail + `]}`},
 		{name: "unknown grade field", body: `{` + row + `,` + grading + `,"deterministic_grades":[{"criterion_id":"a","status":"EVALUATION_VERDICT_STATUS_PASS","score":1}]}`},
 		{name: "metric on a grading event", body: `{` + row + `,` + grading + `,"metric_delta":{"pass":{"value":1}},"deterministic_grades":[` + pass + `]}`},
 		{name: "stage on a grading event", body: `{` + row + `,` + grading + `,"stage_label":"grading","deterministic_grades":[` + pass + `]}`},

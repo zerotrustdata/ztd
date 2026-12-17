@@ -48,7 +48,7 @@ func TestAuthContextCmdWithConfig_ExportsCanonicalCLIIdentity(t *testing.T) {
 	assert.Equal(t, creds.UserID, got.UserID)
 	assert.Equal(t, creds.OperatorID, got.OperatorID)
 	assert.Equal(t, cfg.CLICertFile(), got.ClientCert)
-	assert.Equal(t, cfg.CLIKeyFile(), got.ClientKey)
+	assert.Empty(t, got.ClientKey)
 }
 
 func TestAuthContextCmdWithConfig_UsesExplicitProjectRoot(t *testing.T) {

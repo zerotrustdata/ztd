@@ -166,6 +166,6 @@ Examples:
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Print the pull plan without pulling")
 	cmd.Flags().BoolVar(&formations, "formations", false, "Pull the sovereign ExecutionTopologies served tags")
 	cmd.Flags().StringVar(&localProvider, "provider", "", modelProviderFlagUsage)
-	selector.bindFlags(cmd)
+	selector.bindModelFlags(cmd)
 	return cmd
 }

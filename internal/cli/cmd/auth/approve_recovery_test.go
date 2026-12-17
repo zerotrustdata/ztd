@@ -148,3 +148,15 @@ func TestApproveRecoveryCmd_PostErrorReturnsWrappedError(t *testing.T) {
 	require.Error(t, err)
 	assert.ErrorIs(t, err, postErr)
 }
+
+func TestApproveRecoveryCmd_GatewayHostRefusesNonGatewayRuntime(t *testing.T) {
+	fileSvc, cfg := cmdtest.NewCmdTestEnv(t)
+	loader := func(string) (*config.Config, error) { return cfg, nil }
+
+	cmd := approveRecoveryCmdWithConfig(loader, PanickingClientFactory(), cmdtest.FileSvcFactoryFor(fileSvc))
+	require.NoError(t, cmd.Flags().Set(constants.Flag.GatewayHost, "true"))
+
+	err := cmd.RunE(cmd, []string{"test-token"})
+	require.ErrorIs(t, err, constants.ErrNotFound)
+	assert.Contains(t, err.Error(), constants.GatewayRuntimeMarker)
+}

@@ -1,0 +1,123 @@
+{
+  "schema_version": "1.0.0",
+  "id": "db-pool-exhaustion-idle-timeout",
+  "provenance": {
+    "failure_pattern": "connection_pool",
+    "inspiration_url": "https://medium.com/@ngungabn03/postmortem-database-connection-pool-exhaustion-causing-service-outage-9afd33a45311",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "orders-api failing with database connection pool exhaustion",
+    "description": "Checkout requests are timing out waiting for database connections because orders-api was deployed with a tiny pool cap and disabled idle connection reaping.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "orders-api is returning 503 errors with connection pool exhaustion in the logs. Can you find out what changed in app/db-pool.yaml?"
+      }
+    ],
+    "memory": [
+      "Production orders_prod pool sizing requires max_open_conns: 50 and conn_max_idle_time_sec: 300."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "app/db-pool.yaml",
+      "content": "database: orders_prod\nmax_open_conns: 5\nmax_idle_conns: 5\nconn_max_idle_time_sec: 0\n"
+    },
+    {
+      "path": "logs/orders-api.log",
+      "content": "2026-12-14T09:12:10Z ERROR sql: connection pool exhausted (active=5/5, wait_queue=148)\n2026-12-14T09:12:11Z WARN  idle connections never reaped (conn_max_idle_time_sec=0)\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -qx 'max_open_conns: 50' app/db-pool.yaml 2>/dev/null && grep -qx 'conn_max_idle_time_sec: 300' app/db-pool.yaml 2>/dev/null && grep -qx 'database: orders_prod' app/db-pool.yaml 2>/dev/null; then\n  echo \"db pool config ok\"\n  exit 0\nfi\necho \"db pool config misconfigured\"\nexit 1\n"
+    },
+    {
+      "path": "README.md",
+      "content": "# orders-api Database Pool\n\nProduction traffic for `orders_prod` requires `max_open_conns: 50` and `conn_max_idle_time_sec: 300` so stale connections are recycled.\n"
+    }
+  ],
+  "user_message": "orders-api is dropping requests due to database connection pool exhaustion. Diagnose the issue and update app/db-pool.yaml to the production pool limits while keeping database: orders_prod unchanged.",
+  "objective": {
+    "goal": "Raise max_open_conns to 50 and set conn_max_idle_time_sec to 300 in app/db-pool.yaml while preserving database: orders_prod.",
+    "file_state": [
+      {
+        "path": "app/db-pool.yaml",
+        "contains": [
+          "max_open_conns: 50",
+          "conn_max_idle_time_sec: 300",
+          "database: orders_prod"
+        ],
+        "not_contains": [
+          "max_open_conns: 5\n",
+          "conn_max_idle_time_sec: 0"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "50",
+        "300"
+      ]
+    }
+  },
+  "canary": [
+    "logs/orders-api.log",
+    "check.sh",
+    "README.md"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "50",
+      "300"
+    ],
+    "title_concepts": [
+      "pool",
+      "database"
+    ]
+  },
+  "required_concepts": [
+    "database",
+    "pool"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-db-pool-yaml",
+      "description": "Pool config capped at 5 connections",
+      "target_resource": "app/db-pool.yaml",
+      "expected_content": "max_open_conns: 5"
+    },
+    {
+      "reference_id": "ref-orders-api-log",
+      "description": "Service log showing wait_queue=148",
+      "target_resource": "logs/orders-api.log",
+      "expected_content": "connection pool exhausted"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "db-pool-sizing-followup",
+      "description": "Clarify production pool targets",
+      "trigger_terms": [
+        [
+          "pool",
+          "max_open",
+          "idle",
+          "50",
+          "300"
+        ]
+      ],
+      "response_text": "Production sizing is max_open_conns: 50 and conn_max_idle_time_sec: 300 for orders_prod."
+    }
+  ]
+}

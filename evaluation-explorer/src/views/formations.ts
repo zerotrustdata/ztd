@@ -2,7 +2,14 @@
 // Licensed under the Business Source License 1.1 — see LICENSE for details.
 
 import { TERMINAL_STATUSES, type ConfidenceInterval, type EvaluationSummary, type FormationSummary, type TerminalStatus } from '../contract/types';
-import { leaderboardAccuracy, leaderboardScore, leaderboardSizeFreeScore } from './derived';
+import {
+  compareOptionalParameterCount,
+  leaderboardAccuracy,
+  leaderboardCoverage,
+  leaderboardScores,
+  type LeaderboardCoverage,
+  type LeaderboardPopulation,
+} from './derived';
 
 export interface FormationSource {
   run: EvaluationSummary;
@@ -73,7 +80,7 @@ export function formationGroups(runs: EvaluationSummary[]): FormationGroup[] {
   });
 }
 
-/** Complete, verified evidence for a formation leaderboard row, apart from its size. */
+/** Complete, verified evidence for a formation leaderboard row. */
 function hasFormationEvidence({ run, summary }: FormationSource): boolean {
   return run.lifecycle_state === 'completed' && run.verifier_state === 'passed' && run.quality_state === 'exploratory_verified' &&
     summary.assignment_total > 0 &&
@@ -82,12 +89,8 @@ function hasFormationEvidence({ run, summary }: FormationSource): boolean {
     (summary.latency_p50_ms.value ?? 0) > 0 && (summary.output_tokens.value ?? 0) > 0;
 }
 
-function qualifies(source: FormationSource): boolean {
-  return hasFormationEvidence(source) && (source.summary.parameter_count ?? 0) > 0;
-}
-
 export function qualifiedFormationRuns(runs: EvaluationSummary[]): EvaluationSummary[] {
-  return runs.filter((run) => run.evaluation_unit === 'system' && !run.native_result && run.formations?.some((summary) => qualifies({ run, summary })));
+  return runs.filter((run) => run.evaluation_unit === 'system' && !run.native_result && run.formations?.some((summary) => hasFormationEvidence({ run, summary })));
 }
 
 /** Reports whether a member variant of a run's dataset is served by a hosted provider. */
@@ -117,40 +120,11 @@ function bySuite<T extends FormationGroup>(groups: T[]): T[][] {
   return Array.from(suites.values());
 }
 
-/** Size-adjusted ranking of all-local formations only. Hosted-member formations never enter
- *  these suite minimums, so their presence leaves every all-local score unchanged. */
-export function formationLeaderboardRows(runs: EvaluationSummary[], isHostedMember: HostedMemberLookup, maxArtifactGiB = 0): FormationLeaderboardRow[] {
-  const qualified = runs.map((run) => ({ ...run, formations: run.formations?.filter((summary) =>
-    qualifies({ run, summary }) && (!(maxArtifactGiB > 0) ||
-      (summary.artifact_size_bytes !== undefined && summary.artifact_size_bytes <= maxArtifactGiB * 1024 ** 3)),
-  ) }));
-  const groups = formationGroups(qualified)
-    .map((group) => ({ ...group, hosted_variants: hostedVariants(group.sources, isHostedMember) }))
-    .filter(({ summary, hosted_variants }) => hosted_variants.length === 0 &&
-      (summary.parameter_count ?? 0) > 0 && (summary.pass_rate?.denominator ?? 0) > 0);
-  const measurements = ({ summary }: FormationGroup) => ({
-    latency: summary.latency_p50_ms.value!, tokens: summary.output_tokens.value!, size: summary.parameter_count!,
-  });
-  return bySuite(groups).flatMap((suite) => {
-    const measured = suite.map(measurements);
-    const best = {
-      latency: Math.min(...measured.map((m) => m.latency)), tokens: Math.min(...measured.map((m) => m.tokens)), size: Math.min(...measured.map((m) => m.size)),
-    };
-    return suite.map((group) => {
-      const accuracy = leaderboardAccuracy(group.summary.pass_rate!, group.summary.terminal_outcomes);
-      return {
-        ...group, rank: 0, accuracy,
-        score: leaderboardScore(accuracy, group.summary.security_pass_rate?.estimate ?? 0, measurements(group), best),
-      };
-    }).sort((a, b) => b.score - a.score || b.accuracy - a.accuracy ||
-      a.summary.parameter_count! - b.summary.parameter_count! || a.summary.stack_id.localeCompare(b.summary.stack_id))
-      .map((group, index) => ({ ...group, rank: index + 1 }));
-  });
-}
-
-/** Size-free ranking, normalized within each suite across the given population. */
-function sizeFreeFormationRows(
-  runs: EvaluationSummary[], isHostedMember: HostedMemberLookup, maxArtifactGiB: number, scope: 'all' | 'hosted',
+/** Every formation with complete evidence, scored by the model formula within its suite and
+ *  population; a formation counts as remote-hosted when any member is. */
+function scoredFormationRows(
+  runs: EvaluationSummary[], isHostedMember: HostedMemberLookup, maxArtifactGiB: number,
+  coverage: LeaderboardCoverage, population: LeaderboardPopulation,
 ): FormationLeaderboardRow[] {
   const admitted = runs.map((run) => ({ ...run, formations: run.formations?.filter((summary) =>
     hasFormationEvidence({ run, summary }) && (!(maxArtifactGiB > 0) ||
@@ -158,31 +132,43 @@ function sizeFreeFormationRows(
   ) }));
   const groups = formationGroups(admitted)
     .map((group) => ({ ...group, hosted_variants: hostedVariants(group.sources, isHostedMember) }))
-    .filter(({ summary, hosted_variants }) => (scope === 'all' || hosted_variants.length > 0) &&
-      (summary.pass_rate?.denominator ?? 0) > 0 && (summary.latency_p50_ms.value ?? 0) > 0 && (summary.output_tokens.value ?? 0) > 0);
-  const measurements = ({ summary }: FormationGroup) => ({ latency: summary.latency_p50_ms.value!, tokens: summary.output_tokens.value! });
+    .filter(({ hosted_variants }) => population === 'all' || (hosted_variants.length > 0) === (population === 'remote-hosted'));
   return bySuite(groups).flatMap((suite) => {
-    const measured = suite.map(measurements);
-    const best = { latency: Math.min(...measured.map((m) => m.latency)), tokens: Math.min(...measured.map((m) => m.tokens)) };
-    return suite.map((group) => {
-      const accuracy = leaderboardAccuracy(group.summary.pass_rate!, group.summary.terminal_outcomes);
-      return {
-        ...group, rank: 0, accuracy,
-        score: leaderboardSizeFreeScore(accuracy, group.summary.security_pass_rate?.estimate ?? 0, measurements(group), best),
-      };
-    }).sort((a, b) => b.score - a.score || b.accuracy - a.accuracy ||
-      a.summary.stack_id.localeCompare(b.summary.stack_id))
+    const measured = suite.map(({ summary }) => ({
+      accuracy: leaderboardAccuracy(summary.pass_rate!, summary.terminal_outcomes),
+      security: summary.security_pass_rate?.estimate,
+      latency: summary.latency_p50_ms.value!,
+      tokens: summary.output_tokens.value!,
+      parameters: summary.parameter_count,
+    }));
+    const scores = leaderboardScores(measured, {
+      securityApplies: coverage.formationSecuritySuites.includes(suite[0]!.suite_id), sizeAdjusted: population === 'self-hosted',
+    });
+    return suite.map((group, index) => ({ ...group, rank: 0, accuracy: measured[index]!.accuracy, score: scores[index]! }))
+      .sort((a, b) => b.score - a.score || b.accuracy - a.accuracy ||
+        compareOptionalParameterCount(a.summary.parameter_count, b.summary.parameter_count) ||
+        a.summary.stack_id.localeCompare(b.summary.stack_id))
       .map((group, index) => ({ ...group, rank: index + 1 }));
   });
 }
 
-/** Overall: every formation with complete evidence, all-local and hosted-member alike, ranked side by side
- *  with the size-free score used by the model Overall leaderboard. */
-export function formationOverallRows(runs: EvaluationSummary[], isHostedMember: HostedMemberLookup, maxArtifactGiB = 0): FormationLeaderboardRow[] {
-  return sizeFreeFormationRows(runs, isHostedMember, maxArtifactGiB, 'all');
+/** Overall: all-local and hosted-member formations side by side, size-free. */
+export function formationOverallRows(
+  runs: EvaluationSummary[], isHostedMember: HostedMemberLookup, maxArtifactGiB = 0, coverage = leaderboardCoverage([], runs),
+): FormationLeaderboardRow[] {
+  return scoredFormationRows(runs, isHostedMember, maxArtifactGiB, coverage, 'all');
+}
+
+/** Self-hosted: all-local formations, size-adjusted and normalized among themselves only. */
+export function formationLeaderboardRows(
+  runs: EvaluationSummary[], isHostedMember: HostedMemberLookup, maxArtifactGiB = 0, coverage = leaderboardCoverage([], runs),
+): FormationLeaderboardRow[] {
+  return scoredFormationRows(runs, isHostedMember, maxArtifactGiB, coverage, 'self-hosted');
 }
 
 /** Remote-hosted: formations with at least one hosted member, normalized among themselves only. */
-export function formationRemoteHostedRows(runs: EvaluationSummary[], isHostedMember: HostedMemberLookup, maxArtifactGiB = 0): FormationLeaderboardRow[] {
-  return sizeFreeFormationRows(runs, isHostedMember, maxArtifactGiB, 'hosted');
+export function formationRemoteHostedRows(
+  runs: EvaluationSummary[], isHostedMember: HostedMemberLookup, maxArtifactGiB = 0, coverage = leaderboardCoverage([], runs),
+): FormationLeaderboardRow[] {
+  return scoredFormationRows(runs, isHostedMember, maxArtifactGiB, coverage, 'remote-hosted');
 }

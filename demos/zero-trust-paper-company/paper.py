@@ -1,5 +1,13 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 Lateralus Labs, LLC.
+# Use of this source code is governed by the Business Source License
+# included in the LICENSE file.
+#
+# As of the Change Date listed in the LICENSE file, this software is
+# released under the Apache License, Version 2.0.
 """Run the fictional infrastructure or call it from a governed ztd command."""
+
+from __future__ import annotations
 
 import argparse
 from datetime import date
@@ -50,7 +58,10 @@ def call(args):
             print(json.dumps(json.load(response), indent=2))
         return 0
     except HTTPError as exc:
-        print(exc.read().decode("utf-8"), file=sys.stderr)
+        try:
+            print(exc.read(65536).decode("utf-8", errors="replace"), file=sys.stderr)
+        finally:
+            exc.close()
         return 1
 
 

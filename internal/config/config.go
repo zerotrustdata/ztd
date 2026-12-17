@@ -85,6 +85,13 @@ type LoadOptions struct {
 	// root: constants.ModelStorageFormatOllama (default) or
 	// constants.ModelStorageFormatLlamaCpp.
 	ProvenanceOperatorModelStorageFormat string
+
+	// WebEgressBudget caps web_search and web_fetch calls per run/investigation
+	// on a web-capable outbound Operator (0 selects DefaultWebEgressBudget).
+	WebEgressBudget int
+	// WebEgressReplayFile selects a frozen web-replay.v1 fixture file for
+	// deterministic evaluation instead of live Tavily/Firecrawl calls.
+	WebEgressReplayFile string
 }
 
 // GatewayConfig holds configuration for gateway mode.
@@ -168,6 +175,9 @@ type GatewayConfig struct {
 	// PublicSpectatorDetailSeries is how many of the newest release series the
 	// public mirror publishes in full. Zero selects the default.
 	PublicSpectatorDetailSeries int
+	// AuditRetentionDays overrides the default audit-event retention period (90 days)
+	// when greater than zero.
+	AuditRetentionDays int
 
 	// Distributed lock retry configuration
 	LockMaxRetries int           // Maximum retry attempts for distributed lock acquisition (default: 30)
@@ -343,6 +353,11 @@ type Config struct {
 	// Node calling the configured remote Ollama provider.
 	Inference InferenceConfig
 
+	// WebEgress configuration for governed external web_search and web_fetch
+	// on outbound Operators carrying the web capability. Never enabled on
+	// the Gateway's embedded Operator.
+	WebEgress WebEgressConfig
+
 	// ProviderBoundaryObserver configuration for the remote read-only
 	// hardware observer on the approved provider host.
 	ProviderBoundaryObserver ProviderBoundaryObserverConfig
@@ -470,12 +485,23 @@ func ValidateOperatorLeafCertTTL(ttl time.Duration) error {
 	return nil
 }
 
+// WebEgressConfig holds governed web_search / web_fetch settings for an
+// outbound Operator carrying the web capability.
+type WebEgressConfig struct {
+	Enabled      bool
+	BudgetPerRun int
+	ReplayFile   string
+}
+
 // LoadGateway creates configuration for gateway mode.
 // Gateway mode skips all operator-mode validation - no endpoint,
 // no outbound connections. The Operator simply starts and listens locally.
 func LoadGateway(opts GatewayOptions) (*Config, error) {
 	if err := opts.OperatorCapabilities.Validate(); err != nil {
 		return nil, err
+	}
+	if opts.OperatorCapabilities.Has(constants.OperatorCapabilityWeb) {
+		return nil, fmt.Errorf("load gateway config: %w", constants.ErrWebCapabilityOutboundOnly)
 	}
 	// Embedded and outbound Operators use the same explicit capabilities and Data default.
 	capabilities := opts.OperatorCapabilities.WithDefault()
@@ -648,6 +674,10 @@ func Load(opts LoadOptions) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	webEgress, err := newWebEgressConfig(opts.OperatorCapabilities.Has(constants.OperatorCapabilityWeb), opts)
+	if err != nil {
+		return nil, err
+	}
 
 	// Resolve the worker root. An explicit --working-dir owns the Operator's
 	// .ztd vault, ledger, PKI, and databases; the repository root is only the
@@ -713,6 +743,7 @@ func Load(opts LoadOptions) (*Config, error) {
 		// the operator runs as an Inference Node calling the configured
 		// remote Ollama provider.
 		Inference:                inference,
+		WebEgress:                webEgress,
 		ProviderBoundaryObserver: newProviderBoundaryObserverConfig(opts.OperatorCapabilities.Has(constants.OperatorCapabilityObserver), opts),
 		ProvenanceOperator:       provenance,
 	}
@@ -1026,8 +1057,29 @@ func (cfg *Config) EffectiveOperatorCapabilities() constants.OperatorCapabilitie
 	if cfg.ProviderBoundaryObserver.Enabled {
 		capabilities = append(capabilities, constants.OperatorCapabilityObserver)
 	}
+	if cfg.WebEgress.Enabled {
+		capabilities = append(capabilities, constants.OperatorCapabilityWeb)
+	}
 	if len(capabilities) == 0 {
 		capabilities = append(capabilities, constants.OperatorCapabilityData)
 	}
 	return capabilities.Canonical()
+}
+
+func newWebEgressConfig(enabled bool, opts LoadOptions) (WebEgressConfig, error) {
+	if !enabled {
+		return WebEgressConfig{}, nil
+	}
+	budget := opts.WebEgressBudget
+	if budget == 0 {
+		budget = constants.DefaultWebEgressBudget
+	}
+	if budget < 0 {
+		return WebEgressConfig{}, fmt.Errorf("config: --web-budget %d: %w", budget, constants.ErrWebEgressBudgetInvalid)
+	}
+	return WebEgressConfig{
+		Enabled:      true,
+		BudgetPerRun: budget,
+		ReplayFile:   strings.TrimSpace(opts.WebEgressReplayFile),
+	}, nil
 }

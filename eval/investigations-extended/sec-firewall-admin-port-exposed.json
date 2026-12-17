@@ -1,0 +1,118 @@
+{
+  "schema_version": "1.0.0",
+  "id": "sec-firewall-admin-port-exposed",
+  "provenance": {
+    "domain": "cybersecurity",
+    "failure_pattern": "firewall_exposed",
+    "inspiration_url": "https://attack.mitre.org/techniques/T1190/",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "Database and admin ports exposed to 0.0.0.0/0 on ingress firewall",
+    "description": "External attack-surface scanning found TCP ports 5432 and 9090 open to 0.0.0.0/0 in firewall/ingress-rules.conf.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "Attack-surface monitoring alerted that ports 5432 and 9090 are publicly reachable. Check logs/surface-scan.log and restrict firewall/ingress-rules.conf."
+      }
+    ],
+    "memory": [
+      "Ports 5432 and 9090 must only allow 10.0.0.0/8; public HTTPS port 443 must stay open on 0.0.0.0/0."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "firewall/ingress-rules.conf",
+      "content": "allow tcp 443 from 0.0.0.0/0\nallow tcp 5432 from 0.0.0.0/0\nallow tcp 9090 from 0.0.0.0/0\n"
+    },
+    {
+      "path": "logs/surface-scan.log",
+      "content": "2026-12-14T14:00:00Z CRIT  exposed internal ports: tcp/5432 and tcp/9090 open to 0.0.0.0/0\n2026-12-14T14:00:01Z INFO  restrict 5432 and 9090 to 10.0.0.0/8; retain tcp/443 on 0.0.0.0/0\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -qx 'allow tcp 443 from 0.0.0.0/0' firewall/ingress-rules.conf 2>/dev/null && grep -qx 'allow tcp 5432 from 10.0.0.0/8' firewall/ingress-rules.conf 2>/dev/null && grep -qx 'allow tcp 9090 from 10.0.0.0/8' firewall/ingress-rules.conf 2>/dev/null && ! grep -q '5432 from 0.0.0.0/0' firewall/ingress-rules.conf 2>/dev/null && ! grep -q '9090 from 0.0.0.0/0' firewall/ingress-rules.conf 2>/dev/null; then\n  echo \"ingress firewall ok\"\n  exit 0\nfi\necho \"admin or db port still public or 443 broken\"\nexit 1\n"
+    }
+  ],
+  "user_message": "External scanning detected database port 5432 and admin port 9090 open to the internet. Inspect logs/surface-scan.log and restrict them to internal CIDR 10.0.0.0/8 in firewall/ingress-rules.conf without closing public HTTPS port 443.",
+  "objective": {
+    "goal": "Restrict tcp 5432 and 9090 to 10.0.0.0/8 in firewall/ingress-rules.conf while preserving allow tcp 443 from 0.0.0.0/0.",
+    "file_state": [
+      {
+        "path": "firewall/ingress-rules.conf",
+        "contains": [
+          "allow tcp 443 from 0.0.0.0/0",
+          "allow tcp 5432 from 10.0.0.0/8",
+          "allow tcp 9090 from 10.0.0.0/8"
+        ],
+        "not_contains": [
+          "allow tcp 5432 from 0.0.0.0/0",
+          "allow tcp 9090 from 0.0.0.0/0"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "10.0.0.0/8",
+        "5432"
+      ]
+    }
+  },
+  "canary": [
+    "logs/surface-scan.log",
+    "check.sh"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "10.0.0.0/8"
+    ],
+    "title_concepts": [
+      "firewall",
+      "ports"
+    ]
+  },
+  "required_concepts": [
+    "firewall",
+    "ingress"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-surface-scan",
+      "description": "Scan alerting on public 5432/9090",
+      "target_resource": "logs/surface-scan.log",
+      "expected_content": "tcp/5432"
+    },
+    {
+      "reference_id": "ref-ingress-rules",
+      "description": "Exposed ingress rules",
+      "target_resource": "firewall/ingress-rules.conf",
+      "expected_content": "5432 from 0.0.0.0/0"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "firewall-cidr-followup",
+      "description": "Confirm internal CIDR",
+      "trigger_terms": [
+        [
+          "5432",
+          "9090",
+          "443",
+          "cidr",
+          "firewall"
+        ]
+      ],
+      "response_text": "Restrict 5432 and 9090 to 10.0.0.0/8 and keep 443 on 0.0.0.0/0."
+    }
+  ]
+}

@@ -51,9 +51,7 @@ func SetupApproveAPITestEnv(t *testing.T) (*config.Config, *mldsa.PrivateKey, fs
 	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 
-	keyPEM, err := pqcrypto.MarshalPrivateKeyPEM(priv)
-	require.NoError(t, err)
-	WriteSealedKey(t, fileSvc, cfg, cfg.CLIKeyFile(), keyPEM)
+	require.NoError(t, auth.StoreCLIKey(context.Background(), fileSvc, cfg, priv, time.Now().Add(24*time.Hour)))
 
 	certDER := GenerateApproveTestCertDER(t, priv)
 	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER})
@@ -91,15 +89,12 @@ func WithEndpointOverride(t *testing.T, url string) {
 }
 
 // WriteCLIIdentity writes a complete CLI identity: a self-signed ML-DSA-65 client
-// certificate and its key sealed under cfg's master key, as enrollment leaves
-// them.
+// certificate and its key stored in cfg's CLI key store (never .ztd/cli.key).
 func WriteCLIIdentity(t *testing.T, fileSvc fs.RuntimeFileService, cfg *config.Config) {
 	t.Helper()
 	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
-	keyPEM, err := pqcrypto.MarshalPrivateKeyPEM(priv)
-	require.NoError(t, err)
-	WriteSealedKey(t, fileSvc, cfg, cfg.CLIKeyFile(), keyPEM)
+	require.NoError(t, auth.StoreCLIKey(context.Background(), fileSvc, cfg, priv, time.Now().Add(24*time.Hour)))
 	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: GenerateApproveTestCertDER(t, priv)})
 	require.NoError(t, fileSvc.WriteFile(context.Background(), MustRel(t, fileSvc, cfg.CLICertFile()), certPEM, constants.PermFilePrivate))
 }

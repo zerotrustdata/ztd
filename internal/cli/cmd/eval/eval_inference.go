@@ -220,7 +220,15 @@ func probeRequestProviderClass(providerClass string) string {
 // validateProbeProviderClass admits an empty class (the default Operator's
 // local provider), a local provider class, or a hosted provider class.
 func validateProbeProviderClass(providerClass string) error {
-	if providerClass != "" && !constants.IsHostedInferenceProvider(providerClass) && !constants.IsLocalInferenceProvider(providerClass) {
+	if providerClass == "" {
+		return nil
+	}
+	return validateProviderClass(providerClass)
+}
+
+// validateProviderClass admits a local or hosted provider class.
+func validateProviderClass(providerClass string) error {
+	if !constants.IsHostedInferenceProvider(providerClass) && !constants.IsLocalInferenceProvider(providerClass) {
 		return fmt.Errorf("--provider %q must be ollama, llamacpp, gemini, anthropic, openai, baseten, nebius, openrouter, mistral, or meta: %w", providerClass, constants.ErrInferenceProviderInvalid)
 	}
 	return nil
@@ -319,15 +327,23 @@ func gatesProbeEvalCmd(deps nativeEvalDeps) *cobra.Command {
 
 // inferenceEvalAppClient builds the governed-dispatch client that presents the
 // eval runner's own ztd-eval application identity. When that identity is
-// missing, expired, or untrusted, it enrolls it through deps.appEnroller under
-// the authenticated owner's CLI identity, then loads it again.
+// missing, expired, untrusted, or unopenable under the isolated client-identity
+// keystore, it enrolls it through deps.appEnroller under the authenticated
+// owner's CLI identity, then loads it again.
 func inferenceEvalAppClient(ctx context.Context, out io.Writer, deps nativeEvalDeps, fileSvc fs.RuntimeFileService, cfg *config.Config, authContext *auth.ClientAuthContext) (*harnessclient.Client, error) {
-	appCert, err := resolveInferenceProbeAppCredentials(fileSvc, cfg)
+	loader := deps.appCertLoader
+	if loader == nil {
+		loader = resolveInferenceProbeAppCredentials
+	}
+	appCert, err := loader(fileSvc, cfg)
 	if err != nil && deps.appEnroller != nil && appIdentityNeedsEnrollment(err) {
+		if out != nil && (errors.Is(err, constants.ErrIdentityFileUnseal) || errors.Is(err, constants.ErrIdentityFilePlaintext)) {
+			_, _ = fmt.Fprintf(out, "Application %q key cannot be unsealed with the isolated client-identity keystore; re-enrolling...\n", constants.EvaluationAppName)
+		}
 		if enrollErr := deps.appEnroller(ctx, out, fileSvc, cfg); enrollErr != nil {
 			return nil, fmt.Errorf("evaluation: enroll app credential %q: %w", constants.EvaluationAppName, enrollErr)
 		}
-		appCert, err = resolveInferenceProbeAppCredentials(fileSvc, cfg)
+		appCert, err = loader(fileSvc, cfg)
 	}
 	if err != nil {
 		return nil, err
@@ -345,11 +361,18 @@ func inferenceEvalAppClient(ctx context.Context, out io.Writer, deps nativeEvalD
 }
 
 // appIdentityNeedsEnrollment reports whether a load failure is one a fresh
-// owner-approved enrollment resolves.
+// owner-approved enrollment resolves. Missing, expired, untrusted, plaintext,
+// or unopenable app keys (for example sealed under a prior key before
+// INV-ENC-STORE-06 isolated client identities, or while the isolated identity
+// keystore has not yet created an identity key) require fresh enrollment.
+// A locked, unreachable, or unreadable key store (SSHAgentUnlockError,
+// ErrKeyStoreLocked, ErrKeyStoreOSKeyringRequired, etc.) fails closed so the
+// operator can unlock it instead of replacing a valid identity.
 func appIdentityNeedsEnrollment(err error) bool {
 	return errors.Is(err, constants.ErrAppIdentityNotFound) ||
 		errors.Is(err, constants.ErrAppIdentityExpired) ||
-		errors.Is(err, constants.ErrAppIdentityUntrusted)
+		errors.Is(err, constants.ErrAppIdentityUntrusted) ||
+		auth.IdentityFileNeedsReenrollment(err)
 }
 
 // enrollEvalAppIdentity enrolls the ztd-eval application identity and approves
@@ -410,9 +433,11 @@ func parseInferenceAcceptanceCases(raw string) ([]evaluation.InferenceAcceptance
 }
 
 // resolveInferenceProbeAppCredentials loads the managed ztd-eval application identity.
-// If the identity does not exist, has expired, or is untrusted by the gateway's current PKI,
-// it fails closed with an actionable error directing the operator to run
-// './ztd auth enroll app ztd-eval'.
+// If the identity is missing, expired, untrusted, plaintext, or unopenable under
+// the isolated identity keystore, it fails closed with an actionable error
+// directing the operator to run './ztd auth enroll app ztd-eval'. If the identity
+// keystore itself is locked or unavailable, it returns the unlock error without
+// misreporting the identity as missing.
 func resolveInferenceProbeAppCredentials(fileSvc fs.RuntimeFileService, cfg *config.Config) (*tls.Certificate, error) {
 	if fileSvc == nil || cfg == nil {
 		return nil, constants.ErrInternal
@@ -420,6 +445,9 @@ func resolveInferenceProbeAppCredentials(fileSvc fs.RuntimeFileService, cfg *con
 
 	cert, err := auth.LoadAppIdentity(fileSvc, cfg, constants.EvaluationAppName)
 	if err != nil {
+		if !appIdentityNeedsEnrollment(err) {
+			return nil, fmt.Errorf("evaluation: unlock app credential %q: %w", constants.EvaluationAppName, err)
+		}
 		return nil, fmt.Errorf("evaluation: app credential %q not found or invalid\nEnroll with:\n./ztd auth enroll app %s\n%w", constants.EvaluationAppName, constants.EvaluationAppName, err)
 	}
 

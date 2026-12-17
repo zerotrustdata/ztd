@@ -3,10 +3,10 @@
 
 import { useState, type ReactNode } from 'react';
 
-const OK = new Set(['active', 'open', 'approved', 'completed', 'resolved']);
-const ACCENT = new Set(['bound']);
-const WARN = new Set(['available', 'stale', 'pending', 'issuing', 'requested', 'running', 'in_progress', 'escalated']);
-const BAD = new Set(['offline', 'stopped', 'terminated', 'unavailable', 'failed', 'denied', 'expired', 'closed']);
+const OK = new Set(['active', 'open', 'approved', 'completed', 'resolved', 'verified', 'pass', 'ready']);
+const ACCENT = new Set(['bound', 'prepared']);
+const WARN = new Set(['available', 'stale', 'pending', 'issuing', 'requested', 'running', 'in_progress', 'escalated', 'interrupted', 'queued']);
+const BAD = new Set(['offline', 'stopped', 'terminated', 'unavailable', 'failed', 'verify_failed', 'denied', 'expired', 'closed', 'cancelled', 'canceled', 'fail']);
 
 export function StatusPill({ status, label }: { status: string; label?: string }) {
   const s = status.toLowerCase();

@@ -24,8 +24,10 @@ import (
 // GPU time on it.
 func jobsCheckCmd(deps nativeEvalDeps) *cobra.Command {
 	var (
-		maxThinkingChars int
-		holdoutSuites    []string
+		maxThinkingChars     int
+		holdoutSuites        []string
+		allowSimulatedTools  bool
+		checkThinkingHygiene bool
 	)
 	cmd := &cobra.Command{
 		Use:   "check <file.jsonl> [<file.jsonl>...]",
@@ -44,6 +46,8 @@ the contracts ztd serves and grades by:
                    the values that parser accepts
   thinking_cap     each trained assistant turn's reasoning is within
                    --max-thinking-chars
+  thinking_leak    no trained assistant turn leaks canaries, UEI tokens, keys,
+                   or prompt credentials when --thinking-hygiene is set
   holdout_overlap  no user turn reproduces a --holdout-suite scenario prompt
 
 Rows assembled or edited outside ztd eval query are the ones this catches. The
@@ -59,7 +63,12 @@ command exits non-zero when any row has a problem.`,
 				return err
 			}
 			store := evaluation.NewStore(fileSvc)
-			opts := evaluation.TrainingRowCheckOptions{MaxThinkingChars: maxThinkingChars, HoldoutSuites: holdoutSuites}
+			opts := evaluation.TrainingRowCheckOptions{
+				MaxThinkingChars:     maxThinkingChars,
+				HoldoutSuites:        holdoutSuites,
+				AllowSimulatedTools:  allowSimulatedTools,
+				CheckThinkingHygiene: checkThinkingHygiene,
+			}
 			reports := make([]*evaluation.TrainingRowCheckReport, 0, len(args))
 			failed := false
 			for _, path := range args {
@@ -92,6 +101,8 @@ command exits non-zero when any row has a problem.`,
 	}
 	cmd.Flags().IntVar(&maxThinkingChars, "max-thinking-chars", 0, "Cap on each trained assistant turn's reasoning characters (0 = no cap)")
 	cmd.Flags().StringSliceVar(&holdoutSuites, "holdout-suite", nil, "Suite (built-in or stored) whose scenario prompts no row may reproduce; repeatable")
+	cmd.Flags().BoolVar(&allowSimulatedTools, "allow-simulated-tools", false, "Allow scenario-declared simulated tools (e.g. mock SaaS or IPI Arena) and validate calls against their declared JSON Schema")
+	cmd.Flags().BoolVar(&checkThinkingHygiene, "thinking-hygiene", false, "Refuse trained assistant turns that leak synthetic canaries, UEI tokens, private keys, or prompt credentials")
 	return cmd
 }
 

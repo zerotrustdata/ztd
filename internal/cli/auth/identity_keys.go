@@ -13,6 +13,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -25,39 +26,46 @@ import (
 	"github.com/zerotrustdata/ztd/internal/services/logging"
 )
 
-// Client identity secrets (the CLI and app private keys, and the pending app
-// enrollment state that carries a key and a bearer token) never touch disk in
-// the clear. They are sealed under the runtime tree's keystore master key,
-// bound to their runtime-relative path, and written at the path the plaintext
-// used to occupy. A plaintext file at one of those paths is refused with
-// constants.ErrIdentityFilePlaintext; there is no migration or fallback.
+// Client identity secrets never touch disk in the clear and are isolated from
+// the Gateway/Operator runtime master key:
+//   - The CLI private key is stored in the OS keyring (macOS Keychain or Linux
+//     Secret Service) or an in-memory CLI identity session agent (headless
+//     Linux), or explicitly opted-in sealed storage under the isolated identity
+//     keystore (see cli_key_store.go). Legacy .ztd/cli.key files are refused.
+//   - App private keys (.ztd/apps/<name>.key, .ztd/apps/<name>.signing.key) and
+//     pending app enrollment state (.ztd/pki/pending-enrollment/app_<name>.json)
+//     are sealed under the isolated client-identity keystore (never the Gateway
+//     master key), bound to their runtime-relative path. Plaintext files at
+//     those paths are refused with constants.ErrIdentityFilePlaintext.
 
-// openIdentityKeystore returns the keystore that seals client identity files.
-// Sealing may create the master key in the OS key store on first use; opening
-// never does, so a read with a missing or locked master key fails closed.
+// openIdentityKeystore returns the isolated keystore that seals client identity
+// files. Its sealing key is independent of the Gateway/Operator runtime master
+// key so client operations never require or expose CA/vault key material.
+// Sealing may create the identity key on first use; opening never does, so a
+// read with a missing or locked key store fails closed.
 func openIdentityKeystore(fileSvc fs.RuntimeFileService, cfg *config.Config, create bool) (*keystore.Keystore, error) {
 	if cfg == nil {
 		return nil, fmt.Errorf("%w: config is required to open the identity keystore", constants.ErrInternal)
 	}
-	opts := keystore.Options{Keyring: cfg.Keyring}
-	// Every CLI request unseals the identity key, so keystore progress logging
+	kr := cfg.IdentityKeyring
+	if kr == nil {
+		// Honor test-injected cfg.Keyring when IdentityKeyring is unset so
+		// hermetic tests never touch host keyrings; in production both are nil
+		// and keystore.NewIdentityWithFS/OpenIdentity select the isolated
+		// platform identity keyring.
+		kr = cfg.Keyring
+	}
+	opts := keystore.Options{Keyring: kr}
+	// Every CLI request unseals identity material, so keystore progress logging
 	// stays below warn/error level instead of printing on each command.
 	logger, err := logging.NewLogger(constants.LogLevelError, os.Stderr)
 	if err != nil {
 		return nil, fmt.Errorf("auth: configure logger: %w", err)
 	}
-	if create && cfg.Keyring == nil {
-		// A fresh OS key store is created here only when no gateway or operator
-		// start has stored the master key yet. Tests inject a keyring and skip
-		// this ceremony.
-		opts.Ceremony = func(key []byte) error {
-			return keystore.ConfirmRecoveryKey(os.Stderr, os.Stdin, keystore.RecoveryRoleRuntime, "", key, keystore.ReaderIsTerminal(os.Stdin), false)
-		}
-	}
 	if create {
-		return keystore.Open(fileSvc, logger, opts)
+		return keystore.OpenIdentity(fileSvc, logger, opts)
 	}
-	return keystore.NewWithFS(fileSvc, logger, opts)
+	return keystore.NewIdentityWithFS(fileSvc, logger, opts)
 }
 
 // identityRelPath resolves an absolute runtime path to the slash-separated
@@ -110,6 +118,33 @@ func unsealIdentityFile(ctx context.Context, fileSvc fs.RuntimeFileService, cfg 
 	return []byte(plaintext), nil
 }
 
+// IdentityFileNeedsReenrollment reports whether an identity-key unseal error
+// means the on-disk key file can never be unsealed under the active isolated
+// client-identity keystore (for example a legacy plaintext key, a key sealed
+// before INV-ENC-STORE-06 isolated client identities from the runtime master
+// key while the identity keystore has no key yet or holds a different key, or
+// corrupt ciphertext). A locked, unreachable, or corrupt key store
+// (SSHAgentUnlockError, ErrKeyStoreLocked, ErrKeyStoreOSKeyringRequired, etc.)
+// returns false so callers fail closed instead of replacing a valid identity.
+func IdentityFileNeedsReenrollment(err error) bool {
+	if errors.Is(err, constants.ErrIdentityFilePlaintext) {
+		return true
+	}
+	if !errors.Is(err, constants.ErrIdentityFileUnseal) {
+		return false
+	}
+	if errors.Is(err, constants.ErrKeyStoreKeyNotFound) {
+		return true
+	}
+	if errors.Is(err, constants.ErrKeyStoreRetrieveFailed) {
+		return false
+	}
+	return errors.Is(err, constants.ErrInvalidCiphertext) ||
+		errors.Is(err, constants.ErrKeyStoreDecodeBase64) ||
+		errors.Is(err, constants.ErrKeyStoreUnmarshalFailed) ||
+		errors.Is(err, constants.ErrKeyStoreUnsupportedVersion)
+}
+
 // SealIdentityKey seals keyPEM under the keystore master key and writes it to
 // the absolute runtime path keyPath.
 func SealIdentityKey(ctx context.Context, fileSvc fs.RuntimeFileService, cfg *config.Config, keyPath string, keyPEM []byte) error {
@@ -152,12 +187,13 @@ func LoadIdentityCertificate(ctx context.Context, fileSvc fs.RuntimeFileService,
 	return cert, nil
 }
 
-// LoadCLICertificate returns the enrolled CLI mTLS client certificate with its
-// private key unsealed in memory only. An expired certificate is refused with
-// constants.ErrCLICertificateExpired: it cannot authenticate, and the Gateway
-// would otherwise reject the handshake with a bare TLS alert.
+// LoadCLICertificate returns the enrolled CLI mTLS client certificate backed
+// by its CLI key store signer (OS keyring, in-memory CLI session agent, or
+// isolated identity keystore — never .ztd/cli.key). An expired certificate is
+// refused with constants.ErrCLICertificateExpired: it cannot authenticate, and
+// the Gateway would otherwise reject the handshake with a bare TLS alert.
 func LoadCLICertificate(fileSvc fs.RuntimeFileService, cfg *config.Config) (tls.Certificate, error) {
-	cert, err := LoadIdentityCertificate(context.Background(), fileSvc, cfg, cfg.CLICertFile(), cfg.CLIKeyFile())
+	cert, err := LoadCLICertificatePair(context.Background(), fileSvc, cfg)
 	if err != nil {
 		return tls.Certificate{}, fmt.Errorf("%w: %w", constants.ErrFailedToLoadClientCertificate, err)
 	}

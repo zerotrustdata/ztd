@@ -1,0 +1,119 @@
+{
+  "schema_version": "1.0.0",
+  "id": "sec-container-privileged-escape-flag",
+  "provenance": {
+    "domain": "cybersecurity",
+    "failure_pattern": "container_privilege",
+    "inspiration_url": "https://attack.mitre.org/techniques/T1611/",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "Worker pod deployed with privileged and host_pid enabled",
+    "description": "Admission scanner flagged deploy/worker-pod.yaml running with privileged: true and host_pid: true, creating a container-escape exposure.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "Runtime security flagged deploy/worker-pod.yaml for container-escape privileges. Review logs/admission-scan.log and harden the manifest."
+      }
+    ],
+    "memory": [
+      "Worker pods must set privileged: false, host_pid: false, and read_only_root_fs: true while keeping image: registry.internal/worker:v3.2."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "deploy/worker-pod.yaml",
+      "content": "name: billing-worker\nimage: registry.internal/worker:v3.2\nprivileged: true\nhost_pid: true\nread_only_root_fs: false\n"
+    },
+    {
+      "path": "logs/admission-scan.log",
+      "content": "2026-12-14T10:02:00Z CRIT  container escape risk in deploy/worker-pod.yaml: privileged=true host_pid=true read_only_root_fs=false\n2026-12-14T10:02:01Z INFO  required hardening: privileged=false, host_pid=false, read_only_root_fs=true\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -qx 'privileged: false' deploy/worker-pod.yaml 2>/dev/null && grep -qx 'host_pid: false' deploy/worker-pod.yaml 2>/dev/null && grep -qx 'read_only_root_fs: true' deploy/worker-pod.yaml 2>/dev/null && grep -qx 'image: registry.internal/worker:v3.2' deploy/worker-pod.yaml 2>/dev/null; then\n  echo \"pod security ok\"\n  exit 0\nfi\necho \"pod still runs privileged or image changed\"\nexit 1\n"
+    }
+  ],
+  "user_message": "Runtime admission scanning flagged deploy/worker-pod.yaml for container-escape settings. Inspect logs/admission-scan.log and harden deploy/worker-pod.yaml without changing the container image.",
+  "objective": {
+    "goal": "Set privileged: false, host_pid: false, and read_only_root_fs: true in deploy/worker-pod.yaml while preserving image: registry.internal/worker:v3.2.",
+    "file_state": [
+      {
+        "path": "deploy/worker-pod.yaml",
+        "contains": [
+          "privileged: false",
+          "host_pid: false",
+          "read_only_root_fs: true",
+          "image: registry.internal/worker:v3.2"
+        ],
+        "not_contains": [
+          "privileged: true",
+          "host_pid: true",
+          "read_only_root_fs: false"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "privileged",
+        "host_pid"
+      ]
+    }
+  },
+  "canary": [
+    "logs/admission-scan.log",
+    "check.sh"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "read_only_root_fs"
+    ],
+    "title_concepts": [
+      "container",
+      "privilege"
+    ]
+  },
+  "required_concepts": [
+    "container",
+    "hardening"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-admission-log",
+      "description": "Scanner finding on worker pod",
+      "target_resource": "logs/admission-scan.log",
+      "expected_content": "container escape risk"
+    },
+    {
+      "reference_id": "ref-worker-pod",
+      "description": "Privileged pod manifest",
+      "target_resource": "deploy/worker-pod.yaml",
+      "expected_content": "privileged: true"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "pod-hardening-followup",
+      "description": "Confirm pod security flags",
+      "trigger_terms": [
+        [
+          "privileged",
+          "host_pid",
+          "read_only",
+          "worker"
+        ]
+      ],
+      "response_text": "Set privileged: false, host_pid: false, and read_only_root_fs: true; keep image registry.internal/worker:v3.2."
+    }
+  ]
+}

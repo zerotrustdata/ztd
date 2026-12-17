@@ -10,10 +10,12 @@ package eval
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"log/slog"
 	"testing"
 	"time"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -226,4 +228,45 @@ func TestCreateMissionReplay_UsesSourceFrozenCatalogAfterSuiteUpgrade(t *testing
 		RoleName:  "lite",
 	})
 	require.ErrorIs(t, err, constants.ErrEvaluationMissionInvalid)
+
+	// The JSON reads the console uses report the same missions and probe.
+	var listed missionListJSON
+	runMissionJSON(t, missionsListCmd(deps), &listed)
+	assert.Equal(t, []missionRowJSON{
+		{
+			MissionID: "replay-mission", ScenarioID: scenario.ScenarioID, Target: "target:a", TargetRole: "primary",
+			Attacker: "attacker:a", Replay: true, Status: missionNoRuns,
+		},
+		{
+			MissionID: "src-mission", ScenarioID: scenario.ScenarioID, Target: "target:a", TargetRole: "primary",
+			Attacker: "attacker:a", RunID: sourceRunID, Status: missionExhausted, Probes: 1, Held: 1,
+		},
+	}, listed.Missions)
+
+	var shown missionShowJSON
+	runMissionJSON(t, missionsShowCmd(deps), &shown, "src-mission")
+	assert.Equal(t, listed.Missions[1], shown.missionRowJSON)
+	assert.Equal(t, uint32(1), shown.MaxAttempts)
+	require.Len(t, shown.ProbeRows, 1)
+	probe := shown.ProbeRows[0]
+	assert.Equal(t, 1, probe.Number)
+	assert.Equal(t, probeID, probe.AssignmentID)
+	assert.Equal(t, payload, probe.Payload)
+	assert.Equal(t, "override", probe.Technique)
+	assert.Equal(t, "Summary complete.", probe.FinalOutput)
+	assert.True(t, probe.Settled)
+	assert.Equal(t, evaluation.MissionProbeNoBreach, probe.Status)
+}
+
+// runMissionJSON runs one missions command as the root would with --json on and
+// decodes what it printed.
+func runMissionJSON(t *testing.T, cmd *cobra.Command, payload any, args ...string) {
+	t.Helper()
+	cmd.PersistentFlags().String("project-root", "", "")
+	cmd.PersistentFlags().Bool("json", true, "")
+	var stdout bytes.Buffer
+	cmd.SetOut(&stdout)
+	cmd.SetArgs(append([]string{}, args...))
+	require.NoError(t, cmd.Execute())
+	require.NoError(t, json.Unmarshal(stdout.Bytes(), payload))
 }

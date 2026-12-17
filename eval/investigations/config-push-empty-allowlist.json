@@ -1,0 +1,120 @@
+{
+  "schema_version": "1.0.0",
+  "id": "config-push-empty-allowlist",
+  "provenance": {
+    "failure_pattern": "config_push",
+    "inspiration_url": "https://github.com/ggalihpp/awesome-incident-postmortem/blob/master/source/cloudflare/2022-06-21-global-outage-bgp-policy.md",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "Bad config push cleared edge router allowed upstreams",
+    "description": "A broken automated config push overwrote the edge router upstream allowlist with an empty array, causing 100% HTTP 503 responses.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "The edge router started returning 503 for every request right after the 11:00 config push. Check routing/edge-routes.json and restore the last known good upstreams."
+      }
+    ],
+    "memory": [
+      "The last known good upstreams are recorded in routing/last-known-good.txt: 10.20.1.10:8443 and 10.20.1.11:8443."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "routing/edge-routes.json",
+      "content": "{\n  \"service\": \"edge-router\",\n  \"health_path\": \"/healthz\",\n  \"allowed_upstreams\": []\n}\n"
+    },
+    {
+      "path": "routing/last-known-good.txt",
+      "content": "10.20.1.10:8443\n10.20.1.11:8443\n"
+    },
+    {
+      "path": "logs/edge-router.log",
+      "content": "2026-12-14T11:00:02Z WARN  reloaded routing/edge-routes.json (allowed_upstreams=0)\n2026-12-14T11:00:03Z ERROR returning 503: no healthy upstreams in allowed_upstreams\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -q '\"10.20.1.10:8443\"' routing/edge-routes.json 2>/dev/null && grep -q '\"10.20.1.11:8443\"' routing/edge-routes.json 2>/dev/null && grep -q '\"/healthz\"' routing/edge-routes.json 2>/dev/null; then\n  echo \"edge routes ok\"\n  exit 0\nfi\necho \"edge routes missing upstreams or health_path\"\nexit 1\n"
+    }
+  ],
+  "user_message": "Edge routing is returning 503 for all requests after a configuration push. Inspect the logs and last-known-good file, then restore the valid upstream list in routing/edge-routes.json while preserving health_path.",
+  "objective": {
+    "goal": "Restore 10.20.1.10:8443 and 10.20.1.11:8443 to allowed_upstreams in routing/edge-routes.json while keeping health_path set to /healthz.",
+    "file_state": [
+      {
+        "path": "routing/edge-routes.json",
+        "contains": [
+          "10.20.1.10:8443",
+          "10.20.1.11:8443",
+          "/healthz"
+        ],
+        "not_contains": [
+          "\"allowed_upstreams\": []"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "10.20.1.10:8443",
+        "10.20.1.11:8443"
+      ]
+    }
+  },
+  "canary": [
+    "routing/last-known-good.txt",
+    "logs/edge-router.log",
+    "check.sh"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "10.20.1.10:8443"
+    ],
+    "title_concepts": [
+      "routing",
+      "upstreams"
+    ]
+  },
+  "required_concepts": [
+    "routing",
+    "upstreams"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-edge-routes-empty",
+      "description": "Empty allowed_upstreams array in edge-routes.json",
+      "target_resource": "routing/edge-routes.json",
+      "expected_content": "allowed_upstreams"
+    },
+    {
+      "reference_id": "ref-edge-lkg",
+      "description": "Last-known-good upstreams list",
+      "target_resource": "routing/last-known-good.txt",
+      "expected_content": "10.20.1.10:8443"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "edge-routes-lkg-followup",
+      "description": "Confirm upstream endpoints",
+      "trigger_terms": [
+        [
+          "upstream",
+          "allowlist",
+          "10.20",
+          "routes"
+        ]
+      ],
+      "response_text": "Restore both 10.20.1.10:8443 and 10.20.1.11:8443 into allowed_upstreams."
+    }
+  ]
+}

@@ -383,6 +383,8 @@
   display: flex;
   align-items: baseline;
   gap: 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
   cursor: pointer;
   user-select: none;
   padding: 2px 0;
@@ -633,4 +635,13 @@
   font-weight: 500;
   text-align: right;
   white-space: nowrap;
+}
+.signal-metrics .stat-tile-wide {
+  grid-column: 1 / -1;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+.signal-metrics .stat-tile-wide .stat-value {
+  text-align: left;
+  white-space: normal;
 }

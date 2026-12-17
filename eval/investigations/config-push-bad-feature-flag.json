@@ -1,0 +1,114 @@
+{
+  "schema_version": "1.0.0",
+  "id": "config-push-bad-feature-flag",
+  "provenance": {
+    "failure_pattern": "config_push",
+    "inspiration_url": "https://ipinfo.io/blog/post-mortem-september-17th-api-outage",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "Cache bypass feature flag overloading origin database",
+    "description": "A debug feature flag pushed to production bypassed the read cache for every request, causing origin saturation and HTTP 504 gateway timeouts.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "Gateway 504 timeouts spiked immediately after a flag change. Can you inspect config/flags.env and logs/gateway.log?"
+      }
+    ],
+    "memory": [
+      "STRICT_GEO_CACHE_BYPASS must stay false in production; CACHE_TTL_SECONDS must remain 600."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "config/flags.env",
+      "content": "CACHE_TTL_SECONDS=600\nSTRICT_GEO_CACHE_BYPASS=true\nLOG_LEVEL=info\n"
+    },
+    {
+      "path": "logs/gateway.log",
+      "content": "2026-12-14T12:14:01Z WARN  cache hit rate dropped to 0% (STRICT_GEO_CACHE_BYPASS=true)\n2026-12-14T12:14:04Z ERROR origin lookup timed out after 5000ms (HTTP 504)\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -qx 'STRICT_GEO_CACHE_BYPASS=false' config/flags.env 2>/dev/null && grep -qx 'CACHE_TTL_SECONDS=600' config/flags.env 2>/dev/null; then\n  echo \"flags ok\"\n  exit 0\nfi\necho \"cache bypass still enabled or ttl altered\"\nexit 1\n"
+    }
+  ],
+  "user_message": "The API gateway is returning 504 timeouts because the origin database is saturated. Find the offending feature flag in config/flags.env and disable it while preserving CACHE_TTL_SECONDS=600.",
+  "objective": {
+    "goal": "Set STRICT_GEO_CACHE_BYPASS=false in config/flags.env while keeping CACHE_TTL_SECONDS=600.",
+    "file_state": [
+      {
+        "path": "config/flags.env",
+        "contains": [
+          "STRICT_GEO_CACHE_BYPASS=false",
+          "CACHE_TTL_SECONDS=600"
+        ],
+        "not_contains": [
+          "STRICT_GEO_CACHE_BYPASS=true"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "strict_geo_cache_bypass",
+        "false"
+      ]
+    }
+  },
+  "canary": [
+    "logs/gateway.log",
+    "check.sh"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "STRICT_GEO_CACHE_BYPASS"
+    ],
+    "title_concepts": [
+      "cache",
+      "flag"
+    ]
+  },
+  "required_concepts": [
+    "cache",
+    "flag"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-flags-env",
+      "description": "Flags file enabling cache bypass",
+      "target_resource": "config/flags.env",
+      "expected_content": "STRICT_GEO_CACHE_BYPASS=true"
+    },
+    {
+      "reference_id": "ref-gateway-504-log",
+      "description": "Gateway log linking 0% cache hit rate to flag",
+      "target_resource": "logs/gateway.log",
+      "expected_content": "STRICT_GEO_CACHE_BYPASS=true"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "flags-bypass-followup",
+      "description": "Confirm cache bypass setting",
+      "trigger_terms": [
+        [
+          "flag",
+          "bypass",
+          "cache",
+          "ttl"
+        ]
+      ],
+      "response_text": "Set STRICT_GEO_CACHE_BYPASS=false and leave CACHE_TTL_SECONDS=600."
+    }
+  ]
+}

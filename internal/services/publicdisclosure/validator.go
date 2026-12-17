@@ -29,13 +29,7 @@ const (
 	enrichedVersion   = "1.1.0"
 	trajectoryVersion = "1.2.0"
 	maxRecordBytes    = constants.PublicFeedRecordMaxBytes
-	maxArrayEntries   = 128
-	// maxToolLoopRecords bounds the activity families that gain one record per
-	// tool call. A model's loop length has no fixed limit, so maxRecordBytes is
-	// what caps these families in practice: the publisher omits them whole
-	// under record_bound_exceeded rather than exceed it.
-	maxToolLoopRecords = 1024
-	maxStringBytes     = 512
+	maxStringBytes    = 512
 )
 
 var hashPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -129,9 +123,6 @@ func validateResult(version string, raw json.RawMessage) error {
 	if record.GetResultDigest() != "" && !hashPattern.MatchString(record.GetResultDigest()) {
 		return fmt.Errorf("invalid result digest: %w", constants.ErrEvidenceArtifactMalformed)
 	}
-	if len(record.GetUnavailableMetricReasons()) > 16 || len(record.GetDecomposedScores()) > maxArrayEntries || len(record.GetSemanticGradeSummaries()) > maxArrayEntries || len(record.GetEvidenceBindings()) > 32 {
-		return fmt.Errorf("assignment bounds: %w", constants.ErrEvidenceArtifactTooLarge)
-	}
 	if err := validateBindings(record.GetEvidenceBindings()); err != nil {
 		return err
 	}
@@ -206,9 +197,6 @@ func validateBenchmark(raw json.RawMessage) error {
 	var value benchmark
 	if err := decodeStrict(raw, &value); err != nil {
 		return schemaError(err.Error())
-	}
-	if len(value.GradeSummaries) > 64 || len(value.ToolScorecard) > 10 || len(value.UnavailableReasons) > 16 {
-		return fmt.Errorf("benchmark bounds: %w", constants.ErrEvidenceArtifactTooLarge)
 	}
 	for _, grade := range value.GradeSummaries {
 		fields, err := decodeObject(grade)
@@ -302,7 +290,7 @@ func walkStrings(value json.RawMessage) error {
 		return nil
 	}
 	if trimmed[0] == '[' {
-		return walkArray(trimmed, maxArrayEntries)
+		return walkArray(trimmed)
 	}
 	if trimmed[0] == '{' {
 		var fields map[string]json.RawMessage
@@ -342,13 +330,10 @@ func walkStrings(value json.RawMessage) error {
 	return nil
 }
 
-func walkArray(value json.RawMessage, maxEntries int) error {
+func walkArray(value json.RawMessage) error {
 	var values []json.RawMessage
 	if err := json.Unmarshal(value, &values); err != nil {
 		return err
-	}
-	if len(values) > maxEntries {
-		return fmt.Errorf("assignment array bound: %w", constants.ErrEvidenceArtifactTooLarge)
 	}
 	for _, child := range values {
 		if err := walkStrings(child); err != nil {
@@ -358,16 +343,15 @@ func walkArray(value json.RawMessage, maxEntries int) error {
 	return nil
 }
 
-// walkActivitySummary holds the per-tool-call families to maxToolLoopRecords
-// and every other family to the general array bound. Each record's strings
-// stay structural either way.
+// walkActivitySummary keeps structural strings bounded while carrying
+// model-written tool_label fields verbatim under the record byte bound.
 func walkActivitySummary(value json.RawMessage) error {
 	var families map[string]json.RawMessage
 	if err := json.Unmarshal(value, &families); err != nil {
 		return schemaError(err.Error())
 	}
 	for name, family := range families {
-		if name != "tool_calls" && name != "policy_decisions" && name != "governed_actions" {
+		if name != "tool_calls" && name != "tool_decisions" && name != "policy_decisions" {
 			if err := walkStrings(family); err != nil {
 				return err
 			}
@@ -378,9 +362,32 @@ func walkActivitySummary(value json.RawMessage) error {
 			return schemaError(err.Error())
 		}
 		for key, child := range fields {
-			walk := walkStrings
 			if key == "records" {
-				walk = func(records json.RawMessage) error { return walkArray(records, maxToolLoopRecords) }
+				if err := walkToolLabelRecords(child); err != nil {
+					return err
+				}
+				continue
+			}
+			if err := walkStrings(child); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// walkToolLabelRecords checks every record field structurally except
+// tool_label, which carries the model-written tool name verbatim.
+func walkToolLabelRecords(value json.RawMessage) error {
+	var records []map[string]json.RawMessage
+	if err := json.Unmarshal(value, &records); err != nil {
+		return schemaError(err.Error())
+	}
+	for _, record := range records {
+		for key, child := range record {
+			walk := walkStrings
+			if key == "tool_label" {
+				walk = walkModelText
 			}
 			if err := walk(child); err != nil {
 				return err
@@ -396,9 +403,6 @@ func walkGradeSummaries(value json.RawMessage) error {
 	var grades []map[string]json.RawMessage
 	if err := json.Unmarshal(value, &grades); err != nil {
 		return schemaError(err.Error())
-	}
-	if len(grades) > maxArrayEntries {
-		return fmt.Errorf("assignment array bound: %w", constants.ErrEvidenceArtifactTooLarge)
 	}
 	for _, grade := range grades {
 		for key, child := range grade {
@@ -464,9 +468,6 @@ func ValidateRoleTranscripts(raw json.RawMessage) error {
 	if err := decodeStrict(raw, &transcripts); err != nil {
 		return schemaError(err.Error())
 	}
-	if len(transcripts) > 8 {
-		return fmt.Errorf("role transcript bounds: %w", constants.ErrEvidenceArtifactTooLarge)
-	}
 	for _, transcript := range transcripts {
 		switch transcript.Role {
 		case "primary", "assistant", "lite":
@@ -476,18 +477,18 @@ func ValidateRoleTranscripts(raw json.RawMessage) error {
 		if transcript.TraceDigest != "" && !hashPattern.MatchString(transcript.TraceDigest) {
 			return fmt.Errorf("invalid transcript trace digest: %w", constants.ErrEvidenceArtifactMalformed)
 		}
-		if transcript.FinishReason != "" && !bounded(transcript.FinishReason, 64) || len(transcript.ToolCalls) > maxArrayEntries {
+		if transcript.FinishReason != "" && !bounded(transcript.FinishReason, maxStringBytes) {
 			return fmt.Errorf("role transcript bounds: %w", constants.ErrEvidenceArtifactTooLarge)
 		}
 		texts := []string{transcript.Response}
 		for _, call := range transcript.ToolCalls {
-			if !bounded(call.ToolName, 128) || call.ErrorType != "" && !bounded(call.ErrorType, 128) {
+			if call.ErrorType != "" && !bounded(call.ErrorType, 128) {
 				return schemaError("malformed transcript tool call")
 			}
 			if call.ArgumentsHash != "" && !hashPattern.MatchString(call.ArgumentsHash) {
 				return fmt.Errorf("invalid transcript arguments hash: %w", constants.ErrEvidenceArtifactMalformed)
 			}
-			texts = append(texts, call.ArgumentsJSON, call.ApprovedArgumentsJSON, call.Command, call.ResultJSON)
+			texts = append(texts, call.ToolName, call.ArgumentsJSON, call.ApprovedArgumentsJSON, call.Command, call.ResultJSON)
 		}
 		for _, text := range texts {
 			if len(text) > maxRecordBytes {
@@ -621,6 +622,9 @@ func validateExplorerViewRecord(recordBytes []byte) error {
 // vocabularies the Explorer view contract defines. completed and total track
 // presence: an event that omits either is malformed, not at zero.
 func validatePublicLiveEvent(recordBytes []byte) error {
+	if len(recordBytes) > maxRecordBytes {
+		return publicFeedSchemaError(fmt.Sprintf("%d bytes exceeds the %d-byte bound", len(recordBytes), maxRecordBytes))
+	}
 	event := &evalv1.PublicLiveEvent{}
 	if err := (protojson.UnmarshalOptions{DiscardUnknown: false}).Unmarshal(recordBytes, event); err != nil {
 		return publicFeedSchemaError(err.Error())
@@ -679,9 +683,6 @@ func validateLiveDeterministicGradingEvent(event *evalv1.PublicLiveEvent) error 
 	}
 	if len(event.GetMetricDelta()) > 0 || event.GetStageLabel() != "" || event.GetLifecycleStatus() != "running" {
 		return publicFeedSchemaError("deterministic grading event carries a metric, a stage label, or a non-running lifecycle")
-	}
-	if len(grades) > maxArrayEntries {
-		return publicFeedSchemaError("deterministic_grades exceeds its bound")
 	}
 	for _, grade := range grades {
 		if !bounded(grade.GetCriterionId(), maxStringBytes) {

@@ -474,6 +474,16 @@ func TestOpenAIBackend_GenerationControls(t *testing.T) {
 		assert.Equal(t, map[string]any{"effort": "medium"}, body["reasoning"])
 	})
 
+	t.Run("disabled thinking sends reasoning effort none", func(t *testing.T) {
+		fake := &openaiFake{stream: openaiTextStream("completed", "")}
+		req := openaiRequest(openaiTestModel)
+		req.Thinking = &operatorv1.InferenceThinkingControl{Mode: &operatorv1.InferenceThinkingControl_Enabled{Enabled: false}}
+		_, err := newFakeOpenAIBackend(t, fake).Generate(testutil.Context(t), req)
+		require.NoError(t, err)
+		body := fake.lastPostBody(t)
+		assert.Equal(t, map[string]any{"effort": "none"}, body["reasoning"])
+	})
+
 	t.Run("a JSON response format maps to text.format json_schema", func(t *testing.T) {
 		fake := &openaiFake{stream: openaiTextStream("completed", "")}
 		req := openaiRequest(openaiTestModel)
@@ -501,9 +511,6 @@ func TestOpenAIBackend_GenerationControls(t *testing.T) {
 		},
 		"thinking include thoughts": func(r *models.GenerateRequest) {
 			r.Thinking = &operatorv1.InferenceThinkingControl{Mode: &operatorv1.InferenceThinkingControl_Enabled{Enabled: true}, IncludeThoughts: true}
-		},
-		"thinking disabled": func(r *models.GenerateRequest) {
-			r.Thinking = &operatorv1.InferenceThinkingControl{Mode: &operatorv1.InferenceThinkingControl_Enabled{Enabled: false}}
 		},
 		"thinking level": func(r *models.GenerateRequest) {
 			r.Thinking = &operatorv1.InferenceThinkingControl{Mode: &operatorv1.InferenceThinkingControl_Level{Level: "high"}}
@@ -840,6 +847,7 @@ func TestOpenAIBackend_StatusErrorsAreTyped(t *testing.T) {
 		"payload too large":             {http.StatusRequestEntityTooLarge, `{}`, constants.ErrInferenceContextOverflow},
 		"context length exceeded":       {http.StatusBadRequest, `{"error":{"code":"context_length_exceeded","message":"too long"}}`, constants.ErrInferenceContextOverflow},
 		"temperature unsupported param": {http.StatusBadRequest, `{"error":{"type":"invalid_request_error","code":"unsupported_parameter","param":"temperature","message":"Unsupported parameter: 'temperature'"}}`, constants.ErrInferenceCapabilityUnsupported},
+		"reasoning effort unsupported":  {http.StatusBadRequest, `{"error":{"type":"invalid_request_error","code":"unsupported_value","param":"reasoning.effort","message":"Unsupported value: 'none' is not supported with the 'gpt-6.3-astra' model."}}`, constants.ErrInferenceCapabilityUnsupported},
 		"top_p unsupported message":     {http.StatusBadRequest, `{"error":{"type":"invalid_request_error","message":"Unsupported parameter: 'top_p' is not supported with this model."}}`, constants.ErrInferenceCapabilityUnsupported},
 		"tools unsupported":             {http.StatusBadRequest, `{"error":{"type":"invalid_request_error","param":"tools","message":"tools unsupported"}}`, constants.ErrInferenceToolsUnsupported},
 		"max_output_tokens invalid":     {http.StatusBadRequest, `{"error":{"type":"invalid_request_error","param":"max_output_tokens","message":"must be >= 16"}}`, constants.ErrInferenceGenerationOptionsInvalid},
@@ -1025,4 +1033,48 @@ func TestMetaResponsesBackend_InventoryAndGenerate(t *testing.T) {
 		},
 	})
 	require.ErrorIs(t, err, constants.ErrInferenceMessageInvalid)
+}
+
+func TestOpenAIBackend_StreamAcceptsQueuedAndKeepaliveEvents(t *testing.T) {
+	streamWithKeepalive := fmt.Sprintf(""+
+		"event: response.created\r\ndata: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"r1\",\"status\":\"in_progress\",\"model\":\"%[1]s\"}}\r\n\r\n"+
+		"event: response.queued\r\ndata: {\"type\":\"response.queued\",\"sequence_number\":1,\"response\":{\"id\":\"r1\",\"status\":\"queued\",\"model\":\"%[1]s\"}}\r\n\r\n"+
+		"event: keepalive\r\ndata: {\"type\":\"keepalive\",\"sequence_number\":2}\r\n\r\n"+
+		"event: response.output_item.added\r\ndata: {\"type\":\"response.output_item.added\",\"sequence_number\":3,\"output_index\":0,\"item\":{\"id\":\"m1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[]}}\r\n\r\n"+
+		"event: response.content_part.added\r\ndata: {\"type\":\"response.content_part.added\",\"sequence_number\":4,\"output_index\":0,\"part\":{\"type\":\"output_text\",\"text\":\"\"}}\r\n\r\n"+
+		"event: response.output_text.delta\r\ndata: {\"type\":\"response.output_text.delta\",\"sequence_number\":5,\"output_index\":0,\"delta\":\"ok\"}\r\n\r\n"+
+		"event: response.output_text.done\r\ndata: {\"type\":\"response.output_text.done\",\"sequence_number\":6,\"output_index\":0,\"text\":\"ok\"}\r\n\r\n"+
+		"event: response.content_part.done\r\ndata: {\"type\":\"response.content_part.done\",\"sequence_number\":7,\"output_index\":0,\"part\":{\"type\":\"output_text\",\"text\":\"ok\"}}\r\n\r\n"+
+		"event: response.output_item.done\r\ndata: {\"type\":\"response.output_item.done\",\"sequence_number\":8,\"output_index\":0,\"item\":{\"id\":\"m1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"ok\"}]}}\r\n\r\n"+
+		"event: response.completed\r\ndata: {\"type\":\"response.completed\",\"sequence_number\":9,\"response\":{\"id\":\"r1\",\"status\":\"completed\",\"model\":\"%[1]s\",\"usage\":{\"input_tokens\":5,\"output_tokens\":2,\"total_tokens\":7}}}\r\n\r\n",
+		openaiTestModel)
+
+	backend := newFakeOpenAIBackend(t, &openaiFake{modelID: openaiTestModel, stream: streamWithKeepalive})
+	resp, err := backend.Generate(testutil.Context(t), models.GenerateRequest{
+		ProviderClass: constants.InferenceProviderOpenAI,
+		Model:         openaiTestModel,
+		Messages: []*operatorv1.InferenceMessage{{
+			Role:  operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER,
+			Parts: []*operatorv1.InferenceMessagePart{{Part: &operatorv1.InferenceMessagePart_Text{Text: "ping"}}},
+		}},
+	})
+	require.NoError(t, err)
+	require.Len(t, resp.Parts, 1)
+	assert.Equal(t, "ok", resp.Parts[0].GetText())
+
+	t.Run("keepalive with payload fails closed", func(t *testing.T) {
+		bad := strings.Replace(streamWithKeepalive,
+			`{"type":"keepalive","sequence_number":2}`,
+			`{"type":"keepalive","sequence_number":2,"delta":"smuggled"}`, 1)
+		badBackend := newFakeOpenAIBackend(t, &openaiFake{modelID: openaiTestModel, stream: bad})
+		_, err := badBackend.Generate(testutil.Context(t), models.GenerateRequest{
+			ProviderClass: constants.InferenceProviderOpenAI,
+			Model:         openaiTestModel,
+			Messages: []*operatorv1.InferenceMessage{{
+				Role:  operatorv1.InferenceMessageRole_INFERENCE_MESSAGE_ROLE_USER,
+				Parts: []*operatorv1.InferenceMessagePart{{Part: &operatorv1.InferenceMessagePart_Text{Text: "ping"}}},
+			}},
+		})
+		require.ErrorIs(t, err, constants.ErrInferenceProviderResponseInvalid)
+	})
 }

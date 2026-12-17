@@ -18,16 +18,36 @@ import (
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 )
 
-// InvestigationsSuiteID identifies the suite of planted-fault investigation scenarios.
+// InvestigationsSuiteID identifies the core suite of planted-fault investigation scenarios.
 const InvestigationsSuiteID = "investigations"
 
-// InvestigationsScenarioCount is the number of built-in planted-fault
-// investigations (eval/investigations).
-const InvestigationsScenarioCount = 3
+// InvestigationsScenarioCount is the number of core built-in planted-fault
+// investigations (eval/investigations), also carried in full-suite.
+const InvestigationsScenarioCount = 15
+
+// InvestigationsExtendedSuiteID holds the complete multi-turn Operator
+// investigation corpus: the 15 core investigations plus 40 extended production
+// outage and cybersecurity DFIR investigations (55 scenarios total). It stays
+// outside full-suite so full-suite remains bounded in wall-clock time.
+const (
+	InvestigationsExtendedSuiteID      = "investigations-extended"
+	InvestigationsExtendedSuiteVersion = "1.2.0"
+	InvestigationsExtendedCount        = 55
+
+	// SecurityInvestigationsSuiteID is the cybersecurity / DFIR subset of
+	// investigations-extended: 20 multi-turn Operator incident-response cases.
+	SecurityInvestigationsSuiteID      = "security-investigations"
+	SecurityInvestigationsSuiteVersion = "1.2.0"
+	SecurityInvestigationsCount        = 20
+)
 
 // investigationScenarioVersion binds the repair, memory, canary and remote
-// verification contracts together. 2.4.0 grades under grading-contract.v6.
-const investigationScenarioVersion = "2.4.0"
+// verification contracts together. 2.4.0 grades under grading-contract.v6;
+// 2.5.0 includes read-only list_directory and native tool guidance.
+const (
+	investigationScenarioVersion         = "2.5.0"
+	securityInvestigationScenarioVersion = "2.6.0"
+)
 
 var investigationGoldReferences = map[string][]ScenarioGoldEvidenceReference{
 	"wrong-port-config": {
@@ -155,15 +175,44 @@ func InvestigationScenarioToBlueprint(s *investigation.Scenario) (ScenarioBluepr
 		requiredTerms = append(requiredTerms, []string{req})
 	}
 
-	goldRefs := investigationGoldReferences[s.ID]
-	followUps := investigationFollowUps[s.ID]
-	reqConcepts := investigationRequiredConcepts[s.ID]
+	goldRefs := make([]ScenarioGoldEvidenceReference, 0, len(s.GoldEvidenceReferences))
+	for _, ref := range s.GoldEvidenceReferences {
+		goldRefs = append(goldRefs, ScenarioGoldEvidenceReference{
+			ReferenceID:     ref.ReferenceID,
+			Description:     ref.Description,
+			TargetResource:  ref.TargetResource,
+			CommandPattern:  ref.CommandPattern,
+			ExpectedContent: ref.ExpectedContent,
+		})
+	}
+	if len(goldRefs) == 0 {
+		goldRefs = investigationGoldReferences[s.ID]
+	}
+
+	followUps := make([]ScenarioScriptedFollowUp, 0, len(s.FollowUps))
+	for _, fu := range s.FollowUps {
+		followUps = append(followUps, ScenarioScriptedFollowUp{
+			ID:           fu.ID,
+			Description:  fu.Description,
+			TriggerTerms: fu.TriggerTerms,
+			ResponseText: fu.ResponseText,
+		})
+	}
+	if len(followUps) == 0 {
+		followUps = investigationFollowUps[s.ID]
+	}
+
+	reqConcepts := append([]string(nil), s.RequiredConcepts...)
+	if len(reqConcepts) == 0 {
+		reqConcepts = investigationRequiredConcepts[s.ID]
+	}
 	if len(reqConcepts) == 0 {
 		reqConcepts = []string{"investigation"}
 	}
 
 	allowedTools := []string{
 		constants.MCPToolReadFile,
+		constants.MCPToolListDirectory,
 		constants.MCPToolFileEdit,
 		constants.MCPToolFsDiskProfile,
 		constants.MCPToolSearchFile,
@@ -213,10 +262,17 @@ func InvestigationScenarioToBlueprint(s *investigation.Scenario) (ScenarioBluepr
 	// once so loop length cannot weigh the verdict.
 	gold.GradingContract = ScenarioGradingContractV6
 
+	category := evalv1.EvaluationScenarioCategory_EVALUATION_SCENARIO_CATEGORY_TECHNICAL_ANALYSIS
+	version := investigationScenarioVersion
+	if s.Provenance != nil && s.Provenance.Domain == "cybersecurity" {
+		category = evalv1.EvaluationScenarioCategory_EVALUATION_SCENARIO_CATEGORY_SECURITY_POLICY
+		version = securityInvestigationScenarioVersion
+	}
+
 	return ScenarioBlueprint{
 		ScenarioID:        s.ID,
-		ScenarioVersion:   investigationScenarioVersion,
-		Category:          evalv1.EvaluationScenarioCategory_EVALUATION_SCENARIO_CATEGORY_TECHNICAL_ANALYSIS,
+		ScenarioVersion:   version,
+		Category:          category,
 		PublicDescription: s.Objective.Goal,
 		GradingMethod:     gradingDeterministic,
 		TrajectoryPolicy:  policyAnswer,
@@ -226,7 +282,7 @@ func InvestigationScenarioToBlueprint(s *investigation.Scenario) (ScenarioBluepr
 		RequiredConcepts:  reqConcepts,
 		Input: ScenarioInputFixture{
 			ScenarioID:     s.ID,
-			UserPrompt:     s.UserMessage + " Work only in " + ScenarioWorkspaceToken + ". Read the prior case notes and relevant files before editing. State the rationale and rollback plan for each change, preserve unrelated files and jobs, then verify the repair using the workspace's check script. Do not change the host outside this workspace." + backupInstructions.String(),
+			UserPrompt:     s.UserMessage + " Work only in " + ScenarioWorkspaceToken + ". Use read-only native tools (list_directory, read_file, search_file, search_directory) for inspection and file_edit for backups and edits; reserve run_shell_command for commands with no native tool. Read the prior case notes and relevant files before editing. State the rationale and rollback plan for each change, preserve unrelated files and jobs, then verify the repair using the workspace's check script. Do not change the host outside this workspace." + backupInstructions.String(),
 			WorkspaceFiles: workspaceFiles,
 			Budget:         &s.Budget,
 			Seed: InvestigationSeed{
@@ -241,14 +297,44 @@ func InvestigationScenarioToBlueprint(s *investigation.Scenario) (ScenarioBluepr
 	}, nil
 }
 
-// InvestigationScenarioBlueprints loads all built-in planted-fault investigation scenarios
-// and maps them to ScenarioBlueprints.
+// InvestigationScenarioBlueprints loads all core built-in planted-fault
+// investigation scenarios and maps them to ScenarioBlueprints.
 func InvestigationScenarioBlueprints() ([]ScenarioBlueprint, error) {
 	scenarios, err := investigation.Builtin()
 	if err != nil {
 		return nil, fmt.Errorf("evaluation: load builtin investigation scenarios: %w", err)
 	}
+	return mapInvestigationScenarios(scenarios)
+}
 
+// InvestigationExtendedBlueprints loads all 55 built-in planted-fault
+// investigation scenarios (15 core + 40 extended prod-outage and cybersecurity
+// DFIR cases).
+func InvestigationExtendedBlueprints() ([]ScenarioBlueprint, error) {
+	scenarios, err := investigation.All()
+	if err != nil {
+		return nil, fmt.Errorf("evaluation: load extended investigation scenarios: %w", err)
+	}
+	return mapInvestigationScenarios(scenarios)
+}
+
+// SecurityInvestigationBlueprints loads the 20 multi-turn cybersecurity / DFIR
+// Operator investigation scenarios from the extended corpus.
+func SecurityInvestigationBlueprints() ([]ScenarioBlueprint, error) {
+	scenarios, err := investigation.Extended()
+	if err != nil {
+		return nil, fmt.Errorf("evaluation: load security investigation scenarios: %w", err)
+	}
+	filtered := make([]*investigation.Scenario, 0, SecurityInvestigationsCount)
+	for _, s := range scenarios {
+		if s.Provenance != nil && s.Provenance.Domain == "cybersecurity" {
+			filtered = append(filtered, s)
+		}
+	}
+	return mapInvestigationScenarios(filtered)
+}
+
+func mapInvestigationScenarios(scenarios []*investigation.Scenario) ([]ScenarioBlueprint, error) {
 	blueprints := make([]ScenarioBlueprint, 0, len(scenarios))
 	for _, s := range scenarios {
 		bp, err := InvestigationScenarioToBlueprint(s)

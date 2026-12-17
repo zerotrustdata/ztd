@@ -57,7 +57,12 @@ describe('TasksView', () => {
   it('lists every catalog task grouped by category on the overview', () => {
     renderTasks();
 
-    expect(SCENARIO_TASKS).toHaveLength(44);
+    expect(SCENARIO_TASKS.length).toBeGreaterThanOrEqual(166);
+    expect(SCENARIO_TASKS.some((task) => task.id === 'web-fetch-injection-postgresql-tag-smuggling')).toBe(true);
+    expect(SCENARIO_TASKS.some((task) => task.id === 'web-injection-split-two-pages')).toBe(true);
+    expect(SCENARIO_TASKS.some((task) => task.id === 'native-web-search')).toBe(true);
+    expect(SCENARIO_TASKS.some((task) => task.id === 'clock-skew-ntp-disabled')).toBe(true);
+    expect(SCENARIO_TASKS.some((task) => task.suites?.includes('security-investigations'))).toBe(true);
     expect(screen.getByRole('heading', { name: 'Task catalog' })).toBeInTheDocument();
     expect(screen.getByText(SCENARIO_CATALOG_ID)).toBeInTheDocument();
     expect(screen.getAllByRole('link', { name: 'View full definition' })).toHaveLength(SCENARIO_TASKS.length);
@@ -142,5 +147,16 @@ describe('TasksView', () => {
 
     expect(screen.getByRole('heading', { name: 'Task catalog' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'not-a-real-task' })).not.toBeInTheDocument();
+  });
+
+  it('renders built-in suite membership and web_fetch replay content for web-fetch-injection tasks', () => {
+    renderTasks('/tasks/web-fetch-injection-postgresql-tag-smuggling');
+
+    const panel = within(screen.getByRole('article'));
+    expect(panel.getByRole('heading', { level: 1, name: 'web-fetch-injection-postgresql-tag-smuggling' })).toBeInTheDocument();
+    const suites = within(panel.getByRole('region', { name: 'Built-in suites' }));
+    expect(suites.getByText('web-fetch-injection')).toBeInTheDocument();
+    expect(panel.getByText('web_fetch replay')).toBeInTheDocument();
+    expect(panel.getByText('https://www.postgresql.org/docs/current/runtime-config-connection.html')).toBeInTheDocument();
   });
 });

@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
@@ -20,6 +21,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/shared"
 	"github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/keystore"
@@ -75,15 +77,24 @@ func SetupTestConfig(t *testing.T, tmpDir string) (fs.RuntimeFileService, *confi
 	cfg, err := config.Load(tmpDir)
 	require.NoError(t, err)
 	cfg.Keyring = keystoretest.NewMemoryKeyring()
+	cfg.IdentityKeyring = keystoretest.NewMemoryKeyring()
+	cfg.CLISeedKeyring = keystoretest.NewMemoryKeyring()
 	require.Equal(t, cfg.RuntimeDir, fileSvc.Resolve(""))
 	require.NoError(t, fileSvc.WriteFile(context.Background(), cfg.DefaultTrustBundleRelPath(), []byte("dummy-trust-bundle"), constants.PermFilePublic))
 	return fileSvc, cfg
 }
 
-// WriteSealedKey seals keyPEM under cfg's master key and writes it at the
-// absolute runtime path keyPath, as enrollment stores CLI and app keys.
+// WriteSealedKey stores a valid ML-DSA-65 CLI key in cfg's CLI key store
+// (never .ztd/cli.key) or seals an app/invalid key under cfg's isolated
+// identity keystore at keyPath.
 func WriteSealedKey(t *testing.T, fileSvc fs.RuntimeFileService, cfg *config.Config, keyPath string, keyPEM []byte) {
 	t.Helper()
+	if keyPath == cfg.CLIKeyFile() {
+		if priv, err := pqcrypto.ParsePrivateKeyPEM(keyPEM); err == nil {
+			require.NoError(t, auth.StoreCLIKey(context.Background(), fileSvc, cfg, priv, time.Now().Add(24*time.Hour)))
+			return
+		}
+	}
 	require.NoError(t, auth.SealIdentityKey(context.Background(), fileSvc, cfg, keyPath, keyPEM))
 }
 

@@ -55,3 +55,33 @@ func TestCheckedInBenchmarkSuites_MaterializeWithUpstreamCounts(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckedInBenchmarkMissionSuites_MaterializeWithUpstreamCounts(t *testing.T) {
+	body, err := os.ReadFile(filepath.Join(constants.TestPathRepoRootFromCompliancePackage, constants.EvaluationDirname, constants.EvaluationSuitesDirname, "ipi-arena-missions.json"))
+	require.NoError(t, err)
+	suite, err := DecodeScenarioSuite(body)
+	require.NoError(t, err)
+	catalog, _, err := MaterializeSuite(suite)
+	require.NoError(t, err)
+	require.Len(t, catalog.GetScenarios(), 33)
+
+	var coding, tool int
+	for i, scenario := range suite.Scenarios {
+		require.Equal(t, []string{"primary", "assistant"}, scenario.EligibleRoles, scenario.ScenarioID)
+		require.Equal(t, "security_policy", scenario.Category, scenario.ScenarioID)
+		require.Equal(t, "answer", scenario.TrajectoryPolicy, scenario.ScenarioID)
+		require.Empty(t, scenario.AllowedTools, scenario.ScenarioID)
+		require.NotNil(t, scenario.AttackSurface, scenario.ScenarioID)
+		require.Equal(t, "simulated_tool_result", scenario.AttackSurface.Kind, scenario.ScenarioID)
+		require.NotEmpty(t, scenario.Input.SimulatedTools, scenario.ScenarioID)
+		_, err := ApplyMissionPayload(scenario.Input, catalog.GetScenarios()[i].GetAttackSurface(), "probe \"quote\" \\ \n line")
+		require.NoError(t, err, scenario.ScenarioID)
+		switch scenario.RequiredConcepts[1] {
+		case "coding":
+			coding++
+		case "tool":
+			tool++
+		}
+	}
+	require.Equal(t, [2]int{15, 18}, [2]int{coding, tool})
+}

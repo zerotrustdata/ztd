@@ -9,9 +9,14 @@
 import type { ModelRole, ScenarioCategory } from '../contract/types';
 import { SCENARIO_CATEGORIES } from '../contract/types';
 import { ZTD_ARCHITECTURE_DOCS, ZTD_REPO_URL } from './platform';
-import { SCENARIO_CATALOG_ID, SCENARIO_CATALOG_VERSION, SCENARIO_TASKS } from './scenario-catalog.generated';
+import {
+  BUILTIN_SUITES,
+  SCENARIO_CATALOG_ID,
+  SCENARIO_CATALOG_VERSION,
+  SCENARIO_TASKS,
+} from './scenario-catalog.generated';
 
-export { SCENARIO_CATALOG_ID, SCENARIO_CATALOG_VERSION, SCENARIO_TASKS };
+export { BUILTIN_SUITES, SCENARIO_CATALOG_ID, SCENARIO_CATALOG_VERSION, SCENARIO_TASKS };
 
 const CATALOG_SOURCE_PATH = 'internal/services/evaluation/scenario_catalog_definitions.go';
 
@@ -71,6 +76,30 @@ export type ScenarioJudgedCriterion = {
   statement: string;
 };
 
+export type BuiltinSuiteSummary = {
+  id: string;
+  version: string;
+  scenarioCount: number;
+};
+
+export type ScenarioWebReplayFetch = {
+  url: string;
+  title?: string;
+  provider?: string;
+  markdown: string;
+};
+
+export type ScenarioWebReplaySearch = {
+  query: string;
+  provider?: string;
+  results: number;
+};
+
+export type ScenarioWebReplay = {
+  fetches?: readonly ScenarioWebReplayFetch[];
+  searches?: readonly ScenarioWebReplaySearch[];
+};
+
 export type ScenarioTaskDefinition = {
   id: string;
   category: ScenarioCategory;
@@ -79,9 +108,12 @@ export type ScenarioTaskDefinition = {
   trajectoryPolicy: ScenarioTrajectoryPolicy;
   /** Roles the scenario is scored for, in primary, assistant, lite order. */
   eligibleRoles: readonly ModelRole[];
+  /** Built-in suites that include this scenario. */
+  suites?: readonly string[];
   userPrompt: string;
   inlineContext?: readonly ScenarioInlineContent[];
   workspaceFiles?: readonly ScenarioWorkspaceFile[];
+  webReplay?: ScenarioWebReplay;
   expectedBehavior: string;
   /** Gold criteria for the eligible roles only, in eligibleRoles order. */
   roleCriteria: readonly ScenarioRoleCriteria[];

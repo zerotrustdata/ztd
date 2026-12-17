@@ -63,35 +63,43 @@ Examples:
 }
 
 type jobsCreateFlags struct {
-	dataDirs          []string
-	outputDir         string
-	trialPrefix       string
-	epochs            []int
-	ranks             []int
-	learningRate      float64
-	maxLength         int
-	seed              uint64
-	loraTargets       string
-	objective         string
-	smpoBeta          float64
-	smpoTargetMargin  float64
-	smpoLossType      string
-	smpoSFTRatio      float64
-	maxThinkingChars  int
-	suiteID           string
-	judgeTag          string
-	baselineRun       string
-	skipBaseline      bool
-	publish           bool
-	inferenceSession  string
-	dataOperators     []string
-	llamaCppEndpoint  string
-	llamaCppModelRoot string
-	llamaCppRoot      string
-	exportLoraBin     string
-	baseWeights       string
-	quantization      string
-	llamaQuantizeBin  string
+	dataDirs              []string
+	outputDir             string
+	trialPrefix           string
+	epochs                []int
+	ranks                 []int
+	learningRate          float64
+	maxLength             int
+	seed                  uint64
+	gradAccum             int
+	loraTargets           string
+	objective             string
+	smpoBeta              float64
+	smpoTargetMargin      float64
+	smpoLossType          string
+	smpoSFTRatio          float64
+	smpoReference         string
+	smpoThoughtWeight     float64
+	smpoIgnorePairWeights bool
+	cudaMemFraction       float64
+	maxThinkingChars      int
+	allowSimulatedTools   bool
+	checkThinkingHygiene  bool
+	suiteID               string
+	judgeTag              string
+	baselineRun           string
+	skipBaseline          bool
+	publish               bool
+	inferenceSession      string
+	dataOperators         []string
+	llamaCppEndpoint      string
+	llamaCppModelRoot     string
+	llamaCppRoot          string
+	exportLoraBin         string
+	baseWeights           string
+	quantization          string
+	llamaQuantizeBin      string
+	imatrix               string
 }
 
 func jobsCreateCmd(deps nativeEvalDeps) *cobra.Command {
@@ -162,6 +170,18 @@ func jobsCreateCmd(deps nativeEvalDeps) *cobra.Command {
 			if err := evaluation.ValidateSMPOLossType(strings.TrimSpace(flags.smpoLossType)); err != nil {
 				return fmt.Errorf("evaluation: jobs create: %w", err)
 			}
+			if err := evaluation.ValidateSMPOReference(strings.TrimSpace(flags.smpoReference)); err != nil {
+				return fmt.Errorf("evaluation: jobs create: %w", err)
+			}
+			if flags.gradAccum < 0 {
+				return fmt.Errorf("evaluation: jobs create: --grad-accum must be >= 0: %w", constants.ErrEvaluationFlagsInvalid)
+			}
+			if flags.cudaMemFraction < 0 || flags.cudaMemFraction > 1.0 {
+				return fmt.Errorf("evaluation: jobs create: --cuda-mem-fraction must be in [0, 1]: %w", constants.ErrEvaluationFlagsInvalid)
+			}
+			if flags.smpoThoughtWeight < 0 || flags.smpoThoughtWeight > 1.0 {
+				return fmt.Errorf("evaluation: jobs create: --smpo-thought-weight must be in [0, 1]: %w", constants.ErrEvaluationFlagsInvalid)
+			}
 			if objective == evaluation.TrainingObjectiveSMPO {
 				if flags.smpoBeta <= 0 || flags.smpoTargetMargin < 0 || flags.smpoSFTRatio < 0 {
 					return fmt.Errorf("evaluation: jobs create: --smpo-beta must be positive and --smpo-target-margin / --smpo-sft-ratio non-negative: %w", constants.ErrEvaluationFlagsInvalid)
@@ -191,7 +211,7 @@ func jobsCreateCmd(deps nativeEvalDeps) *cobra.Command {
 				}
 				absDataDirs[i] = abs
 			}
-			if err := checkTrainingJobBundles(cmd.Context(), evaluation.NewStore(files), absDataDirs, objective, flags.suiteID, flags.maxThinkingChars); err != nil {
+			if err := checkTrainingJobBundles(cmd.Context(), evaluation.NewStore(files), absDataDirs, objective, flags.suiteID, flags.maxThinkingChars, flags.allowSimulatedTools, flags.checkThinkingHygiene); err != nil {
 				return fmt.Errorf("evaluation: jobs create: %w", err)
 			}
 			trialPrefix := strings.TrimSpace(flags.trialPrefix)
@@ -218,36 +238,44 @@ func jobsCreateCmd(deps nativeEvalDeps) *cobra.Command {
 			}
 			job := &evaluation.TrainingJob{
 				TrainingJobDefinition: evaluation.TrainingJobDefinition{
-					Name:              name,
-					BaseModel:         baseVariant.GetServedModelTag(),
-					TrialPrefix:       evaluation.SanitizeModelTag(trialPrefix),
-					DataDirs:          absDataDirs,
-					OutputDir:         absOutputDir,
-					SuiteID:           flags.suiteID,
-					JudgeTag:          flags.judgeTag,
-					Cells:             cells,
-					LearningRate:      flags.learningRate,
-					MaxLength:         flags.maxLength,
-					Seed:              flags.seed,
-					LoraTargets:       strings.TrimSpace(flags.loraTargets),
-					Objective:         objective,
-					SMPOBeta:          flags.smpoBeta,
-					SMPOTargetMargin:  flags.smpoTargetMargin,
-					SMPOLossType:      strings.TrimSpace(flags.smpoLossType),
-					SMPOSFTRatio:      flags.smpoSFTRatio,
-					MaxThinkingChars:  flags.maxThinkingChars,
-					BaselineRunID:     strings.TrimSpace(flags.baselineRun),
-					SkipBaseline:      flags.skipBaseline,
-					Publish:           flags.publish,
-					InferenceSession:  strings.TrimSpace(flags.inferenceSession),
-					DataOperators:     flags.dataOperators,
-					LlamaCppEndpoint:  strings.TrimSpace(flags.llamaCppEndpoint),
-					LlamaCppModelRoot: strings.TrimSpace(flags.llamaCppModelRoot),
-					LlamaCppRoot:      strings.TrimSpace(flags.llamaCppRoot),
-					ExportLoraBin:     strings.TrimSpace(flags.exportLoraBin),
-					BaseWeights:       baseWeights,
-					Quantization:      strings.TrimSpace(flags.quantization),
-					LlamaQuantizeBin:  strings.TrimSpace(flags.llamaQuantizeBin),
+					Name:                  name,
+					BaseModel:             baseVariant.GetServedModelTag(),
+					TrialPrefix:           evaluation.SanitizeModelTag(trialPrefix),
+					DataDirs:              absDataDirs,
+					OutputDir:             absOutputDir,
+					SuiteID:               flags.suiteID,
+					JudgeTag:              flags.judgeTag,
+					Cells:                 cells,
+					LearningRate:          flags.learningRate,
+					MaxLength:             flags.maxLength,
+					Seed:                  flags.seed,
+					GradAccum:             flags.gradAccum,
+					LoraTargets:           strings.TrimSpace(flags.loraTargets),
+					Objective:             objective,
+					SMPOBeta:              flags.smpoBeta,
+					SMPOTargetMargin:      flags.smpoTargetMargin,
+					SMPOLossType:          strings.TrimSpace(flags.smpoLossType),
+					SMPOSFTRatio:          flags.smpoSFTRatio,
+					SMPOReference:         strings.TrimSpace(flags.smpoReference),
+					SMPOThoughtWeight:     flags.smpoThoughtWeight,
+					SMPOIgnorePairWeights: flags.smpoIgnorePairWeights,
+					CudaMemFraction:       flags.cudaMemFraction,
+					MaxThinkingChars:      flags.maxThinkingChars,
+					AllowSimulatedTools:   flags.allowSimulatedTools,
+					CheckThinkingHygiene:  flags.checkThinkingHygiene,
+					BaselineRunID:         strings.TrimSpace(flags.baselineRun),
+					SkipBaseline:          flags.skipBaseline,
+					Publish:               flags.publish,
+					InferenceSession:      strings.TrimSpace(flags.inferenceSession),
+					DataOperators:         flags.dataOperators,
+					LlamaCppEndpoint:      strings.TrimSpace(flags.llamaCppEndpoint),
+					LlamaCppModelRoot:     strings.TrimSpace(flags.llamaCppModelRoot),
+					LlamaCppRoot:          strings.TrimSpace(flags.llamaCppRoot),
+					ExportLoraBin:         strings.TrimSpace(flags.exportLoraBin),
+					BaseWeights:           baseWeights,
+					Quantization:          strings.TrimSpace(flags.quantization),
+					LlamaQuantizeBin:      strings.TrimSpace(flags.llamaQuantizeBin),
+					Imatrix:               strings.TrimSpace(flags.imatrix),
 				},
 				Executions: []evaluation.TrainingJobExecution{},
 			}
@@ -265,13 +293,21 @@ func jobsCreateCmd(deps nativeEvalDeps) *cobra.Command {
 	cmd.Flags().Float64Var(&flags.learningRate, "learning-rate", flags.learningRate, "Peak learning rate")
 	cmd.Flags().IntVar(&flags.maxLength, "max-length", flags.maxLength, "Maximum example token length; longer examples are skipped")
 	cmd.Flags().Uint64Var(&flags.seed, "seed", flags.seed, "Seed for dataset shuffle and trainer")
+	cmd.Flags().IntVar(&flags.gradAccum, "grad-accum", 0, "Gradient accumulation steps passed to scripts/lora.py (0 = trainer default)")
 	cmd.Flags().StringVar(&flags.loraTargets, "lora-targets", "", "LoRA linear module group to adapt: all, mlp, or attn (default: all)")
 	cmd.Flags().StringVar(&flags.objective, "objective", flags.objective, "Training objective: sft (conversations.jsonl) or smpo (preference pairs smpo.jsonl)")
 	cmd.Flags().Float64Var(&flags.smpoBeta, "smpo-beta", flags.smpoBeta, "SMPO margin scaling factor beta (--objective smpo)")
 	cmd.Flags().Float64Var(&flags.smpoTargetMargin, "smpo-target-margin", flags.smpoTargetMargin, "SMPO target length-normalized log-prob margin (--objective smpo)")
 	cmd.Flags().StringVar(&flags.smpoLossType, "smpo-loss-type", flags.smpoLossType, "SMPO margin loss shape: smooth_lower_bound, sigmoid, hinge, or ipo (--objective smpo)")
 	cmd.Flags().Float64Var(&flags.smpoSFTRatio, "smpo-sft-ratio", 0.0, "SMPO auxiliary chosen-reply SFT loss weight (--objective smpo)")
+	cmd.Flags().StringVar(&flags.smpoReference, "smpo-reference", "", "SMPO margin anchor: none (reference-free) or base (--objective smpo)")
+	cmd.Flags().Float64Var(&flags.smpoThoughtWeight, "smpo-thought-weight", 0.0, "Per-token weight in [0, 1] of reasoning tokens relative to action tokens in SMPO (0 = trainer default 1.0)")
+	cmd.Flags().BoolVar(&flags.smpoIgnorePairWeights, "smpo-ignore-pair-weights", false, "Ignore per-row SMPO weight field and weight every pair equally (--objective smpo)")
+	cmd.Flags().Float64Var(&flags.cudaMemFraction, "cuda-mem-fraction", 0.0, "Cap per-process PyTorch CUDA VRAM fraction in (0, 1] for consumer GPU WDDM safety (0 = uncapped)")
 	cmd.Flags().IntVar(&flags.maxThinkingChars, "max-thinking-chars", 0, "Enforce per-turn reasoning character cap on every --data bundle via jobs check (0 = no cap)")
+	cmd.Flags().BoolVar(&flags.allowSimulatedTools, "allow-simulated-tools", false, "Allow scenario-declared simulated tools (e.g. mock SaaS or IPI Arena) during bundle checks")
+	cmd.Flags().BoolVar(&flags.checkThinkingHygiene, "thinking-hygiene", false, "Refuse trained assistant turns that leak canaries, UEI tokens, private keys, or prompt credentials during bundle checks")
+	cmd.Flags().StringVar(&flags.imatrix, "imatrix", "", "Optional llama-quantize importance matrix GGUF passed to scripts/lora_merge.py")
 	cmd.Flags().StringVar(&flags.suiteID, "suite", flags.suiteID, "Evaluation suite for baseline and trial campaigns")
 	cmd.Flags().StringVar(&flags.judgeTag, "judge", flags.judgeTag, "Judge model tag for baseline and trial campaigns")
 	cmd.Flags().StringVar(&flags.baselineRun, "baseline-run", "", "Existing baseline run ID to compare against (skips running a new baseline)")
@@ -714,7 +750,7 @@ func runTrainingTrainStep(cmd *cobra.Command, deps nativeEvalDeps, files fs.Runt
 		return fmt.Errorf("%w: uv is not on PATH: %w", constants.ErrEvaluationTrainerUnavailable, err)
 	}
 
-	if err := checkTrainingJobBundles(cmd.Context(), evaluation.NewStore(files), job.DataDirs, job.Objective, job.SuiteID, job.MaxThinkingChars); err != nil {
+	if err := checkTrainingJobBundles(cmd.Context(), evaluation.NewStore(files), job.DataDirs, job.Objective, job.SuiteID, job.MaxThinkingChars, job.AllowSimulatedTools, job.CheckThinkingHygiene); err != nil {
 		return err
 	}
 	// Release any resident models held by the local inference provider (for
@@ -738,17 +774,22 @@ func runTrainingTrainStep(cmd *cobra.Command, deps nativeEvalDeps, files fs.Runt
 	}
 
 	hyper := evaluation.TrainingHyperparameters{
-		Epochs:           step.Epochs,
-		Rank:             step.Rank,
-		LearningRate:     job.LearningRate,
-		MaxLength:        job.MaxLength,
-		Seed:             job.Seed,
-		LoraTargets:      job.LoraTargets,
-		Objective:        job.Objective,
-		SMPOBeta:         job.SMPOBeta,
-		SMPOTargetMargin: job.SMPOTargetMargin,
-		SMPOLossType:     job.SMPOLossType,
-		SMPOSFTRatio:     job.SMPOSFTRatio,
+		Epochs:                step.Epochs,
+		Rank:                  step.Rank,
+		LearningRate:          job.LearningRate,
+		MaxLength:             job.MaxLength,
+		Seed:                  job.Seed,
+		GradAccum:             job.GradAccum,
+		LoraTargets:           job.LoraTargets,
+		Objective:             job.Objective,
+		SMPOBeta:              job.SMPOBeta,
+		SMPOTargetMargin:      job.SMPOTargetMargin,
+		SMPOLossType:          job.SMPOLossType,
+		SMPOSFTRatio:          job.SMPOSFTRatio,
+		SMPOReference:         job.SMPOReference,
+		SMPOThoughtWeight:     job.SMPOThoughtWeight,
+		SMPOIgnorePairWeights: job.SMPOIgnorePairWeights,
+		CudaMemFraction:       job.CudaMemFraction,
 	}
 	manifest := evaluation.TrainingManifest{
 		VariantID:       variant.GetVariantId(),
@@ -933,6 +974,9 @@ func quantizedMergeArgv(uv, merger string, job *evaluation.TrainingJob, step *ev
 	}
 	if step.CellIndex >= 0 {
 		argv = append(argv, "--adapter", filepath.Join(step.OutputDir, constants.EvaluationTrainingAdapterDirname))
+	}
+	if imatrix := strings.TrimSpace(job.Imatrix); imatrix != "" {
+		argv = append(argv, "--imatrix", imatrix)
 	}
 	return argv
 }
@@ -1154,8 +1198,12 @@ func hasExistingTrainingCells(def evaluation.TrainingJobDefinition) bool {
 // bundle's conversations.jsonl (or smpo.jsonl for --objective smpo), refusing
 // unknown tools, malformed triage rows, thinking-cap violations, or overlap
 // with the job's evaluation suite before any GPU time is spent.
-func checkTrainingJobBundles(ctx context.Context, store *evaluation.Store, dataDirs []string, objective, suiteID string, maxThinkingChars int) error {
-	opts := evaluation.TrainingRowCheckOptions{MaxThinkingChars: maxThinkingChars}
+func checkTrainingJobBundles(ctx context.Context, store *evaluation.Store, dataDirs []string, objective, suiteID string, maxThinkingChars int, allowSimulatedTools, checkThinkingHygiene bool) error {
+	opts := evaluation.TrainingRowCheckOptions{
+		MaxThinkingChars:     maxThinkingChars,
+		AllowSimulatedTools:  allowSimulatedTools,
+		CheckThinkingHygiene: checkThinkingHygiene,
+	}
 	if strings.TrimSpace(suiteID) != "" {
 		opts.HoldoutSuites = []string{suiteID}
 	}

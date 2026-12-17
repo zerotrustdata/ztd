@@ -34,6 +34,11 @@ const USAGE_COMMANDS = [
   'ztd eval models train <model> --data ./data/pass --output-dir ./lora/<model>',
 ].join('\n');
 
+function datasetInquiryHref(bundle: DatasetBundle): string {
+  const subject = `Dataset inquiry: ${bundle.title}`;
+  return `mailto:${PLATFORM_CONTACT_EMAIL}?subject=${encodeURIComponent(subject)}`;
+}
+
 function DatasetOffer({ bundle }: { bundle: DatasetBundle }) {
   const { corpus } = bundle;
   return (
@@ -91,14 +96,10 @@ function DatasetOffer({ bundle }: { bundle: DatasetBundle }) {
       </dl>
       <div className="datasets-buy">
         <span className="datasets-price">{bundle.priceDisplay}</span>
-        {bundle.checkout ? (
-          <a className="datasets-cta-primary" href={bundle.checkout.url}>
-            Buy on Stripe
-          </a>
-        ) : (
-          <span className="datasets-unavailable">Not on sale yet</span>
-        )}
-        <span className="datasets-buy-note">One-time purchase · key and instant download after checkout</span>
+        <span className="datasets-buy-note">
+          Interested in this dataset? Send an email to{' '}
+          <a href={datasetInquiryHref(bundle)}>{PLATFORM_CONTACT_EMAIL}</a>.
+        </span>
       </div>
     </PanelSection>
   );
@@ -114,7 +115,7 @@ export function DatasetsView({ bundles = DATASET_BUNDLES }: { bundles?: readonly
           <>
             <span>34,239 sealed traces · 123 models</span>
             <span>Encrypted with ztd eval export</span>
-            <span>Delivered right after checkout</span>
+            <span>Available by direct request</span>
           </>
         }
       >
@@ -186,9 +187,8 @@ export function DatasetsView({ bundles = DATASET_BUNDLES }: { bundles?: readonly
           ))}
         </ol>
         <p className="sys-platform-lede">
-          The bundle is sealed with AES-256-GCM, and ztd eval import opens it only with its transfer key, which this
-          site releases only to a paid checkout. Anyone who holds both the bundle and its key can read the evidence, so
-          keep the key apart from the file.
+          The bundle is sealed with AES-256-GCM, and ztd eval import opens it only with its transfer key. Anyone who
+          holds both the bundle and its key can read the evidence, so keep the key apart from the file.
         </p>
       </PanelSection>
 

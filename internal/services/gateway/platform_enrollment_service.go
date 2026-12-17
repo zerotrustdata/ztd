@@ -28,6 +28,7 @@ import (
 	govpkg "github.com/zerotrustdata/ztd/internal/governance"
 	"github.com/zerotrustdata/ztd/internal/marshaler"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
 	"github.com/zerotrustdata/ztd/internal/timesvc"
 	"github.com/zerotrustdata/ztd/internal/uuid"
@@ -208,6 +209,9 @@ func (s *PlatformEnrollmentService) CreateRequest(ctx context.Context, req model
 	if err != nil {
 		return nil, err
 	}
+	if err := s.rejectConflictingAppSigningKey(ctx, req, componentName); err != nil {
+		return nil, err
+	}
 
 	requestID, err := uuid.NewString()
 	if err != nil {
@@ -288,6 +292,39 @@ func (s *PlatformEnrollmentService) CreateRequest(ctx context.Context, req model
 	s.approvals.EnrollmentRequested(ctx, requestID, req.DeploymentID)
 
 	return createResponse(persistedReq, approvalURLBase), nil
+}
+
+// rejectConflictingAppSigningKey fails fast before creating a pending request
+// when an application already holds an active trusted signing key under a
+// different public key. persistAppSigningKey enforces the same invariant at
+// issuance time; rejecting here avoids issuing a dead certificate that cannot
+// finish PERSIST_POLICY.
+func (s *PlatformEnrollmentService) rejectConflictingAppSigningKey(ctx context.Context, req models.PlatformEnrollmentCreateRequest, componentName string) error {
+	if req.ComponentKind != models.PlatformComponentApplication || req.App == nil || strings.TrimSpace(req.App.SigningPublicKey) == "" {
+		return nil
+	}
+	key, err := req.App.SigningKey()
+	if err != nil {
+		return err
+	}
+	if key == nil {
+		return nil
+	}
+	existing, err := s.db.DocGet(ctx, marshaler.CollectionName(constants.CollectionTrustedSigners), componentName)
+	if err != nil {
+		return fmt.Errorf("platform enrollment: check existing signing key: %w", err)
+	}
+	if existing == nil {
+		return nil
+	}
+	var signer models.TrustedSigner
+	if err := existing.DecodeData(&signer); err != nil {
+		return fmt.Errorf("platform enrollment: decode existing signing key: %w", err)
+	}
+	if signer.PublicKey != pqcrypto.EncodePublicKeyHex(key) || !signer.Enabled {
+		return constants.ErrPlatformEnrollmentSigningKeyConflict
+	}
+	return nil
 }
 
 // HasResumableRequest reports whether req.TokenHash already owns an existing

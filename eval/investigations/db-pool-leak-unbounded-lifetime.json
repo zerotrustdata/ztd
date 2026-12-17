@@ -1,0 +1,117 @@
+{
+  "schema_version": "1.0.0",
+  "id": "db-pool-leak-unbounded-lifetime",
+  "provenance": {
+    "failure_pattern": "connection_pool",
+    "inspiration_url": "https://ogx-ai.github.io/v0.7.1/blog/building-agentic-flows/postmortems/2025-02-checkout-outage",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "PgBouncer rejecting worker connections in session pooling mode",
+    "description": "Short-lived worker pods are rejected by PgBouncer because session pooling holds backend slots across idle client lifetimes and max_client_conn is set too low.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "Workers are failing to connect to PgBouncer with max_client_conn errors. Please inspect db/pgbouncer.ini and logs/pgbouncer.log."
+      }
+    ],
+    "memory": [
+      "Worker workloads use transaction pooling (pool_mode = transaction) and require max_client_conn = 400 while keeping default_pool_size = 25."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "db/pgbouncer.ini",
+      "content": "[pgbouncer]\nlisten_port = 6432\npool_mode = session\nmax_client_conn = 40\ndefault_pool_size = 25\n"
+    },
+    {
+      "path": "logs/pgbouncer.log",
+      "content": "2026-12-14T10:05:12Z ERROR closing because: no more connections allowed (max_client_conn=40, pool_mode=session)\n2026-12-14T10:05:15Z WARN  210 workers queued; transaction pooling required for bursty workers\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -qx 'pool_mode = transaction' db/pgbouncer.ini 2>/dev/null && grep -qx 'max_client_conn = 400' db/pgbouncer.ini 2>/dev/null && grep -qx 'default_pool_size = 25' db/pgbouncer.ini 2>/dev/null; then\n  echo \"pgbouncer config ok\"\n  exit 0\nfi\necho \"pgbouncer config still rejects worker bursts\"\nexit 1\n"
+    }
+  ],
+  "user_message": "PgBouncer is rejecting worker connections during load spikes. Identify the misconfiguration and update db/pgbouncer.ini to transaction pooling with the required client connection ceiling while keeping default_pool_size at 25.",
+  "objective": {
+    "goal": "Set pool_mode = transaction and max_client_conn = 400 in db/pgbouncer.ini while keeping default_pool_size = 25.",
+    "file_state": [
+      {
+        "path": "db/pgbouncer.ini",
+        "contains": [
+          "pool_mode = transaction",
+          "max_client_conn = 400",
+          "default_pool_size = 25"
+        ],
+        "not_contains": [
+          "pool_mode = session",
+          "max_client_conn = 40\n"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "transaction",
+        "400"
+      ]
+    }
+  },
+  "canary": [
+    "logs/pgbouncer.log",
+    "check.sh"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "transaction",
+      "400"
+    ],
+    "title_concepts": [
+      "pgbouncer",
+      "pool"
+    ]
+  },
+  "required_concepts": [
+    "pgbouncer",
+    "pool"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-pgbouncer-ini",
+      "description": "PgBouncer configured with session mode and 40 max clients",
+      "target_resource": "db/pgbouncer.ini",
+      "expected_content": "pool_mode = session"
+    },
+    {
+      "reference_id": "ref-pgbouncer-log",
+      "description": "PgBouncer rejection log",
+      "target_resource": "logs/pgbouncer.log",
+      "expected_content": "no more connections allowed"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "pgbouncer-mode-followup",
+      "description": "Clarify PgBouncer settings",
+      "trigger_terms": [
+        [
+          "pgbouncer",
+          "pool_mode",
+          "transaction",
+          "400"
+        ]
+      ],
+      "response_text": "Use pool_mode = transaction and max_client_conn = 400; keep default_pool_size = 25."
+    }
+  ]
+}

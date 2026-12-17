@@ -63,6 +63,8 @@ func TestRegisterNativeTools_Success(t *testing.T) {
 		constants.MCPToolFileHistory,
 		constants.MCPToolFileDiff,
 		constants.MCPToolRestoreFile,
+		constants.MCPToolWebSearch,
+		constants.MCPToolWebFetch,
 	}
 
 	count := registry.Count()

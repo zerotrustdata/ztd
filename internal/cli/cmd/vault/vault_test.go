@@ -60,7 +60,7 @@ func TestVaultCmd(t *testing.T) {
 
 	t.Run("subcommands registration", func(t *testing.T) {
 		cmd := Cmd()
-		expected := []string{"init", "unlock", "rekey", "status", "reset"}
+		expected := []string{"init", "unlock", "rekey", "status", "reset", "set-secret"}
 		subcommands := cmd.Commands()
 		assert.Len(t, subcommands, len(expected))
 		names := make(map[string]bool, len(subcommands))

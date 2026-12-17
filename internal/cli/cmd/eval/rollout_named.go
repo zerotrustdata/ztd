@@ -49,9 +49,11 @@ func rolloutDefineCmd(deps nativeEvalDeps, update bool) *cobra.Command {
 The first argument is the rollout name. Every following argument is an existing
 campaign ID, in the order it should run. Find IDs with: ztd eval campaigns list
 
-Alternatively, pass a model selector (--all, --family, --max-params, or positional
-models) with --suite and --judge to automatically generate and freeze campaigns
-for each model in parameter-count order.
+Alternatively, pass a model selector (--all, --provider, --family, --max-params,
+or positional models) with --suite and --judge to automatically generate and
+freeze campaigns for each model in parameter-count order. --provider does not
+choose the judge: for a local provider, --judge must name a model on the same
+local provider or a hosted one.
 
 Create requires a new name. Update replaces the saved list and keeps execution
 history. Repeating a campaign ID runs that campaign again at that position.
@@ -60,6 +62,7 @@ Examples (campaign-1 and campaign-2 are placeholders for your campaign IDs):
   ztd eval rollout ` + verb + ` my-rollout campaign-1 campaign-2
   ztd eval rollout ` + verb + ` my-rollout --all --suite default-suite --judge gemma4:e4b
   ztd eval rollout ` + verb + ` my-rollout --family granite --suite smoke-suite
+  ztd eval rollout ` + verb + ` my-rollout --provider llamacpp --suite default-suite --judge gemma4-e4b
   ztd eval rollout ` + verb + ` my-rollout --max-params 4b`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -91,7 +94,7 @@ Examples (campaign-1 and campaign-2 are placeholders for your campaign IDs):
 				rollout = &evaluation.NamedRollout{RolloutDefinition: evaluation.RolloutDefinition{Name: name}, Executions: []evaluation.RolloutExecution{}}
 			}
 
-			hasFilter := selector.All || len(selector.Family) > 0 || selector.MaxParams != ""
+			hasFilter := selector.IsSet()
 			hasSuiteOrJudge := cmd.Flags().Changed("suite") || cmd.Flags().Changed("judge")
 
 			var campaignIDs []string
@@ -100,7 +103,7 @@ Examples (campaign-1 and campaign-2 are placeholders for your campaign IDs):
 					selector = *selector.withArgs(args[1:])
 				}
 				if !selector.IsSet() {
-					return fmt.Errorf("evaluation: rollout %s: name campaign IDs or pass a model selector (--all, --family, --max-params): %w", verb, constants.ErrEvaluationSelectionEmpty)
+					return fmt.Errorf("evaluation: rollout %s: name campaign IDs or pass a model selector (--all, --provider, --family, --max-params): %w", verb, constants.ErrEvaluationSelectionEmpty)
 				}
 				registry, err := newModelInventories(files, cfg.ProjectRoot).variants(cmd.Context(), modelScopeRegistry)
 				if err != nil {

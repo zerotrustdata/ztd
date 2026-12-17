@@ -9,14 +9,19 @@ package provider_observer
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	iofs "io/fs"
 	"path/filepath"
+	"strings"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
+	"github.com/zerotrustdata/ztd/internal/services/sqliteutil"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
@@ -61,6 +66,10 @@ func (s *fileWindowStore) Save(ctx context.Context, window *evalv1.ProviderBound
 	if err != nil {
 		return fmt.Errorf("provider observer window store: marshal: %w", err)
 	}
+	encoded, err := sqliteutil.CompressFramed(body)
+	if err != nil {
+		return fmt.Errorf("provider observer window store: compress: %w", err)
+	}
 	path, err := s.windowPath(window.GetProviderAttemptId())
 	if err != nil {
 		return err
@@ -68,7 +77,7 @@ func (s *fileWindowStore) Save(ctx context.Context, window *evalv1.ProviderBound
 	if err := s.fileSvc.MkdirAll(ctx, s.windowsDir(), constants.PermDirPrivate); err != nil {
 		return fmt.Errorf("provider observer window store: mkdir: %w", err)
 	}
-	return s.fileSvc.WriteFile(ctx, path, body, constants.PermFilePrivate)
+	return s.fileSvc.WriteFile(ctx, path, encoded, constants.PermFilePrivate)
 }
 
 func (s *fileWindowStore) Load(ctx context.Context, providerAttemptID string) (*evalv1.ProviderBoundaryObservationWindow, error) {
@@ -79,9 +88,13 @@ func (s *fileWindowStore) Load(ctx context.Context, providerAttemptID string) (*
 	if err != nil {
 		return nil, err
 	}
-	body, err := s.fileSvc.ReadFile(ctx, path)
+	raw, err := s.fileSvc.ReadFile(ctx, path)
 	if err != nil {
 		return nil, err
+	}
+	body, err := sqliteutil.DecompressFramed(raw)
+	if err != nil {
+		return nil, fmt.Errorf("provider observer window store: decompress: %w", err)
 	}
 	window := &evalv1.ProviderBoundaryObservationWindow{}
 	if err := evalv1.UnmarshalCanonical(body, window); err != nil {
@@ -91,6 +104,43 @@ func (s *fileWindowStore) Load(ctx context.Context, providerAttemptID string) (*
 		return nil, err
 	}
 	return window, nil
+}
+
+// PruneWindowsOlderThan removes persisted provider-boundary observation window
+// files whose modification time precedes cutoff.
+func PruneWindowsOlderThan(ctx context.Context, fileSvc fs.RuntimeFileService, cutoff time.Time) (int, error) {
+	if fileSvc == nil {
+		return 0, fmt.Errorf("provider observer window store: prune: %w", constants.ErrMissingRequiredField)
+	}
+	dir := filepath.Join(constants.DataDirname, constants.InferenceDirname, constants.InferenceProviderObserverDirname, constants.InferenceProviderObserverWindowsDirname)
+	entries, err := fileSvc.ReadDir(ctx, dir)
+	if errors.Is(err, constants.ErrNotFound) || errors.Is(err, iofs.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("provider observer window store: prune list: %w", err)
+	}
+	removed := 0
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return removed, err
+		}
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), constants.FileExtJSON) || strings.HasPrefix(entry.Name(), constants.AtomicWriteTempPrefix) {
+			continue
+		}
+		relPath := filepath.Join(dir, entry.Name())
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		if info.ModTime().Before(cutoff) {
+			if err := fileSvc.Remove(ctx, relPath); err != nil {
+				return removed, fmt.Errorf("provider observer window store: prune remove %s: %w", entry.Name(), err)
+			}
+			removed++
+		}
+	}
+	return removed, nil
 }
 
 // ComputeObservationDigest returns the immutable digest for one observation

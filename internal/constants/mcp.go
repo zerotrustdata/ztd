@@ -135,4 +135,16 @@ const (
 	MCPToolProcSignalSafe     = "proc_signal_safe"
 	MCPToolOperatorDeploy     = "operator_deploy"
 	MCPToolNetHTTPProbe       = "net_http_probe"
+	MCPToolWebSearch          = "web_search"
+	MCPToolWebFetch           = "web_fetch"
+
+	// DefaultWebEgressBudget is the default per-run call cap for governed
+	// web_search and web_fetch operations on a web-capable outbound Operator.
+	DefaultWebEgressBudget = 20
+
+	// Vault keystore names for governed web egress provider API keys.
+	// Keys are stored via SecretManager.StoreAPIKey("tavily"|"firecrawl", ...)
+	// and never read from environment variables or .env files at runtime.
+	WebCredentialTavily    = "api_key_tavily"
+	WebCredentialFirecrawl = "api_key_firecrawl"
 )

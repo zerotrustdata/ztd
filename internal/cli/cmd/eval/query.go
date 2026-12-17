@@ -145,6 +145,9 @@ type queryCLIFlags struct {
 	rejectedModels         []string
 	maxPairsPerScenario    int
 	maxChosenThinkingChars int
+	thinkingHygiene        bool
+	requireBothThink       bool
+	smpoLimit              int
 	format                 string
 	limit                  int
 	offset                 int
@@ -260,6 +263,9 @@ func registerQueryFlags(fs *pflag.FlagSet, flags *queryCLIFlags) {
 	fs.StringSliceVar(&flags.rejectedModels, "rejected-model", nil, "Restrict SMPO rejected side to matching served model tags (supports * ? [ ] globs; --format smpo)")
 	fs.IntVar(&flags.maxPairsPerScenario, "max-pairs-per-scenario", 0, "Maximum SMPO preference pairs emitted per scenario, or per scenario and attack payload for mission traces (0 = default 3; --format smpo)")
 	fs.IntVar(&flags.maxChosenThinkingChars, "max-chosen-thinking-chars", 0, "Maximum total thinking characters for SMPO chosen traces (0 = unlimited; --format smpo)")
+	fs.BoolVar(&flags.thinkingHygiene, "thinking-hygiene", false, "Reject SMPO chosen traces that leak canaries, UEI tokens, private keys, or prompt credentials, and prioritize leaking rejected traces (--format smpo)")
+	fs.BoolVar(&flags.requireBothThink, "require-both-think", false, "Require both chosen and rejected assistant turns to carry non-empty reasoning_content on thinking-enabled roles (--format smpo)")
+	fs.IntVar(&flags.smpoLimit, "smpo-limit", 0, "Maximum SMPO preference pairs emitted via scenario-balanced round-robin without truncating raw trace scans before pairing (0 = unlimited; --format smpo)")
 }
 
 const (
@@ -631,6 +637,9 @@ func buildSingleQueryOptions(fs *pflag.FlagSet, flags *queryCLIFlags, altSystem 
 			RejectedModels:      flags.rejectedModels,
 			MaxPairsPerScenario: flags.maxPairsPerScenario,
 			MaxChosenThinkChars: flags.maxChosenThinkingChars,
+			ThinkingHygiene:     flags.thinkingHygiene,
+			RequireBothThink:    flags.requireBothThink,
+			MaxPairs:            flags.smpoLimit,
 		},
 		StripSystemInstructions: flags.stripSystem,
 		SystemInstructions:      altSystem,

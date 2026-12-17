@@ -8,7 +8,9 @@
 package eval
 
 import (
+	"bytes"
 	"context"
+	"crypto/tls"
 	"fmt"
 	"io"
 	"log/slog"
@@ -46,6 +48,7 @@ type nativeEvalDeps struct {
 	bindClientFactory          func(*config.Config) evalBindClient
 	campaignPublicationFactory campaignVerificationPublicationFactory
 	agentExecutorFactory       campaignAgentExecutorFactory
+	appCertLoader              evalAppCertLoader
 	appEnroller                evalAppEnroller
 	modelMaintenance           func(*cobra.Command, nativeEvalDeps) (governedModelMaintenanceEnv, error)
 	runControl                 runControlDeps
@@ -53,6 +56,9 @@ type nativeEvalDeps struct {
 	now                        func() time.Time
 	newID                      func() (string, error)
 }
+
+// evalAppCertLoader loads and verifies the managed ztd-eval TLS certificate.
+type evalAppCertLoader func(fs.RuntimeFileService, *config.Config) (*tls.Certificate, error)
 
 // evalAppEnroller enrolls the ztd-eval application identity, writing progress
 // to out.
@@ -99,6 +105,7 @@ func Cmd() *cobra.Command {
 			return NewCampaignPublicationCoordinator(cmd, fileSvc, cfg)
 		},
 		agentExecutorFactory: newProductionCampaignAgentExecutor,
+		appCertLoader:        heldEvalAppIdentity(resolveInferenceProbeAppCredentials),
 		appEnroller:          enrollEvalAppIdentity,
 		runControl:           defaultRunControlDeps(),
 		conformance:          defaultConformanceDeps(),
@@ -136,6 +143,68 @@ func heldRuntimeFiles(factory func(string, *slog.Logger) (fs.RuntimeFileService,
 	}
 }
 
+type heldAppCertificate struct {
+	certPEM        []byte
+	trustBundlePEM []byte
+	cert           *tls.Certificate
+}
+
+// heldEvalAppIdentity caches the unlocked ztd-eval application certificate in
+// process memory per certificate path, mirroring heldRuntimeFiles and
+// auth.NewCLICertificateSource. A long-running eval process (such as a rollout
+// that starts runs over many hours) unseals apps/ztd-eval.key once from the
+// isolated client-identity keystore and keeps using it even if an ssh-agent key
+// expires mid-rollout. Changing the certificate or trust bundle on disk, or
+// reaching certificate expiry, drops the cached entry and loads again. A failed
+// load is never held.
+func heldEvalAppIdentity(loader evalAppCertLoader) evalAppCertLoader {
+	var mu sync.Mutex
+	held := make(map[string]heldAppCertificate)
+	return func(fileSvc fs.RuntimeFileService, cfg *config.Config) (*tls.Certificate, error) {
+		if fileSvc == nil || cfg == nil {
+			return loader(fileSvc, cfg)
+		}
+		certPath := cfg.AppCertFile(constants.EvaluationAppName)
+		certRel, err := fileSvc.RelFromAbs(certPath)
+		if err != nil {
+			certRel = certPath
+		}
+		certPEM, certErr := fileSvc.ReadFile(context.Background(), certRel)
+		trustBundlePEM, _ := auth.ReadTrustBundle(fileSvc, cfg)
+
+		if certErr == nil {
+			mu.Lock()
+			entry, ok := held[certPath]
+			if ok &&
+				entry.cert != nil &&
+				entry.cert.Leaf != nil &&
+				time.Now().Before(entry.cert.Leaf.NotAfter) &&
+				bytes.Equal(entry.certPEM, certPEM) &&
+				bytes.Equal(entry.trustBundlePEM, trustBundlePEM) {
+				mu.Unlock()
+				return entry.cert, nil
+			}
+			delete(held, certPath)
+			mu.Unlock()
+		}
+
+		cert, err := loader(fileSvc, cfg)
+		if err != nil {
+			return nil, err
+		}
+		if certErr == nil && cert != nil && cert.Leaf != nil {
+			mu.Lock()
+			held[certPath] = heldAppCertificate{
+				certPEM:        bytes.Clone(certPEM),
+				trustBundlePEM: bytes.Clone(trustBundlePEM),
+				cert:           cert,
+			}
+			mu.Unlock()
+		}
+		return cert, nil
+	}
+}
+
 func evalCmdWithConfig(deps nativeEvalDeps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "eval",
@@ -155,10 +224,12 @@ func evalCmdWithConfig(deps nativeEvalDeps) *cobra.Command {
 		shared.DeclareNoCLIRenewal(formationsEvalCmd(deps)),
 		gatesEvalCmd(deps),
 		conformanceEvalCmd(deps),
+		paretoEvalCmd(deps),
 		jsonLeaf(backupEvalCmd(deps)),
 		jsonLeaf(restoreEvalCmd(deps)),
 		jsonLeaf(exportEvalCmd(deps)),
 		jsonLeaf(importEvalCmd(deps)),
+		jsonLeaf(shared.DeclareNoCLIRenewal(compactEvalCmd(deps))),
 		jsonLeaf(shared.DeclareNoCLIRenewal(queryEvalCmd(deps))),
 	)
 	return cmd

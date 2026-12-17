@@ -237,6 +237,7 @@ const EventPlatformEnrollmentIssueRequested EventType = "ztd.v1.platform.enrollm
 const EventPlatformEnrollmentPersistPolicyRequested EventType = "ztd.v1.platform.enrollment.persist_policy.requested"
 const EventPlatformEnrollmentRevokeRequested EventType = "ztd.v1.platform.enrollment.revoke.requested"
 const EventPlatformEnrollmentUnbindConsensusRequested EventType = "ztd.v1.platform.enrollment.unbind_consensus.requested"
+const EventPlatformEvaluationsChanged EventType = "ztd.v1.platform.evaluations.changed"
 const EventPlatformExternalServiceConfigured EventType = "ztd.v1.platform.external.service.configured"
 const EventPlatformNotification EventType = "ztd.v1.platform.notification.sent"
 const EventPlatformSseConnectionClosed EventType = "ztd.v1.platform.sse.connection.closed"
@@ -2087,6 +2088,13 @@ var Registry = EventRegistry{byType: map[EventType]EventRegistryEntry{
 		GovernanceAction:  ActionTypePlatformEnrollmentUnbindConsensus,
 		GovernancePayload: "ztd.common.v1.PlatformEnrollmentGovernancePayload",
 	},
+	EventPlatformEvaluationsChanged: {
+		Key:         "PlatformEvaluationsChanged",
+		Kind:        EventKindFact,
+		Transport:   []string{"sse"},
+		Producers:   []string{"gateway"},
+		Persistence: "ephemeral",
+	},
 	EventPlatformExternalServiceConfigured: {
 		Key:         "PlatformExternalServiceConfigured",
 		Kind:        EventKindOutcome,
@@ -2450,6 +2458,7 @@ var EventTransportRegistry = map[EventType][]string{
 	EventPlatformEnrollmentPersistPolicyRequested:        []string{"governed"},
 	EventPlatformEnrollmentRevokeRequested:               []string{"governed"},
 	EventPlatformEnrollmentUnbindConsensusRequested:      []string{"governed"},
+	EventPlatformEvaluationsChanged:                      []string{"sse"},
 	EventPlatformExternalServiceConfigured:               []string{"sse"},
 	EventPlatformNotification:                            []string{"sse"},
 	EventPlatformSseConnectionClosed:                     []string{"sse"},

@@ -16,6 +16,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"net/http"
@@ -31,6 +32,8 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/marshaler"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/pkg/certutil"
+	"github.com/zerotrustdata/ztd/internal/pqcrypto"
 	"github.com/zerotrustdata/ztd/internal/services/gateway/embedded"
 )
 
@@ -976,6 +979,91 @@ func TestHandleRecoveryApproveCLI_FullLifecycle(t *testing.T) {
 
 	// 5. Status is now completed and the token is consumed.
 	assert.Equal(t, models.CLIRecoveryStateCompleted, recoveryStatus(t, h.cliRecoveryController, createResp.Token))
+}
+
+// TestHandleRecoveryApproveHost_RootCAProofApprovesAndRejectsForgery verifies
+// that POST /api/v1/auth/cli/recovery/approve-host accepts a valid ML-DSA-65
+// signature from the Gateway's own Root CA key and rejects forged or tampered
+// signatures with 401.
+func TestHandleRecoveryApproveHost_RootCAProofApprovesAndRejectsForgery(t *testing.T) {
+	h, _, infra := setupTestHTTPHandler(t)
+	owner, _, _ := seedCLIIdentityForRecoveryApprove(t, infra)
+
+	// Create a pending recovery request.
+	csrPEM, _, _ := generateTestCSR(t, "recovery-host-proof")
+	reqBody, err := json.Marshal(models.CLIRecoveryRequestRequest{
+		CLICSRPEM:         csrPEM,
+		SystemFingerprint: "host-proof-fp",
+		LocalOSUser:       &models.LocalOSUser{Username: "bob"},
+	})
+	require.NoError(t, err)
+	createReq := httptest.NewRequest(http.MethodPost, constants.APIPaths.AuthCLIRecoveryRequest, bytes.NewReader(reqBody))
+	createReq.Header.Set("Content-Type", "application/json")
+	createRR := httptest.NewRecorder()
+	h.ServeHTTP(createRR, createReq)
+	require.Equal(t, http.StatusCreated, createRR.Code)
+	var createResp models.CLIRecoveryRequestResponse
+	require.NoError(t, json.Unmarshal(createRR.Body.Bytes(), &createResp))
+
+	// 1. Forged signature from a different ML-DSA-65 key is rejected with 401.
+	rogueKey, err := pqcrypto.GenerateKey()
+	require.NoError(t, err)
+	rogueSig, err := pqcrypto.Sign(rogueKey, certutil.CLIHostRecoveryProofDigest(createResp.Token, true))
+	require.NoError(t, err)
+	rogueBody, err := json.Marshal(models.CLIRecoveryHostApproveRequest{
+		Token:     createResp.Token,
+		Approve:   true,
+		Signature: base64.StdEncoding.EncodeToString(rogueSig),
+	})
+	require.NoError(t, err)
+	rogueReq := httptest.NewRequest(http.MethodPost, constants.APIPaths.AuthCLIRecoveryApproveHost, bytes.NewReader(rogueBody))
+	rogueRR := httptest.NewRecorder()
+	h.ServeHTTP(rogueRR, rogueReq)
+	assert.Equal(t, http.StatusUnauthorized, rogueRR.Code)
+
+	// 2. Valid signature from the Gateway's Root CA key approves the recovery.
+	rootKeyHex, err := infra.SecretMgr.GetKeystore().DecryptSecret(constants.SecretsFileCARootKey)
+	require.NoError(t, err)
+	rootKeyDER, err := hex.DecodeString(rootKeyHex)
+	require.NoError(t, err)
+	rootKey, err := pqcrypto.ParsePrivateKeyPKCS8(rootKeyDER)
+	require.NoError(t, err)
+
+	// Tampered decision (signed deny, submitted approve) must fail with 401.
+	denySig, err := pqcrypto.Sign(rootKey, certutil.CLIHostRecoveryProofDigest(createResp.Token, false))
+	require.NoError(t, err)
+	tamperedBody, err := json.Marshal(models.CLIRecoveryHostApproveRequest{
+		Token:     createResp.Token,
+		Approve:   true,
+		Signature: base64.StdEncoding.EncodeToString(denySig),
+	})
+	require.NoError(t, err)
+	tamperedReq := httptest.NewRequest(http.MethodPost, constants.APIPaths.AuthCLIRecoveryApproveHost, bytes.NewReader(tamperedBody))
+	tamperedRR := httptest.NewRecorder()
+	h.ServeHTTP(tamperedRR, tamperedReq)
+	assert.Equal(t, http.StatusUnauthorized, tamperedRR.Code)
+
+	// Valid approve signature succeeds and binds to the Gateway owner user.
+	validSig, err := pqcrypto.Sign(rootKey, certutil.CLIHostRecoveryProofDigest(createResp.Token, true))
+	require.NoError(t, err)
+	validBody, err := json.Marshal(models.CLIRecoveryHostApproveRequest{
+		Token:     createResp.Token,
+		Approve:   true,
+		Signature: base64.StdEncoding.EncodeToString(validSig),
+	})
+	require.NoError(t, err)
+	validReq := httptest.NewRequest(http.MethodPost, constants.APIPaths.AuthCLIRecoveryApproveHost, bytes.NewReader(validBody))
+	validRR := httptest.NewRecorder()
+	h.ServeHTTP(validRR, validReq)
+	require.Equalf(t, http.StatusOK, validRR.Code, "body: %s", validRR.Body.String())
+
+	var approveResp models.CLIRecoveryApproveResponse
+	require.NoError(t, json.Unmarshal(validRR.Body.Bytes(), &approveResp))
+	assert.Equal(t, models.CLIRecoveryStateApproved, approveResp.State)
+
+	storedReq, err := h.cliRecoveryController.recoverySvc.GetByToken(t.Context(), createResp.Token)
+	require.NoError(t, err)
+	assert.Equal(t, owner.ID, storedReq.ApprovingUserID)
 }
 
 // ---------------------------------------------------------------------------

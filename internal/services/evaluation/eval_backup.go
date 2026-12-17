@@ -348,7 +348,7 @@ func (b *EvalBackup) authenticateSealed(relPath string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	if _, err := v.DecryptWithAAD(data, aad); err != nil {
+	if _, err := unsealEvidencePayload(v, data, aad); err != nil {
 		return fmt.Errorf("%w: %s: %w", constants.ErrEvaluationEvidenceDecryptFailed, relPath, err)
 	}
 	return nil
@@ -504,6 +504,20 @@ func planEvalBackupPurge(backupDir string, relPaths []string) (*evalBackupPurge,
 				continue
 			}
 			entry.manifest.Files = append(entry.manifest.Files, file)
+		}
+		if len(entry.dropped) > 0 && !evalBackupHasCampaignFiles(entry.manifest.Files) {
+			kept := make([]EvalBackupFile, 0, len(entry.manifest.Files))
+			for _, file := range entry.manifest.Files {
+				if evalBackupPathUnder(file.Path, []string{constants.EvaluationScenarioArtifactsPath}) {
+					entry.dropped = append(entry.dropped, file)
+					candidates[file.SHA256] = struct{}{}
+					continue
+				}
+				kept = append(kept, file)
+			}
+			entry.manifest.Files = kept
+		}
+		for _, file := range entry.manifest.Files {
 			referenced[file.SHA256] = struct{}{}
 		}
 		// A snapshot left with no evidence is removed, and its key chain with it.
@@ -596,6 +610,16 @@ func writeEvalBackupManifestAtomic(snapshotDir string, manifest EvalBackupManife
 func evalBackupPathUnder(relPath string, roots []string) bool {
 	for _, root := range roots {
 		if relPath == root || strings.HasPrefix(relPath, root+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func evalBackupHasCampaignFiles(files []EvalBackupFile) bool {
+	campaignRoots := []string{constants.EvaluationCampaignsPath, constants.EvaluationArchiveCampaignsPath}
+	for _, file := range files {
+		if evalBackupPathUnder(file.Path, campaignRoots) {
 			return true
 		}
 	}
@@ -995,7 +1019,7 @@ func (b *EvalBackup) restoreContent(ctx context.Context, source evalBackupSource
 	if err != nil {
 		return evalRestoreContent{}, err
 	}
-	plaintext, err := v.DecryptWithAAD(data, aad)
+	plaintext, err := unsealEvidencePayload(v, data, aad)
 	if err != nil {
 		return evalRestoreContent{}, fmt.Errorf("%w: %s: %w", constants.ErrEvaluationBackupEvidenceUnopenable, source.file.Path, err)
 	}

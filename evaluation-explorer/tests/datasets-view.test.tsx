@@ -7,7 +7,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { App } from '../src/App';
 import { DatasetsView } from '../src/views/DatasetsView';
 import { DATASET_BUNDLES, DATASETS_HERO_TITLE, datasetForPaymentLink, type DatasetBundle } from '../src/content/datasets';
-import { PLATFORM_CONTACT_CALENDLY, ZTD_REPO_URL } from '../src/content/platform';
+import { PLATFORM_CONTACT_CALENDLY, PLATFORM_CONTACT_EMAIL, ZTD_REPO_URL } from '../src/content/platform';
 
 vi.mock('../src/state/startup', () => ({ startFeed: vi.fn(), stopFeed: vi.fn() }));
 
@@ -26,7 +26,7 @@ function renderView(bundles?: readonly DatasetBundle[]) {
 }
 
 describe('DatasetsView', () => {
-  it('lists the bundle with its price, verifiable facts, and a Stripe checkout link', () => {
+  it('lists the bundle with its price, verifiable facts, and email inquiry instructions', () => {
     const view = renderView([ON_SALE]);
     expect(view.getByRole('heading', { level: 1, name: DATASETS_HERO_TITLE })).toBeInTheDocument();
 
@@ -37,15 +37,23 @@ describe('DatasetsView', () => {
     expect(offer.getByText('553,245')).toBeInTheDocument();
     expect(offer.getByText(ON_SALE.sha256)).toBeInTheDocument();
     expect(offer.getByText(ON_SALE.keyFingerprint)).toBeInTheDocument();
-    const buy = offer.getByRole('link', { name: 'Buy on Stripe' });
-    expect(buy).toHaveAttribute('href', 'https://buy.stripe.com/test_dataset');
-    expect(buy).not.toHaveAttribute('target');
+    expect(offer.queryByRole('link', { name: 'Buy on Stripe' })).not.toBeInTheDocument();
+    expect(offer.getByText(/Interested in this dataset\? Send an email to/)).toBeInTheDocument();
+    const inquiry = offer.getByRole('link', { name: PLATFORM_CONTACT_EMAIL });
+    expect(inquiry).toHaveAttribute(
+      'href',
+      `mailto:${PLATFORM_CONTACT_EMAIL}?subject=${encodeURIComponent(`Dataset inquiry: ${ON_SALE.title}`)}`,
+    );
   });
 
-  it('lists a bundle without a Payment Link as not on sale', () => {
+  it('shows email inquiry instructions even when a bundle has no Payment Link', () => {
     const view = renderView([{ ...ON_SALE, checkout: null }]);
-    expect(view.queryByRole('link', { name: 'Buy on Stripe' })).not.toBeInTheDocument();
-    expect(view.getByText('Not on sale yet')).toBeInTheDocument();
+    const offer = within(view.getByRole('region', { name: ON_SALE.title }));
+    expect(offer.queryByRole('link', { name: 'Buy on Stripe' })).not.toBeInTheDocument();
+    expect(offer.getByRole('link', { name: PLATFORM_CONTACT_EMAIL })).toHaveAttribute(
+      'href',
+      `mailto:${PLATFORM_CONTACT_EMAIL}?subject=${encodeURIComponent(`Dataset inquiry: ${ON_SALE.title}`)}`,
+    );
   });
 
   it('explains contents, delivery, use with ztd, and how to ask questions', () => {
@@ -55,7 +63,8 @@ describe('DatasetsView', () => {
     expect(view.getByRole('table', { name: 'Dataset category coverage' })).toHaveTextContent('SECURITY_POLICY');
     expect(view.getByRole('heading', { name: 'What’s inside' })).toBeInTheDocument();
     expect(view.getByText(/Sealed agent traces/)).toBeInTheDocument();
-    expect(view.getByText(/Stripe returns you to a claim page here/)).toBeInTheDocument();
+    expect(view.getByText(/Send an email to danny@lateraluslabs\.com if you’re interested in a dataset bundle\./)).toBeInTheDocument();
+    expect(view.queryByText(/Stripe/)).not.toBeInTheDocument();
     expect(view.getByLabelText('ztd commands for a dataset bundle')).toHaveTextContent('ztd eval import <bundle>.zip --key-file <dataset>.key');
     expect(view.getByLabelText('ztd commands for a dataset bundle')).toHaveTextContent('--preset security-violations');
     expect(view.getByRole('link', { name: 'ztd binary' })).toHaveAttribute('href', ZTD_REPO_URL);

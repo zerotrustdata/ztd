@@ -251,9 +251,10 @@ func writeTraceComparison(out io.Writer, views []runTraceView) error {
 
 func runsTraceCmd(deps nativeEvalDeps) *cobra.Command {
 	var (
-		scenarioID  string
-		full        bool
-		summaryOnly bool
+		scenarioID     string
+		full           bool
+		summaryOnly    bool
+		transcriptOnly bool
 	)
 	cmd := &cobra.Command{
 		Use:   "trace <run> [assignment...]",
@@ -272,7 +273,10 @@ cell whose final output was byte-identical.
 
 Model-input messages and tool payloads are clipped unless --full; thinking,
 answers, and the final output always print in full. --summary prints only the
-comparison table. --json emits each decoded trace beside its assignment.`,
+comparison table. --json emits each decoded trace beside its assignment;
+--transcript keeps only its conversation (input, thinking, answers, tool calls
+and results), without the receipts, envelopes, and consensus records that make
+up most of a sealed trace.`,
 		Example: `  ztd eval runs trace <run-id> --scenario final-response-diagnosis
   ztd eval runs trace <run-id> --scenario final-response-diagnosis --summary
   ztd eval runs trace <run-id> <assignment-id> --full`,
@@ -298,6 +302,13 @@ comparison table. --json emits each decoded trace beside its assignment.`,
 			traces, err := loadRunTraces(cmd, store, runID, selected, len(args) == 1)
 			if err != nil {
 				return err
+			}
+			if output.JSONEnabled(cmd) && transcriptOnly {
+				payload := runTranscriptsJSON{RunID: runID, Transcripts: make([]runTranscriptJSON, 0, len(traces))}
+				for _, view := range traces {
+					payload.Transcripts = append(payload.Transcripts, view.transcript())
+				}
+				return output.WriteJSON(cmd.OutOrStdout(), payload)
 			}
 			if output.JSONEnabled(cmd) {
 				payload := runTracesJSON{RunID: runID, Traces: make([]runTraceJSON, 0, len(traces))}
@@ -327,5 +338,6 @@ comparison table. --json emits each decoded trace beside its assignment.`,
 	cmd.Flags().StringVar(&scenarioID, "scenario", "", "Every assignment of this scenario in the run")
 	cmd.Flags().BoolVar(&full, "full", false, "Print model-input messages and tool payloads unclipped")
 	cmd.Flags().BoolVar(&summaryOnly, "summary", false, "Print only the comparison table")
+	cmd.Flags().BoolVar(&transcriptOnly, "transcript", false, "With --json, emit only the conversation, not the whole sealed trace")
 	return cmd
 }

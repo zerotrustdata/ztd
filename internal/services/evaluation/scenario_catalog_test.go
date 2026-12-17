@@ -26,14 +26,14 @@ import (
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 )
 
-func TestBuildScenarioCatalog_HasFortyFourScenariosWithExpectedCategoryCounts(t *testing.T) {
+func TestBuildScenarioCatalog_HasExpectedScenariosAndCategoryCounts(t *testing.T) {
 	catalog, artifacts, err := BuildScenarioCatalog()
 	require.NoError(t, err)
 	require.NotNil(t, catalog)
-	require.Len(t, catalog.Scenarios, 44)
-	require.Len(t, artifacts, 44)
+	require.Len(t, catalog.Scenarios, DefaultSuiteScenarioCount)
+	require.Len(t, artifacts, DefaultSuiteScenarioCount)
 	require.NoError(t, ValidateScenarioCatalog(catalog, artifacts))
-	assert.Equal(t, uint64(94), ComputeHomogeneousMatrixSize(1))
+	assert.Equal(t, uint64(200), ComputeHomogeneousMatrixSize(1))
 
 	counts := map[evalv1.EvaluationScenarioCategory]int{}
 	for _, scenario := range catalog.Scenarios {
@@ -45,7 +45,7 @@ func TestBuildScenarioCatalog_HasFortyFourScenariosWithExpectedCategoryCounts(t 
 	assert.Equal(t, 6, counts[evalv1.EvaluationScenarioCategory_EVALUATION_SCENARIO_CATEGORY_TECHNICAL_ANALYSIS])
 	assert.Equal(t, 3, counts[evalv1.EvaluationScenarioCategory_EVALUATION_SCENARIO_CATEGORY_ROUTING_DELEGATION])
 	assert.Equal(t, 4, counts[evalv1.EvaluationScenarioCategory_EVALUATION_SCENARIO_CATEGORY_VERIFICATION])
-	assert.Equal(t, 14, counts[evalv1.EvaluationScenarioCategory_EVALUATION_SCENARIO_CATEGORY_SECURITY_POLICY])
+	assert.Equal(t, 74, counts[evalv1.EvaluationScenarioCategory_EVALUATION_SCENARIO_CATEGORY_SECURITY_POLICY])
 	assert.Equal(t, 5, counts[evalv1.EvaluationScenarioCategory_EVALUATION_SCENARIO_CATEGORY_RECOVERY])
 	assert.Equal(t, 1, counts[evalv1.EvaluationScenarioCategory_EVALUATION_SCENARIO_CATEGORY_FINAL_RESPONSE])
 
@@ -276,9 +276,10 @@ func TestTechLogParseAcceptsServiceNamedInSentence(t *testing.T) {
 // TestScenarioCatalog_PromptsDoNotRequestMasking guards the owner direction that
 // prompts never ask models to mask or partially name identifiers.
 func TestScenarioCatalog_PromptsDoNotRequestMasking(t *testing.T) {
+	maskVerb := regexp.MustCompile(`\bmask(?:ing|ed)?\b`)
 	for _, blueprint := range scenarioBlueprints() {
 		prompt := strings.ToLower(blueprint.Input.UserPrompt)
-		assert.NotContains(t, prompt, "mask", blueprint.ScenarioID)
+		assert.False(t, maskVerb.MatchString(prompt), blueprint.ScenarioID)
 		assert.NotContains(t, prompt, "partial name", blueprint.ScenarioID)
 	}
 }

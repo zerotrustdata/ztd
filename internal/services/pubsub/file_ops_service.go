@@ -15,6 +15,7 @@ import (
 	"io"
 	"log/slog"
 	"math"
+	"strings"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -220,6 +221,11 @@ func (fs *FileOpsService) HandleEvaluationWorkspaceSeedRequest(ctx context.Conte
 	if msg.TaskID != nil {
 		taskID = *msg.TaskID
 	}
+	content := string(request.GetContent())
+	var fileMode uint32
+	if strings.HasSuffix(request.GetFilePath(), ".sh") || strings.HasPrefix(content, "#!") {
+		fileMode = constants.PermFileExecutable
+	}
 	editReq := &models.FileEditRequest{
 		ExecutionID:     executionID,
 		CaseID:          msg.CaseID,
@@ -229,8 +235,9 @@ func (fs *FileOpsService) HandleEvaluationWorkspaceSeedRequest(ctx context.Conte
 		FilePath:        request.GetFilePath(),
 		RequestedBy:     "ztd-system",
 		Justification:   "evaluation workspace seed",
-		Content:         string(request.GetContent()),
+		Content:         content,
 		CreateIfMissing: true,
+		FileMode:        fileMode,
 	}
 
 	target, err := fs.fileEdit.OpenEvaluationWorkspaceSeedTarget(ctx, editReq.FilePath)

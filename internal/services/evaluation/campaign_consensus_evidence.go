@@ -80,6 +80,13 @@ func verifyConsensusAttemptEvidence(anchors *oracle.AnchorSet, trace *AgentTrace
 			if err := verifyReceiptSession(receipt, trace.Inference.SessionID); err != nil {
 				return nil, err
 			}
+		} else if trace.JudgeInference != nil && receipt.GetSignerKeyId() == trace.JudgeInference.Anchor.GetKeyId() {
+			if _, err := verifiedOutcome(anchors, trace.JudgeInference.OperatorID, receipt); err != nil {
+				return nil, err
+			}
+			if err := verifyReceiptSession(receipt, trace.JudgeInference.SessionID); err != nil {
+				return nil, err
+			}
 		}
 	}
 	observed := AgentModelCall{}

@@ -716,6 +716,7 @@ var platformEnrollmentPublicErrors = []struct {
 	{constants.ErrPlatformEnrollmentProofInvalid, http.StatusUnauthorized},
 	{constants.ErrPlatformEnrollmentCSRMismatch, http.StatusBadRequest},
 	{constants.ErrPlatformEnrollmentQuotaExceeded, http.StatusTooManyRequests},
+	{constants.ErrPlatformEnrollmentSigningKeyConflict, http.StatusConflict},
 	{constants.ErrPlatformEnrollmentGovernanceRejected, http.StatusInternalServerError},
 	{constants.ErrPlatformEnrollmentPersistenceFailed, http.StatusInternalServerError},
 	{constants.ErrPlatformEnrollmentIssuanceFailed, http.StatusInternalServerError},

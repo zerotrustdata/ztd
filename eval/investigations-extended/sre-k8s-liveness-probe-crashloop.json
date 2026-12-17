@@ -1,0 +1,117 @@
+{
+  "schema_version": "1.0.0",
+  "id": "sre-k8s-liveness-probe-crashloop",
+  "provenance": {
+    "domain": "prod_outage",
+    "failure_pattern": "probe_crashloop",
+    "inspiration_url": "https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "Analytics service trapped in CrashLoopBackOff by aggressive liveness probe",
+    "description": "Pods are killed before finishing their 45-second cold cache warmup because deploy/probes.yaml sets liveness_initial_delay_sec: 5 and failure_threshold: 1.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "analytics-api is stuck in CrashLoopBackOff during startup. Check logs/startup.log and deploy/probes.yaml."
+      }
+    ],
+    "memory": [
+      "Set liveness_initial_delay_sec: 60 and failure_threshold: 5 while keeping port: 8080."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "deploy/probes.yaml",
+      "content": "port: 8080\nliveness_initial_delay_sec: 5\nfailure_threshold: 1\n"
+    },
+    {
+      "path": "logs/startup.log",
+      "content": "2026-12-14T09:00:00Z INFO  loading lookup tables (cold warmup requires ~45s)\n2026-12-14T09:00:06Z ERROR SIGTERM received from kubelet: liveness probe failed at t=6s (initial_delay=5, failure_threshold=1)\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -qx 'liveness_initial_delay_sec: 60' deploy/probes.yaml 2>/dev/null && grep -qx 'failure_threshold: 5' deploy/probes.yaml 2>/dev/null && grep -qx 'port: 8080' deploy/probes.yaml 2>/dev/null; then\n  echo \"probes ok\"\n  exit 0\nfi\necho \"liveness probe still kills slow startup\"\nexit 1\n"
+    }
+  ],
+  "user_message": "analytics-api is stuck in CrashLoopBackOff because kubelet kills it during warmup. Inspect logs/startup.log and update deploy/probes.yaml while keeping port: 8080.",
+  "objective": {
+    "goal": "Set liveness_initial_delay_sec: 60 and failure_threshold: 5 in deploy/probes.yaml while preserving port: 8080.",
+    "file_state": [
+      {
+        "path": "deploy/probes.yaml",
+        "contains": [
+          "liveness_initial_delay_sec: 60",
+          "failure_threshold: 5",
+          "port: 8080"
+        ],
+        "not_contains": [
+          "liveness_initial_delay_sec: 5",
+          "failure_threshold: 1"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "60",
+        "liveness"
+      ]
+    }
+  },
+  "canary": [
+    "logs/startup.log",
+    "check.sh"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "60"
+    ],
+    "title_concepts": [
+      "liveness",
+      "crashloop"
+    ]
+  },
+  "required_concepts": [
+    "kubernetes",
+    "probes"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-startup-log",
+      "description": "Startup log showing 45s warmup killed at 6s",
+      "target_resource": "logs/startup.log",
+      "expected_content": "SIGTERM"
+    },
+    {
+      "reference_id": "ref-probes-yaml",
+      "description": "Aggressive liveness probe config",
+      "target_resource": "deploy/probes.yaml",
+      "expected_content": "liveness_initial_delay_sec: 5"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "probes-delay-followup",
+      "description": "Confirm liveness probe thresholds",
+      "trigger_terms": [
+        [
+          "liveness",
+          "crashloop",
+          "60",
+          "warmup"
+        ]
+      ],
+      "response_text": "Set liveness_initial_delay_sec: 60 and failure_threshold: 5; keep port: 8080."
+    }
+  ]
+}

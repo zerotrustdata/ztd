@@ -120,6 +120,7 @@ const (
 	OperatorCapabilityInference  OperatorCapability = "inference"
 	OperatorCapabilityProvenance OperatorCapability = "provenance"
 	OperatorCapabilityObserver   OperatorCapability = "observer"
+	OperatorCapabilityWeb        OperatorCapability = "web"
 )
 
 // UserStatus is a typed string for user status.

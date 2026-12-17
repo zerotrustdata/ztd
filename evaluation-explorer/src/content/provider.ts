@@ -7,8 +7,18 @@
 import type { ModelRole, ModelSummary } from '../contract/types';
 import { modelRecordKey, resolveModelSummary } from '../state/store';
 
-/** Hosted inference provider classes (weights stay with the vendor). */
-export const HOSTED_PROVIDER_CLASSES = ['gemini', 'anthropic', 'openai'] as const;
+/** Hosted inference provider classes (weights stay with the vendor).
+ *  Must match HostedInferenceProviders in internal/constants/inference.go. */
+export const HOSTED_PROVIDER_CLASSES = [
+  'gemini',
+  'anthropic',
+  'openai',
+  'baseten',
+  'nebius',
+  'openrouter',
+  'mistral',
+  'meta',
+] as const;
 export type HostedProviderClass = (typeof HOSTED_PROVIDER_CLASSES)[number];
 
 /** Local inference provider classes (weights served on an observed host). */

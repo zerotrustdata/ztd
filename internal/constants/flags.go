@@ -19,6 +19,8 @@ var Flag = struct {
 	Check               string
 	AcceptUnrecoverable string
 	LinkKey             string
+	PersistCLIKey       string
+	GatewayHost         string
 }{
 	ClientCert:          "client-cert",
 	ClientKey:           "client-key",
@@ -28,4 +30,6 @@ var Flag = struct {
 	Check:               "check",
 	AcceptUnrecoverable: "accept-unrecoverable",
 	LinkKey:             "link-key",
+	PersistCLIKey:       "persist-cli-key",
+	GatewayHost:         "gateway-host",
 }

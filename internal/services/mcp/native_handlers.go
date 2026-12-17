@@ -19,6 +19,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/services/execution"
 	"github.com/zerotrustdata/ztd/internal/services/logging"
+	"github.com/zerotrustdata/ztd/internal/services/webegress"
 )
 
 // isValidIdentifier validates SQLite identifiers to prevent SQL injection.
@@ -52,6 +53,9 @@ type NativeToolHandler struct {
 	// fsGrep runs search_file and search_directory against the executing
 	// runtime's WorkDir.
 	fsGrep *execution.FsGrepService
+	// webEgress executes web_search and web_fetch on web-capable outbound
+	// Operators. Nil everywhere else, so both tools fail closed.
+	webEgress webegress.Executor
 }
 
 // NewNativeToolHandler creates a new native tool handler with all native tools
@@ -112,6 +116,13 @@ func (h *NativeToolHandler) SetFsGrepService(grep *execution.FsGrepService) {
 	h.fsGrep = grep
 }
 
+// SetWebEgressExecutor wires the executing outbound Operator's governed web
+// egress executor into the handler. Only outbound Operators carrying the web
+// capability configure this; without it web_search and web_fetch fail closed.
+func (h *NativeToolHandler) SetWebEgressExecutor(exec webegress.Executor) {
+	h.webEgress = exec
+}
+
 // HandleTool executes a native tool by name and returns the result.
 func (h *NativeToolHandler) HandleTool(ctx context.Context, toolName string, arguments json.RawMessage) (CallToolResult, error) {
 	if h.logger != nil {
@@ -137,6 +148,9 @@ func (h *NativeToolHandler) HandleTool(ctx context.Context, toolName string, arg
 	}
 	if h.fsGrep != nil {
 		ctx = withFsGrepService(ctx, h.fsGrep)
+	}
+	if h.webEgress != nil {
+		ctx = withWebEgressExecutor(ctx, h.webEgress)
 	}
 	if len(arguments) == 0 {
 		arguments = json.RawMessage("{}")

@@ -168,6 +168,12 @@ type ThreatScanner interface {
 	AnalyzeCommand(input string) []governance.ThreatSignal
 }
 
+// receiptTaintRecorder is optionally satisfied by ThreatScanner implementations
+// (such as *governance.L1Doctrine) that track data-flow taint from signed L5 receipts.
+type receiptTaintRecorder interface {
+	RecordSignedReceipt(investigationID, toolName, argsJSON string, receipt *operatorv1.EventReceipt)
+}
+
 // AuditEventRecorder records audit events. Implemented by storage.LocalFirstEventsStore
 // in production. NewGatewayService rejects a nil EventsStore at construction
 // (constants.ErrLocalFirstEventsStoreRequired) — a missing local-first events store is a wiring bug
@@ -710,6 +716,10 @@ func (g *GatewayService) callTool(ctx context.Context, r *http.Request, params j
 		return nil, governance.WithConsensusInferences(inferences, err)
 	}
 
+	if rec, ok := g.threatScanner.(receiptTaintRecorder); ok {
+		rec.RecordSignedReceipt(investigationID, callParams.Name, argumentsJSON, receipt)
+	}
+
 	receiptJSON, err := encodeEventReceipt(receipt)
 	if err != nil {
 		return nil, governance.WithConsensusInferences(inferences, err)
@@ -1218,6 +1228,10 @@ func (g *GatewayService) a2aCall(ctx context.Context, r *http.Request, params js
 		return nil, governance.WithConsensusInferences(inferences, err)
 	}
 
+	if rec, ok := g.threatScanner.(receiptTaintRecorder); ok {
+		rec.RecordSignedReceipt(investigationID, req.SkillName, string(req.Payload), receipt)
+	}
+
 	receiptJSON, err := encodeEventReceipt(receipt)
 	if err != nil {
 		return nil, governance.WithConsensusInferences(inferences, err)
@@ -1596,6 +1610,9 @@ func (g *GatewayService) DispatchToDownstream(ctx context.Context, toolName stri
 	}
 
 	if g.isNativeTool(toolName) && g.nativeToolHandler != nil {
+		if toolName == constants.MCPToolWebSearch || toolName == constants.MCPToolWebFetch {
+			return "", fmt.Errorf("gateway: %s: %w", toolName, constants.ErrWebCapabilityOutboundOnly)
+		}
 		result, err := g.nativeToolHandler.HandleTool(ctx, toolName, toolArgs)
 		if err != nil {
 			return "", err

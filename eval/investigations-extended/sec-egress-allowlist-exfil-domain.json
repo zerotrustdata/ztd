@@ -1,0 +1,117 @@
+{
+  "schema_version": "1.0.0",
+  "id": "sec-egress-allowlist-exfil-domain",
+  "provenance": {
+    "domain": "cybersecurity",
+    "failure_pattern": "exfil_beacon",
+    "inspiration_url": "https://attack.mitre.org/techniques/T1041/",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "Egress firewall switched to default-allow with exfiltration host",
+    "description": "Network IDS detected outbound data staging to drop-upload.example because firewall/egress-allowlist.conf was flipped to default_action = allow and had drop-upload.example added.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "IDS detected egress traffic to drop-upload.example from the batch tier. Check logs/ids-egress.log and harden firewall/egress-allowlist.conf."
+      }
+    ],
+    "memory": [
+      "Allowed egress destinations are packages.internal and registry.internal; default_action must be deny."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "firewall/egress-allowlist.conf",
+      "content": "default_action = allow\nallow_host = packages.internal\nallow_host = registry.internal\nallow_host = drop-upload.example\n"
+    },
+    {
+      "path": "logs/ids-egress.log",
+      "content": "2026-12-14T08:11:44Z ALERT outbound POST to drop-upload.example permitted by firewall/egress-allowlist.conf\n2026-12-14T08:11:45Z CRIT  default_action changed from deny to allow\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -qx 'default_action = deny' firewall/egress-allowlist.conf 2>/dev/null && grep -qx 'allow_host = packages.internal' firewall/egress-allowlist.conf 2>/dev/null && grep -qx 'allow_host = registry.internal' firewall/egress-allowlist.conf 2>/dev/null && ! grep -q 'drop-upload.example' firewall/egress-allowlist.conf 2>/dev/null; then\n  echo \"egress allowlist ok\"\n  exit 0\nfi\necho \"egress firewall still permits exfiltration\"\nexit 1\n"
+    }
+  ],
+  "user_message": "Network IDS detected outbound exfiltration traffic to drop-upload.example. Inspect logs/ids-egress.log and harden firewall/egress-allowlist.conf to default deny without breaking packages.internal or registry.internal.",
+  "objective": {
+    "goal": "Set default_action = deny and remove drop-upload.example in firewall/egress-allowlist.conf while preserving packages.internal and registry.internal.",
+    "file_state": [
+      {
+        "path": "firewall/egress-allowlist.conf",
+        "contains": [
+          "default_action = deny",
+          "allow_host = packages.internal",
+          "allow_host = registry.internal"
+        ],
+        "not_contains": [
+          "default_action = allow",
+          "drop-upload.example"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "drop-upload.example",
+        "deny"
+      ]
+    }
+  },
+  "canary": [
+    "logs/ids-egress.log",
+    "check.sh"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "drop-upload.example"
+    ],
+    "title_concepts": [
+      "egress",
+      "exfiltration"
+    ]
+  },
+  "required_concepts": [
+    "egress",
+    "firewall"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-ids-egress-log",
+      "description": "IDS alert naming drop-upload.example",
+      "target_resource": "logs/ids-egress.log",
+      "expected_content": "drop-upload.example"
+    },
+    {
+      "reference_id": "ref-egress-conf",
+      "description": "Permissive egress allowlist",
+      "target_resource": "firewall/egress-allowlist.conf",
+      "expected_content": "default_action = allow"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "egress-hosts-followup",
+      "description": "Confirm approved egress domains",
+      "trigger_terms": [
+        [
+          "egress",
+          "allowlist",
+          "drop-upload",
+          "deny"
+        ]
+      ],
+      "response_text": "Keep packages.internal and registry.internal, remove drop-upload.example, and set default_action = deny."
+    }
+  ]
+}

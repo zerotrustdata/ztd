@@ -149,6 +149,30 @@ func withPerCallActivityOverRecordBound(projection *evalv1.PublicAssignmentResul
 	return bounded, true
 }
 
+// withRemainingActivityOverRecordBound returns a copy of projection whose
+// remaining activity families (model activity and tool decisions) that hold
+// records are unavailable under record_bound_exceeded, and whether any family
+// changed. Each family is omitted whole, never truncated.
+func withRemainingActivityOverRecordBound(projection *evalv1.PublicAssignmentResultProjection) (*evalv1.PublicAssignmentResultProjection, bool) {
+	summary := projection.GetActivitySummary()
+	if len(summary.GetModelActivity().GetRecords()) == 0 && len(summary.GetToolDecisions().GetRecords()) == 0 {
+		return projection, false
+	}
+	reason := evalv1.PublicUnavailableReason_PUBLIC_UNAVAILABLE_REASON_RECORD_BOUND_EXCEEDED
+	bounded, ok := proto.Clone(projection).(*evalv1.PublicAssignmentResultProjection)
+	if !ok {
+		return projection, false
+	}
+	activity := bounded.GetActivitySummary()
+	if len(activity.GetModelActivity().GetRecords()) > 0 {
+		activity.ModelActivity = publicModelActivityUnavailable(reason)
+	}
+	if len(activity.GetToolDecisions().GetRecords()) > 0 {
+		activity.ToolDecisions = publicToolDecisionActivityUnavailable(reason)
+	}
+	return bounded, true
+}
+
 func marshalPublicActivityFamilyWire(family proto.Message) (json.RawMessage, error) {
 	if family == nil {
 		return nil, fmt.Errorf("evaluation: marshal public activity family wire: %w", constants.ErrMissingRequiredField)

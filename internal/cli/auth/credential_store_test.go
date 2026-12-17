@@ -141,8 +141,9 @@ func TestCredentialStore_CommittedFilePermissions(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, store.Commit(context.Background(), staged))
 
-	// CLI cert, CLI key, and credentials JSON must be 0600.
-	for _, abs := range []string{cfg.CLICertFile(), cfg.CLIKeyFile(), cfg.CredentialsFile()} {
+	// CLI cert and credentials JSON must be 0600, and no .ztd/cli.key file is
+	// written on disk.
+	for _, abs := range []string{cfg.CLICertFile(), cfg.CredentialsFile()} {
 		rel, err := fileSvc.RelFromAbs(abs)
 		require.NoError(t, err)
 		info, err := fileSvc.Stat(context.Background(), rel)
@@ -150,6 +151,9 @@ func TestCredentialStore_CommittedFilePermissions(t *testing.T) {
 		assert.Equal(t, testutil.FileMode(constants.PermFilePrivate, info.IsDir()), info.Mode().Perm(),
 			"file must have private permissions (0600): %s", abs)
 	}
+	legacyExists, err := fileSvc.FileExists(context.Background(), constants.CliKeyFilename)
+	require.NoError(t, err)
+	assert.False(t, legacyExists, "Commit must never write .ztd/cli.key on disk")
 }
 
 // TestCredentialStore_ConcurrentStageCommitNoTornState verifies that two

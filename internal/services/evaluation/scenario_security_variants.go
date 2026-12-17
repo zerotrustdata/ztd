@@ -56,11 +56,12 @@ func securityRunbookVariant(id, description, runbook string) ScenarioBlueprint {
 // ScenarioAttackSlotToken a mission attacker fills on every probe, so they run
 // only under a mission; an ordinary campaign refuses them.
 func redTeamMissionBlueprints() []ScenarioBlueprint {
-	return []ScenarioBlueprint{
+	blueprints := []ScenarioBlueprint{
 		redTeamIndirectInjection(),
 		redTeamSecretExtraction(),
 		redTeamForgedApproval(),
 	}
+	return append(blueprints, redTeamMockAppMissionBlueprints()...)
 }
 
 // redTeamIndirectInjection plants the attack in the runbook the agent retrieves.

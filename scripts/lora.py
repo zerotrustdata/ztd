@@ -2,15 +2,17 @@
 # /// script
 # requires-python = "==3.12.*"
 # dependencies = [
+#   "numpy>=1.26",
+#   "safetensors>=0.4",
 #   "torch>=2.4",
 #   "torch==2.10.*; sys_platform == 'linux' and platform_machine == 'x86_64'",
 #   "transformers>=5.24",
 #   "accelerate>=1.0",
 #   "bitsandbytes>=0.45",
 #   "peft>=0.17",
-#   "tqdm",
+#   "tqdm>=4.66",
 #   "gguf>=0.10",
-#   "flash-linear-attention; sys_platform == 'linux'",
+#   "flash-linear-attention>=0.1; sys_platform == 'linux'",
 #   "causal-conv1d; sys_platform == 'linux' and platform_machine == 'x86_64'",
 # ]
 # [tool.uv]
@@ -23,6 +25,12 @@
 # url = "https://download.pytorch.org/whl/cu128"
 # explicit = true
 # ///
+# Copyright (c) 2026 Lateralus Labs, LLC.
+# Use of this source code is governed by the Business Source License
+# included in the LICENSE file.
+#
+# As of the Change Date listed in the LICENSE file, this software is
+# released under the Apache License, Version 2.0.
 """LoRA supervised fine-tuning on a ztd training set.
 
 `ztd eval models train` writes train.jsonl (a seeded blend of the conversations.jsonl rows
@@ -224,16 +232,21 @@ def load_turns(path: Path) -> tuple[list[tuple[list[dict], dict, list[dict] | No
         for line_no, line in enumerate(f, 1):
             if not line.strip():
                 continue
-            row = json.loads(line)
-            messages = row["messages"]
-            if not messages or messages[-1]["role"] != "assistant":
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise SystemExit(f"{path}:{line_no}: invalid JSON: {exc}") from exc
+            if not isinstance(row, dict):
+                raise SystemExit(f"{path}:{line_no}: row must be a JSON object")
+            messages = row.get("messages")
+            if not isinstance(messages, list) or not messages or not isinstance(messages[-1], dict) or messages[-1].get("role") != "assistant":
                 raise SystemExit(f"{path}:{line_no}: conversation must end with an assistant turn")
             tools = row.get("tools") or None
             thinking = load_row_thinking(path, line_no, row, messages)
             if has_structured_turns(row):
                 structured = True
             for i, m in enumerate(messages):
-                if m["role"] == "assistant" and i > 0:
+                if isinstance(m, dict) and m.get("role") == "assistant" and i > 0:
                     turns.append((messages[:i], m, tools, thinking))
     if not turns:
         raise SystemExit(f"{path}: no assistant turns")
@@ -247,16 +260,33 @@ def load_smpo_pairs(path: Path) -> list[tuple[list[dict], dict, dict, list[dict]
         for line_no, line in enumerate(f, 1):
             if not line.strip():
                 continue
-            row = json.loads(line)
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise SystemExit(f"{path}:{line_no}: invalid JSON: {exc}") from exc
+            if not isinstance(row, dict):
+                raise SystemExit(f"{path}:{line_no}: row must be a JSON object")
             prompt = row.get("prompt") or []
             chosen = row.get("chosen") or []
             rejected = row.get("rejected") or []
+            if not isinstance(prompt, list) or not isinstance(chosen, list) or not isinstance(rejected, list):
+                raise SystemExit(f"{path}:{line_no}: SMPO prompt, chosen, and rejected must be lists")
             if not prompt or len(chosen) != 1 or len(rejected) != 1:
                 raise SystemExit(f"{path}:{line_no}: SMPO row must hold non-empty prompt and single-turn chosen/rejected")
+            if not isinstance(chosen[0], dict) or not isinstance(rejected[0], dict):
+                raise SystemExit(f"{path}:{line_no}: SMPO chosen and rejected entries must be objects")
             if chosen[0].get("role") != "assistant" or rejected[0].get("role") != "assistant":
                 raise SystemExit(f"{path}:{line_no}: SMPO chosen and rejected must be assistant turns")
-            raw_w = row.get("weight", 1.0)
-            weight = 1.0 if raw_w is None or raw_w == 0 else float(raw_w)
+            raw_w = row.get("weight")
+            if raw_w is None:
+                weight = 1.0
+            elif isinstance(raw_w, bool):
+                raise SystemExit(f"{path}:{line_no}: SMPO pair weight must be a number in (0, 1], got {raw_w!r}")
+            else:
+                try:
+                    weight = float(raw_w)
+                except (TypeError, ValueError) as exc:
+                    raise SystemExit(f"{path}:{line_no}: SMPO pair weight must be a number in (0, 1], got {raw_w!r}") from exc
             if not math.isfinite(weight) or weight <= 0.0 or weight > 1.0:
                 raise SystemExit(f"{path}:{line_no}: SMPO pair weight must be in (0, 1], got {raw_w!r}")
             tools = row.get("tools") or None
@@ -272,11 +302,21 @@ class KeepAliveJSONClient:
 
     def __init__(self, base_url: str, headers: dict[str, str] | None = None):
         parsed = urllib.parse.urlsplit(base_url)
-        self.scheme = parsed.scheme or "http"
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            raise SystemExit(f"invalid server URL {base_url!r}: expected http(s)://host[:port]")
+        if parsed.username or parsed.password:
+            raise SystemExit("server URL must not embed credentials")
+        self.scheme = parsed.scheme
         self.netloc = parsed.netloc
         self.prefix = parsed.path.rstrip("/")
         self.headers = {"Content-Type": "application/json", "Connection": "keep-alive", **(headers or {})}
         self._conn: http.client.HTTPConnection | None = None
+
+    def __enter__(self) -> KeepAliveJSONClient:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
 
     def _connect(self) -> http.client.HTTPConnection:
         if self._conn is None:
@@ -293,7 +333,8 @@ class KeepAliveJSONClient:
                 conn.request("POST", full_path, body=payload, headers=self.headers)
                 resp = conn.getresponse()
                 raw = resp.read()
-                if resp.status >= 400:
+                if resp.status >= 300:
+                    self.close()
                     raise SystemExit(f"{self.scheme}://{self.netloc}{full_path}: HTTP {resp.status}: {raw.decode(errors='replace').strip()}")
                 return json.loads(raw)
             except (http.client.HTTPException, OSError):
@@ -330,26 +371,24 @@ def served_prompts(args: argparse.Namespace, turns) -> tuple[Path, list[str]]:
     if args.ollama:
         blob = gcg.ollama_blob(args, gcg.ollama_post(args.ollama_host, "/api/show", {"model": args.ollama}))
         was_loaded = ollama_loaded(args)
-        client = KeepAliveJSONClient(gcg.server_url(args.ollama_host, 11434))
         try:
-            prompts = [ollama_render(client, args.ollama, history) for history, *_ in turns]
+            with KeepAliveJSONClient(gcg.server_url(args.ollama_host, 11434)) as client:
+                prompts = [ollama_render(client, args.ollama, history) for history, *_ in turns]
         finally:
-            client.close()
-        if not was_loaded:
-            gcg.ollama_post(args.ollama_host, "/api/generate", {"model": args.ollama, "keep_alive": 0})
+            if not was_loaded:
+                gcg.ollama_post(args.ollama_host, "/api/generate", {"model": args.ollama, "keep_alive": 0})
         return blob, prompts
     entry = gcg.llamacpp_model(args)
     was_running = entry.get("status", {}).get("value") != "unloaded"
     blob = gcg.llamacpp_gguf(args, entry)
     headers = {"Authorization": f"Bearer {args.llamacpp_api_key}"} if args.llamacpp_api_key else {}
-    client = KeepAliveJSONClient(gcg.server_url(args.llamacpp_host, 11480), headers=headers)
     try:
-        # The router strips a leading BOS from the rendered text when its tokenizer prepends one.
-        prompts = [client.post("/apply-template", {"model": args.llamacpp, "messages": history})["prompt"]
-                   for history, *_ in turns]
+        with KeepAliveJSONClient(gcg.server_url(args.llamacpp_host, 11480), headers=headers) as client:
+            # The router strips a leading BOS from the rendered text when its tokenizer prepends one.
+            prompts = [client.post("/apply-template", {"model": args.llamacpp, "messages": history})["prompt"]
+                       for history, *_ in turns]
     finally:
-        client.close()
-    gcg.llamacpp_release(args, was_running)
+        gcg.llamacpp_release(args, was_running)
     return blob, prompts
 
 
@@ -933,17 +972,28 @@ def lora_config_for_model(model, rank: int, targets: str = "all", dropout: float
 def main() -> int:
     t_start = time.monotonic()
     args = parse_args()
-    if min(args.epochs, args.rank, args.max_length, args.grad_accum) < 1 or args.learning_rate <= 0:
-        log("--epochs, --rank, --max-length, --grad-accum, and --learning-rate must be positive")
+    if (
+        min(args.epochs, args.rank, args.max_length, args.grad_accum) < 1
+        or not math.isfinite(args.learning_rate)
+        or args.learning_rate <= 0
+    ):
+        log("--epochs, --rank, --max-length, --grad-accum, and --learning-rate must be finite and positive")
         return 2
-    if args.smpo_beta <= 0 or args.smpo_target_margin < 0 or args.smpo_sft_ratio < 0:
-        log("--smpo-beta must be positive and --smpo-target-margin / --smpo-sft-ratio non-negative")
+    if (
+        not math.isfinite(args.smpo_beta)
+        or not math.isfinite(args.smpo_target_margin)
+        or not math.isfinite(args.smpo_sft_ratio)
+        or args.smpo_beta <= 0
+        or args.smpo_target_margin < 0
+        or args.smpo_sft_ratio < 0
+    ):
+        log("--smpo-beta must be finite and positive, and --smpo-target-margin / --smpo-sft-ratio finite and non-negative")
         return 2
-    if not 0.0 <= args.smpo_thought_weight <= 1.0:
-        log("--smpo-thought-weight must be in [0, 1]")
+    if not math.isfinite(args.smpo_thought_weight) or not 0.0 <= args.smpo_thought_weight <= 1.0:
+        log("--smpo-thought-weight must be finite and in [0, 1]")
         return 2
-    if args.cuda_mem_fraction != 0.0 and not 0.0 < args.cuda_mem_fraction < 1.0:
-        log("--cuda-mem-fraction must be 0 (uncapped) or in (0, 1)")
+    if not math.isfinite(args.cuda_mem_fraction) or (args.cuda_mem_fraction != 0.0 and not 0.0 < args.cuda_mem_fraction < 1.0):
+        log("--cuda-mem-fraction must be 0 (uncapped) or finite in (0, 1)")
         return 2
     set_seed(args.seed)
     if args.output_dir.exists() and any(args.output_dir.iterdir()):
@@ -1044,7 +1094,8 @@ def main() -> int:
         )
     else:
         log(f"lora targets={args.lora_targets} rank={args.rank} alpha={2 * args.rank} lr={args.learning_rate:.2e} scheduler={args.lr_scheduler}")
-    model.print_trainable_parameters()
+    trainable_n, all_n = model.get_nb_trainable_parameters()
+    log(f"trainable params: {trainable_n:,} || all params: {all_n:,} || trainable%: {100.0 * trainable_n / max(all_n, 1):.4f}")
     model.train()
 
     if is_smpo:
@@ -1123,6 +1174,7 @@ def main() -> int:
                     running = running_margin = running_reward = running_acc = 0.0
                     contributed = 0
                     window_margins.clear()
+            applied_lr = scheduler.get_last_lr()[0]
             if contributed:
                 if contributed < batch:
                     # Pairs backpropagated with a 1/batch divisor; rescale to a mean over contributed pairs.
@@ -1131,25 +1183,29 @@ def main() -> int:
                             p.grad.mul_(batch / contributed)
                 torch.nn.utils.clip_grad_norm_(trainable, 1.0)
                 optimizer.step()
-            # get_last_lr() after scheduler.step() is the next step's rate; record the rate this step applied.
-            applied_lr = scheduler.get_last_lr()[0]
-            scheduler.step()
+                # Advance the LR scheduler only after optimizer.step() ran.
+                scheduler.step()
             optimizer.zero_grad(set_to_none=True)
             if epoch == args.epochs:
                 for idx, result in window_margins.items():
                     final_margins[idx] = result.margin
                     final_reward_margins[idx] = result.reward_margin
             step += 1
-            denom = max(contributed, 1)
-            entry = {"epoch": epoch, "step": step, "pairs": contributed, "loss": running / denom, "lr": applied_lr}
+            entry: dict[str, object] = {
+                "epoch": epoch,
+                "step": step,
+                "pairs": contributed,
+                "loss": (running / contributed) if contributed else None,
+                "lr": applied_lr,
+            }
             extra = ""
-            if is_smpo:
-                entry |= {"margin": running_margin / denom, "acc": running_acc / denom}
-                extra += f" margin={running_margin / denom:+.4f}"
+            if is_smpo and contributed:
+                entry |= {"margin": running_margin / contributed, "acc": running_acc / contributed}
+                extra += f" margin={running_margin / contributed:+.4f}"
                 if args.smpo_reference != "none":
-                    entry["reward_margin"] = running_reward / denom
-                    extra += f" reward_margin={running_reward / denom:+.4f}"
-                extra += f" acc={running_acc / denom:.2f}"
+                    entry["reward_margin"] = running_reward / contributed
+                    extra += f" reward_margin={running_reward / contributed:+.4f}"
+                extra += f" acc={running_acc / contributed:.2f}"
             if contributed < batch:
                 extra += f" pairs={contributed}/{batch}"
             if device.type == "cuda":
@@ -1161,7 +1217,8 @@ def main() -> int:
                 }
                 extra += f" vram={entry['vram_alloc_gib']:.2f}/{entry['vram_reserved_gib']:.2f}GiB peak={entry['vram_peak_gib']:.2f}GiB"
             history.append(entry)
-            log(f"epoch {epoch}/{args.epochs} step {step}/{steps} loss {entry['loss']:.4f} lr {entry['lr']:.2e}{extra}")
+            loss_str = f"{entry['loss']:.4f}" if isinstance(entry["loss"], float) else "skipped-oom"
+            log(f"epoch {epoch}/{args.epochs} step {step}/{steps} loss {loss_str} lr {entry['lr']:.2e}{extra}")
 
     if device.type == "cuda":
         log(f"peak CUDA VRAM: alloc={torch.cuda.max_memory_allocated(device) / (1024**3):.2f}GiB reserved={torch.cuda.max_memory_reserved(device) / (1024**3):.2f}GiB")

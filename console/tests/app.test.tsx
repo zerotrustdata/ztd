@@ -49,6 +49,8 @@ function signedInRoutes(extra: Record<string, Handler> = {}): Record<string, Han
     'GET /api/v1/operators': () => [200, { success: true, operators: [] }],
     'GET /api/v1/approvals': () => [200, { transactions: [] }],
     'GET /api/v1/auth/platform-enrollments/pending': () => [200, { requests: [] }],
+    'GET /api/v1/eval/manage/catalog': () => [200, { groups: [] }],
+    'GET /api/v1/eval/manage/tasks': () => [200, { tasks: [] }],
     ...extra,
   };
 }
@@ -278,5 +280,25 @@ describe('API reference', () => {
 
     expect(await screen.findByText('Could not load the API spec')).toBeInTheDocument();
     expect(screen.getByText('forbidden')).toBeInTheDocument();
+  });
+});
+
+describe('Evaluations view', () => {
+  it('navigates to Evaluations from the sidebar and queries the eval management API with credentials', async () => {
+    routes = signedInRoutes({
+      'POST /api/v1/eval/manage/exec': () => [
+        200,
+        { command_key: 'runs list', command: ['runs', 'list'], ok: true, exit_code: 0, json_output: true, data: { runs: [] }, duration_ms: 10 },
+      ],
+    });
+    const user = userEvent.setup();
+    renderApp();
+
+    const evalNav = await screen.findByRole('button', { name: 'Evaluations' });
+    await user.click(evalNav);
+
+    expect(await screen.findByRole('heading', { name: 'Evaluations' })).toBeInTheDocument();
+    expect(window.location.search).toBe('?view=eval');
+    expect(calls.find((c) => c.path === '/api/v1/eval/manage/catalog')?.credentials).toBe('include');
   });
 });

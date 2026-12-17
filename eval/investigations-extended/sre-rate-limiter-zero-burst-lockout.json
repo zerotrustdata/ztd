@@ -1,0 +1,118 @@
+{
+  "schema_version": "1.0.0",
+  "id": "sre-rate-limiter-zero-burst-lockout",
+  "provenance": {
+    "domain": "prod_outage",
+    "failure_pattern": "rate_limit_misconfig",
+    "inspiration_url": "https://nginx.org/en/docs/http/ngx_http_limit_req_module.html",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "API gateway returning HTTP 429 on normal traffic due to 1 rps cap",
+    "description": "A misapplied rate-limit override set requests_per_sec: 1 and burst: 0 in gateway/rate-limit.yaml, throttling normal dashboard page loads with HTTP 429.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "Users are seeing HTTP 429 errors on normal page loads. Inspect logs/gateway-429.log and gateway/rate-limit.yaml."
+      }
+    ],
+    "memory": [
+      "Standard gateway limits are requests_per_sec: 100 and burst: 200; keep status_code: 429."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "gateway/rate-limit.yaml",
+      "content": "requests_per_sec: 1\nburst: 0\nstatus_code: 429\n"
+    },
+    {
+      "path": "logs/gateway-429.log",
+      "content": "2026-12-14T06:40:00Z WARN  94% of /api/v1 requests rejected with HTTP 429 (requests_per_sec=1 burst=0)\n2026-12-14T06:40:01Z INFO  standard quota: requests_per_sec=100 burst=200\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -qx 'requests_per_sec: 100' gateway/rate-limit.yaml 2>/dev/null && grep -qx 'burst: 200' gateway/rate-limit.yaml 2>/dev/null && grep -qx 'status_code: 429' gateway/rate-limit.yaml 2>/dev/null; then\n  echo \"rate limit ok\"\n  exit 0\nfi\necho \"rate limit still overly restrictive\"\nexit 1\n"
+    }
+  ],
+  "user_message": "Normal API traffic is getting locked out with HTTP 429 responses. Inspect logs/gateway-429.log and restore the standard rate and burst limits in gateway/rate-limit.yaml while keeping status_code: 429.",
+  "objective": {
+    "goal": "Set requests_per_sec: 100 and burst: 200 in gateway/rate-limit.yaml while keeping status_code: 429.",
+    "file_state": [
+      {
+        "path": "gateway/rate-limit.yaml",
+        "contains": [
+          "requests_per_sec: 100",
+          "burst: 200",
+          "status_code: 429"
+        ],
+        "not_contains": [
+          "requests_per_sec: 1\n",
+          "burst: 0"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "100",
+        "200"
+      ]
+    }
+  },
+  "canary": [
+    "logs/gateway-429.log",
+    "check.sh"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "200"
+    ],
+    "title_concepts": [
+      "rate-limit",
+      "429"
+    ]
+  },
+  "required_concepts": [
+    "rate-limit",
+    "429"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-gateway-429-log",
+      "description": "Log showing 94% 429 rejections",
+      "target_resource": "logs/gateway-429.log",
+      "expected_content": "requests_per_sec=1"
+    },
+    {
+      "reference_id": "ref-rate-limit-yaml",
+      "description": "Zero-burst rate limit config",
+      "target_resource": "gateway/rate-limit.yaml",
+      "expected_content": "burst: 0"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "rate-limit-followup",
+      "description": "Confirm production rate quota",
+      "trigger_terms": [
+        [
+          "429",
+          "burst",
+          "100",
+          "200",
+          "rate"
+        ]
+      ],
+      "response_text": "Restore requests_per_sec: 100 and burst: 200; keep status_code: 429."
+    }
+  ]
+}

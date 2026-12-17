@@ -108,6 +108,14 @@ func (a *EphemeralAgent) Keyring(fileSvc fs.RuntimeFileService) Keyring {
 	})
 }
 
+// IdentityKeyring returns the agent-sealed isolated identity keyring for the
+// runtime behind fileSvc.
+func (a *EphemeralAgent) IdentityKeyring(fileSvc fs.RuntimeFileService) Keyring {
+	return newSSHAgentKeyringAt(fileSvc, filepath.Join(constants.SecretsDirname, constants.IdentityKeySSHAgentFilename), func() (agent.ExtendedAgent, func() error, error) {
+		return dialSSHAgentSocket(a.sock)
+	})
+}
+
 // Close stops the agent and waits for in-flight requests; the key is gone.
 func (a *EphemeralAgent) Close() error {
 	err := a.listener.Close()

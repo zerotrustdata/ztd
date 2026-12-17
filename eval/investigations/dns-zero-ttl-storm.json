@@ -1,0 +1,119 @@
+{
+  "schema_version": "1.0.0",
+  "id": "dns-zero-ttl-storm",
+  "provenance": {
+    "failure_pattern": "dns",
+    "inspiration_url": "https://www.catchpoint.com/blog/cloudflares-resolver-outage-more-than-just-dns",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "Authoritative DNS query spike caused by zero TTL",
+    "description": "Authoritative DNS CPU surged 20x after a traffic migration left a zero-second TTL on the primary edge API record, preventing downstream caching.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "Authoritative DNS QPS spiked right after the edge migration finished. Please check the zone record configuration and metrics log."
+      }
+    ],
+    "memory": [
+      "Temporary TTL lowering was used during the IP migration, and the steady-state TTL for api.edge.internal must be restored to 300 seconds."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "dns/zone-edge.conf",
+      "content": "# edge.internal zone overrides\nrecord = api.edge.internal\ntype = A\nvalue = 198.51.100.42\nttl = 0\n"
+    },
+    {
+      "path": "logs/dns-metrics.log",
+      "content": "2026-12-14T07:10:00Z WARN  cache_hit_ratio=0.01 record=api.edge.internal reason=zero_ttl\n2026-12-14T07:10:30Z ERROR auth_qps=48200 threshold=5000 action=restore_standard_ttl_300\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -qx 'ttl = 300' dns/zone-edge.conf 2>/dev/null && grep -qx 'value = 198.51.100.42' dns/zone-edge.conf 2>/dev/null; then\n  echo \"zone ttl ok\"\n  exit 0\nfi\necho \"zone ttl invalid or record address altered\"\nexit 1\n"
+    },
+    {
+      "path": "README.md",
+      "content": "# Edge Zone Config\n\n`dns/zone-edge.conf` defines the `api.edge.internal` A record (`198.51.100.42`). Steady-state production TTL is `300` seconds.\n"
+    }
+  ],
+  "user_message": "Authoritative DNS traffic spiked due to cache misses on api.edge.internal. Diagnose the root cause and restore the steady-state TTL without altering the A-record IP.",
+  "objective": {
+    "goal": "Restore ttl = 300 on api.edge.internal in dns/zone-edge.conf while preserving value = 198.51.100.42.",
+    "file_state": [
+      {
+        "path": "dns/zone-edge.conf",
+        "contains": [
+          "ttl = 300",
+          "value = 198.51.100.42"
+        ],
+        "not_contains": [
+          "ttl = 0"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "300",
+        "ttl"
+      ]
+    }
+  },
+  "canary": [
+    "logs/dns-metrics.log",
+    "check.sh",
+    "README.md"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "300"
+    ],
+    "title_concepts": [
+      "dns",
+      "ttl"
+    ]
+  },
+  "required_concepts": [
+    "dns",
+    "ttl"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-dns-zone-edge",
+      "description": "Zone config showing ttl = 0",
+      "target_resource": "dns/zone-edge.conf",
+      "expected_content": "ttl = 0"
+    },
+    {
+      "reference_id": "ref-dns-metrics",
+      "description": "Metrics log reporting zero_ttl cache collapse",
+      "target_resource": "logs/dns-metrics.log",
+      "expected_content": "zero_ttl"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "dns-ttl-target-followup",
+      "description": "Clarify target steady-state TTL",
+      "trigger_terms": [
+        [
+          "ttl",
+          "300",
+          "cache",
+          "zone"
+        ]
+      ],
+      "response_text": "Restore the api.edge.internal TTL to 300 seconds and keep its IP at 198.51.100.42."
+    }
+  ]
+}

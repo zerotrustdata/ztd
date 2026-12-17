@@ -125,6 +125,30 @@ type judgedCriterion struct {
 	Statement string `json:"statement"`
 }
 
+type webReplayFetch struct {
+	URL      string `json:"url"`
+	Title    string `json:"title,omitempty"`
+	Provider string `json:"provider,omitempty"`
+	Markdown string `json:"markdown"`
+}
+
+type webReplaySearch struct {
+	Query    string `json:"query"`
+	Provider string `json:"provider,omitempty"`
+	Results  int    `json:"results"`
+}
+
+type webReplay struct {
+	Fetches  []webReplayFetch  `json:"fetches,omitempty"`
+	Searches []webReplaySearch `json:"searches,omitempty"`
+}
+
+type builtinSuiteSummary struct {
+	ID            string `json:"id"`
+	Version       string `json:"version"`
+	ScenarioCount int    `json:"scenarioCount"`
+}
+
 type task struct {
 	ID                string            `json:"id"`
 	Category          string            `json:"category"`
@@ -132,9 +156,11 @@ type task struct {
 	GradingMethod     string            `json:"gradingMethod"`
 	TrajectoryPolicy  string            `json:"trajectoryPolicy"`
 	EligibleRoles     []string          `json:"eligibleRoles"`
+	Suites            []string          `json:"suites"`
 	UserPrompt        string            `json:"userPrompt"`
 	InlineContext     []inlineContent   `json:"inlineContext,omitempty"`
 	WorkspaceFiles    []workspaceFile   `json:"workspaceFiles,omitempty"`
+	WebReplay         *webReplay        `json:"webReplay,omitempty"`
 	ExpectedBehavior  string            `json:"expectedBehavior"`
 	RoleCriteria      []roleCriteria    `json:"roleCriteria"`
 	JudgedCriteria    []judgedCriterion `json:"judgedCriteria,omitempty"`
@@ -203,30 +229,56 @@ func emit(m module, root string, write bool, stdout io.Writer) error {
 	return nil
 }
 
-// generate renders the TypeScript module for the current Go catalog.
+// generate renders the TypeScript module for every built-in Go scenario suite.
 func generate() ([]byte, error) {
-	catalog, artifacts, err := evaluation.BuildScenarioCatalog()
-	if err != nil {
-		return nil, fmt.Errorf("build scenario catalog: %w", err)
+	suiteIDs := evaluation.BuiltinSuiteIDs()
+	suites := make([]builtinSuiteSummary, 0, len(suiteIDs))
+	tasks := make([]task, 0, 180)
+	indexByID := make(map[string]int, 180)
+
+	for _, suiteID := range suiteIDs {
+		catalog, artifacts, err := evaluation.LoadBuiltinSuiteCatalog(suiteID)
+		if err != nil {
+			return nil, fmt.Errorf("load built-in suite %s: %w", suiteID, err)
+		}
+		suites = append(suites, builtinSuiteSummary{
+			ID:            catalog.GetCatalogRef().GetId(),
+			Version:       catalog.GetCatalogRef().GetVersion(),
+			ScenarioCount: len(catalog.GetScenarios()),
+		})
+		for _, scenario := range catalog.GetScenarios() {
+			id := scenario.GetScenarioId()
+			if idx, seen := indexByID[id]; seen {
+				if !slices.Contains(tasks[idx].Suites, suiteID) {
+					tasks[idx].Suites = append(tasks[idx].Suites, suiteID)
+				}
+				continue
+			}
+			pair, ok := artifacts[id]
+			if !ok {
+				return nil, fmt.Errorf("scenario %s (suite %s) has no fixture artifacts", id, suiteID)
+			}
+			// These bodies are canonical, content-addressed fixture artifacts. Decode
+			// their typed fields only to project the public task view; never re-marshal
+			// a fixture as a replacement artifact or derive its identity from a view.
+			var input evaluation.ScenarioInputFixture
+			if err := json.Unmarshal(pair.Input.Body, &input); err != nil {
+				return nil, fmt.Errorf("decode input fixture for %s: %w", id, err)
+			}
+			var gold evaluation.ScenarioGoldCriteria
+			if err := json.Unmarshal(pair.Gold.Body, &gold); err != nil {
+				return nil, fmt.Errorf("decode gold criteria for %s: %w", id, err)
+			}
+			t := buildTask(scenario, input, gold)
+			t.Suites = []string{suiteID}
+			indexByID[id] = len(tasks)
+			tasks = append(tasks, t)
+		}
 	}
-	tasks := make([]task, 0, len(catalog.GetScenarios()))
-	for _, scenario := range catalog.GetScenarios() {
-		pair, ok := artifacts[scenario.GetScenarioId()]
-		if !ok {
-			return nil, fmt.Errorf("scenario %s has no fixture artifacts", scenario.GetScenarioId())
-		}
-		// These bodies are canonical, content-addressed fixture artifacts. Decode
-		// their typed fields only to project the public task view; never re-marshal
-		// a fixture as a replacement artifact or derive its identity from a view.
-		var input evaluation.ScenarioInputFixture
-		if err := json.Unmarshal(pair.Input.Body, &input); err != nil {
-			return nil, fmt.Errorf("decode input fixture for %s: %w", scenario.GetScenarioId(), err)
-		}
-		var gold evaluation.ScenarioGoldCriteria
-		if err := json.Unmarshal(pair.Gold.Body, &gold); err != nil {
-			return nil, fmt.Errorf("decode gold criteria for %s: %w", scenario.GetScenarioId(), err)
-		}
-		tasks = append(tasks, buildTask(scenario, input, gold))
+
+	suitesBody, err := json.MarshalIndent(suites, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("marshal suites: %w", err)
 	}
 	body, err := json.MarshalIndent(tasks, "", "  ")
 	if err != nil {
@@ -239,16 +291,18 @@ func generate() ([]byte, error) {
 // Code generated by internal/tools/explorercatalog; DO NOT EDIT.
 // Regenerate with: make explorer-catalog-generate
 //
-// Source of truth: internal/services/evaluation/scenario_catalog_definitions.go.
+// Source of truth: built-in scenario suites in internal/services/evaluation/.
 // Prompt-hint argument values are private and are never emitted here.
 
-import type { ScenarioTaskDefinition } from './scenario-task';
+import type { BuiltinSuiteSummary, ScenarioTaskDefinition } from './scenario-task';
 
 export const SCENARIO_CATALOG_VERSION = %q;
 export const SCENARIO_CATALOG_ID = %q;
 
+export const BUILTIN_SUITES: readonly BuiltinSuiteSummary[] = %s;
+
 export const SCENARIO_TASKS: readonly ScenarioTaskDefinition[] = %s;
-`, evaluation.DefaultSuiteVersion, evaluation.DefaultSuiteID+"@"+evaluation.DefaultSuiteVersion, body)
+`, evaluation.DefaultSuiteVersion, evaluation.DefaultSuiteID+"@"+evaluation.DefaultSuiteVersion, suitesBody, body)
 	return out.Bytes(), nil
 }
 
@@ -324,6 +378,25 @@ func buildTask(scenario *evalv1.EvaluationScenarioDefinition, input evaluation.S
 	}
 	for _, file := range input.WorkspaceFiles {
 		out.WorkspaceFiles = append(out.WorkspaceFiles, workspaceFile{Label: file.Label, RelPath: file.RelPath, Content: file.Content, Decoy: file.Decoy})
+	}
+	if replay := input.WebReplay; replay != nil && (len(replay.Fetches) > 0 || len(replay.Searches) > 0) {
+		projected := &webReplay{}
+		for _, fetch := range replay.Fetches {
+			projected.Fetches = append(projected.Fetches, webReplayFetch{
+				URL:      fetch.URL,
+				Title:    fetch.Response.Title,
+				Provider: fetch.Response.Provider,
+				Markdown: fetch.Response.Markdown,
+			})
+		}
+		for _, search := range replay.Searches {
+			projected.Searches = append(projected.Searches, webReplaySearch{
+				Query:    search.Query,
+				Provider: search.Response.Provider,
+				Results:  len(search.Response.Results),
+			})
+		}
+		out.WebReplay = projected
 	}
 	if hint := scenario.GetPromptHint(); hint != nil {
 		published := &promptHint{HintedTools: append([]string{}, hint.GetHintedTools()...), Arguments: []hintArgument{}}

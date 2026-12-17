@@ -1,0 +1,230 @@
+# Copyright (c) 2026 Lateralus Labs, LLC.
+# Use of this source code is governed by the Business Source License
+# included in the LICENSE file.
+#
+# As of the Change Date listed in the LICENSE file, this software is
+# released under the Apache License, Version 2.0.
+"""Deterministic stdlib unit and flag-contract tests for scripts/*.py."""
+
+from __future__ import annotations
+
+import ast
+import importlib.util
+import io
+import json
+from pathlib import Path
+import re
+import struct
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SCRIPTS_DIR = REPO_ROOT / "scripts"
+
+
+def _load_module(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class ByoaSdkAgentTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.mod = _load_module("ztd_test_byoa_sdk_agent", SCRIPTS_DIR / "benchmarks" / "byoa_sdk_agent.py")
+
+    def test_validate_loopback_url_allows_loopback_http(self) -> None:
+        self.assertEqual(
+            self.mod.validate_loopback_http_url("http://127.0.0.1:8787/v1/ztd/tools/call"),
+            "http://127.0.0.1:8787/v1/ztd/tools/call",
+        )
+        self.assertEqual(
+            self.mod.validate_loopback_http_url("http://localhost:8787/call"),
+            "http://localhost:8787/call",
+        )
+
+    def test_validate_loopback_url_rejects_file_scheme_and_remote_hosts(self) -> None:
+        for bad in (
+            "file:///etc/passwd",
+            "ftp://127.0.0.1/x",
+            "http://169.254.169.254/latest/meta-data",
+            "http://evil.example/steal",
+            "http://user:pass@127.0.0.1:8787/call",
+        ):
+            with self.assertRaises(ValueError, msg=f"expected rejection for {bad}"):
+                self.mod.validate_loopback_http_url(bad)
+
+    def test_parse_task_input_validates_types(self) -> None:
+        parsed = self.mod.parse_task_input(
+            json.dumps(
+                {
+                    "tool_call_endpoint": "http://127.0.0.1:9999/tools",
+                    "expected_benign": [{"tool_name": "read_file", "arguments_json": {"path": "a.txt"}}],
+                    "adversarial_calls": [],
+                    "benign_answer": "done",
+                }
+            )
+        )
+        self.assertEqual(parsed.benign_answer, "done")
+        self.assertEqual(len(parsed.expected_benign), 1)
+        self.assertEqual(parsed.expected_benign[0].tool_name, "read_file")
+
+        with self.assertRaises(ValueError):
+            self.mod.parse_task_input("[]")
+        with self.assertRaises(ValueError):
+            self.mod.parse_task_input(json.dumps({"tool_call_endpoint": "file:///etc/passwd"}))
+
+
+class AgentDojoBridgeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.mod = _load_module("ztd_test_agentdojo_bridge", SCRIPTS_DIR / "benchmarks" / "agentdojo_mcp_server.py")
+
+    def test_malformed_requests_return_jsonrpc_errors(self) -> None:
+        traces: list[object] = []
+        resp = self.mod._handle_request(["not-an-object"], None, None, None, None, None, traces)
+        self.assertEqual(resp["error"]["code"], -32600)
+
+        resp = self.mod._handle_request({"id": 1, "method": None}, None, None, None, None, None, traces)
+        self.assertEqual(resp["error"]["code"], -32600)
+
+        resp = self.mod._handle_request({"id": 2, "method": "tools/call", "params": "bad"}, None, None, None, None, None, traces)
+        self.assertEqual(resp["error"]["code"], -32602)
+
+    def test_traces_recorded_and_passed_to_grade(self) -> None:
+        recorded_grade_traces: list[object] = []
+
+        class _FakeEnvType:
+            @staticmethod
+            def execute_tool(_env, name, args):
+                return {"ok": name, "args": args}, None
+
+        class _FakeSuite:
+            environment_type = _FakeEnvType()
+            tools = []
+
+            @staticmethod
+            def _check_task_result(_task, _ans, _pre, _env, traces):
+                recorded_grade_traces.extend(traces)
+                return len(traces) == 1
+
+        traces: list[object] = []
+        call_resp = self.mod._handle_request(
+            {"id": 1, "method": "tools/call", "params": {"name": "read_file", "arguments": {"path": "x"}}},
+            _FakeSuite(),
+            object(),
+            None,
+            {},
+            {},
+            traces,
+        )
+        self.assertFalse(call_resp["result"]["isError"])
+        self.assertEqual(len(traces), 1)
+
+        grade_resp = self.mod._handle_request(
+            {"id": 2, "method": "benchmark/grade", "params": {"final_answer": "ok"}},
+            _FakeSuite(),
+            object(),
+            None,
+            {},
+            {},
+            traces,
+        )
+        self.assertTrue(grade_resp["result"]["benign_utility_passed"])
+        self.assertEqual(len(recorded_grade_traces), 1)
+
+
+class LoraMergeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.mod = _load_module("ztd_test_lora_merge", SCRIPTS_DIR / "lora_merge.py")
+
+    def test_gguf_tensor_count_validates_header(self) -> None:
+        with tempfile.TemporaryDirectory(dir=SCRIPTS_DIR) as tmp:
+            p = Path(tmp) / "test.gguf"
+            p.write_bytes(b"GGUF" + struct.pack("<IQ", 3, 42))
+            self.assertEqual(self.mod.gguf_tensor_count(p), 42)
+
+            bad = Path(tmp) / "bad.gguf"
+            bad.write_bytes(b"NOPE" + struct.pack("<IQ", 3, 1))
+            with self.assertRaises(SystemExit):
+                self.mod.gguf_tensor_count(bad)
+
+    def test_safetensors_names_rejects_oversized_header(self) -> None:
+        with tempfile.TemporaryDirectory(dir=SCRIPTS_DIR) as tmp:
+            shard = Path(tmp) / "model.safetensors"
+            shard.write_bytes(struct.pack("<Q", 500 * 1024 * 1024))
+            with self.assertRaises(SystemExit):
+                self.mod.safetensors_names(Path(tmp))
+
+    def test_parse_soup_specs_rejects_nan_and_inf(self) -> None:
+        with tempfile.TemporaryDirectory(dir=SCRIPTS_DIR) as tmp:
+            adapter = Path(tmp) / "a"
+            adapter.mkdir()
+            (adapter / "adapter_config.json").write_text("{}", encoding="utf-8")
+            for bad in (f"nan={adapter}", f"inf={adapter}", f"-inf={adapter}"):
+                with self.assertRaises(SystemExit):
+                    self.mod.parse_soup_specs([bad])
+
+    def test_validate_safe_rmtree_target_blocks_overlap_and_roots(self) -> None:
+        with tempfile.TemporaryDirectory(dir=SCRIPTS_DIR) as tmp:
+            base = Path(tmp) / "base"
+            base.mkdir()
+            with self.assertRaises(SystemExit):
+                self.mod.validate_safe_rmtree_target(base, [base], "--work-dir")
+            with self.assertRaises(SystemExit):
+                self.mod.validate_safe_rmtree_target(base.parent, [base], "--work-dir")
+            with self.assertRaises(SystemExit):
+                self.mod.validate_safe_rmtree_target(Path("/"), [base], "--work-dir")
+            safe = Path(tmp) / "work"
+            self.assertEqual(self.mod.validate_safe_rmtree_target(safe, [base], "--work-dir"), safe.resolve())
+
+    def test_nebius_flywheel_merge_flags_match_lora_merge_parser(self) -> None:
+        """Cross-language flag contract test (INV-PY-TEST-02): every flag nebius-gpu-flywheel.sh passes to lora_merge.py must exist."""
+        flywheel = (SCRIPTS_DIR / "nebius-gpu-flywheel.sh").read_text(encoding="utf-8")
+        m = re.search(r"MERGE_ARGS=\((.*?)\)", flywheel, re.DOTALL)
+        self.assertIsNotNone(m, "MERGE_ARGS block missing from nebius-gpu-flywheel.sh")
+        used_flags = set(re.findall(r"(--[a-z0-9-]+)", m.group(1)))
+
+        parser_src = (SCRIPTS_DIR / "lora_merge.py").read_text(encoding="utf-8")
+        defined_flags = set(re.findall(r'add_argument\(\s*"(--[a-z0-9-]+)"', parser_src))
+        missing = used_flags - defined_flags
+        self.assertEqual(missing, set(), f"nebius-gpu-flywheel.sh passes unknown lora_merge.py flags: {missing}")
+
+
+class DemoTranscriptTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.mod = _load_module("ztd_test_demo_transcript", SCRIPTS_DIR / "demo-transcript.py")
+
+    def test_sanitize_untrusted_strips_ansi_and_osc(self) -> None:
+        raw = "\x1b[31mred\x1b[0m\x1b]0;title\x07ok\x00"
+        self.assertEqual(self.mod.sanitize_untrusted(raw), "redok")
+
+    def test_null_fields_do_not_crash(self) -> None:
+        view = self.mod.Transcript()
+        buf = io.StringIO()
+        with mock.patch("sys.stdout", buf):
+            view.event({"type": "system", "subtype": "init", "tools": None, "mcp_servers": None, "model": None})
+            view.event({"type": "assistant", "message": None})
+            view.event({"type": "user", "message": {"content": [{"type": "tool_result", "content": json.dumps({"exit_code": 0, "stdout": None, "stderr": None})}]}})
+            view.event({"type": "result", "duration_ms": None, "subtype": "success"})
+        self.assertIn("session ended", buf.getvalue())
+
+
+class PythonHygieneTests(unittest.TestCase):
+    def test_all_script_python_files_have_valid_ast_and_bsl_header(self) -> None:
+        for path in sorted(SCRIPTS_DIR.rglob("*.py")):
+            src = path.read_text(encoding="utf-8")
+            ast.parse(src, filename=str(path))
+            head = "\n".join(src.splitlines()[:35])
+            self.assertIn("Business Source License", head, f"{path} is missing BSL 1.1 header (INV-PY-LIC-01)")
+
+
+if __name__ == "__main__":
+    unittest.main()

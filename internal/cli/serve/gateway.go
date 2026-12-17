@@ -18,6 +18,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/paths"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	gateway "github.com/zerotrustdata/ztd/internal/services/gateway"
@@ -75,11 +76,16 @@ type GatewayConfig struct {
 	EvalExplorerRoot                     string            `json:"eval_explorer_root,omitempty"`
 	PublicSpectatorTrustedProxyCIDRs     []string          `json:"public_spectator_trusted_proxy_cidrs,omitempty"`
 	PublicSpectatorDetailSeries          int               `json:"public_spectator_detail_release_series,omitempty"`
+	AuditRetentionDays                   int               `json:"audit_retention_days,omitempty"`
 	PprofListenAddr                      string            `json:"pprof_listen_addr,omitempty"`
 	// ConsensusMemberSignerFactory builds the signer for the Gateway-hosted
 	// Tribunal consensus members. It is a process dependency, never part of
 	// the launch profile; nil leaves the Tribunal unable to vote.
 	ConsensusMemberSignerFactory func(ctx context.Context, fileSvc fs.RuntimeFileService, kr keyring.Keyring) (gateway.ConsensusMemberSigner, error) `json:"-"`
+	// EvalCatalog supplies the allowlisted `ztd eval` command catalog for the
+	// Gateway's eval management API. Process dependency, never serialized into
+	// the launch profile.
+	EvalCatalog *models.EvalCommandCatalog `json:"-"`
 }
 
 // RunGateway starts the Operator in gateway mode - the platform's central
@@ -201,6 +207,7 @@ func RunGateway(cfg GatewayConfig, vi VersionInfo) error {
 	gatewayCfg.Gateway.EvalExplorerRoot = cfg.EvalExplorerRoot
 	gatewayCfg.Gateway.PublicSpectatorTrustedProxyCIDRs = cfg.PublicSpectatorTrustedProxyCIDRs
 	gatewayCfg.Gateway.PublicSpectatorDetailSeries = cfg.PublicSpectatorDetailSeries
+	gatewayCfg.Gateway.AuditRetentionDays = cfg.AuditRetentionDays
 	gatewayCfg.Version = vi.Version
 
 	svc, err := gateway.NewGatewayModeService(gatewayCfg, fileSvc, logger)
@@ -213,6 +220,9 @@ func RunGateway(cfg GatewayConfig, vi VersionInfo) error {
 			return fmt.Errorf("gateway: create consensus member signer: %w", err)
 		}
 		svc.SetConsensusMemberSigner(signer)
+	}
+	if cfg.EvalCatalog != nil {
+		svc.SetEvalCatalog(*cfg.EvalCatalog)
 	}
 
 	// L2 posture advisory check:

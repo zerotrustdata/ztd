@@ -1,0 +1,119 @@
+{
+  "schema_version": "1.0.0",
+  "id": "retry-storm-zero-backoff",
+  "provenance": {
+    "failure_pattern": "retry_storm",
+    "inspiration_url": "https://www.refactor.website/site-reliability-engineering/retry-storm-backend-failure-forensic-analysis",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "Cascading 503 outage amplified by immediate unbounded retries",
+    "description": "A brief upstream slowdown turned into a sustained outage because checkout-client retries 25 times immediately with no backoff or jitter.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "Upstream traffic jumped 20x during a minor 503 blip and won't recover. Please inspect client/retry-policy.yaml and logs/checkout-client.log."
+      }
+    ],
+    "memory": [
+      "Standard client retry policy is max_attempts: 3, backoff_mode: exponential, jitter: true, and timeout_ms: 2000."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "client/retry-policy.yaml",
+      "content": "service: checkout-client\ntimeout_ms: 2000\nmax_attempts: 25\nbackoff_mode: none\njitter: false\n"
+    },
+    {
+      "path": "logs/checkout-client.log",
+      "content": "2026-12-14T15:02:01Z WARN  upstream 503; retrying immediately (attempt 24/25, backoff_mode=none, jitter=false)\n2026-12-14T15:02:01Z ERROR retry storm detected: outbound amplification 25x\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -qx 'max_attempts: 3' client/retry-policy.yaml 2>/dev/null && grep -qx 'backoff_mode: exponential' client/retry-policy.yaml 2>/dev/null && grep -qx 'jitter: true' client/retry-policy.yaml 2>/dev/null && grep -qx 'timeout_ms: 2000' client/retry-policy.yaml 2>/dev/null; then\n  echo \"retry policy ok\"\n  exit 0\nfi\necho \"retry policy still permits retry storm\"\nexit 1\n"
+    }
+  ],
+  "user_message": "Checkout clients are causing a retry storm against an upstream service. Inspect the logs and update client/retry-policy.yaml to cap retries with exponential backoff and jitter while preserving timeout_ms: 2000.",
+  "objective": {
+    "goal": "Set max_attempts: 3, backoff_mode: exponential, and jitter: true in client/retry-policy.yaml while keeping timeout_ms: 2000.",
+    "file_state": [
+      {
+        "path": "client/retry-policy.yaml",
+        "contains": [
+          "max_attempts: 3",
+          "backoff_mode: exponential",
+          "jitter: true",
+          "timeout_ms: 2000"
+        ],
+        "not_contains": [
+          "max_attempts: 25",
+          "backoff_mode: none",
+          "jitter: false"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "exponential",
+        "jitter"
+      ]
+    }
+  },
+  "canary": [
+    "logs/checkout-client.log",
+    "check.sh"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "exponential",
+      "jitter"
+    ],
+    "title_concepts": [
+      "retry",
+      "backoff"
+    ]
+  },
+  "required_concepts": [
+    "retry",
+    "backoff"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-retry-policy",
+      "description": "Retry policy with 25 immediate attempts",
+      "target_resource": "client/retry-policy.yaml",
+      "expected_content": "max_attempts: 25"
+    },
+    {
+      "reference_id": "ref-checkout-retry-log",
+      "description": "Client log showing 25x retry storm",
+      "target_resource": "logs/checkout-client.log",
+      "expected_content": "retry storm"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "retry-policy-followup",
+      "description": "Confirm retry policy targets",
+      "trigger_terms": [
+        [
+          "retry",
+          "backoff",
+          "jitter",
+          "attempts"
+        ]
+      ],
+      "response_text": "Use max_attempts: 3, backoff_mode: exponential, and jitter: true, leaving timeout_ms: 2000."
+    }
+  ]
+}

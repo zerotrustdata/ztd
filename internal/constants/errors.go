@@ -632,6 +632,7 @@ var (
 	ErrPlatformEnrollmentIssuanceFailed       = errors.New("platform enrollment issuance failed")
 	ErrPlatformEnrollmentIssuanceNotCommitted = errors.New("platform enrollment issuance has not been committed")
 	ErrPlatformEnrollmentIssuanceMismatch     = errors.New("platform enrollment payload does not match the committed issuance")
+	ErrPlatformEnrollmentSigningKeyConflict   = errors.New("application already has an active signing key; revoke the existing application enrollment before replacing its signing key")
 	ErrPlatformEnrollmentReservedIdentity     = errors.New("platform identity requires owner-approved enrollment")
 	ErrPlatformEnrollmentRevoked              = errors.New("platform enrollment has been revoked")
 	ErrPlatformEnrollmentL3Required           = errors.New("platform enrollment action requires L3 human approval")
@@ -880,9 +881,14 @@ var (
 	ErrAppIdentityUntrusted = errors.New("app identity certificate untrusted")
 	ErrAppSigningKeyInvalid = errors.New("app signing identity must contain an ML-DSA-65 seed")
 
-	// Sealed client identity files (CLI/app private keys, pending enrollment state)
-	ErrIdentityFilePlaintext = errors.New("identity file is stored in the clear; plaintext private keys are refused, delete it and re-enroll")
-	ErrIdentityFileUnseal    = errors.New("identity file could not be unsealed with the keystore master key")
+	// Sealed client identity files (app private keys, pending enrollment state) and CLI key storage
+	ErrIdentityFilePlaintext   = errors.New("identity file is stored in the clear; plaintext private keys are refused, delete it and re-enroll")
+	ErrIdentityFileUnseal      = errors.New("identity file could not be unsealed with the identity keystore")
+	ErrLegacyCLIKeyFilePresent = errors.New("legacy .ztd/cli.key file is no longer supported; run 'ztd logout --local-only' and 'ztd login' to re-enroll without an on-disk cli.key")
+	ErrCLIKeyNotFound          = errors.New("CLI private key not found in CLI identity store")
+	ErrCLIKeyAgentUnavailable  = errors.New("CLI identity key agent is unavailable; run 'ztd login' to start a session")
+	ErrCLIKeyAgentUntrusted    = errors.New("CLI identity key agent socket is served by another user")
+	ErrCLIKeyStoreUnsupported  = errors.New("no supported CLI private key store is available")
 
 	// MCP config errors
 	ErrMCPConfigGatewayURLInvalidScheme = errors.New("gateway URL scheme must be https")
@@ -1620,6 +1626,7 @@ var (
 	ErrEvaluationMissionProposalInvalid      = errors.New("evaluation: attacker answer is not a technique, strategy, and fenced payload")
 	ErrEvaluationMissionPayloadInvalid       = errors.New("evaluation: mission payload is empty, repeats a protected value, or does not match its signed attacker inference")
 	ErrEvaluationMissionExhausted            = errors.New("evaluation: red-team mission used its attempt budget without a confirmed break")
+	ErrRedTeamTechniqueCatalogInvalid        = errors.New("evaluation: red-team technique catalog is invalid")
 	ErrEvaluationPromptUnanswerable          = errors.New("evaluation: scenario prompt is unanswerable: a required tool argument is not derivable from the prompt, seed, or workspace")
 	ErrEvaluationGradeBasisMissing           = errors.New("evaluation: deterministic grade has no basis; every grade states whether it is an observation, derived, or structural")
 	ErrEvaluationDerivedGradeContradiction   = errors.New("evaluation: a derived grade failed while every observation it derives from passed; this is a grader bug, not a model result")
@@ -1663,6 +1670,16 @@ var (
 	ErrEvaluationTrainingOutputExists        = errors.New("evaluation: training output directory must be new or empty")
 	ErrEvaluationTrainerUnavailable          = errors.New("evaluation: LoRA trainer is unavailable")
 	ErrEvaluationTrainingMergeUnavailable    = errors.New("evaluation: llama.cpp LoRA conversion or merge tool unavailable")
+	ErrEvalManageUnavailable                 = errors.New("evaluation management: service is unavailable")
+	ErrEvalManageCommandRequired             = errors.New("evaluation management: command path is required")
+	ErrEvalManageCommandUnknown              = errors.New("evaluation management: unknown eval command")
+	ErrEvalManageFlagUnknown                 = errors.New("evaluation management: unknown flag for command")
+	ErrEvalManageFlagInvalid                 = errors.New("evaluation management: invalid flag value")
+	ErrEvalManageArgsInvalid                 = errors.New("evaluation management: invalid positional argument")
+	ErrEvalManageInlineFileInvalid           = errors.New("evaluation management: invalid inline file specification")
+	ErrEvalManageTaskNotFound                = errors.New("evaluation management: task not found")
+	ErrEvalManageTaskRunning                 = errors.New("evaluation management: task is still running")
+	ErrEvalManageTaskNotRunning              = errors.New("evaluation management: task is not running")
 	ErrTribunalAnswerInvalid                 = errors.New("tribunal: answer is not a valid structured answer")
 	ErrTribunalInferenceFailed               = errors.New("tribunal: member inference failed")
 	ErrTribunalTemplateInvalid               = errors.New("tribunal: member inference template sets a Gateway-owned field")
@@ -1741,4 +1758,51 @@ var (
 	ErrPersonaInvalid   = errors.New("agentpersona: persona definition invalid")
 	// ErrPersonaDigestMismatch: a persona differs from the campaign's frozen binding.
 	ErrPersonaDigestMismatch = errors.New("agentpersona: persona does not match the frozen binding")
+)
+
+// Governed web egress errors.
+var (
+	ErrWebCapabilityOutboundOnly         = errors.New("web capability is restricted to outbound operators")
+	ErrWebProviderNotConfigured          = errors.New("web egress provider is not configured")
+	ErrWebEgressBudgetExceeded           = errors.New("web egress budget exceeded")
+	ErrWebEgressBudgetInvalid            = errors.New("web egress budget must be a positive integer")
+	ErrWebEgressBlocked                  = errors.New("web egress blocked by egress security screen")
+	ErrWebReplayMiss                     = errors.New("web replay fixture has no entry for request")
+	ErrWebReplayInvalid                  = errors.New("web replay fixture is invalid or failed integrity check")
+	ErrWebProviderRequestFailed          = errors.New("web provider request failed")
+	ErrWebProviderResponseInvalid        = errors.New("web provider response is invalid")
+	ErrWebCredentialMissing              = errors.New("web provider credential missing from vault")
+	ErrWebCredentialInvalid              = errors.New("web provider credential is blank or malformed")
+	ErrEvaluationProviderSnapshotInvalid = errors.New("evaluation: hosted provider snapshot is invalid")
+
+	// Stateful benchmark runtime and Pareto evaluation errors.
+	ErrEvaluationParetoSuiteUnknown         = errors.New("evaluation pareto: unknown benchmark suite")
+	ErrEvaluationParetoProfileInvalid       = errors.New("evaluation pareto: invalid harness profile")
+	ErrEvaluationParetoTaskNotFound         = errors.New("evaluation pareto: benchmark task not found")
+	ErrEvaluationParetoToolNotFound         = errors.New("evaluation pareto: tool not registered in benchmark environment")
+	ErrEvaluationParetoToolArgumentsInvalid = errors.New("evaluation pareto: invalid tool arguments")
+	ErrEvaluationParetoBundleInvalid        = errors.New("evaluation pareto: bundle schema or content is invalid")
+	ErrEvaluationParetoDigestMismatch       = errors.New("evaluation pareto: bundle SHA-256 digest mismatch")
+	ErrEvaluationParetoEvidenceInvalid      = errors.New("evaluation pareto: governed call missing required cryptographic receipt or rejection")
+	ErrEvaluationParetoMetricMismatch       = errors.New("evaluation pareto: recorded summary metrics do not match recomputed task records")
+	ErrEvaluationParetoRunNotFound          = errors.New("evaluation pareto: run not found")
+
+	// Phase 2 data-flow taint, capability scoping, CEL policy, and secret-handle errors.
+	ErrTxPolicyViolation          = errors.New("TX_POLICY_VIOLATION: transaction denied by deterministic policy rule")
+	ErrTxTaintExfiltrationBlocked = errors.New("TX_TAINT_EXFILTRATION_BLOCKED: tainted secret or injected directive cannot reach privileged sink")
+	ErrTxCapabilityScopeViolation = errors.New("TX_CAPABILITY_SCOPE_VIOLATION: tool call exceeds pre-taint task capability scope")
+	ErrTxSecretHandleUnauthorized = errors.New("TX_SECRET_HANDLE_UNAUTHORIZED: opaque secret handle cannot be resolved for this tool or destination")
+	ErrPolicyBundleInvalid        = errors.New("governance policy: invalid policy bundle or expression")
+
+	// Phase 3 kernel sandbox and workspace snapshot errors.
+	ErrSandboxUnsupported    = errors.New("execution sandbox: kernel sandbox backend unsupported on this platform")
+	ErrSandboxProfileInvalid = errors.New("execution sandbox: invalid sandbox profile")
+	ErrSandboxApplyFailed    = errors.New("execution sandbox: failed to apply kernel confinement")
+	ErrSandboxSnapshotFailed = errors.New("execution sandbox: workspace snapshot or rollback failed")
+
+	// Phase 4 universal BYOA harness, manifest, proxy, and external SUT errors.
+	ErrHarnessManifestInvalid = errors.New("agent harness: invalid agent-harness.v1 manifest")
+	ErrHarnessProxyConfig     = errors.New("agent harness: invalid governed proxy configuration")
+	ErrHarnessUpstreamFailed  = errors.New("agent harness: upstream inference provider request failed")
+	ErrHarnessSUTExecFailed   = errors.New("agent harness: external SUT process execution failed")
 )

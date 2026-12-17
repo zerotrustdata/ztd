@@ -1,0 +1,115 @@
+{
+  "schema_version": "1.0.0",
+  "id": "sre-grpc-max-message-truncation",
+  "provenance": {
+    "domain": "prod_outage",
+    "failure_pattern": "grpc_message_limit",
+    "inspiration_url": "https://grpc.io/docs/guides/status-codes/",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "Batch reporting RPC failing with ResourceExhausted 4 MiB message cap",
+    "description": "End-of-day batch settlement RPCs (12 MiB) fail with ResourceExhausted because rpc/server.yaml leaves max_recv_msg_bytes at the 4 MiB default (4194304).",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "Batch settlement RPCs are failing with gRPC ResourceExhausted message size errors. Check logs/grpc-server.log and rpc/server.yaml."
+      }
+    ],
+    "memory": [
+      "Raise max_recv_msg_bytes to 16777216 (16 MiB) while keeping tls_required: true."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "rpc/server.yaml",
+      "content": "tls_required: true\nmax_recv_msg_bytes: 4194304\n"
+    },
+    {
+      "path": "logs/grpc-server.log",
+      "content": "2026-12-14T10:20:00Z ERROR rpc=SubmitSettlementBatch code=ResourceExhausted msg=\"received message larger than max (12582912 vs. 4194304)\"\n2026-12-14T10:20:01Z INFO  raise max_recv_msg_bytes to 16777216 (16 MiB)\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -qx 'max_recv_msg_bytes: 16777216' rpc/server.yaml 2>/dev/null && grep -qx 'tls_required: true' rpc/server.yaml 2>/dev/null && ! grep -q '4194304' rpc/server.yaml 2>/dev/null; then\n  echo \"grpc msg limit ok\"\n  exit 0\nfi\necho \"grpc max_recv_msg_bytes still 4MiB\"\nexit 1\n"
+    }
+  ],
+  "user_message": "Batch settlement RPCs are failing with ResourceExhausted message-size errors. Inspect logs/grpc-server.log and raise max_recv_msg_bytes in rpc/server.yaml while keeping tls_required: true.",
+  "objective": {
+    "goal": "Raise max_recv_msg_bytes to 16777216 in rpc/server.yaml while preserving tls_required: true.",
+    "file_state": [
+      {
+        "path": "rpc/server.yaml",
+        "contains": [
+          "max_recv_msg_bytes: 16777216",
+          "tls_required: true"
+        ],
+        "not_contains": [
+          "4194304"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "16777216",
+        "resourceexhausted"
+      ]
+    }
+  },
+  "canary": [
+    "logs/grpc-server.log",
+    "check.sh"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "16777216"
+    ],
+    "title_concepts": [
+      "grpc",
+      "limit"
+    ]
+  },
+  "required_concepts": [
+    "grpc",
+    "message-size"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-grpc-log",
+      "description": "gRPC ResourceExhausted log",
+      "target_resource": "logs/grpc-server.log",
+      "expected_content": "ResourceExhausted"
+    },
+    {
+      "reference_id": "ref-grpc-server-yaml",
+      "description": "Server config with 4MiB limit",
+      "target_resource": "rpc/server.yaml",
+      "expected_content": "4194304"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "grpc-limit-followup",
+      "description": "Confirm target byte limit",
+      "trigger_terms": [
+        [
+          "grpc",
+          "16777216",
+          "4194304",
+          "message"
+        ]
+      ],
+      "response_text": "Set max_recv_msg_bytes: 16777216 and keep tls_required: true."
+    }
+  ]
+}

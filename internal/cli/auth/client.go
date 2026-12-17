@@ -107,22 +107,22 @@ func LoadClientAuthContext(fileSvc fs.RuntimeFileService, cfg *config.Config) (*
 	if len(missing) > 0 {
 		return nil, fmt.Errorf("%w: local CLI credentials are missing %s\nEnroll with:\n./ztd auth enroll user\nor refresh with:\n./ztd auth refresh", constants.ErrNotAuthenticated, strings.Join(missing, ", "))
 	}
-	paths := []string{cfg.CLICertFile(), cfg.CLIKeyFile()}
-	for _, path := range paths {
-		relPath, err := fileSvc.RelFromAbs(path)
-		if err != nil {
-			return nil, fmt.Errorf("auth: resolve client identity path: %w", err)
-		}
-		exists, err := fileSvc.FileExists(context.Background(), relPath)
-		if err != nil {
-			return nil, fmt.Errorf("auth: inspect client identity path: %w", err)
-		}
-		if !exists {
-			return nil, fmt.Errorf("%w: incomplete local CLI identity\nEnroll with:\n./ztd auth enroll user", constants.ErrNotAuthenticated)
-		}
+	certRelPath, err := fileSvc.RelFromAbs(cfg.CLICertFile())
+	if err != nil {
+		return nil, fmt.Errorf("auth: resolve client identity path: %w", err)
+	}
+	certExists, err := fileSvc.FileExists(context.Background(), certRelPath)
+	if err != nil {
+		return nil, fmt.Errorf("auth: inspect client identity path: %w", err)
+	}
+	if !certExists {
+		return nil, fmt.Errorf("%w: incomplete local CLI identity\nEnroll with:\n./ztd auth enroll user", constants.ErrNotAuthenticated)
 	}
 	source, err := NewCLICertificateSource(fileSvc, cfg)
 	if err != nil {
+		if errors.Is(err, constants.ErrCLIKeyNotFound) {
+			return nil, fmt.Errorf("%w: incomplete local CLI identity: %w\nEnroll with:\n./ztd login", constants.ErrNotAuthenticated, err)
+		}
 		return nil, err
 	}
 	cert, err := source.GetClientCertificate(&tls.CertificateRequestInfo{})
@@ -135,7 +135,6 @@ func LoadClientAuthContext(fileSvc fs.RuntimeFileService, cfg *config.Config) (*
 		UserID:               creds.UserID,
 		OperatorID:           creds.OperatorID,
 		ClientCert:           cfg.CLICertFile(),
-		ClientKey:            cfg.CLIKeyFile(),
 		Certificate:          cert,
 		GetClientCertificate: source.GetClientCertificate,
 	}, nil

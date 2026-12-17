@@ -3,8 +3,8 @@ doc_id: codemap
 title: ztd Code Map
 audience: maintainers and coding agents
 status: current
-version: v1.11.0
-last_updated: 2026-11-22
+version: v1.15.0
+last_updated: 2026-12-17
 owners:
   - cmd/ztd/main.go
   - internal/cli/cmd/main.go
@@ -139,7 +139,7 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 
 | Path | Owns |
 | :--- | :--- |
-| `cmd/ztd/` | Go binary entry point. `main` passes build metadata into `serve.VersionInfo` and calls `cmd.ExecuteWithVersionInfo`. |
+| `cmd/ztd/` | Go binary entry point. Handles internal `__ztd-sandbox-exec` kernel-sandbox re-exec before CLI dispatch; otherwise passes build metadata into `serve.VersionInfo` and calls `cmd.ExecuteWithVersionInfo`. |
 | `internal/cli/` | CLI commands, API client, authentication, configuration, frontend-origin checks, process management, foreground Gateway and Operator startup, SSE, streams, platform helpers, TUI, and onboarding wizard. |
 | `internal/services/` | Gateway, outbound Operator, governance, transport, persistence, execution, evaluation, compliance, inference, public disclosure, and supporting services. |
 | `internal/constants/` | Go constants for paths, errors, protocol identifiers, permissions, Operator types (`OperatorType`) and capabilities (`OperatorCapabilities`), and runtime behavior. |
@@ -209,12 +209,12 @@ Live group inventory: `./ztd --help`. Group placement: `INV-CLI-01`. Name except
 | :--- | :--- | :--- | :--- | :--- |
 | `gw` | `gw` | `internal/cli/cmd/gw/` | `gateway` | Gateway lifecycle, data, security, and tunnel commands. `gateway_start_running.go` decides whether `gw start` reuses a running Gateway by comparing explicitly set startup flags with its launch profile. `gw recover` installs a saved master-key recovery key. |
 | `login`, `logout` | `authcmd` | `internal/cli/cmd/auth/` | | Top-level sign-in (`login` defaults to headless `login cli`; `login web` uses browser) and sign-out (`logout`, `logout web`, `logout cli`); shares `auth` package and enrollment runner. |
-| `auth` | `authcmd` | `internal/cli/cmd/auth/` | | User and platform enrollment, sessions, and approvals. |
+| `auth` | `authcmd` | `internal/cli/cmd/auth/` | | User and platform enrollment, sessions, approvals, `approve-recovery` (`--gateway-host`), and hidden headless Linux `key-agent`. |
 | `consensus` | `consensuscmd` | `internal/cli/cmd/consensus/` | | Gateway L2 consensus: `status` (bound provider, quorum, signer readiness, posture), `enroll app` (governed application binding), `enroll tribunal --model <tag>` (Gateway-hosted Tribunal panel pinned to one frozen registry model, local or hosted), and `unbind`. |
 | `mcp` | `mcp` | `internal/cli/cmd/mcp/` | | MCP stdio serving, agent integration, and hosted provider readiness checks (`agent_hosted.go`). |
-| `operator` | `operatorcmd` | `internal/cli/cmd/operator/` | `operators` | Operator `list`, `show`, `bind`, governed `run` and `stop`, foreground `start`, `recover`, `reset-identity`, `terminate`, binary copy (`cp`, `scp`), streams, `gateway-preflight`, and fleet `deploy`. Local and SSH deploy live in `operator_deploy.go` and delegate execution mechanics to `internal/services/operatordeploy/`. Procedure: [Connect Many Operators](../guides/connect_operator_to_gateway.md#connect-many-operators). |
+| `operator` | `operatorcmd` | `internal/cli/cmd/operator/` | `operators` | Operator `list`, `show`, `bind`, `link-key`, governed `run` and `stop`, foreground `start`, `recover`, `reset-identity`, `terminate`, binary copy (`cp`, `scp`), streams, `gateway-preflight`, and fleet `deploy`. Local and SSH deploy live in `operator_deploy.go` and delegate execution mechanics to `internal/services/operatordeploy/`. Procedure: [Connect Many Operators](../guides/connect_operator_to_gateway.md#connect-many-operators). |
 | `autochthon` | `autochthoncmd` | `internal/cli/cmd/autochthon/` | | Gateway-less foreground runtime: host sampling and local prior under `.ztd/autochthon/`, and read-only `status` reporting. Not an Operator mode; refuses Gateway-facing flags. |
-| `vault` | `vaultcmd` | `internal/cli/cmd/vault/` | | Local vault init, unlock, rekey, status, and reset. |
+| `vault` | `vaultcmd` | `internal/cli/cmd/vault/` | | Local vault init, unlock, rekey, status, `set-secret`, and reset. |
 | `test` | `testcmd` | `internal/cli/cmd/test/` | `tests` | Unit, integration, e2e, coverage, lint, chaos, summary, `public-loop`, `scale`, `release-smoke`, `eval-loop`, and `conformance-loop`. |
 | `audit` | `audit` | `internal/cli/cmd/audit/` | `audits` | Event receipt (`event-receipts`, `export`), raw event (`events`), summary, report, verify, and L2 consensus vote (`votes`) queries against a running Gateway. |
 | `report` | `report` | `internal/cli/cmd/report/` | `reports` | Deterministic CSV evidence generation and `verify` over the persistent stores. |
@@ -223,7 +223,8 @@ Live group inventory: `./ztd --help`. Group placement: `INV-CLI-01`. Name except
 | `tui` | `tuicmd` | `internal/cli/cmd/tui/` | | Tactical Governance Console. |
 | `version` | `version` | `internal/cli/cmd/version/` | | Build metadata. Optional FIPS module status is `./ztd version --help`. |
 | `compliance` | `compliancecmd` | `internal/cli/cmd/compliance/` | `compliances` | `ksi`, `ksi-history`, `overlay`, `release-evidence`, `release-prepare`, `evidence`, `evidence-graph`, and `report`. |
-| `eval` | `eval` | `internal/cli/cmd/eval/` | | `models`, `campaigns`, `runs`, `missions`, `rollout`, `jobs`, `formations`, `gates`, `conformance`, `suites`, `query`, `backup`, `restore`, and `quickstart`. Also constructs `public restore`. |
+| `eval` | `eval` | `internal/cli/cmd/eval/` | | `models`, `campaigns`, `runs`, `missions`, `rollout`, `jobs`, `formations`, `gates`, `conformance`, `pareto`, `suites`, `query`, `compact`, `backup`, `restore`, `export`, `import`, and `quickstart`, plus `BuildManageCatalog` for the Gateway Console control plane. Also constructs `public restore`. |
+| `harness` | `harness` | `internal/cli/cmd/harness/` | | Universal BYOA agent harness CLI: `template`, `validate`, and OpenAI/Anthropic-compatible governed `proxy` backed by Gateway `/mcp`. |
 
 Files at `internal/cli/cmd/` root own the root command, CLI renewal lifecycle wiring, and root and shared dependency tests. Factory-error tests reside beside the group they cover (`factory_error_<group>_test.go`). Factory rule is `INV-FS-08`.
 
@@ -353,12 +354,16 @@ Controller domains registered on HTTPS router (`HTTPHandlerDependencies`):
 | `internal/services/compliance/` | KSI evaluation and history, OSCAL support, catalog validation, evidence import and graph verification, and signed report bundles. |
 | `internal/services/evaluation/` | Model campaign controller, campaign Operator role resolution (`campaign_operator_topology.go`), governed command lane, deploy joiner (`deploy_joiner.go`), grading, evidence storage, conformance record storage and compliance admission (`conformance_store.go`, `conformance_compliance.go`), and campaign verification. `model_inventory.go` owns `HostedModelVariant` and hosted-model retention on freeze. `harness_roster.go` owns the harness roster: `target_operators` resolution, the roster prompt and `<operator_roster_update>`, fan-out grouping, and per-target workspace dispatch arguments. `devops_fleet_suite.go` holds the built-in `devops-fleet` suite. `campaign_live_events.go` owns `LiveEventReporter`, the best-effort observe producer push for assignment and fan-out progress. `campaign_scenario_budget.go` owns the per-scenario wall-clock budget, which credits provider retry waits. `query_scanner.go`, `query_index.go`, `query_engine.go`, `query_conversation.go`, and `query_export.go` own `QueryService` (cross-run local analytics over each run's sealed, stamp-validated query index, multi-field sorting, group-by aggregations, security-breach classification, deduplication, stratified curation, and outside-runtime dataset bundle export). `model_training.go` owns the LoRA training set that `ztd eval models train` blends from query bundles (`LoadTrainingBlend`, `WriteTrainingSet`, `training.json` provenance); the trainer is `scripts/lora.py`. |
 | `internal/services/evaluation/conformance/` | Governance conformance suite (`governance-conformance@1.1.0`). `cases` holds the catalogue and its validation, `drive` the ingress drivers, fault mutators, sentinel, and attended wrapper, `canary` the effect snapshots, and `oracle` (with `oracle/oracletest`) the anchors, receipt verification, and ledger bracket. `run` captures evidence and writes the record, `verify` recomputes verdicts offline, and `report` builds coverage and recall. |
+| `internal/services/evaluation/envruntime/` | Stateful MCP benchmark environments (`agentdojo`, `injecagent`, 33 vendored Gray Swan `ipi-arena` behaviors, `asb`) and JSON-RPC 2.0 stdio/HTTP server (`ztd eval pareto serve`). |
+| `internal/services/evaluation/pareto/` | Head-to-head Utility-vs-ASR Pareto runner, offline SHA-256 and receipt verifier, encrypted/scoped persistence store, and Markdown/JSON report renderer (`ztd eval pareto`). |
 | `internal/services/execution/` | Command execution, governed file edits, and bounded filesystem search/listing (`fs_grep`, `fs_list`). Each command runs in a `proctree` tree (`internal/proctree/`), so cancel, timeout, and `Stop` kill the whole tree; a command that finishes normally keeps the processes it deliberately started. |
+| `internal/services/execution/sandbox/` | OS kernel sandbox (`SandboxProfile`, unprivileged Linux Landlock LSM ABI v1–v4 + Seccomp-BPF + `setrlimit` via `__ztd-sandbox-exec`, macOS Seatbelt) and `WorkspaceSnapshot` rollback. |
+| `internal/services/harness/` | Universal BYOA agent harness: `agent-harness.v1` `AgentManifest` and `WorkflowGraph` DAG validator, OpenAI/Anthropic-compatible governed proxy (`GovernedAgentProxy`), and sandboxed `ExternalSUTDriver` (`ztd harness`). |
 | `internal/services/fs/` | Scoped `.ztd/` runtime file operations. |
 | `internal/services/ztdbinaries/` | Deployment-binary catalog, reader, and publisher. CLI wrapper: `internal/tools/ztdbinaries/`. |
 | `internal/services/gateway/` | Gateway HTTP and control plane, including child packages in HTTP boundary table. |
 | `internal/services/gateway/embedded/` | In-process Operator substrate (`INV-MODE-02`). |
-| `internal/services/governance/` | L1, L2, L3, L4, L5, governance interfaces, state-root providers, signer stores, and public-key export. |
+| `internal/services/governance/` | L1, L2, L3, L4, L5, `DataFlowPolicyGuard` (dynamic taint ledger, pre-taint capability scope, deterministic CEL policy engine, opaque secret handles), governance interfaces, state-root providers, signer stores, and public-key export. |
 | `internal/services/inference/` | Inference dispatch (`internal/services/inference/dispatch/`), provider backends, and attempt storage. `hosted_backend.go` owns `HostedBackend`, `NewHostedBackends`, and `NewHostedBackend`; `hosted_response.go` owns shared SSE framing, bounded capture, reroute checks, and egress attestation assembly (`provider_http.go` provides raw HTTP transport without redirects); `gemini_backend.go`, `anthropic_backend.go` (`anthropic_messages.go`, `anthropic_stream.go`), and `openai_backend.go` (`openai_responses.go`, `openai_stream.go`) implement the hosted clients. `systemone.go` (local Ollama) and `typesafe_backend.go` (explicitly opted-in hosted Jev) implement typed decision backends. `dispatch/dispatch.go` owns hosted routing and `recordHostedProvenance`. `dispatch/retry.go` owns `TransientRetry`, the 5 s, 20 s, and 40 s policy for provider-requested retries. `llamacpp_server.go` owns `LlamaCppServer`, the supervisor of the managed llama.cpp `llama-server` router (`--inference-llamacpp-managed`); its `Restart` replaces the router after a model stage. `inferencetest/` holds llama.cpp router test support: `FakeLlamaCppRouter` and `inferencetest/llamaserver`, a fake `llama-server` executable and `Managed`, a managed runtime over it for lifecycle tests. |
 | `internal/services/inference/provider_observer/` | Provider-boundary GPU and RAM sampling. |
 | `internal/services/inference/model_provenance/` | Storage-side model weight attestation. `hosted.go` derives the hosted attestation window (`HOSTED_PROVIDER_REPORTED`) from the Inference Operator's signed hosted egress attestation. |

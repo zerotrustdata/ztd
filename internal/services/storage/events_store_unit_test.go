@@ -16,6 +16,9 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/pqcrypto"
+	"github.com/zerotrustdata/ztd/internal/services/fs"
+	"github.com/zerotrustdata/ztd/internal/services/keystore"
+	"github.com/zerotrustdata/ztd/internal/services/keystore/keystoretest"
 	"github.com/zerotrustdata/ztd/internal/services/sqliteutil"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
@@ -424,5 +427,56 @@ func TestListEventReceiptsSince_DefaultLimit(t *testing.T) {
 	}
 	if receipts != nil {
 		t.Error("ListEventReceiptsSince with nil db should return nil receipts")
+	}
+}
+
+func TestEncryptEventsContent_CompressesLargePayloadsAndReadsLegacy(t *testing.T) {
+	root := testutil.TempDir(t)
+	fileSvc, err := fs.NewRuntimeFileService(root, testutil.NewTestLogger())
+	if err != nil {
+		t.Fatalf("new file service: %v", err)
+	}
+	ks, err := keystore.NewWithFS(fileSvc, testutil.NewTestLogger(), keystore.Options{Keyring: keystoretest.NewMemoryKeyring()})
+	if err != nil {
+		t.Fatalf("new keystore: %v", err)
+	}
+	if err := ks.Initialize(); err != nil {
+		t.Fatalf("init keystore: %v", err)
+	}
+	if err := ks.InitVault(); err != nil {
+		t.Fatalf("init vault: %v", err)
+	}
+	v, err := ks.OpenVault()
+	if err != nil {
+		t.Fatalf("open vault: %v", err)
+	}
+
+	large := `{"receipt":` + strings.Repeat(`{"stage":"l5","outcome":"pass"},`, 80) + `{}}`
+	cipher, err := encryptEventsContent(v, eventColumnContentText, "seq:1", large)
+	if err != nil {
+		t.Fatalf("encryptEventsContent: %v", err)
+	}
+	if len(cipher) >= len(large)/2 {
+		t.Fatalf("expected compressed ciphertext < %d bytes, got %d", len(large)/2, len(cipher))
+	}
+	got, err := decryptEventsContent(v, eventColumnContentText, "seq:1", cipher)
+	if err != nil {
+		t.Fatalf("decryptEventsContent: %v", err)
+	}
+	if got != large {
+		t.Fatalf("round-trip mismatch")
+	}
+
+	// Legacy uncompressed ciphertext encrypted directly with v.EncryptWithAAD still opens cleanly.
+	legacyCipher, err := v.EncryptWithAAD([]byte(large), EventsContentAAD(eventColumnContentText, "seq:2"))
+	if err != nil {
+		t.Fatalf("legacy EncryptWithAAD: %v", err)
+	}
+	gotLegacy, err := decryptEventsContent(v, eventColumnContentText, "seq:2", legacyCipher)
+	if err != nil {
+		t.Fatalf("decrypt legacy: %v", err)
+	}
+	if gotLegacy != large {
+		t.Fatalf("legacy round-trip mismatch")
 	}
 }

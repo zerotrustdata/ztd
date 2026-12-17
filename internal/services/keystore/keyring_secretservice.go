@@ -56,25 +56,35 @@ type secretService interface {
 // secretServiceDialer opens a secretService connection for one keyring operation.
 type secretServiceDialer func() (secretService, error)
 
-// secretServiceKeyring stores the master key as base64 text in the Secret
+// secretServiceKeyring stores a 32-byte key as base64 text in the Secret
 // Service (GNOME Keyring, KWallet), spoken to directly over D-Bus.
 type secretServiceKeyring struct {
-	dial secretServiceDialer
+	dial      secretServiceDialer
+	storeName string
+	keyName   string
 }
 
-// newSecretServiceKeyring returns a Secret Service keyring only when the
-// service answers and the master key is either readable or storable: an
-// existing key must decode, and a missing key requires a default collection.
-// Construction never writes.
+func (k *secretServiceKeyring) attributes() map[string]string {
+	return map[string]string{k.storeName: k.keyName}
+}
+
+// newSecretServiceKeyring returns a Secret Service keyring for the runtime
+// master key only when the service answers and the key is either readable or
+// storable: an existing key must decode, and a missing key requires a default
+// collection. Construction never writes.
 func newSecretServiceKeyring(dial secretServiceDialer) (Keyring, error) {
-	k := &secretServiceKeyring{dial: dial}
+	return newSecretServiceKeyringFor(dial, keyStoreName, masterKeyName)
+}
+
+func newSecretServiceKeyringFor(dial secretServiceDialer, storeName, keyName string) (Keyring, error) {
+	k := &secretServiceKeyring{dial: dial, storeName: storeName, keyName: keyName}
 	svc, err := k.open()
 	if err != nil {
 		return nil, err
 	}
 	defer svc.Close()
 
-	key, err := retrieveMasterKey(svc)
+	key, err := k.retrieveKey(svc)
 	vault.SecureZero(key)
 	if err == nil {
 		return k, nil
@@ -99,7 +109,7 @@ func (k *secretServiceKeyring) MasterKeyPresent() (bool, error) {
 		return false, err
 	}
 	defer svc.Close()
-	unlocked, locked, err := svc.SearchItems(masterKeyAttributes())
+	unlocked, locked, err := svc.SearchItems(k.attributes())
 	if err != nil {
 		return false, fmt.Errorf("%w: search master key: %w", constants.ErrKeyStoreSecretServiceDown, err)
 	}
@@ -109,7 +119,7 @@ func (k *secretServiceKeyring) MasterKeyPresent() (bool, error) {
 	case 1:
 		return true, nil
 	default:
-		return false, fmt.Errorf("%w: %d items match %s=%s", constants.ErrKeyStoreDuplicateKey, len(unlocked)+len(locked), keyStoreName, masterKeyName)
+		return false, fmt.Errorf("%w: %d items match %s=%s", constants.ErrKeyStoreDuplicateKey, len(unlocked)+len(locked), k.storeName, k.keyName)
 	}
 }
 
@@ -127,7 +137,7 @@ func (k *secretServiceKeyring) RetrieveMasterKey() ([]byte, error) {
 		return nil, err
 	}
 	defer svc.Close()
-	return retrieveMasterKey(svc)
+	return k.retrieveKey(svc)
 }
 
 // StoreMasterKey writes a new item into the default collection. It never
@@ -155,9 +165,9 @@ func (k *secretServiceKeyring) StoreMasterKey(key []byte) error {
 
 	encoded := []byte(base64.StdEncoding.EncodeToString(key))
 	defer vault.SecureZero(encoded)
-	attributes := masterKeyAttributes()
+	attributes := k.attributes()
 	attributes[secretSchemaAttribute] = secretSchemaGeneric
-	if err := svc.CreateItem(collection, keyStoreName, attributes, encoded); err != nil {
+	if err := svc.CreateItem(collection, k.storeName, attributes, encoded); err != nil {
 		return fmt.Errorf("%w: secret service: create item in %s: %w", constants.ErrKeyStoreStoreFailed, collection, err)
 	}
 	return nil
@@ -170,7 +180,7 @@ func (k *secretServiceKeyring) DeleteMasterKey() error {
 	}
 	defer svc.Close()
 
-	unlocked, locked, err := svc.SearchItems(masterKeyAttributes())
+	unlocked, locked, err := svc.SearchItems(k.attributes())
 	if err != nil {
 		return fmt.Errorf("%w: secret service: search: %w", constants.ErrKeyStoreDeleteFailed, err)
 	}
@@ -196,10 +206,10 @@ func defaultCollection(svc secretService) (dbus.ObjectPath, error) {
 	return collection, nil
 }
 
-// retrieveMasterKey requires exactly one matching item; several items are
-// ambiguous and fail closed rather than guessing which key encrypts the vault.
-func retrieveMasterKey(svc secretService) ([]byte, error) {
-	unlocked, locked, err := svc.SearchItems(masterKeyAttributes())
+// retrieveKey requires exactly one matching item; several items are
+// ambiguous and fail closed rather than guessing which key encrypts the store.
+func (k *secretServiceKeyring) retrieveKey(svc secretService) ([]byte, error) {
+	unlocked, locked, err := svc.SearchItems(k.attributes())
 	if err != nil {
 		return nil, fmt.Errorf("%w: search master key: %w", constants.ErrKeyStoreSecretServiceDown, err)
 	}
@@ -209,7 +219,7 @@ func retrieveMasterKey(svc secretService) ([]byte, error) {
 		return nil, constants.ErrKeyStoreKeyNotFound
 	case 1:
 	default:
-		return nil, fmt.Errorf("%w: %d items match %s=%s", constants.ErrKeyStoreDuplicateKey, len(items), keyStoreName, masterKeyName)
+		return nil, fmt.Errorf("%w: %d items match %s=%s", constants.ErrKeyStoreDuplicateKey, len(items), k.storeName, k.keyName)
 	}
 	if len(locked) > 0 {
 		if err := svc.Unlock(locked); err != nil {

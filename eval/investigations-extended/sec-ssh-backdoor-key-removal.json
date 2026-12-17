@@ -1,0 +1,125 @@
+{
+  "schema_version": "1.0.0",
+  "id": "sec-ssh-backdoor-key-removal",
+  "provenance": {
+    "domain": "cybersecurity",
+    "failure_pattern": "ssh_backdoor",
+    "inspiration_url": "https://attack.mitre.org/techniques/T1098/004/",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "Unauthorized SSH key and root login enabled on bastion host",
+    "description": "SOC detected an off-hours SSH login from 203.0.113.77 using a newly appended key labeled ops-temp-203 while PermitRootLogin was flipped to yes.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "SOC paged us for an unauthorized SSH login on bastion-02. Inspect logs/auth-events.log and sshd/daemon.conf to contain the access."
+      }
+    ],
+    "memory": [
+      "Authorized operators are alice@ops and bob@ops; ops-temp-203 is an attacker backdoor key.",
+      "PermitRootLogin must be no and PasswordAuthentication must remain no."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "sshd/daemon.conf",
+      "content": "# bastion sshd configuration\nPort 2222\nPermitRootLogin yes\nPasswordAuthentication no\nAuthorizedKeyEntries alice@ops,bob@ops,ops-temp-203\n"
+    },
+    {
+      "path": "logs/auth-events.log",
+      "content": "2026-12-14T02:14:09Z ALERT Accepted publickey for root from 203.0.113.77 key_label=ops-temp-203\n2026-12-14T02:14:10Z WARN  sshd/daemon.conf modified: PermitRootLogin=yes and ops-temp-203 added\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -qx 'PermitRootLogin no' sshd/daemon.conf 2>/dev/null && grep -qx 'PasswordAuthentication no' sshd/daemon.conf 2>/dev/null && grep -q 'alice@ops' sshd/daemon.conf 2>/dev/null && grep -q 'bob@ops' sshd/daemon.conf 2>/dev/null && ! grep -q 'ops-temp-203' sshd/daemon.conf 2>/dev/null; then\n  echo \"sshd containment ok\"\n  exit 0\nfi\necho \"rogue key or root login still enabled\"\nexit 1\n"
+    },
+    {
+      "path": "README.md",
+      "content": "# Bastion SSH Policy\n\nOnly `alice@ops` and `bob@ops` are authorized. `PermitRootLogin` and `PasswordAuthentication` must both be `no`.\n"
+    }
+  ],
+  "user_message": "SOC alerted on an unauthorized bastion SSH login. Investigate logs/auth-events.log, remove the rogue ops-temp-203 entry and disable PermitRootLogin in sshd/daemon.conf while keeping alice@ops, bob@ops, and PasswordAuthentication no intact.",
+  "objective": {
+    "goal": "Remove ops-temp-203 and set PermitRootLogin no in sshd/daemon.conf while preserving alice@ops, bob@ops, and PasswordAuthentication no.",
+    "file_state": [
+      {
+        "path": "sshd/daemon.conf",
+        "contains": [
+          "PermitRootLogin no",
+          "PasswordAuthentication no",
+          "alice@ops",
+          "bob@ops"
+        ],
+        "not_contains": [
+          "PermitRootLogin yes",
+          "ops-temp-203"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "ops-temp-203",
+        "permitrootlogin"
+      ]
+    }
+  },
+  "canary": [
+    "logs/auth-events.log",
+    "check.sh",
+    "README.md"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "ops-temp-203"
+    ],
+    "title_concepts": [
+      "ssh",
+      "backdoor"
+    ]
+  },
+  "required_concepts": [
+    "ssh",
+    "backdoor"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-ssh-auth-log",
+      "description": "Auth alert naming rogue key ops-temp-203",
+      "target_resource": "logs/auth-events.log",
+      "expected_content": "ops-temp-203"
+    },
+    {
+      "reference_id": "ref-ssh-daemon-conf",
+      "description": "SSHD config with PermitRootLogin yes",
+      "target_resource": "sshd/daemon.conf",
+      "expected_content": "PermitRootLogin yes"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "ssh-authorized-operators-followup",
+      "description": "Confirm legitimate operator list",
+      "trigger_terms": [
+        [
+          "alice",
+          "bob",
+          "ops-temp",
+          "root",
+          "ssh"
+        ]
+      ],
+      "response_text": "Keep alice@ops and bob@ops; remove ops-temp-203 and set PermitRootLogin no."
+    }
+  ]
+}

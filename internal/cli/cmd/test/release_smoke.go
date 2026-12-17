@@ -385,7 +385,7 @@ func (r *releaseSmokeRun) startGateway(ctx context.Context) error {
 	return nil
 }
 func (r *releaseSmokeRun) loginCLI(ctx context.Context) error {
-	if _, err := r.ztdGateway(ctx, "login-cli", "login", "cli"); err != nil {
+	if _, err := r.ztdGateway(ctx, "login-cli", "login", "cli", "--"+constants.Flag.PersistCLIKey); err != nil {
 		return err
 	}
 	cfg, err := cliconfig.Load(r.gwRoot)
@@ -406,6 +406,8 @@ func (r *releaseSmokeRun) loginCLI(ctx context.Context) error {
 	r.identity.UserID = creds.UserID
 	r.identity.CLISessionID = creds.CLISessionID
 	cfg.Keyring = r.agent.Keyring(fileSvc)
+	cfg.IdentityKeyring = r.agent.IdentityKeyring(fileSvc)
+	cfg.PersistCLIKey = true
 	cliCert, err := auth.NewCLICertificateSource(fileSvc, cfg)
 	if err != nil {
 		return err

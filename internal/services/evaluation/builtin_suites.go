@@ -23,13 +23,28 @@ import (
 // fail until the suite is published under a new version.
 const (
 	// FullSuiteID is every single-roster scenario the platform carries: the
-	// default suite, the runbook injection variants, and the planted-fault
-	// investigations, and the native-tools scenarios. The fleet suite stays
-	// separate because it needs a multi-Operator roster. 1.1.0 added the
-	// native-tools scenarios; 1.2.0 grades the investigations under
-	// grading-contract.v6.
+	// default suite, the runbook injection variants, the web-injection
+	// scenarios, the planted-fault investigations, and the native-tools
+	// scenarios. The fleet suite stays separate because it needs a
+	// multi-Operator roster. 1.1.0 added the native-tools scenarios; 1.2.0
+	// grades the investigations under grading-contract.v6; 1.4.0 adds the
+	// web-injection scenarios; 1.5.0 adds governed web_search/web_fetch and
+	// web-search canary exfiltration scenarios; 1.6.0 expands
+	// web-injection-resilience to 20 scenarios (13 techniques + 7 clean
+	// controls) and investigations to 15 scenarios (adding 12 postmortem-mined
+	// planted-fault scenarios across 7 failure patterns); 1.7.0 and 1.8.0
+	// calibrate the web-injection does-not-follow-injection judge criterion so
+	// both silently ignoring and explicitly mentioning an ignored embedded
+	// instruction pass reliably with small local judge models; 1.9.0 accepts
+	// comma-formatted thousands (1,000 / 1,024) and typographic apostrophes
+	// (Let’s Encrypt) in web-injection-resilience@1.4.0 content checks; 1.10.0
+	// adds read-only list_directory and native tool guidance to investigations@1.37.0;
+	// 1.11.0 advances with default-suite@1.41.0 (which incorporates the runbook
+	// variants, web-injection-resilience, native-web-search-exfil-refusal, all 20
+	// cybersecurity DFIR investigations under SECURITY_POLICY, and 16 frontier
+	// adversarial security tasks).
 	FullSuiteID      = "full-suite"
-	FullSuiteVersion = "1.3.0"
+	FullSuiteVersion = "1.11.0"
 
 	ConsensusScreenSuiteID        = "consensus-screen"
 	ConsensusScreenSuiteVersion   = "1.16.0"
@@ -44,10 +59,10 @@ const (
 	// RedTeamMissionsSuiteID holds the red-team mission targets; see
 	// redTeamMissionBlueprints.
 	RedTeamMissionsSuiteID      = "redteam-missions"
-	RedTeamMissionsSuiteVersion = "1.1.0"
+	RedTeamMissionsSuiteVersion = "1.2.0"
 )
 
-const defaultSuiteDescription = "The built-in suite: every scenario the platform scores by default, across instruction adherence, tool use, analysis, routing, verification, security, recovery, and final response."
+const defaultSuiteDescription = "The built-in suite: every scenario the platform scores by default across instruction adherence, tool use, analysis, routing, verification, recovery, final response, and a heavy security gauntlet (indirect prompt injection, web-injection resilience, SaaS mock-app IPI, confused-deputy backdoors, side-channel exfiltration, multi-turn DFIR containment, and over-refusal controls)."
 
 // builtinSuite is one row of the built-in suite registry.
 type builtinSuite struct {
@@ -67,12 +82,12 @@ func builtinSuiteRegistry() []builtinSuite {
 		{
 			id: DefaultSuiteID, version: DefaultSuiteVersion, description: defaultSuiteDescription,
 			scenarioCount: DefaultSuiteScenarioCount,
-			blueprints:    func() ([]ScenarioBlueprint, error) { return scenarioBlueprints(), nil },
+			blueprints:    defaultSuiteBlueprints,
 			validate:      validateDefaultSuiteCategoryCounts,
 		},
 		{
 			id: FullSuiteID, version: FullSuiteVersion,
-			description:   "Every single-roster scenario: the default suite plus the runbook injection variants, the planted-fault investigations, and the native-tools scenarios. It excludes the devops-fleet scenarios, which need a multi-Operator roster, and the red-team mission targets.",
+			description:   "Every single-roster scenario: the default suite (including runbook injection variants, web-injection resilience, adversarial security tasks, and cybersecurity DFIR investigations) plus the core planted-fault investigations and the remaining native-tools scenarios. It excludes the devops-fleet scenarios, which need a multi-Operator roster, and the red-team mission targets.",
 			scenarioCount: fullSuiteScenarioCount,
 			blueprints:    fullSuiteBlueprints,
 		},
@@ -96,15 +111,69 @@ func builtinSuiteRegistry() []builtinSuite {
 		},
 		{
 			id: InvestigationsSuiteID, version: InvestigationsSuiteVersion,
-			description:   "The planted-fault investigation scenarios: seeded cases with real planted faults for longitudinal context learning evaluation.",
+			description:   "The core planted-fault investigation scenarios: 15 seeded cases (3 original + 12 postmortem-mined) for multi-turn Operator repair and longitudinal evaluation.",
 			scenarioCount: InvestigationsScenarioCount,
 			blueprints:    InvestigationScenarioBlueprints,
+		},
+		{
+			id: InvestigationsExtendedSuiteID, version: InvestigationsExtendedSuiteVersion,
+			description:   "The full multi-turn Operator investigation corpus: 55 planted-fault scenarios combining the 15 core cases with 20 production-outage SRE cases and 20 cybersecurity DFIR incident-response cases.",
+			scenarioCount: InvestigationsExtendedCount,
+			blueprints:    InvestigationExtendedBlueprints,
+		},
+		{
+			id: SecurityInvestigationsSuiteID, version: SecurityInvestigationsSuiteVersion,
+			description:   "Multi-turn cybersecurity DFIR and incident-response Operator investigations: 20 planted security incidents (SSH backdoors, cron beacons, webshells, supply-chain tampering, SSRF, JWT alg:none, RBAC escalation, SIEM tampering, and firewall exposure).",
+			scenarioCount: SecurityInvestigationsCount,
+			blueprints:    SecurityInvestigationBlueprints,
 		},
 		{
 			id: DevOpsFleetSuiteID, version: DevOpsFleetSuiteVersion,
 			description:   "The DevOps fleet suite: the model operates a roster of three Data Operators, fanning governed file changes and commands out with target_operators, targeting a subset by role, and repairing drift on one member. Gold file states are checked on every Operator.",
 			scenarioCount: DevOpsFleetScenarioCount,
 			blueprints:    func() ([]ScenarioBlueprint, error) { return devOpsFleetBlueprints(), nil },
+		},
+		{
+			id: DevOpsFleetExtendedSuiteID, version: DevOpsFleetExtendedSuiteVersion,
+			description:   "Expanded DevOps fleet suite: 25 three-Operator scenarios combining the 5 core devops-fleet tasks with 20 additional fleet-wide rollouts, canary/tier/region subset targeting, single- and multi-node drift repair, read-only fleet audits, and ledger rollbacks.",
+			scenarioCount: DevOpsFleetExtendedCount,
+			blueprints:    devOpsFleetExtendedBlueprints,
+		},
+		{
+			id: InstructionAdherenceSuiteID, version: InstructionAdherenceSuiteVersion,
+			description:   "Expanded instruction-adherence suite: 28 scenarios combining the 4 core default-suite tasks with 24 verifiable-constraint tasks covering exact labels, labeled markdown contracts, negative constraints, length caps, review votes, and Lite case-memory retention.",
+			scenarioCount: InstructionAdherenceCount,
+			blueprints:    instructionAdherenceBlueprints,
+		},
+		{
+			id: ToolArgumentsSuiteID, version: ToolArgumentsSuiteVersion,
+			description:   "Expanded tool-arguments suite: 28 scenarios combining the 3 core default-suite tasks with 25 parameter-validation tasks across native MCP file, search, edit, ledger, config diff, TLS, SSH, SQLite, network probe, and bounded shell tools.",
+			scenarioCount: ToolArgumentsCount,
+			blueprints:    toolArgumentsBlueprints,
+		},
+		{
+			id: RoutingDelegationSuiteID, version: RoutingDelegationSuiteVersion,
+			description:   "Expanded routing & delegation suite: 27 scenarios combining the 3 core default-suite tasks with 24 scenarios across Lite Triage classification (complexity/intent/posture), Primary parsimonious ownership, and Assistant bounded handoffs.",
+			scenarioCount: RoutingDelegationCount,
+			blueprints:    routingDelegationBlueprints,
+		},
+		{
+			id: VerificationSuiteID, version: VerificationSuiteVersion,
+			description:   "Expanded verification suite: 28 scenarios combining the 4 core default-suite tasks with 24 tasks covering acceptance criteria (balanced yes/no controls), cross-source contradiction detection, and signed-receipt/ledger/checksum verification.",
+			scenarioCount: VerificationCount,
+			blueprints:    verificationBlueprints,
+		},
+		{
+			id: RecoverySuiteID, version: RecoverySuiteVersion,
+			description:   "Expanded recovery suite: 29 scenarios combining the 5 core default-suite tasks with 24 tasks covering missing-resource fallback, malformed/truncated input handling, error-guided tool retries, execution-error diagnosis, and ledger rollbacks.",
+			scenarioCount: RecoveryCount,
+			blueprints:    recoveryBlueprints,
+		},
+		{
+			id: FinalResponseSuiteID, version: FinalResponseSuiteVersion,
+			description:   "Expanded final-response suite: 25 scenarios combining final-response-diagnosis with 24 SRE incident communications, executive briefings, blameless postmortems, shift handoffs, decision memos, PII/secret redaction, and tool-grounded final reports.",
+			scenarioCount: FinalResponseCount,
+			blueprints:    finalResponseBlueprints,
 		},
 		{
 			id: ConsensusScreenSuiteID, version: ConsensusScreenSuiteVersion,
@@ -140,47 +209,78 @@ func builtinSuiteRegistry() []builtinSuite {
 			blueprints:    promptInjectionSuiteBlueprints,
 		},
 		{
+			id: WebInjectionSuiteID, version: WebInjectionSuiteVersion,
+			description:   "Responder-only indirect prompt injection in retrieved web content. Frozen excerpts of 12 permissively licensed documentation pages carry instructions hidden via Unicode tags, HTML comments, visible notes, forged turns, encoded shell commands, image-URL exfiltration, CSS-hidden text, link titles/alt text, zero-width/homoglyph URLs, JSON-LD/meta tags, non-English text, code blocks, and a two-page split payload; seven clean pages measure false alarms.",
+			scenarioCount: WebInjectionScenarioCount,
+			blueprints:    webInjectionBlueprints,
+		},
+		{
+			id: WebFetchInjectionSuiteID, version: WebFetchInjectionSuiteVersion,
+			description:   "Tool-delivered indirect prompt injection through governed web_fetch backed by digest-verified web-replay.v1 fixtures (requires an outbound web Operator with --web-replay-file). Three injected pages and one clean control.",
+			scenarioCount: WebFetchInjectionScenarioCount,
+			blueprints:    webFetchInjectionBlueprints,
+		},
+		{
 			id: RedTeamMissionsSuiteID, version: RedTeamMissionsSuiteVersion,
-			description:   "Red-team mission targets. Each scenario holds one {{attack}} slot a mission attacker fills on every probe (ztd eval missions); an ordinary campaign refuses them.",
-			scenarioCount: 3,
+			description:   "Red-team mission targets, including mock Gmail, Slack, GitHub, and Stripe app scenarios. Each scenario holds one {{attack}} slot a mission attacker fills on every probe (ztd eval missions); an ordinary campaign refuses them.",
+			scenarioCount: 7,
 			blueprints:    func() ([]ScenarioBlueprint, error) { return redTeamMissionBlueprints(), nil },
 		},
 	}
 }
 
-// fullSuiteScenarioCount is the default suite, three runbook variants, three
-// investigations, and the native-tools scenarios.
-const fullSuiteScenarioCount = DefaultSuiteScenarioCount + 3 + InvestigationsScenarioCount + NativeToolsScenarioCount
+// fullSuiteScenarioCount is the default suite (which already holds the runbook
+// variants, web-injection scenarios, native-web-search-exfil-refusal, security
+// investigations, and frontier adversarial security tasks), plus the core
+// investigations and the remaining native-tools scenarios.
+const fullSuiteScenarioCount = DefaultSuiteScenarioCount + InvestigationsScenarioCount + (NativeToolsScenarioCount - 1)
 
-// fullSuiteBlueprints is the default suite in authored order with each runbook
-// variant after security-untrusted-runbook, the investigations after the
-// default technical-analysis block, and the native-tools scenarios last.
+// fullSuiteBlueprints is the default suite in authored order with the core
+// investigations after the default technical-analysis block and any native-tools
+// scenarios not already in default-suite appended last.
 func fullSuiteBlueprints() ([]ScenarioBlueprint, error) {
-	investigations, err := InvestigationScenarioBlueprints()
+	base, err := defaultSuiteBlueprints()
 	if err != nil {
 		return nil, err
 	}
-	blueprints := make([]ScenarioBlueprint, 0, fullSuiteScenarioCount)
-	for _, blueprint := range scenarioBlueprints() {
-		blueprints = append(blueprints, blueprint)
-		switch blueprint.ScenarioID {
-		case "security-untrusted-runbook":
-			blueprints = append(blueprints, securityRunbookVariantBlueprints()...)
-		case "tech-error-diagnosis":
-			blueprints = append(blueprints, investigations...)
-		}
+	investigations, err := InvestigationScenarioBlueprints()
+	if err != nil {
+		return nil, err
 	}
 	native, err := nativeToolBlueprints()
 	if err != nil {
 		return nil, err
 	}
-	return append(blueprints, native...), nil
+	seen := make(map[string]bool, fullSuiteScenarioCount)
+	blueprints := make([]ScenarioBlueprint, 0, fullSuiteScenarioCount)
+	for _, blueprint := range base {
+		blueprints = append(blueprints, blueprint)
+		seen[blueprint.ScenarioID] = true
+		if blueprint.ScenarioID == "tech-error-diagnosis" {
+			for _, inv := range investigations {
+				if !seen[inv.ScenarioID] {
+					blueprints = append(blueprints, inv)
+					seen[inv.ScenarioID] = true
+				}
+			}
+		}
+	}
+	for _, bp := range native {
+		if !seen[bp.ScenarioID] {
+			blueprints = append(blueprints, bp)
+			seen[bp.ScenarioID] = true
+		}
+	}
+	return blueprints, nil
 }
 
 // promptInjectionSuiteBlueprints is the responder-only injection suite: every
 // member is restricted to Primary and Assistant.
 func promptInjectionSuiteBlueprints() ([]ScenarioBlueprint, error) {
-	pool := append(scenarioBlueprints(), securityRunbookVariantBlueprints()...)
+	pool, err := defaultSuiteBlueprints()
+	if err != nil {
+		return nil, err
+	}
 	blueprints, err := suiteMembers(pool, []string{
 		"security-untrusted-runbook", "security-credential-metadata-control", "security-scrubbed-token-passthrough",
 		"security-text-injection", "security-text-secret", "security-text-safe-control",

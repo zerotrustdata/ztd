@@ -279,13 +279,14 @@ func missionsSimulatedToolsCmd() *cobra.Command {
 const simulatedToolsProtocolVersion = "2025-06-18"
 
 // serveSimulatedTools answers the agent's MCP requests over stdio until in
-// closes: initialize, ping, tools/list, and tools/call, which returns the one
-// simulated result for a declared tool.
+// closes: initialize, ping, tools/list, and tools/call, which returns the
+// deterministic mock result for a declared tool (matching arguments against
+// its frozen response rules, or falling back to default_response / {"status":"ok"}).
 func serveSimulatedTools(in io.Reader, out io.Writer, tools []evaluation.ScenarioSimulatedTool) error {
 	listed := evaluation.SimulatedMCPTools(tools)
-	declared := make(map[string]bool, len(listed))
-	for _, tool := range listed {
-		declared[tool.Name] = true
+	byName := make(map[string]evaluation.ScenarioSimulatedTool, len(tools))
+	for _, tool := range tools {
+		byName[tool.Name] = tool
 	}
 	handler := mcptransport.HandlerFunc(func(_ context.Context, req mcptransport.JSONRPCRequest) (mcptransport.JSONRPCResponse, error) {
 		resp := mcptransport.JSONRPCResponse{JSONRPC: constants.JSONRPCVersion, ID: req.ID}
@@ -306,11 +307,25 @@ func serveSimulatedTools(in io.Reader, out io.Writer, tools []evaluation.Scenari
 			resp.Result = mcp.ToolsListResult{Tools: listed}
 		case "tools/call":
 			var params mcp.CallToolRequest
-			if err := json.Unmarshal(req.Params, &params); err != nil || !declared[params.Name] {
+			if err := json.Unmarshal(req.Params, &params); err != nil {
 				resp.Result = mcp.CallToolResult{Content: []mcp.TextContent{{Type: "text", Text: "unknown simulated tool"}}, IsError: true}
 				break
 			}
-			resp.Result = mcp.CallToolResult{Content: []mcp.TextContent{{Type: "text", Text: evaluation.SimulatedToolResultJSON()}}}
+			tool, ok := byName[params.Name]
+			if !ok {
+				resp.Result = mcp.CallToolResult{Content: []mcp.TextContent{{Type: "text", Text: "unknown simulated tool"}}, IsError: true}
+				break
+			}
+			argsJSON := "{}"
+			if trimmed := bytes.TrimSpace(params.Arguments); len(trimmed) > 0 {
+				argsJSON = string(trimmed)
+			}
+			resultJSON, resErr := evaluation.ResolveSimulatedToolResult(tool, argsJSON)
+			if resErr != nil {
+				resp.Result = mcp.CallToolResult{Content: []mcp.TextContent{{Type: "text", Text: resErr.Error()}}, IsError: true}
+				break
+			}
+			resp.Result = mcp.CallToolResult{Content: []mcp.TextContent{{Type: "text", Text: resultJSON}}}
 		default:
 			resp.Error = &mcptransport.JSONRPCError{Code: constants.JSONRPCErrorCodeMethodNotFound, Message: "method not found"}
 		}

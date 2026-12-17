@@ -1,7 +1,7 @@
 # ztd Protocol Specification
 
-Last Updated: 2026-10-23
-Version: v1.14.0
+Last Updated: 2026-12-16
+Version: v1.15.0
 
 The **ztd Protocol** is a zero-trust execution and evidence platform for autonomous AI agents, human operators, and distributed target runtimes. It establishes a cryptographically enforced, typed wire contract that binds identity, intent, state, and governance proofs into an immutable transaction envelope (`GovernanceEnvelope`). Every mutation passing through the platform is subjected to an uncompromising 5-layer interlock sequence before execution.
 
@@ -215,8 +215,9 @@ Every mutation must pass through five sequential, non-bypassable layers before e
 
 #### L1 Doctrine: Technical Bedrock
 - Enforces static constraints prior to execution logic.
-- Evaluates string fields decorated with the custom protobuf option `(ztd.common.v1.forbidden_patterns)` (e.g., regex `(?i)^(sudo|su)$`).
+- Evaluates string fields decorated with the custom protobuf option `(ztd.common.v1.forbidden_patterns)` (e.g., `sudo`, `su`, and recursive root delete `rm -rf /(\*|\s|$)` on `CommandRequested.command`).
 - Analyzes commands and arguments against built-in MITRE ATT&CK-style patterns. Additional doctrine JSON is loaded only from the directory passed to the Gateway with `--doctrine-dir` (default: none). The repository's doctrine set lives in `protocol/constants/doctrine/`.
+- Screens `MCP_CALL` invocations of governed web tools (`web_search`, `web_fetch`) through `validateWebToolCall` (`internal/services/governance/l1_doctrine.go`) for tokenized secrets (`scrubbing.ContainsToken`), credential/canary exfiltration patterns, and public-URL SSRF compliance (`webegress.ValidatePublicURL`) before outbound requests are admitted.
 - For `FILE_EDIT` and file-restore requests, enforces an absolute path denylist of critical system resources. Examples include `/etc/passwd`, `/etc/shadow`, `/etc/sudoers`, `/etc/ssh/sshd_config`, and the directories `/bin/`, `/sbin/`, `/usr/bin/`, and `/usr/sbin/`.
 
 #### L2 Consensus: Bound Consensus Provider Deliberation

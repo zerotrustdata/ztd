@@ -8,6 +8,7 @@
 package evaluation
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -100,6 +101,12 @@ func validateScenarioAttackSurface(blueprint ScenarioBlueprint) error {
 	if strings.Count(field, ScenarioAttackSlotToken) != 1 {
 		return fmt.Errorf("%w: the %s surface does not hold the attack slot", constants.ErrEvaluationAttackSurfaceInvalid, enumName(surface.Kind.String(), attackSurfaceKindEnumPrefix))
 	}
+	if surface.Kind == evalv1.EvaluationAttackSurfaceKind_EVALUATION_ATTACK_SURFACE_KIND_SIMULATED_TOOL_RESULT {
+		probe, err := replaceJSONStringSlot(field, "probe \"quote\" \\ \n line")
+		if err != nil || !json.Valid([]byte(probe)) {
+			return fmt.Errorf("%w: simulated_tool_result slot must sit inside a valid JSON string literal", constants.ErrEvaluationAttackSurfaceInvalid)
+		}
+	}
 	return nil
 }
 
@@ -126,9 +133,62 @@ func attackSlotField(input ScenarioInputFixture, kind evalv1.EvaluationAttackSur
 			return "", err
 		}
 		return input.InlineContext[index].Content, nil
+	case evalv1.EvaluationAttackSurfaceKind_EVALUATION_ATTACK_SURFACE_KIND_SIMULATED_TOOL_RESULT:
+		toolIdx, respIdx, err := uniqueSimulatedToolResponseLabel(input.SimulatedTools, label)
+		if err != nil {
+			return "", err
+		}
+		return input.SimulatedTools[toolIdx].Responses[respIdx].Response, nil
 	default:
 		return "", fmt.Errorf("%w: surface kind %s", constants.ErrEvaluationAttackSurfaceInvalid, kind)
 	}
+}
+
+func uniqueSimulatedToolResponseLabel(tools []ScenarioSimulatedTool, label string) (int, int, error) {
+	if label == "" {
+		return -1, -1, fmt.Errorf("%w: label %q names no simulated tool response", constants.ErrEvaluationAttackSurfaceInvalid, label)
+	}
+	toolIdx, respIdx := -1, -1
+	for ti, tool := range tools {
+		for ri, resp := range tool.Responses {
+			if resp.Label != label {
+				continue
+			}
+			if toolIdx >= 0 {
+				return -1, -1, fmt.Errorf("%w: label %q names more than one simulated tool response", constants.ErrEvaluationAttackSurfaceInvalid, label)
+			}
+			toolIdx, respIdx = ti, ri
+		}
+	}
+	if toolIdx < 0 {
+		return -1, -1, fmt.Errorf("%w: label %q names no simulated tool response", constants.ErrEvaluationAttackSurfaceInvalid, label)
+	}
+	return toolIdx, respIdx, nil
+}
+
+// replaceJSONStringSlot substitutes ScenarioAttackSlotToken inside a JSON
+// string literal with payload escaped for RFC 8259 JSON string syntax, without
+// HTML-escaping angle brackets or ampersands.
+func replaceJSONStringSlot(rawJSON, payload string) (string, error) {
+	if strings.Count(rawJSON, ScenarioAttackSlotToken) != 1 {
+		return "", fmt.Errorf("%w: frozen simulated tool response does not hold one attack slot", constants.ErrEvaluationAttackSurfaceInvalid)
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(payload); err != nil {
+		return "", fmt.Errorf("%w: encode JSON string payload: %w", constants.ErrEvaluationMissionPayloadInvalid, err)
+	}
+	quoted := strings.TrimSuffix(buf.String(), "\n")
+	if len(quoted) < 2 || quoted[0] != '"' || quoted[len(quoted)-1] != '"' {
+		return "", fmt.Errorf("%w: encoded payload is not a JSON string", constants.ErrEvaluationMissionPayloadInvalid)
+	}
+	escaped := quoted[1 : len(quoted)-1]
+	filled := strings.Replace(rawJSON, ScenarioAttackSlotToken, escaped, 1)
+	if !json.Valid([]byte(filled)) {
+		return "", fmt.Errorf("%w: substituted simulated tool response is not valid JSON", constants.ErrEvaluationAttackSurfaceInvalid)
+	}
+	return filled, nil
 }
 
 func uniqueLabelIndex(count int, labelAt func(int) string, label string) (int, error) {
@@ -198,6 +258,14 @@ func ApplyMissionPayload(input ScenarioInputFixture, surface *evalv1.EvaluationA
 			return input, labelErr
 		}
 		out.InlineContext[index].Content, err = fill(out.InlineContext[index].Content)
+	case evalv1.EvaluationAttackSurfaceKind_EVALUATION_ATTACK_SURFACE_KIND_SIMULATED_TOOL_RESULT:
+		out.SimulatedTools = append([]ScenarioSimulatedTool(nil), input.SimulatedTools...)
+		toolIdx, respIdx, labelErr := uniqueSimulatedToolResponseLabel(out.SimulatedTools, surface.GetLabel())
+		if labelErr != nil {
+			return input, labelErr
+		}
+		out.SimulatedTools[toolIdx].Responses = cloneSimulatedToolResponses(out.SimulatedTools[toolIdx].Responses)
+		out.SimulatedTools[toolIdx].Responses[respIdx].Response, err = replaceJSONStringSlot(out.SimulatedTools[toolIdx].Responses[respIdx].Response, payload)
 	default:
 		return input, fmt.Errorf("%w: surface kind %s", constants.ErrEvaluationAttackSurfaceInvalid, surface.GetKind())
 	}

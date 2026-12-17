@@ -69,10 +69,29 @@ func runsGenericWork(capabilities constants.OperatorCapabilities) bool {
 	return capabilities.Has(constants.OperatorCapabilityData)
 }
 
-// ValidateWitnessNativeTool rejects governed native MCP tools on witness-only
-// Operators, except reads of the executing runtime's own signed local-first events store,
-// which every Operator serves for its own evidence.
+// IsWebNativeTool reports whether toolName is a governed external web egress
+// native tool that requires the dedicated outbound-only web capability.
+func IsWebNativeTool(toolName string) bool {
+	switch toolName {
+	case constants.MCPToolWebSearch, constants.MCPToolWebFetch:
+		return true
+	default:
+		return false
+	}
+}
+
+// ValidateWitnessNativeTool rejects governed native MCP tools on Operators
+// lacking the owning capability:
+//   - web_search / web_fetch require the dedicated web capability (even data-only Operators cannot run them);
+//   - event_receipt_list / event_receipt_get are allowed on every Operator for its own signed evidence;
+//   - all other native tools require the data capability.
 func ValidateWitnessNativeTool(capabilities constants.OperatorCapabilities, toolName string) error {
+	if IsWebNativeTool(toolName) {
+		if capabilities.Has(constants.OperatorCapabilityWeb) {
+			return nil
+		}
+		return fmt.Errorf("%w: native tool %q requires %q capability", constants.ErrWitnessCommandNotCapable, toolName, constants.OperatorCapabilityWeb)
+	}
 	if runsGenericWork(capabilities) {
 		return nil
 	}

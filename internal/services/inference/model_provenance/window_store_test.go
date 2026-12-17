@@ -9,12 +9,15 @@ package model_provenance
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/services/sqliteutil"
 	"github.com/zerotrustdata/ztd/internal/services/storage/storagetest"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
@@ -93,4 +96,41 @@ func TestWindowStore_SaveAndLoadRejectPathHostileAttemptID(t *testing.T) {
 	require.ErrorIs(t, store.Save(ctx, testAttestationWindow(t, "a/b")), constants.ErrInferenceProviderAttemptIDInvalid)
 	_, err = store.Load(ctx, "a/b")
 	assert.ErrorIs(t, err, constants.ErrInferenceProviderAttemptIDInvalid)
+}
+
+func TestWindowStore_CompressesReadsLegacyAndPrunes(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	fileSvc := storagetest.NewTestFileSvc(t, testutil.TempDir(t))
+	store, err := NewWindowStore(fileSvc)
+	require.NoError(t, err)
+
+	window := testAttestationWindow(t, "attempt-compressed")
+	require.NoError(t, store.Save(ctx, window))
+
+	relPath := filepath.Join(constants.DataDirname, constants.InferenceDirname, constants.InferenceModelProvenanceDirname, constants.InferenceModelProvenanceWindowsDirname, "attempt-compressed.json")
+	rawOnDisk, err := fileSvc.ReadFile(ctx, relPath)
+	require.NoError(t, err)
+	assert.True(t, sqliteutil.IsFramedCompressed(rawOnDisk), "saved attestation window should be compressed on disk")
+
+	loaded, err := store.Load(ctx, "attempt-compressed")
+	require.NoError(t, err)
+	assert.Equal(t, window.GetAttestationDigest(), loaded.GetAttestationDigest())
+
+	// Legacy uncompressed window remains readable.
+	legacy := testAttestationWindow(t, "attempt-legacy")
+	plain, err := evalv1.MarshalCanonical(legacy)
+	require.NoError(t, err)
+	legacyRel := filepath.Join(constants.DataDirname, constants.InferenceDirname, constants.InferenceModelProvenanceDirname, constants.InferenceModelProvenanceWindowsDirname, "attempt-legacy.json")
+	require.NoError(t, fileSvc.WriteFile(ctx, legacyRel, plain, constants.PermFilePrivate))
+	loadedLegacy, err := store.Load(ctx, "attempt-legacy")
+	require.NoError(t, err)
+	assert.Equal(t, legacy.GetAttestationDigest(), loadedLegacy.GetAttestationDigest())
+
+	removed, err := PruneWindowsOlderThan(ctx, fileSvc, time.Now().Add(-time.Hour))
+	require.NoError(t, err)
+	assert.Zero(t, removed)
+	removed, err = PruneWindowsOlderThan(ctx, fileSvc, time.Now().Add(time.Hour))
+	require.NoError(t, err)
+	assert.Equal(t, 2, removed)
 }

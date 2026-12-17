@@ -11,6 +11,7 @@ import (
 	clicmd "github.com/zerotrustdata/ztd/internal/cli/cmd"
 	"github.com/zerotrustdata/ztd/internal/cli/serve"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/services/execution/sandbox"
 )
 
 // Version information (set via ldflags during build)
@@ -24,6 +25,10 @@ var (
 )
 
 func main() {
+	// Intercept sandbox re-exec invocations before Cobra or background goroutines start.
+	if sandbox.MaybeRunHelperMain() {
+		return
+	}
 	clicmd.ExecuteWithVersionInfo(serve.VersionInfo{
 		Version:             version,
 		BuildID:             buildID,

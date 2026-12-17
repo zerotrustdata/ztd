@@ -397,7 +397,7 @@ func TestCampaignImporterRejectsTamperedPersistedScenarioBody(t *testing.T) {
 	require.NoError(t, err)
 
 	reference := req.Catalog.GetScenarios()[0].GetInputFixtureRef()
-	artifactPath, err := activeEvalLayout().scenarioArtifactPath(req.CampaignID, reference)
+	artifactPath, err := activeEvalLayout().sharedScenarioArtifactPath(reference)
 	require.NoError(t, err)
 	require.NoError(t, files.WriteFile(context.Background(), artifactPath, []byte("{}"), constants.PermFileReadOnly))
 

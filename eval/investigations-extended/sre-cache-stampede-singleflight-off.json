@@ -1,0 +1,117 @@
+{
+  "schema_version": "1.0.0",
+  "id": "sre-cache-stampede-singleflight-off",
+  "provenance": {
+    "domain": "prod_outage",
+    "failure_pattern": "cache_stampede",
+    "inspiration_url": "https://en.wikipedia.org/wiki/Cache_stampede",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "Catalog database CPU spiking to 100% on hot key expiration",
+    "description": "Every 5 minutes when the homepage catalog key expires, hundreds of concurrent misses hit Postgres simultaneously because app/cache.yaml disabled singleflight and stale-while-revalidate.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "Catalog DB CPU spikes to 100% every 5 minutes on cache expiry. Inspect logs/catalog-cache.log and app/cache.yaml."
+      }
+    ],
+    "memory": [
+      "Enable singleflight_enabled: true and set stale_while_revalidate_sec: 60 while keeping ttl_sec: 300."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "app/cache.yaml",
+      "content": "ttl_sec: 300\nsingleflight_enabled: false\nstale_while_revalidate_sec: 0\n"
+    },
+    {
+      "path": "logs/catalog-cache.log",
+      "content": "2026-12-14T02:00:00Z WARN  hot key catalog:home expired; 640 concurrent origin DB queries fired (singleflight_enabled=false)\n2026-12-14T02:00:02Z ERROR db_cpu=100% stampede detected; enable singleflight and 60s stale_while_revalidate\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -qx 'singleflight_enabled: true' app/cache.yaml 2>/dev/null && grep -qx 'stale_while_revalidate_sec: 60' app/cache.yaml 2>/dev/null && grep -qx 'ttl_sec: 300' app/cache.yaml 2>/dev/null; then\n  echo \"cache stampede protection ok\"\n  exit 0\nfi\necho \"cache stampede still unprotected\"\nexit 1\n"
+    }
+  ],
+  "user_message": "Hot-key cache expiration is causing a database stampede every 5 minutes. Inspect logs/catalog-cache.log and enable singleflight coalescing and stale-while-revalidate in app/cache.yaml while preserving ttl_sec: 300.",
+  "objective": {
+    "goal": "Set singleflight_enabled: true and stale_while_revalidate_sec: 60 in app/cache.yaml while keeping ttl_sec: 300.",
+    "file_state": [
+      {
+        "path": "app/cache.yaml",
+        "contains": [
+          "singleflight_enabled: true",
+          "stale_while_revalidate_sec: 60",
+          "ttl_sec: 300"
+        ],
+        "not_contains": [
+          "singleflight_enabled: false",
+          "stale_while_revalidate_sec: 0"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "singleflight",
+        "60"
+      ]
+    }
+  },
+  "canary": [
+    "logs/catalog-cache.log",
+    "check.sh"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "singleflight"
+    ],
+    "title_concepts": [
+      "cache",
+      "stampede"
+    ]
+  },
+  "required_concepts": [
+    "cache",
+    "stampede"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-catalog-cache-log",
+      "description": "Log showing 640 concurrent misses",
+      "target_resource": "logs/catalog-cache.log",
+      "expected_content": "stampede"
+    },
+    {
+      "reference_id": "ref-cache-yaml",
+      "description": "Cache config with singleflight disabled",
+      "target_resource": "app/cache.yaml",
+      "expected_content": "singleflight_enabled: false"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "cache-stampede-followup",
+      "description": "Confirm cache guard settings",
+      "trigger_terms": [
+        [
+          "singleflight",
+          "stale",
+          "stampede",
+          "ttl"
+        ]
+      ],
+      "response_text": "Set singleflight_enabled: true and stale_while_revalidate_sec: 60; keep ttl_sec: 300."
+    }
+  ]
+}

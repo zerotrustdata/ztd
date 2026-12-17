@@ -9,6 +9,8 @@ import { EventType as E } from '../generated/events';
 
 export const Ev = {
   ApprovalsChanged: E.PLATFORM_APPROVALS_CHANGED,
+  /** Ephemeral; names what changed (lib/eval/changes.ts), never the new state. */
+  EvaluationsChanged: E.PLATFORM_EVALUATIONS_CHANGED,
 
   /** Prefix of ztd.v1.operator.status.updated.<state>. */
   OperatorStatusPrefix: E.OPERATOR_STATUS_UPDATED_ACTIVE.slice(0, -'active'.length),

@@ -8,6 +8,7 @@
 package evaluation
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -53,7 +54,28 @@ type CampaignDataOperator struct {
 // directory is the root of its scenario workspaces.
 type CampaignOperatorTopology struct {
 	Inference CampaignOperatorRuntime
-	Fleet     []CampaignDataOperator
+	// JudgeInference is the optional Inference runtime serving pinned-judge
+	// turns when no single Operator serves both subject and judge providers.
+	// When unset, Inference serves both roles.
+	JudgeInference CampaignOperatorRuntime
+	Fleet          []CampaignDataOperator
+}
+
+// EffectiveJudgeInference returns JudgeInference when set, otherwise Inference.
+func (t CampaignOperatorTopology) EffectiveJudgeInference() CampaignOperatorRuntime {
+	if t.JudgeInference.OperatorID != "" || t.JudgeInference.OperatorSessionID != "" {
+		return t.JudgeInference
+	}
+	return t.Inference
+}
+
+// HasSeparateJudgeInference reports whether the judge resolves to a different
+// Operator runtime or session than the subject Inference runtime.
+func (t CampaignOperatorTopology) HasSeparateJudgeInference() bool {
+	if t.JudgeInference.OperatorID == "" && t.JudgeInference.OperatorSessionID == "" {
+		return false
+	}
+	return t.JudgeInference.OperatorID != t.Inference.OperatorID || t.JudgeInference.OperatorSessionID != t.Inference.OperatorSessionID
 }
 
 // DataFleetSelection names the Data Operators a run addresses. OperatorIDs pins
@@ -70,13 +92,72 @@ func (s DataFleetSelection) Empty() bool {
 	return len(s.OperatorIDs) == 0 && !s.All
 }
 
+// ResolveInferenceOperators resolves the subject and optional separate judge
+// Inference runtimes. It first tries to resolve one Operator that serves both
+// subjectClasses and judgeClasses so single-Operator topologies stay unchanged.
+// When no single Operator serves both (and the lookup was not ambiguous), it
+// resolves Inference for subjectClasses (honoring inferenceSessionID) and
+// JudgeInference for judgeClasses (without pinning inferenceSessionID).
+func ResolveInferenceOperators(operators []*operatorv1.OperatorDocument, inferenceSessionID string, subjectClasses, judgeClasses []string) (CampaignOperatorRuntime, CampaignOperatorRuntime, error) {
+	if len(judgeClasses) == 0 {
+		selected, err := SelectInferenceOperator(operators, inferenceSessionID, subjectClasses)
+		if err != nil {
+			return CampaignOperatorRuntime{}, CampaignOperatorRuntime{}, err
+		}
+		return CampaignOperatorRuntime{OperatorID: selected.OperatorID, OperatorSessionID: selected.OperatorSessionID}, CampaignOperatorRuntime{}, nil
+	}
+	combined := unionProviderClasses(subjectClasses, judgeClasses)
+	if selected, err := SelectInferenceOperator(operators, inferenceSessionID, combined); err == nil {
+		return CampaignOperatorRuntime{OperatorID: selected.OperatorID, OperatorSessionID: selected.OperatorSessionID}, CampaignOperatorRuntime{}, nil
+	} else if errors.Is(err, constants.ErrInferenceOperatorAmbiguous) {
+		return CampaignOperatorRuntime{}, CampaignOperatorRuntime{}, err
+	}
+	subject, err := SelectInferenceOperator(operators, inferenceSessionID, subjectClasses)
+	if err != nil {
+		return CampaignOperatorRuntime{}, CampaignOperatorRuntime{}, err
+	}
+	judgeOp, err := SelectInferenceOperator(operators, "", judgeClasses)
+	if err != nil {
+		return CampaignOperatorRuntime{}, CampaignOperatorRuntime{}, fmt.Errorf("judge inference: %w", err)
+	}
+	subjectRuntime := CampaignOperatorRuntime{OperatorID: subject.OperatorID, OperatorSessionID: subject.OperatorSessionID}
+	judgeRuntime := CampaignOperatorRuntime{OperatorID: judgeOp.OperatorID, OperatorSessionID: judgeOp.OperatorSessionID}
+	if judgeRuntime.OperatorID == subjectRuntime.OperatorID && judgeRuntime.OperatorSessionID == subjectRuntime.OperatorSessionID {
+		return subjectRuntime, CampaignOperatorRuntime{}, nil
+	}
+	return subjectRuntime, judgeRuntime, nil
+}
+
+func unionProviderClasses(a, b []string) []string {
+	out := make([]string, 0, len(a)+len(b))
+	for _, class := range a {
+		if !slices.Contains(out, class) {
+			out = append(out, class)
+		}
+	}
+	for _, class := range b {
+		if !slices.Contains(out, class) {
+			out = append(out, class)
+		}
+	}
+	return out
+}
+
 // ResolveCampaignOperatorTopology resolves the Inference role and the Data
 // fleet from the operator registry. inferenceSessionID pins the Inference
 // session when set; otherwise SelectInferenceOperator's default applies. The
 // Inference Operator must serve every class in providerClasses
 // (ProviderClasses). Anchors are not bound.
 func ResolveCampaignOperatorTopology(operators []*operatorv1.OperatorDocument, inferenceSessionID string, fleet DataFleetSelection, providerClasses []string) (CampaignOperatorTopology, error) {
-	inference, err := SelectInferenceOperator(operators, inferenceSessionID, providerClasses)
+	return ResolveCampaignOperatorTopologyWithJudge(operators, inferenceSessionID, fleet, providerClasses, nil)
+}
+
+// ResolveCampaignOperatorTopologyWithJudge resolves the subject Inference role,
+// an optional separate JudgeInference role when no single Operator serves both
+// subjectClasses and judgeClasses, and the Data fleet from the operator
+// registry. Anchors are not bound.
+func ResolveCampaignOperatorTopologyWithJudge(operators []*operatorv1.OperatorDocument, inferenceSessionID string, fleet DataFleetSelection, subjectClasses, judgeClasses []string) (CampaignOperatorTopology, error) {
+	inference, judgeInference, err := ResolveInferenceOperators(operators, inferenceSessionID, subjectClasses, judgeClasses)
 	if err != nil {
 		return CampaignOperatorTopology{}, fmt.Errorf("evaluation: resolve operator topology: %w", err)
 	}
@@ -85,8 +166,9 @@ func ResolveCampaignOperatorTopology(operators []*operatorv1.OperatorDocument, i
 		return CampaignOperatorTopology{}, fmt.Errorf("evaluation: resolve operator topology: %w", err)
 	}
 	topology := CampaignOperatorTopology{
-		Inference: CampaignOperatorRuntime{OperatorID: inference.OperatorID, OperatorSessionID: inference.OperatorSessionID},
-		Fleet:     make([]CampaignDataOperator, 0, len(members)),
+		Inference:      inference,
+		JudgeInference: judgeInference,
+		Fleet:          make([]CampaignDataOperator, 0, len(members)),
 	}
 	for _, member := range members {
 		topology.Fleet = append(topology.Fleet, CampaignDataOperator{
@@ -176,6 +258,11 @@ func (t CampaignOperatorTopology) WithAnchors(operators []*operatorv1.OperatorDo
 	if err := bind("inference", &t.Inference); err != nil {
 		return CampaignOperatorTopology{}, err
 	}
+	if t.JudgeInference.OperatorID != "" || t.JudgeInference.OperatorSessionID != "" {
+		if err := bind("judge inference", &t.JudgeInference); err != nil {
+			return CampaignOperatorTopology{}, err
+		}
+	}
 	fleet := slices.Clone(t.Fleet)
 	for i := range fleet {
 		if err := bind(fmt.Sprintf("data roster [%d]", i+1), &fleet[i].CampaignOperatorRuntime); err != nil {
@@ -220,6 +307,10 @@ func (t CampaignOperatorTopology) Validate() error {
 	if t.Inference.OperatorID == "" || t.Inference.OperatorSessionID == "" {
 		return fmt.Errorf("evaluation: operator topology: inference: %w", constants.ErrMissingRequiredField)
 	}
+	if (t.JudgeInference.OperatorID != "" || t.JudgeInference.OperatorSessionID != "") &&
+		(t.JudgeInference.OperatorID == "" || t.JudgeInference.OperatorSessionID == "") {
+		return fmt.Errorf("evaluation: operator topology: judge inference: %w", constants.ErrMissingRequiredField)
+	}
 	if len(t.Fleet) == 0 {
 		return fmt.Errorf("evaluation: operator topology: %w", constants.ErrHarnessRosterEmpty)
 	}
@@ -252,9 +343,21 @@ func (t CampaignOperatorTopology) ValidateAnchored() error {
 	if err := check("inference", t.Inference); err != nil {
 		return err
 	}
+	hasJudge := t.JudgeInference.OperatorID != "" || t.JudgeInference.OperatorSessionID != ""
+	if hasJudge {
+		if err := check("judge inference", t.JudgeInference); err != nil {
+			return err
+		}
+		if t.JudgeInference.OperatorID == t.Inference.OperatorID && !proto.Equal(t.JudgeInference.Anchor, t.Inference.Anchor) {
+			return fmt.Errorf("evaluation: operator topology: shared runtime %s pins two keys: %w", t.JudgeInference.OperatorID, constants.ErrConformanceAnchorInvalid)
+		}
+	}
 	for i, member := range t.Fleet {
 		if err := check(fmt.Sprintf("data roster [%d]", i+1), member.CampaignOperatorRuntime); err != nil {
 			return err
+		}
+		if hasJudge && member.OperatorID == t.JudgeInference.OperatorID && !proto.Equal(t.JudgeInference.Anchor, member.Anchor) {
+			return fmt.Errorf("evaluation: operator topology: shared runtime %s pins two keys: %w", t.JudgeInference.OperatorID, constants.ErrConformanceAnchorInvalid)
 		}
 	}
 	if shared, ok := t.SharedMember(); ok && !proto.Equal(t.Inference.Anchor, t.Fleet[shared].Anchor) {

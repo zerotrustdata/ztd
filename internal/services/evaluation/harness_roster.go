@@ -480,8 +480,12 @@ func verifyFanOutGroup(activeRoster []AgentTraceRosterMember, turns map[string]*
 		return nil
 	}
 	if simulated {
-		if len(group) != 1 || lead.TargetIndex != 0 || lead.IsOperatorTool || !lead.Success || lead.ResultJSON != agentSimulatedToolResultJSON {
-			return mismatch("records a simulated call other than one undispatched record with the fixed result")
+		expectedResult, err := specs[lead.ToolName].resolveSimulatedResult(lead.ArgumentsJSON)
+		if err != nil {
+			return mismatch(fmt.Sprintf("cannot resolve simulated call result: %v", err))
+		}
+		if len(group) != 1 || lead.TargetIndex != 0 || lead.IsOperatorTool || !lead.Success || lead.ResultJSON != expectedResult {
+			return mismatch("records a simulated call other than one undispatched record with the expected mock result")
 		}
 		return nil
 	}

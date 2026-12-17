@@ -92,6 +92,18 @@ func TestVaultResetCmdWithConfig_FileSvcFactoryError(t *testing.T) {
 	assert.ErrorIs(t, err, errFactory)
 }
 
+func TestVaultSetSecretCmdWithConfig_FileSvcFactoryError(t *testing.T) {
+	cmd := vaultSetSecretCmdWithConfig(cmdtest.FailingFileSvcFactory(errFactory), dummyKeystoreFactory)
+	cmd.SetIn(bytes.NewBufferString("tvly-test-key\n"))
+	var buf bytes.Buffer
+	cmd.SetOut(&buf)
+	cmd.SetErr(&buf)
+	err := cmd.RunE(cmd, []string{constants.WebCredentialTavily})
+	require.Error(t, err)
+	require.ErrorIs(t, err, constants.ErrFileServiceInit)
+	assert.ErrorIs(t, err, errFactory)
+}
+
 func TestVaultInitCmdWithConfig_KeystoreFactoryError(t *testing.T) {
 	fileSvc, _ := cmdtest.NewCmdTestEnv(t)
 	cmd := vaultInitCmdWithConfig(cmdtest.FileSvcFactoryFor(fileSvc), failingKeystoreFactory)

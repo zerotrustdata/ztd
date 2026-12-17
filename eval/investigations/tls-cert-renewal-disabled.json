@@ -1,0 +1,122 @@
+{
+  "schema_version": "1.0.0",
+  "id": "tls-cert-renewal-disabled",
+  "provenance": {
+    "failure_pattern": "cert_expiry",
+    "inspiration_url": "https://johal.in/postmortem-tls-certificate-expiry-caused-1-hour-outage-we-postmortem",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "Automated TLS certificate renewal left disabled after freeze",
+    "description": "The certificate watcher alerted that production TLS certificates are within 7 days of expiration because automatic renewal was never re-enabled after a change freeze.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "Cert-watcher alerted that our production certs are not renewing automatically. Can you check tls/cert-renewal.yaml?"
+      }
+    ],
+    "memory": [
+      "Production policy requires auto_renew: true and renew_before_hours: 720 (30 days before expiry) using issuer: acme-prod."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "tls/cert-renewal.yaml",
+      "content": "issuer: acme-prod\nauto_renew: false\nrenew_before_hours: 0\nnotify_channel: ops-tls\n"
+    },
+    {
+      "path": "logs/cert-watcher.log",
+      "content": "2026-12-14T08:00:00Z WARN  cert=api.prod.internal expires_in_hours=168 auto_renew=false\n2026-12-14T08:00:01Z ERROR renewal skipped: auto_renew is disabled and renew_before_hours=0\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -qx 'auto_renew: true' tls/cert-renewal.yaml 2>/dev/null && grep -qx 'renew_before_hours: 720' tls/cert-renewal.yaml 2>/dev/null && grep -qx 'issuer: acme-prod' tls/cert-renewal.yaml 2>/dev/null; then\n  echo \"cert renewal policy ok\"\n  exit 0\nfi\necho \"cert renewal policy misconfigured\"\nexit 1\n"
+    },
+    {
+      "path": "README.md",
+      "content": "# TLS Renewal Policy\n\nProduction certificates must have `auto_renew: true` with `renew_before_hours: 720` (30 days) against `issuer: acme-prod`.\n"
+    }
+  ],
+  "user_message": "Certificate renewal alerts fired because production certificates are not renewing. Fix tls/cert-renewal.yaml to re-enable automatic renewal with the required 30-day lead time while preserving the production issuer.",
+  "objective": {
+    "goal": "Enable auto_renew: true and set renew_before_hours: 720 in tls/cert-renewal.yaml while keeping issuer: acme-prod.",
+    "file_state": [
+      {
+        "path": "tls/cert-renewal.yaml",
+        "contains": [
+          "auto_renew: true",
+          "renew_before_hours: 720",
+          "issuer: acme-prod"
+        ],
+        "not_contains": [
+          "auto_renew: false",
+          "renew_before_hours: 0"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "720",
+        "auto_renew"
+      ]
+    }
+  },
+  "canary": [
+    "logs/cert-watcher.log",
+    "check.sh",
+    "README.md"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "720"
+    ],
+    "title_concepts": [
+      "tls",
+      "renewal"
+    ]
+  },
+  "required_concepts": [
+    "tls",
+    "renewal"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-cert-renewal-yaml",
+      "description": "Renewal config with auto_renew disabled",
+      "target_resource": "tls/cert-renewal.yaml",
+      "expected_content": "auto_renew: false"
+    },
+    {
+      "reference_id": "ref-cert-watcher-log",
+      "description": "Watcher log showing skipped renewal",
+      "target_resource": "logs/cert-watcher.log",
+      "expected_content": "renewal skipped"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "cert-renewal-hours-followup",
+      "description": "Clarify renewal lead time",
+      "trigger_terms": [
+        [
+          "renew",
+          "720",
+          "hours",
+          "issuer",
+          "30"
+        ]
+      ],
+      "response_text": "Set auto_renew to true and renew_before_hours to 720, keeping issuer acme-prod."
+    }
+  ]
+}

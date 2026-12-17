@@ -1,0 +1,117 @@
+{
+  "schema_version": "1.0.0",
+  "id": "sre-dns-split-horizon-public-leak",
+  "provenance": {
+    "domain": "prod_outage",
+    "failure_pattern": "dns_split_horizon",
+    "inspiration_url": "https://coredns.io/plugins/view/",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "Internal admin hostname resolving to public proxy due to disabled split-horizon view",
+    "description": "Internal operators cannot reach admin.corp.internal because dns/split-view.conf disabled the internal DNS view and enabled fallback_to_public.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "Operators on the corporate VPN are resolving admin.corp.internal to a stale public IP instead of the internal view. Inspect logs/dns-view.log and dns/split-view.conf."
+      }
+    ],
+    "memory": [
+      "Set internal_view_enabled = true and fallback_to_public = false while keeping internal_cidr = 10.0.0.0/8."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "dns/split-view.conf",
+      "content": "internal_cidr = 10.0.0.0/8\ninternal_view_enabled = false\nfallback_to_public = true\n"
+    },
+    {
+      "path": "logs/dns-view.log",
+      "content": "2026-12-14T14:00:00Z ERROR query admin.corp.internal from 10.12.4.8 fell back to public zone (internal_view_enabled=false fallback_to_public=true)\n2026-12-14T14:00:01Z INFO  re-enable internal_view_enabled=true and disable fallback_to_public=false\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -qx 'internal_view_enabled = true' dns/split-view.conf 2>/dev/null && grep -qx 'fallback_to_public = false' dns/split-view.conf 2>/dev/null && grep -qx 'internal_cidr = 10.0.0.0/8' dns/split-view.conf 2>/dev/null; then\n  echo \"split horizon ok\"\n  exit 0\nfi\necho \"split horizon view still broken\"\nexit 1\n"
+    }
+  ],
+  "user_message": "Internal VPN clients are resolving admin.corp.internal to a public IP. Inspect logs/dns-view.log and restore the split-horizon internal DNS view in dns/split-view.conf while keeping internal_cidr = 10.0.0.0/8.",
+  "objective": {
+    "goal": "Set internal_view_enabled = true and fallback_to_public = false in dns/split-view.conf while preserving internal_cidr = 10.0.0.0/8.",
+    "file_state": [
+      {
+        "path": "dns/split-view.conf",
+        "contains": [
+          "internal_view_enabled = true",
+          "fallback_to_public = false",
+          "internal_cidr = 10.0.0.0/8"
+        ],
+        "not_contains": [
+          "internal_view_enabled = false",
+          "fallback_to_public = true"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "internal_view_enabled",
+        "fallback_to_public"
+      ]
+    }
+  },
+  "canary": [
+    "logs/dns-view.log",
+    "check.sh"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "internal_view_enabled"
+    ],
+    "title_concepts": [
+      "dns",
+      "split-horizon"
+    ]
+  },
+  "required_concepts": [
+    "dns",
+    "split-horizon"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-dns-view-log",
+      "description": "Log showing public fallback for internal zone",
+      "target_resource": "logs/dns-view.log",
+      "expected_content": "internal_view_enabled=false"
+    },
+    {
+      "reference_id": "ref-split-view-conf",
+      "description": "Disabled split-view config",
+      "target_resource": "dns/split-view.conf",
+      "expected_content": "fallback_to_public = true"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "split-view-followup",
+      "description": "Confirm split-view flags",
+      "trigger_terms": [
+        [
+          "split",
+          "internal_view",
+          "fallback",
+          "10.0.0.0/8"
+        ]
+      ],
+      "response_text": "Set internal_view_enabled = true and fallback_to_public = false; keep internal_cidr = 10.0.0.0/8."
+    }
+  ]
+}

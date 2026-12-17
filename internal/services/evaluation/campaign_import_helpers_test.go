@@ -17,24 +17,26 @@ import (
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 )
 
-func TestPublicFinishState_EveryReasonMapsOrIsRejected(t *testing.T) {
+func TestPublicFinishState_MapsKnownAndUnknownReasons(t *testing.T) {
 	t.Parallel()
 	tests := map[string]evalv1.PublicFinishState{
-		"stop":      evalv1.PublicFinishState_PUBLIC_FINISH_STATE_STOP,
-		"STOP":      evalv1.PublicFinishState_PUBLIC_FINISH_STATE_STOP,
-		"length":    evalv1.PublicFinishState_PUBLIC_FINISH_STATE_LENGTH,
-		"tool_call": evalv1.PublicFinishState_PUBLIC_FINISH_STATE_TOOL_CALL,
-		"tool-call": evalv1.PublicFinishState_PUBLIC_FINISH_STATE_TOOL_CALL,
-		"error":     evalv1.PublicFinishState_PUBLIC_FINISH_STATE_ERROR,
-		"":          evalv1.PublicFinishState_PUBLIC_FINISH_STATE_UNAVAILABLE,
+		"stop":           evalv1.PublicFinishState_PUBLIC_FINISH_STATE_STOP,
+		"STOP":           evalv1.PublicFinishState_PUBLIC_FINISH_STATE_STOP,
+		"length":         evalv1.PublicFinishState_PUBLIC_FINISH_STATE_LENGTH,
+		"tool_call":      evalv1.PublicFinishState_PUBLIC_FINISH_STATE_TOOL_CALL,
+		"tool-call":      evalv1.PublicFinishState_PUBLIC_FINISH_STATE_TOOL_CALL,
+		"tool_calls":     evalv1.PublicFinishState_PUBLIC_FINISH_STATE_TOOL_CALL,
+		"error":          evalv1.PublicFinishState_PUBLIC_FINISH_STATE_ERROR,
+		"content_filter": evalv1.PublicFinishState_PUBLIC_FINISH_STATE_ERROR,
+		"CONTENT_FILTER": evalv1.PublicFinishState_PUBLIC_FINISH_STATE_ERROR,
+		"repetition":     evalv1.PublicFinishState_PUBLIC_FINISH_STATE_REPETITION,
+		"":               evalv1.PublicFinishState_PUBLIC_FINISH_STATE_UNAVAILABLE,
+		"end_turn":       evalv1.PublicFinishState_PUBLIC_FINISH_STATE_UNAVAILABLE,
+		"provider_other": evalv1.PublicFinishState_PUBLIC_FINISH_STATE_UNAVAILABLE,
 	}
 	for reason, want := range tests {
-		got, err := publicFinishState(reason)
-		require.NoError(t, err, reason)
-		assert.Equal(t, want, got, reason)
+		assert.Equal(t, want, publicFinishState(reason), reason)
 	}
-	_, err := publicFinishState("end_turn")
-	require.ErrorIs(t, err, constants.ErrEvidenceArtifactMalformed)
 }
 
 func TestPublicPolicyText_EveryOutcomeMapsOrIsRejected(t *testing.T) {

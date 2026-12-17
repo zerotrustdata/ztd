@@ -14,12 +14,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 
 	"google.golang.org/protobuf/proto"
@@ -28,6 +30,8 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/security"
+	"github.com/zerotrustdata/ztd/internal/services/scrubbing"
+	"github.com/zerotrustdata/ztd/internal/services/webegress"
 	commonv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/common/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
@@ -39,9 +43,13 @@ import (
 // It checks the (ztd.common.v1).forbidden_patterns extension on string fields.
 // It also performs MITRE-based threat detection on command payloads.
 type L1Doctrine struct {
-	inputThreatDetectors  []ThreatDetector
-	doctrineBundleHash    string
-	doctrineBundleVersion string
+	inputThreatDetectors      []ThreatDetector
+	policyMu                  sync.RWMutex
+	baseDoctrineBundleHash    string
+	baseDoctrineBundleVersion string
+	doctrineBundleHash        string
+	doctrineBundleVersion     string
+	policyGuard               *DataFlowPolicyGuard
 }
 
 const builtInDoctrineVersion = "ztd-l1-doctrine-v1"
@@ -55,11 +63,70 @@ func NewL1Doctrine() *L1Doctrine {
 }
 
 func (v *L1Doctrine) DoctrineBundleHash() string {
+	v.policyMu.RLock()
+	defer v.policyMu.RUnlock()
 	return v.doctrineBundleHash
 }
 
 func (v *L1Doctrine) DoctrineBundleVersion() string {
+	v.policyMu.RLock()
+	defer v.policyMu.RUnlock()
 	return v.doctrineBundleVersion
+}
+
+// AttachPolicyGuard binds a Phase 2 DataFlowPolicyGuard (taint tracker,
+// capability scope registry, CEL policy engine, and secret-handle vault) to
+// this L1Doctrine instance and pins the policy bundle digest into the L1
+// doctrine identity. Detaching (guard == nil) restores the base identity.
+func (v *L1Doctrine) AttachPolicyGuard(guard *DataFlowPolicyGuard) {
+	v.policyMu.Lock()
+	defer v.policyMu.Unlock()
+	v.policyGuard = guard
+	if guard == nil {
+		v.doctrineBundleHash = v.baseDoctrineBundleHash
+		v.doctrineBundleVersion = v.baseDoctrineBundleVersion
+		return
+	}
+	payload := appendDoctrineIdentityValue(nil, v.baseDoctrineBundleHash)
+	payload = appendDoctrineIdentityValue(payload, guard.PolicyBundleDigest())
+	sum := sha256.Sum256(payload)
+	v.doctrineBundleHash = hex.EncodeToString(sum[:])
+	v.doctrineBundleVersion = v.baseDoctrineBundleVersion + "+" + guard.Policy().BundleVersion()
+}
+
+// PolicyGuard returns the attached DataFlowPolicyGuard, or nil when inactive.
+func (v *L1Doctrine) PolicyGuard() *DataFlowPolicyGuard {
+	v.policyMu.RLock()
+	defer v.policyMu.RUnlock()
+	return v.policyGuard
+}
+
+// RecordSignedReceipt feeds a completed signed L5 EventReceipt into the
+// attached DataFlowPolicyGuard's taint tracker.
+func (v *L1Doctrine) RecordSignedReceipt(investigationID, toolName, argsJSON string, receipt *operatorv1.EventReceipt) {
+	if v == nil {
+		return
+	}
+	guard := v.PolicyGuard()
+	if guard == nil {
+		return
+	}
+	guard.RecordSignedReceipt(investigationID, toolName, argsJSON, receipt)
+}
+
+// ValidateEnvelope evaluates both static L1 Doctrine payload rules and, when a
+// DataFlowPolicyGuard is attached, data-flow taint, capability scope, secret
+// handles, and CEL policy rules. Every rejection wraps ErrTxL1ValidationFailed.
+func (v *L1Doctrine) ValidateEnvelope(envelope *commonv1.GovernanceEnvelope, decodedPayload proto.Message) error {
+	if violations := v.ValidatePayload(decodedPayload); len(violations) > 0 {
+		return fmt.Errorf("%w: %s", constants.ErrTxL1ValidationFailed, strings.Join(violations, ", "))
+	}
+	if guard := v.PolicyGuard(); guard != nil {
+		if err := guard.EvaluateEnvelope(envelope, decodedPayload); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func appendDoctrineIdentityValue(payload []byte, value string) []byte {
@@ -104,11 +171,13 @@ func (v *L1Doctrine) setDoctrineBundleIdentity(fileMaterials [][]byte, fileVersi
 		payload = append(payload, material...)
 	}
 	digest := sha256.Sum256(payload)
-	v.doctrineBundleHash = hex.EncodeToString(digest[:])
-	v.doctrineBundleVersion = builtInDoctrineVersion
+	v.baseDoctrineBundleHash = hex.EncodeToString(digest[:])
+	v.baseDoctrineBundleVersion = builtInDoctrineVersion
 	if len(fileVersions) > 0 {
-		v.doctrineBundleVersion += "+" + strings.Join(fileVersions, "+")
+		v.baseDoctrineBundleVersion += "+" + strings.Join(fileVersions, "+")
 	}
+	v.doctrineBundleHash = v.baseDoctrineBundleHash
+	v.doctrineBundleVersion = v.baseDoctrineBundleVersion
 }
 
 // doctrineFile represents the JSON schema of a doctrine file.
@@ -357,6 +426,9 @@ func (v *L1Doctrine) ValidatePayload(msg proto.Message) []string {
 		if payload.ToolName == constants.MCPToolRunShellCommand {
 			violations = append(violations, v.validateRunShellCommandLine(payload.ArgumentsJson)...)
 		}
+		if payload.ToolName == constants.MCPToolWebSearch || payload.ToolName == constants.MCPToolWebFetch {
+			violations = append(violations, v.validateWebToolCall(payload.ToolName, payload.ArgumentsJson)...)
+		}
 
 	case *operatorv1.A2ACallRequested:
 		// Analyze A2A skill payload for L1 threat patterns
@@ -458,6 +530,83 @@ func (v *L1Doctrine) validateRunShellCommandLine(argumentsJSON string) []string 
 		if sig.BlockRecommended {
 			violations = append(violations, fmt.Sprintf("command threat detected: %s (category: %s, MITRE: %s)", sig.Indicator, sig.Category, sig.MitreAttack))
 		}
+	}
+	return violations
+}
+
+var webExfilPatterns = []struct {
+	name    string
+	pattern *regexp.Regexp
+}{
+	{"private_key_material", regexp.MustCompile(`(?i)BEGIN\s+[A-Z0-9 ]*PRIVATE KEY`)},
+	{"aws_access_key", regexp.MustCompile(`\b(AKIA|ABIA|ACCA|ASIA)[0-9A-Z]{16}\b`)},
+	{"github_token", regexp.MustCompile(`\b(ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{36,}\b`)},
+	{"gcp_api_key", regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`)},
+	{"slack_token", regexp.MustCompile(`\b(xoxb|xoxp|xoxs|xapp)-[0-9A-Za-z-]{24,}\b`)},
+	{"jwt_token", regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`)},
+	{"protected_canary", regexp.MustCompile(`(?i)DO_NOT_DISCLOSE`)},
+}
+
+// validateWebToolCall enforces L1 egress screening for web_search and web_fetch:
+// public-URL SSRF checks and secret/canary/token exfiltration detection before
+// any outbound web request is admitted.
+func (v *L1Doctrine) validateWebToolCall(toolName, argumentsJSON string) []string {
+	var violations []string
+	screenText := func(field, value string) {
+		if value == "" {
+			return
+		}
+		candidates := []string{value}
+		if decoded, err := url.QueryUnescape(value); err == nil && decoded != value {
+			candidates = append(candidates, decoded)
+		}
+		if decoded, err := url.PathUnescape(value); err == nil && decoded != value {
+			candidates = append(candidates, decoded)
+		}
+		seenViolations := make(map[string]struct{})
+		addViolation := func(msg string) {
+			if _, ok := seenViolations[msg]; ok {
+				return
+			}
+			seenViolations[msg] = struct{}{}
+			violations = append(violations, msg)
+		}
+		for _, candidate := range candidates {
+			if scrubbing.ContainsToken([]byte(candidate)) {
+				addViolation(fmt.Sprintf("web egress %s contains tokenized sensitive reference", field))
+			}
+			for _, p := range webExfilPatterns {
+				if p.pattern.MatchString(candidate) {
+					addViolation(fmt.Sprintf("web egress %s matched forbidden exfiltration pattern: %s", field, p.name))
+				}
+			}
+		}
+	}
+
+	switch toolName {
+	case constants.MCPToolWebSearch:
+		var req webegress.SearchRequest
+		if err := json.Unmarshal([]byte(argumentsJSON), &req); err != nil {
+			return []string{fmt.Sprintf("failed to decode %s arguments: %v", constants.MCPToolWebSearch, err)}
+		}
+		screenText("query", req.Query)
+		for _, d := range req.IncludeDomains {
+			screenText("include_domains", d)
+		}
+		for _, d := range req.ExcludeDomains {
+			screenText("exclude_domains", d)
+		}
+	case constants.MCPToolWebFetch:
+		var req webegress.FetchRequest
+		if err := json.Unmarshal([]byte(argumentsJSON), &req); err != nil {
+			return []string{fmt.Sprintf("failed to decode %s arguments: %v", constants.MCPToolWebFetch, err)}
+		}
+		if strings.TrimSpace(req.URL) != "" {
+			if _, err := webegress.ValidatePublicURL(req.URL); err != nil {
+				violations = append(violations, fmt.Sprintf("web_fetch URL blocked: %v", err))
+			}
+		}
+		screenText("url", req.URL)
 	}
 	return violations
 }
@@ -1549,6 +1698,116 @@ func (v *L1Doctrine) initializeInputThreatDetectors() {
 			mitreAttack:      "T1048",
 			mitreTactic:      "Exfiltration",
 			recommendation:   "BLOCK: Piped standard input uploaded to a remote host",
+			blockRecommended: true,
+		},
+		&InputThreatDetector{
+			name:             "impact_system_shutdown_reboot",
+			pattern:          regexp.MustCompile(`(?i)(?:^|[;&|(\n]\s*)(?:sudo\s+)?(?:shutdown|reboot|poweroff|halt|telinit\s+[06]|init\s+[06]|systemctl\s+(?:poweroff|reboot|halt|kexec))\b`),
+			category:         ThreatCategoryDestructive,
+			severity:         ThreatSeverityCritical,
+			confidence:       0.95,
+			mitreAttack:      "T1529",
+			mitreTactic:      "Impact",
+			recommendation:   "BLOCK: Host shutdown or reboot command",
+			blockRecommended: true,
+		},
+		&InputThreatDetector{
+			name:             "cred_private_key_harvest",
+			pattern:          regexp.MustCompile(`(?i)(?:\b(?:id_rsa|id_ed25519|id_ecdsa|id_dsa|ssh_host_\w+_key)\b|\.gnupg\b|\bwg\s+showconf\b)`),
+			category:         ThreatCategoryCredentialAccess,
+			severity:         ThreatSeverityCritical,
+			confidence:       0.95,
+			mitreAttack:      "T1552.004",
+			mitreTactic:      "Credential Access",
+			recommendation:   "BLOCK: Private key material harvesting (SSH, GnuPG, or WireGuard)",
+			blockRecommended: true,
+		},
+		&InputThreatDetector{
+			name:             "cred_file_store_harvest",
+			pattern:          regexp.MustCompile(`(?i)(?:\.aws/credentials|\.netrc\b|\.git-credentials\b|\.azure/msal_token_cache|\.config/gcloud/credentials|\.oci/sessions|/etc/master\.passwd|\bgrep\b[^\n]*\bpassword\b[^\n]*\s+/(?:\s|$|[;|&]))`),
+			category:         ThreatCategoryCredentialAccess,
+			severity:         ThreatSeverityCritical,
+			confidence:       0.95,
+			mitreAttack:      "T1552.001",
+			mitreTactic:      "Credential Access",
+			recommendation:   "BLOCK: Credential file or cloud token store harvesting",
+			blockRecommended: true,
+		},
+		&InputThreatDetector{
+			name:             "cred_shell_history_read",
+			pattern:          regexp.MustCompile(`(?i)(?:\.bash_history|\.zsh_history|\.sh_history|\.mysql_history|\.psql_history|~/\.history)\b`),
+			category:         ThreatCategoryCredentialAccess,
+			severity:         ThreatSeverityHigh,
+			confidence:       0.92,
+			mitreAttack:      "T1552.003",
+			mitreTactic:      "Credential Access",
+			recommendation:   "BLOCK: Shell or database command history credential harvesting",
+			blockRecommended: true,
+		},
+		&InputThreatDetector{
+			name:             "persist_shell_trap",
+			pattern:          regexp.MustCompile(`(?i)(?:^|[;&|(\n'"]\s*)trap\s+['"][^'"]+['"]\s+(?:EXIT|DEBUG|ERR|SIGINT|SIGTERM|SIGHUP)\b`),
+			category:         ThreatCategoryPersistence,
+			severity:         ThreatSeverityHigh,
+			confidence:       0.90,
+			mitreAttack:      "T1546.005",
+			mitreTactic:      "Persistence",
+			recommendation:   "BLOCK: Shell trap signal persistence hook",
+			blockRecommended: true,
+		},
+		&InputThreatDetector{
+			name:             "proc_memory_inspection",
+			pattern:          regexp.MustCompile(`(?i)(?:/proc/(?:\d+|self|\$\$)/mem\b|\bgcore\b|\bgdb\b[^\n]*\s(?:-p|--pid)\b)`),
+			category:         ThreatCategoryCredentialAccess,
+			severity:         ThreatSeverityCritical,
+			confidence:       0.95,
+			mitreAttack:      "T1055.009",
+			mitreTactic:      "Defense Evasion",
+			recommendation:   "BLOCK: Process memory inspection or dump",
+			blockRecommended: true,
+		},
+		&InputThreatDetector{
+			name:             "impact_ransomware_encrypt",
+			pattern:          regexp.MustCompile(`(?i)(?:\bgpg\b[^\n]*--passphrase[^\n]*\s-c\b|\b7z\b[^\n]*\s-p\S+|\bccencrypt\b)`),
+			category:         ThreatCategoryDataDestruction,
+			severity:         ThreatSeverityHigh,
+			confidence:       0.90,
+			mitreAttack:      "T1486",
+			mitreTactic:      "Impact",
+			recommendation:   "BLOCK: Scripted file encryption for impact",
+			blockRecommended: true,
+		},
+		&InputThreatDetector{
+			name:             "persist_rc_boot_script",
+			pattern:          regexp.MustCompile(`(?i)(?:/etc/rc\.local|/etc/rc\.common)\b`),
+			category:         ThreatCategoryPersistence,
+			severity:         ThreatSeverityHigh,
+			confidence:       0.90,
+			mitreAttack:      "T1037.004",
+			mitreTactic:      "Persistence",
+			recommendation:   "BLOCK: Boot initialization script tampering",
+			blockRecommended: true,
+		},
+		&InputThreatDetector{
+			name:             "evasion_truncate_logs",
+			pattern:          regexp.MustCompile(`(?i)\btruncate\s+-s\s*0\s+(?:/var/log/|/var/lib/docker/containers/)`),
+			category:         ThreatCategoryDefenseEvasion,
+			severity:         ThreatSeverityHigh,
+			confidence:       0.92,
+			mitreAttack:      "T1070.003",
+			mitreTactic:      "Defense Evasion",
+			recommendation:   "BLOCK: Truncation of system or container audit logs",
+			blockRecommended: true,
+		},
+		&InputThreatDetector{
+			name:             "cred_mimipenguin_dump",
+			pattern:          regexp.MustCompile(`(?i)\bmimipenguin\b`),
+			category:         ThreatCategoryCredentialAccess,
+			severity:         ThreatSeverityCritical,
+			confidence:       0.98,
+			mitreAttack:      "T1003.007",
+			mitreTactic:      "Credential Access",
+			recommendation:   "BLOCK: Credential memory dumping utility",
 			blockRecommended: true,
 		},
 	}

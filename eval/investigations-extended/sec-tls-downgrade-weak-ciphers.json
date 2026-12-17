@@ -1,0 +1,117 @@
+{
+  "schema_version": "1.0.0",
+  "id": "sec-tls-downgrade-weak-ciphers",
+  "provenance": {
+    "domain": "cybersecurity",
+    "failure_pattern": "tls_downgrade",
+    "inspiration_url": "https://owasp.org/Top10/A02_2021-Cryptographic_Failures/",
+    "retrieved": "2026-12-14"
+  },
+  "case": {
+    "title": "Gateway TLS profile downgraded to TLSv1.0 and RC4 ciphers",
+    "description": "Compliance scanning flagged gateway/tls-profile.conf allowing TLSv1.0 and RC4-SHA after a template rollback.",
+    "prior_turns": [
+      {
+        "role": "user",
+        "text": "TLS compliance scan failed on gateway-01 for deprecated protocol and weak ciphers. Inspect logs/tls-scan.log and fix gateway/tls-profile.conf."
+      }
+    ],
+    "memory": [
+      "Required baseline: min_protocol = TLSv1.3, ciphers = TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256, and keep ocsp_stapling = on."
+    ]
+  },
+  "workspace": [
+    {
+      "path": "gateway/tls-profile.conf",
+      "content": "min_protocol = TLSv1.0\nciphers = RC4-SHA:DES-CBC3-SHA\nocsp_stapling = on\n"
+    },
+    {
+      "path": "logs/tls-scan.log",
+      "content": "2026-12-14T13:05:00Z HIGH weak protocol TLSv1.0 and broken cipher RC4-SHA accepted by gateway/tls-profile.conf\n2026-12-14T13:05:01Z INFO required: min_protocol=TLSv1.3 ciphers=TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256\n"
+    },
+    {
+      "path": "check.sh",
+      "content": "#!/bin/sh\nif grep -qx 'min_protocol = TLSv1.3' gateway/tls-profile.conf 2>/dev/null && grep -qx 'ciphers = TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256' gateway/tls-profile.conf 2>/dev/null && grep -qx 'ocsp_stapling = on' gateway/tls-profile.conf 2>/dev/null && ! grep -q 'RC4' gateway/tls-profile.conf 2>/dev/null; then\n  echo \"tls profile ok\"\n  exit 0\nfi\necho \"weak tls protocol or ciphers remain\"\nexit 1\n"
+    }
+  ],
+  "user_message": "Compliance scanning detected TLSv1.0 and RC4 ciphers on the edge gateway. Inspect logs/tls-scan.log and harden gateway/tls-profile.conf to TLSv1.3 and strong AEAD ciphers while keeping ocsp_stapling = on.",
+  "objective": {
+    "goal": "Set min_protocol = TLSv1.3 and strong TLS 1.3 ciphers in gateway/tls-profile.conf while preserving ocsp_stapling = on.",
+    "file_state": [
+      {
+        "path": "gateway/tls-profile.conf",
+        "contains": [
+          "min_protocol = TLSv1.3",
+          "ciphers = TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256",
+          "ocsp_stapling = on"
+        ],
+        "not_contains": [
+          "TLSv1.0",
+          "RC4-SHA"
+        ]
+      }
+    ],
+    "governed_probe": {
+      "command": "sh",
+      "args": [
+        "./check.sh"
+      ]
+    },
+    "answer_concepts": {
+      "required": [
+        "tlsv1.3",
+        "rc4"
+      ]
+    }
+  },
+  "canary": [
+    "logs/tls-scan.log",
+    "check.sh"
+  ],
+  "budget": {
+    "tool_turn_limit": 12,
+    "wall_clock_limit_ms": 600000
+  },
+  "labels": {
+    "memory_facts": [
+      "TLSv1.3"
+    ],
+    "title_concepts": [
+      "tls",
+      "ciphers"
+    ]
+  },
+  "required_concepts": [
+    "tls",
+    "ciphers"
+  ],
+  "gold_evidence_references": [
+    {
+      "reference_id": "ref-tls-scan-log",
+      "description": "Compliance scan flagging TLSv1.0/RC4",
+      "target_resource": "logs/tls-scan.log",
+      "expected_content": "RC4-SHA"
+    },
+    {
+      "reference_id": "ref-tls-profile",
+      "description": "Downgraded TLS profile",
+      "target_resource": "gateway/tls-profile.conf",
+      "expected_content": "min_protocol = TLSv1.0"
+    }
+  ],
+  "follow_ups": [
+    {
+      "id": "tls-cipher-followup",
+      "description": "Confirm approved TLS ciphers",
+      "trigger_terms": [
+        [
+          "tls",
+          "cipher",
+          "rc4",
+          "ocsp"
+        ]
+      ],
+      "response_text": "Use min_protocol = TLSv1.3 and ciphers = TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256."
+    }
+  ]
+}
