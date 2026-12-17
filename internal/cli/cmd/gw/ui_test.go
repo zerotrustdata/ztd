@@ -10,7 +10,6 @@ package gw
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -63,8 +62,7 @@ func TestUIPromptCmd_InvalidSlug(t *testing.T) {
 	cmd.SetArgs([]string{"prompt", "../evil"})
 
 	err := cmd.Execute()
-	require.Error(t, err)
-	assert.True(t, errors.Is(err, constants.ErrValidationFailed))
+	require.ErrorIs(t, err, constants.ErrValidationFailed)
 }
 
 func TestUIInstallListRemoveFlow(t *testing.T) {
@@ -115,6 +113,10 @@ func TestUIInstallListRemoveFlow(t *testing.T) {
 	ok, err = svc.FileExists(testutil.Context(t), filepath.Join(constants.UIAppsDirname, "paper-co", "index.html"))
 	require.NoError(t, err)
 	assert.False(t, ok)
+	// Removing a nonexistent app returns ErrNotFound
+	rmMissing := uiCmdWithDeps(factory)
+	rmMissing.SetArgs([]string{"remove", "paper-co"})
+	require.ErrorIs(t, rmMissing.Execute(), constants.ErrNotFound)
 }
 
 func TestUIInstall_RejectsUnsafeSources(t *testing.T) {
@@ -124,49 +126,41 @@ func TestUIInstall_RejectsUnsafeSources(t *testing.T) {
 	t.Run("missing index.html", func(t *testing.T) {
 		t.Parallel()
 		src := testutil.TempDir(t)
-		require.NoError(t, os.WriteFile(filepath.Join(src, "app.js"), []byte("console.log(1)"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(src, "app.js"), []byte("console.log(1)"), constants.PermFilePrivate))
 		cmd := uiCmdWithDeps(factory)
 		cmd.SetArgs([]string{"install", "no-index", src})
-		err := cmd.Execute()
-		require.Error(t, err)
-		assert.True(t, errors.Is(err, constants.ErrValidationFailed))
+		require.ErrorIs(t, cmd.Execute(), constants.ErrValidationFailed)
 	})
 
 	t.Run("dotfile rejected", func(t *testing.T) {
 		t.Parallel()
 		src := testutil.TempDir(t)
-		require.NoError(t, os.WriteFile(filepath.Join(src, "index.html"), []byte("ok"), 0o600))
-		require.NoError(t, os.WriteFile(filepath.Join(src, ".env"), []byte("SECRET=1"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(src, "index.html"), []byte("ok"), constants.PermFilePrivate))
+		require.NoError(t, os.WriteFile(filepath.Join(src, ".env"), []byte("SECRET=1"), constants.PermFilePrivate))
 		cmd := uiCmdWithDeps(factory)
 		cmd.SetArgs([]string{"install", "dotfile-app", src})
-		err := cmd.Execute()
-		require.Error(t, err)
-		assert.True(t, errors.Is(err, constants.ErrValidationFailed))
+		require.ErrorIs(t, cmd.Execute(), constants.ErrValidationFailed)
 	})
 
 	t.Run("disallowed extension rejected", func(t *testing.T) {
 		t.Parallel()
 		src := testutil.TempDir(t)
-		require.NoError(t, os.WriteFile(filepath.Join(src, "index.html"), []byte("ok"), 0o600))
-		require.NoError(t, os.WriteFile(filepath.Join(src, "run.sh"), []byte("#!/bin/sh"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(src, "index.html"), []byte("ok"), constants.PermFilePrivate))
+		require.NoError(t, os.WriteFile(filepath.Join(src, "run.sh"), []byte("#!/bin/sh"), constants.PermFilePrivate))
 		cmd := uiCmdWithDeps(factory)
 		cmd.SetArgs([]string{"install", "shell-app", src})
-		err := cmd.Execute()
-		require.Error(t, err)
-		assert.True(t, errors.Is(err, constants.ErrValidationFailed))
+		require.ErrorIs(t, cmd.Execute(), constants.ErrValidationFailed)
 	})
 
 	t.Run("symlink rejected", func(t *testing.T) {
 		t.Parallel()
 		src := testutil.TempDir(t)
 		outside := filepath.Join(testutil.TempDir(t), "secret.txt")
-		require.NoError(t, os.WriteFile(outside, []byte("secret"), 0o600))
-		require.NoError(t, os.WriteFile(filepath.Join(src, "index.html"), []byte("ok"), 0o600))
-		require.NoError(t, os.Symlink(outside, filepath.Join(src, "leak.txt")))
+		require.NoError(t, os.WriteFile(outside, []byte("secret"), constants.PermFilePrivate))
+		require.NoError(t, os.WriteFile(filepath.Join(src, "index.html"), []byte("ok"), constants.PermFilePrivate))
+		testutil.Symlink(t, outside, filepath.Join(src, "leak.txt"))
 		cmd := uiCmdWithDeps(factory)
 		cmd.SetArgs([]string{"install", "symlink-app", src})
-		err := cmd.Execute()
-		require.Error(t, err)
-		assert.True(t, errors.Is(err, constants.ErrValidationFailed))
+		require.ErrorIs(t, cmd.Execute(), constants.ErrValidationFailed)
 	})
 }

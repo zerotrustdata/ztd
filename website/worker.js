@@ -112,7 +112,24 @@ async function demoMediaResponse(request, env, objectKey, file, cacheControl, fa
     return new Response('method not allowed', { status: 405, headers: { allow: 'GET, HEAD' } });
   }
   const rangeHeader = request.headers.get('range');
-  const object = await env.RELEASES.get(objectKey, rangeHeader ? { range: request.headers } : undefined);
+  if (request.method === 'HEAD' && !rangeHeader && typeof env.RELEASES.head === 'function') {
+    const headObj = await env.RELEASES.head(objectKey);
+    if (!headObj) return fallbackToAssets ? env.ASSETS.fetch(request) : notFound();
+    const headers = new Headers({
+      'accept-ranges': 'bytes',
+      'cache-control': cacheControl,
+      'content-type': demoContentType(file),
+      'content-length': String(headObj.size),
+      etag: headObj.httpEtag
+    });
+    return new Response(null, { status: 200, headers });
+  }
+  let object;
+  try {
+    object = await env.RELEASES.get(objectKey, rangeHeader ? { range: request.headers } : undefined);
+  } catch {
+    return new Response('range not satisfiable', { status: 416, headers: { 'content-range': 'bytes */*' } });
+  }
   if (!object) return fallbackToAssets ? env.ASSETS.fetch(request) : notFound();
   const headers = new Headers({
     'accept-ranges': 'bytes',
@@ -121,16 +138,37 @@ async function demoMediaResponse(request, env, objectKey, file, cacheControl, fa
     etag: object.httpEtag
   });
   let status = 200;
-  if (object.range && typeof object.range.offset === 'number' && typeof object.range.length === 'number') {
-    const start = object.range.offset;
-    const end = start + object.range.length - 1;
+  if (rangeHeader && object.range) {
+    let start;
+    let length;
+    if (typeof object.range.suffix === 'number') {
+      length = Math.min(object.range.suffix, object.size);
+      start = object.size - length;
+    } else if (typeof object.range.offset === 'number') {
+      start = object.range.offset;
+      length = typeof object.range.length === 'number'
+        ? Math.min(object.range.length, Math.max(0, object.size - start))
+        : Math.max(0, object.size - start);
+    }
+    if (typeof start !== 'number' || typeof length !== 'number' || start < 0 || start >= object.size || length <= 0) {
+      if (object.body && typeof object.body.cancel === 'function') await object.body.cancel();
+      return new Response('range not satisfiable', {
+        status: 416,
+        headers: { 'content-range': `bytes */${object.size}` }
+      });
+    }
+    const end = start + length - 1;
     headers.set('content-range', `bytes ${start}-${end}/${object.size}`);
-    headers.set('content-length', String(object.range.length));
+    headers.set('content-length', String(length));
     status = 206;
   } else {
     headers.set('content-length', String(object.size));
   }
-  return new Response(request.method === 'HEAD' ? null : object.body, { status, headers });
+  if (request.method === 'HEAD') {
+    if (object.body && typeof object.body.cancel === 'function') await object.body.cancel();
+    return new Response(null, { status, headers });
+  }
+  return new Response(object.body, { status, headers });
 }
 
 // /v/<version>/<file> serves the immutable set for one version. Anything under /v/ that does not validate, or names
@@ -238,10 +276,13 @@ async function route(request, env) {
   if (url.pathname === '/demos') return redirect(url, '/demos/', 301);
   const demoMedia = LATEST_DEMO_MEDIA_PATH.exec(url.pathname);
   if (demoMedia) {
+    if (!['GET', 'HEAD'].includes(request.method)) {
+      return new Response('method not allowed', { status: 405, headers: { allow: 'GET, HEAD' } });
+    }
     if (!DEMO_MEDIA_FILE.test(demoMedia[1])) return notFound();
     const latest = await readLatestVersion(env);
-    if (latest.failure) return env.ASSETS.fetch(request);
-    return demoMediaResponse(request, env, `v${latest.version}/demos/${demoMedia[1]}`, demoMedia[1], LATEST_CACHE, true);
+    if (latest.failure) return latest.failure;
+    return demoMediaResponse(request, env, `v${latest.version}/demos/${demoMedia[1]}`, demoMedia[1], LATEST_CACHE, false);
   }
   if (url.pathname === '/v' || url.pathname.startsWith('/v/')) return versionedResponse(request, env, url.pathname);
   if (url.pathname === '/releases' || url.pathname.startsWith(RELEASES_PATH)) {

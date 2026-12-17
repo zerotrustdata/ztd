@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/httpclient"
 	"github.com/zerotrustdata/ztd/internal/models"
 )
 
@@ -27,7 +28,7 @@ func (c *Client) AcquireEvalOperatorLease(ctx context.Context, req models.EvalOp
 	if err != nil {
 		return nil, fmt.Errorf("encode eval operator lease: %w", err)
 	}
-	status, raw, err := c.do(ctx, c.auditorPersona(), http.MethodPost, c.cfg.MTLSBaseURL+constants.APIPaths.EvalOperatorLeases, payload)
+	status, raw, err := c.doWithCLI(ctx, c.auditorPersona(), http.MethodPost, c.cfg.MTLSBaseURL+constants.APIPaths.EvalOperatorLeases, payload)
 	if err != nil {
 		return nil, fmt.Errorf("acquire eval operator lease: %w", err)
 	}
@@ -39,11 +40,11 @@ func (c *Client) AcquireEvalOperatorLease(ctx context.Context, req models.EvalOp
 		return nil, fmt.Errorf("acquire eval operator lease: %w", constants.ErrEvalOperatorLedgerConflict)
 	}
 	if status != http.StatusOK {
-		return nil, fmt.Errorf("acquire eval operator lease: status %d: %w", status, constants.ErrHTTPStatusError)
+		return nil, fmt.Errorf("acquire eval operator lease: %w: %w", constants.ErrHTTPStatusError, httpclient.DecodeGatewayError(status, raw))
 	}
 	var resp models.EvalOperatorLeaseResponse
 	if err := json.Unmarshal(raw, &resp); err != nil {
-		return nil, fmt.Errorf("decode eval operator lease: %w", constants.ErrInvalidJSONResponse)
+		return nil, fmt.Errorf("decode eval operator lease: %w: %w", constants.ErrInvalidJSONResponse, err)
 	}
 	return &resp, nil
 }
@@ -56,12 +57,12 @@ func (c *Client) ReleaseEvalOperatorLease(ctx context.Context, runID string) err
 		return nil
 	}
 	target := c.cfg.MTLSBaseURL + constants.APIPaths.EvalOperatorLeasesByRun + url.PathEscape(id)
-	status, _, err := c.do(ctx, c.auditorPersona(), http.MethodDelete, target, nil)
+	status, raw, err := c.doWithCLI(ctx, c.auditorPersona(), http.MethodDelete, target, nil)
 	if err != nil {
 		return fmt.Errorf("release eval operator lease %s: %w", id, err)
 	}
 	if status != http.StatusOK && status != http.StatusNotFound {
-		return fmt.Errorf("release eval operator lease %s: status %d: %w", id, status, constants.ErrHTTPStatusError)
+		return fmt.Errorf("release eval operator lease %s: %w: %w", id, constants.ErrHTTPStatusError, httpclient.DecodeGatewayError(status, raw))
 	}
 	return nil
 }

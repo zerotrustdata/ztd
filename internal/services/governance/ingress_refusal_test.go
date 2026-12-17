@@ -83,6 +83,8 @@ var ingressRefusalCases = []struct {
 	{"gateway operator session invalid", constants.ErrGatewayOperatorSessionInvalid, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_OPERATOR_SESSION_NOT_FOUND},
 
 	{"witness command not capable", constants.ErrWitnessCommandNotCapable, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_WITNESS_NOT_CAPABLE},
+	{"operator workspace-only action denied", constants.ErrOperatorWorkspaceOnlyActionDenied, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_WITNESS_NOT_CAPABLE},
+	{"operator execution profile invalid", constants.ErrOperatorExecutionProfileInvalid, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_WITNESS_NOT_CAPABLE},
 
 	{"L1 validation failed", constants.ErrTxL1ValidationFailed, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_L1_DOCTRINE},
 	{"gateway forbidden pattern", constants.ErrGatewayForbiddenPattern, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_L1_DOCTRINE},

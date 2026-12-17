@@ -53,7 +53,7 @@ if [[ -z "$SDK_ROOT" && -d "$HOME/Android/Sdk" ]]; then
   SDK_ROOT="$HOME/Android/Sdk"
 fi
 if [[ -z "${ANDROID_NDK_HOME:-}" && -n "$SDK_ROOT" && -d "$SDK_ROOT/ndk" ]]; then
-  LATEST_NDK="$(find "$SDK_ROOT/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1 || true)"
+  LATEST_NDK="$(find "$SDK_ROOT/ndk" -mindepth 1 -maxdepth 1 -type d | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1 || true)"
   if [[ -n "$LATEST_NDK" ]]; then
     export ANDROID_NDK_HOME="$LATEST_NDK"
   fi
@@ -84,9 +84,10 @@ CMAKE_ARGS=(
 )
 
 if [[ "$LLAMACPP_VULKAN" == "1" ]]; then
-  SHADER_TOOLS_DIR="$(find "$ANDROID_NDK_HOME/shader-tools" -maxdepth 2 -type f -name 'glslc' -printf '%h\n' 2>/dev/null | head -n 1 || true)"
-  if [[ -n "$SHADER_TOOLS_DIR" ]]; then
-    export PATH="$SHADER_TOOLS_DIR:$PATH"
+  GLSLC_BIN="$(find "$ANDROID_NDK_HOME/shader-tools" -maxdepth 2 -type f -name 'glslc' 2>/dev/null | head -n 1 || true)"
+  if [[ -n "$GLSLC_BIN" ]]; then
+    GLSLC_DIR="$(dirname "$GLSLC_BIN")"
+    export PATH="${GLSLC_DIR}:${PATH}"
   fi
   CMAKE_ARGS+=(-DGGML_VULKAN=ON)
 else
@@ -110,12 +111,15 @@ if [[ -z "$SERVER_BIN" || ! -f "$SERVER_BIN" ]]; then
 fi
 
 mkdir -p "$JNILIBS_DIR"
+# Remove stale shared libraries so toggling backends (e.g. Vulkan on -> off)
+# never leaves unused .so files in the APK.
+rm -f "$JNILIBS_DIR"/lib*.so "$JNILIBS_DIR"/SHA256SUMS
 install -m 0755 "$SERVER_BIN" "$JNILIBS_DIR/libllama_server.so"
 
 # Copy companion shared libraries produced by the llama.cpp build.
 while IFS= read -r -d '' lib; do
   install -m 0755 "$lib" "$JNILIBS_DIR/$(basename "$lib")"
-done < <(find "$BUILD_DIR/bin" "$BUILD_DIR/src" "$BUILD_DIR/ggml" -type f -name 'lib*.so' -print0 2>/dev/null)
+done < <(find "$BUILD_DIR/bin" "$BUILD_DIR/src" "$BUILD_DIR/ggml" \( -type f -o -type l \) -name 'lib*.so' -print0 2>/dev/null)
 
 # Copy libc++_shared.so from the NDK sysroot for the target ABI.
 case "$ANDROID_ABI" in
@@ -142,6 +146,15 @@ if [[ -n "$LLVM_STRIP" && -x "$LLVM_STRIP" ]]; then
     fi
   done
 fi
+
+(
+  cd "$JNILIBS_DIR"
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum lib*.so > SHA256SUMS
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 lib*.so > SHA256SUMS
+  fi
+)
 
 echo "Staged Android llama-server native libraries into $JNILIBS_DIR:"
 ls -lh "$JNILIBS_DIR"

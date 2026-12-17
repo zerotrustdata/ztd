@@ -190,6 +190,11 @@ func (s *FsListService) listDirectory(ctx context.Context, dirPath string, maxDe
 			}
 
 			entryPath := filepath.Join(dirPath, fi.Name())
+			if s.workspaceConfined {
+				if rel, relErr := filepath.Rel(s.workDir, entryPath); relErr != nil || security.IsProtectedRuntimePath(rel) {
+					continue
+				}
+			}
 			entry := s.buildEntry(fi, entryPath)
 			entries = append(entries, entry)
 
@@ -231,7 +236,11 @@ func (s *FsListService) buildEntry(fi os.FileInfo, fullPath string) models.FsLis
 	if fi.Mode()&os.ModeSymlink != 0 {
 		entry.IsSymlink = true
 		if target, err := os.Readlink(fullPath); err == nil {
-			entry.SymlinkTarget = target
+			if !s.workspaceConfined {
+				entry.SymlinkTarget = target
+			} else if _, confineErr := security.ConfinePathToWorkspace(fullPath, s.workDir); confineErr == nil {
+				entry.SymlinkTarget = target
+			}
 		}
 	}
 

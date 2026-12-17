@@ -279,6 +279,10 @@ func (s *recordingBundleFileService) OpenFileEditTarget(context.Context, string,
 	return nil, constants.ErrReadOnlyEvidenceSource
 }
 
+func (s *recordingBundleFileService) ReadConfinedFile(context.Context, string, string, int64) ([]byte, error) {
+	return nil, constants.ErrReadOnlyEvidenceSource
+}
+
 // sealingBundleVault is a reversible stand-in for the runtime vault: it
 // prefixes the associated data so a test can see which domain sealed a file
 // and that nothing reached the store in the clear.

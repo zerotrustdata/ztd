@@ -20,13 +20,17 @@ import (
 )
 
 const (
-	defaultEvalOperatorLeaseTTL = 120 * time.Second
-	minEvalOperatorLeaseTTL     = 10 * time.Second
-	maxEvalOperatorLeaseTTL     = 600 * time.Second
+	defaultEvalOperatorLeaseTTL  = models.DefaultEvalOperatorLeaseTTLSeconds * time.Second
+	minEvalOperatorLeaseTTL      = 10 * time.Second
+	maxEvalOperatorLeaseTTL      = 600 * time.Second
+	maxEvalOperatorLeaseRunIDLen = 256
+	maxEvalOperatorLeaseDataOps  = 256
+	maxEvalOperatorLeaseEntries  = 1024
 )
 
 type evalOperatorLeaseEntry struct {
 	runID               string
+	ownerUserID         string
 	dataOperatorIDs     []string
 	inferenceOperatorID string
 	judgeOperatorID     string
@@ -42,16 +46,16 @@ type operatorWriterRole struct {
 func (e evalOperatorLeaseEntry) writerRoles() []operatorWriterRole {
 	roles := make([]operatorWriterRole, 0, len(e.dataOperatorIDs)+3)
 	for _, id := range e.dataOperatorIDs {
-		roles = append(roles, operatorWriterRole{operatorID: id, role: "data"})
+		roles = append(roles, operatorWriterRole{operatorID: id, role: models.EvalOperatorLeaseRoleData})
 	}
 	if e.tribunalOperatorID != "" {
-		roles = append(roles, operatorWriterRole{operatorID: e.tribunalOperatorID, role: "tribunal"})
-	}
-	if e.judgeOperatorID != "" {
-		roles = append(roles, operatorWriterRole{operatorID: e.judgeOperatorID, role: "judge"})
+		roles = append(roles, operatorWriterRole{operatorID: e.tribunalOperatorID, role: models.EvalOperatorLeaseRoleTribunal})
 	}
 	if e.inferenceOperatorID != "" {
-		roles = append(roles, operatorWriterRole{operatorID: e.inferenceOperatorID, role: "inference"})
+		roles = append(roles, operatorWriterRole{operatorID: e.inferenceOperatorID, role: models.EvalOperatorLeaseRoleInference})
+	}
+	if e.judgeOperatorID != "" && e.judgeOperatorID != e.inferenceOperatorID {
+		roles = append(roles, operatorWriterRole{operatorID: e.judgeOperatorID, role: models.EvalOperatorLeaseRoleJudge})
 	}
 	return roles
 }
@@ -79,15 +83,35 @@ func NewEvalOperatorLeaseService() *EvalOperatorLeaseService {
 	}
 }
 
-// Acquire acquires or renews the ledger lease for req.RunID.
-func (s *EvalOperatorLeaseService) Acquire(req models.EvalOperatorLeaseRequest) (models.EvalOperatorLeaseResponse, *models.EvalOperatorLeaseConflict, error) {
-	runID := strings.TrimSpace(req.RunID)
+func validateEvalOperatorLeaseRunID(raw string) (string, error) {
+	runID := strings.TrimSpace(raw)
 	if runID == "" {
-		return models.EvalOperatorLeaseResponse{}, nil, fmt.Errorf("eval operator lease run_id: %w", constants.ErrMissingRequiredField)
+		return "", fmt.Errorf("eval operator lease run_id: %w", constants.ErrMissingRequiredField)
 	}
+	if len(runID) > maxEvalOperatorLeaseRunIDLen || strings.ContainsAny(runID, "/\\\r\n\t\x00") {
+		return "", fmt.Errorf("eval operator lease run_id: %w", constants.ErrValidationFailed)
+	}
+	return runID, nil
+}
+
+// Acquire acquires or renews the ledger lease for req.RunID on behalf of
+// ownerUserID. When an active lease already exists for req.RunID under a
+// different ownerUserID, Acquire fails closed with constants.ErrForbidden.
+func (s *EvalOperatorLeaseService) Acquire(ownerUserID string, req models.EvalOperatorLeaseRequest) (models.EvalOperatorLeaseResponse, *models.EvalOperatorLeaseConflict, error) {
+	runID, err := validateEvalOperatorLeaseRunID(req.RunID)
+	if err != nil {
+		return models.EvalOperatorLeaseResponse{}, nil, err
+	}
+	owner := strings.TrimSpace(ownerUserID)
 	dataIDs := normalizeOperatorIDList(req.DataOperatorIDs)
 	if len(dataIDs) == 0 {
 		return models.EvalOperatorLeaseResponse{}, nil, fmt.Errorf("eval operator lease data_operator_ids: %w", constants.ErrMissingRequiredField)
+	}
+	if len(dataIDs) > maxEvalOperatorLeaseDataOps {
+		return models.EvalOperatorLeaseResponse{}, nil, fmt.Errorf("eval operator lease data_operator_ids exceeds %d: %w", maxEvalOperatorLeaseDataOps, constants.ErrValidationFailed)
+	}
+	if req.TTLSeconds < 0 {
+		return models.EvalOperatorLeaseResponse{}, nil, fmt.Errorf("eval operator lease ttl_seconds must be non-negative: %w", constants.ErrValidationFailed)
 	}
 	ttl := defaultEvalOperatorLeaseTTL
 	if req.TTLSeconds > 0 {
@@ -106,8 +130,17 @@ func (s *EvalOperatorLeaseService) Acquire(req models.EvalOperatorLeaseRequest) 
 	now := s.now().UTC()
 	s.pruneExpiredLocked(now)
 
+	if existing, ok := s.leases[runID]; ok {
+		if existing.ownerUserID != "" && existing.ownerUserID != owner {
+			return models.EvalOperatorLeaseResponse{}, nil, fmt.Errorf("eval operator lease %s: %w", runID, constants.ErrForbidden)
+		}
+	} else if len(s.leases) >= maxEvalOperatorLeaseEntries {
+		return models.EvalOperatorLeaseResponse{}, nil, fmt.Errorf("eval operator lease registry full: %w", constants.ErrServiceUnavailable)
+	}
+
 	incoming := evalOperatorLeaseEntry{
 		runID:               runID,
+		ownerUserID:         owner,
 		dataOperatorIDs:     dataIDs,
 		inferenceOperatorID: strings.TrimSpace(req.InferenceOperatorID),
 		judgeOperatorID:     strings.TrimSpace(req.JudgeOperatorID),
@@ -142,18 +175,26 @@ func (s *EvalOperatorLeaseService) Acquire(req models.EvalOperatorLeaseRequest) 
 	}, nil, nil
 }
 
-// Release releases the lease held by runID, if present.
-func (s *EvalOperatorLeaseService) Release(runID string) bool {
-	id := strings.TrimSpace(runID)
-	if id == "" {
-		return false
+// Release releases the lease held by runID if owned by ownerUserID. Attempting
+// to release another owner's active lease fails closed with constants.ErrForbidden.
+func (s *EvalOperatorLeaseService) Release(ownerUserID, runID string) (bool, error) {
+	id, err := validateEvalOperatorLeaseRunID(runID)
+	if err != nil {
+		return false, err
 	}
+	owner := strings.TrimSpace(ownerUserID)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.pruneExpiredLocked(s.now().UTC())
-	_, existed := s.leases[id]
+	existing, existed := s.leases[id]
+	if !existed {
+		return false, nil
+	}
+	if existing.ownerUserID != "" && existing.ownerUserID != owner {
+		return false, fmt.Errorf("eval operator lease %s: %w", id, constants.ErrForbidden)
+	}
 	delete(s.leases, id)
-	return existed
+	return true, nil
 }
 
 func (s *EvalOperatorLeaseService) pruneExpiredLocked(now time.Time) {
@@ -169,17 +210,17 @@ func checkEvalOperatorLeaseConflict(existing, incoming evalOperatorLeaseEntry) *
 	for _, dataOp := range incoming.dataOperatorIDs {
 		for _, w := range existing.writerRoles() {
 			if w.operatorID == dataOp {
-				return newLeaseConflict(dataOp, existing.runID, w.role, "data")
+				return newLeaseConflict(dataOp, existing.runID, w.role, models.EvalOperatorLeaseRoleData)
 			}
 		}
 	}
 	// Rule 2: incoming's non-data writers cannot write to existing's bracketed Data Operators.
 	for _, w := range incoming.writerRoles() {
-		if w.role == "data" {
+		if w.role == models.EvalOperatorLeaseRoleData {
 			continue
 		}
 		if slices.Contains(existing.dataOperatorIDs, w.operatorID) {
-			return newLeaseConflict(w.operatorID, existing.runID, "data", w.role)
+			return newLeaseConflict(w.operatorID, existing.runID, models.EvalOperatorLeaseRoleData, w.role)
 		}
 	}
 	return nil

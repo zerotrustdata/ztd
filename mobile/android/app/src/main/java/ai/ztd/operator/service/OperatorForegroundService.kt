@@ -33,7 +33,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Keeps the outbound mTLS Operator WebSocket and local llama.cpp inference
@@ -45,7 +49,11 @@ class OperatorForegroundService : Service() {
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private val activeNetworks = HashSet<Network>()
+    private val networkLock = Any()
     private var thermalListener: Any? = null
+    @Volatile
+    private var inForeground: Boolean = false
 
     override fun onCreate() {
         super.onCreate()
@@ -54,15 +62,19 @@ class OperatorForegroundService : Service() {
         registerThermalObserver()
 
         serviceScope.launch {
-            OperatorRuntimeController.snapshot.collectLatest { snap ->
-                val notification = buildNotification(
-                    state = snap.state,
-                    operatorId = snap.operatorId,
-                    networkStatus = snap.networkStatus
-                )
-                val nm = getSystemService(NotificationManager::class.java)
-                nm.notify(NOTIFICATION_ID, notification)
-            }
+            OperatorRuntimeController.snapshot
+                .map { Triple(it.state, it.operatorId, it.networkStatus) }
+                .distinctUntilChanged()
+                .collectLatest { (state, operatorId, networkStatus) ->
+                    if (!inForeground) return@collectLatest
+                    val notification = buildNotification(
+                        state = state,
+                        operatorId = operatorId,
+                        networkStatus = networkStatus
+                    )
+                    val nm = getSystemService(NotificationManager::class.java)
+                    nm.notify(NOTIFICATION_ID, notification)
+                }
         }
     }
 
@@ -72,6 +84,7 @@ class OperatorForegroundService : Service() {
                 serviceScope.launch {
                     OperatorRuntimeController.stopOperator()
                     releaseWakeLock()
+                    inForeground = false
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                 }
@@ -83,10 +96,12 @@ class OperatorForegroundService : Service() {
                     NOTIFICATION_ID,
                     buildNotification(state = "starting", operatorId = "", networkStatus = "")
                 )
+                inForeground = true
                 acquireWakeLock()
 
-                val linkKey = intent.getStringExtra(EXTRA_DEVICE_LINK_KEY).orEmpty()
-                val trustPem = intent.getByteArrayExtra(EXTRA_TRUST_BUNDLE_PEM)
+                val secrets = OperatorRuntimeController.consumeStartSecrets()
+                val linkKey = secrets?.deviceLinkKey.orEmpty()
+                val trustPem = secrets?.trustBundlePem
                 val identityStore = DeviceIdentityStore(this)
                 val settings: OperatorSettings = OperatorSettingsStore(this).load(identityStore.defaultDeviceName())
 
@@ -97,8 +112,9 @@ class OperatorForegroundService : Service() {
                         deviceLinkKey = linkKey,
                         trustBundlePem = trustPem
                     )
-                    if (result.isFailure) {
+                    if (result.isFailure && !OperatorRuntimeController.isActive()) {
                         releaseWakeLock()
+                        inForeground = false
                         stopForeground(STOP_FOREGROUND_REMOVE)
                         stopSelf()
                     }
@@ -106,13 +122,41 @@ class OperatorForegroundService : Service() {
                 return START_NOT_STICKY
             }
         }
+        // Defensive: if Android delivered a null/unexpected intent after
+        // startForegroundService, satisfy foreground contract and stop cleanly.
+        if (!inForeground && !OperatorRuntimeController.isActive()) {
+            startForeground(
+                NOTIFICATION_ID,
+                buildNotification(state = "stopped", operatorId = "", networkStatus = "")
+            )
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
         return START_NOT_STICKY
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        serviceScope.launch {
+            OperatorRuntimeController.stopOperator()
+            releaseWakeLock()
+            inForeground = false
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
     }
 
     override fun onDestroy() {
         unregisterNetworkObserver()
         unregisterThermalObserver()
         releaseWakeLock()
+        inForeground = false
+        if (OperatorRuntimeController.isActive()) {
+            runBlocking(Dispatchers.IO) {
+                withTimeoutOrNull(5_000L) {
+                    OperatorRuntimeController.stopOperator()
+                }
+            }
+        }
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -143,6 +187,7 @@ class OperatorForegroundService : Service() {
             .build()
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
+                synchronized(networkLock) { activeNetworks.add(network) }
                 val caps = cm.getNetworkCapabilities(network)
                 val transport = when {
                     caps == null -> "online"
@@ -155,7 +200,23 @@ class OperatorForegroundService : Service() {
             }
 
             override fun onLost(network: Network) {
-                OperatorRuntimeController.updateNetworkStatus("offline")
+                val remaining = synchronized(networkLock) {
+                    activeNetworks.remove(network)
+                    activeNetworks.firstOrNull()
+                }
+                if (remaining == null) {
+                    OperatorRuntimeController.updateNetworkStatus("offline")
+                    return
+                }
+                val caps = cm.getNetworkCapabilities(remaining)
+                val transport = when {
+                    caps == null -> "online"
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+                    else -> "online"
+                }
+                OperatorRuntimeController.updateNetworkStatus(transport)
             }
         }
         networkCallback = cb
@@ -257,25 +318,16 @@ class OperatorForegroundService : Service() {
         const val ACTION_START = "ai.ztd.operator.action.START"
         const val ACTION_STOP = "ai.ztd.operator.action.STOP"
 
-        private const val EXTRA_DEVICE_LINK_KEY = "extra_device_link_key"
-        private const val EXTRA_TRUST_BUNDLE_PEM = "extra_trust_bundle_pem"
-
         fun start(context: Context, deviceLinkKey: String, trustBundlePem: ByteArray?) {
+            OperatorRuntimeController.stageStartSecrets(deviceLinkKey, trustBundlePem)
             val intent = Intent(context, OperatorForegroundService::class.java).apply {
                 action = ACTION_START
-                putExtra(EXTRA_DEVICE_LINK_KEY, deviceLinkKey)
-                if (trustBundlePem != null && trustBundlePem.isNotEmpty()) {
-                    putExtra(EXTRA_TRUST_BUNDLE_PEM, trustBundlePem)
-                }
             }
             context.startForegroundService(intent)
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context, OperatorForegroundService::class.java).apply {
-                action = ACTION_STOP
-            }
-            context.startService(intent)
+            context.stopService(Intent(context, OperatorForegroundService::class.java))
         }
     }
 }

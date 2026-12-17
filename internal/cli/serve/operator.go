@@ -43,13 +43,13 @@ type ServeOperatorOptions struct {
 	Endpoint             string
 	// HTTPSPort overrides the Gateway HTTPS/mTLS port the Operator dials; zero
 	// selects the platform default.
-	HTTPSPort         int
-	DeviceLinkKey     string
-	TrustBundlePath   string
+	HTTPSPort       int
+	DeviceLinkKey   string
+	TrustBundlePath string
 	// TrustBundlePEM supplies an explicit Gateway CA PEM bundle in memory
 	// (used by embedded/mobile runtimes). Mutually exclusive with TrustBundlePath.
-	TrustBundlePEM    []byte
-	WorkingDir        string
+	TrustBundlePEM []byte
+	WorkingDir     string
 	// RuntimeBaseDir optionally separates the parent of .ztd/ from WorkingDir
 	// (used by mobile runtimes to keep .ztd/ outside user workspace files).
 	RuntimeBaseDir    string

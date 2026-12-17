@@ -9,6 +9,18 @@ package models
 
 import "time"
 
+// Typed role names reported in EvalOperatorLeaseConflict payloads.
+const (
+	EvalOperatorLeaseRoleData      = "data"
+	EvalOperatorLeaseRoleInference = "inference"
+	EvalOperatorLeaseRoleJudge     = "judge"
+	EvalOperatorLeaseRoleTribunal  = "tribunal"
+
+	// DefaultEvalOperatorLeaseTTLSeconds is the default lease lifetime shared
+	// between the Gateway lease service and CLI evaluation runners.
+	DefaultEvalOperatorLeaseTTLSeconds = 120
+)
+
 // EvalOperatorLeaseRequest acquires or renews a Gateway-owned ledger isolation
 // lease for one active evaluation run. Every Operator whose commitment ledger
 // is bracketed as a Data Roster member must not receive commitments from any

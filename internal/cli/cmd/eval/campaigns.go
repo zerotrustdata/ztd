@@ -136,6 +136,9 @@ func campaignLane(ctx context.Context, store *evaluation.Store, campaignID strin
 }
 
 func isMissingRecord(err error) bool {
+	if evaluation.IsVaultFailure(err) {
+		return false
+	}
 	return errors.Is(err, constants.ErrNotFound) || errors.Is(err, iofs.ErrNotExist)
 }
 

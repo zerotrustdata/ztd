@@ -201,6 +201,7 @@ func runStartFlow(cmd *cobra.Command, deps nativeEvalDeps, opts runStartFlowOpti
 	}
 	var topology evaluation.CampaignOperatorTopology
 	var governance evaluation.RunGovernance
+	leaseHeld := false
 	releaseLease := func() {}
 	defer func() { releaseLease() }()
 	if !opts.DryRun {
@@ -249,12 +250,22 @@ func runStartFlow(cmd *cobra.Command, deps nativeEvalDeps, opts runStartFlowOpti
 				if err != nil {
 					return nil, fmt.Errorf("evaluation: runs start: initialize gateway client: %w", err)
 				}
+				origCtx := cmd.Context()
+				leaseCtx, leaseCancel := context.WithCancel(origCtx)
+				cmd.SetContext(leaseCtx)
+				defer func() {
+					leaseCancel()
+					cmd.SetContext(origCtx)
+				}()
 				leaseReq := buildEvalOperatorLeaseRequest(runID, topology, governance, operators)
-				release, err := holdEvalOperatorLease(cmd.Context(), leaseClient, leaseReq)
+				release, err := holdEvalOperatorLease(leaseCtx, leaseClient, leaseReq, func(error) {
+					leaseCancel()
+				})
 				if err != nil {
 					return nil, fmt.Errorf("evaluation: runs start: %w", err)
 				}
 				releaseLease = release
+				leaseHeld = true
 			}
 		}
 	}
@@ -340,7 +351,11 @@ func runStartFlow(cmd *cobra.Command, deps nativeEvalDeps, opts runStartFlowOpti
 		MissionEnded:         opts.MissionEnded,
 		MissionQueued:        opts.MissionQueued,
 		MissionEndpoints:     opts.MissionEndpoints,
+		LeaseHeld:            leaseHeld,
 	})
+	// Execution is complete; release the Operator ledger lease before read-only
+	// verification so other runs are not blocked while verifyRun runs.
+	releaseLease()
 	// A publication failure leaves every result persisted, so the run still
 	// verifies; the failure is returned once verification has run.
 	result.Executed = executed

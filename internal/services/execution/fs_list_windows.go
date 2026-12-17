@@ -64,7 +64,7 @@ func (s *FsListService) ExecuteFsList(ctx context.Context, req *models.FsListReq
 
 	// Resolve path - default to operator's working directory when none is specified
 	path := req.Path
-	if path == "" || path == "." {
+	if path == "" || path == constants.PathCurrentDir {
 		path = s.workDir
 	}
 
@@ -112,6 +112,9 @@ func (s *FsListService) ExecuteFsList(ctx context.Context, req *models.FsListReq
 	if maxEntries <= 0 {
 		maxEntries = constants.FsListDefaultEntries
 	}
+	if maxEntries > constants.FsListMaxEntries {
+		maxEntries = constants.FsListMaxEntries
+	}
 
 	// List directory contents
 	entries, err := os.ReadDir(absPath)
@@ -123,9 +126,19 @@ func (s *FsListService) ExecuteFsList(ctx context.Context, req *models.FsListReq
 	entryCount := 0
 	truncated := false
 	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return s.failResult(result, constants.ErrDirectoryList, fmt.Sprintf("directory listing cancelled: %v", err))
+		}
 		if entryCount >= maxEntries {
 			truncated = true
 			break
+		}
+
+		entryPath := filepath.Join(absPath, entry.Name())
+		if s.workspaceConfined {
+			if rel, relErr := filepath.Rel(s.workDir, entryPath); relErr != nil || security.IsProtectedRuntimePath(rel) {
+				continue
+			}
 		}
 
 		entryInfo, err := entry.Info()
@@ -135,7 +148,7 @@ func (s *FsListService) ExecuteFsList(ctx context.Context, req *models.FsListReq
 
 		fsEntry := models.FsListEntry{
 			Name:  entry.Name(),
-			Path:  filepath.Join(absPath, entry.Name()),
+			Path:  entryPath,
 			IsDir: entry.IsDir(),
 			Size:  entryInfo.Size(),
 			Mode:  entryInfo.Mode().String(),

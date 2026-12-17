@@ -9,6 +9,7 @@ package ai.ztd.operator.ui
 
 import ai.ztd.operator.runtime.ManagedFileEntry
 import ai.ztd.operator.runtime.OperatorRuntimeSnapshot
+import java.util.Locale
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -219,7 +220,7 @@ private fun ConnectScreen(
         OutlinedTextField(
             value = ui.deviceLinkKey,
             onValueChange = viewModel::updateDeviceLinkKey,
-            label = { Text("Device Link Key (ztd auth link-key create)") },
+            label = { Text("Device Link Key (ztd operator link-key)") },
             singleLine = true,
             enabled = editable,
             visualTransformation = PasswordVisualTransformation(),
@@ -380,7 +381,7 @@ private fun DashboardScreen(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            items(runtime.logs.asReversed()) { line ->
+            items(runtime.logs.asReversed(), key = { it.id }) { line ->
                 Text(
                     text = "[${line.level}] ${line.component}: ${line.message}",
                     fontFamily = FontFamily.Monospace,
@@ -545,8 +546,8 @@ private fun LabeledSwitch(
 }
 
 private fun formatBytes(bytes: Long): String = when {
-    bytes >= 1024L * 1024L * 1024L -> String.format("%.2f GiB", bytes.toDouble() / (1024.0 * 1024.0 * 1024.0))
-    bytes >= 1024L * 1024L -> String.format("%.1f MiB", bytes.toDouble() / (1024.0 * 1024.0))
-    bytes >= 1024L -> String.format("%.1f KiB", bytes.toDouble() / 1024.0)
+    bytes >= 1024L * 1024L * 1024L -> String.format(Locale.US, "%.2f GiB", bytes.toDouble() / (1024.0 * 1024.0 * 1024.0))
+    bytes >= 1024L * 1024L -> String.format(Locale.US, "%.1f MiB", bytes.toDouble() / (1024.0 * 1024.0))
+    bytes >= 1024L -> String.format(Locale.US, "%.1f KiB", bytes.toDouble() / 1024.0)
     else -> "$bytes B"
 }

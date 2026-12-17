@@ -11,6 +11,7 @@ import ai.ztd.operator.BuildConfig
 import ai.ztd.operator.security.AndroidKeystoreKeyring
 import ai.ztd.operator.security.DeviceIdentityStore
 import android.content.Context
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -23,10 +24,16 @@ import ztdmobile.Operator
 import ztdmobile.Ztdmobile
 
 data class OperatorLogLine(
+    val id: Long,
     val timestampMs: Long,
     val level: String,
     val component: String,
     val message: String
+)
+
+data class PendingStartSecrets(
+    val deviceLinkKey: String,
+    val trustBundlePem: ByteArray?
 )
 
 data class OperatorRuntimeSnapshot(
@@ -53,10 +60,33 @@ object OperatorRuntimeController {
     private const val MAX_LOG_LINES = 200
 
     private val lock = Any()
+    private val logSeq = AtomicLong(0L)
     private var activeOperator: Operator? = null
+    private var pendingSecrets: PendingStartSecrets? = null
 
     private val _snapshot = MutableStateFlow(OperatorRuntimeSnapshot())
     val snapshot: StateFlow<OperatorRuntimeSnapshot> = _snapshot.asStateFlow()
+
+    /**
+     * Stages one-time enrollment secrets in process memory so they never cross
+     * Android Binder IPC in Intent extras.
+     */
+    fun stageStartSecrets(deviceLinkKey: String, trustBundlePem: ByteArray?) {
+        synchronized(lock) {
+            pendingSecrets = PendingStartSecrets(
+                deviceLinkKey = deviceLinkKey,
+                trustBundlePem = trustBundlePem?.copyOf()
+            )
+        }
+    }
+
+    fun consumeStartSecrets(): PendingStartSecrets? = synchronized(lock) {
+        val current = pendingSecrets
+        pendingSecrets = null
+        current
+    }
+
+    fun isActive(): Boolean = synchronized(lock) { activeOperator != null }
 
     suspend fun startOperator(
         context: Context,
@@ -131,6 +161,7 @@ object OperatorRuntimeController {
 
             override fun onLog(level: String?, component: String?, message: String?) {
                 val entry = OperatorLogLine(
+                    id = logSeq.incrementAndGet(),
                     timestampMs = System.currentTimeMillis(),
                     level = level.orEmpty().ifEmpty { "info" },
                     component = component.orEmpty(),
@@ -143,27 +174,39 @@ object OperatorRuntimeController {
             }
         }
 
+        if (synchronized(lock) { activeOperator != null }) {
+            return@withContext Result.failure(IllegalStateException("operator is already running"))
+        }
+
+        var op: Operator? = null
         try {
-            val op = Ztdmobile.newOperator(goConfig, keyring, listener)
+            val created = Ztdmobile.newOperator(goConfig, keyring, listener)
             synchronized(lock) {
                 if (activeOperator != null) {
-                    throw IllegalStateException("operator is already running")
+                    return@withContext Result.failure(IllegalStateException("operator is already running"))
                 }
-                activeOperator = op
+                activeOperator = created
+                op = created
             }
             _snapshot.update { it.copy(state = "starting", lastError = null) }
-            op.start()
+            created.start()
             _snapshot.update {
                 it.copy(
-                    operatorId = op.operatorID(),
-                    sessionId = op.sessionID(),
-                    actuatorKeyHex = op.actuatorPublicKeyHex()
+                    operatorId = created.operatorID(),
+                    sessionId = created.sessionID(),
+                    actuatorKeyHex = created.actuatorPublicKeyHex()
                 )
             }
             Result.success(Unit)
         } catch (e: Exception) {
-            synchronized(lock) {
-                activeOperator = null
+            val failedOp = op
+            if (failedOp != null) {
+                runCatching { failedOp.stop() }
+                synchronized(lock) {
+                    if (activeOperator === failedOp) {
+                        activeOperator = null
+                    }
+                }
             }
             _snapshot.update {
                 it.copy(

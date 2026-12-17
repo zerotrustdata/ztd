@@ -479,6 +479,10 @@ tr.row-updated td {
   margin-bottom: 4px;
 }
 
+.audit-result.fail .audit-title {
+  color: var(--red);
+}
+
 .stream-list {
   list-style: none;
   margin: 0;

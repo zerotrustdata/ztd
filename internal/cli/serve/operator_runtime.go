@@ -169,6 +169,12 @@ func StartOperator(ctx context.Context, opts ServeOperatorOptions, vi VersionInf
 			logger.Error("Refusing to start Operator", string(constants.ConnectionStateError), err)
 			return nil, startFailure(constants.ExitConfigError, err)
 		}
+		if opts.ExecutionProfile == constants.OperatorExecutionProfileWorkspaceOnly {
+			if err := refuseModelStoreRuntime(effectiveWorkDir, modelRoot); err != nil {
+				logger.Error("Refusing to start Operator", string(constants.ConnectionStateError), err)
+				return nil, startFailure(constants.ExitConfigError, err)
+			}
+		}
 	}
 	// Own the runtime before touching its vault, database, or enrollment state.
 	// Capability sets distinguish enrollments, never concurrent owners of a root.
@@ -273,7 +279,7 @@ func StartOperator(ctx context.Context, opts ServeOperatorOptions, vi VersionInf
 			return nil, startFailure(constants.ExitConfigError, fmt.Errorf("%w: read explicit trust bundle: %w", constants.ErrCAParseFailed, err))
 		}
 		if !x509.NewCertPool().AppendCertsFromPEM(explicitTrust) {
-			logger.Error("Invalid explicit trust bundle", "path", opts.TrustBundlePath)
+			logger.Error("Invalid explicit trust bundle", logging.ErrorKind(constants.ErrCAParseFailed))
 			return nil, startFailure(constants.ExitConfigError, fmt.Errorf("%w: invalid explicit trust bundle %s", constants.ErrCAParseFailed, opts.TrustBundlePath))
 		}
 	}
@@ -281,7 +287,7 @@ func StartOperator(ctx context.Context, opts ServeOperatorOptions, vi VersionInf
 	emitLifecycle(OperatorLifecycleEnrolling, "", "", "")
 	identity, err := enrollOperator(ctx, opts, cfg, operatorEndpoint, effectiveWorkDir, explicitTrust, actuatorPublicKeyHex, auditorPublicKeyHex, deployment, logger)
 	if err != nil {
-		emitLifecycle(OperatorLifecycleFailed, "", "", string(logging.ErrorKindValue(err)))
+		emitLifecycle(OperatorLifecycleFailed, "", "", logging.ErrorKindValue(err))
 		logger.Error("Operator enrollment failed", string(constants.ConnectionStateError), err)
 		fmt.Fprintf(os.Stderr, "Enrollment failed: %v\n", err)
 		fmt.Fprintf(os.Stderr, "  Ensure the Gateway is running and accessible at %s\n", operatorEndpoint)
@@ -365,7 +371,7 @@ func StartOperator(ctx context.Context, opts ServeOperatorOptions, vi VersionInf
 		defer rt.wg.Done()
 		if err := ztdoService.Start(runCtx); err != nil {
 			recordDeploymentFailure()
-			emitLifecycle(OperatorLifecycleFailed, identity.OperatorID, identity.OperatorSessionID, string(logging.ErrorKindValue(err)))
+			emitLifecycle(OperatorLifecycleFailed, identity.OperatorID, identity.OperatorSessionID, logging.ErrorKindValue(err))
 			logger.Error("Failed to start ztd", string(constants.ConnectionStateError), err)
 			rt.serviceErr <- err
 		}

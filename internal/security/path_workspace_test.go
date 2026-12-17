@@ -20,7 +20,8 @@ import (
 )
 
 func TestConfinePathToWorkspace(t *testing.T) {
-	base := testutil.TempDir(t)
+	t.Parallel()
+	base := testutil.OperatorDir(t)
 	workspace := filepath.Join(base, "workspace")
 	outside := filepath.Join(base, "outside")
 	require.NoError(t, os.MkdirAll(filepath.Join(workspace, "notes"), constants.PermDirPrivate))
@@ -32,10 +33,16 @@ func TestConfinePathToWorkspace(t *testing.T) {
 	require.NoError(t, os.WriteFile(outsideFile, []byte("secret"), constants.PermFilePrivate))
 
 	escapeLink := filepath.Join(workspace, "escape-link")
-	require.NoError(t, os.Symlink(outsideFile, escapeLink))
+	testutil.Symlink(t, outsideFile, escapeLink)
 
 	dirEscapeLink := filepath.Join(workspace, "escape-dir")
-	require.NoError(t, os.Symlink(outside, dirEscapeLink))
+	testutil.Symlink(t, outside, dirEscapeLink)
+
+	danglingEscapeFile := filepath.Join(workspace, "dangling-file")
+	testutil.Symlink(t, filepath.Join(outside, "does-not-exist-yet.txt"), danglingEscapeFile)
+
+	danglingEscapeDir := filepath.Join(workspace, "dangling-dir")
+	testutil.Symlink(t, filepath.Join(outside, "missing-dir"), danglingEscapeDir)
 
 	evalWorkspace, err := filepath.EvalSymlinks(workspace)
 	require.NoError(t, err)
@@ -44,6 +51,12 @@ func TestConfinePathToWorkspace(t *testing.T) {
 		got, err := ConfinePathToWorkspace("notes/todo.txt", workspace)
 		require.NoError(t, err)
 		assert.Equal(t, filepath.Join(evalWorkspace, "notes", "todo.txt"), got)
+	})
+
+	t.Run("allows valid filename containing double dots", func(t *testing.T) {
+		got, err := ConfinePathToWorkspace("notes/report..v2.md", workspace)
+		require.NoError(t, err)
+		assert.Equal(t, filepath.Join(evalWorkspace, "notes", "report..v2.md"), got)
 	})
 
 	t.Run("allows absolute path inside workspace", func(t *testing.T) {
@@ -63,6 +76,11 @@ func TestConfinePathToWorkspace(t *testing.T) {
 		require.ErrorIs(t, err, constants.ErrOperatorWorkspacePathEscaped)
 	})
 
+	t.Run("rejects NUL byte in path", func(t *testing.T) {
+		_, err := ConfinePathToWorkspace("notes/todo\x00.txt", workspace)
+		require.ErrorIs(t, err, constants.ErrPathValidation)
+	})
+
 	t.Run("rejects absolute path outside workspace", func(t *testing.T) {
 		_, err := ConfinePathToWorkspace(outsideFile, workspace)
 		require.ErrorIs(t, err, constants.ErrOperatorWorkspacePathEscaped)
@@ -70,6 +88,16 @@ func TestConfinePathToWorkspace(t *testing.T) {
 
 	t.Run("rejects symlink pointing outside workspace", func(t *testing.T) {
 		_, err := ConfinePathToWorkspace("escape-link", workspace)
+		require.ErrorIs(t, err, constants.ErrOperatorWorkspacePathEscaped)
+	})
+
+	t.Run("rejects dangling symlink pointing to non-existent file outside workspace", func(t *testing.T) {
+		_, err := ConfinePathToWorkspace("dangling-file", workspace)
+		require.ErrorIs(t, err, constants.ErrOperatorWorkspacePathEscaped)
+	})
+
+	t.Run("rejects child beneath dangling symlink directory escaping workspace", func(t *testing.T) {
+		_, err := ConfinePathToWorkspace("dangling-dir/new.txt", workspace)
 		require.ErrorIs(t, err, constants.ErrOperatorWorkspacePathEscaped)
 	})
 

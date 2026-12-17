@@ -44,15 +44,25 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Resolve version
+      - name: Resolve version and validate inputs
         id: ver
         run: |
+          set -euo pipefail
           VERSION="$(tr -d '[:space:]' < VERSION | sed 's/^v//')"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           PUBLISH="false"
           if [[ "${{ github.event_name }}" == "push" && "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG_VER="${GITHUB_REF#refs/tags/v}"
+            if [[ "$TAG_VER" != "$VERSION" ]]; then
+              echo "error: tag v${TAG_VER} does not match VERSION v${VERSION}" >&2
+              exit 1
+            fi
             PUBLISH="true"
           elif [[ "${{ inputs.publish }}" == "true" ]]; then
+            if [[ -n "${{ inputs.only }}" ]]; then
+              echo "error: refusing to publish a partial manifest when 'only' is set" >&2
+              exit 1
+            fi
             PUBLISH="true"
           fi
           echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
@@ -63,6 +73,13 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+
       - name: Build ztd binary
         run: make build-go
 
@@ -70,9 +87,11 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ttyd ffmpeg fonts-dejavu-core chromium-browser || \
-            sudo apt-get install -y --no-install-recommends ttyd ffmpeg fonts-dejavu-core chromium
-          go install github.com/charmbracelet/vhs@latest
+          sudo apt-get install -y --no-install-recommends ttyd ffmpeg fonts-dejavu-core
+          if ! command -v google-chrome >/dev/null 2>&1 && ! command -v chromium >/dev/null 2>&1 && ! command -v chromium-browser >/dev/null 2>&1; then
+            sudo apt-get install -y --no-install-recommends chromium || sudo apt-get install -y --no-install-recommends chromium-browser
+          fi
+          go install github.com/charmbracelet/vhs@v0.10.0
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
       - name: Record guided Zero Trust Paper Company demos
@@ -89,14 +108,6 @@ jobs:
           name: guided-demos-v${{ steps.ver.outputs.version }}
           path: build/demos/release-stage/
           if-no-files-found: error
-
-      - name: Set up Node.js for R2 upload
-        if: steps.ver.outputs.publish == 'true'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: website/package-lock.json
 
       - name: Install wrangler
         if: steps.ver.outputs.publish == 'true'

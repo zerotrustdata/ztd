@@ -80,6 +80,8 @@
   "eval_manage_prefix": "/api/v1/eval/manage/",
   "eval_manage_tasks": "/api/v1/eval/manage/tasks",
   "eval_manage_tasks_by_id": "/api/v1/eval/manage/tasks/",
+  "eval_operator_leases": "/api/v1/eval/operator-leases",
+  "eval_operator_leases_by_run": "/api/v1/eval/operator-leases/",
   "gateway_reputation_sign": "/api/v1/gateway/reputation/sign",
   "governance_deliberations": "/api/v1/governance/deliberations",
   "governance_envelopes": "/api/v1/governance/envelopes",

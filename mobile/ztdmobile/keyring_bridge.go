@@ -53,6 +53,7 @@ func (a *keyringBridgeAdapter) RetrieveMasterKey() ([]byte, error) {
 	}
 	out := make([]byte, len(key))
 	copy(out, key)
+	clear(key)
 	return out, nil
 }
 
@@ -61,6 +62,7 @@ func (a *keyringBridgeAdapter) StoreMasterKey(key []byte) error {
 		return constants.ErrKeyStoreInvalidKeyLength
 	}
 	buf := make([]byte, len(key))
+	defer clear(buf)
 	copy(buf, key)
 	if err := a.bridge.StoreMasterKey(buf); err != nil {
 		return fmt.Errorf("mobile keyring store: %w", err)

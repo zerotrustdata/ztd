@@ -11,7 +11,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -103,10 +102,10 @@ func (t *FileReadTool) Execute(ctx context.Context, args json.RawMessage) (CallT
 		return CallToolResult{}, fmt.Errorf("read_file: %w: %w: %s", constants.ErrMCPSensitiveFile, constants.ErrSensitivePath, absPath)
 	}
 
-	// Read file
-	content, err := os.ReadFile(absPath)
+	// Read file (regular-file & bounded size check to prevent FIFO hang or OOM).
+	content, err := readBoundedRegularFile(absPath, constants.FileEditMaxSize)
 	if err != nil {
-		return CallToolResult{}, fmt.Errorf("read_file: %w: %w", constants.ErrMCPReadFile, err)
+		return CallToolResult{}, fmt.Errorf("read_file: %w", err)
 	}
 
 	// Convert to string and handle offset/limit

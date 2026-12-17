@@ -32,26 +32,44 @@
     return n < 10 ? '0' + n : String(n);
   }
 
-  function showFallback(ep) {
+  function isSafeMediaUrl(url) {
+    return typeof url === 'string' && /^\/demos\/media\/[a-z0-9][a-z0-9-]{0,63}\.(mp4|png)$/.test(url);
+  }
+
+  function isSafeHttpsUrl(url) {
+    return typeof url === 'string' && /^https:\/\//.test(url);
+  }
+
+  function visibleEpisodeIndices() {
+    if (!catalog || !Array.isArray(catalog.episodes)) return [];
+    var indices = [];
+    catalog.episodes.forEach(function (ep, idx) {
+      var card = cards.find(function (c) { return c.getAttribute('data-episode-id') === ep.id; });
+      if (!card || !card.hidden) indices.push(idx);
+    });
+    return indices;
+  }
+
+  function showFallback(ep, customMsg) {
     if (!fallback) return;
     fallback.hidden = false;
-    if (fallbackTitle) fallbackTitle.textContent = ep.theme;
-    if (fallbackCmd) fallbackCmd.textContent = 'make demos-record ONLY="' + ep.id + '"';
+    if (fallbackTitle) fallbackTitle.textContent = customMsg || ep.theme;
+    if (fallbackCmd) fallbackCmd.textContent = ep ? 'make demos-record ONLY="' + ep.id + '"' : 'make demos-record';
   }
 
   function hideFallback() {
     if (fallback) fallback.hidden = true;
   }
 
-  function renderEpisode(idx, scrollToPlayer) {
+  function renderEpisode(idx, scrollToPlayer, updateHash) {
     if (!catalog || !catalog.episodes.length) return;
     var total = catalog.episodes.length;
     currentIndex = (idx + total) % total;
     var ep = catalog.episodes[currentIndex];
 
     hideFallback();
-    video.poster = ep.poster_url;
-    if (videoSrc) videoSrc.src = ep.video_url;
+    if (isSafeMediaUrl(ep.poster_url)) video.poster = ep.poster_url;
+    if (videoSrc && isSafeMediaUrl(ep.video_url)) videoSrc.src = ep.video_url;
     video.load();
 
     if (epBadge) epBadge.textContent = 'EPISODE ' + pad2(ep.episode) + ' OF ' + pad2(total);
@@ -61,7 +79,7 @@
     if (persona) persona.textContent = ep.persona + ' (' + ep.role + ')';
     if (officeNote) officeNote.textContent = '“' + ep.office_note + '”';
     if (differentiator) differentiator.textContent = ep.differentiator;
-    if (downloadLink) downloadLink.href = ep.video_url;
+    if (downloadLink && isSafeMediaUrl(ep.video_url)) downloadLink.href = ep.video_url;
     if (counter) counter.textContent = pad2(ep.episode) + ' / ' + pad2(total);
 
     if (stepsList) {
@@ -81,6 +99,7 @@
     if (docsBox) {
       while (docsBox.firstChild) docsBox.removeChild(docsBox.firstChild);
       ep.doc_links.forEach(function (link) {
+        if (!isSafeHttpsUrl(link.href)) return;
         var a = document.createElement('a');
         a.href = link.href;
         a.rel = 'noopener';
@@ -95,12 +114,20 @@
       card.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
 
-    if (window.history && window.history.replaceState) {
+    if (updateHash && window.history && window.history.replaceState) {
       window.history.replaceState(null, '', '#ep-' + ep.id);
     }
     if (scrollToPlayer) {
       video.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
+  }
+
+  function stepVisible(delta) {
+    var visible = visibleEpisodeIndices();
+    if (!visible.length) return;
+    var pos = visible.indexOf(currentIndex);
+    var nextPos = pos >= 0 ? (pos + delta + visible.length) % visible.length : 0;
+    renderEpisode(visible[nextPos], false, true);
   }
 
   video.addEventListener('error', function () {
@@ -117,15 +144,15 @@
   }
   video.addEventListener('loadeddata', hideFallback);
 
-  if (prevBtn) prevBtn.addEventListener('click', function () { renderEpisode(currentIndex - 1, false); });
-  if (nextBtn) nextBtn.addEventListener('click', function () { renderEpisode(currentIndex + 1, false); });
+  if (prevBtn) prevBtn.addEventListener('click', function () { stepVisible(-1); });
+  if (nextBtn) nextBtn.addEventListener('click', function () { stepVisible(1); });
 
   cards.forEach(function (card) {
     card.addEventListener('click', function () {
       if (!catalog) return;
       var id = card.getAttribute('data-episode-id');
       var idx = catalog.episodes.findIndex(function (e) { return e.id === id; });
-      if (idx >= 0) renderEpisode(idx, true);
+      if (idx >= 0) renderEpisode(idx, true, true);
     });
   });
 
@@ -141,17 +168,34 @@
           card.hidden = list.indexOf(aud) === -1;
         }
       });
+      var visible = visibleEpisodeIndices();
+      if (visible.length && visible.indexOf(currentIndex) === -1) {
+        renderEpisode(visible[0], false, true);
+      }
     });
+  });
+
+  window.addEventListener('hashchange', function () {
+    if (!catalog) return;
+    var hash = (window.location.hash || '').replace(/^#ep-/, '');
+    if (!hash) return;
+    var idx = catalog.episodes.findIndex(function (e) { return e.id === hash; });
+    if (idx >= 0 && idx !== currentIndex) renderEpisode(idx, false, false);
   });
 
   fetch('/demos/catalog.json')
     .then(function (r) { return r.ok ? r.json() : null; })
     .then(function (data) {
-      if (!data || !Array.isArray(data.episodes)) return;
+      if (!data || !Array.isArray(data.episodes) || !data.episodes.length) {
+        showFallback(null, 'Demo catalog unavailable');
+        return;
+      }
       catalog = data;
       var hash = (window.location.hash || '').replace(/^#ep-/, '');
       var startIdx = hash ? catalog.episodes.findIndex(function (e) { return e.id === hash; }) : 0;
-      renderEpisode(startIdx >= 0 ? startIdx : 0, false);
+      renderEpisode(startIdx >= 0 ? startIdx : 0, false, Boolean(hash));
     })
-    .catch(function () {});
+    .catch(function () {
+      showFallback(null, 'Unable to load demo catalog');
+    });
 })();

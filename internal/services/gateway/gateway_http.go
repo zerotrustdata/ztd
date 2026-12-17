@@ -263,6 +263,15 @@ func newHTTPHandler(deps HTTPHandlerDependencies) (*HTTPHandler, error) {
 	if deps.EvalManageControllerDeps.Responder == nil {
 		deps.EvalManageControllerDeps.Responder = responder
 	}
+	if deps.EvalOperatorLeaseControllerDeps.Logger == nil {
+		deps.EvalOperatorLeaseControllerDeps.Logger = deps.Logger
+	}
+	if deps.EvalOperatorLeaseControllerDeps.Responder == nil {
+		deps.EvalOperatorLeaseControllerDeps.Responder = responder
+	}
+	if deps.EvalOperatorLeaseControllerDeps.Service == nil {
+		deps.EvalOperatorLeaseControllerDeps.Service = NewEvalOperatorLeaseService()
+	}
 
 	auditController, err := newAuditController(deps.AuditControllerDeps)
 	if err != nil {
@@ -272,6 +281,11 @@ func newHTTPHandler(deps HTTPHandlerDependencies) (*HTTPHandler, error) {
 	governanceController, err := newGovernanceController(deps.GovernanceControllerDeps)
 	if err != nil {
 		return nil, fmt.Errorf("gateway: failed to initialize governance controller: %w", err)
+	}
+
+	evalOperatorLeaseController, err := newEvalOperatorLeaseController(deps.EvalOperatorLeaseControllerDeps)
+	if err != nil {
+		return nil, fmt.Errorf("gateway: failed to initialize eval operator lease controller: %w", err)
 	}
 
 	h := &HTTPHandler{
@@ -304,7 +318,7 @@ func newHTTPHandler(deps HTTPHandlerDependencies) (*HTTPHandler, error) {
 		observeProducerController:         newObserveProducerController(deps.ObserveProducerControllerDeps),
 		publicFeedController:              newPublicFeedController(deps.PublicFeedControllerDeps),
 		evalCampaignPublicationController: newEvalCampaignPublicationController(deps.EvalCampaignPublicationControllerDeps),
-		evalOperatorLeaseController:       newEvalOperatorLeaseController(deps.EvalOperatorLeaseControllerDeps),
+		evalOperatorLeaseController:       evalOperatorLeaseController,
 		evalManageController:              newEvalManageController(deps.EvalManageControllerDeps),
 		providerObservationController:     newProviderObservationController(deps.ProviderObservationControllerDeps),
 		modelProvenanceController:         newModelProvenanceController(deps.ModelProvenanceControllerDeps),

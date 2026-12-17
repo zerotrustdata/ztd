@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     paths:
+      - VERSION
       - README.md
       - demos/vhs-scenarios.json
       - docs/release_notes/**
@@ -11,6 +12,7 @@ on:
       - .github/workflows/deploy-website.yml
   pull_request:
     paths:
+      - VERSION
       - README.md
       - demos/vhs-scenarios.json
       - docs/release_notes/**

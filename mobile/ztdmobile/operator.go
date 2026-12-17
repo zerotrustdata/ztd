@@ -14,6 +14,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -25,6 +27,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/cli/serve"
 	"github.com/zerotrustdata/ztd/internal/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/security"
 	"github.com/zerotrustdata/ztd/internal/services/logging"
 )
 
@@ -128,6 +131,9 @@ type Operator struct {
 	listener EventListener
 
 	mu                   sync.RWMutex
+	starting             bool
+	startCancel          context.CancelFunc
+	startDone            chan struct{}
 	runtime              *serve.OperatorRuntime
 	state                string
 	operatorID           string
@@ -135,6 +141,8 @@ type Operator struct {
 	actuatorPublicKeyHex string
 	cancelWatch          context.CancelFunc
 	watchDone            chan struct{}
+	stopDone             chan struct{}
+	auditWG              sync.WaitGroup
 }
 
 // NewOperator validates cfg and keyring and constructs a stopped mobile Operator.
@@ -189,8 +197,8 @@ func validateAndNormalizeConfig(cfg Config) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("ztdmobile: resolve workspace dir: %w", err)
 	}
-	if absRuntime == absWorkspace {
-		return Config{}, fmt.Errorf("ztdmobile: runtime dir and workspace dir must be distinct: %w", constants.ErrValidationFailed)
+	if pathsOverlap(absRuntime, absWorkspace) {
+		return Config{}, fmt.Errorf("ztdmobile: runtime dir and workspace dir must not overlap: %w", constants.ErrValidationFailed)
 	}
 	cfg.RuntimeDir = absRuntime
 	cfg.WorkspaceDir = absWorkspace
@@ -202,12 +210,25 @@ func validateAndNormalizeConfig(cfg Config) (Config, error) {
 		cfg.LlamaCppModelRoot = strings.TrimSpace(cfg.LlamaCppModelRoot)
 		cfg.LlamaCppEndpoint = strings.TrimSpace(cfg.LlamaCppEndpoint)
 		cfg.LlamaCppServerBin = strings.TrimSpace(cfg.LlamaCppServerBin)
-		if !cfg.LlamaCppManaged && cfg.LlamaCppEndpoint == "" {
-			return Config{}, fmt.Errorf("ztdmobile: inference requires llama.cpp managed mode or loopback endpoint: %w", constants.ErrMissingRequiredField)
+		if !cfg.LlamaCppManaged {
+			if cfg.LlamaCppEndpoint == "" {
+				return Config{}, fmt.Errorf("ztdmobile: inference requires llama.cpp managed mode or loopback endpoint: %w", constants.ErrMissingRequiredField)
+			}
+			if err := validateLoopbackLlamaEndpoint(cfg.LlamaCppEndpoint); err != nil {
+				return Config{}, err
+			}
 		}
 		if cfg.LlamaCppModelRoot == "" {
 			return Config{}, fmt.Errorf("ztdmobile: %w", constants.ErrInferenceLlamaCppModelRootRequired)
 		}
+		absModelRoot, err := filepath.Abs(cfg.LlamaCppModelRoot)
+		if err != nil {
+			return Config{}, fmt.Errorf("ztdmobile: resolve model root: %w", err)
+		}
+		if pathsOverlap(absModelRoot, absRuntime) || pathsOverlap(absModelRoot, absWorkspace) {
+			return Config{}, fmt.Errorf("ztdmobile: model root must not overlap runtime or workspace dir: %w", constants.ErrValidationFailed)
+		}
+		cfg.LlamaCppModelRoot = absModelRoot
 	}
 	if cfg.HeartbeatIntervalMs < 0 {
 		return Config{}, fmt.Errorf("ztdmobile: heartbeat interval must be non-negative: %w", constants.ErrValidationFailed)
@@ -216,6 +237,51 @@ func validateAndNormalizeConfig(cfg Config) (Config, error) {
 		return Config{}, err
 	}
 	return cfg, nil
+}
+
+func validateLoopbackLlamaEndpoint(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("ztdmobile: invalid llama.cpp endpoint: %w: %w", constants.ErrValidationFailed, err)
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return fmt.Errorf("ztdmobile: llama.cpp endpoint must use http or https: %w", constants.ErrValidationFailed)
+	}
+	if u.User != nil {
+		return fmt.Errorf("ztdmobile: llama.cpp endpoint must not contain credentials: %w", constants.ErrValidationFailed)
+	}
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	if host == "" {
+		return fmt.Errorf("ztdmobile: llama.cpp endpoint host required: %w", constants.ErrValidationFailed)
+	}
+	if host != "localhost" {
+		ip := net.ParseIP(host)
+		if ip == nil || !ip.IsLoopback() {
+			return fmt.Errorf("ztdmobile: llama.cpp endpoint must be loopback (127.0.0.1, ::1, or localhost): %w", constants.ErrValidationFailed)
+		}
+	}
+	return nil
+}
+
+func pathsOverlap(a, b string) bool {
+	ra, errA := security.ResolveExistingPath(a)
+	if errA != nil {
+		ra = filepath.Clean(a)
+	}
+	rb, errB := security.ResolveExistingPath(b)
+	if errB != nil {
+		rb = filepath.Clean(b)
+	}
+	if ra == rb {
+		return true
+	}
+	return isPathWithin(ra, rb) || isPathWithin(rb, ra)
+}
+
+func isPathWithin(base, candidate string) bool {
+	rel, err := filepath.Rel(base, candidate)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 func (o *Operator) capabilities() constants.OperatorCapabilities {
@@ -276,26 +342,55 @@ func (o *Operator) buildServeOptions() serve.ServeOperatorOptions {
 // Start creates the isolated runtime/workspace directories if needed, enrolls
 // with the remote Gateway, and begins serving governed actions.
 func (o *Operator) Start() error {
-	o.mu.Lock()
-	if o.runtime != nil {
+	for {
+		o.mu.Lock()
+		if o.stopDone != nil {
+			stopDone := o.stopDone
+			o.mu.Unlock()
+			<-stopDone
+			continue
+		}
+		if o.starting || o.runtime != nil {
+			o.mu.Unlock()
+			return constants.ErrGatewayAlreadyRunning
+		}
+		startCtx, startCancel := context.WithCancel(context.Background())
+		startDone := make(chan struct{})
+		o.starting = true
+		o.startCancel = startCancel
+		o.startDone = startDone
 		o.mu.Unlock()
-		return constants.ErrGatewayAlreadyRunning
+
+		return o.startWithContext(startCtx, startCancel, startDone)
 	}
-	o.mu.Unlock()
+}
+
+func (o *Operator) startWithContext(startCtx context.Context, startCancel context.CancelFunc, startDone chan struct{}) error {
+	defer func() {
+		o.mu.Lock()
+		o.starting = false
+		o.startCancel = nil
+		o.startDone = nil
+		o.mu.Unlock()
+		close(startDone)
+	}()
 
 	for _, dir := range []string{o.cfg.RuntimeDir, o.cfg.WorkspaceDir} {
 		if err := os.MkdirAll(dir, constants.PermDirPrivate); err != nil {
+			startCancel()
 			return fmt.Errorf("ztdmobile: create directory: %w", err)
 		}
 	}
 	if o.cfg.EnableInference && o.cfg.LlamaCppModelRoot != "" {
 		if err := os.MkdirAll(o.cfg.LlamaCppModelRoot, constants.PermDirPrivate); err != nil {
+			startCancel()
 			return fmt.Errorf("ztdmobile: create model root: %w", err)
 		}
 	}
 
 	logger, err := newMobileLogger(o.cfg.LogLevel, o.listener)
 	if err != nil {
+		startCancel()
 		return err
 	}
 
@@ -304,8 +399,7 @@ func (o *Operator) Start() error {
 		version = "mobile"
 	}
 
-	runCtx, cancel := context.WithCancel(context.Background())
-	rt, err := serve.StartOperator(runCtx, o.buildServeOptions(), serve.VersionInfo{
+	rt, err := serve.StartOperator(startCtx, o.buildServeOptions(), serve.VersionInfo{
 		Version: version,
 		BuildID: "ztdmobile",
 	}, serve.OperatorRuntimeDeps{
@@ -314,17 +408,31 @@ func (o *Operator) Start() error {
 		OnLifecycleEvent: o.handleLifecycleEvent,
 	})
 	if err != nil {
-		cancel()
+		startCancel()
 		return err
 	}
 
+	watchCtx, watchCancel := context.WithCancel(context.Background())
 	watchDone := make(chan struct{})
+
 	o.mu.Lock()
+	if startCtx.Err() != nil {
+		o.mu.Unlock()
+		watchCancel()
+		startCancel()
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), time.Duration(constants.ShutdownTimeout)*time.Second)
+		defer shutdownCancel()
+		_ = rt.Stop(shutdownCtx)
+		return startCtx.Err()
+	}
 	o.runtime = rt
 	o.operatorID = rt.OperatorID()
 	o.sessionID = rt.SessionID()
 	o.actuatorPublicKeyHex = rt.ActuatorPublicKeyHex()
-	o.cancelWatch = cancel
+	o.cancelWatch = func() {
+		watchCancel()
+		startCancel()
+	}
 	o.watchDone = watchDone
 	o.mu.Unlock()
 
@@ -332,47 +440,119 @@ func (o *Operator) Start() error {
 		defer close(watchDone)
 		select {
 		case startErr := <-rt.Failed():
-			o.handleLifecycleEvent(serve.OperatorLifecycleEvent{
-				State:      serve.OperatorLifecycleFailed,
-				OperatorID: rt.OperatorID(),
-				SessionID:  rt.SessionID(),
-				Detail:     string(logging.ErrorKindValue(startErr)),
-			})
+			o.teardownRuntime(rt, serve.OperatorLifecycleFailed, logging.ErrorKindValue(startErr))
 		case <-rt.Done():
-		case <-runCtx.Done():
+			o.teardownRuntime(rt, serve.OperatorLifecycleStopped, "")
+		case <-watchCtx.Done():
 		}
 	}()
 
 	return nil
 }
 
-// Stop gracefully drains in-flight governed transactions, stops the managed
-// llama-server (if any), closes local LFEA storage, and releases the runtime lock.
-func (o *Operator) Stop() error {
+// teardownRuntime detaches rt when it exits asynchronously (remote shutdown or
+// fatal runtime failure), waits for in-flight AuditSummaryJSON reads, closes
+// local resources, and emits the terminal lifecycle event.
+func (o *Operator) teardownRuntime(rt *serve.OperatorRuntime, terminalState serve.OperatorLifecycleState, detail string) {
 	o.mu.Lock()
-	rt := o.runtime
+	if o.runtime != rt {
+		o.mu.Unlock()
+		return
+	}
+	stopDone := make(chan struct{})
 	cancel := o.cancelWatch
-	watchDone := o.watchDone
 	o.runtime = nil
 	o.cancelWatch = nil
 	o.watchDone = nil
+	o.stopDone = stopDone
 	o.mu.Unlock()
 
-	if rt == nil {
-		return nil
-	}
+	defer func() {
+		o.mu.Lock()
+		if o.stopDone == stopDone {
+			o.stopDone = nil
+		}
+		o.mu.Unlock()
+		close(stopDone)
+	}()
+
 	if cancel != nil {
 		cancel()
 	}
+	o.auditWG.Wait()
 
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), time.Duration(constants.ShutdownTimeout)*time.Second)
 	defer shutdownCancel()
+	_ = rt.Stop(shutdownCtx)
 
-	err := rt.Stop(shutdownCtx)
-	if watchDone != nil {
-		<-watchDone
+	o.handleLifecycleEvent(serve.OperatorLifecycleEvent{
+		State:      terminalState,
+		OperatorID: rt.OperatorID(),
+		SessionID:  rt.SessionID(),
+		Detail:     detail,
+	})
+}
+
+// Stop gracefully drains in-flight governed transactions, stops the managed
+// llama-server (if any), closes local LFEA storage, and releases the runtime lock.
+func (o *Operator) Stop() error {
+	for {
+		o.mu.Lock()
+		if o.stopDone != nil {
+			stopDone := o.stopDone
+			o.mu.Unlock()
+			<-stopDone
+			continue
+		}
+		if o.starting {
+			cancelStart := o.startCancel
+			startDone := o.startDone
+			o.mu.Unlock()
+			if cancelStart != nil {
+				cancelStart()
+			}
+			if startDone != nil {
+				<-startDone
+			}
+			continue
+		}
+		rt := o.runtime
+		cancel := o.cancelWatch
+		watchDone := o.watchDone
+		if rt == nil {
+			o.mu.Unlock()
+			return nil
+		}
+		stopDone := make(chan struct{})
+		o.runtime = nil
+		o.cancelWatch = nil
+		o.watchDone = nil
+		o.stopDone = stopDone
+		o.mu.Unlock()
+
+		defer func() {
+			o.mu.Lock()
+			if o.stopDone == stopDone {
+				o.stopDone = nil
+			}
+			o.mu.Unlock()
+			close(stopDone)
+		}()
+
+		if cancel != nil {
+			cancel()
+		}
+		o.auditWG.Wait()
+
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), time.Duration(constants.ShutdownTimeout)*time.Second)
+		defer shutdownCancel()
+
+		err := rt.Stop(shutdownCtx)
+		if watchDone != nil {
+			<-watchDone
+		}
+		return err
 	}
-	return err
 }
 
 func (o *Operator) handleLifecycleEvent(ev serve.OperatorLifecycleEvent) {
@@ -485,11 +665,14 @@ func (o *Operator) AuditSummaryJSON(maxEvents int) (string, error) {
 	rt := o.runtime
 	opID := o.operatorID
 	sessID := o.sessionID
-	o.mu.RUnlock()
-
 	if rt == nil || rt.LocalEventsStore() == nil {
+		o.mu.RUnlock()
 		return "", constants.ErrServiceUnavailable
 	}
+	o.auditWG.Add(1)
+	o.mu.RUnlock()
+	defer o.auditWG.Done()
+
 	if maxEvents <= 0 {
 		maxEvents = 25
 	}

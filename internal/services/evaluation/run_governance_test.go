@@ -151,3 +151,26 @@ func TestValidateRunGovernance_RejectsARunThatFrozeNoBinding(t *testing.T) {
 	require.ErrorIs(t, ValidateRunGovernance(legacy, live), constants.ErrEvaluationRunGovernanceChanged)
 	assert.Equal(t, "consensus | consensus not frozen", DescribeRunGovernance(legacy))
 }
+
+func TestNewRunGovernance_AllowsHostedDecisionBindingWithoutModelDigest(t *testing.T) {
+	binding := testTribunalBinding()
+	binding.VoteKind = models.ConsensusVoteKindDecision
+	binding.AllowHosted = true
+	binding.ModelTag = "jev-0.1.0"
+	binding.ModelDigest = ""
+
+	gov, err := NewRunGovernance(consensusPosture, binding)
+	require.NoError(t, err)
+	assert.True(t, gov.Consensus.GetBound())
+	assert.Equal(t, "jev-0.1.0", gov.Consensus.GetModelTag())
+	assert.Empty(t, gov.Consensus.GetModelDigest())
+
+	// Mutating caller slice must not alias frozen ConsensusBinding.
+	binding.MemberAppIDs[0] = "mutated"
+	assert.NotEqual(t, "mutated", gov.ConsensusBinding.MemberAppIDs[0])
+
+	// Non-hosted Tribunal bindings still fail closed on empty ModelDigest.
+	binding.AllowHosted = false
+	_, err = NewRunGovernance(consensusPosture, binding)
+	require.ErrorIs(t, err, constants.ErrMissingRequiredField)
+}

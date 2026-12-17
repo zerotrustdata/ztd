@@ -46,6 +46,11 @@ func UnmarshalOperatorDocument(data []byte) (*operatorv1.OperatorDocument, error
 	if err := OperatorCapabilitiesFromProto(doc.GetOperatorCapabilities()).Validate(); err != nil {
 		return nil, err
 	}
+	if cfg := doc.GetRuntimeConfig(); cfg != nil {
+		if _, err := OperatorExecutionProfileFromProto(cfg.GetExecutionProfile()); err != nil {
+			return nil, err
+		}
+	}
 	return doc, nil
 }
 
@@ -73,6 +78,9 @@ func UnmarshalOperatorRuntimeConfig(data []byte) (*operatorv1.OperatorRuntimeCon
 		return nil, fmt.Errorf("decode operator runtime config: %w", err)
 	}
 	if err := OperatorCapabilitiesFromProto(cfg.GetCapabilities()).Validate(); err != nil {
+		return nil, err
+	}
+	if _, err := OperatorExecutionProfileFromProto(cfg.GetExecutionProfile()); err != nil {
 		return nil, err
 	}
 	return cfg, nil

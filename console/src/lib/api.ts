@@ -85,7 +85,13 @@ export async function request<T>(path: string, opts: RequestOptions = {}): Promi
   }
   if (!res.ok) {
     if (res.status === 401 && sessionBound) {
-      unauthorizedListeners.forEach((l) => l());
+      unauthorizedListeners.forEach((l) => {
+        try {
+          l();
+        } catch {
+          // Never let one listener prevent others or mask the ApiError(401).
+        }
+      });
     }
     throw new ApiError(res.status, errorMessage(parsed, `HTTP ${res.status}`), parsed);
   }

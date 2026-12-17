@@ -10,8 +10,11 @@ package ai.ztd.operator.runtime
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 data class ManagedFileEntry(
     val name: String,
@@ -69,7 +72,7 @@ class WorkspaceAndModelManager(private val context: Context) {
     fun importWorkspaceFile(uri: Uri): ManagedFileEntry {
         ensureDirectories()
         val safeName = sanitizeFilename(resolveDisplayName(uri) ?: "imported-${System.currentTimeMillis()}.txt")
-        val dest = File(workspaceDir, safeName)
+        val dest = confinedChild(workspaceDir, safeName)
         copyUriToFile(uri, dest)
         return ManagedFileEntry(dest.name, dest.length(), dest.lastModified())
     }
@@ -81,43 +84,68 @@ class WorkspaceAndModelManager(private val context: Context) {
         require(safeName.endsWith(".gguf", ignoreCase = true)) {
             "only .gguf model files are supported for local llama.cpp inference"
         }
-        val dest = File(modelsDir, safeName)
+        val dest = confinedChild(modelsDir, safeName)
         copyUriToFile(uri, dest)
         return ManagedFileEntry(dest.name, dest.length(), dest.lastModified())
     }
 
     fun readTrustBundlePem(uri: Uri): ByteArray {
-        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-            ?: throw IOException("unable to open selected trust bundle")
-        require(bytes.size <= MAX_TRUST_BUNDLE_BYTES) {
-            "trust bundle exceeds maximum size (${MAX_TRUST_BUNDLE_BYTES / 1024} KiB)"
-        }
-        return bytes
+        val out = ByteArrayOutputStream()
+        context.contentResolver.openInputStream(uri)?.use { input ->
+            val buf = ByteArray(8 * 1024)
+            var total = 0
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                total += n
+                require(total <= MAX_TRUST_BUNDLE_BYTES) {
+                    "trust bundle exceeds maximum size (${MAX_TRUST_BUNDLE_BYTES / 1024} KiB)"
+                }
+                out.write(buf, 0, n)
+            }
+        } ?: throw IOException("unable to open selected trust bundle")
+        return out.toByteArray()
     }
 
     fun deleteWorkspaceFile(name: String): Boolean {
         val safe = sanitizeFilename(name)
-        val target = File(workspaceDir, safe)
+        val target = confinedChild(workspaceDir, safe)
         return target.exists() && target.isFile && target.delete()
     }
 
     fun deleteModelFile(name: String): Boolean {
         val safe = sanitizeFilename(name)
-        val target = File(modelsDir, safe)
+        val target = confinedChild(modelsDir, safe)
         return target.exists() && target.isFile && target.delete()
     }
 
+    private fun confinedChild(parent: File, safeName: String): File {
+        val canonicalParent = parent.canonicalFile
+        val candidate = File(canonicalParent, safeName).canonicalFile
+        require(candidate.parentFile == canonicalParent) {
+            "resolved file escapes target directory"
+        }
+        return candidate
+    }
+
     private fun copyUriToFile(uri: Uri, destination: File) {
-        val tmp = File(destination.parentFile, "${destination.name}.part")
+        val parent = destination.parentFile ?: throw IOException("missing parent directory")
+        val tmp = File.createTempFile("import.", ".part", parent)
         try {
             context.contentResolver.openInputStream(uri)?.use { input ->
                 tmp.outputStream().use { output ->
                     input.copyTo(output, bufferSize = 64 * 1024)
                 }
             } ?: throw IOException("unable to open input stream for URI")
-            if (!tmp.renameTo(destination)) {
-                tmp.copyTo(destination, overwrite = true)
-                tmp.delete()
+            try {
+                Files.move(
+                    tmp.toPath(),
+                    destination.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE
+                )
+            } catch (_: UnsupportedOperationException) {
+                Files.move(tmp.toPath(), destination.toPath(), StandardCopyOption.REPLACE_EXISTING)
             }
         } catch (e: Exception) {
             tmp.delete()

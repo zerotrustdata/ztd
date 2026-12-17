@@ -778,7 +778,11 @@ func modelsDiffCmd(deps nativeEvalDeps) *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("evaluation: models diff: %w", err)
 			}
-			entries, err := evaluation.ListOllamaProviderInventory(cmd.Context(), env.ModelDispatcher, env.Maintenance, nil)
+			var inventoryClasses []string
+			if localProvider != "" {
+				inventoryClasses = []string{localProvider}
+			}
+			entries, err := evaluation.ListOllamaProviderInventory(cmd.Context(), env.ModelDispatcher, env.Maintenance, inventoryClasses)
 			if err != nil {
 				return fmt.Errorf("evaluation: models diff: read provider: %w", err)
 			}

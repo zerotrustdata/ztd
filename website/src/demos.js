@@ -206,7 +206,7 @@ ${cards}
 
   return layout({
     title: 'Guided Demos — Zero Trust Paper Company',
-    description: 'Eight guided feature demos showing ztd post-quantum AI agent governance across Finance, Warehouse Ops, Support, Procurement, Dispatch, HR, and Compliance.',
+    description: `${total} guided feature demos showing ztd post-quantum AI agent governance across Finance, Warehouse Ops, Support, Procurement, Dispatch, HR, and Compliance.`,
     path: DEMOS_PATH,
     section: 'demos',
     current: true,

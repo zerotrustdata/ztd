@@ -17,6 +17,7 @@ import ai.ztd.operator.security.DeviceIdentityStore
 import ai.ztd.operator.service.OperatorForegroundService
 import android.app.Application
 import android.net.Uri
+import java.net.URI
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
@@ -58,10 +59,15 @@ class OperatorViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun updateSettings(transform: (OperatorSettings) -> OperatorSettings) {
+        var latest: OperatorSettings? = null
         _ui.update { cur ->
             val updated = transform(cur.settings)
-            settingsStore.save(updated)
+            latest = updated
             cur.copy(settings = updated)
+        }
+        val toPersist = latest ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            settingsStore.save(toPersist)
         }
     }
 
@@ -99,13 +105,38 @@ class OperatorViewModel(application: Application) : AndroidViewModel(application
             _ui.update { it.copy(statusBanner = "Gateway endpoint is required") }
             return
         }
+        if (endpoint.contains("://")) {
+            _ui.update { it.copy(statusBanner = "Gateway endpoint should be host or host:port without scheme") }
+            return
+        }
+        if (current.settings.gatewayHttpsPort !in 1..65535) {
+            _ui.update { it.copy(statusBanner = "Gateway HTTPS port must be between 1 and 65535") }
+            return
+        }
         if (linkKey.isEmpty()) {
             _ui.update { it.copy(statusBanner = "Device Link Key is required") }
             return
         }
+        if (current.settings.enableInference && current.settings.llamaCppManaged &&
+            current.settings.llamaCppPort !in 1..65535
+        ) {
+            _ui.update { it.copy(statusBanner = "Managed llama-server port must be between 1 and 65535") }
+            return
+        }
+        if (current.settings.enableInference && !current.settings.llamaCppManaged) {
+            val rawLlama = current.settings.llamaCppEndpoint.trim()
+            val parsed = runCatching { URI(rawLlama) }.getOrNull()
+            val scheme = parsed?.scheme?.lowercase()
+            val host = parsed?.host?.lowercase()
+            val isLoopback = host == "127.0.0.1" || host == "localhost" || host == "::1"
+            if (parsed == null || (scheme != "http" && scheme != "https") || !isLoopback) {
+                _ui.update { it.copy(statusBanner = "External llama.cpp endpoint must be a loopback http/https URL") }
+                return
+            }
+        }
         settingsStore.save(current.settings)
         OperatorForegroundService.start(appContext, linkKey, current.trustBundlePem)
-        _ui.update { it.copy(statusBanner = null) }
+        _ui.update { it.copy(deviceLinkKey = "", statusBanner = null) }
     }
 
     fun stopOperator() {

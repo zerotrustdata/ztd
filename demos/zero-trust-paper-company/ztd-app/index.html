@@ -38,13 +38,13 @@
         <button id="refresh-paper-btn" class="btn btn-ghost" type="button">Refresh Data</button>
       </div>
 
-      <nav class="tabs" aria-label="Company departments">
-        <button class="tab active" data-view="dispatch" type="button">Dispatch</button>
-        <button class="tab" data-view="warehouse" type="button">Warehouse</button>
-        <button class="tab" data-view="finance" type="button">Finance</button>
-        <button class="tab" data-view="support" type="button">Support</button>
-        <button class="tab" data-view="procurement" type="button">Procurement</button>
-        <button class="tab" data-view="activity" type="button">Activity Log</button>
+      <nav class="tabs" role="tablist" aria-label="Company departments">
+        <button class="tab active" role="tab" aria-selected="true" data-view="dispatch" type="button">Dispatch</button>
+        <button class="tab" role="tab" aria-selected="false" data-view="warehouse" type="button">Warehouse</button>
+        <button class="tab" role="tab" aria-selected="false" data-view="finance" type="button">Finance</button>
+        <button class="tab" role="tab" aria-selected="false" data-view="support" type="button">Support</button>
+        <button class="tab" role="tab" aria-selected="false" data-view="procurement" type="button">Procurement</button>
+        <button class="tab" role="tab" aria-selected="false" data-view="activity" type="button">Activity Log</button>
       </nav>
 
       <div id="kpi-row" class="kpi-row"></div>
@@ -102,7 +102,7 @@
     </aside>
   </main>
 
-  <dialog id="auth-dialog" class="dialog">
+  <dialog id="auth-dialog" class="dialog" aria-labelledby="auth-dialog-title">
     <form id="auth-form" method="dialog">
       <h3 id="auth-dialog-title">Register Passkey</h3>
       <p id="auth-dialog-desc" class="muted">Create your first passkey directly with this ztd Gateway.</p>

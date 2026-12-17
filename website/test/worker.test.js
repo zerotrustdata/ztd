@@ -458,12 +458,44 @@ test('worker routes /demos redirect and serves latest and versioned demo media w
   assert.equal(redir.headers.get('location'), 'https://zerotrustdata.io/demos/');
 
   const videoBytes = '0123456789abcdef';
+  const headCalls = [];
   const bucket = {
+    head: async key => {
+      headCalls.push(key);
+      if (key === 'v2.3.2/demos/alex-operations.mp4') {
+        return { size: videoBytes.length, httpEtag: 'etag-v' };
+      }
+      return null;
+    },
     get: async (key, opts) => {
       if (key === 'latest.json') return { body: '{"version": "2.3.2"}', size: 20, httpEtag: 'etag-l', text: async () => '{"version": "2.3.2"}' };
       if (key === 'v2.3.2/demos/alex-operations.mp4') {
         if (opts?.range) {
-          return { body: videoBytes.slice(0, 8), size: videoBytes.length, httpEtag: 'etag-v', range: { offset: 0, length: 8 } };
+          const hdr = opts.range instanceof Headers ? opts.range.get('range') : null;
+          if (hdr) {
+            const suffixMatch = /^bytes=-(\d+)$/.exec(hdr);
+            if (suffixMatch) {
+              const suffix = Number(suffixMatch[1]);
+              const len = Math.min(suffix, videoBytes.length);
+              const start = videoBytes.length - len;
+              return { body: videoBytes.slice(start), size: videoBytes.length, httpEtag: 'etag-v', range: { suffix } };
+            }
+            const rangeMatch = /^bytes=(\d+)-(\d*)$/.exec(hdr);
+            if (rangeMatch) {
+              const start = Number(rangeMatch[1]);
+              if (start >= videoBytes.length) {
+                return { body: '', size: videoBytes.length, httpEtag: 'etag-v', range: { offset: start, length: 0 } };
+              }
+              const end = rangeMatch[2] === '' ? videoBytes.length - 1 : Math.min(Number(rangeMatch[2]), videoBytes.length - 1);
+              const len = end - start + 1;
+              return {
+                body: videoBytes.slice(start, end + 1),
+                size: videoBytes.length,
+                httpEtag: 'etag-v',
+                range: rangeMatch[2] === '' ? { offset: start } : { offset: start, length: len }
+              };
+            }
+          }
         }
         return { body: videoBytes, size: videoBytes.length, httpEtag: 'etag-v' };
       }
@@ -482,6 +514,33 @@ test('worker routes /demos redirect and serves latest and versioned demo media w
   assert.equal(partial.headers.get('content-range'), 'bytes 0-7/16');
   assert.equal(partial.headers.get('cache-control'), 'public, max-age=31536000, immutable');
   assert.equal(await partial.text(), '01234567');
+
+  const openEnded = await worker.fetch(new Request('https://zerotrustdata.io/v/2.3.2/demos/alex-operations.mp4', { headers: { range: 'bytes=8-' } }), { ASSETS: noAssets, RELEASES: bucket });
+  assert.equal(openEnded.status, 206);
+  assert.equal(openEnded.headers.get('content-range'), 'bytes 8-15/16');
+  assert.equal(await openEnded.text(), '89abcdef');
+
+  const suffix = await worker.fetch(new Request('https://zerotrustdata.io/v/2.3.2/demos/alex-operations.mp4', { headers: { range: 'bytes=-4' } }), { ASSETS: noAssets, RELEASES: bucket });
+  assert.equal(suffix.status, 206);
+  assert.equal(suffix.headers.get('content-range'), 'bytes 12-15/16');
+  assert.equal(await suffix.text(), 'cdef');
+
+  const unsatisfiable = await worker.fetch(new Request('https://zerotrustdata.io/v/2.3.2/demos/alex-operations.mp4', { headers: { range: 'bytes=999-1000' } }), { ASSETS: noAssets, RELEASES: bucket });
+  assert.equal(unsatisfiable.status, 416);
+  assert.equal(unsatisfiable.headers.get('content-range'), 'bytes */16');
+
+  const head = await worker.fetch(new Request('https://zerotrustdata.io/v/2.3.2/demos/alex-operations.mp4', { method: 'HEAD' }), { ASSETS: noAssets, RELEASES: bucket });
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get('content-length'), '16');
+  assert.equal(await head.text(), '');
+  assert.deepEqual(headCalls, ['v2.3.2/demos/alex-operations.mp4']);
+
+  const post = await worker.fetch(new Request('https://zerotrustdata.io/demos/media/alex-operations.mp4', { method: 'POST' }), { ASSETS: noAssets, RELEASES: bucket });
+  assert.equal(post.status, 405);
+  assert.equal(post.headers.get('allow'), 'GET, HEAD');
+
+  const noLatest = await worker.fetch(new Request('https://zerotrustdata.io/demos/media/alex-operations.mp4'), { ASSETS: noAssets, RELEASES: releases({}) });
+  assert.equal(noLatest.status, 503);
 
   const bad = await worker.fetch(new Request('https://zerotrustdata.io/demos/media/..%2Fetc%2Fpasswd'), { ASSETS: noAssets, RELEASES: bucket });
   assert.equal(bad.status, 404);

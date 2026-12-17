@@ -54,6 +54,18 @@ func ValidateConsensusProviderIsolation(binding *models.ConsensusPolicy, operato
 		return invalid()
 	}
 	_, campaignEndpoint := operatorcapability.InferenceProvider(campaign.GetRuntimeConfig())
+	if strings.TrimSpace(campaignEndpoint) == "" {
+		// A hosted-only campaign Operator has no local Ollama/llama.cpp
+		// endpoint. Because consensus is either a local endpoint or hosted
+		// TypeSafe (which is not a campaign HostedInferenceProvider), a
+		// distinct hosted-only campaign Operator cannot share the consensus
+		// provider. An Operator with neither a local endpoint nor any hosted
+		// providers still fails closed.
+		if len(campaign.GetRuntimeConfig().GetInferenceHostedProviders()) > 0 {
+			return nil
+		}
+		return invalid()
+	}
 	b, err := canonicalInferenceEndpoint(campaignEndpoint)
 	if err != nil || a == b {
 		return invalid()
@@ -75,22 +87,11 @@ func ResolveTribunalVoteOperatorID(posture evalv1.EvaluationGovernancePosture, b
 	if err != nil || provider != constants.ConsensusProviderTribunal {
 		return ""
 	}
-	if binding.AllowHosted && binding.EffectiveVoteKind() == models.ConsensusVoteKindDecision {
-		// Decision votes may target an explicit decision Operator.
-		if binding.InferenceOperatorID != "" {
-			return binding.InferenceOperatorID
-		}
-		return ""
-	}
 	if binding.InferenceOperatorID != "" {
-		for _, op := range operators {
-			if op.GetId() == binding.InferenceOperatorID &&
-				constants.OperatorStatus(op.GetStatus()) == constants.OperatorStatusActive &&
-				op.GetOperatorSessionId() != "" {
-				return op.GetId()
-			}
-		}
 		return binding.InferenceOperatorID
+	}
+	if binding.AllowHosted && binding.EffectiveVoteKind() == models.ConsensusVoteKindDecision {
+		return ""
 	}
 	providerClass := strings.TrimSpace(binding.ModelProviderClass)
 	var matches []*operatorv1.OperatorDocument
@@ -121,7 +122,11 @@ func ResolveTribunalVoteOperatorID(posture evalv1.EvaluationGovernancePosture, b
 
 func canonicalInferenceEndpoint(raw string) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u == nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+	if err != nil || u == nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return "", constants.ErrInferenceEndpointInvalid
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
 		return "", constants.ErrInferenceEndpointInvalid
 	}
 	host := strings.ToLower(u.Hostname())
@@ -130,7 +135,7 @@ func canonicalInferenceEndpoint(raw string) (string, error) {
 	}
 	port := u.Port()
 	if port == "" {
-		if u.Scheme == "http" {
+		if scheme == "http" {
 			port = "80"
 		} else {
 			port = "443"

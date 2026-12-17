@@ -219,20 +219,25 @@ func (s *FsGrepService) grep(ctx context.Context, req *models.FsGrepRequest, tar
 				return nil
 			}
 
-			// If the relative path starts with "..", it points outside the base directory
-			if strings.HasPrefix(rel, "..") {
+			// If the relative path escapes the base directory, skip it.
+			if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 				s.logger.Warn("Skipping symlink that points outside search boundary",
 					"execution_id", req.ExecutionID)
 				return nil
 			}
-			if security.IsSensitiveReadPath(target) {
+			if security.IsSensitiveReadPath(target) || security.IsProtectedRuntimePath(rel) {
 				return nil
 			}
 		}
 
 		if d.IsDir() {
-			// Skip hidden directories (like .git) below the root; a hidden
-			// root was named explicitly and is searched.
+			// Skip protected runtime trees and hidden directories (like .git)
+			// below the root; a hidden root was named explicitly and is searched.
+			if s.workspaceConfined {
+				if rel, relErr := filepath.Rel(s.workDir, path); relErr == nil && security.IsProtectedRuntimePath(rel) {
+					return filepath.SkipDir
+				}
+			}
 			if path != absPath && strings.HasPrefix(d.Name(), ".") {
 				return filepath.SkipDir
 			}
@@ -242,6 +247,11 @@ func (s *FsGrepService) grep(ctx context.Context, req *models.FsGrepRequest, tar
 		if security.IsSensitiveReadPath(path) {
 			s.logger.Debug("Skipping sensitive file during walk", slog.String("execution_id", req.ExecutionID))
 			return nil
+		}
+		if s.workspaceConfined {
+			if rel, relErr := filepath.Rel(s.workDir, path); relErr == nil && security.IsProtectedRuntimePath(rel) {
+				return nil
+			}
 		}
 
 		// Apply include filters if any

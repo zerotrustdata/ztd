@@ -111,8 +111,30 @@ func TestNewOperator_ValidatesRequiredConfiguration(t *testing.T) {
 		{"missing link key", func(c *Config) { c.DeviceLinkKey = "" }, constants.ErrDeviceLinkKeyRequired},
 		{"missing device id", func(c *Config) { c.DeviceID = "" }, constants.ErrMobileDeviceIDRequired},
 		{"same runtime and workspace dir", func(c *Config) { c.WorkspaceDir = c.RuntimeDir }, constants.ErrValidationFailed},
+		{"workspace nested inside runtime dir", func(c *Config) { c.WorkspaceDir = filepath.Join(c.RuntimeDir, "nested") }, constants.ErrValidationFailed},
+		{"runtime nested inside workspace dir", func(c *Config) { c.RuntimeDir = filepath.Join(c.WorkspaceDir, "nested") }, constants.ErrValidationFailed},
 		{"no capabilities enabled", func(c *Config) { c.EnableData = false; c.EnableInference = false }, constants.ErrOperatorCapabilityInvalid},
 		{"inference missing endpoint and managed", func(c *Config) { c.EnableInference = true }, constants.ErrMissingRequiredField},
+		{"inference remote llama endpoint rejected", func(c *Config) {
+			c.EnableInference = true
+			c.LlamaCppEndpoint = "http://192.168.1.50:11480"
+			c.LlamaCppModelRoot = filepath.Join(base, "models")
+		}, constants.ErrValidationFailed},
+		{"inference llama endpoint with userinfo rejected", func(c *Config) {
+			c.EnableInference = true
+			c.LlamaCppEndpoint = "http://user:pass@127.0.0.1:11480"
+			c.LlamaCppModelRoot = filepath.Join(base, "models")
+		}, constants.ErrValidationFailed},
+		{"inference llama endpoint with file scheme rejected", func(c *Config) {
+			c.EnableInference = true
+			c.LlamaCppEndpoint = "file:///tmp/llama.sock"
+			c.LlamaCppModelRoot = filepath.Join(base, "models")
+		}, constants.ErrValidationFailed},
+		{"inference model root overlapping workspace rejected", func(c *Config) {
+			c.EnableInference = true
+			c.LlamaCppEndpoint = "http://127.0.0.1:11480"
+			c.LlamaCppModelRoot = filepath.Join(c.WorkspaceDir, "models")
+		}, constants.ErrValidationFailed},
 		{"inference missing model root", func(c *Config) {
 			c.EnableInference = true
 			c.LlamaCppEndpoint = "http://127.0.0.1:11480"

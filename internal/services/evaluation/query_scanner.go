@@ -509,11 +509,17 @@ func (q *QueryService) scanRun(
 	return out
 }
 
-func isVaultFailure(err error) bool {
+// IsVaultFailure reports whether err represents a locked, missing, or
+// unreadable evaluation vault rather than a missing record.
+func IsVaultFailure(err error) bool {
 	return errors.Is(err, constants.ErrEvaluationEvidenceVaultRequired) ||
 		errors.Is(err, constants.ErrVaultLocked) ||
 		errors.Is(err, constants.ErrVaultNotInitialized) ||
 		errors.Is(err, constants.ErrVaultKeyReadFailed)
+}
+
+func isVaultFailure(err error) bool {
+	return IsVaultFailure(err)
 }
 
 func buildQueryTraceRecord(

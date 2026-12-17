@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
@@ -29,10 +30,18 @@ func TestDecisionConsensusProviderIsolation(t *testing.T) {
 	require.ErrorIs(t, ValidateConsensusProviderIsolation(binding, ops, "consensus"), constants.ErrEvaluationConsensusProviderShared)
 	ops[1].RuntimeConfig.InferenceOllamaEndpoint = ""
 	require.ErrorIs(t, ValidateConsensusProviderIsolation(binding, ops, "campaign"), constants.ErrEvaluationConsensusProviderShared)
+
+	// A distinct hosted-only campaign Operator (no local endpoint, hosted providers configured)
+	// does not overlap a local or TypeSafe decision consensus provider.
+	ops[1].RuntimeConfig.InferenceHostedProviders = []string{constants.InferenceProviderGemini}
+	require.NoError(t, ValidateConsensusProviderIsolation(binding, ops, "campaign"))
 	binding.AllowHosted = true
+	require.NoError(t, ValidateConsensusProviderIsolation(binding, ops, "campaign"))
+
+	ops[1].RuntimeConfig.InferenceHostedProviders = nil
 	ops[1].RuntimeConfig.InferenceOllamaEndpoint = "http://separate-host:11434"
 	require.NoError(t, ValidateConsensusProviderIsolation(binding, ops, "campaign"))
-	ops[1].RuntimeConfig.InferenceOllamaEndpoint = "https://api.typesafe.ai"
+	ops[1].RuntimeConfig.InferenceOllamaEndpoint = "HTTPS://api.typesafe.ai"
 	require.ErrorIs(t, ValidateConsensusProviderIsolation(binding, ops, "campaign"), constants.ErrEvaluationConsensusProviderShared)
 }
 
@@ -49,8 +58,8 @@ func TestDecisionConsensusProviderIsolation_ComparesLlamaCppEndpoints(t *testing
 
 func TestDecisionOnlyOperatorExcludedFromDefaultCampaignSelection(t *testing.T) {
 	ops := []*operatorv1.OperatorDocument{
-		{Id: "decision", OperatorType: string(constants.OperatorTypeRemote), OperatorSessionId: "decision-session", Status: string(constants.OperatorStatusActive), RuntimeConfig: &operatorv1.OperatorRuntimeConfig{Capabilities: []string{"inference"}, InferenceDecisionOnly: true}},
-		{Id: "campaign", OperatorType: string(constants.OperatorTypeRemote), OperatorSessionId: "campaign-session", Status: string(constants.OperatorStatusActive), RuntimeConfig: &operatorv1.OperatorRuntimeConfig{Capabilities: []string{"inference"}}},
+		{Id: "decision", OperatorType: string(constants.OperatorTypeRemote), OperatorSessionId: "decision-session", Status: string(constants.OperatorStatusActive), RuntimeConfig: &operatorv1.OperatorRuntimeConfig{Capabilities: []string{string(constants.OperatorCapabilityInference)}, InferenceDecisionOnly: true}},
+		{Id: "campaign", OperatorType: string(constants.OperatorTypeRemote), OperatorSessionId: "campaign-session", Status: string(constants.OperatorStatusActive), RuntimeConfig: &operatorv1.OperatorRuntimeConfig{Capabilities: []string{string(constants.OperatorCapabilityInference)}}},
 	}
 	selected, err := SelectInferenceOperator(ops, "", nil)
 	require.NoError(t, err)
@@ -66,8 +75,8 @@ func TestResolveTribunalVoteOperatorID(t *testing.T) {
 		OperatorSessionId: "sess-embedded",
 		Status:            string(constants.OperatorStatusActive),
 		RuntimeConfig: &operatorv1.OperatorRuntimeConfig{
-			Capabilities:             []string{"data", "inference"},
-			InferenceHostedProviders: []string{"gemini", "openai"},
+			Capabilities:             []string{string(constants.OperatorCapabilityData), string(constants.OperatorCapabilityInference)},
+			InferenceHostedProviders: []string{constants.InferenceProviderGemini, constants.InferenceProviderOpenAI},
 		},
 	}
 	remoteGemini := &operatorv1.OperatorDocument{
@@ -76,8 +85,8 @@ func TestResolveTribunalVoteOperatorID(t *testing.T) {
 		OperatorSessionId: "sess-gemini",
 		Status:            string(constants.OperatorStatusActive),
 		RuntimeConfig: &operatorv1.OperatorRuntimeConfig{
-			Capabilities:             []string{"data", "inference"},
-			InferenceHostedProviders: []string{"gemini"},
+			Capabilities:             []string{string(constants.OperatorCapabilityData), string(constants.OperatorCapabilityInference)},
+			InferenceHostedProviders: []string{constants.InferenceProviderGemini},
 		},
 	}
 	binding := &models.ConsensusPolicy{

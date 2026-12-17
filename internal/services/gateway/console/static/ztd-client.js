@@ -1,3 +1,9 @@
+// Copyright (c) 2026 Lateralus Labs, LLC.
+// Use of this source code is governed by the Business Source License
+// included in the LICENSE file.
+//
+// As of the Change Date listed in the LICENSE file, this software is
+// released under the Apache License, Version 2.0.
 // src/lib/api.ts
 var e = class extends Error {
 	status;
@@ -10,16 +16,13 @@ function n(e) {
 	return t.add(e), () => t.delete(e);
 }
 var r = "";
-function i(e) {
-	r = e.replace(/\/+$/, "");
-}
-function a() {
+function i() {
 	return r;
 }
-function o(e, t = r) {
+function a(e, t = r) {
 	return t ? `${t.replace(/\/+$/, "")}${e.startsWith("/") ? e : `/${e}`}` : e;
 }
-function s(e, t) {
+function o(e, t) {
 	if (e && typeof e == "object") {
 		let t = e;
 		if (typeof t.error == "string" && t.error) return t.error;
@@ -28,39 +31,43 @@ function s(e, t) {
 	}
 	return t;
 }
-async function c(n, i = {}) {
-	let { method: a = "GET", body: c, sessionBound: l = !0, signal: u, baseUrl: d } = i, f = {
-		method: a,
+async function s(n, i = {}) {
+	let { method: s = "GET", body: c, sessionBound: l = !0, signal: u, baseUrl: d } = i, f = {
+		method: s,
 		credentials: "include",
 		signal: u
 	};
 	c !== void 0 && (f.headers = { "Content-Type": "application/json" }, f.body = JSON.stringify(c));
-	let p = await fetch(o(n, d ?? r), f), m = await p.text(), h;
+	let p = await fetch(a(n, d ?? r), f), m = await p.text(), h;
 	if (m) try {
 		h = JSON.parse(m);
 	} catch {
 		h = m;
 	}
-	if (!p.ok) throw p.status === 401 && l && t.forEach((e) => e()), new e(p.status, s(h, `HTTP ${p.status}`), h);
+	if (!p.ok) throw p.status === 401 && l && t.forEach((e) => {
+		try {
+			e();
+		} catch {}
+	}), new e(p.status, o(h, `HTTP ${p.status}`), h);
 	return h;
 }
-var l = {
-	get: (e, t) => c(e, {
+var c = {
+	get: (e, t) => s(e, {
 		...t,
 		method: "GET"
 	}),
-	post: (e, t, n) => c(e, {
+	post: (e, t, n) => s(e, {
 		...n,
 		method: "POST",
 		body: t ?? {}
 	}),
-	del: (e, t) => c(e, {
+	del: (e, t) => s(e, {
 		...t,
 		method: "DELETE"
 	})
 };
 // src/lib/liveness.ts
-function u(e) {
+function l(e) {
 	let { operator_id: t, last_heartbeat_at: n, stale_at: r } = e;
 	return typeof t != "string" || typeof n != "string" ? null : {
 		operator_id: t,
@@ -68,17 +75,17 @@ function u(e) {
 		stale_at: typeof r == "string" ? r : void 0
 	};
 }
-function d(e, t) {
+function u(e, t) {
 	return e.stale_at ? t > Date.parse(e.stale_at) ? "stale" : "active" : e.status;
 }
-function f(e, t) {
+function d(e, t) {
 	return e.map((e) => e.id === t.operator_id ? {
 		...e,
 		last_heartbeat_at: t.last_heartbeat_at,
 		stale_at: t.stale_at
 	} : e);
 }
-function p(e, t) {
+function f(e, t) {
 	let n = null;
 	for (let r of e) {
 		if (!r.stale_at) continue;
@@ -88,14 +95,14 @@ function p(e, t) {
 	return n;
 }
 // src/lib/paths.ts
-var m = encodeURIComponent, h = {
+var p = encodeURIComponent, m = {
 	health: "/api/v1/health",
 	bootstrapStatus: "/api/v1/auth/bootstrap/status",
 	logout: "/api/v1/auth/logout",
 	usersMe: "/api/v1/users/me",
 	sessionsMe: "/api/v1/auth/sessions/me",
 	passkeys: "/api/v1/auth/passkeys",
-	passkey: (e) => `/api/v1/auth/passkeys/${m(e)}`,
+	passkey: (e) => `/api/v1/auth/passkeys/${p(e)}`,
 	consoleRegisterChallenge: "/api/v1/auth/passkeys/console/register/challenge",
 	consoleRegisterVerify: "/api/v1/auth/passkeys/console/register/verify",
 	consoleAuthenticateChallenge: "/api/v1/auth/passkeys/console/authenticate/challenge",
@@ -103,16 +110,16 @@ var m = encodeURIComponent, h = {
 	enrollmentRegisterChallenge: "/api/v1/auth/passkeys/enrollment/register/challenge",
 	enrollmentRegisterVerify: "/api/v1/auth/passkeys/enrollment/register/verify",
 	approvals: "/api/v1/approvals",
-	approvalChallenge: (e) => `/api/v1/approvals/${m(e)}/challenge`,
-	approvalVerify: (e) => `/api/v1/approvals/${m(e)}/verify`,
+	approvalChallenge: (e) => `/api/v1/approvals/${p(e)}/challenge`,
+	approvalVerify: (e) => `/api/v1/approvals/${p(e)}/verify`,
 	approvalsRespond: "/api/v1/approvals/respond",
-	cliRecoveryStatus: (e) => `/api/v1/auth/cli/recovery/status?token=${m(e)}`,
+	cliRecoveryStatus: (e) => `/api/v1/auth/cli/recovery/status?token=${p(e)}`,
 	cliRecoveryApprove: "/api/v1/auth/cli/recovery/approve",
 	platformEnrollmentsPending: "/api/v1/auth/platform-enrollments/pending",
 	platformEnrollmentDecision: "/api/v1/auth/platform-enrollments/decision",
 	operators: "/api/v1/operators",
-	operator: (e) => `/api/v1/operators/${m(e)}`,
-	operatorStop: (e) => `/api/v1/operators/${m(e)}/stop`,
+	operator: (e) => `/api/v1/operators/${p(e)}`,
+	operatorStop: (e) => `/api/v1/operators/${p(e)}/stop`,
 	operatorsBind: "/api/v1/operators/bind",
 	operatorsUnbind: "/api/v1/operators/unbind",
 	sseStream: "/api/v1/sse/stream",
@@ -126,9 +133,9 @@ var m = encodeURIComponent, h = {
 	evalCatalog: "/api/v1/eval/manage/catalog",
 	evalExec: "/api/v1/eval/manage/exec",
 	evalTasks: "/api/v1/eval/manage/tasks",
-	evalTask: (e) => `/api/v1/eval/manage/tasks/${m(e)}`,
-	evalTaskCancel: (e) => `/api/v1/eval/manage/tasks/${m(e)}/cancel`
-}, g = Object.freeze({
+	evalTask: (e) => `/api/v1/eval/manage/tasks/${p(e)}`,
+	evalTaskCancel: (e) => `/api/v1/eval/manage/tasks/${p(e)}/cancel`
+}, h = Object.freeze({
 	AI_EVAL_ASSIGNMENT_COMPLETED: "ztd.v1.ai.eval.assignment.completed",
 	AI_EVAL_ASSIGNMENT_STARTED: "ztd.v1.ai.eval.assignment.started",
 	AI_EVAL_CYCLE_COMPLETED: "ztd.v1.ai.eval.cycle.completed",
@@ -371,7 +378,7 @@ var m = encodeURIComponent, h = {
 	PUBLIC_FEED_BATCH_EXPORTED: "ztd.v1.public.feed.batch.exported",
 	PUBLIC_FEED_KEY_ROTATED: "ztd.v1.public.feed.key.rotated",
 	PUBLIC_FEED_PROOF_PUBLISHED: "ztd.v1.public.feed.proof.published"
-}), _ = Object.freeze({
+}), g = Object.freeze({
 	AI_EVAL_ASSIGNMENT_COMPLETED: Object.freeze({
 		kind: "outcome",
 		transport: ["sse"],
@@ -2033,32 +2040,32 @@ var m = encodeURIComponent, h = {
 		persistence: "gateway.audit_log",
 		reserved: !0
 	})
-}), v = new Set(Object.keys(_).filter((e) => _[e].persistence === "ephemeral").map((e) => g[e]));
-function y(e) {
+}), _ = new Set(Object.keys(g).filter((e) => g[e].persistence === "ephemeral").map((e) => h[e]));
+function v(e) {
 	return e && typeof e == "object" && !Array.isArray(e) ? e : null;
 }
-function b(e, t = "") {
+function y(e, t = "") {
 	let n;
 	try {
-		n = y(JSON.parse(e));
+		n = v(JSON.parse(e));
 	} catch {
 		return null;
 	}
 	if (!n) return null;
 	let r = n;
 	if (typeof n.event == "string") try {
-		r = y(JSON.parse(n.event));
+		r = v(JSON.parse(n.event));
 	} catch {
 		return null;
 	}
-	else y(n.event) && (r = y(n.event));
+	else v(n.event) && (r = v(n.event));
 	if (!r || typeof r.type != "string" || !r.type) return null;
 	let i = 0;
-	if (!v.has(r.type)) {
+	if (!_.has(r.type)) {
 		let e = parseInt(t, 10);
 		Number.isNaN(e) ? typeof n.id == "number" && (i = n.id) : i = e;
 	}
-	let a = y(r.data) ?? {}, o = typeof r.timestamp == "string" ? r.timestamp : typeof a.timestamp == "string" ? a.timestamp : (/* @__PURE__ */ new Date()).toISOString();
+	let a = v(r.data) ?? {}, o = typeof r.timestamp == "string" ? r.timestamp : typeof a.timestamp == "string" ? a.timestamp : (/* @__PURE__ */ new Date()).toISOString();
 	return {
 		id: i,
 		type: r.type,
@@ -2066,11 +2073,11 @@ function b(e, t = "") {
 		data: a
 	};
 }
-var x = 1e4, S = 3e4, C = 1e3;
-function w(e, t = Math.random()) {
-	return Math.min(S, 1e3 * 2 ** e) + t * 500;
+var b = 1e4, x = 3e4, S = 1e3;
+function C(e, t = Math.random()) {
+	return Math.min(x, 1e3 * 2 ** e) + t * 500;
 }
-var T = class {
+var w = class {
 	source = null;
 	attempt = 0;
 	lastId = 0;
@@ -2097,25 +2104,27 @@ var T = class {
 	connect() {
 		if (this.stopped || this.source) return;
 		this.opts.onState("connecting");
-		let e = o(`${h.sseStream}?since_id=${this.lastId}`, this.opts.baseUrl ?? a()), t = (this.opts.createSource ?? ((e) => new EventSource(e, { withCredentials: !0 })))(e);
-		this.source = t, this.openTimer = setTimeout(() => this.fail(), x), t.onopen = () => {
+		let e = a(`${m.sseStream}?since_id=${this.lastId}`, this.opts.baseUrl ?? i()), t = (this.opts.createSource ?? ((e) => new EventSource(e, { withCredentials: !0 })))(e);
+		this.source = t, this.openTimer = setTimeout(() => this.fail(), b), t.onopen = () => {
 			this.openTimer && clearTimeout(this.openTimer), this.openTimer = null, this.attempt = 0, this.opts.onState("open");
 		}, t.onerror = () => this.fail(), t.onmessage = (e) => this.handle(e.data, e.lastEventId);
 	}
 	fail() {
-		if (this.openTimer && clearTimeout(this.openTimer), this.openTimer = null, this.source?.close(), this.source = null, this.stopped) return;
+		this.clearTimers();
+		let e = this.source;
+		if (this.source = null, e && (e.onopen = null, e.onerror = null, e.onmessage = null, e.close()), this.stopped) return;
 		this.opts.onState("closed");
-		let e = w(this.attempt);
+		let t = C(this.attempt);
 		this.attempt++, this.retryTimer = setTimeout(() => {
 			this.retryTimer = null, this.connect();
-		}, e);
+		}, t);
 	}
 	handle(e, t) {
-		let n = b(e, t);
+		let n = y(e, t);
 		if (n) {
 			if (n.id) {
 				if (this.seen.has(n.id)) return;
-				if (this.seen.add(n.id), this.seen.size > C) {
+				if (this.seen.add(n.id), this.seen.size > S) {
 					let e = this.seen.values().next().value;
 					e !== void 0 && this.seen.delete(e);
 				}
@@ -2126,123 +2135,141 @@ var T = class {
 	}
 };
 // src/lib/webauthn.ts
-function E(e) {
+function T(e) {
 	let t = e.replace(/-/g, "+").replace(/_/g, "/"), n = t.length % 4 == 0 ? "" : "=".repeat(4 - t.length % 4), r = atob(t + n), i = new Uint8Array(r.length);
 	for (let e = 0; e < r.length; e++) i[e] = r.charCodeAt(e);
 	return i.buffer;
 }
-function D(e) {
+function E(e) {
 	let t = new Uint8Array(e), n = "";
 	for (let e = 0; e < t.length; e++) n += String.fromCharCode(t[e]);
 	return btoa(n).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
-function O(e) {
+function D(e) {
 	return e?.map((e) => ({
 		...e,
-		id: E(e.id)
+		id: T(e.id)
 	}));
+}
+function O(e) {
+	return {
+		...e,
+		challenge: T(e.challenge),
+		user: {
+			...e.user,
+			id: T(e.user.id)
+		},
+		excludeCredentials: D(e.excludeCredentials)
+	};
 }
 function k(e) {
 	return {
 		...e,
-		challenge: E(e.challenge),
-		user: {
-			...e.user,
-			id: E(e.user.id)
-		},
-		excludeCredentials: O(e.excludeCredentials)
+		challenge: T(e.challenge),
+		allowCredentials: D(e.allowCredentials)
 	};
 }
 function A(e) {
+	let t = e.response;
 	return {
-		...e,
-		challenge: E(e.challenge),
-		allowCredentials: O(e.allowCredentials)
+		id: e.id,
+		rawId: E(e.rawId),
+		clientDataJSON: E(t.clientDataJSON),
+		attestationObject: E(t.attestationObject),
+		transports: typeof t.getTransports == "function" ? t.getTransports() : []
 	};
 }
 function j(e) {
 	let t = e.response;
 	return {
 		id: e.id,
-		rawId: D(e.rawId),
-		clientDataJSON: D(t.clientDataJSON),
-		attestationObject: D(t.attestationObject),
-		transports: typeof t.getTransports == "function" ? t.getTransports() : []
+		rawId: E(e.rawId),
+		clientDataJSON: E(t.clientDataJSON),
+		authenticatorData: E(t.authenticatorData),
+		signature: E(t.signature),
+		userHandle: t.userHandle ? E(t.userHandle) : null
 	};
 }
-function M(e) {
-	let t = e.response;
-	return {
-		id: e.id,
-		rawId: D(e.rawId),
-		clientDataJSON: D(t.clientDataJSON),
-		authenticatorData: D(t.authenticatorData),
-		signature: D(t.signature),
-		userHandle: t.userHandle ? D(t.userHandle) : null
-	};
-}
-function N() {
+function M() {
 	return typeof window < "u" && !!window.PublicKeyCredential && !!navigator.credentials;
 }
-async function P(e) {
+async function N(e) {
 	let t = await navigator.credentials.create({ publicKey: e });
 	if (!t) throw Error("Passkey creation was cancelled.");
 	return t;
 }
-async function F(e) {
+async function P(e) {
 	let t = await navigator.credentials.get({ publicKey: e });
 	if (!t) throw Error("Passkey prompt was cancelled.");
 	return t;
 }
-var I = class extends Error {
+var F = class extends Error {
 	constructor() {
 		super("No passkey is registered for this user ID. Enroll one from the CLI with `ztd auth enroll user`."), this.name = "NeedsSetupError";
 	}
 };
-async function L(e) {
-	let t = await l.post(h.consoleRegisterChallenge, {
+async function I(e, t) {
+	let n = await c.post(m.consoleRegisterChallenge, {
 		user_name: e,
 		cli_session_id: "browser"
-	}, { sessionBound: !1 });
-	if (!t.success || !t.user_id) throw Error(t.error || "Registration challenge failed.");
-	let n = await P(k(t.options.publicKey)), r = await l.post(h.consoleRegisterVerify, {
-		user_id: t.user_id,
+	}, {
+		sessionBound: !1,
+		baseUrl: t
+	});
+	if (!n.success || !n.user_id) throw Error(n.error || "Registration challenge failed.");
+	let r = await N(O(n.options.publicKey)), i = await c.post(m.consoleRegisterVerify, {
+		user_id: n.user_id,
 		cli_session_id: "browser",
-		attestation_response: j(n)
-	}, { sessionBound: !1 });
-	if (!r.success) throw Error(r.error || "Registration failed.");
+		attestation_response: A(r)
+	}, {
+		sessionBound: !1,
+		baseUrl: t
+	});
+	if (!i.success) throw Error(i.error || "Registration failed.");
 }
-async function R(e) {
-	let t = await l.post(h.consoleAuthenticateChallenge, { user_id: e }, { sessionBound: !1 });
-	if (!t.success) throw t.needs_setup ? new I() : Error(t.error || "Sign-in challenge failed.");
-	let n = await F(A(t.options.publicKey)), r = await l.post(h.consoleAuthenticateVerify, {
+async function L(e, t) {
+	let n = await c.post(m.consoleAuthenticateChallenge, { user_id: e }, {
+		sessionBound: !1,
+		baseUrl: t
+	});
+	if (!n.success) throw n.needs_setup ? new F() : Error(n.error || "Sign-in challenge failed.");
+	let r = await P(k(n.options.publicKey)), i = await c.post(m.consoleAuthenticateVerify, {
 		user_id: e,
-		assertion_response: M(n)
-	}, { sessionBound: !1 });
-	if (!r.success) throw Error(r.error || "Sign-in failed.");
+		assertion_response: j(r)
+	}, {
+		sessionBound: !1,
+		baseUrl: t
+	});
+	if (!i.success) throw Error(i.error || "Sign-in failed.");
 }
-function z(t) {
+function R(t) {
 	return t instanceof e ? t.status === 410 ? "This enrollment link has expired. Generate a new one with `ztd auth enroll user`." : t.status === 409 ? "This enrollment link has already been used." : t.status === 401 ? "This enrollment link is invalid." : null : null;
 }
-async function B(e) {
+async function z(e, t) {
 	try {
-		let t = await l.post(h.enrollmentRegisterChallenge, { enrollment_token: e }, { sessionBound: !1 });
-		if (!t.success) throw Error(t.error || "Enrollment challenge failed.");
-		let n = await P(k(t.options.publicKey)), r = await l.post(h.enrollmentRegisterVerify, {
+		let n = await c.post(m.enrollmentRegisterChallenge, { enrollment_token: e }, {
+			sessionBound: !1,
+			baseUrl: t
+		});
+		if (!n.success) throw Error(n.error || "Enrollment challenge failed.");
+		let r = await N(O(n.options.publicKey)), i = await c.post(m.enrollmentRegisterVerify, {
 			enrollment_token: e,
-			attestation_response: j(n)
-		}, { sessionBound: !1 });
-		if (!r.success) throw Error(r.error || "Enrollment failed.");
+			attestation_response: A(r)
+		}, {
+			sessionBound: !1,
+			baseUrl: t
+		});
+		if (!i.success) throw Error(i.error || "Enrollment failed.");
 	} catch (e) {
-		let t = z(e);
+		let t = R(e);
 		throw t ? Error(t, { cause: e }) : e;
 	}
 }
-async function V(t, n) {
-	let r = await F(A((await l.get(h.approvalChallenge(t))).publicKey));
+async function B(t, n, r) {
+	let i = await P(k((await c.get(m.approvalChallenge(t), { baseUrl: r })).publicKey));
 	n?.();
 	try {
-		return await l.post(h.approvalVerify(t), M(r)), {
+		return await c.post(m.approvalVerify(t), j(i), { baseUrl: r }), {
 			ok: !0,
 			status: 200,
 			message: "Transaction approved. Execution resumed."
@@ -2260,7 +2287,7 @@ async function V(t, n) {
 	}
 }
 // src/sdk/client.ts
-function H(e) {
+function V(e) {
 	let t = (e ?? "").trim().replace(/\/+$/, "");
 	if (!t) return "";
 	let n;
@@ -2273,21 +2300,23 @@ function H(e) {
 	if (n.username || n.password) throw Error("Gateway baseUrl must not include credentials");
 	return n.origin;
 }
-function U(t = {}) {
-	let r = H(t.baseUrl);
-	i(r);
-	async function a() {
+function H(t = {}) {
+	let r = V(t.baseUrl), i = { baseUrl: r }, a = {
+		baseUrl: r,
+		sessionBound: !1
+	};
+	async function o() {
 		try {
-			let e = await l.get(h.usersMe, { sessionBound: !1 });
+			let e = await c.get(m.usersMe, a);
 			return e && typeof e == "object" && "user" in e && e.user ? e.user : e ?? null;
 		} catch (t) {
 			if (t instanceof e && t.status === 401) return null;
 			throw t;
 		}
 	}
-	async function o() {
+	async function s() {
 		try {
-			let e = await l.get(h.sessionsMe, { sessionBound: !1 });
+			let e = await c.get(m.sessionsMe, a);
 			return e && typeof e == "object" && "session" in e && e.session ? e.session : e ?? null;
 		} catch (t) {
 			if (t instanceof e && t.status === 401) return null;
@@ -2296,62 +2325,62 @@ function U(t = {}) {
 	}
 	return {
 		baseUrl: r,
-		webAuthnSupported: N(),
+		webAuthnSupported: M(),
 		onUnauthorized: n,
-		health: () => l.get(h.health, { sessionBound: !1 }),
-		bootstrapStatus: () => l.get(h.bootstrapStatus, { sessionBound: !1 }),
-		me: a,
-		session: o,
+		health: () => c.get(m.health, a),
+		bootstrapStatus: () => c.get(m.bootstrapStatus, a),
+		me: o,
+		session: s,
 		async registerBootstrap(e) {
-			return await L(e), a();
+			return await I(e, r), o();
 		},
 		async signIn(e) {
-			return await R(e), a();
+			return await L(e, r), o();
 		},
 		async enroll(e) {
-			return await B(e), a();
+			return await z(e, r), o();
 		},
 		async logout() {
-			await l.post(h.logout, {}, { sessionBound: !1 });
+			await c.post(m.logout, {}, a);
 		},
 		async operators() {
-			let e = await l.get(h.operators);
+			let e = await c.get(m.operators, i);
 			return Array.isArray(e) ? e : Array.isArray(e?.operators) ? e.operators : [];
 		},
 		async bindOperators(e) {
-			await l.post(h.operatorsBind, { operator_ids: e });
+			await c.post(m.operatorsBind, { operator_ids: e }, i);
 		},
 		async unbindOperators(e) {
-			await l.post(h.operatorsUnbind, { operator_ids: e });
+			await c.post(m.operatorsUnbind, { operator_ids: e }, i);
 		},
 		async approvals() {
-			let e = await l.get(h.approvals);
+			let e = await c.get(m.approvals, i);
 			return Array.isArray(e) ? e : Array.isArray(e?.transactions) ? e.transactions : Array.isArray(e?.pending) ? e.pending : Array.isArray(e?.approvals) ? e.approvals : [];
 		},
-		approve: (e, t) => V(e, t),
+		approve: (e, t) => B(e, t, r),
 		async deny(e) {
-			await l.post(h.approvalsRespond, {
+			await c.post(m.approvalsRespond, {
 				approval_id: e,
 				approved: !1
-			});
+			}, i);
 		},
-		auditSummary: () => l.get(h.auditSummary),
+		auditSummary: () => c.get(m.auditSummary, i),
 		auditEvents(e = {}) {
 			let t = new URLSearchParams();
-			e.limit !== void 0 && t.set("limit", String(e.limit)), e.offset !== void 0 && t.set("offset", String(e.offset)), e.eventType && t.set("event_type", e.eventType);
+			e.limit !== void 0 && t.set("limit", String(e.limit)), e.offset !== void 0 && t.set("offset", String(e.offset)), e.operatorSessionId && t.set("operator_session_id", e.operatorSessionId), e.actingAppId && t.set("acting_app_id", e.actingAppId);
 			let n = t.toString();
-			return l.get(n ? `${h.auditEvents}?${n}` : h.auditEvents);
+			return c.get(n ? `${m.auditEvents}?${n}` : m.auditEvents, i);
 		},
 		auditConsensusVotes(e) {
-			let t = e ? `?transaction_id=${encodeURIComponent(e)}` : "";
-			return l.get(`${h.auditConsensusVotes}${t}`);
+			let t = e.trim();
+			return t ? c.get(`${m.auditConsensusVotes}?tx_id=${encodeURIComponent(t)}`, i) : Promise.reject(/* @__PURE__ */ Error("txId is required for auditConsensusVotes"));
 		},
 		auditVerify(e) {
 			let t = e === void 0 ? "" : `?from_seq=${encodeURIComponent(String(e))}`;
-			return l.get(`${h.auditVerify}${t}`);
+			return c.get(`${m.auditVerify}${t}`, i);
 		},
 		stream(e, t) {
-			let n = new T({
+			let n = new w({
 				baseUrl: r,
 				onEvent: e,
 				onState: t ?? (() => {})
@@ -2360,4 +2389,4 @@ function U(t = {}) {
 		}
 	};
 }
-export { e as ApiError, T as GatewayStream, f as applyOperatorHeartbeat, U as createZtdClient, p as nextStaleAt, d as operatorStatusAt, u as parseOperatorHeartbeat, N as webAuthnAvailable };
+export { e as ApiError, w as GatewayStream, d as applyOperatorHeartbeat, H as createZtdClient, f as nextStaleAt, u as operatorStatusAt, l as parseOperatorHeartbeat, M as webAuthnAvailable };

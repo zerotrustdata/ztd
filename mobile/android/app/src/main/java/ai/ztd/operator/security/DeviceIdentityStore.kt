@@ -19,13 +19,13 @@ import java.util.UUID
 class DeviceIdentityStore(context: Context) {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    fun deviceId(): String {
+    fun deviceId(): String = synchronized(lock) {
         val existing = prefs.getString(KEY_DEVICE_ID, null)?.trim()
         if (!existing.isNullOrEmpty()) {
             return existing
         }
         val generated = "android-${UUID.randomUUID()}"
-        prefs.edit().putString(KEY_DEVICE_ID, generated).apply()
+        prefs.edit().putString(KEY_DEVICE_ID, generated).commit()
         return generated
     }
 
@@ -42,6 +42,7 @@ class DeviceIdentityStore(context: Context) {
     }
 
     companion object {
+        private val lock = Any()
         private const val PREFS_NAME = "ztd_device_identity"
         private const val KEY_DEVICE_ID = "device_id"
     }

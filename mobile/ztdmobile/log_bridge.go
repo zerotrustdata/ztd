@@ -9,9 +9,11 @@ package ztdmobile
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"strings"
 
+	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/services/logging"
 )
 
@@ -53,9 +55,7 @@ func parseMobileLogLevel(levelStr string) (slog.Level, error) {
 	case "error":
 		return slog.LevelError, nil
 	default:
-		// Validate through platform logging conventions.
-		_, err := logging.NewStdoutLogger(levelStr)
-		return slog.LevelInfo, err
+		return slog.LevelInfo, fmt.Errorf("ztdmobile: log level %q: %w", levelStr, constants.ErrInvalidLogLevel)
 	}
 }
 

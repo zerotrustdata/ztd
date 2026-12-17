@@ -40,6 +40,8 @@ func NewRunGovernance(posture evalv1.EvaluationGovernancePosture, binding *model
 	var activeBinding *models.ConsensusPolicy
 	if binding != nil && binding.Enabled {
 		copied := *binding
+		copied.MemberAppIDs = slices.Clone(binding.MemberAppIDs)
+		copied.VoteThresholds = slices.Clone(binding.VoteThresholds)
 		activeBinding = &copied
 	}
 	governance := RunGovernance{Posture: posture, Consensus: identity, ConsensusBinding: activeBinding}
@@ -69,7 +71,7 @@ func consensusIdentity(binding *models.ConsensusPolicy) (*evalv1.EvaluationConse
 	if err != nil {
 		return nil, fmt.Errorf("evaluation: run governance consensus provider: %w", err)
 	}
-	if provider == constants.ConsensusProviderTribunal && (binding.ModelTag == "" || binding.ModelDigest == "") {
+	if provider == constants.ConsensusProviderTribunal && (binding.ModelTag == "" || (binding.ModelDigest == "" && !binding.AllowHosted)) {
 		return nil, fmt.Errorf("evaluation: run governance: tribunal binding pins no vote model: %w", constants.ErrMissingRequiredField)
 	}
 	if binding.Quorum < 1 || len(binding.MemberAppIDs) < binding.Quorum {

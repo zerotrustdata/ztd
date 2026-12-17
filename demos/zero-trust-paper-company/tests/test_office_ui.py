@@ -14,7 +14,8 @@ import sys
 import tempfile
 import threading
 import unittest
-from urllib.request import ProxyHandler, Request as HTTPRequest, build_opener
+from urllib.error import HTTPError
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request as HTTPRequest, build_opener
 
 DEMO_ROOT = Path(__file__).resolve().parents[1]
 if str(DEMO_ROOT) not in sys.path:
@@ -25,6 +26,17 @@ from database import initialize
 from office_ui import VALID_VIEWS, render_office_ui
 from server import make_server
 
+MAX_TEST_RESPONSE_BYTES = 1024 * 1024
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
+        return None
+
+
+def _make_opener():
+    return build_opener(ProxyHandler({}), _NoRedirect())
+
 
 class OfficeHubUITests(unittest.TestCase):
     def setUp(self) -> None:
@@ -32,6 +44,16 @@ class OfficeHubUITests(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.state_dir = Path(self._tmp.name) / "state"
         initialize(self.state_dir, date(2026, 12, 17))
+
+    def _start_server(self, app: Application):
+        server = make_server(app, 0)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        # LIFO addCleanup: shutdown() runs first, then thread.join(), then server_close().
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join, 5)
+        self.addCleanup(server.shutdown)
+        return server
 
     def test_all_views_render_without_leaking_payroll_secrets(self) -> None:
         for view in VALID_VIEWS:
@@ -50,22 +72,26 @@ class OfficeHubUITests(unittest.TestCase):
 
     def test_http_ui_serves_csp_headers_and_reflects_live_mutations(self) -> None:
         app = Application(self.state_dir)
-        server = make_server(app, 0)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        self.addCleanup(server.shutdown)
-        self.addCleanup(server.server_close)
+        server = self._start_server(app)
 
-        opener = build_opener(ProxyHandler({}))
+        opener = _make_opener()
         url = f"http://127.0.0.1:{server.server_port}/ui/?view=dispatch&focus=RTE-1003"
         with opener.open(HTTPRequest(url), timeout=5) as resp:
             self.assertEqual(resp.status, 200)
             self.assertIn("text/html", resp.headers.get("Content-Type", ""))
             self.assertEqual(resp.headers.get("X-Frame-Options"), "DENY")
+            self.assertEqual(resp.headers.get("Referrer-Policy"), "no-referrer")
             self.assertIn("default-src 'none'", resp.headers.get("Content-Security-Policy", ""))
-            before_html = resp.read().decode("utf-8")
+            before_html = resp.read(MAX_TEST_RESPONSE_BYTES).decode("utf-8")
         self.assertIn("CONFIRMED", before_html)
         self.assertIn("240", before_html)
+
+        # Unknown /ui/* subpaths must return 404 rather than silently rendering HTML.
+        missing_url = f"http://127.0.0.1:{server.server_port}/ui/nonexistent"
+        with self.assertRaises(HTTPError) as ctx:
+            opener.open(HTTPRequest(missing_url), timeout=5)
+        self.assertEqual(ctx.exception.code, 404)
+        ctx.exception.close()
 
         # Perform a real mutation and confirm live SQLite state updates in the UI.
         res = app.handle(
@@ -79,33 +105,40 @@ class OfficeHubUITests(unittest.TestCase):
         )
         self.assertEqual(res.status, 201)
         with opener.open(HTTPRequest(url), timeout=5) as resp:
-            after_html = resp.read().decode("utf-8")
+            after_html = resp.read(MAX_TEST_RESPONSE_BYTES).decode("utf-8")
         self.assertIn("SHIPPED", after_html)
         self.assertIn("230", after_html)
 
     def test_snapshot_json_loopback_cors_and_no_payroll_leak(self) -> None:
         app = Application(self.state_dir, "all")
-        server = make_server(app, 0)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
+        server = self._start_server(app)
 
-        opener = build_opener(ProxyHandler({}))
+        opener = _make_opener()
         snap_url = f"http://127.0.0.1:{server.server_port}/ui/snapshot.json"
         req = HTTPRequest(snap_url, headers={"Origin": "https://localhost:8443"})
         with opener.open(req, timeout=5) as resp:
             self.assertEqual(resp.status, 200)
             self.assertEqual(resp.headers.get("Access-Control-Allow-Origin"), "https://localhost:8443")
-            raw = resp.read().decode("utf-8")
+            self.assertEqual(resp.headers.get("Referrer-Policy"), "no-referrer")
+            raw = resp.read(MAX_TEST_RESPONSE_BYTES).decode("utf-8")
         self.assertIn("CARD-A3", raw)
         self.assertIn("RTE-1003", raw)
         self.assertNotIn("bank_account", raw)
         self.assertNotIn("salary", raw.lower())
 
-        evil_req = HTTPRequest(snap_url, headers={"Origin": "https://evil.example"})
-        with opener.open(evil_req, timeout=5) as resp:
-            self.assertIsNone(resp.headers.get("Access-Control-Allow-Origin"))
+        for bad_origin in (
+            "https://evil.example",
+            "http://@localhost:8443",
+            "http://user:pass@127.0.0.1:8443",
+            "http://localhost:notaport",
+            "https://localhost:8443/path",
+        ):
+            bad_req = HTTPRequest(snap_url, headers={"Origin": bad_origin})
+            with opener.open(bad_req, timeout=5) as resp:
+                self.assertIsNone(
+                    resp.headers.get("Access-Control-Allow-Origin"),
+                    f"origin {bad_origin!r} must not receive CORS header",
+                )
 
 
 if __name__ == "__main__":

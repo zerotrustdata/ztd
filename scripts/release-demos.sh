@@ -40,7 +40,7 @@ content_type_for() {
 cmd_record() {
 	local stage_dir=$1
 	shift || true
-	local only="${1:-${ONLY:-}}"
+	local only="${*:-${ONLY:-}}"
 	local args=(
 		python3 "$ROOT/scripts/demo-pipeline.py"
 		--gateway "${GATEWAY:-isolated}"
@@ -60,27 +60,73 @@ cmd_upload() {
 	local version=$2
 	[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || die "invalid release version: $version"
 	[ -d "$stage_dir" ] || die "stage directory not found: $stage_dir"
+	stage_dir="$(cd "$stage_dir" && pwd)"
 	[ -f "$stage_dir/$MANIFEST" ] || die "stage directory missing $MANIFEST: $stage_dir"
 	[ -x "$ROOT/website/node_modules/.bin/wrangler" ] || die "wrangler not installed; run npm ci in website/"
 
 	local storage=()
 	if [ -n "${ZTD_R2_PERSIST_TO:-}" ]; then
-		storage=(--local --persist-to "$ZTD_R2_PERSIST_TO")
+		mkdir -p "$ZTD_R2_PERSIST_TO"
+		local persist_abs
+		persist_abs="$(cd "$ZTD_R2_PERSIST_TO" && pwd)"
+		storage=(--local --persist-to "$persist_abs")
 	else
 		[ -n "${CLOUDFLARE_API_TOKEN:-}" ] || die "CLOUDFLARE_API_TOKEN is not set"
 		[ -n "${CLOUDFLARE_ACCOUNT_ID:-}" ] || die "CLOUDFLARE_ACCOUNT_ID is not set"
 		storage=(--remote)
 	fi
 
-	local files=()
-	local f
-	for f in "$stage_dir"/*.mp4 "$stage_dir"/*.png; do
-		[ -f "$f" ] && files+=("$f")
-	done
-	files+=("$stage_dir/$MANIFEST")
+	# Validate demos-manifest.json completeness, safe filenames, and SHA-256
+	# digests before uploading anything. Upload strictly the manifest-listed
+	# media assets followed by demos-manifest.json last.
+	local manifest_files=()
+	local rel
+	while IFS= read -r rel; do
+		[ -n "$rel" ] && manifest_files+=("$stage_dir/$rel")
+	done < <(
+		python3 - "$stage_dir" "$MANIFEST" <<'PY'
+import hashlib, json, os, re, sys
+from pathlib import Path
+
+stage = Path(sys.argv[1]).resolve()
+manifest_path = stage / sys.argv[2]
+data = json.loads(manifest_path.read_text(encoding="utf-8"))
+if not isinstance(data, dict):
+    sys.exit("manifest root must be a JSON object")
+episodes = data.get("episodes")
+if not isinstance(episodes, list) or len(episodes) < 1:
+    sys.exit("manifest must list at least one episode")
+media_re = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}\.(mp4|png)$")
+seen = set()
+ordered = []
+for ep in episodes:
+    if not isinstance(ep, dict):
+        sys.exit("manifest episode entry must be an object")
+    for field, digest_field in (("video", "video_sha256"), ("poster", "poster_sha256")):
+        name = ep.get(field)
+        if not isinstance(name, str) or not media_re.match(name):
+            sys.exit(f"invalid manifest media filename for {field}: {name!r}")
+        target = (stage / name).resolve()
+        if not target.is_relative_to(stage) or not target.is_file():
+            sys.exit(f"manifest media file missing: {name}")
+        expected_sha = ep.get(digest_field)
+        if isinstance(expected_sha, str) and expected_sha:
+            actual_sha = hashlib.sha256(target.read_bytes()).hexdigest()
+            if actual_sha != expected_sha:
+                sys.exit(f"sha256 mismatch for {name}: expected {expected_sha}, got {actual_sha}")
+        if name not in seen:
+            seen.add(name)
+            ordered.append(name)
+for name in ordered:
+    print(name)
+PY
+	)
+	[ "${#manifest_files[@]}" -gt 0 ] || die "manifest listed no media files"
+	manifest_files+=("$stage_dir/$MANIFEST")
 
 	local count=0
-	for f in "${files[@]}"; do
+	local f
+	for f in "${manifest_files[@]}"; do
 		local base key ctype
 		base="$(basename "$f")"
 		key="v${version}/demos/${base}"

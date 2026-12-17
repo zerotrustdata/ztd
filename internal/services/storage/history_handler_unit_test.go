@@ -30,6 +30,7 @@ type mockEventsStore struct {
 	getOperatorSessionFunc   func(sessionID string) (*OperatorSession, error)
 	getEventsFunc            func(sessionID string, limit, offset int) ([]*Event, error)
 	getFileMutationsFunc     func(eventID int64) ([]*FileMutationLog, error)
+	getFileMutationByIDFunc  func(id int64) (*FileMutationLog, error)
 	getOperatorSessionCalled int
 	getEventsCalled          int
 	getFileMutationsCalled   int
@@ -73,6 +74,9 @@ func (m *mockEventsStore) GetEventByExecutionID(executionID string) (*Event, err
 }
 
 func (m *mockEventsStore) GetFileMutationByID(id int64) (*FileMutationLog, error) {
+	if m.getFileMutationByIDFunc != nil {
+		return m.getFileMutationByIDFunc(id)
+	}
 	return nil, constants.ErrEventsStoreFileMutationNotFound
 }
 

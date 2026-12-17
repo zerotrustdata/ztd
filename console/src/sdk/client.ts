@@ -8,7 +8,7 @@
 // Operator liveness, live SSE, and audit chain verification with zero
 // hand-rolled cryptography or transport plumbing.
 
-import { api, ApiError, onUnauthorized, setApiBaseUrl } from '../lib/api';
+import { api, ApiError, onUnauthorized } from '../lib/api';
 import {
   applyOperatorHeartbeat,
   nextStaleAt,
@@ -54,9 +54,9 @@ export interface BootstrapStatus {
 }
 
 export interface WebSession {
-  id?: string;
+  success?: boolean;
+  web_session_id?: string;
   user_id?: string;
-  expires_at?: string;
   [key: string]: unknown;
 }
 
@@ -68,15 +68,17 @@ export interface ZtdClientOptions {
 export interface AuditEventsQuery {
   limit?: number;
   offset?: number;
-  eventType?: string;
+  operatorSessionId?: string;
+  actingAppId?: string;
 }
 
 export interface AuditVerifyResult {
-  valid?: boolean;
+  success?: boolean;
   ok?: boolean;
-  checked_count?: number;
+  verified_from_seq?: number;
   head_seq?: number;
   head_hash?: string;
+  error?: string;
   [key: string]: unknown;
 }
 
@@ -105,7 +107,7 @@ export interface ZtdClient {
 
   auditSummary(): Promise<Record<string, unknown>>;
   auditEvents(query?: AuditEventsQuery): Promise<Record<string, unknown>>;
-  auditConsensusVotes(txId?: string): Promise<Record<string, unknown>>;
+  auditConsensusVotes(txId: string): Promise<Record<string, unknown>>;
   auditVerify(fromSeq?: number): Promise<AuditVerifyResult>;
 
   stream(onEvent: (ev: StreamEvent) => void, onState?: (state: ConnectionState) => void): GatewayStream;
@@ -131,11 +133,12 @@ function normalizeBaseUrl(raw?: string): string {
 
 export function createZtdClient(opts: ZtdClientOptions = {}): ZtdClient {
   const baseUrl = normalizeBaseUrl(opts.baseUrl);
-  setApiBaseUrl(baseUrl);
+  const reqOpts = { baseUrl };
+  const publicOpts = { baseUrl, sessionBound: false };
 
   async function me(): Promise<User | null> {
     try {
-      const res = await api.get<User | { user: User }>(Paths.usersMe, { sessionBound: false });
+      const res = await api.get<User | { user: User }>(Paths.usersMe, publicOpts);
       if (res && typeof res === 'object' && 'user' in res && res.user) return res.user;
       return (res as User) ?? null;
     } catch (err) {
@@ -146,7 +149,7 @@ export function createZtdClient(opts: ZtdClientOptions = {}): ZtdClient {
 
   async function session(): Promise<WebSession | null> {
     try {
-      const res = await api.get<WebSession | { session: WebSession }>(Paths.sessionsMe, { sessionBound: false });
+      const res = await api.get<WebSession | { session: WebSession }>(Paths.sessionsMe, publicOpts);
       if (res && typeof res === 'object' && 'session' in res && res.session) return res.session as WebSession;
       return (res as WebSession) ?? null;
     } catch (err) {
@@ -160,79 +163,83 @@ export function createZtdClient(opts: ZtdClientOptions = {}): ZtdClient {
     webAuthnSupported: webAuthnAvailable(),
     onUnauthorized,
 
-    health: () => api.get<Record<string, unknown>>(Paths.health, { sessionBound: false }),
-    bootstrapStatus: () => api.get<BootstrapStatus>(Paths.bootstrapStatus, { sessionBound: false }),
+    health: () => api.get<Record<string, unknown>>(Paths.health, publicOpts),
+    bootstrapStatus: () => api.get<BootstrapStatus>(Paths.bootstrapStatus, publicOpts),
     me,
     session,
 
     async registerBootstrap(displayName: string): Promise<User | null> {
-      await registerBootstrapPasskey(displayName);
+      await registerBootstrapPasskey(displayName, baseUrl);
       return me();
     },
 
     async signIn(userId: string): Promise<User | null> {
-      await authenticatePasskey(userId);
+      await authenticatePasskey(userId, baseUrl);
       return me();
     },
 
     async enroll(token: string): Promise<User | null> {
-      await registerEnrollmentPasskey(token);
+      await registerEnrollmentPasskey(token, baseUrl);
       return me();
     },
 
     async logout(): Promise<void> {
-      await api.post(Paths.logout, {}, { sessionBound: false });
+      await api.post(Paths.logout, {}, publicOpts);
     },
 
     async operators(): Promise<Operator[]> {
-      const res = await api.get<{ operators?: Operator[] } | Operator[]>(Paths.operators);
+      const res = await api.get<{ operators?: Operator[] } | Operator[]>(Paths.operators, reqOpts);
       if (Array.isArray(res)) return res;
       return Array.isArray(res?.operators) ? res.operators : [];
     },
 
     async bindOperators(operatorIds: string[]): Promise<void> {
-      await api.post(Paths.operatorsBind, { operator_ids: operatorIds });
+      await api.post(Paths.operatorsBind, { operator_ids: operatorIds }, reqOpts);
     },
 
     async unbindOperators(operatorIds: string[]): Promise<void> {
-      await api.post(Paths.operatorsUnbind, { operator_ids: operatorIds });
+      await api.post(Paths.operatorsUnbind, { operator_ids: operatorIds }, reqOpts);
     },
 
     async approvals(): Promise<SuspendedTransaction[]> {
       const res = await api.get<
         { transactions?: SuspendedTransaction[]; pending?: SuspendedTransaction[]; approvals?: SuspendedTransaction[] } | SuspendedTransaction[]
-      >(Paths.approvals);
+      >(Paths.approvals, reqOpts);
       if (Array.isArray(res)) return res;
       if (Array.isArray(res?.transactions)) return res.transactions;
       if (Array.isArray(res?.pending)) return res.pending;
       return Array.isArray(res?.approvals) ? res.approvals : [];
     },
 
-    approve: (txHash: string, onSigned?: () => void) => approveTransaction(txHash, onSigned),
+    approve: (txHash: string, onSigned?: () => void) => approveTransaction(txHash, onSigned, baseUrl),
 
     async deny(approvalId: string): Promise<void> {
-      await api.post(Paths.approvalsRespond, { approval_id: approvalId, approved: false });
+      await api.post(Paths.approvalsRespond, { approval_id: approvalId, approved: false }, reqOpts);
     },
 
-    auditSummary: () => api.get<Record<string, unknown>>(Paths.auditSummary),
+    auditSummary: () => api.get<Record<string, unknown>>(Paths.auditSummary, reqOpts),
 
     auditEvents(query: AuditEventsQuery = {}): Promise<Record<string, unknown>> {
       const params = new URLSearchParams();
       if (query.limit !== undefined) params.set('limit', String(query.limit));
       if (query.offset !== undefined) params.set('offset', String(query.offset));
-      if (query.eventType) params.set('event_type', query.eventType);
+      if (query.operatorSessionId) params.set('operator_session_id', query.operatorSessionId);
+      if (query.actingAppId) params.set('acting_app_id', query.actingAppId);
       const qs = params.toString();
-      return api.get<Record<string, unknown>>(qs ? `${Paths.auditEvents}?${qs}` : Paths.auditEvents);
+      return api.get<Record<string, unknown>>(qs ? `${Paths.auditEvents}?${qs}` : Paths.auditEvents, reqOpts);
     },
 
-    auditConsensusVotes(txId?: string): Promise<Record<string, unknown>> {
-      const qs = txId ? `?transaction_id=${encodeURIComponent(txId)}` : '';
-      return api.get<Record<string, unknown>>(`${Paths.auditConsensusVotes}${qs}`);
+    auditConsensusVotes(txId: string): Promise<Record<string, unknown>> {
+      const trimmed = txId.trim();
+      if (!trimmed) {
+        return Promise.reject(new Error('txId is required for auditConsensusVotes'));
+      }
+      return api.get<Record<string, unknown>>(`${Paths.auditConsensusVotes}?tx_id=${encodeURIComponent(trimmed)}`, reqOpts);
     },
 
     auditVerify(fromSeq?: number): Promise<AuditVerifyResult> {
       const qs = fromSeq !== undefined ? `?from_seq=${encodeURIComponent(String(fromSeq))}` : '';
-      return api.get<AuditVerifyResult>(`${Paths.auditVerify}${qs}`);
+      return api.get<AuditVerifyResult>(`${Paths.auditVerify}${qs}`, reqOpts);
     },
 
     stream(onEvent: (ev: StreamEvent) => void, onState?: (state: ConnectionState) => void): GatewayStream {

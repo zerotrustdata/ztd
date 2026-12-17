@@ -94,9 +94,6 @@ func (t *FSFileMatchTool) Execute(ctx context.Context, args json.RawMessage) (Ca
 	if req.FilePath == "" {
 		return CallToolResult{}, fmt.Errorf("fs_file_match: file_path: %w", constants.ErrMissingRequiredField)
 	}
-	if err := validateFilePath(req.FilePath); err != nil {
-		return CallToolResult{}, fmt.Errorf("fs_file_match: invalid file path: %w", err)
-	}
 	if n := len(req.Literals) + len(req.Patterns); n > constants.FsFileMatchMaxPredicates {
 		return CallToolResult{}, fmt.Errorf("fs_file_match: %w: %d > %d", constants.ErrMCPFileMatchTooManyPredicates, n, constants.FsFileMatchMaxPredicates)
 	}
@@ -116,6 +113,9 @@ func (t *FSFileMatchTool) Execute(ctx context.Context, args json.RawMessage) (Ca
 		}
 		absPath = confinedPath
 	} else {
+		if err := validateFilePath(req.FilePath); err != nil {
+			return CallToolResult{}, fmt.Errorf("fs_file_match: invalid file path: %w", err)
+		}
 		var err error
 		absPath, err = filepath.Abs(req.FilePath)
 		if err != nil {

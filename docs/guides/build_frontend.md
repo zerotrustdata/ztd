@@ -77,9 +77,10 @@ const stream = ztd.stream((ev) => console.log(ev.type, ev.data));
 
 ### Static Hosting Rules (`/apps/<name>/`)
 
-- Served read-only (`GET`/`HEAD`) from `.ztd/ui-apps/<name>/` (`GET /apps/` lists installed apps as JSON).
-- Strict CSP (`default-src 'self'; script-src 'self'; connect-src 'self' http://127.0.0.1:* http://localhost:*; object-src 'none'; frame-ancestors 'none'`)—no inline `<script>` tags or inline event handlers.
-- Allowlisted static extensions only (`.html`, `.js`, `.mjs`, `.css`, `.json`, `.svg`, `.png`, `.ico`, `.webp`, `.txt`); dotfiles and symlinks are rejected.
+- Served read-only (`GET`/`HEAD`) from `.ztd/ui-apps/<name>/` via root-confined `RuntimeFileService.ReadConfinedFile` (`GET /apps/` lists installed apps as JSON; per-asset limit 10 MiB).
+- Strict CSP (`default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' http://127.0.0.1:* http://localhost:*; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`)—no inline `<script>` tags, inline `<style>` blocks, or inline event handlers. Standalone `.svg` responses are served under `default-src 'none'; style-src 'unsafe-inline'; sandbox`, and all responses include `Permissions-Policy`, `Cross-Origin-Resource-Policy: same-origin`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, and `X-Frame-Options: DENY`.
+- **Same-origin trust boundary**: Every app installed under `/apps/<name>/` shares the Gateway origin (and therefore the authenticated user's `ztd_web_session_cookie` with `/console/`). Only install apps you have authored or reviewed.
+- Allowlisted static extensions only (`.html`, `.js`, `.mjs`, `.css`, `.json`, `.svg`, `.png`, `.ico`, `.webp`, `.txt`); dotfiles, path traversal, special files, and symlinks are rejected.
 - Reference zero-dependency app: `demos/zero-trust-paper-company/ztd-app/` (install via `make paper-ztd-app`).
 
 ## Prerequisites

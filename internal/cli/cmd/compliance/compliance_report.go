@@ -1130,6 +1130,9 @@ func (r *explicitSourceReader) RelFromAbs(sourcePath string) (string, error) { r
 func (r *explicitSourceReader) OpenFileEditTarget(context.Context, string, string) (*fs.FileEditTarget, error) {
 	return nil, constants.ErrReadOnlyEvidenceSource
 }
+func (r *explicitSourceReader) ReadConfinedFile(context.Context, string, string, int64) ([]byte, error) {
+	return nil, constants.ErrReadOnlyEvidenceSource
+}
 
 type standaloneReportSourceInput struct {
 	scopeID              string

@@ -35,13 +35,15 @@ import math
 import os
 from pathlib import Path
 import re
+import selectors
 import shlex
 import shutil
+import signal
 import socket
 import subprocess
 import sys
 import time
-from typing import Any
+from typing import Any, TypedDict
 from urllib.error import URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request as HTTPRequest, build_opener
@@ -54,6 +56,19 @@ PAPER_ZTD_APP_DIR = REPO_ROOT / "demos" / "zero-trust-paper-company" / "ztd-app"
 BROWSER_RECORDER_SCRIPT = REPO_ROOT / "scripts" / "demo-browser-record.mjs"
 DEFAULT_SEED_DATE = "2026-12-17"
 MAX_HTTP_BYTES = 2 * 1024 * 1024
+_ANSI_OSC_RE = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
+_ANSI_CSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+_ANSI_ESC_RE = re.compile(r"\x1b[@-Z\\-_]")
+_C0_CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+
+
+class DemoManifest(TypedDict):
+    schema_version: int
+    ztd_version: str
+    generated_at_utc: str
+    company: str
+    episode_count: int
+    episodes: list[dict[str, Any]]
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -154,11 +169,57 @@ def _log(msg: str) -> None:
     print(f"==> {msg}", file=sys.stderr, flush=True)
 
 
+def _sanitize_terminal_text(text: str) -> str:
+    """Strip untrusted ANSI/OSC/C0 control sequences before emitting terminal text (INV-PY-SEC-06)."""
+    cleaned = _ANSI_OSC_RE.sub("", text)
+    cleaned = _ANSI_CSI_RE.sub("", cleaned)
+    cleaned = _ANSI_ESC_RE.sub("", cleaned)
+    cleaned = _C0_CONTROL_RE.sub("", cleaned)
+    return cleaned
+
+
+def _read_repo_version() -> str:
+    version_file = REPO_ROOT / "VERSION"
+    if version_file.is_file():
+        val = version_file.read_text(encoding="utf-8").strip()
+        if val:
+            return val
+    return "v0.0.0"
+
+
+def _write_text_atomic(path: Path, content: str) -> None:
+    tmp = path.with_name(f".{path.name}.tmp.{os.getpid()}")
+    try:
+        tmp.write_text(content, encoding="utf-8")
+        os.replace(tmp, path)
+    except Exception:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+        raise
+
+
+def _copy_file_atomic(src: Path, dst: Path) -> None:
+    tmp = dst.with_name(f".{dst.name}.tmp.{os.getpid()}")
+    try:
+        shutil.copyfile(src, tmp)
+        os.replace(tmp, dst)
+    except Exception:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+        raise
+
+
 def validate_loopback_http_url(url: str) -> str:
     parsed = urlsplit(url)
     if parsed.scheme != "http" or parsed.hostname not in ("127.0.0.1", "localhost"):
         raise ValueError(f"Expected loopback http URL, got: {url!r}")
-    if parsed.username or parsed.password:
+    if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
         raise ValueError("URL must not contain embedded userinfo")
     return url
 
@@ -183,46 +244,65 @@ def _validate_safe_rmtree(target: Path, protected: Sequence[Path]) -> Path:
     for p in protected:
         rp = p.resolve()
         if resolved == rp or rp.is_relative_to(resolved) or resolved.is_relative_to(rp):
-            if resolved != rp:
-                raise ValueError(f"Refusing to remove path overlapping {rp}: {resolved}")
+            raise ValueError(f"Refusing to remove path overlapping {rp}: {resolved}")
     return resolved
 
 
-def _require_finite_positive(name: str, value: float, minimum: float = 0.0, maximum: float = 600.0) -> float:
-    if not math.isfinite(value) or value < minimum or value > maximum:
-        raise ValueError(f"Invalid {name}: {value} (expected [{minimum}, {maximum}])")
-    return value
+def _require_finite_positive(name: str, value: Any, minimum: float = 0.0, maximum: float = 600.0) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"Invalid {name}: expected number, got {type(value).__name__}")
+    fval = float(value)
+    if not math.isfinite(fval) or fval < minimum or fval > maximum:
+        raise ValueError(f"Invalid {name}: {fval} (expected [{minimum}, {maximum}])")
+    return fval
 
 
 def load_catalog(path: Path) -> tuple[PacingConfig, list[ScenarioSpec]]:
     raw = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
         raise ValueError(f"{path}: top-level JSON must be an object")
-    pacing_raw = raw.get("pacing") if isinstance(raw.get("pacing"), dict) else {}
+    pacing_val = raw.get("pacing")
+    if pacing_val is None:
+        pacing_raw: dict[str, Any] = {}
+    elif isinstance(pacing_val, dict):
+        pacing_raw = pacing_val
+    else:
+        raise ValueError(f"{path}: pacing must be an object")
     pacing = PacingConfig(
-        typing_speed_ms=int(_require_finite_positive("typing_speed_ms", float(pacing_raw.get("typing_speed_ms", 36)), 5, 250)),
-        framerate=int(_require_finite_positive("framerate", float(pacing_raw.get("framerate", 30)), 15, 60)),
-        width=int(_require_finite_positive("width", float(pacing_raw.get("width", 1600)), 640, 3840)),
-        height=int(_require_finite_positive("height", float(pacing_raw.get("height", 960)), 360, 2160)),
-        intro_card_seconds=_require_finite_positive("intro_card_seconds", float(pacing_raw.get("intro_card_seconds", 3.5)), 0.5, 20.0),
-        ui_intro_seconds=_require_finite_positive("ui_intro_seconds", float(pacing_raw.get("ui_intro_seconds", 4.5)), 0.5, 20.0),
-        ui_outro_seconds=_require_finite_positive("ui_outro_seconds", float(pacing_raw.get("ui_outro_seconds", 3.5)), 0.5, 20.0),
-        outro_card_seconds=_require_finite_positive("outro_card_seconds", float(pacing_raw.get("outro_card_seconds", 3.0)), 0.5, 20.0),
-        crossfade_seconds=_require_finite_positive("crossfade_seconds", float(pacing_raw.get("crossfade_seconds", 0.6)), 0.0, 2.0),
-        post_command_pause_seconds=_require_finite_positive("post_command_pause_seconds", float(pacing_raw.get("post_command_pause_seconds", 2.8)), 0.2, 20.0),
-        post_highlight_pause_seconds=_require_finite_positive("post_highlight_pause_seconds", float(pacing_raw.get("post_highlight_pause_seconds", 4.0)), 0.2, 20.0),
-        tui_pause_seconds=_require_finite_positive("tui_pause_seconds", float(pacing_raw.get("tui_pause_seconds", 4.5)), 0.5, 20.0),
+        typing_speed_ms=int(_require_finite_positive("typing_speed_ms", pacing_raw.get("typing_speed_ms", 36), 5, 250)),
+        framerate=int(_require_finite_positive("framerate", pacing_raw.get("framerate", 30), 15, 60)),
+        width=int(_require_finite_positive("width", pacing_raw.get("width", 1600), 640, 3840)),
+        height=int(_require_finite_positive("height", pacing_raw.get("height", 960), 360, 2160)),
+        intro_card_seconds=_require_finite_positive("intro_card_seconds", pacing_raw.get("intro_card_seconds", 3.5), 0.5, 20.0),
+        ui_intro_seconds=_require_finite_positive("ui_intro_seconds", pacing_raw.get("ui_intro_seconds", 4.5), 0.5, 20.0),
+        ui_outro_seconds=_require_finite_positive("ui_outro_seconds", pacing_raw.get("ui_outro_seconds", 3.5), 0.5, 20.0),
+        outro_card_seconds=_require_finite_positive("outro_card_seconds", pacing_raw.get("outro_card_seconds", 3.0), 0.5, 20.0),
+        crossfade_seconds=_require_finite_positive("crossfade_seconds", pacing_raw.get("crossfade_seconds", 0.6), 0.0, 2.0),
+        post_command_pause_seconds=_require_finite_positive("post_command_pause_seconds", pacing_raw.get("post_command_pause_seconds", 2.8), 0.2, 20.0),
+        post_highlight_pause_seconds=_require_finite_positive("post_highlight_pause_seconds", pacing_raw.get("post_highlight_pause_seconds", 4.0), 0.2, 20.0),
+        tui_pause_seconds=_require_finite_positive("tui_pause_seconds", pacing_raw.get("tui_pause_seconds", 4.5), 0.5, 20.0),
     )
     items = raw.get("scenarios")
     if not isinstance(items, list) or not items:
         raise ValueError(f"{path}: scenarios must be a non-empty array")
     scenarios: list[ScenarioSpec] = []
+    seen_ids: set[str] = set()
+    seen_episodes: set[int] = set()
     for idx, item in enumerate(items, 1):
         if not isinstance(item, dict):
             raise ValueError(f"{path}: scenario #{idx} must be an object")
         sid = str(item.get("id") or "").strip()
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,63}", sid):
             raise ValueError(f"{path}: invalid scenario id {sid!r}")
+        if sid in seen_ids:
+            raise ValueError(f"{path}: duplicate scenario id {sid!r}")
+        seen_ids.add(sid)
+        ep_raw = item.get("episode", idx)
+        if isinstance(ep_raw, bool) or not isinstance(ep_raw, int) or ep_raw < 1:
+            raise ValueError(f"{path}: scenario {sid} has invalid episode number {ep_raw!r}")
+        if ep_raw in seen_episodes:
+            raise ValueError(f"{path}: duplicate episode number {ep_raw}")
+        seen_episodes.add(ep_raw)
         steps_raw = item.get("release_steps")
         if not isinstance(steps_raw, list) or not steps_raw:
             raise ValueError(f"{path}: scenario {sid} missing non-empty release_steps")
@@ -235,7 +315,7 @@ def load_catalog(path: Path) -> tuple[PacingConfig, list[ScenarioSpec]]:
                 raise ValueError(f"{path}: scenario {sid} step #{s_idx} unknown kind {kind!r}")
             pause = _require_finite_positive(
                 f"{sid}.step[{s_idx}].pause_after",
-                float(s.get("pause_after", pacing.post_command_pause_seconds)),
+                s.get("pause_after", pacing.post_command_pause_seconds),
                 0.5,
                 20.0,
             )
@@ -249,17 +329,35 @@ def load_catalog(path: Path) -> tuple[PacingConfig, list[ScenarioSpec]]:
                     expect_exit=s.get("expect_exit", 0),
                 )
             )
-        docs_raw = item.get("doc_links") if isinstance(item.get("doc_links"), list) else []
-        docs = tuple(
-            DocLink(label=str(d.get("label") or ""), href=str(d.get("href") or ""))
-            for d in docs_raw
-            if isinstance(d, dict) and d.get("label") and d.get("href")
-        )
-        audience_raw = item.get("audience") if isinstance(item.get("audience"), list) else []
+        docs_val = item.get("doc_links")
+        if docs_val is None:
+            docs_raw: list[Any] = []
+        elif isinstance(docs_val, list):
+            docs_raw = docs_val
+        else:
+            raise ValueError(f"{path}: scenario {sid} doc_links must be a list")
+        docs_list: list[DocLink] = []
+        for d in docs_raw:
+            if not isinstance(d, dict) or not isinstance(d.get("label"), str) or not isinstance(d.get("href"), str):
+                raise ValueError(f"{path}: scenario {sid} has malformed doc_link entry")
+            href = d["href"].strip()
+            if not href.startswith("https://"):
+                raise ValueError(f"{path}: scenario {sid} doc_link href must use https://: {href!r}")
+            docs_list.append(DocLink(label=d["label"].strip(), href=href))
+        docs = tuple(docs_list)
+        audience_val = item.get("audience")
+        if audience_val is None:
+            audience_raw: list[Any] = []
+        elif isinstance(audience_val, list):
+            audience_raw = audience_val
+        else:
+            raise ValueError(f"{path}: scenario {sid} audience must be a list")
+        if any(not isinstance(a, str) for a in audience_raw):
+            raise ValueError(f"{path}: scenario {sid} audience entries must be strings")
         scenarios.append(
             ScenarioSpec(
                 id=sid,
-                episode=int(item.get("episode") or idx),
+                episode=ep_raw,
                 theme=str(item.get("theme") or item.get("title") or sid),
                 short_theme=str(item.get("short_theme") or item.get("theme") or sid),
                 tagline=str(item.get("tagline") or ""),
@@ -563,7 +661,7 @@ def composite_clips_with_xfade(clips: Sequence[Path], out_mp4: Path, pacing: Pac
     if not clips:
         raise ValueError("No clips to composite")
     if len(clips) == 1:
-        shutil.copyfile(clips[0], out_mp4)
+        _copy_file_atomic(clips[0], out_mp4)
         return _probe_duration(out_mp4)
     durations = [_probe_duration(c) for c in clips]
     fade = min(pacing.crossfade_seconds, min(durations) * 0.35)
@@ -573,45 +671,57 @@ def composite_clips_with_xfade(clips: Sequence[Path], out_mp4: Path, pacing: Pac
     filter_parts: list[str] = []
     for i in range(len(clips)):
         filter_parts.append(f"[{i}:v]settb=AVTB,fps={pacing.framerate},format=yuv420p[v{i}]")
-    prev = "v0"
-    offset = durations[0] - fade
-    for i in range(1, len(clips)):
-        nxt = f"xf{i}" if i < len(clips) - 1 else "vout"
-        filter_parts.append(f"[{prev}][v{i}]xfade=transition=fade:duration={fade:.3f}:offset={max(0.1, offset):.3f}[{nxt}]")
-        prev = nxt
-        offset += durations[i] - fade
+    if fade <= 0.0:
+        concat_inputs = "".join(f"[v{i}]" for i in range(len(clips)))
+        filter_parts.append(f"{concat_inputs}concat=n={len(clips)}:v=1:a=0[vout]")
+    else:
+        prev = "v0"
+        offset = durations[0] - fade
+        for i in range(1, len(clips)):
+            nxt = f"xf{i}" if i < len(clips) - 1 else "vout"
+            filter_parts.append(f"[{prev}][v{i}]xfade=transition=fade:duration={fade:.3f}:offset={max(0.1, offset):.3f}[{nxt}]")
+            prev = nxt
+            offset += durations[i] - fade
     tmp_out = out_mp4.with_suffix(".tmp.mp4")
-    _run_cmd(
-        [
-            "ffmpeg",
-            "-y",
-            "-loglevel",
-            "error",
-            *inputs,
-            "-filter_complex",
-            ";".join(filter_parts),
-            "-map",
-            "[vout]",
-            "-c:v",
-            "libx264",
-            "-profile:v",
-            "high",
-            "-level:v",
-            "4.2",
-            "-preset",
-            "medium",
-            "-crf",
-            "20",
-            "-pix_fmt",
-            "yuv420p",
-            "-movflags",
-            "+faststart",
-            str(tmp_out),
-        ],
-        check=True,
-        timeout=180.0,
-    )
-    os.replace(tmp_out, out_mp4)
+    try:
+        _run_cmd(
+            [
+                "ffmpeg",
+                "-y",
+                "-loglevel",
+                "error",
+                *inputs,
+                "-filter_complex",
+                ";".join(filter_parts),
+                "-map",
+                "[vout]",
+                "-c:v",
+                "libx264",
+                "-profile:v",
+                "high",
+                "-level:v",
+                "4.2",
+                "-preset",
+                "medium",
+                "-crf",
+                "20",
+                "-pix_fmt",
+                "yuv420p",
+                "-movflags",
+                "+faststart",
+                str(tmp_out),
+            ],
+            check=True,
+            timeout=180.0,
+        )
+        os.replace(tmp_out, out_mp4)
+    except Exception:
+        if tmp_out.exists():
+            try:
+                tmp_out.unlink()
+            except OSError:
+                pass
+        raise
     return _probe_duration(out_mp4)
 
 
@@ -664,7 +774,7 @@ def build_guided_tape(
         "Hide",
         'Type "export PS1=\'$ \'; set +H"',
         "Enter",
-        f'Type "export REPO={shlex.quote(str(REPO_ROOT))} PAPER={shlex.quote(str(PAPER_SCRIPT))} OP_SESSION={shlex.quote(op_session)} FROM_SEQ={from_seq}"',
+        f'Type "export REPO={shlex.quote(str(REPO_ROOT))} PAPER={shlex.quote(str(PAPER_SCRIPT))} EP_DIR={shlex.quote(str(out_dir.resolve()))} OP_SESSION={shlex.quote(op_session)} FROM_SEQ={from_seq}"',
         "Enter",
         "Sleep 300ms",
     ]
@@ -683,7 +793,7 @@ def build_guided_tape(
         )
         lines.extend([
             "Hide" if idx > 1 else "",
-            f'Type "clear && cat {card_file}"',
+            f'Type "clear && cat {shlex.quote(str(card_file))}"',
             "Enter",
             "Sleep 250ms",
             "Show",
@@ -736,19 +846,23 @@ def build_guided_tape(
                 "Sleep 900ms",
             ])
 
-    return "\n".join(ln for ln in lines if ln != "" or True) + "\n", commands_shown
+    return "\n".join(ln for ln in lines if ln != "") + "\n", commands_shown
 
 
 def _render_step_card_ansi(eyebrow: str, title: str, explain: str, ver: str) -> str:
     cyan, acid, bold, dim, reset = "\033[36m", "\033[32m", "\033[1m", "\033[2m", "\033[0m"
     bar = "─" * 78
+    safe_eyebrow = _sanitize_terminal_text(eyebrow)
+    safe_title = _sanitize_terminal_text(title)
+    safe_explain = _sanitize_terminal_text(explain)
+    safe_ver = _sanitize_terminal_text(ver)
     parts = [
         f"{dim}{bar}{reset}",
-        f"  {cyan}{bold}◆ {eyebrow}{reset}  {dim}· ztd {ver}{reset}",
-        f"  {acid}{bold}{title}{reset}",
+        f"  {cyan}{bold}◆ {safe_eyebrow}{reset}  {dim}· ztd {safe_ver}{reset}",
+        f"  {acid}{bold}{safe_title}{reset}",
     ]
-    if explain:
-        parts.append(f"  {dim}{explain}{reset}")
+    if safe_explain:
+        parts.append(f"  {dim}{safe_explain}{reset}")
     parts.append(f"{dim}{bar}{reset}\n")
     return "\n".join(parts) + "\n"
 
@@ -815,16 +929,7 @@ class IsolatedGateway:
         )
 
     def _start_ephemeral_ssh_agent(self) -> None:
-        sock = self.work_dir / "ssh-agent.sock"
-        key = self.work_dir / "demo_ephemeral_ed25519"
-        proc = _run_cmd(["ssh-agent", "-s", "-a", str(sock)], check=True, timeout=15.0)
-        m = re.search(r"SSH_AGENT_PID=(\d+);", proc.stdout)
-        if m:
-            self.agent_pid = int(m.group(1))
-        self.env["SSH_AUTH_SOCK"] = str(sock)
-        self.env.pop("DBUS_SESSION_BUS_ADDRESS", None)
-        _run_cmd(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True, timeout=15.0)
-        _run_cmd(["ssh-add", str(key)], env=self.env, check=True, timeout=15.0)
+        self.agent_pid = _start_ephemeral_ssh_agent(self.work_dir, self.env, "demo_ephemeral_ed25519")
 
     def stop(self) -> None:
         if self.started:
@@ -836,15 +941,36 @@ class IsolatedGateway:
                     check=False,
                     timeout=30.0,
                 )
-            except OSError:
+            except (OSError, subprocess.SubprocessError):
                 pass
             self.started = False
-        if self.agent_pid:
-            try:
-                os.kill(self.agent_pid, 15)
-            except OSError:
-                pass
-            self.agent_pid = None
+        _stop_ephemeral_ssh_agent(self.agent_pid)
+        self.agent_pid = None
+
+
+def _start_ephemeral_ssh_agent(work_dir: Path, env: dict[str, str], key_name: str) -> int | None:
+    sock = work_dir / "ssh-agent.sock"
+    key = work_dir / key_name
+    for stale in (sock, key, key.with_suffix(".pub")):
+        if stale.exists():
+            stale.unlink()
+    proc = _run_cmd(["ssh-agent", "-s", "-a", str(sock)], check=True, timeout=15.0)
+    m = re.search(r"SSH_AGENT_PID=(\d+);", proc.stdout)
+    agent_pid = int(m.group(1)) if m else None
+    env["SSH_AUTH_SOCK"] = str(sock)
+    env.pop("DBUS_SESSION_BUS_ADDRESS", None)
+    _run_cmd(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True, timeout=15.0)
+    _run_cmd(["ssh-add", str(key)], env=env, check=True, timeout=15.0)
+    return agent_pid
+
+
+def _stop_ephemeral_ssh_agent(agent_pid: int | None) -> None:
+    if agent_pid is None:
+        return
+    try:
+        os.kill(agent_pid, signal.SIGTERM)
+    except OSError:
+        pass
 
 
 class PaperCompanyServer:
@@ -918,6 +1044,7 @@ class PaperCompanyServer:
                     return
             except (URLError, OSError, ValueError):
                 time.sleep(0.2)
+        self.stop()
         raise RuntimeError(f"Paper Company server failed to become healthy at {self.url}")
 
     def stop(self) -> None:
@@ -927,6 +1054,10 @@ class PaperCompanyServer:
                 self.proc.wait(timeout=5.0)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
+                try:
+                    self.proc.wait(timeout=5.0)
+                except subprocess.TimeoutExpired:
+                    pass
             self.proc = None
 
 
@@ -936,7 +1067,9 @@ def _get_embedded_session(ztd_bin: Path, runtime_cwd: Path, port: int | None, en
         argv.extend(["--port", str(port)])
     proc = _run_cmd(argv, cwd=runtime_cwd, env=env, check=True, timeout=20.0)
     data = json.loads(proc.stdout)
-    ops = data.get("operators") if isinstance(data, dict) else []
+    ops = data.get("operators") if isinstance(data, dict) else None
+    if not isinstance(ops, list):
+        raise RuntimeError("Invalid operator list response: missing operators array")
     for op in ops:
         if isinstance(op, dict) and op.get("operator_id") == "embedded-operator" and op.get("status") == "active":
             sid = str(op.get("operator_session_id") or "")
@@ -980,7 +1113,7 @@ def _count_receipts_since(ztd_bin: Path, runtime_cwd: Path, port: int | None, en
 
 def _get_ztd_version(ztd_bin: Path) -> str:
     proc = _run_cmd([str(ztd_bin), "version"], cwd=REPO_ROOT, check=True, timeout=15.0)
-    first = proc.stdout.splitlines()[0].strip() if proc.stdout else "v1.15.0"
+    first = proc.stdout.splitlines()[0].strip() if proc.stdout else _read_repo_version()
     m = re.search(r"v\d+\.\d+\.\d+", first)
     return m.group(0) if m else first
 
@@ -1013,7 +1146,8 @@ def _record_interactive_ztd_ui(
 
     ratify_root = ep_dir / "ratify-gw"
     if ratify_root.exists():
-        shutil.rmtree(ratify_root)
+        safe = _validate_safe_rmtree(ratify_root, [REPO_ROOT / "demos", REPO_ROOT / "scripts"])
+        shutil.rmtree(safe)
     ratify_root.mkdir(parents=True)
     beats_dir = ep_dir / "interactive-beats"
     beats_dir.mkdir(parents=True, exist_ok=True)
@@ -1027,16 +1161,7 @@ def _record_interactive_ztd_ui(
 
     try:
         if sys.platform.startswith("linux"):
-            sock = ratify_root / "ssh-agent.sock"
-            key = ratify_root / "ephemeral_ed25519"
-            out = _run_cmd(["ssh-agent", "-s", "-a", str(sock)], check=True, timeout=15.0).stdout
-            m = re.search(r"SSH_AGENT_PID=(\d+);", out)
-            if m:
-                agent_pid = int(m.group(1))
-            env["SSH_AUTH_SOCK"] = str(sock)
-            env.pop("DBUS_SESSION_BUS_ADDRESS", None)
-            _run_cmd(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True, timeout=15.0)
-            _run_cmd(["ssh-add", str(key)], env=env, check=True, timeout=15.0)
+            agent_pid = _start_ephemeral_ssh_agent(ratify_root, env, "ephemeral_ed25519")
 
         _log(f"starting isolated ratify Gateway on https://localhost:{gw_port} for live WebAuthn UI recording")
         _run_cmd(
@@ -1091,19 +1216,24 @@ def _record_interactive_ztd_ui(
         )
         token = ""
         deadline = time.monotonic() + 20.0
-        while time.monotonic() < deadline and not token:
-            if login_proc.stdout is None:
-                break
-            line = login_proc.stdout.readline()
-            if not line:
-                if login_proc.poll() is not None:
-                    break
-                time.sleep(0.05)
-                continue
-            m = re.search(r"token=([A-Za-z0-9._~-]+)", line)
-            if m:
-                token = m.group(1)
-                break
+        if login_proc.stdout is not None:
+            with selectors.DefaultSelector() as sel:
+                sel.register(login_proc.stdout, selectors.EVENT_READ)
+                while time.monotonic() < deadline and not token:
+                    remaining = max(0.05, deadline - time.monotonic())
+                    events = sel.select(timeout=min(0.25, remaining))
+                    if not events:
+                        if login_proc.poll() is not None:
+                            break
+                        continue
+                    line = login_proc.stdout.readline()
+                    if not line:
+                        break
+                    m = re.search(r"token=([A-Za-z0-9._~-]+)", line)
+                    if m:
+                        token = m.group(1)
+                        break
+            login_proc.stdout.close()
         if not token:
             raise RuntimeError("Failed to extract passkey enrollment token from ztd login web")
 
@@ -1146,14 +1276,16 @@ def _record_interactive_ztd_ui(
             + "\n",
             encoding="utf-8",
         )
-        trigger_cmd = f"{shlex.quote(str(ztd_bin))} mcp stdio --port {gw_port} < {shlex.quote(str(mcp_payload))}"
         app_qs = urlencode({
             "paper_url": paper.url,
             "view": "dispatch",
             "focus": "RTE-1003",
-            "enroll_token": token,
         })
         app_url = f"https://localhost:{gw_port}/apps/paper-co/?{app_qs}"
+        recorder_env = env.copy()
+        # Pass the one-time WebAuthn enrollment token out-of-band via environment
+        # variable so it never appears in argv, stderr logs, or beats.json (INV-PY-SEC-03).
+        recorder_env["ZTD_DEMO_ENROLL_TOKEN"] = token
 
         proc = _run_cmd(
             [
@@ -1169,48 +1301,71 @@ def _record_interactive_ztd_ui(
                 str(pacing.width),
                 "--height",
                 str(pacing.height),
-                "--trigger-cmd",
-                trigger_cmd,
+                "--trigger-argv",
+                json.dumps([str(ztd_bin), "mcp", "stdio", "--port", str(gw_port)]),
+                "--trigger-stdin",
+                str(mcp_payload),
                 "--trigger-cwd",
                 str(ratify_root),
                 "--expect-after-text",
                 "On Hand: 230",
             ],
             cwd=REPO_ROOT,
-            env=env,
+            env=recorder_env,
             check=True,
             timeout=120.0,
         )
-        manifest = json.loads(proc.stdout.strip().splitlines()[-1])
-        beat_entries = manifest.get("beats") or []
-        if not beat_entries:
+        out_lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
+        if not out_lines:
+            raise RuntimeError("Interactive browser recorder produced empty stdout")
+        manifest = json.loads(out_lines[-1])
+        beat_entries = manifest.get("beats") if isinstance(manifest, dict) else None
+        if not isinstance(beat_entries, list) or not beat_entries:
             raise RuntimeError("Interactive browser recorder returned no beats")
 
+        resolved_beats_dir = beats_dir.resolve()
         beat_clips: list[Path] = []
-        poster_src = Path(beat_entries[0]["path"])
+        poster_src: Path | None = None
         for idx, b in enumerate(beat_entries, 1):
-            b_png = Path(b["path"])
-            b_dur = _require_finite_positive(f"beat[{idx}].duration", float(b.get("duration", 3.5)), 0.5, 20.0)
+            if not isinstance(b, dict) or not isinstance(b.get("path"), str):
+                raise RuntimeError(f"Interactive browser recorder returned malformed beat #{idx}")
+            b_png = Path(b["path"]).resolve()
+            if not b_png.is_relative_to(resolved_beats_dir) or not b_png.is_file():
+                raise RuntimeError(f"Interactive browser beat path escapes output directory: {b_png}")
+            if poster_src is None or "pending-l3-approval" in b_png.name:
+                poster_src = b_png
+            b_dur = _require_finite_positive(f"beat[{idx}].duration", b.get("duration", 3.5), 0.5, 20.0)
             b_mp4 = ep_dir / f"act4-ui-beat-{idx:02d}.mp4"
             _still_to_clip(b_png, b_mp4, b_dur, pacing)
             beat_clips.append(b_mp4)
-            if "pending-l3-approval" in b_png.name:
-                poster_src = b_png
+        assert poster_src is not None
         return beat_clips, poster_src
     finally:
-        if login_proc is not None and login_proc.poll() is None:
-            login_proc.terminate()
-            try:
-                login_proc.wait(timeout=3.0)
-            except subprocess.TimeoutExpired:
-                login_proc.kill()
+        if login_proc is not None:
+            if login_proc.stdout is not None and not login_proc.stdout.closed:
+                login_proc.stdout.close()
+            if login_proc.poll() is None:
+                login_proc.terminate()
+                try:
+                    login_proc.wait(timeout=3.0)
+                except subprocess.TimeoutExpired:
+                    login_proc.kill()
+                    try:
+                        login_proc.wait(timeout=3.0)
+                    except subprocess.TimeoutExpired:
+                        pass
         if gw_started:
-            _run_cmd([str(ztd_bin), "gw", "stop"], cwd=ratify_root, env=env, check=False, timeout=30.0)
-        if agent_pid is not None:
             try:
-                os.kill(agent_pid, 15)
-            except OSError:
+                _run_cmd([str(ztd_bin), "gw", "stop"], cwd=ratify_root, env=env, check=False, timeout=30.0)
+            except (OSError, subprocess.SubprocessError):
                 pass
+        _stop_ephemeral_ssh_agent(agent_pid)
+        if ratify_root.exists():
+            try:
+                safe = _validate_safe_rmtree(ratify_root, [REPO_ROOT / "demos", REPO_ROOT / "scripts"])
+                shutil.rmtree(safe)
+            except (ValueError, OSError) as exc:
+                _log(f"WARNING: failed to clean up ratify scratch dir {ratify_root}: {exc}")
 
 
 def _record_episode(
@@ -1329,6 +1484,8 @@ def _record_episode(
     _log(f"recording VHS terminal for episode {scenario.episode:02d} ({scenario.id})")
     vhs_proc = _run_cmd(["vhs", str(tape_path)], cwd=REPO_ROOT, env=vhs_env, check=False, timeout=240.0)
     (ep_dir / "vhs.log").write_text(vhs_proc.stdout + "\n" + vhs_proc.stderr, encoding="utf-8")
+    if vhs_proc.returncode != 0:
+        raise RuntimeError(f"VHS exited {vhs_proc.returncode} for {scenario.id} (see {ep_dir / 'vhs.log'})")
     raw_term_mp4 = ep_dir / "terminal.mp4"
     if not raw_term_mp4.is_file() or raw_term_mp4.stat().st_size == 0:
         raise RuntimeError(f"VHS failed to produce {raw_term_mp4} (see {ep_dir / 'vhs.log'})")
@@ -1415,7 +1572,7 @@ def _record_episode(
         doc_links=[asdict(d) for d in scenario.doc_links],
         commands=commands_shown,
     )
-    (ep_dir / "recording.json").write_text(json.dumps(asdict(artifact), indent=2) + "\n", encoding="utf-8")
+    _write_text_atomic(ep_dir / "recording.json", json.dumps(asdict(artifact), indent=2) + "\n")
     return artifact
 
 
@@ -1434,20 +1591,20 @@ def _write_index_md(out_root: Path, ztd_version: str, artifacts: Sequence[Episod
             f"| {a.episode:02d} | **{a.short_theme}** | {a.persona} ({a.department}) | {a.duration_seconds:.1f}s | {mb:.2f} MiB | {a.receipt_count} | `{head}` | [{a.id}.mp4]({rel_video}) |"
         )
     lines.append("")
-    (out_root / "INDEX.md").write_text("\n".join(lines), encoding="utf-8")
+    _write_text_atomic(out_root / "INDEX.md", "\n".join(lines))
 
 
-def _stage_bundle(out_root: Path, stage_dir: Path, manifest: dict[str, Any], artifacts: Sequence[EpisodeArtifact]) -> None:
+def _stage_bundle(out_root: Path, stage_dir: Path, manifest: DemoManifest, artifacts: Sequence[EpisodeArtifact]) -> None:
     stage_dir.mkdir(parents=True, exist_ok=True)
     for a in artifacts:
         ep_dir = out_root / f"{a.episode:02d}-{a.id}"
         src_mp4 = ep_dir / "demo.mp4"
         src_png = ep_dir / "poster.png"
         if src_mp4.is_file():
-            shutil.copyfile(src_mp4, stage_dir / a.video)
+            _copy_file_atomic(src_mp4, stage_dir / a.video)
         if src_png.is_file():
-            shutil.copyfile(src_png, stage_dir / a.poster)
-    (stage_dir / "demos-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+            _copy_file_atomic(src_png, stage_dir / a.poster)
+    _write_text_atomic(stage_dir / "demos-manifest.json", json.dumps(manifest, indent=2) + "\n")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1501,11 +1658,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     out_root = (args.output_dir or (DEFAULT_OUTPUT_ROOT / f"guided-{stamp}")).resolve()
     out_root.mkdir(parents=True, exist_ok=True)
 
-    ztd_version = "v1.15.0"
+    ztd_version = _read_repo_version()
     if args.ztd_bin.is_file():
         try:
             ztd_version = _get_ztd_version(args.ztd_bin)
-        except (OSError, subprocess.CalledProcessError):
+        except (OSError, RuntimeError, subprocess.SubprocessError):
             pass
 
     gw: IsolatedGateway | None = None
@@ -1549,7 +1706,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 dry_run=args.dry_run,
             )
             artifacts.append(art)
-    except (RuntimeError, ValueError, OSError, subprocess.CalledProcessError) as exc:
+    except KeyboardInterrupt:
+        print("ERROR: demo pipeline interrupted", file=sys.stderr)
+        return 1
+    except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as exc:
         print(f"ERROR: demo pipeline failed: {exc}", file=sys.stderr)
         return 1
     finally:
@@ -1561,10 +1721,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                 try:
                     safe = _validate_safe_rmtree(cleanup_dir, [REPO_ROOT / "demos", REPO_ROOT / "scripts"])
                     shutil.rmtree(safe)
-                except ValueError:
-                    pass
+                except (ValueError, OSError) as exc:
+                    _log(f"WARNING: failed to clean up scratch dir {cleanup_dir}: {exc}")
 
-    manifest = {
+    manifest: DemoManifest = {
         "schema_version": 1,
         "ztd_version": ztd_version,
         "generated_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -1572,7 +1732,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "episode_count": len(artifacts),
         "episodes": [asdict(a) for a in artifacts],
     }
-    (out_root / "demos-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    _write_text_atomic(out_root / "demos-manifest.json", json.dumps(manifest, indent=2) + "\n")
     _write_index_md(out_root, ztd_version, artifacts)
     if args.stage_dir is not None:
         _stage_bundle(out_root, args.stage_dir.resolve(), manifest, artifacts)

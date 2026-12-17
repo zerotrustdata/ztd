@@ -10,7 +10,9 @@ package gw
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -20,18 +22,17 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/zerotrustdata/ztd/internal/cli/cmd/shared"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	runtimefs "github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/gateway"
 )
 
 const (
-	defaultUIAppName    = "my-app"
-	maxUIAppFileBytes   = 10 * 1024 * 1024 // 10 MiB per static asset
-	maxUIAppTotalBytes  = 50 * 1024 * 1024 // 50 MiB per installed UI app
-	uiAppDirPerm        = 0o700
-	uiAppFilePerm       = 0o600
-	defaultGWPortNumber = 8443
+	defaultUIAppName   = "my-app"
+	maxUIAppFileBytes  = 10 * 1024 * 1024 // 10 MiB per static asset
+	maxUIAppTotalBytes = 50 * 1024 * 1024 // 50 MiB per installed UI app
+	maxUIAppFileCount  = 500
 )
 
 type installedUIApp struct {
@@ -44,7 +45,7 @@ type installedUIAppsResponse struct {
 }
 
 func uiCmd() *cobra.Command {
-	return uiCmdWithDeps(runtimefs.NewRuntimeFileService)
+	return uiCmdWithDeps(shared.NewFileSvc)
 }
 
 func uiCmdWithDeps(fileSvcFactory func(string, *slog.Logger) (runtimefs.RuntimeFileService, error)) *cobra.Command {
@@ -69,11 +70,7 @@ streams work immediately with zero CORS or proxy setup.`,
 }
 
 func defaultGatewayBaseURL() string {
-	port := constants.Ports.OperatorHttps
-	if port <= 0 {
-		port = defaultGWPortNumber
-	}
-	return fmt.Sprintf("https://localhost:%d", port)
+	return fmt.Sprintf("https://localhost:%d", constants.Ports.OperatorHttps)
 }
 
 func uiPromptCmd() *cobra.Command {
@@ -98,13 +95,13 @@ func uiPromptCmd() *cobra.Command {
 			}
 			appURL := baseURL + constants.APIPaths.AppsPrefix + appName + "/"
 			sdkPath := constants.APIPaths.WellKnownClientJS
-			installDir := filepath.Join(constants.RuntimeDirname, constants.UIAppsDirname, appName)
 
 			var b strings.Builder
 			fmt.Fprintf(&b, "Build a ztd-connected browser UI app named %q.\n\n", appName)
 			fmt.Fprintf(&b, "Hosting & Output:\n")
-			fmt.Fprintf(&b, "- Write static files (index.html, styles.css, app.js) to %s/\n", installDir)
-			fmt.Fprintf(&b, "  (or build into a local folder and install with: ./ztd gw ui install %s <dir>).\n", appName)
+			fmt.Fprintf(&b, "- Write static files (index.html, styles.css, app.js) into a local workspace folder (e.g. ./%s/),\n", appName)
+			fmt.Fprintf(&b, "  then install into the Gateway runtime with: ./ztd gw ui install %s ./%s\n", appName, appName)
+			fmt.Fprintf(&b, "  (never edit .ztd/ directly; the Gateway serves installed apps from .ztd/ui-apps/%s/).\n", appName)
 			fmt.Fprintf(&b, "- The ztd Gateway serves this app same-origin at: %s\n", appURL)
 			fmt.Fprintf(&b, "- No bundler or npm install is required; plain ES modules work directly.\n\n")
 
@@ -116,25 +113,31 @@ func uiPromptCmd() *cobra.Command {
 			fmt.Fprintf(&b, "- await ztd.health()                     -> Gateway health, version, posture\n")
 			fmt.Fprintf(&b, "- await ztd.bootstrapStatus()            -> { bootstrapped, version }\n")
 			fmt.Fprintf(&b, "- await ztd.me()                         -> authenticated User or null\n")
+			fmt.Fprintf(&b, "- await ztd.session()                    -> active WebSession or null\n")
 			fmt.Fprintf(&b, "- await ztd.registerBootstrap(name)      -> first-user WebAuthn passkey bootstrap (when !bootstrapped)\n")
 			fmt.Fprintf(&b, "- await ztd.signIn(userId)               -> WebAuthn passkey sign-in\n")
+			fmt.Fprintf(&b, "- await ztd.enroll(token)                -> CLI-initiated WebAuthn passkey enrollment\n")
 			fmt.Fprintf(&b, "- await ztd.logout()                     -> end browser session\n")
+			fmt.Fprintf(&b, "- ztd.onUnauthorized(fn)                 -> subscribe to 401 session expiry events (returns unsubscribe)\n")
 			fmt.Fprintf(&b, "- await ztd.approvals()                  -> pending L3 Notary approvals ([{ transaction_hash, tool_name, ... }])\n")
-			fmt.Fprintf(&b, "- await ztd.approve(txHash)              -> WebAuthn passkey L3 approval for txHash\n")
-			fmt.Fprintf(&b, "- await ztd.deny(approvalId)             -> deny pending L3 approval\n")
+			fmt.Fprintf(&b, "- await ztd.approve(txHash, onSigned)    -> WebAuthn passkey L3 approval -> { ok, status, message } (check outcome.ok)\n")
+			fmt.Fprintf(&b, "- await ztd.deny(txHash)                 -> deny pending L3 approval\n")
 			fmt.Fprintf(&b, "- await ztd.operators()                  -> live Operator fleet inventory\n")
+			fmt.Fprintf(&b, "- await ztd.bindOperators(ids)           -> bind Operator IDs to session\n")
+			fmt.Fprintf(&b, "- await ztd.unbindOperators(ids)         -> unbind Operator IDs from session\n")
 			fmt.Fprintf(&b, "- await ztd.auditSummary()               -> audit summary counts\n")
 			fmt.Fprintf(&b, "- await ztd.auditEvents({ limit: 25 })   -> recent signed governance events\n")
+			fmt.Fprintf(&b, "- await ztd.auditConsensusVotes(txId)    -> L2 consensus votes for one transaction\n")
 			fmt.Fprintf(&b, "- await ztd.auditVerify()                -> live cryptographic audit chain check\n")
 			fmt.Fprintf(&b, "- ztd.stream(onEvent, onState)           -> live Server-Sent Events subscription (call .stop() to close)\n\n")
 
 			fmt.Fprintf(&b, "Security & CSP Rules (enforced by Gateway on %s):\n", constants.APIPaths.AppsPrefix)
-			fmt.Fprintf(&b, "- No inline <script> tags or inline event handlers (onclick=...). Load <script type=\"module\" src=\"./app.js\"></script>.\n")
+			fmt.Fprintf(&b, "- No inline <script>, inline <style>, or inline event handlers (onclick=...). Load external ./styles.css and <script type=\"module\" src=\"./app.js\"></script>.\n")
 			fmt.Fprintf(&b, "- Escape or use textContent for all API/SSE values (never interpolate untrusted data into innerHTML).\n")
 			fmt.Fprintf(&b, "- Allowed asset extensions: .html, .js, .mjs, .css, .json, .svg, .png, .ico, .webp, .txt.\n")
 			fmt.Fprintf(&b, "- Do not store secrets in localStorage; the Gateway manages HttpOnly session cookies.\n")
 			if strings.TrimSpace(backendHint) != "" {
-				fmt.Fprintf(&b, "- Local app backend API available at: %s\n", strings.TrimSpace(backendHint))
+				fmt.Fprintf(&b, "- Local app backend API available at: %s (Gateway CSP connect-src permits 'self' and http://127.0.0.1:* / http://localhost:*)\n", strings.TrimSpace(backendHint))
 			}
 
 			_, err := fmt.Fprint(cmd.OutOrStdout(), b.String())
@@ -161,38 +164,22 @@ func uiInstallCmd(fileSvcFactory func(string, *slog.Logger) (runtimefs.RuntimeFi
 				return fmt.Errorf("%w: invalid app name %q (use lowercase letters, digits, hyphens; 1-64 chars)", constants.ErrValidationFailed, slug)
 			}
 
-			staged, err := readUIAppSourceDir(srcDir)
-			if err != nil {
-				return err
-			}
-
 			fileSvc, err := fileSvcFactory("", slog.Default())
 			if err != nil {
 				return fmt.Errorf("%w: %w", constants.ErrFileServiceInit, err)
+			}
+
+			staged, err := readUIAppSourceDir(srcDir)
+			if err != nil {
+				return err
 			}
 
 			ctx := cmd.Context()
 			if ctx == nil {
 				ctx = context.Background()
 			}
-			appRoot := filepath.Join(constants.UIAppsDirname, slug)
-			if err := fileSvc.RemoveAll(ctx, appRoot); err != nil {
-				return fmt.Errorf("failed to replace existing UI app %q: %w", slug, err)
-			}
-			if err := fileSvc.MkdirAll(ctx, appRoot, uiAppDirPerm); err != nil {
-				return fmt.Errorf("failed to create UI app directory for %q: %w", slug, err)
-			}
-
-			relPaths := make([]string, 0, len(staged))
-			for rel := range staged {
-				relPaths = append(relPaths, rel)
-			}
-			sort.Strings(relPaths)
-			for _, rel := range relPaths {
-				dstRel := filepath.Join(appRoot, filepath.FromSlash(rel))
-				if err := fileSvc.WriteFile(ctx, dstRel, staged[rel], uiAppFilePerm); err != nil {
-					return fmt.Errorf("failed to write UI asset %q: %w", rel, err)
-				}
+			if err := installUIAppAtomically(ctx, fileSvc, slug, staged); err != nil {
+				return err
 			}
 
 			baseURL := strings.TrimRight(strings.TrimSpace(gatewayURL), "/")
@@ -209,14 +196,79 @@ func uiInstallCmd(fileSvcFactory func(string, *slog.Logger) (runtimefs.RuntimeFi
 	return cmd
 }
 
+func installUIAppAtomically(ctx context.Context, fileSvc runtimefs.RuntimeFileService, slug string, staged map[string][]byte) error {
+	if err := fileSvc.MkdirAll(ctx, constants.UIAppsDirname, constants.PermDirPrivate); err != nil {
+		return fmt.Errorf("failed to create UI apps root: %w", err)
+	}
+	stageDir, err := fileSvc.MkdirTemp(ctx, "ui-install-*")
+	if err != nil {
+		return fmt.Errorf("failed to create staging directory for %q: %w", slug, err)
+	}
+	stageCleanup := true
+	defer func() {
+		if stageCleanup {
+			_ = fileSvc.RemoveAll(context.Background(), stageDir)
+		}
+	}()
+
+	relPaths := make([]string, 0, len(staged))
+	for rel := range staged {
+		relPaths = append(relPaths, rel)
+	}
+	sort.Strings(relPaths)
+	for _, rel := range relPaths {
+		dstRel := filepath.Join(stageDir, filepath.FromSlash(rel))
+		if err := fileSvc.WriteFile(ctx, dstRel, staged[rel], constants.PermFilePrivate); err != nil {
+			return fmt.Errorf("failed to stage UI asset %q: %w", rel, err)
+		}
+	}
+
+	appRoot := filepath.Join(constants.UIAppsDirname, slug)
+	existed, err := fileSvc.FileExists(ctx, appRoot)
+	if err != nil {
+		return fmt.Errorf("failed to check existing UI app %q: %w", slug, err)
+	}
+
+	var backupDir string
+	if existed {
+		backupParent, err := fileSvc.MkdirTemp(ctx, "ui-backup-*")
+		if err != nil {
+			return fmt.Errorf("failed to create backup directory for %q: %w", slug, err)
+		}
+		defer func() { _ = fileSvc.RemoveAll(context.Background(), backupParent) }()
+		backupDir = filepath.Join(backupParent, slug)
+		if err := fileSvc.Rename(ctx, appRoot, backupDir); err != nil {
+			return fmt.Errorf("failed to archive existing UI app %q: %w", slug, err)
+		}
+	}
+
+	if err := fileSvc.Rename(ctx, stageDir, appRoot); err != nil {
+		if backupDir != "" {
+			_ = fileSvc.Rename(context.Background(), backupDir, appRoot)
+		}
+		return fmt.Errorf("failed to install UI app %q: %w", slug, err)
+	}
+	stageCleanup = false
+	return nil
+}
+
 func readUIAppSourceDir(srcDir string) (map[string][]byte, error) {
 	info, err := os.Lstat(srcDir)
 	if err != nil {
-		return nil, fmt.Errorf("%w: source directory %q: %w", constants.ErrNotFound, srcDir, err)
+		if os.IsNotExist(err) {
+			return nil, fmt.Errorf("%w: source directory %q: %w", constants.ErrNotFound, srcDir, err)
+		}
+		return nil, fmt.Errorf("%w: stat source directory %q: %w", constants.ErrStatFailed, srcDir, err)
 	}
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return nil, fmt.Errorf("%w: %q must be a real directory", constants.ErrValidationFailed, srcDir)
 	}
+
+	root, err := os.OpenRoot(srcDir)
+	if err != nil {
+		return nil, fmt.Errorf("%w: open source directory %q: %w", constants.ErrFileOpenFailed, srcDir, err)
+	}
+	defer root.Close()
 
 	files := make(map[string][]byte)
 	var totalBytes int64
@@ -245,23 +297,44 @@ func readUIAppSourceDir(srcDir string) (map[string][]byte, error) {
 		if d.IsDir() {
 			return nil
 		}
+		if !d.Type().IsRegular() {
+			return fmt.Errorf("%w: only regular files are allowed in UI apps (%q)", constants.ErrValidationFailed, slashRel)
+		}
 		if !gateway.IsAllowedUIAppAsset(slashRel) {
 			return fmt.Errorf("%w: asset type not allowed for UI apps (%q)", constants.ErrValidationFailed, slashRel)
 		}
-		fi, err := d.Info()
+		if len(files) >= maxUIAppFileCount {
+			return fmt.Errorf("%w: UI app exceeds max file count (%d)", constants.ErrValidationFailed, maxUIAppFileCount)
+		}
+
+		f, err := root.Open(rel)
 		if err != nil {
-			return err
+			return fmt.Errorf("%w: open asset %q: %w", constants.ErrValidationFailed, slashRel, err)
+		}
+		fi, statErr := f.Stat()
+		if statErr != nil {
+			_ = f.Close()
+			return statErr
+		}
+		if !fi.Mode().IsRegular() {
+			_ = f.Close()
+			return fmt.Errorf("%w: only regular files are allowed in UI apps (%q)", constants.ErrValidationFailed, slashRel)
 		}
 		if fi.Size() > maxUIAppFileBytes {
+			_ = f.Close()
 			return fmt.Errorf("%w: file %q exceeds max size (%d bytes)", constants.ErrValidationFailed, slashRel, maxUIAppFileBytes)
 		}
-		totalBytes += fi.Size()
+		data, readErr := io.ReadAll(io.LimitReader(f, maxUIAppFileBytes+1))
+		_ = f.Close()
+		if readErr != nil {
+			return readErr
+		}
+		if int64(len(data)) > maxUIAppFileBytes {
+			return fmt.Errorf("%w: file %q exceeds max size (%d bytes)", constants.ErrValidationFailed, slashRel, maxUIAppFileBytes)
+		}
+		totalBytes += int64(len(data))
 		if totalBytes > maxUIAppTotalBytes {
 			return fmt.Errorf("%w: UI app exceeds max total size (%d bytes)", constants.ErrValidationFailed, maxUIAppTotalBytes)
-		}
-		data, err := os.ReadFile(p)
-		if err != nil {
-			return err
 		}
 		if slashRel == "index.html" {
 			hasIndex = true
@@ -302,21 +375,26 @@ func uiListCmd(fileSvcFactory func(string, *slog.Logger) (runtimefs.RuntimeFileS
 
 			apps := make([]installedUIApp, 0)
 			entries, err := fileSvc.ReadDir(ctx, constants.UIAppsDirname)
-			if err == nil {
-				for _, entry := range entries {
-					if !entry.IsDir() || !gateway.IsValidUIAppSlug(entry.Name()) {
-						continue
-					}
-					indexRel := filepath.Join(constants.UIAppsDirname, entry.Name(), "index.html")
-					if ok, _ := fileSvc.FileExists(ctx, indexRel); ok {
-						apps = append(apps, installedUIApp{
-							Name: entry.Name(),
-							URL:  baseURL + constants.APIPaths.AppsPrefix + entry.Name() + "/",
-						})
-					}
-				}
-				sort.Slice(apps, func(i, j int) bool { return apps[i].Name < apps[j].Name })
+			if err != nil && !errors.Is(err, constants.ErrNotFound) {
+				return fmt.Errorf("failed to list UI apps: %w", err)
 			}
+			for _, entry := range entries {
+				if !entry.IsDir() || !gateway.IsValidUIAppSlug(entry.Name()) {
+					continue
+				}
+				indexRel := filepath.Join(constants.UIAppsDirname, entry.Name(), "index.html")
+				ok, existsErr := fileSvc.FileExists(ctx, indexRel)
+				if existsErr != nil {
+					return fmt.Errorf("failed to inspect UI app %q: %w", entry.Name(), existsErr)
+				}
+				if ok {
+					apps = append(apps, installedUIApp{
+						Name: entry.Name(),
+						URL:  baseURL + constants.APIPaths.AppsPrefix + entry.Name() + "/",
+					})
+				}
+			}
+			sort.Slice(apps, func(i, j int) bool { return apps[i].Name < apps[j].Name })
 
 			if asJSON {
 				enc := json.NewEncoder(cmd.OutOrStdout())
@@ -359,6 +437,13 @@ func uiRemoveCmd(fileSvcFactory func(string, *slog.Logger) (runtimefs.RuntimeFil
 				ctx = context.Background()
 			}
 			appRoot := filepath.Join(constants.UIAppsDirname, slug)
+			exists, err := fileSvc.FileExists(ctx, appRoot)
+			if err != nil {
+				return fmt.Errorf("failed to inspect UI app %q: %w", slug, err)
+			}
+			if !exists {
+				return fmt.Errorf("UI app %q: %w", slug, constants.ErrNotFound)
+			}
 			if err := fileSvc.RemoveAll(ctx, appRoot); err != nil {
 				return fmt.Errorf("failed to remove UI app %q: %w", slug, err)
 			}

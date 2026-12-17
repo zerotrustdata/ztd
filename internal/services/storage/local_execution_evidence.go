@@ -21,11 +21,12 @@ import (
 // Gateway's embedded Operator both build their stores through it, so they
 // record the same evidence into their own runtime root.
 type LocalExecutionEvidenceConfig struct {
-	FileSvc     fs.RuntimeFileService
-	Vault       *vault.Vault
-	EventsStore *LocalFirstEventsStore
-	WorkDir     string
-	Logger      *slog.Logger
+	FileSvc           fs.RuntimeFileService
+	Vault             *vault.Vault
+	EventsStore       *LocalFirstEventsStore
+	WorkDir           string
+	WorkspaceConfined bool
+	Logger            *slog.Logger
 }
 
 // LocalExecutionEvidence is the git file ledger and history handler of one
@@ -59,6 +60,7 @@ func OpenLocalExecutionEvidence(cfg LocalExecutionEvidenceConfig) (*LocalExecuti
 	if err != nil {
 		return nil, fmt.Errorf("local execution evidence: %w", err)
 	}
+	historyHandler.workspaceConfined = cfg.WorkspaceConfined
 	cfg.Logger.Info("History Handler initialized (FETCH_HISTORY ready)")
 	return &LocalExecutionEvidence{Ledger: ledger, HistoryHandler: historyHandler}, nil
 }

@@ -225,7 +225,7 @@
           "label": "Step 2/3 · Generate & validate a kernel-sandboxed BYOA harness manifest",
           "explain": "Declarative Landlock + Seccomp + capability-scope manifest hashed to SHA-256.",
           "kind": "shell",
-          "cmd": "ztd harness template > build/demos/harness-demo.json && ztd harness validate build/demos/harness-demo.json",
+          "cmd": "ztd harness template > \"$EP_DIR/harness-demo.json\" && ztd harness validate \"$EP_DIR/harness-demo.json\"",
           "pause_after": 4.2,
           "expect_exit": 0
         },

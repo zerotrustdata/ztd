@@ -26,6 +26,15 @@ func TestResolveExecutionProfile(t *testing.T) {
 	assert.Equal(t, constants.OperatorExecutionProfileWorkspaceOnly, ResolveExecutionProfile(&operatorv1.OperatorRuntimeConfig{
 		ExecutionProfile: operatorv1.OperatorExecutionProfile_OPERATOR_EXECUTION_PROFILE_WORKSPACE_ONLY,
 	}))
+	// Unknown proto enum values must NOT fail open to HOST.
+	unknown := ResolveExecutionProfile(&operatorv1.OperatorRuntimeConfig{
+		ExecutionProfile: operatorv1.OperatorExecutionProfile(99),
+	})
+	assert.Empty(t, unknown)
+	require.ErrorIs(t, ValidateExecutionProfileAction(unknown, constants.ActionTypeFsRead), constants.ErrOperatorExecutionProfileInvalid)
+	require.ErrorIs(t, ValidateExecutionProfileNativeTool(unknown, constants.MCPToolReadFile), constants.ErrOperatorExecutionProfileInvalid)
+	require.ErrorIs(t, ValidateExecutionProfileAction(constants.OperatorExecutionProfile("future_profile"), constants.ActionTypeFsRead), constants.ErrOperatorExecutionProfileInvalid)
+	require.ErrorIs(t, ValidateExecutionProfileNativeTool(constants.OperatorExecutionProfile("future_profile"), constants.MCPToolReadFile), constants.ErrOperatorExecutionProfileInvalid)
 }
 
 func TestValidateExecutionProfile(t *testing.T) {

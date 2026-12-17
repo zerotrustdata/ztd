@@ -9,10 +9,18 @@ import {
 } from '/.well-known/ztd/client.js';
 
 const params = new URLSearchParams(window.location.search);
+const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
 const paperBaseUrl = resolvePaperBaseUrl(params.get('paper_url'));
 const focusId = (params.get('focus') || '').trim();
 const initialView = (params.get('view') || 'dispatch').trim().toLowerCase();
-let enrollToken = (params.get('enroll_token') || '').trim();
+let enrollToken = (hashParams.get('enroll_token') || params.get('enroll_token') || '').trim();
+if (enrollToken) {
+  const cleanUrl = new URL(window.location.href);
+  cleanUrl.searchParams.delete('enroll_token');
+  hashParams.delete('enroll_token');
+  cleanUrl.hash = hashParams.toString() ? `#${hashParams.toString()}` : '';
+  window.history.replaceState({}, '', cleanUrl.toString());
+}
 
 const ztd = createZtdClient();
 
@@ -485,11 +493,25 @@ function renderPaperView() {
   );
 }
 
+let snapshotReqSeq = 0;
+let sseRefreshTimer = null;
+
+function scheduleSseRefresh() {
+  if (sseRefreshTimer !== null) return;
+  sseRefreshTimer = window.setTimeout(() => {
+    sseRefreshTimer = null;
+    void refreshAuthenticatedData();
+    void loadPaperSnapshot();
+  }, 200);
+}
+
 async function loadPaperSnapshot() {
+  const reqSeq = ++snapshotReqSeq;
   try {
     const res = await fetch(`${paperBaseUrl}/ui/snapshot.json`, { cache: 'no-store' });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const body = await res.json();
+    if (reqSeq !== snapshotReqSeq) return;
     const next = body.data || body;
     if (state.snapshot && Array.isArray(state.snapshot.products)) {
       for (const p of state.snapshot.products) {
@@ -501,7 +523,8 @@ async function loadPaperSnapshot() {
     state.snapshot = next;
     setPill(el.paperStatus, 'PAPER API: LIVE', 'acid');
     renderPaperView();
-  } catch (err) {
+  } catch {
+    if (reqSeq !== snapshotReqSeq) return;
     setPill(el.paperStatus, 'PAPER API: OFFLINE', 'red');
     renderPaperView();
   }
@@ -542,14 +565,13 @@ function startStream() {
         return;
       }
       if (ev.type && (ev.type.includes('receipt') || ev.type.includes('completed') || ev.type.includes('operator'))) {
-        void loadPaperSnapshot();
-        void refreshAuthenticatedData();
+        scheduleSseRefresh();
       }
     },
     (connState) => {
-      if (connState === 'open' || connState === 'connected') {
+      if (connState === 'open') {
         setPill(el.ssePill, 'SSE: LIVE', 'acid');
-      } else if (connState === 'reconnecting' || connState === 'connecting') {
+      } else if (connState === 'connecting') {
         setPill(el.ssePill, 'SSE: CONNECTING', 'amber');
       } else {
         setPill(el.ssePill, 'SSE: OFFLINE', 'muted');
@@ -562,9 +584,16 @@ async function handleApprove(txHash, btn) {
   btn.disabled = true;
   btn.textContent = 'Signing passkey…';
   try {
-    await ztd.approve(txHash, () => {
+    const outcome = await ztd.approve(txHash, () => {
       btn.textContent = 'Executing…';
     });
+    if (!outcome.ok) {
+      showBanner(`Approval rejected (${outcome.status}): ${outcome.message}`, 'error');
+      btn.disabled = false;
+      btn.textContent = 'Approve with Passkey';
+      await refreshAuthenticatedData();
+      return;
+    }
     showBanner(`L3 Notary passkey approved ${shortHash(txHash)} — Operator executing governed action`, 'success');
     await Promise.all([refreshAuthenticatedData(), loadPaperSnapshot()]);
     window.setTimeout(() => {
@@ -632,9 +661,6 @@ async function handleAuthButtonClick() {
     try {
       const user = await ztd.enroll(enrollToken);
       enrollToken = '';
-      const cleanUrl = new URL(window.location.href);
-      cleanUrl.searchParams.delete('enroll_token');
-      window.history.replaceState({}, '', cleanUrl.toString());
       state.bootstrapped = true;
       state.user = user;
       renderAuthState();
@@ -643,8 +669,9 @@ async function handleAuthButtonClick() {
       startStream();
     } catch (err) {
       showBanner(`Passkey enrollment failed: ${err.message}`, 'error');
-      el.authActionBtn.disabled = false;
       el.authActionBtn.textContent = 'Enroll Passkey';
+    } finally {
+      el.authActionBtn.disabled = false;
     }
     return;
   }
@@ -655,12 +682,15 @@ function openAuthDialog() {
   if (state.bootstrapped) {
     el.authDialogTitle.textContent = 'Sign In with Passkey';
     el.authDialogDesc.textContent = 'Authenticate with your Gateway passkey to unlock L3 Notary approvals and live SSE.';
-    el.authFieldLabel.textContent = 'User ID or Display Name';
+    el.authFieldLabel.textContent = 'User ID';
+    el.authInput.value = '';
+    el.authInput.placeholder = 'user_...';
     el.authSubmitBtn.textContent = 'Sign In with Passkey';
   } else {
     el.authDialogTitle.textContent = 'Register First Passkey';
     el.authDialogDesc.textContent = 'Bootstrap this ztd Gateway with a WebAuthn passkey (same-origin HTTPS).';
     el.authFieldLabel.textContent = 'Display Name';
+    el.authInput.value = 'Morgan Reed';
     el.authSubmitBtn.textContent = 'Register Passkey';
   }
   el.authDialog.showModal();
@@ -680,7 +710,7 @@ async function submitAuthForm(ev) {
     state.user = user;
     el.authDialog.close();
     renderAuthState();
-    showBanner(`Authenticated as ${user?.display_name || user?.name || value} via WebAuthn passkey`, 'success');
+    showBanner(`Authenticated as ${formatUserLabel(user)} via WebAuthn passkey`, 'success');
     await refreshAuthenticatedData();
     startStream();
   } catch (err) {
@@ -726,8 +756,16 @@ async function init() {
   el.verifyAuditBtn.addEventListener('click', () => void handleVerifyAudit());
 
   ztd.onUnauthorized(() => {
+    if (state.stream) {
+      state.stream.stop();
+      state.stream = null;
+    }
     state.user = null;
+    state.approvals = [];
+    state.operators = [];
+    setPill(el.ssePill, 'SSE: IDLE', 'muted');
     renderAuthState();
+    renderOperatorsPill();
     renderApprovals();
   });
 
@@ -741,7 +779,7 @@ async function init() {
     ]);
     state.bootstrapped = Boolean(boot.bootstrapped);
     state.user = me;
-    const posture = String(health.posture || health.governance_posture || 'ratify').toUpperCase();
+    const posture = String(health.posture || health.governance_posture || 'unknown').toUpperCase();
     state.posture = posture;
     setPill(el.posturePill, `POSTURE: ${posture}`, 'cyan');
     renderAuthState();

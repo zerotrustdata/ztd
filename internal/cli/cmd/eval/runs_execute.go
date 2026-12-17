@@ -61,6 +61,10 @@ type runExecuteOptions struct {
 	// MissionEndpoints are the local model servers a conversation mission's
 	// target agent calls.
 	MissionEndpoints agent.SessionEndpoints
+	// LeaseHeld indicates the caller (e.g. runStartFlow) already acquired and
+	// owns the Gateway Operator ledger lease for this run, avoiding duplicate
+	// renewal goroutines and premature release.
+	LeaseHeld bool
 }
 
 // assignmentContext adds a wall-clock deadline only when explicitly requested.
@@ -383,16 +387,14 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 		if topology, err = topology.WithAnchors(operators); err != nil {
 			return 0, fmt.Errorf("evaluation: run execute: %w", err)
 		}
-		leaseClient, err := gatewayDeps.clientFactory(nativeEvalClientConfig(cfg, authContext))
-		if err != nil {
-			return 0, fmt.Errorf("evaluation: run execute: initialize gateway client: %w", err)
+		if !opts.LeaseHeld {
+			release, restoreCtx, err := acquireExecuteRunLease(cmd, gatewayDeps, cfg, authContext, opts.RunID, topology, governance, operators)
+			if err != nil {
+				return 0, err
+			}
+			defer restoreCtx()
+			releaseLease = release
 		}
-		leaseReq := buildEvalOperatorLeaseRequest(opts.RunID, topology, governance, operators)
-		release, err := holdEvalOperatorLease(cmd.Context(), leaseClient, leaseReq)
-		if err != nil {
-			return 0, fmt.Errorf("evaluation: run execute: %w", err)
-		}
-		releaseLease = release
 	}
 	authContext, err = evalBindDataOperator(cmd, gatewayDeps, cfg, fileSvc, authContext, operators, rosterSessions(topology), !opts.NoAutoBind)
 	if err != nil {

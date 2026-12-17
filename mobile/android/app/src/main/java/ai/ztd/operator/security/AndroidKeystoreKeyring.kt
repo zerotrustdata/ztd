@@ -15,10 +15,14 @@ import android.security.keystore.StrongBoxUnavailableException
 import ztdmobile.KeyringBridge
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.KeyStore
+import java.security.ProviderException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -87,17 +91,37 @@ class AndroidKeystoreKeyring(context: Context) : KeyringBridge {
         out.write(iv)
         out.write(ciphertext)
 
-        val tmp = File(keystoreDir, "master_key.enc.tmp")
-        tmp.writeBytes(out.toByteArray())
-        if (!tmp.renameTo(sealedKeyFile)) {
-            sealedKeyFile.writeBytes(out.toByteArray())
+        val payload = out.toByteArray()
+        val tmp = File.createTempFile("master_key.", ".tmp", keystoreDir)
+        try {
+            FileOutputStream(tmp).use { fos ->
+                fos.write(payload)
+                fos.fd.sync()
+            }
+            try {
+                Files.move(
+                    tmp.toPath(),
+                    sealedKeyFile.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE
+                )
+            } catch (_: UnsupportedOperationException) {
+                Files.move(tmp.toPath(), sealedKeyFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+            Unit
+        } catch (e: Exception) {
             tmp.delete()
+            throw e
         }
     }
 
     override fun deleteMasterKey() = synchronized(lock) {
         if (sealedKeyFile.exists() && !sealedKeyFile.delete()) {
             throw IOException("failed to delete sealed master key file")
+        }
+        val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        if (ks.containsAlias(KEY_ALIAS)) {
+            ks.deleteEntry(KEY_ALIAS)
         }
     }
 
@@ -133,10 +157,10 @@ class AndroidKeystoreKeyring(context: Context) : KeyringBridge {
             generator.init(builder.build())
             generator.generateKey()
         } catch (e: Exception) {
-            if (useStrongBox && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && e is StrongBoxUnavailableException) {
-                generateWrappingKey(useStrongBox = false)
-            } else if (useStrongBox) {
-                // Some devices throw ProviderException wrapping StrongBoxUnavailableException.
+            val isStrongBoxUnavailable = useStrongBox && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+                (e is StrongBoxUnavailableException ||
+                    (e is ProviderException && e.cause is StrongBoxUnavailableException))
+            if (isStrongBoxUnavailable) {
                 generateWrappingKey(useStrongBox = false)
             } else {
                 throw e

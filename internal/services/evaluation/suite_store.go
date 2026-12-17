@@ -169,7 +169,7 @@ func (s *Store) DeleteSuite(ctx context.Context, id string) error {
 	if err := s.requireSuiteStore(); err != nil {
 		return err
 	}
-	if isBuiltinSuiteID(id) {
+	if reservedSuiteID(id) {
 		return fmt.Errorf("evaluation: delete suite %q: %w", id, constants.ErrEvaluationSuiteBuiltin)
 	}
 	if _, err := s.loadCustomSuite(ctx, id); err != nil {
@@ -189,7 +189,10 @@ func (s *Store) requireSuiteStore() error {
 }
 
 func (s *Store) loadCustomSuite(ctx context.Context, id string) (ScenarioSuite, error) {
-	if s == nil || s.files == nil || !suiteIDPattern.MatchString(id) {
+	if err := s.requireSuiteStore(); err != nil {
+		return ScenarioSuite{}, err
+	}
+	if !suiteIDPattern.MatchString(id) {
 		return ScenarioSuite{}, fmt.Errorf("evaluation: load suite %q: %w", id, constants.ErrNotFound)
 	}
 	body, err := s.files.ReadFile(ctx, suitePath(id))

@@ -17,6 +17,7 @@ import (
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/security"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/timesvc"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
@@ -51,11 +52,12 @@ type loggerInterface interface {
 }
 
 type HistoryHandler struct {
-	eventsStore eventsStoreInterface
-	ledger      ledgerInterface
-	logger      loggerInterface
-	fileSvc     fs.RuntimeFileService
-	workDir     string
+	eventsStore       eventsStoreInterface
+	ledger            ledgerInterface
+	logger            loggerInterface
+	fileSvc           fs.RuntimeFileService
+	workDir           string
+	workspaceConfined bool
 }
 
 // NewHistoryHandler wires the history handler. fileSvc and workDir apply the
@@ -177,6 +179,15 @@ func (hh *HistoryHandler) HandleFetchFileHistory(ctx context.Context, payload []
 		return hh.fetchFileHistoryError(fmt.Errorf("file_path is required: %w", constants.ErrMissingRequiredField))
 	}
 
+	targetPath := request.FilePath
+	if hh.workspaceConfined {
+		confined, err := security.ConfinePathToWorkspace(request.FilePath, hh.workDir)
+		if err != nil {
+			return hh.fetchFileHistoryError(fmt.Errorf("failed to get file history: %w", err))
+		}
+		targetPath = confined
+	}
+
 	limit := int(request.Limit)
 	if limit <= 0 {
 		limit = 50
@@ -186,7 +197,7 @@ func (hh *HistoryHandler) HandleFetchFileHistory(ctx context.Context, payload []
 		"limit", limit,
 		"operator_session_id", request.OperatorSessionId)
 
-	snapshotName, err := hh.ledger.SnapshotName(request.FilePath)
+	snapshotName, err := hh.ledger.SnapshotName(targetPath)
 	if err != nil {
 		return hh.fetchFileHistoryError(fmt.Errorf("failed to get file history: %w", err))
 	}
@@ -197,14 +208,14 @@ func (hh *HistoryHandler) HandleFetchFileHistory(ctx context.Context, payload []
 		return hh.fetchFileHistoryError(fmt.Errorf("failed to get file history: %w", err))
 	}
 
-	history, err := hh.ledger.GetFileHistory(ctx, request.FilePath, mutationCommits(mutations), limit, request.OperatorSessionId)
+	history, err := hh.ledger.GetFileHistory(ctx, targetPath, mutationCommits(mutations), limit, request.OperatorSessionId)
 	if err != nil {
 		return hh.fetchFileHistoryError(fmt.Errorf("failed to get file history: %w", err))
 	}
 
 	result := &operatorv1.FetchFileHistoryResult{
 		Success:  true,
-		FilePath: request.FilePath,
+		FilePath: targetPath,
 		History:  make([]*operatorv1.FileHistoryEntry, 0, len(history)),
 	}
 
@@ -266,13 +277,27 @@ func (hh *HistoryHandler) HandleRestoreFile(ctx context.Context, operatorSession
 	if hh.fileSvc == nil {
 		return hh.restoreFileError(fmt.Errorf("failed to restore file: file service: %w", constants.ErrMissingRequiredField))
 	}
+	restorePath := request.FilePath
+	if hh.workspaceConfined {
+		confined, err := security.ConfinePathToWorkspace(request.FilePath, hh.workDir)
+		if err != nil {
+			return hh.restoreFileError(fmt.Errorf("failed to restore file: %w", err))
+		}
+		restorePath = confined
+	}
 	// A restore is a governed file mutation: the destination passes the same
 	// runtime path policy and rooted handle as FILE_EDIT.
-	target, err := hh.fileSvc.OpenFileEditTarget(ctx, request.FilePath, hh.workDir)
+	target, err := hh.fileSvc.OpenFileEditTarget(ctx, restorePath, hh.workDir)
 	if err != nil {
 		return hh.restoreFileError(fmt.Errorf("failed to restore file: %w", err))
 	}
 	defer func() { _ = target.Close() }()
+	if hh.workspaceConfined {
+		within, err := target.ResolvesWithin(hh.workDir)
+		if err != nil || !within {
+			return hh.restoreFileError(fmt.Errorf("failed to restore file: %w", constants.ErrOperatorWorkspacePathEscaped))
+		}
+	}
 
 	ledgerResult, err := hh.ledger.RestoreFileFromCommit(target, request.CommitHash, request.OperatorSessionId, operatorSessionID)
 	if err != nil {
@@ -321,6 +346,11 @@ func (hh *HistoryHandler) FetchFileDiff(mutationID int64) (*operatorv1.FileDiffE
 	if err != nil {
 		return nil, fmt.Errorf("fetch file diff: %w", err)
 	}
+	if hh.workspaceConfined && mutation.Filepath != "" {
+		if _, err := security.ConfinePathToWorkspace(mutation.Filepath, hh.workDir); err != nil {
+			return nil, fmt.Errorf("fetch file diff: %w", err)
+		}
+	}
 	return hh.fileDiffEntry(mutation, true)
 }
 
@@ -329,6 +359,13 @@ func (hh *HistoryHandler) FetchFileDiff(mutationID int64) (*operatorv1.FileDiffE
 // recorded before the sharded snapshot layout has no readable diff; it is listed without a diff
 // size, and FetchFileDiff on it fails with ErrLedgerSnapshotPreLayout.
 func (hh *HistoryHandler) ListFileDiffs(ctx context.Context, operatorSessionID, filePath string, limit int) ([]*operatorv1.FileDiffEntry, error) {
+	if hh.workspaceConfined && filePath != "" {
+		confined, err := security.ConfinePathToWorkspace(filePath, hh.workDir)
+		if err != nil {
+			return nil, fmt.Errorf("list file diffs: %w", err)
+		}
+		filePath = confined
+	}
 	mutations, err := hh.listFileDiffMutations(ctx, operatorSessionID, filePath, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list file diffs: %w", err)

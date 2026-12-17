@@ -1550,6 +1550,138 @@
                 }
             }
         },
+        "/api/v1/eval/operator-leases": {
+            "post": {
+                "description": "Coordinates exclusive Data Operator commitment-ledger ownership across concurrent evaluation runs over mTLS.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "evaluation"
+                ],
+                "summary": "Acquire or renew an evaluation Operator ledger lease",
+                "parameters": [
+                    {
+                        "description": "Lease request",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/models.EvalOperatorLeaseRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/models.EvalOperatorLeaseResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/models.EvalOperatorLeaseConflict"
+                        }
+                    },
+                    "413": {
+                        "description": "Request Entity Too Large",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/eval/operator-leases/{run_id}": {
+            "delete": {
+                "description": "Releases the active Operator ledger lease for the named run when owned by the authenticated CLI user.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "evaluation"
+                ],
+                "summary": "Release an evaluation Operator ledger lease",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Evaluation run ID",
+                        "name": "run_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/models.EvalOperatorLeaseReleaseResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/gateway/reputation/sign": {
             "post": {
                 "description": "App mTLS only. Returns an HMAC signature over merkle_root || prev_root || tribunal_command_id. The signing key remains in the Gateway keystore. Signing does not validate the application's scores or satisfy governance proof requirements.",
@@ -5376,6 +5508,89 @@
                 },
                 "verification_status": {
                     "$ref": "#/definitions/models.EvalVerificationStatus"
+                }
+            }
+        },
+        "models.EvalOperatorLeaseConflict": {
+            "type": "object",
+            "properties": {
+                "conflicting_role": {
+                    "type": "string"
+                },
+                "conflicting_run_id": {
+                    "type": "string"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "operator_id": {
+                    "type": "string"
+                },
+                "requested_role": {
+                    "type": "string"
+                }
+            }
+        },
+        "models.EvalOperatorLeaseReleaseResponse": {
+            "type": "object",
+            "properties": {
+                "released": {
+                    "type": "boolean"
+                },
+                "run_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "models.EvalOperatorLeaseRequest": {
+            "type": "object",
+            "properties": {
+                "data_operator_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "inference_operator_id": {
+                    "type": "string"
+                },
+                "judge_operator_id": {
+                    "type": "string"
+                },
+                "run_id": {
+                    "type": "string"
+                },
+                "tribunal_operator_id": {
+                    "type": "string"
+                },
+                "ttl_seconds": {
+                    "type": "integer"
+                }
+            }
+        },
+        "models.EvalOperatorLeaseResponse": {
+            "type": "object",
+            "properties": {
+                "data_operator_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "expires_at": {
+                    "type": "string"
+                },
+                "inference_operator_id": {
+                    "type": "string"
+                },
+                "judge_operator_id": {
+                    "type": "string"
+                },
+                "run_id": {
+                    "type": "string"
+                },
+                "tribunal_operator_id": {
+                    "type": "string"
                 }
             }
         },

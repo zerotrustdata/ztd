@@ -53,7 +53,7 @@ fi
 
 if [[ -z "${ANDROID_NDK_HOME:-}" ]]; then
   if [[ -d "$SDK_ROOT/ndk" ]]; then
-    LATEST_NDK="$(find "$SDK_ROOT/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1 || true)"
+    LATEST_NDK="$(find "$SDK_ROOT/ndk" -mindepth 1 -maxdepth 1 -type d | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1 || true)"
     if [[ -n "$LATEST_NDK" ]]; then
       export ANDROID_NDK_HOME="$LATEST_NDK"
     fi
@@ -75,10 +75,14 @@ echo "  output:      $OUT_AAR"
 
 # gomobile internally runs `go list -m -json all`, which Go refuses under
 # default -mod=vendor when a vendor/ directory exists.
-export GOFLAGS="${GOFLAGS:+$GOFLAGS }-mod=readonly"
+case " ${GOFLAGS:-} " in
+  *" -mod="*) ;;
+  *) export GOFLAGS="${GOFLAGS:+$GOFLAGS }-mod=readonly" ;;
+esac
 
 gomobile bind \
   -v \
+  -trimpath \
   -target="$ANDROID_TARGETS" \
   -androidapi="$ANDROID_API" \
   -tags="$BUILD_TAGS" \
@@ -91,8 +95,11 @@ gomobile bind \
   BASENAME="$(basename "$OUT_AAR")"
   if command -v sha256sum >/dev/null 2>&1; then
     sha256sum "$BASENAME" > "${BASENAME}.sha256"
-  else
+  elif command -v shasum >/dev/null 2>&1; then
     shasum -a 256 "$BASENAME" > "${BASENAME}.sha256"
+  else
+    echo "error: neither sha256sum nor shasum found on PATH" >&2
+    exit 1
   fi
 )
 

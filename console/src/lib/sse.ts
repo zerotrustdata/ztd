@@ -164,10 +164,15 @@ export class GatewayStream {
   }
 
   private fail(): void {
-    if (this.openTimer) clearTimeout(this.openTimer);
-    this.openTimer = null;
-    this.source?.close();
+    this.clearTimers();
+    const es = this.source;
     this.source = null;
+    if (es) {
+      es.onopen = null;
+      es.onerror = null;
+      es.onmessage = null;
+      es.close();
+    }
     if (this.stopped) return;
     this.opts.onState('closed');
     const delay = backoffDelay(this.attempt);

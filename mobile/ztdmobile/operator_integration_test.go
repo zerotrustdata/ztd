@@ -135,7 +135,7 @@ func TestMobileOperator_EndToEndWorkspaceDataAndLlamaCppInference(t *testing.T) 
 	_, err = os.Stat(filepath.Join(runtimeDir, constants.RuntimeDirname))
 	require.NoError(t, err)
 	_, err = os.Stat(filepath.Join(workspaceDir, constants.RuntimeDirname))
-	assert.ErrorIs(t, err, os.ErrNotExist)
+	require.ErrorIs(t, err, os.ErrNotExist)
 
 	// Verify Gateway recorded WORKSPACE_ONLY profile on the enrolled Operator document.
 	rawOpDoc, err := f.Service.GetDocStore().DocGet(t.Context(), string(constants.CollectionOperators), op.OperatorID())
@@ -217,7 +217,9 @@ func TestMobileOperator_EndToEndWorkspaceDataAndLlamaCppInference(t *testing.T) 
 		InvestigationID:         "mobile-inv",
 		TaskID:                  "mobile-task-escape",
 	})
-	if escapeErr == nil {
+	if escapeErr != nil {
+		require.ErrorIs(t, escapeErr, constants.ErrOperatorWorkspacePathEscaped)
+	} else {
 		require.NotNil(t, escapeRes.Receipt)
 		assert.Equal(t, operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED, escapeRes.Receipt.GetStatus())
 		assert.NotContains(t, escapeRes.Receipt.GetResultSummary(), "outside secret")

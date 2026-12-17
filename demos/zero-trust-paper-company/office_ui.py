@@ -16,8 +16,22 @@ from __future__ import annotations
 from dataclasses import dataclass
 from html import escape
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 from urllib.parse import parse_qsl, urlsplit
+
+
+class OfficeSnapshot(TypedDict):
+    products: list[dict[str, Any]]
+    invoices: list[dict[str, Any]]
+    payments: list[dict[str, Any]]
+    tickets: list[dict[str, Any]]
+    routes: list[dict[str, Any]]
+    orders: list[dict[str, Any]]
+    pos: list[dict[str, Any]]
+    docs: list[dict[str, Any]]
+    employees: list[dict[str, Any]]
+    events: list[dict[str, Any]]
+    seed_date: str
 
 from database import connect
 
@@ -263,6 +277,7 @@ code, .mono {
 }
 .kpi small { display: block; margin-top: 6px; font-size: 12px; color: var(--muted); }
 .kpi.alert strong { color: var(--amber); }
+.kpi.deny strong { color: var(--red); }
 .kpi.ok strong { color: var(--acid); }
 .kpi.cyan strong { color: var(--cyan); }
 .kpi.mag strong { color: var(--mag); }
@@ -399,12 +414,12 @@ def parse_ui_params(target: str) -> UIParams:
     )
 
 
-def fetch_public_snapshot(state_dir: Path) -> dict[str, Any]:
+def fetch_public_snapshot(state_dir: Path) -> OfficeSnapshot:
     """Return the safe, non-payroll operational snapshot for browser UIs."""
     return _fetch_snapshot(state_dir)
 
 
-def _fetch_snapshot(state_dir: Path) -> dict[str, Any]:
+def _fetch_snapshot(state_dir: Path) -> OfficeSnapshot:
     with connect(state_dir) as db:
         products = [dict(r) for r in db.execute("SELECT sku, name, unit, price_cents, on_hand, reserved, reorder_point, location FROM products ORDER BY sku").fetchall()]
         invoices = [
@@ -513,9 +528,8 @@ def _render_warehouse(snap: dict[str, Any], focus: str) -> str:
     """
 
 
-def _render_finance(snap: dict[str, Any], focus: str) -> str:
+def _render_finance(snap: OfficeSnapshot, focus: str) -> str:
     open_inv = [i for i in snap["invoices"] if i["status"] == "open"]
-    total_open = sum(i["total_cents"] - i["paid_cents"] for i in open_inv)
     kpis = f"""
     <div class="kpi-row">
       <div class="kpi alert"><span>Open Invoices</span><strong>{len(open_inv)}</strong><small>Past-due collections queue</small></div>
@@ -918,7 +932,7 @@ def render_office_ui(state_dir: Path, target: str) -> str:
       </section>
       {body_html}
       <footer class="footbar">
-        <span>http://127.0.0.1:9100/ui/ · Live SQLite snapshot (seed {escape(snap['seed_date'])})</span>
+        <span>/ui/ · Live SQLite snapshot (seed {escape(snap['seed_date'])})</span>
         <span>zerotrustdata.io · Verify, then execute.</span>
       </footer>
     </main>

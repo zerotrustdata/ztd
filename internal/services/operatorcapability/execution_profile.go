@@ -17,14 +17,16 @@ import (
 )
 
 // ResolveExecutionProfile returns the effective execution profile from an
-// OperatorRuntimeConfig, defaulting nil or unspecified to HOST.
+// OperatorRuntimeConfig, defaulting nil or unspecified to HOST. Unknown
+// protobuf enum values return an empty profile so downstream validation fails
+// closed instead of widening privileges.
 func ResolveExecutionProfile(cfg *operatorv1.OperatorRuntimeConfig) constants.OperatorExecutionProfile {
 	if cfg == nil {
 		return constants.OperatorExecutionProfileHost
 	}
 	profile, err := models.OperatorExecutionProfileFromProto(cfg.GetExecutionProfile())
 	if err != nil {
-		return constants.OperatorExecutionProfileHost
+		return ""
 	}
 	return profile
 }
@@ -47,10 +49,15 @@ func ValidateExecutionProfile(profile operatorv1.OperatorExecutionProfile) error
 // ValidateExecutionProfileAction enforces the action boundary for profile.
 // HOST allows all actions permitted by the Operator's capabilities;
 // WORKSPACE_ONLY refuses host-level shell, deployment, and port-probing actions
-// fail closed.
+// fail closed; any unrecognized profile fails closed.
 func ValidateExecutionProfileAction(profile constants.OperatorExecutionProfile, action constants.ActionType) error {
-	if profile != constants.OperatorExecutionProfileWorkspaceOnly {
+	switch profile {
+	case constants.OperatorExecutionProfileHost:
 		return nil
+	case constants.OperatorExecutionProfileWorkspaceOnly:
+		// Enforced below.
+	default:
+		return fmt.Errorf("%w: %q", constants.ErrOperatorExecutionProfileInvalid, profile)
 	}
 	switch action {
 	case constants.ActionTypeHeartbeat,
@@ -86,10 +93,15 @@ func ValidateExecutionProfileAction(profile constants.OperatorExecutionProfile, 
 // ValidateExecutionProfileNativeTool enforces the native MCP tool boundary for
 // profile. Under WORKSPACE_ONLY, only workspace-confined file tools and local
 // audit receipt reads are admitted; shell execution and host-admin/network
-// probes fail closed.
+// probes fail closed. Unrecognized profiles fail closed.
 func ValidateExecutionProfileNativeTool(profile constants.OperatorExecutionProfile, toolName string) error {
-	if profile != constants.OperatorExecutionProfileWorkspaceOnly {
+	switch profile {
+	case constants.OperatorExecutionProfileHost:
 		return nil
+	case constants.OperatorExecutionProfileWorkspaceOnly:
+		// Enforced below.
+	default:
+		return fmt.Errorf("%w: %q", constants.ErrOperatorExecutionProfileInvalid, profile)
 	}
 	switch toolName {
 	case constants.MCPToolReadFile,
