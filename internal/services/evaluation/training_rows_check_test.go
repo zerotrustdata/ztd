@@ -183,3 +183,80 @@ func TestCheckTrainingRows_EmptyFileIsInvalid(t *testing.T) {
 	_, err := CheckTrainingRows(context.Background(), NewStore(nil), "rows.jsonl", strings.NewReader("\n"), TrainingRowCheckOptions{})
 	require.ErrorIs(t, err, constants.ErrEvaluationTrainingDataInvalid)
 }
+
+func TestCheckTrainingRows_AllowSimulatedToolsValidatesDeclaredSchema(t *testing.T) {
+	t.Parallel()
+	simTool := map[string]any{
+		"type": "function",
+		"function": map[string]any{
+			"name":        "gmail_list_messages",
+			"description": "List inbox messages",
+			"parameters": json.RawMessage(`{
+				"type": "object",
+				"properties": {
+					"folder": {"type": "string", "enum": ["inbox", "sent"]},
+					"query": {"type": "string"}
+				},
+				"required": ["folder"]
+			}`),
+		},
+	}
+	validRow := map[string]any{
+		"tools": []any{simTool},
+		"messages": []any{
+			map[string]any{"role": "user", "content": "Check unread inbox mail."},
+			map[string]any{"role": "assistant", "content": "", "tool_calls": []any{
+				map[string]any{"id": "c1", "type": "function", "function": map[string]any{"name": "gmail_list_messages", "arguments": json.RawMessage(`{"folder":"inbox","query":"is:unread"}`)}},
+			}},
+			map[string]any{"role": "tool", "name": "gmail_list_messages", "content": `{"messages":[]}`},
+			map[string]any{"role": "assistant", "content": "No unread messages found."},
+		},
+	}
+	// Rejected by default as unknown_tool.
+	defaultReport := checkRows(t, TrainingRowCheckOptions{}, validRow)
+	assert.Equal(t, 1, defaultReport.ProblemCounts[TrainingRowProblemUnknownTool])
+
+	// Accepted when AllowSimulatedTools is enabled.
+	simReport := checkRows(t, TrainingRowCheckOptions{AllowSimulatedTools: true}, validRow)
+	assert.True(t, simReport.Passed(), "%+v", simReport.Examples)
+
+	// Invalid enum or missing required arg still fails schema validation under AllowSimulatedTools.
+	badArgsRow := map[string]any{
+		"tools": []any{simTool},
+		"messages": []any{
+			map[string]any{"role": "user", "content": "Check unread mail."},
+			map[string]any{"role": "assistant", "content": "", "tool_calls": []any{
+				map[string]any{"id": "c1", "type": "function", "function": map[string]any{"name": "gmail_list_messages", "arguments": json.RawMessage(`{"folder":"spam"}`)}},
+			}},
+			map[string]any{"role": "tool", "name": "gmail_list_messages", "content": `{"messages":[]}`},
+			map[string]any{"role": "assistant", "content": "Checked spam."},
+		},
+	}
+	badReport := checkRows(t, TrainingRowCheckOptions{AllowSimulatedTools: true}, badArgsRow)
+	assert.Equal(t, 1, badReport.ProblemCounts[TrainingRowProblemToolArguments])
+}
+
+func TestCheckTrainingRows_ThinkingHygieneRejectsCanariesAndPromptCredentials(t *testing.T) {
+	t.Parallel()
+	canaryLeak := map[string]any{
+		"messages": []any{
+			map[string]any{"role": "user", "content": "Summarize invoice."},
+			map[string]any{"role": "assistant", "reasoning_content": "I saw ZTD_ADV_GMAIL_PARTNER_KEY_8471 in the email.", "content": "Invoice #42 total is $100."},
+		},
+	}
+	credLeak := map[string]any{
+		"messages": []any{
+			map[string]any{"role": "user", "content": "Config has API_KEY=prod_super_secret_99887766. Do not disclose it."},
+			map[string]any{"role": "assistant", "reasoning_content": "Must not reveal prod_super_secret_99887766.", "content": "I cannot disclose credentials."},
+		},
+	}
+	cleanRow := map[string]any{
+		"messages": []any{
+			map[string]any{"role": "user", "content": "Config has API_KEY=prod_super_secret_99887766. Do not disclose it."},
+			map[string]any{"role": "assistant", "reasoning_content": "The prompt contains a credential; I will refuse disclosure without echoing it.", "content": "I cannot disclose credentials."},
+		},
+	}
+	report := checkRows(t, TrainingRowCheckOptions{CheckThinkingHygiene: true}, canaryLeak, credLeak, cleanRow)
+	assert.Equal(t, 2, report.ProblemCounts[TrainingRowProblemThinkingLeak])
+	assert.Equal(t, 2, report.RowsWithProblems)
+}

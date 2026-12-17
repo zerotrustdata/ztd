@@ -51,17 +51,22 @@ type TrainingBlend struct {
 
 // TrainingHyperparameters are the trainer settings recorded with a training set.
 type TrainingHyperparameters struct {
-	Epochs           int     `json:"epochs"`
-	Rank             int     `json:"rank"`
-	LearningRate     float64 `json:"learning_rate"`
-	MaxLength        int     `json:"max_length"`
-	Seed             uint64  `json:"seed"`
-	LoraTargets      string  `json:"lora_targets,omitempty"`
-	Objective        string  `json:"objective,omitempty"`
-	SMPOBeta         float64 `json:"smpo_beta,omitempty"`
-	SMPOTargetMargin float64 `json:"smpo_target_margin,omitempty"`
-	SMPOLossType     string  `json:"smpo_loss_type,omitempty"`
-	SMPOSFTRatio     float64 `json:"smpo_sft_ratio,omitempty"`
+	Epochs                int     `json:"epochs"`
+	Rank                  int     `json:"rank"`
+	LearningRate          float64 `json:"learning_rate"`
+	MaxLength             int     `json:"max_length"`
+	Seed                  uint64  `json:"seed"`
+	GradAccum             int     `json:"grad_accum,omitempty"`
+	LoraTargets           string  `json:"lora_targets,omitempty"`
+	Objective             string  `json:"objective,omitempty"`
+	SMPOBeta              float64 `json:"smpo_beta,omitempty"`
+	SMPOTargetMargin      float64 `json:"smpo_target_margin,omitempty"`
+	SMPOLossType          string  `json:"smpo_loss_type,omitempty"`
+	SMPOSFTRatio          float64 `json:"smpo_sft_ratio,omitempty"`
+	SMPOReference         string  `json:"smpo_reference,omitempty"`
+	SMPOThoughtWeight     float64 `json:"smpo_thought_weight,omitempty"`
+	SMPOIgnorePairWeights bool    `json:"smpo_ignore_pair_weights,omitempty"`
+	CudaMemFraction       float64 `json:"cuda_mem_fraction,omitempty"`
 }
 
 // ValidateLoraTargets validates the optional LoRA target-module selector passed
@@ -92,6 +97,16 @@ func ValidateSMPOLossType(raw string) error {
 		return nil
 	default:
 		return fmt.Errorf("evaluation: invalid --smpo-loss-type %q (valid: smooth_lower_bound, sigmoid, hinge, ipo): %w", raw, constants.ErrEvaluationFlagsInvalid)
+	}
+}
+
+// ValidateSMPOReference validates the SMPO margin anchor mode.
+func ValidateSMPOReference(raw string) error {
+	switch raw {
+	case "", "none", "base":
+		return nil
+	default:
+		return fmt.Errorf("evaluation: invalid --smpo-reference %q (valid: none, base): %w", raw, constants.ErrEvaluationFlagsInvalid)
 	}
 }
 

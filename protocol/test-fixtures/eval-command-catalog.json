@@ -191,20 +191,26 @@
       "arg:0"
     ],
     "flags": {
+      "allow-simulated-tools": "bool",
       "holdout-suite": "strings",
-      "max-thinking-chars": "int"
+      "max-thinking-chars": "int",
+      "thinking-hygiene": "bool"
     }
   },
   "jobs create": {
     "json_supported": true,
     "long_running": false,
     "flags": {
+      "allow-simulated-tools": "bool",
       "base-weights": "string",
       "baseline-run": "string",
+      "cuda-mem-fraction": "float",
       "data": "strings",
       "data-operators": "strings",
       "epochs": "ints",
       "export-lora-bin": "string",
+      "grad-accum": "int",
+      "imatrix": "string",
       "inference-session": "string",
       "judge": "string",
       "learning-rate": "float",
@@ -223,10 +229,14 @@
       "seed": "uint",
       "skip-baseline": "bool",
       "smpo-beta": "float",
+      "smpo-ignore-pair-weights": "bool",
       "smpo-loss-type": "string",
+      "smpo-reference": "string",
       "smpo-sft-ratio": "float",
       "smpo-target-margin": "float",
+      "smpo-thought-weight": "float",
       "suite": "string",
+      "thinking-hygiene": "bool",
       "trial-prefix": "string"
     }
   },
@@ -510,16 +520,19 @@
       "preset": "string",
       "progress": "bool",
       "rejected-model": "strings",
+      "require-both-think": "bool",
       "role": "strings",
       "run": "strings",
       "sanitize-workspace-paths": "bool",
       "scenario": "strings",
       "schema": "strings",
       "since": "string",
+      "smpo-limit": "int",
       "sort": "string",
       "stratify": "string",
       "strict": "bool",
       "strip-system-instructions": "bool",
+      "thinking-hygiene": "bool",
       "tool": "strings",
       "union": "strings",
       "until": "string",

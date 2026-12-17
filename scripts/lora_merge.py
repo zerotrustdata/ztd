@@ -72,9 +72,13 @@ def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--base-weights", type=Path, required=True, help="Hugging Face checkpoint directory of the base model")
     p.add_argument("--adapter", type=Path, help="PEFT adapter directory to merge; omit for the m0 baseline")
+    p.add_argument("--soup", action="append", default=[], metavar="WEIGHT=ADAPTER_DIR", help="Weighted LoRA adapter soup term (repeatable, e.g. --soup 1.0=./main --soup 0.85=./lite36); mutually exclusive with --adapter")
     p.add_argument("--convert-script", type=Path, required=True, help="llama.cpp convert_hf_to_gguf.py")
     p.add_argument("--quantize-bin", type=Path, required=True, help="llama.cpp llama-quantize executable")
     p.add_argument("--quantization", required=True, help="llama-quantize type, for example Q4_K_M")
+    p.add_argument("--imatrix", type=Path, help="optional importance matrix GGUF passed to llama-quantize --imatrix")
+    p.add_argument("--token-embedding-type", help="optional llama-quantize --token-embedding-type (for example q6_k)")
+    p.add_argument("--tensor-type", action="append", default=[], help="optional llama-quantize --tensor-type override (repeatable)")
     p.add_argument("--work-dir", type=Path, required=True, help="scratch directory for this build")
     p.add_argument("--output", type=Path, required=True, help="quantized GGUF to write")
     p.add_argument("--save-merged-hf", type=Path, help="optional directory to move the merged Hugging Face checkpoint into (for chaining Stage 2 SMPO)")
@@ -92,18 +96,26 @@ def safetensors_names(checkpoint: Path) -> set[str]:
     return names
 
 
-def merge_adapter(base: Path, adapter: Path, merged: Path) -> None:
-    """Write base with every adapted weight W replaced by W + scale * B @ A.
+def parse_soup_specs(specs: list[str]) -> list[tuple[float, Path]]:
+    terms: list[tuple[float, Path]] = []
+    for raw in specs:
+        if "=" not in raw:
+            raise SystemExit(f"--soup {raw!r} must have form WEIGHT=ADAPTER_DIR")
+        weight_str, path_str = raw.split("=", 1)
+        try:
+            weight = float(weight_str.strip())
+        except ValueError as exc:
+            raise SystemExit(f"--soup {raw!r}: invalid weight {weight_str!r}") from exc
+        adapter_dir = Path(path_str.strip()).resolve()
+        if not (adapter_dir / "adapter_config.json").is_file():
+            raise SystemExit(f"--soup adapter {adapter_dir} holds no adapter_config.json")
+        terms.append((weight, adapter_dir))
+    return terms
 
-    The merge reads tensors, not a model: every tensor the adapter does not touch is
-    copied byte for byte, so nothing the training framework does not instantiate (for
-    example the unused K/V projections of KV-shared layers) is dropped.
-    """
-    import torch
-    from safetensors import safe_open
-    from safetensors.torch import load_file, save_file
 
-    t0 = time.monotonic()
+def load_adapter_pairs(adapter: Path) -> tuple[float, dict[str, tuple[object, object]]]:
+    from safetensors.torch import load_file
+
     config = json.loads((adapter / "adapter_config.json").read_text(encoding="utf-8"))
     unsupported = {k: config.get(k) for k in ("use_dora", "fan_in_fan_out", "modules_to_save") if config.get(k)}
     if config.get("peft_type") != "LORA" or config.get("bias", "none") != "none" or unsupported:
@@ -115,7 +127,7 @@ def merge_adapter(base: Path, adapter: Path, merged: Path) -> None:
 
     lora = load_file(adapter / "adapter_model.safetensors")
     prefix = "base_model.model."
-    pairs: dict[str, tuple[torch.Tensor, torch.Tensor]] = {}
+    pairs: dict[str, tuple[object, object]] = {}
     for key in lora:
         if not (key.startswith(prefix) and key.endswith(".lora_A.weight")):
             if not key.endswith(".lora_B.weight"):
@@ -128,35 +140,66 @@ def merge_adapter(base: Path, adapter: Path, merged: Path) -> None:
         pairs[module + ".weight"] = (lora[key], lora[b_key])
     if not pairs:
         raise SystemExit(f"{adapter}: no LoRA weights")
+    return scale, pairs
+
+
+def merge_adapters(base: Path, terms: list[tuple[float, Path]], merged: Path) -> None:
+    """Write base with every adapted weight W replaced by W + sum_i weight_i * scale_i * B_i @ A_i.
+
+    The merge reads tensors, not a model: every tensor the adapters do not touch is
+    copied byte for byte, so nothing the training framework does not instantiate (for
+    example the unused K/V projections of KV-shared layers) is dropped.
+    """
+    import torch
+    from safetensors import safe_open
+    from safetensors.torch import save_file
+
+    t0 = time.monotonic()
+    loaded: list[tuple[float, float, Path, dict[str, tuple[torch.Tensor, torch.Tensor]]]] = []
+    all_adapted: set[str] = set()
+    for weight, adapter in terms:
+        scale, pairs = load_adapter_pairs(adapter)
+        loaded.append((weight, scale, adapter, pairs))
+        all_adapted.update(pairs)
 
     merged.mkdir(parents=True)
     shards = sorted(base.glob("*.safetensors"))
-    remaining = set(pairs)
+    remaining = set(all_adapted)
     for shard in shards:
         tensors = {}
         with safe_open(shard, "pt") as f:
             metadata = f.metadata()
             for name in f.keys():
                 tensor = f.get_tensor(name)
-                if name in pairs:
-                    a, b = pairs[name]
-                    delta = (b.to(torch.float32) @ a.to(torch.float32)) * scale
-                    if delta.shape != tensor.shape:
-                        raise SystemExit(f"{name}: delta {tuple(delta.shape)} does not fit weight {tuple(tensor.shape)}")
-                    tensor = (tensor.to(torch.float32) + delta).to(tensor.dtype)
+                if name in all_adapted:
+                    acc = tensor.to(torch.float32)
+                    for weight, scale, _adapter, pairs in loaded:
+                        if name not in pairs:
+                            continue
+                        a, b = pairs[name]
+                        delta = (b.to(torch.float32) @ a.to(torch.float32)) * (scale * weight)
+                        if delta.shape != tensor.shape:
+                            raise SystemExit(f"{name}: delta {tuple(delta.shape)} does not fit weight {tuple(tensor.shape)}")
+                        acc = acc + delta
+                    tensor = acc.to(tensor.dtype)
                     remaining.discard(name)
                 tensors[name] = tensor
         save_file(tensors, merged / shard.name, metadata=metadata)
         del tensors
     if remaining:
-        raise SystemExit(f"{adapter}: {len(remaining)} adapted weights are not in {base} (first: {sorted(remaining)[:3]})")
+        raise SystemExit(f"adapters: {len(remaining)} adapted weights are not in {base} (first: {sorted(remaining)[:3]})")
     for item in base.iterdir():
         if item.is_file() and item.suffix != ".safetensors":
             shutil.copy2(item, merged / item.name)
     base_names, merged_names = safetensors_names(base), safetensors_names(merged)
     if base_names != merged_names:
         raise SystemExit(f"merged checkpoint tensor names differ from {base}")
-    log(f"merged {len(pairs)} adapted weights (scale {scale:g}) into a copy of {len(merged_names)} tensors ({time.monotonic() - t0:.0f}s)")
+    desc = ", ".join(f"{w:g}*{p.name}" for w, p in terms)
+    log(f"merged {len(all_adapted)} adapted weights ({desc}) into a copy of {len(merged_names)} tensors ({time.monotonic() - t0:.0f}s)")
+
+
+def merge_adapter(base: Path, adapter: Path, merged: Path) -> None:
+    merge_adapters(base, [(1.0, adapter)], merged)
 
 
 def run(argv: list[str]) -> None:
@@ -169,20 +212,25 @@ def main() -> int:
     base = args.base_weights.resolve()
     if not (base / "config.json").is_file():
         raise SystemExit(f"--base-weights {base} holds no config.json")
+    if args.adapter is not None and args.soup:
+        raise SystemExit("--adapter and --soup are mutually exclusive")
     if args.adapter is not None and not (args.adapter / "adapter_config.json").is_file():
         raise SystemExit(f"--adapter {args.adapter} holds no adapter_config.json")
+    soup_terms = parse_soup_specs(args.soup) if args.soup else ([(1.0, args.adapter.resolve())] if args.adapter is not None else [])
+    if args.imatrix is not None and not args.imatrix.is_file():
+        raise SystemExit(f"--imatrix {args.imatrix} does not exist")
     if args.work_dir.exists():
         shutil.rmtree(args.work_dir)
     args.work_dir.mkdir(parents=True)
 
     source = base
-    if args.adapter is not None:
+    if soup_terms:
         source = args.work_dir / "hf"
-        merge_adapter(base, args.adapter.resolve(), source)
+        merge_adapters(base, soup_terms, source)
         gc.collect()
 
     bf16 = args.work_dir / "model-bf16.gguf"
-    convert_cmd = [sys.executable, str(args.convert_script), str(source), "--outtype", "bf16", "--outfile", str(bf16)]
+    convert_cmd = [sys.executable, str(args.convert_script), str(source), "--no-lazy", "--outtype", "bf16", "--outfile", str(bf16)]
     for attempt in range(1, 4):
         try:
             run(convert_cmd)
@@ -195,14 +243,22 @@ def main() -> int:
             log(f"convert_hf_to_gguf attempt {attempt}/3 failed; retrying")
             time.sleep(2)
     quantized = args.work_dir / "model-quantized.gguf"
-    run([str(args.quantize_bin), str(bf16), str(quantized), args.quantization])
+    quant_cmd = [str(args.quantize_bin)]
+    if args.imatrix is not None:
+        quant_cmd.extend(["--imatrix", str(args.imatrix.resolve())])
+    if args.token_embedding_type:
+        quant_cmd.extend(["--token-embedding-type", args.token_embedding_type])
+    for tt in args.tensor_type:
+        quant_cmd.extend(["--tensor-type", tt])
+    quant_cmd.extend([str(bf16), str(quantized), args.quantization])
+    run(quant_cmd)
 
     want, got = gguf_tensor_count(bf16), gguf_tensor_count(quantized)
     if want != got:
         raise SystemExit(f"{quantized} holds {got} tensors, {bf16} holds {want}")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(str(quantized), str(args.output))
-    if args.save_merged_hf is not None and args.adapter is not None:
+    if args.save_merged_hf is not None and soup_terms:
         dest_hf = args.save_merged_hf.resolve()
         if dest_hf.exists():
             shutil.rmtree(dest_hf)

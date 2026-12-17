@@ -324,6 +324,12 @@ func trainerArgv(uv, trainer string, providerArgs []string, set *evaluation.Trai
 		"--max-length", strconv.Itoa(hyper.MaxLength),
 		"--seed", strconv.FormatUint(hyper.Seed, 10),
 	)
+	if hyper.GradAccum > 0 {
+		argv = append(argv, "--grad-accum", strconv.Itoa(hyper.GradAccum))
+	}
+	if hyper.CudaMemFraction > 0 {
+		argv = append(argv, "--cuda-mem-fraction", strconv.FormatFloat(hyper.CudaMemFraction, 'g', -1, 64))
+	}
 	if targets := strings.TrimSpace(hyper.LoraTargets); targets != "" {
 		argv = append(argv, "--lora-targets", targets)
 	}
@@ -343,6 +349,15 @@ func trainerArgv(uv, trainer string, providerArgs []string, set *evaluation.Trai
 			"--smpo-loss-type", lossType,
 			"--smpo-sft-ratio", strconv.FormatFloat(hyper.SMPOSFTRatio, 'g', -1, 64),
 		)
+		if ref := strings.TrimSpace(hyper.SMPOReference); ref != "" {
+			argv = append(argv, "--smpo-reference", ref)
+		}
+		if hyper.SMPOThoughtWeight > 0 {
+			argv = append(argv, "--smpo-thought-weight", strconv.FormatFloat(hyper.SMPOThoughtWeight, 'g', -1, 64))
+		}
+		if hyper.SMPOIgnorePairWeights {
+			argv = append(argv, "--smpo-ignore-pair-weights")
+		}
 	}
 	return argv
 }

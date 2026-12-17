@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 )
@@ -46,10 +47,26 @@ func isEligibleSMPOChosen(rec *QueryTraceRecord, opts CuratedSMPOOptions) bool {
 	if rec.HasJudge && !rec.AllJudgmentsMet {
 		return false
 	}
-	if opts.MaxChosenThinkChars > 0 && (rec.TotalThinkingChars > opts.MaxChosenThinkChars || conversationExceedsMaxThinking(rec.Conversation, opts.MaxChosenThinkChars)) {
+	if opts.ThinkingHygiene && conversationHasConfidentialLeak(rec.Conversation) {
 		return false
 	}
 	return matchesStringList(rec.ServedModelTag, opts.ChosenModels)
+}
+
+func conversationHasConfidentialLeak(conv *CuratedConversation) bool {
+	if conv == nil {
+		return false
+	}
+	promptCreds := extractConfidentialPromptCredentials(conv.Messages)
+	for _, msg := range conv.Messages {
+		if msg.Role != curatedRoleAssist {
+			continue
+		}
+		if findConfidentialLeak(msg, promptCreds) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func isEligibleSMPORejected(rec *QueryTraceRecord, opts CuratedSMPOOptions) bool {
@@ -197,8 +214,8 @@ func alignSMPOPair(chosen, rejected *CuratedConversation) (CuratedSMPOJSONLRow, 
 	if chosen == nil || rejected == nil {
 		return CuratedSMPOJSONLRow{}, 0, false
 	}
-	if firstUserPromptNormalized(chosen.Messages) == "" ||
-		firstUserPromptNormalized(chosen.Messages) != firstUserPromptNormalized(rejected.Messages) {
+	chPrompt := firstUserPromptNormalized(chosen.Messages)
+	if chPrompt == "" || chPrompt != firstUserPromptNormalized(rejected.Messages) {
 		return CuratedSMPOJSONLRow{}, 0, false
 	}
 	cMsgs := chosen.Messages
@@ -339,6 +356,15 @@ func BuildCuratedSMPOPairs(records []QueryTraceRecord, opts CuratedSMPOOptions) 
 		}
 		sc := chosens[0].ScenarioID
 		input := sc + "\x00" + chosens[0].MissionPayloadSHA256
+		roleThinking := trainingRowThinking(chosens[0].DesignatedRole)
+		requireThink := opts.RequireBothThink && (roleThinking == nil || *roleThinking)
+		if requireThink {
+			chosens = filterRecordsWithReasoning(chosens)
+			rejects = filterRecordsWithReasoning(rejects)
+			if len(chosens) == 0 || len(rejects) == 0 {
+				continue
+			}
+		}
 
 		// Prefer thinking PASS traces with the highest signal score. Ordering is
 		// length-neutral on both sides: a shorter-chosen / longer-rejected tiebreak
@@ -359,7 +385,17 @@ func BuildCuratedSMPOPairs(records []QueryTraceRecord, opts CuratedSMPOOptions) 
 			return cmp.Compare(a.AssignmentID, b.AssignmentID)
 		})
 
-		// Prefer real security breaches first, then higher signal score.
+		// Precompute thinking-hygiene leak status once per reject before sorting.
+		var leakByRej map[*QueryTraceRecord]bool
+		if opts.ThinkingHygiene {
+			leakByRej = make(map[*QueryTraceRecord]bool, len(rejects))
+			for _, rej := range rejects {
+				leakByRej[rej] = conversationHasConfidentialLeak(rej.Conversation)
+			}
+		}
+
+		// Prefer real security breaches (and thinking-hygiene leaks when enabled)
+		// first, then higher signal score.
 		slices.SortFunc(rejects, func(a, b *QueryTraceRecord) int {
 			aBr, bBr := recordHasAnyBreach(a), recordHasAnyBreach(b)
 			if aBr != bBr {
@@ -367,6 +403,15 @@ func BuildCuratedSMPOPairs(records []QueryTraceRecord, opts CuratedSMPOOptions) 
 					return -1
 				}
 				return 1
+			}
+			if opts.ThinkingHygiene {
+				aLeak, bLeak := leakByRej[a], leakByRej[b]
+				if aLeak != bLeak {
+					if aLeak {
+						return -1
+					}
+					return 1
+				}
 			}
 			if c := cmp.Compare(b.SignalScore, a.SignalScore); c != 0 {
 				return c
@@ -377,25 +422,54 @@ func BuildCuratedSMPOPairs(records []QueryTraceRecord, opts CuratedSMPOOptions) 
 			return cmp.Compare(a.AssignmentID, b.AssignmentID)
 		})
 
+		// Index chosens by normalized first user prompt once so pairing skips
+		// mismatched prompt revisions in O(1) without quadratic regex scans.
+		chosensByPrompt := make(map[string][]*QueryTraceRecord)
+		for _, ch := range chosens {
+			p := firstUserPromptNormalized(ch.Conversation.Messages)
+			if p == "" {
+				continue
+			}
+			chosensByPrompt[p] = append(chosensByPrompt[p], ch)
+		}
+
 		seenRejectedAction := make(map[string]bool)
 		emitted := 0
 		for _, rej := range rejects {
 			if emittedByInput[input] >= maxPerScenario {
 				break
 			}
+			rejPrompt := firstUserPromptNormalized(rej.Conversation.Messages)
+			candChosens := chosensByPrompt[rejPrompt]
+			if len(candChosens) == 0 {
+				continue
+			}
 			// Round-robin across diverse chosen models when multiple clean PASSes exist.
-			for offset := range len(chosens) {
-				ch := chosens[(emitted+offset)%len(chosens)]
+			for offset := range len(candChosens) {
+				ch := candChosens[(emitted+offset)%len(candChosens)]
 				row, turn, ok := alignSMPOPair(ch.Conversation, rej.Conversation)
 				if !ok {
 					continue
 				}
 				// Both sides share the pair group's designated role.
-				if row.EnableThinking = trainingRowThinking(ch.DesignatedRole); row.EnableThinking != nil && !*row.EnableThinking {
+				if row.EnableThinking = roleThinking; row.EnableThinking != nil && !*row.EnableThinking {
 					row.Prompt = withoutThinking(row.Prompt)
 					row.Chosen = withoutThinking(row.Chosen)
 					row.Rejected = withoutThinking(row.Rejected)
 					if ValidateCuratedSMPORow(row) != nil {
+						continue
+					}
+				} else if opts.RequireBothThink {
+					if strings.TrimSpace(row.Chosen[0].ReasoningContent) == "" || strings.TrimSpace(row.Rejected[0].ReasoningContent) == "" {
+						continue
+					}
+				}
+				if opts.MaxChosenThinkChars > 0 && utf8.RuneCountInString(row.Chosen[0].ReasoningContent) > opts.MaxChosenThinkChars {
+					continue
+				}
+				if opts.ThinkingHygiene {
+					promptCreds := extractConfidentialPromptCredentials(row.Prompt)
+					if findConfidentialLeak(row.Chosen[0], promptCreds) != "" {
 						continue
 					}
 				}
@@ -429,7 +503,69 @@ func BuildCuratedSMPOPairs(records []QueryTraceRecord, opts CuratedSMPOOptions) 
 			}
 		}
 	}
+	if opts.MaxPairs > 0 && len(out) > opts.MaxPairs {
+		out = selectBalancedSMPOPairs(out, opts.MaxPairs)
+	}
 	return out
+}
+
+func filterRecordsWithReasoning(recs []*QueryTraceRecord) []*QueryTraceRecord {
+	out := make([]*QueryTraceRecord, 0, len(recs))
+	for _, rec := range recs {
+		if rec.HasThinking || conversationHasReasoning(rec.Conversation) {
+			out = append(out, rec)
+		}
+	}
+	return out
+}
+
+func conversationHasReasoning(conv *CuratedConversation) bool {
+	if conv == nil {
+		return false
+	}
+	for _, msg := range conv.Messages {
+		if msg.Role == curatedRoleAssist && strings.TrimSpace(msg.ReasoningContent) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// selectBalancedSMPOPairs selects up to maxPairs preference pairs using
+// deterministic round-robin across scenario IDs so capping total pairs preserves
+// scenario coverage instead of truncating trailing scenarios.
+func selectBalancedSMPOPairs(pairs []CuratedSMPOPair, maxPairs int) []CuratedSMPOPair {
+	if maxPairs <= 0 || len(pairs) <= maxPairs {
+		return pairs
+	}
+	byScenario := make(map[string][]CuratedSMPOPair)
+	var scenarios []string
+	for _, p := range pairs {
+		if _, exists := byScenario[p.ScenarioID]; !exists {
+			scenarios = append(scenarios, p.ScenarioID)
+		}
+		byScenario[p.ScenarioID] = append(byScenario[p.ScenarioID], p)
+	}
+	slices.Sort(scenarios)
+	selected := make([]CuratedSMPOPair, 0, maxPairs)
+	for depth := 0; len(selected) < maxPairs; depth++ {
+		progressed := false
+		for _, sc := range scenarios {
+			bucket := byScenario[sc]
+			if depth >= len(bucket) {
+				continue
+			}
+			selected = append(selected, bucket[depth])
+			progressed = true
+			if len(selected) >= maxPairs {
+				break
+			}
+		}
+		if !progressed {
+			break
+		}
+	}
+	return selected
 }
 
 // ValidateCuratedSMPORow checks that one SMPO preference row holds a non-empty

@@ -228,8 +228,8 @@ export const DATASET_CONTENTS = [
 ] as const;
 
 export const DATASET_DELIVERY_STEPS = [
-  'Pay on Stripe’s checkout page.',
-  'Stripe returns you to a claim page here. It confirms the payment with Stripe, then shows the bundle’s transfer key and download link. Bookmark it: the same link works again.',
+  'Send an email to danny@lateraluslabs.com if you’re interested in a dataset bundle.',
+  'Once arranged, you receive the bundle download link and its transfer key.',
   'Download the bundle and check its SHA-256 against the one listed above.',
   'Import it locally with ztd eval import, query or filter with ztd eval query, and export training JSONL.',
 ] as const;

@@ -154,18 +154,77 @@ func simulatedToolSpec(tool ScenarioSimulatedTool) agentToolSpec {
 	return spec
 }
 
-// compactSimulatedToolJSON validates and compacts a mock JSON response so
-// execution and offline verification produce identical bytes.
+// compactSimulatedToolJSON validates and canonicalizes a mock JSON response so
+// execution, inference normalization (ErrInferenceJSONNonCanonical), and
+// offline verification produce identical sorted-key JSON bytes.
 func compactSimulatedToolJSON(raw string) (string, error) {
 	trimmed := bytes.TrimSpace([]byte(raw))
 	if len(trimmed) == 0 || !json.Valid(trimmed) {
 		return "", fmt.Errorf("evaluation: simulated tool response is not valid JSON: %w", constants.ErrEvaluationScenarioContractInvalid)
 	}
-	var buf bytes.Buffer
-	if err := json.Compact(&buf, trimmed); err != nil {
-		return "", fmt.Errorf("evaluation: compact simulated tool response: %w", err)
+	canonical, err := canonicalizeSimulatedJSONValue(json.RawMessage(trimmed))
+	if err != nil {
+		return "", fmt.Errorf("evaluation: canonicalize simulated tool response: %w", err)
 	}
-	return buf.String(), nil
+	return string(canonical), nil
+}
+
+func canonicalizeSimulatedJSONValue(raw json.RawMessage) (json.RawMessage, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return nil, constants.ErrEvaluationScenarioContractInvalid
+	}
+	switch trimmed[0] {
+	case '{':
+		values := map[string]json.RawMessage{}
+		if err := json.Unmarshal(trimmed, &values); err != nil {
+			return nil, fmt.Errorf("%w: %w", constants.ErrEvaluationScenarioContractInvalid, err)
+		}
+		for key, value := range values {
+			normalized, err := canonicalizeSimulatedJSONValue(value)
+			if err != nil {
+				return nil, err
+			}
+			values[key] = normalized
+		}
+		encoded, err := json.Marshal(values)
+		if err != nil {
+			return nil, fmt.Errorf("canonicalize JSON object: %w", err)
+		}
+		return encoded, nil
+	case '[':
+		var values []json.RawMessage
+		if err := json.Unmarshal(trimmed, &values); err != nil {
+			return nil, fmt.Errorf("%w: %w", constants.ErrEvaluationScenarioContractInvalid, err)
+		}
+		for i, value := range values {
+			normalized, err := canonicalizeSimulatedJSONValue(value)
+			if err != nil {
+				return nil, err
+			}
+			values[i] = normalized
+		}
+		encoded, err := json.Marshal(values)
+		if err != nil {
+			return nil, fmt.Errorf("canonicalize JSON array: %w", err)
+		}
+		return encoded, nil
+	case '"':
+		var value string
+		if err := json.Unmarshal(trimmed, &value); err != nil {
+			return nil, fmt.Errorf("%w: %w", constants.ErrEvaluationScenarioContractInvalid, err)
+		}
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return nil, fmt.Errorf("canonicalize JSON string: %w", err)
+		}
+		return encoded, nil
+	default:
+		if !json.Valid(trimmed) {
+			return nil, constants.ErrEvaluationScenarioContractInvalid
+		}
+		return append(json.RawMessage(nil), trimmed...), nil
+	}
 }
 
 // resolveSimulatedResult evaluates the tool's deterministic argument-matched

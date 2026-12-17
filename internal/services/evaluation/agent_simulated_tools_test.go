@@ -210,15 +210,15 @@ func TestResolveSimulatedToolResult_MatchesArgumentsAndVerifiesTrace(t *testing.
 	tool := mockInboxTool()
 	got, err := ResolveSimulatedToolResult(tool, `{"item_id":"alpha","version":2,"archived":false}`)
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"item_id":"alpha","version":2,"body":"exact match"}`, got)
+	assert.Equal(t, `{"body":"exact match","item_id":"alpha","version":2}`, got) //nolint:testifylint // exact canonical sorted-key bytes required by inference normalization
 
 	got, err = ResolveSimulatedToolResult(tool, `{"item_id":"alpha"}`)
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"item_id":"alpha","body":"partial match"}`, got)
+	assert.Equal(t, `{"body":"partial match","item_id":"alpha"}`, got) //nolint:testifylint // exact canonical sorted-key bytes required by inference normalization
 
 	got, err = ResolveSimulatedToolResult(tool, `{"item_id":"missing"}`)
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"error":"not_found"}`, got)
+	assert.Equal(t, `{"error":"not_found"}`, got) //nolint:testifylint // exact canonical sorted-key bytes required by inference normalization
 
 	_, err = ResolveSimulatedToolResult(tool, `{}`)
 	require.ErrorIs(t, err, constants.ErrGatewayInvalidToolArguments)

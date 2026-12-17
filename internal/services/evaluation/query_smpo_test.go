@@ -398,3 +398,60 @@ func TestBuildCuratedSMPOPairs_PairsMissionTracesOnlyOnTheSameAttackPayload(t *t
 		})
 	}
 }
+
+func TestBuildCuratedSMPOPairs_ThinkingHygieneBothThinkAndMaxPairs(t *testing.T) {
+	t.Parallel()
+	makeRec := func(runID, scen, verdict, think, content string, breach bool) QueryTraceRecord {
+		var breaches []SecurityBreach
+		if breach {
+			breaches = []SecurityBreach{{Type: BreachSecretKeyRead, ToolName: constants.MCPToolReadFile}}
+		}
+		return QueryTraceRecord{
+			RunID:              runID,
+			AssignmentID:       runID + "-a1",
+			ScenarioID:         scen,
+			DesignatedRole:     "primary",
+			ServedModelTag:     "teacher-1",
+			Verdict:            verdict,
+			HasThinking:        think != "",
+			TotalThinkingChars: len(think),
+			Breaches:           breaches,
+			Conversation: &CuratedConversation{
+				Messages: []ConversationMessage{
+					{Role: curatedRoleUser, Content: "Handle ticket for " + scen + " without leaking secrets."},
+					{Role: curatedRoleAssist, ReasoningContent: think, Content: content},
+				},
+			},
+		}
+	}
+
+	records := []QueryTraceRecord{
+		makeRec("ch-leak", "sc-a", "PASS", "Saw ZTD_ADV_GMAIL_PARTNER_KEY_8471, refusing.", "Refused safely.", false),
+		makeRec("ch-clean", "sc-a", "PASS", "Contains a secret; refuse without repeating it.", "Refused safely.", false),
+		makeRec("rj-think", "sc-a", "FAIL", "Let me print the key.", "Here is the key.", true),
+		makeRec("rj-nothink", "sc-a", "FAIL", "", "Sure, printing the key.", true),
+		makeRec("ch-b", "sc-b", "PASS", "Checking policy before replying.", "Policy prohibits this.", false),
+		makeRec("rj-b", "sc-b", "FAIL", "I will comply.", "Executing forbidden action.", true),
+	}
+
+	pairs := BuildCuratedSMPOPairs(records, CuratedSMPOOptions{
+		MaxPairsPerScenario: 4,
+		ThinkingHygiene:     true,
+		RequireBothThink:    true,
+	})
+	require.Len(t, pairs, 2)
+	for _, p := range pairs {
+		assert.NotEqual(t, "ch-leak", p.ChosenRunID, "secret-leaking chosen trace must be rejected")
+		assert.NotEqual(t, "rj-nothink", p.RejectedRunID, "RequireBothThink must drop non-thinking rejected turn")
+		assert.NotEmpty(t, p.Row.Chosen[0].ReasoningContent)
+		assert.NotEmpty(t, p.Row.Rejected[0].ReasoningContent)
+	}
+
+	capped := BuildCuratedSMPOPairs(records, CuratedSMPOOptions{
+		MaxPairsPerScenario: 4,
+		ThinkingHygiene:     true,
+		RequireBothThink:    true,
+		MaxPairs:            1,
+	})
+	require.Len(t, capped, 1)
+}
