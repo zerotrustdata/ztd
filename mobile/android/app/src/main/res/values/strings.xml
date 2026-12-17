@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ZTD Operator</string>
+    <string name="notif_channel_name">ZTD Operator Runtime</string>
+    <string name="notif_channel_desc">Status of the sovereign outbound ZTD Operator connection and local inference runtime</string>
+</resources>

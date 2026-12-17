@@ -1,0 +1,13 @@
+# Android build & local artifacts
+.gradle/
+local.properties
+build/
+app/build/
+app/libs/*.aar
+app/libs/*.aar.sha256
+app/libs/*.jar
+app/src/main/jniLibs/
+*.apk
+*.aab
+*.jks
+*.keystore

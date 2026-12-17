@@ -7,6 +7,7 @@
 // is sent on reconnect.
 
 import { Paths } from './paths';
+import { getApiBaseUrl, resolveApiUrl } from './api';
 import { EventRegistry, EventType } from '../generated/events';
 
 // Per the SSE spec, the browser's last-event-ID buffer is only overwritten by
@@ -80,6 +81,8 @@ export type ConnectionState = 'connecting' | 'open' | 'closed';
 export interface StreamOptions {
   onEvent: (ev: StreamEvent) => void;
   onState: (state: ConnectionState) => void;
+  /** Optional Gateway origin for cross-origin frontends (defaults to same origin). */
+  baseUrl?: string;
   /** Factory seam for tests. */
   createSource?: (url: string) => EventSource;
 }
@@ -143,7 +146,8 @@ export class GatewayStream {
     this.opts.onState('connecting');
     // Without since_id the Gateway replays stored history; the console loads
     // history over HTTP, so a first connect asks for live events only.
-    const url = `${Paths.sseStream}?since_id=${this.lastId}`;
+    const streamPath = `${Paths.sseStream}?since_id=${this.lastId}`;
+    const url = resolveApiUrl(streamPath, this.opts.baseUrl ?? getApiBaseUrl());
     const make = this.opts.createSource ?? ((u: string) => new EventSource(u, { withCredentials: true }));
     const es = make(url);
     this.source = es;

@@ -225,6 +225,10 @@ help:
 		'  release-rehearse          Optional: run the release workflow on main without publishing' \
 		'  release                   Tag and push the release in VERSION' \
 		'' \
+		'Mobile Operator (Android)' \
+		'  mobile-android-aar        Build mobile/android/app/libs/ztdmobile.aar via gomobile bind' \
+		'  mobile-android-llamacpp   Cross-compile llama-server into mobile/android jniLibs (LLAMACPP_DIR=...)' \
+		'' \
 		'Full test suite' \
 		'  test                      Run every local test and quality gate (100-Operator smoke)' \
 		'  test-quality              Format, lint, typecheck, and check generated artifacts' \
@@ -1340,6 +1344,16 @@ ifeq ($(HOST_OS),linux)
 	@$(MAKE) fips-verify
 	@$(MAKE) verify-static STATIC_BINARY=$(BIN_DIR)/ztd-fips-$(FIPS_GOOS)-$(FIPS_GOARCH)
 endif
+
+# =============================================================================
+# MOBILE OPERATOR (ANDROID)
+# =============================================================================
+.PHONY: mobile-android-aar mobile-android-llamacpp
+mobile-android-aar:
+	@bash scripts/build-android-aar.sh
+
+mobile-android-llamacpp:
+	@bash scripts/build-android-llamacpp.sh
 
 # =============================================================================
 # RELEASE
