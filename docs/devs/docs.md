@@ -226,6 +226,7 @@ This catalog provides the authoritative inventory of all first-party documentati
 - [Run an Autochthon](../guides/autochthon.md): Running Gateway-less `ztd autochthon`, reading status reports, anchoring and recovering tallies.
 - [Sovereignty Gauntlet](../guides/sovereignty_gauntlet.md): Step-by-step verification procedures for sovereignty and governance controls.
 - [Red-Team Flywheel Data and Training Pipeline](../guides/redteam_flywheel_training.md): End-to-end guide for running Nemesis red-team missions, teacher replays, holdout-safe SMPO curation, local consumer-GPU QLoRA training, imatrix quantization parity, orthogonal souping, and witnessed gate verification.
+- [Post-Training Guide](../guides/post-training.md): Local-first post-training workflow covering SFT vs. SMPO selection, holdout-safe curation, local consumer-GPU training (`ztd eval jobs`, `ztd eval models train`, `scripts/lora.py`), tensor-level GGUF merging and orthogonal souping (`scripts/lora_merge.py`), witnessed verification, and optional Nebius and Baseten cloud provider integrations.
 - [Connect a Lovable App to the Gateway](../guides/lovable.md): Connecting a Lovable.dev frontend to the Gateway with origin registration and certificate trust.
 - [Host-Native Headless UX Smoke Test](../guides/ux_smoke_test.md): Release smoke runbook for `./ztd test release-smoke`: options, scenarios, evidence, and acceptance criteria.
 
