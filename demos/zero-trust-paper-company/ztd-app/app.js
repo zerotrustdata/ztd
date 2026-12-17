@@ -12,6 +12,7 @@ const params = new URLSearchParams(window.location.search);
 const paperBaseUrl = resolvePaperBaseUrl(params.get('paper_url'));
 const focusId = (params.get('focus') || '').trim();
 const initialView = (params.get('view') || 'dispatch').trim().toLowerCase();
+let enrollToken = (params.get('enroll_token') || '').trim();
 
 const ztd = createZtdClient();
 
@@ -106,10 +107,17 @@ function setPill(node, text, tone) {
   node.className = `pill pill-${tone}`;
 }
 
+function formatUserLabel(user) {
+  if (!user) return '';
+  if (user.display_name) return user.display_name;
+  if (user.name) return user.name;
+  if (user.id && user.id.length > 12) return `Owner (${user.id.slice(0, 8)})`;
+  return user.id || 'Owner';
+}
+
 function renderAuthState() {
   if (state.user) {
-    const label = state.user.display_name || state.user.name || state.user.id || 'Operator';
-    el.userPill.textContent = label;
+    el.userPill.textContent = formatUserLabel(state.user);
     el.userPill.classList.remove('hidden');
     el.authActionBtn.classList.add('hidden');
     el.logoutBtn.classList.remove('hidden');
@@ -117,7 +125,11 @@ function renderAuthState() {
     el.userPill.classList.add('hidden');
     el.logoutBtn.classList.add('hidden');
     el.authActionBtn.classList.remove('hidden');
-    el.authActionBtn.textContent = state.bootstrapped ? 'Sign In with Passkey' : 'Register Passkey';
+    if (enrollToken) {
+      el.authActionBtn.textContent = 'Enroll Passkey';
+    } else {
+      el.authActionBtn.textContent = state.bootstrapped ? 'Sign In with Passkey' : 'Register Passkey';
+    }
   }
 }
 
@@ -535,7 +547,7 @@ function startStream() {
       }
     },
     (connState) => {
-      if (connState === 'connected') {
+      if (connState === 'open' || connState === 'connected') {
         setPill(el.ssePill, 'SSE: LIVE', 'acid');
       } else if (connState === 'reconnecting' || connState === 'connecting') {
         setPill(el.ssePill, 'SSE: CONNECTING', 'amber');
@@ -613,6 +625,32 @@ async function handleVerifyAudit() {
   }
 }
 
+async function handleAuthButtonClick() {
+  if (enrollToken) {
+    el.authActionBtn.disabled = true;
+    el.authActionBtn.textContent = 'Enrolling Passkey…';
+    try {
+      const user = await ztd.enroll(enrollToken);
+      enrollToken = '';
+      const cleanUrl = new URL(window.location.href);
+      cleanUrl.searchParams.delete('enroll_token');
+      window.history.replaceState({}, '', cleanUrl.toString());
+      state.bootstrapped = true;
+      state.user = user;
+      renderAuthState();
+      showBanner(`Passkey enrolled & signed in as ${formatUserLabel(user)} via WebAuthn`, 'success');
+      await refreshAuthenticatedData();
+      startStream();
+    } catch (err) {
+      showBanner(`Passkey enrollment failed: ${err.message}`, 'error');
+      el.authActionBtn.disabled = false;
+      el.authActionBtn.textContent = 'Enroll Passkey';
+    }
+    return;
+  }
+  openAuthDialog();
+}
+
 function openAuthDialog() {
   if (state.bootstrapped) {
     el.authDialogTitle.textContent = 'Sign In with Passkey';
@@ -681,7 +719,7 @@ async function init() {
     });
   }
   el.refreshPaperBtn.addEventListener('click', () => void loadPaperSnapshot());
-  el.authActionBtn.addEventListener('click', openAuthDialog);
+  el.authActionBtn.addEventListener('click', () => void handleAuthButtonClick());
   el.authCancelBtn.addEventListener('click', () => el.authDialog.close());
   el.authForm.addEventListener('submit', (ev) => void submitAuthForm(ev));
   el.logoutBtn.addEventListener('click', () => void handleLogout());

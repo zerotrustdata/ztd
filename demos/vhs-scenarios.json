@@ -260,6 +260,7 @@
       "prompt": "I am Alex in operations. Check Acorn's confirmed order ORD-1001 and downtown route RTE-1003 before loading the truck.",
       "ui_view": "dispatch",
       "ui_focus": "RTE-1003",
+      "interactive_ui": true,
       "ui_banner": "Alex & Drew (Dispatch) · Loading Acorn's 10 Cartons onto Downtown Truck RTE-1003",
       "ui_after_banner": "ORD-1001 Shipped on RTE-1003 · Stock Updated 240 → 230 with Signed Receipt",
       "calls": [

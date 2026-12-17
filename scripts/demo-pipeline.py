@@ -50,6 +50,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_SCENARIOS_PATH = REPO_ROOT / "demos" / "vhs-scenarios.json"
 DEFAULT_OUTPUT_ROOT = REPO_ROOT / "build" / "demos"
 PAPER_SCRIPT = REPO_ROOT / "demos" / "zero-trust-paper-company" / "paper.py"
+PAPER_ZTD_APP_DIR = REPO_ROOT / "demos" / "zero-trust-paper-company" / "ztd-app"
+BROWSER_RECORDER_SCRIPT = REPO_ROOT / "scripts" / "demo-browser-record.mjs"
 DEFAULT_SEED_DATE = "2026-12-17"
 MAX_HTTP_BYTES = 2 * 1024 * 1024
 
@@ -115,6 +117,7 @@ class ScenarioSpec:
     shows: str
     release_steps: tuple[ReleaseStep, ...]
     doc_links: tuple[DocLink, ...]
+    interactive_ui: bool = False
 
 
 @dataclass(frozen=True)
@@ -277,6 +280,7 @@ def load_catalog(path: Path) -> tuple[PacingConfig, list[ScenarioSpec]]:
                 shows=str(item.get("shows") or ""),
                 release_steps=tuple(steps),
                 doc_links=docs,
+                interactive_ui=bool(item.get("interactive_ui", False)),
             )
         )
     return pacing, scenarios
@@ -981,6 +985,234 @@ def _get_ztd_version(ztd_bin: Path) -> str:
     return m.group(0) if m else first
 
 
+def _record_interactive_ztd_ui(
+    *,
+    ztd_bin: Path,
+    browser: str,
+    paper: PaperCompanyServer,
+    ep_dir: Path,
+    pacing: PacingConfig,
+) -> tuple[list[Path], Path]:
+    """Record live WebAuthn passkey enrollment, L3 Notary approval, and audit verification.
+
+    Spins up an isolated --posture ratify Gateway, installs the reference
+    same-origin ztd-connected Paper Company UI under /apps/paper-co/, and drives
+    headless Chromium with a real CDP CTAP2 virtual authenticator.
+    """
+    node_bin = shutil.which("node")
+    if not node_bin:
+        raise RuntimeError("node is required to record interactive ztd WebAuthn UI scenes")
+    if not BROWSER_RECORDER_SCRIPT.is_file():
+        raise RuntimeError(f"Missing browser recorder script: {BROWSER_RECORDER_SCRIPT}")
+    if not PAPER_ZTD_APP_DIR.is_dir():
+        raise RuntimeError(f"Missing ztd Paper Company UI app dir: {PAPER_ZTD_APP_DIR}")
+
+    # Reset Paper Company so the live WebAuthn approval performs the real dispatch mutation.
+    paper.stop()
+    paper.start(ep_dir / "paper-ratify.log")
+
+    ratify_root = ep_dir / "ratify-gw"
+    if ratify_root.exists():
+        shutil.rmtree(ratify_root)
+    ratify_root.mkdir(parents=True)
+    beats_dir = ep_dir / "interactive-beats"
+    beats_dir.mkdir(parents=True, exist_ok=True)
+
+    gw_port = _pick_free_port()
+    env = os.environ.copy()
+    env["BROWSER"] = "/bin/true"
+    agent_pid: int | None = None
+    login_proc: subprocess.Popen[str] | None = None
+    gw_started = False
+
+    try:
+        if sys.platform.startswith("linux"):
+            sock = ratify_root / "ssh-agent.sock"
+            key = ratify_root / "ephemeral_ed25519"
+            out = _run_cmd(["ssh-agent", "-s", "-a", str(sock)], check=True, timeout=15.0).stdout
+            m = re.search(r"SSH_AGENT_PID=(\d+);", out)
+            if m:
+                agent_pid = int(m.group(1))
+            env["SSH_AUTH_SOCK"] = str(sock)
+            env.pop("DBUS_SESSION_BUS_ADDRESS", None)
+            _run_cmd(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True, timeout=15.0)
+            _run_cmd(["ssh-add", str(key)], env=env, check=True, timeout=15.0)
+
+        _log(f"starting isolated ratify Gateway on https://localhost:{gw_port} for live WebAuthn UI recording")
+        _run_cmd(
+            [
+                str(ztd_bin),
+                "gw",
+                "start",
+                "--capabilities",
+                "data",
+                "--posture",
+                "ratify",
+                "--https-port",
+                str(gw_port),
+                "--passkey-rp-id",
+                "localhost",
+                "--passkey-rp-origin",
+                f"https://localhost:{gw_port}",
+                "--eval-explorer=false",
+                "--accept-unrecoverable",
+            ],
+            cwd=ratify_root,
+            env=env,
+            check=True,
+            timeout=60.0,
+        )
+        gw_started = True
+
+        _run_cmd(
+            [
+                str(ztd_bin),
+                "gw",
+                "ui",
+                "install",
+                "paper-co",
+                str(PAPER_ZTD_APP_DIR),
+                "--gateway-url",
+                f"https://localhost:{gw_port}",
+            ],
+            cwd=ratify_root,
+            env=env,
+            check=True,
+            timeout=30.0,
+        )
+
+        login_proc = subprocess.Popen(
+            [str(ztd_bin), "login", "web", "--no-system-trust", "--port", str(gw_port)],
+            cwd=str(ratify_root),
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        token = ""
+        deadline = time.monotonic() + 20.0
+        while time.monotonic() < deadline and not token:
+            if login_proc.stdout is None:
+                break
+            line = login_proc.stdout.readline()
+            if not line:
+                if login_proc.poll() is not None:
+                    break
+                time.sleep(0.05)
+                continue
+            m = re.search(r"token=([A-Za-z0-9._~-]+)", line)
+            if m:
+                token = m.group(1)
+                break
+        if not token:
+            raise RuntimeError("Failed to extract passkey enrollment token from ztd login web")
+
+        mcp_payload = ratify_root / "mcp-call.jsonl"
+        mcp_args = [
+            str(PAPER_SCRIPT),
+            "call",
+            "POST",
+            "/dispatch/routes/RTE-1003/load",
+            "--url",
+            paper.url,
+            "--role",
+            "ops",
+            "--key",
+            "demo-ratify-ui-load",
+            "--data-file",
+            str(REPO_ROOT / "demos" / "zero-trust-paper-company" / "requests" / "load-acorn.json"),
+        ]
+        mcp_payload.write_text(
+            json.dumps({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-03-26",
+                    "capabilities": {},
+                    "clientInfo": {"name": "ztd-demo-agent", "version": "1.0"},
+                },
+            })
+            + "\n"
+            + json.dumps({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {
+                    "name": "run_shell_command",
+                    "arguments": {"command": "python3", "args": mcp_args},
+                },
+            })
+            + "\n",
+            encoding="utf-8",
+        )
+        trigger_cmd = f"{shlex.quote(str(ztd_bin))} mcp stdio --port {gw_port} < {shlex.quote(str(mcp_payload))}"
+        app_qs = urlencode({
+            "paper_url": paper.url,
+            "view": "dispatch",
+            "focus": "RTE-1003",
+            "enroll_token": token,
+        })
+        app_url = f"https://localhost:{gw_port}/apps/paper-co/?{app_qs}"
+
+        proc = _run_cmd(
+            [
+                node_bin,
+                str(BROWSER_RECORDER_SCRIPT),
+                "--url",
+                app_url,
+                "--out-dir",
+                str(beats_dir),
+                "--chromium",
+                browser,
+                "--width",
+                str(pacing.width),
+                "--height",
+                str(pacing.height),
+                "--trigger-cmd",
+                trigger_cmd,
+                "--trigger-cwd",
+                str(ratify_root),
+                "--expect-after-text",
+                "On Hand: 230",
+            ],
+            cwd=REPO_ROOT,
+            env=env,
+            check=True,
+            timeout=120.0,
+        )
+        manifest = json.loads(proc.stdout.strip().splitlines()[-1])
+        beat_entries = manifest.get("beats") or []
+        if not beat_entries:
+            raise RuntimeError("Interactive browser recorder returned no beats")
+
+        beat_clips: list[Path] = []
+        poster_src = Path(beat_entries[0]["path"])
+        for idx, b in enumerate(beat_entries, 1):
+            b_png = Path(b["path"])
+            b_dur = _require_finite_positive(f"beat[{idx}].duration", float(b.get("duration", 3.5)), 0.5, 20.0)
+            b_mp4 = ep_dir / f"act4-ui-beat-{idx:02d}.mp4"
+            _still_to_clip(b_png, b_mp4, b_dur, pacing)
+            beat_clips.append(b_mp4)
+            if "pending-l3-approval" in b_png.name:
+                poster_src = b_png
+        return beat_clips, poster_src
+    finally:
+        if login_proc is not None and login_proc.poll() is None:
+            login_proc.terminate()
+            try:
+                login_proc.wait(timeout=3.0)
+            except subprocess.TimeoutExpired:
+                login_proc.kill()
+        if gw_started:
+            _run_cmd([str(ztd_bin), "gw", "stop"], cwd=ratify_root, env=env, check=False, timeout=30.0)
+        if agent_pid is not None:
+            try:
+                os.kill(agent_pid, 15)
+            except OSError:
+                pass
+
+
 def _record_episode(
     scenario: ScenarioSpec,
     total_episodes: int,
@@ -1110,21 +1342,32 @@ def _record_episode(
     receipt_count = _count_receipts_since(ztd_bin, runtime_cwd, gw_port, gw_env, op_session, since_iso)
 
     if use_ui and browser is not None:
-        # Act 4: Live Paper Company Office Hub UI (AFTER state — reflects real SQLite mutations!)
-        after_qs = urlencode({
-            "view": scenario.ui_view,
-            "focus": scenario.ui_focus,
-            "banner": scenario.ui_after_banner,
-            "note": scenario.shows,
-            "phase": "AFTER",
-            "episode": f"{scenario.episode:02d}",
-            "version": ztd_version,
-        })
-        ui_after_png = ep_dir / "ui-after.png"
-        _capture_url_png(browser, f"{paper.url}/ui/?{after_qs}", ui_after_png, pacing.width, pacing.height)
-        ui_after_mp4 = ep_dir / "act4-ui-after.mp4"
-        _still_to_clip(ui_after_png, ui_after_mp4, pacing.ui_outro_seconds, pacing)
-        clips.append(ui_after_mp4)
+        if scenario.interactive_ui and shutil.which("node"):
+            ui_clips, ui_poster = _record_interactive_ztd_ui(
+                ztd_bin=ztd_bin,
+                browser=browser,
+                paper=paper,
+                ep_dir=ep_dir,
+                pacing=pacing,
+            )
+            shutil.copyfile(ui_poster, poster_path)
+            clips.extend(ui_clips)
+        else:
+            # Act 4: Live Paper Company Office Hub UI (AFTER state — reflects real SQLite mutations!)
+            after_qs = urlencode({
+                "view": scenario.ui_view,
+                "focus": scenario.ui_focus,
+                "banner": scenario.ui_after_banner,
+                "note": scenario.shows,
+                "phase": "AFTER",
+                "episode": f"{scenario.episode:02d}",
+                "version": ztd_version,
+            })
+            ui_after_png = ep_dir / "ui-after.png"
+            _capture_url_png(browser, f"{paper.url}/ui/?{after_qs}", ui_after_png, pacing.width, pacing.height)
+            ui_after_mp4 = ep_dir / "act4-ui-after.mp4"
+            _still_to_clip(ui_after_png, ui_after_mp4, pacing.ui_outro_seconds, pacing)
+            clips.append(ui_after_mp4)
 
         # Act 5: Branded Outro Card with real verified audit head
         outro_html = render_outro_card_html(scenario, ztd_version, head_seq, head_hash)

@@ -46,6 +46,9 @@ if ! command -v cmake >/dev/null 2>&1; then
 fi
 
 SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+if [[ -z "$SDK_ROOT" && -d "$HOME/Android/Sdk" ]]; then
+  SDK_ROOT="$HOME/Android/Sdk"
+fi
 if [[ -z "${ANDROID_NDK_HOME:-}" && -n "$SDK_ROOT" && -d "$SDK_ROOT/ndk" ]]; then
   LATEST_NDK="$(find "$SDK_ROOT/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1 || true)"
   if [[ -n "$LATEST_NDK" ]]; then

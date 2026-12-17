@@ -2326,7 +2326,7 @@ function U(t = {}) {
 		},
 		async approvals() {
 			let e = await l.get(h.approvals);
-			return Array.isArray(e) ? e : Array.isArray(e?.pending) ? e.pending : Array.isArray(e?.approvals) ? e.approvals : [];
+			return Array.isArray(e) ? e : Array.isArray(e?.transactions) ? e.transactions : Array.isArray(e?.pending) ? e.pending : Array.isArray(e?.approvals) ? e.approvals : [];
 		},
 		approve: (e, t) => V(e, t),
 		async deny(e) {

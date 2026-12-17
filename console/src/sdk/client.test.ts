@@ -33,7 +33,9 @@ describe('createZtdClient', () => {
       const url = typeof input === 'string' ? input : input.toString();
       calls.push({ url, init });
       if (url.endsWith('/api/v1/operators')) return jsonResponse({ operators: [{ operator_id: 'embedded-operator', status: 'active' }] });
-      if (url.endsWith('/api/v1/approvals')) return jsonResponse({ approvals: [] });
+      if (url.endsWith('/api/v1/approvals')) {
+        return jsonResponse({ transactions: [{ transaction_hash: 'tx-1', tool_name: 'run_shell_command' }] });
+      }
       if (url.includes('/api/v1/audit/verify')) return jsonResponse({ valid: true, head_seq: 7 });
       if (url.endsWith('/api/v1/users/me')) return jsonResponse({ error: 'unauthorized' }, 401);
       return jsonResponse({});
@@ -45,7 +47,7 @@ describe('createZtdClient', () => {
     expect(await client.me()).toBeNull();
     const ops = await client.operators();
     expect(ops).toHaveLength(1);
-    expect(await client.approvals()).toEqual([]);
+    expect(await client.approvals()).toEqual([{ transaction_hash: 'tx-1', tool_name: 'run_shell_command' }]);
     const verify = await client.auditVerify(0);
     expect(verify.valid).toBe(true);
 

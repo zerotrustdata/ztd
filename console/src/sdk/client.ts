@@ -199,10 +199,11 @@ export function createZtdClient(opts: ZtdClientOptions = {}): ZtdClient {
     },
 
     async approvals(): Promise<SuspendedTransaction[]> {
-      const res = await api.get<{ pending?: SuspendedTransaction[]; approvals?: SuspendedTransaction[] } | SuspendedTransaction[]>(
-        Paths.approvals,
-      );
+      const res = await api.get<
+        { transactions?: SuspendedTransaction[]; pending?: SuspendedTransaction[]; approvals?: SuspendedTransaction[] } | SuspendedTransaction[]
+      >(Paths.approvals);
       if (Array.isArray(res)) return res;
+      if (Array.isArray(res?.transactions)) return res.transactions;
       if (Array.isArray(res?.pending)) return res.pending;
       return Array.isArray(res?.approvals) ? res.approvals : [];
     },

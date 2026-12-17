@@ -37,11 +37,19 @@ if ! command -v gomobile >/dev/null 2>&1; then
 fi
 
 SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+if [[ -z "$SDK_ROOT" && -d "$HOME/Android/Sdk" ]]; then
+  SDK_ROOT="$HOME/Android/Sdk"
+fi
 if [[ -z "$SDK_ROOT" || ! -d "$SDK_ROOT" ]]; then
   echo "error: ANDROID_HOME (or ANDROID_SDK_ROOT) must point to an installed Android SDK" >&2
   exit 1
 fi
 export ANDROID_HOME="$SDK_ROOT"
+
+if [[ -z "${JAVA_HOME:-}" && -x "$HOME/.local/opt/jdk-17/bin/javac" ]]; then
+  export JAVA_HOME="$HOME/.local/opt/jdk-17"
+  export PATH="$JAVA_HOME/bin:$PATH"
+fi
 
 if [[ -z "${ANDROID_NDK_HOME:-}" ]]; then
   if [[ -d "$SDK_ROOT/ndk" ]]; then
@@ -64,6 +72,10 @@ echo "  targets:     $ANDROID_TARGETS"
 echo "  androidapi:  $ANDROID_API"
 echo "  ndk:         $ANDROID_NDK_HOME"
 echo "  output:      $OUT_AAR"
+
+# gomobile internally runs `go list -m -json all`, which Go refuses under
+# default -mod=vendor when a vendor/ directory exists.
+export GOFLAGS="${GOFLAGS:+$GOFLAGS }-mod=readonly"
 
 gomobile bind \
   -v \
