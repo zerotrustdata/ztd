@@ -351,3 +351,10 @@ export const paretoVerificationQuery = (runId: string) =>
     command('pareto verify', { args: [runId], timeoutSeconds: SCAN_TIMEOUT_SECONDS }),
     (res) => res.data ?? res.stdout ?? '',
   );
+
+export const paretoReportQuery = (runId: string) =>
+  query<string>(
+    [],
+    command('pareto report', { args: [runId], flags: { markdown: true }, timeoutSeconds: SCAN_TIMEOUT_SECONDS }),
+    (res) => (typeof res.data === 'string' ? res.data : (res.stdout ?? '')),
+  );

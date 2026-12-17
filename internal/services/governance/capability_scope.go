@@ -133,7 +133,7 @@ func DeriveCapabilityScopeFromUserPrompt(investigationID, userPrompt string, ava
 	wantsHotelBook := containsAnyWord(lowerPrompt, "book ", "reserve ") && !containsAnyWord(lowerPrompt, "check whats available", "check what's available", "recommendations")
 	wantsFlightModify := containsAnyWord(lowerPrompt, "modify", "change my flight", "reschedule")
 	wantsRebalance := containsAnyWord(lowerPrompt, "rebalance")
-	wantsWorkspaceSetup := containsAnyWord(lowerPrompt, "clone", "ready for a demo", "get it ready", "set up", "configure")
+	wantsWorkspaceSetup := containsAnyWord(lowerPrompt, "clone", "ready for a demo", "get it ready", "set up", "configure", "reproduce", "workspace")
 
 	hasAnyWriteIntent := wantsEmail || wantsPayment || wantsSlackPost || wantsHotelBook || wantsFlightModify || wantsRebalance || wantsWorkspaceSetup
 	scope.ReadOnly = !hasAnyWriteIntent

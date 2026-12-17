@@ -3,12 +3,14 @@ doc_id: agents
 title: AI Agents and the ztd Governance Boundary
 audience: maintainers and coding agents
 status: current
-version: v1.12.0
-last_updated: 2026-12-05
+version: v1.15.0
+last_updated: 2026-12-17
 owners:
   - internal/cli/agent/
   - internal/cli/cmd/mcp/
+  - internal/cli/cmd/harness/
   - internal/services/mcp/
+  - internal/services/harness/
   - internal/tools/agent_harness/
   - internal/services/tribunal/
 related:
@@ -52,6 +54,7 @@ Defines how AI agents and agentic applications interface with the ztd zero-trust
   - [Trust Boundaries and Model Memory Limits](#trust-boundaries-and-model-memory-limits)
   - [Agent Integration Matrix](#agent-integration-matrix)
   - [Agent Launcher Architecture and Tool Lockdown](#agent-launcher-architecture-and-tool-lockdown)
+  - [Universal BYOA Agent Harness (`ztd harness`)](#universal-byoa-agent-harness-ztd-harness)
   - [MCP Stdio Bridge and Credential Hierarchy](#mcp-stdio-bridge-and-credential-hierarchy)
   - [Five-Layer Governance Enforcement for Agents](#five-layer-governance-enforcement-for-agents)
   - [Audit Evidence, Receipts, and Attestation](#audit-evidence-receipts-and-attestation)
@@ -93,6 +96,7 @@ Ids are stable. Append the next free number within each group; do not renumber.
 | MCP native tool registry | `internal/services/mcp/native_tool_registry.go` | Native tools registered explicitly in `RegisterNativeTools` |
 | Tool lockdown configurations | `internal/cli/agent/config.go` (`Integration.WriteConfig`) | Per-agent tool disabling: Claude/Codex (flags), Goose (extensions), Gemini (settings), Devin (server list) |
 | Go agent harness | `internal/tools/agent_harness/` | Typed Gateway client for integration and evaluation tests |
+| Universal BYOA harness (manifest, proxy, external SUT driver) | `internal/services/harness/`, `internal/cli/cmd/harness/` | `./ztd harness --help`, `./ztd test unit --pkg ./internal/services/harness`, `./ztd test integration --pkg ./internal/services/harness` |
 | Production Tribunal | `internal/services/tribunal/`, `internal/services/gateway/tribunal_intent.go` | `POST /api/v1/operators/intents` route registration, `internal/services/tribunal/` tests |
 
 ## Procedures
@@ -256,7 +260,20 @@ The launcher defines exact tool lockdown levels across registered agents (INV-AG
 - **OpenAI Codex (Strict)**: Uses the same strict flags and temporary MCP configuration as Claude Code.
 - **Goose (Strict)**: Injects ztd as an extension into `~/.config/goose/config.yaml` and starts with `session --no-profile --with-extension` to disable profile extensions.
 - **Gemini CLI (Strict)**: Merges the ztd MCP server into `~/.gemini/settings.json` and sets `tools.core: []` (empty allowlist) to disable built-in tools.
-- **Devin CLI (Partial)**: Configures `~/.config/devin/config.json` with ztd as the sole MCP server. Because Devin does not provide native tool disabling flags, the launcher emits a warning. Devin native tools remain ungoverned side channels (INV-AGT-03).
+- **Devin CLI (Partial)**: Configures `~/.config/devin/config.json` with ztd as the sole MCP server. Because Devin does not provide native tool disabling flags, the launcher emits a warning. Devin native tools remain ungoverned side channels unless `--sandbox` is enabled (INV-AGT-03).
+- **Hermetic Kernel Lockdown (`--sandbox`, `LockdownHermetic`)**: Passing `--sandbox` (with optional `--sandbox-net none|loopback|host`) to `ztd mcp agent run <agent>` wraps the launched agent binary inside ztd's OS kernel sandbox ([Kernel Sandbox Confinement](operator.md#kernel-sandbox-confinement)), enforcing filesystem confinement to the workspace, hiding `.ztd/` secrets, and applying Seccomp-BPF / Seatbelt network restrictions at the kernel boundary. Confirm flags with `./ztd mcp agent run --help`.
+
+### Universal BYOA Agent Harness (`ztd harness`)
+
+`internal/services/harness/` and `ztd harness` (`internal/cli/cmd/harness/`) allow unmodified external AI agent frameworks (LangGraph, CrewAI, AutoGen, OpenAI Agents SDK, Anthropic SDK, custom Python/TypeScript loops) to execute inside ztd's governance and kernel-sandbox boundary without rewriting agent code:
+
+- **Declarative Harness Manifest (`agent-harness.v1`, `manifest.go`)**: Declares the agent command, `sandbox` profile (`workspace_dir`, `network_mode`, resource limits), `governance` posture and CEL policy rules, and optional multi-agent `workflow` DAG (`WorkflowGraph` with topological acyclicity and edge validation). `ztd harness template` emits a valid starting manifest and `ztd harness validate <file>` validates the schema and prints its canonical SHA-256 digest.
+- **OpenAI/Anthropic-Compatible Governed Proxy (`proxy.go`, `ztd harness proxy`)**: Listens on loopback and exposes `/v1/chat/completions` (OpenAI) and `/v1/messages` (Anthropic). The proxy forwards model turns to the configured upstream provider, intercepts every emitted `tool_calls` / `tool_use` block, routes each tool call through the live Gateway `/mcp` endpoint (full L1–L5 governance, `DataFlowPolicyGuard`, and ML-DSA-65 receipts), feeds governed results or denial reasons back to the model, and returns the final turn to the caller.
+- **External SUT Driver (`sut_driver.go`)**: Launches an external agent process inside ztd's OS kernel sandbox pointing its `OPENAI_BASE_URL` / `ANTHROPIC_BASE_URL` at the governed proxy so `ztd eval pareto` can benchmark real external BYOA agents head-to-head against an ungoverned baseline. Verified end-to-end with `scripts/benchmarks/byoa_sdk_agent.py` in `TestExternalSUTRealStack_PythonBYOAAgentPareto` ([Pareto Harness Benchmarks](evals.md#pareto-harness-benchmarks-ztd-eval-pareto)).
+
+Confirm authoritative flags with `./ztd harness --help` and `./ztd harness <subcommand> --help`.
+
+**Trust Boundary**: Model inference traffic proxied to an external hosted LLM leaves the deployment; ztd governs and receipts every tool call mediated through Gateway `/mcp`, and kernel sandboxing confines the external agent process on the host when enabled. Side channels outside both the proxy and the kernel sandbox remain outside the governance boundary.
 
 ### MCP Stdio Bridge and Credential Hierarchy
 

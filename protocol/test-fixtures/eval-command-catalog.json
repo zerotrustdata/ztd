@@ -473,6 +473,13 @@
     "json_supported": true,
     "long_running": false
   },
+  "pareto report": {
+    "json_supported": true,
+    "long_running": false,
+    "flags": {
+      "markdown": "bool"
+    }
+  },
   "pareto run": {
     "json_supported": true,
     "long_running": false,

@@ -40,6 +40,7 @@ func paretoEvalCmd(deps nativeEvalDeps) *cobra.Command {
 		jsonLeaf(shared.DeclareNoCLIRenewal(paretoVerifyCmd(deps))),
 		jsonLeaf(shared.DeclareNoCLIRenewal(paretoListCmd(deps))),
 		jsonLeaf(shared.DeclareNoCLIRenewal(paretoShowCmd(deps))),
+		jsonLeaf(shared.DeclareNoCLIRenewal(paretoReportCmd(deps))),
 	)
 	return cmd
 }
@@ -387,6 +388,42 @@ func paretoShowCmd(deps nativeEvalDeps) *cobra.Command {
 			return writeParetoTable(cmd, bundle.Summaries)
 		},
 	}
+}
+
+func paretoReportCmd(deps nativeEvalDeps) *cobra.Command {
+	var markdown bool
+	cmd := &cobra.Command{
+		Use:   "report <run-id>",
+		Short: "Verify a Pareto run offline and emit a reproducible Markdown or JSON proof report",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			_, fileSvc, err := nativeEvalEnvironment(cmd, deps)
+			if err != nil {
+				return err
+			}
+			runID := strings.TrimSpace(args[0])
+			raw, sidecar, err := pareto.LoadBundleBytes(shared.CommandContext(cmd), fileSvc, runID)
+			if err != nil {
+				return err
+			}
+			verifyReport, err := pareto.VerifyBundleBytes(raw, sidecar)
+			if err != nil {
+				return err
+			}
+			var bundle pareto.Bundle
+			if err := json.Unmarshal(raw, &bundle); err != nil {
+				return fmt.Errorf("%w: %w", constants.ErrEvaluationParetoBundleInvalid, err)
+			}
+			proof := pareto.BuildProofReport(&bundle, verifyReport)
+			if output.JSONEnabled(cmd) && !markdown {
+				return output.WriteJSON(cmd.OutOrStdout(), proof)
+			}
+			_, err = fmt.Fprint(cmd.OutOrStdout(), pareto.RenderMarkdownReport(proof))
+			return err
+		},
+	}
+	cmd.Flags().BoolVar(&markdown, "markdown", false, "Render the verified proof report as Markdown")
+	return cmd
 }
 
 func parseSuitesFlag(raw string) ([]envruntime.SuiteID, error) {

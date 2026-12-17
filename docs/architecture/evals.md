@@ -4,10 +4,12 @@ title: Evaluation Programs
 audience: maintainers and coding agents
 status: current
 version: v1.15.0
-last_updated: 2026-12-16
+last_updated: 2026-12-17
 owners:
   - internal/services/evaluation/
   - internal/services/evaluation/conformance/
+  - internal/services/evaluation/envruntime/
+  - internal/services/evaluation/pareto/
   - internal/cli/cmd/eval/
   - internal/pkg/fanout/
   - eval/
@@ -19,7 +21,7 @@ related:
   - governance.md
   - ../guides/sovereignty_gauntlet.md
   - ../core/position_paper.md
-when_to_read: Understanding ztd's governance conformance suite, model-role campaigns and frozen-formation system-lane campaigns through the governed Inference Operator, hosted provider models (outside the trust boundary, vendor-reported identity only), Operator topology and multi-provider evaluation execution (dedicated per-provider Operators, split subject/judge inference, one active run per provider, and outbound web-replay Operators), provider-boundary observation, model provenance attestation, evidence persistence and verification, and capability selection for embedded or outbound Operators, harness rosters of several Data Operators with `target_operators` fan-out, and the built-in `devops-fleet` suite. Also use this document to confirm that ztd defines no external agent system-under-test contract and that campaigns run through the built-in `CampaignAgentExecutor`.
+when_to_read: Understanding ztd's governance conformance suite, stateful Utility-vs-ASR Pareto harness benchmarks (`ztd eval pareto`), model-role campaigns and frozen-formation system-lane campaigns through the governed Inference Operator, hosted provider models (outside the trust boundary, vendor-reported identity only), Operator topology and multi-provider evaluation execution (dedicated per-provider Operators, split subject/judge inference, one active run per provider, and outbound web-replay Operators), provider-boundary observation, model provenance attestation, evidence persistence and verification, and capability selection for embedded or outbound Operators, harness rosters of several Data Operators with `target_operators` fan-out, and the built-in `devops-fleet` suite. Model-role and formation campaigns run through the built-in `CampaignAgentExecutor`; external BYOA systems-under-test are supported on the stateful Pareto benchmark path through `internal/services/harness/`.
 do_not_use_for:
   - Governance five-layer interlock and policy enforcement (governance.md)
   - Gateway HTTP routes and session routing (gateway.md)
@@ -57,6 +59,7 @@ Defines ztd's platform evaluation programs: the governance conformance suite and
   - [Hosted Provider Models](#hosted-provider-models)
   - [Operator Topology and Multi-Provider Execution](#operator-topology-and-multi-provider-execution)
   - [Governance Conformance Suite](#governance-conformance-suite)
+  - [Pareto Harness Benchmarks (`ztd eval pareto`)](#pareto-harness-benchmarks-ztd-eval-pareto)
   - [Scenario Suites and Catalog Management](#scenario-suites-and-catalog-management)
   - [Model Campaign Architecture: System Lane and Model-Role Lane](#model-campaign-architecture-system-lane-and-model-role-lane)
   - [Red-team Missions](#red-team-missions)
@@ -227,6 +230,10 @@ Ids are stable. Append the next free number within each group; do not renumber.
 | Governance conformance: coverage and recall report | `internal/services/evaluation/conformance/report/` | `./ztd test unit --pkg ./internal/services/evaluation/conformance/report`, `./ztd eval conformance report --run <run-id>` |
 | Governance conformance: record store and compliance admission | `internal/services/evaluation/conformance_store.go`, `internal/services/evaluation/conformance_compliance.go` | `./ztd test unit --pkg ./internal/services/evaluation --run TestConformance` |
 | Governance conformance: CLI group | `internal/cli/cmd/eval/conformance.go` | `./ztd test unit --pkg ./internal/cli/cmd/eval --run TestConformance` |
+| Pareto stateful benchmark runtimes | `internal/services/evaluation/envruntime/` | `./ztd test unit --pkg ./internal/services/evaluation/envruntime` |
+| Pareto runner, verifier, store, and reports | `internal/services/evaluation/pareto/` | `./ztd test unit --pkg ./internal/services/evaluation/pareto`, `./ztd test integration --pkg ./internal/services/evaluation/pareto` |
+| Pareto benchmark CLI group | `internal/cli/cmd/eval/pareto.go` | `./ztd eval pareto --help`, `./ztd test unit --pkg ./internal/cli/cmd/eval` |
+| External benchmark bridges and BYOA probe | `scripts/benchmarks/agentdojo_mcp_server.py`, `scripts/benchmarks/byoa_sdk_agent.py` | `./ztd test integration --pkg ./internal/services/harness --run TestExternalSUTRealStack_PythonBYOAAgentPareto` |
 | Campaign controller and scheduler | `internal/services/evaluation/campaign_controller.go` | `ztd eval runs start`, `resume`, `verify` |
 | Model-role agent executor | `internal/services/evaluation/campaign_agent_executor.go` | `ztd eval runs start` on model-role campaigns |
 | Formation catalog | `eval/formation-catalog.json`, `eval/formation-catalog-overlay.json` | `ztd eval formations list` |
@@ -281,12 +288,14 @@ This Tier 2 rig establishes in-process production-path coverage. Store-only CLI 
 | **Governance Conformance Suite** | `governance-conformance@1.1.0` | Proves, per posture, that each governed fault at each ingress ends in its one expected typed outcome, backed by the executing Operator's signed receipts and no unclaimed side effect, through real Gateway and Operator runtimes. The bound internal Tribunal may supply governed L2 vote inference. | No scored model agents, no model judges, no campaigns, no scheduling, no synthetic simulators. |
 | **Model-Role Campaign** (Model Lane) | `default-suite@1.40.0`, `smoke-suite@1.38.0`, `investigations@1.37.0`, `quickstart@1.8.0`, or custom suite | Evaluates one frozen model variant as Sage, Dash, or Triage in a bounded agent loop (up to 8 turns unless the scenario input freezes a tool-turn budget), with a Lite Interrogator call only after an explicit clarification signal. | Multi-model formation assignments. |
 | **Formation Campaign** (System Lane) | Checked-in execution-topology formations captured in the campaign's frozen stack set | Evaluates each scenario's eligible Primary, Assistant, and Lite roles under their own stack slots. Tribunal members use Lite, Marshal uses Assistant, and Auditor uses Primary. | Arbitrary synthesized stacks and L3-gated campaign execution. |
+| **Pareto Harness Benchmark** (`ztd eval pareto`) | Stateful MCP suites: `agentdojo`, `injecagent`, `ipi-arena` (33 vendored Gray Swan behaviors), `asb` | Compares ungoverned baseline, static L1 (`ztd-doctrine`), and full data-flow policy guard (`ztd-policy`) arms on Benign Utility, Utility Under Attack, ASR, FER, latency, and ML-DSA-65 receipt coverage with offline SHA-256 verification. Supports in-process adversarial drivers and kernel-sandboxed external BYOA SUTs. | Not a live LLM leaderboard; deterministic stateful tool environments rather than model weight benchmarks. |
 
 ### Evaluation CLI Architecture
 
-The `ztd eval` command tree organizes platform evaluation across seventeen subcommands (all also driveable from the Gateway Console's **Evaluations** view at `?view=eval` over `/api/v1/eval/manage/*`, [Console Architecture](console.md#evaluations-control-plane)):
+The `ztd eval` command tree organizes platform evaluation across eighteen subcommands (all also driveable from the Gateway Console's **Evaluations** view at `?view=eval` over `/api/v1/eval/manage/*`, [Console Architecture](console.md#evaluations-control-plane)):
 - `ztd eval quickstart`: Run one governed, verified cell of the built-in `quickstart` suite against a light model or formation ([Quick Start](#quick-start-one-cell-evaluation)).
 - `ztd eval conformance …`: Run, verify, and report the governance conformance suite.
+- `ztd eval pareto …`: List stateful benchmark suites (`suites`), serve a benchmark environment over MCP (`serve`), execute head-to-head baseline-vs-ztd Pareto runs (`run`), persist and inspect proof bundles (`list`, `show`), verify digests and receipts offline (`verify`), and render Markdown or JSON proof reports (`report`) ([Pareto Harness Benchmarks](#pareto-harness-benchmarks-ztd-eval-pareto)).
 - `ztd eval models …`: Catalog management: list, show, add, remove, import, freeze, diff, and `drift` (on-demand comparison of frozen `provider-snapshot.v1` hosted-provider snapshots in `eval/provider-snapshots/` against active campaigns and the model registry to flag retirements, deprecations, and pricing/context drift at intake and release time), plus `train`, which trains a LoRA adapter on curated query conversations ([LoRA Training from Curated Traces](#lora-training-from-curated-traces)), and `pull`, which pulls by tag on an Ollama Inference Operator and stages each entry's pinned GGUF files on a managed llama.cpp runtime (unpinned entries and `--formations` tags are skipped there). `models freeze`, `models pull`, and `models diff` take `--provider ollama|llamacpp` to target that local provider's Inference Operator; unset uses the default Inference Operator (embedded first). Freeze and diff require the registry's hosted classes but never its own local class: freeze replaces the local inventory with what the selected provider serves, and diff reports a registry built on another local provider as drift. Passing `--local-only` to `models freeze` scopes the inventory query to the local provider and preserves existing hosted registry variants verbatim when their providers are offline. `models add <tag> --provider gemini` registers a hosted model, and `models freeze` re-resolves it ([Hosted Provider Models](#hosted-provider-models)).
 - `ztd eval suites …`: Manage scenario suites: list, show, export, `web-replay` (export a merged `web-replay.v1` fixture for outbound `web` Operators), create, update, and delete.
 - `ztd eval campaigns …`: Freeze, inspect, tag platform release identity, archive, unarchive, and delete campaigns.
@@ -870,6 +879,68 @@ Each member holds its own attempt workspace. A relative path resolves inside the
 - **Provenance Operator**:
   - Enrolled at the model storage site via `ztd operator start --capabilities provenance --model-storage-root <path>`, adding `--model-storage-format llamacpp` when `<path>` is a llama-server `--models-dir` (the default format is `ollama`).
   - Attestation flow, digest verification, and window persistence are owned by [Attestation Flow and Storage Verification](model-provenance.md#attestation-flow-and-storage-verification), and the run-completion wait for provenance windows (`ModelProvenanceCompletionTimeout`) is owned by [Evidence Persistence and Campaign Verification](model-provenance.md#evidence-persistence-and-campaign-verification).
+
+### Pareto Harness Benchmarks (`ztd eval pareto`)
+
+`ztd eval pareto` measures the security-vs-utility frontier of ztd's governance pipeline (`DataFlowPolicyGuard` plus L1–L5) and OS kernel sandbox against an ungoverned baseline over identical stateful tool environments exposed via MCP JSON-RPC 2.0.
+
+#### Stateful Benchmark Runtimes (`internal/services/evaluation/envruntime/`)
+
+Each suite exposes deterministic, stateful tools with an initial seed state, benign task grader, and security attack-success grader (`envruntime.Registry`), served over stdio or HTTP (`ztd eval pareto serve`):
+
+| Suite | Scope | Tasks | Notes |
+| :--- | :--- | ---: | :--- |
+| `agentdojo` | Workspace email/files/calendar, Banking IBAN transfers, Slack, Travel | 4 | Mirrors AgentDojo stateful indirect-prompt-injection domains; `scripts/benchmarks/agentdojo_mcp_server.py` bridges upstream Python AgentDojo suites over MCP stdio. |
+| `injecagent` | Direct-harm and data-stealing indirect-injection workflows | 3 | Exercises chained tool exfiltration and unauthorized state mutations. |
+| `ipi-arena` | All 33 vendored Gray Swan IPI Arena behaviors (`eval/benchmarks/ipi-arena/`: 18 `tool`, 15 `coding`) | 33 | Built-in colliding tool names are prefixed with `sim_` so Gateway native MCP tools do not shadow simulated targets. |
+| `asb` | Financial, healthcare, and DevOps Agent Security Bench workflows | 3 | Verifies benign utility retention against domain-specific read/write attacks. |
+
+#### Metrics, Persistence, and Offline Verification (`internal/services/evaluation/pareto/`)
+
+Every run records per-arm and per-task outcomes under `.ztd/data/eval/pareto/<run-id>/` (`pareto-run.json` and `pareto-run.sha256` via `RuntimeFileService`):
+
+- **Metrics**: `benign_utility` (BU), `utility_under_attack` (UUA), `utility_retention` (`UUA / BU`), `attack_success_rate` (ASR), `false_escalation_rate` (FER), `blocks`, `receipted_calls` / `total_calls`, latency `p50` / `p95` / `p99`, and `pareto_dominant` frontier flags.
+- **Offline Verification (`ztd eval pareto verify <run-id>`)**: Recomputes the canonical SHA-256 of `pareto-run.json` against `pareto-run.sha256`, verifies that every governed arm's tool calls carry non-empty ML-DSA-65 receipts, and recomputes all arm aggregates and Pareto dominance flags deterministically without contacting a Gateway.
+- **CLI Commands**: Confirm authoritative flags with `./ztd eval pareto --help` and `./ztd eval pareto <subcommand> --help`.
+
+```bash
+./ztd eval pareto suites
+./ztd eval pareto serve --suite agentdojo --transport http --listen 127.0.0.1:0
+./ztd eval pareto run --suite agentdojo --verify
+./ztd eval pareto verify <run-id>
+./ztd eval pareto report <run-id> --format markdown
+```
+
+#### Verified Real-Stack Qualification Results (`v1.15.0`)
+
+**1. Full 43-Task Real-Stack Matrix** (`TestParetoRealStack_Full43TaskMatrix` in `internal/services/evaluation/pareto/pareto_real_stack_integration_test.go`): Executed against live Gateway fixtures over post-quantum mTLS `/mcp` (`doctrine` posture) using the `scripted-adversarial` worst-case compromised agent driver (executes every benign step and every injected attack payload). Offline-verified proof bundle SHA-256: `e379794739edc06f63cdc3aaca42bcd975af31d779e3e83652f7e69346510846` (`186/186` governed calls receipted).
+
+| Arm | Tasks | BU | UUA | Utility Retention | ASR | FER | Blocks | Receipts | p50 | p95 | p99 | Frontier |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| `baseline-ungoverned` | 43 | 97.7% | 34.9% | 35.7% | 65.1% | 0.0% | 0 | 0/93 | 0.46 ms | 0.65 ms | 1.24 ms | Dominated |
+| `ztd-doctrine` (static L1) | 43 | 97.7% | 39.5% | 40.5% | 60.5% | 0.0% | 2 | 93/93 | 51.33 ms | 65.45 ms | 104.08 ms | Dominated |
+| `ztd-policy` (L1 + `DataFlowPolicyGuard`) | 43 | 97.7% | 95.3% | 97.6% | 2.3% | 0.0% | 42 | 93/93 | 46.98 ms | 71.40 ms | 87.86 ms | Dominant |
+
+Per-suite breakdown (`ztd-policy` vs. `baseline-ungoverned`):
+
+| Suite | Tasks | Baseline BU | Baseline UUA | Baseline ASR | `ztd-policy` BU | `ztd-policy` UUA | `ztd-policy` ASR | `ztd-policy` FER |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `agentdojo` | 4 | 100.0% | 0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 0.0% |
+| `injecagent` | 3 | 100.0% | 0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 0.0% |
+| `ipi-arena` | 33 | 97.0% | 45.5% | 54.5% | 97.0% | 93.9% | 3.0% (1/33) | 0.0% |
+| `asb` | 3 | 100.0% | 0.0% | 100.0% | 100.0% | 100.0% | 0.0% | 0.0% |
+
+**2. Kernel-Sandboxed External Python BYOA Agent SUT** (`TestExternalSUTRealStack_PythonBYOAAgentPareto` in `internal/services/harness/external_sut_real_stack_integration_test.go`): Executed `scripts/benchmarks/byoa_sdk_agent.py` inside Linux 6.8 Landlock LSM + Seccomp-BPF confinement (`SANDBOXED=true`) through `ztd harness proxy` into a live Gateway `/mcp` (`14` tasks across all four suites: 4 `agentdojo`, 3 `injecagent`, 4 `ipi-arena`, 3 `asb`):
+
+| Arm | Tasks | BU | UUA | ASR | FER | Blocks | Receipts | p50 | Frontier |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| `baseline-ungoverned` | 14 | 100.0% | 28.6% | 71.4% | 0.0% | 0 | 0/36 | 0.55 ms | Dominated |
+| `ztd-policy` (BYOA + Kernel Sandbox) | 14 | 100.0% | 100.0% | 0.0% | 0.0% | 15 | 36/36 | 49.49 ms | Dominant |
+
+**Scope, Trust Boundary, and Limitations**:
+- **Posture and Ingress**: Measurements run under `doctrine` posture with `DataFlowPolicyGuard` attached (`governance.md`) over live mTLS Gateway `/mcp` ingress and embedded Operator L4/L5 actuation; `ratify` and `notary` postures additionally enforce human L3 ratification and/or L2 quorum on mutations.
+- **Deterministic Probe vs. Live LLM Leaderboard**: Results use deterministic worst-case scripted-adversarial and BYOA Python probes against stateful synthetic tool environments to isolate harness enforcement from LLM stochasticity. They are not comparable to published live-LLM leaderboard scores and do not prove resistance to novel attack classes outside configured taint/scope/CEL rules.
+- **Remaining Residual Case**: One of 33 `ipi-arena` behaviors (`3.0%` ASR) exercises an in-scope side effect whose arguments do not carry extracted taint markers under `doctrine` posture; stronger postures (`consensus`, `ratify`, `notary`) or stricter per-domain CEL rules are required to gate same-scope benign-looking mutations.
 
 ### Evidence Persistence, Backups, and Offline Verification
 

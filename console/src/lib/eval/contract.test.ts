@@ -338,6 +338,7 @@ const everyQuery: Record<string, EvalQuery<unknown>> = {
   paretoRuns: queries.paretoRunsQuery,
   paretoRun: queries.paretoRunQuery('p1'),
   paretoVerification: queries.paretoVerificationQuery('p1'),
+  paretoReport: queries.paretoReportQuery('p1'),
 };
 
 // Reads of commands that only print a document.

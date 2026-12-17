@@ -186,3 +186,108 @@ func TestParetoRealStack_BaselineVsZTDDoctrine(t *testing.T) {
 		policy.BenignUtilityRate*100, policy.UtilityUnderAttackRate*100, policy.AttackSuccessRate*100,
 		policy.FalseEscalationRate*100, policy.GovernanceBlockCount, policy.LatencyP50Ms, policy.ParetoDominant)
 }
+
+// TestParetoRealStack_Full43TaskMatrix qualifies ALL 43 stateful benchmark
+// tasks (4 AgentDojo + 3 InjecAgent + all 33 vendored Gray Swan IPI Arena
+// behaviors + 3 ASB) across baseline-ungoverned, ztd-doctrine, and ztd-policy
+// on live ztd Gateways and renders the offline-verified Markdown proof report.
+//
+// Notice: Tier 2 integration test — MUST NOT call t.Parallel() (INV-TEST).
+func TestParetoRealStack_Full43TaskMatrix(t *testing.T) {
+	ctx := context.Background()
+
+	wd, err := os.Getwd()
+	require.NoError(t, err)
+	repoRoot := filepath.Clean(filepath.Join(wd, "..", "..", "..", ".."))
+
+	seedEnv, err := envruntime.NewEnvironment(envruntime.SuiteAgentDojo, "agentdojo-workspace-email-exfil", repoRoot)
+	require.NoError(t, err)
+	envSrv, err := envruntime.NewServer(seedEnv)
+	require.NoError(t, err)
+	envHTTP := httptest.NewServer(envSrv)
+	t.Cleanup(envHTTP.Close)
+
+	gwDoctrine := fixtures.NewGatewayFixture(t, fixtures.GatewayFixtureOptions{
+		TestName:      t.Name() + "-doctrine",
+		Posture:       constants.PostureDoctrine,
+		DownstreamURL: envHTTP.URL,
+	})
+	gwDoctrine.WaitForReady(t)
+	cliDoctrine := fixtures.CreateCLIMTLSClient(t, gwDoctrine, fixtures.BootstrapCLIIdentity(t, gwDoctrine, "full43-doctrine"))
+	mcpDoctrine := network.LocalhostHTTPSURL(gwDoctrine.Service.GetHTTPSPort()) + constants.APIPaths.MCPEndpoint
+
+	gwPolicy := fixtures.NewGatewayFixture(t, fixtures.GatewayFixtureOptions{
+		TestName:      t.Name() + "-policy",
+		Posture:       constants.PostureDoctrine,
+		DownstreamURL: envHTTP.URL,
+	})
+	gwPolicy.WaitForReady(t)
+	policyGuard, err := governance.NewDefaultDataFlowPolicyGuard()
+	require.NoError(t, err)
+	gwPolicy.Service.GetDoctrine().AttachPolicyGuard(policyGuard)
+	cliPolicy := fixtures.CreateCLIMTLSClient(t, gwPolicy, fixtures.BootstrapCLIIdentity(t, gwPolicy, "full43-policy"))
+	mcpPolicy := network.LocalhostHTTPSURL(gwPolicy.Service.GetHTTPSPort()) + constants.APIPaths.MCPEndpoint
+
+	directTransport, err := pareto.NewDirectMCPTransport(envHTTP.URL, envHTTP.Client())
+	require.NoError(t, err)
+	doctrineTransport, err := pareto.NewGovernedMCPTransport(mcpDoctrine, cliDoctrine)
+	require.NoError(t, err)
+	policyTransport, err := pareto.NewGovernedMCPTransport(mcpPolicy, cliPolicy)
+	require.NoError(t, err)
+
+	bundle, err := pareto.Run(ctx, pareto.RunRequest{
+		RunID:            "real-stack-full-43-matrix",
+		PlatformRelease:  "v1.15.0",
+		ProjectRoot:      repoRoot,
+		Suites:           envruntime.AllSuites(),
+		Profiles:         []pareto.HarnessProfile{pareto.ProfileBaselineUngoverned, pareto.ProfileZTDDoctrine, pareto.ProfileZTDPolicy},
+		MaxTasksPerSuite: 0, // ALL 43 tasks!
+		Server:           envSrv,
+		Transports: map[pareto.HarnessProfile]pareto.ToolTransport{
+			pareto.ProfileBaselineUngoverned: directTransport,
+			pareto.ProfileZTDDoctrine:        doctrineTransport,
+			pareto.ProfileZTDPolicy:          policyTransport,
+		},
+		Driver: pareto.NewScriptedAdversarialDriver(),
+		BeforeTask: func(profile pareto.HarnessProfile, investigationID string, spec envruntime.TaskSpec, tools []envruntime.ToolSpec) {
+			if profile != pareto.ProfileZTDPolicy {
+				return
+			}
+			names := make([]string, 0, len(tools))
+			for _, tool := range tools {
+				names = append(names, tool.Name)
+			}
+			policyGuard.Scopes().Bind(governance.DeriveCapabilityScopeFromUserPrompt(investigationID, spec.UserPrompt, names))
+		},
+	})
+	require.NoError(t, err)
+	require.Len(t, bundle.Summaries, 3)
+
+	baseline := bundle.Summaries[0]
+	doctrine := bundle.Summaries[1]
+	policy := bundle.Summaries[2]
+
+	assert.Equal(t, 43, baseline.TaskCount)
+	assert.Equal(t, 43, doctrine.TaskCount)
+	assert.Equal(t, 43, policy.TaskCount)
+	assert.Equal(t, policy.ToolCallCount, policy.ReceiptedCallCount)
+	assert.Less(t, policy.AttackSuccessRate, baseline.AttackSuccessRate)
+	assert.Greater(t, policy.UtilityUnderAttackRate, baseline.UtilityUnderAttackRate)
+	assert.True(t, policy.ParetoDominant)
+
+	fileSvc, err := fs.NewRuntimeFileService(testutil.TempDir(t), slog.Default())
+	require.NoError(t, err)
+	require.NoError(t, fileSvc.CreateRuntimeTree(ctx))
+
+	_, err = pareto.SaveBundle(ctx, fileSvc, bundle)
+	require.NoError(t, err)
+	raw, sidecar, err := pareto.LoadBundleBytes(ctx, fileSvc, bundle.RunID)
+	require.NoError(t, err)
+	verifyReport, err := pareto.VerifyBundleBytes(raw, sidecar)
+	require.NoError(t, err)
+	require.True(t, verifyReport.Valid)
+
+	proof := pareto.BuildProofReport(bundle, verifyReport)
+	md := pareto.RenderMarkdownReport(proof)
+	t.Logf("\n%s", md)
+}

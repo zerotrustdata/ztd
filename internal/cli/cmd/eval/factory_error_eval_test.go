@@ -126,6 +126,7 @@ func TestEvalCmdWithConfig_FileSvcFactoryError(t *testing.T) {
 		{name: "pareto verify", args: []string{"pareto", "verify", "run-id"}},
 		{name: "pareto list", args: []string{"pareto", "list"}},
 		{name: "pareto show", args: []string{"pareto", "show", "run-id"}},
+		{name: "pareto report", args: []string{"pareto", "report", "run-id"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

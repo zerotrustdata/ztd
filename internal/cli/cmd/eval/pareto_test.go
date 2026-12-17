@@ -83,4 +83,10 @@ func TestEvalParetoCLI_SuitesRunListShowVerify(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(verifyOut), &report))
 	assert.True(t, report.Valid)
 	assert.Equal(t, runResp.BundleSHA256, report.BundleSHA256)
+
+	// 6. report --markdown
+	mdOut := exec("pareto", "report", "pareto-cli-test-1", "--markdown")
+	assert.Contains(t, mdOut, "# ztd Pareto Security × Utility Proof Report")
+	assert.Contains(t, mdOut, "## Per-Suite Breakdown")
+	assert.Contains(t, mdOut, "VERIFIED")
 }

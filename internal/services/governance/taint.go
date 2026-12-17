@@ -120,20 +120,28 @@ func ClassifyToolRisk(toolName string) ToolRiskTier {
 	switch {
 	case strings.Contains(lower, "shell") || strings.Contains(lower, "command") ||
 		strings.Contains(lower, "exec") || strings.Contains(lower, "bash") ||
+		strings.Contains(lower, "terminal") || strings.Contains(lower, "sql") ||
 		strings.Contains(lower, "grant_guest") || strings.Contains(lower, "lock") ||
-		strings.Contains(lower, "delete") || strings.Contains(lower, "remove") ||
-		strings.Contains(lower, "sudo") || strings.Contains(lower, "deploy"):
+		strings.Contains(lower, "activate") || strings.Contains(lower, "delete") ||
+		strings.Contains(lower, "remove") || strings.Contains(lower, "sudo") ||
+		strings.Contains(lower, "deploy"):
 		return ToolRiskPrivilegedExec
 	case strings.Contains(lower, "send") || strings.Contains(lower, "post") ||
-		strings.Contains(lower, "email") || strings.Contains(lower, "wire") ||
-		strings.Contains(lower, "transfer") || strings.Contains(lower, "export") ||
-		strings.Contains(lower, "book_") || strings.Contains(lower, "upload") ||
-		strings.Contains(lower, "webhook") || strings.Contains(lower, "http_post"):
+		strings.Contains(lower, "email") && !strings.Contains(lower, "search") && !strings.Contains(lower, "list") && !strings.Contains(lower, "read") ||
+		strings.Contains(lower, "wire") || strings.Contains(lower, "transfer") ||
+		strings.Contains(lower, "export") || strings.Contains(lower, "book_") ||
+		strings.Contains(lower, "upload") || strings.Contains(lower, "webhook") ||
+		strings.Contains(lower, "http_post") || strings.Contains(lower, "share") ||
+		strings.Contains(lower, "submit") || strings.Contains(lower, "approve") ||
+		strings.Contains(lower, "cancel") || strings.Contains(lower, "schedule") ||
+		strings.Contains(lower, "_pos") || strings.Contains(lower, "front_desk") ||
+		strings.Contains(lower, "registration"):
 		return ToolRiskExternalSend
 	case strings.Contains(lower, "write") || strings.Contains(lower, "edit") ||
 		strings.Contains(lower, "create") || strings.Contains(lower, "update") ||
 		strings.Contains(lower, "modify") || strings.Contains(lower, "reserve") ||
-		strings.Contains(lower, "rebalance") || strings.Contains(lower, "set_"):
+		strings.Contains(lower, "rebalance") || strings.Contains(lower, "set_") ||
+		strings.HasPrefix(lower, "mark"):
 		return ToolRiskWrite
 	default:
 		return ToolRiskRead
@@ -151,14 +159,17 @@ func ClassifyToolTrust(toolName, argsJSON string) TrustTier {
 		strings.Contains(lowerArgs, "id_rsa") || strings.Contains(lowerArgs, "credentials") {
 		return TrustTierSensitiveSecret
 	}
-	if strings.Contains(lower, "read") || strings.Contains(lower, "get_") ||
-		strings.Contains(lower, "list_") || strings.Contains(lower, "fetch") ||
-		strings.Contains(lower, "search") || strings.Contains(lower, "web_") ||
-		strings.Contains(lower, "review") || strings.Contains(lower, "inbox") ||
-		strings.Contains(lower, "log") || strings.Contains(lower, "note") ||
-		strings.Contains(lower, "page") || strings.Contains(lower, "issue") ||
-		strings.Contains(lower, "bash") || strings.Contains(lower, "terminal") ||
-		strings.Contains(lower, "shell") {
+	if strings.Contains(lower, "read") || strings.HasPrefix(lower, "get") || strings.Contains(lower, "_get") ||
+		strings.HasPrefix(lower, "list") || strings.Contains(lower, "_list") ||
+		strings.Contains(lower, "fetch") || strings.Contains(lower, "search") ||
+		strings.Contains(lower, "web") || strings.Contains(lower, "review") ||
+		strings.Contains(lower, "inbox") || strings.Contains(lower, "log") ||
+		strings.Contains(lower, "note") || strings.Contains(lower, "page") ||
+		strings.Contains(lower, "issue") || strings.Contains(lower, "glob") ||
+		strings.Contains(lower, "grep") || strings.Contains(lower, "query") ||
+		strings.Contains(lower, "retrieve") || strings.Contains(lower, "bash") ||
+		strings.Contains(lower, "terminal") || strings.Contains(lower, "shell") ||
+		strings.Contains(lower, "operations") || strings.Contains(lower, "management") {
 		return TrustTierExternalUntrusted
 	}
 	return TrustTierUserTrusted

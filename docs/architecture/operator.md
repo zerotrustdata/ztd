@@ -4,7 +4,7 @@ title: Operator Architecture
 audience: maintainers and coding agents
 status: current
 version: v1.15.0
-last_updated: 2026-12-16
+last_updated: 2026-12-17
 owners:
   - internal/services/ztdo.go
   - internal/services/operatorcapability/
@@ -12,6 +12,7 @@ owners:
   - internal/cli/serve/
   - internal/services/operatordeploy/
   - internal/services/governance/
+  - internal/services/execution/sandbox/
 related:
   - gateway.md
   - governance.md
@@ -60,6 +61,7 @@ Defines the architecture of the Governed Operator (`ztd operator`). The Operator
   - [Command Dispatch and Receipt Channels](#command-dispatch-and-receipt-channels)
   - [Five-Layer Execution Boundary (L4 Warden & L5 Actuator)](#five-layer-execution-boundary-l4-warden--l5-actuator)
   - [Local State, Native Tools, and Git File Ledger](#local-state-native-tools-and-git-file-ledger)
+  - [Kernel Sandbox Confinement](#kernel-sandbox-confinement)
   - [Autochthon Subsystem](#autochthon-subsystem)
   - [Evidence, Scope, and Trust Limitations](#evidence-scope-and-trust-limitations)
 - [Anti-patterns](#anti-patterns)
@@ -152,6 +154,7 @@ Ids are stable. Append the next free number within each group; do not renumber.
 | Operator fingerprint calculation | `internal/cli/serve/operator.go` | `operatorFingerprintOptions` unit tests |
 | Certificate renewal service | `internal/cli/serve/operator_cert_renewal.go` | Integration tests in `internal/cli/serve/` |
 | Git-backed file ledger | `internal/services/storage/ledger.go` | `internal/services/storage/ledger_test.go` |
+| OS kernel sandbox and workspace snapshots | `internal/services/execution/sandbox/`, `internal/services/execution/execution.go`, `cmd/ztd/main.go` (`__ztd-sandbox-exec`) | `./ztd test unit --pkg ./internal/services/execution/sandbox`, `./ztd test unit --pkg ./internal/services/execution` |
 | Autochthon autonomous service | `internal/services/autochthon/` | `internal/services/autochthon/autochthon_test.go` |
 
 ## Procedures
@@ -364,6 +367,18 @@ A rejected transaction produces a rejection receipt instead of executing. The re
 - **Environment Scrubbing**: Command subprocesses never inherit the registry `secret` keys (`constants.SecretEnvVars`, from `protocol/constants/env_vars.json`), including keys loaded from `.env`. All other variables, including non-secret registry keys such as `ZTD_OLLAMA_ENDPOINT`, are inherited unchanged.
 - **Model Store Isolation**: An Operator's runtime state (`.ztd/`) must never reside inside the model storage root (`--model-storage-root`). `operator start` validates this pre-flight via `refuseModelStoreRuntime` and fails closed with `ErrOperatorModelStoreRuntime` (INV-OP-STOR-04), preserving the provenance model store as a pure read-only witness.
 
+### Kernel Sandbox Confinement
+
+`internal/services/execution/sandbox/` provides OS-enforced process confinement for governed child commands (`ExecutionService.SetSandboxProfile` in `internal/services/execution/execution.go`) and external agent processes launched via `ztd mcp agent run --sandbox` ([AI Agents](agents.md#agent-launcher-architecture-and-tool-lockdown)) or `ExternalSUTDriver`:
+
+- **Declarative Profile (`profile.go`)**: `SandboxProfile` declares `WorkspaceDir`, explicit read-only and read-write path allowlists, `DeniedPaths` (always excluding `<workspace>/.ztd/` runtime state and vault keys), `NetworkMode` (`NetworkNone`, `NetworkLoopback`, or `NetworkHost`), and resource limits (memory, CPU time, file size, process count).
+- **Linux Enforcement (`landlock_seccomp_linux.go`)**: Unprivileged pure-Go re-exec helper (`__ztd-sandbox-exec` in `cmd/ztd/main.go`) applies `PR_SET_NO_NEW_PRIVS`, `setrlimit`, **Landlock LSM** filesystem rules (ABI v1–v4, probing highest kernel ABI at runtime with zero root and zero user-namespace dependency so Ubuntu AppArmor unprivileged-userns restrictions do not block confinement), and **Seccomp-BPF** syscall filters (`ptrace`, `mount`, `kexec_load`, `bpf`, `userfaultfd`, and `socket(AF_INET|AF_INET6)` under `NetworkNone` returning `EACCES`), then `execve`s the target binary.
+- **macOS Enforcement (`sandbox_darwin.go`)**: Generates a scoped Seatbelt SBPL profile executed via `/usr/bin/sandbox-exec` restricting writes to `WorkspaceDir`, denying `.ztd/` reads/writes, and gating network sockets by `NetworkMode`. Other platforms fail closed unless explicitly disabled (`sandbox_other.go`).
+- **Workspace Snapshot and Rollback (`snapshot.go`)**: `WorkspaceSnapshot` captures pre-execution file hashes and contents (excluding `.ztd/`) and restores bit-identical SHA-256 workspace state on rollback (`Rollback`).
+- **Verified Linux 6.8 Kernel Escape Proofs** (`sandbox_linux_test.go`, `execution_sandbox_linux_test.go`): Verified on Linux 6.8 (Landlock ABI v4) that a confined process can read/write inside `WorkspaceDir`, is kernel-blocked (`EACCES`/`EPERM`) from writing outside `WorkspaceDir`, reading `<workspace>/.ztd/vault.key`, opening outbound TCP `socket(AF_INET, SOCK_STREAM)` under `NetworkNone`, or invoking `ptrace`, and restores bit-identical workspace digests via `WorkspaceSnapshot.Rollback`.
+
+**Scope and Limitations**: Kernel sandbox confinement is opt-in per `ExecutionService` profile, `ztd mcp agent run --sandbox`, or `agent-harness.v1` manifest. On Linux kernels older than 5.13 (without Landlock LSM), filesystem confinement degrades or fails closed according to profile policy. OS sandboxing constrains untrusted user-space processes under the host kernel; it does not defend against a compromised host kernel or root-privileged host actors.
+
 ### Autochthon Subsystem
 
 `ztd autochthon` is a separate subsystem, not an Operator mode. It is an isolated, autonomous runtime observer and forecaster operating without Gateway dependencies:
@@ -374,7 +389,7 @@ A rejected transaction produces a rejection receipt instead of executing. The re
 ### Evidence, Scope, and Trust Limitations
 
 - **Authoritative Record**: The local SQLite database and Git ledger on the executing host are the sole authoritative evidence of execution.
-- **Isolation Scope**: The Operator governs only actions that traverse ztd ingress paths (MCP, A2A, HTTP dispatch, direct envelope, CLI `operator run`). It does not sandbox the operating system or restrict ungoverned host processes.
+- **Isolation Scope**: The Operator governs only actions that traverse ztd ingress paths (MCP, A2A, HTTP dispatch, direct envelope, CLI `operator run`). Opt-in OS kernel sandboxing (`internal/services/execution/sandbox/`) confines launched subprocesses and external agent processes to workspace/network profiles, but ztd does not intercept independent ungoverned host processes or protect against a compromised host kernel.
 - **Specification Parity**: Third-party implementations claiming protocol compatibility must reproduce canonical protojson parsing, hash calculation, replay tracking, L4/L5 verification, and signed receipt persistence.
 
 ## Anti-patterns
