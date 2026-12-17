@@ -95,6 +95,8 @@ func NewRouteAuthRegistry(jwksEnabled bool) *RouteAuthRegistry {
 	r.addExact(constants.APIPaths.PublicFeedProofsPrune, RouteAuthMTLS)
 	r.addExact(constants.APIPaths.PublicFeedProofsRunBundle, RouteAuthMTLS)
 	r.addPrefix(constants.APIPaths.EvalCampaignPublicationStateByRun, RouteAuthMTLS)
+	r.addExact(constants.APIPaths.EvalOperatorLeases, RouteAuthMTLS)
+	r.addPrefix(constants.APIPaths.EvalOperatorLeasesByRun, RouteAuthMTLS)
 	r.addPrefix(constants.APIPaths.InferenceProviderObservations, RouteAuthMTLS)
 	r.addPrefix(constants.APIPaths.InferenceModelProvenanceAttestations, RouteAuthMTLS)
 	r.addExact(constants.APIPaths.PKICSRSign, RouteAuthMTLS)

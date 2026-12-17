@@ -195,6 +195,8 @@ func (h *HTTPHandler) buildPublicRouter() http.Handler {
 	mux.HandleFunc(constants.APIPaths.PublicFeedProofsPrune, h.publicFeedController.handlePublicFeedProofsPrune)
 	mux.HandleFunc(constants.APIPaths.PublicFeedProofsRunBundle, h.publicFeedController.handlePublicFeedProofsRunBundle)
 	mux.Handle(constants.APIPaths.EvalCampaignPublicationStateByRun, http.HandlerFunc(h.evalCampaignPublicationController.handlePublicationState))
+	mux.HandleFunc(constants.APIPaths.EvalOperatorLeases, h.evalOperatorLeaseController.handleLeases)
+	mux.Handle(constants.APIPaths.EvalOperatorLeasesByRun, http.HandlerFunc(h.evalOperatorLeaseController.handleLeaseByRun))
 	mux.HandleFunc(constants.APIPaths.EvalManageCatalog, h.evalManageController.handleCatalog)
 	mux.HandleFunc(constants.APIPaths.EvalManageExec, h.evalManageController.handleExec)
 	mux.HandleFunc(constants.APIPaths.EvalManageTasks, h.evalManageController.handleTasks)

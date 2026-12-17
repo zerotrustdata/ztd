@@ -77,7 +77,7 @@ func (s *Store) ListSuites(ctx context.Context) ([]SuiteSummary, error) {
 	}
 	entries, err := s.files.ReadDir(ctx, suitesRootDir())
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, constants.ErrNotFound) {
+		if !isVaultFailure(err) && (errors.Is(err, fs.ErrNotExist) || errors.Is(err, constants.ErrNotFound)) {
 			return summaries, nil
 		}
 		return nil, fmt.Errorf("evaluation: list suites: %w", err)
@@ -194,7 +194,7 @@ func (s *Store) loadCustomSuite(ctx context.Context, id string) (ScenarioSuite, 
 	}
 	body, err := s.files.ReadFile(ctx, suitePath(id))
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, constants.ErrNotFound) {
+		if !isVaultFailure(err) && (errors.Is(err, fs.ErrNotExist) || errors.Is(err, constants.ErrNotFound)) {
 			return ScenarioSuite{}, fmt.Errorf("evaluation: load suite %q: %w", id, constants.ErrNotFound)
 		}
 		return ScenarioSuite{}, fmt.Errorf("evaluation: load suite %q: %w", id, err)

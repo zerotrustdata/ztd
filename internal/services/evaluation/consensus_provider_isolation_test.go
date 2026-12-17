@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
@@ -54,4 +55,47 @@ func TestDecisionOnlyOperatorExcludedFromDefaultCampaignSelection(t *testing.T) 
 	selected, err := SelectInferenceOperator(ops, "", nil)
 	require.NoError(t, err)
 	require.Equal(t, "campaign", selected.OperatorID)
+}
+
+func TestResolveTribunalVoteOperatorID(t *testing.T) {
+	t.Parallel()
+
+	embedded := &operatorv1.OperatorDocument{
+		Id:                "embedded-operator",
+		OperatorType:      string(constants.OperatorTypeEmbedded),
+		OperatorSessionId: "sess-embedded",
+		Status:            string(constants.OperatorStatusActive),
+		RuntimeConfig: &operatorv1.OperatorRuntimeConfig{
+			Capabilities:             []string{"data", "inference"},
+			InferenceHostedProviders: []string{"gemini", "openai"},
+		},
+	}
+	remoteGemini := &operatorv1.OperatorDocument{
+		Id:                "op-gemini",
+		OperatorType:      string(constants.OperatorTypeRemote),
+		OperatorSessionId: "sess-gemini",
+		Status:            string(constants.OperatorStatusActive),
+		RuntimeConfig: &operatorv1.OperatorRuntimeConfig{
+			Capabilities:             []string{"data", "inference"},
+			InferenceHostedProviders: []string{"gemini"},
+		},
+	}
+	binding := &models.ConsensusPolicy{
+		ID:                 "consensus-binding",
+		Enabled:            true,
+		Provider:           string(constants.ConsensusProviderTribunal),
+		ModelTag:           "gemini-3.8-flash",
+		ModelProviderClass: constants.InferenceProviderGemini,
+	}
+
+	// Doctrine posture does not enforce L2 Tribunal voting.
+	require.Empty(t, ResolveTribunalVoteOperatorID(evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_DOCTRINE, binding, []*operatorv1.OperatorDocument{embedded, remoteGemini}))
+
+	// Consensus posture prefers embedded-operator when both serve gemini (matching DispatchService).
+	require.Equal(t, "embedded-operator", ResolveTribunalVoteOperatorID(evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_CONSENSUS, binding, []*operatorv1.OperatorDocument{embedded, remoteGemini}))
+
+	// Explicit InferenceOperatorID takes precedence when pinned.
+	pinned := *binding
+	pinned.InferenceOperatorID = "op-gemini"
+	require.Equal(t, "op-gemini", ResolveTribunalVoteOperatorID(evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_CONSENSUS, &pinned, []*operatorv1.OperatorDocument{embedded, remoteGemini}))
 }

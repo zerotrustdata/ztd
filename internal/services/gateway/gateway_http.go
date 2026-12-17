@@ -59,6 +59,7 @@ type HTTPHandlerDependencies struct {
 	ObserveProducerControllerDeps         ObserveProducerControllerDeps
 	PublicFeedControllerDeps              PublicFeedControllerDeps
 	EvalCampaignPublicationControllerDeps EvalCampaignPublicationControllerDeps
+	EvalOperatorLeaseControllerDeps       EvalOperatorLeaseControllerDeps
 	EvalManageControllerDeps              EvalManageControllerDeps
 	ProviderObservationControllerDeps     ProviderObservationControllerDeps
 	ModelProvenanceControllerDeps         ModelProvenanceControllerDeps
@@ -99,6 +100,7 @@ type HTTPHandler struct {
 	observeProducerController         *ObserveProducerController
 	publicFeedController              *PublicFeedController
 	evalCampaignPublicationController *EvalCampaignPublicationController
+	evalOperatorLeaseController       *EvalOperatorLeaseController
 	evalManageController              *EvalManageController
 	providerObservationController     *ProviderObservationController
 	modelProvenanceController         *ModelProvenanceController
@@ -298,6 +300,7 @@ func newHTTPHandler(deps HTTPHandlerDependencies) (*HTTPHandler, error) {
 		observeProducerController:         newObserveProducerController(deps.ObserveProducerControllerDeps),
 		publicFeedController:              newPublicFeedController(deps.PublicFeedControllerDeps),
 		evalCampaignPublicationController: newEvalCampaignPublicationController(deps.EvalCampaignPublicationControllerDeps),
+		evalOperatorLeaseController:       newEvalOperatorLeaseController(deps.EvalOperatorLeaseControllerDeps),
 		evalManageController:              newEvalManageController(deps.EvalManageControllerDeps),
 		providerObservationController:     newProviderObservationController(deps.ProviderObservationControllerDeps),
 		modelProvenanceController:         newModelProvenanceController(deps.ModelProvenanceControllerDeps),

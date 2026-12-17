@@ -351,7 +351,8 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 	if err := evaluation.ValidateCampaignInvestigation(investigation); err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: campaign investigation: %w", err)
 	}
-	if _, err := evalPreflightGatewayGovernance(cmd, gatewayDeps, cfg, authContext, spec, summary.Run, opts.InferenceSession); err != nil {
+	governance, err := evalPreflightGatewayGovernance(cmd, gatewayDeps, cfg, authContext, spec, summary.Run, opts.InferenceSession)
+	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
 	operators, err := evalListOperators(cmd, gatewayDeps, cfg, authContext)
@@ -371,6 +372,8 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 	// governed receipt is verified against its runtime's enrollment-bound key.
 	// The workspace is checked first because its refusal is the actionable
 	// error. A platform run reads no receipts, so it needs no anchors.
+	releaseLease := func() {}
+	defer func() { releaseLease() }()
 	if summary.Run.GetLane() != evalv1.EvaluationLane_EVALUATION_LANE_PLATFORM {
 		for _, member := range topology.Fleet {
 			if err := evaluation.ValidateAgentDataOperator(member.WorkingDirectory, cfg.ProjectRoot); err != nil {
@@ -380,6 +383,16 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 		if topology, err = topology.WithAnchors(operators); err != nil {
 			return 0, fmt.Errorf("evaluation: run execute: %w", err)
 		}
+		leaseClient, err := gatewayDeps.clientFactory(nativeEvalClientConfig(cfg, authContext))
+		if err != nil {
+			return 0, fmt.Errorf("evaluation: run execute: initialize gateway client: %w", err)
+		}
+		leaseReq := buildEvalOperatorLeaseRequest(opts.RunID, topology, governance, operators)
+		release, err := holdEvalOperatorLease(cmd.Context(), leaseClient, leaseReq)
+		if err != nil {
+			return 0, fmt.Errorf("evaluation: run execute: %w", err)
+		}
+		releaseLease = release
 	}
 	authContext, err = evalBindDataOperator(cmd, gatewayDeps, cfg, fileSvc, authContext, operators, rosterSessions(topology), !opts.NoAutoBind)
 	if err != nil {

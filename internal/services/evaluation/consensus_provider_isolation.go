@@ -10,11 +10,14 @@ package evaluation
 import (
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/services/evaluation/conformance/cases"
 	"github.com/zerotrustdata/ztd/internal/services/operatorcapability"
+	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
@@ -56,6 +59,64 @@ func ValidateConsensusProviderIsolation(binding *models.ConsensusPolicy, operato
 		return invalid()
 	}
 	return nil
+}
+
+// ResolveTribunalVoteOperatorID returns the active Inference Operator ID that
+// L2 Tribunal consensus votes will dispatch to under posture and binding, or
+// empty string when L2 is not enforced by a Tribunal binding or no unique
+// active Operator matches. This mirrors DispatchService.ResolveInferenceOperator
+// so ledger-lease isolation sees the exact Operator Tribunal writes receipts to.
+func ResolveTribunalVoteOperatorID(posture evalv1.EvaluationGovernancePosture, binding *models.ConsensusPolicy, operators []*operatorv1.OperatorDocument) string {
+	p, err := cases.GovernancePosture(posture)
+	if err != nil || !p.RequiresL2() || binding == nil || !binding.Enabled {
+		return ""
+	}
+	provider, err := binding.ConsensusProvider()
+	if err != nil || provider != constants.ConsensusProviderTribunal {
+		return ""
+	}
+	if binding.AllowHosted && binding.EffectiveVoteKind() == models.ConsensusVoteKindDecision {
+		// Decision votes may target an explicit decision Operator.
+		if binding.InferenceOperatorID != "" {
+			return binding.InferenceOperatorID
+		}
+		return ""
+	}
+	if binding.InferenceOperatorID != "" {
+		for _, op := range operators {
+			if op.GetId() == binding.InferenceOperatorID &&
+				constants.OperatorStatus(op.GetStatus()) == constants.OperatorStatusActive &&
+				op.GetOperatorSessionId() != "" {
+				return op.GetId()
+			}
+		}
+		return binding.InferenceOperatorID
+	}
+	providerClass := strings.TrimSpace(binding.ModelProviderClass)
+	var matches []*operatorv1.OperatorDocument
+	for _, op := range operators {
+		if op == nil || op.GetRuntimeConfig() == nil {
+			continue
+		}
+		if constants.OperatorStatus(op.GetStatus()) != constants.OperatorStatusActive || op.GetOperatorSessionId() == "" {
+			continue
+		}
+		if !operatorcapability.GetOperatorCapabilities(op).Has(constants.OperatorCapabilityInference) {
+			continue
+		}
+		if op.GetRuntimeConfig().GetInferenceDecisionOnly() {
+			continue
+		}
+		if providerClass != "" && !slices.Contains(op.GetRuntimeConfig().GetInferenceHostedProviders(), providerClass) {
+			continue
+		}
+		matches = append(matches, op)
+	}
+	matches = operatorcapability.PreferEmbedded(matches)
+	if len(matches) == 1 {
+		return matches[0].GetId()
+	}
+	return ""
 }
 
 func canonicalInferenceEndpoint(raw string) (string, error) {

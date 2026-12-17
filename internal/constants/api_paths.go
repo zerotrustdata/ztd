@@ -101,6 +101,9 @@ var APIPaths = struct {
 	PublicFeedProofsRunBundle string `json:"public_feed_proofs_run_bundle"`
 	// Native eval campaign publication state (gateway-owned idempotency)
 	EvalCampaignPublicationStateByRun string `json:"eval_campaign_publication_state_by_run"`
+	// Native eval operator ledger leases (gateway-owned concurrency isolation)
+	EvalOperatorLeases      string `json:"eval_operator_leases"`
+	EvalOperatorLeasesByRun string `json:"eval_operator_leases_by_run"`
 	// Eval management control plane (console & owner CLI)
 	EvalManagePrefix    string `json:"eval_manage_prefix"`
 	EvalManageCatalog   string `json:"eval_manage_catalog"`
@@ -285,6 +288,9 @@ var APIPaths = struct {
 	PublicFeedProofsRunBundle: "/api/v1/public-feed/proofs/run-bundle",
 	// Native eval campaign publication state
 	EvalCampaignPublicationStateByRun: "/api/v1/eval/campaign/runs/",
+	// Native eval operator ledger leases
+	EvalOperatorLeases:      "/api/v1/eval/operator-leases",
+	EvalOperatorLeasesByRun: "/api/v1/eval/operator-leases/",
 	// Eval management control plane
 	EvalManagePrefix:    "/api/v1/eval/manage/",
 	EvalManageCatalog:   "/api/v1/eval/manage/catalog",

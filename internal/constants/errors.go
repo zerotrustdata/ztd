@@ -1430,6 +1430,7 @@ var (
 	// Inference backend errors (ztdllama). The Go backend is an HTTP client
 	// to Ollama and uses provider API requests for generation and model release.
 	ErrEvaluationConsensusProviderShared = errors.New("consensus and campaign inference providers must be isolated")
+	ErrEvalOperatorLedgerConflict        = errors.New("operator ledger is already in use by another active evaluation run")
 	ErrInferenceDecisionRequestInvalid   = errors.New("invalid decision inference request")
 	ErrInferenceDecisionResponseInvalid  = errors.New("invalid decision inference response")
 	ErrInferenceDecisionUnsupported      = errors.New("decision inference is unsupported")
