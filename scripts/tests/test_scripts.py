@@ -217,6 +217,66 @@ class DemoTranscriptTests(unittest.TestCase):
         self.assertIn("session ended", buf.getvalue())
 
 
+class DemoPipelineTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.mod = _load_module("ztd_test_demo_pipeline", SCRIPTS_DIR / "demo-pipeline.py")
+
+    def test_load_catalog_validates_all_eight_episodes(self) -> None:
+        pacing, scenarios = self.mod.load_catalog(REPO_ROOT / "demos" / "vhs-scenarios.json")
+        self.assertGreaterEqual(len(scenarios), 8)
+        self.assertEqual([s.episode for s in scenarios], list(range(1, len(scenarios) + 1)))
+        self.assertGreaterEqual(pacing.typing_speed_ms, 20)
+        self.assertGreaterEqual(pacing.framerate, 24)
+        for s in scenarios:
+            self.assertTrue(s.theme)
+            self.assertTrue(s.differentiator)
+            self.assertTrue(s.release_steps)
+
+    def test_validate_loopback_http_url_rejects_remote_and_schemes(self) -> None:
+        self.assertEqual(
+            self.mod.validate_loopback_http_url("http://127.0.0.1:9100/health"),
+            "http://127.0.0.1:9100/health",
+        )
+        for bad in ("file:///etc/passwd", "https://example.com/x", "http://user:pass@127.0.0.1:9100/"):
+            with self.assertRaises(ValueError):
+                self.mod.validate_loopback_http_url(bad)
+
+    def test_build_guided_tape_handles_apostrophes_and_pauses(self) -> None:
+        pacing, scenarios = self.mod.load_catalog(REPO_ROOT / "demos" / "vhs-scenarios.json")
+        ep5 = next(s for s in scenarios if s.id == "drew-notary-dispatch")
+        with tempfile.TemporaryDirectory(dir=SCRIPTS_DIR) as tmp:
+            out_dir = Path(tmp)
+            tape, cmds = self.mod.build_guided_tape(
+                scenario=ep5,
+                pacing=pacing,
+                out_dir=out_dir,
+                paper_url="http://127.0.0.1:9100",
+                from_seq=0,
+                op_session="sess-123",
+                ztd_version="v1.15.0",
+            )
+            self.assertIn("Set TypingSpeed 36ms", tape)
+            self.assertIn("Wait+Line@60s /^\\$$/", tape)
+            self.assertIn("Sleep 900ms", tape)
+            self.assertTrue((out_dir / "step-2.txt").is_file())
+            self.assertIn("Acorn's", (out_dir / "step-2.txt").read_text(encoding="utf-8"))
+            self.assertGreaterEqual(len(cmds), 3)
+
+    def test_dry_run_cli_emits_valid_manifest_json(self) -> None:
+        with tempfile.TemporaryDirectory(dir=SCRIPTS_DIR) as tmp:
+            out_dir = Path(tmp) / "dry"
+            buf = io.StringIO()
+            err = io.StringIO()
+            with mock.patch("sys.stdout", buf), mock.patch("sys.stderr", err):
+                rc = self.mod.main(["--dry-run", "--output-dir", str(out_dir), "--json"])
+            self.assertEqual(rc, 0)
+            data = json.loads(buf.getvalue())
+            self.assertEqual(data["episode_count"], 8)
+            self.assertTrue((out_dir / "INDEX.md").is_file())
+            self.assertTrue((out_dir / "demos-manifest.json").is_file())
+
+
 class PythonHygieneTests(unittest.TestCase):
     def test_all_script_python_files_have_valid_ast_and_bsl_header(self) -> None:
         for path in sorted(SCRIPTS_DIR.rglob("*.py")):

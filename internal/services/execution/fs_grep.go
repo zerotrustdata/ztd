@@ -31,10 +31,16 @@ import (
 
 // FsGrepService handles recursive grep operations
 type FsGrepService struct {
-	workDir         string
-	logger          *slog.Logger
-	maxWalkEntries  int
-	maxWalkDuration time.Duration
+	workDir           string
+	logger            *slog.Logger
+	maxWalkEntries    int
+	maxWalkDuration   time.Duration
+	workspaceConfined bool
+}
+
+// SetWorkspaceConfined restricts grep roots strictly to workDir when true.
+func (s *FsGrepService) SetWorkspaceConfined(confined bool) {
+	s.workspaceConfined = confined
 }
 
 // fsGrepTarget is the kind of search root a grep accepts.
@@ -105,9 +111,18 @@ func (s *FsGrepService) grep(ctx context.Context, req *models.FsGrepRequest, tar
 	}
 
 	// Validate and resolve path (security check)
-	absPath, err := security.ValidatePath(path, s.workDir)
-	if err != nil {
-		return s.failResult(result, constants.ErrFsGrepValidation, fmt.Errorf("fs_grep: %w: %w: %w", constants.ErrFsGrepValidation, constants.ErrPathValidation, err))
+	var absPath string
+	var err error
+	if s.workspaceConfined {
+		absPath, err = security.ConfinePathToWorkspace(path, s.workDir)
+		if err != nil {
+			return s.failResult(result, constants.ErrFsGrepValidation, fmt.Errorf("fs_grep: %w: %w", constants.ErrFsGrepValidation, err))
+		}
+	} else {
+		absPath, err = security.ValidatePath(path, s.workDir)
+		if err != nil {
+			return s.failResult(result, constants.ErrFsGrepValidation, fmt.Errorf("fs_grep: %w: %w: %w", constants.ErrFsGrepValidation, constants.ErrPathValidation, err))
+		}
 	}
 
 	result.Path = absPath

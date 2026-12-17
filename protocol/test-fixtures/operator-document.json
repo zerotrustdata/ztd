@@ -47,6 +47,7 @@
     ],
     "cloud_mode": false,
     "cloud_provider": "aws",
+    "execution_profile": "OPERATOR_EXECUTION_PROFILE_UNSPECIFIED",
     "heartbeat_interval_ms": 30000,
     "inference_allow_hosted_decision": false,
     "inference_decision_backend": "",

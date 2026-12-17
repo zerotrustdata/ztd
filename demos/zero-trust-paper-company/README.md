@@ -2,7 +2,7 @@
 
 A fictional regional paper distributor with ten employees, six business customers, two suppliers, two trucks, six sellable products, and two warehouse supplies. You are Alex Chen, the operations and systems lead. Acorn Design Studio wants its paper, Beacon Community School needs delivery before reception closes, recycled paper is below its reorder point, and finance has an overdue invoice to investigate.
 
-This is the first organization in the [demos collection](../README.md). The infrastructure uses Python 3.10+ and the standard library, including SQLite with FTS5. No pip packages, network downloads, cloud accounts, real credentials or containers are required. Services expose JSON APIs for CLI and agent use; there are no browser application frontends in this foundation.
+This is the first organization in the [demos collection](../README.md). The infrastructure uses Python 3.10+ and the standard library, including SQLite with FTS5. No pip packages, network downloads, cloud accounts, real credentials or containers are required. Services expose JSON APIs for CLI and agent use, plus a zero-JavaScript read-only **Office Hub Web UI** at `http://127.0.0.1:9100/ui/` (`make paper-ui`) so non-CLI reviewers and demo videos can inspect live department state across all nine systems.
 
 ## Start the company
 

@@ -1806,4 +1806,11 @@ var (
 	ErrHarnessProxyConfig     = errors.New("agent harness: invalid governed proxy configuration")
 	ErrHarnessUpstreamFailed  = errors.New("agent harness: upstream inference provider request failed")
 	ErrHarnessSUTExecFailed   = errors.New("agent harness: external SUT process execution failed")
+
+	// Mobile and workspace-only operator runtime errors.
+	ErrOperatorExecutionProfileInvalid   = errors.New("invalid operator execution profile")
+	ErrOperatorWorkspaceOnlyActionDenied = errors.New("action or tool is not permitted on a workspace-only operator")
+	ErrOperatorWorkspacePathEscaped      = errors.New("path escapes operator workspace boundary")
+	ErrAndroidKeyringRequired            = errors.New("android runtime requires an injected host keyring backed by Android Keystore")
+	ErrMobileDeviceIDRequired            = errors.New("mobile operator requires a non-empty stable device identifier")
 )

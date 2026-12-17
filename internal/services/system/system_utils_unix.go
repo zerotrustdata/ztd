@@ -74,9 +74,22 @@ func parseUserID(value string) int32 {
 }
 
 func GetDiskDetails() models.HeartbeatDiskDetails {
+	return GetDiskDetailsForPath(constants.PathRoot)
+}
+
+// GetDiskDetailsForPath stats the filesystem backing path, falling back to the
+// root filesystem when path is empty or unavailable. On Android, stat'ing the
+// app's working directory reports user storage instead of the tiny read-only /.
+func GetDiskDetailsForPath(path string) models.HeartbeatDiskDetails {
+	target := path
+	if target == "" {
+		target = constants.PathRoot
+	}
 	var stat syscall.Statfs_t
-	if err := syscall.Statfs(constants.PathRoot, &stat); err != nil {
-		return models.HeartbeatDiskDetails{}
+	if err := syscall.Statfs(target, &stat); err != nil {
+		if target == constants.PathRoot || syscall.Statfs(constants.PathRoot, &stat) != nil {
+			return models.HeartbeatDiskDetails{}
+		}
 	}
 
 	total := stat.Blocks * uint64(stat.Bsize) //nolint:gosec // stat.Blocks bounded by filesystem

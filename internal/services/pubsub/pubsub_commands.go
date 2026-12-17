@@ -316,6 +316,9 @@ func newOperatorPubSubServiceInternal(c CommandServiceConfig, core GovernanceCor
 		if c.WebEgress != nil {
 			rs.localNativeTools.SetWebEgressExecutor(c.WebEgress)
 		}
+		if c.Config != nil && c.Config.IsWorkspaceOnly() {
+			rs.localNativeTools.SetWorkspaceRoot(c.Config.WorkDir)
+		}
 	}
 
 	history, err := NewHistoryService(c.Config, c.Logger, client, c.HistoryHandler, c.Scrubbing, c.EventsStore)
@@ -1057,6 +1060,11 @@ func (rs *OperatorPubSubService) ExecuteVerifiedTransaction(ctx context.Context,
 		return "", fmt.Errorf("no handler for event type %s: %w", string(eventType), err)
 	}
 
+	if err := operatorcapability.ValidateExecutionProfileAction(rs.config.EffectiveExecutionProfile(), actionType); err != nil {
+		rs.logger.Warn("Action rejected by operator execution profile", "action_type", string(actionType), "profile", string(rs.config.EffectiveExecutionProfile()))
+		return "", err
+	}
+
 	handler, ok := rs.actionHandlers[actionType]
 	if !ok {
 		rs.logger.Error("No handler registered for action type", "action_type", string(actionType))
@@ -1130,6 +1138,9 @@ func (rs *OperatorPubSubService) executeLocalNativeTool(ctx context.Context, msg
 		return "", fmt.Errorf("mcp call %q: %w", toolName, constants.ErrWebCapabilityOutboundOnly)
 	}
 	if err := operatorcapability.ValidateWitnessNativeTool(rs.config.EffectiveOperatorCapabilities(), toolName); err != nil {
+		return "", fmt.Errorf("mcp call: %w", err)
+	}
+	if err := operatorcapability.ValidateExecutionProfileNativeTool(rs.config.EffectiveExecutionProfile(), toolName); err != nil {
 		return "", fmt.Errorf("mcp call: %w", err)
 	}
 	if rs.scrubbing == nil || !rs.scrubbing.IsEnabled() {

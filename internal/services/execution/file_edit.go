@@ -56,7 +56,7 @@ func NewFileEditService(cfg *config.Config, logger *slog.Logger, fileSvc fs.Runt
 // the destination beneath a directory handle, and performs the operation
 // through that handle.
 func (fes *FileEditService) ExecuteFileEdit(ctx context.Context, request *models.FileEditRequest) (*models.FileEditResult, error) {
-	target, err := fes.fileSvc.OpenFileEditTarget(ctx, request.FilePath, fes.config.WorkDir)
+	target, err := fes.OpenFileEditTarget(ctx, request.FilePath)
 	if err != nil {
 		result := fes.newFileEditResult(request)
 		result.Status = operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED
@@ -150,9 +150,33 @@ func (fes *FileEditService) ExecuteFileEditTarget(target *fs.FileEditTarget, req
 
 // OpenFileEditTarget applies the executing runtime's path policy and opens the
 // destination for callers that read it outside ExecuteFileEdit, such as ledger
-// snapshots. The caller must Close the target.
+// snapshots. Under WORKSPACE_ONLY execution, the target is additionally confined
+// to fes.config.WorkDir after symlink resolution. The caller must Close the target.
 func (fes *FileEditService) OpenFileEditTarget(ctx context.Context, path string) (*fs.FileEditTarget, error) {
-	return fes.fileSvc.OpenFileEditTarget(ctx, path, fes.config.WorkDir)
+	effectivePath := path
+	if fes.config.IsWorkspaceOnly() {
+		confined, err := security.ConfinePathToWorkspace(path, fes.config.WorkDir)
+		if err != nil {
+			return nil, err
+		}
+		effectivePath = confined
+	}
+	target, err := fes.fileSvc.OpenFileEditTarget(ctx, effectivePath, fes.config.WorkDir)
+	if err != nil {
+		return nil, err
+	}
+	if fes.config.IsWorkspaceOnly() {
+		within, checkErr := target.ResolvesWithin(fes.config.WorkDir)
+		if checkErr != nil {
+			_ = target.Close()
+			return nil, fmt.Errorf("%w: %w", constants.ErrOperatorWorkspacePathEscaped, checkErr)
+		}
+		if !within {
+			_ = target.Close()
+			return nil, fmt.Errorf("%w: %s", constants.ErrOperatorWorkspacePathEscaped, path)
+		}
+	}
+	return target, nil
 }
 
 // OpenEvaluationWorkspaceSeedTarget admits path only as an evaluation

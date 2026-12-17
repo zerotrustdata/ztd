@@ -27,8 +27,6 @@ die() {
 }
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-# shellcheck source=lib/scratch.sh
-. "$ROOT/scripts/lib/scratch.sh"
 
 content_type_for() {
 	case "$1" in

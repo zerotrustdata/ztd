@@ -464,32 +464,27 @@ def _capture_url_png(browser: str, url: str, png_path: Path, width: int, height:
         raise RuntimeError(f"Browser screenshot missing or empty: {png_path}")
 
 
-def _still_to_smooth_clip(
+def _still_to_clip(
     png_path: Path,
     out_mp4: Path,
     duration: float,
     pacing: PacingConfig,
-    zoom_direction: str = "in",
 ) -> None:
-    """Turn a crisp PNG into a gently animated 30fps MP4 clip (smooth Ken Burns ease)."""
-    frames = max(15, int(round(duration * pacing.framerate)))
-    # Ultra-gentle 2% zoom across the clip so cards & UI feel fluid and calm without distortion.
-    step = 0.022 / max(1, frames - 1)
-    if zoom_direction == "in":
-        z_expr = f"1+{step:.8f}*on"
-    else:
-        z_expr = f"max(1,1.022-{step:.8f}*on)"
+    """Turn a crisp PNG into a steady, pixel-sharp 30fps MP4 clip with no zoom or motion."""
     vf = (
-        f"scale={pacing.width * 2}:{pacing.height * 2}:flags=lanczos,"
-        f"zoompan=z='{z_expr}':d={frames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
-        f"s={pacing.width}x{pacing.height}:fps={pacing.framerate},"
-        f"format=yuv420p"
+        f"scale={pacing.width}:{pacing.height}:force_original_aspect_ratio=decrease,"
+        f"pad={pacing.width}:{pacing.height}:(ow-iw)/2:(oh-ih)/2:color=#070b14,"
+        f"fps={pacing.framerate},format=yuv420p,setsar=1"
     )
     argv = [
         "ffmpeg",
         "-y",
         "-loglevel",
         "error",
+        "-loop",
+        "1",
+        "-framerate",
+        str(pacing.framerate),
         "-i",
         str(png_path),
         "-vf",
@@ -1073,7 +1068,7 @@ def _record_episode(
         intro_png = ep_dir / "intro-card.png"
         _capture_html_png(browser, intro_html, ep_dir / "intro-card.html", intro_png, pacing.width, pacing.height)
         intro_mp4 = ep_dir / "act1-intro.mp4"
-        _still_to_smooth_clip(intro_png, intro_mp4, pacing.intro_card_seconds, pacing, "in")
+        _still_to_clip(intro_png, intro_mp4, pacing.intro_card_seconds, pacing)
         clips.append(intro_mp4)
 
         # Act 2: Live Paper Company Office Hub UI (BEFORE state)
@@ -1090,7 +1085,7 @@ def _record_episode(
         _capture_url_png(browser, f"{paper.url}/ui/?{before_qs}", ui_before_png, pacing.width, pacing.height)
         shutil.copyfile(ui_before_png, poster_path)
         ui_before_mp4 = ep_dir / "act2-ui-before.mp4"
-        _still_to_smooth_clip(ui_before_png, ui_before_mp4, pacing.ui_intro_seconds, pacing, "in")
+        _still_to_clip(ui_before_png, ui_before_mp4, pacing.ui_intro_seconds, pacing)
         clips.append(ui_before_mp4)
 
     # Act 3: Live VHS Terminal Recording
@@ -1128,7 +1123,7 @@ def _record_episode(
         ui_after_png = ep_dir / "ui-after.png"
         _capture_url_png(browser, f"{paper.url}/ui/?{after_qs}", ui_after_png, pacing.width, pacing.height)
         ui_after_mp4 = ep_dir / "act4-ui-after.mp4"
-        _still_to_smooth_clip(ui_after_png, ui_after_mp4, pacing.ui_outro_seconds, pacing, "out")
+        _still_to_clip(ui_after_png, ui_after_mp4, pacing.ui_outro_seconds, pacing)
         clips.append(ui_after_mp4)
 
         # Act 5: Branded Outro Card with real verified audit head
@@ -1136,7 +1131,7 @@ def _record_episode(
         outro_png = ep_dir / "outro-card.png"
         _capture_html_png(browser, outro_html, ep_dir / "outro-card.html", outro_png, pacing.width, pacing.height)
         outro_mp4 = ep_dir / "act5-outro.mp4"
-        _still_to_smooth_clip(outro_png, outro_mp4, pacing.outro_card_seconds, pacing, "out")
+        _still_to_clip(outro_png, outro_mp4, pacing.outro_card_seconds, pacing)
         clips.append(outro_mp4)
     else:
         # Extract poster from terminal clip if UI was skipped

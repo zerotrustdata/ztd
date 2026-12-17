@@ -80,10 +80,19 @@ func (t *FileReadTool) Execute(ctx context.Context, args json.RawMessage) (CallT
 		return CallToolResult{}, fmt.Errorf("read_file: path is required")
 	}
 
-	// Resolve to absolute path
-	absPath, err := filepath.Abs(req.Path)
-	if err != nil {
-		return CallToolResult{}, fmt.Errorf("read_file: %w %s: %w", constants.ErrMCPGetAbsolutePath, req.Path, err)
+	// Resolve to absolute path (confined to workspace root when active).
+	var absPath string
+	if confinedPath, confined, err := resolveToolPath(ctx, req.Path); confined {
+		if err != nil {
+			return CallToolResult{}, fmt.Errorf("read_file: %w", err)
+		}
+		absPath = confinedPath
+	} else {
+		var err error
+		absPath, err = filepath.Abs(req.Path)
+		if err != nil {
+			return CallToolResult{}, fmt.Errorf("read_file: %w %s: %w", constants.ErrMCPGetAbsolutePath, req.Path, err)
+		}
 	}
 
 	// Every failure below returns an error, never a success result carrying

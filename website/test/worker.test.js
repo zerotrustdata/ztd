@@ -451,3 +451,40 @@ test('every configured /buy/ SKU redirects 303 to its live Payment Link without 
     assert.equal(response.headers.get('x-frame-options'), 'DENY', sku);
   }
 });
+
+test('worker routes /demos redirect and serves latest and versioned demo media with Range support', async () => {
+  const redir = await worker.fetch(new Request('https://zerotrustdata.io/demos'), { ASSETS: noAssets, RELEASES: releases({}) });
+  assert.equal(redir.status, 301);
+  assert.equal(redir.headers.get('location'), 'https://zerotrustdata.io/demos/');
+
+  const videoBytes = '0123456789abcdef';
+  const bucket = {
+    get: async (key, opts) => {
+      if (key === 'latest.json') return { body: '{"version": "2.3.2"}', size: 20, httpEtag: 'etag-l', text: async () => '{"version": "2.3.2"}' };
+      if (key === 'v2.3.2/demos/alex-operations.mp4') {
+        if (opts?.range) {
+          return { body: videoBytes.slice(0, 8), size: videoBytes.length, httpEtag: 'etag-v', range: { offset: 0, length: 8 } };
+        }
+        return { body: videoBytes, size: videoBytes.length, httpEtag: 'etag-v' };
+      }
+      return null;
+    }
+  };
+
+  const full = await worker.fetch(new Request('https://zerotrustdata.io/demos/media/alex-operations.mp4'), { ASSETS: noAssets, RELEASES: bucket });
+  assert.equal(full.status, 200);
+  assert.equal(full.headers.get('content-type'), 'video/mp4');
+  assert.equal(full.headers.get('accept-ranges'), 'bytes');
+  assert.equal(await full.text(), videoBytes);
+
+  const partial = await worker.fetch(new Request('https://zerotrustdata.io/v/2.3.2/demos/alex-operations.mp4', { headers: { range: 'bytes=0-7' } }), { ASSETS: noAssets, RELEASES: bucket });
+  assert.equal(partial.status, 206);
+  assert.equal(partial.headers.get('content-range'), 'bytes 0-7/16');
+  assert.equal(partial.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+  assert.equal(await partial.text(), '01234567');
+
+  const bad = await worker.fetch(new Request('https://zerotrustdata.io/demos/media/..%2Fetc%2Fpasswd'), { ASSETS: noAssets, RELEASES: bucket });
+  assert.equal(bad.status, 404);
+  const badExt = await worker.fetch(new Request('https://zerotrustdata.io/demos/media/alex-operations.exe'), { ASSETS: noAssets, RELEASES: bucket });
+  assert.equal(badExt.status, 404);
+});

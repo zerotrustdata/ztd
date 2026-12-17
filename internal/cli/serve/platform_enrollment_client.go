@@ -464,6 +464,7 @@ func operatorRuntimeConfig(cfg *config.Config) (json.RawMessage, error) {
 		ProviderBoundaryObserverId:           cfg.ProviderBoundaryObserver.ObserverID,
 		Platform:                             runtime.GOOS,
 		HeartbeatIntervalMs:                  uint32(cfg.HeartbeatInterval.Milliseconds()),
+		ExecutionProfile:                     models.OperatorExecutionProfileToProto(cfg.EffectiveExecutionProfile()),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", constants.ErrOperatorRuntimeConfigMarshal, err)

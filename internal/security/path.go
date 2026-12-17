@@ -9,6 +9,7 @@ package security
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -60,6 +61,80 @@ func ValidatePath(path string, root string) (string, error) {
 	}
 
 	return absPath, nil
+}
+
+// ConfinePathToWorkspace resolves path against workspaceRoot, resolves any
+// symlinks along existing path components, and fails closed if the target
+// escapes workspaceRoot or enters protected runtime (.ztd) state.
+func ConfinePathToWorkspace(path string, workspaceRoot string) (string, error) {
+	if strings.TrimSpace(workspaceRoot) == "" {
+		return "", fmt.Errorf("workspace root required: %w", constants.ErrOperatorWorkspacePathEscaped)
+	}
+	if strings.TrimSpace(path) == "" {
+		return "", fmt.Errorf("empty path: %w", constants.ErrPathValidation)
+	}
+
+	absRoot, err := filepath.Abs(workspaceRoot)
+	if err != nil {
+		return "", fmt.Errorf("resolve workspace root: %w", err)
+	}
+	evalRoot, err := resolveLongestExistingSymlinks(absRoot)
+	if err != nil {
+		return "", fmt.Errorf("evaluate workspace root: %w", err)
+	}
+
+	cleanInput := filepath.Clean(path)
+	if strings.Contains(cleanInput, "..") {
+		return "", fmt.Errorf("%w: path traversal in %q", constants.ErrOperatorWorkspacePathEscaped, path)
+	}
+
+	candidate := cleanInput
+	if !filepath.IsAbs(candidate) {
+		candidate = filepath.Join(evalRoot, candidate)
+	} else {
+		candidate = filepath.Clean(candidate)
+	}
+
+	resolvedCandidate, err := resolveLongestExistingSymlinks(candidate)
+	if err != nil {
+		return "", fmt.Errorf("%w: resolve %q: %w", constants.ErrOperatorWorkspacePathEscaped, path, err)
+	}
+
+	rel, err := filepath.Rel(evalRoot, resolvedCandidate)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("%w: %q is outside workspace", constants.ErrOperatorWorkspacePathEscaped, path)
+	}
+	if IsProtectedRuntimePath(rel) {
+		return "", fmt.Errorf("%w: %w: %q", constants.ErrOperatorWorkspacePathEscaped, constants.ErrFileEditProtectedRuntimePath, path)
+	}
+
+	return resolvedCandidate, nil
+}
+
+// resolveLongestExistingSymlinks resolves symlinks on the deepest existing
+// ancestor of target and reattaches any non-existent trailing segments.
+func resolveLongestExistingSymlinks(target string) (string, error) {
+	clean := filepath.Clean(target)
+	cur := clean
+	var trailing []string
+	for {
+		resolved, err := filepath.EvalSymlinks(cur)
+		if err == nil {
+			for i := len(trailing) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, trailing[i])
+			}
+			return filepath.Clean(resolved), nil
+		}
+		if !os.IsNotExist(err) {
+			return "", err
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return clean, nil
+		}
+		trailing = append(trailing, filepath.Base(cur))
+		cur = parent
+	}
 }
 
 // sensitiveReadPaths are system credential files no read or search tool may

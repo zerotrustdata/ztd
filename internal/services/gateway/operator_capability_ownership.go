@@ -33,6 +33,11 @@ func (s *DocumentStoreService) RegisterOperator(ctx context.Context, op *operato
 	if err := models.OperatorCapabilitiesFromProto(op.GetOperatorCapabilities()).Validate(); err != nil {
 		return err
 	}
+	if op.GetRuntimeConfig() != nil {
+		if err := operatorcapability.ValidateExecutionProfile(op.GetRuntimeConfig().GetExecutionProfile()); err != nil {
+			return err
+		}
+	}
 	raw, err := models.MarshalOperatorDocument(op)
 	if err != nil {
 		return fmt.Errorf("register operator: encode: %w", err)
@@ -66,6 +71,9 @@ func (s *DocumentStoreService) SetOperatorRuntimeConfig(ctx context.Context, id 
 		return err
 	}
 	if err := models.ValidateOperatorHostedProviders(capabilities.WithDefault(), cfg.GetInferenceHostedProviders()); err != nil {
+		return err
+	}
+	if err := operatorcapability.ValidateExecutionProfile(cfg.GetExecutionProfile()); err != nil {
 		return err
 	}
 	return s.db.ExecInImmediateTxWithRetry(ctx, func(conn *sql.Conn) error {

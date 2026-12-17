@@ -28,6 +28,7 @@ import (
 // LoadOptions contains all configuration values passed explicitly from main
 type LoadOptions struct {
 	OperatorCapabilities constants.OperatorCapabilities
+	ExecutionProfile     constants.OperatorExecutionProfile
 
 	// OperatorEndpoint is required
 	OperatorEndpoint string
@@ -42,6 +43,13 @@ type LoadOptions struct {
 
 	// Working directory
 	WorkDir string // Absolute path of the directory the Operator was launched from (--working-dir or os.Getwd())
+	// RuntimeBaseDir optionally separates the parent of .ztd/ from WorkDir
+	// (e.g. mobile apps keeping runtime state in filesDir/runtime and user files
+	// in filesDir/workspace). When empty, .ztd/ lives under WorkDir.
+	RuntimeBaseDir string
+	// Hostname optionally overrides os.Hostname() in heartbeats and enrollment
+	// metadata (useful on Android where os.Hostname() commonly returns "localhost").
+	Hostname string
 
 	// PKI and Secrets directories
 	PKIDir     string
@@ -324,6 +332,13 @@ type Config struct {
 	// are anchored to: the launch directory for an outbound Operator, and
 	// paths.EmbeddedOperatorWorkDir for the Gateway's embedded Operator.
 	WorkDir string
+	// RuntimeBaseDir is the parent directory containing .ztd/. Defaults to WorkDir.
+	RuntimeBaseDir string
+	// ExecutionProfile bounds which actions and native tools a data-capable
+	// Operator executes (HOST default, WORKSPACE_ONLY for mobile/sandboxed apps).
+	ExecutionProfile constants.OperatorExecutionProfile
+	// Hostname optionally overrides os.Hostname() in heartbeats when non-empty.
+	Hostname string
 
 	// PKI and Secrets directories
 	PKIDir     string
@@ -698,7 +713,20 @@ func Load(opts LoadOptions) (*Config, error) {
 			return nil, fmt.Errorf("%w: %q", constants.ErrConfigInvalidWorkingDir, opts.WorkDir)
 		}
 	}
-	runtimeDir := filepath.Join(workDir, constants.RuntimeDirname)
+	runtimeBaseDir := workDir
+	if strings.TrimSpace(opts.RuntimeBaseDir) != "" {
+		var err error
+		runtimeBaseDir, err = filepath.Abs(opts.RuntimeBaseDir)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %q", constants.ErrConfigInvalidWorkingDir, opts.RuntimeBaseDir)
+		}
+	}
+	runtimeDir := filepath.Join(runtimeBaseDir, constants.RuntimeDirname)
+
+	executionProfile, err := resolveExecutionProfile(opts.ExecutionProfile)
+	if err != nil {
+		return nil, err
+	}
 
 	if opts.OperatorEndpoint == "" {
 		return nil, constants.ErrEndpointRequired
@@ -708,12 +736,15 @@ func Load(opts LoadOptions) (*Config, error) {
 	tlsServerName := TLSServerName(opts.OperatorEndpoint)
 	cfg := &Config{
 		OperatorCapabilities: opts.OperatorCapabilities.Canonical(),
+		ExecutionProfile:     executionProfile,
 		// From options
-		CloudMode:     opts.CloudMode,
-		CloudProvider: opts.CloudProvider,
-		WorkDir:       workDir,
-		PKIDir:        opts.PKIDir,
-		SecretsDir:    opts.SecretsDir,
+		CloudMode:      opts.CloudMode,
+		CloudProvider:  opts.CloudProvider,
+		WorkDir:        workDir,
+		RuntimeBaseDir: runtimeBaseDir,
+		Hostname:       strings.TrimSpace(opts.Hostname),
+		PKIDir:         opts.PKIDir,
+		SecretsDir:     opts.SecretsDir,
 
 		// Derived values - ports default to values from paths.json
 		Endpoint:  opts.OperatorEndpoint,
@@ -1043,6 +1074,32 @@ func GatewayDialHost(endpoint string) string {
 		return endpoint
 	}
 	return constants.LocalhostIP
+}
+
+// EffectiveExecutionProfile returns the configured execution profile,
+// defaulting an unset profile to HOST.
+func (cfg *Config) EffectiveExecutionProfile() constants.OperatorExecutionProfile {
+	if cfg == nil || cfg.ExecutionProfile == "" {
+		return constants.OperatorExecutionProfileHost
+	}
+	return cfg.ExecutionProfile
+}
+
+// IsWorkspaceOnly reports whether this runtime is confined to workspace-only
+// file and audit operations (no arbitrary shell or host-admin actions).
+func (cfg *Config) IsWorkspaceOnly() bool {
+	return cfg.EffectiveExecutionProfile() == constants.OperatorExecutionProfileWorkspaceOnly
+}
+
+func resolveExecutionProfile(profile constants.OperatorExecutionProfile) (constants.OperatorExecutionProfile, error) {
+	switch profile {
+	case "", constants.OperatorExecutionProfileHost:
+		return constants.OperatorExecutionProfileHost, nil
+	case constants.OperatorExecutionProfileWorkspaceOnly:
+		return constants.OperatorExecutionProfileWorkspaceOnly, nil
+	default:
+		return "", fmt.Errorf("%w: %q", constants.ErrOperatorExecutionProfileInvalid, profile)
+	}
 }
 
 // EffectiveOperatorCapabilities resolves all configured capabilities in stable order.

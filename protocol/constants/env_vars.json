@@ -199,6 +199,12 @@
       "category": "host",
       "description": "llama.cpp cache directory, which llama-server reads before HF_HOME, XDG_CACHE_HOME, HOME, USERPROFILE, and LOCALAPPDATA for its own and its Hugging Face cache; the managed router's environment pins it to an empty private directory, so the router never derives a cache from the user profile or lists a host Hugging Face cache"
     },
+    "LDLibraryPath": {
+      "_go_const": "EnvVar.LDLibraryPath",
+      "value": "LD_LIBRARY_PATH",
+      "category": "host",
+      "description": "Dynamic linker search path; on Android, the managed llama-server router pins it to the server binary's nativeLibraryDir so companion shared libraries load without inheriting host environment variables"
+    },
     "GOCache": {
       "_go_const": "EnvVar.GOCache",
       "value": "GOCACHE",

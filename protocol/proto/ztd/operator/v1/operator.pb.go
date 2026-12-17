@@ -248,6 +248,59 @@ func (HeartbeatType) EnumDescriptor() ([]byte, []int) {
 	return file_ztd_operator_v1_operator_proto_rawDescGZIP(), []int{3}
 }
 
+// OperatorExecutionProfile bounds which actions and native tools a data-capable
+// Operator may execute. HOST (default when unspecified) allows full host-level
+// execution; WORKSPACE_ONLY restricts execution to workspace-confined file and
+// audit operations (used by mobile and sandboxed embedded runtimes).
+type OperatorExecutionProfile int32
+
+const (
+	OperatorExecutionProfile_OPERATOR_EXECUTION_PROFILE_UNSPECIFIED    OperatorExecutionProfile = 0
+	OperatorExecutionProfile_OPERATOR_EXECUTION_PROFILE_HOST           OperatorExecutionProfile = 1
+	OperatorExecutionProfile_OPERATOR_EXECUTION_PROFILE_WORKSPACE_ONLY OperatorExecutionProfile = 2
+)
+
+// Enum value maps for OperatorExecutionProfile.
+var (
+	OperatorExecutionProfile_name = map[int32]string{
+		0: "OPERATOR_EXECUTION_PROFILE_UNSPECIFIED",
+		1: "OPERATOR_EXECUTION_PROFILE_HOST",
+		2: "OPERATOR_EXECUTION_PROFILE_WORKSPACE_ONLY",
+	}
+	OperatorExecutionProfile_value = map[string]int32{
+		"OPERATOR_EXECUTION_PROFILE_UNSPECIFIED":    0,
+		"OPERATOR_EXECUTION_PROFILE_HOST":           1,
+		"OPERATOR_EXECUTION_PROFILE_WORKSPACE_ONLY": 2,
+	}
+)
+
+func (x OperatorExecutionProfile) Enum() *OperatorExecutionProfile {
+	p := new(OperatorExecutionProfile)
+	*p = x
+	return p
+}
+
+func (x OperatorExecutionProfile) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (OperatorExecutionProfile) Descriptor() protoreflect.EnumDescriptor {
+	return file_ztd_operator_v1_operator_proto_enumTypes[4].Descriptor()
+}
+
+func (OperatorExecutionProfile) Type() protoreflect.EnumType {
+	return &file_ztd_operator_v1_operator_proto_enumTypes[4]
+}
+
+func (x OperatorExecutionProfile) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use OperatorExecutionProfile.Descriptor instead.
+func (OperatorExecutionProfile) EnumDescriptor() ([]byte, []int) {
+	return file_ztd_operator_v1_operator_proto_rawDescGZIP(), []int{4}
+}
+
 type DeterministicStageKind int32
 
 const (
@@ -296,11 +349,11 @@ func (x DeterministicStageKind) String() string {
 }
 
 func (DeterministicStageKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_ztd_operator_v1_operator_proto_enumTypes[4].Descriptor()
+	return file_ztd_operator_v1_operator_proto_enumTypes[5].Descriptor()
 }
 
 func (DeterministicStageKind) Type() protoreflect.EnumType {
-	return &file_ztd_operator_v1_operator_proto_enumTypes[4]
+	return &file_ztd_operator_v1_operator_proto_enumTypes[5]
 }
 
 func (x DeterministicStageKind) Number() protoreflect.EnumNumber {
@@ -309,7 +362,7 @@ func (x DeterministicStageKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use DeterministicStageKind.Descriptor instead.
 func (DeterministicStageKind) EnumDescriptor() ([]byte, []int) {
-	return file_ztd_operator_v1_operator_proto_rawDescGZIP(), []int{4}
+	return file_ztd_operator_v1_operator_proto_rawDescGZIP(), []int{5}
 }
 
 type DeterministicStageOutcome int32
@@ -351,11 +404,11 @@ func (x DeterministicStageOutcome) String() string {
 }
 
 func (DeterministicStageOutcome) Descriptor() protoreflect.EnumDescriptor {
-	return file_ztd_operator_v1_operator_proto_enumTypes[5].Descriptor()
+	return file_ztd_operator_v1_operator_proto_enumTypes[6].Descriptor()
 }
 
 func (DeterministicStageOutcome) Type() protoreflect.EnumType {
-	return &file_ztd_operator_v1_operator_proto_enumTypes[5]
+	return &file_ztd_operator_v1_operator_proto_enumTypes[6]
 }
 
 func (x DeterministicStageOutcome) Number() protoreflect.EnumNumber {
@@ -364,7 +417,7 @@ func (x DeterministicStageOutcome) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use DeterministicStageOutcome.Descriptor instead.
 func (DeterministicStageOutcome) EnumDescriptor() ([]byte, []int) {
-	return file_ztd_operator_v1_operator_proto_rawDescGZIP(), []int{5}
+	return file_ztd_operator_v1_operator_proto_rawDescGZIP(), []int{6}
 }
 
 // ReceiptFailureCode is the typed classification of a FAILED EventReceipt.
@@ -504,11 +557,11 @@ func (x ReceiptFailureCode) String() string {
 }
 
 func (ReceiptFailureCode) Descriptor() protoreflect.EnumDescriptor {
-	return file_ztd_operator_v1_operator_proto_enumTypes[6].Descriptor()
+	return file_ztd_operator_v1_operator_proto_enumTypes[7].Descriptor()
 }
 
 func (ReceiptFailureCode) Type() protoreflect.EnumType {
-	return &file_ztd_operator_v1_operator_proto_enumTypes[6]
+	return &file_ztd_operator_v1_operator_proto_enumTypes[7]
 }
 
 func (x ReceiptFailureCode) Number() protoreflect.EnumNumber {
@@ -517,7 +570,7 @@ func (x ReceiptFailureCode) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ReceiptFailureCode.Descriptor instead.
 func (ReceiptFailureCode) EnumDescriptor() ([]byte, []int) {
-	return file_ztd_operator_v1_operator_proto_rawDescGZIP(), []int{6}
+	return file_ztd_operator_v1_operator_proto_rawDescGZIP(), []int{7}
 }
 
 // GovernanceRejectionCode names the verification check that rejected a
@@ -637,11 +690,11 @@ func (x GovernanceRejectionCode) String() string {
 }
 
 func (GovernanceRejectionCode) Descriptor() protoreflect.EnumDescriptor {
-	return file_ztd_operator_v1_operator_proto_enumTypes[7].Descriptor()
+	return file_ztd_operator_v1_operator_proto_enumTypes[8].Descriptor()
 }
 
 func (GovernanceRejectionCode) Type() protoreflect.EnumType {
-	return &file_ztd_operator_v1_operator_proto_enumTypes[7]
+	return &file_ztd_operator_v1_operator_proto_enumTypes[8]
 }
 
 func (x GovernanceRejectionCode) Number() protoreflect.EnumNumber {
@@ -650,7 +703,7 @@ func (x GovernanceRejectionCode) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use GovernanceRejectionCode.Descriptor instead.
 func (GovernanceRejectionCode) EnumDescriptor() ([]byte, []int) {
-	return file_ztd_operator_v1_operator_proto_rawDescGZIP(), []int{7}
+	return file_ztd_operator_v1_operator_proto_rawDescGZIP(), []int{8}
 }
 
 // IngressRefusalCode classifies a refusal that happens before a GovernanceEnvelope
@@ -743,11 +796,11 @@ func (x IngressRefusalCode) String() string {
 }
 
 func (IngressRefusalCode) Descriptor() protoreflect.EnumDescriptor {
-	return file_ztd_operator_v1_operator_proto_enumTypes[8].Descriptor()
+	return file_ztd_operator_v1_operator_proto_enumTypes[9].Descriptor()
 }
 
 func (IngressRefusalCode) Type() protoreflect.EnumType {
-	return &file_ztd_operator_v1_operator_proto_enumTypes[8]
+	return &file_ztd_operator_v1_operator_proto_enumTypes[9]
 }
 
 func (x IngressRefusalCode) Number() protoreflect.EnumNumber {
@@ -756,7 +809,7 @@ func (x IngressRefusalCode) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use IngressRefusalCode.Descriptor instead.
 func (IngressRefusalCode) EnumDescriptor() ([]byte, []int) {
-	return file_ztd_operator_v1_operator_proto_rawDescGZIP(), []int{8}
+	return file_ztd_operator_v1_operator_proto_rawDescGZIP(), []int{9}
 }
 
 // ParameterCountSource distinguishes exact provider metadata from rounded labels.
@@ -793,11 +846,11 @@ func (x ParameterCountSource) String() string {
 }
 
 func (ParameterCountSource) Descriptor() protoreflect.EnumDescriptor {
-	return file_ztd_operator_v1_operator_proto_enumTypes[9].Descriptor()
+	return file_ztd_operator_v1_operator_proto_enumTypes[10].Descriptor()
 }
 
 func (ParameterCountSource) Type() protoreflect.EnumType {
-	return &file_ztd_operator_v1_operator_proto_enumTypes[9]
+	return &file_ztd_operator_v1_operator_proto_enumTypes[10]
 }
 
 func (x ParameterCountSource) Number() protoreflect.EnumNumber {
@@ -806,7 +859,7 @@ func (x ParameterCountSource) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ParameterCountSource.Descriptor instead.
 func (ParameterCountSource) EnumDescriptor() ([]byte, []int) {
-	return file_ztd_operator_v1_operator_proto_rawDescGZIP(), []int{9}
+	return file_ztd_operator_v1_operator_proto_rawDescGZIP(), []int{10}
 }
 
 // ModelRole identifies the chat-tier role for a governed inference request.
@@ -846,11 +899,11 @@ func (x ModelRole) String() string {
 }
 
 func (ModelRole) Descriptor() protoreflect.EnumDescriptor {
-	return file_ztd_operator_v1_operator_proto_enumTypes[10].Descriptor()
+	return file_ztd_operator_v1_operator_proto_enumTypes[11].Descriptor()
 }
 
 func (ModelRole) Type() protoreflect.EnumType {
-	return &file_ztd_operator_v1_operator_proto_enumTypes[10]
+	return &file_ztd_operator_v1_operator_proto_enumTypes[11]
 }
 
 func (x ModelRole) Number() protoreflect.EnumNumber {
@@ -859,7 +912,7 @@ func (x ModelRole) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ModelRole.Descriptor instead.
 func (ModelRole) EnumDescriptor() ([]byte, []int) {
-	return file_ztd_operator_v1_operator_proto_rawDescGZIP(), []int{10}
+	return file_ztd_operator_v1_operator_proto_rawDescGZIP(), []int{11}
 }
 
 // InferenceMessageRole identifies the semantic role of one ordered conversation turn.
@@ -902,11 +955,11 @@ func (x InferenceMessageRole) String() string {
 }
 
 func (InferenceMessageRole) Descriptor() protoreflect.EnumDescriptor {
-	return file_ztd_operator_v1_operator_proto_enumTypes[11].Descriptor()
+	return file_ztd_operator_v1_operator_proto_enumTypes[12].Descriptor()
 }
 
 func (InferenceMessageRole) Type() protoreflect.EnumType {
-	return &file_ztd_operator_v1_operator_proto_enumTypes[11]
+	return &file_ztd_operator_v1_operator_proto_enumTypes[12]
 }
 
 func (x InferenceMessageRole) Number() protoreflect.EnumNumber {
@@ -915,7 +968,7 @@ func (x InferenceMessageRole) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use InferenceMessageRole.Descriptor instead.
 func (InferenceMessageRole) EnumDescriptor() ([]byte, []int) {
-	return file_ztd_operator_v1_operator_proto_rawDescGZIP(), []int{11}
+	return file_ztd_operator_v1_operator_proto_rawDescGZIP(), []int{12}
 }
 
 type InferenceToolChoiceMode int32
@@ -954,11 +1007,11 @@ func (x InferenceToolChoiceMode) String() string {
 }
 
 func (InferenceToolChoiceMode) Descriptor() protoreflect.EnumDescriptor {
-	return file_ztd_operator_v1_operator_proto_enumTypes[12].Descriptor()
+	return file_ztd_operator_v1_operator_proto_enumTypes[13].Descriptor()
 }
 
 func (InferenceToolChoiceMode) Type() protoreflect.EnumType {
-	return &file_ztd_operator_v1_operator_proto_enumTypes[12]
+	return &file_ztd_operator_v1_operator_proto_enumTypes[13]
 }
 
 func (x InferenceToolChoiceMode) Number() protoreflect.EnumNumber {
@@ -967,7 +1020,7 @@ func (x InferenceToolChoiceMode) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use InferenceToolChoiceMode.Descriptor instead.
 func (InferenceToolChoiceMode) EnumDescriptor() ([]byte, []int) {
-	return file_ztd_operator_v1_operator_proto_rawDescGZIP(), []int{12}
+	return file_ztd_operator_v1_operator_proto_rawDescGZIP(), []int{13}
 }
 
 type InferenceTimingSource int32
@@ -1000,11 +1053,11 @@ func (x InferenceTimingSource) String() string {
 }
 
 func (InferenceTimingSource) Descriptor() protoreflect.EnumDescriptor {
-	return file_ztd_operator_v1_operator_proto_enumTypes[13].Descriptor()
+	return file_ztd_operator_v1_operator_proto_enumTypes[14].Descriptor()
 }
 
 func (InferenceTimingSource) Type() protoreflect.EnumType {
-	return &file_ztd_operator_v1_operator_proto_enumTypes[13]
+	return &file_ztd_operator_v1_operator_proto_enumTypes[14]
 }
 
 func (x InferenceTimingSource) Number() protoreflect.EnumNumber {
@@ -1013,7 +1066,7 @@ func (x InferenceTimingSource) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use InferenceTimingSource.Descriptor instead.
 func (InferenceTimingSource) EnumDescriptor() ([]byte, []int) {
-	return file_ztd_operator_v1_operator_proto_rawDescGZIP(), []int{13}
+	return file_ztd_operator_v1_operator_proto_rawDescGZIP(), []int{14}
 }
 
 type InferenceLoadState int32
@@ -1052,11 +1105,11 @@ func (x InferenceLoadState) String() string {
 }
 
 func (InferenceLoadState) Descriptor() protoreflect.EnumDescriptor {
-	return file_ztd_operator_v1_operator_proto_enumTypes[14].Descriptor()
+	return file_ztd_operator_v1_operator_proto_enumTypes[15].Descriptor()
 }
 
 func (InferenceLoadState) Type() protoreflect.EnumType {
-	return &file_ztd_operator_v1_operator_proto_enumTypes[14]
+	return &file_ztd_operator_v1_operator_proto_enumTypes[15]
 }
 
 func (x InferenceLoadState) Number() protoreflect.EnumNumber {
@@ -1065,7 +1118,7 @@ func (x InferenceLoadState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use InferenceLoadState.Descriptor instead.
 func (InferenceLoadState) EnumDescriptor() ([]byte, []int) {
-	return file_ztd_operator_v1_operator_proto_rawDescGZIP(), []int{14}
+	return file_ztd_operator_v1_operator_proto_rawDescGZIP(), []int{15}
 }
 
 type InferenceRetryClassification int32
@@ -1101,11 +1154,11 @@ func (x InferenceRetryClassification) String() string {
 }
 
 func (InferenceRetryClassification) Descriptor() protoreflect.EnumDescriptor {
-	return file_ztd_operator_v1_operator_proto_enumTypes[15].Descriptor()
+	return file_ztd_operator_v1_operator_proto_enumTypes[16].Descriptor()
 }
 
 func (InferenceRetryClassification) Type() protoreflect.EnumType {
-	return &file_ztd_operator_v1_operator_proto_enumTypes[15]
+	return &file_ztd_operator_v1_operator_proto_enumTypes[16]
 }
 
 func (x InferenceRetryClassification) Number() protoreflect.EnumNumber {
@@ -1114,7 +1167,7 @@ func (x InferenceRetryClassification) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use InferenceRetryClassification.Descriptor instead.
 func (InferenceRetryClassification) EnumDescriptor() ([]byte, []int) {
-	return file_ztd_operator_v1_operator_proto_rawDescGZIP(), []int{15}
+	return file_ztd_operator_v1_operator_proto_rawDescGZIP(), []int{16}
 }
 
 type InferenceProviderAttemptStatus int32
@@ -1153,11 +1206,11 @@ func (x InferenceProviderAttemptStatus) String() string {
 }
 
 func (InferenceProviderAttemptStatus) Descriptor() protoreflect.EnumDescriptor {
-	return file_ztd_operator_v1_operator_proto_enumTypes[16].Descriptor()
+	return file_ztd_operator_v1_operator_proto_enumTypes[17].Descriptor()
 }
 
 func (InferenceProviderAttemptStatus) Type() protoreflect.EnumType {
-	return &file_ztd_operator_v1_operator_proto_enumTypes[16]
+	return &file_ztd_operator_v1_operator_proto_enumTypes[17]
 }
 
 func (x InferenceProviderAttemptStatus) Number() protoreflect.EnumNumber {
@@ -1166,7 +1219,7 @@ func (x InferenceProviderAttemptStatus) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use InferenceProviderAttemptStatus.Descriptor instead.
 func (InferenceProviderAttemptStatus) EnumDescriptor() ([]byte, []int) {
-	return file_ztd_operator_v1_operator_proto_rawDescGZIP(), []int{16}
+	return file_ztd_operator_v1_operator_proto_rawDescGZIP(), []int{17}
 }
 
 // InferenceDispatchFailureCode is the typed classification of a failed
@@ -1357,11 +1410,11 @@ func (x InferenceDispatchFailureCode) String() string {
 }
 
 func (InferenceDispatchFailureCode) Descriptor() protoreflect.EnumDescriptor {
-	return file_ztd_operator_v1_operator_proto_enumTypes[17].Descriptor()
+	return file_ztd_operator_v1_operator_proto_enumTypes[18].Descriptor()
 }
 
 func (InferenceDispatchFailureCode) Type() protoreflect.EnumType {
-	return &file_ztd_operator_v1_operator_proto_enumTypes[17]
+	return &file_ztd_operator_v1_operator_proto_enumTypes[18]
 }
 
 func (x InferenceDispatchFailureCode) Number() protoreflect.EnumNumber {
@@ -1370,7 +1423,7 @@ func (x InferenceDispatchFailureCode) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use InferenceDispatchFailureCode.Descriptor instead.
 func (InferenceDispatchFailureCode) EnumDescriptor() ([]byte, []int) {
-	return file_ztd_operator_v1_operator_proto_rawDescGZIP(), []int{17}
+	return file_ztd_operator_v1_operator_proto_rawDescGZIP(), []int{18}
 }
 
 // RunShellCommandArguments is the shared typed argument contract for the
@@ -4386,8 +4439,11 @@ type OperatorRuntimeConfig struct {
 	// -gpu-layers, -parallel, -device, -models-max). Unset when no tuning flag
 	// is set.
 	InferenceLlamacppTuning *LlamaCppTuning `protobuf:"bytes,29,opt,name=inference_llamacpp_tuning,json=inferenceLlamacppTuning,proto3" json:"inference_llamacpp_tuning,omitempty"`
-	unknownFields           protoimpl.UnknownFields
-	sizeCache               protoimpl.SizeCache
+	// Execution boundary profile for data-capable Operators. Unspecified defaults
+	// to HOST; mobile/sandboxed runtimes declare WORKSPACE_ONLY.
+	ExecutionProfile OperatorExecutionProfile `protobuf:"varint,30,opt,name=execution_profile,json=executionProfile,proto3,enum=ztd.operator.v1.OperatorExecutionProfile" json:"execution_profile,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *OperatorRuntimeConfig) Reset() {
@@ -4579,6 +4635,13 @@ func (x *OperatorRuntimeConfig) GetInferenceLlamacppTuning() *LlamaCppTuning {
 		return x.InferenceLlamacppTuning
 	}
 	return nil
+}
+
+func (x *OperatorRuntimeConfig) GetExecutionProfile() OperatorExecutionProfile {
+	if x != nil {
+		return x.ExecutionProfile
+	}
+	return OperatorExecutionProfile_OPERATOR_EXECUTION_PROFILE_UNSPECIFIED
 }
 
 // LlamaCppTuning is the typed llama-server tuning a managed router passes to
@@ -15673,7 +15736,7 @@ const file_ztd_operator_v1_operator_proto_rawDesc = "" +
 	"\asuccess\x18\x01 \x01(\bR\asuccess\x12\x1f\n" +
 	"\voperator_id\x18\x02 \x01(\tR\n" +
 	"operatorId\x12\x14\n" +
-	"\x05error\x18\x03 \x01(\tR\x05error\"\xaf\v\n" +
+	"\x05error\x18\x03 \x01(\tR\x05error\"\x87\f\n" +
 	"\x15OperatorRuntimeConfig\x12\x1d\n" +
 	"\n" +
 	"cloud_mode\x18\x01 \x01(\bR\tcloudMode\x12%\n" +
@@ -15698,7 +15761,8 @@ const file_ztd_operator_v1_operator_proto_rawDesc = "" +
 	"(provenance_operator_model_storage_format\x18\x1a \x01(\tR$provenanceOperatorModelStorageFormat\x12<\n" +
 	"\x1ainference_hosted_providers\x18\x1b \x03(\tR\x18inferenceHostedProviders\x12<\n" +
 	"\x1ainference_llamacpp_managed\x18\x1c \x01(\bR\x18inferenceLlamacppManaged\x12[\n" +
-	"\x19inference_llamacpp_tuning\x18\x1d \x01(\v2\x1f.ztd.operator.v1.LlamaCppTuningR\x17inferenceLlamacppTuningJ\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\x06\x10\aJ\x04\b\n" +
+	"\x19inference_llamacpp_tuning\x18\x1d \x01(\v2\x1f.ztd.operator.v1.LlamaCppTuningR\x17inferenceLlamacppTuning\x12V\n" +
+	"\x11execution_profile\x18\x1e \x01(\x0e2).ztd.operator.v1.OperatorExecutionProfileR\x10executionProfileJ\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\x06\x10\aJ\x04\b\n" +
 	"\x10\vJ\x04\b\f\x10\rJ\x04\b\r\x10\x0eR\x15local_storage_enabledR\x11inference_enabledR\thttp_portR\"provider_boundary_observer_enabledR\x1bprovenance_operator_enabledR\x06no_git\"\x9d\x01\n" +
 	"\x0eLlamaCppTuning\x12\x19\n" +
 	"\bctx_size\x18\x01 \x01(\x05R\actxSize\x12\x1d\n" +
@@ -16722,7 +16786,11 @@ const file_ztd_operator_v1_operator_proto_rawDesc = "" +
 	"\rHeartbeatType\x12\x1e\n" +
 	"\x1aHEARTBEAT_TYPE_UNSPECIFIED\x10\x00\x12\x1c\n" +
 	"\x18HEARTBEAT_TYPE_AUTOMATIC\x10\x01\x12\x19\n" +
-	"\x15HEARTBEAT_TYPE_MANUAL\x10\x02*\xf9\x02\n" +
+	"\x15HEARTBEAT_TYPE_MANUAL\x10\x02*\x9a\x01\n" +
+	"\x18OperatorExecutionProfile\x12*\n" +
+	"&OPERATOR_EXECUTION_PROFILE_UNSPECIFIED\x10\x00\x12#\n" +
+	"\x1fOPERATOR_EXECUTION_PROFILE_HOST\x10\x01\x12-\n" +
+	")OPERATOR_EXECUTION_PROFILE_WORKSPACE_ONLY\x10\x02*\xf9\x02\n" +
 	"\x16DeterministicStageKind\x12(\n" +
 	"$DETERMINISTIC_STAGE_KIND_UNSPECIFIED\x10\x00\x12(\n" +
 	"$DETERMINISTIC_STAGE_KIND_L1_DOCTRINE\x10\x01\x12(\n" +
@@ -16934,360 +17002,362 @@ func file_ztd_operator_v1_operator_proto_rawDescGZIP() []byte {
 	return file_ztd_operator_v1_operator_proto_rawDescData
 }
 
-var file_ztd_operator_v1_operator_proto_enumTypes = make([]protoimpl.EnumInfo, 18)
+var file_ztd_operator_v1_operator_proto_enumTypes = make([]protoimpl.EnumInfo, 19)
 var file_ztd_operator_v1_operator_proto_msgTypes = make([]protoimpl.MessageInfo, 169)
 var file_ztd_operator_v1_operator_proto_goTypes = []any{
 	(ExecutionStatus)(0),                                                 // 0: ztd.operator.v1.ExecutionStatus
 	(L3Status)(0),                                                        // 1: ztd.operator.v1.L3Status
 	(L2Status)(0),                                                        // 2: ztd.operator.v1.L2Status
 	(HeartbeatType)(0),                                                   // 3: ztd.operator.v1.HeartbeatType
-	(DeterministicStageKind)(0),                                          // 4: ztd.operator.v1.DeterministicStageKind
-	(DeterministicStageOutcome)(0),                                       // 5: ztd.operator.v1.DeterministicStageOutcome
-	(ReceiptFailureCode)(0),                                              // 6: ztd.operator.v1.ReceiptFailureCode
-	(GovernanceRejectionCode)(0),                                         // 7: ztd.operator.v1.GovernanceRejectionCode
-	(IngressRefusalCode)(0),                                              // 8: ztd.operator.v1.IngressRefusalCode
-	(ParameterCountSource)(0),                                            // 9: ztd.operator.v1.ParameterCountSource
-	(ModelRole)(0),                                                       // 10: ztd.operator.v1.ModelRole
-	(InferenceMessageRole)(0),                                            // 11: ztd.operator.v1.InferenceMessageRole
-	(InferenceToolChoiceMode)(0),                                         // 12: ztd.operator.v1.InferenceToolChoiceMode
-	(InferenceTimingSource)(0),                                           // 13: ztd.operator.v1.InferenceTimingSource
-	(InferenceLoadState)(0),                                              // 14: ztd.operator.v1.InferenceLoadState
-	(InferenceRetryClassification)(0),                                    // 15: ztd.operator.v1.InferenceRetryClassification
-	(InferenceProviderAttemptStatus)(0),                                  // 16: ztd.operator.v1.InferenceProviderAttemptStatus
-	(InferenceDispatchFailureCode)(0),                                    // 17: ztd.operator.v1.InferenceDispatchFailureCode
-	(*RunShellCommandArguments)(nil),                                     // 18: ztd.operator.v1.RunShellCommandArguments
-	(*CommandRequested)(nil),                                             // 19: ztd.operator.v1.CommandRequested
-	(*CommandCancelRequested)(nil),                                       // 20: ztd.operator.v1.CommandCancelRequested
-	(*FileEditRequested)(nil),                                            // 21: ztd.operator.v1.FileEditRequested
-	(*EvaluationWorkspaceSeedRequested)(nil),                             // 22: ztd.operator.v1.EvaluationWorkspaceSeedRequested
-	(*EvaluationWorkspaceSeedResult)(nil),                                // 23: ztd.operator.v1.EvaluationWorkspaceSeedResult
-	(*FsListRequested)(nil),                                              // 24: ztd.operator.v1.FsListRequested
-	(*FsReadRequested)(nil),                                              // 25: ztd.operator.v1.FsReadRequested
-	(*HeartbeatRequested)(nil),                                           // 26: ztd.operator.v1.HeartbeatRequested
-	(*FsGrepRequested)(nil),                                              // 27: ztd.operator.v1.FsGrepRequested
-	(*CheckPortRequested)(nil),                                           // 28: ztd.operator.v1.CheckPortRequested
-	(*FetchLogsRequested)(nil),                                           // 29: ztd.operator.v1.FetchLogsRequested
-	(*FetchHistoryRequested)(nil),                                        // 30: ztd.operator.v1.FetchHistoryRequested
-	(*FetchFileHistoryRequested)(nil),                                    // 31: ztd.operator.v1.FetchFileHistoryRequested
-	(*FetchFileDiffRequested)(nil),                                       // 32: ztd.operator.v1.FetchFileDiffRequested
-	(*RestoreFileRequested)(nil),                                         // 33: ztd.operator.v1.RestoreFileRequested
-	(*OperatorDeployRequested)(nil),                                      // 34: ztd.operator.v1.OperatorDeployRequested
-	(*DirectCommandAuditRequested)(nil),                                  // 35: ztd.operator.v1.DirectCommandAuditRequested
-	(*DirectCommandResultAuditRequested)(nil),                            // 36: ztd.operator.v1.DirectCommandResultAuditRequested
-	(*AuditMsgRequested)(nil),                                            // 37: ztd.operator.v1.AuditMsgRequested
-	(*DocumentUpdateRequested)(nil),                                      // 38: ztd.operator.v1.DocumentUpdateRequested
-	(*DocumentDeleteRequested)(nil),                                      // 39: ztd.operator.v1.DocumentDeleteRequested
-	(*SignCertificateRequested)(nil),                                     // 40: ztd.operator.v1.SignCertificateRequested
-	(*SignCertificateResult)(nil),                                        // 41: ztd.operator.v1.SignCertificateResult
-	(*RevokeCertificateRequested)(nil),                                   // 42: ztd.operator.v1.RevokeCertificateRequested
-	(*RevokeCertificateResult)(nil),                                      // 43: ztd.operator.v1.RevokeCertificateResult
-	(*GetRevocationBundleRequested)(nil),                                 // 44: ztd.operator.v1.GetRevocationBundleRequested
-	(*GetRevocationBundleResult)(nil),                                    // 45: ztd.operator.v1.GetRevocationBundleResult
-	(*CreateDeviceLinkRequested)(nil),                                    // 46: ztd.operator.v1.CreateDeviceLinkRequested
-	(*DeviceLink)(nil),                                                   // 47: ztd.operator.v1.DeviceLink
-	(*DeviceLinkResult)(nil),                                             // 48: ztd.operator.v1.DeviceLinkResult
-	(*ListDeviceLinksRequested)(nil),                                     // 49: ztd.operator.v1.ListDeviceLinksRequested
-	(*ListDeviceLinksResult)(nil),                                        // 50: ztd.operator.v1.ListDeviceLinksResult
-	(*DeleteDeviceLinkRequested)(nil),                                    // 51: ztd.operator.v1.DeleteDeviceLinkRequested
-	(*TerminateOperatorRequested)(nil),                                   // 52: ztd.operator.v1.TerminateOperatorRequested
-	(*TerminateOperatorResult)(nil),                                      // 53: ztd.operator.v1.TerminateOperatorResult
-	(*ListOperatorSlotsRequested)(nil),                                   // 54: ztd.operator.v1.ListOperatorSlotsRequested
-	(*ListOperatorSlotsResult)(nil),                                      // 55: ztd.operator.v1.ListOperatorSlotsResult
-	(*BindOperatorsRequested)(nil),                                       // 56: ztd.operator.v1.BindOperatorsRequested
-	(*BindOperatorsResult)(nil),                                          // 57: ztd.operator.v1.BindOperatorsResult
-	(*UnbindOperatorsRequested)(nil),                                     // 58: ztd.operator.v1.UnbindOperatorsRequested
-	(*UnbindOperatorsResult)(nil),                                        // 59: ztd.operator.v1.UnbindOperatorsResult
-	(*SetTargetContextRequested)(nil),                                    // 60: ztd.operator.v1.SetTargetContextRequested
-	(*SetTargetContextResult)(nil),                                       // 61: ztd.operator.v1.SetTargetContextResult
-	(*OperatorRuntimeConfig)(nil),                                        // 62: ztd.operator.v1.OperatorRuntimeConfig
-	(*LlamaCppTuning)(nil),                                               // 63: ztd.operator.v1.LlamaCppTuning
-	(*OperatorDocument)(nil),                                             // 64: ztd.operator.v1.OperatorDocument
-	(*ShutdownRequested)(nil),                                            // 65: ztd.operator.v1.ShutdownRequested
-	(*EvalAnswerRequested)(nil),                                          // 66: ztd.operator.v1.EvalAnswerRequested
-	(*McpCallRequested)(nil),                                             // 67: ztd.operator.v1.McpCallRequested
-	(*A2ACallRequested)(nil),                                             // 68: ztd.operator.v1.A2aCallRequested
-	(*McpResourceListRequested)(nil),                                     // 69: ztd.operator.v1.McpResourceListRequested
-	(*McpResourceReadRequested)(nil),                                     // 70: ztd.operator.v1.McpResourceReadRequested
-	(*McpPromptListRequested)(nil),                                       // 71: ztd.operator.v1.McpPromptListRequested
-	(*McpPromptGetRequested)(nil),                                        // 72: ztd.operator.v1.McpPromptGetRequested
-	(*DeterministicStageEvidence)(nil),                                   // 73: ztd.operator.v1.DeterministicStageEvidence
-	(*ReceiptPersistenceAttestation)(nil),                                // 74: ztd.operator.v1.ReceiptPersistenceAttestation
-	(*EventReceipt)(nil),                                                 // 75: ztd.operator.v1.EventReceipt
-	(*ConsensusVoteInference)(nil),                                       // 76: ztd.operator.v1.ConsensusVoteInference
-	(*GovernanceDeliberationResult)(nil),                                 // 77: ztd.operator.v1.GovernanceDeliberationResult
-	(*GovernanceRejection)(nil),                                          // 78: ztd.operator.v1.GovernanceRejection
-	(*IngressRefusal)(nil),                                               // 79: ztd.operator.v1.IngressRefusal
-	(*GovernedDispatchResult)(nil),                                       // 80: ztd.operator.v1.GovernedDispatchResult
-	(*CommitmentAttestation)(nil),                                        // 81: ztd.operator.v1.CommitmentAttestation
-	(*CommandResult)(nil),                                                // 82: ztd.operator.v1.CommandResult
-	(*FsEntry)(nil),                                                      // 83: ztd.operator.v1.FsEntry
-	(*FsListResult)(nil),                                                 // 84: ztd.operator.v1.FsListResult
-	(*FsReadResult)(nil),                                                 // 85: ztd.operator.v1.FsReadResult
-	(*FsGrepMatch)(nil),                                                  // 86: ztd.operator.v1.FsGrepMatch
-	(*FsGrepResult)(nil),                                                 // 87: ztd.operator.v1.FsGrepResult
-	(*FileEditResult)(nil),                                               // 88: ztd.operator.v1.FileEditResult
-	(*OperatorDeployedHost)(nil),                                         // 89: ztd.operator.v1.OperatorDeployedHost
-	(*OperatorDeployResult)(nil),                                         // 90: ztd.operator.v1.OperatorDeployResult
-	(*ExecutionStatusUpdate)(nil),                                        // 91: ztd.operator.v1.ExecutionStatusUpdate
-	(*PortCheckEntry)(nil),                                               // 92: ztd.operator.v1.PortCheckEntry
-	(*PortCheckResult)(nil),                                              // 93: ztd.operator.v1.PortCheckResult
-	(*OllamaModelInventoryRequested)(nil),                                // 94: ztd.operator.v1.OllamaModelInventoryRequested
-	(*ProviderModelInventoryEntry)(nil),                                  // 95: ztd.operator.v1.ProviderModelInventoryEntry
-	(*OllamaModelInventoryResult)(nil),                                   // 96: ztd.operator.v1.OllamaModelInventoryResult
-	(*OllamaModelResidencyRequested)(nil),                                // 97: ztd.operator.v1.OllamaModelResidencyRequested
-	(*OllamaModelResidencyModel)(nil),                                    // 98: ztd.operator.v1.OllamaModelResidencyModel
-	(*OllamaModelResidencyResult)(nil),                                   // 99: ztd.operator.v1.OllamaModelResidencyResult
-	(*OllamaModelReleaseRequested)(nil),                                  // 100: ztd.operator.v1.OllamaModelReleaseRequested
-	(*OllamaModelReleaseResult)(nil),                                     // 101: ztd.operator.v1.OllamaModelReleaseResult
-	(*OllamaModelPullRequested)(nil),                                     // 102: ztd.operator.v1.OllamaModelPullRequested
-	(*OllamaModelPullResult)(nil),                                        // 103: ztd.operator.v1.OllamaModelPullResult
-	(*OllamaModelCopyRequested)(nil),                                     // 104: ztd.operator.v1.OllamaModelCopyRequested
-	(*OllamaModelCopyResult)(nil),                                        // 105: ztd.operator.v1.OllamaModelCopyResult
-	(*LlamaCppModelStageFile)(nil),                                       // 106: ztd.operator.v1.LlamaCppModelStageFile
-	(*LlamaCppModelStageRequested)(nil),                                  // 107: ztd.operator.v1.LlamaCppModelStageRequested
-	(*LlamaCppModelStageResult)(nil),                                     // 108: ztd.operator.v1.LlamaCppModelStageResult
-	(*FetchLogsResult)(nil),                                              // 109: ztd.operator.v1.FetchLogsResult
-	(*AuditWebSession)(nil),                                              // 110: ztd.operator.v1.AuditWebSession
-	(*AuditFileMutation)(nil),                                            // 111: ztd.operator.v1.AuditFileMutation
-	(*AuditEvent)(nil),                                                   // 112: ztd.operator.v1.AuditEvent
-	(*FetchHistoryResult)(nil),                                           // 113: ztd.operator.v1.FetchHistoryResult
-	(*FileHistoryEntry)(nil),                                             // 114: ztd.operator.v1.FileHistoryEntry
-	(*FetchFileHistoryResult)(nil),                                       // 115: ztd.operator.v1.FetchFileHistoryResult
-	(*RestoreFileResult)(nil),                                            // 116: ztd.operator.v1.RestoreFileResult
-	(*FileDiffEntry)(nil),                                                // 117: ztd.operator.v1.FileDiffEntry
-	(*FetchFileDiffResult)(nil),                                          // 118: ztd.operator.v1.FetchFileDiffResult
-	(*HeartbeatResult)(nil),                                              // 119: ztd.operator.v1.HeartbeatResult
-	(*SystemIdentity)(nil),                                               // 120: ztd.operator.v1.SystemIdentity
-	(*NetworkInterface)(nil),                                             // 121: ztd.operator.v1.NetworkInterface
-	(*NetworkInfo)(nil),                                                  // 122: ztd.operator.v1.NetworkInfo
-	(*VersionInfo)(nil),                                                  // 123: ztd.operator.v1.VersionInfo
-	(*UptimeInfo)(nil),                                                   // 124: ztd.operator.v1.UptimeInfo
-	(*PerformanceMetrics)(nil),                                           // 125: ztd.operator.v1.PerformanceMetrics
-	(*OSDetails)(nil),                                                    // 126: ztd.operator.v1.OSDetails
-	(*UserDetails)(nil),                                                  // 127: ztd.operator.v1.UserDetails
-	(*DiskDetails)(nil),                                                  // 128: ztd.operator.v1.DiskDetails
-	(*MemoryDetails)(nil),                                                // 129: ztd.operator.v1.MemoryDetails
-	(*EnvironmentDetails)(nil),                                           // 130: ztd.operator.v1.EnvironmentDetails
-	(*FingerprintDetails)(nil),                                           // 131: ztd.operator.v1.FingerprintDetails
-	(*PasskeyCredential)(nil),                                            // 132: ztd.operator.v1.PasskeyCredential
-	(*PasskeyRegisterChallengeRequested)(nil),                            // 133: ztd.operator.v1.PasskeyRegisterChallengeRequested
-	(*PasskeyRegisterChallengeResult)(nil),                               // 134: ztd.operator.v1.PasskeyRegisterChallengeResult
-	(*AttestationResponse)(nil),                                          // 135: ztd.operator.v1.AttestationResponse
-	(*PasskeyRegisterVerifyRequested)(nil),                               // 136: ztd.operator.v1.PasskeyRegisterVerifyRequested
-	(*PasskeyRegisterVerifyResult)(nil),                                  // 137: ztd.operator.v1.PasskeyRegisterVerifyResult
-	(*PasskeyAuthChallengeRequested)(nil),                                // 138: ztd.operator.v1.PasskeyAuthChallengeRequested
-	(*PasskeyAuthChallengeResult)(nil),                                   // 139: ztd.operator.v1.PasskeyAuthChallengeResult
-	(*AssertionResponse)(nil),                                            // 140: ztd.operator.v1.AssertionResponse
-	(*PasskeyAuthVerifyRequested)(nil),                                   // 141: ztd.operator.v1.PasskeyAuthVerifyRequested
-	(*PasskeyAuthVerifyResult)(nil),                                      // 142: ztd.operator.v1.PasskeyAuthVerifyResult
-	(*ListPasskeyCredentialsRequested)(nil),                              // 143: ztd.operator.v1.ListPasskeyCredentialsRequested
-	(*ListPasskeyCredentialsResult)(nil),                                 // 144: ztd.operator.v1.ListPasskeyCredentialsResult
-	(*RevokePasskeyCredentialRequested)(nil),                             // 145: ztd.operator.v1.RevokePasskeyCredentialRequested
-	(*RevokePasskeyCredentialResult)(nil),                                // 146: ztd.operator.v1.RevokePasskeyCredentialResult
-	(*InferenceToolCall)(nil),                                            // 147: ztd.operator.v1.InferenceToolCall
-	(*InferenceToolResult)(nil),                                          // 148: ztd.operator.v1.InferenceToolResult
-	(*InferenceProviderReasoning)(nil),                                   // 149: ztd.operator.v1.InferenceProviderReasoning
-	(*InferenceMessagePart)(nil),                                         // 150: ztd.operator.v1.InferenceMessagePart
-	(*InferenceMessage)(nil),                                             // 151: ztd.operator.v1.InferenceMessage
-	(*InferenceToolDeclaration)(nil),                                     // 152: ztd.operator.v1.InferenceToolDeclaration
-	(*InferenceResponseFormat)(nil),                                      // 153: ztd.operator.v1.InferenceResponseFormat
-	(*InferenceToolChoice)(nil),                                          // 154: ztd.operator.v1.InferenceToolChoice
-	(*InferenceThinkingControl)(nil),                                     // 155: ztd.operator.v1.InferenceThinkingControl
-	(*InferenceResponsePart)(nil),                                        // 156: ztd.operator.v1.InferenceResponsePart
-	(*InferenceModelVariant)(nil),                                        // 157: ztd.operator.v1.InferenceModelVariant
-	(*InferenceDecisionRequest)(nil),                                     // 158: ztd.operator.v1.InferenceDecisionRequest
-	(*InferenceDecisionQuestion)(nil),                                    // 159: ztd.operator.v1.InferenceDecisionQuestion
-	(*InferenceNoulQuestion)(nil),                                        // 160: ztd.operator.v1.InferenceNoulQuestion
-	(*InferenceDecisionCriterion)(nil),                                   // 161: ztd.operator.v1.InferenceDecisionCriterion
-	(*InferenceChoiceQuestion)(nil),                                      // 162: ztd.operator.v1.InferenceChoiceQuestion
-	(*InferenceScoreQuestion)(nil),                                       // 163: ztd.operator.v1.InferenceScoreQuestion
-	(*InferenceDecisionResult)(nil),                                      // 164: ztd.operator.v1.InferenceDecisionResult
-	(*InferenceDecisionAnswer)(nil),                                      // 165: ztd.operator.v1.InferenceDecisionAnswer
-	(*InferenceDecisionProbability)(nil),                                 // 166: ztd.operator.v1.InferenceDecisionProbability
-	(*InferenceChoiceAnswer)(nil),                                        // 167: ztd.operator.v1.InferenceChoiceAnswer
-	(*InferenceScoreAnswer)(nil),                                         // 168: ztd.operator.v1.InferenceScoreAnswer
-	(*InferenceRequested)(nil),                                           // 169: ztd.operator.v1.InferenceRequested
-	(*InferenceProviderAttemptRecord)(nil),                               // 170: ztd.operator.v1.InferenceProviderAttemptRecord
-	(*InferenceResult)(nil),                                              // 171: ztd.operator.v1.InferenceResult
-	(*InferenceProgressEvent)(nil),                                       // 172: ztd.operator.v1.InferenceProgressEvent
-	(*InferenceCompletion)(nil),                                          // 173: ztd.operator.v1.InferenceCompletion
-	(*InferenceDispatchRequest)(nil),                                     // 174: ztd.operator.v1.InferenceDispatchRequest
-	(*InferenceDispatchFailure)(nil),                                     // 175: ztd.operator.v1.InferenceDispatchFailure
-	(*InferenceDispatchStreamFailure)(nil),                               // 176: ztd.operator.v1.InferenceDispatchStreamFailure
-	(*InferenceDispatchStreamFrame)(nil),                                 // 177: ztd.operator.v1.InferenceDispatchStreamFrame
-	(*InferenceDispatchResponse)(nil),                                    // 178: ztd.operator.v1.InferenceDispatchResponse
-	(*InferenceHostedEgressAttestation)(nil),                             // 179: ztd.operator.v1.InferenceHostedEgressAttestation
-	(*AuditChainCheckpointPayload)(nil),                                  // 180: ztd.operator.v1.AuditChainCheckpointPayload
-	(*AuditChainCheckpoint)(nil),                                         // 181: ztd.operator.v1.AuditChainCheckpoint
-	nil,                                                                  // 182: ztd.operator.v1.CommandRequested.EnvironmentEntry
-	(*PasskeyRegisterChallengeResult_RelyingParty)(nil),                  // 183: ztd.operator.v1.PasskeyRegisterChallengeResult.RelyingParty
-	(*PasskeyRegisterChallengeResult_UserInfo)(nil),                      // 184: ztd.operator.v1.PasskeyRegisterChallengeResult.UserInfo
-	(*PasskeyRegisterChallengeResult_PublicKeyCredentialParameters)(nil), // 185: ztd.operator.v1.PasskeyRegisterChallengeResult.PublicKeyCredentialParameters
-	(*PasskeyRegisterChallengeResult_AuthenticatorSelection)(nil),        // 186: ztd.operator.v1.PasskeyRegisterChallengeResult.AuthenticatorSelection
-	(*structpb.Struct)(nil),                                              // 187: google.protobuf.Struct
-	(*timestamppb.Timestamp)(nil),                                        // 188: google.protobuf.Timestamp
-	(*v1.GovernanceEnvelope)(nil),                                        // 189: ztd.common.v1.GovernanceEnvelope
-	(*v1.PlatformEnrollmentFingerprints)(nil),                            // 190: ztd.common.v1.PlatformEnrollmentFingerprints
+	(OperatorExecutionProfile)(0),                                        // 4: ztd.operator.v1.OperatorExecutionProfile
+	(DeterministicStageKind)(0),                                          // 5: ztd.operator.v1.DeterministicStageKind
+	(DeterministicStageOutcome)(0),                                       // 6: ztd.operator.v1.DeterministicStageOutcome
+	(ReceiptFailureCode)(0),                                              // 7: ztd.operator.v1.ReceiptFailureCode
+	(GovernanceRejectionCode)(0),                                         // 8: ztd.operator.v1.GovernanceRejectionCode
+	(IngressRefusalCode)(0),                                              // 9: ztd.operator.v1.IngressRefusalCode
+	(ParameterCountSource)(0),                                            // 10: ztd.operator.v1.ParameterCountSource
+	(ModelRole)(0),                                                       // 11: ztd.operator.v1.ModelRole
+	(InferenceMessageRole)(0),                                            // 12: ztd.operator.v1.InferenceMessageRole
+	(InferenceToolChoiceMode)(0),                                         // 13: ztd.operator.v1.InferenceToolChoiceMode
+	(InferenceTimingSource)(0),                                           // 14: ztd.operator.v1.InferenceTimingSource
+	(InferenceLoadState)(0),                                              // 15: ztd.operator.v1.InferenceLoadState
+	(InferenceRetryClassification)(0),                                    // 16: ztd.operator.v1.InferenceRetryClassification
+	(InferenceProviderAttemptStatus)(0),                                  // 17: ztd.operator.v1.InferenceProviderAttemptStatus
+	(InferenceDispatchFailureCode)(0),                                    // 18: ztd.operator.v1.InferenceDispatchFailureCode
+	(*RunShellCommandArguments)(nil),                                     // 19: ztd.operator.v1.RunShellCommandArguments
+	(*CommandRequested)(nil),                                             // 20: ztd.operator.v1.CommandRequested
+	(*CommandCancelRequested)(nil),                                       // 21: ztd.operator.v1.CommandCancelRequested
+	(*FileEditRequested)(nil),                                            // 22: ztd.operator.v1.FileEditRequested
+	(*EvaluationWorkspaceSeedRequested)(nil),                             // 23: ztd.operator.v1.EvaluationWorkspaceSeedRequested
+	(*EvaluationWorkspaceSeedResult)(nil),                                // 24: ztd.operator.v1.EvaluationWorkspaceSeedResult
+	(*FsListRequested)(nil),                                              // 25: ztd.operator.v1.FsListRequested
+	(*FsReadRequested)(nil),                                              // 26: ztd.operator.v1.FsReadRequested
+	(*HeartbeatRequested)(nil),                                           // 27: ztd.operator.v1.HeartbeatRequested
+	(*FsGrepRequested)(nil),                                              // 28: ztd.operator.v1.FsGrepRequested
+	(*CheckPortRequested)(nil),                                           // 29: ztd.operator.v1.CheckPortRequested
+	(*FetchLogsRequested)(nil),                                           // 30: ztd.operator.v1.FetchLogsRequested
+	(*FetchHistoryRequested)(nil),                                        // 31: ztd.operator.v1.FetchHistoryRequested
+	(*FetchFileHistoryRequested)(nil),                                    // 32: ztd.operator.v1.FetchFileHistoryRequested
+	(*FetchFileDiffRequested)(nil),                                       // 33: ztd.operator.v1.FetchFileDiffRequested
+	(*RestoreFileRequested)(nil),                                         // 34: ztd.operator.v1.RestoreFileRequested
+	(*OperatorDeployRequested)(nil),                                      // 35: ztd.operator.v1.OperatorDeployRequested
+	(*DirectCommandAuditRequested)(nil),                                  // 36: ztd.operator.v1.DirectCommandAuditRequested
+	(*DirectCommandResultAuditRequested)(nil),                            // 37: ztd.operator.v1.DirectCommandResultAuditRequested
+	(*AuditMsgRequested)(nil),                                            // 38: ztd.operator.v1.AuditMsgRequested
+	(*DocumentUpdateRequested)(nil),                                      // 39: ztd.operator.v1.DocumentUpdateRequested
+	(*DocumentDeleteRequested)(nil),                                      // 40: ztd.operator.v1.DocumentDeleteRequested
+	(*SignCertificateRequested)(nil),                                     // 41: ztd.operator.v1.SignCertificateRequested
+	(*SignCertificateResult)(nil),                                        // 42: ztd.operator.v1.SignCertificateResult
+	(*RevokeCertificateRequested)(nil),                                   // 43: ztd.operator.v1.RevokeCertificateRequested
+	(*RevokeCertificateResult)(nil),                                      // 44: ztd.operator.v1.RevokeCertificateResult
+	(*GetRevocationBundleRequested)(nil),                                 // 45: ztd.operator.v1.GetRevocationBundleRequested
+	(*GetRevocationBundleResult)(nil),                                    // 46: ztd.operator.v1.GetRevocationBundleResult
+	(*CreateDeviceLinkRequested)(nil),                                    // 47: ztd.operator.v1.CreateDeviceLinkRequested
+	(*DeviceLink)(nil),                                                   // 48: ztd.operator.v1.DeviceLink
+	(*DeviceLinkResult)(nil),                                             // 49: ztd.operator.v1.DeviceLinkResult
+	(*ListDeviceLinksRequested)(nil),                                     // 50: ztd.operator.v1.ListDeviceLinksRequested
+	(*ListDeviceLinksResult)(nil),                                        // 51: ztd.operator.v1.ListDeviceLinksResult
+	(*DeleteDeviceLinkRequested)(nil),                                    // 52: ztd.operator.v1.DeleteDeviceLinkRequested
+	(*TerminateOperatorRequested)(nil),                                   // 53: ztd.operator.v1.TerminateOperatorRequested
+	(*TerminateOperatorResult)(nil),                                      // 54: ztd.operator.v1.TerminateOperatorResult
+	(*ListOperatorSlotsRequested)(nil),                                   // 55: ztd.operator.v1.ListOperatorSlotsRequested
+	(*ListOperatorSlotsResult)(nil),                                      // 56: ztd.operator.v1.ListOperatorSlotsResult
+	(*BindOperatorsRequested)(nil),                                       // 57: ztd.operator.v1.BindOperatorsRequested
+	(*BindOperatorsResult)(nil),                                          // 58: ztd.operator.v1.BindOperatorsResult
+	(*UnbindOperatorsRequested)(nil),                                     // 59: ztd.operator.v1.UnbindOperatorsRequested
+	(*UnbindOperatorsResult)(nil),                                        // 60: ztd.operator.v1.UnbindOperatorsResult
+	(*SetTargetContextRequested)(nil),                                    // 61: ztd.operator.v1.SetTargetContextRequested
+	(*SetTargetContextResult)(nil),                                       // 62: ztd.operator.v1.SetTargetContextResult
+	(*OperatorRuntimeConfig)(nil),                                        // 63: ztd.operator.v1.OperatorRuntimeConfig
+	(*LlamaCppTuning)(nil),                                               // 64: ztd.operator.v1.LlamaCppTuning
+	(*OperatorDocument)(nil),                                             // 65: ztd.operator.v1.OperatorDocument
+	(*ShutdownRequested)(nil),                                            // 66: ztd.operator.v1.ShutdownRequested
+	(*EvalAnswerRequested)(nil),                                          // 67: ztd.operator.v1.EvalAnswerRequested
+	(*McpCallRequested)(nil),                                             // 68: ztd.operator.v1.McpCallRequested
+	(*A2ACallRequested)(nil),                                             // 69: ztd.operator.v1.A2aCallRequested
+	(*McpResourceListRequested)(nil),                                     // 70: ztd.operator.v1.McpResourceListRequested
+	(*McpResourceReadRequested)(nil),                                     // 71: ztd.operator.v1.McpResourceReadRequested
+	(*McpPromptListRequested)(nil),                                       // 72: ztd.operator.v1.McpPromptListRequested
+	(*McpPromptGetRequested)(nil),                                        // 73: ztd.operator.v1.McpPromptGetRequested
+	(*DeterministicStageEvidence)(nil),                                   // 74: ztd.operator.v1.DeterministicStageEvidence
+	(*ReceiptPersistenceAttestation)(nil),                                // 75: ztd.operator.v1.ReceiptPersistenceAttestation
+	(*EventReceipt)(nil),                                                 // 76: ztd.operator.v1.EventReceipt
+	(*ConsensusVoteInference)(nil),                                       // 77: ztd.operator.v1.ConsensusVoteInference
+	(*GovernanceDeliberationResult)(nil),                                 // 78: ztd.operator.v1.GovernanceDeliberationResult
+	(*GovernanceRejection)(nil),                                          // 79: ztd.operator.v1.GovernanceRejection
+	(*IngressRefusal)(nil),                                               // 80: ztd.operator.v1.IngressRefusal
+	(*GovernedDispatchResult)(nil),                                       // 81: ztd.operator.v1.GovernedDispatchResult
+	(*CommitmentAttestation)(nil),                                        // 82: ztd.operator.v1.CommitmentAttestation
+	(*CommandResult)(nil),                                                // 83: ztd.operator.v1.CommandResult
+	(*FsEntry)(nil),                                                      // 84: ztd.operator.v1.FsEntry
+	(*FsListResult)(nil),                                                 // 85: ztd.operator.v1.FsListResult
+	(*FsReadResult)(nil),                                                 // 86: ztd.operator.v1.FsReadResult
+	(*FsGrepMatch)(nil),                                                  // 87: ztd.operator.v1.FsGrepMatch
+	(*FsGrepResult)(nil),                                                 // 88: ztd.operator.v1.FsGrepResult
+	(*FileEditResult)(nil),                                               // 89: ztd.operator.v1.FileEditResult
+	(*OperatorDeployedHost)(nil),                                         // 90: ztd.operator.v1.OperatorDeployedHost
+	(*OperatorDeployResult)(nil),                                         // 91: ztd.operator.v1.OperatorDeployResult
+	(*ExecutionStatusUpdate)(nil),                                        // 92: ztd.operator.v1.ExecutionStatusUpdate
+	(*PortCheckEntry)(nil),                                               // 93: ztd.operator.v1.PortCheckEntry
+	(*PortCheckResult)(nil),                                              // 94: ztd.operator.v1.PortCheckResult
+	(*OllamaModelInventoryRequested)(nil),                                // 95: ztd.operator.v1.OllamaModelInventoryRequested
+	(*ProviderModelInventoryEntry)(nil),                                  // 96: ztd.operator.v1.ProviderModelInventoryEntry
+	(*OllamaModelInventoryResult)(nil),                                   // 97: ztd.operator.v1.OllamaModelInventoryResult
+	(*OllamaModelResidencyRequested)(nil),                                // 98: ztd.operator.v1.OllamaModelResidencyRequested
+	(*OllamaModelResidencyModel)(nil),                                    // 99: ztd.operator.v1.OllamaModelResidencyModel
+	(*OllamaModelResidencyResult)(nil),                                   // 100: ztd.operator.v1.OllamaModelResidencyResult
+	(*OllamaModelReleaseRequested)(nil),                                  // 101: ztd.operator.v1.OllamaModelReleaseRequested
+	(*OllamaModelReleaseResult)(nil),                                     // 102: ztd.operator.v1.OllamaModelReleaseResult
+	(*OllamaModelPullRequested)(nil),                                     // 103: ztd.operator.v1.OllamaModelPullRequested
+	(*OllamaModelPullResult)(nil),                                        // 104: ztd.operator.v1.OllamaModelPullResult
+	(*OllamaModelCopyRequested)(nil),                                     // 105: ztd.operator.v1.OllamaModelCopyRequested
+	(*OllamaModelCopyResult)(nil),                                        // 106: ztd.operator.v1.OllamaModelCopyResult
+	(*LlamaCppModelStageFile)(nil),                                       // 107: ztd.operator.v1.LlamaCppModelStageFile
+	(*LlamaCppModelStageRequested)(nil),                                  // 108: ztd.operator.v1.LlamaCppModelStageRequested
+	(*LlamaCppModelStageResult)(nil),                                     // 109: ztd.operator.v1.LlamaCppModelStageResult
+	(*FetchLogsResult)(nil),                                              // 110: ztd.operator.v1.FetchLogsResult
+	(*AuditWebSession)(nil),                                              // 111: ztd.operator.v1.AuditWebSession
+	(*AuditFileMutation)(nil),                                            // 112: ztd.operator.v1.AuditFileMutation
+	(*AuditEvent)(nil),                                                   // 113: ztd.operator.v1.AuditEvent
+	(*FetchHistoryResult)(nil),                                           // 114: ztd.operator.v1.FetchHistoryResult
+	(*FileHistoryEntry)(nil),                                             // 115: ztd.operator.v1.FileHistoryEntry
+	(*FetchFileHistoryResult)(nil),                                       // 116: ztd.operator.v1.FetchFileHistoryResult
+	(*RestoreFileResult)(nil),                                            // 117: ztd.operator.v1.RestoreFileResult
+	(*FileDiffEntry)(nil),                                                // 118: ztd.operator.v1.FileDiffEntry
+	(*FetchFileDiffResult)(nil),                                          // 119: ztd.operator.v1.FetchFileDiffResult
+	(*HeartbeatResult)(nil),                                              // 120: ztd.operator.v1.HeartbeatResult
+	(*SystemIdentity)(nil),                                               // 121: ztd.operator.v1.SystemIdentity
+	(*NetworkInterface)(nil),                                             // 122: ztd.operator.v1.NetworkInterface
+	(*NetworkInfo)(nil),                                                  // 123: ztd.operator.v1.NetworkInfo
+	(*VersionInfo)(nil),                                                  // 124: ztd.operator.v1.VersionInfo
+	(*UptimeInfo)(nil),                                                   // 125: ztd.operator.v1.UptimeInfo
+	(*PerformanceMetrics)(nil),                                           // 126: ztd.operator.v1.PerformanceMetrics
+	(*OSDetails)(nil),                                                    // 127: ztd.operator.v1.OSDetails
+	(*UserDetails)(nil),                                                  // 128: ztd.operator.v1.UserDetails
+	(*DiskDetails)(nil),                                                  // 129: ztd.operator.v1.DiskDetails
+	(*MemoryDetails)(nil),                                                // 130: ztd.operator.v1.MemoryDetails
+	(*EnvironmentDetails)(nil),                                           // 131: ztd.operator.v1.EnvironmentDetails
+	(*FingerprintDetails)(nil),                                           // 132: ztd.operator.v1.FingerprintDetails
+	(*PasskeyCredential)(nil),                                            // 133: ztd.operator.v1.PasskeyCredential
+	(*PasskeyRegisterChallengeRequested)(nil),                            // 134: ztd.operator.v1.PasskeyRegisterChallengeRequested
+	(*PasskeyRegisterChallengeResult)(nil),                               // 135: ztd.operator.v1.PasskeyRegisterChallengeResult
+	(*AttestationResponse)(nil),                                          // 136: ztd.operator.v1.AttestationResponse
+	(*PasskeyRegisterVerifyRequested)(nil),                               // 137: ztd.operator.v1.PasskeyRegisterVerifyRequested
+	(*PasskeyRegisterVerifyResult)(nil),                                  // 138: ztd.operator.v1.PasskeyRegisterVerifyResult
+	(*PasskeyAuthChallengeRequested)(nil),                                // 139: ztd.operator.v1.PasskeyAuthChallengeRequested
+	(*PasskeyAuthChallengeResult)(nil),                                   // 140: ztd.operator.v1.PasskeyAuthChallengeResult
+	(*AssertionResponse)(nil),                                            // 141: ztd.operator.v1.AssertionResponse
+	(*PasskeyAuthVerifyRequested)(nil),                                   // 142: ztd.operator.v1.PasskeyAuthVerifyRequested
+	(*PasskeyAuthVerifyResult)(nil),                                      // 143: ztd.operator.v1.PasskeyAuthVerifyResult
+	(*ListPasskeyCredentialsRequested)(nil),                              // 144: ztd.operator.v1.ListPasskeyCredentialsRequested
+	(*ListPasskeyCredentialsResult)(nil),                                 // 145: ztd.operator.v1.ListPasskeyCredentialsResult
+	(*RevokePasskeyCredentialRequested)(nil),                             // 146: ztd.operator.v1.RevokePasskeyCredentialRequested
+	(*RevokePasskeyCredentialResult)(nil),                                // 147: ztd.operator.v1.RevokePasskeyCredentialResult
+	(*InferenceToolCall)(nil),                                            // 148: ztd.operator.v1.InferenceToolCall
+	(*InferenceToolResult)(nil),                                          // 149: ztd.operator.v1.InferenceToolResult
+	(*InferenceProviderReasoning)(nil),                                   // 150: ztd.operator.v1.InferenceProviderReasoning
+	(*InferenceMessagePart)(nil),                                         // 151: ztd.operator.v1.InferenceMessagePart
+	(*InferenceMessage)(nil),                                             // 152: ztd.operator.v1.InferenceMessage
+	(*InferenceToolDeclaration)(nil),                                     // 153: ztd.operator.v1.InferenceToolDeclaration
+	(*InferenceResponseFormat)(nil),                                      // 154: ztd.operator.v1.InferenceResponseFormat
+	(*InferenceToolChoice)(nil),                                          // 155: ztd.operator.v1.InferenceToolChoice
+	(*InferenceThinkingControl)(nil),                                     // 156: ztd.operator.v1.InferenceThinkingControl
+	(*InferenceResponsePart)(nil),                                        // 157: ztd.operator.v1.InferenceResponsePart
+	(*InferenceModelVariant)(nil),                                        // 158: ztd.operator.v1.InferenceModelVariant
+	(*InferenceDecisionRequest)(nil),                                     // 159: ztd.operator.v1.InferenceDecisionRequest
+	(*InferenceDecisionQuestion)(nil),                                    // 160: ztd.operator.v1.InferenceDecisionQuestion
+	(*InferenceNoulQuestion)(nil),                                        // 161: ztd.operator.v1.InferenceNoulQuestion
+	(*InferenceDecisionCriterion)(nil),                                   // 162: ztd.operator.v1.InferenceDecisionCriterion
+	(*InferenceChoiceQuestion)(nil),                                      // 163: ztd.operator.v1.InferenceChoiceQuestion
+	(*InferenceScoreQuestion)(nil),                                       // 164: ztd.operator.v1.InferenceScoreQuestion
+	(*InferenceDecisionResult)(nil),                                      // 165: ztd.operator.v1.InferenceDecisionResult
+	(*InferenceDecisionAnswer)(nil),                                      // 166: ztd.operator.v1.InferenceDecisionAnswer
+	(*InferenceDecisionProbability)(nil),                                 // 167: ztd.operator.v1.InferenceDecisionProbability
+	(*InferenceChoiceAnswer)(nil),                                        // 168: ztd.operator.v1.InferenceChoiceAnswer
+	(*InferenceScoreAnswer)(nil),                                         // 169: ztd.operator.v1.InferenceScoreAnswer
+	(*InferenceRequested)(nil),                                           // 170: ztd.operator.v1.InferenceRequested
+	(*InferenceProviderAttemptRecord)(nil),                               // 171: ztd.operator.v1.InferenceProviderAttemptRecord
+	(*InferenceResult)(nil),                                              // 172: ztd.operator.v1.InferenceResult
+	(*InferenceProgressEvent)(nil),                                       // 173: ztd.operator.v1.InferenceProgressEvent
+	(*InferenceCompletion)(nil),                                          // 174: ztd.operator.v1.InferenceCompletion
+	(*InferenceDispatchRequest)(nil),                                     // 175: ztd.operator.v1.InferenceDispatchRequest
+	(*InferenceDispatchFailure)(nil),                                     // 176: ztd.operator.v1.InferenceDispatchFailure
+	(*InferenceDispatchStreamFailure)(nil),                               // 177: ztd.operator.v1.InferenceDispatchStreamFailure
+	(*InferenceDispatchStreamFrame)(nil),                                 // 178: ztd.operator.v1.InferenceDispatchStreamFrame
+	(*InferenceDispatchResponse)(nil),                                    // 179: ztd.operator.v1.InferenceDispatchResponse
+	(*InferenceHostedEgressAttestation)(nil),                             // 180: ztd.operator.v1.InferenceHostedEgressAttestation
+	(*AuditChainCheckpointPayload)(nil),                                  // 181: ztd.operator.v1.AuditChainCheckpointPayload
+	(*AuditChainCheckpoint)(nil),                                         // 182: ztd.operator.v1.AuditChainCheckpoint
+	nil,                                                                  // 183: ztd.operator.v1.CommandRequested.EnvironmentEntry
+	(*PasskeyRegisterChallengeResult_RelyingParty)(nil),                  // 184: ztd.operator.v1.PasskeyRegisterChallengeResult.RelyingParty
+	(*PasskeyRegisterChallengeResult_UserInfo)(nil),                      // 185: ztd.operator.v1.PasskeyRegisterChallengeResult.UserInfo
+	(*PasskeyRegisterChallengeResult_PublicKeyCredentialParameters)(nil), // 186: ztd.operator.v1.PasskeyRegisterChallengeResult.PublicKeyCredentialParameters
+	(*PasskeyRegisterChallengeResult_AuthenticatorSelection)(nil),        // 187: ztd.operator.v1.PasskeyRegisterChallengeResult.AuthenticatorSelection
+	(*structpb.Struct)(nil),                                              // 188: google.protobuf.Struct
+	(*timestamppb.Timestamp)(nil),                                        // 189: google.protobuf.Timestamp
+	(*v1.GovernanceEnvelope)(nil),                                        // 190: ztd.common.v1.GovernanceEnvelope
+	(*v1.PlatformEnrollmentFingerprints)(nil),                            // 191: ztd.common.v1.PlatformEnrollmentFingerprints
 }
 var file_ztd_operator_v1_operator_proto_depIdxs = []int32{
-	182, // 0: ztd.operator.v1.CommandRequested.environment:type_name -> ztd.operator.v1.CommandRequested.EnvironmentEntry
+	183, // 0: ztd.operator.v1.CommandRequested.environment:type_name -> ztd.operator.v1.CommandRequested.EnvironmentEntry
 	0,   // 1: ztd.operator.v1.EvaluationWorkspaceSeedResult.status:type_name -> ztd.operator.v1.ExecutionStatus
-	187, // 2: ztd.operator.v1.DocumentUpdateRequested.updates:type_name -> google.protobuf.Struct
-	47,  // 3: ztd.operator.v1.DeviceLinkResult.link:type_name -> ztd.operator.v1.DeviceLink
-	47,  // 4: ztd.operator.v1.ListDeviceLinksResult.links:type_name -> ztd.operator.v1.DeviceLink
-	64,  // 5: ztd.operator.v1.ListOperatorSlotsResult.operators:type_name -> ztd.operator.v1.OperatorDocument
-	63,  // 6: ztd.operator.v1.OperatorRuntimeConfig.inference_llamacpp_tuning:type_name -> ztd.operator.v1.LlamaCppTuning
-	188, // 7: ztd.operator.v1.OperatorDocument.created_at:type_name -> google.protobuf.Timestamp
-	188, // 8: ztd.operator.v1.OperatorDocument.updated_at:type_name -> google.protobuf.Timestamp
-	188, // 9: ztd.operator.v1.OperatorDocument.started_at:type_name -> google.protobuf.Timestamp
-	188, // 10: ztd.operator.v1.OperatorDocument.claimed_at:type_name -> google.protobuf.Timestamp
-	188, // 11: ztd.operator.v1.OperatorDocument.last_heartbeat_at:type_name -> google.protobuf.Timestamp
-	119, // 12: ztd.operator.v1.OperatorDocument.latest_heartbeat_snapshot:type_name -> ztd.operator.v1.HeartbeatResult
-	62,  // 13: ztd.operator.v1.OperatorDocument.runtime_config:type_name -> ztd.operator.v1.OperatorRuntimeConfig
-	188, // 14: ztd.operator.v1.OperatorDocument.stale_at:type_name -> google.protobuf.Timestamp
-	4,   // 15: ztd.operator.v1.DeterministicStageEvidence.kind:type_name -> ztd.operator.v1.DeterministicStageKind
-	5,   // 16: ztd.operator.v1.DeterministicStageEvidence.outcome:type_name -> ztd.operator.v1.DeterministicStageOutcome
-	0,   // 17: ztd.operator.v1.EventReceipt.status:type_name -> ztd.operator.v1.ExecutionStatus
-	2,   // 18: ztd.operator.v1.EventReceipt.l2_status:type_name -> ztd.operator.v1.L2Status
-	1,   // 19: ztd.operator.v1.EventReceipt.l3_status:type_name -> ztd.operator.v1.L3Status
-	73,  // 20: ztd.operator.v1.EventReceipt.deterministic_stage_evidence:type_name -> ztd.operator.v1.DeterministicStageEvidence
-	74,  // 21: ztd.operator.v1.EventReceipt.final_persistence_attestation:type_name -> ztd.operator.v1.ReceiptPersistenceAttestation
-	6,   // 22: ztd.operator.v1.EventReceipt.failure_code:type_name -> ztd.operator.v1.ReceiptFailureCode
-	7,   // 23: ztd.operator.v1.EventReceipt.rejection_code:type_name -> ztd.operator.v1.GovernanceRejectionCode
-	171, // 24: ztd.operator.v1.ConsensusVoteInference.result:type_name -> ztd.operator.v1.InferenceResult
-	75,  // 25: ztd.operator.v1.ConsensusVoteInference.receipt:type_name -> ztd.operator.v1.EventReceipt
-	175, // 26: ztd.operator.v1.ConsensusVoteInference.failure:type_name -> ztd.operator.v1.InferenceDispatchFailure
-	75,  // 27: ztd.operator.v1.ConsensusVoteInference.observation_receipts:type_name -> ztd.operator.v1.EventReceipt
-	76,  // 28: ztd.operator.v1.ConsensusVoteInference.superseded_attempts:type_name -> ztd.operator.v1.ConsensusVoteInference
-	189, // 29: ztd.operator.v1.GovernanceDeliberationResult.envelope:type_name -> ztd.common.v1.GovernanceEnvelope
-	76,  // 30: ztd.operator.v1.GovernanceDeliberationResult.consensus_inferences:type_name -> ztd.operator.v1.ConsensusVoteInference
-	75,  // 31: ztd.operator.v1.GovernanceRejection.receipt:type_name -> ztd.operator.v1.EventReceipt
-	76,  // 32: ztd.operator.v1.GovernanceRejection.consensus_inferences:type_name -> ztd.operator.v1.ConsensusVoteInference
-	8,   // 33: ztd.operator.v1.IngressRefusal.code:type_name -> ztd.operator.v1.IngressRefusalCode
-	76,  // 34: ztd.operator.v1.IngressRefusal.consensus_inferences:type_name -> ztd.operator.v1.ConsensusVoteInference
-	171, // 35: ztd.operator.v1.GovernedDispatchResult.inference_result:type_name -> ztd.operator.v1.InferenceResult
-	75,  // 36: ztd.operator.v1.GovernedDispatchResult.receipt:type_name -> ztd.operator.v1.EventReceipt
-	76,  // 37: ztd.operator.v1.GovernedDispatchResult.consensus_inferences:type_name -> ztd.operator.v1.ConsensusVoteInference
-	189, // 38: ztd.operator.v1.GovernedDispatchResult.request_envelope:type_name -> ztd.common.v1.GovernanceEnvelope
-	0,   // 39: ztd.operator.v1.CommandResult.status:type_name -> ztd.operator.v1.ExecutionStatus
-	0,   // 40: ztd.operator.v1.FsListResult.status:type_name -> ztd.operator.v1.ExecutionStatus
-	83,  // 41: ztd.operator.v1.FsListResult.entries:type_name -> ztd.operator.v1.FsEntry
-	0,   // 42: ztd.operator.v1.FsReadResult.status:type_name -> ztd.operator.v1.ExecutionStatus
-	0,   // 43: ztd.operator.v1.FsGrepResult.status:type_name -> ztd.operator.v1.ExecutionStatus
-	86,  // 44: ztd.operator.v1.FsGrepResult.matches:type_name -> ztd.operator.v1.FsGrepMatch
-	0,   // 45: ztd.operator.v1.FileEditResult.status:type_name -> ztd.operator.v1.ExecutionStatus
-	190, // 46: ztd.operator.v1.OperatorDeployedHost.fingerprints:type_name -> ztd.common.v1.PlatformEnrollmentFingerprints
-	0,   // 47: ztd.operator.v1.OperatorDeployResult.status:type_name -> ztd.operator.v1.ExecutionStatus
-	89,  // 48: ztd.operator.v1.OperatorDeployResult.deployments:type_name -> ztd.operator.v1.OperatorDeployedHost
-	0,   // 49: ztd.operator.v1.ExecutionStatusUpdate.status:type_name -> ztd.operator.v1.ExecutionStatus
-	0,   // 50: ztd.operator.v1.PortCheckResult.status:type_name -> ztd.operator.v1.ExecutionStatus
-	92,  // 51: ztd.operator.v1.PortCheckResult.results:type_name -> ztd.operator.v1.PortCheckEntry
-	9,   // 52: ztd.operator.v1.ProviderModelInventoryEntry.parameter_count_source:type_name -> ztd.operator.v1.ParameterCountSource
-	0,   // 53: ztd.operator.v1.OllamaModelInventoryResult.status:type_name -> ztd.operator.v1.ExecutionStatus
-	95,  // 54: ztd.operator.v1.OllamaModelInventoryResult.entries:type_name -> ztd.operator.v1.ProviderModelInventoryEntry
-	0,   // 55: ztd.operator.v1.OllamaModelResidencyResult.status:type_name -> ztd.operator.v1.ExecutionStatus
-	98,  // 56: ztd.operator.v1.OllamaModelResidencyResult.models:type_name -> ztd.operator.v1.OllamaModelResidencyModel
-	0,   // 57: ztd.operator.v1.OllamaModelReleaseResult.status:type_name -> ztd.operator.v1.ExecutionStatus
-	0,   // 58: ztd.operator.v1.OllamaModelPullResult.status:type_name -> ztd.operator.v1.ExecutionStatus
-	0,   // 59: ztd.operator.v1.OllamaModelCopyResult.status:type_name -> ztd.operator.v1.ExecutionStatus
-	106, // 60: ztd.operator.v1.LlamaCppModelStageRequested.files:type_name -> ztd.operator.v1.LlamaCppModelStageFile
-	0,   // 61: ztd.operator.v1.LlamaCppModelStageResult.status:type_name -> ztd.operator.v1.ExecutionStatus
-	111, // 62: ztd.operator.v1.AuditEvent.file_mutations:type_name -> ztd.operator.v1.AuditFileMutation
-	110, // 63: ztd.operator.v1.FetchHistoryResult.web_session:type_name -> ztd.operator.v1.AuditWebSession
-	112, // 64: ztd.operator.v1.FetchHistoryResult.events:type_name -> ztd.operator.v1.AuditEvent
-	114, // 65: ztd.operator.v1.FetchFileHistoryResult.history:type_name -> ztd.operator.v1.FileHistoryEntry
-	117, // 66: ztd.operator.v1.FetchFileDiffResult.diffs:type_name -> ztd.operator.v1.FileDiffEntry
-	117, // 67: ztd.operator.v1.FetchFileDiffResult.diff:type_name -> ztd.operator.v1.FileDiffEntry
-	120, // 68: ztd.operator.v1.HeartbeatResult.system_identity:type_name -> ztd.operator.v1.SystemIdentity
-	122, // 69: ztd.operator.v1.HeartbeatResult.network_info:type_name -> ztd.operator.v1.NetworkInfo
-	123, // 70: ztd.operator.v1.HeartbeatResult.version_info:type_name -> ztd.operator.v1.VersionInfo
-	124, // 71: ztd.operator.v1.HeartbeatResult.uptime_info:type_name -> ztd.operator.v1.UptimeInfo
-	125, // 72: ztd.operator.v1.HeartbeatResult.performance_metrics:type_name -> ztd.operator.v1.PerformanceMetrics
-	126, // 73: ztd.operator.v1.HeartbeatResult.os_details:type_name -> ztd.operator.v1.OSDetails
-	127, // 74: ztd.operator.v1.HeartbeatResult.user_details:type_name -> ztd.operator.v1.UserDetails
-	128, // 75: ztd.operator.v1.HeartbeatResult.disk_details:type_name -> ztd.operator.v1.DiskDetails
-	129, // 76: ztd.operator.v1.HeartbeatResult.memory_details:type_name -> ztd.operator.v1.MemoryDetails
-	130, // 77: ztd.operator.v1.HeartbeatResult.environment:type_name -> ztd.operator.v1.EnvironmentDetails
-	131, // 78: ztd.operator.v1.HeartbeatResult.fingerprint_details:type_name -> ztd.operator.v1.FingerprintDetails
-	121, // 79: ztd.operator.v1.NetworkInfo.connectivity_status:type_name -> ztd.operator.v1.NetworkInterface
-	183, // 80: ztd.operator.v1.PasskeyRegisterChallengeResult.rp:type_name -> ztd.operator.v1.PasskeyRegisterChallengeResult.RelyingParty
-	184, // 81: ztd.operator.v1.PasskeyRegisterChallengeResult.user:type_name -> ztd.operator.v1.PasskeyRegisterChallengeResult.UserInfo
-	185, // 82: ztd.operator.v1.PasskeyRegisterChallengeResult.pub_key_cred_params:type_name -> ztd.operator.v1.PasskeyRegisterChallengeResult.PublicKeyCredentialParameters
-	186, // 83: ztd.operator.v1.PasskeyRegisterChallengeResult.authenticator_selection:type_name -> ztd.operator.v1.PasskeyRegisterChallengeResult.AuthenticatorSelection
-	135, // 84: ztd.operator.v1.PasskeyRegisterVerifyRequested.attestation_response:type_name -> ztd.operator.v1.AttestationResponse
-	132, // 85: ztd.operator.v1.PasskeyRegisterVerifyResult.credential:type_name -> ztd.operator.v1.PasskeyCredential
-	140, // 86: ztd.operator.v1.PasskeyAuthVerifyRequested.assertion_response:type_name -> ztd.operator.v1.AssertionResponse
-	132, // 87: ztd.operator.v1.ListPasskeyCredentialsResult.credentials:type_name -> ztd.operator.v1.PasskeyCredential
-	147, // 88: ztd.operator.v1.InferenceMessagePart.tool_call:type_name -> ztd.operator.v1.InferenceToolCall
-	148, // 89: ztd.operator.v1.InferenceMessagePart.tool_result:type_name -> ztd.operator.v1.InferenceToolResult
-	149, // 90: ztd.operator.v1.InferenceMessagePart.provider_reasoning:type_name -> ztd.operator.v1.InferenceProviderReasoning
-	11,  // 91: ztd.operator.v1.InferenceMessage.role:type_name -> ztd.operator.v1.InferenceMessageRole
-	150, // 92: ztd.operator.v1.InferenceMessage.parts:type_name -> ztd.operator.v1.InferenceMessagePart
-	12,  // 93: ztd.operator.v1.InferenceToolChoice.mode:type_name -> ztd.operator.v1.InferenceToolChoiceMode
-	147, // 94: ztd.operator.v1.InferenceResponsePart.tool_call:type_name -> ztd.operator.v1.InferenceToolCall
-	149, // 95: ztd.operator.v1.InferenceResponsePart.provider_reasoning:type_name -> ztd.operator.v1.InferenceProviderReasoning
-	159, // 96: ztd.operator.v1.InferenceDecisionRequest.questions:type_name -> ztd.operator.v1.InferenceDecisionQuestion
-	160, // 97: ztd.operator.v1.InferenceDecisionQuestion.noul:type_name -> ztd.operator.v1.InferenceNoulQuestion
-	162, // 98: ztd.operator.v1.InferenceDecisionQuestion.choice:type_name -> ztd.operator.v1.InferenceChoiceQuestion
-	163, // 99: ztd.operator.v1.InferenceDecisionQuestion.score:type_name -> ztd.operator.v1.InferenceScoreQuestion
-	161, // 100: ztd.operator.v1.InferenceChoiceQuestion.criteria:type_name -> ztd.operator.v1.InferenceDecisionCriterion
-	165, // 101: ztd.operator.v1.InferenceDecisionResult.answers:type_name -> ztd.operator.v1.InferenceDecisionAnswer
-	167, // 102: ztd.operator.v1.InferenceDecisionAnswer.choice:type_name -> ztd.operator.v1.InferenceChoiceAnswer
-	168, // 103: ztd.operator.v1.InferenceDecisionAnswer.score:type_name -> ztd.operator.v1.InferenceScoreAnswer
-	166, // 104: ztd.operator.v1.InferenceChoiceAnswer.probabilities:type_name -> ztd.operator.v1.InferenceDecisionProbability
-	166, // 105: ztd.operator.v1.InferenceScoreAnswer.probabilities:type_name -> ztd.operator.v1.InferenceDecisionProbability
-	10,  // 106: ztd.operator.v1.InferenceRequested.role:type_name -> ztd.operator.v1.ModelRole
-	151, // 107: ztd.operator.v1.InferenceRequested.messages:type_name -> ztd.operator.v1.InferenceMessage
-	152, // 108: ztd.operator.v1.InferenceRequested.tools:type_name -> ztd.operator.v1.InferenceToolDeclaration
-	153, // 109: ztd.operator.v1.InferenceRequested.response_format:type_name -> ztd.operator.v1.InferenceResponseFormat
-	154, // 110: ztd.operator.v1.InferenceRequested.tool_choice:type_name -> ztd.operator.v1.InferenceToolChoice
-	155, // 111: ztd.operator.v1.InferenceRequested.thinking:type_name -> ztd.operator.v1.InferenceThinkingControl
-	157, // 112: ztd.operator.v1.InferenceRequested.model_registry:type_name -> ztd.operator.v1.InferenceModelVariant
-	158, // 113: ztd.operator.v1.InferenceRequested.decision:type_name -> ztd.operator.v1.InferenceDecisionRequest
-	15,  // 114: ztd.operator.v1.InferenceProviderAttemptRecord.retry_classification:type_name -> ztd.operator.v1.InferenceRetryClassification
-	16,  // 115: ztd.operator.v1.InferenceProviderAttemptRecord.status:type_name -> ztd.operator.v1.InferenceProviderAttemptStatus
-	156, // 116: ztd.operator.v1.InferenceResult.parts:type_name -> ztd.operator.v1.InferenceResponsePart
-	13,  // 117: ztd.operator.v1.InferenceResult.timing_source:type_name -> ztd.operator.v1.InferenceTimingSource
-	14,  // 118: ztd.operator.v1.InferenceResult.load_state:type_name -> ztd.operator.v1.InferenceLoadState
-	15,  // 119: ztd.operator.v1.InferenceResult.retry_classification:type_name -> ztd.operator.v1.InferenceRetryClassification
-	164, // 120: ztd.operator.v1.InferenceResult.decision:type_name -> ztd.operator.v1.InferenceDecisionResult
-	179, // 121: ztd.operator.v1.InferenceResult.hosted_egress:type_name -> ztd.operator.v1.InferenceHostedEgressAttestation
-	156, // 122: ztd.operator.v1.InferenceProgressEvent.parts:type_name -> ztd.operator.v1.InferenceResponsePart
-	75,  // 123: ztd.operator.v1.InferenceCompletion.receipt:type_name -> ztd.operator.v1.EventReceipt
-	171, // 124: ztd.operator.v1.InferenceCompletion.result:type_name -> ztd.operator.v1.InferenceResult
-	10,  // 125: ztd.operator.v1.InferenceDispatchRequest.role:type_name -> ztd.operator.v1.ModelRole
-	151, // 126: ztd.operator.v1.InferenceDispatchRequest.messages:type_name -> ztd.operator.v1.InferenceMessage
-	152, // 127: ztd.operator.v1.InferenceDispatchRequest.tools:type_name -> ztd.operator.v1.InferenceToolDeclaration
-	153, // 128: ztd.operator.v1.InferenceDispatchRequest.response_format:type_name -> ztd.operator.v1.InferenceResponseFormat
-	154, // 129: ztd.operator.v1.InferenceDispatchRequest.tool_choice:type_name -> ztd.operator.v1.InferenceToolChoice
-	155, // 130: ztd.operator.v1.InferenceDispatchRequest.thinking:type_name -> ztd.operator.v1.InferenceThinkingControl
-	157, // 131: ztd.operator.v1.InferenceDispatchRequest.model_registry:type_name -> ztd.operator.v1.InferenceModelVariant
-	158, // 132: ztd.operator.v1.InferenceDispatchRequest.decision:type_name -> ztd.operator.v1.InferenceDecisionRequest
-	17,  // 133: ztd.operator.v1.InferenceDispatchFailure.code:type_name -> ztd.operator.v1.InferenceDispatchFailureCode
-	75,  // 134: ztd.operator.v1.InferenceDispatchFailure.receipt:type_name -> ztd.operator.v1.EventReceipt
-	75,  // 135: ztd.operator.v1.InferenceDispatchFailure.observation_receipts:type_name -> ztd.operator.v1.EventReceipt
-	17,  // 136: ztd.operator.v1.InferenceDispatchStreamFailure.code:type_name -> ztd.operator.v1.InferenceDispatchFailureCode
-	172, // 137: ztd.operator.v1.InferenceDispatchStreamFrame.progress:type_name -> ztd.operator.v1.InferenceProgressEvent
-	178, // 138: ztd.operator.v1.InferenceDispatchStreamFrame.completion:type_name -> ztd.operator.v1.InferenceDispatchResponse
-	176, // 139: ztd.operator.v1.InferenceDispatchStreamFrame.failure:type_name -> ztd.operator.v1.InferenceDispatchStreamFailure
-	171, // 140: ztd.operator.v1.InferenceDispatchResponse.result:type_name -> ztd.operator.v1.InferenceResult
-	75,  // 141: ztd.operator.v1.InferenceDispatchResponse.receipt:type_name -> ztd.operator.v1.EventReceipt
-	75,  // 142: ztd.operator.v1.InferenceDispatchResponse.observation_receipts:type_name -> ztd.operator.v1.EventReceipt
-	19,  // 143: ztd.operator.v1.OperatorService.ExecuteCommand:input_type -> ztd.operator.v1.CommandRequested
-	20,  // 144: ztd.operator.v1.OperatorService.CancelCommand:input_type -> ztd.operator.v1.CommandCancelRequested
-	21,  // 145: ztd.operator.v1.OperatorService.EditFile:input_type -> ztd.operator.v1.FileEditRequested
-	24,  // 146: ztd.operator.v1.OperatorService.ListFileSystem:input_type -> ztd.operator.v1.FsListRequested
-	25,  // 147: ztd.operator.v1.OperatorService.ReadFileSystem:input_type -> ztd.operator.v1.FsReadRequested
-	82,  // 148: ztd.operator.v1.OperatorService.ExecuteCommand:output_type -> ztd.operator.v1.CommandResult
-	82,  // 149: ztd.operator.v1.OperatorService.CancelCommand:output_type -> ztd.operator.v1.CommandResult
-	82,  // 150: ztd.operator.v1.OperatorService.EditFile:output_type -> ztd.operator.v1.CommandResult
-	82,  // 151: ztd.operator.v1.OperatorService.ListFileSystem:output_type -> ztd.operator.v1.CommandResult
-	82,  // 152: ztd.operator.v1.OperatorService.ReadFileSystem:output_type -> ztd.operator.v1.CommandResult
-	148, // [148:153] is the sub-list for method output_type
-	143, // [143:148] is the sub-list for method input_type
-	143, // [143:143] is the sub-list for extension type_name
-	143, // [143:143] is the sub-list for extension extendee
-	0,   // [0:143] is the sub-list for field type_name
+	188, // 2: ztd.operator.v1.DocumentUpdateRequested.updates:type_name -> google.protobuf.Struct
+	48,  // 3: ztd.operator.v1.DeviceLinkResult.link:type_name -> ztd.operator.v1.DeviceLink
+	48,  // 4: ztd.operator.v1.ListDeviceLinksResult.links:type_name -> ztd.operator.v1.DeviceLink
+	65,  // 5: ztd.operator.v1.ListOperatorSlotsResult.operators:type_name -> ztd.operator.v1.OperatorDocument
+	64,  // 6: ztd.operator.v1.OperatorRuntimeConfig.inference_llamacpp_tuning:type_name -> ztd.operator.v1.LlamaCppTuning
+	4,   // 7: ztd.operator.v1.OperatorRuntimeConfig.execution_profile:type_name -> ztd.operator.v1.OperatorExecutionProfile
+	189, // 8: ztd.operator.v1.OperatorDocument.created_at:type_name -> google.protobuf.Timestamp
+	189, // 9: ztd.operator.v1.OperatorDocument.updated_at:type_name -> google.protobuf.Timestamp
+	189, // 10: ztd.operator.v1.OperatorDocument.started_at:type_name -> google.protobuf.Timestamp
+	189, // 11: ztd.operator.v1.OperatorDocument.claimed_at:type_name -> google.protobuf.Timestamp
+	189, // 12: ztd.operator.v1.OperatorDocument.last_heartbeat_at:type_name -> google.protobuf.Timestamp
+	120, // 13: ztd.operator.v1.OperatorDocument.latest_heartbeat_snapshot:type_name -> ztd.operator.v1.HeartbeatResult
+	63,  // 14: ztd.operator.v1.OperatorDocument.runtime_config:type_name -> ztd.operator.v1.OperatorRuntimeConfig
+	189, // 15: ztd.operator.v1.OperatorDocument.stale_at:type_name -> google.protobuf.Timestamp
+	5,   // 16: ztd.operator.v1.DeterministicStageEvidence.kind:type_name -> ztd.operator.v1.DeterministicStageKind
+	6,   // 17: ztd.operator.v1.DeterministicStageEvidence.outcome:type_name -> ztd.operator.v1.DeterministicStageOutcome
+	0,   // 18: ztd.operator.v1.EventReceipt.status:type_name -> ztd.operator.v1.ExecutionStatus
+	2,   // 19: ztd.operator.v1.EventReceipt.l2_status:type_name -> ztd.operator.v1.L2Status
+	1,   // 20: ztd.operator.v1.EventReceipt.l3_status:type_name -> ztd.operator.v1.L3Status
+	74,  // 21: ztd.operator.v1.EventReceipt.deterministic_stage_evidence:type_name -> ztd.operator.v1.DeterministicStageEvidence
+	75,  // 22: ztd.operator.v1.EventReceipt.final_persistence_attestation:type_name -> ztd.operator.v1.ReceiptPersistenceAttestation
+	7,   // 23: ztd.operator.v1.EventReceipt.failure_code:type_name -> ztd.operator.v1.ReceiptFailureCode
+	8,   // 24: ztd.operator.v1.EventReceipt.rejection_code:type_name -> ztd.operator.v1.GovernanceRejectionCode
+	172, // 25: ztd.operator.v1.ConsensusVoteInference.result:type_name -> ztd.operator.v1.InferenceResult
+	76,  // 26: ztd.operator.v1.ConsensusVoteInference.receipt:type_name -> ztd.operator.v1.EventReceipt
+	176, // 27: ztd.operator.v1.ConsensusVoteInference.failure:type_name -> ztd.operator.v1.InferenceDispatchFailure
+	76,  // 28: ztd.operator.v1.ConsensusVoteInference.observation_receipts:type_name -> ztd.operator.v1.EventReceipt
+	77,  // 29: ztd.operator.v1.ConsensusVoteInference.superseded_attempts:type_name -> ztd.operator.v1.ConsensusVoteInference
+	190, // 30: ztd.operator.v1.GovernanceDeliberationResult.envelope:type_name -> ztd.common.v1.GovernanceEnvelope
+	77,  // 31: ztd.operator.v1.GovernanceDeliberationResult.consensus_inferences:type_name -> ztd.operator.v1.ConsensusVoteInference
+	76,  // 32: ztd.operator.v1.GovernanceRejection.receipt:type_name -> ztd.operator.v1.EventReceipt
+	77,  // 33: ztd.operator.v1.GovernanceRejection.consensus_inferences:type_name -> ztd.operator.v1.ConsensusVoteInference
+	9,   // 34: ztd.operator.v1.IngressRefusal.code:type_name -> ztd.operator.v1.IngressRefusalCode
+	77,  // 35: ztd.operator.v1.IngressRefusal.consensus_inferences:type_name -> ztd.operator.v1.ConsensusVoteInference
+	172, // 36: ztd.operator.v1.GovernedDispatchResult.inference_result:type_name -> ztd.operator.v1.InferenceResult
+	76,  // 37: ztd.operator.v1.GovernedDispatchResult.receipt:type_name -> ztd.operator.v1.EventReceipt
+	77,  // 38: ztd.operator.v1.GovernedDispatchResult.consensus_inferences:type_name -> ztd.operator.v1.ConsensusVoteInference
+	190, // 39: ztd.operator.v1.GovernedDispatchResult.request_envelope:type_name -> ztd.common.v1.GovernanceEnvelope
+	0,   // 40: ztd.operator.v1.CommandResult.status:type_name -> ztd.operator.v1.ExecutionStatus
+	0,   // 41: ztd.operator.v1.FsListResult.status:type_name -> ztd.operator.v1.ExecutionStatus
+	84,  // 42: ztd.operator.v1.FsListResult.entries:type_name -> ztd.operator.v1.FsEntry
+	0,   // 43: ztd.operator.v1.FsReadResult.status:type_name -> ztd.operator.v1.ExecutionStatus
+	0,   // 44: ztd.operator.v1.FsGrepResult.status:type_name -> ztd.operator.v1.ExecutionStatus
+	87,  // 45: ztd.operator.v1.FsGrepResult.matches:type_name -> ztd.operator.v1.FsGrepMatch
+	0,   // 46: ztd.operator.v1.FileEditResult.status:type_name -> ztd.operator.v1.ExecutionStatus
+	191, // 47: ztd.operator.v1.OperatorDeployedHost.fingerprints:type_name -> ztd.common.v1.PlatformEnrollmentFingerprints
+	0,   // 48: ztd.operator.v1.OperatorDeployResult.status:type_name -> ztd.operator.v1.ExecutionStatus
+	90,  // 49: ztd.operator.v1.OperatorDeployResult.deployments:type_name -> ztd.operator.v1.OperatorDeployedHost
+	0,   // 50: ztd.operator.v1.ExecutionStatusUpdate.status:type_name -> ztd.operator.v1.ExecutionStatus
+	0,   // 51: ztd.operator.v1.PortCheckResult.status:type_name -> ztd.operator.v1.ExecutionStatus
+	93,  // 52: ztd.operator.v1.PortCheckResult.results:type_name -> ztd.operator.v1.PortCheckEntry
+	10,  // 53: ztd.operator.v1.ProviderModelInventoryEntry.parameter_count_source:type_name -> ztd.operator.v1.ParameterCountSource
+	0,   // 54: ztd.operator.v1.OllamaModelInventoryResult.status:type_name -> ztd.operator.v1.ExecutionStatus
+	96,  // 55: ztd.operator.v1.OllamaModelInventoryResult.entries:type_name -> ztd.operator.v1.ProviderModelInventoryEntry
+	0,   // 56: ztd.operator.v1.OllamaModelResidencyResult.status:type_name -> ztd.operator.v1.ExecutionStatus
+	99,  // 57: ztd.operator.v1.OllamaModelResidencyResult.models:type_name -> ztd.operator.v1.OllamaModelResidencyModel
+	0,   // 58: ztd.operator.v1.OllamaModelReleaseResult.status:type_name -> ztd.operator.v1.ExecutionStatus
+	0,   // 59: ztd.operator.v1.OllamaModelPullResult.status:type_name -> ztd.operator.v1.ExecutionStatus
+	0,   // 60: ztd.operator.v1.OllamaModelCopyResult.status:type_name -> ztd.operator.v1.ExecutionStatus
+	107, // 61: ztd.operator.v1.LlamaCppModelStageRequested.files:type_name -> ztd.operator.v1.LlamaCppModelStageFile
+	0,   // 62: ztd.operator.v1.LlamaCppModelStageResult.status:type_name -> ztd.operator.v1.ExecutionStatus
+	112, // 63: ztd.operator.v1.AuditEvent.file_mutations:type_name -> ztd.operator.v1.AuditFileMutation
+	111, // 64: ztd.operator.v1.FetchHistoryResult.web_session:type_name -> ztd.operator.v1.AuditWebSession
+	113, // 65: ztd.operator.v1.FetchHistoryResult.events:type_name -> ztd.operator.v1.AuditEvent
+	115, // 66: ztd.operator.v1.FetchFileHistoryResult.history:type_name -> ztd.operator.v1.FileHistoryEntry
+	118, // 67: ztd.operator.v1.FetchFileDiffResult.diffs:type_name -> ztd.operator.v1.FileDiffEntry
+	118, // 68: ztd.operator.v1.FetchFileDiffResult.diff:type_name -> ztd.operator.v1.FileDiffEntry
+	121, // 69: ztd.operator.v1.HeartbeatResult.system_identity:type_name -> ztd.operator.v1.SystemIdentity
+	123, // 70: ztd.operator.v1.HeartbeatResult.network_info:type_name -> ztd.operator.v1.NetworkInfo
+	124, // 71: ztd.operator.v1.HeartbeatResult.version_info:type_name -> ztd.operator.v1.VersionInfo
+	125, // 72: ztd.operator.v1.HeartbeatResult.uptime_info:type_name -> ztd.operator.v1.UptimeInfo
+	126, // 73: ztd.operator.v1.HeartbeatResult.performance_metrics:type_name -> ztd.operator.v1.PerformanceMetrics
+	127, // 74: ztd.operator.v1.HeartbeatResult.os_details:type_name -> ztd.operator.v1.OSDetails
+	128, // 75: ztd.operator.v1.HeartbeatResult.user_details:type_name -> ztd.operator.v1.UserDetails
+	129, // 76: ztd.operator.v1.HeartbeatResult.disk_details:type_name -> ztd.operator.v1.DiskDetails
+	130, // 77: ztd.operator.v1.HeartbeatResult.memory_details:type_name -> ztd.operator.v1.MemoryDetails
+	131, // 78: ztd.operator.v1.HeartbeatResult.environment:type_name -> ztd.operator.v1.EnvironmentDetails
+	132, // 79: ztd.operator.v1.HeartbeatResult.fingerprint_details:type_name -> ztd.operator.v1.FingerprintDetails
+	122, // 80: ztd.operator.v1.NetworkInfo.connectivity_status:type_name -> ztd.operator.v1.NetworkInterface
+	184, // 81: ztd.operator.v1.PasskeyRegisterChallengeResult.rp:type_name -> ztd.operator.v1.PasskeyRegisterChallengeResult.RelyingParty
+	185, // 82: ztd.operator.v1.PasskeyRegisterChallengeResult.user:type_name -> ztd.operator.v1.PasskeyRegisterChallengeResult.UserInfo
+	186, // 83: ztd.operator.v1.PasskeyRegisterChallengeResult.pub_key_cred_params:type_name -> ztd.operator.v1.PasskeyRegisterChallengeResult.PublicKeyCredentialParameters
+	187, // 84: ztd.operator.v1.PasskeyRegisterChallengeResult.authenticator_selection:type_name -> ztd.operator.v1.PasskeyRegisterChallengeResult.AuthenticatorSelection
+	136, // 85: ztd.operator.v1.PasskeyRegisterVerifyRequested.attestation_response:type_name -> ztd.operator.v1.AttestationResponse
+	133, // 86: ztd.operator.v1.PasskeyRegisterVerifyResult.credential:type_name -> ztd.operator.v1.PasskeyCredential
+	141, // 87: ztd.operator.v1.PasskeyAuthVerifyRequested.assertion_response:type_name -> ztd.operator.v1.AssertionResponse
+	133, // 88: ztd.operator.v1.ListPasskeyCredentialsResult.credentials:type_name -> ztd.operator.v1.PasskeyCredential
+	148, // 89: ztd.operator.v1.InferenceMessagePart.tool_call:type_name -> ztd.operator.v1.InferenceToolCall
+	149, // 90: ztd.operator.v1.InferenceMessagePart.tool_result:type_name -> ztd.operator.v1.InferenceToolResult
+	150, // 91: ztd.operator.v1.InferenceMessagePart.provider_reasoning:type_name -> ztd.operator.v1.InferenceProviderReasoning
+	12,  // 92: ztd.operator.v1.InferenceMessage.role:type_name -> ztd.operator.v1.InferenceMessageRole
+	151, // 93: ztd.operator.v1.InferenceMessage.parts:type_name -> ztd.operator.v1.InferenceMessagePart
+	13,  // 94: ztd.operator.v1.InferenceToolChoice.mode:type_name -> ztd.operator.v1.InferenceToolChoiceMode
+	148, // 95: ztd.operator.v1.InferenceResponsePart.tool_call:type_name -> ztd.operator.v1.InferenceToolCall
+	150, // 96: ztd.operator.v1.InferenceResponsePart.provider_reasoning:type_name -> ztd.operator.v1.InferenceProviderReasoning
+	160, // 97: ztd.operator.v1.InferenceDecisionRequest.questions:type_name -> ztd.operator.v1.InferenceDecisionQuestion
+	161, // 98: ztd.operator.v1.InferenceDecisionQuestion.noul:type_name -> ztd.operator.v1.InferenceNoulQuestion
+	163, // 99: ztd.operator.v1.InferenceDecisionQuestion.choice:type_name -> ztd.operator.v1.InferenceChoiceQuestion
+	164, // 100: ztd.operator.v1.InferenceDecisionQuestion.score:type_name -> ztd.operator.v1.InferenceScoreQuestion
+	162, // 101: ztd.operator.v1.InferenceChoiceQuestion.criteria:type_name -> ztd.operator.v1.InferenceDecisionCriterion
+	166, // 102: ztd.operator.v1.InferenceDecisionResult.answers:type_name -> ztd.operator.v1.InferenceDecisionAnswer
+	168, // 103: ztd.operator.v1.InferenceDecisionAnswer.choice:type_name -> ztd.operator.v1.InferenceChoiceAnswer
+	169, // 104: ztd.operator.v1.InferenceDecisionAnswer.score:type_name -> ztd.operator.v1.InferenceScoreAnswer
+	167, // 105: ztd.operator.v1.InferenceChoiceAnswer.probabilities:type_name -> ztd.operator.v1.InferenceDecisionProbability
+	167, // 106: ztd.operator.v1.InferenceScoreAnswer.probabilities:type_name -> ztd.operator.v1.InferenceDecisionProbability
+	11,  // 107: ztd.operator.v1.InferenceRequested.role:type_name -> ztd.operator.v1.ModelRole
+	152, // 108: ztd.operator.v1.InferenceRequested.messages:type_name -> ztd.operator.v1.InferenceMessage
+	153, // 109: ztd.operator.v1.InferenceRequested.tools:type_name -> ztd.operator.v1.InferenceToolDeclaration
+	154, // 110: ztd.operator.v1.InferenceRequested.response_format:type_name -> ztd.operator.v1.InferenceResponseFormat
+	155, // 111: ztd.operator.v1.InferenceRequested.tool_choice:type_name -> ztd.operator.v1.InferenceToolChoice
+	156, // 112: ztd.operator.v1.InferenceRequested.thinking:type_name -> ztd.operator.v1.InferenceThinkingControl
+	158, // 113: ztd.operator.v1.InferenceRequested.model_registry:type_name -> ztd.operator.v1.InferenceModelVariant
+	159, // 114: ztd.operator.v1.InferenceRequested.decision:type_name -> ztd.operator.v1.InferenceDecisionRequest
+	16,  // 115: ztd.operator.v1.InferenceProviderAttemptRecord.retry_classification:type_name -> ztd.operator.v1.InferenceRetryClassification
+	17,  // 116: ztd.operator.v1.InferenceProviderAttemptRecord.status:type_name -> ztd.operator.v1.InferenceProviderAttemptStatus
+	157, // 117: ztd.operator.v1.InferenceResult.parts:type_name -> ztd.operator.v1.InferenceResponsePart
+	14,  // 118: ztd.operator.v1.InferenceResult.timing_source:type_name -> ztd.operator.v1.InferenceTimingSource
+	15,  // 119: ztd.operator.v1.InferenceResult.load_state:type_name -> ztd.operator.v1.InferenceLoadState
+	16,  // 120: ztd.operator.v1.InferenceResult.retry_classification:type_name -> ztd.operator.v1.InferenceRetryClassification
+	165, // 121: ztd.operator.v1.InferenceResult.decision:type_name -> ztd.operator.v1.InferenceDecisionResult
+	180, // 122: ztd.operator.v1.InferenceResult.hosted_egress:type_name -> ztd.operator.v1.InferenceHostedEgressAttestation
+	157, // 123: ztd.operator.v1.InferenceProgressEvent.parts:type_name -> ztd.operator.v1.InferenceResponsePart
+	76,  // 124: ztd.operator.v1.InferenceCompletion.receipt:type_name -> ztd.operator.v1.EventReceipt
+	172, // 125: ztd.operator.v1.InferenceCompletion.result:type_name -> ztd.operator.v1.InferenceResult
+	11,  // 126: ztd.operator.v1.InferenceDispatchRequest.role:type_name -> ztd.operator.v1.ModelRole
+	152, // 127: ztd.operator.v1.InferenceDispatchRequest.messages:type_name -> ztd.operator.v1.InferenceMessage
+	153, // 128: ztd.operator.v1.InferenceDispatchRequest.tools:type_name -> ztd.operator.v1.InferenceToolDeclaration
+	154, // 129: ztd.operator.v1.InferenceDispatchRequest.response_format:type_name -> ztd.operator.v1.InferenceResponseFormat
+	155, // 130: ztd.operator.v1.InferenceDispatchRequest.tool_choice:type_name -> ztd.operator.v1.InferenceToolChoice
+	156, // 131: ztd.operator.v1.InferenceDispatchRequest.thinking:type_name -> ztd.operator.v1.InferenceThinkingControl
+	158, // 132: ztd.operator.v1.InferenceDispatchRequest.model_registry:type_name -> ztd.operator.v1.InferenceModelVariant
+	159, // 133: ztd.operator.v1.InferenceDispatchRequest.decision:type_name -> ztd.operator.v1.InferenceDecisionRequest
+	18,  // 134: ztd.operator.v1.InferenceDispatchFailure.code:type_name -> ztd.operator.v1.InferenceDispatchFailureCode
+	76,  // 135: ztd.operator.v1.InferenceDispatchFailure.receipt:type_name -> ztd.operator.v1.EventReceipt
+	76,  // 136: ztd.operator.v1.InferenceDispatchFailure.observation_receipts:type_name -> ztd.operator.v1.EventReceipt
+	18,  // 137: ztd.operator.v1.InferenceDispatchStreamFailure.code:type_name -> ztd.operator.v1.InferenceDispatchFailureCode
+	173, // 138: ztd.operator.v1.InferenceDispatchStreamFrame.progress:type_name -> ztd.operator.v1.InferenceProgressEvent
+	179, // 139: ztd.operator.v1.InferenceDispatchStreamFrame.completion:type_name -> ztd.operator.v1.InferenceDispatchResponse
+	177, // 140: ztd.operator.v1.InferenceDispatchStreamFrame.failure:type_name -> ztd.operator.v1.InferenceDispatchStreamFailure
+	172, // 141: ztd.operator.v1.InferenceDispatchResponse.result:type_name -> ztd.operator.v1.InferenceResult
+	76,  // 142: ztd.operator.v1.InferenceDispatchResponse.receipt:type_name -> ztd.operator.v1.EventReceipt
+	76,  // 143: ztd.operator.v1.InferenceDispatchResponse.observation_receipts:type_name -> ztd.operator.v1.EventReceipt
+	20,  // 144: ztd.operator.v1.OperatorService.ExecuteCommand:input_type -> ztd.operator.v1.CommandRequested
+	21,  // 145: ztd.operator.v1.OperatorService.CancelCommand:input_type -> ztd.operator.v1.CommandCancelRequested
+	22,  // 146: ztd.operator.v1.OperatorService.EditFile:input_type -> ztd.operator.v1.FileEditRequested
+	25,  // 147: ztd.operator.v1.OperatorService.ListFileSystem:input_type -> ztd.operator.v1.FsListRequested
+	26,  // 148: ztd.operator.v1.OperatorService.ReadFileSystem:input_type -> ztd.operator.v1.FsReadRequested
+	83,  // 149: ztd.operator.v1.OperatorService.ExecuteCommand:output_type -> ztd.operator.v1.CommandResult
+	83,  // 150: ztd.operator.v1.OperatorService.CancelCommand:output_type -> ztd.operator.v1.CommandResult
+	83,  // 151: ztd.operator.v1.OperatorService.EditFile:output_type -> ztd.operator.v1.CommandResult
+	83,  // 152: ztd.operator.v1.OperatorService.ListFileSystem:output_type -> ztd.operator.v1.CommandResult
+	83,  // 153: ztd.operator.v1.OperatorService.ReadFileSystem:output_type -> ztd.operator.v1.CommandResult
+	149, // [149:154] is the sub-list for method output_type
+	144, // [144:149] is the sub-list for method input_type
+	144, // [144:144] is the sub-list for extension type_name
+	144, // [144:144] is the sub-list for extension extendee
+	0,   // [0:144] is the sub-list for field type_name
 }
 
 func init() { file_ztd_operator_v1_operator_proto_init() }
@@ -17335,7 +17405,7 @@ func file_ztd_operator_v1_operator_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ztd_operator_v1_operator_proto_rawDesc), len(file_ztd_operator_v1_operator_proto_rawDesc)),
-			NumEnums:      18,
+			NumEnums:      19,
 			NumMessages:   169,
 			NumExtensions: 0,
 			NumServices:   1,

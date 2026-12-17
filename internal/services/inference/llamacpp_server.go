@@ -597,8 +597,9 @@ func (s *LlamaCppServer) logExit(child *llamaCppSpawn, pid, restarts int, err er
 // llamaCppChildDirs are the absolute ztd-owned directories the router's
 // environment names.
 type llamaCppChildDirs struct {
-	cache string
-	temp  string
+	cache  string
+	temp   string
+	libDir string
 }
 
 // childDirs creates the router's cache and temporary directories under its
@@ -612,7 +613,11 @@ func (s *LlamaCppServer) childDirs(ctx context.Context) (llamaCppChildDirs, erro
 			return llamaCppChildDirs{}, fmt.Errorf("llamacpp_server: child directory: %w", err)
 		}
 	}
-	return llamaCppChildDirs{cache: s.fileSvc.Resolve(cache), temp: s.fileSvc.Resolve(temp)}, nil
+	return llamaCppChildDirs{
+		cache:  s.fileSvc.Resolve(cache),
+		temp:   s.fileSvc.Resolve(temp),
+		libDir: filepath.Dir(s.bin),
+	}, nil
 }
 
 // llamaCppServerChildEnv returns the router's environment. It inherits only
@@ -637,6 +642,9 @@ func llamaCppServerChildEnv(environ []string, goos string, dirs llamaCppChildDir
 			string(constants.EnvVar.Temp)+"="+dirs.temp)
 	} else {
 		pinned = append(pinned, string(constants.EnvVar.TmpDir)+"="+dirs.temp)
+		if goos == string(constants.PlatformAndroid) && dirs.libDir != "" {
+			pinned = append(pinned, string(constants.EnvVar.LDLibraryPath)+"="+dirs.libDir)
+		}
 	}
 	var env []string
 	for _, entry := range environ {
