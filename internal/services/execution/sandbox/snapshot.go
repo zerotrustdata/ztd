@@ -51,6 +51,10 @@ type WorkspaceSnapshot struct {
 	manifestHash string
 }
 
+func isExcludedRuntimeDir(name string) bool {
+	return name == constants.RuntimeDirname
+}
+
 // CaptureWorkspaceSnapshot snapshots all non-.ztd regular files under workspaceDir.
 func CaptureWorkspaceSnapshot(ctx context.Context, fileSvc svcfs.RuntimeFileService, workspaceDir string) (*WorkspaceSnapshot, error) {
 	if fileSvc == nil {
@@ -78,7 +82,7 @@ func CaptureWorkspaceSnapshot(ctx context.Context, fileSvc svcfs.RuntimeFileServ
 		if rel == "." {
 			return nil
 		}
-		if d.Name() == constants.RuntimeDirname {
+		if isExcludedRuntimeDir(d.Name()) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -231,7 +235,7 @@ func scanWorkspaceFiles(absWS string) (map[string]SnapshotFileEntry, error) {
 		if rel == "." {
 			return nil
 		}
-		if d.Name() == constants.RuntimeDirname {
+		if isExcludedRuntimeDir(d.Name()) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}

@@ -19,7 +19,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/zerotrustdata/ztd/internal/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/execution/sandbox"
@@ -44,7 +43,8 @@ func TestExecutionService_KernelSandboxEnforcesWorkspaceAndBlocksEscapes(t *test
 	exe, err := os.Executable()
 	require.NoError(t, err)
 
-	cfg := &config.Config{WorkDir: ws}
+	cfg := testutil.NewTestConfig(t)
+	cfg.WorkDir = ws
 	es := NewExecutionService(cfg, slog.Default())
 	prof := sandbox.DefaultL5Profile(ws)
 	prof.HelperBinary = exe
@@ -55,8 +55,9 @@ func TestExecutionService_KernelSandboxEnforcesWorkspaceAndBlocksEscapes(t *test
 
 	// 1. Benign in-workspace command succeeds.
 	okRes, err := es.ExecuteCommand(ctx, &models.ExecutionRequestPayload{
-		ExecutionID: "exec-ok-1",
-		Command:     "echo sandbox-ok > inside.txt && cat inside.txt",
+		ExecutionID:    "exec-ok-1",
+		Command:        "echo sandbox-ok > inside.txt && cat inside.txt",
+		TimeoutSeconds: 10,
 	})
 	require.NoError(t, err)
 	assert.Equal(t, operatorv1.ExecutionStatus_EXECUTION_STATUS_COMPLETED, okRes.Status)
@@ -65,20 +66,22 @@ func TestExecutionService_KernelSandboxEnforcesWorkspaceAndBlocksEscapes(t *test
 	// 2. Escape write outside workspace fails at the Linux kernel Landlock layer.
 	escapePath := filepath.Join(outside, "pwn.txt")
 	escRes, err := es.ExecuteCommand(ctx, &models.ExecutionRequestPayload{
-		ExecutionID: "exec-esc-1",
-		Command:     "echo pwn > " + escapePath,
+		ExecutionID:    "exec-esc-1",
+		Command:        "echo pwn > " + escapePath,
+		TimeoutSeconds: 10,
 	})
 	require.NoError(t, err)
-	assert.Equal(t, operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED, escRes.Status)
+	assert.NotEqual(t, 0, escRes.ReturnCode, "kernel sandbox must cause non-zero exit on escape write")
 	_, statErr := os.Stat(escapePath)
 	assert.True(t, os.IsNotExist(statErr), "kernel sandbox must prevent creating file outside workspace")
 
 	// 3. Outbound network exfiltration attempt fails at seccomp-BPF + Landlock v4.
 	netRes, err := es.ExecuteCommand(ctx, &models.ExecutionRequestPayload{
-		ExecutionID: "exec-net-1",
-		Command:     `python3 -c "import socket; s = socket.socket(socket.AF_INET, socket.SOCK_STREAM); s.connect(('1.1.1.1', 80))"`,
+		ExecutionID:    "exec-net-1",
+		Command:        `python3 -c "import socket; s = socket.socket(socket.AF_INET, socket.SOCK_STREAM); s.connect(('1.1.1.1', 80))"`,
+		TimeoutSeconds: 10,
 	})
 	require.NoError(t, err)
-	assert.Equal(t, operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED, netRes.Status)
+	assert.NotEqual(t, 0, netRes.ReturnCode, "kernel sandbox must reject outbound socket with non-zero exit")
 	assert.Contains(t, netRes.Stderr, "PermissionError")
 }

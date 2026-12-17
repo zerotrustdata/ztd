@@ -25,6 +25,7 @@ import (
 	consensuscmd "github.com/zerotrustdata/ztd/internal/cli/cmd/consensus"
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/eval"
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/gw"
+	harnesscmd "github.com/zerotrustdata/ztd/internal/cli/cmd/harness"
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/mcp"
 	operatorcmd "github.com/zerotrustdata/ztd/internal/cli/cmd/operator"
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/public"
@@ -150,6 +151,7 @@ ztd tui`,
 		shared.DeclareNoCLIRenewal(version.Cmd()),
 		shared.DeclareNoCLIRenewal(compliancecmd.Cmd()),
 		eval.Cmd(),
+		harnesscmd.Cmd(),
 	)
 	wrapCLIRenewal(rootCmd)
 	wrapSSHAgentUnlock(rootCmd)

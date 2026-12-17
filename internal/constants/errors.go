@@ -1799,4 +1799,10 @@ var (
 	ErrSandboxProfileInvalid = errors.New("execution sandbox: invalid sandbox profile")
 	ErrSandboxApplyFailed    = errors.New("execution sandbox: failed to apply kernel confinement")
 	ErrSandboxSnapshotFailed = errors.New("execution sandbox: workspace snapshot or rollback failed")
+
+	// Phase 4 universal BYOA harness, manifest, proxy, and external SUT errors.
+	ErrHarnessManifestInvalid = errors.New("agent harness: invalid agent-harness.v1 manifest")
+	ErrHarnessProxyConfig     = errors.New("agent harness: invalid governed proxy configuration")
+	ErrHarnessUpstreamFailed  = errors.New("agent harness: upstream inference provider request failed")
+	ErrHarnessSUTExecFailed   = errors.New("agent harness: external SUT process execution failed")
 )
