@@ -1,0 +1,110 @@
+# Copyright (c) 2026 Lateralus Labs, LLC.
+# Use of this source code is governed by the Business Source License
+# included in the LICENSE file.
+#
+# As of the Change Date listed in the LICENSE file, this software is
+# released under the Apache License, Version 2.0.
+#
+# Automated release-cycle guided demo video generator for zerotrustdata.io.
+# Runs automatically on every release tag (v*) or manually via workflow_dispatch,
+# recording all 8 Zero Trust Paper Company episodes against an isolated ztd
+# Gateway and publishing the verified MP4s, posters, and demos-manifest.json
+# to the ztd-releases R2 bucket under v<VERSION>/demos/.
+
+name: Release Guided Demos
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      only:
+        description: 'Optional comma-separated scenario IDs to record (leave empty for all 8 episodes).'
+        type: string
+        default: ''
+      publish:
+        description: 'Upload staged demo videos and manifest to Cloudflare R2 under v<VERSION>/demos/.'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-demos-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  record-demos:
+    name: Record Guided Demo Pipeline
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Resolve version
+        id: ver
+        run: |
+          VERSION="$(tr -d '[:space:]' < VERSION | sed 's/^v//')"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          PUBLISH="false"
+          if [[ "${{ github.event_name }}" == "push" && "${{ github.ref }}" == refs/tags/v* ]]; then
+            PUBLISH="true"
+          elif [[ "${{ inputs.publish }}" == "true" ]]; then
+            PUBLISH="true"
+          fi
+          echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build ztd binary
+        run: make build-go
+
+      - name: Install VHS, ttyd, ffmpeg, and Chromium
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ttyd ffmpeg fonts-dejavu-core chromium-browser || \
+            sudo apt-get install -y --no-install-recommends ttyd ffmpeg fonts-dejavu-core chromium
+          go install github.com/charmbracelet/vhs@latest
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Record guided Zero Trust Paper Company demos
+        env:
+          VHS_NO_SANDBOX: 'true'
+          ONLY: ${{ inputs.only }}
+        run: |
+          set -euo pipefail
+          bash scripts/release-demos.sh record build/demos/release-stage
+
+      - name: Upload recorded demo bundle artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: guided-demos-v${{ steps.ver.outputs.version }}
+          path: build/demos/release-stage/
+          if-no-files-found: error
+
+      - name: Set up Node.js for R2 upload
+        if: steps.ver.outputs.publish == 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+
+      - name: Install wrangler
+        if: steps.ver.outputs.publish == 'true'
+        run: npm ci --prefix website
+
+      - name: Publish demo videos to Cloudflare R2
+        if: steps.ver.outputs.publish == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_ACCOUNT_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: bash scripts/release-demos.sh upload build/demos/release-stage "${{ steps.ver.outputs.version }}"

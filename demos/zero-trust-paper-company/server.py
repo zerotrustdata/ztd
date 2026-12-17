@@ -7,8 +7,10 @@ import sys
 
 from api import Request, parse_json
 from core import APIError, require
+from office_ui import render_office_ui
 
 MAX_BODY = 65536
+UI_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; frame-ancestors 'none'"
 
 
 def make_server(application, port):
@@ -31,8 +33,24 @@ def make_server(application, port):
             self.end_headers()
             self.wfile.write(data)
 
+        def respond_html(self, status, html_doc):
+            data = html_doc.encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Security-Policy", UI_CSP)
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.end_headers()
+            self.wfile.write(data)
+
         def dispatch(self):
             try:
+                if self.command == "GET" and (self.path == "/ui" or self.path.startswith("/ui/") or self.path.startswith("/ui?")):
+                    html_doc = render_office_ui(application.state_dir, self.path)
+                    self.respond_html(200, html_doc)
+                    return
                 require(not self.headers.get("Transfer-Encoding"), "Transfer encoding is unsupported", 400, "invalid_request")
                 require(len(self.headers.get_all("Content-Length", [])) <= 1, "Duplicate content length", 400, "invalid_request")
                 try:

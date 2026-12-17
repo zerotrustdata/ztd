@@ -5,6 +5,7 @@
 // This module must stay free of Node.js imports because worker.js bundles it.
 
 export const ORIGIN = 'https://zerotrustdata.io';
+export const DEMOS_PATH = '/demos/';
 export const JOURNAL_PATH = '/build-in-public/';
 export const RELEASES_PATH = '/releases/';
 export const TERMS_PATH = '/terms/';
@@ -14,15 +15,18 @@ export const REPOSITORY_URL = 'https://github.com/zerotrustdata/ztd';
 export const escape = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 
 const NAV = [
+  { section: 'demos', href: DEMOS_PATH, label: 'Demos' },
   { section: 'releases', href: RELEASES_PATH, label: 'Releases' },
   { section: 'journal', href: JOURNAL_PATH, label: 'Journal' }
 ];
 
 // section names the primary navigation entry for this page; current marks it as the page itself (index pages).
-export function layout({ title, description, path, section, current = false, article, content }) {
+export function layout({ title, description, path, section, current = false, article, content, extraCss = '', extraJs = '' }) {
   const nav = NAV.map(item => item.section === section
     ? `<a class="nav-current" href="${item.href}"${current ? ' aria-current="page"' : ''}>${item.label}</a>`
     : `<a href="${item.href}">${item.label}</a>`).join('');
+  const extraStyleLink = extraCss ? `\n<link rel="stylesheet" href="${escape(extraCss)}">` : '';
+  const extraScriptTag = extraJs ? `\n<script src="${escape(extraJs)}" defer></script>` : '';
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -44,8 +48,8 @@ ${article ? `<meta name="author" content="${escape(article.author)}"><meta prope
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/journal.css">
-<script src="/journal.js" defer></script>
+<link rel="stylesheet" href="/journal.css">${extraStyleLink}
+<script src="/journal.js" defer></script>${extraScriptTag}
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>

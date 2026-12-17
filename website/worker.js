@@ -10,6 +10,9 @@ const TEXT_ARTIFACT = /\.(?:sha256|sig)$|^checksums-sha256\.txt$/;
 const JSON_ARTIFACT = /\.sigstore\.json$|^ztd-binaries\.json$/;
 const METADATA_ARTIFACT = /\.(?:sha256|sig|sigstore\.json)$|^(?:checksums-sha256\.txt|ztd-binaries\.json|latest\.json)$/;
 const VERSIONED_PATH = /^\/v\/([^/]+)\/([^/]+)$/;
+const VERSIONED_DEMO_PATH = /^\/v\/([^/]+)\/demos\/([^/]+)$/;
+const LATEST_DEMO_MEDIA_PATH = /^\/demos\/media\/([^/]+)$/;
+const DEMO_MEDIA_FILE = /^(?:[a-z0-9][a-z0-9-]{1,63}(?:\.mp4|-poster\.png)|demos-manifest\.json)$/;
 const RELEASE_PAGE_PATH = /^\/releases\/v([^/]+)(\/?)$/;
 // Bucket-root pointer that names the release set served by unversioned routes. Written last during promotion.
 const LATEST_POINTER = 'latest.json';
@@ -95,9 +98,49 @@ async function readLatestVersion(env) {
   return { version };
 }
 
+function demoContentType(file) {
+  if (file.endsWith('.mp4')) return 'video/mp4';
+  if (file.endsWith('.png')) return 'image/png';
+  if (file.endsWith('.json')) return 'application/json; charset=utf-8';
+  return 'application/octet-stream';
+}
+
+// Serves guided demo videos, posters, and demos-manifest.json from R2 with HTTP Range support for video seeking.
+// Falls back to static ASSETS when an unversioned /demos/media/<file> object is not yet published in R2.
+async function demoMediaResponse(request, env, objectKey, file, cacheControl, fallbackToAssets = false) {
+  if (!['GET', 'HEAD'].includes(request.method)) {
+    return new Response('method not allowed', { status: 405, headers: { allow: 'GET, HEAD' } });
+  }
+  const rangeHeader = request.headers.get('range');
+  const object = await env.RELEASES.get(objectKey, rangeHeader ? { range: request.headers } : undefined);
+  if (!object) return fallbackToAssets ? env.ASSETS.fetch(request) : notFound();
+  const headers = new Headers({
+    'accept-ranges': 'bytes',
+    'cache-control': cacheControl,
+    'content-type': demoContentType(file),
+    etag: object.httpEtag
+  });
+  let status = 200;
+  if (object.range && typeof object.range.offset === 'number' && typeof object.range.length === 'number') {
+    const start = object.range.offset;
+    const end = start + object.range.length - 1;
+    headers.set('content-range', `bytes ${start}-${end}/${object.size}`);
+    headers.set('content-length', String(object.range.length));
+    status = 206;
+  } else {
+    headers.set('content-length', String(object.size));
+  }
+  return new Response(request.method === 'HEAD' ? null : object.body, { status, headers });
+}
+
 // /v/<version>/<file> serves the immutable set for one version. Anything under /v/ that does not validate, or names
 // a version below the download floor, is a 404.
 async function versionedResponse(request, env, pathname) {
+  const demoMatch = VERSIONED_DEMO_PATH.exec(pathname);
+  if (demoMatch) {
+    if (!RELEASE_VERSION.test(demoMatch[1]) || !downloadable(demoMatch[1]) || !DEMO_MEDIA_FILE.test(demoMatch[2])) return notFound();
+    return demoMediaResponse(request, env, `v${demoMatch[1]}/demos/${demoMatch[2]}`, demoMatch[2], IMMUTABLE_CACHE, false);
+  }
   const match = VERSIONED_PATH.exec(pathname);
   if (!match || !RELEASE_VERSION.test(match[1]) || !downloadable(match[1]) || !RELEASE_PATH.test(match[2])) return notFound();
   const [, version, file] = match;
@@ -192,6 +235,14 @@ async function route(request, env) {
     return target ? Response.redirect(target, 303) : notFound();
   }
   if (url.pathname === `/${LATEST_POINTER}`) return latestPointerResponse(request, env);
+  if (url.pathname === '/demos') return redirect(url, '/demos/', 301);
+  const demoMedia = LATEST_DEMO_MEDIA_PATH.exec(url.pathname);
+  if (demoMedia) {
+    if (!DEMO_MEDIA_FILE.test(demoMedia[1])) return notFound();
+    const latest = await readLatestVersion(env);
+    if (latest.failure) return env.ASSETS.fetch(request);
+    return demoMediaResponse(request, env, `v${latest.version}/demos/${demoMedia[1]}`, demoMedia[1], LATEST_CACHE, true);
+  }
   if (url.pathname === '/v' || url.pathname.startsWith('/v/')) return versionedResponse(request, env, url.pathname);
   if (url.pathname === '/releases' || url.pathname.startsWith(RELEASES_PATH)) {
     try {

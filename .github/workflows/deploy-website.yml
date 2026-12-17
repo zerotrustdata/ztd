@@ -5,12 +5,14 @@ on:
     branches: [main]
     paths:
       - README.md
+      - demos/vhs-scenarios.json
       - docs/release_notes/**
       - website/**
       - .github/workflows/deploy-website.yml
   pull_request:
     paths:
       - README.md
+      - demos/vhs-scenarios.json
       - docs/release_notes/**
       - website/**
       - .github/workflows/deploy-website.yml
