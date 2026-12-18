@@ -25,8 +25,9 @@ import (
 // immutable Gateway posture and the L2 consensus binding. A run freezes it at
 // start and refuses to execute or resume under any other.
 type RunGovernance struct {
-	Posture   evalv1.EvaluationGovernancePosture
-	Consensus *evalv1.EvaluationConsensusIdentity
+	Posture          evalv1.EvaluationGovernancePosture
+	Consensus        *evalv1.EvaluationConsensusIdentity
+	ConsensusBinding *models.ConsensusPolicy
 }
 
 // NewRunGovernance projects the live posture and binding. A nil binding is
@@ -36,7 +37,14 @@ func NewRunGovernance(posture evalv1.EvaluationGovernancePosture, binding *model
 	if err != nil {
 		return RunGovernance{}, err
 	}
-	governance := RunGovernance{Posture: posture, Consensus: identity}
+	var activeBinding *models.ConsensusPolicy
+	if binding != nil && binding.Enabled {
+		copied := *binding
+		copied.MemberAppIDs = slices.Clone(binding.MemberAppIDs)
+		copied.VoteThresholds = slices.Clone(binding.VoteThresholds)
+		activeBinding = &copied
+	}
+	governance := RunGovernance{Posture: posture, Consensus: identity, ConsensusBinding: activeBinding}
 	if err := governance.validate(); err != nil {
 		return RunGovernance{}, err
 	}
@@ -63,7 +71,7 @@ func consensusIdentity(binding *models.ConsensusPolicy) (*evalv1.EvaluationConse
 	if err != nil {
 		return nil, fmt.Errorf("evaluation: run governance consensus provider: %w", err)
 	}
-	if provider == constants.ConsensusProviderTribunal && (binding.ModelTag == "" || binding.ModelDigest == "") {
+	if provider == constants.ConsensusProviderTribunal && (binding.ModelTag == "" || (binding.ModelDigest == "" && !binding.AllowHosted)) {
 		return nil, fmt.Errorf("evaluation: run governance: tribunal binding pins no vote model: %w", constants.ErrMissingRequiredField)
 	}
 	if binding.Quorum < 1 || len(binding.MemberAppIDs) < binding.Quorum {

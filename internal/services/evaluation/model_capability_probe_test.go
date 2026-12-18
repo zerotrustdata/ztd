@@ -133,3 +133,21 @@ func probeResponse(attemptID, text string) *operatorv1.InferenceDispatchResponse
 		Receipt: &operatorv1.EventReceipt{ResultSummary: result.GetResultDigest()},
 	}
 }
+
+func TestTextLooksLikeProbeToolCall_DetectsXMLAndSpecialTokenLeaks(t *testing.T) {
+	t.Parallel()
+	leaks := []string{
+		`<tool_call>{"name":"probe_echo","arguments":{"message":"ok"}}</tool_call>`,
+		`Let me call <|call:default_api:probe_echo{message:"ok"}|>`,
+		`<|tool_call_start|>probe_echo<|tool_call_end|>`,
+		`<function_call>{"name":"read_file"}</function_call>`,
+		`<|python_tag|>probe_echo(message="ok")`,
+		`[TOOL_CALLS] [{"name":"probe_echo"}]`,
+		`probe_echo {"message":"ok"}`,
+		`{"name":"probe_echo","arguments":{"message":"ok"}}`,
+	}
+	for _, sample := range leaks {
+		assert.True(t, textLooksLikeProbeToolCall(sample), "expected leak detection for %q", sample)
+	}
+	assert.False(t, textLooksLikeProbeToolCall("The probe succeeded without calling extra tools."))
+}

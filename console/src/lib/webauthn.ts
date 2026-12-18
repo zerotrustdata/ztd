@@ -142,27 +142,27 @@ export class NeedsSetupError extends Error {
  * First-owner bootstrap registration. The Gateway only accepts this while no
  * owner exists; it creates the user and sets the session cookie on verify.
  */
-export async function registerBootstrapPasskey(displayName: string): Promise<void> {
+export async function registerBootstrapPasskey(displayName: string, baseUrl?: string): Promise<void> {
   const ch = await api.post<ChallengeResponse<WireCreationOptions>>(
     Paths.consoleRegisterChallenge,
     { user_name: displayName, cli_session_id: 'browser' },
-    { sessionBound: false },
+    { sessionBound: false, baseUrl },
   );
   if (!ch.success || !ch.user_id) throw new Error(ch.error || 'Registration challenge failed.');
   const cred = await create(decodeCreationOptions(ch.options.publicKey));
   const vr = await api.post<{ success: boolean; error?: string }>(
     Paths.consoleRegisterVerify,
     { user_id: ch.user_id, cli_session_id: 'browser', attestation_response: encodeAttestation(cred) },
-    { sessionBound: false },
+    { sessionBound: false, baseUrl },
   );
   if (!vr.success) throw new Error(vr.error || 'Registration failed.');
 }
 
-export async function authenticatePasskey(userId: string): Promise<void> {
+export async function authenticatePasskey(userId: string, baseUrl?: string): Promise<void> {
   const ch = await api.post<ChallengeResponse<WireRequestOptions>>(
     Paths.consoleAuthenticateChallenge,
     { user_id: userId },
-    { sessionBound: false },
+    { sessionBound: false, baseUrl },
   );
   if (!ch.success) {
     if (ch.needs_setup) throw new NeedsSetupError();
@@ -172,7 +172,7 @@ export async function authenticatePasskey(userId: string): Promise<void> {
   const vr = await api.post<{ success: boolean; error?: string }>(
     Paths.consoleAuthenticateVerify,
     { user_id: userId, assertion_response: encodeAssertion(cred) },
-    { sessionBound: false },
+    { sessionBound: false, baseUrl },
   );
   if (!vr.success) throw new Error(vr.error || 'Sign-in failed.');
 }
@@ -191,19 +191,19 @@ function enrollmentErrorMessage(err: unknown): string | null {
  * consumes it at verify. Never call /auth/enrollment-token/validate first — it
  * consumes the token.
  */
-export async function registerEnrollmentPasskey(token: string): Promise<void> {
+export async function registerEnrollmentPasskey(token: string, baseUrl?: string): Promise<void> {
   try {
     const ch = await api.post<ChallengeResponse<WireCreationOptions>>(
       Paths.enrollmentRegisterChallenge,
       { enrollment_token: token },
-      { sessionBound: false },
+      { sessionBound: false, baseUrl },
     );
     if (!ch.success) throw new Error(ch.error || 'Enrollment challenge failed.');
     const cred = await create(decodeCreationOptions(ch.options.publicKey));
     const vr = await api.post<{ success: boolean; error?: string }>(
       Paths.enrollmentRegisterVerify,
       { enrollment_token: token, attestation_response: encodeAttestation(cred) },
-      { sessionBound: false },
+      { sessionBound: false, baseUrl },
     );
     if (!vr.success) throw new Error(vr.error || 'Enrollment failed.');
   } catch (err) {
@@ -226,12 +226,12 @@ export interface ApprovalOutcome {
  * once the passkey ceremony ends: the verify request then waits for execution,
  * which may suspend another transaction the user must be free to approve.
  */
-export async function approveTransaction(txHash: string, onSigned?: () => void): Promise<ApprovalOutcome> {
-  const ch = await api.get<{ publicKey: WireRequestOptions }>(Paths.approvalChallenge(txHash));
+export async function approveTransaction(txHash: string, onSigned?: () => void, baseUrl?: string): Promise<ApprovalOutcome> {
+  const ch = await api.get<{ publicKey: WireRequestOptions }>(Paths.approvalChallenge(txHash), { baseUrl });
   const cred = await get(decodeRequestOptions(ch.publicKey));
   onSigned?.();
   try {
-    await api.post(Paths.approvalVerify(txHash), encodeAssertion(cred));
+    await api.post(Paths.approvalVerify(txHash), encodeAssertion(cred), { baseUrl });
     return { ok: true, status: 200, message: 'Transaction approved. Execution resumed.' };
   } catch (err) {
     if (err instanceof ApiError) {

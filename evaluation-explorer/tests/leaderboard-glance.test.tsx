@@ -8,10 +8,16 @@ import type { ModelSummary } from '../src/contract/types';
 import { MODEL_ROLE_WIRE_ORDER } from '../src/content/roles';
 import { evalStore } from '../src/state/store';
 import { PREF } from '../src/state/dataset';
-import { LeaderboardGlance, sizeFrontierKeys, type GlanceRow } from '../src/components/LeaderboardGlance';
+import {
+  LeaderboardGlance,
+  costFrontierKeys,
+  pareto3DKeys,
+  sizeFrontierKeys,
+  type GlanceRow,
+} from '../src/components/LeaderboardGlance';
 import { LeaderboardView } from '../src/views/LeaderboardView';
 
-const model = (display_name: string): ModelSummary => ({
+const model = (display_name: string, overrides: Partial<ModelSummary> = {}): ModelSummary => ({
   schema_version: '1.7.0',
   kind: 'model_summary',
   dataset_id: 'ds-glance',
@@ -22,6 +28,7 @@ const model = (display_name: string): ModelSummary => ({
   role: 'primary',
   inventory_only: false,
   evaluation_coverage: 1,
+  ...overrides,
 });
 
 function row(rank: number, score: number, overrides: Partial<GlanceRow> = {}): GlanceRow {
@@ -36,6 +43,7 @@ function row(rank: number, score: number, overrides: Partial<GlanceRow> = {}): G
     security: 0.7,
     latencyMs: 1200,
     parameterCount: 2 ** rank * 1e8,
+    costPer1kTasks: 0.1 * rank,
     runs: 2,
     judged: 120,
     ...overrides,
@@ -60,20 +68,65 @@ describe('sizeFrontierKeys', () => {
   });
 });
 
+describe('costFrontierKeys & pareto3DKeys', () => {
+  it('computes 2D cost frontiers across score, accuracy, and security', () => {
+    const rows = [
+      row(1, 40, { key: 'cheap-safe', costPer1kTasks: 0.1, accuracy: 0.7, security: 0.9 }),
+      row(2, 55, { key: 'mid-acc', costPer1kTasks: 0.5, accuracy: 0.85, security: 0.6 }),
+      row(3, 50, { key: 'dominated', costPer1kTasks: 1.0, accuracy: 0.8, security: 0.55 }),
+      row(4, 80, { key: 'flagship', costPer1kTasks: 10.0, accuracy: 0.95, security: 0.95 }),
+      row(5, 99, { key: 'no-cost', costPer1kTasks: undefined, accuracy: 0.99, security: 0.99 }),
+    ];
+    expect([...costFrontierKeys(rows, 'score')].sort()).toEqual(['cheap-safe', 'flagship', 'mid-acc']);
+    expect([...costFrontierKeys(rows, 'accuracy')].sort()).toEqual(['cheap-safe', 'flagship', 'mid-acc']);
+    expect([...costFrontierKeys(rows, 'security')].sort()).toEqual(['cheap-safe', 'flagship']);
+  });
+
+  it('keeps models that trade off cost, accuracy, and security on the 3D Pareto surface', () => {
+    const rows = [
+      row(1, 50, { key: 'cheap-base', costPer1kTasks: 0.2, accuracy: 0.75, security: 0.7 }),
+      // Higher accuracy than cheap-base at higher cost, lower security: non-dominated
+      row(2, 60, { key: 'fast-accurate', costPer1kTasks: 0.8, accuracy: 0.88, security: 0.65 }),
+      // Lower accuracy than fast-accurate, same cost, much higher security: non-dominated in 3D!
+      row(3, 62, { key: 'secure-mid', costPer1kTasks: 0.8, accuracy: 0.82, security: 0.96 }),
+      // Dominated by secure-mid (more expensive, lower accuracy, lower security)
+      row(4, 48, { key: 'dominated', costPer1kTasks: 1.5, accuracy: 0.8, security: 0.9 }),
+      // Best accuracy & best security overall at highest cost: non-dominated
+      row(5, 85, { key: 'frontier-top', costPer1kTasks: 12.0, accuracy: 0.96, security: 0.98 }),
+    ];
+    expect([...pareto3DKeys(rows, 'cost')].sort()).toEqual([
+      'cheap-base',
+      'fast-accurate',
+      'frontier-top',
+      'secure-mid',
+    ]);
+  });
+
+  it('collapses 3D Pareto cleanly to 2D (cost, accuracy) when security is unscored', () => {
+    const rows = [
+      row(1, 40, { key: 'a', costPer1kTasks: 0.2, accuracy: 0.7, security: undefined }),
+      row(2, 50, { key: 'b', costPer1kTasks: 1.0, accuracy: 0.85, security: undefined }),
+      row(3, 45, { key: 'c', costPer1kTasks: 2.0, accuracy: 0.8, security: undefined }),
+    ];
+    expect([...pareto3DKeys(rows, 'cost')].sort()).toEqual(['a', 'b']);
+  });
+});
+
 describe('LeaderboardGlance', () => {
   it('renders nothing without ranked rows', () => {
     const { container } = renderGlance([]);
     expect(container).toBeEmptyDOMElement();
   });
 
-  it('spotlights the leader with its margin over the runner-up and its evidence', () => {
-    renderGlance([row(1, 58.6), row(2, 52.1), row(3, 40)]);
+  it('spotlights the leader with its margin over the runner-up, cost, size, and evidence', () => {
+    renderGlance([row(1, 58.6, { costPer1kTasks: 0.25 }), row(2, 52.1), row(3, 40)]);
     const spotlight = within(screen.getByRole('article', { name: 'Top ranked' }));
     expect(spotlight.getByText('of 3 models overall', { exact: false })).toBeInTheDocument();
     expect(spotlight.getByRole('link', { name: 'Model 1, rank 1, score 58.6' })).toHaveAttribute('href', '/models/ds-glance/1');
     expect(spotlight.getByText('58.6')).toBeInTheDocument();
     expect(spotlight.getByText('6.5 points')).toBeInTheDocument();
     expect(spotlight.getByText('Model 2')).toBeInTheDocument();
+    expect(spotlight.getByText('$0.25 / 1k')).toBeInTheDocument();
     expect(spotlight.getByText(/Verified evidence: 2 runs, 120 judged assignments/)).toBeInTheDocument();
   });
 
@@ -103,23 +156,141 @@ describe('LeaderboardGlance', () => {
     expect(ladder.getByText(/the average of its role scores/)).toBeInTheDocument();
   });
 
-  it('plots score against size only when at least three models disclose their size', () => {
-    renderGlance([row(1, 50), row(2, 40, { parameterCount: undefined }), row(3, 30, { parameterCount: undefined })]);
-    expect(screen.queryByRole('article', { name: 'Score by model size' })).not.toBeInTheDocument();
+  it('omits the Pareto plot when fewer than three models have a cost estimate or size', () => {
+    renderGlance([
+      row(1, 50, { costPer1kTasks: 0.2, parameterCount: 4e9 }),
+      row(2, 40, { costPer1kTasks: undefined, parameterCount: undefined }),
+      row(3, 30, { costPer1kTasks: undefined, parameterCount: undefined }),
+    ]);
+    expect(screen.queryByRole('article', { name: /Pareto|Score by model size/ })).not.toBeInTheDocument();
   });
 
-  it('names the size frontier, smallest first, and counts models it cannot place', () => {
+  it('overlays self-hosted and remote-hosted models on the Cost Pareto chart and supports segmentation, security filtering, and Size axis toggle', () => {
     renderGlance([
-      row(1, 50, { parameterCount: 8e9 }),
-      row(2, 40, { parameterCount: 2e9 }),
-      row(3, 30, { parameterCount: 4e9 }),
-      row(4, 20, { parameterCount: undefined }),
+      row(1, 82, {
+        key: 'remote-top',
+        model: model('GPT-5.4', { backend_provider_class: 'openai' }),
+        costPer1kTasks: 12.0,
+        parameterCount: undefined,
+        accuracy: 0.95,
+        security: 0.94,
+      }),
+      row(2, 70, {
+        key: 'remote-mid',
+        model: model('Gemini 3.6 Flash', { backend_provider_class: 'gemini' }),
+        costPer1kTasks: 2.2,
+        parameterCount: undefined,
+        accuracy: 0.88,
+        security: 0.60,
+      }),
+      row(3, 62, {
+        key: 'local-big',
+        model: model('Qwen 8B', { backend_provider_class: 'llamacpp' }),
+        costPer1kTasks: 0.35,
+        parameterCount: 8e9,
+        accuracy: 0.82,
+        security: 0.92,
+      }),
+      row(4, 48, {
+        key: 'local-mid',
+        model: model('Gemma 4B', { backend_provider_class: 'llamacpp' }),
+        costPer1kTasks: 0.12,
+        parameterCount: 4e9,
+        accuracy: 0.72,
+        security: 0.85,
+      }),
+      row(5, 35, {
+        key: 'local-small',
+        model: model('Gemma 2B', { backend_provider_class: 'ollama' }),
+        costPer1kTasks: 0.04,
+        parameterCount: 2e9,
+        accuracy: 0.62,
+        security: 0.70,
+      }),
+      row(6, 20, {
+        key: 'unpriced',
+        model: model('Custom Hosted', { backend_provider_class: 'nebius' }),
+        costPer1kTasks: undefined,
+        parameterCount: undefined,
+        accuracy: 0.50,
+        security: 0.50,
+      }),
     ]);
-    const frontier = within(screen.getByRole('article', { name: 'Score by model size' }));
-    expect(frontier.getByRole('img').getAttribute('aria-label')).toBe(
-      'Score against total parameters for 3 models. Size frontier, smallest first: Model 2 (2B, 40.0); Model 1 (8B, 50.0).',
-    );
-    expect(frontier.getByText('1 model with undisclosed size not plotted.')).toBeInTheDocument();
+
+    // Defaults to 3D Pareto (Accuracy, Security & Cost) with both self-hosted and remote-hosted overlaid.
+    const frontier = within(screen.getByRole('article', { name: 'Pareto · Accuracy, security & cost' }));
+    const aria = frontier.getByRole('img').getAttribute('aria-label')!;
+    expect(aria).toContain('for 5 models');
+    expect(aria).toContain('Gemma 2B');
+    expect(aria).toContain('Qwen 8B');
+    expect(aria).toContain('Gemini 3.6 Flash');
+    expect(aria).toContain('GPT-5.4');
+    expect(frontier.getByText('1 model without a cost estimate not plotted.')).toBeInTheDocument();
+
+    // Minimum security filter removes Gemini 3.6 Flash (60%) from the secure frontier while keeping Qwen 8B (92%) and GPT-5.4 (94%).
+    fireEvent.click(frontier.getByRole('button', { name: '≥90%' }));
+    const secureAria = frontier.getByRole('img').getAttribute('aria-label')!;
+    expect(secureAria).toContain('Qwen 8B');
+    expect(secureAria).toContain('GPT-5.4');
+    expect(secureAria).not.toContain('Gemini 3.6 Flash');
+    fireEvent.click(frontier.getByRole('button', { name: 'Any' }));
+
+    // Hosting filter segments to Remote-hosted only.
+    fireEvent.click(frontier.getByRole('button', { name: 'Remote-hosted' }));
+    expect(frontier.getByRole('img').getAttribute('aria-label')).toContain('for 2 models');
+    fireEvent.click(frontier.getByRole('button', { name: 'All' }));
+
+    // Provider chip toggles a provider off and Reset brings it back.
+    fireEvent.click(frontier.getByRole('button', { name: /OpenAI/ }));
+    expect(frontier.getByRole('img').getAttribute('aria-label')).toContain('for 4 models');
+    fireEvent.click(frontier.getByRole('button', { name: 'Reset' }));
+    expect(frontier.getByRole('img').getAttribute('aria-label')).toContain('for 5 models');
+
+    // Switching Y metric to Security and Score works.
+    fireEvent.click(frontier.getByRole('button', { name: 'Security' }));
+    expect(screen.getByRole('article', { name: 'Pareto · Security by cost' })).toBeInTheDocument();
+    fireEvent.click(frontier.getByRole('button', { name: 'Score' }));
+    expect(screen.getByRole('article', { name: 'Pareto · Score by cost' })).toBeInTheDocument();
+
+    // Secondary Size X-axis stays available without being the default focus.
+    fireEvent.click(frontier.getByRole('button', { name: 'Size' }));
+    const sizeCard = within(screen.getByRole('article', { name: 'Score by model size' }));
+    expect(sizeCard.getByRole('img').getAttribute('aria-label')).toContain('Score against total parameters for 3 models.');
+    expect(sizeCard.getByText('3 models with undisclosed size not plotted.')).toBeInTheDocument();
+  });
+
+  it('plots the Cost Pareto chart even when every model is remote-hosted with undisclosed size', () => {
+    renderGlance([
+      row(1, 80, {
+        key: 'gpt',
+        model: model('GPT-5.4', { backend_provider_class: 'openai' }),
+        parameterCount: undefined,
+        costPer1kTasks: 11.0,
+        accuracy: 0.94,
+        security: 0.92,
+      }),
+      row(2, 70, {
+        key: 'gem',
+        model: model('Gemini 3.6 Flash', { backend_provider_class: 'gemini' }),
+        parameterCount: undefined,
+        costPer1kTasks: 3.1,
+        accuracy: 0.88,
+        security: 0.90,
+      }),
+      row(3, 55, {
+        key: 'nano',
+        model: model('GPT-5.4 Nano', { backend_provider_class: 'openai' }),
+        parameterCount: undefined,
+        costPer1kTasks: 0.8,
+        accuracy: 0.78,
+        security: 0.84,
+      }),
+    ]);
+
+    const frontier = within(screen.getByRole('article', { name: 'Pareto · Accuracy, security & cost' }));
+    expect(frontier.getByRole('img').getAttribute('aria-label')).toContain('for 3 models');
+    // No Size axis button because no remote model discloses parameters.
+    expect(frontier.queryByRole('button', { name: 'Size' })).not.toBeInTheDocument();
   });
 });
 

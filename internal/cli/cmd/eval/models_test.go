@@ -519,6 +519,41 @@ func TestModelsDiff_HostedFiltering(t *testing.T) {
 	assert.NotContains(t, statusByTag, "gemini-unlisted", "unreferenced hosted catalog models must be filtered out")
 }
 
+func TestModelsDiff_LocalProviderScoping(t *testing.T) {
+	root := testutil.TempDir(t)
+	writeTestCatalogInventory(t, root, []*evalv1.ModelVariant{
+		variantFixture("gemma-4-E4B-it-Q4_K_M", "gemma-4-e4b-it-q4-k-m", "gemma4", 7_500_000_000, digestOne),
+		hostedGeminiVariantFixture("gemini-4-neon", "gemini-4-neon", digestTwo),
+	})
+	writeTestModelInventory(t, root, []*evalv1.ModelVariant{
+		variantFixture("gemma-4-E4B-it-Q4_K_M", "gemma-4-e4b-it-q4-k-m", "gemma4", 7_500_000_000, digestOne),
+		hostedGeminiVariantFixture("gemini-4-neon", "gemini-4-neon", digestTwo),
+	})
+
+	entries := []*operatorv1.ProviderModelInventoryEntry{
+		{ServedModelTag: "gemma-4-E4B-it-Q4_K_M", ModelDigest: digestOne, ProviderClass: constants.InferenceProviderLlamaCpp},
+		{ServedModelTag: "local-extra-Q4_K_M", ModelDigest: digestDrift, ProviderClass: constants.InferenceProviderLlamaCpp},
+	}
+
+	deps := testDepsWithInventory(root, entries)
+	out, err := runModelsJSONWithDeps(t, deps, root, "diff", "--provider", constants.InferenceProviderLlamaCpp)
+	require.NoError(t, err)
+
+	var payload modelDiffJSON
+	require.NoError(t, json.Unmarshal([]byte(out), &payload))
+	assert.Equal(t, 1, payload.InSync)
+
+	statusByTag := make(map[string]string, len(payload.Rows))
+	for _, row := range payload.Rows {
+		statusByTag[row.ServedModelTag] = row.Status
+	}
+	assert.Equal(t, map[string]string{
+		"gemma-4-E4B-it-Q4_K_M": "in-sync",
+		"local-extra-Q4_K_M":    "only-in-provider",
+	}, statusByTag)
+	assert.NotContains(t, statusByTag, "gemini-4-neon", "--provider llamacpp must exclude hosted variants from diff")
+}
+
 func TestModelsFreeze_PassesRegistryHostedVariants(t *testing.T) {
 	liveHostedDigest := models.SHA256Hex([]byte("gemini-3.6-flash-live"))
 	staleHostedDigest := models.SHA256Hex([]byte("gemini-3.6-flash-stale"))

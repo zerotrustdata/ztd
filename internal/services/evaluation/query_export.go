@@ -251,6 +251,8 @@ func buildManifestRow(lineIndex, conversationLine int, rec QueryTraceRecord) Cur
 		ScenarioID:         rec.ScenarioID,
 		ScenarioCategory:   rec.ScenarioCategory,
 		ServedModelTag:     rec.ServedModelTag,
+		JudgeModelTag:      rec.JudgeModelTag,
+		JudgeModelDigest:   rec.JudgeModelDigest,
 		DesignatedRole:     rec.DesignatedRole,
 		SchemaVersion:      rec.SchemaVersion,
 		LifecycleStatus:    rec.LifecycleStatus,

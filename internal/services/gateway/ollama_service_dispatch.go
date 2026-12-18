@@ -17,13 +17,18 @@ import (
 )
 
 // validateWitnessDispatch refuses generic work (EXECUTE_BASH, native MCP tools)
-// aimed at a witness-only Operator before an envelope is built. The executing
-// Operator enforces the same rule at its own boundary.
+// aimed at a witness-only Operator and host-only actions/tools aimed at a
+// workspace-only Operator before an envelope is built. The executing Operator
+// enforces the same rules at its own boundary.
 func validateWitnessDispatch(op *operatorv1.OperatorDocument, actionType string, payload []byte) error {
 	if op == nil {
 		return nil
 	}
 	action := constants.ActionType(actionType)
+	profile := operatorcapability.GetExecutionProfile(op)
+	if err := operatorcapability.ValidateExecutionProfileAction(profile, action); err != nil {
+		return err
+	}
 	if action != constants.ActionTypeExecuteBash && action != constants.ActionTypeMcpCall {
 		return nil
 	}
@@ -39,7 +44,10 @@ func validateWitnessDispatch(op *operatorv1.OperatorDocument, actionType string,
 		if operatorcapability.IsWebNativeTool(request.GetToolName()) && constants.OperatorType(op.GetOperatorType()) == constants.OperatorTypeEmbedded {
 			return fmt.Errorf("dispatch: native tool %q: %w", request.GetToolName(), constants.ErrWebCapabilityOutboundOnly)
 		}
-		return operatorcapability.ValidateWitnessNativeTool(capabilities, request.GetToolName())
+		if err := operatorcapability.ValidateWitnessNativeTool(capabilities, request.GetToolName()); err != nil {
+			return err
+		}
+		return operatorcapability.ValidateExecutionProfileNativeTool(profile, request.GetToolName())
 	}
 	return nil
 }

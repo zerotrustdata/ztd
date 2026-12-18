@@ -8,9 +8,13 @@
 package security
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 )
@@ -60,6 +64,100 @@ func ValidatePath(path string, root string) (string, error) {
 	}
 
 	return absPath, nil
+}
+
+// ConfinePathToWorkspace resolves path against workspaceRoot, resolves any
+// symlinks along existing path components, and fails closed if the target
+// escapes workspaceRoot, traverses a dangling symlink, or enters protected
+// runtime (.ztd) state.
+func ConfinePathToWorkspace(path string, workspaceRoot string) (string, error) {
+	if strings.TrimSpace(workspaceRoot) == "" || strings.ContainsRune(workspaceRoot, 0) {
+		return "", fmt.Errorf("workspace root required: %w", constants.ErrOperatorWorkspacePathEscaped)
+	}
+	if strings.TrimSpace(path) == "" || strings.ContainsRune(path, 0) {
+		return "", fmt.Errorf("empty or invalid path: %w", constants.ErrPathValidation)
+	}
+
+	absRoot, err := filepath.Abs(workspaceRoot)
+	if err != nil {
+		return "", fmt.Errorf("resolve workspace root: %w", err)
+	}
+	evalRoot, err := ResolveExistingPath(absRoot)
+	if err != nil {
+		return "", fmt.Errorf("evaluate workspace root: %w", err)
+	}
+
+	cleanInput := filepath.Clean(path)
+	if hasParentDirSegment(cleanInput) {
+		return "", fmt.Errorf("%w: path traversal in %q", constants.ErrOperatorWorkspacePathEscaped, path)
+	}
+
+	candidate := cleanInput
+	if !filepath.IsAbs(candidate) {
+		candidate = filepath.Join(evalRoot, candidate)
+	} else {
+		candidate = filepath.Clean(candidate)
+	}
+
+	resolvedCandidate, err := ResolveExistingPath(candidate)
+	if err != nil {
+		return "", fmt.Errorf("%w: resolve %q: %w", constants.ErrOperatorWorkspacePathEscaped, path, err)
+	}
+
+	relBase, relTarget := alignVolumeCase(evalRoot, resolvedCandidate)
+	rel, err := filepath.Rel(relBase, relTarget)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("%w: %q is outside workspace", constants.ErrOperatorWorkspacePathEscaped, path)
+	}
+	if IsProtectedRuntimePath(rel) {
+		return "", fmt.Errorf("%w: %w: %q", constants.ErrOperatorWorkspacePathEscaped, constants.ErrFileEditProtectedRuntimePath, path)
+	}
+
+	return resolvedCandidate, nil
+}
+
+func hasParentDirSegment(p string) bool {
+	return slices.Contains(strings.Split(filepath.ToSlash(p), "/"), "..")
+}
+
+// alignVolumeCase normalizes matching Windows volume prefixes (e.g. c:\ vs C:\)
+// so filepath.Rel does not reject identical drives with different casing.
+func alignVolumeCase(base, target string) (string, string) {
+	baseVol := filepath.VolumeName(base)
+	targetVol := filepath.VolumeName(target)
+	if baseVol != "" && targetVol != "" && baseVol != targetVol && strings.EqualFold(baseVol, targetVol) {
+		target = baseVol + target[len(targetVol):]
+	}
+	return base, target
+}
+
+// ResolveExistingPath resolves symlinked ancestors while retaining a suffix
+// for a file or directory that does not exist yet. Unlike calling
+// filepath.EvalSymlinks directly, checking os.Lstat first ensures dangling
+// symlinks fail closed instead of being treated as non-existent trailing names.
+func ResolveExistingPath(path string) (string, error) {
+	probe := filepath.Clean(path)
+	var suffix []string
+	for {
+		if _, err := os.Lstat(probe); err == nil {
+			resolved, err := filepath.EvalSymlinks(probe)
+			if err != nil {
+				return "", err
+			}
+			for i := len(suffix) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, suffix[i])
+			}
+			return filepath.Clean(resolved), nil
+		} else if !os.IsNotExist(err) && !errors.Is(err, syscall.ENOTDIR) {
+			return "", err
+		}
+		parent := filepath.Dir(probe)
+		if parent == probe {
+			return "", fmt.Errorf("unable to resolve existing ancestor for %s", path)
+		}
+		suffix = append(suffix, filepath.Base(probe))
+		probe = parent
+	}
 }
 
 // sensitiveReadPaths are system credential files no read or search tool may

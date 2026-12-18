@@ -44,6 +44,7 @@ var EnvVar = struct {
 	Temp                  EnvVarKey
 	TmpDir                EnvVarKey
 	LlamaCache            EnvVarKey
+	LDLibraryPath         EnvVarKey
 	GOCache               EnvVarKey
 	GOModCache            EnvVarKey
 	GOPath                EnvVarKey
@@ -89,6 +90,7 @@ var EnvVar = struct {
 	Temp:                  EnvVarKey("TEMP"),
 	TmpDir:                EnvVarKey("TMPDIR"),
 	LlamaCache:            EnvVarKey("LLAMA_CACHE"),
+	LDLibraryPath:         EnvVarKey("LD_LIBRARY_PATH"),
 	GOCache:               EnvVarKey("GOCACHE"),
 	GOModCache:            EnvVarKey("GOMODCACHE"),
 	GOPath:                EnvVarKey("GOPATH"),

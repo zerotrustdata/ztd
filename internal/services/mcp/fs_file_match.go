@@ -94,9 +94,6 @@ func (t *FSFileMatchTool) Execute(ctx context.Context, args json.RawMessage) (Ca
 	if req.FilePath == "" {
 		return CallToolResult{}, fmt.Errorf("fs_file_match: file_path: %w", constants.ErrMissingRequiredField)
 	}
-	if err := validateFilePath(req.FilePath); err != nil {
-		return CallToolResult{}, fmt.Errorf("fs_file_match: invalid file path: %w", err)
-	}
 	if n := len(req.Literals) + len(req.Patterns); n > constants.FsFileMatchMaxPredicates {
 		return CallToolResult{}, fmt.Errorf("fs_file_match: %w: %d > %d", constants.ErrMCPFileMatchTooManyPredicates, n, constants.FsFileMatchMaxPredicates)
 	}
@@ -109,9 +106,21 @@ func (t *FSFileMatchTool) Execute(ctx context.Context, args json.RawMessage) (Ca
 		patterns[i] = re
 	}
 
-	absPath, err := filepath.Abs(req.FilePath)
-	if err != nil {
-		return CallToolResult{}, fmt.Errorf("fs_file_match: %w %s: %w", constants.ErrMCPGetAbsolutePath, req.FilePath, err)
+	var absPath string
+	if confinedPath, confined, err := resolveToolPath(ctx, req.FilePath); confined {
+		if err != nil {
+			return CallToolResult{}, fmt.Errorf("fs_file_match: %w", err)
+		}
+		absPath = confinedPath
+	} else {
+		if err := validateFilePath(req.FilePath); err != nil {
+			return CallToolResult{}, fmt.Errorf("fs_file_match: invalid file path: %w", err)
+		}
+		var err error
+		absPath, err = filepath.Abs(req.FilePath)
+		if err != nil {
+			return CallToolResult{}, fmt.Errorf("fs_file_match: %w %s: %w", constants.ErrMCPGetAbsolutePath, req.FilePath, err)
+		}
 	}
 	// A predicate is a content oracle: refuse it where read_file refuses the
 	// content. A digest alone is what fs_file_checksum already reports.

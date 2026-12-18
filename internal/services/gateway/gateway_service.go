@@ -838,6 +838,7 @@ func (ls *GatewayModeService) initHTTPHandler() error {
 	if err != nil {
 		return fmt.Errorf("gateway: %w", err)
 	}
+	evalOperatorLeaseSvc := NewEvalOperatorLeaseService()
 	evalManageSvc, err := NewEvalManageService(EvalManageServiceDeps{
 		Cfg:         cfg,
 		FileSvc:     ls.fileSvc,
@@ -863,9 +864,10 @@ func (ls *GatewayModeService) initHTTPHandler() error {
 	}
 
 	handler, err := newHTTPHandler(HTTPHandlerDependencies{
-		Cfg:    cfg,
-		Logger: logger,
-		Auth:   auth,
+		Cfg:     cfg,
+		Logger:  logger,
+		Auth:    auth,
+		FileSvc: ls.fileSvc,
 		PKIControllerDeps: PKIControllerDeps{
 			Cfg:          cfg,
 			Logger:       logger,
@@ -1075,6 +1077,11 @@ func (ls *GatewayModeService) initHTTPHandler() error {
 			Logger:    logger,
 			Responder: ls.responder,
 			Service:   evalCampaignPublicationSvc,
+		},
+		EvalOperatorLeaseControllerDeps: EvalOperatorLeaseControllerDeps{
+			Logger:    logger,
+			Responder: ls.responder,
+			Service:   evalOperatorLeaseSvc,
 		},
 		EvalManageControllerDeps: EvalManageControllerDeps{
 			Cfg:       cfg,

@@ -217,10 +217,20 @@ const (
 	ToolCallStatusStarted   ToolCallStatus = "started"
 )
 
+// OperatorExecutionProfile is a typed string for the data execution boundary
+// of an Operator runtime.
+type OperatorExecutionProfile string
+
+const (
+	OperatorExecutionProfileHost          OperatorExecutionProfile = "host"
+	OperatorExecutionProfileWorkspaceOnly OperatorExecutionProfile = "workspace_only"
+)
+
 // Platform is a typed string for platform.
 type Platform string
 
 const (
+	PlatformAndroid Platform = "android"
 	PlatformDarwin  Platform = "darwin"
 	PlatformLinux   Platform = "linux"
 	PlatformWindows Platform = "windows"

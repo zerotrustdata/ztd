@@ -1933,6 +1933,9 @@ func (r *bundledRuntimeArtifactReader) RelFromAbs(sourcePath string) (string, er
 func (r *bundledRuntimeArtifactReader) OpenFileEditTarget(context.Context, string, string) (*fs.FileEditTarget, error) {
 	return nil, constants.ErrReadOnlyEvidenceSource
 }
+func (r *bundledRuntimeArtifactReader) ReadConfinedFile(context.Context, string, string, int64) ([]byte, error) {
+	return nil, constants.ErrReadOnlyEvidenceSource
+}
 
 func (r *bundledRuntimeArtifactReader) bundlePath(sourcePath string) (string, bool) {
 	relative, err := filepath.Rel(r.runtimeRoot, sourcePath)

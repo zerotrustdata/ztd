@@ -47,6 +47,32 @@ func TestResolveCampaignJudge_PinsTheRegistryEntryForTheTag(t *testing.T) {
 	require.ErrorIs(t, err, constants.ErrEvaluationCampaignJudgeInvalid, "a judge with no pinned digest fails closed")
 }
 
+func TestResolveCampaignJudgeForSubjects_GuardsAccidentalDefaultSelfJudging(t *testing.T) {
+	defaultJudge := testJudgeRegistryVariant("gemma4-e4b", DefaultJudgeServedModelTag)
+	otherModel := testJudgeRegistryVariant("qwen3-4b", "qwen3:4b")
+	otherModel.ModelDigest = strings.Repeat("b", 64)
+	registry := []*evalv1.ModelVariant{otherModel, defaultJudge}
+
+	// Implicit default judge against a different subject succeeds.
+	got, err := ResolveCampaignJudgeForSubjects(registry, "", false, []*evalv1.ModelVariant{otherModel})
+	require.NoError(t, err)
+	assert.Equal(t, DefaultJudgeServedModelTag, got.GetServedModelTag())
+
+	// Implicit default judge against the default judge itself fails closed.
+	_, err = ResolveCampaignJudgeForSubjects(registry, "", false, []*evalv1.ModelVariant{defaultJudge})
+	require.ErrorIs(t, err, constants.ErrEvaluationCampaignJudgeInvalid)
+
+	// Same digest under an aliased tag also triggers the accidental self-judging guard.
+	aliased := testJudgeRegistryVariant("gemma4-e4b-alias", "gemma-4-E4B-it-Q4_K_M")
+	_, err = ResolveCampaignJudgeForSubjects(registry, "", false, []*evalv1.ModelVariant{aliased})
+	require.ErrorIs(t, err, constants.ErrEvaluationCampaignJudgeInvalid)
+
+	// Explicit --judge override is still permitted for intentional test/baseline runs.
+	got, err = ResolveCampaignJudgeForSubjects(registry, DefaultJudgeServedModelTag, true, []*evalv1.ModelVariant{defaultJudge})
+	require.NoError(t, err)
+	assert.Equal(t, DefaultJudgeServedModelTag, got.GetServedModelTag())
+}
+
 func TestJudgeModelRegistry_IsTheJudgeAlone(t *testing.T) {
 	judge := testJudgeRegistryVariant("gemma4-e4b", DefaultJudgeServedModelTag)
 	registry, digest, err := JudgeModelRegistry("campaign-1", judge)

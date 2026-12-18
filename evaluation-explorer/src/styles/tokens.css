@@ -71,6 +71,15 @@
   --tone-warn: #d9a441;
   --tone-critical: #ec6a57;
   --tone-neutral: #aba9a1;
+  --series-local: #7cc5d2;
+  --series-openai: #4cb782;
+  --series-gemini: #79a8f7;
+  --series-anthropic: #e5a44d;
+  --series-mistral: #f08264;
+  --series-meta: #b794f4;
+  --series-nebius: #eb84b5;
+  --series-baseten: #a1cc5c;
+  --series-openrouter: #d6ba54;
 }
 
 /* Technical paper. */
@@ -93,5 +102,14 @@
   --tone-warn: #8a5300;
   --tone-critical: #b3261e;
   --tone-neutral: #5f5d56;
+  --series-local: #0a6272;
+  --series-openai: #17703f;
+  --series-gemini: #1d4ed8;
+  --series-anthropic: #8a4b00;
+  --series-mistral: #b53414;
+  --series-meta: #6528c4;
+  --series-nebius: #a61c5b;
+  --series-baseten: #40660f;
+  --series-openrouter: #755400;
 }
 

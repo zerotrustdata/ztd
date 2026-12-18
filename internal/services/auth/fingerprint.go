@@ -44,6 +44,13 @@ type FingerprintOptions struct {
 	LocalDir string
 	Account  string
 	Port     int
+	// DeviceID optionally supplies an explicit stable host/device identifier
+	// (required on mobile platforms such as Android where /etc/machine-id is
+	// unavailable and os.Hostname() often returns "localhost").
+	DeviceID string
+	// Hostname optionally overrides os.Hostname() for fingerprinting (e.g. a
+	// mobile device model or user-assigned label).
+	Hostname string
 }
 
 // ResolveCurrentAccount returns the current operating system user account username or UID.
@@ -75,13 +82,20 @@ func GenerateOperatorFingerprint(logger *slog.Logger, opts FingerprintOptions) (
 	arch := runtime.GOARCH
 	cpuCount := runtime.NumCPU()
 
-	hostname, err := os.Hostname()
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", constants.ErrFingerprintGetHostname, err)
+	hostname := strings.TrimSpace(opts.Hostname)
+	if hostname == "" {
+		var err error
+		hostname, err = os.Hostname()
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", constants.ErrFingerprintGetHostname, err)
+		}
 	}
 
-	machineID, err := getMachineID(logger)
+	machineID, err := resolveMachineID(logger, runtime.GOOS, opts.DeviceID)
 	if err != nil {
+		if constants.Platform(runtime.GOOS) == constants.PlatformAndroid {
+			return nil, err
+		}
 		logger.Warn("Failed to get machine ID, using fallback method", "error", err)
 		machineID = "fallback"
 	}
@@ -144,6 +158,20 @@ func getMachineID(logger *slog.Logger) (string, error) {
 	return getMachineIDWithPlatform(logger, runtime.GOOS)
 }
 
+func resolveMachineID(logger *slog.Logger, platform string, explicitDeviceID string) (string, error) {
+	trimmed := strings.TrimSpace(explicitDeviceID)
+	if constants.Platform(platform) == constants.PlatformAndroid {
+		if trimmed == "" {
+			return "", constants.ErrMobileDeviceIDRequired
+		}
+		return trimmed, nil
+	}
+	if trimmed != "" {
+		return trimmed, nil
+	}
+	return getMachineIDWithPlatform(logger, platform)
+}
+
 // getMachineIDWithPlatform dispatches to the platform-specific machine ID
 // implementation. Extracted from getMachineID for testability of the
 // unsupported OS branch.
@@ -155,6 +183,8 @@ func getMachineIDWithPlatform(logger *slog.Logger, platform string) (string, err
 		return getDarwinMachineID()
 	case constants.PlatformWindows:
 		return getWindowsMachineID(logger)
+	case constants.PlatformAndroid:
+		return "", constants.ErrMobileDeviceIDRequired
 	default:
 		return "", fmt.Errorf("%w: %s", constants.ErrFingerprintUnsupportedOS, platform)
 	}

@@ -1499,6 +1499,60 @@ definitions:
       verification_status:
         $ref: '#/definitions/models.EvalVerificationStatus'
     type: object
+  models.EvalOperatorLeaseConflict:
+    properties:
+      conflicting_role:
+        type: string
+      conflicting_run_id:
+        type: string
+      error:
+        type: string
+      operator_id:
+        type: string
+      requested_role:
+        type: string
+    type: object
+  models.EvalOperatorLeaseReleaseResponse:
+    properties:
+      released:
+        type: boolean
+      run_id:
+        type: string
+    type: object
+  models.EvalOperatorLeaseRequest:
+    properties:
+      data_operator_ids:
+        items:
+          type: string
+        type: array
+      inference_operator_id:
+        type: string
+      judge_operator_id:
+        type: string
+      run_id:
+        type: string
+      tribunal_operator_id:
+        type: string
+      ttl_seconds:
+        type: integer
+    type: object
+  models.EvalOperatorLeaseResponse:
+    properties:
+      data_operator_ids:
+        items:
+          type: string
+        type: array
+      expires_at:
+        type: string
+      inference_operator_id:
+        type: string
+      judge_operator_id:
+        type: string
+      run_id:
+        type: string
+      tribunal_operator_id:
+        type: string
+    type: object
   models.EvalSummary:
     properties:
       arm_ids:
@@ -5734,6 +5788,95 @@ paths:
       summary: Inspect, cancel, or delete a background eval task
       tags:
       - Eval Management
+  /api/v1/eval/operator-leases:
+    post:
+      consumes:
+      - application/json
+      description: Coordinates exclusive Data Operator commitment-ledger ownership
+        across concurrent evaluation runs over mTLS.
+      parameters:
+      - description: Lease request
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/models.EvalOperatorLeaseRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/models.EvalOperatorLeaseResponse'
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "403":
+          description: Forbidden
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/models.EvalOperatorLeaseConflict'
+        "413":
+          description: Request Entity Too Large
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Acquire or renew an evaluation Operator ledger lease
+      tags:
+      - evaluation
+  /api/v1/eval/operator-leases/{run_id}:
+    delete:
+      description: Releases the active Operator ledger lease for the named run when
+        owned by the authenticated CLI user.
+      parameters:
+      - description: Evaluation run ID
+        in: path
+        name: run_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/models.EvalOperatorLeaseReleaseResponse'
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "403":
+          description: Forbidden
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      summary: Release an evaluation Operator ledger lease
+      tags:
+      - evaluation
   /api/v1/gateway/reputation/sign:
     post:
       consumes:

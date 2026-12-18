@@ -190,6 +190,7 @@
     - [L2Status](#ztd-operator-v1-L2Status)
     - [L3Status](#ztd-operator-v1-L3Status)
     - [ModelRole](#ztd-operator-v1-ModelRole)
+    - [OperatorExecutionProfile](#ztd-operator-v1-OperatorExecutionProfile)
     - [ParameterCountSource](#ztd-operator-v1-ParameterCountSource)
     - [ReceiptFailureCode](#ztd-operator-v1-ReceiptFailureCode)
   
@@ -2894,6 +2895,7 @@ OperatorDocument.runtime_config.
 | inference_hosted_providers | [string](#string) | repeated | Hosted inference provider classes this Operator serves, discovered from the provider API keys set when it starts and bound at enrollment. |
 | inference_llamacpp_managed | [bool](#bool) |  | The Operator supervises its own loopback llama-server router (--inference-llamacpp-managed); inference_llamacpp_endpoint is that router&#39;s loopback URL and carries --inference-llamacpp-port. |
 | inference_llamacpp_tuning | [LlamaCppTuning](#ztd-operator-v1-LlamaCppTuning) |  | The managed router&#39;s llama-server tuning (--inference-llamacpp-ctx-size, -gpu-layers, -parallel, -device, -models-max). Unset when no tuning flag is set. |
+| execution_profile | [OperatorExecutionProfile](#ztd-operator-v1-OperatorExecutionProfile) |  | Execution boundary profile for data-capable Operators. Unspecified defaults to HOST; mobile/sandboxed runtimes declare WORKSPACE_ONLY. |
 
 
 
@@ -3914,6 +3916,22 @@ ModelRole identifies the chat-tier role for a governed inference request.
 | MODEL_ROLE_PRIMARY | 1 |  |
 | MODEL_ROLE_ASSISTANT | 2 |  |
 | MODEL_ROLE_LITE | 3 |  |
+
+
+
+<a name="ztd-operator-v1-OperatorExecutionProfile"></a>
+
+### OperatorExecutionProfile
+OperatorExecutionProfile bounds which actions and native tools a data-capable
+Operator may execute. HOST (default when unspecified) allows full host-level
+execution; WORKSPACE_ONLY restricts execution to workspace-confined file and
+audit operations (used by mobile and sandboxed embedded runtimes).
+
+| Name | Number | Description |
+| ---- | ------ | ----------- |
+| OPERATOR_EXECUTION_PROFILE_UNSPECIFIED | 0 |  |
+| OPERATOR_EXECUTION_PROFILE_HOST | 1 |  |
+| OPERATOR_EXECUTION_PROFILE_WORKSPACE_ONLY | 2 |  |
 
 
 

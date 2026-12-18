@@ -4,6 +4,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { formatParameterCount } from '../content/framework-catalog';
+import { formatCostPer1kTasks } from '../content/model-cost';
 import { formatProviderClassLabel, isHostedProviderClass } from '../content/provider';
 import { MODEL_ROLE_WIRE_ORDER, roleScopeFor } from '../content/roles';
 import {
@@ -49,6 +50,7 @@ export type LeaderboardSortField =
   | 'security'
   | 'speed'
   | 'tokens'
+  | 'cost'
   | 'size'
   | 'throughput'
   | 'run_time';
@@ -107,6 +109,12 @@ const LEADERBOARD_COLUMNS: LeaderboardColumnDef[] = [
     field: 'tokens',
     label: 'Tokens',
     title: 'Assignment-count-weighted mean of run median output tokens per assignment; fewer is better',
+    initialDirection: 'desc',
+  },
+  {
+    field: 'cost',
+    label: 'Est. cost',
+    title: 'Estimated USD per 1,000 tasks: size-scaled amortized local GPU/host cost × median task latency for self-hosted models, or published standard on-demand API token rates × task tokens for remote-hosted models. Lower is better.',
     initialDirection: 'desc',
   },
   {
@@ -222,6 +230,15 @@ function compareLeaderboardRows(
   if (field === 'score') {
     const diff = b.score - a.score || a.rank - b.rank;
     return direction === 'desc' ? diff : -diff;
+  }
+  if (field === 'cost') {
+    // Missing cost estimates stay last in both directions.
+    if (a.cost_per_1k_tasks === undefined && b.cost_per_1k_tasks === undefined) return a.rank - b.rank;
+    if (a.cost_per_1k_tasks === undefined) return 1;
+    if (b.cost_per_1k_tasks === undefined) return -1;
+    const diff = a.cost_per_1k_tasks - b.cost_per_1k_tasks;
+    const result = direction === 'desc' ? diff : -diff;
+    return result !== 0 ? result : a.model.display_name.localeCompare(b.model.display_name);
   }
   if (field === 'size') {
     // An undisclosed size has no place in the order, so it stays last in both directions.
@@ -401,9 +418,12 @@ export function RoleLeadersPanel({
     assistant: rowsByRole.assistant.length,
     lite: rowsByRole.lite.length,
   };
-  // Undisclosed sizes stay last in both directions, so only the sized rows swap ends.
+  // Undisclosed sizes and unavailable costs stay last in both directions, so only valued rows swap ends.
   const reversibleCount = sortField === 'size'
-    ? sortedRows.filter((row) => row.parameter_count !== undefined).length : sortedRows.length;
+    ? sortedRows.filter((row) => row.parameter_count !== undefined).length
+    : sortField === 'cost'
+      ? sortedRows.filter((row) => row.cost_per_1k_tasks !== undefined).length
+      : sortedRows.length;
   const displayRankFor = (row: ModelLeaderboardRow, index: number): number => {
     if (sortField === 'rank' || sortField === 'model' || sortField === 'role') return row.rank;
     return sortDirection === 'desc' || index >= reversibleCount ? index + 1 : reversibleCount - index;
@@ -423,6 +443,8 @@ export function RoleLeadersPanel({
         security: row.security,
         latencyMs: row.latency_p50_ms,
         parameterCount: row.parameter_count,
+        costPer1kTasks: row.cost_per_1k_tasks,
+        costEstimate: row.cost_estimate,
         // One role's score is the overall score, so there is nothing to break down.
         roleScores: 'role_scores' in row && coverage.roles.length > 1 ? row.role_scores : undefined,
         runs: new Set(row.sources.map((source) => source.dataset_id)).size,
@@ -664,6 +686,15 @@ export function RoleLeadersPanel({
                         </td>
                         <td className="role-leader-tokens">
                           {formatTokens(row.output_tokens)}
+                        </td>
+                        <td className="role-leader-cost">
+                          {row.cost_per_1k_tasks !== undefined ? (
+                            <span title={row.cost_estimate?.summary ?? `${formatCostPer1kTasks(row.cost_per_1k_tasks)} / 1k tasks`}>
+                              {formatCostPer1kTasks(row.cost_per_1k_tasks)}
+                            </span>
+                          ) : (
+                            <UnavailableValue />
+                          )}
                         </td>
                         <td className="role-leader-size">
                           {row.parameter_count !== undefined ? (

@@ -56,6 +56,7 @@ func TestEvalCmdWithConfig_FileSvcFactoryError(t *testing.T) {
 		{name: "models remove", args: []string{"models", "remove", "qwen3:4b"}},
 		{name: "models import", args: []string{"models", "import", "qwen3:4b"}},
 		{name: "models freeze", args: []string{"models", "freeze"}},
+		{name: "models add", args: []string{"models", "add", "qwen3:4b"}},
 		{name: "models pull", args: []string{"models", "pull", "qwen3:4b"}},
 		{name: "models diff", args: []string{"models", "diff"}},
 		{name: "models drift", args: []string{"models", "drift"}},

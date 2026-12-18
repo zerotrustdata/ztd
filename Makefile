@@ -225,6 +225,10 @@ help:
 		'  release-rehearse          Optional: run the release workflow on main without publishing' \
 		'  release                   Tag and push the release in VERSION' \
 		'' \
+		'Mobile Operator (Android)' \
+		'  mobile-android-aar        Build mobile/android/app/libs/ztdmobile.aar via gomobile bind' \
+		'  mobile-android-llamacpp   Cross-compile llama-server into mobile/android jniLibs (LLAMACPP_DIR=...)' \
+		'' \
 		'Full test suite' \
 		'  test                      Run every local test and quality gate (100-Operator smoke)' \
 		'  test-quality              Format, lint, typecheck, and check generated artifacts' \
@@ -298,6 +302,11 @@ help:
 		'  protocol-test             Run Node protocol tests and Go hash-parity vectors' \
 		'  protocol-lint             Typecheck the Node protocol bindings' \
 		'  demos-test                Test the fictional business simulation' \
+		'  paper-ui                  Start Zero Trust Paper Company + Office Hub UI at http://127.0.0.1:9100/ui/' \
+		'  paper-ztd-app             Install ztd-connected Paper Company UI at https://localhost:8443/apps/paper-co/' \
+		'  demos-record              Record the 8 guided Zero Trust Paper Company videos: make demos-record [ONLY="id ..."]' \
+		'  demos-stage               Record and stage website/R2 demo bundle: make demos-stage [STAGE_DIR=build/demos/staged]' \
+		'  demos-dry-run             Validate guided demo catalog and generate VHS tapes without recording' \
 		'  py-test                   Compile-check and run stdlib Python unit tests' \
 		'  vhs                       Record a governed Claude Code demo: make vhs SCENARIO=<id> | PROMPT="..." [MODEL=alias]' \
 		'  vhs-scenarios             Record every persona demo scenario (local only): make vhs-scenarios [ONLY="id ..."]' \
@@ -1005,6 +1014,26 @@ vhs:
 vhs-scenarios:
 	@DEMO_MODEL="$(MODEL)" bash scripts/demo-scenarios.sh $(ONLY)
 
+# Guided release-cycle demo video pipeline (Zero Trust Paper Company Office Hub UI + VHS).
+# Self-contained by default (GATEWAY=isolated); pass GATEWAY=live to use an existing Gateway.
+.PHONY: demos-record demos-stage demos-dry-run paper-ui paper-ztd-app
+demos-record:
+	@python3 scripts/demo-pipeline.py --gateway "$(or $(GATEWAY),isolated)" $(if $(ONLY),--only "$(ONLY)",) $(if $(SKIP_UI),--skip-ui,)
+
+demos-stage:
+	@python3 scripts/demo-pipeline.py --gateway "$(or $(GATEWAY),isolated)" --stage-dir "$(or $(STAGE_DIR),build/demos/staged)" $(if $(ONLY),--only "$(ONLY)",) $(if $(SKIP_UI),--skip-ui,)
+
+demos-dry-run:
+	@python3 scripts/demo-pipeline.py --dry-run $(if $(ONLY),--only "$(ONLY)",)
+
+paper-ui:
+	@test -f demos/zero-trust-paper-company/.demo-state/company.sqlite3 || python3 demos/zero-trust-paper-company/paper.py init
+	@echo "Opening Zero Trust Paper Company Office Hub at http://127.0.0.1:9100/ui/"
+	@python3 demos/zero-trust-paper-company/paper.py serve
+
+paper-ztd-app:
+	@./ztd gw ui install paper-co demos/zero-trust-paper-company/ztd-app
+
 .PHONY: explorer-lint
 explorer-lint:
 	@echo "Typechecking and linting the evaluation explorer..."
@@ -1319,6 +1348,16 @@ ifeq ($(HOST_OS),linux)
 	@$(MAKE) fips-verify
 	@$(MAKE) verify-static STATIC_BINARY=$(BIN_DIR)/ztd-fips-$(FIPS_GOOS)-$(FIPS_GOARCH)
 endif
+
+# =============================================================================
+# MOBILE OPERATOR (ANDROID)
+# =============================================================================
+.PHONY: mobile-android-aar mobile-android-llamacpp
+mobile-android-aar:
+	@bash scripts/build-android-aar.sh
+
+mobile-android-llamacpp:
+	@bash scripts/build-android-llamacpp.sh
 
 # =============================================================================
 # RELEASE

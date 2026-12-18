@@ -28,8 +28,9 @@ import (
 
 // FsListService handles file system listing operations using readdirplus-style metadata
 type FsListService struct {
-	workDir string
-	logger  *slog.Logger
+	workDir           string
+	logger            *slog.Logger
+	workspaceConfined bool
 }
 
 // NewFsListService creates a new FsListService.
@@ -39,6 +40,11 @@ func NewFsListService(workDir string, logger *slog.Logger) *FsListService {
 		workDir: workDir,
 		logger:  logger,
 	}
+}
+
+// SetWorkspaceConfined restricts listing strictly to workDir when true.
+func (s *FsListService) SetWorkspaceConfined(confined bool) {
+	s.workspaceConfined = confined
 }
 
 // ExecuteFsList performs a directory listing with readdirplus-style metadata
@@ -65,23 +71,42 @@ func (s *FsListService) ExecuteFsList(ctx context.Context, req *models.FsListReq
 		path = s.workDir
 	}
 
-	// Validate path exists and is a directory before security validation
-	// This allows us to return specific error types
-	info, err := os.Stat(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return s.failResult(result, constants.ErrPathNotFound, fmt.Sprintf("path does not exist: %s", path))
+	var absPath string
+	var err error
+	if s.workspaceConfined {
+		absPath, err = security.ConfinePathToWorkspace(path, s.workDir)
+		if err != nil {
+			return s.failResult(result, constants.ErrOperatorWorkspacePathEscaped, fmt.Sprintf("invalid path: %v", err))
 		}
-		return s.failResult(result, constants.ErrStatFailed, fmt.Sprintf("failed to stat path: %v", err))
-	}
-	if !info.IsDir() {
-		return s.failResult(result, constants.ErrNotADirectory, fmt.Sprintf("path is not a directory: %s", path))
-	}
+		info, statErr := os.Stat(absPath)
+		if statErr != nil {
+			if os.IsNotExist(statErr) {
+				return s.failResult(result, constants.ErrPathNotFound, fmt.Sprintf("path does not exist: %s", path))
+			}
+			return s.failResult(result, constants.ErrStatFailed, fmt.Sprintf("failed to stat path: %v", statErr))
+		}
+		if !info.IsDir() {
+			return s.failResult(result, constants.ErrNotADirectory, fmt.Sprintf("path is not a directory: %s", path))
+		}
+	} else {
+		// Validate path exists and is a directory before security validation
+		// This allows us to return specific error types
+		info, statErr := os.Stat(path)
+		if statErr != nil {
+			if os.IsNotExist(statErr) {
+				return s.failResult(result, constants.ErrPathNotFound, fmt.Sprintf("path does not exist: %s", path))
+			}
+			return s.failResult(result, constants.ErrStatFailed, fmt.Sprintf("failed to stat path: %v", statErr))
+		}
+		if !info.IsDir() {
+			return s.failResult(result, constants.ErrNotADirectory, fmt.Sprintf("path is not a directory: %s", path))
+		}
 
-	// Validate and resolve path (security check) - only after confirming it exists
-	absPath, err := security.ValidatePath(path, s.workDir)
-	if err != nil {
-		return s.failResult(result, constants.ErrPathValidation, fmt.Sprintf("invalid path: %v", err))
+		// Validate and resolve path (security check) - only after confirming it exists
+		absPath, err = security.ValidatePath(path, s.workDir)
+		if err != nil {
+			return s.failResult(result, constants.ErrPathValidation, fmt.Sprintf("invalid path: %v", err))
+		}
 	}
 
 	result.Path = absPath
@@ -165,6 +190,11 @@ func (s *FsListService) listDirectory(ctx context.Context, dirPath string, maxDe
 			}
 
 			entryPath := filepath.Join(dirPath, fi.Name())
+			if s.workspaceConfined {
+				if rel, relErr := filepath.Rel(s.workDir, entryPath); relErr != nil || security.IsProtectedRuntimePath(rel) {
+					continue
+				}
+			}
 			entry := s.buildEntry(fi, entryPath)
 			entries = append(entries, entry)
 
@@ -206,7 +236,11 @@ func (s *FsListService) buildEntry(fi os.FileInfo, fullPath string) models.FsLis
 	if fi.Mode()&os.ModeSymlink != 0 {
 		entry.IsSymlink = true
 		if target, err := os.Readlink(fullPath); err == nil {
-			entry.SymlinkTarget = target
+			if !s.workspaceConfined {
+				entry.SymlinkTarget = target
+			} else if _, confineErr := security.ConfinePathToWorkspace(fullPath, s.workDir); confineErr == nil {
+				entry.SymlinkTarget = target
+			}
 		}
 	}
 

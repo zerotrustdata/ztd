@@ -1463,6 +1463,10 @@
       }
     },
     "platform": {
+      "android": {
+        "_go_const": "PlatformAndroid",
+        "value": "android"
+      },
       "darwin": {
         "_go_const": "PlatformDarwin",
         "value": "darwin"
@@ -2386,6 +2390,16 @@
       "web": {
         "_go_const": "OperatorCapabilityWeb",
         "value": "web"
+      }
+    },
+    "operator_execution_profile": {
+      "host": {
+        "_go_const": "OperatorExecutionProfileHost",
+        "value": "host"
+      },
+      "workspace_only": {
+        "_go_const": "OperatorExecutionProfileWorkspaceOnly",
+        "value": "workspace_only"
       }
     }
   }

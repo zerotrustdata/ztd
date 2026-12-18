@@ -286,3 +286,36 @@ func TestGatewayConnectCmdWithConfig_FileSvcFactoryError(t *testing.T) {
 	require.ErrorIs(t, err, constants.ErrFileServiceInit)
 	assert.ErrorIs(t, err, errFactory)
 }
+
+func TestUIInstallCmd_FileSvcFactoryError(t *testing.T) {
+	cmd := uiInstallCmd(cmdtest.FailingFileSvcFactory(errFactory))
+	var buf bytes.Buffer
+	cmd.SetOut(&buf)
+	cmd.SetErr(&buf)
+
+	err := cmd.RunE(cmd, []string{"paper-co", "/nonexistent-source-dir"})
+	require.ErrorIs(t, err, constants.ErrFileServiceInit)
+	assert.ErrorIs(t, err, errFactory)
+}
+
+func TestUIListCmd_FileSvcFactoryError(t *testing.T) {
+	cmd := uiListCmd(cmdtest.FailingFileSvcFactory(errFactory))
+	var buf bytes.Buffer
+	cmd.SetOut(&buf)
+	cmd.SetErr(&buf)
+
+	err := cmd.RunE(cmd, nil)
+	require.ErrorIs(t, err, constants.ErrFileServiceInit)
+	assert.ErrorIs(t, err, errFactory)
+}
+
+func TestUIRemoveCmd_FileSvcFactoryError(t *testing.T) {
+	cmd := uiRemoveCmd(cmdtest.FailingFileSvcFactory(errFactory))
+	var buf bytes.Buffer
+	cmd.SetOut(&buf)
+	cmd.SetErr(&buf)
+
+	err := cmd.RunE(cmd, []string{"paper-co"})
+	require.ErrorIs(t, err, constants.ErrFileServiceInit)
+	assert.ErrorIs(t, err, errFactory)
+}

@@ -21,7 +21,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
@@ -43,6 +42,12 @@ type RuntimeFileService interface {
 	// ReadFile reads a file within the runtime directory.
 	// Returns wrapped constants.ErrNotFound if file does not exist.
 	ReadFile(ctx context.Context, relPath string) ([]byte, error)
+
+	// ReadConfinedFile opens and reads a regular file confined to rootRel
+	// within the runtime directory using kernel-enforced os.Root traversal,
+	// rejecting symlinks at any segment, non-regular files, and files larger
+	// than maxBytes.
+	ReadConfinedFile(ctx context.Context, rootRel, fileRel string, maxBytes int64) ([]byte, error)
 
 	// FileExists checks if a file exists. Returns false, nil for non-existent.
 	FileExists(ctx context.Context, relPath string) (bool, error)
@@ -218,28 +223,7 @@ func withinPath(root, candidate string) bool {
 // ResolveExistingPath resolves symlinked ancestors while retaining a suffix
 // for a file or directory that does not exist yet.
 func ResolveExistingPath(path string) (string, error) {
-	probe := filepath.Clean(path)
-	var suffix []string
-	for {
-		if _, err := os.Lstat(probe); err == nil {
-			resolved, err := filepath.EvalSymlinks(probe)
-			if err != nil {
-				return "", err
-			}
-			for i := len(suffix) - 1; i >= 0; i-- {
-				resolved = filepath.Join(resolved, suffix[i])
-			}
-			return filepath.Clean(resolved), nil
-		} else if !os.IsNotExist(err) && !errors.Is(err, syscall.ENOTDIR) {
-			return "", err
-		}
-		parent := filepath.Dir(probe)
-		if parent == probe {
-			return "", fmt.Errorf("unable to resolve existing ancestor for %s", path)
-		}
-		suffix = append(suffix, filepath.Base(probe))
-		probe = parent
-	}
+	return security.ResolveExistingPath(path)
 }
 
 // isWithinRuntimeDir verifies that absPath is within the runtime directory.
@@ -299,6 +283,99 @@ func (fs *localFS) ReadFile(ctx context.Context, relPath string) ([]byte, error)
 	data, err := io.ReadAll(f)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", constants.ErrFileReadFailed, err)
+	}
+	return data, nil
+}
+
+// ReadConfinedFile opens and reads a regular file under rootRel inside the
+// runtime directory using os.Root so symlinks in any directory segment or final
+// component cannot escape the confined subtree, and bounds the read to maxBytes.
+func (fs *localFS) ReadConfinedFile(ctx context.Context, rootRel, fileRel string, maxBytes int64) ([]byte, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
+	if maxBytes <= 0 {
+		return nil, fmt.Errorf("%w: maxBytes must be positive", constants.ErrValidationFailed)
+	}
+	if strings.TrimSpace(fileRel) == "" {
+		return nil, fmt.Errorf("%w: empty relative file path", constants.ErrPathValidation)
+	}
+	if rootRel != "" {
+		if _, err := fs.resolveValidated(rootRel); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := fs.resolveValidated(filepath.Join(rootRel, fileRel)); err != nil {
+		return nil, err
+	}
+
+	runtimeRoot, err := os.OpenRoot(fs.runtimeDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("%w: runtime dir missing", constants.ErrNotFound)
+		}
+		return nil, fmt.Errorf("%w: %w", constants.ErrFileOpenFailed, err)
+	}
+	defer runtimeRoot.Close()
+
+	targetRoot := runtimeRoot
+	if rootRel != "" {
+		subRoot, err := runtimeRoot.OpenRoot(filepath.Clean(rootRel))
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil, fmt.Errorf("%w: confined root missing", constants.ErrNotFound)
+			}
+			return nil, fmt.Errorf("%w: %w", constants.ErrPathValidation, err)
+		}
+		defer subRoot.Close()
+		targetRoot = subRoot
+	}
+
+	cleanFile := filepath.Clean(fileRel)
+	// Reject symlinks and special files (FIFOs/devices) before Open to avoid
+	// blocking on named pipes.
+	linfo, err := targetRoot.Lstat(cleanFile)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("%w: %s", constants.ErrNotFound, cleanFile)
+		}
+		return nil, fmt.Errorf("%w: %w", constants.ErrPathValidation, err)
+	}
+	if !linfo.Mode().IsRegular() {
+		return nil, fmt.Errorf("%w: non-regular file", constants.ErrPathValidation)
+	}
+	if linfo.Size() > maxBytes {
+		return nil, fmt.Errorf("%w: file exceeds %d bytes", constants.ErrPayloadExceedsLimit, maxBytes)
+	}
+
+	f, err := targetRoot.Open(cleanFile)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("%w: %s", constants.ErrNotFound, cleanFile)
+		}
+		return nil, fmt.Errorf("%w: %w", constants.ErrPathValidation, err)
+	}
+	defer f.Close()
+
+	finfo, err := f.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", constants.ErrStatFailed, err)
+	}
+	if !finfo.Mode().IsRegular() {
+		return nil, fmt.Errorf("%w: non-regular file", constants.ErrPathValidation)
+	}
+	if finfo.Size() > maxBytes {
+		return nil, fmt.Errorf("%w: file exceeds %d bytes", constants.ErrPayloadExceedsLimit, maxBytes)
+	}
+
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", constants.ErrFileReadFailed, err)
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("%w: file exceeds %d bytes", constants.ErrPayloadExceedsLimit, maxBytes)
 	}
 	return data, nil
 }

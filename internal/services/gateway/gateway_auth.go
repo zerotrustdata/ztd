@@ -75,9 +75,10 @@ func NewRouteAuthRegistry(jwksEnabled bool) *RouteAuthRegistry {
 	// State endpoint (always public for envelope binding)
 	r.addExact(constants.APIPaths.State, RouteAuthNone)
 
-	// PKI bootstrap routes (public material only)
+	// PKI bootstrap routes and browser SDK (public material only)
 	r.addPrefix(constants.APIPaths.WellKnownPKIPrefix, RouteAuthNone)
 	r.addPrefix(constants.APIPaths.WellKnownBinPrefix, RouteAuthNone)
+	r.addExact(constants.APIPaths.WellKnownClientJS, RouteAuthNone)
 
 	// Protocol entry points (CSR enrollment, bootstrap)
 	// PKICSRSign signs privileged platform leaf types (operator, CLI, app,
@@ -95,6 +96,8 @@ func NewRouteAuthRegistry(jwksEnabled bool) *RouteAuthRegistry {
 	r.addExact(constants.APIPaths.PublicFeedProofsPrune, RouteAuthMTLS)
 	r.addExact(constants.APIPaths.PublicFeedProofsRunBundle, RouteAuthMTLS)
 	r.addPrefix(constants.APIPaths.EvalCampaignPublicationStateByRun, RouteAuthMTLS)
+	r.addExact(constants.APIPaths.EvalOperatorLeases, RouteAuthMTLS)
+	r.addPrefix(constants.APIPaths.EvalOperatorLeasesByRun, RouteAuthMTLS)
 	r.addPrefix(constants.APIPaths.InferenceProviderObservations, RouteAuthMTLS)
 	r.addPrefix(constants.APIPaths.InferenceModelProvenanceAttestations, RouteAuthMTLS)
 	r.addExact(constants.APIPaths.PKICSRSign, RouteAuthMTLS)
@@ -132,8 +135,10 @@ func NewRouteAuthRegistry(jwksEnabled bool) *RouteAuthRegistry {
 	// the token hash, proofs, and owner decision gate the PEM bundle.
 	r.addExact(constants.APIPaths.AuthOperatorBootstrapWebSocket, RouteAuthNone)
 
-	// Console SPA (public, no auth required)
+	// Console SPA and same-origin user/model-built UI apps (static HTML/JS/CSS;
+	// every API call they make still requires ztd_web_session_cookie).
 	r.addPrefix(constants.APIPaths.ConsolePrefix, RouteAuthNone)
+	r.addPrefix(constants.APIPaths.AppsPrefix, RouteAuthNone)
 
 	// Passkey console routes (public, no mTLS for browser access)
 	r.addPrefix(constants.APIPaths.AuthPasskeysConsolePrefix, RouteAuthNone)

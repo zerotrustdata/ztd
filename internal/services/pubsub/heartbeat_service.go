@@ -122,6 +122,11 @@ func (hs *HeartbeatService) Build(heartbeatType models.HeartbeatType) *models.He
 	// Gateway process sits in the project, and Data Operator binding checks
 	// (evaluation scenario workspaces) trust this value.
 	pwd := hs.config.WorkDir
+	hostname := hs.config.Hostname
+	if hostname == "" {
+		hostname = system.GetHostname()
+	}
+	diskDetails := system.GetDiskDetailsForPath(pwd)
 
 	heartbeat := &models.Heartbeat{
 		EventType:         constants.Event.Operator.Heartbeat,
@@ -133,7 +138,7 @@ func (hs *HeartbeatService) Build(heartbeatType models.HeartbeatType) *models.He
 		Timestamp:         timesvc.NowTimestamp(),
 		HeartbeatType:     heartbeatType,
 		SystemIdentity: models.HeartbeatSystemIdentity{
-			Hostname:     system.GetHostname(),
+			Hostname:     hostname,
 			OS:           constants.Platform(system.GetOSName()),
 			Architecture: system.GetArchitecture(),
 			PWD:          pwd,
@@ -157,16 +162,16 @@ func (hs *HeartbeatService) Build(heartbeatType models.HeartbeatType) *models.He
 		PerformanceMetrics: models.HeartbeatPerformanceMetrics{
 			CPUPercent:     system.GetCPUPercent(),
 			MemoryPercent:  system.GetMemoryPercent(),
-			DiskPercent:    system.GetDiskPercent(),
+			DiskPercent:    diskDetails.Percent,
 			NetworkLatency: system.GetNetworkLatency(),
 			MemoryUsedMB:   int(system.GetMemoryDetails().UsedMB),
 			MemoryTotalMB:  system.GetMemoryMB(),
-			DiskUsedGB:     system.GetDiskUsedGB(),
-			DiskTotalGB:    system.GetDiskTotalGB(),
+			DiskUsedGB:     diskDetails.UsedGB,
+			DiskTotalGB:    diskDetails.TotalGB,
 		},
 		OSDetails:     system.GetOSDetails(),
 		UserDetails:   system.GetUserDetails(hs.config.Shell),
-		DiskDetails:   system.GetDiskDetails(),
+		DiskDetails:   diskDetails,
 		MemoryDetails: system.GetMemoryDetails(),
 		Environment:   system.GetEnvironmentDetails(pwd, hs.config.Lang, hs.config.Term, hs.config.TZ),
 		FingerprintDetails: &models.HeartbeatFingerprintDetails{

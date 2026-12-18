@@ -195,8 +195,15 @@ func runStartFlow(cmd *cobra.Command, deps nativeEvalDeps, opts runStartFlowOpti
 	if err := evaluation.ValidateCampaignExecutionPersonas(catalog); err != nil {
 		return nil, fmt.Errorf("evaluation: runs start: campaign %q: %w", opts.CampaignID, err)
 	}
+	runID := opts.RunID
+	if runID == "" {
+		runID = fmt.Sprintf("%s-%d", opts.CampaignID, deps.now().UTC().Unix())
+	}
 	var topology evaluation.CampaignOperatorTopology
 	var governance evaluation.RunGovernance
+	leaseHeld := false
+	releaseLease := func() {}
+	defer func() { releaseLease() }()
 	if !opts.DryRun {
 		investigation := spec.GetInvestigation()
 		if err := evaluation.ValidateCampaignInvestigation(investigation); err != nil {
@@ -214,7 +221,11 @@ func runStartFlow(cmd *cobra.Command, deps nativeEvalDeps, opts runStartFlowOpti
 		if err != nil {
 			return nil, fmt.Errorf("evaluation: runs start: %w", err)
 		}
-		topology, err = resolveOperatorTopology(cmd, deps, opts.InferenceSession, fleet, evaluation.CampaignSubjectProviderClasses(spec), evaluation.CampaignJudgeProviderClasses(spec))
+		operators, err := evalListOperators(cmd, gatewayDeps, gatewayCfg, gatewayAuth)
+		if err != nil {
+			return nil, fmt.Errorf("evaluation: runs start: %w", err)
+		}
+		topology, err = evaluation.ResolveCampaignOperatorTopologyWithJudge(operators, opts.InferenceSession, fleet, evaluation.CampaignSubjectProviderClasses(spec), evaluation.CampaignJudgeProviderClasses(spec))
 		if err != nil {
 			return nil, fmt.Errorf("evaluation: runs start: %w", err)
 		}
@@ -234,6 +245,28 @@ func runStartFlow(cmd *cobra.Command, deps nativeEvalDeps, opts runStartFlowOpti
 					return nil, fmt.Errorf("evaluation: runs start: %w", err)
 				}
 			}
+			if runLane != evalv1.EvaluationLane_EVALUATION_LANE_PLATFORM {
+				leaseClient, err := gatewayDeps.clientFactory(nativeEvalClientConfig(gatewayCfg, gatewayAuth))
+				if err != nil {
+					return nil, fmt.Errorf("evaluation: runs start: initialize gateway client: %w", err)
+				}
+				origCtx := cmd.Context()
+				leaseCtx, leaseCancel := context.WithCancel(origCtx)
+				cmd.SetContext(leaseCtx)
+				defer func() {
+					leaseCancel()
+					cmd.SetContext(origCtx)
+				}()
+				leaseReq := buildEvalOperatorLeaseRequest(runID, topology, governance, operators)
+				release, err := holdEvalOperatorLease(leaseCtx, leaseClient, leaseReq, func(error) {
+					leaseCancel()
+				})
+				if err != nil {
+					return nil, fmt.Errorf("evaluation: runs start: %w", err)
+				}
+				releaseLease = release
+				leaseHeld = true
+			}
 		}
 	}
 	cellPosture := governance.Posture
@@ -241,10 +274,6 @@ func runStartFlow(cmd *cobra.Command, deps nativeEvalDeps, opts runStartFlowOpti
 		// Dry runs do not query live Gateway governance; retain the legacy
 		// posture-neutral (doctrine-sized) planning count.
 		cellPosture = evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_DOCTRINE
-	}
-	runID := opts.RunID
-	if runID == "" {
-		runID = fmt.Sprintf("%s-%d", opts.CampaignID, deps.now().UTC().Unix())
 	}
 	result := &runStartFlowResult{
 		CampaignID: opts.CampaignID,
@@ -322,7 +351,11 @@ func runStartFlow(cmd *cobra.Command, deps nativeEvalDeps, opts runStartFlowOpti
 		MissionEnded:         opts.MissionEnded,
 		MissionQueued:        opts.MissionQueued,
 		MissionEndpoints:     opts.MissionEndpoints,
+		LeaseHeld:            leaseHeld,
 	})
+	// Execution is complete; release the Operator ledger lease before read-only
+	// verification so other runs are not blocked while verifyRun runs.
+	releaseLease()
 	// A publication failure leaves every result persisted, so the run still
 	// verifies; the failure is returned once verification has run.
 	result.Executed = executed

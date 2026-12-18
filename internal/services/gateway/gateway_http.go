@@ -18,6 +18,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/response"
+	"github.com/zerotrustdata/ztd/internal/services/fs"
 	"github.com/zerotrustdata/ztd/internal/services/mcp"
 )
 
@@ -27,9 +28,10 @@ import (
 // Responder) is kept as top-level fields because they are cross-cutting,
 // not domain-specific.
 type HTTPHandlerDependencies struct {
-	Cfg    *config.Config
-	Logger *slog.Logger
-	Auth   *AuthService
+	Cfg     *config.Config
+	Logger  *slog.Logger
+	Auth    *AuthService
+	FileSvc fs.RuntimeFileService
 
 	PKIControllerDeps                     PKIControllerDeps
 	AuditControllerDeps                   AuditControllerDeps
@@ -59,6 +61,7 @@ type HTTPHandlerDependencies struct {
 	ObserveProducerControllerDeps         ObserveProducerControllerDeps
 	PublicFeedControllerDeps              PublicFeedControllerDeps
 	EvalCampaignPublicationControllerDeps EvalCampaignPublicationControllerDeps
+	EvalOperatorLeaseControllerDeps       EvalOperatorLeaseControllerDeps
 	EvalManageControllerDeps              EvalManageControllerDeps
 	ProviderObservationControllerDeps     ProviderObservationControllerDeps
 	ModelProvenanceControllerDeps         ModelProvenanceControllerDeps
@@ -69,6 +72,7 @@ type HTTPHandler struct {
 	cfg                          *config.Config
 	logger                       *slog.Logger
 	authMiddleware               *AuthService
+	fileSvc                      fs.RuntimeFileService
 	responder                    *response.Writer
 	mcpController                *MCPController
 	pubsubController             *PubSubController
@@ -99,6 +103,7 @@ type HTTPHandler struct {
 	observeProducerController         *ObserveProducerController
 	publicFeedController              *PublicFeedController
 	evalCampaignPublicationController *EvalCampaignPublicationController
+	evalOperatorLeaseController       *EvalOperatorLeaseController
 	evalManageController              *EvalManageController
 	providerObservationController     *ProviderObservationController
 	modelProvenanceController         *ModelProvenanceController
@@ -258,6 +263,15 @@ func newHTTPHandler(deps HTTPHandlerDependencies) (*HTTPHandler, error) {
 	if deps.EvalManageControllerDeps.Responder == nil {
 		deps.EvalManageControllerDeps.Responder = responder
 	}
+	if deps.EvalOperatorLeaseControllerDeps.Logger == nil {
+		deps.EvalOperatorLeaseControllerDeps.Logger = deps.Logger
+	}
+	if deps.EvalOperatorLeaseControllerDeps.Responder == nil {
+		deps.EvalOperatorLeaseControllerDeps.Responder = responder
+	}
+	if deps.EvalOperatorLeaseControllerDeps.Service == nil {
+		deps.EvalOperatorLeaseControllerDeps.Service = NewEvalOperatorLeaseService()
+	}
 
 	auditController, err := newAuditController(deps.AuditControllerDeps)
 	if err != nil {
@@ -269,9 +283,15 @@ func newHTTPHandler(deps HTTPHandlerDependencies) (*HTTPHandler, error) {
 		return nil, fmt.Errorf("gateway: failed to initialize governance controller: %w", err)
 	}
 
+	evalOperatorLeaseController, err := newEvalOperatorLeaseController(deps.EvalOperatorLeaseControllerDeps)
+	if err != nil {
+		return nil, fmt.Errorf("gateway: failed to initialize eval operator lease controller: %w", err)
+	}
+
 	h := &HTTPHandler{
 		cfg:                               deps.Cfg,
 		logger:                            deps.Logger,
+		fileSvc:                           deps.FileSvc,
 		authMiddleware:                    deps.Auth,
 		responder:                         responder,
 		pkiController:                     newPKIController(deps.PKIControllerDeps),
@@ -298,6 +318,7 @@ func newHTTPHandler(deps HTTPHandlerDependencies) (*HTTPHandler, error) {
 		observeProducerController:         newObserveProducerController(deps.ObserveProducerControllerDeps),
 		publicFeedController:              newPublicFeedController(deps.PublicFeedControllerDeps),
 		evalCampaignPublicationController: newEvalCampaignPublicationController(deps.EvalCampaignPublicationControllerDeps),
+		evalOperatorLeaseController:       evalOperatorLeaseController,
 		evalManageController:              newEvalManageController(deps.EvalManageControllerDeps),
 		providerObservationController:     newProviderObservationController(deps.ProviderObservationControllerDeps),
 		modelProvenanceController:         newModelProvenanceController(deps.ModelProvenanceControllerDeps),

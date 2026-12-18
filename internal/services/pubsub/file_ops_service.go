@@ -95,11 +95,16 @@ func NewFileOpsService(
 	if err != nil {
 		return nil, fmt.Errorf("file ops service: %w", err)
 	}
+	fsList := execution.NewFsListService(cfg.WorkDir, logger)
+	if cfg.IsWorkspaceOnly() {
+		fsGrep.SetWorkspaceConfined(true)
+		fsList.SetWorkspaceConfined(true)
+	}
 	return &FileOpsService{
 		config:      cfg,
 		logger:      logger,
 		fileEdit:    fileEditSvc,
-		fsList:      execution.NewFsListService(cfg.WorkDir, logger),
+		fsList:      fsList,
 		fsGrep:      fsGrep,
 		results:     results,
 		scrubbing:   scrubbingSvc,

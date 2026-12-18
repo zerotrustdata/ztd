@@ -3,8 +3,8 @@ doc_id: scripts
 title: Automation Scripts
 audience: maintainers and coding agents
 status: current
-version: v1.12.0
-last_updated: 2026-12-05
+version: v1.15.0
+last_updated: 2026-12-17
 owners:
   - scripts/
   - internal/services/gateway/scripts/
@@ -84,6 +84,8 @@ Ids are stable. Append the next free number within each group; do not renumber.
 | LoRA trainer | `scripts/lora.py` | uv script run by `ztd eval models train`; reuses the served-model GGUF loaders of `scripts/gcg.py` and writes a PEFT adapter ([Evaluation Programs](evals.md#lora-training-from-curated-traces)) |
 | LoRA merge and quantize | `scripts/lora_merge.py` | uv script run by `ztd eval jobs` for a `--base-weights` job: merges an adapter into the Hugging Face checkpoint tensor by tensor, converts it with `convert_hf_to_gguf.py`, and quantizes it with `llama-quantize` ([LoRA Training and Trial Workflow](lora-training-workflow.md#3a-train-from-the-hugging-face-checkpoint---base-weights)) |
 | Shared scratch helper | `scripts/lib/scratch.sh` | Creates repo-run scratch directories under `.ztd/tmp/` (`INV-FS-11`) |
+| Android Operator AAR build | `scripts/build-android-aar.sh`, `make mobile-android-aar` | Cross-compiles `mobile/ztdmobile` via `gomobile bind` (`GOFLAGS=-mod=readonly`) into `mobile/android/app/libs/ztdmobile.aar` with `.sha256` sidecar |
+| Android `llama-server` NDK build | `scripts/build-android-llamacpp.sh`, `make mobile-android-llamacpp` | Cross-compiles `llama.cpp` `llama-server` for Android (`arm64-v8a`, optional `LLAMACPP_VULKAN=1`), strips libraries with NDK `llvm-strip`, and stages `libllama_server.so` plus companion shared libraries into `mobile/android/app/src/main/jniLibs/` |
 | Binary download manifest | `bin/ztd-binaries.json` | Written by `make build-all` through `internal/tools/ztdbinaries`, with a per-target `.sha256` sidecar for each binary |
 
 ## Development Bootstrap

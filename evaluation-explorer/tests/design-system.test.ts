@@ -41,7 +41,10 @@ describe.each([
   const tokens = themeTokens(selector);
   const surfaces = ['bg', 'bg-elev', 'bg-elev2', 'bg-elev3'];
 
-  it.each(['fg', 'fg-muted', 'fg-dim', 'accent', 'accent-dim', 'tone-ok', 'tone-info', 'tone-warn', 'tone-critical', 'tone-neutral'])(
+  it.each([
+    'fg', 'fg-muted', 'fg-dim', 'accent', 'accent-dim', 'tone-ok', 'tone-info', 'tone-warn', 'tone-critical', 'tone-neutral',
+    'series-local', 'series-openai', 'series-gemini', 'series-anthropic', 'series-mistral', 'series-meta', 'series-nebius', 'series-baseten', 'series-openrouter',
+  ])(
     '%s holds 4.5:1 on every surface',
     (tone) => {
       for (const surface of surfaces) {

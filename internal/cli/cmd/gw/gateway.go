@@ -383,6 +383,7 @@ func Cmd() *cobra.Command {
 		dataCmd(),
 		shared.DeclareNoCLIRenewal(securityCmd()),
 		shared.DeclareNoCLIRenewal(tunnelCmd()),
+		shared.DeclareNoCLIRenewal(uiCmd()),
 	)
 
 	return cmd

@@ -26,8 +26,9 @@ import (
 
 // FsListService handles file system listing operations on Windows
 type FsListService struct {
-	workDir string
-	logger  *slog.Logger
+	workDir           string
+	logger            *slog.Logger
+	workspaceConfined bool
 }
 
 // NewFsListService creates a new FsListService for Windows
@@ -36,6 +37,11 @@ func NewFsListService(workDir string, logger *slog.Logger) *FsListService {
 		workDir: workDir,
 		logger:  logger,
 	}
+}
+
+// SetWorkspaceConfined restricts listing strictly to workDir when true.
+func (s *FsListService) SetWorkspaceConfined(confined bool) {
+	s.workspaceConfined = confined
 }
 
 // ExecuteFsList performs a directory listing on Windows
@@ -58,26 +64,45 @@ func (s *FsListService) ExecuteFsList(ctx context.Context, req *models.FsListReq
 
 	// Resolve path - default to operator's working directory when none is specified
 	path := req.Path
-	if path == "" || path == "." {
+	if path == "" || path == constants.PathCurrentDir {
 		path = s.workDir
 	}
 
-	// Validate path exists and is a directory before security validation
-	info, err := os.Stat(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return s.failResult(result, constants.ErrPathNotFound, fmt.Sprintf("path does not exist: %s", path))
+	var absPath string
+	var err error
+	if s.workspaceConfined {
+		absPath, err = security.ConfinePathToWorkspace(path, s.workDir)
+		if err != nil {
+			return s.failResult(result, constants.ErrOperatorWorkspacePathEscaped, fmt.Sprintf("invalid path: %v", err))
 		}
-		return s.failResult(result, constants.ErrStatFailed, fmt.Sprintf("failed to stat path: %v", err))
-	}
-	if !info.IsDir() {
-		return s.failResult(result, constants.ErrNotADirectory, fmt.Sprintf("path is not a directory: %s", path))
-	}
+		info, statErr := os.Stat(absPath)
+		if statErr != nil {
+			if os.IsNotExist(statErr) {
+				return s.failResult(result, constants.ErrPathNotFound, fmt.Sprintf("path does not exist: %s", path))
+			}
+			return s.failResult(result, constants.ErrStatFailed, fmt.Sprintf("failed to stat path: %v", statErr))
+		}
+		if !info.IsDir() {
+			return s.failResult(result, constants.ErrNotADirectory, fmt.Sprintf("path is not a directory: %s", path))
+		}
+	} else {
+		// Validate path exists and is a directory before security validation
+		info, statErr := os.Stat(path)
+		if statErr != nil {
+			if os.IsNotExist(statErr) {
+				return s.failResult(result, constants.ErrPathNotFound, fmt.Sprintf("path does not exist: %s", path))
+			}
+			return s.failResult(result, constants.ErrStatFailed, fmt.Sprintf("failed to stat path: %v", statErr))
+		}
+		if !info.IsDir() {
+			return s.failResult(result, constants.ErrNotADirectory, fmt.Sprintf("path is not a directory: %s", path))
+		}
 
-	// Validate and resolve path (security check) - only after confirming it exists
-	absPath, err := security.ValidatePath(path, s.workDir)
-	if err != nil {
-		return s.failResult(result, constants.ErrPathValidation, fmt.Sprintf("invalid path: %v", err))
+		// Validate and resolve path (security check) - only after confirming it exists
+		absPath, err = security.ValidatePath(path, s.workDir)
+		if err != nil {
+			return s.failResult(result, constants.ErrPathValidation, fmt.Sprintf("invalid path: %v", err))
+		}
 	}
 
 	result.Path = absPath
@@ -86,6 +111,9 @@ func (s *FsListService) ExecuteFsList(ctx context.Context, req *models.FsListReq
 	maxEntries := req.MaxEntries
 	if maxEntries <= 0 {
 		maxEntries = constants.FsListDefaultEntries
+	}
+	if maxEntries > constants.FsListMaxEntries {
+		maxEntries = constants.FsListMaxEntries
 	}
 
 	// List directory contents
@@ -98,9 +126,19 @@ func (s *FsListService) ExecuteFsList(ctx context.Context, req *models.FsListReq
 	entryCount := 0
 	truncated := false
 	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return s.failResult(result, constants.ErrDirectoryList, fmt.Sprintf("directory listing cancelled: %v", err))
+		}
 		if entryCount >= maxEntries {
 			truncated = true
 			break
+		}
+
+		entryPath := filepath.Join(absPath, entry.Name())
+		if s.workspaceConfined {
+			if rel, relErr := filepath.Rel(s.workDir, entryPath); relErr != nil || security.IsProtectedRuntimePath(rel) {
+				continue
+			}
 		}
 
 		entryInfo, err := entry.Info()
@@ -110,7 +148,7 @@ func (s *FsListService) ExecuteFsList(ctx context.Context, req *models.FsListReq
 
 		fsEntry := models.FsListEntry{
 			Name:  entry.Name(),
-			Path:  filepath.Join(absPath, entry.Name()),
+			Path:  entryPath,
 			IsDir: entry.IsDir(),
 			Size:  entryInfo.Size(),
 			Mode:  entryInfo.Mode().String(),

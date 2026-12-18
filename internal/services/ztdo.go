@@ -387,11 +387,12 @@ func (vs *ZtdoService) Start(ctx context.Context) (err error) {
 	}
 
 	evidence, err := storage.OpenLocalExecutionEvidence(storage.LocalExecutionEvidenceConfig{
-		FileSvc:     vs.fileSvc,
-		Vault:       encryptionVault,
-		EventsStore: eventsStore,
-		WorkDir:     vs.config.WorkDir,
-		Logger:      vs.logger,
+		FileSvc:           vs.fileSvc,
+		Vault:             encryptionVault,
+		EventsStore:       eventsStore,
+		WorkDir:           vs.config.WorkDir,
+		WorkspaceConfined: vs.config.IsWorkspaceOnly(),
+		Logger:            vs.logger,
 	})
 	if err != nil {
 		return fmt.Errorf("ztdo: open local execution evidence: %w", err)

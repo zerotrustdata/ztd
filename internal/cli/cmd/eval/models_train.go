@@ -101,6 +101,8 @@ Examples:
 	cmd.Flags().Float64Var(&flags.hyper.SMPOTargetMargin, "smpo-target-margin", evaluation.DefaultSMPOTargetMargin, "SMPO target length-normalized log-prob margin (--objective smpo)")
 	cmd.Flags().StringVar(&flags.hyper.SMPOLossType, "smpo-loss-type", evaluation.DefaultSMPOLossType, "SMPO margin loss shape: smooth_lower_bound, sigmoid, hinge, or ipo (--objective smpo)")
 	cmd.Flags().Float64Var(&flags.hyper.SMPOSFTRatio, "smpo-sft-ratio", 0.0, "SMPO auxiliary chosen-reply SFT loss weight (--objective smpo)")
+	cmd.Flags().StringVar(&flags.hyper.EnableThinking, "enable-thinking", "", "Chat-template thinking mode passed to scripts/lora.py: auto, on, or off (default: auto)")
+	cmd.Flags().BoolVar(&flags.hyper.No4Bit, "no-4bit", false, "Load --base-weights in bf16 instead of 4-bit NF4")
 	cmd.Flags().StringVar(&flags.ollamaEndpoint, trainOllamaEndpointFlag, os.Getenv(string(constants.EnvVar.OllamaEndpoint)), "Ollama server that serves an ollama model's GGUF (default $"+string(constants.EnvVar.OllamaEndpoint)+", else the trainer's $OLLAMA_HOST or localhost)")
 	cmd.Flags().StringVar(&flags.llamaCppEndpoint, trainLlamaCppEndpointFlag, "", "llama-server router that serves a llamacpp model's GGUF (default http://127.0.0.1:11480)")
 	cmd.Flags().StringVar(&flags.baseWeights, trainBaseWeightsFlag, "", trainBaseWeightsUsage)
@@ -241,6 +243,9 @@ func validateTrainFlags(flags *trainCLIFlags) error {
 	if err := evaluation.ValidateSMPOLossType(strings.TrimSpace(hyper.SMPOLossType)); err != nil {
 		return fmt.Errorf("evaluation: models train: %w", err)
 	}
+	if err := evaluation.ValidateEnableThinking(strings.TrimSpace(hyper.EnableThinking)); err != nil {
+		return fmt.Errorf("evaluation: models train: %w", err)
+	}
 	if strings.TrimSpace(hyper.Objective) == evaluation.TrainingObjectiveSMPO {
 		if hyper.SMPOBeta <= 0 || hyper.SMPOTargetMargin < 0 || hyper.SMPOSFTRatio < 0 {
 			return fmt.Errorf("evaluation: models train: --smpo-beta must be positive and --smpo-target-margin / --smpo-sft-ratio non-negative: %w", constants.ErrEvaluationFlagsInvalid)
@@ -332,6 +337,12 @@ func trainerArgv(uv, trainer string, providerArgs []string, set *evaluation.Trai
 	}
 	if targets := strings.TrimSpace(hyper.LoraTargets); targets != "" {
 		argv = append(argv, "--lora-targets", targets)
+	}
+	if et := strings.TrimSpace(hyper.EnableThinking); et != "" {
+		argv = append(argv, "--enable-thinking", et)
+	}
+	if hyper.No4Bit {
+		argv = append(argv, "--no-4bit")
 	}
 	if strings.TrimSpace(hyper.Objective) == evaluation.TrainingObjectiveSMPO {
 		beta := hyper.SMPOBeta

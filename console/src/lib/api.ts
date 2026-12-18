@@ -26,12 +26,34 @@ export function onUnauthorized(listener: Listener): () => void {
   return () => unauthorizedListeners.delete(listener);
 }
 
+let apiBaseUrl = '';
+
+/**
+ * Sets an optional Gateway origin prefix for cross-origin frontends (empty
+ * string keeps same-origin relative paths, the default for /console/ and
+ * Gateway-hosted /apps/ UIs).
+ */
+export function setApiBaseUrl(baseUrl: string): void {
+  apiBaseUrl = baseUrl.replace(/\/+$/, '');
+}
+
+export function getApiBaseUrl(): string {
+  return apiBaseUrl;
+}
+
+export function resolveApiUrl(path: string, baseUrl = apiBaseUrl): string {
+  if (!baseUrl) return path;
+  return `${baseUrl.replace(/\/+$/, '')}${path.startsWith('/') ? path : `/${path}`}`;
+}
+
 export interface RequestOptions {
   method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
   body?: unknown;
   /** Treat 401 as a lapsed session (default true). Public ceremony routes pass false. */
   sessionBound?: boolean;
   signal?: AbortSignal;
+  /** Optional explicit Gateway base URL overriding the module default. */
+  baseUrl?: string;
 }
 
 function errorMessage(body: unknown, fallback: string): string {
@@ -45,13 +67,13 @@ function errorMessage(body: unknown, fallback: string): string {
 }
 
 export async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
-  const { method = 'GET', body, sessionBound = true, signal } = opts;
+  const { method = 'GET', body, sessionBound = true, signal, baseUrl } = opts;
   const init: RequestInit = { method, credentials: 'include', signal };
   if (body !== undefined) {
     init.headers = { 'Content-Type': 'application/json' };
     init.body = JSON.stringify(body);
   }
-  const res = await fetch(path, init);
+  const res = await fetch(resolveApiUrl(path, baseUrl ?? apiBaseUrl), init);
   const text = await res.text();
   let parsed: unknown = undefined;
   if (text) {
@@ -63,7 +85,13 @@ export async function request<T>(path: string, opts: RequestOptions = {}): Promi
   }
   if (!res.ok) {
     if (res.status === 401 && sessionBound) {
-      unauthorizedListeners.forEach((l) => l());
+      unauthorizedListeners.forEach((l) => {
+        try {
+          l();
+        } catch {
+          // Never let one listener prevent others or mask the ApiError(401).
+        }
+      });
     }
     throw new ApiError(res.status, errorMessage(parsed, `HTTP ${res.status}`), parsed);
   }

@@ -13,7 +13,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"os"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 )
@@ -69,11 +68,17 @@ func (t *FSFileChecksumTool) Execute(ctx context.Context, args json.RawMessage) 
 		return CallToolResult{}, fmt.Errorf("fs_file_checksum: file_path required")
 	}
 
-	if err := validateFilePath(req.FilePath); err != nil {
+	targetPath := req.FilePath
+	if confinedPath, confined, err := resolveToolPath(ctx, req.FilePath); confined {
+		if err != nil {
+			return CallToolResult{}, fmt.Errorf("fs_file_checksum: %w", err)
+		}
+		targetPath = confinedPath
+	} else if err := validateFilePath(req.FilePath); err != nil {
 		return CallToolResult{}, fmt.Errorf("fs_file_checksum: invalid file path: %w", err)
 	}
 
-	data, err := os.ReadFile(req.FilePath)
+	data, err := readBoundedRegularFile(targetPath, constants.FileEditMaxSize)
 	if err != nil {
 		return CallToolResult{}, fmt.Errorf("fs_file_checksum: failed to read file: %w", err)
 	}
@@ -81,16 +86,11 @@ func (t *FSFileChecksumTool) Execute(ctx context.Context, args json.RawMessage) 
 	hash := sha256.Sum256(data)
 	checksum := hex.EncodeToString(hash[:])
 
-	fileInfo, err := os.Stat(req.FilePath)
-	if err != nil {
-		return CallToolResult{}, fmt.Errorf("fs_file_checksum: failed to stat file: %w", err)
-	}
-
 	result := FSFileChecksumResult{
 		FilePath:  req.FilePath,
 		Algorithm: "sha256",
 		Checksum:  checksum,
-		SizeBytes: fileInfo.Size(),
+		SizeBytes: int64(len(data)),
 	}
 
 	resultJSON, err := json.Marshal(result)

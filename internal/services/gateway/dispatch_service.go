@@ -1403,7 +1403,9 @@ func dispatchErrorCode(err error) (status int, refusal *operatorv1.IngressRefusa
 			Error: authErr.Message,
 		}
 	}
-	if errors.Is(err, constants.ErrWitnessCommandNotCapable) {
+	if errors.Is(err, constants.ErrWitnessCommandNotCapable) ||
+		errors.Is(err, constants.ErrOperatorWorkspaceOnlyActionDenied) ||
+		errors.Is(err, constants.ErrOperatorExecutionProfileInvalid) {
 		return http.StatusUnprocessableEntity, governance.NewIngressRefusal(err)
 	}
 	// These fail after the envelope exists. Their statuses are kept, and they

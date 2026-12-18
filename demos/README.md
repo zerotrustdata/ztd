@@ -10,7 +10,28 @@ Run the demonstration checks from the repository root:
 make demos-test
 ```
 
-## Recording a demo video
+## Guided release-cycle demo pipeline (`zerotrustdata.io/demos/`)
+
+`make demos-record` (implemented in `scripts/demo-pipeline.py`) automatically produces all eight guided Zero Trust Paper Company feature videos displayed on `https://zerotrustdata.io/demos/`—with no external LLM API keys required:
+
+1. **Isolated Gateway + Fresh Seed**: Spins up an ephemeral local `ztd` Gateway (`--gateway isolated`, doctrine posture) and resets Zero Trust Paper Company to its deterministic seed date so every release produces clean, reproducible evidence.
+2. **Smooth 5-Act Choreography (`1600×960 @ 30fps`)**: Branded intro card → live Zero Trust Paper Company **Office Hub Web UI** (`http://127.0.0.1:9100/ui/`, "before" state) → smoothly paced VHS terminal walkthrough (`TypingSpeed 36ms`, pre-Enter and post-output reading pauses, pre-rendered step headers) → live Office Hub Web UI ("after" state reflecting actual SQLite updates) → verified outro card with the real audit chain head, joined with `ffmpeg` crossfades (`+faststart` H.264).
+3. **Standard Release Cycle Automation**: `.github/workflows/release-demos.yml` and `scripts/release-demos.sh` record all eight episodes on every `v*` release tag and publish `<id>.mp4`, `<id>-poster.png`, and `demos-manifest.json` to Cloudflare R2 under `v<version>/demos/` (served by `website/worker.js` at `/demos/media/` with HTTP `Range` seeking).
+
+Common commands:
+
+```bash
+make paper-ui                              # Browse the Office Hub UI locally at http://127.0.0.1:9100/ui/
+make paper-ztd-app                         # Install the ztd-connected Paper Company UI at https://localhost:8443/apps/paper-co/
+make demos-dry-run                         # Validate all 8 episodes and generate VHS tapes without recording
+make demos-record                          # Record all 8 episodes against an isolated ephemeral Gateway
+make demos-record ONLY="priya-finance"     # Record one episode
+make demos-stage                           # Record and stage MP4s, posters, and demos-manifest.json
+```
+
+Episode 05 (`drew-notary-dispatch`) also automatically drives `demos/zero-trust-paper-company/ztd-app/` in headless Chromium via `scripts/demo-browser-record.mjs` (CDP virtual CTAP2 WebAuthn authenticator) against an ephemeral `--posture ratify` Gateway, recording live passkey enrollment, SSE-pushed L3 Notary approval, live SQLite dispatch updates, and in-browser cryptographic audit chain verification.
+
+## Recording a live Claude Code demo video
 
 `make vhs SCENARIO=priya-finance` records a one-shot Claude Code session against the Zero Trust Paper Company with [VHS](https://github.com/charmbracelet/vhs) and writes `build/demos/<time>-<scenario>/demo.mp4`. The video is the real terminal, in three scenes:
 

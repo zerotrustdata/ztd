@@ -65,7 +65,7 @@ func inspectTribunalMemberKey(ctx context.Context, fileSvc fs.RuntimeFileService
 	if err == nil {
 		return tribunalMemberKeyUsable, nil
 	}
-	if errors.Is(err, constants.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
+	if !errors.Is(err, constants.ErrIdentityFileUnseal) && (errors.Is(err, constants.ErrNotFound) || errors.Is(err, os.ErrNotExist)) {
 		return tribunalMemberKeyAbsent, nil
 	}
 	if auth.IdentityFileNeedsReenrollment(err) || errors.Is(err, constants.ErrAppSigningKeyInvalid) {

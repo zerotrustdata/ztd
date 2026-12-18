@@ -13,15 +13,17 @@ Require transcript
 
 Set Shell "bash"
 Set FontFamily "DejaVu Sans Mono"
-Set FontSize 18
+Set FontSize 17
 Set Width 1600
 Set Height 960
-Set Padding 24
+Set Framerate 30
+Set Padding 28
 Set Margin 24
-Set MarginFill "#11111b"
+Set MarginFill "#070b14"
 Set WindowBar Colorful
-Set BorderRadius 10
-Set TypingSpeed 20ms
+Set BorderRadius 12
+Set TypingSpeed 36ms
+Set CursorBlink true
 Set Theme "Catppuccin Mocha"
 
 Hide
@@ -34,38 +36,35 @@ Sleep 4s
 
 # Scene 1: the one-shot prompt, through the real launcher. The Gateway admits,
 # executes, scrubs, and signs every tool call; the transcript shows each one.
-#
-# Every wait is for the bare `$` prompt on the cursor line. VHS's Wait+Screen
-# reads the first screenful of the scrollback, not the visible screen, so it
-# never sees output that has scrolled. demo-record.sh checks what each command
-# printed after the take.
 Type `{{CMD}}`
-Sleep 800ms
+Sleep 900ms
 Enter
 Wait+Line@{{TIMEOUT}}s /^\$$/
-Sleep 8s
+Sleep 6s
 
-# Scene 2: the evidence the platform wrote while the agent worked. The newest
-# receipts come first; rows is the table's 4 header lines plus one per governed
-# call the transcript counted in this take.
+# Scene 2: the evidence the platform wrote while the agent worked.
 Hide
 Type "clear; rows=$((4 + $(cat {{OUT}}/calls)))"
 Enter
 Show
+Sleep 600ms
 Type `ztd audit event-receipts --app {{APP_ID}} | head -n "$rows"`
+Sleep 850ms
 Enter
 Wait+Line@30s /^\$$/
 Sleep 4s
 Type "ztd audit verify --from-seq {{FROM_SEQ}}"
+Sleep 850ms
 Enter
 Wait+Line@60s /^\$$/
 Sleep 4s
 
 # Scene 3: the same Gateway, live, in the SSE-fed console.
 Type "ztd tui"
+Sleep 800ms
 Enter
-Sleep 5s
+Sleep 4500ms
 Type "5"
-Sleep 5s
+Sleep 4500ms
 Type "q"
 Sleep 1s

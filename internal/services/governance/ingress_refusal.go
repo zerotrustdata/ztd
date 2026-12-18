@@ -77,6 +77,8 @@ var ingressRefusalCodes = []struct {
 	{constants.ErrGatewayOperatorSessionInvalid, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_OPERATOR_SESSION_NOT_FOUND},
 
 	{constants.ErrWitnessCommandNotCapable, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_WITNESS_NOT_CAPABLE},
+	{constants.ErrOperatorWorkspaceOnlyActionDenied, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_WITNESS_NOT_CAPABLE},
+	{constants.ErrOperatorExecutionProfileInvalid, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_WITNESS_NOT_CAPABLE},
 
 	{constants.ErrTxL1ValidationFailed, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_L1_DOCTRINE},
 	{constants.ErrGatewayForbiddenPattern, operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_L1_DOCTRINE},

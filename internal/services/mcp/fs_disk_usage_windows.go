@@ -63,7 +63,19 @@ func (t *FSDiskUsageTool) Execute(ctx context.Context, args json.RawMessage) (Ca
 		diskAPI = defaultDiskAPI
 	}
 
-	if req.Path != "" {
+	if root, confined := workspaceRootFromContext(ctx); confined {
+		target := req.Path
+		if target == "" {
+			target = root
+		} else {
+			confinedPath, _, err := resolveToolPath(ctx, target)
+			if err != nil {
+				return CallToolResult{}, fmt.Errorf("fs_disk_usage: %w", err)
+			}
+			target = confinedPath
+		}
+		result, err = getDiskUsageForPath(target, diskAPI)
+	} else if req.Path != "" {
 		result, err = getDiskUsageForPath(req.Path, diskAPI)
 	} else {
 		result, err = getAllDiskUsage(diskAPI)

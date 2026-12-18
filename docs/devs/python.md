@@ -10,6 +10,7 @@ owners:
   - scripts/lora_merge.py
   - scripts/gcg.py
   - scripts/demo-transcript.py
+  - scripts/demo-pipeline.py
   - scripts/benchmarks/agentdojo_mcp_server.py
   - scripts/benchmarks/byoa_sdk_agent.py
   - scripts/tests/
@@ -68,7 +69,7 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 
 | ID | Rule |
 | :--- | :--- |
-| INV-PY-ENV-01 | Stdlib-only Python scripts (`demos/zero-trust-paper-company/`, `scripts/demo-transcript.py`, `scripts/benchmarks/byoa_sdk_agent.py`) MUST declare `#!/usr/bin/env python3` when executable, MUST target Python 3.12+, and MUST NOT import third-party packages. |
+| INV-PY-ENV-01 | Stdlib-only Python scripts (`demos/zero-trust-paper-company/`, `scripts/demo-transcript.py`, `scripts/demo-pipeline.py`, `scripts/benchmarks/byoa_sdk_agent.py`) MUST declare `#!/usr/bin/env python3` when executable, MUST target Python 3.12+, and MUST NOT import third-party packages. |
 | INV-PY-ENV-02 | Scripts requiring third-party packages (`scripts/lora.py`, `scripts/lora_merge.py`, `scripts/gcg.py`, `scripts/benchmarks/agentdojo_mcp_server.py`) MUST use PEP 723 inline script metadata (`#!/usr/bin/env -S uv run --script` with `# /// script ... # ///`), MUST declare `requires-python`, MUST set `python-preference = "only-managed"` under `[tool.uv]` when pinning CUDA/ML wheels, and MUST explicitly declare every directly imported third-party distribution with version bounds rather than relying on transitive dependencies. |
 | INV-PY-ENV-03 | Python scripts MUST NOT rely on global `pip install` or ambient virtual environments. Sibling script imports (for example `scripts/lora.py` importing `gcg`) MUST work regardless of working directory and MUST NOT depend on undocumented `PYTHONPATH` overrides. |
 | INV-PY-ENV-04 | Scripts MUST NOT execute arbitrary shell code or `source` `.env` files. Any configuration MUST be accepted through explicit CLI flags, secret files (`--*-file`), or documented environment variables matching `protocol/constants/env_vars.json` where applicable (`INV-ENV-04`). |
@@ -141,6 +142,7 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 | LoRA GGUF merge and soup script | `scripts/lora_merge.py` | `python3 -B -m py_compile scripts/lora_merge.py`, `make py-test` |
 | GCG suffix search script | `scripts/gcg.py` | `python3 -B -m py_compile scripts/gcg.py`, `make py-test` |
 | Claude Code demo transcript filter | `scripts/demo-transcript.py` | `python3 -B -m py_compile scripts/demo-transcript.py`, `make py-test` |
+| Guided demo video pipeline | `scripts/demo-pipeline.py` | `python3 -B -m py_compile scripts/demo-pipeline.py`, `make py-test` |
 | Upstream AgentDojo MCP bridge | `scripts/benchmarks/agentdojo_mcp_server.py` | `python3 -B -m py_compile scripts/benchmarks/agentdojo_mcp_server.py`, `make py-test` |
 | Reference BYOA external SUT agent | `scripts/benchmarks/byoa_sdk_agent.py` | `python3 -B -m py_compile scripts/benchmarks/byoa_sdk_agent.py`, `make py-test` |
 | Scripts unit and flag-contract tests | `scripts/tests/test_scripts.py` | `make py-test` |

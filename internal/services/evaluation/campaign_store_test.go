@@ -209,6 +209,9 @@ func (m *campaignMemoryFileService) RelFromAbs(string) (string, error) { return 
 func (m *campaignMemoryFileService) OpenFileEditTarget(context.Context, string, string) (*ztdfs.FileEditTarget, error) {
 	return nil, constants.ErrReadOnlyEvidenceSource
 }
+func (m *campaignMemoryFileService) ReadConfinedFile(context.Context, string, string, int64) ([]byte, error) {
+	return nil, constants.ErrReadOnlyEvidenceSource
+}
 
 func TestStoreSaveAndLoadCampaignSpec(t *testing.T) {
 	files := newCampaignMemoryFileService()

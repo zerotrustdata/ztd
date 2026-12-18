@@ -60,6 +60,19 @@ func TestLlamaCppServerChildEnv_CarriesOnlyRegisteredHostKeysAndPinnedDirs(t *te
 		llamaCppServerChildEnv([]string{"Path=/bin"}, "linux", dirs), "Unix names are case-sensitive")
 	assert.Equal(t, []string{"LLAMA_CACHE=" + dirs.cache, "TMP=" + dirs.temp, "TEMP=" + dirs.temp},
 		llamaCppServerChildEnv(nil, "windows", dirs), "the pinned directories do not depend on the host environment")
+
+	androidDirs := llamaCppChildDirs{
+		cache:  dirs.cache,
+		temp:   dirs.temp,
+		libDir: "/data/app/ai.ztd.operator/lib/arm64",
+	}
+	assert.Equal(t, []string{
+		"PATH=/usr/local/bin:/usr/bin",
+		"LLAMA_CACHE=" + androidDirs.cache,
+		"TMPDIR=" + androidDirs.temp,
+		"LD_LIBRARY_PATH=" + androidDirs.libDir,
+	}, llamaCppServerChildEnv(append(environ, "LD_LIBRARY_PATH=/untrusted"), "android", androidDirs),
+		"Android pins LD_LIBRARY_PATH strictly to the server binary directory")
 }
 
 func TestNewLlamaCppServer_RejectsInvalidInputs(t *testing.T) {

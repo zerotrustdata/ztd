@@ -419,6 +419,12 @@ func TestRouteAuthRegistry_CanonicalCoverage(t *testing.T) {
 	// This test prevents regression when the registry is modified
 	assert.Equal(t, RouteAuthNone, registry.AuthMode(constants.APIPaths.Health), "Health check must be RouteAuthNone")
 	assert.Equal(t, RouteAuthNone, registry.AuthMode("/.well-known/ztd/pki/"), "PKI prefix must be RouteAuthNone")
+	assert.Equal(t, RouteAuthNone, registry.AuthMode(constants.APIPaths.WellKnownClientJS), "Browser SDK endpoint must be RouteAuthNone")
+	assert.Equal(t, RouteAuthNone, registry.AuthMode(constants.APIPaths.AppsPrefix), "Apps index must be RouteAuthNone")
+	assert.Equal(t, RouteAuthNone, registry.AuthMode(constants.APIPaths.AppsPrefix+"paper-co/index.html"), "Hosted app asset must be RouteAuthNone")
+	assert.Equal(t, RouteAuthMTLS, registry.AuthMode(constants.APIPaths.WellKnownClientJS+"/extra"), "Browser SDK subpaths must fail closed to RouteAuthMTLS")
+	assert.Equal(t, RouteAuthMTLS, registry.AuthMode(constants.APIPaths.EvalOperatorLeases), "Eval operator lease collection must be RouteAuthMTLS")
+	assert.Equal(t, RouteAuthMTLS, registry.AuthMode(constants.APIPaths.EvalOperatorLeasesByRun+"run-123"), "Eval operator lease by run must be RouteAuthMTLS")
 	assert.Equal(t, RouteAuthMTLS, registry.AuthMode("/api/v1/pki/csr/sign"), "CSR signing must be RouteAuthMTLS (privileged leaf-type signing)")
 	assert.Equal(t, RouteAuthNone, registry.AuthMode("/api/v1/pki/devices/enroll"), "Device enrollment must be RouteAuthNone (handler enforces mTLS internally)")
 	assert.Equal(t, RouteAuthNone, registry.AuthMode("/api/v1/auth/bootstrap"), "Bootstrap must be RouteAuthNone")

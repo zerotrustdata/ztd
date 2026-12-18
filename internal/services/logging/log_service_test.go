@@ -128,6 +128,9 @@ func (s *stubFileSvc) RelFromAbs(absPath string) (string, error) { return absPat
 func (s *stubFileSvc) OpenFileEditTarget(context.Context, string, string) (*fs.FileEditTarget, error) {
 	return nil, constants.ErrReadOnlyEvidenceSource
 }
+func (s *stubFileSvc) ReadConfinedFile(context.Context, string, string, int64) ([]byte, error) {
+	return nil, constants.ErrReadOnlyEvidenceSource
+}
 
 // Compile-time assertion that stubFileSvc satisfies the interface.
 var _ fs.RuntimeFileService = (*stubFileSvc)(nil)

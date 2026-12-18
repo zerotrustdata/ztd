@@ -77,7 +77,7 @@ func (s *Store) ListSuites(ctx context.Context) ([]SuiteSummary, error) {
 	}
 	entries, err := s.files.ReadDir(ctx, suitesRootDir())
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, constants.ErrNotFound) {
+		if !isVaultFailure(err) && (errors.Is(err, fs.ErrNotExist) || errors.Is(err, constants.ErrNotFound)) {
 			return summaries, nil
 		}
 		return nil, fmt.Errorf("evaluation: list suites: %w", err)
@@ -169,7 +169,7 @@ func (s *Store) DeleteSuite(ctx context.Context, id string) error {
 	if err := s.requireSuiteStore(); err != nil {
 		return err
 	}
-	if isBuiltinSuiteID(id) {
+	if reservedSuiteID(id) {
 		return fmt.Errorf("evaluation: delete suite %q: %w", id, constants.ErrEvaluationSuiteBuiltin)
 	}
 	if _, err := s.loadCustomSuite(ctx, id); err != nil {
@@ -189,12 +189,15 @@ func (s *Store) requireSuiteStore() error {
 }
 
 func (s *Store) loadCustomSuite(ctx context.Context, id string) (ScenarioSuite, error) {
-	if s == nil || s.files == nil || !suiteIDPattern.MatchString(id) {
+	if err := s.requireSuiteStore(); err != nil {
+		return ScenarioSuite{}, err
+	}
+	if !suiteIDPattern.MatchString(id) {
 		return ScenarioSuite{}, fmt.Errorf("evaluation: load suite %q: %w", id, constants.ErrNotFound)
 	}
 	body, err := s.files.ReadFile(ctx, suitePath(id))
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, constants.ErrNotFound) {
+		if !isVaultFailure(err) && (errors.Is(err, fs.ErrNotExist) || errors.Is(err, constants.ErrNotFound)) {
 			return ScenarioSuite{}, fmt.Errorf("evaluation: load suite %q: %w", id, constants.ErrNotFound)
 		}
 		return ScenarioSuite{}, fmt.Errorf("evaluation: load suite %q: %w", id, err)

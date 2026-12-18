@@ -707,6 +707,16 @@ func diffModelScopes(catalog, registry, provider map[string]string) []modelDiffR
 	return rows
 }
 
+func filterNonHostedVariants(variants []*evalv1.ModelVariant) []*evalv1.ModelVariant {
+	out := make([]*evalv1.ModelVariant, 0, len(variants))
+	for _, variant := range variants {
+		if variant != nil && !constants.IsHostedInferenceProvider(variant.GetProviderClass()) {
+			out = append(out, variant)
+		}
+	}
+	return out
+}
+
 func variantDigests(variants []*evalv1.ModelVariant) map[string]string {
 	digests := make(map[string]string, len(variants))
 	for _, variant := range variants {
@@ -747,12 +757,20 @@ func modelsDiffCmd(deps nativeEvalDeps) *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("evaluation: models diff: read registry: %w", err)
 			}
-			// The frozen registry's hosted classes must be served; a catalog-only
-			// hosted model with no serving Operator shows as a difference. The
-			// registry's local class is never required: the diff compares it
-			// against whichever local provider --provider (or the default
-			// Inference Operator) serves, so a stale local class shows as drift.
-			classes, err := maintenanceProviderClasses(localProvider, registryVariants)
+			// When --provider selects a local provider (ollama or llamacpp),
+			// scope the diff to that local provider so a dedicated local
+			// Inference Operator (for example llamacpp on a GPU host) does not
+			// have to also serve every hosted provider in the registry.
+			// Without --provider, compare all catalog/registry models against
+			// the default Inference Operator and its hosted classes.
+			var classVariants []*evalv1.ModelVariant
+			if localProvider == "" {
+				classVariants = registryVariants
+			} else {
+				catalogVariants = filterNonHostedVariants(catalogVariants)
+				registryVariants = filterNonHostedVariants(registryVariants)
+			}
+			classes, err := maintenanceProviderClasses(localProvider, classVariants)
 			if err != nil {
 				return fmt.Errorf("evaluation: models diff: %w", err)
 			}
@@ -760,7 +778,11 @@ func modelsDiffCmd(deps nativeEvalDeps) *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("evaluation: models diff: %w", err)
 			}
-			entries, err := evaluation.ListOllamaProviderInventory(cmd.Context(), env.ModelDispatcher, env.Maintenance, nil)
+			var inventoryClasses []string
+			if localProvider != "" {
+				inventoryClasses = []string{localProvider}
+			}
+			entries, err := evaluation.ListOllamaProviderInventory(cmd.Context(), env.ModelDispatcher, env.Maintenance, inventoryClasses)
 			if err != nil {
 				return fmt.Errorf("evaluation: models diff: read provider: %w", err)
 			}
@@ -770,6 +792,9 @@ func modelsDiffCmd(deps nativeEvalDeps) *cobra.Command {
 				// A hosted inventory is the vendor's whole catalog; only the
 				// hosted models the catalog or registry names are compared.
 				if constants.IsHostedInferenceProvider(entry.ProviderClass) {
+					if localProvider != "" {
+						continue
+					}
 					_, inCatalog := catalog[entry.ServedModelTag]
 					_, inRegistry := registry[entry.ServedModelTag]
 					if !inCatalog && !inRegistry {

@@ -34,25 +34,56 @@ import (
 	"github.com/zerotrustdata/ztd/internal/services/keystore"
 	"github.com/zerotrustdata/ztd/internal/services/logging"
 	"github.com/zerotrustdata/ztd/internal/services/pubsub"
+	"github.com/zerotrustdata/ztd/internal/services/storage"
 )
+
+// OperatorLifecycleState names a high-level Operator lifecycle phase for
+// embedded and mobile host observers.
+type OperatorLifecycleState string
+
+const (
+	OperatorLifecycleStarting     OperatorLifecycleState = "starting"
+	OperatorLifecycleEnrolling    OperatorLifecycleState = "enrolling"
+	OperatorLifecycleConnecting   OperatorLifecycleState = "connecting"
+	OperatorLifecycleActive       OperatorLifecycleState = "active"
+	OperatorLifecycleReconnecting OperatorLifecycleState = "reconnecting"
+	OperatorLifecycleStopping     OperatorLifecycleState = "stopping"
+	OperatorLifecycleStopped      OperatorLifecycleState = "stopped"
+	OperatorLifecycleFailed       OperatorLifecycleState = "failed"
+)
+
+// OperatorLifecycleEvent reports a structured lifecycle transition with safe
+// metadata only (never raw execution content, per INV-STOR-LOG-01).
+type OperatorLifecycleEvent struct {
+	State      OperatorLifecycleState
+	OperatorID string
+	SessionID  string
+	Detail     string
+}
 
 // OperatorRuntimeDeps are the process-owned dependencies of one Operator
 // runtime. ClientIdentity is the single in-memory holder of the Operator's
 // mTLS identity; every outbound TLS connection reads it.
 type OperatorRuntimeDeps struct {
-	Logger         *slog.Logger
-	ClientIdentity *certs.ClientIdentity
+	Logger           *slog.Logger
+	ClientIdentity   *certs.ClientIdentity
+	OnLifecycleEvent func(OperatorLifecycleEvent)
 }
 
 // OperatorRuntime is one started outbound Operator. It owns the service and
 // its background work until Stop.
 type OperatorRuntime struct {
-	service     *services.ZtdoService
-	logger      *slog.Logger
-	cancel      context.CancelFunc
-	wg          sync.WaitGroup
-	serviceErr  chan error
-	runtimeLock io.Closer
+	service              *services.ZtdoService
+	logger               *slog.Logger
+	cancel               context.CancelFunc
+	wg                   sync.WaitGroup
+	serviceErr           chan error
+	runtimeLock          io.Closer
+	operatorID           string
+	sessionID            string
+	actuatorPublicKeyHex string
+	eventsStore          *storage.LocalFirstEventsStore
+	onLifecycleEvent     func(OperatorLifecycleEvent)
 }
 
 // operatorStartError carries the process exit code for a startup failure.
@@ -87,6 +118,17 @@ func StartOperator(ctx context.Context, opts ServeOperatorOptions, vi VersionInf
 	}
 	logger = logger.With(logging.ComponentKey, logging.ComponentOperator)
 	clientIdentity := deps.ClientIdentity
+	emitLifecycle := func(state OperatorLifecycleState, operatorID, sessionID, detail string) {
+		if deps.OnLifecycleEvent != nil {
+			deps.OnLifecycleEvent(OperatorLifecycleEvent{
+				State:      state,
+				OperatorID: operatorID,
+				SessionID:  sessionID,
+				Detail:     detail,
+			})
+		}
+	}
+	emitLifecycle(OperatorLifecycleStarting, "", "", "")
 
 	gatewayHost, httpsPort, err := resolveOperatorGateway(opts.Endpoint, opts.HTTPSPort)
 	if err != nil {
@@ -111,12 +153,14 @@ func StartOperator(ctx context.Context, opts ServeOperatorOptions, vi VersionInf
 	// --working-dir flag scopes both command execution and the worker's local
 	// .ztd evidence stores; using the launch directory here silently split
 	// those two concerns and made reports inspect the wrong vault and ledger.
+	// Embedded mobile runtimes may additionally set RuntimeBaseDir so .ztd/
+	// stays separate from user workspace files.
 	fileSvc, effectiveWorkDir, err := newOperatorRuntimeFileService(opts, logger)
 	if err != nil {
 		logger.Error("Failed to create file service", string(constants.ConnectionStateError), err)
 		return nil, startFailure(exitcode.FromError(err), err)
 	}
-	if err := refuseGatewayRuntime(ctx, fileSvc, effectiveWorkDir); err != nil {
+	if err := refuseGatewayRuntime(ctx, fileSvc, resolveRuntimeBaseDir(opts.RuntimeBaseDir, effectiveWorkDir)); err != nil {
 		logger.Error("Refusing to start Operator", string(constants.ConnectionStateError), err)
 		return nil, startFailure(constants.ExitConfigError, err)
 	}
@@ -124,6 +168,12 @@ func StartOperator(ctx context.Context, opts ServeOperatorOptions, vi VersionInf
 		if err := refuseModelStoreRuntime(fileSvc.Resolve(""), modelRoot); err != nil {
 			logger.Error("Refusing to start Operator", string(constants.ConnectionStateError), err)
 			return nil, startFailure(constants.ExitConfigError, err)
+		}
+		if opts.ExecutionProfile == constants.OperatorExecutionProfileWorkspaceOnly {
+			if err := refuseModelStoreRuntime(effectiveWorkDir, modelRoot); err != nil {
+				logger.Error("Refusing to start Operator", string(constants.ConnectionStateError), err)
+				return nil, startFailure(constants.ExitConfigError, err)
+			}
 		}
 	}
 	// Own the runtime before touching its vault, database, or enrollment state.
@@ -214,24 +264,36 @@ func StartOperator(ctx context.Context, opts ServeOperatorOptions, vi VersionInf
 	// An owner-supplied CA is read, never persisted, and wins over the
 	// trust delivered in the bundle.
 	var explicitTrust []byte
-	if opts.TrustBundlePath != "" {
+	switch {
+	case len(opts.TrustBundlePEM) > 0 && opts.TrustBundlePath != "":
+		return nil, startFailure(constants.ExitConfigError, fmt.Errorf("%w: specify either TrustBundlePEM or TrustBundlePath, not both", constants.ErrCAParseFailed))
+	case len(opts.TrustBundlePEM) > 0:
+		explicitTrust = append([]byte(nil), opts.TrustBundlePEM...)
+		if !x509.NewCertPool().AppendCertsFromPEM(explicitTrust) {
+			logger.Error("Invalid explicit trust bundle bytes")
+			return nil, startFailure(constants.ExitConfigError, fmt.Errorf("%w: invalid explicit trust bundle PEM", constants.ErrCAParseFailed))
+		}
+	case opts.TrustBundlePath != "":
 		explicitTrust, err = readTrustBundleFromPath(ctx, fileSvc, opts.TrustBundlePath)
 		if err != nil {
 			return nil, startFailure(constants.ExitConfigError, fmt.Errorf("%w: read explicit trust bundle: %w", constants.ErrCAParseFailed, err))
 		}
 		if !x509.NewCertPool().AppendCertsFromPEM(explicitTrust) {
-			logger.Error("Invalid explicit trust bundle", "path", opts.TrustBundlePath)
+			logger.Error("Invalid explicit trust bundle", logging.ErrorKind(constants.ErrCAParseFailed))
 			return nil, startFailure(constants.ExitConfigError, fmt.Errorf("%w: invalid explicit trust bundle %s", constants.ErrCAParseFailed, opts.TrustBundlePath))
 		}
 	}
 
+	emitLifecycle(OperatorLifecycleEnrolling, "", "", "")
 	identity, err := enrollOperator(ctx, opts, cfg, operatorEndpoint, effectiveWorkDir, explicitTrust, actuatorPublicKeyHex, auditorPublicKeyHex, deployment, logger)
 	if err != nil {
+		emitLifecycle(OperatorLifecycleFailed, "", "", logging.ErrorKindValue(err))
 		logger.Error("Operator enrollment failed", string(constants.ConnectionStateError), err)
 		fmt.Fprintf(os.Stderr, "Enrollment failed: %v\n", err)
 		fmt.Fprintf(os.Stderr, "  Ensure the Gateway is running and accessible at %s\n", operatorEndpoint)
 		return nil, startFailure(constants.ExitConfigError, err)
 	}
+	emitLifecycle(OperatorLifecycleConnecting, identity.OperatorID, identity.OperatorSessionID, "")
 
 	trustStore := certs.NewTrustStore(nil)
 	if explicitTrust != nil {
@@ -278,18 +340,30 @@ func StartOperator(ctx context.Context, opts ServeOperatorOptions, vi VersionInf
 	}
 	dbOwnedByService = true
 
-	if err := ztdoService.SetCommandSubscriptionObserver(deployment.CommandSubscriptionChanged); err != nil {
+	if err := ztdoService.SetCommandSubscriptionObserver(func(obsCtx context.Context, channel string, subscribed bool) error {
+		if subscribed {
+			emitLifecycle(OperatorLifecycleActive, identity.OperatorID, identity.OperatorSessionID, "")
+		} else {
+			emitLifecycle(OperatorLifecycleReconnecting, identity.OperatorID, identity.OperatorSessionID, "")
+		}
+		return deployment.CommandSubscriptionChanged(obsCtx, channel, subscribed)
+	}); err != nil {
 		logger.Error("Failed to configure deployment observer", "error", err)
 		return nil, startFailure(exitcode.FromError(err), err)
 	}
 
 	runCtx, cancel := context.WithCancel(ctx)
 	rt := &OperatorRuntime{
-		service:     ztdoService,
-		logger:      logger,
-		cancel:      cancel,
-		serviceErr:  make(chan error, 1),
-		runtimeLock: runtimeLock,
+		service:              ztdoService,
+		logger:               logger,
+		cancel:               cancel,
+		serviceErr:           make(chan error, 1),
+		runtimeLock:          runtimeLock,
+		operatorID:           identity.OperatorID,
+		sessionID:            identity.OperatorSessionID,
+		actuatorPublicKeyHex: actuatorPublicKeyHex,
+		eventsStore:          canonicalDB.GetLocalFirstEventsStore(),
+		onLifecycleEvent:     deps.OnLifecycleEvent,
 	}
 
 	rt.wg.Add(1)
@@ -297,6 +371,7 @@ func StartOperator(ctx context.Context, opts ServeOperatorOptions, vi VersionInf
 		defer rt.wg.Done()
 		if err := ztdoService.Start(runCtx); err != nil {
 			recordDeploymentFailure()
+			emitLifecycle(OperatorLifecycleFailed, identity.OperatorID, identity.OperatorSessionID, logging.ErrorKindValue(err))
 			logger.Error("Failed to start ztd", string(constants.ConnectionStateError), err)
 			rt.serviceErr <- err
 		}
@@ -333,20 +408,27 @@ func readTrustBundleFromPath(ctx context.Context, fileSvc fs.RuntimeFileService,
 // actuatorPublicKeyHex is the hex ML-DSA-65 key of this Operator's Actuator, which
 // the Gateway binds to the Operator at enrollment.
 func enrollOperator(ctx context.Context, opts ServeOperatorOptions, cfg *config.Config, endpoint, workDir string, explicitTrust []byte, actuatorPublicKeyHex, auditorPublicKeyHex string, deployment *OperatorDeploymentRecorder, logger *slog.Logger) (*OperatorIdentity, error) {
-	hostname, err := os.Hostname()
-	if err != nil {
-		return nil, fmt.Errorf("resolve hostname: %w", err)
+	hostname := strings.TrimSpace(opts.Hostname)
+	if hostname == "" {
+		var err error
+		hostname, err = os.Hostname()
+		if err != nil {
+			return nil, fmt.Errorf("resolve hostname: %w", err)
+		}
 	}
 	runtimeConfig, err := operatorRuntimeConfig(cfg)
 	if err != nil {
 		return nil, err
 	}
+	fpOpts := operatorFingerprintOptions(workDir, auth.ResolveCurrentAccount())
+	fpOpts.DeviceID = strings.TrimSpace(opts.DeviceID)
+	fpOpts.Hostname = hostname
 	client, err := NewOperatorBootstrapClient(OperatorBootstrapClientConfig{
 		URL:                operatorBootstrapDialURL(cfg, endpoint, opts.HTTPSPort),
 		InstanceID:         operatorInstanceID(hostname, operatorCapabilities(opts), workDir),
 		Hostname:           hostname,
 		RuntimeConfig:      runtimeConfig,
-		FingerprintOptions: operatorFingerprintOptions(workDir, auth.ResolveCurrentAccount()),
+		FingerprintOptions: fpOpts,
 		ActuatorPublicKey:  actuatorPublicKeyHex,
 		AuditorPublicKey:   auditorPublicKeyHex,
 		DeviceLinkKey:      strings.TrimSpace(opts.DeviceLinkKey),
@@ -375,11 +457,48 @@ func (rt *OperatorRuntime) Done() <-chan struct{} {
 	return rt.service.Done()
 }
 
+// OperatorID returns the enrolled Operator ID for this runtime.
+func (rt *OperatorRuntime) OperatorID() string {
+	return rt.operatorID
+}
+
+// SessionID returns the enrolled Operator session ID for this runtime.
+func (rt *OperatorRuntime) SessionID() string {
+	return rt.sessionID
+}
+
+// ActuatorPublicKeyHex returns the hex-encoded ML-DSA-65 public key bound to
+// this Operator's Actuator.
+func (rt *OperatorRuntime) ActuatorPublicKeyHex() string {
+	return rt.actuatorPublicKeyHex
+}
+
+// LocalEventsStore returns the runtime's local-first events store for read-only
+// host inspection (e.g., mobile receipt summaries). The runtime owns closing it.
+func (rt *OperatorRuntime) LocalEventsStore() *storage.LocalFirstEventsStore {
+	return rt.eventsStore
+}
+
 // Stop cancels the runtime, joins its background work, and stops the service.
 func (rt *OperatorRuntime) Stop(ctx context.Context) error {
+	if rt.onLifecycleEvent != nil {
+		rt.onLifecycleEvent(OperatorLifecycleEvent{
+			State:      OperatorLifecycleStopping,
+			OperatorID: rt.operatorID,
+			SessionID:  rt.sessionID,
+		})
+	}
 	rt.cancel()
 	rt.wg.Wait()
-	return errors.Join(rt.service.Stop(ctx), rt.runtimeLock.Close())
+	err := errors.Join(rt.service.Stop(ctx), rt.runtimeLock.Close())
+	if rt.onLifecycleEvent != nil {
+		rt.onLifecycleEvent(OperatorLifecycleEvent{
+			State:      OperatorLifecycleStopped,
+			OperatorID: rt.operatorID,
+			SessionID:  rt.sessionID,
+		})
+	}
+	return err
 }
 
 // refuseGatewayRuntime keeps an outbound Operator out of a Gateway's runtime

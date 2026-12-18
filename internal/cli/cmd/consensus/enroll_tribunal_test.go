@@ -11,8 +11,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -510,6 +512,40 @@ func TestConsensusEnrollTribunal_FailsClosedWhenIdentityKeyStoreLocked(t *testin
 	require.Error(t, err)
 	require.ErrorIs(t, err, constants.ErrKeyStoreSSHAgentKeyMissing)
 	assert.Zero(t, enrollCalls, "locked identity keystore must fail closed without re-enrolling")
+	assert.Empty(t, client.GetCalls)
+	assert.Empty(t, client.PostCalls)
+}
+
+func TestConsensusEnrollTribunal_FailsClosedWhenSSHAgentSocketMissing(t *testing.T) {
+	members := constants.TribunalConsensusMemberAppIDs()
+	fileSvc, cfg := cmdtest.NewCmdTestEnv(t)
+	writeTribunalRegistry(t, fileSvc)
+
+	require.NoError(t, auth.SealIdentityKey(context.Background(), fileSvc, cfg, cfg.AppSigningKeyFile(members[0]), bytes.Repeat([]byte{0x33}, 32)))
+	cfg.IdentityKeyring = failingTribunalKeyring{err: fmt.Errorf("ssh-agent unavailable: dial unix /tmp/dead-agent.sock: %w", os.ErrNotExist)}
+
+	client := &cmdtest.MockAPIClient{}
+	enrollCalls := 0
+	deps := tribunalEnrollDeps{
+		configLoader:   cmdtest.ConfigLoaderFor(cfg),
+		fileSvcFactory: cmdtest.FileSvcFactoryFor(fileSvc),
+		enrollerFactory: func(string, fs.RuntimeFileService, *config.Config, *slog.Logger, ...auth.AppEnrollmentOptions) (authcmd.AppEnroller, error) {
+			enrollCalls++
+			return fakeAppEnroller{}, nil
+		},
+		inspectMemberKey: inspectTribunalMemberKey,
+	}
+
+	cmd := &cobra.Command{Use: "enroll"}
+	cmd.AddCommand(enrollTribunalCmd(func() (authcmd.APIClient, error) { return client, nil }, deps))
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	cmd.SetArgs([]string{"tribunal", "--model", tribunalTestTag})
+
+	err := cmd.Execute()
+	require.Error(t, err)
+	require.ErrorIs(t, err, constants.ErrIdentityFileUnseal)
+	assert.Zero(t, enrollCalls, "missing ssh-agent socket ENOENT must fail closed without re-enrolling or revoking valid tribunal keys")
 	assert.Empty(t, client.GetCalls)
 	assert.Empty(t, client.PostCalls)
 }

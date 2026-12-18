@@ -46,6 +46,11 @@ func UnmarshalOperatorDocument(data []byte) (*operatorv1.OperatorDocument, error
 	if err := OperatorCapabilitiesFromProto(doc.GetOperatorCapabilities()).Validate(); err != nil {
 		return nil, err
 	}
+	if cfg := doc.GetRuntimeConfig(); cfg != nil {
+		if _, err := OperatorExecutionProfileFromProto(cfg.GetExecutionProfile()); err != nil {
+			return nil, err
+		}
+	}
 	return doc, nil
 }
 
@@ -73,6 +78,9 @@ func UnmarshalOperatorRuntimeConfig(data []byte) (*operatorv1.OperatorRuntimeCon
 		return nil, fmt.Errorf("decode operator runtime config: %w", err)
 	}
 	if err := OperatorCapabilitiesFromProto(cfg.GetCapabilities()).Validate(); err != nil {
+		return nil, err
+	}
+	if _, err := OperatorExecutionProfileFromProto(cfg.GetExecutionProfile()); err != nil {
 		return nil, err
 	}
 	return cfg, nil
@@ -117,6 +125,32 @@ func OperatorCapabilitiesToProto(capabilities constants.OperatorCapabilities) []
 		out = append(out, string(capability))
 	}
 	return out
+}
+
+// OperatorExecutionProfileToProto converts a typed execution profile to its
+// protobuf enum representation. An empty profile maps to HOST.
+func OperatorExecutionProfileToProto(profile constants.OperatorExecutionProfile) operatorv1.OperatorExecutionProfile {
+	switch profile {
+	case constants.OperatorExecutionProfileWorkspaceOnly:
+		return operatorv1.OperatorExecutionProfile_OPERATOR_EXECUTION_PROFILE_WORKSPACE_ONLY
+	default:
+		return operatorv1.OperatorExecutionProfile_OPERATOR_EXECUTION_PROFILE_HOST
+	}
+}
+
+// OperatorExecutionProfileFromProto validates and converts a protobuf execution
+// profile enum to its typed constant. UNSPECIFIED defaults to HOST; unknown enum
+// values fail closed with ErrOperatorExecutionProfileInvalid.
+func OperatorExecutionProfileFromProto(profile operatorv1.OperatorExecutionProfile) (constants.OperatorExecutionProfile, error) {
+	switch profile {
+	case operatorv1.OperatorExecutionProfile_OPERATOR_EXECUTION_PROFILE_UNSPECIFIED,
+		operatorv1.OperatorExecutionProfile_OPERATOR_EXECUTION_PROFILE_HOST:
+		return constants.OperatorExecutionProfileHost, nil
+	case operatorv1.OperatorExecutionProfile_OPERATOR_EXECUTION_PROFILE_WORKSPACE_ONLY:
+		return constants.OperatorExecutionProfileWorkspaceOnly, nil
+	default:
+		return "", fmt.Errorf("%w: %v", constants.ErrOperatorExecutionProfileInvalid, profile)
+	}
 }
 
 // LlamaCppTuningToProto converts a managed router's typed tuning to its

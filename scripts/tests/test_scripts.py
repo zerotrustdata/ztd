@@ -217,6 +217,124 @@ class DemoTranscriptTests(unittest.TestCase):
         self.assertIn("session ended", buf.getvalue())
 
 
+class DemoPipelineTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.mod = _load_module("ztd_test_demo_pipeline", SCRIPTS_DIR / "demo-pipeline.py")
+
+    def test_load_catalog_validates_all_eight_episodes(self) -> None:
+        pacing, scenarios = self.mod.load_catalog(REPO_ROOT / "demos" / "vhs-scenarios.json")
+        self.assertGreaterEqual(len(scenarios), 8)
+        self.assertEqual([s.episode for s in scenarios], list(range(1, len(scenarios) + 1)))
+        self.assertGreaterEqual(pacing.typing_speed_ms, 20)
+        self.assertGreaterEqual(pacing.framerate, 24)
+        for s in scenarios:
+            self.assertTrue(s.theme)
+            self.assertTrue(s.differentiator)
+            self.assertTrue(s.release_steps)
+
+    def test_validate_loopback_http_url_rejects_remote_and_schemes(self) -> None:
+        self.assertEqual(
+            self.mod.validate_loopback_http_url("http://127.0.0.1:9100/health"),
+            "http://127.0.0.1:9100/health",
+        )
+        for bad in (
+            "file:///etc/passwd",
+            "https://example.com/x",
+            "http://user:pass@127.0.0.1:9100/",
+            "http://@127.0.0.1:9100/",
+        ):
+            with self.assertRaises(ValueError, msg=f"expected rejection for {bad}"):
+                self.mod.validate_loopback_http_url(bad)
+
+    def test_validate_safe_rmtree_blocks_roots_exact_and_ancestors(self) -> None:
+        with tempfile.TemporaryDirectory(dir=SCRIPTS_DIR) as tmp:
+            root = Path(tmp)
+            protected = root / "protected"
+            protected.mkdir()
+            child = protected / "nested"
+            child.mkdir()
+            safe = root / "scratch"
+            safe.mkdir()
+
+            for forbidden in (Path("/"), Path.home(), Path.cwd(), REPO_ROOT, protected, root, child):
+                with self.assertRaises(ValueError, msg=f"expected rejection for {forbidden}"):
+                    self.mod._validate_safe_rmtree(forbidden, [protected])
+
+            self.assertEqual(self.mod._validate_safe_rmtree(safe, [protected]), safe.resolve())
+
+    def test_sanitize_terminal_text_strips_escape_and_control_sequences(self) -> None:
+        raw = "\x1b[31merr\x1b[0m \x1b]0;title\x07ok\x00\x07\nline2"
+        self.assertEqual(self.mod._sanitize_terminal_text(raw), "err ok\nline2")
+
+    def test_load_catalog_rejects_malformed_specs(self) -> None:
+        with tempfile.TemporaryDirectory(dir=SCRIPTS_DIR) as tmp:
+            bad_root = Path(tmp) / "bad_root.json"
+            bad_root.write_text("[]", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                self.mod.load_catalog(bad_root)
+
+            bad_ep = Path(tmp) / "bad_ep.json"
+            bad_ep.write_text(
+                json.dumps(
+                    {
+                        "pacing": {"typing_speed_ms": 36},
+                        "scenarios": [{"episode": 1, "id": "BAD ID!", "title": "x"}],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaises(ValueError):
+                self.mod.load_catalog(bad_ep)
+
+    def test_demo_pipeline_flags_match_shell_and_makefile_callers(self) -> None:
+        """Cross-language flag contract test (INV-PY-TEST-02): every flag passed to demo-pipeline.py must exist."""
+        parser_src = (SCRIPTS_DIR / "demo-pipeline.py").read_text(encoding="utf-8")
+        defined_flags = set(re.findall(r'add_argument\(\s*"(--[a-z0-9-]+)"', parser_src))
+        self.assertTrue(defined_flags, "demo-pipeline.py defines no CLI flags")
+
+        for caller in (SCRIPTS_DIR / "release-demos.sh", REPO_ROOT / "Makefile"):
+            text = caller.read_text(encoding="utf-8")
+            for m in re.finditer(r"demo-pipeline\.py([^\n]*(?:\\\n[^\n]*)*)", text):
+                used = set(re.findall(r"(--[a-z0-9-]+)", m.group(1)))
+                missing = used - defined_flags
+                self.assertEqual(missing, set(), f"{caller.name} passes unknown demo-pipeline.py flags: {missing}")
+
+    def test_build_guided_tape_handles_apostrophes_and_pauses(self) -> None:
+        pacing, scenarios = self.mod.load_catalog(REPO_ROOT / "demos" / "vhs-scenarios.json")
+        ep5 = next(s for s in scenarios if s.id == "drew-notary-dispatch")
+        with tempfile.TemporaryDirectory(dir=SCRIPTS_DIR) as tmp:
+            out_dir = Path(tmp)
+            tape, cmds = self.mod.build_guided_tape(
+                scenario=ep5,
+                pacing=pacing,
+                out_dir=out_dir,
+                paper_url="http://127.0.0.1:9100",
+                from_seq=0,
+                op_session="sess-123",
+                ztd_version="v1.15.0",
+            )
+            self.assertIn("Set TypingSpeed 36ms", tape)
+            self.assertIn("Wait+Line@60s /^\\$$/", tape)
+            self.assertIn("Sleep 900ms", tape)
+            self.assertTrue((out_dir / "step-2.txt").is_file())
+            self.assertIn("Acorn's", (out_dir / "step-2.txt").read_text(encoding="utf-8"))
+            self.assertGreaterEqual(len(cmds), 3)
+
+    def test_dry_run_cli_emits_valid_manifest_json(self) -> None:
+        with tempfile.TemporaryDirectory(dir=SCRIPTS_DIR) as tmp:
+            out_dir = Path(tmp) / "dry"
+            buf = io.StringIO()
+            err = io.StringIO()
+            with mock.patch("sys.stdout", buf), mock.patch("sys.stderr", err):
+                rc = self.mod.main(["--dry-run", "--output-dir", str(out_dir), "--json"])
+            self.assertEqual(rc, 0)
+            data = json.loads(buf.getvalue())
+            self.assertEqual(data["episode_count"], 8)
+            self.assertTrue((out_dir / "INDEX.md").is_file())
+            self.assertTrue((out_dir / "demos-manifest.json").is_file())
+
+
 class PythonHygieneTests(unittest.TestCase):
     def test_all_script_python_files_have_valid_ast_and_bsl_header(self) -> None:
         for path in sorted(SCRIPTS_DIR.rglob("*.py")):
@@ -224,6 +342,11 @@ class PythonHygieneTests(unittest.TestCase):
             ast.parse(src, filename=str(path))
             head = "\n".join(src.splitlines()[:35])
             self.assertIn("Business Source License", head, f"{path} is missing BSL 1.1 header (INV-PY-LIC-01)")
+
+    def test_all_demo_python_files_have_valid_ast(self) -> None:
+        for path in sorted((REPO_ROOT / "demos").rglob("*.py")):
+            src = path.read_text(encoding="utf-8")
+            ast.parse(src, filename=str(path))
 
 
 if __name__ == "__main__":

@@ -234,13 +234,23 @@ type ContainerInfo struct {
 }
 
 func GetDiskDetails() models.HeartbeatDiskDetails {
+	return GetDiskDetailsForPath("C:\\")
+}
+
+// GetDiskDetailsForPath queries disk free space for the volume backing path,
+// falling back to C:\ when path is empty.
+func GetDiskDetailsForPath(path string) models.HeartbeatDiskDetails {
+	target := path
+	if target == "" {
+		target = "C:\\"
+	}
 	var kernel32 = windows.NewLazySystemDLL("kernel32.dll")
 	procGetDiskFreeSpaceExW := kernel32.NewProc("GetDiskFreeSpaceExW")
 
 	var freeBytes, totalBytes, totalFreeBytes uint64
 
 	ret, _, _ := procGetDiskFreeSpaceExW.Call(
-		uintptr(unsafe.Pointer(windows.StringToUTF16Ptr("C:\\"))),
+		uintptr(unsafe.Pointer(windows.StringToUTF16Ptr(target))),
 		uintptr(unsafe.Pointer(&freeBytes)),
 		uintptr(unsafe.Pointer(&totalBytes)),
 		uintptr(unsafe.Pointer(&totalFreeBytes)),

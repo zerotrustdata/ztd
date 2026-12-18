@@ -248,12 +248,15 @@ func evalPreflightGatewayGovernance(
 	if err != nil {
 		return evaluation.RunGovernance{}, fmt.Errorf("evaluation: decision provider preflight: %w", err)
 	}
-	inference, _, err := evaluation.ResolveInferenceOperators(operators, inferenceSessionID, evaluation.CampaignSubjectProviderClasses(spec), evaluation.CampaignJudgeProviderClasses(spec))
+	inference, judgeInference, err := evaluation.ResolveInferenceOperators(operators, inferenceSessionID, evaluation.CampaignSubjectProviderClasses(spec), evaluation.CampaignJudgeProviderClasses(spec))
 	if err != nil {
 		return evaluation.RunGovernance{}, fmt.Errorf("evaluation: decision provider preflight: %w", err)
 	}
-	if health.Consensus.VoteKind == models.ConsensusVoteKindDecision {
-		if err := evaluation.ValidateConsensusProviderIsolation(binding, operators, inference.OperatorID); err != nil {
+	if err := evaluation.ValidateConsensusProviderIsolation(binding, operators, inference.OperatorID); err != nil {
+		return evaluation.RunGovernance{}, err
+	}
+	if judgeInference.OperatorID != "" && judgeInference.OperatorID != inference.OperatorID {
+		if err := evaluation.ValidateConsensusProviderIsolation(binding, operators, judgeInference.OperatorID); err != nil {
 			return evaluation.RunGovernance{}, err
 		}
 	}

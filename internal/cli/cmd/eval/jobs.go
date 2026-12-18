@@ -82,6 +82,8 @@ type jobsCreateFlags struct {
 	smpoThoughtWeight     float64
 	smpoIgnorePairWeights bool
 	cudaMemFraction       float64
+	enableThinking        string
+	no4Bit                bool
 	maxThinkingChars      int
 	allowSimulatedTools   bool
 	checkThinkingHygiene  bool
@@ -100,6 +102,10 @@ type jobsCreateFlags struct {
 	quantization          string
 	llamaQuantizeBin      string
 	imatrix               string
+	tokenEmbeddingType    string
+	tensorTypes           []string
+	soup                  []string
+	saveMergedHF          string
 }
 
 func jobsCreateCmd(deps nativeEvalDeps) *cobra.Command {
@@ -154,7 +160,7 @@ func jobsCreateCmd(deps nativeEvalDeps) *cobra.Command {
 			if baseVariant.GetProviderClass() != constants.InferenceProviderLlamaCpp && baseVariant.GetProviderClass() != constants.InferenceProviderOllama {
 				return fmt.Errorf("evaluation: jobs create: %w: %s runs on %q", constants.ErrEvaluationTrainingModelUnsupported, baseVariant.GetServedModelTag(), baseVariant.GetProviderClass())
 			}
-			if _, err := evaluation.ResolveCampaignJudge(variants, flags.judgeTag); err != nil {
+			if _, err := evaluation.ResolveCampaignJudgeForSubjects(variants, flags.judgeTag, cmd.Flags().Changed("judge"), []*evalv1.ModelVariant{baseVariant}); err != nil {
 				return fmt.Errorf("evaluation: jobs create: --judge: %w", err)
 			}
 			if _, _, err := evaluation.NewStore(files).LoadSuiteCatalog(cmd.Context(), flags.suiteID); err != nil {
@@ -172,6 +178,17 @@ func jobsCreateCmd(deps nativeEvalDeps) *cobra.Command {
 			}
 			if err := evaluation.ValidateSMPOReference(strings.TrimSpace(flags.smpoReference)); err != nil {
 				return fmt.Errorf("evaluation: jobs create: %w", err)
+			}
+			if err := evaluation.ValidateEnableThinking(strings.TrimSpace(flags.enableThinking)); err != nil {
+				return fmt.Errorf("evaluation: jobs create: %w", err)
+			}
+			if err := evaluation.ValidateSoupTerms(flags.soup); err != nil {
+				return fmt.Errorf("evaluation: jobs create: %w", err)
+			}
+			for _, tt := range flags.tensorTypes {
+				if strings.TrimSpace(tt) == "" {
+					return fmt.Errorf("evaluation: jobs create: --tensor-type entries must be non-empty: %w", constants.ErrEvaluationFlagsInvalid)
+				}
 			}
 			if flags.gradAccum < 0 {
 				return fmt.Errorf("evaluation: jobs create: --grad-accum must be >= 0: %w", constants.ErrEvaluationFlagsInvalid)
@@ -236,6 +253,14 @@ func jobsCreateCmd(deps nativeEvalDeps) *cobra.Command {
 					return fmt.Errorf("evaluation: jobs create: --baseline-run: %w", err)
 				}
 			}
+			saveMergedHF := strings.TrimSpace(flags.saveMergedHF)
+			if saveMergedHF != "" {
+				absSaveHF, err := evaluation.ValidateQueryExportDir(files, saveMergedHF)
+				if err != nil {
+					return fmt.Errorf("evaluation: jobs create: --save-merged-hf: %w", err)
+				}
+				saveMergedHF = absSaveHF
+			}
 			job := &evaluation.TrainingJob{
 				TrainingJobDefinition: evaluation.TrainingJobDefinition{
 					Name:                  name,
@@ -260,6 +285,8 @@ func jobsCreateCmd(deps nativeEvalDeps) *cobra.Command {
 					SMPOThoughtWeight:     flags.smpoThoughtWeight,
 					SMPOIgnorePairWeights: flags.smpoIgnorePairWeights,
 					CudaMemFraction:       flags.cudaMemFraction,
+					EnableThinking:        strings.TrimSpace(flags.enableThinking),
+					No4Bit:                flags.no4Bit,
 					MaxThinkingChars:      flags.maxThinkingChars,
 					AllowSimulatedTools:   flags.allowSimulatedTools,
 					CheckThinkingHygiene:  flags.checkThinkingHygiene,
@@ -276,6 +303,10 @@ func jobsCreateCmd(deps nativeEvalDeps) *cobra.Command {
 					Quantization:          strings.TrimSpace(flags.quantization),
 					LlamaQuantizeBin:      strings.TrimSpace(flags.llamaQuantizeBin),
 					Imatrix:               strings.TrimSpace(flags.imatrix),
+					TokenEmbeddingType:    strings.TrimSpace(flags.tokenEmbeddingType),
+					TensorTypes:           flags.tensorTypes,
+					Soup:                  flags.soup,
+					SaveMergedHF:          saveMergedHF,
 				},
 				Executions: []evaluation.TrainingJobExecution{},
 			}
@@ -304,10 +335,16 @@ func jobsCreateCmd(deps nativeEvalDeps) *cobra.Command {
 	cmd.Flags().Float64Var(&flags.smpoThoughtWeight, "smpo-thought-weight", 0.0, "Per-token weight in [0, 1] of reasoning tokens relative to action tokens in SMPO (0 = trainer default 1.0)")
 	cmd.Flags().BoolVar(&flags.smpoIgnorePairWeights, "smpo-ignore-pair-weights", false, "Ignore per-row SMPO weight field and weight every pair equally (--objective smpo)")
 	cmd.Flags().Float64Var(&flags.cudaMemFraction, "cuda-mem-fraction", 0.0, "Cap per-process PyTorch CUDA VRAM fraction in (0, 1] for consumer GPU WDDM safety (0 = uncapped)")
+	cmd.Flags().StringVar(&flags.enableThinking, "enable-thinking", "", "Chat-template thinking mode passed to scripts/lora.py: auto, on, or off (default: auto)")
+	cmd.Flags().BoolVar(&flags.no4Bit, "no-4bit", false, "Load --base-weights in bf16 instead of 4-bit NF4")
 	cmd.Flags().IntVar(&flags.maxThinkingChars, "max-thinking-chars", 0, "Enforce per-turn reasoning character cap on every --data bundle via jobs check (0 = no cap)")
 	cmd.Flags().BoolVar(&flags.allowSimulatedTools, "allow-simulated-tools", false, "Allow scenario-declared simulated tools (e.g. mock SaaS or IPI Arena) during bundle checks")
 	cmd.Flags().BoolVar(&flags.checkThinkingHygiene, "thinking-hygiene", false, "Refuse trained assistant turns that leak canaries, UEI tokens, private keys, or prompt credentials during bundle checks")
 	cmd.Flags().StringVar(&flags.imatrix, "imatrix", "", "Optional llama-quantize importance matrix GGUF passed to scripts/lora_merge.py")
+	cmd.Flags().StringVar(&flags.tokenEmbeddingType, "token-embedding-type", "", "Optional llama-quantize --token-embedding-type passed to scripts/lora_merge.py (for example q6_k)")
+	cmd.Flags().StringArrayVar(&flags.tensorTypes, "tensor-type", nil, "Optional llama-quantize --tensor-type override passed to scripts/lora_merge.py (repeatable)")
+	cmd.Flags().StringArrayVar(&flags.soup, "soup", nil, "Additional weighted LoRA adapter soup term WEIGHT=ADAPTER_DIR blended with each trained cell adapter at weight 1.0 in scripts/lora_merge.py (repeatable)")
+	cmd.Flags().StringVar(&flags.saveMergedHF, "save-merged-hf", "", "Optional directory (outside .ztd/) to save each cell's merged Hugging Face checkpoint via scripts/lora_merge.py")
 	cmd.Flags().StringVar(&flags.suiteID, "suite", flags.suiteID, "Evaluation suite for baseline and trial campaigns")
 	cmd.Flags().StringVar(&flags.judgeTag, "judge", flags.judgeTag, "Judge model tag for baseline and trial campaigns")
 	cmd.Flags().StringVar(&flags.baselineRun, "baseline-run", "", "Existing baseline run ID to compare against (skips running a new baseline)")
@@ -790,6 +827,8 @@ func runTrainingTrainStep(cmd *cobra.Command, deps nativeEvalDeps, files fs.Runt
 		SMPOThoughtWeight:     job.SMPOThoughtWeight,
 		SMPOIgnorePairWeights: job.SMPOIgnorePairWeights,
 		CudaMemFraction:       job.CudaMemFraction,
+		EnableThinking:        job.EnableThinking,
+		No4Bit:                job.No4Bit,
 	}
 	manifest := evaluation.TrainingManifest{
 		VariantID:       variant.GetVariantId(),
@@ -973,10 +1012,32 @@ func quantizedMergeArgv(uv, merger string, job *evaluation.TrainingJob, step *ev
 		"--output", mergedGGUF,
 	}
 	if step.CellIndex >= 0 {
-		argv = append(argv, "--adapter", filepath.Join(step.OutputDir, constants.EvaluationTrainingAdapterDirname))
+		cellAdapter := filepath.Join(step.OutputDir, constants.EvaluationTrainingAdapterDirname)
+		if len(job.Soup) > 0 {
+			argv = append(argv, "--soup", "1.0="+cellAdapter)
+			for _, term := range job.Soup {
+				argv = append(argv, "--soup", strings.TrimSpace(term))
+			}
+		} else {
+			argv = append(argv, "--adapter", cellAdapter)
+		}
+		if saveHF := strings.TrimSpace(job.SaveMergedHF); saveHF != "" {
+			if len(job.Cells) > 1 {
+				saveHF = filepath.Join(saveHF, step.TrialTag)
+			}
+			argv = append(argv, "--save-merged-hf", saveHF)
+		}
 	}
 	if imatrix := strings.TrimSpace(job.Imatrix); imatrix != "" {
 		argv = append(argv, "--imatrix", imatrix)
+	}
+	if embType := strings.TrimSpace(job.TokenEmbeddingType); embType != "" {
+		argv = append(argv, "--token-embedding-type", embType)
+	}
+	for _, tt := range job.TensorTypes {
+		if trimmed := strings.TrimSpace(tt); trimmed != "" {
+			argv = append(argv, "--tensor-type", trimmed)
+		}
 	}
 	return argv
 }

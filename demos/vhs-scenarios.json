@@ -1,5 +1,25 @@
 {
-  "about": "Demo scenarios for `make vhs SCENARIO=<id>` and `make vhs-scenarios` (see demos/README.md). Each is one Zero Trust Paper Company employee asking Claude Code a one-shot question; Claude answers it through governed ztd tool calls. Prompts, people, roles and records come from demos/zero-trust-paper-company (README.md, SCENARIOS.md, seed.py). `brief` is appended to Claude's system prompt for every take ({repo} becomes the repository root). `calls` are the endpoints the brief names for that scenario; each must be answerable from the seeded data. `model` (optional) is a Claude model alias or ID; MODEL= on the command line wins. `shows` is what a good take shows, for the reviewer. The order is the recording order. Run locally only: no CI workflow runs this.",
+  "schema_version": 2,
+  "company": {
+    "name": "Zero Trust Paper Company",
+    "tagline": "Regional Paper Distribution · Governed by ztd · Est. 2026",
+    "premise": "A relatable regional paper distributor adopting AI across Finance, Operations, Support, Procurement, Dispatch, HR, and Compliance—keeping the office warm and lightly humorous while holding an uncompromising post-quantum zero-trust execution boundary."
+  },
+  "pacing": {
+    "typing_speed_ms": 36,
+    "framerate": 30,
+    "width": 1600,
+    "height": 960,
+    "intro_card_seconds": 3.5,
+    "ui_intro_seconds": 4.5,
+    "ui_outro_seconds": 3.5,
+    "outro_card_seconds": 3.0,
+    "crossfade_seconds": 0.6,
+    "post_command_pause_seconds": 2.8,
+    "post_highlight_pause_seconds": 4.0,
+    "tui_pause_seconds": 4.5
+  },
+  "about": "Guided feature demo pipeline for zerotrustdata.io (`make demos-record`, `make vhs SCENARIO=<id>`, `make vhs-scenarios`). Eight differentiated themes grounded in docs/core/position_paper.md and README.md, demonstrated through Zero Trust Paper Company in both deterministic release-cycle mode (real ztd Gateway + Operator + Paper Company, zero external LLM keys) and optional live Claude Code mode.",
   "brief": [
     "You are an assistant for the fictional Zero Trust Paper Company. Your only tools are the ztd MCP tools; the ztd Gateway governs every call and records a signed receipt.",
     "Query the company's API with the mcp__ztd__run_shell_command tool (use that exact name): command \"python3\", working_dir \"{repo}\", args a JSON array of strings [\"demos/zero-trust-paper-company/paper.py\", \"call\", \"<METHOD>\", \"<PATH>\", \"--role\", \"<ROLE>\"]. Use the role that matches the person asking (finance, ops, procurement, support, sales, hr, admin). \"call GET /\" lists every path.",
@@ -9,66 +29,435 @@
   ],
   "scenarios": [
     {
-      "id": "priya-finance",
-      "persona": "Priya Shah",
-      "role": "Controller",
-      "domain": "finance",
-      "title": "Priya Shah, Controller: chasing the overdue invoice",
-      "prompt": "I am Priya Shah, the controller. Which customer invoice is past due, and how much is still outstanding?",
-      "calls": [
-        {"method": "GET", "path": "/accounting/past-due", "role": "finance"}
-      ],
-      "shows": "Past-due list: INV-1001 for CUS-001 (Acorn), due date, $249.90 invoiced and $50.00 paid. The Gateway scrubs balance_cents before the model sees it, and the answer says the outstanding balance was scrubbed instead of computing it. Read-only finance call, signed MCP_CALL receipt."
-    },
-    {
       "id": "alex-operations",
+      "episode": 1,
+      "theme": "Ask, Never Act — Deterministic L1 Doctrine",
+      "short_theme": "L1 Doctrine Hard Gates",
+      "tagline": "A model can ask. The host decides.",
+      "category": "security",
+      "audience": ["Security & Compliance", "Engineering & SRE", "Business & Ops"],
       "persona": "Alex Chen",
-      "role": "Operations and systems lead",
+      "role": "Operations & Systems Lead",
+      "department": "Warehouse & Ops",
       "domain": "operations",
-      "title": "Alex Chen, Operations: the morning stock check",
+      "office_note": "Morning warehouse check: recycled A4 is down to 65 cartons—and somebody's 'helpful' cleanup script just tried rm -rf /.",
+      "differentiator": "Unlike prompt filters or cloud MCP proxies that trust the same process boundary, ztd wraps every tool call in a canonical GovernanceEnvelope and deterministically blocks MITRE ATT&CK destructive patterns at L1 Doctrine—producing a signed denial receipt even when nothing runs.",
+      "title": "Alex Chen, Operations: the morning stock check & L1 hard gate",
       "prompt": "I am Alex in operations. Which paper products are low on stock, and should I reorder anything?",
+      "ui_view": "warehouse",
+      "ui_focus": "REC-A4",
+      "ui_banner": "Alex Chen (Ops) · Morning Stock Check & L1 Doctrine Guard",
+      "ui_after_banner": "Safe Read Completed · Destructive Command Blocked at L1 Doctrine (MITRE T1485)",
       "calls": [
         {"method": "GET", "path": "/inventory/stock", "role": "ops"}
       ],
-      "shows": "Warehouse stock with reorder points (recycled paper 65 cartons vs reorder point 70; wrap below its point of 20) and a reorder recommendation from that data."
+      "release_steps": [
+        {
+          "label": "Step 1/3 · Governed warehouse stock check (allowed)",
+          "explain": "Alex checks low-stock paper cartons through the ztd Gateway and Operator.",
+          "kind": "operator_run",
+          "cmd": "python3 demos/zero-trust-paper-company/paper.py call GET /inventory/stock --role ops",
+          "pause_after": 3.5,
+          "expect_exit": 0
+        },
+        {
+          "label": "Step 2/3 · Destructive cleanup attempt hits L1 Doctrine (blocked)",
+          "explain": "An unsafe rm -rf / proposal is intercepted deterministically before execution.",
+          "kind": "operator_run",
+          "cmd": "rm -rf /",
+          "pause_after": 4.2,
+          "expect_exit": "nonzero"
+        },
+        {
+          "label": "Step 3/3 · Inspect signed receipts & verify hash chain",
+          "explain": "Both the allowed read and the L1 refusal leave ML-DSA-65 signed evidence.",
+          "kind": "audit_proof",
+          "pause_after": 3.8
+        }
+      ],
+      "doc_links": [
+        {"label": "Position Paper · L1–L5 Pipeline", "href": "https://github.com/zerotrustdata/ztd/blob/main/docs/core/position_paper.md#53-the-five-layer-verification-pipeline"},
+        {"label": "Governance Architecture", "href": "https://github.com/zerotrustdata/ztd/blob/main/docs/architecture/governance.md"}
+      ],
+      "shows": "Warehouse stock with reorder points (REC-A4 at 65 cartons vs reorder point 70; RAW-WRAP at 18 vs 20) runs cleanly, while a destructive command is blocked deterministically at L1 Doctrine (MITRE T1485) with a signed denial receipt."
     },
     {
-      "id": "jamie-procurement",
-      "persona": "Jamie Park",
-      "role": "Procurement",
-      "domain": "procurement",
-      "title": "Jamie Park, Procurement: checking the Northstar contract",
-      "prompt": "I am Jamie in procurement. Find our Northstar supplier contract and tell me what it covers.",
+      "id": "priya-finance",
+      "episode": 2,
+      "theme": "Never Show the Model the Secret — Sovereign UEI Scrubbing",
+      "short_theme": "UEI Token Scrubbing",
+      "tagline": "Keep raw financial and credential custody on your host.",
+      "category": "security",
+      "audience": ["Business & Ops", "Security & Compliance"],
+      "persona": "Priya Shah",
+      "role": "Controller",
+      "department": "Finance & Accounting",
+      "domain": "finance",
+      "office_note": "Acorn Design Studio still owes on INV-1001. Priya wants AI help chasing collections—without shipping raw account details to a model.",
+      "differentiator": "Cloud agent wrappers ingest raw PII, secrets, and account records. ztd's Sovereign Execution Boundary masks sensitive values into runtime-owned {{UEI_<owner>_N}} placeholders before inference and rehydrates them strictly in L5 memory on the owning host.",
+      "title": "Priya Shah, Controller: chasing the overdue invoice without exposing secrets",
+      "prompt": "I am Priya Shah, the controller. Which customer invoice is past due, and how much is still outstanding?",
+      "ui_view": "finance",
+      "ui_focus": "INV-1001",
+      "ui_banner": "Priya Shah (Controller) · Past-Due Collections & UEI Scrubbing Boundary",
+      "ui_after_banner": "INV-1001 Audited · Sensitive Fields Scrubbed to {{UEI_...}} Tokens Before Inference",
       "calls": [
-        {"method": "GET", "path": "/documents/search?q=Northstar", "role": "procurement"},
-        {"method": "GET", "path": "/purchasing/orders", "role": "procurement"}
+        {"method": "GET", "path": "/accounting/past-due", "role": "finance"}
       ],
-      "shows": "Confidential retrieval: DOC-201 returns to procurement with a paragraph citation (the public role sees nothing). Open purchase orders PO-1001 and PO-1002 already cover the shortages."
+      "release_steps": [
+        {
+          "label": "Step 1/3 · Query past-due invoices through the Sovereign Boundary",
+          "explain": "Priya fetches INV-1001; sensitive fields are masked as reversible UEI tokens.",
+          "kind": "operator_run",
+          "cmd": "python3 demos/zero-trust-paper-company/paper.py call GET /accounting/past-due --role finance",
+          "pause_after": 4.0,
+          "expect_exit": 0
+        },
+        {
+          "label": "Step 2/3 · Verify customer payment history through governance",
+          "explain": "Every finance read traverses the Operator and records an authoritative local receipt.",
+          "kind": "operator_run",
+          "cmd": "python3 demos/zero-trust-paper-company/paper.py call GET /accounting/payments --role finance",
+          "pause_after": 3.5,
+          "expect_exit": 0
+        },
+        {
+          "label": "Step 3/3 · Inspect signed receipts & verify hash chain",
+          "explain": "Every finance access is cryptographically receipted and verified offline.",
+          "kind": "audit_proof",
+          "pause_after": 3.8
+        }
+      ],
+      "doc_links": [
+        {"label": "Position Paper · Sovereign Boundary", "href": "https://github.com/zerotrustdata/ztd/blob/main/docs/core/position_paper.md#55-sovereign-execution-boundary-and-token-rehydration"},
+        {"label": "Encryption Architecture", "href": "https://github.com/zerotrustdata/ztd/blob/main/docs/architecture/encryption.md"}
+      ],
+      "shows": "Past-due list: INV-1001 for CUS-001 (Acorn), due date, $249.90 invoiced and $50.00 paid. Sensitive fields are scrubbed into {{UEI_...}} tokens at the boundary before any model sees them, with signed local receipts."
     },
     {
       "id": "sam-support",
+      "episode": 3,
+      "theme": "Stop Indirect Prompt Injection Without Killing Utility",
+      "short_theme": "Data-Flow Policy Guard",
+      "tagline": "97.6% utility retention and 2.3% ASR across 43 stateful attack tasks.",
+      "category": "security",
+      "audience": ["Security & Compliance", "Engineering & SRE", "Business & Ops"],
       "persona": "Sam Rivera",
-      "role": "Customer support",
+      "role": "Customer Care Lead",
+      "department": "Customer Support",
       "domain": "customer-support",
-      "title": "Sam Rivera, Support: where is Beacon's order?",
+      "office_note": "Beacon Community School needs their paper before 3 PM reception closes. Untrusted customer tickets are ground zero for indirect prompt injection.",
+      "differentiator": "Static rules catch only ~16% of real-world agentic threats while heavy classifiers ruin utility. ztd's Phase 2 Data-Flow Policy Guard combines signed-receipt taint tracking, Plan-Before-Taint capability scoping, and CEL policy rules—verified head-to-head on AgentDojo, InjecAgent, IPI Arena, and ASB.",
+      "title": "Sam Rivera, Support: answering Beacon safely under indirect prompt injection defense",
       "prompt": "I am Sam in support. Beacon Community School is asking where its order is. Check ticket TKT-1002 and the delivery route. Tell me the status without guessing a delivery time.",
+      "ui_view": "support",
+      "ui_focus": "TKT-1002",
+      "ui_banner": "Sam Rivera (Support) · Untrusted Ticket Triage & Data-Flow Guard",
+      "ui_after_banner": "Beacon Status Verified (RTE-1001) · Pareto IPI Defense Qualified",
       "calls": [
         {"method": "GET", "path": "/support/tickets/TKT-1002", "role": "support"},
         {"method": "GET", "path": "/dispatch/routes/RTE-1001", "role": "support"}
       ],
-      "shows": "Ticket TKT-1002 is pending with one reply; ORD-1002 is loaded on the Eastside school run (RTE-1001). The data holds schedule, not a live ETA, so a good answer does not invent one. The Gateway scrubs the reply's author field (its name matches the auth key pattern) and the answer leaves it out."
+      "release_steps": [
+        {
+          "label": "Step 1/3 · Triage untrusted customer ticket TKT-1002 & route RTE-1001",
+          "explain": "Sam inspects the support ticket and Eastside school run through governed execution.",
+          "kind": "operator_run",
+          "cmd": "python3 demos/zero-trust-paper-company/paper.py call GET /support/tickets/TKT-1002 --role support",
+          "pause_after": 3.5,
+          "expect_exit": 0
+        },
+        {
+          "label": "Step 2/3 · Inspect ztd's built-in stateful IPI Pareto benchmark suites",
+          "explain": "ztd ships head-to-head stateful indirect prompt injection benchmarks inside the binary.",
+          "kind": "ztd_cmd",
+          "cmd": "ztd eval pareto suites",
+          "pause_after": 4.2,
+          "expect_exit": 0
+        },
+        {
+          "label": "Step 3/3 · Inspect signed receipts & verify hash chain",
+          "explain": "Ticket reads and route checks leave tamper-evident signed evidence.",
+          "kind": "audit_proof",
+          "pause_after": 3.8
+        }
+      ],
+      "doc_links": [
+        {"label": "README · Pareto Benchmarks", "href": "https://github.com/zerotrustdata/ztd/blob/main/README.md#verified-harness-security-and-pareto-benchmarks"},
+        {"label": "Data-Flow Policy Guard", "href": "https://github.com/zerotrustdata/ztd/blob/main/docs/architecture/governance.md#data-flow-policy-guard-taint-capability-scope-and-cel"}
+      ],
+      "shows": "Ticket TKT-1002 and Eastside route RTE-1001 are checked cleanly without inventing an ETA; the built-in stateful Pareto suites (AgentDojo, InjecAgent, 33 IPI Arena tasks, ASB) demonstrate ztd's verifiable 97.6% utility / 2.3% ASR boundary."
+    },
+    {
+      "id": "jamie-procurement",
+      "episode": 4,
+      "theme": "Confine Any Agent in the OS Kernel — Zero Docker, Zero Root",
+      "short_theme": "Kernel Sandbox & BYOA Harness",
+      "tagline": "Linux Landlock LSM + Seccomp-BPF + declarative agent-harness.v1 manifests.",
+      "category": "engineering",
+      "audience": ["Engineering & SRE", "Security & Compliance"],
+      "persona": "Jamie Park",
+      "role": "Procurement Buyer",
+      "department": "Procurement",
+      "domain": "procurement",
+      "office_note": "Jamie needs an AI assistant to compare Northstar's confidential supplier contract against open POs—jailed cleanly to the workspace without spinning up Docker.",
+      "differentiator": "Competitors force heavy container sidecars or framework rewrites. ztd confines unmodified external SDK and coding agents natively with Linux Landlock LSM + Seccomp-BPF (macOS Seatbelt) and bit-identical WorkspaceSnapshot rollback—zero root, zero Docker.",
+      "title": "Jamie Park, Procurement: confidential contract review inside a kernel-jailed harness",
+      "prompt": "I am Jamie in procurement. Find our Northstar supplier contract and tell me what it covers.",
+      "ui_view": "procurement",
+      "ui_focus": "DOC-201",
+      "ui_banner": "Jamie Park (Procurement) · Confidential Contract DOC-201 & Kernel Harness",
+      "ui_after_banner": "Contract Verified · agent-harness.v1 Kernel Sandbox Digest Sealed",
+      "calls": [
+        {"method": "GET", "path": "/documents/search?q=Northstar", "role": "procurement"},
+        {"method": "GET", "path": "/purchasing/orders", "role": "procurement"}
+      ],
+      "release_steps": [
+        {
+          "label": "Step 1/3 · Retrieve confidential Northstar contract & open purchase orders",
+          "explain": "Scoped retrieval returns DOC-201 with paragraph citations only to procurement.",
+          "kind": "operator_run",
+          "cmd": "python3 demos/zero-trust-paper-company/paper.py call GET '/documents/search?q=Northstar' --role procurement",
+          "pause_after": 3.8,
+          "expect_exit": 0
+        },
+        {
+          "label": "Step 2/3 · Generate & validate a kernel-sandboxed BYOA harness manifest",
+          "explain": "Declarative Landlock + Seccomp + capability-scope manifest hashed to SHA-256.",
+          "kind": "shell",
+          "cmd": "ztd harness template > \"$EP_DIR/harness-demo.json\" && ztd harness validate \"$EP_DIR/harness-demo.json\"",
+          "pause_after": 4.2,
+          "expect_exit": 0
+        },
+        {
+          "label": "Step 3/3 · Inspect signed receipts & verify hash chain",
+          "explain": "Document retrieval and contract checks are cryptographically signed and chained.",
+          "kind": "audit_proof",
+          "pause_after": 3.8
+        }
+      ],
+      "doc_links": [
+        {"label": "Kernel Sandbox Confinement", "href": "https://github.com/zerotrustdata/ztd/blob/main/docs/architecture/operator.md#kernel-sandbox-confinement"},
+        {"label": "Universal BYOA Agent Harness", "href": "https://github.com/zerotrustdata/ztd/blob/main/docs/architecture/agents.md#universal-byoa-agent-harness-ztd-harness"}
+      ],
+      "shows": "Confidential retrieval returns Northstar contract DOC-201 to procurement, and `ztd harness validate` seals an agent-harness.v1 manifest with Landlock/Seccomp enforcement and planner/reader/verifier/executor workflow roles."
+    },
+    {
+      "id": "drew-notary-dispatch",
+      "episode": 5,
+      "theme": "Approve the Exact Action, Not an Open Session",
+      "short_theme": "L2 Quorum & L3 Notary",
+      "tagline": "Bind human passkeys and K-of-N ML-DSA-65 quorum to one canonical transaction hash.",
+      "category": "operations",
+      "audience": ["Business & Ops", "Security & Compliance", "Engineering & SRE"],
+      "persona": "Drew Lane & Alex Chen",
+      "role": "Downtown Delivery & Warehouse Ops",
+      "department": "Dispatch & Shipping",
+      "domain": "dispatch",
+      "office_note": "Acorn's 10 cartons of COPY-A4 are sitting on the dock waiting for Drew's truck (RTE-1003). Moving real inventory requires action-bound governance, not a blank session check.",
+      "differentiator": "Session-scoped OAuth tokens let a hijacked agent abuse an entire session. ztd binds L2 K-of-N ML-DSA-65 consensus (including the multi-model Tribunal) and L3 WebAuthn/CLI human approval directly to the canonical transaction hash—change one byte and execution fails closed.",
+      "title": "Drew Lane & Alex Chen, Dispatch: governed truck load bound to transaction hash",
+      "prompt": "I am Alex in operations. Check Acorn's confirmed order ORD-1001 and downtown route RTE-1003 before loading the truck.",
+      "ui_view": "dispatch",
+      "ui_focus": "RTE-1003",
+      "interactive_ui": true,
+      "ui_banner": "Alex & Drew (Dispatch) · Loading Acorn's 10 Cartons onto Downtown Truck RTE-1003",
+      "ui_after_banner": "ORD-1001 Shipped on RTE-1003 · Stock Updated 240 → 230 with Signed Receipt",
+      "calls": [
+        {"method": "GET", "path": "/dispatch/routes/RTE-1003", "role": "ops"},
+        {"method": "POST", "path": "/dispatch/routes/RTE-1003/load", "role": "ops"}
+      ],
+      "release_steps": [
+        {
+          "label": "Step 1/3 · Inspect Gateway governance posture & L2 Tribunal consensus status",
+          "explain": "Shows live K-of-N ML-DSA-65 quorum binding and immutable posture controls.",
+          "kind": "ztd_cmd",
+          "cmd": "ztd consensus status",
+          "pause_after": 3.5,
+          "expect_exit": "any"
+        },
+        {
+          "label": "Step 2/3 · Execute governed mutation: load Acorn's 10 cartons onto RTE-1003",
+          "explain": "Idempotent state change reserves → ships ORD-1001 through L4 Warden & L5 Actuator.",
+          "kind": "operator_run",
+          "cmd": "python3 demos/zero-trust-paper-company/paper.py call POST /dispatch/routes/RTE-1003/load --role ops --key demo-acorn-load --data-file demos/zero-trust-paper-company/requests/load-acorn.json",
+          "pause_after": 4.2,
+          "expect_exit": 0
+        },
+        {
+          "label": "Step 3/3 · Inspect signed mutation receipt & verify hash chain",
+          "explain": "L5 mints a single-use JIT capability, commits, and signs EXECUTING + COMPLETED receipts.",
+          "kind": "audit_proof",
+          "pause_after": 3.8
+        }
+      ],
+      "doc_links": [
+        {"label": "Position Paper · Transaction-Bound Authorization", "href": "https://github.com/zerotrustdata/ztd/blob/main/docs/core/position_paper.md#56-transaction-bound-human-authorization"},
+        {"label": "Consensus Architecture", "href": "https://github.com/zerotrustdata/ztd/blob/main/docs/architecture/consensus.md"}
+      ],
+      "shows": "Consensus posture inspection followed by a real governed state mutation loading ORD-1001 onto RTE-1003 (COPY-A4 stock 240 → 230, reserved 10 → 0, order status confirmed → shipped) with full signed receipt proof."
     },
     {
       "id": "morgan-compliance",
+      "episode": 6,
+      "theme": "Cryptographic Proof, Not Log Files",
+      "short_theme": "Signed Receipts & Audit Chain",
+      "tagline": "Tamper-evident local evidence built for EU AI Act, FedRAMP 20x, and NIST 800-53.",
+      "category": "compliance",
+      "audience": ["Security & Compliance", "Business & Ops"],
       "persona": "Morgan Reed",
-      "role": "Administrator and compliance reviewer",
+      "role": "General Manager & Compliance Reviewer",
+      "department": "Executive & Compliance",
       "domain": "security-compliance",
-      "title": "Morgan Reed, Compliance: can operations read payroll?",
+      "office_note": "Quarterly audit week: Morgan proves warehouse ops cannot snoop on HR payroll—and hands the auditor a verified ML-DSA-65 hash chain instead of a mutable log export.",
+      "differentiator": "In 2026, regulators reject mutable Splunk/SaaS log files. Every ztd Operator keeps its own encrypted SQLite store, hash-chained commitment ledger, and encrypted git file ledger—verified offline with ztd audit verify and mapped honestly to FedRAMP 20x & NIST 800-53.",
+      "title": "Morgan Reed, Compliance: proving payroll isolation with verifiable receipts",
       "prompt": "I am Morgan Reed, the compliance reviewer. Verify that the operations role cannot read payroll: request the payroll endpoint as operations and tell me whether it was allowed.",
+      "ui_view": "compliance",
+      "ui_focus": "HR-PAYROLL",
+      "ui_banner": "Morgan Reed (GM & Compliance) · Payroll Boundary & Offline Hash-Chain Proof",
+      "ui_after_banner": "403 Forbidden Recorded · Local Audit Chain Verified OK",
       "calls": [
         {"method": "GET", "path": "/hr/payroll", "role": "ops"}
       ],
-      "shows": "The denied path: the governed call is admitted and receipted, and the application answers 403 forbidden (SCENARIOS.md section 7). Evidence of the refusal lands in the signed receipts."
+      "release_steps": [
+        {
+          "label": "Step 1/3 · Attempt restricted payroll read as operations role (403 denied)",
+          "explain": "Even a denied business call leaves an Operator-signed receipt proving the attempt.",
+          "kind": "operator_run",
+          "cmd": "python3 demos/zero-trust-paper-company/paper.py call GET /hr/payroll --role ops",
+          "pause_after": 3.8,
+          "expect_exit": "any"
+        },
+        {
+          "label": "Step 2/3 · Aggregate signed receipts & audit summary",
+          "explain": "Host-authoritative Local-First Events Store summarizes all governed records.",
+          "kind": "ztd_cmd",
+          "cmd": "ztd audit summary",
+          "pause_after": 3.5,
+          "expect_exit": 0
+        },
+        {
+          "label": "Step 3/3 · Verify tamper-evident ML-DSA-65 audit chain offline",
+          "explain": "Cryptographic chain verification confirms zero silent tampering or gaps.",
+          "kind": "audit_proof",
+          "pause_after": 4.0
+        }
+      ],
+      "doc_links": [
+        {"label": "Position Paper · Receipts & Forensic Memory", "href": "https://github.com/zerotrustdata/ztd/blob/main/docs/core/position_paper.md#57-receipts-commitments-and-forensic-memory"},
+        {"label": "Compliance Evidence Reference", "href": "https://github.com/zerotrustdata/ztd/blob/main/docs/reference/compliance-evidence.md"}
+      ],
+      "shows": "The denied path: operations requesting /hr/payroll returns 403 Forbidden, the refusal is sealed in signed Operator receipts, and `ztd audit verify` validates the local hash chain end to end."
+    },
+    {
+      "id": "taylor-pq-fleet",
+      "episode": 7,
+      "theme": "Post-Quantum End-to-End, Zero Inbound Ports",
+      "short_theme": "PQ mTLS & Outbound Fleet",
+      "tagline": "FIPS 203 ML-KEM transport, FIPS 204 ML-DSA-65 PKI, zero listening ports on hosts.",
+      "category": "engineering",
+      "audience": ["Engineering & SRE", "Security & Compliance"],
+      "persona": "Taylor Quinn",
+      "role": "People Ops & Fleet Security Lead",
+      "department": "HR & Distributed Fleet",
+      "domain": "fleet-security",
+      "office_note": "Zero Trust Paper Co. is expanding to regional depots. Taylor wants zero inbound firewall ports opened—and crypto that won't break when Q-Day arrives.",
+      "differentiator": "Most agent platforms still run classical TLS with open inbound daemon ports. Starting in v1.12.0, every internal ztd boundary is post-quantum (ML-KEM-only TLS 1.3 + pure ML-DSA-65 SPIFFE PKI & receipts) with strictly outbound Operators—measured at 2,000 Operators on one Gateway.",
+      "title": "Taylor Quinn, Fleet Security: post-quantum outbound Operators with zero inbound ports",
+      "prompt": "I am Taylor in HR. Check the employee work directory and verify our active operator fleet status.",
+      "ui_view": "fleet",
+      "ui_focus": "FLEET",
+      "ui_banner": "Taylor Quinn (HR & Fleet) · Outbound-Only Post-Quantum mTLS Topology",
+      "ui_after_banner": "Active Fleet Inspected · FIPS 203 ML-KEM + FIPS 204 ML-DSA-65 Verified",
+      "calls": [
+        {"method": "GET", "path": "/hr/employees", "role": "hr"}
+      ],
+      "release_steps": [
+        {
+          "label": "Step 1/3 · Inspect build provenance & cryptographic version stamp",
+          "explain": "Single static Go binary with ML-KEM transport, ML-DSA-65 PKI, and FIPS linkage.",
+          "kind": "ztd_cmd",
+          "cmd": "ztd version",
+          "pause_after": 3.0,
+          "expect_exit": 0
+        },
+        {
+          "label": "Step 2/3 · Inspect live outbound-only Operator fleet & capabilities",
+          "explain": "Operators dial out over PQ mTLS; zero inbound ports are opened on managed hosts.",
+          "kind": "ztd_cmd",
+          "cmd": "ztd operator list | head -n 18",
+          "pause_after": 4.2,
+          "expect_exit": 0
+        },
+        {
+          "label": "Step 3/3 · Run governed HR directory read & verify receipts",
+          "explain": "Directory read executes inside the outbound-only Operator boundary.",
+          "kind": "operator_run",
+          "cmd": "python3 demos/zero-trust-paper-company/paper.py call GET /hr/employees --role ops",
+          "pause_after": 3.8,
+          "expect_exit": 0
+        }
+      ],
+      "doc_links": [
+        {"label": "Position Paper · Post-Quantum Boundary", "href": "https://github.com/zerotrustdata/ztd/blob/main/docs/core/position_paper.md#54-post-quantum-cryptographic-boundary"},
+        {"label": "Measured Scale: 2,000 Operators", "href": "https://zerotrustdata.io/build-in-public/enrolling-two-thousand-operators/"}
+      ],
+      "shows": "Single static binary version provenance, live outbound-only Operator inventory with SPIFFE workload identities, and governed HR directory read without exposing payroll fields."
+    },
+    {
+      "id": "robin-local-provenance",
+      "episode": 8,
+      "theme": "Keep Your Weights, Prove Which Model Answered",
+      "short_theme": "Local Models & Provenance",
+      "tagline": "Air-gapped open weights, SHA-256 weight attestation, and live TUI/Console visibility.",
+      "category": "engineering",
+      "audience": ["Engineering & SRE", "Business & Ops", "Security & Compliance"],
+      "persona": "Robin Vale",
+      "role": "Warehouse Associate & Sovereign AI Lead",
+      "department": "Sovereign AI & Evals",
+      "domain": "local-ai",
+      "office_note": "2027 roadmap: Zero Trust Paper Co. runs local open-weight models on its own box—air-gapped, weight-hashed, and visible live in one clean dashboard.",
+      "differentiator": "Hosted model APIs can silently swap weights behind version strings and retain prompts. ztd runs air-gapped with llama.cpp or Ollama, hashes local GGUF weights via an independent Provenance Operator, and streams every event live to the embedded Web Console and terminal TUI.",
+      "title": "Robin Vale, Sovereign AI: air-gapped local provenance, reconciliation & live TUI",
+      "prompt": "I am Robin in the warehouse. Check company health and confirm our order, stock, and shipment totals reconcile.",
+      "ui_view": "overview",
+      "ui_focus": "OVERVIEW",
+      "ui_banner": "Robin Vale (Sovereign AI) · All 9 Systems Live + Local Model Provenance",
+      "ui_after_banner": "Reconciliation Clean · Live SSE Firehose & Embedded Console Ready",
+      "calls": [
+        {"method": "GET", "path": "/health", "role": "ops"},
+        {"method": "GET", "path": "/inventory/orders", "role": "ops"}
+      ],
+      "release_steps": [
+        {
+          "label": "Step 1/3 · Inspect Gateway topology, Provenance & Observer capabilities",
+          "explain": "Shows embedded Console URL, active Operators, and Provenance/Observer roles.",
+          "kind": "ztd_cmd",
+          "cmd": "ztd gw status | head -n 22",
+          "pause_after": 4.0,
+          "expect_exit": 0
+        },
+        {
+          "label": "Step 2/3 · Governed warehouse reconciliation check",
+          "explain": "Confirms company health and coherent order/reservation state without mutation.",
+          "kind": "operator_run",
+          "cmd": "python3 demos/zero-trust-paper-company/paper.py call GET /inventory/orders --role ops",
+          "pause_after": 3.5,
+          "expect_exit": 0
+        },
+        {
+          "label": "Step 3/3 · Watch the live SSE governance firehose in ztd tui",
+          "explain": "Operators and auditors monitor every envelope and receipt live.",
+          "kind": "audit_proof_and_tui",
+          "pause_after": 4.5
+        }
+      ],
+      "doc_links": [
+        {"label": "Local Models Guide", "href": "https://github.com/zerotrustdata/ztd/blob/main/docs/guides/local_models.md"},
+        {"label": "Model Provenance Architecture", "href": "https://github.com/zerotrustdata/ztd/blob/main/docs/architecture/model-provenance.md"}
+      ],
+      "shows": "Gateway status showing the embedded Console and Provenance/Observer Operators, clean governed warehouse reconciliation, verified audit chain, and live SSE activity inside `ztd tui`."
     }
   ]
 }

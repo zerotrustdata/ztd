@@ -37,13 +37,21 @@ func (h *HTTPHandler) buildPublicRouter() http.Handler {
 	mux.HandleFunc(constants.APIPaths.PKICRL, h.pkiController.handlePKIRevocationBundle)
 	mux.Handle(constants.APIPaths.DataBlobs, http.HandlerFunc(h.dataController.handleBlob))
 
-	// Console SPA (public, no auth required)
+	// Console SPA and standalone browser SDK (public, no auth required)
 	consoleHandler, err := console.Handler()
 	if err != nil {
 		h.logger.Error("failed to initialize console handler", "error", err)
 	} else {
 		mux.Handle(constants.APIPaths.ConsolePrefix, http.StripPrefix(strings.TrimSuffix(constants.APIPaths.ConsolePrefix, "/"), consoleHandler))
 	}
+	clientJSHandler, err := console.ClientJSHandler()
+	if err != nil {
+		h.logger.Error("failed to initialize browser client SDK handler", "error", err)
+	} else {
+		mux.Handle(constants.APIPaths.WellKnownClientJS, clientJSHandler)
+	}
+	// Same-origin user/model-built UI apps under .ztd/ui-apps/<name>/
+	mux.Handle(constants.APIPaths.AppsPrefix, newAppsHandler(h.fileSvc, h.logger))
 
 	// Landing page and health
 	mux.HandleFunc(constants.APIPaths.Landing, h.healthController.handleLandingPage)
@@ -195,6 +203,8 @@ func (h *HTTPHandler) buildPublicRouter() http.Handler {
 	mux.HandleFunc(constants.APIPaths.PublicFeedProofsPrune, h.publicFeedController.handlePublicFeedProofsPrune)
 	mux.HandleFunc(constants.APIPaths.PublicFeedProofsRunBundle, h.publicFeedController.handlePublicFeedProofsRunBundle)
 	mux.Handle(constants.APIPaths.EvalCampaignPublicationStateByRun, http.HandlerFunc(h.evalCampaignPublicationController.handlePublicationState))
+	mux.HandleFunc(constants.APIPaths.EvalOperatorLeases, h.evalOperatorLeaseController.handleLeases)
+	mux.Handle(constants.APIPaths.EvalOperatorLeasesByRun, http.HandlerFunc(h.evalOperatorLeaseController.handleLeaseByRun))
 	mux.HandleFunc(constants.APIPaths.EvalManageCatalog, h.evalManageController.handleCatalog)
 	mux.HandleFunc(constants.APIPaths.EvalManageExec, h.evalManageController.handleExec)
 	mux.HandleFunc(constants.APIPaths.EvalManageTasks, h.evalManageController.handleTasks)

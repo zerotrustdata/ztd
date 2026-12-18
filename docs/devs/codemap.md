@@ -158,6 +158,7 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 | `test/` | Cross-package integration tests, `test/fixtures/`, and `test/e2e/`. |
 | `eval/` | Evaluation campaign inputs and evaluation data layout. Go evaluator resides in `internal/services/evaluation/`, exposed via `internal/cli/cmd/eval/`. |
 | `console/` | Gateway-embedded browser console (React + TypeScript). Docs: [Console Architecture & Development](../architecture/console.md). |
+| `mobile/` | Embeddable `gomobile`-compatible Go Operator bridge (`mobile/ztdmobile/`) and native Android Kotlin + Jetpack Compose Operator app (`mobile/android/`). Docs: [Mobile Operator Guide](../guides/mobile_operator.md). |
 | `ztd-adapter/` | Audited browser adapter and deterministic contract pack for generated observe frontends. |
 | `evaluation-explorer/` | Evaluation explorer SPA; build artifacts embedded in `internal/services/gateway/explorer/static`. Styles live in `src/styles/` by concern: `tokens.css` owns every color and the self-hosted fonts, and `tests/design-system.test.ts` guards the visual rules. `worker/` is the Cloudflare Worker that answers `/api/*` on the Cloudflare deployment only, verifying Stripe purchases and delivering dataset bundles from R2; the Gateway embed has no equivalent. |
 | `examples/` | Runnable Go platform examples, external console app, and MCP client configuration templates. |
@@ -372,7 +373,7 @@ Controller domains registered on HTTPS router (`HTTPHandlerDependencies`):
 | `internal/services/mcp/` | MCP and A2A gateway, native tools, field-path governance, suspension, and downstream clients. Stdio downstream subprocesses run in a `proctree` tree (`internal/proctree/`). |
 | `internal/services/modelanswer/` | Labeled markdown model answer parser (`Contract.Parse`, `Truncated`, `INV-TYPE-07`). |
 | `internal/services/network/` | Network identity detection and endpoint construction. |
-| `internal/services/operatorcapability/` | Capability resolution and selection for provider-boundary observer, provenance operator, inference, and governed data operators, plus Ollama command construction. |
+| `internal/services/operatorcapability/` | Capability resolution, `OperatorExecutionProfile` (`HOST` vs `WORKSPACE_ONLY`) action and native-tool gating (`execution_profile.go`), and selection for provider-boundary observer, provenance operator, inference, and governed data operators, plus Ollama command construction. |
 | `internal/services/operatordeploy/` | Operator staging, process startup, readiness/enrollment watch, host-agent SSH helpers, and local stop logic shared by `ztd operator deploy` and governed L5 `OPERATOR_DEPLOY` handlers (`pubsub.OperatorDeployService`). Owns `ValidateHostnames` (the one hostname validator), `LocalOperatorsDir` (the runtime's `.ztd/operators/` directory), `DeployDeadline` (hosts times `constants.OperatorDeployHostTimeout`), and `LocalTargets` (the test-only local target seam). |
 | `internal/services/profiling/` | Opt-in loopback-only `net/http/pprof` listener behind `gw start --pprof-listen`. |
 | `internal/services/publicdisclosure/` | Validation of public-disclosure records. Gateway publisher and mirror orchestration stay in `internal/services/gateway/`. |
@@ -440,6 +441,7 @@ Compliance report generation is an opt-in standalone workflow (`ztd compliance`)
 | Component | Entry | Also |
 | :--- | :--- | :--- |
 | Console | `console/src/main.tsx` | React + TypeScript SPA; Gateway serves embedded build (`internal/services/gateway/console/`) at `/console/`. Browser calls only Gateway. Tests in `console/src/**/*.test.ts(x)` and `console/tests/`. Docs: [Console Architecture & Development](../architecture/console.md). |
+| Mobile Operator | `mobile/ztdmobile/`, `mobile/android/` | Embeddable Go Operator bridge (`ztdmobile.aar` via `make mobile-android-aar`) and native Android Kotlin/Compose app (`mobile/android/`) running `WORKSPACE_ONLY` data tools and local `llama.cpp` inference (`make mobile-android-llamacpp`). Docs: [Mobile Operator Guide](../guides/mobile_operator.md). |
 | Website | `website/` | Renders root `README.md`. `make website-test`, `make website-build`. Generation policy: [Documentation Guide](docs.md#generated-outputs-inv-doc-gen). |
 
 ### Test map

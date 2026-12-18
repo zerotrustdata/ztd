@@ -11,7 +11,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -80,10 +79,19 @@ func (t *FileReadTool) Execute(ctx context.Context, args json.RawMessage) (CallT
 		return CallToolResult{}, fmt.Errorf("read_file: path is required")
 	}
 
-	// Resolve to absolute path
-	absPath, err := filepath.Abs(req.Path)
-	if err != nil {
-		return CallToolResult{}, fmt.Errorf("read_file: %w %s: %w", constants.ErrMCPGetAbsolutePath, req.Path, err)
+	// Resolve to absolute path (confined to workspace root when active).
+	var absPath string
+	if confinedPath, confined, err := resolveToolPath(ctx, req.Path); confined {
+		if err != nil {
+			return CallToolResult{}, fmt.Errorf("read_file: %w", err)
+		}
+		absPath = confinedPath
+	} else {
+		var err error
+		absPath, err = filepath.Abs(req.Path)
+		if err != nil {
+			return CallToolResult{}, fmt.Errorf("read_file: %w %s: %w", constants.ErrMCPGetAbsolutePath, req.Path, err)
+		}
 	}
 
 	// Every failure below returns an error, never a success result carrying
@@ -94,10 +102,10 @@ func (t *FileReadTool) Execute(ctx context.Context, args json.RawMessage) (CallT
 		return CallToolResult{}, fmt.Errorf("read_file: %w: %w: %s", constants.ErrMCPSensitiveFile, constants.ErrSensitivePath, absPath)
 	}
 
-	// Read file
-	content, err := os.ReadFile(absPath)
+	// Read file (regular-file & bounded size check to prevent FIFO hang or OOM).
+	content, err := readBoundedRegularFile(absPath, constants.FileEditMaxSize)
 	if err != nil {
-		return CallToolResult{}, fmt.Errorf("read_file: %w: %w", constants.ErrMCPReadFile, err)
+		return CallToolResult{}, fmt.Errorf("read_file: %w", err)
 	}
 
 	// Convert to string and handle offset/limit

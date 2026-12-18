@@ -38,14 +38,23 @@ import (
 // ServeOperatorOptions holds the configuration for running the operator in standalone mode.
 type ServeOperatorOptions struct {
 	OperatorCapabilities constants.OperatorCapabilities
+	ExecutionProfile     constants.OperatorExecutionProfile
 	LogLevel             string
 	Endpoint             string
 	// HTTPSPort overrides the Gateway HTTPS/mTLS port the Operator dials; zero
 	// selects the platform default.
-	HTTPSPort         int
-	DeviceLinkKey     string
-	TrustBundlePath   string
-	WorkingDir        string
+	HTTPSPort       int
+	DeviceLinkKey   string
+	TrustBundlePath string
+	// TrustBundlePEM supplies an explicit Gateway CA PEM bundle in memory
+	// (used by embedded/mobile runtimes). Mutually exclusive with TrustBundlePath.
+	TrustBundlePEM []byte
+	WorkingDir     string
+	// RuntimeBaseDir optionally separates the parent of .ztd/ from WorkingDir
+	// (used by mobile runtimes to keep .ztd/ outside user workspace files).
+	RuntimeBaseDir    string
+	DeviceID          string
+	Hostname          string
 	DeploymentID      string
 	LaunchDir         string
 	CloudMode         bool
@@ -127,11 +136,21 @@ func classifyConfigLoadError(err error) (exitCode int, actionable string) {
 	return constants.ExitConfigError, ""
 }
 
+// resolveRuntimeBaseDir returns opts.RuntimeBaseDir when set, otherwise
+// falls back to effectiveWorkDir so .ztd/ lives under the working directory.
+func resolveRuntimeBaseDir(runtimeBaseDir, effectiveWorkDir string) string {
+	if trimmed := strings.TrimSpace(runtimeBaseDir); trimmed != "" {
+		return trimmed
+	}
+	return effectiveWorkDir
+}
+
 // buildOperatorLoadOptions creates config.LoadOptions from ServeOperatorOptions and
 // resolved runtime parameters.
 func buildOperatorLoadOptions(opts ServeOperatorOptions, operatorEndpoint, effectiveWorkDir string) config.LoadOptions {
 	return config.LoadOptions{
 		OperatorCapabilities: opts.OperatorCapabilities,
+		ExecutionProfile:     opts.ExecutionProfile,
 		OperatorEndpoint:     operatorEndpoint,
 		HTTPSPort:            opts.HTTPSPort,
 		TrustBundlePath:      opts.TrustBundlePath,
@@ -139,6 +158,8 @@ func buildOperatorLoadOptions(opts ServeOperatorOptions, operatorEndpoint, effec
 		CloudProvider:        opts.CloudProvider,
 		LogLevel:             opts.LogLevel,
 		WorkDir:              effectiveWorkDir,
+		RuntimeBaseDir:       resolveRuntimeBaseDir(opts.RuntimeBaseDir, effectiveWorkDir),
+		Hostname:             opts.Hostname,
 		PKIDir:               "",
 		SecretsDir:           "",
 		HeartbeatInterval:    opts.HeartbeatInterval,
@@ -171,7 +192,8 @@ func buildOperatorLoadOptions(opts ServeOperatorOptions, operatorEndpoint, effec
 
 func newOperatorRuntimeFileService(opts ServeOperatorOptions, logger *slog.Logger) (fs.RuntimeFileService, string, error) {
 	effectiveWorkDir := resolveWorkingDir(opts.WorkingDir, opts.LaunchDir)
-	fileSvc, err := fs.NewRuntimeFileService(effectiveWorkDir, logger)
+	effectiveRuntimeBaseDir := resolveRuntimeBaseDir(opts.RuntimeBaseDir, effectiveWorkDir)
+	fileSvc, err := fs.NewRuntimeFileService(effectiveRuntimeBaseDir, logger)
 	return fileSvc, effectiveWorkDir, err
 }
 

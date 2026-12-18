@@ -11,14 +11,18 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/security"
 	"github.com/zerotrustdata/ztd/internal/services/execution"
 	"github.com/zerotrustdata/ztd/internal/services/logging"
+	"github.com/zerotrustdata/ztd/internal/services/operatorcapability"
 	"github.com/zerotrustdata/ztd/internal/services/webegress"
 )
 
@@ -56,6 +60,9 @@ type NativeToolHandler struct {
 	// webEgress executes web_search and web_fetch on web-capable outbound
 	// Operators. Nil everywhere else, so both tools fail closed.
 	webEgress webegress.Executor
+	// workspaceRoot, when non-empty, confines workspace-safe file native tools
+	// strictly within this directory (used by WORKSPACE_ONLY Operators).
+	workspaceRoot string
 }
 
 // NewNativeToolHandler creates a new native tool handler with all native tools
@@ -123,10 +130,91 @@ func (h *NativeToolHandler) SetWebEgressExecutor(exec webegress.Executor) {
 	h.webEgress = exec
 }
 
+// SetWorkspaceRoot confines workspace file native tools strictly within dir
+// (resolving relative paths against dir and rejecting any path escaping dir or
+// entering .ztd/). An empty dir disables confinement (HOST profile default).
+func (h *NativeToolHandler) SetWorkspaceRoot(dir string) {
+	h.workspaceRoot = strings.TrimSpace(dir)
+}
+
+type workspaceRootContextKey struct{}
+
+func withWorkspaceRoot(ctx context.Context, root string) context.Context {
+	return context.WithValue(ctx, workspaceRootContextKey{}, root)
+}
+
+func workspaceRootFromContext(ctx context.Context) (string, bool) {
+	root, ok := ctx.Value(workspaceRootContextKey{}).(string)
+	if !ok || root == "" {
+		return "", false
+	}
+	return root, true
+}
+
+// resolveToolPath resolves path for a native file tool. When ctx carries a
+// workspace confinement root, path is confined via security.ConfinePathToWorkspace;
+// otherwise it returns path unchanged so existing HOST-profile tools keep their
+// exact path resolution behavior.
+func resolveToolPath(ctx context.Context, path string) (string, bool, error) {
+	root, confined := workspaceRootFromContext(ctx)
+	if !confined {
+		return path, false, nil
+	}
+	resolved, err := security.ConfinePathToWorkspace(path, root)
+	if err != nil {
+		return "", true, err
+	}
+	return resolved, true, nil
+}
+
+// readBoundedRegularFile validates that absPath is a regular file within
+// maxBytes (rejecting directories, FIFOs, and oversized files before reading)
+// and reads at most maxBytes bytes.
+func readBoundedRegularFile(absPath string, maxBytes int64) ([]byte, error) {
+	info, err := os.Stat(absPath)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", constants.ErrMCPReadFile, err)
+	}
+	if info.IsDir() {
+		return nil, fmt.Errorf("%w: %w: %s", constants.ErrMCPReadFile, constants.ErrPathIsDirectory, absPath)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%w: non-regular file", constants.ErrMCPReadFile)
+	}
+	if info.Size() > maxBytes {
+		return nil, fmt.Errorf("%w: %d > %d bytes", constants.ErrPayloadExceedsLimit, info.Size(), maxBytes)
+	}
+	f, err := os.Open(absPath)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", constants.ErrMCPReadFile, err)
+	}
+	defer f.Close()
+	finfo, err := f.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", constants.ErrMCPReadFile, err)
+	}
+	if !finfo.Mode().IsRegular() {
+		return nil, fmt.Errorf("%w: non-regular file", constants.ErrMCPReadFile)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", constants.ErrMCPReadFile, err)
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("%w: %d > %d bytes", constants.ErrPayloadExceedsLimit, len(data), maxBytes)
+	}
+	return data, nil
+}
+
 // HandleTool executes a native tool by name and returns the result.
 func (h *NativeToolHandler) HandleTool(ctx context.Context, toolName string, arguments json.RawMessage) (CallToolResult, error) {
 	if h.logger != nil {
 		h.logger.Info("Executing native tool", "tool", toolName)
+	}
+	if h.workspaceRoot != "" {
+		if err := operatorcapability.ValidateExecutionProfileNativeTool(constants.OperatorExecutionProfileWorkspaceOnly, toolName); err != nil {
+			return CallToolResult{}, err
+		}
 	}
 	tool, ok := h.registry.Get(toolName)
 	if !ok {
@@ -151,6 +239,9 @@ func (h *NativeToolHandler) HandleTool(ctx context.Context, toolName string, arg
 	}
 	if h.webEgress != nil {
 		ctx = withWebEgressExecutor(ctx, h.webEgress)
+	}
+	if h.workspaceRoot != "" {
+		ctx = withWorkspaceRoot(ctx, h.workspaceRoot)
 	}
 	if len(arguments) == 0 {
 		arguments = json.RawMessage("{}")

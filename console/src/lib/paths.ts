@@ -43,6 +43,12 @@ export const Paths = {
 
   sseStream: '/api/v1/sse/stream',
 
+  // Browser-reachable audit routes (classified RouteAuthDual in gateway_auth.go).
+  auditEvents: '/api/v1/audit/events',
+  auditConsensusVotes: '/api/v1/audit/consensus-votes',
+  auditSummary: '/api/v1/audit/summary',
+  auditVerify: '/api/v1/audit/verify',
+
   // OpenAPI 2.0 spec compiled into the Gateway (internal/services/gateway/docs);
   // classified RouteAuthDual, so the session cookie is accepted.
   apiSpec: '/swagger/doc.json',

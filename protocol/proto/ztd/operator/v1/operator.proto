@@ -407,6 +407,16 @@ message SetTargetContextResult {
   string error = 3;
 }
 
+// OperatorExecutionProfile bounds which actions and native tools a data-capable
+// Operator may execute. HOST (default when unspecified) allows full host-level
+// execution; WORKSPACE_ONLY restricts execution to workspace-confined file and
+// audit operations (used by mobile and sandboxed embedded runtimes).
+enum OperatorExecutionProfile {
+  OPERATOR_EXECUTION_PROFILE_UNSPECIFIED = 0;
+  OPERATOR_EXECUTION_PROFILE_HOST = 1;
+  OPERATOR_EXECUTION_PROFILE_WORKSPACE_ONLY = 2;
+}
+
 // OperatorRuntimeConfig captures the CLI flags and env var overrides active
 // when the Operator started. Sent to the Gateway at bootstrap and stored in
 // OperatorDocument.runtime_config.
@@ -461,6 +471,9 @@ message OperatorRuntimeConfig {
   // -gpu-layers, -parallel, -device, -models-max). Unset when no tuning flag
   // is set.
   LlamaCppTuning inference_llamacpp_tuning = 29;
+  // Execution boundary profile for data-capable Operators. Unspecified defaults
+  // to HOST; mobile/sandboxed runtimes declare WORKSPACE_ONLY.
+  OperatorExecutionProfile execution_profile = 30;
 }
 
 // LlamaCppTuning is the typed llama-server tuning a managed router passes to

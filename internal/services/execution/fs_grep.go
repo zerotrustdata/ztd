@@ -31,10 +31,16 @@ import (
 
 // FsGrepService handles recursive grep operations
 type FsGrepService struct {
-	workDir         string
-	logger          *slog.Logger
-	maxWalkEntries  int
-	maxWalkDuration time.Duration
+	workDir           string
+	logger            *slog.Logger
+	maxWalkEntries    int
+	maxWalkDuration   time.Duration
+	workspaceConfined bool
+}
+
+// SetWorkspaceConfined restricts grep roots strictly to workDir when true.
+func (s *FsGrepService) SetWorkspaceConfined(confined bool) {
+	s.workspaceConfined = confined
 }
 
 // fsGrepTarget is the kind of search root a grep accepts.
@@ -105,9 +111,18 @@ func (s *FsGrepService) grep(ctx context.Context, req *models.FsGrepRequest, tar
 	}
 
 	// Validate and resolve path (security check)
-	absPath, err := security.ValidatePath(path, s.workDir)
-	if err != nil {
-		return s.failResult(result, constants.ErrFsGrepValidation, fmt.Errorf("fs_grep: %w: %w: %w", constants.ErrFsGrepValidation, constants.ErrPathValidation, err))
+	var absPath string
+	var err error
+	if s.workspaceConfined {
+		absPath, err = security.ConfinePathToWorkspace(path, s.workDir)
+		if err != nil {
+			return s.failResult(result, constants.ErrFsGrepValidation, fmt.Errorf("fs_grep: %w: %w", constants.ErrFsGrepValidation, err))
+		}
+	} else {
+		absPath, err = security.ValidatePath(path, s.workDir)
+		if err != nil {
+			return s.failResult(result, constants.ErrFsGrepValidation, fmt.Errorf("fs_grep: %w: %w: %w", constants.ErrFsGrepValidation, constants.ErrPathValidation, err))
+		}
 	}
 
 	result.Path = absPath
@@ -204,20 +219,25 @@ func (s *FsGrepService) grep(ctx context.Context, req *models.FsGrepRequest, tar
 				return nil
 			}
 
-			// If the relative path starts with "..", it points outside the base directory
-			if strings.HasPrefix(rel, "..") {
+			// If the relative path escapes the base directory, skip it.
+			if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 				s.logger.Warn("Skipping symlink that points outside search boundary",
 					"execution_id", req.ExecutionID)
 				return nil
 			}
-			if security.IsSensitiveReadPath(target) {
+			if security.IsSensitiveReadPath(target) || security.IsProtectedRuntimePath(rel) {
 				return nil
 			}
 		}
 
 		if d.IsDir() {
-			// Skip hidden directories (like .git) below the root; a hidden
-			// root was named explicitly and is searched.
+			// Skip protected runtime trees and hidden directories (like .git)
+			// below the root; a hidden root was named explicitly and is searched.
+			if s.workspaceConfined {
+				if rel, relErr := filepath.Rel(s.workDir, path); relErr == nil && security.IsProtectedRuntimePath(rel) {
+					return filepath.SkipDir
+				}
+			}
 			if path != absPath && strings.HasPrefix(d.Name(), ".") {
 				return filepath.SkipDir
 			}
@@ -227,6 +247,11 @@ func (s *FsGrepService) grep(ctx context.Context, req *models.FsGrepRequest, tar
 		if security.IsSensitiveReadPath(path) {
 			s.logger.Debug("Skipping sensitive file during walk", slog.String("execution_id", req.ExecutionID))
 			return nil
+		}
+		if s.workspaceConfined {
+			if rel, relErr := filepath.Rel(s.workDir, path); relErr == nil && security.IsProtectedRuntimePath(rel) {
+				return nil
+			}
 		}
 
 		// Apply include filters if any

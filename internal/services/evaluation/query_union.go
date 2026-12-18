@@ -54,8 +54,11 @@ func ValidateQueryUnionOptions(opts QueryUnionOptions) error {
 	if _, err := NormalizeConversationFormat(opts.ConversationFormat); err != nil {
 		return err
 	}
-	if opts.SMPO.MaxPairsPerScenario < 0 || opts.SMPO.MaxChosenThinkChars < 0 {
+	if opts.SMPO.MaxPairsPerScenario < 0 || opts.SMPO.MaxChosenThinkChars < 0 || opts.SMPO.MaxPairs < 0 {
 		return fmt.Errorf("evaluation: query SMPO bounds must be non-negative: %w", constants.ErrEvaluationFlagsInvalid)
+	}
+	if opts.SMPO.AllowThinkingDivergence && !opts.SMPO.ThinkingHygiene {
+		return fmt.Errorf("evaluation: query --allow-thinking-divergence requires --thinking-hygiene: %w", constants.ErrEvaluationFlagsInvalid)
 	}
 	for i, b := range opts.Branches {
 		if len(b.Options.GroupBy) > 0 {
@@ -297,7 +300,7 @@ func (q *QueryService) ExecuteUnion(ctx context.Context, opts QueryUnionOptions)
 
 	var smpoPairs []CuratedSMPOPair
 	if opts.IncludeSMPO {
-		smpoPairs = BuildCuratedSMPOPairs(records, opts.SMPO)
+		smpoPairs = buildUnionSMPOPairs(branches, records, opts.SMPO)
 	}
 
 	summary := BuildQuerySummary(records, stats)
@@ -312,6 +315,85 @@ func (q *QueryService) ExecuteUnion(ctx context.Context, opts QueryUnionOptions)
 
 func unionRecordIdentity(rec QueryTraceRecord) string {
 	return rec.RunID + "|" + rec.AssignmentID
+}
+
+func branchHasSMPOOverrides(smpo CuratedSMPOOptions) bool {
+	return smpo.MaxPairs > 0 ||
+		smpo.MaxPairsPerScenario > 0 ||
+		smpo.MaxChosenThinkChars > 0 ||
+		len(smpo.ChosenModels) > 0 ||
+		len(smpo.RejectedModels) > 0
+}
+
+func mergeBranchSMPOOptions(outer, branch CuratedSMPOOptions) CuratedSMPOOptions {
+	out := outer
+	// Do not apply the outer total pair cap inside each individual branch;
+	// outer.MaxPairs caps the combined union after per-branch selection.
+	out.MaxPairs = branch.MaxPairs
+	if len(branch.ChosenModels) > 0 {
+		out.ChosenModels = branch.ChosenModels
+	}
+	if len(branch.RejectedModels) > 0 {
+		out.RejectedModels = branch.RejectedModels
+	}
+	if branch.MaxPairsPerScenario > 0 {
+		out.MaxPairsPerScenario = branch.MaxPairsPerScenario
+	}
+	if branch.MaxChosenThinkChars > 0 {
+		out.MaxChosenThinkChars = branch.MaxChosenThinkChars
+	}
+	if branch.ThinkingHygiene {
+		out.ThinkingHygiene = true
+	}
+	if branch.AllowThinkingDivergence {
+		out.AllowThinkingDivergence = true
+	}
+	if branch.RequireBothThink {
+		out.RequireBothThink = true
+	}
+	return out
+}
+
+func buildUnionSMPOPairs(branches []QueryUnionBranch, records []QueryTraceRecord, outerSMPO CuratedSMPOOptions) []CuratedSMPOPair {
+	perBranch := false
+	for _, b := range branches {
+		if branchHasSMPOOverrides(b.Options.SMPO) {
+			perBranch = true
+			break
+		}
+	}
+	if !perBranch {
+		return BuildCuratedSMPOPairs(records, outerSMPO)
+	}
+
+	byBranch := make(map[string][]QueryTraceRecord, len(branches))
+	for _, rec := range records {
+		byBranch[rec.QueryBranch] = append(byBranch[rec.QueryBranch], rec)
+	}
+
+	seenPair := make(map[string]bool)
+	var combined []CuratedSMPOPair
+	for i, branch := range branches {
+		label := unionBranchLabel(i, branch)
+		branchRecs := byBranch[label]
+		if len(branchRecs) == 0 {
+			continue
+		}
+		bOpts := mergeBranchSMPOOptions(outerSMPO, branch.Options.SMPO)
+		pairs := BuildCuratedSMPOPairs(branchRecs, bOpts)
+		for _, pair := range pairs {
+			key := pair.ChosenRunID + "|" + pair.ChosenAssignmentID + "|" + pair.RejectedRunID + "|" + pair.RejectedAssignmentID
+			if seenPair[key] {
+				continue
+			}
+			seenPair[key] = true
+			combined = append(combined, pair)
+		}
+	}
+	if outerSMPO.MaxPairs > 0 && len(combined) > outerSMPO.MaxPairs {
+		combined = selectBalancedSMPOPairs(combined, outerSMPO.MaxPairs)
+	}
+	return combined
 }
 
 func unionBranchLabel(index int, branch QueryUnionBranch) string {

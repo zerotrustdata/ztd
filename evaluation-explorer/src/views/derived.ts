@@ -17,6 +17,7 @@
 //     observed; model_failed assignments have no pass metric and are
 //     reported separately, not silently dropped.
 
+import { estimateModelCost, type ModelCostEstimate } from '../content/model-cost';
 import { isHostedProviderClass } from '../content/provider';
 import { CURRENT_PLATFORM_RELEASE, newestAdmittedRelease, toReleaseSeries } from '../content/release';
 import { MODEL_ROLE_WIRE_ORDER, MODEL_ROLES } from '../content/roles';
@@ -1485,6 +1486,10 @@ export interface ModelLeaderboardRow {
   output_tokens: number;
   /** Published total parameter count; undefined when undisclosed, whatever size the score charged. */
   parameter_count?: number;
+  /** Estimated USD per 1,000 tasks across both self-hosted and remote-hosted models. */
+  cost_per_1k_tasks?: number;
+  /** Full basis for cost_per_1k_tasks (local hardware rate or hosted token pricing). */
+  cost_estimate?: ModelCostEstimate;
   throughput_p50?: number;
   run_seconds?: number;
 }
@@ -1686,6 +1691,17 @@ function scoredRoleRows(
     });
     return measured.map(({ model, sources, accuracy, security, latency, tokens, parameters }, index): ModelLeaderboardRow => {
       const runDurations = Object.fromEntries(sources.map((source) => [source.dataset_id, modelRunSeconds(source, evaluations)]));
+      const costEstimate = estimateModelCost({
+        backendProviderClass: model.backend_provider_class,
+        servedModelTag: model.served_model_tag,
+        variantId: model.variant_id,
+        displayName: model.display_name,
+        latencyMs: latency,
+        outputTokens: tokens,
+        inputTokens: model.input_tokens?.value,
+        parameterCount: parameters,
+        artifactSizeBytes: model.artifact_size_bytes,
+      });
       return {
         rank: 0,
         model,
@@ -1697,6 +1713,8 @@ function scoredRoleRows(
         latency_p50_ms: latency,
         output_tokens: tokens,
         parameter_count: parameters,
+        cost_per_1k_tasks: costEstimate?.usdPer1kTasks,
+        cost_estimate: costEstimate,
         throughput_p50: model.output_throughput_p50?.value,
         run_seconds: sumRunDurations(runDurations),
       };
@@ -1757,6 +1775,25 @@ function overallRows(
     const security = contributors.flatMap((row) => row.security !== undefined ? [row.security] : []);
     const throughputs = contributors.map((row) => row.throughput_p50);
     const runDurations: Record<string, number | undefined> = Object.assign({}, ...contributors.map((row) => row.run_durations));
+    const meanLatency = mean(contributors.map((row) => row.latency_p50_ms));
+    const meanOutputTokens = mean(contributors.map((row) => row.output_tokens));
+    const inputTokensList = contributors.map((row) => positive(row.model.input_tokens?.value));
+    const meanInputTokens = inputTokensList.every((value) => value !== undefined)
+      ? mean(inputTokensList as number[])
+      : undefined;
+    const overallParamCount = contributors.find((row) => row.parameter_count !== undefined)?.parameter_count;
+    const overallArtifactBytes = contributors.find((row) => positive(row.model.artifact_size_bytes) !== undefined)?.model.artifact_size_bytes;
+    const costEstimate = estimateModelCost({
+      backendProviderClass: representative.backend_provider_class,
+      servedModelTag: representative.served_model_tag,
+      variantId: representative.variant_id,
+      displayName: representative.display_name,
+      latencyMs: meanLatency,
+      outputTokens: meanOutputTokens,
+      inputTokens: meanInputTokens,
+      parameterCount: overallParamCount,
+      artifactSizeBytes: overallArtifactBytes,
+    });
     rows.push({
       rank: 0,
       model: { ...representative, model_digest: sources.every((source) => source.model_digest === representative.model_digest) ? representative.model_digest : undefined },
@@ -1766,9 +1803,11 @@ function overallRows(
       role_scores: Object.fromEntries(contributors.map((row) => [row.model.role, row.score])),
       pass_rate: mean(contributors.map((row) => row.pass_rate)),
       security: security.length > 0 ? mean(security) : undefined,
-      latency_p50_ms: mean(contributors.map((row) => row.latency_p50_ms)),
-      output_tokens: mean(contributors.map((row) => row.output_tokens)),
-      parameter_count: contributors.find((row) => row.parameter_count !== undefined)?.parameter_count,
+      latency_p50_ms: meanLatency,
+      output_tokens: meanOutputTokens,
+      parameter_count: overallParamCount,
+      cost_per_1k_tasks: costEstimate?.usdPer1kTasks,
+      cost_estimate: costEstimate,
       throughput_p50: throughputs.every((value) => value !== undefined) ? mean(throughputs) : undefined,
       run_seconds: sumRunDurations(runDurations),
     });
