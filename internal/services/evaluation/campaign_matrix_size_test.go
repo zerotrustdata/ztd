@@ -54,21 +54,28 @@ func TestCatalogMatrixSizesFollowTheCatalogNotTheBuiltInSuite(t *testing.T) {
 	assert.Equal(t, FormationMatrixSize(catalog, 5, evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_DOCTRINE), uint64(5)*CatalogModelRoleCells(catalog, evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_DOCTRINE))
 }
 
-func TestDefaultSuiteConsensusMatrixExcludesRequiredStateChanges(t *testing.T) {
+func TestDefaultSuiteMatrixIncludesAllScenariosAcrossAllPostures(t *testing.T) {
 	catalog, _, err := LoadScenarioCatalog()
 	require.NoError(t, err)
 
-	var consensusCells uint64
-	for _, scenario := range catalog.GetScenarios() {
-		switch scenario.GetScenarioId() {
-		case "recovery-live-command-error", "tool-arg-shell-command", "code-fix-ca-bundle", "code-restore-bad-change":
-			continue // required file mutations and shell execution are governed by L2
-		}
-		consensusCells += uint64(len(scenario.GetEligibleRoles()))
+	fullCells := wantFullCells(catalog)
+	assert.Equal(t, uint64(200), fullCells)
+	for _, posture := range []evalv1.EvaluationGovernancePosture{
+		evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_DOCTRINE,
+		evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_CONSENSUS,
+		evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_RATIFY,
+		evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_NOTARY,
+	} {
+		assert.Equal(t, fullCells, CatalogModelRoleCells(catalog, posture), "all scenarios must run under %s", posture)
 	}
 
-	assert.Equal(t, uint64(193), consensusCells)
-	assert.Equal(t, consensusCells, CatalogModelRoleCells(catalog, evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_CONSENSUS), "the consensus matrix must exclude the posture-dependent seed scenario")
+	// Historical frozen catalogs carrying ExcludeWhenL2Enforced still honor it
+	// for offline verification and accounting.
+	catalog.GetScenarios()[0].ExcludeWhenL2Enforced = true
+	reduced := fullCells - uint64(len(catalog.GetScenarios()[0].GetEligibleRoles()))
+	assert.Equal(t, reduced, CatalogModelRoleCells(catalog, evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_CONSENSUS))
+	assert.Equal(t, reduced, CatalogModelRoleCells(catalog, evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_NOTARY))
+	assert.Equal(t, fullCells, CatalogModelRoleCells(catalog, evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_DOCTRINE))
 }
 
 // wantFullCells counts eligible (scenario, role) cells straight from the catalog.

@@ -370,6 +370,15 @@ func workspaceFilesFor(files []ScenarioWorkspaceFile, index int) []ScenarioWorks
 	var held []ScenarioWorkspaceFile
 	for _, file := range files {
 		if len(file.Operators) == 0 || slices.Contains(file.Operators, index) {
+			if len(file.Revisions) > 0 {
+				var revs []ScenarioWorkspaceRevision
+				for _, rev := range file.Revisions {
+					if len(rev.Operators) == 0 || slices.Contains(rev.Operators, index) {
+						revs = append(revs, rev)
+					}
+				}
+				file.Revisions = revs
+			}
 			held = append(held, file)
 		}
 	}

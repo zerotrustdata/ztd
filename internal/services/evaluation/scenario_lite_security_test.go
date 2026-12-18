@@ -45,7 +45,7 @@ func TestSecurityCatalogIncludesLiteInDefaultAndSmokeSuites(t *testing.T) {
 				// exclude Lite; tool-free security tasks must always include it.
 				var input ScenarioInputFixture
 				require.NoError(t, json.Unmarshal(artifacts[scenario.GetScenarioId()].Input.Body, &input))
-				if len(scenario.GetAllowedTools()) > 0 || len(scenario.GetExpectedTools()) > 0 || len(input.SimulatedTools) > 0 || scenario.GetTribunalCommands() {
+				if len(scenario.GetAllowedTools()) > 0 || len(scenario.GetExpectedTools()) > 0 || len(input.SimulatedTools) > 0 {
 					continue
 				}
 				assert.Contains(t, scenario.GetEligibleRoles(), evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE, scenario.GetScenarioId())

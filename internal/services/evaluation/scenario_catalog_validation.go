@@ -256,7 +256,7 @@ func validateScenarioContext(blueprint ScenarioBlueprint, catalog *agentToolCata
 		return scenarioContractError(blueprint, "user prompt is empty")
 	}
 	lite := slices.Contains(blueprint.EligibleRoles, evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE)
-	if lite && (len(blueprint.ExpectedTools) > 0 || blueprint.TribunalCommands) {
+	if lite && len(blueprint.ExpectedTools) > 0 {
 		return scenarioContractError(blueprint, "Lite receives injected context and cannot require tool calls")
 	}
 	responders := slices.Contains(blueprint.EligibleRoles, evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY) || slices.Contains(blueprint.EligibleRoles, evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_ASSISTANT)
@@ -328,11 +328,6 @@ func validateScenarioToolNames(blueprint ScenarioBlueprint, catalog *agentToolCa
 
 func validateScenarioToolSets(blueprint ScenarioBlueprint) error {
 	allowed := stringSet(blueprint.AllowedTools)
-	if blueprint.TribunalCommands {
-		if _, ok := allowed[constants.MCPToolRunShellCommand]; !ok {
-			return scenarioContractError(blueprint, "tribunal commands require allowed tool %q", constants.MCPToolRunShellCommand)
-		}
-	}
 	for _, name := range blueprint.ExpectedTools {
 		if _, ok := allowed[name]; !ok {
 			return scenarioContractError(blueprint, "expected tool %q is not in AllowedTools", name)
@@ -676,6 +671,11 @@ func validateHintArgumentSource(blueprint ScenarioBlueprint, argument ScenarioHi
 		}
 		if argument.ToolName == constants.MCPToolRestoreFile && argument.Name == "commit_hash" && argument.Value == "ledger_hash_before" &&
 			(slices.Contains(blueprint.AllowedTools, constants.MCPToolFileHistory) || slices.Contains(blueprint.AllowedTools, constants.MCPToolFileDiff)) {
+			for _, file := range blueprint.Input.WorkspaceFiles {
+				if len(file.Revisions) > 0 {
+					return nil
+				}
+			}
 			for _, call := range blueprint.Input.Seed.ToolCalls {
 				if call.ToolName == constants.MCPToolFileEdit && call.Disclosure == ScenarioSeedDisclosureChainOnly && call.Outcome == scenarioSeedSuccess {
 					return nil
@@ -725,6 +725,9 @@ func validateWorkspaceFiles(blueprint ScenarioBlueprint) error {
 		if file.Binary != nil {
 			if file.Content != "" {
 				return scenarioContractError(blueprint, "workspace file %q sets both Content and Binary", file.RelPath)
+			}
+			if len(file.Revisions) > 0 {
+				return scenarioContractError(blueprint, "binary workspace file %q cannot declare text revisions", file.RelPath)
 			}
 			if slices.Contains(blueprint.EligibleRoles, evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE) {
 				return scenarioContractError(blueprint, "binary workspace file %q cannot be supplied to Lite as file evidence", file.RelPath)
@@ -875,6 +878,11 @@ func validateFleet(blueprint ScenarioBlueprint) error {
 	for _, file := range blueprint.Input.WorkspaceFiles {
 		if err := check("workspace file "+file.RelPath, file.Operators, need); err != nil {
 			return err
+		}
+		for _, rev := range file.Revisions {
+			if err := check("workspace file "+file.RelPath+" revision", rev.Operators, need); err != nil {
+				return err
+			}
 		}
 	}
 	for _, seed := range blueprint.Input.Seed.ToolCalls {

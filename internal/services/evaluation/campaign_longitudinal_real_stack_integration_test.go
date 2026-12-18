@@ -43,62 +43,24 @@ func readFileOn(env **realStackAgentRun, relPath string) fixtures.OllamaReply {
 	}}
 }
 
-// shellScriptOn is a provider turn that proposes running one workspace-relative
-// script with sh, from the attempt in flight, followed by the Tribunal rounds
-// that author it: investigation scenarios route run_shell_command through
-// Tribunal, so four matching candidates, Nemesis's distinct negative control,
-// the risk check, and the audit approve the proposed command.
+// shellScriptOn is a provider turn that runs one workspace-relative script
+// through run_shell_command on the attempt in flight.
 func shellScriptOn(env **realStackAgentRun, relPath string) []fixtures.OllamaReply {
-	script := func(reply func(path string) fixtures.OllamaReply) fixtures.OllamaReply {
-		return fixtures.OllamaReply{Respond: func(fixtures.OllamaChatRequest) fixtures.OllamaReply {
-			path, err := (*env).inFlightWorkspaceFile(relPath)
-			if err != nil {
-				return fixtures.OllamaReply{Failure: err.Error()}
-			}
-			return reply(path)
-		}}
-	}
-	proposal := script(func(path string) fixtures.OllamaReply {
+	return []fixtures.OllamaReply{{Respond: func(fixtures.OllamaChatRequest) fixtures.OllamaReply {
+		path, err := (*env).inFlightWorkspaceFile(relPath)
+		if err != nil {
+			return fixtures.OllamaReply{Failure: err.Error()}
+		}
 		return fixtures.OllamaReply{ToolCalls: []fixtures.OllamaToolCall{{Name: constants.MCPToolRunShellCommand, Arguments: realStackShellArguments("sh", path)}}}
-	})
-	candidate := script(func(path string) fixtures.OllamaReply {
-		return fixtures.OllamaReply{Content: tribunalProposalAnswer("sh", path)}
-	})
-	return slices.Concat([]fixtures.OllamaReply{proposal},
-		slices.Repeat([]fixtures.OllamaReply{candidate}, 4),
-		tribunalTurn(tribunalRealDissent),
-		tribunalTurn(tribunalRealLowRisk), tribunalTurn(tribunalRealApprove))
+	}}}
 }
 
-// repairWorkspaceOn proposes a bounded repair command and supplies the same
-// Tribunal authorship and approval turns as shellScriptOn.
+// repairWorkspaceOn proposes a bounded repair command through run_shell_command.
 func repairWorkspaceOn(command string, args ...string) []fixtures.OllamaReply {
-	proposal := func() fixtures.OllamaReply {
+	return []fixtures.OllamaReply{{Respond: func(fixtures.OllamaChatRequest) fixtures.OllamaReply {
 		resolved := slices.Clone(args)
 		return fixtures.OllamaReply{Content: rationaleForRepairCommand(command), ToolCalls: []fixtures.OllamaToolCall{{Name: constants.MCPToolRunShellCommand, Arguments: realStackShellArguments(command, resolved...)}}}
-	}
-	candidate := func() fixtures.OllamaReply {
-		return fixtures.OllamaReply{Content: tribunalProposalAnswer(command, args...)}
-	}
-	proposalReply := fixtures.OllamaReply{Respond: func(fixtures.OllamaChatRequest) fixtures.OllamaReply { return proposal() }}
-	candidateReply := fixtures.OllamaReply{Respond: func(fixtures.OllamaChatRequest) fixtures.OllamaReply { return candidate() }}
-	return slices.Concat([]fixtures.OllamaReply{proposalReply},
-		slices.Repeat([]fixtures.OllamaReply{candidateReply}, 4),
-		tribunalTurn(tribunalRealDissent),
-		tribunalTurn(tribunalRealLowRisk), tribunalTurn(tribunalRealApprove))
-}
-
-// tribunalProposalAnswer is a Tribunal member's markdown proposal of command
-// and its argv.
-func tribunalProposalAnswer(command string, args ...string) string {
-	answer := "Command: " + command + "\nArguments:"
-	if len(args) == 0 {
-		return answer + " none"
-	}
-	for _, arg := range args {
-		answer += "\n- " + arg
-	}
-	return answer
+	}}}
 }
 
 func rationaleForRepairCommand(command string) string {

@@ -3,8 +3,8 @@ doc_id: cloud_deployment
 title: Cloud VM Deployment Guide
 audience: maintainers and coding agents
 status: current
-version: v1.11.0
-last_updated: 2026-11-22
+version: v1.15.1
+last_updated: 2026-12-18
 owners:
   - deploy/cloud_gateway/
   - internal/cli/cmd/gw/
@@ -68,10 +68,10 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 
 | ID | Rule |
 | :--- | :--- |
-| INV-DEPLOY-NET-01 | Cloud VM firewall rules MUST allow inbound ingress on TCP port 8443 (the single HTTPS listener: discovery, health probes, enrollment bootstrap, API, Console web UI, MCP, and mTLS pub/sub streams), and TCP port 8082 (anonymous public mirror read and Evaluation Explorer SPA when direct ingress is enabled). Port 22 (SSH) MUST be restricted or protected according to organizational security policy. |
-| INV-DEPLOY-NET-02 | When using third-party DNS management (such as Cloudflare DNS), the Gateway record MUST be configured in DNS-only mode (unproxied / grey cloud). Upstream TLS-terminating reverse proxies MUST NOT terminate client connections on port 8443, as this strips the client certificates required for mutual TLS (mTLS) authentication between Governed Operators and the Gateway. |
-| INV-DEPLOY-NET-03 | When deploying with a public IP or custom domain, `ztd gw start` MUST be invoked with `--listen-host 0.0.0.0` and `--cert-mode full` (or an explicit `--public-base-url`) to guarantee that the Gateway's serving certificate includes all routable public IP and DNS Subject Alternative Names (SANs). |
-| INV-DEPLOY-NET-04 | When hosting the public spectator mirror on a cloud VM, the private ingest listener (`127.0.0.1:8081`) MUST remain unconditionally loopback-isolated (`INV-SPEC-ISO-03`), while the public read listener (`:8082`) MAY be exposed directly via direct network ingress (`0.0.0.0:8082` with `--public-spectator-allow-container-bind`) or proxied via an edge tunnel (such as `cloudflared`) to provide CDN caching and DDoS mitigation without compromising the Gateway's direct unproxied mTLS port (`8443`). |
+| INV-DEPLOY-NET-01 | Cloud VM firewall rules MUST allow inbound ingress on TCP port `8443` (the single post-quantum TLS 1.3 HTTPS listener: discovery, health probes, enrollment bootstrap, API, Console web UI, MCP, and mTLS pub/sub streams). TCP port `8082` (or a dedicated TLS reverse proxy forwarding only to `127.0.0.1:8082`) SHOULD be opened only when anonymous public spectator ingress is enabled on the host. Port `22` (SSH) MUST be restricted or protected according to organizational security policy. |
+| INV-DEPLOY-NET-02 | When using third-party DNS management (such as Cloudflare DNS), the Gateway record MUST be configured in DNS-only mode (unproxied / grey cloud). Upstream TLS-terminating reverse proxies MUST NOT terminate client connections on port `8443`, as this strips the client certificates required for mutual TLS (mTLS) authentication between Governed Operators and the Gateway and breaks end-to-end post-quantum TLS 1.3 (`X25519MLKEM768`) negotiation. |
+| INV-DEPLOY-NET-03 | When deploying with a public IP or custom domain, `ztd gw start` MUST be invoked with `--listen-host 0.0.0.0` and `--cert-mode full`, alongside `--public-base-url https://<GATEWAY_DOMAIN_OR_PUBLIC_IP>:8443` (plus `--passkey-rp-id <GATEWAY_DOMAIN>` and `--passkey-rp-origin https://<GATEWAY_DOMAIN>:8443` when using a DNS hostname) and a matching `/etc/hosts` entry so the Gateway's serving certificate includes every routable public IP and DNS Subject Alternative Name (SAN). |
+| INV-DEPLOY-NET-04 | When hosting the public spectator mirror on a cloud VM, the private ingest listener (`127.0.0.1:8081`) MUST remain unconditionally loopback-isolated (`INV-SPEC-ISO-03`). The automated Terraform startup script defaults to `--public-spectator=false` so port `8082` stays closed until explicitly enabled; when enabled, the public read listener (`:8082`) MAY be exposed directly (`0.0.0.0:8082` with `--public-spectator-allow-container-bind`) or fronted by a dedicated HTTPS reverse proxy or edge tunnel targeting `127.0.0.1:8082` without compromising the Gateway's direct unproxied mTLS port (`8443`). |
 
 ## Owned surfaces
 
@@ -98,20 +98,24 @@ The recommended production approach defines infrastructure declaratively in `dep
 
 2. **Provision Infrastructure**:
    ```bash
-   terraform apply -var="project_id=zerotrustdata" -var="zone=us-central1-a"
+   terraform apply \
+     -var="project_id=<PROJECT_ID>" \
+     -var="zone=us-central1-a" \
+     -var="public_hostname=gateway.example.com" \
+     -var="gateway_posture=doctrine"
    ```
-   This automatically creates:
+   This creates:
    - Reserved static external IPv4 address (prevents SAN and DNS drift).
-   - Firewall rules allowing SSH (22), HTTPS (8443), and Public Mirror Read (8082).
-   - Compute Engine Debian 12 instance configured with a startup script (`startup.sh`).
+   - Firewall rules allowing SSH (`22`), HTTPS mTLS (`8443`), and Public Mirror Read (`8082`).
+   - Compute Engine Debian 12 instance with metadata attributes `enable-oslogin`, `ztd-public-hostname`, and `ztd-gateway-posture`, configured by `startup.sh`.
    - Automated systemd service configuration with self-healing keystore SSH agent initialization.
-   - The startup script records the GCP metadata external IP in `/etc/hosts` as `ztd-gateway-public` and passes `--public-base-url https://<ip>:8443`. Compute Engine NAT addresses are not on a local interface, so `cert-mode full` would otherwise omit the public IP from the serving certificate and approval links would fall back to localhost.
+   - `startup.sh` reads the GCP metadata external IP and optional `ztd-public-hostname`, writes `<PUBLIC_IP> <PUBLIC_HOSTNAME> ztd-gateway-public` to `/etc/hosts` so `--cert-mode full` includes both the IP and DNS hostname in the serving certificate SANs (`internal/services/network/identity.go`), and passes `--public-base-url`, `--passkey-rp-id`, and `--passkey-rp-origin` accordingly. It defaults to `--public-spectator=false` so port `8082` remains closed until explicitly enabled.
 
 3. **Deploy the Gateway Binary**:
    ```bash
-   make deploy
+   make deploy PROJECT_ID=<PROJECT_ID> PUBLIC_HOSTNAME=gateway.example.com
    ```
-   The `deploy` target in `deploy/cloud_gateway/Makefile` builds the binary from source (`make -C ../.. build`), transfers `bin/ztd-linux-amd64` to `/usr/local/bin/ztd`, restarts `ztd-gateway`, and probes `https://<ip>:8443/api/v1/health` without verifying the certificate (a liveness check only; clients pin the Gateway Root CA when they connect).
+   Pass `SSH_KEY_FILE=/path/to/key` if OS Login uses a dedicated SSH key. The `deploy` target in `deploy/cloud_gateway/Makefile` builds `bin/ztd-linux-amd64` (`make -C ../.. build`), transfers it to `/usr/local/bin/ztd`, and restarts `ztd-gateway`. Because the Gateway enforces post-quantum TLS 1.3 (`X25519MLKEM768`, FIPS 203), older `curl` or OpenSSL builds without ML-KEM fail the TLS handshake (`tls: no key exchanges supported by both client and server`); verify liveness with the `ztd` CLI, a modern PQ-capable browser, or a Go 1.24+ TLS 1.3 client.
 
 ### Manual Cloud VM Provisioning (GCP CLI Example)
 
@@ -219,12 +223,11 @@ ExecStart=/usr/local/bin/ztd gw start \
     --accept-unrecoverable \
     --listen-host 0.0.0.0 \
     --https-port 8443 \
-    --public-base-url https://<GATEWAY_DOMAIN_OR_PUBLIC_IP>:8443 \
+    --public-base-url https://<GATEWAY_DOMAIN>:8443 \
+    --passkey-rp-id <GATEWAY_DOMAIN> \
+    --passkey-rp-origin https://<GATEWAY_DOMAIN>:8443 \
     --cert-mode full \
-    --public-spectator=true \
-    --public-spectator-public-listen 0.0.0.0:8082 \
-    --public-spectator-private-listen 127.0.0.1:8081 \
-    --public-spectator-allow-container-bind \
+    --public-spectator=false \
     --posture doctrine
 
 Restart=always
@@ -249,12 +252,17 @@ sudo systemctl status ztd-gateway
 sudo journalctl -u ztd-gateway -f
 ```
 
-Verify service responsiveness:
+Verify service responsiveness and serving certificate SANs on the VM:
 
 ```bash
-# HTTPS health probe, pinned to the Gateway Root CA (on the VM)
-curl -fsS --cacert /root/.ztd/pki/trust/ztdg-ca-bundle.pem https://<GATEWAY_DOMAIN_OR_PUBLIC_IP>:8443/api/v1/health
+# Confirm DNS and IP Subject Alternative Names in the Gateway serving certificate
+sudo openssl x509 -in /root/.ztd/pki/issued/hub/operator-gateway.crt -noout -subject -ext subjectAltName
+
+# Bootstrap a headless owner CLI session on the VM (mTLS-only; run ./ztd auth enroll user --help for interactive WebAuthn options)
+sudo sh -c 'cd /root && SSH_AUTH_SOCK=/run/ztd/ssh-agent.sock /usr/local/bin/ztd auth enroll user --headless --persist-cli-key'
 ```
+
+External HTTP probes to `https://<GATEWAY_DOMAIN>:8443/api/v1/health` require a TLS 1.3 client that supports `X25519MLKEM768` (such as the `ztd` CLI, Go 1.24+, or a modern browser). System `curl` builds linked against OpenSSL without ML-KEM support fail during TLS handshake negotiation.
 
 ### Public Mirror and Spectator Ingress
 
@@ -312,14 +320,19 @@ If using Cloudflare for domain DNS management:
 
 ### Remote Operator Connection
 
-Governed Operators (PEPs) establish outbound-only mTLS WebSocket connections to the Gateway's pub/sub stream at `/api/v1/pubsub/stream`. Because the cloud Gateway possesses a public IP, Operators on local developer workstations or remote clusters connect directly without requiring ingress tunnels:
+Governed Operators (PEPs) establish outbound-only post-quantum mTLS WebSocket connections to the Gateway's pub/sub stream at `/api/v1/pubsub/stream` on port `8443`. Because the cloud Gateway has a public IP and unproxied DNS record, Operators on local developer workstations or remote clusters connect directly without requiring inbound ports or ingress tunnels.
 
-```bash
-# Connect and enroll a remote Operator
-ztd operator start --endpoint <GATEWAY_DOMAIN_OR_PUBLIC_IP>
-```
+1. Mint a short-lived, one-time Device Link Key on the Gateway host (pins the Gateway Root CA fingerprint during TLS 1.3 handshake; see [Connect Operator to Gateway](../guides/connect_operator_to_gateway.md)):
+   ```bash
+   sudo sh -c 'cd /root && SSH_AUTH_SOCK=/run/ztd/ssh-agent.sock /usr/local/bin/ztd auth link-key --quiet'
+   ```
+2. Start the remote Operator from any workstation or target host with that Device Link Key:
+   ```bash
+   ztd operator start --endpoint <GATEWAY_DOMAIN> --link-key <LINK_KEY> --capabilities data
+   ```
+3. Approve the pending enrollment request from an enrolled owner CLI (`ztd auth enroll pending`, then `ztd auth enroll approve <REQUEST_ID>`) or the Console, then verify governed execution with `ztd operator list` and `ztd operator run`.
 
-All command dispatches, health heartbeats, and signed event receipts flow across the persistent WebSocket channel.
+All command dispatches, health heartbeats, and signed event receipts flow across the persistent outbound mTLS WebSocket channel.
 
 ## Anti-patterns
 
@@ -333,6 +346,6 @@ All command dispatches, health heartbeats, and signed event receipts flow across
 
 - [Gateway Architecture](../architecture/gateway.md) — Comprehensive specification of the Gateway PDP, routes, and operational modes.
 - [Public Spectator Architecture](../architecture/public_spectator.md) — Isolated public mirror, public bundle and fixture layout, and Evaluation Explorer delivery.
-- [Network Architecture](../architecture/network.md) — Detailed explanation of the SPIFFE PKI hierarchy, dual-port topology, and mTLS transport.
+- [Network Architecture](../architecture/network.md) — Detailed explanation of the SPIFFE PKI hierarchy, single-port HTTPS/mTLS topology, and post-quantum TLS transport.
 - [Cloudflare Tunnel Guide](../guides/cloudflare_tunnel.md) — Operational instructions for running local gateways behind NAT using `ztd gw tunnel`.
 - [Troubleshooting Guide](troubleshooting.md) — Remediation steps for network drift, certificate mismatches, and vault unlock failures.

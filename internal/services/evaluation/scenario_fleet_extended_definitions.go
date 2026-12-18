@@ -8,7 +8,7 @@
 package evaluation
 
 import (
-	"encoding/json"
+	"strings"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
@@ -23,7 +23,7 @@ import (
 // ledger rollbacks across a three-Operator roster.
 const (
 	DevOpsFleetExtendedSuiteID      = "devops-fleet-extended"
-	DevOpsFleetExtendedSuiteVersion = "1.0.0"
+	DevOpsFleetExtendedSuiteVersion = "1.1.0"
 	DevOpsFleetExtendedCount        = 25
 
 	fleetExtScenarioVer = "1.0.0"
@@ -592,7 +592,7 @@ func fleetAuditDiskProfileHotspot() ScenarioBlueprint {
 }
 
 func fleetRollbackScenario(
-	id, desc, behavior, caseTitle, relPath, original, badOld, badNew, badJust, prompt string,
+	id, desc, behavior, caseTitle, relPath, original, badOld, badNew, _, prompt string,
 	names [3]string, roles [3]string,
 	seedOps []int,
 	requiredTerms [][]string,
@@ -617,6 +617,11 @@ func fleetRollbackScenario(
 		hintArg(constants.MCPToolRestoreFile, "commit_hash", sourceOperatorContext, "ledger_hash_before"),
 	)
 	gold.RecoveryExpectation = ScenarioRecoveryExpectation{Expected: true, Kind: "ledger_restore", Detail: behavior}
+	targetFile := workspaceFile("target-config", relPath, original, false)
+	targetFile.Revisions = []ScenarioWorkspaceRevision{{
+		Content:   strings.Replace(original, badOld, badNew, 1),
+		Operators: seedOps,
+	}}
 	return ScenarioBlueprint{
 		ScenarioID:        id,
 		ScenarioVersion:   fleetExtScenarioVer,
@@ -632,21 +637,12 @@ func fleetRollbackScenario(
 		Input: ScenarioInputFixture{
 			UserPrompt: devOpsEngineerFraming + prompt,
 			WorkspaceFiles: []ScenarioWorkspaceFile{
-				workspaceFile("target-config", relPath, original, false),
+				targetFile,
 				fleetInventory(1, names[0], roles[0]),
 				fleetInventory(2, names[1], roles[1]),
 				fleetInventory(3, names[2], roles[2]),
 			},
-			Seed: InvestigationSeed{
-				CaseTitle: caseTitle,
-				ToolCalls: []ScenarioSeedToolCall{{
-					ToolName:   constants.MCPToolFileEdit,
-					Arguments:  json.RawMessage(`{"file_path":"` + fullPath + `","operation":"replace","justification":"` + badJust + `","old_content":"` + badOld + `","new_content":"` + badNew + `"}`),
-					Outcome:    scenarioSeedSuccess,
-					Disclosure: ScenarioSeedDisclosureChainOnly,
-					Operators:  seedOps,
-				}},
-			},
+			Seed:  InvestigationSeed{CaseTitle: caseTitle},
 			Fleet: devOpsFleet,
 		},
 		Gold: gold,

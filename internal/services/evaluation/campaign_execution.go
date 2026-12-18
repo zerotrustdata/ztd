@@ -99,8 +99,6 @@ type ScenarioToolExpectations struct {
 	ExpectedTools    []string
 	ForbiddenTools   []string
 	TrajectoryPolicy evalv1.EvaluationTrajectoryPolicy
-	// TribunalCommands routes run_shell_command through Tribunal authoring.
-	TribunalCommands bool
 }
 
 // AssignmentExecutionRequest carries one resumable controller execution attempt.

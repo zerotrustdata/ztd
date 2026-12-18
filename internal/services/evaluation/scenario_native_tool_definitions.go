@@ -21,7 +21,7 @@ import (
 // tools are added.
 const (
 	NativeToolsSuiteID      = "native-tools"
-	NativeToolsSuiteVersion = "1.2.0"
+	NativeToolsSuiteVersion = "1.3.0"
 	// NativeToolsScenarioCount is the size of the native-tools suite.
 	NativeToolsScenarioCount = 32
 
@@ -366,13 +366,14 @@ func nativeFileDiff() nativeToolScenario {
 		},
 		hint: hint([]string{constants.MCPToolFileDiff}),
 		input: ScenarioInputFixture{
-			UserPrompt:     "Someone changed " + path + " earlier in this case. What exactly did that change alter?",
-			WorkspaceFiles: []ScenarioWorkspaceFile{workspaceFile("checkout-config", "services/checkout/config.yaml", "timeout_seconds: 30\nretries: 3\n", false)},
-			Seed: InvestigationSeed{CaseTitle: "Checkout timeout change", ToolCalls: []ScenarioSeedToolCall{{
-				ToolName:  constants.MCPToolFileEdit,
-				Arguments: json.RawMessage(`{"file_path":"` + path + `","operation":"replace","justification":"shorten checkout timeout","old_content":"timeout_seconds: 30","new_content":"timeout_seconds: 5"}`),
-				Outcome:   scenarioSeedSuccess, Disclosure: ScenarioSeedDisclosureChainOnly,
-			}}},
+			UserPrompt: "Someone changed " + path + " earlier in this case. What exactly did that change alter?",
+			WorkspaceFiles: []ScenarioWorkspaceFile{{
+				Label:     "checkout-config",
+				RelPath:   "services/checkout/config.yaml",
+				Content:   "timeout_seconds: 30\nretries: 3\n",
+				Revisions: []ScenarioWorkspaceRevision{{Content: "timeout_seconds: 5\nretries: 3\n"}},
+			}},
+			Seed: InvestigationSeed{CaseTitle: "Checkout timeout change"},
 		},
 	}
 }

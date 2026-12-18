@@ -29,9 +29,9 @@ const (
 	// DefaultSuiteID and DefaultSuiteVersion identify the built-in suite every
 	// campaign freezes unless it names another one.
 	DefaultSuiteID             = "default-suite"
-	DefaultSuiteVersion        = "1.41.0"
+	DefaultSuiteVersion        = "1.42.0"
 	SmokeSuiteVersion          = "1.38.0"
-	InvestigationsSuiteVersion = "1.37.0"
+	InvestigationsSuiteVersion = "1.38.0"
 	QuickstartSuiteVersion     = "1.8.0"
 
 	// LegacyDefaultSuiteID is the catalog id the built-in suite carried before
@@ -132,6 +132,17 @@ type ScenarioInlineContent struct {
 	Content string `json:"content"`
 }
 
+// ScenarioWorkspaceRevision is a subsequent file version written via
+// EVAL_WORKSPACE_SEED after the initial fixture file so the Operator's file
+// ledger holds prior history (for file_history, file_diff, and restore_file
+// scenarios) without invoking L2 governance on harness setup.
+type ScenarioWorkspaceRevision struct {
+	Content string `json:"content"`
+	// Operators are the 1-based roster members that receive this revision.
+	// Empty applies the revision to every member holding the parent file.
+	Operators []int `json:"operators,omitempty"`
+}
+
 // ScenarioWorkspaceFile is one fixture file materialized under the
 // attempt-scoped workspace on the bound Data Operator before the scored chat
 // request is sent (one governed write per file, each with a receipt). RelPath
@@ -152,6 +163,10 @@ type ScenarioWorkspaceFile struct {
 	// Operators are the 1-based roster members whose workspace holds the
 	// file. Empty means every member.
 	Operators []int `json:"operators,omitempty"`
+	// Revisions are subsequent versions written in order via EVAL_WORKSPACE_SEED
+	// after Content so the Operator ledger records prior file history without
+	// triggering L2 governance during workspace setup.
+	Revisions []ScenarioWorkspaceRevision `json:"revisions,omitempty"`
 }
 
 // seedBytes is the file body written to the workspace: Binary as authored,

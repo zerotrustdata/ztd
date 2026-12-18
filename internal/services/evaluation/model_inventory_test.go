@@ -23,8 +23,9 @@ func TestComputeHomogeneousMatrixSize(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, uint64(200), ComputeHomogeneousMatrixSize(1))
 	assert.Equal(t, uint64(800), ComputeHomogeneousMatrixSize(4))
-	assert.Equal(t, uint64(193), ComputeHomogeneousMatrixSizeForPosture(1, evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_CONSENSUS))
-	assert.Equal(t, uint64(772), ComputeHomogeneousMatrixSizeForPosture(4, evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_NOTARY))
+	assert.Equal(t, uint64(200), ComputeHomogeneousMatrixSizeForPosture(1, evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_CONSENSUS))
+	assert.Equal(t, uint64(200), ComputeHomogeneousMatrixSizeForPosture(1, evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_RATIFY))
+	assert.Equal(t, uint64(800), ComputeHomogeneousMatrixSizeForPosture(4, evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_NOTARY))
 }
 
 func TestBuildModelVariantsFromProviderInventory_SortsAndDedupes(t *testing.T) {

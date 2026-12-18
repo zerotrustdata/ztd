@@ -1819,14 +1819,9 @@ type targetDispatch struct {
 // fanOut dispatches records, one per roster target, through the shared
 // bounded pool. The scenario budget is held once for the group and credited
 // the longest single vote-retry wait: the targets wait in parallel, so their
-// waits overlap. Tribunal deliberations run one target at a time, because
-// their member inferences append to the trace's model calls, whose retry
-// chains must stay back to back.
+// waits overlap.
 func (r *agentRun) fanOut(ctx context.Context, spec agentToolSpec, request agentToolRequest, records []AgentToolCall) ([]AgentToolCall, error) {
 	concurrency := min(len(records), constants.OperatorFanOutMaxConcurrency)
-	if r.fanOutUsesTribunal(request, records) {
-		concurrency = 1
-	}
 	started := time.Now()
 	r.budget.hold()
 	answers := fanout.Run(len(records), concurrency, func(i int) targetDispatch {
@@ -1859,15 +1854,13 @@ func (r *agentRun) fanOut(ctx context.Context, spec agentToolSpec, request agent
 	return completed, nil
 }
 
-// runOnTarget runs one fanned-out dispatch on its roster target.
-func (r *agentRun) runOnTarget(ctx context.Context, spec agentToolSpec, request agentToolRequest, record AgentToolCall) targetDispatch {
+// runOnTarget runs one fanned-out dispatch on its roster target through the
+// Gateway's governed dispatch pipeline; the Gateway's active posture alone
+// determines L1/L2/L3 enforcement.
+func (r *agentRun) runOnTarget(ctx context.Context, spec agentToolSpec, _ agentToolRequest, record AgentToolCall) targetDispatch {
 	member, err := r.trace.TargetMember(record)
 	if err != nil {
 		return targetDispatch{err: err}
-	}
-	if r.usesTribunal(request, member) {
-		record, err := r.runTribunal(ctx, record, *request.Shell, member)
-		return targetDispatch{record: record, err: err}
 	}
 	argsJSON, failure, err := harnessDispatchArguments(spec, record.ArgumentsJSON, member, r.trace.InvestigationID)
 	if err != nil {

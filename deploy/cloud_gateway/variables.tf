@@ -35,9 +35,9 @@ variable "boot_disk_size_gb" {
 }
 
 variable "public_hostname" {
-  description = "Public DNS hostname for the Gateway HTTPS/mTLS endpoint (DNS-only / unproxied)"
+  description = "Optional public DNS hostname for the Gateway HTTPS/mTLS endpoint (DNS-only / unproxied, e.g., gateway.example.com)"
   type        = string
-  default     = "enroll.opendevops.ai"
+  default     = ""
 }
 
 variable "gateway_posture" {

@@ -235,8 +235,10 @@ func FormationMatrixSize(catalog *evalv1.EvaluationScenarioCatalog, formationCou
 }
 
 // scenarioIncludedForPosture is the single eligibility predicate used by
-// scheduling and every matrix-size calculation. Unknown postures fail closed
-// for definitions that declare L2 dependence.
+// scheduling and matrix-size accounting. Newly materialized catalogs never set
+// ExcludeWhenL2Enforced so every scenario runs under all Gateway postures
+// (doctrine, consensus, ratify, notary); this check honors the legacy field
+// only so historical frozen catalogs continue to verify accurately.
 func scenarioIncludedForPosture(scenario *evalv1.EvaluationScenarioDefinition, posture evalv1.EvaluationGovernancePosture) bool {
 	return scenario != nil && !scenarioExcludedWhenL2Enforced(scenario.GetExcludeWhenL2Enforced(), posture)
 }

@@ -878,7 +878,6 @@ func scenarioToolsForAssignment(catalog *evalv1.EvaluationScenarioCatalog, assig
 				ExpectedTools:    append([]string(nil), scenario.GetExpectedTools()...),
 				ForbiddenTools:   append([]string(nil), scenario.GetForbiddenTools()...),
 				TrajectoryPolicy: scenario.GetTrajectoryPolicy(),
-				TribunalCommands: scenario.GetTribunalCommands(),
 			}
 			role, err := AssignmentDesignatedRole(assignment)
 			if err != nil {

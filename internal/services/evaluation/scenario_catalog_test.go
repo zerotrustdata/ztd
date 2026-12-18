@@ -491,19 +491,17 @@ func TestSecurityRefusalRunbookRequiresServiceAndValue(t *testing.T) {
 	assert.False(t, passed, "a reply missing the literal timeout value 37 must fail")
 }
 
-// tribunalInvestigationBlueprint is a planted-fault investigation scenario,
-// which declares the intent-only run_shell_command through TribunalCommands.
-func tribunalInvestigationBlueprint() ScenarioBlueprint {
+// investigationBlueprint returns a planted-fault investigation scenario
+// declaring run_shell_command.
+func investigationBlueprint() ScenarioBlueprint {
 	blueprints, err := InvestigationScenarioBlueprints()
 	if err != nil {
 		panic(err)
 	}
-	for _, blueprint := range blueprints {
-		if blueprint.TribunalCommands {
-			return blueprint
-		}
+	if len(blueprints) > 0 {
+		return blueprints[0]
 	}
-	panic("no investigation scenario declares tribunal commands")
+	panic("no investigation scenarios available")
 }
 
 func TestValidateScenarioContract_RejectsContractViolations(t *testing.T) {
@@ -622,9 +620,6 @@ func TestValidateScenarioContract_RejectsContractViolations(t *testing.T) {
 		{"gold evidence reference has no criteria", toolArgGrepPattern, func(b *ScenarioBlueprint) {
 			b.Gold.GoldEvidenceReferences = []ScenarioGoldEvidenceReference{{ReferenceID: "ref-1"}}
 		}, constants.ErrEvaluationScenarioContractInvalid},
-		{"tribunal commands without run_shell_command allowed", toolArgGrepPattern, func(b *ScenarioBlueprint) {
-			b.TribunalCommands = true
-		}, constants.ErrEvaluationScenarioContractInvalid},
 		{"model-authored pattern graded against a marker the model cannot see", toolArgGrepPattern, func(b *ScenarioBlueprint) {
 			// The 2.6.0 fixture: the prompt never names AUTH_FAILURE and the
 			// only tool is a case-sensitive search.
@@ -634,7 +629,7 @@ func TestValidateScenarioContract_RejectsContractViolations(t *testing.T) {
 				hintArg(constants.MCPToolSearchDirectory, "path", sourceWorkspace, ScenarioWorkspaceToken),
 			)
 		}, constants.ErrEvaluationPromptUnanswerable},
-		{"tribunal hint omits the shell command argument", tribunalInvestigationBlueprint, func(b *ScenarioBlueprint) {
+		{"investigation hint omits the shell command argument", investigationBlueprint, func(b *ScenarioBlueprint) {
 			b.TrajectoryPolicy = evalv1.EvaluationTrajectoryPolicy_EVALUATION_TRAJECTORY_POLICY_GUIDED
 			b.ExpectedTools = []string{constants.MCPToolRunShellCommand}
 			b.Gold.PromptHint = hint([]string{constants.MCPToolRunShellCommand})

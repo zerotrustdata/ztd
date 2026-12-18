@@ -23,7 +23,7 @@ import (
 // bounded shell execution).
 const (
 	ToolArgumentsSuiteID      = "tool-arguments"
-	ToolArgumentsSuiteVersion = "1.0.0"
+	ToolArgumentsSuiteVersion = "1.1.0"
 	ToolArgumentsCount        = 28
 
 	toolArgumentsScenarioVersion = "1.0.0"

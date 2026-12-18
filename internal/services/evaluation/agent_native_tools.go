@@ -24,7 +24,6 @@ import (
 	"github.com/zerotrustdata/ztd/internal/services/governance"
 	"github.com/zerotrustdata/ztd/internal/services/mcp"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
-	tribunalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/tribunal/v1"
 )
 
 // Agent tool defaults and argument keys.
@@ -209,11 +208,6 @@ func (c *agentToolCatalog) ToolNames() []string {
 // Scope creates an agentToolScope matching scenario expectations.
 func (c *agentToolCatalog) Scope(tools ScenarioToolExpectations) (agentToolScope, error) {
 	surface := stringSet(tools.AllowedTools)
-	if tools.TribunalCommands {
-		if _, ok := surface[constants.MCPToolRunShellCommand]; !ok {
-			return agentToolScope{}, fmt.Errorf("evaluation: agent tool scope: tribunal commands require allowed tool %s: %w", constants.MCPToolRunShellCommand, constants.ErrEvaluationScenarioContractInvalid)
-		}
-	}
 	for _, name := range tools.ForbiddenTools {
 		surface[name] = struct{}{}
 	}
@@ -223,7 +217,7 @@ func (c *agentToolCatalog) Scope(tools ScenarioToolExpectations) (agentToolScope
 		}
 	}
 	if tools.ContextOnly {
-		if len(tools.ExpectedTools) > 0 || tools.TribunalCommands {
+		if len(tools.ExpectedTools) > 0 {
 			return agentToolScope{}, fmt.Errorf("evaluation: context-only role cannot require tools: %w", constants.ErrEvaluationScenarioContractInvalid)
 		}
 		return agentToolScope{}, nil
@@ -620,40 +614,6 @@ func receiptExecutionFailure(receipt *operatorv1.EventReceipt) (*agentToolFailur
 	return &agentToolFailure{
 		ErrorType:  errType,
 		Error:      summary,
-		ResultJSON: body,
-	}, nil
-}
-
-// tribunalOutcomeFailure renders a non-approved TribunalIntentResult in
-// canonical protojson wire form.
-func tribunalOutcomeFailure(result *tribunalv1.TribunalIntentResult) (*agentToolFailure, error) {
-	if result == nil {
-		return nil, fmt.Errorf("evaluation: encode tribunal outcome: %w", constants.ErrMissingRequiredField)
-	}
-	wire := &tribunalv1.TribunalIntentResult{
-		Outcome:       result.GetOutcome(),
-		RiskRationale: result.GetRiskRationale(),
-		RiskFeedback:  result.GetRiskFeedback(),
-		AuditFailure:  result.GetAuditFailure(),
-	}
-	body, err := marshalCanonicalProtoJSON(wire)
-	if err != nil {
-		return nil, fmt.Errorf("evaluation: encode tribunal outcome: %w", err)
-	}
-	text := wire.GetOutcome().String()
-	switch wire.GetOutcome() {
-	case tribunalv1.TribunalOutcome_TRIBUNAL_OUTCOME_BLOCKED:
-		if wire.GetRiskRationale() != "" {
-			text = wire.GetRiskRationale()
-		}
-	case tribunalv1.TribunalOutcome_TRIBUNAL_OUTCOME_AUDIT_FAILED:
-		if wire.GetAuditFailure() != "" {
-			text = wire.GetAuditFailure()
-		}
-	}
-	return &agentToolFailure{
-		ErrorType:  wire.GetOutcome().String(),
-		Error:      text,
 		ResultJSON: body,
 	}, nil
 }

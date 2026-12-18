@@ -277,14 +277,11 @@ func ComputeHomogeneousMatrixSize(variantCount uint64) uint64 {
 }
 
 // ComputeHomogeneousMatrixSizeForPosture returns the built-in default suite
-// width for a governance posture. The default posture-neutral inventory width
-// remains doctrine; rollout manifests also record the L2-enforced width.
-func ComputeHomogeneousMatrixSizeForPosture(variantCount uint64, posture evalv1.EvaluationGovernancePosture) uint64 {
+// width for a governance posture. All newly authored scenarios execute under
+// every Gateway posture (doctrine, consensus, ratify, notary).
+func ComputeHomogeneousMatrixSizeForPosture(variantCount uint64, _ evalv1.EvaluationGovernancePosture) uint64 {
 	var cellsPerVariant uint64
 	for _, blueprint := range scenarioBlueprints() {
-		if scenarioExcludedWhenL2Enforced(scenarioRequiresL2(blueprint), posture) {
-			continue
-		}
 		cellsPerVariant += uint64(len(blueprint.EligibleRoles))
 	}
 	return variantCount * cellsPerVariant
