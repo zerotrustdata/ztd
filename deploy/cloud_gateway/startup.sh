@@ -41,6 +41,7 @@ fi
 PUBLIC_IP=""
 PUBLIC_HOSTNAME=""
 GATEWAY_POSTURE="doctrine"
+PUBLIC_SPECTATOR="false"
 if command -v curl >/dev/null 2>&1; then
     PUBLIC_IP="$(curl -fsS -m 2 -H "Metadata-Flavor: Google" \
         "http://metadata.google.internal/computeMetadata/v1/instance/network-interfaces/0/access-configs/0/external-ip" || true)"
@@ -50,6 +51,11 @@ if command -v curl >/dev/null 2>&1; then
         "http://metadata.google.internal/computeMetadata/v1/instance/attributes/ztd-gateway-posture" || true)"
     if [ -n "$METADATA_POSTURE" ]; then
         GATEWAY_POSTURE="$METADATA_POSTURE"
+    fi
+    METADATA_SPECTATOR="$(curl -fsS -m 2 -H "Metadata-Flavor: Google" \
+        "http://metadata.google.internal/computeMetadata/v1/instance/attributes/ztd-public-spectator" || true)"
+    if [ "$METADATA_SPECTATOR" = "true" ]; then
+        PUBLIC_SPECTATOR="true"
     fi
 fi
 
@@ -78,7 +84,12 @@ EXEC_START="/usr/local/bin/ztd gw start --follow --accept-unrecoverable --listen
 if [ -n "$PUBLIC_HOST_ARGS" ]; then
     EXEC_START="${EXEC_START} ${PUBLIC_HOST_ARGS}"
 fi
-EXEC_START="${EXEC_START} --public-spectator=false --posture ${GATEWAY_POSTURE}"
+if [ "$PUBLIC_SPECTATOR" = "true" ]; then
+    EXEC_START="${EXEC_START} --public-spectator=true --public-spectator-public-listen 127.0.0.1:8082 --public-spectator-private-listen 127.0.0.1:8081 --public-spectator-trusted-proxy-cidr 127.0.0.1/32"
+else
+    EXEC_START="${EXEC_START} --public-spectator=false"
+fi
+EXEC_START="${EXEC_START} --posture ${GATEWAY_POSTURE}"
 
 # 5. Install self-healing systemd service
 echo "[ztd-init] Writing systemd unit /etc/systemd/system/ztd-gateway.service..."

@@ -8,6 +8,7 @@
 package testutil
 
 import (
+	"context"
 	"log/slog"
 	"os"
 	"strings"
@@ -111,15 +112,12 @@ func TestNewTestLogger(t *testing.T) {
 			},
 		},
 		{
-			name: "DoesNotPanic",
+			name: "DiscardsEveryLevel",
 			test: func(t *testing.T, logger *slog.Logger) {
 				t.Helper()
-				assert.NotPanics(t, func() {
-					logger.Info("info message")
-					logger.Info("debug message")
-					logger.Error("error message")
-					logger.Warn("warn message")
-				})
+				for _, level := range []slog.Level{slog.LevelDebug, slog.LevelInfo, slog.LevelWarn, slog.LevelError} {
+					assert.False(t, logger.Enabled(context.Background(), level), "level %s must be discarded", level)
+				}
 			},
 		},
 	}
@@ -149,13 +147,12 @@ func TestNewVerboseTestLogger(t *testing.T) {
 			},
 		},
 		{
-			name: "WritesToTestLog",
+			name: "EnablesEveryLevelIncludingDebug",
 			test: func(t *testing.T, logger *slog.Logger) {
 				t.Helper()
-				assert.NotPanics(t, func() {
-					logger.Info("verbose test log message")
-					logger.Info("verbose debug message")
-				})
+				for _, level := range []slog.Level{slog.LevelDebug, slog.LevelInfo, slog.LevelWarn, slog.LevelError} {
+					assert.True(t, logger.Enabled(context.Background(), level), "level %s must reach t.Log", level)
+				}
 			},
 		},
 	}
