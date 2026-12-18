@@ -10,27 +10,9 @@ package eval
 import (
 	"testing"
 
-	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/zerotrustdata/ztd/internal/constants"
 )
-
-func remoteOperator(id, session string, cfg *operatorv1.OperatorRuntimeConfig) *operatorv1.OperatorDocument {
-	return &operatorv1.OperatorDocument{
-		Id:                id,
-		OperatorSessionId: session,
-		Status:            string(constants.OperatorStatusActive),
-		OperatorType:      string(constants.OperatorTypeRemote),
-		RuntimeConfig:     cfg,
-	}
-}
-
-func inferenceOperatorFixture(id, session string) *operatorv1.OperatorDocument {
-	return remoteOperator(id, session, &operatorv1.OperatorRuntimeConfig{Capabilities: []string{string(constants.OperatorCapabilityInference)}, InferenceOllamaEndpoint: "http://provider.example:11434"})
-}
 
 func TestEvalGroupHasNoSessionFlags(t *testing.T) {
 	group := evalCmdWithConfig(nativeEvalDeps{})

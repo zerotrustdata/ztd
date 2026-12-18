@@ -227,12 +227,6 @@ func parseUserID(value string) int32 {
 	return int32(id)
 }
 
-type ContainerInfo struct {
-	IsContainer bool     `json:"is_container"`
-	Runtime     string   `json:"container_runtime"`
-	Signals     []string `json:"container_signals"`
-}
-
 func GetDiskDetails() models.HeartbeatDiskDetails {
 	return GetDiskDetailsForPath("C:\\")
 }

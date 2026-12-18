@@ -147,12 +147,6 @@ func GetEnvironmentDetails(pwd, lang, term, tz string) models.HeartbeatEnvironme
 	}
 }
 
-type ContainerInfo struct {
-	IsContainer bool     `json:"is_container"`
-	Runtime     string   `json:"container_runtime"`
-	Signals     []string `json:"container_signals"`
-}
-
 func GetHostname() string {
 	hostname, err := os.Hostname()
 	if err != nil {

@@ -88,27 +88,6 @@ type Tool struct {
 	InputSchema *mcp.InputSchema `json:"inputSchema"`
 }
 
-// MCPToolsCapability declares the tools capability for the MCP initialize handshake.
-type MCPToolsCapability struct{}
-
-// MCPCapabilities represents the capabilities object in the MCP initialize response.
-type MCPCapabilities struct {
-	Tools MCPToolsCapability `json:"tools"`
-}
-
-// InitializeResult is the result payload for initialize.
-type InitializeResult struct {
-	ProtocolVersion string          `json:"protocolVersion"`
-	Capabilities    MCPCapabilities `json:"capabilities"`
-	ServerInfo      ServerInfo      `json:"serverInfo"`
-}
-
-// ServerInfo contains server information for initialize.
-type ServerInfo struct {
-	Name    string `json:"name"`
-	Version string `json:"version"`
-}
-
 // ─── stdio: governed proxy (the only supported mode) ────────────────────────
 
 func mcpStdioCmd() *cobra.Command {

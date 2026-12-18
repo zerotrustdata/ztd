@@ -24,19 +24,9 @@ import (
 	"github.com/zerotrustdata/ztd/internal/marshaler"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
-	storage "github.com/zerotrustdata/ztd/internal/services/storage"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 	commonv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/common/v1"
 )
-
-func newTestSuspendedStore(t *testing.T) storage.SuspendedTransactionStore {
-	t.Helper()
-	logger := testutil.NewTestLogger()
-	db, err := openTestDB(t, newTestFileSvc(t), logger)
-	require.NoError(t, err)
-	t.Cleanup(func() { db.Close() })
-	return db.GetSuspendedStore()
-}
 
 func TestGatewayL3Notary_CLIVerifier_RejectsInactiveUser(t *testing.T) {
 	logger := testutil.NewTestLogger()

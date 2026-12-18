@@ -28,7 +28,6 @@ import (
 
 // Agent tool defaults and argument keys.
 const (
-	agentToolDefaultReadMaxLines = 400
 	agentToolDefaultHistoryLimit = 20
 
 	agentToolArgCommand = "command"

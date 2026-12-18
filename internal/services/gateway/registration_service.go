@@ -34,7 +34,6 @@ const (
 	// Session binding KV prefixes
 	sessionWebBindPrefix      = "ztd:sessions:web:"
 	sessionOperatorBindPrefix = "ztd:sessions:operator:"
-	sessionCLIBindPrefix      = "ztd:sessions:cli:"
 	sessionBindSuffix         = ":bind"
 )
 

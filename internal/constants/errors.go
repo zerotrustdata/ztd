@@ -170,7 +170,6 @@ var (
 	// Process manager errors
 	ErrProcessStartFailed            = errors.New("process start failed")
 	ErrProcessStopFailed             = errors.New("process stop failed")
-	ErrProcessFindFailed             = errors.New("failed to find process")
 	ErrPortUnavailable               = errors.New("port unavailable")
 	ErrInvalidPosture                = errors.New("invalid posture")
 	ErrEnvelopePostureMissing        = errors.New("governance envelope missing posture: gateway must set posture at envelope construction time")
@@ -299,8 +298,6 @@ var (
 	ErrMCPValidateHostnameNullBytes                = errors.New("hostname must not contain null bytes")
 	ErrMCPValidateHostnameDangerousChar            = errors.New("hostname contains dangerous character")
 	ErrMCPValidateHostnamesEmpty                   = errors.New("hostnames list cannot be empty")
-	ErrMCPValidateOperatorArgsNullBytes            = errors.New("argument must not contain null bytes")
-	ErrMCPValidateOperatorArgsDangerousChar        = errors.New("argument contains dangerous character")
 
 	// ErrMCPToolUnsupportedPlatform marks a native tool whose OS data source
 	// (/proc, systemctl, kernel log) does not exist on this host.
@@ -706,7 +703,6 @@ var (
 	ErrVaultNotInitialized     = errors.New("vault not initialized")
 	ErrVaultKeyReadFailed      = errors.New("failed to read vault key file")
 	ErrVaultKeyDecodeFailed    = errors.New("failed to decode vault key")
-	ErrVaultKeyInvalidSize     = errors.New("invalid vault key size")
 	ErrVaultKeyGenerateFailed  = errors.New("failed to generate vault key")
 	ErrVaultHeaderCreateFailed = errors.New("failed to create vault header")
 	ErrVaultHeaderSaveFailed   = errors.New("failed to save vault header")
@@ -789,7 +785,6 @@ var (
 
 	// CLI L3 notary errors
 	ErrCLIL3TransactionHashRequired     = errors.New("transaction_hash required for CLI L3 verification")
-	ErrCLIL3CertFingerprintRequired     = errors.New("mtls_cert_fingerprint required for CLI L3 verification")
 	ErrCLIL3UserInactive                = errors.New("user is not active")
 	ErrCLIL3SessionIDRequired           = errors.New("cli_session_id required for CLI L3 verification")
 	ErrCLIL3SessionNotFound             = errors.New("CLI session not found")
@@ -838,7 +833,6 @@ var (
 	ErrDBControllerBodyEmpty           = errors.New("body must not be empty")
 
 	// Signer controller errors
-	ErrSignerControllerBodyReadFailed  = errors.New("failed to read body")
 	ErrSignerControllerInvalidSignerID = errors.New("invalid signer id")
 
 	// Authorization errors
@@ -961,7 +955,6 @@ var (
 	ErrOperatorActuatorKeyInvalid           = errors.New("operator actuator public key invalid")
 	ErrOperatorActuatorKeyChanged           = errors.New("operator actuator public key differs from bound key")
 	ErrOperatorAuditorKeyInvalid            = errors.New("operator auditor public key invalid")
-	ErrOperatorAuditorKeyChanged            = errors.New("operator auditor public key differs from bound key")
 	ErrReceiptSignerNotBound                = errors.New("receipt signer is not the executing operator's bound actuator key")
 	ErrL5ActuatorRehydrate                  = errors.New("L5Actuator: failed to rehydrate payload")
 	ErrPKICSRSignatureCheck                 = errors.New("pki: CSR signature check failed")
@@ -1037,11 +1030,6 @@ var (
 	ErrRegistrationFailedToUpdateBoundSessions    = errors.New("failed to update bound sessions document")
 	ErrRegistrationFailedToBindOperator           = errors.New("failed to bind Operator for target context")
 	ErrRegistrationFailedToUnbindOperator         = errors.New("failed to unbind Operator from web session")
-
-	// Script template errors
-	ErrScriptTemplateNotInitialized = errors.New("script template not initialized - call Init() first")
-	ErrScriptTemplateParseFailed    = errors.New("failed to parse script template")
-	ErrScriptTemplateRenderFailed   = errors.New("failed to render script template")
 
 	// Governance/Transaction errors
 	ErrTxInvalidEnvelope         = errors.New("TX_INVALID_ENVELOPE: failed to decode GovernanceEnvelope JSON")
@@ -1599,7 +1587,6 @@ var (
 	ErrHarnessTargetAmbiguous                = errors.New("harness: target operator matches more than one roster member")
 	ErrHarnessTargetSingle                   = errors.New("harness: this tool runs on exactly one roster Operator")
 	ErrHarnessFanOutMismatch                 = errors.New("harness: fan-out dispatches differ from the targets the signed request resolves to")
-	ErrHarnessFanOutTargetUnclaimed          = errors.New("harness: receipt was signed by an Operator outside the roster")
 	ErrEvaluationScenarioRolesUnassigned     = errors.New("evaluation: scenario has no valid eligible roles")
 	ErrEvaluationAssignmentCellDuplicate     = errors.New("evaluation: assignment matrix schedules the same stack, scenario and role twice")
 	ErrEvaluationScenarioContractInvalid     = errors.New("evaluation: scenario contract is invalid")
@@ -1635,7 +1622,6 @@ var (
 	ErrEvaluationBackupEmpty                 = errors.New("evaluation: no evaluation evidence to back up")
 	ErrEvaluationBackupManifestInvalid       = errors.New("evaluation: backup manifest is missing or invalid")
 	ErrEvaluationBackupIntegrity             = errors.New("evaluation: backup file does not match its manifest digest")
-	ErrEvaluationBackupConflict              = errors.New("evaluation: restore would overwrite different existing evidence")
 	ErrEvaluationBackupUnsupportedEntry      = errors.New("evaluation: backup source contains an unsupported entry type")
 	ErrEvaluationBackupNone                  = errors.New("evaluation: no backup snapshot found")
 	ErrEvaluationBackupPurgePathInvalid      = errors.New("evaluation: backup purge path is not beneath an evaluation evidence tree")

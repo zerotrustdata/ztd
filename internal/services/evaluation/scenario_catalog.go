@@ -126,11 +126,6 @@ func BuildSmokeGateScenarioCatalog() (*evalv1.EvaluationScenarioCatalog, map[str
 	return BuildBuiltinSuiteCatalog(SmokeSuiteID)
 }
 
-// LoadSmokeGateScenarioCatalog returns the validated built-in smoke suite catalog.
-func LoadSmokeGateScenarioCatalog() (*evalv1.EvaluationScenarioCatalog, map[string]ScenarioArtifacts, error) {
-	return LoadBuiltinSuiteCatalog(SmokeSuiteID)
-}
-
 // ValidateScenarioCatalog verifies the structure of any suite's frozen
 // catalog: identity, schema, digest, and every scenario's fixture binding. It
 // puts no constraint on how many scenarios a suite has or how they are spread

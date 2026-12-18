@@ -125,10 +125,6 @@ func takeDPAPIOutput(out *windows.DataBlob) []byte {
 	return dst
 }
 
-func dpapiProtect(plaintext []byte) ([]byte, error) {
-	return dpapiProtectWithEntropy(plaintext, dpapiEntropy)
-}
-
 func dpapiProtectWithEntropy(plaintext, entropy []byte) ([]byte, error) {
 	var out windows.DataBlob
 	err := windows.CryptProtectData(dpapiBlob(plaintext), nil, dpapiBlob(entropy), 0, nil, windows.CRYPTPROTECT_UI_FORBIDDEN, &out)
@@ -136,10 +132,6 @@ func dpapiProtectWithEntropy(plaintext, entropy []byte) ([]byte, error) {
 		return nil, fmt.Errorf("%w: protect: %w", constants.ErrKeyStoreDPAPIFailed, err)
 	}
 	return takeDPAPIOutput(&out), nil
-}
-
-func dpapiUnprotect(sealed []byte) ([]byte, error) {
-	return dpapiUnprotectWithEntropy(sealed, dpapiEntropy)
 }
 
 func dpapiUnprotectWithEntropy(sealed, entropy []byte) ([]byte, error) {

@@ -87,21 +87,6 @@ type DataFleetSelection struct {
 	All         bool
 }
 
-// Empty reports whether the selection names no Operator and not the fleet.
-func (s DataFleetSelection) Empty() bool {
-	return len(s.OperatorIDs) == 0 && !s.All
-}
-
-// ResolveInferenceOperators resolves the subject and optional separate judge
-// Inference runtimes. It first tries to resolve one Operator that serves both
-// subjectClasses and judgeClasses so single-Operator topologies stay unchanged.
-// When no single Operator serves both (and the lookup was not ambiguous), it
-// resolves Inference for subjectClasses (honoring inferenceSessionID) and
-// JudgeInference for judgeClasses (without pinning inferenceSessionID).
-func ResolveInferenceOperators(operators []*operatorv1.OperatorDocument, inferenceSessionID string, subjectClasses, judgeClasses []string) (CampaignOperatorRuntime, CampaignOperatorRuntime, error) {
-	return ResolveInferenceOperatorsWithJudgeSession(operators, inferenceSessionID, "", subjectClasses, judgeClasses)
-}
-
 // ResolveInferenceOperatorsWithJudgeSession resolves the subject and optional
 // separate judge Inference runtimes. When judgeInferenceSessionID is non-empty
 // and judgeClasses is non-empty, judge inference is resolved directly against

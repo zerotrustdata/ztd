@@ -190,15 +190,6 @@ func NewPolicyEngine(bundle PolicyBundle) (*PolicyEngine, error) {
 	}, nil
 }
 
-// LoadPolicyBundleJSON decodes and compiles a JSON PolicyBundle.
-func LoadPolicyBundleJSON(raw []byte) (*PolicyEngine, error) {
-	var b PolicyBundle
-	if err := json.Unmarshal(raw, &b); err != nil {
-		return nil, fmt.Errorf("%w: decode JSON: %w", constants.ErrPolicyBundleInvalid, err)
-	}
-	return NewPolicyEngine(b)
-}
-
 // BundleDigest returns the canonical SHA-256 hex digest of the pinned PolicyBundle.
 func (e *PolicyEngine) BundleDigest() string {
 	return e.bundleDigest
