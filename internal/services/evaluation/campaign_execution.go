@@ -145,6 +145,16 @@ type AssignmentExecutionRequest struct {
 	// completes, and the attempt's completed deterministic grading. Nil when
 	// nothing observes execution.
 	GradingActivity GradingActivitySink
+	// AgentActivity receives disclosure-safe mid-assignment execution milestones
+	// (model turns, tool calls, policy decisions) as they happen. Nil when
+	// nothing observes execution.
+	AgentActivity AgentActivitySink
+}
+
+// AgentActivitySink receives live mid-assignment milestones while an assignment
+// executes. It never changes a verdict or trace.
+type AgentActivitySink interface {
+	AgentActivity(ctx context.Context, activity *evalv1.PublicLiveAgentActivity)
 }
 
 // JudgeActivity is one pinned-judge inference on an assignment: started, with

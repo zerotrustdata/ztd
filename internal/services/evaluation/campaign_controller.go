@@ -752,6 +752,7 @@ func (c *CampaignController) ExecuteNextAssignment(ctx context.Context, runID st
 			startPublishErr = errors.Join(startPublishErr, fmt.Errorf("%w: assignment %s grading activity: %w", constants.ErrEvaluationPublicationFailed, assignment.GetAssignmentId(), prepareErr))
 		} else {
 			execReq.GradingActivity = gradingActivity
+			execReq.AgentActivity = gradingActivity
 		}
 	}
 	if err == nil && result == nil {

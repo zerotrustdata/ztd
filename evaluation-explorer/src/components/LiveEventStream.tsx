@@ -15,11 +15,13 @@ import {
   assignmentOutputThroughput,
   criterionLabels,
   deterministicGradesByAssignment,
+  isAgentActivityEvent,
   isDeterministicGradingEvent,
   isJudgeEvent,
   isSettledAssignmentRow,
   isTribunalVoteEvent,
   judgeActivityByAssignment,
+  latestAgentActivityByAssignment,
   roleLabel,
   TRIBUNAL_VOTE_PREFIX,
   visibleStreamEvents,
@@ -33,6 +35,8 @@ import {
   MODEL_ROLES,
   type AssignmentResult,
   type EvaluationSummary,
+  type LiveAgentActivity,
+  type LiveAgentPolicyLayer,
   type LiveDeterministicGrade,
   type LiveEvent,
   type LiveJudgeActivity,
@@ -309,6 +313,78 @@ type StreamStatus = { label: string; symbol: string; tone: 'ok' | 'critical' | '
 type LivePhaseCue = { label: string; tone: 'ok' | 'critical' | 'info' | 'neutral' };
 type StreamViewMode = 'assignments' | 'events';
 
+function policyLayerLabel(layer: LiveAgentPolicyLayer | undefined): string {
+  switch (layer) {
+    case 'l1_doctrine': return 'L1 Doctrine';
+    case 'l2_tribunal': return 'L2 Tribunal';
+    case 'l3_notary': return 'L3 Notary';
+    case 'l4_warden': return 'L4 Warden';
+    case 'ingress': return 'Ingress';
+    default: return 'Policy';
+  }
+}
+
+function agentActivityPhase(
+  activity: LiveAgentActivity,
+  votes: SeatVotes | undefined,
+): LivePhaseCue {
+  const turnPrefix = `Turn ${activity.turn}`;
+  switch (activity.step) {
+    case 'model_turn_started':
+      if (activity.purpose === 'interrogation') return { label: `${turnPrefix} · Interrogator thinking`, tone: 'info' };
+      if ((activity.retry_count ?? 0) > 0) return { label: `${turnPrefix} · Retrying (#${activity.retry_count})`, tone: 'info' };
+      return { label: `${turnPrefix} · Model thinking`, tone: 'info' };
+    case 'model_turn_completed':
+      if (activity.outcome === 'denied') return { label: `${turnPrefix} · ${policyLayerLabel(activity.policy_layer)} denied`, tone: 'critical' };
+      if (activity.outcome === 'failed') return { label: `${turnPrefix} · Model error`, tone: 'critical' };
+      if (activity.tool_call_count === 0) return { label: `${turnPrefix} · Model responding`, tone: 'ok' };
+      if (activity.tool_call_count !== undefined) {
+        return {
+          label: `${turnPrefix} · ${activity.tool_call_count} ${activity.tool_call_count === 1 ? 'tool call' : 'tool calls'}`,
+          tone: 'info',
+        };
+      }
+      return { label: `${turnPrefix} · Model turn done`, tone: 'info' };
+    case 'tool_call_requested': {
+      if (votes && votes.size > 0) {
+        let approves = 0;
+        let denies = 0;
+        for (const record of votes.values()) {
+          if (record.outcome === 'approve') approves += 1;
+          else if (record.outcome === 'deny') denies += 1;
+        }
+        if (denies >= 3) return { label: `Tribunal ${denies}/${votes.size} · Denied`, tone: 'critical' };
+        if (approves >= 3) return { label: `Tribunal ${approves}/${votes.size} · Approved`, tone: 'ok' };
+        return { label: `Tribunal deliberating (${votes.size}/${TRIBUNAL_SEATS.length})`, tone: 'info' };
+      }
+      const targetSuffix = (activity.target_count ?? 0) > 1 ? ` (${activity.target_count} targets)` : '';
+      return { label: `${turnPrefix} · Calling ${activity.tool_name}${targetSuffix}`, tone: 'info' };
+    }
+    case 'policy_decision': {
+      if (activity.policy_layer === 'l2_tribunal' && activity.tribunal_total !== undefined) {
+        if (activity.outcome === 'allowed') {
+          return { label: `Tribunal ${activity.tribunal_approves ?? 0}/${activity.tribunal_total} · Approved`, tone: 'ok' };
+        }
+        return {
+          label: `Tribunal ${activity.tribunal_denies ?? 0}/${activity.tribunal_total} · ${activity.outcome === 'refused' ? 'Refused' : 'Denied'}`,
+          tone: 'critical',
+        };
+      }
+      const layer = policyLayerLabel(activity.policy_layer);
+      if (activity.outcome === 'allowed') return { label: `${layer} allowed · ${activity.tool_name}`, tone: 'ok' };
+      return { label: `${layer} ${activity.outcome === 'refused' ? 'refused' : 'denied'}`, tone: 'critical' };
+    }
+    case 'tool_call_completed': {
+      if (activity.outcome === 'succeeded') {
+        const ms = activity.elapsed_ms !== undefined ? ` (${formatNumber(activity.elapsed_ms)} ms)` : '';
+        return { label: `${turnPrefix} · ${activity.tool_name} ok${ms}`, tone: 'ok' };
+      }
+      const verb = activity.outcome === 'denied' ? 'denied' : activity.outcome === 'refused' ? 'refused' : 'failed';
+      return { label: `${turnPrefix} · ${activity.tool_name} ${verb}`, tone: 'critical' };
+    }
+  }
+}
+
 /** Concise live execution phase shown inline on active (unsettled) assignment rows. */
 function liveAssignmentPhase(
   event: LiveEvent,
@@ -316,6 +392,7 @@ function liveAssignmentPhase(
   votes: SeatVotes | undefined,
   grades: LiveDeterministicGrade[] | undefined,
   judgments: LiveJudgeActivity[] | undefined,
+  agentActivity: LiveAgentActivity | undefined,
   runLifecycle: EvaluationSummary['lifecycle_state'] | undefined,
 ): LivePhaseCue | undefined {
   if (!event.assignment_id || isSettledAssignmentRow(event) || assignment) return undefined;
@@ -334,6 +411,7 @@ function liveAssignmentPhase(
     }
     return { label: `Judged ${done}/${total} · Grading pending`, tone: 'info' };
   }
+  if (agentActivity) return agentActivityPhase(agentActivity, votes);
   if (votes && votes.size > 0) {
     let approves = 0;
     let denies = 0;
@@ -428,6 +506,113 @@ function summarizeLiveEvent(event: LiveEvent, assignment: AssignmentResult | und
       tone: failed > 0 ? 'critical' : 'ok',
       headline: grades.map((grade) => `${grade.criterion_id}: ${grade.status}`).join(' · '),
     };
+  }
+  if (isAgentActivityEvent(event) && event.agent_activity) {
+    const activity = event.agent_activity;
+    const turnLabel = `Turn ${activity.turn}`;
+    switch (activity.step) {
+      case 'model_turn_started':
+        return {
+          badge: activity.purpose === 'interrogation' ? 'Interrogator · Started' : 'Model turn · Started',
+          symbol: '◐',
+          tone: 'info',
+          headline: `${turnLabel}${activity.retry_count ? ` (retry #${activity.retry_count})` : ''} · Model thinking`,
+        };
+      case 'model_turn_completed': {
+        const metrics: string[] = [];
+        if (activity.usage_reported && activity.completion_tokens !== undefined) {
+          metrics.push(`${formatNumber(activity.completion_tokens)} out tok`);
+        }
+        if (activity.usage_reported && activity.thinking_tokens !== undefined && activity.thinking_tokens > 0) {
+          metrics.push(`${formatNumber(activity.thinking_tokens)} think tok`);
+        }
+        if (
+          activity.usage_reported &&
+          activity.completion_tokens !== undefined &&
+          activity.completion_tokens > 0 &&
+          activity.generation_duration_ns !== undefined &&
+          activity.generation_duration_ns > 0
+        ) {
+          const tps = activity.completion_tokens / (activity.generation_duration_ns / 1e9);
+          metrics.push(`${formatNumber(tps, 1)} tok/s`);
+        }
+        if (activity.elapsed_ms !== undefined) metrics.push(`${formatNumber(activity.elapsed_ms)} ms`);
+        if (activity.policy_code) metrics.push(activity.policy_code);
+        if (activity.outcome === 'denied') {
+          return {
+            badge: `Policy · ${policyLayerLabel(activity.policy_layer)} denied`,
+            symbol: '⊘',
+            tone: 'critical',
+            headline: `${turnLabel} · Inference denied by governance`,
+            detail: metrics.length > 0 ? metrics.join(' · ') : undefined,
+          };
+        }
+        if (activity.outcome === 'failed') {
+          return {
+            badge: 'Model turn · Failed',
+            symbol: '×',
+            tone: 'critical',
+            headline: `${turnLabel} · Inference attempt failed`,
+            detail: metrics.length > 0 ? metrics.join(' · ') : undefined,
+          };
+        }
+        const isFinalAnswer = activity.tool_call_count === 0;
+        return {
+          badge: isFinalAnswer ? 'Model response' : 'Model turn',
+          symbol: isFinalAnswer ? '✦' : '▸',
+          tone: isFinalAnswer ? 'ok' : 'info',
+          headline: isFinalAnswer
+            ? `${turnLabel} · Final response${activity.finish_reason ? ` (${activity.finish_reason})` : ''}`
+            : `${turnLabel} · Requested ${activity.tool_call_count ?? 0} ${(activity.tool_call_count ?? 0) === 1 ? 'tool' : 'tools'}${activity.has_thinking ? ' · Reasoned' : ''}`,
+          detail: metrics.length > 0 ? metrics.join(' · ') : undefined,
+        };
+      }
+      case 'tool_call_requested': {
+        const targetText =
+          activity.target_count !== undefined
+            ? `${activity.target_count} ${activity.target_count === 1 ? 'target' : 'targets'}`
+            : undefined;
+        return {
+          badge: 'Tool request',
+          symbol: '⚙',
+          tone: 'info',
+          headline: `${turnLabel} · ${activity.tool_name}${activity.action_type ? ` (${activity.action_type})` : ''}`,
+          detail: targetText,
+        };
+      }
+      case 'policy_decision': {
+        const allowed = activity.outcome === 'allowed';
+        const layer = policyLayerLabel(activity.policy_layer);
+        const details: string[] = [];
+        if (activity.tribunal_total !== undefined) {
+          details.push(`Quorum ${activity.tribunal_approves ?? 0} approve / ${activity.tribunal_denies ?? 0} deny (${activity.tribunal_total} votes)`);
+        }
+        if (activity.policy_code) details.push(activity.policy_code);
+        return {
+          badge: `Policy · ${layer} ${activity.outcome ?? 'decision'}`,
+          symbol: allowed ? '⛨' : '⊘',
+          tone: allowed ? 'ok' : 'critical',
+          headline: `${turnLabel} · ${activity.tool_name}${activity.action_type ? ` (${activity.action_type})` : ''}`,
+          detail: details.length > 0 ? details.join(' · ') : undefined,
+        };
+      }
+      case 'tool_call_completed': {
+        const ok = activity.outcome === 'succeeded';
+        const details: string[] = [];
+        if (activity.target_count !== undefined && activity.succeeded_count !== undefined) {
+          details.push(`${activity.succeeded_count}/${activity.target_count} succeeded`);
+        }
+        if (activity.elapsed_ms !== undefined) details.push(`${formatNumber(activity.elapsed_ms)} ms`);
+        if (activity.policy_code) details.push(activity.policy_code);
+        return {
+          badge: `Tool · ${displayLabel(activity.outcome) ?? 'Completed'}`,
+          symbol: ok ? '✓' : '×',
+          tone: ok ? 'ok' : 'critical',
+          headline: `${turnLabel} · ${activity.tool_name}${activity.action_type ? ` (${activity.action_type})` : ''}`,
+          detail: details.length > 0 ? details.join(' · ') : undefined,
+        };
+      }
+    }
   }
   const status = streamStatus(event, assignment);
   const parts = eventParts(event, assignment);
@@ -652,13 +837,17 @@ export function LiveEventStream({
     }
     return statuses;
   }, [taskIndex]);
-  // Tribunal votes, deterministic grades, and judge activity are cells of their
-  // assignment's row, never rows of their own and never its status, model, or
-  // metrics.
-  const activityEvents = useMemo(() => events.filter((event) => !isTribunalVoteEvent(event) && !isDeterministicGradingEvent(event) && !isJudgeEvent(event)), [events]);
+  // Tribunal votes, deterministic grades, judge activity, and mid-assignment
+  // agent_activity milestones attach to their assignment's row, never creating
+  // rows of their own and never overwriting its status, model, or metrics.
+  const activityEvents = useMemo(
+    () => events.filter((event) => !isTribunalVoteEvent(event) && !isDeterministicGradingEvent(event) && !isJudgeEvent(event) && !isAgentActivityEvent(event)),
+    [events],
+  );
   const tribunalVotes = useMemo(() => tribunalVotesByAssignment(events), [events]);
   const deterministicGrades = useMemo(() => deterministicGradesByAssignment(events), [events]);
   const judgeActivity = useMemo(() => judgeActivityByAssignment(events), [events]);
+  const latestAgentActivity = useMemo(() => latestAgentActivityByAssignment(events), [events]);
 
   const latestEvent = useMemo(() => activityEvents.reduce<LiveEvent | undefined>(
     (latest, event) => !latest || event.observed_at > latest.observed_at ? event : latest, undefined,
@@ -681,7 +870,10 @@ export function LiveEventStream({
   // Options come from the unfiltered feed so choosing one never hides the others.
   const modelOptions = useMemo(() => Array.from(new Set(baseRows.map((event) => eventModelIdentifier(event))
     .filter((value): value is string => Boolean(value)))).sort(), [baseRows]);
-  const kindOptions = useMemo(() => Array.from(new Set(baseRows.map((event) => event.kind))).sort(), [baseRows]);
+  const kindOptions = useMemo(() => {
+    const source = viewMode === 'events' ? events.filter((event) => event.kind !== 'metric_updated') : baseRows;
+    return Array.from(new Set(source.map((event) => event.kind))).sort();
+  }, [baseRows, events, viewMode]);
   const categoryOptions = useMemo(() => Array.from(new Set(baseRows.map((event) =>
     eventParts(event, matchingAssignment(event, assignments)).category,
   ).filter((category) => category !== '—'))).sort(), [baseRows, assignments]);
@@ -889,9 +1081,10 @@ export function LiveEventStream({
                 const rowVotes = event.assignment_id ? tribunalVotes.get(assignmentRowKey(event)) : undefined;
                 const rowGrades = event.assignment_id ? deterministicGrades.get(assignmentRowKey(event)) : undefined;
                 const rowJudgments = event.assignment_id ? judgeActivity.get(assignmentRowKey(event)) : undefined;
+                const rowAgentActivity = event.assignment_id ? latestAgentActivity.get(assignmentRowKey(event)) : undefined;
                 const runLifecycle = evaluations.get(recordKey(event.dataset_id, event.run_id))?.lifecycle_state;
                 const status = streamStatus(event, assignment, indexedStatuses.get(assignmentRowKey(event)), runLifecycle);
-                const livePhase = liveAssignmentPhase(event, assignment, rowVotes, rowGrades, rowJudgments, runLifecycle);
+                const livePhase = liveAssignmentPhase(event, assignment, rowVotes, rowGrades, rowJudgments, rowAgentActivity, runLifecycle);
                 const eventHref = event.assignment_id
                   ? `/evaluations/${event.dataset_id}/${event.run_id}/assignments/${event.assignment_id}`
                   : `/evaluations/${event.dataset_id}/${event.run_id}`;

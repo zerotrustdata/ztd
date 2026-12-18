@@ -3,8 +3,8 @@ doc_id: sse
 title: SSE Streaming
 audience: maintainers and coding agents
 status: current
-version: v1.11.0
-last_updated: 2026-11-22
+version: v1.15.1
+last_updated: 2026-12-18
 owners:
   - internal/services/gateway/sse_controller.go
   - internal/services/gateway/sse_event_publisher.go
@@ -36,7 +36,7 @@ do_not_use_for:
 
 ## Purpose
 
-Defines the Gateway's Server-Sent Events (SSE) delivery channel for session-targeted events. The Gateway publishes session-targeted events to browsers and CLIs from its internal services (approvals, Operator status, heartbeats, model provenance evidence, approval and passkey completion notifications) and from the observe producer endpoints that application workloads call over mTLS. The MCP endpoint (`GET /mcp`) also writes `text/event-stream` responses using its own routing outside this document's session model. The public mirror does not serve SSE; public clients poll the public layout (`pointer.json` and `live/status.json`).
+Defines the Gateway's Server-Sent Events (SSE) delivery channel for session-targeted events. The Gateway publishes session-targeted events to browsers and CLIs from its internal services (approvals, Operator status, heartbeats, model provenance evidence, approval and passkey completion notifications) and from the observe producer endpoints that application workloads call over mTLS. The MCP endpoint (`GET /mcp`) also writes `text/event-stream` responses using its own routing outside this document's session model. Anonymous public evaluation streaming (`GET /stream` on the public mirror read listener, with static-layout fallback to `pointer.json` and `live/status.json`) is completely separate from this authenticated channel and is specified in [Public Spectator Architecture](public_spectator.md).
 
 SSE is a session-scoped delivery channel for asynchronous notifications and telemetry. Publishing an event neither mutates governed state nor alters the five-layer governance interlock; authoritative outcomes reside in signed receipts and platform records.
 

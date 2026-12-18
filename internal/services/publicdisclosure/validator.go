@@ -664,7 +664,182 @@ func validatePublicLiveEvent(recordBytes []byte) error {
 	if err := validateLiveJudgeEvent(event); err != nil {
 		return err
 	}
-	return validateLiveDeterministicGradingEvent(event)
+	if err := validateLiveDeterministicGradingEvent(event); err != nil {
+		return err
+	}
+	return validateLiveAgentActivityEvent(event)
+}
+
+// validateLiveAgentActivityEvent holds mid-assignment agent_activity events to
+// their closed schema: an agent_activity block on agent_activity events only,
+// attached to the subject's running assignment row, and never carrying a
+// metric delta or free-text stage label.
+func validateLiveAgentActivityEvent(event *evalv1.PublicLiveEvent) error {
+	activity := event.GetAgentActivity()
+	if event.GetKind() != "agent_activity" {
+		if activity != nil {
+			return publicFeedSchemaError("agent_activity is set on another event kind")
+		}
+		return nil
+	}
+	if activity == nil || event.GetAssignmentId() == "" || event.GetTaskId() == "" || event.GetVariantId() == "" || event.GetRole() == "" {
+		return publicFeedSchemaError("agent_activity event requires agent_activity, assignment, task, variant, and role")
+	}
+	if len(event.GetMetricDelta()) > 0 || event.GetStageLabel() != "" || event.GetLifecycleStatus() != "running" {
+		return publicFeedSchemaError("agent_activity event carries a metric, a stage label, or a non-running lifecycle")
+	}
+	return validateLiveAgentActivity(activity)
+}
+
+func validateLiveAgentActivity(activity *evalv1.PublicLiveAgentActivity) error {
+	if activity.GetTurn() < 1 {
+		return publicFeedSchemaError("agent_activity turn must be >= 1")
+	}
+	if activity.GetPurpose() != "" && activity.GetPurpose() != "turn" && activity.GetPurpose() != "interrogation" {
+		return publicFeedSchemaError("invalid agent_activity purpose")
+	}
+	if err := validateLiveAgentActivityBounds(activity); err != nil {
+		return err
+	}
+	hasModelUsage := agentActivityHasModelUsage(activity)
+	hasTribunal := agentActivityHasTribunalTally(activity)
+
+	switch activity.GetStep() {
+	case evalv1.AgentActivityStep_AGENT_ACTIVITY_STEP_MODEL_TURN_STARTED:
+		return validateLiveAgentModelTurnStarted(activity, hasModelUsage, hasTribunal)
+	case evalv1.AgentActivityStep_AGENT_ACTIVITY_STEP_MODEL_TURN_COMPLETED:
+		return validateLiveAgentModelTurnCompleted(activity, hasTribunal)
+	case evalv1.AgentActivityStep_AGENT_ACTIVITY_STEP_TOOL_CALL_REQUESTED:
+		return validateLiveAgentToolCallRequested(activity, hasModelUsage, hasTribunal)
+	case evalv1.AgentActivityStep_AGENT_ACTIVITY_STEP_POLICY_DECISION:
+		return validateLiveAgentPolicyDecision(activity, hasModelUsage)
+	case evalv1.AgentActivityStep_AGENT_ACTIVITY_STEP_TOOL_CALL_COMPLETED:
+		return validateLiveAgentToolCallCompleted(activity, hasModelUsage)
+	default:
+		return publicFeedSchemaError("invalid agent_activity step")
+	}
+}
+
+func validateLiveAgentActivityBounds(activity *evalv1.PublicLiveAgentActivity) error {
+	for _, field := range []struct {
+		name  string
+		value string
+	}{
+		{"call_id", activity.GetCallId()},
+		{"action_type", activity.GetActionType()},
+		{"policy_code", activity.GetPolicyCode()},
+		{"finish_reason", activity.GetFinishReason()},
+	} {
+		if field.value != "" && len(field.value) > maxStringBytes {
+			return publicFeedSchemaError("agent_activity " + field.name + " exceeds bound")
+		}
+	}
+	if _, ok := evalv1.AgentPolicyLayer_name[int32(activity.GetPolicyLayer())]; !ok {
+		return publicFeedSchemaError("invalid agent_activity policy_layer")
+	}
+	if _, ok := evalv1.AgentActivityOutcome_name[int32(activity.GetOutcome())]; !ok {
+		return publicFeedSchemaError("invalid agent_activity outcome")
+	}
+	if agentActivityHasTribunalTally(activity) {
+		if activity.TribunalTotal == nil {
+			return publicFeedSchemaError("agent_activity tribunal tally requires tribunal_total")
+		}
+		if uint64(activity.GetTribunalApproves())+uint64(activity.GetTribunalDenies()) > uint64(activity.GetTribunalTotal()) {
+			return publicFeedSchemaError("agent_activity tribunal tally exceeds tribunal_total")
+		}
+	}
+	if !activity.GetUsageReported() && agentActivityHasTokens(activity) {
+		return publicFeedSchemaError("agent_activity tokens require usage_reported")
+	}
+	return nil
+}
+
+func agentActivityHasTokens(activity *evalv1.PublicLiveAgentActivity) bool {
+	return activity.PromptTokens != nil || activity.CompletionTokens != nil || activity.ThinkingTokens != nil || activity.CacheTokens != nil
+}
+
+func agentActivityHasModelUsage(activity *evalv1.PublicLiveAgentActivity) bool {
+	return activity.GetUsageReported() || agentActivityHasTokens(activity) || activity.GenerationDurationNs != nil ||
+		activity.GetHasThinking() || activity.GetFinishReason() != ""
+}
+
+func agentActivityHasTribunalTally(activity *evalv1.PublicLiveAgentActivity) bool {
+	return activity.TribunalApproves != nil || activity.TribunalDenies != nil || activity.TribunalTotal != nil
+}
+
+func validateLiveAgentModelTurnStarted(activity *evalv1.PublicLiveAgentActivity, hasModelUsage, hasTribunal bool) error {
+	if activity.GetToolName() != "" || activity.GetActionType() != "" ||
+		activity.GetOutcome() != evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_UNSPECIFIED ||
+		activity.GetPolicyLayer() != evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_UNSPECIFIED ||
+		activity.GetPolicyCode() != "" || activity.TargetCount != nil || activity.SucceededCount != nil ||
+		activity.ToolCallCount != nil || activity.ElapsedMs != nil || hasModelUsage || hasTribunal {
+		return publicFeedSchemaError("model_turn_started carries only turn, purpose, call_id, and retry_count")
+	}
+	return nil
+}
+
+func validateLiveAgentModelTurnCompleted(activity *evalv1.PublicLiveAgentActivity, hasTribunal bool) error {
+	if activity.GetToolName() != "" || activity.GetActionType() != "" ||
+		activity.TargetCount != nil || activity.SucceededCount != nil || hasTribunal {
+		return publicFeedSchemaError("model_turn_completed cannot carry tool or tribunal fields")
+	}
+	switch activity.GetOutcome() {
+	case evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_SUCCEEDED,
+		evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_FAILED,
+		evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_DENIED:
+	default:
+		return publicFeedSchemaError("invalid model_turn_completed outcome")
+	}
+	if activity.GetOutcome() != evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_DENIED &&
+		(activity.GetPolicyLayer() != evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_UNSPECIFIED || activity.GetPolicyCode() != "") {
+		return publicFeedSchemaError("model_turn_completed policy fields require denied outcome")
+	}
+	return nil
+}
+
+func validateLiveAgentToolCallRequested(activity *evalv1.PublicLiveAgentActivity, hasModelUsage, hasTribunal bool) error {
+	if activity.GetToolName() == "" || activity.GetPurpose() != "" ||
+		activity.GetOutcome() != evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_UNSPECIFIED ||
+		activity.GetPolicyLayer() != evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_UNSPECIFIED ||
+		activity.GetPolicyCode() != "" || activity.SucceededCount != nil || activity.ToolCallCount != nil ||
+		activity.ElapsedMs != nil || hasModelUsage || hasTribunal {
+		return publicFeedSchemaError("tool_call_requested requires tool_name and carries no outcome, policy, or usage fields")
+	}
+	return nil
+}
+
+func validateLiveAgentPolicyDecision(activity *evalv1.PublicLiveAgentActivity, hasModelUsage bool) error {
+	if activity.GetToolName() == "" || activity.GetPurpose() != "" ||
+		activity.GetPolicyLayer() == evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_UNSPECIFIED ||
+		activity.SucceededCount != nil || activity.ToolCallCount != nil || hasModelUsage {
+		return publicFeedSchemaError("policy_decision requires tool_name and policy_layer and carries no model usage")
+	}
+	switch activity.GetOutcome() {
+	case evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_ALLOWED,
+		evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_DENIED,
+		evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_REFUSED:
+		return nil
+	default:
+		return publicFeedSchemaError("invalid policy_decision outcome")
+	}
+}
+
+func validateLiveAgentToolCallCompleted(activity *evalv1.PublicLiveAgentActivity, hasModelUsage bool) error {
+	if activity.GetToolName() == "" || activity.GetPurpose() != "" || activity.ToolCallCount != nil || hasModelUsage {
+		return publicFeedSchemaError("tool_call_completed requires tool_name and carries no model usage")
+	}
+	switch activity.GetOutcome() {
+	case evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_SUCCEEDED,
+		evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_FAILED,
+		evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_DENIED,
+		evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_REFUSED:
+	default:
+		return publicFeedSchemaError("invalid tool_call_completed outcome")
+	}
+	if activity.TargetCount != nil && activity.SucceededCount != nil && activity.GetSucceededCount() > activity.GetTargetCount() {
+		return publicFeedSchemaError("tool_call_completed succeeded_count exceeds target_count")
+	}
+	return nil
 }
 
 // validateLiveDeterministicGradingEvent holds deterministic grading events to
@@ -892,7 +1067,7 @@ func validatePublicFeedKeyRevocation(recordBytes []byte) error {
 
 func publicFeedViewSchemaVersion(value string) bool {
 	switch value {
-	case "1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0", "1.9.0", "1.10.0", "1.11.0", "1.12.0", "1.13.0", "1.14.0", "1.15.0", "1.16.0", constants.ExplorerViewSchemaVersion:
+	case "1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0", "1.9.0", "1.10.0", "1.11.0", "1.12.0", "1.13.0", "1.14.0", "1.15.0", "1.16.0", "1.17.0", constants.ExplorerViewSchemaVersion:
 		return true
 	default:
 		return false
@@ -910,7 +1085,7 @@ func publicFeedSnapshotKind(value string) bool {
 
 func publicFeedEventKind(value string) bool {
 	switch value {
-	case "evaluation_queued", "evaluation_started", "assignment_started", "stage_updated", "assignment_completed", "assignment_failed", "metric_updated", "evaluation_completed", "evaluation_failed", "evaluation_stopped", "judge_started", "judge_completed", "deterministic_grading_completed":
+	case "evaluation_queued", "evaluation_started", "assignment_started", "stage_updated", "assignment_completed", "assignment_failed", "metric_updated", "evaluation_completed", "evaluation_failed", "evaluation_stopped", "judge_started", "judge_completed", "deterministic_grading_completed", "agent_activity":
 		return true
 	default:
 		return false

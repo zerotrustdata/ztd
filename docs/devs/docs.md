@@ -3,8 +3,8 @@ doc_id: docs
 title: Documentation Guide
 audience: maintainers and coding agents
 status: current
-version: v1.15.0
-last_updated: 2026-12-17
+version: v1.15.1
+last_updated: 2026-12-18
 owners:
   - docs/
   - protocol/docs/
@@ -184,7 +184,7 @@ This catalog provides the authoritative inventory of all first-party documentati
 - [Testing Guide](tests.md): Four-tier test model, execution commands, fixture lifecycles, and testing invariants.
 - [Release Process](release_process.md): Version synchronization, release smoke gate, signing, and publication workflow.
 - [Troubleshooting Guide](troubleshooting.md): Diagnostics, failure modes, and recovery procedures.
-- [Cloud VM Deployment Guide](cloud_deployment.md): Architecture, prerequisites, provisioning, firewall configuration, systemd daemonization, and DNS setup for hosting the Gateway on cloud VMs.
+- [Cloud VM Deployment Guide](cloud_deployment.md): Architecture, prerequisites, provisioning, firewall configuration, systemd daemonization, TLS reverse proxy (`Caddyfile.example`), remote owner CLI separation, DNS setup, and ephemeral Daytona cloud Operators.
 
 #### Platform architecture (`docs/architecture/`)
 
@@ -201,7 +201,7 @@ This catalog provides the authoritative inventory of all first-party documentati
 - [Authentication Architecture](../architecture/auth.md): Authentication, passkeys/WebAuthn, session management, and workload identity.
 - [Network Architecture](../architecture/network.md): Network topologies, port management, listener isolation, and mTLS.
 - [Protocol Architecture](../architecture/protocol.md): Protocol wire formats, serialization, envelope hashing, and schema compatibility.
-- [Public Spectator Architecture](../architecture/public_spectator.md): Read-only public feed spectator service, S3 mirror sync, and polled live status.
+- [Public Spectator Architecture](../architecture/public_spectator.md): Read-only public feed spectator service, unbuffered live SSE (`GET /stream`), View Schema `1.18.0` live `agent_activity` events, S3 mirror sync, and static-layout fallback.
 - [Server-Sent Events Architecture](../architecture/sse.md): Server-Sent Events architecture for streaming LLM tokens and live platform updates.
 - [Console Architecture & Development](../architecture/console.md): Embedded browser console architecture, state management, and API integration.
 - [LoRA Training and Trial Workflow](../architecture/lora-training-workflow.md): Query bundle to LoRA matrix to `full-suite` trial campaigns against the untrained base.

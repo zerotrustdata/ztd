@@ -30,6 +30,7 @@ import type {
   EscalationDisposition,
   EvaluationSummary,
   EvaluationUnit,
+  LiveAgentActivity,
   LiveEvent,
   LiveDeterministicGrade,
   LiveJudgeActivity,
@@ -400,6 +401,26 @@ export function isJudgeEvent(event: LiveEvent): boolean {
 
 export function isDeterministicGradingEvent(event: LiveEvent): boolean {
   return event.deterministic_grades !== undefined && event.kind === 'deterministic_grading_completed';
+}
+
+export function isAgentActivityEvent(event: LiveEvent): boolean {
+  return event.agent_activity !== undefined && event.kind === 'agent_activity';
+}
+
+/** Latest mid-assignment execution milestone per assignment row, ordered by
+ *  mirror sequence when present, else observed_at and event_id. Events without
+ *  an assignment never attach to a row. */
+export function latestAgentActivityByAssignment(events: LiveEvent[]): Map<string, LiveAgentActivity> {
+  const latest = new Map<string, LiveEvent>();
+  for (const event of events) {
+    if (!event.assignment_id || !isAgentActivityEvent(event) || !event.agent_activity) continue;
+    const key = assignmentRowKey(event);
+    const current = latest.get(key);
+    if (!current || compareStreamEventsByFeedSequence(event, current) >= 0) {
+      latest.set(key, event);
+    }
+  }
+  return new Map([...latest].map(([key, event]) => [key, event.agent_activity!]));
 }
 
 /** Deterministic grades per assignment row, in grading order: the latest event

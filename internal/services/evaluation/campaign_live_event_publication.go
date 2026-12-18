@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
@@ -506,6 +507,16 @@ func buildAssignmentPassMetricSignal(
 // or unreachable mirror cannot stall grading.
 const gradingActivityPublishTimeout = 30 * time.Second
 
+// agentActivityPublishTimeout bounds one live mid-assignment agent activity
+// export, keeping tool loops responsive when the mirror is degraded.
+const agentActivityPublishTimeout = 5 * time.Second
+
+// AgentActivityIdempotencyKey returns the publication key of one mid-assignment
+// agent_activity live event.
+func AgentActivityIdempotencyKey(runID, assignmentID string, seq uint64) string {
+	return fmt.Sprintf("%s:%s:agent-activity:%d", runID, assignmentID, seq)
+}
+
 // JudgeStartedIdempotencyKey returns the publication key of the live event
 // that a judgment started.
 func JudgeStartedIdempotencyKey(runID, assignmentID, judgmentID string) string {
@@ -654,13 +665,50 @@ func buildDeterministicGradingPublishRequest(assignment *evalv1.EvaluationAssign
 	return row.deterministicGradingRequest(result.GetDeterministicGrades(), observedAt)
 }
 
-// GradingActivityPublisher publishes one assignment's grading activity as it
-// happens. A publish failure never reaches grading: the first one is kept and
-// reported with the assignment's terminal result.
+// agentActivityRequest projects, encodes, and validates one mid-assignment
+// agent_activity event.
+func (r gradingActivityRow) agentActivityRequest(seq uint64, activity *evalv1.PublicLiveAgentActivity, observedAt string) (campaignFeedPublishRequest, error) {
+	if activity == nil {
+		return campaignFeedPublishRequest{}, fmt.Errorf("evaluation: agent activity request: %w", constants.ErrMissingRequiredField)
+	}
+	runID, assignmentID := r.assignment.GetRunId(), r.assignment.GetAssignmentId()
+	key := AgentActivityIdempotencyKey(runID, assignmentID, seq)
+	event, err := ProjectAgentActivityEvent(PublicAgentActivitySignal{
+		Release:      r.release,
+		RunID:        runID,
+		AssignmentID: assignmentID,
+		VariantID:    r.variantID,
+		Role:         r.role,
+		TaskID:       r.assignment.GetScenarioId(),
+		ObservedAt:   observedAt,
+		EventID:      key + ":event",
+		Completed:    r.completed,
+		Total:        r.total,
+		Activity:     activity,
+	})
+	if err != nil {
+		return campaignFeedPublishRequest{}, err
+	}
+	body, err := MarshalPublicLiveEvent(event)
+	if err != nil {
+		return campaignFeedPublishRequest{}, err
+	}
+	if err := publicdisclosure.ValidatePublicFeedRecord(models.PublicFeedRecordTypeEvent, body); err != nil {
+		return campaignFeedPublishRequest{}, fmt.Errorf("evaluation: validate agent activity event: %w", err)
+	}
+	return campaignFeedPublishRequest{IdempotencyKey: key, RecordType: models.PublicFeedRecordTypeEvent, Body: body}, nil
+}
+
+// GradingActivityPublisher publishes one assignment's live execution and
+// grading activity as it happens. A publish failure never reaches execution or
+// grading: the first one is kept and reported with the assignment's terminal
+// result.
 type GradingActivityPublisher struct {
 	publication *CampaignPublicationCoordinator
 	row         gradingActivityRow
 	now         func() time.Time
+	mu          sync.Mutex
+	agentSeq    uint64
 	err         error
 }
 
@@ -685,11 +733,31 @@ func (c *CampaignPublicationCoordinator) NewGradingActivityPublisher(ctx context
 	return &GradingActivityPublisher{publication: c, row: row, now: now}, nil
 }
 
+// AgentActivity exports one disclosure-safe mid-assignment execution milestone
+// under a short bounded deadline. Safe for concurrent calls during tool fan-out.
+func (p *GradingActivityPublisher) AgentActivity(ctx context.Context, activity *evalv1.PublicLiveAgentActivity) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.err != nil {
+		return
+	}
+	p.agentSeq++
+	request, err := p.row.agentActivityRequest(p.agentSeq, activity, p.now().UTC().Format(time.RFC3339Nano))
+	if err == nil {
+		err = p.exportWithTimeout(ctx, request, agentActivityPublishTimeout)
+	}
+	if err != nil {
+		p.err = fmt.Errorf("%w: assignment %s agent activity: %w", constants.ErrEvaluationPublicationFailed, p.row.assignment.GetAssignmentId(), err)
+	}
+}
+
 // JudgeActivity exports one judge event under its own bounded deadline. After
 // the first failure it publishes nothing more for the assignment, so an
 // unreachable mirror costs judging one timeout; the terminal publication
 // rebuilds every completed judgment from the persisted result.
 func (p *GradingActivityPublisher) JudgeActivity(ctx context.Context, activity JudgeActivity) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	if p.err != nil {
 		return
 	}
@@ -706,6 +774,8 @@ func (p *GradingActivityPublisher) JudgeActivity(ctx context.Context, activity J
 // under the same budget as judge activity; the terminal publication rebuilds it
 // from the persisted result.
 func (p *GradingActivityPublisher) DeterministicGrading(ctx context.Context, grades []*evalv1.DeterministicGrade) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	if p.err != nil {
 		return
 	}
@@ -720,7 +790,11 @@ func (p *GradingActivityPublisher) DeterministicGrading(ctx context.Context, gra
 
 // export sends one grading event under its own bounded deadline.
 func (p *GradingActivityPublisher) export(ctx context.Context, request campaignFeedPublishRequest) error {
-	publishCtx, cancel := context.WithTimeout(assignmentPersistContext(ctx), gradingActivityPublishTimeout)
+	return p.exportWithTimeout(ctx, request, gradingActivityPublishTimeout)
+}
+
+func (p *GradingActivityPublisher) exportWithTimeout(ctx context.Context, request campaignFeedPublishRequest, timeout time.Duration) error {
+	publishCtx, cancel := context.WithTimeout(assignmentPersistContext(ctx), timeout)
 	defer cancel()
 	_, err := p.publication.exportFeedRecords(publishCtx, p.row.assignment.GetRunId(), []campaignFeedPublishRequest{request})
 	return err
@@ -728,6 +802,8 @@ func (p *GradingActivityPublisher) export(ctx context.Context, request campaignF
 
 // Err is the first publish failure, or nil.
 func (p *GradingActivityPublisher) Err() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	return p.err
 }
 

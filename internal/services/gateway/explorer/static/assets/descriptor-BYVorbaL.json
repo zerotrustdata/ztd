@@ -1,5 +1,5 @@
 {
-  "schema_version": "1.17.0",
+  "schema_version": "1.18.0",
   "enums": {
     "ReleaseBasis": ["recorded", "asserted", "unknown"],
     "QualityState": [
@@ -158,8 +158,12 @@
       "evaluation_stopped",
       "judge_started",
       "judge_completed",
-      "deterministic_grading_completed"
+      "deterministic_grading_completed",
+      "agent_activity"
     ],
+    "LiveAgentActivityStep": ["model_turn_started", "model_turn_completed", "tool_call_requested", "policy_decision", "tool_call_completed"],
+    "LiveAgentPolicyLayer": ["ingress", "l1_doctrine", "l2_tribunal", "l3_notary", "l4_warden"],
+    "LiveAgentActivityOutcome": ["succeeded", "failed", "allowed", "denied", "refused"],
     "LiveJudgeSubject": ["criterion", "final_reply", "memory"],
     "LiveJudgeState": ["judging", "met", "not_met", "scored", "failed"],
     "LiveJudgeFailure": ["request_invalid", "dispatch_failed", "response_mismatch", "result_digest", "verdict_invalid", "receipt_unverified", "repetition"],

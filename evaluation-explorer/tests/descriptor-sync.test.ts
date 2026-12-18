@@ -50,6 +50,9 @@ import {
   TERMINAL_STATUSES,
   TOOL_SCORE_DIMENSIONS,
   LIFECYCLE_STATUSES,
+  LIVE_AGENT_ACTIVITY_OUTCOMES,
+  LIVE_AGENT_ACTIVITY_STEPS,
+  LIVE_AGENT_POLICY_LAYERS,
   LIVE_JUDGE_FAILURES,
   LIVE_JUDGE_STATES,
   LIVE_JUDGE_SUBJECTS,
@@ -81,6 +84,9 @@ type EnumName =
   | 'NativeMetricUnit'
   | 'SnapshotKind'
   | 'LiveEventKind'
+  | 'LiveAgentActivityStep'
+  | 'LiveAgentPolicyLayer'
+  | 'LiveAgentActivityOutcome'
   | 'LiveJudgeSubject'
   | 'LiveJudgeState'
   | 'LiveJudgeFailure'
@@ -127,6 +133,9 @@ const tsEnums: Record<EnumName, readonly string[]> = {
   NativeMetricUnit: NATIVE_METRIC_UNITS,
   SnapshotKind: SNAPSHOT_KINDS,
   LiveEventKind: LIVE_EVENT_KINDS,
+  LiveAgentActivityStep: LIVE_AGENT_ACTIVITY_STEPS,
+  LiveAgentPolicyLayer: LIVE_AGENT_POLICY_LAYERS,
+  LiveAgentActivityOutcome: LIVE_AGENT_ACTIVITY_OUTCOMES,
   LiveJudgeSubject: LIVE_JUDGE_SUBJECTS,
   LiveJudgeState: LIVE_JUDGE_STATES,
   LiveJudgeFailure: LIVE_JUDGE_FAILURES,

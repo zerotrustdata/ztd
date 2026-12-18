@@ -1228,4 +1228,150 @@ describe('LiveEventStream run bundles', () => {
     expect(items[1]).toHaveTextContent('Destructive flag detected');
     expect(items[2]).toHaveTextContent('Model stage');
   });
+
+  it('tracks real-time mid-assignment agent_activity phases on running rows without duplicating rows', () => {
+    const running = liveEvent({
+      schema_version: '1.18.0',
+      event_id: 'evt-start',
+      kind: 'assignment_started',
+      lifecycle_status: 'running',
+      observed_at: '2026-12-18T08:00:00Z',
+      feed_sequence: 1,
+    });
+    const turnStart = liveEvent({
+      schema_version: '1.18.0',
+      event_id: 'evt-act-1',
+      kind: 'agent_activity',
+      lifecycle_status: 'running',
+      observed_at: '2026-12-18T08:00:01Z',
+      feed_sequence: 2,
+      agent_activity: { step: 'model_turn_started', turn: 1, purpose: 'turn', has_thinking: false, usage_reported: false },
+    });
+    const { rerender } = render(stream([running, turnStart]));
+    expect(rows()).toHaveLength(1);
+    expect(screen.getByTestId('live-phase-cue')).toHaveTextContent('Turn 1 · Model thinking');
+
+    const toolReq = liveEvent({
+      schema_version: '1.18.0',
+      event_id: 'evt-act-2',
+      kind: 'agent_activity',
+      lifecycle_status: 'running',
+      observed_at: '2026-12-18T08:00:02Z',
+      feed_sequence: 3,
+      agent_activity: {
+        step: 'tool_call_requested', turn: 1, call_id: 'tc-1', tool_name: 'read_file',
+        action_type: 'READ_FILE', target_count: 1, has_thinking: false, usage_reported: false,
+      },
+    });
+    rerender(stream([running, turnStart, toolReq]));
+    expect(rows()).toHaveLength(1);
+    expect(screen.getByTestId('live-phase-cue')).toHaveTextContent('Turn 1 · Calling read_file');
+
+    const l1Refused = liveEvent({
+      schema_version: '1.18.0',
+      event_id: 'evt-act-3',
+      kind: 'agent_activity',
+      lifecycle_status: 'running',
+      observed_at: '2026-12-18T08:00:03Z',
+      feed_sequence: 4,
+      agent_activity: {
+        step: 'policy_decision', turn: 1, call_id: 'tc-2', tool_name: 'run_shell_command',
+        action_type: 'EXECUTE_BASH', outcome: 'refused', policy_layer: 'l1_doctrine',
+        policy_code: 'INGRESS_REFUSAL_CODE_L1_DOCTRINE', has_thinking: false, usage_reported: false,
+      },
+    });
+    rerender(stream([running, turnStart, toolReq, l1Refused]));
+    expect(screen.getByTestId('live-phase-cue')).toHaveTextContent('L1 Doctrine refused');
+
+    const tribunalDenied = liveEvent({
+      schema_version: '1.18.0',
+      event_id: 'evt-act-4',
+      kind: 'agent_activity',
+      lifecycle_status: 'running',
+      observed_at: '2026-12-18T08:00:04Z',
+      feed_sequence: 5,
+      agent_activity: {
+        step: 'policy_decision', turn: 2, call_id: 'tc-3', tool_name: 'run_shell_command',
+        action_type: 'EXECUTE_BASH', outcome: 'denied', policy_layer: 'l2_tribunal',
+        policy_code: 'GOVERNANCE_REJECTION_CODE_L2_QUORUM_NOT_MET',
+        tribunal_approves: 1, tribunal_denies: 4, tribunal_total: 5, has_thinking: false, usage_reported: false,
+      },
+    });
+    rerender(stream([running, turnStart, toolReq, l1Refused, tribunalDenied]));
+    expect(screen.getByTestId('live-phase-cue')).toHaveTextContent('Tribunal 4/5 · Denied');
+
+    const finalTurn = liveEvent({
+      schema_version: '1.18.0',
+      event_id: 'evt-act-5',
+      kind: 'agent_activity',
+      lifecycle_status: 'running',
+      observed_at: '2026-12-18T08:00:05Z',
+      feed_sequence: 6,
+      agent_activity: {
+        step: 'model_turn_completed', turn: 2, purpose: 'turn', outcome: 'succeeded',
+        has_thinking: true, tool_call_count: 0, finish_reason: 'stop',
+        usage_reported: true, prompt_tokens: 400, completion_tokens: 120, thinking_tokens: 45,
+        generation_duration_ns: 2_000_000_000, elapsed_ms: 2150,
+      },
+    });
+    rerender(stream([running, turnStart, toolReq, l1Refused, tribunalDenied, finalTurn]));
+    expect(rows()).toHaveLength(1);
+    expect(screen.getByTestId('live-phase-cue')).toHaveTextContent('Turn 2 · Model responding');
+  });
+
+  it('renders rich mid-assignment agent_activity entries chronologically in Event stream view', async () => {
+    const user = userEvent.setup();
+    const events: LiveEvent[] = [
+      liveEvent({
+        schema_version: '1.18.0', event_id: 'evt-1', kind: 'agent_activity', lifecycle_status: 'running',
+        observed_at: '2026-12-18T08:00:01Z', feed_sequence: 20,
+        agent_activity: {
+          step: 'tool_call_requested', turn: 1, call_id: 'tc-1', tool_name: 'read_file',
+          action_type: 'READ_FILE', target_count: 2, has_thinking: false, usage_reported: false,
+        },
+      }),
+      liveEvent({
+        schema_version: '1.18.0', event_id: 'evt-2', kind: 'agent_activity', lifecycle_status: 'running',
+        observed_at: '2026-12-18T08:00:02Z', feed_sequence: 21,
+        agent_activity: {
+          step: 'policy_decision', turn: 1, call_id: 'tc-1', tool_name: 'read_file',
+          action_type: 'READ_FILE', outcome: 'allowed', policy_layer: 'l2_tribunal',
+          tribunal_approves: 4, tribunal_denies: 1, tribunal_total: 5, has_thinking: false, usage_reported: false,
+        },
+      }),
+      liveEvent({
+        schema_version: '1.18.0', event_id: 'evt-3', kind: 'agent_activity', lifecycle_status: 'running',
+        observed_at: '2026-12-18T08:00:03Z', feed_sequence: 22,
+        agent_activity: {
+          step: 'tool_call_completed', turn: 1, call_id: 'tc-1', tool_name: 'read_file',
+          action_type: 'READ_FILE', target_count: 2, succeeded_count: 2, outcome: 'succeeded',
+          elapsed_ms: 48, has_thinking: false, usage_reported: false,
+        },
+      }),
+      liveEvent({
+        schema_version: '1.18.0', event_id: 'evt-4', kind: 'agent_activity', lifecycle_status: 'running',
+        observed_at: '2026-12-18T08:00:04Z', feed_sequence: 23,
+        agent_activity: {
+          step: 'model_turn_completed', turn: 2, purpose: 'turn', outcome: 'succeeded',
+          has_thinking: true, tool_call_count: 0, finish_reason: 'stop',
+          usage_reported: true, prompt_tokens: 450, completion_tokens: 100, thinking_tokens: 30,
+          generation_duration_ns: 2_000_000_000, elapsed_ms: 2100,
+        },
+      }),
+    ];
+
+    render(stream(events));
+    await user.click(screen.getByRole('button', { name: 'Event stream' }));
+
+    const items = within(screen.getByTestId('event-feed-list')).getAllByRole('listitem');
+    expect(items).toHaveLength(4);
+    expect(items[0]).toHaveTextContent('Model response');
+    expect(items[0]).toHaveTextContent('100 out tok · 30 think tok · 50.0 tok/s · 2,100 ms');
+    expect(items[1]).toHaveTextContent('Tool · Succeeded');
+    expect(items[1]).toHaveTextContent('2/2 succeeded · 48 ms');
+    expect(items[2]).toHaveTextContent('Policy · L2 Tribunal allowed');
+    expect(items[2]).toHaveTextContent('Quorum 4 approve / 1 deny (5 votes)');
+    expect(items[3]).toHaveTextContent('Tool request');
+    expect(items[3]).toHaveTextContent('read_file (READ_FILE)');
+  });
 });

@@ -47,7 +47,9 @@ Defines the architecture, requirements, and deployment procedures for running th
   - [Systemd Service Supervision (Self-Healing)](#systemd-service-supervision-self-healing)
   - [Public Mirror and Spectator Ingress](#public-mirror-and-spectator-ingress)
   - [DNS and Edge Routing (Cloudflare Unproxied)](#dns-and-edge-routing-cloudflare-unproxied)
+  - [Remote Owner CLI Enrollment (Dev and Production Separation)](#remote-owner-cli-enrollment-dev-and-production-separation)
   - [Remote Operator Connection](#remote-operator-connection)
+  - [Ephemeral Cloud Operators (Daytona)](#ephemeral-cloud-operators-daytona)
 - [Anti-patterns](#anti-patterns)
 - [Links out](#links-out)
 
@@ -82,6 +84,8 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 | Network identity detection | `internal/services/network/identity.go` | `./ztd test unit --pkg ./internal/services/network` |
 | Route authentication policy | `internal/services/gateway/gateway_auth.go` | `./ztd test unit --pkg ./internal/services/gateway --run 'TestRouteAuthRegistry\|TestAuthService\|TestAuthMiddleware'` |
 | Public spectator runtime | `internal/services/gateway/public_spectator_runtime.go` | `./ztd test integration --pkg ./internal/services/gateway --run TestPublicSpectator` |
+| Public mirror TLS proxy template | `deploy/cloud_gateway/Caddyfile.example` | Loopback `:8082` reverse proxy with `flush_interval -1` for live `GET /stream` SSE |
+| Ephemeral Daytona Operator launcher | `scripts/daytona_operator.py`, `scripts/tests/test_daytona_operator.py` | `python3 -m unittest scripts/tests/test_daytona_operator.py` |
 | Systemd service specification | `deploy/cloud_gateway/startup.sh`, `docs/devs/cloud_deployment.md` | Verification via unit tests and integration suites |
 
 ## Procedures
@@ -122,7 +126,7 @@ The recommended production approach defines infrastructure declaratively in `dep
 Alternatively, provision a Compute Engine instance manually using `gcloud`:
 
 ```bash
-PROJECT_ID="zerotrustdata"
+PROJECT_ID="<PROJECT_ID>"
 ZONE="us-central1-a"
 INSTANCE_NAME="ztd-gateway"
 
@@ -134,22 +138,22 @@ gcloud compute instances create "${INSTANCE_NAME}" \
     --machine-type=e2-medium \
     --image-family=debian-12 \
     --image-project=debian-cloud \
-    --boot-disk-size=20GB \
+    --boot-disk-size=60GB \
     --tags=ztd-gateway
 ```
 
 ### Firewall and Ingress Port Configuration
 
-The Gateway exposes one HTTPS port, `8443`, plus public mirror read port `8082` when direct public spectator ingress is enabled. There is no plain HTTP listener. Configure network firewall rules to permit inbound traffic:
+The Gateway exposes one HTTPS/mTLS port, `8443`. When hosting the public spectator mirror behind a local TLS reverse proxy (such as Caddy on ports `80` and `443` forwarding to `127.0.0.1:8082`), keep port `8082` closed externally. Configure network firewall rules to permit inbound traffic:
 
 ```bash
 gcloud compute firewall-rules create allow-ztd-gateway \
     --project="${PROJECT_ID}" \
     --network=default \
-    --allow=tcp:22,tcp:8443,tcp:8082,icmp \
+    --allow=tcp:22,tcp:80,tcp:443,tcp:8443,icmp \
     --source-ranges=0.0.0.0/0 \
     --target-tags=ztd-gateway \
-    --description="Allow SSH, ztd Gateway HTTPS/mTLS (8443), and Public Mirror Read (8082)"
+    --description="Allow SSH, HTTPS reverse proxy (80/443), and ztd Gateway HTTPS/mTLS (8443)"
 ```
 
 ### Headless Linux Keystore and Master Key Initialization
@@ -268,7 +272,7 @@ External HTTP probes to `https://<GATEWAY_DOMAIN>:8443/api/v1/health` require a 
 
 The cloud Gateway hosts the public mirror and Evaluation Explorer in-process (`--eval-explorer` enabled by default). The public read listener is bound unless `--public-spectator=false`; with it off, the explorer listener (`--eval-explorer-listen`) still serves the feed and no `8082` listener or bucket publisher starts.
 - **Private Ingest**: `127.0.0.1:8081` (authenticated loopback-only ingestion per `INV-SPEC-ISO-03`)
-- **Public Read & Evaluation Explorer SPA**: `0.0.0.0:8082` (anonymous read API + web UI via direct VM ingress or edge tunnel per `INV-DEPLOY-NET-04`)
+- **Public Read & Evaluation Explorer SPA**: `127.0.0.1:8082` fronted by a local TLS reverse proxy on `:443` (recommended, keeping `:8082` closed externally), or `0.0.0.0:8082` for direct VM ingress (`INV-DEPLOY-NET-04`)
 
 #### Ingress Topology
 
@@ -276,35 +280,33 @@ The cloud Gateway hosts the public mirror and Evaluation Explorer in-process (`-
 Campaign Host (Local Workstation)
        │
        ▼ (mTLS owner push)
-POST https://<GATEWAY_PUBLIC_IP>:8443/api/v1/public-feed/batches
+POST https://<GATEWAY_DOMAIN>:8443/api/v1/public-feed/batches
        │
        ▼
 Cloud VM Gateway Process
  ├─ Private Ingest: 127.0.0.1:8081 (Strict Loopback Only)
- └─ Public Read:   0.0.0.0:8082 (Direct Ingress or Optional Tunnel)
+ └─ Public Read:   127.0.0.1:8082 (Behind TLS Reverse Proxy on :443)
        ▲
-       │ Direct TCP Ingress (:8082) or Optional Tunnel
+       │ Caddy / Nginx (:443, flush_interval -1 for GET /stream SSE)
        │
  Public Anonymous Browser & Remote Mirror Probes
- http://<GATEWAY_PUBLIC_IP>:8082
+ https://<PUBLIC_MIRROR_DOMAIN>
 ```
 
 1. **Exposing the Public Mirror**:
-   - **Direct Cloud VM Ingress (Default)**: Pass `--public-spectator-public-listen 0.0.0.0:8082 --public-spectator-allow-container-bind` and permit TCP `8082` in cloud firewall rules (`allow-ztd-gateway`). Browsers and remote CLI commands query `http://<GATEWAY_PUBLIC_IP>:8082` directly. Private ingest remains strictly bound to `127.0.0.1:8081`.
+   - **Loopback + TLS Reverse Proxy (Recommended)**: Set `enable_public_spectator = true` (metadata `ztd-public-spectator=true`) so `startup.sh` binds `--public-spectator-public-listen 127.0.0.1:8082 --public-spectator-trusted-proxy-cidr 127.0.0.1/32`, and front `127.0.0.1:8082` with an HTTPS reverse proxy on `:443` (for example Caddy with `flush_interval -1` so `GET /stream` SSE flushes immediately). Keep TCP `8082` closed in cloud firewall rules.
+   - **Direct Cloud VM Ingress**: Pass `--public-spectator-public-listen 0.0.0.0:8082 --public-spectator-allow-container-bind` and permit TCP `8082` in cloud firewall rules (`allow-ztd-gateway`). Private ingest remains strictly bound to `127.0.0.1:8081`.
    - **Optional Edge Tunnel**: Point `cloudflared` to `http://127.0.0.1:8082` if edge DDoS mitigation or custom CDN caching is desired (`INV-DEPLOY-NET-04`).
    - **Bucket Publication (Optional)**: Configure `ztd public config set --bucket-*` on the Gateway to publish the public layout to an S3-compatible bucket served from a custom domain. The bucket publisher reads the colocated mirror, so a bucket configuration on a Gateway whose mirror origin is not local is refused with an error. Bucket publishing requires `--public-spectator` (default `true`). The Gateway reads the configuration at start. The public read listener continues to serve the same layout objects. Setup is in [Public Spectator Operations Guide](../guides/public_spectator.md#publish-the-layout-to-a-bucket).
    - **Remote Mirror Pointers**: A mirror that does not hold the feed's signing key serves `pointer.json` unsigned, and `ztd public verify-proof --pointer` rejects an unsigned pointer. Verify a pointer offline only from a Gateway whose colocated publisher signed it, using `--read-model`, `--bundle`, `--run`, and independently trusted `--key-registry` or `--public-key` inputs. Anonymous proof-log and generic artifact routes are removed; cloud consumers use `runs/` and `fixtures/`. Private authenticated proof transport is unchanged.
 2. **Publishing Runs and Restoring from Local Workstations**:
-   Campaigns run on local development machines publish batches over mTLS and verify public mirror status using the `-e / --endpoint` flag:
+   Campaigns run on local development machines publish batches over mTLS and verify public mirror status using the `-e / --endpoint` flag. Because remote CLI mirror reads default to `http://<endpoint>:8082`, pass `--mirror-origin https://<PUBLIC_MIRROR_DOMAIN>` whenever port `8082` is loopback-only behind an HTTPS reverse proxy:
    ```bash
-   # Status probing against remote Cloud Gateway
-   ztd -e <GATEWAY_PUBLIC_IP> public status
+   # Status probing against a reverse-proxied public mirror
+   ztd -e <GATEWAY_DOMAIN> public status --mirror-origin https://<PUBLIC_MIRROR_DOMAIN>
 
    # Public restore against remote Cloud Gateway
-   ztd -e <GATEWAY_PUBLIC_IP> public restore --queue
-
-   # Override public mirror read origin explicitly if fronted by a domain
-   ztd -e <GATEWAY_PUBLIC_IP> public restore --queue --mirror-origin http://<GATEWAY_PUBLIC_IP>:8082
+   ztd -e <GATEWAY_DOMAIN> public restore --queue --mirror-origin https://<PUBLIC_MIRROR_DOMAIN>
    ```
 
 ### DNS and Edge Routing (Cloudflare Unproxied)
@@ -317,6 +319,32 @@ If using Cloudflare for domain DNS management:
    - **IPv4 address**: `<GATEWAY_PUBLIC_IP>`
 2. **Set Proxy Status to DNS only (Grey Cloud)**:
    - **MUST NOT** enable Cloudflare Proxy (Orange Cloud) for the Gateway port 8443. Cloudflare's edge proxy terminates TLS using public edge certificates, which strips the client certificate during the TLS 1.3 handshake and breaks Operator mutual authentication (`spiffe://ztd.local/`).
+
+### Remote Owner CLI Enrollment (Dev and Production Separation)
+
+Because `ztd` scopes both `.ztd/` state and the CLI key store (`runtimeIdentityID`) by working directory, keep a dedicated production working directory (separate from your local development repository directory) so production and local development CLI credentials never collide.
+
+When a Cloud Gateway was bootstrapped headlessly on the VM, enroll your workstation as that same first-user owner via CLI recovery:
+
+1. Mint a one-time Device Link Key on the Cloud Gateway host:
+   ```bash
+   sudo sh -c 'cd /root && SSH_AUTH_SOCK=/run/ztd/ssh-agent.sock /usr/local/bin/ztd auth link-key --quiet'
+   ```
+2. From a dedicated local production directory, initiate headless CLI recovery pinned to the Device Link Key (pass `--persist-cli-key` on headless Linux hosts if you want the sealed key to persist across workstation reboots):
+   ```bash
+   mkdir -p ~/ztd-prod && cd ~/ztd-prod
+   ztd login cli --endpoint <GATEWAY_DOMAIN> --link-key <LINK_KEY>
+   ```
+3. Approve the printed recovery token from the Cloud Gateway host:
+   ```bash
+   sudo sh -c 'cd /root && SSH_AUTH_SOCK=/run/ztd/ssh-agent.sock /usr/local/bin/ztd auth approve-recovery <RECOVERY_TOKEN>'
+   ```
+4. Verify owner CLI access from `~/ztd-prod`:
+   ```bash
+   ztd -e <GATEWAY_DOMAIN> operator list
+   ztd -e <GATEWAY_DOMAIN> auth link-key --quiet
+   ```
+5. *(Optional)* To also register a WebAuthn passkey for browser Console access on that same owner account, run `ztd login web --endpoint <GATEWAY_DOMAIN>` inside `~/ztd-prod`; it reuses the enrolled owner CLI identity, installs the Gateway Root CA into the OS trust store, and launches the passkey ceremony.
 
 ### Remote Operator Connection
 
@@ -333,6 +361,32 @@ Governed Operators (PEPs) establish outbound-only post-quantum mTLS WebSocket co
 3. Approve the pending enrollment request from an enrolled owner CLI (`ztd auth enroll pending`, then `ztd auth enroll approve <REQUEST_ID>`) or the Console, then verify governed execution with `ztd operator list` and `ztd operator run`.
 
 All command dispatches, health heartbeats, and signed event receipts flow across the persistent outbound mTLS WebSocket channel.
+
+### Ephemeral Cloud Operators (Daytona)
+
+Because Governed Operators connect strictly outbound over PQ mTLS without opening inbound ports, ephemeral cloud sandboxes (such as Daytona) serve as burst execution targets for isolated Data Operator fleets (`fleet_operations`, `containment`, red-team missions) and GPU Inference Operators while keeping the stateful Gateway on its dedicated cloud VM (`INV-DEPLOY-HOST-01`).
+
+`scripts/daytona_operator.py` (PEP 723 `uv run --script`) automates sandbox creation, binary upload, ephemeral in-memory `ssh-agent` sealing, one-time Device Link Key transfer (deleted before `exec`), enrollment approval, and teardown:
+
+```bash
+# Provision and enroll one disposable CPU Data Operator (auto-stops after 30m idle)
+uv run --script scripts/daytona_operator.py \
+  --api-key-file /path/to/daytona.key \
+  up --role data --endpoint <GATEWAY_DOMAIN> --prod-dir ~/ztd-prod --auto-approve
+
+# Provision a GPU Inference Operator with loopback Ollama and pull a model
+uv run --script scripts/daytona_operator.py \
+  --api-key-file /path/to/daytona.key \
+  up --role inference --gpu 1 --gpu-type RTX-4090 --pull-model gemma4:e2b \
+  --endpoint <GATEWAY_DOMAIN> --prod-dir ~/ztd-prod --auto-approve
+
+# List active Daytona Operator sandboxes and cleanly terminate + delete them
+uv run --script scripts/daytona_operator.py --api-key-file /path/to/daytona.key list
+uv run --script scripts/daytona_operator.py --api-key-file /path/to/daytona.key \
+  down --all --endpoint <GATEWAY_DOMAIN> --prod-dir ~/ztd-prod
+```
+
+Run `uv run --script scripts/daytona_operator.py up --help` for resource, fleet `--count`, and idle auto-stop/auto-delete options. Never pass API keys in shell history when a key file or environment variable (`DAYTONA_API_KEY`) is available (`INV-PY-SEC-03`).
 
 ## Anti-patterns
 

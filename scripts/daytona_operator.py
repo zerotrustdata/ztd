@@ -1,0 +1,807 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.12"
+# dependencies = [
+#   "daytona[v0-sdk]>=2.0.0",
+# ]
+# ///
+# Copyright (c) 2026 Lateralus Labs, LLC.
+# Use of this source code is governed by the Business Source License
+# included in the LICENSE file.
+#
+# As of the Change Date listed in the LICENSE file, this software is
+# released under the Apache License, Version 2.0.
+
+"""Provision, enroll, inspect, and tear down Daytona-hosted outbound ztd Operators.
+
+Operators run inside isolated Daytona cloud sandboxes (CPU for Data Operators,
+GPU for Inference Operators) and connect strictly outbound over PQ mTLS to the
+configured ztd Gateway (for example gateway.example.com:8443).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import re
+import shlex
+import subprocess
+import sys
+import time
+from collections.abc import Sequence
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+MANAGED_LABEL_KEY = "managed-by"
+MANAGED_LABEL_VALUE = "ztd-daytona-operator"
+DEFAULT_AUTO_STOP_MINUTES = 30
+DEFAULT_AUTO_DELETE_MINUTES = 60
+DEFAULT_WAIT_TIMEOUT_SECONDS = 180
+DEFAULT_DATA_IMAGE = "debian:bookworm-slim"
+DEFAULT_INFERENCE_IMAGE = "ollama/ollama:latest"
+REMOTE_ZTD_PATH = "/usr/local/bin/ztd"
+REMOTE_STATE_DIR = "/root/.ztd-op"
+REMOTE_WORKSPACE_DIR = "/workspace"
+OPERATOR_SESSION_ID = "ztd-operator"
+OLLAMA_SESSION_ID = "ztd-ollama"
+VALID_ROLES = ("data", "inference")
+VALID_GPU_TYPES = (
+    "RTX-4090",
+    "RTX-5090",
+    "L40S",
+    "RTX-PRO-6000",
+    "H100",
+    "H200",
+    "B200",
+    "B300",
+    "MI355X",
+)
+HOSTNAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+ENDPOINT_RE = re.compile(r"^[A-Za-z0-9._-]+(?::[0-9]{1,5})?$")
+
+
+@dataclass(frozen=True)
+class UpConfig:
+    role: str
+    endpoint: str
+    prod_dir: Path
+    ztd_bin: Path
+    count: int
+    capabilities: str
+    name_prefix: str
+    image: str
+    cpu: int
+    memory_gib: int
+    disk_gib: int
+    gpu: int
+    gpu_type: str | None
+    auto_stop_minutes: int
+    auto_delete_minutes: int
+    pull_models: tuple[str, ...]
+    auto_approve: bool
+    wait_timeout_seconds: int
+    json_output: bool
+
+
+@dataclass(frozen=True)
+class EnrolledSandbox:
+    sandbox_id: str
+    sandbox_name: str
+    role: str
+    endpoint: str
+    hostname: str
+    capabilities: str
+    request_id: str | None
+    operator_id: str | None
+    session_id: str | None
+    status: str
+    auto_stop_minutes: int
+    auto_delete_minutes: int
+
+
+@dataclass(frozen=True)
+class SandboxSummary:
+    sandbox_id: str
+    name: str
+    state: str
+    role: str
+    endpoint: str
+    cpu: int | None
+    memory_gib: int | None
+    gpu: int | None
+    labels: dict[str, str]
+
+
+class OperatorLauncherError(RuntimeError):
+    """Raised when Daytona Operator provisioning or enrollment fails closed."""
+
+
+def load_api_key(api_key_file: Path | None) -> str:
+    """Resolve DAYTONA_API_KEY from an explicit file or environment without logging it."""
+    if api_key_file is not None:
+        if not api_key_file.is_file():
+            raise OperatorLauncherError(f"API key file not found: {api_key_file}")
+        raw = api_key_file.read_text(encoding="utf-8")
+        key = parse_api_key_text(raw)
+        if not key:
+            raise OperatorLauncherError(
+                f"DAYTONA_API_KEY not found in {api_key_file}"
+            )
+        return key
+    env_key = os.environ.get("DAYTONA_API_KEY", "").strip()
+    if env_key:
+        return env_key
+    raise OperatorLauncherError(
+        "DAYTONA_API_KEY is required (set DAYTONA_API_KEY or pass --api-key-file)"
+    )
+
+
+def parse_api_key_text(text: str) -> str:
+    """Parse either a raw API key file or a KEY=VALUE env file (never executing it)."""
+    lines = [line.strip() for line in text.splitlines() if line.strip() and not line.strip().startswith("#")]
+    if not lines:
+        return ""
+    for line in lines:
+        if line.startswith("DAYTONA_API_KEY="):
+            value = line.split("=", 1)[1].strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+                value = value[1:-1]
+            return value.strip()
+    if len(lines) == 1 and "=" not in lines[0]:
+        return lines[0]
+    return ""
+
+
+def validate_endpoint(endpoint: str) -> str:
+    cleaned = endpoint.strip()
+    if not cleaned or not ENDPOINT_RE.match(cleaned):
+        raise OperatorLauncherError(f"invalid Gateway endpoint: {endpoint!r}")
+    return cleaned
+
+
+def validate_positive_int(name: str, value: int, minimum: int = 1, maximum: int | None = None) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or not math.isfinite(value):
+        raise OperatorLauncherError(f"{name} must be an integer")
+    if value < minimum or (maximum is not None and value > maximum):
+        bound = f">= {minimum}" if maximum is None else f"in [{minimum}, {maximum}]"
+        raise OperatorLauncherError(f"{name} must be {bound}, got {value}")
+    return value
+
+
+def build_up_config(args: argparse.Namespace) -> UpConfig:
+    role = args.role
+    if role not in VALID_ROLES:
+        raise OperatorLauncherError(f"unsupported role {role!r}; choose from {VALID_ROLES}")
+    endpoint = validate_endpoint(args.endpoint)
+    prod_dir = Path(args.prod_dir).expanduser().resolve()
+    if not prod_dir.is_dir():
+        raise OperatorLauncherError(f"prod-dir does not exist: {prod_dir}")
+    ztd_bin = Path(args.ztd_bin).expanduser().resolve()
+    if not ztd_bin.is_file():
+        raise OperatorLauncherError(f"ztd binary not found: {ztd_bin}")
+
+    count = validate_positive_int("count", args.count, minimum=1, maximum=20)
+    default_caps = "inference" if role == "inference" else "data"
+    capabilities = (args.capabilities or default_caps).strip()
+    if not capabilities:
+        raise OperatorLauncherError("capabilities must not be empty")
+
+    default_image = DEFAULT_INFERENCE_IMAGE if role == "inference" else DEFAULT_DATA_IMAGE
+    image = (args.image or default_image).strip()
+    cpu = validate_positive_int("cpu", args.cpu if args.cpu is not None else (4 if role == "inference" else 2), 1, 64)
+    memory_gib = validate_positive_int("memory", args.memory if args.memory is not None else (16 if role == "inference" else 4), 1, 256)
+    disk_gib = validate_positive_int("disk", args.disk if args.disk is not None else (10 if role == "inference" else 8), 3, 500)
+    gpu = validate_positive_int("gpu", args.gpu if args.gpu is not None else (1 if role == "inference" else 0), 0, 8)
+    gpu_type: str | None = args.gpu_type
+    if gpu > 0:
+        if gpu_type is None:
+            gpu_type = "RTX-4090"
+        if gpu_type not in VALID_GPU_TYPES:
+            raise OperatorLauncherError(f"unsupported gpu-type {gpu_type!r}; choose from {VALID_GPU_TYPES}")
+    elif gpu_type is not None:
+        raise OperatorLauncherError("--gpu-type requires --gpu >= 1")
+
+    auto_stop = validate_positive_int("auto-stop", args.auto_stop, minimum=0, maximum=1440)
+    auto_delete = validate_positive_int("auto-delete", args.auto_delete, minimum=-1, maximum=10080)
+    wait_timeout = validate_positive_int("wait-timeout", args.wait_timeout, minimum=10, maximum=1800)
+
+    name_prefix = (args.name or f"ztd-{role}").strip()
+    if not HOSTNAME_RE.match(name_prefix):
+        raise OperatorLauncherError(f"invalid name prefix: {name_prefix!r}")
+
+    return UpConfig(
+        role=role,
+        endpoint=endpoint,
+        prod_dir=prod_dir,
+        ztd_bin=ztd_bin,
+        count=count,
+        capabilities=capabilities,
+        name_prefix=name_prefix,
+        image=image,
+        cpu=cpu,
+        memory_gib=memory_gib,
+        disk_gib=disk_gib,
+        gpu=gpu,
+        gpu_type=gpu_type,
+        auto_stop_minutes=auto_stop,
+        auto_delete_minutes=auto_delete,
+        pull_models=tuple(args.pull_model or ()),
+        auto_approve=bool(args.auto_approve),
+        wait_timeout_seconds=wait_timeout,
+        json_output=bool(args.json),
+    )
+
+
+def run_ztd_cli(
+    ztd_bin: Path,
+    prod_dir: Path,
+    endpoint: str,
+    subargs: list[str],
+    *,
+    suppress_stdout_log: bool = False,
+    timeout: int = 30,
+) -> str:
+    """Invoke the local owner ztd CLI without shell interpolation or secret logging."""
+    argv = [str(ztd_bin), "-e", endpoint, *subargs]
+    if not suppress_stdout_log:
+        sys.stderr.write(f"[ztd] {shlex.join(argv)}\n")
+    else:
+        sys.stderr.write(f"[ztd] {shlex.join([str(ztd_bin), '-e', endpoint, *subargs[:2], '<redacted>'])}\n")
+    result = subprocess.run(
+        argv,
+        cwd=str(prod_dir),
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+    )
+    if result.returncode != 0:
+        err_msg = result.stderr.strip() or result.stdout.strip() or f"exit code {result.returncode}"
+        raise OperatorLauncherError(f"ztd CLI failed ({shlex.join(subargs[:3])}): {err_msg}")
+    return result.stdout
+
+
+def parse_json_payload(raw: str, label: str) -> Any:
+    """Parse JSON from ztd CLI output, handling any leading status lines."""
+    stripped = raw.strip()
+    if not stripped:
+        raise OperatorLauncherError(f"empty JSON output from {label}")
+    try:
+        return json.loads(stripped)
+    except json.JSONDecodeError as exc:
+        raise OperatorLauncherError(f"invalid JSON from {label}: {exc}") from exc
+
+
+def parse_pending_enrollments(raw: str) -> list[dict[str, str]]:
+    """Parse `ztd auth enroll pending` output (either JSON or structured text)."""
+    stripped = raw.strip()
+    if not stripped:
+        return []
+    if stripped.startswith("{") or stripped.startswith("["):
+        payload = parse_json_payload(stripped, "auth enroll pending")
+        entries: list[Any]
+        if isinstance(payload, list):
+            entries = payload
+        elif isinstance(payload, dict):
+            entries = next((v for k in ("requests", "pending", "items", "enrollments") if isinstance((v := payload.get(k)), list)), [])
+        else:
+            entries = []
+        parsed: list[dict[str, str]] = []
+        for item in entries:
+            if isinstance(item, dict):
+                parsed.append({
+                    "request_id": str(item.get("request_id") or item.get("id") or ""),
+                    "hostname": str(item.get("hostname") or ""),
+                    "fingerprint": str(item.get("operator_csr_fingerprint") or item.get("fingerprint") or ""),
+                })
+        return parsed
+
+    results: list[dict[str, str]] = []
+    current: dict[str, str] | None = None
+    for line in stripped.splitlines():
+        m_req = re.match(r"^\[\d+\]\s+Request ID:\s+(\S+)", line.strip())
+        if m_req:
+            if current is not None:
+                results.append(current)
+            current = {"request_id": m_req.group(1), "hostname": "", "fingerprint": ""}
+            continue
+        if current is None:
+            continue
+        m_host = re.match(r"^Hostname:\s+(\S+)", line.strip())
+        if m_host:
+            current["hostname"] = m_host.group(1)
+            continue
+        m_fp = re.match(r"^Operator key:\s+(\S+)", line.strip())
+        if m_fp:
+            current["fingerprint"] = m_fp.group(1)
+    if current is not None:
+        results.append(current)
+    return results
+
+
+def find_pending_request_by_hostname(raw: str, hostname: str) -> dict[str, str] | None:
+    """Extract a pending enrollment entry matching hostname from `ztd auth enroll pending`."""
+    target = hostname.lower()
+    for item in parse_pending_enrollments(raw):
+        if item.get("hostname", "").lower() == target:
+            return item
+    return None
+
+
+def find_active_operator_by_hostname(payload: Any, hostname: str) -> dict[str, Any] | None:
+    """Extract an active Operator entry matching hostname from `ztd operator list --json`."""
+    entries: list[Any]
+    if isinstance(payload, list):
+        entries = payload
+    elif isinstance(payload, dict):
+        for key in ("operators", "items"):
+            candidate = payload.get(key)
+            if isinstance(candidate, list):
+                entries = candidate
+                break
+        else:
+            return None
+    else:
+        return None
+    target = hostname.lower()
+    for item in entries:
+        if not isinstance(item, dict):
+            continue
+        item_host = str(item.get("hostname", "")).lower()
+        status = str(item.get("status", "")).lower()
+        if item_host == target and status == "active":
+            return item
+    return None
+
+
+def build_remote_operator_script(endpoint: str, capabilities: str) -> str:
+    """Build the remote launcher script using an in-memory ephemeral ssh-agent and one-time link key file."""
+    q_endpoint = shlex.quote(endpoint)
+    q_caps = shlex.quote(capabilities)
+    q_state = shlex.quote(REMOTE_STATE_DIR)
+    q_work = shlex.quote(REMOTE_WORKSPACE_DIR)
+    q_bin = shlex.quote(REMOTE_ZTD_PATH)
+    return "\n".join(
+        [
+            "#!/bin/sh",
+            "set -eu",
+            f"mkdir -p {q_state} {q_work}",
+            f"chmod 700 {q_state}",
+            'eval "$(ssh-agent -s)" >/dev/null',
+            f"ssh-keygen -q -t ed25519 -N '' -f {q_state}/seal_ed25519",
+            f"ssh-add {q_state}/seal_ed25519 >/dev/null 2>&1",
+            f"rm -f {q_state}/seal_ed25519 {q_state}/seal_ed25519.pub",
+            f'LINK_KEY="$(cat {q_state}/link.key)"',
+            f"rm -f {q_state}/link.key",
+            f"cd {q_state}",
+            f"exec {q_bin} operator start \\",
+            f"  --endpoint {q_endpoint} \\",
+            '  --link-key "$LINK_KEY" \\',
+            "  --accept-unrecoverable \\",
+            f"  --capabilities {q_caps} \\",
+            f"  --working-dir {q_work}",
+            "",
+        ]
+    )
+
+
+def ensure_sandbox_prereqs(sandbox: Any, role: str) -> None:
+    """Verify required runtime utilities (ssh-agent, ca-certificates, and ollama for inference)."""
+    check_cmd = (
+        "set -eu; "
+        "if ! command -v ssh-agent >/dev/null 2>&1 || ! command -v ssh-keygen >/dev/null 2>&1 || [ ! -f /etc/ssl/certs/ca-certificates.crt ]; then "
+        "  export DEBIAN_FRONTEND=noninteractive; "
+        "  apt-get update -qq && apt-get install -y -qq --no-install-recommends openssh-client ca-certificates curl >/dev/null; "
+        "fi"
+    )
+    res = sandbox.process.exec(check_cmd, timeout=180)
+    if res.exit_code != 0:
+        raise OperatorLauncherError(f"failed installing sandbox prerequisites (exit {res.exit_code}): {res.result}")
+    if role == "inference":
+        ollama_check = sandbox.process.exec("command -v ollama", timeout=30)
+        if ollama_check.exit_code != 0:
+            install = sandbox.process.exec("curl -fsSL https://ollama.com/install.sh | sh", timeout=300)
+            if install.exit_code != 0:
+                raise OperatorLauncherError(f"failed installing ollama (exit {install.exit_code}): {install.result}")
+
+
+def start_sandbox_ollama(sandbox: Any, pull_models: tuple[str, ...]) -> None:
+    """Start loopback Ollama inside an inference sandbox and pull requested model tags."""
+    from daytona.v0 import SessionExecuteRequest
+
+    sandbox.process.create_session(OLLAMA_SESSION_ID)
+    sandbox.process.execute_session_command(
+        OLLAMA_SESSION_ID,
+        SessionExecuteRequest(command="OLLAMA_HOST=127.0.0.1:11434 ollama serve", run_async=True),
+    )
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        probe = sandbox.process.exec("curl -fsS http://127.0.0.1:11434/api/tags >/dev/null", timeout=10)
+        if probe.exit_code == 0:
+            break
+        time.sleep(1.0)
+    else:
+        raise OperatorLauncherError("ollama failed to become ready on 127.0.0.1:11434 within 60s")
+
+    for model in pull_models:
+        sys.stderr.write(f"[daytona] pulling model {model} in sandbox {sandbox.id}...\n")
+        pull = sandbox.process.exec(f"ollama pull {shlex.quote(model)}", timeout=1800)
+        if pull.exit_code != 0:
+            raise OperatorLauncherError(f"ollama pull {model} failed (exit {pull.exit_code}): {pull.result}")
+
+
+def provision_one_operator(client: Any, cfg: UpConfig, index: int) -> EnrolledSandbox:
+    """Provision one Daytona sandbox, upload ztd, enroll over PQ mTLS, and await active status."""
+    from daytona.v0 import CreateSandboxFromImageParams, GpuType, Resources, SessionExecuteRequest
+
+    suffix = f"-{index + 1}" if cfg.count > 1 else ""
+    sandbox_name = f"{cfg.name_prefix}{suffix}-{int(time.time()) % 100000}"
+    resources_kwargs: dict[str, Any] = {
+        "cpu": cfg.cpu,
+        "memory": cfg.memory_gib,
+        "disk": cfg.disk_gib,
+    }
+    if cfg.gpu > 0:
+        resources_kwargs["gpu"] = cfg.gpu
+        if cfg.gpu_type is not None:
+            resources_kwargs["gpu_type"] = GpuType(cfg.gpu_type)
+
+    params = CreateSandboxFromImageParams(
+        name=sandbox_name,
+        image=cfg.image,
+        resources=Resources(**resources_kwargs),
+        labels={
+            MANAGED_LABEL_KEY: MANAGED_LABEL_VALUE,
+            "ztd-role": cfg.role,
+            "ztd-endpoint": cfg.endpoint,
+        },
+        auto_stop_interval=cfg.auto_stop_minutes,
+        auto_delete_interval=cfg.auto_delete_minutes,
+    )
+    sys.stderr.write(
+        f"[daytona] creating sandbox {sandbox_name} (role={cfg.role}, image={cfg.image}, "
+        f"cpu={cfg.cpu}, mem={cfg.memory_gib}GiB, disk={cfg.disk_gib}GiB, gpu={cfg.gpu}/{cfg.gpu_type or 'none'})...\n"
+    )
+    sandbox = client.v0.create(params, timeout=300)
+    try:
+        ensure_sandbox_prereqs(sandbox, cfg.role)
+        host_res = sandbox.process.exec("hostname", timeout=15)
+        if host_res.exit_code != 0 or not host_res.result.strip():
+            raise OperatorLauncherError(f"could not determine sandbox hostname: {host_res.result}")
+        hostname = host_res.result.strip().splitlines()[-1].strip()
+
+        sys.stderr.write(f"[daytona] uploading {cfg.ztd_bin.name} to {sandbox.id} ({hostname})...\n")
+        sandbox.fs.upload_file(str(cfg.ztd_bin), REMOTE_ZTD_PATH)
+        sandbox.fs.set_file_permissions(REMOTE_ZTD_PATH, mode="0755")
+        sandbox.fs.create_folder(REMOTE_STATE_DIR, "0700")
+        sandbox.fs.create_folder(REMOTE_WORKSPACE_DIR, "0755")
+
+        if cfg.role == "inference":
+            start_sandbox_ollama(sandbox, cfg.pull_models)
+
+        link_key = run_ztd_cli(
+            cfg.ztd_bin,
+            cfg.prod_dir,
+            cfg.endpoint,
+            ["auth", "link-key", "--quiet"],
+            suppress_stdout_log=True,
+        ).strip()
+        if not link_key:
+            raise OperatorLauncherError("Gateway returned empty Device Link Key")
+
+        link_key_path = f"{REMOTE_STATE_DIR}/link.key"
+        sandbox.fs.upload_file(link_key.encode("utf-8"), link_key_path)
+        sandbox.fs.set_file_permissions(link_key_path, mode="0600")
+
+        launcher_path = f"{REMOTE_STATE_DIR}/run-operator.sh"
+        launcher_bytes = build_remote_operator_script(cfg.endpoint, cfg.capabilities).encode("utf-8")
+        sandbox.fs.upload_file(launcher_bytes, launcher_path)
+        sandbox.fs.set_file_permissions(launcher_path, mode="0700")
+
+        sandbox.process.create_session(OPERATOR_SESSION_ID)
+        cmd_res = sandbox.process.execute_session_command(
+            OPERATOR_SESSION_ID,
+            SessionExecuteRequest(command=launcher_path, run_async=True),
+        )
+        sys.stderr.write(
+            f"[daytona] started ztd operator session in {sandbox.id} (cmd_id={cmd_res.cmd_id}, hostname={hostname})\n"
+        )
+
+        request_id: str | None = None
+        operator_id: str | None = None
+        session_id: str | None = None
+        status = "pending"
+        deadline = time.monotonic() + cfg.wait_timeout_seconds
+
+        while time.monotonic() < deadline:
+            pending_raw = run_ztd_cli(cfg.ztd_bin, cfg.prod_dir, cfg.endpoint, ["auth", "enroll", "pending"])
+            pending_item = find_pending_request_by_hostname(pending_raw, hostname)
+            if pending_item is not None:
+                request_id = str(pending_item.get("request_id") or "")
+                sys.stderr.write(
+                    f"[ztd] pending enrollment detected: request_id={request_id} hostname={hostname} "
+                    f"fingerprint={pending_item.get('fingerprint', 'n/a')}\n"
+                )
+                if cfg.auto_approve and request_id:
+                    run_ztd_cli(
+                        cfg.ztd_bin,
+                        cfg.prod_dir,
+                        cfg.endpoint,
+                        [
+                            "auth",
+                            "enroll",
+                            "approve",
+                            request_id,
+                            "--yes",
+                            "--reason",
+                            f"daytona-operator:{sandbox.id}",
+                        ],
+                    )
+                    status = "approved"
+                    break
+                return EnrolledSandbox(
+                    sandbox_id=sandbox.id,
+                    sandbox_name=sandbox_name,
+                    role=cfg.role,
+                    endpoint=cfg.endpoint,
+                    hostname=hostname,
+                    capabilities=cfg.capabilities,
+                    request_id=request_id or None,
+                    operator_id=None,
+                    session_id=None,
+                    status="pending_approval",
+                    auto_stop_minutes=cfg.auto_stop_minutes,
+                    auto_delete_minutes=cfg.auto_delete_minutes,
+                )
+
+            ops_raw = run_ztd_cli(cfg.ztd_bin, cfg.prod_dir, cfg.endpoint, ["operator", "list", "--json"])
+            active_op = find_active_operator_by_hostname(parse_json_payload(ops_raw, "operator list"), hostname)
+            if active_op is not None:
+                operator_id = str(active_op.get("operator_id") or active_op.get("id") or "")
+                session_id = str(active_op.get("operator_session_id") or active_op.get("session_id") or active_op.get("active_session_id") or "")
+                status = "active"
+                break
+            time.sleep(2.0)
+
+        if status == "approved":
+            while time.monotonic() < deadline:
+                ops_raw = run_ztd_cli(cfg.ztd_bin, cfg.prod_dir, cfg.endpoint, ["operator", "list", "--json"])
+                active_op = find_active_operator_by_hostname(parse_json_payload(ops_raw, "operator list"), hostname)
+                if active_op is not None:
+                    operator_id = str(active_op.get("operator_id") or active_op.get("id") or "")
+                    session_id = str(active_op.get("operator_session_id") or active_op.get("session_id") or active_op.get("active_session_id") or "")
+                    status = "active"
+                    break
+                time.sleep(2.0)
+
+        if status != "active":
+            logs = sandbox.process.get_session_command_logs(OPERATOR_SESSION_ID, cmd_res.cmd_id)
+            tail = (logs.stderr or logs.stdout or "").strip()[-800:]
+            raise OperatorLauncherError(
+                f"sandbox {sandbox.id} ({hostname}) did not become active within {cfg.wait_timeout_seconds}s; tail: {tail}"
+            )
+
+        return EnrolledSandbox(
+            sandbox_id=sandbox.id,
+            sandbox_name=sandbox_name,
+            role=cfg.role,
+            endpoint=cfg.endpoint,
+            hostname=hostname,
+            capabilities=cfg.capabilities,
+            request_id=request_id,
+            operator_id=operator_id,
+            session_id=session_id,
+            status=status,
+            auto_stop_minutes=cfg.auto_stop_minutes,
+            auto_delete_minutes=cfg.auto_delete_minutes,
+        )
+    except Exception:
+        sys.stderr.write(f"[daytona] provisioning failed; deleting sandbox {sandbox.id} to prevent idle billing...\n")
+        try:
+            client.v0.delete(sandbox, timeout=60)
+        except Exception as cleanup_exc:
+            sys.stderr.write(f"[daytona] warning: cleanup delete failed for {sandbox.id}: {cleanup_exc}\n")
+        raise
+
+
+def cmd_up(args: argparse.Namespace) -> int:
+    from daytona import Daytona, DaytonaConfig
+
+    cfg = build_up_config(args)
+    api_key = load_api_key(Path(args.api_key_file).expanduser() if args.api_key_file else None)
+    results: list[EnrolledSandbox] = []
+    with Daytona(DaytonaConfig(api_key=api_key)) as client:
+        for i in range(cfg.count):
+            results.append(provision_one_operator(client, cfg, i))
+    if cfg.json_output:
+        sys.stdout.write(json.dumps([asdict(item) for item in results], indent=2) + "\n")
+    else:
+        for item in results:
+            sys.stdout.write(
+                f"sandbox={item.sandbox_id} name={item.sandbox_name} role={item.role} "
+                f"hostname={item.hostname} status={item.status} operator_id={item.operator_id or '-'} "
+                f"session_id={item.session_id or '-'}\n"
+            )
+    return 0
+
+
+def cmd_list(args: argparse.Namespace) -> int:
+    from daytona import Daytona, DaytonaConfig
+
+    api_key = load_api_key(Path(args.api_key_file).expanduser() if args.api_key_file else None)
+    summaries: list[SandboxSummary] = []
+    with Daytona(DaytonaConfig(api_key=api_key)) as client:
+        for sandbox in client.v0.list():
+            labels = dict(sandbox.labels or {})
+            if not args.all and labels.get(MANAGED_LABEL_KEY) != MANAGED_LABEL_VALUE:
+                continue
+            summaries.append(
+                SandboxSummary(
+                    sandbox_id=sandbox.id,
+                    name=sandbox.name or "",
+                    state=str(getattr(sandbox.state, "value", sandbox.state)),
+                    role=labels.get("ztd-role", ""),
+                    endpoint=labels.get("ztd-endpoint", ""),
+                    cpu=getattr(sandbox, "cpu", None),
+                    memory_gib=getattr(sandbox, "memory", None),
+                    gpu=getattr(sandbox, "gpu", None),
+                    labels=labels,
+                )
+            )
+    if args.json:
+        sys.stdout.write(json.dumps([asdict(item) for item in summaries], indent=2) + "\n")
+    elif not summaries:
+        sys.stdout.write("No Daytona ztd Operator sandboxes found.\n")
+    else:
+        for item in summaries:
+            sys.stdout.write(
+                f"{item.sandbox_id}  {item.name:28s}  state={item.state:10s}  "
+                f"role={item.role or '-':10s}  endpoint={item.endpoint or '-'}\n"
+            )
+    return 0
+
+
+def cmd_logs(args: argparse.Namespace) -> int:
+    from daytona import Daytona, DaytonaConfig
+
+    api_key = load_api_key(Path(args.api_key_file).expanduser() if args.api_key_file else None)
+    with Daytona(DaytonaConfig(api_key=api_key)) as client:
+        sandbox = client.v0.get(args.sandbox_id)
+        session = sandbox.process.get_session(OPERATOR_SESSION_ID)
+        commands = getattr(session, "commands", None) or []
+        if not commands:
+            sys.stdout.write("(no commands in ztd-operator session)\n")
+            return 0
+        latest = commands[-1]
+        logs = sandbox.process.get_session_command_logs(OPERATOR_SESSION_ID, latest.id)
+        if logs.stdout:
+            sys.stdout.write(logs.stdout)
+        if logs.stderr:
+            sys.stderr.write(logs.stderr)
+    return 0
+
+
+def cmd_down(args: argparse.Namespace) -> int:
+    from daytona import Daytona, DaytonaConfig
+
+    if not args.all and not args.sandbox_ids:
+        raise OperatorLauncherError("specify one or more sandbox IDs or pass --all")
+    api_key = load_api_key(Path(args.api_key_file).expanduser() if args.api_key_file else None)
+    ztd_bin = Path(args.ztd_bin).expanduser().resolve() if args.ztd_bin else None
+    prod_dir = Path(args.prod_dir).expanduser().resolve() if args.prod_dir else None
+    endpoint = validate_endpoint(args.endpoint) if args.endpoint else None
+
+    deleted: list[str] = []
+    with Daytona(DaytonaConfig(api_key=api_key)) as client:
+        targets = []
+        if args.all:
+            for sandbox in client.v0.list():
+                labels = dict(sandbox.labels or {})
+                if labels.get(MANAGED_LABEL_KEY) == MANAGED_LABEL_VALUE:
+                    targets.append(sandbox)
+        else:
+            for sid in args.sandbox_ids:
+                targets.append(client.v0.get(sid))
+
+        for sandbox in targets:
+            if endpoint and ztd_bin and prod_dir and ztd_bin.is_file() and prod_dir.is_dir():
+                try:
+                    host_res = sandbox.process.exec("hostname", timeout=10)
+                    hostname = host_res.result.strip().splitlines()[-1].strip() if host_res.exit_code == 0 else ""
+                    if hostname:
+                        ops_raw = run_ztd_cli(ztd_bin, prod_dir, endpoint, ["operator", "list", "--json"])
+                        active_op = find_active_operator_by_hostname(parse_json_payload(ops_raw, "operator list"), hostname)
+                        if active_op:
+                            op_id = str(active_op.get("operator_id") or active_op.get("id") or "")
+                            if op_id:
+                                run_ztd_cli(ztd_bin, prod_dir, endpoint, ["operator", "terminate", op_id, "--reason", f"daytona-down:{sandbox.id}"])
+                except Exception as exc:
+                    sys.stderr.write(f"[ztd] warning: could not terminate Gateway operator for {sandbox.id}: {exc}\n")
+            sys.stderr.write(f"[daytona] deleting sandbox {sandbox.id} ({sandbox.name})...\n")
+            client.v0.delete(sandbox, timeout=60)
+            deleted.append(sandbox.id)
+
+    if args.json:
+        sys.stdout.write(json.dumps({"deleted": deleted}, indent=2) + "\n")
+    else:
+        for sid in deleted:
+            sys.stdout.write(f"deleted {sid}\n")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="daytona_operator.py",
+        description="Manage Daytona-hosted outbound ztd Operators.",
+    )
+    parser.add_argument(
+        "--api-key-file",
+        default=None,
+        help="Path to file containing DAYTONA_API_KEY (raw key or KEY=VALUE env file); defaults to DAYTONA_API_KEY env var.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    up = sub.add_parser("up", help="Create and enroll one or more Daytona-hosted ztd Operators.")
+    up.add_argument("--role", choices=VALID_ROLES, default="data", help="Operator role: data (CPU) or inference (GPU + Ollama).")
+    up.add_argument("--endpoint", required=True, help="Gateway HTTPS/mTLS endpoint (e.g. gateway.example.com).")
+    up.add_argument("--prod-dir", required=True, help="Local owner CLI working directory (e.g. ~/ztd-prod).")
+    up.add_argument("--ztd-bin", default="./bin/ztd-linux-amd64", help="Path to linux/amd64 ztd binary.")
+    up.add_argument("--count", type=int, default=1, help="Number of sandboxes to provision (1-20).")
+    up.add_argument("--capabilities", default=None, help="Comma-separated operator capabilities (default matches --role).")
+    up.add_argument("--name", default=None, help="Sandbox name prefix (default: ztd-<role>).")
+    up.add_argument("--image", default=None, help="Base container image override.")
+    up.add_argument("--cpu", type=int, default=None, help="vCPU count.")
+    up.add_argument("--memory", type=int, default=None, help="RAM in GiB.")
+    up.add_argument("--disk", type=int, default=None, help="Disk in GiB.")
+    up.add_argument("--gpu", type=int, default=None, help="GPU count (default 1 for inference, 0 for data).")
+    up.add_argument("--gpu-type", choices=VALID_GPU_TYPES, default=None, help="GPU model when --gpu >= 1 (default: RTX-4090).")
+    up.add_argument("--auto-stop", type=int, default=DEFAULT_AUTO_STOP_MINUTES, help="Idle auto-stop minutes (0 disables).")
+    up.add_argument("--auto-delete", type=int, default=DEFAULT_AUTO_DELETE_MINUTES, help="Auto-delete minutes after stop (-1 disables).")
+    up.add_argument("--pull-model", action="append", default=[], help="Ollama model tag to pull when --role inference (repeatable).")
+    up.add_argument("--auto-approve", action="store_true", help="Approve pending Operator enrollment automatically via local owner CLI.")
+    up.add_argument("--wait-timeout", type=int, default=DEFAULT_WAIT_TIMEOUT_SECONDS, help="Seconds to wait for Operator enrollment.")
+    up.add_argument("--json", action="store_true", help="Emit JSON output.")
+
+    ls = sub.add_parser("list", help="List Daytona-hosted ztd Operator sandboxes.")
+    ls.add_argument("--all", action="store_true", help="Include sandboxes not labeled managed-by=ztd-daytona-operator.")
+    ls.add_argument("--json", action="store_true", help="Emit JSON output.")
+
+    logs = sub.add_parser("logs", help="Fetch ztd-operator session logs from a Daytona sandbox.")
+    logs.add_argument("sandbox_id", help="Daytona sandbox ID.")
+
+    down = sub.add_parser("down", help="Delete Daytona Operator sandbox(es) and optionally terminate them on the Gateway.")
+    down.add_argument("sandbox_ids", nargs="*", help="Daytona sandbox ID(s) to delete.")
+    down.add_argument("--all", action="store_true", help="Delete all sandboxes labeled managed-by=ztd-daytona-operator.")
+    down.add_argument("--endpoint", default=None, help="Gateway endpoint for terminating Operator records before deletion.")
+    down.add_argument("--prod-dir", default=None, help="Local owner CLI working directory.")
+    down.add_argument("--ztd-bin", default="./bin/ztd-linux-amd64", help="Path to local ztd binary.")
+    down.add_argument("--json", action="store_true", help="Emit JSON output.")
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "up":
+            return cmd_up(args)
+        if args.command == "list":
+            return cmd_list(args)
+        if args.command == "logs":
+            return cmd_logs(args)
+        if args.command == "down":
+            return cmd_down(args)
+        raise OperatorLauncherError(f"unknown command: {args.command}")
+    except OperatorLauncherError as exc:
+        sys.stderr.write(f"error: {exc}\n")
+        return 1
+    except Exception as exc:
+        sys.stderr.write(f"error: {type(exc).__name__}: {exc}\n")
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

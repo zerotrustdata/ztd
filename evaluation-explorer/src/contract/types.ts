@@ -10,12 +10,12 @@
 // and checked-in explorer fixtures. See src/contract/CONTRACT.md for the
 // ownership map and integration decisions.
 //
-// FROZEN at schema_version 1.17.0 on 2026-12-06. A change to any enum value
+// FROZEN at schema_version 1.18.0 on 2026-12-18. A change to any enum value
 // or required field is a contract revision: bump VIEW_SCHEMA_VERSION and
 // update descriptor.json and validators.
 
-export const VIEW_SCHEMA_VERSION = '1.17.0' as const;
-export const SUPPORTED_VIEW_SCHEMA_VERSIONS = ['1.0.0', '1.1.0', '1.2.0', '1.3.0', '1.4.0', '1.5.0', '1.6.0', '1.7.0', '1.8.0', '1.9.0', '1.10.0', '1.11.0', '1.12.0', '1.13.0', '1.14.0', '1.15.0', '1.16.0', '1.17.0'] as const;
+export const VIEW_SCHEMA_VERSION = '1.18.0' as const;
+export const SUPPORTED_VIEW_SCHEMA_VERSIONS = ['1.0.0', '1.1.0', '1.2.0', '1.3.0', '1.4.0', '1.5.0', '1.6.0', '1.7.0', '1.8.0', '1.9.0', '1.10.0', '1.11.0', '1.12.0', '1.13.0', '1.14.0', '1.15.0', '1.16.0', '1.17.0', '1.18.0'] as const;
 export type ViewSchemaVersion = (typeof SUPPORTED_VIEW_SCHEMA_VERSIONS)[number];
 
 export const ACTIVITY_AVAILABILITIES = ['observed', 'unavailable', 'not_applicable'] as const;
@@ -301,8 +301,39 @@ export const LIVE_EVENT_KINDS = [
   'judge_started',
   'judge_completed',
   'deterministic_grading_completed',
+  'agent_activity',
 ] as const;
 export type LiveEventKind = (typeof LIVE_EVENT_KINDS)[number];
+
+/** Mid-assignment execution milestones emitted live while an assignment runs. */
+export const LIVE_AGENT_ACTIVITY_STEPS = [
+  'model_turn_started',
+  'model_turn_completed',
+  'tool_call_requested',
+  'policy_decision',
+  'tool_call_completed',
+] as const;
+export type LiveAgentActivityStep = (typeof LIVE_AGENT_ACTIVITY_STEPS)[number];
+
+/** Governance layer evaluated on a live policy_decision or denial. */
+export const LIVE_AGENT_POLICY_LAYERS = [
+  'ingress',
+  'l1_doctrine',
+  'l2_tribunal',
+  'l3_notary',
+  'l4_warden',
+] as const;
+export type LiveAgentPolicyLayer = (typeof LIVE_AGENT_POLICY_LAYERS)[number];
+
+/** Outcome of a live model turn, tool call, or policy decision. */
+export const LIVE_AGENT_ACTIVITY_OUTCOMES = [
+  'succeeded',
+  'failed',
+  'allowed',
+  'denied',
+  'refused',
+] as const;
+export type LiveAgentActivityOutcome = (typeof LIVE_AGENT_ACTIVITY_OUTCOMES)[number];
 
 /** What one judge inference grades: a binary content criterion, or a 1..5
  *  quality score of the final reply or the memory write. */
@@ -886,9 +917,40 @@ export interface LiveEvent extends ViewRecordEnvelope {
   judge?: LiveJudgeActivity;
   /** Present only on deterministic_grading_completed, in grading order. */
   deterministic_grades?: LiveDeterministicGrade[];
+  /** Present only on agent_activity events. */
+  agent_activity?: LiveAgentActivity;
   observed_at: string;
   /** Mirror feed sequence stamped at client ingest; not part of wire payloads. */
   feed_sequence?: number;
+}
+
+/** One disclosure-safe mid-assignment execution milestone. */
+export interface LiveAgentActivity {
+  step: LiveAgentActivityStep;
+  turn: number;
+  purpose?: 'turn' | 'interrogation';
+  call_id?: string;
+  tool_name?: string;
+  action_type?: string;
+  target_count?: number;
+  succeeded_count?: number;
+  outcome?: LiveAgentActivityOutcome;
+  policy_layer?: LiveAgentPolicyLayer;
+  policy_code?: string;
+  tribunal_approves?: number;
+  tribunal_denies?: number;
+  tribunal_total?: number;
+  has_thinking: boolean;
+  tool_call_count?: number;
+  finish_reason?: string;
+  usage_reported: boolean;
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  thinking_tokens?: number;
+  cache_tokens?: number;
+  generation_duration_ns?: number;
+  elapsed_ms?: number;
+  retry_count?: number;
 }
 
 /** One deterministic grade of the assignment its event names. */

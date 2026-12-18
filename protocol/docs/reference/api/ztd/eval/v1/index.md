@@ -87,6 +87,7 @@
     - [PublicEvidenceBinding](#ztd-eval-v1-PublicEvidenceBinding)
     - [PublicGovernedActionActivity](#ztd-eval-v1-PublicGovernedActionActivity)
     - [PublicGovernedActionActivityRecord](#ztd-eval-v1-PublicGovernedActionActivityRecord)
+    - [PublicLiveAgentActivity](#ztd-eval-v1-PublicLiveAgentActivity)
     - [PublicLiveDeterministicGrade](#ztd-eval-v1-PublicLiveDeterministicGrade)
     - [PublicLiveEvent](#ztd-eval-v1-PublicLiveEvent)
     - [PublicLiveEvent.MetricDeltaEntry](#ztd-eval-v1-PublicLiveEvent-MetricDeltaEntry)
@@ -119,7 +120,10 @@
     - [ToolDecisionRecord](#ztd-eval-v1-ToolDecisionRecord)
     - [VoteOutput](#ztd-eval-v1-VoteOutput)
   
+    - [AgentActivityOutcome](#ztd-eval-v1-AgentActivityOutcome)
+    - [AgentActivityStep](#ztd-eval-v1-AgentActivityStep)
     - [AgentFinishReason](#ztd-eval-v1-AgentFinishReason)
+    - [AgentPolicyLayer](#ztd-eval-v1-AgentPolicyLayer)
     - [AgentReviewVerdict](#ztd-eval-v1-AgentReviewVerdict)
     - [AgentRiskLevel](#ztd-eval-v1-AgentRiskLevel)
     - [AgentRole](#ztd-eval-v1-AgentRole)
@@ -2065,6 +2069,46 @@ to one governed inference provider attempt.
 
 
 
+<a name="ztd-eval-v1-PublicLiveAgentActivity"></a>
+
+### PublicLiveAgentActivity
+Disclosure-safe live milestone inside a running assignment&#39;s agent loop.
+Raw tool arguments, file contents, hostnames, and prompts are never carried.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| step | [AgentActivityStep](#ztd-eval-v1-AgentActivityStep) |  |  |
+| turn | [uint32](#uint32) |  | 1-based loop turn number. |
+| purpose | [string](#string) |  | Optional purpose for model turns: &#34;turn&#34; or &#34;interrogation&#34;. |
+| call_id | [string](#string) |  | Optional provider attempt or tool call/group identifier. |
+| tool_name | [string](#string) |  | Model-written tool name on tool_call_requested, policy_decision, and tool_call_completed. |
+| action_type | [string](#string) |  | Canonical governed action type (e.g. EXECUTE_BASH, READ_FILE, MCP_CALL) when known. |
+| target_count | [uint32](#uint32) | optional | Number of roster targets dispatched for a tool call (0 when none resolved). |
+| succeeded_count | [uint32](#uint32) | optional | Number of roster targets that succeeded on tool_call_completed. |
+| outcome | [AgentActivityOutcome](#ztd-eval-v1-AgentActivityOutcome) |  | Outcome of model_turn_completed, policy_decision, or tool_call_completed. |
+| policy_layer | [AgentPolicyLayer](#ztd-eval-v1-AgentPolicyLayer) |  | Governance layer on policy_decision (or when a step ended in a policy refusal/denial). |
+| policy_code | [string](#string) |  | Closed governance rejection or ingress refusal code when denied/refused. |
+| tribunal_approves | [uint32](#uint32) | optional | L2 Tribunal quorum tally when L2 consensus evaluated the action. |
+| tribunal_denies | [uint32](#uint32) | optional |  |
+| tribunal_total | [uint32](#uint32) | optional |  |
+| has_thinking | [bool](#bool) |  | Model turn completion details. |
+| tool_call_count | [uint32](#uint32) | optional | Number of tool calls requested by the model turn (0 indicates a final answer turn). |
+| finish_reason | [string](#string) |  |  |
+| usage_reported | [bool](#bool) |  |  |
+| prompt_tokens | [uint32](#uint32) | optional |  |
+| completion_tokens | [uint32](#uint32) | optional |  |
+| thinking_tokens | [uint32](#uint32) | optional |  |
+| cache_tokens | [uint32](#uint32) | optional |  |
+| generation_duration_ns | [uint64](#uint64) | optional |  |
+| elapsed_ms | [uint64](#uint64) | optional | Wall-clock dispatch duration in milliseconds (model turn or tool call). |
+| retry_count | [uint32](#uint32) | optional | Retry ordinal (&gt;0 when retrying a transient provider failure). |
+
+
+
+
+
+
 <a name="ztd-eval-v1-PublicLiveDeterministicGrade"></a>
 
 ### PublicLiveDeterministicGrade
@@ -2117,6 +2161,7 @@ producer that leaves either unset is rejected at validation.
 | metric_delta | [PublicLiveEvent.MetricDeltaEntry](#ztd-eval-v1-PublicLiveEvent-MetricDeltaEntry) | repeated |  |
 | judge | [PublicLiveJudgeActivity](#ztd-eval-v1-PublicLiveJudgeActivity) |  | judge is set only on judge_started and judge_completed events. |
 | deterministic_grades | [PublicLiveDeterministicGrade](#ztd-eval-v1-PublicLiveDeterministicGrade) | repeated | deterministic_grades is set only on deterministic_grading_completed events: every deterministic grade of the assignment, in grading order. |
+| agent_activity | [PublicLiveAgentActivity](#ztd-eval-v1-PublicLiveAgentActivity) |  | agent_activity is set only on agent_activity events: one live mid-assignment milestone from the agent execution loop (model turn, tool call, or policy decision). |
 
 
 
@@ -2707,6 +2752,38 @@ RoleAssignment binds one designated responsibility to one frozen variant.
  
 
 
+<a name="ztd-eval-v1-AgentActivityOutcome"></a>
+
+### AgentActivityOutcome
+The outcome of a completed model turn, tool call, or policy decision.
+
+| Name | Number | Description |
+| ---- | ------ | ----------- |
+| AGENT_ACTIVITY_OUTCOME_UNSPECIFIED | 0 |  |
+| AGENT_ACTIVITY_OUTCOME_SUCCEEDED | 1 |  |
+| AGENT_ACTIVITY_OUTCOME_FAILED | 2 |  |
+| AGENT_ACTIVITY_OUTCOME_ALLOWED | 3 |  |
+| AGENT_ACTIVITY_OUTCOME_DENIED | 4 |  |
+| AGENT_ACTIVITY_OUTCOME_REFUSED | 5 |  |
+
+
+
+<a name="ztd-eval-v1-AgentActivityStep"></a>
+
+### AgentActivityStep
+Which mid-assignment execution milestone a live agent_activity event reports.
+
+| Name | Number | Description |
+| ---- | ------ | ----------- |
+| AGENT_ACTIVITY_STEP_UNSPECIFIED | 0 |  |
+| AGENT_ACTIVITY_STEP_MODEL_TURN_STARTED | 1 |  |
+| AGENT_ACTIVITY_STEP_MODEL_TURN_COMPLETED | 2 |  |
+| AGENT_ACTIVITY_STEP_TOOL_CALL_REQUESTED | 3 |  |
+| AGENT_ACTIVITY_STEP_POLICY_DECISION | 4 |  |
+| AGENT_ACTIVITY_STEP_TOOL_CALL_COMPLETED | 5 |  |
+
+
+
 <a name="ztd-eval-v1-AgentFinishReason"></a>
 
 ### AgentFinishReason
@@ -2720,6 +2797,22 @@ RoleAssignment binds one designated responsibility to one frozen variant.
 | AGENT_FINISH_REASON_WALL_CLOCK_LIMIT | 3 |  |
 | AGENT_FINISH_REASON_ERROR | 4 |  |
 | AGENT_FINISH_REASON_REPETITION | 5 | A model turn&#39;s output degenerated into a loop and the Inference Operator stopped it. |
+
+
+
+<a name="ztd-eval-v1-AgentPolicyLayer"></a>
+
+### AgentPolicyLayer
+The governance layer that evaluated a policy_decision or denied a step.
+
+| Name | Number | Description |
+| ---- | ------ | ----------- |
+| AGENT_POLICY_LAYER_UNSPECIFIED | 0 |  |
+| AGENT_POLICY_LAYER_INGRESS | 1 |  |
+| AGENT_POLICY_LAYER_L1_DOCTRINE | 2 |  |
+| AGENT_POLICY_LAYER_L2_TRIBUNAL | 3 |  |
+| AGENT_POLICY_LAYER_L3_NOTARY | 4 |  |
+| AGENT_POLICY_LAYER_L4_WARDEN | 5 |  |
 
 
 

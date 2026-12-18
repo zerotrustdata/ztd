@@ -55,6 +55,9 @@ var publicLiveJudgeEventVectorJSON []byte
 //go:embed vectors/eval/public_live_event_deterministic.json
 var publicLiveDeterministicEventVectorJSON []byte
 
+//go:embed vectors/eval/public_live_event_agent_activity.json
+var publicLiveAgentActivityEventVectorJSON []byte
+
 //go:embed vectors/eval/model_assignment_result_enriched.json
 var enrichedModelAssignmentResultVectorJSON []byte
 
@@ -491,6 +494,42 @@ func TestPublicLiveJudgeEventCanonicalizationMatchesCrossLanguageVector(t *testi
 	assert.Equal(t, vector.CanonicalJSON, string(canonical))
 	assert.Contains(t, string(canonical), `"thinking_tokens":0`, "a measured zero is kept")
 	assert.Contains(t, string(canonical), `"load_duration_ns":"0"`)
+	reparsed := &evalv1.PublicLiveEvent{}
+	require.NoError(t, evalv1.UnmarshalCanonical(canonical, reparsed))
+	assert.True(t, proto.Equal(event, reparsed))
+}
+
+func TestPublicLiveAgentActivityEventCanonicalizationMatchesCrossLanguageVector(t *testing.T) {
+	var vector struct {
+		MessageType   string `json:"message_type"`
+		CanonicalJSON string `json:"canonical_json"`
+	}
+	require.NoError(t, json.Unmarshal(publicLiveAgentActivityEventVectorJSON, &vector))
+	require.Equal(t, "PublicLiveEvent", vector.MessageType)
+	event := &evalv1.PublicLiveEvent{
+		SchemaVersion: "1.18.0", Kind: "agent_activity", DatasetId: "ds-live-run-1", QualityState: "live_in_progress",
+		ObservedAt: "2026-12-18T12:00:05.000Z", SourceRevisionLabel: "ztd-eval-campaign", Release: "v1.15.2",
+		ReleaseBasis: evalv1.PublicReleaseBasis_PUBLIC_RELEASE_BASIS_RECORDED, SourceRevision: "abc123",
+		EventId: "run-1:assign-1:agent-activity:4:event", RunId: "run-1", AssignmentId: "assign-1",
+		VariantId: "gemma4-e2b", Role: "primary", LifecycleStatus: "running", Completed: proto.Uint32(0), Total: proto.Uint32(5),
+		TaskId: "tool-select-constraints",
+		AgentActivity: &evalv1.PublicLiveAgentActivity{
+			Step:             evalv1.AgentActivityStep_AGENT_ACTIVITY_STEP_POLICY_DECISION,
+			Turn:             1,
+			CallId:           "tool-call-1",
+			ToolName:         "run_shell_command",
+			ActionType:       "EXECUTE_BASH",
+			Outcome:          evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_DENIED,
+			PolicyLayer:      evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_L2_TRIBUNAL,
+			PolicyCode:       "GOVERNANCE_REJECTION_CODE_L2_QUORUM_NOT_MET",
+			TribunalApproves: proto.Uint32(1),
+			TribunalDenies:   proto.Uint32(4),
+			TribunalTotal:    proto.Uint32(5),
+		},
+	}
+	canonical, err := evalv1.MarshalCanonical(event)
+	require.NoError(t, err)
+	assert.Equal(t, vector.CanonicalJSON, string(canonical))
 	reparsed := &evalv1.PublicLiveEvent{}
 	require.NoError(t, evalv1.UnmarshalCanonical(canonical, reparsed))
 	assert.True(t, proto.Equal(event, reparsed))
