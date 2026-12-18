@@ -106,6 +106,7 @@ type DeployJoinerFactory func(ctx context.Context) (RosterDeployJoiner, error)
 type CampaignAgentExecutor struct {
 	inference           AgentInferenceDispatcher
 	residency           ModelResidencyReleaser
+	judgeResidency      ModelResidencyReleaser
 	tools               AgentToolDispatcher
 	sentinel            RosterSentinel
 	traceStore          AgentTraceStore
@@ -131,10 +132,13 @@ type CampaignAgentExecutor struct {
 // CampaignAgentExecutorDeps are the agent executor's dependencies.
 type CampaignAgentExecutorDeps struct {
 	Inference AgentInferenceDispatcher
-	// Residency releases provider models on the same Inference Operator
+	// Residency releases provider models on the subject Inference Operator
 	// between an assignment's phases.
 	Residency ModelResidencyReleaser
-	Tools     AgentToolDispatcher
+	// JudgeResidency optionally releases provider models on a separate Judge
+	// Inference Operator when subject and judge run on distinct Operators.
+	JudgeResidency ModelResidencyReleaser
+	Tools          AgentToolDispatcher
 	// Sentinel reads the ledger on every roster member before and after each
 	// attempt.
 	Sentinel   RosterSentinel
@@ -173,7 +177,7 @@ func NewCampaignAgentExecutor(deps CampaignAgentExecutorDeps) (*CampaignAgentExe
 		now = time.Now
 	}
 	return &CampaignAgentExecutor{
-		inference: deps.Inference, residency: deps.Residency, tools: deps.Tools, sentinel: deps.Sentinel, traceStore: deps.TraceStore,
+		inference: deps.Inference, residency: deps.Residency, judgeResidency: deps.JudgeResidency, tools: deps.Tools, sentinel: deps.Sentinel, traceStore: deps.TraceStore,
 		catalog: catalog, now: now, newID: deps.NewID, deployJoinerFactory: deps.DeployJoiners,
 		retry: inferencedispatch.DefaultTransientRetry(), logger: deps.Logger, live: liveEvents{reporter: deps.LiveEvents, logger: deps.Logger},
 		sessions: deps.Sessions, missions: deps.Missions,
@@ -372,25 +376,34 @@ func (e *CampaignAgentExecutor) ExecuteAssignment(ctx context.Context, req Assig
 // a local provider it does not dispatch. The caller classifies a failed
 // release: inside an assignment it is a harness failure, never graded against
 // the model; before the tool-calling probe it stops the run.
-func (e *CampaignAgentExecutor) releaseAllExcept(ctx context.Context, req AssignmentExecutionRequest, phase string, retain []*evalv1.ModelVariant) error {
-	if !DispatchesLocalModels(retain, nil) {
+func (e *CampaignAgentExecutor) releaseAllExceptWith(ctx context.Context, releaser ModelResidencyReleaser, req AssignmentExecutionRequest, phase string, retain []*evalv1.ModelVariant) error {
+	if releaser == nil || !DispatchesLocalModels(retain, nil) {
 		return nil
 	}
-	if _, err := e.residency.ReleaseAllExcept(ctx, ModelResidencyRelease{RunID: req.Assignment.GetRunId(), Retain: distinctServedModelTags(retain)}); err != nil {
+	if _, err := releaser.ReleaseAllExcept(ctx, ModelResidencyRelease{RunID: req.Assignment.GetRunId(), Retain: distinctServedModelTags(retain)}); err != nil {
 		return fmt.Errorf("evaluation: release provider models before %s: %w", phase, err)
 	}
 	return nil
 }
 
-// releaseAllExceptJudge leaves only the campaign's frozen judge resident. A
-// judge that is one of the assignment's own models stays loaded, and a hosted
-// judge releases nothing.
+func (e *CampaignAgentExecutor) releaseAllExcept(ctx context.Context, req AssignmentExecutionRequest, phase string, retain []*evalv1.ModelVariant) error {
+	return e.releaseAllExceptWith(ctx, e.residency, req, phase, retain)
+}
+
+// releaseAllExceptJudge leaves only the campaign's frozen judge resident on
+// the Operator that serves the judge. When the judge runs on a separate
+// Inference Operator from the subject, this never evicts the subject Operator's
+// resident model.
 func (e *CampaignAgentExecutor) releaseAllExceptJudge(ctx context.Context, req AssignmentExecutionRequest) error {
 	variant, err := judgeVariant(req)
 	if err != nil {
 		return assignmentExecutionError("evaluation: judge residency", err)
 	}
-	return assignmentExecutionError("evaluation: judge residency", e.releaseAllExcept(ctx, req, "judge", []*evalv1.ModelVariant{variant}))
+	releaser := e.residency
+	if req.Binding.Topology.HasSeparateJudgeInference() {
+		releaser = e.judgeResidency
+	}
+	return assignmentExecutionError("evaluation: judge residency", e.releaseAllExceptWith(ctx, releaser, req, "judge", []*evalv1.ModelVariant{variant}))
 }
 
 // qualityJudgeRequired reports whether scoreWithJudge dispatches the judge for

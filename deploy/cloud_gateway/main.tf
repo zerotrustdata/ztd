@@ -63,7 +63,9 @@ resource "google_compute_instance" "gateway_vm" {
   }
 
   metadata = {
-    enable-oslogin = "TRUE"
+    enable-oslogin      = "TRUE"
+    ztd-public-hostname = var.public_hostname
+    ztd-gateway-posture = var.gateway_posture
   }
 
   metadata_startup_script = file("${path.module}/startup.sh")

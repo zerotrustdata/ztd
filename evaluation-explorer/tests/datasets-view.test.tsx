@@ -26,12 +26,12 @@ function renderView(bundles?: readonly DatasetBundle[]) {
 }
 
 describe('DatasetsView', () => {
-  it('lists the bundle with its price, verifiable facts, and email inquiry instructions', () => {
+  it('lists the bundle with verifiable facts and email inquiry instructions without a price', () => {
     const view = renderView([ON_SALE]);
     expect(view.getByRole('heading', { level: 1, name: DATASETS_HERO_TITLE })).toBeInTheDocument();
 
     const offer = within(view.getByRole('region', { name: ON_SALE.title }));
-    expect(offer.getByText('$99')).toBeInTheDocument();
+    expect(offer.queryByText('$99')).not.toBeInTheDocument();
     expect(offer.getByText('Nov 30, 2026')).toBeInTheDocument();
     expect(offer.getByText('1.38 GiB')).toHaveAttribute('title', '1,484,373,151 bytes');
     expect(offer.getByText('553,245')).toBeInTheDocument();

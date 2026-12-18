@@ -44,6 +44,9 @@ type runExecuteOptions struct {
 	// InferenceSession pins the Inference Operator session. Empty selects the
 	// one active Inference Operator that serves the campaign, embedded first.
 	InferenceSession string
+	// JudgeInferenceSession optionally pins a separate Inference Operator session
+	// for the campaign's judge model (for example a dedicated GPU judge host).
+	JudgeInferenceSession string
 	ResultOutput     func(*evalv1.EvaluationAssignmentResult)
 	// Zero disables the rollout generation-failure limit.
 	ProviderFailureLimit int
@@ -355,7 +358,7 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 	if err := evaluation.ValidateCampaignInvestigation(investigation); err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: campaign investigation: %w", err)
 	}
-	governance, err := evalPreflightGatewayGovernance(cmd, gatewayDeps, cfg, authContext, spec, summary.Run, opts.InferenceSession)
+	governance, err := evalPreflightGatewayGovernance(cmd, gatewayDeps, cfg, authContext, spec, summary.Run, opts.InferenceSession, opts.JudgeInferenceSession)
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
@@ -367,7 +370,7 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
-	topology, err := evaluation.ResolveCampaignOperatorTopologyWithJudge(operators, opts.InferenceSession, fleet, evaluation.CampaignSubjectProviderClasses(spec), evaluation.CampaignJudgeProviderClasses(spec))
+	topology, err := evaluation.ResolveCampaignOperatorTopologyWithJudgeSession(operators, opts.InferenceSession, opts.JudgeInferenceSession, fleet, evaluation.CampaignSubjectProviderClasses(spec), evaluation.CampaignJudgeProviderClasses(spec))
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
@@ -413,16 +416,24 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
+	var judgeResidency evaluation.ModelResidencyReleaser
+	if topology.HasSeparateJudgeInference() && evaluation.DispatchesLocalModels(nil, spec.GetJudgeVariant()) {
+		judgeResidency, err = newRunModelResidency(cfg, authContext, deps, topology.EffectiveJudgeInference().OperatorSessionID, spec.GetMission() != nil)
+		if err != nil {
+			return 0, fmt.Errorf("evaluation: run execute: %w", err)
+		}
+	}
 	executor, err := deps.agentExecutorFactory(campaignAgentExecutorInputs{
-		Cmd:         cmd,
-		Deps:        deps,
-		Config:      cfg,
-		FileSvc:     fileSvc,
-		AuthContext: authContext,
-		Topology:    topology,
-		Store:       store,
-		Residency:   residency,
-		LiveEvents:  live,
+		Cmd:            cmd,
+		Deps:           deps,
+		Config:         cfg,
+		FileSvc:        fileSvc,
+		AuthContext:    authContext,
+		Topology:       topology,
+		Store:          store,
+		Residency:      residency,
+		JudgeResidency: judgeResidency,
+		LiveEvents:     live,
 		Withheld:    spec.GetMission() != nil,
 		Mission:     spec.GetMission(),
 
@@ -773,6 +784,8 @@ type campaignAgentExecutorInputs struct {
 	Store       *evaluation.Store
 	// Residency releases provider models between the phases of an assignment.
 	Residency evaluation.ModelResidencyReleaser
+	// JudgeResidency releases provider models on a separate Judge Operator.
+	JudgeResidency evaluation.ModelResidencyReleaser
 	// LiveEvents receives the executor's live fan-out events, best effort.
 	LiveEvents evaluation.LiveEventReporter
 	// Withheld marks every governed command of the run as a withheld
@@ -837,8 +850,9 @@ func newProductionCampaignAgentExecutor(in campaignAgentExecutorInputs) (evaluat
 	return evaluation.NewCampaignAgentExecutor(evaluation.CampaignAgentExecutorDeps{
 		Sessions:   sessions,
 		Missions:   in.Store,
-		Inference:  &governedInferenceDispatcher{client: appClient, cliSessionID: persona.CLISessionID},
-		Residency:  in.Residency,
+		Inference:      &governedInferenceDispatcher{client: appClient, cliSessionID: persona.CLISessionID},
+		Residency:      in.Residency,
+		JudgeResidency: in.JudgeResidency,
 		Tools:      tools,
 		Sentinel:   sentinel,
 		TraceStore: in.Store,

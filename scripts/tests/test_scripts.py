@@ -12,9 +12,11 @@ import ast
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import re
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -333,6 +335,69 @@ class DemoPipelineTests(unittest.TestCase):
             self.assertEqual(data["episode_count"], 8)
             self.assertTrue((out_dir / "INDEX.md").is_file())
             self.assertTrue((out_dir / "demos-manifest.json").is_file())
+
+    def test_allocate_ssh_agent_socket_falls_back_for_deep_work_dir(self) -> None:
+        with tempfile.TemporaryDirectory(dir=SCRIPTS_DIR) as tmp:
+            short_dir = Path(tmp) / "gw"
+            short_dir.mkdir()
+            sock, sock_dir = self.mod._allocate_ssh_agent_socket(short_dir)
+            if len(os.fsencode(str(short_dir.resolve() / "ssh-agent.sock"))) <= self.mod.UNIX_SOCK_PATH_MAX:
+                self.assertEqual(sock, short_dir.resolve() / "ssh-agent.sock")
+                self.assertIsNone(sock_dir)
+            else:
+                self.addCleanup(
+                    self.mod._stop_ephemeral_ssh_agent,
+                    self.mod.EphemeralSSHAgent(pid=None, sock_path=sock, sock_dir=sock_dir),
+                )
+
+            deep_dir = Path(tmp) / ("a" * 40) / ("b" * 40) / "05-drew-notary-dispatch" / "ratify-gw"
+            deep_dir.mkdir(parents=True)
+            deep_sock, deep_sock_dir = self.mod._allocate_ssh_agent_socket(deep_dir)
+            self.addCleanup(
+                self.mod._stop_ephemeral_ssh_agent,
+                self.mod.EphemeralSSHAgent(pid=None, sock_path=deep_sock, sock_dir=deep_sock_dir),
+            )
+            self.assertLessEqual(len(os.fsencode(str(deep_sock))), self.mod.UNIX_SOCK_PATH_MAX)
+            self.assertIsNotNone(deep_sock_dir)
+            assert deep_sock_dir is not None
+            self.assertTrue(deep_sock_dir.is_dir())
+            self.assertEqual(deep_sock_dir.stat().st_mode & 0o077, 0)
+            deep_sock.write_text("", encoding="utf-8")
+            self.mod._stop_ephemeral_ssh_agent(
+                self.mod.EphemeralSSHAgent(pid=None, sock_path=deep_sock, sock_dir=deep_sock_dir)
+            )
+            self.assertFalse(deep_sock.exists())
+            self.assertFalse(deep_sock_dir.exists())
+
+    def test_start_ephemeral_ssh_agent_cleans_up_on_keygen_failure(self) -> None:
+        with tempfile.TemporaryDirectory(dir=SCRIPTS_DIR) as tmp:
+            deep_dir = Path(tmp) / ("x" * 50) / ("y" * 50) / "ratify-gw"
+            deep_dir.mkdir(parents=True)
+            seen_sock: list[Path] = []
+
+            def fake_run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+                if argv[0] == "ssh-agent":
+                    sock_path = Path(argv[3])
+                    sock_path.write_text("", encoding="utf-8")
+                    seen_sock.append(sock_path)
+                    return subprocess.CompletedProcess(
+                        argv, 0, stdout="SSH_AUTH_SOCK=x; SSH_AGENT_PID=999999;\n", stderr=""
+                    )
+                raise RuntimeError("ssh-keygen boom")
+
+            env: dict[str, str] = {}
+            with (
+                mock.patch.object(self.mod, "_run_cmd", side_effect=fake_run),
+                mock.patch("os.kill") as mock_kill,
+            ):
+                with self.assertRaisesRegex(RuntimeError, "ssh-keygen boom"):
+                    self.mod._start_ephemeral_ssh_agent(deep_dir, env, "ephemeral_ed25519")
+
+            self.assertEqual(len(seen_sock), 1)
+            self.assertLessEqual(len(os.fsencode(str(seen_sock[0]))), self.mod.UNIX_SOCK_PATH_MAX)
+            mock_kill.assert_called_once()
+            self.assertFalse(seen_sock[0].exists())
+            self.assertFalse(seen_sock[0].parent.exists())
 
 
 class PythonHygieneTests(unittest.TestCase):

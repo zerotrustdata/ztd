@@ -176,8 +176,12 @@ func (c *CampaignPublicationCoordinator) buildScoredModelRoleInvocationPublishRe
 	total int,
 	release CampaignRelease,
 ) ([]campaignFeedPublishRequest, error) {
-	requests := make([]campaignFeedPublishRequest, 0, len(result.GetModelInferences()))
-	for _, signal := range buildScoredModelRoleInvocationSignals(assignment, result, observedAt, completed, total) {
+	signals, err := buildScoredModelRoleInvocationSignals(assignment, result, observedAt, completed, total)
+	if err != nil {
+		return nil, err
+	}
+	requests := make([]campaignFeedPublishRequest, 0, len(signals))
+	for _, signal := range signals {
 		signal.Release = release
 		event, err := ProjectModelRoleInvocationEvent(signal)
 		if err != nil {
@@ -279,10 +283,17 @@ func buildScoredModelRoleInvocationSignals(
 	observedAt string,
 	completed int,
 	total int,
-) []PublicModelRoleInvocationSignal {
-	seen := make(map[string]struct{})
-	signals := make([]PublicModelRoleInvocationSignal, 0, len(result.GetModelInferences()))
-	for _, record := range reportedModelInferences(result) {
+) ([]PublicModelRoleInvocationSignal, error) {
+	type roleGroup struct {
+		role      models.ModelRole
+		roleLabel string
+		modelRole evalv1.ModelCampaignRole
+		variantID string
+		calls     []*evalv1.ModelInferenceRecord
+	}
+	groups := make([]*roleGroup, 0, len(result.GetModelInferences()))
+	byRole := make(map[string]*roleGroup)
+	for _, record := range scoredInferenceRecords(result.GetModelInferences()) {
 		if record == nil {
 			continue
 		}
@@ -290,17 +301,33 @@ func buildScoredModelRoleInvocationSignals(
 		if err != nil {
 			continue
 		}
-		role := models.ModelRole(roleLabel)
-		if _, ok := seen[roleLabel]; ok {
+		group := byRole[roleLabel]
+		if group == nil {
+			group = &roleGroup{
+				role:      models.ModelRole(roleLabel),
+				roleLabel: roleLabel,
+				modelRole: record.GetModelRole(),
+			}
+			byRole[roleLabel] = group
+			groups = append(groups, group)
+		}
+		if group.variantID == "" && record.GetModelVariant() != nil {
+			group.variantID = record.GetModelVariant().GetVariantId()
+		}
+		group.calls = append(group.calls, record)
+	}
+	signals := make([]PublicModelRoleInvocationSignal, 0, len(groups))
+	for _, group := range groups {
+		delta, err := modelInferencesMetricDelta(group.calls)
+		if err != nil {
+			return nil, err
+		}
+		if len(delta) == 0 {
 			continue
 		}
-		seen[roleLabel] = struct{}{}
-		variantID := ""
-		if record.GetModelVariant() != nil {
-			variantID = record.GetModelVariant().GetVariantId()
-		}
+		variantID := group.variantID
 		if variantID == "" {
-			variantID, err = variantIDForAssignmentModelRole(assignment, record.GetModelRole())
+			variantID, err = variantIDForAssignmentModelRole(assignment, group.modelRole)
 			if err != nil {
 				continue
 			}
@@ -309,50 +336,122 @@ func buildScoredModelRoleInvocationSignals(
 			RunID:        assignment.GetRunId(),
 			AssignmentID: assignment.GetAssignmentId(),
 			VariantID:    variantID,
-			Role:         role,
+			Role:         group.role,
 			TaskID:       assignment.GetScenarioId(),
 			ObservedAt:   observedAt,
-			EventID:      ScoredModelRoleInvocationIdempotencyKey(assignment.GetRunId(), assignment.GetAssignmentId(), roleLabel) + ":event",
+			EventID:      ScoredModelRoleInvocationIdempotencyKey(assignment.GetRunId(), assignment.GetAssignmentId(), group.roleLabel) + ":event",
 			Completed:    completed,
 			Total:        total,
-			MetricDelta:  modelInferenceMetricDelta(record),
+			MetricDelta:  delta,
 		})
 	}
-	return signals
+	return signals, nil
 }
 
-func modelInferenceMetricDelta(record *evalv1.ModelInferenceRecord) PublicMetricDelta {
-	if record == nil || record.GetUsageAvailability() != evalv1.EvaluationUsageAvailability_EVALUATION_USAGE_AVAILABILITY_REPORTED {
-		return nil
+// modelInferencesMetricDelta aggregates token spend, generation duration,
+// output throughput, and retries across all scored inferences for one role,
+// applying the same contributor-completeness rules as BuildPublicResourceSummary.
+func modelInferencesMetricDelta(calls []*evalv1.ModelInferenceRecord) (PublicMetricDelta, error) {
+	if len(calls) == 0 {
+		return nil, nil
 	}
+	hasReportedUsage := false
+	for _, call := range calls {
+		if call != nil && call.GetUsageAvailability() == evalv1.EvaluationUsageAvailability_EVALUATION_USAGE_AVAILABILITY_REPORTED {
+			hasReportedUsage = true
+			break
+		}
+	}
+	if !hasReportedUsage {
+		return nil, nil
+	}
+
+	input, inputReason, err := aggregateRequiredUsageTokens(calls, func(call *evalv1.ModelInferenceRecord) uint32 {
+		return call.GetPromptTokens()
+	}, "input tokens")
+	if err != nil {
+		return nil, err
+	}
+	output, outputReason, err := aggregateRequiredUsageTokens(calls, func(call *evalv1.ModelInferenceRecord) uint32 {
+		return call.GetCompletionTokens()
+	}, "output tokens")
+	if err != nil {
+		return nil, err
+	}
+	thinking, thinkingReason, err := aggregateOptionalUsageTokens(calls, func(call *evalv1.ModelInferenceRecord) (uint32, bool) {
+		if call.ThinkingTokens == nil {
+			return 0, false
+		}
+		return *call.ThinkingTokens, true
+	}, "thinking tokens")
+	if err != nil {
+		return nil, err
+	}
+	cache, cacheReason, err := aggregateOptionalUsageTokens(calls, func(call *evalv1.ModelInferenceRecord) (uint32, bool) {
+		if call.CacheTokens == nil {
+			return 0, false
+		}
+		return *call.CacheTokens, true
+	}, "cache tokens")
+	if err != nil {
+		return nil, err
+	}
+
 	delta := PublicMetricDelta{
-		"input_tokens":  liveMetricValue(float64(record.GetPromptTokens())),
-		"output_tokens": liveMetricValue(float64(record.GetCompletionTokens())),
+		"input_tokens":    liveResourceMetricValue(input, inputReason),
+		"output_tokens":   liveResourceMetricValue(output, outputReason),
+		"thinking_tokens": liveResourceMetricValue(thinking, thinkingReason),
+		"cache_tokens":    liveResourceMetricValue(cache, cacheReason),
 	}
-	if generationNanos := record.GetGenerationDurationNanos(); generationNanos > 0 {
-		delta["latency_ms"] = liveMetricValue(float64(generationNanos) / float64(time.Millisecond))
-		if completionTokens := record.GetCompletionTokens(); completionTokens > 0 {
-			delta["tokens_per_second"] = liveMetricValue(float64(completionTokens) / (float64(generationNanos) / float64(time.Second)))
+
+	var generationNanos uint64
+	allGenerationPositive := true
+	for _, call := range calls {
+		if call.GetGenerationDurationNanos() == 0 {
+			allGenerationPositive = false
+			break
+		}
+		generationNanos, err = addResourceValue(generationNanos, call.GetGenerationDurationNanos(), "generation duration")
+		if err != nil {
+			return nil, err
 		}
 	}
-	if record.RetryCount != nil {
-		delta["retries"] = liveMetricValue(float64(record.GetRetryCount()))
+	if allGenerationPositive && generationNanos > 0 {
+		delta["latency_ms"] = liveMetricValue(float64(generationNanos) / float64(time.Millisecond))
+		if outputReason == evalv1.PublicUnavailableReason_PUBLIC_UNAVAILABLE_REASON_UNSPECIFIED && output > 0 {
+			delta["tokens_per_second"] = liveMetricValue(float64(output) / (float64(generationNanos) / float64(time.Second)))
+		}
 	}
-	return delta
+
+	var retries uint64
+	retriesPresent := 0
+	for _, call := range calls {
+		if call.RetryCount == nil {
+			continue
+		}
+		retriesPresent++
+		retries, err = addResourceValue(retries, uint64(call.GetRetryCount()), "retries")
+		if err != nil {
+			return nil, err
+		}
+	}
+	if retriesPresent == len(calls) {
+		delta["retries"] = liveMetricValue(float64(retries))
+	} else if retriesPresent > 0 {
+		delta["retries"] = &evalv1.PublicLiveMetricValue{
+			UnavailableReason: publicUnavailableReasonString(evalv1.PublicUnavailableReason_PUBLIC_UNAVAILABLE_REASON_INCOMPLETE_CONTRIBUTOR_EVIDENCE),
+		}
+	}
+	return delta, nil
 }
 
-func reportedModelInferences(result *evalv1.EvaluationAssignmentResult) []*evalv1.ModelInferenceRecord {
-	records := make([]*evalv1.ModelInferenceRecord, 0, len(result.GetModelInferences()))
-	for _, record := range scoredInferenceRecords(result.GetModelInferences()) {
-		if record == nil {
-			continue
-		}
-		if record.GetUsageAvailability() != evalv1.EvaluationUsageAvailability_EVALUATION_USAGE_AVAILABILITY_REPORTED {
-			continue
-		}
-		records = append(records, record)
+func liveResourceMetricValue(sum uint64, reason evalv1.PublicUnavailableReason) *evalv1.PublicLiveMetricValue {
+	if reason == evalv1.PublicUnavailableReason_PUBLIC_UNAVAILABLE_REASON_UNSPECIFIED {
+		return liveMetricValue(float64(sum))
 	}
-	return records
+	return &evalv1.PublicLiveMetricValue{
+		UnavailableReason: publicUnavailableReasonString(reason),
+	}
 }
 
 // assignmentPassMetricID names the binary per-assignment verdict metric (1 pass,

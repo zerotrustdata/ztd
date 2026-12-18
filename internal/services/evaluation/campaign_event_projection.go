@@ -38,7 +38,8 @@ type PublicModelRoleInvocationSignal struct {
 }
 
 // PublicMetricDelta is the explorer live-event metric_delta object.
-// Keys are metric ids (pass_rate, input_tokens, latency_ms, tokens_per_second, retries).
+// Keys are metric ids (pass, pass_rate, input_tokens, thinking_tokens,
+// output_tokens, cache_tokens, latency_ms, tokens_per_second, retries).
 // Values are the disclosure-safe evalv1.PublicLiveMetricValue shape.
 type PublicMetricDelta map[string]*evalv1.PublicLiveMetricValue
 

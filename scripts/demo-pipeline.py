@@ -40,8 +40,10 @@ import shlex
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
+import tempfile
 import time
 from typing import Any, TypedDict
 from urllib.error import URLError
@@ -56,6 +58,8 @@ PAPER_ZTD_APP_DIR = REPO_ROOT / "demos" / "zero-trust-paper-company" / "ztd-app"
 BROWSER_RECORDER_SCRIPT = REPO_ROOT / "scripts" / "demo-browser-record.mjs"
 DEFAULT_SEED_DATE = "2026-12-17"
 MAX_HTTP_BYTES = 2 * 1024 * 1024
+# sun_path holds 104 bytes on macOS/BSD and 108 bytes on Linux (including NUL).
+UNIX_SOCK_PATH_MAX = 103
 _ANSI_OSC_RE = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 _ANSI_CSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 _ANSI_ESC_RE = re.compile(r"\x1b[@-Z\\-_]")
@@ -881,6 +885,13 @@ exec {shlex.quote(str(ztd_bin))}{port_args} "$@"
     wrapper.chmod(0o755)
 
 
+@dataclass(frozen=True)
+class EphemeralSSHAgent:
+    pid: int | None
+    sock_path: Path
+    sock_dir: Path | None = None
+
+
 class IsolatedGateway:
     """Manages an isolated, self-contained ztd Gateway for deterministic release recordings."""
 
@@ -888,7 +899,7 @@ class IsolatedGateway:
         self.ztd_bin = ztd_bin
         self.work_dir = work_dir
         self.port = _pick_free_port()
-        self.agent_pid: int | None = None
+        self.agent: EphemeralSSHAgent | None = None
         self.env = os.environ.copy()
         self.started = False
 
@@ -929,7 +940,7 @@ class IsolatedGateway:
         )
 
     def _start_ephemeral_ssh_agent(self) -> None:
-        self.agent_pid = _start_ephemeral_ssh_agent(self.work_dir, self.env, "demo_ephemeral_ed25519")
+        self.agent = _start_ephemeral_ssh_agent(self.work_dir, self.env, "demo_ephemeral_ed25519")
 
     def stop(self) -> None:
         if self.started:
@@ -944,33 +955,105 @@ class IsolatedGateway:
             except (OSError, subprocess.SubprocessError):
                 pass
             self.started = False
-        _stop_ephemeral_ssh_agent(self.agent_pid)
-        self.agent_pid = None
+        _stop_ephemeral_ssh_agent(self.agent)
+        self.agent = None
 
 
-def _start_ephemeral_ssh_agent(work_dir: Path, env: dict[str, str], key_name: str) -> int | None:
-    sock = work_dir / "ssh-agent.sock"
+def _allocate_ssh_agent_socket(work_dir: Path) -> tuple[Path, Path | None]:
+    """Return a Unix domain socket path that fits within sockaddr_un.sun_path.
+
+    Prefers work_dir/ssh-agent.sock when it fits; otherwise creates an owner-only
+    (0700) directory under XDG_RUNTIME_DIR or the system temp directory so deep
+    workspace or episode paths never hit the 104/108-byte sun_path limit.
+    """
+    direct = work_dir.resolve() / "ssh-agent.sock"
+    if len(os.fsencode(str(direct))) <= UNIX_SOCK_PATH_MAX:
+        return direct, None
+
+    candidates: list[Path] = []
+    xdg = os.environ.get("XDG_RUNTIME_DIR", "").strip()
+    if xdg:
+        xdg_path = Path(xdg)
+        if xdg_path.is_absolute():
+            try:
+                st = xdg_path.lstat()
+            except OSError:
+                st = None
+            if (
+                st is not None
+                and stat.S_ISDIR(st.st_mode)
+                and (not hasattr(os, "geteuid") or st.st_uid == os.geteuid())
+                and (stat.S_IMODE(st.st_mode) & 0o077) == 0
+            ):
+                candidates.append(xdg_path)
+
+    for fallback in (Path(tempfile.gettempdir()), Path("/tmp")):
+        if fallback not in candidates:
+            candidates.append(fallback)
+
+    for base in candidates:
+        if not base.is_dir():
+            continue
+        # Reserve space for "/ztd-ssh-XXXXXXXX/a.sock" (24 bytes) before creating a dir.
+        if len(os.fsencode(str(base))) + 24 > UNIX_SOCK_PATH_MAX:
+            continue
+        try:
+            sock_dir = Path(tempfile.mkdtemp(prefix="ztd-ssh-", dir=str(base)))
+        except OSError:
+            continue
+        sock = sock_dir / "a.sock"
+        if len(os.fsencode(str(sock))) <= UNIX_SOCK_PATH_MAX:
+            return sock, sock_dir
+        try:
+            sock_dir.rmdir()
+        except OSError:
+            pass
+
+    raise RuntimeError(
+        f"Unable to allocate Unix socket path within {UNIX_SOCK_PATH_MAX} bytes for ssh-agent (work_dir={work_dir})"
+    )
+
+
+def _start_ephemeral_ssh_agent(work_dir: Path, env: dict[str, str], key_name: str) -> EphemeralSSHAgent:
+    sock, sock_dir = _allocate_ssh_agent_socket(work_dir)
     key = work_dir / key_name
     for stale in (sock, key, key.with_suffix(".pub")):
         if stale.exists():
             stale.unlink()
-    proc = _run_cmd(["ssh-agent", "-s", "-a", str(sock)], check=True, timeout=15.0)
-    m = re.search(r"SSH_AGENT_PID=(\d+);", proc.stdout)
-    agent_pid = int(m.group(1)) if m else None
-    env["SSH_AUTH_SOCK"] = str(sock)
-    env.pop("DBUS_SESSION_BUS_ADDRESS", None)
-    _run_cmd(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True, timeout=15.0)
-    _run_cmd(["ssh-add", str(key)], env=env, check=True, timeout=15.0)
-    return agent_pid
-
-
-def _stop_ephemeral_ssh_agent(agent_pid: int | None) -> None:
-    if agent_pid is None:
-        return
+    agent_pid: int | None = None
+    ready = False
     try:
-        os.kill(agent_pid, signal.SIGTERM)
+        proc = _run_cmd(["ssh-agent", "-s", "-a", str(sock)], check=True, timeout=15.0)
+        m = re.search(r"SSH_AGENT_PID=(\d+);", proc.stdout)
+        agent_pid = int(m.group(1)) if m else None
+        env["SSH_AUTH_SOCK"] = str(sock)
+        env.pop("DBUS_SESSION_BUS_ADDRESS", None)
+        _run_cmd(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True, timeout=15.0)
+        _run_cmd(["ssh-add", str(key)], env=env, check=True, timeout=15.0)
+        ready = True
+    finally:
+        if not ready:
+            _stop_ephemeral_ssh_agent(EphemeralSSHAgent(pid=agent_pid, sock_path=sock, sock_dir=sock_dir))
+    return EphemeralSSHAgent(pid=agent_pid, sock_path=sock, sock_dir=sock_dir)
+
+
+def _stop_ephemeral_ssh_agent(agent: EphemeralSSHAgent | None) -> None:
+    if agent is None:
+        return
+    if agent.pid is not None:
+        try:
+            os.kill(agent.pid, signal.SIGTERM)
+        except OSError:
+            pass
+    try:
+        agent.sock_path.unlink(missing_ok=True)
     except OSError:
         pass
+    if agent.sock_dir is not None:
+        try:
+            agent.sock_dir.rmdir()
+        except OSError:
+            pass
 
 
 class PaperCompanyServer:
@@ -1144,7 +1227,7 @@ def _record_interactive_ztd_ui(
     paper.stop()
     paper.start(ep_dir / "paper-ratify.log")
 
-    ratify_root = ep_dir / "ratify-gw"
+    ratify_root = ep_dir.parent / "_ratify_gw"
     if ratify_root.exists():
         safe = _validate_safe_rmtree(ratify_root, [REPO_ROOT / "demos", REPO_ROOT / "scripts"])
         shutil.rmtree(safe)
@@ -1155,13 +1238,13 @@ def _record_interactive_ztd_ui(
     gw_port = _pick_free_port()
     env = os.environ.copy()
     env["BROWSER"] = "/bin/true"
-    agent_pid: int | None = None
+    agent: EphemeralSSHAgent | None = None
     login_proc: subprocess.Popen[str] | None = None
     gw_started = False
 
     try:
         if sys.platform.startswith("linux"):
-            agent_pid = _start_ephemeral_ssh_agent(ratify_root, env, "ephemeral_ed25519")
+            agent = _start_ephemeral_ssh_agent(ratify_root, env, "ephemeral_ed25519")
 
         _log(f"starting isolated ratify Gateway on https://localhost:{gw_port} for live WebAuthn UI recording")
         _run_cmd(
@@ -1359,7 +1442,7 @@ def _record_interactive_ztd_ui(
                 _run_cmd([str(ztd_bin), "gw", "stop"], cwd=ratify_root, env=env, check=False, timeout=30.0)
             except (OSError, subprocess.SubprocessError):
                 pass
-        _stop_ephemeral_ssh_agent(agent_pid)
+        _stop_ephemeral_ssh_agent(agent)
         if ratify_root.exists():
             try:
                 safe = _validate_safe_rmtree(ratify_root, [REPO_ROOT / "demos", REPO_ROOT / "scripts"])

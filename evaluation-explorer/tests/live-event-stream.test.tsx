@@ -46,16 +46,28 @@ describe('LiveEventStream', () => {
   });
 
   it('omits the empty Tribunal column and links the task and result directly to evidence', () => {
-    render(stream([liveEvent({ metric_delta: { pass: { value: 1 }, latency_ms: { value: 780 }, output_tokens: { value: 350 } } })]));
+    render(stream([liveEvent({
+      metric_delta: {
+        pass: { value: 1 },
+        latency_ms: { value: 780 },
+        input_tokens: { value: 1200 },
+        thinking_tokens: { value: 140 },
+        output_tokens: { value: 350 },
+        cache_tokens: { value: 640 },
+      },
+    })]));
     expect(screen.getAllByRole('columnheader').map((header) => header.textContent?.replace(/[▲▼↕]/g, '').trim()))
-      .toEqual(['Status', 'Task', 'Model', 'Latency (ms)', 'Output (tok)', 'Tokens/s', 'Time']);
-    expect(within(rows()[0]!).getAllByRole('cell')).toHaveLength(7);
+      .toEqual(['Status', 'Task', 'Model', 'Latency (ms)', 'Input (tok)', 'Thinking (tok)', 'Output (tok)', 'Cache (tok)', 'Tokens/s', 'Time']);
+    expect(within(rows()[0]!).getAllByRole('cell')).toHaveLength(10);
     const href = '/evaluations/ds-live-a/run-a/assignments/assignment-1';
     expect(screen.getByRole('link', { name: 'tool-select-file-read — View details' })).toHaveAttribute('href', href);
     expect(screen.getByRole('link', { name: /Passed:.*View details/ })).toHaveAttribute('href', href);
     expect(screen.getByRole('link', { name: 'model-a' })).toHaveAttribute('href', '/models/ds-live-a/model-a?role=primary');
     expect(screen.getByText('780')).toBeInTheDocument();
+    expect(screen.getByText('1,200')).toBeInTheDocument();
+    expect(screen.getByText('140')).toBeInTheDocument();
     expect(screen.getByText('350')).toBeInTheDocument();
+    expect(screen.getByText('640')).toBeInTheDocument();
     expect(screen.getByText('Primary')).toHaveClass('stream-role');
   });
 
@@ -253,14 +265,47 @@ describe('LiveEventStream', () => {
 
   it('uses final resource observations and derives throughput only from generation time', () => {
     evalStore.loadFixtures([assignment({
-      resource_summary: { latency_ms: { value: 1200 }, input_tokens: { value: 450 }, output_tokens: { value: 180 } },
+      resource_summary: {
+        latency_ms: { value: 1200 },
+        input_tokens: { value: 450 },
+        thinking_tokens: { value: 95 },
+        output_tokens: { value: 180 },
+        cache_tokens: { value: 300 },
+      },
       benchmark_observations: { timing: { generation_ms: { value: 780 } }, unavailable_reasons: [] },
     })], []);
     render(stream([liveEvent()]));
     expect(screen.getByText('1,200')).toBeInTheDocument();
-    expect(screen.queryByText('450')).not.toBeInTheDocument();
+    expect(screen.getByText('450')).toBeInTheDocument();
+    expect(screen.getByText('95')).toBeInTheDocument();
     expect(screen.getByText('180')).toBeInTheDocument();
+    expect(screen.getByText('300')).toBeInTheDocument();
     expect(screen.getByText('230.8')).toBeInTheDocument();
+  });
+
+  it('retains all live token spend observations when a terminal lifecycle arrives without measurements', () => {
+    render(stream([
+      liveEvent({
+        event_id: 'invoked',
+        kind: 'stage_updated',
+        lifecycle_status: 'running',
+        observed_at: '2026-09-17T07:59:00Z',
+        metric_delta: {
+          input_tokens: { value: 2100 },
+          thinking_tokens: { value: 0 },
+          output_tokens: { value: 340 },
+          cache_tokens: { unavailable_reason: 'source_unavailable' },
+        },
+      }),
+      liveEvent({ event_id: 'terminal' }),
+    ]));
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]!.querySelector('[data-metric="input_tokens"]')).toHaveTextContent('2,100');
+    expect(rows()[0]!.querySelector('[data-metric="thinking_tokens"]')).toHaveTextContent('0');
+    expect(rows()[0]!.querySelector('[data-metric="output_tokens"]')).toHaveTextContent('340');
+    const cacheCell = rows()[0]!.querySelector('[data-metric="cache_tokens"]') as HTMLElement;
+    expect(cacheCell).toHaveTextContent('--');
+    expect(within(cacheCell).getByText('--')).toHaveAttribute('title', 'source unavailable');
   });
 
   it.each(['stage_updated', 'assignment_completed'] as const)('shows published throughput without assignment details for %s', (kind) => {
@@ -404,18 +449,23 @@ describe('LiveEventStream', () => {
     expect(output()).toEqual(['10', '2', '--']);
   });
 
-  it('sorts input tokens numerically with unavailable observations last in either direction', async () => {
+  it.each([
+    { metric: 'input_tokens', label: 'Input (tok)' },
+    { metric: 'thinking_tokens', label: 'Thinking (tok)' },
+    { metric: 'cache_tokens', label: 'Cache (tok)' },
+  ] as const)('sorts $label numerically with unavailable observations last in either direction', async ({ metric, label }) => {
     const user = userEvent.setup();
     render(stream([
-      liveEvent({ event_id: 'ten', assignment_id: 'ten', metric_delta: { output_tokens: { value: 10 } } }),
-      liveEvent({ event_id: 'two', assignment_id: 'two', metric_delta: { output_tokens: { value: 2 } } }),
+      liveEvent({ event_id: 'ten', assignment_id: 'ten', metric_delta: { [metric]: { value: 10 } } }),
+      liveEvent({ event_id: 'two', assignment_id: 'two', metric_delta: { [metric]: { value: 2 } } }),
+      liveEvent({ event_id: 'zero', assignment_id: 'zero', metric_delta: { [metric]: { value: 0 } } }),
       liveEvent({ event_id: 'missing', assignment_id: 'missing' }),
     ]));
-    const output = () => rows().map((row) => row.querySelector('[data-label="Output (tok)"]')?.textContent);
-    await user.click(screen.getByRole('button', { name: 'Sort by Output (tok)' }));
-    expect(output()).toEqual(['2', '10', '--']);
-    await user.click(screen.getByRole('button', { name: 'Sort by Output (tok)' }));
-    expect(output()).toEqual(['10', '2', '--']);
+    const values = () => rows().map((row) => row.querySelector(`[data-label="${label}"]`)?.textContent);
+    await user.click(screen.getByRole('button', { name: `Sort by ${label}` }));
+    expect(values()).toEqual(['0', '2', '10', '--']);
+    await user.click(screen.getByRole('button', { name: `Sort by ${label}` }));
+    expect(values()).toEqual(['10', '2', '0', '--']);
   });
 
   it('updates rows and metrics as new activity arrives', () => {
@@ -520,13 +570,13 @@ describe('LiveEventStream', () => {
       expect(consensusHeader).toBeInTheDocument();
       expect(within(consensusHeader).queryByRole('button')).not.toBeInTheDocument();
       expect(consensusHeader).not.toHaveAttribute('aria-sort');
-      for (const row of rows()) expect(within(row).getAllByRole('cell')).toHaveLength(8);
+      for (const row of rows()) expect(within(row).getAllByRole('cell')).toHaveLength(11);
       expect(within(rowFor('task-a-2')).queryByRole('group', { name: 'Tribunal' })).not.toBeInTheDocument();
 
       await user.click(screen.getByText('Filters', { selector: 'summary' }));
       await user.selectOptions(screen.getByRole('combobox', { name: 'Filter by assignment' }), 'a-2');
       expect(screen.queryByRole('columnheader', { name: 'Consensus' })).not.toBeInTheDocument();
-      expect(within(rows()[0]!).getAllByRole('cell')).toHaveLength(7);
+      expect(within(rows()[0]!).getAllByRole('cell')).toHaveLength(10);
       await user.click(screen.getByRole('button', { name: 'Clear filters' }));
       expect(screen.getByRole('columnheader', { name: 'Consensus' })).toBeInTheDocument();
     });
@@ -898,7 +948,16 @@ describe('LiveEventStream judge activity', () => {
     expect(diagChip).toHaveAttribute('data-state', 'scored');
     expect(diagChip).toHaveAttribute('data-tone', 'ok');
     expect(diagChip).toHaveAttribute('data-score', '4');
-    expect(within(cell).getByText('qwen3.5:4b · 2/3 judged · 1 met · 0 not met · scores 4/5 · 2.40 s · 1,624 in / 80 out tok')).toBeInTheDocument();
+    expect(within(cell).getByText('qwen3.5:4b · 2/3 judged · 1 met · 0 not met · scores 4/5 · 2.40 s · 1,624 in / 24 think / 80 out / 6 cache tok')).toBeInTheDocument();
+  });
+
+  it('omits thinking and cache counts from the judge summary when unreported', () => {
+    render(stream([
+      started('a-1', '2026-09-17T08:00:00Z'),
+      judgeEvent('j-1-done', done({ thinking_tokens: undefined, cache_tokens: undefined }), '2026-09-17T08:00:07Z'),
+    ]));
+    const cell = within(rowFor('task-a-1')).getByRole('group', { name: 'Judge' });
+    expect(within(cell).getByText('qwen3.5:4b · 1/2 judged · 1 met · 0 not met · 1.20 s · 812 in / 40 out tok')).toBeInTheDocument();
   });
 
   it('expands a judgment in place to every recorded detail', async () => {

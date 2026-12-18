@@ -10,6 +10,8 @@
 PROJECT_ID ?= zerotrustdata
 ZONE ?= us-central1-a
 INSTANCE_NAME ?= ztd-gateway
+SSH_KEY_FILE ?= $(HOME)/.ssh/ztd-cloud-gateway
+SSH_FLAGS := $(if $(wildcard $(SSH_KEY_FILE)),--ssh-key-file=$(SSH_KEY_FILE),)
 
 .PHONY: help init plan apply deploy status logs ssh destroy
 
@@ -40,10 +42,12 @@ deploy:
 	$(MAKE) -C ../.. build
 	@echo "[deploy] Uploading binary to $(INSTANCE_NAME)..."
 	gcloud compute scp ../../bin/ztd-linux-amd64 $(INSTANCE_NAME):/tmp/ztd \
+		$(SSH_FLAGS) \
 		--zone=$(ZONE) \
 		--project=$(PROJECT_ID)
 	@echo "[deploy] Installing binary and restarting systemd service..."
 	gcloud compute ssh $(INSTANCE_NAME) \
+		$(SSH_FLAGS) \
 		--zone=$(ZONE) \
 		--project=$(PROJECT_ID) \
 		--command="sudo mv /tmp/ztd /usr/local/bin/ztd && sudo chmod +x /usr/local/bin/ztd && sudo systemctl restart ztd-gateway"
@@ -55,18 +59,20 @@ deploy:
 
 status:
 	gcloud compute ssh $(INSTANCE_NAME) \
+		$(SSH_FLAGS) \
 		--zone=$(ZONE) \
 		--project=$(PROJECT_ID) \
 		--command="sudo systemctl status ztd-gateway --no-pager"
 
 logs:
 	gcloud compute ssh $(INSTANCE_NAME) \
+		$(SSH_FLAGS) \
 		--zone=$(ZONE) \
 		--project=$(PROJECT_ID) \
 		--command="sudo journalctl -u ztd-gateway -f"
 
 ssh:
-	gcloud compute ssh $(INSTANCE_NAME) --zone=$(ZONE) --project=$(PROJECT_ID)
+	gcloud compute ssh $(INSTANCE_NAME) $(SSH_FLAGS) --zone=$(ZONE) --project=$(PROJECT_ID)
 
 destroy:
 	terraform destroy -var="project_id=$(PROJECT_ID)" -var="zone=$(ZONE)" -var="instance_name=$(INSTANCE_NAME)"

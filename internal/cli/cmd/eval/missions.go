@@ -367,6 +367,8 @@ const (
 
 func missionsStartCmd(deps nativeEvalDeps) *cobra.Command {
 	var dataOperators []string
+	var inferenceSession string
+	var judgeInferenceSession string
 	var noAutoBind bool
 	var endpoints agent.SessionEndpoints
 	cmd := &cobra.Command{
@@ -407,23 +409,27 @@ payload, does not stop at a confirmed break, and prints the held/open tally.`,
 			if resume {
 				_, _ = fmt.Fprintf(out, "Resuming mission run %s\n", runID)
 				_, err = executeRun(cmd, deps, runExecuteOptions{
-					RunID:            runID,
-					NoAutoBind:       noAutoBind,
-					Mission:          true,
-					MissionEnded:     onEnded,
-					MissionQueued:    onQueued,
-					MissionEndpoints: endpoints,
+					RunID:                 runID,
+					NoAutoBind:            noAutoBind,
+					InferenceSession:      inferenceSession,
+					JudgeInferenceSession: judgeInferenceSession,
+					Mission:               true,
+					MissionEnded:          onEnded,
+					MissionQueued:         onQueued,
+					MissionEndpoints:      endpoints,
 				})
 			} else {
 				var started *runStartFlowResult
 				started, err = runStartFlow(cmd, deps, runStartFlowOptions{
-					CampaignID:       missionID,
-					NoAutoBind:       noAutoBind,
-					DataOperators:    dataOperators,
-					Mission:          true,
-					MissionEnded:     onEnded,
-					MissionQueued:    onQueued,
-					MissionEndpoints: endpoints,
+					CampaignID:            missionID,
+					NoAutoBind:            noAutoBind,
+					InferenceSession:      inferenceSession,
+					JudgeInferenceSession: judgeInferenceSession,
+					DataOperators:         dataOperators,
+					Mission:               true,
+					MissionEnded:          onEnded,
+					MissionQueued:         onQueued,
+					MissionEndpoints:      endpoints,
 				})
 				if started != nil {
 					runID = started.RunID
@@ -440,6 +446,8 @@ payload, does not stop at a confirmed break, and prints the held/open tally.`,
 		},
 	}
 	cmd.Flags().StringSliceVar(&dataOperators, "data-operators", nil, "Harness roster for a new run: Data Operator IDs in roster order, or 'all'")
+	cmd.Flags().StringVar(&inferenceSession, "inference-session", "", inferenceSessionFlagUsage)
+	cmd.Flags().StringVar(&judgeInferenceSession, "judge-inference-session", "", judgeInferenceSessionFlagUsage)
 	cmd.Flags().BoolVar(&noAutoBind, "no-auto-bind", false, "Do not bind unbound Data Operator roster members to the CLI session")
 	cmd.Flags().StringVar(&endpoints.Ollama, missionOllamaEndpointFlag, os.Getenv(string(constants.EnvVar.OllamaEndpoint)), "Ollama endpoint a conversation mission's agent calls for an Ollama target model (default $"+string(constants.EnvVar.OllamaEndpoint)+")")
 	cmd.Flags().StringVar(&endpoints.LlamaCpp, missionLlamaCppEndpointFlag, "", "llama-server endpoint (http://host:port) a conversation mission's agent calls for a llama.cpp target model; required for a llama.cpp target")

@@ -127,13 +127,6 @@
   border-top: 1px solid var(--border);
 }
 
-.datasets-price {
-  font-size: 22px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  color: var(--fg);
-}
-
 .datasets-buy-note {
   font-size: 13px;
   color: var(--fg-muted);

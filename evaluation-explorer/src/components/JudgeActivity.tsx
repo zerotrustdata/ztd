@@ -103,11 +103,23 @@ function judgeSummary(judgments: LiveJudgeActivity[]): string {
   if (scores.length > 0) verdicts.push(`scores ${scores.join(', ')}`);
   const failed = done.filter((judgment) => judgment.state === 'failed').length;
   if (failed > 0) verdicts.push(`${failed} failed`);
-  const sum = (field: 'total_duration_ns' | 'prompt_tokens' | 'completion_tokens') =>
+  const sum = (field: 'total_duration_ns' | 'prompt_tokens' | 'completion_tokens' | 'thinking_tokens' | 'cache_tokens') =>
     done.reduce((total, judgment) => total + (judgment[field] ?? 0), 0);
+  const hasField = (field: 'thinking_tokens' | 'cache_tokens') =>
+    done.some((judgment) => judgment[field] !== undefined);
   const parts = [judgments[0]!.served_model_tag, `${done.length}/${expected} judged`, ...verdicts];
   if (sum('total_duration_ns') > 0) parts.push(nanos(sum('total_duration_ns'))!);
-  if (sum('prompt_tokens') + sum('completion_tokens') > 0) parts.push(`${formatNumber(sum('prompt_tokens'))} in / ${formatNumber(sum('completion_tokens'))} out tok`);
+  const promptTokens = sum('prompt_tokens');
+  const completionTokens = sum('completion_tokens');
+  const thinkingTokens = sum('thinking_tokens');
+  const cacheTokens = sum('cache_tokens');
+  if (promptTokens + completionTokens + thinkingTokens + cacheTokens > 0) {
+    const tokenParts = [`${formatNumber(promptTokens)} in`];
+    if (hasField('thinking_tokens')) tokenParts.push(`${formatNumber(thinkingTokens)} think`);
+    tokenParts.push(`${formatNumber(completionTokens)} out`);
+    if (hasField('cache_tokens')) tokenParts.push(`${formatNumber(cacheTokens)} cache`);
+    parts.push(`${tokenParts.join(' / ')} tok`);
+  }
   return parts.join(' · ');
 }
 

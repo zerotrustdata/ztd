@@ -95,7 +95,6 @@ function DatasetOffer({ bundle }: { bundle: DatasetBundle }) {
         </div>
       </dl>
       <div className="datasets-buy">
-        <span className="datasets-price">{bundle.priceDisplay}</span>
         <span className="datasets-buy-note">
           Interested in this dataset? Send an email to{' '}
           <a href={datasetInquiryHref(bundle)}>{PLATFORM_CONTACT_EMAIL}</a>.

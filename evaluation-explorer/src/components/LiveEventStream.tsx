@@ -176,6 +176,7 @@ function applyAssignmentResourceSummary(
   const resources = assignment?.resource_summary;
   if (!resources) return values;
   if (resources.latency_ms) values.latency_ms = resources.latency_ms;
+  if (resources.input_tokens) values.input_tokens = resources.input_tokens;
   if (resources.output_tokens) values.output_tokens = resources.output_tokens;
   if (resources.thinking_tokens) values.thinking_tokens = resources.thinking_tokens;
   if (resources.cache_tokens) values.cache_tokens = resources.cache_tokens;
@@ -285,13 +286,22 @@ function eventParts(event: LiveEvent, assignment: AssignmentResult | undefined):
   };
 }
 
-type AssignmentMetricColumn = 'latency_ms' | 'output_tokens' | 'tokens_per_second';
+type AssignmentMetricColumn =
+  | 'latency_ms'
+  | 'input_tokens'
+  | 'thinking_tokens'
+  | 'output_tokens'
+  | 'cache_tokens'
+  | 'tokens_per_second';
 type StreamSortField = 'time' | 'status' | 'task' | 'model' | AssignmentMetricColumn;
 type StreamSortDirection = 'asc' | 'desc';
 
 const ASSIGNMENT_METRIC_COLUMNS: Array<{ key: AssignmentMetricColumn; label: string; format: (value: number) => string }> = [
   { key: 'latency_ms', label: 'Latency (ms)', format: (ms) => formatNumber(ms) },
+  { key: 'input_tokens', label: 'Input (tok)', format: (value) => formatNumber(value) },
+  { key: 'thinking_tokens', label: 'Thinking (tok)', format: (value) => formatNumber(value) },
   { key: 'output_tokens', label: 'Output (tok)', format: (value) => formatNumber(value) },
+  { key: 'cache_tokens', label: 'Cache (tok)', format: (value) => formatNumber(value) },
   { key: 'tokens_per_second', label: 'Tokens/s', format: (value) => formatNumber(value, 1) },
 ];
 

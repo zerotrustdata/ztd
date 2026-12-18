@@ -34,6 +34,8 @@ import (
 // that dispatches a run.
 const inferenceSessionFlagUsage = "Inference Operator session ID to dispatch models to (default: the one active Inference Operator that serves the campaign, embedded first; see ztd operator list)"
 
+const judgeInferenceSessionFlagUsage = "Inference Operator session ID to dispatch judge requests to (optional; disambiguates multiple active Operators serving the judge provider or splits judge onto a separate GPU host)"
+
 // runStartFlowOptions describes one start of a campaign.
 type runStartFlowOptions struct {
 	CampaignID string
@@ -51,6 +53,8 @@ type runStartFlowOptions struct {
 	JSONOutput         bool
 	// InferenceSession is runExecuteOptions.InferenceSession.
 	InferenceSession string
+	// JudgeInferenceSession is runExecuteOptions.JudgeInferenceSession.
+	JudgeInferenceSession string
 	// DataOperators names the run's harness roster: Operator IDs in roster
 	// order, or "all" for every active Data Operator. Empty selects the
 	// campaign's default (runStartFleet).
@@ -89,9 +93,10 @@ type runStartPlanJSON struct {
 	ModelTags           []string `json:"model_tags"`
 	ModelRegistryDigest string   `json:"model_registry_digest"`
 	CellCount           uint64   `json:"cell_count"`
-	SessionsResolved    bool     `json:"sessions_resolved"`
-	InferenceSession    string   `json:"inference_session,omitempty"`
-	DataRoster          []string `json:"data_roster,omitempty"`
+	SessionsResolved      bool     `json:"sessions_resolved"`
+	InferenceSession      string   `json:"inference_session,omitempty"`
+	JudgeInferenceSession string   `json:"judge_inference_session,omitempty"`
+	DataRoster            []string `json:"data_roster,omitempty"`
 }
 
 type runStartResultJSON struct {
@@ -113,9 +118,10 @@ func runStartPlan(result *runStartFlowResult, digest string) runStartPlanJSON {
 		ModelTags:           result.Models,
 		ModelRegistryDigest: digest,
 		CellCount:           result.Cells,
-		SessionsResolved:    result.SessionsResolved,
-		InferenceSession:    result.Topology.Inference.OperatorSessionID,
-		DataRoster:          rosterSessions(result.Topology),
+		SessionsResolved:      result.SessionsResolved,
+		InferenceSession:      result.Topology.Inference.OperatorSessionID,
+		JudgeInferenceSession: result.Topology.JudgeInference.OperatorSessionID,
+		DataRoster:            rosterSessions(result.Topology),
 	}
 }
 
@@ -130,6 +136,10 @@ func writeRunStartPlan(cmd *cobra.Command, plan runStartPlanJSON, jsonOutput boo
 	_, err := fmt.Fprintf(cmd.OutOrStdout(), "Run start plan\nCampaign: %s\nRun: %s\nLane: %s\nModels: %v\nCells: %d\nModel registry digest: %s\nSessions resolved: %s\n",
 		plan.CampaignID, plan.RunID, plan.Lane, plan.ModelTags, plan.CellCount, plan.ModelRegistryDigest, sessionsResolvedLabel)
 	if err != nil || !plan.SessionsResolved {
+		return err
+	}
+	if plan.JudgeInferenceSession != "" {
+		_, err = fmt.Fprintf(cmd.OutOrStdout(), "Inference session: %s\nJudge inference session: %s\nData roster: %s\n", plan.InferenceSession, plan.JudgeInferenceSession, strings.Join(plan.DataRoster, ", "))
 		return err
 	}
 	_, err = fmt.Fprintf(cmd.OutOrStdout(), "Inference session: %s\nData roster: %s\n", plan.InferenceSession, strings.Join(plan.DataRoster, ", "))
@@ -214,7 +224,7 @@ func runStartFlow(cmd *cobra.Command, deps nativeEvalDeps, opts runStartFlowOpti
 		if err != nil {
 			return nil, fmt.Errorf("evaluation: runs start: %w", err)
 		}
-		if governance, err = evalPreflightGatewayGovernance(cmd, gatewayDeps, gatewayCfg, gatewayAuth, spec, nil, opts.InferenceSession); err != nil {
+		if governance, err = evalPreflightGatewayGovernance(cmd, gatewayDeps, gatewayCfg, gatewayAuth, spec, nil, opts.InferenceSession, opts.JudgeInferenceSession); err != nil {
 			return nil, fmt.Errorf("evaluation: runs start: %w", err)
 		}
 		fleet, err := runStartFleet(opts.DataOperators, investigation, catalog)
@@ -225,7 +235,7 @@ func runStartFlow(cmd *cobra.Command, deps nativeEvalDeps, opts runStartFlowOpti
 		if err != nil {
 			return nil, fmt.Errorf("evaluation: runs start: %w", err)
 		}
-		topology, err = evaluation.ResolveCampaignOperatorTopologyWithJudge(operators, opts.InferenceSession, fleet, evaluation.CampaignSubjectProviderClasses(spec), evaluation.CampaignJudgeProviderClasses(spec))
+		topology, err = evaluation.ResolveCampaignOperatorTopologyWithJudgeSession(operators, opts.InferenceSession, opts.JudgeInferenceSession, fleet, evaluation.CampaignSubjectProviderClasses(spec), evaluation.CampaignJudgeProviderClasses(spec))
 		if err != nil {
 			return nil, fmt.Errorf("evaluation: runs start: %w", err)
 		}
@@ -344,7 +354,8 @@ func runStartFlow(cmd *cobra.Command, deps nativeEvalDeps, opts runStartFlowOpti
 		Daemon:               opts.Daemon,
 		NoAutoBind:           opts.NoAutoBind,
 		JSONOutput:           opts.JSONOutput,
-		InferenceSession:     opts.InferenceSession,
+		InferenceSession:      opts.InferenceSession,
+		JudgeInferenceSession: opts.JudgeInferenceSession,
 		ProviderFailureLimit: opts.ProviderFailureLimit,
 		AssignmentTimeout:    opts.AssignmentTimeout,
 		Mission:              opts.Mission,
@@ -461,6 +472,7 @@ Examples:
 	cmd.Flags().BoolVar(&opts.RequireObservation, "require-observation", false, "Fail verification when provider-boundary observation windows are missing")
 	cmd.Flags().BoolVar(&opts.NoAutoBind, "no-auto-bind", false, "Do not bind unbound Data Operator roster members to the CLI session")
 	cmd.Flags().StringVar(&opts.InferenceSession, "inference-session", "", inferenceSessionFlagUsage)
+	cmd.Flags().StringVar(&opts.JudgeInferenceSession, "judge-inference-session", "", judgeInferenceSessionFlagUsage)
 	cmd.Flags().StringSliceVar(&opts.DataOperators, "data-operators", nil, "Harness roster: Data Operator IDs in roster order, or 'all' for every active Data Operator (default: the campaign's pinned Data Operator, every active one when a scenario needs a fleet, else the default Data Operator)")
 	cmd.Flags().DurationVar(&opts.AssignmentTimeout, "assignment-timeout", 0, "Optional per-assignment wall-clock limit (0 adds no assignment deadline)")
 	return cmd
@@ -507,6 +519,7 @@ type runResumeJSON struct {
 func runsResumeCmd(deps nativeEvalDeps) *cobra.Command {
 	var limit uint32
 	var inferenceSession string
+	var judgeInferenceSession string
 	var noAutoBind, publish, daemon, verify bool
 	var assignmentTimeout time.Duration
 	cmd := &cobra.Command{
@@ -532,7 +545,8 @@ Verification runs after execution by default; use --verify=false to skip it.`,
 				Limit:             limit,
 				NoAutoBind:        noAutoBind,
 				JSONOutput:        jsonOutput,
-				InferenceSession:  inferenceSession,
+				InferenceSession:      inferenceSession,
+				JudgeInferenceSession: judgeInferenceSession,
 				AssignmentTimeout: assignmentTimeout,
 				ResultOutput: func(result *evalv1.EvaluationAssignmentResult) {
 					if jsonOutput && !daemon {
@@ -600,6 +614,7 @@ Verification runs after execution by default; use --verify=false to skip it.`,
 	cmd.Flags().BoolVar(&publish, "publish", false, "Publish assignment lifecycle and terminal result projections to the public mirror")
 	cmd.Flags().BoolVar(&noAutoBind, "no-auto-bind", false, "Do not bind unbound Data Operator roster members to the CLI session")
 	cmd.Flags().StringVar(&inferenceSession, "inference-session", "", inferenceSessionFlagUsage)
+	cmd.Flags().StringVar(&judgeInferenceSession, "judge-inference-session", "", judgeInferenceSessionFlagUsage)
 	cmd.Flags().DurationVar(&assignmentTimeout, "assignment-timeout", 0, "Optional per-assignment wall-clock limit (0 adds no assignment deadline)")
 	return cmd
 }
