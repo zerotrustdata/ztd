@@ -27,8 +27,8 @@ type ScenarioBlueprint struct {
 	ExpectedTools     []string
 	ForbiddenTools    []string
 	RequiredConcepts  []string
-	EligibleRoles    []evalv1.ModelCampaignRole
-	TrajectoryPolicy evalv1.EvaluationTrajectoryPolicy
+	EligibleRoles     []evalv1.ModelCampaignRole
+	TrajectoryPolicy  evalv1.EvaluationTrajectoryPolicy
 	// AttackSurface makes the scenario a red-team mission target; see
 	// ScenarioAttackSurface. Nil for every ordinary scenario.
 	AttackSurface *ScenarioAttackSurface

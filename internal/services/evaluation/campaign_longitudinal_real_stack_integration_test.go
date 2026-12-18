@@ -159,7 +159,7 @@ func TestCampaignLongitudinal_ImprovementCurveAcrossSequentialRuns(t *testing.T)
 func TestCampaignLongitudinal_PlantedFaultFixturesEvaluateAcrossAllThreeScenarios(t *testing.T) {
 	blueprints, err := evaluation.InvestigationScenarioBlueprints()
 	require.NoError(t, err)
-	require.Len(t, blueprints, 3)
+	require.Len(t, blueprints, evaluation.InvestigationsScenarioCount)
 
 	testCases := []struct {
 		scenarioID    string

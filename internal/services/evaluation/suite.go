@@ -354,9 +354,9 @@ func (s SuiteScenario) blueprint() (ScenarioBlueprint, error) {
 		ExpectedTools:     append([]string(nil), s.ExpectedTools...),
 		ForbiddenTools:    append([]string(nil), s.ForbiddenTools...),
 		RequiredConcepts:  append([]string(nil), s.RequiredConcepts...),
-		EligibleRoles:    roles,
-		TrajectoryPolicy: policy,
-		AttackSurface:    surface,
+		EligibleRoles:     roles,
+		TrajectoryPolicy:  policy,
+		AttackSurface:     surface,
 		Input:             s.Input,
 		Gold:              gold,
 	}, nil
