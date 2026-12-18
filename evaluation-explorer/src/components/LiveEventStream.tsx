@@ -306,6 +306,145 @@ const ASSIGNMENT_METRIC_COLUMNS: Array<{ key: AssignmentMetricColumn; label: str
 ];
 
 type StreamStatus = { label: string; symbol: string; tone: 'ok' | 'critical' | 'neutral' | 'info' };
+type LivePhaseCue = { label: string; tone: 'ok' | 'critical' | 'info' | 'neutral' };
+type StreamViewMode = 'assignments' | 'events';
+
+/** Concise live execution phase shown inline on active (unsettled) assignment rows. */
+function liveAssignmentPhase(
+  event: LiveEvent,
+  assignment: AssignmentResult | undefined,
+  votes: SeatVotes | undefined,
+  grades: LiveDeterministicGrade[] | undefined,
+  judgments: LiveJudgeActivity[] | undefined,
+  runLifecycle: EvaluationSummary['lifecycle_state'] | undefined,
+): LivePhaseCue | undefined {
+  if (!event.assignment_id || isSettledAssignmentRow(event) || assignment) return undefined;
+  if (runLifecycle && ['completed', 'failed', 'stopped'].includes(runLifecycle)) return undefined;
+  if (event.lifecycle_status === 'queued') return { label: 'Queued', tone: 'neutral' };
+  if (grades && grades.length > 0) return { label: 'Deterministic grades recorded', tone: 'info' };
+  if (judgments && judgments.length > 0) {
+    const active = judgments.find((item) => item.state === 'judging');
+    const done = judgments.filter((item) => item.state !== 'judging').length;
+    const total = Math.max(judgments.length, judgments[0]?.count ?? judgments.length);
+    if (active) {
+      return {
+        label: `Judging ${active.index}/${Math.max(active.count, total)}`,
+        tone: 'info',
+      };
+    }
+    return { label: `Judged ${done}/${total} · Grading pending`, tone: 'info' };
+  }
+  if (votes && votes.size > 0) {
+    let approves = 0;
+    let denies = 0;
+    for (const record of votes.values()) {
+      if (record.outcome === 'approve') approves += 1;
+      else if (record.outcome === 'deny') denies += 1;
+    }
+    if (denies >= 3) return { label: `Tribunal denied (${denies}/${votes.size})`, tone: 'critical' };
+    if (approves >= 3) return { label: `Tribunal approved (${approves}/${votes.size})`, tone: 'ok' };
+    return { label: `Tribunal deliberating (${votes.size}/${TRIBUNAL_SEATS.length})`, tone: 'info' };
+  }
+  if (event.stage_label?.toLowerCase().startsWith('model role invoked')) {
+    return { label: 'Model executing', tone: 'info' };
+  }
+  if (event.lifecycle_status === 'running') return { label: 'Executing', tone: 'info' };
+  return undefined;
+}
+
+type EventFeedSummary = {
+  badge: string;
+  symbol: string;
+  tone: 'ok' | 'critical' | 'neutral' | 'info';
+  headline: string;
+  detail?: string;
+  expandLabel?: string;
+  expandBody?: string;
+};
+
+/** Informative single-event summary for the chronological Event stream view. */
+function summarizeLiveEvent(event: LiveEvent, assignment: AssignmentResult | undefined): EventFeedSummary {
+  if (isTribunalVoteEvent(event)) {
+    const record = tribunalVoteRecord(event);
+    const seatId = record ? tribunalSeatId(record) : undefined;
+    const seat = TRIBUNAL_SEATS.find((item) => item.id === seatId);
+    const outcome = typeof record?.outcome === 'string' ? record.outcome : undefined;
+    const rationale = typeof record?.rationale === 'string' ? record.rationale : undefined;
+    const tone: EventFeedSummary['tone'] =
+      outcome === 'approve' ? 'ok' : outcome === 'deny' ? 'critical' : outcome === 'no_vote' ? 'neutral' : 'info';
+    const symbol = outcome === 'approve' ? '✓' : outcome === 'deny' ? '×' : outcome === 'no_vote' ? '!' : '•';
+    const seatHeading = seat ? `${seat.symbol} ${seat.name} (${seat.office})` : 'Tribunal seat';
+    return {
+      badge: outcome ? `Tribunal · ${displayLabel(outcome)}` : 'Tribunal vote',
+      symbol,
+      tone,
+      headline: seatHeading,
+      detail: rationale,
+      expandLabel: 'Vote record',
+      expandBody: record ? JSON.stringify(record, null, 2) : undefined,
+    };
+  }
+  if (isJudgeEvent(event) && event.judge) {
+    const judge = event.judge;
+    const subjectLabel =
+      judge.subject === 'criterion'
+        ? `Criterion ${judge.index}/${judge.count}${judge.criterion_id ? ` · ${judge.criterion_id}` : ''}`
+        : `${displayLabel(judge.subject)} (${judge.index}/${judge.count})`;
+    const stateTone: EventFeedSummary['tone'] =
+      judge.state === 'met' || (judge.state === 'scored' && (judge.score ?? 0) >= 4)
+        ? 'ok'
+        : judge.state === 'not_met' || judge.state === 'failed'
+          ? 'critical'
+          : 'info';
+    const symbol =
+      judge.state === 'met' || judge.state === 'scored'
+        ? '✓'
+        : judge.state === 'not_met' || judge.state === 'failed'
+          ? '×'
+          : '•';
+    const verdict =
+      judge.state === 'judging'
+        ? 'Judging'
+        : judge.state === 'scored' && judge.score !== undefined
+          ? `Scored ${judge.score}/5`
+          : displayLabel(judge.state) ?? 'Judge';
+    return {
+      badge: `Judge · ${verdict}`,
+      symbol,
+      tone: stateTone,
+      headline: `${subjectLabel} · ${judge.served_model_tag || judge.judge_variant_id}`,
+      detail: judge.rationale ? judge.rationale.slice(0, 180) + (judge.rationale.length > 180 ? '…' : '') : undefined,
+      expandLabel: judge.rationale ? 'Judge rationale' : undefined,
+      expandBody: judge.rationale,
+    };
+  }
+  if (isDeterministicGradingEvent(event) && event.deterministic_grades) {
+    const grades = event.deterministic_grades;
+    const passed = grades.filter((grade) => grade.status === 'pass').length;
+    const failed = grades.filter((grade) => grade.status === 'fail').length;
+    return {
+      badge: failed > 0 ? `Deterministic · ${passed}/${grades.length} passed` : `Deterministic · ${passed}/${grades.length} passed`,
+      symbol: failed > 0 ? '×' : '✓',
+      tone: failed > 0 ? 'critical' : 'ok',
+      headline: grades.map((grade) => `${grade.criterion_id}: ${grade.status}`).join(' · '),
+    };
+  }
+  const status = streamStatus(event, assignment);
+  const parts = eventParts(event, assignment);
+  const metrics = event.metric_delta;
+  const metricSummary: string[] = [];
+  if (metrics?.output_tokens?.value !== undefined) metricSummary.push(`${formatNumber(metrics.output_tokens.value)} out tok`);
+  if (metrics?.thinking_tokens?.value !== undefined && metrics.thinking_tokens.value > 0) metricSummary.push(`${formatNumber(metrics.thinking_tokens.value)} think tok`);
+  if (metrics?.tokens_per_second?.value !== undefined) metricSummary.push(`${formatNumber(metrics.tokens_per_second.value, 1)} tok/s`);
+  if (metrics?.latency_ms?.value !== undefined) metricSummary.push(`${formatNumber(metrics.latency_ms.value)} ms`);
+  return {
+    badge: event.kind === 'stage_updated' ? 'Model stage' : status.label,
+    symbol: status.symbol,
+    tone: status.tone,
+    headline: event.stage_label ?? (parts.task !== '—' ? parts.task : displayLabel(event.kind) ?? 'Activity'),
+    detail: metricSummary.length > 0 ? metricSummary.join(' · ') : undefined,
+  };
+}
 
 /** A loaded result settles the assignment even when its terminal event has left
  *  the bounded feed. Model verdicts stay distinct from infrastructure failures. */
@@ -468,6 +607,7 @@ export function LiveEventStream({
   events,
   connection,
   streamConnection,
+  streamTransport,
   isReconciling = false,
   title = 'Live activity',
   id = 'live-stream',
@@ -476,11 +616,13 @@ export function LiveEventStream({
   events: LiveEvent[];
   connection: FeedConnectionState;
   streamConnection: StreamConnectionState;
+  streamTransport?: 'sse' | 'poll';
   isReconciling?: boolean;
   title?: string;
   id?: string;
   className?: string;
 }) {
+  const [viewMode, setViewMode] = useState<StreamViewMode>('assignments');
   const [modelFilter, setModelFilter] = useState('all');
   const [kindFilter, setKindFilter] = useState('all');
   const [categoryFilter, setCategoryFilter] = useState('all');
@@ -490,6 +632,8 @@ export function LiveEventStream({
   const [sortDirection, setSortDirection] = useState<StreamSortDirection>('desc');
   const [page, setPage] = useState(0);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const storeTransport = useStoreState((state) => state.streamTransport);
+  const effectiveTransport = streamTransport ?? storeTransport;
   const models = useStoreState((state) => state.models);
   const assignments = useStoreState((state) => state.assignments);
   const evaluations = useStoreState((state) => state.evaluations);
@@ -568,8 +712,36 @@ export function LiveEventStream({
   const pageCount = Math.ceil(sortedVisible.length / STREAM_PAGE_SIZE);
   const safePage = Math.min(page, Math.max(0, pageCount - 1));
   const pageEvents = sortedVisible.slice(safePage * STREAM_PAGE_SIZE, (safePage + 1) * STREAM_PAGE_SIZE);
+
+  // Full uncollapsed chronological event stream (includes Tribunal seat votes,
+  // Judge starts/verdicts, deterministic grading, model stages, and lifecycle).
+  const rawChronologicalEvents = useMemo(() => {
+    const scoped = runScope === 'latest' && latestEvent
+      ? events.filter((event) => event.run_id === latestEvent.run_id && event.dataset_id === latestEvent.dataset_id)
+      : events;
+    return scoped
+      .filter((event) => event.kind !== 'metric_updated')
+      .filter((event) => {
+        const assignment = matchingAssignment(event, assignments);
+        const eventModel = eventModelIdentifier(event);
+        return (modelFilter === 'all' || eventModel === modelFilter || (modelFilter === 'Tribunal' && isTribunalVoteEvent(event)))
+          && (kindFilter === 'all' || event.kind === kindFilter)
+          && (assignmentFilter === 'all' || event.assignment_id === assignmentFilter)
+          && (categoryFilter === 'all' || eventParts(event, assignment).category === categoryFilter);
+      })
+      .sort((left, right) => {
+        const seqDiff = (right.feed_sequence ?? 0) - (left.feed_sequence ?? 0);
+        if (seqDiff !== 0) return seqDiff;
+        return right.observed_at.localeCompare(left.observed_at) || right.event_id.localeCompare(left.event_id);
+      })
+      .slice(0, runScope === 'all' ? LIVE_EVENT_RETENTION_LIMIT : undefined);
+  }, [events, runScope, latestEvent, assignments, modelFilter, kindFilter, assignmentFilter, categoryFilter]);
+  const activeCount = viewMode === 'events' ? rawChronologicalEvents.length : visible.length;
+  const activePageCount = Math.ceil(activeCount / STREAM_PAGE_SIZE);
+  const activeSafePage = Math.min(page, Math.max(0, activePageCount - 1));
+  const pageRawEvents = rawChronologicalEvents.slice(activeSafePage * STREAM_PAGE_SIZE, (activeSafePage + 1) * STREAM_PAGE_SIZE);
   // Quiet background load: the page's assignment rows fill in through the store as bundles arrive.
-  useRunBundles(assignmentRuns(pageEvents), RUN_BUNDLE_CONCURRENCY);
+  useRunBundles(assignmentRuns(viewMode === 'events' ? pageRawEvents : pageEvents), RUN_BUNDLE_CONCURRENCY);
   const showTribunal = pageEvents.some((event) => event.assignment_id && tribunalVotes.has(assignmentRowKey(event)));
   const showDeterministic = pageEvents.some((event) => (event.assignment_id && deterministicGrades.has(assignmentRowKey(event))) ||
     deterministicGradesPending(event, deterministicGrades, judgeActivity));
@@ -583,17 +755,39 @@ export function LiveEventStream({
     setModelFilter('all'); setKindFilter('all'); setCategoryFilter('all');
     setAssignmentFilter('all'); setRunScope('all');
   }
-  useEffect(() => { setPage(0); }, [modelFilter, kindFilter, categoryFilter, assignmentFilter, runScope, sortField, sortDirection]);
-  useEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = 0; }, [safePage]);
+  useEffect(() => { setPage(0); }, [viewMode, modelFilter, kindFilter, categoryFilter, assignmentFilter, runScope, sortField, sortDirection]);
+  useEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = 0; }, [activeSafePage, viewMode]);
 
   return (
     <section className={`panel stream-panel${className ? ` ${className}` : ''}`} id={id} aria-label={title}>
       <div className="panel-head stream-head">
         <div className="stream-heading">
           <h2>{title}</h2>
-          <StreamStatusIndicator streamConnection={streamConnection} feedConnection={connection} />
+          <StreamStatusIndicator
+            streamConnection={streamConnection}
+            feedConnection={connection}
+            streamTransport={effectiveTransport}
+          />
         </div>
         <div className="stream-controls">
+          <div className="stream-view-toggle" role="group" aria-label="Live view mode">
+            <button
+              type="button"
+              className="stream-view-btn"
+              aria-pressed={viewMode === 'assignments'}
+              onClick={() => setViewMode('assignments')}
+            >
+              Assignments
+            </button>
+            <button
+              type="button"
+              className="stream-view-btn"
+              aria-pressed={viewMode === 'events'}
+              onClick={() => setViewMode('events')}
+            >
+              Event stream
+            </button>
+          </div>
           <select aria-label="Filter by model" value={modelFilter} onChange={(event) => setModelFilter(event.target.value)}>
             <option value="all">All models</option>
             {modelOptions.map((model) => <option key={model} value={model}>{model}</option>)}
@@ -623,13 +817,54 @@ export function LiveEventStream({
         </details>
         <div className="stream-view-meta">
           {hasFilters ? <button type="button" className="stream-reset" onClick={resetFilters}>Clear filters</button> : null}
-          <span>{visible.length} {hasFilters ? 'matching' : 'recent'} events</span>
+          <span>{activeCount} {hasFilters ? 'matching' : 'recent'} events</span>
         </div>
       </div>
       {isReconciling ? <p className="panel-note">Syncing feed history…</p> : null}
-      {visible.length === 0 ? (
+      {activeCount === 0 ? (
         isReconciling ? <ReconcilePlaceholder label="Loading feed history…" />
           : <EmptyState hasRecords={events.length > 0} hasFilters={hasFilters} connection={connection} />
+      ) : viewMode === 'events' ? (
+        <div className="stream-scroll" ref={scrollRef} role="region" aria-label="Chronological live event stream" tabIndex={0}>
+          <ol className="event-feed-list" data-testid="event-feed-list">
+            {pageRawEvents.map((event) => {
+              const assignment = matchingAssignment(event, assignments);
+              const model = event.variant_id ? resolveModelSummary(models, event.dataset_id, event.variant_id) : undefined;
+              const parts = eventParts(event, assignment);
+              const summary = summarizeLiveEvent(event, assignment);
+              const eventHref = event.assignment_id
+                ? `/evaluations/${event.dataset_id}/${event.run_id}/assignments/${event.assignment_id}`
+                : `/evaluations/${event.dataset_id}/${event.run_id}`;
+              const task = parts.task !== '—' ? parts.task : displayLabel(event.kind)!;
+              const modelLabel = isTribunalVoteEvent(event)
+                ? (typeof tribunalVoteRecord(event)?.model_tag === 'string' ? String(tribunalVoteRecord(event)?.model_tag) : 'Tribunal')
+                : (model?.served_model_tag ?? event.variant_id ?? 'Platform');
+              return (
+                <li key={`${event.dataset_id}:${event.run_id}:${event.event_id}`} className="event-feed-item" data-tone={summary.tone}>
+                  <span className="event-feed-symbol" data-tone={summary.tone} aria-hidden="true">{summary.symbol}</span>
+                  <div className="event-feed-body">
+                    <div className="event-feed-top">
+                      <span className="event-feed-badge" data-tone={summary.tone}>{summary.badge}</span>
+                      <Link to={eventHref} className="event-feed-task">{task}</Link>
+                      <span className="event-feed-model">{modelLabel}</span>
+                    </div>
+                    <p className="event-feed-headline">{summary.headline}</p>
+                    {summary.detail ? <p className="event-feed-detail">{summary.detail}</p> : null}
+                    {summary.expandLabel && summary.expandBody ? (
+                      <details className="event-feed-expand">
+                        <summary>{summary.expandLabel}</summary>
+                        <pre>{summary.expandBody}</pre>
+                      </details>
+                    ) : null}
+                  </div>
+                  <time className="stream-time event-feed-time" dateTime={event.observed_at} title={new Date(event.observed_at).toLocaleString()}>
+                    {eventTime(event.observed_at)}
+                  </time>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
       ) : (
         <div className="stream-scroll" ref={scrollRef} role="region" aria-label="Live activity results" tabIndex={0}>
           <table className="stream-table" data-grading={showTribunal || showDeterministic || showJudge ? '' : undefined}>
@@ -654,8 +889,9 @@ export function LiveEventStream({
                 const rowVotes = event.assignment_id ? tribunalVotes.get(assignmentRowKey(event)) : undefined;
                 const rowGrades = event.assignment_id ? deterministicGrades.get(assignmentRowKey(event)) : undefined;
                 const rowJudgments = event.assignment_id ? judgeActivity.get(assignmentRowKey(event)) : undefined;
-                const status = streamStatus(event, assignment, indexedStatuses.get(assignmentRowKey(event)),
-                  evaluations.get(recordKey(event.dataset_id, event.run_id))?.lifecycle_state);
+                const runLifecycle = evaluations.get(recordKey(event.dataset_id, event.run_id))?.lifecycle_state;
+                const status = streamStatus(event, assignment, indexedStatuses.get(assignmentRowKey(event)), runLifecycle);
+                const livePhase = liveAssignmentPhase(event, assignment, rowVotes, rowGrades, rowJudgments, runLifecycle);
                 const eventHref = event.assignment_id
                   ? `/evaluations/${event.dataset_id}/${event.run_id}/assignments/${event.assignment_id}`
                   : `/evaluations/${event.dataset_id}/${event.run_id}`;
@@ -678,7 +914,16 @@ export function LiveEventStream({
                       <Link to={eventHref} className="stream-task-link" aria-label={`${task} — View details`}>
                         <span title={task}>{task}</span><span className="stream-detail-cue" aria-hidden="true">Details →</span>
                       </Link>
-                      {parts.category !== '—' ? <span className="stream-secondary">{parts.category}</span> : null}
+                      {parts.category !== '—' || livePhase ? (
+                        <span className="stream-secondary stream-task-meta">
+                          {parts.category !== '—' ? <span>{parts.category}</span> : null}
+                          {livePhase ? (
+                            <span className="stream-phase" data-tone={livePhase.tone} data-testid="live-phase-cue">
+                              {livePhase.label}
+                            </span>
+                          ) : null}
+                        </span>
+                      ) : null}
                     </td>
                     <td className="stream-model-cell">
                       {modelHref ? (
@@ -737,10 +982,10 @@ export function LiveEventStream({
           </table>
         </div>
       )}
-      {pageCount > 1 ? <div className="table-pagination" data-testid="stream-pagination">
-        <button type="button" onClick={() => setPage((value) => Math.max(0, value - 1))} disabled={safePage === 0} aria-label="Previous page">Previous</button>
-        <span className="page-info">Page {safePage + 1} of {pageCount} ({visible.length} events)</span>
-        <button type="button" onClick={() => setPage((value) => Math.min(pageCount - 1, value + 1))} disabled={safePage >= pageCount - 1} aria-label="Next page">Next</button>
+      {activePageCount > 1 ? <div className="table-pagination" data-testid="stream-pagination">
+        <button type="button" onClick={() => setPage((value) => Math.max(0, value - 1))} disabled={activeSafePage === 0} aria-label="Previous page">Previous</button>
+        <span className="page-info">Page {activeSafePage + 1} of {activePageCount} ({activeCount} events)</span>
+        <button type="button" onClick={() => setPage((value) => Math.min(activePageCount - 1, value + 1))} disabled={activeSafePage >= activePageCount - 1} aria-label="Next page">Next</button>
       </div> : null}
     </section>
   );

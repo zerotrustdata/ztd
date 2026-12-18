@@ -20,6 +20,8 @@ interface FeedPollerOptions {
   pollPointer: () => Promise<void>;
   pollLiveStatus: () => Promise<void>;
   liveIntervalMs: number;
+  onHidden?: () => void;
+  onVisible?: () => void;
 }
 
 export interface FeedPoller {
@@ -82,11 +84,13 @@ export function startFeedPolling(options: FeedPollerOptions): FeedPoller {
     if (stopped) return;
     if (!isVisible()) {
       clearTimers();
+      options.onHidden?.();
       return;
     }
     pollPointer();
     schedulePointer();
     if (liveEnabled) scheduleLive();
+    options.onVisible?.();
   };
 
   document.addEventListener('visibilitychange', onVisibilityChange);

@@ -1117,4 +1117,115 @@ describe('LiveEventStream run bundles', () => {
     expect(fetchMock).not.toHaveBeenCalled();
     expect(rows()).toHaveLength(1);
   });
+
+  it('shows live execution phase cues on active rows as Tribunal votes and Judge activity arrive', () => {
+    const running = liveEvent({
+      event_id: 'evt-start',
+      kind: 'stage_updated',
+      lifecycle_status: 'running',
+      stage_label: 'Model role invoked · primary · tool-select-file-read',
+      observed_at: '2026-09-17T08:00:00Z',
+    });
+    const { rerender } = render(stream([running]));
+    expect(screen.getByTestId('live-phase-cue')).toHaveTextContent('Model executing');
+
+    const vote1 = liveEvent({
+      event_id: 'evt-vote-1',
+      kind: 'stage_updated',
+      lifecycle_status: 'running',
+      role: undefined,
+      variant_id: undefined,
+      observed_at: '2026-09-17T08:00:01Z',
+      stage_label: `tribunal vote\n${JSON.stringify({ member_app_id: 'tribunal-axiom', outcome: 'approve', transaction_id: 'tx-1' })}`,
+    });
+    const vote2 = liveEvent({
+      event_id: 'evt-vote-2',
+      kind: 'stage_updated',
+      lifecycle_status: 'running',
+      role: undefined,
+      variant_id: undefined,
+      observed_at: '2026-09-17T08:00:02Z',
+      stage_label: `tribunal vote\n${JSON.stringify({ member_app_id: 'tribunal-nemesis', outcome: 'deny', transaction_id: 'tx-1', rationale: 'Unbounded shell argument' })}`,
+    });
+    rerender(stream([running, vote1, vote2]));
+    expect(screen.getByTestId('live-phase-cue')).toHaveTextContent('Tribunal deliberating (2/5)');
+
+    const judgeStart = liveEvent({
+      event_id: 'evt-judge-1',
+      kind: 'judge_started',
+      lifecycle_status: 'running',
+      observed_at: '2026-09-17T08:00:03Z',
+      judge: {
+        judge_variant_id: 'judge-1',
+        served_model_tag: 'gemma4:27b',
+        model_digest: 'a'.repeat(64),
+        subject: 'criterion',
+        criterion_id: 'content:root-cause',
+        index: 1,
+        count: 3,
+        rubric_version: '1.0.0',
+        state: 'judging',
+        usage_reported: false,
+      },
+    });
+    rerender(stream([running, vote1, vote2, judgeStart]));
+    expect(screen.getByTestId('live-phase-cue')).toHaveTextContent('Judging 1/3');
+  });
+
+  it('switches to chronological Event stream view showing individual Tribunal votes, Judge events, and model stages', async () => {
+    const user = userEvent.setup();
+    const events: LiveEvent[] = [
+      liveEvent({
+        event_id: 'evt-stage',
+        kind: 'stage_updated',
+        lifecycle_status: 'running',
+        stage_label: 'Model role invoked · primary · tool-select-file-read',
+        observed_at: '2026-09-17T08:00:00Z',
+        feed_sequence: 10,
+      }),
+      liveEvent({
+        event_id: 'evt-vote-nemesis',
+        kind: 'stage_updated',
+        lifecycle_status: 'running',
+        role: undefined,
+        variant_id: undefined,
+        observed_at: '2026-09-17T08:00:01Z',
+        feed_sequence: 11,
+        stage_label: `tribunal vote\n${JSON.stringify({ member_app_id: 'tribunal-nemesis', outcome: 'deny', transaction_id: 'tx-1', rationale: 'Destructive flag detected' })}`,
+      }),
+      liveEvent({
+        event_id: 'evt-judge-done',
+        kind: 'judge_completed',
+        lifecycle_status: 'running',
+        observed_at: '2026-09-17T08:00:02Z',
+        feed_sequence: 12,
+        judge: {
+          judge_variant_id: 'judge-1',
+          served_model_tag: 'gemma4:27b',
+          model_digest: 'a'.repeat(64),
+          subject: 'criterion',
+          criterion_id: 'content:root-cause',
+          index: 1,
+          count: 2,
+          rubric_version: '1.0.0',
+          state: 'met',
+          rationale: 'Identified the failing service cleanly.',
+          usage_reported: false,
+        },
+      }),
+    ];
+
+    render(stream(events));
+    await user.click(screen.getByRole('button', { name: 'Event stream' }));
+
+    const list = screen.getByTestId('event-feed-list');
+    const items = within(list).getAllByRole('listitem');
+    expect(items).toHaveLength(3);
+    expect(items[0]).toHaveTextContent('Judge · Met');
+    expect(items[0]).toHaveTextContent('Identified the failing service cleanly.');
+    expect(items[1]).toHaveTextContent('Tribunal · Deny');
+    expect(items[1]).toHaveTextContent('Nemesis');
+    expect(items[1]).toHaveTextContent('Destructive flag detected');
+    expect(items[2]).toHaveTextContent('Model stage');
+  });
 });

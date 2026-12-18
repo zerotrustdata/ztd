@@ -1114,6 +1114,18 @@ const (
 	PublicFeedAnonymousRatePerWindow  = 600
 	PublicFeedAnonymousRateWindowSecs = 60
 	PublicFeedAnonymousRateMaxClients = 10000
+	// PublicFeedSSEMaxSubscribers bounds concurrent anonymous SSE streams on
+	// PublicMirrorServer.
+	PublicFeedSSEMaxSubscribers = 1000
+	// PublicFeedSSEReplayMaxRecords caps how many retained records a single
+	// SSE connect replays before switching to live broadcast.
+	PublicFeedSSEReplayMaxRecords = 100
+	// PublicFeedSSEQueueSize bounds per-subscriber buffered records before
+	// emitting a truncation sentinel to slow readers.
+	PublicFeedSSEQueueSize = 100
+	// PublicFeedSSEKeepaliveSeconds emits comment keepalives so proxies and
+	// CDNs keep idle SSE connections open.
+	PublicFeedSSEKeepaliveSeconds = 15
 	// PublicFeedEventRetentionMaxRecords is how many of the newest activity-event
 	// records the snapshot store keeps per source. Older event records are pruned
 	// at ingest and when snapshots are rebuilt.

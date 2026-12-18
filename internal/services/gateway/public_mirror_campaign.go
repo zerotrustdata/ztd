@@ -137,6 +137,7 @@ func (m *PublicMirrorServer) WithdrawCampaignDataset(ctx context.Context, runID 
 	m.sources[sourceID] = &next
 	m.mu.Unlock()
 	m.discardLayoutReadModels()
+	m.requestSnapshotResync(sourceID)
 	return nil
 }
 

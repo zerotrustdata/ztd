@@ -74,12 +74,19 @@ type PublicMirrorServer struct {
 	store  *PublicMirrorStore
 
 	// writeMu serializes every durable mutation so each one computes its next
-	// state from the latest committed state.
+	// state from the latest committed state and orders live SSE broadcasts.
 	writeMu sync.Mutex
 
 	activeSourceID string
 	sources        map[string]*PublicMirrorSourceSummary
 	keys           PublicMirrorKeys
+
+	// sseSubscribers tracks active anonymous SSE streams for live broadcast.
+	sseSubscribers      map[*mirrorSSESubscriber]struct{}
+	maxSSEQueueSize     int
+	maxSSEReplayRecords int
+	maxSSESubscribers   int
+	sseKeepalive        time.Duration
 
 	// ingestAuthToken is the shared secret for ingest authentication. If
 	// empty, ingest authentication is disabled (test mode).
@@ -136,6 +143,58 @@ type publicMirrorRateExpiry struct {
 	StartedAt time.Time
 }
 
+// mirrorSSESubscriber represents one active anonymous SSE connection.
+type mirrorSSESubscriber struct {
+	sourceID  string
+	ch        chan models.PublicFeedRecord
+	resync    chan struct{}
+	closed    bool
+	truncated bool
+	mu        sync.Mutex
+}
+
+// send delivers a record to the subscriber's channel. If the buffer is full,
+// the oldest queued record is dropped and the subscriber is flagged truncated
+// so the next read emits a truncation sentinel.
+func (s *mirrorSSESubscriber) send(record models.PublicFeedRecord) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	select {
+	case s.ch <- record:
+	default:
+		select {
+		case <-s.ch:
+		default:
+		}
+		select {
+		case s.ch <- record:
+		default:
+		}
+		s.truncated = true
+	}
+}
+
+func (s *mirrorSSESubscriber) consumeTruncated() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	truncated := s.truncated
+	s.truncated = false
+	return truncated
+}
+
+func (s *mirrorSSESubscriber) close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	s.closed = true
+	close(s.ch)
+}
+
 // NewPublicMirrorServer creates a new reference mirror server with default
 // limits over an open, verified store. The caller owns the store and closes
 // it after the server stops. Source public keys are registered via
@@ -165,6 +224,11 @@ func NewPublicMirrorServer(logger *slog.Logger, store *PublicMirrorStore, cfg Pu
 		activeSourceID:           state.activeSourceID,
 		sources:                  state.sources,
 		keys:                     state.keys,
+		sseSubscribers:           make(map[*mirrorSSESubscriber]struct{}),
+		maxSSEQueueSize:          constants.PublicFeedSSEQueueSize,
+		maxSSEReplayRecords:      constants.PublicFeedSSEReplayMaxRecords,
+		maxSSESubscribers:        constants.PublicFeedSSEMaxSubscribers,
+		sseKeepalive:             time.Duration(constants.PublicFeedSSEKeepaliveSeconds) * time.Second,
 		maxRetainedBatches:       constants.PublicFeedMirrorRetainedBatches,
 		maxRetainedRecordBytes:   constants.PublicFeedMirrorRetainedRecordBytes,
 		defaultPageSize:          20,
@@ -189,6 +253,88 @@ func (m *PublicMirrorServer) SetIngestAuthToken(token string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.ingestAuthToken = token
+}
+
+// SetMaxSSEQueueSize sets the bounded SSE queue size per subscriber.
+func (m *PublicMirrorServer) SetMaxSSEQueueSize(n int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.maxSSEQueueSize = n
+}
+
+// SetMaxSSEReplayRecords sets the bounded SSE backlog replay size per connect.
+func (m *PublicMirrorServer) SetMaxSSEReplayRecords(n int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.maxSSEReplayRecords = n
+}
+
+// SetMaxSSESubscribers sets the maximum concurrent SSE connections admitted.
+func (m *PublicMirrorServer) SetMaxSSESubscribers(n int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.maxSSESubscribers = n
+}
+
+// CloseStreams closes every active SSE subscriber so HTTP server shutdown
+// drains immediately without waiting for client disconnects.
+func (m *PublicMirrorServer) CloseStreams() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	subscribers := make([]*mirrorSSESubscriber, 0, len(m.sseSubscribers))
+	for sub := range m.sseSubscribers {
+		subscribers = append(subscribers, sub)
+		delete(m.sseSubscribers, sub)
+	}
+	m.mu.Unlock()
+	for _, sub := range subscribers {
+		sub.close()
+	}
+}
+
+func (m *PublicMirrorServer) addSSESubscriber(sourceID string) (*mirrorSSESubscriber, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.sseSubscribers) >= m.maxSSESubscribers {
+		return nil, false
+	}
+	queueSize := m.maxSSEQueueSize
+	if queueSize <= 0 {
+		queueSize = constants.PublicFeedSSEQueueSize
+	}
+	subscriber := &mirrorSSESubscriber{
+		sourceID: sourceID,
+		ch:       make(chan models.PublicFeedRecord, queueSize),
+		resync:   make(chan struct{}, 1),
+	}
+	m.sseSubscribers[subscriber] = struct{}{}
+	return subscriber, true
+}
+
+func (m *PublicMirrorServer) removeSSESubscriber(subscriber *mirrorSSESubscriber) {
+	m.mu.Lock()
+	delete(m.sseSubscribers, subscriber)
+	m.mu.Unlock()
+	subscriber.close()
+}
+
+// requestSnapshotResync asks every open SSE stream of one source to send a
+// fresh snapshot, for state changes that append no record (such as dataset
+// withdrawal).
+func (m *PublicMirrorServer) requestSnapshotResync(sourceID string) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for sub := range m.sseSubscribers {
+		if sub.sourceID != sourceID {
+			continue
+		}
+		select {
+		case sub.resync <- struct{}{}:
+		default:
+		}
+	}
 }
 
 func (m *PublicMirrorServer) SetMaxRetainedBatches(maxBatches int) error {
@@ -579,7 +725,23 @@ func (m *PublicMirrorServer) acceptBatch(ctx context.Context, batch models.Publi
 		}
 		m.keys = updated
 	}
+	subscribers := make([]*mirrorSSESubscriber, 0, len(m.sseSubscribers))
+	for sub := range m.sseSubscribers {
+		if sub.sourceID == batch.SourceID {
+			subscribers = append(subscribers, sub)
+		}
+	}
 	m.mu.Unlock()
+	if len(subscribers) > 0 {
+		for _, record := range batch.Records {
+			if mirrorRecordWithdrawn(stored.WithdrawnDatasetIDs, record) {
+				continue
+			}
+			for _, sub := range subscribers {
+				sub.send(record)
+			}
+		}
+	}
 	return nil
 }
 
@@ -608,6 +770,7 @@ func (m *PublicMirrorServer) publicReadMux() *http.ServeMux {
 	mux.HandleFunc("/bootstrap", m.handleBootstrap)
 	mux.Handle("/snapshot", m.withGzip(http.HandlerFunc(m.handleSnapshot)))
 	mux.Handle("/history", m.withGzip(http.HandlerFunc(m.handleHistory)))
+	mux.HandleFunc("/stream", m.handleStream)
 	mux.HandleFunc("/"+constants.PublicLayoutRunsPrefix, m.handleLayoutArtifact)
 	mux.HandleFunc("/"+constants.PublicLayoutFixturesPrefix, m.handleLayoutArtifact)
 	mux.HandleFunc("/"+constants.PublicLayoutPointerKey, m.handleLayoutPointer)
@@ -670,7 +833,7 @@ func (m *PublicMirrorServer) withGzip(next http.Handler) http.Handler {
 
 func publicMirrorAnonymousReadPath(requestPath string) bool {
 	switch requestPath {
-	case "/bootstrap", "/snapshot", "/history":
+	case "/bootstrap", "/snapshot", "/history", "/stream":
 		return true
 	default:
 		return publicMirrorLayoutReadPath(requestPath)
@@ -784,7 +947,7 @@ func (m *PublicMirrorServer) withCORS(h http.Handler) http.Handler {
 		if publicMirrorAnonymousReadPath(r.URL.Path) {
 			w.Header().Set(constants.HeaderAccessControlAllowOrigin, "*")
 			w.Header().Set(constants.HeaderAccessControlAllowMethods, "GET, OPTIONS")
-			w.Header().Set(constants.HeaderAccessControlAllowHeaders, constants.HeaderContentType+", If-None-Match")
+			w.Header().Set(constants.HeaderAccessControlAllowHeaders, constants.HeaderContentType+", "+constants.HeaderLastEventID+", If-None-Match")
 			w.Header().Set("Access-Control-Expose-Headers", "ETag")
 			w.Header().Set(constants.HeaderAccessControlMaxAge, "86400")
 		}
@@ -1598,6 +1761,220 @@ scan:
 		HasMore:         hasMore,
 		Limit:           limit,
 	})
+}
+
+// handleStream handles GET /stream — anonymous replayable Server-Sent Events
+// stream of accepted public feed records. Never wrapped in gzip so every
+// record flushes immediately to the client.
+func (m *PublicMirrorServer) handleStream(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	requestedSource := r.URL.Query().Get("source")
+	sinceIDStr := r.URL.Query().Get("since_id")
+	if sinceIDStr == "" {
+		sinceIDStr = r.Header.Get(constants.HeaderLastEventID)
+	}
+	sinceID := int64(0)
+	if sinceIDStr != "" {
+		if n, err := strconv.ParseInt(sinceIDStr, 10, 64); err == nil && n > 0 {
+			sinceID = n
+		}
+	}
+
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming not supported", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set(constants.HeaderContentType, "text/event-stream")
+	w.Header().Set(constants.HeaderCacheControl, "no-cache, no-transform")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+
+	sourceID, summary := m.sourceView(requestedSource)
+	var sub *mirrorSSESubscriber
+	if summary != nil || sourceID != "" {
+		var accepted bool
+		sub, accepted = m.addSSESubscriber(sourceID)
+		if !accepted {
+			_ = sseWriteSentinel(w, flusher, "error", "stream capacity reached")
+			return
+		}
+		defer m.removeSSESubscriber(sub)
+		// Re-read after subscribing so every record accepted from here on is
+		// either replayed below or delivered live without gaps.
+		_, summary = m.sourceView(sourceID)
+	}
+
+	// Send initial snapshot event first.
+	if summary == nil {
+		if err := sseWriteEvent(w, flusher, "snapshot", offlinePublicMirrorSnapshot(sourceID)); err != nil {
+			m.logResponseError("mirror: write stream snapshot", err)
+			return
+		}
+	} else {
+		if err := sseWriteEvent(w, flusher, "snapshot", m.snapshotOf(sourceID, summary)); err != nil {
+			m.logResponseError("mirror: write stream snapshot", err)
+			return
+		}
+	}
+
+	// Replay retained records through the snapshot, oldest first, bounded so
+	// reconnects do not replay the full retained feed over SSE.
+	skipThrough := sinceID
+	if summary != nil {
+		m.mu.RLock()
+		maxReplay := m.maxSSEReplayRecords
+		m.mu.RUnlock()
+		skipThrough = max(sinceID, summary.HighWaterSequence)
+		truncated, err := m.replayRecords(r.Context(), w, flusher, sourceID, summary, sinceID, maxReplay)
+		if err != nil {
+			if !errors.Is(err, context.Canceled) {
+				m.logger.Error("mirror: replay stream records", "source_id", sourceID, "error", err)
+				_ = sseWriteSentinel(w, flusher, "error", "replay unavailable")
+			}
+			return
+		}
+		if truncated {
+			if err := sseWriteSentinel(w, flusher, "truncated", "replay limit reached"); err != nil {
+				m.logResponseError("mirror: write stream truncated", err)
+				return
+			}
+		}
+	}
+
+	if sub == nil {
+		_ = sseWriteSentinel(w, flusher, "error", "source not found")
+		return
+	}
+
+	m.mu.RLock()
+	keepaliveInterval := m.sseKeepalive
+	m.mu.RUnlock()
+	if keepaliveInterval <= 0 {
+		keepaliveInterval = time.Duration(constants.PublicFeedSSEKeepaliveSeconds) * time.Second
+	}
+
+	ctx := r.Context()
+	keepalive := time.NewTicker(keepaliveInterval)
+	defer keepalive.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-keepalive.C:
+			if err := sseWriteComment(w, flusher); err != nil {
+				m.logResponseError("mirror: write stream keepalive", err)
+				return
+			}
+		case <-sub.resync:
+			_, current := m.sourceView(sourceID)
+			var err error
+			if current == nil {
+				err = sseWriteEvent(w, flusher, "snapshot", offlinePublicMirrorSnapshot(sourceID))
+			} else {
+				err = sseWriteEvent(w, flusher, "snapshot", m.snapshotOf(sourceID, current))
+			}
+			if err != nil {
+				m.logResponseError("mirror: write stream resync snapshot", err)
+				return
+			}
+		case rec, open := <-sub.ch:
+			if !open {
+				_ = sseWriteSentinel(w, flusher, "error", "stream closed")
+				return
+			}
+			if sub.consumeTruncated() {
+				if err := sseWriteSentinel(w, flusher, "truncated", "subscriber buffer overflow"); err != nil {
+					m.logResponseError("mirror: write stream overflow", err)
+					return
+				}
+			}
+			if rec.Sequence <= skipThrough {
+				continue
+			}
+			skipThrough = rec.Sequence
+			if err := sseWriteRecord(w, flusher, rec); err != nil {
+				m.logResponseError("mirror: write stream record", err)
+				return
+			}
+		}
+	}
+}
+
+func (m *PublicMirrorServer) replayRecords(ctx context.Context, w http.ResponseWriter, flusher http.Flusher, sourceID string, summary *PublicMirrorSourceSummary, sinceID int64, maxReplay int) (bool, error) {
+	sent := 0
+	after := sinceID
+	for {
+		records, err := m.store.recordsAfter(ctx, sourceID, after, summary.HighWaterSequence, publicMirrorReadPageRecords)
+		if err != nil {
+			return false, err
+		}
+		for _, rec := range records {
+			if mirrorRecordWithdrawn(summary.WithdrawnDatasetIDs, rec) {
+				continue
+			}
+			if maxReplay > 0 && sent >= maxReplay {
+				return true, nil
+			}
+			if err := sseWriteRecord(w, flusher, rec); err != nil {
+				return false, err
+			}
+			sent++
+		}
+		if len(records) < publicMirrorReadPageRecords {
+			return false, nil
+		}
+		after = records[len(records)-1].Sequence
+	}
+}
+
+type publicMirrorSentinelPayload struct {
+	Reason string `json:"reason"`
+}
+
+func sseWriteEvent(w http.ResponseWriter, flusher http.Flusher, eventType string, payload any) error { //nolint:unparam // Keep eventType parameter for SSE event kinds.
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", eventType, string(data)); err != nil {
+		return err
+	}
+	flusher.Flush()
+	return nil
+}
+
+func sseWriteRecord(w http.ResponseWriter, flusher http.Flusher, rec models.PublicFeedRecord) error {
+	if _, err := fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", rec.Sequence, rec.RecordType, rec.RecordBytes); err != nil {
+		return err
+	}
+	flusher.Flush()
+	return nil
+}
+
+func sseWriteSentinel(w http.ResponseWriter, flusher http.Flusher, sentinelType, reason string) error {
+	payload, err := json.Marshal(publicMirrorSentinelPayload{Reason: reason})
+	if err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", sentinelType, string(payload)); err != nil {
+		return err
+	}
+	flusher.Flush()
+	return nil
+}
+
+func sseWriteComment(w http.ResponseWriter, flusher http.Flusher) error {
+	if _, err := fmt.Fprint(w, ": keepalive\n\n"); err != nil {
+		return err
+	}
+	flusher.Flush()
+	return nil
 }
 
 // publicHistoryItem decodes one retained record into a history item with its

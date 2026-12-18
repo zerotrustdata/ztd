@@ -3,8 +3,8 @@ doc_id: public_spectator
 title: Public Spectator Architecture and Threat Model
 audience: architects and security reviewers
 status: current
-version: v1.12.0
-last_updated: 2026-12-05
+version: v1.15.1
+last_updated: 2026-12-18
 owners:
   - internal/services/gateway/public_mirror.go
   - internal/services/gateway/public_mirror_store.go
@@ -61,7 +61,7 @@ Ids are stable. Append the next free number within each group; do not renumber.
 | ID | Rule |
 | --- | --- |
 | INV-SPEC-ISO-01 | Owner-local observe mode and anonymous public spectator mode MUST NOT share state, configuration, credentials, or endpoints. Public visitors MUST NOT connect directly to the private Gateway API. |
-| INV-SPEC-ISO-02 | The public read listener (`PublicMirrorServer.PublicHandler()`) and the explorer listener MUST expose only the anonymous read routes (`GET /bootstrap`, `GET /snapshot`, `GET /history`) and public layout (`GET /pointer.json`, `/read-model/`, `/runs/`, `/fixtures/`, `/history/`, `/live/status.json`, `/live/runs/`). The read-only Explorer static host (`GET` and `HEAD`, embedded or from `--eval-explorer-root`) is served by both listeners. The explorer listener serves the same public read handler combined with the explorer host, so the Explorer reads its feed from the listener that served it. The public read listener is bound only when `--public-spectator` is true (default), and the explorer listener only when `--eval-explorer` is true (default). Neither listener MUST expose internal proof catalogs, metadata, heads, segments, generic proof downloads, or mutation routes. |
+| INV-SPEC-ISO-02 | The public read listener (`PublicMirrorServer.PublicHandler()`) and the explorer listener MUST expose only the anonymous read routes (`GET /bootstrap`, `GET /snapshot`, `GET /history`, `GET /stream`) and public layout (`GET /pointer.json`, `/read-model/`, `/runs/`, `/fixtures/`, `/history/`, `/live/status.json`, `/live/runs/`). The read-only Explorer static host (`GET` and `HEAD`, embedded or from `--eval-explorer-root`) is served by both listeners. The explorer listener serves the same public read handler combined with the explorer host, so the Explorer reads its feed from the listener that served it. The public read listener is bound only when `--public-spectator` is true (default), and the explorer listener only when `--eval-explorer` is true (default). Neither listener MUST expose internal proof catalogs, metadata, heads, segments, generic proof downloads, or mutation routes. |
 | INV-SPEC-ISO-03 | Private ingest operations (`POST /ingest`, `POST /keys/register`, `POST /proof-ingest`, `GET /proof-root`) MUST be served on an isolated loopback listener and MUST require the ingest bearer token. |
 | INV-SPEC-ISO-04 | The private ingest listener (`PublicMirrorServer.IngestHandler()`) MUST NOT mount anonymous read routes, and the public read listener (`PublicMirrorServer.PublicHandler()`) MUST NOT mount ingest routes. |
 
@@ -140,7 +140,7 @@ POST /api/v1/public-feed/batches ──► PublicSpectatorRuntime
                                       │  (authenticated POST /ingest, loopback only)
                                       │
                                       ├─ Public Read Listener (:8082, only when --public-spectator is true)
-                                      │  (GET /bootstrap, /snapshot, /history, layout)
+                                      │  (GET /bootstrap, /snapshot, /history, /stream SSE, layout)
                                       │       ▲
                                       │       │ direct TCP :8082 or loopback tunnel
                                       │       │
@@ -158,7 +158,7 @@ POST /api/v1/public-feed/batches ──► PublicSpectatorRuntime
 ```
 
 1. **Private Ingest Listener**: Serves ingest routes only (`POST /ingest`, `POST /keys/register`, `POST /proof-ingest`, `GET /proof-root`), each of which requires the ingest bearer token. It is built from `PublicMirrorServer.IngestHandler()` and mounts no anonymous read route: a read path such as `GET /snapshot` returns 404 here. It is unconditionally restricted to loopback (`127.0.0.1`, `localhost`, `::1`) per `INV-SPEC-ISO-03`.
-2. **Public Read Listener**: `PublicMirrorServer.PublicHandler()` serves anonymous `GET /bootstrap`, `/snapshot`, `/history`, and the public pointer, read model, bundle, fixture, history, and live layout. It mounts neither ingest/mutation routes nor internal proof metadata/log/download routes. JSON listener routes accept gzip encoding. Read models and history objects have `Content-Encoding: gzip`; settled and live run bundles use `application/gzip` without encoding, preserving their stored bytes. `/history` supports indexed `kind` and `dataset` filters before pagination. The Explorer static host supports `GET` and `HEAD` on this listener. Removed anonymous proof routes return 404. The listener is bound only when `--public-spectator` is true (default). With `--public-spectator=false` the bucket publisher does not start either, and the feed store, private ingest listener, publisher, and explorer listener still run.
+2. **Public Read Listener**: `PublicMirrorServer.PublicHandler()` serves anonymous `GET /bootstrap`, `/snapshot`, `/history`, `/stream` (unbuffered Server-Sent Events with bounded replay via `since_id` / `Last-Event-ID`, 15-second keepalive comments, live sequential broadcast, and withdrawal resync snapshots), and the public pointer, read model, bundle, fixture, history, and live layout. It mounts neither ingest/mutation routes nor internal proof metadata/log/download routes. JSON listener routes accept gzip encoding; `/stream` is never gzip-wrapped so every event flushes immediately. Read models and history objects have `Content-Encoding: gzip`; settled and live run bundles use `application/gzip` without encoding, preserving their stored bytes. `/history` supports indexed `kind` and `dataset` filters before pagination. The Explorer static host supports `GET` and `HEAD` on this listener. Removed anonymous proof routes return 404. The listener is bound only when `--public-spectator` is true (default). With `--public-spectator=false` the bucket publisher does not start either, and the feed store, private ingest listener, publisher, and explorer listener still run.
 
 The ingest and public read handlers are separate by construction. The explorer listener combines the public read handler with the explorer host (`combinePublicSpectatorHandler`). The publisher's mirror origin is the private ingest listener. CLI feed reads (`gwremote` publication status and history/bootstrap reads, and the `--mirror-origin` defaults of `ztd public`, `ztd eval`, and `ztd eval rollout run`) resolve against the explorer listener `http://127.0.0.1:5173` on a local Gateway, whether or not the public read listener runs. For a non-loopback Gateway endpoint they resolve against that host's public read listener `http://<host>:8082`. `--mirror-origin` overrides both.
 3. **Explorer Listener**: When `--eval-explorer` is true and explorer assets are available, the runtime binds it at `ExplorerListenAddress`, which defaults to `127.0.0.1:5173`; `--eval-explorer-listen` overrides it. It serves the explorer host and the same anonymous read routes as the public read listener, so the Explorer reads its feed from the listener that served it and never needs the public read listener. On this listener `mirror_origin` in `runtime.json` is the request origin the browser reached (`http://127.0.0.1:5173` locally), and it never names `--public-base-url`. With `--public-spectator=false`, no public read listener binds, and the explorer listener binds `--eval-explorer-listen` even when it names the public listen address.
@@ -252,7 +252,8 @@ Public offline verification uses the signed pointer and run bundle with independ
 - **History**: Cursor-paginated; page size defaults to 20 and is capped at 500.
 - **Artifact Downloads**: `runs/` and `fixtures/` bodies are bounded by the byte size recorded in the internal catalog entry and are hash-checked before serving.
 - **Client Rate Limit**: 600 requests per minute per IP. Trusted proxy CIDR required for `CF-Connecting-IP`.
-- **Layout Reads**: A browser reads `pointer.json` (cache 30 seconds), then the immutable read model it names, and reads `live/status.json` (cache 10 seconds) while a run is active. Each object's `Cache-Control` is listed under [Bucket Layout](#bucket-layout). The Cloudflare Cache Rule must honor origin `Cache-Control` for the bucket host, or JSON and extensionless paths miss the cache and every poll is a bucket read.
+- **Live SSE Streams (`GET /stream`)**: Concurrent anonymous streams are bounded by `PublicFeedSSEMaxSubscribers` (1,000), backlog replay per connect is capped at `PublicFeedSSEReplayMaxRecords` (100, emitting a `truncated` sentinel when exceeded), and per-subscriber buffering is capped at `PublicFeedSSEQueueSize` (100). Reverse proxies fronting `/stream` (such as Caddy) should disable response buffering (`flush_interval -1`).
+- **Layout Reads**: A browser reads `pointer.json` (cache 30 seconds), then the immutable read model it names, opens `GET /stream` for live updates while visible, and falls back to `live/status.json` (cache 10 seconds) automatically when SSE is unavailable (such as static bucket origins) or reconnecting. Each object's `Cache-Control` is listed under [Bucket Layout](#bucket-layout). The Cloudflare Cache Rule must honor origin `Cache-Control` for the bucket host, or JSON and extensionless paths miss the cache and every poll is a bucket read.
 
 ### Retention
 

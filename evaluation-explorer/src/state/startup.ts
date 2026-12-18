@@ -3,13 +3,19 @@
 
 // The evaluation feed. startFeed loads the feed's current read model through
 // pointer.json from the origin runtime.json names: the Gateway's evaluation
-// explorer listener locally, or a public mirror of it. It then polls: the
-// pointer on a slow cadence, and live/status.json while the pointer names an
-// active run. Every response is checked against the
-// generation it was requested in, so a response that outlives its generation
-// never reaches the store. History and proof artifacts are evidence queries,
-// not initialization inputs.
-import type { PublicPointer } from '../../../ztd-adapter/src/public';
+// explorer listener locally, or a public mirror of it. Once loaded, it opens
+// an anonymous Server-Sent Events stream (GET /stream) for immediate,
+// sequential delivery of live records and withdrawal resync snapshots. Pointer
+// polling continues on a slow cadence for read-model reconciliation, and
+// live/status.json polling acts as an automatic fallback whenever SSE is not
+// connected (e.g. static bucket origins or transient network blips). Hidden
+// tabs pause both timers and the SSE socket, then catch up on visibility.
+import {
+  parsePublicRuntimeConfig,
+  PublicSseStream,
+  type PublicPointer,
+  type PublicSseOptions,
+} from '../../../ztd-adapter/src/public';
 import type { FeedBootstrap, FeedSnapshot } from '../contract/types';
 import { isFeedSnapshot } from '../contract/validators';
 import { evalStore } from './store';
@@ -27,21 +33,28 @@ import { purgeLegacyBootstrapCaches } from './legacy-cache';
 
 export interface StartOptions {
   fetchImpl?: typeof fetch;
+  eventSourceFactory?: PublicSseOptions['eventSourceFactory'];
 }
 
 const POLL_FAILURE_MESSAGE = 'The evaluation feed is unreachable. Last accepted data remains visible.';
 const UPDATING_MESSAGE = 'Updating from the evaluation feed.';
+const STREAMING_MESSAGE = 'Streaming live from the evaluation feed.';
 
 let generation = 0;
 let poller: FeedPoller | null = null;
+let sseStream: PublicSseStream | null = null;
+let pointerActive = false;
+let sseConnected = false;
+let sseEverConnected = false;
 /** read_model_sha256 of the read model the store holds in this generation. */
 let loadedReadModelSha: string | null = null;
-/** The highest sequence applied to the store in this generation: the read model's cursor, then each live tail record. */
+/** The highest sequence applied to the store in this generation: the read model's cursor, then each live record. */
 let appliedSequence = 0;
 
 interface Session {
   gen: number;
   origin: string;
+  sourceId: string;
   fetchImpl: typeof fetch;
   opts: StartOptions;
 }
@@ -58,6 +71,14 @@ function digestOf(value: string | undefined): string {
 
 function sameSource(reference: FeedSnapshot, next: { source_id: string; withdrawal_digest?: string }): boolean {
   return reference.source_id === next.source_id && digestOf(reference.withdrawal_digest) === digestOf(next.withdrawal_digest);
+}
+
+function isTabVisible(): boolean {
+  return typeof document === 'undefined' || document.visibilityState === 'visible';
+}
+
+function syncLivePolling(): void {
+  poller?.setLiveEnabled(pointerActive && !sseConnected);
 }
 
 /** Loads the pointer and the read model it names. The mirror serves only its current digest, so a
@@ -97,12 +118,15 @@ function applyReadModel(bootstrap: FeedBootstrap): void {
     evalStore.endBatch();
   }
   appliedSequence = next.high_water_sequence;
+  sseStream?.setLastSequence(appliedSequence);
 }
 
 /** Installs a newer read model of the same source. It always applies: a sealed
  *  live snapshot can sit at the same sequence while holding only the status tail,
  *  and it keeps what mounted views loaded on demand. */
 function refreshReadModel(bootstrap: FeedBootstrap): void {
+  const currentStreamConnection = evalStore.getState().streamConnection;
+  const currentStreamTransport = evalStore.getState().streamTransport;
   evalStore.beginBatch();
   try {
     evalStore.initBootstrap(
@@ -112,23 +136,32 @@ function refreshReadModel(bootstrap: FeedBootstrap): void {
     );
     evalStore.acceptTaskIndex(bootstrap.task_index);
     evalStore.acceptDetailReleaseSeries(bootstrap.detail_release_series);
+    evalStore.setStreamConnection(currentStreamConnection);
+    evalStore.setStreamTransport(currentStreamTransport);
   } finally {
     evalStore.endBatch();
   }
-  appliedSequence = bootstrap.snapshot.high_water_sequence;
+  appliedSequence = Math.max(appliedSequence, bootstrap.snapshot.high_water_sequence);
+  sseStream?.setLastSequence(appliedSequence);
 }
 
-/** Records a successful poll. Restores the live state after an offline period. */
-function markReachable(): void {
+/** Records a successful poll or SSE delivery. Restores the live state after an offline period. */
+function markReachable(viaSse = false): void {
   const state = evalStore.getState();
   if (state.connection !== 'live') {
     // Re-accept the held snapshot so its freshness is derived again rather than left at source_offline.
     if (state.feedStatus?.freshness === 'source_offline' && state.currentSnapshot && state.pendingSnapshot === null) {
       evalStore.acceptSnapshot(state.currentSnapshot);
     }
-    evalStore.setConnection('live', UPDATING_MESSAGE);
+    evalStore.setConnection('live', viaSse ? STREAMING_MESSAGE : UPDATING_MESSAGE);
   }
-  if (state.streamConnection !== 'connected') evalStore.setStreamConnection('connected');
+  if (viaSse) {
+    evalStore.setStreamTransport('sse');
+    if (state.streamConnection !== 'connected') evalStore.setStreamConnection('connected');
+  } else if (!sseEverConnected) {
+    evalStore.setStreamTransport('poll');
+    if (state.streamConnection !== 'connected') evalStore.setStreamConnection('connected');
+  }
 }
 
 async function pollPointer(session: Session): Promise<void> {
@@ -148,10 +181,11 @@ async function pollPointer(session: Session): Promise<void> {
       pointer = current.pointer;
       loadedReadModelSha = pointer.read_model_sha256;
     }
-    poller?.setLiveEnabled(pointer.active);
-    markReachable();
+    pointerActive = pointer.active;
+    syncLivePolling();
+    markReachable(sseConnected);
   } catch {
-    if (session.gen === generation) evalStore.setOffline(POLL_FAILURE_MESSAGE);
+    if (session.gen === generation && !sseConnected) evalStore.setOffline(POLL_FAILURE_MESSAGE);
   }
 }
 
@@ -169,7 +203,7 @@ async function pollLiveStatus(session: Session): Promise<void> {
     // The status is cached separately from the read model and can be the older of
     // the two, which is not a regression of the feed.
     if (snapshot.high_water_sequence < evalStore.getState().observedSequence) {
-      markReachable();
+      markReachable(false);
       return;
     }
     evalStore.beginBatch();
@@ -183,21 +217,102 @@ async function pollLiveStatus(session: Session): Promise<void> {
       }
       evalStore.sealLiveSnapshot(snapshot);
       appliedSequence = Math.max(appliedSequence, snapshot.high_water_sequence);
+      sseStream?.setLastSequence(appliedSequence);
     } finally {
       evalStore.endBatch();
     }
-    markReachable();
+    markReachable(false);
   } catch {
-    if (session.gen === generation) evalStore.setOffline(POLL_FAILURE_MESSAGE);
+    if (session.gen === generation && !sseConnected) evalStore.setOffline(POLL_FAILURE_MESSAGE);
   }
+}
+
+function startSseStream(session: Session): PublicSseStream | null {
+  const hasEventSource = session.opts.eventSourceFactory !== undefined || typeof EventSource === 'function';
+  if (!hasEventSource || !session.sourceId) return null;
+
+  const stream = new PublicSseStream({
+    config: parsePublicRuntimeConfig({ schema_version: '1.0.0', mirror_origin: session.origin }),
+    source_id: session.sourceId,
+    since_sequence: appliedSequence,
+    eventSourceFactory: session.opts.eventSourceFactory,
+    callbacks: {
+      onStateChange(state) {
+        if (session.gen !== generation) return;
+        sseConnected = state === 'connected';
+        if (sseConnected) {
+          sseEverConnected = true;
+          evalStore.setStreamTransport('sse');
+          evalStore.setStreamConnection('connected');
+          markReachable(true);
+        } else if (state === 'reconnecting' && sseEverConnected) {
+          evalStore.setStreamTransport('poll');
+          evalStore.setStreamConnection('reconnecting');
+        } else if (state === 'disconnected' && !sseEverConnected) {
+          evalStore.setStreamTransport('poll');
+        }
+        syncLivePolling();
+      },
+      onSnapshot(rawSnapshot) {
+        if (session.gen !== generation) return;
+        const snapshot: unknown = rawSnapshot;
+        try {
+          isFeedSnapshot(snapshot);
+        } catch {
+          return;
+        }
+        const reference = evalStore.getState().currentSnapshot;
+        if (reference && !sameSource(reference, snapshot)) {
+          void startFeed(session.opts);
+          return;
+        }
+        if (snapshot.high_water_sequence >= evalStore.getState().observedSequence) {
+          evalStore.acceptSnapshot(snapshot);
+        }
+        markReachable(true);
+      },
+      onRecord(record) {
+        if (session.gen !== generation) return;
+        if (record.sequence <= appliedSequence) return;
+        evalStore.acceptProjection(normalizeStreamRecord(record.record_type, String(record.sequence), record.record_bytes));
+        appliedSequence = record.sequence;
+        markReachable(true);
+      },
+      onTruncated() {
+        if (session.gen !== generation) return;
+        // A replay cap or slow-consumer overflow happened: reload the read model
+        // via pointer.json so no records are silently missed.
+        void pollPointer(session);
+      },
+      onError() {
+        if (session.gen !== generation) return;
+        // Server error sentinel (e.g. capacity or shutdown): fall back to
+        // polling while the stream reconnects.
+        sseConnected = false;
+        syncLivePolling();
+      },
+    },
+  });
+
+  if (isTabVisible()) stream.connect();
+  return stream;
+}
+
+function teardownActive(): void {
+  poller?.stop();
+  poller = null;
+  sseStream?.disconnect();
+  sseStream = null;
+  pointerActive = false;
+  sseConnected = false;
+  sseEverConnected = false;
+  loadedReadModelSha = null;
+  appliedSequence = 0;
 }
 
 export async function startFeed(opts: StartOptions = {}): Promise<void> {
   const gen = ++generation;
-  poller?.stop();
-  poller = null;
-  loadedReadModelSha = null;
-  appliedSequence = 0;
+  teardownActive();
   purgeLegacyBootstrapCaches();
   const fetchImpl = opts.fetchImpl ?? fetch.bind(globalThis);
   try {
@@ -210,16 +325,37 @@ export async function startFeed(opts: StartOptions = {}): Promise<void> {
     if (gen !== generation) return;
     applyReadModel(current.bootstrap);
     loadedReadModelSha = current.pointer.read_model_sha256;
-    markReachable();
+    markReachable(false);
 
-    const session: Session = { gen, origin: runtime.mirror_origin, fetchImpl, opts };
+    const session: Session = {
+      gen,
+      origin: runtime.mirror_origin,
+      sourceId: current.pointer.source_id,
+      fetchImpl,
+      opts,
+    };
+    pointerActive = current.pointer.active;
+
     const started = startFeedPolling({
       pollPointer: () => pollPointer(session),
       pollLiveStatus: () => pollLiveStatus(session),
       liveIntervalMs: liveStatusIntervalFor(runtime.mirror_origin),
+      onHidden: () => {
+        if (session.gen !== generation) return;
+        sseConnected = false;
+        sseStream?.pause();
+      },
+      onVisible: () => {
+        if (session.gen !== generation) return;
+        if (sseStream) {
+          sseStream.setLastSequence(appliedSequence);
+          sseStream.connect();
+        }
+      },
     });
     poller = started;
-    started.setLiveEnabled(current.pointer.active);
+    sseStream = startSseStream(session);
+    syncLivePolling();
   } catch (error) {
     if (gen !== generation) return;
     const message = error instanceof Error ? error.message : 'evaluation feed is unreachable';
@@ -235,8 +371,5 @@ export async function startFeed(opts: StartOptions = {}): Promise<void> {
 
 export function stopFeed(): void {
   generation++;
-  poller?.stop();
-  poller = null;
-  loadedReadModelSha = null;
-  appliedSequence = 0;
+  teardownActive();
 }

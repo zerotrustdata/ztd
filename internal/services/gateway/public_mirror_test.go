@@ -10,6 +10,7 @@
 package gateway
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -1298,20 +1299,153 @@ func TestMirror_CORS_IngestHasNoCORS(t *testing.T) {
 	assert.Empty(t, resp.Header.Get("Access-Control-Allow-Origin"))
 }
 
-// TestPublicMirror_StreamRouteRemoved verifies that the retired anonymous
-// /stream route is not mounted on the public listener, with or without a
-// source query.
-func TestPublicMirror_StreamRouteRemoved(t *testing.T) {
+type parsedMirrorSSEEvent struct {
+	ID    string
+	Event string
+	Data  string
+}
+
+func readMirrorSSEEvent(t *testing.T, reader *bufio.Reader) parsedMirrorSSEEvent {
+	t.Helper()
+	var ev parsedMirrorSSEEvent
+	for {
+		line, err := reader.ReadString('\n')
+		require.NoError(t, err)
+		line = strings.TrimRight(line, "\r\n")
+		if line == "" {
+			if ev.Event != "" || ev.Data != "" || ev.ID != "" {
+				return ev
+			}
+			continue
+		}
+		if strings.HasPrefix(line, ":") {
+			continue
+		}
+		if id, ok := strings.CutPrefix(line, "id: "); ok {
+			ev.ID = id
+		} else if eventType, ok := strings.CutPrefix(line, "event: "); ok {
+			ev.Event = eventType
+		} else if data, ok := strings.CutPrefix(line, "data: "); ok {
+			ev.Data = data
+		}
+	}
+}
+
+// TestPublicMirror_StreamReplayAndLiveBroadcast verifies GET /stream delivers
+// an initial snapshot, replays records after since_id / Last-Event-ID, streams
+// newly ingested records sequentially, emits withdrawal resync snapshots, and
+// remains isolated from the private ingest listener.
+func TestPublicMirror_StreamReplayAndLiveBroadcast(t *testing.T) {
 	env := newMirrorTestEnv(t)
 
-	for _, path := range []string{"/stream", "/stream?source=" + env.sourceID + "&since_id=0"} {
-		t.Run(path, func(t *testing.T) {
-			response, err := env.client.Get(env.publicServer.URL + path)
-			require.NoError(t, err)
-			require.NoError(t, response.Body.Close())
-			assert.Equal(t, http.StatusNotFound, response.StatusCode)
-		})
-	}
+	// Ingest listener must NOT serve /stream.
+	ingestResp, err := env.client.Get(env.server.URL + "/stream")
+	require.NoError(t, err)
+	require.NoError(t, ingestResp.Body.Close())
+	assert.Equal(t, http.StatusNotFound, ingestResp.StatusCode)
+
+	// Seed two records before connecting.
+	rec1 := env.makeRecord(1, models.NewPublicFeedObject(map[string]string{"v": "1"}))
+	rec2 := env.makeRecord(2, models.NewPublicFeedObject(map[string]string{"v": "2"}))
+	batch1 := env.buildBatch([]models.PublicFeedRecord{rec1, rec2}, constants.PublicFeedZeroHashHex)
+	_, resp1 := env.sendIngest(batch1)
+	require.True(t, resp1.Accepted)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, env.publicServer.URL+"/stream?source="+env.sourceID+"&since_id=1", nil)
+	require.NoError(t, err)
+	streamResp, err := env.client.Do(req)
+	require.NoError(t, err)
+	defer streamResp.Body.Close()
+
+	assert.Equal(t, http.StatusOK, streamResp.StatusCode)
+	assert.Equal(t, "text/event-stream", streamResp.Header.Get(constants.HeaderContentType))
+	assert.Equal(t, "no", streamResp.Header.Get("X-Accel-Buffering"))
+	assert.Contains(t, streamResp.Header.Get(constants.HeaderAccessControlAllowHeaders), constants.HeaderLastEventID)
+
+	reader := bufio.NewReader(streamResp.Body)
+	snapEvent := readMirrorSSEEvent(t, reader)
+	assert.Equal(t, "snapshot", snapEvent.Event)
+	var snap models.PublicFeedSnapshot
+	require.NoError(t, json.Unmarshal([]byte(snapEvent.Data), &snap))
+	assert.Equal(t, int64(2), snap.HighWaterSequence)
+
+	// Only sequence 2 is replayed because since_id=1.
+	replayed := readMirrorSSEEvent(t, reader)
+	assert.Equal(t, "2", replayed.ID)
+	assert.Equal(t, string(models.PublicFeedRecordTypeProjection), replayed.Event)
+	assert.Contains(t, replayed.Data, `"v":"2"`)
+
+	// Ingest a live batch and assert sequential live arrival.
+	rec3 := liveEventRecord(t, 3, "run-stream", "asg-1", "evt-3", 1, 2)
+	rec4 := env.makeRecord(4, models.NewPublicFeedObject(map[string]string{"v": "4"}))
+	batch2 := env.buildBatch([]models.PublicFeedRecord{rec3, rec4}, batch1.ContentHash)
+	_, resp2 := env.sendIngest(batch2)
+	require.True(t, resp2.Accepted, "rejection_reason=%s", resp2.RejectionReason)
+
+	live3 := readMirrorSSEEvent(t, reader)
+	assert.Equal(t, "3", live3.ID)
+	assert.Equal(t, string(models.PublicFeedRecordTypeEvent), live3.Event)
+	assert.Contains(t, live3.Data, `"event_id":"evt-3"`)
+
+	live4 := readMirrorSSEEvent(t, reader)
+	assert.Equal(t, "4", live4.ID)
+	assert.Equal(t, string(models.PublicFeedRecordTypeProjection), live4.Event)
+	assert.Contains(t, live4.Data, `"v":"4"`)
+
+	// Withdrawing a dataset must trigger an immediate snapshot resync event.
+	require.NoError(t, env.mirror.WithdrawCampaignDataset(context.Background(), "run-withdrawn"))
+	resyncEvent := readMirrorSSEEvent(t, reader)
+	assert.Equal(t, "snapshot", resyncEvent.Event)
+	var resyncSnap models.PublicFeedSnapshot
+	require.NoError(t, json.Unmarshal([]byte(resyncEvent.Data), &resyncSnap))
+	assert.NotEqual(t, constants.PublicFeedZeroHashHex, resyncSnap.WithdrawalDigest)
+	assert.NotEqual(t, snap.WithdrawalDigest, resyncSnap.WithdrawalDigest)
+
+	cancel()
+}
+
+// TestPublicMirror_StreamReplayTruncationAndCapacity verifies replay capping,
+// Last-Event-ID resumption, and subscriber capacity protection.
+func TestPublicMirror_StreamReplayTruncationAndCapacity(t *testing.T) {
+	env := newMirrorTestEnv(t)
+	env.mirror.SetMaxSSEReplayRecords(1)
+	env.mirror.SetMaxSSESubscribers(1)
+
+	rec1 := env.makeRecord(1, models.NewPublicFeedObject(map[string]string{"v": "1"}))
+	rec2 := env.makeRecord(2, models.NewPublicFeedObject(map[string]string{"v": "2"}))
+	batch := env.buildBatch([]models.PublicFeedRecord{rec1, rec2}, constants.PublicFeedZeroHashHex)
+	_, resp := env.sendIngest(batch)
+	require.True(t, resp.Accepted)
+
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	defer cancel1()
+	req1, err := http.NewRequestWithContext(ctx1, http.MethodGet, env.publicServer.URL+"/stream?source="+env.sourceID, nil)
+	require.NoError(t, err)
+	req1.Header.Set(constants.HeaderLastEventID, "0")
+	resp1, err := env.client.Do(req1)
+	require.NoError(t, err)
+	defer resp1.Body.Close()
+
+	reader1 := bufio.NewReader(resp1.Body)
+	assert.Equal(t, "snapshot", readMirrorSSEEvent(t, reader1).Event)
+	first := readMirrorSSEEvent(t, reader1)
+	assert.Equal(t, "1", first.ID)
+	trunc := readMirrorSSEEvent(t, reader1)
+	assert.Equal(t, "truncated", trunc.Event)
+	assert.Contains(t, trunc.Data, "replay limit reached")
+
+	// Second concurrent subscriber hits capacity=1 and receives an error sentinel.
+	resp2, err := env.client.Get(env.publicServer.URL + "/stream?source=" + env.sourceID)
+	require.NoError(t, err)
+	defer resp2.Body.Close()
+	reader2 := bufio.NewReader(resp2.Body)
+	errEv := readMirrorSSEEvent(t, reader2)
+	assert.Equal(t, "error", errEv.Event)
+	assert.Contains(t, errEv.Data, "stream capacity reached")
+
+	cancel1()
 }
 
 // ---------------------------------------------------------------------------

@@ -118,6 +118,7 @@ export function resolveModelSummary(
 export interface StoreState {
   connection: FeedConnectionState;
   streamConnection: StreamConnectionState;
+  streamTransport: 'sse' | 'poll';
   feedStatus: FeedStatus | null;
   mirrorOrigin: string | null;
   sourceId: string | null;
@@ -171,6 +172,7 @@ function emptyState(): StoreState {
   return {
     connection: 'connecting',
     streamConnection: 'disconnected',
+    streamTransport: 'poll',
     feedStatus: null,
     mirrorOrigin: null,
     sourceId: null,
@@ -264,6 +266,10 @@ export class EvalStore {
 
   setStreamConnection(streamConnection: StreamConnectionState): void {
     this.setState((state) => ({ ...state, streamConnection }));
+  }
+
+  setStreamTransport(streamTransport: 'sse' | 'poll'): void {
+    this.setState((state) => (state.streamTransport === streamTransport ? state : { ...state, streamTransport }));
   }
 
   /** Install the mirror's complete current read model atomically. Sparse

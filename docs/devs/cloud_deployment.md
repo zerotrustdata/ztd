@@ -106,10 +106,10 @@ The recommended production approach defines infrastructure declaratively in `dep
    ```
    This creates:
    - Reserved static external IPv4 address (prevents SAN and DNS drift).
-   - Firewall rules allowing SSH (`22`), HTTPS mTLS (`8443`), and Public Mirror Read (`8082`).
-   - Compute Engine Debian 12 instance with metadata attributes `enable-oslogin`, `ztd-public-hostname`, and `ztd-gateway-posture`, configured by `startup.sh`.
+   - Firewall rules allowing SSH (`22`), HTTPS reverse proxy (`80`, `443`), and Gateway mTLS (`8443`), keeping loopback public mirror port `8082` closed externally.
+   - Compute Engine Debian 12 instance (`60 GB` default boot disk) with metadata attributes `enable-oslogin`, `ztd-public-hostname`, `ztd-gateway-posture`, and `ztd-public-spectator` (default `false`), configured by `startup.sh`.
    - Automated systemd service configuration with self-healing keystore SSH agent initialization.
-   - `startup.sh` reads the GCP metadata external IP and optional `ztd-public-hostname`, writes `<PUBLIC_IP> <PUBLIC_HOSTNAME> ztd-gateway-public` to `/etc/hosts` so `--cert-mode full` includes both the IP and DNS hostname in the serving certificate SANs (`internal/services/network/identity.go`), and passes `--public-base-url`, `--passkey-rp-id`, and `--passkey-rp-origin` accordingly. It defaults to `--public-spectator=false` so port `8082` remains closed until explicitly enabled.
+   - `startup.sh` reads the GCP metadata external IP and optional `ztd-public-hostname`, writes `<PUBLIC_IP> <PUBLIC_HOSTNAME> ztd-gateway-public` to `/etc/hosts` so `--cert-mode full` includes both the IP and DNS hostname in the serving certificate SANs (`internal/services/network/identity.go`), and passes `--public-base-url`, `--passkey-rp-id`, and `--passkey-rp-origin` accordingly. When `ztd-public-spectator=true`, it binds the public mirror on `127.0.0.1:8082` (with `--public-spectator-trusted-proxy-cidr 127.0.0.1/32`) for fronting by an unbuffered TLS reverse proxy such as Caddy (`flush_interval -1` for live `GET /stream` SSE); otherwise it passes `--public-spectator=false`.
 
 3. **Deploy the Gateway Binary**:
    ```bash
