@@ -34,6 +34,7 @@ from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 MANAGED_LABEL_KEY = "managed-by"
 MANAGED_LABEL_VALUE = "ztd-daytona-operator"
@@ -42,12 +43,32 @@ DEFAULT_AUTO_DELETE_MINUTES = 60
 DEFAULT_WAIT_TIMEOUT_SECONDS = 180
 DEFAULT_DATA_IMAGE = "debian:bookworm-slim"
 DEFAULT_INFERENCE_IMAGE = "ollama/ollama:latest"
+DEFAULT_LLAMACPP_CUDA_IMAGE = "ghcr.io/ggml-org/llama.cpp:server-cuda"
+DEFAULT_LLAMACPP_CPU_IMAGE = "ghcr.io/ggml-org/llama.cpp:server"
 REMOTE_ZTD_PATH = "/usr/local/bin/ztd"
 REMOTE_STATE_DIR = "/root/.ztd-op"
 REMOTE_WORKSPACE_DIR = "/workspace"
+REMOTE_LLAMACPP_MODEL_ROOT = "/workspace/models"
 OPERATOR_SESSION_ID = "ztd-operator"
 OLLAMA_SESSION_ID = "ztd-ollama"
-VALID_ROLES = ("data", "inference")
+VALID_ROLES = ("data", "inference", "hosted")
+VALID_INFERENCE_BACKENDS = ("ollama", "llamacpp")
+HOSTED_PROVIDER_ENV_VARS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "meta": ("MUSE_API_KEY", ("MUSE_API_KEY",)),
+    "openai": ("OPENAI_API_KEY", ("OPENAI_API_KEY",)),
+    "mistral": ("MISTRAL_API_KEY", ("MISTRAL_API_KEY",)),
+    "gemini": ("GEMINI_API_KEY", ("GEMINI_API_KEY",)),
+    "anthropic": ("ANTHROPIC_API_KEY", ("ANTHROPIC_API_KEY",)),
+    "nebius": ("NEBIUS_API_KEY", ("NEBIUS_API_KEY", "NEBIUS_TOKEN_FACTOR_API_KEY")),
+    "openrouter": ("OPENROUTER_API_KEY", ("OPENROUTER_API_KEY",)),
+    "baseten": ("BASETEN_API_KEY", ("BASETEN_API_KEY",)),
+}
+VALID_HOSTED_PROVIDERS = tuple(HOSTED_PROVIDER_ENV_VARS.keys())
+DEFAULT_LLAMACPP_PORT = 11480
+DEFAULT_LLAMACPP_CTX_SIZE = 65536
+DEFAULT_LLAMACPP_PARALLEL = 1
+DEFAULT_LLAMACPP_MODELS_MAX = 1
+DEFAULT_INFERENCE_KEEP_ALIVE = "-1"
 VALID_GPU_TYPES = (
     "RTX-4090",
     "RTX-5090",
@@ -61,11 +82,19 @@ VALID_GPU_TYPES = (
 )
 HOSTNAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 ENDPOINT_RE = re.compile(r"^[A-Za-z0-9._-]+(?::[0-9]{1,5})?$")
+GGUF_FILENAME_RE = re.compile(r"^[A-Za-z0-9._-]+\.gguf$")
+GPU_LAYERS_RE = re.compile(r"^(?:all|auto|[0-9]{1,4})$")
+KEEP_ALIVE_RE = re.compile(r"^(?:-1|0|[0-9]+(?:ms|s|m|h))$")
+MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9._:/-]+$")
+HTTPS_URL_RE = re.compile(r"^https://[^\s'\"]+$")
 
 
 @dataclass(frozen=True)
 class UpConfig:
     role: str
+    backend: str
+    hosted_provider: str | None
+    provider_key_file: Path | None
     endpoint: str
     prod_dir: Path
     ztd_bin: Path
@@ -81,6 +110,18 @@ class UpConfig:
     auto_stop_minutes: int
     auto_delete_minutes: int
     pull_models: tuple[str, ...]
+    gguf_files: tuple[Path, ...]
+    gguf_urls: tuple[str, ...]
+    llamacpp_server_bin: str | None
+    llamacpp_port: int
+    llamacpp_ctx_size: int
+    llamacpp_gpu_layers: str
+    llamacpp_parallel: int
+    llamacpp_models_max: int
+    inference_keep_alive: str
+    decision_only: bool
+    decision_models: tuple[str, ...]
+    allow_hosted_decision: bool
     auto_approve: bool
     wait_timeout_seconds: int
     json_output: bool
@@ -139,20 +180,50 @@ def load_api_key(api_key_file: Path | None) -> str:
     )
 
 
-def parse_api_key_text(text: str) -> str:
-    """Parse either a raw API key file or a KEY=VALUE env file (never executing it)."""
+def parse_env_key_text(text: str, key_names: Sequence[str]) -> str:
+    """Parse a raw key file or a KEY=VALUE env file for the first matching key (never executing it)."""
     lines = [line.strip() for line in text.splitlines() if line.strip() and not line.strip().startswith("#")]
     if not lines:
         return ""
-    for line in lines:
-        if line.startswith("DAYTONA_API_KEY="):
-            value = line.split("=", 1)[1].strip()
-            if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
-                value = value[1:-1]
-            return value.strip()
+    for key_name in key_names:
+        prefix = f"{key_name}="
+        for line in lines:
+            if line.startswith(prefix):
+                value = line.split("=", 1)[1].strip()
+                if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+                    value = value[1:-1]
+                cleaned = value.strip()
+                if cleaned:
+                    return cleaned
     if len(lines) == 1 and "=" not in lines[0]:
         return lines[0]
     return ""
+
+
+def parse_api_key_text(text: str) -> str:
+    """Parse either a raw API key file or a KEY=VALUE env file (never executing it)."""
+    return parse_env_key_text(text, ("DAYTONA_API_KEY",))
+
+
+def load_provider_api_key(provider: str, key_file: Path | None) -> tuple[str, str]:
+    """Resolve one hosted provider's API key without logging it, returning (target_env_var, secret)."""
+    if provider not in HOSTED_PROVIDER_ENV_VARS:
+        raise OperatorLauncherError(f"unsupported hosted provider {provider!r}; choose from {VALID_HOSTED_PROVIDERS}")
+    target_env, lookup_names = HOSTED_PROVIDER_ENV_VARS[provider]
+    if key_file is not None:
+        if not key_file.is_file():
+            raise OperatorLauncherError(f"provider key file not found: {key_file}")
+        secret = parse_env_key_text(key_file.read_text(encoding="utf-8"), lookup_names)
+        if not secret:
+            raise OperatorLauncherError(f"{' or '.join(lookup_names)} not found in {key_file}")
+        return target_env, secret
+    for name in lookup_names:
+        env_val = os.environ.get(name, "").strip()
+        if env_val:
+            return target_env, env_val
+    raise OperatorLauncherError(
+        f"{' or '.join(lookup_names)} is required for --provider {provider} (set env var or pass --provider-key-file)"
+    )
 
 
 def validate_endpoint(endpoint: str) -> str:
@@ -171,6 +242,26 @@ def validate_positive_int(name: str, value: int, minimum: int = 1, maximum: int 
     return value
 
 
+def validate_gguf_filename(name: str) -> str:
+    cleaned = name.strip()
+    if not cleaned or ".." in cleaned or not GGUF_FILENAME_RE.match(cleaned):
+        raise OperatorLauncherError(f"invalid GGUF filename: {name!r}")
+    return cleaned
+
+
+def validate_gguf_url(url: str) -> tuple[str, str]:
+    cleaned = url.strip()
+    if not HTTPS_URL_RE.match(cleaned):
+        raise OperatorLauncherError(f"gguf-url must be a valid https:// URL: {url!r}")
+    parsed = urlparse(cleaned)
+    if parsed.scheme != "https" or not parsed.netloc:
+        raise OperatorLauncherError(f"gguf-url must be a valid https:// URL: {url!r}")
+    segments = [seg for seg in parsed.path.split("/") if seg]
+    if not segments or any(seg in (".", "..") for seg in segments):
+        raise OperatorLauncherError(f"gguf-url path contains invalid segments: {url!r}")
+    return cleaned, validate_gguf_filename(segments[-1])
+
+
 def build_up_config(args: argparse.Namespace) -> UpConfig:
     role = args.role
     if role not in VALID_ROLES:
@@ -183,17 +274,59 @@ def build_up_config(args: argparse.Namespace) -> UpConfig:
     if not ztd_bin.is_file():
         raise OperatorLauncherError(f"ztd binary not found: {ztd_bin}")
 
+    gguf_files_list: list[Path] = []
+    for raw_gguf in args.gguf_file or ():
+        path = Path(raw_gguf).expanduser().resolve()
+        if not path.is_file():
+            raise OperatorLauncherError(f"GGUF file not found: {path}")
+        validate_gguf_filename(path.name)
+        gguf_files_list.append(path)
+    gguf_urls_list: list[str] = []
+    for raw_url in args.gguf_url or ():
+        cleaned_url, _ = validate_gguf_url(raw_url)
+        gguf_urls_list.append(cleaned_url)
+
+    hosted_provider: str | None = args.provider.strip().lower() if args.provider else None
+    if role == "hosted":
+        if hosted_provider is None or hosted_provider not in HOSTED_PROVIDER_ENV_VARS:
+            raise OperatorLauncherError(f"--role hosted requires --provider in {VALID_HOSTED_PROVIDERS}")
+    elif hosted_provider is not None:
+        raise OperatorLauncherError("--provider requires --role hosted")
+    provider_key_file = Path(args.provider_key_file).expanduser().resolve() if args.provider_key_file else None
+    if provider_key_file is not None and role != "hosted":
+        raise OperatorLauncherError("--provider-key-file requires --role hosted")
+    if provider_key_file is None and role == "hosted" and getattr(args, "api_key_file", None):
+        provider_key_file = Path(args.api_key_file).expanduser().resolve()
+
+    backend = args.backend
+    if backend is None:
+        backend = "llamacpp" if (gguf_files_list or gguf_urls_list) else "ollama"
+    if backend not in VALID_INFERENCE_BACKENDS:
+        raise OperatorLauncherError(f"unsupported backend {backend!r}; choose from {VALID_INFERENCE_BACKENDS}")
+    if role != "inference" and (
+        args.backend is not None
+        or gguf_files_list
+        or gguf_urls_list
+        or args.pull_model
+    ):
+        raise OperatorLauncherError("local inference backend/model flags require --role inference")
+    if role == "data" and (
+        args.decision_only
+        or args.decision_model
+        or args.allow_hosted_decision
+    ):
+        raise OperatorLauncherError("decision flags require --role inference or --role hosted")
+    if backend == "ollama" and (gguf_files_list or gguf_urls_list):
+        raise OperatorLauncherError("--gguf-file and --gguf-url require --backend llamacpp")
+    if backend == "llamacpp" and args.pull_model:
+        raise OperatorLauncherError("--pull-model is only supported with --backend ollama")
+
     count = validate_positive_int("count", args.count, minimum=1, maximum=20)
-    default_caps = "inference" if role == "inference" else "data"
+    default_caps = "inference" if role in ("inference", "hosted") else "data"
     capabilities = (args.capabilities or default_caps).strip()
     if not capabilities:
         raise OperatorLauncherError("capabilities must not be empty")
 
-    default_image = DEFAULT_INFERENCE_IMAGE if role == "inference" else DEFAULT_DATA_IMAGE
-    image = (args.image or default_image).strip()
-    cpu = validate_positive_int("cpu", args.cpu if args.cpu is not None else (4 if role == "inference" else 2), 1, 64)
-    memory_gib = validate_positive_int("memory", args.memory if args.memory is not None else (16 if role == "inference" else 4), 1, 256)
-    disk_gib = validate_positive_int("disk", args.disk if args.disk is not None else (10 if role == "inference" else 8), 3, 500)
     gpu = validate_positive_int("gpu", args.gpu if args.gpu is not None else (1 if role == "inference" else 0), 0, 8)
     gpu_type: str | None = args.gpu_type
     if gpu > 0:
@@ -204,16 +337,56 @@ def build_up_config(args: argparse.Namespace) -> UpConfig:
     elif gpu_type is not None:
         raise OperatorLauncherError("--gpu-type requires --gpu >= 1")
 
+    if role == "inference":
+        if backend == "llamacpp":
+            default_image = DEFAULT_LLAMACPP_CUDA_IMAGE if gpu > 0 else DEFAULT_LLAMACPP_CPU_IMAGE
+        else:
+            default_image = DEFAULT_INFERENCE_IMAGE
+    else:
+        default_image = DEFAULT_DATA_IMAGE
+    image = (args.image or default_image).strip()
+    cpu = validate_positive_int("cpu", args.cpu if args.cpu is not None else (4 if role == "inference" else 2), 1, 64)
+    memory_gib = validate_positive_int("memory", args.memory if args.memory is not None else (16 if role == "inference" else 4), 1, 256)
+    disk_gib = validate_positive_int("disk", args.disk if args.disk is not None else (10 if role == "inference" else 8), 3, 500)
+
+    llamacpp_port = validate_positive_int("llamacpp-port", args.llamacpp_port, minimum=1024, maximum=65535)
+    llamacpp_ctx_size = validate_positive_int("llamacpp-ctx-size", args.llamacpp_ctx_size, minimum=512, maximum=1048576)
+    llamacpp_parallel = validate_positive_int("llamacpp-parallel", args.llamacpp_parallel, minimum=1, maximum=64)
+    llamacpp_models_max = validate_positive_int("llamacpp-models-max", args.llamacpp_models_max, minimum=1, maximum=16)
+    llamacpp_gpu_layers = (args.llamacpp_gpu_layers if args.llamacpp_gpu_layers is not None else ("all" if gpu > 0 else "0")).strip()
+    if not GPU_LAYERS_RE.match(llamacpp_gpu_layers):
+        raise OperatorLauncherError(f"invalid llamacpp-gpu-layers: {llamacpp_gpu_layers!r}")
+    inference_keep_alive = (args.inference_keep_alive or DEFAULT_INFERENCE_KEEP_ALIVE).strip()
+    if not KEEP_ALIVE_RE.match(inference_keep_alive):
+        raise OperatorLauncherError(f"invalid inference-keep-alive: {inference_keep_alive!r}")
+    llamacpp_server_bin = args.llamacpp_server_bin.strip() if args.llamacpp_server_bin else None
+    if llamacpp_server_bin is not None and (not llamacpp_server_bin.startswith("/") or any(c in llamacpp_server_bin for c in " \t\n;'\"")):
+        raise OperatorLauncherError(f"invalid llamacpp-server-bin: {llamacpp_server_bin!r}")
+
+    decision_models: list[str] = []
+    for raw_dm in args.decision_model or ():
+        dm = raw_dm.strip()
+        if not dm or not MODEL_NAME_RE.match(dm):
+            raise OperatorLauncherError(f"invalid decision-model: {raw_dm!r}")
+        decision_models.append(dm)
+
     auto_stop = validate_positive_int("auto-stop", args.auto_stop, minimum=0, maximum=1440)
-    auto_delete = validate_positive_int("auto-delete", args.auto_delete, minimum=-1, maximum=10080)
+    raw_auto_delete = args.auto_delete if args.auto_delete is not None else (0 if gpu > 0 else DEFAULT_AUTO_DELETE_MINUTES)
+    auto_delete = validate_positive_int("auto-delete", raw_auto_delete, minimum=-1, maximum=10080)
+    if gpu > 0 and auto_delete != 0:
+        raise OperatorLauncherError("GPU sandboxes must be ephemeral on Daytona; pass --auto-delete 0 (or omit it)")
     wait_timeout = validate_positive_int("wait-timeout", args.wait_timeout, minimum=10, maximum=1800)
 
-    name_prefix = (args.name or f"ztd-{role}").strip()
+    default_name = f"ztd-hosted-{hosted_provider}" if role == "hosted" and hosted_provider else f"ztd-{role}"
+    name_prefix = (args.name or default_name).strip()
     if not HOSTNAME_RE.match(name_prefix):
         raise OperatorLauncherError(f"invalid name prefix: {name_prefix!r}")
 
     return UpConfig(
         role=role,
+        backend=backend,
+        hosted_provider=hosted_provider,
+        provider_key_file=provider_key_file,
         endpoint=endpoint,
         prod_dir=prod_dir,
         ztd_bin=ztd_bin,
@@ -229,6 +402,18 @@ def build_up_config(args: argparse.Namespace) -> UpConfig:
         auto_stop_minutes=auto_stop,
         auto_delete_minutes=auto_delete,
         pull_models=tuple(args.pull_model or ()),
+        gguf_files=tuple(gguf_files_list),
+        gguf_urls=tuple(gguf_urls_list),
+        llamacpp_server_bin=llamacpp_server_bin,
+        llamacpp_port=llamacpp_port,
+        llamacpp_ctx_size=llamacpp_ctx_size,
+        llamacpp_gpu_layers=llamacpp_gpu_layers,
+        llamacpp_parallel=llamacpp_parallel,
+        llamacpp_models_max=llamacpp_models_max,
+        inference_keep_alive=inference_keep_alive,
+        decision_only=bool(args.decision_only),
+        decision_models=tuple(decision_models),
+        allow_hosted_decision=bool(args.allow_hosted_decision),
         auto_approve=bool(args.auto_approve),
         wait_timeout_seconds=wait_timeout,
         json_output=bool(args.json),
@@ -357,42 +542,100 @@ def find_active_operator_by_hostname(payload: Any, hostname: str) -> dict[str, A
     return None
 
 
-def build_remote_operator_script(endpoint: str, capabilities: str) -> str:
+def build_remote_operator_script(
+    endpoint: str,
+    capabilities: str,
+    *,
+    role: str = "data",
+    backend: str = "ollama",
+    provider_env_var: str | None = None,
+    llamacpp_server_bin: str | None = None,
+    llamacpp_port: int = DEFAULT_LLAMACPP_PORT,
+    llamacpp_ctx_size: int = DEFAULT_LLAMACPP_CTX_SIZE,
+    llamacpp_gpu_layers: str = "all",
+    llamacpp_parallel: int = DEFAULT_LLAMACPP_PARALLEL,
+    llamacpp_models_max: int = DEFAULT_LLAMACPP_MODELS_MAX,
+    inference_keep_alive: str = DEFAULT_INFERENCE_KEEP_ALIVE,
+    decision_only: bool = False,
+    decision_models: Sequence[str] = (),
+    allow_hosted_decision: bool = False,
+) -> str:
     """Build the remote launcher script using an in-memory ephemeral ssh-agent and one-time link key file."""
     q_endpoint = shlex.quote(endpoint)
     q_caps = shlex.quote(capabilities)
     q_state = shlex.quote(REMOTE_STATE_DIR)
     q_work = shlex.quote(REMOTE_WORKSPACE_DIR)
     q_bin = shlex.quote(REMOTE_ZTD_PATH)
-    return "\n".join(
+    exec_flags = [
+        f"  --endpoint {q_endpoint}",
+        '  --link-key "$LINK_KEY"',
+        "  --accept-unrecoverable",
+        f"  --capabilities {q_caps}",
+        f"  --working-dir {q_work}",
+    ]
+    if role == "inference":
+        exec_flags.append(f"  --inference-keep-alive {shlex.quote(inference_keep_alive)}")
+        if backend == "llamacpp":
+            exec_flags.append("  --inference-llamacpp-managed")
+            if llamacpp_server_bin:
+                exec_flags.append(f"  --inference-llamacpp-server-bin {shlex.quote(llamacpp_server_bin)}")
+            exec_flags.append(f"  --inference-llamacpp-model-root {shlex.quote(REMOTE_LLAMACPP_MODEL_ROOT)}")
+            exec_flags.append(f"  --inference-llamacpp-port {llamacpp_port}")
+            exec_flags.append(f"  --inference-llamacpp-ctx-size {llamacpp_ctx_size}")
+            exec_flags.append(f"  --inference-llamacpp-gpu-layers {shlex.quote(llamacpp_gpu_layers)}")
+            exec_flags.append(f"  --inference-llamacpp-parallel {llamacpp_parallel}")
+            exec_flags.append(f"  --inference-llamacpp-models-max {llamacpp_models_max}")
+            cap_set = {c.strip() for c in capabilities.split(",") if c.strip()}
+            if "provenance" in cap_set:
+                exec_flags.append("  --model-storage-format llamacpp")
+                exec_flags.append(f"  --model-storage-root {shlex.quote(REMOTE_LLAMACPP_MODEL_ROOT)}")
+    if role in ("inference", "hosted"):
+        if decision_only:
+            exec_flags.append("  --decision-only")
+        for dm in decision_models:
+            exec_flags.append(f"  --decision-model {shlex.quote(dm)}")
+        if allow_hosted_decision:
+            exec_flags.append("  --allow-hosted-decision")
+
+    lines = [
+        "#!/bin/sh",
+        "set -eu",
+        f"mkdir -p {q_state} {q_work}",
+        f"chmod 700 {q_state}",
+        'eval "$(ssh-agent -s)" >/dev/null',
+        f"ssh-keygen -q -t ed25519 -N '' -f {q_state}/seal_ed25519",
+        f"ssh-add {q_state}/seal_ed25519 >/dev/null 2>&1",
+        f"rm -f {q_state}/seal_ed25519 {q_state}/seal_ed25519.pub",
+        f'LINK_KEY="$(cat {q_state}/link.key)"',
+        f"rm -f {q_state}/link.key",
+    ]
+    if provider_env_var:
+        lines.extend(
+            [
+                f'{provider_env_var}="$(cat {q_state}/provider.key)"',
+                f"export {provider_env_var}",
+                f"rm -f {q_state}/provider.key",
+            ]
+        )
+    lines.extend(
         [
-            "#!/bin/sh",
-            "set -eu",
-            f"mkdir -p {q_state} {q_work}",
-            f"chmod 700 {q_state}",
-            'eval "$(ssh-agent -s)" >/dev/null',
-            f"ssh-keygen -q -t ed25519 -N '' -f {q_state}/seal_ed25519",
-            f"ssh-add {q_state}/seal_ed25519 >/dev/null 2>&1",
-            f"rm -f {q_state}/seal_ed25519 {q_state}/seal_ed25519.pub",
-            f'LINK_KEY="$(cat {q_state}/link.key)"',
-            f"rm -f {q_state}/link.key",
             f"cd {q_state}",
             f"exec {q_bin} operator start \\",
-            f"  --endpoint {q_endpoint} \\",
-            '  --link-key "$LINK_KEY" \\',
-            "  --accept-unrecoverable \\",
-            f"  --capabilities {q_caps} \\",
-            f"  --working-dir {q_work}",
-            "",
         ]
     )
+    for idx, flag in enumerate(exec_flags):
+        suffix = " \\" if idx < len(exec_flags) - 1 else ""
+        lines.append(f"{flag}{suffix}")
+    lines.append("")
+    return "\n".join(lines)
 
 
-def ensure_sandbox_prereqs(sandbox: Any, role: str) -> None:
-    """Verify required runtime utilities (ssh-agent, ca-certificates, and ollama for inference)."""
+def ensure_sandbox_prereqs(sandbox: Any, role: str, backend: str, llamacpp_server_bin: str | None = None) -> str | None:
+    """Verify required runtime utilities (ssh-agent, ca-certificates, and ollama or llama-server)."""
     check_cmd = (
         "set -eu; "
-        "if ! command -v ssh-agent >/dev/null 2>&1 || ! command -v ssh-keygen >/dev/null 2>&1 || [ ! -f /etc/ssl/certs/ca-certificates.crt ]; then "
+        "if ! command -v ssh-agent >/dev/null 2>&1 || ! command -v ssh-keygen >/dev/null 2>&1 "
+        "|| ! command -v curl >/dev/null 2>&1 || [ ! -f /etc/ssl/certs/ca-certificates.crt ]; then "
         "  export DEBIAN_FRONTEND=noninteractive; "
         "  apt-get update -qq && apt-get install -y -qq --no-install-recommends openssh-client ca-certificates curl >/dev/null; "
         "fi"
@@ -400,12 +643,52 @@ def ensure_sandbox_prereqs(sandbox: Any, role: str) -> None:
     res = sandbox.process.exec(check_cmd, timeout=180)
     if res.exit_code != 0:
         raise OperatorLauncherError(f"failed installing sandbox prerequisites (exit {res.exit_code}): {res.result}")
-    if role == "inference":
+    if role != "inference":
+        return None
+    if backend == "ollama":
         ollama_check = sandbox.process.exec("command -v ollama", timeout=30)
         if ollama_check.exit_code != 0:
             install = sandbox.process.exec("curl -fsSL https://ollama.com/install.sh | sh", timeout=300)
             if install.exit_code != 0:
                 raise OperatorLauncherError(f"failed installing ollama (exit {install.exit_code}): {install.result}")
+        return None
+
+    probe_candidates = [llamacpp_server_bin] if llamacpp_server_bin else ["/app/llama-server", "/usr/local/bin/llama-server", "llama-server"]
+    probe_script = " || ".join(
+        f"(test -x {shlex.quote(p)} && echo {shlex.quote(p)})" if p.startswith("/") else f"command -v {shlex.quote(p)}"
+        for p in probe_candidates
+        if p
+    )
+    probe = sandbox.process.exec(f"sh -c {shlex.quote(probe_script)}", timeout=30)
+    if probe.exit_code != 0 or not probe.result.strip():
+        raise OperatorLauncherError(
+            f"llama-server executable not found in sandbox (checked {probe_candidates}): {probe.result}"
+        )
+    return probe.result.strip().splitlines()[-1].strip()
+
+
+def stage_llamacpp_models(
+    sandbox: Any,
+    gguf_files: Sequence[Path],
+    gguf_urls: Sequence[str],
+) -> None:
+    """Create remote model root and upload or download GGUF model files."""
+    sandbox.fs.create_folder(REMOTE_LLAMACPP_MODEL_ROOT, "0755")
+    for gguf_path in gguf_files:
+        remote_dst = f"{REMOTE_LLAMACPP_MODEL_ROOT}/{gguf_path.name}"
+        size_mib = gguf_path.stat().st_size / (1024 * 1024)
+        sys.stderr.write(
+            f"[daytona] uploading GGUF {gguf_path.name} ({size_mib:.1f} MiB) to {sandbox.id}:{remote_dst}...\n"
+        )
+        sandbox.fs.upload_file(str(gguf_path), remote_dst, timeout=1800)
+    for url in gguf_urls:
+        _, filename = validate_gguf_url(url)
+        remote_dst = f"{REMOTE_LLAMACPP_MODEL_ROOT}/{filename}"
+        sys.stderr.write(f"[daytona] downloading GGUF {filename} into {sandbox.id}:{remote_dst}...\n")
+        cmd = f"curl -fSL --retry 3 --retry-delay 2 -o {shlex.quote(remote_dst)} {shlex.quote(url)}"
+        dl = sandbox.process.exec(cmd, timeout=1800)
+        if dl.exit_code != 0:
+            raise OperatorLauncherError(f"failed downloading GGUF {filename} (exit {dl.exit_code}): {dl.result}")
 
 
 def start_sandbox_ollama(sandbox: Any, pull_models: tuple[str, ...]) -> None:
@@ -449,15 +732,25 @@ def provision_one_operator(client: Any, cfg: UpConfig, index: int) -> EnrolledSa
         if cfg.gpu_type is not None:
             resources_kwargs["gpu_type"] = GpuType(cfg.gpu_type)
 
+    provider_env_var: str | None = None
+    provider_secret: str | None = None
+    if cfg.role == "hosted":
+        assert cfg.hosted_provider is not None
+        provider_env_var, provider_secret = load_provider_api_key(cfg.hosted_provider, cfg.provider_key_file)
+
+    labels = {
+        MANAGED_LABEL_KEY: MANAGED_LABEL_VALUE,
+        "ztd-role": cfg.role,
+        "ztd-endpoint": cfg.endpoint,
+    }
+    if cfg.hosted_provider:
+        labels["ztd-provider"] = cfg.hosted_provider
+
     params = CreateSandboxFromImageParams(
         name=sandbox_name,
         image=cfg.image,
         resources=Resources(**resources_kwargs),
-        labels={
-            MANAGED_LABEL_KEY: MANAGED_LABEL_VALUE,
-            "ztd-role": cfg.role,
-            "ztd-endpoint": cfg.endpoint,
-        },
+        labels=labels,
         auto_stop_interval=cfg.auto_stop_minutes,
         auto_delete_interval=cfg.auto_delete_minutes,
     )
@@ -467,7 +760,7 @@ def provision_one_operator(client: Any, cfg: UpConfig, index: int) -> EnrolledSa
     )
     sandbox = client.v0.create(params, timeout=300)
     try:
-        ensure_sandbox_prereqs(sandbox, cfg.role)
+        resolved_server_bin = ensure_sandbox_prereqs(sandbox, cfg.role, cfg.backend, cfg.llamacpp_server_bin)
         host_res = sandbox.process.exec("hostname", timeout=15)
         if host_res.exit_code != 0 or not host_res.result.strip():
             raise OperatorLauncherError(f"could not determine sandbox hostname: {host_res.result}")
@@ -480,7 +773,10 @@ def provision_one_operator(client: Any, cfg: UpConfig, index: int) -> EnrolledSa
         sandbox.fs.create_folder(REMOTE_WORKSPACE_DIR, "0755")
 
         if cfg.role == "inference":
-            start_sandbox_ollama(sandbox, cfg.pull_models)
+            if cfg.backend == "ollama":
+                start_sandbox_ollama(sandbox, cfg.pull_models)
+            else:
+                stage_llamacpp_models(sandbox, cfg.gguf_files, cfg.gguf_urls)
 
         link_key = run_ztd_cli(
             cfg.ztd_bin,
@@ -496,8 +792,29 @@ def provision_one_operator(client: Any, cfg: UpConfig, index: int) -> EnrolledSa
         sandbox.fs.upload_file(link_key.encode("utf-8"), link_key_path)
         sandbox.fs.set_file_permissions(link_key_path, mode="0600")
 
+        if provider_secret is not None:
+            provider_key_path = f"{REMOTE_STATE_DIR}/provider.key"
+            sandbox.fs.upload_file(provider_secret.encode("utf-8"), provider_key_path)
+            sandbox.fs.set_file_permissions(provider_key_path, mode="0600")
+
         launcher_path = f"{REMOTE_STATE_DIR}/run-operator.sh"
-        launcher_bytes = build_remote_operator_script(cfg.endpoint, cfg.capabilities).encode("utf-8")
+        launcher_bytes = build_remote_operator_script(
+            cfg.endpoint,
+            cfg.capabilities,
+            role=cfg.role,
+            backend=cfg.backend,
+            provider_env_var=provider_env_var,
+            llamacpp_server_bin=resolved_server_bin,
+            llamacpp_port=cfg.llamacpp_port,
+            llamacpp_ctx_size=cfg.llamacpp_ctx_size,
+            llamacpp_gpu_layers=cfg.llamacpp_gpu_layers,
+            llamacpp_parallel=cfg.llamacpp_parallel,
+            llamacpp_models_max=cfg.llamacpp_models_max,
+            inference_keep_alive=cfg.inference_keep_alive,
+            decision_only=cfg.decision_only,
+            decision_models=cfg.decision_models,
+            allow_hosted_decision=cfg.allow_hosted_decision,
+        ).encode("utf-8")
         sandbox.fs.upload_file(launcher_bytes, launcher_path)
         sandbox.fs.set_file_permissions(launcher_path, mode="0700")
 
@@ -745,7 +1062,10 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     up = sub.add_parser("up", help="Create and enroll one or more Daytona-hosted ztd Operators.")
-    up.add_argument("--role", choices=VALID_ROLES, default="data", help="Operator role: data (CPU) or inference (GPU + Ollama).")
+    up.add_argument("--role", choices=VALID_ROLES, default="data", help="Operator role: data (CPU), inference (GPU + Ollama/llama.cpp), or hosted (isolated CPU VM for one hosted API provider).")
+    up.add_argument("--provider", choices=VALID_HOSTED_PROVIDERS, default=None, help="Hosted inference provider class when --role hosted (one isolated Daytona VM per provider).")
+    up.add_argument("--provider-key-file", default=None, help="Path to env/key file containing the hosted provider API key (defaults to --api-key-file or environment when --role hosted).")
+    up.add_argument("--backend", choices=VALID_INFERENCE_BACKENDS, default=None, help="Inference backend for --role inference: ollama or llamacpp (auto-selects llamacpp if --gguf-file/--gguf-url is passed).")
     up.add_argument("--endpoint", required=True, help="Gateway HTTPS/mTLS endpoint (e.g. gateway.example.com).")
     up.add_argument("--prod-dir", required=True, help="Local owner CLI working directory (e.g. ~/ztd-prod).")
     up.add_argument("--ztd-bin", default="./bin/ztd-linux-amd64", help="Path to linux/amd64 ztd binary.")
@@ -759,8 +1079,20 @@ def build_parser() -> argparse.ArgumentParser:
     up.add_argument("--gpu", type=int, default=None, help="GPU count (default 1 for inference, 0 for data).")
     up.add_argument("--gpu-type", choices=VALID_GPU_TYPES, default=None, help="GPU model when --gpu >= 1 (default: RTX-4090).")
     up.add_argument("--auto-stop", type=int, default=DEFAULT_AUTO_STOP_MINUTES, help="Idle auto-stop minutes (0 disables).")
-    up.add_argument("--auto-delete", type=int, default=DEFAULT_AUTO_DELETE_MINUTES, help="Auto-delete minutes after stop (-1 disables).")
-    up.add_argument("--pull-model", action="append", default=[], help="Ollama model tag to pull when --role inference (repeatable).")
+    up.add_argument("--auto-delete", type=int, default=None, help="Auto-delete minutes after stop (default: 0 for GPU sandboxes, 60 for CPU; -1 disables on CPU).")
+    up.add_argument("--pull-model", action="append", default=[], help="Ollama model tag to pull when --role inference --backend ollama (repeatable).")
+    up.add_argument("--gguf-file", action="append", default=[], help="Local .gguf model file to upload into /workspace/models when --backend llamacpp (repeatable).")
+    up.add_argument("--gguf-url", action="append", default=[], help="HTTPS URL of a .gguf model file to download into /workspace/models when --backend llamacpp (repeatable).")
+    up.add_argument("--llamacpp-server-bin", default=None, help="Explicit path to llama-server inside sandbox (default: auto-detect /app/llama-server or PATH).")
+    up.add_argument("--llamacpp-port", type=int, default=DEFAULT_LLAMACPP_PORT, help="Managed llama-server loopback port (default: 11480).")
+    up.add_argument("--llamacpp-ctx-size", type=int, default=DEFAULT_LLAMACPP_CTX_SIZE, help="Managed llama-server --ctx-size (default: 65536).")
+    up.add_argument("--llamacpp-gpu-layers", default=None, help="Managed llama-server --gpu-layers (default: all with GPU, 0 on CPU).")
+    up.add_argument("--llamacpp-parallel", type=int, default=DEFAULT_LLAMACPP_PARALLEL, help="Managed llama-server --parallel slots (default: 1).")
+    up.add_argument("--llamacpp-models-max", type=int, default=DEFAULT_LLAMACPP_MODELS_MAX, help="Managed llama-server --models-max (default: 1).")
+    up.add_argument("--inference-keep-alive", default=DEFAULT_INFERENCE_KEEP_ALIVE, help="Inference keep-alive duration (default: -1).")
+    up.add_argument("--decision-only", action="store_true", help="Reserve this Inference Operator for System One decision requests only.")
+    up.add_argument("--decision-model", action="append", default=[], help="Decision model tag served by this Operator (repeatable).")
+    up.add_argument("--allow-hosted-decision", action="store_true", help="Allow hosted System One Jev decision requests.")
     up.add_argument("--auto-approve", action="store_true", help="Approve pending Operator enrollment automatically via local owner CLI.")
     up.add_argument("--wait-timeout", type=int, default=DEFAULT_WAIT_TIMEOUT_SECONDS, help="Seconds to wait for Operator enrollment.")
     up.add_argument("--json", action="store_true", help="Emit JSON output.")

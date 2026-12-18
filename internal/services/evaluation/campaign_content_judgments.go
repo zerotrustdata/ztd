@@ -730,22 +730,26 @@ func verifyContentJudgments(req AssignmentExecutionRequest, trace *AgentTrace) e
 			judged = len(trace.ContentJudgments)
 		}
 	}
+	var errs []error
 	if len(trace.ContentJudgments) != judged || judged > len(criteria) {
-		return fmt.Errorf("evaluation: trace carries %d content judgments for %d judged criteria: %w", len(trace.ContentJudgments), len(criteria), constants.ErrEvaluationContentJudgmentMissing)
+		errs = append(errs, fmt.Errorf("evaluation: trace carries %d content judgments for %d judged criteria: %w", len(trace.ContentJudgments), len(criteria), constants.ErrEvaluationContentJudgmentMissing))
+		judged = min(len(trace.ContentJudgments), len(criteria))
 	}
 	cfg, err := campaignJudgeConfig(req, nil)
 	if err != nil {
-		return fmt.Errorf("evaluation: verify content judgments: %w", err)
+		return errors.Join(append(errs, fmt.Errorf("evaluation: verify content judgments: %w", err))...)
 	}
 	anchors, err := agentTraceAnchorSet(trace)
 	if err != nil {
-		return fmt.Errorf("evaluation: verify content judgments: %w", err)
+		return errors.Join(append(errs, fmt.Errorf("evaluation: verify content judgments: %w", err))...)
 	}
 	ids := newJudgeIdentities(modelCallTransactions(trace))
 	if judged > 0 && trace.ContentJudgments[0].RubricVersion == judge.DecisionCriterionRubricVersion {
-		return verifyDecisionContentJudgments(cfg, anchors, req, trace, criteria[:judged], ids)
+		if err := verifyDecisionContentJudgments(cfg, anchors, req, trace, criteria[:judged], ids); err != nil {
+			errs = append(errs, err)
+		}
+		return errors.Join(errs...)
 	}
-	var errs []error
 	for i, criterion := range criteria[:judged] {
 		rubricVersion, expected := contentJudgeMessages(req, trace, criterion)
 		judgment := trace.ContentJudgments[i]

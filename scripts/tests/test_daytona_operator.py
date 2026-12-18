@@ -78,6 +78,7 @@ class DaytonaOperatorUnitTests(unittest.TestCase):
             self.assertEqual(inf_cfg.memory_gib, 16)
             self.assertEqual(inf_cfg.gpu, 1)
             self.assertEqual(inf_cfg.gpu_type, "RTX-4090")
+            self.assertEqual(inf_cfg.auto_delete_minutes, 0)
             self.assertEqual(inf_cfg.pull_models, ("gemma4:e2b",))
 
     def test_build_remote_operator_script_removes_ephemeral_secrets_before_exec(self) -> None:
@@ -110,6 +111,209 @@ class DaytonaOperatorUnitTests(unittest.TestCase):
         matched = mod.find_active_operator_by_hostname(ops, "DAYTONA-BOX-1")
         self.assertIsNotNone(matched)
         self.assertEqual(matched["operator_id"], "op-1")  # type: ignore[index]
+
+    def test_build_up_config_llamacpp_auto_select_and_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prod_dir = root / "prod"
+            prod_dir.mkdir()
+            ztd_bin = root / "ztd"
+            ztd_bin.write_bytes(b"bin")
+            gguf = root / "gemma4-e4b-zero-trust-v69d-Q4_K_M.gguf"
+            gguf.write_bytes(b"GGUF")
+
+            parser = mod.build_parser()
+            args = parser.parse_args(
+                [
+                    "up",
+                    "--role",
+                    "inference",
+                    "--endpoint",
+                    "gateway.example.com",
+                    "--prod-dir",
+                    str(prod_dir),
+                    "--ztd-bin",
+                    str(ztd_bin),
+                    "--gguf-file",
+                    str(gguf),
+                    "--decision-only",
+                    "--decision-model",
+                    "tev1:0.8b",
+                ]
+            )
+            cfg = mod.build_up_config(args)
+            self.assertEqual(cfg.backend, "llamacpp")
+            self.assertEqual(cfg.image, mod.DEFAULT_LLAMACPP_CUDA_IMAGE)
+            self.assertEqual(cfg.gguf_files, (gguf.resolve(),))
+            self.assertEqual(cfg.llamacpp_gpu_layers, "all")
+            self.assertTrue(cfg.decision_only)
+            self.assertEqual(cfg.decision_models, ("tev1:0.8b",))
+
+            cpu_args = parser.parse_args(
+                [
+                    "up",
+                    "--role",
+                    "inference",
+                    "--backend",
+                    "llamacpp",
+                    "--gpu",
+                    "0",
+                    "--endpoint",
+                    "gateway.example.com",
+                    "--prod-dir",
+                    str(prod_dir),
+                    "--ztd-bin",
+                    str(ztd_bin),
+                ]
+            )
+            cpu_cfg = mod.build_up_config(cpu_args)
+            self.assertEqual(cpu_cfg.image, mod.DEFAULT_LLAMACPP_CPU_IMAGE)
+            self.assertEqual(cpu_cfg.llamacpp_gpu_layers, "0")
+
+            bad_role = parser.parse_args(
+                [
+                    "up",
+                    "--role",
+                    "data",
+                    "--endpoint",
+                    "gateway.example.com",
+                    "--prod-dir",
+                    str(prod_dir),
+                    "--ztd-bin",
+                    str(ztd_bin),
+                    "--gguf-file",
+                    str(gguf),
+                ]
+            )
+            with self.assertRaises(mod.OperatorLauncherError):
+                mod.build_up_config(bad_role)
+
+            bad_mix = parser.parse_args(
+                [
+                    "up",
+                    "--role",
+                    "inference",
+                    "--backend",
+                    "llamacpp",
+                    "--endpoint",
+                    "gateway.example.com",
+                    "--prod-dir",
+                    str(prod_dir),
+                    "--ztd-bin",
+                    str(ztd_bin),
+                    "--pull-model",
+                    "gemma4:e2b",
+                ]
+            )
+            with self.assertRaises(mod.OperatorLauncherError):
+                mod.build_up_config(bad_mix)
+
+    def test_validate_gguf_url_rejects_non_https_and_non_gguf(self) -> None:
+        url, name = mod.validate_gguf_url("https://example.com/models/e4b-v69d.gguf?download=true")
+        self.assertEqual(name, "e4b-v69d.gguf")
+        self.assertTrue(url.startswith("https://"))
+        for bad in (
+            "http://example.com/model.gguf",
+            "https://example.com/model.bin",
+            "https://example.com/../evil.gguf",
+        ):
+            with self.assertRaises(mod.OperatorLauncherError):
+                mod.validate_gguf_url(bad)
+
+    def test_build_remote_operator_script_emits_llamacpp_and_decision_flags(self) -> None:
+        script = mod.build_remote_operator_script(
+            "gateway.example.com",
+            "inference,provenance",
+            role="inference",
+            backend="llamacpp",
+            llamacpp_server_bin="/app/llama-server",
+            llamacpp_port=11480,
+            llamacpp_ctx_size=65536,
+            llamacpp_gpu_layers="all",
+            llamacpp_parallel=1,
+            llamacpp_models_max=1,
+            decision_only=True,
+            decision_models=("tev1:0.8b",),
+            allow_hosted_decision=True,
+        )
+        self.assertIn("--inference-llamacpp-managed", script)
+        self.assertIn("--inference-llamacpp-server-bin /app/llama-server", script)
+        self.assertIn("--inference-llamacpp-model-root /workspace/models", script)
+        self.assertIn("--model-storage-format llamacpp", script)
+        self.assertIn("--model-storage-root /workspace/models", script)
+        self.assertIn("--decision-only", script)
+        self.assertIn("--decision-model tev1:0.8b", script)
+        self.assertIn("--allow-hosted-decision", script)
+
+    def test_build_up_config_hosted_provider_vm_and_key_loading(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prod_dir = root / "prod"
+            prod_dir.mkdir()
+            ztd_bin = root / "ztd"
+            ztd_bin.write_bytes(b"bin")
+            env_file = root / "keys.env"
+            env_file.write_text(
+                "DAYTONA_API_KEY=dtn_1\nMUSE_API_KEY=meta_secret_1\nNEBIUS_TOKEN_FACTOR_API_KEY=neb_secret_2\n",
+                encoding="utf-8",
+            )
+
+            parser = mod.build_parser()
+            args = parser.parse_args(
+                [
+                    "--api-key-file",
+                    str(env_file),
+                    "up",
+                    "--role",
+                    "hosted",
+                    "--provider",
+                    "meta",
+                    "--endpoint",
+                    "gateway.example.com",
+                    "--prod-dir",
+                    str(prod_dir),
+                    "--ztd-bin",
+                    str(ztd_bin),
+                ]
+            )
+            cfg = mod.build_up_config(args)
+            self.assertEqual(cfg.role, "hosted")
+            self.assertEqual(cfg.hosted_provider, "meta")
+            self.assertEqual(cfg.provider_key_file, env_file.resolve())
+            self.assertEqual(cfg.capabilities, "inference")
+            self.assertEqual(cfg.gpu, 0)
+            self.assertEqual(cfg.image, mod.DEFAULT_DATA_IMAGE)
+            self.assertEqual(cfg.name_prefix, "ztd-hosted-meta")
+
+            self.assertEqual(mod.load_provider_api_key("meta", env_file), ("MUSE_API_KEY", "meta_secret_1"))
+            self.assertEqual(mod.load_provider_api_key("nebius", env_file), ("NEBIUS_API_KEY", "neb_secret_2"))
+
+            script = mod.build_remote_operator_script(
+                "gateway.example.com",
+                "inference",
+                role="hosted",
+                provider_env_var="MUSE_API_KEY",
+            )
+            self.assertIn('MUSE_API_KEY="$(cat /root/.ztd-op/provider.key)"', script)
+            self.assertIn("export MUSE_API_KEY", script)
+            self.assertIn("rm -f /root/.ztd-op/provider.key", script)
+            self.assertNotIn("meta_secret_1", script)
+
+            missing_provider = parser.parse_args(
+                [
+                    "up",
+                    "--role",
+                    "hosted",
+                    "--endpoint",
+                    "gateway.example.com",
+                    "--prod-dir",
+                    str(prod_dir),
+                    "--ztd-bin",
+                    str(ztd_bin),
+                ]
+            )
+            with self.assertRaises(mod.OperatorLauncherError):
+                mod.build_up_config(missing_provider)
 
 
 if __name__ == "__main__":

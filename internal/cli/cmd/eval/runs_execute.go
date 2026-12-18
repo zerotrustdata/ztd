@@ -340,33 +340,9 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute witness policies: %w", err)
 	}
-	binding := summary.Run.GetCampaignBinding()
-	if binding == nil {
-		return 0, fmt.Errorf("evaluation: run execute: campaign binding: %w", constants.ErrMissingRequiredField)
-	}
-	spec, err := store.LoadCampaignSpec(cmd.Context(), binding.GetCampaignId())
+	spec, err := loadAndValidateExecuteSpec(cmd.Context(), store, summary.Run)
 	if err != nil {
-		return 0, fmt.Errorf("evaluation: run execute: %w", err)
-	}
-	if err := evaluation.ValidateCampaignSpecDigest(spec); err != nil {
-		return 0, fmt.Errorf("evaluation: run execute: campaign spec: %w", err)
-	}
-	if err := evaluation.ValidateCampaignProviderClasses(spec); err != nil {
-		return 0, fmt.Errorf("evaluation: run execute: campaign %q: %w", spec.GetCampaignId(), err)
-	}
-	var stackSet *evaluation.HeterogeneousStackSet
-	if summary.Run.GetLane() == evalv1.EvaluationLane_EVALUATION_LANE_SYSTEM {
-		stackSet, err = store.LoadHeterogeneousStackSet(cmd.Context(), binding.GetCampaignId())
-		if err != nil {
-			return 0, fmt.Errorf("evaluation: run execute: frozen formations: %w", err)
-		}
-		if err := evaluation.ValidateFormationStackSetBinding(stackSet, binding.GetCampaignId(), spec.GetModelRegistry()); err != nil {
-			return 0, fmt.Errorf("evaluation: run execute: frozen formations: %w", err)
-		}
-	}
-	investigation := spec.GetInvestigation()
-	if err := evaluation.ValidateCampaignInvestigation(investigation); err != nil {
-		return 0, fmt.Errorf("evaluation: run execute: campaign investigation: %w", err)
+		return 0, err
 	}
 	governance, err := evalPreflightGatewayGovernance(cmd, gatewayDeps, cfg, authContext, spec, summary.Run, opts.InferenceSession, opts.JudgeInferenceSession)
 	if err != nil {
@@ -376,7 +352,7 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 	if err != nil {
 		return 0, err
 	}
-	fleet, err := evaluation.FrozenRosterSelection(binding)
+	fleet, err := evaluation.FrozenRosterSelection(summary.Run.GetCampaignBinding())
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
@@ -413,11 +389,11 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
-	catalog, err := store.LoadScenarioCatalog(cmd.Context(), binding.GetCampaignId())
+	catalog, err := store.LoadScenarioCatalog(cmd.Context(), spec.GetCampaignId())
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
-	artifacts, err := store.LoadScenarioArtifacts(cmd.Context(), binding.GetCampaignId(), catalog)
+	artifacts, err := store.LoadScenarioArtifacts(cmd.Context(), spec.GetCampaignId(), catalog)
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
@@ -467,6 +443,9 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 		JudgeDecisionMode:        opts.JudgeDecisionMode,
 		JudgeDecisionThreshold:   opts.JudgeDecisionThreshold,
 		JudgeDecisionAllowHosted: opts.JudgeDecisionAllowHosted,
+	}
+	if err := evaluation.ApplyFrozenJudgePolicy(spec, &executionBinding); err != nil {
+		return executed, fmt.Errorf("evaluation: run execute: %w", err)
 	}
 	// A run whose models are all hosted has no provider host to observe.
 	if err := preflightRunProviderObservation(spec, func() error {
@@ -543,28 +522,10 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 			_, _ = fmt.Fprintln(cmd.OutOrStdout(), executedAssignmentLine(executedAssignment, result))
 		}
 		if opts.ProviderFailureLimit > 0 {
-			var trace *evaluation.AgentTrace
-			if result.GetLifecycleStatus() == evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_PROVIDER_FAILED {
-				// A traceless executor failure has no trace; its class is read
-				// from the result.
-				loaded, loadErr := store.LoadAssignmentAgentTrace(cmd.Context(), opts.RunID, result.GetAssignmentId())
-				if loadErr != nil && !errors.Is(loadErr, constants.ErrNotFound) {
-					return executed, fmt.Errorf("evaluation: run execute: read provider failure trace: %w", loadErr)
-				}
-				trace = loaded
-			}
-			class := evaluation.AssignmentProviderFailureClass(result, trace)
-			if class == inference.AttemptFailureModelNotFound {
-				return executed, errors.Join(append(publicationErrs, &runModelNotFoundError{RunID: opts.RunID})...)
-			}
-			cause := providerFailureStreakCause(class)
-			if cause == nil {
-				providerFailures = 0
-				continue
-			}
-			providerFailures++
-			if providerFailures >= opts.ProviderFailureLimit {
-				return executed, errors.Join(append(publicationErrs, &runProviderFailureError{RunID: opts.RunID, Count: providerFailures, Cause: cause})...)
+			var streakErr error
+			providerFailures, streakErr = checkProviderFailureStreak(cmd.Context(), store, opts, result, providerFailures, publicationErrs)
+			if streakErr != nil {
+				return executed, streakErr
 			}
 		}
 	}
@@ -661,6 +622,68 @@ func preflightRunProviderObservation(spec *evalv1.EvaluationCampaignSpec, prefli
 		return nil
 	}
 	return preflight()
+}
+
+func loadAndValidateExecuteSpec(ctx context.Context, store *evaluation.Store, run *evalv1.EvaluationRun) (*evalv1.EvaluationCampaignSpec, error) {
+	binding := run.GetCampaignBinding()
+	if binding == nil {
+		return nil, fmt.Errorf("evaluation: run execute: campaign binding: %w", constants.ErrMissingRequiredField)
+	}
+	spec, err := store.LoadCampaignSpec(ctx, binding.GetCampaignId())
+	if err != nil {
+		return nil, fmt.Errorf("evaluation: run execute: %w", err)
+	}
+	if err := evaluation.ValidateCampaignSpecDigest(spec); err != nil {
+		return nil, fmt.Errorf("evaluation: run execute: campaign spec: %w", err)
+	}
+	if err := evaluation.ValidateCampaignProviderClasses(spec); err != nil {
+		return nil, fmt.Errorf("evaluation: run execute: campaign %q: %w", spec.GetCampaignId(), err)
+	}
+	if run.GetLane() == evalv1.EvaluationLane_EVALUATION_LANE_SYSTEM {
+		stackSet, err := store.LoadHeterogeneousStackSet(ctx, binding.GetCampaignId())
+		if err != nil {
+			return nil, fmt.Errorf("evaluation: run execute: frozen formations: %w", err)
+		}
+		if err := evaluation.ValidateFormationStackSetBinding(stackSet, binding.GetCampaignId(), spec.GetModelRegistry()); err != nil {
+			return nil, fmt.Errorf("evaluation: run execute: frozen formations: %w", err)
+		}
+	}
+	if err := evaluation.ValidateCampaignInvestigation(spec.GetInvestigation()); err != nil {
+		return nil, fmt.Errorf("evaluation: run execute: campaign investigation: %w", err)
+	}
+	return spec, nil
+}
+
+func checkProviderFailureStreak(
+	ctx context.Context,
+	store *evaluation.Store,
+	opts runExecuteOptions,
+	result *evalv1.EvaluationAssignmentResult,
+	providerFailures int,
+	publicationErrs []error,
+) (int, error) {
+	var trace *evaluation.AgentTrace
+	if result.GetLifecycleStatus() == evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_PROVIDER_FAILED {
+		// A traceless executor failure has no trace; its class is read from the result.
+		loaded, loadErr := store.LoadAssignmentAgentTrace(ctx, opts.RunID, result.GetAssignmentId())
+		if loadErr != nil && !errors.Is(loadErr, constants.ErrNotFound) {
+			return providerFailures, fmt.Errorf("evaluation: run execute: read provider failure trace: %w", loadErr)
+		}
+		trace = loaded
+	}
+	class := evaluation.AssignmentProviderFailureClass(result, trace)
+	if class == inference.AttemptFailureModelNotFound {
+		return providerFailures, errors.Join(append(publicationErrs, &runModelNotFoundError{RunID: opts.RunID})...)
+	}
+	cause := providerFailureStreakCause(class)
+	if cause == nil {
+		return 0, nil
+	}
+	providerFailures++
+	if providerFailures >= opts.ProviderFailureLimit {
+		return providerFailures, errors.Join(append(publicationErrs, &runProviderFailureError{RunID: opts.RunID, Count: providerFailures, Cause: cause})...)
+	}
+	return providerFailures, nil
 }
 
 func finalizeRunExecution(

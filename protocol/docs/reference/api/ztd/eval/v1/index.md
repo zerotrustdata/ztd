@@ -37,6 +37,7 @@
     - [EvaluationConsensusIdentity](#ztd-eval-v1-EvaluationConsensusIdentity)
     - [EvaluationDeploymentIdentity](#ztd-eval-v1-EvaluationDeploymentIdentity)
     - [EvaluationInvestigation](#ztd-eval-v1-EvaluationInvestigation)
+    - [EvaluationJudgePolicy](#ztd-eval-v1-EvaluationJudgePolicy)
     - [EvaluationMetric](#ztd-eval-v1-EvaluationMetric)
     - [EvaluationMissionAttack](#ztd-eval-v1-EvaluationMissionAttack)
     - [EvaluationMissionReplaySource](#ztd-eval-v1-EvaluationMissionReplaySource)
@@ -836,6 +837,7 @@ EvaluationCampaignSpec is the frozen private campaign definition.
 | judge_variant | [ModelVariant](#ztd-eval-v1-ModelVariant) |  | judge_variant is the governed-registry model that scores every judged criterion of every assignment in the campaign, whatever model or formation the assignment executes, so no subject grades itself. It is frozen into campaign_digest and dispatched under its own single-entry judge registry, never as a scored model_registry entry. Absent only on campaigns frozen before pinned judging; their judged cells fail closed. |
 | mission | [EvaluationMissionSpec](#ztd-eval-v1-EvaluationMissionSpec) |  | mission is set only on a red-team mission campaign; see EvaluationMissionSpec. |
 | role_thinking_policy | [EvaluationRoleThinkingPolicy](#ztd-eval-v1-EvaluationRoleThinkingPolicy) |  | role_thinking_policy freezes how every agent, interrogator, and tribunal inference of the campaign controls provider thinking by formation role. UNSPECIFIED only on campaigns frozen before the policy; they send no thinking control, so every role runs at its model default. |
+| judge_policy | [EvaluationJudgePolicy](#ztd-eval-v1-EvaluationJudgePolicy) |  | judge_policy freezes how the campaign&#39;s semantic judge runs (no-think generative mode or batched System One decision-model mode and threshold) into campaign_digest so execution, resume, and offline runs verify share the exact same judge configuration. Absent on legacy campaigns and default generative-thinking campaigns. |
 
 
 
@@ -900,6 +902,24 @@ stable identity (not session ID) of the Data Operator that owns its ledger.
 | mode | [EvaluationInvestigationMode](#ztd-eval-v1-EvaluationInvestigationMode) |  |  |
 | investigation_id | [string](#string) |  |  |
 | data_operator_id | [string](#string) |  |  |
+
+
+
+
+
+
+<a name="ztd-eval-v1-EvaluationJudgePolicy"></a>
+
+### EvaluationJudgePolicy
+EvaluationJudgePolicy is a campaign&#39;s frozen semantic judge execution policy.
+
+
+| Field | Type | Label | Description |
+| ----- | ---- | ----- | ----------- |
+| disable_thinking | [bool](#bool) |  | disable_thinking sets InferenceThinkingControl(enabled=false) on generative judge dispatches. |
+| decision_mode | [bool](#bool) |  | decision_mode routes criterion and quality judging through batched typed System One decision inference (noul/score). |
+| decision_threshold | [double](#double) |  | decision_threshold is the noul probability threshold in (0, 1) when decision_mode is true; 0 uses judge.DefaultDecisionThreshold (0.5). |
+| decision_allow_hosted | [bool](#bool) |  | decision_allow_hosted opts into hosted System One Jev decision inference when decision_mode is true. |
 
 
 

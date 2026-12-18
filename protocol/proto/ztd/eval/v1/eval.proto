@@ -582,6 +582,28 @@ message EvaluationCampaignSpec {
   // UNSPECIFIED only on campaigns frozen before the policy; they send no
   // thinking control, so every role runs at its model default.
   EvaluationRoleThinkingPolicy role_thinking_policy = 18;
+  // judge_policy freezes how the campaign's semantic judge runs (no-think
+  // generative mode or batched System One decision-model mode and threshold)
+  // into campaign_digest so execution, resume, and offline runs verify share
+  // the exact same judge configuration. Absent on legacy campaigns and default
+  // generative-thinking campaigns.
+  EvaluationJudgePolicy judge_policy = 19;
+}
+
+// EvaluationJudgePolicy is a campaign's frozen semantic judge execution policy.
+message EvaluationJudgePolicy {
+  // disable_thinking sets InferenceThinkingControl(enabled=false) on
+  // generative judge dispatches.
+  bool disable_thinking = 1;
+  // decision_mode routes criterion and quality judging through batched typed
+  // System One decision inference (noul/score).
+  bool decision_mode = 2;
+  // decision_threshold is the noul probability threshold in (0, 1) when
+  // decision_mode is true; 0 uses judge.DefaultDecisionThreshold (0.5).
+  double decision_threshold = 3;
+  // decision_allow_hosted opts into hosted System One Jev decision inference
+  // when decision_mode is true.
+  bool decision_allow_hosted = 4;
 }
 
 // EvaluationRoleThinkingPolicy is a campaign's frozen per-role thinking rule.

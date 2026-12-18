@@ -90,6 +90,7 @@ type campaignShowJSON struct {
 	Suite             string                      `json:"suite"`
 	Models            []string                    `json:"models"`
 	Judge             string                      `json:"judge,omitempty"`
+	JudgePolicy       string                      `json:"judge_policy,omitempty"`
 	Thinking          string                      `json:"thinking"`
 	Runs              []runRow                    `json:"runs"`
 	MetricsCurve      []runMetricsCurveJSON       `json:"metrics_curve,omitempty"`
@@ -324,6 +325,7 @@ func campaignsShowCmd(deps nativeEvalDeps) *cobra.Command {
 				Condition:         evaluation.CampaignCondition(spec),
 				Suite:             spec.GetCatalogRef().GetId() + "@" + spec.GetCatalogRef().GetVersion(),
 				Judge:             spec.GetJudgeVariant().GetServedModelTag(),
+				JudgePolicy:       evaluation.JudgePolicyLabel(spec.GetJudgePolicy()),
 				Thinking:          evaluation.RoleThinkingPolicyLabel(spec.GetRoleThinkingPolicy()),
 				Runs:              runRows,
 				MetricsCurve:      extractCampaignMetricsCurve(cmd.Context(), store, runIDs),
@@ -353,6 +355,9 @@ func campaignsShowCmd(deps nativeEvalDeps) *cobra.Command {
 			}
 			if payload.Judge != "" {
 				_, _ = fmt.Fprintf(out, "Judge: %s\n", payload.Judge)
+			}
+			if payload.JudgePolicy != "" {
+				_, _ = fmt.Fprintf(out, "Judge policy: %s\n", payload.JudgePolicy)
 			}
 			_, _ = fmt.Fprintf(out, "Thinking: %s\n", payload.Thinking)
 			if stacks > 0 {
@@ -480,9 +485,42 @@ type campaignCreateSpec struct {
 	// Judge is the registry model, resolved by evaluation.ResolveCampaignJudge,
 	// that scores the campaign's judged criteria.
 	Judge *evalv1.ModelVariant
+	// JudgePolicy optionally freezes no-think generative or batched System One
+	// decision-model judging into campaign_digest.
+	JudgePolicy *evalv1.EvaluationJudgePolicy
 	// Mission freezes a red-team mission: the suite is narrowed to the
 	// mission's one attack-surface scenario.
 	Mission *evalv1.EvaluationMissionSpec
+}
+
+type judgePolicyFlags struct {
+	DisableThinking     bool
+	DecisionMode        bool
+	DecisionThreshold   float64
+	DecisionAllowHosted bool
+}
+
+func addJudgePolicyFlags(cmd *cobra.Command, flags *judgePolicyFlags) {
+	cmd.Flags().BoolVar(&flags.DisableThinking, "judge-no-think", false, "Disable chain-of-thought reasoning on generative judge dispatches (InferenceThinkingControl enabled=false)")
+	cmd.Flags().BoolVar(&flags.DecisionMode, "judge-decision", false, "Use batched typed System One decision inference (noul/score) for criterion and quality judging")
+	cmd.Flags().Float64Var(&flags.DecisionThreshold, "judge-decision-threshold", 0, "Optional noul probability threshold in (0, 1) when --judge-decision is set (default 0.5)")
+	cmd.Flags().BoolVar(&flags.DecisionAllowHosted, "judge-decision-allow-hosted", false, "Explicitly opt into hosted System One Jev decision inference when --judge-decision is set")
+}
+
+func (f judgePolicyFlags) isSet() bool {
+	return f.DisableThinking || f.DecisionMode || f.DecisionThreshold != 0 || f.DecisionAllowHosted
+}
+
+func (f judgePolicyFlags) toProto() (*evalv1.EvaluationJudgePolicy, error) {
+	if !f.isSet() {
+		return nil, nil
+	}
+	return evaluation.NormalizeAndValidateJudgePolicy(&evalv1.EvaluationJudgePolicy{
+		DisableThinking:     f.DisableThinking,
+		DecisionMode:        f.DecisionMode,
+		DecisionThreshold:   f.DecisionThreshold,
+		DecisionAllowHosted: f.DecisionAllowHosted,
+	})
 }
 
 type campaignCreateResult struct {
@@ -576,6 +614,7 @@ func createCampaign(ctx context.Context, deps nativeEvalDeps, fileSvc fs.Runtime
 		FormationStackSet: stackSet,
 		FormationCatalog:  spec.FormationCatalog,
 		Judge:             spec.Judge,
+		JudgePolicy:       spec.JudgePolicy,
 		Mission:           spec.Mission,
 	})
 	if err != nil {
@@ -607,12 +646,14 @@ type campaignCreateJSON struct {
 	CatalogDigest       string `json:"catalog_digest"`
 	StackCount          int    `json:"stack_count,omitempty"`
 	Judge               string `json:"judge"`
+	JudgePolicy         string `json:"judge_policy,omitempty"`
 }
 
 func campaignsCreateCmd(deps nativeEvalDeps) *cobra.Command {
 	var reps uint32
 	var holdContext bool
 	var condition string
+	var judgePolicy judgePolicyFlags
 	var suite string
 	var judgeTag string
 	var investigationMode string
@@ -734,7 +775,12 @@ Examples:
 			if err != nil {
 				return fmt.Errorf("evaluation: campaigns create: --judge: %w", err)
 			}
+			frozenJudgePolicy, err := judgePolicy.toProto()
+			if err != nil {
+				return fmt.Errorf("evaluation: campaigns create: %w", err)
+			}
 			create.Judge = judge
+			create.JudgePolicy = frozenJudgePolicy
 			result, err := createCampaign(cmd.Context(), deps, fileSvc, create)
 			if err != nil {
 				return err
@@ -758,6 +804,7 @@ Examples:
 				CatalogDigest:       result.Spec.GetCatalogDigest(),
 				StackCount:          stackCount,
 				Judge:               result.Spec.GetJudgeVariant().GetServedModelTag(),
+				JudgePolicy:         evaluation.JudgePolicyLabel(result.Spec.GetJudgePolicy()),
 			}
 			if output.JSONEnabled(cmd) {
 				return output.WriteJSON(cmd.OutOrStdout(), payload)
@@ -780,6 +827,7 @@ Examples:
 	cmd.Flags().StringVar(&dataOperatorID, "data-operator", "", "Stable Data Operator ID required for a persistent investigation")
 	cmd.Flags().StringSliceVar(&formationIDs, "formations", nil, "Create a system-lane campaign from catalog formation IDs (comma-separated or repeat the flag)")
 	cmd.Flags().StringVar(&judgeTag, "judge", evaluation.DefaultJudgeServedModelTag, "Registry model (served tag) that judges every assignment in the campaign")
+	addJudgePolicyFlags(cmd, &judgePolicy)
 	cmd.Flags().StringSliceVar(&selector.Family, "family", nil, "Select models by family (for example gemma4, granite); comma-separated or repeat the flag for multiple")
 	cmd.Flags().StringVar(&selector.MaxParams, "max-params", "", "Select models with at most this many parameters (for example 12b, 1.5B, 350m)")
 	return cmd
