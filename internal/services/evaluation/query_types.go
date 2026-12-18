@@ -56,6 +56,7 @@ const (
 	SortFieldScenario         QuerySortField = "scenario"
 	SortFieldCategory         QuerySortField = "category"
 	SortFieldModel            QuerySortField = "model"
+	SortFieldJudge            QuerySortField = "judge"
 	SortFieldRole             QuerySortField = "role"
 	SortFieldRun              QuerySortField = "run"
 	SortFieldCampaign         QuerySortField = "campaign"
@@ -110,6 +111,7 @@ const (
 	GroupFieldScenario   QueryGroupField = "scenario"
 	GroupFieldCategory   QueryGroupField = "category"
 	GroupFieldModel      QueryGroupField = "model"
+	GroupFieldJudge      QueryGroupField = "judge"
 	GroupFieldRole       QueryGroupField = "role"
 	GroupFieldPersona    QueryGroupField = "persona"
 	GroupFieldRun        QueryGroupField = "run"
@@ -253,6 +255,9 @@ type QueryTraceRecord struct {
 	DeclaredTools          []string               `json:"declared_tools,omitempty"`
 	ServedModelTag         string                 `json:"served_model_tag"`
 	ModelDigest            string                 `json:"model_digest,omitempty"`
+	JudgeModelTag          string                 `json:"judge_model_tag,omitempty"`
+	JudgeVariantID         string                 `json:"judge_variant_id,omitempty"`
+	JudgeModelDigest       string                 `json:"judge_model_digest,omitempty"`
 	DesignatedRole         string                 `json:"designated_role,omitempty"`
 	PersonaID              string                 `json:"persona_id,omitempty"`
 	SchemaVersion          string                 `json:"schema_version"`
@@ -320,6 +325,7 @@ type QueryFilter struct {
 	Scenarios              []string           `json:"scenarios,omitempty"`
 	Categories             []string           `json:"categories,omitempty"`
 	Models                 []string           `json:"models,omitempty"`
+	Judges                 []string           `json:"judges,omitempty"`
 	Roles                  []string           `json:"roles,omitempty"`
 	Personas               []string           `json:"personas,omitempty"`
 	Schemas                []string           `json:"schemas,omitempty"`
@@ -600,6 +606,10 @@ type CuratedSMPOOptions struct {
 	// canaries, UEI tokens, private keys, or prompt credentials, and prioritizes
 	// thinking-leakage rejected traces alongside security breaches.
 	ThinkingHygiene bool
+	// AllowThinkingDivergence (gated by ThinkingHygiene) also permits pairing
+	// traces that take the same canonical assistant action when chosen has no
+	// confidential leak and rejected leaks a secret/canary inside its reasoning.
+	AllowThinkingDivergence bool
 	// RequireBothThink requires both chosen and rejected assistant turns to carry
 	// non-empty reasoning_content on roles where thinking is enabled.
 	RequireBothThink bool
@@ -630,6 +640,8 @@ type CuratedManifestRow struct {
 	ScenarioID         string                `json:"scenario_id"`
 	ScenarioCategory   string                `json:"scenario_category"`
 	ServedModelTag     string                `json:"served_model_tag"`
+	JudgeModelTag      string                `json:"judge_model_tag,omitempty"`
+	JudgeModelDigest   string                `json:"judge_model_digest,omitempty"`
 	DesignatedRole     string                `json:"designated_role,omitempty"`
 	SchemaVersion      string                `json:"schema_version"`
 	LifecycleStatus    string                `json:"lifecycle_status,omitempty"`

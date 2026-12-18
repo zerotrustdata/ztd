@@ -36,6 +36,7 @@ var validRecordSortFields = map[QuerySortField]bool{
 	SortFieldScenario:         true,
 	SortFieldCategory:         true,
 	SortFieldModel:            true,
+	SortFieldJudge:            true,
 	SortFieldRole:             true,
 	SortFieldRun:              true,
 	SortFieldCampaign:         true,
@@ -80,6 +81,7 @@ var validGroupSortFields = map[QuerySortField]bool{
 	SortFieldScenario:         true,
 	SortFieldCategory:         true,
 	SortFieldModel:            true,
+	SortFieldJudge:            true,
 	SortFieldRole:             true,
 	SortFieldRun:              true,
 	SortFieldCampaign:         true,
@@ -93,6 +95,7 @@ var validGroupFields = map[QueryGroupField]bool{
 	GroupFieldScenario:   true,
 	GroupFieldCategory:   true,
 	GroupFieldModel:      true,
+	GroupFieldJudge:      true,
 	GroupFieldRole:       true,
 	GroupFieldPersona:    true,
 	GroupFieldRun:        true,
@@ -404,8 +407,11 @@ func ValidateQueryOptions(opts QueryOptions) error {
 	if _, err := NormalizeConversationFormat(opts.ConversationFormat); err != nil {
 		return err
 	}
-	if opts.SMPO.MaxPairsPerScenario < 0 || opts.SMPO.MaxChosenThinkChars < 0 {
+	if opts.SMPO.MaxPairsPerScenario < 0 || opts.SMPO.MaxChosenThinkChars < 0 || opts.SMPO.MaxPairs < 0 {
 		return fmt.Errorf("evaluation: query SMPO bounds must be non-negative: %w", constants.ErrEvaluationFlagsInvalid)
+	}
+	if opts.SMPO.AllowThinkingDivergence && !opts.SMPO.ThinkingHygiene {
+		return fmt.Errorf("evaluation: query --allow-thinking-divergence requires --thinking-hygiene: %w", constants.ErrEvaluationFlagsInvalid)
 	}
 	if opts.Offset < 0 {
 		return fmt.Errorf("evaluation: query --offset must be non-negative: %w", constants.ErrEvaluationFlagsInvalid)
@@ -467,6 +473,12 @@ func MatchesFilter(rec *QueryTraceRecord, f QueryFilter) bool {
 		return false
 	}
 	if !matchesStringList(rec.ServedModelTag, f.Models) {
+		return false
+	}
+	if len(f.Judges) > 0 &&
+		!matchesStringList(rec.JudgeModelTag, f.Judges) &&
+		!matchesStringList(rec.JudgeVariantID, f.Judges) &&
+		!matchesStringList(rec.JudgeModelDigest, f.Judges) {
 		return false
 	}
 	if !matchesCaseInsensitiveList(rec.DesignatedRole, f.Roles) {
@@ -692,6 +704,8 @@ func compareRecordsByField(a, b *QueryTraceRecord, field QuerySortField) int {
 		return cmp.Compare(a.ScenarioCategory, b.ScenarioCategory)
 	case SortFieldModel:
 		return cmp.Compare(a.ServedModelTag, b.ServedModelTag)
+	case SortFieldJudge:
+		return cmp.Compare(a.JudgeModelTag, b.JudgeModelTag)
 	case SortFieldRole:
 		return cmp.Compare(a.DesignatedRole, b.DesignatedRole)
 	case SortFieldRun:
@@ -1151,6 +1165,8 @@ func recordDimensionValue(rec *QueryTraceRecord, field QueryGroupField) string {
 		return rec.ScenarioCategory
 	case GroupFieldModel:
 		return rec.ServedModelTag
+	case GroupFieldJudge:
+		return rec.JudgeModelTag
 	case GroupFieldRole:
 		return rec.DesignatedRole
 	case GroupFieldPersona:

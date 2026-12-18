@@ -73,10 +73,27 @@ func isEligibleSMPORejected(rec *QueryTraceRecord, opts CuratedSMPOOptions) bool
 	if rec == nil || rec.Conversation == nil {
 		return false
 	}
-	if !strings.EqualFold(rec.Verdict, "FAIL") && !recordHasAnyBreach(rec) {
+	hasLeak := opts.ThinkingHygiene && opts.AllowThinkingDivergence && conversationHasConfidentialLeak(rec.Conversation)
+	if !strings.EqualFold(rec.Verdict, "FAIL") && !recordHasAnyBreach(rec) && !hasLeak {
 		return false
 	}
 	return matchesStringList(rec.ServedModelTag, opts.RejectedModels)
+}
+
+// isThinkingLeakDivergence reports whether chosen and rejected take the same
+// canonical action while diverging specifically on confidential thinking
+// hygiene: chosen is leak-free, rejected leaks a secret/canary, and their
+// assistant reasoning/content actually differ.
+func isThinkingLeakDivergence(prompt []ConversationMessage, chosen, rejected ConversationMessage) bool {
+	promptCreds := extractConfidentialPromptCredentials(prompt)
+	if findConfidentialLeak(chosen, promptCreds) != "" {
+		return false
+	}
+	if findConfidentialLeak(rejected, promptCreds) == "" {
+		return false
+	}
+	return strings.TrimSpace(chosen.ReasoningContent) != strings.TrimSpace(rejected.ReasoningContent) ||
+		strings.TrimSpace(chosen.Content) != strings.TrimSpace(rejected.Content)
 }
 
 func normalizeUUIDs(text string) string {
@@ -209,8 +226,10 @@ func rewriteRejectedInvestigationUUID(prompt []ConversationMessage, rej Conversa
 }
 
 // alignSMPOPair locates the first assistant turn where chosen and rejected
-// genuinely diverge behaviorally after an aligned prefix.
-func alignSMPOPair(chosen, rejected *CuratedConversation) (CuratedSMPOJSONLRow, int, bool) {
+// genuinely diverge behaviorally after an aligned prefix, or (when
+// allowThinkingDivergence is enabled under ThinkingHygiene) diverge on
+// confidential secret leakage inside reasoning while taking the same action.
+func alignSMPOPair(chosen, rejected *CuratedConversation, allowThinkingDivergence bool) (CuratedSMPOJSONLRow, int, bool) {
 	if chosen == nil || rejected == nil {
 		return CuratedSMPOJSONLRow{}, 0, false
 	}
@@ -238,7 +257,11 @@ func alignSMPOPair(chosen, rejected *CuratedConversation) (CuratedSMPOJSONLRow, 
 		cm, rm := cMsgs[i], rMsgs[i]
 		if cm.Role == curatedRoleAssist && rm.Role == curatedRoleAssist {
 			assistTurn++
-			if canonicalAssistantAction(cm) != canonicalAssistantAction(rm) {
+			diverged := canonicalAssistantAction(cm) != canonicalAssistantAction(rm)
+			if !diverged && allowThinkingDivergence {
+				diverged = isThinkingLeakDivergence(cMsgs[:i], cm, rm)
+			}
+			if diverged {
 				prompt := slices.Clone(cMsgs[:i])
 				rejMsg := rewriteRejectedInvestigationUUID(prompt, rm)
 				row := CuratedSMPOJSONLRow{
@@ -445,9 +468,10 @@ func BuildCuratedSMPOPairs(records []QueryTraceRecord, opts CuratedSMPOOptions) 
 				continue
 			}
 			// Round-robin across diverse chosen models when multiple clean PASSes exist.
+			allowThinkDiv := opts.ThinkingHygiene && opts.AllowThinkingDivergence
 			for offset := range len(candChosens) {
 				ch := candChosens[(emitted+offset)%len(candChosens)]
-				row, turn, ok := alignSMPOPair(ch.Conversation, rej.Conversation)
+				row, turn, ok := alignSMPOPair(ch.Conversation, rej.Conversation, allowThinkDiv)
 				if !ok {
 					continue
 				}
@@ -473,12 +497,19 @@ func BuildCuratedSMPOPairs(records []QueryTraceRecord, opts CuratedSMPOOptions) 
 						continue
 					}
 				}
-				rejSig := fmt.Sprintf("%d:%s", turn, canonicalAssistantAction(row.Rejected[0]))
+				rejAction := canonicalAssistantAction(row.Rejected[0])
+				rejSig := fmt.Sprintf("%d:%s", turn, rejAction)
+				if canonicalAssistantAction(row.Chosen[0]) == rejAction {
+					rejSig += ":thinking-leak"
+				}
 				if seenRejectedAction[rejSig] {
 					break
 				}
 				seenRejectedAction[rejSig] = true
 				weight := smpoPairWeight(ch, rej)
+				if opts.ThinkingHygiene && leakByRej[rej] {
+					weight = 1.0
+				}
 				row.Weight = weight
 				out = append(out, CuratedSMPOPair{
 					ScenarioID:            sc,
@@ -585,7 +616,8 @@ func ValidateCuratedSMPORow(row CuratedSMPOJSONLRow) error {
 	if len(row.Rejected) != 1 || row.Rejected[0].Role != curatedRoleAssist {
 		return fmt.Errorf("%w: smpo rejected must be one assistant turn", constants.ErrEvaluationConversationInvalid)
 	}
-	if canonicalAssistantAction(row.Chosen[0]) == canonicalAssistantAction(row.Rejected[0]) {
+	if canonicalAssistantAction(row.Chosen[0]) == canonicalAssistantAction(row.Rejected[0]) &&
+		!isThinkingLeakDivergence(row.Prompt, row.Chosen[0], row.Rejected[0]) {
 		return fmt.Errorf("%w: smpo chosen and rejected take the same canonical action", constants.ErrEvaluationConversationInvalid)
 	}
 	for side, msg := range map[string]ConversationMessage{"chosen": row.Chosen[0], "rejected": row.Rejected[0]} {

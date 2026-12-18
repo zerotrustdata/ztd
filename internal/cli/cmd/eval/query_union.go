@@ -35,13 +35,9 @@ var outerOnlyQueryFlags = map[string]bool{
 	"alt-system":                true,
 	"conversation-format":       true,
 	"sanitize-workspace-paths":  true,
-	"chosen-model":              true,
-	"rejected-model":            true,
-	"max-pairs-per-scenario":    true,
-	"max-chosen-thinking-chars": true,
 	"thinking-hygiene":          true,
+	"allow-thinking-divergence": true,
 	"require-both-think":        true,
-	"smpo-limit":                true,
 }
 
 // outerBranchTriggerFlags lists flags that turn the outer command's own
@@ -56,6 +52,7 @@ var outerBranchTriggerFlags = map[string]bool{
 	"scenario":              true,
 	"category":              true,
 	"model":                 true,
+	"judge":                 true,
 	"role":                  true,
 	"persona":               true,
 	"schema":                true,
@@ -120,14 +117,22 @@ func buildUnionQueryOptionsFromFlags(
 		)
 	}
 
+	if fmtMode == queryFormatSMPO && !cmd.Flags().Changed("conversation-format") {
+		flags.conversationFormat = string(evaluation.ConversationFormatStructured)
+	}
+
 	unionOpts := evaluation.QueryUnionOptions{
 		ExcludeSuites: flags.excludeSuites,
 		GroupBy:       groupBy,
 		SMPO: evaluation.CuratedSMPOOptions{
-			ChosenModels:        flags.chosenModels,
-			RejectedModels:      flags.rejectedModels,
-			MaxPairsPerScenario: flags.maxPairsPerScenario,
-			MaxChosenThinkChars: flags.maxChosenThinkingChars,
+			ChosenModels:            flags.chosenModels,
+			RejectedModels:          flags.rejectedModels,
+			MaxPairsPerScenario:     flags.maxPairsPerScenario,
+			MaxChosenThinkChars:     flags.maxChosenThinkingChars,
+			ThinkingHygiene:         flags.thinkingHygiene,
+			AllowThinkingDivergence: flags.allowThinkingDivergence,
+			RequireBothThink:        flags.requireBothThink,
+			MaxPairs:                flags.smpoLimit,
 		},
 		ConversationFormat:      evaluation.ConversationFormat(flags.conversationFormat),
 		SanitizeWorkspacePaths:  flags.sanitizeWorkspacePaths,

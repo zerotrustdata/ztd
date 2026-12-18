@@ -67,6 +67,8 @@ type TrainingJobDefinition struct {
 	SMPOThoughtWeight     float64              `json:"smpo_thought_weight,omitempty"`
 	SMPOIgnorePairWeights bool                 `json:"smpo_ignore_pair_weights,omitempty"`
 	CudaMemFraction       float64              `json:"cuda_mem_fraction,omitempty"`
+	EnableThinking        string               `json:"enable_thinking,omitempty"`
+	No4Bit                bool                 `json:"no_4bit,omitempty"`
 	MaxThinkingChars      int                  `json:"max_thinking_chars,omitempty"`
 	AllowSimulatedTools   bool                 `json:"allow_simulated_tools,omitempty"`
 	CheckThinkingHygiene  bool                 `json:"check_thinking_hygiene,omitempty"`
@@ -85,10 +87,14 @@ type TrainingJobDefinition struct {
 	// one chain: merge (no adapter for the baseline), convert to a bf16 GGUF,
 	// and quantize with Quantization. The baseline then scores the m0 model
 	// that chain builds, so base and trial differ only by the adapter.
-	BaseWeights      string `json:"base_weights,omitempty"`
-	Quantization     string `json:"quantization,omitempty"`
-	LlamaQuantizeBin string `json:"llama_quantize_bin,omitempty"`
-	Imatrix          string `json:"imatrix,omitempty"`
+	BaseWeights        string   `json:"base_weights,omitempty"`
+	Quantization       string   `json:"quantization,omitempty"`
+	LlamaQuantizeBin   string   `json:"llama_quantize_bin,omitempty"`
+	Imatrix            string   `json:"imatrix,omitempty"`
+	TokenEmbeddingType string   `json:"token_embedding_type,omitempty"`
+	TensorTypes        []string `json:"tensor_types,omitempty"`
+	Soup               []string `json:"soup,omitempty"`
+	SaveMergedHF       string   `json:"save_merged_hf,omitempty"`
 }
 
 // TrainingBaselineTag returns the router model ID of a base-weights job's m0
@@ -331,6 +337,20 @@ func validateTrainingJobDefinition(def TrainingJobDefinition) error {
 	}
 	if err := ValidateSMPOLossType(strings.TrimSpace(def.SMPOLossType)); err != nil {
 		return fmt.Errorf("training job %q: %w", def.Name, err)
+	}
+	if err := ValidateSMPOReference(strings.TrimSpace(def.SMPOReference)); err != nil {
+		return fmt.Errorf("training job %q: %w", def.Name, err)
+	}
+	if err := ValidateEnableThinking(strings.TrimSpace(def.EnableThinking)); err != nil {
+		return fmt.Errorf("training job %q: %w", def.Name, err)
+	}
+	if err := ValidateSoupTerms(def.Soup); err != nil {
+		return fmt.Errorf("training job %q: %w", def.Name, err)
+	}
+	for _, tt := range def.TensorTypes {
+		if strings.TrimSpace(tt) == "" {
+			return fmt.Errorf("training job %q --tensor-type entries must be non-empty: %w", def.Name, constants.ErrEvaluationFlagsInvalid)
+		}
 	}
 	if def.SMPOBeta < 0 || def.SMPOTargetMargin < 0 || def.SMPOSFTRatio < 0 {
 		return fmt.Errorf("training job %q SMPO hyperparameters must be non-negative: %w", def.Name, constants.ErrEvaluationFlagsInvalid)

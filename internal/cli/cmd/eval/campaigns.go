@@ -715,11 +715,7 @@ Examples:
 			if len(registry) == 0 {
 				return fmt.Errorf("evaluation: campaigns create: the model registry is empty\nFreeze or import models with one of:\nztd eval models freeze\nztd eval models import\n%w", constants.ErrEvaluationSelectionEmpty)
 			}
-			judge, err := evaluation.ResolveCampaignJudge(registry, judgeTag)
-			if err != nil {
-				return fmt.Errorf("evaluation: campaigns create: --judge: %w", err)
-			}
-			create := campaignCreateSpec{CampaignID: campaignID, Repetitions: reps, HoldContext: holdContext, SuiteID: suite, Platform: platformIdentity(cmd), Investigation: investigation, Judge: judge}
+			create := campaignCreateSpec{CampaignID: campaignID, Repetitions: reps, HoldContext: holdContext, SuiteID: suite, Platform: platformIdentity(cmd), Investigation: investigation}
 			if formationsSet {
 				create.FormationCatalog, err = newFormationCatalog(cfg.ProjectRoot).topologies()
 				if err != nil {
@@ -730,6 +726,15 @@ Examples:
 			} else if create.Variants, err = selector.Resolve(registry); err != nil {
 				return fmt.Errorf("evaluation: campaigns create: %w", err)
 			}
+			var judgeSubjects []*evalv1.ModelVariant
+			if !formationsSet {
+				judgeSubjects = create.Variants
+			}
+			judge, err := evaluation.ResolveCampaignJudgeForSubjects(registry, judgeTag, cmd.Flags().Changed("judge"), judgeSubjects)
+			if err != nil {
+				return fmt.Errorf("evaluation: campaigns create: --judge: %w", err)
+			}
+			create.Judge = judge
 			result, err := createCampaign(cmd.Context(), deps, fileSvc, create)
 			if err != nil {
 				return err

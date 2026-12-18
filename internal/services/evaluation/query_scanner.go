@@ -794,9 +794,12 @@ func sortedMapKeys(m map[string]bool) []string {
 // catalog digest that binds them. A campaign whose catalog cannot be loaded
 // has no scenarios and an empty digest.
 type queryCampaignCatalog struct {
-	scenarios map[string]*evalv1.EvaluationScenarioDefinition
-	digest    string
-	isMission bool
+	scenarios        map[string]*evalv1.EvaluationScenarioDefinition
+	digest           string
+	isMission        bool
+	judgeModelTag    string
+	judgeVariantID   string
+	judgeModelDigest string
 }
 
 type queryCatalogCache struct {
@@ -831,6 +834,7 @@ func (c *queryCatalogCache) forCampaign(
 
 	var catalog *evalv1.EvaluationScenarioCatalog
 	var isMission bool
+	var judgeModelTag, judgeVariantID, judgeModelDigest string
 	for _, st := range []*Store{preferred, c.activeStore, c.archivedStore} {
 		if st == nil {
 			continue
@@ -838,16 +842,26 @@ func (c *queryCatalogCache) forCampaign(
 		loaded, err := st.LoadScenarioCatalog(ctx, campaignID)
 		if err == nil && loaded != nil {
 			catalog = loaded
-			if spec, specErr := st.LoadCampaignSpec(ctx, campaignID); specErr == nil && spec != nil && spec.GetMission() != nil {
-				isMission = true
+			if spec, specErr := st.LoadCampaignSpec(ctx, campaignID); specErr == nil && spec != nil {
+				if spec.GetMission() != nil {
+					isMission = true
+				}
+				if jv := spec.GetJudgeVariant(); jv != nil {
+					judgeModelTag = jv.GetServedModelTag()
+					judgeVariantID = jv.GetVariantId()
+					judgeModelDigest = jv.GetModelDigest()
+				}
 			}
 			break
 		}
 	}
 
 	loaded := queryCampaignCatalog{
-		scenarios: make(map[string]*evalv1.EvaluationScenarioDefinition),
-		isMission: isMission,
+		scenarios:        make(map[string]*evalv1.EvaluationScenarioDefinition),
+		isMission:        isMission,
+		judgeModelTag:    judgeModelTag,
+		judgeVariantID:   judgeVariantID,
+		judgeModelDigest: judgeModelDigest,
 	}
 	if catalog != nil {
 		loaded.digest = catalog.GetCatalogDigest()

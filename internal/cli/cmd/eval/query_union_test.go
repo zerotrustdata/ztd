@@ -291,13 +291,18 @@ func TestQueryUnionFlagClassification_CoversAllRegisteredFlags(t *testing.T) {
 	registerQueryFlags(fs, &flags)
 
 	sharedOrWindow := map[string]bool{
-		"archived":           true,
-		"archived-only":      true,
-		"clean-conversation": true,
-		"exclude-suite":      true,
-		"sort":               true,
-		"limit":              true,
-		"offset":             true,
+		"archived":                  true,
+		"archived-only":             true,
+		"clean-conversation":        true,
+		"exclude-suite":             true,
+		"sort":                      true,
+		"limit":                     true,
+		"offset":                    true,
+		"chosen-model":              true,
+		"rejected-model":            true,
+		"max-pairs-per-scenario":    true,
+		"max-chosen-thinking-chars": true,
+		"smpo-limit":                true,
 	}
 
 	fs.VisitAll(func(f *pflag.Flag) {
@@ -316,4 +321,51 @@ func TestQueryUnionFlagClassification_CoversAllRegisteredFlags(t *testing.T) {
 		}
 		assert.Equal(t, 1, count, "flag --%s must belong to exactly one union classification set", f.Name)
 	})
+}
+
+func TestBuildUnionQueryOptions_SMPOBranchOverridesAndStructuredDefault(t *testing.T) {
+	t.Parallel()
+	var flags queryCLIFlags
+	cmd := &cobra.Command{Use: "query"}
+	registerQueryFlags(cmd.Flags(), &flags)
+	err := cmd.Flags().Parse([]string{
+		"--format", "smpo",
+		"--thinking-hygiene",
+		"--allow-thinking-divergence",
+		"--require-both-think",
+		"--max-chosen-thinking-chars", "1500",
+		"--max-pairs-per-scenario", "12",
+		"--smpo-limit", "240",
+		"--union", "--missions --max-chosen-thinking-chars 5000 --max-pairs-per-scenario 40 --smpo-limit 60",
+		"--union", "--role assistant --has-thinking --smpo-limit 40",
+	})
+	require.NoError(t, err)
+
+	opts, fmtMode, _, err := buildUnionQueryOptionsFromFlags(cmd, &flags)
+	require.NoError(t, err)
+	assert.Equal(t, queryFormatSMPO, fmtMode)
+	assert.Equal(t, evaluation.ConversationFormatStructured, opts.ConversationFormat)
+	assert.True(t, opts.SMPO.ThinkingHygiene)
+	assert.True(t, opts.SMPO.AllowThinkingDivergence)
+	assert.True(t, opts.SMPO.RequireBothThink)
+	assert.Equal(t, 240, opts.SMPO.MaxPairs)
+	require.Len(t, opts.Branches, 2)
+	assert.Equal(t, 5000, opts.Branches[0].Options.SMPO.MaxChosenThinkChars)
+	assert.Equal(t, 40, opts.Branches[0].Options.SMPO.MaxPairsPerScenario)
+	assert.Equal(t, 60, opts.Branches[0].Options.SMPO.MaxPairs)
+	assert.Equal(t, 40, opts.Branches[1].Options.SMPO.MaxPairs)
+	assert.Equal(t, 0, opts.Branches[1].Options.SMPO.MaxChosenThinkChars)
+
+	// --allow-thinking-divergence without --thinking-hygiene fails closed.
+	var badFlags queryCLIFlags
+	badCmd := &cobra.Command{Use: "query"}
+	registerQueryFlags(badCmd.Flags(), &badFlags)
+	require.NoError(t, badCmd.Flags().Parse([]string{
+		"--format", "smpo",
+		"--allow-thinking-divergence",
+		"--union", "--missions",
+		"--union", "--role assistant",
+	}))
+	_, _, _, err = buildUnionQueryOptionsFromFlags(badCmd, &badFlags)
+	require.ErrorIs(t, err, constants.ErrEvaluationFlagsInvalid)
 }

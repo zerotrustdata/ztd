@@ -343,3 +343,66 @@ func TestJobsCLI_CreateRefusesInvalidBundleAndPersistsTrainerOptions(t *testing.
 	assert.Equal(t, 32, st)
 	assert.Equal(t, "0.1842", loss)
 }
+
+func TestQuantizedMergeArgv_ParitySoupAndSaveMergedHF(t *testing.T) {
+	t.Parallel()
+	job := &evaluation.TrainingJob{
+		TrainingJobDefinition: evaluation.TrainingJobDefinition{
+			BaseWeights:        "/ckpt/gemma4",
+			Quantization:       "Q4_K_M",
+			Imatrix:            "/work/base.imatrix.gguf",
+			TokenEmbeddingType: "q6_k",
+			TensorTypes:        []string{`attn_q=q6_k`, `attn_k=q6_k`},
+			Soup:               []string{"0.85=/adapters/v81-lite36"},
+			SaveMergedHF:       "/work/merged-hf",
+			Cells:              []evaluation.TrainingMatrixCell{{Epochs: 1, Rank: 16}},
+		},
+	}
+
+	cellStep := &evaluation.TrainingJobStep{CellIndex: 0, TrialTag: "e2-e1-r16", OutputDir: "/work/e1-r16"}
+	cellArgv := quantizedMergeArgv("uv", "scripts/lora_merge.py", job, cellStep, "/llama/convert.py", "/llama/quantize", "/models/e2.gguf")
+	assert.NotContains(t, cellArgv, "--adapter")
+	assert.Contains(t, cellArgv, "--soup")
+	assert.Contains(t, cellArgv, "1.0="+filepath.Join("/work/e1-r16", constants.EvaluationTrainingAdapterDirname))
+	assert.Contains(t, cellArgv, "0.85=/adapters/v81-lite36")
+	assert.Contains(t, cellArgv, "--token-embedding-type")
+	assert.Contains(t, cellArgv, "q6_k")
+	assert.Contains(t, cellArgv, "--tensor-type")
+	assert.Contains(t, cellArgv, "attn_q=q6_k")
+	assert.Contains(t, cellArgv, "attn_k=q6_k")
+	assert.Contains(t, cellArgv, "--save-merged-hf")
+	assert.Contains(t, cellArgv, "/work/merged-hf")
+
+	// Baseline m0 keeps quantization parity (--token-embedding-type, --tensor-type, --imatrix)
+	// without applying adapters, soup terms, or saving a merged HF copy.
+	m0Step := &evaluation.TrainingJobStep{CellIndex: -1, TrialTag: "e2-m0", OutputDir: "/work/m0"}
+	m0Argv := quantizedMergeArgv("uv", "scripts/lora_merge.py", job, m0Step, "/llama/convert.py", "/llama/quantize", "/models/m0.gguf")
+	assert.NotContains(t, m0Argv, "--adapter")
+	assert.NotContains(t, m0Argv, "--soup")
+	assert.NotContains(t, m0Argv, "--save-merged-hf")
+	assert.Contains(t, m0Argv, "--token-embedding-type")
+	assert.Contains(t, m0Argv, "attn_q=q6_k")
+
+	// Multi-cell jobs isolate --save-merged-hf per TrialTag.
+	job.Cells = append(job.Cells, evaluation.TrainingMatrixCell{Epochs: 2, Rank: 16})
+	multiArgv := quantizedMergeArgv("uv", "scripts/lora_merge.py", job, cellStep, "/llama/convert.py", "/llama/quantize", "/models/e2.gguf")
+	assert.Contains(t, multiArgv, filepath.Join("/work/merged-hf", "e2-e1-r16"))
+
+	// Trainer argv passes --enable-thinking and --no-4bit.
+	tArgv := trainerArgv("uv", "scripts/lora.py", []string{"--model", "/ckpt"}, &evaluation.TrainingSet{
+		TrainPath:  "/work/train.jsonl",
+		AdapterDir: "/work/adapter",
+	}, evaluation.TrainingHyperparameters{
+		Epochs: 1, Rank: 16, LearningRate: 2e-5, MaxLength: 6144, Seed: 1,
+		EnableThinking: "off", No4Bit: true,
+	})
+	assert.Contains(t, tArgv, "--enable-thinking")
+	assert.Contains(t, tArgv, "off")
+	assert.Contains(t, tArgv, "--no-4bit")
+
+	require.ErrorIs(t, evaluation.ValidateEnableThinking("bogus"), constants.ErrEvaluationFlagsInvalid)
+	require.NoError(t, evaluation.ValidateEnableThinking("off"))
+	require.ErrorIs(t, evaluation.ValidateSoupTerms([]string{"not-a-term"}), constants.ErrEvaluationFlagsInvalid)
+	require.ErrorIs(t, evaluation.ValidateSoupTerms([]string{"nan=/tmp/a"}), constants.ErrEvaluationFlagsInvalid)
+	require.NoError(t, evaluation.ValidateSoupTerms([]string{"0.85=/adapters/v81"}))
+}

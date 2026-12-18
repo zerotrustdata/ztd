@@ -17,9 +17,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/services/fs"
@@ -67,6 +70,40 @@ type TrainingHyperparameters struct {
 	SMPOThoughtWeight     float64 `json:"smpo_thought_weight,omitempty"`
 	SMPOIgnorePairWeights bool    `json:"smpo_ignore_pair_weights,omitempty"`
 	CudaMemFraction       float64 `json:"cuda_mem_fraction,omitempty"`
+	EnableThinking        string  `json:"enable_thinking,omitempty"`
+	No4Bit                bool    `json:"no_4bit,omitempty"`
+}
+
+// ValidateEnableThinking validates the optional chat-template thinking mode
+// passed to scripts/lora.py (empty uses the trainer default "auto").
+func ValidateEnableThinking(raw string) error {
+	switch raw {
+	case "", "auto", "on", "off":
+		return nil
+	default:
+		return fmt.Errorf("evaluation: invalid --enable-thinking %q (valid: auto, on, off): %w", raw, constants.ErrEvaluationFlagsInvalid)
+	}
+}
+
+// ValidateSoupTerms validates repeatable WEIGHT=ADAPTER_DIR terms passed to
+// scripts/lora_merge.py --soup.
+func ValidateSoupTerms(terms []string) error {
+	for _, raw := range terms {
+		eq := strings.IndexByte(raw, '=')
+		if eq <= 0 || eq == len(raw)-1 {
+			return fmt.Errorf("evaluation: invalid --soup %q (expected WEIGHT=ADAPTER_DIR): %w", raw, constants.ErrEvaluationFlagsInvalid)
+		}
+		weightStr := strings.TrimSpace(raw[:eq])
+		dirStr := strings.TrimSpace(raw[eq+1:])
+		if dirStr == "" {
+			return fmt.Errorf("evaluation: invalid --soup %q (empty adapter directory): %w", raw, constants.ErrEvaluationFlagsInvalid)
+		}
+		w, err := strconv.ParseFloat(weightStr, 64)
+		if err != nil || math.IsNaN(w) || math.IsInf(w, 0) {
+			return fmt.Errorf("evaluation: invalid --soup %q (invalid finite weight %q): %w", raw, weightStr, constants.ErrEvaluationFlagsInvalid)
+		}
+	}
+	return nil
 }
 
 // ValidateLoraTargets validates the optional LoRA target-module selector passed

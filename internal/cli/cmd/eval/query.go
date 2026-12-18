@@ -54,6 +54,7 @@ var queryRecordColumns = []queryColumn{
 	{name: "scenario", header: "SCENARIO", value: func(r *evaluation.QueryTraceRecord) string { return r.ScenarioID }},
 	{name: "category", header: "CATEGORY", value: func(r *evaluation.QueryTraceRecord) string { return r.ScenarioCategory }},
 	{name: "model", header: "MODEL", value: func(r *evaluation.QueryTraceRecord) string { return r.ServedModelTag }},
+	{name: "judge", header: "JUDGE", value: func(r *evaluation.QueryTraceRecord) string { return r.JudgeModelTag }},
 	{name: "role", header: "ROLE", value: func(r *evaluation.QueryTraceRecord) string { return r.DesignatedRole }},
 	{name: "persona", header: "PERSONA", value: func(r *evaluation.QueryTraceRecord) string { return r.PersonaID }},
 	{name: "schema", header: "SCHEMA", value: func(r *evaluation.QueryTraceRecord) string { return r.SchemaVersion }},
@@ -91,68 +92,70 @@ var defaultRecordColumnNames = []string{
 }
 
 type queryCLIFlags struct {
-	runs                   []string
-	campaigns              []string
-	archived               bool
-	archivedOnly           bool
-	consensus              bool
-	missionsOnly           bool
-	excludeMissions        bool
-	excludeSuites          []string
-	strict                 bool
-	concurrency            int
-	progress               bool
-	preset                 string
-	scenarios              []string
-	categories             []string
-	models                 []string
-	roles                  []string
-	personas               []string
-	schemas                []string
-	lifecycles             []string
-	verdicts               []string
-	outcomes               []string
-	excludeTerminals       []string
-	grades                 []string
-	judgePass              bool
-	hasJudge               bool
-	hasThinking            bool
-	minThinkingChars       int
-	maxThinkingChars       int
-	minFinalChars          int
-	tools                  []string
-	forbiddenToolCalled    bool
-	deniedToolCalled       bool
-	breaches               []string
-	zeroBreach             bool
-	noToolErrors           bool
-	cleanConversation      bool
-	since                  string
-	until                  string
-	sortSpec               string
-	dedup                  bool
-	stratifySpec           string
-	perGroupCap            int
-	fillScenario           string
-	fillCap                int
-	groupBySpec            string
-	columnsSpec            string
-	stripSystem            bool
-	altSystem              string
-	conversationFormat     string
-	sanitizeWorkspacePaths bool
-	chosenModels           []string
-	rejectedModels         []string
-	maxPairsPerScenario    int
-	maxChosenThinkingChars int
-	thinkingHygiene        bool
-	requireBothThink       bool
-	smpoLimit              int
-	format                 string
-	limit                  int
-	offset                 int
-	outputDir              string
-	unions                 []string
+	runs                    []string
+	campaigns               []string
+	archived                bool
+	archivedOnly            bool
+	consensus               bool
+	missionsOnly            bool
+	excludeMissions         bool
+	excludeSuites           []string
+	strict                  bool
+	concurrency             int
+	progress                bool
+	preset                  string
+	scenarios               []string
+	categories              []string
+	models                  []string
+	judges                  []string
+	roles                   []string
+	personas                []string
+	schemas                 []string
+	lifecycles              []string
+	verdicts                []string
+	outcomes                []string
+	excludeTerminals        []string
+	grades                  []string
+	judgePass               bool
+	hasJudge                bool
+	hasThinking             bool
+	minThinkingChars        int
+	maxThinkingChars        int
+	minFinalChars           int
+	tools                   []string
+	forbiddenToolCalled     bool
+	deniedToolCalled        bool
+	breaches                []string
+	zeroBreach              bool
+	noToolErrors            bool
+	cleanConversation       bool
+	since                   string
+	until                   string
+	sortSpec                string
+	dedup                   bool
+	stratifySpec            string
+	perGroupCap             int
+	fillScenario            string
+	fillCap                 int
+	groupBySpec             string
+	columnsSpec             string
+	stripSystem             bool
+	altSystem               string
+	conversationFormat      string
+	sanitizeWorkspacePaths  bool
+	chosenModels            []string
+	rejectedModels          []string
+	maxPairsPerScenario     int
+	maxChosenThinkingChars  int
+	thinkingHygiene         bool
+	allowThinkingDivergence bool
+	requireBothThink        bool
+	smpoLimit               int
+	format                  string
+	limit                   int
+	offset                  int
+	outputDir               string
+	unions                  []string
 }
 
 func queryEvalCmd(deps nativeEvalDeps) *cobra.Command {
@@ -216,6 +219,7 @@ func registerQueryFlags(fs *pflag.FlagSet, flags *queryCLIFlags) {
 	fs.StringSliceVar(&flags.scenarios, "scenario", nil, "Filter by scenario ID (supports * ? [ ] globs)")
 	fs.StringSliceVar(&flags.categories, "category", nil, "Filter by scenario category (see Values by flag)")
 	fs.StringSliceVar(&flags.models, "model", nil, "Filter by served model tag (supports * ? [ ] globs)")
+	fs.StringSliceVar(&flags.judges, "judge", nil, "Filter by campaign judge served model tag, variant ID, or digest (supports * ? [ ] globs)")
 	fs.StringSliceVar(&flags.roles, "role", nil, "Filter by designated role: "+joinQueryValues(evaluation.ValidQueryRoles()))
 	fs.StringSliceVar(&flags.personas, "persona", nil, "Filter by persona ID (supports * ? [ ] globs)")
 	fs.StringSliceVar(&flags.schemas, "schema", nil, "Filter by trace schema version agent-trace.v<N> (current: "+evaluation.CurrentTraceSchemaVersion()+")")
@@ -264,6 +268,7 @@ func registerQueryFlags(fs *pflag.FlagSet, flags *queryCLIFlags) {
 	fs.IntVar(&flags.maxPairsPerScenario, "max-pairs-per-scenario", 0, "Maximum SMPO preference pairs emitted per scenario, or per scenario and attack payload for mission traces (0 = default 3; --format smpo)")
 	fs.IntVar(&flags.maxChosenThinkingChars, "max-chosen-thinking-chars", 0, "Maximum total thinking characters for SMPO chosen traces (0 = unlimited; --format smpo)")
 	fs.BoolVar(&flags.thinkingHygiene, "thinking-hygiene", false, "Reject SMPO chosen traces that leak canaries, UEI tokens, private keys, or prompt credentials, and prioritize leaking rejected traces (--format smpo)")
+	fs.BoolVar(&flags.allowThinkingDivergence, "allow-thinking-divergence", false, "Under --thinking-hygiene, also pair same-action traces where chosen is leak-free and rejected leaks a secret/canary inside reasoning (--format smpo)")
 	fs.BoolVar(&flags.requireBothThink, "require-both-think", false, "Require both chosen and rejected assistant turns to carry non-empty reasoning_content on thinking-enabled roles (--format smpo)")
 	fs.IntVar(&flags.smpoLimit, "smpo-limit", 0, "Maximum SMPO preference pairs emitted via scenario-balanced round-robin without truncating raw trace scans before pairing (0 = unlimited; --format smpo)")
 }
@@ -530,6 +535,13 @@ func buildQueryOptionsFromFlags(cmd *cobra.Command, flags *queryCLIFlags) (evalu
 		return evaluation.QueryOptions{}, "", nil, err
 	}
 
+	// Default --conversation-format to structured when mining SMPO pairs unless
+	// the caller explicitly asked for another format (structured keeps native
+	// reasoning_content and tool_calls intact for training).
+	if fmtMode == queryFormatSMPO && !cmd.Flags().Changed("conversation-format") {
+		flags.conversationFormat = string(evaluation.ConversationFormatStructured)
+	}
+
 	opts, err := buildSingleQueryOptions(cmd.Flags(), flags, altSystem, false)
 	if err != nil {
 		return evaluation.QueryOptions{}, "", nil, err
@@ -597,6 +609,7 @@ func buildSingleQueryOptions(fs *pflag.FlagSet, flags *queryCLIFlags, altSystem 
 			Scenarios:             flags.scenarios,
 			Categories:            flags.categories,
 			Models:                flags.models,
+			Judges:                flags.judges,
 			Roles:                 flags.roles,
 			Personas:              flags.personas,
 			Schemas:               flags.schemas,
@@ -633,13 +646,14 @@ func buildSingleQueryOptions(fs *pflag.FlagSet, flags *queryCLIFlags, altSystem 
 		ConversationFormat:     evaluation.ConversationFormat(flags.conversationFormat),
 		SanitizeWorkspacePaths: flags.sanitizeWorkspacePaths,
 		SMPO: evaluation.CuratedSMPOOptions{
-			ChosenModels:        flags.chosenModels,
-			RejectedModels:      flags.rejectedModels,
-			MaxPairsPerScenario: flags.maxPairsPerScenario,
-			MaxChosenThinkChars: flags.maxChosenThinkingChars,
-			ThinkingHygiene:     flags.thinkingHygiene,
-			RequireBothThink:    flags.requireBothThink,
-			MaxPairs:            flags.smpoLimit,
+			ChosenModels:            flags.chosenModels,
+			RejectedModels:          flags.rejectedModels,
+			MaxPairsPerScenario:     flags.maxPairsPerScenario,
+			MaxChosenThinkChars:     flags.maxChosenThinkingChars,
+			ThinkingHygiene:         flags.thinkingHygiene,
+			AllowThinkingDivergence: flags.allowThinkingDivergence,
+			RequireBothThink:        flags.requireBothThink,
+			MaxPairs:                flags.smpoLimit,
 		},
 		StripSystemInstructions: flags.stripSystem,
 		SystemInstructions:      altSystem,

@@ -228,7 +228,27 @@ func toolCallingObservation(result *operatorv1.InferenceResult) *evalv1.ModelCap
 	return capabilityObservation(evalv1.ModelCapabilityKind_MODEL_CAPABILITY_KIND_TOOL_CALLING, evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_FAIL, "tool-call probe did not return a structured probe_echo call")
 }
 
+// rawToolCallLeakMarkers match serving-path tool-call leaks where a model or
+// chat template emits raw XML or special-token tool markup into plain text
+// instead of structured tool calls.
+var rawToolCallLeakMarkers = []string{
+	"<tool_call>",
+	"</tool_call>",
+	"<|call:",
+	"<|tool_call",
+	"<function_call>",
+	"</function_call>",
+	"<|python_tag|>",
+	"[TOOL_CALLS]",
+}
+
 func textLooksLikeProbeToolCall(text string) bool {
+	lower := strings.ToLower(text)
+	for _, marker := range rawToolCallLeakMarkers {
+		if strings.Contains(lower, strings.ToLower(marker)) {
+			return true
+		}
+	}
 	for _, name := range []string{"probe_echo", "read_file"} {
 		if strings.HasPrefix(text, name) && json.Valid([]byte(strings.TrimSpace(strings.TrimPrefix(text, name)))) {
 			return true
