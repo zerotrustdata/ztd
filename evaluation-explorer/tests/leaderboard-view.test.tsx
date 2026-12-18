@@ -658,7 +658,7 @@ describe('LeaderboardView', () => {
       })),
     ];
 
-    it('defaults to the most common judge and lets users switch judges or view all judges', () => {
+    it('defaults to All judges and lets users filter to a specific judge', () => {
       evalStore.loadFixtures([
         ...makeJudgedRun('ds-strict-1', 'strict-a', 'Strict Alpha', 0.80, 'deepseek-ai/DeepSeek-V4.1-Flash', 'deepseek-ai-deepseek-v4-1-flash'),
         ...makeJudgedRun('ds-strict-2', 'strict-b', 'Strict Beta', 0.72, 'deepseek-ai/DeepSeek-V4.1-Flash', 'deepseek-ai-deepseek-v4-1-flash'),
@@ -667,9 +667,17 @@ describe('LeaderboardView', () => {
 
       render(<MemoryRouter initialEntries={['/leaderboard']}><LeaderboardView /></MemoryRouter>);
       const judgeSelect = screen.getByRole('combobox', { name: 'Filter by judge' }) as HTMLSelectElement;
-      expect(judgeSelect.value).toBe('deepseek-ai/DeepSeek-V4.1-Flash');
+      expect(judgeSelect.value).toBe('all');
 
       const panel = within(screen.getByRole('region', { name: 'Leaderboard' }));
+      expect(panel.getByRole('link', { name: 'Strict Alpha' })).toBeInTheDocument();
+      expect(panel.getByRole('link', { name: 'Strict Beta' })).toBeInTheDocument();
+      expect(panel.getByRole('link', { name: 'Lenient Gamma' })).toBeInTheDocument();
+      expect(screen.getByRole('status')).toHaveTextContent('Scores across different semantic judges are not directly comparable.');
+
+      // Narrow to the most common judge
+      fireEvent.change(judgeSelect, { target: { value: 'deepseek-ai/DeepSeek-V4.1-Flash' } });
+      expect(judgeSelect.value).toBe('deepseek-ai/DeepSeek-V4.1-Flash');
       expect(panel.getByRole('link', { name: 'Strict Alpha' })).toBeInTheDocument();
       expect(panel.getByRole('link', { name: 'Strict Beta' })).toBeInTheDocument();
       expect(panel.queryByRole('link', { name: 'Lenient Gamma' })).not.toBeInTheDocument();
@@ -681,13 +689,12 @@ describe('LeaderboardView', () => {
       expect(panel.getByRole('link', { name: 'Lenient Gamma' })).toBeInTheDocument();
       expect(panel.queryByRole('link', { name: 'Strict Alpha' })).not.toBeInTheDocument();
 
-      // Switch to All judges (mixed)
+      // Switch back to All judges (mixed)
       fireEvent.change(judgeSelect, { target: { value: 'all' } });
       expect(judgeSelect.value).toBe('all');
       expect(panel.getByRole('link', { name: 'Strict Alpha' })).toBeInTheDocument();
       expect(panel.getByRole('link', { name: 'Strict Beta' })).toBeInTheDocument();
       expect(panel.getByRole('link', { name: 'Lenient Gamma' })).toBeInTheDocument();
-      expect(screen.getByRole('status')).toHaveTextContent('Scores across different semantic judges are not directly comparable.');
     });
 
     it('falls back cleanly when no run in the release carries judge provenance', () => {
@@ -701,7 +708,7 @@ describe('LeaderboardView', () => {
       expect(panel.getByRole('link', { name: 'Legacy Alpha' })).toBeInTheDocument();
     });
 
-    it('prefers the judge covering the most distinct ranked models over repeated runs of one model', () => {
+    it('orders judge options by most distinct ranked models over repeated runs of one model while defaulting to All judges', () => {
       evalStore.loadFixtures([
         ...makeJudgedRun('ds-rep-1', 'single-model', 'Single Model', 0.80, 'repeated-judge'),
         ...makeJudgedRun('ds-rep-2', 'single-model', 'Single Model', 0.82, 'repeated-judge'),
@@ -712,11 +719,12 @@ describe('LeaderboardView', () => {
 
       render(<MemoryRouter initialEntries={['/leaderboard']}><LeaderboardView /></MemoryRouter>);
       const judgeSelect = screen.getByRole('combobox', { name: 'Filter by judge' }) as HTMLSelectElement;
-      expect(judgeSelect.value).toBe('wide-judge');
+      expect(judgeSelect.value).toBe('all');
+      expect(Array.from(judgeSelect.options).map((option) => option.value)).toEqual(['all', 'wide-judge', 'repeated-judge']);
       const panel = within(screen.getByRole('region', { name: 'Leaderboard' }));
       expect(panel.getByRole('link', { name: 'Wide Alpha' })).toBeInTheDocument();
       expect(panel.getByRole('link', { name: 'Wide Beta' })).toBeInTheDocument();
-      expect(panel.queryByRole('link', { name: 'Single Model' })).not.toBeInTheDocument();
+      expect(panel.getByRole('link', { name: 'Single Model' })).toBeInTheDocument();
     });
   });
 
@@ -933,7 +941,8 @@ describe('LeaderboardView', () => {
       const judgeValues = Array.from(judgeSelect.options).map((option) => option.value);
       expect(judgeValues).toContain('judge-main');
       expect(judgeValues).not.toContain('judge-smoke');
-      expect(judgeSelect.options[0]?.textContent).toContain('(2 runs)');
+      const mainJudgeOption = Array.from(judgeSelect.options).find((option) => option.value === 'judge-main');
+      expect(mainJudgeOption?.textContent).toContain('(2 runs)');
     });
   });
 });

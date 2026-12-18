@@ -2014,13 +2014,10 @@ export function leaderboardJudgeOptions(
   return rankLeaderboardDimensionOptions(models, evaluations, evaluationJudgeKey);
 }
 
-/** The default judge for the Leaderboard: the most common recorded judge in the active release,
- *  or LEADERBOARD_JUDGE_ALL when no evaluation in the release carries judge metadata. */
-export function defaultLeaderboardJudge(
-  models: ModelSummary[],
-  evaluations: EvaluationSummary[],
-): string {
-  return leaderboardJudgeOptions(models, evaluations)[0]?.key ?? LEADERBOARD_JUDGE_ALL;
+/** The default judge for the Leaderboard: all judges, so runs from every recorded judge appear
+ *  together unless the user narrows to a single judge. */
+export function defaultLeaderboardJudge(): string {
+  return LEADERBOARD_JUDGE_ALL;
 }
 
 /** Restrict Leaderboard models and evaluations to runs scored by the selected judge.
