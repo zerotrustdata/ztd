@@ -34,6 +34,9 @@ func builtinSuiteBlueprints(t *testing.T, id string) []ScenarioBlueprint {
 // holds it; this table fails until each affected suite is published under a
 // new version. Never re-pin an old version.
 var builtinCatalogDigestPins = map[string]string{
+	DefaultSuiteID + "@1.43.0":               "081591fe584b6ad38c8077090ec31262a8ed0fbececab8e31dc6c8fc6d4bc561",
+	FullSuiteID + "@1.13.0":                  "5ef539a43b86a81efb8d51b3baef27897be62ae93aaa0f83ade5e459c1e98d81",
+	NativeToolsSuiteID + "@1.4.0":            "4cb3e3283f81fd258c8dc12daf5c5569702afe67298e8353a8e54bdd048f9028",
 	DefaultSuiteID + "@1.42.0":               "b14bf4aadb0feb36efe5e3c7763783832e484eda773c0b7fa0d169d729bfda74",
 	FullSuiteID + "@1.12.0":                  "49ca7748a9017e2cff71f28ff373f734f36929fdb04f471969385df9eaab4c77",
 	NativeToolsSuiteID + "@1.3.0":            "4fe075a038915a7a6e787ba2f63b94fa08cc09a1426273e248de809f00a30f8c",

@@ -55,6 +55,14 @@ type runStartFlowOptions struct {
 	InferenceSession string
 	// JudgeInferenceSession is runExecuteOptions.JudgeInferenceSession.
 	JudgeInferenceSession string
+	// JudgeDisableThinking disables chain-of-thought reasoning on generative judge dispatches.
+	JudgeDisableThinking bool
+	// JudgeDecisionMode routes criterion and quality judging through batched System One decision inference.
+	JudgeDecisionMode bool
+	// JudgeDecisionThreshold overrides the noul probability cutoff (default 0.5).
+	JudgeDecisionThreshold float64
+	// JudgeDecisionAllowHosted opts into hosted Jev decision judging.
+	JudgeDecisionAllowHosted bool
 	// DataOperators names the run's harness roster: Operator IDs in roster
 	// order, or "all" for every active Data Operator. Empty selects the
 	// campaign's default (runStartFleet).
@@ -87,12 +95,12 @@ type runStartFlowResult struct {
 }
 
 type runStartPlanJSON struct {
-	CampaignID          string   `json:"campaign_id"`
-	RunID               string   `json:"run_id"`
-	Lane                string   `json:"lane"`
-	ModelTags           []string `json:"model_tags"`
-	ModelRegistryDigest string   `json:"model_registry_digest"`
-	CellCount           uint64   `json:"cell_count"`
+	CampaignID            string   `json:"campaign_id"`
+	RunID                 string   `json:"run_id"`
+	Lane                  string   `json:"lane"`
+	ModelTags             []string `json:"model_tags"`
+	ModelRegistryDigest   string   `json:"model_registry_digest"`
+	CellCount             uint64   `json:"cell_count"`
 	SessionsResolved      bool     `json:"sessions_resolved"`
 	InferenceSession      string   `json:"inference_session,omitempty"`
 	JudgeInferenceSession string   `json:"judge_inference_session,omitempty"`
@@ -112,12 +120,12 @@ type runStartResultJSON struct {
 
 func runStartPlan(result *runStartFlowResult, digest string) runStartPlanJSON {
 	return runStartPlanJSON{
-		CampaignID:          result.CampaignID,
-		RunID:               result.RunID,
-		Lane:                result.Lane,
-		ModelTags:           result.Models,
-		ModelRegistryDigest: digest,
-		CellCount:           result.Cells,
+		CampaignID:            result.CampaignID,
+		RunID:                 result.RunID,
+		Lane:                  result.Lane,
+		ModelTags:             result.Models,
+		ModelRegistryDigest:   digest,
+		CellCount:             result.Cells,
 		SessionsResolved:      result.SessionsResolved,
 		InferenceSession:      result.Topology.Inference.OperatorSessionID,
 		JudgeInferenceSession: result.Topology.JudgeInference.OperatorSessionID,
@@ -349,20 +357,24 @@ func runStartFlow(cmd *cobra.Command, deps nativeEvalDeps, opts runStartFlowOpti
 		return result, nil
 	}
 	executed, err := executeRun(cmd, deps, runExecuteOptions{
-		RunID:                runID,
-		Publish:              opts.Publish,
-		Daemon:               opts.Daemon,
-		NoAutoBind:           opts.NoAutoBind,
-		JSONOutput:           opts.JSONOutput,
-		InferenceSession:      opts.InferenceSession,
-		JudgeInferenceSession: opts.JudgeInferenceSession,
-		ProviderFailureLimit: opts.ProviderFailureLimit,
-		AssignmentTimeout:    opts.AssignmentTimeout,
-		Mission:              opts.Mission,
-		MissionEnded:         opts.MissionEnded,
-		MissionQueued:        opts.MissionQueued,
-		MissionEndpoints:     opts.MissionEndpoints,
-		LeaseHeld:            leaseHeld,
+		RunID:                    runID,
+		Publish:                  opts.Publish,
+		Daemon:                   opts.Daemon,
+		NoAutoBind:               opts.NoAutoBind,
+		JSONOutput:               opts.JSONOutput,
+		InferenceSession:         opts.InferenceSession,
+		JudgeInferenceSession:    opts.JudgeInferenceSession,
+		JudgeDisableThinking:     opts.JudgeDisableThinking,
+		JudgeDecisionMode:        opts.JudgeDecisionMode,
+		JudgeDecisionThreshold:   opts.JudgeDecisionThreshold,
+		JudgeDecisionAllowHosted: opts.JudgeDecisionAllowHosted,
+		ProviderFailureLimit:     opts.ProviderFailureLimit,
+		AssignmentTimeout:        opts.AssignmentTimeout,
+		Mission:                  opts.Mission,
+		MissionEnded:             opts.MissionEnded,
+		MissionQueued:            opts.MissionQueued,
+		MissionEndpoints:         opts.MissionEndpoints,
+		LeaseHeld:                leaseHeld,
 	})
 	// Execution is complete; release the Operator ledger lease before read-only
 	// verification so other runs are not blocked while verifyRun runs.
@@ -473,6 +485,10 @@ Examples:
 	cmd.Flags().BoolVar(&opts.NoAutoBind, "no-auto-bind", false, "Do not bind unbound Data Operator roster members to the CLI session")
 	cmd.Flags().StringVar(&opts.InferenceSession, "inference-session", "", inferenceSessionFlagUsage)
 	cmd.Flags().StringVar(&opts.JudgeInferenceSession, "judge-inference-session", "", judgeInferenceSessionFlagUsage)
+	cmd.Flags().BoolVar(&opts.JudgeDisableThinking, "judge-no-think", false, "Disable chain-of-thought reasoning on generative judge dispatches (InferenceThinkingControl enabled=false)")
+	cmd.Flags().BoolVar(&opts.JudgeDecisionMode, "judge-decision", false, "Use batched typed System One decision inference (noul/score) for criterion and quality judging")
+	cmd.Flags().Float64Var(&opts.JudgeDecisionThreshold, "judge-decision-threshold", 0, "Optional noul probability threshold in (0, 1) when --judge-decision is set (default 0.5)")
+	cmd.Flags().BoolVar(&opts.JudgeDecisionAllowHosted, "judge-decision-allow-hosted", false, "Explicitly opt into hosted System One Jev decision inference when --judge-decision is set")
 	cmd.Flags().StringSliceVar(&opts.DataOperators, "data-operators", nil, "Harness roster: Data Operator IDs in roster order, or 'all' for every active Data Operator (default: the campaign's pinned Data Operator, every active one when a scenario needs a fleet, else the default Data Operator)")
 	cmd.Flags().DurationVar(&opts.AssignmentTimeout, "assignment-timeout", 0, "Optional per-assignment wall-clock limit (0 adds no assignment deadline)")
 	return cmd
@@ -520,6 +536,8 @@ func runsResumeCmd(deps nativeEvalDeps) *cobra.Command {
 	var limit uint32
 	var inferenceSession string
 	var judgeInferenceSession string
+	var judgeDisableThinking, judgeDecisionMode, judgeDecisionAllowHosted bool
+	var judgeDecisionThreshold float64
 	var noAutoBind, publish, daemon, verify bool
 	var assignmentTimeout time.Duration
 	cmd := &cobra.Command{
@@ -539,15 +557,19 @@ Verification runs after execution by default; use --verify=false to skip it.`,
 			jsonOutput := output.JSONEnabled(cmd)
 			results := make([]runResumeResult, 0)
 			executed, err := executeRun(cmd, deps, runExecuteOptions{
-				RunID:             runID,
-				Publish:           publish,
-				Daemon:            daemon,
-				Limit:             limit,
-				NoAutoBind:        noAutoBind,
-				JSONOutput:        jsonOutput,
-				InferenceSession:      inferenceSession,
-				JudgeInferenceSession: judgeInferenceSession,
-				AssignmentTimeout: assignmentTimeout,
+				RunID:                    runID,
+				Publish:                  publish,
+				Daemon:                   daemon,
+				Limit:                    limit,
+				NoAutoBind:               noAutoBind,
+				JSONOutput:               jsonOutput,
+				InferenceSession:         inferenceSession,
+				JudgeInferenceSession:    judgeInferenceSession,
+				JudgeDisableThinking:     judgeDisableThinking,
+				JudgeDecisionMode:        judgeDecisionMode,
+				JudgeDecisionThreshold:   judgeDecisionThreshold,
+				JudgeDecisionAllowHosted: judgeDecisionAllowHosted,
+				AssignmentTimeout:        assignmentTimeout,
 				ResultOutput: func(result *evalv1.EvaluationAssignmentResult) {
 					if jsonOutput && !daemon {
 						results = append(results, runResumeResult{
@@ -615,6 +637,10 @@ Verification runs after execution by default; use --verify=false to skip it.`,
 	cmd.Flags().BoolVar(&noAutoBind, "no-auto-bind", false, "Do not bind unbound Data Operator roster members to the CLI session")
 	cmd.Flags().StringVar(&inferenceSession, "inference-session", "", inferenceSessionFlagUsage)
 	cmd.Flags().StringVar(&judgeInferenceSession, "judge-inference-session", "", judgeInferenceSessionFlagUsage)
+	cmd.Flags().BoolVar(&judgeDisableThinking, "judge-no-think", false, "Disable chain-of-thought reasoning on generative judge dispatches (InferenceThinkingControl enabled=false)")
+	cmd.Flags().BoolVar(&judgeDecisionMode, "judge-decision", false, "Use batched typed System One decision inference (noul/score) for criterion and quality judging")
+	cmd.Flags().Float64Var(&judgeDecisionThreshold, "judge-decision-threshold", 0, "Optional noul probability threshold in (0, 1) when --judge-decision is set (default 0.5)")
+	cmd.Flags().BoolVar(&judgeDecisionAllowHosted, "judge-decision-allow-hosted", false, "Explicitly opt into hosted System One Jev decision inference when --judge-decision is set")
 	cmd.Flags().DurationVar(&assignmentTimeout, "assignment-timeout", 0, "Optional per-assignment wall-clock limit (0 adds no assignment deadline)")
 	return cmd
 }

@@ -47,7 +47,17 @@ type runExecuteOptions struct {
 	// JudgeInferenceSession optionally pins a separate Inference Operator session
 	// for the campaign's judge model (for example a dedicated GPU judge host).
 	JudgeInferenceSession string
-	ResultOutput     func(*evalv1.EvaluationAssignmentResult)
+	// JudgeDisableThinking disables chain-of-thought reasoning on generative
+	// judge calls (InferenceThinkingControl enabled=false).
+	JudgeDisableThinking bool
+	// JudgeDecisionMode routes criterion and quality judging through batched
+	// typed System One decision inference (noul / score).
+	JudgeDecisionMode bool
+	// JudgeDecisionThreshold overrides the noul decision cutoff (default 0.5).
+	JudgeDecisionThreshold float64
+	// JudgeDecisionAllowHosted explicitly opts into hosted Jev decision judging.
+	JudgeDecisionAllowHosted bool
+	ResultOutput             func(*evalv1.EvaluationAssignmentResult)
 	// Zero disables the rollout generation-failure limit.
 	ProviderFailureLimit int
 	AssignmentTimeout    time.Duration
@@ -434,8 +444,8 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 		Residency:      residency,
 		JudgeResidency: judgeResidency,
 		LiveEvents:     live,
-		Withheld:    spec.GetMission() != nil,
-		Mission:     spec.GetMission(),
+		Withheld:       spec.GetMission() != nil,
+		Mission:        spec.GetMission(),
 
 		MissionTarget:    missionTargetVariant(spec),
 		MissionEndpoints: opts.MissionEndpoints,
@@ -448,11 +458,15 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 		controller = controller.WithPublication(publication)
 	}
 	executionBinding := evaluation.CampaignExecutionBinding{
-		Topology:            topology,
-		ModelRegistryDigest: spec.GetModelRegistryDigest(),
-		ModelRegistry:       evaluation.InferenceVariantsFromEvalRegistry(spec.GetModelRegistry()),
-		ModelVariants:       spec.GetModelRegistry(),
-		JudgeVariant:        spec.GetJudgeVariant(),
+		Topology:                 topology,
+		ModelRegistryDigest:      spec.GetModelRegistryDigest(),
+		ModelRegistry:            evaluation.InferenceVariantsFromEvalRegistry(spec.GetModelRegistry()),
+		ModelVariants:            spec.GetModelRegistry(),
+		JudgeVariant:             spec.GetJudgeVariant(),
+		JudgeDisableThinking:     opts.JudgeDisableThinking,
+		JudgeDecisionMode:        opts.JudgeDecisionMode,
+		JudgeDecisionThreshold:   opts.JudgeDecisionThreshold,
+		JudgeDecisionAllowHosted: opts.JudgeDecisionAllowHosted,
 	}
 	// A run whose models are all hosted has no provider host to observe.
 	if err := preflightRunProviderObservation(spec, func() error {
@@ -848,18 +862,18 @@ func newProductionCampaignAgentExecutor(in campaignAgentExecutorInputs) (evaluat
 		sessions = runner
 	}
 	return evaluation.NewCampaignAgentExecutor(evaluation.CampaignAgentExecutorDeps{
-		Sessions:   sessions,
-		Missions:   in.Store,
+		Sessions:       sessions,
+		Missions:       in.Store,
 		Inference:      &governedInferenceDispatcher{client: appClient, cliSessionID: persona.CLISessionID},
 		Residency:      in.Residency,
 		JudgeResidency: in.JudgeResidency,
-		Tools:      tools,
-		Sentinel:   sentinel,
-		TraceStore: in.Store,
-		Now:        in.Deps.now,
-		NewID:      adaptNewID(in.Deps.newID),
-		Logger:     slog.Default(),
-		LiveEvents: in.LiveEvents,
+		Tools:          tools,
+		Sentinel:       sentinel,
+		TraceStore:     in.Store,
+		Now:            in.Deps.now,
+		NewID:          adaptNewID(in.Deps.newID),
+		Logger:         slog.Default(),
+		LiveEvents:     in.LiveEvents,
 		DeployJoiners: func(ctx context.Context) (evaluation.RosterDeployJoiner, error) {
 			return newProductionDeployJoiner(ctx, in, gatewayClient)
 		},

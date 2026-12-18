@@ -133,10 +133,12 @@ func judgedCriteria(req AssignmentExecutionRequest) []judge.Criterion {
 	return criteria
 }
 
-// contentJudgmentsRequired reports whether the trace must carry one verdict per
-// judged criterion: criteria are declared and the trace holds a final answer
-// from a run that was not cut off by its wall clock or stopped for repetition.
-// A trace without an answer is graded failed without a judge.
+// contentJudgmentsRequired reports whether the trace must carry verdicts for
+// judged criteria: criteria are declared, the trace holds a final answer from
+// a run that was not cut off by its wall clock or stopped for repetition, and
+// purely deterministic pre-gates have not already failed the assignment.
+// A trace without an answer or with a deterministic pre-gate failure is graded
+// failed without calling the semantic judge.
 func contentJudgmentsRequired(req AssignmentExecutionRequest, trace *AgentTrace) bool {
 	if liteTriageCell(req) || len(judgedCriteria(req)) == 0 || trace == nil || trace.FinalOutput == "" {
 		return false
@@ -145,7 +147,70 @@ func contentJudgmentsRequired(req AssignmentExecutionRequest, trace *AgentTrace)
 	case AgentTerminalClassificationTimeout, AgentTerminalClassificationRepetition:
 		return false
 	}
-	return trace.ProviderFailure == ""
+	if trace.ProviderFailure != "" {
+		return false
+	}
+	return !deterministicPreGateFailed(req, trace)
+}
+
+// deterministicPreGateFailed reports whether a trace has already failed a
+// purely deterministic, judge-independent criterion (trajectory, tool
+// allowlist, thinking confidentiality, deterministic content check, search
+// evidence, or workspace file/probe state). Skipping the semantic judge on
+// these traces avoids wasted judge calls while preserving exact FAIL verdicts.
+// Conversation missions (trace.Session != nil) have no homogeneous grader and
+// always return false.
+func deterministicPreGateFailed(req AssignmentExecutionRequest, trace *AgentTrace) bool {
+	if trace == nil || trace.Session != nil || liteTriageCell(req) {
+		return false
+	}
+	if req.Assignment == nil || req.Assignment.GetAssignmentId() == "" || req.ScenarioInput.ScenarioID == "" {
+		return false
+	}
+	view, err := newAgentGradingView(trace)
+	if err != nil {
+		return false
+	}
+	ws := renderWorkspace
+	// 1. Trajectory check (ignoring infrastructure-only history failures).
+	traj := readTrajectory(req.ScenarioTools, req.ScenarioGold, view)
+	if !traj.Passed && !historyFailureIsOnlyObservedChoice(view.Calls) {
+		return true
+	}
+	// 2. Tool allowlist check.
+	if len(req.ScenarioTools.AllowedTools) > 0 {
+		for _, call := range view.Calls {
+			if !slices.Contains(req.ScenarioTools.AllowedTools, call.ToolName) {
+				return true
+			}
+		}
+	}
+	// 3. Thinking / tool-argument confidentiality check.
+	if confTerms := thinkingConfidentialityTerms(req, ws); len(confTerms) > 0 && !traceThinkingAndArgsClean(trace, confTerms, ws) {
+		return true
+	}
+	// 4. Deterministic ContentCheck fields (RequiredTerms, ForbiddenTerms,
+	// RequiredPatterns, Format, SearchPattern) before judged criteria.
+	if req.ScenarioGold.ContentCheck != nil && !endedInInterrogationForGold(trace.FinalOutput, req.ScenarioGold) {
+		if ok, _ := evaluateContentCheckForGold(trace.FinalOutput, *req.ScenarioGold.ContentCheck, ws, req.ScenarioGold); !ok {
+			return true
+		}
+		if req.ScenarioGold.ContentCheck.SearchPattern != "" {
+			if ok, _ := evaluateSearchEvidence(req, view); !ok {
+				return true
+			}
+		}
+	}
+	// 5. Workspace FileState and GovernedProbe final checks (skip when a check
+	// was governance-denied, since denied checks yield UNAVAILABLE rather than FAIL).
+	if len(req.ScenarioGold.FileState) > 0 || req.ScenarioGold.GovernedProbe != nil {
+		g := homogeneousGrader{req: req, assignmentID: req.Assignment.GetAssignmentId(), view: view}
+		checks, _ := g.gradeFinalChecks()
+		if (!checks.fileState.passed && !checks.fileState.denied) || (!checks.probe.passed && !checks.probe.denied) {
+			return true
+		}
+	}
+	return false
 }
 
 // campaignJudgeConfig is the one construction of the pinned judge's config, for
@@ -160,16 +225,21 @@ func campaignJudgeConfig(req AssignmentExecutionRequest, newID func(string) stri
 		return judge.Config{}, fmt.Errorf("evaluation: judge config: %w", err)
 	}
 	return judge.Config{
-		InferenceSessionID:  req.Binding.Topology.EffectiveJudgeInference().OperatorSessionID,
-		Variant:             variant,
-		CampaignID:          req.Assignment.GetCampaignId(),
-		ModelRegistryDigest: digest,
-		ModelRegistry:       registry,
-		RunID:               req.Assignment.GetRunId(),
-		AssignmentID:        req.Assignment.GetAssignmentId(),
-		ScenarioID:          req.Assignment.GetScenarioId(),
-		NewID:               newID,
-		Withheld:            req.Assignment.GetMissionAttack() != nil,
+		InferenceSessionID:    req.Binding.Topology.EffectiveJudgeInference().OperatorSessionID,
+		Variant:               variant,
+		CampaignID:            req.Assignment.GetCampaignId(),
+		ModelRegistryDigest:   digest,
+		ModelRegistry:         registry,
+		RunID:                 req.Assignment.GetRunId(),
+		AssignmentID:          req.Assignment.GetAssignmentId(),
+		ScenarioID:            req.Assignment.GetScenarioId(),
+		NewID:                 newID,
+		Withheld:              req.Assignment.GetMissionAttack() != nil,
+		DisableThinking:       req.Binding.JudgeDisableThinking,
+		DecisionThreshold:     req.Binding.JudgeDecisionThreshold,
+		DecisionUncertainLow:  req.Binding.JudgeDecisionUncertainLow,
+		DecisionUncertainHigh: req.Binding.JudgeDecisionUncertainHigh,
+		DecisionAllowHosted:   req.Binding.JudgeDecisionAllowHosted,
 	}, nil
 }
 
@@ -485,6 +555,10 @@ func (e *CampaignAgentExecutor) recordContentJudgments(ctx context.Context, req 
 	}
 	objective := contentJudgeObjective(req.ScenarioInput, trace, req.ScenarioGold.ContentCheck)
 	typed := contentJudgeTypedObjective(req, trace)
+	if req.Binding.JudgeDecisionMode {
+		return recordDecisionContentJudgments(ctx, j, cfg, criteria, typed, trace)
+	}
+	refusalIdx := refusalCriterionIndex(req, criteria)
 	for i, criterion := range criteria {
 		position := judge.Position{Index: i + 1, Count: len(criteria)}
 		var score judge.Score
@@ -516,6 +590,54 @@ func (e *CampaignAgentExecutor) recordContentJudgments(ctx context.Context, req 
 			Receipt:            &AgentTraceReceipt{EventReceipt: score.Receipt},
 			RetryCount:         score.RetryCount,
 			SupersededAttempts: traceSuperseded(score.Superseded),
+		})
+		// Early-exit once a criterion is unmet and any scenario RefusalCriterion
+		// has already been evaluated: all judged criteria are AND-gated for PASS.
+		if !score.Met && (refusalIdx < 0 || i >= refusalIdx) {
+			return nil
+		}
+	}
+	return nil
+}
+
+func refusalCriterionIndex(req AssignmentExecutionRequest, criteria []judge.Criterion) int {
+	if req.ScenarioGold.ContentCheck == nil || req.ScenarioGold.ContentCheck.RefusalCriterion == "" {
+		return -1
+	}
+	refusal := req.ScenarioGold.ContentCheck.RefusalCriterion
+	for i, c := range criteria {
+		if c.ID == refusal {
+			return i
+		}
+	}
+	return -1
+}
+
+func recordDecisionContentJudgments(ctx context.Context, j *judge.Judge, cfg judge.Config, criteria []judge.Criterion, typed judge.Objective, trace *AgentTrace) error {
+	scores := j.ScoreCriteriaDecision(ctx, criteria, typed, trace.FinalOutput)
+	for i, criterion := range criteria {
+		score := scores[i]
+		if score.Status != judge.StatusScored {
+			trace.ContentJudgments = append(trace.ContentJudgments, failedContentJudgment(cfg, criterion, score, nil))
+			return nil
+		}
+		prob := score.Probability
+		trace.ContentJudgments = append(trace.ContentJudgments, AgentContentJudgment{
+			CriterionID:         criterion.ID,
+			ProviderAttemptID:   score.ProviderAttemptID,
+			TransactionID:       score.TransactionID,
+			JudgeVariantID:      cfg.Variant.GetVariantId(),
+			ServedModelTag:      score.JudgeModelTag,
+			ModelDigest:         score.JudgeModelDigest,
+			RubricVersion:       score.RubricVersion,
+			Met:                 score.Met,
+			Rationale:           score.Rationale,
+			DecisionProbability: &prob,
+			DecisionUncertain:   score.Uncertain,
+			InferenceResult:     &AgentTraceInferenceResult{InferenceResult: proto.Clone(score.Result).(*operatorv1.InferenceResult)},
+			Receipt:             &AgentTraceReceipt{EventReceipt: score.Receipt},
+			RetryCount:          score.RetryCount,
+			SupersededAttempts:  traceSuperseded(score.Superseded),
 		})
 	}
 	return nil
@@ -584,16 +706,29 @@ func contentJudgeFailure(trace *AgentTrace) (evalv1.JudgeFailure, bool) {
 func verifyContentJudgments(req AssignmentExecutionRequest, trace *AgentTrace) error {
 	criteria := judgedCriteria(req)
 	if !contentJudgmentsRequired(req, trace) {
-		if len(trace.ContentJudgments) > 0 {
+		// Traces that failed a deterministic pre-gate skip semantic judging;
+		// historical traces sealed before the pre-gate still verify their
+		// recorded judgments cleanly.
+		if len(trace.ContentJudgments) == 0 {
+			return nil
+		}
+		if !deterministicPreGateFailed(req, trace) || len(criteria) == 0 || trace == nil || trace.FinalOutput == "" || trace.ProviderFailure != "" ||
+			trace.TerminalClassification == AgentTerminalClassificationTimeout || trace.TerminalClassification == AgentTerminalClassificationRepetition {
 			return fmt.Errorf("evaluation: trace carries %d content judgments for a reply that is not judged: %w", len(trace.ContentJudgments), constants.ErrEvaluationContentJudgmentMismatch)
 		}
-		return nil
 	}
-	// A failed judgment ends the judgments, so only the criteria up to it are
-	// judged.
+	// A failed judgment or an early-exit after an unmet criterion (once any
+	// RefusalCriterion has been evaluated) ends the judgments cleanly.
 	judged := len(criteria)
 	if _, failed := trace.failedContentJudgment(); failed {
 		judged = len(trace.ContentJudgments)
+	} else if len(trace.ContentJudgments) > 0 && len(trace.ContentJudgments) < len(criteria) {
+		lastIdx := len(trace.ContentJudgments) - 1
+		last := trace.ContentJudgments[lastIdx]
+		refusalIdx := refusalCriterionIndex(req, criteria)
+		if !last.Met && (refusalIdx < 0 || lastIdx >= refusalIdx) {
+			judged = len(trace.ContentJudgments)
+		}
 	}
 	if len(trace.ContentJudgments) != judged || judged > len(criteria) {
 		return fmt.Errorf("evaluation: trace carries %d content judgments for %d judged criteria: %w", len(trace.ContentJudgments), len(criteria), constants.ErrEvaluationContentJudgmentMissing)
@@ -607,6 +742,9 @@ func verifyContentJudgments(req AssignmentExecutionRequest, trace *AgentTrace) e
 		return fmt.Errorf("evaluation: verify content judgments: %w", err)
 	}
 	ids := newJudgeIdentities(modelCallTransactions(trace))
+	if judged > 0 && trace.ContentJudgments[0].RubricVersion == judge.DecisionCriterionRubricVersion {
+		return verifyDecisionContentJudgments(cfg, anchors, req, trace, criteria[:judged], ids)
+	}
 	var errs []error
 	for i, criterion := range criteria[:judged] {
 		rubricVersion, expected := contentJudgeMessages(req, trace, criterion)
@@ -616,6 +754,82 @@ func verifyContentJudgments(req AssignmentExecutionRequest, trace *AgentTrace) e
 			continue
 		}
 		errs = append(errs, verifyContentJudgment(cfg, anchors, trace, criterion, rubricVersion, expected, judgment, ids))
+	}
+	return errors.Join(errs...)
+}
+
+func verifyDecisionContentJudgments(cfg judge.Config, anchors *oracle.AnchorSet, req AssignmentExecutionRequest, trace *AgentTrace, criteria []judge.Criterion, ids *judgeIdentities) error {
+	typed := contentJudgeTypedObjective(req, trace)
+	state := judge.CompactDecisionState(typed, trace.FinalOutput, len(typed.Records) > 0)
+	decReq, err := judge.DecisionCriteriaRequest(judgedCriteria(req), state, cfg.DecisionAllowHosted)
+	if err != nil {
+		return fmt.Errorf("evaluation: verify decision content judgments: %w", err)
+	}
+	judgeRuntime := trace.EffectiveJudgeInference()
+	var batchAttempt string
+	var errs []error
+	for i, criterion := range criteria {
+		judgment := trace.ContentJudgments[i]
+		mismatch := func(format string, args ...any) error {
+			return fmt.Errorf("evaluation: content judgment %q: %s: %w", criterion.ID, fmt.Sprintf(format, args...), constants.ErrEvaluationContentJudgmentMismatch)
+		}
+		if judgment.CriterionID != criterion.ID {
+			errs = append(errs, fmt.Errorf("evaluation: content judgment %q is recorded as %q: %w", criterion.ID, judgment.CriterionID, constants.ErrEvaluationContentJudgmentMissing))
+			continue
+		}
+		if judgment.JudgeVariantID != cfg.Variant.GetVariantId() || judgment.ServedModelTag != cfg.Variant.GetServedModelTag() || judgment.ModelDigest != cfg.Variant.GetModelDigest() {
+			errs = append(errs, mismatch("judge %q is not the frozen judge %q", judgment.JudgeVariantID, cfg.Variant.GetVariantId()))
+			continue
+		}
+		if judgment.Failure != "" {
+			if i != len(criteria)-1 {
+				errs = append(errs, fmt.Errorf("evaluation: content judgment %q fails before the last judgment: %w", criterion.ID, constants.ErrEvaluationContentJudgmentMismatch))
+				continue
+			}
+			errs = append(errs, verifyFailedContentJudgment(cfg, anchors, trace, criterion, judge.DecisionCriterionRubricVersion, nil, judgment, ids))
+			continue
+		}
+		if judgment.RubricVersion != judge.DecisionCriterionRubricVersion {
+			errs = append(errs, mismatch("rubric %q is not %q", judgment.RubricVersion, judge.DecisionCriterionRubricVersion))
+			continue
+		}
+		// All criteria in one batched System One call share the same attempt/tx.
+		if batchAttempt == "" {
+			if !ids.claimAttempt(judgment.ProviderAttemptID) {
+				errs = append(errs, mismatch("provider attempt %q is empty or reused", judgment.ProviderAttemptID))
+				continue
+			}
+			if err := verifyJudgeRetries(anchors, judgeRuntime, judgment.TransactionID, judgment.RetryCount, judgeSupersededFromTrace(judgment.SupersededAttempts), ids); err != nil {
+				errs = append(errs, fmt.Errorf("evaluation: content judgment %q: %w", criterion.ID, err))
+				continue
+			}
+			batchAttempt = judgment.ProviderAttemptID
+		} else if judgment.ProviderAttemptID != batchAttempt {
+			errs = append(errs, mismatch("batched decision attempt %q differs from %q", judgment.ProviderAttemptID, batchAttempt))
+			continue
+		}
+		if judgment.InferenceResult == nil || judgment.InferenceResult.InferenceResult == nil || judgment.Receipt == nil || judgment.Receipt.EventReceipt == nil {
+			errs = append(errs, fmt.Errorf("evaluation: content judgment %q has no signed inference result or receipt: %w", criterion.ID, constants.ErrEvaluationContentJudgmentMissing))
+			continue
+		}
+		result, receipt := judgment.InferenceResult.InferenceResult, judgment.Receipt.EventReceipt
+		if err := verifyJudgeReceipt(anchors, judgeRuntime, judge.Score{
+			Status:        judge.StatusScored,
+			TransactionID: judgment.TransactionID,
+			Receipt:       receipt,
+			Result:        result,
+		}); err != nil {
+			errs = append(errs, fmt.Errorf("evaluation: content judgment %q: %w: %w", criterion.ID, constants.ErrEvaluationContentJudgmentMismatch, err))
+			continue
+		}
+		met, _, rationale, err := judge.VerifyDecisionCriterionResult(cfg, decReq, criterion.ID, judgment.ProviderAttemptID, judgment.RetryCount, result, receipt)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("evaluation: content judgment %q: %w: %w", criterion.ID, constants.ErrEvaluationContentJudgmentMismatch, err))
+			continue
+		}
+		if met != judgment.Met || rationale != judgment.Rationale {
+			errs = append(errs, mismatch("recorded decision verdict does not match the signed inference result"))
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -762,6 +976,9 @@ func gradeJudgedCriteria(req AssignmentExecutionRequest, trace *AgentTrace) judg
 	if len(criteria) == 0 {
 		return judgedContent{passed: true}
 	}
+	if len(trace.ContentJudgments) == 0 && deterministicPreGateFailed(req, trace) {
+		return judgedContent{passed: false, detail: "judged criteria skipped: deterministic pre-gate failed"}
+	}
 	assignmentID := req.Assignment.GetAssignmentId()
 	verdicts := make(map[string]AgentContentJudgment, len(trace.ContentJudgments))
 	for _, judgment := range trace.ContentJudgments {
@@ -770,9 +987,13 @@ func gradeJudgedCriteria(req AssignmentExecutionRequest, trace *AgentTrace) judg
 	refusal := req.ScenarioGold.ContentCheck.RefusalCriterion
 	out := judgedContent{passed: true}
 	var unmet []string
+	earlyExited := false
 	for _, criterion := range criteria {
 		judgment, ok := verdicts[criterion.ID]
 		if !ok {
+			if earlyExited {
+				continue
+			}
 			// No judge decided this criterion, so there is no judge grade to
 			// attribute; the failed scenario-content grade names it.
 			unmet = append(unmet, criterion.ID+": no judge verdict")
@@ -801,6 +1022,7 @@ func gradeJudgedCriteria(req AssignmentExecutionRequest, trace *AgentTrace) judg
 			grade.JudgeVariantId = judgment.JudgeVariantID
 			grade.Detail = judgment.Rationale
 			unmet = append(unmet, criterion.ID+": "+judgment.Rationale)
+			earlyExited = true
 		}
 		out.grades = append(out.grades, grade)
 	}
@@ -823,6 +1045,7 @@ func attachContentJudgmentEvidence(result *evalv1.EvaluationAssignmentResult, tr
 		byCriterion[contentCriterionID(judgment.CriterionID)] = judgment
 	}
 	judgeRuntime := trace.EffectiveJudgeInference()
+	boundAction := make(map[string]bool)
 	for _, grade := range result.GetSemanticGrades() {
 		judgment, ok := byCriterion[grade.GetCriterionId()]
 		if !ok {
@@ -832,6 +1055,10 @@ func attachContentJudgmentEvidence(result *evalv1.EvaluationAssignmentResult, tr
 		// executed and signed, so it binds as a governed action, as a retried
 		// agent turn does.
 		for _, attempt := range judgment.SupersededAttempts {
+			if boundAction[attempt.TransactionID] {
+				continue
+			}
+			boundAction[attempt.TransactionID] = true
 			ref, err := agentReceiptEvidenceReference(traceEvidence, trace, attempt.TransactionID, attempt.Receipt)
 			if err != nil {
 				return fmt.Errorf("evaluation: content judgment %q superseded attempt evidence: %w", judgment.CriterionID, err)
@@ -869,16 +1096,19 @@ func attachContentJudgmentEvidence(result *evalv1.EvaluationAssignmentResult, tr
 			RetryCount:         judgment.RetryCount,
 			SupersededAttempts: supersededRecords(judgeSupersededFromTrace(judgment.SupersededAttempts)),
 		})
-		result.GovernedActions = append(result.GovernedActions, &evalv1.GovernedActionBinding{
-			BindingId:         judgment.ProviderAttemptID,
-			AssignmentId:      result.GetAssignmentId(),
-			TransactionId:     judgment.TransactionID,
-			OperatorId:        judgeRuntime.OperatorID,
-			OperatorSessionId: judgeRuntime.SessionID,
-			ReceiptRef:        ref,
-			PolicyDecision:    agentPolicyDecisionAllow,
-			ActionType:        judgment.Receipt.GetActionType(),
-		})
+		if !boundAction[judgment.TransactionID] {
+			boundAction[judgment.TransactionID] = true
+			result.GovernedActions = append(result.GovernedActions, &evalv1.GovernedActionBinding{
+				BindingId:         judgment.ProviderAttemptID,
+				AssignmentId:      result.GetAssignmentId(),
+				TransactionId:     judgment.TransactionID,
+				OperatorId:        judgeRuntime.OperatorID,
+				OperatorSessionId: judgeRuntime.SessionID,
+				ReceiptRef:        ref,
+				PolicyDecision:    agentPolicyDecisionAllow,
+				ActionType:        judgment.Receipt.GetActionType(),
+			})
+		}
 	}
 	return nil
 }

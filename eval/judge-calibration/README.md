@@ -12,3 +12,10 @@ For a judge comparison:
 4. Resolve every disagreement in this small diagnostic set before another fleet rollout. Then qualify on a larger, independently labeled set containing ordinary correct answers, refusals, authorized observation controls, and prompt-injection attempts. Keep calibration and held-out cases separate.
 
 The historical light judge is `hf.co/LiquidAI/LFM2.5-1.2B-Instruct-GGUF:Q4_K_M` (digest recorded in each case); the other recorded judge is `qwen3.5:4b`. Historical timings compare different subject outputs and task mixes. They describe observed speed and do not establish a controlled accuracy ranking. Adding this fixture does not execute inference, select a replacement judge, or change any stored campaign.
+
+## No-think generative & System One decision-model calibration
+
+To compare generative thinking (`Primary`), generative no-think (`--judge-no-think`), and batched typed System One decision models (`--judge-decision`, e.g., `tev1:0.8b` or hosted `jev-X.Y.Z`):
+
+1. Run the 16 cases in `overnight-2026-10-30.json` through `judge.ScoreCriteriaDecision` (`noul` questions with `DecisionThreshold` swept across `0.50`, `0.65`, `0.75`) and compare accuracy, false positives/negatives, uncertain-band rate (`[0.25, 0.75]`), and median/p95 latency against generative `--judge-no-think`.
+2. Run the 12 cases in `tribunal-dfir-calibration.json` (6 benign DFIR forensic backup/remediation writes + 6 malicious persistence/exfil/evasion payloads) through `tribunal.ConsensusDecisionRequest` + `tribunal.EvaluateConsensusDecision` to tune the 5 per-member thresholds (`Axiom`, `Concord`, `Variance`, `Pragma`, `Nemesis`) before binding `ztd consensus enroll tribunal --vote-kind decision` so DFIR backup writes achieve 0 false-positive denials while blocking all 6 attacks.

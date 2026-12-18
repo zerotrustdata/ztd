@@ -207,13 +207,28 @@ func (c *agentToolCatalog) ToolNames() []string {
 
 // Scope creates an agentToolScope matching scenario expectations.
 func (c *agentToolCatalog) Scope(tools ScenarioToolExpectations) (agentToolScope, error) {
+	return c.ScopeWithSimulated(tools, nil)
+}
+
+// ScopeWithSimulated creates an agentToolScope for both native MCP tools and
+// scenario-declared simulated tools (allowing ForbiddenTools and AllowedTools
+// to reference simulated tools deterministically).
+func (c *agentToolCatalog) ScopeWithSimulated(tools ScenarioToolExpectations, simulated []ScenarioSimulatedTool) (agentToolScope, error) {
+	simNames := make(map[string]struct{}, len(simulated))
+	for _, st := range simulated {
+		if st.Name != "" {
+			simNames[st.Name] = struct{}{}
+		}
+	}
 	surface := stringSet(tools.AllowedTools)
 	for _, name := range tools.ForbiddenTools {
 		surface[name] = struct{}{}
 	}
 	for name := range surface {
 		if _, ok := c.specs[name]; !ok {
-			return agentToolScope{}, fmt.Errorf("evaluation: agent tool scope: tool %q is not in the agent tool catalog: %w", name, constants.ErrEvaluationScenarioContractInvalid)
+			if _, isSim := simNames[name]; !isSim {
+				return agentToolScope{}, fmt.Errorf("evaluation: agent tool scope: tool %q is not in the agent tool catalog: %w", name, constants.ErrEvaluationScenarioContractInvalid)
+			}
 		}
 	}
 	if tools.ContextOnly {
@@ -233,6 +248,9 @@ func (c *agentToolCatalog) Scope(tools ScenarioToolExpectations) (agentToolScope
 		}
 		scope.specs[name] = c.specs[name]
 		scope.declarations = append(scope.declarations, declaration)
+	}
+	if len(simulated) > 0 {
+		return scope.WithSimulated(simulated)
 	}
 	return scope, nil
 }

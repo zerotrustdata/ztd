@@ -46,6 +46,23 @@ type CampaignExecutionBinding struct {
 	// RoleThinkingPolicy is the campaign's frozen per-role thinking rule
 	// (roleThinkingControl). UNSPECIFIED sends no thinking control.
 	RoleThinkingPolicy evalv1.EvaluationRoleThinkingPolicy
+	// JudgeDisableThinking disables chain-of-thought reasoning on generative
+	// judge dispatches (InferenceThinkingControl enabled=false).
+	JudgeDisableThinking bool
+	// JudgeDecisionMode routes criterion and quality judging through batched
+	// typed System One decision inference (noul / score) instead of generative
+	// chat completions.
+	JudgeDecisionMode bool
+	// JudgeDecisionThreshold overrides judge.DefaultDecisionThreshold (0.5)
+	// when JudgeDecisionMode is active.
+	JudgeDecisionThreshold float64
+	// JudgeDecisionUncertainLow and JudgeDecisionUncertainHigh optionally mark
+	// decision-model probabilities in [low, high] as uncertain.
+	JudgeDecisionUncertainLow  float64
+	JudgeDecisionUncertainHigh float64
+	// JudgeDecisionAllowHosted explicitly opts into hosted System One Jev
+	// decision inference when JudgeDecisionMode is active.
+	JudgeDecisionAllowHosted bool
 }
 
 // CurrentRoleThinkingPolicy is the role thinking rule every new campaign

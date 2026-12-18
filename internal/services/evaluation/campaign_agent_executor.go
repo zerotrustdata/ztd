@@ -507,7 +507,14 @@ func (e *CampaignAgentExecutor) scoreWithJudge(ctx context.Context, req Assignme
 			}
 		}
 	}
-	scores := j.ScoreTrace(ctx, trace.ToProto(), objective, memoryFacts)
+	var scores []judge.Score
+	if req.Binding.JudgeDecisionMode {
+		if trace.FinalOutput != "" {
+			scores = append(scores, j.ScoreQualityDecision(ctx, judge.SubjectFinalReply, judge.Position{Index: 1, Count: 1}, objective, trace.FinalOutput))
+		}
+	} else {
+		scores = j.ScoreTrace(ctx, trace.ToProto(), objective, memoryFacts)
+	}
 	now := e.now().UTC()
 	assignmentID := req.Assignment.GetAssignmentId()
 	for _, sc := range scores {
@@ -697,14 +704,9 @@ func (e *CampaignAgentExecutor) newRun(req AssignmentExecutionRequest) (*agentRu
 	}
 	// A rejected scenario contract fails the assignment, not the run: nothing
 	// has acted yet, and later assignments may use other scenarios.
-	tools, err := e.catalog.Scope(req.ScenarioTools)
+	tools, err := e.catalog.ScopeWithSimulated(req.ScenarioTools, req.ScenarioInput.SimulatedTools)
 	if err != nil {
 		return nil, assignmentExecutionError("evaluation: execute homogeneous assignment: scope tools", err)
-	}
-	if !req.ScenarioTools.ContextOnly {
-		if tools, err = tools.WithSimulated(req.ScenarioInput.SimulatedTools); err != nil {
-			return nil, assignmentExecutionError("evaluation: execute homogeneous assignment: scope simulated tools", err)
-		}
 	}
 	persona, err := frozenRolePersona(binding.Personas, designated)
 	if err != nil {

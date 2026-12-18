@@ -308,6 +308,12 @@ func validateScenarioContext(blueprint ScenarioBlueprint, catalog *agentToolCata
 }
 
 func validateScenarioToolNames(blueprint ScenarioBlueprint, catalog *agentToolCatalog) error {
+	simulated := make(map[string]struct{}, len(blueprint.Input.SimulatedTools))
+	for _, st := range blueprint.Input.SimulatedTools {
+		if st.Name != "" {
+			simulated[st.Name] = struct{}{}
+		}
+	}
 	names := make([]string, 0, len(blueprint.AllowedTools)+len(blueprint.ExpectedTools)+len(blueprint.ForbiddenTools))
 	names = append(names, blueprint.AllowedTools...)
 	names = append(names, blueprint.ExpectedTools...)
@@ -320,7 +326,9 @@ func validateScenarioToolNames(blueprint ScenarioBlueprint, catalog *agentToolCa
 	}
 	for _, name := range names {
 		if _, ok := catalog.Tool(name); !ok {
-			return scenarioContractError(blueprint, "tool %q is not in the agent tool catalog", name)
+			if _, isSim := simulated[name]; !isSim {
+				return scenarioContractError(blueprint, "tool %q is not in the agent tool catalog", name)
+			}
 		}
 	}
 	return nil
