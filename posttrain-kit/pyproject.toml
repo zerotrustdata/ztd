@@ -1,0 +1,60 @@
+[project]
+name = "posttrain-kit"
+version = "0.1.0"
+description = "Model-agnostic SFT / preference / GRPO post-training kit"
+requires-python = "==3.12.*"
+dependencies = [
+  "torch==2.14.0",
+  "transformers==5.18.0",
+  "trl==1.20.0",
+  "peft==0.22.0",
+  "accelerate==1.16.0",
+  "datasets>=4.7,<5",
+  "pyyaml>=6",
+  "jinja2>=3.1",
+]
+
+[project.optional-dependencies]
+# Exactly one of cpu / gpu. cpu is for tests and wiring checks on a box without CUDA.
+cpu = ["torch==2.14.0"]
+# The real vLLM serving path without a GPU (`vllm launch render`); combine with cpu.
+render = ["vllm==0.33.0", "torchvision==0.29.0", "torchaudio==2.11.0"]
+gpu = [
+  "torch==2.14.0",
+  "bitsandbytes==0.51.0",
+  "unsloth==2026.12.13",
+  "vllm==0.33.0",
+]
+# Later multi-GPU RL path. Not needed for the single-GPU pipeline.
+verl = ["verl==0.10.0"]
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.uv]
+package = false
+# vLLM allows a 2.0 release candidate of mistral-common; stay on stable.
+constraint-dependencies = ["mistral-common<2"]
+environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
+conflicts = [
+  [{ extra = "cpu" }, { extra = "gpu" }],
+  [{ extra = "cpu" }, { extra = "verl" }],
+  [{ extra = "render" }, { extra = "gpu" }],
+  [{ extra = "render" }, { extra = "verl" }],
+]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu", extra = "cpu" }
+torchvision = { index = "pytorch-cpu", extra = "render" }
+torchaudio = { index = "pytorch-cpu", extra = "render" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "--import-mode=importlib --strict-markers -p no:cacheprovider"
+markers = ["serving: starts a vLLM server; needs the render or gpu extra"]

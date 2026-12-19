@@ -1,0 +1,74 @@
+# One entry per base model. This file is the adapter layer's data: anything that differs between
+# models belongs here, and nothing outside src/adapter.py and src/render.py reads it.
+#
+# repo, revision     Hugging Face repo and the exact commit. Always a full SHA, never a branch.
+# end_of_turn        Tokens that end an assistant turn. The last trained token must be one of these,
+#                    and each must be a token the server stops on.
+# template_kwargs    Passed to the chat template in training and sent by the serving client.
+# supports           What the shipped template can render. A row that needs more is an error.
+#                      system, tools, parallel_tools, reasoning
+# thinking_switch    Template variable that turns reasoning on, if there is one.
+# empty_reasoning    For templates that prefill an open reasoning block: when the prompt ends with
+#                    `after` and the turn has no reasoning, the reply starts with `close`.
+# lora_targets       Regex for LoRA target modules, or "all-linear".
+# serve_args         Extra `vllm serve` flags. The parity tests start the server with the same flags.
+# weights            false for models that are here only for tokenizer and template coverage.
+
+models:
+  gemma-4-e4b:
+    repo: google/gemma-4-E4B-it
+    revision: 4ecc2ba63bcac23ba4a767fc87025b1450f84c9c
+    end_of_turn: ["<turn|>", "<|tool_response>"]
+    supports: [system, tools, parallel_tools, reasoning]
+    thinking_switch: enable_thinking
+    empty_reasoning: {after: "<|channel>thought\n", close: "<channel|>"}
+    lora_targets: '.*language_model\.layers\.\d+\.(self_attn\.(q|k|v|o)_proj|mlp\.(gate|up|down)_proj)'
+    serve_args: [--enable-auto-tool-choice, --tool-call-parser, gemma4, --reasoning-parser, gemma4]
+
+  qwen3-4b:
+    repo: Qwen/Qwen3-4B
+    revision: 1cfa9a7208912126459214e8b04321603b3df60c
+    end_of_turn: ["<|im_end|>"]
+    supports: [system, tools, parallel_tools, reasoning]
+    thinking_switch: enable_thinking
+    serve_args: [--enable-auto-tool-choice, --tool-call-parser, hermes, --reasoning-parser, qwen3]
+
+  qwen3.5-4b:
+    repo: Qwen/Qwen3.5-4B
+    revision: 851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a
+    end_of_turn: ["<|im_end|>"]
+    supports: [system, tools, parallel_tools, reasoning]
+    thinking_switch: enable_thinking
+    serve_args: [--enable-auto-tool-choice, --tool-call-parser, qwen3_coder, --reasoning-parser, qwen3]
+
+  llama-3.1-8b:
+    # Ungated mirror of meta-llama/Llama-3.1-8B-Instruct.
+    repo: unsloth/Meta-Llama-3.1-8B-Instruct
+    revision: a2856192dd7c25b842431f39c179a6c2c2f627d1
+    end_of_turn: ["<|eot_id|>"]
+    supports: [system, tools]
+    serve_args: [--enable-auto-tool-choice, --tool-call-parser, llama3_json]
+
+  ministral-3-8b:
+    repo: mistralai/Ministral-3-8B-Instruct-2512
+    revision: d2ff65a33fc5f72d77a65a2bc366feefd44ca320
+    end_of_turn: ["</s>"]
+    supports: [system, tools, parallel_tools]
+    serve_args: [--enable-auto-tool-choice, --tool-call-parser, mistral]
+
+  deepseek-v3.1:
+    # Too large for one GPU; kept so a DeepSeek-style template stays covered.
+    # Its template joins tool arguments as a string, and vLLM always passes them as an object, so
+    # tool-call history fails on the server with the shipped template. Hence no `tools`.
+    repo: deepseek-ai/DeepSeek-V3.1
+    revision: c0781d039fb7a1ba2abc4add0bdc293e92d2b8db
+    end_of_turn: ["<｜end▁of▁sentence｜>"]
+    supports: [system]
+    weights: false
+
+  smollm2-135m:
+    # Small enough for CPU smoke runs.
+    repo: HuggingFaceTB/SmolLM2-135M-Instruct
+    revision: 12fd25f77366fa6b3b4b768ec3050bf629380bac
+    end_of_turn: ["<|im_end|>"]
+    supports: [system]
