@@ -21,6 +21,7 @@ from transformers import LlamaConfig, LlamaForCausalLM
 from scripts.toy_data import sft_rows, write_jsonl
 from src import adapter
 from src.adapter import ModelSpec, load_specs, load_tokenizer
+from src.render import Renderer
 
 TINY = "tiny"
 
@@ -37,6 +38,11 @@ def tiny_spec(tmp_path_factory: pytest.TempPathFactory) -> ModelSpec:
     )).save_pretrained(path)
     tokenizer.save_pretrained(path)
     return replace(real, name=TINY, repo=str(path))
+
+
+@pytest.fixture
+def renderer(tiny_spec: ModelSpec) -> Renderer:
+    return Renderer(tiny_spec, load_tokenizer(tiny_spec))
 
 
 @dataclass(frozen=True)

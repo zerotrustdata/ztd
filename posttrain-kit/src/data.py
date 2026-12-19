@@ -9,10 +9,13 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+import math
+from collections.abc import Collection, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from src.rewards import REWARDS, row_fields
 
 
 class DataError(ValueError):
@@ -27,6 +30,31 @@ class SFTRow:
     messages: list[dict[str, Any]]
     tools: list[dict[str, Any]] | None
     enable_thinking: bool | None
+
+
+@dataclass(frozen=True)
+class PrefRow:
+    """{"prompt": [...], "chosen": [turn], "rejected": [turn], "weight": number}, tools and enable_thinking
+    as above. `weight` is optional, above 0 and at most 1, and scales this pair's preference loss."""
+
+    where: str
+    prompt: list[dict[str, Any]]
+    chosen: dict[str, Any]
+    rejected: dict[str, Any]
+    tools: list[dict[str, Any]] | None
+    enable_thinking: bool | None
+    weight: float
+
+
+@dataclass(frozen=True)
+class GRPORow:
+    """{"prompt": [...]} plus what the run's reward functions ask for, tools and enable_thinking as above."""
+
+    where: str
+    prompt: list[dict[str, Any]]
+    tools: list[dict[str, Any]] | None
+    enable_thinking: bool | None
+    fields: dict[str, Any]
 
 
 def read_jsonl(path: Path) -> Iterator[tuple[str, dict[str, Any]]]:
@@ -60,6 +88,27 @@ def _messages(where: str, row: dict[str, Any], key: str) -> list[dict[str, Any]]
     return value
 
 
+def _prompt(where: str, row: dict[str, Any]) -> list[dict[str, Any]]:
+    messages = _messages(where, row, "prompt")
+    if messages[-1].get("role") not in ("user", "tool"):
+        raise DataError(f"{where}: prompt must end with a user or tool message")
+    return messages
+
+
+def _one_reply(where: str, row: dict[str, Any], key: str) -> dict[str, Any]:
+    messages = _messages(where, row, key)
+    if len(messages) != 1 or messages[0].get("role") != "assistant":
+        raise DataError(f"{where}: {key} must be exactly one assistant message")
+    return messages[0]
+
+
+def _weight(where: str, row: dict[str, Any]) -> float:
+    value = row.get("weight", 1.0)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value <= 1:
+        raise DataError(f"{where}: weight must be a number above 0 and at most 1, got {value!r}")
+    return float(value)
+
+
 def _tools(where: str, row: dict[str, Any]) -> list[dict[str, Any]] | None:
     value = row.get("tools")
     if value is not None and (not isinstance(value, list) or not all(isinstance(t, dict) for t in value)):
@@ -74,9 +123,43 @@ def _thinking(where: str, row: dict[str, Any]) -> bool | None:
     return value
 
 
+def check_dropped(path: Path, what: str, kept: int, dropped: int, max_length: int, max_fraction: float) -> None:
+    """Dropping a few rows that are too long is fine. Losing more than the configured share is an error."""
+    if not kept or dropped > max_fraction * (kept + dropped):
+        raise DataError(f"{path}: {dropped} of {kept + dropped} {what} do not fit in max_length {max_length}")
+
+
 def load_sft(path: Path) -> list[SFTRow]:
     rows = []
     for where, row in read_jsonl(path):
         _check_keys(where, row, {"messages"}, {"tools", "enable_thinking"})
         rows.append(SFTRow(where, _messages(where, row, "messages"), _tools(where, row), _thinking(where, row)))
+    return rows
+
+
+def load_pref(path: Path) -> list[PrefRow]:
+    rows = []
+    for where, row in read_jsonl(path):
+        _check_keys(where, row, {"prompt", "chosen", "rejected"}, {"tools", "enable_thinking", "weight"})
+        rows.append(PrefRow(where, _prompt(where, row), _one_reply(where, row, "chosen"),
+                            _one_reply(where, row, "rejected"), _tools(where, row), _thinking(where, row),
+                            _weight(where, row)))
+    return rows
+
+
+def load_grpo(path: Path, rewards: Collection[str]) -> list[GRPORow]:
+    """Each reward is called once per row with an empty reply, so a bad row fails here and not mid-run."""
+    needed = {field for name in rewards for field in row_fields(name)}
+    rows = []
+    for where, row in read_jsonl(path):
+        _check_keys(where, row, {"prompt", *needed}, {"tools", "enable_thinking"})
+        fields = {field: row[field] for field in sorted(needed)}
+        for name in rewards:
+            try:
+                score = REWARDS[name]("", **{field: fields[field] for field in row_fields(name)})
+            except (TypeError, ValueError, ArithmeticError) as err:
+                raise DataError(f"{where}: reward {name} cannot use this row: {err}") from err
+            if not math.isfinite(score):
+                raise DataError(f"{where}: reward {name} gave {score}")
+        rows.append(GRPORow(where, _prompt(where, row), _tools(where, row), _thinking(where, row), fields))
     return rows

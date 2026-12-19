@@ -33,6 +33,9 @@ type PublicLayoutState struct {
 	// A change moves run bundles in or out of the layout without moving the
 	// proof root.
 	DetailReleaseSeries []string
+	// layoutEpoch is the mirror's layout invalidation epoch when this state
+	// was composed and its read model was retained.
+	layoutEpoch uint64
 }
 
 // PublicLayoutHead is the mirror's current head, read without touching the full

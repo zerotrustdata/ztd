@@ -15,9 +15,9 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from src.common import Stage, log, run_stage
+from src.common import Stage, log, run_stage, trl_config
 from src.config import ROOT, DataSettings
-from src.data import DataError, load_sft
+from src.data import DataError, check_dropped, load_sft
 
 if TYPE_CHECKING:
     from datasets import Dataset
@@ -46,9 +46,7 @@ def sft_dataset(path: Path, renderer: Renderer, settings: DataSettings) -> Datas
                 continue
             shortened += len(cut.spans) < len(example.spans)
             kept.append(cut)
-    total = len(kept) + dropped
-    if not kept or dropped > settings.max_dropped_fraction * total:
-        raise DataError(f"{path}: {dropped} of {total} sequences do not fit in max_length {settings.max_length}")
+    check_dropped(path, "sequences", len(kept), dropped, settings.max_length, settings.max_dropped_fraction)
     trained = sum(end - start for example in kept for start, end in example.spans)
     log(f"{path.name}: {len(rows)} rows, {len(kept)} sequences ({shortened} shortened, {dropped} dropped), "
         f"{trained} of {sum(len(e.input_ids) for e in kept)} tokens trained")
@@ -60,7 +58,7 @@ def build(stage: Stage) -> Trainer:
 
     data = stage.run.data
     return SFTTrainer(
-        model=stage.model, args=SFTConfig(**stage.args), processing_class=stage.renderer.tokenizer,
+        model=stage.model, args=trl_config(SFTConfig, stage.args), processing_class=stage.renderer.tokenizer,
         train_dataset=sft_dataset(ROOT / data.train, stage.renderer, data),
         eval_dataset=sft_dataset(ROOT / data.eval, stage.renderer, data) if data.eval else None)
 

@@ -1,0 +1,21 @@
+# 20 steps on 50 toy pairs, continuing the SFT smoke adapter. Proves the plumbing, not the settings.
+stage: pref
+model: smollm2-135m
+output_dir: runs/smoke/pref
+init_adapter: runs/smoke/sft/final
+seed: 42
+loss: simpo
+data: {train: data/toy/pref.jsonl, eval: data/toy/pref.jsonl, max_length: 256}
+lora: {r: 8, alpha: 16}
+optim: adamw
+train:
+  beta: 2.0
+  simpo_gamma: 1.0
+  cpo_alpha: 0.2
+  max_steps: 20
+  per_device_train_batch_size: 4
+  learning_rate: 1e-4
+  warmup_steps: 2
+  logging_steps: 1
+  save_steps: 10
+  gradient_checkpointing: false

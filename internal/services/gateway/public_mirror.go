@@ -122,27 +122,78 @@ type PublicMirrorServer struct {
 	bootstrapBuildMu         sync.Mutex
 	bootstrapClosed          bool
 	bootstrapBuilds          map[string]*bootstrapBuildFlight
-	snapshotIndex            map[string]*publicMirrorSnapshotIndex
+	// bootstrapFailures is guarded by bootstrapBuildMu and backs off
+	// persistently failing builds.
+	bootstrapFailures map[string]publicBootstrapFailureState
+	snapshotIndex     map[string]*publicMirrorSnapshotIndex
 	// detailReleaseSeries bounds the release series carried in full.
 	// detailWindows caches each source's window under writeMu.
 	detailReleaseSeries int
 	detailWindows       map[string]cachedDetailWindow
 	// layout holds the public pointer and retained read model state.
 	layout publicMirrorLayoutCache
+
+	// Optional deterministic test hooks. Nil in production; when configured by
+	// tests before starting requests, each hook runs outside writeMu,
+	// bootstrapBuildMu, and pointerMu.
+	afterBootstrapCapture         func(sourceID string, captured bootstrapSnapshotCapture)
+	beforeBootstrapWait           func(sourceID string, flight *bootstrapBuildFlight)
+	afterLayoutState              func(sourceID string, state PublicLayoutState)
+	onBootstrapBuildStart         func(sourceID string, buildCtx context.Context, feedEpoch, layoutEpoch uint64)
+	beforeBootstrapFlightComplete func(sourceID string, feedEpoch, layoutEpoch uint64, buildErr error)
+	afterColdSeed                 func(sourceID string, covered int64)
+	afterDeltaRound               func(sourceID string, round int, covered int64)
 }
 
 type cachedBootstrapSnapshot struct {
-	withdrawalVersion    uint64
-	sequence             int64
+	cursor               bootstrapCursor
 	retainedFromSequence int64
-	feedChainHash        string
-	withdrawalDigest     string
-	freshness            models.CampaignFreshness
 	// detailSeries is the read model's detail_release_series.
 	detailSeries []string
 	etag         string
 	jsonBytes    []byte
 	gzipBytes    []byte
+}
+
+// matchesCursor reports whether c matches target across every field of the
+// coherent bootstrap cursor.
+func (c cachedBootstrapSnapshot) matchesCursor(target bootstrapCursor) bool {
+	return c.cursor == target
+}
+
+// satisfiesCursor reports whether a completed flight result c is valid to
+// return to a reader that observed want before waiting and now observes
+// current under writeMu. Any withdrawal, epoch change, source change,
+// freshness change, or result older than want is rejected so a reader never
+// receives an older flight's snapshot or pre-withdrawal data, while a reader
+// whose own flight finished while ordinary batches appended stays linearizable.
+func (c cachedBootstrapSnapshot) satisfiesCursor(want, current bootstrapCursor) bool {
+	if c.cursor.sourceID != current.sourceID ||
+		c.cursor.feedEpoch != current.feedEpoch ||
+		c.cursor.layoutEpoch != current.layoutEpoch ||
+		c.cursor.withdrawalDigest != current.withdrawalDigest ||
+		c.cursor.freshness != current.freshness {
+		return false
+	}
+	if c.cursor.sequence < want.sequence || c.cursor.sequence > current.sequence {
+		return false
+	}
+	if c.cursor.sequence == want.sequence && c.cursor.feedChainHash != want.feedChainHash {
+		return false
+	}
+	if c.cursor.sequence == current.sequence && c.cursor.feedChainHash != current.feedChainHash {
+		return false
+	}
+	return true
+}
+
+// publicBootstrapFailureState tracks consecutive bootstrap build failures for
+// one source so a persistently failing build backs off instead of restarting
+// on every reader request. Guarded by bootstrapBuildMu.
+type publicBootstrapFailureState struct {
+	consecutive int
+	lastAttempt time.Time
+	lastErr     error
 }
 
 type publicMirrorRateWindow struct {
@@ -315,6 +366,9 @@ func (m *PublicMirrorServer) CloseStreams() {
 	}
 	m.bootstrapBuildMu.Lock()
 	m.bootstrapClosed = true
+	for _, flight := range m.bootstrapBuilds {
+		flight.cancelAndMarkObsolete()
+	}
 	m.bootstrapBuilds = nil
 	m.bootstrapBuildMu.Unlock()
 	if m.lifecycleCancel != nil {
@@ -746,7 +800,7 @@ func (m *PublicMirrorServer) acceptBatch(ctx context.Context, batch models.Publi
 		return err
 	}
 	if idx := m.snapshotIndex[batch.SourceID]; idx != nil {
-		if idx.withdrawalVersion == m.layout.readModelWithdrawalVersion && idx.sequence == batch.FirstSequence-1 {
+		if idx.feedEpoch == m.layout.feedWithdrawalVersion && idx.sequence == batch.FirstSequence-1 {
 			if err := idx.applyRecords(batch.Records, stored.WithdrawnDatasetIDs); err != nil {
 				delete(m.snapshotIndex, batch.SourceID)
 			} else {
@@ -1254,6 +1308,7 @@ func (m *PublicMirrorServer) storeProofPackage(ctx context.Context, request mode
 		return err
 	}
 	// A full manifest can remove artifacts without a withdrawal segment.
+	// Invalidate layout read models and flights while retaining the feed snapshot index.
 	m.discardLayoutReadModels()
 	return nil
 }
@@ -1476,31 +1531,151 @@ func (m *PublicMirrorServer) currentBootstrap(ctx context.Context, requestedSour
 	return bootstrap, nil
 }
 
+// currentBootstrapCursorLocked captures the source's coherent cursor under
+// writeMu. It returns false when the source has no accepted batch.
+func (m *PublicMirrorServer) currentBootstrapCursorLocked(requestedSource string) (bootstrapCursor, *PublicMirrorSourceSummary, bool) {
+	sourceID, summary := m.sourceView(requestedSource)
+	if summary == nil {
+		return bootstrapCursor{
+			sourceID:    sourceID,
+			freshness:   models.CampaignFreshnessSourceOffline,
+			feedEpoch:   m.layout.feedWithdrawalVersion,
+			layoutEpoch: m.layout.readModelWithdrawalVersion,
+		}, nil, false
+	}
+	return bootstrapCursor{
+		sourceID:         sourceID,
+		sequence:         summary.HighWaterSequence,
+		feedChainHash:    summary.FeedChainHash,
+		withdrawalDigest: mirrorWithdrawalDigest(summary.WithdrawnDatasetIDs),
+		freshness:        m.sourceFreshness(summary),
+		feedEpoch:        m.layout.feedWithdrawalVersion,
+		layoutEpoch:      m.layout.readModelWithdrawalVersion,
+	}, summary, true
+}
+
+// isBootstrapClosed reports whether CloseStreams has closed bootstrap flights.
+func (m *PublicMirrorServer) isBootstrapClosed() bool {
+	m.bootstrapBuildMu.Lock()
+	defer m.bootstrapBuildMu.Unlock()
+	return m.bootstrapClosed
+}
+
+// publicBootstrapBackoff returns how long a source with the given consecutive
+// failure count must wait before another bootstrap build attempt may start.
+func publicBootstrapBackoff(consecutive int) time.Duration {
+	if consecutive <= 0 {
+		return 0
+	}
+	backoff := time.Second << min(consecutive-1, 6)
+	maxBackoff := time.Duration(constants.PublicMirrorBootstrapFailureBackoffMaxSeconds) * time.Second
+	if backoff > maxBackoff {
+		return maxBackoff
+	}
+	return backoff
+}
+
+// startBootstrapFlightLocked returns the in-flight build for sourceID at
+// (feedEpoch, layoutEpoch), starting one when none is running. The caller holds
+// bootstrapBuildMu. It returns nil when the server is closed. A flight for an
+// older epoch pair is cancelled and marked obsolete; its goroutine still
+// finishes through bgWG but can neither install cache nor update failure
+// backoff state.
+func (m *PublicMirrorServer) startBootstrapFlightLocked(sourceID string, feedEpoch, layoutEpoch uint64) *bootstrapBuildFlight {
+	if m.bootstrapClosed {
+		return nil
+	}
+	if flight, inFlight := m.bootstrapBuilds[sourceID]; inFlight {
+		if flight.feedEpoch == feedEpoch && flight.layoutEpoch == layoutEpoch && !flight.obsolete.Load() {
+			return flight
+		}
+		flight.cancelAndMarkObsolete()
+	}
+	baseCtx := m.lifecycleCtx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	// The budget is only a safety valve for a wedged build: reader request
+	// contexts bound how long anyone waits, and a cold seed must be able to
+	// finish under sustained publish load instead of dying mid-stream.
+	buildCtx, cancel := context.WithTimeout(baseCtx, time.Duration(constants.PublicMirrorBootstrapBuildBudgetSeconds)*time.Second)
+	flight := &bootstrapBuildFlight{
+		done:        make(chan struct{}),
+		feedEpoch:   feedEpoch,
+		layoutEpoch: layoutEpoch,
+		cancel:      cancel,
+	}
+	if m.bootstrapBuilds == nil {
+		m.bootstrapBuilds = make(map[string]*bootstrapBuildFlight)
+	}
+	m.bootstrapBuilds[sourceID] = flight
+	m.bgWG.Add(1)
+	go func(f *bootstrapBuildFlight, sid string, ctx context.Context, fe, le uint64) {
+		defer m.bgWG.Done()
+		defer f.cancel()
+		if m.onBootstrapBuildStart != nil {
+			m.onBootstrapBuildStart(sid, ctx, fe, le)
+		}
+		cached, err := m.buildBootstrapFromIndex(ctx, sid, fe, le)
+		if m.beforeBootstrapFlightComplete != nil {
+			m.beforeBootstrapFlightComplete(sid, fe, le, err)
+		}
+		f.cached = cached
+		f.err = err
+		m.bootstrapBuildMu.Lock()
+		if m.bootstrapBuilds[sid] == f {
+			delete(m.bootstrapBuilds, sid)
+			if !f.obsolete.Load() {
+				if m.bootstrapFailures == nil {
+					m.bootstrapFailures = make(map[string]publicBootstrapFailureState)
+				}
+				if err != nil {
+					failure := m.bootstrapFailures[sid]
+					failure.consecutive++
+					failure.lastAttempt = m.now()
+					failure.lastErr = err
+					m.bootstrapFailures[sid] = failure
+				} else {
+					delete(m.bootstrapFailures, sid)
+				}
+			}
+		}
+		m.bootstrapBuildMu.Unlock()
+		close(f.done)
+	}(flight, sourceID, buildCtx, feedEpoch, layoutEpoch)
+	return flight
+}
+
 // currentBootstrapCached returns a coherent mirror bootstrap snapshot using
 // the incremental in-memory snapshot index and per-source singleflight
 // coalescing so concurrent readers never stampede SQLite or stall writeMu.
-func (m *PublicMirrorServer) currentWithdrawalVersion() uint64 {
-	m.writeMu.Lock()
-	defer m.writeMu.Unlock()
-	return m.layout.readModelWithdrawalVersion
-}
-
+//
+// Readers always wait for a build that satisfies the cursor they observed
+// (validating source, sequence, chain hash, withdrawal digest, freshness, and
+// feed/layout epochs), preserving read-after-write consistency for publishers
+// and explorers. Cold seeds converge through snapshot-delta rounds that are
+// immune to feed retention pruning, the build budget is a safety valve rather
+// than a per-request kill, and consecutive failures back off exponentially so a
+// persistently failing build fails fast instead of pinning CPU on every
+// request.
 func (m *PublicMirrorServer) currentBootstrapCached(ctx context.Context, requestedSource string) (cachedBootstrapSnapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return cachedBootstrapSnapshot{}, err
 	}
-	for attempt := 0; attempt < 3; attempt++ {
+	for attempt := 0; attempt < 4; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return cachedBootstrapSnapshot{}, err
 		}
 		m.writeMu.Lock()
-		sourceID, summary := m.sourceView(requestedSource)
-		if summary == nil {
+		wantCursor, summary, ok := m.currentBootstrapCursorLocked(requestedSource)
+		if !ok || summary == nil {
 			defer m.writeMu.Unlock()
+			sourceID := wantCursor.sourceID
 			// One read model per source until its first batch, so the digest a pointer
 			// names stays servable.
-			if cached, ok := m.layout.offlineBootstraps[sourceID]; ok {
-				cached.withdrawalVersion = m.layout.readModelWithdrawalVersion
+			if cached, exists := m.layout.offlineBootstraps[sourceID]; exists {
+				cached.cursor.feedEpoch = wantCursor.feedEpoch
+				cached.cursor.layoutEpoch = wantCursor.layoutEpoch
 				return cached, nil
 			}
 			bootstrap := models.PublicFeedBootstrap{
@@ -1513,7 +1688,7 @@ func (m *PublicMirrorServer) currentBootstrapCached(ctx context.Context, request
 				DetailReleaseSeries: []string{},
 				GeneratedAt:         time.Now().UTC(),
 			}
-			cached, err := buildCachedBootstrap(bootstrap, sourceID, nil, models.CampaignFreshnessSourceOffline)
+			cached, err := buildCachedBootstrap(bootstrap, sourceID, nil, models.CampaignFreshnessSourceOffline, wantCursor.feedEpoch, wantCursor.layoutEpoch)
 			if err != nil {
 				return cachedBootstrapSnapshot{}, err
 			}
@@ -1521,18 +1696,10 @@ func (m *PublicMirrorServer) currentBootstrapCached(ctx context.Context, request
 				m.layout.offlineBootstraps = make(map[string]cachedBootstrapSnapshot)
 			}
 			m.layout.offlineBootstraps[sourceID] = cached
-			cached.withdrawalVersion = m.layout.readModelWithdrawalVersion
 			return cached, nil
 		}
 
-		withdrawalVersion := m.layout.readModelWithdrawalVersion
-		withdrawalDigest := mirrorWithdrawalDigest(summary.WithdrawnDatasetIDs)
-		freshness := m.sourceFreshness(summary)
-		if cached, ok := m.bootstrapCache[sourceID]; ok && cached.withdrawalVersion == withdrawalVersion &&
-			cached.sequence == summary.HighWaterSequence &&
-			cached.feedChainHash == summary.FeedChainHash &&
-			cached.withdrawalDigest == withdrawalDigest &&
-			cached.freshness == freshness {
+		if cached, hit := m.bootstrapCache[wantCursor.sourceID]; hit && cached.matchesCursor(wantCursor) {
 			m.writeMu.Unlock()
 			return cached, nil
 		}
@@ -1543,47 +1710,37 @@ func (m *PublicMirrorServer) currentBootstrapCached(ctx context.Context, request
 			m.bootstrapBuildMu.Unlock()
 			return cachedBootstrapSnapshot{}, context.Canceled
 		}
-		if m.bootstrapBuilds == nil {
-			m.bootstrapBuilds = make(map[string]*bootstrapBuildFlight)
-		}
-		flight, inFlight := m.bootstrapBuilds[sourceID]
-		if inFlight && flight.withdrawalVersion == withdrawalVersion {
-			m.bootstrapBuildMu.Unlock()
-		} else {
-			flight = &bootstrapBuildFlight{
-				done:              make(chan struct{}),
-				withdrawalVersion: withdrawalVersion,
-			}
-			m.bootstrapBuilds[sourceID] = flight
-			baseCtx := m.lifecycleCtx
-			if baseCtx == nil {
-				baseCtx = context.Background()
-			}
-			m.bgWG.Add(1)
-			m.bootstrapBuildMu.Unlock()
-
-			go func(f *bootstrapBuildFlight, sid string, parent context.Context) {
-				defer m.bgWG.Done()
-				buildCtx, cancel := context.WithTimeout(parent, 60*time.Second)
-				defer cancel()
-				cached, err := m.buildBootstrapFromIndex(buildCtx, sid)
-				f.cached = cached
-				f.err = err
-				m.bootstrapBuildMu.Lock()
-				if m.bootstrapBuilds[sid] == f {
-					delete(m.bootstrapBuilds, sid)
-				}
+		if failure, failed := m.bootstrapFailures[wantCursor.sourceID]; failed && failure.consecutive > 0 && failure.lastErr != nil {
+			if backoff := publicBootstrapBackoff(failure.consecutive); m.now().Sub(failure.lastAttempt) < backoff {
+				err := failure.lastErr
 				m.bootstrapBuildMu.Unlock()
-				close(f.done)
-			}(flight, sourceID, baseCtx)
+				return cachedBootstrapSnapshot{}, fmt.Errorf("mirror: bootstrap build backing off after %d consecutive failure(s): %w", failure.consecutive, err)
+			}
+		}
+		flight := m.startBootstrapFlightLocked(wantCursor.sourceID, wantCursor.feedEpoch, wantCursor.layoutEpoch)
+		m.bootstrapBuildMu.Unlock()
+		if flight == nil {
+			return cachedBootstrapSnapshot{}, context.Canceled
+		}
+		if m.beforeBootstrapWait != nil {
+			m.beforeBootstrapWait(wantCursor.sourceID, flight)
 		}
 
 		select {
 		case <-flight.done:
+			if flight.obsolete.Load() {
+				if m.isBootstrapClosed() {
+					return cachedBootstrapSnapshot{}, context.Canceled
+				}
+				continue
+			}
 			if flight.err != nil {
 				return cachedBootstrapSnapshot{}, flight.err
 			}
-			if flight.cached.withdrawalVersion != m.currentWithdrawalVersion() {
+			m.writeMu.Lock()
+			currentCursor, currentSummary, currentOK := m.currentBootstrapCursorLocked(wantCursor.sourceID)
+			m.writeMu.Unlock()
+			if !currentOK || currentSummary == nil || !flight.cached.satisfiesCursor(wantCursor, currentCursor) {
 				continue
 			}
 			return flight.cached, nil
@@ -1594,13 +1751,16 @@ func (m *PublicMirrorServer) currentBootstrapCached(ctx context.Context, request
 	return cachedBootstrapSnapshot{}, fmt.Errorf("mirror: bootstrap build invalidated by concurrent withdrawal: %w", constants.ErrPublicFeedPointerInvalid)
 }
 
-func (m *PublicMirrorServer) buildBootstrapFromIndex(ctx context.Context, sourceID string) (cachedBootstrapSnapshot, error) {
-	captured, err := m.captureBootstrapInputs(ctx, sourceID)
+func (m *PublicMirrorServer) buildBootstrapFromIndex(ctx context.Context, sourceID string, feedEpoch, layoutEpoch uint64) (cachedBootstrapSnapshot, error) {
+	captured, err := m.captureBootstrapInputs(ctx, sourceID, feedEpoch, layoutEpoch)
 	if err != nil {
 		return cachedBootstrapSnapshot{}, err
 	}
 	if captured.summary == nil {
 		return cachedBootstrapSnapshot{}, fmt.Errorf("mirror: source offline during build: %w", constants.ErrPublicFeedPointerInvalid)
+	}
+	if m.afterBootstrapCapture != nil {
+		m.afterBootstrapCapture(captured.sourceID, captured)
 	}
 	recent, taskIndex, err := buildBootstrapProjectionsAndTaskIndex(captured.recentRows, captured.candidateRows)
 	if err != nil {
@@ -1617,28 +1777,30 @@ func (m *PublicMirrorServer) buildBootstrapFromIndex(ctx context.Context, source
 		GeneratedAt:         time.Now().UTC(),
 	}
 	result.Snapshot.Freshness = captured.freshness
-	cachedResult, err := buildCachedBootstrap(result, captured.sourceID, captured.summary, captured.freshness)
+	cachedResult, err := buildCachedBootstrap(result, captured.sourceID, captured.summary, captured.freshness, captured.feedEpoch, captured.layoutEpoch)
 	if err != nil {
 		return cachedBootstrapSnapshot{}, err
 	}
-	cachedResult.withdrawalVersion = captured.withdrawalVersion
 
 	m.writeMu.Lock()
-	currentID, currentSummary := m.sourceView(captured.sourceID)
-	if currentID == captured.sourceID && currentSummary != nil && captured.withdrawalVersion == m.layout.readModelWithdrawalVersion {
+	currentCursor, currentSummary, ok := m.currentBootstrapCursorLocked(captured.sourceID)
+	if ok && currentSummary != nil && cachedResult.matchesCursor(currentCursor) {
 		if m.bootstrapCache == nil {
 			m.bootstrapCache = make(map[string]cachedBootstrapSnapshot)
 		}
-		existing, exists := m.bootstrapCache[captured.sourceID]
-		if !exists || existing.withdrawalVersion != captured.withdrawalVersion || cachedResult.sequence >= existing.sequence {
-			m.bootstrapCache[captured.sourceID] = cachedResult
-		}
+		m.bootstrapCache[captured.sourceID] = cachedResult
 	}
 	m.writeMu.Unlock()
 	return cachedResult, nil
 }
 
-func buildCachedBootstrap(bootstrap models.PublicFeedBootstrap, sourceID string, summary *PublicMirrorSourceSummary, freshness models.CampaignFreshness) (cachedBootstrapSnapshot, error) {
+func buildCachedBootstrap(
+	bootstrap models.PublicFeedBootstrap,
+	sourceID string,
+	summary *PublicMirrorSourceSummary,
+	freshness models.CampaignFreshness,
+	feedEpoch, layoutEpoch uint64,
+) (cachedBootstrapSnapshot, error) {
 	var jsonBuffer bytes.Buffer
 	if err := json.NewEncoder(&jsonBuffer).Encode(bootstrap); err != nil {
 		return cachedBootstrapSnapshot{}, fmt.Errorf("mirror: encode bootstrap snapshot: %w", err)
@@ -1657,18 +1819,23 @@ func buildCachedBootstrap(bootstrap models.PublicFeedBootstrap, sourceID string,
 		return cachedBootstrapSnapshot{}, fmt.Errorf("mirror: finish compressed bootstrap snapshot: %w", err)
 	}
 	cached := cachedBootstrapSnapshot{
-		freshness:    freshness,
+		cursor: bootstrapCursor{
+			sourceID:    sourceID,
+			freshness:   freshness,
+			feedEpoch:   feedEpoch,
+			layoutEpoch: layoutEpoch,
+		},
 		detailSeries: bootstrap.DetailReleaseSeries,
 		jsonBytes:    jsonBytes,
 		gzipBytes:    gzipBuffer.Bytes(),
 	}
 	if summary != nil {
-		cached.sequence = summary.HighWaterSequence
+		cached.cursor.sequence = summary.HighWaterSequence
 		cached.retainedFromSequence = summary.RetainedFromSequence
-		cached.feedChainHash = summary.FeedChainHash
-		cached.withdrawalDigest = mirrorWithdrawalDigest(summary.WithdrawnDatasetIDs)
+		cached.cursor.feedChainHash = summary.FeedChainHash
+		cached.cursor.withdrawalDigest = mirrorWithdrawalDigest(summary.WithdrawnDatasetIDs)
 		bodyDigest := sha256.Sum256(jsonBytes)
-		cached.etag = fmt.Sprintf(`W/"%s:%d:%s:%s:%s:%s"`, sourceID, cached.sequence, cached.feedChainHash, cached.withdrawalDigest, freshness, hex.EncodeToString(bodyDigest[:]))
+		cached.etag = fmt.Sprintf(`W/"%s:%d:%s:%s:%s:%s"`, sourceID, cached.cursor.sequence, cached.cursor.feedChainHash, cached.cursor.withdrawalDigest, freshness, hex.EncodeToString(bodyDigest[:]))
 	}
 	return cached, nil
 }
@@ -1923,7 +2090,9 @@ func (m *PublicMirrorServer) handleStream(w http.ResponseWriter, r *http.Request
 			truncated, err := m.replayRecords(r.Context(), w, flusher, sourceID, summary, sinceID, maxReplay)
 			if err != nil {
 				if !errors.Is(err, context.Canceled) {
-					m.logger.Error("mirror: replay stream records", "source_id", sourceID, "error", err)
+					// Client disconnects (broken pipe, connection reset) are logged at
+					// debug level by logResponseError, not as errors.
+					m.logResponseError("mirror: replay stream records", err)
 					_ = sseWriteSentinel(w, flusher, "error", "replay unavailable")
 				}
 				return

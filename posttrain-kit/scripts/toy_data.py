@@ -42,6 +42,23 @@ def sft_rows(count: int, seed: int) -> list[dict[str, Any]]:
             for e, answer in sums(count, seed)]
 
 
+def pref_rows(count: int, seed: int) -> list[dict[str, Any]]:
+    """The right sum against a wrong one. Every second pair has weight 0.5."""
+    rng = random.Random(seed)
+    rows = []
+    for index, (expression, answer) in enumerate(sums(count, seed)):
+        wrong = answer + rng.choice([-10, -2, -1, 1, 2, 10])
+        row = {"prompt": question(expression),
+               "chosen": [{"role": "assistant", "content": f"{expression} = {answer}"}],
+               "rejected": [{"role": "assistant", "content": f"{expression} = {wrong}"}]}
+        rows.append({**row, "weight": 0.5} if index % 2 else row)
+    return rows
+
+
+def grpo_rows(count: int, seed: int) -> list[dict[str, Any]]:
+    return [{"prompt": question(e), "answer": answer} for e, answer in sums(count, seed)]
+
+
 def write_jsonl(path: Path, rows: Sequence[dict[str, Any]]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
@@ -51,7 +68,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--output", type=Path, default=ROOT / "data" / "toy")
     args = parser.parse_args(argv)
-    write_jsonl(args.output / "sft.jsonl", sft_rows(50, seed=0))
+    for name, rows in (("sft", sft_rows), ("pref", pref_rows), ("grpo", grpo_rows)):
+        write_jsonl(args.output / f"{name}.jsonl", rows(50, seed=0))
     print(args.output)
     return 0
 

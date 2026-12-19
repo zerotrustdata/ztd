@@ -16,36 +16,15 @@ from pathlib import Path
 
 import pytest
 import torch
-from safetensors.torch import load_file
 
 from scripts.toy_data import sft_rows, write_jsonl
 from src import sft
-from src.adapter import load_tokenizer
 from src.common import keep_trainable_fp32
 from src.config import ROOT, DataSettings
 from src.data import DataError
 from src.metrics import read_metrics
-from src.render import IGNORE, Renderer
-
-TIMING = {"seconds_per_step", "tokens_per_second", "train_runtime", "train_samples_per_second",
-          "train_steps_per_second", "eval_runtime", "eval_samples_per_second", "eval_steps_per_second"}
-
-
-def weights(path: Path) -> dict[str, torch.Tensor]:
-    return load_file(path / "adapter_model.safetensors")
-
-
-def same(a: dict[str, torch.Tensor], b: dict[str, torch.Tensor]) -> bool:
-    return a.keys() == b.keys() and all(torch.equal(a[key], b[key]) for key in a)
-
-
-def untimed(path: Path) -> list[dict]:
-    return [{k: v for k, v in row.items() if k not in TIMING} for row in read_metrics(path / "metrics.jsonl")]
-
-
-@pytest.fixture
-def renderer(tiny_spec) -> Renderer:
-    return Renderer(tiny_spec, load_tokenizer(tiny_spec))
+from src.render import IGNORE
+from tests.training.helpers import same, untimed, weights
 
 
 def test_dataset_is_what_the_renderer_produced(tmp_path: Path, renderer) -> None:
@@ -178,6 +157,6 @@ def test_only_trainable_weights_are_raised_to_fp32() -> None:
 
 def test_entry_points_do_not_import_torch_early() -> None:
     """Unsloth has to be imported before torch, so nothing may load torch before the config is read."""
-    code = "import sys, src.sft, scripts.sweep; sys.exit(', '.join({'torch', 'transformers', 'trl'} & set(sys.modules)) or 0)"
+    code = "import sys, src.sft, src.pref, src.grpo, scripts.sweep; sys.exit(', '.join({'torch', 'transformers', 'trl'} & set(sys.modules)) or 0)"
     done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, check=False)
     assert done.returncode == 0, done.stderr

@@ -3,7 +3,7 @@
 
 // Serves the public mirror's static layout to a Playwright page: pointer.json,
 // the digest-addressed read model it names, live/status.json with no active runs,
-// and a 404 for any proof catalog entry or live run bundle a spec does not supply.
+// a 204 for the SSE stream a static mirror lacks, and a 404 for any proof catalog entry or live run bundle a spec does not supply.
 // Specs add their own routes (proof bytes, for example) through `extra`.
 
 import { createHash } from 'node:crypto';
@@ -85,6 +85,11 @@ export async function installMirrorLayout(page: Page, options: MirrorLayoutOptio
     }
     if (url.pathname === '/live/status.json') {
       await route.fulfill({ contentType: 'application/json', body: JSON.stringify(liveStatus) });
+      return;
+    }
+    if (url.pathname === '/stream') {
+      // A static mirror has no SSE endpoint: 204 ends the stream quietly and the feed falls back to polling.
+      await route.fulfill({ status: 204 });
       return;
     }
     if (url.pathname.startsWith('/live/runs/')) {

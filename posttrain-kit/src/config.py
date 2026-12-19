@@ -20,17 +20,26 @@ from typing import Any
 
 import yaml
 
+from src.rewards import REWARDS
+
 ROOT = Path(__file__).resolve().parent.parent
 STAGES = ("sft", "pref", "grpo")
 BACKENDS = ("hf", "unsloth")
 REPORTERS = ("none", "wandb")
+
+# Preference losses, and the TRL arguments each one fixes.
+LOSSES = {
+    "dpo": (),
+    "simpo": ("loss_type",),
+    "orpo": ("loss_type", "cpo_alpha", "simpo_gamma", "alpha", "label_smoothing"),
+}
 
 # Trainer arguments the kit sets itself, and the run-config key that controls each.
 OWNED = {
     "output_dir": "output_dir", "seed": "seed", "data_seed": "seed", "report_to": "report_to",
     "max_length": "data.max_length", "bf16": "the hardware", "fp16": "the hardware",
     "optim": "optim", "optim_args": "optim", "weight_decay": "optim",
-    "adam_beta1": "optim", "adam_beta2": "optim", "adam_epsilon": "optim",
+    "adam_beta1": "optim", "adam_beta2": "optim", "adam_epsilon": "optim", "reward_weights": "rewards",
 }
 
 
@@ -115,6 +124,8 @@ class RunConfig:
     data: DataSettings
     lora: LoraSettings | None = field(default_factory=LoraSettings)  # null: full fine-tuning
     init_adapter: str | None = None  # continue training this adapter, e.g. the SFT stage's
+    loss: str | None = None  # pref stage only: a key of LOSSES
+    rewards: dict[str, float] | None = None  # grpo stage only: reward function name -> weight
     optim: str = "adamw"  # a file name in configs/optim/
     seed: int = 42
     backend: str = "hf"
@@ -173,4 +184,28 @@ def load_run(path: Path, overrides: Sequence[str] = (), *, stage: str) -> RunCon
         raise ConfigError(f"{where}: train must be a mapping")
     for key in sorted(run.train.keys() & OWNED.keys()):
         raise ConfigError(f"{where}: train.{key} is set by {OWNED[key]}; remove it from train")
+    _check_loss(where, run)
+    _check_rewards(where, run)
     return run
+
+
+def _check_loss(where: str, run: RunConfig) -> None:
+    if run.stage != "pref":
+        if run.loss is not None:
+            raise ConfigError(f"{where}: loss is only for the pref stage")
+        return
+    _one_of(f"{where}: loss", run.loss, tuple(LOSSES))
+    for key in sorted(run.train.keys() & set(LOSSES[run.loss])):
+        raise ConfigError(f"{where}: train.{key} is fixed by loss: {run.loss}; remove it from train")
+
+
+def _check_rewards(where: str, run: RunConfig) -> None:
+    if run.stage != "grpo":
+        if run.rewards is not None:
+            raise ConfigError(f"{where}: rewards is only for the grpo stage")
+        return
+    if not isinstance(run.rewards, dict) or not run.rewards:
+        raise ConfigError(f"{where}: rewards must map at least one reward function to its weight")
+    for name, weight in run.rewards.items():
+        _one_of(f"{where}: rewards", name, tuple(REWARDS))
+        _number(f"{where}: rewards.{name}", weight, -math.inf)

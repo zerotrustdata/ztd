@@ -32,8 +32,8 @@ AUTO_CLASSES = {"causal-lm": AutoModelForCausalLM, "image-text-to-text": AutoMod
 
 
 @dataclass(frozen=True)
-class EmptyReasoning:
-    after: str
+class ReasoningMarks:
+    open: str
     close: str
 
 
@@ -46,7 +46,7 @@ class ModelSpec:
     supports: frozenset[str]
     template_kwargs: dict[str, Any] = field(default_factory=dict)
     thinking_switch: str | None = None
-    empty_reasoning: EmptyReasoning | None = None
+    reasoning: ReasoningMarks | None = None
     auto_class: str = "causal-lm"
     lora_targets: str = "all-linear"
     serve_args: tuple[str, ...] = ()
@@ -71,8 +71,10 @@ def load_specs(path: Path = MODELS_FILE) -> dict[str, ModelSpec]:
             raise ConfigError(f"{where}: unknown feature in supports: {sorted(unknown)}")
         if entry.get("auto_class", "causal-lm") not in AUTO_CLASSES:
             raise ConfigError(f"{where}: auto_class must be one of {', '.join(AUTO_CLASSES)}")
-        if entry.get("empty_reasoning"):
-            entry["empty_reasoning"] = build(EmptyReasoning, entry["empty_reasoning"], f"{where}: empty_reasoning")
+        if entry.get("reasoning"):
+            entry["reasoning"] = build(ReasoningMarks, entry["reasoning"], f"{where}: reasoning")
+        elif "reasoning" in entry.get("supports", ()):
+            raise ConfigError(f"{where}: supports reasoning, so it needs the reasoning markers")
         entry["end_of_turn"] = tuple(entry["end_of_turn"])
         entry["supports"] = frozenset(entry.get("supports", ()))
         entry["serve_args"] = tuple(entry.get("serve_args", ()))

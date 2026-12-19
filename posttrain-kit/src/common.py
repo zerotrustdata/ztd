@@ -128,6 +128,14 @@ def trainer_args(run: RunConfig, optimizer: Mapping[str, Any]) -> dict[str, Any]
             "logging_nan_inf_filter": False, **optimizer, **run.train}
 
 
+def trl_config(cls: type, args: Mapping[str, Any]) -> Any:
+    """Build a TRL config. TRL's own complaint about an argument becomes a config error."""
+    try:
+        return cls(**args)
+    except (TypeError, ValueError) as err:
+        raise ConfigError(f"train: {err}") from err
+
+
 def open_output(out: Path, record: Mapping[str, Any], *, resume: bool) -> Path | None:
     """Claim the output directory. Returns the checkpoint to resume from, or None for a new run."""
     from transformers.trainer_utils import get_last_checkpoint

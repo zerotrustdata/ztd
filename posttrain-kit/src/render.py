@@ -78,8 +78,43 @@ class Renderer:
     def prompt(self, messages: Sequence[Message], tools: Sequence[Mapping[str, Any]] | None = None,
                template_kwargs: Mapping[str, Any] | None = None) -> list[int]:
         """The token IDs the server feeds the model to get the next assistant turn."""
-        history = self._normalize(messages, tools)
-        return self._encode(self._template(history, tools, self._kwargs(template_kwargs), True))
+        return self.encode(self.prompt_text(messages, tools, template_kwargs))
+
+    def prompt_text(self, messages: Sequence[Message], tools: Sequence[Mapping[str, Any]] | None = None,
+                    template_kwargs: Mapping[str, Any] | None = None) -> str:
+        """The same prompt as text. encode() gives its token IDs."""
+        return self._template(self._normalize(messages, tools), tools, self._kwargs(template_kwargs), True)
+
+    def encode(self, text: str) -> list[int]:
+        # The template already wrote BOS when the model uses one.
+        return self.tokenizer.encode(text, add_special_tokens=False)
+
+    def reply(self, prompt: Sequence[Message], reply: Message, tools: Sequence[Mapping[str, Any]] | None = None,
+              template_kwargs: Mapping[str, Any] | None = None) -> Turn:
+        """One reply behind its prompt. Assistant turns inside the prompt are context, not targets."""
+        *history, last = self._normalize([*prompt, reply], tools)
+        return self._turn(history, last, tools, self._kwargs(template_kwargs), len(history))
+
+    def reply_text(self, prompt_text: str, reply_ids: Sequence[int]) -> str:
+        """What the user would read of a generated reply: no reasoning, nothing from the stop token on.
+
+        A reply that was cut off while still reasoning has no answer, so it comes back empty.
+        """
+        stops = self.stop_ids | {self.tokenizer.eos_token_id}
+        end = next((i for i, token in enumerate(reply_ids) if token in stops), len(reply_ids))
+        text = self.tokenizer.decode(list(reply_ids[:end]), skip_special_tokens=False,
+                                     clean_up_tokenization_spaces=False)
+        marks = self.spec.reasoning
+        if marks:
+            if prompt_text.rfind(marks.open) > prompt_text.rfind(marks.close):
+                text = marks.open + text
+            while marks.open in text:
+                before, _, rest = text.partition(marks.open)
+                _, closed, after = rest.partition(marks.close)
+                if not closed:
+                    return ""
+                text = before + after
+        return text.strip()
 
     def turns(self, messages: Sequence[Message], tools: Sequence[Mapping[str, Any]] | None = None,
               template_kwargs: Mapping[str, Any] | None = None) -> list[Turn]:
@@ -119,17 +154,17 @@ class Renderer:
                               "template_kwargs; otherwise the prompt would not ask for reasoning")
         prompt = self._template(history, tools, kwargs, True)
         full = self._template([*history, reply], tools, kwargs, False)
-        empty = self.spec.empty_reasoning
+        marks = self.spec.reasoning
         if full.startswith(prompt):
             text = full[len(prompt):]
-        elif (empty and not reply.get("reasoning") and prompt.endswith(empty.after)
-              and full.startswith(prompt.removesuffix(empty.after))):
-            text = empty.close + full[len(prompt) - len(empty.after):]
+        elif (marks and not reply.get("reasoning") and prompt.endswith(marks.open)
+              and full.startswith(prompt.removesuffix(marks.open))):
+            text = marks.close + full[len(prompt) - len(marks.open):]
         else:
             raise RenderError(f"{where}: the template rewrites the prompt once the reply is added, so "
                               "there is no faithful way to train this turn")
         self._check_nothing_dropped(text, reply, where)
-        return Turn(self._encode(prompt), self._cut_at_end_of_turn(self._encode(text), where))
+        return Turn(self.encode(prompt), self._cut_at_end_of_turn(self.encode(text), where))
 
     def _cut_at_end_of_turn(self, ids: list[int], where: str) -> list[int]:
         stops = [i for i, token in enumerate(ids) if token in self.stop_ids]
@@ -156,10 +191,6 @@ class Renderer:
                 add_generation_prompt=generation_prompt, **kwargs)
         except Exception as err:  # Templates raise whatever Jinja hits; the cause is kept.
             raise RenderError(f"{self.spec.name}: chat template failed: {err}") from err
-
-    def _encode(self, text: str) -> list[int]:
-        # The template already wrote BOS when the model uses one.
-        return self.tokenizer.encode(text, add_special_tokens=False)
 
     def _kwargs(self, overrides: Mapping[str, Any] | None) -> dict[str, Any]:
         return {**self.spec.template_kwargs, **(overrides or {})}

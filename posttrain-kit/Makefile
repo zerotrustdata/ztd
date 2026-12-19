@@ -9,7 +9,7 @@ RENDER_SKIP := flashinfer-python llvmlite numba nvidia-cuda-cccl nvidia-cuda-crt
   torch-c-dlpack-ext torchcodec triton nccl-extensions nccl4py pynvvideocodec cuda-bindings \
   cuda-core instanttensor
 
-.PHONY: setup-cpu setup-gpu test test-fast golden mask sweep
+.PHONY: setup-cpu setup-gpu test test-fast golden mask sweep smoke
 
 setup-cpu:  ## CPU box: tests, parity checks, smoke runs
 	uv sync --locked --extra cpu --extra render $(addprefix --no-install-package ,$(RENDER_SKIP))
@@ -31,3 +31,10 @@ mask:  ## make mask MODEL=qwen3-4b DATA=path/to/rows.jsonl ROW=0
 
 sweep:  ## learning rate x warmup x optimizer on a small subset; make sweep SWEEP=other.yaml
 	$(PY) -m scripts.sweep --config $(or $(SWEEP),configs/sweep.yaml)
+
+smoke:  ## SFT, then preference, then GRPO: 20 steps each on 50 toy rows, each stage starting from the last
+	rm -rf runs/smoke
+	$(PY) -m scripts.toy_data
+	$(PY) -m src.sft --config configs/train/smoke-sft.yaml
+	$(PY) -m src.pref --config configs/train/smoke-pref.yaml
+	$(PY) -m src.grpo --config configs/train/smoke-grpo.yaml

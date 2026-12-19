@@ -76,3 +76,22 @@ def test_missing_key_wrong_stage_and_bad_override(tmp_path: Path) -> None:
         load_run(path, ["seed"], stage="sft")
     with pytest.raises(ConfigError, match="model is not a section"):
         load_run(path, ["model.name=x"], stage="sft")
+
+
+@pytest.mark.parametrize(("stage", "extra", "message"), [
+    ("sft", "loss: simpo\n", "loss is only for the pref stage"),
+    ("sft", "rewards: {final_number: 1}\n", "rewards is only for the grpo stage"),
+    ("pref", "", "loss"),
+    ("pref", "loss: kto\n", "loss"),
+    ("pref", "loss: simpo\ntrain: {loss_type: hinge}\n", "train.loss_type is fixed by loss: simpo"),
+    ("pref", "loss: orpo\ntrain: {cpo_alpha: 0.5}\n", "train.cpo_alpha is fixed by loss: orpo"),
+    ("grpo", "", "rewards must map"),
+    ("grpo", "rewards: {}\n", "rewards must map"),
+    ("grpo", "rewards: {made_up: 1}\n", "made_up"),
+    ("grpo", "rewards: {final_number: high}\n", "final_number"),
+    ("grpo", "rewards: {final_number: 1}\ntrain: {reward_weights: [1]}\n", "train.reward_weights is set by rewards"),
+])
+def test_loss_and_rewards_belong_to_their_stage(tmp_path: Path, stage: str, extra: str, message: str) -> None:
+    text = MINIMAL.replace("stage: sft", f"stage: {stage}") + extra
+    with pytest.raises(ConfigError, match=message):
+        load_run(write(tmp_path, text), stage=stage)

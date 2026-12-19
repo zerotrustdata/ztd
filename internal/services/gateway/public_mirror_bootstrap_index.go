@@ -15,6 +15,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
@@ -52,18 +53,18 @@ type publicMirrorIndexedTaskCandidate struct {
 // or decompress assignment result blobs from SQLite on hot read paths.
 // All mutations and lookups are guarded by PublicMirrorServer.writeMu.
 type publicMirrorSnapshotIndex struct {
-	sequence          int64
-	withdrawalVersion uint64
-	nonResults        map[string]publicMirrorIndexedRecord
-	taskCandidates    map[string]publicMirrorIndexedTaskCandidate
+	sequence       int64
+	feedEpoch      uint64
+	nonResults     map[string]publicMirrorIndexedRecord
+	taskCandidates map[string]publicMirrorIndexedTaskCandidate
 }
 
-func newPublicMirrorSnapshotIndex(sequence int64, withdrawalVersion uint64) *publicMirrorSnapshotIndex {
+func newPublicMirrorSnapshotIndex(sequence int64, feedEpoch uint64) *publicMirrorSnapshotIndex {
 	return &publicMirrorSnapshotIndex{
-		sequence:          sequence,
-		withdrawalVersion: withdrawalVersion,
-		nonResults:        make(map[string]publicMirrorIndexedRecord),
-		taskCandidates:    make(map[string]publicMirrorIndexedTaskCandidate),
+		sequence:       sequence,
+		feedEpoch:      feedEpoch,
+		nonResults:     make(map[string]publicMirrorIndexedRecord),
+		taskCandidates: make(map[string]publicMirrorIndexedTaskCandidate),
 	}
 }
 
@@ -283,14 +284,40 @@ func buildBootstrapProjectionsAndTaskIndex(
 	return recent, entries, nil
 }
 
+// bootstrapCursor uniquely identifies a coherent mirror bootstrap state across
+// source identity, sequence position, chain hash, withdrawal digest, freshness,
+// and feed/layout invalidation epochs.
+type bootstrapCursor struct {
+	sourceID         string
+	sequence         int64
+	feedChainHash    string
+	withdrawalDigest string
+	freshness        models.CampaignFreshness
+	feedEpoch        uint64
+	layoutEpoch      uint64
+}
+
 // bootstrapBuildFlight deduplicates concurrent bootstrap builds for the same
-// source and withdrawal version so a burst of /bootstrap or /pointer.json
-// requests shares one build without leaking pre-withdrawal snapshots.
+// source and epoch pair so a burst of /bootstrap or /pointer.json requests
+// shares one build without leaking pre-withdrawal snapshots.
 type bootstrapBuildFlight struct {
-	done              chan struct{}
-	withdrawalVersion uint64
-	cached            cachedBootstrapSnapshot
-	err               error
+	done        chan struct{}
+	feedEpoch   uint64
+	layoutEpoch uint64
+	cancel      context.CancelFunc
+	obsolete    atomic.Bool
+	cached      cachedBootstrapSnapshot
+	err         error
+}
+
+func (f *bootstrapBuildFlight) cancelAndMarkObsolete() {
+	if f == nil {
+		return
+	}
+	f.obsolete.Store(true)
+	if f.cancel != nil {
+		f.cancel()
+	}
 }
 
 // buildDetailWindow computes the release-series detail window directly from
@@ -348,54 +375,76 @@ func (idx *publicMirrorSnapshotIndex) buildDetailWindow(limit int) publicDetailW
 // sorting, task-index grouping, JSON encoding, and gzip compression run
 // completely outside writeMu with zero data races.
 type bootstrapSnapshotCapture struct {
-	sourceID          string
-	summary           *PublicMirrorSourceSummary
-	freshness         models.CampaignFreshness
-	withdrawalVersion uint64
-	detail            publicDetailWindow
-	recentRows        []publicMirrorIndexedRecord
-	candidateRows     []publicMirrorIndexedTaskCandidate
+	sourceID      string
+	summary       *PublicMirrorSourceSummary
+	freshness     models.CampaignFreshness
+	feedEpoch     uint64
+	layoutEpoch   uint64
+	detail        publicDetailWindow
+	recentRows    []publicMirrorIndexedRecord
+	candidateRows []publicMirrorIndexedTaskCandidate
 }
 
-// captureBootstrapInputs returns immutable snapshot inputs for sourceID.
-// Cold seeding streams snapshot_records outside writeMu so live batch
-// ingestion is never stalled, then catches up any delta batches under writeMu.
-func (m *PublicMirrorServer) captureBootstrapInputs(ctx context.Context, sourceID string) (bootstrapSnapshotCapture, error) {
+// captureBootstrapInputs returns immutable snapshot inputs for sourceID at the
+// flight's original (feedEpoch, layoutEpoch). Cold seeding streams
+// snapshot_records outside writeMu so live batch ingestion is never stalled,
+// then converges any batches committed during the stream through bounded
+// snapshot-delta rounds (up to PublicMirrorBootstrapMaxConvergeRounds deltas
+// plus one final anchor check). The delta reads the current snapshot table
+// (never retention-pruned) instead of the retained feed window, so feed pruning
+// advancing RetainedFromSequence mid-seed cannot starve catch-up. Rounds
+// re-apply rows in ascending sequence order, which applyRecord treats
+// idempotently, so overlap between the full stream and the first round is
+// harmless.
+func (m *PublicMirrorServer) captureBootstrapInputs(ctx context.Context, sourceID string, feedEpoch, layoutEpoch uint64) (bootstrapSnapshotCapture, error) {
 	for attempt := 0; attempt < 3; attempt++ {
 		m.writeMu.Lock()
 		resolvedID, summary := m.sourceView(sourceID)
 		if summary == nil {
 			m.writeMu.Unlock()
 			return bootstrapSnapshotCapture{
-				sourceID:  resolvedID,
-				freshness: models.CampaignFreshnessSourceOffline,
+				sourceID:    resolvedID,
+				freshness:   models.CampaignFreshnessSourceOffline,
+				feedEpoch:   feedEpoch,
+				layoutEpoch: layoutEpoch,
 			}, nil
 		}
-		withdrawalVersion := m.layout.readModelWithdrawalVersion
+		if m.layout.feedWithdrawalVersion != feedEpoch || m.layout.readModelWithdrawalVersion != layoutEpoch {
+			m.writeMu.Unlock()
+			return bootstrapSnapshotCapture{}, fmt.Errorf("mirror: snapshot index invalidated during capture: %w", constants.ErrPublicFeedPointerInvalid)
+		}
 		if idx := m.snapshotIndex[resolvedID]; idx != nil &&
-			idx.withdrawalVersion == withdrawalVersion &&
+			idx.feedEpoch == feedEpoch &&
 			idx.sequence == summary.HighWaterSequence {
-			detail := idx.buildDetailWindow(m.detailReleaseSeries)
-			if m.detailWindows == nil {
-				m.detailWindows = make(map[string]cachedDetailWindow)
-			}
-			m.detailWindows[resolvedID] = cachedDetailWindow{
-				sequence:          summary.HighWaterSequence,
-				withdrawalVersion: withdrawalVersion,
-				window:            detail,
+			var detail publicDetailWindow
+			if cachedDetail, ok := m.detailWindows[resolvedID]; ok &&
+				cachedDetail.sequence == summary.HighWaterSequence &&
+				cachedDetail.feedEpoch == feedEpoch {
+				detail = cachedDetail.window
+			} else {
+				detail = idx.buildDetailWindow(m.detailReleaseSeries)
+				if m.detailWindows == nil {
+					m.detailWindows = make(map[string]cachedDetailWindow)
+				}
+				m.detailWindows[resolvedID] = cachedDetailWindow{
+					sequence:  summary.HighWaterSequence,
+					feedEpoch: feedEpoch,
+					window:    detail,
+				}
 			}
 			recentRows, candidateRows := idx.snapshotInputs(detail)
 			summaryCopy := *summary
 			freshness := m.sourceFreshness(summary)
 			m.writeMu.Unlock()
 			return bootstrapSnapshotCapture{
-				sourceID:          resolvedID,
-				summary:           &summaryCopy,
-				freshness:         freshness,
-				withdrawalVersion: withdrawalVersion,
-				detail:            detail,
-				recentRows:        recentRows,
-				candidateRows:     candidateRows,
+				sourceID:      resolvedID,
+				summary:       &summaryCopy,
+				freshness:     freshness,
+				feedEpoch:     feedEpoch,
+				layoutEpoch:   layoutEpoch,
+				detail:        detail,
+				recentRows:    recentRows,
+				candidateRows: candidateRows,
 			}, nil
 		}
 		startSeq := summary.HighWaterSequence
@@ -406,7 +455,7 @@ func (m *PublicMirrorServer) captureBootstrapInputs(ctx context.Context, sourceI
 		m.writeMu.Unlock()
 
 		// Cold-seed by streaming snapshot_records row-by-row without holding writeMu.
-		seeded := newPublicMirrorSnapshotIndex(startSeq, withdrawalVersion)
+		seeded := newPublicMirrorSnapshotIndex(startSeq, feedEpoch)
 		if err := m.store.streamSnapshotRecords(ctx, resolvedID, func(record models.PublicFeedRecord) error {
 			if mirrorRecordWithdrawn(withdrawnSnapshot, record) {
 				return nil
@@ -415,65 +464,89 @@ func (m *PublicMirrorServer) captureBootstrapInputs(ctx context.Context, sourceI
 		}); err != nil {
 			return bootstrapSnapshotCapture{}, err
 		}
-		seeded.pruneEvents()
+		if m.afterColdSeed != nil {
+			m.afterColdSeed(resolvedID, startSeq)
+		}
 
-		// Re-acquire writeMu to verify withdrawal coherence and catch up any batches
-		// committed while streaming.
-		m.writeMu.Lock()
-		currentID, currentSummary := m.sourceView(resolvedID)
-		if currentID != resolvedID || currentSummary == nil {
-			m.writeMu.Unlock()
-			return bootstrapSnapshotCapture{
-				sourceID:  resolvedID,
-				freshness: models.CampaignFreshnessSourceOffline,
-			}, nil
-		}
-		if m.layout.readModelWithdrawalVersion != withdrawalVersion {
-			m.writeMu.Unlock()
-			continue
-		}
-		if currentSummary.HighWaterSequence > startSeq {
-			if currentSummary.RetainedFromSequence > startSeq+1 {
+		// Converge batches committed during the stream. Allow up to
+		// PublicMirrorBootstrapMaxConvergeRounds delta streams plus one final
+		// anchor check at round == max. The seed installs only when an anchor
+		// observes HighWaterSequence <= covered, guaranteeing every batch up to
+		// the installed sequence was applied.
+		covered := startSeq
+		for round := 0; round <= constants.PublicMirrorBootstrapMaxConvergeRounds; round++ {
+			m.writeMu.Lock()
+			currentID, currentSummary := m.sourceView(resolvedID)
+			if currentID != resolvedID || currentSummary == nil {
 				m.writeMu.Unlock()
-				continue
+				return bootstrapSnapshotCapture{
+					sourceID:    resolvedID,
+					freshness:   models.CampaignFreshnessSourceOffline,
+					feedEpoch:   feedEpoch,
+					layoutEpoch: layoutEpoch,
+				}, nil
 			}
-			delta, err := m.store.recordsInRange(ctx, resolvedID, startSeq+1, currentSummary.HighWaterSequence)
-			if err != nil {
+			if m.layout.feedWithdrawalVersion != feedEpoch || m.layout.readModelWithdrawalVersion != layoutEpoch {
 				m.writeMu.Unlock()
+				return bootstrapSnapshotCapture{}, fmt.Errorf("mirror: snapshot index invalidated during seed: %w", constants.ErrPublicFeedPointerInvalid)
+			}
+			if currentSummary.HighWaterSequence <= covered {
+				seeded.pruneEvents()
+				seeded.sequence = currentSummary.HighWaterSequence
+				if m.snapshotIndex == nil {
+					m.snapshotIndex = make(map[string]*publicMirrorSnapshotIndex)
+				}
+				m.snapshotIndex[resolvedID] = seeded
+				detail := seeded.buildDetailWindow(m.detailReleaseSeries)
+				if m.detailWindows == nil {
+					m.detailWindows = make(map[string]cachedDetailWindow)
+				}
+				m.detailWindows[resolvedID] = cachedDetailWindow{
+					sequence:  currentSummary.HighWaterSequence,
+					feedEpoch: feedEpoch,
+					window:    detail,
+				}
+				recentRows, candidateRows := seeded.snapshotInputs(detail)
+				summaryCopy := *currentSummary
+				freshness := m.sourceFreshness(currentSummary)
+				m.writeMu.Unlock()
+				return bootstrapSnapshotCapture{
+					sourceID:      resolvedID,
+					summary:       &summaryCopy,
+					freshness:     freshness,
+					feedEpoch:     feedEpoch,
+					layoutEpoch:   layoutEpoch,
+					detail:        detail,
+					recentRows:    recentRows,
+					candidateRows: candidateRows,
+				}, nil
+			}
+			if round == constants.PublicMirrorBootstrapMaxConvergeRounds {
+				m.writeMu.Unlock()
+				break
+			}
+			target := currentSummary.HighWaterSequence
+			withdrawnNow := make(map[string]bool, len(currentSummary.WithdrawnDatasetIDs))
+			for k, v := range currentSummary.WithdrawnDatasetIDs {
+				withdrawnNow[k] = v
+			}
+			m.writeMu.Unlock()
+
+			if err := m.store.streamSnapshotRecordsRange(ctx, resolvedID, covered, target, func(record models.PublicFeedRecord) error {
+				if mirrorRecordWithdrawn(withdrawnNow, record) {
+					return nil
+				}
+				return seeded.applyRecord(record)
+			}); err != nil {
 				return bootstrapSnapshotCapture{}, err
 			}
-			if err := seeded.applyRecords(delta, currentSummary.WithdrawnDatasetIDs); err != nil {
-				m.writeMu.Unlock()
-				return bootstrapSnapshotCapture{}, err
+			covered = target
+			if m.afterDeltaRound != nil {
+				m.afterDeltaRound(resolvedID, round+1, covered)
 			}
-			seeded.sequence = currentSummary.HighWaterSequence
 		}
-		if m.snapshotIndex == nil {
-			m.snapshotIndex = make(map[string]*publicMirrorSnapshotIndex)
-		}
-		m.snapshotIndex[resolvedID] = seeded
-		detail := seeded.buildDetailWindow(m.detailReleaseSeries)
-		if m.detailWindows == nil {
-			m.detailWindows = make(map[string]cachedDetailWindow)
-		}
-		m.detailWindows[resolvedID] = cachedDetailWindow{
-			sequence:          currentSummary.HighWaterSequence,
-			withdrawalVersion: withdrawalVersion,
-			window:            detail,
-		}
-		recentRows, candidateRows := seeded.snapshotInputs(detail)
-		summaryCopy := *currentSummary
-		freshness := m.sourceFreshness(currentSummary)
-		m.writeMu.Unlock()
-		return bootstrapSnapshotCapture{
-			sourceID:          resolvedID,
-			summary:           &summaryCopy,
-			freshness:         freshness,
-			withdrawalVersion: withdrawalVersion,
-			detail:            detail,
-			recentRows:        recentRows,
-			candidateRows:     candidateRows,
-		}, nil
+		// Rounds exhausted while publishers kept committing: re-anchor from
+		// scratch on the next attempt rather than installing a partial index.
 	}
 	return bootstrapSnapshotCapture{}, fmt.Errorf("mirror: snapshot index did not converge: %w", constants.ErrPublicFeedPointerInvalid)
 }

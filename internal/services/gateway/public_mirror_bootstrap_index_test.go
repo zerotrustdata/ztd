@@ -126,13 +126,22 @@ func TestPublicMirrorBootstrapIndex_ConcurrentWritesAndReadsStayCoherent(t *test
 	// Verify dataset withdrawal immediately clears snapshotIndex, bootstrapCache,
 	// and any stale in-flight singleflight build so post-withdrawal callers never
 	// receive withdrawn projections or a 500 pointer error.
+	env.mirror.writeMu.Lock()
+	feedEpoch := env.mirror.layout.feedWithdrawalVersion
+	layoutEpoch := env.mirror.layout.readModelWithdrawalVersion
+	env.mirror.writeMu.Unlock()
 	env.mirror.bootstrapBuildMu.Lock()
 	staleFlight := &bootstrapBuildFlight{
-		done:              make(chan struct{}),
-		withdrawalVersion: env.mirror.currentWithdrawalVersion(),
+		done:        make(chan struct{}),
+		feedEpoch:   feedEpoch,
+		layoutEpoch: layoutEpoch,
 		cached: cachedBootstrapSnapshot{
-			withdrawalVersion: env.mirror.currentWithdrawalVersion(),
-			sequence:          seq,
+			cursor: bootstrapCursor{
+				sourceID:    env.sourceID,
+				sequence:    seq,
+				feedEpoch:   feedEpoch,
+				layoutEpoch: layoutEpoch,
+			},
 		},
 	}
 	close(staleFlight.done)
