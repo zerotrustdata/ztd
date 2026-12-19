@@ -13,7 +13,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"sync"
@@ -600,9 +599,10 @@ func TestPublicMirrorBootstrap_NewReaderRevalidatesOlderFlight(t *testing.T) {
 		env.mirror.beforeBootstrapWait = func(_ string, flight *bootstrapBuildFlight) {
 			n := waitCalls.Add(1)
 			flightMu.Lock()
-			if n == 1 {
+			switch n {
+			case 1:
 				firstFlight = flight
-			} else if n == 2 {
+			case 2:
 				reader2Joined <- flight
 			}
 			flightMu.Unlock()
@@ -1036,7 +1036,7 @@ func TestPublicMirrorBootstrap_ObsoleteFlightCannotPublishBackoff(t *testing.T) 
 		afterRelease := env.mirror.bootstrapFailures[env.sourceID]
 		env.mirror.bootstrapBuildMu.Unlock()
 		require.Equal(t, 1, afterRelease.consecutive, "obsolete succeeding flight must not clear newer backoff state")
-		require.True(t, errors.Is(afterRelease.lastErr, beforeRelease.lastErr))
+		require.ErrorIs(t, afterRelease.lastErr, beforeRelease.lastErr)
 	})
 }
 

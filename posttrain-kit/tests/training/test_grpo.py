@@ -10,13 +10,14 @@ from __future__ import annotations
 
 import json
 import shutil
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from scripts.toy_data import grpo_rows, write_jsonl
-from src import grpo, sft
+from src import adapter, grpo, sft
 from src.config import DataSettings
 from src.data import DataError
 from src.metrics import read_metrics
@@ -75,8 +76,14 @@ def test_rewards_read_the_reply_text_and_typed_fields(renderer) -> None:
 
 
 @pytest.mark.parametrize("lora", [{"r": 4, "alpha": 8}, None], ids=["lora", "full"])
-def test_training_raises_the_reward(run_grpo, lora) -> None:
-    """top_k keeps the random model on a few tokens. Over the whole vocabulary it hardly samples one twice."""
+def test_training_raises_the_reward(run_grpo, tiny_spec, monkeypatch, lora) -> None:
+    """top_k keeps the random model on a few tokens. Over the whole vocabulary it hardly samples one twice.
+
+    LoRA also gets the output layer here, and only here. The tiny model's is random, and a small adapter below
+    a frozen random layer cannot steer what comes out of it. A pretrained model does not have that problem.
+    """
+    targets = r".*(_proj|lm_head)"
+    monkeypatch.setattr(adapter, "load_spec", lambda _: replace(tiny_spec, lora_targets=targets))
     code, out = run_grpo("run", lora=lora, train={"max_steps": 20, "save_steps": 20, "top_k": 20,
                                                   "per_device_train_batch_size": 16})
     assert code == 0
