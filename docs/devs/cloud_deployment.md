@@ -364,9 +364,9 @@ All command dispatches, health heartbeats, and signed event receipts flow across
 
 ### Ephemeral Cloud Operators (Daytona)
 
-Because Governed Operators connect strictly outbound over PQ mTLS without opening inbound ports, ephemeral cloud sandboxes (such as Daytona) serve as burst execution targets for isolated Data Operator fleets (`fleet_operations`, `containment`, red-team missions) and GPU Inference Operators while keeping the stateful Gateway on its dedicated cloud VM (`INV-DEPLOY-HOST-01`).
+Because Governed Operators connect strictly outbound over PQ mTLS without opening inbound ports, ephemeral cloud sandboxes (such as Daytona) serve as burst execution targets for isolated CPU Data Operator fleets (`fleet_operations`, `containment`, red-team missions), isolated per-provider Hosted Inference/Judge Operators (`--role hosted --provider <provider>`), and GPU Inference Operators (`ollama` or `llamacpp`) while keeping the stateful Gateway on its dedicated cloud VM (`INV-DEPLOY-HOST-01`).
 
-`scripts/daytona_operator.py` (PEP 723 `uv run --script`) automates sandbox creation, binary upload, ephemeral in-memory `ssh-agent` sealing, one-time Device Link Key transfer (deleted before `exec`), enrollment approval, and teardown:
+`scripts/daytona_operator.py` (PEP 723 `uv run --script`) automates sandbox creation, binary upload, ephemeral in-memory `ssh-agent` sealing, one-time Device Link Key and single-provider API key transfer (mode `0600` files deleted before `exec`), enrollment approval, and teardown:
 
 ```bash
 # Provision and enroll one disposable CPU Data Operator (auto-stops after 30m idle)
@@ -374,10 +374,16 @@ uv run --script scripts/daytona_operator.py \
   --api-key-file /path/to/daytona.key \
   up --role data --endpoint <GATEWAY_DOMAIN> --prod-dir ~/ztd-prod --auto-approve
 
-# Provision a GPU Inference Operator with loopback Ollama and pull a model
+# Provision an isolated CPU Hosted Provider Operator (one provider API key per sandbox)
 uv run --script scripts/daytona_operator.py \
   --api-key-file /path/to/daytona.key \
-  up --role inference --gpu 1 --gpu-type RTX-4090 --pull-model gemma4:e2b \
+  up --role hosted --provider meta --provider-key-file /path/to/provider.env \
+  --endpoint <GATEWAY_DOMAIN> --prod-dir ~/ztd-prod --auto-approve
+
+# Provision a GPU Inference Operator with Ollama or llama.cpp (GPU sandboxes default --auto-delete 0)
+uv run --script scripts/daytona_operator.py \
+  --api-key-file /path/to/daytona.key \
+  up --role inference --gpu 1 --gpu-type RTX-4090 --backend ollama --pull-model gemma4:e2b \
   --endpoint <GATEWAY_DOMAIN> --prod-dir ~/ztd-prod --auto-approve
 
 # List active Daytona Operator sandboxes and cleanly terminate + delete them
@@ -386,7 +392,7 @@ uv run --script scripts/daytona_operator.py --api-key-file /path/to/daytona.key 
   down --all --endpoint <GATEWAY_DOMAIN> --prod-dir ~/ztd-prod
 ```
 
-Run `uv run --script scripts/daytona_operator.py up --help` for resource, fleet `--count`, and idle auto-stop/auto-delete options. Never pass API keys in shell history when a key file or environment variable (`DAYTONA_API_KEY`) is available (`INV-PY-SEC-03`).
+Run `uv run --script scripts/daytona_operator.py up --help` for supported `--provider` values (`meta`, `openai`, `mistral`, `gemini`, `anthropic`, `nebius`, `openrouter`, `baseten`), `--backend llamacpp` GGUF and System One decision-model flags (`--gguf-file`, `--gguf-url`, `--decision-only`, `--decision-model`), fleet `--count`, and idle auto-stop/auto-delete options. Never pass API keys in shell history when a key file or environment variable (`DAYTONA_API_KEY`) is available (`INV-PY-SEC-03`).
 
 ## Anti-patterns
 

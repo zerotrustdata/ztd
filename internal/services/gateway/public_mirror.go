@@ -112,6 +112,9 @@ type PublicMirrorServer struct {
 	anonymousRateExpiryHead  int
 	trustedProxyNetworks     []*net.IPNet
 	bootstrapCache           map[string]cachedBootstrapSnapshot
+	bootstrapBuildMu         sync.Mutex
+	bootstrapBuilds          map[string]*bootstrapBuildFlight
+	snapshotIndex            map[string]*publicMirrorSnapshotIndex
 	// detailReleaseSeries bounds the release series carried in full.
 	// detailWindows caches each source's window under writeMu.
 	detailReleaseSeries int
@@ -714,6 +717,17 @@ func (m *PublicMirrorServer) acceptBatch(ctx context.Context, batch models.Publi
 	stored, err := m.store.appendBatch(ctx, batch, next, revocations, maxRetainedBatches, maxRetainedRecordBytes)
 	if err != nil {
 		return err
+	}
+	if idx := m.snapshotIndex[batch.SourceID]; idx != nil {
+		if idx.withdrawalVersion == m.layout.readModelWithdrawalVersion && idx.sequence == batch.FirstSequence-1 {
+			if err := idx.applyRecords(batch.Records, stored.WithdrawnDatasetIDs); err != nil {
+				delete(m.snapshotIndex, batch.SourceID)
+			} else {
+				idx.sequence = batch.LastSequence
+			}
+		} else {
+			delete(m.snapshotIndex, batch.SourceID)
+		}
 	}
 
 	m.mu.Lock()
@@ -1435,10 +1449,13 @@ func (m *PublicMirrorServer) currentBootstrap(ctx context.Context, requestedSour
 	return bootstrap, nil
 }
 
-// currentBootstrapCached captures a coherent mirror version while mutations
-// are excluded, then decodes and compresses the potentially large response
-// after releasing writeMu.
+// currentBootstrapCached returns a coherent mirror bootstrap snapshot using
+// the incremental in-memory snapshot index and per-source singleflight
+// coalescing so concurrent readers never stampede SQLite or stall writeMu.
 func (m *PublicMirrorServer) currentBootstrapCached(ctx context.Context, requestedSource string) (cachedBootstrapSnapshot, error) {
+	if err := ctx.Err(); err != nil {
+		return cachedBootstrapSnapshot{}, err
+	}
 	m.writeMu.Lock()
 	sourceID, summary := m.sourceView(requestedSource)
 	if summary == nil {
@@ -1472,7 +1489,6 @@ func (m *PublicMirrorServer) currentBootstrapCached(ctx context.Context, request
 	}
 
 	withdrawalDigest := mirrorWithdrawalDigest(summary.WithdrawnDatasetIDs)
-
 	freshness := m.sourceFreshness(summary)
 	if cached, ok := m.bootstrapCache[sourceID]; ok && cached.withdrawalVersion == m.layout.readModelWithdrawalVersion &&
 		cached.sequence == summary.HighWaterSequence &&
@@ -1482,81 +1498,84 @@ func (m *PublicMirrorServer) currentBootstrapCached(ctx context.Context, request
 		m.writeMu.Unlock()
 		return cached, nil
 	}
-
-	records, err := m.store.snapshotRecords(ctx, sourceID)
-	if err != nil {
-		m.writeMu.Unlock()
-		return cachedBootstrapSnapshot{}, err
-	}
-	// Built under the same lock as records, so the window matches them.
-	detail, err := m.detailWindowLocked(ctx, sourceID, summary)
-	if err != nil {
-		m.writeMu.Unlock()
-		return cachedBootstrapSnapshot{}, err
-	}
-	summaryCopy := *summary
-	withdrawalVersion := m.layout.readModelWithdrawalVersion
 	m.writeMu.Unlock()
 
-	// Preserve the transport's newest-first ordering. Unlike a history tail,
-	// these are the latest records for every current entity plus recent activity.
-	// Assignment result projections are omitted here; the task index carries a
-	// bounded set of recent results per task instead. A summary-only run keeps
-	// only its summaries. Snapshot rows are unchanged.
-	recent := make([]models.PublicFeedObject, 0, len(records))
-	results := make([]models.PublicFeedRecord, 0)
-	for i := len(records) - 1; i >= 0; i-- {
-		_, identity, event, err := parseSnapshotRecordIdentity(records[i])
-		if err != nil {
-			return cachedBootstrapSnapshot{}, fmt.Errorf("mirror: decode snapshot record: %w", err)
-		}
-		if !detail.carries(identity, event) {
-			continue
-		}
-		if identity.Kind == publicSnapshotAssignmentResultKind {
-			results = append(results, records[i])
-			continue
-		}
-		var item models.PublicFeedObject
-		if err := json.Unmarshal([]byte(records[i].RecordBytes), &item); err != nil {
-			return cachedBootstrapSnapshot{}, fmt.Errorf("mirror: decode snapshot record: %w", err)
-		}
-		item.SetInt64Field("sequence", records[i].Sequence)
-		recent = append(recent, item)
+	m.bootstrapBuildMu.Lock()
+	if m.bootstrapBuilds == nil {
+		m.bootstrapBuilds = make(map[string]*bootstrapBuildFlight)
 	}
+	if flight, inFlight := m.bootstrapBuilds[sourceID]; inFlight {
+		m.bootstrapBuildMu.Unlock()
+		select {
+		case <-flight.done:
+			return flight.cached, flight.err
+		case <-ctx.Done():
+			return cachedBootstrapSnapshot{}, ctx.Err()
+		}
+	}
+	flight := &bootstrapBuildFlight{done: make(chan struct{})}
+	m.bootstrapBuilds[sourceID] = flight
+	m.bootstrapBuildMu.Unlock()
 
-	taskIndex, err := buildPublicTaskIndex(results)
+	go func() {
+		buildCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 60*time.Second)
+		defer cancel()
+		cached, err := m.buildBootstrapFromIndex(buildCtx, sourceID)
+		flight.cached = cached
+		flight.err = err
+		m.bootstrapBuildMu.Lock()
+		delete(m.bootstrapBuilds, sourceID)
+		m.bootstrapBuildMu.Unlock()
+		close(flight.done)
+	}()
+
+	select {
+	case <-flight.done:
+		return flight.cached, flight.err
+	case <-ctx.Done():
+		return cachedBootstrapSnapshot{}, ctx.Err()
+	}
+}
+
+func (m *PublicMirrorServer) buildBootstrapFromIndex(ctx context.Context, sourceID string) (cachedBootstrapSnapshot, error) {
+	captured, err := m.captureBootstrapInputs(ctx, sourceID)
 	if err != nil {
 		return cachedBootstrapSnapshot{}, err
 	}
-
+	if captured.summary == nil {
+		return cachedBootstrapSnapshot{}, fmt.Errorf("mirror: source offline during build: %w", constants.ErrPublicFeedPointerInvalid)
+	}
+	recent, taskIndex, err := buildBootstrapProjectionsAndTaskIndex(captured.recentRows, captured.candidateRows)
+	if err != nil {
+		return cachedBootstrapSnapshot{}, err
+	}
 	result := models.PublicFeedBootstrap{
 		SchemaVersion:       constants.PublicReadModelSchemaVersion,
 		ProtocolVersion:     constants.PublicFeedProtocolVersion,
-		Snapshot:            m.snapshotOf(sourceID, &summaryCopy),
-		SourceFreshness:     freshness,
+		Snapshot:            m.snapshotOf(captured.sourceID, captured.summary),
+		SourceFreshness:     captured.freshness,
 		RecentProjections:   recent,
 		TaskIndex:           taskIndex,
-		DetailReleaseSeries: detail.series,
+		DetailReleaseSeries: captured.detail.series,
 		GeneratedAt:         time.Now().UTC(),
 	}
-	result.Snapshot.Freshness = freshness
-	cachedResult, err := buildCachedBootstrap(result, sourceID, &summaryCopy, freshness)
+	result.Snapshot.Freshness = captured.freshness
+	cachedResult, err := buildCachedBootstrap(result, captured.sourceID, captured.summary, captured.freshness)
 	if err != nil {
 		return cachedBootstrapSnapshot{}, err
 	}
-	cachedResult.withdrawalVersion = withdrawalVersion
+	cachedResult.withdrawalVersion = captured.withdrawalVersion
 
 	m.writeMu.Lock()
-	currentID, currentSummary := m.sourceView(sourceID)
-	if currentID == sourceID && currentSummary != nil && withdrawalVersion == m.layout.readModelWithdrawalVersion &&
-		currentSummary.HighWaterSequence == cachedResult.sequence && currentSummary.FeedChainHash == cachedResult.feedChainHash &&
-		mirrorWithdrawalDigest(currentSummary.WithdrawnDatasetIDs) == cachedResult.withdrawalDigest &&
-		m.sourceFreshness(currentSummary) == cachedResult.freshness {
+	currentID, currentSummary := m.sourceView(captured.sourceID)
+	if currentID == captured.sourceID && currentSummary != nil && captured.withdrawalVersion == m.layout.readModelWithdrawalVersion {
 		if m.bootstrapCache == nil {
 			m.bootstrapCache = make(map[string]cachedBootstrapSnapshot)
 		}
-		m.bootstrapCache[sourceID] = cachedResult
+		existing, exists := m.bootstrapCache[captured.sourceID]
+		if !exists || existing.withdrawalVersion != captured.withdrawalVersion || cachedResult.sequence >= existing.sequence {
+			m.bootstrapCache[captured.sourceID] = cachedResult
+		}
 	}
 	m.writeMu.Unlock()
 	return cachedResult, nil
@@ -1569,7 +1588,10 @@ func buildCachedBootstrap(bootstrap models.PublicFeedBootstrap, sourceID string,
 	}
 	jsonBytes := jsonBuffer.Bytes()
 	var gzipBuffer bytes.Buffer
-	gzipWriter := gzip.NewWriter(&gzipBuffer)
+	gzipWriter, err := gzip.NewWriterLevel(&gzipBuffer, gzip.BestSpeed)
+	if err != nil {
+		return cachedBootstrapSnapshot{}, fmt.Errorf("mirror: compress bootstrap snapshot: %w", err)
+	}
 	if _, err := gzipWriter.Write(jsonBytes); err != nil {
 		_ = gzipWriter.Close()
 		return cachedBootstrapSnapshot{}, fmt.Errorf("mirror: compress bootstrap snapshot: %w", err)
