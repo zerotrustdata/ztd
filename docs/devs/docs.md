@@ -3,8 +3,8 @@ doc_id: docs
 title: Documentation Guide
 audience: maintainers and coding agents
 status: current
-version: v1.15.1
-last_updated: 2026-12-18
+version: v1.16.0
+last_updated: 2026-12-19
 owners:
   - docs/
   - protocol/docs/
@@ -355,6 +355,7 @@ This catalog provides the authoritative inventory of all first-party documentati
 - [v1.14.0 Release Notes](../release_notes/v1.14.x/v1.14.0.md): Single-port HTTPS Gateway (`:8443`) with Device Link Keys (`ztd_dlk_...`), permanent run withdrawal (`ztd eval runs unpublish`), frozen Lite thinking policy and `--role lite` missions, score-smoothed SMPO pair weighting, suite-fair Explorer leaderboards, and Go `1.27.5` security updates.
 - [v1.15.0 Release Notes](../release_notes/v1.15.x/v1.15.0.md): Universal BYOA agent harness (`ztd harness`), Linux Landlock+seccomp / macOS Seatbelt kernel sandbox and `WorkspaceSnapshot` rollback, Phase 2 `DataFlowPolicyGuard` (taint, capability scopes, CEL policy engine, secret handles), `ztd eval pareto` stateful MCP benchmarks, Gateway Console Evaluations control plane (`?view=eval`, SSE invalidations), governed `web` capability (`web_search`/`web_fetch`), expanded `default-suite@1.41.0` (104 scenarios) and `full-suite@1.11.0`, `ipi-arena-missions@1.0.0`, Atomic Red Team L1 coverage record, `ztd eval models drift`, `ztd eval compact` and `--audit-retention-days`, headless Linux `ztd auth key-agent`, weighted LoRA souping, `docs/guides/post-training.md`, and `docs/devs/python.md`.
 - [v1.15.1 Release Notes](../release_notes/v1.15.x/v1.15.1.md): `WORKSPACE_ONLY` Operator execution profile (`INV-OP-CAP-07`) and sovereign Android Mobile Operator (`mobile/ztdmobile/`, `mobile/android/`), same-origin Gateway UI hosting (`/apps/<name>/`, `ztd gw ui`, `/.well-known/ztd/client.js`) and Paper Company reference UI, Evaluation Explorer unified cost model and 3-objective Pareto leaderboard, Gateway-owned evaluation Operator ledger leases and consensus provider isolation, accidental self-judging guard, `ztd eval query` judge filtering and SMPO union/hygiene enhancements, `jobs create`/`models train` merge and quantization parity flags, and the automated 8-episode guided demo pipeline and `/demos/` showcase.
+- [v1.16.0 Release Notes](../release_notes/v1.16.x/v1.16.0.md): Witness-routed provider-boundary observation (per-inference-session witness selection and attempt pinning), live disclosure-safe `agent_activity` telemetry (view schema `1.18.0`, Explorer SSE live tail), judge decision-model mode with `EvaluationJudgePolicy` frozen into `campaign_digest`, indexed public-mirror bootstrap assembly, strict public-feed publish sequencing, Daytona cloud Operator provisioning, leaderboard `All judges` default, and CI/dependency updates.
 
 ## Procedures
 

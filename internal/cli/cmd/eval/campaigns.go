@@ -767,6 +767,12 @@ Examples:
 			} else if create.Variants, err = selector.Resolve(registry); err != nil {
 				return fmt.Errorf("evaluation: campaigns create: %w", err)
 			}
+			// The subject shape is validated before the judge guard so a
+			// structurally invalid request reports the subject error, not the
+			// judge policy error (createCampaign re-checks for its other callers).
+			if !formationsSet && len(create.Variants) != 1 {
+				return fmt.Errorf("evaluation: campaigns create: %d models selected: %w", len(create.Variants), constants.ErrEvaluationCampaignSubjectInvalid)
+			}
 			var judgeSubjects []*evalv1.ModelVariant
 			if !formationsSet {
 				judgeSubjects = create.Variants
