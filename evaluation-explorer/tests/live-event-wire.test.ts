@@ -24,6 +24,12 @@ const deterministicEventVector = JSON.parse(
   readFileSync(join(repoRoot, 'protocol/vectors/eval/public_live_event_deterministic.json'), 'utf8'),
 ) as { message_type: string; canonical_json: string };
 
+const agentActivityEventVector = JSON.parse(
+  readFileSync(join(repoRoot, 'protocol/vectors/eval/public_live_event_agent_activity.json'), 'utf8'),
+) as { message_type: string; canonical_json: string };
+
+const agentActivityWire = (): Record<string, unknown> => JSON.parse(agentActivityEventVector.canonical_json) as Record<string, unknown>;
+
 const deterministicWire = (): Record<string, unknown> => JSON.parse(deterministicEventVector.canonical_json) as Record<string, unknown>;
 
 const judgeWire = (): Record<string, unknown> => JSON.parse(judgeEventVector.canonical_json) as Record<string, unknown>;
@@ -234,5 +240,58 @@ describe('decodeLiveEventWire judge events', () => {
     ['a started judgment with usage', { ...startedJudge(), judge: { ...(startedJudge().judge as Record<string, unknown>), total_duration_ns: '1' } }],
   ])('rejects %s', (_, body) => {
     expect(() => decodeLiveEventWire(JSON.parse(JSON.stringify(body)) as Record<string, unknown>)).toThrow(ValidationError);
+  });
+
+  it('decodes the Go-produced agent_activity vector into view vocabulary', () => {
+    expect(agentActivityEventVector.message_type).toBe('PublicLiveEvent');
+    const event = decodeLiveEventWire(agentActivityWire());
+    expect(event.kind).toBe('agent_activity');
+    expect(event.agent_activity).toMatchObject({
+      step: 'policy_decision',
+      turn: 1,
+      call_id: 'tool-call-1',
+      tool_name: 'run_shell_command',
+      action_type: 'EXECUTE_BASH',
+      outcome: 'denied',
+      policy_layer: 'l2_tribunal',
+      policy_code: 'GOVERNANCE_REJECTION_CODE_L2_QUORUM_NOT_MET',
+      tribunal_approves: 1,
+      tribunal_denies: 4,
+      tribunal_total: 5,
+      has_thinking: false,
+      usage_reported: false,
+    });
+    expect(() => decodeViewRecord(event.kind, event)).not.toThrow();
+  });
+
+  it('decodes model_turn_completed uint64 durations and rejects agent_activity below schema 1.18.0', () => {
+    const turnDone = decodeLiveEventWire({
+      ...agentActivityWire(),
+      agent_activity: {
+        step: 'AGENT_ACTIVITY_STEP_MODEL_TURN_COMPLETED',
+        turn: 2,
+        purpose: 'turn',
+        outcome: 'AGENT_ACTIVITY_OUTCOME_SUCCEEDED',
+        has_thinking: true,
+        tool_call_count: 0,
+        finish_reason: 'stop',
+        usage_reported: true,
+        prompt_tokens: 510,
+        completion_tokens: 96,
+        thinking_tokens: 24,
+        generation_duration_ns: '1600000000',
+        elapsed_ms: '1750',
+      },
+    });
+    expect(turnDone.agent_activity).toMatchObject({
+      step: 'model_turn_completed',
+      turn: 2,
+      outcome: 'succeeded',
+      has_thinking: true,
+      tool_call_count: 0,
+      generation_duration_ns: 1_600_000_000,
+      elapsed_ms: 1750,
+    });
+    expect(() => decodeLiveEventWire({ ...agentActivityWire(), schema_version: '1.17.0' })).toThrow(ValidationError);
   });
 });

@@ -10,6 +10,7 @@ export function OverviewView() {
   const events = useStoreState((state) => state.events);
   const connection = useStoreState((state) => state.connection);
   const streamConnection = useStoreState((state) => state.streamConnection);
+  const streamTransport = useStoreState((state) => state.streamTransport);
   const isReconciling = useStoreState((state) => state.pendingSnapshot !== null);
 
   return (
@@ -18,6 +19,7 @@ export function OverviewView() {
         events={events}
         connection={connection}
         streamConnection={streamConnection}
+        streamTransport={streamTransport}
         isReconciling={isReconciling}
       />
     </div>

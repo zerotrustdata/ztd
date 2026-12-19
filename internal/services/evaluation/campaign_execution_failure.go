@@ -9,6 +9,7 @@ package evaluation
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -452,7 +453,16 @@ func (c *CampaignController) rejectedScenarioContractResult(ctx context.Context,
 	if err != nil {
 		return nil, err
 	}
-	_, scopeErr := agentTools.Scope(tools)
+	var simulated []ScenarioSimulatedTool
+	if artifacts, artErr := c.store.LoadScenarioArtifacts(ctx, assignment.GetCampaignId(), catalog); artErr == nil {
+		if art, ok := artifacts[assignment.GetScenarioId()]; ok {
+			var input ScenarioInputFixture
+			if json.Unmarshal(art.Input.Body, &input) == nil {
+				simulated = input.SimulatedTools
+			}
+		}
+	}
+	_, scopeErr := agentTools.ScopeWithSimulated(tools, simulated)
 	if !errors.Is(scopeErr, constants.ErrEvaluationScenarioContractInvalid) {
 		return nil, nil
 	}

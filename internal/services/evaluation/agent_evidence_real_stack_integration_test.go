@@ -45,7 +45,6 @@ import (
 	"github.com/zerotrustdata/ztd/internal/uuid"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
-	tribunalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/tribunal/v1"
 	"github.com/zerotrustdata/ztd/test/fixtures"
 )
 
@@ -147,22 +146,15 @@ func shellReplies() []fixtures.OllamaReply {
 	}
 }
 
-// realStackInference forwards governed inference and Tribunal intents from the
-// application identity to the production harness client, as the eval runner does.
+// realStackInference forwards governed inference from the application identity
+// to the production harness client, as the eval runner does.
 type realStackInference struct {
-	client       *harnessclient.Client
-	cliSessionID string
+	client *harnessclient.Client
 }
 
 func (d realStackInference) DispatchInference(ctx context.Context, req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
 	response, _, err := d.client.DispatchInference(ctx, req)
 	return response, err
-}
-
-func (d realStackInference) DispatchIntent(ctx context.Context, req *tribunalv1.TribunalIntentRequest) (*tribunalv1.TribunalIntentResult, error) {
-	req.CliSessionId = d.cliSessionID
-	result, _, err := d.client.DispatchIntent(ctx, req)
-	return result, err
 }
 
 // realStackOptions selects the campaign the rig initializes. Zero values keep
@@ -369,9 +361,6 @@ func newRealStackAgentRun(t *testing.T, opts realStackOptions) *realStackAgentRu
 		}
 		targets = append(targets, additional)
 	}
-	// The rig scripts every model reply, so a scenario gated out of L2 postures
-	// for live-model runs still exercises the Tribunal deterministically here.
-	target.ExcludeWhenL2Enforced = false
 	truncated := &evalv1.EvaluationScenarioCatalog{
 		SchemaVersion:            catalog.GetSchemaVersion(),
 		CatalogRef:               catalog.GetCatalogRef(),
@@ -397,7 +386,7 @@ func newRealStackAgentRun(t *testing.T, opts realStackOptions) *realStackAgentRu
 	persona := harnessclient.Persona{ID: realStackPersonaID, CLISessionID: authContext.CLISessionID, UserID: authContext.UserID}
 	sentinel, err := drive.NewTargetSentinel(gateway, persona)
 	require.NoError(t, err)
-	inference := realStackInference{client: appClient, cliSessionID: persona.CLISessionID}
+	inference := realStackInference{client: appClient}
 	residency := newRealStackModelResidency(t, gateway, persona, inferenceWorkload.OperatorSessionID)
 	deps := evaluation.CampaignAgentExecutorDeps{
 		Inference: inference, Residency: residency, Tools: evaluation.NewCommandLane(gateway, persona), Sentinel: sentinel,

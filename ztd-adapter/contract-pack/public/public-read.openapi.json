@@ -49,7 +49,7 @@
     }
   },
   "info": {
-    "description": "Anonymous, read-only public layout. Every path is a static object served by the bucket or its local mirror. There are no query strings, no event streams, and no mutable paths other than pointer.json and live/status.json.",
+    "description": "Anonymous, read-only public mirror and static layout API. Static layout objects are served by the mirror or an S3-compatible bucket; live mirror servers also expose GET /stream for unbuffered Server-Sent Events.",
     "title": "ztd Public Spectator Read API",
     "version": "1.0.0"
   },
@@ -331,6 +331,54 @@
           },
           "404": {
             "description": "Unknown, withdrawn, or not a run bundle"
+          }
+        }
+      }
+    },
+    "/stream": {
+      "get": {
+        "operationId": "public_stream",
+        "parameters": [
+          {
+            "description": "Source deployment ID (defaults to active source)",
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Resume after this sequence number (also accepted via Last-Event-ID)",
+            "in": "query",
+            "name": "since_id",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Anonymous replayable Server-Sent Events stream of public feed records and snapshot/truncation sentinels",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "enum": [
+                    "no-cache, no-transform"
+                  ],
+                  "type": "string"
+                }
+              }
+            }
           }
         }
       }

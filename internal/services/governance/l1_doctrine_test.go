@@ -1751,3 +1751,11 @@ func TestNewL1DoctrineFromDir_EmptyKSIFields_DefaultToNil(t *testing.T) {
 	}
 	assert.True(t, found, "no_ksi detector should fire")
 }
+
+func TestNewL1DoctrineFromDir_RepoDoctrineDirCompilesCleanly(t *testing.T) {
+	t.Parallel()
+	doctrineDir := filepath.Join("..", "..", "..", "protocol", "constants", "doctrine")
+	d, err := NewL1DoctrineFromDir(doctrineDir)
+	require.NoError(t, err, "all shipped doctrine JSON patterns must compile cleanly under Go RE2")
+	require.NotNil(t, d)
+}

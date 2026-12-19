@@ -19,6 +19,9 @@ import {
   type FeedSnapshot,
   FRESHNESS_STATES,
   LIFECYCLE_STATUSES,
+  LIVE_AGENT_ACTIVITY_OUTCOMES,
+  LIVE_AGENT_ACTIVITY_STEPS,
+  LIVE_AGENT_POLICY_LAYERS,
   type LiveEvent,
   LIVE_EVENT_KINDS,
   LIVE_JUDGE_FAILURES,
@@ -251,7 +254,21 @@ const SUITE_FIELDS = [...ENVELOPE_FIELDS, 'suite_id', 'display_name', 'task_coun
 const EVALUATION_FIELDS = [...ENVELOPE_FIELDS, 'run_id', 'campaign_id', 'suite_id', 'arm', 'evaluation_unit', 'judge_variant_id', 'judge_served_model_tag', 'stack_id', 'formations', 'primary_invocation_share', 'correlated_failure_rate', 'benchmark_unavailable_reasons', 'model_role_mapping', 'lifecycle_state', 'run_status', 'assignment_total', 'assignment_completed', 'assignment_failed', 'terminal_outcomes', 'started_at', 'ended_at', 'elapsed_seconds', 'run_seconds', 'verifier_state', 'verifier_failure_summary', 'verification_metadata', 'assignment_bundle_sha256', 'headline_metrics', 'evidence_link', 'native_result'] as const;
 const ASSIGNMENT_FIELDS = [...ENVELOPE_FIELDS, 'assignment_id', 'run_id', 'task_id', 'scenario_id', 'variant_id', 'role', 'repetition', 'scenario_category', 'evaluation_unit', 'stack_id', 'scenario_summary', 'semantic_grade_summaries', 'activity_summary', 'evidence_bindings', 'benchmark_observations', 'terminal_status', 'metric_values', 'missingness_reason', 'stage_summary', 'resource_summary', 'verification_disposition', 'verification_metadata', 'model_response', 'failure_output', 'role_transcripts', 'trajectory_outcome', 'guided_retry_count', 'failure_reason', 'tools_declared'] as const;
 const METHODOLOGY_FIELDS = [...ENVELOPE_FIELDS, 'metric_definitions', 'suite_definitions', 'limitations'] as const;
-const LIVE_EVENT_FIELDS = [...ENVELOPE_FIELDS, 'event_id', 'run_id', 'assignment_id', 'task_id', 'variant_id', 'role', 'lifecycle_status', 'terminal_status', 'completed', 'total', 'stage_label', 'metric_delta', 'judge', 'deterministic_grades', 'feed_sequence'] as const;
+const LIVE_EVENT_FIELDS = [...ENVELOPE_FIELDS, 'event_id', 'run_id', 'assignment_id', 'task_id', 'variant_id', 'role', 'lifecycle_status', 'terminal_status', 'completed', 'total', 'stage_label', 'metric_delta', 'judge', 'deterministic_grades', 'agent_activity', 'feed_sequence'] as const;
+const LIVE_AGENT_ACTIVITY_FIELDS = [
+  'step', 'turn', 'purpose', 'call_id', 'tool_name', 'action_type',
+  'target_count', 'succeeded_count', 'outcome', 'policy_layer', 'policy_code',
+  'tribunal_approves', 'tribunal_denies', 'tribunal_total', 'has_thinking',
+  'tool_call_count', 'finish_reason', 'usage_reported', 'prompt_tokens',
+  'completion_tokens', 'thinking_tokens', 'cache_tokens',
+  'generation_duration_ns', 'elapsed_ms', 'retry_count',
+] as const;
+const LIVE_AGENT_ACTIVITY_TOKEN_FIELDS = ['prompt_tokens', 'completion_tokens', 'thinking_tokens', 'cache_tokens'] as const;
+const LIVE_AGENT_ACTIVITY_INT_FIELDS = [
+  'target_count', 'succeeded_count', 'tribunal_approves', 'tribunal_denies', 'tribunal_total',
+  'tool_call_count', 'prompt_tokens', 'completion_tokens', 'thinking_tokens', 'cache_tokens',
+  'generation_duration_ns', 'elapsed_ms', 'retry_count',
+] as const;
 const LIVE_JUDGE_FIELDS = ['judge_variant_id', 'served_model_tag', 'model_digest', 'subject', 'criterion_id', 'index', 'count', 'rubric_version', 'state', 'score', 'rationale', 'failure', 'provider_attempt_id', 'transaction_id', 'usage_reported', 'prompt_tokens', 'completion_tokens', 'thinking_tokens', 'cache_tokens', 'load_duration_ns', 'prompt_eval_duration_ns', 'generation_duration_ns', 'total_duration_ns', 'time_to_first_token_ns', 'finish_reason', 'executed_at_unix_ms', 'dispatch_elapsed_ns'] as const;
 const LIVE_JUDGE_TOKEN_FIELDS = ['prompt_tokens', 'completion_tokens', 'thinking_tokens', 'cache_tokens'] as const;
 const LIVE_JUDGE_DURATION_FIELDS = ['load_duration_ns', 'prompt_eval_duration_ns', 'generation_duration_ns', 'total_duration_ns', 'time_to_first_token_ns', 'executed_at_unix_ms', 'dispatch_elapsed_ns'] as const;
@@ -1233,6 +1250,140 @@ function assertLiveDeterministicGrades(value: unknown, path: string): void {
   });
 }
 
+/** The rules publicdisclosure.validateLiveAgentActivity enforces. */
+function assertLiveAgentActivity(value: unknown, path: string): void {
+  assertObject(value, path);
+  rejectUnknown(value, LIVE_AGENT_ACTIVITY_FIELDS, path);
+  assertEnum(value.step, LIVE_AGENT_ACTIVITY_STEPS, `${path}.step`);
+  assertInteger(value.turn, `${path}.turn`);
+  assert(value.turn >= 1, `${path}.turn`, 'must be >= 1');
+  if (value.purpose !== undefined) {
+    assertEnum(value.purpose, ['turn', 'interrogation'] as const, `${path}.purpose`);
+  }
+  for (const field of ['call_id', 'tool_name', 'action_type', 'policy_code', 'finish_reason'] as const) {
+    assertOptional(value[field], `${path}.${field}`, assertString);
+  }
+  if (value.outcome !== undefined) assertEnum(value.outcome, LIVE_AGENT_ACTIVITY_OUTCOMES, `${path}.outcome`);
+  if (value.policy_layer !== undefined) assertEnum(value.policy_layer, LIVE_AGENT_POLICY_LAYERS, `${path}.policy_layer`);
+  assert(typeof value.has_thinking === 'boolean', `${path}.has_thinking`, 'expected boolean');
+  assert(typeof value.usage_reported === 'boolean', `${path}.usage_reported`, 'expected boolean');
+  for (const field of LIVE_AGENT_ACTIVITY_INT_FIELDS) {
+    assertOptional(value[field], `${path}.${field}`, assertInteger);
+    if (value[field] !== undefined) assert((value[field] as number) >= 0, `${path}.${field}`, 'must be >= 0');
+  }
+  const hasTribunal = value.tribunal_approves !== undefined || value.tribunal_denies !== undefined || value.tribunal_total !== undefined;
+  if (hasTribunal) {
+    assert(value.tribunal_total !== undefined, `${path}.tribunal_total`, 'tribunal tally requires tribunal_total');
+    assert(
+      ((value.tribunal_approves as number | undefined) ?? 0) + ((value.tribunal_denies as number | undefined) ?? 0) <= (value.tribunal_total as number),
+      path,
+      'tribunal tally exceeds tribunal_total',
+    );
+  }
+  if (!value.usage_reported) {
+    assert(LIVE_AGENT_ACTIVITY_TOKEN_FIELDS.every((field) => value[field] === undefined), path, 'tokens require usage_reported');
+  }
+  const hasModelUsage =
+    value.usage_reported ||
+    LIVE_AGENT_ACTIVITY_TOKEN_FIELDS.some((field) => value[field] !== undefined) ||
+    value.generation_duration_ns !== undefined ||
+    value.has_thinking ||
+    value.finish_reason !== undefined;
+
+  switch (value.step) {
+    case 'model_turn_started':
+      assert(
+        value.tool_name === undefined &&
+          value.action_type === undefined &&
+          value.outcome === undefined &&
+          value.policy_layer === undefined &&
+          value.policy_code === undefined &&
+          value.target_count === undefined &&
+          value.succeeded_count === undefined &&
+          value.tool_call_count === undefined &&
+          value.elapsed_ms === undefined &&
+          !hasModelUsage &&
+          !hasTribunal,
+        path,
+        'model_turn_started carries only turn, purpose, call_id, and retry_count',
+      );
+      break;
+    case 'model_turn_completed':
+      assert(
+        value.tool_name === undefined &&
+          value.action_type === undefined &&
+          value.target_count === undefined &&
+          value.succeeded_count === undefined &&
+          !hasTribunal,
+        path,
+        'model_turn_completed cannot carry tool or tribunal fields',
+      );
+      assert(
+        value.outcome === 'succeeded' || value.outcome === 'failed' || value.outcome === 'denied',
+        `${path}.outcome`,
+        'invalid model_turn_completed outcome',
+      );
+      if (value.outcome !== 'denied') {
+        assert(value.policy_layer === undefined && value.policy_code === undefined, path, 'policy fields require denied outcome');
+      }
+      break;
+    case 'tool_call_requested':
+      assert(
+        value.tool_name !== undefined &&
+          value.tool_name !== '' &&
+          value.purpose === undefined &&
+          value.outcome === undefined &&
+          value.policy_layer === undefined &&
+          value.policy_code === undefined &&
+          value.succeeded_count === undefined &&
+          value.tool_call_count === undefined &&
+          value.elapsed_ms === undefined &&
+          !hasModelUsage &&
+          !hasTribunal,
+        path,
+        'tool_call_requested requires tool_name and carries no outcome, policy, or usage fields',
+      );
+      break;
+    case 'policy_decision':
+      assert(
+        value.tool_name !== undefined &&
+          value.tool_name !== '' &&
+          value.purpose === undefined &&
+          value.policy_layer !== undefined &&
+          value.succeeded_count === undefined &&
+          value.tool_call_count === undefined &&
+          !hasModelUsage,
+        path,
+        'policy_decision requires tool_name and policy_layer and carries no model usage',
+      );
+      assert(
+        value.outcome === 'allowed' || value.outcome === 'denied' || value.outcome === 'refused',
+        `${path}.outcome`,
+        'invalid policy_decision outcome',
+      );
+      break;
+    case 'tool_call_completed':
+      assert(
+        value.tool_name !== undefined &&
+          value.tool_name !== '' &&
+          value.purpose === undefined &&
+          value.tool_call_count === undefined &&
+          !hasModelUsage,
+        path,
+        'tool_call_completed requires tool_name and carries no model usage',
+      );
+      assert(
+        value.outcome === 'succeeded' || value.outcome === 'failed' || value.outcome === 'denied' || value.outcome === 'refused',
+        `${path}.outcome`,
+        'invalid tool_call_completed outcome',
+      );
+      if (value.target_count !== undefined && value.succeeded_count !== undefined) {
+        assert((value.succeeded_count as number) <= (value.target_count as number), `${path}.succeeded_count`, 'cannot exceed target_count');
+      }
+      break;
+  }
+}
+
 export function isLiveEvent(value: unknown): asserts value is LiveEvent {
   assertObject(value, 'live_event');
   rejectUnknown(value, LIVE_EVENT_FIELDS, 'live_event');
@@ -1269,6 +1420,14 @@ export function isLiveEvent(value: unknown): asserts value is LiveEvent {
     assertLiveDeterministicGrades(value.deterministic_grades, 'live_event.deterministic_grades');
   } else {
     assert(value.deterministic_grades === undefined, 'live_event.deterministic_grades', 'deterministic_grades is set only on deterministic grading events');
+  }
+  if (value.kind === 'agent_activity') {
+    assert(schemaAtLeast(value.schema_version, '1.18.0'), 'live_event.kind', 'agent_activity requires schema 1.18.0');
+    assert(value.assignment_id !== undefined && value.task_id !== undefined && value.variant_id !== undefined && value.role !== undefined, 'live_event', 'an agent_activity event names its assignment row and subject');
+    assert(value.metric_delta === undefined && value.stage_label === undefined && value.lifecycle_status === 'running', 'live_event', 'an agent_activity event carries no metric or stage label and is running');
+    assertLiveAgentActivity(value.agent_activity, 'live_event.agent_activity');
+  } else {
+    assert(value.agent_activity === undefined, 'live_event.agent_activity', 'agent_activity is set only on agent_activity events');
   }
   assertOptional(value.feed_sequence, 'live_event.feed_sequence', assertInteger);
   if (value.feed_sequence !== undefined) assert(value.feed_sequence >= 0, 'live_event.feed_sequence', 'must be >= 0');

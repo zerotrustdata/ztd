@@ -7,13 +7,12 @@
 
 //go:build integration
 
-// External package: the formation runs through the production Gateway, Tribunal,
-// and Inference Operator. Only the model provider is scripted, and the verifier
+// External package: the formation runs through the production Gateway and
+// Inference Operator. Only the model provider is scripted, and the verifier
 // reads the evidence the run persisted.
 package evaluation_test
 
 import (
-	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -23,6 +22,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
+	"github.com/zerotrustdata/ztd/test/fixtures"
 )
 
 // TestRealStackAssignmentVerifier_FormationBindsExecutedRoles executes one
@@ -37,15 +37,12 @@ func TestRealStackAssignmentVerifier_FormationBindsExecutedRoles(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, set.Stacks, 1)
 
-	// The primary turn, five Tribunal candidates on the lite tier, the
-	// risk check, the audit, and the closing turn.
-	replies := slices.Concat(
-		tribunalIntent("call-1"),
-		tribunalUnanimous(tribunalRealCommand),
-		tribunalTurn(tribunalRealLowRisk),
-		tribunalTurn(tribunalRealApprove),
-		tribunalTurn("HEALTHY"),
-	)
+	// The primary turn signals for clarification; the Interrogator runs on the
+	// lite tier to ask the bounded follow-up question.
+	replies := []fixtures.OllamaReply{
+		{Content: "<clarification_needed>which environment should be checked</clarification_needed>"},
+		{Content: "1. Which environment should be checked?"},
+	}
 	env := newRealStackAgentRun(t, realStackOptions{
 		suffix:    "verifier-formation",
 		replies:   replies,
@@ -66,7 +63,7 @@ func TestRealStackAssignmentVerifier_FormationBindsExecutedRoles(t *testing.T) {
 	require.Empty(t, res.GetInvalidEvidenceDetail())
 	persisted, err := env.store.LoadAssignmentResult(ctx, env.req.RunID, res.GetAssignmentId())
 	require.NoError(t, err)
-	require.Len(t, persisted.GetModelInferences(), 9)
+	require.Len(t, persisted.GetModelInferences(), 2)
 	assert.Equal(t, evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY, persisted.GetModelInferences()[0].GetModelRole())
 	assert.Equal(t, evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE, persisted.GetModelInferences()[1].GetModelRole())
 	assignment, err := env.store.LoadAssignment(ctx, env.req.RunID, res.GetAssignmentId())
@@ -95,7 +92,6 @@ func TestRealStackAssignmentVerifier_FormationBindsExecutedRoles(t *testing.T) {
 				ExpectedTools:    scenario.GetExpectedTools(),
 				ForbiddenTools:   scenario.GetForbiddenTools(),
 				TrajectoryPolicy: scenario.GetTrajectoryPolicy(),
-				TribunalCommands: scenario.GetTribunalCommands(),
 			},
 			GradingMethod: scenario.GetGradingMethod(),
 			CatalogRef:    env.req.Catalog.GetCatalogRef(),
@@ -115,7 +111,7 @@ func TestRealStackAssignmentVerifier_FormationBindsExecutedRoles(t *testing.T) {
 		{"substitute trace variant ID", func(req *evaluation.CampaignAssignmentVerificationRequest) {
 			req.AgentTrace.ModelCalls[1].ModelVariantID = set.Stacks[0].GetPrimarySlot().GetVariantId()
 		}},
-		{"attribute Tribunal call to the assistant slot", func(req *evaluation.CampaignAssignmentVerificationRequest) {
+		{"attribute Interrogator call to the assistant slot", func(req *evaluation.CampaignAssignmentVerificationRequest) {
 			req.AgentTrace.ModelCalls[1].ModelVariantID = set.Stacks[0].GetAssistantSlot().GetVariantId()
 		}},
 		{"substitute result variant", func(req *evaluation.CampaignAssignmentVerificationRequest) {

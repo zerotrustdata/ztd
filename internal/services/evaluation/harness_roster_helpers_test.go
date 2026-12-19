@@ -29,12 +29,6 @@ func fleetOf(inference CampaignOperatorRuntime, fleet ...CampaignDataOperator) C
 	return CampaignOperatorTopology{Inference: inference, Fleet: fleet}
 }
 
-// firstMember returns the trace's first roster member, for tests on a roster
-// of one.
-func firstMember(trace *AgentTrace) *AgentTraceRosterMember {
-	return &trace.Roster[0]
-}
-
 // onTarget returns call recorded as a group of one on roster member [1].
 func onTarget(call AgentToolCall) AgentToolCall {
 	if call.GroupID == "" {

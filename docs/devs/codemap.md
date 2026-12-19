@@ -3,8 +3,8 @@ doc_id: codemap
 title: ztd Code Map
 audience: maintainers and coding agents
 status: current
-version: v1.15.0
-last_updated: 2026-12-17
+version: v1.15.1
+last_updated: 2026-12-19
 owners:
   - cmd/ztd/main.go
   - internal/cli/cmd/main.go
@@ -302,7 +302,7 @@ Controller domains registered on HTTPS router (`HTTPHandlerDependencies`):
 | Operators and dispatch | Operator, dispatch, inference dispatch, Tribunal authoring of typed `run_shell_command` arguments for governed `MCP_CALL` |
 | Streams and ingress | SSE, MCP, pub/sub |
 | Governance and health | Governance, health |
-| Observation and publication | Observe, observe producer, public feed, eval campaign publication, provider observation, model provenance (`internal/services/gateway/model_provenance_observation.go`: `RecordHostedAttempt` records hosted provenance windows) |
+| Observation and publication | Observe, observe producer, public feed, eval campaign publication, provider observation, model provenance (`internal/services/gateway/model_provenance_observation.go`: `RecordHostedAttempt` records hosted provenance windows), witness routing (`internal/services/gateway/witness_router.go`: pins each attempt to the witness its BEGIN reached) |
 
 | Path | Owns |
 | :--- | :--- |
@@ -324,7 +324,7 @@ Controller domains registered on HTTPS router (`HTTPHandlerDependencies`):
 | `CanonicalDBService` | `internal/services/gateway/gateway_db.go` | Primary SQLite connection, schema lifecycle, encrypted vault, secret manager, maintenance, and store lifetimes. Constructor: `OpenCanonicalDBService`, called by the Gateway builder and by Operator startup in `internal/cli/serve/operator_runtime.go`. `ZtdoService` receives the opened instance. |
 | `PublicMirrorStore` | `internal/services/gateway/public_mirror_store.go` | Public spectator mirror store: `public-mirror/mirror.db` plus content-addressed `public-mirror/proofs/`. Constructor: `OpenPublicMirrorStore`, which verifies the chain and proofs on every open. |
 | Run bundles | `internal/services/gateway/public_run_bundle.go`, `internal/services/gateway/public_mirror_run_bundle_store.go` | `PublicPublisherService.PublishRunBundle` builds a settled run's assignment result bundle from the mirror's accepted `snapshot_records` through `PublicMirrorStore.RunBundleRecords` and publishes it as a proof catalog artifact. The Gateway route is `POST /api/v1/public-feed/proofs/run-bundle`; `remoteGatewayCampaignProofPublisher.PublishRunBundle` calls it. |
-| Public layout | `internal/services/gateway/public_layout.go`, `internal/services/gateway/public_mirror_layout.go`, `internal/models/public_feed_layout.go` | `PublicLayoutSource` is the read interface the bucket publisher uses. `PublicMirrorServer` implements it and serves the same objects on the public read listener. The layout paths are the `PublicLayout*` constants in `internal/constants/paths.go`. |
+| Public layout | `internal/services/gateway/public_layout.go`, `internal/services/gateway/public_mirror_layout.go`, `internal/services/gateway/public_mirror_bootstrap_index.go`, `internal/models/public_feed_layout.go` | `PublicLayoutSource` is the read interface the bucket publisher uses. `PublicMirrorServer` implements it and serves the same objects on the public read listener, backed by the incremental in-memory snapshot index (`public_mirror_bootstrap_index.go`) and singleflight bootstrap cache. The layout paths are the `PublicLayout*` constants in `internal/constants/paths.go`. |
 | `PublicSpectatorRuntime` bucket publisher | `internal/services/gateway/public_spectator_runtime.go`, `internal/services/gateway/public_bucket_publisher.go` | `PublicSpectatorRuntime` starts `PublicBucketPublisher` when the export configuration names a bucket. The publisher reads `PublicLayoutSource` from the colocated mirror and signs each pointer through the `PublicPublisherService` signer (`SignFeedPointer`). It writes through `publicBucketClient` (`public_bucket_client.go`) and records state in `public_bucket_journal.go`. |
 
 `CanonicalDBService` accessors:
@@ -373,7 +373,7 @@ Controller domains registered on HTTPS router (`HTTPHandlerDependencies`):
 | `internal/services/mcp/` | MCP and A2A gateway, native tools, field-path governance, suspension, and downstream clients. Stdio downstream subprocesses run in a `proctree` tree (`internal/proctree/`). |
 | `internal/services/modelanswer/` | Labeled markdown model answer parser (`Contract.Parse`, `Truncated`, `INV-TYPE-07`). |
 | `internal/services/network/` | Network identity detection and endpoint construction. |
-| `internal/services/operatorcapability/` | Capability resolution, `OperatorExecutionProfile` (`HOST` vs `WORKSPACE_ONLY`) action and native-tool gating (`execution_profile.go`), and selection for provider-boundary observer, provenance operator, inference, and governed data operators, plus Ollama command construction. |
+| `internal/services/operatorcapability/` | Capability resolution, `OperatorExecutionProfile` (`HOST` vs `WORKSPACE_ONLY`) action and native-tool gating (`execution_profile.go`), per-inference-session witness selection for the provider-boundary observer and provenance operator (`witness.go`), selection for inference and governed data operators, plus Ollama command construction. |
 | `internal/services/operatordeploy/` | Operator staging, process startup, readiness/enrollment watch, host-agent SSH helpers, and local stop logic shared by `ztd operator deploy` and governed L5 `OPERATOR_DEPLOY` handlers (`pubsub.OperatorDeployService`). Owns `ValidateHostnames` (the one hostname validator), `LocalOperatorsDir` (the runtime's `.ztd/operators/` directory), `DeployDeadline` (hosts times `constants.OperatorDeployHostTimeout`), and `LocalTargets` (the test-only local target seam). |
 | `internal/services/profiling/` | Opt-in loopback-only `net/http/pprof` listener behind `gw start --pprof-listen`. |
 | `internal/services/publicdisclosure/` | Validation of public-disclosure records. Gateway publisher and mirror orchestration stay in `internal/services/gateway/`. |

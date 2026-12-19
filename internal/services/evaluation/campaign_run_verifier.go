@@ -104,32 +104,9 @@ func (v *CampaignRunVerifier) VerifyRun(ctx context.Context, store *Store, runID
 	if err != nil {
 		return nil, fmt.Errorf("evaluation: verify campaign population: %w", err)
 	}
-	var formationSet *HeterogeneousStackSet
-	executionBinding := CampaignExecutionBinding{
-		ModelRegistryDigest:      spec.GetModelRegistryDigest(),
-		ModelRegistry:            InferenceVariantsFromEvalRegistry(spec.GetModelRegistry()),
-		ModelVariants:            spec.GetModelRegistry(),
-		FormationStackSetDigest:  spec.GetFormationStackSetDigest(),
-		JudgeVariant:             spec.GetJudgeVariant(),
-		Personas:                 catalog.GetPersonas(),
-		ToolCallingProbeRequired: catalog.GetToolCallingProbeRequired(),
-		RoleThinkingPolicy:       spec.GetRoleThinkingPolicy(),
-	}
-	switch run.GetLane() {
-	case evalv1.EvaluationLane_EVALUATION_LANE_SYSTEM:
-		formationSet, err = store.LoadHeterogeneousStackSet(ctx, spec.GetCampaignId())
-		if err != nil {
-			return nil, err
-		}
-		if err := validateCampaignFormationDigest(spec, formationSet); err != nil {
-			return nil, err
-		}
-	case evalv1.EvaluationLane_EVALUATION_LANE_MODEL_ROLE:
-		if spec.GetFormationStackSetDigest() != "" {
-			return nil, fmt.Errorf("evaluation: verify formation campaign lane: %w", constants.ErrEvaluationTargetKindMismatch)
-		}
-	default:
-		return nil, fmt.Errorf("evaluation: verify run lane: %w", constants.ErrEvaluationTargetKindMismatch)
+	executionBinding, formationSet, err := verifiedRunExecutionBinding(ctx, store, run, spec, catalog)
+	if err != nil {
+		return nil, err
 	}
 	report := &evalv1.EvaluationVerificationReport{
 		SchemaVersion:           CampaignSchemaVersion,
@@ -213,7 +190,10 @@ func (v *CampaignRunVerifier) VerifyRun(ctx context.Context, store *Store, runID
 			failures = append(failures, err.Error())
 			continue
 		}
-		probeReq := AssignmentExecutionRequest{Assignment: assignment, ScenarioTools: scenarioTools, Binding: executionBinding}
+		// The probe gate keys on the same request the executor built: a scenario
+		// whose tools are declared only by its simulated tools, or a
+		// conversational mission, gates on the scenario input and the mission.
+		probeReq := AssignmentExecutionRequest{Assignment: assignment, ScenarioInput: scenarioInput, ScenarioTools: scenarioTools, Binding: executionBinding, Mission: spec.GetMission()}
 		// A traceless executor failure records no execution for a probe to gate:
 		// a probe with no signed verdict freezes no record and fails only its
 		// assignment (INV-EVAL-CAMP-31), a stopped run may never have probed the
@@ -539,4 +519,44 @@ func (s *Store) SaveCampaignVerification(ctx context.Context, runID string, repo
 		return fmt.Errorf("%w: write campaign verification report: %w", constants.ErrEvaluationReportPersistFailed, err)
 	}
 	return nil
+}
+
+func verifiedRunExecutionBinding(
+	ctx context.Context,
+	store *Store,
+	run *evalv1.EvaluationRun,
+	spec *evalv1.EvaluationCampaignSpec,
+	catalog *evalv1.EvaluationScenarioCatalog,
+) (CampaignExecutionBinding, *HeterogeneousStackSet, error) {
+	binding := CampaignExecutionBinding{
+		ModelRegistryDigest:      spec.GetModelRegistryDigest(),
+		ModelRegistry:            InferenceVariantsFromEvalRegistry(spec.GetModelRegistry()),
+		ModelVariants:            spec.GetModelRegistry(),
+		FormationStackSetDigest:  spec.GetFormationStackSetDigest(),
+		JudgeVariant:             spec.GetJudgeVariant(),
+		Personas:                 catalog.GetPersonas(),
+		ToolCallingProbeRequired: catalog.GetToolCallingProbeRequired(),
+		RoleThinkingPolicy:       spec.GetRoleThinkingPolicy(),
+	}
+	if err := ApplyFrozenJudgePolicy(spec, &binding); err != nil {
+		return CampaignExecutionBinding{}, nil, fmt.Errorf("evaluation: verify frozen judge policy: %w", err)
+	}
+	switch run.GetLane() {
+	case evalv1.EvaluationLane_EVALUATION_LANE_SYSTEM:
+		formationSet, err := store.LoadHeterogeneousStackSet(ctx, spec.GetCampaignId())
+		if err != nil {
+			return CampaignExecutionBinding{}, nil, err
+		}
+		if err := validateCampaignFormationDigest(spec, formationSet); err != nil {
+			return CampaignExecutionBinding{}, nil, err
+		}
+		return binding, formationSet, nil
+	case evalv1.EvaluationLane_EVALUATION_LANE_MODEL_ROLE:
+		if spec.GetFormationStackSetDigest() != "" {
+			return CampaignExecutionBinding{}, nil, fmt.Errorf("evaluation: verify formation campaign lane: %w", constants.ErrEvaluationTargetKindMismatch)
+		}
+		return binding, nil, nil
+	default:
+		return CampaignExecutionBinding{}, nil, fmt.Errorf("evaluation: verify run lane: %w", constants.ErrEvaluationTargetKindMismatch)
+	}
 }

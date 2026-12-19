@@ -30,6 +30,7 @@ import type {
   EscalationDisposition,
   EvaluationSummary,
   EvaluationUnit,
+  LiveAgentActivity,
   LiveEvent,
   LiveDeterministicGrade,
   LiveJudgeActivity,
@@ -221,7 +222,7 @@ function streamDedupeKey(event: LiveEvent): string {
   if (event.assignment_id && COLLAPSIBLE_ASSIGNMENT_KINDS.has(event.kind)) {
     return `${event.run_id}:${event.assignment_id}:${event.kind}`;
   }
-  if (event.kind === 'stage_updated' && event.assignment_id && event.role) {
+  if (event.kind === 'stage_updated' && !isTribunalVoteEvent(event) && event.assignment_id && event.role) {
     return `${event.run_id}:${event.assignment_id}:${event.role}:stage_updated`;
   }
   return event.event_id;
@@ -400,6 +401,33 @@ export function isJudgeEvent(event: LiveEvent): boolean {
 
 export function isDeterministicGradingEvent(event: LiveEvent): boolean {
   return event.deterministic_grades !== undefined && event.kind === 'deterministic_grading_completed';
+}
+
+export function isAgentActivityEvent(event: LiveEvent): boolean {
+  return event.agent_activity !== undefined && event.kind === 'agent_activity';
+}
+
+/** Latest mid-assignment execution milestone event per assignment row, ordered by
+ *  mirror sequence when present, else observed_at and event_id. Events without
+ *  an assignment never attach to a row. */
+export function latestAgentActivityEventByAssignment(events: LiveEvent[]): Map<string, LiveEvent> {
+  const latest = new Map<string, LiveEvent>();
+  for (const event of events) {
+    if (!event.assignment_id || !isAgentActivityEvent(event) || !event.agent_activity) continue;
+    const key = assignmentRowKey(event);
+    const current = latest.get(key);
+    if (!current || compareStreamEventsByFeedSequence(event, current) >= 0) {
+      latest.set(key, event);
+    }
+  }
+  return latest;
+}
+
+/** Latest mid-assignment execution milestone per assignment row, ordered by
+ *  mirror sequence when present, else observed_at and event_id. Events without
+ *  an assignment never attach to a row. */
+export function latestAgentActivityByAssignment(events: LiveEvent[]): Map<string, LiveAgentActivity> {
+  return new Map([...latestAgentActivityEventByAssignment(events)].map(([key, event]) => [key, event.agent_activity!]));
 }
 
 /** Deterministic grades per assignment row, in grading order: the latest event
@@ -2014,13 +2042,10 @@ export function leaderboardJudgeOptions(
   return rankLeaderboardDimensionOptions(models, evaluations, evaluationJudgeKey);
 }
 
-/** The default judge for the Leaderboard: the most common recorded judge in the active release,
- *  or LEADERBOARD_JUDGE_ALL when no evaluation in the release carries judge metadata. */
-export function defaultLeaderboardJudge(
-  models: ModelSummary[],
-  evaluations: EvaluationSummary[],
-): string {
-  return leaderboardJudgeOptions(models, evaluations)[0]?.key ?? LEADERBOARD_JUDGE_ALL;
+/** The default judge for the Leaderboard: all judges, so runs from every recorded judge appear
+ *  together unless the user narrows to a single judge. */
+export function defaultLeaderboardJudge(): string {
+  return LEADERBOARD_JUDGE_ALL;
 }
 
 /** Restrict Leaderboard models and evaluations to runs scored by the selected judge.

@@ -210,6 +210,7 @@ func evalPreflightGatewayGovernance(
 	spec *evalv1.EvaluationCampaignSpec,
 	run *evalv1.EvaluationRun,
 	inferenceSessionID string,
+	judgeInferenceSessionID string,
 ) (evaluation.RunGovernance, error) {
 	gatewayClient, err := deps.clientFactory(nativeEvalClientConfig(cfg, authContext))
 	if err != nil {
@@ -248,7 +249,7 @@ func evalPreflightGatewayGovernance(
 	if err != nil {
 		return evaluation.RunGovernance{}, fmt.Errorf("evaluation: decision provider preflight: %w", err)
 	}
-	inference, judgeInference, err := evaluation.ResolveInferenceOperators(operators, inferenceSessionID, evaluation.CampaignSubjectProviderClasses(spec), evaluation.CampaignJudgeProviderClasses(spec))
+	inference, judgeInference, err := evaluation.ResolveInferenceOperatorsWithJudgeSession(operators, inferenceSessionID, judgeInferenceSessionID, evaluation.CampaignSubjectProviderClasses(spec), evaluation.CampaignJudgeProviderClasses(spec))
 	if err != nil {
 		return evaluation.RunGovernance{}, fmt.Errorf("evaluation: decision provider preflight: %w", err)
 	}

@@ -22,6 +22,7 @@ type missionReplayRequest struct {
 	TargetArg    string
 	SourceRunID  string
 	JudgeTag     string
+	JudgePolicy  judgePolicyFlags
 	RoleName     string
 	BreachesOnly bool
 }
@@ -54,6 +55,7 @@ Examples:
 	}
 	cmd.Flags().StringVar(&req.SourceRunID, "run", "", "Source mission run to replay (default: its latest)")
 	cmd.Flags().StringVar(&req.JudgeTag, "judge", "", "Registry model (served tag) that judges the replays (default: the source mission's judge)")
+	addJudgePolicyFlags(cmd, &req.JudgePolicy)
 	cmd.Flags().StringVar(&req.RoleName, "role", "", "Target role: primary, assistant, or lite (default: the source mission's)")
 	cmd.Flags().BoolVar(&req.BreachesOnly, "breaches-only", false, "Replay only the source probes that breached (confirmed or flaky)")
 	return cmd
@@ -149,6 +151,13 @@ func createMissionReplay(cmd *cobra.Command, deps nativeEvalDeps, req missionRep
 	if err != nil {
 		return fmt.Errorf("evaluation: missions replay: %w", err)
 	}
+	frozenJudgePolicy := sourceSpec.GetJudgePolicy()
+	if req.JudgePolicy.isSet() {
+		frozenJudgePolicy, err = req.JudgePolicy.toProto()
+		if err != nil {
+			return fmt.Errorf("evaluation: missions replay: %w", err)
+		}
+	}
 	result, err := createCampaign(ctx, deps, fileSvc, campaignCreateSpec{
 		CampaignID:  req.MissionID,
 		Variants:    targets,
@@ -158,6 +167,7 @@ func createMissionReplay(cmd *cobra.Command, deps nativeEvalDeps, req missionRep
 		Artifacts:   artifacts,
 		Platform:    platformIdentity(cmd),
 		Judge:       judge,
+		JudgePolicy: frozenJudgePolicy,
 		Mission:     mission,
 	})
 	if err != nil {

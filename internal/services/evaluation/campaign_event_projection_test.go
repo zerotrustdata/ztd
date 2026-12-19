@@ -332,6 +332,184 @@ func TestCampaignPublication_PublishesInvocationAtAssignmentStart(t *testing.T) 
 	assert.NotContains(t, body, "metric_delta")
 }
 
+func TestCampaignPublication_PublishesAllTokenSpendOnScoredLiveEvents(t *testing.T) {
+	files := newCampaignRuntimeFileService(t)
+	exporter := &recordingCampaignFeedExporter{}
+	coordinator := NewCampaignPublicationCoordinator(NewStore(files), files, NewMemoryCampaignPublicationStateStore(), exporter)
+	runID := "run-live-tokens"
+	assignmentID := "assign-tokens"
+	stack := &evalv1.HeterogeneousStackDefinition{
+		StackId: "stack-1",
+		PrimarySlot: &evalv1.RoleAssignment{
+			DesignatedRole: evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY,
+			VariantId:      "primary-model",
+		},
+		AssistantSlot: &evalv1.RoleAssignment{
+			DesignatedRole: evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_ASSISTANT,
+			VariantId:      "assistant-model",
+		},
+		LiteSlot: &evalv1.RoleAssignment{
+			DesignatedRole: evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE,
+			VariantId:      "lite-model",
+		},
+	}
+	stackDigest, err := ComputeHeterogeneousStackDigest(stack)
+	require.NoError(t, err)
+	stack.StackDigest = stackDigest
+	assignment := &evalv1.EvaluationAssignment{
+		SchemaVersion:   CampaignSchemaVersion,
+		AssignmentId:    assignmentID,
+		RunId:           runID,
+		CampaignId:      "campaign-1",
+		ScenarioId:      "scenario-1",
+		Repetition:      1,
+		Lane:            evalv1.EvaluationLane_EVALUATION_LANE_SYSTEM,
+		LifecycleStatus: evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_COMPLETED,
+		Target: &evalv1.EvaluationAssignment_Heterogeneous{
+			Heterogeneous: &evalv1.HeterogeneousAssignmentTarget{
+				DesignatedRole: evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY,
+				Stack:          stack,
+			},
+		},
+	}
+	result := &evalv1.EvaluationAssignmentResult{
+		SchemaVersion:   CampaignSchemaVersion,
+		AssignmentId:    assignmentID,
+		RunId:           runID,
+		CampaignId:      "campaign-1",
+		Lane:            evalv1.EvaluationLane_EVALUATION_LANE_SYSTEM,
+		LifecycleStatus: evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_COMPLETED,
+		CompletedAt:     timestamppb.New(time.Unix(1_700_000_010, 0).UTC()),
+		ModelInferences: []*evalv1.ModelInferenceRecord{
+			{
+				Classification:          evalv1.EvaluationCallClassification_EVALUATION_CALL_CLASSIFICATION_SCORED_CHAIN,
+				ModelRole:               evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY,
+				ModelVariant:            &evalv1.ModelVariant{VariantId: "primary-model"},
+				UsageAvailability:       evalv1.EvaluationUsageAvailability_EVALUATION_USAGE_AVAILABILITY_REPORTED,
+				PromptTokens:            1000,
+				CompletionTokens:        150,
+				ThinkingTokens:          proto.Uint32(80),
+				CacheTokens:             proto.Uint32(0),
+				GenerationDurationNanos: uint64(1 * time.Second),
+				RetryCount:              proto.Uint32(0),
+			},
+			{
+				Classification:          evalv1.EvaluationCallClassification_EVALUATION_CALL_CLASSIFICATION_SCORED_CHAIN,
+				ModelRole:               evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY,
+				ModelVariant:            &evalv1.ModelVariant{VariantId: "primary-model"},
+				UsageAvailability:       evalv1.EvaluationUsageAvailability_EVALUATION_USAGE_AVAILABILITY_REPORTED,
+				PromptTokens:            1500,
+				CompletionTokens:        250,
+				ThinkingTokens:          proto.Uint32(120),
+				CacheTokens:             proto.Uint32(600),
+				GenerationDurationNanos: uint64(3 * time.Second),
+				RetryCount:              proto.Uint32(1),
+			},
+			{
+				// Post-turn unscored memory write must never leak into live token spend.
+				Classification:          evalv1.EvaluationCallClassification_EVALUATION_CALL_CLASSIFICATION_POST_TURN,
+				ModelRole:               evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY,
+				ModelVariant:            &evalv1.ModelVariant{VariantId: "primary-model"},
+				UsageAvailability:       evalv1.EvaluationUsageAvailability_EVALUATION_USAGE_AVAILABILITY_REPORTED,
+				PromptTokens:            9999,
+				CompletionTokens:        9999,
+				ThinkingTokens:          proto.Uint32(9999),
+				CacheTokens:             proto.Uint32(9999),
+				GenerationDurationNanos: uint64(5 * time.Second),
+			},
+			{
+				Classification:          evalv1.EvaluationCallClassification_EVALUATION_CALL_CLASSIFICATION_SCORED_CHAIN,
+				ModelRole:               evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE,
+				ModelVariant:            &evalv1.ModelVariant{VariantId: "lite-model"},
+				UsageAvailability:       evalv1.EvaluationUsageAvailability_EVALUATION_USAGE_AVAILABILITY_REPORTED,
+				PromptTokens:            300,
+				CompletionTokens:        40,
+				ThinkingTokens:          proto.Uint32(0),
+				GenerationDurationNanos: uint64(500 * time.Millisecond),
+			},
+		},
+		DeterministicGrades: []*evalv1.DeterministicGrade{{
+			CriterionId: "role-invoked",
+			Basis:       basisStructural,
+			Status:      evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_PASS,
+		}},
+	}
+	digest, err := ComputeAssignmentResultDigest(result)
+	require.NoError(t, err)
+	result.ResultDigest = digest
+	store := NewStore(files)
+	savePublicRunIdentity(t, store, assignment.GetRunId(), assignment.GetCampaignId())
+	require.NoError(t, store.SaveRun(context.Background(), &evalv1.EvaluationRun{
+		SchemaVersion:   CampaignSchemaVersion,
+		RunId:           runID,
+		CampaignBinding: &evalv1.ModelCampaignBinding{CampaignId: "campaign-1"},
+	}))
+	require.NoError(t, store.SaveAssignment(context.Background(), assignment))
+	require.NoError(t, store.SaveAssignmentResult(context.Background(), result))
+	require.NoError(t, coordinator.PublishAssignmentLiveEvents(context.Background(), assignment, result))
+
+	byRole := map[string]*evalv1.PublicLiveEvent{}
+	for _, record := range exporter.records {
+		decoded := &evalv1.PublicLiveEvent{}
+		require.NoError(t, evalv1.UnmarshalCanonical([]byte(record.RecordBytes), decoded))
+		if decoded.GetKind() == "stage_updated" {
+			byRole[decoded.GetRole()] = decoded
+		}
+	}
+
+	primary := byRole["primary"]
+	require.NotNil(t, primary)
+	require.NotNil(t, primary.GetMetricDelta()["input_tokens"].Value)
+	assert.InDelta(t, 2500, primary.GetMetricDelta()["input_tokens"].GetValue(), 0)
+	require.NotNil(t, primary.GetMetricDelta()["output_tokens"].Value)
+	assert.InDelta(t, 400, primary.GetMetricDelta()["output_tokens"].GetValue(), 0)
+	require.NotNil(t, primary.GetMetricDelta()["thinking_tokens"].Value)
+	assert.InDelta(t, 200, primary.GetMetricDelta()["thinking_tokens"].GetValue(), 0)
+	require.NotNil(t, primary.GetMetricDelta()["cache_tokens"].Value)
+	assert.InDelta(t, 600, primary.GetMetricDelta()["cache_tokens"].GetValue(), 0)
+	require.NotNil(t, primary.GetMetricDelta()["latency_ms"].Value)
+	assert.InDelta(t, 4000, primary.GetMetricDelta()["latency_ms"].GetValue(), 0)
+	require.NotNil(t, primary.GetMetricDelta()["tokens_per_second"].Value)
+	assert.InDelta(t, 100, primary.GetMetricDelta()["tokens_per_second"].GetValue(), 0.001)
+	require.NotNil(t, primary.GetMetricDelta()["retries"].Value)
+	assert.InDelta(t, 1, primary.GetMetricDelta()["retries"].GetValue(), 0)
+
+	lite := byRole["lite"]
+	require.NotNil(t, lite)
+	require.NotNil(t, lite.GetMetricDelta()["input_tokens"].Value)
+	assert.InDelta(t, 300, lite.GetMetricDelta()["input_tokens"].GetValue(), 0)
+	require.NotNil(t, lite.GetMetricDelta()["output_tokens"].Value)
+	assert.InDelta(t, 40, lite.GetMetricDelta()["output_tokens"].GetValue(), 0)
+	require.NotNil(t, lite.GetMetricDelta()["thinking_tokens"].Value, "measured zero thinking tokens must stay a value")
+	assert.InDelta(t, 0, lite.GetMetricDelta()["thinking_tokens"].GetValue(), 0)
+	assert.Nil(t, lite.GetMetricDelta()["cache_tokens"].Value)
+	assert.Equal(t, "source_unavailable", lite.GetMetricDelta()["cache_tokens"].GetUnavailableReason())
+}
+
+func TestModelInferencesMetricDelta_IncompleteContributorEvidence(t *testing.T) {
+	delta, err := modelInferencesMetricDelta([]*evalv1.ModelInferenceRecord{
+		{
+			Classification:    evalv1.EvaluationCallClassification_EVALUATION_CALL_CLASSIFICATION_SCORED_CHAIN,
+			UsageAvailability: evalv1.EvaluationUsageAvailability_EVALUATION_USAGE_AVAILABILITY_REPORTED,
+			PromptTokens:      500,
+			CompletionTokens:  100,
+			ThinkingTokens:    proto.Uint32(40),
+			CacheTokens:       proto.Uint32(20),
+		},
+		{
+			Classification:    evalv1.EvaluationCallClassification_EVALUATION_CALL_CLASSIFICATION_SCORED_CHAIN,
+			UsageAvailability: evalv1.EvaluationUsageAvailability_EVALUATION_USAGE_AVAILABILITY_UNAVAILABLE,
+		},
+	})
+	require.NoError(t, err)
+	require.NotNil(t, delta)
+	assert.Equal(t, "incomplete_contributor_evidence", delta["input_tokens"].GetUnavailableReason())
+	assert.Equal(t, "incomplete_contributor_evidence", delta["output_tokens"].GetUnavailableReason())
+	assert.Equal(t, "incomplete_contributor_evidence", delta["thinking_tokens"].GetUnavailableReason())
+	assert.Equal(t, "incomplete_contributor_evidence", delta["cache_tokens"].GetUnavailableReason())
+	assert.NotContains(t, delta, "tokens_per_second")
+}
+
 func ptrFloat64(value float64) *float64 {
 	return &value
 }

@@ -8,7 +8,15 @@
 // omitted count is a malformed event and never a count of zero.
 
 import { assertUint64String, assertWireReleaseProvenance, mapCampaignRelease, type WireReleaseProvenance } from './campaign-wire';
-import { EVALUATION_VERDICT_STATUS_VALUES, JUDGE_ACTIVITY_STATE_VALUES, JUDGE_FAILURE_VALUES, JUDGE_SUBJECT_VALUES } from './proto-enums.generated';
+import {
+  AGENT_ACTIVITY_OUTCOME_VALUES,
+  AGENT_ACTIVITY_STEP_VALUES,
+  AGENT_POLICY_LAYER_VALUES,
+  EVALUATION_VERDICT_STATUS_VALUES,
+  JUDGE_ACTIVITY_STATE_VALUES,
+  JUDGE_FAILURE_VALUES,
+  JUDGE_SUBJECT_VALUES,
+} from './proto-enums.generated';
 import { LIVE_EVENT_KINDS, type LiveEvent } from './types';
 import { assertEnum, assertObject, isLiveEvent, rejectUnknown, ValidationError } from './validators';
 
@@ -18,7 +26,7 @@ const LIVE_EVENT_WIRE_FIELDS: readonly string[] = [
   'release', 'release_basis', 'source_revision',
   'event_id', 'run_id', 'assignment_id', 'variant_id', 'role', 'lifecycle_status',
   'completed', 'total', 'stage_label', 'task_id', 'metric_delta', 'judge',
-  'deterministic_grades',
+  'deterministic_grades', 'agent_activity',
 ];
 
 /** Every field of PublicLiveJudgeActivity. */
@@ -82,6 +90,48 @@ function decodeDeterministicGradesWire(value: unknown, path: string): unknown {
   });
 }
 
+/** Every field of PublicLiveAgentActivity. */
+const AGENT_ACTIVITY_WIRE_FIELDS: readonly string[] = [
+  'step', 'turn', 'purpose', 'call_id', 'tool_name', 'action_type',
+  'target_count', 'succeeded_count', 'outcome', 'policy_layer', 'policy_code',
+  'tribunal_approves', 'tribunal_denies', 'tribunal_total', 'has_thinking',
+  'tool_call_count', 'finish_reason', 'usage_reported', 'prompt_tokens',
+  'completion_tokens', 'thinking_tokens', 'cache_tokens',
+  'generation_duration_ns', 'elapsed_ms', 'retry_count',
+];
+
+const AGENT_ACTIVITY_WIRE_INT64_FIELDS = ['generation_duration_ns', 'elapsed_ms'] as const;
+
+const AGENT_ACTIVITY_WIRE_ENUMS = [
+  { field: 'step', values: AGENT_ACTIVITY_STEP_VALUES, prefix: 'AGENT_ACTIVITY_STEP_' },
+  { field: 'policy_layer', values: AGENT_POLICY_LAYER_VALUES, prefix: 'AGENT_POLICY_LAYER_' },
+  { field: 'outcome', values: AGENT_ACTIVITY_OUTCOME_VALUES, prefix: 'AGENT_ACTIVITY_OUTCOME_' },
+] as const;
+
+/** Decode one PublicLiveAgentActivity block into view form; isLiveEvent checks its rules. */
+function decodeAgentActivityWire(value: unknown, path: string): Record<string, unknown> {
+  assertObject(value, path);
+  rejectUnknown(value, AGENT_ACTIVITY_WIRE_FIELDS, path);
+  const activity: Record<string, unknown> = {
+    ...value,
+    has_thinking: value.has_thinking ?? false,
+    usage_reported: value.usage_reported ?? false,
+  };
+  for (const { field, values, prefix } of AGENT_ACTIVITY_WIRE_ENUMS) {
+    const wireValue: unknown = value[field];
+    if (wireValue === undefined) continue;
+    assertEnum(wireValue, values as readonly string[], `${path}.${field}`);
+    activity[field] = wireValue.slice(prefix.length).toLowerCase();
+  }
+  for (const field of AGENT_ACTIVITY_WIRE_INT64_FIELDS) {
+    const wireValue: unknown = value[field];
+    if (wireValue === undefined) continue;
+    assertUint64String(wireValue, `${path}.${field}`);
+    activity[field] = Number(wireValue);
+  }
+  return activity;
+}
+
 const PRESENCE_TRACKED_FIELDS = ['completed', 'total'] as const;
 
 export function isLiveEventKind(kind: string): boolean {
@@ -109,6 +159,7 @@ export function decodeLiveEventWire(value: unknown): LiveEvent {
   const event: Record<string, unknown> = { ...rest, release_basis: identity.release_basis };
   if (rest.judge !== undefined) event.judge = decodeJudgeWire(rest.judge, 'live_event.judge');
   if (rest.deterministic_grades !== undefined) event.deterministic_grades = decodeDeterministicGradesWire(rest.deterministic_grades, 'live_event.deterministic_grades');
+  if (rest.agent_activity !== undefined) event.agent_activity = decodeAgentActivityWire(rest.agent_activity, 'live_event.agent_activity');
   if (identity.release !== undefined) event.release = identity.release;
   if (identity.source_revision !== undefined) event.source_revision = identity.source_revision;
   isLiveEvent(event);

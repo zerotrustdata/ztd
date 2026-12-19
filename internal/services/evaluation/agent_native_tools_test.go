@@ -207,15 +207,3 @@ func TestAgentToolCatalogHasTypedContractsForEveryNativeTool(t *testing.T) {
 		})
 	}
 }
-
-func TestAgentToolScopeRequiresRunShellCommandForTribunalAuthoring(t *testing.T) {
-	catalog, err := newAgentToolCatalog()
-	require.NoError(t, err)
-	_, err = catalog.Scope(ScenarioToolExpectations{TribunalCommands: true, AllowedTools: []string{"read_file"}})
-	require.ErrorIs(t, err, constants.ErrEvaluationScenarioContractInvalid)
-
-	_, err = catalog.Scope(ScenarioToolExpectations{TribunalCommands: true, AllowedTools: []string{constants.MCPToolRunShellCommand}})
-	require.NoError(t, err)
-	_, err = catalog.Scope(ScenarioToolExpectations{AllowedTools: []string{constants.MCPToolRunShellCommand}})
-	assert.NoError(t, err)
-}

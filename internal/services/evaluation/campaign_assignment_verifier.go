@@ -150,6 +150,7 @@ func verifyGraderCalls(req CampaignAssignmentVerificationRequest, result *evalv1
 	}
 	receipts := newJudgeReceiptCheck(req.AgentTrace)
 	ids := receipts.newIdentities()
+	verifiedDecisionTxs := make(map[string]string)
 	var failures []string
 	seen := make(map[string]bool, len(grades))
 	for _, call := range result.GetGraderCalls() {
@@ -159,7 +160,7 @@ func verifyGraderCalls(req CampaignAssignmentVerificationRequest, result *evalv1
 			continue
 		}
 		seen[call.GetCriterionId()] = true
-		if err := verifyGraderCall(cfg, receipts, req.AgentTrace, call, grade, ids); err != nil {
+		if err := verifyGraderCall(cfg, receipts, req, call, grade, ids, verifiedDecisionTxs); err != nil {
 			failures = append(failures, fmt.Sprintf("grader call %s: %v", call.GetGraderCallId(), err))
 		}
 	}
@@ -174,34 +175,50 @@ func verifyGraderCalls(req CampaignAssignmentVerificationRequest, result *evalv1
 // verifyGraderCall proves one grader call's signed evidence: its receipt, and
 // when the judgment was retried, the retry evidence under the one shared retry
 // rule. ids spends the attempts and transactions of every grader call of the
-// result, so no judge attempt backs two of them.
-func verifyGraderCall(cfg judge.Config, receipts judgeReceiptCheck, trace *AgentTrace, call *evalv1.GraderModelCallRecord, grade *evalv1.SemanticGrade, ids *judgeIdentities) error {
+// result, so no judge attempt backs two of them (batched System One decision
+// criterion calls legitimately share one governed transaction and attempt).
+func verifyGraderCall(cfg judge.Config, receipts judgeReceiptCheck, req CampaignAssignmentVerificationRequest, call *evalv1.GraderModelCallRecord, grade *evalv1.SemanticGrade, ids *judgeIdentities, verifiedDecisionTxs map[string]string) error {
 	if call.GetProviderAttemptId() == "" || call.GetTransactionId() == "" || call.GetInferenceResult() == nil || call.GetReceipt() == nil {
 		return fmt.Errorf("signed judge evidence: %w", constants.ErrMissingRequiredField)
 	}
 	superseded := judgeSupersededFromRecords(call.GetSupersededAttempts())
-	if len(superseded) > 0 && !ids.claimAttempt(call.GetProviderAttemptId()) {
-		return fmt.Errorf("provider attempt %q is reused: %w", call.GetProviderAttemptId(), constants.ErrEvaluationContentJudgmentMismatch)
-	}
-	if err := receipts.verifyIn(judge.Score{
+	score := judge.Score{
 		Status:        judge.StatusScored,
 		TransactionID: call.GetTransactionId(),
 		Receipt:       call.GetReceipt(),
 		Result:        call.GetInferenceResult(),
 		RetryCount:    call.GetRetryCount(),
 		Superseded:    superseded,
-	}, ids); err != nil {
-		return err
+	}
+	isBatchedDecision := req.Binding.JudgeDecisionMode && call.GetRubricVersion() == judge.DecisionCriterionRubricVersion && strings.HasPrefix(call.GetCriterionId(), contentCriterionPrefix)
+	if priorAttempt, alreadyVerified := verifiedDecisionTxs[call.GetTransactionId()]; isBatchedDecision && alreadyVerified {
+		if priorAttempt != call.GetProviderAttemptId() {
+			return fmt.Errorf("batched decision attempt %q differs from %q: %w", call.GetProviderAttemptId(), priorAttempt, constants.ErrEvaluationContentJudgmentMismatch)
+		}
+		if err := receipts.verify(score); err != nil {
+			return err
+		}
+	} else {
+		if len(superseded) > 0 && !ids.claimAttempt(call.GetProviderAttemptId()) {
+			return fmt.Errorf("provider attempt %q is reused: %w", call.GetProviderAttemptId(), constants.ErrEvaluationContentJudgmentMismatch)
+		}
+		if err := receipts.verifyIn(score, ids); err != nil {
+			return err
+		}
+		if isBatchedDecision {
+			verifiedDecisionTxs[call.GetTransactionId()] = call.GetProviderAttemptId()
+		}
 	}
 	if criterionID, ok := strings.CutPrefix(call.GetCriterionId(), contentCriterionPrefix); ok {
-		return verifyCriterionGraderCall(cfg, trace, criterionID, call, grade)
+		return verifyCriterionGraderCall(cfg, req, criterionID, call, grade)
 	}
-	return verifyQualityGraderCall(cfg, call, grade)
+	return verifyQualityGraderCall(cfg, req, call, grade)
 }
 
 // verifyCriterionGraderCall binds a criterion grader call to the verdict the
 // trace sealed for that criterion and to the grade read from it.
-func verifyCriterionGraderCall(cfg judge.Config, trace *AgentTrace, criterionID string, call *evalv1.GraderModelCallRecord, grade *evalv1.SemanticGrade) error {
+func verifyCriterionGraderCall(cfg judge.Config, req CampaignAssignmentVerificationRequest, criterionID string, call *evalv1.GraderModelCallRecord, grade *evalv1.SemanticGrade) error {
+	trace := req.AgentTrace
 	judgment, ok := trace.contentJudgment(criterionID)
 	if !ok || judgment.ProviderAttemptID != call.GetProviderAttemptId() || judgment.TransactionID != call.GetTransactionId() || judgment.RubricVersion != call.GetRubricVersion() {
 		return fmt.Errorf("criterion %q is not the judgment sealed in the trace: %w", criterionID, constants.ErrEvaluationContentJudgmentMismatch)
@@ -209,7 +226,35 @@ func verifyCriterionGraderCall(cfg judge.Config, trace *AgentTrace, criterionID 
 	if judgment.RetryCount != call.GetRetryCount() || !supersededEqual(judgeSupersededFromTrace(judgment.SupersededAttempts), judgeSupersededFromRecords(call.GetSupersededAttempts())) {
 		return fmt.Errorf("criterion %q retries are not the retries sealed in the trace: %w", criterionID, constants.ErrEvaluationContentJudgmentMismatch)
 	}
-	met, rationale, err := judge.VerifyCriterionResult(cfg, call.GetProviderAttemptId(), call.GetRetryCount(), call.GetInferenceResult(), call.GetReceipt())
+	var (
+		met       bool
+		rationale string
+		err       error
+	)
+	if req.Binding.JudgeDecisionMode {
+		if call.GetRubricVersion() != judge.DecisionCriterionRubricVersion {
+			return fmt.Errorf("criterion %q rubric %q is not %q: %w", criterionID, call.GetRubricVersion(), judge.DecisionCriterionRubricVersion, constants.ErrEvaluationContentJudgmentMismatch)
+		}
+		execReq := AssignmentExecutionRequest{
+			Assignment:    req.Assignment,
+			ScenarioInput: req.ScenarioInput,
+			ScenarioGold:  req.ScenarioGold,
+			ScenarioTools: req.ScenarioTools,
+			Binding:       req.Binding,
+		}
+		typed := contentJudgeTypedObjective(execReq, trace)
+		state := judge.CompactDecisionState(typed, trace.FinalOutput, len(typed.Records) > 0)
+		decReq, decErr := judge.DecisionCriteriaRequest(judgedCriteria(execReq), state, cfg.DecisionAllowHosted)
+		if decErr != nil {
+			return fmt.Errorf("criterion %q decision request: %w", criterionID, decErr)
+		}
+		met, _, rationale, err = judge.VerifyDecisionCriterionResult(cfg, decReq, criterionID, call.GetProviderAttemptId(), call.GetRetryCount(), call.GetInferenceResult(), call.GetReceipt())
+	} else {
+		if call.GetRubricVersion() == judge.DecisionCriterionRubricVersion {
+			return fmt.Errorf("criterion %q decision rubric %q is not allowed under generative judge policy: %w", criterionID, call.GetRubricVersion(), constants.ErrEvaluationContentJudgmentMismatch)
+		}
+		met, rationale, err = judge.VerifyCriterionResult(cfg, call.GetProviderAttemptId(), call.GetRetryCount(), call.GetInferenceResult(), call.GetReceipt())
+	}
 	if err != nil {
 		return err
 	}
@@ -223,14 +268,35 @@ func verifyCriterionGraderCall(cfg judge.Config, trace *AgentTrace, criterionID 
 // verifyQualityGraderCall checks a quality grade against the signed result: a
 // decoded score is the grade's score and verdict, and a result that does not
 // answer as the rubric requires is a failed judgment.
-func verifyQualityGraderCall(cfg judge.Config, call *evalv1.GraderModelCallRecord, grade *evalv1.SemanticGrade) error {
+func verifyQualityGraderCall(cfg judge.Config, req CampaignAssignmentVerificationRequest, call *evalv1.GraderModelCallRecord, grade *evalv1.SemanticGrade) error {
 	if call.GetCriterionId() != diagnosisQualityCriterionID && call.GetCriterionId() != memoryQualityCriterionID {
 		return fmt.Errorf("unknown judged criterion %q: %w", call.GetCriterionId(), constants.ErrEvaluationContentJudgmentMismatch)
 	}
-	if call.GetRubricVersion() != judge.RubricVersion {
-		return fmt.Errorf("rubric %q is not %q: %w", call.GetRubricVersion(), judge.RubricVersion, constants.ErrEvaluationContentJudgmentMismatch)
+	var (
+		value     int
+		rationale string
+		err       error
+	)
+	if req.Binding.JudgeDecisionMode {
+		if call.GetRubricVersion() != judge.DecisionQualityRubricVersion {
+			return fmt.Errorf("rubric %q is not %q: %w", call.GetRubricVersion(), judge.DecisionQualityRubricVersion, constants.ErrEvaluationContentJudgmentMismatch)
+		}
+		subject := judge.SubjectFinalReply
+		if call.GetCriterionId() == memoryQualityCriterionID {
+			subject = judge.SubjectMemory
+		}
+		objective, _, _ := qualityJudgeObjective(req.ScenarioInput, req.ScenarioGold, req.AgentTrace.FinalOutput)
+		decReq, decErr := judge.DecisionQualityRequest(subject, objective, req.AgentTrace.FinalOutput, cfg.DecisionAllowHosted)
+		if decErr != nil {
+			return fmt.Errorf("quality decision request: %w", decErr)
+		}
+		value, _, rationale, err = judge.VerifyDecisionQualityResult(cfg, decReq, subject, call.GetProviderAttemptId(), call.GetRetryCount(), call.GetInferenceResult(), call.GetReceipt())
+	} else {
+		if call.GetRubricVersion() != judge.RubricVersion {
+			return fmt.Errorf("rubric %q is not %q: %w", call.GetRubricVersion(), judge.RubricVersion, constants.ErrEvaluationContentJudgmentMismatch)
+		}
+		value, rationale, err = judge.VerifyQualityResult(cfg, call.GetProviderAttemptId(), call.GetRetryCount(), call.GetInferenceResult(), call.GetReceipt())
 	}
-	value, rationale, err := judge.VerifyQualityResult(cfg, call.GetProviderAttemptId(), call.GetRetryCount(), call.GetInferenceResult(), call.GetReceipt())
 	status := grade.GetStatus()
 	switch {
 	case err != nil:

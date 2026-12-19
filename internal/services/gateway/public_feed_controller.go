@@ -112,22 +112,14 @@ func (c *PublicFeedController) handlePublicFeedBatches(w http.ResponseWriter, r 
 		return
 	}
 
-	if err := publisher.ExportBatch(r.Context(), records); err != nil {
+	resp, err := publisher.ExportBatchWithResult(r.Context(), records)
+	if err != nil {
 		status, message := publicFeedExportBatchErrorStatus(err)
 		c.responder.Error(w, status, message)
 		return
 	}
 
-	snapshot, err := publisher.GetSnapshot(r.Context())
-	if err != nil {
-		c.responder.Error(w, http.StatusInternalServerError, fmt.Errorf("public-feed: snapshot: %w", err).Error())
-		return
-	}
-
-	c.responder.JSON(w, http.StatusOK, models.PublicFeedExportBatchResponse{
-		HighWaterSequence: snapshot.HighWaterSequence,
-		FeedChainHash:     snapshot.FeedChainHash,
-	})
+	c.responder.JSON(w, http.StatusOK, resp)
 }
 
 // @Summary		Publish assignment audit proof

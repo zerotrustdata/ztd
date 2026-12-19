@@ -214,26 +214,57 @@ func dispatchTestActuator() (*mldsa.PublicKey, *mldsa.PrivateKey, string) {
 // receipt for cmdEnv on its receipts channel, as PublishEventReceipt does.
 func publishDispatchTestReceipt(t *testing.T, broker *GatewayWebSocketHandler, op *operatorv1.OperatorDocument, cmdEnv *commonv1.GovernanceEnvelope, priv *mldsa.PrivateKey, keyID string) {
 	t.Helper()
+	receipt, err := dispatchTestReceipt(cmdEnv, operatorv1.ExecutionStatus_EXECUTION_STATUS_COMPLETED, priv, keyID)
+	require.NoError(t, err)
+	wire, err := dispatchTestReceiptWire(op, receipt)
+	require.NoError(t, err)
+	broker.Publish(pubsub.ReceiptsChannel(op.Id, op.OperatorSessionId), wire)
+}
+
+// dispatchTestReceipt is the simulated Operator's signed final receipt for
+// cmdEnv. A FAILED receipt carries the L5 execution failure that makes it a
+// handler's outcome rather than a governance rejection.
+func dispatchTestReceipt(cmdEnv *commonv1.GovernanceEnvelope, status operatorv1.ExecutionStatus, priv *mldsa.PrivateKey, keyID string) (*operatorv1.EventReceipt, error) {
 	receipt := &operatorv1.EventReceipt{
 		TransactionId:    cmdEnv.GetId(),
 		TransactionHash:  cmdEnv.GetTransactionHash(),
-		Status:           operatorv1.ExecutionStatus_EXECUTION_STATUS_COMPLETED,
+		Status:           status,
 		ResultSummary:    "ok",
 		StateRootBefore:  "root-abc",
 		StateRootAfter:   "root-abc",
 		ExecutedAtUnixMs: 1700000000000,
 	}
-	signTestReceipt(t, receipt, priv, keyID)
+	if status == operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED {
+		receipt.ResultSummary = "handler failed"
+		receipt.FailureCode = operatorv1.ReceiptFailureCode_RECEIPT_FAILURE_CODE_EXECUTION_FAILED
+		receipt.DeterministicStageEvidence = []*operatorv1.DeterministicStageEvidence{{
+			Kind:    operatorv1.DeterministicStageKind_DETERMINISTIC_STAGE_KIND_L5_EXECUTION,
+			Outcome: operatorv1.DeterministicStageOutcome_DETERMINISTIC_STAGE_OUTCOME_FAILED,
+		}}
+	}
+	if err := signReceiptForTest(receipt, priv, keyID); err != nil {
+		return nil, err
+	}
+	return receipt, nil
+}
+
+// dispatchTestReceiptWire wraps receipt as op's receipts-channel message, as
+// PublishEventReceipt does.
+func dispatchTestReceiptWire(op *operatorv1.OperatorDocument, receipt *operatorv1.EventReceipt) ([]byte, error) {
 	payload, err := proto.Marshal(receipt)
-	require.NoError(t, err)
+	if err != nil {
+		return nil, fmt.Errorf("marshal receipt: %w", err)
+	}
 	wire, err := protojson.Marshal(&commonv1.GovernanceEnvelope{
 		EventType:         string(constants.Event.Operator.Receipt.Recorded),
-		OperatorId:        op.Id,
-		OperatorSessionId: op.OperatorSessionId,
+		OperatorId:        op.GetId(),
+		OperatorSessionId: op.GetOperatorSessionId(),
 		Payload:           payload,
 	})
-	require.NoError(t, err)
-	broker.Publish(pubsub.ReceiptsChannel(op.Id, op.OperatorSessionId), wire)
+	if err != nil {
+		return nil, fmt.Errorf("marshal receipt envelope: %w", err)
+	}
+	return wire, nil
 }
 
 func newTestDispatchService(t *testing.T, _ string, op *operatorv1.OperatorDocument) (*DispatchService, *GatewayWebSocketHandler) {

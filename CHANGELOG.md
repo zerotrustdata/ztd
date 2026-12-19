@@ -11,6 +11,12 @@ compatible with the previous release in the same minor series. See `INV-REL-VER-
 
 ---
 
+## v1.16.x
+
+| Version | Date | Description | Notes |
+|---------|------|-------------|-------|
+| 1.16.0 | 2026-12-19 | Witness-routed provider-boundary observation (per-inference-session witness selection and attempt pinning, dedicated-witness fail-closed resolution, verifier probe request parity); live disclosure-safe mid-assignment `agent_activity` telemetry (Evaluation Explorer view schema `1.18.0`, typed `PublicLiveAgentActivity` protobuf, bounded isolated publication, closed-schema feed validation, Explorer EventSource SSE live tail, ztd-adapter public SSE support); judge decision-model mode (batched typed System One noul/score judging, `decision-criterion-v1`/`decision-quality-v1` rubrics, `EvaluationJudgePolicy` frozen into `campaign_digest`); compact in-memory public-mirror snapshot index eliminating result-blob scans on bootstrap and pointer read paths; strict public-feed publish sequencing under the export lock; Daytona cloud Operator provisioning (`scripts/daytona_operator.py`, cloud Gateway Caddyfile, rewritten `docs/devs/cloud_deployment.md`); leaderboard `All judges` default; and CI action pins with Go dependency security updates. Requires Gateway, Operators, CLIs, and public-feed consumers to upgrade together. | [v1.16.0](docs/release_notes/v1.16.x/v1.16.0.md) |
+
 ## v1.15.x
 
 | Version | Date | Description | Notes |

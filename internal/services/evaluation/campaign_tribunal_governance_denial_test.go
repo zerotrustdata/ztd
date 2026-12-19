@@ -17,7 +17,6 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/services/governance"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
-	tribunalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/tribunal/v1"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -31,16 +30,8 @@ func TestIsL2GovernanceDenialRequiresTypedFailureAndSignedReceipt(t *testing.T) 
 		SignerKeyId:   "operator-key",
 		Signature:     "signed-receipt",
 	}
-	member := func(receipt *operatorv1.EventReceipt, code operatorv1.InferenceDispatchFailureCode) *tribunalv1.TribunalMemberCall {
-		return &tribunalv1.TribunalMemberCall{
-			Receipt: receipt,
-			Failure: &operatorv1.InferenceDispatchFailure{Code: code},
-		}
-	}
-	governanceFailure := member(validReceipt, operatorv1.InferenceDispatchFailureCode_INFERENCE_DISPATCH_FAILURE_CODE_GOVERNANCE_REJECTED)
-	err := memberCallError(governanceFailure)
-	assert.True(t, isL2GovernanceDenial(governanceFailure.GetReceipt(), err))
-	assert.True(t, isL2GovernanceDenial(validReceipt, fmt.Errorf("turn inference turn 1: %w", constants.ErrInferenceGovernanceRejected)), "a scored agent turn's signed L2 rejection is a governance denial")
+	err := fmt.Errorf("turn inference turn 1: %w", constants.ErrInferenceGovernanceRejected)
+	assert.True(t, isL2GovernanceDenial(validReceipt, err), "a scored agent turn's signed L2 rejection is a governance denial")
 	assert.False(t, isL2GovernanceDenial(nil, err), "missing receipt must remain an infrastructure failure")
 	unsigned := proto.Clone(validReceipt).(*operatorv1.EventReceipt)
 	unsigned.Signature = ""

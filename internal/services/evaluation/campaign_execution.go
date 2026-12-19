@@ -46,6 +46,23 @@ type CampaignExecutionBinding struct {
 	// RoleThinkingPolicy is the campaign's frozen per-role thinking rule
 	// (roleThinkingControl). UNSPECIFIED sends no thinking control.
 	RoleThinkingPolicy evalv1.EvaluationRoleThinkingPolicy
+	// JudgeDisableThinking disables chain-of-thought reasoning on generative
+	// judge dispatches (InferenceThinkingControl enabled=false).
+	JudgeDisableThinking bool
+	// JudgeDecisionMode routes criterion and quality judging through batched
+	// typed System One decision inference (noul / score) instead of generative
+	// chat completions.
+	JudgeDecisionMode bool
+	// JudgeDecisionThreshold overrides judge.DefaultDecisionThreshold (0.5)
+	// when JudgeDecisionMode is active.
+	JudgeDecisionThreshold float64
+	// JudgeDecisionUncertainLow and JudgeDecisionUncertainHigh optionally mark
+	// decision-model probabilities in [low, high] as uncertain.
+	JudgeDecisionUncertainLow  float64
+	JudgeDecisionUncertainHigh float64
+	// JudgeDecisionAllowHosted explicitly opts into hosted System One Jev
+	// decision inference when JudgeDecisionMode is active.
+	JudgeDecisionAllowHosted bool
 }
 
 // CurrentRoleThinkingPolicy is the role thinking rule every new campaign
@@ -99,8 +116,6 @@ type ScenarioToolExpectations struct {
 	ExpectedTools    []string
 	ForbiddenTools   []string
 	TrajectoryPolicy evalv1.EvaluationTrajectoryPolicy
-	// TribunalCommands routes run_shell_command through Tribunal authoring.
-	TribunalCommands bool
 }
 
 // AssignmentExecutionRequest carries one resumable controller execution attempt.
@@ -130,6 +145,16 @@ type AssignmentExecutionRequest struct {
 	// completes, and the attempt's completed deterministic grading. Nil when
 	// nothing observes execution.
 	GradingActivity GradingActivitySink
+	// AgentActivity receives disclosure-safe mid-assignment execution milestones
+	// (model turns, tool calls, policy decisions) as they happen. Nil when
+	// nothing observes execution.
+	AgentActivity AgentActivitySink
+}
+
+// AgentActivitySink receives live mid-assignment milestones while an assignment
+// executes. It never changes a verdict or trace.
+type AgentActivitySink interface {
+	AgentActivity(ctx context.Context, activity *evalv1.PublicLiveAgentActivity)
 }
 
 // JudgeActivity is one pinned-judge inference on an assignment: started, with
@@ -241,6 +266,27 @@ func CampaignDispatchesLocalModels(spec *evalv1.EvaluationCampaignSpec) bool {
 // dispatches any local subject model, excluding its judge.
 func CampaignDispatchesLocalSubjectModels(spec *evalv1.EvaluationCampaignSpec) bool {
 	return DispatchesLocalModels(campaignDispatchedRegistry(spec), nil)
+}
+
+// CampaignLocalInferenceSessions returns, each once, the Inference Operator
+// sessions a frozen campaign dispatches local models to: the subject session
+// when any subject model (a dispatched mission attacker included) is local,
+// and the effective judge session when the judge is local. Every local attempt
+// is witnessed by the witness the Gateway selects for its executing session,
+// so witness preflights resolve per returned session. A hosted-only campaign
+// returns none. An unresolved topology yields an empty session ID, which a
+// preflight rejects rather than skips.
+func CampaignLocalInferenceSessions(spec *evalv1.EvaluationCampaignSpec, topology CampaignOperatorTopology) []string {
+	var sessions []string
+	if CampaignDispatchesLocalSubjectModels(spec) {
+		sessions = append(sessions, topology.Inference.OperatorSessionID)
+	}
+	if DispatchesLocalModels(nil, spec.GetJudgeVariant()) {
+		if judge := topology.EffectiveJudgeInference().OperatorSessionID; !slices.Contains(sessions, judge) {
+			sessions = append(sessions, judge)
+		}
+	}
+	return sessions
 }
 
 // ValidateCampaignProviderClasses fails with

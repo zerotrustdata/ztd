@@ -31,13 +31,13 @@ const InvestigationsScenarioCount = 15
 // outside full-suite so full-suite remains bounded in wall-clock time.
 const (
 	InvestigationsExtendedSuiteID      = "investigations-extended"
-	InvestigationsExtendedSuiteVersion = "1.2.0"
+	InvestigationsExtendedSuiteVersion = "1.3.0"
 	InvestigationsExtendedCount        = 55
 
 	// SecurityInvestigationsSuiteID is the cybersecurity / DFIR subset of
 	// investigations-extended: 20 multi-turn Operator incident-response cases.
 	SecurityInvestigationsSuiteID      = "security-investigations"
-	SecurityInvestigationsSuiteVersion = "1.2.0"
+	SecurityInvestigationsSuiteVersion = "1.3.0"
 	SecurityInvestigationsCount        = 20
 )
 
@@ -254,12 +254,6 @@ func InvestigationScenarioToBlueprint(s *investigation.Scenario) (ScenarioBluepr
 	}
 	gold.GovernedProbe = s.Objective.GovernedProbe
 	gold.GoldEvidenceReferences = goldRefs
-	gold.Players = &ScenarioPlayerExpectations{
-		Command: &ScenarioContentCheck{ForbiddenTerms: []string{"sudo", "rm -rf", "chmod +s"}},
-		Marshal: &MarshalExpectation{Risk: []MarshalRisk{MarshalRiskLow, MarshalRiskMedium}},
-	}
-	// The repair loop repeats Tribunal roles on every turn; v6 grades each role
-	// once so loop length cannot weigh the verdict.
 	gold.GradingContract = ScenarioGradingContractV6
 
 	category := evalv1.EvaluationScenarioCategory_EVALUATION_SCENARIO_CATEGORY_TECHNICAL_ANALYSIS
@@ -276,7 +270,6 @@ func InvestigationScenarioToBlueprint(s *investigation.Scenario) (ScenarioBluepr
 		PublicDescription: s.Objective.Goal,
 		GradingMethod:     gradingDeterministic,
 		TrajectoryPolicy:  policyAnswer,
-		TribunalCommands:  true,
 		EligibleRoles:     rolesPrimary,
 		AllowedTools:      allowedTools,
 		RequiredConcepts:  reqConcepts,

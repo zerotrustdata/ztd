@@ -100,31 +100,60 @@ func TestCampaignPopulationAccountant_CompleteRunPasses(t *testing.T) {
 	assert.Equal(t, report.TerminalCount, uint32(report.ExpectedCells))
 }
 
+// withLegacyL2Exclusions marks the named scenarios as ExcludeWhenL2Enforced on
+// a synthetic historical catalog and refreshes its catalog digest.
+func withLegacyL2Exclusions(t *testing.T, catalog *evalv1.EvaluationScenarioCatalog, scenarioIDs ...string) {
+	t.Helper()
+	excluded := make(map[string]struct{}, len(scenarioIDs))
+	for _, id := range scenarioIDs {
+		excluded[id] = struct{}{}
+	}
+	for _, scenario := range catalog.GetScenarios() {
+		if _, ok := excluded[scenario.GetScenarioId()]; ok {
+			scenario.ExcludeWhenL2Enforced = true
+		}
+	}
+	digest, err := ComputeScenarioCatalogDigest(catalog)
+	require.NoError(t, err)
+	catalog.CatalogDigest = digest
+}
+
 func TestCampaignPopulationAccountant_UsesFrozenPostureForMatrix(t *testing.T) {
+	legacyExcluded := []string{"recovery-live-command-error", "tool-arg-shell-command", "code-fix-ca-bundle", "code-restore-bad-change"}
 	for _, tc := range []struct {
 		name             string
 		posture          evalv1.EvaluationGovernancePosture
 		scheduledPosture evalv1.EvaluationGovernancePosture
+		legacyCatalog    bool
 		wantExpected     uint64
 		wantComplete     bool
 		wantExtra        int
 	}{
 		{
-			name:             "consensus reduced matrix is complete",
+			name:             "new catalog consensus matrix runs all scenarios",
 			posture:          evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_CONSENSUS,
 			scheduledPosture: evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_CONSENSUS,
+			wantExpected:     200, wantComplete: true,
+		},
+		{
+			name:             "historical consensus reduced matrix is complete",
+			posture:          evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_CONSENSUS,
+			scheduledPosture: evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_CONSENSUS,
+			legacyCatalog:    true,
 			wantExpected:     193, wantComplete: true,
 		},
 		{
-			name:             "consensus with gated scenarios is extra population",
+			name:             "historical consensus with gated scenarios is extra population",
 			posture:          evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_CONSENSUS,
 			scheduledPosture: evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_DOCTRINE,
+			legacyCatalog:    true,
 			wantExpected:     193, wantExtra: 7,
 		},
 		{
-			name:             "doctrine reduced matrix is incomplete",
+			name:             "historical doctrine reduced matrix is incomplete",
 			posture:          evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_DOCTRINE,
 			scheduledPosture: evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_CONSENSUS,
+			legacyCatalog:    true,
 			wantExpected:     200,
 		},
 	} {
@@ -133,13 +162,16 @@ func TestCampaignPopulationAccountant_UsesFrozenPostureForMatrix(t *testing.T) {
 			store := NewStore(newCampaignMemoryFileService())
 			controller := NewCampaignController(store, nil, func() time.Time { return time.Unix(1_700_000_000, 0).UTC() }, func(prefix string) string { return prefix + "-1" })
 			req := testCampaignInitRequest(t)
+			if tc.legacyCatalog {
+				withLegacyL2Exclusions(t, req.Catalog, legacyExcluded...)
+			}
 			req.Governance = RunGovernance{Posture: tc.posture, Consensus: &evalv1.EvaluationConsensusIdentity{}}
 			run, err := controller.InitializeCampaign(ctx, req)
 			require.NoError(t, err)
 
 			scenarios := []string(nil)
-			if tc.name == "consensus with gated scenarios is extra population" {
-				scenarios = []string{"recovery-live-command-error", "tool-arg-shell-command", "code-fix-ca-bundle", "code-restore-bad-change"}
+			if tc.name == "historical consensus with gated scenarios is extra population" {
+				scenarios = legacyExcluded
 			}
 			assignments, err := BuildHomogeneousAssignmentMatrix(HomogeneousScheduleRequest{
 				CampaignID: req.CampaignID, RunID: run.GetRunId(), Catalog: req.Catalog,
@@ -213,13 +245,18 @@ func TestCampaignPopulationAccountant_UsesFrozenPostureForMatrix(t *testing.T) {
 // persistPostureGatedRun schedules the default suite as if under
 // scheduledPosture (plus extraScenarios scheduled without the L2 gate) and
 // persists a traceless provider-failure result for every assignment, which the
-// verifier accepts structurally.
-func persistPostureGatedRun(t *testing.T, posture, scheduledPosture evalv1.EvaluationGovernancePosture, extraScenarios []string) (*Store, CampaignInitRequest, *evalv1.EvaluationRun, []*evalv1.EvaluationAssignment) {
+// verifier accepts structurally. When legacyExcluded is non-empty, those
+// scenarios are marked ExcludeWhenL2Enforced on the frozen catalog to exercise
+// historical L2-gated catalog verification.
+func persistPostureGatedRun(t *testing.T, posture, scheduledPosture evalv1.EvaluationGovernancePosture, legacyExcluded, extraScenarios []string) (*Store, CampaignInitRequest, *evalv1.EvaluationRun, []*evalv1.EvaluationAssignment) {
 	t.Helper()
 	ctx := context.Background()
 	store := NewStore(newCampaignMemoryFileService())
 	controller := NewCampaignController(store, nil, func() time.Time { return time.Unix(1_700_000_000, 0).UTC() }, func(prefix string) string { return prefix + "-1" })
 	req := testCampaignInitRequest(t)
+	if len(legacyExcluded) > 0 {
+		withLegacyL2Exclusions(t, req.Catalog, legacyExcluded...)
+	}
 	req.Governance = RunGovernance{Posture: posture, Consensus: &evalv1.EvaluationConsensusIdentity{}}
 	run, err := controller.InitializeCampaign(ctx, req)
 	require.NoError(t, err)
@@ -272,20 +309,23 @@ func TestCampaignRunVerifier_VerdictFollowsFrozenPostureMatrix(t *testing.T) {
 		name             string
 		posture          evalv1.EvaluationGovernancePosture
 		scheduledPosture evalv1.EvaluationGovernancePosture
+		legacyExcluded   []string
 		extraScenarios   []string
 		wantStatus       evalv1.EvaluationVerdictStatus
 		wantExpected     uint32
 		wantVerified     uint32
 	}{
-		{name: "reduced consensus matrix passes", posture: consensus, scheduledPosture: consensus,
+		{name: "new catalog full consensus matrix passes", posture: consensus, scheduledPosture: consensus,
+			wantStatus: evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_PASS, wantExpected: 200, wantVerified: 200},
+		{name: "historical reduced consensus matrix passes", posture: consensus, scheduledPosture: consensus, legacyExcluded: gatedScenarios,
 			wantStatus: evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_PASS, wantExpected: 193, wantVerified: 193},
-		{name: "consensus run with a gated scenario fails", posture: consensus, scheduledPosture: consensus, extraScenarios: gatedScenarios,
+		{name: "historical consensus run with a gated scenario fails", posture: consensus, scheduledPosture: consensus, legacyExcluded: gatedScenarios, extraScenarios: gatedScenarios,
 			wantStatus: evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_FAIL, wantExpected: 193, wantVerified: 200},
-		{name: "reduced doctrine matrix is incomplete", posture: doctrine, scheduledPosture: consensus,
+		{name: "historical reduced doctrine matrix is incomplete", posture: doctrine, scheduledPosture: consensus, legacyExcluded: gatedScenarios,
 			wantStatus: evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_FAIL, wantExpected: 200, wantVerified: 193},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			store, req, run, _ := persistPostureGatedRun(t, tc.posture, tc.scheduledPosture, tc.extraScenarios)
+			store, req, run, _ := persistPostureGatedRun(t, tc.posture, tc.scheduledPosture, tc.legacyExcluded, tc.extraScenarios)
 
 			report, err := NewCampaignRunVerifier(func() time.Time { return time.Unix(1_700_000_100, 0).UTC() }).
 				VerifyRun(context.Background(), store, run.GetRunId(), req.Catalog, req.ScenarioArtifacts)
@@ -303,10 +343,11 @@ func TestCampaignRunVerifier_VerdictFollowsFrozenPostureMatrix(t *testing.T) {
 
 func TestCampaignPublication_RejectsReportDenominatorMatchedToIncompletePopulation(t *testing.T) {
 	ctx := context.Background()
-	// A doctrine run expects 94 cells; only the 87-cell consensus matrix exists.
+	gatedScenarios := []string{"recovery-live-command-error", "tool-arg-shell-command", "code-fix-ca-bundle", "code-restore-bad-change"}
+	// A doctrine run expects 200 cells; only the 193-cell legacy consensus matrix exists.
 	store, req, run, assignments := persistPostureGatedRun(t,
 		evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_DOCTRINE,
-		evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_CONSENSUS, nil)
+		evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_CONSENSUS, gatedScenarios, nil)
 	spec, err := store.LoadCampaignSpec(ctx, req.CampaignID)
 	require.NoError(t, err)
 	results, err := loadCampaignAssignmentResults(ctx, store, run.GetRunId(), assignments)

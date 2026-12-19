@@ -363,6 +363,9 @@ func (runtime *PublicSpectatorRuntime) Stop(ctx context.Context) error {
 		runtime.bucketCancel, runtime.bucketDone = nil, nil
 	}
 	var errs []error
+	if runtime.mirror != nil {
+		runtime.mirror.CloseStreams()
+	}
 	for _, server := range []*http.Server{runtime.privateServer, runtime.publicServer, runtime.explorerServer} {
 		if server == nil {
 			continue

@@ -3,8 +3,8 @@ doc_id: troubleshooting
 title: Troubleshooting Guide
 audience: maintainers and coding agents
 status: current
-version: v1.11.1
-last_updated: 2026-11-29
+version: v1.15.1
+last_updated: 2026-12-19
 owners:
   - internal/cli/cmd/
   - internal/services/logging/
@@ -309,7 +309,7 @@ Each failed assignment in a rollout records one fixed `ExecutionFailureClass` (`
 
 - `publication_failed` (`ErrEvaluationPublicationFailed`): the run's results were persisted, but its public mirror publication failed. Publish the run with `./ztd eval runs publish <run>`; the results are not re-executed. This class applies only when every failure in the run is a publication failure; any other failure joined beside it keeps its own class.
 - `key_store_unavailable`: the run could not unseal its CLI key or open its evidence vault (`ErrKeyStoreSSHAgentKeyMissing`, `ErrKeyStoreSSHAgentUnavailable`, `ErrKeyStoreLocked`, `ErrKeyStoreKeyNotFound`, `ErrKeyStoreSecretServiceDown`, or `ErrEvaluationEvidenceVaultRequired`), including an `ssh-agent` that no longer holds the sealing key. Restore the key store as described in [Vault Validation and Key Recovery](#vault-validation-and-key-recovery).
-- `evidence_unavailable` (`ErrEvaluationObservationUnavailable`): provider-observation preflight found no deliverable Observer Operator (Gateway HTTP 503), for example while an Observer Operator reconnects after a Gateway restart. Verify an active Observer Operator with `./ztd operator list`, then start or resume the run; `ztd eval runs start` runs this preflight before creating a run when the campaign dispatches local models, while hosted-only campaigns do not require an Observer Operator.
+- `evidence_unavailable` (`ErrEvaluationObservationUnavailable`): provider-observation preflight found no deliverable Observer Operator for one of the run's Inference Operator sessions, or found several dedicated Observers and cannot pick one (Gateway HTTP 503), for example while an Observer Operator reconnects after a Gateway restart. An Inference Operator that holds `observer` witnesses itself; otherwise the session needs exactly one dedicated Observer. Verify the active witness with `./ztd operator list`, then start or resume the run; `ztd eval runs start` runs this preflight before creating a run when the campaign dispatches local models, while hosted-only campaigns do not require an Observer Operator.
 - `invalid_input`: the campaign or formation failed validation before execution (such as `ErrEvaluationPlatformReleaseMismatch`, `ErrPersonaDigestMismatch`, `ErrFormationRegistryBinding`, `ErrFormationStackMismatch`, `ErrFormationInvalid`, or `ErrFormationAttestationRequired`), which `runs start` and `--dry-run` reject before running any step. Update modified checked-in suites with `./ztd eval suites update eval/suites/<id>.json` and create a new campaign for the active release rather than rerunning the stale one.
 
 Pass `./ztd eval runs repair <run>` the `--projection` flag to reopen a terminal Gateway run projection that contradicts the local store, or `--regrade` to re-import terminal results from sealed agent traces; see `./ztd eval runs repair --help`.

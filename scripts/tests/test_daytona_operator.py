@@ -1,0 +1,621 @@
+# Copyright (c) 2026 Lateralus Labs, LLC.
+# Use of this source code is governed by the Business Source License
+# included in the LICENSE file.
+#
+# As of the Change Date listed in the LICENSE file, this software is
+# released under the Apache License, Version 2.0.
+
+"""Unit tests for scripts/daytona_operator.py (stdlib-only, no network)."""
+
+from __future__ import annotations
+
+import io
+import os
+import sys
+import tempfile
+import types
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import daytona_operator as mod
+
+
+class DaytonaOperatorUnitTests(unittest.TestCase):
+    def test_parse_api_key_text_handles_env_file_and_raw_file(self) -> None:
+        env_text = "# comment\nOTHER_KEY=abc\nDAYTONA_API_KEY=\"dtn_secret_123\"\n"
+        self.assertEqual(mod.parse_api_key_text(env_text), "dtn_secret_123")
+        self.assertEqual(mod.parse_api_key_text("dtn_raw_456\n"), "dtn_raw_456")
+        self.assertEqual(mod.parse_api_key_text("# empty\nOTHER=1\n"), "")
+
+    def test_load_api_key_fails_closed_when_missing(self) -> None:
+        with mock.patch.dict(os.environ, {}, clear=True):
+            with self.assertRaises(mod.OperatorLauncherError):
+                mod.load_api_key(None)
+
+    def test_validate_endpoint_rejects_urls_and_shell_chars(self) -> None:
+        self.assertEqual(mod.validate_endpoint("gateway.example.com"), "gateway.example.com")
+        self.assertEqual(mod.validate_endpoint("gateway.example.com:1"), "gateway.example.com:1")
+        self.assertEqual(mod.validate_endpoint("gateway.example.com:8443"), "gateway.example.com:8443")
+        self.assertEqual(mod.validate_endpoint("gateway.example.com:65535"), "gateway.example.com:65535")
+        for bad in (
+            "",
+            "https://gateway.example.com",
+            "host;rm -rf /",
+            "user@host",
+            "gateway.example.com:0",
+            "gateway.example.com:65536",
+            "gateway.example.com:99999",
+        ):
+            with self.assertRaises(mod.OperatorUsageError, msg=f"expected rejection for {bad!r}"):
+                mod.validate_endpoint(bad)
+
+    def test_build_up_config_defaults_for_data_and_inference(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prod_dir = root / "prod"
+            prod_dir.mkdir()
+            ztd_bin = root / "ztd"
+            ztd_bin.write_bytes(b"bin")
+
+            parser = mod.build_parser()
+            data_args = parser.parse_args(
+                ["up", "--role", "data", "--endpoint", "gateway.example.com", "--prod-dir", str(prod_dir), "--ztd-bin", str(ztd_bin)]
+            )
+            data_cfg = mod.build_up_config(data_args)
+            self.assertEqual(data_cfg.cpu, 2)
+            self.assertEqual(data_cfg.memory_gib, 4)
+            self.assertEqual(data_cfg.gpu, 0)
+            self.assertIsNone(data_cfg.gpu_type)
+            self.assertEqual(data_cfg.capabilities, "data")
+
+            inf_args = parser.parse_args(
+                [
+                    "up",
+                    "--role",
+                    "inference",
+                    "--endpoint",
+                    "gateway.example.com",
+                    "--prod-dir",
+                    str(prod_dir),
+                    "--ztd-bin",
+                    str(ztd_bin),
+                    "--pull-model",
+                    "gemma4:e2b",
+                ]
+            )
+            inf_cfg = mod.build_up_config(inf_args)
+            self.assertEqual(inf_cfg.cpu, 4)
+            self.assertEqual(inf_cfg.memory_gib, 16)
+            self.assertEqual(inf_cfg.gpu, 1)
+            self.assertEqual(inf_cfg.gpu_type, "RTX-4090")
+            self.assertEqual(inf_cfg.auto_delete_minutes, 0)
+            self.assertEqual(inf_cfg.pull_models, ("gemma4:e2b",))
+
+    def test_build_remote_operator_script_removes_ephemeral_secrets_before_exec(self) -> None:
+        script = mod.build_remote_operator_script("gateway.example.com", "data")
+        expected_trap = (
+            "trap 'rm -f /root/.ztd-op/seal_ed25519 /root/.ztd-op/seal_ed25519.pub "
+            "/root/.ztd-op/link.key /root/.ztd-op/provider.key' EXIT"
+        )
+        self.assertIn("set -eu", script)
+        self.assertIn(expected_trap, script)
+        self.assertLess(script.index("set -eu"), script.index(expected_trap))
+        self.assertLess(script.index(expected_trap), script.index("ssh-keygen"))
+        self.assertIn("ssh-agent -s", script)
+        self.assertIn("rm -f /root/.ztd-op/seal_ed25519 /root/.ztd-op/seal_ed25519.pub", script)
+        self.assertIn("rm -f /root/.ztd-op/link.key", script)
+        self.assertIn("--accept-unrecoverable", script)
+        self.assertIn("gateway.example.com", script)
+
+    def test_find_pending_and_active_operator_match_hostname_case_insensitively(self) -> None:
+        pending_json = '{"requests": [{"request_id": "req-1", "hostname": "Daytona-Box-1"}]}'
+        self.assertEqual(mod.find_pending_request_by_hostname(pending_json, "daytona-box-1")["request_id"], "req-1")  # type: ignore[index]
+        self.assertIsNone(mod.find_pending_request_by_hostname(pending_json, "other"))
+
+        pending_text = (
+            "Pending Platform Enrollment Requests (1):\n\n"
+            "[1] Request ID:    4753482d-7f43-421e-8bb8-27bb995e141f\n"
+            "    Component:     operator (ztdo)\n"
+            "    Hostname:      b8e0e114-2bd1-4e01-9edb-b4a122b972c3\n"
+            "    Key fingerprints:\n"
+            "      Operator key: 1cfef85e3fe33ea5\n"
+        )
+        matched_pending = mod.find_pending_request_by_hostname(pending_text, "B8E0E114-2BD1-4E01-9EDB-B4A122B972C3")
+        self.assertIsNotNone(matched_pending)
+        self.assertEqual(matched_pending["request_id"], "4753482d-7f43-421e-8bb8-27bb995e141f")  # type: ignore[index]
+        self.assertEqual(matched_pending["fingerprint"], "1cfef85e3fe33ea5")  # type: ignore[index]
+
+        ops = {"operators": [{"operator_id": "op-1", "hostname": "daytona-box-1", "status": "active", "operator_session_id": "sess-1"}]}
+        matched = mod.find_active_operator_by_hostname(ops, "DAYTONA-BOX-1")
+        self.assertIsNotNone(matched)
+        self.assertEqual(matched["operator_id"], "op-1")  # type: ignore[index]
+
+    def test_build_up_config_llamacpp_auto_select_and_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prod_dir = root / "prod"
+            prod_dir.mkdir()
+            ztd_bin = root / "ztd"
+            ztd_bin.write_bytes(b"bin")
+            gguf = root / "gemma4-e4b-zero-trust-v69d-Q4_K_M.gguf"
+            gguf.write_bytes(b"GGUF")
+
+            parser = mod.build_parser()
+            args = parser.parse_args(
+                [
+                    "up",
+                    "--role",
+                    "inference",
+                    "--endpoint",
+                    "gateway.example.com",
+                    "--prod-dir",
+                    str(prod_dir),
+                    "--ztd-bin",
+                    str(ztd_bin),
+                    "--gguf-file",
+                    str(gguf),
+                    "--decision-only",
+                    "--decision-model",
+                    "tev1:0.8b",
+                ]
+            )
+            cfg = mod.build_up_config(args)
+            self.assertEqual(cfg.backend, "llamacpp")
+            self.assertEqual(cfg.image, mod.DEFAULT_LLAMACPP_CUDA_IMAGE)
+            self.assertEqual(cfg.gguf_files, (gguf.resolve(),))
+            self.assertEqual(cfg.llamacpp_gpu_layers, "all")
+            self.assertTrue(cfg.decision_only)
+            self.assertEqual(cfg.decision_models, ("tev1:0.8b",))
+
+            cpu_args = parser.parse_args(
+                [
+                    "up",
+                    "--role",
+                    "inference",
+                    "--backend",
+                    "llamacpp",
+                    "--gpu",
+                    "0",
+                    "--endpoint",
+                    "gateway.example.com",
+                    "--prod-dir",
+                    str(prod_dir),
+                    "--ztd-bin",
+                    str(ztd_bin),
+                ]
+            )
+            cpu_cfg = mod.build_up_config(cpu_args)
+            self.assertEqual(cpu_cfg.image, mod.DEFAULT_LLAMACPP_CPU_IMAGE)
+            self.assertEqual(cpu_cfg.llamacpp_gpu_layers, "0")
+
+            bad_role = parser.parse_args(
+                [
+                    "up",
+                    "--role",
+                    "data",
+                    "--endpoint",
+                    "gateway.example.com",
+                    "--prod-dir",
+                    str(prod_dir),
+                    "--ztd-bin",
+                    str(ztd_bin),
+                    "--gguf-file",
+                    str(gguf),
+                ]
+            )
+            with self.assertRaises(mod.OperatorLauncherError):
+                mod.build_up_config(bad_role)
+
+            bad_mix = parser.parse_args(
+                [
+                    "up",
+                    "--role",
+                    "inference",
+                    "--backend",
+                    "llamacpp",
+                    "--endpoint",
+                    "gateway.example.com",
+                    "--prod-dir",
+                    str(prod_dir),
+                    "--ztd-bin",
+                    str(ztd_bin),
+                    "--pull-model",
+                    "gemma4:e2b",
+                ]
+            )
+            with self.assertRaises(mod.OperatorLauncherError):
+                mod.build_up_config(bad_mix)
+
+    def test_validate_gguf_url_rejects_non_https_and_non_gguf(self) -> None:
+        url, name = mod.validate_gguf_url("https://example.com/models/e4b-v69d.gguf?download=true")
+        self.assertEqual(name, "e4b-v69d.gguf")
+        self.assertTrue(url.startswith("https://"))
+        for bad in (
+            "http://example.com/model.gguf",
+            "https://example.com/model.bin",
+            "https://example.com/../evil.gguf",
+            "https://user:pass@example.com/model.gguf",
+            "https://user@example.com/model.gguf",
+            "https://@example.com/model.gguf",
+            "https://:443/model.gguf",
+            "https://example.com:99999/model.gguf",
+        ):
+            with self.assertRaises(mod.OperatorUsageError, msg=f"expected rejection for {bad!r}"):
+                mod.validate_gguf_url(bad)
+
+        with self.assertRaises(mod.OperatorUsageError) as ctx:
+            mod.validate_gguf_url("https://secret_user:secret_pass@example.com/model.gguf")
+        self.assertNotIn("secret_user", str(ctx.exception))
+        self.assertNotIn("secret_pass", str(ctx.exception))
+
+    def test_build_remote_operator_script_emits_llamacpp_and_decision_flags(self) -> None:
+        script = mod.build_remote_operator_script(
+            "gateway.example.com",
+            "inference,provenance",
+            role="inference",
+            backend="llamacpp",
+            llamacpp_server_bin="/app/llama-server",
+            llamacpp_port=11480,
+            llamacpp_ctx_size=65536,
+            llamacpp_gpu_layers="all",
+            llamacpp_parallel=1,
+            llamacpp_models_max=1,
+            decision_only=True,
+            decision_models=("tev1:0.8b",),
+            allow_hosted_decision=True,
+        )
+        self.assertIn("--inference-llamacpp-managed", script)
+        self.assertIn("--inference-llamacpp-server-bin /app/llama-server", script)
+        self.assertIn("--inference-llamacpp-model-root /workspace/models", script)
+        self.assertIn("--model-storage-format llamacpp", script)
+        self.assertIn("--model-storage-root /workspace/models", script)
+        self.assertIn("--decision-only", script)
+        self.assertIn("--decision-model tev1:0.8b", script)
+        self.assertIn("--allow-hosted-decision", script)
+
+    def test_build_up_config_hosted_provider_vm_and_key_loading(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prod_dir = root / "prod"
+            prod_dir.mkdir()
+            ztd_bin = root / "ztd"
+            ztd_bin.write_bytes(b"bin")
+            env_file = root / "keys.env"
+            env_file.write_text(
+                "DAYTONA_API_KEY=dtn_1\nMUSE_API_KEY=meta_secret_1\nNEBIUS_TOKEN_FACTOR_API_KEY=neb_secret_2\n",
+                encoding="utf-8",
+            )
+
+            parser = mod.build_parser()
+            args = parser.parse_args(
+                [
+                    "--api-key-file",
+                    str(env_file),
+                    "up",
+                    "--role",
+                    "hosted",
+                    "--provider",
+                    "meta",
+                    "--endpoint",
+                    "gateway.example.com",
+                    "--prod-dir",
+                    str(prod_dir),
+                    "--ztd-bin",
+                    str(ztd_bin),
+                ]
+            )
+            cfg = mod.build_up_config(args)
+            self.assertEqual(cfg.role, "hosted")
+            self.assertEqual(cfg.hosted_provider, "meta")
+            self.assertIsNone(cfg.provider_key_file)
+            self.assertEqual(cfg.fallback_provider_key_file, env_file.resolve())
+            self.assertEqual(cfg.capabilities, "inference")
+            self.assertEqual(cfg.gpu, 0)
+            self.assertEqual(cfg.image, mod.DEFAULT_DATA_IMAGE)
+            self.assertEqual(cfg.name_prefix, "ztd-hosted-meta")
+
+            self.assertEqual(mod.load_provider_api_key("meta", env_file), ("MUSE_API_KEY", "meta_secret_1"))
+            self.assertEqual(
+                mod.load_provider_api_key("meta", None, fallback_env_file=env_file),
+                ("MUSE_API_KEY", "meta_secret_1"),
+            )
+            self.assertEqual(
+                mod.load_provider_api_key("nebius", None, fallback_env_file=env_file),
+                ("NEBIUS_API_KEY", "neb_secret_2"),
+            )
+
+            script = mod.build_remote_operator_script(
+                "gateway.example.com",
+                "inference",
+                role="hosted",
+                provider_env_var="MUSE_API_KEY",
+            )
+            self.assertIn('MUSE_API_KEY="$(cat /root/.ztd-op/provider.key)"', script)
+            self.assertIn("export MUSE_API_KEY", script)
+            self.assertIn("rm -f /root/.ztd-op/provider.key", script)
+            self.assertNotIn("meta_secret_1", script)
+
+            missing_provider = parser.parse_args(
+                [
+                    "up",
+                    "--role",
+                    "hosted",
+                    "--endpoint",
+                    "gateway.example.com",
+                    "--prod-dir",
+                    str(prod_dir),
+                    "--ztd-bin",
+                    str(ztd_bin),
+                ]
+            )
+            with self.assertRaises(mod.OperatorUsageError):
+                mod.build_up_config(missing_provider)
+
+    def test_load_provider_api_key_never_leaks_raw_daytona_api_key_or_shadows_env(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            raw_daytona_key = root / "daytona.key"
+            raw_daytona_key.write_text("dtn_raw_secret_must_not_leak\n", encoding="utf-8")
+
+            daytona_only_env = root / "daytona.env"
+            daytona_only_env.write_text("DAYTONA_API_KEY=dtn_env_only\n", encoding="utf-8")
+
+            raw_provider_key = root / "meta.key"
+            raw_provider_key.write_text("meta_raw_provider_secret\n", encoding="utf-8")
+
+            wrong_provider_env = root / "other.env"
+            wrong_provider_env.write_text("OTHER_KEY=not_meta\n", encoding="utf-8")
+
+            self.assertEqual(
+                mod.parse_env_key_text("dtn_raw_secret\n", ("MUSE_API_KEY",), allow_raw_fallback=False),
+                "",
+            )
+            self.assertEqual(
+                mod.parse_env_key_text("meta_raw_secret\n", ("MUSE_API_KEY",), allow_raw_fallback=True),
+                "meta_raw_secret",
+            )
+
+            # Raw single-line --api-key-file must NEVER be used as a hosted provider key.
+            with mock.patch.dict(os.environ, {}, clear=True):
+                with self.assertRaises(mod.OperatorUsageError):
+                    mod.load_provider_api_key("meta", None, fallback_env_file=raw_daytona_key)
+
+            # Raw single-line --api-key-file falls back to os.environ when provider key is present there.
+            with mock.patch.dict(os.environ, {"MUSE_API_KEY": "env_meta_secret"}, clear=True):
+                self.assertEqual(
+                    mod.load_provider_api_key("meta", None, fallback_env_file=raw_daytona_key),
+                    ("MUSE_API_KEY", "env_meta_secret"),
+                )
+                # KEY=VALUE --api-key-file containing only DAYTONA_API_KEY does not shadow os.environ.
+                self.assertEqual(
+                    mod.load_provider_api_key("meta", None, fallback_env_file=daytona_only_env),
+                    ("MUSE_API_KEY", "env_meta_secret"),
+                )
+                # Explicit --provider-key-file still fails closed if it does not contain the provider key.
+                with self.assertRaises(mod.OperatorUsageError):
+                    mod.load_provider_api_key("meta", wrong_provider_env)
+
+            # Explicit raw single-line --provider-key-file is allowed.
+            with mock.patch.dict(os.environ, {}, clear=True):
+                self.assertEqual(
+                    mod.load_provider_api_key("meta", raw_provider_key),
+                    ("MUSE_API_KEY", "meta_raw_provider_secret"),
+                )
+
+    def test_pull_models_and_decision_models_reject_leading_dash_flags(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prod_dir = root / "prod"
+            prod_dir.mkdir()
+            ztd_bin = root / "ztd"
+            ztd_bin.write_bytes(b"bin")
+            parser = mod.build_parser()
+
+            for bad_model in ("--insecure", "-v", "gemma4;rm -rf /", ""):
+                args = parser.parse_args(
+                    [
+                        "up",
+                        "--role",
+                        "inference",
+                        "--endpoint",
+                        "gateway.example.com",
+                        "--prod-dir",
+                        str(prod_dir),
+                        "--ztd-bin",
+                        str(ztd_bin),
+                        f"--pull-model={bad_model}",
+                    ]
+                )
+                with self.assertRaises(mod.OperatorUsageError, msg=f"expected rejection for pull-model {bad_model!r}"):
+                    mod.build_up_config(args)
+
+                dm_args = parser.parse_args(
+                    [
+                        "up",
+                        "--role",
+                        "inference",
+                        "--endpoint",
+                        "gateway.example.com",
+                        "--prod-dir",
+                        str(prod_dir),
+                        "--ztd-bin",
+                        str(ztd_bin),
+                        f"--decision-model={bad_model}",
+                    ]
+                )
+                with self.assertRaises(mod.OperatorUsageError, msg=f"expected rejection for decision-model {bad_model!r}"):
+                    mod.build_up_config(dm_args)
+
+            ok_args = parser.parse_args(
+                [
+                    "up",
+                    "--role",
+                    "inference",
+                    "--endpoint",
+                    "gateway.example.com",
+                    "--prod-dir",
+                    str(prod_dir),
+                    "--ztd-bin",
+                    str(ztd_bin),
+                    "--pull-model",
+                    "hf.co/org/model-v1:Q4_K_M",
+                ]
+            )
+            ok_cfg = mod.build_up_config(ok_args)
+            self.assertEqual(ok_cfg.pull_models, ("hf.co/org/model-v1:Q4_K_M",))
+
+    def test_ensure_sandbox_prereqs_fails_closed_when_ollama_missing(self) -> None:
+        exec_calls: list[str] = []
+
+        def fake_exec(cmd: str, timeout: int = 30) -> types.SimpleNamespace:
+            exec_calls.append(cmd)
+            if cmd == "command -v ollama":
+                return types.SimpleNamespace(exit_code=1, result="")
+            return types.SimpleNamespace(exit_code=0, result="ok")
+
+        fake_sandbox = types.SimpleNamespace(
+            process=types.SimpleNamespace(exec=fake_exec),
+        )
+        with self.assertRaises(mod.OperatorUsageError) as ctx:
+            mod.ensure_sandbox_prereqs(fake_sandbox, "inference", "ollama")
+        self.assertIn(mod.DEFAULT_INFERENCE_IMAGE, str(ctx.exception))
+        self.assertEqual(len(exec_calls), 2)
+        for cmd in exec_calls:
+            self.assertNotIn("install.sh", cmd)
+            self.assertNotIn("ollama.com", cmd)
+
+    def test_provision_one_operator_cleans_up_sandbox_on_keyboard_interrupt_and_checks_provider(self) -> None:
+        fake_daytona = types.ModuleType("daytona")
+        fake_v0 = types.ModuleType("daytona.v0")
+        fake_v0.CreateSandboxFromImageParams = lambda **kwargs: types.SimpleNamespace(**kwargs)  # type: ignore[attr-defined]
+        fake_v0.GpuType = lambda val: val  # type: ignore[attr-defined]
+        fake_v0.Resources = lambda **kwargs: types.SimpleNamespace(**kwargs)  # type: ignore[attr-defined]
+        fake_v0.SessionExecuteRequest = lambda **kwargs: types.SimpleNamespace(**kwargs)  # type: ignore[attr-defined]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prod_dir = root / "prod"
+            prod_dir.mkdir()
+            ztd_bin = root / "ztd"
+            ztd_bin.write_bytes(b"bin")
+
+            cfg = mod.UpConfig(
+                role="inference",
+                backend="ollama",
+                hosted_provider=None,
+                provider_key_file=None,
+                fallback_provider_key_file=None,
+                endpoint="gateway.example.com",
+                prod_dir=prod_dir,
+                ztd_bin=ztd_bin,
+                count=1,
+                capabilities="inference",
+                name_prefix="ztd-inference",
+                image=mod.DEFAULT_INFERENCE_IMAGE,
+                cpu=4,
+                memory_gib=16,
+                disk_gib=10,
+                gpu=1,
+                gpu_type="RTX-4090",
+                auto_stop_minutes=30,
+                auto_delete_minutes=0,
+                pull_models=("gemma4:e2b",),
+                gguf_files=(),
+                gguf_urls=(),
+                llamacpp_server_bin=None,
+                llamacpp_port=mod.DEFAULT_LLAMACPP_PORT,
+                llamacpp_ctx_size=mod.DEFAULT_LLAMACPP_CTX_SIZE,
+                llamacpp_gpu_layers="all",
+                llamacpp_parallel=mod.DEFAULT_LLAMACPP_PARALLEL,
+                llamacpp_models_max=mod.DEFAULT_LLAMACPP_MODELS_MAX,
+                inference_keep_alive=mod.DEFAULT_INFERENCE_KEEP_ALIVE,
+                decision_only=False,
+                decision_models=(),
+                allow_hosted_decision=False,
+                auto_approve=False,
+                wait_timeout_seconds=180,
+                json_output=False,
+            )
+
+            fake_sandbox = types.SimpleNamespace(id="sbx-ctrlc")
+            delete_mock = mock.Mock()
+            create_mock = mock.Mock(return_value=fake_sandbox)
+            fake_client = types.SimpleNamespace(
+                v0=types.SimpleNamespace(create=create_mock, delete=delete_mock),
+            )
+
+            err_buf = io.StringIO()
+            with (
+                mock.patch.dict(sys.modules, {"daytona": fake_daytona, "daytona.v0": fake_v0}),
+                mock.patch.object(mod, "ensure_sandbox_prereqs", side_effect=KeyboardInterrupt),
+                mock.patch("sys.stderr", err_buf),
+            ):
+                with self.assertRaises(KeyboardInterrupt):
+                    mod.provision_one_operator(fake_client, cfg, 0)
+            delete_mock.assert_called_once_with(fake_sandbox, timeout=60)
+            self.assertIn("interrupted", err_buf.getvalue())
+
+            # Hosted role with missing hosted_provider raises OperatorUsageError (not AssertionError).
+            bad_hosted_cfg = mod.UpConfig(**{**cfg.__dict__, "role": "hosted", "hosted_provider": None})
+            create_mock.reset_mock()
+            with mock.patch.dict(sys.modules, {"daytona": fake_daytona, "daytona.v0": fake_v0}):
+                with self.assertRaises(mod.OperatorUsageError):
+                    mod.provision_one_operator(fake_client, bad_hosted_cfg, 0)
+            create_mock.assert_not_called()
+
+    def test_main_exit_codes_for_usage_runtime_and_interrupt(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prod_dir = root / "prod"
+            prod_dir.mkdir()
+            ztd_bin = root / "ztd"
+            ztd_bin.write_bytes(b"bin")
+
+            err = io.StringIO()
+            with mock.patch("sys.stderr", err):
+                rc_down = mod.main(["down"])
+            self.assertEqual(rc_down, 2)
+
+            err = io.StringIO()
+            with mock.patch("sys.stderr", err):
+                rc_bad_port = mod.main(
+                    [
+                        "up",
+                        "--role",
+                        "data",
+                        "--endpoint",
+                        "gateway.example.com:99999",
+                        "--prod-dir",
+                        str(prod_dir),
+                        "--ztd-bin",
+                        str(ztd_bin),
+                    ]
+                )
+            self.assertEqual(rc_bad_port, 2)
+
+            err = io.StringIO()
+            with mock.patch.dict(os.environ, {}, clear=True), mock.patch("sys.stderr", err):
+                rc_missing_key = mod.main(["list"])
+            self.assertEqual(rc_missing_key, 2)
+
+            err = io.StringIO()
+            with (
+                mock.patch.object(mod, "cmd_list", side_effect=mod.OperatorLauncherError("runtime failure")),
+                mock.patch("sys.stderr", err),
+            ):
+                rc_runtime = mod.main(["list"])
+            self.assertEqual(rc_runtime, 1)
+
+            err = io.StringIO()
+            with (
+                mock.patch.object(mod, "cmd_list", side_effect=KeyboardInterrupt),
+                mock.patch("sys.stderr", err),
+            ):
+                rc_interrupt = mod.main(["list"])
+            self.assertEqual(rc_interrupt, 130)
+
+
+if __name__ == "__main__":
+    unittest.main()

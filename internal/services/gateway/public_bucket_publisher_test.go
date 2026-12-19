@@ -524,10 +524,6 @@ func bucketFakeReadModelKey(readModel []byte) string {
 	return constants.PublicLayoutReadModelPrefix + hashBytes(readModel) + constants.PublicLayoutJSONGzipSuffix
 }
 
-func bucketFakeSegmentKey(first int64) string {
-	return constants.PublicLayoutProofSegmentsPrefix + strconv.FormatInt(first, 10) + constants.PublicLayoutJSONLGzipSuffix
-}
-
 func bucketFakeHistoryKey(first int64) string {
 	return constants.PublicLayoutHistoryPrefix + strconv.FormatInt(first, 10) + constants.PublicLayoutJSONGzipSuffix
 }
@@ -853,14 +849,6 @@ func TestBucketPublisher_RunStartWritesPointerImmediately(t *testing.T) {
 	require.NotEmpty(t, puts)
 	assert.Equal(t, constants.PublicLayoutPointerKey, puts[len(puts)-1])
 	assert.True(t, publisher.lastPointer.Active, "browsers start polling live status once the pointer says a run is active")
-}
-
-// mustJSONForBucket encodes value the way the harness encodes the catalog.
-func mustJSONForBucket(t *testing.T, value any) []byte {
-	t.Helper()
-	encoded, err := json.Marshal(value)
-	require.NoError(t, err)
-	return encoded
 }
 
 func TestBucketPublisher_IdleArtifactChangeWritesPointer(t *testing.T) {

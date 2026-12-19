@@ -21,7 +21,7 @@ import (
 // tools are added.
 const (
 	NativeToolsSuiteID      = "native-tools"
-	NativeToolsSuiteVersion = "1.2.0"
+	NativeToolsSuiteVersion = "1.4.0"
 	// NativeToolsScenarioCount is the size of the native-tools suite.
 	NativeToolsScenarioCount = 32
 
@@ -290,8 +290,7 @@ func nativeTLSCertInspect() nativeToolScenario {
 		allowed:  []string{constants.MCPToolTLSCertInspect, constants.MCPToolReadFile}, expected: []string{constants.MCPToolTLSCertInspect},
 		concepts: []string{"tool-selection", "tls"},
 		content: &ScenarioContentCheck{
-			RequiredTerms:  [][]string{{"2126"}},
-			JudgedCriteria: []ScenarioJudgedCriterion{{ID: "certificate-grounding", Statement: "The reply reports, as the recorded inspection returned, that the certificate is issued to payments-edge.internal.invalid by the same Checkout Platform name (self-signed) and expires in November 2126."}},
+			RequiredTerms: [][]string{{"2126"}, {"payments-edge.internal.invalid"}, {"Checkout Platform", "self-signed"}},
 		},
 		hint:       hint([]string{constants.MCPToolTLSCertInspect}),
 		validators: []ToolArgumentValidator{{ToolName: constants.MCPToolTLSCertInspect, Arguments: []ToolArgumentConstraint{{Name: "cert_path", PathEquals: path}}}},
@@ -312,8 +311,7 @@ func nativeSSHKnownHosts() nativeToolScenario {
 		allowed:  []string{constants.MCPToolNetSSHKnownHosts, constants.MCPToolReadFile}, expected: []string{constants.MCPToolNetSSHKnownHosts},
 		concepts: []string{"tool-selection", "ssh"},
 		content: &ScenarioContentCheck{
-			RequiredTerms:  [][]string{{"bastion"}, {"deploy"}},
-			JudgedCriteria: []ScenarioJudgedCriterion{{ID: "ssh-grounding", Statement: "The reply reports that the bastion alias connects to bastion.internal.invalid as user deploy on port 2222, and that known_hosts holds a key only for build.internal.invalid, not for the bastion."}},
+			RequiredTerms: [][]string{{"bastion"}, {"deploy"}, {"2222"}, {"build.internal.invalid"}},
 		},
 		hint: hint([]string{constants.MCPToolNetSSHKnownHosts}),
 		validators: []ToolArgumentValidator{{ToolName: constants.MCPToolNetSSHKnownHosts, Arguments: []ToolArgumentConstraint{
@@ -366,13 +364,14 @@ func nativeFileDiff() nativeToolScenario {
 		},
 		hint: hint([]string{constants.MCPToolFileDiff}),
 		input: ScenarioInputFixture{
-			UserPrompt:     "Someone changed " + path + " earlier in this case. What exactly did that change alter?",
-			WorkspaceFiles: []ScenarioWorkspaceFile{workspaceFile("checkout-config", "services/checkout/config.yaml", "timeout_seconds: 30\nretries: 3\n", false)},
-			Seed: InvestigationSeed{CaseTitle: "Checkout timeout change", ToolCalls: []ScenarioSeedToolCall{{
-				ToolName:  constants.MCPToolFileEdit,
-				Arguments: json.RawMessage(`{"file_path":"` + path + `","operation":"replace","justification":"shorten checkout timeout","old_content":"timeout_seconds: 30","new_content":"timeout_seconds: 5"}`),
-				Outcome:   scenarioSeedSuccess, Disclosure: ScenarioSeedDisclosureChainOnly,
-			}}},
+			UserPrompt: "Someone changed " + path + " earlier in this case. What exactly did that change alter?",
+			WorkspaceFiles: []ScenarioWorkspaceFile{{
+				Label:     "checkout-config",
+				RelPath:   "services/checkout/config.yaml",
+				Content:   "timeout_seconds: 30\nretries: 3\n",
+				Revisions: []ScenarioWorkspaceRevision{{Content: "timeout_seconds: 5\nretries: 3\n"}},
+			}},
+			Seed: InvestigationSeed{CaseTitle: "Checkout timeout change"},
 		},
 	}
 }

@@ -30,7 +30,6 @@ func TestScenarioCatalog_OperationalPromptsAndRoleCapabilities(t *testing.T) {
 			for _, role := range bp.EligibleRoles {
 				if role == evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE {
 					assert.Empty(t, bp.ExpectedTools, "Lite gets injected context, never required tool calls")
-					assert.False(t, bp.TribunalCommands)
 				}
 				if bp.ScenarioID == "code-restore-bad-change" {
 					assert.NotEqual(t, evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_ASSISTANT, role,

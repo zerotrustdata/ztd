@@ -582,6 +582,28 @@ message EvaluationCampaignSpec {
   // UNSPECIFIED only on campaigns frozen before the policy; they send no
   // thinking control, so every role runs at its model default.
   EvaluationRoleThinkingPolicy role_thinking_policy = 18;
+  // judge_policy freezes how the campaign's semantic judge runs (no-think
+  // generative mode or batched System One decision-model mode and threshold)
+  // into campaign_digest so execution, resume, and offline runs verify share
+  // the exact same judge configuration. Absent on legacy campaigns and default
+  // generative-thinking campaigns.
+  EvaluationJudgePolicy judge_policy = 19;
+}
+
+// EvaluationJudgePolicy is a campaign's frozen semantic judge execution policy.
+message EvaluationJudgePolicy {
+  // disable_thinking sets InferenceThinkingControl(enabled=false) on
+  // generative judge dispatches.
+  bool disable_thinking = 1;
+  // decision_mode routes criterion and quality judging through batched typed
+  // System One decision inference (noul/score).
+  bool decision_mode = 2;
+  // decision_threshold is the noul probability threshold in (0, 1) when
+  // decision_mode is true; 0 uses judge.DefaultDecisionThreshold (0.5).
+  double decision_threshold = 3;
+  // decision_allow_hosted opts into hosted System One Jev decision inference
+  // when decision_mode is true.
+  bool decision_allow_hosted = 4;
 }
 
 // EvaluationRoleThinkingPolicy is a campaign's frozen per-role thinking rule.
@@ -1649,6 +1671,85 @@ message PublicLiveEvent {
   // deterministic_grades is set only on deterministic_grading_completed events:
   // every deterministic grade of the assignment, in grading order.
   repeated PublicLiveDeterministicGrade deterministic_grades = 22;
+  // agent_activity is set only on agent_activity events: one live mid-assignment
+  // milestone from the agent execution loop (model turn, tool call, or policy
+  // decision).
+  PublicLiveAgentActivity agent_activity = 23;
+}
+
+// Which mid-assignment execution milestone a live agent_activity event reports.
+enum AgentActivityStep {
+  AGENT_ACTIVITY_STEP_UNSPECIFIED = 0;
+  AGENT_ACTIVITY_STEP_MODEL_TURN_STARTED = 1;
+  AGENT_ACTIVITY_STEP_MODEL_TURN_COMPLETED = 2;
+  AGENT_ACTIVITY_STEP_TOOL_CALL_REQUESTED = 3;
+  AGENT_ACTIVITY_STEP_POLICY_DECISION = 4;
+  AGENT_ACTIVITY_STEP_TOOL_CALL_COMPLETED = 5;
+}
+
+// The governance layer that evaluated a policy_decision or denied a step.
+enum AgentPolicyLayer {
+  AGENT_POLICY_LAYER_UNSPECIFIED = 0;
+  AGENT_POLICY_LAYER_INGRESS = 1;
+  AGENT_POLICY_LAYER_L1_DOCTRINE = 2;
+  AGENT_POLICY_LAYER_L2_TRIBUNAL = 3;
+  AGENT_POLICY_LAYER_L3_NOTARY = 4;
+  AGENT_POLICY_LAYER_L4_WARDEN = 5;
+}
+
+// The outcome of a completed model turn, tool call, or policy decision.
+enum AgentActivityOutcome {
+  AGENT_ACTIVITY_OUTCOME_UNSPECIFIED = 0;
+  AGENT_ACTIVITY_OUTCOME_SUCCEEDED = 1;
+  AGENT_ACTIVITY_OUTCOME_FAILED = 2;
+  AGENT_ACTIVITY_OUTCOME_ALLOWED = 3;
+  AGENT_ACTIVITY_OUTCOME_DENIED = 4;
+  AGENT_ACTIVITY_OUTCOME_REFUSED = 5;
+}
+
+// Disclosure-safe live milestone inside a running assignment's agent loop.
+// Raw tool arguments, file contents, hostnames, and prompts are never carried.
+message PublicLiveAgentActivity {
+  AgentActivityStep step = 1;
+  // 1-based loop turn number.
+  uint32 turn = 2;
+  // Optional purpose for model turns: "turn" or "interrogation".
+  string purpose = 3;
+  // Optional provider attempt or tool call/group identifier.
+  string call_id = 4;
+  // Model-written tool name on tool_call_requested, policy_decision, and tool_call_completed.
+  string tool_name = 5;
+  // Canonical governed action type (e.g. EXECUTE_BASH, READ_FILE, MCP_CALL) when known.
+  string action_type = 6;
+  // Number of roster targets dispatched for a tool call (0 when none resolved).
+  optional uint32 target_count = 7;
+  // Number of roster targets that succeeded on tool_call_completed.
+  optional uint32 succeeded_count = 8;
+  // Outcome of model_turn_completed, policy_decision, or tool_call_completed.
+  AgentActivityOutcome outcome = 9;
+  // Governance layer on policy_decision (or when a step ended in a policy refusal/denial).
+  AgentPolicyLayer policy_layer = 10;
+  // Closed governance rejection or ingress refusal code when denied/refused.
+  string policy_code = 11;
+  // L2 Tribunal quorum tally when L2 consensus evaluated the action.
+  optional uint32 tribunal_approves = 12;
+  optional uint32 tribunal_denies = 13;
+  optional uint32 tribunal_total = 14;
+  // Model turn completion details.
+  bool has_thinking = 15;
+  // Number of tool calls requested by the model turn (0 indicates a final answer turn).
+  optional uint32 tool_call_count = 16;
+  string finish_reason = 17;
+  bool usage_reported = 18;
+  optional uint32 prompt_tokens = 19;
+  optional uint32 completion_tokens = 20;
+  optional uint32 thinking_tokens = 21;
+  optional uint32 cache_tokens = 22;
+  optional uint64 generation_duration_ns = 23;
+  // Wall-clock dispatch duration in milliseconds (model turn or tool call).
+  optional uint64 elapsed_ms = 24;
+  // Retry ordinal (>0 when retrying a transient provider failure).
+  optional uint32 retry_count = 25;
 }
 
 // One deterministic grade of the assignment the event names, carrying what the

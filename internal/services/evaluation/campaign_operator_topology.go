@@ -87,18 +87,13 @@ type DataFleetSelection struct {
 	All         bool
 }
 
-// Empty reports whether the selection names no Operator and not the fleet.
-func (s DataFleetSelection) Empty() bool {
-	return len(s.OperatorIDs) == 0 && !s.All
-}
-
-// ResolveInferenceOperators resolves the subject and optional separate judge
-// Inference runtimes. It first tries to resolve one Operator that serves both
-// subjectClasses and judgeClasses so single-Operator topologies stay unchanged.
-// When no single Operator serves both (and the lookup was not ambiguous), it
-// resolves Inference for subjectClasses (honoring inferenceSessionID) and
-// JudgeInference for judgeClasses (without pinning inferenceSessionID).
-func ResolveInferenceOperators(operators []*operatorv1.OperatorDocument, inferenceSessionID string, subjectClasses, judgeClasses []string) (CampaignOperatorRuntime, CampaignOperatorRuntime, error) {
+// ResolveInferenceOperatorsWithJudgeSession resolves the subject and optional
+// separate judge Inference runtimes. When judgeInferenceSessionID is non-empty
+// and judgeClasses is non-empty, judge inference is resolved directly against
+// judgeInferenceSessionID, allowing explicit pinning when multiple Operators
+// serve judgeClasses (for example a dedicated GPU judge alongside a subject
+// GPU Operator).
+func ResolveInferenceOperatorsWithJudgeSession(operators []*operatorv1.OperatorDocument, inferenceSessionID, judgeInferenceSessionID string, subjectClasses, judgeClasses []string) (CampaignOperatorRuntime, CampaignOperatorRuntime, error) {
 	if len(judgeClasses) == 0 {
 		selected, err := SelectInferenceOperator(operators, inferenceSessionID, subjectClasses)
 		if err != nil {
@@ -106,17 +101,20 @@ func ResolveInferenceOperators(operators []*operatorv1.OperatorDocument, inferen
 		}
 		return CampaignOperatorRuntime{OperatorID: selected.OperatorID, OperatorSessionID: selected.OperatorSessionID}, CampaignOperatorRuntime{}, nil
 	}
-	combined := unionProviderClasses(subjectClasses, judgeClasses)
-	if selected, err := SelectInferenceOperator(operators, inferenceSessionID, combined); err == nil {
-		return CampaignOperatorRuntime{OperatorID: selected.OperatorID, OperatorSessionID: selected.OperatorSessionID}, CampaignOperatorRuntime{}, nil
-	} else if errors.Is(err, constants.ErrInferenceOperatorAmbiguous) {
-		return CampaignOperatorRuntime{}, CampaignOperatorRuntime{}, err
+	judgeInferenceSessionID = strings.TrimSpace(judgeInferenceSessionID)
+	if judgeInferenceSessionID == "" {
+		combined := unionProviderClasses(subjectClasses, judgeClasses)
+		if selected, err := SelectInferenceOperator(operators, inferenceSessionID, combined); err == nil {
+			return CampaignOperatorRuntime{OperatorID: selected.OperatorID, OperatorSessionID: selected.OperatorSessionID}, CampaignOperatorRuntime{}, nil
+		} else if errors.Is(err, constants.ErrInferenceOperatorAmbiguous) {
+			return CampaignOperatorRuntime{}, CampaignOperatorRuntime{}, err
+		}
 	}
 	subject, err := SelectInferenceOperator(operators, inferenceSessionID, subjectClasses)
 	if err != nil {
 		return CampaignOperatorRuntime{}, CampaignOperatorRuntime{}, err
 	}
-	judgeOp, err := SelectInferenceOperator(operators, "", judgeClasses)
+	judgeOp, err := SelectInferenceOperator(operators, judgeInferenceSessionID, judgeClasses)
 	if err != nil {
 		return CampaignOperatorRuntime{}, CampaignOperatorRuntime{}, fmt.Errorf("judge inference: %w", err)
 	}
@@ -157,7 +155,14 @@ func ResolveCampaignOperatorTopology(operators []*operatorv1.OperatorDocument, i
 // subjectClasses and judgeClasses, and the Data fleet from the operator
 // registry. Anchors are not bound.
 func ResolveCampaignOperatorTopologyWithJudge(operators []*operatorv1.OperatorDocument, inferenceSessionID string, fleet DataFleetSelection, subjectClasses, judgeClasses []string) (CampaignOperatorTopology, error) {
-	inference, judgeInference, err := ResolveInferenceOperators(operators, inferenceSessionID, subjectClasses, judgeClasses)
+	return ResolveCampaignOperatorTopologyWithJudgeSession(operators, inferenceSessionID, "", fleet, subjectClasses, judgeClasses)
+}
+
+// ResolveCampaignOperatorTopologyWithJudgeSession is like
+// ResolveCampaignOperatorTopologyWithJudge, with an optional explicit
+// judgeInferenceSessionID to pin JudgeInference among multiple matching Operators.
+func ResolveCampaignOperatorTopologyWithJudgeSession(operators []*operatorv1.OperatorDocument, inferenceSessionID, judgeInferenceSessionID string, fleet DataFleetSelection, subjectClasses, judgeClasses []string) (CampaignOperatorTopology, error) {
+	inference, judgeInference, err := ResolveInferenceOperatorsWithJudgeSession(operators, inferenceSessionID, judgeInferenceSessionID, subjectClasses, judgeClasses)
 	if err != nil {
 		return CampaignOperatorTopology{}, fmt.Errorf("evaluation: resolve operator topology: %w", err)
 	}

@@ -14,46 +14,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
-	"github.com/zerotrustdata/ztd/internal/response"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/conformance/cases"
 	"github.com/zerotrustdata/ztd/internal/tools/agent_harness/client"
 	"github.com/zerotrustdata/ztd/internal/tools/agent_harness/config"
-	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
-
-func receiptBody(t *testing.T) []byte {
-	t.Helper()
-	body, err := response.MarshalProtoJSONCanonical(&operatorv1.EventReceipt{
-		TransactionId: "tx-1",
-		Status:        operatorv1.ExecutionStatus_EXECUTION_STATUS_COMPLETED,
-	})
-	require.NoError(t, err)
-	return body
-}
-
-func rejectionBody(t *testing.T) []byte {
-	t.Helper()
-	body, err := response.MarshalProtoJSONCanonical(&operatorv1.GovernanceRejection{
-		Error: "L4 rejected the envelope",
-		Receipt: &operatorv1.EventReceipt{
-			TransactionId: "tx-2",
-			Status:        operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED,
-			RejectionCode: operatorv1.GovernanceRejectionCode_GOVERNANCE_REJECTION_CODE_REPLAY,
-		},
-	})
-	require.NoError(t, err)
-	return body
-}
-
-func refusalBody(t *testing.T) []byte {
-	t.Helper()
-	body, err := response.MarshalProtoJSONCanonical(&operatorv1.IngressRefusal{
-		Code:  operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_MALFORMED_REQUEST,
-		Error: "refused before envelope",
-	})
-	require.NoError(t, err)
-	return body
-}
 
 func TestNewDirectRejectsFaultInTwoSets(t *testing.T) {
 	c, err := client.New(config.Config{MTLSBaseURL: "http://127.0.0.1:1"})

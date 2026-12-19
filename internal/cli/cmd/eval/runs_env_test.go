@@ -36,11 +36,10 @@ const (
 // lease liveness deterministic: a lease is live when its host is testHost and
 // its PID is marked alive.
 type fakeProcessControl struct {
-	mu         sync.Mutex
-	pid        int
-	host       string
-	alive      map[int]bool
-	interrupts []int
+	mu    sync.Mutex
+	pid   int
+	host  string
+	alive map[int]bool
 	// exits holds, per PID, the channel that WaitExit blocks on until exit closes it.
 	exits map[int]chan struct{}
 }
@@ -59,23 +58,12 @@ func (f *fakeProcessControl) Alive(pid int) bool {
 	return f.alive[pid]
 }
 
-func (f *fakeProcessControl) Interrupt(pid int) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.interrupts = append(f.interrupts, pid)
-	return nil
-}
+func (f *fakeProcessControl) Interrupt(int) error { return nil }
 
 func (f *fakeProcessControl) setAlive(pid int, alive bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.alive[pid] = alive
-}
-
-func (f *fakeProcessControl) interrupted() []int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]int(nil), f.interrupts...)
 }
 
 // exitChan returns the channel that closes when pid exits. Callers hold f.mu.

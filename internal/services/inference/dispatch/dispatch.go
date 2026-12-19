@@ -150,9 +150,10 @@ type HostedProvenanceRecorder interface {
 type inferenceOperatorSessionKey struct{}
 
 // WithInferenceOperatorSession attaches the resolved inference Operator
-// session ID to ctx so observation and provenance coordinators can prefer
-// the executing runtime or its hardware when multiple witness-capable
-// Operators are active.
+// session ID to ctx. The observation and provenance coordinators resolve the
+// witness from it: the inference Operator itself when it holds the witness
+// capability, otherwise the single dedicated witness Operator. Without a
+// session no witness can be chosen and the attempt fails closed.
 func WithInferenceOperatorSession(ctx context.Context, sessionID string) context.Context {
 	if sessionID == "" {
 		return ctx

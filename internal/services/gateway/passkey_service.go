@@ -32,7 +32,6 @@ import (
 
 const (
 	passkeyChallengeTTL = 5 * time.Minute
-	challengeBytes      = 32
 )
 
 // MCPServiceProvider provides access to suspended transaction operations needed

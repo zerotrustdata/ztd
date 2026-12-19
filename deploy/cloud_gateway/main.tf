@@ -21,15 +21,15 @@ resource "google_compute_address" "gateway_ip" {
   description = "Static external IPv4 for ztd Gateway PDP and Operator mTLS transport"
 }
 
-# Ingress Firewall Rule: Permits SSH (22), HTTPS mTLS (8443), and Public Mirror Read (8082)
+# Ingress Firewall Rule: Permits SSH (22), HTTPS reverse proxy (80/443), and Gateway mTLS (8443)
 resource "google_compute_firewall" "allow_gateway" {
   name        = "allow-${var.instance_name}"
   network     = "default"
-  description = "Permit SSH, HTTPS mTLS, and Public Mirror Read per INV-DEPLOY-NET-01"
+  description = "Permit SSH, HTTPS reverse proxy (80/443), and Gateway mTLS (8443) per INV-DEPLOY-NET-01"
 
   allow {
     protocol = "tcp"
-    ports    = ["22", "8443", "8082"]
+    ports    = ["22", "80", "443", "8443"]
   }
 
   allow {
@@ -63,7 +63,10 @@ resource "google_compute_instance" "gateway_vm" {
   }
 
   metadata = {
-    enable-oslogin = "TRUE"
+    enable-oslogin       = "TRUE"
+    ztd-public-hostname  = var.public_hostname
+    ztd-gateway-posture  = var.gateway_posture
+    ztd-public-spectator = var.enable_public_spectator ? "true" : "false"
   }
 
   metadata_startup_script = file("${path.module}/startup.sh")

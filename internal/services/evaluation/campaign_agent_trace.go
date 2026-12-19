@@ -388,16 +388,22 @@ type AgentTraceSessionTurn struct {
 // Operator. The verifier re-renders the prompt and re-decodes the verdict, so a
 // recorded verdict cannot disagree with what the judge returned.
 type AgentContentJudgment struct {
-	CriterionID       string                     `json:"criterion_id"`
-	ProviderAttemptID string                     `json:"provider_attempt_id"`
-	TransactionID     string                     `json:"transaction_id"`
-	JudgeVariantID    string                     `json:"judge_variant_id"`
-	ServedModelTag    string                     `json:"served_model_tag"`
-	ModelDigest       string                     `json:"model_digest"`
-	RubricVersion     string                     `json:"rubric_version"`
-	Messages          []AgentTraceMessage        `json:"messages"`
-	Met               bool                       `json:"met"`
-	Rationale         string                     `json:"rationale"`
+	CriterionID       string              `json:"criterion_id"`
+	ProviderAttemptID string              `json:"provider_attempt_id"`
+	TransactionID     string              `json:"transaction_id"`
+	JudgeVariantID    string              `json:"judge_variant_id"`
+	ServedModelTag    string              `json:"served_model_tag"`
+	ModelDigest       string              `json:"model_digest"`
+	RubricVersion     string              `json:"rubric_version"`
+	Messages          []AgentTraceMessage `json:"messages"`
+	Met               bool                `json:"met"`
+	Rationale         string              `json:"rationale"`
+	// DecisionProbability records the calibrated noul probability in [0, 1]
+	// when judged by a System One decision model (nil for generative judges).
+	DecisionProbability *float64 `json:"decision_probability,omitempty"`
+	// DecisionUncertain records whether DecisionProbability fell inside the
+	// configured confidence-gated escalation band.
+	DecisionUncertain bool                       `json:"decision_uncertain,omitempty"`
 	InferenceResult   *AgentTraceInferenceResult `json:"inference_result"`
 	Receipt           *AgentTraceReceipt         `json:"receipt"`
 	// Failure is the JudgeFailure enum name of a judgment the pinned judge

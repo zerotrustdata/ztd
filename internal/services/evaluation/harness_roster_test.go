@@ -29,7 +29,6 @@ import (
 	"github.com/zerotrustdata/ztd/internal/tools/agent_harness/client"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
-	tribunalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/tribunal/v1"
 )
 
 // fleetRoster is a three-member roster whose first two members share a
@@ -486,10 +485,6 @@ type deployJoinTestInference struct {
 	mu       sync.Mutex
 	turn     int
 	requests [][]string
-}
-
-func (d *deployJoinTestInference) DispatchIntent(_ context.Context, _ *tribunalv1.TribunalIntentRequest) (*tribunalv1.TribunalIntentResult, error) {
-	return nil, nil
 }
 
 func (d *deployJoinTestInference) DispatchInference(_ context.Context, req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {

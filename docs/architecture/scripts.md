@@ -3,8 +3,8 @@ doc_id: scripts
 title: Automation Scripts
 audience: maintainers and coding agents
 status: current
-version: v1.15.0
-last_updated: 2026-12-17
+version: v1.15.1
+last_updated: 2026-12-18
 owners:
   - scripts/
   - internal/services/gateway/scripts/
@@ -83,6 +83,7 @@ Ids are stable. Append the next free number within each group; do not renumber.
 | Gateway LAN helper (Windows) | `scripts/configure-gateway-lan.ps1` | Inspects, applies, or removes Windows portproxy and firewall rules that expose Gateway port 8443 to a WSL distribution |
 | LoRA trainer | `scripts/lora.py` | uv script run by `ztd eval models train`; reuses the served-model GGUF loaders of `scripts/gcg.py` and writes a PEFT adapter ([Evaluation Programs](evals.md#lora-training-from-curated-traces)) |
 | LoRA merge and quantize | `scripts/lora_merge.py` | uv script run by `ztd eval jobs` for a `--base-weights` job: merges an adapter into the Hugging Face checkpoint tensor by tensor, converts it with `convert_hf_to_gguf.py`, and quantizes it with `llama-quantize` ([LoRA Training and Trial Workflow](lora-training-workflow.md#3a-train-from-the-hugging-face-checkpoint---base-weights)) |
+| Ephemeral Daytona Operator launcher | `scripts/daytona_operator.py`, `scripts/tests/test_daytona_operator.py` | PEP 723 `uv` script (`up`, `list`, `logs`, `down`) that provisions Daytona CPU Data, isolated per-provider Hosted Inference, or GPU Inference (`ollama` / `llamacpp`) sandboxes, uploads `bin/ztd-linux-amd64`, enrolls outbound PQ mTLS Operators against a Cloud Gateway, and tears down both the Gateway Operator record and sandbox ([Cloud VM Deployment Guide](../devs/cloud_deployment.md#ephemeral-cloud-operators-daytona)) |
 | Shared scratch helper | `scripts/lib/scratch.sh` | Creates repo-run scratch directories under `.ztd/tmp/` (`INV-FS-11`) |
 | Android Operator AAR build | `scripts/build-android-aar.sh`, `make mobile-android-aar` | Cross-compiles `mobile/ztdmobile` via `gomobile bind` (`GOFLAGS=-mod=readonly`) into `mobile/android/app/libs/ztdmobile.aar` with `.sha256` sidecar |
 | Android `llama-server` NDK build | `scripts/build-android-llamacpp.sh`, `make mobile-android-llamacpp` | Cross-compiles `llama.cpp` `llama-server` for Android (`arm64-v8a`, optional `LLAMACPP_VULKAN=1`), strips libraries with NDK `llvm-strip`, and stages `libllama_server.so` plus companion shared libraries into `mobile/android/app/src/main/jniLibs/` |

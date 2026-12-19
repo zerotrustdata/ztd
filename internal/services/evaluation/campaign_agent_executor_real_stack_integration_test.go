@@ -187,9 +187,8 @@ func executorImportRequest(t *testing.T, env *realStackAgentRun, assignmentID st
 		ScenarioInput: input,
 		ScenarioGold:  gold,
 		ScenarioTools: evaluation.ScenarioToolExpectations{
-			AllowedTools:     scenario.GetAllowedTools(),
-			ForbiddenTools:   scenario.GetForbiddenTools(),
-			TribunalCommands: scenario.GetTribunalCommands(),
+			AllowedTools:   scenario.GetAllowedTools(),
+			ForbiddenTools: scenario.GetForbiddenTools(),
 		},
 		RequiredConcepts: scenario.GetRequiredConcepts(),
 		GradingMethod:    scenario.GetGradingMethod(),
@@ -276,7 +275,6 @@ func TestCampaignAgentExecutorIntegration_DeclaresScenarioAllowedAndForbiddenToo
 		scenario: func(scenario *evalv1.EvaluationScenarioDefinition) {
 			scenario.AllowedTools = []string{constants.MCPToolRunShellCommand, constants.MCPToolReadFile}
 			scenario.ForbiddenTools = []string{"fs_disk_profile"}
-			scenario.TribunalCommands = true
 			scenario.ExpectedTools = nil
 		},
 	})
@@ -303,7 +301,6 @@ func TestCampaignAgentExecutorIntegration_AnswerScenarioDeclaresNoTools(t *testi
 			scenario.AllowedTools = nil
 			scenario.ForbiddenTools = nil
 			scenario.ExpectedTools = nil
-			scenario.TribunalCommands = false
 		},
 	})
 
@@ -355,7 +352,6 @@ func TestCampaignAgentExecutorIntegration_PublishesDeterministicGradingOnce(t *t
 			scenario.AllowedTools = nil
 			scenario.ForbiddenTools = nil
 			scenario.ExpectedTools = nil
-			scenario.TribunalCommands = false
 		},
 	})
 	exporter := &realStackFeedExporter{}

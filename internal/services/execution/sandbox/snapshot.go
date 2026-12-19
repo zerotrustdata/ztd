@@ -181,11 +181,6 @@ func (s *WorkspaceSnapshot) ManifestSHA256() string {
 	return s.manifestHash
 }
 
-// Diff compares the current workspace files against the captured snapshot.
-func (s *WorkspaceSnapshot) Diff() (WorkspaceDiff, error) {
-	return s.DiffContext(context.Background())
-}
-
 // DiffContext compares the current workspace files against the captured snapshot
 // with context cancellation support.
 func (s *WorkspaceSnapshot) DiffContext(ctx context.Context) (WorkspaceDiff, error) {

@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/mldsa"
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -35,11 +36,21 @@ import (
 // signReceiptPersistenceAttestation.
 func signTestReceipt(t *testing.T, receipt *operatorv1.EventReceipt, signerPriv *mldsa.PrivateKey, keyID string) {
 	t.Helper()
+	require.NoError(t, signReceiptForTest(receipt, signerPriv, keyID))
+}
+
+// signReceiptForTest is signTestReceipt for a simulated Operator that signs on
+// a goroutine other than the test's, where a fatal assertion must not run.
+func signReceiptForTest(receipt *operatorv1.EventReceipt, signerPriv *mldsa.PrivateKey, keyID string) error {
 	receipt.SignerKeyId = keyID
 	canonical, err := governance.CanonicalizeEventReceipt(receipt)
-	require.NoError(t, err)
+	if err != nil {
+		return fmt.Errorf("canonicalize receipt: %w", err)
+	}
 	sigHex, err := pqcrypto.SignHex(signerPriv, canonical)
-	require.NoError(t, err)
+	if err != nil {
+		return fmt.Errorf("sign receipt: %w", err)
+	}
 	receipt.Signature = sigHex
 
 	attestation := &operatorv1.ReceiptPersistenceAttestation{
@@ -50,11 +61,16 @@ func signTestReceipt(t *testing.T, receipt *operatorv1.EventReceipt, signerPriv 
 		SignerKeyId:            keyID,
 	}
 	attestationPayload, err := governance.CanonicalizeReceiptPersistenceAttestation(attestation)
-	require.NoError(t, err)
+	if err != nil {
+		return fmt.Errorf("canonicalize persistence attestation: %w", err)
+	}
 	attSigHex, err := pqcrypto.SignHex(signerPriv, attestationPayload)
-	require.NoError(t, err)
+	if err != nil {
+		return fmt.Errorf("sign persistence attestation: %w", err)
+	}
 	attestation.Signature = attSigHex
 	receipt.FinalPersistenceAttestation = attestation
+	return nil
 }
 
 // inferenceTestResult returns a complete InferenceResult with its canonical

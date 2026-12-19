@@ -327,9 +327,8 @@ func resequencePublicFeedRecords(records []models.PublicFeedRecord, startSequenc
 	}
 }
 
-// PublishLiveEvent appends one validated live event at the next feed sequence
-// and hands it to ExportBatch, which publishes it to the mirror feed.
-// A sequence race with another publisher is retried once.
+// PublishLiveEvent appends one validated live event at the next authoritative
+// feed sequence under the publisher's export lock.
 func (s *PublicPublisherService) PublishLiveEvent(ctx context.Context, body []byte) error {
 	if !s.cfg.Enabled {
 		return constants.ErrPublicFeedDisabled
@@ -337,95 +336,121 @@ func (s *PublicPublisherService) PublishLiveEvent(ctx context.Context, body []by
 	if err := publicdisclosure.ValidatePublicFeedRecord(models.PublicFeedRecordTypeEvent, body); err != nil {
 		return fmt.Errorf("public-feed: publish live event: %w", err)
 	}
-	var last error
-	for attempt := 0; attempt < 2; attempt++ {
-		if err := s.loadSnapshotFromOutbox(ctx); err != nil {
-			return fmt.Errorf("public-feed: publish live event: %w", err)
-		}
-		s.mu.Lock()
-		next := s.highWaterSeq + 1
-		s.mu.Unlock()
-		sum := sha256.Sum256(body)
-		err := s.ExportBatch(ctx, []models.PublicFeedRecord{{
-			Sequence:    next,
-			RecordType:  models.PublicFeedRecordTypeEvent,
-			RecordHash:  hex.EncodeToString(sum[:]),
-			RecordBytes: string(body),
-		}})
-		if err == nil || !errors.Is(err, constants.ErrPublicFeedSequenceOutOfOrder) {
-			return err
-		}
-		last = err
+	sum := sha256.Sum256(body)
+	return s.ExportBatch(ctx, []models.PublicFeedRecord{{
+		Sequence:    0,
+		RecordType:  models.PublicFeedRecordTypeEvent,
+		RecordHash:  hex.EncodeToString(sum[:]),
+		RecordBytes: string(body),
+	}})
+}
+
+// assignOrValidateBatchSequences enforces either authoritative server-assigned
+// sequencing (all records carry Sequence == 0, assigned contiguously from
+// nextSequence under exportMu) or strict caller-pinned contiguous sequencing
+// (records[i].Sequence == nextSequence + i). Mixed or negative sequences fail
+// closed.
+func assignOrValidateBatchSequences(records []models.PublicFeedRecord, nextSequence int64) error {
+	if len(records) == 0 {
+		return constants.ErrPublicFeedBatchEmpty
 	}
-	return last
+	if records[0].Sequence == 0 {
+		for _, record := range records {
+			if record.Sequence != 0 {
+				return constants.ErrPublicFeedSequenceOutOfOrder
+			}
+		}
+		resequencePublicFeedRecords(records, nextSequence)
+		return nil
+	}
+	if records[0].Sequence < 0 {
+		return constants.ErrPublicFeedSequenceOutOfOrder
+	}
+	for i, record := range records {
+		if record.Sequence != nextSequence+int64(i) {
+			return constants.ErrPublicFeedSequenceOutOfOrder
+		}
+	}
+	return nil
 }
 
 // ExportBatch builds a signed batch from records, durably writes it to the
 // outbox, transmits it to the mirror with idempotent retry, and advances
 // acknowledgment only after signed mirror acceptance.
 func (s *PublicPublisherService) ExportBatch(ctx context.Context, records []models.PublicFeedRecord) error {
+	_, err := s.ExportBatchWithResult(ctx, records)
+	return err
+}
+
+// ExportBatchWithResult is ExportBatch returning the exact HighWaterSequence
+// and FeedChainHash committed for this batch while holding exportMu.
+func (s *PublicPublisherService) ExportBatchWithResult(ctx context.Context, records []models.PublicFeedRecord) (models.PublicFeedExportBatchResponse, error) {
 	if !s.cfg.Enabled {
-		return constants.ErrPublicFeedDisabled
+		return models.PublicFeedExportBatchResponse{}, constants.ErrPublicFeedDisabled
 	}
 	if len(records) == 0 {
-		return constants.ErrPublicFeedBatchEmpty
+		return models.PublicFeedExportBatchResponse{}, constants.ErrPublicFeedBatchEmpty
 	}
 	if len(records) > s.batchMaxRecords {
-		return constants.ErrPublicFeedBatchOversized
+		return models.PublicFeedExportBatchResponse{}, constants.ErrPublicFeedBatchOversized
 	}
 
 	s.exportMu.Lock()
 	defer s.exportMu.Unlock()
 
-	err := s.exportBatchOnce(ctx, records)
+	work := append([]models.PublicFeedRecord(nil), records...)
+	resp, err := s.exportBatchOnce(ctx, work)
 	if err == nil {
-		return nil
+		copy(records, work)
+		return resp, nil
 	}
 	if !isRepairableOutboxError(err) {
-		return err
+		return models.PublicFeedExportBatchResponse{}, err
 	}
 	if repairErr := s.RepairOutboxFromSnapshot(ctx); repairErr != nil {
-		return err
+		return models.PublicFeedExportBatchResponse{}, err
 	}
 	if reloadErr := s.loadSnapshotFromOutbox(ctx); reloadErr != nil {
-		return fmt.Errorf("public-feed: export batch: reload after repair: %w", reloadErr)
+		return models.PublicFeedExportBatchResponse{}, fmt.Errorf("public-feed: export batch: reload after repair: %w", reloadErr)
 	}
 	s.mu.Lock()
 	nextSequence := s.highWaterSeq + 1
 	s.mu.Unlock()
-	resequencePublicFeedRecords(records, nextSequence)
-	return s.exportBatchOnce(ctx, records)
+	resequencePublicFeedRecords(work, nextSequence)
+	resp, err = s.exportBatchOnce(ctx, work)
+	if err == nil {
+		copy(records, work)
+	}
+	return resp, err
 }
 
-func (s *PublicPublisherService) exportBatchOnce(ctx context.Context, records []models.PublicFeedRecord) error {
+func (s *PublicPublisherService) exportBatchOnce(ctx context.Context, records []models.PublicFeedRecord) (models.PublicFeedExportBatchResponse, error) {
 	if err := s.loadSnapshotFromOutbox(ctx); err != nil {
-		return fmt.Errorf("public-feed: export batch: recover outbox: %w", err)
+		return models.PublicFeedExportBatchResponse{}, fmt.Errorf("public-feed: export batch: recover outbox: %w", err)
 	}
 	if err := s.retransmitUnacknowledgedOutbox(ctx); err != nil {
-		return fmt.Errorf("public-feed: export batch: retransmit unacknowledged: %w", err)
+		return models.PublicFeedExportBatchResponse{}, fmt.Errorf("public-feed: export batch: retransmit unacknowledged: %w", err)
 	}
 	s.mu.Lock()
 	nextSequence := s.highWaterSeq + 1
 	s.mu.Unlock()
-	for i, record := range records {
-		if record.Sequence != nextSequence+int64(i) {
-			return constants.ErrPublicFeedSequenceOutOfOrder
-		}
+	if err := assignOrValidateBatchSequences(records, nextSequence); err != nil {
+		return models.PublicFeedExportBatchResponse{}, err
 	}
 
 	batch, err := s.BuildBatch(records)
 	if err != nil {
-		return fmt.Errorf("public-feed: export batch: build: %w", err)
+		return models.PublicFeedExportBatchResponse{}, fmt.Errorf("public-feed: export batch: build: %w", err)
 	}
 
 	// Persist to outbox before network transmission.
 	if err := s.writeOutboxEntry(ctx, batch); err != nil {
-		return fmt.Errorf("public-feed: export batch: write outbox: %w", err)
+		return models.PublicFeedExportBatchResponse{}, fmt.Errorf("public-feed: export batch: write outbox: %w", err)
 	}
 
 	// Transmit to mirror with retry.
 	if err := s.transmitBatch(ctx, batch); err != nil {
-		return fmt.Errorf("public-feed: export batch: transmit: %w", err)
+		return models.PublicFeedExportBatchResponse{}, fmt.Errorf("public-feed: export batch: transmit: %w", err)
 	}
 
 	// Update snapshot state.
@@ -436,14 +461,17 @@ func (s *PublicPublisherService) exportBatchOnce(ctx context.Context, records []
 	s.mu.Unlock()
 
 	if err := s.persistSnapshot(ctx); err != nil {
-		return fmt.Errorf("public-feed: export batch: persist snapshot: %w", err)
+		return models.PublicFeedExportBatchResponse{}, fmt.Errorf("public-feed: export batch: persist snapshot: %w", err)
 	}
 	ackWindow := time.Duration(s.cfg.AckWindowSecs) * time.Second
 	if err := s.outbox.PruneAcknowledged(ctx, time.Now().UTC().Add(-ackWindow)); err != nil {
-		return fmt.Errorf("public-feed: export batch: prune outbox: %w", err)
+		return models.PublicFeedExportBatchResponse{}, fmt.Errorf("public-feed: export batch: prune outbox: %w", err)
 	}
 
-	return nil
+	return models.PublicFeedExportBatchResponse{
+		HighWaterSequence: batch.LastSequence,
+		FeedChainHash:     batch.ContentHash,
+	}, nil
 }
 
 // writeOutboxEntry durably writes a batch to the outbox collection.

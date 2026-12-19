@@ -10,24 +10,22 @@ package eval
 import (
 	"fmt"
 
-	"github.com/spf13/cobra"
-
-	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/services/operatorcapability"
+	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
-func preflightModelProvenanceOperator(cmd *cobra.Command, deps nativeEvalDeps) error {
-	gatewayDeps := deps.gatewayDeps()
-	cfg, _, authContext, err := gatewayEvalEnvironment(cmd, gatewayDeps)
-	if err != nil {
-		return err
-	}
-	operators, err := evalListOperators(cmd, gatewayDeps, cfg, authContext)
-	if err != nil {
-		return err
-	}
-	if len(operatorcapability.ActiveProvenanceOperators(operators)) == 0 {
-		return fmt.Errorf("model provenance required (start Gateway/Operator with --capabilities ...,provenance and --model-storage-root): %w", constants.ErrProvenanceOperatorNotFound)
+// preflightModelProvenanceOperators resolves, for each Inference Operator
+// session a run dispatches local models to, the provenance Operator the Gateway
+// will route that session's attempts to: the inference Operator itself when it
+// holds provenance, otherwise the single dedicated provenance Operator. A
+// session with no provenance Operator, with several dedicated candidates, or
+// a blank session refuses the run before any assignment executes. No session
+// means no local attempt, so nothing needs attesting.
+func preflightModelProvenanceOperators(operators []*operatorv1.OperatorDocument, inferenceSessionIDs []string) error {
+	for _, sessionID := range inferenceSessionIDs {
+		if _, err := operatorcapability.SelectProvenanceOperatorForInference(operators, sessionID); err != nil {
+			return fmt.Errorf("model provenance required for inference session %q (start the inference Operator with --capabilities ...,provenance and --model-storage-root): %w", sessionID, err)
+		}
 	}
 	return nil
 }

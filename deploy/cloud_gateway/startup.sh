@@ -35,23 +35,45 @@ if [ ! -f /root/.ssh/id_ed25519 ]; then
 fi
 
 # 4. GCP NAT addresses are not assigned to a local interface, so cert-mode full
-# never sees them. Record the metadata external IP in /etc/hosts and pin it
-# as the public base URL (INV-DEPLOY-NET-03).
+# never sees them. Record the metadata external IP (and configured public DNS
+# hostname) in /etc/hosts and pin the public base URL and passkey RP config
+# (INV-DEPLOY-NET-03).
 PUBLIC_IP=""
-PUBLIC_BASE_LINE=""
+PUBLIC_HOSTNAME=""
+GATEWAY_POSTURE="doctrine"
+PUBLIC_SPECTATOR="false"
 if command -v curl >/dev/null 2>&1; then
     PUBLIC_IP="$(curl -fsS -m 2 -H "Metadata-Flavor: Google" \
         "http://metadata.google.internal/computeMetadata/v1/instance/network-interfaces/0/access-configs/0/external-ip" || true)"
+    PUBLIC_HOSTNAME="$(curl -fsS -m 2 -H "Metadata-Flavor: Google" \
+        "http://metadata.google.internal/computeMetadata/v1/instance/attributes/ztd-public-hostname" || true)"
+    METADATA_POSTURE="$(curl -fsS -m 2 -H "Metadata-Flavor: Google" \
+        "http://metadata.google.internal/computeMetadata/v1/instance/attributes/ztd-gateway-posture" || true)"
+    if [ -n "$METADATA_POSTURE" ]; then
+        GATEWAY_POSTURE="$METADATA_POSTURE"
+    fi
+    METADATA_SPECTATOR="$(curl -fsS -m 2 -H "Metadata-Flavor: Google" \
+        "http://metadata.google.internal/computeMetadata/v1/instance/attributes/ztd-public-spectator" || true)"
+    if [ "$METADATA_SPECTATOR" = "true" ]; then
+        PUBLIC_SPECTATOR="true"
+    fi
 fi
+
+PUBLIC_HOST_ARGS=""
 if [[ "$PUBLIC_IP" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
-    echo "[ztd-init] Recording external IP ${PUBLIC_IP} for certificate SANs"
     sed -i '/[[:space:]]ztd-gateway-public$/d' /etc/hosts
-    printf '%s ztd-gateway-public\n' "$PUBLIC_IP" >> /etc/hosts
-    PUBLIC_BASE_ARG="--public-base-url https://${PUBLIC_IP}:8443"
+    if [ -n "$PUBLIC_HOSTNAME" ]; then
+        echo "[ztd-init] Recording external IP ${PUBLIC_IP} and hostname ${PUBLIC_HOSTNAME} for certificate SANs"
+        printf '%s %s ztd-gateway-public\n' "$PUBLIC_IP" "$PUBLIC_HOSTNAME" >> /etc/hosts
+        PUBLIC_HOST_ARGS="--public-base-url https://${PUBLIC_HOSTNAME}:8443 --passkey-rp-id ${PUBLIC_HOSTNAME} --passkey-rp-origin https://${PUBLIC_HOSTNAME}:8443"
+    else
+        echo "[ztd-init] Recording external IP ${PUBLIC_IP} for certificate SANs"
+        printf '%s ztd-gateway-public\n' "$PUBLIC_IP" >> /etc/hosts
+        PUBLIC_HOST_ARGS="--public-base-url https://${PUBLIC_IP}:8443"
+    fi
 else
     echo "[ztd-init] No GCP external IP detected; serving certificate uses local identity only"
     PUBLIC_IP=""
-    PUBLIC_BASE_ARG=""
 fi
 
 # One argv line. An unquoted heredoc discards backslash-newline continuations.
@@ -59,10 +81,15 @@ fi
 # Losing this VM's OS key store destroys the gateway. To keep an offline copy,
 # run the first `ztd gw start` from an SSH terminal and save the key it prints.
 EXEC_START="/usr/local/bin/ztd gw start --follow --accept-unrecoverable --listen-host 0.0.0.0 --https-port 8443 --cert-mode full"
-if [ -n "$PUBLIC_BASE_ARG" ]; then
-    EXEC_START="${EXEC_START} ${PUBLIC_BASE_ARG}"
+if [ -n "$PUBLIC_HOST_ARGS" ]; then
+    EXEC_START="${EXEC_START} ${PUBLIC_HOST_ARGS}"
 fi
-EXEC_START="${EXEC_START} --public-spectator=true --public-spectator-public-listen 0.0.0.0:8082 --public-spectator-private-listen 127.0.0.1:8081 --public-spectator-allow-container-bind --posture doctrine"
+if [ "$PUBLIC_SPECTATOR" = "true" ]; then
+    EXEC_START="${EXEC_START} --public-spectator=true --public-spectator-public-listen 127.0.0.1:8082 --public-spectator-private-listen 127.0.0.1:8081 --public-spectator-trusted-proxy-cidr 127.0.0.1/32"
+else
+    EXEC_START="${EXEC_START} --public-spectator=false"
+fi
+EXEC_START="${EXEC_START} --posture ${GATEWAY_POSTURE}"
 
 # 5. Install self-healing systemd service
 echo "[ztd-init] Writing systemd unit /etc/systemd/system/ztd-gateway.service..."

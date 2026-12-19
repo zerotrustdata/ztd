@@ -502,7 +502,7 @@ func TestOperatorPubSubService_handleGovernanceEnvelope_ActuatorFailClosedNilRec
 
 	const stateRoot = "state-root"
 	cfg := testutil.NewTestConfig(t)
-	logger := testutil.NewTestLogger()
+	logger, logs := testutil.NewBufferLogger(t)
 	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
 	pub := priv.PublicKey()
@@ -542,7 +542,10 @@ func TestOperatorPubSubService_handleGovernanceEnvelope_ActuatorFailClosedNilRec
 	})
 
 	env := buildGatewayDispatchedDoctrineEnvelope(t, stateRoot, "nonce-actuator-nil-receipt")
-	assert.NotPanics(t, func() { svc.handleGovernanceEnvelope(env) })
+	require.NotPanics(t, func() { svc.handleGovernanceEnvelope(env) })
+	assert.Contains(t, logs.String(), "Transaction verification passed", "the envelope must reach the actuator")
+	assert.Contains(t, logs.String(), "Actuator execution failed", "the fail-closed actuator error must be reported")
+	assert.Contains(t, logs.String(), "receipt_status=EXECUTION_STATUS_UNSPECIFIED", "a nil receipt reports the zero status")
 }
 
 // l4RejectionStateRoot is the state root the L4 rejection fixture reports.

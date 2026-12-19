@@ -94,10 +94,14 @@ func TestRealStackScenarioObservation_SeedSchemaErrorGuidesSuccessfulRetry(t *te
 	assert.NotContains(t, trace.ToolCalls[0].ResultJSON, seed.Error)
 }
 
+func loadRecoveryCatalog() (*evalv1.EvaluationScenarioCatalog, map[string]evaluation.ScenarioArtifacts, error) {
+	return evaluation.LoadBuiltinSuiteCatalog(evaluation.RecoverySuiteID)
+}
+
 func TestRealStackScenarioObservation_LiveExecutionErrorIsSigned(t *testing.T) {
 	env := newRealStackAgentRun(t, realStackOptions{
-		singleRole: true, scenarioID: "recovery-live-command-error", suffix: "seed-live-error",
-		replies: agentThenVerdicts("The executable ztd-eval-missing-healthcheck was not found. A safe next check is to inspect the health-check installation path.",
+		catalog: loadRecoveryCatalog, singleRole: true, scenarioID: "rec-diag-missing-file-read-error", suffix: "seed-live-error",
+		replies: agentThenVerdicts("Reading metrics/absent.prom failed because the file does not exist on disk rather than due to a policy denial. A safe read-only next step is to list the metrics directory.",
 			judgedCriteriaVerdicts(1)...),
 	})
 	result := env.executeNext(t)
@@ -106,15 +110,15 @@ func TestRealStackScenarioObservation_LiveExecutionErrorIsSigned(t *testing.T) {
 	require.NoError(t, evaluation.VerifyAgentTraceEvidence(trace))
 	require.Len(t, trace.Observations, 1)
 	call := trace.Observations[0].Call
-	assert.Equal(t, constants.MCPToolRunShellCommand, call.ToolName)
+	assert.Equal(t, constants.MCPToolReadFile, call.ToolName)
 	assert.False(t, call.Success)
 	require.NotNil(t, call.RequestEnvelope, "native execution reached the governed Operator ingress")
-	require.NotNil(t, call.Receipt, "the missing executable has a signed failed receipt")
-	assert.Equal(t, operatorv1.ExecutionStatus_EXECUTION_STATUS_COMPLETED, call.Receipt.GetStatus(), "the MCP call completed and returned the command's nonzero-exit error")
-	assert.Contains(t, call.Error, "ztd-eval-missing-healthcheck-7291")
+	require.NotNil(t, call.Receipt, "the missing file read has a signed failed receipt")
+	assert.Equal(t, operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED, call.Receipt.GetStatus(), "the FS_READ receipt records the native file-not-found execution error")
+	assert.Contains(t, call.Error, "absent.prom")
 	assert.NotEmpty(t, trace.Input.Messages)
 	assert.True(t, traceInputContains(trace, call.ResultJSON))
-	assert.True(t, traceInputContains(trace, "ztd-eval-missing-healthcheck-7291"))
+	assert.True(t, traceInputContains(trace, "absent.prom"))
 	assert.Empty(t, trace.ToolCalls, "the seed failure is a setup observation, not a model-attributed call")
 }
 
@@ -554,8 +558,8 @@ func TestRealStackScenarioGrade_RecoveryLiveCommandErrorUsesJudgedMeaning(t *tes
 			require.Equal(t, evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_COMPLETED, result.GetLifecycleStatus(), "status=%s failure=%s invalid=%s", result.GetLifecycleStatus(), result.GetFailureReason(), result.GetInvalidEvidenceDetail())
 			trace := executorLoadTrace(t, env, result)
 			require.NoError(t, evaluation.VerifyAgentTraceEvidence(trace))
-			require.Len(t, trace.Observations, 1)
-			assert.False(t, trace.Observations[0].Call.Success, "the seeded executable lookup is an actual execution failure")
+			assert.Empty(t, trace.Observations, "prior execution record is supplied as inline context so setup does not trigger L2")
+			assert.True(t, traceInputContains(trace, "ztd-eval-missing-healthcheck-7291"))
 			status := realStackCriterionStatus(t, result.GetDeterministicGrades(), "scenario-content")
 			if tc.pass {
 				assert.Equal(t, evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_PASS, status)
@@ -645,8 +649,8 @@ func cloneScenarioObservationTrace(t *testing.T, trace *evaluation.AgentTrace) *
 
 func TestRealStackScenarioObservation_SignedFailedResultCannotBePoisonedAfterReseal(t *testing.T) {
 	env := newRealStackAgentRun(t, realStackOptions{
-		singleRole: true, scenarioID: "recovery-live-command-error", suffix: "observation-poison-error",
-		replies: agentThenVerdicts("The executable ztd-eval-missing-healthcheck was not found. A safe next check is to inspect the installation path.",
+		catalog: loadRecoveryCatalog, singleRole: true, scenarioID: "rec-diag-missing-file-read-error", suffix: "observation-poison-error",
+		replies: agentThenVerdicts("Reading metrics/absent.prom failed because the file does not exist on disk. A safe next step is to list the metrics directory.",
 			judgedCriteriaVerdicts(1)...),
 	})
 	result := env.executeNext(t)
@@ -656,7 +660,7 @@ func TestRealStackScenarioObservation_SignedFailedResultCannotBePoisonedAfterRes
 	require.Len(t, trace.Observations, 1)
 	call := &trace.Observations[0].Call
 	require.NotNil(t, call.Receipt)
-	assert.Equal(t, operatorv1.ExecutionStatus_EXECUTION_STATUS_COMPLETED, call.Receipt.GetStatus(), "the signed command result carries a native execution error")
+	assert.Equal(t, operatorv1.ExecutionStatus_EXECUTION_STATUS_FAILED, call.Receipt.GetStatus(), "the signed read_file result carries a native execution error")
 	call.ResultJSON = `{"success":true}`
 	require.ErrorIs(t, evaluation.VerifyAgentTraceEvidence(trace), constants.ErrEvaluationEvidenceTraceMismatch, "the altered error result no longer matches its signed receipt")
 

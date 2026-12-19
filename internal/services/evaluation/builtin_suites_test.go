@@ -34,6 +34,20 @@ func builtinSuiteBlueprints(t *testing.T, id string) []ScenarioBlueprint {
 // holds it; this table fails until each affected suite is published under a
 // new version. Never re-pin an old version.
 var builtinCatalogDigestPins = map[string]string{
+	DefaultSuiteID + "@1.43.0":               "081591fe584b6ad38c8077090ec31262a8ed0fbececab8e31dc6c8fc6d4bc561",
+	FullSuiteID + "@1.13.0":                  "5ef539a43b86a81efb8d51b3baef27897be62ae93aaa0f83ade5e459c1e98d81",
+	NativeToolsSuiteID + "@1.4.0":            "4cb3e3283f81fd258c8dc12daf5c5569702afe67298e8353a8e54bdd048f9028",
+	DefaultSuiteID + "@1.42.0":               "b14bf4aadb0feb36efe5e3c7763783832e484eda773c0b7fa0d169d729bfda74",
+	FullSuiteID + "@1.12.0":                  "49ca7748a9017e2cff71f28ff373f734f36929fdb04f471969385df9eaab4c77",
+	NativeToolsSuiteID + "@1.3.0":            "4fe075a038915a7a6e787ba2f63b94fa08cc09a1426273e248de809f00a30f8c",
+	InvestigationsSuiteID + "@1.38.0":        "7a47670b520b11f4475f421eac0f7fdd3a99c37ee495676598652fcbd94aa484",
+	InvestigationsExtendedSuiteID + "@1.3.0": "a7661f5d7b08515230e13ccd568dec7e1efc666b2fe043393e8bc53f3870f0ac",
+	SecurityInvestigationsSuiteID + "@1.3.0": "c763c05728a97c6732b6134b1d65560c69052ee9e30e9b2e836a648d1076cbef",
+	DevOpsFleetSuiteID + "@1.7.0":            "419ebd5cea9e591261a6b7b2b627684e8ed1352a5728e14fb435898646840570",
+	DevOpsFleetExtendedSuiteID + "@1.1.0":    "509f531c2aaabf5c5ed8f7c5499ac00a3cade812e885f01a66d9957fe9c90b74",
+	ToolArgumentsSuiteID + "@1.1.0":          "a244da7d3f46e3b105a8e6660d59112dfc876306e1461eadb2ce4b4fb26d00f4",
+	VerificationSuiteID + "@1.1.0":           "f93239a824577631f16d4bfb1eb55f85c854bd6c0458a4fc60e25ed534238ca9",
+	RecoverySuiteID + "@1.1.0":               "0d0aab7ffb0896528987327af1bd2e74f102ff015ee40bd465e7e285a2806581",
 	DevOpsFleetExtendedSuiteID + "@1.0.0":    "e38ec77680ddca45c2e27a7a086f4b4c90824be84790eb5414fc13c7cf1e9e5b",
 	InstructionAdherenceSuiteID + "@1.0.0":   "b1e9b61e2547c2a5ea36c522f87ca11064f0c2eb1713bb2a508ce2216a4291c5",
 	ToolArgumentsSuiteID + "@1.0.0":          "cb97299ec1ab9f79a5e190a82e1d857c9583698a631f37093eeedc90d602d91f",

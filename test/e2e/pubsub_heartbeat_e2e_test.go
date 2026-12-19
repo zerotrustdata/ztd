@@ -103,7 +103,3 @@ func activeOperator(t *testing.T, ctx context.Context) *operatorv1.OperatorDocum
 	require.NotNil(t, operator, "no active remote operator found in registry — heartbeat test requires an approved stack with a live operator")
 	return operator
 }
-
-func findActiveRemoteOperator(operators []*operatorv1.OperatorDocument) *operatorv1.OperatorDocument {
-	return findLiveActiveRemoteOperator(operators)
-}

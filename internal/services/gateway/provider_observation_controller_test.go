@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"testing"
 	"time"
@@ -187,22 +188,39 @@ func TestProviderObservationControllerHandleProviderObservation_ReturnsBundle(t 
 }
 
 type stubProviderObservationPreflight struct {
-	err error
+	err      error
+	sessions *[]string
 }
 
-func (s stubProviderObservationPreflight) PreflightCommandDelivery(context.Context) error {
+func (s stubProviderObservationPreflight) PreflightCommandDelivery(_ context.Context, inferenceSessionIDs []string) error {
+	if s.sessions != nil {
+		*s.sessions = append([]string(nil), inferenceSessionIDs...)
+	}
 	return s.err
+}
+
+func providerObservationPreflightURL(sessionIDs ...string) string {
+	query := url.Values{}
+	for _, sessionID := range sessionIDs {
+		query.Add(constants.InferenceSessionIDQueryParam, sessionID)
+	}
+	target := constants.APIPaths.InferenceProviderObservations + constants.InferenceProviderObservationsPreflightSuffix
+	if encoded := query.Encode(); encoded != "" {
+		target += "?" + encoded
+	}
+	return target
 }
 
 func TestProviderObservationControllerHandleProviderObservationPreflight_Ready(t *testing.T) {
 	logger := testutil.NewTestLogger()
+	var sessions []string
 	controller := newProviderObservationController(ProviderObservationControllerDeps{
 		Logger:                 logger,
 		Responder:              response.NewWriter(logger),
-		ObservationCoordinator: stubProviderObservationPreflight{},
+		ObservationCoordinator: stubProviderObservationPreflight{sessions: &sessions},
 	})
 
-	req := httptest.NewRequest(http.MethodGet, constants.APIPaths.InferenceProviderObservations+"_preflight", nil)
+	req := httptest.NewRequest(http.MethodGet, providerObservationPreflightURL("session-a", " ", " session-b "), nil)
 	rr := httptest.NewRecorder()
 	controller.handleProviderObservation(rr, req)
 
@@ -210,19 +228,66 @@ func TestProviderObservationControllerHandleProviderObservationPreflight_Ready(t
 	var resp map[string]string
 	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &resp))
 	assert.Equal(t, "ready", resp["status"])
+	assert.Equal(t, []string{"session-a", "session-b"}, sessions)
 }
 
-func TestProviderObservationControllerHandleProviderObservationPreflight_Unavailable(t *testing.T) {
+func TestProviderObservationControllerHandleProviderObservationPreflight_RequiresInferenceSession(t *testing.T) {
+	logger := testutil.NewTestLogger()
+	called := []string{"not-called"}
+	controller := newProviderObservationController(ProviderObservationControllerDeps{
+		Logger:                 logger,
+		Responder:              response.NewWriter(logger),
+		ObservationCoordinator: stubProviderObservationPreflight{sessions: &called},
+	})
+
+	for _, target := range []string{providerObservationPreflightURL(), providerObservationPreflightURL(" ")} {
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		rr := httptest.NewRecorder()
+		controller.handleProviderObservation(rr, req)
+		assert.Equal(t, http.StatusBadRequest, rr.Code, target)
+	}
+	assert.Equal(t, []string{"not-called"}, called)
+}
+
+func TestProviderObservationControllerHandleProviderObservationPreflight_MapsErrors(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want int
+	}{
+		{name: "missing field", err: constants.ErrMissingRequiredField, want: http.StatusBadRequest},
+		{name: "coordinator unavailable", err: constants.ErrServiceUnavailable, want: http.StatusServiceUnavailable},
+		{name: "no subscriber", err: constants.ErrEvaluationObservationUnavailable, want: http.StatusServiceUnavailable},
+		{name: "no observer", err: constants.ErrProviderBoundaryObserverNotFound, want: http.StatusServiceUnavailable},
+		{name: "ambiguous observer", err: constants.ErrProviderBoundaryObserverAmbiguous, want: http.StatusServiceUnavailable},
+		{name: "list failure", err: constants.ErrInternal, want: http.StatusInternalServerError},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			logger := testutil.NewTestLogger()
+			controller := newProviderObservationController(ProviderObservationControllerDeps{
+				Logger:                 logger,
+				Responder:              response.NewWriter(logger),
+				ObservationCoordinator: stubProviderObservationPreflight{err: tc.err},
+			})
+
+			req := httptest.NewRequest(http.MethodGet, providerObservationPreflightURL("session-a"), nil)
+			rr := httptest.NewRecorder()
+			controller.handleProviderObservation(rr, req)
+
+			assert.Equal(t, tc.want, rr.Code)
+		})
+	}
+}
+
+func TestProviderObservationControllerHandleProviderObservationPreflight_UnavailableWithoutCoordinator(t *testing.T) {
 	logger := testutil.NewTestLogger()
 	controller := newProviderObservationController(ProviderObservationControllerDeps{
 		Logger:    logger,
 		Responder: response.NewWriter(logger),
-		ObservationCoordinator: stubProviderObservationPreflight{
-			err: constants.ErrEvaluationObservationUnavailable,
-		},
 	})
 
-	req := httptest.NewRequest(http.MethodGet, constants.APIPaths.InferenceProviderObservations+"_preflight", nil)
+	req := httptest.NewRequest(http.MethodGet, providerObservationPreflightURL("session-a"), nil)
 	rr := httptest.NewRecorder()
 	controller.handleProviderObservation(rr, req)
 

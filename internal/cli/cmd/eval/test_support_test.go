@@ -14,8 +14,6 @@ import (
 	"log/slog"
 	"testing"
 
-	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -101,28 +99,4 @@ func (f *fakeBindClient) Bind(_ context.Context, _ fs.RuntimeFileService, operat
 		OperatorID:        "operator-of-" + operatorSessionIDs[0],
 		Bound:             bound,
 	}, nil
-}
-
-func campaignOrchestrateOperators() []*operatorv1.OperatorDocument {
-	return []*operatorv1.OperatorDocument{
-		{
-			Id:                "infer-op",
-			OperatorSessionId: "infer-session",
-			Status:            string(constants.OperatorStatusActive),
-			OperatorType:      string(constants.OperatorTypeRemote),
-			RuntimeConfig: &operatorv1.OperatorRuntimeConfig{
-				Capabilities:            []string{string(constants.OperatorCapabilityInference)},
-				InferenceOllamaEndpoint: "http://provider.example:11434",
-			},
-		},
-		{
-			Id:                "data-op",
-			OperatorSessionId: "data-session",
-			Status:            string(constants.OperatorStatusActive),
-			OperatorType:      string(constants.OperatorTypeRemote),
-			RuntimeConfig:     &operatorv1.OperatorRuntimeConfig{},
-			ActuatorPublicKey: testDataOperatorActuatorKey,
-			ActuatorKeyId:     testDataOperatorActuatorKeyID,
-		},
-	}
 }

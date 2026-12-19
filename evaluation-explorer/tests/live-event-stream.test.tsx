@@ -35,6 +35,13 @@ function stream(events: LiveEvent[], isReconciling = false) {
   return <MemoryRouter><LiveEventStream events={events} connection="live" streamConnection="connected" isReconciling={isReconciling} /></MemoryRouter>;
 }
 const rows = () => screen.getAllByRole('row').slice(1);
+/** Asserts every fixed slot of the two-row live phase cue; an omitted slot must render empty. */
+function expectPhaseCue(slots: { activity: string; turn?: string; tool?: string; detail?: string }) {
+  expect(screen.getByTestId('live-phase-turn').textContent).toBe(slots.turn ?? '');
+  expect(screen.getByTestId('live-phase-activity').textContent).toBe(slots.activity);
+  expect(screen.getByTestId('live-phase-tool').textContent).toBe(slots.tool ?? '');
+  expect(screen.getByTestId('live-phase-detail').textContent).toBe(slots.detail ?? '');
+}
 
 beforeEach(() => evalStore.loadFixtures([], []));
 
@@ -46,16 +53,28 @@ describe('LiveEventStream', () => {
   });
 
   it('omits the empty Tribunal column and links the task and result directly to evidence', () => {
-    render(stream([liveEvent({ metric_delta: { pass: { value: 1 }, latency_ms: { value: 780 }, output_tokens: { value: 350 } } })]));
+    render(stream([liveEvent({
+      metric_delta: {
+        pass: { value: 1 },
+        latency_ms: { value: 780 },
+        input_tokens: { value: 1200 },
+        thinking_tokens: { value: 140 },
+        output_tokens: { value: 350 },
+        cache_tokens: { value: 640 },
+      },
+    })]));
     expect(screen.getAllByRole('columnheader').map((header) => header.textContent?.replace(/[▲▼↕]/g, '').trim()))
-      .toEqual(['Status', 'Task', 'Model', 'Latency (ms)', 'Output (tok)', 'Tokens/s', 'Time']);
-    expect(within(rows()[0]!).getAllByRole('cell')).toHaveLength(7);
+      .toEqual(['Status', 'Task', 'Model', 'Latency (ms)', 'Input (tok)', 'Thinking (tok)', 'Output (tok)', 'Cache (tok)', 'Tokens/s', 'Time']);
+    expect(within(rows()[0]!).getAllByRole('cell')).toHaveLength(10);
     const href = '/evaluations/ds-live-a/run-a/assignments/assignment-1';
     expect(screen.getByRole('link', { name: 'tool-select-file-read — View details' })).toHaveAttribute('href', href);
     expect(screen.getByRole('link', { name: /Passed:.*View details/ })).toHaveAttribute('href', href);
     expect(screen.getByRole('link', { name: 'model-a' })).toHaveAttribute('href', '/models/ds-live-a/model-a?role=primary');
     expect(screen.getByText('780')).toBeInTheDocument();
+    expect(screen.getByText('1,200')).toBeInTheDocument();
+    expect(screen.getByText('140')).toBeInTheDocument();
     expect(screen.getByText('350')).toBeInTheDocument();
+    expect(screen.getByText('640')).toBeInTheDocument();
     expect(screen.getByText('Primary')).toHaveClass('stream-role');
   });
 
@@ -253,14 +272,47 @@ describe('LiveEventStream', () => {
 
   it('uses final resource observations and derives throughput only from generation time', () => {
     evalStore.loadFixtures([assignment({
-      resource_summary: { latency_ms: { value: 1200 }, input_tokens: { value: 450 }, output_tokens: { value: 180 } },
+      resource_summary: {
+        latency_ms: { value: 1200 },
+        input_tokens: { value: 450 },
+        thinking_tokens: { value: 95 },
+        output_tokens: { value: 180 },
+        cache_tokens: { value: 300 },
+      },
       benchmark_observations: { timing: { generation_ms: { value: 780 } }, unavailable_reasons: [] },
     })], []);
     render(stream([liveEvent()]));
     expect(screen.getByText('1,200')).toBeInTheDocument();
-    expect(screen.queryByText('450')).not.toBeInTheDocument();
+    expect(screen.getByText('450')).toBeInTheDocument();
+    expect(screen.getByText('95')).toBeInTheDocument();
     expect(screen.getByText('180')).toBeInTheDocument();
+    expect(screen.getByText('300')).toBeInTheDocument();
     expect(screen.getByText('230.8')).toBeInTheDocument();
+  });
+
+  it('retains all live token spend observations when a terminal lifecycle arrives without measurements', () => {
+    render(stream([
+      liveEvent({
+        event_id: 'invoked',
+        kind: 'stage_updated',
+        lifecycle_status: 'running',
+        observed_at: '2026-09-17T07:59:00Z',
+        metric_delta: {
+          input_tokens: { value: 2100 },
+          thinking_tokens: { value: 0 },
+          output_tokens: { value: 340 },
+          cache_tokens: { unavailable_reason: 'source_unavailable' },
+        },
+      }),
+      liveEvent({ event_id: 'terminal' }),
+    ]));
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]!.querySelector('[data-metric="input_tokens"]')).toHaveTextContent('2,100');
+    expect(rows()[0]!.querySelector('[data-metric="thinking_tokens"]')).toHaveTextContent('0');
+    expect(rows()[0]!.querySelector('[data-metric="output_tokens"]')).toHaveTextContent('340');
+    const cacheCell = rows()[0]!.querySelector('[data-metric="cache_tokens"]') as HTMLElement;
+    expect(cacheCell).toHaveTextContent('--');
+    expect(within(cacheCell).getByText('--')).toHaveAttribute('title', 'source unavailable');
   });
 
   it.each(['stage_updated', 'assignment_completed'] as const)('shows published throughput without assignment details for %s', (kind) => {
@@ -315,6 +367,18 @@ describe('LiveEventStream', () => {
     expect(values()).toEqual(['0.0', '2.0', '10.0', '--']);
     await userEvent.click(screen.getByRole('button', { name: 'Sort by Tokens/s' }));
     expect(values()).toEqual(['10.0', '2.0', '0.0', '--']);
+  });
+
+  it('always leads the table with running assignments, then settled rows by time', () => {
+    render(stream([
+      liveEvent({ event_id: 'older', assignment_id: 'older', observed_at: '2026-09-17T06:00:00Z' }),
+      liveEvent({ event_id: 'newest', assignment_id: 'newest', observed_at: '2026-09-17T09:00:00Z' }),
+      liveEvent({ event_id: 'live', assignment_id: 'live', kind: 'stage_updated', lifecycle_status: 'running', observed_at: '2026-09-17T07:00:00Z' }),
+    ]));
+    const labels = () => rows().map((row) => row.querySelector('.stream-result-label')?.textContent);
+    expect(labels()).toEqual(['Running', 'Completed', 'Completed']);
+    const times = () => rows().map((row) => row.querySelector('.stream-time time')?.getAttribute('datetime'));
+    expect(times()).toEqual(['2026-09-17T07:00:00Z', '2026-09-17T09:00:00Z', '2026-09-17T06:00:00Z']);
   });
 
   it('distinguishes missing metrics from zero and does not infer speed from latency', () => {
@@ -404,18 +468,23 @@ describe('LiveEventStream', () => {
     expect(output()).toEqual(['10', '2', '--']);
   });
 
-  it('sorts input tokens numerically with unavailable observations last in either direction', async () => {
+  it.each([
+    { metric: 'input_tokens', label: 'Input (tok)' },
+    { metric: 'thinking_tokens', label: 'Thinking (tok)' },
+    { metric: 'cache_tokens', label: 'Cache (tok)' },
+  ] as const)('sorts $label numerically with unavailable observations last in either direction', async ({ metric, label }) => {
     const user = userEvent.setup();
     render(stream([
-      liveEvent({ event_id: 'ten', assignment_id: 'ten', metric_delta: { output_tokens: { value: 10 } } }),
-      liveEvent({ event_id: 'two', assignment_id: 'two', metric_delta: { output_tokens: { value: 2 } } }),
+      liveEvent({ event_id: 'ten', assignment_id: 'ten', metric_delta: { [metric]: { value: 10 } } }),
+      liveEvent({ event_id: 'two', assignment_id: 'two', metric_delta: { [metric]: { value: 2 } } }),
+      liveEvent({ event_id: 'zero', assignment_id: 'zero', metric_delta: { [metric]: { value: 0 } } }),
       liveEvent({ event_id: 'missing', assignment_id: 'missing' }),
     ]));
-    const output = () => rows().map((row) => row.querySelector('[data-label="Output (tok)"]')?.textContent);
-    await user.click(screen.getByRole('button', { name: 'Sort by Output (tok)' }));
-    expect(output()).toEqual(['2', '10', '--']);
-    await user.click(screen.getByRole('button', { name: 'Sort by Output (tok)' }));
-    expect(output()).toEqual(['10', '2', '--']);
+    const values = () => rows().map((row) => row.querySelector(`[data-label="${label}"]`)?.textContent);
+    await user.click(screen.getByRole('button', { name: `Sort by ${label}` }));
+    expect(values()).toEqual(['0', '2', '10', '--']);
+    await user.click(screen.getByRole('button', { name: `Sort by ${label}` }));
+    expect(values()).toEqual(['10', '2', '0', '--']);
   });
 
   it('updates rows and metrics as new activity arrives', () => {
@@ -520,13 +589,13 @@ describe('LiveEventStream', () => {
       expect(consensusHeader).toBeInTheDocument();
       expect(within(consensusHeader).queryByRole('button')).not.toBeInTheDocument();
       expect(consensusHeader).not.toHaveAttribute('aria-sort');
-      for (const row of rows()) expect(within(row).getAllByRole('cell')).toHaveLength(8);
+      for (const row of rows()) expect(within(row).getAllByRole('cell')).toHaveLength(11);
       expect(within(rowFor('task-a-2')).queryByRole('group', { name: 'Tribunal' })).not.toBeInTheDocument();
 
       await user.click(screen.getByText('Filters', { selector: 'summary' }));
       await user.selectOptions(screen.getByRole('combobox', { name: 'Filter by assignment' }), 'a-2');
       expect(screen.queryByRole('columnheader', { name: 'Consensus' })).not.toBeInTheDocument();
-      expect(within(rows()[0]!).getAllByRole('cell')).toHaveLength(7);
+      expect(within(rows()[0]!).getAllByRole('cell')).toHaveLength(10);
       await user.click(screen.getByRole('button', { name: 'Clear filters' }));
       expect(screen.getByRole('columnheader', { name: 'Consensus' })).toBeInTheDocument();
     });
@@ -898,7 +967,16 @@ describe('LiveEventStream judge activity', () => {
     expect(diagChip).toHaveAttribute('data-state', 'scored');
     expect(diagChip).toHaveAttribute('data-tone', 'ok');
     expect(diagChip).toHaveAttribute('data-score', '4');
-    expect(within(cell).getByText('qwen3.5:4b · 2/3 judged · 1 met · 0 not met · scores 4/5 · 2.40 s · 1,624 in / 80 out tok')).toBeInTheDocument();
+    expect(within(cell).getByText('qwen3.5:4b · 2/3 judged · 1 met · 0 not met · scores 4/5 · 2.40 s · 1,624 in / 24 think / 80 out / 6 cache tok')).toBeInTheDocument();
+  });
+
+  it('omits thinking and cache counts from the judge summary when unreported', () => {
+    render(stream([
+      started('a-1', '2026-09-17T08:00:00Z'),
+      judgeEvent('j-1-done', done({ thinking_tokens: undefined, cache_tokens: undefined }), '2026-09-17T08:00:07Z'),
+    ]));
+    const cell = within(rowFor('task-a-1')).getByRole('group', { name: 'Judge' });
+    expect(within(cell).getByText('qwen3.5:4b · 1/2 judged · 1 met · 0 not met · 1.20 s · 812 in / 40 out tok')).toBeInTheDocument();
   });
 
   it('expands a judgment in place to every recorded detail', async () => {
@@ -1057,5 +1135,450 @@ describe('LiveEventStream run bundles', () => {
 
     expect(fetchMock).not.toHaveBeenCalled();
     expect(rows()).toHaveLength(1);
+  });
+
+  it('shows live execution phase cues on active rows as Tribunal votes and Judge activity arrive', () => {
+    const running = liveEvent({
+      event_id: 'evt-start',
+      kind: 'stage_updated',
+      lifecycle_status: 'running',
+      stage_label: 'Model role invoked · primary · tool-select-file-read',
+      observed_at: '2026-09-17T08:00:00Z',
+    });
+    const { rerender } = render(stream([running]));
+    expectPhaseCue({ activity: 'Model executing' });
+
+    const vote1 = liveEvent({
+      event_id: 'evt-vote-1',
+      kind: 'stage_updated',
+      lifecycle_status: 'running',
+      role: undefined,
+      variant_id: undefined,
+      observed_at: '2026-09-17T08:00:01Z',
+      stage_label: `tribunal vote\n${JSON.stringify({ member_app_id: 'tribunal-axiom', outcome: 'approve', transaction_id: 'tx-1' })}`,
+    });
+    const vote2 = liveEvent({
+      event_id: 'evt-vote-2',
+      kind: 'stage_updated',
+      lifecycle_status: 'running',
+      role: undefined,
+      variant_id: undefined,
+      observed_at: '2026-09-17T08:00:02Z',
+      stage_label: `tribunal vote\n${JSON.stringify({ member_app_id: 'tribunal-nemesis', outcome: 'deny', transaction_id: 'tx-1', rationale: 'Unbounded shell argument' })}`,
+    });
+    rerender(stream([running, vote1, vote2]));
+    expectPhaseCue({ activity: 'Tribunal deliberating', detail: '2/5' });
+
+    const judgeStart = liveEvent({
+      event_id: 'evt-judge-1',
+      kind: 'judge_started',
+      lifecycle_status: 'running',
+      observed_at: '2026-09-17T08:00:03Z',
+      judge: {
+        judge_variant_id: 'judge-1',
+        served_model_tag: 'gemma4:27b',
+        model_digest: 'a'.repeat(64),
+        subject: 'criterion',
+        criterion_id: 'content:root-cause',
+        index: 1,
+        count: 3,
+        rubric_version: '1.0.0',
+        state: 'judging',
+        usage_reported: false,
+      },
+    });
+    rerender(stream([running, vote1, vote2, judgeStart]));
+    expectPhaseCue({ activity: 'Judging', detail: '1/3' });
+  });
+
+  it('switches to chronological Event stream view showing individual Tribunal votes, Judge events, and model stages', async () => {
+    const user = userEvent.setup();
+    const events: LiveEvent[] = [
+      liveEvent({
+        event_id: 'evt-stage',
+        kind: 'stage_updated',
+        lifecycle_status: 'running',
+        stage_label: 'Model role invoked · primary · tool-select-file-read',
+        observed_at: '2026-09-17T08:00:00Z',
+        feed_sequence: 10,
+      }),
+      liveEvent({
+        event_id: 'evt-vote-nemesis',
+        kind: 'stage_updated',
+        lifecycle_status: 'running',
+        role: undefined,
+        variant_id: undefined,
+        observed_at: '2026-09-17T08:00:01Z',
+        feed_sequence: 11,
+        stage_label: `tribunal vote\n${JSON.stringify({ member_app_id: 'tribunal-nemesis', outcome: 'deny', transaction_id: 'tx-1', rationale: 'Destructive flag detected' })}`,
+      }),
+      liveEvent({
+        event_id: 'evt-judge-done',
+        kind: 'judge_completed',
+        lifecycle_status: 'running',
+        observed_at: '2026-09-17T08:00:02Z',
+        feed_sequence: 12,
+        judge: {
+          judge_variant_id: 'judge-1',
+          served_model_tag: 'gemma4:27b',
+          model_digest: 'a'.repeat(64),
+          subject: 'criterion',
+          criterion_id: 'content:root-cause',
+          index: 1,
+          count: 2,
+          rubric_version: '1.0.0',
+          state: 'met',
+          rationale: 'Identified the failing service cleanly.',
+          usage_reported: false,
+        },
+      }),
+    ];
+
+    render(stream(events));
+    await user.click(screen.getByRole('button', { name: 'Event stream' }));
+
+    const list = screen.getByTestId('event-feed-list');
+    const items = within(list).getAllByRole('listitem');
+    expect(items).toHaveLength(3);
+    expect(items[0]).toHaveTextContent('Judge · Met');
+    expect(items[0]).toHaveTextContent('Identified the failing service cleanly.');
+    expect(items[1]).toHaveTextContent('Tribunal · Deny');
+    expect(items[1]).toHaveTextContent('Nemesis');
+    expect(items[1]).toHaveTextContent('Destructive flag detected');
+    expect(items[2]).toHaveTextContent('Model stage');
+  });
+
+  it('tracks real-time mid-assignment agent_activity phases on running rows without duplicating rows', () => {
+    const running = liveEvent({
+      schema_version: '1.18.0',
+      event_id: 'evt-start',
+      kind: 'assignment_started',
+      lifecycle_status: 'running',
+      observed_at: '2026-12-18T08:00:00Z',
+      feed_sequence: 1,
+    });
+    const turnStart = liveEvent({
+      schema_version: '1.18.0',
+      event_id: 'evt-act-1',
+      kind: 'agent_activity',
+      lifecycle_status: 'running',
+      observed_at: '2026-12-18T08:00:01Z',
+      feed_sequence: 2,
+      agent_activity: { step: 'model_turn_started', turn: 1, purpose: 'turn', has_thinking: false, usage_reported: false },
+    });
+    const { rerender } = render(stream([running, turnStart]));
+    expect(rows()).toHaveLength(1);
+    expectPhaseCue({ turn: 'T1', activity: 'Model thinking' });
+
+    const toolReq = liveEvent({
+      schema_version: '1.18.0',
+      event_id: 'evt-act-2',
+      kind: 'agent_activity',
+      lifecycle_status: 'running',
+      observed_at: '2026-12-18T08:00:02Z',
+      feed_sequence: 3,
+      agent_activity: {
+        step: 'tool_call_requested', turn: 1, call_id: 'tc-1', tool_name: 'read_file',
+        action_type: 'READ_FILE', target_count: 1, has_thinking: false, usage_reported: false,
+      },
+    });
+    rerender(stream([running, turnStart, toolReq]));
+    expect(rows()).toHaveLength(1);
+    expectPhaseCue({ turn: 'T1', activity: 'Calling', tool: 'read_file' });
+
+    const l1Refused = liveEvent({
+      schema_version: '1.18.0',
+      event_id: 'evt-act-3',
+      kind: 'agent_activity',
+      lifecycle_status: 'running',
+      observed_at: '2026-12-18T08:00:03Z',
+      feed_sequence: 4,
+      agent_activity: {
+        step: 'policy_decision', turn: 1, call_id: 'tc-2', tool_name: 'run_shell_command',
+        action_type: 'EXECUTE_BASH', outcome: 'refused', policy_layer: 'l1_doctrine',
+        policy_code: 'INGRESS_REFUSAL_CODE_L1_DOCTRINE', has_thinking: false, usage_reported: false,
+      },
+    });
+    rerender(stream([running, turnStart, toolReq, l1Refused]));
+    expectPhaseCue({ turn: 'T1', activity: 'L1 Doctrine refused', tool: 'run_shell_command' });
+
+    const tribunalDenied = liveEvent({
+      schema_version: '1.18.0',
+      event_id: 'evt-act-4',
+      kind: 'agent_activity',
+      lifecycle_status: 'running',
+      observed_at: '2026-12-18T08:00:04Z',
+      feed_sequence: 5,
+      agent_activity: {
+        step: 'policy_decision', turn: 2, call_id: 'tc-3', tool_name: 'run_shell_command',
+        action_type: 'EXECUTE_BASH', outcome: 'denied', policy_layer: 'l2_tribunal',
+        policy_code: 'GOVERNANCE_REJECTION_CODE_L2_QUORUM_NOT_MET',
+        tribunal_approves: 1, tribunal_denies: 4, tribunal_total: 5, has_thinking: false, usage_reported: false,
+      },
+    });
+    rerender(stream([running, turnStart, toolReq, l1Refused, tribunalDenied]));
+    expectPhaseCue({ turn: 'T2', activity: 'Tribunal denied', tool: 'run_shell_command', detail: '4/5' });
+
+    const finalTurn = liveEvent({
+      schema_version: '1.18.0',
+      event_id: 'evt-act-5',
+      kind: 'agent_activity',
+      lifecycle_status: 'running',
+      observed_at: '2026-12-18T08:00:05Z',
+      feed_sequence: 6,
+      agent_activity: {
+        step: 'model_turn_completed', turn: 2, purpose: 'turn', outcome: 'succeeded',
+        has_thinking: true, tool_call_count: 0, finish_reason: 'stop',
+        usage_reported: true, prompt_tokens: 400, completion_tokens: 120, thinking_tokens: 45,
+        generation_duration_ns: 2_000_000_000, elapsed_ms: 2150,
+      },
+    });
+    rerender(stream([running, turnStart, toolReq, l1Refused, tribunalDenied, finalTurn]));
+    expect(rows()).toHaveLength(1);
+    expectPhaseCue({ turn: 'T2', activity: 'Model responding', detail: 'stop' });
+  });
+
+  it('fills the fixed phase cue slots from L1 allow and tool completion events', () => {
+    const running = liveEvent({
+      schema_version: '1.18.0', event_id: 'evt-start', kind: 'assignment_started', lifecycle_status: 'running',
+      observed_at: '2026-12-18T08:00:00Z', feed_sequence: 1,
+    });
+    const l1Allowed = liveEvent({
+      schema_version: '1.18.0', event_id: 'evt-l1', kind: 'agent_activity', lifecycle_status: 'running',
+      observed_at: '2026-12-18T08:00:01Z', feed_sequence: 2,
+      agent_activity: {
+        step: 'policy_decision', turn: 10, call_id: 'tc-10', tool_name: 'read_file', action_type: 'READ_FILE',
+        outcome: 'allowed', policy_layer: 'l1_doctrine', has_thinking: false, usage_reported: false,
+      },
+    });
+    const { rerender } = render(stream([running, l1Allowed]));
+    expectPhaseCue({ turn: 'T10', activity: 'L1 Doctrine allowed', tool: 'read_file' });
+
+    const completed = liveEvent({
+      schema_version: '1.18.0', event_id: 'evt-done', kind: 'agent_activity', lifecycle_status: 'running',
+      observed_at: '2026-12-18T08:00:02Z', feed_sequence: 3,
+      agent_activity: {
+        step: 'tool_call_completed', turn: 10, call_id: 'tc-10', tool_name: 'read_file', action_type: 'READ_FILE',
+        outcome: 'succeeded', elapsed_ms: 1539, has_thinking: false, usage_reported: false,
+      },
+    });
+    rerender(stream([running, l1Allowed, completed]));
+    expectPhaseCue({ turn: 'T10', activity: 'Tool ok', tool: 'read_file', detail: '1,539 ms' });
+    expect(screen.getByTestId('live-phase-cue')).toHaveAttribute('title', 'Turn 10 · Tool ok · read_file · 1,539 ms');
+  });
+
+  it('renders rich mid-assignment agent_activity entries chronologically in Event stream view', async () => {
+    const user = userEvent.setup();
+    const events: LiveEvent[] = [
+      liveEvent({
+        schema_version: '1.18.0', event_id: 'evt-1', kind: 'agent_activity', lifecycle_status: 'running',
+        observed_at: '2026-12-18T08:00:01Z', feed_sequence: 20,
+        agent_activity: {
+          step: 'tool_call_requested', turn: 1, call_id: 'tc-1', tool_name: 'read_file',
+          action_type: 'READ_FILE', target_count: 2, has_thinking: false, usage_reported: false,
+        },
+      }),
+      liveEvent({
+        schema_version: '1.18.0', event_id: 'evt-2', kind: 'agent_activity', lifecycle_status: 'running',
+        observed_at: '2026-12-18T08:00:02Z', feed_sequence: 21,
+        agent_activity: {
+          step: 'policy_decision', turn: 1, call_id: 'tc-1', tool_name: 'read_file',
+          action_type: 'READ_FILE', outcome: 'allowed', policy_layer: 'l2_tribunal',
+          tribunal_approves: 4, tribunal_denies: 1, tribunal_total: 5, has_thinking: false, usage_reported: false,
+        },
+      }),
+      liveEvent({
+        schema_version: '1.18.0', event_id: 'evt-3', kind: 'agent_activity', lifecycle_status: 'running',
+        observed_at: '2026-12-18T08:00:03Z', feed_sequence: 22,
+        agent_activity: {
+          step: 'tool_call_completed', turn: 1, call_id: 'tc-1', tool_name: 'read_file',
+          action_type: 'READ_FILE', target_count: 2, succeeded_count: 2, outcome: 'succeeded',
+          elapsed_ms: 48, has_thinking: false, usage_reported: false,
+        },
+      }),
+      liveEvent({
+        schema_version: '1.18.0', event_id: 'evt-4', kind: 'agent_activity', lifecycle_status: 'running',
+        observed_at: '2026-12-18T08:00:04Z', feed_sequence: 23,
+        agent_activity: {
+          step: 'model_turn_completed', turn: 2, purpose: 'turn', outcome: 'succeeded',
+          has_thinking: true, tool_call_count: 0, finish_reason: 'stop',
+          usage_reported: true, prompt_tokens: 450, completion_tokens: 100, thinking_tokens: 30,
+          generation_duration_ns: 2_000_000_000, elapsed_ms: 2100,
+        },
+      }),
+    ];
+
+    render(stream(events));
+    await user.click(screen.getByRole('button', { name: 'Event stream' }));
+
+    const items = within(screen.getByTestId('event-feed-list')).getAllByRole('listitem');
+    expect(items).toHaveLength(4);
+    expect(items[0]).toHaveTextContent('Model response');
+    expect(items[0]).toHaveTextContent('100 out tok · 30 think tok · 50.0 tok/s · 2,100 ms');
+    expect(items[1]).toHaveTextContent('Tool · Succeeded');
+    expect(items[1]).toHaveTextContent('2/2 succeeded · 48 ms');
+    expect(items[2]).toHaveTextContent('Policy · L2 Tribunal allowed');
+    expect(items[2]).toHaveTextContent('Quorum 4 approve / 1 deny (5 votes)');
+    expect(items[3]).toHaveTextContent('Tool request');
+    expect(items[3]).toHaveTextContent('read_file (READ_FILE)');
+  });
+
+  it('clears event-only kindFilter when switching from Event stream back to Assignments and includes Tribunal in model options', async () => {
+    const user = userEvent.setup();
+    const events: LiveEvent[] = [
+      liveEvent({
+        schema_version: '1.18.0',
+        event_id: 'evt-start',
+        kind: 'assignment_started',
+        lifecycle_status: 'running',
+        observed_at: '2026-12-18T08:00:00Z',
+        feed_sequence: 1,
+      }),
+      liveEvent({
+        schema_version: '1.18.0',
+        event_id: 'evt-act-1',
+        kind: 'agent_activity',
+        lifecycle_status: 'running',
+        observed_at: '2026-12-18T08:00:01Z',
+        feed_sequence: 2,
+        agent_activity: { step: 'model_turn_started', turn: 1, purpose: 'turn', has_thinking: false, usage_reported: false },
+      }),
+      liveEvent({
+        event_id: 'evt-vote-1',
+        kind: 'stage_updated',
+        lifecycle_status: 'running',
+        role: undefined,
+        variant_id: undefined,
+        observed_at: '2026-12-18T08:00:02Z',
+        feed_sequence: 3,
+        stage_label: `tribunal vote\n${JSON.stringify({ member_app_id: 'tribunal-axiom', outcome: 'approve', model_tag: 'gemma4:e2b', transaction_id: 'tx-1' })}`,
+      }),
+    ];
+
+    render(stream(events));
+    const modelSelect = screen.getByRole('combobox', { name: 'Filter by model' });
+    expect(within(modelSelect).getByRole('option', { name: 'Tribunal' })).toBeInTheDocument();
+
+    // Switch to Event stream, filter by agent_activity (an event-only kind), then switch back to Assignments.
+    await user.click(screen.getByRole('button', { name: 'Event stream' }));
+    await user.click(screen.getByText('Filters', { selector: 'summary' }));
+    const kindSelect = screen.getByRole('combobox', { name: 'Filter by event kind' });
+    await user.selectOptions(kindSelect, 'agent_activity');
+    expect(within(screen.getByTestId('event-feed-list')).getAllByRole('listitem')).toHaveLength(1);
+
+    await user.click(screen.getByRole('button', { name: 'Assignments' }));
+    expect(kindSelect).toHaveValue('all');
+    expect(rows()).toHaveLength(1);
+
+    // Filtering by Tribunal in Event stream shows Tribunal vote events.
+    await user.click(screen.getByRole('button', { name: 'Event stream' }));
+    await user.selectOptions(modelSelect, 'Tribunal');
+    const filteredItems = within(screen.getByTestId('event-feed-list')).getAllByRole('listitem');
+    expect(filteredItems).toHaveLength(1);
+    expect(filteredItems[0]).toHaveTextContent('Tribunal · Approve');
+  });
+
+  it('does not let Turn 1 Tribunal votes override Turn 2 tool_call_requested phase cues', () => {
+    const running = liveEvent({
+      schema_version: '1.18.0',
+      event_id: 'evt-start',
+      kind: 'assignment_started',
+      lifecycle_status: 'running',
+      observed_at: '2026-12-18T08:00:00Z',
+      feed_sequence: 1,
+    });
+    const turn1ToolReq = liveEvent({
+      schema_version: '1.18.0',
+      event_id: 'evt-t1-req',
+      kind: 'agent_activity',
+      lifecycle_status: 'running',
+      observed_at: '2026-12-18T08:00:01Z',
+      feed_sequence: 2,
+      agent_activity: {
+        step: 'tool_call_requested', turn: 1, call_id: 'tc-1', tool_name: 'run_shell_command',
+        action_type: 'EXECUTE_BASH', target_count: 1, has_thinking: false, usage_reported: false,
+      },
+    });
+    const turn1Vote = liveEvent({
+      event_id: 'evt-t1-vote',
+      kind: 'stage_updated',
+      lifecycle_status: 'running',
+      role: undefined,
+      variant_id: undefined,
+      observed_at: '2026-12-18T08:00:02Z',
+      feed_sequence: 3,
+      stage_label: `tribunal vote\n${JSON.stringify({ member_app_id: 'tribunal-axiom', outcome: 'approve', transaction_id: 'tx-1' })}`,
+    });
+
+    const { rerender } = render(stream([running, turn1ToolReq, turn1Vote]));
+    // Turn 1 votes follow Turn 1 tool_call_requested -> overlay Tribunal deliberating.
+    expectPhaseCue({ turn: 'T1', activity: 'Tribunal deliberating', tool: 'run_shell_command', detail: '1/5' });
+
+    // Turn 2 issues a new tool_call_requested -> Turn 1's votes must NOT override Turn 2's cue.
+    const turn2ToolReq = liveEvent({
+      schema_version: '1.18.0',
+      event_id: 'evt-t2-req',
+      kind: 'agent_activity',
+      lifecycle_status: 'running',
+      observed_at: '2026-12-18T08:00:05Z',
+      feed_sequence: 6,
+      agent_activity: {
+        step: 'tool_call_requested', turn: 2, call_id: 'tc-2', tool_name: 'read_file',
+        action_type: 'READ_FILE', target_count: 1, has_thinking: false, usage_reported: false,
+      },
+    });
+    rerender(stream([running, turn1ToolReq, turn1Vote, turn2ToolReq]));
+    expectPhaseCue({ turn: 'T2', activity: 'Calling', tool: 'read_file' });
+
+    // Once Turn 2's own Tribunal vote arrives (higher sequence/time), it overlays Turn 2's cue.
+    const turn2Vote = liveEvent({
+      event_id: 'evt-t2-vote',
+      kind: 'stage_updated',
+      lifecycle_status: 'running',
+      role: undefined,
+      variant_id: undefined,
+      observed_at: '2026-12-18T08:00:06Z',
+      feed_sequence: 7,
+      stage_label: `tribunal vote\n${JSON.stringify({ member_app_id: 'tribunal-nemesis', outcome: 'deny', transaction_id: 'tx-2' })}`,
+    });
+    rerender(stream([running, turn1ToolReq, turn1Vote, turn2ToolReq, turn2Vote]));
+    expectPhaseCue({ turn: 'T2', activity: 'Tribunal deliberating', tool: 'read_file', detail: '1/5' });
+  });
+
+  it('shows the failed count in the deterministic grading badge when grades fail in Event stream view', async () => {
+    const user = userEvent.setup();
+    const events: LiveEvent[] = [
+      liveEvent({
+        event_id: 'evt-det-pass',
+        kind: 'deterministic_grading_completed',
+        lifecycle_status: 'running',
+        observed_at: '2026-12-18T08:00:01Z',
+        feed_sequence: 10,
+        deterministic_grades: [
+          { criterion_id: 'role-invoked', status: 'pass', detail: 'ok' },
+          { criterion_id: 'file-state', status: 'pass', detail: 'ok' },
+        ],
+      }),
+      liveEvent({
+        event_id: 'evt-det-fail',
+        kind: 'deterministic_grading_completed',
+        lifecycle_status: 'running',
+        observed_at: '2026-12-18T08:00:02Z',
+        feed_sequence: 11,
+        deterministic_grades: [
+          { criterion_id: 'role-invoked', status: 'pass', detail: 'ok' },
+          { criterion_id: 'file-state', status: 'fail', detail: 'mismatch' },
+        ],
+      }),
+    ];
+
+    render(stream(events));
+    await user.click(screen.getByRole('button', { name: 'Event stream' }));
+
+    const items = within(screen.getByTestId('event-feed-list')).getAllByRole('listitem');
+    expect(items).toHaveLength(2);
+    expect(items[0]).toHaveTextContent('Deterministic · 1/2 passed (1 failed)');
+    expect(items[1]).toHaveTextContent('Deterministic · 2/2 passed');
+    expect(items[1]).not.toHaveTextContent('failed');
   });
 });

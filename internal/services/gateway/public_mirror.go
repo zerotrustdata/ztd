@@ -74,12 +74,26 @@ type PublicMirrorServer struct {
 	store  *PublicMirrorStore
 
 	// writeMu serializes every durable mutation so each one computes its next
-	// state from the latest committed state.
+	// state from the latest committed state and orders live SSE broadcasts.
 	writeMu sync.Mutex
 
 	activeSourceID string
 	sources        map[string]*PublicMirrorSourceSummary
 	keys           PublicMirrorKeys
+
+	// sseSubscribers tracks active anonymous SSE streams for live broadcast.
+	sseSubscribers      map[*mirrorSSESubscriber]struct{}
+	streamsClosed       bool
+	maxSSEQueueSize     int
+	maxSSEReplayRecords int
+	maxSSESubscribers   int
+	sseKeepalive        time.Duration
+
+	// lifecycleCtx and bgWG own bounded background bootstrap builds so shutdown
+	// cancels and joins every goroutine before the store closes (INV-CODE-07).
+	lifecycleCtx    context.Context
+	lifecycleCancel context.CancelFunc
+	bgWG            sync.WaitGroup
 
 	// ingestAuthToken is the shared secret for ingest authentication. If
 	// empty, ingest authentication is disabled (test mode).
@@ -105,6 +119,10 @@ type PublicMirrorServer struct {
 	anonymousRateExpiryHead  int
 	trustedProxyNetworks     []*net.IPNet
 	bootstrapCache           map[string]cachedBootstrapSnapshot
+	bootstrapBuildMu         sync.Mutex
+	bootstrapClosed          bool
+	bootstrapBuilds          map[string]*bootstrapBuildFlight
+	snapshotIndex            map[string]*publicMirrorSnapshotIndex
 	// detailReleaseSeries bounds the release series carried in full.
 	// detailWindows caches each source's window under writeMu.
 	detailReleaseSeries int
@@ -114,11 +132,12 @@ type PublicMirrorServer struct {
 }
 
 type cachedBootstrapSnapshot struct {
-	withdrawalVersion uint64
-	sequence          int64
-	feedChainHash     string
-	withdrawalDigest  string
-	freshness         models.CampaignFreshness
+	withdrawalVersion    uint64
+	sequence             int64
+	retainedFromSequence int64
+	feedChainHash        string
+	withdrawalDigest     string
+	freshness            models.CampaignFreshness
 	// detailSeries is the read model's detail_release_series.
 	detailSeries []string
 	etag         string
@@ -134,6 +153,62 @@ type publicMirrorRateWindow struct {
 type publicMirrorRateExpiry struct {
 	ClientID  string
 	StartedAt time.Time
+}
+
+// mirrorSSESubscriber represents one active anonymous SSE connection.
+type mirrorSSESubscriber struct {
+	sourceID  string
+	ch        chan models.PublicFeedRecord
+	resync    chan struct{}
+	done      chan struct{}
+	closed    bool
+	truncated bool
+	mu        sync.Mutex
+}
+
+// send delivers a record to the subscriber's channel. If the buffer is full,
+// the oldest queued record is dropped and the subscriber is flagged truncated
+// so the next read emits a truncation sentinel.
+func (s *mirrorSSESubscriber) send(record models.PublicFeedRecord) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	select {
+	case s.ch <- record:
+	default:
+		select {
+		case <-s.ch:
+		default:
+		}
+		select {
+		case s.ch <- record:
+		default:
+		}
+		s.truncated = true
+	}
+}
+
+func (s *mirrorSSESubscriber) consumeTruncated() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	truncated := s.truncated
+	s.truncated = false
+	return truncated
+}
+
+func (s *mirrorSSESubscriber) close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
+	s.closed = true
+	if s.done != nil {
+		close(s.done)
+	}
+	close(s.ch)
 }
 
 // NewPublicMirrorServer creates a new reference mirror server with default
@@ -159,12 +234,20 @@ func NewPublicMirrorServer(logger *slog.Logger, store *PublicMirrorStore, cfg Pu
 	if err != nil {
 		return nil, fmt.Errorf("public mirror: load store: %w", err)
 	}
+	lifecycleCtx, lifecycleCancel := context.WithCancel(context.Background())
 	return &PublicMirrorServer{
 		logger:                   logger,
 		store:                    store,
 		activeSourceID:           state.activeSourceID,
 		sources:                  state.sources,
 		keys:                     state.keys,
+		sseSubscribers:           make(map[*mirrorSSESubscriber]struct{}),
+		maxSSEQueueSize:          constants.PublicFeedSSEQueueSize,
+		maxSSEReplayRecords:      constants.PublicFeedSSEReplayMaxRecords,
+		maxSSESubscribers:        constants.PublicFeedSSEMaxSubscribers,
+		sseKeepalive:             time.Duration(constants.PublicFeedSSEKeepaliveSeconds) * time.Second,
+		lifecycleCtx:             lifecycleCtx,
+		lifecycleCancel:          lifecycleCancel,
 		maxRetainedBatches:       constants.PublicFeedMirrorRetainedBatches,
 		maxRetainedRecordBytes:   constants.PublicFeedMirrorRetainedRecordBytes,
 		defaultPageSize:          20,
@@ -189,6 +272,99 @@ func (m *PublicMirrorServer) SetIngestAuthToken(token string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.ingestAuthToken = token
+}
+
+// SetMaxSSEQueueSize sets the bounded SSE queue size per subscriber.
+func (m *PublicMirrorServer) SetMaxSSEQueueSize(n int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.maxSSEQueueSize = n
+}
+
+// SetMaxSSEReplayRecords sets the bounded SSE backlog replay size per connect.
+func (m *PublicMirrorServer) SetMaxSSEReplayRecords(n int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.maxSSEReplayRecords = n
+}
+
+// SetMaxSSESubscribers sets the maximum concurrent SSE connections admitted.
+func (m *PublicMirrorServer) SetMaxSSESubscribers(n int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.maxSSESubscribers = n
+}
+
+// CloseStreams closes every active SSE subscriber, prevents new SSE or
+// background bootstrap builds from starting, and joins in-flight builds so
+// HTTP server shutdown drains cleanly before the store closes (INV-CODE-07).
+func (m *PublicMirrorServer) CloseStreams() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.streamsClosed = true
+	subscribers := make([]*mirrorSSESubscriber, 0, len(m.sseSubscribers))
+	for sub := range m.sseSubscribers {
+		subscribers = append(subscribers, sub)
+		delete(m.sseSubscribers, sub)
+	}
+	m.mu.Unlock()
+	for _, sub := range subscribers {
+		sub.close()
+	}
+	m.bootstrapBuildMu.Lock()
+	m.bootstrapClosed = true
+	m.bootstrapBuilds = nil
+	m.bootstrapBuildMu.Unlock()
+	if m.lifecycleCancel != nil {
+		m.lifecycleCancel()
+	}
+	m.bgWG.Wait()
+}
+
+func (m *PublicMirrorServer) addSSESubscriber(sourceID string) (*mirrorSSESubscriber, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.streamsClosed || len(m.sseSubscribers) >= m.maxSSESubscribers {
+		return nil, false
+	}
+	queueSize := m.maxSSEQueueSize
+	if queueSize <= 0 {
+		queueSize = constants.PublicFeedSSEQueueSize
+	}
+	subscriber := &mirrorSSESubscriber{
+		sourceID: sourceID,
+		ch:       make(chan models.PublicFeedRecord, queueSize),
+		resync:   make(chan struct{}, 1),
+		done:     make(chan struct{}),
+	}
+	m.sseSubscribers[subscriber] = struct{}{}
+	return subscriber, true
+}
+
+func (m *PublicMirrorServer) removeSSESubscriber(subscriber *mirrorSSESubscriber) {
+	m.mu.Lock()
+	delete(m.sseSubscribers, subscriber)
+	m.mu.Unlock()
+	subscriber.close()
+}
+
+// requestSnapshotResync asks every open SSE stream of one source to send a
+// fresh snapshot, for state changes that append no record (such as dataset
+// withdrawal).
+func (m *PublicMirrorServer) requestSnapshotResync(sourceID string) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for sub := range m.sseSubscribers {
+		if sub.sourceID != sourceID {
+			continue
+		}
+		select {
+		case sub.resync <- struct{}{}:
+		default:
+		}
+	}
 }
 
 func (m *PublicMirrorServer) SetMaxRetainedBatches(maxBatches int) error {
@@ -569,6 +745,17 @@ func (m *PublicMirrorServer) acceptBatch(ctx context.Context, batch models.Publi
 	if err != nil {
 		return err
 	}
+	if idx := m.snapshotIndex[batch.SourceID]; idx != nil {
+		if idx.withdrawalVersion == m.layout.readModelWithdrawalVersion && idx.sequence == batch.FirstSequence-1 {
+			if err := idx.applyRecords(batch.Records, stored.WithdrawnDatasetIDs); err != nil {
+				delete(m.snapshotIndex, batch.SourceID)
+			} else {
+				idx.sequence = batch.LastSequence
+			}
+		} else {
+			delete(m.snapshotIndex, batch.SourceID)
+		}
+	}
 
 	m.mu.Lock()
 	m.sources[batch.SourceID] = &stored
@@ -579,7 +766,23 @@ func (m *PublicMirrorServer) acceptBatch(ctx context.Context, batch models.Publi
 		}
 		m.keys = updated
 	}
+	subscribers := make([]*mirrorSSESubscriber, 0, len(m.sseSubscribers))
+	for sub := range m.sseSubscribers {
+		if sub.sourceID == batch.SourceID {
+			subscribers = append(subscribers, sub)
+		}
+	}
 	m.mu.Unlock()
+	if len(subscribers) > 0 {
+		for _, record := range batch.Records {
+			if mirrorRecordWithdrawn(stored.WithdrawnDatasetIDs, record) {
+				continue
+			}
+			for _, sub := range subscribers {
+				sub.send(record)
+			}
+		}
+	}
 	return nil
 }
 
@@ -608,6 +811,7 @@ func (m *PublicMirrorServer) publicReadMux() *http.ServeMux {
 	mux.HandleFunc("/bootstrap", m.handleBootstrap)
 	mux.Handle("/snapshot", m.withGzip(http.HandlerFunc(m.handleSnapshot)))
 	mux.Handle("/history", m.withGzip(http.HandlerFunc(m.handleHistory)))
+	mux.HandleFunc("/stream", m.handleStream)
 	mux.HandleFunc("/"+constants.PublicLayoutRunsPrefix, m.handleLayoutArtifact)
 	mux.HandleFunc("/"+constants.PublicLayoutFixturesPrefix, m.handleLayoutArtifact)
 	mux.HandleFunc("/"+constants.PublicLayoutPointerKey, m.handleLayoutPointer)
@@ -670,7 +874,7 @@ func (m *PublicMirrorServer) withGzip(next http.Handler) http.Handler {
 
 func publicMirrorAnonymousReadPath(requestPath string) bool {
 	switch requestPath {
-	case "/bootstrap", "/snapshot", "/history":
+	case "/bootstrap", "/snapshot", "/history", "/stream":
 		return true
 	default:
 		return publicMirrorLayoutReadPath(requestPath)
@@ -784,7 +988,7 @@ func (m *PublicMirrorServer) withCORS(h http.Handler) http.Handler {
 		if publicMirrorAnonymousReadPath(r.URL.Path) {
 			w.Header().Set(constants.HeaderAccessControlAllowOrigin, "*")
 			w.Header().Set(constants.HeaderAccessControlAllowMethods, "GET, OPTIONS")
-			w.Header().Set(constants.HeaderAccessControlAllowHeaders, constants.HeaderContentType+", If-None-Match")
+			w.Header().Set(constants.HeaderAccessControlAllowHeaders, constants.HeaderContentType+", "+constants.HeaderLastEventID+", If-None-Match")
 			w.Header().Set("Access-Control-Expose-Headers", "ETag")
 			w.Header().Set(constants.HeaderAccessControlMaxAge, "86400")
 		}
@@ -1272,128 +1476,163 @@ func (m *PublicMirrorServer) currentBootstrap(ctx context.Context, requestedSour
 	return bootstrap, nil
 }
 
-// currentBootstrapCached captures a coherent mirror version while mutations
-// are excluded, then decodes and compresses the potentially large response
-// after releasing writeMu.
-func (m *PublicMirrorServer) currentBootstrapCached(ctx context.Context, requestedSource string) (cachedBootstrapSnapshot, error) {
+// currentBootstrapCached returns a coherent mirror bootstrap snapshot using
+// the incremental in-memory snapshot index and per-source singleflight
+// coalescing so concurrent readers never stampede SQLite or stall writeMu.
+func (m *PublicMirrorServer) currentWithdrawalVersion() uint64 {
 	m.writeMu.Lock()
-	sourceID, summary := m.sourceView(requestedSource)
-	if summary == nil {
-		defer m.writeMu.Unlock()
-		// One read model per source until its first batch, so the digest a pointer
-		// names stays servable.
-		if cached, ok := m.layout.offlineBootstraps[sourceID]; ok {
+	defer m.writeMu.Unlock()
+	return m.layout.readModelWithdrawalVersion
+}
+
+func (m *PublicMirrorServer) currentBootstrapCached(ctx context.Context, requestedSource string) (cachedBootstrapSnapshot, error) {
+	if err := ctx.Err(); err != nil {
+		return cachedBootstrapSnapshot{}, err
+	}
+	for attempt := 0; attempt < 3; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return cachedBootstrapSnapshot{}, err
+		}
+		m.writeMu.Lock()
+		sourceID, summary := m.sourceView(requestedSource)
+		if summary == nil {
+			defer m.writeMu.Unlock()
+			// One read model per source until its first batch, so the digest a pointer
+			// names stays servable.
+			if cached, ok := m.layout.offlineBootstraps[sourceID]; ok {
+				cached.withdrawalVersion = m.layout.readModelWithdrawalVersion
+				return cached, nil
+			}
+			bootstrap := models.PublicFeedBootstrap{
+				SchemaVersion:       constants.PublicReadModelSchemaVersion,
+				ProtocolVersion:     constants.PublicFeedProtocolVersion,
+				Snapshot:            offlinePublicMirrorSnapshot(sourceID),
+				SourceFreshness:     models.CampaignFreshnessSourceOffline,
+				RecentProjections:   []models.PublicFeedObject{},
+				TaskIndex:           []models.PublicTaskIndexEntry{},
+				DetailReleaseSeries: []string{},
+				GeneratedAt:         time.Now().UTC(),
+			}
+			cached, err := buildCachedBootstrap(bootstrap, sourceID, nil, models.CampaignFreshnessSourceOffline)
+			if err != nil {
+				return cachedBootstrapSnapshot{}, err
+			}
+			if m.layout.offlineBootstraps == nil {
+				m.layout.offlineBootstraps = make(map[string]cachedBootstrapSnapshot)
+			}
+			m.layout.offlineBootstraps[sourceID] = cached
 			cached.withdrawalVersion = m.layout.readModelWithdrawalVersion
 			return cached, nil
 		}
-		bootstrap := models.PublicFeedBootstrap{
-			SchemaVersion:       constants.PublicReadModelSchemaVersion,
-			ProtocolVersion:     constants.PublicFeedProtocolVersion,
-			Snapshot:            offlinePublicMirrorSnapshot(sourceID),
-			SourceFreshness:     models.CampaignFreshnessSourceOffline,
-			RecentProjections:   []models.PublicFeedObject{},
-			TaskIndex:           []models.PublicTaskIndexEntry{},
-			DetailReleaseSeries: []string{},
-			GeneratedAt:         time.Now().UTC(),
-		}
-		cached, err := buildCachedBootstrap(bootstrap, sourceID, nil, models.CampaignFreshnessSourceOffline)
-		if err != nil {
-			return cachedBootstrapSnapshot{}, err
-		}
-		if m.layout.offlineBootstraps == nil {
-			m.layout.offlineBootstraps = make(map[string]cachedBootstrapSnapshot)
-		}
-		m.layout.offlineBootstraps[sourceID] = cached
-		cached.withdrawalVersion = m.layout.readModelWithdrawalVersion
-		return cached, nil
-	}
 
-	withdrawalDigest := mirrorWithdrawalDigest(summary.WithdrawnDatasetIDs)
-
-	freshness := m.sourceFreshness(summary)
-	if cached, ok := m.bootstrapCache[sourceID]; ok && cached.withdrawalVersion == m.layout.readModelWithdrawalVersion &&
-		cached.sequence == summary.HighWaterSequence &&
-		cached.feedChainHash == summary.FeedChainHash &&
-		cached.withdrawalDigest == withdrawalDigest &&
-		cached.freshness == freshness {
+		withdrawalVersion := m.layout.readModelWithdrawalVersion
+		withdrawalDigest := mirrorWithdrawalDigest(summary.WithdrawnDatasetIDs)
+		freshness := m.sourceFreshness(summary)
+		if cached, ok := m.bootstrapCache[sourceID]; ok && cached.withdrawalVersion == withdrawalVersion &&
+			cached.sequence == summary.HighWaterSequence &&
+			cached.feedChainHash == summary.FeedChainHash &&
+			cached.withdrawalDigest == withdrawalDigest &&
+			cached.freshness == freshness {
+			m.writeMu.Unlock()
+			return cached, nil
+		}
 		m.writeMu.Unlock()
-		return cached, nil
-	}
 
-	records, err := m.store.snapshotRecords(ctx, sourceID)
-	if err != nil {
-		m.writeMu.Unlock()
-		return cachedBootstrapSnapshot{}, err
-	}
-	// Built under the same lock as records, so the window matches them.
-	detail, err := m.detailWindowLocked(ctx, sourceID, summary)
-	if err != nil {
-		m.writeMu.Unlock()
-		return cachedBootstrapSnapshot{}, err
-	}
-	summaryCopy := *summary
-	withdrawalVersion := m.layout.readModelWithdrawalVersion
-	m.writeMu.Unlock()
+		m.bootstrapBuildMu.Lock()
+		if m.bootstrapClosed {
+			m.bootstrapBuildMu.Unlock()
+			return cachedBootstrapSnapshot{}, context.Canceled
+		}
+		if m.bootstrapBuilds == nil {
+			m.bootstrapBuilds = make(map[string]*bootstrapBuildFlight)
+		}
+		flight, inFlight := m.bootstrapBuilds[sourceID]
+		if inFlight && flight.withdrawalVersion == withdrawalVersion {
+			m.bootstrapBuildMu.Unlock()
+		} else {
+			flight = &bootstrapBuildFlight{
+				done:              make(chan struct{}),
+				withdrawalVersion: withdrawalVersion,
+			}
+			m.bootstrapBuilds[sourceID] = flight
+			baseCtx := m.lifecycleCtx
+			if baseCtx == nil {
+				baseCtx = context.Background()
+			}
+			m.bgWG.Add(1)
+			m.bootstrapBuildMu.Unlock()
 
-	// Preserve the transport's newest-first ordering. Unlike a history tail,
-	// these are the latest records for every current entity plus recent activity.
-	// Assignment result projections are omitted here; the task index carries a
-	// bounded set of recent results per task instead. A summary-only run keeps
-	// only its summaries. Snapshot rows are unchanged.
-	recent := make([]models.PublicFeedObject, 0, len(records))
-	results := make([]models.PublicFeedRecord, 0)
-	for i := len(records) - 1; i >= 0; i-- {
-		_, identity, event, err := parseSnapshotRecordIdentity(records[i])
-		if err != nil {
-			return cachedBootstrapSnapshot{}, fmt.Errorf("mirror: decode snapshot record: %w", err)
+			go func(f *bootstrapBuildFlight, sid string, parent context.Context) {
+				defer m.bgWG.Done()
+				buildCtx, cancel := context.WithTimeout(parent, 60*time.Second)
+				defer cancel()
+				cached, err := m.buildBootstrapFromIndex(buildCtx, sid)
+				f.cached = cached
+				f.err = err
+				m.bootstrapBuildMu.Lock()
+				if m.bootstrapBuilds[sid] == f {
+					delete(m.bootstrapBuilds, sid)
+				}
+				m.bootstrapBuildMu.Unlock()
+				close(f.done)
+			}(flight, sourceID, baseCtx)
 		}
-		if !detail.carries(identity, event) {
-			continue
-		}
-		if identity.Kind == publicSnapshotAssignmentResultKind {
-			results = append(results, records[i])
-			continue
-		}
-		var item models.PublicFeedObject
-		if err := json.Unmarshal([]byte(records[i].RecordBytes), &item); err != nil {
-			return cachedBootstrapSnapshot{}, fmt.Errorf("mirror: decode snapshot record: %w", err)
-		}
-		item.SetInt64Field("sequence", records[i].Sequence)
-		recent = append(recent, item)
-	}
 
-	taskIndex, err := buildPublicTaskIndex(results)
+		select {
+		case <-flight.done:
+			if flight.err != nil {
+				return cachedBootstrapSnapshot{}, flight.err
+			}
+			if flight.cached.withdrawalVersion != m.currentWithdrawalVersion() {
+				continue
+			}
+			return flight.cached, nil
+		case <-ctx.Done():
+			return cachedBootstrapSnapshot{}, ctx.Err()
+		}
+	}
+	return cachedBootstrapSnapshot{}, fmt.Errorf("mirror: bootstrap build invalidated by concurrent withdrawal: %w", constants.ErrPublicFeedPointerInvalid)
+}
+
+func (m *PublicMirrorServer) buildBootstrapFromIndex(ctx context.Context, sourceID string) (cachedBootstrapSnapshot, error) {
+	captured, err := m.captureBootstrapInputs(ctx, sourceID)
 	if err != nil {
 		return cachedBootstrapSnapshot{}, err
 	}
-
+	if captured.summary == nil {
+		return cachedBootstrapSnapshot{}, fmt.Errorf("mirror: source offline during build: %w", constants.ErrPublicFeedPointerInvalid)
+	}
+	recent, taskIndex, err := buildBootstrapProjectionsAndTaskIndex(captured.recentRows, captured.candidateRows)
+	if err != nil {
+		return cachedBootstrapSnapshot{}, err
+	}
 	result := models.PublicFeedBootstrap{
 		SchemaVersion:       constants.PublicReadModelSchemaVersion,
 		ProtocolVersion:     constants.PublicFeedProtocolVersion,
-		Snapshot:            m.snapshotOf(sourceID, &summaryCopy),
-		SourceFreshness:     freshness,
+		Snapshot:            m.snapshotOf(captured.sourceID, captured.summary),
+		SourceFreshness:     captured.freshness,
 		RecentProjections:   recent,
 		TaskIndex:           taskIndex,
-		DetailReleaseSeries: detail.series,
+		DetailReleaseSeries: captured.detail.series,
 		GeneratedAt:         time.Now().UTC(),
 	}
-	result.Snapshot.Freshness = freshness
-	cachedResult, err := buildCachedBootstrap(result, sourceID, &summaryCopy, freshness)
+	result.Snapshot.Freshness = captured.freshness
+	cachedResult, err := buildCachedBootstrap(result, captured.sourceID, captured.summary, captured.freshness)
 	if err != nil {
 		return cachedBootstrapSnapshot{}, err
 	}
-	cachedResult.withdrawalVersion = withdrawalVersion
+	cachedResult.withdrawalVersion = captured.withdrawalVersion
 
 	m.writeMu.Lock()
-	currentID, currentSummary := m.sourceView(sourceID)
-	if currentID == sourceID && currentSummary != nil && withdrawalVersion == m.layout.readModelWithdrawalVersion &&
-		currentSummary.HighWaterSequence == cachedResult.sequence && currentSummary.FeedChainHash == cachedResult.feedChainHash &&
-		mirrorWithdrawalDigest(currentSummary.WithdrawnDatasetIDs) == cachedResult.withdrawalDigest &&
-		m.sourceFreshness(currentSummary) == cachedResult.freshness {
+	currentID, currentSummary := m.sourceView(captured.sourceID)
+	if currentID == captured.sourceID && currentSummary != nil && captured.withdrawalVersion == m.layout.readModelWithdrawalVersion {
 		if m.bootstrapCache == nil {
 			m.bootstrapCache = make(map[string]cachedBootstrapSnapshot)
 		}
-		m.bootstrapCache[sourceID] = cachedResult
+		existing, exists := m.bootstrapCache[captured.sourceID]
+		if !exists || existing.withdrawalVersion != captured.withdrawalVersion || cachedResult.sequence >= existing.sequence {
+			m.bootstrapCache[captured.sourceID] = cachedResult
+		}
 	}
 	m.writeMu.Unlock()
 	return cachedResult, nil
@@ -1406,7 +1645,10 @@ func buildCachedBootstrap(bootstrap models.PublicFeedBootstrap, sourceID string,
 	}
 	jsonBytes := jsonBuffer.Bytes()
 	var gzipBuffer bytes.Buffer
-	gzipWriter := gzip.NewWriter(&gzipBuffer)
+	gzipWriter, err := gzip.NewWriterLevel(&gzipBuffer, gzip.BestSpeed)
+	if err != nil {
+		return cachedBootstrapSnapshot{}, fmt.Errorf("mirror: compress bootstrap snapshot: %w", err)
+	}
 	if _, err := gzipWriter.Write(jsonBytes); err != nil {
 		_ = gzipWriter.Close()
 		return cachedBootstrapSnapshot{}, fmt.Errorf("mirror: compress bootstrap snapshot: %w", err)
@@ -1422,6 +1664,7 @@ func buildCachedBootstrap(bootstrap models.PublicFeedBootstrap, sourceID string,
 	}
 	if summary != nil {
 		cached.sequence = summary.HighWaterSequence
+		cached.retainedFromSequence = summary.RetainedFromSequence
 		cached.feedChainHash = summary.FeedChainHash
 		cached.withdrawalDigest = mirrorWithdrawalDigest(summary.WithdrawnDatasetIDs)
 		bodyDigest := sha256.Sum256(jsonBytes)
@@ -1598,6 +1841,253 @@ scan:
 		HasMore:         hasMore,
 		Limit:           limit,
 	})
+}
+
+// handleStream handles GET /stream — anonymous replayable Server-Sent Events
+// stream of accepted public feed records. Never wrapped in gzip so every
+// record flushes immediately to the client.
+func (m *PublicMirrorServer) handleStream(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	requestedSource := r.URL.Query().Get("source")
+	sinceIDStr := r.URL.Query().Get("since_id")
+	if sinceIDStr == "" {
+		sinceIDStr = r.Header.Get(constants.HeaderLastEventID)
+	}
+	sinceID := int64(0)
+	if sinceIDStr != "" {
+		if n, err := strconv.ParseInt(sinceIDStr, 10, 64); err == nil && n > 0 {
+			sinceID = n
+		}
+	}
+
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming not supported", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set(constants.HeaderContentType, "text/event-stream")
+	w.Header().Set(constants.HeaderCacheControl, "no-cache, no-transform")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+
+	sourceID, summary := m.sourceView(requestedSource)
+	var sub *mirrorSSESubscriber
+	if summary != nil {
+		var accepted bool
+		sub, accepted = m.addSSESubscriber(sourceID)
+		if !accepted {
+			_ = sseWriteSentinel(w, flusher, "error", "stream capacity reached")
+			return
+		}
+		defer m.removeSSESubscriber(sub)
+		// Re-read after subscribing so every record accepted from here on is
+		// either replayed below or delivered live without gaps.
+		_, summary = m.sourceView(sourceID)
+	}
+
+	// Send initial snapshot event first.
+	if summary == nil {
+		if err := sseWriteEvent(w, flusher, "snapshot", offlinePublicMirrorSnapshot(sourceID)); err != nil {
+			m.logResponseError("mirror: write stream snapshot", err)
+			return
+		}
+	} else {
+		if err := sseWriteEvent(w, flusher, "snapshot", m.snapshotOf(sourceID, summary)); err != nil {
+			m.logResponseError("mirror: write stream snapshot", err)
+			return
+		}
+	}
+
+	// Replay retained records through the snapshot, oldest first, bounded so
+	// reconnects do not replay the full retained feed over SSE.
+	skipThrough := sinceID
+	if summary != nil {
+		m.mu.RLock()
+		maxReplay := m.maxSSEReplayRecords
+		m.mu.RUnlock()
+		if maxReplay <= 0 {
+			maxReplay = constants.PublicFeedSSEReplayMaxRecords
+		}
+		skipThrough = max(sinceID, summary.HighWaterSequence)
+		if sinceID > 0 && summary.RetainedFromSequence > 1 && sinceID < summary.RetainedFromSequence-1 {
+			if err := sseWriteSentinel(w, flusher, "truncated", "retention limit reached"); err != nil {
+				m.logResponseError("mirror: write stream retention truncated", err)
+				return
+			}
+		} else {
+			truncated, err := m.replayRecords(r.Context(), w, flusher, sourceID, summary, sinceID, maxReplay)
+			if err != nil {
+				if !errors.Is(err, context.Canceled) {
+					m.logger.Error("mirror: replay stream records", "source_id", sourceID, "error", err)
+					_ = sseWriteSentinel(w, flusher, "error", "replay unavailable")
+				}
+				return
+			}
+			if truncated {
+				if err := sseWriteSentinel(w, flusher, "truncated", "replay limit reached"); err != nil {
+					m.logResponseError("mirror: write stream truncated", err)
+					return
+				}
+			}
+		}
+	}
+
+	if sub == nil {
+		_ = sseWriteSentinel(w, flusher, "error", "source not found")
+		return
+	}
+
+	m.mu.RLock()
+	keepaliveInterval := m.sseKeepalive
+	m.mu.RUnlock()
+	if keepaliveInterval <= 0 {
+		keepaliveInterval = time.Duration(constants.PublicFeedSSEKeepaliveSeconds) * time.Second
+	}
+
+	ctx := r.Context()
+	keepalive := time.NewTicker(keepaliveInterval)
+	defer keepalive.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-sub.done:
+			_ = sseWriteSentinel(w, flusher, "error", "stream closed")
+			return
+		case <-keepalive.C:
+			if err := sseWriteComment(w, flusher); err != nil {
+				m.logResponseError("mirror: write stream keepalive", err)
+				return
+			}
+		case <-sub.resync:
+			_, current := m.sourceView(sourceID)
+			var err error
+			if current == nil {
+				err = sseWriteEvent(w, flusher, "snapshot", offlinePublicMirrorSnapshot(sourceID))
+			} else {
+				err = sseWriteEvent(w, flusher, "snapshot", m.snapshotOf(sourceID, current))
+			}
+			if err != nil {
+				m.logResponseError("mirror: write stream resync snapshot", err)
+				return
+			}
+		case rec, open := <-sub.ch:
+			select {
+			case <-sub.done:
+				_ = sseWriteSentinel(w, flusher, "error", "stream closed")
+				return
+			default:
+			}
+			if !open {
+				_ = sseWriteSentinel(w, flusher, "error", "stream closed")
+				return
+			}
+			if sub.consumeTruncated() {
+				if err := sseWriteSentinel(w, flusher, "truncated", "subscriber buffer overflow"); err != nil {
+					m.logResponseError("mirror: write stream overflow", err)
+					return
+				}
+			}
+			if rec.Sequence <= skipThrough {
+				continue
+			}
+			_, current := m.sourceView(sourceID)
+			if current != nil && len(current.WithdrawnDatasetIDs) > 0 && mirrorRecordWithdrawn(current.WithdrawnDatasetIDs, rec) {
+				skipThrough = rec.Sequence
+				continue
+			}
+			skipThrough = rec.Sequence
+			if err := sseWriteRecord(w, flusher, rec); err != nil {
+				m.logResponseError("mirror: write stream record", err)
+				return
+			}
+		}
+	}
+}
+
+func (m *PublicMirrorServer) replayRecords(ctx context.Context, w http.ResponseWriter, flusher http.Flusher, sourceID string, summary *PublicMirrorSourceSummary, sinceID int64, maxReplay int) (bool, error) {
+	sent := 0
+	after := sinceID
+	for {
+		records, err := m.store.recordsAfter(ctx, sourceID, after, summary.HighWaterSequence, publicMirrorReadPageRecords)
+		if err != nil {
+			return false, err
+		}
+		for _, rec := range records {
+			if mirrorRecordWithdrawn(summary.WithdrawnDatasetIDs, rec) {
+				continue
+			}
+			if maxReplay > 0 && sent >= maxReplay {
+				return true, nil
+			}
+			if err := sseWriteRecord(w, flusher, rec); err != nil {
+				return false, err
+			}
+			sent++
+		}
+		if len(records) < publicMirrorReadPageRecords {
+			return false, nil
+		}
+		after = records[len(records)-1].Sequence
+	}
+}
+
+type publicMirrorSentinelPayload struct {
+	Reason string `json:"reason"`
+}
+
+func sseWriteEvent(w http.ResponseWriter, flusher http.Flusher, eventType string, payload any) error { //nolint:unparam // Keep eventType parameter for SSE event kinds.
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", eventType, string(data)); err != nil {
+		return err
+	}
+	flusher.Flush()
+	return nil
+}
+
+func sseWriteRecord(w http.ResponseWriter, flusher http.Flusher, rec models.PublicFeedRecord) error {
+	payload := rec.RecordBytes
+	if strings.ContainsAny(payload, "\r\n") {
+		var compacted bytes.Buffer
+		if err := json.Compact(&compacted, []byte(payload)); err == nil {
+			payload = compacted.String()
+		} else {
+			payload = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(payload)
+		}
+	}
+	if _, err := fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", rec.Sequence, rec.RecordType, payload); err != nil {
+		return err
+	}
+	flusher.Flush()
+	return nil
+}
+
+func sseWriteSentinel(w http.ResponseWriter, flusher http.Flusher, sentinelType, reason string) error {
+	payload, err := json.Marshal(publicMirrorSentinelPayload{Reason: reason})
+	if err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", sentinelType, string(payload)); err != nil {
+		return err
+	}
+	flusher.Flush()
+	return nil
+}
+
+func sseWriteComment(w http.ResponseWriter, flusher http.Flusher) error {
+	if _, err := fmt.Fprint(w, ": keepalive\n\n"); err != nil {
+		return err
+	}
+	flusher.Flush()
+	return nil
 }
 
 // publicHistoryItem decodes one retained record into a history item with its

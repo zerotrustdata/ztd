@@ -89,6 +89,7 @@ type jobsCreateFlags struct {
 	checkThinkingHygiene  bool
 	suiteID               string
 	judgeTag              string
+	judgePolicy           judgePolicyFlags
 	baselineRun           string
 	skipBaseline          bool
 	publish               bool
@@ -162,6 +163,10 @@ func jobsCreateCmd(deps nativeEvalDeps) *cobra.Command {
 			}
 			if _, err := evaluation.ResolveCampaignJudgeForSubjects(variants, flags.judgeTag, cmd.Flags().Changed("judge"), []*evalv1.ModelVariant{baseVariant}); err != nil {
 				return fmt.Errorf("evaluation: jobs create: --judge: %w", err)
+			}
+			frozenJudgePolicy, err := flags.judgePolicy.toProto()
+			if err != nil {
+				return fmt.Errorf("evaluation: jobs create: %w", err)
 			}
 			if _, _, err := evaluation.NewStore(files).LoadSuiteCatalog(cmd.Context(), flags.suiteID); err != nil {
 				return fmt.Errorf("evaluation: jobs create: --suite: %w", err)
@@ -263,50 +268,54 @@ func jobsCreateCmd(deps nativeEvalDeps) *cobra.Command {
 			}
 			job := &evaluation.TrainingJob{
 				TrainingJobDefinition: evaluation.TrainingJobDefinition{
-					Name:                  name,
-					BaseModel:             baseVariant.GetServedModelTag(),
-					TrialPrefix:           evaluation.SanitizeModelTag(trialPrefix),
-					DataDirs:              absDataDirs,
-					OutputDir:             absOutputDir,
-					SuiteID:               flags.suiteID,
-					JudgeTag:              flags.judgeTag,
-					Cells:                 cells,
-					LearningRate:          flags.learningRate,
-					MaxLength:             flags.maxLength,
-					Seed:                  flags.seed,
-					GradAccum:             flags.gradAccum,
-					LoraTargets:           strings.TrimSpace(flags.loraTargets),
-					Objective:             objective,
-					SMPOBeta:              flags.smpoBeta,
-					SMPOTargetMargin:      flags.smpoTargetMargin,
-					SMPOLossType:          strings.TrimSpace(flags.smpoLossType),
-					SMPOSFTRatio:          flags.smpoSFTRatio,
-					SMPOReference:         strings.TrimSpace(flags.smpoReference),
-					SMPOThoughtWeight:     flags.smpoThoughtWeight,
-					SMPOIgnorePairWeights: flags.smpoIgnorePairWeights,
-					CudaMemFraction:       flags.cudaMemFraction,
-					EnableThinking:        strings.TrimSpace(flags.enableThinking),
-					No4Bit:                flags.no4Bit,
-					MaxThinkingChars:      flags.maxThinkingChars,
-					AllowSimulatedTools:   flags.allowSimulatedTools,
-					CheckThinkingHygiene:  flags.checkThinkingHygiene,
-					BaselineRunID:         strings.TrimSpace(flags.baselineRun),
-					SkipBaseline:          flags.skipBaseline,
-					Publish:               flags.publish,
-					InferenceSession:      strings.TrimSpace(flags.inferenceSession),
-					DataOperators:         flags.dataOperators,
-					LlamaCppEndpoint:      strings.TrimSpace(flags.llamaCppEndpoint),
-					LlamaCppModelRoot:     strings.TrimSpace(flags.llamaCppModelRoot),
-					LlamaCppRoot:          strings.TrimSpace(flags.llamaCppRoot),
-					ExportLoraBin:         strings.TrimSpace(flags.exportLoraBin),
-					BaseWeights:           baseWeights,
-					Quantization:          strings.TrimSpace(flags.quantization),
-					LlamaQuantizeBin:      strings.TrimSpace(flags.llamaQuantizeBin),
-					Imatrix:               strings.TrimSpace(flags.imatrix),
-					TokenEmbeddingType:    strings.TrimSpace(flags.tokenEmbeddingType),
-					TensorTypes:           flags.tensorTypes,
-					Soup:                  flags.soup,
-					SaveMergedHF:          saveMergedHF,
+					Name:                     name,
+					BaseModel:                baseVariant.GetServedModelTag(),
+					TrialPrefix:              evaluation.SanitizeModelTag(trialPrefix),
+					DataDirs:                 absDataDirs,
+					OutputDir:                absOutputDir,
+					SuiteID:                  flags.suiteID,
+					JudgeTag:                 flags.judgeTag,
+					JudgeDisableThinking:     frozenJudgePolicy.GetDisableThinking(),
+					JudgeDecisionMode:        frozenJudgePolicy.GetDecisionMode(),
+					JudgeDecisionThreshold:   frozenJudgePolicy.GetDecisionThreshold(),
+					JudgeDecisionAllowHosted: frozenJudgePolicy.GetDecisionAllowHosted(),
+					Cells:                    cells,
+					LearningRate:             flags.learningRate,
+					MaxLength:                flags.maxLength,
+					Seed:                     flags.seed,
+					GradAccum:                flags.gradAccum,
+					LoraTargets:              strings.TrimSpace(flags.loraTargets),
+					Objective:                objective,
+					SMPOBeta:                 flags.smpoBeta,
+					SMPOTargetMargin:         flags.smpoTargetMargin,
+					SMPOLossType:             strings.TrimSpace(flags.smpoLossType),
+					SMPOSFTRatio:             flags.smpoSFTRatio,
+					SMPOReference:            strings.TrimSpace(flags.smpoReference),
+					SMPOThoughtWeight:        flags.smpoThoughtWeight,
+					SMPOIgnorePairWeights:    flags.smpoIgnorePairWeights,
+					CudaMemFraction:          flags.cudaMemFraction,
+					EnableThinking:           strings.TrimSpace(flags.enableThinking),
+					No4Bit:                   flags.no4Bit,
+					MaxThinkingChars:         flags.maxThinkingChars,
+					AllowSimulatedTools:      flags.allowSimulatedTools,
+					CheckThinkingHygiene:     flags.checkThinkingHygiene,
+					BaselineRunID:            strings.TrimSpace(flags.baselineRun),
+					SkipBaseline:             flags.skipBaseline,
+					Publish:                  flags.publish,
+					InferenceSession:         strings.TrimSpace(flags.inferenceSession),
+					DataOperators:            flags.dataOperators,
+					LlamaCppEndpoint:         strings.TrimSpace(flags.llamaCppEndpoint),
+					LlamaCppModelRoot:        strings.TrimSpace(flags.llamaCppModelRoot),
+					LlamaCppRoot:             strings.TrimSpace(flags.llamaCppRoot),
+					ExportLoraBin:            strings.TrimSpace(flags.exportLoraBin),
+					BaseWeights:              baseWeights,
+					Quantization:             strings.TrimSpace(flags.quantization),
+					LlamaQuantizeBin:         strings.TrimSpace(flags.llamaQuantizeBin),
+					Imatrix:                  strings.TrimSpace(flags.imatrix),
+					TokenEmbeddingType:       strings.TrimSpace(flags.tokenEmbeddingType),
+					TensorTypes:              flags.tensorTypes,
+					Soup:                     flags.soup,
+					SaveMergedHF:             saveMergedHF,
 				},
 				Executions: []evaluation.TrainingJobExecution{},
 			}
@@ -347,6 +356,7 @@ func jobsCreateCmd(deps nativeEvalDeps) *cobra.Command {
 	cmd.Flags().StringVar(&flags.saveMergedHF, "save-merged-hf", "", "Optional directory (outside .ztd/) to save each cell's merged Hugging Face checkpoint via scripts/lora_merge.py")
 	cmd.Flags().StringVar(&flags.suiteID, "suite", flags.suiteID, "Evaluation suite for baseline and trial campaigns")
 	cmd.Flags().StringVar(&flags.judgeTag, "judge", flags.judgeTag, "Judge model tag for baseline and trial campaigns")
+	addJudgePolicyFlags(cmd, &flags.judgePolicy)
 	cmd.Flags().StringVar(&flags.baselineRun, "baseline-run", "", "Existing baseline run ID to compare against (skips running a new baseline)")
 	cmd.Flags().BoolVar(&flags.skipBaseline, "skip-baseline", false, "Skip baseline campaign and comparison steps")
 	cmd.Flags().BoolVar(&flags.publish, "publish", true, "Publish baseline and trial runs to the evaluation mirror")
@@ -717,6 +727,15 @@ func runTrainingCampaignStep(
 		return err
 	}
 	campaignID := step.CampaignID
+	jobJudgePolicy, err := (judgePolicyFlags{
+		DisableThinking:     job.JudgeDisableThinking,
+		DecisionMode:        job.JudgeDecisionMode,
+		DecisionThreshold:   job.JudgeDecisionThreshold,
+		DecisionAllowHosted: job.JudgeDecisionAllowHosted,
+	}).toProto()
+	if err != nil {
+		return err
+	}
 	if _, archived, err := evaluation.LocateCampaign(cmd.Context(), files, campaignID); errors.Is(err, constants.ErrNotFound) || archived {
 		created, err := createCampaign(cmd.Context(), deps, files, campaignCreateSpec{
 			CampaignID:             campaignID,
@@ -726,6 +745,7 @@ func runTrainingCampaignStep(
 			VersionOnCatalogChange: true,
 			Platform:               platformIdentity(cmd),
 			Judge:                  judge,
+			JudgePolicy:            jobJudgePolicy,
 		})
 		if err != nil {
 			return err

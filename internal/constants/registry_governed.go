@@ -16,19 +16,6 @@ import (
 // this prefix rather than a ztd.v1 wire literal.
 const EventWireNamespace = "ztd.v1."
 
-// EventHasTransport reports whether event is registered and declares transport.
-func EventHasTransport(event EventType, transport string) bool {
-	entry, ok := Registry.Lookup(event)
-	if !ok {
-		return false
-	}
-	return entry.HasTransport(transport)
-}
-
-func eventHasTransport(entry EventRegistryEntry, transport string) bool {
-	return entry.HasTransport(transport)
-}
-
 // RequestEventForAction returns a canonical governed request event for an action class.
 // When multiple request events share an action, the lexicographically smallest wire value wins.
 func RequestEventForAction(action ActionType) (EventType, error) {
@@ -37,7 +24,7 @@ func RequestEventForAction(action ActionType) (EventType, error) {
 		if entry.Kind != EventKindRequest || entry.GovernanceAction != action {
 			continue
 		}
-		if !eventHasTransport(entry, "governed") {
+		if !entry.HasTransport("governed") {
 			continue
 		}
 		if match == "" || string(event) < string(match) {
@@ -59,7 +46,7 @@ func ValidateGovernedRequest(event EventType) (ActionType, error) {
 	if entry.Kind != EventKindRequest {
 		return "", fmt.Errorf("%w: %q", ErrTxEventNotRequest, event)
 	}
-	if !eventHasTransport(entry, "governed") {
+	if !entry.HasTransport("governed") {
 		return "", fmt.Errorf("%w: %q", ErrTxEventNotGoverned, event)
 	}
 	if entry.GovernanceAction == "" {

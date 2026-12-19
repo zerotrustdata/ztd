@@ -38,6 +38,7 @@ describe('public spectator contract pack', () => {
       '/runs/{sha256}.jsonl.gz',
       '/fixtures/{sha256}',
       '/read-model/{read_model_sha256}.json.gz',
+      '/stream',
     ].sort());
     for (const methods of Object.values(openapi.paths)) expect(Object.keys(methods)).toEqual(['get']);
     expect(JSON.stringify(openapi)).not.toMatch(/ingest|gateway|passkey|credential|producer/i);

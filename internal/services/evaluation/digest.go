@@ -46,6 +46,11 @@ func ValidateCampaignSpecDigest(spec *evalv1.EvaluationCampaignSpec) error {
 			return fmt.Errorf("evaluation: validate campaign spec digest: %w", err)
 		}
 	}
+	if spec.GetJudgePolicy() != nil {
+		if _, err := NormalizeAndValidateJudgePolicy(spec.GetJudgePolicy()); err != nil {
+			return fmt.Errorf("evaluation: validate campaign spec digest: %w", err)
+		}
+	}
 	expected, err := ComputeCampaignSpecDigest(spec)
 	if err != nil {
 		return err

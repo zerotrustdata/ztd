@@ -297,6 +297,74 @@ func TestCampaignAgentExecutor_HostedJudgeReleasesNothing(t *testing.T) {
 	assert.Empty(t, residency.releases, "a hosted judge needs no local provider memory")
 }
 
+func TestCampaignAgentExecutor_SeparateJudgeResidencyPreservesSubject(t *testing.T) {
+	subjectResidency := &recordingModelResidency{}
+	judgeResidency := &recordingModelResidency{}
+	executor := newTestExecutor(t, CampaignAgentExecutorDeps{
+		Residency:      subjectResidency,
+		JudgeResidency: judgeResidency,
+	})
+	localJudge := &evalv1.ModelVariant{
+		VariantId:      "judge-local",
+		ProviderClass:  constants.InferenceProviderLlamaCpp,
+		ServedModelTag: "gemma4-judge-Q4_K_M",
+		ModelDigest:    "abababababababababababababababababababababababababababababababab",
+	}
+	req := AssignmentExecutionRequest{
+		Assignment: &evalv1.EvaluationAssignment{RunId: "run-split"},
+		Binding: CampaignExecutionBinding{
+			JudgeVariant: localJudge,
+			Topology: CampaignOperatorTopology{
+				Inference: CampaignOperatorRuntime{
+					OperatorID:        "op-subject",
+					OperatorSessionID: "sess-subject",
+				},
+				JudgeInference: CampaignOperatorRuntime{
+					OperatorID:        "op-judge",
+					OperatorSessionID: "sess-judge",
+				},
+			},
+		},
+	}
+
+	require.NoError(t, executor.releaseAllExceptJudge(t.Context(), req))
+	assert.Empty(t, subjectResidency.releases, "separate judge operator must not evict subject operator models")
+	require.Len(t, judgeResidency.releases, 1)
+	assert.Equal(t, []string{"gemma4-judge-Q4_K_M"}, judgeResidency.releases[0].Retain)
+}
+
+func TestCampaignAgentExecutor_SharedJudgeResidencyUsesSubject(t *testing.T) {
+	subjectResidency := &recordingModelResidency{}
+	judgeResidency := &recordingModelResidency{}
+	executor := newTestExecutor(t, CampaignAgentExecutorDeps{
+		Residency:      subjectResidency,
+		JudgeResidency: judgeResidency,
+	})
+	localJudge := &evalv1.ModelVariant{
+		VariantId:      "judge-local",
+		ProviderClass:  constants.InferenceProviderLlamaCpp,
+		ServedModelTag: "gemma4-judge-Q4_K_M",
+		ModelDigest:    "abababababababababababababababababababababababababababababababab",
+	}
+	req := AssignmentExecutionRequest{
+		Assignment: &evalv1.EvaluationAssignment{RunId: "run-shared"},
+		Binding: CampaignExecutionBinding{
+			JudgeVariant: localJudge,
+			Topology: CampaignOperatorTopology{
+				Inference: CampaignOperatorRuntime{
+					OperatorID:        "op-shared",
+					OperatorSessionID: "sess-shared",
+				},
+			},
+		},
+	}
+
+	require.NoError(t, executor.releaseAllExceptJudge(t.Context(), req))
+	assert.Empty(t, judgeResidency.releases)
+	require.Len(t, subjectResidency.releases, 1)
+	assert.Equal(t, []string{"gemma4-judge-Q4_K_M"}, subjectResidency.releases[0].Retain)
+}
+
 // unusedTools fails any dispatch: a test executor that never reaches a tool.
 type unusedTools struct{ AgentToolDispatcher }
 

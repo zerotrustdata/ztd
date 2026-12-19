@@ -3,8 +3,8 @@ doc_id: unified_stack
 title: Unified Stack Guide
 audience: platform operators and evaluators
 status: current
-version: v1.11.1
-last_updated: 2026-11-29
+version: v1.15.1
+last_updated: 2026-12-19
 owners:
   - Makefile
   - docs/guides/
@@ -51,7 +51,7 @@ This guide covers the unified evaluation stack on one host: how to start it, enr
 | INV-STACK-01 | The host stack runs as processes of the `ztd` binary on the Gateway host: `make up` or `./ztd gw start` for the Gateway, and `make operator` or `./ztd operator start` for each outbound Operator. Each Operator MUST run in its own working directory; `./ztd operator start` refuses a working directory that holds a Gateway runtime. |
 | INV-STACK-02 | Operator health is determined by the Gateway registry (`./ztd operator list`), not by process existence. An Operator that has not enrolled or whose heartbeat is `stale` is not ready. |
 | INV-STACK-03 | The Inference Operator MUST enroll with `--capabilities inference` before any scored campaign run starts. Run preparation fails when no active Operator has the inference capability. |
-| INV-STACK-04 | Observer and Provenance Operators enroll as separate sessions on the provider host and MUST NOT share the same session. Each witness role resolves to exactly one active Operator; re-enrolling the same identity supersedes the previous lease. |
+| INV-STACK-04 | A local inference host is witnessed either by itself or by dedicated witnesses. An Inference Operator enrolled with `--capabilities inference,provenance,observer` witnesses its own attempts, and any number of such hosts run campaigns at once. Otherwise the Observer and Provenance Operators enroll as separate dedicated sessions (without `inference`), and each witness role resolves to exactly one active dedicated Operator. Re-enrolling the same identity supersedes the previous lease. |
 | INV-STACK-05 | Campaign identity (campaign ID and registry digest) travels on each governed inference dispatch from the campaign controller. `./ztd operator start` takes no campaign flag, so the Inference Operator has no startup campaign binding. |
 
 ## Owned surfaces
@@ -265,7 +265,7 @@ In a dedicated working directory on the Windows provider host:
   --provider-boundary-observer-id ztd-provider-boundary-observer
 ```
 
-Do not add `inference` to `--capabilities`; this Operator is read-only hardware observation only.
+Do not add `inference` to `--capabilities` on a dedicated Observer; it is read-only hardware observation only. To witness a host's own inference instead, add `observer` and `provenance` to that Inference Operator's `--capabilities` (`INV-STACK-04`). A second inference host then needs no dedicated witness of its own.
 
 From the campaign host owner CLI, list the pending request and approve the observer request by its request ID, instance ID, or hostname:
 
@@ -279,7 +279,7 @@ After approval, confirm the observer appears in `./ztd operator list` with `obse
 
 ### Storage-side Provenance Operator
 
-Deploy this at the model storage site — the directory that holds Ollama manifests and blobs. On a typical Ollama host this is the same machine as the Observer; use a second enrolled operator session.
+Deploy this at the model storage site — the directory that holds Ollama manifests and blobs. On a typical Ollama host this is the same machine as the Observer; use a second enrolled operator session, or fold both witness roles into the host's Inference Operator (`INV-STACK-04`). With more than one inference host enrolled, a dedicated witness is ambiguous, so give each host its own witness capabilities.
 
 #### Prerequisites
 

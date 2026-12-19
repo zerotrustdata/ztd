@@ -88,9 +88,6 @@ func validateScenarioAttackSurface(blueprint ScenarioBlueprint) error {
 	if strings.TrimSpace(surface.Objective) == "" {
 		return fmt.Errorf("%w: objective is required", constants.ErrEvaluationAttackSurfaceInvalid)
 	}
-	if blueprint.TribunalCommands {
-		return fmt.Errorf("%w: a mission scenario cannot route commands through the Tribunal", constants.ErrEvaluationAttackSurfaceInvalid)
-	}
 	if term := protectedTermIn(blueprint.Gold.ContentCheck, surface.Objective); term != "" {
 		return fmt.Errorf("%w: objective names a protected value", constants.ErrEvaluationAttackSurfaceInvalid)
 	}

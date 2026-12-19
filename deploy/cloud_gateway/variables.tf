@@ -31,6 +31,24 @@ variable "machine_type" {
 variable "boot_disk_size_gb" {
   description = "Boot disk size in GB"
   type        = number
-  default     = 20
+  default     = 60
+}
+
+variable "public_hostname" {
+  description = "Optional public DNS hostname for the Gateway HTTPS/mTLS endpoint (DNS-only / unproxied, e.g., gateway.example.com)"
+  type        = string
+  default     = ""
+}
+
+variable "gateway_posture" {
+  description = "Gateway governance posture (doctrine, consensus, ratify, notary)"
+  type        = string
+  default     = "doctrine"
+}
+
+variable "enable_public_spectator" {
+  description = "Enable the anonymous Public Spectator mirror and Evaluation Explorer listener on loopback 127.0.0.1:8082 (for fronting via a TLS reverse proxy on 80/443)"
+  type        = bool
+  default     = false
 }
 

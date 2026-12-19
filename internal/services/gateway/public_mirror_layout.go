@@ -153,7 +153,7 @@ func (m *PublicMirrorServer) LayoutState(ctx context.Context, requestedSource st
 		pointer.HighWaterSequence = readModel.sequence
 		pointer.FeedChainHash = readModel.feedChainHash
 		pointer.WithdrawalDigest = readModel.withdrawalDigest
-		pointer.HistoryFirstSequence = summary.RetainedFromSequence
+		pointer.HistoryFirstSequence = readModel.retainedFromSequence
 	}
 	root := ""
 	head, found, err := m.store.ProofHead(ctx, sourceID)
@@ -345,6 +345,11 @@ func (m *PublicMirrorServer) pruneLayoutReadModels(now time.Time) {
 func (m *PublicMirrorServer) discardLayoutReadModels() {
 	m.layout.readModels = nil
 	m.layout.readModelWithdrawalVersion++
+	m.snapshotIndex = nil
+	m.bootstrapCache = nil
+	m.bootstrapBuildMu.Lock()
+	m.bootstrapBuilds = nil
+	m.bootstrapBuildMu.Unlock()
 }
 
 // activePublicRuns returns the runs whose latest explorer summary is queued or
@@ -356,6 +361,18 @@ func (m *PublicMirrorServer) activePublicRuns(ctx context.Context, sourceID stri
 	case models.CampaignFreshnessSourceOffline, models.CampaignFreshnessIntentionallyStopped, models.CampaignFreshnessSafetyStopped:
 		return []models.PublicLiveRun{}, nil
 	}
+	m.writeMu.Lock()
+	resolvedID, summary := m.sourceView(sourceID)
+	if summary != nil {
+		if idx := m.snapshotIndex[resolvedID]; idx != nil &&
+			idx.withdrawalVersion == m.layout.readModelWithdrawalVersion &&
+			idx.sequence == summary.HighWaterSequence {
+			runs := idx.activeRuns()
+			m.writeMu.Unlock()
+			return runs, nil
+		}
+	}
+	m.writeMu.Unlock()
 	records, err := m.store.snapshotRecordsOfKind(ctx, sourceID, constants.ExplorerKindEvaluationSummary)
 	if err != nil {
 		return nil, fmt.Errorf("mirror layout: read summary records: %w", err)
@@ -533,8 +550,6 @@ func (m *PublicMirrorServer) handleLayoutPointer(w http.ResponseWriter, r *http.
 		return
 	}
 	sourceID, _ := m.sourceView(r.URL.Query().Get("source"))
-	m.layout.pointerMu.Lock()
-	defer m.layout.pointerMu.Unlock()
 	state, err := m.LayoutState(r.Context(), sourceID)
 	if err != nil {
 		m.writeStoreUnavailable(w, r, "mirror: compose layout pointer", err)
@@ -542,6 +557,15 @@ func (m *PublicMirrorServer) handleLayoutPointer(w http.ResponseWriter, r *http.
 	}
 	pointer := state.Pointer
 	content := publicPointerContent(pointer)
+	m.layout.pointerMu.Lock()
+	defer m.layout.pointerMu.Unlock()
+	if m.layout.pointerContent.SourceID == content.SourceID &&
+		m.layout.pointerContent.WithdrawalDigest == content.WithdrawalDigest &&
+		m.layout.pointerContent.HighWaterSequence > content.HighWaterSequence {
+		w.Header().Set(constants.HeaderCacheControl, constants.PublicLayoutCachePointer)
+		m.writeJSON(w, http.StatusOK, m.layout.pointer)
+		return
+	}
 	if content != m.layout.pointerContent {
 		pointer.Revision = nextPublicFeedPointerRevision(m.layout.pointer.Revision, time.Now())
 		if m.layout.signer != nil {
