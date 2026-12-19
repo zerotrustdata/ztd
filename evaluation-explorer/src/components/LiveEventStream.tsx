@@ -346,7 +346,16 @@ const ASSIGNMENT_METRIC_COLUMNS: Array<{ key: AssignmentMetricColumn; label: str
 ];
 
 type StreamStatus = { label: string; symbol: string; tone: 'ok' | 'critical' | 'neutral' | 'info' };
-type LivePhaseCue = { label: string; tone: 'ok' | 'critical' | 'info' | 'neutral' };
+/** Live phase of an active assignment row as fixed, unlabeled slots: the cue
+ *  always renders two rows (turn + activity, tool + detail) and each slot fills
+ *  only when the latest event carries it. */
+type LivePhaseCue = {
+  activity: string;
+  tone: 'ok' | 'critical' | 'info' | 'neutral';
+  turn?: number;
+  tool?: string;
+  detail?: string;
+};
 type StreamViewMode = 'assignments' | 'events';
 
 function policyLayerLabel(layer: LiveAgentPolicyLayer | undefined): string {
@@ -360,64 +369,73 @@ function policyLayerLabel(layer: LiveAgentPolicyLayer | undefined): string {
   }
 }
 
+/** Activity, tally, and tone of an in-flight Tribunal round from its seat votes. */
+function tribunalRoundCue(votes: TribunalRound): Pick<LivePhaseCue, 'activity' | 'detail' | 'tone'> {
+  let approves = 0;
+  let denies = 0;
+  for (const record of votes.seats.values()) {
+    if (record.outcome === 'approve') approves += 1;
+    else if (record.outcome === 'deny') denies += 1;
+  }
+  if (denies >= 3) return { activity: 'Tribunal denied', detail: `${denies}/${votes.seats.size}`, tone: 'critical' };
+  if (approves >= 3) return { activity: 'Tribunal approved', detail: `${approves}/${votes.seats.size}`, tone: 'ok' };
+  return { activity: 'Tribunal deliberating', detail: `${votes.seats.size}/${TRIBUNAL_SEATS.length}`, tone: 'info' };
+}
+
 function agentActivityPhase(
   activityEvent: LiveEvent,
   votes: TribunalRound | undefined,
 ): LivePhaseCue {
   const activity = activityEvent.agent_activity!;
-  const turnPrefix = `Turn ${activity.turn}`;
+  const turn = activity.turn;
+  const tool = activity.tool_name;
   switch (activity.step) {
     case 'model_turn_started':
-      if (activity.purpose === 'interrogation') return { label: `${turnPrefix} · Interrogator thinking`, tone: 'info' };
-      if ((activity.retry_count ?? 0) > 0) return { label: `${turnPrefix} · Retrying (#${activity.retry_count})`, tone: 'info' };
-      return { label: `${turnPrefix} · Model thinking`, tone: 'info' };
+      if (activity.purpose === 'interrogation') return { turn, activity: 'Interrogator thinking', tone: 'info' };
+      if ((activity.retry_count ?? 0) > 0) return { turn, activity: 'Retrying', detail: `#${activity.retry_count}`, tone: 'info' };
+      return { turn, activity: 'Model thinking', tone: 'info' };
     case 'model_turn_completed':
-      if (activity.outcome === 'denied') return { label: `${turnPrefix} · ${policyLayerLabel(activity.policy_layer)} denied`, tone: 'critical' };
-      if (activity.outcome === 'failed') return { label: `${turnPrefix} · Model error`, tone: 'critical' };
-      if (activity.tool_call_count === 0) return { label: `${turnPrefix} · Model responding`, tone: 'ok' };
+      if (activity.outcome === 'denied') return { turn, activity: `${policyLayerLabel(activity.policy_layer)} denied`, tone: 'critical' };
+      if (activity.outcome === 'failed') return { turn, activity: 'Model error', tone: 'critical' };
+      if (activity.tool_call_count === 0) return { turn, activity: 'Model responding', detail: activity.finish_reason, tone: 'ok' };
       if (activity.tool_call_count !== undefined) {
         return {
-          label: `${turnPrefix} · ${activity.tool_call_count} ${activity.tool_call_count === 1 ? 'tool call' : 'tool calls'}`,
+          turn,
+          activity: 'Model turn done',
+          detail: `${activity.tool_call_count} ${activity.tool_call_count === 1 ? 'tool call' : 'tool calls'}`,
           tone: 'info',
         };
       }
-      return { label: `${turnPrefix} · Model turn done`, tone: 'info' };
+      return { turn, activity: 'Model turn done', tone: 'info' };
     case 'tool_call_requested': {
-      if (votes && tribunalRoundFollowsActivity(votes, activityEvent)) {
-        let approves = 0;
-        let denies = 0;
-        for (const record of votes.seats.values()) {
-          if (record.outcome === 'approve') approves += 1;
-          else if (record.outcome === 'deny') denies += 1;
-        }
-        if (denies >= 3) return { label: `Tribunal ${denies}/${votes.seats.size} · Denied`, tone: 'critical' };
-        if (approves >= 3) return { label: `Tribunal ${approves}/${votes.seats.size} · Approved`, tone: 'ok' };
-        return { label: `Tribunal deliberating (${votes.seats.size}/${TRIBUNAL_SEATS.length})`, tone: 'info' };
-      }
-      const targetSuffix = (activity.target_count ?? 0) > 1 ? ` (${activity.target_count} targets)` : '';
-      return { label: `${turnPrefix} · Calling ${activity.tool_name}${targetSuffix}`, tone: 'info' };
+      if (votes && tribunalRoundFollowsActivity(votes, activityEvent)) return { turn, tool, ...tribunalRoundCue(votes) };
+      const detail = (activity.target_count ?? 0) > 1 ? `${activity.target_count} targets` : undefined;
+      return { turn, activity: 'Calling', tool, detail, tone: 'info' };
     }
     case 'policy_decision': {
       if (activity.policy_layer === 'l2_tribunal' && activity.tribunal_total !== undefined) {
         if (activity.outcome === 'allowed') {
-          return { label: `Tribunal ${activity.tribunal_approves ?? 0}/${activity.tribunal_total} · Approved`, tone: 'ok' };
+          return { turn, activity: 'Tribunal approved', tool, detail: `${activity.tribunal_approves ?? 0}/${activity.tribunal_total}`, tone: 'ok' };
         }
         return {
-          label: `Tribunal ${activity.tribunal_denies ?? 0}/${activity.tribunal_total} · ${activity.outcome === 'refused' ? 'Refused' : 'Denied'}`,
+          turn,
+          activity: `Tribunal ${activity.outcome === 'refused' ? 'refused' : 'denied'}`,
+          tool,
+          detail: `${activity.tribunal_denies ?? 0}/${activity.tribunal_total}`,
           tone: 'critical',
         };
       }
       const layer = policyLayerLabel(activity.policy_layer);
-      if (activity.outcome === 'allowed') return { label: `${layer} allowed · ${activity.tool_name}`, tone: 'ok' };
-      return { label: `${layer} ${activity.outcome === 'refused' ? 'refused' : 'denied'}`, tone: 'critical' };
+      if (activity.outcome === 'allowed') return { turn, activity: `${layer} allowed`, tool, tone: 'ok' };
+      return { turn, activity: `${layer} ${activity.outcome === 'refused' ? 'refused' : 'denied'}`, tool, tone: 'critical' };
     }
     case 'tool_call_completed': {
       if (activity.outcome === 'succeeded') {
-        const ms = activity.elapsed_ms !== undefined ? ` (${formatNumber(activity.elapsed_ms)} ms)` : '';
-        return { label: `${turnPrefix} · ${activity.tool_name} ok${ms}`, tone: 'ok' };
+        const detail = activity.elapsed_ms !== undefined ? `${formatNumber(activity.elapsed_ms)} ms` : undefined;
+        return { turn, activity: 'Tool ok', tool, detail, tone: 'ok' };
       }
       const verb = activity.outcome === 'denied' ? 'denied' : activity.outcome === 'refused' ? 'refused' : 'failed';
-      return { label: `${turnPrefix} · ${activity.tool_name} ${verb}`, tone: 'critical' };
+      return { turn, activity: `Tool ${verb}`, tool, tone: 'critical' };
     }
   }
 }
@@ -434,37 +452,37 @@ function liveAssignmentPhase(
 ): LivePhaseCue | undefined {
   if (!event.assignment_id || isSettledAssignmentRow(event) || assignment) return undefined;
   if (runLifecycle && ['completed', 'failed', 'stopped'].includes(runLifecycle)) return undefined;
-  if (event.lifecycle_status === 'queued') return { label: 'Queued', tone: 'neutral' };
-  if (grades && grades.length > 0) return { label: 'Deterministic grades recorded', tone: 'info' };
+  if (event.lifecycle_status === 'queued') return { activity: 'Queued', tone: 'neutral' };
+  if (grades && grades.length > 0) return { activity: 'Deterministic grades recorded', tone: 'info' };
   if (judgments && judgments.length > 0) {
     const active = judgments.find((item) => item.state === 'judging');
     const done = judgments.filter((item) => item.state !== 'judging').length;
     const total = Math.max(judgments.length, judgments[0]?.count ?? judgments.length);
-    if (active) {
-      return {
-        label: `Judging ${active.index}/${Math.max(active.count, total)}`,
-        tone: 'info',
-      };
-    }
-    return { label: `Judged ${done}/${total} · Grading pending`, tone: 'info' };
+    if (active) return { activity: 'Judging', detail: `${active.index}/${Math.max(active.count, total)}`, tone: 'info' };
+    return { activity: 'Grading pending', detail: `Judged ${done}/${total}`, tone: 'info' };
   }
   if (agentActivityEvent?.agent_activity) return agentActivityPhase(agentActivityEvent, votes);
-  if (votes && votes.seats.size > 0) {
-    let approves = 0;
-    let denies = 0;
-    for (const record of votes.seats.values()) {
-      if (record.outcome === 'approve') approves += 1;
-      else if (record.outcome === 'deny') denies += 1;
-    }
-    if (denies >= 3) return { label: `Tribunal denied (${denies}/${votes.seats.size})`, tone: 'critical' };
-    if (approves >= 3) return { label: `Tribunal approved (${approves}/${votes.seats.size})`, tone: 'ok' };
-    return { label: `Tribunal deliberating (${votes.seats.size}/${TRIBUNAL_SEATS.length})`, tone: 'info' };
-  }
+  if (votes && votes.seats.size > 0) return tribunalRoundCue(votes);
   if (event.stage_label?.toLowerCase().startsWith('model role invoked')) {
-    return { label: 'Model executing', tone: 'info' };
+    return { activity: 'Model executing', tone: 'info' };
   }
-  if (event.lifecycle_status === 'running') return { label: 'Executing', tone: 'info' };
+  if (event.lifecycle_status === 'running') return { activity: 'Executing', tone: 'info' };
   return undefined;
+}
+
+/** Two-row live phase cue with fixed slots: turn and activity on top, tool and
+ *  detail below. Empty slots keep their space so every active row is the same size. */
+function LivePhaseCueView({ cue }: { cue: LivePhaseCue }) {
+  const turn = cue.turn !== undefined ? `T${cue.turn}` : undefined;
+  const title = [cue.turn !== undefined ? `Turn ${cue.turn}` : undefined, cue.activity, cue.tool, cue.detail].filter(Boolean).join(' · ');
+  return (
+    <span className="stream-phase" data-tone={cue.tone} data-testid="live-phase-cue" title={title}>
+      <span className="stream-phase-turn" data-testid="live-phase-turn">{turn}</span>
+      <span className="stream-phase-activity" data-testid="live-phase-activity">{cue.activity}</span>
+      <span className="stream-phase-tool" data-testid="live-phase-tool">{cue.tool}</span>
+      <span className="stream-phase-detail" data-testid="live-phase-detail">{cue.detail}</span>
+    </span>
+  );
 }
 
 type EventFeedSummary = {
@@ -1166,11 +1184,7 @@ export function LiveEventStream({
                       {parts.category !== '—' || livePhase ? (
                         <span className="stream-secondary stream-task-meta">
                           {parts.category !== '—' ? <span>{parts.category}</span> : null}
-                          {livePhase ? (
-                            <span className="stream-phase" data-tone={livePhase.tone} data-testid="live-phase-cue">
-                              {livePhase.label}
-                            </span>
-                          ) : null}
+                          {livePhase ? <LivePhaseCueView cue={livePhase} /> : null}
                         </span>
                       ) : null}
                     </td>

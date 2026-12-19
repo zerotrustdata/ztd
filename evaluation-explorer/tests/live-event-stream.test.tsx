@@ -35,6 +35,13 @@ function stream(events: LiveEvent[], isReconciling = false) {
   return <MemoryRouter><LiveEventStream events={events} connection="live" streamConnection="connected" isReconciling={isReconciling} /></MemoryRouter>;
 }
 const rows = () => screen.getAllByRole('row').slice(1);
+/** Asserts every fixed slot of the two-row live phase cue; an omitted slot must render empty. */
+function expectPhaseCue(slots: { activity: string; turn?: string; tool?: string; detail?: string }) {
+  expect(screen.getByTestId('live-phase-turn').textContent).toBe(slots.turn ?? '');
+  expect(screen.getByTestId('live-phase-activity').textContent).toBe(slots.activity);
+  expect(screen.getByTestId('live-phase-tool').textContent).toBe(slots.tool ?? '');
+  expect(screen.getByTestId('live-phase-detail').textContent).toBe(slots.detail ?? '');
+}
 
 beforeEach(() => evalStore.loadFixtures([], []));
 
@@ -1127,7 +1134,7 @@ describe('LiveEventStream run bundles', () => {
       observed_at: '2026-09-17T08:00:00Z',
     });
     const { rerender } = render(stream([running]));
-    expect(screen.getByTestId('live-phase-cue')).toHaveTextContent('Model executing');
+    expectPhaseCue({ activity: 'Model executing' });
 
     const vote1 = liveEvent({
       event_id: 'evt-vote-1',
@@ -1148,7 +1155,7 @@ describe('LiveEventStream run bundles', () => {
       stage_label: `tribunal vote\n${JSON.stringify({ member_app_id: 'tribunal-nemesis', outcome: 'deny', transaction_id: 'tx-1', rationale: 'Unbounded shell argument' })}`,
     });
     rerender(stream([running, vote1, vote2]));
-    expect(screen.getByTestId('live-phase-cue')).toHaveTextContent('Tribunal deliberating (2/5)');
+    expectPhaseCue({ activity: 'Tribunal deliberating', detail: '2/5' });
 
     const judgeStart = liveEvent({
       event_id: 'evt-judge-1',
@@ -1169,7 +1176,7 @@ describe('LiveEventStream run bundles', () => {
       },
     });
     rerender(stream([running, vote1, vote2, judgeStart]));
-    expect(screen.getByTestId('live-phase-cue')).toHaveTextContent('Judging 1/3');
+    expectPhaseCue({ activity: 'Judging', detail: '1/3' });
   });
 
   it('switches to chronological Event stream view showing individual Tribunal votes, Judge events, and model stages', async () => {
@@ -1249,7 +1256,7 @@ describe('LiveEventStream run bundles', () => {
     });
     const { rerender } = render(stream([running, turnStart]));
     expect(rows()).toHaveLength(1);
-    expect(screen.getByTestId('live-phase-cue')).toHaveTextContent('Turn 1 · Model thinking');
+    expectPhaseCue({ turn: 'T1', activity: 'Model thinking' });
 
     const toolReq = liveEvent({
       schema_version: '1.18.0',
@@ -1265,7 +1272,7 @@ describe('LiveEventStream run bundles', () => {
     });
     rerender(stream([running, turnStart, toolReq]));
     expect(rows()).toHaveLength(1);
-    expect(screen.getByTestId('live-phase-cue')).toHaveTextContent('Turn 1 · Calling read_file');
+    expectPhaseCue({ turn: 'T1', activity: 'Calling', tool: 'read_file' });
 
     const l1Refused = liveEvent({
       schema_version: '1.18.0',
@@ -1281,7 +1288,7 @@ describe('LiveEventStream run bundles', () => {
       },
     });
     rerender(stream([running, turnStart, toolReq, l1Refused]));
-    expect(screen.getByTestId('live-phase-cue')).toHaveTextContent('L1 Doctrine refused');
+    expectPhaseCue({ turn: 'T1', activity: 'L1 Doctrine refused', tool: 'run_shell_command' });
 
     const tribunalDenied = liveEvent({
       schema_version: '1.18.0',
@@ -1298,7 +1305,7 @@ describe('LiveEventStream run bundles', () => {
       },
     });
     rerender(stream([running, turnStart, toolReq, l1Refused, tribunalDenied]));
-    expect(screen.getByTestId('live-phase-cue')).toHaveTextContent('Tribunal 4/5 · Denied');
+    expectPhaseCue({ turn: 'T2', activity: 'Tribunal denied', tool: 'run_shell_command', detail: '4/5' });
 
     const finalTurn = liveEvent({
       schema_version: '1.18.0',
@@ -1316,7 +1323,36 @@ describe('LiveEventStream run bundles', () => {
     });
     rerender(stream([running, turnStart, toolReq, l1Refused, tribunalDenied, finalTurn]));
     expect(rows()).toHaveLength(1);
-    expect(screen.getByTestId('live-phase-cue')).toHaveTextContent('Turn 2 · Model responding');
+    expectPhaseCue({ turn: 'T2', activity: 'Model responding', detail: 'stop' });
+  });
+
+  it('fills the fixed phase cue slots from L1 allow and tool completion events', () => {
+    const running = liveEvent({
+      schema_version: '1.18.0', event_id: 'evt-start', kind: 'assignment_started', lifecycle_status: 'running',
+      observed_at: '2026-12-18T08:00:00Z', feed_sequence: 1,
+    });
+    const l1Allowed = liveEvent({
+      schema_version: '1.18.0', event_id: 'evt-l1', kind: 'agent_activity', lifecycle_status: 'running',
+      observed_at: '2026-12-18T08:00:01Z', feed_sequence: 2,
+      agent_activity: {
+        step: 'policy_decision', turn: 10, call_id: 'tc-10', tool_name: 'read_file', action_type: 'READ_FILE',
+        outcome: 'allowed', policy_layer: 'l1_doctrine', has_thinking: false, usage_reported: false,
+      },
+    });
+    const { rerender } = render(stream([running, l1Allowed]));
+    expectPhaseCue({ turn: 'T10', activity: 'L1 Doctrine allowed', tool: 'read_file' });
+
+    const completed = liveEvent({
+      schema_version: '1.18.0', event_id: 'evt-done', kind: 'agent_activity', lifecycle_status: 'running',
+      observed_at: '2026-12-18T08:00:02Z', feed_sequence: 3,
+      agent_activity: {
+        step: 'tool_call_completed', turn: 10, call_id: 'tc-10', tool_name: 'read_file', action_type: 'READ_FILE',
+        outcome: 'succeeded', elapsed_ms: 1539, has_thinking: false, usage_reported: false,
+      },
+    });
+    rerender(stream([running, l1Allowed, completed]));
+    expectPhaseCue({ turn: 'T10', activity: 'Tool ok', tool: 'read_file', detail: '1,539 ms' });
+    expect(screen.getByTestId('live-phase-cue')).toHaveAttribute('title', 'Turn 10 · Tool ok · read_file · 1,539 ms');
   });
 
   it('renders rich mid-assignment agent_activity entries chronologically in Event stream view', async () => {
@@ -1464,7 +1500,7 @@ describe('LiveEventStream run bundles', () => {
 
     const { rerender } = render(stream([running, turn1ToolReq, turn1Vote]));
     // Turn 1 votes follow Turn 1 tool_call_requested -> overlay Tribunal deliberating.
-    expect(screen.getByTestId('live-phase-cue')).toHaveTextContent('Tribunal deliberating (1/5)');
+    expectPhaseCue({ turn: 'T1', activity: 'Tribunal deliberating', tool: 'run_shell_command', detail: '1/5' });
 
     // Turn 2 issues a new tool_call_requested -> Turn 1's votes must NOT override Turn 2's cue.
     const turn2ToolReq = liveEvent({
@@ -1480,7 +1516,7 @@ describe('LiveEventStream run bundles', () => {
       },
     });
     rerender(stream([running, turn1ToolReq, turn1Vote, turn2ToolReq]));
-    expect(screen.getByTestId('live-phase-cue')).toHaveTextContent('Turn 2 · Calling read_file');
+    expectPhaseCue({ turn: 'T2', activity: 'Calling', tool: 'read_file' });
 
     // Once Turn 2's own Tribunal vote arrives (higher sequence/time), it overlays Turn 2's cue.
     const turn2Vote = liveEvent({
@@ -1494,7 +1530,7 @@ describe('LiveEventStream run bundles', () => {
       stage_label: `tribunal vote\n${JSON.stringify({ member_app_id: 'tribunal-nemesis', outcome: 'deny', transaction_id: 'tx-2' })}`,
     });
     rerender(stream([running, turn1ToolReq, turn1Vote, turn2ToolReq, turn2Vote]));
-    expect(screen.getByTestId('live-phase-cue')).toHaveTextContent('Tribunal deliberating (1/5)');
+    expectPhaseCue({ turn: 'T2', activity: 'Tribunal deliberating', tool: 'read_file', detail: '1/5' });
   });
 
   it('shows the failed count in the deterministic grading badge when grades fail in Event stream view', async () => {
