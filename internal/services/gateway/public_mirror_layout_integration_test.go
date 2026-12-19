@@ -316,6 +316,76 @@ func TestPublicMirrorLayout_ProofInvalidationRetainsFeedIndex(t *testing.T) {
 			assert.Equal(t, int64(0), coldSeeds.Load(), "proof invalidation must not trigger a SQLite cold seed")
 		})
 	}
+
+	t.Run("entries_only_segment_preserves_epochs_and_caches", func(t *testing.T) {
+		env := newMirrorTestEnv(t)
+		client := layoutClient(t)
+		ctx := t.Context()
+
+		batch := env.buildBatch([]models.PublicFeedRecord{
+			env.makeRecord(1, models.NewPublicFeedObject(map[string]string{
+				"kind":            "evaluation_summary",
+				"dataset_id":      campaignMirrorDatasetID("run-1"),
+				"run_id":          "run-1",
+				"lifecycle_state": string(models.RunLifecycleStatusCompleted),
+				"release":         "v1.16.0",
+				"release_basis":   constants.ReleaseBasisRecorded,
+				"schema_version":  "1.18.0",
+			})),
+		}, constants.PublicFeedZeroHashHex)
+		_, accepted := env.sendIngest(batch)
+		require.True(t, accepted.Accepted)
+
+		// Warm index, detail window, retained read model, and bootstrap cache.
+		pointerResp, pointerBody := layoutGet(t, client, env.publicServer.URL, "/pointer.json")
+		require.Equal(t, http.StatusOK, pointerResp.StatusCode)
+		var beforePointer models.PublicFeedPointer
+		require.NoError(t, json.Unmarshal(pointerBody, &beforePointer))
+
+		var coldSeeds atomic.Int64
+		env.mirror.afterColdSeed = func(_ string, _ int64) {
+			coldSeeds.Add(1)
+		}
+
+		env.mirror.writeMu.Lock()
+		idxBefore := env.mirror.snapshotIndex[env.sourceID]
+		feedEpochBefore := env.mirror.layout.feedWithdrawalVersion
+		layoutEpochBefore := env.mirror.layout.readModelWithdrawalVersion
+		env.mirror.writeMu.Unlock()
+
+		// Ingest an entries-only proof segment (no withdrawals).
+		fixtureBody := []byte(`{"scenario_id":"s1"}`)
+		fixtureEntry := makeTestCatalogEntry("scenario-s1.input.json", fixtureBody)
+		seg := makeTestSegment(env, 1, constants.PublicFeedZeroHashHex, []models.PublicProofCatalogEntry{fixtureEntry}, nil)
+		require.NoError(t, env.mirror.storeProofPackage(ctx, models.PublicProofIngestRequest{
+			SourceID:  env.sourceID,
+			Segment:   &seg,
+			Artifacts: []models.PublicProofIngestArtifact{{ArtifactID: fixtureEntry.ArtifactID, Content: fixtureBody}},
+		}))
+
+		// Both epochs and all caches must remain untouched.
+		env.mirror.writeMu.Lock()
+		assert.Same(t, idxBefore, env.mirror.snapshotIndex[env.sourceID])
+		assert.Equal(t, feedEpochBefore, env.mirror.layout.feedWithdrawalVersion)
+		assert.Equal(t, layoutEpochBefore, env.mirror.layout.readModelWithdrawalVersion)
+		_, detailOK := env.mirror.detailWindows[env.sourceID]
+		_, cacheOK := env.mirror.bootstrapCache[env.sourceID]
+		retainedCount := len(env.mirror.layout.readModels)
+		env.mirror.writeMu.Unlock()
+		assert.True(t, detailOK)
+		assert.True(t, cacheOK)
+		assert.NotZero(t, retainedCount)
+
+		// Previously advertised read model stays servable and pointer stays unchanged.
+		rmResp, _ := layoutGet(t, client, env.publicServer.URL, "/read-model/"+beforePointer.ReadModelSHA256+".json.gz")
+		assert.Equal(t, http.StatusOK, rmResp.StatusCode)
+		afterResp, afterBody := layoutGet(t, client, env.publicServer.URL, "/pointer.json")
+		require.Equal(t, http.StatusOK, afterResp.StatusCode)
+		var afterPointer models.PublicFeedPointer
+		require.NoError(t, json.Unmarshal(afterBody, &afterPointer))
+		assert.Equal(t, beforePointer.ReadModelSHA256, afterPointer.ReadModelSHA256)
+		assert.Zero(t, coldSeeds.Load())
+	})
 }
 
 func TestPublicMirrorLayout_DatasetWithdrawalInvalidatesFeedAndLayout(t *testing.T) {
@@ -516,6 +586,8 @@ func TestPublicMirrorLayout_PointerInstallRechecksWithdrawalEpoch(t *testing.T) 
 
 		paused := make(chan models.PublicFeedPointer, 1)
 		release := make(chan struct{})
+		var releaseOnce sync.Once
+		closeRelease := func() { releaseOnce.Do(func() { close(release) }) }
 		var pausedOnce sync.Once
 		env.mirror.afterLayoutState = func(_ string, state PublicLayoutState) {
 			if state.layoutEpoch == 0 {
@@ -532,7 +604,14 @@ func TestPublicMirrorLayout_PointerInstallRechecksWithdrawalEpoch(t *testing.T) 
 			err     error
 		}
 		reqADone := make(chan pointerResult, 1)
+		var reqAWG sync.WaitGroup
+		reqAWG.Add(1)
+		t.Cleanup(func() {
+			closeRelease()
+			reqAWG.Wait()
+		})
 		go func() {
+			defer reqAWG.Done()
 			resp, err := client.Get(env.publicServer.URL + "/pointer.json")
 			if err != nil {
 				reqADone <- pointerResult{err: err}
@@ -570,7 +649,7 @@ func TestPublicMirrorLayout_PointerInstallRechecksWithdrawalEpoch(t *testing.T) 
 
 		// Release Request A; it must detect the epoch mismatch, retry, and
 		// never overwrite pointerB with the pre-withdrawal pointer.
-		close(release)
+		closeRelease()
 		resA := <-reqADone
 		require.NoError(t, resA.err)
 		require.Equal(t, http.StatusOK, resA.status)
@@ -629,6 +708,8 @@ func TestPublicMirrorLayout_PointerInstallRechecksWithdrawalEpoch(t *testing.T) 
 
 		paused := make(chan struct{}, 1)
 		release := make(chan struct{})
+		var releaseOnce sync.Once
+		closeRelease := func() { releaseOnce.Do(func() { close(release) }) }
 		var pausedOnce sync.Once
 		env.mirror.afterLayoutState = func(_ string, state PublicLayoutState) {
 			if state.layoutEpoch == 0 {
@@ -645,7 +726,14 @@ func TestPublicMirrorLayout_PointerInstallRechecksWithdrawalEpoch(t *testing.T) 
 			err     error
 		}
 		reqDone := make(chan pointerResult, 1)
+		var reqWG sync.WaitGroup
+		reqWG.Add(1)
+		t.Cleanup(func() {
+			closeRelease()
+			reqWG.Wait()
+		})
 		go func() {
+			defer reqWG.Done()
 			resp, err := client.Get(env.publicServer.URL + "/pointer.json")
 			if err != nil {
 				reqDone <- pointerResult{err: err}
@@ -672,7 +760,7 @@ func TestPublicMirrorLayout_PointerInstallRechecksWithdrawalEpoch(t *testing.T) 
 			Segment:  &seg2,
 		}))
 
-		close(release)
+		closeRelease()
 		res := <-reqDone
 		require.NoError(t, res.err)
 		require.Equal(t, http.StatusOK, res.status)

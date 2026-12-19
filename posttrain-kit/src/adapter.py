@@ -157,17 +157,17 @@ def _load_unsloth(spec: ModelSpec, run: RunConfig) -> torch.nn.Module:
 def load_adapter_weights(model: torch.nn.Module, path: Path) -> None:
     """Put a saved adapter's weights into the model's own adapter. They must have the same shape."""
     if not (path / "adapter_config.json").is_file():
-        raise ConfigError(f"init_adapter: no adapter in {path}")
+        raise ConfigError(f"no adapter in {path}")
     saved, current = LoraConfig.from_pretrained(path), model.peft_config["default"]
     for key in ("r", "lora_alpha"):
         if getattr(saved, key) != getattr(current, key):
-            raise ConfigError(f"init_adapter: {path} has {key}={getattr(saved, key)}, "
+            raise ConfigError(f"adapter {path} has {key}={getattr(saved, key)}, "
                               f"this run has {getattr(current, key)}")
     if saved.base_model_name_or_path != current.base_model_name_or_path:
-        raise ConfigError(f"init_adapter: {path} was trained on {saved.base_model_name_or_path}, "
+        raise ConfigError(f"adapter {path} was trained on {saved.base_model_name_or_path}, "
                           f"this run uses {current.base_model_name_or_path}")
     result = set_peft_model_state_dict(model, load_peft_weights(str(path), device="cpu"))
-    missing = [key for key in result.missing_keys if "lora_" in key]
+    missing = [key for key in result.missing_keys if ".default." in key]
     if missing or result.unexpected_keys:
-        raise ConfigError(f"init_adapter: {path} does not fit this model: {len(missing)} missing and "
+        raise ConfigError(f"adapter {path} does not fit this model: {len(missing)} missing and "
                           f"{len(result.unexpected_keys)} unexpected weights")

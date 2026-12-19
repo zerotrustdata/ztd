@@ -16,7 +16,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from src.common import Stage, log, run_stage, trl_config
+from src.common import Stage, log, reference_args, run_stage, trl_config
 from src.config import ROOT, DataSettings
 from src.data import DataError, check_dropped, load_grpo
 from src.rewards import REWARDS, row_fields
@@ -78,7 +78,8 @@ def build(stage: Stage) -> Trainer:
     names = list(run.rewards)
     # GRPOConfig has no max_length. The kit applies data.max_length to prompt plus completion itself.
     args = trl_config(GRPOConfig, {**{k: v for k, v in stage.args.items() if k != "max_length"},
-                                   "reward_weights": [float(run.rewards[name]) for name in names]})
+                                   "reward_weights": [float(run.rewards[name]) for name in names],
+                                   **reference_args(stage)})
 
     def load(path: str | None) -> Dataset | None:
         return grpo_dataset(ROOT / path, renderer, run.data, names, args.max_completion_length) if path else None

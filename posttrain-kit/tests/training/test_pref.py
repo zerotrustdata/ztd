@@ -152,3 +152,19 @@ def test_resume_continues_as_if_never_interrupted(runner, loss) -> None:
     assert code == 0
     assert same(weights(out / "final"), finished)
     assert [row for row in untimed(out) if "loss" in row] == [row for row in metrics if "loss" in row]
+
+
+def test_a_full_fine_tune_compares_against_the_pinned_revision(runner, tiny_spec, monkeypatch) -> None:
+    """TRL loads this reference model itself, and would take the repo's main branch."""
+    from trl.trainer import dpo_trainer
+
+    revisions, load = [], dpo_trainer.create_model_from_path
+
+    def spy(*args, **kwargs):
+        revisions.append(kwargs.get("revision"))
+        return load(*args, **kwargs)
+
+    monkeypatch.setattr(dpo_trainer, "create_model_from_path", spy)
+    code, _ = run_pref(runner, "run", "dpo", lora=None, train={"max_steps": 1})
+    assert code == 0
+    assert revisions == [tiny_spec.revision]

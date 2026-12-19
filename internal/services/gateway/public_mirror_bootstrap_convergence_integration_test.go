@@ -208,7 +208,7 @@ func TestPublicBootstrapBackoff(t *testing.T) {
 func TestPublicMirrorBootstrap_ReadAfterWriteWaitsForFreshBuild(t *testing.T) {
 	env := newMirrorTestEnv(t)
 	env.mirror.anonymousRateMax = 100000
-	ctx := context.Background()
+	ctx := t.Context()
 
 	var seq int64
 	prevHash := cmSeedSummary(t, env, &seq)
@@ -251,7 +251,7 @@ func TestPublicMirrorBootstrap_ReadAfterWriteWaitsForFreshBuild(t *testing.T) {
 func TestPublicMirrorBootstrap_WithdrawalNeverServesStale(t *testing.T) {
 	env := newMirrorTestEnv(t)
 	env.mirror.anonymousRateMax = 100000
-	ctx := context.Background()
+	ctx := t.Context()
 
 	var seq int64
 	prevHash := cmSeedSummary(t, env, &seq)
@@ -273,6 +273,9 @@ func TestPublicMirrorBootstrap_WithdrawalNeverServesStale(t *testing.T) {
 	// deterministically lands while the pre-withdrawal build is in flight.
 	coldSeeded := make(chan struct{}, 1)
 	releaseColdSeed := make(chan struct{})
+	var releaseOnce sync.Once
+	closeRelease := func() { releaseOnce.Do(func() { close(releaseColdSeed) }) }
+	t.Cleanup(closeRelease)
 	var pauseOnce sync.Once
 	env.mirror.afterColdSeed = func(_ string, _ int64) {
 		pauseOnce.Do(func() {
@@ -283,9 +286,11 @@ func TestPublicMirrorBootstrap_WithdrawalNeverServesStale(t *testing.T) {
 
 	// Start a build flight at the current epochs, wait until it has captured
 	// the pre-withdrawal cold stream, then withdraw the run.
+	env.mirror.writeMu.Lock()
 	env.mirror.bootstrapBuildMu.Lock()
 	flight := env.mirror.startBootstrapFlightLocked(env.sourceID, feedEpoch, layoutEpoch)
 	env.mirror.bootstrapBuildMu.Unlock()
+	env.mirror.writeMu.Unlock()
 	require.NotNil(t, flight)
 
 	select {
@@ -295,7 +300,7 @@ func TestPublicMirrorBootstrap_WithdrawalNeverServesStale(t *testing.T) {
 	}
 
 	require.NoError(t, env.mirror.WithdrawCampaignDataset(ctx, "run-1"))
-	close(releaseColdSeed)
+	closeRelease()
 
 	select {
 	case <-flight.done:
@@ -304,24 +309,16 @@ func TestPublicMirrorBootstrap_WithdrawalNeverServesStale(t *testing.T) {
 	}
 	require.True(t, flight.obsolete.Load(), "withdrawal must mark the in-flight old-epoch build obsolete")
 
-	// No pre-withdrawal entry may survive: whatever the interleaving, an
-	// installed entry must carry the post-withdrawal epochs and exclude the
-	// withdrawn run (a build that captured the old epochs cannot install
-	// after the epoch bump, and the withdrawal discards retained entries).
+	// No pre-withdrawal entry may survive: the obsolete flight cannot install
+	// into bootstrapCache after the epoch bump.
 	env.mirror.writeMu.Lock()
-	cachedAfter, installed := env.mirror.bootstrapCache[env.sourceID]
+	_, installed := env.mirror.bootstrapCache[env.sourceID]
 	currentFeedEpoch := env.mirror.layout.feedWithdrawalVersion
 	currentLayoutEpoch := env.mirror.layout.readModelWithdrawalVersion
 	env.mirror.writeMu.Unlock()
 	require.NotEqual(t, feedEpoch, currentFeedEpoch, "dataset withdrawal must bump the feed epoch")
 	require.NotEqual(t, layoutEpoch, currentLayoutEpoch, "dataset withdrawal must bump the layout epoch")
-	if installed {
-		require.Equal(t, currentFeedEpoch, cachedAfter.cursor.feedEpoch, "pre-withdrawal feed epoch must not survive")
-		require.Equal(t, currentLayoutEpoch, cachedAfter.cursor.layoutEpoch, "pre-withdrawal layout epoch must not survive")
-		var after models.PublicFeedBootstrap
-		require.NoError(t, json.Unmarshal(cachedAfter.jsonBytes, &after))
-		cmAssertNoRun(t, after, "run-1")
-	}
+	require.False(t, installed, "obsolete pre-withdrawal flight must not install into bootstrapCache")
 
 	// The next read builds fresh and excludes every withdrawn record.
 	cached, err = env.mirror.currentBootstrapCached(ctx, env.sourceID)
@@ -336,7 +333,7 @@ func TestPublicMirrorBootstrap_WithdrawalNeverServesStale(t *testing.T) {
 // that the backoff expires so recovery is possible.
 func TestPublicMirrorBootstrap_FailureBackoff(t *testing.T) {
 	env := newMirrorTestEnv(t)
-	ctx := context.Background()
+	ctx := t.Context()
 
 	var seq int64
 	cmSeedSummary(t, env, &seq)
@@ -353,10 +350,11 @@ func TestPublicMirrorBootstrap_FailureBackoff(t *testing.T) {
 	require.Equal(t, 1, failure.consecutive)
 	require.Error(t, failure.lastErr)
 
-	// The next request inside the backoff window fails fast and starts no build.
+	// The next request inside the backoff window fails fast wrapping the prior
+	// cause and starts no new build.
 	start := time.Now()
 	_, err = env.mirror.currentBootstrapCached(ctx, env.sourceID)
-	require.ErrorContains(t, err, "backing off")
+	require.ErrorIs(t, err, failure.lastErr)
 	require.Less(t, time.Since(start), 5*time.Second)
 	require.False(t, cmBuildInFlight(env))
 	env.mirror.bootstrapBuildMu.Lock()
@@ -374,7 +372,6 @@ func TestPublicMirrorBootstrap_FailureBackoff(t *testing.T) {
 
 	_, err = env.mirror.currentBootstrapCached(ctx, env.sourceID)
 	require.Error(t, err)
-	require.NotContains(t, err.Error(), "backing off")
 	env.mirror.bootstrapBuildMu.Lock()
 	consecutive = env.mirror.bootstrapFailures[env.sourceID].consecutive
 	env.mirror.bootstrapBuildMu.Unlock()
@@ -586,6 +583,8 @@ func TestPublicMirrorBootstrap_NewReaderRevalidatesOlderFlight(t *testing.T) {
 
 		captured1 := make(chan int64, 1)
 		releaseFlight1 := make(chan struct{})
+		var releaseOnce sync.Once
+		closeRelease := func() { releaseOnce.Do(func() { close(releaseFlight1) }) }
 		var captureOnce sync.Once
 		env.mirror.afterBootstrapCapture = func(_ string, cap bootstrapSnapshotCapture) {
 			captureOnce.Do(func() {
@@ -613,8 +612,15 @@ func TestPublicMirrorBootstrap_NewReaderRevalidatesOlderFlight(t *testing.T) {
 			cached cachedBootstrapSnapshot
 			err    error
 		}
+		var readersWG sync.WaitGroup
+		t.Cleanup(func() {
+			closeRelease()
+			readersWG.Wait()
+		})
 		reader1Done := make(chan bootstrapResult, 1)
+		readersWG.Add(1)
 		go func() {
+			defer readersWG.Done()
 			cached, err := env.mirror.currentBootstrapCached(ctx, env.sourceID)
 			reader1Done <- bootstrapResult{cached: cached, err: err}
 		}()
@@ -636,7 +642,9 @@ func TestPublicMirrorBootstrap_NewReaderRevalidatesOlderFlight(t *testing.T) {
 
 		// Start Reader 2 after batch2 committed: it observes seq2 and joins flight 1.
 		reader2Done := make(chan bootstrapResult, 1)
+		readersWG.Add(1)
 		go func() {
+			defer readersWG.Done()
 			cached, err := env.mirror.currentBootstrapCached(ctx, env.sourceID)
 			reader2Done <- bootstrapResult{cached: cached, err: err}
 		}()
@@ -650,7 +658,7 @@ func TestPublicMirrorBootstrap_NewReaderRevalidatesOlderFlight(t *testing.T) {
 			t.Fatal("reader 2 did not join flight 1")
 		}
 
-		close(releaseFlight1)
+		closeRelease()
 
 		res1 := <-reader1Done
 		require.NoError(t, res1.err)
@@ -684,6 +692,8 @@ func TestPublicMirrorBootstrap_NewReaderRevalidatesOlderFlight(t *testing.T) {
 
 		captured1 := make(chan models.CampaignFreshness, 1)
 		releaseFlight1 := make(chan struct{})
+		var releaseOnce sync.Once
+		closeRelease := func() { releaseOnce.Do(func() { close(releaseFlight1) }) }
 		var captureOnce sync.Once
 		env.mirror.afterBootstrapCapture = func(_ string, cap bootstrapSnapshotCapture) {
 			captureOnce.Do(func() {
@@ -704,8 +714,15 @@ func TestPublicMirrorBootstrap_NewReaderRevalidatesOlderFlight(t *testing.T) {
 			cached cachedBootstrapSnapshot
 			err    error
 		}
+		var readersWG sync.WaitGroup
+		t.Cleanup(func() {
+			closeRelease()
+			readersWG.Wait()
+		})
 		reader1Done := make(chan bootstrapResult, 1)
+		readersWG.Add(1)
 		go func() {
+			defer readersWG.Done()
 			cached, err := env.mirror.currentBootstrapCached(ctx, env.sourceID)
 			reader1Done <- bootstrapResult{cached: cached, err: err}
 		}()
@@ -723,7 +740,9 @@ func TestPublicMirrorBootstrap_NewReaderRevalidatesOlderFlight(t *testing.T) {
 		nowMu.Unlock()
 
 		reader2Done := make(chan bootstrapResult, 1)
+		readersWG.Add(1)
 		go func() {
+			defer readersWG.Done()
 			cached, err := env.mirror.currentBootstrapCached(ctx, env.sourceID)
 			reader2Done <- bootstrapResult{cached: cached, err: err}
 		}()
@@ -734,7 +753,7 @@ func TestPublicMirrorBootstrap_NewReaderRevalidatesOlderFlight(t *testing.T) {
 			t.Fatal("reader 2 did not join flight 1")
 		}
 
-		close(releaseFlight1)
+		closeRelease()
 
 		res1 := <-reader1Done
 		require.NoError(t, res1.err)
@@ -792,9 +811,17 @@ func TestPublicMirrorBootstrap_InvalidationCancelsFlight(t *testing.T) {
 				cached cachedBootstrapSnapshot
 				err    error
 			}
+			readerCtx, cancelReader := context.WithCancel(ctx)
 			readerDone := make(chan bootstrapResult, 1)
+			var readerWG sync.WaitGroup
+			readerWG.Add(1)
+			t.Cleanup(func() {
+				cancelReader()
+				readerWG.Wait()
+			})
 			go func() {
-				cached, err := env.mirror.currentBootstrapCached(ctx, env.sourceID)
+				defer readerWG.Done()
+				cached, err := env.mirror.currentBootstrapCached(readerCtx, env.sourceID)
 				readerDone <- bootstrapResult{cached: cached, err: err}
 			}()
 
@@ -869,6 +896,9 @@ func TestPublicMirrorBootstrap_ObsoleteFlightCannotPublishBackoff(t *testing.T) 
 		flight1Started := make(chan struct{}, 1)
 		flight1Completing := make(chan error, 1)
 		releaseFlight1Complete := make(chan struct{})
+		var releaseOnce sync.Once
+		closeRelease := func() { releaseOnce.Do(func() { close(releaseFlight1Complete) }) }
+		t.Cleanup(closeRelease)
 		env.mirror.onBootstrapBuildStart = func(_ string, buildCtx context.Context, _, layoutEpoch uint64) {
 			if layoutEpoch == 0 {
 				flight1Started <- struct{}{}
@@ -882,9 +912,11 @@ func TestPublicMirrorBootstrap_ObsoleteFlightCannotPublishBackoff(t *testing.T) 
 			}
 		}
 
+		env.mirror.writeMu.Lock()
 		env.mirror.bootstrapBuildMu.Lock()
 		flight1 := env.mirror.startBootstrapFlightLocked(env.sourceID, 0, 0)
 		env.mirror.bootstrapBuildMu.Unlock()
+		env.mirror.writeMu.Unlock()
 		require.NotNil(t, flight1)
 
 		select {
@@ -913,7 +945,7 @@ func TestPublicMirrorBootstrap_ObsoleteFlightCannotPublishBackoff(t *testing.T) 
 		require.Equal(t, uint64(1), cached.cursor.layoutEpoch)
 
 		// Release obsolete failing flight 1; it must not write failure backoff.
-		close(releaseFlight1Complete)
+		closeRelease()
 		select {
 		case <-flight1.done:
 		case <-time.After(10 * time.Second):
@@ -945,6 +977,9 @@ func TestPublicMirrorBootstrap_ObsoleteFlightCannotPublishBackoff(t *testing.T) 
 
 		flight1Ready := make(chan error, 1)
 		releaseFlight1Complete := make(chan struct{})
+		var releaseOnce sync.Once
+		closeRelease := func() { releaseOnce.Do(func() { close(releaseFlight1Complete) }) }
+		t.Cleanup(closeRelease)
 		env.mirror.beforeBootstrapFlightComplete = func(_ string, _, layoutEpoch uint64, buildErr error) {
 			if layoutEpoch == 0 {
 				flight1Ready <- buildErr
@@ -952,9 +987,11 @@ func TestPublicMirrorBootstrap_ObsoleteFlightCannotPublishBackoff(t *testing.T) 
 			}
 		}
 
+		env.mirror.writeMu.Lock()
 		env.mirror.bootstrapBuildMu.Lock()
 		flight1 := env.mirror.startBootstrapFlightLocked(env.sourceID, 0, 0)
 		env.mirror.bootstrapBuildMu.Unlock()
+		env.mirror.writeMu.Unlock()
 		require.NotNil(t, flight1)
 
 		// Wait until flight 1 has SUCCEEDED and is paused right before locking bootstrapBuildMu.
@@ -988,7 +1025,7 @@ func TestPublicMirrorBootstrap_ObsoleteFlightCannotPublishBackoff(t *testing.T) 
 		require.Error(t, beforeRelease.lastErr)
 
 		// Release obsolete succeeding flight 1; it must NOT clear the newer failure backoff.
-		close(releaseFlight1Complete)
+		closeRelease()
 		select {
 		case <-flight1.done:
 		case <-time.After(10 * time.Second):

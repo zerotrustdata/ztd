@@ -76,7 +76,7 @@ def _train(run: RunConfig, build: Callable[[Stage], Trainer], *, resume: bool) -
         import unsloth  # noqa: F401 - must come before torch, transformers and TRL
     from transformers import set_seed
 
-    from src.adapter import load_model, load_spec, load_tokenizer
+    from src.adapter import load_adapter_weights, load_model, load_spec, load_tokenizer
     from src.metrics import MetricsLog
     from src.optim import attach, load_optim
     from src.render import Renderer
@@ -94,6 +94,10 @@ def _train(run: RunConfig, build: Callable[[Stage], Trainer], *, resume: bool) -
     stage = Stage(run, Renderer(spec, load_tokenizer(spec)), load_model(spec, run),
                   trainer_args(run, optim.trainer_args()))
     trainer = build(stage)
+    if checkpoint and run.lora:
+        # If the checkpoint also holds a reference adapter, transformers restores that one and skips the
+        # trained one. This has to come after build, which copies the starting adapter as the reference.
+        load_adapter_weights(trainer.model, checkpoint)
     keep_trainable_fp32(trainer.model)
     attach(trainer, optim)
     trainer.add_callback(MetricsLog(out / "metrics.jsonl"))
@@ -126,6 +130,11 @@ def trainer_args(run: RunConfig, optimizer: Mapping[str, Any]) -> dict[str, Any]
             "bf16": cuda, "fp16": False,
             # The default logs a NaN loss as the average of earlier ones. MetricsLog stops the run instead.
             "logging_nan_inf_filter": False, **optimizer, **run.train}
+
+
+def reference_args(stage: Stage) -> dict[str, Any]:
+    """Pin the reference model of a full fine-tune. TRL loads it itself, from the main branch unless told."""
+    return {} if stage.run.lora else {"model_init_kwargs": {"revision": stage.renderer.spec.revision}}
 
 
 def trl_config(cls: type, args: Mapping[str, Any]) -> Any:

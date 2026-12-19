@@ -31,7 +31,7 @@ src/
   rewards/                pure reward functions
 eval/                     suites, metrics, contamination check, gate
 scripts/                  show_mask.py, sweep.py, toy_data.py
-tests/                    tokenization/ (milestone 1), training/ (milestones 2 and 3)
+tests/                    tokenization/ (milestone 1), training/ (milestones 2 and 3), rewards/ (milestone 3)
 docs/                     architecture, tokenizer, optimizer, rl, defaults, failure modes, swap runbook
 ```
 

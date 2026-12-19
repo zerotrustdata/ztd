@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from src.common import Stage, log, run_stage, trl_config
+from src.common import Stage, log, reference_args, run_stage, trl_config
 from src.config import ROOT, DataSettings
 from src.data import DataError, check_dropped, load_pref
 
@@ -93,7 +93,7 @@ def _build_dpo(stage: Stage) -> Trainer:
     def columns(pair: Pair) -> dict[str, Any]:
         return {"prompt_ids": pair.prompt_ids, "chosen_ids": pair.chosen_ids, "rejected_ids": pair.rejected_ids}
 
-    return Trainer(model=stage.model, args=trl_config(DPOConfig, stage.args),
+    return Trainer(model=stage.model, args=trl_config(DPOConfig, {**stage.args, **reference_args(stage)}),
                    processing_class=stage.renderer.tokenizer, **_datasets(stage, columns, weighted=False))
 
 

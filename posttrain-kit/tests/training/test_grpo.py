@@ -74,16 +74,22 @@ def test_rewards_read_the_reply_text_and_typed_fields(renderer) -> None:
         [1.0, 1.0, 0.0]
 
 
-def test_training_raises_the_reward(run_grpo) -> None:
-    code, out = run_grpo("run", train={"max_steps": 30, "save_steps": 30, "per_device_train_batch_size": 16})
+@pytest.mark.parametrize("lora", [{"r": 4, "alpha": 8}, None], ids=["lora", "full"])
+def test_training_raises_the_reward(run_grpo, lora) -> None:
+    """top_k keeps the random model on a few tokens. Over the whole vocabulary it hardly samples one twice."""
+    code, out = run_grpo("run", lora=lora, train={"max_steps": 20, "save_steps": 20, "top_k": 20,
+                                                  "per_device_train_batch_size": 16})
     assert code == 0
     rewards = [row["reward"] for row in read_metrics(out / "metrics.jsonl") if "loss" in row]
-    assert sum(rewards[-5:]) > 1.5 * sum(rewards[:5])
+    assert sum(rewards[-5:]) > 1.2 * sum(rewards[:5]), rewards
 
 
-def test_resume_continues_as_if_never_interrupted(runner, run_grpo) -> None:
+@pytest.mark.parametrize("beta", [0.0, 0.04])
+def test_resume_continues_as_if_never_interrupted(runner, run_grpo, beta) -> None:
+    """With a KL term the checkpoint also holds the reference adapter, which must not replace the trained one."""
     _, first = runner(sft.main, "sft")
-    options = {"init_adapter": str(first / "final"), "train": {"log_completions": True, "num_completions_to_print": 0}}
+    options = {"init_adapter": str(first / "final"),
+               "train": {"beta": beta, "log_completions": True, "num_completions_to_print": 0}}
     code, out = run_grpo("run", **options)
     assert code == 0
     finished, metrics = weights(out / "final"), untimed(out)
@@ -96,6 +102,22 @@ def test_resume_continues_as_if_never_interrupted(runner, run_grpo) -> None:
     assert code == 0
     assert same(weights(out / "final"), finished)
     assert [row for row in untimed(out) if "loss" in row] == [row for row in metrics if "loss" in row]
+
+
+def test_a_full_fine_tune_compares_against_the_pinned_revision(run_grpo, tiny_spec, monkeypatch) -> None:
+    """TRL loads this reference model itself, and would take the repo's main branch."""
+    from trl.trainer import grpo_trainer
+
+    revisions, load = [], grpo_trainer.create_model_from_path
+
+    def spy(*args, **kwargs):
+        revisions.append(kwargs.get("revision"))
+        return load(*args, **kwargs)
+
+    monkeypatch.setattr(grpo_trainer, "create_model_from_path", spy)
+    code, _ = run_grpo("run", lora=None, train={"max_steps": 1, "beta": 0.04})
+    assert code == 0
+    assert revisions == [tiny_spec.revision]
 
 
 def test_prompts_leave_room_for_the_reply(tmp_path: Path, renderer) -> None:

@@ -1577,17 +1577,23 @@ func publicBootstrapBackoff(consecutive int) time.Duration {
 
 // startBootstrapFlightLocked returns the in-flight build for sourceID at
 // (feedEpoch, layoutEpoch), starting one when none is running. The caller holds
-// bootstrapBuildMu. It returns nil when the server is closed. A flight for an
-// older epoch pair is cancelled and marked obsolete; its goroutine still
-// finishes through bgWG but can neither install cache nor update failure
-// backoff state.
+// writeMu and bootstrapBuildMu (lock order: writeMu -> bootstrapBuildMu). It
+// returns nil when the server is closed. A flight for an older epoch pair is
+// cancelled and marked obsolete; its goroutine still finishes through bgWG but
+// can neither install cache nor update failure backoff state. An existing
+// non-obsolete flight at a strictly newer epoch is never cancelled or replaced.
 func (m *PublicMirrorServer) startBootstrapFlightLocked(sourceID string, feedEpoch, layoutEpoch uint64) *bootstrapBuildFlight {
 	if m.bootstrapClosed {
 		return nil
 	}
 	if flight, inFlight := m.bootstrapBuilds[sourceID]; inFlight {
-		if flight.feedEpoch == feedEpoch && flight.layoutEpoch == layoutEpoch && !flight.obsolete.Load() {
-			return flight
+		if !flight.obsolete.Load() {
+			if flight.feedEpoch == feedEpoch && flight.layoutEpoch == layoutEpoch {
+				return flight
+			}
+			if flight.layoutEpoch > layoutEpoch || flight.feedEpoch > feedEpoch {
+				return flight
+			}
 		}
 		flight.cancelAndMarkObsolete()
 	}
@@ -1662,6 +1668,8 @@ func (m *PublicMirrorServer) currentBootstrapCached(ctx context.Context, request
 	if err := ctx.Err(); err != nil {
 		return cachedBootstrapSnapshot{}, err
 	}
+	var floorCursor bootstrapCursor
+	hasFloor := false
 	for attempt := 0; attempt < 4; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return cachedBootstrapSnapshot{}, err
@@ -1669,13 +1677,11 @@ func (m *PublicMirrorServer) currentBootstrapCached(ctx context.Context, request
 		m.writeMu.Lock()
 		wantCursor, summary, ok := m.currentBootstrapCursorLocked(requestedSource)
 		if !ok || summary == nil {
-			defer m.writeMu.Unlock()
 			sourceID := wantCursor.sourceID
 			// One read model per source until its first batch, so the digest a pointer
 			// names stays servable.
 			if cached, exists := m.layout.offlineBootstraps[sourceID]; exists {
-				cached.cursor.feedEpoch = wantCursor.feedEpoch
-				cached.cursor.layoutEpoch = wantCursor.layoutEpoch
+				m.writeMu.Unlock()
 				return cached, nil
 			}
 			bootstrap := models.PublicFeedBootstrap{
@@ -1690,12 +1696,14 @@ func (m *PublicMirrorServer) currentBootstrapCached(ctx context.Context, request
 			}
 			cached, err := buildCachedBootstrap(bootstrap, sourceID, nil, models.CampaignFreshnessSourceOffline, wantCursor.feedEpoch, wantCursor.layoutEpoch)
 			if err != nil {
+				m.writeMu.Unlock()
 				return cachedBootstrapSnapshot{}, err
 			}
 			if m.layout.offlineBootstraps == nil {
 				m.layout.offlineBootstraps = make(map[string]cachedBootstrapSnapshot)
 			}
 			m.layout.offlineBootstraps[sourceID] = cached
+			m.writeMu.Unlock()
 			return cached, nil
 		}
 
@@ -1703,22 +1711,43 @@ func (m *PublicMirrorServer) currentBootstrapCached(ctx context.Context, request
 			m.writeMu.Unlock()
 			return cached, nil
 		}
-		m.writeMu.Unlock()
 
+		// Anchor the caller's initial linearizability floor within the same
+		// source, epochs, and withdrawal digest so retries under sustained
+		// ordinary writes do not chase a moving sequence target and starve.
+		if !hasFloor ||
+			floorCursor.sourceID != wantCursor.sourceID ||
+			floorCursor.feedEpoch != wantCursor.feedEpoch ||
+			floorCursor.layoutEpoch != wantCursor.layoutEpoch ||
+			floorCursor.withdrawalDigest != wantCursor.withdrawalDigest {
+			floorCursor = wantCursor
+			hasFloor = true
+		} else {
+			floorCursor.freshness = wantCursor.freshness
+		}
+
+		// Acquire bootstrapBuildMu while still holding writeMu (same lock order
+		// as discardLayoutReadModels: writeMu -> bootstrapBuildMu) so no
+		// withdrawal can interleave between reading wantCursor's epochs and
+		// registering or joining the flight.
 		m.bootstrapBuildMu.Lock()
 		if m.bootstrapClosed {
 			m.bootstrapBuildMu.Unlock()
+			m.writeMu.Unlock()
 			return cachedBootstrapSnapshot{}, context.Canceled
 		}
 		if failure, failed := m.bootstrapFailures[wantCursor.sourceID]; failed && failure.consecutive > 0 && failure.lastErr != nil {
 			if backoff := publicBootstrapBackoff(failure.consecutive); m.now().Sub(failure.lastAttempt) < backoff {
 				err := failure.lastErr
 				m.bootstrapBuildMu.Unlock()
+				m.writeMu.Unlock()
 				return cachedBootstrapSnapshot{}, fmt.Errorf("mirror: bootstrap build backing off after %d consecutive failure(s): %w", failure.consecutive, err)
 			}
 		}
 		flight := m.startBootstrapFlightLocked(wantCursor.sourceID, wantCursor.feedEpoch, wantCursor.layoutEpoch)
 		m.bootstrapBuildMu.Unlock()
+		m.writeMu.Unlock()
+
 		if flight == nil {
 			return cachedBootstrapSnapshot{}, context.Canceled
 		}
@@ -1740,7 +1769,7 @@ func (m *PublicMirrorServer) currentBootstrapCached(ctx context.Context, request
 			m.writeMu.Lock()
 			currentCursor, currentSummary, currentOK := m.currentBootstrapCursorLocked(wantCursor.sourceID)
 			m.writeMu.Unlock()
-			if !currentOK || currentSummary == nil || !flight.cached.satisfiesCursor(wantCursor, currentCursor) {
+			if !currentOK || currentSummary == nil || !flight.cached.satisfiesCursor(floorCursor, currentCursor) {
 				continue
 			}
 			return flight.cached, nil
