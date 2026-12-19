@@ -952,15 +952,23 @@ export function LiveEventStream({
   const hasFilters = advancedFilterCount > 0 || modelFilter !== 'all';
 
   const sortedVisible = useMemo(() => [...visible].sort((left, right) => {
-    const value = (event: LiveEvent) => {
+    const context = (event: LiveEvent) => {
       const assignment = matchingAssignment(event, assignments);
       const status = streamStatus(event, assignment, indexedStatuses.get(assignmentRowKey(event)),
         evaluations.get(recordKey(event.dataset_id, event.run_id))?.lifecycle_state);
-      return streamSortValue(event, assignment,
+      const value = streamSortValue(event, assignment,
         event.variant_id ? resolveModelSummary(models, event.dataset_id, event.variant_id) : undefined, sortField, status);
+      return { status, value };
     };
-    const leftValue = value(left);
-    const rightValue = value(right);
+    const leftContext = context(left);
+    const rightContext = context(right);
+    // In-flight assignments always lead the table regardless of the chosen
+    // sort, so live work is never buried under settled history.
+    const leftRunning = leftContext.status.label === 'Running' ? 0 : 1;
+    const rightRunning = rightContext.status.label === 'Running' ? 0 : 1;
+    if (leftRunning !== rightRunning) return leftRunning - rightRunning;
+    const leftValue = leftContext.value;
+    const rightValue = rightContext.value;
     // Missing observations always follow measured values, including measured zero.
     if (leftValue === '' && rightValue !== '') return 1;
     if (rightValue === '' && leftValue !== '') return -1;

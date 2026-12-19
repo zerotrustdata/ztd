@@ -369,6 +369,18 @@ describe('LiveEventStream', () => {
     expect(values()).toEqual(['10.0', '2.0', '0.0', '--']);
   });
 
+  it('always leads the table with running assignments, then settled rows by time', () => {
+    render(stream([
+      liveEvent({ event_id: 'older', assignment_id: 'older', observed_at: '2026-09-17T06:00:00Z' }),
+      liveEvent({ event_id: 'newest', assignment_id: 'newest', observed_at: '2026-09-17T09:00:00Z' }),
+      liveEvent({ event_id: 'live', assignment_id: 'live', kind: 'stage_updated', lifecycle_status: 'running', observed_at: '2026-09-17T07:00:00Z' }),
+    ]));
+    const labels = () => rows().map((row) => row.querySelector('.stream-result-label')?.textContent);
+    expect(labels()).toEqual(['Running', 'Completed', 'Completed']);
+    const times = () => rows().map((row) => row.querySelector('.stream-time time')?.getAttribute('datetime'));
+    expect(times()).toEqual(['2026-09-17T07:00:00Z', '2026-09-17T09:00:00Z', '2026-09-17T06:00:00Z']);
+  });
+
   it('distinguishes missing metrics from zero and does not infer speed from latency', () => {
     render(stream([liveEvent({ metric_delta: { output_tokens: { value: 0 }, latency_ms: { value: 1000 } } })]));
     expect(screen.getByText('0')).toBeInTheDocument();

@@ -141,7 +141,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### github.com/aws/aws-sdk-go-v2 v1.49.0
+### github.com/aws/aws-sdk-go-v2 v1.49.1
 
 #### LICENSE.txt
 
@@ -358,7 +358,7 @@ Copyright 2015 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 Copyright 2014-2015 Stripe, Inc.
 ```
 
-### github.com/aws/smithy-go v1.28.13
+### github.com/aws/smithy-go v1.29.0
 
 #### LICENSE
 
@@ -7355,7 +7355,7 @@ SOFTWARE.
 Production dependencies of the embedded frontends. Where `node_modules` was not installed
 at generation time, only the name, version, and license identifier are recorded.
 
-### @fontsource-variable/ibm-plex-sans 5.3.0
+### @fontsource-variable/ibm-plex-sans 5.3.1
 
 - License: OFL-1.1
 - Used by: evaluation-explorer
@@ -7458,7 +7458,7 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
 
-### @fontsource/ibm-plex-mono 5.3.0
+### @fontsource/ibm-plex-mono 5.3.2
 
 - License: OFL-1.1
 - Used by: evaluation-explorer
