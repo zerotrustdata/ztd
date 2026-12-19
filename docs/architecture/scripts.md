@@ -187,6 +187,7 @@ Enforced via `scripts/check-commit-hygiene.sh` in the pre-commit and pre-push ho
 - **Running CLI without new shell after setup**: Expecting immediate PATH updates without opening a new terminal session (`INV-SCRIPTS-02`).
 - **Running setup scripts from a copy outside the clone**: The setup library resolves the repository root from its own location and exits with a fatal error when `go.mod` is absent there (`scripts/lib/dev-setup-common.sh`, `ztd_setup_init`).
 - **Using WSL Windows shims for Node/Go**: Relying on `/mnt/c/...` executables inside Linux environments (`INV-SCRIPTS-07`).
+
 ## Links out
 
 - [Developer Guidelines](../devs/devs.md): Coding standards, error handling, and test rules.

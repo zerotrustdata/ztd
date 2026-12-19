@@ -407,6 +407,7 @@ Run `uv run --script scripts/daytona_operator.py up --help` for supported `--pro
 - **Neglecting Headless Keystore Initialization**: Running `ztd gw` on a headless Linux host without `ssh-agent` or with missing SSH identity causes immediate startup failure with `ErrKeyStoreOSKeyringRequired`.
 - **Conflating Gateway Ingress with Mirror Ingress**: Exposing port 8443 through an ingress proxy strips mTLS, but exposing the anonymous public mirror port 8082 through a Cloudflare Tunnel MAY be used for CDN caching and DDoS mitigation (`INV-DEPLOY-NET-04`).
 - **Hardcoding Loopback in Public Deployments**: Omitting `--listen-host 0.0.0.0` or using `--cert-mode localhost` on a public server prevents remote Operators from establishing secure TLS connections.
+- **Disabling Daytona Auto-Stop Instead of Running `keepalive`**: Passing `--auto-stop 0 --auto-delete -1` to `scripts/daytona_operator.py up` removes Daytona's idle reclamation safety net so crashed, rebooted, or abandoned runs keep billing indefinitely; keep `--auto-stop` enabled (default `30` minutes) and run `scripts/daytona_operator.py keepalive` during active waves.
 
 ## Links out
 
