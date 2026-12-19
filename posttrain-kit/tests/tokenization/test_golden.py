@@ -63,7 +63,8 @@ def test_token_ids_match_the_golden_file(spec, tokenizer, renderer, request: pyt
     golden = json.loads(path.read_text(encoding="utf-8"))
     problems = [_first_difference(tokenizer, name, golden["conversations"].get(name, []), now)
                 for name, now in current["conversations"].items() if golden["conversations"].get(name) != now]
-    problems += [f"{name}: no longer rendered" for name in golden["conversations"].keys() - current["conversations"].keys()]
+    gone = golden["conversations"].keys() - current["conversations"].keys()
+    problems += [f"{name}: no longer rendered" for name in gone]
     assert not problems, "\n".join(problems)
     for key in ("repo", "revision", "template_sha256"):
         assert golden[key] == current[key], f"{key} changed but the test conversations render the same"

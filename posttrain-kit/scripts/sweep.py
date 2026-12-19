@@ -69,7 +69,8 @@ def load_sweep(path: Path) -> SweepConfig:
     raw = load_yaml(path)
     raw["subset"] = build(Subset, raw.get("subset"), f"{path.name}: subset")
     sweep = build(SweepConfig, raw, path.name)
-    if not isinstance(sweep.grid, dict) or not sweep.grid or not all(isinstance(v, list) and v for v in sweep.grid.values()):
+    if not isinstance(sweep.grid, dict) or not sweep.grid or \
+            not all(isinstance(values, list) and values for values in sweep.grid.values()):
         raise ConfigError(f"{path.name}: grid must map config keys to non-empty lists")
     return sweep
 
@@ -158,7 +159,8 @@ def report(sweep: SweepConfig, trials: Sequence[Trial], facts: Sequence[str]) ->
     lines += _table(["trial", *keys, "eval loss", "train loss (end)", "grad norm (median)", "grad norm (max)",
                      "tokens/s", "peak VRAM (GB)"], table)
     lines += ["", "## Training loss curves", "",
-              f"Mean of each of up to {CURVE_POINTS} equal stretches of the run. Every step is in `NN/metrics.jsonl`.", ""]
+              f"Mean of each of up to {CURVE_POINTS} equal stretches of the run. Every step is in `NN/metrics.jsonl`.",
+              ""]
     width = max((len(row) for row in curves), default=len(keys) + 1) - len(keys) - 1
     lines += _table(["trial", *keys, *(str(i + 1) for i in range(width))], curves)
     failed = [t for t in trials if t.error is not None]
@@ -188,8 +190,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     facts = [f"Model `{runs[0].model}`, run `{sweep.run}`, {len(grid)} trials",
              "Fixed overrides: " + (", ".join(f"`{item}`" for item in overrides(sweep.set)) or "none"),
-             f"Subset of `{runs[0].data.train}` (subset seed {sweep.subset.seed}): {sweep.subset.train_rows} training rows "
-             f"(sha256 `{file_sha256(out / 'train.jsonl')[:12]}`), {sweep.subset.eval_rows} held-out rows "
+             f"Subset of `{runs[0].data.train}` (subset seed {sweep.subset.seed}): "
+             f"{sweep.subset.train_rows} training rows (sha256 `{file_sha256(out / 'train.jsonl')[:12]}`), {sweep.subset.eval_rows} held-out rows "
              f"(`{file_sha256(out / 'eval.jsonl')[:12]}`)"]
     trials = []
     for number, settings in enumerate(grid, 1):

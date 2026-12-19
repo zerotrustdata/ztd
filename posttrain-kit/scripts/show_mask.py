@@ -62,7 +62,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     for n, example in enumerate(examples, 1):
         trained = sum(end - start for start, end in example.spans)
-        print(f"--- sequence {n} of {len(examples)}: {len(example.input_ids)} tokens, {trained} trained", file=sys.stderr)
+        print(f"--- sequence {n} of {len(examples)}: {len(example.input_ids)} tokens, {trained} trained",
+              file=sys.stderr)
         print(show(example, renderer, plain=args.plain, token_ids=args.ids))
     return 0
 

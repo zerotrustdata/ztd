@@ -32,10 +32,7 @@ def tiny_spec(tmp_path_factory: pytest.TempPathFactory) -> ModelSpec:
     path = tmp_path_factory.mktemp("tiny-model")
     tokenizer = load_tokenizer(real)
     torch.manual_seed(0)
-    # The default init of 0.02 makes every token about equally likely, and the frozen output layer so small
-    # that LoRA could never change that.
     LlamaForCausalLM(LlamaConfig(
-        initializer_range=0.2,
         vocab_size=len(tokenizer), hidden_size=32, intermediate_size=64, num_hidden_layers=2, num_attention_heads=2,
         pad_token_id=tokenizer.pad_token_id, bos_token_id=tokenizer.bos_token_id, eos_token_id=tokenizer.eos_token_id,
     )).save_pretrained(path)

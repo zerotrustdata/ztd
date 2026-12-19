@@ -62,7 +62,8 @@ def load_pairs(path: Path, renderer: Renderer, settings: DataSettings, *, weight
             continue
         pairs.append(Pair(chosen.prompt_ids, chosen.reply_ids, rejected.reply_ids, row.weight))
     check_dropped(path, "pairs", len(pairs), dropped, settings.max_length, settings.max_dropped_fraction)
-    log(f"{path.name}: {len(pairs)} pairs ({dropped} dropped), mean weight {sum(p.weight for p in pairs) / len(pairs):.3g}")
+    mean_weight = sum(pair.weight for pair in pairs) / len(pairs)
+    log(f"{path.name}: {len(pairs)} pairs ({dropped} dropped), mean weight {mean_weight:.3g}")
     return pairs
 
 

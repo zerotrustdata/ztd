@@ -45,7 +45,8 @@ def test_shipped_run_configs_load(path: Path) -> None:
 def test_overrides_replace_and_add(tmp_path: Path) -> None:
     path = write(tmp_path, MINIMAL + "lora: null\n")
     run = load_run(path, ["data.max_length=64", "lora.r=8", "train.learning_rate=1e-3", "optim=muon"], stage="sft")
-    assert (run.data.max_length, run.lora.r, run.lora.alpha, run.train, run.optim) ==         (64, 8, 32, {"learning_rate": 1e-3}, "muon")
+    assert (run.data.max_length, run.lora.r, run.lora.alpha, run.train, run.optim) == \
+        (64, 8, 32, {"learning_rate": 1e-3}, "muon")
 
 
 @pytest.mark.parametrize(("extra", "message"), [

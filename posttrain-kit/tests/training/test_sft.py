@@ -157,6 +157,7 @@ def test_only_trainable_weights_are_raised_to_fp32() -> None:
 
 def test_entry_points_do_not_import_torch_early() -> None:
     """Unsloth has to be imported before torch, so nothing may load torch before the config is read."""
-    code = "import sys, src.sft, src.pref, src.grpo, scripts.sweep; sys.exit(', '.join({'torch', 'transformers', 'trl'} & set(sys.modules)) or 0)"
+    code = ("import sys, src.sft, src.pref, src.grpo, scripts.sweep; "
+            "sys.exit(', '.join({'torch', 'transformers', 'trl'} & set(sys.modules)) or 0)")
     done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True, check=False)
     assert done.returncode == 0, done.stderr

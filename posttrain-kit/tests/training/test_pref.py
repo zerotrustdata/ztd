@@ -65,10 +65,11 @@ def reply_logprobs(model: torch.nn.Module, prompt: list[int], reply: list[int]) 
 def expected_loss(loss: str, pairs: list[Pair], policy: torch.nn.Module, start: torch.nn.Module) -> float:
     terms, chosen_tokens = [], []
     for pair in pairs:
-        chosen, rejected = (reply_logprobs(policy, pair.prompt_ids, ids) for ids in (pair.chosen_ids, pair.rejected_ids))
+        replies = (pair.chosen_ids, pair.rejected_ids)
+        chosen, rejected = (reply_logprobs(policy, pair.prompt_ids, ids) for ids in replies)
         chosen_tokens.append(chosen)
         if loss == "dpo":
-            before = [reply_logprobs(start, pair.prompt_ids, ids).sum() for ids in (pair.chosen_ids, pair.rejected_ids)]
+            before = [reply_logprobs(start, pair.prompt_ids, ids).sum() for ids in replies]
             margin = 0.3 * ((chosen.sum() - before[0]) - (rejected.sum() - before[1]))
         elif loss == "simpo":
             margin = 2.0 * (chosen.mean() - rejected.mean()) - 1.0
@@ -87,9 +88,11 @@ def test_the_loss_is_the_one_documented(runner, tiny_spec, renderer, loss) -> No
     start = first / "final"
     code, out = run_pref(runner, "run", loss, init_adapter=str(start))
     assert code == 0
-    pairs = load_pairs(pairs_file(runner.root, loss), renderer, DataSettings("", max_length=256), weighted=loss != "dpo")
+    settings = DataSettings("", max_length=256)
+    pairs = load_pairs(pairs_file(runner.root, loss), renderer, settings, weighted=loss != "dpo")
     assert len({pair.weight for pair in pairs}) == (1 if loss == "dpo" else 2)
-    rows, before, after = read_metrics(out / "metrics.jsonl"), load(tiny_spec.repo, start), load(tiny_spec.repo, out / "final")
+    rows = read_metrics(out / "metrics.jsonl")
+    before, after = load(tiny_spec.repo, start), load(tiny_spec.repo, out / "final")
     assert rows[0]["loss"] == pytest.approx(expected_loss(loss, pairs, before, before), abs=2e-4)
     assert rows[-1]["eval_loss"] == pytest.approx(expected_loss(loss, pairs, after, before), abs=2e-4)
     assert rows[-1]["eval_loss"] < rows[0]["loss"] - 0.01  # so the two checks are not the same check
@@ -109,7 +112,8 @@ def test_orpo_term_matches_trl() -> None:
 def test_pairs_share_the_serving_prompt(tmp_path: Path, renderer) -> None:
     rows = pref_rows(4, seed=3)
     write_jsonl(tmp_path / "d.jsonl", rows)
-    for row, pair in zip(rows, load_pairs(tmp_path / "d.jsonl", renderer, DataSettings("", max_length=256), weighted=True), strict=True):
+    pairs = load_pairs(tmp_path / "d.jsonl", renderer, DataSettings("", max_length=256), weighted=True)
+    for row, pair in zip(rows, pairs, strict=True):
         assert pair.prompt_ids == renderer.prompt(row["prompt"])
         for side, ids in (("chosen", pair.chosen_ids), ("rejected", pair.rejected_ids)):
             assert renderer.tokenizer.decode(ids) == row[side][0]["content"] + "<|im_end|>"
@@ -122,8 +126,9 @@ def test_a_pair_with_one_long_reply_is_dropped_whole(tmp_path: Path, renderer, c
     settings = DataSettings("", max_length=128, max_dropped_fraction=0.1)
     assert len(load_pairs(tmp_path / "d.jsonl", renderer, settings, weighted=True)) == 9
     assert "1 dropped" in capsys.readouterr().err
+    stricter = DataSettings("", max_length=128, max_dropped_fraction=0.05)
     with pytest.raises(DataError, match="1 of 10 pairs do not fit"):
-        load_pairs(tmp_path / "d.jsonl", renderer, DataSettings("", max_length=128, max_dropped_fraction=0.05), weighted=True)
+        load_pairs(tmp_path / "d.jsonl", renderer, stricter, weighted=True)
 
 
 def test_dpo_refuses_weights_and_bad_settings_are_config_errors(runner, capsys) -> None:

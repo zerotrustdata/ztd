@@ -15,9 +15,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import torch
+from transformers import LlamaForCausalLM
 
 from scripts.toy_data import grpo_rows, write_jsonl
 from src import adapter, grpo, sft
+from src.adapter import load_tokenizer
 from src.config import DataSettings
 from src.data import DataError
 from src.metrics import read_metrics
@@ -40,7 +43,8 @@ def run_grpo(runner, monkeypatch: pytest.MonkeyPatch):
         return runner(grpo.main, name, *flags, **{
             "stage": "grpo", "rewards": {"vowels": 1.0},
             "data": {"train": str(runner.root / "grpo.jsonl"), "max_length": 256},
-            "train": {"num_generations": 4, "max_completion_length": 8, "per_device_train_batch_size": 8, **(train or {})},
+            "train": {"num_generations": 4, "max_completion_length": 8, "per_device_train_batch_size": 8,
+                      **(train or {})},
             **changes})
 
     return run
@@ -75,16 +79,27 @@ def test_rewards_read_the_reply_text_and_typed_fields(renderer) -> None:
         [1.0, 1.0, 0.0]
 
 
-@pytest.mark.parametrize("lora", [{"r": 4, "alpha": 8}, None], ids=["lora", "full"])
-def test_training_raises_the_reward(run_grpo, tiny_spec, monkeypatch, lora) -> None:
-    """top_k keeps the random model on a few tokens. Over the whole vocabulary it hardly samples one twice.
+@pytest.fixture
+def steerable_spec(tiny_spec, tmp_path: Path):
+    """The tiny model, with an output layer in which one hidden direction means "more vowels".
 
-    LoRA also gets the output layer here, and only here. The tiny model's is random, and a small adapter below
-    a frozen random layer cannot steer what comes out of it. A pretrained model does not have that problem.
+    A pretrained output layer is full of such directions. The tiny model's is random, so an adapter below it has
+    nothing to steer, and TRL refuses to put an adapter on the output layer itself.
     """
-    targets = r".*(_proj|lm_head)"
-    monkeypatch.setattr(adapter, "load_spec", lambda _: replace(tiny_spec, lora_targets=targets))
-    code, out = run_grpo("run", lora=lora, train={"max_steps": 20, "save_steps": 20, "top_k": 20,
+    model, tokenizer = LlamaForCausalLM.from_pretrained(tiny_spec.repo), load_tokenizer(tiny_spec)
+    share = torch.tensor([vowels(tokenizer.decode([token])) for token in range(len(tokenizer))])
+    with torch.no_grad():
+        model.lm_head.weight[:, 0] = share - share.mean()
+    model.save_pretrained(tmp_path / "steerable")
+    tokenizer.save_pretrained(tmp_path / "steerable")
+    return replace(tiny_spec, repo=str(tmp_path / "steerable"))
+
+
+@pytest.mark.parametrize("lora", [{"r": 4, "alpha": 8}, None], ids=["lora", "full"])
+def test_training_raises_the_reward(run_grpo, steerable_spec, monkeypatch, lora) -> None:
+    """top_k keeps the random model on a few tokens. Over the whole vocabulary it hardly samples one twice."""
+    monkeypatch.setattr(adapter, "load_spec", lambda _: steerable_spec)
+    code, out = run_grpo("run", lora=lora, train={"max_steps": 20, "save_steps": 20, "top_k": 20, "learning_rate": 1e-3,
                                                   "per_device_train_batch_size": 16})
     assert code == 0
     rewards = [row["reward"] for row in read_metrics(out / "metrics.jsonl") if "loss" in row]
@@ -131,10 +146,11 @@ def test_prompts_leave_room_for_the_reply(tmp_path: Path, renderer) -> None:
     rows = grpo_rows(3, seed=0)
     write_jsonl(tmp_path / "d.jsonl", rows)
     longest = max(len(renderer.prompt(row["prompt"])) for row in rows)
-    dataset = grpo.grpo_dataset(tmp_path / "d.jsonl", renderer, DataSettings("", max_length=longest + 10), ["final_number"], 10)
+    settings = DataSettings("", max_length=longest + 10)
+    dataset = grpo.grpo_dataset(tmp_path / "d.jsonl", renderer, settings, ["final_number"], 10)
     assert [json.loads(text) for text in dataset["fields"]] == [{"answer": row["answer"]} for row in rows]
     with pytest.raises(DataError, match="prompts plus max_completion_length 11 do not fit"):
-        grpo.grpo_dataset(tmp_path / "d.jsonl", renderer, DataSettings("", max_length=longest + 10), ["final_number"], 11)
+        grpo.grpo_dataset(tmp_path / "d.jsonl", renderer, settings, ["final_number"], 11)
 
 
 def test_mistakes_exit_with_a_message(run_grpo, capsys) -> None:
