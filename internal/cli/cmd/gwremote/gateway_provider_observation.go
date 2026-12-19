@@ -13,6 +13,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
+	"slices"
+	"strings"
 	"sync"
 
 	"google.golang.org/protobuf/encoding/protojson"
@@ -143,7 +146,28 @@ func isConfiguredGatewayHealthy(fileSvc fs.RuntimeFileService, cfg *config.Confi
 	return health.Posture != ""
 }
 
-func PreflightProviderObservationDelivery(fileSvc fs.RuntimeFileService, cfg *config.Config) error {
+// PreflightProviderObservationDelivery asks the Gateway whether every named
+// inference Operator session has a provider-boundary observer it can route
+// that session's attempts to: the inference Operator itself when it holds the
+// observer capability, otherwise the single dedicated observer, with a live
+// command subscriber either way. Each session is checked on its own, so a
+// fleet of self-witnessing GPU hosts preflights without contention. No
+// session, or a blank one, fails with constants.ErrMissingRequiredField
+// before the Gateway is asked.
+func PreflightProviderObservationDelivery(fileSvc fs.RuntimeFileService, cfg *config.Config, inferenceSessionIDs []string) error {
+	query := url.Values{}
+	for _, sessionID := range inferenceSessionIDs {
+		sessionID = strings.TrimSpace(sessionID)
+		if sessionID == "" {
+			return fmt.Errorf("provider observation preflight: inference session: %w", constants.ErrMissingRequiredField)
+		}
+		if !slices.Contains(query[constants.InferenceSessionIDQueryParam], sessionID) {
+			query.Add(constants.InferenceSessionIDQueryParam, sessionID)
+		}
+	}
+	if len(query) == 0 {
+		return fmt.Errorf("provider observation preflight: inference session: %w", constants.ErrMissingRequiredField)
+	}
 	if !isConfiguredGatewayHealthy(fileSvc, cfg) {
 		return constants.ErrEvaluationObservationUnavailable
 	}
@@ -151,10 +175,10 @@ func PreflightProviderObservationDelivery(fileSvc fs.RuntimeFileService, cfg *co
 	if err != nil {
 		return fmt.Errorf("provider observation preflight: create gateway client: %w", err)
 	}
-	body, err := client.Get(constants.APIPaths.InferenceProviderObservations + "_preflight")
+	body, err := client.Get(constants.APIPaths.InferenceProviderObservations + constants.InferenceProviderObservationsPreflightSuffix + "?" + query.Encode())
 	if err != nil {
-		// The Gateway answers 503 only when no provider-boundary observer is
-		// enrolled, selectable, or deliverable.
+		// The Gateway answers 503 when a named session's observer is absent,
+		// ambiguous, or has no live command subscriber.
 		var statusErr *httpclient.StatusError
 		if errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusServiceUnavailable {
 			return fmt.Errorf("provider observation preflight: %w: %w", constants.ErrEvaluationObservationUnavailable, err)

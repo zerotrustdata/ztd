@@ -54,7 +54,7 @@ type ProviderObservationController struct {
 }
 
 type providerObservationPreflight interface {
-	PreflightCommandDelivery(ctx context.Context) error
+	PreflightCommandDelivery(ctx context.Context, inferenceSessionIDs []string) error
 }
 
 // ProviderObservationControllerDeps groups dependencies for ProviderObservationController.
@@ -88,7 +88,7 @@ func newProviderObservationController(d ProviderObservationControllerDeps) *Prov
 // @Router			/api/v1/inference/provider-observations/{provider_attempt_id} [get]
 func (c *ProviderObservationController) handleProviderObservation(w http.ResponseWriter, r *http.Request) {
 	suffix := strings.TrimPrefix(r.URL.Path, constants.APIPaths.InferenceProviderObservations)
-	if suffix == "_preflight" {
+	if suffix == constants.InferenceProviderObservationsPreflightSuffix {
 		c.handleProviderObservationPreflight(w, r)
 		return
 	}
@@ -148,6 +148,17 @@ func (c *ProviderObservationController) handleProviderObservation(w http.Respons
 	})
 }
 
+// @Summary		Preflight provider-boundary observation delivery
+// @Description	Verifies, for each named inference Operator session, that the provider-boundary observer the Gateway would route that session's attempts to (the inference Operator itself when it holds the observer capability, otherwise the single dedicated observer) is selectable and has a live command subscriber (mTLS owner CLI only).
+// @Tags			inference
+// @Produce		json
+// @Param			inference_session_id	query	[]string	true	"Inference Operator session ID (repeatable)"	collectionFormat(multi)
+// @Success		200	{object}	map[string]string
+// @Failure		400	{string}	string	"Missing inference_session_id"
+// @Failure		405	{string}	string	"Method Not Allowed"
+// @Failure		500	{string}	string	"Preflight failed"
+// @Failure		503	{string}	string	"Observer unavailable, absent, or ambiguous"
+// @Router			/api/v1/inference/provider-observations/_preflight [get]
 func (c *ProviderObservationController) handleProviderObservationPreflight(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		c.responder.Error(w, http.StatusMethodNotAllowed, constants.ErrMethodNotAllowed.Error())
@@ -157,8 +168,23 @@ func (c *ProviderObservationController) handleProviderObservationPreflight(w htt
 		c.responder.Error(w, http.StatusServiceUnavailable, constants.ErrServiceUnavailable.Error())
 		return
 	}
-	if err := c.preflight.PreflightCommandDelivery(r.Context()); err != nil {
-		if errors.Is(err, constants.ErrEvaluationObservationUnavailable) ||
+	inferenceSessionIDs := make([]string, 0, len(r.URL.Query()[constants.InferenceSessionIDQueryParam]))
+	for _, sessionID := range r.URL.Query()[constants.InferenceSessionIDQueryParam] {
+		if sessionID = strings.TrimSpace(sessionID); sessionID != "" {
+			inferenceSessionIDs = append(inferenceSessionIDs, sessionID)
+		}
+	}
+	if len(inferenceSessionIDs) == 0 {
+		c.responder.Error(w, http.StatusBadRequest, fmt.Errorf("provider observation preflight: %s: %w", constants.InferenceSessionIDQueryParam, constants.ErrMissingRequiredField).Error())
+		return
+	}
+	if err := c.preflight.PreflightCommandDelivery(r.Context(), inferenceSessionIDs); err != nil {
+		if errors.Is(err, constants.ErrMissingRequiredField) {
+			c.responder.Error(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if errors.Is(err, constants.ErrServiceUnavailable) ||
+			errors.Is(err, constants.ErrEvaluationObservationUnavailable) ||
 			errors.Is(err, constants.ErrProviderBoundaryObserverNotFound) ||
 			errors.Is(err, constants.ErrProviderBoundaryObserverAmbiguous) {
 			c.responder.Error(w, http.StatusServiceUnavailable, err.Error())

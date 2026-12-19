@@ -9,10 +9,8 @@ package gateway
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
-	"sync"
 	"time"
 
 	"google.golang.org/protobuf/encoding/protojson"
@@ -22,7 +20,6 @@ import (
 	"github.com/zerotrustdata/ztd/internal/services/inference/dispatch"
 	"github.com/zerotrustdata/ztd/internal/services/inference/model_provenance"
 	"github.com/zerotrustdata/ztd/internal/services/operatorcapability"
-	"github.com/zerotrustdata/ztd/internal/services/pubsub"
 	commonv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/common/v1"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
@@ -34,9 +31,13 @@ type modelProvenanceOperatorLister interface {
 	ListOperatorsForProvenance(ctx context.Context) ([]*operatorv1.OperatorDocument, error)
 }
 
-// ModelProvenanceObservationCoordinator fans out BEGIN/FINALIZE provenance
-// commands to the remote storage-side Provenance Operator and ingests
-// completed attestation windows on the campaign Gateway host.
+// ModelProvenanceObservationCoordinator sends each local attempt's
+// BEGIN/FINALIZE provenance commands to the storage-side Provenance Operator
+// that witnesses the executing inference Operator's model store, and ingests
+// the completed attestation windows on the Gateway host. Any number of
+// inference Operators can each attest their own models concurrently: every
+// attempt is routed by its own inference session and pinned to that
+// Provenance Operator until FINALIZE.
 type ModelProvenanceObservationCoordinator struct {
 	dispatch       *DispatchService
 	operatorLister modelProvenanceOperatorLister
@@ -44,16 +45,7 @@ type ModelProvenanceObservationCoordinator struct {
 	windows        model_provenance.WindowStore
 	attestations   evidenceWindowAnnouncer
 	logger         *slog.Logger
-
-	mu         sync.Mutex
-	unregister func()
-	operator   *modelProvenanceOperatorTarget
-}
-
-type modelProvenanceOperatorTarget struct {
-	OperatorID        string
-	OperatorSessionID string
-	UserID            string
+	router         *witnessRouter
 }
 
 // NewModelProvenanceObservationCoordinator constructs the gateway-side model
@@ -67,7 +59,7 @@ func NewModelProvenanceObservationCoordinator(
 	attestations evidenceWindowAnnouncer,
 	logger *slog.Logger,
 ) *ModelProvenanceObservationCoordinator {
-	return &ModelProvenanceObservationCoordinator{
+	c := &ModelProvenanceObservationCoordinator{
 		dispatch:       dispatch,
 		operatorLister: operatorLister,
 		pubsub:         pubsubHandler,
@@ -75,134 +67,49 @@ func NewModelProvenanceObservationCoordinator(
 		attestations:   attestations,
 		logger:         logger,
 	}
+	c.router = newWitnessRouter(string(constants.OperatorCapabilityProvenance), pubsubHandler, c.ingestResult, logger)
+	return c
 }
 
-func (c *ModelProvenanceObservationCoordinator) synchronizeOperatorSubscription(ctx context.Context) error {
-	if c == nil || c.dispatch == nil || c.operatorLister == nil || c.pubsub == nil || c.windows == nil {
-		return constants.ErrServiceUnavailable
-	}
+func (c *ModelProvenanceObservationCoordinator) ready() bool {
+	return c != nil && c.dispatch != nil && c.operatorLister != nil && c.pubsub != nil && c.windows != nil && c.router != nil
+}
+
+// selectOperator resolves the Provenance Operator that attests attempts
+// executed by the inference Operator session on ctx
+// (dispatch.WithInferenceOperatorSession) among the operators enrolled under
+// the Gateway owner.
+func (c *ModelProvenanceObservationCoordinator) selectOperator(ctx context.Context) (witnessTarget, error) {
 	operators, err := c.operatorLister.ListOperatorsForProvenance(ctx)
 	if err != nil {
-		c.logger.Warn("Model provenance observation: list operators failed", "error", err)
-		return err
+		return witnessTarget{}, fmt.Errorf("list operators: %w", err)
 	}
-	selected, err := selectProvenanceOperatorForGateway(operators, dispatch.InferenceOperatorSessionFromContext(ctx))
+	selected, err := operatorcapability.SelectProvenanceOperatorForInference(operators, dispatch.InferenceOperatorSessionFromContext(ctx))
 	if err != nil {
-		c.resetOperator()
-		switch {
-		case errors.Is(err, constants.ErrProvenanceOperatorNotFound):
-			c.logger.Warn("Model provenance observation: operator not found", "reason", "not found")
-		case errors.Is(err, constants.ErrProvenanceOperatorAmbiguous):
-			c.logger.Warn("Model provenance observation: operator ambiguous", "reason", "ambiguous")
-		default:
-			c.logger.Warn("Model provenance observation: operator selection failed", "error", err)
-		}
-		return err
+		return witnessTarget{}, err
 	}
-
-	c.mu.Lock()
-	cached := c.operator
-	c.mu.Unlock()
-
-	if cached != nil && cached.OperatorID == selected.OperatorID && cached.OperatorSessionID == selected.OperatorSessionID {
-		return nil
-	}
-
-	if cached != nil {
-		c.logger.Info("Model provenance observation: operator session changed; re-subscribing",
-			"prior_operator_session_id", cached.OperatorSessionID,
-			"operator_session_id", selected.OperatorSessionID)
-	}
-	c.resetOperator()
-
-	operator := &modelProvenanceOperatorTarget{
+	return witnessTarget{
 		OperatorID:        selected.OperatorID,
 		OperatorSessionID: selected.OperatorSessionID,
 		UserID:            selected.UserID,
-	}
-
-	resultsChannel := pubsub.ResultsChannel(operator.OperatorID, operator.OperatorSessionID)
-	handler := func(_ string, data []byte) {
-		c.ingestResult(context.Background(), operator, data)
-	}
-	unregister := c.pubsub.RegisterHandler(resultsChannel, handler)
-
-	c.mu.Lock()
-	c.operator = operator
-	c.unregister = unregister
-	c.mu.Unlock()
-
-	c.logger.Info("Model provenance observation coordinator subscribed",
-		"operator_id", operator.OperatorID,
-		"operator_session_id", operator.OperatorSessionID,
-		"results_channel", resultsChannel)
-	return nil
+	}, nil
 }
 
-func selectProvenanceOperatorForGateway(operators []*operatorv1.OperatorDocument, inferenceSessionID string) (*operatorcapability.ProvenanceOperatorStatus, error) {
-	if inferenceSessionID != "" {
-		if selected, err := operatorcapability.SelectProvenanceOperator(operators, inferenceSessionID); err == nil {
-			return selected, nil
-		}
-		for _, op := range operators {
-			if op != nil && op.GetOperatorSessionId() == inferenceSessionID && op.GetSystemFingerprint() != "" {
-				if selected, err := operatorcapability.SelectProvenanceOperatorForHardware(operators, "", op.GetSystemFingerprint()); err == nil {
-					return selected, nil
-				}
-			}
-		}
-	}
-	selected, err := operatorcapability.SelectProvenanceOperator(operators, "")
-	if err == nil || !errors.Is(err, constants.ErrProvenanceOperatorAmbiguous) {
-		return selected, err
-	}
-
-	inference := make([]*operatorv1.OperatorDocument, 0, len(operators))
-	for _, op := range operators {
-		if constants.OperatorStatus(op.Status) == constants.OperatorStatusActive &&
-			(constants.OperatorType(op.OperatorType) == constants.OperatorTypeRemote || constants.OperatorType(op.OperatorType) == constants.OperatorTypeEmbedded) &&
-			op.RuntimeConfig != nil &&
-			operatorcapability.GetOperatorCapabilities(op).Has(constants.OperatorCapabilityInference) &&
-			op.SystemFingerprint != "" {
-			inference = append(inference, op)
-		}
-	}
-	if len(inference) != 1 {
-		return nil, err
-	}
-	selected, err = operatorcapability.SelectProvenanceOperatorForHardware(
-		operators,
-		"",
-		inference[0].SystemFingerprint,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("%w: no provenance operator matches the inference node fingerprint", constants.ErrProvenanceOperatorAmbiguous)
-	}
-	return selected, nil
-}
-
-func (c *ModelProvenanceObservationCoordinator) resetOperator() {
-	if c == nil {
+// Stop unsubscribes from every Provenance Operator results channel and drops
+// in-flight routes.
+func (c *ModelProvenanceObservationCoordinator) Stop() {
+	if c == nil || c.router == nil {
 		return
 	}
-	c.mu.Lock()
-	if c.unregister != nil {
-		c.unregister()
-		c.unregister = nil
-	}
-	c.operator = nil
-	c.mu.Unlock()
+	c.router.stop()
 }
 
-// Stop unsubscribes from the provenance operator results channel.
-func (c *ModelProvenanceObservationCoordinator) Stop() {
-	c.resetOperator()
-}
-
-// NotifyAttemptBegin dispatches a BEGIN command with the expected model binding
-// and returns the provenance Operator's verified final signed receipt. An
-// attempt without an attempt ID, served tag, or expected digest is not sent and
-// returns a nil receipt. A missing provenance Operator returns an error wrapping
+// NotifyAttemptBegin routes the attempt to the Provenance Operator that
+// witnesses the inference Operator session on ctx, dispatches its BEGIN
+// command with the expected model binding there, and returns the Provenance
+// Operator's verified final signed receipt. An attempt without an attempt ID,
+// served tag, or expected digest is not sent and returns a nil receipt. An
+// inference session with no Provenance Operator returns an error wrapping
 // constants.ErrProvenanceOperatorNotFound, which inference dispatch treats as
 // an unattested attempt.
 func (c *ModelProvenanceObservationCoordinator) NotifyAttemptBegin(
@@ -219,7 +126,15 @@ func (c *ModelProvenanceObservationCoordinator) NotifyAttemptBegin(
 	if providerAttemptID == "" || servedModelTag == "" || expectedModelDigest == "" {
 		return nil, nil
 	}
-	if err := c.synchronizeOperatorSubscription(ctx); err != nil {
+	if !c.ready() {
+		return nil, fmt.Errorf("model provenance observation begin: %w", constants.ErrServiceUnavailable)
+	}
+	operator, err := c.selectOperator(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("model provenance observation begin: %w", err)
+	}
+	attempt := witnessAttempt{providerAttemptID: providerAttemptID, retryCount: retryCount}
+	if err := c.router.bind(attempt, operator); err != nil {
 		return nil, fmt.Errorf("model provenance observation begin: %w", err)
 	}
 	command := &evalv1.ModelProvenanceObservationCommand{
@@ -232,12 +147,18 @@ func (c *ModelProvenanceObservationCoordinator) NotifyAttemptBegin(
 		ModelRegistryDigest:    modelRegistryDigest,
 		CampaignId:             campaignID,
 	}
-	return c.publishCommand(ctx, command)
+	receipt, err := c.publishCommand(ctx, operator, command)
+	if err != nil {
+		// No window opened, so no FINALIZE follows.
+		c.router.release(attempt)
+	}
+	return receipt, err
 }
 
-// NotifyAttemptFinalize dispatches a FINALIZE command to the provenance
-// Operator and returns its verified final signed receipt. A missing provenance
-// Operator returns an error wrapping constants.ErrProvenanceOperatorNotFound.
+// NotifyAttemptFinalize dispatches a FINALIZE command to the Provenance
+// Operator the attempt's BEGIN was routed to and returns its verified final
+// signed receipt. The route ends once FINALIZE returns. An attempt with no
+// open route returns an error wrapping constants.ErrProvenanceOperatorNotFound.
 func (c *ModelProvenanceObservationCoordinator) NotifyAttemptFinalize(
 	ctx context.Context,
 	_ string,
@@ -255,9 +176,18 @@ func (c *ModelProvenanceObservationCoordinator) NotifyAttemptFinalize(
 	if providerAttemptID == "" {
 		return nil, nil
 	}
-	if err := c.synchronizeOperatorSubscription(ctx); err != nil {
-		return nil, fmt.Errorf("model provenance observation finalize: %w", err)
+	if !c.ready() {
+		return nil, fmt.Errorf("model provenance observation finalize: %w", constants.ErrServiceUnavailable)
 	}
+	attempt := witnessAttempt{providerAttemptID: providerAttemptID, retryCount: retryCount}
+	operator, ok := c.router.target(attempt)
+	if !ok {
+		return nil, fmt.Errorf("model provenance observation finalize: attempt %s retry %d has no open window: %w",
+			providerAttemptID, retryCount, constants.ErrProvenanceOperatorNotFound)
+	}
+	// The Provenance Operator publishes its completion before it signs this
+	// receipt, so the window is ingested before the route ends.
+	defer c.router.release(attempt)
 	status := evalv1.ModelProvenanceObservationAttemptStatus_MODEL_PROVENANCE_OBSERVATION_ATTEMPT_STATUS_COMPLETED
 	if failed {
 		status = evalv1.ModelProvenanceObservationAttemptStatus_MODEL_PROVENANCE_OBSERVATION_ATTEMPT_STATUS_FAILED
@@ -275,16 +205,10 @@ func (c *ModelProvenanceObservationCoordinator) NotifyAttemptFinalize(
 		ModelRegistryDigest:      modelRegistryDigest,
 		CampaignId:               campaignID,
 	}
-	return c.publishCommand(ctx, command)
+	return c.publishCommand(ctx, operator, command)
 }
 
-func (c *ModelProvenanceObservationCoordinator) publishCommand(ctx context.Context, command *evalv1.ModelProvenanceObservationCommand) (*operatorv1.EventReceipt, error) {
-	c.mu.Lock()
-	operator := c.operator
-	c.mu.Unlock()
-	if operator == nil || c.dispatch == nil {
-		return nil, constants.ErrMissingRequiredField
-	}
+func (c *ModelProvenanceObservationCoordinator) publishCommand(ctx context.Context, operator witnessTarget, command *evalv1.ModelProvenanceObservationCommand) (*operatorv1.EventReceipt, error) {
 	payload, err := proto.Marshal(command)
 	if err != nil {
 		return nil, fmt.Errorf("model provenance observation command marshal: %w", err)
@@ -313,7 +237,11 @@ func (c *ModelProvenanceObservationCoordinator) publishCommand(ctx context.Conte
 	return receipt, nil
 }
 
-func (c *ModelProvenanceObservationCoordinator) ingestResult(ctx context.Context, operator *modelProvenanceOperatorTarget, data []byte) {
+// ingestResult records a completed attestation window published on a
+// Provenance Operator's results channel. Only a window for an attempt routed
+// to that Operator is accepted: every enrolled Operator publishes on its own
+// channel, and none may record or overwrite another attempt's window.
+func (c *ModelProvenanceObservationCoordinator) ingestResult(ctx context.Context, operator witnessTarget, data []byte) {
 	env := &commonv1.GovernanceEnvelope{}
 	if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(data, env); err != nil {
 		c.logger.Warn("Model provenance observation ingest: unmarshal envelope failed", "error", err)
@@ -329,6 +257,13 @@ func (c *ModelProvenanceObservationCoordinator) ingestResult(ctx context.Context
 	}
 	window := completion.GetWindow()
 	if window == nil {
+		return
+	}
+	if !c.router.routes(operator, window.GetProviderAttemptId()) {
+		c.logger.Warn("Model provenance observation ingest: window for an attempt not routed to this provenance operator dropped",
+			"provider_attempt_id", window.GetProviderAttemptId(),
+			"operator_id", operator.OperatorID,
+			"operator_session_id", operator.OperatorSessionID)
 		return
 	}
 	if err := c.windows.Save(ctx, window); err != nil {

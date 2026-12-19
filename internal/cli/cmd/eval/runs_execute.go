@@ -447,11 +447,17 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 	if err := evaluation.ApplyFrozenJudgePolicy(spec, &executionBinding); err != nil {
 		return executed, fmt.Errorf("evaluation: run execute: %w", err)
 	}
-	// A run whose models are all hosted has no provider host to observe.
-	if err := preflightRunProviderObservation(spec, func() error {
-		return gwremote.PreflightProviderObservationDelivery(fileSvc, cfg)
+	// A run whose models are all hosted has no provider host to observe or
+	// attest. Each local host is witnessed on its own session.
+	if err := preflightRunProviderObservation(spec, topology, func(sessions []string) error {
+		return gwremote.PreflightProviderObservationDelivery(fileSvc, cfg, sessions)
 	}); err != nil {
 		return executed, fmt.Errorf("evaluation: run execute: %w", err)
+	}
+	if strictProvenance {
+		if err := preflightModelProvenanceOperators(operators, evaluation.CampaignLocalInferenceSessions(spec, topology)); err != nil {
+			return executed, fmt.Errorf("evaluation: run execute: %w", err)
+		}
 	}
 	witness, err := gwremote.NewCampaignWitnessCapture(fileSvc, store, cfg)
 	if err != nil {
@@ -614,14 +620,15 @@ func advanceRunMission(ctx context.Context, mission *evaluation.MissionDriver, o
 	return false, nil, nil
 }
 
-// preflightRunProviderObservation runs the provider-observation preflight when
-// the campaign dispatches any local model (candidate or judge), and skips it
-// for a hosted-only campaign.
-func preflightRunProviderObservation(spec *evalv1.EvaluationCampaignSpec, preflight func() error) error {
-	if !evaluation.CampaignDispatchesLocalModels(spec) {
+// preflightRunProviderObservation runs the provider-observation preflight over
+// every Inference Operator session the campaign dispatches local models to
+// (candidate or judge), and skips it for a hosted-only campaign.
+func preflightRunProviderObservation(spec *evalv1.EvaluationCampaignSpec, topology evaluation.CampaignOperatorTopology, preflight func(inferenceSessionIDs []string) error) error {
+	sessions := evaluation.CampaignLocalInferenceSessions(spec, topology)
+	if len(sessions) == 0 {
 		return nil
 	}
-	return preflight()
+	return preflight(sessions)
 }
 
 func loadAndValidateExecuteSpec(ctx context.Context, store *evaluation.Store, run *evalv1.EvaluationRun) (*evalv1.EvaluationCampaignSpec, error) {

@@ -8,8 +8,6 @@
 package operatorcapability
 
 import (
-	"fmt"
-
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
@@ -31,59 +29,34 @@ type ProviderBoundaryObserverStatus struct {
 func ActiveProviderBoundaryObservers(operators []*operatorv1.OperatorDocument) []ProviderBoundaryObserverStatus {
 	matches := make([]ProviderBoundaryObserverStatus, 0)
 	for _, op := range ActiveOperatorsWithCapability(operators, constants.OperatorCapabilityObserver) {
-		matches = append(matches, ProviderBoundaryObserverStatus{
-			OperatorID:        op.Id,
-			OperatorSessionID: op.OperatorSessionId,
-			UserID:            op.GetUserId(),
-			Status:            op.Status,
-			ObserverEnabled:   true,
-			Platform:          op.RuntimeConfig.Platform,
-		})
+		matches = append(matches, providerBoundaryObserverStatus(op))
 	}
 	return matches
 }
 
-// SelectProviderBoundaryObserver resolves exactly one provider-boundary
-// observer operator. When sessionID is non-empty it must match an active
-// observer; otherwise exactly one active observer must exist.
-func SelectProviderBoundaryObserver(operators []*operatorv1.OperatorDocument, sessionID string) (*ProviderBoundaryObserverStatus, error) {
-	return SelectProviderBoundaryObserverForHardware(operators, sessionID, "")
+// SelectProviderBoundaryObserverForInference resolves the provider-boundary
+// observer for a local inference attempt executed by inferenceSessionID: the
+// inference Operator itself when it holds observer, otherwise the single
+// active dedicated observer (one without inference). No observer fails with
+// constants.ErrProviderBoundaryObserverNotFound and more than one dedicated
+// observer with constants.ErrProviderBoundaryObserverAmbiguous.
+func SelectProviderBoundaryObserverForInference(operators []*operatorv1.OperatorDocument, inferenceSessionID string) (*ProviderBoundaryObserverStatus, error) {
+	op, err := witnessForInference(operators, constants.OperatorCapabilityObserver, inferenceSessionID,
+		constants.ErrProviderBoundaryObserverNotFound, constants.ErrProviderBoundaryObserverAmbiguous)
+	if err != nil {
+		return nil, err
+	}
+	selected := providerBoundaryObserverStatus(op)
+	return &selected, nil
 }
 
-// SelectProviderBoundaryObserverForHardware resolves an observer using the
-// exact OperatorDocument system fingerprint when one is available.
-func SelectProviderBoundaryObserverForHardware(
-	operators []*operatorv1.OperatorDocument,
-	sessionID string,
-	systemFingerprint string,
-) (*ProviderBoundaryObserverStatus, error) {
-	capable := ActiveOperatorsWithCapability(operators, constants.OperatorCapabilityObserver)
-	if systemFingerprint != "" {
-		filtered := make([]*operatorv1.OperatorDocument, 0, len(capable))
-		for _, op := range capable {
-			if op.GetSystemFingerprint() == systemFingerprint {
-				filtered = append(filtered, op)
-			}
-		}
-		capable = filtered
-	}
-	if sessionID != "" {
-		for _, match := range ActiveProviderBoundaryObservers(capable) {
-			if match.OperatorSessionID == sessionID {
-				selected := match
-				return &selected, nil
-			}
-		}
-		return nil, fmt.Errorf("%w: session %s", constants.ErrProviderBoundaryObserverNotCapable, sessionID)
-	}
-	matches := ActiveProviderBoundaryObservers(PreferEmbedded(capable))
-	switch len(matches) {
-	case 0:
-		return nil, constants.ErrProviderBoundaryObserverNotFound
-	case 1:
-		selected := matches[0]
-		return &selected, nil
-	default:
-		return nil, constants.ErrProviderBoundaryObserverAmbiguous
+func providerBoundaryObserverStatus(op *operatorv1.OperatorDocument) ProviderBoundaryObserverStatus {
+	return ProviderBoundaryObserverStatus{
+		OperatorID:        op.GetId(),
+		OperatorSessionID: op.GetOperatorSessionId(),
+		UserID:            op.GetUserId(),
+		Status:            op.GetStatus(),
+		ObserverEnabled:   true,
+		Platform:          op.GetRuntimeConfig().GetPlatform(),
 	}
 }

@@ -268,6 +268,27 @@ func CampaignDispatchesLocalSubjectModels(spec *evalv1.EvaluationCampaignSpec) b
 	return DispatchesLocalModels(campaignDispatchedRegistry(spec), nil)
 }
 
+// CampaignLocalInferenceSessions returns, each once, the Inference Operator
+// sessions a frozen campaign dispatches local models to: the subject session
+// when any subject model (a dispatched mission attacker included) is local,
+// and the effective judge session when the judge is local. Every local attempt
+// is witnessed by the witness the Gateway selects for its executing session,
+// so witness preflights resolve per returned session. A hosted-only campaign
+// returns none. An unresolved topology yields an empty session ID, which a
+// preflight rejects rather than skips.
+func CampaignLocalInferenceSessions(spec *evalv1.EvaluationCampaignSpec, topology CampaignOperatorTopology) []string {
+	var sessions []string
+	if CampaignDispatchesLocalSubjectModels(spec) {
+		sessions = append(sessions, topology.Inference.OperatorSessionID)
+	}
+	if DispatchesLocalModels(nil, spec.GetJudgeVariant()) {
+		if judge := topology.EffectiveJudgeInference().OperatorSessionID; !slices.Contains(sessions, judge) {
+			sessions = append(sessions, judge)
+		}
+	}
+	return sessions
+}
+
 // ValidateCampaignProviderClasses fails with
 // constants.ErrInferenceProviderClassesUnservable when the models a campaign
 // dispatches name more than one local provider class. An Inference Operator

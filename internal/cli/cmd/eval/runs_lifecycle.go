@@ -262,13 +262,13 @@ func runStartFlow(cmd *cobra.Command, deps nativeEvalDeps, opts runStartFlowOpti
 		// Checked before the run exists, so a refused start leaves no scheduled
 		// run behind. A prepared run executes later and preflights then.
 		if !opts.PrepareOnly {
-			if err := preflightRunProviderObservation(spec, func() error {
-				return gwremote.PreflightProviderObservationDelivery(gatewayFileSvc, gatewayCfg)
+			if err := preflightRunProviderObservation(spec, topology, func(sessions []string) error {
+				return gwremote.PreflightProviderObservationDelivery(gatewayFileSvc, gatewayCfg, sessions)
 			}); err != nil {
 				return nil, fmt.Errorf("evaluation: runs start: %w", err)
 			}
-			if opts.RequireProvenance && evaluation.CampaignDispatchesLocalModels(spec) {
-				if err := preflightModelProvenanceOperator(cmd, deps); err != nil {
+			if opts.RequireProvenance {
+				if err := preflightModelProvenanceOperators(operators, evaluation.CampaignLocalInferenceSessions(spec, topology)); err != nil {
 					return nil, fmt.Errorf("evaluation: runs start: %w", err)
 				}
 			}

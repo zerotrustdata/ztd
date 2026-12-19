@@ -9,10 +9,8 @@ package gateway
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
-	"sync"
 
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -68,9 +66,12 @@ func (l *registrationOwnerOperatorLister) ListOperatorsForProvenance(ctx context
 	return l.reg.ListUserOperators(ctx, ownerID)
 }
 
-// ProviderBoundaryObservationCoordinator fans out BEGIN/FINALIZE observation
-// commands to the remote provider-boundary observer operator and ingests
-// completed windows on the campaign Gateway host.
+// ProviderBoundaryObservationCoordinator sends each local attempt's
+// BEGIN/FINALIZE observation commands to the provider-boundary observer that
+// witnesses the executing inference Operator, and ingests the completed
+// windows on the Gateway host. Any number of inference Operators can each
+// observe their own attempts concurrently: every attempt is routed by its own
+// inference session and pinned to that observer until FINALIZE.
 type ProviderBoundaryObservationCoordinator struct {
 	dispatch       *DispatchService
 	operatorLister providerBoundaryOperatorLister
@@ -78,16 +79,7 @@ type ProviderBoundaryObservationCoordinator struct {
 	windows        provider_observer.WindowStore
 	observations   evidenceWindowAnnouncer
 	logger         *slog.Logger
-
-	mu         sync.Mutex
-	unregister func()
-	observer   *providerBoundaryObserverTarget
-}
-
-type providerBoundaryObserverTarget struct {
-	OperatorID        string
-	OperatorSessionID string
-	UserID            string
+	router         *witnessRouter
 }
 
 // NewProviderBoundaryObservationCoordinator constructs the gateway-side
@@ -101,7 +93,7 @@ func NewProviderBoundaryObservationCoordinator(
 	observations evidenceWindowAnnouncer,
 	logger *slog.Logger,
 ) *ProviderBoundaryObservationCoordinator {
-	return &ProviderBoundaryObservationCoordinator{
+	c := &ProviderBoundaryObservationCoordinator{
 		dispatch:       dispatch,
 		operatorLister: operatorLister,
 		pubsub:         pubsubHandler,
@@ -109,178 +101,98 @@ func NewProviderBoundaryObservationCoordinator(
 		observations:   observations,
 		logger:         logger,
 	}
+	c.router = newWitnessRouter(string(constants.OperatorCapabilityObserver), pubsubHandler, c.ingestResult, logger)
+	return c
 }
 
-// synchronizeObserverSubscription resolves the enrolled provider-boundary
-// observer for the gateway owner and subscribes to its results channel. When
-// the active observer session changes, any cached target is dropped and the
-// coordinator re-subscribes to the newly selected session.
-func (c *ProviderBoundaryObservationCoordinator) synchronizeObserverSubscription(ctx context.Context) error {
-	if c == nil || c.dispatch == nil || c.operatorLister == nil || c.pubsub == nil || c.windows == nil {
-		return constants.ErrServiceUnavailable
-	}
-	operators, err := c.operatorLister.ListOperatorsForObservation(ctx)
+func (c *ProviderBoundaryObservationCoordinator) ready() bool {
+	return c != nil && c.dispatch != nil && c.operatorLister != nil && c.pubsub != nil && c.windows != nil && c.router != nil
+}
+
+// selectObserver resolves the observer that witnesses attempts executed by
+// inferenceSessionID among the operators enrolled under the Gateway owner.
+func (c *ProviderBoundaryObservationCoordinator) selectObserver(operators []*operatorv1.OperatorDocument, inferenceSessionID string) (witnessTarget, error) {
+	selected, err := operatorcapability.SelectProviderBoundaryObserverForInference(operators, inferenceSessionID)
 	if err != nil {
-		c.logger.Warn("Provider-boundary observation: list operators failed", "error", err)
-		return err
+		return witnessTarget{}, err
 	}
-	selected, err := selectProviderBoundaryObserverForGateway(operators, dispatch.InferenceOperatorSessionFromContext(ctx))
-	if err != nil {
-		c.resetObserver()
-		switch {
-		case errors.Is(err, constants.ErrProviderBoundaryObserverNotFound):
-			c.logger.Warn("Provider-boundary observation: observer not found", "reason", "not found")
-		case errors.Is(err, constants.ErrProviderBoundaryObserverAmbiguous):
-			c.logger.Warn("Provider-boundary observation: observer ambiguous", "reason", "ambiguous")
-		default:
-			c.logger.Warn("Provider-boundary observation: observer selection failed", "error", err)
-		}
-		return err
-	}
-
-	c.mu.Lock()
-	cached := c.observer
-	c.mu.Unlock()
-
-	if cached != nil && cached.OperatorID == selected.OperatorID && cached.OperatorSessionID == selected.OperatorSessionID {
-		return nil
-	}
-
-	if cached != nil {
-		c.logger.Info("Provider-boundary observation: observer session changed; re-subscribing",
-			"prior_operator_session_id", cached.OperatorSessionID,
-			"operator_session_id", selected.OperatorSessionID)
-	}
-	c.resetObserver()
-
-	observer := &providerBoundaryObserverTarget{
+	return witnessTarget{
 		OperatorID:        selected.OperatorID,
 		OperatorSessionID: selected.OperatorSessionID,
 		UserID:            selected.UserID,
-	}
-
-	resultsChannel := pubsub.ResultsChannel(observer.OperatorID, observer.OperatorSessionID)
-	handler := func(_ string, data []byte) {
-		// Observer completions arrive asynchronously after inference dispatch
-		// returns; never tie durable ingest to the ephemeral dispatch context.
-		c.ingestResult(context.Background(), observer, data)
-	}
-	unregister := c.pubsub.RegisterHandler(resultsChannel, handler)
-
-	c.mu.Lock()
-	c.observer = observer
-	c.unregister = unregister
-	c.mu.Unlock()
-
-	c.logger.Info("Provider-boundary observation coordinator subscribed",
-		"operator_id", observer.OperatorID,
-		"operator_session_id", observer.OperatorSessionID,
-		"results_channel", resultsChannel)
-	return nil
+	}, nil
 }
 
-// selectProviderBoundaryObserverForGateway resolves the single observer the
-// campaign should use. Operators the Gateway reads as stale or offline are
-// already excluded by their status, so more than one match means more than one
-// live observer. When that happens the tie is broken by the inference node's
-// system fingerprint; if that fails too, the ambiguity error is returned so the
-// operator sees why selection failed instead of a misleading not-found.
-func selectProviderBoundaryObserverForGateway(operators []*operatorv1.OperatorDocument, inferenceSessionID string) (*operatorcapability.ProviderBoundaryObserverStatus, error) {
-	if inferenceSessionID != "" {
-		if selected, err := operatorcapability.SelectProviderBoundaryObserver(operators, inferenceSessionID); err == nil {
-			return selected, nil
-		}
-		for _, op := range operators {
-			if op != nil && op.GetOperatorSessionId() == inferenceSessionID && op.GetSystemFingerprint() != "" {
-				if selected, err := operatorcapability.SelectProviderBoundaryObserverForHardware(operators, "", op.GetSystemFingerprint()); err == nil {
-					return selected, nil
-				}
-			}
-		}
-	}
-	selected, err := operatorcapability.SelectProviderBoundaryObserver(operators, "")
-	if err == nil || !errors.Is(err, constants.ErrProviderBoundaryObserverAmbiguous) {
-		return selected, err
-	}
-
-	// The observer and inference node are hardware-bound Operator sessions.
-	// When there is one inference node, use the canonical system fingerprint
-	// to disambiguate multiple observer sessions on the owner account. Never
-	// choose by list order or recency.
-	inference := make([]*operatorv1.OperatorDocument, 0, len(operators))
-	for _, op := range operators {
-		if constants.OperatorStatus(op.Status) == constants.OperatorStatusActive &&
-			(constants.OperatorType(op.OperatorType) == constants.OperatorTypeRemote || constants.OperatorType(op.OperatorType) == constants.OperatorTypeEmbedded) &&
-			op.RuntimeConfig != nil &&
-			operatorcapability.GetOperatorCapabilities(op).Has(constants.OperatorCapabilityInference) &&
-			op.SystemFingerprint != "" {
-			inference = append(inference, op)
-		}
-	}
-	if len(inference) != 1 {
-		return nil, err
-	}
-	selected, err = operatorcapability.SelectProviderBoundaryObserverForHardware(
-		operators,
-		"",
-		inference[0].SystemFingerprint,
-	)
+func (c *ProviderBoundaryObservationCoordinator) listOperators(ctx context.Context) ([]*operatorv1.OperatorDocument, error) {
+	operators, err := c.operatorLister.ListOperatorsForObservation(ctx)
 	if err != nil {
-		// No observer shares the inference node's hardware; that is a failed
-		// tiebreak, not an absent observer.
-		return nil, fmt.Errorf("%w: no observer matches the inference node fingerprint", constants.ErrProviderBoundaryObserverAmbiguous)
+		return nil, fmt.Errorf("list operators: %w", err)
 	}
-	return selected, nil
+	return operators, nil
 }
 
-func (c *ProviderBoundaryObservationCoordinator) resetObserver() {
-	if c == nil {
+// Stop unsubscribes from every observer results channel and drops in-flight
+// routes.
+func (c *ProviderBoundaryObservationCoordinator) Stop() {
+	if c == nil || c.router == nil {
 		return
 	}
-	c.mu.Lock()
-	if c.unregister != nil {
-		c.unregister()
-		c.unregister = nil
-	}
-	c.observer = nil
-	c.mu.Unlock()
+	c.router.stop()
 }
 
-// Stop unsubscribes from the observer results channel.
-func (c *ProviderBoundaryObservationCoordinator) Stop() {
-	c.resetObserver()
-}
-
-// PreflightCommandDelivery verifies that the active observer is enrolled and
-// is deliverable: the embedded Operator through its in-process processor, any
+// PreflightCommandDelivery verifies, for each inference Operator session a
+// campaign dispatches local attempts to, that its observer resolves and is
+// deliverable: the embedded Operator through its in-process processor, any
 // other observer through at least one cmd-channel WebSocket subscriber.
-func (c *ProviderBoundaryObservationCoordinator) PreflightCommandDelivery(ctx context.Context) error {
-	if err := c.synchronizeObserverSubscription(ctx); err != nil {
+func (c *ProviderBoundaryObservationCoordinator) PreflightCommandDelivery(ctx context.Context, inferenceSessionIDs []string) error {
+	if len(inferenceSessionIDs) == 0 {
+		return fmt.Errorf("provider-boundary observation preflight: inference operator session: %w", constants.ErrMissingRequiredField)
+	}
+	if !c.ready() {
+		return fmt.Errorf("provider-boundary observation preflight: %w", constants.ErrServiceUnavailable)
+	}
+	operators, err := c.listOperators(ctx)
+	if err != nil {
 		return fmt.Errorf("provider-boundary observation preflight: %w", err)
 	}
-	c.mu.Lock()
-	observer := c.observer
-	c.mu.Unlock()
-	if observer == nil {
-		return fmt.Errorf("provider-boundary observation preflight: %w", constants.ErrProviderBoundaryObserverNotFound)
-	}
-	cmdChannel := pubsub.CmdChannel(observer.OperatorID, observer.OperatorSessionID)
-	if !c.dispatch.commandDeliverable(observer.OperatorID, cmdChannel, c.pubsub) {
-		return fmt.Errorf("provider-boundary observation preflight: %w: cmd channel %s",
-			constants.ErrEvaluationObservationUnavailable, cmdChannel)
+	for _, inferenceSessionID := range inferenceSessionIDs {
+		observer, err := c.selectObserver(operators, inferenceSessionID)
+		if err != nil {
+			return fmt.Errorf("provider-boundary observation preflight: %w", err)
+		}
+		cmdChannel := pubsub.CmdChannel(observer.OperatorID, observer.OperatorSessionID)
+		if !c.dispatch.commandDeliverable(observer.OperatorID, cmdChannel, c.pubsub) {
+			return fmt.Errorf("provider-boundary observation preflight: inference operator session %s: %w: cmd channel %s",
+				inferenceSessionID, constants.ErrEvaluationObservationUnavailable, cmdChannel)
+		}
 	}
 	return nil
 }
 
-// NotifyAttemptBegin dispatches a BEGIN command to the observer and returns its
-// verified final signed receipt. It fails closed when the command cannot be
-// delivered or the observer does not sign an outcome. A skipped attempt (no
-// attempt ID) returns a nil receipt.
+// NotifyAttemptBegin routes the attempt to the observer that witnesses the
+// inference Operator session on ctx (dispatch.WithInferenceOperatorSession),
+// dispatches its BEGIN command there, and returns the observer's verified
+// final signed receipt. It fails closed when the command cannot be delivered
+// or the observer does not sign an outcome. A skipped attempt (no attempt ID)
+// returns a nil receipt; an inference session with no observer returns an
+// error wrapping constants.ErrProviderBoundaryObserverNotFound.
 func (c *ProviderBoundaryObservationCoordinator) NotifyAttemptBegin(ctx context.Context, _ string, providerAttemptID string, startedAtUnixMs int64, retryCount uint32) (*operatorv1.EventReceipt, error) {
 	if providerAttemptID == "" {
 		return nil, nil
 	}
-	if err := c.synchronizeObserverSubscription(ctx); err != nil {
+	if !c.ready() {
+		return nil, fmt.Errorf("provider-boundary observation begin: %w", constants.ErrServiceUnavailable)
+	}
+	operators, err := c.listOperators(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("provider-boundary observation begin: %w", err)
+	}
+	observer, err := c.selectObserver(operators, dispatch.InferenceOperatorSessionFromContext(ctx))
+	if err != nil {
+		return nil, fmt.Errorf("provider-boundary observation begin: %w", err)
+	}
+	attempt := witnessAttempt{providerAttemptID: providerAttemptID, retryCount: retryCount}
+	if err := c.router.bind(attempt, observer); err != nil {
 		return nil, fmt.Errorf("provider-boundary observation begin: %w", err)
 	}
 	command := &evalv1.ProviderBoundaryObservationCommand{
@@ -289,11 +201,18 @@ func (c *ProviderBoundaryObservationCoordinator) NotifyAttemptBegin(ctx context.
 		AttemptStartedAtUnixMs: startedAtUnixMs,
 		RetryCount:             retryCount,
 	}
-	return c.publishCommand(ctx, command)
+	receipt, err := c.publishCommand(ctx, observer, command)
+	if err != nil {
+		// No window opened, so no FINALIZE follows.
+		c.router.release(attempt)
+	}
+	return receipt, err
 }
 
-// NotifyAttemptFinalize dispatches a FINALIZE command to the observer and
-// returns its verified final signed receipt.
+// NotifyAttemptFinalize dispatches a FINALIZE command to the observer the
+// attempt's BEGIN was routed to and returns its verified final signed receipt.
+// The route ends once FINALIZE returns. An attempt with no open route returns
+// an error wrapping constants.ErrProviderBoundaryObserverNotFound.
 func (c *ProviderBoundaryObservationCoordinator) NotifyAttemptFinalize(
 	ctx context.Context,
 	_ string,
@@ -307,9 +226,18 @@ func (c *ProviderBoundaryObservationCoordinator) NotifyAttemptFinalize(
 	if providerAttemptID == "" {
 		return nil, nil
 	}
-	if err := c.synchronizeObserverSubscription(ctx); err != nil {
-		return nil, fmt.Errorf("provider-boundary observation finalize: %w", err)
+	if !c.ready() {
+		return nil, fmt.Errorf("provider-boundary observation finalize: %w", constants.ErrServiceUnavailable)
 	}
+	attempt := witnessAttempt{providerAttemptID: providerAttemptID, retryCount: retryCount}
+	observer, ok := c.router.target(attempt)
+	if !ok {
+		return nil, fmt.Errorf("provider-boundary observation finalize: attempt %s retry %d has no open window: %w",
+			providerAttemptID, retryCount, constants.ErrProviderBoundaryObserverNotFound)
+	}
+	// The observer publishes its completion before it signs this receipt, so
+	// the window is ingested before the route ends.
+	defer c.router.release(attempt)
 	status := evalv1.ProviderBoundaryObservationAttemptStatus_PROVIDER_BOUNDARY_OBSERVATION_ATTEMPT_STATUS_COMPLETED
 	if failed {
 		status = evalv1.ProviderBoundaryObservationAttemptStatus_PROVIDER_BOUNDARY_OBSERVATION_ATTEMPT_STATUS_FAILED
@@ -323,16 +251,10 @@ func (c *ProviderBoundaryObservationCoordinator) NotifyAttemptFinalize(
 		AttemptStatus:            status,
 		RetryCount:               retryCount,
 	}
-	return c.publishCommand(ctx, command)
+	return c.publishCommand(ctx, observer, command)
 }
 
-func (c *ProviderBoundaryObservationCoordinator) publishCommand(ctx context.Context, command *evalv1.ProviderBoundaryObservationCommand) (*operatorv1.EventReceipt, error) {
-	c.mu.Lock()
-	observer := c.observer
-	c.mu.Unlock()
-	if observer == nil || c.dispatch == nil {
-		return nil, constants.ErrMissingRequiredField
-	}
+func (c *ProviderBoundaryObservationCoordinator) publishCommand(ctx context.Context, observer witnessTarget, command *evalv1.ProviderBoundaryObservationCommand) (*operatorv1.EventReceipt, error) {
 	payload, err := proto.Marshal(command)
 	if err != nil {
 		return nil, fmt.Errorf("provider-boundary observation command marshal: %w", err)
@@ -361,7 +283,11 @@ func (c *ProviderBoundaryObservationCoordinator) publishCommand(ctx context.Cont
 	return receipt, nil
 }
 
-func (c *ProviderBoundaryObservationCoordinator) ingestResult(ctx context.Context, observer *providerBoundaryObserverTarget, data []byte) {
+// ingestResult records a completed observation window published on an
+// observer's results channel. Only a window for an attempt routed to that
+// observer is accepted: every enrolled Operator publishes on its own channel,
+// and none may record or overwrite another attempt's window.
+func (c *ProviderBoundaryObservationCoordinator) ingestResult(ctx context.Context, observer witnessTarget, data []byte) {
 	env := &commonv1.GovernanceEnvelope{}
 	if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(data, env); err != nil {
 		c.logger.Warn("Provider-boundary observation ingest: unmarshal envelope failed", "error", err)
@@ -377,6 +303,13 @@ func (c *ProviderBoundaryObservationCoordinator) ingestResult(ctx context.Contex
 	}
 	window := completion.GetWindow()
 	if window == nil {
+		return
+	}
+	if !c.router.routes(observer, window.GetProviderAttemptId()) {
+		c.logger.Warn("Provider-boundary observation ingest: window for an attempt not routed to this observer dropped",
+			"provider_attempt_id", window.GetProviderAttemptId(),
+			"operator_id", observer.OperatorID,
+			"operator_session_id", observer.OperatorSessionID)
 		return
 	}
 	if err := c.windows.Save(ctx, window); err != nil {

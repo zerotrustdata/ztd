@@ -137,6 +137,29 @@ func TestDispatchesLocalModels(t *testing.T) {
 	assert.True(t, DispatchesLocalModels([]*evalv1.ModelVariant{local}, nil))
 }
 
+func TestCampaignLocalInferenceSessions(t *testing.T) {
+	t.Parallel()
+	local := &evalv1.ModelVariant{ProviderClass: constants.InferenceProviderLlamaCpp}
+	hosted := &evalv1.ModelVariant{ProviderClass: constants.InferenceProviderGemini}
+	shared := CampaignOperatorTopology{Inference: CampaignOperatorRuntime{OperatorID: "gpu-a", OperatorSessionID: "sess-a"}}
+	split := CampaignOperatorTopology{
+		Inference:      CampaignOperatorRuntime{OperatorID: "gpu-a", OperatorSessionID: "sess-a"},
+		JudgeInference: CampaignOperatorRuntime{OperatorID: "gpu-b", OperatorSessionID: "sess-b"},
+	}
+	spec := func(subject, judge *evalv1.ModelVariant) *evalv1.EvaluationCampaignSpec {
+		return &evalv1.EvaluationCampaignSpec{ModelRegistry: []*evalv1.ModelVariant{subject}, JudgeVariant: judge}
+	}
+
+	assert.Empty(t, CampaignLocalInferenceSessions(spec(hosted, hosted), split), "hosted inferences cross no provider host")
+	assert.Empty(t, CampaignLocalInferenceSessions(&evalv1.EvaluationCampaignSpec{ModelRegistry: []*evalv1.ModelVariant{hosted}}, shared))
+	assert.Equal(t, []string{"sess-a"}, CampaignLocalInferenceSessions(spec(local, hosted), split), "a hosted judge adds no session")
+	assert.Equal(t, []string{"sess-b"}, CampaignLocalInferenceSessions(spec(hosted, local), split), "a local judge on its own host is witnessed there")
+	assert.Equal(t, []string{"sess-a", "sess-b"}, CampaignLocalInferenceSessions(spec(local, local), split), "each executing host is preflighted")
+	assert.Equal(t, []string{"sess-a"}, CampaignLocalInferenceSessions(spec(local, local), shared), "one shared host is named once")
+	assert.Equal(t, []string{"sess-a"}, CampaignLocalInferenceSessions(spec(hosted, local), shared), "an unsplit judge runs on the subject host")
+	assert.Equal(t, []string{""}, CampaignLocalInferenceSessions(spec(local, nil), CampaignOperatorTopology{}), "an unresolved topology surfaces its empty session")
+}
+
 func TestObservableModelInferences_ExcludesHostedInferences(t *testing.T) {
 	t.Parallel()
 	local := &evalv1.ModelInferenceRecord{ProviderAttemptId: "local", ModelVariant: &evalv1.ModelVariant{ProviderClass: constants.InferenceProviderOllama}}

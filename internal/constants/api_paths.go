@@ -16,6 +16,15 @@ func EvalCampaignPublicationStatePath(runID string) string {
 	return APIPaths.EvalCampaignPublicationStateByRun + runID + EvalCampaignPublicationStateSuffix
 }
 
+// InferenceProviderObservationsPreflightSuffix ends the provider-boundary
+// observation delivery preflight route under
+// APIPaths.InferenceProviderObservations.
+const InferenceProviderObservationsPreflightSuffix = "_preflight"
+
+// InferenceSessionIDQueryParam is the repeatable query parameter naming one
+// inference Operator session whose witness delivery a preflight must verify.
+const InferenceSessionIDQueryParam = "inference_session_id"
+
 // APIPaths defines the canonical ZTD API paths.
 var APIPaths = struct {
 	InternalPrefix string `json:"internal_prefix"`
