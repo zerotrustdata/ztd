@@ -1,0 +1,16 @@
+# 20 steps on 50 toy rows with a 135M model. Runs on a CPU; proves the plumbing, not the settings.
+stage: sft
+model: smollm2-135m
+output_dir: runs/smoke/sft
+seed: 42
+data: {train: data/toy/sft.jsonl, eval: data/toy/sft.jsonl, max_length: 256}
+lora: {r: 8, alpha: 16}
+optim: adamw
+train:
+  max_steps: 20
+  per_device_train_batch_size: 4
+  learning_rate: 1e-3
+  warmup_steps: 2
+  logging_steps: 1
+  save_steps: 10
+  gradient_checkpointing: false

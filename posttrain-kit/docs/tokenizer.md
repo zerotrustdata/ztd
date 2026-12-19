@@ -79,6 +79,15 @@ For Gemma 4 it guesses a list, and that branch of the template adds a space afte
 every Gemma prompt with a system message different tokens. `src/serve.py` always passes the flag, and the parity
 test failed without it. Pass the same flag to any vLLM server you start by hand.
 
+## Ministral 3: the BF16 repo and a warning to ignore
+
+`models.yaml` points at `Ministral-3-8B-Instruct-2512-BF16`. The main repo holds FP8 weights, which cannot be
+trained. Both encode every golden conversation to the same token IDs.
+
+Loading this tokenizer, transformers 5.18.0 warns about an "incorrect regex pattern" and suggests
+`fix_mistral_regex=True`. Do not set it. Without the flag the IDs already match Mistral's own tekken tokenizer
+and vLLM.
+
 ## Models that were tried and left out
 
 - **Mistral-7B-Instruct-v0.3**: its template moves the system prompt into the last user turn and drops

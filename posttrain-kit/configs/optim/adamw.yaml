@@ -1,0 +1,5 @@
+# The default. State is two fp32 copies of the trainable parameters: a few hundred MB for LoRA.
+optimizer: adamw_torch_fused
+weight_decay: 0.0
+betas: [0.9, 0.999]
+eps: 1.0e-8

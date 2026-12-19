@@ -13,16 +13,22 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-import yaml
-from transformers import AutoTokenizer, PreTrainedTokenizerBase
+import torch
+from peft import LoraConfig, get_peft_model, set_peft_model_state_dict
+from peft.utils.save_and_load import load_peft_weights
+from transformers import (
+    AutoModelForCausalLM,
+    AutoModelForImageTextToText,
+    AutoTokenizer,
+    BitsAndBytesConfig,
+    PreTrainedTokenizerBase,
+)
 
-ROOT = Path(__file__).resolve().parent.parent
+from src.config import ROOT, ConfigError, LoraSettings, RunConfig, build, load_yaml
+
 MODELS_FILE = ROOT / "configs" / "models.yaml"
 FEATURES = frozenset({"system", "tools", "parallel_tools", "reasoning"})
-
-
-class ConfigError(ValueError):
-    """A config file is wrong. The message names the file and the key."""
+AUTO_CLASSES = {"causal-lm": AutoModelForCausalLM, "image-text-to-text": AutoModelForImageTextToText}
 
 
 @dataclass(frozen=True)
@@ -41,6 +47,7 @@ class ModelSpec:
     template_kwargs: dict[str, Any] = field(default_factory=dict)
     thinking_switch: str | None = None
     empty_reasoning: EmptyReasoning | None = None
+    auto_class: str = "causal-lm"
     lora_targets: str = "all-linear"
     serve_args: tuple[str, ...] = ()
     weights: bool = True
@@ -51,10 +58,8 @@ class ModelSpec:
 
 
 def load_specs(path: Path = MODELS_FILE) -> dict[str, ModelSpec]:
-    with path.open(encoding="utf-8") as handle:
-        raw = yaml.safe_load(handle)
     specs = {}
-    for name, entry in raw["models"].items():
+    for name, entry in load_yaml(path)["models"].items():
         entry = dict(entry)
         where = f"{path.name}: {name}"
         if not re.fullmatch(r"[0-9a-f]{40}", str(entry.get("revision", ""))):
@@ -64,15 +69,14 @@ def load_specs(path: Path = MODELS_FILE) -> dict[str, ModelSpec]:
         unknown = set(entry.get("supports", ())) - FEATURES
         if unknown:
             raise ConfigError(f"{where}: unknown feature in supports: {sorted(unknown)}")
+        if entry.get("auto_class", "causal-lm") not in AUTO_CLASSES:
+            raise ConfigError(f"{where}: auto_class must be one of {', '.join(AUTO_CLASSES)}")
         if entry.get("empty_reasoning"):
-            entry["empty_reasoning"] = EmptyReasoning(**entry["empty_reasoning"])
+            entry["empty_reasoning"] = build(EmptyReasoning, entry["empty_reasoning"], f"{where}: empty_reasoning")
         entry["end_of_turn"] = tuple(entry["end_of_turn"])
         entry["supports"] = frozenset(entry.get("supports", ()))
         entry["serve_args"] = tuple(entry.get("serve_args", ()))
-        try:
-            specs[name] = ModelSpec(name=name, **entry)
-        except TypeError as err:
-            raise ConfigError(f"{where}: {err}") from err
+        specs[name] = build(ModelSpec, {**entry, "name": name}, where)
     return specs
 
 
@@ -96,3 +100,72 @@ def load_tokenizer(spec: ModelSpec) -> PreTrainedTokenizerBase:
         # Padding is excluded by the attention mask and by -100 labels, so sharing EOS is harmless.
         tokenizer.pad_token = tokenizer.eos_token
     return tokenizer
+
+
+def lora_config(spec: ModelSpec, lora: LoraSettings) -> LoraConfig:
+    return LoraConfig(r=lora.r, lora_alpha=lora.alpha, lora_dropout=lora.dropout, bias="none",
+                      target_modules=spec.lora_targets, task_type="CAUSAL_LM", revision=spec.revision)
+
+
+def load_model(spec: ModelSpec, run: RunConfig) -> torch.nn.Module:
+    """The base model, wrapped in a trainable LoRA adapter unless run.lora is null.
+
+    Every stage gets its adapter from here, never from a trainer's peft_config, so all stages train
+    the same modules. Call set_seed first: a new adapter starts from random weights.
+    """
+    if not spec.weights:
+        raise ConfigError(f"{spec.name} is listed for its tokenizer only (weights: false)")
+    model = _load_unsloth(spec, run) if run.backend == "unsloth" else _load_hf(spec, run)
+    if run.init_adapter:
+        load_adapter_weights(model, ROOT / run.init_adapter)
+    return model
+
+
+def _load_hf(spec: ModelSpec, run: RunConfig) -> torch.nn.Module:
+    cuda = torch.cuda.is_available()
+    if run.load_in_4bit and not cuda:
+        raise ConfigError("load_in_4bit needs a CUDA GPU")
+    # A frozen base can sit in bf16. Weights that are trained stay in fp32; autocast does the rest.
+    dtype = torch.bfloat16 if cuda and run.lora else torch.float32
+    options: dict[str, Any] = {"revision": spec.revision, "dtype": dtype}
+    if cuda:
+        options["device_map"] = {"": 0}
+    if run.load_in_4bit:
+        options["quantization_config"] = BitsAndBytesConfig(
+            load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_use_double_quant=True,
+            bnb_4bit_compute_dtype=torch.bfloat16)
+    model = AUTO_CLASSES[spec.auto_class].from_pretrained(spec.repo, **options)
+    return get_peft_model(model, lora_config(spec, run.lora)) if run.lora else model
+
+
+def _load_unsloth(spec: ModelSpec, run: RunConfig) -> torch.nn.Module:
+    from unsloth import FastModel  # the gpu extra only
+
+    # use_exact_model_name: otherwise Unsloth may swap in its own pre-quantized repo and lose the revision.
+    model, _ = FastModel.from_pretrained(
+        spec.repo, revision=spec.revision, use_exact_model_name=True, max_seq_length=run.data.max_length,
+        load_in_4bit=run.load_in_4bit, full_finetuning=run.lora is None, random_state=run.seed)
+    if run.lora is None:
+        return model
+    return FastModel.get_peft_model(
+        model, r=run.lora.r, lora_alpha=run.lora.alpha, lora_dropout=run.lora.dropout, bias="none",
+        target_modules=spec.lora_targets, use_gradient_checkpointing="unsloth", random_state=run.seed)
+
+
+def load_adapter_weights(model: torch.nn.Module, path: Path) -> None:
+    """Put a saved adapter's weights into the model's own adapter. They must have the same shape."""
+    if not (path / "adapter_config.json").is_file():
+        raise ConfigError(f"init_adapter: no adapter in {path}")
+    saved, current = LoraConfig.from_pretrained(path), model.peft_config["default"]
+    for key in ("r", "lora_alpha"):
+        if getattr(saved, key) != getattr(current, key):
+            raise ConfigError(f"init_adapter: {path} has {key}={getattr(saved, key)}, "
+                              f"this run has {getattr(current, key)}")
+    if saved.base_model_name_or_path != current.base_model_name_or_path:
+        raise ConfigError(f"init_adapter: {path} was trained on {saved.base_model_name_or_path}, "
+                          f"this run uses {current.base_model_name_or_path}")
+    result = set_peft_model_state_dict(model, load_peft_weights(str(path), device="cpu"))
+    missing = [key for key in result.missing_keys if "lora_" in key]
+    if missing or result.unexpected_keys:
+        raise ConfigError(f"init_adapter: {path} does not fit this model: {len(missing)} missing and "
+                          f"{len(result.unexpected_keys)} unexpected weights")

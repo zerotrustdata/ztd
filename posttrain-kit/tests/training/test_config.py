@@ -1,0 +1,78 @@
+# Copyright (c) 2026 Lateralus Labs, LLC.
+# Use of this source code is governed by the Business Source License
+# included in the LICENSE file.
+#
+# As of the Change Date listed in the LICENSE file, this software is
+# released under the Apache License, Version 2.0.
+"""Config files fail loudly on anything the kit would otherwise ignore or misread."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from src.config import ROOT, ConfigError, load_run, parse_yaml
+
+MINIMAL = "stage: sft\nmodel: m\noutput_dir: out\ndata: {train: t.jsonl}\n"
+
+
+def write(tmp_path: Path, text: str) -> Path:
+    path = tmp_path / "run.yaml"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("text", ["2e-4", "2E-4", "0.2e-3", "2.e-4", "+2e-4"])
+def test_scientific_notation_is_a_number(text: str) -> None:
+    assert parse_yaml(text) == pytest.approx(2e-4)
+
+
+def test_text_that_only_looks_like_a_number_stays_text() -> None:
+    assert parse_yaml("[1e, e4, 1e4x, v1.0]") == ["1e", "e4", "1e4x", "v1.0"]
+
+
+@pytest.mark.parametrize("path", sorted((ROOT / "configs" / "train").glob("*.yaml")), ids=lambda p: p.stem)
+def test_shipped_run_configs_load(path: Path) -> None:
+    from src.adapter import load_spec
+    from src.optim import load_optim
+
+    run = load_run(path, stage=parse_yaml(path.read_text(encoding="utf-8"))["stage"])
+    assert load_spec(run.model).weights
+    load_optim(run.optim)
+
+
+def test_overrides_replace_and_add(tmp_path: Path) -> None:
+    path = write(tmp_path, MINIMAL + "lora: null\n")
+    run = load_run(path, ["data.max_length=64", "lora.r=8", "train.learning_rate=1e-3", "optim=muon"], stage="sft")
+    assert (run.data.max_length, run.lora.r, run.lora.alpha, run.train, run.optim) ==         (64, 8, 32, {"learning_rate": 1e-3}, "muon")
+
+
+@pytest.mark.parametrize(("extra", "message"), [
+    ("seed: 1\nseed: 2\n", "repeated key"),
+    ("learning_rate: 1e-4\n", "unknown key"),
+    ("lora: {rank: 8}\n", "lora: unknown key"),
+    ("lora: {r: 0}\n", "lora.r"),
+    ("lora: {r: 8.5}\n", "whole number"),
+    ("lora: null\nload_in_4bit: true\n", "need a lora section"),
+    ("load_in_4bit: 'yes'\n", "true or false"),
+    ("train: {optim: adamw_torch}\n", "train.optim is set by optim"),
+    ("train: {seed: 1}\n", "train.seed is set by seed"),
+    ("backend: jax\n", "backend"),
+    ("seed: true\n", "seed"),
+])
+def test_mistakes_are_errors(tmp_path: Path, extra: str, message: str) -> None:
+    with pytest.raises(ConfigError, match=message):
+        load_run(write(tmp_path, MINIMAL + extra), stage="sft")
+
+
+def test_missing_key_wrong_stage_and_bad_override(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="output_dir"):
+        load_run(write(tmp_path, "stage: sft\nmodel: m\ndata: {train: t}\n"), stage="sft")
+    path = write(tmp_path, MINIMAL)
+    with pytest.raises(ConfigError, match="this is the grpo command"):
+        load_run(path, stage="grpo")
+    with pytest.raises(ConfigError, match="key=value"):
+        load_run(path, ["seed"], stage="sft")
+    with pytest.raises(ConfigError, match="model is not a section"):
+        load_run(path, ["model.name=x"], stage="sft")

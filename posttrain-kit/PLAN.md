@@ -16,19 +16,22 @@ configs/
   models.yaml             the adapter data: repo, revision, stop tokens, template facts, serve flags
   optim/*.yaml            one file per optimizer; a run picks one by name
   train/*.yaml            one file per run
+  sweep.yaml              the grid scripts/sweep.py runs
   gate.yaml               suites, tracked metrics, allowed regressions
 src/
   adapter.py              loads a models.yaml entry, its tokenizer and its model
   render.py               the only code that turns conversations into token IDs and loss masks
   data.py                 JSONL in, validated rows out
+  config.py               YAML in, checked run config out; --set overrides
   optim.py                configs/optim/*.yaml to an optimizer
   serve.py                starts and stops vLLM; a small HTTP client
-  common.py               run config, seeds, checkpoint/resume, trainer arguments
+  common.py               what the stages share: seeds, resume, trainer arguments, final save
+  metrics.py              metrics.jsonl; stops a run whose loss is not a number
   sft.py pref.py grpo.py  one stage each, thin wrappers over TRL
   rewards/                pure reward functions
 eval/                     suites, metrics, contamination check, gate
-scripts/                  show_mask.py, sweep.py
-tests/                    tokenization/ (milestone 1) and unit tests
+scripts/                  show_mask.py, sweep.py, toy_data.py
+tests/                    tokenization/ (milestone 1), training/ (milestones 2 and 3)
 docs/                     architecture, tokenizer, optimizer, rl, defaults, failure modes, swap runbook
 ```
 

@@ -1,0 +1,6 @@
+# bitsandbytes AdamW with 8-bit state: about a quarter of the state memory. Worth it for full
+# fine-tuning; LoRA state is too small to matter. Needs the gpu extra.
+optimizer: adamw_8bit
+weight_decay: 0.0
+betas: [0.9, 0.999]
+eps: 1.0e-8

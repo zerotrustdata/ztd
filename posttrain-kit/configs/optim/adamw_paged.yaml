@@ -1,0 +1,6 @@
+# bitsandbytes AdamW whose fp32 state can spill to host RAM when VRAM runs out. Same updates as
+# AdamW, slower once it pages. Use paged_adamw_8bit to have both. Needs the gpu extra.
+optimizer: paged_adamw_32bit
+weight_decay: 0.0
+betas: [0.9, 0.999]
+eps: 1.0e-8

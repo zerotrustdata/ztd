@@ -9,7 +9,7 @@ RENDER_SKIP := flashinfer-python llvmlite numba nvidia-cuda-cccl nvidia-cuda-crt
   torch-c-dlpack-ext torchcodec triton nccl-extensions nccl4py pynvvideocodec cuda-bindings \
   cuda-core instanttensor
 
-.PHONY: setup-cpu setup-gpu test test-fast golden mask
+.PHONY: setup-cpu setup-gpu test test-fast golden mask sweep
 
 setup-cpu:  ## CPU box: tests, parity checks, smoke runs
 	uv sync --locked --extra cpu --extra render $(addprefix --no-install-package ,$(RENDER_SKIP))
@@ -28,3 +28,6 @@ golden:  ## rewrite the golden token files; review the diff
 
 mask:  ## make mask MODEL=qwen3-4b DATA=path/to/rows.jsonl ROW=0
 	$(PY) -m scripts.show_mask --model $(MODEL) --data $(DATA) --row $(or $(ROW),0)
+
+sweep:  ## learning rate x warmup x optimizer on a small subset; make sweep SWEEP=other.yaml
+	$(PY) -m scripts.sweep --config $(or $(SWEEP),configs/sweep.yaml)

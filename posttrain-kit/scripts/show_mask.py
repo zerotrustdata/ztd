@@ -18,7 +18,8 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from src.adapter import ConfigError, load_spec, load_tokenizer
+from src.adapter import load_spec, load_tokenizer
+from src.config import ConfigError
 from src.data import DataError, load_sft
 from src.render import Example, Renderer, RenderError
 

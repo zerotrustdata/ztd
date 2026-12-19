@@ -10,7 +10,10 @@
 # thinking_switch    Template variable that turns reasoning on, if there is one.
 # empty_reasoning    For templates that prefill an open reasoning block: when the prompt ends with
 #                    `after` and the turn has no reasoning, the reply starts with `close`.
-# lora_targets       Regex for LoRA target modules, or "all-linear".
+# auto_class         causal-lm (default), or image-text-to-text for models that transformers only
+#                    loads as a vision-language model. Training is text-only either way.
+# lora_targets       Regex for LoRA target modules, or "all-linear". Models with a vision or audio tower
+#                    need a regex, or the towers get adapters too.
 # serve_args         Extra `vllm serve` flags. The parity tests start the server with the same flags.
 # weights            false for models that are here only for tokenizer and template coverage.
 
@@ -50,10 +53,13 @@ models:
     serve_args: [--enable-auto-tool-choice, --tool-call-parser, llama3_json]
 
   ministral-3-8b:
-    repo: mistralai/Ministral-3-8B-Instruct-2512
-    revision: d2ff65a33fc5f72d77a65a2bc366feefd44ca320
+    # The -BF16 repo. The one without the suffix ships FP8 weights, which cannot be trained.
+    repo: mistralai/Ministral-3-8B-Instruct-2512-BF16
+    revision: fb3313d27dd71163eb24636a1845883489b542f2
     end_of_turn: ["</s>"]
     supports: [system, tools, parallel_tools]
+    auto_class: image-text-to-text
+    lora_targets: '.*language_model\.layers\.\d+\.(self_attn\.(q|k|v|o)_proj|mlp\.(gate|up|down)_proj)'
     serve_args: [--enable-auto-tool-choice, --tool-call-parser, mistral]
 
   deepseek-v3.1:
