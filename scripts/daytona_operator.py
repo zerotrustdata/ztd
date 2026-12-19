@@ -34,7 +34,7 @@ from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urlsplit
 
 MANAGED_LABEL_KEY = "managed-by"
 MANAGED_LABEL_VALUE = "ztd-daytona-operator"
@@ -85,7 +85,7 @@ ENDPOINT_RE = re.compile(r"^[A-Za-z0-9._-]+(?::[0-9]{1,5})?$")
 GGUF_FILENAME_RE = re.compile(r"^[A-Za-z0-9._-]+\.gguf$")
 GPU_LAYERS_RE = re.compile(r"^(?:all|auto|[0-9]{1,4})$")
 KEEP_ALIVE_RE = re.compile(r"^(?:-1|0|[0-9]+(?:ms|s|m|h))$")
-MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9._:/-]+$")
+MODEL_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]*$")
 HTTPS_URL_RE = re.compile(r"^https://[^\s'\"]+$")
 
 
@@ -95,6 +95,7 @@ class UpConfig:
     backend: str
     hosted_provider: str | None
     provider_key_file: Path | None
+    fallback_provider_key_file: Path | None
     endpoint: str
     prod_dir: Path
     ztd_bin: Path
@@ -160,27 +161,36 @@ class OperatorLauncherError(RuntimeError):
     """Raised when Daytona Operator provisioning or enrollment fails closed."""
 
 
+class OperatorUsageError(OperatorLauncherError):
+    """Raised on CLI usage, validation, or missing-prerequisite errors (exit code 2)."""
+
+
 def load_api_key(api_key_file: Path | None) -> str:
     """Resolve DAYTONA_API_KEY from an explicit file or environment without logging it."""
     if api_key_file is not None:
         if not api_key_file.is_file():
-            raise OperatorLauncherError(f"API key file not found: {api_key_file}")
+            raise OperatorUsageError(f"API key file not found: {api_key_file}")
         raw = api_key_file.read_text(encoding="utf-8")
         key = parse_api_key_text(raw)
         if not key:
-            raise OperatorLauncherError(
+            raise OperatorUsageError(
                 f"DAYTONA_API_KEY not found in {api_key_file}"
             )
         return key
     env_key = os.environ.get("DAYTONA_API_KEY", "").strip()
     if env_key:
         return env_key
-    raise OperatorLauncherError(
+    raise OperatorUsageError(
         "DAYTONA_API_KEY is required (set DAYTONA_API_KEY or pass --api-key-file)"
     )
 
 
-def parse_env_key_text(text: str, key_names: Sequence[str]) -> str:
+def parse_env_key_text(
+    text: str,
+    key_names: Sequence[str],
+    *,
+    allow_raw_fallback: bool = True,
+) -> str:
     """Parse a raw key file or a KEY=VALUE env file for the first matching key (never executing it)."""
     lines = [line.strip() for line in text.splitlines() if line.strip() and not line.strip().startswith("#")]
     if not lines:
@@ -195,33 +205,52 @@ def parse_env_key_text(text: str, key_names: Sequence[str]) -> str:
                 cleaned = value.strip()
                 if cleaned:
                     return cleaned
-    if len(lines) == 1 and "=" not in lines[0]:
+    if allow_raw_fallback and len(lines) == 1 and "=" not in lines[0]:
         return lines[0]
     return ""
 
 
 def parse_api_key_text(text: str) -> str:
     """Parse either a raw API key file or a KEY=VALUE env file (never executing it)."""
-    return parse_env_key_text(text, ("DAYTONA_API_KEY",))
+    return parse_env_key_text(text, ("DAYTONA_API_KEY",), allow_raw_fallback=True)
 
 
-def load_provider_api_key(provider: str, key_file: Path | None) -> tuple[str, str]:
+def load_provider_api_key(
+    provider: str,
+    key_file: Path | None,
+    *,
+    fallback_env_file: Path | None = None,
+) -> tuple[str, str]:
     """Resolve one hosted provider's API key without logging it, returning (target_env_var, secret)."""
     if provider not in HOSTED_PROVIDER_ENV_VARS:
-        raise OperatorLauncherError(f"unsupported hosted provider {provider!r}; choose from {VALID_HOSTED_PROVIDERS}")
+        raise OperatorUsageError(f"unsupported hosted provider {provider!r}; choose from {VALID_HOSTED_PROVIDERS}")
     target_env, lookup_names = HOSTED_PROVIDER_ENV_VARS[provider]
     if key_file is not None:
         if not key_file.is_file():
-            raise OperatorLauncherError(f"provider key file not found: {key_file}")
-        secret = parse_env_key_text(key_file.read_text(encoding="utf-8"), lookup_names)
+            raise OperatorUsageError(f"provider key file not found: {key_file}")
+        secret = parse_env_key_text(
+            key_file.read_text(encoding="utf-8"),
+            lookup_names,
+            allow_raw_fallback=True,
+        )
         if not secret:
-            raise OperatorLauncherError(f"{' or '.join(lookup_names)} not found in {key_file}")
+            raise OperatorUsageError(f"{' or '.join(lookup_names)} not found in {key_file}")
         return target_env, secret
+    if fallback_env_file is not None:
+        if not fallback_env_file.is_file():
+            raise OperatorUsageError(f"API key file not found: {fallback_env_file}")
+        secret = parse_env_key_text(
+            fallback_env_file.read_text(encoding="utf-8"),
+            lookup_names,
+            allow_raw_fallback=False,
+        )
+        if secret:
+            return target_env, secret
     for name in lookup_names:
         env_val = os.environ.get(name, "").strip()
         if env_val:
             return target_env, env_val
-    raise OperatorLauncherError(
+    raise OperatorUsageError(
         f"{' or '.join(lookup_names)} is required for --provider {provider} (set env var or pass --provider-key-file)"
     )
 
@@ -229,56 +258,71 @@ def load_provider_api_key(provider: str, key_file: Path | None) -> tuple[str, st
 def validate_endpoint(endpoint: str) -> str:
     cleaned = endpoint.strip()
     if not cleaned or not ENDPOINT_RE.match(cleaned):
-        raise OperatorLauncherError(f"invalid Gateway endpoint: {endpoint!r}")
+        raise OperatorUsageError(f"invalid Gateway endpoint: {endpoint!r}")
+    if ":" in cleaned:
+        host, port_str = cleaned.rsplit(":", 1)
+        if not host:
+            raise OperatorUsageError(f"invalid Gateway endpoint: {endpoint!r}")
+        port = int(port_str)
+        if not (1 <= port <= 65535):
+            raise OperatorUsageError(f"Gateway endpoint port must be in [1, 65535]: {endpoint!r}")
     return cleaned
 
 
 def validate_positive_int(name: str, value: int, minimum: int = 1, maximum: int | None = None) -> int:
     if not isinstance(value, int) or isinstance(value, bool) or not math.isfinite(value):
-        raise OperatorLauncherError(f"{name} must be an integer")
+        raise OperatorUsageError(f"{name} must be an integer")
     if value < minimum or (maximum is not None and value > maximum):
         bound = f">= {minimum}" if maximum is None else f"in [{minimum}, {maximum}]"
-        raise OperatorLauncherError(f"{name} must be {bound}, got {value}")
+        raise OperatorUsageError(f"{name} must be {bound}, got {value}")
     return value
 
 
 def validate_gguf_filename(name: str) -> str:
     cleaned = name.strip()
     if not cleaned or ".." in cleaned or not GGUF_FILENAME_RE.match(cleaned):
-        raise OperatorLauncherError(f"invalid GGUF filename: {name!r}")
+        raise OperatorUsageError(f"invalid GGUF filename: {name!r}")
     return cleaned
 
 
 def validate_gguf_url(url: str) -> tuple[str, str]:
     cleaned = url.strip()
     if not HTTPS_URL_RE.match(cleaned):
-        raise OperatorLauncherError(f"gguf-url must be a valid https:// URL: {url!r}")
-    parsed = urlparse(cleaned)
-    if parsed.scheme != "https" or not parsed.netloc:
-        raise OperatorLauncherError(f"gguf-url must be a valid https:// URL: {url!r}")
+        raise OperatorUsageError(f"gguf-url must be a valid https:// URL: {url!r}")
+    parsed = urlsplit(cleaned)
+    if parsed.username is not None or parsed.password is not None or "@" in parsed.netloc:
+        raise OperatorUsageError("gguf-url must not contain embedded credentials or userinfo")
+    if parsed.scheme != "https" or not parsed.netloc or not parsed.hostname:
+        raise OperatorUsageError(f"gguf-url must be a valid https:// URL: {url!r}")
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise OperatorUsageError(f"gguf-url has invalid port: {url!r}") from exc
+    if port is not None and not (1 <= port <= 65535):
+        raise OperatorUsageError(f"gguf-url port must be in [1, 65535]: {url!r}")
     segments = [seg for seg in parsed.path.split("/") if seg]
     if not segments or any(seg in (".", "..") for seg in segments):
-        raise OperatorLauncherError(f"gguf-url path contains invalid segments: {url!r}")
+        raise OperatorUsageError(f"gguf-url path contains invalid segments: {url!r}")
     return cleaned, validate_gguf_filename(segments[-1])
 
 
 def build_up_config(args: argparse.Namespace) -> UpConfig:
     role = args.role
     if role not in VALID_ROLES:
-        raise OperatorLauncherError(f"unsupported role {role!r}; choose from {VALID_ROLES}")
+        raise OperatorUsageError(f"unsupported role {role!r}; choose from {VALID_ROLES}")
     endpoint = validate_endpoint(args.endpoint)
     prod_dir = Path(args.prod_dir).expanduser().resolve()
     if not prod_dir.is_dir():
-        raise OperatorLauncherError(f"prod-dir does not exist: {prod_dir}")
+        raise OperatorUsageError(f"prod-dir does not exist: {prod_dir}")
     ztd_bin = Path(args.ztd_bin).expanduser().resolve()
     if not ztd_bin.is_file():
-        raise OperatorLauncherError(f"ztd binary not found: {ztd_bin}")
+        raise OperatorUsageError(f"ztd binary not found: {ztd_bin}")
 
     gguf_files_list: list[Path] = []
     for raw_gguf in args.gguf_file or ():
         path = Path(raw_gguf).expanduser().resolve()
         if not path.is_file():
-            raise OperatorLauncherError(f"GGUF file not found: {path}")
+            raise OperatorUsageError(f"GGUF file not found: {path}")
         validate_gguf_filename(path.name)
         gguf_files_list.append(path)
     gguf_urls_list: list[str] = []
@@ -289,43 +333,44 @@ def build_up_config(args: argparse.Namespace) -> UpConfig:
     hosted_provider: str | None = args.provider.strip().lower() if args.provider else None
     if role == "hosted":
         if hosted_provider is None or hosted_provider not in HOSTED_PROVIDER_ENV_VARS:
-            raise OperatorLauncherError(f"--role hosted requires --provider in {VALID_HOSTED_PROVIDERS}")
+            raise OperatorUsageError(f"--role hosted requires --provider in {VALID_HOSTED_PROVIDERS}")
     elif hosted_provider is not None:
-        raise OperatorLauncherError("--provider requires --role hosted")
+        raise OperatorUsageError("--provider requires --role hosted")
     provider_key_file = Path(args.provider_key_file).expanduser().resolve() if args.provider_key_file else None
     if provider_key_file is not None and role != "hosted":
-        raise OperatorLauncherError("--provider-key-file requires --role hosted")
+        raise OperatorUsageError("--provider-key-file requires --role hosted")
+    fallback_provider_key_file: Path | None = None
     if provider_key_file is None and role == "hosted" and getattr(args, "api_key_file", None):
-        provider_key_file = Path(args.api_key_file).expanduser().resolve()
+        fallback_provider_key_file = Path(args.api_key_file).expanduser().resolve()
 
     backend = args.backend
     if backend is None:
         backend = "llamacpp" if (gguf_files_list or gguf_urls_list) else "ollama"
     if backend not in VALID_INFERENCE_BACKENDS:
-        raise OperatorLauncherError(f"unsupported backend {backend!r}; choose from {VALID_INFERENCE_BACKENDS}")
+        raise OperatorUsageError(f"unsupported backend {backend!r}; choose from {VALID_INFERENCE_BACKENDS}")
     if role != "inference" and (
         args.backend is not None
         or gguf_files_list
         or gguf_urls_list
         or args.pull_model
     ):
-        raise OperatorLauncherError("local inference backend/model flags require --role inference")
+        raise OperatorUsageError("local inference backend/model flags require --role inference")
     if role == "data" and (
         args.decision_only
         or args.decision_model
         or args.allow_hosted_decision
     ):
-        raise OperatorLauncherError("decision flags require --role inference or --role hosted")
+        raise OperatorUsageError("decision flags require --role inference or --role hosted")
     if backend == "ollama" and (gguf_files_list or gguf_urls_list):
-        raise OperatorLauncherError("--gguf-file and --gguf-url require --backend llamacpp")
+        raise OperatorUsageError("--gguf-file and --gguf-url require --backend llamacpp")
     if backend == "llamacpp" and args.pull_model:
-        raise OperatorLauncherError("--pull-model is only supported with --backend ollama")
+        raise OperatorUsageError("--pull-model is only supported with --backend ollama")
 
     count = validate_positive_int("count", args.count, minimum=1, maximum=20)
     default_caps = "inference" if role in ("inference", "hosted") else "data"
     capabilities = (args.capabilities or default_caps).strip()
     if not capabilities:
-        raise OperatorLauncherError("capabilities must not be empty")
+        raise OperatorUsageError("capabilities must not be empty")
 
     gpu = validate_positive_int("gpu", args.gpu if args.gpu is not None else (1 if role == "inference" else 0), 0, 8)
     gpu_type: str | None = args.gpu_type
@@ -333,9 +378,9 @@ def build_up_config(args: argparse.Namespace) -> UpConfig:
         if gpu_type is None:
             gpu_type = "RTX-4090"
         if gpu_type not in VALID_GPU_TYPES:
-            raise OperatorLauncherError(f"unsupported gpu-type {gpu_type!r}; choose from {VALID_GPU_TYPES}")
+            raise OperatorUsageError(f"unsupported gpu-type {gpu_type!r}; choose from {VALID_GPU_TYPES}")
     elif gpu_type is not None:
-        raise OperatorLauncherError("--gpu-type requires --gpu >= 1")
+        raise OperatorUsageError("--gpu-type requires --gpu >= 1")
 
     if role == "inference":
         if backend == "llamacpp":
@@ -355,38 +400,46 @@ def build_up_config(args: argparse.Namespace) -> UpConfig:
     llamacpp_models_max = validate_positive_int("llamacpp-models-max", args.llamacpp_models_max, minimum=1, maximum=16)
     llamacpp_gpu_layers = (args.llamacpp_gpu_layers if args.llamacpp_gpu_layers is not None else ("all" if gpu > 0 else "0")).strip()
     if not GPU_LAYERS_RE.match(llamacpp_gpu_layers):
-        raise OperatorLauncherError(f"invalid llamacpp-gpu-layers: {llamacpp_gpu_layers!r}")
+        raise OperatorUsageError(f"invalid llamacpp-gpu-layers: {llamacpp_gpu_layers!r}")
     inference_keep_alive = (args.inference_keep_alive or DEFAULT_INFERENCE_KEEP_ALIVE).strip()
     if not KEEP_ALIVE_RE.match(inference_keep_alive):
-        raise OperatorLauncherError(f"invalid inference-keep-alive: {inference_keep_alive!r}")
+        raise OperatorUsageError(f"invalid inference-keep-alive: {inference_keep_alive!r}")
     llamacpp_server_bin = args.llamacpp_server_bin.strip() if args.llamacpp_server_bin else None
     if llamacpp_server_bin is not None and (not llamacpp_server_bin.startswith("/") or any(c in llamacpp_server_bin for c in " \t\n;'\"")):
-        raise OperatorLauncherError(f"invalid llamacpp-server-bin: {llamacpp_server_bin!r}")
+        raise OperatorUsageError(f"invalid llamacpp-server-bin: {llamacpp_server_bin!r}")
+
+    pull_models: list[str] = []
+    for raw_pm in args.pull_model or ():
+        pm = raw_pm.strip()
+        if not pm or not MODEL_NAME_RE.match(pm):
+            raise OperatorUsageError(f"invalid pull-model: {raw_pm!r}")
+        pull_models.append(pm)
 
     decision_models: list[str] = []
     for raw_dm in args.decision_model or ():
         dm = raw_dm.strip()
         if not dm or not MODEL_NAME_RE.match(dm):
-            raise OperatorLauncherError(f"invalid decision-model: {raw_dm!r}")
+            raise OperatorUsageError(f"invalid decision-model: {raw_dm!r}")
         decision_models.append(dm)
 
     auto_stop = validate_positive_int("auto-stop", args.auto_stop, minimum=0, maximum=1440)
     raw_auto_delete = args.auto_delete if args.auto_delete is not None else (0 if gpu > 0 else DEFAULT_AUTO_DELETE_MINUTES)
     auto_delete = validate_positive_int("auto-delete", raw_auto_delete, minimum=-1, maximum=10080)
     if gpu > 0 and auto_delete != 0:
-        raise OperatorLauncherError("GPU sandboxes must be ephemeral on Daytona; pass --auto-delete 0 (or omit it)")
+        raise OperatorUsageError("GPU sandboxes must be ephemeral on Daytona; pass --auto-delete 0 (or omit it)")
     wait_timeout = validate_positive_int("wait-timeout", args.wait_timeout, minimum=10, maximum=1800)
 
     default_name = f"ztd-hosted-{hosted_provider}" if role == "hosted" and hosted_provider else f"ztd-{role}"
     name_prefix = (args.name or default_name).strip()
     if not HOSTNAME_RE.match(name_prefix):
-        raise OperatorLauncherError(f"invalid name prefix: {name_prefix!r}")
+        raise OperatorUsageError(f"invalid name prefix: {name_prefix!r}")
 
     return UpConfig(
         role=role,
         backend=backend,
         hosted_provider=hosted_provider,
         provider_key_file=provider_key_file,
+        fallback_provider_key_file=fallback_provider_key_file,
         endpoint=endpoint,
         prod_dir=prod_dir,
         ztd_bin=ztd_bin,
@@ -401,7 +454,7 @@ def build_up_config(args: argparse.Namespace) -> UpConfig:
         gpu_type=gpu_type,
         auto_stop_minutes=auto_stop,
         auto_delete_minutes=auto_delete,
-        pull_models=tuple(args.pull_model or ()),
+        pull_models=tuple(pull_models),
         gguf_files=tuple(gguf_files_list),
         gguf_urls=tuple(gguf_urls_list),
         llamacpp_server_bin=llamacpp_server_bin,
@@ -597,9 +650,14 @@ def build_remote_operator_script(
         if allow_hosted_decision:
             exec_flags.append("  --allow-hosted-decision")
 
+    cleanup_cmd = (
+        f"rm -f {q_state}/seal_ed25519 {q_state}/seal_ed25519.pub "
+        f"{q_state}/link.key {q_state}/provider.key"
+    )
     lines = [
         "#!/bin/sh",
         "set -eu",
+        f"trap {shlex.quote(cleanup_cmd)} EXIT",
         f"mkdir -p {q_state} {q_work}",
         f"chmod 700 {q_state}",
         'eval "$(ssh-agent -s)" >/dev/null',
@@ -648,9 +706,10 @@ def ensure_sandbox_prereqs(sandbox: Any, role: str, backend: str, llamacpp_serve
     if backend == "ollama":
         ollama_check = sandbox.process.exec("command -v ollama", timeout=30)
         if ollama_check.exit_code != 0:
-            install = sandbox.process.exec("curl -fsSL https://ollama.com/install.sh | sh", timeout=300)
-            if install.exit_code != 0:
-                raise OperatorLauncherError(f"failed installing ollama (exit {install.exit_code}): {install.result}")
+            raise OperatorUsageError(
+                f"ollama executable not found in sandbox image; use --image {DEFAULT_INFERENCE_IMAGE} "
+                "(the default for --role inference --backend ollama) or an image with ollama preinstalled"
+            )
         return None
 
     probe_candidates = [llamacpp_server_bin] if llamacpp_server_bin else ["/app/llama-server", "/usr/local/bin/llama-server", "llama-server"]
@@ -735,8 +794,13 @@ def provision_one_operator(client: Any, cfg: UpConfig, index: int) -> EnrolledSa
     provider_env_var: str | None = None
     provider_secret: str | None = None
     if cfg.role == "hosted":
-        assert cfg.hosted_provider is not None
-        provider_env_var, provider_secret = load_provider_api_key(cfg.hosted_provider, cfg.provider_key_file)
+        if cfg.hosted_provider is None:
+            raise OperatorUsageError("--role hosted requires --provider")
+        provider_env_var, provider_secret = load_provider_api_key(
+            cfg.hosted_provider,
+            cfg.provider_key_file,
+            fallback_env_file=cfg.fallback_provider_key_file,
+        )
 
     labels = {
         MANAGED_LABEL_KEY: MANAGED_LABEL_VALUE,
@@ -915,8 +979,9 @@ def provision_one_operator(client: Any, cfg: UpConfig, index: int) -> EnrolledSa
             auto_stop_minutes=cfg.auto_stop_minutes,
             auto_delete_minutes=cfg.auto_delete_minutes,
         )
-    except Exception:
-        sys.stderr.write(f"[daytona] provisioning failed; deleting sandbox {sandbox.id} to prevent idle billing...\n")
+    except BaseException as exc:
+        reason = "interrupted" if isinstance(exc, KeyboardInterrupt) else "provisioning failed"
+        sys.stderr.write(f"[daytona] {reason}; deleting sandbox {sandbox.id} to prevent idle billing...\n")
         try:
             client.v0.delete(sandbox, timeout=60)
         except Exception as cleanup_exc:
@@ -925,10 +990,18 @@ def provision_one_operator(client: Any, cfg: UpConfig, index: int) -> EnrolledSa
 
 
 def cmd_up(args: argparse.Namespace) -> int:
-    from daytona import Daytona, DaytonaConfig
-
     cfg = build_up_config(args)
     api_key = load_api_key(Path(args.api_key_file).expanduser() if args.api_key_file else None)
+    if cfg.role == "hosted":
+        if cfg.hosted_provider is None:
+            raise OperatorUsageError("--role hosted requires --provider")
+        load_provider_api_key(
+            cfg.hosted_provider,
+            cfg.provider_key_file,
+            fallback_env_file=cfg.fallback_provider_key_file,
+        )
+    from daytona import Daytona, DaytonaConfig
+
     results: list[EnrolledSandbox] = []
     with Daytona(DaytonaConfig(api_key=api_key)) as client:
         for i in range(cfg.count):
@@ -946,9 +1019,9 @@ def cmd_up(args: argparse.Namespace) -> int:
 
 
 def cmd_list(args: argparse.Namespace) -> int:
+    api_key = load_api_key(Path(args.api_key_file).expanduser() if args.api_key_file else None)
     from daytona import Daytona, DaytonaConfig
 
-    api_key = load_api_key(Path(args.api_key_file).expanduser() if args.api_key_file else None)
     summaries: list[SandboxSummary] = []
     with Daytona(DaytonaConfig(api_key=api_key)) as client:
         for sandbox in client.v0.list():
@@ -982,9 +1055,9 @@ def cmd_list(args: argparse.Namespace) -> int:
 
 
 def cmd_logs(args: argparse.Namespace) -> int:
+    api_key = load_api_key(Path(args.api_key_file).expanduser() if args.api_key_file else None)
     from daytona import Daytona, DaytonaConfig
 
-    api_key = load_api_key(Path(args.api_key_file).expanduser() if args.api_key_file else None)
     with Daytona(DaytonaConfig(api_key=api_key)) as client:
         sandbox = client.v0.get(args.sandbox_id)
         session = sandbox.process.get_session(OPERATOR_SESSION_ID)
@@ -1002,14 +1075,13 @@ def cmd_logs(args: argparse.Namespace) -> int:
 
 
 def cmd_down(args: argparse.Namespace) -> int:
-    from daytona import Daytona, DaytonaConfig
-
     if not args.all and not args.sandbox_ids:
-        raise OperatorLauncherError("specify one or more sandbox IDs or pass --all")
+        raise OperatorUsageError("specify one or more sandbox IDs or pass --all")
     api_key = load_api_key(Path(args.api_key_file).expanduser() if args.api_key_file else None)
     ztd_bin = Path(args.ztd_bin).expanduser().resolve() if args.ztd_bin else None
     prod_dir = Path(args.prod_dir).expanduser().resolve() if args.prod_dir else None
     endpoint = validate_endpoint(args.endpoint) if args.endpoint else None
+    from daytona import Daytona, DaytonaConfig
 
     deleted: list[str] = []
     with Daytona(DaytonaConfig(api_key=api_key)) as client:
@@ -1064,7 +1136,7 @@ def build_parser() -> argparse.ArgumentParser:
     up = sub.add_parser("up", help="Create and enroll one or more Daytona-hosted ztd Operators.")
     up.add_argument("--role", choices=VALID_ROLES, default="data", help="Operator role: data (CPU), inference (GPU + Ollama/llama.cpp), or hosted (isolated CPU VM for one hosted API provider).")
     up.add_argument("--provider", choices=VALID_HOSTED_PROVIDERS, default=None, help="Hosted inference provider class when --role hosted (one isolated Daytona VM per provider).")
-    up.add_argument("--provider-key-file", default=None, help="Path to env/key file containing the hosted provider API key (defaults to --api-key-file or environment when --role hosted).")
+    up.add_argument("--provider-key-file", default=None, help="Path to env/key file containing the hosted provider API key (defaults to KEY=VALUE lookup in --api-key-file, then environment, when --role hosted).")
     up.add_argument("--backend", choices=VALID_INFERENCE_BACKENDS, default=None, help="Inference backend for --role inference: ollama or llamacpp (auto-selects llamacpp if --gguf-file/--gguf-url is passed).")
     up.add_argument("--endpoint", required=True, help="Gateway HTTPS/mTLS endpoint (e.g. gateway.example.com).")
     up.add_argument("--prod-dir", required=True, help="Local owner CLI working directory (e.g. ~/ztd-prod).")
@@ -1126,10 +1198,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             return cmd_logs(args)
         if args.command == "down":
             return cmd_down(args)
-        raise OperatorLauncherError(f"unknown command: {args.command}")
+        raise OperatorUsageError(f"unknown command: {args.command}")
+    except OperatorUsageError as exc:
+        sys.stderr.write(f"error: {exc}\n")
+        return 2
     except OperatorLauncherError as exc:
         sys.stderr.write(f"error: {exc}\n")
         return 1
+    except KeyboardInterrupt:
+        sys.stderr.write("error: interrupted\n")
+        return 130
     except Exception as exc:
         sys.stderr.write(f"error: {type(exc).__name__}: {exc}\n")
         return 1

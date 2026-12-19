@@ -123,7 +123,25 @@ func TestPublicMirrorBootstrapIndex_ConcurrentWritesAndReadsStayCoherent(t *test
 	assert.Equal(t, "task-alpha", bootstrap.TaskIndex[0].TaskID)
 	assert.Len(t, bootstrap.TaskIndex[0].Results, constants.PublicTaskIndexResultLimit)
 
-	// Verify dataset withdrawal immediately clears snapshotIndex and bootstrapCache.
+	// Verify dataset withdrawal immediately clears snapshotIndex, bootstrapCache,
+	// and any stale in-flight singleflight build so post-withdrawal callers never
+	// receive withdrawn projections or a 500 pointer error.
+	env.mirror.bootstrapBuildMu.Lock()
+	staleFlight := &bootstrapBuildFlight{
+		done:              make(chan struct{}),
+		withdrawalVersion: env.mirror.currentWithdrawalVersion(),
+		cached: cachedBootstrapSnapshot{
+			withdrawalVersion: env.mirror.currentWithdrawalVersion(),
+			sequence:          seq,
+		},
+	}
+	close(staleFlight.done)
+	if env.mirror.bootstrapBuilds == nil {
+		env.mirror.bootstrapBuilds = make(map[string]*bootstrapBuildFlight)
+	}
+	env.mirror.bootstrapBuilds[env.sourceID] = staleFlight
+	env.mirror.bootstrapBuildMu.Unlock()
+
 	err := env.mirror.WithdrawCampaignDataset(t.Context(), "run-1")
 	require.NoError(t, err)
 	resp, body = layoutGet(t, client, env.publicServer.URL, "/bootstrap")
@@ -132,4 +150,10 @@ func TestPublicMirrorBootstrapIndex_ConcurrentWritesAndReadsStayCoherent(t *test
 	require.NoError(t, json.Unmarshal(body, &afterWithdraw))
 	assert.Empty(t, afterWithdraw.TaskIndex)
 	assert.Empty(t, afterWithdraw.RecentProjections)
+
+	resp, body = layoutGet(t, client, env.publicServer.URL, "/pointer.json")
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var afterPointer models.PublicFeedPointer
+	require.NoError(t, json.Unmarshal(body, &afterPointer))
+	assert.False(t, afterPointer.Active)
 }

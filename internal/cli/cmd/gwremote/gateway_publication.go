@@ -138,7 +138,7 @@ func (e *remoteGatewayCampaignFeedExporter) exportBatchOnce(records []evaluation
 	if err := json.Unmarshal(body, &resp); err != nil {
 		return fmt.Errorf("%w: %w", constants.ErrInvalidJSONResponse, err)
 	}
-	if resp.HighWaterSequence >= int64(len(records)) {
+	if serverAssignSequence && resp.HighWaterSequence >= int64(len(records)) {
 		firstSeq := resp.HighWaterSequence - int64(len(records)) + 1
 		for index := range records {
 			records[index].Sequence = firstSeq + int64(index)

@@ -129,7 +129,7 @@ func (idx *publicMirrorSnapshotIndex) applyRecord(record models.PublicFeedRecord
 	}
 	item.SetInt64Field("sequence", record.Sequence)
 	var evalSummary *publicEvaluationSummaryRow
-	if identity.Kind == constants.ExplorerKindEvaluationSummary {
+	if !event && identity.Kind == constants.ExplorerKindEvaluationSummary {
 		var row publicEvaluationSummaryRow
 		if err := json.Unmarshal([]byte(record.RecordBytes), &row); err != nil {
 			return fmt.Errorf("mirror: decode evaluation summary %d: %w", record.Sequence, err)
@@ -284,11 +284,13 @@ func buildBootstrapProjectionsAndTaskIndex(
 }
 
 // bootstrapBuildFlight deduplicates concurrent bootstrap builds for the same
-// source so a burst of /bootstrap or /pointer.json requests shares one build.
+// source and withdrawal version so a burst of /bootstrap or /pointer.json
+// requests shares one build without leaking pre-withdrawal snapshots.
 type bootstrapBuildFlight struct {
-	done   chan struct{}
-	cached cachedBootstrapSnapshot
-	err    error
+	done              chan struct{}
+	withdrawalVersion uint64
+	cached            cachedBootstrapSnapshot
+	err               error
 }
 
 // buildDetailWindow computes the release-series detail window directly from
@@ -397,11 +399,18 @@ func (m *PublicMirrorServer) captureBootstrapInputs(ctx context.Context, sourceI
 			}, nil
 		}
 		startSeq := summary.HighWaterSequence
+		withdrawnSnapshot := make(map[string]bool, len(summary.WithdrawnDatasetIDs))
+		for k, v := range summary.WithdrawnDatasetIDs {
+			withdrawnSnapshot[k] = v
+		}
 		m.writeMu.Unlock()
 
 		// Cold-seed by streaming snapshot_records row-by-row without holding writeMu.
 		seeded := newPublicMirrorSnapshotIndex(startSeq, withdrawalVersion)
 		if err := m.store.streamSnapshotRecords(ctx, resolvedID, func(record models.PublicFeedRecord) error {
+			if mirrorRecordWithdrawn(withdrawnSnapshot, record) {
+				return nil
+			}
 			return seeded.applyRecord(record)
 		}); err != nil {
 			return bootstrapSnapshotCapture{}, err

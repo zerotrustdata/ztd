@@ -395,7 +395,7 @@ export class EvalStore {
     this.ingestProjection(state, record);
     state.observedSequence = record.sequence;
     state.lastAcceptedAt = new Date().toISOString();
-    if (state.pendingSnapshot && state.pendingSnapshot.high_water_sequence === state.observedSequence) {
+    if (state.pendingSnapshot && state.pendingSnapshot.high_water_sequence <= state.observedSequence) {
       const sealed = state.pendingSnapshot;
       state.currentSnapshot = sealed;
       state.pendingSnapshot = null;

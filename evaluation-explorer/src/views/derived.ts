@@ -407,10 +407,10 @@ export function isAgentActivityEvent(event: LiveEvent): boolean {
   return event.agent_activity !== undefined && event.kind === 'agent_activity';
 }
 
-/** Latest mid-assignment execution milestone per assignment row, ordered by
+/** Latest mid-assignment execution milestone event per assignment row, ordered by
  *  mirror sequence when present, else observed_at and event_id. Events without
  *  an assignment never attach to a row. */
-export function latestAgentActivityByAssignment(events: LiveEvent[]): Map<string, LiveAgentActivity> {
+export function latestAgentActivityEventByAssignment(events: LiveEvent[]): Map<string, LiveEvent> {
   const latest = new Map<string, LiveEvent>();
   for (const event of events) {
     if (!event.assignment_id || !isAgentActivityEvent(event) || !event.agent_activity) continue;
@@ -420,7 +420,14 @@ export function latestAgentActivityByAssignment(events: LiveEvent[]): Map<string
       latest.set(key, event);
     }
   }
-  return new Map([...latest].map(([key, event]) => [key, event.agent_activity!]));
+  return latest;
+}
+
+/** Latest mid-assignment execution milestone per assignment row, ordered by
+ *  mirror sequence when present, else observed_at and event_id. Events without
+ *  an assignment never attach to a row. */
+export function latestAgentActivityByAssignment(events: LiveEvent[]): Map<string, LiveAgentActivity> {
+  return new Map([...latestAgentActivityEventByAssignment(events)].map(([key, event]) => [key, event.agent_activity!]));
 }
 
 /** Deterministic grades per assignment row, in grading order: the latest event

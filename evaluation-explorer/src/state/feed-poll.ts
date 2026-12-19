@@ -27,6 +27,8 @@ interface FeedPollerOptions {
 export interface FeedPoller {
   /** Enables or disables live status polling. Callers enable it only while the pointer says active. */
   setLiveEnabled(enabled: boolean): void;
+  /** Enqueues an immediate pointer poll on the serialized poll queue. */
+  triggerPointerPoll(): void;
   /** Clears every timer and the visibility listener. The poller cannot be restarted. */
   stop(): void;
 }
@@ -47,7 +49,9 @@ export function startFeedPolling(options: FeedPollerOptions): FeedPoller {
     queue = queue.then(task).catch(() => undefined);
   };
 
-  const pollPointer = (): void => enqueue(options.pollPointer);
+  const pollPointer = (): void => {
+    enqueue(() => (stopped ? Promise.resolve() : options.pollPointer()));
+  };
 
   const pollLive = (): void => {
     enqueue(() => (liveEnabled && isVisible() && !stopped ? options.pollLiveStatus() : Promise.resolve()));
@@ -106,6 +110,10 @@ export function startFeedPolling(options: FeedPollerOptions): FeedPoller {
       } else if (isVisible()) {
         scheduleLive();
       }
+    },
+    triggerPointerPoll(): void {
+      if (stopped) return;
+      pollPointer();
     },
     stop(): void {
       stopped = true;

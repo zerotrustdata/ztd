@@ -107,11 +107,23 @@ func TestCampaignControllerCreateCampaign_FreezesJudgePolicyIntoDigest(t *testin
 func TestApplyFrozenJudgePolicy_EnforcesConsistencyAndLegacyFallback(t *testing.T) {
 	t.Parallel()
 
-	// Legacy campaign without frozen policy preserves runtime overrides.
+	// Legacy campaign without frozen policy preserves valid runtime overrides
+	// and still rejects invalid runtime flag combinations.
 	legacySpec := &evalv1.EvaluationCampaignSpec{}
 	legacyBinding := CampaignExecutionBinding{JudgeDisableThinking: true}
 	require.NoError(t, ApplyFrozenJudgePolicy(legacySpec, &legacyBinding))
 	assert.True(t, legacyBinding.JudgeDisableThinking)
+
+	invalidLegacy := CampaignExecutionBinding{JudgeDisableThinking: true, JudgeDecisionMode: true}
+	require.ErrorIs(t, ApplyFrozenJudgePolicy(legacySpec, &invalidLegacy), constants.ErrEvaluationFlagsInvalid)
+
+	// Default-threshold frozen decision policy accepts explicit 0.5 at runtime.
+	defaultDecisionSpec := &evalv1.EvaluationCampaignSpec{
+		JudgePolicy: &evalv1.EvaluationJudgePolicy{DecisionMode: true},
+	}
+	matchingDefault := CampaignExecutionBinding{JudgeDecisionMode: true, JudgeDecisionThreshold: 0.5}
+	require.NoError(t, ApplyFrozenJudgePolicy(defaultDecisionSpec, &matchingDefault))
+	assert.True(t, matchingDefault.JudgeDecisionMode)
 
 	// Frozen decision policy populates binding when runtime flags are unset.
 	frozenSpec := &evalv1.EvaluationCampaignSpec{

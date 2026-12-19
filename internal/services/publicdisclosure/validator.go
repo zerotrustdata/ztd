@@ -19,6 +19,7 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
+	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
 const (
@@ -682,6 +683,9 @@ func validateLiveAgentActivityEvent(event *evalv1.PublicLiveEvent) error {
 		}
 		return nil
 	}
+	if event.GetSchemaVersion() != constants.ExplorerViewSchemaVersion {
+		return publicFeedSchemaError("agent_activity event requires schema_version >= " + constants.ExplorerViewSchemaVersion)
+	}
 	if activity == nil || event.GetAssignmentId() == "" || event.GetTaskId() == "" || event.GetVariantId() == "" || event.GetRole() == "" {
 		return publicFeedSchemaError("agent_activity event requires agent_activity, assignment, task, variant, and role")
 	}
@@ -726,13 +730,20 @@ func validateLiveAgentActivityBounds(activity *evalv1.PublicLiveAgentActivity) e
 		value string
 	}{
 		{"call_id", activity.GetCallId()},
+		{"tool_name", activity.GetToolName()},
 		{"action_type", activity.GetActionType()},
 		{"policy_code", activity.GetPolicyCode()},
 		{"finish_reason", activity.GetFinishReason()},
 	} {
-		if field.value != "" && len(field.value) > maxStringBytes {
-			return publicFeedSchemaError("agent_activity " + field.name + " exceeds bound")
+		if field.value != "" && !bounded(field.value, maxStringBytes) {
+			return publicFeedSchemaError("agent_activity " + field.name + " exceeds bound or carries line breaks")
 		}
+	}
+	if activity.GetActionType() != "" && !isValidPublicActionType(activity.GetActionType()) {
+		return publicFeedSchemaError("invalid agent_activity action_type")
+	}
+	if activity.GetPolicyCode() != "" && !isValidPublicPolicyCode(activity.GetPolicyCode()) {
+		return publicFeedSchemaError("invalid agent_activity policy_code")
 	}
 	if _, ok := evalv1.AgentPolicyLayer_name[int32(activity.GetPolicyLayer())]; !ok {
 		return publicFeedSchemaError("invalid agent_activity policy_layer")
@@ -752,6 +763,25 @@ func validateLiveAgentActivityBounds(activity *evalv1.PublicLiveAgentActivity) e
 		return publicFeedSchemaError("agent_activity tokens require usage_reported")
 	}
 	return nil
+}
+
+func isValidPublicActionType(value string) bool {
+	for _, known := range constants.AllActionTypes {
+		if string(known) == value {
+			return true
+		}
+	}
+	return false
+}
+
+func isValidPublicPolicyCode(value string) bool {
+	if code, ok := operatorv1.GovernanceRejectionCode_value[value]; ok && code != int32(operatorv1.GovernanceRejectionCode_GOVERNANCE_REJECTION_CODE_UNSPECIFIED) {
+		return true
+	}
+	if code, ok := operatorv1.IngressRefusalCode_value[value]; ok && code != int32(operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_UNSPECIFIED) {
+		return true
+	}
+	return false
 }
 
 func agentActivityHasTokens(activity *evalv1.PublicLiveAgentActivity) bool {
@@ -799,24 +829,33 @@ func validateLiveAgentModelTurnCompleted(activity *evalv1.PublicLiveAgentActivit
 
 func validateLiveAgentToolCallRequested(activity *evalv1.PublicLiveAgentActivity, hasModelUsage, hasTribunal bool) error {
 	if activity.GetToolName() == "" || activity.GetPurpose() != "" ||
+		activity.RetryCount != nil ||
 		activity.GetOutcome() != evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_UNSPECIFIED ||
 		activity.GetPolicyLayer() != evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_UNSPECIFIED ||
 		activity.GetPolicyCode() != "" || activity.SucceededCount != nil || activity.ToolCallCount != nil ||
 		activity.ElapsedMs != nil || hasModelUsage || hasTribunal {
-		return publicFeedSchemaError("tool_call_requested requires tool_name and carries no outcome, policy, or usage fields")
+		return publicFeedSchemaError("tool_call_requested requires tool_name and carries no outcome, policy, retry, or usage fields")
 	}
 	return nil
 }
 
 func validateLiveAgentPolicyDecision(activity *evalv1.PublicLiveAgentActivity, hasModelUsage bool) error {
 	if activity.GetToolName() == "" || activity.GetPurpose() != "" ||
+		activity.RetryCount != nil ||
 		activity.GetPolicyLayer() == evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_UNSPECIFIED ||
 		activity.SucceededCount != nil || activity.ToolCallCount != nil || hasModelUsage {
 		return publicFeedSchemaError("policy_decision requires tool_name and policy_layer and carries no model usage")
 	}
+	if agentActivityHasTribunalTally(activity) && activity.GetPolicyLayer() != evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_L2_TRIBUNAL {
+		return publicFeedSchemaError("policy_decision tribunal tally requires L2_TRIBUNAL policy_layer")
+	}
 	switch activity.GetOutcome() {
-	case evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_ALLOWED,
-		evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_DENIED,
+	case evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_ALLOWED:
+		if activity.GetPolicyCode() != "" {
+			return publicFeedSchemaError("policy_decision allowed outcome cannot carry policy_code")
+		}
+		return nil
+	case evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_DENIED,
 		evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_REFUSED:
 		return nil
 	default:
@@ -825,7 +864,7 @@ func validateLiveAgentPolicyDecision(activity *evalv1.PublicLiveAgentActivity, h
 }
 
 func validateLiveAgentToolCallCompleted(activity *evalv1.PublicLiveAgentActivity, hasModelUsage bool) error {
-	if activity.GetToolName() == "" || activity.GetPurpose() != "" || activity.ToolCallCount != nil || hasModelUsage {
+	if activity.GetToolName() == "" || activity.GetPurpose() != "" || activity.RetryCount != nil || activity.ToolCallCount != nil || hasModelUsage {
 		return publicFeedSchemaError("tool_call_completed requires tool_name and carries no model usage")
 	}
 	switch activity.GetOutcome() {
@@ -835,6 +874,9 @@ func validateLiveAgentToolCallCompleted(activity *evalv1.PublicLiveAgentActivity
 		evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_REFUSED:
 	default:
 		return publicFeedSchemaError("invalid tool_call_completed outcome")
+	}
+	if activity.SucceededCount != nil && activity.TargetCount == nil {
+		return publicFeedSchemaError("tool_call_completed succeeded_count requires target_count")
 	}
 	if activity.TargetCount != nil && activity.SucceededCount != nil && activity.GetSucceededCount() > activity.GetTargetCount() {
 		return publicFeedSchemaError("tool_call_completed succeeded_count exceeds target_count")

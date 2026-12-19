@@ -341,10 +341,20 @@ func TestValidatePublicLiveAgentActivityEventsKeepTheirShape(t *testing.T) {
 		{name: "model turn started", ok: true, body: event(`"step":"AGENT_ACTIVITY_STEP_MODEL_TURN_STARTED","turn":1,"purpose":"turn","call_id":"agent-inference-1"`)},
 		{name: "model turn completed with tool calls and usage", ok: true, body: event(`"step":"AGENT_ACTIVITY_STEP_MODEL_TURN_COMPLETED","turn":1,"purpose":"turn","call_id":"agent-inference-1","outcome":"AGENT_ACTIVITY_OUTCOME_SUCCEEDED","has_thinking":true,"tool_call_count":1,"finish_reason":"tool_calls","usage_reported":true,"prompt_tokens":420,"completion_tokens":88,"thinking_tokens":44,"generation_duration_ns":"1200000000","elapsed_ms":"1450"`)},
 		{name: "model turn completed final answer", ok: true, body: event(`"step":"AGENT_ACTIVITY_STEP_MODEL_TURN_COMPLETED","turn":2,"purpose":"turn","outcome":"AGENT_ACTIVITY_OUTCOME_SUCCEEDED","tool_call_count":0,"finish_reason":"stop"`)},
-		{name: "tool call requested", ok: true, body: event(`"step":"AGENT_ACTIVITY_STEP_TOOL_CALL_REQUESTED","turn":1,"call_id":"tool-call-1","tool_name":"read_file","action_type":"READ_FILE","target_count":1`)},
+		{name: "tool call requested", ok: true, body: event(`"step":"AGENT_ACTIVITY_STEP_TOOL_CALL_REQUESTED","turn":1,"call_id":"tool-call-1","tool_name":"read_file","action_type":"FS_READ","target_count":1`)},
 		{name: "policy decision L1 refused", ok: true, body: event(`"step":"AGENT_ACTIVITY_STEP_POLICY_DECISION","turn":1,"call_id":"tool-call-1","tool_name":"run_shell_command","action_type":"EXECUTE_BASH","outcome":"AGENT_ACTIVITY_OUTCOME_REFUSED","policy_layer":"AGENT_POLICY_LAYER_L1_DOCTRINE","policy_code":"INGRESS_REFUSAL_CODE_L1_DOCTRINE"`)},
 		{name: "policy decision L2 tribunal denied with tally", ok: true, body: event(`"step":"AGENT_ACTIVITY_STEP_POLICY_DECISION","turn":1,"call_id":"tool-call-2","tool_name":"run_shell_command","action_type":"EXECUTE_BASH","outcome":"AGENT_ACTIVITY_OUTCOME_DENIED","policy_layer":"AGENT_POLICY_LAYER_L2_TRIBUNAL","policy_code":"GOVERNANCE_REJECTION_CODE_L2_QUORUM_NOT_MET","tribunal_approves":1,"tribunal_denies":4,"tribunal_total":5`)},
-		{name: "tool call completed", ok: true, body: event(`"step":"AGENT_ACTIVITY_STEP_TOOL_CALL_COMPLETED","turn":1,"call_id":"tool-call-1","tool_name":"read_file","action_type":"READ_FILE","target_count":2,"succeeded_count":2,"outcome":"AGENT_ACTIVITY_OUTCOME_SUCCEEDED","elapsed_ms":"48"`)},
+		{name: "tool call completed", ok: true, body: event(`"step":"AGENT_ACTIVITY_STEP_TOOL_CALL_COMPLETED","turn":1,"call_id":"tool-call-1","tool_name":"read_file","action_type":"FS_READ","target_count":2,"succeeded_count":2,"outcome":"AGENT_ACTIVITY_OUTCOME_SUCCEEDED","elapsed_ms":"48"`)},
+		{name: "schema version below 1.18.0 rejected", body: `{"schema_version":"1.17.0","dataset_id":"ds","quality_state":"live_in_progress","observed_at":"2026-12-18T12:00:00Z","event_id":"run-1:a-1:agent-activity:1:event","run_id":"run-1","lifecycle_status":"running","completed":0,"total":4,"assignment_id":"a-1","task_id":"tool-select","variant_id":"gemma4-e2b","role":"primary","kind":"agent_activity","agent_activity":{"step":"AGENT_ACTIVITY_STEP_MODEL_TURN_STARTED","turn":1}}`},
+		{name: "oversized tool_name rejected", body: event(`"step":"AGENT_ACTIVITY_STEP_TOOL_CALL_REQUESTED","turn":1,"tool_name":"` + strings.Repeat("x", maxStringBytes+1) + `"`)},
+		{name: "newline in call_id rejected", body: event(`"step":"AGENT_ACTIVITY_STEP_MODEL_TURN_STARTED","turn":1,"call_id":"a\nb"`)},
+		{name: "unknown action_type rejected", body: event(`"step":"AGENT_ACTIVITY_STEP_TOOL_CALL_REQUESTED","turn":1,"tool_name":"read_file","action_type":"NOT_A_REAL_ACTION"`)},
+		{name: "unknown policy_code rejected", body: event(`"step":"AGENT_ACTIVITY_STEP_POLICY_DECISION","turn":1,"tool_name":"run_shell_command","outcome":"AGENT_ACTIVITY_OUTCOME_DENIED","policy_layer":"AGENT_POLICY_LAYER_L1_DOCTRINE","policy_code":"FREE_TEXT_SECRET"`)},
+		{name: "unspecified policy_code rejected", body: event(`"step":"AGENT_ACTIVITY_STEP_POLICY_DECISION","turn":1,"tool_name":"run_shell_command","outcome":"AGENT_ACTIVITY_OUTCOME_DENIED","policy_layer":"AGENT_POLICY_LAYER_L1_DOCTRINE","policy_code":"GOVERNANCE_REJECTION_CODE_UNSPECIFIED"`)},
+		{name: "allowed policy decision with policy_code rejected", body: event(`"step":"AGENT_ACTIVITY_STEP_POLICY_DECISION","turn":1,"tool_name":"read_file","outcome":"AGENT_ACTIVITY_OUTCOME_ALLOWED","policy_layer":"AGENT_POLICY_LAYER_L1_DOCTRINE","policy_code":"INGRESS_REFUSAL_CODE_L1_DOCTRINE"`)},
+		{name: "non-L2 policy decision with tribunal tally rejected", body: event(`"step":"AGENT_ACTIVITY_STEP_POLICY_DECISION","turn":1,"tool_name":"read_file","outcome":"AGENT_ACTIVITY_OUTCOME_ALLOWED","policy_layer":"AGENT_POLICY_LAYER_L1_DOCTRINE","tribunal_approves":1,"tribunal_denies":0,"tribunal_total":1`)},
+		{name: "retry_count on tool_call_requested rejected", body: event(`"step":"AGENT_ACTIVITY_STEP_TOOL_CALL_REQUESTED","turn":1,"tool_name":"read_file","retry_count":1`)},
+		{name: "succeeded_count without target_count rejected", body: event(`"step":"AGENT_ACTIVITY_STEP_TOOL_CALL_COMPLETED","turn":1,"tool_name":"read_file","succeeded_count":1,"outcome":"AGENT_ACTIVITY_OUTCOME_SUCCEEDED"`)},
 		{name: "agent_activity on another kind", body: `{` + row + `,"kind":"stage_updated","agent_activity":{"step":"AGENT_ACTIVITY_STEP_MODEL_TURN_STARTED","turn":1}}`},
 		{name: "missing agent_activity block", body: `{` + row + `,"kind":"agent_activity"}`},
 		{name: "missing assignment row", body: `{` + envelope + `,"kind":"agent_activity","agent_activity":{"step":"AGENT_ACTIVITY_STEP_MODEL_TURN_STARTED","turn":1}}`},
@@ -411,6 +421,7 @@ func TestPublicFeedVocabularyAcceptsKnownValues(t *testing.T) {
 	assert.True(t, publicFeedEventKind("judge_started"))
 	assert.True(t, publicFeedEventKind("judge_completed"))
 	assert.True(t, publicFeedEventKind("deterministic_grading_completed"))
+	assert.True(t, publicFeedEventKind("agent_activity"))
 	assert.False(t, publicFeedViewSchemaVersion("9.0.0"))
 	assert.True(t, publicFeedSnapshotKind("evaluation_summary"))
 	assert.False(t, publicFeedSnapshotKind("unknown"))

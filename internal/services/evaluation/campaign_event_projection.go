@@ -318,7 +318,7 @@ type PublicAgentActivitySignal struct {
 // ProjectAgentActivityEvent maps one disclosure-safe agent execution milestone
 // to an agent_activity live event.
 func ProjectAgentActivityEvent(signal PublicAgentActivitySignal) (*evalv1.PublicLiveEvent, error) {
-	if signal.RunID == "" || signal.AssignmentID == "" || signal.VariantID == "" || signal.EventID == "" || signal.ObservedAt == "" || signal.Role == "" || signal.Activity == nil {
+	if signal.RunID == "" || signal.AssignmentID == "" || signal.VariantID == "" || signal.TaskID == "" || signal.EventID == "" || signal.ObservedAt == "" || signal.Role == "" || signal.Activity == nil {
 		return nil, fmt.Errorf("evaluation: project agent activity event: %w", constants.ErrMissingRequiredField)
 	}
 	if signal.Completed < 0 || signal.Total < 0 || signal.Completed > signal.Total {

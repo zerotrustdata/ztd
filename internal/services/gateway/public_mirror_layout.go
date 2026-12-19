@@ -153,7 +153,7 @@ func (m *PublicMirrorServer) LayoutState(ctx context.Context, requestedSource st
 		pointer.HighWaterSequence = readModel.sequence
 		pointer.FeedChainHash = readModel.feedChainHash
 		pointer.WithdrawalDigest = readModel.withdrawalDigest
-		pointer.HistoryFirstSequence = summary.RetainedFromSequence
+		pointer.HistoryFirstSequence = readModel.retainedFromSequence
 	}
 	root := ""
 	head, found, err := m.store.ProofHead(ctx, sourceID)
@@ -347,6 +347,9 @@ func (m *PublicMirrorServer) discardLayoutReadModels() {
 	m.layout.readModelWithdrawalVersion++
 	m.snapshotIndex = nil
 	m.bootstrapCache = nil
+	m.bootstrapBuildMu.Lock()
+	m.bootstrapBuilds = nil
+	m.bootstrapBuildMu.Unlock()
 }
 
 // activePublicRuns returns the runs whose latest explorer summary is queued or

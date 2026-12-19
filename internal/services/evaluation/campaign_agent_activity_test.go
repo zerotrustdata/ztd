@@ -8,7 +8,6 @@
 package evaluation
 
 import (
-	"context"
 	"sync"
 	"testing"
 	"time"
@@ -81,7 +80,7 @@ func TestProjectAgentActivityEvent_ValidatesEveryStep(t *testing.T) {
 				Turn:        1,
 				CallId:      "tool-call-1",
 				ToolName:    "read_file",
-				ActionType:  "READ_FILE",
+				ActionType:  string(constants.ActionTypeFsRead),
 				TargetCount: proto.Uint32(2),
 			},
 		},
@@ -108,7 +107,7 @@ func TestProjectAgentActivityEvent_ValidatesEveryStep(t *testing.T) {
 				Turn:           1,
 				CallId:         "tool-call-1",
 				ToolName:       "read_file",
-				ActionType:     "READ_FILE",
+				ActionType:     string(constants.ActionTypeFsRead),
 				TargetCount:    proto.Uint32(2),
 				SucceededCount: proto.Uint32(2),
 				Outcome:        evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_SUCCEEDED,
@@ -135,7 +134,7 @@ func TestProjectAgentActivityEvent_ValidatesEveryStep(t *testing.T) {
 }
 
 func TestGradingActivityPublisher_AgentActivityConcurrentAndSequential(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	coordinator, exporter, assignment := newDeterministicGradingCoordinator(t)
 	liveAt := time.Unix(1_700_000_004, 0).UTC()
 	publisher, err := coordinator.NewGradingActivityPublisher(ctx, assignment, func() time.Time { return liveAt })
@@ -157,6 +156,7 @@ func TestGradingActivityPublisher_AgentActivityConcurrentAndSequential(t *testin
 	}
 	wg.Wait()
 	require.NoError(t, publisher.Err())
+	require.NoError(t, publisher.AgentActivityErr())
 
 	events := agentActivityEventsOf(t, exporter.records)
 	require.Len(t, events, 6)
@@ -167,24 +167,35 @@ func TestGradingActivityPublisher_AgentActivityConcurrentAndSequential(t *testin
 	}
 }
 
-func TestGradingActivityPublisher_AgentActivityStopsAfterFirstFailure(t *testing.T) {
-	ctx := context.Background()
+func TestGradingActivityPublisher_AgentActivityStopsAfterFirstFailureWithoutBlockingGrading(t *testing.T) {
+	ctx := t.Context()
 	coordinator, exporter, assignment := newDeterministicGradingCoordinator(t)
 	publisher, err := coordinator.NewGradingActivityPublisher(ctx, assignment, func() time.Time { return time.Unix(1_700_000_004, 0).UTC() })
 	require.NoError(t, err)
 
-	// Invalid activity (missing tool_name on tool_call_requested) records one failure and stops further pushes.
+	// Invalid activity (missing tool_name on tool_call_requested) trips only the
+	// isolated agentErr circuit breaker, never blocking deterministic/judge grading.
 	publisher.AgentActivity(ctx, &evalv1.PublicLiveAgentActivity{
 		Step: evalv1.AgentActivityStep_AGENT_ACTIVITY_STEP_TOOL_CALL_REQUESTED,
 		Turn: 1,
 	})
-	require.ErrorIs(t, publisher.Err(), constants.ErrEvaluationPublicationFailed)
+	require.ErrorIs(t, publisher.AgentActivityErr(), constants.ErrEvaluationPublicationFailed)
+	require.NoError(t, publisher.Err())
 
 	publisher.AgentActivity(ctx, &evalv1.PublicLiveAgentActivity{
 		Step: evalv1.AgentActivityStep_AGENT_ACTIVITY_STEP_MODEL_TURN_STARTED,
 		Turn: 1,
 	})
 	assert.Empty(t, agentActivityEventsOf(t, exporter.records))
+
+	// Deterministic grading still publishes cleanly despite the earlier agent_activity failure.
+	publisher.DeterministicGrading(ctx, []*evalv1.DeterministicGrade{{
+		GradeId:     "g-1",
+		CriterionId: "tool-choice",
+		Status:      evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_PASS,
+	}})
+	require.NoError(t, publisher.Err())
+	assert.NotEmpty(t, exporter.records)
 }
 
 func TestAgentActivityHelpers_PolicyClassificationAndTribunalTally(t *testing.T) {

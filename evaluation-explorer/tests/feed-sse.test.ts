@@ -2,7 +2,7 @@
 // Licensed under the Business Source License 1.1 — see LICENSE for details.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LIVE_STATUS_POLL_MS } from '../src/constants';
+import { LIVE_STATUS_POLL_MS, POINTER_POLL_MS } from '../src/constants';
 import { evalStore } from '../src/state/store';
 import { startFeed, stopFeed } from '../src/state/startup';
 import { loadRunAssignments, resetRunBundleCache } from '../src/state/run-bundles';
@@ -250,5 +250,146 @@ describe('live SSE transport', () => {
     created[0]!.emit('truncated', { reason: 'replay limit reached' });
     await vi.waitFor(() => expect(evalStore.getState().observedSequence).toBe(140));
     expect(evalStore.getState().currentSnapshot?.feed_chain_hash).toBe('9'.repeat(64));
+  });
+
+  it('clears pendingSnapshot and leaves reconciling when a sequence hole steps observedSequence past high_water_sequence', async () => {
+    const mirror = makeMirror({ active: true });
+    const fetchImpl = serveLayout(mirror);
+    const created: FakeEventSource[] = [];
+
+    await startFeed({
+      fetchImpl,
+      eventSourceFactory: (url, init) => {
+        const source = new FakeEventSource(url, init);
+        created.push(source);
+        return source as unknown as EventSource;
+      },
+    });
+    created[0]!.open();
+
+    // Snapshot announces seq 105 while store is at seq 100 -> enters reconciling.
+    created[0]!.emit('snapshot', makeSnapshot({ high_water_sequence: 105, feed_chain_hash: '5'.repeat(64) }));
+    expect(evalStore.isReconciling()).toBe(true);
+    expect(evalStore.getState().pendingSnapshot?.high_water_sequence).toBe(105);
+
+    // Record 105 was withdrawn (sequence hole); next live record arrives at seq 106.
+    const ev106 = liveEventRecord(106, 'run-hole', 'asg-1', 'evt-106', 'Model role invoked · primary · tool-select-file-read');
+    created[0]!.emit('event', ev106.payload, '106');
+
+    expect(evalStore.getState().observedSequence).toBe(106);
+    expect(evalStore.isReconciling()).toBe(false);
+    expect(evalStore.getState().pendingSnapshot).toBeNull();
+    expect(evalStore.getState().currentSnapshot?.high_water_sequence).toBe(105);
+  });
+
+  it('serializes onTruncated pointer polls through FeedPoller so pointer polls never overlap', async () => {
+    const mirror = makeMirror({ active: true });
+    const baseFetch = serveLayout(mirror);
+    let inFlightPointers = 0;
+    let maxConcurrentPointers = 0;
+    let releaseFirstPointer: (() => void) | null = null;
+    let pointerCalls = 0;
+
+    const fetchImpl = vi.fn(async (input: Parameters<typeof fetch>[0]): Promise<Response> => {
+      const path = new URL(String(input), 'https://mirror.example').pathname;
+      if (path === '/pointer.json') {
+        pointerCalls += 1;
+        inFlightPointers += 1;
+        maxConcurrentPointers = Math.max(maxConcurrentPointers, inFlightPointers);
+        try {
+          if (pointerCalls === 2) {
+            await new Promise<void>((resolve) => { releaseFirstPointer = resolve; });
+          }
+          return await baseFetch(input);
+        } finally {
+          inFlightPointers -= 1;
+        }
+      }
+      return baseFetch(input);
+    });
+
+    const created: FakeEventSource[] = [];
+    await startFeed({
+      fetchImpl,
+      eventSourceFactory: (url, init) => {
+        const source = new FakeEventSource(url, init);
+        created.push(source);
+        return source as unknown as EventSource;
+      },
+    });
+    created[0]!.open();
+
+    // Trigger two truncated events back-to-back while the first pointer poll is in flight.
+    mirror.snapshot = makeSnapshot({ high_water_sequence: 150, feed_chain_hash: '6'.repeat(64) });
+    created[0]!.emit('truncated', { reason: 'replay limit reached' });
+    created[0]!.emit('truncated', { reason: 'slow consumer' });
+
+    await vi.waitFor(() => expect(releaseFirstPointer).not.toBeNull());
+    // Second pointer poll must be queued, not running concurrently.
+    expect(inFlightPointers).toBe(1);
+    expect(maxConcurrentPointers).toBe(1);
+
+    releaseFirstPointer!();
+    await vi.waitFor(() => expect(evalStore.getState().observedSequence).toBe(150));
+    await flush();
+    expect(maxConcurrentPointers).toBe(1);
+    expect(pointerCalls).toBe(3);
+  });
+
+  it('preserves SSE records delivered while pollPointer is fetching an older read model', async () => {
+    const mirror = makeMirror({ active: true });
+    const baseFetch = serveLayout(mirror);
+    let releaseReadModel: (() => void) | null = null;
+    let readModelCalls = 0;
+
+    const fetchImpl = vi.fn(async (input: Parameters<typeof fetch>[0]): Promise<Response> => {
+      const path = new URL(String(input), 'https://mirror.example').pathname;
+      if (path.startsWith('/read-model/')) {
+        readModelCalls += 1;
+        if (readModelCalls === 2) {
+          const response = await baseFetch(input);
+          await new Promise<void>((resolve) => { releaseReadModel = resolve; });
+          return response;
+        }
+      }
+      return baseFetch(input);
+    });
+
+    const created: FakeEventSource[] = [];
+    await startFeed({
+      fetchImpl,
+      eventSourceFactory: (url, init) => {
+        const source = new FakeEventSource(url, init);
+        created.push(source);
+        return source as unknown as EventSource;
+      },
+    });
+    created[0]!.open();
+
+    // Advance mirror read model to seq 500 and kick off a periodic pointer poll.
+    mirror.snapshot = makeSnapshot({ high_water_sequence: 500, feed_chain_hash: '7'.repeat(64) });
+    await vi.advanceTimersByTimeAsync(POINTER_POLL_MS);
+    await vi.waitFor(() => expect(releaseReadModel).not.toBeNull());
+
+    // While the read model at seq 500 is in flight, SSE delivers seq 501 and 502.
+    const ev501 = liveEventRecord(501, 'run-race', 'asg-1', 'evt-501', 'Model role invoked · primary · tool-select-file-read');
+    const ev502 = liveEventRecord(502, 'run-race', 'asg-2', 'evt-502', 'Model role invoked · primary · tool-select-file-read');
+    created[0]!.emit('event', ev501.payload, '501');
+    created[0]!.emit('event', ev502.payload, '502');
+    expect(evalStore.getState().observedSequence).toBe(502);
+    expect(evalStore.getEvents('run-race', 'ds-live-run-race')).toHaveLength(2);
+
+    // Complete the read-model refresh at seq 500 -> 501 and 502 must be replayed, not dropped.
+    releaseReadModel!();
+    await vi.waitFor(() => expect(evalStore.getState().currentSnapshot?.high_water_sequence).toBe(500));
+    expect(evalStore.getState().observedSequence).toBe(502);
+    const preservedIds = evalStore.getEvents('run-race', 'ds-live-run-race').map((event) => event.event_id);
+    expect(preservedIds).toEqual(['evt-501', 'evt-502']);
+
+    // Subsequent SSE record 503 continues seamlessly.
+    const ev503 = liveEventRecord(503, 'run-race', 'asg-3', 'evt-503', 'Model role invoked · primary · tool-select-file-read');
+    created[0]!.emit('event', ev503.payload, '503');
+    expect(evalStore.getState().observedSequence).toBe(503);
+    expect(evalStore.getEvents('run-race', 'ds-live-run-race')).toHaveLength(3);
   });
 });

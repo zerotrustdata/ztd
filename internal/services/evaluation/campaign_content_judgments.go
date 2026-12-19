@@ -744,9 +744,11 @@ func verifyContentJudgments(req AssignmentExecutionRequest, trace *AgentTrace) e
 		return errors.Join(append(errs, fmt.Errorf("evaluation: verify content judgments: %w", err))...)
 	}
 	ids := newJudgeIdentities(modelCallTransactions(trace))
-	if judged > 0 && trace.ContentJudgments[0].RubricVersion == judge.DecisionCriterionRubricVersion {
-		if err := verifyDecisionContentJudgments(cfg, anchors, req, trace, criteria[:judged], ids); err != nil {
-			errs = append(errs, err)
+	if req.Binding.JudgeDecisionMode {
+		if judged > 0 {
+			if err := verifyDecisionContentJudgments(cfg, anchors, req, trace, criteria[:judged], ids); err != nil {
+				errs = append(errs, err)
+			}
 		}
 		return errors.Join(errs...)
 	}

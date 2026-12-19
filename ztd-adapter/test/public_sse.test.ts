@@ -192,4 +192,40 @@ describe('public spectator SSE boundary', () => {
     expect(state.high_water_sequence).toBe(1);
     expect(state.feed_chain_hash).toBe('1'.repeat(64));
   });
+
+  it('does not schedule a reconnect when onStateChange(reconnecting) calls pause()', () => {
+    vi.useFakeTimers();
+    const created: FakeEventSource[] = [];
+    const states: string[] = [];
+    let stream!: PublicSseStream;
+    stream = new PublicSseStream({
+      config: parsePublicRuntimeConfig({ schema_version: '1.0.0', mirror_origin: 'https://feed.example.com' }),
+      source_id: 'deployment-a',
+      callbacks: {
+        onStateChange: (state) => {
+          states.push(state);
+          if (state === 'reconnecting') stream.pause();
+        },
+      },
+      eventSourceFactory: () => {
+        const source = new FakeEventSource();
+        created.push(source);
+        return source as unknown as EventSource;
+      },
+    });
+
+    stream.connect();
+    expect(created).toHaveLength(1);
+    created[0].onerror?.(new Event('error'));
+    expect(states).toEqual(['connecting', 'reconnecting', 'disconnected']);
+
+    // Even after advancing past max reconnect backoff, no reconnect is attempted while paused.
+    vi.advanceTimersByTime(60_000);
+    expect(created).toHaveLength(1);
+
+    // Calling connect() later clears paused and resumes cleanly.
+    stream.connect();
+    expect(created).toHaveLength(2);
+    stream.disconnect();
+  });
 });

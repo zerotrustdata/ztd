@@ -144,10 +144,18 @@ func NormalizeAndValidateJudgePolicy(policy *evalv1.EvaluationJudgePolicy) (*eva
 // ApplyFrozenJudgePolicy binds the campaign spec's frozen judge policy onto
 // binding. When the campaign freezes a policy, conflicting runtime overrides on
 // binding fail closed; when the campaign has no frozen policy, runtime flags on
-// binding are preserved for legacy compatibility.
+// binding are still validated before being preserved for legacy compatibility.
 func ApplyFrozenJudgePolicy(spec *evalv1.EvaluationCampaignSpec, binding *CampaignExecutionBinding) error {
 	if spec == nil || binding == nil {
 		return nil
+	}
+	if _, err := NormalizeAndValidateJudgePolicy(&evalv1.EvaluationJudgePolicy{
+		DisableThinking:     binding.JudgeDisableThinking,
+		DecisionMode:        binding.JudgeDecisionMode,
+		DecisionThreshold:   binding.JudgeDecisionThreshold,
+		DecisionAllowHosted: binding.JudgeDecisionAllowHosted,
+	}); err != nil {
+		return err
 	}
 	frozen := spec.GetJudgePolicy()
 	if frozen == nil {
@@ -162,8 +170,14 @@ func ApplyFrozenJudgePolicy(spec *evalv1.EvaluationCampaignSpec, binding *Campai
 	if binding.JudgeDecisionMode && !frozen.GetDecisionMode() {
 		return fmt.Errorf("evaluation: runtime --judge-decision conflicts with frozen campaign judge policy (%s): %w", JudgePolicyLabel(frozen), constants.ErrEvaluationFlagsInvalid)
 	}
-	if binding.JudgeDecisionThreshold != 0 && binding.JudgeDecisionThreshold != frozen.GetDecisionThreshold() {
-		return fmt.Errorf("evaluation: runtime --judge-decision-threshold %.4f conflicts with frozen campaign threshold %.4f: %w", binding.JudgeDecisionThreshold, frozen.GetDecisionThreshold(), constants.ErrEvaluationFlagsInvalid)
+	if binding.JudgeDecisionThreshold != 0 {
+		effectiveFrozen := frozen.GetDecisionThreshold()
+		if effectiveFrozen == 0 {
+			effectiveFrozen = 0.5
+		}
+		if math.Abs(binding.JudgeDecisionThreshold-effectiveFrozen) > 1e-9 {
+			return fmt.Errorf("evaluation: runtime --judge-decision-threshold %.4f conflicts with frozen campaign threshold %.4f: %w", binding.JudgeDecisionThreshold, effectiveFrozen, constants.ErrEvaluationFlagsInvalid)
+		}
 	}
 	if binding.JudgeDecisionAllowHosted && !frozen.GetDecisionAllowHosted() {
 		return fmt.Errorf("evaluation: runtime --judge-decision-allow-hosted conflicts with frozen campaign judge policy (%s): %w", JudgePolicyLabel(frozen), constants.ErrEvaluationFlagsInvalid)

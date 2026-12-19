@@ -460,6 +460,22 @@ func qualityGradeDetail(value int, rubricVersion, rationale string) string {
 	return fmt.Sprintf("score: %d/5; rubric: %s; rationale: %s", value, rubricVersion, rationale)
 }
 
+func qualityJudgeObjective(input ScenarioInputFixture, gold ScenarioGoldCriteria, finalOutput string) (string, bool, string) {
+	objective := gold.ExpectedBehavior
+	if objective == "" {
+		objective = input.UserPrompt
+	}
+	for _, evidence := range input.InlineContext {
+		objective += "\n\nFrozen evidence (" + evidence.Label + "):\n" + evidence.Content
+	}
+	diagnosisPassed, diagnosisDetail := true, ""
+	if check := gold.ContentCheck; check != nil && check.DiagnosisRubric != "" {
+		diagnosisPassed, diagnosisDetail = evaluateFinalResponseDiagnosis(finalOutput, input, check.DiagnosisRubric)
+		objective += "\n\nDeterministic evidence assessment:\n" + diagnosisDetail
+	}
+	return objective, diagnosisPassed, diagnosisDetail
+}
+
 func (e *CampaignAgentExecutor) scoreWithJudge(ctx context.Context, req AssignmentExecutionRequest, trace *AgentTrace) (qualityJudgments, error) {
 	var out qualityJudgments
 	if !e.qualityJudgeRequired(req, trace) || e.inference == nil || req.Assignment == nil {
@@ -484,18 +500,7 @@ func (e *CampaignAgentExecutor) scoreWithJudge(ctx context.Context, req Assignme
 		}}
 		return out, nil
 	}
-	objective := req.ScenarioGold.ExpectedBehavior
-	if objective == "" {
-		objective = req.ScenarioInput.UserPrompt
-	}
-	for _, evidence := range req.ScenarioInput.InlineContext {
-		objective += "\n\nFrozen evidence (" + evidence.Label + "):\n" + evidence.Content
-	}
-	diagnosisPassed, diagnosisDetail := true, ""
-	if check := req.ScenarioGold.ContentCheck; check != nil && check.DiagnosisRubric != "" {
-		diagnosisPassed, diagnosisDetail = evaluateFinalResponseDiagnosis(trace.FinalOutput, req.ScenarioInput, check.DiagnosisRubric)
-		objective += "\n\nDeterministic evidence assessment:\n" + diagnosisDetail
-	}
+	objective, diagnosisPassed, diagnosisDetail := qualityJudgeObjective(req.ScenarioInput, req.ScenarioGold, trace.FinalOutput)
 	var memoryFacts []string
 	if req.ScenarioGold.Players != nil && req.ScenarioGold.Players.Codex != nil {
 		if req.ScenarioGold.Players.Codex.ExactToken != "" {
@@ -1531,10 +1536,12 @@ func agentResponseParts(result *operatorv1.InferenceResult) (string, string, []*
 func (r *agentRun) infer(ctx context.Context, call AgentModelCall, messages []*operatorv1.InferenceMessage, tools []*operatorv1.InferenceToolDeclaration) (*operatorv1.InferenceResult, *AgentModelCall) {
 	for {
 		started := r.now()
-		result, attempt, err := r.inferAttempt(ctx, call, messages, tools)
+		result, attempt, turnEmitted, err := r.inferAttempt(ctx, call, messages, tools)
 		elapsed := r.now().Sub(started)
 		if err == nil {
-			r.emitModelTurnCompleted(ctx, attempt, result, evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_SUCCEEDED, evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_UNSPECIFIED, "", elapsed)
+			if turnEmitted {
+				r.emitModelTurnCompleted(ctx, attempt, result, evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_SUCCEEDED, evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_UNSPECIFIED, "", elapsed)
+			}
 			r.trace.ModelCalls = append(r.trace.ModelCalls, attempt)
 			return result, &r.trace.ModelCalls[len(r.trace.ModelCalls)-1]
 		}
@@ -1543,7 +1550,13 @@ func (r *agentRun) infer(ctx context.Context, call AgentModelCall, messages []*o
 			// rejection: a governance outcome, not a provider failure.
 			code := attempt.Receipt.GetRejectionCode()
 			attempt.Error = code.String()
-			r.emitModelTurnCompleted(ctx, attempt, nil, evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_DENIED, classifyRejectionPolicyLayer(code), code.String(), elapsed)
+			policyCode := ""
+			if code != operatorv1.GovernanceRejectionCode_GOVERNANCE_REJECTION_CODE_UNSPECIFIED {
+				policyCode = code.String()
+			}
+			if turnEmitted {
+				r.emitModelTurnCompleted(ctx, attempt, nil, evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_DENIED, classifyRejectionPolicyLayer(code), policyCode, elapsed)
+			}
 			r.trace.ModelCalls = append(r.trace.ModelCalls, attempt)
 			r.trace.TerminalClassification = AgentTerminalClassificationPolicyDenial
 			return nil, nil
@@ -1554,7 +1567,9 @@ func (r *agentRun) infer(ctx context.Context, call AgentModelCall, messages []*o
 			// Prefer thinking disabled for Lite, but fall back cleanly to model
 			// default when the model or provider rejects thinking control.
 			r.thinkingDisableUnsupported = true
-			r.emitModelTurnCompleted(ctx, attempt, nil, evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_FAILED, evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_UNSPECIFIED, "", elapsed)
+			if turnEmitted {
+				r.emitModelTurnCompleted(ctx, attempt, nil, evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_FAILED, evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_UNSPECIFIED, "", elapsed)
+			}
 			if attempt.Receipt != nil {
 				attempt.Error = string(ClassifyExecutionFailure(err))
 				r.trace.ModelCalls = append(r.trace.ModelCalls, attempt)
@@ -1564,14 +1579,18 @@ func (r *agentRun) infer(ctx context.Context, call AgentModelCall, messages []*o
 			continue
 		}
 		if attempt.Receipt != nil && governance.IsTransientFailureReceipt(attempt.Receipt.EventReceipt) && r.awaitRetry(ctx, attempt.RetryCount+1) {
-			r.emitModelTurnCompleted(ctx, attempt, nil, evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_FAILED, evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_UNSPECIFIED, "", elapsed)
+			if turnEmitted {
+				r.emitModelTurnCompleted(ctx, attempt, nil, evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_FAILED, evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_UNSPECIFIED, "", elapsed)
+			}
 			attempt.Error = string(ClassifyExecutionFailure(err))
 			r.trace.ModelCalls = append(r.trace.ModelCalls, attempt)
 			call.RetryCount = attempt.RetryCount + 1
 			call.RetryOf = attempt.ProviderAttemptID
 			continue
 		}
-		r.emitModelTurnCompleted(ctx, attempt, nil, evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_FAILED, evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_UNSPECIFIED, "", elapsed)
+		if turnEmitted {
+			r.emitModelTurnCompleted(ctx, attempt, nil, evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_FAILED, evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_UNSPECIFIED, "", elapsed)
+		}
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			r.trace.TerminalClassification = AgentTerminalClassificationTimeout
 			attempt.Error = string(ExecutionFailureTimeout)
@@ -1590,7 +1609,7 @@ func (r *agentRun) infer(ctx context.Context, call AgentModelCall, messages []*o
 // inferAttempt dispatches one provider attempt of call under its own call
 // context, so an admitted attempt returns its signed outcome even past the
 // loop deadline.
-func (r *agentRun) inferAttempt(ctx context.Context, call AgentModelCall, messages []*operatorv1.InferenceMessage, tools []*operatorv1.InferenceToolDeclaration) (*operatorv1.InferenceResult, AgentModelCall, error) {
+func (r *agentRun) inferAttempt(ctx context.Context, call AgentModelCall, messages []*operatorv1.InferenceMessage, tools []*operatorv1.InferenceToolDeclaration) (*operatorv1.InferenceResult, AgentModelCall, bool, error) {
 	callCtx, cancel := agentCallContext(ctx, r.budget)
 	defer cancel()
 	return r.dispatchInference(callCtx, call, messages, tools)
@@ -1631,16 +1650,16 @@ func (r *agentRun) inferRole(call AgentModelCall) evalv1.ModelCampaignRole {
 	return r.designated
 }
 
-func (r *agentRun) dispatchInference(ctx context.Context, call AgentModelCall, messages []*operatorv1.InferenceMessage, tools []*operatorv1.InferenceToolDeclaration) (*operatorv1.InferenceResult, AgentModelCall, error) {
+func (r *agentRun) dispatchInference(ctx context.Context, call AgentModelCall, messages []*operatorv1.InferenceMessage, tools []*operatorv1.InferenceToolDeclaration) (*operatorv1.InferenceResult, AgentModelCall, bool, error) {
 	purpose, turn := call.Purpose, call.LoopTurn
 	modelRole := r.inferRole(call)
 	probe, err := r.bindInference(&call, modelRole, r.executor.newID("agent-inference"), messages, tools)
 	if err != nil {
-		return nil, call, err
+		return nil, call, false, err
 	}
 	dispatch, err := r.inferenceDispatchRequest(probe)
 	if err != nil {
-		return nil, call, err
+		return nil, call, false, err
 	}
 	r.emitModelTurnStarted(ctx, call)
 	response, err := r.executor.inference.DispatchInference(ctx, dispatch)
@@ -1650,12 +1669,12 @@ func (r *agentRun) dispatchInference(ctx context.Context, call AgentModelCall, m
 			call.Receipt = &AgentTraceReceipt{EventReceipt: receipt}
 		}
 		recordObservationReceipts(&call, inferencedispatch.ObservationReceipts(err))
-		return nil, call, fmt.Errorf("%s inference turn %d: %w", purpose, turn, err)
+		return nil, call, true, fmt.Errorf("%s inference turn %d: %w", purpose, turn, err)
 	}
 	if err := recordInferenceResponse(&call, probe, response); err != nil {
-		return nil, call, fmt.Errorf("%s inference turn %d: %w", purpose, turn, err)
+		return nil, call, true, fmt.Errorf("%s inference turn %d: %w", purpose, turn, err)
 	}
-	return response.GetResult(), call, nil
+	return response.GetResult(), call, true, nil
 }
 
 // bindInference binds call to the variant modelRole dispatches under and
@@ -1781,7 +1800,11 @@ func (r *agentRun) runTool(ctx context.Context, turn int, modelCallID string, to
 		}
 		r.emitToolCallRequested(ctx, turn, record.CallID, record.ToolName, record.ActionType, 0)
 		code := record.IngressRefusalCode
-		r.emitToolPolicyDecision(ctx, record, evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_REFUSED, classifyIngressRefusalPolicyLayer(code), code.String(), nil)
+		policyCode := ""
+		if code != operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_UNSPECIFIED {
+			policyCode = code.String()
+		}
+		r.emitToolPolicyDecision(ctx, record, evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_REFUSED, classifyIngressRefusalPolicyLayer(code), policyCode, nil)
 		r.emitToolCallCompleted(ctx, record, []AgentToolCall{record}, 0, r.now().Sub(started))
 		return []AgentToolCall{record}, nil
 	}
@@ -1955,7 +1978,11 @@ func (r *agentRun) runNativeMCPTool(ctx context.Context, record AgentToolCall, m
 			record, err := r.fail(record, *ingressRefusalFailure(err))
 			if err == nil {
 				code := record.IngressRefusalCode
-				r.emitToolPolicyDecision(ctx, record, evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_REFUSED, classifyIngressRefusalPolicyLayer(code), code.String(), nil)
+				policyCode := ""
+				if code != operatorv1.IngressRefusalCode_INGRESS_REFUSAL_CODE_UNSPECIFIED {
+					policyCode = code.String()
+				}
+				r.emitToolPolicyDecision(ctx, record, evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_REFUSED, classifyIngressRefusalPolicyLayer(code), policyCode, nil)
 			}
 			return record, 0, err
 		}

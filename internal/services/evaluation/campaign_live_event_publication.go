@@ -709,6 +709,7 @@ type GradingActivityPublisher struct {
 	now         func() time.Time
 	mu          sync.Mutex
 	agentSeq    uint64
+	agentErr    error
 	err         error
 }
 
@@ -734,21 +735,49 @@ func (c *CampaignPublicationCoordinator) NewGradingActivityPublisher(ctx context
 }
 
 // AgentActivity exports one disclosure-safe mid-assignment execution milestone
-// under a short bounded deadline. Safe for concurrent calls during tool fan-out.
+// under a short bounded deadline. Safe for concurrent calls during tool fan-out:
+// sequence allocation is serialized under p.mu while network export runs outside
+// p.mu, caller cancellation is respected, and failures trip only the isolated
+// agentErr circuit breaker without disrupting deterministic or judge activity.
 func (p *GradingActivityPublisher) AgentActivity(ctx context.Context, activity *evalv1.PublicLiveAgentActivity) {
+	if ctx.Err() != nil {
+		return
+	}
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.err != nil {
+	if p.agentErr != nil {
+		p.mu.Unlock()
 		return
 	}
 	p.agentSeq++
-	request, err := p.row.agentActivityRequest(p.agentSeq, activity, p.now().UTC().Format(time.RFC3339Nano))
+	seq := p.agentSeq
+	observedAt := p.now().UTC().Format(time.RFC3339Nano)
+	p.mu.Unlock()
+
+	request, err := p.row.agentActivityRequest(seq, activity, observedAt)
 	if err == nil {
-		err = p.exportWithTimeout(ctx, request, agentActivityPublishTimeout)
+		publishCtx, cancel := context.WithTimeout(ctx, agentActivityPublishTimeout)
+		_, err = p.publication.exportFeedRecords(publishCtx, p.row.assignment.GetRunId(), []campaignFeedPublishRequest{request})
+		cancel()
 	}
 	if err != nil {
-		p.err = fmt.Errorf("%w: assignment %s agent activity: %w", constants.ErrEvaluationPublicationFailed, p.row.assignment.GetAssignmentId(), err)
+		if ctx.Err() != nil {
+			return
+		}
+		p.mu.Lock()
+		if p.agentErr == nil {
+			p.agentErr = fmt.Errorf("%w: assignment %s agent activity: %w", constants.ErrEvaluationPublicationFailed, p.row.assignment.GetAssignmentId(), err)
+		}
+		p.mu.Unlock()
 	}
+}
+
+// AgentActivityErr returns the first ephemeral agent_activity publish failure,
+// or nil. Ephemeral agent_activity failures are isolated from Err() so they
+// never disrupt deterministic/judge activity or terminal publication.
+func (p *GradingActivityPublisher) AgentActivityErr() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.agentErr
 }
 
 // JudgeActivity exports one judge event under its own bounded deadline. After
@@ -834,7 +863,11 @@ func (c *CampaignPublicationCoordinator) buildJudgeActivityPublishRequests(ctx c
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := campaignJudgeConfig(AssignmentExecutionRequest{Assignment: row.assignment, Binding: CampaignExecutionBinding{JudgeVariant: spec.GetJudgeVariant()}}, nil)
+	binding := CampaignExecutionBinding{JudgeVariant: spec.GetJudgeVariant()}
+	if err := ApplyFrozenJudgePolicy(spec, &binding); err != nil {
+		return nil, err
+	}
+	cfg, err := campaignJudgeConfig(AssignmentExecutionRequest{Assignment: row.assignment, Binding: binding}, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -888,13 +921,21 @@ func recordedJudgeScore(cfg judge.Config, call *evalv1.GraderModelCallRecord, po
 	var err error
 	if criterion, ok := strings.CutPrefix(call.GetCriterionId(), contentCriterionPrefix); ok {
 		score.Criterion = criterion
-		score.Met, score.Rationale, err = judge.VerifyCriterionResult(cfg, call.GetProviderAttemptId(), call.GetRetryCount(), call.GetInferenceResult(), call.GetReceipt())
+		if call.GetRubricVersion() == judge.DecisionCriterionRubricVersion {
+			score.Met, score.Probability, score.Rationale, err = judge.DecodeRecordedDecisionCriterionResult(cfg, criterion, call.GetProviderAttemptId(), call.GetRetryCount(), call.GetInferenceResult(), call.GetReceipt())
+		} else {
+			score.Met, score.Rationale, err = judge.VerifyCriterionResult(cfg, call.GetProviderAttemptId(), call.GetRetryCount(), call.GetInferenceResult(), call.GetReceipt())
+		}
 	} else {
 		score.Subject = judge.SubjectFinalReply
 		if call.GetCriterionId() == memoryQualityCriterionID {
 			score.Subject = judge.SubjectMemory
 		}
-		score.Value, score.Rationale, err = judge.VerifyQualityResult(cfg, call.GetProviderAttemptId(), call.GetRetryCount(), call.GetInferenceResult(), call.GetReceipt())
+		if call.GetRubricVersion() == judge.DecisionQualityRubricVersion {
+			score.Value, score.Probability, score.Rationale, err = judge.DecodeRecordedDecisionQualityResult(cfg, score.Subject, call.GetProviderAttemptId(), call.GetRetryCount(), call.GetInferenceResult(), call.GetReceipt())
+		} else {
+			score.Value, score.Rationale, err = judge.VerifyQualityResult(cfg, call.GetProviderAttemptId(), call.GetRetryCount(), call.GetInferenceResult(), call.GetReceipt())
+		}
 	}
 	if err != nil {
 		score.Status, score.Failure, score.Detail = judge.StatusFailed, judge.ResultFailure(err), err.Error()

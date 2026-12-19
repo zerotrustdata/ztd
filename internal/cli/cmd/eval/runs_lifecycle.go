@@ -213,6 +213,15 @@ func runStartFlow(cmd *cobra.Command, deps nativeEvalDeps, opts runStartFlowOpti
 	if err := evaluation.ValidateCampaignExecutionPersonas(catalog); err != nil {
 		return nil, fmt.Errorf("evaluation: runs start: campaign %q: %w", opts.CampaignID, err)
 	}
+	preJudgeBinding := evaluation.CampaignExecutionBinding{
+		JudgeDisableThinking:     opts.JudgeDisableThinking,
+		JudgeDecisionMode:        opts.JudgeDecisionMode,
+		JudgeDecisionThreshold:   opts.JudgeDecisionThreshold,
+		JudgeDecisionAllowHosted: opts.JudgeDecisionAllowHosted,
+	}
+	if err := evaluation.ApplyFrozenJudgePolicy(spec, &preJudgeBinding); err != nil {
+		return nil, fmt.Errorf("evaluation: runs start: %w", err)
+	}
 	runID := opts.RunID
 	if runID == "" {
 		runID = fmt.Sprintf("%s-%d", opts.CampaignID, deps.now().UTC().Unix())

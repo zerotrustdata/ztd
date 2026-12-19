@@ -392,10 +392,69 @@ func VerifyDecisionCriterionResult(cfg Config, req *operatorv1.InferenceDecision
 	return false, 0, "", fmt.Errorf("evaluation judge: verify decision criterion %q: %w", criterionID, constants.ErrInferenceDecisionResponseInvalid)
 }
 
+// VerifyDecisionQualityResult verifies a signed decision-model quality result
+// against req and cfg and re-derives the exact (score 1..5, confidence,
+// rationale) verdict offline.
+func VerifyDecisionQualityResult(cfg Config, req *operatorv1.InferenceDecisionRequest, subject Subject, providerAttemptID string, retryCount uint32, result *operatorv1.InferenceResult, receipt *operatorv1.EventReceipt) (int, float64, string, error) {
+	if cfg.Variant == nil || cfg.Variant.GetServedModelTag() == "" {
+		return 0, 0, "", fmt.Errorf("evaluation judge: verify decision quality: %w", constants.ErrMissingRequiredField)
+	}
+	if err := validateDecisionConfig(cfg); err != nil {
+		return 0, 0, "", err
+	}
+	if err := validateResult(cfg, providerAttemptID, retryCount, result, receipt); err != nil {
+		return 0, 0, "", err
+	}
+	return decodeDecisionQualityAnswer(req, string(subject), result)
+}
+
+// DecodeRecordedDecisionCriterionResult validates a persisted decision
+// criterion result's signed receipt and extracts its verdict without rebuilding
+// the prompt request (used for terminal live-event publication rebuilds).
+func DecodeRecordedDecisionCriterionResult(cfg Config, criterionID, providerAttemptID string, retryCount uint32, result *operatorv1.InferenceResult, receipt *operatorv1.EventReceipt) (bool, float64, string, error) {
+	if cfg.Variant == nil || cfg.Variant.GetServedModelTag() == "" {
+		return false, 0, "", fmt.Errorf("evaluation judge: decode decision criterion: %w", constants.ErrMissingRequiredField)
+	}
+	if err := validateDecisionConfig(cfg); err != nil {
+		return false, 0, "", err
+	}
+	if err := validateResult(cfg, providerAttemptID, retryCount, result, receipt); err != nil {
+		return false, 0, "", err
+	}
+	for _, a := range result.GetDecision().GetAnswers() {
+		if a.GetName() == criterionID {
+			p := a.GetNoul()
+			threshold := cfg.EffectiveDecisionThreshold()
+			return p >= threshold, p, formatDecisionCriterionRationale(p, threshold, cfg.isDecisionUncertain(p)), nil
+		}
+	}
+	return false, 0, "", fmt.Errorf("evaluation judge: decode decision criterion %q: %w", criterionID, constants.ErrInferenceDecisionResponseInvalid)
+}
+
+// DecodeRecordedDecisionQualityResult validates a persisted decision quality
+// result's signed receipt and extracts its score without rebuilding the prompt
+// request (used for terminal live-event publication rebuilds).
+func DecodeRecordedDecisionQualityResult(cfg Config, subject Subject, providerAttemptID string, retryCount uint32, result *operatorv1.InferenceResult, receipt *operatorv1.EventReceipt) (int, float64, string, error) {
+	if cfg.Variant == nil || cfg.Variant.GetServedModelTag() == "" {
+		return 0, 0, "", fmt.Errorf("evaluation judge: decode decision quality: %w", constants.ErrMissingRequiredField)
+	}
+	if err := validateDecisionConfig(cfg); err != nil {
+		return 0, 0, "", err
+	}
+	if err := validateResult(cfg, providerAttemptID, retryCount, result, receipt); err != nil {
+		return 0, 0, "", err
+	}
+	return decodeDecisionQualityAnswersOnly(string(subject), result)
+}
+
 func decodeDecisionQualityAnswer(req *operatorv1.InferenceDecisionRequest, name string, result *operatorv1.InferenceResult) (int, float64, string, error) {
 	if err := models.ValidateDecisionCompletion(req, result); err != nil {
 		return 0, 0, "", err
 	}
+	return decodeDecisionQualityAnswersOnly(name, result)
+}
+
+func decodeDecisionQualityAnswersOnly(name string, result *operatorv1.InferenceResult) (int, float64, string, error) {
 	for _, a := range result.GetDecision().GetAnswers() {
 		if a.GetName() != name {
 			continue

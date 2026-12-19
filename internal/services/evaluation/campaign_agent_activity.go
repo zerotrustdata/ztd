@@ -9,6 +9,7 @@ package evaluation
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -17,6 +18,16 @@ import (
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
+
+const maxLiveAgentActivityToolNameBytes = 512
+
+func sanitizeLiveToolName(name string) string {
+	cleaned := strings.TrimSpace(strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(name))
+	if len(cleaned) > maxLiveAgentActivityToolNameBytes {
+		cleaned = cleaned[:maxLiveAgentActivityToolNameBytes]
+	}
+	return cleaned
+}
 
 func (r *agentRun) now() time.Time {
 	if r != nil && r.executor != nil && r.executor.now != nil {
@@ -29,7 +40,10 @@ func (r *agentRun) emitAgentActivity(ctx context.Context, activity *evalv1.Publi
 	if r == nil || r.req.AgentActivity == nil || activity == nil {
 		return
 	}
+	started := time.Now()
+	r.budget.hold()
 	r.req.AgentActivity.AgentActivity(ctx, activity)
+	r.budget.release(time.Since(started))
 }
 
 func (r *agentRun) emitModelTurnStarted(ctx context.Context, call AgentModelCall) {
@@ -96,6 +110,7 @@ func (r *agentRun) emitModelTurnCompleted(
 }
 
 func (r *agentRun) emitToolCallRequested(ctx context.Context, turn int, callID, toolName, actionType string, targetCount uint32) {
+	toolName = sanitizeLiveToolName(toolName)
 	if r == nil || r.req.AgentActivity == nil || toolName == "" {
 		return
 	}
@@ -117,29 +132,36 @@ func (r *agentRun) emitToolPolicyDecision(
 	code string,
 	env *commonv1.GovernanceEnvelope,
 ) {
-	if r == nil || r.req.AgentActivity == nil || record.ToolName == "" {
+	toolName := sanitizeLiveToolName(record.ToolName)
+	if r == nil || r.req.AgentActivity == nil || toolName == "" {
 		return
+	}
+	if outcome == evalv1.AgentActivityOutcome_AGENT_ACTIVITY_OUTCOME_ALLOWED {
+		code = ""
 	}
 	activity := &evalv1.PublicLiveAgentActivity{
 		Step:        evalv1.AgentActivityStep_AGENT_ACTIVITY_STEP_POLICY_DECISION,
 		Turn:        liveTurnNumber(record.LoopTurn),
 		CallId:      record.CallID,
-		ToolName:    record.ToolName,
+		ToolName:    toolName,
 		ActionType:  record.ActionType,
 		Outcome:     outcome,
 		PolicyLayer: layer,
 		PolicyCode:  code,
 	}
-	if approves, denies, total, ok := tribunalTallyFromEnvelope(env); ok {
-		activity.TribunalApproves = proto.Uint32(approves)
-		activity.TribunalDenies = proto.Uint32(denies)
-		activity.TribunalTotal = proto.Uint32(total)
+	if layer == evalv1.AgentPolicyLayer_AGENT_POLICY_LAYER_L2_TRIBUNAL {
+		if approves, denies, total, ok := tribunalTallyFromEnvelope(env); ok {
+			activity.TribunalApproves = proto.Uint32(approves)
+			activity.TribunalDenies = proto.Uint32(denies)
+			activity.TribunalTotal = proto.Uint32(total)
+		}
 	}
 	r.emitAgentActivity(ctx, activity)
 }
 
 func (r *agentRun) emitToolCallCompleted(ctx context.Context, lead AgentToolCall, records []AgentToolCall, targetCount uint32, elapsed time.Duration) {
-	if r == nil || r.req.AgentActivity == nil || lead.ToolName == "" {
+	toolName := sanitizeLiveToolName(lead.ToolName)
+	if r == nil || r.req.AgentActivity == nil || toolName == "" {
 		return
 	}
 	var (
@@ -188,7 +210,7 @@ func (r *agentRun) emitToolCallCompleted(ctx context.Context, lead AgentToolCall
 		Step:           evalv1.AgentActivityStep_AGENT_ACTIVITY_STEP_TOOL_CALL_COMPLETED,
 		Turn:           liveTurnNumber(lead.LoopTurn),
 		CallId:         lead.GroupID,
-		ToolName:       lead.ToolName,
+		ToolName:       toolName,
 		ActionType:     actionType,
 		TargetCount:    proto.Uint32(targetCount),
 		SucceededCount: proto.Uint32(succeeded),

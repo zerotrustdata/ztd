@@ -16,7 +16,7 @@ import {
   type PublicPointer,
   type PublicSseOptions,
 } from '../../../ztd-adapter/src/public';
-import type { FeedBootstrap, FeedSnapshot } from '../contract/types';
+import type { FeedBootstrap, FeedSnapshot, ProjectionRecord } from '../contract/types';
 import { isFeedSnapshot } from '../contract/validators';
 import { evalStore } from './store';
 import {
@@ -27,7 +27,7 @@ import {
   normalizeRecentProjection,
   normalizeStreamRecord,
 } from './feed';
-import { POINTER_POLL_MS } from '../constants';
+import { LIVE_EVENT_STORE_LIMIT, POINTER_POLL_MS } from '../constants';
 import { liveStatusIntervalFor, startFeedPolling, type FeedPoller } from './feed-poll';
 import { purgeLegacyBootstrapCaches } from './legacy-cache';
 
@@ -50,6 +50,21 @@ let sseEverConnected = false;
 let loadedReadModelSha: string | null = null;
 /** The highest sequence applied to the store in this generation: the read model's cursor, then each live record. */
 let appliedSequence = 0;
+/** Bounded buffer of live records received ahead of the loaded read model, keyed by sequence so
+ *  a read-model refresh that lags behind SSE/live polling can replay newer records without dropping them. */
+const liveRecordBuffer = new Map<number, ProjectionRecord>();
+/** Highest sequence evicted from liveRecordBuffer due to capacity cap in this generation. */
+let bufferTruncatedAbove = 0;
+
+function bufferLiveRecord(record: ProjectionRecord): void {
+  liveRecordBuffer.set(record.sequence, record);
+  while (liveRecordBuffer.size > LIVE_EVENT_STORE_LIMIT) {
+    const oldest = liveRecordBuffer.keys().next().value;
+    if (oldest === undefined) break;
+    liveRecordBuffer.delete(oldest);
+    bufferTruncatedAbove = Math.max(bufferTruncatedAbove, oldest);
+  }
+}
 
 interface Session {
   gen: number;
@@ -118,15 +133,31 @@ function applyReadModel(bootstrap: FeedBootstrap): void {
     evalStore.endBatch();
   }
   appliedSequence = next.high_water_sequence;
+  liveRecordBuffer.clear();
+  bufferTruncatedAbove = 0;
   sseStream?.setLastSequence(appliedSequence);
 }
 
 /** Installs a newer read model of the same source. It always applies: a sealed
  *  live snapshot can sit at the same sequence while holding only the status tail,
- *  and it keeps what mounted views loaded on demand. */
+ *  and it keeps what mounted views loaded on demand. Any live records already
+ *  received past the read model's cursor are replayed atomically; if records
+ *  above the cursor were evicted from the buffer, SSE rewinds to the snapshot. */
 function refreshReadModel(bootstrap: FeedBootstrap): void {
   const currentStreamConnection = evalStore.getState().streamConnection;
   const currentStreamTransport = evalStore.getState().streamTransport;
+  const snapshotSeq = bootstrap.snapshot.high_water_sequence;
+  let replay: ProjectionRecord[] = [];
+  if (bufferTruncatedAbove > snapshotSeq) {
+    liveRecordBuffer.clear();
+    bufferTruncatedAbove = 0;
+  } else {
+    for (const seq of liveRecordBuffer.keys()) {
+      if (seq <= snapshotSeq) liveRecordBuffer.delete(seq);
+    }
+    replay = [...liveRecordBuffer.values()].sort((left, right) => left.sequence - right.sequence);
+  }
+
   evalStore.beginBatch();
   try {
     evalStore.initBootstrap(
@@ -136,13 +167,23 @@ function refreshReadModel(bootstrap: FeedBootstrap): void {
     );
     evalStore.acceptTaskIndex(bootstrap.task_index);
     evalStore.acceptDetailReleaseSeries(bootstrap.detail_release_series);
+    for (const record of replay) {
+      evalStore.acceptProjection(record);
+    }
     evalStore.setStreamConnection(currentStreamConnection);
     evalStore.setStreamTransport(currentStreamTransport);
   } finally {
     evalStore.endBatch();
   }
-  appliedSequence = Math.max(appliedSequence, bootstrap.snapshot.high_water_sequence);
-  sseStream?.setLastSequence(appliedSequence);
+  appliedSequence = evalStore.getState().observedSequence;
+  if (sseStream && sseStream.getLastSequence() > appliedSequence) {
+    sseStream.resetLastSequence(appliedSequence);
+    if (sseConnected && isTabVisible()) {
+      sseStream.connect();
+    }
+  } else {
+    sseStream?.setLastSequence(appliedSequence);
+  }
 }
 
 /** Records a successful poll or SSE delivery. Restores the live state after an offline period. */
@@ -212,7 +253,9 @@ async function pollLiveStatus(session: Session): Promise<void> {
       for (const record of [...status.tail].sort((left, right) => left.sequence - right.sequence)) {
         // acceptProjection drops a record at or below the store's cursor, so a replayed tail is harmless.
         if (record.sequence <= appliedSequence) continue;
-        evalStore.acceptProjection(normalizeStreamRecord(record.record_type, String(record.sequence), record.record_bytes));
+        const projection = normalizeStreamRecord(record.record_type, String(record.sequence), record.record_bytes);
+        evalStore.acceptProjection(projection);
+        bufferLiveRecord(projection);
         appliedSequence = record.sequence;
       }
       evalStore.sealLiveSnapshot(snapshot);
@@ -274,15 +317,17 @@ function startSseStream(session: Session): PublicSseStream | null {
       onRecord(record) {
         if (session.gen !== generation) return;
         if (record.sequence <= appliedSequence) return;
-        evalStore.acceptProjection(normalizeStreamRecord(record.record_type, String(record.sequence), record.record_bytes));
+        const projection = normalizeStreamRecord(record.record_type, String(record.sequence), record.record_bytes);
+        evalStore.acceptProjection(projection);
+        bufferLiveRecord(projection);
         appliedSequence = record.sequence;
         markReachable(true);
       },
       onTruncated() {
         if (session.gen !== generation) return;
         // A replay cap or slow-consumer overflow happened: reload the read model
-        // via pointer.json so no records are silently missed.
-        void pollPointer(session);
+        // via pointer.json through the poller's serialized queue so polls never overlap.
+        poller?.triggerPointerPoll();
       },
       onError() {
         if (session.gen !== generation) return;
@@ -308,6 +353,8 @@ function teardownActive(): void {
   sseEverConnected = false;
   loadedReadModelSha = null;
   appliedSequence = 0;
+  liveRecordBuffer.clear();
+  bufferTruncatedAbove = 0;
 }
 
 export async function startFeed(opts: StartOptions = {}): Promise<void> {

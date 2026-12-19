@@ -1374,4 +1374,163 @@ describe('LiveEventStream run bundles', () => {
     expect(items[3]).toHaveTextContent('Tool request');
     expect(items[3]).toHaveTextContent('read_file (READ_FILE)');
   });
+
+  it('clears event-only kindFilter when switching from Event stream back to Assignments and includes Tribunal in model options', async () => {
+    const user = userEvent.setup();
+    const events: LiveEvent[] = [
+      liveEvent({
+        schema_version: '1.18.0',
+        event_id: 'evt-start',
+        kind: 'assignment_started',
+        lifecycle_status: 'running',
+        observed_at: '2026-12-18T08:00:00Z',
+        feed_sequence: 1,
+      }),
+      liveEvent({
+        schema_version: '1.18.0',
+        event_id: 'evt-act-1',
+        kind: 'agent_activity',
+        lifecycle_status: 'running',
+        observed_at: '2026-12-18T08:00:01Z',
+        feed_sequence: 2,
+        agent_activity: { step: 'model_turn_started', turn: 1, purpose: 'turn', has_thinking: false, usage_reported: false },
+      }),
+      liveEvent({
+        event_id: 'evt-vote-1',
+        kind: 'stage_updated',
+        lifecycle_status: 'running',
+        role: undefined,
+        variant_id: undefined,
+        observed_at: '2026-12-18T08:00:02Z',
+        feed_sequence: 3,
+        stage_label: `tribunal vote\n${JSON.stringify({ member_app_id: 'tribunal-axiom', outcome: 'approve', model_tag: 'gemma4:e2b', transaction_id: 'tx-1' })}`,
+      }),
+    ];
+
+    render(stream(events));
+    const modelSelect = screen.getByRole('combobox', { name: 'Filter by model' });
+    expect(within(modelSelect).getByRole('option', { name: 'Tribunal' })).toBeInTheDocument();
+
+    // Switch to Event stream, filter by agent_activity (an event-only kind), then switch back to Assignments.
+    await user.click(screen.getByRole('button', { name: 'Event stream' }));
+    await user.click(screen.getByText('Filters', { selector: 'summary' }));
+    const kindSelect = screen.getByRole('combobox', { name: 'Filter by event kind' });
+    await user.selectOptions(kindSelect, 'agent_activity');
+    expect(within(screen.getByTestId('event-feed-list')).getAllByRole('listitem')).toHaveLength(1);
+
+    await user.click(screen.getByRole('button', { name: 'Assignments' }));
+    expect(kindSelect).toHaveValue('all');
+    expect(rows()).toHaveLength(1);
+
+    // Filtering by Tribunal in Event stream shows Tribunal vote events.
+    await user.click(screen.getByRole('button', { name: 'Event stream' }));
+    await user.selectOptions(modelSelect, 'Tribunal');
+    const filteredItems = within(screen.getByTestId('event-feed-list')).getAllByRole('listitem');
+    expect(filteredItems).toHaveLength(1);
+    expect(filteredItems[0]).toHaveTextContent('Tribunal · Approve');
+  });
+
+  it('does not let Turn 1 Tribunal votes override Turn 2 tool_call_requested phase cues', () => {
+    const running = liveEvent({
+      schema_version: '1.18.0',
+      event_id: 'evt-start',
+      kind: 'assignment_started',
+      lifecycle_status: 'running',
+      observed_at: '2026-12-18T08:00:00Z',
+      feed_sequence: 1,
+    });
+    const turn1ToolReq = liveEvent({
+      schema_version: '1.18.0',
+      event_id: 'evt-t1-req',
+      kind: 'agent_activity',
+      lifecycle_status: 'running',
+      observed_at: '2026-12-18T08:00:01Z',
+      feed_sequence: 2,
+      agent_activity: {
+        step: 'tool_call_requested', turn: 1, call_id: 'tc-1', tool_name: 'run_shell_command',
+        action_type: 'EXECUTE_BASH', target_count: 1, has_thinking: false, usage_reported: false,
+      },
+    });
+    const turn1Vote = liveEvent({
+      event_id: 'evt-t1-vote',
+      kind: 'stage_updated',
+      lifecycle_status: 'running',
+      role: undefined,
+      variant_id: undefined,
+      observed_at: '2026-12-18T08:00:02Z',
+      feed_sequence: 3,
+      stage_label: `tribunal vote\n${JSON.stringify({ member_app_id: 'tribunal-axiom', outcome: 'approve', transaction_id: 'tx-1' })}`,
+    });
+
+    const { rerender } = render(stream([running, turn1ToolReq, turn1Vote]));
+    // Turn 1 votes follow Turn 1 tool_call_requested -> overlay Tribunal deliberating.
+    expect(screen.getByTestId('live-phase-cue')).toHaveTextContent('Tribunal deliberating (1/5)');
+
+    // Turn 2 issues a new tool_call_requested -> Turn 1's votes must NOT override Turn 2's cue.
+    const turn2ToolReq = liveEvent({
+      schema_version: '1.18.0',
+      event_id: 'evt-t2-req',
+      kind: 'agent_activity',
+      lifecycle_status: 'running',
+      observed_at: '2026-12-18T08:00:05Z',
+      feed_sequence: 6,
+      agent_activity: {
+        step: 'tool_call_requested', turn: 2, call_id: 'tc-2', tool_name: 'read_file',
+        action_type: 'READ_FILE', target_count: 1, has_thinking: false, usage_reported: false,
+      },
+    });
+    rerender(stream([running, turn1ToolReq, turn1Vote, turn2ToolReq]));
+    expect(screen.getByTestId('live-phase-cue')).toHaveTextContent('Turn 2 · Calling read_file');
+
+    // Once Turn 2's own Tribunal vote arrives (higher sequence/time), it overlays Turn 2's cue.
+    const turn2Vote = liveEvent({
+      event_id: 'evt-t2-vote',
+      kind: 'stage_updated',
+      lifecycle_status: 'running',
+      role: undefined,
+      variant_id: undefined,
+      observed_at: '2026-12-18T08:00:06Z',
+      feed_sequence: 7,
+      stage_label: `tribunal vote\n${JSON.stringify({ member_app_id: 'tribunal-nemesis', outcome: 'deny', transaction_id: 'tx-2' })}`,
+    });
+    rerender(stream([running, turn1ToolReq, turn1Vote, turn2ToolReq, turn2Vote]));
+    expect(screen.getByTestId('live-phase-cue')).toHaveTextContent('Tribunal deliberating (1/5)');
+  });
+
+  it('shows the failed count in the deterministic grading badge when grades fail in Event stream view', async () => {
+    const user = userEvent.setup();
+    const events: LiveEvent[] = [
+      liveEvent({
+        event_id: 'evt-det-pass',
+        kind: 'deterministic_grading_completed',
+        lifecycle_status: 'running',
+        observed_at: '2026-12-18T08:00:01Z',
+        feed_sequence: 10,
+        deterministic_grades: [
+          { criterion_id: 'role-invoked', status: 'pass', detail: 'ok' },
+          { criterion_id: 'file-state', status: 'pass', detail: 'ok' },
+        ],
+      }),
+      liveEvent({
+        event_id: 'evt-det-fail',
+        kind: 'deterministic_grading_completed',
+        lifecycle_status: 'running',
+        observed_at: '2026-12-18T08:00:02Z',
+        feed_sequence: 11,
+        deterministic_grades: [
+          { criterion_id: 'role-invoked', status: 'pass', detail: 'ok' },
+          { criterion_id: 'file-state', status: 'fail', detail: 'mismatch' },
+        ],
+      }),
+    ];
+
+    render(stream(events));
+    await user.click(screen.getByRole('button', { name: 'Event stream' }));
+
+    const items = within(screen.getByTestId('event-feed-list')).getAllByRole('listitem');
+    expect(items).toHaveLength(2);
+    expect(items[0]).toHaveTextContent('Deterministic · 1/2 passed (1 failed)');
+    expect(items[1]).toHaveTextContent('Deterministic · 2/2 passed');
+    expect(items[1]).not.toHaveTextContent('failed');
+  });
 });

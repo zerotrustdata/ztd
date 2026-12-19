@@ -91,10 +91,12 @@ func openTestPublicMirrorStore(t *testing.T, fileSvc fs.RuntimeFileService) *Pub
 // reopened store, proving that state survives a restart.
 func (e *mirrorTestEnv) reopenMirror() *PublicMirrorServer {
 	e.t.Helper()
+	e.mirror.CloseStreams()
 	require.NoError(e.t, e.store.Close())
 	e.store = openTestPublicMirrorStore(e.t, e.fileSvc)
 	mirror, err := NewPublicMirrorServer(testutil.NewTestLogger(), e.store, PublicMirrorConfig{})
 	require.NoError(e.t, err)
+	e.t.Cleanup(mirror.CloseStreams)
 	mirror.SetIngestAuthToken(mirrorTestIngestToken)
 	return mirror
 }
@@ -134,6 +136,7 @@ func newMirrorTestEnv(t *testing.T) *mirrorTestEnv {
 	store := openTestPublicMirrorStore(t, fileSvc)
 	mirror, err := NewPublicMirrorServer(testutil.NewTestLogger(), store, PublicMirrorConfig{})
 	require.NoError(t, err)
+	t.Cleanup(mirror.CloseStreams)
 	mirror.SetIngestAuthToken(mirrorTestIngestToken)
 	priv, err := pqcrypto.GenerateKey()
 	require.NoError(t, err)
@@ -1446,6 +1449,55 @@ func TestPublicMirror_StreamReplayTruncationAndCapacity(t *testing.T) {
 	assert.Contains(t, errEv.Data, "stream capacity reached")
 
 	cancel1()
+}
+
+// TestPublicMirror_StreamRetentionGapAndUnknownSource verifies that reconnecting
+// behind the retained sequence floor emits a truncated sentinel, unknown sources
+// fail closed without holding subscriber slots, and CloseStreams rejects new
+// subscribers immediately.
+func TestPublicMirror_StreamRetentionGapAndUnknownSource(t *testing.T) {
+	env := newMirrorTestEnv(t)
+	require.NoError(t, env.mirror.SetMaxRetainedBatches(1))
+
+	prev := constants.PublicFeedZeroHashHex
+	for seq := int64(1); seq <= 3; seq++ {
+		rec := env.makeRecord(seq, models.NewPublicFeedObject(map[string]string{"v": strconv.FormatInt(seq, 10)}))
+		batch := env.buildBatch([]models.PublicFeedRecord{rec}, prev)
+		_, resp := env.sendIngest(batch)
+		require.True(t, resp.Accepted)
+		prev = batch.ContentHash
+	}
+
+	// Unknown source returns offline snapshot + source not found error without
+	// holding an open subscriber slot.
+	unknownResp, err := env.client.Get(env.publicServer.URL + "/stream?source=does-not-exist")
+	require.NoError(t, err)
+	defer unknownResp.Body.Close()
+	unknownReader := bufio.NewReader(unknownResp.Body)
+	assert.Equal(t, "snapshot", readMirrorSSEEvent(t, unknownReader).Event)
+	notFoundEv := readMirrorSSEEvent(t, unknownReader)
+	assert.Equal(t, "error", notFoundEv.Event)
+	assert.Contains(t, notFoundEv.Data, "source not found")
+
+	// Reconnecting with since_id=1 when retention floor is 3 must emit truncated.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, env.publicServer.URL+"/stream?source="+env.sourceID+"&since_id=1", nil)
+	require.NoError(t, err)
+	gapResp, err := env.client.Do(req)
+	require.NoError(t, err)
+	defer gapResp.Body.Close()
+	gapReader := bufio.NewReader(gapResp.Body)
+	assert.Equal(t, "snapshot", readMirrorSSEEvent(t, gapReader).Event)
+	truncEv := readMirrorSSEEvent(t, gapReader)
+	assert.Equal(t, "truncated", truncEv.Event)
+	assert.Contains(t, truncEv.Data, "retention limit reached")
+	cancel()
+
+	// After CloseStreams, new subscribers are rejected immediately.
+	env.mirror.CloseStreams()
+	_, accepted := env.mirror.addSSESubscriber(env.sourceID)
+	assert.False(t, accepted)
 }
 
 // ---------------------------------------------------------------------------

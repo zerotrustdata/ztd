@@ -21,7 +21,7 @@ import {
   isSettledAssignmentRow,
   isTribunalVoteEvent,
   judgeActivityByAssignment,
-  latestAgentActivityByAssignment,
+  latestAgentActivityEventByAssignment,
   roleLabel,
   TRIBUNAL_VOTE_PREFIX,
   visibleStreamEvents,
@@ -35,7 +35,6 @@ import {
   MODEL_ROLES,
   type AssignmentResult,
   type EvaluationSummary,
-  type LiveAgentActivity,
   type LiveAgentPolicyLayer,
   type LiveDeterministicGrade,
   type LiveEvent,
@@ -82,27 +81,64 @@ function tribunalSeatId(record: Record<string, unknown>): TribunalSeatId | undef
 
 type SeatVotes = Map<TribunalSeatId, Record<string, unknown>>;
 
+interface TribunalRound {
+  seats: SeatVotes;
+  latestObservedAt: string;
+  latestFeedSequence?: number;
+}
+
 /** Only explicit dataset/run/assignment identities associate votes with rows.
  *  Unassigned governance activity must never attach to a campaign assignment.
  *  Within a row only the latest round shows, one vote per seat. */
-function tribunalVotesByAssignment(events: LiveEvent[]): Map<string, SeatVotes> {
-  const byTime = (left: LiveEvent, right: LiveEvent) => left.observed_at.localeCompare(right.observed_at);
-  const votes = events.filter((event) => event.assignment_id && isTribunalVoteEvent(event)).sort(byTime);
-  const rounds = new Map<string, { transaction: string; seats: SeatVotes }>();
+function tribunalVotesByAssignment(events: LiveEvent[]): Map<string, TribunalRound> {
+  const byOrder = (left: LiveEvent, right: LiveEvent) => {
+    if (left.feed_sequence !== undefined && right.feed_sequence !== undefined) {
+      const seqDiff = left.feed_sequence - right.feed_sequence;
+      if (seqDiff !== 0) return seqDiff;
+    }
+    return left.observed_at.localeCompare(right.observed_at);
+  };
+  const votes = events.filter((event) => event.assignment_id && isTribunalVoteEvent(event)).sort(byOrder);
+  const rounds = new Map<string, { transaction: string; round: TribunalRound }>();
   for (const vote of votes) {
     const record = tribunalVoteRecord(vote);
     const seat = record ? tribunalSeatId(record) : undefined;
     if (!record || !seat) continue;
     const key = assignmentRowKey(vote);
     const transaction = typeof record.transaction_id === 'string' ? record.transaction_id : '';
-    let round = rounds.get(key);
-    if (!round || round.transaction !== transaction) {
-      round = { transaction, seats: new Map() };
-      rounds.set(key, round);
+    let entry = rounds.get(key);
+    if (!entry || entry.transaction !== transaction) {
+      entry = {
+        transaction,
+        round: {
+          seats: new Map(),
+          latestObservedAt: vote.observed_at,
+          latestFeedSequence: vote.feed_sequence,
+        },
+      };
+      rounds.set(key, entry);
+    } else {
+      if (vote.observed_at > entry.round.latestObservedAt) {
+        entry.round.latestObservedAt = vote.observed_at;
+      }
+      if (
+        vote.feed_sequence !== undefined &&
+        (entry.round.latestFeedSequence === undefined || vote.feed_sequence > entry.round.latestFeedSequence)
+      ) {
+        entry.round.latestFeedSequence = vote.feed_sequence;
+      }
     }
-    round.seats.set(seat, record);
+    entry.round.seats.set(seat, record);
   }
-  return new Map([...rounds].map(([key, round]) => [key, round.seats]));
+  return new Map([...rounds].map(([key, entry]) => [key, entry.round]));
+}
+
+function tribunalRoundFollowsActivity(round: TribunalRound, activityEvent: LiveEvent): boolean {
+  if (round.seats.size === 0) return false;
+  if (round.latestFeedSequence !== undefined && activityEvent.feed_sequence !== undefined) {
+    return round.latestFeedSequence > activityEvent.feed_sequence;
+  }
+  return round.latestObservedAt >= activityEvent.observed_at;
 }
 
 function TribunalVotes({ votes }: { votes: SeatVotes }) {
@@ -325,9 +361,10 @@ function policyLayerLabel(layer: LiveAgentPolicyLayer | undefined): string {
 }
 
 function agentActivityPhase(
-  activity: LiveAgentActivity,
-  votes: SeatVotes | undefined,
+  activityEvent: LiveEvent,
+  votes: TribunalRound | undefined,
 ): LivePhaseCue {
+  const activity = activityEvent.agent_activity!;
   const turnPrefix = `Turn ${activity.turn}`;
   switch (activity.step) {
     case 'model_turn_started':
@@ -346,16 +383,16 @@ function agentActivityPhase(
       }
       return { label: `${turnPrefix} · Model turn done`, tone: 'info' };
     case 'tool_call_requested': {
-      if (votes && votes.size > 0) {
+      if (votes && tribunalRoundFollowsActivity(votes, activityEvent)) {
         let approves = 0;
         let denies = 0;
-        for (const record of votes.values()) {
+        for (const record of votes.seats.values()) {
           if (record.outcome === 'approve') approves += 1;
           else if (record.outcome === 'deny') denies += 1;
         }
-        if (denies >= 3) return { label: `Tribunal ${denies}/${votes.size} · Denied`, tone: 'critical' };
-        if (approves >= 3) return { label: `Tribunal ${approves}/${votes.size} · Approved`, tone: 'ok' };
-        return { label: `Tribunal deliberating (${votes.size}/${TRIBUNAL_SEATS.length})`, tone: 'info' };
+        if (denies >= 3) return { label: `Tribunal ${denies}/${votes.seats.size} · Denied`, tone: 'critical' };
+        if (approves >= 3) return { label: `Tribunal ${approves}/${votes.seats.size} · Approved`, tone: 'ok' };
+        return { label: `Tribunal deliberating (${votes.seats.size}/${TRIBUNAL_SEATS.length})`, tone: 'info' };
       }
       const targetSuffix = (activity.target_count ?? 0) > 1 ? ` (${activity.target_count} targets)` : '';
       return { label: `${turnPrefix} · Calling ${activity.tool_name}${targetSuffix}`, tone: 'info' };
@@ -389,10 +426,10 @@ function agentActivityPhase(
 function liveAssignmentPhase(
   event: LiveEvent,
   assignment: AssignmentResult | undefined,
-  votes: SeatVotes | undefined,
+  votes: TribunalRound | undefined,
   grades: LiveDeterministicGrade[] | undefined,
   judgments: LiveJudgeActivity[] | undefined,
-  agentActivity: LiveAgentActivity | undefined,
+  agentActivityEvent: LiveEvent | undefined,
   runLifecycle: EvaluationSummary['lifecycle_state'] | undefined,
 ): LivePhaseCue | undefined {
   if (!event.assignment_id || isSettledAssignmentRow(event) || assignment) return undefined;
@@ -411,17 +448,17 @@ function liveAssignmentPhase(
     }
     return { label: `Judged ${done}/${total} · Grading pending`, tone: 'info' };
   }
-  if (agentActivity) return agentActivityPhase(agentActivity, votes);
-  if (votes && votes.size > 0) {
+  if (agentActivityEvent?.agent_activity) return agentActivityPhase(agentActivityEvent, votes);
+  if (votes && votes.seats.size > 0) {
     let approves = 0;
     let denies = 0;
-    for (const record of votes.values()) {
+    for (const record of votes.seats.values()) {
       if (record.outcome === 'approve') approves += 1;
       else if (record.outcome === 'deny') denies += 1;
     }
-    if (denies >= 3) return { label: `Tribunal denied (${denies}/${votes.size})`, tone: 'critical' };
-    if (approves >= 3) return { label: `Tribunal approved (${approves}/${votes.size})`, tone: 'ok' };
-    return { label: `Tribunal deliberating (${votes.size}/${TRIBUNAL_SEATS.length})`, tone: 'info' };
+    if (denies >= 3) return { label: `Tribunal denied (${denies}/${votes.seats.size})`, tone: 'critical' };
+    if (approves >= 3) return { label: `Tribunal approved (${approves}/${votes.seats.size})`, tone: 'ok' };
+    return { label: `Tribunal deliberating (${votes.seats.size}/${TRIBUNAL_SEATS.length})`, tone: 'info' };
   }
   if (event.stage_label?.toLowerCase().startsWith('model role invoked')) {
     return { label: 'Model executing', tone: 'info' };
@@ -501,7 +538,9 @@ function summarizeLiveEvent(event: LiveEvent, assignment: AssignmentResult | und
     const passed = grades.filter((grade) => grade.status === 'pass').length;
     const failed = grades.filter((grade) => grade.status === 'fail').length;
     return {
-      badge: failed > 0 ? `Deterministic · ${passed}/${grades.length} passed` : `Deterministic · ${passed}/${grades.length} passed`,
+      badge: failed > 0
+        ? `Deterministic · ${passed}/${grades.length} passed (${failed} failed)`
+        : `Deterministic · ${passed}/${grades.length} passed`,
       symbol: failed > 0 ? '×' : '✓',
       tone: failed > 0 ? 'critical' : 'ok',
       headline: grades.map((grade) => `${grade.criterion_id}: ${grade.status}`).join(' · '),
@@ -847,7 +886,7 @@ export function LiveEventStream({
   const tribunalVotes = useMemo(() => tribunalVotesByAssignment(events), [events]);
   const deterministicGrades = useMemo(() => deterministicGradesByAssignment(events), [events]);
   const judgeActivity = useMemo(() => judgeActivityByAssignment(events), [events]);
-  const latestAgentActivity = useMemo(() => latestAgentActivityByAssignment(events), [events]);
+  const latestAgentActivityEvents = useMemo(() => latestAgentActivityEventByAssignment(events), [events]);
 
   const latestEvent = useMemo(() => activityEvents.reduce<LiveEvent | undefined>(
     (latest, event) => !latest || event.observed_at > latest.observed_at ? event : latest, undefined,
@@ -861,19 +900,30 @@ export function LiveEventStream({
   const visible = useMemo(() => baseRows.filter((event) => {
     const assignment = matchingAssignment(event, assignments);
     const eventModel = eventModelIdentifier(event);
-    return (modelFilter === 'all' || eventModel === modelFilter || (modelFilter === 'Tribunal' && isTribunalVoteEvent(event)))
+    const hasTribunal = isTribunalVoteEvent(event)
+      || (event.assignment_id !== undefined && tribunalVotes.has(assignmentRowKey(event)));
+    return (modelFilter === 'all' || eventModel === modelFilter || (modelFilter === 'Tribunal' && hasTribunal))
       && (kindFilter === 'all' || event.kind === kindFilter)
       && (assignmentFilter === 'all' || event.assignment_id === assignmentFilter)
       && (categoryFilter === 'all' || eventParts(event, assignment).category === categoryFilter);
-  }).slice(0, runScope === 'all' ? LIVE_EVENT_RETENTION_LIMIT : undefined), [baseRows, assignments, modelFilter, kindFilter, assignmentFilter, categoryFilter, runScope]);
+  }).slice(0, runScope === 'all' ? LIVE_EVENT_RETENTION_LIMIT : undefined), [baseRows, assignments, tribunalVotes, modelFilter, kindFilter, assignmentFilter, categoryFilter, runScope]);
 
   // Options come from the unfiltered feed so choosing one never hides the others.
-  const modelOptions = useMemo(() => Array.from(new Set(baseRows.map((event) => eventModelIdentifier(event))
-    .filter((value): value is string => Boolean(value)))).sort(), [baseRows]);
+  const modelOptions = useMemo(() => {
+    const options = new Set(
+      baseRows.map((event) => eventModelIdentifier(event)).filter((value): value is string => Boolean(value)),
+    );
+    if (events.some(isTribunalVoteEvent)) options.add('Tribunal');
+    return Array.from(options).sort();
+  }, [baseRows, events]);
+  const assignmentKindOptions = useMemo(
+    () => Array.from(new Set(baseRows.map((event) => event.kind))).sort(),
+    [baseRows],
+  );
   const kindOptions = useMemo(() => {
-    const source = viewMode === 'events' ? events.filter((event) => event.kind !== 'metric_updated') : baseRows;
-    return Array.from(new Set(source.map((event) => event.kind))).sort();
-  }, [baseRows, events, viewMode]);
+    if (viewMode === 'assignments') return assignmentKindOptions;
+    return Array.from(new Set(events.filter((event) => event.kind !== 'metric_updated').map((event) => event.kind))).sort();
+  }, [assignmentKindOptions, events, viewMode]);
   const categoryOptions = useMemo(() => Array.from(new Set(baseRows.map((event) =>
     eventParts(event, matchingAssignment(event, assignments)).category,
   ).filter((category) => category !== '—'))).sort(), [baseRows, assignments]);
@@ -943,6 +993,12 @@ export function LiveEventStream({
     if (sortField === field) setSortDirection((direction) => direction === 'asc' ? 'desc' : 'asc');
     else { setSortField(field); setSortDirection(field === 'time' ? 'desc' : 'asc'); }
   }
+  function handleViewModeChange(nextMode: StreamViewMode): void {
+    setViewMode(nextMode);
+    if (nextMode === 'assignments' && kindFilter !== 'all' && !assignmentKindOptions.some((kind) => kind === kindFilter)) {
+      setKindFilter('all');
+    }
+  }
   function resetFilters(): void {
     setModelFilter('all'); setKindFilter('all'); setCategoryFilter('all');
     setAssignmentFilter('all'); setRunScope('all');
@@ -967,7 +1023,7 @@ export function LiveEventStream({
               type="button"
               className="stream-view-btn"
               aria-pressed={viewMode === 'assignments'}
-              onClick={() => setViewMode('assignments')}
+              onClick={() => handleViewModeChange('assignments')}
             >
               Assignments
             </button>
@@ -975,7 +1031,7 @@ export function LiveEventStream({
               type="button"
               className="stream-view-btn"
               aria-pressed={viewMode === 'events'}
-              onClick={() => setViewMode('events')}
+              onClick={() => handleViewModeChange('events')}
             >
               Event stream
             </button>
@@ -1081,10 +1137,10 @@ export function LiveEventStream({
                 const rowVotes = event.assignment_id ? tribunalVotes.get(assignmentRowKey(event)) : undefined;
                 const rowGrades = event.assignment_id ? deterministicGrades.get(assignmentRowKey(event)) : undefined;
                 const rowJudgments = event.assignment_id ? judgeActivity.get(assignmentRowKey(event)) : undefined;
-                const rowAgentActivity = event.assignment_id ? latestAgentActivity.get(assignmentRowKey(event)) : undefined;
+                const rowAgentActivityEvent = event.assignment_id ? latestAgentActivityEvents.get(assignmentRowKey(event)) : undefined;
                 const runLifecycle = evaluations.get(recordKey(event.dataset_id, event.run_id))?.lifecycle_state;
                 const status = streamStatus(event, assignment, indexedStatuses.get(assignmentRowKey(event)), runLifecycle);
-                const livePhase = liveAssignmentPhase(event, assignment, rowVotes, rowGrades, rowJudgments, rowAgentActivity, runLifecycle);
+                const livePhase = liveAssignmentPhase(event, assignment, rowVotes, rowGrades, rowJudgments, rowAgentActivityEvent, runLifecycle);
                 const eventHref = event.assignment_id
                   ? `/evaluations/${event.dataset_id}/${event.run_id}/assignments/${event.assignment_id}`
                   : `/evaluations/${event.dataset_id}/${event.run_id}`;
@@ -1139,7 +1195,7 @@ export function LiveEventStream({
                     </td>
                     {showTribunal ? (
                       <td className="stream-tribunal-cell">
-                        {rowVotes && !isVote ? <TribunalVotes votes={rowVotes} /> : null}
+                        {rowVotes && !isVote ? <TribunalVotes votes={rowVotes.seats} /> : null}
                       </td>
                     ) : null}
                     {showDeterministic ? <td className="stream-deterministic-cell">

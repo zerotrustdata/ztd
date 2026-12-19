@@ -261,7 +261,7 @@ func TestCampaignAgentExecutor_HeterogeneousLiteDispatchesLiteVariant(t *testing
 	require.NoError(t, err)
 	messages, err := run.conversation()
 	require.NoError(t, err)
-	_, call, err := run.dispatchInference(t.Context(), AgentModelCall{Purpose: agentModelCallPurposeTurn}, messages, nil)
+	_, call, _, err := run.dispatchInference(t.Context(), AgentModelCall{Purpose: agentModelCallPurposeTurn}, messages, nil)
 	require.Error(t, err)
 	assert.Equal(t, 1, inference.dispatched)
 	assert.Equal(t, lite.GetVariantId(), call.ModelVariantID)

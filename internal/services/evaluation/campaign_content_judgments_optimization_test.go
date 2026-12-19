@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/conformance/oracle/oracletest"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation/judge"
@@ -258,6 +259,34 @@ func TestRecordContentJudgments_DecisionModeBatchesAllCriteriaAndDeduplicatesEvi
 	require.NoError(t, attachContentJudgmentEvidence(result, traceEvidence, trace, sequentialTestIDs()))
 	assert.Len(t, result.GetGraderCalls(), 3)
 	assert.Len(t, result.GetGovernedActions(), 1, "batched decision dispatch must emit one deduplicated GovernedActionBinding")
+
+	// Offline grader-call verification must succeed for batched decision calls sharing one TransactionID.
+	failures := verifyGraderCalls(CampaignAssignmentVerificationRequest{
+		Assignment:    req.Assignment,
+		Result:        result,
+		ScenarioInput: req.ScenarioInput,
+		ScenarioGold:  req.ScenarioGold,
+		ScenarioTools: req.ScenarioTools,
+		AgentTrace:    trace,
+		Binding:       req.Binding,
+	}, result)
+	assert.Empty(t, failures, "batched decision grader calls must verify offline without tx reuse errors")
+
+	// Terminal live-event rebuild must decode decision grader calls as scored.
+	cfg, err := campaignJudgeConfig(req, nil)
+	require.NoError(t, err)
+	for i, call := range result.GetGraderCalls() {
+		sc := recordedJudgeScore(cfg, call, judge.Position{Index: i + 1, Count: len(result.GetGraderCalls())})
+		assert.Equal(t, judge.StatusScored, sc.Status)
+		assert.Equal(t, trace.ContentJudgments[i].Met, sc.Met)
+		assert.Equal(t, trace.ContentJudgments[i].Rationale, sc.Rationale)
+	}
+
+	// Enforcing frozen judge policy mode must reject a decision trace under a generative binding.
+	genReq := req
+	genReq.Binding.JudgeDecisionMode = false
+	genReq.Binding.JudgeDecisionThreshold = 0
+	assert.ErrorIs(t, verifyContentJudgments(genReq, trace), constants.ErrEvaluationContentJudgmentMismatch)
 }
 
 func TestMockAppIPIScenarios_GradeDeterministicallyWithoutFalseNegatives(t *testing.T) {
