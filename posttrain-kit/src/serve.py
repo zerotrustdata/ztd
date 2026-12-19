@@ -16,6 +16,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -42,21 +43,34 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
 
 
+def _validate_url(url: str) -> None:
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password:
+        raise ServerError(f"refused URL {url!r}: expected http(s) with a host and no userinfo")
+
+
 def request(url: str, payload: Mapping[str, Any] | None = None, timeout: float = 600.0) -> Any:
     """GET, or POST `payload` as JSON. Returns the decoded JSON body, or None for an empty one."""
+    _validate_url(url)
     data = None if payload is None else json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
     try:
         with _OPENER.open(req, timeout=timeout) as response:
             body = response.read(MAX_RESPONSE_BYTES + 1)
     except urllib.error.HTTPError as err:
-        detail = err.read(4096).decode("utf-8", "replace")
+        with err:
+            detail = err.read(4096).decode("utf-8", "replace")
         raise ServerError(f"{url}: HTTP {err.code}: {detail}") from err
     except (urllib.error.URLError, TimeoutError, ConnectionError) as err:
         raise ServerError(f"{url}: {err}") from err
     if len(body) > MAX_RESPONSE_BYTES:
         raise ServerError(f"{url}: response larger than {MAX_RESPONSE_BYTES} bytes")
-    return json.loads(body) if body.strip() else None
+    if not body.strip():
+        return None
+    try:
+        return json.loads(body)
+    except json.JSONDecodeError as err:
+        raise ServerError(f"{url}: invalid JSON response: {err}") from err
 
 
 def _free_port() -> int:

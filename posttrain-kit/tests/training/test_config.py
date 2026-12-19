@@ -59,6 +59,11 @@ def test_overrides_replace_and_add(tmp_path: Path) -> None:
     ("load_in_4bit: 'yes'\n", "true or false"),
     ("train: {optim: adamw_torch}\n", "train.optim is set by optim"),
     ("train: {seed: 1}\n", "train.seed is set by seed"),
+    ("train: {logging_nan_inf_filter: true}\n", "train.logging_nan_inf_filter"),
+    ("train: {remove_unused_columns: true}\n", "train.remove_unused_columns"),
+    ("train: {model_init_kwargs: {}}\n", "train.model_init_kwargs"),
+    ("train: {push_to_hub: true}\n", "train.push_to_hub"),
+    ("train: {log_completions_hub_repo: me/repo}\n", "train.log_completions_hub_repo"),
     ("backend: jax\n", "backend"),
     ("seed: true\n", "seed"),
 ])

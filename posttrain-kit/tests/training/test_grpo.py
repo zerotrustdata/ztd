@@ -160,3 +160,7 @@ def test_mistakes_exit_with_a_message(run_grpo, capsys) -> None:
     assert code == 2 and "3" in capsys.readouterr().err
     code, _ = run_grpo("fields", rewards={"final_number": 1.0})
     assert code == 2 and "grpo.jsonl:1: missing ['answer']" in capsys.readouterr().err
+    for bad in ({"beta": -0.1}, {"temperature": 0.0}, {"max_completion_length": 0}):
+        key = next(iter(bad))
+        code, _ = run_grpo(f"bad-{key}", train=bad)
+        assert code == 2 and f"train.{key}" in capsys.readouterr().err

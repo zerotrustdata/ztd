@@ -19,13 +19,14 @@ would break the rule that only replies carry loss.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from src.common import Stage, log, reference_args, run_stage, trl_config
-from src.config import ROOT, DataSettings
+from src.config import ROOT, ConfigError, DataSettings
 from src.data import DataError, check_dropped, load_pref
 
 if TYPE_CHECKING:
@@ -84,6 +85,20 @@ def _datasets(stage: Stage, columns: Callable[[Pair], dict[str, Any]], *,
     return {"train_dataset": load(stage.run.data.train), "eval_dataset": load(stage.run.data.eval)}
 
 
+def _noop_tokenize_row(feature: Mapping[str, Any], model: Any = None) -> dict[str, Any]:
+    return {}  # the row already has every column, from the kit's renderer
+
+
+def _check_positive(name: str, value: Any) -> None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+        raise ConfigError(f"train.{name} must be a positive number, got {value!r}")
+
+
+def _check_non_negative(name: str, value: Any) -> None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+        raise ConfigError(f"train.{name} must be a non-negative number, got {value!r}")
+
+
 def _build_dpo(stage: Stage) -> Trainer:
     from trl import DPOConfig, DPOTrainer
 
@@ -94,7 +109,9 @@ def _build_dpo(stage: Stage) -> Trainer:
     def columns(pair: Pair) -> dict[str, Any]:
         return {"prompt_ids": pair.prompt_ids, "chosen_ids": pair.chosen_ids, "rejected_ids": pair.rejected_ids}
 
-    return Trainer(model=stage.model, args=trl_config(DPOConfig, {**stage.args, **reference_args(stage)}),
+    args = trl_config(DPOConfig, {**stage.args, **reference_args(stage)})
+    _check_positive("beta", args.beta)
+    return Trainer(model=stage.model, args=args,
                    processing_class=stage.renderer.tokenizer, **_datasets(stage, columns, weighted=False))
 
 
@@ -107,8 +124,7 @@ def _build_reference_free(stage: Stage) -> Trainer:
     # Unsloth replaces the logits computation with a smaller one unless a subclass overrides
     # get_batch_logps, get_batch_loss_metrics or concatenated_forward. Leave those three alone.
     class Trainer(CPOTrainer):
-        def tokenize_row(self, feature: Mapping[str, Any], model: Any = None) -> dict[str, Any]:
-            return {}  # the row already has every column, from the kit's renderer
+        tokenize_row = staticmethod(_noop_tokenize_row)
 
         def compute_loss(self, model: Any, inputs: Mapping[str, Any], *args: Any, **kwargs: Any) -> Any:
             self._weights = inputs["weight"]
@@ -122,7 +138,7 @@ def _build_reference_free(stage: Stage) -> Trainer:
             losses, *rewards = super().cpo_loss(chosen, rejected)
             if orpo:
                 losses = orpo_loss(chosen, rejected, self.beta)
-            return losses * torch.tensor(self._weights, device=losses.device, dtype=losses.dtype), *rewards
+            return losses * torch.as_tensor(self._weights, device=losses.device, dtype=losses.dtype), *rewards
 
     def columns(pair: Pair) -> dict[str, Any]:
         row: dict[str, Any] = {"weight": pair.weight, "prompt_input_ids": pair.prompt_ids,
@@ -134,8 +150,15 @@ def _build_reference_free(stage: Stage) -> Trainer:
         return row
 
     # loss_type simpo makes CPOTrainer average log-probabilities over the reply, which ORPO needs as well.
-    fixed = {"loss_type": "simpo", "cpo_alpha": 1.0} if orpo else {"loss_type": "simpo"}
-    return Trainer(model=stage.model, args=trl_config(CPOConfig, {"cpo_alpha": 0.0, **stage.args, **fixed}),
+    fixed: dict[str, Any] = {"loss_type": "simpo", "remove_unused_columns": False}
+    if orpo:
+        fixed["cpo_alpha"] = 1.0
+    args = trl_config(CPOConfig, {"cpo_alpha": 0.0, **stage.args, **fixed})
+    _check_positive("beta", args.beta)
+    if not orpo:
+        _check_non_negative("simpo_gamma", args.simpo_gamma)
+        _check_non_negative("cpo_alpha", args.cpo_alpha)
+    return Trainer(model=stage.model, args=args,
                    processing_class=stage.renderer.tokenizer, **_datasets(stage, columns, weighted=True))
 
 

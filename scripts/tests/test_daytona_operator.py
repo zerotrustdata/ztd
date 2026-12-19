@@ -616,6 +616,149 @@ class DaytonaOperatorUnitTests(unittest.TestCase):
                 rc_interrupt = mod.main(["list"])
             self.assertEqual(rc_interrupt, 130)
 
+    def test_build_keepalive_config_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prod_dir = root / "prod"
+            prod_dir.mkdir()
+            ztd_bin = root / "ztd"
+            ztd_bin.write_bytes(b"bin")
+            parser = mod.build_parser()
+
+            # Requires --all or sandbox_ids
+            with self.assertRaises(mod.OperatorUsageError):
+                mod.build_keepalive_config(parser.parse_args(["keepalive"]))
+
+            # --while-runs-active requires --endpoint
+            with self.assertRaises(mod.OperatorUsageError):
+                mod.build_keepalive_config(parser.parse_args(["keepalive", "--all", "--while-runs-active"]))
+
+            # --endpoint requires --prod-dir
+            with self.assertRaises(mod.OperatorUsageError):
+                mod.build_keepalive_config(parser.parse_args(["keepalive", "--all", "--endpoint", "gateway.example.com"]))
+
+            # Out-of-range interval rejected
+            with self.assertRaises(mod.OperatorUsageError):
+                mod.build_keepalive_config(parser.parse_args(["keepalive", "--all", "--interval", "5"]))
+
+            cfg = mod.build_keepalive_config(
+                parser.parse_args(
+                    [
+                        "keepalive",
+                        "--all",
+                        "--interval",
+                        "120",
+                        "--while-pid",
+                        str(os.getpid()),
+                        "--endpoint",
+                        "gateway.example.com",
+                        "--prod-dir",
+                        str(prod_dir),
+                        "--ztd-bin",
+                        str(ztd_bin),
+                        "--while-runs-active",
+                        "--max-duration",
+                        "3600",
+                        "--once",
+                        "--json",
+                    ]
+                )
+            )
+            self.assertTrue(cfg.all_managed)
+            self.assertEqual(cfg.interval_seconds, 120)
+            self.assertEqual(cfg.while_pid, os.getpid())
+            self.assertEqual(cfg.endpoint, "gateway.example.com")
+            self.assertTrue(cfg.while_runs_active)
+            self.assertEqual(cfg.max_duration_seconds, 3600)
+            self.assertTrue(cfg.once)
+            self.assertTrue(cfg.json_output)
+
+    def test_refresh_sandboxes_once_filters_stopped_inactive_and_idle_runs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prod_dir = root / "prod"
+            prod_dir.mkdir()
+            ztd_bin = root / "ztd"
+            ztd_bin.write_bytes(b"bin")
+
+            def make_sandbox(sid: str, state: str, managed: bool = True) -> types.SimpleNamespace:
+                labels = {mod.MANAGED_LABEL_KEY: mod.MANAGED_LABEL_VALUE} if managed else {}
+                return types.SimpleNamespace(
+                    id=sid,
+                    name=f"name-{sid}",
+                    state=types.SimpleNamespace(value=state),
+                    labels=labels,
+                    refresh_activity=mock.Mock(),
+                )
+
+            sbx_active = make_sandbox("sbx-active-1", "started")
+            sbx_stale = make_sandbox("sbx-stale-2", "started")
+            sbx_stopped = make_sandbox("sbx-stopped-3", "stopped")
+            sbx_unmanaged = make_sandbox("sbx-other-4", "started", managed=False)
+
+            fake_client = types.SimpleNamespace(
+                v0=types.SimpleNamespace(list=mock.Mock(return_value=[sbx_active, sbx_stale, sbx_stopped, sbx_unmanaged]))
+            )
+
+            cfg = mod.KeepaliveConfig(
+                sandbox_ids=(),
+                all_managed=True,
+                interval_seconds=300,
+                while_pid=None,
+                endpoint="gateway.example.com",
+                prod_dir=prod_dir,
+                ztd_bin=ztd_bin,
+                while_runs_active=True,
+                max_duration_seconds=0,
+                once=True,
+                json_output=False,
+            )
+
+            # Case 1: active run exists -> refreshes ONLY sbx_active (not stale, stopped, or unmanaged)
+            def fake_ztd_active(_bin: Path, _dir: Path, _ep: str, subargs: list[str], **_kw: object) -> str:
+                if subargs[:2] == ["eval", "runs"]:
+                    return '{"runs": [{"run_id": "r1", "status": "running"}]}'
+                return '{"operators": [{"hostname": "sbx-active-1", "status": "active"}, {"hostname": "sbx-stale-2", "status": "stale"}]}'
+
+            with mock.patch.object(mod, "run_ztd_cli", side_effect=fake_ztd_active):
+                res = mod.refresh_sandboxes_once(fake_client, cfg)
+            self.assertEqual(res.refreshed, ("sbx-active-1",))
+            self.assertEqual(res.skipped_stopped, ("sbx-stopped-3",))
+            self.assertEqual(res.skipped_inactive_operator, ("sbx-stale-2",))
+            self.assertFalse(res.skipped_no_active_runs)
+            self.assertEqual(res.errors, ())
+            sbx_active.refresh_activity.assert_called_once_with(request_timeout=30.0)
+            sbx_stale.refresh_activity.assert_not_called()
+            sbx_stopped.refresh_activity.assert_not_called()
+            sbx_unmanaged.refresh_activity.assert_not_called()
+
+            # Case 2: no active eval runs -> skips all refreshes so Daytona auto-stop reclaims sandboxes
+            sbx_active.refresh_activity.reset_mock()
+
+            def fake_ztd_idle(_bin: Path, _dir: Path, _ep: str, subargs: list[str], **_kw: object) -> str:
+                if subargs[:2] == ["eval", "runs"]:
+                    return '{"runs": [{"run_id": "r1", "status": "verified"}, {"run_id": "r2", "status": "interrupted"}]}'
+                raise AssertionError("operator list should not be queried when no active runs exist")
+
+            with mock.patch.object(mod, "run_ztd_cli", side_effect=fake_ztd_idle):
+                res_idle = mod.refresh_sandboxes_once(fake_client, cfg)
+            self.assertTrue(res_idle.skipped_no_active_runs)
+            self.assertEqual(res_idle.refreshed, ())
+            sbx_active.refresh_activity.assert_not_called()
+
+    def test_is_pid_alive_and_has_active_eval_runs(self) -> None:
+        self.assertTrue(mod.is_pid_alive(os.getpid()))
+        self.assertFalse(mod.is_pid_alive(0))
+        with mock.patch("os.kill", side_effect=ProcessLookupError):
+            self.assertFalse(mod.is_pid_alive(999999))
+        with mock.patch("os.kill", side_effect=PermissionError):
+            self.assertTrue(mod.is_pid_alive(1))
+
+        self.assertTrue(mod.has_active_eval_runs({"runs": [{"status": "running"}]}))
+        self.assertTrue(mod.has_active_eval_runs([{"status": "queued"}]))
+        self.assertFalse(mod.has_active_eval_runs({"runs": [{"status": "verified"}, {"status": "verify_failed"}]}))
+        self.assertFalse(mod.has_active_eval_runs({"runs": "invalid"}))
+
 
 if __name__ == "__main__":
     unittest.main()

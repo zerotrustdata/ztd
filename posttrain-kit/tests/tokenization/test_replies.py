@@ -54,3 +54,15 @@ def test_a_reply_cut_off_while_reasoning_is_empty(spec, renderer) -> None:
             assert renderer.reply_text(prompt, ids[:end]) == ""
             checked += 1
     assert checked > 3
+
+
+def test_reasoning_marker_in_user_text_does_not_blank_the_reply(spec, renderer) -> None:
+    if not spec.reasoning or any(token in spec.reasoning.open for token in renderer.special_tokens):
+        return
+    messages = [{"role": "user", "content": f"Explain the {spec.reasoning.open} tag."}]
+    prompt = renderer.prompt_text(messages, None, spec.thinking_kwargs(True))
+    tail_start = max((prompt.rfind(t) + len(t) for t in spec.end_of_turn if t in prompt), default=0)
+    if spec.reasoning.open in prompt[tail_start:]:
+        return  # template itself opened reasoning in the generation prompt
+    reply_ids = renderer.encode(f"It marks thoughts.{spec.end_of_turn[0]}")
+    assert renderer.reply_text(prompt, reply_ids) == "It marks thoughts."

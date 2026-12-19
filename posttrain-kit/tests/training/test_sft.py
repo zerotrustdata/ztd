@@ -115,8 +115,18 @@ def test_init_adapter_starts_from_the_saved_weights(runner, capsys) -> None:
     _, first = runner(sft.main, "first")
     _, second = runner(sft.main, "second", init_adapter=str(first / "final"), train={"learning_rate": 0.0})
     assert same(weights(first / "final"), weights(second / "final"))
+    record = json.loads((second / "run.json").read_text(encoding="utf-8"))
+    assert len(record["init_adapter_sha256"]) == 64
     code, _ = runner(sft.main, "third", init_adapter=str(first / "final"), lora={"r": 2, "alpha": 8})
     assert code == 2 and "has r=4, this run has 2" in capsys.readouterr().err
+
+    # A different base-model revision must not silently accept an older adapter.
+    cfg_path = first / "final" / "adapter_config.json"
+    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    cfg["revision"] = "0" * 40
+    cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
+    code, _ = runner(sft.main, "fourth", init_adapter=str(first / "final"))
+    assert code == 2 and "trained on revision" in capsys.readouterr().err
 
 
 def test_full_fine_tuning_saves_a_whole_model(runner) -> None:
@@ -153,6 +163,24 @@ def test_only_trainable_weights_are_raised_to_fp32() -> None:
     model[0].requires_grad_(False)
     keep_trainable_fp32(model)
     assert [p.dtype for p in model.parameters()] == [torch.bfloat16] * 2 + [torch.float32] * 2
+
+
+def test_final_eval_is_not_duplicated_when_last_step_already_evaluated(runner) -> None:
+    data = {"train": str(runner.root / "sft.jsonl"), "eval": str(runner.root / "sft.jsonl"), "max_length": 256}
+    code, out = runner(sft.main, "eval-once", data=data, train={"eval_strategy": "steps", "eval_steps": 6})
+    assert code == 0
+    eval_rows = [row for row in read_metrics(out / "metrics.jsonl") if "eval_loss" in row]
+    assert [row["step"] for row in eval_rows] == [6]
+
+
+def test_metrics_log_tolerates_none_grad_norm(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from src.metrics import MetricsLog
+
+    cb = MetricsLog(tmp_path / "metrics.jsonl")
+    cb.on_log(SimpleNamespace(), SimpleNamespace(global_step=1), SimpleNamespace(), {"loss": 1.0, "grad_norm": None})
+    assert read_metrics(tmp_path / "metrics.jsonl") == [{"step": 1, "loss": 1.0, "grad_norm": None}]
 
 
 def test_entry_points_do_not_import_torch_early() -> None:

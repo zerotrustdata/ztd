@@ -11,7 +11,7 @@ Learning rates and schedules are in `docs/optimizer.md`. This page covers everyt
 One row per pair. `weight`, `tools` and `enable_thinking` are optional.
 
 ```json
-{"prompt": [{"role": "user", "content": "..."}], "chosen": "...", "rejected": "...", "weight": 0.8}
+{"prompt": [{"role": "user", "content": "..."}], "chosen": [{"role": "assistant", "content": "..."}], "rejected": [{"role": "assistant", "content": "..."}], "weight": 0.8}
 ```
 
 ### Which loss

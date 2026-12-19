@@ -9,12 +9,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
-
-import torch
-from transformers import Trainer
+from typing import TYPE_CHECKING, Any
 
 from src.config import ROOT, ConfigError, load_yaml
+
+if TYPE_CHECKING:
+    from transformers import Trainer
 
 OPTIM_DIR = ROOT / "configs" / "optim"
 ADAMW = {"adamw_torch", "adamw_torch_fused", "adamw_8bit", "paged_adamw_32bit", "paged_adamw_8bit"}
@@ -59,6 +59,7 @@ def attach(trainer: Trainer, config: OptimConfig) -> None:
     """Give the trainer an optimizer that transformers has no name for. Call before train()."""
     if config.optimizer != "muon":
         return
+    import torch
     wrong = [name for name, p in trainer.model.named_parameters()
              if p.requires_grad and (p.ndim != 2 or "lora_" not in name)]
     if wrong:

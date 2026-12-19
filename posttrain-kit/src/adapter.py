@@ -149,9 +149,12 @@ def _load_unsloth(spec: ModelSpec, run: RunConfig) -> torch.nn.Module:
         load_in_4bit=run.load_in_4bit, full_finetuning=run.lora is None, random_state=run.seed)
     if run.lora is None:
         return model
-    return FastModel.get_peft_model(
+    grad_ckpt: str | bool = "unsloth" if run.train.get("gradient_checkpointing", True) else False
+    peft_model = FastModel.get_peft_model(
         model, r=run.lora.r, lora_alpha=run.lora.alpha, lora_dropout=run.lora.dropout, bias="none",
-        target_modules=spec.lora_targets, use_gradient_checkpointing="unsloth", random_state=run.seed)
+        target_modules=spec.lora_targets, use_gradient_checkpointing=grad_ckpt, random_state=run.seed)
+    peft_model.peft_config["default"].revision = spec.revision
+    return peft_model
 
 
 def load_adapter_weights(model: torch.nn.Module, path: Path) -> None:
@@ -166,6 +169,9 @@ def load_adapter_weights(model: torch.nn.Module, path: Path) -> None:
     if saved.base_model_name_or_path != current.base_model_name_or_path:
         raise ConfigError(f"adapter {path} was trained on {saved.base_model_name_or_path}, "
                           f"this run uses {current.base_model_name_or_path}")
+    if saved.revision != current.revision:
+        raise ConfigError(f"adapter {path} was trained on revision {saved.revision}, "
+                          f"this run uses {current.revision}")
     result = set_peft_model_state_dict(model, load_peft_weights(str(path), device="cpu"))
     missing = [key for key in result.missing_keys if ".default." in key]
     if missing or result.unexpected_keys:

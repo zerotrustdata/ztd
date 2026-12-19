@@ -3,8 +3,8 @@ doc_id: cloud_deployment
 title: Cloud VM Deployment Guide
 audience: maintainers and coding agents
 status: current
-version: v1.15.1
-last_updated: 2026-12-18
+version: v1.16.0
+last_updated: 2026-12-19
 owners:
   - deploy/cloud_gateway/
   - internal/cli/cmd/gw/
@@ -386,13 +386,19 @@ uv run --script scripts/daytona_operator.py \
   up --role inference --gpu 1 --gpu-type RTX-4090 --backend ollama --pull-model gemma4:e2b \
   --endpoint <GATEWAY_DOMAIN> --prod-dir ~/ztd-prod --auto-approve
 
+# Keep sandboxes alive during multi-hour eval waves while keeping auto-stop/auto-delete enabled
+# (refreshes Daytona activity only while Operators are active and eval runs are running/queued;
+# if the wave ends or the workstation crashes, Daytona auto-stop/auto-delete reclaims them automatically)
+uv run --script scripts/daytona_operator.py --api-key-file /path/to/daytona.key \
+  keepalive --all --interval 300 --endpoint <GATEWAY_DOMAIN> --prod-dir ~/ztd-prod --while-runs-active
+
 # List active Daytona Operator sandboxes and cleanly terminate + delete them
 uv run --script scripts/daytona_operator.py --api-key-file /path/to/daytona.key list
 uv run --script scripts/daytona_operator.py --api-key-file /path/to/daytona.key \
   down --all --endpoint <GATEWAY_DOMAIN> --prod-dir ~/ztd-prod
 ```
 
-Run `uv run --script scripts/daytona_operator.py up --help` for supported `--provider` values (`meta`, `openai`, `mistral`, `gemini`, `anthropic`, `nebius`, `openrouter`, `baseten`), `--backend llamacpp` GGUF and System One decision-model flags (`--gguf-file`, `--gguf-url`, `--decision-only`, `--decision-model`), fleet `--count`, and idle auto-stop/auto-delete options. Never pass API keys in shell history when a key file or environment variable (`DAYTONA_API_KEY`) is available (`INV-PY-SEC-03`).
+Run `uv run --script scripts/daytona_operator.py up --help` for supported `--provider` values (`meta`, `openai`, `mistral`, `gemini`, `anthropic`, `nebius`, `openrouter`, `baseten`), `--backend llamacpp` GGUF and System One decision-model flags (`--gguf-file`, `--gguf-url`, `--decision-only`, `--decision-model`), fleet `--count`, and idle auto-stop/auto-delete options. Because Daytona's idle timer only tracks control-plane/SDK activity and does not observe outbound-only PQ mTLS traffic, keep `--auto-stop` enabled (default `30` minutes) and run `keepalive` during active waves (or pass `--while-pid <runner_pid>`) instead of disabling auto-stop with `--auto-stop 0 --auto-delete -1`. Never pass API keys in shell history when a key file or environment variable (`DAYTONA_API_KEY`) is available (`INV-PY-SEC-03`).
 
 ## Anti-patterns
 

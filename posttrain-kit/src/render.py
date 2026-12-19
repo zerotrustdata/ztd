@@ -106,7 +106,11 @@ class Renderer:
                                      clean_up_tokenization_spaces=False)
         marks = self.spec.reasoning
         if marks:
-            if prompt_text.rfind(marks.open) > prompt_text.rfind(marks.close):
+            # Check only the assistant generation prompt after the last end-of-turn token, never user text.
+            tail_start = max((prompt_text.rfind(t) + len(t) for t in self.spec.end_of_turn if t in prompt_text),
+                             default=0)
+            tail = prompt_text[tail_start:]
+            if tail.rfind(marks.open) > tail.rfind(marks.close):
                 text = marks.open + text
             while marks.open in text:
                 before, _, rest = text.partition(marks.open)

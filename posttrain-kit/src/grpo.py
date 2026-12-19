@@ -12,12 +12,13 @@
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from src.common import Stage, log, reference_args, run_stage, trl_config
-from src.config import ROOT, DataSettings
+from src.config import ROOT, ConfigError, DataSettings
 from src.data import DataError, check_dropped, load_grpo
 from src.rewards import REWARDS, row_fields
 
@@ -80,6 +81,13 @@ def build(stage: Stage) -> Trainer:
     args = trl_config(GRPOConfig, {**{k: v for k, v in stage.args.items() if k != "max_length"},
                                    "reward_weights": [float(run.rewards[name]) for name in names],
                                    **reference_args(stage)})
+    if isinstance(args.beta, bool) or not math.isfinite(args.beta) or args.beta < 0:
+        raise ConfigError(f"train.beta must be a non-negative number, got {args.beta!r}")
+    if isinstance(args.temperature, bool) or not math.isfinite(args.temperature) or args.temperature <= 0:
+        raise ConfigError(f"train.temperature must be a positive number, got {args.temperature!r}")
+    if isinstance(args.max_completion_length, bool) or not isinstance(args.max_completion_length, int) or \
+            args.max_completion_length < 1:
+        raise ConfigError(f"train.max_completion_length must be at least 1, got {args.max_completion_length!r}")
 
     def load(path: str | None) -> Dataset | None:
         return grpo_dataset(ROOT / path, renderer, run.data, names, args.max_completion_length) if path else None

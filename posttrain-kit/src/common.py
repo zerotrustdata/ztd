@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import shutil
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
@@ -83,11 +84,13 @@ def _train(run: RunConfig, build: Callable[[Stage], Trainer], *, resume: bool) -
 
     spec, optim = load_spec(run.model), load_optim(run.optim)
     out = run.output_path
-    record = {
+    record: dict[str, Any] = {
         "config": asdict(run), "optimizer": asdict(optim), "repo": spec.repo, "revision": spec.revision,
         "data_sha256": {path: file_sha256(ROOT / path) for path in (run.data.train, run.data.eval) if path},
         "packages": {p.metadata["Name"]: p.version for p in map(_distribution, PACKAGES) if p},
     }
+    if run.init_adapter:
+        record["init_adapter_sha256"] = _adapter_sha256(ROOT / run.init_adapter)
     checkpoint = open_output(out, record, resume=resume)
 
     set_seed(run.seed)
@@ -102,7 +105,12 @@ def _train(run: RunConfig, build: Callable[[Stage], Trainer], *, resume: bool) -
     attach(trainer, optim)
     trainer.add_callback(MetricsLog(out / "metrics.jsonl"))
     trainer.train(resume_from_checkpoint=str(checkpoint) if checkpoint else None)
-    if trainer.eval_dataset is not None:
+    if run.lora and trainer.args.load_best_model_at_end and trainer.state.best_model_checkpoint:
+        # Same transformers bug as on resume: _load_best_model skips the trained adapter when ref/ exists.
+        load_adapter_weights(trainer.model, Path(trainer.state.best_model_checkpoint))
+    already_evaluated = (not (trainer.args.load_best_model_at_end and trainer.state.best_model_checkpoint)
+                         and _evaluated_at(trainer.state.log_history, trainer.state.global_step))
+    if trainer.eval_dataset is not None and not already_evaluated:
         trainer.evaluate()
     save_final(trainer, stage.renderer, out / "final")
     log(f"saved {out / 'final'}")
@@ -118,6 +126,20 @@ def _distribution(name: str) -> metadata.Distribution | None:
 def file_sha256(path: Path) -> str:
     with path.open("rb") as handle:
         return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def _adapter_sha256(path: Path) -> str:
+    if not (path / "adapter_config.json").is_file():
+        raise ConfigError(f"no adapter in {path}")
+    for filename in ("adapter_model.safetensors", "adapter_model.bin"):
+        weights = path / filename
+        if weights.is_file():
+            return file_sha256(weights)
+    raise ConfigError(f"no adapter weights in {path}")
+
+
+def _evaluated_at(log_history: Sequence[Mapping[str, Any]], step: int) -> bool:
+    return any(row.get("step") == step and any(k.startswith("eval_") for k in row) for row in log_history)
 
 
 def trainer_args(run: RunConfig, optimizer: Mapping[str, Any]) -> dict[str, Any]:
@@ -191,5 +213,12 @@ def save_final(trainer: Trainer, renderer: Renderer, path: Path) -> None:
     model = trainer.accelerator.unwrap_model(trainer.model)
     # A preference run also holds a frozen copy of the starting adapter; only the trained one is saved.
     options = {"selected_adapters": ["default"], "save_embedding_layers": False} if isinstance(model, PeftModel) else {}
-    model.save_pretrained(path, **options)
-    renderer.tokenizer.save_pretrained(path)
+    staging = path.with_name(f".{path.name}.tmp")
+    shutil.rmtree(staging, ignore_errors=True)
+    try:
+        model.save_pretrained(staging, **options)
+        renderer.tokenizer.save_pretrained(staging)
+        staging.rename(path)
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise

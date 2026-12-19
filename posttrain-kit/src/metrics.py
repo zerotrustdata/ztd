@@ -41,7 +41,8 @@ class MetricsLog(TrainerCallback):
         rows = [row for row in read_metrics(self.path) if row["step"] <= state.global_step]
         self._tokens_before = max((row.get("num_tokens", 0.0) for row in rows), default=0.0)
         # TRL counts GRPO tokens in the checkpointed state, but SFT and DPO tokens from zero again.
-        self._tokens_offset = 0.0 if state.num_input_tokens_seen else self._tokens_before
+        grpo_counted = bool(state.num_input_tokens_seen) and args.include_num_input_tokens_seen in (False, "no", None)
+        self._tokens_offset = 0.0 if grpo_counted else self._tokens_before
         self.path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
 
     def on_step_begin(self, args: TrainingArguments, state: TrainerState, control: TrainerControl,
@@ -60,7 +61,7 @@ class MetricsLog(TrainerCallback):
             row["num_tokens"] += self._tokens_offset
         if "loss" in row and self._steps:
             row["seconds_per_step"] = self._seconds / self._steps
-            if "num_tokens" in row:
+            if "num_tokens" in row and self._seconds > 0:
                 row["tokens_per_second"] = (row["num_tokens"] - self._tokens_before) / self._seconds
                 self._tokens_before = row["num_tokens"]
             self._seconds, self._steps = 0.0, 0
@@ -69,8 +70,9 @@ class MetricsLog(TrainerCallback):
         with self.path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(row) + "\n")
         for key in ("loss", "grad_norm", "eval_loss"):
-            if not math.isfinite(row.get(key, 0.0)):
-                raise TrainingStopped(f"{key} is {row[key]} at step {state.global_step}. The learning rate is "
+            value = row.get(key)
+            if value is not None and not math.isfinite(value):
+                raise TrainingStopped(f"{key} is {value} at step {state.global_step}. The learning rate is "
                                       "probably too high; otherwise look at the rows in that batch.")
 
 

@@ -38,6 +38,9 @@ LOSSES = {
 OWNED = {
     "output_dir": "output_dir", "seed": "seed", "data_seed": "seed", "report_to": "report_to",
     "max_length": "data.max_length", "bf16": "the hardware", "fp16": "the hardware",
+    "logging_nan_inf_filter": "the kit's NaN guard", "remove_unused_columns": "the stage trainer",
+    "model_init_kwargs": "models.yaml", "push_to_hub": "local-only policy (uploads forbidden)",
+    "log_completions_hub_repo": "local-only policy (uploads forbidden)",
     "optim": "optim", "optim_args": "optim", "weight_decay": "optim",
     "adam_beta1": "optim", "adam_beta2": "optim", "adam_epsilon": "optim", "reward_weights": "rewards",
 }

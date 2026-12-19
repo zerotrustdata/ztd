@@ -138,6 +138,25 @@ def test_dpo_refuses_weights_and_bad_settings_are_config_errors(runner, capsys) 
     for loss in ("dpo", "simpo"):
         code, _ = run_pref(runner, f"typo-{loss}", loss, train={"simpo_gama": 1.0})
         assert code == 2 and "simpo_gama" in capsys.readouterr().err
+    for loss, bad in (("dpo", {"beta": 0}), ("simpo", {"beta": 0}), ("simpo", {"simpo_gamma": -1}),
+                      ("simpo", {"cpo_alpha": -0.1}), ("orpo", {"beta": -0.1})):
+        code, _ = run_pref(runner, f"bad-{loss}-{next(iter(bad))}", loss, train=bad)
+        assert code == 2 and f"train.{next(iter(bad))}" in capsys.readouterr().err
+
+
+def test_dpo_load_best_model_at_end_restores_trained_adapter(runner) -> None:
+    import json
+
+    _, first = runner(sft.main, "sft")
+    code, out = run_pref(
+        runner, "best", "dpo", init_adapter=str(first / "final"),
+        train={"per_device_train_batch_size": 4, "max_steps": 4, "eval_strategy": "steps", "eval_steps": 2,
+               "save_steps": 2, "load_best_model_at_end": True, "metric_for_best_model": "eval_loss",
+               "greater_is_better": False, "learning_rate": 0.5})
+    assert code == 0
+    state = json.loads((out / "checkpoint-4" / "trainer_state.json").read_text(encoding="utf-8"))
+    assert same(weights(out / "final"), weights(Path(state["best_model_checkpoint"])))
+    assert not same(weights(out / "final"), weights(first / "final"))
 
 
 @pytest.mark.parametrize("loss", ["dpo", "simpo"])

@@ -30,6 +30,7 @@ from typing import Any
 
 from src.common import file_sha256, log
 from src.config import ROOT, ConfigError, build, load_run, load_yaml
+from src.optim import load_optim
 
 CURVE_POINTS = 6
 
@@ -179,6 +180,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         grid = [dict(zip(sweep.grid, values, strict=True)) for values in itertools.product(*sweep.grid.values())]
         # Check every combination before spending an hour on the first ones.
         runs = [load_run(ROOT / sweep.run, overrides({**sweep.set, **settings}), stage="sft") for settings in grid]
+        for run in runs:
+            load_optim(run.optim)
         out = ROOT / sweep.output_dir
         if out.exists() and any(out.iterdir()):
             raise ConfigError(f"{out} is not empty; delete it or change output_dir")
@@ -191,8 +194,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     facts = [f"Model `{runs[0].model}`, run `{sweep.run}`, {len(grid)} trials",
              "Fixed overrides: " + (", ".join(f"`{item}`" for item in overrides(sweep.set)) or "none"),
              f"Subset of `{runs[0].data.train}` (subset seed {sweep.subset.seed}): "
-             f"{sweep.subset.train_rows} training rows (sha256 `{file_sha256(out / 'train.jsonl')[:12]}`), {sweep.subset.eval_rows} held-out rows "
-             f"(`{file_sha256(out / 'eval.jsonl')[:12]}`)"]
+             f"{sweep.subset.train_rows} training rows (sha256 `{file_sha256(out / 'train.jsonl')[:12]}`), "
+             f"{sweep.subset.eval_rows} held-out rows (`{file_sha256(out / 'eval.jsonl')[:12]}`)"]
     trials = []
     for number, settings in enumerate(grid, 1):
         log(f"trial {number}/{len(grid)}: {', '.join(overrides(settings))}")

@@ -41,6 +41,10 @@ MANAGED_LABEL_VALUE = "ztd-daytona-operator"
 DEFAULT_AUTO_STOP_MINUTES = 30
 DEFAULT_AUTO_DELETE_MINUTES = 60
 DEFAULT_WAIT_TIMEOUT_SECONDS = 180
+DEFAULT_KEEPALIVE_INTERVAL_SECONDS = 300
+MIN_KEEPALIVE_INTERVAL_SECONDS = 30
+MAX_KEEPALIVE_INTERVAL_SECONDS = 3600
+ACTIVE_EVAL_RUN_STATUSES = frozenset({"running", "queued", "scheduled"})
 DEFAULT_DATA_IMAGE = "debian:bookworm-slim"
 DEFAULT_INFERENCE_IMAGE = "ollama/ollama:latest"
 DEFAULT_LLAMACPP_CUDA_IMAGE = "ghcr.io/ggml-org/llama.cpp:server-cuda"
@@ -155,6 +159,30 @@ class SandboxSummary:
     memory_gib: int | None
     gpu: int | None
     labels: dict[str, str]
+
+
+@dataclass(frozen=True)
+class KeepaliveConfig:
+    sandbox_ids: tuple[str, ...]
+    all_managed: bool
+    interval_seconds: int
+    while_pid: int | None
+    endpoint: str | None
+    prod_dir: Path | None
+    ztd_bin: Path | None
+    while_runs_active: bool
+    max_duration_seconds: int
+    once: bool
+    json_output: bool
+
+
+@dataclass(frozen=True)
+class KeepalivePassResult:
+    refreshed: tuple[str, ...]
+    skipped_stopped: tuple[str, ...]
+    skipped_inactive_operator: tuple[str, ...]
+    skipped_no_active_runs: bool
+    errors: tuple[str, ...]
 
 
 class OperatorLauncherError(RuntimeError):
@@ -595,6 +623,192 @@ def find_active_operator_by_hostname(payload: Any, hostname: str) -> dict[str, A
     return None
 
 
+def extract_active_operator_hostnames(payload: Any) -> set[str]:
+    """Return lowercase hostnames for every Operator reported as active by `ztd operator list --json`."""
+    entries: list[Any]
+    if isinstance(payload, list):
+        entries = payload
+    elif isinstance(payload, dict):
+        for key in ("operators", "items"):
+            candidate = payload.get(key)
+            if isinstance(candidate, list):
+                entries = candidate
+                break
+        else:
+            return set()
+    else:
+        return set()
+    active: set[str] = set()
+    for item in entries:
+        if not isinstance(item, dict):
+            continue
+        status = str(item.get("status", "")).lower()
+        host = str(item.get("hostname", "")).strip().lower()
+        if status == "active" and host:
+            active.add(host)
+    return active
+
+
+def has_active_eval_runs(payload: Any) -> bool:
+    """Return True if `ztd eval runs list --json` contains at least one running/queued/scheduled run."""
+    entries: list[Any]
+    if isinstance(payload, list):
+        entries = payload
+    elif isinstance(payload, dict):
+        candidate = payload.get("runs")
+        if not isinstance(candidate, list):
+            return False
+        entries = candidate
+    else:
+        return False
+    for item in entries:
+        if not isinstance(item, dict):
+            continue
+        status = str(item.get("status", "")).strip().lower()
+        if status in ACTIVE_EVAL_RUN_STATUSES:
+            return True
+    return False
+
+
+def is_pid_alive(pid: int) -> bool:
+    """Check whether a local process ID still exists without sending a fatal signal."""
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def sandbox_matches_active_operators(sandbox: Any, active_hostnames: set[str]) -> bool:
+    """Match a Daytona sandbox against active Gateway Operator hostnames using metadata only."""
+    candidates: list[str] = []
+    sid = getattr(sandbox, "id", None)
+    if isinstance(sid, str) and sid.strip():
+        candidates.append(sid.strip().lower())
+    name = getattr(sandbox, "name", None)
+    if isinstance(name, str) and name.strip():
+        candidates.append(name.strip().lower())
+    labels = getattr(sandbox, "labels", None)
+    if isinstance(labels, dict):
+        labeled_host = labels.get("ztd-hostname")
+        if isinstance(labeled_host, str) and labeled_host.strip():
+            candidates.append(labeled_host.strip().lower())
+    return any(cand in active_hostnames for cand in candidates)
+
+
+def build_keepalive_config(args: argparse.Namespace) -> KeepaliveConfig:
+    sandbox_ids = tuple(sid.strip() for sid in (args.sandbox_ids or ()) if sid.strip())
+    all_managed = bool(args.all)
+    if not all_managed and not sandbox_ids:
+        raise OperatorUsageError("keepalive requires one or more sandbox IDs or --all")
+    interval = validate_positive_int(
+        "interval",
+        args.interval,
+        minimum=MIN_KEEPALIVE_INTERVAL_SECONDS,
+        maximum=MAX_KEEPALIVE_INTERVAL_SECONDS,
+    )
+    while_pid: int | None = None
+    if args.while_pid is not None:
+        while_pid = validate_positive_int("while-pid", args.while_pid, minimum=1)
+    max_duration = validate_positive_int("max-duration", args.max_duration, minimum=0, maximum=604800)
+
+    endpoint = validate_endpoint(args.endpoint) if args.endpoint else None
+    prod_dir: Path | None = None
+    ztd_bin: Path | None = None
+    while_runs_active = bool(args.while_runs_active)
+    if while_runs_active and endpoint is None:
+        raise OperatorUsageError("--while-runs-active requires --endpoint, --prod-dir, and --ztd-bin")
+    if endpoint is not None:
+        if not args.prod_dir:
+            raise OperatorUsageError("--endpoint requires --prod-dir")
+        prod_dir = Path(args.prod_dir).expanduser().resolve()
+        if not prod_dir.is_dir():
+            raise OperatorUsageError(f"prod-dir does not exist: {prod_dir}")
+        ztd_bin = Path(args.ztd_bin).expanduser().resolve()
+        if not ztd_bin.is_file():
+            raise OperatorUsageError(f"ztd binary not found: {ztd_bin}")
+
+    return KeepaliveConfig(
+        sandbox_ids=sandbox_ids,
+        all_managed=all_managed,
+        interval_seconds=interval,
+        while_pid=while_pid,
+        endpoint=endpoint,
+        prod_dir=prod_dir,
+        ztd_bin=ztd_bin,
+        while_runs_active=while_runs_active,
+        max_duration_seconds=max_duration,
+        once=bool(args.once),
+        json_output=bool(args.json),
+    )
+
+
+def refresh_sandboxes_once(client: Any, cfg: KeepaliveConfig) -> KeepalivePassResult:
+    """Execute one keepalive pass, calling Daytona's refresh_activity only for active sandboxes."""
+    if cfg.while_runs_active:
+        if cfg.endpoint is None or cfg.prod_dir is None or cfg.ztd_bin is None:
+            raise OperatorUsageError("--while-runs-active requires --endpoint, --prod-dir, and --ztd-bin")
+        runs_raw = run_ztd_cli(cfg.ztd_bin, cfg.prod_dir, cfg.endpoint, ["eval", "runs", "list", "--json"])
+        runs_payload = parse_json_payload(runs_raw, "eval runs list")
+        if not has_active_eval_runs(runs_payload):
+            return KeepalivePassResult(
+                refreshed=(),
+                skipped_stopped=(),
+                skipped_inactive_operator=(),
+                skipped_no_active_runs=True,
+                errors=(),
+            )
+
+    active_hostnames: set[str] | None = None
+    if cfg.endpoint is not None:
+        if cfg.prod_dir is None or cfg.ztd_bin is None:
+            raise OperatorUsageError("--endpoint requires --prod-dir and --ztd-bin")
+        ops_raw = run_ztd_cli(cfg.ztd_bin, cfg.prod_dir, cfg.endpoint, ["operator", "list", "--json"])
+        active_hostnames = extract_active_operator_hostnames(parse_json_payload(ops_raw, "operator list"))
+
+    targets: list[Any] = []
+    if cfg.all_managed:
+        for sandbox in client.v0.list():
+            labels = dict(sandbox.labels or {})
+            if labels.get(MANAGED_LABEL_KEY) == MANAGED_LABEL_VALUE:
+                targets.append(sandbox)
+    else:
+        for sid in cfg.sandbox_ids:
+            targets.append(client.v0.get(sid))
+
+    refreshed: list[str] = []
+    skipped_stopped: list[str] = []
+    skipped_inactive_operator: list[str] = []
+    errors: list[str] = []
+
+    for sandbox in targets:
+        sid = str(getattr(sandbox, "id", ""))
+        state = str(getattr(sandbox.state, "value", sandbox.state)).lower()
+        if state != "started":
+            skipped_stopped.append(sid)
+            continue
+        if active_hostnames is not None and not sandbox_matches_active_operators(sandbox, active_hostnames):
+            skipped_inactive_operator.append(sid)
+            continue
+        try:
+            sandbox.refresh_activity(request_timeout=30.0)
+            refreshed.append(sid)
+        except Exception as exc:
+            errors.append(f"{sid}: {exc}")
+
+    return KeepalivePassResult(
+        refreshed=tuple(refreshed),
+        skipped_stopped=tuple(skipped_stopped),
+        skipped_inactive_operator=tuple(skipped_inactive_operator),
+        skipped_no_active_runs=False,
+        errors=tuple(errors),
+    )
+
+
 def build_remote_operator_script(
     endpoint: str,
     capabilities: str,
@@ -991,6 +1205,13 @@ def provision_one_operator(client: Any, cfg: UpConfig, index: int) -> EnrolledSa
 
 def cmd_up(args: argparse.Namespace) -> int:
     cfg = build_up_config(args)
+    if cfg.auto_stop_minutes == 0 or cfg.auto_delete_minutes < 0:
+        sys.stderr.write(
+            f"[daytona] warning: idle safety net disabled (auto_stop={cfg.auto_stop_minutes}, "
+            f"auto_delete={cfg.auto_delete_minutes}); sandboxes will keep billing if left running. "
+            "Prefer leaving --auto-stop enabled (default 30m) and running "
+            "'daytona_operator.py keepalive' during active waves.\n"
+        )
     api_key = load_api_key(Path(args.api_key_file).expanduser() if args.api_key_file else None)
     if cfg.role == "hosted":
         if cfg.hosted_provider is None:
@@ -1072,6 +1293,58 @@ def cmd_logs(args: argparse.Namespace) -> int:
         if logs.stderr:
             sys.stderr.write(logs.stderr)
     return 0
+
+
+def cmd_keepalive(args: argparse.Namespace) -> int:
+    cfg = build_keepalive_config(args)
+    api_key = load_api_key(Path(args.api_key_file).expanduser() if args.api_key_file else None)
+    from daytona import Daytona, DaytonaConfig
+
+    started_at = time.monotonic()
+    with Daytona(DaytonaConfig(api_key=api_key)) as client:
+        while True:
+            if cfg.while_pid is not None and not is_pid_alive(cfg.while_pid):
+                sys.stderr.write(f"[daytona] keepalive stopping: watched PID {cfg.while_pid} exited\n")
+                return 0
+            if cfg.max_duration_seconds > 0 and (time.monotonic() - started_at) >= cfg.max_duration_seconds:
+                sys.stderr.write(
+                    f"[daytona] keepalive stopping: reached --max-duration {cfg.max_duration_seconds}s\n"
+                )
+                return 0
+
+            result = refresh_sandboxes_once(client, cfg)
+            if cfg.json_output:
+                sys.stdout.write(json.dumps(asdict(result)) + "\n")
+                sys.stdout.flush()
+            else:
+                if result.skipped_no_active_runs:
+                    sys.stderr.write(
+                        "[daytona] keepalive: no active eval runs; skipping refresh so auto-stop can reclaim idle sandboxes\n"
+                    )
+                else:
+                    sys.stderr.write(
+                        f"[daytona] keepalive: refreshed={len(result.refreshed)} "
+                        f"skipped_stopped={len(result.skipped_stopped)} "
+                        f"skipped_inactive_operator={len(result.skipped_inactive_operator)} "
+                        f"errors={len(result.errors)}\n"
+                    )
+                for err in result.errors:
+                    sys.stderr.write(f"[daytona] keepalive error: {err}\n")
+
+            if cfg.once:
+                return 1 if result.errors else 0
+
+            sleep_until = time.monotonic() + cfg.interval_seconds
+            while time.monotonic() < sleep_until:
+                if cfg.while_pid is not None and not is_pid_alive(cfg.while_pid):
+                    sys.stderr.write(f"[daytona] keepalive stopping: watched PID {cfg.while_pid} exited\n")
+                    return 0
+                if cfg.max_duration_seconds > 0 and (time.monotonic() - started_at) >= cfg.max_duration_seconds:
+                    sys.stderr.write(
+                        f"[daytona] keepalive stopping: reached --max-duration {cfg.max_duration_seconds}s\n"
+                    )
+                    return 0
+                time.sleep(min(2.0, max(0.0, sleep_until - time.monotonic())))
 
 
 def cmd_down(args: argparse.Namespace) -> int:
@@ -1176,6 +1449,27 @@ def build_parser() -> argparse.ArgumentParser:
     logs = sub.add_parser("logs", help="Fetch ztd-operator session logs from a Daytona sandbox.")
     logs.add_argument("sandbox_id", help="Daytona sandbox ID.")
 
+    keepalive = sub.add_parser(
+        "keepalive",
+        help="Refresh Daytona activity timers via refresh_activity() while Operators/evals are actively working, keeping auto-stop/auto-delete enabled as a safety net.",
+    )
+    keepalive.add_argument("sandbox_ids", nargs="*", help="Daytona sandbox ID(s) to keep alive.")
+    keepalive.add_argument("--all", action="store_true", help="Keep alive all sandboxes labeled managed-by=ztd-daytona-operator.")
+    keepalive.add_argument(
+        "--interval",
+        type=int,
+        default=DEFAULT_KEEPALIVE_INTERVAL_SECONDS,
+        help=f"Seconds between refresh_activity() passes (default: {DEFAULT_KEEPALIVE_INTERVAL_SECONDS}, valid {MIN_KEEPALIVE_INTERVAL_SECONDS}..{MAX_KEEPALIVE_INTERVAL_SECONDS}).",
+    )
+    keepalive.add_argument("--while-pid", type=int, default=None, help="Exit immediately once this local PID is no longer alive (ties keepalive lifetime to a runner/queue process).")
+    keepalive.add_argument("--endpoint", default=None, help="Optional Gateway endpoint; only refresh sandboxes whose Operator is active on the Gateway.")
+    keepalive.add_argument("--prod-dir", default=None, help="Local owner CLI working directory (required when --endpoint is set).")
+    keepalive.add_argument("--ztd-bin", default="./bin/ztd-linux-amd64", help="Path to local ztd binary (used when --endpoint is set).")
+    keepalive.add_argument("--while-runs-active", action="store_true", help="Requires --endpoint: only refresh sandboxes while at least one eval run is running/queued/scheduled.")
+    keepalive.add_argument("--max-duration", type=int, default=0, help="Optional wall-clock cap in seconds (0 = unlimited).")
+    keepalive.add_argument("--once", action="store_true", help="Run a single refresh pass and exit.")
+    keepalive.add_argument("--json", action="store_true", help="Emit JSON summary to stdout for each pass.")
+
     down = sub.add_parser("down", help="Delete Daytona Operator sandbox(es) and optionally terminate them on the Gateway.")
     down.add_argument("sandbox_ids", nargs="*", help="Daytona sandbox ID(s) to delete.")
     down.add_argument("--all", action="store_true", help="Delete all sandboxes labeled managed-by=ztd-daytona-operator.")
@@ -1196,6 +1490,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return cmd_list(args)
         if args.command == "logs":
             return cmd_logs(args)
+        if args.command == "keepalive":
+            return cmd_keepalive(args)
         if args.command == "down":
             return cmd_down(args)
         raise OperatorUsageError(f"unknown command: {args.command}")

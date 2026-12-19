@@ -89,3 +89,8 @@ def test_a_bad_grid_value_is_caught_before_the_first_trial(tmp_path: Path, monke
     monkeypatch.setattr(sweep, "run_trial", lambda *a: pytest.fail("a trial started"))
     assert sweep.main(["--config", str(tmp_path / "sweep.yaml")]) == 2
     assert "lora.r" in capsys.readouterr().err
+    (tmp_path / "sweep-optim.yaml").write_text(json.dumps(
+        {"run": str(tmp_path / "run.yaml"), "output_dir": str(tmp_path / "out2"),
+         "subset": {"train_rows": 8, "eval_rows": 4, "seed": 0}, "grid": {"optim": ["adamw", "lion"]}}))
+    assert sweep.main(["--config", str(tmp_path / "sweep-optim.yaml")]) == 2
+    assert "no optimizer 'lion'" in capsys.readouterr().err
