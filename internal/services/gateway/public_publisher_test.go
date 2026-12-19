@@ -19,6 +19,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1421,4 +1422,67 @@ func TestAssignmentAuditProofBatch_ReturnsEachProofsDigestsInRequestOrder(t *tes
 		assert.Equal(t, response.ProofRootSHA256, proof.ProofRootSHA256)
 		assert.NotEmpty(t, proof.DatabaseSHA256)
 	}
+}
+
+func TestPublicPublisherExportBatch_ConcurrentServerAssignedSequences(t *testing.T) {
+	publisher, _, _, _ := newPublicPublisherTestEnv(t)
+	newProofPushTestMirror(t, publisher)
+	ctx := context.Background()
+
+	const workers = 8
+	const batchesPerWorker = 6
+	const recordsPerBatch = 2
+
+	var wg sync.WaitGroup
+	errs := make(chan error, workers*batchesPerWorker)
+	highWaters := make(chan int64, workers*batchesPerWorker)
+
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for b := 0; b < batchesPerWorker; b++ {
+				records := make([]models.PublicFeedRecord, recordsPerBatch)
+				for i := range records {
+					body := validPublicViewRecordBytes()
+					sum := sha256.Sum256([]byte(body))
+					records[i] = models.PublicFeedRecord{
+						Sequence:    0,
+						RecordType:  models.PublicFeedRecordTypeProjection,
+						RecordHash:  hex.EncodeToString(sum[:]),
+						RecordBytes: body,
+					}
+				}
+				resp, err := publisher.ExportBatchWithResult(ctx, records)
+				if err != nil {
+					errs <- err
+					return
+				}
+				if records[0].Sequence+1 != records[1].Sequence || records[1].Sequence != resp.HighWaterSequence {
+					errs <- constants.ErrPublicFeedSequenceOutOfOrder
+					return
+				}
+				highWaters <- resp.HighWaterSequence
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	close(highWaters)
+
+	for err := range errs {
+		require.NoError(t, err)
+	}
+
+	seen := make(map[int64]bool, workers*batchesPerWorker)
+	for hw := range highWaters {
+		assert.False(t, seen[hw], "duplicate high-water sequence %d across concurrent batches", hw)
+		seen[hw] = true
+	}
+	assert.Len(t, seen, workers*batchesPerWorker)
+
+	snap, err := publisher.GetSnapshot(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, int64(workers*batchesPerWorker*recordsPerBatch), snap.HighWaterSequence)
+	assert.Equal(t, workers*batchesPerWorker, snap.BatchCount)
 }

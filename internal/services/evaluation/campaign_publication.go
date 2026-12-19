@@ -1329,8 +1329,9 @@ func (c *CampaignPublicationCoordinator) exportFeedRecords(ctx context.Context, 
 	}
 	// Each accepted batch is recorded before the next is sent, so a retry
 	// after a refused batch resends only the records the feed does not hold.
+	const maxExportAttempts = 8
 	published := 0
-	for attempt := 0; attempt < 2; attempt++ {
+	for attempt := 0; attempt < maxExportAttempts; attempt++ {
 		nextSequence, err := c.exporter.HighWaterSequence(ctx)
 		if err != nil {
 			return 0, err
@@ -1346,7 +1347,7 @@ func (c *CampaignPublicationCoordinator) exportFeedRecords(ctx context.Context, 
 		retry := false
 		for _, batch := range batches {
 			if err := c.exporter.ExportBatch(ctx, batch); err != nil {
-				if attempt == 0 && isCampaignFeedSequenceOutOfOrder(err) {
+				if attempt+1 < maxExportAttempts && isCampaignFeedSequenceOutOfOrder(err) {
 					retry = true
 					break
 				}

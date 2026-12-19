@@ -63,24 +63,52 @@ func (e *remoteGatewayCampaignFeedExporter) HighWaterSequence(ctx context.Contex
 	return e.fetchGatewayHighWater()
 }
 
+const (
+	remoteGatewayExportMaxAttempts = 8
+	remoteGatewayExportRetryBase   = 25 * time.Millisecond
+)
+
 func (e *remoteGatewayCampaignFeedExporter) ExportBatch(ctx context.Context, records []evaluation.CampaignPublicFeedRecord) error {
 	e.exportMu.Lock()
 	defer e.exportMu.Unlock()
 
-	err := e.exportBatchOnce(records)
-	if err == nil || !isPublicFeedPublicationRetryable(err) {
+	// Prefer server-assigned contiguous sequencing (Sequence == 0) so multiple
+	// concurrent CLI writers never race on a shared high-water sequence.
+	err := e.exportBatchOnce(records, true)
+	if err == nil {
+		return nil
+	}
+	if !isPublicFeedPublicationRetryable(err) {
 		return err
 	}
-	e.invalidateHighWater()
-	nextSequence, err := e.HighWaterSequence(ctx)
-	if err != nil {
-		return fmt.Errorf("campaign publication: gateway export batch: refresh high water: %w", err)
+
+	// Fallback for pre-upgrade Gateways that require explicit client-assigned
+	// sequences or when recovering from a repairable outbox error: refresh
+	// high-water sequence and retry with bounded backoff.
+	for attempt := 0; attempt < remoteGatewayExportMaxAttempts; attempt++ {
+		if attempt > 0 {
+			delay := remoteGatewayExportRetryBase * time.Duration(attempt)
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(delay):
+			}
+		}
+		e.invalidateHighWater()
+		nextSequence, hwErr := e.HighWaterSequence(ctx)
+		if hwErr != nil {
+			return fmt.Errorf("campaign publication: gateway export batch: refresh high water: %w", hwErr)
+		}
+		nextSequence++
+		for index := range records {
+			records[index].Sequence = nextSequence + int64(index)
+		}
+		err = e.exportBatchOnce(records, false)
+		if err == nil || !isPublicFeedPublicationRetryable(err) {
+			return err
+		}
 	}
-	nextSequence++
-	for index := range records {
-		records[index].Sequence = nextSequence + int64(index)
-	}
-	return e.exportBatchOnce(records)
+	return err
 }
 
 func isPublicFeedPublicationRetryable(err error) bool {
@@ -93,10 +121,14 @@ func isPublicFeedOutboxPublicationError(err error) bool {
 		errors.Is(err, constants.ErrPublicFeedHashChainMismatch)
 }
 
-func (e *remoteGatewayCampaignFeedExporter) exportBatchOnce(records []evaluation.CampaignPublicFeedRecord) error {
+func (e *remoteGatewayCampaignFeedExporter) exportBatchOnce(records []evaluation.CampaignPublicFeedRecord, serverAssignSequence bool) error {
 	batch := make([]models.PublicFeedRecord, len(records))
 	for index, record := range records {
-		batch[index] = record.PublicFeedRecord()
+		wire := record.PublicFeedRecord()
+		if serverAssignSequence {
+			wire.Sequence = 0
+		}
+		batch[index] = wire
 	}
 	body, err := e.client.Post(constants.APIPaths.PublicFeedBatches, batch)
 	if err != nil {
@@ -105,6 +137,12 @@ func (e *remoteGatewayCampaignFeedExporter) exportBatchOnce(records []evaluation
 	var resp models.PublicFeedExportBatchResponse
 	if err := json.Unmarshal(body, &resp); err != nil {
 		return fmt.Errorf("%w: %w", constants.ErrInvalidJSONResponse, err)
+	}
+	if resp.HighWaterSequence >= int64(len(records)) {
+		firstSeq := resp.HighWaterSequence - int64(len(records)) + 1
+		for index := range records {
+			records[index].Sequence = firstSeq + int64(index)
+		}
 	}
 	e.mu.Lock()
 	e.highWater = resp.HighWaterSequence
