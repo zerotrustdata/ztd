@@ -26,16 +26,6 @@ type ProvenanceOperatorStatus struct {
 	Platform           string
 }
 
-// ActiveProvenanceOperators returns every active operator whose
-// resolved capabilities include Provenance.
-func ActiveProvenanceOperators(operators []*operatorv1.OperatorDocument) []ProvenanceOperatorStatus {
-	matches := make([]ProvenanceOperatorStatus, 0)
-	for _, op := range ActiveOperatorsWithCapability(operators, constants.OperatorCapabilityProvenance) {
-		matches = append(matches, provenanceOperatorStatus(op))
-	}
-	return matches
-}
-
 // SelectProvenanceOperatorForInference resolves the provenance Operator for a
 // local inference attempt executed by inferenceSessionID: the inference
 // Operator itself when it holds provenance, otherwise the single active

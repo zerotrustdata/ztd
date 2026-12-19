@@ -24,16 +24,6 @@ type ProviderBoundaryObserverStatus struct {
 	Platform          string
 }
 
-// ActiveProviderBoundaryObservers returns every active operator whose
-// resolved capabilities include Observer.
-func ActiveProviderBoundaryObservers(operators []*operatorv1.OperatorDocument) []ProviderBoundaryObserverStatus {
-	matches := make([]ProviderBoundaryObserverStatus, 0)
-	for _, op := range ActiveOperatorsWithCapability(operators, constants.OperatorCapabilityObserver) {
-		matches = append(matches, providerBoundaryObserverStatus(op))
-	}
-	return matches
-}
-
 // SelectProviderBoundaryObserverForInference resolves the provider-boundary
 // observer for a local inference attempt executed by inferenceSessionID: the
 // inference Operator itself when it holds observer, otherwise the single

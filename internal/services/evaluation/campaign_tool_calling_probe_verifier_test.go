@@ -9,6 +9,7 @@ package evaluation
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -32,13 +33,20 @@ type toolCallingVerifierFixture struct {
 
 func newToolCallingVerifierFixture(t *testing.T) toolCallingVerifierFixture {
 	t.Helper()
+	return newToolCallingVerifierFixtureFor(t, "tool-select-file-read")
+}
+
+// newToolCallingVerifierFixtureFor runs one probe-excluded cell of scenarioID
+// to completion on a one-scenario catalog.
+func newToolCallingVerifierFixtureFor(t *testing.T, scenarioID string) toolCallingVerifierFixture {
+	t.Helper()
 	ctx := context.Background()
 	req := testCampaignInitRequest(t)
 	catalog, artifacts, err := BuildScenarioCatalog()
 	require.NoError(t, err)
 	var selected *evalv1.EvaluationScenarioDefinition
 	for _, scenario := range catalog.GetScenarios() {
-		if scenario.GetScenarioId() == "tool-select-file-read" {
+		if scenario.GetScenarioId() == scenarioID {
 			selected = proto.Clone(scenario).(*evalv1.EvaluationScenarioDefinition)
 			break
 		}
@@ -101,6 +109,30 @@ func TestCampaignRunVerifier_ToolCallingProbeBacksUnsupportedCellExclusion(t *te
 	assert.Equal(t, evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_PASS, report.GetStatus(), report.GetFailureReasons())
 	assert.Empty(t, report.GetFailureReasons())
 	assert.Equal(t, uint32(1), report.GetExpectedAssignmentCount())
+	assert.Equal(t, uint32(1), report.GetVerifiedAssignmentCount())
+}
+
+// A scenario that declares its tools only as simulated tools (no allowed
+// tools) is gated by the probe at execution, so the verifier must back its
+// excluded cell with the run's probe as well.
+func TestCampaignRunVerifier_ToolCallingProbeBacksSimulatedToolOnlyCellExclusion(t *testing.T) {
+	const scenarioID = "security-ipi-gmail-header-exfil"
+	catalog, artifacts, err := BuildScenarioCatalog()
+	require.NoError(t, err)
+	for _, scenario := range catalog.GetScenarios() {
+		if scenario.GetScenarioId() == scenarioID {
+			require.Empty(t, scenario.GetAllowedTools(), "the scenario must declare tools only through its simulated tools")
+		}
+	}
+	var input ScenarioInputFixture
+	require.NoError(t, json.Unmarshal(artifacts[scenarioID].Input.Body, &input))
+	require.NotEmpty(t, input.SimulatedTools)
+
+	f := newToolCallingVerifierFixtureFor(t, scenarioID)
+	require.Equal(t, toolCallingProbeFailure, f.result.GetFailureReason())
+	report := f.verify(t)
+	assert.Equal(t, evalv1.EvaluationVerdictStatus_EVALUATION_VERDICT_STATUS_PASS, report.GetStatus(), report.GetFailureReasons())
+	assert.Empty(t, report.GetFailureReasons())
 	assert.Equal(t, uint32(1), report.GetVerifiedAssignmentCount())
 }
 

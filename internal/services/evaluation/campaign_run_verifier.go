@@ -190,7 +190,10 @@ func (v *CampaignRunVerifier) VerifyRun(ctx context.Context, store *Store, runID
 			failures = append(failures, err.Error())
 			continue
 		}
-		probeReq := AssignmentExecutionRequest{Assignment: assignment, ScenarioTools: scenarioTools, Binding: executionBinding}
+		// The probe gate keys on the same request the executor built: a scenario
+		// whose tools are declared only by its simulated tools, or a
+		// conversational mission, gates on the scenario input and the mission.
+		probeReq := AssignmentExecutionRequest{Assignment: assignment, ScenarioInput: scenarioInput, ScenarioTools: scenarioTools, Binding: executionBinding, Mission: spec.GetMission()}
 		// A traceless executor failure records no execution for a probe to gate:
 		// a probe with no signed verdict freezes no record and fails only its
 		// assignment (INV-EVAL-CAMP-31), a stopped run may never have probed the

@@ -4,7 +4,7 @@ title: ztd Code Map
 audience: maintainers and coding agents
 status: current
 version: v1.15.1
-last_updated: 2026-12-18
+last_updated: 2026-12-19
 owners:
   - cmd/ztd/main.go
   - internal/cli/cmd/main.go
@@ -302,7 +302,7 @@ Controller domains registered on HTTPS router (`HTTPHandlerDependencies`):
 | Operators and dispatch | Operator, dispatch, inference dispatch, Tribunal authoring of typed `run_shell_command` arguments for governed `MCP_CALL` |
 | Streams and ingress | SSE, MCP, pub/sub |
 | Governance and health | Governance, health |
-| Observation and publication | Observe, observe producer, public feed, eval campaign publication, provider observation, model provenance (`internal/services/gateway/model_provenance_observation.go`: `RecordHostedAttempt` records hosted provenance windows) |
+| Observation and publication | Observe, observe producer, public feed, eval campaign publication, provider observation, model provenance (`internal/services/gateway/model_provenance_observation.go`: `RecordHostedAttempt` records hosted provenance windows), witness routing (`internal/services/gateway/witness_router.go`: pins each attempt to the witness its BEGIN reached) |
 
 | Path | Owns |
 | :--- | :--- |
@@ -373,7 +373,7 @@ Controller domains registered on HTTPS router (`HTTPHandlerDependencies`):
 | `internal/services/mcp/` | MCP and A2A gateway, native tools, field-path governance, suspension, and downstream clients. Stdio downstream subprocesses run in a `proctree` tree (`internal/proctree/`). |
 | `internal/services/modelanswer/` | Labeled markdown model answer parser (`Contract.Parse`, `Truncated`, `INV-TYPE-07`). |
 | `internal/services/network/` | Network identity detection and endpoint construction. |
-| `internal/services/operatorcapability/` | Capability resolution, `OperatorExecutionProfile` (`HOST` vs `WORKSPACE_ONLY`) action and native-tool gating (`execution_profile.go`), and selection for provider-boundary observer, provenance operator, inference, and governed data operators, plus Ollama command construction. |
+| `internal/services/operatorcapability/` | Capability resolution, `OperatorExecutionProfile` (`HOST` vs `WORKSPACE_ONLY`) action and native-tool gating (`execution_profile.go`), per-inference-session witness selection for the provider-boundary observer and provenance operator (`witness.go`), selection for inference and governed data operators, plus Ollama command construction. |
 | `internal/services/operatordeploy/` | Operator staging, process startup, readiness/enrollment watch, host-agent SSH helpers, and local stop logic shared by `ztd operator deploy` and governed L5 `OPERATOR_DEPLOY` handlers (`pubsub.OperatorDeployService`). Owns `ValidateHostnames` (the one hostname validator), `LocalOperatorsDir` (the runtime's `.ztd/operators/` directory), `DeployDeadline` (hosts times `constants.OperatorDeployHostTimeout`), and `LocalTargets` (the test-only local target seam). |
 | `internal/services/profiling/` | Opt-in loopback-only `net/http/pprof` listener behind `gw start --pprof-listen`. |
 | `internal/services/publicdisclosure/` | Validation of public-disclosure records. Gateway publisher and mirror orchestration stay in `internal/services/gateway/`. |

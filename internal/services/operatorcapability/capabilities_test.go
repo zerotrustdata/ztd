@@ -110,3 +110,29 @@ func TestHasActiveCapabilityRequiresActiveSessionAndRole(t *testing.T) {
 	inference.Status = string(constants.OperatorStatusStopped)
 	assert.False(t, HasActiveCapability(inference, constants.OperatorCapabilityInference))
 }
+
+func TestActiveOperatorsWithCapabilityFiltersSessions(t *testing.T) {
+	t.Parallel()
+
+	witness := func(capability constants.OperatorCapability) *operatorv1.OperatorRuntimeConfig {
+		return &operatorv1.OperatorRuntimeConfig{Capabilities: []string{string(capability)}}
+	}
+	for _, capability := range []constants.OperatorCapability{constants.OperatorCapabilityObserver, constants.OperatorCapabilityProvenance} {
+		operators := []*operatorv1.OperatorDocument{
+			nil,
+			{Id: "inactive", OperatorSessionId: "sess-inactive", Status: string(constants.OperatorStatusAvailable), OperatorType: string(constants.OperatorTypeRemote), RuntimeConfig: witness(capability)},
+			{Id: "local", OperatorSessionId: "sess-local", Status: string(constants.OperatorStatusActive), OperatorType: string(constants.OperatorTypeEmbedded), RuntimeConfig: witness(capability)},
+			{Id: "disabled", OperatorSessionId: "sess-disabled", Status: string(constants.OperatorStatusActive), OperatorType: string(constants.OperatorTypeRemote), RuntimeConfig: &operatorv1.OperatorRuntimeConfig{}},
+			{Id: "missing-config", OperatorSessionId: "sess-missing-config", Status: string(constants.OperatorStatusActive), OperatorType: string(constants.OperatorTypeRemote)},
+			{Id: "missing-session", Status: string(constants.OperatorStatusActive), OperatorType: string(constants.OperatorTypeRemote), RuntimeConfig: witness(capability)},
+			{Id: "remote", OperatorSessionId: "sess-remote", Status: string(constants.OperatorStatusActive), OperatorType: string(constants.OperatorTypeRemote), RuntimeConfig: witness(capability)},
+		}
+
+		matches := ActiveOperatorsWithCapability(operators, capability)
+		ids := make([]string, 0, len(matches))
+		for _, op := range matches {
+			ids = append(ids, op.GetId())
+		}
+		assert.Equal(t, []string{"local", "remote"}, ids, "capability %s: deployment type does not matter, an active configured session does", capability)
+	}
+}

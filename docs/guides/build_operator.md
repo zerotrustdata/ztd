@@ -3,8 +3,8 @@ doc_id: build_operator
 title: Build and Run an Operator
 audience: developers, deployers, independent implementations
 status: current
-version: v1.15.0
-last_updated: 2026-12-16
+version: v1.15.1
+last_updated: 2026-12-19
 owners:
   - docs/guides/
   - cmd/ztd
@@ -148,6 +148,7 @@ Run `./ztd operator start --help` for the complete flag set. The options below g
    - Inference Operator (Ollama): `--capabilities inference --inference-ollama-endpoint <url>` (defaults to `ZTD_OLLAMA_ENDPOINT`, else `http://127.0.0.1:11434`)
    - Inference and Provenance Operator (external llama.cpp router): `--capabilities inference,provenance --inference-llamacpp-endpoint <url> --inference-llamacpp-model-root <models-dir> --model-storage-root <models-dir> --model-storage-format llamacpp`. The llama.cpp endpoint selects the llama.cpp provider instead of Ollama, and `--inference-llamacpp-model-root` is required with it. Setting an Ollama endpoint beside llama.cpp fails. With llama.cpp, `--inference-keep-alive` accepts `-1` or `0`. `--model-storage-format` defaults to `ollama`.
    - Inference and Provenance Operator (managed llama.cpp router): `--capabilities inference,provenance --inference-llamacpp-managed --inference-llamacpp-model-root <models-dir> --model-storage-root <models-dir> --model-storage-format llamacpp`. Supervises a key-gated loopback `llama-server` router (default `127.0.0.1:11480`) and accepts `--inference-llamacpp-port`, `--inference-llamacpp-server-bin`, and router tuning flags; see [Managed llama.cpp runtime](../architecture/operator.md#managed-llamacpp-runtime).
+   - Self-witnessing Inference Operator (one per host, any number of hosts): `--capabilities inference,provenance,observer --model-storage-root <models-dir>` plus the provider flags above. The host attests and observes its own attempts, so concurrent hosts need no shared witness (`INV-EVAL-WIT-01`).
    - Provenance Operator: `--capabilities provenance --model-storage-root <path>`
    - Observer Operator: `--capabilities observer --provider-boundary-observer-id <id>`
    - Web Operator (outbound-only): `--capabilities data,web` (with `api_key_tavily`/`api_key_firecrawl` sealed via `ztd vault set-secret`, or `--web-replay-file <fixture>`)
