@@ -22,9 +22,6 @@ import (
 	"github.com/zerotrustdata/ztd/internal/constants"
 )
 
-// Dialer connects to a remote SSH server using the specified HostConfig and ClientConfig.
-type Dialer func(ctx context.Context, r HostConfig, clientConfig *sshlib.ClientConfig, addr string) (*sshlib.Client, error)
-
 // DialSSH connects to the target SSH server using the specified HostConfig and
 // ClientConfig. It supports both direct TCP connections (with keepalive enabled)
 // and ProxyCommand connections. DialSSH respects context cancellation and

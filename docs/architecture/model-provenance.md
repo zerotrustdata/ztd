@@ -3,8 +3,8 @@ doc_id: model-provenance
 title: Model Provenance Architecture
 audience: engineering, campaign operators, and coding agents
 status: current
-version: v1.11.0
-last_updated: 2026-11-20
+version: v1.15.1
+last_updated: 2026-12-19
 owners:
   - internal/services/inference/model_provenance/
   - protocol/proto/ztd/eval/v1/eval.proto
@@ -53,9 +53,10 @@ Ids are stable. Append the next free number within each group; do not renumber.
 | ID | Rule |
 | --- | --- |
 | INV-PROV-TOPO-01 | The Provenance Operator does not run inference, sample provider hardware, manage model providers, or authorize execution. It attests model weight integrity only. |
-| INV-PROV-TOPO-02 | The Gateway selects exactly one active Operator that advertises the `provenance` capability. When an embedded session advertises `provenance`, only embedded sessions are candidates. Two or more candidate sessions fail BEGIN, and the attempt fails, for any local attempt that carries both a served model tag and a model digest. A hosted attempt (non-empty `provider_class`) takes no part in this selection and sends no BEGIN. With zero matching sessions, BEGIN is skipped with a warning and the attempt proceeds without a window. FINALIZE is sent only to an attempt whose BEGIN opened a window. If that FINALIZE finds no provenance Operator, a non-campaign attempt skips it, and a campaign-bound attempt fails. The campaign's model provenance policy decides at verification whether a missing window is acceptable. |
-| INV-PROV-TOPO-03 | The Gateway selects a Provenance Operator only by its advertised `provenance` capability. Configuration does not reject a process that combines `provenance` with `inference` or `observer`. Gateway selection prefers embedded sessions over outbound sessions and otherwise does not check which process or host an Operator runs in. |
+| INV-PROV-TOPO-02 | The Gateway resolves the Provenance Operator per local attempt from the Operator session that executes its inference (`operatorcapability.SelectProvenanceOperatorForInference`). An active inference Operator that advertises `provenance` attests its own attempts, so any number of Operators that each run their own inference and model store attest concurrently. Otherwise the witness is the single active dedicated Operator (`provenance` without `inference`), the embedded Operator first. An Operator that runs its own inference never attests another Operator's attempt. With no inference session, or with two or more dedicated candidates, BEGIN fails and the attempt fails, for any local attempt that carries both a served model tag and a model digest. A hosted attempt (non-empty `provider_class`) takes no part in this selection and sends no BEGIN. With no witness, BEGIN is skipped with a warning and the attempt proceeds without a window. FINALIZE is sent only to an attempt whose BEGIN opened a window. If that FINALIZE finds no open route, a non-campaign attempt skips it, and a campaign-bound attempt fails. The campaign's model provenance policy decides at verification whether a missing window is acceptable. |
+| INV-PROV-TOPO-03 | The Gateway selects a Provenance Operator only by its advertised `provenance` capability and the executing inference session. Configuration does not reject a process that combines `provenance` with `inference` or `observer`. Selection does not check which process or host an Operator runs in beyond that session match. |
 | INV-PROV-TOPO-04 | The attestor reads the manifest and blobs only from the local model storage root configured for its own Operator process (`--model-storage-root`). It has no remote storage client. |
+| INV-PROV-TOPO-05 | The Gateway pins each attempt (`provider_attempt_id` and retry count) to the Provenance Operator session its BEGIN was routed to. FINALIZE always goes to that session, and the Gateway ingests a completed window only from the session its attempt was routed to (`internal/services/gateway/witness_router.go`). A failed BEGIN releases the route. |
 
 ### Attestation flow (`INV-PROV-ATTEST`)
 
@@ -119,6 +120,7 @@ Campaign Gateway
 - **Inference Operator**: The execution path that invokes the configured local provider (Ollama or llama.cpp), or a hosted provider class (`INV-OP-CAP-05`). Capabilities are listed in [Operator Architecture](operator.md).
 - **Provenance Operator**: An independent witness that reads the model storage directory configured with `--model-storage-root`. Under the default `--model-storage-format ollama` that is an Ollama model directory (for example `~/.ollama/models`). Under `--model-storage-format llamacpp` it is a llama-server `--models-dir`. It attests that the served model tag maps to the weights named by the expected digest.
 - **Observer Operator**: Runs with the `observer` capability. Provenance Operator selection does not consider it.
+- **Self-witnessing hosts**: An Operator that holds `inference`, `provenance`, and `observer` witnesses its own attempts, so several such hosts (for example one llama.cpp host and one Ollama host) run campaigns at the same time, each attested by its own model store (`INV-PROV-TOPO-02`).
 
 ## Attestation Flow and Storage Verification
 

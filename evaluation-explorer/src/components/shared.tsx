@@ -52,21 +52,27 @@ export function useFreshnessClock(intervalMs = FRESHNESS_DELAYED_MS): number {
 export function StreamStatusIndicator({
   streamConnection,
   feedConnection,
+  streamTransport,
   detail,
   showLabel = true,
   className,
 }: {
   streamConnection: StreamConnectionState;
   feedConnection: FeedConnectionState;
+  streamTransport?: 'sse' | 'poll';
   detail?: 'short' | 'long';
   showLabel?: boolean;
   className?: string;
 }) {
   const { label, tone, description } = classifyStreamConnection(streamConnection, feedConnection);
+  const liveDescription =
+    streamTransport === 'sse'
+      ? 'Streaming live via Server-Sent Events'
+      : 'Updating from the evaluation feed';
   const text =
     detail === 'long'
       ? streamConnection === 'connected' && feedConnection === 'live'
-        ? 'Updating from the evaluation feed'
+        ? liveDescription
         : description
       : label;
   const isConnecting = label === 'Connecting' || label === 'Reconnecting';
@@ -74,6 +80,8 @@ export function StreamStatusIndicator({
     <span
       className={`stream-state status-${tone === 'ok' ? 'ok' : tone}${className ? ` ${className}` : ''}`}
       data-testid="stream-status"
+      data-transport={streamTransport}
+      title={streamConnection === 'connected' && feedConnection === 'live' ? liveDescription : description}
       aria-label={showLabel ? undefined : text}
     >
       <span className={isConnecting ? 'status-spinner' : 'status-dot'} aria-hidden="true" />

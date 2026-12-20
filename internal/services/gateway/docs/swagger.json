@@ -2009,6 +2009,66 @@
                 }
             }
         },
+        "/api/v1/inference/provider-observations/_preflight": {
+            "get": {
+                "description": "Verifies, for each named inference Operator session, that the provider-boundary observer the Gateway would route that session's attempts to (the inference Operator itself when it holds the observer capability, otherwise the single dedicated observer) is selectable and has a live command subscriber (mTLS owner CLI only).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "inference"
+                ],
+                "summary": "Preflight provider-boundary observation delivery",
+                "parameters": [
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "Inference Operator session ID (repeatable)",
+                        "name": "inference_session_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Missing inference_session_id",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "405": {
+                        "description": "Method Not Allowed",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "500": {
+                        "description": "Preflight failed",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "503": {
+                        "description": "Observer unavailable, absent, or ambiguous",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/inference/provider-observations/{provider_attempt_id}": {
             "get": {
                 "description": "Returns the canonical provider-boundary observation window and durable provider-attempt record for one provider attempt ID (mTLS owner CLI only).",

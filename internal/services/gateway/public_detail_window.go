@@ -140,11 +140,11 @@ func (w publicDetailWindow) carriesArtifact(entry models.PublicProofCatalogEntry
 }
 
 // cachedDetailWindow is a source's window at one accepted cursor and
-// withdrawal version.
+// feed withdrawal epoch.
 type cachedDetailWindow struct {
-	sequence          int64
-	withdrawalVersion uint64
-	window            publicDetailWindow
+	sequence  int64
+	feedEpoch uint64
+	window    publicDetailWindow
 }
 
 // detailWindow returns the source's current window. It reads only the
@@ -164,7 +164,7 @@ func (m *PublicMirrorServer) detailWindowLocked(ctx context.Context, sourceID st
 		return publicDetailWindow{series: []string{}}, nil
 	}
 	cached, ok := m.detailWindows[sourceID]
-	if ok && cached.sequence == summary.HighWaterSequence && cached.withdrawalVersion == m.layout.readModelWithdrawalVersion {
+	if ok && cached.sequence == summary.HighWaterSequence && cached.feedEpoch == m.layout.feedWithdrawalVersion {
 		return cached.window, nil
 	}
 	summaries, err := m.store.snapshotRecordsOfKind(ctx, sourceID, constants.ExplorerKindEvaluationSummary)
@@ -178,6 +178,6 @@ func (m *PublicMirrorServer) detailWindowLocked(ctx context.Context, sourceID st
 	if m.detailWindows == nil {
 		m.detailWindows = make(map[string]cachedDetailWindow)
 	}
-	m.detailWindows[sourceID] = cachedDetailWindow{sequence: summary.HighWaterSequence, withdrawalVersion: m.layout.readModelWithdrawalVersion, window: window}
+	m.detailWindows[sourceID] = cachedDetailWindow{sequence: summary.HighWaterSequence, feedEpoch: m.layout.feedWithdrawalVersion, window: window}
 	return window, nil
 }

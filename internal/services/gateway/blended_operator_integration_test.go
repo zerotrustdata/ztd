@@ -46,6 +46,10 @@ func TestGatewayConstructsAndRegistersAllEmbeddedOperatorCapabilities(t *testing
 	require.Equal(t, sessionID, ops[0].OperatorSessionId)
 	require.Equal(t, cfg.OperatorCapabilities, operatorcapability.GetOperatorCapabilities(ops[0]))
 	require.True(t, operatorcapability.IsDataOperator(ops[0]))
-	require.Len(t, operatorcapability.ActiveProvenanceOperators(ops), 1)
-	require.Len(t, operatorcapability.ActiveProviderBoundaryObservers(ops), 1)
+	provenance, err := operatorcapability.SelectProvenanceOperatorForInference(ops, sessionID)
+	require.NoError(t, err)
+	require.Equal(t, ops[0].GetId(), provenance.OperatorID, "a blended Operator witnesses its own inference")
+	observer, err := operatorcapability.SelectProviderBoundaryObserverForInference(ops, sessionID)
+	require.NoError(t, err)
+	require.Equal(t, ops[0].GetId(), observer.OperatorID, "a blended Operator witnesses its own inference")
 }

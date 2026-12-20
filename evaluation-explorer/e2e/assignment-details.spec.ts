@@ -55,7 +55,7 @@ function expectPublicOnly(requests: string[]): void {
   expect(requests.every((request) => {
     const url = new URL(request);
     const { pathname } = url;
-    return url.origin === mirrorOrigin && (pathname === '/pointer.json' || pathname === '/live/status.json' || pathname.startsWith('/read-model/') || pathname.startsWith('/proof-meta/'));
+    return url.origin === mirrorOrigin && (pathname === '/pointer.json' || pathname === '/live/status.json' || pathname === '/stream' || pathname.startsWith('/read-model/') || pathname.startsWith('/proof-meta/'));
   })).toBe(true);
   expect(requests.some((request) => /api|gateway|operator|ensemble|audit|receipt|tool/i.test(request))).toBe(false);
 }

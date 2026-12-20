@@ -37,7 +37,6 @@ import (
 	harnessconfig "github.com/zerotrustdata/ztd/internal/tools/agent_harness/config"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
-	tribunalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/tribunal/v1"
 	"github.com/zerotrustdata/ztd/test/fixtures"
 )
 
@@ -59,22 +58,15 @@ func evalRunShellReplies() []fixtures.OllamaReply {
 	}
 }
 
-// evalRunInference forwards governed inference and Tribunal intents from the
-// application identity to the production harness client, as the eval runner does.
+// evalRunInference forwards governed inference from the application identity
+// to the production harness client, as the eval runner does.
 type evalRunInference struct {
-	client       *harnessclient.Client
-	cliSessionID string
+	client *harnessclient.Client
 }
 
 func (d evalRunInference) DispatchInference(ctx context.Context, req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
 	response, _, err := d.client.DispatchInference(ctx, req)
 	return response, err
-}
-
-func (d evalRunInference) DispatchIntent(ctx context.Context, req *tribunalv1.TribunalIntentRequest) (*tribunalv1.TribunalIntentResult, error) {
-	req.CliSessionId = d.cliSessionID
-	result, _, err := d.client.DispatchIntent(ctx, req)
-	return result, err
 }
 
 // evalRunOptions selects the posture, public mirror, provider replies and run ID
@@ -221,7 +213,7 @@ func newEvalRunStack(t *testing.T, opts evalRunOptions) *evalRunStack {
 	persona := harnessclient.Persona{ID: evalRunPersonaID, CLISessionID: authContext.CLISessionID, UserID: authContext.UserID}
 	sentinel, err := drive.NewTargetSentinel(gatewayClient, persona)
 	require.NoError(t, err)
-	inference := evalRunInference{client: appClient, cliSessionID: persona.CLISessionID}
+	inference := evalRunInference{client: appClient}
 	residencyDispatcher, err := evaluation.NewGovernedOllamaModelCommandDispatcher(gatewayClient, persona)
 	require.NoError(t, err)
 	residencySeq := 0

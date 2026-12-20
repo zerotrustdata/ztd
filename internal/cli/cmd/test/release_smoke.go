@@ -52,7 +52,6 @@ const (
 	releaseSmokeSchemaVersion  = "ztd.release-smoke/v1"
 	releaseSmokeDefaultTimeout = 20 * time.Minute
 	releaseSmokeCleanupTimeout = 90 * time.Second
-	releaseSmokeWaitTimeout    = 90 * time.Second
 	releaseSmokeSummaryName    = "smoke-summary.json"
 	releaseSmokeFileActionType = string(constants.ActionTypeFileEdit)
 	releaseSmokeDocAction      = string(constants.ActionTypeDocumentUpdate)

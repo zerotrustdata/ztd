@@ -1,0 +1,44 @@
+# Stage 3 on one 16 GB card: continues the preference adapter. Reasons for each value: docs/optimizer.md, docs/rl.md.
+stage: grpo
+model: gemma-4-e4b
+output_dir: runs/grpo
+init_adapter: runs/pref/final
+seed: 42
+
+rewards: {final_number: 1.0}   # name in src/rewards/ -> weight; the weighted sum is the reward
+
+data:
+  train: data/grpo/train.jsonl
+  eval: data/grpo/eval.jsonl
+  max_length: 2048          # prompt plus max_completion_length; longer prompts are dropped
+  max_dropped_fraction: 0.02
+
+lora: {r: 16, alpha: 32, dropout: 0.0}   # must match the adapter in init_adapter
+optim: adamw
+backend: unsloth
+load_in_4bit: true
+report_to: none
+
+# Everything below goes to trl.GRPOConfig unchanged.
+train:
+  num_generations: 8        # replies per prompt; the reward is judged against their mean
+  max_completion_length: 512
+  beta: 0.0                 # KL to the starting model; 0.01 to 0.04 if replies drift
+  temperature: 1.0
+  use_vllm: false           # a second copy of the model does not fit next to training on 16 GB
+  max_steps: 500
+  per_device_train_batch_size: 2
+  gradient_accumulation_steps: 8   # 2 x 8 = 16 replies a step: 2 prompts with 8 replies each
+  learning_rate: 1e-5
+  lr_scheduler_type: constant_with_warmup
+  warmup_steps: 20
+  max_grad_norm: 1.0
+  logging_steps: 5
+  log_completions: true     # every reply with its rewards, in runs/grpo/completions/. Read them.
+  num_completions_to_print: 0
+  eval_strategy: steps
+  eval_steps: 100
+  num_generations_eval: 1
+  per_device_eval_batch_size: 8
+  save_steps: 50
+  save_total_limit: 2

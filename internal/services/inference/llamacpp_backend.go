@@ -118,6 +118,9 @@ type llamaCppChatRequest struct {
 	Stop               []string                    `json:"stop,omitempty"`
 	ResponseFormat     *llamaCppResponseFormat     `json:"response_format,omitempty"`
 	ChatTemplateKwargs *llamaCppChatTemplateKwargs `json:"chat_template_kwargs,omitempty"`
+	// TimingsPerToken asks llama-server for a running token count on every
+	// streamed chunk, from which thinking tokens are measured.
+	TimingsPerToken bool `json:"timings_per_token"`
 }
 
 type llamaCppStreamOptions struct {
@@ -192,10 +195,11 @@ type llamaCppPromptTokenDetails struct {
 }
 
 // llamaCppTimings is llama-server's per-request timing report. Durations are
-// milliseconds.
+// milliseconds. PredictedN is the running count of generated tokens.
 type llamaCppTimings struct {
 	CacheN      *int32   `json:"cache_n"`
 	PromptMS    *float64 `json:"prompt_ms"`
+	PredictedN  *int32   `json:"predicted_n"`
 	PredictedMS *float64 `json:"predicted_ms"`
 }
 
@@ -352,7 +356,7 @@ func (b *LlamaCppBackend) Generate(ctx context.Context, req models.GenerateReque
 	if finishReason == "tool_calls" {
 		finishReason = "stop"
 	}
-	promptTokens, completionTokens, cacheTokens, usageReported, err := llamaCppUsageCounts(result.usage, result.timings)
+	usage, err := llamaCppUsageCounts(result)
 	if err != nil {
 		return nil, err
 	}
@@ -360,11 +364,11 @@ func (b *LlamaCppBackend) Generate(ctx context.Context, req models.GenerateReque
 	// requested limit is enforced on the reported usage instead of sent. A
 	// generation stopped for repetition ends before the provider reports usage.
 	if req.ContextLimit != nil && !stoppedRepeating {
-		if !usageReported {
+		if !usage.reported {
 			return nil, fmt.Errorf("llamacpp_backend: generate: context limit requires token usage: %w", constants.ErrInferenceProviderResponseInvalid)
 		}
-		if promptTokens >= *req.ContextLimit || int64(promptTokens)+int64(completionTokens) > int64(*req.ContextLimit) {
-			return nil, fmt.Errorf("llamacpp_backend: generate: %w: prompt_tokens=%d completion_tokens=%d context_limit=%d", constants.ErrInferenceContextOverflow, promptTokens, completionTokens, *req.ContextLimit)
+		if usage.prompt >= *req.ContextLimit || int64(usage.prompt)+int64(usage.completion) > int64(*req.ContextLimit) {
+			return nil, fmt.Errorf("llamacpp_backend: generate: %w: prompt_tokens=%d completion_tokens=%d context_limit=%d", constants.ErrInferenceContextOverflow, usage.prompt, usage.completion, *req.ContextLimit)
 		}
 	}
 	promptEvalDuration, generationDuration, err := llamaCppDurations(result.timings)
@@ -389,11 +393,12 @@ func (b *LlamaCppBackend) Generate(ctx context.Context, req models.GenerateReque
 	}
 	return &models.GenerateResponse{
 		Parts:                 parts,
-		PromptTokens:          promptTokens,
-		CompletionTokens:      completionTokens,
-		TotalTokens:           promptTokens + completionTokens,
-		UsageReported:         usageReported,
-		CacheTokens:           cacheTokens,
+		PromptTokens:          usage.prompt,
+		CompletionTokens:      usage.completion,
+		TotalTokens:           usage.prompt + usage.completion,
+		UsageReported:         usage.reported,
+		CacheTokens:           usage.cache,
+		ThinkingTokens:        usage.thinking,
 		LoadDurationNS:        loaded.LoadDurationNS,
 		PromptEvalDurationNS:  promptEvalDuration,
 		GenerationDurationNS:  generationDuration,
@@ -432,6 +437,7 @@ func llamaCppChatRequestFor(req models.GenerateRequest) (llamaCppChatRequest, er
 		TopK:              req.TopK,
 		Seed:              req.Seed,
 		Stop:              req.StopSequences,
+		TimingsPerToken:   true,
 	}
 	if len(tools) > 0 {
 		chatReq.ToolChoice = "auto"
@@ -525,10 +531,68 @@ func llamaCppStreamError(apiError llamaCppError) error {
 }
 
 // llamaCppStreamResult is the terminal state of a decoded completion stream.
+// thinkingTokens is nil when the stream did not allow them to be measured.
 type llamaCppStreamResult struct {
-	finishReason string
-	usage        *llamaCppUsage
-	timings      *llamaCppTimings
+	finishReason   string
+	usage          *llamaCppUsage
+	timings        *llamaCppTimings
+	thinkingTokens *int32
+}
+
+// llamaCppThinkingCount measures thinking tokens, which llama-server does not
+// report in its usage. With timings_per_token, the last chunk each generated
+// token produces carries the running token count. Tokens reported since the
+// previous count belong to the output the chunks between the two counts
+// carried: they are thinking when that output was only reasoning text. Tokens
+// that produced no output yet, such as a reasoning delimiter, are carried to
+// the next output; tokens left after the last output, such as an
+// end-of-generation token, are not thinking.
+type llamaCppThinkingCount struct {
+	reported     int32 // running token count at the last report
+	carried      int32 // reported tokens not yet tied to output
+	thinking     int32
+	reasoning    bool // reasoning text since the last report
+	answer       bool // answer text or a tool call since the last report
+	sawReasoning bool
+	perToken     bool // a count arrived on a chunk carrying output
+}
+
+// observe records one chunk's output and its running token count, if any.
+func (c *llamaCppThinkingCount) observe(reasoning, answer bool, predicted *int32) error {
+	c.reasoning = c.reasoning || reasoning
+	c.answer = c.answer || answer
+	c.sawReasoning = c.sawReasoning || reasoning
+	if predicted == nil {
+		return nil
+	}
+	if *predicted < c.reported {
+		return fmt.Errorf("llamacpp_backend: generate: running token count decreased: %w", constants.ErrInferenceProviderResponseInvalid)
+	}
+	c.carried += *predicted - c.reported
+	c.reported = *predicted
+	if !c.reasoning && !c.answer {
+		return nil
+	}
+	c.perToken = c.perToken || reasoning || answer
+	if c.reasoning && !c.answer {
+		c.thinking += c.carried
+	}
+	c.carried, c.reasoning, c.answer = 0, false, false
+	return nil
+}
+
+// tokens returns the measured thinking tokens. A stream without reasoning
+// measures zero. Reasoning is unmeasured when the server sent no per-token
+// counts or reasoning text arrived after the last count.
+func (c *llamaCppThinkingCount) tokens() *int32 {
+	thinking := c.thinking
+	if !c.sawReasoning {
+		return &thinking
+	}
+	if !c.perToken || c.reasoning {
+		return nil
+	}
+	return &thinking
 }
 
 // llamaCppToolCallBuilder accumulates one streamed tool call's deltas.
@@ -554,6 +618,7 @@ func (b *LlamaCppBackend) decodeChatStream(
 	toolCalls := make(map[int]*llamaCppToolCallBuilder)
 	var toolCallOrder []int
 	var timeToFirstToken *int64
+	var thinking llamaCppThinkingCount
 	done := false
 	repetition := newRepetitionDetector()
 	invalid := func(reason string) (llamaCppStreamResult, []*operatorv1.InferenceResponsePart, *int64, error) {
@@ -613,7 +678,7 @@ func (b *LlamaCppBackend) decodeChatStream(
 				result.timings = chunk.Timings
 			}
 			var eventParts []*operatorv1.InferenceResponsePart
-			sawOutput := false
+			sawOutput, sawReasoning, sawAnswer := false, false, false
 			for _, choice := range chunk.Choices {
 				if choice.Index != 0 {
 					return invalid("choice index")
@@ -624,6 +689,8 @@ func (b *LlamaCppBackend) decodeChatStream(
 					return invalid("delta after finish")
 				}
 				sawOutput = sawOutput || hasDelta
+				sawReasoning = sawReasoning || delta.ReasoningContent != ""
+				sawAnswer = sawAnswer || delta.Content != "" || len(delta.ToolCalls) > 0
 				if delta.ReasoningContent != "" {
 					eventParts = append(eventParts, &operatorv1.InferenceResponsePart{Part: &operatorv1.InferenceResponsePart_Thinking{Thinking: delta.ReasoningContent}})
 				}
@@ -652,6 +719,13 @@ func (b *LlamaCppBackend) decodeChatStream(
 				if choice.FinishReason != nil && *choice.FinishReason != "" {
 					result.finishReason = *choice.FinishReason
 				}
+			}
+			var predicted *int32
+			if chunk.Timings != nil {
+				predicted = chunk.Timings.PredictedN
+			}
+			if err := thinking.observe(sawReasoning, sawAnswer, predicted); err != nil {
+				return llamaCppStreamResult{}, nil, nil, err
 			}
 			if sawOutput && timeToFirstToken == nil {
 				timeToFirstToken = arrivalTime(offset)
@@ -707,33 +781,55 @@ func (b *LlamaCppBackend) decodeChatStream(
 		}
 		parts = append(parts, tail...)
 	}
+	result.thinkingTokens = thinking.tokens()
 	return result, parts, timeToFirstToken, nil
 }
 
+// llamaCppTokenCounts is a completion's validated token usage. Counts are set
+// only when the provider reported usage.
+type llamaCppTokenCounts struct {
+	prompt     int32
+	completion int32
+	cache      *int32
+	thinking   *int32
+	reported   bool
+}
+
 // llamaCppUsageCounts validates the reported token usage. Cached prompt
-// tokens come from the usage details, else from the timing report.
-func llamaCppUsageCounts(usage *llamaCppUsage, timings *llamaCppTimings) (int32, int32, *int32, bool, error) {
+// tokens come from the usage details, else from the timing report. Thinking
+// tokens are the stream's measurement and cannot exceed the completion tokens.
+func llamaCppUsageCounts(result llamaCppStreamResult) (llamaCppTokenCounts, error) {
 	invalid := fmt.Errorf("llamacpp_backend: generate: token usage: %w", constants.ErrInferenceProviderResponseInvalid)
-	var cacheTokens *int32
-	if timings != nil {
-		cacheTokens = timings.CacheN
-	}
+	usage := result.usage
 	if usage == nil {
-		return 0, 0, nil, false, nil
+		return llamaCppTokenCounts{}, nil
 	}
 	if usage.PromptTokens == nil || usage.CompletionTokens == nil || *usage.PromptTokens < 0 || *usage.CompletionTokens < 0 {
-		return 0, 0, nil, false, invalid
+		return llamaCppTokenCounts{}, invalid
 	}
 	if int64(*usage.PromptTokens)+int64(*usage.CompletionTokens) > math.MaxInt32 {
-		return 0, 0, nil, false, invalid
+		return llamaCppTokenCounts{}, invalid
+	}
+	var cacheTokens *int32
+	if result.timings != nil {
+		cacheTokens = result.timings.CacheN
 	}
 	if usage.PromptTokensDetails != nil && usage.PromptTokensDetails.CachedTokens != nil {
 		cacheTokens = usage.PromptTokensDetails.CachedTokens
 	}
 	if cacheTokens != nil && *cacheTokens < 0 {
-		return 0, 0, nil, false, invalid
+		return llamaCppTokenCounts{}, invalid
 	}
-	return *usage.PromptTokens, *usage.CompletionTokens, cacheTokens, true, nil
+	if result.thinkingTokens != nil && *result.thinkingTokens > *usage.CompletionTokens {
+		return llamaCppTokenCounts{}, fmt.Errorf("llamacpp_backend: generate: thinking tokens exceed completion tokens: %w", constants.ErrInferenceProviderResponseInvalid)
+	}
+	return llamaCppTokenCounts{
+		prompt:     *usage.PromptTokens,
+		completion: *usage.CompletionTokens,
+		cache:      cacheTokens,
+		thinking:   result.thinkingTokens,
+		reported:   true,
+	}, nil
 }
 
 // llamaCppDurations converts llama-server's millisecond prompt and generation

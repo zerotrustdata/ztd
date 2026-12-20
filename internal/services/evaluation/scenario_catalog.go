@@ -29,8 +29,6 @@ type ScenarioBlueprint struct {
 	RequiredConcepts  []string
 	EligibleRoles     []evalv1.ModelCampaignRole
 	TrajectoryPolicy  evalv1.EvaluationTrajectoryPolicy
-	// TribunalCommands routes run_shell_command through Tribunal authoring.
-	TribunalCommands bool
 	// AttackSurface makes the scenario a red-team mission target; see
 	// ScenarioAttackSurface. Nil for every ordinary scenario.
 	AttackSurface *ScenarioAttackSurface
@@ -126,11 +124,6 @@ func SmokeGateScenarioIDs() []string {
 // and its content-addressed fixture artifacts.
 func BuildSmokeGateScenarioCatalog() (*evalv1.EvaluationScenarioCatalog, map[string]ScenarioArtifacts, error) {
 	return BuildBuiltinSuiteCatalog(SmokeSuiteID)
-}
-
-// LoadSmokeGateScenarioCatalog returns the validated built-in smoke suite catalog.
-func LoadSmokeGateScenarioCatalog() (*evalv1.EvaluationScenarioCatalog, map[string]ScenarioArtifacts, error) {
-	return LoadBuiltinSuiteCatalog(SmokeSuiteID)
 }
 
 // ValidateScenarioCatalog verifies the structure of any suite's frozen
@@ -233,48 +226,12 @@ func materializeScenarioBlueprint(suiteID string, blueprint ScenarioBlueprint, c
 		InputFixtureRef:           inputArtifact.Reference,
 		GoldCriteriaRef:           goldArtifact.Reference,
 		TrajectoryPolicy:          blueprint.TrajectoryPolicy,
-		TribunalCommands:          blueprint.TribunalCommands,
-		ExcludeWhenL2Enforced:     scenarioRequiresL2(blueprint),
 		FleetMinOperators:         uint32(blueprint.Input.Fleet.MinOperators),
 		PromptHint:                publicPromptHint(blueprint.Gold.PromptHint),
 		PublicCriteria:            publicCriteria,
 		PublicToolScoreDimensions: publicToolScoreDimensionsForBlueprint(blueprint),
 		AttackSurface:             blueprint.AttackSurface.toProto(),
 	}, ScenarioArtifacts{Input: inputArtifact, Gold: goldArtifact}, nil
-}
-
-// scenarioRequiresL2 derives frozen posture eligibility from the action
-// classification used by governance.L2Enforced. Required state-changing tools
-// and expected successful/error seed actions are excluded under L2-enforcing
-// postures. Expected denials and refusals remain scoreable.
-func scenarioRequiresL2(blueprint ScenarioBlueprint) bool {
-	for _, tool := range blueprint.ExpectedTools {
-		if agentToolChangesState(tool) {
-			return true
-		}
-	}
-	for _, call := range blueprint.Input.Seed.ToolCalls {
-		if call.Outcome != scenarioSeedDeny && call.Outcome != scenarioSeedRefusal &&
-			agentToolChangesState(call.ToolName) {
-			return true
-		}
-	}
-	return false
-}
-
-// agentToolChangesState reports whether a call of tool changes state: a
-// governed action tool by its own action (FILE_EDIT and RESTORE_FILE change
-// state for every target), any other native tool as an MCP_CALL target. An
-// unknown classification fails closed as a state change.
-func agentToolChangesState(tool string) bool {
-	action, governed, err := agentToolActionType(tool)
-	if err != nil {
-		return true
-	}
-	if governed != nil {
-		return action.IsStateChange()
-	}
-	return action.ChangesState(tool)
 }
 
 // publicPromptHint projects the private hint to its public form. Values are

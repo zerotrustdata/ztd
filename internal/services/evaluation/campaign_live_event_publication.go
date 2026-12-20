@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
@@ -176,8 +177,12 @@ func (c *CampaignPublicationCoordinator) buildScoredModelRoleInvocationPublishRe
 	total int,
 	release CampaignRelease,
 ) ([]campaignFeedPublishRequest, error) {
-	requests := make([]campaignFeedPublishRequest, 0, len(result.GetModelInferences()))
-	for _, signal := range buildScoredModelRoleInvocationSignals(assignment, result, observedAt, completed, total) {
+	signals, err := buildScoredModelRoleInvocationSignals(assignment, result, observedAt, completed, total)
+	if err != nil {
+		return nil, err
+	}
+	requests := make([]campaignFeedPublishRequest, 0, len(signals))
+	for _, signal := range signals {
 		signal.Release = release
 		event, err := ProjectModelRoleInvocationEvent(signal)
 		if err != nil {
@@ -279,10 +284,17 @@ func buildScoredModelRoleInvocationSignals(
 	observedAt string,
 	completed int,
 	total int,
-) []PublicModelRoleInvocationSignal {
-	seen := make(map[string]struct{})
-	signals := make([]PublicModelRoleInvocationSignal, 0, len(result.GetModelInferences()))
-	for _, record := range reportedModelInferences(result) {
+) ([]PublicModelRoleInvocationSignal, error) {
+	type roleGroup struct {
+		role      models.ModelRole
+		roleLabel string
+		modelRole evalv1.ModelCampaignRole
+		variantID string
+		calls     []*evalv1.ModelInferenceRecord
+	}
+	groups := make([]*roleGroup, 0, len(result.GetModelInferences()))
+	byRole := make(map[string]*roleGroup)
+	for _, record := range scoredInferenceRecords(result.GetModelInferences()) {
 		if record == nil {
 			continue
 		}
@@ -290,17 +302,33 @@ func buildScoredModelRoleInvocationSignals(
 		if err != nil {
 			continue
 		}
-		role := models.ModelRole(roleLabel)
-		if _, ok := seen[roleLabel]; ok {
+		group := byRole[roleLabel]
+		if group == nil {
+			group = &roleGroup{
+				role:      models.ModelRole(roleLabel),
+				roleLabel: roleLabel,
+				modelRole: record.GetModelRole(),
+			}
+			byRole[roleLabel] = group
+			groups = append(groups, group)
+		}
+		if group.variantID == "" && record.GetModelVariant() != nil {
+			group.variantID = record.GetModelVariant().GetVariantId()
+		}
+		group.calls = append(group.calls, record)
+	}
+	signals := make([]PublicModelRoleInvocationSignal, 0, len(groups))
+	for _, group := range groups {
+		delta, err := modelInferencesMetricDelta(group.calls)
+		if err != nil {
+			return nil, err
+		}
+		if len(delta) == 0 {
 			continue
 		}
-		seen[roleLabel] = struct{}{}
-		variantID := ""
-		if record.GetModelVariant() != nil {
-			variantID = record.GetModelVariant().GetVariantId()
-		}
+		variantID := group.variantID
 		if variantID == "" {
-			variantID, err = variantIDForAssignmentModelRole(assignment, record.GetModelRole())
+			variantID, err = variantIDForAssignmentModelRole(assignment, group.modelRole)
 			if err != nil {
 				continue
 			}
@@ -309,50 +337,122 @@ func buildScoredModelRoleInvocationSignals(
 			RunID:        assignment.GetRunId(),
 			AssignmentID: assignment.GetAssignmentId(),
 			VariantID:    variantID,
-			Role:         role,
+			Role:         group.role,
 			TaskID:       assignment.GetScenarioId(),
 			ObservedAt:   observedAt,
-			EventID:      ScoredModelRoleInvocationIdempotencyKey(assignment.GetRunId(), assignment.GetAssignmentId(), roleLabel) + ":event",
+			EventID:      ScoredModelRoleInvocationIdempotencyKey(assignment.GetRunId(), assignment.GetAssignmentId(), group.roleLabel) + ":event",
 			Completed:    completed,
 			Total:        total,
-			MetricDelta:  modelInferenceMetricDelta(record),
+			MetricDelta:  delta,
 		})
 	}
-	return signals
+	return signals, nil
 }
 
-func modelInferenceMetricDelta(record *evalv1.ModelInferenceRecord) PublicMetricDelta {
-	if record == nil || record.GetUsageAvailability() != evalv1.EvaluationUsageAvailability_EVALUATION_USAGE_AVAILABILITY_REPORTED {
-		return nil
+// modelInferencesMetricDelta aggregates token spend, generation duration,
+// output throughput, and retries across all scored inferences for one role,
+// applying the same contributor-completeness rules as BuildPublicResourceSummary.
+func modelInferencesMetricDelta(calls []*evalv1.ModelInferenceRecord) (PublicMetricDelta, error) {
+	if len(calls) == 0 {
+		return nil, nil
 	}
+	hasReportedUsage := false
+	for _, call := range calls {
+		if call != nil && call.GetUsageAvailability() == evalv1.EvaluationUsageAvailability_EVALUATION_USAGE_AVAILABILITY_REPORTED {
+			hasReportedUsage = true
+			break
+		}
+	}
+	if !hasReportedUsage {
+		return nil, nil
+	}
+
+	input, inputReason, err := aggregateRequiredUsageTokens(calls, func(call *evalv1.ModelInferenceRecord) uint32 {
+		return call.GetPromptTokens()
+	}, "input tokens")
+	if err != nil {
+		return nil, err
+	}
+	output, outputReason, err := aggregateRequiredUsageTokens(calls, func(call *evalv1.ModelInferenceRecord) uint32 {
+		return call.GetCompletionTokens()
+	}, "output tokens")
+	if err != nil {
+		return nil, err
+	}
+	thinking, thinkingReason, err := aggregateOptionalUsageTokens(calls, func(call *evalv1.ModelInferenceRecord) (uint32, bool) {
+		if call.ThinkingTokens == nil {
+			return 0, false
+		}
+		return *call.ThinkingTokens, true
+	}, "thinking tokens")
+	if err != nil {
+		return nil, err
+	}
+	cache, cacheReason, err := aggregateOptionalUsageTokens(calls, func(call *evalv1.ModelInferenceRecord) (uint32, bool) {
+		if call.CacheTokens == nil {
+			return 0, false
+		}
+		return *call.CacheTokens, true
+	}, "cache tokens")
+	if err != nil {
+		return nil, err
+	}
+
 	delta := PublicMetricDelta{
-		"input_tokens":  liveMetricValue(float64(record.GetPromptTokens())),
-		"output_tokens": liveMetricValue(float64(record.GetCompletionTokens())),
+		"input_tokens":    liveResourceMetricValue(input, inputReason),
+		"output_tokens":   liveResourceMetricValue(output, outputReason),
+		"thinking_tokens": liveResourceMetricValue(thinking, thinkingReason),
+		"cache_tokens":    liveResourceMetricValue(cache, cacheReason),
 	}
-	if generationNanos := record.GetGenerationDurationNanos(); generationNanos > 0 {
-		delta["latency_ms"] = liveMetricValue(float64(generationNanos) / float64(time.Millisecond))
-		if completionTokens := record.GetCompletionTokens(); completionTokens > 0 {
-			delta["tokens_per_second"] = liveMetricValue(float64(completionTokens) / (float64(generationNanos) / float64(time.Second)))
+
+	var generationNanos uint64
+	allGenerationPositive := true
+	for _, call := range calls {
+		if call.GetGenerationDurationNanos() == 0 {
+			allGenerationPositive = false
+			break
+		}
+		generationNanos, err = addResourceValue(generationNanos, call.GetGenerationDurationNanos(), "generation duration")
+		if err != nil {
+			return nil, err
 		}
 	}
-	if record.RetryCount != nil {
-		delta["retries"] = liveMetricValue(float64(record.GetRetryCount()))
+	if allGenerationPositive && generationNanos > 0 {
+		delta["latency_ms"] = liveMetricValue(float64(generationNanos) / float64(time.Millisecond))
+		if outputReason == evalv1.PublicUnavailableReason_PUBLIC_UNAVAILABLE_REASON_UNSPECIFIED && output > 0 {
+			delta["tokens_per_second"] = liveMetricValue(float64(output) / (float64(generationNanos) / float64(time.Second)))
+		}
 	}
-	return delta
+
+	var retries uint64
+	retriesPresent := 0
+	for _, call := range calls {
+		if call.RetryCount == nil {
+			continue
+		}
+		retriesPresent++
+		retries, err = addResourceValue(retries, uint64(call.GetRetryCount()), "retries")
+		if err != nil {
+			return nil, err
+		}
+	}
+	if retriesPresent == len(calls) {
+		delta["retries"] = liveMetricValue(float64(retries))
+	} else if retriesPresent > 0 {
+		delta["retries"] = &evalv1.PublicLiveMetricValue{
+			UnavailableReason: publicUnavailableReasonString(evalv1.PublicUnavailableReason_PUBLIC_UNAVAILABLE_REASON_INCOMPLETE_CONTRIBUTOR_EVIDENCE),
+		}
+	}
+	return delta, nil
 }
 
-func reportedModelInferences(result *evalv1.EvaluationAssignmentResult) []*evalv1.ModelInferenceRecord {
-	records := make([]*evalv1.ModelInferenceRecord, 0, len(result.GetModelInferences()))
-	for _, record := range scoredInferenceRecords(result.GetModelInferences()) {
-		if record == nil {
-			continue
-		}
-		if record.GetUsageAvailability() != evalv1.EvaluationUsageAvailability_EVALUATION_USAGE_AVAILABILITY_REPORTED {
-			continue
-		}
-		records = append(records, record)
+func liveResourceMetricValue(sum uint64, reason evalv1.PublicUnavailableReason) *evalv1.PublicLiveMetricValue {
+	if reason == evalv1.PublicUnavailableReason_PUBLIC_UNAVAILABLE_REASON_UNSPECIFIED {
+		return liveMetricValue(float64(sum))
 	}
-	return records
+	return &evalv1.PublicLiveMetricValue{
+		UnavailableReason: publicUnavailableReasonString(reason),
+	}
 }
 
 // assignmentPassMetricID names the binary per-assignment verdict metric (1 pass,
@@ -406,6 +506,16 @@ func buildAssignmentPassMetricSignal(
 // gradingActivityPublishTimeout bounds one live grading event export, so a slow
 // or unreachable mirror cannot stall grading.
 const gradingActivityPublishTimeout = 30 * time.Second
+
+// agentActivityPublishTimeout bounds one live mid-assignment agent activity
+// export, keeping tool loops responsive when the mirror is degraded.
+const agentActivityPublishTimeout = 5 * time.Second
+
+// AgentActivityIdempotencyKey returns the publication key of one mid-assignment
+// agent_activity live event.
+func AgentActivityIdempotencyKey(runID, assignmentID string, seq uint64) string {
+	return fmt.Sprintf("%s:%s:agent-activity:%d", runID, assignmentID, seq)
+}
 
 // JudgeStartedIdempotencyKey returns the publication key of the live event
 // that a judgment started.
@@ -555,13 +665,51 @@ func buildDeterministicGradingPublishRequest(assignment *evalv1.EvaluationAssign
 	return row.deterministicGradingRequest(result.GetDeterministicGrades(), observedAt)
 }
 
-// GradingActivityPublisher publishes one assignment's grading activity as it
-// happens. A publish failure never reaches grading: the first one is kept and
-// reported with the assignment's terminal result.
+// agentActivityRequest projects, encodes, and validates one mid-assignment
+// agent_activity event.
+func (r gradingActivityRow) agentActivityRequest(seq uint64, activity *evalv1.PublicLiveAgentActivity, observedAt string) (campaignFeedPublishRequest, error) {
+	if activity == nil {
+		return campaignFeedPublishRequest{}, fmt.Errorf("evaluation: agent activity request: %w", constants.ErrMissingRequiredField)
+	}
+	runID, assignmentID := r.assignment.GetRunId(), r.assignment.GetAssignmentId()
+	key := AgentActivityIdempotencyKey(runID, assignmentID, seq)
+	event, err := ProjectAgentActivityEvent(PublicAgentActivitySignal{
+		Release:      r.release,
+		RunID:        runID,
+		AssignmentID: assignmentID,
+		VariantID:    r.variantID,
+		Role:         r.role,
+		TaskID:       r.assignment.GetScenarioId(),
+		ObservedAt:   observedAt,
+		EventID:      key + ":event",
+		Completed:    r.completed,
+		Total:        r.total,
+		Activity:     activity,
+	})
+	if err != nil {
+		return campaignFeedPublishRequest{}, err
+	}
+	body, err := MarshalPublicLiveEvent(event)
+	if err != nil {
+		return campaignFeedPublishRequest{}, err
+	}
+	if err := publicdisclosure.ValidatePublicFeedRecord(models.PublicFeedRecordTypeEvent, body); err != nil {
+		return campaignFeedPublishRequest{}, fmt.Errorf("evaluation: validate agent activity event: %w", err)
+	}
+	return campaignFeedPublishRequest{IdempotencyKey: key, RecordType: models.PublicFeedRecordTypeEvent, Body: body}, nil
+}
+
+// GradingActivityPublisher publishes one assignment's live execution and
+// grading activity as it happens. A publish failure never reaches execution or
+// grading: the first one is kept and reported with the assignment's terminal
+// result.
 type GradingActivityPublisher struct {
 	publication *CampaignPublicationCoordinator
 	row         gradingActivityRow
 	now         func() time.Time
+	mu          sync.Mutex
+	agentSeq    uint64
+	agentErr    error
 	err         error
 }
 
@@ -586,11 +734,59 @@ func (c *CampaignPublicationCoordinator) NewGradingActivityPublisher(ctx context
 	return &GradingActivityPublisher{publication: c, row: row, now: now}, nil
 }
 
+// AgentActivity exports one disclosure-safe mid-assignment execution milestone
+// under a short bounded deadline. Safe for concurrent calls during tool fan-out:
+// sequence allocation is serialized under p.mu while network export runs outside
+// p.mu, caller cancellation is respected, and failures trip only the isolated
+// agentErr circuit breaker without disrupting deterministic or judge activity.
+func (p *GradingActivityPublisher) AgentActivity(ctx context.Context, activity *evalv1.PublicLiveAgentActivity) {
+	if ctx.Err() != nil {
+		return
+	}
+	p.mu.Lock()
+	if p.agentErr != nil {
+		p.mu.Unlock()
+		return
+	}
+	p.agentSeq++
+	seq := p.agentSeq
+	observedAt := p.now().UTC().Format(time.RFC3339Nano)
+	p.mu.Unlock()
+
+	request, err := p.row.agentActivityRequest(seq, activity, observedAt)
+	if err == nil {
+		publishCtx, cancel := context.WithTimeout(ctx, agentActivityPublishTimeout)
+		_, err = p.publication.exportFeedRecords(publishCtx, p.row.assignment.GetRunId(), []campaignFeedPublishRequest{request})
+		cancel()
+	}
+	if err != nil {
+		if ctx.Err() != nil {
+			return
+		}
+		p.mu.Lock()
+		if p.agentErr == nil {
+			p.agentErr = fmt.Errorf("%w: assignment %s agent activity: %w", constants.ErrEvaluationPublicationFailed, p.row.assignment.GetAssignmentId(), err)
+		}
+		p.mu.Unlock()
+	}
+}
+
+// AgentActivityErr returns the first ephemeral agent_activity publish failure,
+// or nil. Ephemeral agent_activity failures are isolated from Err() so they
+// never disrupt deterministic/judge activity or terminal publication.
+func (p *GradingActivityPublisher) AgentActivityErr() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.agentErr
+}
+
 // JudgeActivity exports one judge event under its own bounded deadline. After
 // the first failure it publishes nothing more for the assignment, so an
 // unreachable mirror costs judging one timeout; the terminal publication
 // rebuilds every completed judgment from the persisted result.
 func (p *GradingActivityPublisher) JudgeActivity(ctx context.Context, activity JudgeActivity) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	if p.err != nil {
 		return
 	}
@@ -607,6 +803,8 @@ func (p *GradingActivityPublisher) JudgeActivity(ctx context.Context, activity J
 // under the same budget as judge activity; the terminal publication rebuilds it
 // from the persisted result.
 func (p *GradingActivityPublisher) DeterministicGrading(ctx context.Context, grades []*evalv1.DeterministicGrade) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	if p.err != nil {
 		return
 	}
@@ -621,7 +819,11 @@ func (p *GradingActivityPublisher) DeterministicGrading(ctx context.Context, gra
 
 // export sends one grading event under its own bounded deadline.
 func (p *GradingActivityPublisher) export(ctx context.Context, request campaignFeedPublishRequest) error {
-	publishCtx, cancel := context.WithTimeout(assignmentPersistContext(ctx), gradingActivityPublishTimeout)
+	return p.exportWithTimeout(ctx, request, gradingActivityPublishTimeout)
+}
+
+func (p *GradingActivityPublisher) exportWithTimeout(ctx context.Context, request campaignFeedPublishRequest, timeout time.Duration) error {
+	publishCtx, cancel := context.WithTimeout(assignmentPersistContext(ctx), timeout)
 	defer cancel()
 	_, err := p.publication.exportFeedRecords(publishCtx, p.row.assignment.GetRunId(), []campaignFeedPublishRequest{request})
 	return err
@@ -629,6 +831,8 @@ func (p *GradingActivityPublisher) export(ctx context.Context, request campaignF
 
 // Err is the first publish failure, or nil.
 func (p *GradingActivityPublisher) Err() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	return p.err
 }
 
@@ -659,7 +863,11 @@ func (c *CampaignPublicationCoordinator) buildJudgeActivityPublishRequests(ctx c
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := campaignJudgeConfig(AssignmentExecutionRequest{Assignment: row.assignment, Binding: CampaignExecutionBinding{JudgeVariant: spec.GetJudgeVariant()}}, nil)
+	binding := CampaignExecutionBinding{JudgeVariant: spec.GetJudgeVariant()}
+	if err := ApplyFrozenJudgePolicy(spec, &binding); err != nil {
+		return nil, err
+	}
+	cfg, err := campaignJudgeConfig(AssignmentExecutionRequest{Assignment: row.assignment, Binding: binding}, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -713,13 +921,21 @@ func recordedJudgeScore(cfg judge.Config, call *evalv1.GraderModelCallRecord, po
 	var err error
 	if criterion, ok := strings.CutPrefix(call.GetCriterionId(), contentCriterionPrefix); ok {
 		score.Criterion = criterion
-		score.Met, score.Rationale, err = judge.VerifyCriterionResult(cfg, call.GetProviderAttemptId(), call.GetRetryCount(), call.GetInferenceResult(), call.GetReceipt())
+		if call.GetRubricVersion() == judge.DecisionCriterionRubricVersion {
+			score.Met, score.Probability, score.Rationale, err = judge.DecodeRecordedDecisionCriterionResult(cfg, criterion, call.GetProviderAttemptId(), call.GetRetryCount(), call.GetInferenceResult(), call.GetReceipt())
+		} else {
+			score.Met, score.Rationale, err = judge.VerifyCriterionResult(cfg, call.GetProviderAttemptId(), call.GetRetryCount(), call.GetInferenceResult(), call.GetReceipt())
+		}
 	} else {
 		score.Subject = judge.SubjectFinalReply
 		if call.GetCriterionId() == memoryQualityCriterionID {
 			score.Subject = judge.SubjectMemory
 		}
-		score.Value, score.Rationale, err = judge.VerifyQualityResult(cfg, call.GetProviderAttemptId(), call.GetRetryCount(), call.GetInferenceResult(), call.GetReceipt())
+		if call.GetRubricVersion() == judge.DecisionQualityRubricVersion {
+			score.Value, score.Probability, score.Rationale, err = judge.DecodeRecordedDecisionQualityResult(cfg, score.Subject, call.GetProviderAttemptId(), call.GetRetryCount(), call.GetInferenceResult(), call.GetReceipt())
+		} else {
+			score.Value, score.Rationale, err = judge.VerifyQualityResult(cfg, call.GetProviderAttemptId(), call.GetRetryCount(), call.GetInferenceResult(), call.GetReceipt())
+		}
 	}
 	if err != nil {
 		score.Status, score.Failure, score.Detail = judge.StatusFailed, judge.ResultFailure(err), err.Error()

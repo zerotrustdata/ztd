@@ -10,26 +10,57 @@ package eval
 import (
 	"testing"
 
-	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
 )
 
-func remoteOperator(id, session string, cfg *operatorv1.OperatorRuntimeConfig) *operatorv1.OperatorDocument {
+// provenanceTestOperator is an active remote Operator session holding caps.
+func provenanceTestOperator(id string, caps ...constants.OperatorCapability) *operatorv1.OperatorDocument {
+	names := make([]string, 0, len(caps))
+	for _, capability := range caps {
+		names = append(names, string(capability))
+	}
 	return &operatorv1.OperatorDocument{
 		Id:                id,
-		OperatorSessionId: session,
+		OperatorSessionId: "sess-" + id,
 		Status:            string(constants.OperatorStatusActive),
 		OperatorType:      string(constants.OperatorTypeRemote),
-		RuntimeConfig:     cfg,
+		RuntimeConfig:     &operatorv1.OperatorRuntimeConfig{Capabilities: names},
 	}
 }
 
-func inferenceOperatorFixture(id, session string) *operatorv1.OperatorDocument {
-	return remoteOperator(id, session, &operatorv1.OperatorRuntimeConfig{Capabilities: []string{string(constants.OperatorCapabilityInference)}, InferenceOllamaEndpoint: "http://provider.example:11434"})
+func TestPreflightModelProvenanceOperators_ResolvesEachInferenceSession(t *testing.T) {
+	inference, provenance := constants.OperatorCapabilityInference, constants.OperatorCapabilityProvenance
+	fleet := []*operatorv1.OperatorDocument{
+		provenanceTestOperator("gpu-a", inference, provenance),
+		provenanceTestOperator("gpu-b", inference, provenance),
+		provenanceTestOperator("gpu-c", inference, provenance),
+	}
+	require.NoError(t, preflightModelProvenanceOperators(fleet, []string{"sess-gpu-a", "sess-gpu-c"}), "every self-attesting host passes however many share the Gateway")
+	require.NoError(t, preflightModelProvenanceOperators(fleet, nil), "a hosted-only run has nothing to attest")
+
+	withDedicated := []*operatorv1.OperatorDocument{
+		provenanceTestOperator("gpu-a", inference),
+		provenanceTestOperator("witness", provenance),
+	}
+	require.NoError(t, preflightModelProvenanceOperators(withDedicated, []string{"sess-gpu-a"}), "one dedicated provenance Operator serves an inference-only host")
+
+	ambiguous := []*operatorv1.OperatorDocument{
+		provenanceTestOperator("gpu-a", inference),
+		provenanceTestOperator("witness", provenance),
+		provenanceTestOperator("witness-2", provenance),
+	}
+	err := preflightModelProvenanceOperators(ambiguous, []string{"sess-gpu-a"})
+	require.ErrorIs(t, err, constants.ErrProvenanceOperatorAmbiguous)
+	assert.Contains(t, err.Error(), `"sess-gpu-a"`)
+
+	err = preflightModelProvenanceOperators([]*operatorv1.OperatorDocument{provenanceTestOperator("gpu-a", inference), provenanceTestOperator("gpu-b", inference, provenance)}, []string{"sess-gpu-a"})
+	require.ErrorIs(t, err, constants.ErrProvenanceOperatorNotFound, "a host that attests its own inference never attests another host's")
+
+	require.ErrorIs(t, preflightModelProvenanceOperators(fleet, []string{"sess-gpu-a", ""}), constants.ErrMissingRequiredField, "an unresolved session fails closed")
 }
 
 func TestEvalGroupHasNoSessionFlags(t *testing.T) {

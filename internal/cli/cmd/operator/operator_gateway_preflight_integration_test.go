@@ -88,7 +88,7 @@ func TestGatewayPreflightOpensTheBootstrapWebsocketWithoutEnrolling(t *testing.T
 func TestGatewayPreflightFailsWhenTheBootstrapWebsocketIsUnreachable(t *testing.T) {
 	err := operatordeploy.RunGatewayPreflight(context.Background(), constants.LocalhostIP, unusedPort(t))
 	require.ErrorIs(t, err, constants.ErrGatewayNotReachable)
-	assert.Contains(t, err.Error(), "mTLS port")
+	assert.Contains(t, err.Error(), "bootstrap websocket")
 }
 
 func TestGatewayPreflightFailsWhenTheHTTPSPortServesNoBootstrapWebsocket(t *testing.T) {

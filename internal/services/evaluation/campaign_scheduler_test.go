@@ -38,37 +38,42 @@ func TestBuildHomogeneousAssignmentMatrix_MaterializesFullCrossProduct(t *testin
 	assert.Len(t, assignments, 400)
 }
 
-func TestBuildHomogeneousAssignmentMatrix_GatesL2DependentScenarios(t *testing.T) {
+func TestBuildHomogeneousAssignmentMatrix_RunsAllScenariosAcrossAllPostures(t *testing.T) {
 	catalog, _, err := BuildScenarioCatalog()
 	require.NoError(t, err)
-	byID := make(map[string]*evalv1.EvaluationScenarioDefinition, len(catalog.GetScenarios()))
 	for _, scenario := range catalog.GetScenarios() {
-		byID[scenario.GetScenarioId()] = scenario
+		assert.False(t, scenario.GetExcludeWhenL2Enforced(), "new catalog scenario %s must not exclude itself under L2", scenario.GetScenarioId())
 	}
-	assert.True(t, byID["recovery-live-command-error"].GetExcludeWhenL2Enforced())
-	assert.True(t, byID["tool-arg-shell-command"].GetExcludeWhenL2Enforced())
-	assert.True(t, byID["code-fix-ca-bundle"].GetExcludeWhenL2Enforced())
-	assert.True(t, byID["code-restore-bad-change"].GetExcludeWhenL2Enforced())
 
 	variant := testModelVariant()
-	consensus, err := BuildHomogeneousAssignmentMatrix(HomogeneousScheduleRequest{
-		CampaignID: "posture-gate", RunID: "consensus-run", Catalog: catalog,
+	for _, posture := range []evalv1.EvaluationGovernancePosture{
+		evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_DOCTRINE,
+		evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_CONSENSUS,
+		evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_RATIFY,
+		evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_NOTARY,
+	} {
+		got, err := BuildHomogeneousAssignmentMatrix(HomogeneousScheduleRequest{
+			CampaignID: "posture-parity", RunID: "run-" + posture.String(), Catalog: catalog,
+			ActivePosture: posture,
+			Variants:      []*evalv1.ModelVariant{variant},
+		})
+		require.NoError(t, err)
+		assert.Len(t, got, 200, "posture %s must schedule all scenarios", posture)
+	}
+
+	// Historical frozen catalogs carrying ExcludeWhenL2Enforced still honor
+	// their frozen eligibility when verified offline.
+	withLegacyL2Exclusions(t, catalog, "recovery-live-command-error", "tool-arg-shell-command", "code-fix-ca-bundle", "code-restore-bad-change")
+	legacyConsensus, err := BuildHomogeneousAssignmentMatrix(HomogeneousScheduleRequest{
+		CampaignID: "legacy-posture-gate", RunID: "legacy-consensus-run", Catalog: catalog,
 		ActivePosture: evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_CONSENSUS,
 		Variants:      []*evalv1.ModelVariant{variant},
 	})
 	require.NoError(t, err)
-	assert.Len(t, consensus, 193)
-	for _, assignment := range consensus {
+	assert.Len(t, legacyConsensus, 193)
+	for _, assignment := range legacyConsensus {
 		assert.NotContains(t, []string{"recovery-live-command-error", "tool-arg-shell-command", "code-fix-ca-bundle", "code-restore-bad-change"}, assignment.GetScenarioId())
 	}
-
-	doctrine, err := BuildHomogeneousAssignmentMatrix(HomogeneousScheduleRequest{
-		CampaignID: "posture-gate", RunID: "doctrine-run", Catalog: catalog,
-		ActivePosture: evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_DOCTRINE,
-		Variants:      []*evalv1.ModelVariant{variant},
-	})
-	require.NoError(t, err)
-	assert.Len(t, doctrine, 200)
 }
 
 func TestBuildHomogeneousAssignmentMatrix_RunsModelByModel(t *testing.T) {

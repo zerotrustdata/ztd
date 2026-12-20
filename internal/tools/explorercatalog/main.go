@@ -66,6 +66,9 @@ var wireEnums = []protoreflect.EnumDescriptor{
 	evalv1.JudgeSubject(0).Descriptor(),
 	evalv1.JudgeActivityState(0).Descriptor(),
 	evalv1.JudgeFailure(0).Descriptor(),
+	evalv1.AgentActivityStep(0).Descriptor(),
+	evalv1.AgentPolicyLayer(0).Descriptor(),
+	evalv1.AgentActivityOutcome(0).Descriptor(),
 }
 
 // module is one generated file and the function that renders it.

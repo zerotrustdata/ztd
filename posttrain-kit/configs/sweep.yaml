@@ -1,0 +1,16 @@
+# Learning rate x warmup x optimizer on a small fixed subset. Run with `make sweep`.
+# 16 trials. Cut the grid to make it faster; add `seed: [42, 43]` to it to see the noise.
+run: configs/train/sft.yaml     # the run every trial starts from
+output_dir: runs/sweep
+subset: {train_rows: 256, eval_rows: 64, seed: 0}   # drawn from the run's data.train, no overlap
+
+set:                            # the same for all trials
+  train.max_steps: 60
+  train.logging_steps: 1
+  train.save_strategy: "no"
+  train.eval_strategy: "no"
+
+grid:
+  optim: [adamw, muon]
+  train.learning_rate: [5e-5, 1e-4, 2e-4, 4e-4]
+  train.warmup_steps: [0, 0.1]

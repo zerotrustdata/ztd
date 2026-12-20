@@ -1,0 +1,20 @@
+# Reference Caddyfile for fronting the Gateway's loopback public spectator
+# mirror (127.0.0.1:8082) on port 443 with automatic Let's Encrypt TLS and
+# unbuffered live SSE streaming (GET /stream).
+#
+# Copy to /etc/caddy/Caddyfile on the Cloud Gateway VM, replace
+# <PUBLIC_MIRROR_DOMAIN> with your public read domain (for example
+# evals.example.com), and reload Caddy:
+#
+#   sudo systemctl reload caddy
+#
+# Never proxy Gateway port 8443 through Caddy; port 8443 serves direct
+# end-to-end post-quantum mTLS directly from ztd-gateway.
+
+<PUBLIC_MIRROR_DOMAIN> {
+	reverse_proxy 127.0.0.1:8082 {
+		# Disable response buffering so GET /stream SSE frames and 15-second
+		# keepalives flush immediately through Caddy and upstream CDNs.
+		flush_interval -1
+	}
+}

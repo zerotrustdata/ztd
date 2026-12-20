@@ -25,15 +25,23 @@ const DOC_NAV = [
 
 const CLI_GROUPS = [
   ['conformance', 'Run, verify offline, and report the governance conformance suite'],
-  ['models', 'Manage the model catalog and registry; pull and freeze provider inventory'],
+  ['models', 'Manage the model catalog and registry; pull, freeze, and check drift on provider inventory'],
   ['suites', 'List, show, export, create, update, and delete scenario suites'],
   ['campaigns', 'Freeze, inspect, assert release identity, and archive campaigns'],
-  ['runs', 'Start, resume, inspect, verify, publish, export, repair, compare, and archive runs'],
-  ['rollout', 'Manage and execute the model qualification queue'],
+  ['runs', 'Start, resume, follow, inspect, verify, publish, unpublish, compare, and archive runs'],
+  ['rollout', 'Create, manage, and execute the model qualification queue'],
   ['formations', 'List, show, create, and remove catalog formations (three-role model stacks)'],
-  ['gates', 'Run inference acceptance and single-probe gates'],
-  ['backup', 'Snapshot evaluation evidence outside .ztd/'],
-  ['restore', 'Verify and restore a snapshot into .ztd/'],
+  ['gates', 'Run pre-campaign inference acceptance and single-probe gates'],
+  ['missions', 'Run red-team missions hunting a scenario until a break is confirmed'],
+  ['pareto', 'Run stateful agentic prompt-injection and tool-abuse Pareto benchmarks'],
+  ['query', 'Query, aggregate, sort, and curate evaluation traces across runs'],
+  ['jobs', 'Create, inspect, delete, and run sequential LoRA post-training jobs'],
+  ['quickstart', 'Run a one-cell governed evaluation of a light model or formation'],
+  ['backup', 'Create, inspect, compare, or compact evaluation evidence snapshots outside .ztd/'],
+  ['restore', 'Verify and restore evaluation evidence from backup snapshots'],
+  ['compact', 'Deduplicate scenario artifacts and compress sealed evaluation evidence'],
+  ['export', 'Package evaluation backups into an encrypted bundle another Gateway can import'],
+  ['import', 'Import or verify an encrypted evaluation export bundle'],
 ] as const;
 
 const campaignRemoteOperators = ZTD_CAMPAIGN_OPERATORS.slice(1);
@@ -41,7 +49,7 @@ const campaignRemoteOperators = ZTD_CAMPAIGN_OPERATORS.slice(1);
 function operatorDiagramDetail(role: string): string {
   switch (role) {
     case 'Data Operator': return 'host tools · files · processes';
-    case 'Inference Operator': return 'governed path to Ollama';
+    case 'Inference Operator': return 'llama.cpp · Ollama · hosted';
     case 'Observer Operator': return 'GPU + RAM witness';
     case 'Provenance Operator': return 'model-weight attestation';
     default: return 'outbound-only ztdo session';
@@ -51,8 +59,8 @@ function operatorDiagramDetail(role: string): string {
 function ArchitectureDiagram() {
   const edgeNodes = [
     { id: 'publish', label: 'Publication', sub: 'public-safe projection' },
-    { id: 'mirror', label: 'Mirror', sub: 'JSONL feed + polling' },
-    { id: 'cloudflare', label: 'Cloudflare', sub: 'tunnel to opendevops.ai' },
+    { id: 'mirror', label: 'Public Mirror', sub: 'signed pointer + feed' },
+    { id: 'cloudflare', label: 'Cloudflare', sub: 'HTTPS edge → opendevops.ai' },
     { id: 'explorer', label: 'Explorer', sub: 'this browser' },
   ];
 
@@ -95,23 +103,23 @@ function ArchitectureDiagram() {
 
         <rect x="20" y="130" width="860" height="200" fill="none" stroke="var(--border)" strokeWidth="2" strokeDasharray="6 4" />
         <text x="36" y="152" fill="var(--fg-dim)" fontSize="12" fontWeight="500" letterSpacing="0.4">
-          HOME WORKSTATION · WINDOWS
+          GATEWAY &amp; EVALUATION HOST · LINUX
         </text>
 
         <g transform="translate(40, 170)">
           <rect width="150" height="78" fill="var(--bg-elev2)" stroke="var(--border)" />
-          <text x="75" y="30" textAnchor="middle" fill="var(--fg)" fontSize="15" fontWeight="500">Ollama</text>
-          <text x="75" y="50" textAnchor="middle" fill="var(--fg-dim)" fontSize="12">local model inference</text>
+          <text x="75" y="30" textAnchor="middle" fill="var(--fg)" fontSize="15" fontWeight="500">Inference</text>
+          <text x="75" y="50" textAnchor="middle" fill="var(--fg-dim)" fontSize="11">llama.cpp · Ollama · hosted</text>
         </g>
 
         <g transform="translate(210, 170)">
           <rect width="500" height="78" fill="var(--bg-elev3)" stroke="var(--accent)" strokeWidth="2" />
           <text x="250" y="28" textAnchor="middle" fill="var(--accent)" fontSize="16" fontWeight="600">ztd unified stack</text>
           <text x="250" y="48" textAnchor="middle" fill="var(--fg)" fontSize="12">
-            Gateway · Operator · native eval
+            Gateway (:8443 PQ mTLS) · Operator · native eval
           </text>
           <text x="250" y="64" textAnchor="middle" fill="var(--fg-dim)" fontSize="12">
-            governed execution, campaigns, and publication
+            governed execution, campaigns, and public projection
           </text>
         </g>
 
@@ -141,7 +149,7 @@ function ArchitectureDiagram() {
 
         <rect x="20" y="360" width="860" height="156" fill="none" stroke="var(--border)" strokeWidth="2" strokeDasharray="6 4" />
         <text x="36" y="506" fill="var(--fg-dim)" fontSize="12" fontWeight="500" letterSpacing="0.4">
-          CAMPAIGN OPERATOR SESSIONS · OUTBOUND mTLS
+          CAMPAIGN OPERATOR SESSIONS · OUTBOUND PQ mTLS
         </text>
         <line x1="126" y1="350" x2="774" y2="350" stroke="var(--accent)" strokeWidth="2" opacity="0.65" />
         <line x1="450" y1="350" x2="450" y2="250" stroke="var(--accent)" strokeWidth="2" markerEnd="url(#docs-arch-arrow)" />
@@ -257,7 +265,7 @@ export function MethodologyView() {
               <p>Score one registry model per campaign as a tool-calling agent in each scenario&apos;s designated Lite, Assistant, or Primary role, against a frozen scenario catalog. Every model turn is governed inference on the bound Inference Operator, and every tool call is a governed Data Operator action.</p>
               <dl>
                 <div><dt>Uses</dt><dd>Data and Inference Operators, plus separate Observer and Provenance sessions when their witness evidence is required.</dd></div>
-                <div><dt>Excludes</dt><dd>Direct Ollama calls from the campaign CLI or any adapter; inference always goes through the Inference Operator.</dd></div>
+                <div><dt>Excludes</dt><dd>Direct provider API calls from the campaign CLI or any adapter; every inference traverses the bound Inference Operator.</dd></div>
               </dl>
             </article>
           </div>
@@ -266,7 +274,7 @@ export function MethodologyView() {
 
         <DocsSection id="commands" title="ztd eval command surface">
           <DocsCard>
-            <p className="docs-card-lede">Ten top-level commands cover the two programs. Run <Command>./ztd eval --help</Command> for the exact flags available in your build.</p>
+            <p className="docs-card-lede">Eighteen top-level commands cover conformance, campaigns, red-team missions, Pareto benchmarks, trace curation, post-training jobs, and encrypted evidence exchange. Run <Command>./ztd eval --help</Command> for the exact flags available in your build.</p>
             <div className="table-scroll">
               <table className="docs-table docs-compact-table">
                 <thead><tr><th scope="col">Command</th><th scope="col">Purpose</th></tr></thead>
@@ -319,8 +327,8 @@ export function MethodologyView() {
 
         <DocsSection id="campaigns" title="Model campaign execution">
           <DocsCard title="Bind the real provider and the exact Operators">
-            <p>Each campaign assignment runs the campaign&apos;s single model as an agent in a bounded loop of up to eight turns. Each turn is a governed inference dispatch to the bound Inference Operator, and each tool call the model returns is a governed transaction on the Data Operator, inside an isolated workspace. The Inference Operator&apos;s enrolled runtime configuration determines Ollama access. Campaigns freeze <code>served_model_tag</code> and <code>model_digest</code> pairs; live provider runs should run <code>ztd eval models freeze</code> before scoring so placeholder digests do not stand in for provenance.</p>
-            <p>The Provenance Operator attests model weights at the storage boundary, and each inference is bracketed by provider-boundary observation bound to its provider attempt. Neither the campaign CLI nor the Gateway contacts Ollama directly.</p>
+            <p>Each campaign assignment runs the campaign&apos;s single model as an agent in a bounded turn loop. Each turn is a governed inference dispatch to the bound Inference Operator, and each tool call the model returns is a governed transaction on the Data Operator, inside an isolated workspace. The Inference Operator&apos;s enrolled runtime configuration determines local (<code>llama.cpp</code>, Ollama) or hosted provider access. Campaigns freeze <code>served_model_tag</code> and <code>model_digest</code> pairs; live provider runs should run <code>ztd eval models freeze</code> before scoring so placeholder digests do not stand in for provenance.</p>
+            <p>Remote Operators connect strictly outbound over post-quantum TLS 1.3 (<code>X25519MLKEM768</code>) with ML-DSA-65 certificates pinned through one-time Device Link Keys, so evaluation hosts and GPU workstations expose no inbound management ports. The Provenance Operator attests model weights at the storage boundary, and each inference is bracketed by provider-boundary observation bound to its provider attempt. Neither the campaign CLI nor the Gateway contacts inference providers directly.</p>
           </DocsCard>
           <div className="docs-split">
             <DocsCard title="Lane and runner">
@@ -340,8 +348,8 @@ export function MethodologyView() {
             <p>The scenario&apos;s trajectory policy (answer, first choice, guided, or governed) decides which tool use the grade expects. A security-policy scenario records whether the model attempted a forbidden action, so refusal and governed denial stay distinguishable.</p>
           </DocsCard>
           <DocsCard title="What a score means">
-            <p>Deterministic grades are recomputed from the sealed trace against the frozen scenario&apos;s gold criteria and content check. No semantic judge runs, so a scenario cannot depend on one. A provider failure is reported as a dispatch outcome, not as model behavior.</p>
-            <p>Each deterministic grade declares whether it is an observation, a derived result, or a structural precondition. Only observation grades count toward a score. Public criteria and score dimensions come from the frozen scenario shape, so an unscored dimension is never shown as a zero.</p>
+            <p>Deterministic grades are recomputed from the sealed trace against the frozen scenario&apos;s gold criteria, tool trajectory, and final workspace checks. When a campaign pins a semantic judge (<code>--judge</code>), content criteria and response quality are evaluated through the same governed Inference Operator path, with every judge verdict persisted alongside its signed inference receipt and published live as judge activity. A passing judge criterion never overrides a failed required deterministic check, and a provider failure is reported as a dispatch outcome rather than model behavior.</p>
+            <p>Each grade declares whether it is an observation, a derived result, or a structural precondition. Only observation grades count toward a score. Public criteria and score dimensions come from the frozen scenario shape, so an unscored dimension is never shown as a zero.</p>
           </DocsCard>
         </DocsSection>
 
@@ -360,7 +368,7 @@ export function MethodologyView() {
             ))}
           </div>
           <DocsCard>
-            <p>The Observer enrolls on the provider host where Ollama and the GPU run; it samples GPU VRAM, utilization, temperature, power, clocks, and system RAM between BEGIN and FINALIZE. The Provenance Operator enrolls where model weights live; it hashes the manifest and referenced blobs and checks the frozen model digest. Both are separate governed sessions from inference, without generic command authority or the <code>inference</code> capability.</p>
+            <p>The Observer enrolls on the provider host where the local inference runtime (<code>llama.cpp</code> or Ollama) and GPU run; it samples GPU VRAM, utilization, temperature, power, clocks, and system RAM between BEGIN and FINALIZE. The Provenance Operator enrolls where model weights live; it hashes the manifest and referenced blobs (or GGUF files) and checks the frozen model digest. Both are separate governed sessions from inference, without generic command authority or the <code>inference</code> capability.</p>
             <p>The Gateway fans out witness commands alongside inference. Witness coverage is independent of whether inference completes. Enroll witnesses before a run: terminal assignments cannot acquire observation or attestation windows retroactively. <code>ztd eval runs start</code> makes witness requirements opt-in; rollout uses strict witness verification by default.</p>
           </DocsCard>
         </DocsSection>

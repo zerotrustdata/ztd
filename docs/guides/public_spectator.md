@@ -3,8 +3,8 @@ doc_id: public_spectator
 title: Public Spectator Operations Guide
 audience: platform operators, release managers, publication reviewers
 status: current
-version: v1.11.0
-last_updated: 2026-11-22
+version: v1.15.1
+last_updated: 2026-12-18
 owners:
   - docs/guides/public_spectator.md
   - internal/cli/cmd/public/
@@ -31,7 +31,7 @@ This guide covers the Gateway-owned anonymous public mirror and evaluation explo
 The Gateway-owned evaluation feed runs inside the Gateway process when started with `--eval-explorer` (default `true`). One in-process `PublicSpectatorRuntime` owns:
 
 - **Private ingest** (`--public-spectator-private-listen`, default `127.0.0.1:8081`): authenticated publisher ingest, proof ingest, replacement-key registration.
-- **Public read** (`--public-spectator-public-listen`, default `127.0.0.1:8082`): anonymous bootstrap, snapshot, history, and the public layout (`pointer.json`, read models, run bundles, scenario fixtures, history pages, live objects). The mirror mounts no SSE route. This listener is bound only when `--public-spectator` is true (default).
+- **Public read** (`--public-spectator-public-listen`, default `127.0.0.1:8082`): anonymous bootstrap, snapshot, history, unbuffered live SSE (`GET /stream` with `since_id` / `Last-Event-ID` bounded replay and 15-second keepalives), and the public layout (`pointer.json`, read models, run bundles, scenario fixtures, history pages, live objects). This listener is bound only when `--public-spectator` is true (default). When fronted by a TLS reverse proxy (such as Caddy on `:443`), configure zero response buffering (for example `flush_interval -1` in Caddy; see `deploy/cloud_gateway/Caddyfile.example`) so live SSE frames flush immediately.
 - **Evaluation explorer** (`--eval-explorer-listen`, default `127.0.0.1:5173`): dedicated explorer listener that serves the Explorer SPA and the same anonymous read routes, so the Explorer reads its feed from the listener that served it. It runs whenever `--eval-explorer` is true (default). The public read listener also serves the explorer assets (`GET` and `HEAD`), so the public origin hosts the explorer.
 
 `--public-spectator` (default `true`) controls the public read listener and bucket publishing. `--public-spectator=false` binds no `8082` listener and starts no bucket publisher; the feed store, private ingest on `8081`, the publisher, and the explorer listener on `5173` still run, so the local explorer works without the public mirror. `--eval-explorer=false` starts no feed listener at all (no `8081`, `8082`, or `5173`), and `--public-spectator` then has no effect.
@@ -96,6 +96,7 @@ Read the layout on the public listener. The objects are the same ones the bucket
 ```bash
 curl -fsS "${PUBLIC_ORIGIN}/pointer.json" | jq '{schema_version, revision, read_model_sha256, high_water_sequence, active}'
 curl -fsS "${PUBLIC_ORIGIN}/live/status.json" | jq '{active_runs, tail: (.tail | length)}'
+curl -sS -m 5 -i "${PUBLIC_ORIGIN}/stream?since_id=0" | head -n 20
 ```
 
 Read the immutable read model (schema `2.1.0`) named by one captured pointer. Its digest covers decoded JSON; run-bundle digests cover the stored gzip bytes. `runs/${BUNDLE}.jsonl.gz` is served for runs whose release series appears in `detail_release_series`; a summary-only run still carries `assignment_bundle_sha256` in its `evaluation_summary`, so a bundle captured while it was in the detail window remains verifiable. Set `RUN_ID` to the settled run to verify and obtain `trusted-keys.json` through a trusted channel before verification:
@@ -111,7 +112,7 @@ curl -fsS "${PUBLIC_ORIGIN}/runs/${BUNDLE}.jsonl.gz" > run.jsonl.gz
 
 Run bundles and frozen scenario fixtures are the only public artifact bodies. Delivered private traces and audit databases are verified offline with `./ztd public verify-agent-trace --trace <file>` and under the [canonical offline verification procedure](../architecture/public_spectator.md#offline-proof-verification), which covers `--artifacts` and `verify-assignment`. Run `./ztd public --help` for the full set of `ztd public` commands.
 
-The listener retains `/bootstrap`, `/snapshot`, and `/history` for CLI and cloud consumers. The removed anonymous proof routes return 404; [External acceptance](#external-acceptance) lists them. The authenticated private proof transport remains unchanged. Public clients omit credentials.
+The listener retains `/bootstrap`, `/snapshot`, `/history`, and unbuffered `/stream` (SSE) for live Explorer and CLI consumers. The removed anonymous proof routes return 404; [External acceptance](#external-acceptance) lists them. The authenticated private proof transport remains unchanged. Public clients omit credentials.
 
 ## Publish the layout to a bucket
 
@@ -172,12 +173,12 @@ Start the Gateway with `--public-base-url https://opendevops.ai` so the embedded
 
 ## Publish to a remote Cloud Gateway
 
-When the Gateway runs on a cloud VM with direct mirror ingress (`--public-spectator-public-listen 0.0.0.0:8082 --public-spectator-allow-container-bind`; see [cloud deployment](../devs/cloud_deployment.md)), publish and restore from a workstation with `-e / --endpoint`. The CLI derives the anonymous mirror read origin `http://<gateway-host>:8082` from the endpoint host. Pass `--mirror-origin` to override it, for example when the mirror is fronted by a domain. Set the shell variable `GATEWAY_IP` to the Gateway's address first:
+When the Gateway runs on a cloud VM — either with loopback `:8082` behind a local TLS reverse proxy on `:443` (recommended, keeping `:8082` closed externally) or with direct mirror ingress (`--public-spectator-public-listen 0.0.0.0:8082 --public-spectator-allow-container-bind`; see [Cloud VM Deployment Guide](../devs/cloud_deployment.md)) — publish and restore from an isolated local production directory with `-e / --endpoint`. The CLI derives the anonymous mirror read origin `http://<gateway-host>:8082` from the endpoint host; pass `--mirror-origin` when fronted by HTTPS on a public domain. Set `GATEWAY_HOST` and `PUBLIC_MIRROR_ORIGIN` first:
 
 ```bash
-./ztd -e "$GATEWAY_IP" public restore --queue
-./ztd -e "$GATEWAY_IP" eval runs publish --all --mirror-origin https://opendevops.ai
-./ztd -e "$GATEWAY_IP" public status --mirror-origin "http://${GATEWAY_IP}:8082"
+./ztd -e "$GATEWAY_HOST" public restore --queue --mirror-origin "$PUBLIC_MIRROR_ORIGIN"
+./ztd -e "$GATEWAY_HOST" eval runs publish --all --mirror-origin "$PUBLIC_MIRROR_ORIGIN"
+./ztd -e "$GATEWAY_HOST" public status --mirror-origin "$PUBLIC_MIRROR_ORIGIN"
 ```
 
 `--mirror-origin` is the public read origin, never the private ingest listener (`127.0.0.1:8081`). Writes still reach the Gateway over its authenticated API; the mirror origin is used only for anonymous presence and status reads.

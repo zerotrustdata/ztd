@@ -27,11 +27,11 @@ import (
 // loaded model unless ContextWindow is changed.
 const FakeLlamaCppContextWindow = 8192
 
-// FakeLlamaCppStream is a scripted /v1/chat/completions stream: content
-// "hello", a stop, and a usage chunk with timings.
-const FakeLlamaCppStream = "data: {\"model\":\"qwen3\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello\"}}]}\n\n" +
+// FakeLlamaCppStream is a scripted /v1/chat/completions stream with per-token
+// timings: content "hello", a stop, and a usage chunk with timings.
+const FakeLlamaCppStream = "data: {\"model\":\"qwen3\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello\"}}],\"timings\":{\"predicted_n\":1}}\n\n" +
 	"data: {\"model\":\"qwen3\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
-	"data: {\"model\":\"qwen3\",\"choices\":[],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":2},\"timings\":{\"cache_n\":3,\"prompt_ms\":4,\"predicted_ms\":8}}\n\n" +
+	"data: {\"model\":\"qwen3\",\"choices\":[],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":2},\"timings\":{\"cache_n\":3,\"prompt_ms\":4,\"predicted_n\":2,\"predicted_ms\":8}}\n\n" +
 	"data: [DONE]\n\n"
 
 // FakeLlamaCppRouter is an in-process llama-server router: a fixed model list

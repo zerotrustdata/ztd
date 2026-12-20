@@ -294,14 +294,6 @@ func streamLoop(t *testing.T, w http.ResponseWriter, r *http.Request, model stri
 	t.Errorf("scripted Ollama: a looping %q turn streamed %d bytes without being stopped", model, scriptedLoopBytes)
 }
 
-// LoadedModels returns every model tag the Operator's load step made
-// resident, in load order. A model already resident is not loaded again.
-func (p *ScriptedOllama) LoadedModels() []string {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return append([]string(nil), p.loads...)
-}
-
 // ReleasedModels returns every model tag a keep-alive 0 release unloaded, in
 // release order.
 func (p *ScriptedOllama) ReleasedModels() []string {

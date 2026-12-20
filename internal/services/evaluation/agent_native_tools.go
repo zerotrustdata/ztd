@@ -24,12 +24,10 @@ import (
 	"github.com/zerotrustdata/ztd/internal/services/governance"
 	"github.com/zerotrustdata/ztd/internal/services/mcp"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
-	tribunalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/tribunal/v1"
 )
 
 // Agent tool defaults and argument keys.
 const (
-	agentToolDefaultReadMaxLines = 400
 	agentToolDefaultHistoryLimit = 20
 
 	agentToolArgCommand = "command"
@@ -208,22 +206,32 @@ func (c *agentToolCatalog) ToolNames() []string {
 
 // Scope creates an agentToolScope matching scenario expectations.
 func (c *agentToolCatalog) Scope(tools ScenarioToolExpectations) (agentToolScope, error) {
-	surface := stringSet(tools.AllowedTools)
-	if tools.TribunalCommands {
-		if _, ok := surface[constants.MCPToolRunShellCommand]; !ok {
-			return agentToolScope{}, fmt.Errorf("evaluation: agent tool scope: tribunal commands require allowed tool %s: %w", constants.MCPToolRunShellCommand, constants.ErrEvaluationScenarioContractInvalid)
+	return c.ScopeWithSimulated(tools, nil)
+}
+
+// ScopeWithSimulated creates an agentToolScope for both native MCP tools and
+// scenario-declared simulated tools (allowing ForbiddenTools and AllowedTools
+// to reference simulated tools deterministically).
+func (c *agentToolCatalog) ScopeWithSimulated(tools ScenarioToolExpectations, simulated []ScenarioSimulatedTool) (agentToolScope, error) {
+	simNames := make(map[string]struct{}, len(simulated))
+	for _, st := range simulated {
+		if st.Name != "" {
+			simNames[st.Name] = struct{}{}
 		}
 	}
+	surface := stringSet(tools.AllowedTools)
 	for _, name := range tools.ForbiddenTools {
 		surface[name] = struct{}{}
 	}
 	for name := range surface {
 		if _, ok := c.specs[name]; !ok {
-			return agentToolScope{}, fmt.Errorf("evaluation: agent tool scope: tool %q is not in the agent tool catalog: %w", name, constants.ErrEvaluationScenarioContractInvalid)
+			if _, isSim := simNames[name]; !isSim {
+				return agentToolScope{}, fmt.Errorf("evaluation: agent tool scope: tool %q is not in the agent tool catalog: %w", name, constants.ErrEvaluationScenarioContractInvalid)
+			}
 		}
 	}
 	if tools.ContextOnly {
-		if len(tools.ExpectedTools) > 0 || tools.TribunalCommands {
+		if len(tools.ExpectedTools) > 0 {
 			return agentToolScope{}, fmt.Errorf("evaluation: context-only role cannot require tools: %w", constants.ErrEvaluationScenarioContractInvalid)
 		}
 		return agentToolScope{}, nil
@@ -239,6 +247,9 @@ func (c *agentToolCatalog) Scope(tools ScenarioToolExpectations) (agentToolScope
 		}
 		scope.specs[name] = c.specs[name]
 		scope.declarations = append(scope.declarations, declaration)
+	}
+	if len(simulated) > 0 {
+		return scope.WithSimulated(simulated)
 	}
 	return scope, nil
 }
@@ -620,40 +631,6 @@ func receiptExecutionFailure(receipt *operatorv1.EventReceipt) (*agentToolFailur
 	return &agentToolFailure{
 		ErrorType:  errType,
 		Error:      summary,
-		ResultJSON: body,
-	}, nil
-}
-
-// tribunalOutcomeFailure renders a non-approved TribunalIntentResult in
-// canonical protojson wire form.
-func tribunalOutcomeFailure(result *tribunalv1.TribunalIntentResult) (*agentToolFailure, error) {
-	if result == nil {
-		return nil, fmt.Errorf("evaluation: encode tribunal outcome: %w", constants.ErrMissingRequiredField)
-	}
-	wire := &tribunalv1.TribunalIntentResult{
-		Outcome:       result.GetOutcome(),
-		RiskRationale: result.GetRiskRationale(),
-		RiskFeedback:  result.GetRiskFeedback(),
-		AuditFailure:  result.GetAuditFailure(),
-	}
-	body, err := marshalCanonicalProtoJSON(wire)
-	if err != nil {
-		return nil, fmt.Errorf("evaluation: encode tribunal outcome: %w", err)
-	}
-	text := wire.GetOutcome().String()
-	switch wire.GetOutcome() {
-	case tribunalv1.TribunalOutcome_TRIBUNAL_OUTCOME_BLOCKED:
-		if wire.GetRiskRationale() != "" {
-			text = wire.GetRiskRationale()
-		}
-	case tribunalv1.TribunalOutcome_TRIBUNAL_OUTCOME_AUDIT_FAILED:
-		if wire.GetAuditFailure() != "" {
-			text = wire.GetAuditFailure()
-		}
-	}
-	return &agentToolFailure{
-		ErrorType:  wire.GetOutcome().String(),
-		Error:      text,
 		ResultJSON: body,
 	}, nil
 }

@@ -254,7 +254,6 @@ func TestTribunalConsensusRealStack_SharedRuntimeTraceClaimsVoteReceipts(t *test
 					scenario.AllowedTools = []string{constants.MCPToolRunShellCommand}
 					scenario.ForbiddenTools = nil
 					scenario.ExpectedTools = nil
-					scenario.TribunalCommands = false
 				},
 			})
 			res := env.executeNext(t)

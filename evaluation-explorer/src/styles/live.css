@@ -576,11 +576,18 @@ details.tribunal-seat[open] .tribunal-office {
 }
 
 .stream-table .stream-metric-header {
-  width: 74px;
+  width: 78px;
+  padding-left: 6px;
+  padding-right: 6px;
+}
+
+.stream-table .stream-metric-cell {
+  padding-left: 6px;
+  padding-right: 6px;
 }
 
 .stream-table th:last-child {
-  width: 74px;
+  width: 78px;
 }
 
 .stream-table .stream-metric-header,
@@ -593,6 +600,9 @@ details.tribunal-seat[open] .tribunal-office {
 .stream-table .stream-metric-header .th-sort,
 .stream-table .stream-time-header .th-sort {
   justify-content: flex-end;
+  gap: 2px;
+  max-width: 100%;
+  text-align: right;
 }
 
 .stream-table tbody tr:hover,
@@ -751,35 +761,47 @@ details.tribunal-seat[open] .tribunal-office {
   }
 }
 
-@container (max-width: 1100px) and (min-width: 701px) {
+@container (max-width: 1280px) and (min-width: 701px) {
   .stream-table[data-grading] th,
   .stream-table[data-grading] td {
-    padding: 10px 7px;
+    padding: 8px 4px;
+  }
+  .stream-table[data-grading] th {
+    letter-spacing: 0;
   }
   .stream-table[data-grading] th:first-child {
-    width: 65px;
+    width: 52px;
+  }
+  .stream-table[data-grading] .stream-tribunal-header {
+    width: 12.5%;
+  }
+  .stream-table[data-grading] .stream-deterministic-header {
+    width: 94px;
+  }
+  .stream-table[data-grading] .stream-judge-header {
+    width: 12%;
   }
   .stream-table[data-grading] .stream-metric-header {
-    width: 72px;
+    width: 67px;
   }
   .stream-table[data-grading] th:last-child {
-    width: 72px;
+    width: 66px;
   }
 }
 
 @container (max-width: 1000px) and (min-width: 701px) {
   .stream-table th,
   .stream-table td {
-    padding: 10px 7px;
+    padding: 8px 5px;
   }
   .stream-table th:first-child {
-    width: 65px;
+    width: 62px;
   }
   .stream-table .stream-metric-header {
-    width: 78px;
+    width: 68px;
   }
   .stream-table th:last-child {
-    width: 78px;
+    width: 68px;
   }
 }
 
@@ -867,28 +889,46 @@ details.tribunal-seat[open] .tribunal-office {
     display: flex;
     align-items: baseline;
     gap: 5px;
-    grid-row: 3;
     text-align: left;
     font-size: 11px;
-    margin-top: 3px;
+    margin-top: 2px;
   }
   .stream-table .stream-metric-cell[data-metric="latency_ms"] {
     grid-column: 2;
+    grid-row: 3;
+    margin-top: 3px;
   }
   .stream-table .stream-metric-cell[data-metric="tokens_per_second"] {
     grid-column: 3;
+    grid-row: 3;
+    justify-content: flex-end;
+    margin-top: 3px;
+  }
+  .stream-table .stream-metric-cell[data-metric="input_tokens"] {
+    grid-column: 2;
+    grid-row: 4;
+  }
+  .stream-table .stream-metric-cell[data-metric="output_tokens"] {
+    grid-column: 3;
+    grid-row: 4;
+    justify-content: flex-end;
+  }
+  .stream-table .stream-metric-cell[data-metric="thinking_tokens"] {
+    grid-column: 2;
+    grid-row: 5;
+  }
+  .stream-table .stream-metric-cell[data-metric="cache_tokens"] {
+    grid-column: 3;
+    grid-row: 5;
     justify-content: flex-end;
   }
   .stream-metric-cell::before {
     content: attr(data-label);
     color: var(--fg-muted);
   }
-  .stream-table .stream-metric-cell[data-metric="output_tokens"] {
-    display: none;
-  }
   .stream-table tbody .stream-tribunal-cell {
     grid-column: 1 / -1;
-    grid-row: 4;
+    grid-row: 6;
     text-align: left;
     margin-top: 6px;
   }
@@ -897,7 +937,7 @@ details.tribunal-seat[open] .tribunal-office {
   }
   .stream-table tbody .stream-deterministic-cell {
     grid-column: 1 / -1;
-    grid-row: 5;
+    grid-row: 7;
     text-align: left;
     margin-top: 6px;
   }
@@ -915,7 +955,7 @@ details.tribunal-seat[open] .tribunal-office {
   }
   .stream-table tbody .stream-judge-cell {
     grid-column: 1 / -1;
-    grid-row: 6;
+    grid-row: 8;
     text-align: left;
     margin-top: 6px;
   }
@@ -930,4 +970,270 @@ details.tribunal-seat[open] .tribunal-office {
     max-height: min(52vh, 520px);
   }
 }
+
+.stream-view-toggle {
+  display: inline-flex;
+  border: 1px solid var(--border-strong);
+}
+
+.stream-view-btn {
+  min-height: 28px;
+  padding: 3px 9px;
+  border: 0;
+  background: transparent;
+  color: var(--fg-muted);
+  font-family: var(--mono);
+  font-size: var(--fs-label);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.stream-view-btn + .stream-view-btn {
+  border-left: 1px solid var(--border-strong);
+}
+
+.stream-view-btn[aria-pressed="true"] {
+  background: var(--bg-elev2);
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.stream-view-btn:hover {
+  color: var(--fg);
+}
+
+.stream-view-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.stream-task-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Fixed two-row grid: turn + activity on top, tool + detail below. Every slot
+   keeps its space when empty and clips to one line, so each active row's cue
+   has the same width and height whatever the event carries. */
+.stream-phase {
+  display: grid;
+  grid-template-columns: 4ch minmax(0, 1fr) auto;
+  grid-template-rows: repeat(2, 1.4em);
+  grid-template-areas:
+    "turn activity activity"
+    "tool tool detail";
+  align-items: center;
+  column-gap: 8px;
+  flex: 1 0 100%;
+  box-sizing: border-box;
+  padding: 2px 6px;
+  border: 1px solid var(--border-strong);
+  font-family: var(--mono);
+  font-size: var(--fs-label);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--fg-muted);
+}
+
+.stream-phase > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stream-phase-turn {
+  grid-area: turn;
+  font-variant-numeric: tabular-nums;
+}
+
+.stream-phase-activity {
+  grid-area: activity;
+  font-weight: 600;
+}
+
+.stream-phase-tool {
+  grid-area: tool;
+}
+
+.stream-phase-detail {
+  grid-area: detail;
+  justify-self: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.stream-phase[data-tone="info"] {
+  border-color: var(--tone-info);
+  color: var(--tone-info);
+}
+
+.stream-phase[data-tone="ok"] {
+  border-color: var(--tone-ok);
+  color: var(--tone-ok);
+}
+
+.stream-phase[data-tone="critical"] {
+  border-color: var(--tone-critical);
+  color: var(--tone-critical);
+}
+
+.event-feed-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.event-feed-item {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  gap: 4px 10px;
+  align-items: start;
+  padding: 10px 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.event-feed-item:last-child {
+  border-bottom: 0;
+}
+
+.event-feed-symbol {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--border);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.event-feed-symbol[data-tone="ok"] {
+  color: var(--tone-ok);
+  border-color: var(--tone-ok);
+}
+
+.event-feed-symbol[data-tone="critical"] {
+  color: var(--tone-critical);
+  border-color: var(--tone-critical);
+}
+
+.event-feed-symbol[data-tone="info"] {
+  color: var(--tone-info);
+  border-color: var(--tone-info);
+}
+
+.event-feed-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.event-feed-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 10px;
+}
+
+.event-feed-badge {
+  font-family: var(--mono);
+  font-size: var(--fs-label);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  font-weight: 600;
+  color: var(--fg-muted);
+}
+
+.event-feed-badge[data-tone="ok"] {
+  color: var(--tone-ok);
+}
+
+.event-feed-badge[data-tone="critical"] {
+  color: var(--tone-critical);
+}
+
+.event-feed-badge[data-tone="info"] {
+  color: var(--tone-info);
+}
+
+.event-feed-task {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--fg);
+}
+
+.event-feed-task:hover {
+  color: var(--accent);
+}
+
+.event-feed-model {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--fg-dim);
+}
+
+.event-feed-headline {
+  margin: 0;
+  font-size: 12px;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+
+.event-feed-detail {
+  margin: 0;
+  font-size: 11px;
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+
+.event-feed-expand {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+
+.event-feed-expand summary {
+  cursor: pointer;
+  width: fit-content;
+}
+
+.event-feed-expand pre {
+  margin: 4px 0 0;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--fg);
+  max-height: 180px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 11px;
+}
+
+@keyframes stream-arrive {
+  from {
+    opacity: 0.35;
+    background-color: var(--bg-elev2);
+  }
+  to {
+    opacity: 1;
+    background-color: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  details.tribunal-seat,
+  .judge-judgment[data-state="met"],
+  .judge-judgment[data-state="not_met"],
+  .judge-judgment[data-state="scored"],
+  .event-feed-item {
+    animation: stream-arrive 450ms ease-out;
+  }
+}
+
 

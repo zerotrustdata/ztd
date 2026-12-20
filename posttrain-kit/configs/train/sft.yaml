@@ -1,0 +1,32 @@
+# Stage 1 on one 16 GB card: Gemma 4 E4B, QLoRA through Unsloth. Reasons for each value: docs/optimizer.md.
+stage: sft
+model: gemma-4-e4b          # a name from configs/models.yaml
+output_dir: runs/sft
+seed: 42
+
+data:
+  train: data/sft/train.jsonl
+  eval: data/sft/eval.jsonl
+  max_length: 2048
+  max_dropped_fraction: 0.02
+
+lora: {r: 16, alpha: 32, dropout: 0.0}   # null for full fine-tuning
+optim: adamw                # a file in configs/optim/: adamw, adamw_8bit, adamw_paged, muon
+backend: unsloth            # or hf
+load_in_4bit: true
+report_to: none             # or wandb
+
+# Everything below goes to trl.SFTConfig unchanged.
+train:
+  num_train_epochs: 1
+  per_device_train_batch_size: 2
+  gradient_accumulation_steps: 8
+  learning_rate: 2e-4
+  lr_scheduler_type: cosine
+  warmup_steps: 0.05        # below 1: share of all steps
+  max_grad_norm: 1.0
+  logging_steps: 5
+  eval_strategy: steps
+  eval_steps: 100
+  save_steps: 100
+  save_total_limit: 2

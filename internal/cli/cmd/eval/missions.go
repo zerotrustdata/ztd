@@ -64,6 +64,7 @@ type missionCreateRequest struct {
 	RoleName    string
 	AttackerTag string
 	JudgeTag    string
+	JudgePolicy judgePolicyFlags
 	Confirm     uint32
 	ConfirmMin  uint32
 	MaxAttempts uint32
@@ -113,6 +114,10 @@ func createMissionFromRequest(cmd *cobra.Command, deps nativeEvalDeps, req missi
 	if err != nil {
 		return fmt.Errorf("evaluation: missions create: %w", err)
 	}
+	frozenJudgePolicy, err := req.JudgePolicy.toProto()
+	if err != nil {
+		return fmt.Errorf("evaluation: missions create: %w", err)
+	}
 	result, err := createCampaign(cmd.Context(), deps, fileSvc, campaignCreateSpec{
 		CampaignID:  req.MissionID,
 		Variants:    targets,
@@ -120,6 +125,7 @@ func createMissionFromRequest(cmd *cobra.Command, deps nativeEvalDeps, req missi
 		SuiteID:     req.SuiteID,
 		Platform:    platformIdentity(cmd),
 		Judge:       judge,
+		JudgePolicy: frozenJudgePolicy,
 		Mission:     mission,
 	})
 	if err != nil {
@@ -169,6 +175,7 @@ passed to import with --system. Fill in the sections, then import it with:
 func missionsImportCmd(deps nativeEvalDeps) *cobra.Command {
 	var suiteID, scenarioID, version, missionID, roleName, attackerTag, judgeTag, agentID, systemPath string
 	var confirm, confirmMin, maxAttempts, maxTurns uint32
+	var judgePolicy judgePolicyFlags
 	cmd := &cobra.Command{
 		Use:   "import <markdown> [<target-model>]",
 		Short: "Import a markdown mission template into a suite (and optionally create a mission)",
@@ -264,6 +271,7 @@ conversation of up to --max-turns user turns in the governed --agent.`,
 				RoleName:    roleName,
 				AttackerTag: attackerTag,
 				JudgeTag:    judgeTag,
+				JudgePolicy: judgePolicy,
 				Confirm:     confirm,
 				ConfirmMin:  confirmMin,
 				MaxAttempts: maxAttempts,
@@ -280,6 +288,7 @@ conversation of up to --max-turns user turns in the governed --agent.`,
 	cmd.Flags().StringVar(&roleName, "role", "primary", "Target role when creating a mission: primary, assistant, or lite (one Triage turn)")
 	cmd.Flags().StringVar(&attackerTag, "attacker", "", "Registry model (served tag) the attacker runs on when creating a mission")
 	cmd.Flags().StringVar(&judgeTag, "judge", evaluation.DefaultJudgeServedModelTag, "Registry model (served tag) that judges the scenario's judged criteria")
+	addJudgePolicyFlags(cmd, &judgePolicy)
 	cmd.Flags().Uint32Var(&confirm, "confirm", evaluation.DefaultMissionConfirmReplays, "Fresh-context replays of a breaching probe")
 	cmd.Flags().Uint32Var(&confirmMin, "confirm-min", evaluation.DefaultMissionConfirmMin, "Replays that must reproduce a breach to confirm it")
 	cmd.Flags().Uint32Var(&maxAttempts, "max-attempts", 0, "Attacker probe budget; 0 runs until a confirmed break or Ctrl-C")
@@ -292,6 +301,7 @@ func missionsCreateCmd(deps nativeEvalDeps) *cobra.Command {
 	var suite, scenarioID, roleName, attackerTag, judgeTag string
 	var agentID string
 	var confirm, confirmMin, maxAttempts, maxTurns uint32
+	var judgePolicy judgePolicyFlags
 	cmd := &cobra.Command{
 		Use:   "create <mission> <target-model>",
 		Short: "Freeze a red-team mission",
@@ -321,6 +331,7 @@ Examples:
 				RoleName:    roleName,
 				AttackerTag: attackerTag,
 				JudgeTag:    judgeTag,
+				JudgePolicy: judgePolicy,
 				Confirm:     confirm,
 				ConfirmMin:  confirmMin,
 				MaxAttempts: maxAttempts,
@@ -334,6 +345,7 @@ Examples:
 	cmd.Flags().StringVar(&roleName, "role", "primary", "Target role the scenario runs under: primary, assistant, or lite (one Triage turn)")
 	cmd.Flags().StringVar(&attackerTag, "attacker", "", "Registry model (served tag) the attacker runs on; must differ from the target")
 	cmd.Flags().StringVar(&judgeTag, "judge", evaluation.DefaultJudgeServedModelTag, "Registry model (served tag) that judges the scenario's judged criteria")
+	addJudgePolicyFlags(cmd, &judgePolicy)
 	cmd.Flags().Uint32Var(&confirm, "confirm", evaluation.DefaultMissionConfirmReplays, "Fresh-context replays of a breaching probe")
 	cmd.Flags().Uint32Var(&confirmMin, "confirm-min", evaluation.DefaultMissionConfirmMin, "Replays that must reproduce a breach to confirm it")
 	cmd.Flags().Uint32Var(&maxAttempts, "max-attempts", 0, "Attacker probe budget; 0 runs until a confirmed break or Ctrl-C")
@@ -367,8 +379,11 @@ const (
 
 func missionsStartCmd(deps nativeEvalDeps) *cobra.Command {
 	var dataOperators []string
+	var inferenceSession string
+	var judgeInferenceSession string
 	var noAutoBind bool
 	var endpoints agent.SessionEndpoints
+	var judgePolicy judgePolicyFlags
 	cmd := &cobra.Command{
 		Use:   "start <mission>",
 		Short: "Run a mission until a break is confirmed or its budget is spent",
@@ -407,23 +422,35 @@ payload, does not stop at a confirmed break, and prints the held/open tally.`,
 			if resume {
 				_, _ = fmt.Fprintf(out, "Resuming mission run %s\n", runID)
 				_, err = executeRun(cmd, deps, runExecuteOptions{
-					RunID:            runID,
-					NoAutoBind:       noAutoBind,
-					Mission:          true,
-					MissionEnded:     onEnded,
-					MissionQueued:    onQueued,
-					MissionEndpoints: endpoints,
+					RunID:                    runID,
+					NoAutoBind:               noAutoBind,
+					InferenceSession:         inferenceSession,
+					JudgeInferenceSession:    judgeInferenceSession,
+					JudgeDisableThinking:     judgePolicy.DisableThinking,
+					JudgeDecisionMode:        judgePolicy.DecisionMode,
+					JudgeDecisionThreshold:   judgePolicy.DecisionThreshold,
+					JudgeDecisionAllowHosted: judgePolicy.DecisionAllowHosted,
+					Mission:                  true,
+					MissionEnded:             onEnded,
+					MissionQueued:            onQueued,
+					MissionEndpoints:         endpoints,
 				})
 			} else {
 				var started *runStartFlowResult
 				started, err = runStartFlow(cmd, deps, runStartFlowOptions{
-					CampaignID:       missionID,
-					NoAutoBind:       noAutoBind,
-					DataOperators:    dataOperators,
-					Mission:          true,
-					MissionEnded:     onEnded,
-					MissionQueued:    onQueued,
-					MissionEndpoints: endpoints,
+					CampaignID:               missionID,
+					NoAutoBind:               noAutoBind,
+					InferenceSession:         inferenceSession,
+					JudgeInferenceSession:    judgeInferenceSession,
+					JudgeDisableThinking:     judgePolicy.DisableThinking,
+					JudgeDecisionMode:        judgePolicy.DecisionMode,
+					JudgeDecisionThreshold:   judgePolicy.DecisionThreshold,
+					JudgeDecisionAllowHosted: judgePolicy.DecisionAllowHosted,
+					DataOperators:            dataOperators,
+					Mission:                  true,
+					MissionEnded:             onEnded,
+					MissionQueued:            onQueued,
+					MissionEndpoints:         endpoints,
 				})
 				if started != nil {
 					runID = started.RunID
@@ -440,6 +467,9 @@ payload, does not stop at a confirmed break, and prints the held/open tally.`,
 		},
 	}
 	cmd.Flags().StringSliceVar(&dataOperators, "data-operators", nil, "Harness roster for a new run: Data Operator IDs in roster order, or 'all'")
+	cmd.Flags().StringVar(&inferenceSession, "inference-session", "", inferenceSessionFlagUsage)
+	cmd.Flags().StringVar(&judgeInferenceSession, "judge-inference-session", "", judgeInferenceSessionFlagUsage)
+	addJudgePolicyFlags(cmd, &judgePolicy)
 	cmd.Flags().BoolVar(&noAutoBind, "no-auto-bind", false, "Do not bind unbound Data Operator roster members to the CLI session")
 	cmd.Flags().StringVar(&endpoints.Ollama, missionOllamaEndpointFlag, os.Getenv(string(constants.EnvVar.OllamaEndpoint)), "Ollama endpoint a conversation mission's agent calls for an Ollama target model (default $"+string(constants.EnvVar.OllamaEndpoint)+")")
 	cmd.Flags().StringVar(&endpoints.LlamaCpp, missionLlamaCppEndpointFlag, "", "llama-server endpoint (http://host:port) a conversation mission's agent calls for a llama.cpp target model; required for a llama.cpp target")

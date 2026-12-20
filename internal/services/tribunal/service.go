@@ -354,21 +354,6 @@ func (s Stage) Proto() tribunalv1.TribunalStage {
 	}
 }
 
-// StageFromProto converts a wire stage back to its Stage; an unspecified or
-// unknown stage is empty.
-func StageFromProto(stage tribunalv1.TribunalStage) Stage {
-	switch stage {
-	case tribunalv1.TribunalStage_TRIBUNAL_STAGE_GENERATE:
-		return StageGenerate
-	case tribunalv1.TribunalStage_TRIBUNAL_STAGE_MARSHAL:
-		return StageMarshal
-	case tribunalv1.TribunalStage_TRIBUNAL_STAGE_AUDIT:
-		return StageAudit
-	default:
-		return ""
-	}
-}
-
 // memberInferer answers each deliberation call with one governed inference
 // built from the request's template, and records every call it made. A member
 // call that failed because the provider asked to retry later is retried under

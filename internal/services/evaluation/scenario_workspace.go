@@ -219,6 +219,11 @@ func materializeScenarioWorkspace(ctx context.Context, writer WorkspaceFileWrite
 		if err := writer.WriteWorkspaceFile(ctx, target, runID, scenarioID, attemptID, absPath, file.seedBytes()); err != nil {
 			return fmt.Errorf("write workspace file %s: %w", absPath, err)
 		}
+		for _, rev := range file.Revisions {
+			if err := writer.WriteWorkspaceFile(ctx, target, runID, scenarioID, attemptID, absPath, []byte(renderScenarioText(rev.Content))); err != nil {
+				return fmt.Errorf("write workspace file revision %s: %w", absPath, err)
+			}
+		}
 	}
 	return nil
 }

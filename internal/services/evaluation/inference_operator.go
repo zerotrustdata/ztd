@@ -15,7 +15,6 @@ import (
 
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
-	tribunalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/tribunal/v1"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/services/operatorcapability"
@@ -214,12 +213,11 @@ type GovernedInferenceDispatcher interface {
 	DispatchInference(ctx context.Context, req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error)
 }
 
-// AgentInferenceDispatcher is the agent executor's Gateway inference surface:
-// governed inference, and Tribunal intents whose member calls are governed
-// inferences under the same app identity (POST /api/v1/operators/intents).
+// AgentInferenceDispatcher is the agent executor's Gateway inference surface.
+// Evaluations dispatch only governed inference and governed tool commands;
+// Tribunal engagement is owned internally by the Gateway's active posture.
 type AgentInferenceDispatcher interface {
 	GovernedInferenceDispatcher
-	DispatchIntent(ctx context.Context, req *tribunalv1.TribunalIntentRequest) (*tribunalv1.TribunalIntentResult, error)
 }
 
 // operatorLoadStateToEvaluation maps the operator-layer model load

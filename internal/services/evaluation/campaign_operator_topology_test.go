@@ -347,3 +347,60 @@ func TestResolveCampaignOperatorTopologyWithJudge_SplitsSubjectAndJudgeOperators
 	assert.False(t, combined.HasSeparateJudgeInference())
 	assert.Equal(t, "op-beepboop", combined.EffectiveJudgeInference().OperatorID)
 }
+
+func TestResolveCampaignOperatorTopologyWithJudgeSession_PinsExplicitJudgeAmongMultipleLlamaCpp(t *testing.T) {
+	t.Parallel()
+	subjectSigner := oracletest.NewSigner(t)
+	beepSigner := oracletest.NewSigner(t)
+	livingSigner := oracletest.NewSigner(t)
+
+	metaOp := anchoredOperator(topologyOperator("op-meta", "sess-meta", constants.OperatorCapabilityData, constants.OperatorCapabilityInference), subjectSigner)
+	metaOp.RuntimeConfig.InferenceHostedProviders = []string{constants.InferenceProviderMeta}
+
+	beepOp := anchoredOperator(topologyOperator("op-beepboop", "sess-beepboop", constants.OperatorCapabilityData, constants.OperatorCapabilityInference), beepSigner)
+	beepOp.RuntimeConfig.InferenceLlamacppEndpoint = "http://127.0.0.1:11481"
+
+	livingOp := anchoredOperator(topologyOperator("op-livingroom", "sess-livingroom", constants.OperatorCapabilityData, constants.OperatorCapabilityInference), livingSigner)
+	livingOp.RuntimeConfig.InferenceLlamacppEndpoint = "http://127.0.0.1:11480"
+
+	operators := []*operatorv1.OperatorDocument{metaOp, beepOp, livingOp}
+
+	// Without explicit judge session, two llamacpp Operators are ambiguous.
+	_, err := ResolveCampaignOperatorTopologyWithJudge(
+		operators,
+		"sess-meta",
+		DataFleetSelection{OperatorIDs: []string{"op-meta"}},
+		[]string{constants.InferenceProviderMeta},
+		[]string{constants.InferenceProviderLlamaCpp},
+	)
+	require.ErrorIs(t, err, constants.ErrInferenceOperatorAmbiguous)
+
+	// Pinning judge session resolves hosted subject + livingroom judge cleanly.
+	topology, err := ResolveCampaignOperatorTopologyWithJudgeSession(
+		operators,
+		"sess-meta",
+		"sess-livingroom",
+		DataFleetSelection{OperatorIDs: []string{"op-meta"}},
+		[]string{constants.InferenceProviderMeta},
+		[]string{constants.InferenceProviderLlamaCpp},
+	)
+	require.NoError(t, err)
+	assert.Equal(t, "op-meta", topology.Inference.OperatorID)
+	assert.True(t, topology.HasSeparateJudgeInference())
+	assert.Equal(t, "op-livingroom", topology.EffectiveJudgeInference().OperatorID)
+	assert.Equal(t, "sess-livingroom", topology.EffectiveJudgeInference().OperatorSessionID)
+
+	// Also supports splitting two llamacpp GPUs: beepboop subject + livingroom judge.
+	splitLocal, err := ResolveCampaignOperatorTopologyWithJudgeSession(
+		operators,
+		"sess-beepboop",
+		"sess-livingroom",
+		DataFleetSelection{OperatorIDs: []string{"op-meta"}},
+		[]string{constants.InferenceProviderLlamaCpp},
+		[]string{constants.InferenceProviderLlamaCpp},
+	)
+	require.NoError(t, err)
+	assert.Equal(t, "op-beepboop", splitLocal.Inference.OperatorID)
+	assert.True(t, splitLocal.HasSeparateJudgeInference())
+	assert.Equal(t, "op-livingroom", splitLocal.EffectiveJudgeInference().OperatorID)
+}

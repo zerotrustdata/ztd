@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/response"
 	"github.com/zerotrustdata/ztd/internal/testutil"
 )
@@ -71,4 +72,32 @@ func TestPublicFeedControllerHandlePublicFeedBatches_RejectsNonPost(t *testing.T
 	controller.handlePublicFeedBatches(rr, req)
 
 	assert.Equal(t, http.StatusMethodNotAllowed, rr.Code)
+}
+
+func TestAssignOrValidateBatchSequences(t *testing.T) {
+	t.Parallel()
+
+	// All-zero sequences are assigned contiguously from nextSequence.
+	auto := []models.PublicFeedRecord{{Sequence: 0}, {Sequence: 0}, {Sequence: 0}}
+	require.NoError(t, assignOrValidateBatchSequences(auto, 42))
+	assert.Equal(t, int64(42), auto[0].Sequence)
+	assert.Equal(t, int64(43), auto[1].Sequence)
+	assert.Equal(t, int64(44), auto[2].Sequence)
+
+	// Explicit matching sequences pass unchanged.
+	explicit := []models.PublicFeedRecord{{Sequence: 10}, {Sequence: 11}}
+	require.NoError(t, assignOrValidateBatchSequences(explicit, 10))
+	assert.Equal(t, int64(10), explicit[0].Sequence)
+	assert.Equal(t, int64(11), explicit[1].Sequence)
+
+	// Mixed zero/explicit, negative, and out-of-order sequences fail closed.
+	for _, bad := range [][]models.PublicFeedRecord{
+		{{Sequence: 0}, {Sequence: 43}},
+		{{Sequence: 10}, {Sequence: 0}},
+		{{Sequence: -1}},
+		{{Sequence: 9}, {Sequence: 10}},
+		{{Sequence: 10}, {Sequence: 12}},
+	} {
+		require.ErrorIs(t, assignOrValidateBatchSequences(bad, 10), constants.ErrPublicFeedSequenceOutOfOrder)
+	}
 }

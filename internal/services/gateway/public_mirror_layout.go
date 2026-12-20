@@ -48,19 +48,29 @@ const (
 type publicMirrorLayoutCache struct {
 	// pointerMu orders pointer composition, signing, and memoization so
 	// revisions advance in the order they are served.
+	// Lock ordering: pointerMu MUST be acquired before writeMu when both are
+	// held. Code holding writeMu MUST NOT acquire pointerMu.
 	pointerMu sync.Mutex
 	signer    func(models.PublicFeedPointer) (models.PublicFeedPointer, error)
 	// pointer is the last served pointer. pointerContent is its content with
-	// the revision, generation time, and signature cleared.
+	// the revision, generation time, and signature cleared. pointerEpoch is the
+	// layout epoch at which pointer was installed.
 	pointer        models.PublicFeedPointer
 	pointerContent models.PublicFeedPointer
+	pointerEpoch   uint64
 
 	// offlineBootstraps holds the read model of each source with no accepted batch.
 	// The mirror's writeMu guards it.
 	offlineBootstraps map[string]cachedBootstrapSnapshot
-	// readModels retains only compressed bodies. writeMu guards these fields,
-	// and withdrawals invalidate every retained body and any in-flight build.
+	// readModels retains only compressed bodies. writeMu guards these fields.
+	// feedWithdrawalVersion (feed epoch) advances only on dataset/feed
+	// withdrawal and tags feed-derived state (snapshotIndex, detailWindows).
+	// readModelWithdrawalVersion (layout epoch) advances on dataset withdrawal,
+	// proof withdrawal, and legacy full-manifest replacement and tags layout
+	// state (retained readModels, bootstrapCache, bootstrapBuilds, and pointer
+	// installation).
 	readModels                 []publicLayoutReadModel
+	feedWithdrawalVersion      uint64
 	readModelWithdrawalVersion uint64
 }
 
@@ -92,6 +102,7 @@ func (m *PublicMirrorServer) SetPointerSigner(sign func(models.PublicFeedPointer
 	defer m.layout.pointerMu.Unlock()
 	m.layout.signer = sign
 	m.layout.pointerContent = models.PublicFeedPointer{}
+	m.layout.pointerEpoch = 0
 }
 
 // layoutSource captures one source's summary and freshness coherently. The summary
@@ -137,7 +148,7 @@ func (m *PublicMirrorServer) LayoutState(ctx context.Context, requestedSource st
 	if err != nil {
 		return PublicLayoutState{}, err
 	}
-	runs, err := m.activePublicRuns(ctx, sourceID, readModel.freshness)
+	runs, err := m.activePublicRuns(ctx, sourceID, readModel.cursor.freshness)
 	if err != nil {
 		return PublicLayoutState{}, err
 	}
@@ -149,11 +160,11 @@ func (m *PublicMirrorServer) LayoutState(ctx context.Context, requestedSource st
 		Active:          len(runs) > 0,
 		GeneratedAt:     time.Now().UTC(),
 	}
-	if summary != nil {
-		pointer.HighWaterSequence = readModel.sequence
-		pointer.FeedChainHash = readModel.feedChainHash
-		pointer.WithdrawalDigest = readModel.withdrawalDigest
-		pointer.HistoryFirstSequence = summary.RetainedFromSequence
+	if summary != nil || readModel.cursor.feedChainHash != "" {
+		pointer.HighWaterSequence = readModel.cursor.sequence
+		pointer.FeedChainHash = readModel.cursor.feedChainHash
+		pointer.WithdrawalDigest = readModel.cursor.withdrawalDigest
+		pointer.HistoryFirstSequence = readModel.retainedFromSequence
 	}
 	root := ""
 	head, found, err := m.store.ProofHead(ctx, sourceID)
@@ -163,7 +174,14 @@ func (m *PublicMirrorServer) LayoutState(ctx context.Context, requestedSource st
 	if found {
 		root = head.ProofRootSHA256
 	}
-	return PublicLayoutState{Pointer: pointer, ProofRootSHA256: root, ReadModelGzip: readModel.gzipBytes, ActiveRuns: runs, DetailReleaseSeries: readModel.detailSeries}, nil
+	return PublicLayoutState{
+		Pointer:             pointer,
+		ProofRootSHA256:     root,
+		ReadModelGzip:       readModel.gzipBytes,
+		ActiveRuns:          runs,
+		DetailReleaseSeries: readModel.detailSeries,
+		layoutEpoch:         readModel.cursor.layoutEpoch,
+	}, nil
 }
 
 // LayoutDatasetsSince returns the datasets of current records accepted after sequence.
@@ -287,21 +305,27 @@ func (m *PublicMirrorServer) OpenLayoutProof(ctx context.Context, artifactID str
 // layoutReadModel returns the bootstrap read model and its digest, the SHA-256
 // of the uncompressed bytes.
 func (m *PublicMirrorServer) layoutReadModel(ctx context.Context, sourceID string) (cachedBootstrapSnapshot, string, error) {
-	cached, err := m.currentBootstrapCached(ctx, sourceID)
-	if err != nil {
-		return cachedBootstrapSnapshot{}, "", fmt.Errorf("mirror layout: read model: %w", err)
+	for attempt := 0; attempt < 4; attempt++ {
+		cached, err := m.currentBootstrapCached(ctx, sourceID)
+		if err != nil {
+			return cachedBootstrapSnapshot{}, "", fmt.Errorf("mirror layout: read model: %w", err)
+		}
+		sum := sha256.Sum256(cached.jsonBytes)
+		digest := hex.EncodeToString(sum[:])
+		m.writeMu.Lock()
+		if cached.cursor.feedEpoch != m.layout.feedWithdrawalVersion ||
+			cached.cursor.layoutEpoch != m.layout.readModelWithdrawalVersion {
+			m.writeMu.Unlock()
+			continue
+		}
+		err = m.retainLayoutReadModel(sourceID, digest, cached.gzipBytes)
+		m.writeMu.Unlock()
+		if err != nil {
+			return cachedBootstrapSnapshot{}, "", err
+		}
+		return cached, digest, nil
 	}
-	sum := sha256.Sum256(cached.jsonBytes)
-	digest := hex.EncodeToString(sum[:])
-	m.writeMu.Lock()
-	defer m.writeMu.Unlock()
-	if cached.withdrawalVersion != m.layout.readModelWithdrawalVersion {
-		return cachedBootstrapSnapshot{}, "", fmt.Errorf("mirror layout: withdrawal during read model build: %w", constants.ErrPublicFeedPointerInvalid)
-	}
-	if err := m.retainLayoutReadModel(sourceID, digest, cached.gzipBytes); err != nil {
-		return cachedBootstrapSnapshot{}, "", err
-	}
-	return cached, digest, nil
+	return cachedBootstrapSnapshot{}, "", fmt.Errorf("mirror layout: withdrawal during read model build: %w", constants.ErrPublicFeedPointerInvalid)
 }
 
 // retainLayoutReadModel remembers a body before advertising its digest. The
@@ -340,11 +364,32 @@ func (m *PublicMirrorServer) pruneLayoutReadModels(now time.Time) {
 	})
 }
 
-// discardLayoutReadModels invalidates retained bodies and builds that started
-// before a committed withdrawal. The caller holds writeMu.
+// discardLayoutReadModels invalidates retained layout bodies, cached
+// bootstraps, and in-flight bootstrap builds after a proof withdrawal or legacy
+// full-manifest replacement without discarding the feed-derived snapshot index
+// or detail windows. The caller holds writeMu.
 func (m *PublicMirrorServer) discardLayoutReadModels() {
 	m.layout.readModels = nil
+	m.layout.offlineBootstraps = nil
 	m.layout.readModelWithdrawalVersion++
+	m.bootstrapCache = nil
+	m.bootstrapBuildMu.Lock()
+	for _, flight := range m.bootstrapBuilds {
+		flight.cancelAndMarkObsolete()
+	}
+	m.bootstrapBuilds = nil
+	m.bootstrapFailures = nil
+	m.bootstrapBuildMu.Unlock()
+}
+
+// discardFeedAndLayoutReadModels invalidates both feed-derived state
+// (snapshotIndex, detailWindows) and layout read models after a dataset
+// withdrawal. The caller holds writeMu.
+func (m *PublicMirrorServer) discardFeedAndLayoutReadModels() {
+	m.layout.feedWithdrawalVersion++
+	m.snapshotIndex = nil
+	m.detailWindows = nil
+	m.discardLayoutReadModels()
 }
 
 // activePublicRuns returns the runs whose latest explorer summary is queued or
@@ -356,6 +401,18 @@ func (m *PublicMirrorServer) activePublicRuns(ctx context.Context, sourceID stri
 	case models.CampaignFreshnessSourceOffline, models.CampaignFreshnessIntentionallyStopped, models.CampaignFreshnessSafetyStopped:
 		return []models.PublicLiveRun{}, nil
 	}
+	m.writeMu.Lock()
+	resolvedID, summary := m.sourceView(sourceID)
+	if summary != nil {
+		if idx := m.snapshotIndex[resolvedID]; idx != nil &&
+			idx.feedEpoch == m.layout.feedWithdrawalVersion &&
+			idx.sequence == summary.HighWaterSequence {
+			runs := idx.activeRuns()
+			m.writeMu.Unlock()
+			return runs, nil
+		}
+	}
+	m.writeMu.Unlock()
 	records, err := m.store.snapshotRecordsOfKind(ctx, sourceID, constants.ExplorerKindEvaluationSummary)
 	if err != nil {
 		return nil, fmt.Errorf("mirror layout: read summary records: %w", err)
@@ -528,35 +585,77 @@ func (m *PublicMirrorServer) writePublicLayoutBody(w http.ResponseWriter, conten
 
 // handleLayoutPointer serves pointer.json. The pointer is served unchanged
 // while its content is the same, so the revision advances only with content.
+// Pointer installation and early-return serving recheck the layout epoch under
+// writeMu (lock order: pointerMu -> writeMu) so an older request cannot install
+// or serve a pre-withdrawal pointer.
 func (m *PublicMirrorServer) handleLayoutPointer(w http.ResponseWriter, r *http.Request) {
 	if !publicLayoutGET(w, r) {
 		return
 	}
 	sourceID, _ := m.sourceView(r.URL.Query().Get("source"))
-	m.layout.pointerMu.Lock()
-	defer m.layout.pointerMu.Unlock()
-	state, err := m.LayoutState(r.Context(), sourceID)
-	if err != nil {
-		m.writeStoreUnavailable(w, r, "mirror: compose layout pointer", err)
-		return
-	}
-	pointer := state.Pointer
-	content := publicPointerContent(pointer)
-	if content != m.layout.pointerContent {
+	for attempt := 0; attempt < 4; attempt++ {
+		state, err := m.LayoutState(r.Context(), sourceID)
+		if err != nil {
+			m.writeStoreUnavailable(w, r, "mirror: compose layout pointer", err)
+			return
+		}
+		if m.afterLayoutState != nil {
+			m.afterLayoutState(sourceID, state)
+		}
+		pointer := state.Pointer
+		content := publicPointerContent(pointer)
+
+		m.layout.pointerMu.Lock()
+		hasPointer := m.layout.pointerContent.SchemaVersion != ""
+		if hasPointer && m.layout.pointerEpoch > state.layoutEpoch {
+			m.layout.pointerMu.Unlock()
+			continue
+		}
+		if hasPointer && m.layout.pointerEpoch == state.layoutEpoch &&
+			(content == m.layout.pointerContent ||
+				(m.layout.pointerContent.SourceID == content.SourceID &&
+					m.layout.pointerContent.WithdrawalDigest == content.WithdrawalDigest &&
+					m.layout.pointerContent.HighWaterSequence > content.HighWaterSequence)) {
+			m.writeMu.Lock()
+			currentEpoch := m.layout.readModelWithdrawalVersion
+			m.writeMu.Unlock()
+			if currentEpoch != state.layoutEpoch {
+				m.layout.pointerMu.Unlock()
+				continue
+			}
+			served := m.layout.pointer
+			m.layout.pointerMu.Unlock()
+			w.Header().Set(constants.HeaderCacheControl, constants.PublicLayoutCachePointer)
+			m.writeJSON(w, http.StatusOK, served)
+			return
+		}
 		pointer.Revision = nextPublicFeedPointerRevision(m.layout.pointer.Revision, time.Now())
 		if m.layout.signer != nil {
 			signed, err := m.layout.signer(pointer)
 			if err != nil {
+				m.layout.pointerMu.Unlock()
 				m.writeStoreUnavailable(w, r, "mirror: sign layout pointer", err)
 				return
 			}
 			pointer = signed
 		}
+		m.writeMu.Lock()
+		if m.layout.readModelWithdrawalVersion != state.layoutEpoch {
+			m.writeMu.Unlock()
+			m.layout.pointerMu.Unlock()
+			continue
+		}
 		m.layout.pointer = pointer
 		m.layout.pointerContent = content
+		m.layout.pointerEpoch = state.layoutEpoch
+		m.writeMu.Unlock()
+		served := pointer
+		m.layout.pointerMu.Unlock()
+		w.Header().Set(constants.HeaderCacheControl, constants.PublicLayoutCachePointer)
+		m.writeJSON(w, http.StatusOK, served)
+		return
 	}
-	w.Header().Set(constants.HeaderCacheControl, constants.PublicLayoutCachePointer)
-	m.writeJSON(w, http.StatusOK, m.layout.pointer)
+	m.writeStoreUnavailable(w, r, "mirror: compose layout pointer", fmt.Errorf("mirror layout: pointer invalidated by concurrent withdrawal: %w", constants.ErrPublicFeedPointerInvalid))
 }
 
 // handleLayoutReadModel serves the current and recently advertised read models.

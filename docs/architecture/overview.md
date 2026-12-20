@@ -3,8 +3,8 @@ doc_id: overview
 title: Platform Architecture Overview
 audience: maintainers and coding agents
 status: current
-version: v1.15.0
-last_updated: 2026-12-16
+version: v1.15.1
+last_updated: 2026-12-19
 owners:
   - cmd/ztd/
   - internal/cli/
@@ -229,8 +229,8 @@ A single host can run multiple Operator processes concurrently. Each Operator is
 | :--- | :--- | :--- | :--- |
 | **`data`** | Default, `--capabilities data` | Governed tool execution, local shell commands, filesystem operations | Primary PEP for tool execution. Discovered for general command dispatch. |
 | **`inference`** | `--capabilities inference` | Governed LLM inference across one local provider (`ollama` or `llamacpp`) and, optionally, hosted classes enabled by API keys (`INV-OP-CAP-05`; outside the trust boundary, no weight provenance), model registry sync, and Ollama model maintenance (`OLLAMA_MODEL_PULL`, `OLLAMA_MODEL_COPY`) and managed llama.cpp model staging (`LLAMACPP_MODEL_STAGE`) | Serves model queries and caller-retried transient failures; untargeted Data Operator discovery excludes inference-only Operators, while direct targeting permits generic command execution (`INV-OP-CAP-01`). |
-| **`provenance`** | `--capabilities provenance --model-storage-root <path>` (`--model-storage-format ollama\|llamacpp`) | Storage-side model weight attestation and SHA-256 manifest hashing | Read-only witness. Arbitrary command execution is rejected by `ValidateWitnessCommand`. Hosted inference records `HOSTED_PROVIDER_REPORTED` without requiring a local Provenance Operator. |
-| **`observer`** | `--capabilities observer` (optional `--provider-boundary-observer-id <id>`) | Hardware, temperature, power, and residency telemetry sampling | Read-only witness. Arbitrary command execution is rejected by `ValidateWitnessCommand`. Hosted-only campaigns do not require an Observer Operator. |
+| **`provenance`** | `--capabilities provenance --model-storage-root <path>` (`--model-storage-format ollama\|llamacpp`) | Storage-side model weight attestation and SHA-256 manifest hashing | Read-only witness. Arbitrary command execution is rejected by `ValidateWitnessCommand`. Hosted inference records `HOSTED_PROVIDER_REPORTED` without requiring a local Provenance Operator. Witnesses its own host when combined with `inference`; otherwise one dedicated Operator serves the fleet (`INV-PROV-TOPO-02`). |
+| **`observer`** | `--capabilities observer` (optional `--provider-boundary-observer-id <id>`) | Hardware, temperature, power, and residency telemetry sampling | Read-only witness. Arbitrary command execution is rejected by `ValidateWitnessCommand`. Hosted-only campaigns do not require an Observer Operator. Witnesses its own host when combined with `inference`; otherwise one dedicated Operator serves the fleet (`INV-EVAL-WIT-01`). |
 | **`web`** | `--capabilities web` (outbound-only; optional `--web-budget`, `--web-replay-file`) | Governed `web_search` (Tavily) and `web_fetch` (Firecrawl) using keystore-sealed API keys (`ztd vault set-secret`) or deterministic `web-replay.v1` fixtures | Outbound-only (`ErrWebCapabilityOutboundOnly`). Enforces L1 exfiltration/SSRF checks, egress scrubbing, and per-run call budgets. Arbitrary command execution still requires `data`. |
 
 ### Network Topology, Ports, and SPIFFE Identity

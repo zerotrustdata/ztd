@@ -286,6 +286,63 @@ func (s *PublicMirrorStore) snapshotRecords(ctx context.Context, sourceID string
 	return records, nil
 }
 
+// streamSnapshotRecords scans current snapshot rows in ascending sequence order
+// and passes each decoded record to fn without materializing the entire table
+// into a single slice.
+func (s *PublicMirrorStore) streamSnapshotRecords(ctx context.Context, sourceID string, fn func(models.PublicFeedRecord) error) error {
+	rows, err := s.db.QueryWithRetry(ctx, `SELECT sequence, record_type, record_hash, record_bytes FROM snapshot_records r
+		WHERE source_id = ? AND NOT EXISTS (SELECT 1 FROM withdrawn_datasets w WHERE w.source_id = r.source_id AND w.dataset_id = r.dataset_id)
+		ORDER BY sequence`, sourceID)
+	if err != nil {
+		return fmt.Errorf("mirror snapshot: stream current records: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		record, err := scanPublicMirrorRecord(rows)
+		if err != nil {
+			return fmt.Errorf("mirror snapshot: scan current record: %w", err)
+		}
+		if err := fn(record); err != nil {
+			return err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("mirror snapshot: iterate current records: %w", err)
+	}
+	return nil
+}
+
+// streamSnapshotRecordsRange scans current snapshot rows with sequence in
+// (after, through] in ascending order. Unlike the retained feed window, the
+// current snapshot table is never retention-pruned, so a cold seed can catch up
+// across this range even while feed pruning advances RetainedFromSequence.
+func (s *PublicMirrorStore) streamSnapshotRecordsRange(ctx context.Context, sourceID string, after, through int64, fn func(models.PublicFeedRecord) error) error {
+	if through <= after {
+		return nil
+	}
+	rows, err := s.db.QueryWithRetry(ctx, `SELECT sequence, record_type, record_hash, record_bytes FROM snapshot_records r
+		WHERE source_id = ? AND r.sequence > ? AND r.sequence <= ?
+		AND NOT EXISTS (SELECT 1 FROM withdrawn_datasets w WHERE w.source_id = r.source_id AND w.dataset_id = r.dataset_id)
+		ORDER BY sequence`, sourceID, after, through)
+	if err != nil {
+		return fmt.Errorf("mirror snapshot: stream current records range: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		record, err := scanPublicMirrorRecord(rows)
+		if err != nil {
+			return fmt.Errorf("mirror snapshot: scan current record: %w", err)
+		}
+		if err := fn(record); err != nil {
+			return err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("mirror snapshot: iterate current records range: %w", err)
+	}
+	return nil
+}
+
 // initializePublicSnapshots validates retained history and snapshots fail-closed.
 // Existing snapshots are verified, never silently rebuilt over corruption or data loss.
 func (s *PublicMirrorStore) initializePublicSnapshots(ctx context.Context) error {

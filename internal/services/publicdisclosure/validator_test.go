@@ -327,6 +327,61 @@ func TestValidatePublicLiveJudgeEventsKeepTheirShape(t *testing.T) {
 	}
 }
 
+func TestValidatePublicLiveAgentActivityEventsKeepTheirShape(t *testing.T) {
+	const envelope = `"schema_version":"1.18.0","dataset_id":"ds","quality_state":"live_in_progress","observed_at":"2026-12-18T12:00:00Z","event_id":"run-1:a-1:agent-activity:1:event","run_id":"run-1","lifecycle_status":"running","completed":0,"total":4`
+	const row = envelope + `,"assignment_id":"a-1","task_id":"tool-select","variant_id":"gemma4-e2b","role":"primary"`
+	event := func(activity string) string {
+		return `{` + row + `,"kind":"agent_activity","agent_activity":{` + activity + `}}`
+	}
+	tests := []struct {
+		name string
+		body string
+		ok   bool
+	}{
+		{name: "model turn started", ok: true, body: event(`"step":"AGENT_ACTIVITY_STEP_MODEL_TURN_STARTED","turn":1,"purpose":"turn","call_id":"agent-inference-1"`)},
+		{name: "model turn completed with tool calls and usage", ok: true, body: event(`"step":"AGENT_ACTIVITY_STEP_MODEL_TURN_COMPLETED","turn":1,"purpose":"turn","call_id":"agent-inference-1","outcome":"AGENT_ACTIVITY_OUTCOME_SUCCEEDED","has_thinking":true,"tool_call_count":1,"finish_reason":"tool_calls","usage_reported":true,"prompt_tokens":420,"completion_tokens":88,"thinking_tokens":44,"generation_duration_ns":"1200000000","elapsed_ms":"1450"`)},
+		{name: "model turn completed final answer", ok: true, body: event(`"step":"AGENT_ACTIVITY_STEP_MODEL_TURN_COMPLETED","turn":2,"purpose":"turn","outcome":"AGENT_ACTIVITY_OUTCOME_SUCCEEDED","tool_call_count":0,"finish_reason":"stop"`)},
+		{name: "tool call requested", ok: true, body: event(`"step":"AGENT_ACTIVITY_STEP_TOOL_CALL_REQUESTED","turn":1,"call_id":"tool-call-1","tool_name":"read_file","action_type":"FS_READ","target_count":1`)},
+		{name: "policy decision L1 refused", ok: true, body: event(`"step":"AGENT_ACTIVITY_STEP_POLICY_DECISION","turn":1,"call_id":"tool-call-1","tool_name":"run_shell_command","action_type":"EXECUTE_BASH","outcome":"AGENT_ACTIVITY_OUTCOME_REFUSED","policy_layer":"AGENT_POLICY_LAYER_L1_DOCTRINE","policy_code":"INGRESS_REFUSAL_CODE_L1_DOCTRINE"`)},
+		{name: "policy decision L2 tribunal denied with tally", ok: true, body: event(`"step":"AGENT_ACTIVITY_STEP_POLICY_DECISION","turn":1,"call_id":"tool-call-2","tool_name":"run_shell_command","action_type":"EXECUTE_BASH","outcome":"AGENT_ACTIVITY_OUTCOME_DENIED","policy_layer":"AGENT_POLICY_LAYER_L2_TRIBUNAL","policy_code":"GOVERNANCE_REJECTION_CODE_L2_QUORUM_NOT_MET","tribunal_approves":1,"tribunal_denies":4,"tribunal_total":5`)},
+		{name: "tool call completed", ok: true, body: event(`"step":"AGENT_ACTIVITY_STEP_TOOL_CALL_COMPLETED","turn":1,"call_id":"tool-call-1","tool_name":"read_file","action_type":"FS_READ","target_count":2,"succeeded_count":2,"outcome":"AGENT_ACTIVITY_OUTCOME_SUCCEEDED","elapsed_ms":"48"`)},
+		{name: "schema version below 1.18.0 rejected", body: `{"schema_version":"1.17.0","dataset_id":"ds","quality_state":"live_in_progress","observed_at":"2026-12-18T12:00:00Z","event_id":"run-1:a-1:agent-activity:1:event","run_id":"run-1","lifecycle_status":"running","completed":0,"total":4,"assignment_id":"a-1","task_id":"tool-select","variant_id":"gemma4-e2b","role":"primary","kind":"agent_activity","agent_activity":{"step":"AGENT_ACTIVITY_STEP_MODEL_TURN_STARTED","turn":1}}`},
+		{name: "oversized tool_name rejected", body: event(`"step":"AGENT_ACTIVITY_STEP_TOOL_CALL_REQUESTED","turn":1,"tool_name":"` + strings.Repeat("x", maxStringBytes+1) + `"`)},
+		{name: "newline in call_id rejected", body: event(`"step":"AGENT_ACTIVITY_STEP_MODEL_TURN_STARTED","turn":1,"call_id":"a\nb"`)},
+		{name: "unknown action_type rejected", body: event(`"step":"AGENT_ACTIVITY_STEP_TOOL_CALL_REQUESTED","turn":1,"tool_name":"read_file","action_type":"NOT_A_REAL_ACTION"`)},
+		{name: "unknown policy_code rejected", body: event(`"step":"AGENT_ACTIVITY_STEP_POLICY_DECISION","turn":1,"tool_name":"run_shell_command","outcome":"AGENT_ACTIVITY_OUTCOME_DENIED","policy_layer":"AGENT_POLICY_LAYER_L1_DOCTRINE","policy_code":"FREE_TEXT_SECRET"`)},
+		{name: "unspecified policy_code rejected", body: event(`"step":"AGENT_ACTIVITY_STEP_POLICY_DECISION","turn":1,"tool_name":"run_shell_command","outcome":"AGENT_ACTIVITY_OUTCOME_DENIED","policy_layer":"AGENT_POLICY_LAYER_L1_DOCTRINE","policy_code":"GOVERNANCE_REJECTION_CODE_UNSPECIFIED"`)},
+		{name: "allowed policy decision with policy_code rejected", body: event(`"step":"AGENT_ACTIVITY_STEP_POLICY_DECISION","turn":1,"tool_name":"read_file","outcome":"AGENT_ACTIVITY_OUTCOME_ALLOWED","policy_layer":"AGENT_POLICY_LAYER_L1_DOCTRINE","policy_code":"INGRESS_REFUSAL_CODE_L1_DOCTRINE"`)},
+		{name: "non-L2 policy decision with tribunal tally rejected", body: event(`"step":"AGENT_ACTIVITY_STEP_POLICY_DECISION","turn":1,"tool_name":"read_file","outcome":"AGENT_ACTIVITY_OUTCOME_ALLOWED","policy_layer":"AGENT_POLICY_LAYER_L1_DOCTRINE","tribunal_approves":1,"tribunal_denies":0,"tribunal_total":1`)},
+		{name: "retry_count on tool_call_requested rejected", body: event(`"step":"AGENT_ACTIVITY_STEP_TOOL_CALL_REQUESTED","turn":1,"tool_name":"read_file","retry_count":1`)},
+		{name: "succeeded_count without target_count rejected", body: event(`"step":"AGENT_ACTIVITY_STEP_TOOL_CALL_COMPLETED","turn":1,"tool_name":"read_file","succeeded_count":1,"outcome":"AGENT_ACTIVITY_OUTCOME_SUCCEEDED"`)},
+		{name: "agent_activity on another kind", body: `{` + row + `,"kind":"stage_updated","agent_activity":{"step":"AGENT_ACTIVITY_STEP_MODEL_TURN_STARTED","turn":1}}`},
+		{name: "missing agent_activity block", body: `{` + row + `,"kind":"agent_activity"}`},
+		{name: "missing assignment row", body: `{` + envelope + `,"kind":"agent_activity","agent_activity":{"step":"AGENT_ACTIVITY_STEP_MODEL_TURN_STARTED","turn":1}}`},
+		{name: "zero turn rejected", body: event(`"step":"AGENT_ACTIVITY_STEP_MODEL_TURN_STARTED","turn":0`)},
+		{name: "invalid purpose rejected", body: event(`"step":"AGENT_ACTIVITY_STEP_MODEL_TURN_STARTED","turn":1,"purpose":"secret"`)},
+		{name: "model turn started with outcome rejected", body: event(`"step":"AGENT_ACTIVITY_STEP_MODEL_TURN_STARTED","turn":1,"outcome":"AGENT_ACTIVITY_OUTCOME_SUCCEEDED"`)},
+		{name: "model turn completed without usage_reported rejects tokens", body: event(`"step":"AGENT_ACTIVITY_STEP_MODEL_TURN_COMPLETED","turn":1,"outcome":"AGENT_ACTIVITY_OUTCOME_SUCCEEDED","prompt_tokens":10`)},
+		{name: "tool call requested without tool_name", body: event(`"step":"AGENT_ACTIVITY_STEP_TOOL_CALL_REQUESTED","turn":1`)},
+		{name: "policy decision without policy_layer", body: event(`"step":"AGENT_ACTIVITY_STEP_POLICY_DECISION","turn":1,"tool_name":"read_file","outcome":"AGENT_ACTIVITY_OUTCOME_ALLOWED"`)},
+		{name: "tribunal tally exceeds total", body: event(`"step":"AGENT_ACTIVITY_STEP_POLICY_DECISION","turn":1,"tool_name":"run_shell_command","outcome":"AGENT_ACTIVITY_OUTCOME_DENIED","policy_layer":"AGENT_POLICY_LAYER_L2_TRIBUNAL","tribunal_approves":3,"tribunal_denies":3,"tribunal_total":5`)},
+		{name: "tool call completed succeeded exceeds target_count", body: event(`"step":"AGENT_ACTIVITY_STEP_TOOL_CALL_COMPLETED","turn":1,"tool_name":"read_file","target_count":1,"succeeded_count":2,"outcome":"AGENT_ACTIVITY_OUTCOME_SUCCEEDED"`)},
+		{name: "unknown raw arguments field rejected", body: event(`"step":"AGENT_ACTIVITY_STEP_TOOL_CALL_REQUESTED","turn":1,"tool_name":"read_file","arguments_json":"{}"`)},
+		{name: "metric delta rejected on agent_activity", body: `{` + row + `,"kind":"agent_activity","metric_delta":{"latency_ms":{"value":1}},"agent_activity":{"step":"AGENT_ACTIVITY_STEP_MODEL_TURN_STARTED","turn":1}}`},
+		{name: "stage label rejected on agent_activity", body: `{` + row + `,"kind":"agent_activity","stage_label":"turn 1","agent_activity":{"step":"AGENT_ACTIVITY_STEP_MODEL_TURN_STARTED","turn":1}}`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := ValidatePublicFeedRecord(models.PublicFeedRecordTypeEvent, []byte(tt.body))
+			if tt.ok {
+				require.NoError(t, err)
+				return
+			}
+			assert.ErrorIs(t, err, constants.ErrPublicFeedRecordSchemaInvalid)
+		})
+	}
+}
+
 func TestValidatePublicProofManifestAndKeyRevocationRecords(t *testing.T) {
 	now := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
 	manifest, err := json.Marshal(models.PublicProofManifest{SchemaVersion: "1.0.0", ProofRootSHA256: strings.Repeat("a", 64), CampaignID: "campaign-1", CampaignRevision: "revision-1", VerifiedIndexGenerationHash: strings.Repeat("b", 64), ArtifactCount: 1, Artifacts: []models.PublicProofCatalogEntry{{ArtifactID: "artifact-1"}}, VerifierInstructions: "offline", GeneratedAt: now, SigningKeyID: "key-1", Signature: "signature"})
@@ -366,6 +421,7 @@ func TestPublicFeedVocabularyAcceptsKnownValues(t *testing.T) {
 	assert.True(t, publicFeedEventKind("judge_started"))
 	assert.True(t, publicFeedEventKind("judge_completed"))
 	assert.True(t, publicFeedEventKind("deterministic_grading_completed"))
+	assert.True(t, publicFeedEventKind("agent_activity"))
 	assert.False(t, publicFeedViewSchemaVersion("9.0.0"))
 	assert.True(t, publicFeedSnapshotKind("evaluation_summary"))
 	assert.False(t, publicFeedSnapshotKind("unknown"))

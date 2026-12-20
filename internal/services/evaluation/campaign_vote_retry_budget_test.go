@@ -16,10 +16,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/zerotrustdata/ztd/internal/constants"
-	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/tools/agent_harness/client"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
-	tribunalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/tribunal/v1"
 )
 
 // retryVote is one member's L2 vote on subject, retried retry times.
@@ -65,74 +63,6 @@ func TestVoteRetryWait_CreditsEachSubjectsLongestMemberChain(t *testing.T) {
 			assert.Equal(t, tt.want, voteRetryWait(tt.votes))
 		})
 	}
-}
-
-func TestRunTribunal_CreditsVoteRetryWaitOnTopOfMemberWaits(t *testing.T) {
-	record := AgentToolCall{CallID: "tool-1", ToolName: constants.MCPToolRunShellCommand, ArgumentsJSON: `{"command":"pwd"}`}
-	proposal := models.RunShellCommandRequest{Command: "pwd"}
-	result := func() *tribunalv1.TribunalIntentResult {
-		return &tribunalv1.TribunalIntentResult{
-			Outcome: tribunalv1.TribunalOutcome_TRIBUNAL_OUTCOME_NO_CONSENSUS,
-			// One member retry: 5 s.
-			MemberCalls: []*tribunalv1.TribunalMemberCall{memberTransient("m-1", 0, ""), memberCompleted(t, "m-2", 1, "m-1")},
-			// Two members of one subject retried twice and once, then a second
-			// subject retried once: 25 s + 5 s.
-			ConsensusInferences: []*operatorv1.ConsensusVoteInference{
-				retryVote("s1", "axiom", 2), retryVote("s1", "concord", 1), retryVote("s2", "axiom", 1),
-			},
-		}
-	}
-
-	t.Run("the member and vote waits are credited together", func(t *testing.T) {
-		budget := retryBudget(t, t.Context(), time.Hour)
-		intent := &budgetIntent{tribunalAuthoringInference: tribunalAuthoringInference{result: result()}}
-		run := newTribunalAuthoringRun(t, true, &intent.tribunalAuthoringInference, &tribunalAuthoringTools{})
-		run.executor.inference = intent
-		run.budget = budget
-		base := time.Now().Add(-time.Second)
-		intent.during = func() {
-			setBudgetDeadline(budget, base)
-			budget.expire()
-		}
-
-		_, err := run.runTribunal(context.Background(), record, proposal, run.trace.Roster[0])
-
-		require.NoError(t, err)
-		require.NoError(t, budget.Err(), "35 s of the Gateway's waits cover a deadline that passed 1 s ago")
-		deadline, _ := budget.Deadline()
-		assert.True(t, deadline.Equal(base.Add(35*time.Second)), "5 s of member waits + 25 s + 5 s of vote waits, got %s", deadline.Sub(base))
-		assert.Zero(t, budgetHolds(budget))
-	})
-	t.Run("vote retries alone are credited", func(t *testing.T) {
-		budget := retryBudget(t, t.Context(), time.Hour)
-		votesOnly := result()
-		votesOnly.MemberCalls = nil
-		intent := &budgetIntent{tribunalAuthoringInference: tribunalAuthoringInference{result: votesOnly}}
-		run := newTribunalAuthoringRun(t, true, &intent.tribunalAuthoringInference, &tribunalAuthoringTools{})
-		run.executor.inference = intent
-		run.budget = budget
-		base := time.Now().Add(-time.Second)
-		intent.during = func() { setBudgetDeadline(budget, base) }
-
-		_, err := run.runTribunal(context.Background(), record, proposal, run.trace.Roster[0])
-
-		require.NoError(t, err)
-		deadline, _ := budget.Deadline()
-		assert.True(t, deadline.Equal(base.Add(30*time.Second)), "got %s", deadline.Sub(base))
-	})
-	t.Run("a vote wait that does not cover the deadline ends the budget", func(t *testing.T) {
-		budget := retryBudget(t, t.Context(), time.Hour)
-		intent := &budgetIntent{tribunalAuthoringInference: tribunalAuthoringInference{result: result()}}
-		run := newTribunalAuthoringRun(t, true, &intent.tribunalAuthoringInference, &tribunalAuthoringTools{})
-		run.executor.inference = intent
-		run.budget = budget
-		intent.during = func() { setBudgetDeadline(budget, time.Now().Add(-time.Minute)) }
-
-		_, err := run.runTribunal(context.Background(), record, proposal, run.trace.Roster[0])
-
-		require.NoError(t, err)
-		assert.Equal(t, context.DeadlineExceeded, budget.Err())
-	})
 }
 
 // votedTools answers every governed dispatch with outcome, or fails it with err,
@@ -301,20 +231,4 @@ func TestVoteDeliberationWait_CreditsMeasuredL2WaitMinusActuatorExecution(t *tes
 	// Synthetic unmeasured retry-only votes keep exact retry policy delay.
 	unmeasured := []*operatorv1.ConsensusVoteInference{retryVote("s1", "axiom", 1)}
 	assert.Equal(t, 5*time.Second, voteDeliberationWait(unmeasured, votedOutcome(unmeasured...), 90*time.Second))
-}
-
-func TestTribunalDeliberationWait_CreditsMeasuredElapsedTime(t *testing.T) {
-	measured := &tribunalv1.TribunalIntentResult{
-		MemberCalls: []*tribunalv1.TribunalMemberCall{
-			{Receipt: &operatorv1.EventReceipt{ExecutedAtUnixMs: 1797342000000}},
-		},
-	}
-	assert.Equal(t, 80*time.Second, tribunalDeliberationWait(measured, 5*time.Second, 80*time.Second))
-	assert.Equal(t, 25*time.Second, tribunalDeliberationWait(measured, 25*time.Second, 10*time.Second))
-
-	unmeasured := &tribunalv1.TribunalIntentResult{
-		ConsensusInferences: []*operatorv1.ConsensusVoteInference{retryVote("s1", "axiom", 1)},
-	}
-	assert.Equal(t, 5*time.Second, tribunalDeliberationWait(unmeasured, 5*time.Second, 80*time.Second))
-	assert.Equal(t, time.Duration(0), tribunalDeliberationWait(nil, 0, 80*time.Second))
 }

@@ -111,12 +111,3 @@ func (freeze *ModelInventoryFreeze) ToModelRegistryFreeze() *ModelRegistryFreeze
 		Variants:   freeze.InferenceVariants,
 	}
 }
-
-func findDeterministicGradeByID(grades []*evalv1.DeterministicGrade, gradeID string) *evalv1.DeterministicGrade {
-	for _, grade := range grades {
-		if grade.GetGradeId() == gradeID {
-			return grade
-		}
-	}
-	return nil
-}

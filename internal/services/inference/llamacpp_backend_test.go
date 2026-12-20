@@ -85,7 +85,8 @@ func TestLlamaCppChatRequestFor_MapsGenerationOptions(t *testing.T) {
 		"seed":7,
 		"stop":["</s>"],
 		"response_format":{"type":"json_schema","json_schema":{"schema":{"type":"object"}}},
-		"chat_template_kwargs":{"enable_thinking":false}
+		"chat_template_kwargs":{"enable_thinking":false},
+		"timings_per_token":true
 	}`, string(body))
 }
 
@@ -198,13 +199,14 @@ func TestLlamaCppDecodeChatStream_AssemblesTextThinkingAndToolCalls(t *testing.T
 	assert.Equal(t, "lookup", call.GetName())
 	assert.JSONEq(t, `{"q":"x"}`, call.GetArgumentsJson())
 
-	prompt, completion, cache, reported, err := llamaCppUsageCounts(result.usage, result.timings)
+	usage, err := llamaCppUsageCounts(result)
 	require.NoError(t, err)
-	assert.True(t, reported)
-	assert.Equal(t, int32(5), prompt)
-	assert.Equal(t, int32(3), completion)
-	require.NotNil(t, cache)
-	assert.Equal(t, int32(2), *cache)
+	assert.True(t, usage.reported)
+	assert.Equal(t, int32(5), usage.prompt)
+	assert.Equal(t, int32(3), usage.completion)
+	require.NotNil(t, usage.cache)
+	assert.Equal(t, int32(2), *usage.cache)
+	assert.Nil(t, usage.thinking, "reasoning without per-token counts is unmeasured")
 	promptNS, generationNS, err := llamaCppDurations(result.timings)
 	require.NoError(t, err)
 	assert.Equal(t, int64(1_500_000), *promptNS)
@@ -249,28 +251,123 @@ func TestLlamaCppDecodeChatStream_FailsClosed(t *testing.T) {
 	assert.Len(t, parts, 2)
 }
 
+// TestLlamaCppDecodeChatStream_MeasuresThinkingTokens replays llama-server's
+// timings_per_token shape: the last chunk each token produces carries the
+// running predicted_n, a token that produces no text sends no chunk, and the
+// final usage chunk carries the total.
+func TestLlamaCppDecodeChatStream_MeasuresThinkingTokens(t *testing.T) {
+	chunk := func(delta string, predicted int) string {
+		event := `{"model":"m","choices":[{"index":0,"delta":` + delta + `}]`
+		if predicted >= 0 {
+			event += `,"timings":{"predicted_n":` + jsonInt(int32(predicted)) + `}`
+		}
+		return event + `}`
+	}
+	reasoning := func(text string, predicted int) string {
+		return chunk(`{"reasoning_content":"`+text+`"}`, predicted)
+	}
+	content := func(text string, predicted int) string {
+		return chunk(`{"content":"`+text+`"}`, predicted)
+	}
+	finish := func(predicted int) []string {
+		return []string{
+			`{"model":"m","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`,
+			`{"model":"m","choices":[],"usage":{"prompt_tokens":4,"completion_tokens":` + jsonInt(int32(predicted)) + `},"timings":{"predicted_n":` + jsonInt(int32(predicted)) + `}}`,
+			`[DONE]`,
+		}
+	}
+	stream := func(events []string, total int) string {
+		return llamaCppSSE(append(events, finish(total)...)...)
+	}
+	count := func(value int32) *int32 { return &value }
+	cases := map[string]struct {
+		body string
+		want *int32
+	}{
+		"reasoning then answer": {
+			// The opening delimiter sends only the role delta; a skipped token
+			// and the closing delimiter fold into the next report; the
+			// end-of-generation token follows the last output.
+			body: stream([]string{
+				chunk(`{"role":"assistant","content":null}`, 1),
+				reasoning("Let", 2),
+				reasoning(" me", 3),
+				reasoning(" think", 5),
+				content("Hi", 7),
+				content(" there", 8),
+			}, 9),
+			want: count(5),
+		},
+		"token with reasoning and answer counts as answer": {
+			body: stream([]string{
+				reasoning("plan", 1),
+				reasoning(" done", -1),
+				content("ok", 2),
+			}, 2),
+			want: count(1),
+		},
+		"no reasoning": {
+			body: stream([]string{content("ok", 1)}, 2),
+			want: count(0),
+		},
+		"no reasoning without per-token counts": {
+			body: stream([]string{content("ok", -1)}, 1),
+			want: count(0),
+		},
+		"reasoning without per-token counts": {
+			body: stream([]string{reasoning("plan", -1), content("ok", -1)}, 2),
+		},
+		"reasoning after the last count": {
+			body: llamaCppSSE(reasoning("plan", 1), reasoning(" more", -1), `{"model":"m","choices":[{"index":0,"delta":{},"finish_reason":"length"}]}`, `[DONE]`),
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			result, _, _, err := decodeLlamaCppTestStream(t, tc.body, false)
+			require.NoError(t, err)
+			if tc.want == nil {
+				assert.Nil(t, result.thinkingTokens)
+				return
+			}
+			require.NotNil(t, result.thinkingTokens)
+			assert.Equal(t, *tc.want, *result.thinkingTokens)
+		})
+	}
+
+	_, _, _, err := decodeLlamaCppTestStream(t, stream([]string{reasoning("a", 3), reasoning("b", 2)}, 3), false)
+	require.ErrorIs(t, err, constants.ErrInferenceProviderResponseInvalid, "a decreasing running count fails closed")
+}
+
 func TestLlamaCppUsageCounts_ValidatesReportedUsage(t *testing.T) {
 	cacheN := int32(4)
-	_, _, cache, reported, err := llamaCppUsageCounts(nil, &llamaCppTimings{CacheN: &cacheN})
+	thinking := int32(1)
+	usage, err := llamaCppUsageCounts(llamaCppStreamResult{timings: &llamaCppTimings{CacheN: &cacheN}, thinkingTokens: &thinking})
 	require.NoError(t, err)
-	assert.False(t, reported)
-	assert.Nil(t, cache)
+	assert.False(t, usage.reported)
+	assert.Nil(t, usage.cache)
+	assert.Nil(t, usage.thinking, "thinking tokens travel only with reported usage")
 
 	prompt, completion := int32(3), int32(1)
-	_, _, cache, reported, err = llamaCppUsageCounts(&llamaCppUsage{PromptTokens: &prompt, CompletionTokens: &completion}, &llamaCppTimings{CacheN: &cacheN})
+	reported := &llamaCppUsage{PromptTokens: &prompt, CompletionTokens: &completion}
+	usage, err = llamaCppUsageCounts(llamaCppStreamResult{usage: reported, timings: &llamaCppTimings{CacheN: &cacheN}, thinkingTokens: &thinking})
 	require.NoError(t, err)
-	assert.True(t, reported)
-	require.NotNil(t, cache)
-	assert.Equal(t, int32(4), *cache, "timings cache_n is the fallback cache count")
+	assert.True(t, usage.reported)
+	require.NotNil(t, usage.cache)
+	assert.Equal(t, int32(4), *usage.cache, "timings cache_n is the fallback cache count")
+	require.NotNil(t, usage.thinking)
+	assert.Equal(t, int32(1), *usage.thinking)
 
 	negative := int32(-1)
 	for _, usage := range []*llamaCppUsage{
 		{PromptTokens: &prompt},
 		{PromptTokens: &negative, CompletionTokens: &completion},
 	} {
-		_, _, _, _, err = llamaCppUsageCounts(usage, nil)
+		_, err = llamaCppUsageCounts(llamaCppStreamResult{usage: usage})
 		require.ErrorIs(t, err, constants.ErrInferenceProviderResponseInvalid)
 	}
+	excess := int32(2)
+	_, err = llamaCppUsageCounts(llamaCppStreamResult{usage: reported, thinkingTokens: &excess})
+	require.ErrorIs(t, err, constants.ErrInferenceProviderResponseInvalid, "thinking tokens cannot exceed completion tokens")
 	negativeMS := -1.0
 	_, _, err = llamaCppDurations(&llamaCppTimings{PromptMS: &negativeMS})
 	require.ErrorIs(t, err, constants.ErrInferenceProviderResponseInvalid)

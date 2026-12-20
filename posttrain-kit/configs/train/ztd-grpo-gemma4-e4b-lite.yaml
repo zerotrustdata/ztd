@@ -1,0 +1,42 @@
+# ZTD online GRPO for Lite 3-way triage on Gemma 4 E4B (enable_thinking=false, mlp-only for Law 6 souping).
+# For Nebius Linux BF16 bursts override: --set load_in_4bit=false --set backend=hf --set cuda_mem_fraction=null
+stage: grpo
+model: gemma-4-e4b
+output_dir: runs/ztd-grpo-gemma4-e4b-lite
+init_adapter: runs/ztd-pref-gemma4-e4b-lite/final
+seed: 42
+
+rewards:
+  triage_result: 1.0
+  no_raw_tool_leak: 0.5
+
+data:
+  train: data/grpo/lite-triage-train.jsonl
+  max_length: 4096
+  max_dropped_fraction: 0.05
+  default_enable_thinking: false  # Lite triage runs without thinking (INV-EVAL-CAMP-92)
+
+lora: {r: 16, alpha: 32, dropout: 0.0, targets: mlp}   # Must match init_adapter (Law 2 & Law 6)
+optim: adamw
+backend: unsloth
+load_in_4bit: true
+cuda_mem_fraction: 0.82
+report_to: none
+
+train:
+  num_generations: 4
+  max_completion_length: 256
+  temperature: 0.8
+  beta: 0.04
+  per_device_train_batch_size: 4
+  gradient_accumulation_steps: 4
+  learning_rate: 1e-5
+  lr_scheduler_type: constant_with_warmup
+  warmup_steps: 0.1
+  max_grad_norm: 1.0
+  num_train_epochs: 2
+  logging_steps: 1
+  save_steps: 10
+  save_total_limit: 2
+  log_completions: true
+  num_completions_to_print: 0

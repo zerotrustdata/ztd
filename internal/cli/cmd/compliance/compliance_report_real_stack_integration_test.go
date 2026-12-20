@@ -44,7 +44,6 @@ import (
 	compliancev1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/compliance/v1"
 	evalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/eval/v1"
 	operatorv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/operator/v1"
-	tribunalv1 "github.com/zerotrustdata/ztd/protocol/proto/ztd/tribunal/v1"
 	"github.com/zerotrustdata/ztd/test/fixtures"
 )
 
@@ -66,22 +65,15 @@ func complianceRealShellReplies() []fixtures.OllamaReply {
 	}
 }
 
-// complianceRealInference forwards governed inference and Tribunal intents from
-// the application identity to the production harness client, as the eval runner does.
+// complianceRealInference forwards governed inference from the application
+// identity to the production harness client, as the eval runner does.
 type complianceRealInference struct {
-	client       *harnessclient.Client
-	cliSessionID string
+	client *harnessclient.Client
 }
 
 func (d complianceRealInference) DispatchInference(ctx context.Context, req *operatorv1.InferenceDispatchRequest) (*operatorv1.InferenceDispatchResponse, error) {
 	response, _, err := d.client.DispatchInference(ctx, req)
 	return response, err
-}
-
-func (d complianceRealInference) DispatchIntent(ctx context.Context, req *tribunalv1.TribunalIntentRequest) (*tribunalv1.TribunalIntentResult, error) {
-	req.CliSessionId = d.cliSessionID
-	result, _, err := d.client.DispatchIntent(ctx, req)
-	return result, err
 }
 
 // complianceRealRun is one campaign run executed to completion on the real eval
@@ -219,7 +211,7 @@ func newComplianceRealRun(t *testing.T) *complianceRealRun {
 	})
 	require.NoError(t, err)
 	executor, err := evaluation.NewCampaignAgentExecutor(evaluation.CampaignAgentExecutorDeps{
-		Inference: complianceRealInference{client: appClient, cliSessionID: persona.CLISessionID}, Residency: residency,
+		Inference: complianceRealInference{client: appClient}, Residency: residency,
 		Tools: evaluation.NewCommandLane(gateway, persona), Sentinel: sentinel, TraceStore: store, Now: clock, NewID: newID,
 		Logger: testutil.NewTestLogger(),
 	})

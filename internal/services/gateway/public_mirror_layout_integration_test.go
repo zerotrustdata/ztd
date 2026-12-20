@@ -6,6 +6,7 @@
 package gateway
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -17,6 +18,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -190,6 +193,583 @@ func TestPublicMirrorLayout_WithdrawalInvalidatesRetainedReadModels(t *testing.T
 			assert.Equal(t, current.ReadModelSHA256, models.SHA256Hex(gunzipLayout(t, body)))
 		})
 	}
+}
+
+func TestPublicMirrorLayout_ProofInvalidationRetainsFeedIndex(t *testing.T) {
+	for _, trigger := range []string{"proof_withdrawal_segment", "legacy_full_manifest"} {
+		t.Run(trigger, func(t *testing.T) {
+			env := newMirrorTestEnv(t)
+			client := layoutClient(t)
+			ctx := t.Context()
+
+			batch := env.buildBatch([]models.PublicFeedRecord{
+				env.makeRecord(1, models.NewPublicFeedObject(map[string]string{
+					"kind":            "evaluation_summary",
+					"dataset_id":      campaignMirrorDatasetID("run-1"),
+					"run_id":          "run-1",
+					"lifecycle_state": string(models.RunLifecycleStatusCompleted),
+					"release":         "v1.16.0",
+					"release_basis":   constants.ReleaseBasisRecorded,
+					"schema_version":  "1.18.0",
+				})),
+				taskIndexTestResultRecord(t, 2, "assign-1", "task-alpha@1.0.0", "2026-12-19T12:00:00Z"),
+			}, constants.PublicFeedZeroHashHex)
+			_, accepted := env.sendIngest(batch)
+			require.True(t, accepted.Accepted)
+
+			bundleBody := []byte("gzipped run bundle")
+			bundleEntry := makeTestCatalogEntry("run-1"+constants.PublicRunBundleFilenameSuffix, bundleBody)
+			var segment models.PublicProofManifestSegment
+			if trigger == "proof_withdrawal_segment" {
+				segment = makeTestSegment(env, 1, constants.PublicFeedZeroHashHex, []models.PublicProofCatalogEntry{bundleEntry}, nil)
+				require.NoError(t, env.mirror.storeProofPackage(ctx, models.PublicProofIngestRequest{
+					SourceID: env.sourceID,
+					Segment:  &segment,
+					Artifacts: []models.PublicProofIngestArtifact{
+						{ArtifactID: bundleEntry.ArtifactID, Content: bundleBody},
+					},
+				}))
+			} else {
+				req := env.makeProofIngestRequest(bundleEntry.Filename, bundleBody)
+				require.NoError(t, env.mirror.storeProofPackage(ctx, req))
+			}
+
+			// Warm the feed index, detail window, retained pointer/read model, and bootstrap cache.
+			pointerResp, pointerBody := layoutGet(t, client, env.publicServer.URL, "/pointer.json")
+			require.Equal(t, http.StatusOK, pointerResp.StatusCode)
+			var beforePointer models.PublicFeedPointer
+			require.NoError(t, json.Unmarshal(pointerBody, &beforePointer))
+
+			var coldSeeds atomic.Int64
+			env.mirror.afterColdSeed = func(_ string, _ int64) {
+				coldSeeds.Add(1)
+			}
+
+			env.mirror.writeMu.Lock()
+			idxBefore := env.mirror.snapshotIndex[env.sourceID]
+			detailBefore, detailBeforeOK := env.mirror.detailWindows[env.sourceID]
+			_, cacheBeforeOK := env.mirror.bootstrapCache[env.sourceID]
+			feedEpochBefore := env.mirror.layout.feedWithdrawalVersion
+			layoutEpochBefore := env.mirror.layout.readModelWithdrawalVersion
+			env.mirror.writeMu.Unlock()
+			require.NotNil(t, idxBefore)
+			require.True(t, detailBeforeOK)
+			require.True(t, cacheBeforeOK)
+
+			// Trigger proof-only invalidation.
+			if trigger == "proof_withdrawal_segment" {
+				withdrawal := makeTestSegment(env, 2, segment.ProofRootSHA256, nil, []string{bundleEntry.ArtifactID})
+				require.NoError(t, env.mirror.storeProofPackage(ctx, models.PublicProofIngestRequest{
+					SourceID: env.sourceID,
+					Segment:  &withdrawal,
+				}))
+			} else {
+				replacement := env.makeProofIngestRequest("scenario-replacement.input.json", []byte(`{"scenario_id":"new"}`))
+				require.NoError(t, env.mirror.storeProofPackage(ctx, replacement))
+			}
+
+			// Feed epoch, snapshotIndex, and detail window must stay intact while
+			// layout epoch advances and layout caches are cleared.
+			env.mirror.writeMu.Lock()
+			idxAfter := env.mirror.snapshotIndex[env.sourceID]
+			detailAfter, detailAfterOK := env.mirror.detailWindows[env.sourceID]
+			_, cacheAfterOK := env.mirror.bootstrapCache[env.sourceID]
+			feedEpochAfter := env.mirror.layout.feedWithdrawalVersion
+			layoutEpochAfter := env.mirror.layout.readModelWithdrawalVersion
+			env.mirror.writeMu.Unlock()
+			require.Same(t, idxBefore, idxAfter, "proof invalidation must retain the in-memory feed snapshot index")
+			require.True(t, detailAfterOK, "proof invalidation must retain the cached detail window")
+			require.Equal(t, detailBefore.feedEpoch, detailAfter.feedEpoch)
+			require.Equal(t, feedEpochBefore, feedEpochAfter, "proof invalidation must not advance the feed epoch")
+			require.Equal(t, layoutEpochBefore+1, layoutEpochAfter, "proof invalidation must advance the layout epoch")
+			require.False(t, cacheAfterOK, "proof invalidation must clear bootstrap cache")
+
+			// Old read model and removed artifact must be unavailable with no grace.
+			oldReadModelResp, _ := layoutGet(t, client, env.publicServer.URL, "/read-model/"+beforePointer.ReadModelSHA256+".json.gz")
+			assert.Equal(t, http.StatusNotFound, oldReadModelResp.StatusCode)
+			withdrawnArtifactResp, _ := layoutGet(t, client, env.publicServer.URL, "/runs/"+bundleEntry.ArtifactID+".jsonl.gz")
+			assert.Equal(t, http.StatusNotFound, withdrawnArtifactResp.StatusCode)
+
+			// Subsequent pointer/bootstrap requests must serve fresh layout state
+			// reusing the retained feed index without cold-seeding SQLite.
+			afterPointerResp, afterPointerBody := layoutGet(t, client, env.publicServer.URL, "/pointer.json")
+			require.Equal(t, http.StatusOK, afterPointerResp.StatusCode)
+			var afterPointer models.PublicFeedPointer
+			require.NoError(t, json.Unmarshal(afterPointerBody, &afterPointer))
+			require.NotEqual(t, beforePointer.ReadModelSHA256, afterPointer.ReadModelSHA256)
+
+			newReadModelResp, newReadModelBody := layoutGet(t, client, env.publicServer.URL, "/read-model/"+afterPointer.ReadModelSHA256+".json.gz")
+			require.Equal(t, http.StatusOK, newReadModelResp.StatusCode)
+			assert.Equal(t, afterPointer.ReadModelSHA256, models.SHA256Hex(gunzipLayout(t, newReadModelBody)))
+
+			bootstrapResp, bootstrapBody := layoutGet(t, client, env.publicServer.URL, "/bootstrap")
+			require.Equal(t, http.StatusOK, bootstrapResp.StatusCode)
+			var bootstrap models.PublicFeedBootstrap
+			require.NoError(t, json.Unmarshal(bootstrapBody, &bootstrap))
+			assert.Equal(t, int64(2), bootstrap.Snapshot.HighWaterSequence)
+			require.Len(t, bootstrap.TaskIndex, 1)
+
+			env.mirror.writeMu.Lock()
+			idxPostRead := env.mirror.snapshotIndex[env.sourceID]
+			env.mirror.writeMu.Unlock()
+			require.Same(t, idxBefore, idxPostRead, "subsequent reads must reuse the retained feed index")
+			assert.Equal(t, int64(0), coldSeeds.Load(), "proof invalidation must not trigger a SQLite cold seed")
+		})
+	}
+
+	t.Run("entries_only_segment_preserves_epochs_and_caches", func(t *testing.T) {
+		env := newMirrorTestEnv(t)
+		client := layoutClient(t)
+		ctx := t.Context()
+
+		batch := env.buildBatch([]models.PublicFeedRecord{
+			env.makeRecord(1, models.NewPublicFeedObject(map[string]string{
+				"kind":            "evaluation_summary",
+				"dataset_id":      campaignMirrorDatasetID("run-1"),
+				"run_id":          "run-1",
+				"lifecycle_state": string(models.RunLifecycleStatusCompleted),
+				"release":         "v1.16.0",
+				"release_basis":   constants.ReleaseBasisRecorded,
+				"schema_version":  "1.18.0",
+			})),
+		}, constants.PublicFeedZeroHashHex)
+		_, accepted := env.sendIngest(batch)
+		require.True(t, accepted.Accepted)
+
+		// Warm index, detail window, retained read model, and bootstrap cache.
+		pointerResp, pointerBody := layoutGet(t, client, env.publicServer.URL, "/pointer.json")
+		require.Equal(t, http.StatusOK, pointerResp.StatusCode)
+		var beforePointer models.PublicFeedPointer
+		require.NoError(t, json.Unmarshal(pointerBody, &beforePointer))
+
+		var coldSeeds atomic.Int64
+		env.mirror.afterColdSeed = func(_ string, _ int64) {
+			coldSeeds.Add(1)
+		}
+
+		env.mirror.writeMu.Lock()
+		idxBefore := env.mirror.snapshotIndex[env.sourceID]
+		feedEpochBefore := env.mirror.layout.feedWithdrawalVersion
+		layoutEpochBefore := env.mirror.layout.readModelWithdrawalVersion
+		env.mirror.writeMu.Unlock()
+
+		// Ingest an entries-only proof segment (no withdrawals).
+		fixtureBody := []byte(`{"scenario_id":"s1"}`)
+		fixtureEntry := makeTestCatalogEntry("scenario-s1.input.json", fixtureBody)
+		seg := makeTestSegment(env, 1, constants.PublicFeedZeroHashHex, []models.PublicProofCatalogEntry{fixtureEntry}, nil)
+		require.NoError(t, env.mirror.storeProofPackage(ctx, models.PublicProofIngestRequest{
+			SourceID:  env.sourceID,
+			Segment:   &seg,
+			Artifacts: []models.PublicProofIngestArtifact{{ArtifactID: fixtureEntry.ArtifactID, Content: fixtureBody}},
+		}))
+
+		// Both epochs and all caches must remain untouched.
+		env.mirror.writeMu.Lock()
+		assert.Same(t, idxBefore, env.mirror.snapshotIndex[env.sourceID])
+		assert.Equal(t, feedEpochBefore, env.mirror.layout.feedWithdrawalVersion)
+		assert.Equal(t, layoutEpochBefore, env.mirror.layout.readModelWithdrawalVersion)
+		_, detailOK := env.mirror.detailWindows[env.sourceID]
+		_, cacheOK := env.mirror.bootstrapCache[env.sourceID]
+		retainedCount := len(env.mirror.layout.readModels)
+		env.mirror.writeMu.Unlock()
+		assert.True(t, detailOK)
+		assert.True(t, cacheOK)
+		assert.NotZero(t, retainedCount)
+
+		// Previously advertised read model stays servable and pointer stays unchanged.
+		rmResp, _ := layoutGet(t, client, env.publicServer.URL, "/read-model/"+beforePointer.ReadModelSHA256+".json.gz")
+		assert.Equal(t, http.StatusOK, rmResp.StatusCode)
+		afterResp, afterBody := layoutGet(t, client, env.publicServer.URL, "/pointer.json")
+		require.Equal(t, http.StatusOK, afterResp.StatusCode)
+		var afterPointer models.PublicFeedPointer
+		require.NoError(t, json.Unmarshal(afterBody, &afterPointer))
+		assert.Equal(t, beforePointer.ReadModelSHA256, afterPointer.ReadModelSHA256)
+		assert.Zero(t, coldSeeds.Load())
+	})
+}
+
+func TestPublicMirrorLayout_DatasetWithdrawalInvalidatesFeedAndLayout(t *testing.T) {
+	env := newMirrorTestEnv(t)
+	client := layoutClient(t)
+	ctx := t.Context()
+
+	batch := env.buildBatch([]models.PublicFeedRecord{
+		env.makeRecord(1, models.NewPublicFeedObject(map[string]string{
+			"kind":            "evaluation_summary",
+			"dataset_id":      campaignMirrorDatasetID("run-1"),
+			"run_id":          "run-1",
+			"lifecycle_state": string(models.RunLifecycleStatusRunning),
+			"release":         "v1.16.0",
+			"release_basis":   constants.ReleaseBasisRecorded,
+			"schema_version":  "1.18.0",
+		})),
+		taskIndexTestResultRecord(t, 2, "assign-1", "task-alpha@1.0.0", "2026-12-19T12:00:00Z"),
+	}, constants.PublicFeedZeroHashHex)
+	_, accepted := env.sendIngest(batch)
+	require.True(t, accepted.Accepted)
+
+	// Warm feed index, detail window, retained read model, and bootstrap cache.
+	pointerResp, pointerBody := layoutGet(t, client, env.publicServer.URL, "/pointer.json")
+	require.Equal(t, http.StatusOK, pointerResp.StatusCode)
+	var beforePointer models.PublicFeedPointer
+	require.NoError(t, json.Unmarshal(pointerBody, &beforePointer))
+
+	// Open an anonymous SSE stream to confirm dataset withdrawal still triggers
+	// the withdrawal resync snapshot event.
+	sseCtx, sseCancel := context.WithTimeout(ctx, 15*time.Second)
+	defer sseCancel()
+	sseReq, err := http.NewRequestWithContext(sseCtx, http.MethodGet, env.publicServer.URL+"/stream?source="+env.sourceID+"&since_id=2", nil)
+	require.NoError(t, err)
+	sseResp, err := env.client.Do(sseReq)
+	require.NoError(t, err)
+	defer func() { _ = sseResp.Body.Close() }()
+	require.Equal(t, http.StatusOK, sseResp.StatusCode)
+	reader := bufio.NewReader(sseResp.Body)
+	initialSnap := readMirrorSSEEvent(t, reader)
+	require.Equal(t, "snapshot", initialSnap.Event)
+
+	env.mirror.writeMu.Lock()
+	feedEpochBefore := env.mirror.layout.feedWithdrawalVersion
+	layoutEpochBefore := env.mirror.layout.readModelWithdrawalVersion
+	require.NotNil(t, env.mirror.snapshotIndex[env.sourceID])
+	_, detailOK := env.mirror.detailWindows[env.sourceID]
+	require.True(t, detailOK)
+	env.mirror.writeMu.Unlock()
+
+	var coldSeeds atomic.Int64
+	env.mirror.afterColdSeed = func(_ string, _ int64) {
+		coldSeeds.Add(1)
+	}
+
+	require.NoError(t, env.mirror.WithdrawCampaignDataset(ctx, "run-1"))
+
+	// Both epochs must advance and both feed and layout caches must clear.
+	env.mirror.writeMu.Lock()
+	assert.Equal(t, feedEpochBefore+1, env.mirror.layout.feedWithdrawalVersion)
+	assert.Equal(t, layoutEpochBefore+1, env.mirror.layout.readModelWithdrawalVersion)
+	assert.Nil(t, env.mirror.snapshotIndex)
+	assert.Nil(t, env.mirror.detailWindows)
+	assert.Nil(t, env.mirror.bootstrapCache)
+	assert.Nil(t, env.mirror.layout.readModels)
+	env.mirror.writeMu.Unlock()
+
+	// SSE stream receives an immediate withdrawal resync snapshot.
+	resyncEvent := readMirrorSSEEvent(t, reader)
+	assert.Equal(t, "snapshot", resyncEvent.Event)
+	var resyncSnap models.PublicFeedSnapshot
+	require.NoError(t, json.Unmarshal([]byte(resyncEvent.Data), &resyncSnap))
+	assert.NotEqual(t, constants.PublicFeedZeroHashHex, resyncSnap.WithdrawalDigest)
+	sseCancel()
+
+	// Old read model is gone; subsequent read cold-seeds and excludes run-1.
+	oldResp, _ := layoutGet(t, client, env.publicServer.URL, "/read-model/"+beforePointer.ReadModelSHA256+".json.gz")
+	assert.Equal(t, http.StatusNotFound, oldResp.StatusCode)
+
+	bootstrapResp, bootstrapBody := layoutGet(t, client, env.publicServer.URL, "/bootstrap")
+	require.Equal(t, http.StatusOK, bootstrapResp.StatusCode)
+	var afterBootstrap models.PublicFeedBootstrap
+	require.NoError(t, json.Unmarshal(bootstrapBody, &afterBootstrap))
+	assert.Empty(t, afterBootstrap.RecentProjections)
+	assert.Empty(t, afterBootstrap.TaskIndex)
+	assert.Equal(t, int64(1), coldSeeds.Load(), "dataset withdrawal must rebuild the feed index from SQLite")
+}
+
+func TestPublicMirrorLayout_AcceptBatchContinuesIncrementallyAfterProofWithdrawal(t *testing.T) {
+	env := newMirrorTestEnv(t)
+	client := layoutClient(t)
+	ctx := t.Context()
+
+	batch1 := env.buildBatch([]models.PublicFeedRecord{
+		env.makeRecord(1, models.NewPublicFeedObject(map[string]string{
+			"kind":            "evaluation_summary",
+			"dataset_id":      campaignMirrorDatasetID("run-1"),
+			"run_id":          "run-1",
+			"lifecycle_state": string(models.RunLifecycleStatusRunning),
+			"release":         "v1.16.0",
+			"release_basis":   constants.ReleaseBasisRecorded,
+			"schema_version":  "1.18.0",
+		})),
+		taskIndexTestResultRecord(t, 2, "assign-1", "task-alpha@1.0.0", "2026-12-19T12:00:00Z"),
+	}, constants.PublicFeedZeroHashHex)
+	_, accepted := env.sendIngest(batch1)
+	require.True(t, accepted.Accepted)
+
+	bundleBody := []byte("gzipped run bundle v1")
+	bundleEntry := makeTestCatalogEntry("run-1"+constants.PublicRunBundleFilenameSuffix, bundleBody)
+	seg1 := makeTestSegment(env, 1, constants.PublicFeedZeroHashHex, []models.PublicProofCatalogEntry{bundleEntry}, nil)
+	require.NoError(t, env.mirror.storeProofPackage(ctx, models.PublicProofIngestRequest{
+		SourceID:  env.sourceID,
+		Segment:   &seg1,
+		Artifacts: []models.PublicProofIngestArtifact{{ArtifactID: bundleEntry.ArtifactID, Content: bundleBody}},
+	}))
+
+	// Warm the index.
+	resp, _ := layoutGet(t, client, env.publicServer.URL, "/pointer.json")
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	env.mirror.writeMu.Lock()
+	idxBefore := env.mirror.snapshotIndex[env.sourceID]
+	env.mirror.writeMu.Unlock()
+	require.NotNil(t, idxBefore)
+
+	var coldSeeds atomic.Int64
+	env.mirror.afterColdSeed = func(_ string, _ int64) {
+		coldSeeds.Add(1)
+	}
+
+	// Withdraw the proof artifact (bumps layoutEpoch only; feedEpoch stays unchanged).
+	seg2 := makeTestSegment(env, 2, seg1.ProofRootSHA256, nil, []string{bundleEntry.ArtifactID})
+	require.NoError(t, env.mirror.storeProofPackage(ctx, models.PublicProofIngestRequest{
+		SourceID: env.sourceID,
+		Segment:  &seg2,
+	}))
+
+	// Publish ordinary batches immediately after proof withdrawal.
+	batch2 := env.buildBatch([]models.PublicFeedRecord{
+		taskIndexTestResultRecord(t, 3, "assign-2", "task-alpha@1.0.0", "2026-12-19T12:01:00Z"),
+	}, batch1.ContentHash)
+	_, accepted = env.sendIngest(batch2)
+	require.True(t, accepted.Accepted)
+
+	env.mirror.writeMu.Lock()
+	idxAfter := env.mirror.snapshotIndex[env.sourceID]
+	seqAfter := idxAfter.sequence
+	env.mirror.writeMu.Unlock()
+	require.Same(t, idxBefore, idxAfter, "acceptBatch must update the retained feed index incrementally after proof withdrawal")
+	require.Equal(t, int64(3), seqAfter)
+
+	// Reads serve sequence 3 directly from the incrementally updated index with zero cold seeds.
+	pointerResp, pointerBody := layoutGet(t, client, env.publicServer.URL, "/pointer.json")
+	require.Equal(t, http.StatusOK, pointerResp.StatusCode)
+	var pointer models.PublicFeedPointer
+	require.NoError(t, json.Unmarshal(pointerBody, &pointer))
+	assert.Equal(t, int64(3), pointer.HighWaterSequence)
+
+	bootstrapResp, bootstrapBody := layoutGet(t, client, env.publicServer.URL, "/bootstrap")
+	require.Equal(t, http.StatusOK, bootstrapResp.StatusCode)
+	var bootstrap models.PublicFeedBootstrap
+	require.NoError(t, json.Unmarshal(bootstrapBody, &bootstrap))
+	assert.Equal(t, int64(3), bootstrap.Snapshot.HighWaterSequence)
+	require.Len(t, bootstrap.TaskIndex, 1)
+	assert.Len(t, bootstrap.TaskIndex[0].Results, 2)
+	assert.Equal(t, int64(0), coldSeeds.Load(), "incremental ingest and reads after proof withdrawal must never cold-seed")
+}
+
+func TestPublicMirrorLayout_PointerInstallRechecksWithdrawalEpoch(t *testing.T) {
+	t.Run("old_request_cannot_overwrite_newer_post_withdrawal_pointer", func(t *testing.T) {
+		env := newMirrorTestEnv(t)
+		client := layoutClient(t)
+		ctx := t.Context()
+
+		batch := env.buildBatch([]models.PublicFeedRecord{
+			env.makeRecord(1, models.NewPublicFeedObject(map[string]string{
+				"kind":            "evaluation_summary",
+				"dataset_id":      campaignMirrorDatasetID("run-1"),
+				"run_id":          "run-1",
+				"lifecycle_state": string(models.RunLifecycleStatusCompleted),
+				"release":         "v1.16.0",
+				"release_basis":   constants.ReleaseBasisRecorded,
+				"schema_version":  "1.18.0",
+			})),
+		}, constants.PublicFeedZeroHashHex)
+		_, accepted := env.sendIngest(batch)
+		require.True(t, accepted.Accepted)
+
+		bundleBody := []byte("bundle-v1")
+		bundleEntry := makeTestCatalogEntry("run-1"+constants.PublicRunBundleFilenameSuffix, bundleBody)
+		seg1 := makeTestSegment(env, 1, constants.PublicFeedZeroHashHex, []models.PublicProofCatalogEntry{bundleEntry}, nil)
+		require.NoError(t, env.mirror.storeProofPackage(ctx, models.PublicProofIngestRequest{
+			SourceID:  env.sourceID,
+			Segment:   &seg1,
+			Artifacts: []models.PublicProofIngestArtifact{{ArtifactID: bundleEntry.ArtifactID, Content: bundleBody}},
+		}))
+
+		paused := make(chan models.PublicFeedPointer, 1)
+		release := make(chan struct{})
+		var releaseOnce sync.Once
+		closeRelease := func() { releaseOnce.Do(func() { close(release) }) }
+		var pausedOnce sync.Once
+		env.mirror.afterLayoutState = func(_ string, state PublicLayoutState) {
+			if state.layoutEpoch == 0 {
+				pausedOnce.Do(func() {
+					paused <- state.Pointer
+					<-release
+				})
+			}
+		}
+
+		type pointerResult struct {
+			status  int
+			pointer models.PublicFeedPointer
+			err     error
+		}
+		reqADone := make(chan pointerResult, 1)
+		var reqAWG sync.WaitGroup
+		reqAWG.Add(1)
+		t.Cleanup(func() {
+			closeRelease()
+			reqAWG.Wait()
+		})
+		go func() {
+			defer reqAWG.Done()
+			resp, err := client.Get(env.publicServer.URL + "/pointer.json")
+			if err != nil {
+				reqADone <- pointerResult{err: err}
+				return
+			}
+			defer func() { _ = resp.Body.Close() }()
+			var p models.PublicFeedPointer
+			if resp.StatusCode == http.StatusOK {
+				err = json.NewDecoder(resp.Body).Decode(&p)
+			}
+			reqADone <- pointerResult{status: resp.StatusCode, pointer: p, err: err}
+		}()
+
+		// Wait until Request A has composed its pre-withdrawal LayoutState.
+		var stalePointer models.PublicFeedPointer
+		select {
+		case stalePointer = <-paused:
+		case <-time.After(10 * time.Second):
+			t.Fatal("request A did not reach afterLayoutState")
+		}
+
+		// Commit a proof withdrawal (layoutEpoch 0 -> 1) and let Request B
+		// install the newer post-withdrawal pointer.
+		seg2 := makeTestSegment(env, 2, seg1.ProofRootSHA256, nil, []string{bundleEntry.ArtifactID})
+		require.NoError(t, env.mirror.storeProofPackage(ctx, models.PublicProofIngestRequest{
+			SourceID: env.sourceID,
+			Segment:  &seg2,
+		}))
+
+		respB, bodyB := layoutGet(t, client, env.publicServer.URL, "/pointer.json")
+		require.Equal(t, http.StatusOK, respB.StatusCode)
+		var pointerB models.PublicFeedPointer
+		require.NoError(t, json.Unmarshal(bodyB, &pointerB))
+		require.NotEqual(t, stalePointer.ReadModelSHA256, pointerB.ReadModelSHA256)
+
+		// Release Request A; it must detect the epoch mismatch, retry, and
+		// never overwrite pointerB with the pre-withdrawal pointer.
+		closeRelease()
+		resA := <-reqADone
+		require.NoError(t, resA.err)
+		require.Equal(t, http.StatusOK, resA.status)
+		assert.Equal(t, pointerB.ReadModelSHA256, resA.pointer.ReadModelSHA256, "old request must not serve or install pre-withdrawal pointer")
+		assert.Equal(t, pointerB.Revision, resA.pointer.Revision)
+
+		// Verify the installed pointer stays at pointerB and its read model is servable.
+		respC, bodyC := layoutGet(t, client, env.publicServer.URL, "/pointer.json")
+		require.Equal(t, http.StatusOK, respC.StatusCode)
+		var pointerC models.PublicFeedPointer
+		require.NoError(t, json.Unmarshal(bodyC, &pointerC))
+		assert.Equal(t, pointerB.ReadModelSHA256, pointerC.ReadModelSHA256)
+
+		rmResp, rmBody := layoutGet(t, client, env.publicServer.URL, "/read-model/"+pointerC.ReadModelSHA256+".json.gz")
+		require.Equal(t, http.StatusOK, rmResp.StatusCode)
+		assert.Equal(t, pointerC.ReadModelSHA256, models.SHA256Hex(gunzipLayout(t, rmBody)))
+
+		staleRMResp, _ := layoutGet(t, client, env.publicServer.URL, "/read-model/"+stalePointer.ReadModelSHA256+".json.gz")
+		assert.Equal(t, http.StatusNotFound, staleRMResp.StatusCode)
+	})
+
+	t.Run("early_return_rechecks_epoch_after_withdrawal", func(t *testing.T) {
+		env := newMirrorTestEnv(t)
+		client := layoutClient(t)
+		ctx := t.Context()
+
+		batch := env.buildBatch([]models.PublicFeedRecord{
+			env.makeRecord(1, models.NewPublicFeedObject(map[string]string{
+				"kind":            "evaluation_summary",
+				"dataset_id":      campaignMirrorDatasetID("run-1"),
+				"run_id":          "run-1",
+				"lifecycle_state": string(models.RunLifecycleStatusCompleted),
+				"release":         "v1.16.0",
+				"release_basis":   constants.ReleaseBasisRecorded,
+				"schema_version":  "1.18.0",
+			})),
+		}, constants.PublicFeedZeroHashHex)
+		_, accepted := env.sendIngest(batch)
+		require.True(t, accepted.Accepted)
+
+		bundleBody := []byte("bundle-v1")
+		bundleEntry := makeTestCatalogEntry("run-1"+constants.PublicRunBundleFilenameSuffix, bundleBody)
+		seg1 := makeTestSegment(env, 1, constants.PublicFeedZeroHashHex, []models.PublicProofCatalogEntry{bundleEntry}, nil)
+		require.NoError(t, env.mirror.storeProofPackage(ctx, models.PublicProofIngestRequest{
+			SourceID:  env.sourceID,
+			Segment:   &seg1,
+			Artifacts: []models.PublicProofIngestArtifact{{ArtifactID: bundleEntry.ArtifactID, Content: bundleBody}},
+		}))
+
+		// Install initial pointer at layoutEpoch=0 so the next request at
+		// layoutEpoch=0 enters the unchanged-content early-return branch.
+		initResp, initBody := layoutGet(t, client, env.publicServer.URL, "/pointer.json")
+		require.Equal(t, http.StatusOK, initResp.StatusCode)
+		var initPointer models.PublicFeedPointer
+		require.NoError(t, json.Unmarshal(initBody, &initPointer))
+
+		paused := make(chan struct{}, 1)
+		release := make(chan struct{})
+		var releaseOnce sync.Once
+		closeRelease := func() { releaseOnce.Do(func() { close(release) }) }
+		var pausedOnce sync.Once
+		env.mirror.afterLayoutState = func(_ string, state PublicLayoutState) {
+			if state.layoutEpoch == 0 {
+				pausedOnce.Do(func() {
+					paused <- struct{}{}
+					<-release
+				})
+			}
+		}
+
+		type pointerResult struct {
+			status  int
+			pointer models.PublicFeedPointer
+			err     error
+		}
+		reqDone := make(chan pointerResult, 1)
+		var reqWG sync.WaitGroup
+		reqWG.Add(1)
+		t.Cleanup(func() {
+			closeRelease()
+			reqWG.Wait()
+		})
+		go func() {
+			defer reqWG.Done()
+			resp, err := client.Get(env.publicServer.URL + "/pointer.json")
+			if err != nil {
+				reqDone <- pointerResult{err: err}
+				return
+			}
+			defer func() { _ = resp.Body.Close() }()
+			var p models.PublicFeedPointer
+			if resp.StatusCode == http.StatusOK {
+				err = json.NewDecoder(resp.Body).Decode(&p)
+			}
+			reqDone <- pointerResult{status: resp.StatusCode, pointer: p, err: err}
+		}()
+
+		select {
+		case <-paused:
+		case <-time.After(10 * time.Second):
+			t.Fatal("request did not reach afterLayoutState")
+		}
+
+		// Commit withdrawal without any newer pointer request installing yet.
+		seg2 := makeTestSegment(env, 2, seg1.ProofRootSHA256, nil, []string{bundleEntry.ArtifactID})
+		require.NoError(t, env.mirror.storeProofPackage(ctx, models.PublicProofIngestRequest{
+			SourceID: env.sourceID,
+			Segment:  &seg2,
+		}))
+
+		closeRelease()
+		res := <-reqDone
+		require.NoError(t, res.err)
+		require.Equal(t, http.StatusOK, res.status)
+		require.NotEqual(t, initPointer.ReadModelSHA256, res.pointer.ReadModelSHA256, "early return must not serve pre-withdrawal pointer")
+
+		rmResp, rmBody := layoutGet(t, client, env.publicServer.URL, "/read-model/"+res.pointer.ReadModelSHA256+".json.gz")
+		require.Equal(t, http.StatusOK, rmResp.StatusCode)
+		assert.Equal(t, res.pointer.ReadModelSHA256, models.SHA256Hex(gunzipLayout(t, rmBody)))
+	})
 }
 
 func TestPublicMirrorLayout_InternalProofRoutesRemoved(t *testing.T) {

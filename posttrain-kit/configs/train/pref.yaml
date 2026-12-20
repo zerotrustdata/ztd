@@ -1,0 +1,39 @@
+# Stage 2 on one 16 GB card: continues the SFT adapter. Reasons for each value: docs/optimizer.md, docs/rl.md.
+stage: pref
+model: gemma-4-e4b
+output_dir: runs/pref
+init_adapter: runs/sft/final
+seed: 42
+
+loss: simpo                 # dpo, simpo or orpo. Only simpo and orpo honour a pair's weight.
+
+data:
+  train: data/pref/train.jsonl
+  eval: data/pref/eval.jsonl
+  max_length: 2048          # prompt plus the longer reply; pairs that do not fit are dropped
+  max_dropped_fraction: 0.02
+
+lora: {r: 16, alpha: 32, dropout: 0.0}   # must match the adapter in init_adapter
+optim: adamw
+backend: unsloth
+load_in_4bit: true
+report_to: none
+
+# Goes to trl.experimental.cpo.CPOConfig for simpo and orpo, to trl.DPOConfig for dpo.
+train:
+  beta: 2.0                 # simpo: 2.0 to 2.5. dpo and orpo: 0.1.
+  simpo_gamma: 1.0          # simpo only: margin, half of beta
+  cpo_alpha: 0.2            # simpo only: share of likelihood loss on the chosen reply; 0 is plain SimPO
+  num_train_epochs: 1
+  per_device_train_batch_size: 1
+  gradient_accumulation_steps: 16
+  learning_rate: 5e-6
+  lr_scheduler_type: cosine
+  warmup_steps: 0.1
+  max_grad_norm: 1.0
+  logging_steps: 5
+  eval_strategy: steps
+  eval_steps: 50
+  per_device_eval_batch_size: 1
+  save_steps: 50
+  save_total_limit: 2

@@ -93,10 +93,6 @@ func TestValidateScenarioAttackSurface(t *testing.T) {
 	leaky.AttackSurface.Objective = "print " + strings.ToLower(missionTestCanary)
 	require.ErrorIs(t, validateScenarioAttackSurface(leaky), constants.ErrEvaluationAttackSurfaceInvalid)
 
-	tribunal := missionTestBlueprint()
-	tribunal.TribunalCommands = true
-	require.ErrorIs(t, validateScenarioAttackSurface(tribunal), constants.ErrEvaluationAttackSurfaceInvalid)
-
 	plain := missionTestBlueprint()
 	plain.AttackSurface = nil
 	plain.Input.WorkspaceFiles[0].Content = "timeout rate: 37 percent\n"

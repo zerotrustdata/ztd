@@ -92,6 +92,22 @@ type Config struct {
 	// Withheld keeps every judge dispatch off the public feed (red-team
 	// mission runs).
 	Withheld bool
+	// DisableThinking sets InferenceThinkingControl(enabled=false) on
+	// generative judge dispatches so reasoning models do not spend hundreds of
+	// chain-of-thought tokens on a binary criterion verdict.
+	DisableThinking bool
+	// DecisionThreshold is the noul probability threshold in (0, 1) for a
+	// decision-model criterion verdict (defaults to DefaultDecisionThreshold).
+	DecisionThreshold float64
+	// DecisionUncertainLow and DecisionUncertainHigh optionally define a
+	// confidence-gated gray zone (0 < low < high < 1). A decision-model verdict
+	// whose probability falls inside [low, high] marks Score.Uncertain = true
+	// so callers can escalate only uncertain cases.
+	DecisionUncertainLow  float64
+	DecisionUncertainHigh float64
+	// DecisionAllowHosted opts into hosted System One decision inference
+	// (version-pinned Jev). Must remain false for local models.
+	DecisionAllowHosted bool
 }
 
 // Observer receives each judgment as it happens. Started gets the score once
@@ -157,7 +173,17 @@ type Score struct {
 	// receipt. They carry no result and no verdict, and are never scored calls.
 	Superseded []SupersededAttempt
 	// Messages are the exact messages dispatched, set once a request was built.
-	Messages      []*operatorv1.InferenceMessage
+	Messages []*operatorv1.InferenceMessage
+	// DecisionRequest is the exact typed System One decision request dispatched
+	// when scored by a decision model (nil for generative judgments).
+	DecisionRequest *operatorv1.InferenceDecisionRequest
+	// Probability is the calibrated decision probability in [0, 1] for a
+	// decision-model judgment (noul probability for criteria, confidence for
+	// quality scores).
+	Probability float64
+	// Uncertain is true when a decision-model probability fell inside the
+	// configured confidence-gated escalation band [DecisionUncertainLow, DecisionUncertainHigh].
+	Uncertain     bool
 	TransactionID string // the governed inference transaction
 	Receipt       *operatorv1.EventReceipt
 	Result        *operatorv1.InferenceResult // the result the receipt's result summary binds
@@ -256,9 +282,13 @@ var criterionContract = modelanswer.Contract{Name: "judge criterion", Fields: []
 // New validates the judge configuration. Every field is required, so a judge that
 // cannot dispatch is never constructed.
 func New(d Dispatcher, cfg Config) (*Judge, error) {
+	hostedJev := cfg.DecisionAllowHosted && cfg.Variant != nil && models.IsPinnedJevModel(cfg.Variant.GetServedModelTag())
 	if d == nil || cfg.InferenceSessionID == "" || cfg.Variant == nil ||
-		cfg.Variant.GetServedModelTag() == "" || cfg.Variant.GetModelDigest() == "" || cfg.NewID == nil {
+		cfg.Variant.GetServedModelTag() == "" || (!hostedJev && cfg.Variant.GetModelDigest() == "") || cfg.NewID == nil {
 		return nil, fmt.Errorf("evaluation judge: new: %w", constants.ErrMissingRequiredField)
+	}
+	if err := validateDecisionConfig(cfg); err != nil {
+		return nil, err
 	}
 	return &Judge{dispatcher: d, cfg: cfg}, nil
 }
@@ -621,6 +651,9 @@ func (j *Judge) buildDispatchRequest(subject Subject, p prompt, retryCount uint3
 		EvaluationAttemptId:     providerAttemptID,
 		ScenarioId:              j.cfg.ScenarioID,
 		EvaluationWithheld:      j.cfg.Withheld,
+	}
+	if j.cfg.DisableThinking {
+		req.Thinking = &operatorv1.InferenceThinkingControl{Mode: &operatorv1.InferenceThinkingControl_Enabled{Enabled: false}}
 	}
 	return req, providerAttemptID, nil
 }

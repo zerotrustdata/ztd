@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/zerotrustdata/ztd/internal/pqcrypto"
+	"github.com/zerotrustdata/ztd/internal/testutil"
 )
 
 // testLogger returns a silent logger suitable for unit tests.
@@ -121,44 +122,57 @@ func TestLogCertBundle(t *testing.T) {
 	require.NoError(t, err)
 
 	tests := []struct {
-		name    string
-		label   string
-		data    []byte
-		wantErr bool
+		name     string
+		label    string
+		data     []byte
+		wantLogs []string
+		notLogs  []string
 	}{
 		{
-			name:  "SingleCert",
-			label: "test-bundle",
-			data:  certPEM,
+			name:     "logs the details of a single certificate",
+			label:    "test-bundle",
+			data:     certPEM,
+			wantLogs: []string{"bundle cert", "label=test-bundle", `subject="CN=test-ca"`, "cert_count=1"},
 		},
 		{
-			name:  "MultipleCerts",
-			label: "multi-bundle",
-			data:  append(certPEM, generateTestCertPEM(t, time.Now(), time.Now().Add(200*24*time.Hour))...),
+			name:     "logs every certificate of a multi-certificate bundle",
+			label:    "multi-bundle",
+			data:     append(certPEM, generateTestCertPEM(t, time.Now(), time.Now().Add(200*24*time.Hour))...),
+			wantLogs: []string{"label=multi-bundle", "idx=1", "cert_count=2"},
 		},
 		{
-			name:  "EmptyData",
-			label: "empty",
-			data:  []byte{},
+			name:     "logs a zero count for empty data",
+			label:    "empty",
+			data:     []byte{},
+			wantLogs: []string{"label=empty", "cert_count=0"},
+			notLogs:  []string{"bundle cert"},
 		},
 		{
-			name:  "NonCertPEMBlock",
-			label: "mixed",
-			data:  keyPEM,
+			name:     "reports a non-certificate PEM block and does not count it",
+			label:    "mixed",
+			data:     keyPEM,
+			wantLogs: []string{"non-cert PEM block in bundle", "label=mixed", "cert_count=0"},
+			notLogs:  []string{"bundle cert"},
 		},
 		{
-			name:  "NilData",
-			label: "nil",
-			data:  nil,
+			name:     "logs a zero count for nil data",
+			label:    "nil",
+			data:     nil,
+			wantLogs: []string{"label=nil", "cert_count=0"},
+			notLogs:  []string{"bundle cert"},
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			logger := testLogger()
-			assert.NotPanics(t, func() {
-				LogCertBundle(logger, tt.label, tt.data)
-			})
+			logger, sink := testutil.NewBufferLogger(t)
+			LogCertBundle(logger, tt.label, tt.data)
+			for _, want := range tt.wantLogs {
+				assert.Contains(t, sink.String(), want)
+			}
+			for _, unwanted := range tt.notLogs {
+				assert.NotContains(t, sink.String(), unwanted)
+			}
 		})
 	}
 }

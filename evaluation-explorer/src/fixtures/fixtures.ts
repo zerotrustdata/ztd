@@ -797,6 +797,33 @@ export const fixtureLiveEvents: LiveEvent[] = [
     total: 5,
     stage_label: 'inference',
   },
+  // Mid-assignment agent execution milestone before deterministic grading.
+  {
+    schema_version: '1.18.0',
+    kind: 'agent_activity',
+    dataset_id: LIVE_DATASET,
+    quality_state: 'live_in_progress',
+    observed_at: '2026-09-14T08:00:08.200Z',
+    event_id: 'evt-004-agent-activity',
+    run_id: 'run-live-demo-20260914',
+    assignment_id: 'asg-live-001',
+    task_id: 'task-ifeval-001',
+    variant_id: 'gemma4-e4b',
+    role: 'primary',
+    lifecycle_status: 'running',
+    completed: 0,
+    total: 5,
+    agent_activity: {
+      step: 'tool_call_requested',
+      turn: 1,
+      call_id: 'tool-call-001',
+      tool_name: 'read_file',
+      action_type: 'READ_FILE',
+      target_count: 1,
+      has_thinking: false,
+      usage_reported: false,
+    },
+  },
   // The deterministic grades of asg-live-001, between its stage and its judge.
   {
     schema_version: '1.12.0',

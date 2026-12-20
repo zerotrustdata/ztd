@@ -1,6 +1,6 @@
 {
   "name": "ztd-adapter",
-  "version": "1.15.1",
+  "version": "1.16.0",
   "private": true,
   "description": "ztd audited browser adapter — generator-neutral integration core for the observe frontend. Builders (Lovable, Notion, other) wrap this adapter; they do not rewrite its transport code.",
   "license": "BUSL-1.1",
@@ -33,7 +33,7 @@
   },
   "devDependencies": {
     "typescript": "6.0.3",
-    "vite": "8.4.1",
+    "vite": "8.4.3",
     "vitest": "5.1.2"
   },
   "engines": {

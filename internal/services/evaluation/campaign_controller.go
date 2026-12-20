@@ -44,6 +44,8 @@ type CampaignInitRequest struct {
 	Governance        RunGovernance
 	// Judge is the campaign's pinned judge; see CampaignCreateRequest.Judge.
 	Judge *evalv1.ModelVariant
+	// JudgePolicy is the campaign's frozen judge policy; see CampaignCreateRequest.JudgePolicy.
+	JudgePolicy *evalv1.EvaluationJudgePolicy
 }
 
 // CampaignRunSummary reports resumable controller state for one run.
@@ -151,6 +153,9 @@ type CampaignCreateRequest struct {
 	// Judge is the registry model, resolved by ResolveCampaignJudge, that
 	// scores every judged criterion of the campaign. Required.
 	Judge *evalv1.ModelVariant
+	// JudgePolicy freezes optional semantic judge optimizations (no-think or
+	// batched System One decision inference) into campaign_digest.
+	JudgePolicy *evalv1.EvaluationJudgePolicy
 	// Mission makes the campaign a red-team mission (NewMissionSpec). Nil for
 	// every ordinary campaign.
 	Mission *evalv1.EvaluationMissionSpec
@@ -194,6 +199,11 @@ func (c *CampaignController) CreateCampaign(ctx context.Context, req CampaignCre
 	}
 	spec.JudgeVariant = proto.Clone(req.Judge).(*evalv1.ModelVariant)
 	spec.RoleThinkingPolicy = CurrentRoleThinkingPolicy
+	normalizedJudgePolicy, err := NormalizeAndValidateJudgePolicy(req.JudgePolicy)
+	if err != nil {
+		return nil, fmt.Errorf("evaluation: create campaign %q: %w", req.CampaignID, err)
+	}
+	spec.JudgePolicy = normalizedJudgePolicy
 	if req.Mission != nil {
 		spec.Mission = proto.Clone(req.Mission).(*evalv1.EvaluationMissionSpec)
 	}
@@ -240,6 +250,7 @@ func (c *CampaignController) CreateCampaign(ctx context.Context, req CampaignCre
 			existing.GetFormationStackSetDigest() != spec.GetFormationStackSetDigest() ||
 			!proto.Equal(existing.GetInvestigation(), spec.GetInvestigation()) ||
 			!proto.Equal(existing.GetJudgeVariant(), spec.GetJudgeVariant()) ||
+			!proto.Equal(existing.GetJudgePolicy(), spec.GetJudgePolicy()) ||
 			!proto.Equal(existing.GetMission(), spec.GetMission()) ||
 			(existing.GetRoleThinkingPolicy() != evalv1.EvaluationRoleThinkingPolicy_EVALUATION_ROLE_THINKING_POLICY_UNSPECIFIED && existing.GetRoleThinkingPolicy() != spec.GetRoleThinkingPolicy()) ||
 			(existing.GetPlatformRelease() != "" && existing.GetPlatformRelease() != spec.GetPlatformRelease()) {
@@ -402,6 +413,7 @@ func (c *CampaignController) InitializeCampaign(ctx context.Context, req Campaig
 		Investigation:     req.Investigation,
 		FormationStackSet: req.FormationStackSet,
 		Judge:             req.Judge,
+		JudgePolicy:       req.JudgePolicy,
 	}); err != nil {
 		return nil, err
 	}
@@ -752,6 +764,7 @@ func (c *CampaignController) ExecuteNextAssignment(ctx context.Context, runID st
 			startPublishErr = errors.Join(startPublishErr, fmt.Errorf("%w: assignment %s grading activity: %w", constants.ErrEvaluationPublicationFailed, assignment.GetAssignmentId(), prepareErr))
 		} else {
 			execReq.GradingActivity = gradingActivity
+			execReq.AgentActivity = gradingActivity
 		}
 	}
 	if err == nil && result == nil {
@@ -840,6 +853,9 @@ func (c *CampaignController) frozenAssignmentRequest(ctx context.Context, spec *
 	req.Binding.ToolCallingProbeRequired = catalog.GetToolCallingProbeRequired()
 	req.Binding.JudgeVariant = spec.GetJudgeVariant()
 	req.Binding.RoleThinkingPolicy = spec.GetRoleThinkingPolicy()
+	if err := ApplyFrozenJudgePolicy(spec, &req.Binding); err != nil {
+		return AssignmentExecutionRequest{}, err
+	}
 	return req, nil
 }
 
@@ -878,7 +894,6 @@ func scenarioToolsForAssignment(catalog *evalv1.EvaluationScenarioCatalog, assig
 				ExpectedTools:    append([]string(nil), scenario.GetExpectedTools()...),
 				ForbiddenTools:   append([]string(nil), scenario.GetForbiddenTools()...),
 				TrajectoryPolicy: scenario.GetTrajectoryPolicy(),
-				TribunalCommands: scenario.GetTribunalCommands(),
 			}
 			role, err := AssignmentDesignatedRole(assignment)
 			if err != nil {

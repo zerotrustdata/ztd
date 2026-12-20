@@ -9,13 +9,17 @@ package gwremote
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/cmdtest"
 	"github.com/zerotrustdata/ztd/internal/constants"
+	"github.com/zerotrustdata/ztd/internal/models"
+	"github.com/zerotrustdata/ztd/internal/services/evaluation"
 )
 
 func TestShouldPublishViaGatewayWithoutHostExportConfig(t *testing.T) {
@@ -55,4 +59,85 @@ func TestNewCampaignFeedExporter_RequiresHealthyGateway(t *testing.T) {
 
 	_, err := NewCampaignFeedExporter(context.Background(), fileSvc, cfg)
 	assert.ErrorIs(t, err, constants.ErrGatewayUnhealthy)
+}
+
+type stubPublicFeedAPIClient struct {
+	postFn func(path string, payload any) ([]byte, error)
+	getFn  func(path string) ([]byte, error)
+}
+
+func (s *stubPublicFeedAPIClient) Get(path string) ([]byte, error) {
+	return s.getFn(path)
+}
+
+func (s *stubPublicFeedAPIClient) Post(path string, payload any) ([]byte, error) {
+	return s.postFn(path, payload)
+}
+
+func (s *stubPublicFeedAPIClient) Put(string, any) ([]byte, error) { return nil, nil }
+func (s *stubPublicFeedAPIClient) Delete(string) ([]byte, error)   { return nil, nil }
+func (s *stubPublicFeedAPIClient) IsHealthy() bool                 { return true }
+func (s *stubPublicFeedAPIClient) BaseURL() string                 { return "https://example.invalid" }
+func (s *stubPublicFeedAPIClient) SetSessionToken(string)          {}
+
+func TestRemoteGatewayCampaignFeedExporter_ServerAssignedAndLegacyFallback(t *testing.T) {
+	t.Parallel()
+
+	t.Run("server-assigned sequences update local records in one round trip", func(t *testing.T) {
+		var sentSeqs []int64
+		exporter := &remoteGatewayCampaignFeedExporter{
+			client: &stubPublicFeedAPIClient{
+				postFn: func(path string, payload any) ([]byte, error) {
+					require.Equal(t, constants.APIPaths.PublicFeedBatches, path)
+					batch := payload.([]models.PublicFeedRecord)
+					for _, rec := range batch {
+						sentSeqs = append(sentSeqs, rec.Sequence)
+					}
+					return json.Marshal(models.PublicFeedExportBatchResponse{HighWaterSequence: 102, FeedChainHash: "abc"})
+				},
+			},
+		}
+		records := []evaluation.CampaignPublicFeedRecord{
+			{Sequence: 5, RecordType: models.PublicFeedRecordTypeEvent, RecordHash: "h1", RecordBytes: "{}"},
+			{Sequence: 6, RecordType: models.PublicFeedRecordTypeEvent, RecordHash: "h2", RecordBytes: "{}"},
+		}
+		require.NoError(t, exporter.ExportBatch(context.Background(), records))
+		assert.Equal(t, []int64{0, 0}, sentSeqs)
+		assert.Equal(t, int64(101), records[0].Sequence)
+		assert.Equal(t, int64(102), records[1].Sequence)
+	})
+
+	t.Run("legacy gateway rejecting sequence 0 falls back with bounded refresh retry", func(t *testing.T) {
+		posts := 0
+		highWater := int64(50)
+		exporter := &remoteGatewayCampaignFeedExporter{
+			client: &stubPublicFeedAPIClient{
+				getFn: func(path string) ([]byte, error) {
+					require.Equal(t, constants.APIPaths.PublicFeedSnapshot, path)
+					return json.Marshal(models.PublicFeedSnapshot{HighWaterSequence: highWater})
+				},
+				postFn: func(path string, payload any) ([]byte, error) {
+					posts++
+					batch := payload.([]models.PublicFeedRecord)
+					if batch[0].Sequence == 0 {
+						return nil, constants.ErrPublicFeedSequenceOutOfOrder
+					}
+					// Simulate one concurrent writer advancing highWater before second try.
+					if posts == 2 {
+						highWater = 55
+						return nil, constants.ErrPublicFeedSequenceOutOfOrder
+					}
+					require.Equal(t, int64(56), batch[0].Sequence)
+					highWater = 56
+					return json.Marshal(models.PublicFeedExportBatchResponse{HighWaterSequence: 56, FeedChainHash: "def"})
+				},
+			},
+		}
+		records := []evaluation.CampaignPublicFeedRecord{
+			{Sequence: 1, RecordType: models.PublicFeedRecordTypeEvent, RecordHash: "h1", RecordBytes: "{}"},
+		}
+		require.NoError(t, exporter.ExportBatch(context.Background(), records))
+		assert.Equal(t, 3, posts)
+		assert.Equal(t, int64(56), records[0].Sequence)
+	})
 }

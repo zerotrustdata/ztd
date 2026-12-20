@@ -37,6 +37,7 @@ import { useConnection, useStoreState } from '../state/store';
 export function AboutView() {
   const connection = useConnection();
   const streamConnection = useStoreState((state) => state.streamConnection);
+  const streamTransport = useStoreState((state) => state.streamTransport);
 
   return (
     <section className="about" aria-label="About this deployment">
@@ -48,6 +49,7 @@ export function AboutView() {
           <StreamStatusIndicator
             streamConnection={streamConnection}
             feedConnection={connection}
+            streamTransport={streamTransport}
           />
         }
       >

@@ -11,6 +11,7 @@ package eval
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -375,10 +376,19 @@ func TestCampaignsCreate_FormationsFreezeIdempotentlyAndRejectSetOrLaneChanges(t
 
 	t.Run("system campaign cannot become model-role lane", func(t *testing.T) {
 		env := newStoreRunEnv(t)
-		writeTestFrozenInventory(t, env.root, variants...)
+		// The formation fixture stamps every variant with the same digest, so
+		// any subject would trip the self-judging guard under the default
+		// judge. The lane change, not judge selection, is under test: freeze an
+		// independent judge and pass it explicitly.
+		judge := testJudgeVariant()
+		judge.VariantId = "judge-independent"
+		judge.ServedModelTag = "judge-independent:8b"
+		judge.ModelDigest = repeatTestHex('e')
+		inventory := append(slices.Clone(variants), judge)
+		writeTestFrozenInventory(t, env.root, inventory...)
 		_, err := env.run(t, "campaigns", "create", "eval-collision", "--formations", "heterogeneous-0000")
 		require.NoError(t, err)
-		_, err = env.run(t, "campaigns", "create", "eval-collision", variants[0].GetServedModelTag())
+		_, err = env.run(t, "campaigns", "create", "eval-collision", variants[0].GetServedModelTag(), "--judge=judge-independent:8b")
 		require.ErrorIs(t, err, constants.ErrEvaluationCampaignConflict)
 	})
 }

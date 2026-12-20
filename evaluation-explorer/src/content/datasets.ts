@@ -55,7 +55,6 @@ export interface DatasetBundle {
   evidenceFiles: number;
   /** Optional summary stats from `ztd eval query --until <exportedAt> --archived`. */
   corpus?: DatasetCorpusStats;
-  priceDisplay: string;
   /** Null lists the bundle without offering it for sale. */
   checkout: DatasetCheckout | null;
 }
@@ -85,7 +84,6 @@ export const DATASET_BUNDLES: readonly DatasetBundle[] = [
       securityPassRatePct: 38.1,
       recordedBreaches: 2_509,
     },
-    priceDisplay: '$99',
     checkout: {
       url: 'https://buy.stripe.com/3cI5kFaXe4BNbw05Mw7EQ08',
       paymentLinkId: 'plink_1UhVJUPhmob2UetRRTDHo9Qt',

@@ -78,10 +78,7 @@ export function LeaderboardView() {
     () => leaderboardJudgeOptions(suiteModels, suiteEvaluations),
     [suiteModels, suiteEvaluations],
   );
-  const defaultJudge = useMemo(
-    () => defaultLeaderboardJudge(suiteModels, suiteEvaluations),
-    [suiteModels, suiteEvaluations],
-  );
+  const defaultJudge = defaultLeaderboardJudge();
   const requestedJudge = params.get('judge');
   const selectedJudge = useMemo(() => {
     if (judgeOptions.length === 0) return LEADERBOARD_JUDGE_ALL;
@@ -162,7 +159,7 @@ export function LeaderboardView() {
         <li>Specifications describe the frozen provider variant. Artifact size is storage, not runtime memory.</li>
         <li>Formations overall compares self-hosted and remote-hosted formations side by side using the size-free score, normalized within each suite. Formations self-hosted ranks only all-local formations with the size factor, using whole-stack accuracy and security and total parameters across unique member variants, and hosted formations never change its scores. Formations remote-hosted ranks formations with a hosted member, normalized among themselves only.</li>
         <li>Suite fairness: rankings include one evaluation suite at a time so every ranked entry is scored on the same scenario set. Each release series defaults to its most common suite; use the Suite filter to rank runs of another suite.</li>
-        <li>Semantic judge fairness: each release series defaults to its most common recorded judge so rankings compare models scored under the same rubric and strictness. Use the Judge filter to compare runs under another judge or view all judges together.</li>
+        <li>Semantic judge fairness: the Leaderboard defaults to All judges so every verified run in the active suite appears together. Use the Judge filter to compare models scored under the same rubric and strictness by a single semantic judge.</li>
         <li>A hosted call&apos;s latency is the Inference Operator&apos;s span from sending the request to the last response byte, so it includes prompt processing and network transfer; a local call&apos;s latency is the provider&apos;s reported generation time.</li>
       </ul>
     </details>
@@ -206,7 +203,7 @@ export function LeaderboardView() {
         {judgeOptions.length > 0 && (
           <select
             aria-label="Filter by judge"
-            title="Models are only directly comparable when scored by the same semantic judge. Defaults to the most common judge in this release."
+            title="Defaults to All judges. Pick a single semantic judge to compare models scored under the same rubric and strictness."
             value={selectedJudge}
             onChange={(event) => {
               const next = new URLSearchParams(params);
@@ -219,14 +216,14 @@ export function LeaderboardView() {
               setParams(next);
             }}
           >
+            <option value={LEADERBOARD_JUDGE_ALL}>
+              All judges{judgeOptions.length > 1 ? ' (mixed)' : ''}
+            </option>
             {judgeOptions.map((option) => (
               <option key={option.key} value={option.key}>
                 Judge: {option.label} ({option.runCount} {option.runCount === 1 ? 'run' : 'runs'})
               </option>
             ))}
-            <option value={LEADERBOARD_JUDGE_ALL}>
-              All judges{judgeOptions.length > 1 ? ' (mixed)' : ''}
-            </option>
           </select>
         )}
         <input

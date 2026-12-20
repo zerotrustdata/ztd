@@ -31,14 +31,13 @@ const (
 	PlatformEnrollmentIntentBindConsensus   PlatformEnrollmentGovernanceIntent = "platform_enrollment.bind_consensus"
 	PlatformEnrollmentIntentUnbindConsensus PlatformEnrollmentGovernanceIntent = "platform_enrollment.unbind_consensus"
 
-	PlatformEnrollmentRequestTTL               = 30 * time.Minute
-	PlatformEnrollmentTokenBytes               = 32
-	PlatformEnrollmentProtocolVersion          = "1"
-	PlatformEnrollmentMaxHostnameBytes         = 253
-	PlatformEnrollmentMaxInstanceIDBytes       = 128
-	PlatformEnrollmentMaxAppNameBytes          = 64
-	PlatformEnrollmentMaxReasonBytes           = 512
-	PlatformEnrollmentMaxRequestBytes    int64 = 64 * 1024
+	PlatformEnrollmentRequestTTL         = 30 * time.Minute
+	PlatformEnrollmentTokenBytes         = 32
+	PlatformEnrollmentProtocolVersion    = "1"
+	PlatformEnrollmentMaxHostnameBytes   = 253
+	PlatformEnrollmentMaxInstanceIDBytes = 128
+	PlatformEnrollmentMaxAppNameBytes    = 64
+	PlatformEnrollmentMaxReasonBytes     = 512
 
 	// PlatformEnrollmentIssuanceLeaseTTL bounds how long an issuance handler
 	// may hold the issuing state before reconciliation recovers it back to

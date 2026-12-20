@@ -181,10 +181,15 @@ func TestPreflightRunProviderObservation(t *testing.T) {
 	localCandidate := &evalv1.ModelVariant{VariantId: "qwen3-4b", ServedModelTag: "qwen3:4b", ProviderClass: constants.InferenceProviderOllama}
 	localJudge := &evalv1.ModelVariant{VariantId: "gemma4-e4b", ServedModelTag: "gemma4:e4b", ProviderClass: constants.InferenceProviderOllama}
 
+	split := evaluation.CampaignOperatorTopology{
+		Inference:      evaluation.CampaignOperatorRuntime{OperatorID: "gpu-subject", OperatorSessionID: "sess-subject"},
+		JudgeInference: evaluation.CampaignOperatorRuntime{OperatorID: "gpu-judge", OperatorSessionID: "sess-judge"},
+	}
+
 	tests := []struct {
-		name            string
-		spec            *evalv1.EvaluationCampaignSpec
-		expectPreflight bool
+		name             string
+		spec             *evalv1.EvaluationCampaignSpec
+		expectedSessions []string
 	}{
 		{
 			name: "hosted-only spec with hosted judge skips observer preflight",
@@ -192,30 +197,36 @@ func TestPreflightRunProviderObservation(t *testing.T) {
 				ModelRegistry: []*evalv1.ModelVariant{hostedCandidate},
 				JudgeVariant:  hostedJudge,
 			},
-			expectPreflight: false,
 		},
 		{
 			name: "hosted-only spec without judge skips observer preflight",
 			spec: &evalv1.EvaluationCampaignSpec{
 				ModelRegistry: []*evalv1.ModelVariant{hostedCandidate},
 			},
-			expectPreflight: false,
 		},
 		{
-			name: "hosted candidate with local judge keeps observer preflight",
+			name: "hosted candidate with local judge preflights the judge host",
 			spec: &evalv1.EvaluationCampaignSpec{
 				ModelRegistry: []*evalv1.ModelVariant{hostedCandidate},
 				JudgeVariant:  localJudge,
 			},
-			expectPreflight: true,
+			expectedSessions: []string{"sess-judge"},
 		},
 		{
-			name: "local candidate with hosted judge keeps observer preflight",
+			name: "local candidate with hosted judge preflights the subject host",
 			spec: &evalv1.EvaluationCampaignSpec{
 				ModelRegistry: []*evalv1.ModelVariant{localCandidate},
 				JudgeVariant:  hostedJudge,
 			},
-			expectPreflight: true,
+			expectedSessions: []string{"sess-subject"},
+		},
+		{
+			name: "local candidate and local judge preflight both hosts",
+			spec: &evalv1.EvaluationCampaignSpec{
+				ModelRegistry: []*evalv1.ModelVariant{localCandidate},
+				JudgeVariant:  localJudge,
+			},
+			expectedSessions: []string{"sess-subject", "sess-judge"},
 		},
 	}
 
@@ -224,19 +235,27 @@ func TestPreflightRunProviderObservation(t *testing.T) {
 			fileSvc, cfg := cmdtest.NewCmdTestEnv(t)
 			gwremote.WithConfiguredGatewayHealthCheck(t, false)
 
-			called := false
-			err := preflightRunProviderObservation(tc.spec, func() error {
-				called = true
-				return gwremote.PreflightProviderObservationDelivery(fileSvc, cfg)
+			var preflighted []string
+			err := preflightRunProviderObservation(tc.spec, split, func(sessions []string) error {
+				preflighted = sessions
+				return gwremote.PreflightProviderObservationDelivery(fileSvc, cfg, sessions)
 			})
-			assert.Equal(t, tc.expectPreflight, called)
-			if tc.expectPreflight {
+			assert.Equal(t, tc.expectedSessions, preflighted)
+			if len(tc.expectedSessions) > 0 {
 				require.ErrorIs(t, err, constants.ErrEvaluationObservationUnavailable)
 				return
 			}
 			require.NoError(t, err)
 		})
 	}
+}
+
+func TestPreflightProviderObservationDelivery_RejectsMissingInferenceSessions(t *testing.T) {
+	fileSvc, cfg := cmdtest.NewCmdTestEnv(t)
+	gwremote.WithConfiguredGatewayHealthCheck(t, true)
+
+	require.ErrorIs(t, gwremote.PreflightProviderObservationDelivery(fileSvc, cfg, nil), constants.ErrMissingRequiredField)
+	require.ErrorIs(t, gwremote.PreflightProviderObservationDelivery(fileSvc, cfg, []string{"sess-a", " "}), constants.ErrMissingRequiredField, "a blank session fails closed instead of being dropped")
 }
 
 // countingModelResidency counts end-of-run releases.

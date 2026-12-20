@@ -38,7 +38,8 @@ type PublicModelRoleInvocationSignal struct {
 }
 
 // PublicMetricDelta is the explorer live-event metric_delta object.
-// Keys are metric ids (pass_rate, input_tokens, latency_ms, tokens_per_second, retries).
+// Keys are metric ids (pass, pass_rate, input_tokens, thinking_tokens,
+// output_tokens, cache_tokens, latency_ms, tokens_per_second, retries).
 // Values are the disclosure-safe evalv1.PublicLiveMetricValue shape.
 type PublicMetricDelta map[string]*evalv1.PublicLiveMetricValue
 
@@ -293,6 +294,58 @@ func publicJudgeActivity(activity JudgeActivity) *evalv1.PublicLiveJudgeActivity
 // liveEventKindDeterministicGradingCompleted is the live event of an assignment's
 // completed deterministic grading.
 const liveEventKindDeterministicGradingCompleted = "deterministic_grading_completed"
+
+// liveEventKindAgentActivity is the live event of one mid-assignment agent loop
+// milestone (model turn, tool call, or governance policy decision).
+const liveEventKindAgentActivity = "agent_activity"
+
+// PublicAgentActivitySignal is one mid-assignment milestone placed on the
+// assignment's running row: VariantID and Role are the subject's.
+type PublicAgentActivitySignal struct {
+	Release      CampaignRelease
+	RunID        string
+	AssignmentID string
+	VariantID    string
+	Role         models.ModelRole
+	TaskID       string
+	ObservedAt   string
+	EventID      string
+	Completed    int
+	Total        int
+	Activity     *evalv1.PublicLiveAgentActivity
+}
+
+// ProjectAgentActivityEvent maps one disclosure-safe agent execution milestone
+// to an agent_activity live event.
+func ProjectAgentActivityEvent(signal PublicAgentActivitySignal) (*evalv1.PublicLiveEvent, error) {
+	if signal.RunID == "" || signal.AssignmentID == "" || signal.VariantID == "" || signal.TaskID == "" || signal.EventID == "" || signal.ObservedAt == "" || signal.Role == "" || signal.Activity == nil {
+		return nil, fmt.Errorf("evaluation: project agent activity event: %w", constants.ErrMissingRequiredField)
+	}
+	if signal.Completed < 0 || signal.Total < 0 || signal.Completed > signal.Total {
+		return nil, fmt.Errorf("evaluation: project agent activity event: %w", constants.ErrEvaluationLiveEventProgressInvalid)
+	}
+	return &evalv1.PublicLiveEvent{
+		SchemaVersion:       constants.ExplorerViewSchemaVersion,
+		Kind:                liveEventKindAgentActivity,
+		DatasetId:           CampaignDatasetID(signal.RunID),
+		QualityState:        "live_in_progress",
+		ObservedAt:          signal.ObservedAt,
+		SourceRevisionLabel: campaignSourceRevision,
+		Release:             signal.Release.Release,
+		ReleaseBasis:        signal.Release.publicBasis(),
+		SourceRevision:      signal.Release.SourceRevision,
+		EventId:             signal.EventID,
+		RunId:               signal.RunID,
+		AssignmentId:        signal.AssignmentID,
+		VariantId:           signal.VariantID,
+		Role:                string(signal.Role),
+		LifecycleStatus:     "running",
+		Completed:           proto.Uint32(uint32(signal.Completed)),
+		Total:               proto.Uint32(uint32(signal.Total)),
+		TaskId:              signal.TaskID,
+		AgentActivity:       proto.Clone(signal.Activity).(*evalv1.PublicLiveAgentActivity),
+	}, nil
+}
 
 // PublicDeterministicGradingSignal is one assignment's completed deterministic
 // grading, placed on the assignment's row: VariantID and Role are the graded

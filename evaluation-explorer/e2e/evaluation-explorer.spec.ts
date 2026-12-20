@@ -257,7 +257,11 @@ for (const theme of ['dark', 'light']) {
       quality_state: 'live_in_progress', completed: 0, total: 1,
       observed_at: new Date(Date.UTC(2026, 10, 5, 15, 30, index)).toISOString(),
       metric_delta: {
-        latency_ms: { value: 190 + index }, output_tokens: { value: 101 + index },
+        latency_ms: { value: 190 + index },
+        input_tokens: { value: 900 + index * 100 },
+        thinking_tokens: index === 0 ? { value: 120 } : index === 1 ? { value: 0 } : { unavailable_reason: 'source_unavailable' },
+        output_tokens: { value: 101 + index },
+        cache_tokens: index === 0 ? { value: 450 } : { unavailable_reason: 'source_unavailable' },
         ...(index < 2 ? { tokens_per_second: { value: index === 0 ? 531.6 : 0 } } : {}),
       },
     }));
@@ -269,8 +273,16 @@ for (const theme of ['dark', 'light']) {
     await page.evaluate((value) => document.documentElement.setAttribute('data-theme', value), theme);
     const live = page.getByRole('region', { name: 'Live activity', exact: true });
     await expect(live.locator('tbody tr')).toHaveCount(3);
-    for (const [role, rate] of [['primary', '531.6'], ['assistant', '0.0'], ['lite', '--']]) {
+    for (const [role, input, thinking, output, cache, rate] of [
+      ['primary', '900', '120', '101', '450', '531.6'],
+      ['assistant', '1,000', '0', '102', '--', '0.0'],
+      ['lite', '1,100', '--', '103', '--', '--'],
+    ]) {
       const row = live.locator('tbody tr').filter({ has: page.getByRole('link', { name: `model-${role}`, exact: true }) });
+      await expect(row.locator('[data-metric="input_tokens"]')).toHaveText(input!);
+      await expect(row.locator('[data-metric="thinking_tokens"]')).toHaveText(thinking!);
+      await expect(row.locator('[data-metric="output_tokens"]')).toHaveText(output!);
+      await expect(row.locator('[data-metric="cache_tokens"]')).toHaveText(cache!);
       await expect(row.locator('[data-metric="tokens_per_second"]')).toHaveText(rate!);
     }
     await live.getByRole('button', { name: 'Sort by Tokens/s', exact: true }).click();

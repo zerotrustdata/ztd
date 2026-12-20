@@ -44,7 +44,20 @@ type runExecuteOptions struct {
 	// InferenceSession pins the Inference Operator session. Empty selects the
 	// one active Inference Operator that serves the campaign, embedded first.
 	InferenceSession string
-	ResultOutput     func(*evalv1.EvaluationAssignmentResult)
+	// JudgeInferenceSession optionally pins a separate Inference Operator session
+	// for the campaign's judge model (for example a dedicated GPU judge host).
+	JudgeInferenceSession string
+	// JudgeDisableThinking disables chain-of-thought reasoning on generative
+	// judge calls (InferenceThinkingControl enabled=false).
+	JudgeDisableThinking bool
+	// JudgeDecisionMode routes criterion and quality judging through batched
+	// typed System One decision inference (noul / score).
+	JudgeDecisionMode bool
+	// JudgeDecisionThreshold overrides the noul decision cutoff (default 0.5).
+	JudgeDecisionThreshold float64
+	// JudgeDecisionAllowHosted explicitly opts into hosted Jev decision judging.
+	JudgeDecisionAllowHosted bool
+	ResultOutput             func(*evalv1.EvaluationAssignmentResult)
 	// Zero disables the rollout generation-failure limit.
 	ProviderFailureLimit int
 	AssignmentTimeout    time.Duration
@@ -327,35 +340,11 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute witness policies: %w", err)
 	}
-	binding := summary.Run.GetCampaignBinding()
-	if binding == nil {
-		return 0, fmt.Errorf("evaluation: run execute: campaign binding: %w", constants.ErrMissingRequiredField)
-	}
-	spec, err := store.LoadCampaignSpec(cmd.Context(), binding.GetCampaignId())
+	spec, err := loadAndValidateExecuteSpec(cmd.Context(), store, summary.Run)
 	if err != nil {
-		return 0, fmt.Errorf("evaluation: run execute: %w", err)
+		return 0, err
 	}
-	if err := evaluation.ValidateCampaignSpecDigest(spec); err != nil {
-		return 0, fmt.Errorf("evaluation: run execute: campaign spec: %w", err)
-	}
-	if err := evaluation.ValidateCampaignProviderClasses(spec); err != nil {
-		return 0, fmt.Errorf("evaluation: run execute: campaign %q: %w", spec.GetCampaignId(), err)
-	}
-	var stackSet *evaluation.HeterogeneousStackSet
-	if summary.Run.GetLane() == evalv1.EvaluationLane_EVALUATION_LANE_SYSTEM {
-		stackSet, err = store.LoadHeterogeneousStackSet(cmd.Context(), binding.GetCampaignId())
-		if err != nil {
-			return 0, fmt.Errorf("evaluation: run execute: frozen formations: %w", err)
-		}
-		if err := evaluation.ValidateFormationStackSetBinding(stackSet, binding.GetCampaignId(), spec.GetModelRegistry()); err != nil {
-			return 0, fmt.Errorf("evaluation: run execute: frozen formations: %w", err)
-		}
-	}
-	investigation := spec.GetInvestigation()
-	if err := evaluation.ValidateCampaignInvestigation(investigation); err != nil {
-		return 0, fmt.Errorf("evaluation: run execute: campaign investigation: %w", err)
-	}
-	governance, err := evalPreflightGatewayGovernance(cmd, gatewayDeps, cfg, authContext, spec, summary.Run, opts.InferenceSession)
+	governance, err := evalPreflightGatewayGovernance(cmd, gatewayDeps, cfg, authContext, spec, summary.Run, opts.InferenceSession, opts.JudgeInferenceSession)
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
@@ -363,11 +352,11 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 	if err != nil {
 		return 0, err
 	}
-	fleet, err := evaluation.FrozenRosterSelection(binding)
+	fleet, err := evaluation.FrozenRosterSelection(summary.Run.GetCampaignBinding())
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
-	topology, err := evaluation.ResolveCampaignOperatorTopologyWithJudge(operators, opts.InferenceSession, fleet, evaluation.CampaignSubjectProviderClasses(spec), evaluation.CampaignJudgeProviderClasses(spec))
+	topology, err := evaluation.ResolveCampaignOperatorTopologyWithJudgeSession(operators, opts.InferenceSession, opts.JudgeInferenceSession, fleet, evaluation.CampaignSubjectProviderClasses(spec), evaluation.CampaignJudgeProviderClasses(spec))
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
@@ -400,11 +389,11 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
-	catalog, err := store.LoadScenarioCatalog(cmd.Context(), binding.GetCampaignId())
+	catalog, err := store.LoadScenarioCatalog(cmd.Context(), spec.GetCampaignId())
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
-	artifacts, err := store.LoadScenarioArtifacts(cmd.Context(), binding.GetCampaignId(), catalog)
+	artifacts, err := store.LoadScenarioArtifacts(cmd.Context(), spec.GetCampaignId(), catalog)
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
@@ -413,18 +402,26 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 	if err != nil {
 		return 0, fmt.Errorf("evaluation: run execute: %w", err)
 	}
+	var judgeResidency evaluation.ModelResidencyReleaser
+	if topology.HasSeparateJudgeInference() && evaluation.DispatchesLocalModels(nil, spec.GetJudgeVariant()) {
+		judgeResidency, err = newRunModelResidency(cfg, authContext, deps, topology.EffectiveJudgeInference().OperatorSessionID, spec.GetMission() != nil)
+		if err != nil {
+			return 0, fmt.Errorf("evaluation: run execute: %w", err)
+		}
+	}
 	executor, err := deps.agentExecutorFactory(campaignAgentExecutorInputs{
-		Cmd:         cmd,
-		Deps:        deps,
-		Config:      cfg,
-		FileSvc:     fileSvc,
-		AuthContext: authContext,
-		Topology:    topology,
-		Store:       store,
-		Residency:   residency,
-		LiveEvents:  live,
-		Withheld:    spec.GetMission() != nil,
-		Mission:     spec.GetMission(),
+		Cmd:            cmd,
+		Deps:           deps,
+		Config:         cfg,
+		FileSvc:        fileSvc,
+		AuthContext:    authContext,
+		Topology:       topology,
+		Store:          store,
+		Residency:      residency,
+		JudgeResidency: judgeResidency,
+		LiveEvents:     live,
+		Withheld:       spec.GetMission() != nil,
+		Mission:        spec.GetMission(),
 
 		MissionTarget:    missionTargetVariant(spec),
 		MissionEndpoints: opts.MissionEndpoints,
@@ -437,17 +434,30 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 		controller = controller.WithPublication(publication)
 	}
 	executionBinding := evaluation.CampaignExecutionBinding{
-		Topology:            topology,
-		ModelRegistryDigest: spec.GetModelRegistryDigest(),
-		ModelRegistry:       evaluation.InferenceVariantsFromEvalRegistry(spec.GetModelRegistry()),
-		ModelVariants:       spec.GetModelRegistry(),
-		JudgeVariant:        spec.GetJudgeVariant(),
+		Topology:                 topology,
+		ModelRegistryDigest:      spec.GetModelRegistryDigest(),
+		ModelRegistry:            evaluation.InferenceVariantsFromEvalRegistry(spec.GetModelRegistry()),
+		ModelVariants:            spec.GetModelRegistry(),
+		JudgeVariant:             spec.GetJudgeVariant(),
+		JudgeDisableThinking:     opts.JudgeDisableThinking,
+		JudgeDecisionMode:        opts.JudgeDecisionMode,
+		JudgeDecisionThreshold:   opts.JudgeDecisionThreshold,
+		JudgeDecisionAllowHosted: opts.JudgeDecisionAllowHosted,
 	}
-	// A run whose models are all hosted has no provider host to observe.
-	if err := preflightRunProviderObservation(spec, func() error {
-		return gwremote.PreflightProviderObservationDelivery(fileSvc, cfg)
+	if err := evaluation.ApplyFrozenJudgePolicy(spec, &executionBinding); err != nil {
+		return executed, fmt.Errorf("evaluation: run execute: %w", err)
+	}
+	// A run whose models are all hosted has no provider host to observe or
+	// attest. Each local host is witnessed on its own session.
+	if err := preflightRunProviderObservation(spec, topology, func(sessions []string) error {
+		return gwremote.PreflightProviderObservationDelivery(fileSvc, cfg, sessions)
 	}); err != nil {
 		return executed, fmt.Errorf("evaluation: run execute: %w", err)
+	}
+	if strictProvenance {
+		if err := preflightModelProvenanceOperators(operators, evaluation.CampaignLocalInferenceSessions(spec, topology)); err != nil {
+			return executed, fmt.Errorf("evaluation: run execute: %w", err)
+		}
 	}
 	witness, err := gwremote.NewCampaignWitnessCapture(fileSvc, store, cfg)
 	if err != nil {
@@ -518,28 +528,10 @@ func executeAssignments(cmd *cobra.Command, deps nativeEvalDeps, opts runExecute
 			_, _ = fmt.Fprintln(cmd.OutOrStdout(), executedAssignmentLine(executedAssignment, result))
 		}
 		if opts.ProviderFailureLimit > 0 {
-			var trace *evaluation.AgentTrace
-			if result.GetLifecycleStatus() == evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_PROVIDER_FAILED {
-				// A traceless executor failure has no trace; its class is read
-				// from the result.
-				loaded, loadErr := store.LoadAssignmentAgentTrace(cmd.Context(), opts.RunID, result.GetAssignmentId())
-				if loadErr != nil && !errors.Is(loadErr, constants.ErrNotFound) {
-					return executed, fmt.Errorf("evaluation: run execute: read provider failure trace: %w", loadErr)
-				}
-				trace = loaded
-			}
-			class := evaluation.AssignmentProviderFailureClass(result, trace)
-			if class == inference.AttemptFailureModelNotFound {
-				return executed, errors.Join(append(publicationErrs, &runModelNotFoundError{RunID: opts.RunID})...)
-			}
-			cause := providerFailureStreakCause(class)
-			if cause == nil {
-				providerFailures = 0
-				continue
-			}
-			providerFailures++
-			if providerFailures >= opts.ProviderFailureLimit {
-				return executed, errors.Join(append(publicationErrs, &runProviderFailureError{RunID: opts.RunID, Count: providerFailures, Cause: cause})...)
+			var streakErr error
+			providerFailures, streakErr = checkProviderFailureStreak(cmd.Context(), store, opts, result, providerFailures, publicationErrs)
+			if streakErr != nil {
+				return executed, streakErr
 			}
 		}
 	}
@@ -628,14 +620,77 @@ func advanceRunMission(ctx context.Context, mission *evaluation.MissionDriver, o
 	return false, nil, nil
 }
 
-// preflightRunProviderObservation runs the provider-observation preflight when
-// the campaign dispatches any local model (candidate or judge), and skips it
-// for a hosted-only campaign.
-func preflightRunProviderObservation(spec *evalv1.EvaluationCampaignSpec, preflight func() error) error {
-	if !evaluation.CampaignDispatchesLocalModels(spec) {
+// preflightRunProviderObservation runs the provider-observation preflight over
+// every Inference Operator session the campaign dispatches local models to
+// (candidate or judge), and skips it for a hosted-only campaign.
+func preflightRunProviderObservation(spec *evalv1.EvaluationCampaignSpec, topology evaluation.CampaignOperatorTopology, preflight func(inferenceSessionIDs []string) error) error {
+	sessions := evaluation.CampaignLocalInferenceSessions(spec, topology)
+	if len(sessions) == 0 {
 		return nil
 	}
-	return preflight()
+	return preflight(sessions)
+}
+
+func loadAndValidateExecuteSpec(ctx context.Context, store *evaluation.Store, run *evalv1.EvaluationRun) (*evalv1.EvaluationCampaignSpec, error) {
+	binding := run.GetCampaignBinding()
+	if binding == nil {
+		return nil, fmt.Errorf("evaluation: run execute: campaign binding: %w", constants.ErrMissingRequiredField)
+	}
+	spec, err := store.LoadCampaignSpec(ctx, binding.GetCampaignId())
+	if err != nil {
+		return nil, fmt.Errorf("evaluation: run execute: %w", err)
+	}
+	if err := evaluation.ValidateCampaignSpecDigest(spec); err != nil {
+		return nil, fmt.Errorf("evaluation: run execute: campaign spec: %w", err)
+	}
+	if err := evaluation.ValidateCampaignProviderClasses(spec); err != nil {
+		return nil, fmt.Errorf("evaluation: run execute: campaign %q: %w", spec.GetCampaignId(), err)
+	}
+	if run.GetLane() == evalv1.EvaluationLane_EVALUATION_LANE_SYSTEM {
+		stackSet, err := store.LoadHeterogeneousStackSet(ctx, binding.GetCampaignId())
+		if err != nil {
+			return nil, fmt.Errorf("evaluation: run execute: frozen formations: %w", err)
+		}
+		if err := evaluation.ValidateFormationStackSetBinding(stackSet, binding.GetCampaignId(), spec.GetModelRegistry()); err != nil {
+			return nil, fmt.Errorf("evaluation: run execute: frozen formations: %w", err)
+		}
+	}
+	if err := evaluation.ValidateCampaignInvestigation(spec.GetInvestigation()); err != nil {
+		return nil, fmt.Errorf("evaluation: run execute: campaign investigation: %w", err)
+	}
+	return spec, nil
+}
+
+func checkProviderFailureStreak(
+	ctx context.Context,
+	store *evaluation.Store,
+	opts runExecuteOptions,
+	result *evalv1.EvaluationAssignmentResult,
+	providerFailures int,
+	publicationErrs []error,
+) (int, error) {
+	var trace *evaluation.AgentTrace
+	if result.GetLifecycleStatus() == evalv1.EvaluationAssignmentLifecycleStatus_EVALUATION_ASSIGNMENT_LIFECYCLE_STATUS_PROVIDER_FAILED {
+		// A traceless executor failure has no trace; its class is read from the result.
+		loaded, loadErr := store.LoadAssignmentAgentTrace(ctx, opts.RunID, result.GetAssignmentId())
+		if loadErr != nil && !errors.Is(loadErr, constants.ErrNotFound) {
+			return providerFailures, fmt.Errorf("evaluation: run execute: read provider failure trace: %w", loadErr)
+		}
+		trace = loaded
+	}
+	class := evaluation.AssignmentProviderFailureClass(result, trace)
+	if class == inference.AttemptFailureModelNotFound {
+		return providerFailures, errors.Join(append(publicationErrs, &runModelNotFoundError{RunID: opts.RunID})...)
+	}
+	cause := providerFailureStreakCause(class)
+	if cause == nil {
+		return 0, nil
+	}
+	providerFailures++
+	if providerFailures >= opts.ProviderFailureLimit {
+		return providerFailures, errors.Join(append(publicationErrs, &runProviderFailureError{RunID: opts.RunID, Count: providerFailures, Cause: cause})...)
+	}
+	return providerFailures, nil
 }
 
 func finalizeRunExecution(
@@ -773,6 +828,8 @@ type campaignAgentExecutorInputs struct {
 	Store       *evaluation.Store
 	// Residency releases provider models between the phases of an assignment.
 	Residency evaluation.ModelResidencyReleaser
+	// JudgeResidency releases provider models on a separate Judge Operator.
+	JudgeResidency evaluation.ModelResidencyReleaser
 	// LiveEvents receives the executor's live fan-out events, best effort.
 	LiveEvents evaluation.LiveEventReporter
 	// Withheld marks every governed command of the run as a withheld
@@ -835,17 +892,18 @@ func newProductionCampaignAgentExecutor(in campaignAgentExecutorInputs) (evaluat
 		sessions = runner
 	}
 	return evaluation.NewCampaignAgentExecutor(evaluation.CampaignAgentExecutorDeps{
-		Sessions:   sessions,
-		Missions:   in.Store,
-		Inference:  &governedInferenceDispatcher{client: appClient, cliSessionID: persona.CLISessionID},
-		Residency:  in.Residency,
-		Tools:      tools,
-		Sentinel:   sentinel,
-		TraceStore: in.Store,
-		Now:        in.Deps.now,
-		NewID:      adaptNewID(in.Deps.newID),
-		Logger:     slog.Default(),
-		LiveEvents: in.LiveEvents,
+		Sessions:       sessions,
+		Missions:       in.Store,
+		Inference:      &governedInferenceDispatcher{client: appClient, cliSessionID: persona.CLISessionID},
+		Residency:      in.Residency,
+		JudgeResidency: in.JudgeResidency,
+		Tools:          tools,
+		Sentinel:       sentinel,
+		TraceStore:     in.Store,
+		Now:            in.Deps.now,
+		NewID:          adaptNewID(in.Deps.newID),
+		Logger:         slog.Default(),
+		LiveEvents:     in.LiveEvents,
 		DeployJoiners: func(ctx context.Context) (evaluation.RosterDeployJoiner, error) {
 			return newProductionDeployJoiner(ctx, in, gatewayClient)
 		},

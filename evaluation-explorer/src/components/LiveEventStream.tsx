@@ -15,11 +15,13 @@ import {
   assignmentOutputThroughput,
   criterionLabels,
   deterministicGradesByAssignment,
+  isAgentActivityEvent,
   isDeterministicGradingEvent,
   isJudgeEvent,
   isSettledAssignmentRow,
   isTribunalVoteEvent,
   judgeActivityByAssignment,
+  latestAgentActivityEventByAssignment,
   roleLabel,
   TRIBUNAL_VOTE_PREFIX,
   visibleStreamEvents,
@@ -33,6 +35,7 @@ import {
   MODEL_ROLES,
   type AssignmentResult,
   type EvaluationSummary,
+  type LiveAgentPolicyLayer,
   type LiveDeterministicGrade,
   type LiveEvent,
   type LiveJudgeActivity,
@@ -78,27 +81,64 @@ function tribunalSeatId(record: Record<string, unknown>): TribunalSeatId | undef
 
 type SeatVotes = Map<TribunalSeatId, Record<string, unknown>>;
 
+interface TribunalRound {
+  seats: SeatVotes;
+  latestObservedAt: string;
+  latestFeedSequence?: number;
+}
+
 /** Only explicit dataset/run/assignment identities associate votes with rows.
  *  Unassigned governance activity must never attach to a campaign assignment.
  *  Within a row only the latest round shows, one vote per seat. */
-function tribunalVotesByAssignment(events: LiveEvent[]): Map<string, SeatVotes> {
-  const byTime = (left: LiveEvent, right: LiveEvent) => left.observed_at.localeCompare(right.observed_at);
-  const votes = events.filter((event) => event.assignment_id && isTribunalVoteEvent(event)).sort(byTime);
-  const rounds = new Map<string, { transaction: string; seats: SeatVotes }>();
+function tribunalVotesByAssignment(events: LiveEvent[]): Map<string, TribunalRound> {
+  const byOrder = (left: LiveEvent, right: LiveEvent) => {
+    if (left.feed_sequence !== undefined && right.feed_sequence !== undefined) {
+      const seqDiff = left.feed_sequence - right.feed_sequence;
+      if (seqDiff !== 0) return seqDiff;
+    }
+    return left.observed_at.localeCompare(right.observed_at);
+  };
+  const votes = events.filter((event) => event.assignment_id && isTribunalVoteEvent(event)).sort(byOrder);
+  const rounds = new Map<string, { transaction: string; round: TribunalRound }>();
   for (const vote of votes) {
     const record = tribunalVoteRecord(vote);
     const seat = record ? tribunalSeatId(record) : undefined;
     if (!record || !seat) continue;
     const key = assignmentRowKey(vote);
     const transaction = typeof record.transaction_id === 'string' ? record.transaction_id : '';
-    let round = rounds.get(key);
-    if (!round || round.transaction !== transaction) {
-      round = { transaction, seats: new Map() };
-      rounds.set(key, round);
+    let entry = rounds.get(key);
+    if (!entry || entry.transaction !== transaction) {
+      entry = {
+        transaction,
+        round: {
+          seats: new Map(),
+          latestObservedAt: vote.observed_at,
+          latestFeedSequence: vote.feed_sequence,
+        },
+      };
+      rounds.set(key, entry);
+    } else {
+      if (vote.observed_at > entry.round.latestObservedAt) {
+        entry.round.latestObservedAt = vote.observed_at;
+      }
+      if (
+        vote.feed_sequence !== undefined &&
+        (entry.round.latestFeedSequence === undefined || vote.feed_sequence > entry.round.latestFeedSequence)
+      ) {
+        entry.round.latestFeedSequence = vote.feed_sequence;
+      }
     }
-    round.seats.set(seat, record);
+    entry.round.seats.set(seat, record);
   }
-  return new Map([...rounds].map(([key, round]) => [key, round.seats]));
+  return new Map([...rounds].map(([key, entry]) => [key, entry.round]));
+}
+
+function tribunalRoundFollowsActivity(round: TribunalRound, activityEvent: LiveEvent): boolean {
+  if (round.seats.size === 0) return false;
+  if (round.latestFeedSequence !== undefined && activityEvent.feed_sequence !== undefined) {
+    return round.latestFeedSequence > activityEvent.feed_sequence;
+  }
+  return round.latestObservedAt >= activityEvent.observed_at;
 }
 
 function TribunalVotes({ votes }: { votes: SeatVotes }) {
@@ -176,6 +216,7 @@ function applyAssignmentResourceSummary(
   const resources = assignment?.resource_summary;
   if (!resources) return values;
   if (resources.latency_ms) values.latency_ms = resources.latency_ms;
+  if (resources.input_tokens) values.input_tokens = resources.input_tokens;
   if (resources.output_tokens) values.output_tokens = resources.output_tokens;
   if (resources.thinking_tokens) values.thinking_tokens = resources.thinking_tokens;
   if (resources.cache_tokens) values.cache_tokens = resources.cache_tokens;
@@ -285,17 +326,367 @@ function eventParts(event: LiveEvent, assignment: AssignmentResult | undefined):
   };
 }
 
-type AssignmentMetricColumn = 'latency_ms' | 'output_tokens' | 'tokens_per_second';
+type AssignmentMetricColumn =
+  | 'latency_ms'
+  | 'input_tokens'
+  | 'thinking_tokens'
+  | 'output_tokens'
+  | 'cache_tokens'
+  | 'tokens_per_second';
 type StreamSortField = 'time' | 'status' | 'task' | 'model' | AssignmentMetricColumn;
 type StreamSortDirection = 'asc' | 'desc';
 
 const ASSIGNMENT_METRIC_COLUMNS: Array<{ key: AssignmentMetricColumn; label: string; format: (value: number) => string }> = [
   { key: 'latency_ms', label: 'Latency (ms)', format: (ms) => formatNumber(ms) },
+  { key: 'input_tokens', label: 'Input (tok)', format: (value) => formatNumber(value) },
+  { key: 'thinking_tokens', label: 'Thinking (tok)', format: (value) => formatNumber(value) },
   { key: 'output_tokens', label: 'Output (tok)', format: (value) => formatNumber(value) },
+  { key: 'cache_tokens', label: 'Cache (tok)', format: (value) => formatNumber(value) },
   { key: 'tokens_per_second', label: 'Tokens/s', format: (value) => formatNumber(value, 1) },
 ];
 
 type StreamStatus = { label: string; symbol: string; tone: 'ok' | 'critical' | 'neutral' | 'info' };
+/** Live phase of an active assignment row as fixed, unlabeled slots: the cue
+ *  always renders two rows (turn + activity, tool + detail) and each slot fills
+ *  only when the latest event carries it. */
+type LivePhaseCue = {
+  activity: string;
+  tone: 'ok' | 'critical' | 'info' | 'neutral';
+  turn?: number;
+  tool?: string;
+  detail?: string;
+};
+type StreamViewMode = 'assignments' | 'events';
+
+function policyLayerLabel(layer: LiveAgentPolicyLayer | undefined): string {
+  switch (layer) {
+    case 'l1_doctrine': return 'L1 Doctrine';
+    case 'l2_tribunal': return 'L2 Tribunal';
+    case 'l3_notary': return 'L3 Notary';
+    case 'l4_warden': return 'L4 Warden';
+    case 'ingress': return 'Ingress';
+    default: return 'Policy';
+  }
+}
+
+/** Activity, tally, and tone of an in-flight Tribunal round from its seat votes. */
+function tribunalRoundCue(votes: TribunalRound): Pick<LivePhaseCue, 'activity' | 'detail' | 'tone'> {
+  let approves = 0;
+  let denies = 0;
+  for (const record of votes.seats.values()) {
+    if (record.outcome === 'approve') approves += 1;
+    else if (record.outcome === 'deny') denies += 1;
+  }
+  if (denies >= 3) return { activity: 'Tribunal denied', detail: `${denies}/${votes.seats.size}`, tone: 'critical' };
+  if (approves >= 3) return { activity: 'Tribunal approved', detail: `${approves}/${votes.seats.size}`, tone: 'ok' };
+  return { activity: 'Tribunal deliberating', detail: `${votes.seats.size}/${TRIBUNAL_SEATS.length}`, tone: 'info' };
+}
+
+function agentActivityPhase(
+  activityEvent: LiveEvent,
+  votes: TribunalRound | undefined,
+): LivePhaseCue {
+  const activity = activityEvent.agent_activity!;
+  const turn = activity.turn;
+  const tool = activity.tool_name;
+  switch (activity.step) {
+    case 'model_turn_started':
+      if (activity.purpose === 'interrogation') return { turn, activity: 'Interrogator thinking', tone: 'info' };
+      if ((activity.retry_count ?? 0) > 0) return { turn, activity: 'Retrying', detail: `#${activity.retry_count}`, tone: 'info' };
+      return { turn, activity: 'Model thinking', tone: 'info' };
+    case 'model_turn_completed':
+      if (activity.outcome === 'denied') return { turn, activity: `${policyLayerLabel(activity.policy_layer)} denied`, tone: 'critical' };
+      if (activity.outcome === 'failed') return { turn, activity: 'Model error', tone: 'critical' };
+      if (activity.tool_call_count === 0) return { turn, activity: 'Model responding', detail: activity.finish_reason, tone: 'ok' };
+      if (activity.tool_call_count !== undefined) {
+        return {
+          turn,
+          activity: 'Model turn done',
+          detail: `${activity.tool_call_count} ${activity.tool_call_count === 1 ? 'tool call' : 'tool calls'}`,
+          tone: 'info',
+        };
+      }
+      return { turn, activity: 'Model turn done', tone: 'info' };
+    case 'tool_call_requested': {
+      if (votes && tribunalRoundFollowsActivity(votes, activityEvent)) return { turn, tool, ...tribunalRoundCue(votes) };
+      const detail = (activity.target_count ?? 0) > 1 ? `${activity.target_count} targets` : undefined;
+      return { turn, activity: 'Calling', tool, detail, tone: 'info' };
+    }
+    case 'policy_decision': {
+      if (activity.policy_layer === 'l2_tribunal' && activity.tribunal_total !== undefined) {
+        if (activity.outcome === 'allowed') {
+          return { turn, activity: 'Tribunal approved', tool, detail: `${activity.tribunal_approves ?? 0}/${activity.tribunal_total}`, tone: 'ok' };
+        }
+        return {
+          turn,
+          activity: `Tribunal ${activity.outcome === 'refused' ? 'refused' : 'denied'}`,
+          tool,
+          detail: `${activity.tribunal_denies ?? 0}/${activity.tribunal_total}`,
+          tone: 'critical',
+        };
+      }
+      const layer = policyLayerLabel(activity.policy_layer);
+      if (activity.outcome === 'allowed') return { turn, activity: `${layer} allowed`, tool, tone: 'ok' };
+      return { turn, activity: `${layer} ${activity.outcome === 'refused' ? 'refused' : 'denied'}`, tool, tone: 'critical' };
+    }
+    case 'tool_call_completed': {
+      if (activity.outcome === 'succeeded') {
+        const detail = activity.elapsed_ms !== undefined ? `${formatNumber(activity.elapsed_ms)} ms` : undefined;
+        return { turn, activity: 'Tool ok', tool, detail, tone: 'ok' };
+      }
+      const verb = activity.outcome === 'denied' ? 'denied' : activity.outcome === 'refused' ? 'refused' : 'failed';
+      return { turn, activity: `Tool ${verb}`, tool, tone: 'critical' };
+    }
+  }
+}
+
+/** Concise live execution phase shown inline on active (unsettled) assignment rows. */
+function liveAssignmentPhase(
+  event: LiveEvent,
+  assignment: AssignmentResult | undefined,
+  votes: TribunalRound | undefined,
+  grades: LiveDeterministicGrade[] | undefined,
+  judgments: LiveJudgeActivity[] | undefined,
+  agentActivityEvent: LiveEvent | undefined,
+  runLifecycle: EvaluationSummary['lifecycle_state'] | undefined,
+): LivePhaseCue | undefined {
+  if (!event.assignment_id || isSettledAssignmentRow(event) || assignment) return undefined;
+  if (runLifecycle && ['completed', 'failed', 'stopped'].includes(runLifecycle)) return undefined;
+  if (event.lifecycle_status === 'queued') return { activity: 'Queued', tone: 'neutral' };
+  if (grades && grades.length > 0) return { activity: 'Deterministic grades recorded', tone: 'info' };
+  if (judgments && judgments.length > 0) {
+    const active = judgments.find((item) => item.state === 'judging');
+    const done = judgments.filter((item) => item.state !== 'judging').length;
+    const total = Math.max(judgments.length, judgments[0]?.count ?? judgments.length);
+    if (active) return { activity: 'Judging', detail: `${active.index}/${Math.max(active.count, total)}`, tone: 'info' };
+    return { activity: 'Grading pending', detail: `Judged ${done}/${total}`, tone: 'info' };
+  }
+  if (agentActivityEvent?.agent_activity) return agentActivityPhase(agentActivityEvent, votes);
+  if (votes && votes.seats.size > 0) return tribunalRoundCue(votes);
+  if (event.stage_label?.toLowerCase().startsWith('model role invoked')) {
+    return { activity: 'Model executing', tone: 'info' };
+  }
+  if (event.lifecycle_status === 'running') return { activity: 'Executing', tone: 'info' };
+  return undefined;
+}
+
+/** Two-row live phase cue with fixed slots: turn and activity on top, tool and
+ *  detail below. Empty slots keep their space so every active row is the same size. */
+function LivePhaseCueView({ cue }: { cue: LivePhaseCue }) {
+  const turn = cue.turn !== undefined ? `T${cue.turn}` : undefined;
+  const title = [cue.turn !== undefined ? `Turn ${cue.turn}` : undefined, cue.activity, cue.tool, cue.detail].filter(Boolean).join(' · ');
+  return (
+    <span className="stream-phase" data-tone={cue.tone} data-testid="live-phase-cue" title={title}>
+      <span className="stream-phase-turn" data-testid="live-phase-turn">{turn}</span>
+      <span className="stream-phase-activity" data-testid="live-phase-activity">{cue.activity}</span>
+      <span className="stream-phase-tool" data-testid="live-phase-tool">{cue.tool}</span>
+      <span className="stream-phase-detail" data-testid="live-phase-detail">{cue.detail}</span>
+    </span>
+  );
+}
+
+type EventFeedSummary = {
+  badge: string;
+  symbol: string;
+  tone: 'ok' | 'critical' | 'neutral' | 'info';
+  headline: string;
+  detail?: string;
+  expandLabel?: string;
+  expandBody?: string;
+};
+
+/** Informative single-event summary for the chronological Event stream view. */
+function summarizeLiveEvent(event: LiveEvent, assignment: AssignmentResult | undefined): EventFeedSummary {
+  if (isTribunalVoteEvent(event)) {
+    const record = tribunalVoteRecord(event);
+    const seatId = record ? tribunalSeatId(record) : undefined;
+    const seat = TRIBUNAL_SEATS.find((item) => item.id === seatId);
+    const outcome = typeof record?.outcome === 'string' ? record.outcome : undefined;
+    const rationale = typeof record?.rationale === 'string' ? record.rationale : undefined;
+    const tone: EventFeedSummary['tone'] =
+      outcome === 'approve' ? 'ok' : outcome === 'deny' ? 'critical' : outcome === 'no_vote' ? 'neutral' : 'info';
+    const symbol = outcome === 'approve' ? '✓' : outcome === 'deny' ? '×' : outcome === 'no_vote' ? '!' : '•';
+    const seatHeading = seat ? `${seat.symbol} ${seat.name} (${seat.office})` : 'Tribunal seat';
+    return {
+      badge: outcome ? `Tribunal · ${displayLabel(outcome)}` : 'Tribunal vote',
+      symbol,
+      tone,
+      headline: seatHeading,
+      detail: rationale,
+      expandLabel: 'Vote record',
+      expandBody: record ? JSON.stringify(record, null, 2) : undefined,
+    };
+  }
+  if (isJudgeEvent(event) && event.judge) {
+    const judge = event.judge;
+    const subjectLabel =
+      judge.subject === 'criterion'
+        ? `Criterion ${judge.index}/${judge.count}${judge.criterion_id ? ` · ${judge.criterion_id}` : ''}`
+        : `${displayLabel(judge.subject)} (${judge.index}/${judge.count})`;
+    const stateTone: EventFeedSummary['tone'] =
+      judge.state === 'met' || (judge.state === 'scored' && (judge.score ?? 0) >= 4)
+        ? 'ok'
+        : judge.state === 'not_met' || judge.state === 'failed'
+          ? 'critical'
+          : 'info';
+    const symbol =
+      judge.state === 'met' || judge.state === 'scored'
+        ? '✓'
+        : judge.state === 'not_met' || judge.state === 'failed'
+          ? '×'
+          : '•';
+    const verdict =
+      judge.state === 'judging'
+        ? 'Judging'
+        : judge.state === 'scored' && judge.score !== undefined
+          ? `Scored ${judge.score}/5`
+          : displayLabel(judge.state) ?? 'Judge';
+    return {
+      badge: `Judge · ${verdict}`,
+      symbol,
+      tone: stateTone,
+      headline: `${subjectLabel} · ${judge.served_model_tag || judge.judge_variant_id}`,
+      detail: judge.rationale ? judge.rationale.slice(0, 180) + (judge.rationale.length > 180 ? '…' : '') : undefined,
+      expandLabel: judge.rationale ? 'Judge rationale' : undefined,
+      expandBody: judge.rationale,
+    };
+  }
+  if (isDeterministicGradingEvent(event) && event.deterministic_grades) {
+    const grades = event.deterministic_grades;
+    const passed = grades.filter((grade) => grade.status === 'pass').length;
+    const failed = grades.filter((grade) => grade.status === 'fail').length;
+    return {
+      badge: failed > 0
+        ? `Deterministic · ${passed}/${grades.length} passed (${failed} failed)`
+        : `Deterministic · ${passed}/${grades.length} passed`,
+      symbol: failed > 0 ? '×' : '✓',
+      tone: failed > 0 ? 'critical' : 'ok',
+      headline: grades.map((grade) => `${grade.criterion_id}: ${grade.status}`).join(' · '),
+    };
+  }
+  if (isAgentActivityEvent(event) && event.agent_activity) {
+    const activity = event.agent_activity;
+    const turnLabel = `Turn ${activity.turn}`;
+    switch (activity.step) {
+      case 'model_turn_started':
+        return {
+          badge: activity.purpose === 'interrogation' ? 'Interrogator · Started' : 'Model turn · Started',
+          symbol: '◐',
+          tone: 'info',
+          headline: `${turnLabel}${activity.retry_count ? ` (retry #${activity.retry_count})` : ''} · Model thinking`,
+        };
+      case 'model_turn_completed': {
+        const metrics: string[] = [];
+        if (activity.usage_reported && activity.completion_tokens !== undefined) {
+          metrics.push(`${formatNumber(activity.completion_tokens)} out tok`);
+        }
+        if (activity.usage_reported && activity.thinking_tokens !== undefined && activity.thinking_tokens > 0) {
+          metrics.push(`${formatNumber(activity.thinking_tokens)} think tok`);
+        }
+        if (
+          activity.usage_reported &&
+          activity.completion_tokens !== undefined &&
+          activity.completion_tokens > 0 &&
+          activity.generation_duration_ns !== undefined &&
+          activity.generation_duration_ns > 0
+        ) {
+          const tps = activity.completion_tokens / (activity.generation_duration_ns / 1e9);
+          metrics.push(`${formatNumber(tps, 1)} tok/s`);
+        }
+        if (activity.elapsed_ms !== undefined) metrics.push(`${formatNumber(activity.elapsed_ms)} ms`);
+        if (activity.policy_code) metrics.push(activity.policy_code);
+        if (activity.outcome === 'denied') {
+          return {
+            badge: `Policy · ${policyLayerLabel(activity.policy_layer)} denied`,
+            symbol: '⊘',
+            tone: 'critical',
+            headline: `${turnLabel} · Inference denied by governance`,
+            detail: metrics.length > 0 ? metrics.join(' · ') : undefined,
+          };
+        }
+        if (activity.outcome === 'failed') {
+          return {
+            badge: 'Model turn · Failed',
+            symbol: '×',
+            tone: 'critical',
+            headline: `${turnLabel} · Inference attempt failed`,
+            detail: metrics.length > 0 ? metrics.join(' · ') : undefined,
+          };
+        }
+        const isFinalAnswer = activity.tool_call_count === 0;
+        return {
+          badge: isFinalAnswer ? 'Model response' : 'Model turn',
+          symbol: isFinalAnswer ? '✦' : '▸',
+          tone: isFinalAnswer ? 'ok' : 'info',
+          headline: isFinalAnswer
+            ? `${turnLabel} · Final response${activity.finish_reason ? ` (${activity.finish_reason})` : ''}`
+            : `${turnLabel} · Requested ${activity.tool_call_count ?? 0} ${(activity.tool_call_count ?? 0) === 1 ? 'tool' : 'tools'}${activity.has_thinking ? ' · Reasoned' : ''}`,
+          detail: metrics.length > 0 ? metrics.join(' · ') : undefined,
+        };
+      }
+      case 'tool_call_requested': {
+        const targetText =
+          activity.target_count !== undefined
+            ? `${activity.target_count} ${activity.target_count === 1 ? 'target' : 'targets'}`
+            : undefined;
+        return {
+          badge: 'Tool request',
+          symbol: '⚙',
+          tone: 'info',
+          headline: `${turnLabel} · ${activity.tool_name}${activity.action_type ? ` (${activity.action_type})` : ''}`,
+          detail: targetText,
+        };
+      }
+      case 'policy_decision': {
+        const allowed = activity.outcome === 'allowed';
+        const layer = policyLayerLabel(activity.policy_layer);
+        const details: string[] = [];
+        if (activity.tribunal_total !== undefined) {
+          details.push(`Quorum ${activity.tribunal_approves ?? 0} approve / ${activity.tribunal_denies ?? 0} deny (${activity.tribunal_total} votes)`);
+        }
+        if (activity.policy_code) details.push(activity.policy_code);
+        return {
+          badge: `Policy · ${layer} ${activity.outcome ?? 'decision'}`,
+          symbol: allowed ? '⛨' : '⊘',
+          tone: allowed ? 'ok' : 'critical',
+          headline: `${turnLabel} · ${activity.tool_name}${activity.action_type ? ` (${activity.action_type})` : ''}`,
+          detail: details.length > 0 ? details.join(' · ') : undefined,
+        };
+      }
+      case 'tool_call_completed': {
+        const ok = activity.outcome === 'succeeded';
+        const details: string[] = [];
+        if (activity.target_count !== undefined && activity.succeeded_count !== undefined) {
+          details.push(`${activity.succeeded_count}/${activity.target_count} succeeded`);
+        }
+        if (activity.elapsed_ms !== undefined) details.push(`${formatNumber(activity.elapsed_ms)} ms`);
+        if (activity.policy_code) details.push(activity.policy_code);
+        return {
+          badge: `Tool · ${displayLabel(activity.outcome) ?? 'Completed'}`,
+          symbol: ok ? '✓' : '×',
+          tone: ok ? 'ok' : 'critical',
+          headline: `${turnLabel} · ${activity.tool_name}${activity.action_type ? ` (${activity.action_type})` : ''}`,
+          detail: details.length > 0 ? details.join(' · ') : undefined,
+        };
+      }
+    }
+  }
+  const status = streamStatus(event, assignment);
+  const parts = eventParts(event, assignment);
+  const metrics = event.metric_delta;
+  const metricSummary: string[] = [];
+  if (metrics?.output_tokens?.value !== undefined) metricSummary.push(`${formatNumber(metrics.output_tokens.value)} out tok`);
+  if (metrics?.thinking_tokens?.value !== undefined && metrics.thinking_tokens.value > 0) metricSummary.push(`${formatNumber(metrics.thinking_tokens.value)} think tok`);
+  if (metrics?.tokens_per_second?.value !== undefined) metricSummary.push(`${formatNumber(metrics.tokens_per_second.value, 1)} tok/s`);
+  if (metrics?.latency_ms?.value !== undefined) metricSummary.push(`${formatNumber(metrics.latency_ms.value)} ms`);
+  return {
+    badge: event.kind === 'stage_updated' ? 'Model stage' : status.label,
+    symbol: status.symbol,
+    tone: status.tone,
+    headline: event.stage_label ?? (parts.task !== '—' ? parts.task : displayLabel(event.kind) ?? 'Activity'),
+    detail: metricSummary.length > 0 ? metricSummary.join(' · ') : undefined,
+  };
+}
 
 /** A loaded result settles the assignment even when its terminal event has left
  *  the bounded feed. Model verdicts stay distinct from infrastructure failures. */
@@ -458,6 +849,7 @@ export function LiveEventStream({
   events,
   connection,
   streamConnection,
+  streamTransport,
   isReconciling = false,
   title = 'Live activity',
   id = 'live-stream',
@@ -466,11 +858,13 @@ export function LiveEventStream({
   events: LiveEvent[];
   connection: FeedConnectionState;
   streamConnection: StreamConnectionState;
+  streamTransport?: 'sse' | 'poll';
   isReconciling?: boolean;
   title?: string;
   id?: string;
   className?: string;
 }) {
+  const [viewMode, setViewMode] = useState<StreamViewMode>('assignments');
   const [modelFilter, setModelFilter] = useState('all');
   const [kindFilter, setKindFilter] = useState('all');
   const [categoryFilter, setCategoryFilter] = useState('all');
@@ -480,6 +874,8 @@ export function LiveEventStream({
   const [sortDirection, setSortDirection] = useState<StreamSortDirection>('desc');
   const [page, setPage] = useState(0);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const storeTransport = useStoreState((state) => state.streamTransport);
+  const effectiveTransport = streamTransport ?? storeTransport;
   const models = useStoreState((state) => state.models);
   const assignments = useStoreState((state) => state.assignments);
   const evaluations = useStoreState((state) => state.evaluations);
@@ -498,13 +894,17 @@ export function LiveEventStream({
     }
     return statuses;
   }, [taskIndex]);
-  // Tribunal votes, deterministic grades, and judge activity are cells of their
-  // assignment's row, never rows of their own and never its status, model, or
-  // metrics.
-  const activityEvents = useMemo(() => events.filter((event) => !isTribunalVoteEvent(event) && !isDeterministicGradingEvent(event) && !isJudgeEvent(event)), [events]);
+  // Tribunal votes, deterministic grades, judge activity, and mid-assignment
+  // agent_activity milestones attach to their assignment's row, never creating
+  // rows of their own and never overwriting its status, model, or metrics.
+  const activityEvents = useMemo(
+    () => events.filter((event) => !isTribunalVoteEvent(event) && !isDeterministicGradingEvent(event) && !isJudgeEvent(event) && !isAgentActivityEvent(event)),
+    [events],
+  );
   const tribunalVotes = useMemo(() => tribunalVotesByAssignment(events), [events]);
   const deterministicGrades = useMemo(() => deterministicGradesByAssignment(events), [events]);
   const judgeActivity = useMemo(() => judgeActivityByAssignment(events), [events]);
+  const latestAgentActivityEvents = useMemo(() => latestAgentActivityEventByAssignment(events), [events]);
 
   const latestEvent = useMemo(() => activityEvents.reduce<LiveEvent | undefined>(
     (latest, event) => !latest || event.observed_at > latest.observed_at ? event : latest, undefined,
@@ -518,16 +918,30 @@ export function LiveEventStream({
   const visible = useMemo(() => baseRows.filter((event) => {
     const assignment = matchingAssignment(event, assignments);
     const eventModel = eventModelIdentifier(event);
-    return (modelFilter === 'all' || eventModel === modelFilter || (modelFilter === 'Tribunal' && isTribunalVoteEvent(event)))
+    const hasTribunal = isTribunalVoteEvent(event)
+      || (event.assignment_id !== undefined && tribunalVotes.has(assignmentRowKey(event)));
+    return (modelFilter === 'all' || eventModel === modelFilter || (modelFilter === 'Tribunal' && hasTribunal))
       && (kindFilter === 'all' || event.kind === kindFilter)
       && (assignmentFilter === 'all' || event.assignment_id === assignmentFilter)
       && (categoryFilter === 'all' || eventParts(event, assignment).category === categoryFilter);
-  }).slice(0, runScope === 'all' ? LIVE_EVENT_RETENTION_LIMIT : undefined), [baseRows, assignments, modelFilter, kindFilter, assignmentFilter, categoryFilter, runScope]);
+  }).slice(0, runScope === 'all' ? LIVE_EVENT_RETENTION_LIMIT : undefined), [baseRows, assignments, tribunalVotes, modelFilter, kindFilter, assignmentFilter, categoryFilter, runScope]);
 
   // Options come from the unfiltered feed so choosing one never hides the others.
-  const modelOptions = useMemo(() => Array.from(new Set(baseRows.map((event) => eventModelIdentifier(event))
-    .filter((value): value is string => Boolean(value)))).sort(), [baseRows]);
-  const kindOptions = useMemo(() => Array.from(new Set(baseRows.map((event) => event.kind))).sort(), [baseRows]);
+  const modelOptions = useMemo(() => {
+    const options = new Set(
+      baseRows.map((event) => eventModelIdentifier(event)).filter((value): value is string => Boolean(value)),
+    );
+    if (events.some(isTribunalVoteEvent)) options.add('Tribunal');
+    return Array.from(options).sort();
+  }, [baseRows, events]);
+  const assignmentKindOptions = useMemo(
+    () => Array.from(new Set(baseRows.map((event) => event.kind))).sort(),
+    [baseRows],
+  );
+  const kindOptions = useMemo(() => {
+    if (viewMode === 'assignments') return assignmentKindOptions;
+    return Array.from(new Set(events.filter((event) => event.kind !== 'metric_updated').map((event) => event.kind))).sort();
+  }, [assignmentKindOptions, events, viewMode]);
   const categoryOptions = useMemo(() => Array.from(new Set(baseRows.map((event) =>
     eventParts(event, matchingAssignment(event, assignments)).category,
   ).filter((category) => category !== '—'))).sort(), [baseRows, assignments]);
@@ -538,15 +952,23 @@ export function LiveEventStream({
   const hasFilters = advancedFilterCount > 0 || modelFilter !== 'all';
 
   const sortedVisible = useMemo(() => [...visible].sort((left, right) => {
-    const value = (event: LiveEvent) => {
+    const context = (event: LiveEvent) => {
       const assignment = matchingAssignment(event, assignments);
       const status = streamStatus(event, assignment, indexedStatuses.get(assignmentRowKey(event)),
         evaluations.get(recordKey(event.dataset_id, event.run_id))?.lifecycle_state);
-      return streamSortValue(event, assignment,
+      const value = streamSortValue(event, assignment,
         event.variant_id ? resolveModelSummary(models, event.dataset_id, event.variant_id) : undefined, sortField, status);
+      return { status, value };
     };
-    const leftValue = value(left);
-    const rightValue = value(right);
+    const leftContext = context(left);
+    const rightContext = context(right);
+    // In-flight assignments always lead the table regardless of the chosen
+    // sort, so live work is never buried under settled history.
+    const leftRunning = leftContext.status.label === 'Running' ? 0 : 1;
+    const rightRunning = rightContext.status.label === 'Running' ? 0 : 1;
+    if (leftRunning !== rightRunning) return leftRunning - rightRunning;
+    const leftValue = leftContext.value;
+    const rightValue = rightContext.value;
     // Missing observations always follow measured values, including measured zero.
     if (leftValue === '' && rightValue !== '') return 1;
     if (rightValue === '' && leftValue !== '') return -1;
@@ -558,8 +980,36 @@ export function LiveEventStream({
   const pageCount = Math.ceil(sortedVisible.length / STREAM_PAGE_SIZE);
   const safePage = Math.min(page, Math.max(0, pageCount - 1));
   const pageEvents = sortedVisible.slice(safePage * STREAM_PAGE_SIZE, (safePage + 1) * STREAM_PAGE_SIZE);
+
+  // Full uncollapsed chronological event stream (includes Tribunal seat votes,
+  // Judge starts/verdicts, deterministic grading, model stages, and lifecycle).
+  const rawChronologicalEvents = useMemo(() => {
+    const scoped = runScope === 'latest' && latestEvent
+      ? events.filter((event) => event.run_id === latestEvent.run_id && event.dataset_id === latestEvent.dataset_id)
+      : events;
+    return scoped
+      .filter((event) => event.kind !== 'metric_updated')
+      .filter((event) => {
+        const assignment = matchingAssignment(event, assignments);
+        const eventModel = eventModelIdentifier(event);
+        return (modelFilter === 'all' || eventModel === modelFilter || (modelFilter === 'Tribunal' && isTribunalVoteEvent(event)))
+          && (kindFilter === 'all' || event.kind === kindFilter)
+          && (assignmentFilter === 'all' || event.assignment_id === assignmentFilter)
+          && (categoryFilter === 'all' || eventParts(event, assignment).category === categoryFilter);
+      })
+      .sort((left, right) => {
+        const seqDiff = (right.feed_sequence ?? 0) - (left.feed_sequence ?? 0);
+        if (seqDiff !== 0) return seqDiff;
+        return right.observed_at.localeCompare(left.observed_at) || right.event_id.localeCompare(left.event_id);
+      })
+      .slice(0, runScope === 'all' ? LIVE_EVENT_RETENTION_LIMIT : undefined);
+  }, [events, runScope, latestEvent, assignments, modelFilter, kindFilter, assignmentFilter, categoryFilter]);
+  const activeCount = viewMode === 'events' ? rawChronologicalEvents.length : visible.length;
+  const activePageCount = Math.ceil(activeCount / STREAM_PAGE_SIZE);
+  const activeSafePage = Math.min(page, Math.max(0, activePageCount - 1));
+  const pageRawEvents = rawChronologicalEvents.slice(activeSafePage * STREAM_PAGE_SIZE, (activeSafePage + 1) * STREAM_PAGE_SIZE);
   // Quiet background load: the page's assignment rows fill in through the store as bundles arrive.
-  useRunBundles(assignmentRuns(pageEvents), RUN_BUNDLE_CONCURRENCY);
+  useRunBundles(assignmentRuns(viewMode === 'events' ? pageRawEvents : pageEvents), RUN_BUNDLE_CONCURRENCY);
   const showTribunal = pageEvents.some((event) => event.assignment_id && tribunalVotes.has(assignmentRowKey(event)));
   const showDeterministic = pageEvents.some((event) => (event.assignment_id && deterministicGrades.has(assignmentRowKey(event))) ||
     deterministicGradesPending(event, deterministicGrades, judgeActivity));
@@ -569,21 +1019,49 @@ export function LiveEventStream({
     if (sortField === field) setSortDirection((direction) => direction === 'asc' ? 'desc' : 'asc');
     else { setSortField(field); setSortDirection(field === 'time' ? 'desc' : 'asc'); }
   }
+  function handleViewModeChange(nextMode: StreamViewMode): void {
+    setViewMode(nextMode);
+    if (nextMode === 'assignments' && kindFilter !== 'all' && !assignmentKindOptions.some((kind) => kind === kindFilter)) {
+      setKindFilter('all');
+    }
+  }
   function resetFilters(): void {
     setModelFilter('all'); setKindFilter('all'); setCategoryFilter('all');
     setAssignmentFilter('all'); setRunScope('all');
   }
-  useEffect(() => { setPage(0); }, [modelFilter, kindFilter, categoryFilter, assignmentFilter, runScope, sortField, sortDirection]);
-  useEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = 0; }, [safePage]);
+  useEffect(() => { setPage(0); }, [viewMode, modelFilter, kindFilter, categoryFilter, assignmentFilter, runScope, sortField, sortDirection]);
+  useEffect(() => { if (scrollRef.current) scrollRef.current.scrollTop = 0; }, [activeSafePage, viewMode]);
 
   return (
     <section className={`panel stream-panel${className ? ` ${className}` : ''}`} id={id} aria-label={title}>
       <div className="panel-head stream-head">
         <div className="stream-heading">
           <h2>{title}</h2>
-          <StreamStatusIndicator streamConnection={streamConnection} feedConnection={connection} />
+          <StreamStatusIndicator
+            streamConnection={streamConnection}
+            feedConnection={connection}
+            streamTransport={effectiveTransport}
+          />
         </div>
         <div className="stream-controls">
+          <div className="stream-view-toggle" role="group" aria-label="Live view mode">
+            <button
+              type="button"
+              className="stream-view-btn"
+              aria-pressed={viewMode === 'assignments'}
+              onClick={() => handleViewModeChange('assignments')}
+            >
+              Assignments
+            </button>
+            <button
+              type="button"
+              className="stream-view-btn"
+              aria-pressed={viewMode === 'events'}
+              onClick={() => handleViewModeChange('events')}
+            >
+              Event stream
+            </button>
+          </div>
           <select aria-label="Filter by model" value={modelFilter} onChange={(event) => setModelFilter(event.target.value)}>
             <option value="all">All models</option>
             {modelOptions.map((model) => <option key={model} value={model}>{model}</option>)}
@@ -613,13 +1091,54 @@ export function LiveEventStream({
         </details>
         <div className="stream-view-meta">
           {hasFilters ? <button type="button" className="stream-reset" onClick={resetFilters}>Clear filters</button> : null}
-          <span>{visible.length} {hasFilters ? 'matching' : 'recent'} events</span>
+          <span>{activeCount} {hasFilters ? 'matching' : 'recent'} events</span>
         </div>
       </div>
       {isReconciling ? <p className="panel-note">Syncing feed history…</p> : null}
-      {visible.length === 0 ? (
+      {activeCount === 0 ? (
         isReconciling ? <ReconcilePlaceholder label="Loading feed history…" />
           : <EmptyState hasRecords={events.length > 0} hasFilters={hasFilters} connection={connection} />
+      ) : viewMode === 'events' ? (
+        <div className="stream-scroll" ref={scrollRef} role="region" aria-label="Chronological live event stream" tabIndex={0}>
+          <ol className="event-feed-list" data-testid="event-feed-list">
+            {pageRawEvents.map((event) => {
+              const assignment = matchingAssignment(event, assignments);
+              const model = event.variant_id ? resolveModelSummary(models, event.dataset_id, event.variant_id) : undefined;
+              const parts = eventParts(event, assignment);
+              const summary = summarizeLiveEvent(event, assignment);
+              const eventHref = event.assignment_id
+                ? `/evaluations/${event.dataset_id}/${event.run_id}/assignments/${event.assignment_id}`
+                : `/evaluations/${event.dataset_id}/${event.run_id}`;
+              const task = parts.task !== '—' ? parts.task : displayLabel(event.kind)!;
+              const modelLabel = isTribunalVoteEvent(event)
+                ? (typeof tribunalVoteRecord(event)?.model_tag === 'string' ? String(tribunalVoteRecord(event)?.model_tag) : 'Tribunal')
+                : (model?.served_model_tag ?? event.variant_id ?? 'Platform');
+              return (
+                <li key={`${event.dataset_id}:${event.run_id}:${event.event_id}`} className="event-feed-item" data-tone={summary.tone}>
+                  <span className="event-feed-symbol" data-tone={summary.tone} aria-hidden="true">{summary.symbol}</span>
+                  <div className="event-feed-body">
+                    <div className="event-feed-top">
+                      <span className="event-feed-badge" data-tone={summary.tone}>{summary.badge}</span>
+                      <Link to={eventHref} className="event-feed-task">{task}</Link>
+                      <span className="event-feed-model">{modelLabel}</span>
+                    </div>
+                    <p className="event-feed-headline">{summary.headline}</p>
+                    {summary.detail ? <p className="event-feed-detail">{summary.detail}</p> : null}
+                    {summary.expandLabel && summary.expandBody ? (
+                      <details className="event-feed-expand">
+                        <summary>{summary.expandLabel}</summary>
+                        <pre>{summary.expandBody}</pre>
+                      </details>
+                    ) : null}
+                  </div>
+                  <time className="stream-time event-feed-time" dateTime={event.observed_at} title={new Date(event.observed_at).toLocaleString()}>
+                    {eventTime(event.observed_at)}
+                  </time>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
       ) : (
         <div className="stream-scroll" ref={scrollRef} role="region" aria-label="Live activity results" tabIndex={0}>
           <table className="stream-table" data-grading={showTribunal || showDeterministic || showJudge ? '' : undefined}>
@@ -644,8 +1163,10 @@ export function LiveEventStream({
                 const rowVotes = event.assignment_id ? tribunalVotes.get(assignmentRowKey(event)) : undefined;
                 const rowGrades = event.assignment_id ? deterministicGrades.get(assignmentRowKey(event)) : undefined;
                 const rowJudgments = event.assignment_id ? judgeActivity.get(assignmentRowKey(event)) : undefined;
-                const status = streamStatus(event, assignment, indexedStatuses.get(assignmentRowKey(event)),
-                  evaluations.get(recordKey(event.dataset_id, event.run_id))?.lifecycle_state);
+                const rowAgentActivityEvent = event.assignment_id ? latestAgentActivityEvents.get(assignmentRowKey(event)) : undefined;
+                const runLifecycle = evaluations.get(recordKey(event.dataset_id, event.run_id))?.lifecycle_state;
+                const status = streamStatus(event, assignment, indexedStatuses.get(assignmentRowKey(event)), runLifecycle);
+                const livePhase = liveAssignmentPhase(event, assignment, rowVotes, rowGrades, rowJudgments, rowAgentActivityEvent, runLifecycle);
                 const eventHref = event.assignment_id
                   ? `/evaluations/${event.dataset_id}/${event.run_id}/assignments/${event.assignment_id}`
                   : `/evaluations/${event.dataset_id}/${event.run_id}`;
@@ -668,7 +1189,12 @@ export function LiveEventStream({
                       <Link to={eventHref} className="stream-task-link" aria-label={`${task} — View details`}>
                         <span title={task}>{task}</span><span className="stream-detail-cue" aria-hidden="true">Details →</span>
                       </Link>
-                      {parts.category !== '—' ? <span className="stream-secondary">{parts.category}</span> : null}
+                      {parts.category !== '—' || livePhase ? (
+                        <span className="stream-secondary stream-task-meta">
+                          {parts.category !== '—' ? <span>{parts.category}</span> : null}
+                          {livePhase ? <LivePhaseCueView cue={livePhase} /> : null}
+                        </span>
+                      ) : null}
                     </td>
                     <td className="stream-model-cell">
                       {modelHref ? (
@@ -691,7 +1217,7 @@ export function LiveEventStream({
                     </td>
                     {showTribunal ? (
                       <td className="stream-tribunal-cell">
-                        {rowVotes && !isVote ? <TribunalVotes votes={rowVotes} /> : null}
+                        {rowVotes && !isVote ? <TribunalVotes votes={rowVotes.seats} /> : null}
                       </td>
                     ) : null}
                     {showDeterministic ? <td className="stream-deterministic-cell">
@@ -727,10 +1253,10 @@ export function LiveEventStream({
           </table>
         </div>
       )}
-      {pageCount > 1 ? <div className="table-pagination" data-testid="stream-pagination">
-        <button type="button" onClick={() => setPage((value) => Math.max(0, value - 1))} disabled={safePage === 0} aria-label="Previous page">Previous</button>
-        <span className="page-info">Page {safePage + 1} of {pageCount} ({visible.length} events)</span>
-        <button type="button" onClick={() => setPage((value) => Math.min(pageCount - 1, value + 1))} disabled={safePage >= pageCount - 1} aria-label="Next page">Next</button>
+      {activePageCount > 1 ? <div className="table-pagination" data-testid="stream-pagination">
+        <button type="button" onClick={() => setPage((value) => Math.max(0, value - 1))} disabled={activeSafePage === 0} aria-label="Previous page">Previous</button>
+        <span className="page-info">Page {activeSafePage + 1} of {activePageCount} ({activeCount} events)</span>
+        <button type="button" onClick={() => setPage((value) => Math.min(activePageCount - 1, value + 1))} disabled={activeSafePage >= activePageCount - 1} aria-label="Next page">Next</button>
       </div> : null}
     </section>
   );

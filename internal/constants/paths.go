@@ -1114,10 +1114,35 @@ const (
 	PublicFeedAnonymousRatePerWindow  = 600
 	PublicFeedAnonymousRateWindowSecs = 60
 	PublicFeedAnonymousRateMaxClients = 10000
+	// PublicFeedSSEMaxSubscribers bounds concurrent anonymous SSE streams on
+	// PublicMirrorServer.
+	PublicFeedSSEMaxSubscribers = 1000
+	// PublicFeedSSEReplayMaxRecords caps how many retained records a single
+	// SSE connect replays before switching to live broadcast.
+	PublicFeedSSEReplayMaxRecords = 100
+	// PublicFeedSSEQueueSize bounds per-subscriber buffered records before
+	// emitting a truncation sentinel to slow readers.
+	PublicFeedSSEQueueSize = 100
+	// PublicFeedSSEKeepaliveSeconds emits comment keepalives so proxies and
+	// CDNs keep idle SSE connections open.
+	PublicFeedSSEKeepaliveSeconds = 15
 	// PublicFeedEventRetentionMaxRecords is how many of the newest activity-event
 	// records the snapshot store keeps per source. Older event records are pruned
 	// at ingest and when snapshots are rebuilt.
 	PublicFeedEventRetentionMaxRecords = 100
+	// PublicMirrorBootstrapBuildBudgetSeconds is the safety-valve timeout of one
+	// background bootstrap build flight. Reader request contexts bound how long
+	// anyone waits; the budget only stops a wedged build, and is deliberately
+	// generous so a cold snapshot-index seed can finish under sustained publish
+	// load instead of being killed mid-stream and retried per request.
+	PublicMirrorBootstrapBuildBudgetSeconds = 600
+	// PublicMirrorBootstrapMaxConvergeRounds bounds the snapshot-delta catch-up
+	// rounds one cold seed may take while publishers keep committing batches.
+	PublicMirrorBootstrapMaxConvergeRounds = 16
+	// PublicMirrorBootstrapFailureBackoffMaxSeconds caps the exponential backoff
+	// between consecutive failed bootstrap builds for one source, so a persistently
+	// failing build fails fast instead of pinning CPU on every request.
+	PublicMirrorBootstrapFailureBackoffMaxSeconds = 60
 	// Retain enough batches for a full homogeneous smoke matrix (~2.6k cells
 	// plus lifecycle, result, and aggregate projections) without pruning the
 	// prefix the evaluation explorer replays on cold load.

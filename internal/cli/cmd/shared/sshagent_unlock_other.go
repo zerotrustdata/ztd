@@ -32,10 +32,6 @@ type SSHAgentUnlockOptions struct {
 	AgentSocket     *string
 }
 
-func IsSSHAgentUnlockHandled(error) bool { return false }
-
-func MarkSSHAgentUnlockHandled(err error) error { return err }
-
 func PrepareSSHAgentKeystore(*cobra.Command, fs.RuntimeFileService, SSHAgentUnlockOptions) error {
 	return nil
 }
