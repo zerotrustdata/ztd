@@ -393,7 +393,7 @@ the others; the command reports each failure and exits with an error.`,
 	}
 	cmd.Flags().BoolVar(&force, "force", false, "Clear host publication idempotency and republish all projections (use after a gateway mirror volume wipe)")
 	cmd.Flags().BoolVar(&all, "all", false, "Republish every run that is not archived, clearing publication idempotency as --force does")
-	cmd.Flags().StringVar(&mirrorOrigin, "mirror-origin", "", fmt.Sprintf("Override the feed read origin (default: the public mirror of a remote --endpoint, else the local evaluation explorer http://127.0.0.1:%d)", constants.EvalExplorerDefaultPort))
+	cmd.Flags().StringVar(&mirrorOrigin, "mirror-origin", "", "Override the feed read origin (default: the Gateway's authenticated HTTPS API)")
 	return cmd
 }
 

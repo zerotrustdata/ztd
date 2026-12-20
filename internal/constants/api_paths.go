@@ -101,6 +101,7 @@ var APIPaths = struct {
 	AuditStream              string `json:"audit_stream"`
 	// Public feed routes
 	PublicFeedBatches     string `json:"public_feed_batches"`
+	PublicFeedBootstrap   string `json:"public_feed_bootstrap"`
 	PublicFeedSnapshot    string `json:"public_feed_snapshot"`
 	PublicFeedProofs      string `json:"public_feed_proofs"`
 	PublicFeedProofsBatch string `json:"public_feed_proofs_batch"`
@@ -291,6 +292,7 @@ var APIPaths = struct {
 	AuditStream:              "/api/v1/audit/stream",
 	// Public feed routes
 	PublicFeedBatches:         "/api/v1/public-feed/batches",
+	PublicFeedBootstrap:       "/api/v1/public-feed/bootstrap",
 	PublicFeedSnapshot:        "/api/v1/public-feed/snapshot",
 	PublicFeedProofs:          "/api/v1/public-feed/proofs",
 	PublicFeedProofsBatch:     "/api/v1/public-feed/proofs/batch",

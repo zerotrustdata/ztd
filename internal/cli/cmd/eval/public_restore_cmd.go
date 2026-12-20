@@ -122,7 +122,7 @@ func PublicRestoreCmdWithConfig(configLoader func(string) (*config.Config, error
 	cmd.Flags().BoolVar(&queue, "queue", false, "Restore completed, passing verified runs from the campaign queue")
 	cmd.Flags().BoolVar(&force, "force", false, "Clear host publication idempotency before restoring missing datasets, and republish runs sealed under a retired agent-trace schema as sealed; with --run-id, also republish when already present")
 	cmd.Flags().StringVar(&runID, "run-id", "", "Restore one canonical campaign run")
-	cmd.Flags().StringVar(&mirrorOrigin, "mirror-origin", "", fmt.Sprintf("Override the feed read origin (default: the public mirror of a remote --endpoint, else the local evaluation explorer http://127.0.0.1:%d)", constants.EvalExplorerDefaultPort))
+	cmd.Flags().StringVar(&mirrorOrigin, "mirror-origin", "", "Override the feed read origin (default: the Gateway's authenticated HTTPS API)")
 	cmd.Flags().DurationVar(&runTimeout, "run-timeout", evaluation.CampaignMirrorDefaultRunTimeout, "Base per-run timeout; scales up with assignment count during restore")
 	cmd.Flags().StringVar(&projectRoot, "project-root", "", "Override the repository root (defaults to cwd)")
 	return cmd

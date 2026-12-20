@@ -74,6 +74,25 @@ func TestPublicFeedControllerHandlePublicFeedBatches_RejectsNonPost(t *testing.T
 	assert.Equal(t, http.StatusMethodNotAllowed, rr.Code)
 }
 
+func TestPublicFeedControllerHandlePublicFeedBootstrap_RejectsUnavailableAndNonGet(t *testing.T) {
+	logger := testutil.NewTestLogger()
+	controller := newPublicFeedController(PublicFeedControllerDeps{
+		Logger:    logger,
+		Responder: response.NewWriter(logger),
+		Spectator: func() *PublicSpectatorRuntime { return nil },
+	})
+
+	postReq := httptest.NewRequest(http.MethodPost, constants.APIPaths.PublicFeedBootstrap, nil)
+	postRR := httptest.NewRecorder()
+	controller.handlePublicFeedBootstrap(postRR, postReq)
+	assert.Equal(t, http.StatusMethodNotAllowed, postRR.Code)
+
+	getReq := httptest.NewRequest(http.MethodGet, constants.APIPaths.PublicFeedBootstrap, nil)
+	getRR := httptest.NewRecorder()
+	controller.handlePublicFeedBootstrap(getRR, getReq)
+	assert.Equal(t, http.StatusServiceUnavailable, getRR.Code)
+}
+
 func TestAssignOrValidateBatchSequences(t *testing.T) {
 	t.Parallel()
 

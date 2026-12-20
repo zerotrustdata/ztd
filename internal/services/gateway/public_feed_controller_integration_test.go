@@ -153,3 +153,62 @@ func TestPublicFeedControllerHandlePublicFeedSnapshot_ReturnsHighWater(t *testin
 
 	require.NoError(t, runtime.Stop(t.Context()))
 }
+
+func TestPublicFeedControllerHandlePublicFeedSnapshot_DatasetLookup(t *testing.T) {
+	fileSvc := newProducerFileSvc(t)
+	logger := testutil.NewTestLogger()
+	ks := newTestKeystore(t, fileSvc, logger)
+	runtime, err := NewPublicSpectatorRuntime(PublicSpectatorConfig{
+		Enabled:              true,
+		PrivateListenAddress: "127.0.0.1:0",
+		PublicListenAddress:  "127.0.0.1:0",
+		SourceID:             "test-source",
+	}, fileSvc, ks, logger)
+	require.NoError(t, err)
+	require.NoError(t, runtime.Start(t.Context()))
+	t.Cleanup(func() { _ = runtime.Stop(t.Context()) })
+
+	controller := newPublicFeedController(PublicFeedControllerDeps{
+		Logger:    logger,
+		Responder: response.NewWriter(logger),
+		Spectator: func() *PublicSpectatorRuntime { return runtime },
+	})
+
+	recordBytes := testPublicFeedProjectionBytes(t)
+	recordHash := sha256.Sum256(recordBytes)
+	body, err := json.Marshal([]models.PublicFeedRecord{{
+		Sequence:    1,
+		RecordType:  models.PublicFeedRecordTypeProjection,
+		RecordHash:  hex.EncodeToString(recordHash[:]),
+		RecordBytes: string(recordBytes),
+	}})
+	require.NoError(t, err)
+
+	postReq := httptest.NewRequest(http.MethodPost, constants.APIPaths.PublicFeedBatches, bytes.NewReader(body))
+	postRR := httptest.NewRecorder()
+	controller.handlePublicFeedBatches(postRR, postReq)
+	require.Equal(t, http.StatusOK, postRR.Code)
+
+	presentReq := httptest.NewRequest(http.MethodGet, constants.APIPaths.PublicFeedSnapshot+"?dataset=test-dataset", nil)
+	presentRR := httptest.NewRecorder()
+	controller.handlePublicFeedSnapshot(presentRR, presentReq)
+	require.Equal(t, http.StatusOK, presentRR.Code)
+	var snapshot models.PublicFeedSnapshot
+	require.NoError(t, json.Unmarshal(presentRR.Body.Bytes(), &snapshot))
+	assert.Equal(t, "test-dataset", snapshot.DatasetID)
+	assert.Equal(t, int64(1), snapshot.HighWaterSequence)
+
+	absentReq := httptest.NewRequest(http.MethodGet, constants.APIPaths.PublicFeedSnapshot+"?dataset=missing-dataset", nil)
+	absentRR := httptest.NewRecorder()
+	controller.handlePublicFeedSnapshot(absentRR, absentReq)
+	assert.Equal(t, http.StatusNotFound, absentRR.Code)
+
+	bootReq := httptest.NewRequest(http.MethodGet, constants.APIPaths.PublicFeedBootstrap, nil)
+	bootRR := httptest.NewRecorder()
+	controller.handlePublicFeedBootstrap(bootRR, bootReq)
+	require.Equal(t, http.StatusOK, bootRR.Code)
+	var bootstrap models.PublicFeedBootstrap
+	require.NoError(t, json.Unmarshal(bootRR.Body.Bytes(), &bootstrap))
+	assert.Equal(t, int64(1), bootstrap.Snapshot.HighWaterSequence)
+	assert.Equal(t, "test-source", bootstrap.Snapshot.SourceID)
+}

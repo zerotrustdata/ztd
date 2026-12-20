@@ -1912,26 +1912,45 @@ func (m *PublicMirrorServer) handleSnapshot(w http.ResponseWriter, r *http.Reque
 	m.writeJSON(w, http.StatusOK, m.snapshotOf(sourceID, summary))
 }
 
+// DatasetSnapshot reports whether the current read model holds a catalog
+// snapshot of datasetID. The read model outlives replay-history retention, so
+// the answer does not depend on how much the source has published since. A
+// withdrawn or unknown dataset returns ErrPublicFeedSnapshotNotFound.
+func (m *PublicMirrorServer) DatasetSnapshot(ctx context.Context, requestedSource, datasetID string) (models.PublicFeedSnapshot, error) {
+	sourceID, summary := m.sourceView(requestedSource)
+	return m.datasetSnapshotForSummary(ctx, sourceID, summary, datasetID)
+}
+
+func (m *PublicMirrorServer) datasetSnapshotForSummary(ctx context.Context, sourceID string, summary *PublicMirrorSourceSummary, datasetID string) (models.PublicFeedSnapshot, error) {
+	if summary == nil || summary.WithdrawnDatasetIDs[datasetID] {
+		return models.PublicFeedSnapshot{}, constants.ErrPublicFeedSnapshotNotFound
+	}
+	present, err := m.store.snapshotDatasetPresent(ctx, sourceID, datasetID)
+	if err != nil {
+		return models.PublicFeedSnapshot{}, err
+	}
+	if !present {
+		return models.PublicFeedSnapshot{}, constants.ErrPublicFeedSnapshotNotFound
+	}
+	snapshot := m.snapshotOf(sourceID, summary)
+	snapshot.DatasetID = datasetID
+	return snapshot, nil
+}
+
 // handleSnapshotDataset answers whether the current read model holds a catalog
 // snapshot of datasetID. The read model outlives replay-history retention, so
 // the answer does not depend on how much the source has published since. A
 // withdrawn or unknown dataset is not found.
 func (m *PublicMirrorServer) handleSnapshotDataset(w http.ResponseWriter, r *http.Request, sourceID string, summary *PublicMirrorSourceSummary, datasetID string) {
-	if summary == nil || summary.WithdrawnDatasetIDs[datasetID] {
-		http.Error(w, constants.ErrPublicFeedSnapshotNotFound.Error(), http.StatusNotFound)
-		return
-	}
-	present, err := m.store.snapshotDatasetPresent(r.Context(), sourceID, datasetID)
+	snapshot, err := m.datasetSnapshotForSummary(r.Context(), sourceID, summary, datasetID)
 	if err != nil {
+		if errors.Is(err, constants.ErrPublicFeedSnapshotNotFound) {
+			http.Error(w, constants.ErrPublicFeedSnapshotNotFound.Error(), http.StatusNotFound)
+			return
+		}
 		m.writeStoreUnavailable(w, r, "mirror: read snapshot dataset", err)
 		return
 	}
-	if !present {
-		http.Error(w, constants.ErrPublicFeedSnapshotNotFound.Error(), http.StatusNotFound)
-		return
-	}
-	snapshot := m.snapshotOf(sourceID, summary)
-	snapshot.DatasetID = datasetID
 	m.writeJSON(w, http.StatusOK, snapshot)
 }
 

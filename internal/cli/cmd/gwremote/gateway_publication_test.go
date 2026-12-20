@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/cmdtest"
+	"github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/models"
 	"github.com/zerotrustdata/ztd/internal/services/evaluation"
@@ -140,4 +141,93 @@ func TestRemoteGatewayCampaignFeedExporter_ServerAssignedAndLegacyFallback(t *te
 		assert.Equal(t, 3, posts)
 		assert.Equal(t, int64(56), records[0].Sequence)
 	})
+}
+
+type stubGatewayRequestClient struct {
+	doFn func(ctx context.Context, method, path string, body any) ([]byte, error)
+}
+
+func (s *stubGatewayRequestClient) DoRequestContext(ctx context.Context, method, path string, body any) ([]byte, error) {
+	return s.doFn(ctx, method, path, body)
+}
+
+func TestResolvePublicMirrorOrigin_RemoteEndpointUsesSinglePortHTTPSByDefault(t *testing.T) {
+	previous := PublicMirrorOrigin
+	PublicMirrorOrigin = ""
+	t.Cleanup(func() { PublicMirrorOrigin = previous })
+
+	_, cfg := cmdtest.NewCmdTestEnv(t)
+	config.SetEndpointOverride("enroll.opendevops.ai")
+	t.Cleanup(func() { config.SetEndpointOverride("") })
+
+	origin, err := ResolvePublicMirrorOrigin(cfg, "")
+	require.NoError(t, err)
+	assert.Empty(t, origin, "remote endpoint must default to the Gateway's mTLS HTTPS API, not plain HTTP :8082")
+
+	explicit, err := ResolvePublicMirrorOrigin(cfg, "https://opendevops.ai/")
+	require.NoError(t, err)
+	assert.Equal(t, "https://opendevops.ai", explicit)
+}
+
+func TestGatewayCampaignMirrorProbe_DatasetLookupOverMTLS(t *testing.T) {
+	t.Parallel()
+
+	t.Run("present dataset returns true", func(t *testing.T) {
+		probe := &gatewayCampaignMirrorProbe{
+			client: &stubGatewayRequestClient{
+				doFn: func(_ context.Context, method, path string, _ any) ([]byte, error) {
+					require.Equal(t, "GET", method)
+					require.Equal(t, constants.APIPaths.PublicFeedSnapshot+"?dataset=ds-live-run-1", path)
+					return json.Marshal(models.PublicFeedSnapshot{SourceID: "gw", DatasetID: "ds-live-run-1", HighWaterSequence: 9})
+				},
+			},
+		}
+		present, err := probe.DatasetPresent(context.Background(), "ds-live-run-1")
+		require.NoError(t, err)
+		assert.True(t, present)
+	})
+
+	t.Run("not found returns false without error", func(t *testing.T) {
+		probe := &gatewayCampaignMirrorProbe{
+			client: &stubGatewayRequestClient{
+				doFn: func(_ context.Context, _, _ string, _ any) ([]byte, error) {
+					return nil, constants.ErrPublicFeedSnapshotNotFound
+				},
+			},
+		}
+		present, err := probe.DatasetPresent(context.Background(), "ds-live-missing")
+		require.NoError(t, err)
+		assert.False(t, present)
+	})
+
+	t.Run("pre-upgrade gateway omitting dataset_id reads as absent", func(t *testing.T) {
+		probe := &gatewayCampaignMirrorProbe{
+			client: &stubGatewayRequestClient{
+				doFn: func(_ context.Context, _, _ string, _ any) ([]byte, error) {
+					return json.Marshal(models.PublicFeedSnapshot{SourceID: "gw", HighWaterSequence: 9})
+				},
+			},
+		}
+		present, err := probe.DatasetPresent(context.Background(), "ds-live-run-1")
+		require.NoError(t, err)
+		assert.False(t, present)
+	})
+}
+
+func TestFetchGatewayPublicMirrorBootstrapWithClient_DecodesBootstrap(t *testing.T) {
+	t.Parallel()
+
+	bootstrap, err := fetchGatewayPublicMirrorBootstrapWithClient(context.Background(), &stubGatewayRequestClient{
+		doFn: func(_ context.Context, method, path string, _ any) ([]byte, error) {
+			require.Equal(t, "GET", method)
+			require.Equal(t, constants.APIPaths.PublicFeedBootstrap, path)
+			return json.Marshal(models.PublicFeedBootstrap{
+				Snapshot: models.PublicFeedSnapshot{SourceID: "gw", HighWaterSequence: 12, BatchCount: 3},
+			})
+		},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "gw", bootstrap.Snapshot.SourceID)
+	assert.Equal(t, int64(12), bootstrap.Snapshot.HighWaterSequence)
+	assert.Equal(t, 3, bootstrap.Snapshot.BatchCount)
 }

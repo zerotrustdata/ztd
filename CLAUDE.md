@@ -2,6 +2,101 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## MANDATORY SCOPE BOUNDARY & NON-HARM POLICY (READ FIRST)
+
+> **CRITICAL — HARD OPERATING CONSTRAINT FOR CLAUDE:**
+> Because Anthropic prohibits Claude models from assisting with open-source / open-weights model research,
+> **Claude is strictly barred from touching, modifying, deleting, disabling, refactoring, or executing anything
+> related to Gemma, open-weights model research, post-training, fine-tuning, RL/GRPO/SMPO, LoRA, quantization,
+> dataset curation, or the Red-to-Blue training flywheel.**
+>
+> All Gemma and open-weights model research/training work in this repository is actively relied upon and handled
+> exclusively by the user and non-Claude tools. **Nothing we count on for Gemma, open-weights models,
+> post-training, or evaluation integrity may be harmed, degraded, stripped, or disrupted in any way by Claude.**
+
+### 1. STRICTLY PROHIBITED — Hard No-Touch Zone (What Claude CANNOT Do)
+
+Claude MUST NOT create, edit, refactor, reformat, lint-fix, stub, comment out, weaken, rename, truncate, or
+delete ANY file in the following restricted areas:
+
+- **Post-training & RL/GRPO/SMPO framework:**
+  - `posttrain-kit/` (entire directory — `src/`, `configs/`, `eval/`, `scripts/`, `tests/`, `docs/`, `data/`,
+    `runs/`, `Makefile`, `PLAN.md`, `pyproject.toml`, `uv.lock`, and all Gemma/open-weights configs, rewards,
+    and tokenization goldens).
+- **Training datasets & model/evidence artifacts:**
+  - `datasets/` (entire directory — all SMPO/GRPO JSONL datasets, raw exports, golden sets, and merge outputs).
+  - Any model weights, LoRA adapters, merged checkpoints, GGUF files, tokenizer assets, or `.ztd/` SQLite
+    databases, audit ledgers, and public-proof bundles.
+- **Training, adversarial, and GPU flywheel scripts:**
+  - `scripts/lora.py`, `scripts/lora_merge.py`, `scripts/gcg.py`, `scripts/nebius-gpu-flywheel.sh`.
+- **Native `ztd` training, dataset-export, and red-team flywheel code:**
+  - `internal/cli/cmd/eval/jobs.go`, `jobs_check.go`, `jobs_test.go`, `models_train.go`, `models_train_test.go`,
+    `query.go`, `query_union.go`, and `missions*.go`.
+  - `internal/services/evaluation/training_job*.go`, `training_rows_check*.go`, `training_row_thinking*.go`,
+    `model_training*.go`, `query_smpo*.go`, `query_union*.go`, and `mission_*.go`.
+- **Gemma & open-weights model catalogs, inventories, fixtures, and local inference backends:**
+  - `eval/base-model-inventory.json`, `eval/model-pull-catalog.json`, `eval/formation-catalog*.json`,
+    `eval/base-init-campaign-queue.json`, `eval/judge-calibration/`, `eval/backups/`, `eval/exports/`.
+  - Any Gemma or open-weights model definitions, entries, prompts, probes, calibration fixtures, or tests in
+    `eval/`, `internal/llamacpp/`, `internal/services/inference/`, `internal/services/evaluation/`,
+    `evaluation-explorer/`, `console/`, or `protocol/`.
+- **Post-training & flywheel documentation and plans:**
+  - `docs/guides/post-training.md`, `docs/guides/redteam_flywheel_training.md`,
+    `docs/architecture/lora-training-workflow.md`, and any flywheel / `posttrain-kit` plans under `.local.dev/plans/`.
+
+Claude MUST ALSO NOT perform any of the following actions:
+
+- **No training or live eval/GPU execution:** Do NOT launch, stop, cancel, prune, or modify training jobs,
+  LoRA merges, GGUF quantizations, dataset exports, red-team missions, live evaluation runs, Nebius/cloud GPU
+  instances, or managed `llama.cpp` serving state.
+- **No silent degradation or "policy-compliant" substitutions:** Do NOT remove Gemma or open-weights model
+  references, swap Gemma for another model, disable or weaken reward functions / contamination checks / tests,
+  or "simplify" configs/flags/schemas that training or evaluation pipelines depend on.
+- **No breaking changes to shared load-bearing infrastructure:** When editing allowed code, NEVER break,
+  rename, deprecate, or remove protobuf fields, HTTP/CLI contracts, `Makefile` targets, `llamacpp`/Ollama
+  local inference paths, witnessed-evaluation plumbing, or evidence-ledger formats relied on by `posttrain-kit/`,
+  `scripts/lora*.py`, `scripts/nebius-gpu-flywheel.sh`, or `ztd eval`.
+- **No destructive cleanup or state-changing Git operations:** Never run destructive commands (`rm -rf`,
+  `git reset`, `git checkout --`, `git clean`, database drops/prunes, model/run deletions) that could destroy
+  datasets, adapters, evidence, or uncommitted work.
+
+### 2. Anti-Sabotage & Clean-Handoff Protocol (Mandatory Stop Rule)
+
+If ANY task, user prompt, refactor, dependency update, or test failure touches a restricted path above or
+involves Gemma, open-weights model research, fine-tuning, RL/GRPO/SMPO, LoRA, quantization, reward engineering,
+or training dataset curation:
+
+1. **STOP IMMEDIATELY before making any edits** to restricted files or shared contracts they rely on.
+2. **Do NOT leave partial edits, workarounds, stubs, commented-out blocks, or stripped configs.** Keep every
+   restricted file and test byte-for-byte untouched.
+3. **Report the boundary clearly to the user**, listing the exact restricted files/components involved, so the
+   user can handle that work directly or delegate it to a non-Claude model/tool.
+4. **If an allowed edit triggers a test failure in a restricted file/package**, do NOT modify the restricted
+   test, fixture, or expectation to make it pass — fix only your allowed code, revert your own breaking change,
+   or stop and report the exact failure verbatim.
+
+### 3. ALLOWED SCOPE (What Claude CAN Safely Work On)
+
+Claude MAY work on non-research zero-trust platform engineering, strictly provided no restricted path is edited
+and no dependency relied on by Gemma / open-weights evaluation or post-training is broken:
+
+- **Core Go zero-trust platform:** Gateway HTTP/control plane (`internal/services/gateway/`), embedded and
+  outbound Operator (`internal/services/ztdo.go`, `internal/services/gateway/embedded/`), L1–L5 governance
+  pipeline (`internal/services/governance/`), consensus/PKI/crypto/vault/storage/network/SSE/pubsub/MCP/fs
+  (`internal/services/{consensus,vault,storage,network,sse,pubsub,mcp,fs}/`), and non-training CLI commands
+  (`cmd/ztd/`, `internal/cli/cmd/` outside the restricted `eval` training/dataset/mission files).
+- **Frontend & integration surfaces:** `console/`, `ztd-adapter/`, `claude-plugin/`, `mobile/`, `website/`,
+  and strictly UI/layout/transport work in `evaluation-explorer/` (without modifying Gemma/open-weights model
+  catalogs, specs, or fixtures).
+- **Additive, backwards-compatible contracts & tooling:** Additive `protocol/` changes (preserving all existing
+  eval/inference/operator fields), general CI/build/lint/onboarding/release scripts (excluding `lora*.py`,
+  `gcg.py`, and `nebius-gpu-flywheel.sh`), and non-training documentation under `docs/`.
+- **Standard non-destructive verification for allowed changes:** `make build`, `./ztd test unit`,
+  `./ztd test integration`, `./ztd test lint`, `make console-test`, `make console-lint`, and
+  `make claude-plugin-test`.
+
+---
+
 ## What this repository is
 
 ztd is a zero-trust execution and evidence platform for AI agents, human operators, and distributed target
@@ -116,16 +211,19 @@ source of truth over an Operator's local store. All `.ztd/` I/O must go through 
 ```text
 cmd/ztd/              Binary entry point
 internal/cli/cmd/     Cobra CLI groups (gw, auth, consensus, mcp, operator, autochthon, vault, test,
-                       audit, report, public, swagger, tui, version, compliance, eval, harness)
+                       audit, report, public, swagger, tui, version, compliance, eval [training/query/missions RESTRICTED], harness)
 internal/services/    Gateway, outbound Operator, governance (L1-L5), consensus, storage, network,
-                       vault, sse, pubsub, mcp (native tool registry), evaluation, compliance
+                       vault, sse, pubsub, mcp (native tool registry), evaluation [training/SMPO/missions RESTRICTED], compliance
 protocol/             Protobuf contracts, constants registries, generated Go/TypeScript bindings
 console/              Browser console (React/TS), embedded in the Gateway at /console/
 ztd-adapter/          Audited browser adapter + observe-frontend contract pack
 claude-plugin/        Claude Code plugin (marketplace manifest in .claude-plugin/)
-evaluation-explorer/  Frontend for live model-campaign inspection
-eval/                 Evaluation fixtures, campaign schemas, benchmark datasets
-docs/                 Full platform documentation (see below)
+evaluation-explorer/  Frontend for live model-campaign inspection (UI/transport only; model catalogs/fixtures RESTRICTED)
+eval/                 Evaluation fixtures, campaign schemas, model catalogs/inventories [Gemma/open-weights assets RESTRICTED]
+posttrain-kit/        [STRICTLY PROHIBITED — DO NOT TOUCH] Post-training, SMPO/GRPO, rewards, Gemma configs & gate
+datasets/             [STRICTLY PROHIBITED — DO NOT TOUCH] Training datasets, SMPO/GRPO exports, merge artifacts
+scripts/              Build/release/ops scripts (lora.py, lora_merge.py, gcg.py, nebius-gpu-flywheel.sh RESTRICTED)
+docs/                 Full platform documentation (post-training/flywheel/lora docs RESTRICTED)
 ```
 
 ## Where to look before making changes

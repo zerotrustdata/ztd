@@ -131,6 +131,7 @@
   "pki_fingerprint": "/.well-known/ztd/pki/fingerprint",
   "pki_revocation_bundle": "/api/v1/pki/revocation-bundle",
   "public_feed_batches": "/api/v1/public-feed/batches",
+  "public_feed_bootstrap": "/api/v1/public-feed/bootstrap",
   "public_feed_proofs": "/api/v1/public-feed/proofs",
   "public_feed_proofs_batch": "/api/v1/public-feed/proofs/batch",
   "public_feed_proofs_prune": "/api/v1/public-feed/proofs/prune",

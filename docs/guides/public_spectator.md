@@ -173,15 +173,15 @@ Start the Gateway with `--public-base-url https://opendevops.ai` so the embedded
 
 ## Publish to a remote Cloud Gateway
 
-When the Gateway runs on a cloud VM — either with loopback `:8082` behind a local TLS reverse proxy on `:443` (recommended, keeping `:8082` closed externally) or with direct mirror ingress (`--public-spectator-public-listen 0.0.0.0:8082 --public-spectator-allow-container-bind`; see [Cloud VM Deployment Guide](../devs/cloud_deployment.md)) — publish and restore from an isolated local production directory with `-e / --endpoint`. The CLI derives the anonymous mirror read origin `http://<gateway-host>:8082` from the endpoint host; pass `--mirror-origin` when fronted by HTTPS on a public domain. Set `GATEWAY_HOST` and `PUBLIC_MIRROR_ORIGIN` first:
+When the Gateway runs on a cloud VM — either with loopback `:8082` behind a local TLS reverse proxy on `:443` (recommended, keeping `:8082` closed externally) or with direct mirror ingress (`--public-spectator-public-listen 0.0.0.0:8082 --public-spectator-allow-container-bind`; see [Cloud VM Deployment Guide](../devs/cloud_deployment.md)) — publish, restore, and inspect status from an isolated local production directory with `-e / --endpoint`. All publication writes and mirror presence/bootstrap reads go over the Gateway's single-port HTTPS/mTLS API by default; pass `--mirror-origin "$PUBLIC_MIRROR_ORIGIN"` only if you want reads to hit an external public mirror origin directly. Set `GATEWAY_HOST` first:
 
 ```bash
-./ztd -e "$GATEWAY_HOST" public restore --queue --mirror-origin "$PUBLIC_MIRROR_ORIGIN"
-./ztd -e "$GATEWAY_HOST" eval runs publish --all --mirror-origin "$PUBLIC_MIRROR_ORIGIN"
-./ztd -e "$GATEWAY_HOST" public status --mirror-origin "$PUBLIC_MIRROR_ORIGIN"
+./ztd -e "$GATEWAY_HOST" public restore --queue
+./ztd -e "$GATEWAY_HOST" eval runs publish --all
+./ztd -e "$GATEWAY_HOST" public status
 ```
 
-`--mirror-origin` is the public read origin, never the private ingest listener (`127.0.0.1:8081`). Writes still reach the Gateway over its authenticated API; the mirror origin is used only for anonymous presence and status reads.
+When set, `--mirror-origin` is the public read origin, never the private ingest listener (`127.0.0.1:8081`). Writes still reach the Gateway over its authenticated API; `--mirror-origin` overrides only presence and status reads.
 
 ## External acceptance
 

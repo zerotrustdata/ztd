@@ -17,6 +17,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/zerotrustdata/ztd/internal/cli/cmd/gwremote"
+	"github.com/zerotrustdata/ztd/internal/cli/config"
 	"github.com/zerotrustdata/ztd/internal/cli/output"
 	"github.com/zerotrustdata/ztd/internal/constants"
 	"github.com/zerotrustdata/ztd/internal/httpclient"
@@ -216,7 +218,7 @@ Examples:
 	cmd.Flags().BoolVar(&opts.DryRun, "dry-run", false, "Print the rollout plan without executing")
 	cmd.Flags().BoolVar(&opts.GateSmoke, "gate-smoke", false, "Screen each model with the fast smoke campaign before any full run")
 	cmd.Flags().BoolVar(&opts.PromoteOnPass, "promote-on-pass", false, "Run the full campaign for models that pass the smoke gate")
-	cmd.Flags().StringVar(&opts.MirrorBootstrapURL, "mirror-bootstrap-url", fmt.Sprintf("http://127.0.0.1:%d/bootstrap", constants.EvalExplorerDefaultPort), "Preflight evaluation feed bootstrap URL (the Gateway's evaluation explorer listener)")
+	cmd.Flags().StringVar(&opts.MirrorBootstrapURL, "mirror-bootstrap-url", "", "Override preflight evaluation feed bootstrap URL (default: the Gateway's authenticated HTTPS API)")
 	cmd.Flags().BoolVar(&opts.Publish, "publish", true, "Publish every rollout run to the public mirror (strict witness verification runs either way)")
 	return cmd
 }
@@ -310,7 +312,7 @@ func runRolloutWith(cmd *cobra.Command, deps nativeEvalDeps, opts rolloutRunOpti
 		return writeRolloutRunPlan(cmd, plan, output.JSONEnabled(cmd))
 	}
 	if opts.Publish {
-		if err := preflightRollout(cmd, opts.MirrorBootstrapURL); err != nil {
+		if err := preflightRollout(cmd, fileSvc, cfg, opts.MirrorBootstrapURL); err != nil {
 			return fmt.Errorf("evaluation: rollout %s: %w", action, err)
 		}
 	}
@@ -631,8 +633,16 @@ func finishRolloutRun(cmd *cobra.Command, result rolloutRunResult, action string
 	return nil
 }
 
-func preflightRollout(cmd *cobra.Command, mirrorBootstrapURL string) error {
-	if err := checkHTTPReachable(cmd.Context(), mirrorBootstrapURL); err != nil {
+func preflightRollout(cmd *cobra.Command, fileSvc fs.RuntimeFileService, cfg *config.Config, mirrorBootstrapURL string) error {
+	if trimmed := strings.TrimSpace(mirrorBootstrapURL); trimmed != "" {
+		if err := checkHTTPReachable(cmd.Context(), trimmed); err != nil {
+			return fmt.Errorf("preflight mirror bootstrap: %w", err)
+		}
+	} else if gwremote.PublicMirrorOrigin != "" {
+		if err := checkHTTPReachable(cmd.Context(), strings.TrimRight(gwremote.PublicMirrorOrigin, "/")+"/bootstrap"); err != nil {
+			return fmt.Errorf("preflight mirror bootstrap: %w", err)
+		}
+	} else if _, err := gwremote.FetchGatewayPublicMirrorBootstrap(cmd.Context(), fileSvc, cfg, httpclient.DefaultTimeout); err != nil {
 		return fmt.Errorf("preflight mirror bootstrap: %w", err)
 	}
 	if !output.JSONEnabled(cmd) {

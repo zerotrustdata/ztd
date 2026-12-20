@@ -44,11 +44,7 @@ func NewCampaignPublicationCoordinatorWithMirrorOrigin(cmd *cobra.Command, fileS
 	if err != nil {
 		return nil, err
 	}
-	resolvedOrigin, err := gwremote.ResolvePublicMirrorOrigin(cfg, mirrorOrigin)
-	if err != nil {
-		return nil, err
-	}
-	probe, err := gwremote.NewHTTPCampaignMirrorProbeWithOrigin(resolvedOrigin)
+	probe, err := gwremote.NewCampaignMirrorProbe(fileSvc, cfg, mirrorOrigin)
 	if err != nil {
 		return nil, err
 	}

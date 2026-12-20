@@ -89,6 +89,7 @@ func NewRouteAuthRegistry(jwksEnabled bool) *RouteAuthRegistry {
 	// so the route is RouteAuthNone and the handler enforces mTLS directly
 	// (requires a client certificate and extracts the user ID from it).
 	r.addExact(constants.APIPaths.PublicFeedBatches, RouteAuthMTLS)
+	r.addExact(constants.APIPaths.PublicFeedBootstrap, RouteAuthMTLS)
 	r.addExact(constants.APIPaths.PublicFeedSnapshot, RouteAuthMTLS)
 	r.addExact(constants.APIPaths.PublicFeedProofs, RouteAuthMTLS)
 	r.addExact(constants.APIPaths.PublicFeedProofsBatch, RouteAuthMTLS)

@@ -300,13 +300,14 @@ Cloud VM Gateway Process
    - **Bucket Publication (Optional)**: Configure `ztd public config set --bucket-*` on the Gateway to publish the public layout to an S3-compatible bucket served from a custom domain. The bucket publisher reads the colocated mirror, so a bucket configuration on a Gateway whose mirror origin is not local is refused with an error. Bucket publishing requires `--public-spectator` (default `true`). The Gateway reads the configuration at start. The public read listener continues to serve the same layout objects. Setup is in [Public Spectator Operations Guide](../guides/public_spectator.md#publish-the-layout-to-a-bucket).
    - **Remote Mirror Pointers**: A mirror that does not hold the feed's signing key serves `pointer.json` unsigned, and `ztd public verify-proof --pointer` rejects an unsigned pointer. Verify a pointer offline only from a Gateway whose colocated publisher signed it, using `--read-model`, `--bundle`, `--run`, and independently trusted `--key-registry` or `--public-key` inputs. Anonymous proof-log and generic artifact routes are removed; cloud consumers use `runs/` and `fixtures/`. Private authenticated proof transport is unchanged.
 2. **Publishing Runs and Restoring from Local Workstations**:
-   Campaigns run on local development machines publish batches over mTLS and verify public mirror status using the `-e / --endpoint` flag. Because remote CLI mirror reads default to `http://<endpoint>:8082`, pass `--mirror-origin https://<PUBLIC_MIRROR_DOMAIN>` whenever port `8082` is loopback-only behind an HTTPS reverse proxy:
+   Campaigns run on local development machines publish batches, probe mirror dataset presence, and read mirror bootstrap status over single-port mTLS HTTPS using the `-e / --endpoint` flag (`GET /api/v1/public-feed/snapshot?dataset=...` and `GET /api/v1/public-feed/bootstrap`), so TCP `8082` stays loopback-only behind the HTTPS reverse proxy without requiring `--mirror-origin`. Pass `--mirror-origin https://<PUBLIC_MIRROR_DOMAIN>` only when you explicitly want to probe an external public mirror origin instead of the Gateway:
    ```bash
-   # Status probing against a reverse-proxied public mirror
-   ztd -e <GATEWAY_DOMAIN> public status --mirror-origin https://<PUBLIC_MIRROR_DOMAIN>
+   # Status probing over single-port HTTPS/mTLS
+   ztd -e <GATEWAY_DOMAIN> public status
 
-   # Public restore against remote Cloud Gateway
-   ztd -e <GATEWAY_DOMAIN> public restore --queue --mirror-origin https://<PUBLIC_MIRROR_DOMAIN>
+   # Publish or restore over single-port HTTPS/mTLS
+   ztd -e <GATEWAY_DOMAIN> eval runs publish <RUN_ID>
+   ztd -e <GATEWAY_DOMAIN> public restore --queue
    ```
 
 ### DNS and Edge Routing (Cloudflare Unproxied)
