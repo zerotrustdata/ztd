@@ -97,6 +97,23 @@ def test_offload_multimodal_towers_moves_only_multimodal_submodules() -> None:
     assert "language_model" not in {label for label, _ in moved_calls}
 
 
+def test_offload_multimodal_towers_preserves_first_parameter_tower() -> None:
+    """When vision_tower holds the first parameter (Gemma 4), skip it so model.device stays on CUDA."""
+
+    class TinyVLM(torch.nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.vision_tower = torch.nn.Linear(2, 2)
+            self.audio_tower = torch.nn.Linear(2, 2)
+            self.embed_vision = torch.nn.Linear(2, 2)
+            self.language_model = torch.nn.Linear(2, 2)
+
+    model = TinyVLM()
+    moved = offload_multimodal_towers(model)
+    assert moved == ["audio_tower", "embed_vision"]
+    assert "vision_tower" not in moved
+
+
 def test_load_adapter_weights_rejects_mismatched_target_modules(tmp_path, tiny_spec) -> None:
     from transformers import AutoModelForCausalLM
 

@@ -102,15 +102,15 @@ def _train(run: RunConfig, build: Callable[[Stage], Trainer], *, resume: bool) -
         import unsloth  # noqa: F401 - must come before torch, transformers and TRL
     from transformers import set_seed
 
-    from src.adapter import load_adapter_weights, load_model, load_spec, load_tokenizer
+    from src.adapter import load_adapter_weights, load_model, load_tokenizer, resolve_spec
     from src.metrics import MetricsLog
     from src.optim import attach, load_optim
     from src.render import Renderer
 
-    spec, optim = load_spec(run.model), load_optim(run.optim)
+    spec, optim = resolve_spec(run.model, run.model_path), load_optim(run.optim)
     out = run.output_path
     record: dict[str, Any] = {
-        "config": asdict(run), "optimizer": asdict(optim), "repo": spec.repo, "revision": spec.revision,
+        "config": asdict(run), "optimizer": asdict(optim), "repo": spec.source, "revision": spec.effective_revision,
         "data_sha256": {path: file_sha256(ROOT / path) for path in (run.data.train, run.data.eval) if path},
         "packages": {p.metadata["Name"]: p.version for p in map(_distribution, PACKAGES) if p},
     }
@@ -195,7 +195,7 @@ def trainer_args(run: RunConfig, optimizer: Mapping[str, Any]) -> dict[str, Any]
 
 def reference_args(stage: Stage) -> dict[str, Any]:
     """Pin the reference model of a full fine-tune. TRL loads it itself, from the main branch unless told."""
-    return {} if stage.run.lora else {"model_init_kwargs": {"revision": stage.renderer.spec.revision}}
+    return {} if stage.run.lora else {"model_init_kwargs": dict(stage.renderer.spec.pretrained_kwargs)}
 
 
 def trl_config(cls: type, args: Mapping[str, Any]) -> Any:

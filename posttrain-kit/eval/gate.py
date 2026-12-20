@@ -164,6 +164,17 @@ def _allowed_metrics(suite: SuiteConfig) -> set[str]:
 
 def _checkpoint_fingerprint(spec: ModelSpec, checkpoint: Path | None) -> dict[str, Any]:
     if checkpoint is None:
+        if spec.local_path is not None:
+            max_hash_bytes = 64 * 1024 * 1024
+            files = {
+                c.name: file_sha256(c)
+                for c in sorted(spec.local_path.iterdir())
+                if c.is_file() and c.suffix in (".json", ".safetensors", ".bin")
+                and (c.suffix == ".json" or c.name.endswith(".index.json") or c.stat().st_size <= max_hash_bytes)
+            }
+            names = sorted(c.name for c in spec.local_path.iterdir()
+                           if c.is_file() and c.suffix in (".safetensors", ".bin"))
+            return {"kind": "local_base", "path": str(spec.local_path), "files": files, "weight_files": names}
         return {"kind": "base", "repo": spec.repo, "revision": spec.revision}
     files: dict[str, str] = {}
     for candidate in sorted(checkpoint.iterdir()):
@@ -258,15 +269,19 @@ def _write_json_atomic(path: Path, payload: Mapping[str, Any]) -> None:
     os.replace(tmp, path)
 
 
-def _read_run_model(run_dir: Path) -> str:
+def _read_run_model(run_dir: Path) -> tuple[str, str | None]:
     record_path = run_dir / "run.json"
     if not record_path.is_file():
         raise ConfigError(f"missing {record_path}")
     record = json.loads(record_path.read_text(encoding="utf-8"))
-    model = record.get("config", {}).get("model")
+    cfg = record.get("config", {})
+    model = cfg.get("model")
     if not isinstance(model, str) or not model:
         raise ConfigError(f"{record_path}: missing config.model")
-    return model
+    model_path = cfg.get("model_path")
+    if model_path is not None and (not isinstance(model_path, str) or not model_path.strip()):
+        raise ConfigError(f"{record_path}: invalid config.model_path")
+    return model, model_path
 
 
 def _checkpoint_for_run(run_dir: Path) -> Path:
@@ -283,8 +298,8 @@ def run_gate(config_path: Path, run_dir: Path, *, baseline_arg: str | None = Non
     """Run contamination check, scoring, and regression gating for `run_dir`. Returns (exit_code, report_path)."""
     cfg = load_gate_config(config_path)
     run_dir = run_dir.resolve()
-    model_name = _read_run_model(run_dir)
-    spec = adapter.load_spec(model_name)
+    model_name, model_path = _read_run_model(run_dir)
+    spec = adapter.resolve_spec(model_name, model_path)
     candidate_ckpt = _checkpoint_for_run(run_dir)
 
     gate_dir = run_dir / "gate"
@@ -339,7 +354,12 @@ def run_gate(config_path: Path, run_dir: Path, *, baseline_arg: str | None = Non
     if using_default_baseline and accepted_record and accepted_record.get("cache_key") == base_key:
         cached_base = accepted_record.get("scores")
     elif baseline_ckpt is None:
-        base_cache = _resolve_path(cfg.accepted_dir) / f"{model_name}.base.json"
+        base_tag = (
+            f"{model_name}.{hashlib.sha256(str(spec.local_path).encode('utf-8')).hexdigest()[:12]}"
+            if spec.local_path is not None
+            else model_name
+        )
+        base_cache = _resolve_path(cfg.accepted_dir) / f"{base_tag}.base.json"
         if base_cache.is_file():
             entry = json.loads(base_cache.read_text(encoding="utf-8"))
             if entry.get("cache_key") == base_key:
@@ -351,8 +371,7 @@ def run_gate(config_path: Path, run_dir: Path, *, baseline_arg: str | None = Non
         log(f"gate: scoring baseline ({baseline_label}) with {cfg.engine}")
         baseline_scores, _ = _evaluate_checkpoint(spec, renderer, baseline_ckpt, cfg, gate_dir / "vllm-baseline.log")
         if baseline_ckpt is None:
-            _write_json_atomic(_resolve_path(cfg.accepted_dir) / f"{model_name}.base.json",
-                               {"cache_key": base_key, "scores": baseline_scores})
+            _write_json_atomic(base_cache, {"cache_key": base_key, "scores": baseline_scores})
 
     # 4. Evaluate candidate.
     cand_key = _eval_cache_key(spec, candidate_ckpt, cfg)

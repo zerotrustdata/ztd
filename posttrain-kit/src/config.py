@@ -131,6 +131,7 @@ class RunConfig:
     model: str
     output_dir: str
     data: DataSettings
+    model_path: str | None = None  # optional local HF directory (e.g. merged ztd-e4b-v11); keeps model's spec
     lora: LoraSettings | None = field(default_factory=LoraSettings)  # null: full fine-tuning
     init_adapter: str | None = None  # continue training this adapter, e.g. the SFT stage's
     loss: str | None = None  # pref stage only: a key of LOSSES
@@ -198,6 +199,8 @@ def load_run(path: Path, overrides: Sequence[str] = (), *, stage: str) -> RunCon
             raise ConfigError(f"{where}: cuda_mem_fraction must be strictly between 0 and 1")
     if run.gate is not None and (not isinstance(run.gate, str) or not run.gate.strip()):
         raise ConfigError(f"{where}: gate must be a non-empty path or null")
+    if run.model_path is not None and (not isinstance(run.model_path, str) or not run.model_path.strip()):
+        raise ConfigError(f"{where}: model_path must be a non-empty local directory path or null")
     if run.lora:
         _number(f"{where}: lora.r", run.lora.r, 1, integer=True)
         _number(f"{where}: lora.alpha", run.lora.alpha, 1, integer=True)

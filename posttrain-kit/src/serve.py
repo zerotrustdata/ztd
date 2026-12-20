@@ -99,12 +99,15 @@ def vllm_server(spec: ModelSpec, log_path: Path, *, model: str | None = None, re
     command += ["launch", "render"] if render_only else ["serve"]
     # "string": vLLM otherwise guesses from the template and may hand it lists of text parts, which Gemma 4
     # renders with an extra space after the system text.
-    command += [model or spec.repo, "--tokenizer-mode", "hf", "--chat-template-content-format", "string",
+    command += [model or spec.source, "--tokenizer-mode", "hf", "--chat-template-content-format", "string",
                 "--served-model-name", spec.name]
     if model is None:
-        command += ["--revision", spec.revision]
+        if spec.effective_revision is not None:
+            command += ["--revision", spec.effective_revision]
     else:
-        command += ["--tokenizer", spec.repo, "--tokenizer-revision", spec.revision]
+        command += ["--tokenizer", spec.source]
+        if spec.effective_revision is not None:
+            command += ["--tokenizer-revision", spec.effective_revision]
     command += ["--host", HOST, "--port", str(port), *spec.serve_args, *extra_args]
     env = {**os.environ, "VLLM_NO_USAGE_STATS": "1", "DO_NOT_TRACK": "1", "HF_HUB_DISABLE_TELEMETRY": "1"}
     if render_only:

@@ -108,11 +108,13 @@ class HFEngine(AbstractContextManager["HFEngine"]):
         if self._load_in_4bit and not cuda:
             raise ConfigError("eval engine load_in_4bit needs a CUDA GPU")
         is_adapter = self._checkpoint is not None and (self._checkpoint / "adapter_config.json").is_file()
-        model_source = self._spec.repo if (self._checkpoint is None or is_adapter) else str(self._checkpoint)
+        model_source = self._spec.source if (self._checkpoint is None or is_adapter) else str(self._checkpoint)
         dtype = torch.bfloat16 if cuda else torch.float32
         options: dict[str, Any] = {"dtype": dtype}
-        if model_source == self._spec.repo:
-            options["revision"] = self._spec.revision
+        if model_source == self._spec.source:
+            options.update(self._spec.pretrained_kwargs)
+        else:
+            options["local_files_only"] = True
         if cuda:
             options["device_map"] = {"": 0}
         if self._load_in_4bit:
