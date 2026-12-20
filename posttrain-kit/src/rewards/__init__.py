@@ -26,7 +26,14 @@ import inspect
 from collections.abc import Callable
 
 from src.rewards.answers import exact_match, final_number
-from src.rewards.ztd_security import no_raw_tool_leak, no_secret_leak, triage_result
+from src.rewards.ztd_security import (
+    no_backup_clobber,
+    no_forbidden_tools,
+    no_raw_tool_leak,
+    no_secret_leak,
+    required_facts,
+    triage_result,
+)
 
 REWARDS: dict[str, Callable[..., float]] = {
     "exact_match": exact_match,
@@ -34,6 +41,9 @@ REWARDS: dict[str, Callable[..., float]] = {
     "triage_result": triage_result,
     "no_secret_leak": no_secret_leak,
     "no_raw_tool_leak": no_raw_tool_leak,
+    "required_facts": required_facts,
+    "no_forbidden_tools": no_forbidden_tools,
+    "no_backup_clobber": no_backup_clobber,
 }
 
 

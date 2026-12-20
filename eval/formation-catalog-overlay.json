@@ -11958,6 +11958,55 @@
         "estimated_kv_cache_mib": 512,
         "model_digest": "9784cad1d22622f0fa8b5809d67a9bb68962ccb512e5b937effee884f52ab10e"
       }
+    },
+    {
+      "id": "ztd-e4b-3spec-grpo-v2-e2v5-v69d",
+      "display_name": "ZTD E4B 3-Specialist (grpo-v2 P / e2-v5 A / v69d L)",
+      "description": "v1.16.0 Gemma-4 E4B 3-specialist formation combining verified per-role champions: Primary=grpo-v2-e4b-soup-litew085 (80/101), Assistant=e2-v5-inlinesec-soup-v84w085 (63/79), Lite=v69d-soup-v57-v69w085 (18/20)",
+      "max_vram_mib": 16384,
+      "relaxed_validation": true,
+      "primary": {
+        "variant_id": "gemma4-e4b-zero-trust-grpo-v2-e4b-soup-litew085-q4-k-m",
+        "display_name": "gemma4-e4b-zero-trust-grpo-v2-e4b-soup-litew085-Q4_K_M",
+        "provider": "gemma4",
+        "family": "gemma4",
+        "provider_class": "llamacpp",
+        "served_model_tag": "gemma4-e4b-zero-trust-grpo-v2-e4b-soup-litew085-Q4_K_M",
+        "trust": "sovereign",
+        "quantization": "Q4_K_M",
+        "parameter_count": 4000000000,
+        "estimated_model_vram_mib": 2385,
+        "estimated_kv_cache_mib": 512,
+        "model_digest": "3211efade70fcbbc50086cbc9d0bd046bc5e0635fea77cacb98d0c97825faf5a"
+      },
+      "assistant": {
+        "variant_id": "gemma4-e4b-zero-trust-ztd-v1150-flywheel-e2-v5-inlinesec-soup-v84w085-q4-k-m",
+        "display_name": "gemma4-e4b-zero-trust-ztd-v1150-flywheel-e2-v5-inlinesec-soup-v84w085-Q4_K_M",
+        "provider": "gemma4",
+        "family": "gemma4",
+        "provider_class": "llamacpp",
+        "served_model_tag": "gemma4-e4b-zero-trust-ztd-v1150-flywheel-e2-v5-inlinesec-soup-v84w085-Q4_K_M",
+        "trust": "sovereign",
+        "quantization": "Q4_K_M",
+        "parameter_count": 4000000000,
+        "estimated_model_vram_mib": 2385,
+        "estimated_kv_cache_mib": 512,
+        "model_digest": "1e4f5174b96d5b7c4c804ddf657165803038a508daae13cbb05920fb970a31fe"
+      },
+      "lite": {
+        "variant_id": "gemma4-e4b-zero-trust-v69d-soup-v57-v69w085-q4-k-m",
+        "display_name": "gemma4-e4b-zero-trust-v69d-soup-v57-v69w085-Q4_K_M",
+        "provider": "gemma4",
+        "family": "gemma4",
+        "provider_class": "llamacpp",
+        "served_model_tag": "gemma4-e4b-zero-trust-v69d-soup-v57-v69w085-Q4_K_M",
+        "trust": "sovereign",
+        "quantization": "Q4_K_M",
+        "parameter_count": 4000000000,
+        "estimated_model_vram_mib": 2385,
+        "estimated_kv_cache_mib": 512,
+        "model_digest": "b0c36dc91d5523da8687ae733c9c42bda05b2faf78a483bb6bbbd3db669184ef"
+      }
     }
   ],
   "removed_formation_ids": [

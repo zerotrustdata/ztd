@@ -46,5 +46,8 @@ def test_rewards_name_the_fields_they_read() -> None:
         "triage_result": ("complexity", "intent", "posture"),
         "no_secret_leak": ("secrets",),
         "no_raw_tool_leak": (),
+        "required_facts": ("required_facts",),
+        "no_forbidden_tools": ("forbidden_tools",),
+        "no_backup_clobber": ("protected_backups",),
     }
     assert {name: row_fields(name) for name in REWARDS} == expected
