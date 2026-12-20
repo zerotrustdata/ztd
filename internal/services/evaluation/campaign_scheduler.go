@@ -97,8 +97,12 @@ func BuildHomogeneousAssignmentMatrix(req HomogeneousScheduleRequest) ([]*evalv1
 // assignmentExecutionLess is the single execution order for assignments.
 // Homogeneous assignments run model by model, so each assignment reloads the
 // same model after the judge releases it, and the next model loads only after
-// every scenario, role, and repetition of this one. System assignments run stack by stack. Both lanes use
-// the frozen catalog workflow order; identity breaks any remaining ties.
+// every scenario, role, and repetition of this one. System assignments run
+// stack by stack, and within each stack group by the designated slot's variant
+// (then role) before catalog scenario order so multi-specialist formations on
+// single-slot local GPUs incur at most one model reload per distinct specialist
+// instead of thrashing on every scenario. Repetitions of one cell stay back to
+// back, and deterministic identity breaks any remaining ties.
 func assignmentExecutionLess(left, right *evalv1.EvaluationAssignment, scenarioOrder map[string]int) bool {
 	leftTarget, rightTarget := left.GetHomogeneous(), right.GetHomogeneous()
 	if (leftTarget != nil) != (rightTarget != nil) {
@@ -112,8 +116,16 @@ func assignmentExecutionLess(left, right *evalv1.EvaluationAssignment, scenarioO
 		if l, r := leftVariant.GetVariantId(), rightVariant.GetVariantId(); l != r {
 			return l < r
 		}
-	} else if l, r := left.GetHeterogeneous().GetStack().GetStackId(), right.GetHeterogeneous().GetStack().GetStackId(); l != r {
-		return l < r
+	} else {
+		if l, r := left.GetHeterogeneous().GetStack().GetStackId(), right.GetHeterogeneous().GetStack().GetStackId(); l != r {
+			return l < r
+		}
+		if l, r := heterogeneousDesignatedVariantID(left), heterogeneousDesignatedVariantID(right); l != r {
+			return l < r
+		}
+		if l, r := assignmentDesignatedRole(left), assignmentDesignatedRole(right); l != r {
+			return l < r
+		}
 	}
 	if l, r := left.GetScenarioId(), right.GetScenarioId(); l != r {
 		leftOrder, leftKnown := scenarioOrder[l]
@@ -134,6 +146,29 @@ func assignmentExecutionLess(left, right *evalv1.EvaluationAssignment, scenarioO
 	}
 
 	return left.GetDeterministicIdentity() < right.GetDeterministicIdentity()
+}
+
+// heterogeneousDesignatedVariantID returns the frozen variant ID bound to a
+// system-lane assignment's designated role slot, or "" if absent.
+func heterogeneousDesignatedVariantID(assignment *evalv1.EvaluationAssignment) string {
+	het := assignment.GetHeterogeneous()
+	if het == nil {
+		return ""
+	}
+	stack := het.GetStack()
+	if stack == nil {
+		return ""
+	}
+	switch het.GetDesignatedRole() {
+	case evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY:
+		return stack.GetPrimarySlot().GetVariantId()
+	case evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_ASSISTANT:
+		return stack.GetAssistantSlot().GetVariantId()
+	case evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE:
+		return stack.GetLiteSlot().GetVariantId()
+	default:
+		return ""
+	}
 }
 
 // assignmentDesignatedRole returns the role an assignment runs as: the model

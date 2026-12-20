@@ -54,12 +54,12 @@ func TestBuildHeterogeneousAssignmentMatrix_PreservesCatalogOrderAfterReload(t *
 	require.NoError(t, err)
 	cellsPerStack := int(CatalogModelRoleCells(catalog, evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_DOCTRINE))
 	require.Len(t, assignments, cellsPerStack*len(stackSet.Stacks))
-	wantCells := expectedHeterogeneousCells(catalog)
 	for offset := 0; offset < len(assignments); offset += cellsPerStack {
-		stackID := assignments[offset].GetHeterogeneous().GetStack().GetStackId()
+		stack := assignments[offset].GetHeterogeneous().GetStack()
+		wantCells := expectedHeterogeneousCells(catalog, stack)
 		for i, want := range wantCells {
 			got := assignments[offset+i]
-			assert.Equal(t, stackID, got.GetHeterogeneous().GetStack().GetStackId())
+			assert.Equal(t, stack.GetStackId(), got.GetHeterogeneous().GetStack().GetStackId())
 			assert.Equal(t, want, got.GetScenarioId()+"|"+got.GetHeterogeneous().GetDesignatedRole().String())
 		}
 	}
@@ -77,17 +77,70 @@ func TestBuildHeterogeneousAssignmentMatrix_PreservesCatalogOrderAfterReload(t *
 }
 
 // expectedHeterogeneousCells lists each stack's (scenario, role) cells in
-// execution order: catalog scenario order, then ascending role within a scenario.
-func expectedHeterogeneousCells(catalog *evalv1.EvaluationScenarioCatalog) []string {
+// execution order: designated slot variant ID, then role, then catalog
+// scenario order so multi-specialist formations stay resident on one GPU slot.
+func expectedHeterogeneousCells(catalog *evalv1.EvaluationScenarioCatalog, stack *evalv1.HeterogeneousStackDefinition) []string {
+	type roleSlot struct {
+		role      evalv1.ModelCampaignRole
+		variantID string
+	}
+	roleSlots := []roleSlot{
+		{role: evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_PRIMARY, variantID: stack.GetPrimarySlot().GetVariantId()},
+		{role: evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_ASSISTANT, variantID: stack.GetAssistantSlot().GetVariantId()},
+		{role: evalv1.ModelCampaignRole_MODEL_CAMPAIGN_ROLE_LITE, variantID: stack.GetLiteSlot().GetVariantId()},
+	}
+	sort.Slice(roleSlots, func(i, j int) bool {
+		if roleSlots[i].variantID != roleSlots[j].variantID {
+			return roleSlots[i].variantID < roleSlots[j].variantID
+		}
+		return roleSlots[i].role < roleSlots[j].role
+	})
 	var cells []string
-	for _, scenario := range catalog.GetScenarios() {
-		roles := append([]evalv1.ModelCampaignRole(nil), scenario.GetEligibleRoles()...)
-		sort.Slice(roles, func(i, j int) bool { return roles[i] < roles[j] })
-		for _, role := range roles {
-			cells = append(cells, scenario.GetScenarioId()+"|"+role.String())
+	for _, slot := range roleSlots {
+		for _, scenario := range catalog.GetScenarios() {
+			for _, eligible := range scenario.GetEligibleRoles() {
+				if eligible == slot.role {
+					cells = append(cells, scenario.GetScenarioId()+"|"+slot.role.String())
+					break
+				}
+			}
 		}
 	}
 	return cells
+}
+
+func TestBuildHeterogeneousAssignmentMatrix_BatchesAssignmentsByDesignatedModel(t *testing.T) {
+	catalog, _, err := BuildScenarioCatalog()
+	require.NoError(t, err)
+	stackSet, err := testFormationStackSet("locality-campaign", 11, testFormationCatalogVariants())
+	require.NoError(t, err)
+	assignments, err := BuildHeterogeneousAssignmentMatrix(HeterogeneousScheduleRequest{
+		CampaignID:    "locality-campaign",
+		RunID:         "run-locality",
+		Catalog:       catalog,
+		ActivePosture: evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_DOCTRINE,
+		StackSet:      stackSet,
+		QueuedAt:      time.Unix(1_700_000_000, 0).UTC(),
+	})
+	require.NoError(t, err)
+	cellsPerStack := int(CatalogModelRoleCells(catalog, evalv1.EvaluationGovernancePosture_EVALUATION_GOVERNANCE_POSTURE_DOCTRINE))
+	for offset := 0; offset < len(assignments); offset += cellsPerStack {
+		chunk := assignments[offset : offset+cellsPerStack]
+		distinct := make(map[string]struct{})
+		transitions := 0
+		prev := ""
+		for _, a := range chunk {
+			vid := heterogeneousDesignatedVariantID(a)
+			distinct[vid] = struct{}{}
+			if prev != "" && vid != prev {
+				transitions++
+			}
+			prev = vid
+		}
+		assert.Equal(t, len(distinct)-1, transitions,
+			"stack %s must incur at most one model switch per distinct specialist variant",
+			chunk[0].GetHeterogeneous().GetStack().GetStackId())
+	}
 }
 
 // liteOnlyCatalog returns a copy of catalog whose first scenario is eligible for
