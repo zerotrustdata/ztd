@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 
 package main
 
@@ -90,7 +86,7 @@ func TestGenerate_EmitsEveryCatalogScenarioWithoutHintValues(t *testing.T) {
 func TestGenerate_KeepsLicenseHeader(t *testing.T) {
 	out, err := generate()
 	require.NoError(t, err)
-	assert.True(t, strings.HasPrefix(string(out), "// Copyright (c) 2026 Lateralus Labs, LLC.\n// Licensed under the Business Source License 1.1"))
+	assert.True(t, strings.HasPrefix(string(out), "// Copyright (c) 2026 Lateralus Labs, LLC.\n// SPDX-License-Identifier: Apache-2.0"))
 }
 
 func TestGenerate_IsDeterministic(t *testing.T) {
@@ -113,7 +109,7 @@ func TestGenerateEnums_EmitsEveryDeclaredValueExceptUnspecified(t *testing.T) {
 	require.NoError(t, err)
 	text := string(out)
 
-	assert.True(t, strings.HasPrefix(text, "// Copyright (c) 2026 Lateralus Labs, LLC.\n// Licensed under the Business Source License 1.1"))
+	assert.True(t, strings.HasPrefix(text, "// Copyright (c) 2026 Lateralus Labs, LLC.\n// SPDX-License-Identifier: Apache-2.0"))
 	assert.Contains(t, text, "DO NOT EDIT")
 	assert.NotContains(t, text, "_UNSPECIFIED'")
 	for _, enum := range wireEnums {

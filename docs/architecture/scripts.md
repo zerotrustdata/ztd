@@ -160,7 +160,7 @@ The root `Makefile` provides targets to manage platform processes on the develop
 The `internal/tools/` package implements Go-based generators and verification tools:
 
 - `agent_harness`: Typed governed Gateway client shared by `ztd eval` and `ztd test` release smoke; not an agent (`INV-AGT-08` in [AI Agents](agents.md)).
-- `bslheaders`: Verifies BSL 1.1 license headers on all first-party source files (`make bsl-headers-check`).
+- `licenseheaders`: Verifies Apache 2.0 license headers on all first-party source files (`make license-headers-check`).
 - `chaos`: Test-only governance event generator behind `./ztd test chaos`; drives the L4/L5 stack in process and writes through the production Local-First Events Store.
 - `constgen`: Generates Go and TypeScript constant files from `protocol/constants/` and checks the environment registry (`make constants-generate`, `make constants-check`).
 - `explorercatalog`: Generates scenario catalogs for the Evaluation Explorer (`make explorer-catalog-generate`, `make explorer-catalog-check`).

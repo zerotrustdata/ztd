@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Licensed under the Business Source License 1.1 — see LICENSE for details.
+// SPDX-License-Identifier: Apache-2.0
 
 // Renders docs/release_notes/v<major>.<minor>.x/v<version>.md into /_release-notes/<version>.html fragments that
 // the Worker composes into /releases/v<version>/. Relative links resolve to the file at that release tag on GitHub.

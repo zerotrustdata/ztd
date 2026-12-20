@@ -1,14 +1,10 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Licensed under the Business Source License 1.1 — see LICENSE for details.
+// SPDX-License-Identifier: Apache-2.0
 
 import { defineConfig } from 'vite';
 
-const BSL_BANNER = `// Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.`;
+const LICENSE_BANNER = `// Copyright (c) 2026 Lateralus Labs, LLC.
+// SPDX-License-Identifier: Apache-2.0`;
 
 // Builds the standalone browser SDK (dist/ztd-client.js) served by the Gateway
 // at /.well-known/ztd/client.js. Runs immediately after the Console SPA build
@@ -26,7 +22,7 @@ export default defineConfig({
     },
     rolldownOptions: {
       output: {
-        banner: BSL_BANNER,
+        banner: LICENSE_BANNER,
       },
     },
   },

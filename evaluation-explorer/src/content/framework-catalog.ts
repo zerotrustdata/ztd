@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Licensed under the Business Source License 1.1 — see LICENSE for details.
+// SPDX-License-Identifier: Apache-2.0
 
 // Enriched catalog metadata for the Models and Evaluations views:
 // - Model hardware specs, clean served tags, family/provider taxonomy, and the 5 governed capability probes

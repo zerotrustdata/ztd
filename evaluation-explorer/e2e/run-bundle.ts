@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Licensed under the Business Source License 1.1 — see LICENSE for details.
+// SPDX-License-Identifier: Apache-2.0
 
 // Builds run bundles the way the mirror publishes them: gzip of JSONL lines whose
 // record_hash covers each record_bytes text, addressed by the SHA-256 of the gzip bytes.

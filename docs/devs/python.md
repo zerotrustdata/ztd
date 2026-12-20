@@ -79,7 +79,7 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 
 | ID | Rule |
 | :--- | :--- |
-| INV-PY-LIC-01 | Every first-party `.py` file under `scripts/` and `demos/` MUST carry the Lateralus Labs Business Source License 1.1 header (`INV-CONTRIB-03`) immediately after any shebang line and PEP 723 `# /// script` metadata block. |
+| INV-PY-LIC-01 | Every first-party `.py` file under `scripts/` and `demos/` MUST carry the Lateralus Labs Apache 2.0 SPDX license header (`INV-CONTRIB-03`) immediately after any shebang line and PEP 723 `# /// script` metadata block. |
 
 ### Security and network (`INV-PY-SEC`)
 
@@ -155,7 +155,7 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 
 ### Add a stdlib-only Python script
 
-1. Start executable scripts with `#!/usr/bin/env python3` followed by the Lateralus Labs BSL 1.1 license header (`INV-PY-LIC-01`).
+1. Start executable scripts with `#!/usr/bin/env python3` followed by the Lateralus Labs Apache 2.0 SPDX license header (`INV-PY-LIC-01`).
 2. Add a module docstring describing usage, inputs, outputs, and stream separation, followed by `from __future__ import annotations` (`INV-PY-TYPE-01`).
 3. Define typed contracts (`@dataclass(frozen=True)`, `NamedTuple`, or `TypedDict`), parse CLI arguments via `argparse`, and structure the entry point as `def main(argv: Sequence[str] | None = None) -> int:` (`INV-PY-CLI-01`).
 4. Apply URL scheme/proxy/redirect checks (`INV-PY-SEC-01`, `INV-PY-SEC-02`) and explicit resource context managers (`INV-PY-FS-04`).
@@ -164,7 +164,7 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 ### Add a PEP 723 uv script
 
 1. Start the file with `#!/usr/bin/env -S uv run --script` and a PEP 723 `# /// script` metadata block declaring `requires-python` and every direct third-party dependency with version bounds (`INV-PY-ENV-02`).
-2. Place the BSL 1.1 license header immediately after `# ///` (`INV-PY-LIC-01`).
+2. Place the Apache 2.0 SPDX license header immediately after `# ///` (`INV-PY-LIC-01`).
 3. Defer heavy ML imports (`torch`, `transformers`, `safetensors`) inside execution functions where practical so `--help` and pure helper unit tests run with stdlib Python alone without requiring GPU wheels (`INV-PY-TEST-01`).
 4. Validate all CLI flags, paths, and numeric bounds before loading models or creating scratch directories (`INV-PY-ERR-04`, `INV-PY-FS-03`).
 5. Add unit and flag-contract tests in `scripts/tests/` verifying argument parsing and pure helpers (`INV-PY-TEST-02`).

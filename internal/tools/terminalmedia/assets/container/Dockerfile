@@ -1,9 +1,5 @@
 # Copyright (c) 2026 Lateralus Labs, LLC.
-# Use of this source code is governed by the Business Source License
-# included in the LICENSE file.
-#
-# As of the Change Date listed in the LICENSE file, this software is
-# released under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 
 FROM golang@sha256:116d58cbd88c1297624acc6e967a060012422bacf9930927e23fb719189c6f36 AS vhs-builder
 

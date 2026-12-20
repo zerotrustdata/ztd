@@ -1,9 +1,5 @@
 # Copyright (c) 2026 Lateralus Labs, LLC.
-# Use of this source code is governed by the Business Source License
-# included in the LICENSE file.
-#
-# As of the Change Date listed in the LICENSE file, this software is
-# released under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """Super-simple, zero-JS, stdlib-only Office Hub Web UI for Zero Trust Paper Company.
 
 Renders live read-only snapshots of the fictional paper distributor's SQLite state

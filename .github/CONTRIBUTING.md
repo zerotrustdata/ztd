@@ -104,4 +104,4 @@ Read the [Developer Guidelines](../docs/devs/devs.md) before submitting patches.
 
 ## Licensing
 
-Unless otherwise noted, the ztd source files are distributed under the Business Source License 1.1 (BSL 1.1) found in the LICENSE file. The license converts to Apache 2.0 on the Change Date (2030-08-18). By contributing, you grant Lateralus Labs, LLC a license to use your work under these terms.
+Unless otherwise noted, the ztd source files are distributed under the Apache License, Version 2.0 (Apache-2.0) found in the LICENSE file. Contributions are accepted under the terms of Section 5 of the Apache License, Version 2.0.

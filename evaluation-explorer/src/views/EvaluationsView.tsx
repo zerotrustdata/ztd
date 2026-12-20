@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Licensed under the Business Source License 1.1 — see LICENSE for details.
+// SPDX-License-Identifier: Apache-2.0
 
 // Evaluations view — one tab at a time: evaluation Runs, Campaigns that group
 // them, and published frozen formations, scored as complete stacks.

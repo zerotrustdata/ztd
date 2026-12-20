@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Licensed under the Business Source License 1.1 — see LICENSE for details.
+// SPDX-License-Identifier: Apache-2.0
 
 // Per-criterion grade badges. Each badge expands to the published scenario
 // criterion it graded: method, whether it is required, and the explanation.

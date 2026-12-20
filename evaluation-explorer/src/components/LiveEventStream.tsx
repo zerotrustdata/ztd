@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Licensed under the Business Source License 1.1 — see LICENSE for details.
+// SPDX-License-Identifier: Apache-2.0
 
 // Live event feed for the overview page. Newest events at the top inside a
 // bounded scroll region. Detailed diagnostics live on the assignment page.

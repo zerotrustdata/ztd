@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Licensed under the Business Source License 1.1 — see LICENSE for details.
+// SPDX-License-Identifier: Apache-2.0
 
 // Loads one run's assignment results from its run bundle: a gzipped JSONL proof
 // artifact. A settled run names the SHA-256 of its bundle, and every byte is

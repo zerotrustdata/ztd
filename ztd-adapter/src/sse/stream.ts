@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Licensed under the Business Source License 1.1 — see LICENSE for details.
+// SPDX-License-Identifier: Apache-2.0
 
 // SSE stream connection and reconciliation. Opens an absolute configured
 // /api/v1/sse/stream EventSource with credentials, and reconciles snapshots

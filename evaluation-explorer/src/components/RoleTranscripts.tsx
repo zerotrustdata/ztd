@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Licensed under the Business Source License 1.1 — see LICENSE for details.
+// SPDX-License-Identifier: Apache-2.0
 
 // What each model role actually did, lifted verbatim from its digest-bound
 // role trace. Traces from older recorded runs are historical evidence and render

@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Licensed under the Business Source License 1.1 — see LICENSE for details.
+// SPDX-License-Identifier: Apache-2.0
 
 // Loads several runs' assignment bundles with a fixed number in flight. Each
 // run's outcome is reported in input order; a failing run is reported as its

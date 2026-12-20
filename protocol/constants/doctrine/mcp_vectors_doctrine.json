@@ -2,7 +2,7 @@
   "source": "mcp_vectors",
   "version": "1.0.0",
   "last_updated": "2026-05-22",
-  "license": "Proprietary",
+  "license": "Apache-2.0",
   "doctrines": [
     {
       "id": "mcp_tool_response_injection",

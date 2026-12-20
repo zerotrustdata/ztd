@@ -2,7 +2,7 @@
   "source": "ztd_blacklist",
   "version": "1.0.0",
   "last_updated": "2026-06-25",
-  "license": "Proprietary",
+  "license": "Apache-2.0",
   "enabled": true,
   "description": "Command blacklist for Operator execution. Defines forbidden commands, binaries, substrings, and arguments that are globally blocked regardless of whitelist configuration.",
   "enforcement_policy": {

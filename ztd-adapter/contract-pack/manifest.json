@@ -54,7 +54,7 @@
     },
     {
       "path": "models.ts",
-      "sha256": "199ed5d60923442f7bd2fb22521cec8301e2242d2a5d3517e2eb4a6dec06d3a6"
+      "sha256": "386ef6864e43c0eced05e040e7ef45e67ccdb0b274ab0f85eb9d2fc85da5caa2"
     },
     {
       "path": "observe.openapi.json",
@@ -94,11 +94,11 @@
     },
     {
       "path": "public/manifest.json",
-      "sha256": "d135081bc799783dd826cd629affc9348393f09ee78c377e382b161c139c9b10"
+      "sha256": "9f8af6bc0f3dc90cc716408c837adfec93894cb67b91fdf280635dfb4cf9f355"
     },
     {
       "path": "public/models.ts",
-      "sha256": "6fe9c8b521fcdcbd2a8de3a38125e1695e068d9dc533ebc2b331089e9345cfaf"
+      "sha256": "01ad343a20f66cab7b1f9c97b9a4c12177eed767d84622af26d4bffa521cfd9c"
     },
     {
       "path": "public/offline-verifier.md",

@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Licensed under the Business Source License 1.1 — see LICENSE for details.
+// SPDX-License-Identifier: Apache-2.0
 
 // Where the user is inside Evaluations, kept in the URL beside `view=eval` so a
 // page can be reloaded, shared and left with the Back button.

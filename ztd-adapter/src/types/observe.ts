@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Licensed under the Business Source License 1.1 — see LICENSE for details.
+// SPDX-License-Identifier: Apache-2.0
 
 // Typed observe read models and event payloads mirroring the Go contracts in
 // internal/models/observe.go. Field names and JSON tags match the Go wire

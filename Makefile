@@ -1,9 +1,5 @@
 # Copyright (c) 2026 Lateralus Labs, LLC.
-# Use of this source code is governed by the Business Source License
-# included in the LICENSE file.
-#
-# As of the Change Date listed in the LICENSE file, this software is
-# released under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 
 # ztd Platform Root Makefile
 # Industry standard orchestration for multi-component proto generation and builds.
@@ -267,7 +263,7 @@ help:
 		'  lint                      Run all lint and quality checks' \
 		'  fmt                       Format all Go source files' \
 		'  vulncheck                 Check Go dependencies for vulnerabilities' \
-		'  bsl-headers-check         Verify first-party BSL 1.1 headers' \
+		'  license-headers-check     Verify first-party Apache 2.0 headers' \
 		'  version-sync-check        Check version declarations against VERSION' \
 		'  doctrines-validate        Validate doctrine JSON syntax' \
 		'  constants-check           Check generated constants for drift' \
@@ -840,7 +836,7 @@ test:
 .PHONY: test-quality test-platform test-components test-scripts test-process
 test-quality:
 	@$(MAKE) fmt
-	@$(MAKE) lint bsl-headers-check version-sync-check constants-check explorer-catalog-check benchmark-suites-check third-party-notices-check
+	@$(MAKE) lint license-headers-check version-sync-check constants-check explorer-catalog-check benchmark-suites-check third-party-notices-check
 	@$(MAKE) console-lint explorer-lint adapter-lint protocol-lint
 	@$(MAKE) adapter-contract-check console-embed-check explorer-embed-check website-bundle-check
 
@@ -1255,7 +1251,7 @@ ci-platform: dev-check
 	@$(MAKE) _ci-binaries
 	@$(MAKE) test-airgap
 	@$(MAKE) test-go-import
-	@$(MAKE) bsl-headers-check
+	@$(MAKE) license-headers-check
 	@$(MAKE) third-party-notices-check
 	@$(MAKE) test-commit-hygiene
 	@$(MAKE) test-release-scripts
@@ -1300,9 +1296,9 @@ ci-website: dev-check
 	@$(MAKE) website-bundle-check
 	@echo "Website CI complete."
 
-.PHONY: bsl-headers-check
-bsl-headers-check:
-	@go run ./internal/tools/bslheaders
+.PHONY: license-headers-check
+license-headers-check:
+	@go run ./internal/tools/licenseheaders
 
 # VERSION is the single source of truth for protocol/docs Version: headers and
 # first-party npm package versions. CI runs version-sync-check; make release

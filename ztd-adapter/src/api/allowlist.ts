@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Licensed under the Business Source License 1.1 — see LICENSE for details.
+// SPDX-License-Identifier: Apache-2.0
 
 // Named endpoint allowlist for the audited adapter. Operational code exports
 // only runtime-config reads, public bootstrap status, passkey ceremony POSTs,

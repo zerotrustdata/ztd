@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Licensed under the Business Source License 1.1 — see LICENSE for details.
+// SPDX-License-Identifier: Apache-2.0
 
 // Leaderboard at a glance: the visual summary above the leaderboard table. It reads the
 // category's ranked rows in rank order and never re-ranks them; the table below stays the

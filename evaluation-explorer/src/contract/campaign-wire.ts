@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Licensed under the Business Source License 1.1 — see LICENSE for details.
+// SPDX-License-Identifier: Apache-2.0
 
 // Runtime contract for the Go campaign projection envelopes. This boundary is
 // deliberately separate from the explorer view contract: protobuf enum names,

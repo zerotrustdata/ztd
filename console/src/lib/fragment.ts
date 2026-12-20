@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Licensed under the Business Source License 1.1 — see LICENSE for details.
+// SPDX-License-Identifier: Apache-2.0
 
 // URL-fragment intents. The Gateway and CLI deep-link into the console with
 // fragments so tokens never reach server access logs:

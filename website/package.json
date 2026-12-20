@@ -1,7 +1,7 @@
 {
   "name": "ztd-website",
   "private": true,
-  "license": "BUSL-1.1",
+  "license": "Apache-2.0",
   "type": "module",
   "scripts": {
     "build": "node src/build.js",

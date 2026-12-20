@@ -1,9 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Use of this source code is governed by the Business Source License
-// included in the LICENSE file.
-//
-// As of the Change Date listed in the LICENSE file, this software is
-// released under the Apache License, Version 2.0.
+// SPDX-License-Identifier: Apache-2.0
 
 // Package pqcrypto centralizes ztd's post-quantum cryptographic primitives
 // (FIPS 204 ML-DSA-65) for PKI, mTLS, governance signatures, audit chains,

@@ -121,4 +121,4 @@ Hosted frontends (e.g. `*.lovable.app`) talking to `localhost:8443` are **cross-
 
 ## License notice
 
-This sample is generated for your local use against ztd. ztd itself is Business Source License 1.1 — see the main repository `LICENSE`.
+This sample is generated for your local use against ztd. ztd itself is licensed under the Apache License, Version 2.0 — see the main repository `LICENSE`.

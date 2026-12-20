@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Licensed under the Business Source License 1.1 — see LICENSE for details.
+// SPDX-License-Identifier: Apache-2.0
 
 // A leaderboard slice ranks on what its suite measured: the roles it ran, the security tasks it
 // held, and the sizes its providers disclosed. These tests render published record shapes against

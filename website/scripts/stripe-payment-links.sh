@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Copyright (c) 2026 Lateralus Labs, LLC.
-# Licensed under the Business Source License 1.1 — see LICENSE for details.
+# SPDX-License-Identifier: Apache-2.0
 #
 # Creates or reconciles the Stripe products, prices, and Payment Links behind the homepage purchase buttons, then
 # writes src/payment-links.json (SKU -> public Payment Link URL). The Worker serves /buy/<sku> from that file.
@@ -36,14 +36,14 @@ OUTPUT="$(cd "$(dirname "$0")/.." && pwd)/src/payment-links.json"
 LINK_REVISION=3
 TERMS_URL="https://zerotrustdata.io/terms/"
 OEM_AGREEMENT_URL="https://zerotrustdata.io/terms/oem/"
-CONFIRMATION="Payment received — thank you. Your Stripe receipt is on its way. Within one business day, danny@zerotrustdata.io will email your License Certificate, or for services, to agree on scope and a start date."
+CONFIRMATION="Payment received — thank you. Your Stripe receipt is on its way. Within one business day, danny@zerotrustdata.io will email your Support Confirmation, or for services, to agree on scope and a start date."
 
 # sku|name|description|unit_amount_cents|interval (month, year, or once)
 CATALOG=(
-  "compliance-cli-pack|ztd Compliance CLI Pack|Production license for up to 10 enrolled Operators, with signed compliance report bundles and L1 Doctrine packs.|9900|month"
-  "fleet-50|ztd 50-Host Fleet Pack|Production license for up to 50 enrolled Operators and Gateways combined, with async support.|149900|year"
-  "sovereign-250|ztd 250-Host Sovereign Pack|Production license for up to 250 enrolled Operators and unlimited Gateways, with air-gapped deployment, custom L1 Doctrine rules, and a topology review.|399900|year"
-  "oem|ztd Commercial OEM License|BSL 1.1 commercial exemption with white-label and OEM redistribution rights, under a signed license agreement.|295000|year"
+  "compliance-cli-pack|ztd Compliance CLI Pack|Commercial support for up to 10 enrolled Operators, with signed compliance report bundles and L1 Doctrine packs.|9900|month"
+  "fleet-50|ztd 50-Host Fleet Pack|Commercial support for up to 50 enrolled Operators and Gateways combined, with async engineering support.|149900|year"
+  "sovereign-250|ztd 250-Host Sovereign Pack|Commercial support for up to 250 enrolled Operators and unlimited Gateways, with air-gapped deployment, custom L1 Doctrine rules, and a topology review.|399900|year"
+  "oem|ztd Commercial OEM Support|Commercial engineering support for OEM integration and redistribution of Apache 2.0 ztd, under a signed support agreement.|295000|year"
   "diagnostic|Architecture & Red-Team Diagnostic|5-business-day fixed-scope architecture and red-team audit with written remediation plan.|250000|once"
   "sprint|0-to-1 Governance or SRE Buildout|10-business-day forward-deployed governance or SRE implementation sprint.|750000|once"
   "retainer|Principal Architect Retainer|Monthly Tier-4 escalation and async architecture review retainer, including a 50-Host Fleet Pack.|350000|month"
@@ -103,11 +103,11 @@ ensure_link() {
     -d "after_completion[type]=hosted_confirmation"
     -d "after_completion[hosted_confirmation][custom_message]=$CONFIRMATION"
     -d "consent_collection[terms_of_service]=required"
-    -d "custom_text[terms_of_service_acceptance][message]=I agree to the [Commercial License and Services Terms]($TERMS_URL)."
+    -d "custom_text[terms_of_service_acceptance][message]=I agree to the [Commercial Support and Services Terms]($TERMS_URL)."
     -d "metadata[sku]=$sku" -d "metadata[price]=$price" -d "metadata[revision]=$LINK_REVISION"
   )
   [[ "$interval" == once ]] && args+=(-d "invoice_creation[enabled]=true")
-  [[ "$sku" == oem ]] && args+=(-d "custom_text[submit][message]=After payment, we email the [ztd Commercial OEM License Agreement]($OEM_AGREEMENT_URL) for signature.")
+  [[ "$sku" == oem ]] && args+=(-d "custom_text[submit][message]=After payment, we email the [ztd Commercial OEM Support Agreement]($OEM_AGREEMENT_URL) for signature.")
   api post /v1/payment_links -c "${args[@]}" | jq -r '.url'
 }
 

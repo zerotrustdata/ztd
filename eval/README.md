@@ -254,4 +254,4 @@ To keep the evidence itself across a full platform wipe, back it up to a directo
 
 ## License
 
-Source in this repository is licensed under the Business Source License 1.1 (BSL 1.1). It converts to Apache 2.0 on 2030-08-18. See the repository [LICENSE](../LICENSE) for details.
+Source in this repository is licensed under the Apache License, Version 2.0 (Apache-2.0). See the repository [LICENSE](../LICENSE) for details.

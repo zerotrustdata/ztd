@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Licensed under the Business Source License 1.1 — see LICENSE for details.
+// SPDX-License-Identifier: Apache-2.0
 
 // Stand-in for the Stripe CLI used by test/stripe-payment-links.test.js. It implements the
 // `stripe get|post <path> [--live] [-c] -d key=value...` calls that scripts/stripe-payment-links.sh makes, keeps

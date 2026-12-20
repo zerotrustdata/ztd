@@ -1,7 +1,7 @@
 {
   "name": "@ztd/evaluation-explorer",
   "private": true,
-  "license": "BUSL-1.1",
+  "license": "Apache-2.0",
   "version": "1.16.0",
   "type": "module",
   "scripts": {

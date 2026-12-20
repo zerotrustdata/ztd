@@ -1,9 +1,5 @@
 # Copyright (c) 2026 Lateralus Labs, LLC.
-# Use of this source code is governed by the Business Source License
-# included in the LICENSE file.
-#
-# As of the Change Date listed in the LICENSE file, this software is
-# released under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """Deterministic stdlib unit and flag-contract tests for scripts/*.py."""
 
 from __future__ import annotations
@@ -401,12 +397,16 @@ class DemoPipelineTests(unittest.TestCase):
 
 
 class PythonHygieneTests(unittest.TestCase):
-    def test_all_script_python_files_have_valid_ast_and_bsl_header(self) -> None:
+    def test_all_script_python_files_have_valid_ast_and_license_header(self) -> None:
         for path in sorted(SCRIPTS_DIR.rglob("*.py")):
             src = path.read_text(encoding="utf-8")
             ast.parse(src, filename=str(path))
             head = "\n".join(src.splitlines()[:35])
-            self.assertIn("Business Source License", head, f"{path} is missing BSL 1.1 header (INV-PY-LIC-01)")
+            self.assertIn(
+                "SPDX-License-Identifier: Apache-2.0",
+                head,
+                f"{path} is missing Apache 2.0 header (INV-PY-LIC-01)",
+            )
 
     def test_all_demo_python_files_have_valid_ast(self) -> None:
         for path in sorted((REPO_ROOT / "demos").rglob("*.py")):

@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Licensed under the Business Source License 1.1 — see LICENSE for details.
+// SPDX-License-Identifier: Apache-2.0
 
 // Assignment detail: one model, one scenario, one attempt, and the evidence
 // trail behind its grade. The hero states the verdict and walks the evidence

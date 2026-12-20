@@ -1,10 +1,6 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Lateralus Labs, LLC.
-# Use of this source code is governed by the Business Source License
-# included in the LICENSE file.
-#
-# As of the Change Date listed in the LICENSE file, this software is
-# released under the Apache License, Version 2.0.
+# SPDX-License-Identifier: Apache-2.0
 """Reference external BYOA SDK agent for ztd ExternalSUTDriver Pareto benchmarks.
 
 Reads a typed ExternalSUTInput task JSON from stdin, invokes tools over HTTP

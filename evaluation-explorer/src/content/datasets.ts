@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Licensed under the Business Source License 1.1 — see LICENSE for details.
+// SPDX-License-Identifier: Apache-2.0
 
 // Evaluation evidence bundles sold on the Datasets page, and the claim API
 // contract between the claim page and the Cloudflare Worker (worker/datasets.ts).

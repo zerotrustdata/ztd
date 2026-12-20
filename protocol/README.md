@@ -118,7 +118,7 @@ Follow the repository [documentation guide](../docs/devs/docs.md) when changing 
 
 ## License
 
-The protocol is licensed under the Business Source License 1.1 and converts to Apache License 2.0 on 2030-08-18. See `LICENSE`.
+The protocol is licensed under the Apache License, Version 2.0. See `LICENSE`.
 
 ## Support
 

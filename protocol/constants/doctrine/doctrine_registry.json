@@ -6,7 +6,7 @@
       "name": "owasp_crs",
       "url": "https://github.com/coreruleset/coreruleset",
       "version": "4.0.0",
-      "license": "BUSL-1.1",
+      "license": "Apache-2.0",
       "enabled": true,
       "last_ingested": "2026-05-22"
     },
@@ -38,7 +38,7 @@
       "name": "mcp_vectors",
       "url": null,
       "version": "1.0.0",
-      "license": "Proprietary",
+      "license": "Apache-2.0",
       "enabled": true,
       "last_ingested": "2026-05-22"
     },
@@ -46,7 +46,7 @@
       "name": "ztd_whitelist",
       "url": null,
       "version": "1.0.0",
-      "license": "Proprietary",
+      "license": "Apache-2.0",
       "enabled": false,
       "last_ingested": "2026-06-25"
     },
@@ -54,7 +54,7 @@
       "name": "ztd_blacklist",
       "url": null,
       "version": "1.0.0",
-      "license": "Proprietary",
+      "license": "Apache-2.0",
       "enabled": true,
       "last_ingested": "2026-06-25"
     },
@@ -62,7 +62,7 @@
       "name": "halo_mitre",
       "url": null,
       "version": "1.0.0",
-      "license": "Proprietary",
+      "license": "Apache-2.0",
       "enabled": true,
       "last_ingested": "2026-12-03"
     }

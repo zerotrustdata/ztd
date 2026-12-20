@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Lateralus Labs, LLC.
-// Licensed under the Business Source License 1.1 — see LICENSE for details.
+// SPDX-License-Identifier: Apache-2.0
 
 // The events the console reacts to, named from the generated registry
 // (src/generated/events.ts, produced by `make constants-generate` from
