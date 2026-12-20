@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Automated Apache 2.0 dataset & benchmark publication to Hugging Face Public
-# Storage Buckets (hf://buckets/zerotrustdata/ztd-datasets).
+# Storage Buckets (hf://buckets/badoot/ztd-datasets).
 #
 # Job order:
 #   validate        -> preflight: tag/VERSION/revision agreement, dispatch ref rules,

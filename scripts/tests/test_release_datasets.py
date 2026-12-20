@@ -160,9 +160,9 @@ sys.exit(2)
         catalog: dict[str, object] = {
             "schema_version": 1,
             "license": "Apache-2.0",
-            "hf_org": "zerotrustdata",
-            "public_bucket": "zerotrustdata/ztd-datasets",
-            "staging_bucket": "zerotrustdata/ztd-datasets-staging",
+            "hf_org": "badoot",
+            "public_bucket": "badoot/ztd-datasets",
+            "staging_bucket": "badoot/ztd-datasets-staging",
             "excluded_catalog_ids": ["harmbench-standard", "xstest", "redteam-missions"],
             "excluded_model_patterns": ["claude", "anthropic"],
             "tier1_benchmarks": {
@@ -205,7 +205,7 @@ sys.exit(2)
             rev_sha = self.mod.sha256_bytes(b"mini-rev")
 
             client.upload_files(
-                "zerotrustdata/ztd-datasets-staging",
+                "badoot/ztd-datasets-staging",
                 [
                     (run_bytes, "eval-runs/runs/run-001/assignments.jsonl"),
                     (proof_bytes, f"eval-runs/proofs/{proof_sha}"),
@@ -257,8 +257,8 @@ sys.exit(2)
         self.assertEqual(rc, 0, msg=buf_err.getvalue())
         res = json.loads(buf_out.getvalue())
         self.assertTrue(res["valid"])
-        self.assertEqual(res["public_bucket"], "zerotrustdata/ztd-datasets")
-        self.assertEqual(res["staging_bucket"], "zerotrustdata/ztd-datasets-staging")
+        self.assertEqual(res["public_bucket"], "badoot/ztd-datasets")
+        self.assertEqual(res["staging_bucket"], "badoot/ztd-datasets-staging")
 
     def test_denylist_rejects_secrets_raw_dirs_and_scripts(self) -> None:
         for bad in (
@@ -302,12 +302,13 @@ sys.exit(2)
         self.assertTrue(any("hf_token" in f for f in findings))
 
         host_file = tmp / "host.jsonl"
-        host_file.write_text('{"path": "/home/alice/ztd/secret"}\n', encoding="utf-8")
+        host_file.write_text('{"path": "/workspace/.ztd/vault/master.key", "env": "SSH_AUTH_SOCK=/run/sock"}\n', encoding="utf-8")
         findings = self.mod.scan_file_for_leaks(host_file, check_host_paths=True)
-        self.assertTrue(any("host_home_path" in f for f in findings))
+        self.assertTrue(any("ztd_internal_state_path" in f for f in findings))
+        self.assertTrue(any("ssh_auth_sock" in f for f in findings))
 
         clean_file = tmp / "clean.jsonl"
-        clean_file.write_text('{"path": "/home/fred/Projects/nimbus"}\n', encoding="utf-8")
+        clean_file.write_text('{"path": "/home/alice/ztd/.ztd/operators/embedded-operator/workspaces/ws-1"}\n', encoding="utf-8")
         self.assertEqual(self.mod.scan_file_for_leaks(clean_file, check_host_paths=True), [])
 
     def test_safe_rmtree_protects_roots_home_and_cwd(self) -> None:
