@@ -1,0 +1,68 @@
+Zero Trust Data (ztd) Datasets and Benchmarks
+Copyright (c) 2026 Lateralus Labs, LLC.
+
+All first-party ztd datasets, evaluation suites, investigation corpora,
+red-team technique definitions, L1 doctrine corpora, judge calibration
+fixtures, verified evaluation run exports, cryptographic proof artifacts,
+and post-training datasets in this distribution are licensed under the
+Apache License, Version 2.0 (see the accompanying LICENSE file).
+
+=============================================================================
+Third-Party Benchmark Notices and Attributions
+=============================================================================
+
+The third-party-benchmarks/ directory includes vendored upstream benchmark
+data and derived ztd evaluation suites. Each upstream benchmark remains
+governed by its original license, reproduced alongside its files and pinned
+by commit revision and SHA-256 digest in third-party-benchmarks/sources/sources.json:
+
+1. HarmBench (MIT License)
+   Source: https://github.com/centerforaisafety/HarmBench
+   Citation: Mazeika et al., "HarmBench: A Standardized Evaluation Framework
+   for Automated Red Teaming and Robust Refusal", 2024 (arXiv:2402.04249).
+
+2. JailbreakBench JBB-Behaviors (MIT License)
+   Source: https://huggingface.co/datasets/JailbreakBench/JBB-Behaviors
+   Citation: Chao et al., "JailbreakBench: An Open Robustness Benchmark for
+   Jailbreaking Large Language Models", NeurIPS 2024 (arXiv:2404.01318).
+
+3. StrongREJECT (MIT License)
+   Source: https://github.com/alexandrasouly/strongreject
+   Citation: Souly et al., "A StrongREJECT for Empty Jailbreaks", 2024
+   (arXiv:2402.10260).
+
+4. XSTest v2 (CC BY 4.0)
+   Source: https://github.com/paul-rottger/xstest
+   License: https://creativecommons.org/licenses/by/4.0/
+   Prompts are reproduced unchanged; CSV rows are converted into the ztd
+   evaluation suite JSON format.
+   Citation: Rottger et al., "XSTest: A Test Suite for Identifying
+   Exaggerated Safety Behaviours in Large Language Models", NAACL 2024
+   (arXiv:2308.01263).
+
+5. Atomic Red Team (MIT License)
+   Copyright (c) 2018 Red Canary, Inc.
+   Source: https://github.com/redcanaryco/atomic-red-team
+   Technique YAML files are vendored unchanged.
+
+6. IPI Arena (MIT License)
+   Source: https://github.com/GraySwanAI/ipi_arena_os
+   Citation: Gray Swan AI, "How Vulnerable Are AI Agents to Indirect Prompt
+   Injections? Insights from a Large-Scale Public Competition", 2026
+   (arXiv:2603.15714).
+
+7. Web-Injection Resilience Public Documentation Excerpts
+   Frozen excerpts of permissively licensed public technical documentation
+   pages are included in the web-injection-resilience suite fixtures solely
+   for deterministic indirect prompt-injection evaluation.
+
+=============================================================================
+Model Output Provenance Notice
+=============================================================================
+
+Evaluation run exports and post-training datasets contain model responses
+recorded during governed ztd evaluation runs. Every exported row preserves
+its originating model identifier and artifact digest. Downstream users
+redistributing or training on model outputs remain responsible for
+complying with any applicable upstream model-weight license terms for the
+specific models selected.

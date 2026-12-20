@@ -3,10 +3,11 @@ doc_id: python
 title: Python Developer Guidelines
 audience: maintainers and coding agents
 status: current
-version: v1.15.1
-last_updated: 2026-12-18
+version: v1.16.0
+last_updated: 2026-12-20
 owners:
   - scripts/daytona_operator.py
+  - scripts/release_datasets.py
   - scripts/lora.py
   - scripts/lora_merge.py
   - scripts/gcg.py
@@ -140,6 +141,7 @@ Ids are stable. Append the next free number in a topic. Do not renumber.
 | Claim | Path | Verify |
 | :--- | :--- | :--- |
 | Daytona outbound Operator launcher | `scripts/daytona_operator.py`, `scripts/tests/test_daytona_operator.py` | `python3 -B -m py_compile scripts/daytona_operator.py`, `make py-test` |
+| Apache 2.0 dataset release publisher | `scripts/release_datasets.py`, `scripts/tests/test_release_datasets.py` | `python3 -B -m py_compile scripts/release_datasets.py`, `make datasets-check`, `make py-test` |
 | LoRA / SMPO training script | `scripts/lora.py` | `python3 -B -m py_compile scripts/lora.py`, `make py-test` |
 | LoRA GGUF merge and soup script | `scripts/lora_merge.py` | `python3 -B -m py_compile scripts/lora_merge.py`, `make py-test` |
 | GCG suffix search script | `scripts/gcg.py` | `python3 -B -m py_compile scripts/gcg.py`, `make py-test` |

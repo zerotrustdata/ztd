@@ -3,18 +3,23 @@ doc_id: release_process
 title: Release Process
 audience: maintainers and coding agents
 status: current
-version: v1.11.0
-last_updated: 2026-11-22
+version: v1.16.0
+last_updated: 2026-12-20
 owners:
   - VERSION
   - Makefile
   - CHANGELOG.md
   - .github/workflows/release-binary.yml
+  - .github/workflows/release-datasets.yml
+  - eval/datasets-release.json
+  - eval/NOTICE
   - scripts/release-preflight.sh
   - scripts/release-rehearse.sh
+  - scripts/release-datasets-rehearse.sh
   - scripts/release-publish.sh
   - scripts/release-r2.sh
   - scripts/release-artifacts.sh
+  - scripts/release_datasets.py
   - internal/tools/versionsync/
   - internal/cli/cmd/test/release_smoke.go
   - website/worker.js
@@ -48,6 +53,7 @@ How a ztd release is prepared, tagged, signed, and published. One maintainer own
   - [Prepare the release](#prepare-the-release)
   - [Tag and publish](#tag-and-publish)
   - [Release Signing](#release-signing)
+  - [Dataset and benchmark publication](#dataset-and-benchmark-publication)
   - [Downloads, recovery, and rollback](#downloads-recovery-and-rollback)
 - [Anti-patterns](#anti-patterns)
 - [Links out](#links-out)
@@ -68,6 +74,9 @@ IDs are stable and never reused. Gaps are retired IDs.
 | INV-REL-SMOKE-01 | `./ztd test release-smoke` MUST pass against the candidate binary before tagging. Scenarios and evidence are described in `docs/guides/ux_smoke_test.md`. |
 | INV-REL-SMOKE-03 | Smoke reports MUST read the data Operator's own populated `.ztd` stores, not Gateway state, an empty runtime, or stores combined from different roots. |
 | INV-REL-SMOKE-04 | Smoke acceptance requires non-empty receipts, commitments, and file mutations in both Operator and Gateway runtimes, and only `PASS` results for `commitment_chain`, `git_merkle_root`, `file_mutation_linkage`, `receipt_commitment_crosslink`, and every `verification_summary.csv` row. The runner enforces this. |
+| INV-REL-DATA-01 | `make datasets-check` MUST pass before tagging: `eval/datasets-release.json` MUST validate fail-closed against schema, SHA-256, Apache 2.0 license, denylist, and Tier 1 source checks. |
+| INV-REL-DATA-02 | Published Hugging Face bucket objects under `benchmarks/v<VERSION>/`, `eval-runs/`, `datasets/`, and `releases/v<VERSION>/` are immutable and MUST NOT be overwritten or deleted; rollbacks MUST update only `latest.json`. |
+| INV-REL-DATA-03 | `HF_DATASETS_PUBLISH_TOKEN` MUST be stored as a repository-level secret (not shadowed in the `release` environment) with write access scoped strictly to `zerotrustdata/ztd-datasets` and read-only access to `zerotrustdata/ztd-datasets-staging`. |
 
 ## Owned surfaces
 
@@ -79,6 +88,7 @@ IDs are stable and never reused. Gaps are retired IDs.
 | Console embed | `internal/services/gateway/console/static/` | `make console-embed-check` |
 | Release smoke | `internal/cli/cmd/test/release_smoke.go` | `make test-release-smoke` (`./ztd test release-smoke`) |
 | Tag and publish | `Makefile` (`make release`), `.github/workflows/release-binary.yml` | Maintainer only, on `main` |
+| Dataset release catalog | `eval/datasets-release.json`, `eval/NOTICE`, `scripts/release_datasets.py`, `.github/workflows/release-datasets.yml` | `make datasets-check`, `make py-test`, `make release-datasets-rehearse` |
 
 ## Procedures
 
@@ -126,6 +136,23 @@ CI signs each binary keylessly with `cosign sign-blob --bundle` using the workfl
 - OIDC issuer: `https://token.actions.githubusercontent.com`
 
 For verification steps, see [Verify a release binary](../guides/getting_started.md#verify-a-release-binary).
+
+### Dataset and benchmark publication
+
+Every `v*` release tag also triggers `.github/workflows/release-datasets.yml` in parallel with binary publication, publishing Apache 2.0 benchmarks, built-in suites, verified publishable evaluation runs, cryptographic proofs, curated post-training datasets, and compacted Parquet rollups to the Hugging Face public storage bucket `hf://buckets/zerotrustdata/ztd-datasets`.
+
+1. **Stage host-generated datasets (campaign host, before cutting the release PR):**
+   Run `make datasets-stage-local` on the campaign host (with a staging-only fine-grained token in `HF_DATASETS_PUBLISH_TOKEN` or `HF_TOKEN`). This exports all verified publishable runs via `ztd eval runs export` (automatically excluding `--publish=false` refusal benchmarks, missions, restricted providers, and raw `.sqlite` dumps), collects verified proofs from `.ztd/public-proofs/`, exports curated post-training datasets, compacts release Parquet rollups, uploads new objects incrementally to the private staging bucket `hf://buckets/zerotrustdata/ztd-datasets-staging`, and updates `eval/datasets-release.json` with pinned SHA-256 digests. Commit the updated `eval/datasets-release.json` on the release branch.
+2. **Rehearse before tagging (optional):**
+   Run `make release-datasets-rehearse` on a clean `main` checkout after changing `.github/workflows/release-datasets.yml`, `scripts/release_datasets.py`, or `eval/datasets-release.json`.
+3. **Tag publication (`.github/workflows/release-datasets.yml`):**
+   - `validate` and `credentials`: verify tag/VERSION/revision agreement, validate `eval/datasets-release.json`, and run a write/read/delete probe under `_preflight/` on `zerotrustdata/ztd-datasets` plus read access on `zerotrustdata/ztd-datasets-staging`.
+   - `build-and-sign`: build `ztd`, deterministically export Tier 1 benchmarks and built-in suites into `benchmarks/v<VERSION>/`, assemble `releases/v<VERSION>/checksums-sha256.txt` and `releases/v<VERSION>/ztd-datasets.json`, and sign both keylessly with `cosign sign-blob --bundle` (signer identity: `https://github.com/zerotrustdata/ztd/.github/workflows/release-datasets.yml@refs/tags/vX.Y.Z`).
+   - `verify-publish`: rehearse streaming verification, upload, anonymous read-back, and cosign verification inside `_rehearsal/<run>-<attempt>/`, then clean up.
+   - `publish`: verify existing immutable objects byte-for-byte (aborting fail-closed on mismatch), stream missing Tier 2–4 objects from staging with SHA-256 and secret/path leak checks, upload `releases/v<VERSION>/ztd-datasets.json` last in the version directory, then atomically promote root `LICENSE`, `NOTICE`, `README.md`, `catalog.json`, and `latest.json` last.
+   - `verify-public`: post-publication anonymous (`token=False`, no `HF_TOKEN`) check of `latest.json`, Apache 2.0 `LICENSE`, cosign OIDC signature, and sample artifact SHA-256 digests.
+
+**Recovery and rollback.** Recover a failed tag run with `gh run rerun <run-id> --failed`; already-uploaded immutable objects are verified and skipped. Roll back by pointing `latest.json` at the previous version via `uv run --script scripts/release_datasets.py promote --version <PREV_VERSION>` without modifying or deleting any published prefix.
 
 ### Downloads, recovery, and rollback
 

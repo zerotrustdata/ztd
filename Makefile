@@ -1415,3 +1415,31 @@ release:
 .PHONY: release-rehearse
 release-rehearse:
 	@bash scripts/release-rehearse.sh
+
+# Apache 2.0 dataset & benchmark release tooling (Hugging Face Public Buckets).
+.PHONY: datasets-check datasets-build-tier1 datasets-stage-local release-datasets-rehearse
+datasets-check:
+	@python3 -B scripts/release_datasets.py validate-catalog --check-sources
+
+datasets-build-tier1: build-go
+	@VERSION=$$(sed 's/^v//' VERSION | tr -d '\n\r'); \
+	REV=$$(git rev-parse HEAD); \
+	python3 -B scripts/release_datasets.py build-tier1 \
+		--version "$$VERSION" \
+		--revision "$$REV" \
+		--stage-dir .ztd/tmp/datasets-tier1-stage \
+		--work-dir .ztd/tmp/datasets-tier1-work \
+		--ztd-bin "$$PWD/ztd"
+
+# Campaign-host command: export all verified publishable runs, proofs, and
+# curated post-training datasets, upload incrementally to the private HF staging
+# bucket, and update eval/datasets-release.json with pinned SHA-256 digests.
+datasets-stage-local: build-go
+	@VERSION=$$(sed 's/^v//' VERSION | tr -d '\n\r'); \
+	uv run --script scripts/release_datasets.py stage-local \
+		--version "$$VERSION" \
+		--ztd-bin "$$PWD/ztd" \
+		--work-dir .ztd/tmp/datasets-stage-local
+
+release-datasets-rehearse:
+	@bash scripts/release-datasets-rehearse.sh

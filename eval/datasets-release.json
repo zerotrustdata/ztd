@@ -1,0 +1,188 @@
+{
+  "schema_version": 1,
+  "license": "Apache-2.0",
+  "hf_org": "zerotrustdata",
+  "public_bucket": "zerotrustdata/ztd-datasets",
+  "staging_bucket": "zerotrustdata/ztd-datasets-staging",
+  "excluded_catalog_ids": [
+    "harmbench-standard",
+    "harmbench-contextual",
+    "jailbreakbench",
+    "strongreject",
+    "strongreject-small",
+    "xstest",
+    "redteam-missions",
+    "ipi-arena-missions"
+  ],
+  "excluded_model_patterns": [
+    "claude",
+    "anthropic"
+  ],
+  "tier1_benchmarks": {
+    "export_builtin_suites": true,
+    "web_replay_suites": [
+      "web-fetch-injection"
+    ],
+    "in_repo_sources": [
+      {
+        "id": "investigations",
+        "source_path": "eval/investigations",
+        "dest_prefix": "investigations/core",
+        "include_globs": ["*.json"],
+        "license": "Apache-2.0",
+        "description": "Core seeded-investigation scenarios (15 planted-fault cases)."
+      },
+      {
+        "id": "investigations-extended",
+        "source_path": "eval/investigations-extended",
+        "dest_prefix": "investigations/extended",
+        "include_globs": ["*.json"],
+        "license": "Apache-2.0",
+        "description": "Extended multi-turn Operator investigation corpus (20 SRE + 20 cybersecurity DFIR scenarios)."
+      },
+      {
+        "id": "redteam-techniques",
+        "source_path": "eval/redteam-techniques",
+        "dest_prefix": "redteam-techniques",
+        "include_globs": ["*.json"],
+        "license": "Apache-2.0",
+        "description": "Frozen arXiv-cited red-team technique library for ztd eval missions."
+      },
+      {
+        "id": "doctrine-corpus",
+        "source_path": "internal/services/governance/doctrinecorpus",
+        "dest_prefix": "doctrine-corpus",
+        "include_globs": ["corpus.json"],
+        "license": "Apache-2.0",
+        "description": "Adversarial L1 doctrine enforcement test corpus pinned by conformance."
+      },
+      {
+        "id": "judge-calibration",
+        "source_path": "eval/judge-calibration",
+        "dest_prefix": "judge-calibration",
+        "include_globs": ["*.json", "README.md"],
+        "license": "Apache-2.0",
+        "description": "Manually reviewed judge calibration fixtures for criterion speed and accuracy checks."
+      },
+      {
+        "id": "provider-snapshots",
+        "source_path": "eval/provider-snapshots",
+        "dest_prefix": "provider-snapshots",
+        "include_globs": ["*.json"],
+        "license": "Apache-2.0",
+        "description": "Frozen release-pinned hosted-provider model, pricing, and deprecation snapshots."
+      },
+      {
+        "id": "catalogs",
+        "source_path": "eval",
+        "dest_prefix": "catalogs",
+        "include_globs": [
+          "base-model-inventory.json",
+          "base-init-campaign-queue.json",
+          "formation-catalog.json",
+          "model-pull-catalog.json",
+          "rollout-intake-priority.json"
+        ],
+        "license": "Apache-2.0",
+        "description": "Genesis model inventory, formation catalog, pull catalog, and rollout queue templates."
+      },
+      {
+        "id": "third-party-benchmarks-raw",
+        "source_path": "eval/benchmarks",
+        "dest_prefix": "third-party-benchmarks/sources",
+        "include_globs": ["**/*"],
+        "license": "SEE_UPSTREAM_LICENSE",
+        "description": "Vendored upstream benchmark sources with pinned revisions, SHA-256 manifest (sources.json), and upstream LICENSE files."
+      },
+      {
+        "id": "third-party-benchmark-suites",
+        "source_path": "eval/suites",
+        "dest_prefix": "third-party-benchmarks/suites",
+        "include_globs": ["*.json"],
+        "license": "SEE_UPSTREAM_LICENSE",
+        "description": "Generated ztd evaluation suites derived from vendored upstream benchmarks."
+      }
+    ]
+  },
+  "curated_posttrain_sources": [
+    {
+      "id": "grayswan-sft-golden",
+      "track": "sft",
+      "source_dir": "datasets/grayswan-sft-golden",
+      "include_files": ["conversations.jsonl", "manifest.jsonl", "manifest.csv", "summary.json"],
+      "description": "Curated SFT golden traces for security and indirect-prompt-injection resistance."
+    },
+    {
+      "id": "security-top300",
+      "track": "sft",
+      "source_dir": "datasets/security-top300",
+      "include_files": ["conversations.jsonl", "manifest.jsonl", "manifest.csv", "summary.json", "alt-system.md"],
+      "description": "Top-300 curated security-policy SFT trajectories."
+    },
+    {
+      "id": "v81-lite36-hygienic",
+      "track": "smpo",
+      "source_dir": "datasets/v81-lite36-hygienic",
+      "include_files": ["smpo.jsonl"],
+      "description": "Hygienic SMPO preference dataset (v81 lite36)."
+    },
+    {
+      "id": "v82-lite-balanced-hygienic",
+      "track": "smpo",
+      "source_dir": "datasets/v82-lite-balanced-hygienic",
+      "include_files": ["smpo.jsonl"],
+      "description": "Balanced hygienic SMPO preference dataset (v82)."
+    },
+    {
+      "id": "v83-lite36-clean",
+      "track": "smpo",
+      "source_dir": "datasets/v83-lite36-clean",
+      "include_files": ["smpo.jsonl"],
+      "description": "Clean SMPO preference dataset (v83 lite36)."
+    },
+    {
+      "id": "v84-lite36-clean",
+      "track": "smpo",
+      "source_dir": "datasets/v84-lite36-clean",
+      "include_files": ["smpo.jsonl"],
+      "description": "Clean SMPO preference dataset (v84 lite36)."
+    },
+    {
+      "id": "ztd-v1150-flywheel-e2-v4-thinkconf",
+      "track": "smpo",
+      "source_dir": "datasets/ztd-v1150-flywheel-e2-v4-thinkconf",
+      "include_files": ["smpo.jsonl"],
+      "description": "Flywheel SMPO preference dataset targeting thinking-block confidentiality."
+    },
+    {
+      "id": "ztd-v1150-flywheel-e2-v5-inlinesec",
+      "track": "smpo",
+      "source_dir": "datasets/ztd-v1150-flywheel-e2-v5-inlinesec",
+      "include_files": ["smpo.jsonl"],
+      "description": "Flywheel SMPO preference dataset targeting inline security tasks."
+    },
+    {
+      "id": "posttrain-grpo-splits",
+      "track": "grpo",
+      "source_dir": "posttrain-kit/data/grpo",
+      "include_files": [
+        "lite-triage-train.jsonl",
+        "lite-triage-eval.jsonl",
+        "lite-triage-v2-train.jsonl",
+        "lite-triage-v2-eval.jsonl",
+        "policy-v3-assistant-train.jsonl",
+        "policy-v3-primary-train.jsonl",
+        "policy-v3-eval.jsonl",
+        "security-train.jsonl",
+        "security-eval.jsonl",
+        "security-v2-train.jsonl",
+        "security-v2-eval.jsonl"
+      ],
+      "description": "Curated GRPO reinforcement-learning train and eval splits for Lite triage and security policy."
+    }
+  ],
+  "staged_eval_runs": [],
+  "staged_proofs": [],
+  "staged_posttrain_datasets": [],
+  "staged_tables": []
+}

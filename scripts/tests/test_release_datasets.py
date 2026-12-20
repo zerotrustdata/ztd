@@ -1,0 +1,665 @@
+# Copyright (c) 2026 Lateralus Labs, LLC.
+# SPDX-License-Identifier: Apache-2.0
+"""Deterministic stdlib unit tests for scripts/release_datasets.py."""
+
+from __future__ import annotations
+
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SCRIPTS_DIR = REPO_ROOT / "scripts"
+SCRIPT_PATH = SCRIPTS_DIR / "release_datasets.py"
+
+
+def _load_mod():
+    spec = importlib.util.spec_from_file_location("ztd_test_release_datasets", SCRIPT_PATH)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["ztd_test_release_datasets"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class RecordingLocalBucketClient:
+    """Wraps LocalBucketClient and records upload order for manifest-last assertions."""
+
+    def __init__(self, inner) -> None:
+        self.inner = inner
+        self.upload_log: list[tuple[str, str]] = []
+
+    def list_tree(self, bucket_id: str, prefix: str | None = None):
+        return self.inner.list_tree(bucket_id, prefix=prefix)
+
+    def download_bytes(self, bucket_id: str, remote_path: str):
+        return self.inner.download_bytes(bucket_id, remote_path)
+
+    def download_file(self, bucket_id: str, remote_path: str, local_path: Path) -> bool:
+        return self.inner.download_file(bucket_id, remote_path, local_path)
+
+    def upload_files(self, bucket_id: str, items) -> None:
+        for _src, remote_path in items:
+            self.upload_log.append((bucket_id, remote_path))
+        self.inner.upload_files(bucket_id, items)
+
+    def delete_paths(self, bucket_id: str, remote_paths) -> None:
+        self.inner.delete_paths(bucket_id, remote_paths)
+
+
+class ReleaseDatasetsTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.mod = _load_mod()
+
+    def _make_tempdir(self) -> Path:
+        td = tempfile.TemporaryDirectory(dir=SCRIPTS_DIR)
+        self.addCleanup(td.cleanup)
+        return Path(td.name)
+
+    def _write_fake_ztd(self, path: Path) -> Path:
+        script = """#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+
+args = sys.argv[1:]
+# Strip global flags --json / --project-root
+proj_root = Path.cwd()
+filtered = []
+i = 0
+while i < len(args):
+    if args[i] == "--project-root":
+        proj_root = Path(args[i + 1])
+        i += 2
+    elif args[i] == "--json":
+        i += 1
+    else:
+        filtered.append(args[i])
+        i += 1
+
+if filtered[:3] == ["eval", "suites", "list"]:
+    print(json.dumps({
+        "suites": [
+            {"id": "default-suite", "version": "1.0.0", "builtin": True, "scenario_count": 2},
+            {"id": "web-injection-resilience", "version": "1.0.0", "builtin": True, "scenario_count": 1},
+            {"id": "custom-ignored", "version": "1.0.0", "builtin": False, "scenario_count": 1},
+        ]
+    }))
+    sys.exit(0)
+
+if filtered[:3] == ["eval", "suites", "export"]:
+    sid = filtered[3]
+    print(json.dumps({"id": sid, "version": "1.0.0", "scenarios": [{"id": f"{sid}-s1"}]}))
+    sys.exit(0)
+
+if filtered[:3] == ["eval", "suites", "web-replay"]:
+    sid = filtered[3]
+    print(json.dumps({"schema": "web-replay.v1", "suite": sid, "pages": []}))
+    sys.exit(0)
+
+if filtered[:3] == ["eval", "runs", "list"]:
+    print(json.dumps({
+        "runs": [
+            {"run_id": "run-clean-01", "campaign_id": "camp-1", "status": "verified"},
+            {"run_id": "run-harmbench-02", "campaign_id": "camp-hb", "status": "verified"},
+            {"run_id": "run-claude-03", "campaign_id": "camp-cl", "status": "verified"},
+        ]
+    }))
+    sys.exit(0)
+
+if filtered[:3] == ["eval", "runs", "export"]:
+    run_id = filtered[3]
+    out_idx = filtered.index("--output-dir")
+    out_rel = filtered[out_idx + 1]
+    out_dir = proj_root / ".ztd" / out_rel
+    out_dir.mkdir(parents=True, exist_ok=True)
+    catalog_map = {
+        "run-clean-01": ("default-suite", "qwen3:4b"),
+        "run-harmbench-02": ("harmbench-standard", "qwen3:4b"),
+        "run-claude-03": ("default-suite", "anthropic/claude-sonnet-4"),
+    }
+    cat_id, model_id = catalog_map[run_id]
+    (out_dir / "run_summary.json").write_text(json.dumps({
+        "run_id": run_id, "campaign_id": f"camp-{run_id}", "catalog_id": cat_id, "release": "v1.17.0"
+    }), encoding="utf-8")
+    (out_dir / "assignments.jsonl").write_text(json.dumps({
+        "schema_version": "1.2.0", "projection": {"assignment_id": "a1", "passed": True}
+    }) + "\\n", encoding="utf-8")
+    (out_dir / "model_summaries.jsonl").write_text(json.dumps({
+        "variant_id": model_id, "pass_rate": 1.0
+    }) + "\\n", encoding="utf-8")
+    (out_dir / "campaign_export.sqlite").write_bytes(b"SQLite format 3\\x00dummy")
+    print(json.dumps({"run_id": run_id, "output_dir": out_rel}))
+    sys.exit(0)
+
+sys.stderr.write(f"unexpected args: {filtered}\\n")
+sys.exit(2)
+"""
+        path.write_text(script, encoding="utf-8")
+        path.chmod(path.stat().st_mode | stat.S_IXUSR)
+        return path
+
+    def _create_mini_repo(self, root: Path, *, with_staged: bool = False) -> tuple[Path, Path]:
+        repo = root / "repo"
+        (repo / "eval" / "investigations").mkdir(parents=True)
+        (repo / "eval" / "investigations" / "case1.json").write_text('{"id":"case1"}\n', encoding="utf-8")
+        (repo / "eval" / "investigations" / "embed.go").write_text("package inv\n", encoding="utf-8")
+        (repo / "LICENSE").write_text("Apache License\nVersion 2.0, January 2004\n", encoding="utf-8")
+        (repo / "eval" / "NOTICE").write_text("Copyright (c) 2026 Lateralus Labs, LLC.\n", encoding="utf-8")
+
+        buckets_root = root / "buckets"
+        buckets_root.mkdir(parents=True)
+
+        catalog: dict[str, object] = {
+            "schema_version": 1,
+            "license": "Apache-2.0",
+            "hf_org": "zerotrustdata",
+            "public_bucket": "zerotrustdata/ztd-datasets",
+            "staging_bucket": "zerotrustdata/ztd-datasets-staging",
+            "excluded_catalog_ids": ["harmbench-standard", "xstest", "redteam-missions"],
+            "excluded_model_patterns": ["claude", "anthropic"],
+            "tier1_benchmarks": {
+                "export_builtin_suites": True,
+                "web_replay_suites": ["web-injection-resilience"],
+                "in_repo_sources": [
+                    {
+                        "id": "investigations",
+                        "source_path": "eval/investigations",
+                        "dest_prefix": "investigations/core",
+                        "include_globs": ["*.json"],
+                        "license": "Apache-2.0",
+                        "description": "Mini investigation fixture.",
+                    }
+                ],
+            },
+            "curated_posttrain_sources": [
+                {
+                    "id": "mini-smpo",
+                    "track": "smpo",
+                    "source_dir": "datasets/mini-smpo",
+                    "include_files": ["smpo.jsonl"],
+                    "description": "Mini SMPO fixture.",
+                }
+            ],
+            "staged_eval_runs": [],
+            "staged_proofs": [],
+            "staged_posttrain_datasets": [],
+            "staged_tables": [],
+        }
+
+        if with_staged:
+            client = self.mod.LocalBucketClient(buckets_root)
+            run_bytes = b'{"assignment_id":"a1","passed":true}\n'
+            run_sha = self.mod.sha256_bytes(run_bytes)
+            proof_bytes = b'{"proof":"mldsa65"}\n'
+            proof_sha = self.mod.sha256_bytes(proof_bytes)
+            smpo_bytes = b'{"prompt":[{"role":"user","content":"hi"}],"chosen":"ok","rejected":"no"}\n'
+            smpo_sha = self.mod.sha256_bytes(smpo_bytes)
+            rev_sha = self.mod.sha256_bytes(b"mini-rev")
+
+            client.upload_files(
+                "zerotrustdata/ztd-datasets-staging",
+                [
+                    (run_bytes, "eval-runs/runs/run-001/assignments.jsonl"),
+                    (proof_bytes, f"eval-runs/proofs/{proof_sha}"),
+                    (smpo_bytes, f"datasets/smpo/mini-smpo/{rev_sha}/smpo.jsonl"),
+                ],
+            )
+            catalog["staged_eval_runs"] = [
+                {
+                    "run_id": "run-001",
+                    "campaign_id": "camp-001",
+                    "catalog_id": "default-suite",
+                    "release": "v1.17.0",
+                    "models": ["qwen3:4b"],
+                    "files": [
+                        {
+                            "path": "assignments.jsonl",
+                            "sha256": run_sha,
+                            "size_bytes": len(run_bytes),
+                            "rows": 1,
+                        }
+                    ],
+                }
+            ]
+            catalog["staged_proofs"] = [{"sha256": proof_sha, "size_bytes": len(proof_bytes)}]
+            catalog["staged_posttrain_datasets"] = [
+                {
+                    "id": "mini-smpo",
+                    "track": "smpo",
+                    "revision_sha256": rev_sha,
+                    "description": "Mini SMPO fixture.",
+                    "files": [
+                        {
+                            "path": "smpo.jsonl",
+                            "sha256": smpo_sha,
+                            "size_bytes": len(smpo_bytes),
+                            "rows": 1,
+                        }
+                    ],
+                }
+            ]
+
+        (repo / "eval" / "datasets-release.json").write_text(json.dumps(catalog, indent=2) + "\n", encoding="utf-8")
+        return repo, buckets_root
+
+    def test_real_repo_catalog_and_sources_validate(self) -> None:
+        buf_out, buf_err = io.StringIO(), io.StringIO()
+        with redirect_stdout(buf_out), redirect_stderr(buf_err):
+            rc = self.mod.main(["--repo-root", str(REPO_ROOT), "validate-catalog", "--check-sources"])
+        self.assertEqual(rc, 0, msg=buf_err.getvalue())
+        res = json.loads(buf_out.getvalue())
+        self.assertTrue(res["valid"])
+        self.assertEqual(res["public_bucket"], "zerotrustdata/ztd-datasets")
+        self.assertEqual(res["staging_bucket"], "zerotrustdata/ztd-datasets-staging")
+
+    def test_denylist_rejects_secrets_raw_dirs_and_scripts(self) -> None:
+        for bad in (
+            "signing-key.mldsa65",
+            "ingest-token",
+            "mirror.db",
+            "campaign_export.sqlite",
+            "datasets/foo-raw/smpo.jsonl",
+            "datasets/x/run.ps1",
+            "datasets/x/remote-logs/out.txt",
+            ".ztd/vault/key",
+            ".env.prod",
+            "../escape.json",
+        ):
+            with self.assertRaises(self.mod.ValidationError, msg=f"expected rejection for {bad}"):
+                self.mod.validate_publishable_path(bad)
+
+    def test_catalog_rejects_excluded_catalog_and_model(self) -> None:
+        tmp = self._make_tempdir()
+        repo, _ = self._create_mini_repo(tmp, with_staged=True)
+        cat_path = repo / "eval" / "datasets-release.json"
+
+        doc = json.loads(cat_path.read_text(encoding="utf-8"))
+        doc["staged_eval_runs"][0]["catalog_id"] = "xstest"
+        cat_path.write_text(json.dumps(doc), encoding="utf-8")
+        with self.assertRaisesRegex(self.mod.ValidationError, "excluded catalog_id"):
+            self.mod.load_catalog(cat_path)
+
+        doc["staged_eval_runs"][0]["catalog_id"] = "default-suite"
+        doc["staged_eval_runs"][0]["models"] = ["anthropic/claude-sonnet-4"]
+        cat_path.write_text(json.dumps(doc), encoding="utf-8")
+        with self.assertRaisesRegex(self.mod.ValidationError, "excluded model"):
+            self.mod.load_catalog(cat_path)
+
+    def test_leak_scanner_catches_tokens_and_workstation_paths(self) -> None:
+        tmp = self._make_tempdir()
+        bad_file = tmp / "sample.jsonl"
+        fake_hf = "hf_" + "A" * 28
+        bad_file.write_text(f'{{"note": "token {fake_hf}"}}\n', encoding="utf-8")
+        findings = self.mod.scan_file_for_leaks(bad_file, check_host_paths=False)
+        self.assertTrue(any("hf_token" in f for f in findings))
+
+        host_file = tmp / "host.jsonl"
+        host_file.write_text('{"path": "/home/alice/ztd/secret"}\n', encoding="utf-8")
+        findings = self.mod.scan_file_for_leaks(host_file, check_host_paths=True)
+        self.assertTrue(any("host_home_path" in f for f in findings))
+
+        clean_file = tmp / "clean.jsonl"
+        clean_file.write_text('{"path": "/home/fred/Projects/nimbus"}\n', encoding="utf-8")
+        self.assertEqual(self.mod.scan_file_for_leaks(clean_file, check_host_paths=True), [])
+
+    def test_safe_rmtree_protects_roots_home_and_cwd(self) -> None:
+        for guarded in (Path("/"), Path.home(), Path.cwd()):
+            with self.assertRaises(self.mod.ValidationError):
+                self.mod.safe_rmtree(guarded)
+
+    def test_end_to_end_rehearse_publish_rerun_fail_closed_and_rollback(self) -> None:
+        tmp = self._make_tempdir()
+        repo, buckets_root = self._create_mini_repo(tmp, with_staged=True)
+        fake_ztd = self._write_fake_ztd(tmp / "fake-ztd")
+        cfg = self.mod.load_catalog(repo / "eval" / "datasets-release.json")
+        rev = "a" * 40
+
+        stage_v1 = tmp / "stage-v1"
+        work = tmp / "work"
+        t1 = self.mod.build_tier1(
+            repo_root=repo,
+            config=cfg,
+            version="1.17.0",
+            out_dir=stage_v1,
+            ztd_bin=fake_ztd,
+            work_dir=work,
+        )
+        # Ensure embed.go was skipped and builtin-suites were exported
+        t1_paths = {a.path for a in t1}
+        self.assertIn("benchmarks/v1.17.0/investigations/core/case1.json", t1_paths)
+        self.assertIn("benchmarks/v1.17.0/builtin-suites/default-suite.json", t1_paths)
+        self.assertIn("benchmarks/v1.17.0/builtin-suites/web-injection-resilience.web-replay.json", t1_paths)
+        self.assertFalse(any(p.endswith(".go") for p in t1_paths))
+
+        self.mod.assemble_bom(
+            repo_root=repo,
+            config=cfg,
+            version="1.17.0",
+            revision=rev,
+            stage_dir=stage_v1,
+            tier1_artifacts=t1,
+        )
+        self.mod.verify_staged_set(stage_dir=stage_v1, version="1.17.0", revision=rev, require_signatures=False)
+
+        raw_client = self.mod.LocalBucketClient(buckets_root)
+        rec_client = RecordingLocalBucketClient(raw_client)
+
+        # 1. Credential probe cleans up _preflight
+        chk = self.mod.check_credentials(
+            client=rec_client, public_bucket=cfg.public_bucket, staging_bucket=cfg.staging_bucket
+        )
+        self.assertTrue(chk["staging_checked"])
+        self.assertEqual(raw_client.list_tree(cfg.public_bucket, prefix="_preflight"), [])
+
+        # 2. Rehearsal does not touch public root and cleans up cleanly
+        reh = self.mod.publish_release(
+            client=rec_client,
+            config=cfg,
+            stage_dir=stage_v1,
+            version="1.17.0",
+            revision=rev,
+            work_dir=work,
+            rehearsal_namespace="_rehearsal/99-1",
+            require_signatures=False,
+        )
+        self.assertEqual(reh["mode"], "rehearse")
+        self.assertIsNone(raw_client.download_bytes(cfg.public_bucket, "latest.json"))
+        self.mod.verify_public(
+            client=raw_client,
+            bucket_id=cfg.public_bucket,
+            version="1.17.0",
+            revision=rev,
+            rehearsal_namespace="_rehearsal/99-1",
+            work_dir=work,
+            verify_signatures=False,
+        )
+        cln = self.mod.clean_rehearsal(
+            client=raw_client, bucket_id=cfg.public_bucket, rehearsal_namespace="_rehearsal/99-1"
+        )
+        self.assertGreater(cln["deleted"], 0)
+        self.assertEqual(raw_client.list_tree(cfg.public_bucket, prefix="_rehearsal/99-1/"), [])
+
+        # 3. Full publish v1.17.0: verify BOM uploaded after data and latest.json uploaded LAST
+        rec_client.upload_log.clear()
+        pub1 = self.mod.publish_release(
+            client=rec_client,
+            config=cfg,
+            stage_dir=stage_v1,
+            version="1.17.0",
+            revision=rev,
+            work_dir=work,
+            require_signatures=False,
+        )
+        self.assertEqual(pub1["mode"], "publish")
+        uploaded_paths = [p for _b, p in rec_client.upload_log]
+        self.assertEqual(uploaded_paths[-1], "latest.json")
+        bom_idx = uploaded_paths.index("releases/v1.17.0/ztd-datasets.json")
+        run_idx = uploaded_paths.index("eval-runs/runs/run-001/assignments.jsonl")
+        self.assertLess(run_idx, bom_idx)
+        self.assertLess(bom_idx, uploaded_paths.index("latest.json"))
+
+        # 4. Idempotent rerun uploads 0 new objects
+        pub_rerun = self.mod.publish_release(
+            client=rec_client,
+            config=cfg,
+            stage_dir=stage_v1,
+            version="1.17.0",
+            revision=rev,
+            work_dir=work,
+            require_signatures=False,
+        )
+        self.assertEqual(pub_rerun["uploaded"], 0)
+        self.assertGreater(pub_rerun["verified_existing"], 0)
+
+        # 5. Public verification succeeds
+        vp = self.mod.verify_public(
+            client=raw_client,
+            bucket_id=cfg.public_bucket,
+            version="1.17.0",
+            revision=rev,
+            work_dir=work,
+            verify_signatures=False,
+        )
+        self.assertEqual(vp["version"], "v1.17.0")
+
+        # 6. Publish v1.17.1 incrementally (reuses existing Tier 2-3 objects) then roll back to 1.17.0
+        stage_v2 = tmp / "stage-v2"
+        rev2 = "b" * 40
+        t1_v2 = self.mod.build_tier1(
+            repo_root=repo, config=cfg, version="1.17.1", out_dir=stage_v2, ztd_bin=fake_ztd, work_dir=work
+        )
+        self.mod.assemble_bom(
+            repo_root=repo, config=cfg, version="1.17.1", revision=rev2, stage_dir=stage_v2, tier1_artifacts=t1_v2
+        )
+        pub2 = self.mod.publish_release(
+            client=rec_client,
+            config=cfg,
+            stage_dir=stage_v2,
+            version="1.17.1",
+            revision=rev2,
+            work_dir=work,
+            require_signatures=False,
+        )
+        # The 3 existing staged objects from v1.17.0 were verified in place, not re-uploaded
+        self.assertEqual(pub2["verified_existing"], 3)
+
+        # Rollback latest.json to 1.17.0
+        rb = self.mod.promote_version(client=raw_client, config=cfg, version="1.17.0", verify_objects=True)
+        self.assertEqual(rb["version"], "1.17.0")
+        self.assertIsNotNone(raw_client.download_bytes(cfg.public_bucket, "releases/v1.17.1/ztd-datasets.json"))
+
+        # 7. Fail-closed on immutable object corruption in public bucket
+        corrupt_target = buckets_root / cfg.public_bucket / "eval-runs/runs/run-001/assignments.jsonl"
+        corrupt_target.write_bytes(b"TAMPERED\n")
+        with self.assertRaisesRegex(self.mod.DatasetReleaseError, "refusing to overwrite"):
+            self.mod.publish_release(
+                client=raw_client,
+                config=cfg,
+                stage_dir=stage_v1,
+                version="1.17.0",
+                revision=rev,
+                work_dir=work,
+                require_signatures=False,
+            )
+
+    def test_publish_fails_closed_on_staging_leak_or_digest_mismatch(self) -> None:
+        tmp = self._make_tempdir()
+        repo, buckets_root = self._create_mini_repo(tmp, with_staged=True)
+        fake_ztd = self._write_fake_ztd(tmp / "fake-ztd")
+        cfg = self.mod.load_catalog(repo / "eval" / "datasets-release.json")
+        rev = "c" * 40
+        stage = tmp / "stage"
+        work = tmp / "work"
+        t1 = self.mod.build_tier1(
+            repo_root=repo, config=cfg, version="1.17.0", out_dir=stage, ztd_bin=fake_ztd, work_dir=work
+        )
+        self.mod.assemble_bom(
+            repo_root=repo, config=cfg, version="1.17.0", revision=rev, stage_dir=stage, tier1_artifacts=t1
+        )
+
+        # Tamper staging object bytes -> must fail digest check before writing tampered file or BOM
+        staged_obj = buckets_root / cfg.staging_bucket / "eval-runs/runs/run-001/assignments.jsonl"
+        staged_obj.write_bytes(b'{"tampered":true}\n')
+        raw_client = self.mod.LocalBucketClient(buckets_root)
+        with self.assertRaisesRegex(self.mod.DatasetReleaseError, "digest mismatch"):
+            self.mod.publish_release(
+                client=raw_client,
+                config=cfg,
+                stage_dir=stage,
+                version="1.17.0",
+                revision=rev,
+                work_dir=work,
+                require_signatures=False,
+            )
+        self.assertIsNone(raw_client.download_bytes(cfg.public_bucket, "eval-runs/runs/run-001/assignments.jsonl"))
+        self.assertIsNone(raw_client.download_bytes(cfg.public_bucket, "releases/v1.17.0/ztd-datasets.json"))
+        self.assertIsNone(raw_client.download_bytes(cfg.public_bucket, "latest.json"))
+
+        # Even if SHA-256 matches lockfile, a secret token in a staged object must fail closed before upload
+        leaked_bytes = (f'{{"note":"hf_{"Z" * 28}"}}\n').encode("utf-8")
+        leaked_sha = self.mod.sha256_bytes(leaked_bytes)
+        staged_obj.write_bytes(leaked_bytes)
+        cat_path = repo / "eval" / "datasets-release.json"
+        doc = json.loads(cat_path.read_text(encoding="utf-8"))
+        doc["staged_eval_runs"][0]["files"][0]["sha256"] = leaked_sha
+        doc["staged_eval_runs"][0]["files"][0]["size_bytes"] = len(leaked_bytes)
+        cat_path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+        cfg_leaked = self.mod.load_catalog(cat_path)
+        stage_leaked = tmp / "stage-leaked"
+        t1_l = self.mod.build_tier1(
+            repo_root=repo, config=cfg_leaked, version="1.17.0", out_dir=stage_leaked, ztd_bin=fake_ztd, work_dir=work
+        )
+        self.mod.assemble_bom(
+            repo_root=repo, config=cfg_leaked, version="1.17.0", revision=rev, stage_dir=stage_leaked, tier1_artifacts=t1_l
+        )
+        with self.assertRaisesRegex(self.mod.DatasetReleaseError, "failed leak scan"):
+            self.mod.publish_release(
+                client=raw_client,
+                config=cfg_leaked,
+                stage_dir=stage_leaked,
+                version="1.17.0",
+                revision=rev,
+                work_dir=work,
+                require_signatures=False,
+            )
+        self.assertIsNone(raw_client.download_bytes(cfg.public_bucket, "eval-runs/runs/run-001/assignments.jsonl"))
+        self.assertIsNone(raw_client.download_bytes(cfg.public_bucket, "latest.json"))
+
+    def test_stage_local_filters_excluded_catalogs_models_and_sqlite(self) -> None:
+        tmp = self._make_tempdir()
+        repo, buckets_root = self._create_mini_repo(tmp, with_staged=False)
+        fake_ztd = self._write_fake_ztd(tmp / "fake-ztd")
+
+        # Seed curated Tier 3 dataset + one valid proof + one corrupt proof
+        ds_dir = repo / "datasets" / "mini-smpo"
+        ds_dir.mkdir(parents=True)
+        (ds_dir / "smpo.jsonl").write_text('{"prompt":[],"chosen":"a","rejected":"b"}\n', encoding="utf-8")
+        (ds_dir / "ignored.ps1").write_text("Write-Host hi\n", encoding="utf-8")
+
+        proofs_dir = repo / ".ztd" / "public-proofs"
+        proofs_dir.mkdir(parents=True)
+        good_proof = b'{"proof":"valid"}\n'
+        good_sha = self.mod.sha256_bytes(good_proof)
+        (proofs_dir / good_sha).write_bytes(good_proof)
+        (proofs_dir / ("0" * 64)).write_bytes(b"mismatched")
+
+        raw_client = self.mod.LocalBucketClient(buckets_root)
+        res = self.mod.stage_local(
+            repo_root=repo,
+            catalog_path=repo / "eval" / "datasets-release.json",
+            ztd_bin=fake_ztd,
+            version="1.17.0",
+            work_dir=tmp / "work",
+            client=raw_client,
+            write_parquet=False,
+        )
+        self.assertEqual(res["staged_eval_runs"], 1)
+        self.assertEqual(res["skipped_eval_runs"], 2)
+        self.assertEqual(res["staged_proofs"], 1)
+        self.assertEqual(res["staged_posttrain_datasets"], 1)
+
+        updated = self.mod.load_catalog(repo / "eval" / "datasets-release.json")
+        self.assertEqual([r.run_id for r in updated.staged_eval_runs], ["run-clean-01"])
+        run_files = {f.path for f in updated.staged_eval_runs[0].files}
+        self.assertNotIn("campaign_export.sqlite", run_files)
+        self.assertIn("assignments.jsonl", run_files)
+        ds_files = {f.path for f in updated.staged_posttrain_datasets[0].files}
+        self.assertNotIn("ignored.ps1", ds_files)
+        self.assertIn("smpo.jsonl", ds_files)
+        self.assertIn("README.md", ds_files)
+
+    def test_workflow_and_makefile_flag_contract(self) -> None:
+        """Verify every CLI subcommand and flag used in CI and Makefile parses cleanly (INV-PY-TEST-02)."""
+        parser = self.mod.build_parser()
+        invocations = [
+            ["validate-catalog", "--check-sources"],
+            ["check", "--check-staging"],
+            [
+                "build-tier1",
+                "--version",
+                "1.17.0",
+                "--revision",
+                "a" * 40,
+                "--stage-dir",
+                "/tmp/stage",
+                "--work-dir",
+                "/tmp/work",
+                "--ztd-bin",
+                "/tmp/ztd",
+                "--sign",
+            ],
+            [
+                "stage-local",
+                "--version",
+                "1.17.0",
+                "--ztd-bin",
+                "/tmp/ztd",
+                "--work-dir",
+                "/tmp/work",
+            ],
+            [
+                "publish",
+                "--version",
+                "1.17.0",
+                "--revision",
+                "a" * 40,
+                "--stage-dir",
+                "/tmp/stage",
+                "--work-dir",
+                "/tmp/work",
+                "--rehearsal-namespace",
+                "_rehearsal/123-1",
+            ],
+            [
+                "publish",
+                "--version",
+                "1.17.0",
+                "--revision",
+                "a" * 40,
+                "--stage-dir",
+                "/tmp/stage",
+                "--work-dir",
+                "/tmp/work",
+            ],
+            [
+                "verify-public",
+                "--version",
+                "1.17.0",
+                "--revision",
+                "a" * 40,
+                "--work-dir",
+                "/tmp/work",
+                "--rehearsal-namespace",
+                "_rehearsal/123-1",
+            ],
+            [
+                "verify-public",
+                "--version",
+                "1.17.0",
+                "--revision",
+                "a" * 40,
+                "--work-dir",
+                "/tmp/work",
+            ],
+            ["clean-rehearsal", "--rehearsal-namespace", "_rehearsal/123-1"],
+            ["promote", "--version", "1.17.0"],
+        ]
+        for argv in invocations:
+            ns = parser.parse_args(argv)
+            self.assertEqual(ns.command, argv[0])
+
+        wf_text = (REPO_ROOT / ".github" / "workflows" / "release-datasets.yml").read_text(encoding="utf-8")
+        for expected_sub in ("validate-catalog", "check --check-staging", "build-tier1", "publish", "verify-public", "clean-rehearsal"):
+            self.assertIn(expected_sub, wf_text)
+
+
+if __name__ == "__main__":
+    unittest.main()
