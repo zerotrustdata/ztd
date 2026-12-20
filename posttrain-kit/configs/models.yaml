@@ -15,6 +15,8 @@
 #                    loads as a vision-language model. Training is text-only either way.
 # lora_targets       Regex for LoRA target modules, or "all-linear". Models with a vision or audio tower
 #                    need a regex, or the towers get adapters too.
+# lora_targets_mlp   Regex for MLP-only LoRA on text decoder layers (required when lora_targets is a
+#                    custom regex so `lora.targets: mlp` cannot adapt multimodal towers).
 # serve_args         Extra `vllm serve` flags. The parity tests start the server with the same flags.
 # weights            false for models that are here only for tokenizer and template coverage.
 
@@ -27,6 +29,7 @@ models:
     thinking_switch: enable_thinking
     reasoning: {open: "<|channel>thought\n", close: "<channel|>"}
     lora_targets: '.*language_model\.layers\.\d+\.(self_attn\.(q|k|v|o)_proj|mlp\.(gate|up|down)_proj)'
+    lora_targets_mlp: '.*language_model\.layers\.\d+\.mlp\.(gate|up|down)_proj$'
     serve_args: [--enable-auto-tool-choice, --tool-call-parser, gemma4, --reasoning-parser, gemma4]
 
   qwen3-4b:
@@ -63,6 +66,7 @@ models:
     supports: [system, tools, parallel_tools]
     auto_class: image-text-to-text
     lora_targets: '.*language_model\.layers\.\d+\.(self_attn\.(q|k|v|o)_proj|mlp\.(gate|up|down)_proj)'
+    lora_targets_mlp: '.*language_model\.layers\.\d+\.mlp\.(gate|up|down)_proj$'
     serve_args: [--enable-auto-tool-choice, --tool-call-parser, mistral]
 
   deepseek-v3.1:

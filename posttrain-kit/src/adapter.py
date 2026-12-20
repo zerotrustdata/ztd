@@ -49,6 +49,7 @@ class ModelSpec:
     reasoning: ReasoningMarks | None = None
     auto_class: str = "causal-lm"
     lora_targets: str = "all-linear"
+    lora_targets_mlp: str | None = None
     serve_args: tuple[str, ...] = ()
     weights: bool = True
 
@@ -104,9 +105,45 @@ def load_tokenizer(spec: ModelSpec) -> PreTrainedTokenizerBase:
     return tokenizer
 
 
+DEFAULT_MLP_TARGETS = r".*\.layers\.\d+\.mlp\.(gate|up|down)_proj$"
+MULTIMODAL_TOWER_ATTRS = ("vision_tower", "audio_tower", "embed_vision", "embed_audio")
+
+
+def resolve_lora_targets(spec: ModelSpec, lora: LoraSettings) -> str:
+    """Resolve `lora.targets` (None/'all', 'mlp', or a regex) to PEFT's target_modules."""
+    targets = lora.targets
+    if targets is None or targets == "all":
+        return spec.lora_targets
+    if targets == "mlp":
+        if spec.lora_targets_mlp:
+            return spec.lora_targets_mlp
+        if spec.auto_class == "causal-lm" and spec.lora_targets == "all-linear":
+            return DEFAULT_MLP_TARGETS
+        raise ConfigError(f"{spec.name}: lora.targets 'mlp' requires lora_targets_mlp in configs/models.yaml")
+    try:
+        re.compile(targets)
+    except re.error as err:
+        raise ConfigError(f"{spec.name}: lora.targets is not a valid regex: {err}") from err
+    return targets
+
+
+def offload_multimodal_towers(model: torch.nn.Module) -> list[str]:
+    """Move unused multimodal encoders to CPU: text-only training never runs them."""
+    moved: set[str] = set()
+    for container in (model, getattr(model, "model", None)):
+        if container is None:
+            continue
+        for attr in MULTIMODAL_TOWER_ATTRS:
+            sub = getattr(container, attr, None)
+            if sub is not None and hasattr(sub, "to"):
+                sub.to("cpu")
+                moved.add(attr)
+    return sorted(moved)
+
+
 def lora_config(spec: ModelSpec, lora: LoraSettings) -> LoraConfig:
     return LoraConfig(r=lora.r, lora_alpha=lora.alpha, lora_dropout=lora.dropout, bias="none",
-                      target_modules=spec.lora_targets, task_type="CAUSAL_LM", revision=spec.revision)
+                      target_modules=resolve_lora_targets(spec, lora), task_type="CAUSAL_LM", revision=spec.revision)
 
 
 def load_model(spec: ModelSpec, run: RunConfig) -> torch.nn.Module:
@@ -137,6 +174,10 @@ def _load_hf(spec: ModelSpec, run: RunConfig) -> torch.nn.Module:
             load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_use_double_quant=True,
             bnb_4bit_compute_dtype=torch.bfloat16)
     model = AUTO_CLASSES[spec.auto_class].from_pretrained(spec.repo, **options)
+    if cuda:
+        moved = offload_multimodal_towers(model)
+        if moved:
+            torch.cuda.empty_cache()
     return get_peft_model(model, lora_config(spec, run.lora)) if run.lora else model
 
 
@@ -147,14 +188,23 @@ def _load_unsloth(spec: ModelSpec, run: RunConfig) -> torch.nn.Module:
     model, _ = FastModel.from_pretrained(
         spec.repo, revision=spec.revision, use_exact_model_name=True, max_seq_length=run.data.max_length,
         load_in_4bit=run.load_in_4bit, full_finetuning=run.lora is None, random_state=run.seed)
+    if torch.cuda.is_available():
+        moved = offload_multimodal_towers(model)
+        if moved:
+            torch.cuda.empty_cache()
     if run.lora is None:
         return model
     grad_ckpt: str | bool = "unsloth" if run.train.get("gradient_checkpointing", True) else False
     peft_model = FastModel.get_peft_model(
         model, r=run.lora.r, lora_alpha=run.lora.alpha, lora_dropout=run.lora.dropout, bias="none",
-        target_modules=spec.lora_targets, use_gradient_checkpointing=grad_ckpt, random_state=run.seed)
+        target_modules=resolve_lora_targets(spec, run.lora), use_gradient_checkpointing=grad_ckpt,
+        random_state=run.seed)
     peft_model.peft_config["default"].revision = spec.revision
     return peft_model
+
+
+def _norm_targets(value: Any) -> Any:
+    return sorted(value) if isinstance(value, (set, list, tuple)) else value
 
 
 def load_adapter_weights(model: torch.nn.Module, path: Path) -> None:
@@ -166,6 +216,9 @@ def load_adapter_weights(model: torch.nn.Module, path: Path) -> None:
         if getattr(saved, key) != getattr(current, key):
             raise ConfigError(f"adapter {path} has {key}={getattr(saved, key)}, "
                               f"this run has {getattr(current, key)}")
+    if _norm_targets(saved.target_modules) != _norm_targets(current.target_modules):
+        raise ConfigError(f"adapter {path} targets {saved.target_modules!r}, "
+                          f"this run targets {current.target_modules!r}")
     if saved.base_model_name_or_path != current.base_model_name_or_path:
         raise ConfigError(f"adapter {path} was trained on {saved.base_model_name_or_path}, "
                           f"this run uses {current.base_model_name_or_path}")

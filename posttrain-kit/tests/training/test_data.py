@@ -49,6 +49,10 @@ def test_toy_rows_load(tmp_path: Path) -> None:
     ({"weight": "0.5"}, "weight must be"),
     ({"wieght": 0.5}, "unknown field"),
     ({"enable_thinking": "yes"}, "enable_thinking"),
+    ({"enable_thinking": False, "chosen": [{"role": "assistant", "reasoning_content": "hmm", "content": "ok"}]},
+     "enable_thinking=false carries assistant reasoning"),
+    ({"enable_thinking": False, "rejected": [{"role": "assistant", "content": "<think>x</think>bad"}]},
+     "enable_thinking=false carries assistant reasoning"),
     ({"tools": {"name": "x"}}, "tools must be"),
 ])
 def test_bad_preference_rows(tmp_path: Path, change: dict[str, Any], message: str) -> None:

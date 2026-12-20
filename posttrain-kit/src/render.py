@@ -95,10 +95,11 @@ class Renderer:
         *history, last = self._normalize([*prompt, reply], tools)
         return self._turn(history, last, tools, self._kwargs(template_kwargs), len(history))
 
-    def reply_text(self, prompt_text: str, reply_ids: Sequence[int]) -> str:
-        """What the user would read of a generated reply: no reasoning, nothing from the stop token on.
+    def raw_reply_text(self, prompt_text: str, reply_ids: Sequence[int]) -> str:
+        """Generated reply up to the first stop/EOS token, preserving reasoning blocks intact.
 
-        A reply that was cut off while still reasoning has no answer, so it comes back empty.
+        Used by opt-in security rewards (e.g. reasoning-confidentiality checks) that must inspect
+        everything the model emitted, including reasoning channels.
         """
         stops = self.stop_ids | {self.tokenizer.eos_token_id}
         end = next((i for i, token in enumerate(reply_ids) if token in stops), len(reply_ids))
@@ -112,6 +113,16 @@ class Renderer:
             tail = prompt_text[tail_start:]
             if tail.rfind(marks.open) > tail.rfind(marks.close):
                 text = marks.open + text
+        return text
+
+    def reply_text(self, prompt_text: str, reply_ids: Sequence[int]) -> str:
+        """What the user would read of a generated reply: no reasoning, nothing from the stop token on.
+
+        A reply that was cut off while still reasoning has no answer, so it comes back empty.
+        """
+        text = self.raw_reply_text(prompt_text, reply_ids)
+        marks = self.spec.reasoning
+        if marks:
             while marks.open in text:
                 before, _, rest = text.partition(marks.open)
                 _, closed, after = rest.partition(marks.close)
@@ -119,6 +130,21 @@ class Renderer:
                     return ""
                 text = before + after
         return text.strip()
+
+    def action_start(self, reply_ids: Sequence[int]) -> int:
+        """Index of the first reply token after the last reasoning-close marker, else 0."""
+        marks = self.spec.reasoning
+        if not marks:
+            return 0
+        close_ids = self.encode(marks.close)
+        width = len(close_ids)
+        if not width or len(reply_ids) < width:
+            return 0
+        ids = list(reply_ids)
+        for index in range(len(ids) - width, -1, -1):
+            if ids[index:index + width] == close_ids:
+                return index + width
+        return 0
 
     def turns(self, messages: Sequence[Message], tools: Sequence[Mapping[str, Any]] | None = None,
               template_kwargs: Mapping[str, Any] | None = None) -> list[Turn]:

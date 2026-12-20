@@ -35,8 +35,9 @@ def sft_dataset(path: Path, renderer: Renderer, settings: DataSettings) -> Datas
     kept, shortened, dropped = [], 0, 0
     rows = load_sft(path)
     for row in rows:
+        thinking = settings.default_enable_thinking if row.enable_thinking is None else row.enable_thinking
         try:
-            examples = renderer.examples(row.messages, row.tools, renderer.spec.thinking_kwargs(row.enable_thinking))
+            examples = renderer.examples(row.messages, row.tools, renderer.spec.thinking_kwargs(thinking))
         except RenderError as err:
             raise DataError(f"{row.where}: {err}") from err
         for example in examples:

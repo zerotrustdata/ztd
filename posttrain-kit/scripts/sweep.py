@@ -94,7 +94,7 @@ def overrides(settings: Mapping[str, Any]) -> list[str]:
 def run_trial(number: int, sweep: SweepConfig, settings: dict[str, Any], out: Path) -> Trial:
     trial_dir = out / f"{number:02d}"
     fixed = {**sweep.set, "data.train": str(out / "train.jsonl"), "data.eval": str(out / "eval.jsonl"),
-             "output_dir": str(trial_dir), "train.disable_tqdm": True}
+             "output_dir": str(trial_dir), "gate": None, "train.disable_tqdm": True}
     # In order and without progress bars, so that the last line of a failed trial is its error.
     command = [sys.executable, "-u", "-m", "src.sft", "--config", str(ROOT / sweep.run)]
     for item in overrides({**fixed, **settings}):

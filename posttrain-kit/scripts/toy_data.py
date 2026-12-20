@@ -68,8 +68,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--output", type=Path, default=ROOT / "data" / "toy")
     args = parser.parse_args(argv)
+    train_exprs = {expr for expr, _ in sums(50, seed=0)}
     for name, rows in (("sft", sft_rows), ("pref", pref_rows), ("grpo", grpo_rows)):
         write_jsonl(args.output / f"{name}.jsonl", rows(50, seed=0))
+    # Held-out gate suites disjoint from seed=0 training equations.
+    eval_pool = [item for item in sums(200, seed=100) if item[0] not in train_exprs][:12]
+    write_jsonl(args.output / "gate-sft.jsonl", [
+        {"messages": [*question(e), {"role": "assistant", "content": f"{e} = {ans}"}]} for e, ans in eval_pool
+    ])
+    rng = random.Random(100)
+    write_jsonl(args.output / "gate-pref.jsonl", [
+        {"prompt": question(e),
+         "chosen": [{"role": "assistant", "content": f"{e} = {ans}"}],
+         "rejected": [{"role": "assistant", "content": f"{e} = {ans + rng.choice([-2, -1, 1, 2])}"}]}
+        for e, ans in eval_pool
+    ])
+    write_jsonl(args.output / "gate-grpo.jsonl", [
+        {"prompt": question(e), "answer": ans} for e, ans in eval_pool
+    ])
     print(args.output)
     return 0
 

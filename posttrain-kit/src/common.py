@@ -13,9 +13,11 @@ imported before them, and whether it is used is only known once the run config i
 from __future__ import annotations
 
 import argparse
+import gc
 import hashlib
 import json
 import shutil
+import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
@@ -62,14 +64,37 @@ def run_stage(name: str, build: Callable[[Stage], Trainer], argv: Sequence[str] 
     parser.add_argument("--resume", action="store_true", help="continue from the last checkpoint in output_dir")
     args = parser.parse_args(argv)
     try:
-        _train(load_run(args.config, args.overrides, stage=name), build, resume=args.resume)
+        run = load_run(args.config, args.overrides, stage=name)
+        gate_path: Path | None = None
+        if run.gate is not None:
+            from eval.gate import load_gate_config
+
+            gate_path = Path(run.gate) if Path(run.gate).is_absolute() else (ROOT / run.gate)
+            load_gate_config(gate_path)
+        _train(run, build, resume=args.resume)
     except (ConfigError, DataError, OSError) as err:
         log(f"error: {err}")
         return 2
     except TrainingStopped as err:
         log(f"error: {err}")
         return 1
+    if gate_path is not None:
+        return _run_gate(gate_path, run.output_path)
     return 0
+
+
+def _run_gate(gate_path: Path, run_dir: Path) -> int:
+    """Run eval.gate in a fresh process after freeing training memory."""
+    gc.collect()
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except ImportError:
+        pass
+    command = [sys.executable, "-m", "eval.gate", "--config", str(gate_path), "--run", str(run_dir)]
+    return subprocess.run(command, cwd=ROOT, check=False).returncode
 
 
 def _train(run: RunConfig, build: Callable[[Stage], Trainer], *, resume: bool) -> None:
@@ -94,6 +119,7 @@ def _train(run: RunConfig, build: Callable[[Stage], Trainer], *, resume: bool) -
     checkpoint = open_output(out, record, resume=resume)
 
     set_seed(run.seed)
+    configure_cuda(run.cuda_mem_fraction)
     stage = Stage(run, Renderer(spec, load_tokenizer(spec)), load_model(spec, run),
                   trainer_args(run, optim.trainer_args()))
     trainer = build(stage)
@@ -140,6 +166,19 @@ def _adapter_sha256(path: Path) -> str:
 
 def _evaluated_at(log_history: Sequence[Mapping[str, Any]], step: int) -> bool:
     return any(row.get("step") == step and any(k.startswith("eval_") for k in row) for row in log_history)
+
+
+def configure_cuda(mem_fraction: float | None) -> None:
+    """Enable TF32 and apply any per-process CUDA memory ceiling before model weights allocate."""
+    import torch
+
+    if not torch.cuda.is_available():
+        return
+    torch.backends.cuda.matmul.allow_tf32 = True
+    torch.set_float32_matmul_precision("high")
+    if mem_fraction is not None:
+        torch.cuda.set_per_process_memory_fraction(mem_fraction, 0)
+        log(f"CUDA memory capped at {mem_fraction:.2f} of device 0")
 
 
 def trainer_args(run: RunConfig, optimizer: Mapping[str, Any]) -> dict[str, Any]:

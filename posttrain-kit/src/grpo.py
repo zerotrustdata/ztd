@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any
 from src.common import Stage, log, reference_args, run_stage, trl_config
 from src.config import ROOT, ConfigError, DataSettings
 from src.data import DataError, check_dropped, load_grpo
-from src.rewards import REWARDS, row_fields
+from src.rewards import REWARDS, needs_raw_reply, row_fields
 
 if TYPE_CHECKING:
     from datasets import Dataset
@@ -38,8 +38,9 @@ def grpo_dataset(path: Path, renderer: Renderer, settings: DataSettings, rewards
 
     kept, dropped = [], 0
     for row in load_grpo(path, rewards):
+        thinking = settings.default_enable_thinking if row.enable_thinking is None else row.enable_thinking
         try:
-            prompt = renderer.prompt_text(row.prompt, row.tools, renderer.spec.thinking_kwargs(row.enable_thinking))
+            prompt = renderer.prompt_text(row.prompt, row.tools, renderer.spec.thinking_kwargs(thinking))
         except RenderError as err:
             raise DataError(f"{row.where}: {err}") from err
         if len(renderer.encode(prompt)) + max_completion_length > settings.max_length:
@@ -55,11 +56,12 @@ def grpo_dataset(path: Path, renderer: Renderer, settings: DataSettings, rewards
 def reward_function(name: str, renderer: Renderer) -> Callable[..., list[float]]:
     """The TRL form of one reward: a batch of token IDs in, one score per reply out."""
     reward, names = REWARDS[name], row_fields(name)
+    extract = renderer.raw_reply_text if needs_raw_reply(name) else renderer.reply_text
 
     def score(prompts: list[str], completion_ids: list[list[int]], fields: list[str], **_: Any) -> list[float]:
         scores = []
         for prompt, ids, row in zip(prompts, completion_ids, map(json.loads, fields), strict=True):
-            scores.append(reward(renderer.reply_text(prompt, ids), **{key: row[key] for key in names}))
+            scores.append(reward(extract(prompt, ids), **{key: row[key] for key in names}))
         return scores
 
     score.__name__ = name  # TRL names the logged metric after the function

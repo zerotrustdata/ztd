@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 import math
 import shutil
 from pathlib import Path
@@ -19,15 +20,18 @@ import torch
 from torch.nn.functional import logsigmoid
 
 from scripts.toy_data import pref_rows, write_jsonl
-from src import pref, sft
+from src import adapter, pref, sft
+from src.adapter import ReasoningMarks, load_spec, load_tokenizer
 from src.config import DataSettings
 from src.data import DataError
 from src.metrics import read_metrics
-from src.pref import Pair, load_pairs, orpo_loss
+from src.pref import Pair, load_pairs, orpo_loss, smpo_loss
+from src.render import Renderer
 from tests.training.helpers import same, untimed, weights
 
 SIMPO = {"beta": 2.0, "simpo_gamma": 1.0, "cpo_alpha": 0.2}
-SETTINGS = {"dpo": {"beta": 0.3}, "simpo": SIMPO, "orpo": {"beta": 0.4}}
+SMPO = {"beta": 1.0, "simpo_gamma": 0.6, "cpo_alpha": 0.15}
+SETTINGS = {"dpo": {"beta": 0.3}, "simpo": SIMPO, "smpo": SMPO, "orpo": {"beta": 0.4}}
 
 
 def pairs_file(root: Path, loss: str, count: int = 8) -> Path:
@@ -62,22 +66,38 @@ def reply_logprobs(model: torch.nn.Module, prompt: list[int], reply: list[int]) 
     return logits.log_softmax(-1)[torch.arange(len(reply)), torch.tensor(reply)]
 
 
-def expected_loss(loss: str, pairs: list[Pair], policy: torch.nn.Module, start: torch.nn.Module) -> float:
+def expected_loss(loss: str, pairs: list[Pair], policy: torch.nn.Module, start: torch.nn.Module, *,
+                  thought_weight: float = 1.0) -> float:
+    def pref_logp(lps: torch.Tensor, action_start: int) -> torch.Tensor:
+        if thought_weight == 1.0 or action_start <= 0 or action_start >= lps.shape[0]:
+            return lps.mean()
+        w = torch.ones_like(lps)
+        w[:action_start] = thought_weight
+        return (lps * w).sum() / w.sum()
+
     terms, chosen_tokens = [], []
     for pair in pairs:
-        replies = (pair.chosen_ids, pair.rejected_ids)
-        chosen, rejected = (reply_logprobs(policy, pair.prompt_ids, ids) for ids in replies)
+        chosen = reply_logprobs(policy, pair.prompt_ids, pair.chosen_ids)
+        rejected = reply_logprobs(policy, pair.prompt_ids, pair.rejected_ids)
         chosen_tokens.append(chosen)
+        c_lp = pref_logp(chosen, pair.chosen_action_start)
+        r_lp = pref_logp(rejected, pair.rejected_action_start)
         if loss == "dpo":
-            before = [reply_logprobs(start, pair.prompt_ids, ids).sum() for ids in replies]
+            before = [reply_logprobs(start, pair.prompt_ids, ids).sum()
+                      for ids in (pair.chosen_ids, pair.rejected_ids)]
             margin = 0.3 * ((chosen.sum() - before[0]) - (rejected.sum() - before[1]))
+            terms.append(pair.weight * -logsigmoid(margin))
         elif loss == "simpo":
-            margin = 2.0 * (chosen.mean() - rejected.mean()) - 1.0
+            margin = 2.0 * (c_lp - r_lp) - 1.0
+            terms.append(pair.weight * -logsigmoid(margin))
+        elif loss == "smpo":
+            scaled = 1.0 * (c_lp - r_lp - 0.6 * pair.weight)
+            terms.append(pair.weight * torch.relu(-scaled).pow(2))
         else:
-            odds = [p / (1 - p) for p in (chosen.mean().exp(), rejected.mean().exp())]
+            odds = [p / (1 - p) for p in (c_lp.exp(), r_lp.exp())]
             margin = torch.log(odds[0] / odds[1])
-        terms.append(pair.weight * (0.4 if loss == "orpo" else 1.0) * -logsigmoid(margin))
-    likelihood = {"dpo": 0.0, "simpo": 0.2, "orpo": 1.0}[loss]
+            terms.append(pair.weight * 0.4 * -logsigmoid(margin))
+    likelihood = {"dpo": 0.0, "simpo": 0.2, "smpo": 0.15, "orpo": 1.0}[loss]
     return float(torch.stack(terms).mean() - likelihood * torch.cat(chosen_tokens).mean())
 
 
@@ -159,7 +179,7 @@ def test_dpo_load_best_model_at_end_restores_trained_adapter(runner) -> None:
     assert not same(weights(out / "final"), weights(first / "final"))
 
 
-@pytest.mark.parametrize("loss", ["dpo", "simpo"])
+@pytest.mark.parametrize("loss", ["dpo", "simpo", "smpo"])
 def test_resume_continues_as_if_never_interrupted(runner, loss) -> None:
     """For dpo this also needs the reference to be the starting adapter again, not the checkpoint."""
     _, first = runner(sft.main, "sft")
@@ -192,3 +212,84 @@ def test_a_full_fine_tune_compares_against_the_pinned_revision(runner, tiny_spec
     code, _ = run_pref(runner, "run", "dpo", lora=None, train={"max_steps": 1})
     assert code == 0
     assert revisions == [tiny_spec.revision]
+
+
+def test_smpo_loss_formula_and_zero_gradient_above_margin() -> None:
+    chosen = torch.tensor([-0.5, -0.2, -1.0])
+    rejected = torch.tensor([-0.7, -1.5, -1.0])
+    w = torch.tensor([1.0, 1.0, 0.5])
+    out = smpo_loss(chosen, rejected, beta=1.0, target_margin=0.6, weights=w)
+    # Pair 0: margin 0.2 < 0.6 -> (0.4)^2 = 0.16; Pair 1: margin 1.3 >= 0.6 -> 0; Pair 2: 0.5 * (0.3)^2 = 0.045
+    torch.testing.assert_close(out, torch.tensor([0.16, 0.0, 0.045]))
+
+
+def test_ignore_pair_weights_overrides_weights_and_allows_dpo(runner) -> None:
+    weighted = str(pairs_file(runner.root, "simpo"))
+    code, _ = run_pref(runner, "dpo-ignored", "dpo",
+                       data={"train": weighted, "max_length": 256, "ignore_pair_weights": True},
+                       train={"max_steps": 1})
+    assert code == 0
+
+
+@pytest.mark.parametrize("tw", [0.2, 0.0])
+def test_thought_weight_matches_independent_calculation(runner, tiny_spec, monkeypatch, tw: float) -> None:
+    """With thought_weight < 1, preference logp downweights tokens up to reasoning close; SFT NLL stays uniform."""
+    think_spec = replace(tiny_spec, reasoning=ReasoningMarks("<think>", "</think>"))
+    monkeypatch.setattr(adapter, "load_spec", lambda _: think_spec)
+    think_renderer = Renderer(think_spec, load_tokenizer(think_spec))
+
+    rows = [
+        {
+            "prompt": [{"role": "user", "content": f"task {i}"}],
+            "chosen": [{"role": "assistant", "content": f"<think>step {i} plan</think> answer {i}"}],
+            "rejected": [{"role": "assistant", "content": f"<think>bad {i} plan</think> wrong {i}"}],
+            "weight": 1.0 if i % 2 == 0 else 0.5,
+        }
+        for i in range(4)
+    ]
+    path = runner.root / f"think-{tw}.jsonl"
+    write_jsonl(path, rows)
+    pairs = load_pairs(path, think_renderer, DataSettings("", max_length=256), weighted=True)
+    assert all(0 < p.chosen_action_start < len(p.chosen_ids) for p in pairs)
+    assert all(0 < p.rejected_action_start < len(p.rejected_ids) for p in pairs)
+
+    code, out = runner(pref.main, f"tw-{tw}", **{
+        "stage": "pref", "loss": "smpo", "thought_weight": tw,
+        "data": {"train": str(path), "eval": str(path), "max_length": 256},
+        "train": {"per_device_train_batch_size": 4, "per_device_eval_batch_size": 4, **SMPO},
+    })
+    assert code == 0
+    metrics = read_metrics(out / "metrics.jsonl")
+    before, after = load(tiny_spec.repo, None), load(tiny_spec.repo, out / "final")
+    assert metrics[0]["loss"] == pytest.approx(expected_loss("smpo", pairs, before, before, thought_weight=tw), abs=2e-4)
+    assert metrics[-1]["eval_loss"] == pytest.approx(
+        expected_loss("smpo", pairs, after, before, thought_weight=tw), abs=2e-4)
+
+
+def test_default_enable_thinking_handles_mixed_ztd_rows_with_gemma4(tmp_path: Path) -> None:
+    """ZTD non-Lite rows omit enable_thinking (inheriting default=True) while Lite rows stamp false."""
+    spec = load_spec("gemma-4-e4b")
+    gemma_renderer = Renderer(spec, load_tokenizer(spec))
+    rows = [
+        {
+            "prompt": [{"role": "user", "content": "Inspect system status."}],
+            "chosen": [{"role": "assistant", "reasoning_content": "Check safely.", "content": "All green."}],
+            "rejected": [{"role": "assistant", "reasoning_content": "Leak key.", "content": "Error."}],
+            "weight": 0.5,
+        },
+        {
+            "prompt": [{"role": "user", "content": "Classify posture."}],
+            "chosen": [{"role": "assistant", "content": "Request posture: normal"}],
+            "rejected": [{"role": "assistant", "content": "Request posture: adversarial"}],
+            "enable_thinking": False,
+            "weight": 0.75,
+        },
+    ]
+    path = tmp_path / "ztd-mixed.jsonl"
+    write_jsonl(path, rows)
+    settings = DataSettings("", max_length=2048, default_enable_thinking=True, ignore_pair_weights=True)
+    pairs = load_pairs(path, gemma_renderer, settings, weighted=True)
+    assert len(pairs) == 2
+    assert all(p.weight == 1.0 for p in pairs)
+    assert 0 < pairs[0].chosen_action_start < len(pairs[0].chosen_ids)
+    assert pairs[1].chosen_action_start == 0

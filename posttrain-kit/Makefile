@@ -9,7 +9,7 @@ RENDER_SKIP := flashinfer-python llvmlite numba nvidia-cuda-cccl nvidia-cuda-crt
   torch-c-dlpack-ext torchcodec triton nccl-extensions nccl4py pynvvideocodec cuda-bindings \
   cuda-core instanttensor
 
-.PHONY: setup-cpu setup-gpu test test-fast golden mask sweep smoke
+.PHONY: setup-cpu setup-gpu test test-fast golden mask sweep smoke gate
 
 setup-cpu:  ## CPU box: tests, parity checks, smoke runs
 	uv sync --locked --extra cpu --extra render $(addprefix --no-install-package ,$(RENDER_SKIP))
@@ -38,3 +38,6 @@ smoke:  ## SFT, then preference, then GRPO: 20 steps each on 50 toy rows, each s
 	$(PY) -m src.sft --config configs/train/smoke-sft.yaml
 	$(PY) -m src.pref --config configs/train/smoke-pref.yaml
 	$(PY) -m src.grpo --config configs/train/smoke-grpo.yaml
+
+gate:  ## run the Phase-0 eval gate: make gate RUN=runs/pref [GATE=configs/gate.yaml] [BASELINE=base]
+	$(PY) -m eval.gate --config $(or $(GATE),configs/gate.yaml) --run $(or $(RUN),runs/pref) $(if $(BASELINE),--baseline $(BASELINE),)

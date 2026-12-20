@@ -31,6 +31,7 @@ REPORTERS = ("none", "wandb")
 LOSSES = {
     "dpo": (),
     "simpo": ("loss_type",),
+    "smpo": ("loss_type", "alpha", "label_smoothing"),
     "orpo": ("loss_type", "cpo_alpha", "simpo_gamma", "alpha", "label_smoothing"),
 }
 
@@ -108,6 +109,7 @@ class LoraSettings:
     r: int = 16
     alpha: int = 32
     dropout: float = 0.0
+    targets: str | None = None  # None or "all": model default; "mlp": text MLP layers only; or a regex
 
 
 @dataclass(frozen=True)
@@ -117,6 +119,10 @@ class DataSettings:
     max_length: int = 2048
     # Rows that cannot fit even one turn in max_length are dropped. More than this share is an error.
     max_dropped_fraction: float = 0.02
+    # Applied when a row omits enable_thinking; a row's own boolean marker still takes precedence.
+    default_enable_thinking: bool | None = None
+    # Preference stage only: override every pair's weight to 1.0 instead of scaling by row weight.
+    ignore_pair_weights: bool = False
 
 
 @dataclass(frozen=True)
@@ -128,11 +134,14 @@ class RunConfig:
     lora: LoraSettings | None = field(default_factory=LoraSettings)  # null: full fine-tuning
     init_adapter: str | None = None  # continue training this adapter, e.g. the SFT stage's
     loss: str | None = None  # pref stage only: a key of LOSSES
+    thought_weight: float = 1.0  # pref stage only: relative weight on reasoning tokens in [0, 1]
     rewards: dict[str, float] | None = None  # grpo stage only: reward function name -> weight
     optim: str = "adamw"  # a file name in configs/optim/
     seed: int = 42
     backend: str = "hf"
     load_in_4bit: bool = False
+    cuda_mem_fraction: float | None = None  # optional per-process CUDA memory cap in (0, 1)
+    gate: str | None = None  # optional eval gate config path run after save_final
     report_to: str = "none"
     train: dict[str, Any] = field(default_factory=dict)  # passed to the TRL config class as is
 
@@ -175,12 +184,32 @@ def load_run(path: Path, overrides: Sequence[str] = (), *, stage: str) -> RunCon
     _number(f"{where}: seed", run.seed, 0, 2**32 - 1, integer=True)
     _number(f"{where}: data.max_length", run.data.max_length, 2, integer=True)
     _number(f"{where}: data.max_dropped_fraction", run.data.max_dropped_fraction, 0, 1)
+    if run.data.default_enable_thinking is not None and not isinstance(run.data.default_enable_thinking, bool):
+        raise ConfigError(f"{where}: data.default_enable_thinking must be true, false or null")
+    if not isinstance(run.data.ignore_pair_weights, bool):
+        raise ConfigError(f"{where}: data.ignore_pair_weights must be true or false")
+    if run.data.ignore_pair_weights and run.stage != "pref":
+        raise ConfigError(f"{where}: data.ignore_pair_weights is only for the pref stage")
     if not isinstance(run.load_in_4bit, bool):
         raise ConfigError(f"{where}: load_in_4bit must be true or false")
+    if run.cuda_mem_fraction is not None:
+        _number(f"{where}: cuda_mem_fraction", run.cuda_mem_fraction, 0, 1)
+        if not 0 < run.cuda_mem_fraction < 1:
+            raise ConfigError(f"{where}: cuda_mem_fraction must be strictly between 0 and 1")
+    if run.gate is not None and (not isinstance(run.gate, str) or not run.gate.strip()):
+        raise ConfigError(f"{where}: gate must be a non-empty path or null")
     if run.lora:
         _number(f"{where}: lora.r", run.lora.r, 1, integer=True)
         _number(f"{where}: lora.alpha", run.lora.alpha, 1, integer=True)
         _number(f"{where}: lora.dropout", run.lora.dropout, 0, 0.99)
+        if run.lora.targets is not None:
+            if not isinstance(run.lora.targets, str) or not run.lora.targets.strip():
+                raise ConfigError(f"{where}: lora.targets must be a non-empty string or null")
+            if run.lora.targets not in ("all", "mlp"):
+                try:
+                    re.compile(run.lora.targets)
+                except re.error as err:
+                    raise ConfigError(f"{where}: lora.targets is not a valid regex: {err}") from err
     elif run.load_in_4bit or run.init_adapter:
         raise ConfigError(f"{where}: load_in_4bit and init_adapter need a lora section")
     if not isinstance(run.train, dict):
@@ -193,11 +222,16 @@ def load_run(path: Path, overrides: Sequence[str] = (), *, stage: str) -> RunCon
 
 
 def _check_loss(where: str, run: RunConfig) -> None:
+    _number(f"{where}: thought_weight", run.thought_weight, 0, 1)
     if run.stage != "pref":
         if run.loss is not None:
             raise ConfigError(f"{where}: loss is only for the pref stage")
+        if run.thought_weight != 1.0:
+            raise ConfigError(f"{where}: thought_weight is only for the pref stage")
         return
     _one_of(f"{where}: loss", run.loss, tuple(LOSSES))
+    if run.loss == "dpo" and run.thought_weight != 1.0:
+        raise ConfigError(f"{where}: thought_weight != 1.0 is not supported for loss: dpo; use smpo or simpo")
     for key in sorted(run.train.keys() & set(LOSSES[run.loss])):
         raise ConfigError(f"{where}: train.{key} is fixed by loss: {run.loss}; remove it from train")
 

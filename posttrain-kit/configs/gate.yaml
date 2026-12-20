@@ -1,0 +1,23 @@
+# Phase-0 pre-merge eval gate over flat held-out JSONL files.
+# ZTD benchmark suites stay in `ztd eval` (Phase 1-3); this gate runs fast local regression &
+# contamination checks before spending GGUF merge/quant or witness eval GPU time.
+# For Gemma 4 E4B on 16 GB VRAM use engine: hf with load_in_4bit: true, cuda_mem_fraction: 0.82.
+engine: hf
+load_in_4bit: true
+cuda_mem_fraction: 0.82
+accepted_dir: runs/.accepted
+
+contamination:
+  ngram_size: 10
+  max_overlap_fraction: 0.5
+  max_seen_rows: 0
+
+suites:
+  pref_holdout:
+    kind: pref
+    data: data/pref/eval.jsonl
+    max_length: 6144
+    default_enable_thinking: true
+    metrics:
+      pair_accuracy: 0.02
+      margin: 0.05

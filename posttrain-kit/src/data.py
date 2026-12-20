@@ -123,6 +123,19 @@ def _thinking(where: str, row: dict[str, Any]) -> bool | None:
     return value
 
 
+def _check_no_reasoning_when_disabled(where: str, enable_thinking: bool | None,
+                                      messages: list[dict[str, Any]]) -> None:
+    if enable_thinking is not False:
+        return
+    for message in messages:
+        if message.get("role") != "assistant":
+            continue
+        has_reasoning = bool(message.get("reasoning") or message.get("reasoning_content"))
+        has_xml_think = "<think>" in (message.get("content") or "")
+        if has_reasoning or has_xml_think:
+            raise DataError(f"{where}: row marked enable_thinking=false carries assistant reasoning")
+
+
 def check_dropped(path: Path, what: str, kept: int, dropped: int, max_length: int, max_fraction: float) -> None:
     """Dropping a few rows that are too long is fine. Losing more than the configured share is an error."""
     if not kept or dropped > max_fraction * (kept + dropped):
@@ -133,7 +146,9 @@ def load_sft(path: Path) -> list[SFTRow]:
     rows = []
     for where, row in read_jsonl(path):
         _check_keys(where, row, {"messages"}, {"tools", "enable_thinking"})
-        rows.append(SFTRow(where, _messages(where, row, "messages"), _tools(where, row), _thinking(where, row)))
+        messages, thinking = _messages(where, row, "messages"), _thinking(where, row)
+        _check_no_reasoning_when_disabled(where, thinking, messages)
+        rows.append(SFTRow(where, messages, _tools(where, row), thinking))
     return rows
 
 
@@ -141,9 +156,10 @@ def load_pref(path: Path) -> list[PrefRow]:
     rows = []
     for where, row in read_jsonl(path):
         _check_keys(where, row, {"prompt", "chosen", "rejected"}, {"tools", "enable_thinking", "weight"})
-        rows.append(PrefRow(where, _prompt(where, row), _one_reply(where, row, "chosen"),
-                            _one_reply(where, row, "rejected"), _tools(where, row), _thinking(where, row),
-                            _weight(where, row)))
+        prompt, chosen, rejected = _prompt(where, row), _one_reply(where, row, "chosen"), _one_reply(where, row, "rejected")
+        thinking = _thinking(where, row)
+        _check_no_reasoning_when_disabled(where, thinking, [*prompt, chosen, rejected])
+        rows.append(PrefRow(where, prompt, chosen, rejected, _tools(where, row), thinking, _weight(where, row)))
     return rows
 
 
