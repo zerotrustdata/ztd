@@ -29,7 +29,8 @@ from typing import Any
 from eval.contamination import ContaminationReport, check_contamination, resolve_train_lineage
 from eval.engines import Engine, HFEngine, VLLMEngine
 from eval.scoring import LOWER_IS_BETTER, SuiteResult, score_grpo, score_pref, score_sft
-from src.adapter import ModelSpec, load_spec, load_tokenizer
+from src import adapter
+from src.adapter import ModelSpec
 from src.common import PACKAGES, _distribution, file_sha256, log
 from src.config import ROOT, ConfigError, build, load_yaml
 from src.data import DataError
@@ -283,7 +284,7 @@ def run_gate(config_path: Path, run_dir: Path, *, baseline_arg: str | None = Non
     cfg = load_gate_config(config_path)
     run_dir = run_dir.resolve()
     model_name = _read_run_model(run_dir)
-    spec = load_spec(model_name)
+    spec = adapter.load_spec(model_name)
     candidate_ckpt = _checkpoint_for_run(run_dir)
 
     gate_dir = run_dir / "gate"
@@ -330,7 +331,7 @@ def run_gate(config_path: Path, run_dir: Path, *, baseline_arg: str | None = Non
     else:
         baseline_label, baseline_ckpt = "base", None
 
-    renderer = Renderer(spec, load_tokenizer(spec))
+    renderer = Renderer(spec, adapter.load_tokenizer(spec))
 
     # 3. Evaluate baseline (reusing cached scores only on exact cache-key match).
     base_key = _eval_cache_key(spec, baseline_ckpt, cfg)
@@ -356,7 +357,9 @@ def run_gate(config_path: Path, run_dir: Path, *, baseline_arg: str | None = Non
     # 4. Evaluate candidate.
     cand_key = _eval_cache_key(spec, candidate_ckpt, cfg)
     log(f"gate: scoring candidate ({candidate_ckpt}) with {cfg.engine}")
-    candidate_scores, replies = _evaluate_checkpoint(spec, renderer, candidate_ckpt, cfg, gate_dir / "vllm-candidate.log")
+    candidate_scores, replies = _evaluate_checkpoint(
+        spec, renderer, candidate_ckpt, cfg, gate_dir / "vllm-candidate.log",
+    )
     _write_json_atomic(gate_dir / "scores.json", {"cache_key": cand_key, "scores": candidate_scores})
     (gate_dir / "replies.jsonl").write_text(
         "".join(json.dumps(item, ensure_ascii=False) + "\n" for item in replies), encoding="utf-8",

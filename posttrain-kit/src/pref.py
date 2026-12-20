@@ -125,13 +125,32 @@ def _build_dpo(stage: Stage) -> Trainer:
                    processing_class=stage.renderer.tokenizer, **_datasets(stage, columns, weighted=False))
 
 
-def _build_reference_free(stage: Stage) -> Trainer:
-    import torch
-    from trl.experimental.cpo import CPOConfig, CPOTrainer
+class _SkipPrepare:
+    """Bypass CPOTrainer.__init__'s redundant .map/.filter passes on already-tokenized datasets."""
 
-    orpo = stage.run.loss == "orpo"
-    smpo = stage.run.loss == "smpo"
-    thought_weight = stage.run.thought_weight
+    def __init__(self, dataset: Dataset) -> None:
+        self.dataset = dataset
+
+    def map(self, *_: Any, **__: Any) -> _SkipPrepare:
+        return self
+
+    def filter(self, *_: Any, **__: Any) -> _SkipPrepare:
+        return self
+
+    def __len__(self) -> int:
+        return len(self.dataset)
+
+    def __getitem__(self, item: Any) -> Any:
+        return self.dataset[item]
+
+
+def _make_reference_free_trainer(loss_kind: str, thought_weight: float) -> type[Trainer]:
+    """Build a CPOTrainer subclass closing over scalars only (keeps datasets/models out of dill closures)."""
+    import torch
+    from trl.experimental.cpo import CPOTrainer
+
+    orpo = loss_kind == "orpo"
+    smpo = loss_kind == "smpo"
 
     # Unsloth replaces the logits computation with a smaller one unless a subclass overrides
     # get_batch_logps, get_batch_loss_metrics or concatenated_forward. Leave those three alone
@@ -158,6 +177,9 @@ def _build_reference_free(stage: Stage) -> Trainer:
                 losses = orpo_loss(chosen, rejected, self.beta)
             return losses * weights, *rewards
 
+    if thought_weight >= 1.0:
+        return BaseTrainer
+
     class ThoughtWeightedTrainer(BaseTrainer):
         def get_batch_logps(self, logits: torch.Tensor, labels: torch.Tensor, average_log_prob: bool = False,
                             is_encoder_decoder: bool = False) -> torch.Tensor:
@@ -165,7 +187,15 @@ def _build_reference_free(stage: Stage) -> Trainer:
                 return super().get_batch_logps(logits, labels, average_log_prob, is_encoder_decoder)
             return weighted_batch_logps(logits, labels, self._action_starts, thought_weight)
 
-    trainer_cls = ThoughtWeightedTrainer if thought_weight < 1.0 else BaseTrainer
+    return ThoughtWeightedTrainer
+
+
+def _build_reference_free(stage: Stage) -> Trainer:
+    from trl.experimental.cpo import CPOConfig
+
+    orpo = stage.run.loss == "orpo"
+    thought_weight = stage.run.thought_weight
+    trainer_cls = _make_reference_free_trainer(stage.run.loss or "simpo", thought_weight)
 
     def columns(pair: Pair) -> dict[str, Any]:
         row: dict[str, Any] = {
@@ -198,7 +228,11 @@ def _build_reference_free(stage: Stage) -> Trainer:
         split_r = sum(1 for r in train_ds
                       if 0 < r["thought_len_rejected"] < sum(x != -100 for x in r["rejected_labels"]))
         log(f"thought_weight={thought_weight:g}: split found on {split_c} chosen and {split_r} rejected replies")
-    return trainer_cls(model=stage.model, args=args, processing_class=stage.renderer.tokenizer, **datasets)
+    wrapped = {k: (_SkipPrepare(v) if v is not None else None) for k, v in datasets.items()}
+    trainer = trainer_cls(model=stage.model, args=args, processing_class=stage.renderer.tokenizer, **wrapped)
+    trainer.train_dataset = datasets["train_dataset"]
+    trainer.eval_dataset = datasets["eval_dataset"]
+    return trainer
 
 
 def weighted_batch_logps(logits: torch.Tensor, labels: torch.Tensor, action_starts: Sequence[int],

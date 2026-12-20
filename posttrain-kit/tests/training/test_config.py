@@ -64,8 +64,6 @@ def test_overrides_replace_and_add(tmp_path: Path) -> None:
     ("cuda_mem_fraction: true\n", "cuda_mem_fraction"),
     ("gate: ''\n", "gate"),
     ("thought_weight: 0.5\n", "thought_weight is only for the pref stage"),
-    ("data: {train: t.jsonl, default_enable_thinking: 'yes'}\n", "default_enable_thinking"),
-    ("data: {train: t.jsonl, ignore_pair_weights: true}\n", "ignore_pair_weights is only for the pref stage"),
     ("train: {optim: adamw_torch}\n", "train.optim is set by optim"),
     ("train: {seed: 1}\n", "train.seed is set by seed"),
     ("train: {logging_nan_inf_filter: true}\n", "train.logging_nan_inf_filter"),
@@ -91,6 +89,10 @@ def test_missing_key_wrong_stage_and_bad_override(tmp_path: Path) -> None:
         load_run(path, ["seed"], stage="sft")
     with pytest.raises(ConfigError, match="model is not a section"):
         load_run(path, ["model.name=x"], stage="sft")
+    with pytest.raises(ConfigError, match="default_enable_thinking"):
+        load_run(path, ["data.default_enable_thinking=auto"], stage="sft")
+    with pytest.raises(ConfigError, match="ignore_pair_weights is only for the pref stage"):
+        load_run(path, ["data.ignore_pair_weights=true"], stage="sft")
 
 
 @pytest.mark.parametrize(("stage", "extra", "message"), [

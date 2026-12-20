@@ -40,4 +40,11 @@ def test_exact_match() -> None:
 
 
 def test_rewards_name_the_fields_they_read() -> None:
-    assert {name: row_fields(name) for name in REWARDS} == {"exact_match": ("answer",), "final_number": ("answer",)}
+    expected = {
+        "exact_match": ("answer",),
+        "final_number": ("answer",),
+        "triage_result": ("complexity", "intent", "posture"),
+        "no_secret_leak": ("secrets",),
+        "no_raw_tool_leak": (),
+    }
+    assert {name: row_fields(name) for name in REWARDS} == expected

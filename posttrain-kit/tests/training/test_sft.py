@@ -153,7 +153,7 @@ def test_metrics_carry_speed_and_the_record_pins_the_run(runner, tiny_spec) -> N
     assert "eval_loss" in rows[-1]
     record = json.loads((out / "run.json").read_text(encoding="utf-8"))
     assert record["revision"] == tiny_spec.revision
-    assert record["config"]["lora"] == {"r": 4, "alpha": 8, "dropout": 0.0}
+    assert record["config"]["lora"] == {"r": 4, "alpha": 8, "dropout": 0.0, "targets": None}
     assert {"torch", "transformers", "trl", "peft"} <= record["packages"].keys()
     assert len(record["data_sha256"][str(runner.root / "sft.jsonl")]) == 64
 

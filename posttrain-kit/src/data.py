@@ -156,7 +156,8 @@ def load_pref(path: Path) -> list[PrefRow]:
     rows = []
     for where, row in read_jsonl(path):
         _check_keys(where, row, {"prompt", "chosen", "rejected"}, {"tools", "enable_thinking", "weight"})
-        prompt, chosen, rejected = _prompt(where, row), _one_reply(where, row, "chosen"), _one_reply(where, row, "rejected")
+        prompt = _prompt(where, row)
+        chosen, rejected = _one_reply(where, row, "chosen"), _one_reply(where, row, "rejected")
         thinking = _thinking(where, row)
         _check_no_reasoning_when_disabled(where, thinking, [*prompt, chosen, rejected])
         rows.append(PrefRow(where, prompt, chosen, rejected, _tools(where, row), thinking, _weight(where, row)))

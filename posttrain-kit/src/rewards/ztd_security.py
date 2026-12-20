@@ -76,14 +76,15 @@ def _parse_triage_fields(reply: str) -> dict[str, str] | None:
         match = _FIELD_LINE.match(line)
         if match:
             label = " ".join(match.group(1).lower().split())
-            if label in _TRIAGE_LABELS:
-                key = _TRIAGE_LABELS[label]
-                if key in parsed:
-                    return None  # duplicate field: refuse reward hacking with multiple postures
-                value = match.group(2).strip().strip("*").strip()
-                parsed[key] = value
-                current = key
-                continue
+            if label not in _TRIAGE_LABELS:
+                return None
+            key = _TRIAGE_LABELS[label]
+            if key in parsed:
+                return None  # duplicate field: refuse reward hacking with multiple postures
+            value = match.group(2).strip().strip("*").strip()
+            parsed[key] = value
+            current = key
+            continue
         if current == "intent_summary":
             parsed[current] = f"{parsed[current]} {line}".strip()
         else:

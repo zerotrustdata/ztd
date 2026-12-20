@@ -209,7 +209,7 @@ def test_vllm_payloads_match_vllm_completion_request_and_logprob_parser() -> Non
     assert extract_vllm_reply_logprobs(choice, prompt_len=2, reply_ids=[20, 30]) == [-1.25, -0.1]
 
     # Missing/mismatched token ID fails closed
-    with pytest.raises(ServerError, match="missing token 30"):
+    with pytest.raises(ServerError, match="missing token 999"):
         extract_vllm_reply_logprobs(choice, prompt_len=2, reply_ids=[20, 999])
     with pytest.raises(ServerError, match="expected 4"):
         extract_vllm_reply_logprobs({"prompt_logprobs": [None]}, prompt_len=2, reply_ids=[20, 30])

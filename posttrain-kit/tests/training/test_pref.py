@@ -30,7 +30,7 @@ from src.render import Renderer
 from tests.training.helpers import same, untimed, weights
 
 SIMPO = {"beta": 2.0, "simpo_gamma": 1.0, "cpo_alpha": 0.2}
-SMPO = {"beta": 1.0, "simpo_gamma": 0.6, "cpo_alpha": 0.15}
+SMPO = {"beta": 2.0, "simpo_gamma": 0.6, "cpo_alpha": 0.15}
 SETTINGS = {"dpo": {"beta": 0.3}, "simpo": SIMPO, "smpo": SMPO, "orpo": {"beta": 0.4}}
 
 
@@ -91,7 +91,7 @@ def expected_loss(loss: str, pairs: list[Pair], policy: torch.nn.Module, start: 
             margin = 2.0 * (c_lp - r_lp) - 1.0
             terms.append(pair.weight * -logsigmoid(margin))
         elif loss == "smpo":
-            scaled = 1.0 * (c_lp - r_lp - 0.6 * pair.weight)
+            scaled = 2.0 * (c_lp - r_lp - 0.6 * pair.weight)
             terms.append(pair.weight * torch.relu(-scaled).pow(2))
         else:
             odds = [p / (1 - p) for p in (c_lp.exp(), r_lp.exp())]
@@ -261,7 +261,8 @@ def test_thought_weight_matches_independent_calculation(runner, tiny_spec, monke
     assert code == 0
     metrics = read_metrics(out / "metrics.jsonl")
     before, after = load(tiny_spec.repo, None), load(tiny_spec.repo, out / "final")
-    assert metrics[0]["loss"] == pytest.approx(expected_loss("smpo", pairs, before, before, thought_weight=tw), abs=2e-4)
+    assert metrics[0]["loss"] == pytest.approx(
+        expected_loss("smpo", pairs, before, before, thought_weight=tw), abs=2e-4)
     assert metrics[-1]["eval_loss"] == pytest.approx(
         expected_loss("smpo", pairs, after, before, thought_weight=tw), abs=2e-4)
 
