@@ -67,7 +67,7 @@ git clone https://github.com/zerotrustdata/ztd.git && cd ztd
 make build
 ```
 
-This produces the host binary as `./ztd` (`ztd.exe` on Windows) and a named platform binary with a neighboring SHA-256 checksum in `bin/`. The binary is built with `CGO_ENABLED=0` and does not require the Go toolchain or OpenSSL at runtime.
+This produces the host binary as `./ztd` (`ztd.exe` on Windows) and a named platform binary with a neighboring SHA-256 checksum in `bin/`. Native host builds default to `ZTD_ENGINE=1`, linking static `llama.cpp`, `libstdc++`, and `libgcc` archives into the single binary (see [In-Process Inference Engine Architecture](../architecture/engine.md)); pass `ZTD_ENGINE=0` for a pure-Go `CGO_ENABLED=0` static build. The resulting binary does not require the Go toolchain or OpenSSL at runtime.
 
 ### Build Targets
 

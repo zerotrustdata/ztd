@@ -4,7 +4,7 @@ title: Automation Scripts
 audience: maintainers and coding agents
 status: current
 version: v1.16.0
-last_updated: 2026-12-19
+last_updated: 2026-12-21
 owners:
   - scripts/
   - internal/services/gateway/scripts/
@@ -85,6 +85,7 @@ Ids are stable. Append the next free number within each group; do not renumber.
 | LoRA merge and quantize | `scripts/lora_merge.py` | uv script run by `ztd eval jobs` for a `--base-weights` job: merges an adapter into the Hugging Face checkpoint tensor by tensor, converts it with `convert_hf_to_gguf.py`, and quantizes it with `llama-quantize` ([LoRA Training and Trial Workflow](lora-training-workflow.md#3a-train-from-the-hugging-face-checkpoint---base-weights)) |
 | Ephemeral Daytona Operator launcher | `scripts/daytona_operator.py`, `scripts/tests/test_daytona_operator.py` | PEP 723 `uv` script (`up`, `list`, `logs`, `keepalive`, `down`) that provisions Daytona CPU Data, isolated per-provider Hosted Inference, or GPU Inference (`ollama` / `llamacpp`) sandboxes, uploads `bin/ztd-linux-amd64`, enrolls outbound PQ mTLS Operators against a Cloud Gateway, refreshes Daytona activity timers via `refresh_activity()` only while Operators/eval runs are active (preserving auto-stop/auto-delete as a safety net), and tears down both the Gateway Operator record and sandbox ([Cloud VM Deployment Guide](../devs/cloud_deployment.md#ephemeral-cloud-operators-daytona)) |
 | Shared scratch helper | `scripts/lib/scratch.sh` | Creates repo-run scratch directories under `.ztd/tmp/` (`INV-FS-11`) |
+| Static `llama.cpp` archive builder | `scripts/build-llamacpp.sh`, `Makefile` (`build-llamacpp`) | Clones/verifies the pinned `llama.cpp` commit under `.ztd/tmp/llama.cpp`, builds cached static archives (`-DBUILD_SHARED_LIBS=OFF -DGGML_OPENMP=OFF`), and links them into the single `ztd` binary on native host builds when `ZTD_ENGINE=1` ([In-Process Inference Engine Architecture](engine.md)) |
 | Android Operator AAR build | `scripts/build-android-aar.sh`, `make mobile-android-aar` | Cross-compiles `mobile/ztdmobile` via `gomobile bind` (`GOFLAGS=-mod=readonly`) into `mobile/android/app/libs/ztdmobile.aar` with `.sha256` sidecar |
 | Android `llama-server` NDK build | `scripts/build-android-llamacpp.sh`, `make mobile-android-llamacpp` | Cross-compiles `llama.cpp` `llama-server` for Android (`arm64-v8a`, optional `LLAMACPP_VULKAN=1`), strips libraries with NDK `llvm-strip`, and stages `libllama_server.so` plus companion shared libraries into `mobile/android/app/src/main/jniLibs/` |
 | Binary download manifest | `bin/ztd-binaries.json` | Written by `make build-all` through `internal/tools/ztdbinaries`, with a per-target `.sha256` sidecar for each binary |

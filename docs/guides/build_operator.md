@@ -76,7 +76,7 @@ git clone https://github.com/zerotrustdata/ztd.git && cd ztd
 make build
 ```
 
-The build sets `CGO_ENABLED=0`, uses `netgo` and `osusergo` build tags, strips symbols, and embeds version metadata.
+Native host builds default to `ZTD_ENGINE=1` (baking static `llama.cpp`, `libstdc++`, and `libgcc` into the single binary; see [In-Process Inference Engine Architecture](../architecture/engine.md)). Cross-compiled targets and `ZTD_ENGINE=0` builds set `CGO_ENABLED=0`. All builds use `netgo` and `osusergo` tags, strip symbols, and embed version metadata.
 
 #### Build Targets
 

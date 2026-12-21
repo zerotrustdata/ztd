@@ -240,7 +240,7 @@ This builds the `ztd` binary for the current platform and places it at:
 - Repository root: `./ztd`
 - Platform-specific: `bin/ztd-<os>-<arch>`
 
-The binary is built with `CGO_ENABLED=0` and `-trimpath`.
+Native host builds link static `llama.cpp` directly into the single `./ztd` binary (`ZTD_ENGINE=1` default, `-trimpath`; see [In-Process Inference Engine Architecture](../architecture/engine.md)). Cross-compiled targets and `ZTD_ENGINE=0` builds compile pure Go (`CGO_ENABLED=0`).
 
 Additional build targets:
 

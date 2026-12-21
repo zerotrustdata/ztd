@@ -13,6 +13,7 @@ related:
   - docs/guides/unified_stack.md
   - docs/guides/air_gap.md
   - docs/architecture/operator.md
+  - docs/architecture/engine.md
   - docs/architecture/model-provenance.md
   - docs/architecture/evals.md
 when_to_read: Running ztd with llama.cpp or Ollama and local models only, verifying that no inference leaves your hosts, or deciding whether to add a hosted provider.
@@ -28,7 +29,7 @@ do_not_use_for:
 
 This is the primary way to run ztd: a Gateway, an Operator, and a model server on hardware you control, serving open-weights models whose files you hold. Every governed inference runs on your hosts, every receipt is signed and stored on your hosts, and every model the platform scores is identified by the SHA-256 of weights on your disk.
 
-llama.cpp is the recommended provider. ztd can supervise `llama-server` itself, download models only from pinned Hugging Face revisions, and check each GGUF file against its pinned SHA-256. Ollama is supported as an alternative if you already run it.
+llama.cpp is the recommended provider. ztd can supervise `llama-server` itself, download models only from pinned Hugging Face revisions, and check each GGUF file against its pinned SHA-256. Ollama is supported as an alternative if you already run it. For standalone in-process GGUF serving with grammar-enforced tool policy and signed `tool-policy-v1` decision logs without a separate `llama-server`, see [In-Process Inference Engine Architecture](../architecture/engine.md) (`./ztd engine --help`).
 
 Hosted providers (Gemini, Anthropic, OpenAI, and others) are a separate, optional path with a weaker trust model. They are covered in [Hosted providers are a separate trust boundary](#hosted-providers-are-a-separate-trust-boundary) at the end of this guide. Nothing in the local path below needs an API key or an internet connection after the binary and model files are on disk.
 
@@ -231,5 +232,6 @@ To enable a hosted class, set its key in the Inference Operator's environment or
 - [Unified Stack Guide](unified_stack.md): llama.cpp and Ollama startup workflows, tuning, and witness Operators.
 - [Air-Gapped Deployment](air_gap.md): running without network access.
 - [Operator Architecture](../architecture/operator.md): Inference capability rules and the managed llama.cpp runtime.
+- [In-Process Inference Engine Architecture](../architecture/engine.md): Standalone in-process `llama.cpp` OpenAI serving (`ztd engine serve`), grammar-enforced tool policy, and Ed25519 decision ledgers.
 - [Model Provenance Architecture](../architecture/model-provenance.md): local weight attestation and hosted identity records.
 - [Evaluation Programs](../architecture/evals.md): campaigns, suites, and the quickstart.

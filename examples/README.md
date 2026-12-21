@@ -10,6 +10,7 @@ Runnable examples, client configuration templates, and reference shapes for inte
 | [`governance-envelope/`](governance-envelope/main.go) | Go program | Builds, signs, serializes, and parses a `GovernanceEnvelope` | `go run ./examples/governance-envelope/` |
 | [`workload-identity/`](workload-identity/main.go) | Go program | Generates, matches, extracts, and parses ztd SPIFFE workload identities | `go run ./examples/workload-identity/` |
 | [`mcp-client-configs/`](mcp-client-configs/) | JSON templates | MCP client configurations for governed stdio and agent launch | Copy and edit |
+| [`engine/`](engine/) | Policy & tool templates | Reference `ztd-engine-policy-v1` YAML policy and OpenAI tool definitions for `ztd engine serve` | `./ztd engine validate-policy examples/engine/policy.yaml` |
 | [`eval/`](eval/) | JSON template | Minimal init-campaign queue shape | Reference only |
 
 Run the Go examples from the repository root: the governance envelope example imports the repository's internal transaction-hash implementation.
@@ -52,6 +53,10 @@ The workload identity example demonstrates these operations in the `ztd.local` t
 - Produces parsed `url.URL` values for operator, CLI, application, user, hub, and gateway peer identities.
 
 See the [protocol overview](../protocol/README.md#workload-identities) for the identity formats.
+
+## Engine
+
+`engine/policy.yaml` defines a reference `ztd-engine-policy-v1` policy (tool allowlist, anchored argument patterns, taint-triggered `deny_after_untrusted`, and streaming `deny_patterns`), and `engine/tools.json` provides matching OpenAI function tool definitions for testing `ztd engine serve`. See [In-Process Inference Engine Architecture](../docs/architecture/engine.md) and `./ztd engine --help`.
 
 ## Eval
 

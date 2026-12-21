@@ -3,8 +3,8 @@ doc_id: codemap
 title: ztd Code Map
 audience: maintainers and coding agents
 status: current
-version: v1.15.1
-last_updated: 2026-12-19
+version: v1.16.0
+last_updated: 2026-12-21
 owners:
   - cmd/ztd/main.go
   - internal/cli/cmd/main.go
@@ -43,6 +43,7 @@ related:
   - docs/architecture/gateway.md
   - docs/architecture/operator.md
   - docs/architecture/governance.md
+  - docs/architecture/engine.md
 when_to_read: Finding which package owns a runtime mode, CLI group, protocol generator, persistence store, or test entry point.
 do_not_use_for:
   - Coding invariants and error contracts (docs/devs/devs.md)
