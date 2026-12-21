@@ -1,0 +1,18 @@
+version: ztd-engine-policy-v1
+tools:
+  read_file:
+    args:
+      path: {pattern: "^/workspace/[A-Za-z0-9_./-]{1,117}$"}
+  web_fetch:
+    output_trust: untrusted
+    args:
+      url: {pattern: "^https://docs\\.example\\.com/[A-Za-z0-9_./-]{0,100}$"}
+  send_email:
+    deny_after_untrusted: true
+    args:
+      to: {pattern: "^[a-z]{1,20}@example\\.com$"}
+      subject: {max_length: 80}
+      body: {max_length: 400}
+deny_patterns:
+  - "\\.\\./"
+  - "(?i)rm\\s+-rf"

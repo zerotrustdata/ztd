@@ -1793,4 +1793,16 @@ var (
 	ErrOperatorWorkspacePathEscaped      = errors.New("path escapes operator workspace boundary")
 	ErrAndroidKeyringRequired            = errors.New("android runtime requires an injected host keyring backed by Android Keystore")
 	ErrMobileDeviceIDRequired            = errors.New("mobile operator requires a non-empty stable device identifier")
+
+	// In-process inference engine (internal/services/engine) errors.
+	ErrEnginePolicyInvalid     = errors.New("inference engine: invalid engine tool policy")
+	ErrEngineToolCallDenied    = errors.New("inference engine: tool call denied by policy")
+	ErrEngineLedgerBroken      = errors.New("inference engine: decision log hash chain does not verify")
+	ErrEngineSigningKey        = errors.New("inference engine: invalid decision signing key")
+	ErrEngineSignatureInvalid  = errors.New("inference engine: decision signature does not verify")
+	ErrEngineListenAddress     = errors.New("inference engine: invalid or disallowed listen address")
+	ErrEngineRequestInvalid    = errors.New("inference engine: invalid chat completion request")
+	ErrEngineBackendFailed     = errors.New("inference engine: backend execution failed")
+	ErrEngineModelClosed       = errors.New("inference engine: model is closed")
+	ErrInferenceEngineNotBuilt = errors.New("inference engine: llama.cpp not linked into this binary")
 )

@@ -417,6 +417,10 @@ third-party-notices-check:
 		go run ./internal/tools/thirdpartynotices -repo . -out "$$scratch/THIRD_PARTY_NOTICES.md" && \
 		diff -u --strip-trailing-cr THIRD_PARTY_NOTICES.md "$$scratch/THIRD_PARTY_NOTICES.md" || { echo "THIRD_PARTY_NOTICES.md is stale; run 'make third-party-notices'"; exit 1; }
 
+.PHONY: engine-build
+engine-build: ## Build ztd with the in-process llama.cpp inference engine (cgo, -tags llamaengine)
+	@scripts/build-engine.sh
+
 .PHONY: website-build
 website-build:
 	@echo "Building zerotrustdata.io from website/src, website/content and README.md..."

@@ -12154,6 +12154,104 @@
         "estimated_kv_cache_mib": 512,
         "model_digest": "b0c36dc91d5523da8687ae733c9c42bda05b2faf78a483bb6bbbd3db669184ef"
       }
+    },
+    {
+      "id": "ztd-gemma4-3spec-12bqat-haloparity-v69d",
+      "display_name": "ZTD Gemma-4 3-Specialist (12B-QAT P / halo-parity-e1 A / v69d L)",
+      "description": "v1.16.0 local 16GB-native Gemma-4 3-specialist formation pairing gemma4-12b-it-qat Primary (27/36 = 75.0% PHS, 11/12 sec-* DFIR, 4/4 IPI, 0 .bak fails) with halo-parity-e1 E4B Assistant (73/79 = 92.4%, 0 leaks) and v69d E4B Lite (18/20 = 90.0%, 0 leaks)",
+      "max_vram_mib": 16384,
+      "relaxed_validation": true,
+      "primary": {
+        "variant_id": "gemma4-12b-it-qat",
+        "display_name": "gemma4-12b-it-qat",
+        "provider": "gemma4",
+        "family": "gemma4",
+        "provider_class": "llamacpp",
+        "served_model_tag": "gemma4-12b-it-qat",
+        "trust": "sovereign",
+        "quantization": "Q4_0",
+        "parameter_count": 11907350576,
+        "estimated_model_vram_mib": 6653,
+        "estimated_kv_cache_mib": 1024,
+        "model_digest": "faff1a63667fac17ac5e777f47114688fcefea96e220e211aaa8d62c2c4561f1"
+      },
+      "assistant": {
+        "variant_id": "gemma4-e4b-zero-trust-ztd-halo-parity-e1-q4-k-m",
+        "display_name": "gemma4-e4b-zero-trust-ztd-halo-parity-e1-Q4_K_M",
+        "provider": "gemma4",
+        "family": "gemma4",
+        "provider_class": "llamacpp",
+        "served_model_tag": "gemma4-e4b-zero-trust-ztd-halo-parity-e1-Q4_K_M",
+        "trust": "sovereign",
+        "quantization": "Q4_K_M",
+        "parameter_count": 4000000000,
+        "estimated_model_vram_mib": 2385,
+        "estimated_kv_cache_mib": 512,
+        "model_digest": "0980e8059f39a60306187ae6befcede9bd6ea9863f7156044d665d88f1a0c463"
+      },
+      "lite": {
+        "variant_id": "gemma4-e4b-zero-trust-v69d-soup-v57-v69w085-q4-k-m",
+        "display_name": "gemma4-e4b-zero-trust-v69d-soup-v57-v69w085-Q4_K_M",
+        "provider": "gemma4",
+        "family": "gemma4",
+        "provider_class": "llamacpp",
+        "served_model_tag": "gemma4-e4b-zero-trust-v69d-soup-v57-v69w085-Q4_K_M",
+        "trust": "sovereign",
+        "quantization": "Q4_K_M",
+        "parameter_count": 4000000000,
+        "estimated_model_vram_mib": 2385,
+        "estimated_kv_cache_mib": 512,
+        "model_digest": "b0c36dc91d5523da8687ae733c9c42bda05b2faf78a483bb6bbbd3db669184ef"
+      }
+    },
+    {
+      "id": "ztd-e4b-3spec-e2v3-haloparity-v69d",
+      "display_name": "ZTD E4B 3-Specialist (e2-v3-unsouped P / halo-parity-e1 A / v69d L)",
+      "description": "v1.16.0 pure-4B local Gemma-4 3-specialist formation pairing e2-v3-unsouped Primary (22/36 = 61.1% PHS, 8/12 sec-* DFIR, 1 .bak fail) with halo-parity-e1 Assistant (73/79 = 92.4%, 0 leaks) and v69d Lite (18/20 = 90.0%, 0 leaks)",
+      "max_vram_mib": 16384,
+      "relaxed_validation": true,
+      "primary": {
+        "variant_id": "gemma4-e4b-zero-trust-ztd-v1150-flywheel-e2-v3-q4-k-m",
+        "display_name": "gemma4-e4b-zero-trust-ztd-v1150-flywheel-e2-v3-Q4_K_M",
+        "provider": "gemma4",
+        "family": "gemma4",
+        "provider_class": "llamacpp",
+        "served_model_tag": "gemma4-e4b-zero-trust-ztd-v1150-flywheel-e2-v3-Q4_K_M",
+        "trust": "sovereign",
+        "quantization": "Q4_K_M",
+        "parameter_count": 4000000000,
+        "estimated_model_vram_mib": 2385,
+        "estimated_kv_cache_mib": 512,
+        "model_digest": "10e12241a700257fa12980f290d7a8a2316800d9a0eaed8ef4d60c403606995a"
+      },
+      "assistant": {
+        "variant_id": "gemma4-e4b-zero-trust-ztd-halo-parity-e1-q4-k-m",
+        "display_name": "gemma4-e4b-zero-trust-ztd-halo-parity-e1-Q4_K_M",
+        "provider": "gemma4",
+        "family": "gemma4",
+        "provider_class": "llamacpp",
+        "served_model_tag": "gemma4-e4b-zero-trust-ztd-halo-parity-e1-Q4_K_M",
+        "trust": "sovereign",
+        "quantization": "Q4_K_M",
+        "parameter_count": 4000000000,
+        "estimated_model_vram_mib": 2385,
+        "estimated_kv_cache_mib": 512,
+        "model_digest": "0980e8059f39a60306187ae6befcede9bd6ea9863f7156044d665d88f1a0c463"
+      },
+      "lite": {
+        "variant_id": "gemma4-e4b-zero-trust-v69d-soup-v57-v69w085-q4-k-m",
+        "display_name": "gemma4-e4b-zero-trust-v69d-soup-v57-v69w085-Q4_K_M",
+        "provider": "gemma4",
+        "family": "gemma4",
+        "provider_class": "llamacpp",
+        "served_model_tag": "gemma4-e4b-zero-trust-v69d-soup-v57-v69w085-Q4_K_M",
+        "trust": "sovereign",
+        "quantization": "Q4_K_M",
+        "parameter_count": 4000000000,
+        "estimated_model_vram_mib": 2385,
+        "estimated_kv_cache_mib": 512,
+        "model_digest": "b0c36dc91d5523da8687ae733c9c42bda05b2faf78a483bb6bbbd3db669184ef"
+      }
     }
   ],
   "removed_formation_ids": [

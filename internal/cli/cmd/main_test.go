@@ -34,13 +34,13 @@ func TestExecute(t *testing.T) {
 		assert.Contains(t, rootCmd.Short, "ztd Platform Manager")
 		assert.Contains(t, rootCmd.Short, "ztd Gateway")
 		assert.Contains(t, rootCmd.Short, "ztd Operator")
-		assert.Len(t, rootCmd.Commands(), 19)
+		assert.Len(t, rootCmd.Commands(), 20)
 	})
 
 	t.Run("root command has all expected subcommands", func(t *testing.T) {
 		rootCmd := NewRootCmd("dev", serve.VersionInfo{})
 
-		expectedCommands := []string{"gw", "login", "logout", "auth", "consensus", "mcp", "operator", "autochthon", "vault", "test", "audit", "swagger", "report", "public", "tui", "version", "compliance", "eval", "harness"}
+		expectedCommands := []string{"gw", "login", "logout", "auth", "consensus", "mcp", "operator", "autochthon", "vault", "test", "audit", "swagger", "report", "public", "tui", "version", "compliance", "eval", "harness", "engine"}
 		for _, expected := range expectedCommands {
 			found := false
 			for _, cmd := range rootCmd.Commands() {
@@ -106,8 +106,8 @@ func TestRootCommandValidation(t *testing.T) {
 			expectedUse:    "ztd",
 			expectedShort:  "ztd Platform Manager",
 			expectedLong:   "zero-trust execution platform",
-			expectedCmds:   []string{"gw", "login", "logout", "auth", "consensus", "mcp", "operator", "autochthon", "vault", "test", "audit", "swagger", "report", "public", "tui", "version", "compliance", "eval", "harness"},
-			expectedCmdLen: 19,
+			expectedCmds:   []string{"gw", "login", "logout", "auth", "consensus", "mcp", "operator", "autochthon", "vault", "test", "audit", "swagger", "report", "public", "tui", "version", "compliance", "eval", "harness", "engine"},
+			expectedCmdLen: 20,
 		},
 	}
 

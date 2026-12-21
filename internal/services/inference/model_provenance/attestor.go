@@ -6,6 +6,7 @@ package model_provenance
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -55,17 +56,16 @@ func (a *OllamaStorageAttestor) blobPath(digestHex string) string {
 // runner's manifest in a multi-runner tag.
 const ollamaRunnerManifestMediaType = "application/vnd.docker.distribution.manifest.v2+json"
 
+type ollamaManifestDescriptor struct {
+	Digest    string `json:"digest"`
+	MediaType string `json:"mediaType"`
+	Size      int64  `json:"size"`
+}
+
 type ollamaManifest struct {
-	Config struct {
-		Digest    string `json:"digest"`
-		MediaType string `json:"mediaType"`
-		Size      int64  `json:"size"`
-	} `json:"config"`
-	Layers []struct {
-		Digest    string `json:"digest"`
-		MediaType string `json:"mediaType"`
-		Size      int64  `json:"size"`
-	} `json:"layers"`
+	Config    ollamaManifestDescriptor   `json:"config"`
+	Layers    []ollamaManifestDescriptor `json:"layers"`
+	Manifests []ollamaManifestDescriptor `json:"manifests"`
 }
 
 // Attest reads the Ollama manifest for servedModelTag, verifies referenced
@@ -140,29 +140,32 @@ func (a *OllamaStorageAttestor) Attest(ctx context.Context, servedModelTag, expe
 }
 
 // readRunnerManifest resolves a multi-runner tag. Ollama stores such a tag's
-// manifest as a wrapper whose layers include one manifest per runner, and its
-// API reports the served runner manifest's digest, not the wrapper's. When the
+// manifest either as a v1 wrapper whose layers include one manifest per runner
+// or as a v2 manifest list whose manifests array holds them, and its API
+// reports the served runner manifest's digest, not the wrapper's. When the
 // wrapper references a runner manifest with exactly the expected digest, that
 // content-addressed blob is read, its hash verified, and returned, so the
 // window attests only the weights the served digest names. found is false when
 // no referenced runner manifest has that digest.
 func (a *OllamaStorageAttestor) readRunnerManifest(wrapper ollamaManifest, expectedDigest string) (digest string, body []byte, found bool, err error) {
-	for _, layer := range wrapper.Layers {
-		if layer.MediaType != ollamaRunnerManifestMediaType || normalizeOllamaDigest(layer.Digest) != expectedDigest {
-			continue
+	for _, entries := range [][]ollamaManifestDescriptor{wrapper.Layers, wrapper.Manifests} {
+		for _, entry := range entries {
+			if entry.MediaType != ollamaRunnerManifestMediaType || normalizeOllamaDigest(entry.Digest) != expectedDigest {
+				continue
+			}
+			digestHex, err := digestRefToHex(entry.Digest)
+			if err != nil {
+				return "", nil, false, err
+			}
+			body, err := os.ReadFile(a.blobPath(digestHex))
+			if err != nil {
+				return "", nil, false, fmt.Errorf("model provenance attestor: read runner manifest %s: %w", digestHex, err)
+			}
+			if models.SHA256Hex(body) != digestHex {
+				return "", nil, false, fmt.Errorf("model provenance attestor: runner manifest digest mismatch for %s: %w", digestHex, constants.ErrModelProvenanceBlobDigestMismatch)
+			}
+			return digestHex, body, true, nil
 		}
-		digestHex, err := digestRefToHex(layer.Digest)
-		if err != nil {
-			return "", nil, false, err
-		}
-		body, err := os.ReadFile(a.blobPath(digestHex))
-		if err != nil {
-			return "", nil, false, fmt.Errorf("model provenance attestor: read runner manifest %s: %w", digestHex, err)
-		}
-		if models.SHA256Hex(body) != digestHex {
-			return "", nil, false, fmt.Errorf("model provenance attestor: runner manifest digest mismatch for %s: %w", digestHex, constants.ErrModelProvenanceBlobDigestMismatch)
-		}
-		return digestHex, body, true, nil
 	}
 	return "", nil, false, nil
 }
@@ -194,10 +197,17 @@ func resolveOllamaManifestPath(storageRoot, servedModelTag string) (string, erro
 		return "", fmt.Errorf("model provenance attestor: invalid served model tag %q: %w", servedModelTag, constants.ErrInferenceModelTagInvalid)
 	}
 	manifestPath := filepath.Join(storageRoot, "manifests", name.ManifestFilepath())
-	if _, err := os.Stat(manifestPath); err != nil {
-		return "", fmt.Errorf("model provenance attestor: manifest not found for %q: %w", servedModelTag, err)
+	_, err := os.Stat(manifestPath)
+	if err == nil {
+		return manifestPath, nil
 	}
-	return manifestPath, nil
+	if errors.Is(err, os.ErrNotExist) {
+		v2Path := filepath.Join(storageRoot, "manifests-v2", name.ManifestV2Filepath())
+		if _, v2Err := os.Stat(v2Path); v2Err == nil {
+			return v2Path, nil
+		}
+	}
+	return "", fmt.Errorf("model provenance attestor: manifest not found for %q: %w", servedModelTag, err)
 }
 
 func digestRefToHex(digestRef string) (string, error) {

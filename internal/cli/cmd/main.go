@@ -19,6 +19,7 @@ import (
 	autochthoncmd "github.com/zerotrustdata/ztd/internal/cli/cmd/autochthon"
 	compliancecmd "github.com/zerotrustdata/ztd/internal/cli/cmd/compliance"
 	consensuscmd "github.com/zerotrustdata/ztd/internal/cli/cmd/consensus"
+	enginecmd "github.com/zerotrustdata/ztd/internal/cli/cmd/engine"
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/eval"
 	"github.com/zerotrustdata/ztd/internal/cli/cmd/gw"
 	harnesscmd "github.com/zerotrustdata/ztd/internal/cli/cmd/harness"
@@ -148,6 +149,7 @@ ztd tui`,
 		shared.DeclareNoCLIRenewal(compliancecmd.Cmd()),
 		eval.Cmd(),
 		harnesscmd.Cmd(),
+		shared.DeclareNoCLIRenewal(enginecmd.Cmd()),
 	)
 	wrapCLIRenewal(rootCmd)
 	wrapSSHAgentUnlock(rootCmd)
