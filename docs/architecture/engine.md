@@ -58,7 +58,7 @@ The embedded `llama.cpp` runtime serves two distinct modes:
 - [Decision Protocol and Ledger](#decision-protocol-and-ledger)
 - [Single-Binary Build and Linkage](#single-binary-build-and-linkage)
 - [Procedures](#procedures)
-  - [Start a Governed Operator with the Native Engine](#start-a-governed-operator-with-the-native-engine)
+  - [Build and Start a Governed Operator with the Native Engine](#build-and-start-a-governed-operator-with-the-native-engine)
   - [Validate a Policy and Generate a Signing Key](#validate-a-policy-and-generate-a-signing-key)
   - [Serve a Local GGUF Model](#serve-a-local-gguf-model)
   - [Verify a Decision Ledger Offline](#verify-a-decision-ledger-offline)
@@ -152,20 +152,46 @@ Native host builds (`make build`, `make build-go`, `make fips-build`, and matchi
 
 - `scripts/build-llamacpp.sh` checks out the pinned `llama.cpp` commit under `.ztd/tmp/llama.cpp`, compiles static archives (`libllama`, `libllama-common`, `libllama-common-base`, `libcpp-httplib`, `libggml`, `libggml-cpu`, `libggml-base`) with `-DBUILD_SHARED_LIBS=OFF -DGGML_OPENMP=OFF`, and writes `.ztd/tmp/llama.cpp/build-ztd/.ztd-stamp`. Matching stamps skip CMake on subsequent builds.
 - On Linux, `Makefile` links `-Wl,-Bstatic -lstdc++ -lgcc_eh -Wl,-Bdynamic` with `-extldflags '-static-libgcc'`. The resulting `./ztd` and `./ztd-fips` binaries carry zero third-party or compiler-runtime shared libraries (`ldd` reports only `linux-vdso.so.1`, `libc.so.6`, `libm.so.6`, and `ld-linux`).
-- Optional GPU acceleration flags pass through `ZTD_ENGINE_GPU=cpu|cuda|vulkan|metal` (default `cpu`) or raw `LLAMACPP_CMAKE` and `ENGINE_EXTRA_LDFLAGS`. For NVIDIA CUDA on Linux/WSL2 use `ZTD_ENGINE_GPU=cuda` (with optional `CUDA_LIB_DIR`); for Windows native MinGW/MSYS2 GPU builds use `ZTD_ENGINE_GPU=vulkan`; for macOS Apple Silicon use `ZTD_ENGINE_GPU=metal`.
-- Both `ztd operator start` and `ztd gw start` accept `--inference-engine` with `--inference-llamacpp-model-root` (plus `--inference-llamacpp-ctx-size`, `--inference-llamacpp-gpu-layers`, `--inference-llamacpp-device`, and `--inference-llamacpp-models-max`) to serve local GGUF models directly in-process as a `llamacpp` Inference Operator with no external `llama-server` process or loopback port.
+- Optional GPU acceleration flags pass through `ZTD_ENGINE_GPU=cpu|cuda|vulkan|metal` (default `cpu`) or raw `LLAMACPP_CMAKE` and `ENGINE_EXTRA_LDFLAGS`.
 - Cross-compiled targets (`GOOS != HOST_OS` or `GOARCH != HOST_ARCH`) and explicit `ZTD_ENGINE=0` builds compile pure Go (`CGO_ENABLED=0`) with `internal/cli/cmd/engine/serve_stub.go` and `internal/services/inference/engine_loader_stub.go`, which return `constants.ErrInferenceEngineNotBuilt` on `ztd engine serve` and `--inference-engine` while keeping `validate-policy`, `keygen`, and `verify-log` operational.
+
+| Platform | `ZTD_ENGINE_GPU` | Required toolchain | Notes |
+| :--- | :--- | :--- | :--- |
+| Linux / WSL2 (CPU) | `cpu` (default) | `gcc`/`g++`, `cmake`, `make` | Static `libstdc++`/`libgcc`; passes `make verify-static`. |
+| Linux / WSL2 (NVIDIA) | `cuda` | `gcc`/`g++`, `cmake`, NVIDIA CUDA Toolkit (`nvcc`) | Links `libggml-cuda.a` plus CUDA libs from `CUDA_LIB_DIR` (default `/usr/local/cuda/lib64`). Recommended for NVIDIA GPUs on Linux and WSL2. |
+| Windows Native (GPU) | `vulkan` | MinGW-w64 `gcc`/`g++` (e.g. WinLibs or MSYS2 UCRT64), `cmake`, LunarG Vulkan SDK (`VULKAN_SDK`) | Go `cgo` on Windows requires MinGW `.a` archives and cannot link MSVC `.lib` files (`nvcc` on Windows requires MSVC). `scripts/build-llamacpp.sh` automatically selects MinGW (`Ninja` or `MinGW Makefiles`), prioritizes MinGW `gcc`'s directory on `PATH`, sets `-D_WIN32_WINNT=0x0A00` and `-O2`, and `Makefile` links `libshaderc_combined.a`, `$VULKAN_SDK/Lib`, and `ws2_32`. |
+| macOS (Apple Silicon) | `metal` | Xcode Command Line Tools, `cmake` | Links `libggml-metal.a` with `-framework Metal -framework MetalKit`. |
 
 ## Procedures
 
 Confirm current subcommands and flags with `./ztd engine --help`, `./ztd engine <subcommand> --help`, and `./ztd operator start --help` (`INV-DOC-AUTH-02`).
 
-### Start a Governed Operator with the Native Engine
+### Build and Start a Governed Operator with the Native Engine
 
-Build natively on the target host with the desired compute backend (`ZTD_ENGINE_GPU=cpu`, `cuda`, `vulkan`, or `metal`), then start the Operator with `--inference-engine`:
+Build natively on the target host with the matching compute backend, then start the Operator with `--inference-engine` (set `-e` to the Gateway host or IP):
+
+#### Linux or WSL2 (NVIDIA CUDA)
 
 ```bash
-make build-go ZTD_ENGINE=1 ZTD_ENGINE_GPU=cuda
+make build-go ZTD_ENGINE=1 ZTD_ENGINE_GPU=cuda CUDA_LIB_DIR=/usr/local/cuda/lib64
+./ztd operator start -e 127.0.0.1 --capabilities data,inference,provenance,observer --inference-engine --inference-llamacpp-model-root ~/models --model-storage-root ~/models --model-storage-format llamacpp --inference-llamacpp-ctx-size 65536 --inference-llamacpp-gpu-layers all --inference-llamacpp-models-max 1 --inference-keep-alive -1
+```
+
+#### Windows Native (PowerShell with MinGW-w64 and Vulkan SDK)
+
+Install prerequisites if missing (`winget install KhronosGroup.VulkanSDK` and `winget install BrechtSanders.WinLibs.POSIX.UCRT`), open a fresh PowerShell window so `VULKAN_SDK` and MinGW `gcc`/`g++` are on `PATH`, and build:
+
+```powershell
+make build-go ZTD_ENGINE=1 ZTD_ENGINE_GPU=vulkan
+.\ztd.exe operator start -e 127.0.0.1 --capabilities data,inference,provenance,observer --inference-engine --inference-llamacpp-model-root D:\AI\llamacpp-models --model-storage-root D:\AI\llamacpp-models --model-storage-format llamacpp --inference-llamacpp-ctx-size 65536 --inference-llamacpp-gpu-layers all --inference-llamacpp-models-max 1 --inference-keep-alive -1
+```
+
+If you installed the Vulkan SDK in the same PowerShell session without reopening the terminal, load `$env:VULKAN_SDK = [Environment]::GetEnvironmentVariable('VULKAN_SDK', 'Machine')` first. `scripts/build-llamacpp.sh` automatically selects MinGW (`Ninja` or `MinGW Makefiles`), prioritizes MinGW's runtime DLLs ahead of Git's `mingw64\bin`, defines `-D_WIN32_WINNT=0x0A00`, and compiles `Release` at `-O2`.
+
+#### macOS (Apple Silicon Metal)
+
+```bash
+make build-go ZTD_ENGINE=1 ZTD_ENGINE_GPU=metal
 ./ztd operator start -e 127.0.0.1 --capabilities data,inference,provenance,observer --inference-engine --inference-llamacpp-model-root ~/models --model-storage-root ~/models --model-storage-format llamacpp --inference-llamacpp-ctx-size 65536 --inference-llamacpp-gpu-layers all --inference-llamacpp-models-max 1 --inference-keep-alive -1
 ```
 

@@ -144,6 +144,8 @@ command -v npm   # protocol/node bindings
 make proto-generate
 ```
 
+When building the native in-process engine on Windows (`ZTD_ENGINE=1`), Go `cgo` requires MinGW-w64 `gcc`/`g++` on `PATH` (for example WinLibs or MSYS2 UCRT64); `scripts/build-llamacpp.sh` automatically selects MinGW (`Ninja` or `MinGW Makefiles`) and prioritizes MinGW's directory ahead of Git's `mingw64/bin` so build helpers load matching `libstdc++-6.dll`. Under `ZTD_ENGINE_GPU=vulkan`, `Could NOT find Vulkan` means the LunarG Vulkan SDK (`VULKAN_SDK`) is not installed or not loaded into the active PowerShell session. See [Windows Native build instructions](../architecture/engine.md#windows-native-powershell-with-mingw-w64-and-vulkan-sdk).
+
 ### Gateway Process Diagnosis
 
 ```bash

@@ -25,7 +25,8 @@ BUILD_DIR="$LLAMACPP_DIR/build-ztd"
 STAMP_FILE="$BUILD_DIR/.ztd-stamp"
 JOBS="${JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)}"
 
-TARGET_ID="$(go env GOOS)/$(go env GOARCH)"
+TARGET_OS="$(go env GOOS)"
+TARGET_ID="${TARGET_OS}/$(go env GOARCH)"
 WANT_STAMP="${LLAMACPP_COMMIT}|${TARGET_ID}|openmp=off|gpu=${ZTD_ENGINE_GPU}|${LLAMACPP_CMAKE:-}"
 
 REQUIRED_ARCHIVES=(
@@ -48,7 +49,10 @@ case "$ZTD_ENGINE_GPU" in
     ;;
   vulkan)
     GPU_CMAKE+=(-DGGML_VULKAN=ON)
-    REQUIRED_ARCHIVES+=("$BUILD_DIR/ggml/src/ggml-vulkan/libggml-vulkan.a")
+    REQUIRED_ARCHIVES+=(
+      "$BUILD_DIR/ggml/src/ggml-vulkan/libggml-vulkan.a"
+      "$BUILD_DIR/vk-shaderc/lib/Release/libshaderc_combined.a"
+    )
     ;;
   metal)
     GPU_CMAKE+=(-DGGML_METAL=ON)
@@ -94,6 +98,50 @@ if [[ -n "${LLAMACPP_CMAKE:-}" ]]; then
   read -r -a CMAKE_EXTRA <<< "$LLAMACPP_CMAKE"
 fi
 
+# On Windows, Go cgo links MinGW-w64 .a archives (not MSVC .lib). Select
+# MinGW GCC automatically, place its bin directory ahead of Git's mingw64/bin
+# so helper tools (vulkan-shaders-gen.exe) load the matching libstdc++-6.dll,
+# expose Windows 10 APIs (CreateFile2 for cpp-httplib), and cap Release to -O2
+# to avoid a GCC 16.2 RTL reload ICE on SPIRV-Tools-opt.
+PLATFORM_CMAKE=()
+CMAKE_BIN="$(command -v cmake)"
+if [[ "$TARGET_OS" == "windows" ]]; then
+  # Resolve official CMake (native Windows Schannel TLS) before prepending
+  # MinGW's bin dir, because WinLibs ships its own cmake.exe built with GnuTLS
+  # and no default CA bundle. If only WinLibs cmake is present, point it at
+  # Git for Windows' Mozilla CA bundle when available.
+  if [[ -x "/c/Program Files/CMake/bin/cmake.exe" ]]; then
+    CMAKE_BIN="/c/Program Files/CMake/bin/cmake.exe"
+  elif [[ -z "${CMAKE_TLS_CAINFO:-}" && -f "/mingw64/etc/ssl/certs/ca-bundle.crt" ]]; then
+    CMAKE_TLS_CAINFO="$(cygpath -m /mingw64/etc/ssl/certs/ca-bundle.crt 2>/dev/null || echo /mingw64/etc/ssl/certs/ca-bundle.crt)"
+    export CMAKE_TLS_CAINFO
+  fi
+  GCC_BIN="$(command -v gcc || true)"
+  if [[ -n "$GCC_BIN" ]]; then
+    GCC_DIR="$(dirname "$GCC_BIN")"
+    export PATH="$GCC_DIR:$PATH"
+  fi
+  if [[ "$ZTD_ENGINE_GPU" == "vulkan" && -n "${VULKAN_SDK:-}" ]]; then
+    VULKAN_BIN="$(cygpath -u "$VULKAN_SDK" 2>/dev/null || echo "$VULKAN_SDK")/Bin"
+    if [[ -d "$VULKAN_BIN" ]]; then
+      export PATH="$VULKAN_BIN:$PATH"
+    fi
+  fi
+  if [[ -z "${CMAKE_GENERATOR:-}" ]]; then
+    if command -v ninja >/dev/null 2>&1; then
+      export CMAKE_GENERATOR="Ninja"
+    else
+      export CMAKE_GENERATOR="MinGW Makefiles"
+    fi
+  fi
+  PLATFORM_CMAKE+=(
+    -DCMAKE_C_COMPILER=gcc
+    -DCMAKE_CXX_COMPILER=g++
+    -DCMAKE_CXX_FLAGS=-D_WIN32_WINNT=0x0A00
+    -DCMAKE_CXX_FLAGS_RELEASE=-O2
+  )
+fi
+
 # Clean CMake cache when backend configuration changes so stale GPU flags do not linger.
 if [[ -f "$BUILD_DIR/CMakeCache.txt" ]] && [[ ! -f "$STAMP_FILE" || "$(cat "$STAMP_FILE")" != "$WANT_STAMP" ]]; then
   rm -rf "$BUILD_DIR"
@@ -101,7 +149,7 @@ fi
 
 # GGML_OPENMP=OFF avoids a dynamic libgomp dependency; shim.cpp already
 # attaches ggml's native CPU threadpool (common_threadpools).
-cmake -S "$LLAMACPP_DIR" -B "$BUILD_DIR" \
+"$CMAKE_BIN" -S "$LLAMACPP_DIR" -B "$BUILD_DIR" \
   -DCMAKE_BUILD_TYPE=Release \
   -DBUILD_SHARED_LIBS=OFF \
   -DGGML_OPENMP=OFF \
@@ -109,9 +157,10 @@ cmake -S "$LLAMACPP_DIR" -B "$BUILD_DIR" \
   -DLLAMA_OPENSSL=OFF \
   -DLLAMA_BUILD_TESTS=OFF \
   -DLLAMA_BUILD_EXAMPLES=OFF \
+  "${PLATFORM_CMAKE[@]}" \
   "${GPU_CMAKE[@]}" \
   "${CMAKE_EXTRA[@]}"
-cmake --build "$BUILD_DIR" -j "$JOBS" --target llama llama-common
+"$CMAKE_BIN" --build "$BUILD_DIR" -j "$JOBS" --target llama llama-common
 
 for a in "${REQUIRED_ARCHIVES[@]}"; do
   if [[ ! -s "$a" ]]; then

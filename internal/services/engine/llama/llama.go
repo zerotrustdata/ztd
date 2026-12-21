@@ -11,7 +11,7 @@ package llama
 #cgo CXXFLAGS: -std=c++17 -O2
 #cgo linux LDFLAGS: -lllama-common -lllama-common-base -lcpp-httplib -lllama -lggml -lggml-cpu -lggml-base -lm -lpthread -ldl
 #cgo darwin LDFLAGS: -lllama-common -lllama-common-base -lcpp-httplib -lllama -lggml -lggml-cpu -lggml-base -lc++ -framework Accelerate -framework Foundation
-#cgo windows LDFLAGS: -lllama-common -lllama-common-base -lcpp-httplib -lllama -lggml -lggml-cpu -lggml-base -lstdc++ -lm
+#cgo windows LDFLAGS: -lllama-common -lllama-common-base -lcpp-httplib -lllama -lggml -lggml-cpu -lggml-base -lstdc++ -lws2_32 -lm
 #include <stdlib.h>
 #include "shim.h"
 */

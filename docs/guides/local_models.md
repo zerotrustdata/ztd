@@ -212,7 +212,7 @@ Goose's model calls go straight to Ollama, so they stay on your host but are not
 
 ## Move inference to its own host
 
-To run the model server on a GPU host separate from the Gateway, start the Gateway with a reachable listener (`make gw-public` or `make up-public`) and start an outbound Inference Operator on the GPU host with either `--inference-engine` (native host GPU build; see [In-Process Inference Engine Architecture](../architecture/engine.md#start-a-governed-operator-with-the-native-engine)) or `--inference-llamacpp-managed`:
+To run the model server on a GPU host separate from the Gateway, start the Gateway with a reachable listener (`make gw-public` or `make up-public`) and start an outbound Inference Operator on the GPU host with either `--inference-engine` (native host GPU build; see [Build and Start a Governed Operator with the Native Engine](../architecture/engine.md#build-and-start-a-governed-operator-with-the-native-engine)) or `--inference-llamacpp-managed`:
 
 ```bash
 ./ztd operator start -e <gateway-host> --capabilities inference,provenance,observer --inference-engine --inference-llamacpp-model-root ~/models --model-storage-root ~/models --model-storage-format llamacpp

@@ -82,10 +82,11 @@ ENGINE_CGO_LDFLAGS_BASE := -L$(LLAMACPP_BUILD_DIR)/src -L$(LLAMACPP_BUILD_DIR)/c
 ifeq ($(ZTD_ENGINE_GPU),cuda)
 ENGINE_GPU_LDFLAGS := -L$(LLAMACPP_BUILD_DIR)/ggml/src/ggml-cuda -lggml-cuda -lggml-base -L$(CUDA_LIB_DIR) -lcudart -lcublas -lcublasLt -lcuda
 else ifeq ($(ZTD_ENGINE_GPU),vulkan)
+VULKAN_SDK_MIXED := $(subst \,/,$(VULKAN_SDK))
 ifeq ($(HOST_OS),windows)
-ENGINE_GPU_LDFLAGS := -L$(LLAMACPP_BUILD_DIR)/ggml/src/ggml-vulkan -lggml-vulkan -lggml-base -lvulkan-1
+ENGINE_GPU_LDFLAGS := -L$(LLAMACPP_BUILD_DIR)/ggml/src/ggml-vulkan -lggml-vulkan -L$(LLAMACPP_BUILD_DIR)/vk-shaderc/lib/Release -lshaderc_combined -lggml-base $(if $(VULKAN_SDK_MIXED),-L$(VULKAN_SDK_MIXED)/Lib,) -lvulkan-1
 else
-ENGINE_GPU_LDFLAGS := -L$(LLAMACPP_BUILD_DIR)/ggml/src/ggml-vulkan -lggml-vulkan -lggml-base -lvulkan
+ENGINE_GPU_LDFLAGS := -L$(LLAMACPP_BUILD_DIR)/ggml/src/ggml-vulkan -lggml-vulkan -L$(LLAMACPP_BUILD_DIR)/vk-shaderc/lib/Release -lshaderc_combined -lggml-base -lvulkan
 endif
 else ifeq ($(ZTD_ENGINE_GPU),metal)
 ENGINE_GPU_LDFLAGS := -L$(LLAMACPP_BUILD_DIR)/ggml/src/ggml-metal -lggml-metal -lggml-base -framework Metal -framework MetalKit
