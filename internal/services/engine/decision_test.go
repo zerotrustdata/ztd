@@ -72,22 +72,22 @@ func TestVerifyDecision_DetectsForgeryReplayAndTampering(t *testing.T) {
 	require.NoError(t, VerifyDecision(signer.PublicKeyBytes(), req1[:], signedAllow))
 
 	// Wrong key fails.
-	assert.ErrorIs(t, VerifyDecision(otherSigner.PublicKeyBytes(), req1[:], signedAllow), constants.ErrEngineSignatureInvalid)
+	require.ErrorIs(t, VerifyDecision(otherSigner.PublicKeyBytes(), req1[:], signedAllow), constants.ErrEngineSignatureInvalid)
 	// Replay onto another request hash fails.
-	assert.ErrorIs(t, VerifyDecision(signer.PublicKeyBytes(), req2[:], signedAllow), constants.ErrEngineSignatureInvalid)
+	require.ErrorIs(t, VerifyDecision(signer.PublicKeyBytes(), req2[:], signedAllow), constants.ErrEngineSignatureInvalid)
 	// Unsigned fails.
-	assert.ErrorIs(t, VerifyDecision(signer.PublicKeyBytes(), req1[:], Decision{Decision: DecisionAllow}), constants.ErrEngineSignatureInvalid)
+	require.ErrorIs(t, VerifyDecision(signer.PublicKeyBytes(), req1[:], Decision{Decision: DecisionAllow}), constants.ErrEngineSignatureInvalid)
 	// Altered decision (deny -> allow) fails.
 	signedDeny := signer.Sign(req1[:], Decision{Decision: DecisionDeny, Reason: "blocked"})
 	altered := signedDeny
 	altered.Decision = DecisionAllow
-	assert.ErrorIs(t, VerifyDecision(signer.PublicKeyBytes(), req1[:], altered), constants.ErrEngineSignatureInvalid)
+	require.ErrorIs(t, VerifyDecision(signer.PublicKeyBytes(), req1[:], altered), constants.ErrEngineSignatureInvalid)
 	// Altered reason fails.
 	alteredReason := signedDeny
 	alteredReason.Reason = "different"
-	assert.ErrorIs(t, VerifyDecision(signer.PublicKeyBytes(), req1[:], alteredReason), constants.ErrEngineSignatureInvalid)
+	require.ErrorIs(t, VerifyDecision(signer.PublicKeyBytes(), req1[:], alteredReason), constants.ErrEngineSignatureInvalid)
 	// Unknown decision fails.
-	assert.ErrorIs(t, VerifyDecision(signer.PublicKeyBytes(), req1[:], Decision{Decision: "maybe", Signature: signedAllow.Signature}), constants.ErrEngineSignatureInvalid)
+	require.ErrorIs(t, VerifyDecision(signer.PublicKeyBytes(), req1[:], Decision{Decision: "maybe", Signature: signedAllow.Signature}), constants.ErrEngineSignatureInvalid)
 }
 
 func TestLedger_ResumesChainAndDetectsAllTampering(t *testing.T) {
@@ -156,12 +156,12 @@ func TestLedger_ResumesChainAndDetectsAllTampering(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := VerifyLog(strings.NewReader(tc.log), nil)
-			assert.ErrorIs(t, err, constants.ErrEngineLedgerBroken)
+			require.ErrorIs(t, err, constants.ErrEngineLedgerBroken)
 
 			tamperedPath := filepath.Join(testutil.TempDir(t), "tampered.jsonl")
 			require.NoError(t, os.WriteFile(tamperedPath, []byte(tc.log), constants.PermFilePrivate))
 			_, err = OpenLedger(tamperedPath)
-			assert.ErrorIs(t, err, constants.ErrEngineLedgerBroken)
+			require.ErrorIs(t, err, constants.ErrEngineLedgerBroken)
 		})
 	}
 }
@@ -174,7 +174,7 @@ func TestLedger_RefusesSymlinkAndFailsClosedAfterClose(t *testing.T) {
 	require.NoError(t, os.Symlink(target, link))
 
 	_, err := OpenLedger(link)
-	assert.ErrorIs(t, err, constants.ErrEngineLedgerBroken)
+	require.ErrorIs(t, err, constants.ErrEngineLedgerBroken)
 
 	l, err := OpenLedger(filepath.Join(dir, "closed.jsonl"))
 	require.NoError(t, err)

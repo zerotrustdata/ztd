@@ -14,5 +14,5 @@ import (
 )
 
 func runServe(*cobra.Command, serveOptions) error {
-	return fmt.Errorf("engine serve: %w: this binary was built without llama.cpp; build with make engine-build", constants.ErrInferenceEngineNotBuilt)
+	return fmt.Errorf("engine serve: %w: this cross-compiled binary was built with ZTD_ENGINE=0; build natively with make build", constants.ErrInferenceEngineNotBuilt)
 }

@@ -118,20 +118,14 @@ deny_patterns:
 	require.ErrorIs(t, err, constants.ErrEngineLedgerBroken)
 }
 
-func TestEngineCLI_ServeRejectsNonLoopbackAndStubBuild(t *testing.T) {
+func TestEngineCLI_ServeRejectsNonLoopback(t *testing.T) {
 	dir := testutil.TempDir(t)
 	policyPath := filepath.Join(dir, "policy.yaml")
 	modelPath := filepath.Join(dir, "model.gguf")
 
-	// Non-loopback --listen fails closed before build-tag check.
+	// Non-loopback --listen fails closed before model loading.
 	root := wrapWithJSONFlag(Cmd())
 	root.SetArgs([]string{"engine", "serve", "--model", modelPath, "--policy", policyPath, "--listen", "0.0.0.0:8088"})
 	err := root.Execute()
 	require.ErrorIs(t, err, constants.ErrEngineListenAddress)
-
-	// Default CGO_ENABLED=0 binary returns ErrInferenceEngineNotBuilt.
-	root = wrapWithJSONFlag(Cmd())
-	root.SetArgs([]string{"engine", "serve", "--model", modelPath, "--policy", policyPath})
-	err = root.Execute()
-	require.ErrorIs(t, err, constants.ErrInferenceEngineNotBuilt)
 }

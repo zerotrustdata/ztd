@@ -3,15 +3,15 @@
 
 //go:build llamaengine
 
-// Package llama links llama.cpp into the ztd binary through cgo. It is built
-// only with -tags llamaengine and CGO_ENABLED=1 against static llama.cpp
-// libraries at a pinned commit (see make engine-build); the default static
-// ztd build does not include it.
+// Package llama links llama.cpp statically into the single ztd binary
+// through cgo (-tags llamaengine, enabled by default on native host builds).
 package llama
 
 /*
 #cgo CXXFLAGS: -std=c++17 -O2
-#cgo LDFLAGS: -lllama-common -lllama-common-base -lcpp-httplib -lllama -lggml -lggml-cpu -lggml-base -lstdc++ -lm -lgomp -lpthread -ldl
+#cgo linux LDFLAGS: -lllama-common -lllama-common-base -lcpp-httplib -lllama -lggml -lggml-cpu -lggml-base -lm -lpthread -ldl
+#cgo darwin LDFLAGS: -lllama-common -lllama-common-base -lcpp-httplib -lllama -lggml -lggml-cpu -lggml-base -lc++ -framework Accelerate -framework Foundation
+#cgo windows LDFLAGS: -lllama-common -lllama-common-base -lcpp-httplib -lllama -lggml -lggml-cpu -lggml-base -lstdc++ -lm
 #include <stdlib.h>
 #include "shim.h"
 */

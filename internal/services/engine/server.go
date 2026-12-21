@@ -401,7 +401,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			if r.Context().Err() != nil {
 				return
 			}
-			s.logger.Warn("engine: decode step failed", "request_id", requestID, logging.ErrorKind(err))
+			s.logger.Warn("engine: decode step failed", slog.String("request_id", requestID), logging.ErrorKind(err))
 			s.fail(w, sse, http.StatusInternalServerError, "server_error", "generation step failed", nil)
 			return
 		}
@@ -417,7 +417,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		pc := time.Now()
 		msg, err := st.Message(false)
 		if err != nil {
-			s.logger.Warn("engine: partial parse failed", "request_id", requestID, logging.ErrorKind(err))
+			s.logger.Warn("engine: partial parse failed", slog.String("request_id", requestID), logging.ErrorKind(err))
 			s.fail(w, sse, http.StatusInternalServerError, "server_error", "partial output parse failed", nil)
 			return
 		}
@@ -448,7 +448,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 
 	final, err := st.Message(true)
 	if err != nil {
-		s.logger.Warn("engine: final parse failed", "request_id", requestID, logging.ErrorKind(err))
+		s.logger.Warn("engine: final parse failed", slog.String("request_id", requestID), logging.ErrorKind(err))
 		s.fail(w, sse, http.StatusInternalServerError, "server_error", "final output parse failed", nil)
 		return
 	}
@@ -632,9 +632,9 @@ func (s *Server) deny(w http.ResponseWriter, sse *sseWriter, requestID, stage, t
 	if derr != nil {
 		reason = "decision could not be recorded (fail-closed)"
 		s.logger.Warn("engine: tool call blocked (ledger error)",
-			"request_id", requestID,
-			"stage", stage,
-			"tool", toolName,
+			slog.String("request_id", requestID),
+			slog.String("stage", stage),
+			slog.String("tool", toolName),
 			logging.ErrorKind(derr))
 	} else {
 		s.logger.Warn("engine: tool call denied",

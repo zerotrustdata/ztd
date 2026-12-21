@@ -76,9 +76,7 @@ argument shapes cannot be sampled. Tool calls are re-checked during decoding
 (deny patterns, early abort) and at emission (closed schema, argument bounds,
 and the CEL governance bundle with data-flow taint). Every decision is
 Ed25519-signed and fsynced to a hash-chained JSON Lines log before leaving the
-process.
-
-Requires a binary built with "make engine-build" (cgo, -tags llamaengine).`,
+process.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := eng.ValidateListenAddr(o.listen, o.allowNonLoopback); err != nil {
 				return fmt.Errorf("engine serve: %w", err)

@@ -6,7 +6,6 @@ package engine
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -50,20 +49,20 @@ func makeCall(name, args string) ToolCall {
 
 func TestConstructors_FailClosedOnMissingDependencies(t *testing.T) {
 	_, err := NewGuard(GuardConfig{})
-	assert.ErrorIs(t, err, constants.ErrMissingRequiredField)
+	require.ErrorIs(t, err, constants.ErrMissingRequiredField)
 
 	_, err = NewServer(ServerConfig{})
-	assert.ErrorIs(t, err, constants.ErrMissingRequiredField)
+	require.ErrorIs(t, err, constants.ErrMissingRequiredField)
 }
 
 func TestValidateListenAddr_EnforcesLoopbackByDefault(t *testing.T) {
-	assert.NoError(t, ValidateListenAddr("127.0.0.1:8088", false))
-	assert.NoError(t, ValidateListenAddr("[::1]:8088", false))
-	assert.NoError(t, ValidateListenAddr("localhost:8088", false))
-	assert.ErrorIs(t, ValidateListenAddr("0.0.0.0:8088", false), constants.ErrEngineListenAddress)
-	assert.ErrorIs(t, ValidateListenAddr("192.168.1.10:8088", false), constants.ErrEngineListenAddress)
-	assert.ErrorIs(t, ValidateListenAddr("not-a-host-port", false), constants.ErrEngineListenAddress)
-	assert.NoError(t, ValidateListenAddr("0.0.0.0:8088", true))
+	require.NoError(t, ValidateListenAddr("127.0.0.1:8088", false))
+	require.NoError(t, ValidateListenAddr("[::1]:8088", false))
+	require.NoError(t, ValidateListenAddr("localhost:8088", false))
+	require.ErrorIs(t, ValidateListenAddr("0.0.0.0:8088", false), constants.ErrEngineListenAddress)
+	require.ErrorIs(t, ValidateListenAddr("192.168.1.10:8088", false), constants.ErrEngineListenAddress)
+	require.ErrorIs(t, ValidateListenAddr("not-a-host-port", false), constants.ErrEngineListenAddress)
+	require.NoError(t, ValidateListenAddr("0.0.0.0:8088", true))
 }
 
 func TestGuard_EmissionDecisionsPartialAbortAndSignatureLog(t *testing.T) {
@@ -246,7 +245,7 @@ func newTestServer(t *testing.T, b Backend) (*Server, *Guard) {
 	srv, err := NewServer(ServerConfig{
 		Backend: b,
 		Guard:   g,
-		Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Logger:  slog.New(slog.DiscardHandler),
 	})
 	require.NoError(t, err)
 	return srv, g

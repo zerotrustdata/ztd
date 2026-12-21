@@ -64,10 +64,31 @@ HOST_ARCH := $(shell go env GOARCH 2>/dev/null)
 PLATFORMS := $(shell go run ./internal/tools/ztdbinaries -list-targets 2>/dev/null)
 
 # Build flags
+# ZTD_ENGINE=1 (default) links static llama.cpp archives directly into the
+# single ztd binary on native host builds. Cross-compiled targets and
+# ZTD_ENGINE=0 builds fall back to CGO_ENABLED=0 with the engine stub.
+ZTD_ENGINE ?= 1
+LLAMACPP_DIR ?= $(CURDIR)/.ztd/tmp/llama.cpp
+LLAMACPP_BUILD_DIR := $(LLAMACPP_DIR)/build-ztd
 CGO_ENABLED := 0
 STRIP_FLAGS := -s -w
 TRIMPATH := -trimpath
 BUILD_TAGS := netgo,osusergo
+
+ENGINE_CGO_CXXFLAGS := -I$(LLAMACPP_DIR)/include -I$(LLAMACPP_DIR)/ggml/include -I$(LLAMACPP_DIR)/common -I$(LLAMACPP_DIR)/vendor
+ENGINE_CGO_LDFLAGS_BASE := -L$(LLAMACPP_BUILD_DIR)/src -L$(LLAMACPP_BUILD_DIR)/common -L$(LLAMACPP_BUILD_DIR)/ggml/src -L$(LLAMACPP_BUILD_DIR)/vendor/cpp-httplib
+ifeq ($(HOST_OS),linux)
+# Bake libstdc++ and libgcc into ./ztd so only universal libc/libm are needed at runtime.
+ENGINE_STATIC_CPP_LDFLAGS := -Wl,-Bstatic -lstdc++ -lgcc_eh -Wl,-Bdynamic
+ENGINE_GO_EXTLDFLAGS := -extldflags '-static-libgcc'
+else ifeq ($(HOST_OS),windows)
+ENGINE_STATIC_CPP_LDFLAGS := -static-libstdc++ -static-libgcc
+ENGINE_GO_EXTLDFLAGS :=
+else
+ENGINE_STATIC_CPP_LDFLAGS :=
+ENGINE_GO_EXTLDFLAGS :=
+endif
+ENGINE_CGO_LDFLAGS := $(ENGINE_CGO_LDFLAGS_BASE) $(ENGINE_STATIC_CPP_LDFLAGS) $(ENGINE_EXTRA_LDFLAGS)
 
 # FIPS 140-3 build configuration.
 # GOFIPS140 is a BUILD-TIME setting consumed by the go toolchain (not the
@@ -417,9 +438,11 @@ third-party-notices-check:
 		go run ./internal/tools/thirdpartynotices -repo . -out "$$scratch/THIRD_PARTY_NOTICES.md" && \
 		diff -u --strip-trailing-cr THIRD_PARTY_NOTICES.md "$$scratch/THIRD_PARTY_NOTICES.md" || { echo "THIRD_PARTY_NOTICES.md is stale; run 'make third-party-notices'"; exit 1; }
 
-.PHONY: engine-build
-engine-build: ## Build ztd with the in-process llama.cpp inference engine (cgo, -tags llamaengine)
-	@scripts/build-engine.sh
+.PHONY: build-llamacpp
+build-llamacpp: ## Build and cache static llama.cpp archives for the single ztd binary
+	@if [ "$(ZTD_ENGINE)" = "1" ]; then \
+		LLAMACPP_DIR="$(LLAMACPP_DIR)" scripts/build-llamacpp.sh; \
+	fi
 
 .PHONY: website-build
 website-build:
@@ -602,15 +625,25 @@ INSTALL_EXECUTABLE = \
 	fi
 
 # Builds one catalogued target from the shell variables GOOS and GOARCH. Linux
-# targets link the Go Cryptographic Module (GOFIPS140), as releases do. Previous
-# outputs are removed first so a failed build never leaves a stale binary.
+# targets link the Go Cryptographic Module (GOFIPS140), as releases do. Native
+# host builds bake in static llama.cpp when ZTD_ENGINE=1; foreign cross-compile
+# targets build pure Go (CGO_ENABLED=0). Previous outputs are removed first so
+# a failed build never leaves a stale binary.
 BUILD_ONE = \
 	ZTD_BINARY=$(BIN_DIR)/ztd-$$GOOS-$$GOARCH; \
 	if [ "$$GOOS" = "windows" ]; then ZTD_BINARY=$$ZTD_BINARY.exe; fi; \
 	rm -f "$$ZTD_BINARY" "$$ZTD_BINARY.sha256"; \
 	if [ "$$GOOS" = "linux" ]; then FIPS_ENV="GOFIPS140=$(GOFIPS140_VERSION)"; else FIPS_ENV="-u GOFIPS140"; fi; \
-	echo "Building $$GOOS/$$GOARCH -> $$ZTD_BINARY..."; \
-	env $$FIPS_ENV CGO_ENABLED=$(CGO_ENABLED) GOOS=$$GOOS GOARCH=$$GOARCH go build $(TRIMPATH) -tags $(BUILD_TAGS) -ldflags "$(LDFLAGS) $(STRIP_FLAGS) -X main.platform=$$GOOS/$$GOARCH" -o "$$ZTD_BINARY" $(MAIN_PKG) || { echo "ERROR: build failed for $$GOOS/$$GOARCH"; exit 1; }; \
+	if [ "$(ZTD_ENGINE)" = "1" ] && [ "$$GOOS" = "$(HOST_OS)" ] && [ "$$GOARCH" = "$(HOST_ARCH)" ]; then \
+		LLAMACPP_DIR="$(LLAMACPP_DIR)" scripts/build-llamacpp.sh; \
+		echo "Building $$GOOS/$$GOARCH (in-process llama.cpp) -> $$ZTD_BINARY..."; \
+		env $$FIPS_ENV CGO_ENABLED=1 CGO_CXXFLAGS="$(ENGINE_CGO_CXXFLAGS)" CGO_LDFLAGS="$(ENGINE_CGO_LDFLAGS)" GOOS=$$GOOS GOARCH=$$GOARCH \
+			go build $(TRIMPATH) -tags "$(BUILD_TAGS),llamaengine" -ldflags "$(LDFLAGS) $(STRIP_FLAGS) $(ENGINE_GO_EXTLDFLAGS) -X main.platform=$$GOOS/$$GOARCH" -o "$$ZTD_BINARY" $(MAIN_PKG) || { echo "ERROR: build failed for $$GOOS/$$GOARCH"; exit 1; }; \
+	else \
+		echo "Building $$GOOS/$$GOARCH -> $$ZTD_BINARY..."; \
+		env $$FIPS_ENV CGO_ENABLED=$(CGO_ENABLED) GOOS=$$GOOS GOARCH=$$GOARCH \
+			go build $(TRIMPATH) -tags "$(BUILD_TAGS)" -ldflags "$(LDFLAGS) $(STRIP_FLAGS) -X main.platform=$$GOOS/$$GOARCH" -o "$$ZTD_BINARY" $(MAIN_PKG) || { echo "ERROR: build failed for $$GOOS/$$GOARCH"; exit 1; }; \
+	fi; \
 	test -s "$$ZTD_BINARY" || { echo "ERROR: $$ZTD_BINARY missing or empty after build"; exit 1; }; \
 	$(WRITE_SHA256)
 
@@ -693,7 +726,7 @@ build: console-embed explorer-embed
 # Does not run Node. Source setup --build-only and `make quickstart` use this
 # so a checkout compiles ./ztd from the committed embeds without Node.js.
 .PHONY: build-go
-build-go:
+build-go: build-llamacpp
 	@echo "Building ztd for the host platform..."
 	@mkdir -p $(BIN_DIR)
 	@rm -f $(BIN_DIR)/ztd-binaries.json
@@ -705,8 +738,15 @@ build-go:
 	else \
 		ROOT_COPY=ztd; \
 	fi; \
-	echo "Building $(HOST_OS)/$(HOST_ARCH) -> $$ZTD_BINARY..."; \
-	CGO_ENABLED=$(CGO_ENABLED) GOOS=$(HOST_OS) GOARCH=$(HOST_ARCH) go build $(TRIMPATH) -tags $(BUILD_TAGS) -ldflags "$(LDFLAGS) $(STRIP_FLAGS) -X main.platform=$(HOST_OS)/$(HOST_ARCH)" -o $$ZTD_BINARY $(MAIN_PKG); \
+	if [ "$(ZTD_ENGINE)" = "1" ]; then \
+		echo "Building $(HOST_OS)/$(HOST_ARCH) (in-process llama.cpp) -> $$ZTD_BINARY..."; \
+		CGO_ENABLED=1 CGO_CXXFLAGS="$(ENGINE_CGO_CXXFLAGS)" CGO_LDFLAGS="$(ENGINE_CGO_LDFLAGS)" GOOS=$(HOST_OS) GOARCH=$(HOST_ARCH) \
+			go build $(TRIMPATH) -tags "$(BUILD_TAGS),llamaengine" -ldflags "$(LDFLAGS) $(STRIP_FLAGS) $(ENGINE_GO_EXTLDFLAGS) -X main.platform=$(HOST_OS)/$(HOST_ARCH)" -o $$ZTD_BINARY $(MAIN_PKG); \
+	else \
+		echo "Building $(HOST_OS)/$(HOST_ARCH) -> $$ZTD_BINARY..."; \
+		CGO_ENABLED=$(CGO_ENABLED) GOOS=$(HOST_OS) GOARCH=$(HOST_ARCH) \
+			go build $(TRIMPATH) -tags "$(BUILD_TAGS)" -ldflags "$(LDFLAGS) $(STRIP_FLAGS) -X main.platform=$(HOST_OS)/$(HOST_ARCH)" -o $$ZTD_BINARY $(MAIN_PKG); \
+	fi; \
 	$(WRITE_SHA256); \
 	INSTALL_SRC=$$ZTD_BINARY INSTALL_DST=$$ROOT_COPY; $(INSTALL_EXECUTABLE)
 	@echo "Build complete. Binary: $(BIN_DIR)/ztd-$(HOST_OS)-$(HOST_ARCH)$(if $(filter windows,$(HOST_OS)),.exe,)"
@@ -775,15 +815,24 @@ build-all: console-embed explorer-embed
 #   https://go.dev/doc/security/fips140
 # Verify the deployed binary with: ./ztd version --fips
 .PHONY: fips-build
-fips-build: console-embed explorer-embed
+fips-build: console-embed explorer-embed build-llamacpp
 	@echo "Building ztd with FIPS 140-3 approved mode (GOFIPS140=$(GOFIPS140_VERSION), $(FIPS_GOOS)/$(FIPS_GOARCH))..."
 	@mkdir -p $(BIN_DIR)
-	@ZTD_BINARY=$(BIN_DIR)/ztd-fips-$(FIPS_GOOS)-$(FIPS_GOARCH); \
-	echo "Building $(FIPS_GOOS)/$(FIPS_GOARCH) -> $$ZTD_BINARY..."; \
-	GOFIPS140=$(GOFIPS140_VERSION) CGO_ENABLED=$(CGO_ENABLED) GOOS=$(FIPS_GOOS) GOARCH=$(FIPS_GOARCH) \
-		go build $(TRIMPATH) -tags $(BUILD_TAGS) \
-		-ldflags "$(LDFLAGS) $(STRIP_FLAGS) -X main.platform=$(FIPS_GOOS)/$(FIPS_GOARCH)" \
-		-o $$ZTD_BINARY $(MAIN_PKG); \
+	@set -e; \
+	ZTD_BINARY=$(BIN_DIR)/ztd-fips-$(FIPS_GOOS)-$(FIPS_GOARCH); \
+	if [ "$(ZTD_ENGINE)" = "1" ] && [ "$(FIPS_GOOS)" = "$(HOST_OS)" ] && [ "$(FIPS_GOARCH)" = "$(HOST_ARCH)" ]; then \
+		echo "Building $(FIPS_GOOS)/$(FIPS_GOARCH) (in-process llama.cpp) -> $$ZTD_BINARY..."; \
+		GOFIPS140=$(GOFIPS140_VERSION) CGO_ENABLED=1 CGO_CXXFLAGS="$(ENGINE_CGO_CXXFLAGS)" CGO_LDFLAGS="$(ENGINE_CGO_LDFLAGS)" GOOS=$(FIPS_GOOS) GOARCH=$(FIPS_GOARCH) \
+			go build $(TRIMPATH) -tags "$(BUILD_TAGS),llamaengine" \
+			-ldflags "$(LDFLAGS) $(STRIP_FLAGS) $(ENGINE_GO_EXTLDFLAGS) -X main.platform=$(FIPS_GOOS)/$(FIPS_GOARCH)" \
+			-o $$ZTD_BINARY $(MAIN_PKG); \
+	else \
+		echo "Building $(FIPS_GOOS)/$(FIPS_GOARCH) -> $$ZTD_BINARY..."; \
+		GOFIPS140=$(GOFIPS140_VERSION) CGO_ENABLED=$(CGO_ENABLED) GOOS=$(FIPS_GOOS) GOARCH=$(FIPS_GOARCH) \
+			go build $(TRIMPATH) -tags "$(BUILD_TAGS)" \
+			-ldflags "$(LDFLAGS) $(STRIP_FLAGS) $(ENGINE_GO_EXTLDFLAGS) -X main.platform=$(FIPS_GOOS)/$(FIPS_GOARCH)" \
+			-o $$ZTD_BINARY $(MAIN_PKG); \
+	fi; \
 	$(WRITE_SHA256); \
 	INSTALL_SRC=$$ZTD_BINARY INSTALL_DST=ztd-fips; $(INSTALL_EXECUTABLE)
 	@echo "FIPS build complete. Binary: $(BIN_DIR)/ztd-fips-$(FIPS_GOOS)-$(FIPS_GOARCH)"
@@ -801,16 +850,31 @@ fips-verify: fips-build
 	@GODEBUG=fips140=only ./ztd-fips version --fips
 	@echo "FIPS 140-3 self-check passed."
 
-# Shipped Linux binaries carry no libc dependency. CI checks both the standard
-# and the FIPS binary through this one target.
+# Verify shipped Linux binaries carry zero third-party or compiler-runtime
+# shared libraries. When ZTD_ENGINE=0, the binary must be fully static. When
+# ZTD_ENGINE=1 (llama.cpp linked statically with -static-libstdc++ -static-libgcc),
+# only universal kernel/glibc system libraries are permitted (no libllama,
+# libggml, libstdc++, libgcc_s, or libgomp).
 STATIC_BINARY ?= $(BIN_DIR)/ztd-linux-amd64
 .PHONY: verify-static
 verify-static:
-	@file "$(STATIC_BINARY)" | grep -q "statically linked" || \
-		{ echo "ERROR: $(STATIC_BINARY) is not statically linked"; file "$(STATIC_BINARY)"; exit 1; }
-	@ldd "$(STATIC_BINARY)" 2>&1 | grep -q "not a dynamic executable" || \
-		{ echo "ERROR: $(STATIC_BINARY) has dynamic dependencies"; ldd "$(STATIC_BINARY)"; exit 1; }
-	@echo "$(STATIC_BINARY) is statically linked."
+	@if ldd "$(STATIC_BINARY)" 2>&1 | grep -q "not a dynamic executable"; then \
+		echo "$(STATIC_BINARY) is statically linked."; \
+	elif [ "$(ZTD_ENGINE)" = "1" ]; then \
+		bad=$$(ldd "$(STATIC_BINARY)" | awk '{print $$1}' | grep -Ev '^(linux-vdso\.so\.1|libc\.so\.6|libm\.so\.6|libpthread\.so\.0|libdl\.so\.2|librt\.so\.1|/lib.*/ld-linux.*|ld-linux.*)$$' || true); \
+		if [ -n "$$bad" ]; then \
+			echo "ERROR: $(STATIC_BINARY) links non-system shared libraries:"; \
+			echo "$$bad"; \
+			ldd "$(STATIC_BINARY)"; \
+			exit 1; \
+		fi; \
+		echo "$(STATIC_BINARY) links only universal OS system libraries (llama.cpp + libstdc++ baked in statically)."; \
+	else \
+		echo "ERROR: $(STATIC_BINARY) is not statically linked"; \
+		file "$(STATIC_BINARY)"; \
+		ldd "$(STATIC_BINARY)"; \
+		exit 1; \
+	fi
 
 # Format before the full test suite so checks and builds see the same sources.
 .PHONY: fmt
